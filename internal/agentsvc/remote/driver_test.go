@@ -1,0 +1,305 @@
+//go:build !ios && !android
+
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"kong/internal/agentsvc"
+)
+
+type recordedRPCCall struct {
+	Method string
+	Params map[string]any
+}
+
+type fakeControlClient struct {
+	mu      sync.Mutex
+	calls   []recordedRPCCall
+	subs    map[string]func(agentsvc.SessionEvent)
+	closed  bool
+	respond chan map[string]any
+}
+
+func newFakeControlClient() *fakeControlClient {
+	return &fakeControlClient{
+		subs:    make(map[string]func(agentsvc.SessionEvent)),
+		respond: make(chan map[string]any, 4),
+	}
+}
+
+func (f *fakeControlClient) Call(_ context.Context, method string, params any, result any) error {
+	var paramMap map[string]any
+	if params != nil {
+		raw, _ := json.Marshal(params)
+		_ = json.Unmarshal(raw, &paramMap)
+	}
+	f.mu.Lock()
+	f.calls = append(f.calls, recordedRPCCall{Method: method, Params: paramMap})
+	f.mu.Unlock()
+
+	var resp any
+	switch method {
+	case "agent.project.add":
+		resp = map[string]any{
+			"project": agentsvc.Project{ID: "rproj-1", Name: "repo", RootPath: "/srv/repo"},
+		}
+	case "agent.session.create":
+		resp = map[string]any{
+			"session": agentsvc.Session{ID: "rsess-101", ProjectID: "rproj-1"},
+		}
+	case "agent.session.attach":
+		resp = agentsvc.HydrateResult{
+			Session:  agentsvc.Session{ID: "rsess-101"},
+			TurnDiff: "--- a/init.go\n+++ b/init.go\n",
+		}
+	case "agent.session.fork":
+		resp = map[string]any{
+			"session": agentsvc.Session{ID: "rsess-fork-202"},
+		}
+	case "agent.turn.start":
+		resp = map[string]any{"turn_id": "rturn-1"}
+	case "agent.turn.steer":
+		resp = map[string]any{"turn_id": "rturn-1", "steered": true}
+	case "agent.turn.interrupt", "agent.session.detach":
+		resp = map[string]any{"ok": true}
+	case "agent.request.respond":
+		f.respond <- paramMap
+		resp = map[string]any{"ok": true}
+	case "codex.status":
+		resp = agentsvc.DaemonStatus{
+			Running: true,
+			Models: []agentsvc.ModelOption{
+				{ID: "gpt-5.4", Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true},
+			},
+		}
+	case "agent.skills.list":
+		resp = map[string]any{
+			"skills": []agentsvc.SkillMeta{
+				{Name: "deploy-check", Description: "Verify remote build", Path: "/srv/repo/.agents/skills/deploy-check/SKILL.md", Enabled: true},
+			},
+		}
+	default:
+		return errors.New("unexpected RPC method: " + method)
+	}
+
+	if result != nil && resp != nil {
+		raw, err := json.Marshal(resp)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, result)
+	}
+	return nil
+}
+
+func (f *fakeControlClient) SubscribeSessionEvents(remoteSessionID string, handler func(agentsvc.SessionEvent)) func() {
+	f.mu.Lock()
+	f.subs[remoteSessionID] = handler
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		delete(f.subs, remoteSessionID)
+		f.mu.Unlock()
+	}
+}
+
+func (f *fakeControlClient) emit(remoteSessionID string, ev agentsvc.SessionEvent) {
+	f.mu.Lock()
+	h := f.subs[remoteSessionID]
+	f.mu.Unlock()
+	if h != nil {
+		h(ev)
+	}
+}
+
+func (f *fakeControlClient) Close(_ context.Context) error {
+	f.mu.Lock()
+	f.closed = true
+	f.mu.Unlock()
+	return nil
+}
+
+func TestRemoteDriverSessionStreamingDiffsAndApprovals(t *testing.T) {
+	fakeClient := newFakeControlClient()
+	var dialedServer string
+
+	drv := NewDriver(Options{
+		DefaultServerID: "host:linux-gpu",
+		Dial: func(_ context.Context, serverID string) (ControlClient, error) {
+			dialedServer = serverID
+			return fakeClient, nil
+		},
+	})
+	defer drv.Close()
+
+	// Reject local or empty ServerID.
+	if _, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{ServerID: "local"}); err == nil {
+		t.Fatal("expected error for local server_id")
+	}
+
+	var mu sync.Mutex
+	var events []agentsvc.SessionEvent
+	var steps []agentsvc.StepEvent
+
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:          "local-sess-1",
+		ProviderInstanceID: "codex:default",
+		ServerID:           "host:linux-gpu",
+		Cwd:                "/srv/repo",
+		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+		Profile: agentsvc.ExecutionProfile{
+			Driver:   agentsvc.DriverCodex,
+			ServerID: "host:linux-gpu",
+			Model:    "gpt-5.4",
+			Effort:   "high",
+		},
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		},
+		OnStep: func(st agentsvc.StepEvent) {
+			mu.Lock()
+			steps = append(steps, st)
+			mu.Unlock()
+		},
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+			return agentsvc.RequestDecision{
+				Action:  "allow",
+				Answers: map[string][]string{"q1": {"confirmed"}},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	if dialedServer != "host:linux-gpu" {
+		t.Fatalf("dialedServer = %q, want host:linux-gpu", dialedServer)
+	}
+	if sess.NativeThreadID() != "rsess-101" || sess.ServerID() != "host:linux-gpu" {
+		t.Fatalf("session identity = (native=%q, server=%q)", sess.NativeThreadID(), sess.ServerID())
+	}
+
+	// Switch model in session without reconnecting, then start turn.
+	if err := sess.SwitchModelInSession(context.Background(), "gpt-5.3-codex-spark", "low", "fast"); err != nil {
+		t.Fatalf("SwitchModelInSession: %v", err)
+	}
+	turnID, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID: "local-sess-1",
+		Prompt:    "Run remote GPU benchmarks",
+	})
+	if err != nil || turnID != "rturn-1" {
+		t.Fatalf("StartTurn = (%q, %v), want (rturn-1, nil)", turnID, err)
+	}
+
+	// Stream structured timeline events, unified diff, file changes, token usage, and an interactive question!
+	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+		Type:      "agent_delta",
+		SessionID: "rsess-101",
+		TurnID:    "rturn-1",
+		Delta:     "Benchmarking...",
+	})
+	exitZero := int32(0)
+	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+		Type:      "item_completed",
+		SessionID: "rsess-101",
+		TurnID:    "rturn-1",
+		ItemID:    "cmd-1",
+		Item: &agentsvc.TurnItem{
+			ID:       "cmd-1",
+			Kind:     "command",
+			Command:  "go test ./...",
+			ExitCode: &exitZero,
+			Output:   "PASS",
+		},
+	})
+	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+		Type:      "turn_diff_updated",
+		SessionID: "rsess-101",
+		TurnID:    "rturn-1",
+		Text:      "--- a/gpu.go\n+++ b/gpu.go\n@@ -1 +1 @@\n-old\n+new\n",
+	})
+	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+		Type:      "token_usage_updated",
+		SessionID: "rsess-101",
+		TurnID:    "rturn-1",
+		TokenUsage: &agentsvc.TokenUsageSnapshot{
+			TotalTokens:         420,
+			LastTurnTotalTokens: 120,
+		},
+	})
+	fakeClient.emit("rsess-101", agentsvc.SessionEvent{
+		Type:      "request_opened",
+		SessionID: "rsess-101",
+		TurnID:    "rturn-1",
+		Request: &agentsvc.PendingRequest{
+			ID:       "req-remote-7",
+			Kind:     agentsvc.PendingRequestUserInput,
+			ToolName: "AskUserQuestion",
+		},
+	})
+
+	// Confirm remote approval round-trip sent `agent.request.respond` back to remote kongd.
+	select {
+	case respParams := <-fakeClient.respond:
+		if respParams["session_id"] != "rsess-101" || respParams["request_id"] != "req-remote-7" {
+			t.Fatalf("unexpected agent.request.respond payload: %+v", respParams)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for remote approval response")
+	}
+
+	remoteSess := sess.(*Session)
+	if gotDiff := remoteSess.LatestTurnDiff(); gotDiff != "--- a/gpu.go\n+++ b/gpu.go\n@@ -1 +1 @@\n-old\n+new\n" {
+		t.Fatalf("LatestTurnDiff = %q", gotDiff)
+	}
+
+	mu.Lock()
+	if len(events) != 5 {
+		mu.Unlock()
+		t.Fatalf("events count = %d, want 5", len(events))
+	}
+	for _, ev := range events {
+		if ev.SessionID != "local-sess-1" || ev.ThreadID != "rsess-101" {
+			mu.Unlock()
+			t.Fatalf("event session remapping wrong: %+v", ev)
+		}
+	}
+	if len(steps) != 3 {
+		mu.Unlock()
+		t.Fatalf("expected 3 structured StepEvents (command, diff, token_usage), got %d: %+v", len(steps), steps)
+	}
+	mu.Unlock()
+
+	// Exercise SteerTurn, InterruptTurn, ForkSession, ListModels, ListSkills, and Close.
+	if _, steered, err := sess.SteerTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "Also profile memory"}); err != nil || !steered {
+		t.Fatalf("SteerTurn = (steered=%v, err=%v)", steered, err)
+	}
+	if err := sess.InterruptTurn(context.Background(), "rturn-1"); err != nil {
+		t.Fatalf("InterruptTurn: %v", err)
+	}
+	forkedID, err := sess.ForkSession(context.Background(), agentsvc.ProviderForkOptions{LastTurnID: "rturn-1"})
+	if err != nil || forkedID != "rsess-fork-202" {
+		t.Fatalf("ForkSession = (%q, %v), want rsess-fork-202", forkedID, err)
+	}
+	models, err := drv.ListModels(context.Background(), "remote:host:linux-gpu")
+	if err != nil || len(models) != 1 || models[0].Model != "gpt-5.4" {
+		t.Fatalf("ListModels = (%+v, %v)", models, err)
+	}
+	skills, err := drv.ListSkills(context.Background(), "/srv/repo")
+	if err != nil || len(skills) != 1 || skills[0].Name != "deploy-check" {
+		t.Fatalf("ListSkills = (%+v, %v)", skills, err)
+	}
+	if err := sess.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if sess.Alive() {
+		t.Fatal("expected Alive() == false after Close")
+	}
+}
