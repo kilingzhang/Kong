@@ -1,0 +1,840 @@
+//go:build !ios && !android
+
+package orchestrator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"kong/internal/agentsvc"
+)
+
+type mockGateway struct {
+	mu           sync.Mutex
+	gatedBySess  map[string][]string
+	gateCalls    map[string]int
+	clearCalls   map[string]int
+	notifyCounts map[string]int
+}
+
+func newMockGateway() *mockGateway {
+	return &mockGateway{
+		gatedBySess:  make(map[string][]string),
+		gateCalls:    make(map[string]int),
+		clearCalls:   make(map[string]int),
+		notifyCounts: make(map[string]int),
+	}
+}
+
+func (g *mockGateway) AttachSession(sess *agentsvc.Session) (string, string, error) {
+	return "http://127.0.0.1:0/mcp", "tok", nil
+}
+func (g *mockGateway) RevokeSession(sessionID string) {}
+func (g *mockGateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor {
+	var out []agentsvc.ToolDescriptor
+	if ExposeExitPlanMode(sess) {
+		out = append(out, ExitPlanModeDescriptor())
+	}
+	if ExposeEnterPlanMode(sess) {
+		out = append(out, EnterPlanModeDescriptor())
+	}
+	g.mu.Lock()
+	allowed, gated := g.gatedBySess[sess.ID]
+	g.mu.Unlock()
+	if !gated {
+		return out
+	}
+	var filtered []agentsvc.ToolDescriptor
+	for _, td := range out {
+		if slices.Contains(allowed, td.Name) {
+			filtered = append(filtered, td)
+		}
+	}
+	return filtered
+}
+func (g *mockGateway) GateToolsUntil(sessionID string, allowedTools []string) {
+	g.mu.Lock()
+	g.gatedBySess[sessionID] = slices.Clone(allowedTools)
+	g.gateCalls[sessionID]++
+	g.mu.Unlock()
+}
+func (g *mockGateway) ClearToolGate(sessionID string) {
+	g.mu.Lock()
+	delete(g.gatedBySess, sessionID)
+	g.clearCalls[sessionID]++
+	g.mu.Unlock()
+}
+func (g *mockGateway) NotifyToolsChanged(sessionID string) {
+	g.mu.Lock()
+	g.notifyCounts[sessionID]++
+	g.mu.Unlock()
+}
+func (g *mockGateway) IsToolGated(sessionID, toolName string) (bool, string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	allowed, ok := g.gatedBySess[sessionID]
+	if !ok {
+		return false, ""
+	}
+	if slices.Contains(allowed, toolName) {
+		return false, ""
+	}
+	return true, "soft gate active"
+}
+func (g *mockGateway) CallTool(ctx context.Context, callerSessionID, toolName string, args json.RawMessage) (json.RawMessage, error) {
+	return nil, errors.New("not implemented")
+}
+func (g *mockGateway) allowedTools(sessionID string) ([]string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	v, ok := g.gatedBySess[sessionID]
+	return slices.Clone(v), ok
+}
+func (g *mockGateway) notifyCount(sessionID string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.notifyCounts[sessionID]
+}
+func (g *mockGateway) clearCount(sessionID string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.clearCalls[sessionID]
+}
+
+type mockHost struct {
+	mu             sync.Mutex
+	sessions       map[string]agentsvc.Session
+	profiles       *agentsvc.ProfileRegistry
+	gw             *mockGateway
+	events         map[string][]agentsvc.SchedulerEventMeta
+	diff           map[string]string
+	cmds           map[string][]agentsvc.CommandSummary
+	touched        map[string][]string
+	interruptCalls map[string]int
+}
+
+func newMockHost() *mockHost {
+	return &mockHost{
+		sessions:       make(map[string]agentsvc.Session),
+		profiles:       agentsvc.NewProfileRegistry(),
+		gw:             newMockGateway(),
+		events:         make(map[string][]agentsvc.SchedulerEventMeta),
+		diff:           make(map[string]string),
+		cmds:           make(map[string][]agentsvc.CommandSummary),
+		touched:        make(map[string][]string),
+		interruptCalls: make(map[string]int),
+	}
+}
+
+func cloneSession(s agentsvc.Session) agentsvc.Session {
+	cp := s
+	cp.UserSelection = s.UserSelection.Clone()
+	cp.SideChat = s.SideChat.Clone()
+	cp.ProviderSubagent = s.ProviderSubagent.Clone()
+	cp.Schedulers = s.Schedulers.Clone()
+	cp.ProviderThreads = slices.Clone(s.ProviderThreads)
+	return cp
+}
+
+func (h *mockHost) putSession(s agentsvc.Session) {
+	h.mu.Lock()
+	h.sessions[s.ID] = cloneSession(s)
+	h.mu.Unlock()
+}
+
+func (h *mockHost) getSession(id string) agentsvc.Session {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return cloneSession(h.sessions[id])
+}
+
+func (h *mockHost) eventsFor(id string) []agentsvc.SchedulerEventMeta {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.events[id])
+}
+
+func (h *mockHost) interruptsFor(id string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.interruptCalls[id]
+}
+
+func (h *mockHost) StateDir() string { return "/tmp/mock-orc-state" }
+func (h *mockHost) FindSession(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.sessions[sessionID]
+	if !ok {
+		return agentsvc.Session{}, agentsvc.Project{}, false
+	}
+	return cloneSession(s), agentsvc.Project{ID: s.ProjectID, RootPath: "/repo"}, true
+}
+func (h *mockHost) FindSessionAny(sessionID string) (agentsvc.Session, agentsvc.Project, bool) {
+	return h.FindSession(sessionID)
+}
+func (h *mockHost) ChildSessions(parentSessionID string) []agentsvc.Session { return nil }
+func (h *mockHost) UpdateSession(sessionID string, fn func(*agentsvc.Session)) (agentsvc.Session, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.sessions[sessionID]
+	if !ok {
+		return agentsvc.Session{}, agentsvc.ErrSessionNotFound
+	}
+	cp := cloneSession(s)
+	if fn != nil {
+		fn(&cp)
+	}
+	h.sessions[sessionID] = cloneSession(cp)
+	return cloneSession(cp), nil
+}
+func (h *mockHost) ResolveProfile(slotOrID string, parent agentsvc.Session, author *agentsvc.ExecutionProfile) (agentsvc.ExecutionProfile, error) {
+	return h.profiles.Resolve(slotOrID, parent, author)
+}
+func (h *mockHost) SpawnChildSession(ctx context.Context, opts agentsvc.SpawnChildSessionOptions) (agentsvc.Session, error) {
+	return agentsvc.Session{}, errors.New("unused")
+}
+func (h *mockHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentsvc.ExecutionProfile, handoff *agentsvc.HandoffBundle) error {
+	return nil
+}
+func (h *mockHost) InterruptSession(ctx context.Context, sessionID string) error {
+	h.mu.Lock()
+	h.interruptCalls[sessionID]++
+	h.mu.Unlock()
+	return nil
+}
+func (h *mockHost) CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error {
+	return nil
+}
+func (h *mockHost) SessionDiffAndCommands(sessionID string) (string, []agentsvc.CommandSummary, []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.diff[sessionID], slices.Clone(h.cmds[sessionID]), slices.Clone(h.touched[sessionID])
+}
+func (h *mockHost) EmitSchedulerEvent(sessionID string, ev agentsvc.SchedulerEventMeta) {
+	h.mu.Lock()
+	h.events[sessionID] = append(h.events[sessionID], ev)
+	h.mu.Unlock()
+}
+func (h *mockHost) EmitSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {}
+func (h *mockHost) Gateway() agentsvc.MCPGateway                                         { return h.gw }
+func (h *mockHost) Worktrees() agentsvc.WorktreeManager                                  { return nil }
+
+func newRootSession(id string) agentsvc.Session {
+	return agentsvc.Session{
+		ID:            id,
+		ProjectID:     "proj-1",
+		Lineage:       agentsvc.SessionLineage{Kind: agentsvc.LineageKindRoot},
+		UserSelection: agentsvc.NewUserSelectionProfile(agentsvc.EngineCodex, "gpt-5.4", "medium", ""),
+		RuntimeMode:   agentsvc.RuntimeModeFullAccess,
+		Status:        "idle",
+	}
+}
+
+func int32Ptr(v int32) *int32 { return &v }
+
+func TestParseOrchestratorCommand(t *testing.T) {
+	tests := []struct {
+		name     string
+		prompt   string
+		nonText  bool
+		wantNil  bool
+		wantErr  bool
+		wantType CommandType
+		wantPlan string
+		wantExec string
+	}{
+		{name: "show", prompt: "/orc", wantType: CommandShow},
+		{name: "full name status", prompt: "/orchestrator status", wantType: CommandShow},
+		{name: "enable defaults", prompt: "/orc on", wantType: CommandEnable},
+		{name: "enable custom slots", prompt: "/orchestrator enable --planner opus-custom --executor=spark-fast", wantType: CommandEnable, wantPlan: "opus-custom", wantExec: "spark-fast"},
+		{name: "disable", prompt: "/orc off", wantType: CommandDisable},
+		{name: "force review", prompt: "/orc review", wantType: CommandForceReview},
+		{name: "not orc command", prompt: "/orchid", wantNil: true},
+		{name: "non text bypass", prompt: "/orc on", nonText: true, wantNil: true},
+		{name: "unknown subcommand", prompt: "/orc bogus", wantErr: true},
+		{name: "missing planner arg", prompt: "/orc on --planner", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseCommand(tt.prompt, tt.nonText)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got %+v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tt.wantNil {
+				if got != nil {
+					t.Fatalf("expected nil, got %+v", got)
+				}
+				return
+			}
+			if got == nil || got.Type != tt.wantType || got.PlannerSlot != tt.wantPlan || got.ExecutorSlot != tt.wantExec {
+				t.Fatalf("got %+v, want type=%q planner=%q executor=%q", got, tt.wantType, tt.wantPlan, tt.wantExec)
+			}
+		})
+	}
+}
+
+func TestPureQADirectAnswerZeroExtraSwitches(t *testing.T) {
+	ctx := context.Background()
+	host := newMockHost()
+	mod := New(host)
+
+	if mod.ID() != ModuleID || mod.Order() != agentsvc.OrderOrchestrator {
+		t.Fatalf("unexpected id=%q order=%d", mod.ID(), mod.Order())
+	}
+
+	sess := newRootSession("s-qa")
+	host.putSession(sess)
+	if err := mod.Enable(&sess, "", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+
+	plan := &agentsvc.TurnPlan{}
+	if err := mod.BeforeTurnStart(ctx, &sess, plan); err != nil {
+		t.Fatalf("BeforeTurnStart: %v", err)
+	}
+	if plan.ProfileOverride == nil || plan.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+		t.Fatalf("expected planner profile override in plan phase, got %+v", plan.ProfileOverride)
+	}
+	if !ExposeExitPlanMode(&sess) || ExposeEnterPlanMode(&sess) {
+		t.Fatal("expected only orc_exit_plan_mode exposed in plan phase")
+	}
+
+	// Planner answers pure Q&A without calling orc_exit_plan_mode.
+	act, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+		TurnID:        "t-qa",
+		Status:        "completed",
+		AssistantText: "HookChain runs Goal=10, Swarm=20, Orchestrator=30.",
+	})
+	if err != nil {
+		t.Fatalf("OnTurnSettled: %v", err)
+	}
+	if act.Kind != agentsvc.SettledLetRest {
+		t.Fatalf("expected SettledLetRest (0 extra switches) for pure Q&A, got %+v", act)
+	}
+	if got := host.getSession(sess.ID).Schedulers.Orchestrator.Phase; got != PhasePlan {
+		t.Fatalf("phase should stay plan, got %q", got)
+	}
+}
+
+func TestPlanExecuteReviewRelayAndBoundedHandoff(t *testing.T) {
+	ctx := context.Background()
+	host := newMockHost()
+	now := time.Date(2026, 11, 19, 11, 0, 0, 0, time.UTC)
+	mod := New(host, WithClock(func() time.Time { return now }))
+
+	sess := newRootSession("s-relay")
+	host.putSession(sess)
+	if err := mod.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+
+	// Wrong-phase enter_plan_mode rejected in plan phase.
+	if _, err := mod.HandleEnterPlanMode(ctx, sess.ID, json.RawMessage(`{"reason":"too early"}`)); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("expected capability_denied for orc_enter_plan_mode in plan phase, got %v", err)
+	}
+
+	// Planner invokes orc_exit_plan_mode({plan}).
+	ackRaw, err := mod.HandleExitPlanMode(ctx, sess.ID, json.RawMessage(`{"plan":"1. Add parser\n2. Run go test -race"}`))
+	if err != nil {
+		t.Fatalf("HandleExitPlanMode: %v", err)
+	}
+	var ack ControlToolAck
+	if err := json.Unmarshal(ackRaw, &ack); err != nil || !ack.Accepted || ack.NextPhase != PhaseExecute {
+		t.Fatalf("unexpected ack: %s err=%v", ackRaw, err)
+	}
+
+	// Turn settles -> P2 flips to execute, returns executor override & plan_to_exec handoff.
+	actExec, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t-plan", Status: "completed"})
+	if err != nil {
+		t.Fatalf("OnTurnSettled plan->exec: %v", err)
+	}
+	if actExec.Kind != agentsvc.SettledContinueTurn || actExec.Tier != agentsvc.TierIntraTurnPhase {
+		t.Fatalf("expected P2 SettledContinueTurn, got %+v", actExec)
+	}
+	if actExec.ProfileOverride == nil || actExec.ProfileOverride.ID != agentsvc.ProfileSlotExecutor {
+		t.Fatalf("expected executor ProfileOverride, got %+v", actExec.ProfileOverride)
+	}
+	if actExec.Handoff == nil || actExec.Handoff.Kind != "plan_to_exec" {
+		t.Fatalf("expected plan_to_exec handoff, got %+v", actExec.Handoff)
+	}
+	stored := host.getSession(sess.ID)
+	if stored.Schedulers.Orchestrator.Phase != PhaseExecute || stored.Schedulers.Orchestrator.ActivePlan != "1. Add parser\n2. Run go test -race" {
+		t.Fatalf("unexpected stored orchestrator state: %+v", stored.Schedulers.Orchestrator)
+	}
+
+	// Execute turn BeforeTurnStart injects <plan> wrapped with EXACT non-escalation notice.
+	execPlan := &agentsvc.TurnPlan{}
+	if err := mod.BeforeTurnStart(ctx, &stored, execPlan); err != nil {
+		t.Fatalf("BeforeTurnStart execute: %v", err)
+	}
+	if execPlan.ProfileOverride == nil || execPlan.ProfileOverride.ID != agentsvc.ProfileSlotExecutor {
+		t.Fatalf("expected executor override, got %+v", execPlan.ProfileOverride)
+	}
+	joined := strings.Join(execPlan.AppendContext, "\n")
+	if !strings.Contains(joined, "<plan>\n1. Add parser\n2. Run go test -race\n</plan>\n"+PlanNonEscalationNotice) {
+		t.Fatalf("missing exact <plan> + PlanNonEscalationNotice block:\n%s", joined)
+	}
+
+	// Wrong-phase exit_plan_mode rejected in execute phase.
+	if _, err := mod.HandleExitPlanMode(ctx, sess.ID, json.RawMessage(`{"plan":"illegal"}`)); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("expected capability_denied for orc_exit_plan_mode in execute phase, got %v", err)
+	}
+
+	// Simulate oversized diff (>64 KiB) and oversized stderr (>8 KiB) to verify HandoffBundle bounding.
+	host.diff[sess.ID] = strings.Repeat("a", agentsvc.MaxHandoffUnifiedDiffBytes+4096)
+	host.cmds[sess.ID] = []agentsvc.CommandSummary{
+		{Command: "go test ./...", ExitCode: 0, StderrTail: strings.Repeat("z", agentsvc.MaxHandoffCommandTailBytes+2048)},
+	}
+	host.touched[sess.ID] = []string{"parser.go"}
+
+	// Executor invokes orc_enter_plan_mode({reason}) -> P2 flips to plan_review with bounded handoff & reset counters.
+	_ = mod.OnStepObserved(ctx, &stored, agentsvc.StepEvent{ItemID: "step-1", Kind: agentsvc.StepKindFileChange})
+	if stored.Schedulers.Orchestrator.InvocationsSinceHandoff != 1 {
+		t.Fatalf("expected InvocationsSinceHandoff=1, got %d", stored.Schedulers.Orchestrator.InvocationsSinceHandoff)
+	}
+	if _, err := mod.HandleEnterPlanMode(ctx, sess.ID, json.RawMessage(`{"reason":"All parser changes and tests complete"}`)); err != nil {
+		t.Fatalf("HandleEnterPlanMode: %v", err)
+	}
+	actRev, err := mod.OnTurnSettled(ctx, &stored, agentsvc.TurnOutcome{TurnID: "t-exec", Status: "completed"})
+	if err != nil {
+		t.Fatalf("OnTurnSettled exec->review: %v", err)
+	}
+	if actRev.Kind != agentsvc.SettledContinueTurn || actRev.Tier != agentsvc.TierIntraTurnPhase {
+		t.Fatalf("expected P2 SettledContinueTurn to review, got %+v", actRev)
+	}
+	if actRev.ProfileOverride == nil || actRev.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+		t.Fatalf("expected planner ProfileOverride, got %+v", actRev.ProfileOverride)
+	}
+	if actRev.Handoff == nil || actRev.Handoff.Kind != "exec_to_review" {
+		t.Fatalf("expected exec_to_review handoff, got %+v", actRev.Handoff)
+	}
+	if len(actRev.Handoff.UnifiedDiff) > agentsvc.MaxHandoffUnifiedDiffBytes {
+		t.Fatalf("unified diff exceeded 64 KiB cap: %d", len(actRev.Handoff.UnifiedDiff))
+	}
+	if len(actRev.Handoff.RecentCommands) != 1 || len(actRev.Handoff.RecentCommands[0].StderrTail) > agentsvc.MaxHandoffCommandTailBytes {
+		t.Fatalf("command stderr tail exceeded 8 KiB cap: %+v", actRev.Handoff.RecentCommands)
+	}
+	afterReview := host.getSession(sess.ID)
+	if afterReview.Schedulers.Orchestrator.Phase != PhasePlanReview ||
+		afterReview.Schedulers.Orchestrator.InvocationsSinceHandoff != 0 ||
+		afterReview.Schedulers.Orchestrator.ConsecutiveCmdFailures != 0 {
+		t.Fatalf("expected counters reset in plan_review, got %+v", afterReview.Schedulers.Orchestrator)
+	}
+}
+
+func TestTwoFailureRuleAndSoftGateApprovalEnforcement(t *testing.T) {
+	ctx := context.Background()
+	host := newMockHost()
+	mod := New(host, WithReviewCadence(20))
+
+	sess := newRootSession("s-two-fail")
+	host.putSession(sess)
+	_ = mod.Enable(&sess, "", "")
+	// Enter execute phase.
+	_, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+		TurnID:         "t0",
+		Status:         "completed",
+		ControlSignal:  ToolExitPlanMode,
+		ControlPayload: json.RawMessage(`{"plan":"Fix failing test"}`),
+	})
+	if err != nil {
+		t.Fatalf("transition to execute: %v", err)
+	}
+
+	cur := host.getSession(sess.ID)
+	// 1st failure of `go test ./...` -> executor may self-fix (NO soft gate).
+	_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{
+		TurnID:     "t1",
+		ItemID:     "cmd-1",
+		Kind:       agentsvc.StepKindCommand,
+		Command:    "go test ./...",
+		ExitCode:   int32Ptr(1),
+		StderrTail: "FAIL TestFoo",
+	})
+	if cur.Schedulers.Orchestrator.ConsecutiveCmdFailures != 1 {
+		t.Fatalf("expected ConsecutiveCmdFailures=1, got %d", cur.Schedulers.Orchestrator.ConsecutiveCmdFailures)
+	}
+	if gated, _ := mod.SoftGateNotice(sess.ID); gated {
+		t.Fatal("1st failure must NOT engage soft gate; executor is allowed one self-fix")
+	}
+
+	// Intervening file edit + unrelated exit-0 command during self-fix must NOT clear the 1st failure.
+	_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{TurnID: "t1", ItemID: "edit-1", Kind: agentsvc.StepKindFileChange})
+	_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{TurnID: "t1", ItemID: "cmd-git", Kind: agentsvc.StepKindCommand, Command: "git status", ExitCode: int32Ptr(0)})
+	if gated, _ := mod.SoftGateNotice(sess.ID); gated {
+		t.Fatal("soft gate should still be off before 2nd failure")
+	}
+
+	// 2nd consecutive failure of the SAME command (with extra whitespace normalized) -> mandatory handback!
+	_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{
+		TurnID:     "t1",
+		ItemID:     "cmd-2",
+		Kind:       agentsvc.StepKindCommand,
+		Command:    "go   test  ./...",
+		ExitCode:   int32Ptr(1),
+		StderrTail: "FAIL TestFoo again",
+	})
+	if cur.Schedulers.Orchestrator.ConsecutiveCmdFailures != 2 {
+		t.Fatalf("expected ConsecutiveCmdFailures=2, got %d", cur.Schedulers.Orchestrator.ConsecutiveCmdFailures)
+	}
+	gated, notice := mod.SoftGateNotice(sess.ID)
+	if !gated || !strings.Contains(notice, "Do not attempt a 3rd fix") || !strings.Contains(notice, ToolEnterPlanMode) {
+		t.Fatalf("expected 2-failure mandatory handback notice, got gated=%v notice=%q", gated, notice)
+	}
+	allowed, gwGated := host.gw.allowedTools(sess.ID)
+	if !gwGated || !slices.Equal(allowed, []string{ToolEnterPlanMode}) {
+		t.Fatalf("expected gateway GateToolsUntil([orc_enter_plan_mode]), got gated=%v allowed=%v", gwGated, allowed)
+	}
+
+	// Verify two_failure_escalation event emitted and subprocess was NOT hard-killed.
+	if host.interruptsFor(sess.ID) != 0 {
+		t.Fatalf("must not hard-kill subprocess on 2-failure soft gate, got %d interrupts", host.interruptsFor(sess.ID))
+	}
+	events := host.eventsFor(sess.ID)
+	foundEsc := false
+	for _, ev := range events {
+		if ev.EventKind == EventKindTwoFailureEscalation {
+			foundEsc = true
+		}
+	}
+	if !foundEsc {
+		t.Fatalf("expected two_failure_escalation event, got %+v", events)
+	}
+
+	// OnApprovalRequest synchronously denies 3rd fix attempts (tools, commands, file changes).
+	denyEdit, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentsvc.PendingRequestFileChange, ToolName: "write_file"})
+	if denyEdit.Action != agentsvc.ApprovalDeny {
+		t.Fatalf("expected ApprovalDeny for write_file under soft gate, got %+v", denyEdit)
+	}
+	denyCmd, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentsvc.PendingRequestCommandExecution, Command: "go test ./..."})
+	if denyCmd.Action != agentsvc.ApprovalDeny {
+		t.Fatalf("expected ApprovalDeny for shell command under soft gate, got %+v", denyCmd)
+	}
+
+	// OnApprovalRequest MUST allow orc_enter_plan_mode AND MUST NEVER deny IsUserInput (AskUserQuestion)!
+	allowEnter, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentsvc.PendingRequestDynamicToolCall, ToolName: ToolEnterPlanMode})
+	if allowEnter.Action != agentsvc.ApprovalPassThrough {
+		t.Fatalf("expected orc_enter_plan_mode allowed under soft gate, got %+v", allowEnter)
+	}
+	allowAsk, _ := mod.OnApprovalRequest(ctx, &cur, agentsvc.ApprovalRequest{Kind: agentsvc.PendingRequestUserInput, ToolName: "AskUserQuestion", IsUserInput: true})
+	if allowAsk.Action != agentsvc.ApprovalPassThrough {
+		t.Fatalf("AskUserQuestion (IsUserInput) must NEVER be denied under soft gate, got %+v", allowAsk)
+	}
+}
+
+func TestCommandPassResetsFailureCounter(t *testing.T) {
+	ctx := context.Background()
+	host := newMockHost()
+	mod := New(host, WithReviewCadence(20))
+
+	sess := newRootSession("s-reset")
+	host.putSession(sess)
+	_ = mod.Enable(&sess, "", "")
+	_, _ = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+		TurnID:         "t0",
+		Status:         "completed",
+		ControlSignal:  ToolExitPlanMode,
+		ControlPayload: json.RawMessage(`{"plan":"Test reset"}`),
+	})
+	cur := host.getSession(sess.ID)
+
+	// Fail once -> pass -> fail once again: should remain 1, never triggering 2-failure escalation.
+	_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "c1", Kind: agentsvc.StepKindCommand, Command: "go test ./pkg", ExitCode: int32Ptr(1)})
+	_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "c2", Kind: agentsvc.StepKindCommand, Command: "go test ./pkg", ExitCode: int32Ptr(0)})
+	if cur.Schedulers.Orchestrator.ConsecutiveCmdFailures != 0 {
+		t.Fatalf("expected failure counter reset on exit 0, got %d", cur.Schedulers.Orchestrator.ConsecutiveCmdFailures)
+	}
+	_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "c3", Kind: agentsvc.StepKindCommand, Command: "go test ./pkg", ExitCode: int32Ptr(1)})
+	if cur.Schedulers.Orchestrator.ConsecutiveCmdFailures != 1 {
+		t.Fatalf("expected failure counter=1 after reset, got %d", cur.Schedulers.Orchestrator.ConsecutiveCmdFailures)
+	}
+	if gated, _ := mod.SoftGateNotice(sess.ID); gated {
+		t.Fatal("should not soft-gate after reset + single failure")
+	}
+}
+
+func TestCadenceAndUserInterjectionSoftGateWithoutHardKill(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("review cadence engages [plan review due] soft gate", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithReviewCadence(3))
+		sess := newRootSession("s-cadence")
+		host.putSession(sess)
+		_ = mod.Enable(&sess, "", "")
+		_, _ = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+			TurnID:         "t0",
+			Status:         "completed",
+			ControlSignal:  ToolExitPlanMode,
+			ControlPayload: json.RawMessage(`{"plan":"Long task"}`),
+		})
+		cur := host.getSession(sess.ID)
+
+		// Same ItemID twice should count as only 1 invocation.
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "i1", Kind: agentsvc.StepKindToolCall, ToolName: "read_file"})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "i1", Kind: agentsvc.StepKindToolCall, ToolName: "read_file"})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "i2", Kind: agentsvc.StepKindFileChange})
+		if gated, _ := mod.SoftGateNotice(sess.ID); gated {
+			t.Fatal("should not engage cadence soft gate at 2/3")
+		}
+
+		// 3rd unique invocation hits cadence=3.
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "i3", Kind: agentsvc.StepKindFileChange})
+		gated, notice := mod.SoftGateNotice(sess.ID)
+		if !gated || !strings.Contains(notice, PlanReviewDueMarker) {
+			t.Fatalf("expected [plan review due] soft gate at cadence=3, got gated=%v notice=%q", gated, notice)
+		}
+		if host.interruptsFor(sess.ID) != 0 {
+			t.Fatal("cadence soft gate must never call InterruptSession")
+		}
+	})
+
+	t.Run("mid-run user interjection engages [plan review due] and forwards UserQueuedDelta", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithReviewCadence(12))
+		sess := newRootSession("s-interject")
+		host.putSession(sess)
+		_ = mod.Enable(&sess, "", "")
+		_, _ = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+			TurnID:         "t0",
+			Status:         "completed",
+			ControlSignal:  ToolExitPlanMode,
+			ControlPayload: json.RawMessage(`{"plan":"Implement feature A"}`),
+		})
+
+		mod.NotifyUserInterjection(sess.ID, "Also preserve backwards compatibility with v1 flags")
+		if host.interruptsFor(sess.ID) != 0 {
+			t.Fatal("NotifyUserInterjection must NOT hard-kill subprocesses")
+		}
+		gated, notice := mod.SoftGateNotice(sess.ID)
+		if !gated || !strings.Contains(notice, PlanReviewDueMarker) {
+			t.Fatalf("expected [plan review due] notice, got gated=%v notice=%q", gated, notice)
+		}
+		allowed, gwGated := host.gw.allowedTools(sess.ID)
+		if !gwGated || !slices.Equal(allowed, []string{ToolEnterPlanMode}) {
+			t.Fatalf("expected GateToolsUntil([orc_enter_plan_mode]), got gated=%v allowed=%v", gwGated, allowed)
+		}
+
+		// BeforeTurnStart while still gated propagates AllowedTools and [plan review due].
+		cur := host.getSession(sess.ID)
+		tp := &agentsvc.TurnPlan{}
+		_ = mod.BeforeTurnStart(ctx, &cur, tp)
+		if !slices.Equal(tp.AllowedTools, []string{ToolEnterPlanMode}) {
+			t.Fatalf("expected AllowedTools=[orc_enter_plan_mode], got %v", tp.AllowedTools)
+		}
+		if !strings.Contains(strings.Join(tp.AppendContext, "\n"), PlanReviewDueMarker) {
+			t.Fatalf("expected [plan review due] in AppendContext: %v", tp.AppendContext)
+		}
+
+		// Handback to planner forwards UserQueuedDelta and clears gate.
+		act, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
+			TurnID:         "t1",
+			Status:         "completed",
+			ControlSignal:  ToolEnterPlanMode,
+			ControlPayload: json.RawMessage(`{"reason":"Paused for user follow-up"}`),
+		})
+		if err != nil {
+			t.Fatalf("OnTurnSettled: %v", err)
+		}
+		if act.Handoff == nil || !slices.Contains(act.Handoff.UserQueuedDelta, "Also preserve backwards compatibility with v1 flags") {
+			t.Fatalf("expected UserQueuedDelta in handoff, got %+v", act.Handoff)
+		}
+		if gatedAfter, _ := mod.SoftGateNotice(sess.ID); gatedAfter {
+			t.Fatal("soft gate should be cleared after handback")
+		}
+	})
+}
+
+func TestLiveDisablementAndCoordinatorPassthrough(t *testing.T) {
+	ctx := context.Background()
+	host := newMockHost()
+	mod := New(host)
+
+	sess := newRootSession("s-disable")
+	origSelection := sess.UserSelection.Clone()
+	host.putSession(sess)
+
+	// Enable, move to execute, engage ForceReview soft gate, then Disable live!
+	if err := mod.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	_, _ = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+		TurnID:         "t1",
+		Status:         "completed",
+		ControlSignal:  ToolExitPlanMode,
+		ControlPayload: json.RawMessage(`{"plan":"Do work"}`),
+	})
+	cur := host.getSession(sess.ID)
+	if err := mod.ForceReview(&cur); err != nil {
+		t.Fatalf("ForceReview: %v", err)
+	}
+	if gated, _ := mod.SoftGateNotice(sess.ID); !gated {
+		t.Fatal("expected ForceReview in execute phase to engage soft gate")
+	}
+
+	// Disable restores single-model UserSelection cleanly with zero overrides and zero soft gates.
+	if err := mod.Disable(&cur); err != nil {
+		t.Fatalf("Disable: %v", err)
+	}
+	after := host.getSession(sess.ID)
+	if after.Schedulers.Orchestrator != nil {
+		t.Fatalf("expected Orchestrator=nil after Disable, got %+v", after.Schedulers.Orchestrator)
+	}
+	if after.UserSelection.Model != origSelection.Model || after.UserSelection.Driver != origSelection.Driver || after.UserSelection.Effort != origSelection.Effort {
+		t.Fatalf("UserSelection was mutated: got %+v want %+v", after.UserSelection, origSelection)
+	}
+	if gated, _ := mod.SoftGateNotice(sess.ID); gated {
+		t.Fatal("soft gate must be cleared on Disable")
+	}
+	plan := &agentsvc.TurnPlan{}
+	if err := mod.BeforeTurnStart(ctx, &after, plan); err != nil {
+		t.Fatalf("BeforeTurnStart after disable: %v", err)
+	}
+	if plan.ProfileOverride != nil || len(plan.AppendContext) != 0 || len(plan.AllowedTools) != 0 {
+		t.Fatalf("disabled orchestrator must produce zero overrides/context/gates, got %+v", plan)
+	}
+
+	// CoordinatorPassthrough yields immediately even when Orchestrator is enabled.
+	passSess := newRootSession("s-passthrough")
+	passSess.Schedulers.Swarm = &agentsvc.SwarmBinding{
+		SwarmID:                "sw-1",
+		MemberName:             "coordinator",
+		CoordinatorPassthrough: true,
+	}
+	host.putSession(passSess)
+	_ = mod.Enable(&passSess, "", "")
+	passCur := host.getSession(passSess.ID)
+	passPlan := &agentsvc.TurnPlan{}
+	if err := mod.BeforeTurnStart(ctx, &passCur, passPlan); err != nil {
+		t.Fatalf("BeforeTurnStart passthrough: %v", err)
+	}
+	if passPlan.ProfileOverride != nil || len(passPlan.AppendContext) != 0 {
+		t.Fatalf("CoordinatorPassthrough must yield immediately, got %+v", passPlan)
+	}
+	if ExposeExitPlanMode(&passCur) || ExposeEnterPlanMode(&passCur) {
+		t.Fatal("orchestrator control tools must not be exposed under CoordinatorPassthrough")
+	}
+}
+
+func TestOrchestratorConcurrentRaceSafety(t *testing.T) {
+	ctx := context.Background()
+	host := newMockHost()
+	mod := New(host, WithReviewCadence(4))
+
+	const workers = 6
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		sessID := fmt.Sprintf("orc-race-%d", i)
+		sess := newRootSession(sessID)
+		host.putSession(sess)
+		if err := mod.Enable(&sess, "", ""); err != nil {
+			t.Fatalf("Enable %s: %v", sessID, err)
+		}
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			cur := host.getSession(id)
+			plan := &agentsvc.TurnPlan{}
+			_ = mod.BeforeTurnStart(ctx, &cur, plan)
+			_, _ = mod.HandleExitPlanMode(ctx, id, json.RawMessage(`{"plan":"Concurrent plan"}`))
+			_, _ = mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed"})
+
+			execSess := host.getSession(id)
+			var inner sync.WaitGroup
+			for j := 0; j < 5; j++ {
+				inner.Add(1)
+				go func(stepIdx int) {
+					defer inner.Done()
+					snap := host.getSession(id)
+					_ = mod.OnStepObserved(ctx, &snap, agentsvc.StepEvent{
+						TurnID:   "t2",
+						ItemID:   fmt.Sprintf("item-%d", stepIdx),
+						Kind:     agentsvc.StepKindCommand,
+						Command:  "go test ./...",
+						ExitCode: int32Ptr(1),
+					})
+					_, _ = mod.OnApprovalRequest(ctx, &snap, agentsvc.ApprovalRequest{ToolName: "write_file"})
+					mod.NotifyUserInterjection(id, fmt.Sprintf("note %d", stepIdx))
+				}(j)
+			}
+			inner.Wait()
+
+			_, _ = mod.HandleEnterPlanMode(ctx, id, json.RawMessage(`{"reason":"Handing back"}`))
+			execSess = host.getSession(id)
+			_, _ = mod.OnTurnSettled(ctx, &execSess, agentsvc.TurnOutcome{TurnID: "t2", Status: "completed"})
+		}(sessID)
+	}
+	wg.Wait()
+
+	for i := 0; i < workers; i++ {
+		sessID := fmt.Sprintf("orc-race-%d", i)
+		got := host.getSession(sessID)
+		if got.Schedulers.Orchestrator == nil || got.Schedulers.Orchestrator.Phase != PhasePlanReview {
+			t.Fatalf("session %s expected plan_review, got %+v", sessID, got.Schedulers.Orchestrator)
+		}
+	}
+}
+
+func TestInterruptedPendingSignalClearedAndSoftGateAutoHandback(t *testing.T) {
+	ctx := context.Background()
+	host := newMockHost()
+	mod := New(host, WithReviewCadence(12))
+
+	sess := newRootSession("s-int-clear")
+	host.putSession(sess)
+	_ = mod.Enable(&sess, "", "")
+
+	// Planner calls orc_exit_plan_mode, then user interrupts the turn -> pending transition must be discarded.
+	if _, err := mod.HandleExitPlanMode(ctx, sess.ID, json.RawMessage(`{"plan":"Aborted plan"}`)); err != nil {
+		t.Fatalf("HandleExitPlanMode: %v", err)
+	}
+	actInt, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t1", Status: "interrupted"})
+	if err != nil || actInt.Kind != agentsvc.SettledLetRest {
+		t.Fatalf("expected SettledLetRest on interrupted turn, got %+v err=%v", actInt, err)
+	}
+	// Subsequent Q&A turn without calling orc_exit_plan_mode must NOT fire the stale aborted plan.
+	actQA, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{TurnID: "t2", Status: "completed", AssistantText: "Just answering."})
+	if err != nil || actQA.Kind != agentsvc.SettledLetRest {
+		t.Fatalf("stale pending transition leaked after interrupt: got %+v err=%v", actQA, err)
+	}
+
+	// Move into execute, send two interjections, and verify auto-handback if executor settles without explicit tool call.
+	_, err = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+		TurnID:         "t3",
+		Status:         "completed",
+		ControlSignal:  ToolExitPlanMode,
+		ControlPayload: json.RawMessage(`{"plan":"Execute step"}`),
+	})
+	if err != nil {
+		t.Fatalf("enter execute: %v", err)
+	}
+	notifsBefore := host.gw.notifyCount(sess.ID)
+	mod.NotifyUserInterjection(sess.ID, "First follow-up")
+	mod.NotifyUserInterjection(sess.ID, "Second follow-up")
+	if got := host.gw.notifyCount(sess.ID) - notifsBefore; got != 1 {
+		t.Fatalf("expected single NotifyToolsChanged on repeated interjections while already gated, got %d", got)
+	}
+
+	cur := host.getSession(sess.ID)
+	actAuto, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{TurnID: "t4", Status: "completed"})
+	if err != nil || actAuto.Kind != agentsvc.SettledContinueTurn || actAuto.ProfileOverride == nil || actAuto.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+		t.Fatalf("expected soft-gate auto-handback to planner, got %+v err=%v", actAuto, err)
+	}
+	if actAuto.Handoff == nil || len(actAuto.Handoff.UserQueuedDelta) != 2 {
+		t.Fatalf("expected both queued user interjections in handoff, got %+v", actAuto.Handoff)
+	}
+}
