@@ -512,6 +512,15 @@ func (m *Module) handleAdd(ctx context.Context, caller callerIdentity, args Mana
 			Text:            briefText,
 		}, false)
 		if err != nil {
+			_, _ = m.board.UpdateMember(caller.swarmID, rec.Name, func(mr *MemberRecord) error {
+				mr.Killed = true
+				mr.WorktreeLeaseID = ""
+				return nil
+			})
+			_ = m.host.CloseChildSession(ctx, childSess.ID, true)
+			if leaseID != "" && wtMgr != nil {
+				_ = wtMgr.Release(ctx, leaseID, true)
+			}
 			return ManageResult{}, err
 		}
 		seqs = append(seqs, msg.Seq)
@@ -557,7 +566,7 @@ func (m *Module) resolveAuthorForVerifier(caller callerIdentity, explicitAuthor 
 	if name := strings.TrimSpace(explicitAuthor); name != "" {
 		if rec, found, err := m.board.FindMember(caller.swarmID, name); err == nil && found {
 			prof := rec.Profile.Clone()
-			if sess, _, ok := m.host.FindSession(rec.SessionID); ok {
+			if sess, _, ok := m.host.FindSession(rec.SessionID); ok && hasProfileIdentity(sess.UserSelection) {
 				prof = sess.UserSelection.Clone()
 			}
 			return &prof, rec.SessionID
@@ -585,7 +594,7 @@ func (m *Module) resolveAuthorForVerifier(caller callerIdentity, explicitAuthor 
 		}
 		if best != nil {
 			prof := best.Profile.Clone()
-			if sess, _, ok := m.host.FindSession(best.SessionID); ok {
+			if sess, _, ok := m.host.FindSession(best.SessionID); ok && hasProfileIdentity(sess.UserSelection) {
 				prof = sess.UserSelection.Clone()
 			}
 			return &prof, best.SessionID
@@ -593,6 +602,12 @@ func (m *Module) resolveAuthorForVerifier(caller callerIdentity, explicitAuthor 
 	}
 	prof := caller.session.UserSelection.Clone()
 	return &prof, caller.session.ID
+}
+
+func hasProfileIdentity(p agentsvc.ExecutionProfile) bool {
+	return strings.TrimSpace(p.Driver) != "" ||
+		strings.TrimSpace(p.ProviderInstanceID) != "" ||
+		strings.TrimSpace(p.Model) != ""
 }
 
 func (m *Module) handleKill(ctx context.Context, caller callerIdentity, args ManageArgs) (ManageResult, error) {

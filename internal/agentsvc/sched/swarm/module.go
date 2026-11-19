@@ -34,6 +34,7 @@ type verifyFailureState struct {
 	consecutive   int
 	lastFailedCmd string
 	lastStderr    string
+	seenItemIDs   map[string]bool
 }
 
 type waitSubscription struct {
@@ -229,7 +230,6 @@ func (m *Module) EndCollaboration(ctx context.Context, coordSessionID string) er
 	}
 
 	swarmID := coordSess.Schedulers.Swarm.SwarmID
-	priorOrcOn := coordSess.Schedulers.Swarm.PriorOrchestratorOn
 
 	members, _ := m.board.Members(swarmID)
 
@@ -286,19 +286,10 @@ func (m *Module) EndCollaboration(ctx context.Context, coordSessionID string) er
 		if s.Lineage.Role == agentsvc.SessionRoleCoordinator {
 			s.Lineage.Role = ""
 		}
-		if savedOrc != nil {
+		// Only restore saved Orchestrator metadata when Orchestrator is still enabled on the session;
+		// never resurrect an Orchestrator the user explicitly disabled mid-swarm.
+		if s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled && savedOrc != nil {
 			s.Schedulers.Orchestrator = savedOrc.Clone()
-		} else if priorOrcOn {
-			if s.Schedulers.Orchestrator == nil {
-				s.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
-					Enabled:      true,
-					Phase:        "plan",
-					PlannerSlot:  agentsvc.ProfileSlotPlanner,
-					ExecutorSlot: agentsvc.ProfileSlotExecutor,
-				}
-			} else {
-				s.Schedulers.Orchestrator.Enabled = true
-			}
 		}
 	})
 	if err != nil {
@@ -429,9 +420,21 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 		return nil
 	}
 
+	itemID := strings.TrimSpace(step.ItemID)
+
 	if *step.ExitCode == 0 {
 		m.mu.Lock()
 		if st := m.failureTrack[s.ID]; st != nil {
+			if itemID != "" {
+				if st.seenItemIDs == nil {
+					st.seenItemIDs = make(map[string]bool)
+				}
+				if st.seenItemIDs[itemID] {
+					m.mu.Unlock()
+					return nil
+				}
+				st.seenItemIDs[itemID] = true
+			}
 			if isVerificationCommand(normCmd) || normCmd == st.lastFailedCmd {
 				st.consecutive = 0
 				st.lastFailedCmd = ""
@@ -450,8 +453,18 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 	m.mu.Lock()
 	st := m.failureTrack[s.ID]
 	if st == nil {
-		st = &verifyFailureState{}
+		st = &verifyFailureState{seenItemIDs: make(map[string]bool)}
 		m.failureTrack[s.ID] = st
+	}
+	if itemID != "" {
+		if st.seenItemIDs == nil {
+			st.seenItemIDs = make(map[string]bool)
+		}
+		if st.seenItemIDs[itemID] {
+			m.mu.Unlock()
+			return nil
+		}
+		st.seenItemIDs[itemID] = true
 	}
 	st.consecutive++
 	st.lastFailedCmd = normCmd
@@ -546,25 +559,9 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 		}
 	}
 
-	unread, _, err := m.board.UnreadMentionsFor(swarmID, member, lastReadSeq)
+	unread, err := m.unreadWakeMessagesFor(swarmID, member, lastReadSeq)
 	if err != nil {
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
-	}
-
-	// Also honor an active mentions_only=false wait subscription if non-mention posts arrived.
-	if sub, ok := m.getWaiter(swarmID, member.Name); ok && !sub.mentionsOnly {
-		allNew, _, _, err := m.board.ReadMessagesSince(swarmID, max(lastReadSeq, sub.since), DefaultReadLimit)
-		if err == nil {
-			var filtered []agentsvc.SwarmBoardMessage
-			for _, msg := range allNew {
-				if !strings.EqualFold(msg.Sender, member.Name) {
-					filtered = append(filtered, msg)
-				}
-			}
-			if len(filtered) > len(unread) {
-				unread = filtered
-			}
-		}
 	}
 
 	if len(unread) == 0 {
@@ -671,27 +668,31 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 		derivedByName[strings.ToLower(ms.Name)] = ms
 	}
 
-	// First check the just-idled session itself for a sleep-boundary race mention (arrived between
-	// P3 ParkGuard returning SettledLetRest and Status flipping to idle) even if siblings are still running.
+	// First check the just-idled session itself for a sleep-boundary race mention or mentions_only=false
+	// wait post (arrived between P3 ParkGuard returning SettledLetRest and Status flipping to idle)
+	// even if siblings are still running.
 	if outcome.Status != "interrupted" && outcome.Status != "failed" {
 		if selfMember, found, mErr := m.board.FindMemberBySession(swarmID, s.ID); mErr == nil && found && !selfMember.Killed {
 			selfDerived := derivedByName[strings.ToLower(selfMember.Name)].DerivedStatus
 			selfRT := m.memberRuntimeLookup(selfMember)
 			if selfDerived != StatusDone && (!selfRT.Found || (selfRT.Status != "running" && selfRT.PendingCount == 0 && selfRT.Status != "error" && selfRT.Status != "archived")) {
-				if unread, _, uErr := m.board.UnreadMentionsFor(swarmID, selfMember, selfRT.LastReadSeq); uErr == nil && len(unread) > 0 {
+				if unread, uErr := m.unreadWakeMessagesFor(swarmID, selfMember, selfRT.LastReadSeq); uErr == nil && len(unread) > 0 {
 					maxSeq := unread[len(unread)-1].Seq
-					if m.tryClaimP4Wake(swarmID, selfMember.Name, maxSeq) {
+					if prevSeq, ok := m.tryClaimP4Wake(swarmID, selfMember.Name, maxSeq); ok {
 						wakePrompt, _ := formatUnreadMentionWake(selfMember.Name, unread)
 						if err := m.host.WakeSession(ctx, selfMember.SessionID, wakePrompt, nil, nil); err == nil {
+							m.clearWaiter(swarmID, selfMember.Name)
 							m.host.EmitSchedulerEvent(selfMember.SessionID, agentsvc.SchedulerEventMeta{
 								Module:      ModuleID,
 								EventKind:   "deadlock_wake",
 								Title:       fmt.Sprintf("Sleep-boundary recovery woke @%s", selfMember.Name),
-								Detail:      fmt.Sprintf("Delivered missed board mention through #%d", maxSeq),
+								Detail:      fmt.Sprintf("Delivered missed board message through #%d", maxSeq),
 								TargetSeq:   maxSeq,
 								CreatedAtMs: m.nowFn().UnixMilli(),
 							})
 							return nil
+						} else {
+							m.rollbackP4Wake(swarmID, selfMember.Name, maxSeq, prevSeq)
 						}
 					}
 				}
@@ -748,7 +749,7 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 		return nil
 	}
 
-	// 1. Recoverable deadlock: wake any healthy non-killed, non-done member that has missed unread mentions.
+	// 1. Recoverable deadlock: wake any healthy non-killed, non-done member that has missed unread messages.
 	for _, rec := range members {
 		if rec.Killed {
 			continue
@@ -760,26 +761,29 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 		if rt.Found && (rt.Status == "error" || rt.Status == "archived") {
 			continue
 		}
-		unread, _, err := m.board.UnreadMentionsFor(swarmID, rec, rt.LastReadSeq)
+		unread, err := m.unreadWakeMessagesFor(swarmID, rec, rt.LastReadSeq)
 		if err != nil || len(unread) == 0 {
 			continue
 		}
 		maxSeq := unread[len(unread)-1].Seq
-		if !m.tryClaimP4Wake(swarmID, rec.Name, maxSeq) {
+		prevSeq, ok := m.tryClaimP4Wake(swarmID, rec.Name, maxSeq)
+		if !ok {
 			continue
 		}
 		wakePrompt, _ := formatUnreadMentionWake(rec.Name, unread)
 		if err := m.host.WakeSession(ctx, rec.SessionID, wakePrompt, nil, nil); err == nil {
+			m.clearWaiter(swarmID, rec.Name)
 			m.host.EmitSchedulerEvent(rec.SessionID, agentsvc.SchedulerEventMeta{
 				Module:      ModuleID,
 				EventKind:   "deadlock_wake",
 				Title:       fmt.Sprintf("Deadlock recovery woke @%s", rec.Name),
-				Detail:      fmt.Sprintf("Delivered missed board mention through #%d", maxSeq),
+				Detail:      fmt.Sprintf("Delivered missed board message through #%d", maxSeq),
 				TargetSeq:   maxSeq,
 				CreatedAtMs: m.nowFn().UnixMilli(),
 			})
 			return nil
 		}
+		m.rollbackP4Wake(swarmID, rec.Name, maxSeq, prevSeq)
 	}
 
 	// 2. Recoverable deadlock: all workers finished [done] without tagging @coordinator, and Coordinator is idle.
@@ -792,18 +796,22 @@ func (m *Module) OnSessionIdle(ctx context.Context, s *agentsvc.Session, outcome
 					maxDoneSeq = ms.LastSeq
 				}
 			}
-			if maxDoneSeq > coordRT.LastReadSeq && m.tryClaimP4Wake(swarmID, coord.Name, maxDoneSeq) {
-				wakePrompt := fmt.Sprintf("All Swarm workers have posted [done] (latest #%d). Review the board results and complete or conclude the Swarm.", maxDoneSeq)
-				if err := m.host.WakeSession(ctx, coord.SessionID, wakePrompt, nil, nil); err == nil {
-					m.host.EmitSchedulerEvent(coord.SessionID, agentsvc.SchedulerEventMeta{
-						Module:      ModuleID,
-						EventKind:   "deadlock_wake",
-						Title:       "Deadlock recovery woke @coordinator",
-						Detail:      fmt.Sprintf("All workers completed through #%d", maxDoneSeq),
-						TargetSeq:   maxDoneSeq,
-						CreatedAtMs: m.nowFn().UnixMilli(),
-					})
-					return nil
+			if maxDoneSeq > coordRT.LastReadSeq {
+				if prevSeq, ok := m.tryClaimP4Wake(swarmID, coord.Name, maxDoneSeq); ok {
+					wakePrompt := fmt.Sprintf("All Swarm workers have posted [done] (latest #%d). Review the board results and complete or conclude the Swarm.", maxDoneSeq)
+					if err := m.host.WakeSession(ctx, coord.SessionID, wakePrompt, nil, nil); err == nil {
+						m.clearWaiter(swarmID, coord.Name)
+						m.host.EmitSchedulerEvent(coord.SessionID, agentsvc.SchedulerEventMeta{
+							Module:      ModuleID,
+							EventKind:   "deadlock_wake",
+							Title:       "Deadlock recovery woke @coordinator",
+							Detail:      fmt.Sprintf("All workers completed through #%d", maxDoneSeq),
+							TargetSeq:   maxDoneSeq,
+							CreatedAtMs: m.nowFn().UnixMilli(),
+						})
+						return nil
+					}
+					m.rollbackP4Wake(swarmID, coord.Name, maxDoneSeq, prevSeq)
 				}
 			}
 		}
@@ -954,15 +962,62 @@ func (m *Module) clearWaiter(swarmID, memberName string) {
 	}
 }
 
-func (m *Module) tryClaimP4Wake(swarmID, memberName string, seq int64) bool {
+func (m *Module) unreadWakeMessagesFor(swarmID string, member MemberRecord, lastReadSeq int64) ([]agentsvc.SwarmBoardMessage, error) {
+	unread, _, err := m.board.UnreadMentionsFor(swarmID, member, lastReadSeq)
+	if err != nil {
+		return nil, err
+	}
+	sub, ok := m.getWaiter(swarmID, member.Name)
+	if !ok || sub.mentionsOnly {
+		return unread, nil
+	}
+	allNew, _, _, err := m.board.ReadMessagesSince(swarmID, max(lastReadSeq, sub.since), DefaultReadLimit)
+	if err != nil || len(allNew) == 0 {
+		return unread, nil
+	}
+	bySeq := make(map[int64]agentsvc.SwarmBoardMessage, len(unread)+len(allNew))
+	for _, msg := range unread {
+		bySeq[msg.Seq] = msg
+	}
+	for _, msg := range allNew {
+		if !strings.EqualFold(msg.Sender, member.Name) {
+			bySeq[msg.Seq] = msg
+		}
+	}
+	if len(bySeq) == len(unread) {
+		return unread, nil
+	}
+	merged := make([]agentsvc.SwarmBoardMessage, 0, len(bySeq))
+	for _, msg := range bySeq {
+		merged = append(merged, msg)
+	}
+	sort.Slice(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
+	return merged, nil
+}
+
+func (m *Module) tryClaimP4Wake(swarmID, memberName string, seq int64) (prev int64, claimed bool) {
 	key := strings.ToLower(swarmID) + "\x00" + strings.ToLower(memberName)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if seq <= m.p4WakeWatermark[key] {
-		return false
+	prev = m.p4WakeWatermark[key]
+	if seq <= prev {
+		return prev, false
 	}
 	m.p4WakeWatermark[key] = seq
-	return true
+	return prev, true
+}
+
+func (m *Module) rollbackP4Wake(swarmID, memberName string, claimedSeq, prevSeq int64) {
+	key := strings.ToLower(swarmID) + "\x00" + strings.ToLower(memberName)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.p4WakeWatermark[key] == claimedSeq {
+		if prevSeq == 0 {
+			delete(m.p4WakeWatermark, key)
+		} else {
+			m.p4WakeWatermark[key] = prevSeq
+		}
+	}
 }
 
 func (m *Module) tryClaimP4Alert(swarmID string, headSeq int64, reason string) bool {

@@ -186,6 +186,7 @@ type mockSchedulerHost struct {
 	files       map[string][]string
 	wakes       []wakeCall
 	onWake      func(sessionID, prompt string)
+	wakeErrFn   func(sessionID, prompt string) error
 	interrupts  []string
 	closed      []string
 	schedEvents map[string][]agentsvc.SchedulerEventMeta
@@ -314,6 +315,14 @@ func (h *mockSchedulerHost) SpawnChildSession(ctx context.Context, opts agentsvc
 }
 
 func (h *mockSchedulerHost) WakeSession(ctx context.Context, sessionID, prompt string, override *agentsvc.ExecutionProfile, handoff *agentsvc.HandoffBundle) error {
+	h.mu.Lock()
+	errFn := h.wakeErrFn
+	h.mu.Unlock()
+	if errFn != nil {
+		if err := errFn(sessionID, prompt); err != nil {
+			return err
+		}
+	}
 	h.mu.Lock()
 	var ovCopy *agentsvc.ExecutionProfile
 	if override != nil {

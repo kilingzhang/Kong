@@ -721,7 +721,11 @@ func deriveSnapshotLocked(sd *swarmData, runtimeLookup func(MemberRecord) Member
 				continue
 			}
 			if MatchesMention(msg.Mentions, name, memberChannels[name], sd.plan) {
-				lastAssignedSeq[name] = msg.Seq
+				// Peer [done] broadcasts (e.g. "@all [done]") notify completion and must not reopen
+				// already-finished workers back to idle/pending work.
+				if !msg.Done || rec.Role == agentsvc.SessionRoleCoordinator {
+					lastAssignedSeq[name] = msg.Seq
+				}
 				if sender == agentsvc.SessionRoleCoordinator {
 					lastCoordReplyTo[name] = msg.Seq
 				}
@@ -992,6 +996,42 @@ func trimDeltaMetadataToBudget(delta *agentsvc.SwarmBoardDelta, limit int) {
 		return
 	}
 	delta.WaitingOnCoordinator = nil
+	if sz, ok := marshaledSize(*delta); ok && sz <= limit {
+		return
+	}
+	if delta.NeedsYouReason != "" {
+		truncateNeedsYouReasonToBudget(delta, limit)
+	}
+}
+
+func truncateNeedsYouReasonToBudget(delta *agentsvc.SwarmBoardDelta, limit int) {
+	full := delta.NeedsYouReason
+	delta.NeedsYouReason = ""
+	if sz, ok := marshaledSize(*delta); !ok || sz > limit {
+		return
+	}
+	const suffix = "...[truncated]"
+	lo, hi := 0, len(full)
+	best := ""
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		cand := full
+		if mid < len(full) {
+			if mid > len(suffix) {
+				cand = truncateUTF8(full, mid-len(suffix)) + suffix
+			} else {
+				cand = truncateUTF8(full, mid)
+			}
+		}
+		delta.NeedsYouReason = cand
+		if sz, ok := marshaledSize(*delta); ok && sz <= limit {
+			best = cand
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	delta.NeedsYouReason = best
 }
 
 func marshaledSize(v any) (int, bool) {
