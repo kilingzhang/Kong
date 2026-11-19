@@ -45,35 +45,19 @@ func SortPinnedSessions(sessions []Session) []Session {
 	return out
 }
 
-func cloneGoal(g *ThreadGoalSnapshot) *ThreadGoalSnapshot {
-	if g == nil {
-		return nil
-	}
-	cp := *g
-	if g.TokenBudget != nil {
-		v := *g.TokenBudget
-		cp.TokenBudget = &v
-	}
-	return &cp
+func cloneGoal(g *GoalState) *GoalState {
+	return g.Clone()
 }
 
 func cloneSession(s Session) Session {
-	s.SideChatOwnTurnIDs = slices.Clone(s.SideChatOwnTurnIDs)
-	s.MergeBackPrefixes = slices.Clone(s.MergeBackPrefixes)
-	if s.Goal != nil {
-		s.Goal = cloneGoal(s.Goal)
-	}
+	s.UserSelection = s.UserSelection.Clone()
+	s.SideChat = s.SideChat.Clone()
+	s.ProviderSubagent = s.ProviderSubagent.Clone()
+	s.ProviderThreads = slices.Clone(s.ProviderThreads)
+	s.Schedulers = s.Schedulers.Clone()
 	if s.TurnStartedAt != nil {
 		v := *s.TurnStartedAt
 		s.TurnStartedAt = &v
-	}
-	if s.SubagentStartedAt != nil {
-		v := *s.SubagentStartedAt
-		s.SubagentStartedAt = &v
-	}
-	if s.SubagentCompletedAt != nil {
-		v := *s.SubagentCompletedAt
-		s.SubagentCompletedAt = &v
 	}
 	if s.PinnedAt != nil {
 		v := *s.PinnedAt
@@ -86,10 +70,6 @@ func cloneSession(s Session) Session {
 	if s.ArchivedAt != nil {
 		v := *s.ArchivedAt
 		s.ArchivedAt = &v
-	}
-	if s.MergedBackAt != nil {
-		v := *s.MergedBackAt
-		s.MergedBackAt = &v
 	}
 	return s
 }

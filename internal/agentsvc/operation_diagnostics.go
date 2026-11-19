@@ -21,11 +21,11 @@ func (s *Service) diagOperationFailure(event, stage string, sess Session, err er
 	if sess.ID != "" {
 		fields["session_id"] = sess.ID
 	}
-	if sess.ParentSessionID != "" {
-		fields["parent_session_id"] = sess.ParentSessionID
+	if sess.Lineage.ParentSessionID != "" {
+		fields["parent_session_id"] = sess.Lineage.ParentSessionID
 	}
-	if sess.ThreadID != "" {
-		fields["thread_id"] = sess.ThreadID
+	if tid := sess.ActiveNativeThreadID(); tid != "" {
+		fields["thread_id"] = tid
 	}
 	var rpcErr *protocol.RPCError
 	switch {

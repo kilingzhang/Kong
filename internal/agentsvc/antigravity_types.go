@@ -6,16 +6,6 @@ import (
 	"strings"
 )
 
-// NormalizeEngine maps raw or empty engine strings to a supported runtime identifier.
-func NormalizeEngine(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case EngineAntigravity:
-		return EngineAntigravity
-	default:
-		return EngineCodex
-	}
-}
-
 // Antigravity authentication method identifiers matching `agy acp` initialize authMethods.
 const (
 	AntigravityAuthOAuthPersonal = "oauth-personal"

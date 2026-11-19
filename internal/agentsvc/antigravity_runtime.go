@@ -130,17 +130,18 @@ func (s *Service) deleteAntigravitySessionHistory(sess Session) {
 	}
 	s.agyHistMu.Unlock()
 
+	threadID := sess.ActiveNativeThreadID()
 	s.agyRuntimeMu.Lock()
 	delete(s.agySessionApprovals, sess.ID)
-	if sess.ThreadID != "" {
-		delete(s.agyLoadedSessions, sess.ThreadID)
+	if threadID != "" {
+		delete(s.agyLoadedSessions, threadID)
 	}
 	curClient := s.agyClient
 	s.agyRuntimeMu.Unlock()
 
-	if curClient != nil && sess.ThreadID != "" {
+	if curClient != nil && threadID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = curClient.SessionClose(ctx, sess.ThreadID)
+		_ = curClient.SessionClose(ctx, threadID)
 		cancel()
 	}
 }
@@ -326,10 +327,11 @@ func buildAntigravitySessionMeta(initRes agyInitResult, runtimeVer string, sess 
 }
 
 func (s *Service) maybeStageImportedAntigravityDB(acpDir string, sess Session) {
-	if acpDir == "" || sess.ThreadID == "" || strings.ContainsAny(sess.ThreadID, `/\..`) {
+	threadID := sess.ActiveNativeThreadID()
+	if acpDir == "" || threadID == "" || strings.ContainsAny(threadID, `/\..`) {
 		return
 	}
-	dstDB := filepath.Join(acpDir, "conversations", sess.ThreadID+".db")
+	dstDB := filepath.Join(acpDir, "conversations", threadID+".db")
 	if _, err := os.Stat(dstDB); err == nil {
 		return
 	}
@@ -338,7 +340,7 @@ func (s *Service) maybeStageImportedAntigravityDB(acpDir string, sess Session) {
 	if srcDir == "" {
 		return
 	}
-	srcDB := filepath.Join(srcDir, "conversations", sess.ThreadID+".db")
+	srcDB := filepath.Join(srcDir, "conversations", threadID+".db")
 	if _, err := os.Stat(srcDB); err != nil {
 		return
 	}
@@ -347,8 +349,8 @@ func (s *Service) maybeStageImportedAntigravityDB(acpDir string, sess Session) {
 	if _, err := os.Stat(srcDB + "-wal"); err == nil {
 		copyFileAtomic600(srcDB+"-wal", dstDB+"-wal")
 	}
-	srcMeta := filepath.Join(srcDir, "conversations", sess.ThreadID+".meta")
-	dstMeta := filepath.Join(acpDir, "conversations", sess.ThreadID+".meta")
+	srcMeta := filepath.Join(srcDir, "conversations", threadID+".meta")
+	dstMeta := filepath.Join(acpDir, "conversations", threadID+".meta")
 	if _, err := os.Stat(srcMeta); err == nil {
 		copyFileAtomic600(srcMeta, dstMeta)
 	}
@@ -376,7 +378,7 @@ func (s *Service) ensureAntigravitySession(
 	wantEffort string,
 ) (threadID, resolvedModel, resolvedEffort string, err error) {
 	meta := buildAntigravitySessionMeta(client.initRes, client.runtimeVersion, sess, s.stateDir, proj.RootPath)
-	threadID = strings.TrimSpace(sess.ThreadID)
+	threadID = sess.ActiveNativeThreadID()
 
 	s.agyRuntimeMu.Lock()
 	loadedMeta, alreadyLoaded := s.agyLoadedSessions[threadID]
@@ -692,23 +694,24 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		return Session{}, "", err
 	}
 
-	effModel := firstNonEmptyString(opts.Model, sess.Model)
-	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.ReasoningEffort)
-	effSandbox := NormalizeSandboxMode(firstNonEmptyString(opts.SandboxMode, sess.SandboxMode))
+	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
+	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
+	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	// Populate side-chat inline context before first turn if needed.
-	if sess.SideChat && !sess.ContextDelivered && strings.TrimSpace(sess.ContextFraming) == "" && strings.TrimSpace(sess.ContextDigest) == "" {
+	if sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && strings.TrimSpace(sess.SideChat.ContextFraming) == "" && strings.TrimSpace(sess.SideChat.ContextDigest) == "")) {
 		framing, full := s.buildSideChatContext(ctx, sess)
 		if updatedSide, _, sErr := s.store.UpdateSession(sess.ID, func(st *Session) {
-			st.ContextFraming = framing
-			st.ContextDigest = full
+			sc := st.EnsureSideChatState()
+			sc.ContextFraming = framing
+			sc.ContextDigest = full
 		}); sErr == nil {
 			sess = updatedSide
 		}
 	}
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
-	prevThreadID := sess.ThreadID
+	prevThreadID := sess.ActiveNativeThreadID()
 	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort)
 	cancel()
 	if err != nil {
@@ -743,12 +746,13 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	// Prepare contextualized prompt for side chats, forks, or rewound threads whose native thread rotated.
 	providerPrompt := prompt
 	mergeBackPrefix := ""
-	if sess.MergeBackPending && strings.TrimSpace(sess.MergeBackDigest) != "" {
-		mergeBackPrefix = makeMergeBackPrefix(sess.MergeBackDigest)
+	if sess.SideChat != nil && sess.SideChat.MergeBackPending && strings.TrimSpace(sess.SideChat.MergeBackDigest) != "" {
+		mergeBackPrefix = makeMergeBackPrefix(sess.SideChat.MergeBackDigest)
 		providerPrompt = mergeBackPrefix + conversationContextSeparator + providerPrompt
 	}
 	deliverContext := false
-	if !sess.ContextDelivered {
+	contextAlreadyDelivered := sess.SideChat != nil && sess.SideChat.ContextDelivered
+	if !contextAlreadyDelivered {
 		if sideContext := sideChatInlineContext(sess); sideContext != "" {
 			providerPrompt = sideContext + conversationContextSeparator + providerPrompt
 			deliverContext = true
@@ -771,7 +775,9 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	pending := s.beginTurnStart(sess.ID)
 
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-		st.ThreadID = threadID
+		st.UserSelection.Driver = DriverACP
+		st.UserSelection.ProviderInstanceID = "acp:antigravity"
+		st.BindProviderThread(DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, turnStartedAt)
 		st.Status = "running"
 		st.HasUnread = false
 		if st.LastUnreadKey != "" {
@@ -780,16 +786,16 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.LastError = ""
-		st.SandboxMode = effSandbox
+		st.RuntimeMode = effRuntime
 		if resolvedModel != "" {
-			st.Model = resolvedModel
+			st.UserSelection.Model = resolvedModel
 		} else if effModel != "" {
-			st.Model = effModel
+			st.UserSelection.Model = effModel
 		}
 		if resolvedEffort != "" {
-			st.ReasoningEffort = resolvedEffort
+			st.UserSelection.Effort = resolvedEffort
 		} else if effEffort != "" {
-			st.ReasoningEffort = effEffort
+			st.UserSelection.Effort = effEffort
 		}
 		if st.Title == "" && autoTitle != "" {
 			st.Title = autoTitle
@@ -797,25 +803,27 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		}
 		st.MessageCount++
 		if mergeBackPrefix != "" {
-			st.MergeBackPending = false
-			st.MergeBackDigest = ""
-			st.MergeBackSourceSessionID = ""
-			if st.MergeBackPrefix != "" && !slices.Contains(st.MergeBackPrefixes, st.MergeBackPrefix) {
-				st.MergeBackPrefixes = append(st.MergeBackPrefixes, st.MergeBackPrefix)
+			sc := st.EnsureSideChatState()
+			sc.MergeBackPending = false
+			sc.MergeBackDigest = ""
+			sc.MergeBackSourceSessionID = ""
+			if sc.MergeBackPrefix != "" && !slices.Contains(sc.MergeBackPrefixes, sc.MergeBackPrefix) {
+				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, sc.MergeBackPrefix)
 			}
-			st.MergeBackPrefix = mergeBackPrefix
-			if !slices.Contains(st.MergeBackPrefixes, mergeBackPrefix) {
-				st.MergeBackPrefixes = append(st.MergeBackPrefixes, mergeBackPrefix)
+			sc.MergeBackPrefix = mergeBackPrefix
+			if !slices.Contains(sc.MergeBackPrefixes, mergeBackPrefix) {
+				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, mergeBackPrefix)
 			}
 		}
-		if st.SideChat {
-			if !slices.Contains(st.SideChatOwnTurnIDs, turnID) {
-				st.SideChatOwnTurnIDs = append(st.SideChatOwnTurnIDs, turnID)
+		if st.IsSideChat() {
+			sc := st.EnsureSideChatState()
+			if !slices.Contains(sc.OwnTurnIDs, turnID) {
+				sc.OwnTurnIDs = append(sc.OwnTurnIDs, turnID)
 			}
-			st.ContextDelivered = true
-			st.ForkPending = false
+			sc.ContextDelivered = true
+			sc.ForkPending = false
 		} else if deliverContext {
-			st.ContextDelivered = true
+			st.EnsureSideChatState().ContextDelivered = true
 		}
 	})
 	if err != nil {
@@ -1027,8 +1035,8 @@ func (s *Service) runAntigravityPromptGoroutine(
 					st.AckedUnreadKey = ""
 				}
 			}
-			if st.SideChat && turnStatus == "completed" {
-				st.SideChatCompletedTurnID = ts.turnID
+			if st.IsSideChat() && turnStatus == "completed" {
+				st.EnsureSideChatState().CompletedTurnID = ts.turnID
 			}
 		}); uErr == nil {
 			s.notifyIndexChanged(snap)
@@ -1123,9 +1131,10 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 						CompletedAtMs:   time.Now().UnixMilli(),
 					}); uErr == nil {
 						it.Subagents[j].SessionID = childSess.ID
-						// Persist engine="antigravity" on the hidden child session.
+						// Persist Antigravity ACP profile on the hidden child session.
 						_, _, _ = s.store.UpdateSession(childSess.ID, func(st *Session) {
-							st.Engine = EngineAntigravity
+							st.UserSelection.Driver = DriverACP
+							st.UserSelection.ProviderInstanceID = "acp:antigravity"
 						})
 					}
 				}
@@ -2186,10 +2195,10 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 	)
 	rejectID := pickAntigravityPermissionOption(req.Options, "reject_once")
 
-	sandbox := NormalizeSandboxMode(sess.SandboxMode)
+	runtimeMode := NormalizeRuntimeMode(sess.RuntimeMode)
 	kind := strings.TrimSpace(req.ToolCall.Kind)
 
-	if sandbox == SandboxModeFullAccess && allowOnceID != "" {
+	if runtimeMode == RuntimeModeFullAccess && allowOnceID != "" {
 		return map[string]any{
 			"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
 		}, nil
@@ -2218,7 +2227,7 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 				"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
 			}, nil
 		}
-		if sandbox == SandboxModeWorkspaceWrite && len(req.ToolCall.Locations) > 0 {
+		if runtimeMode == RuntimeModeWorkspaceWrite && len(req.ToolCall.Locations) > 0 {
 			allInside := true
 			for _, loc := range req.ToolCall.Locations {
 				if !isPathWithinWorkspaceSafe(loc.Path, proj.RootPath) {
@@ -2725,12 +2734,13 @@ func (s *Service) handleAntigravityElicitationRequest(ctx context.Context, req a
 func (s *Service) interruptAntigravityTurn(ctx context.Context, sess Session) error {
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	_, queued := s.activeOrRequestInterrupt(sess.ID)
-	if queued || sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if queued || threadID == "" {
 		return nil
 	}
 
 	s.agyRuntimeMu.Lock()
-	ts := s.agyActiveTurns[sess.ThreadID]
+	ts := s.agyActiveTurns[threadID]
 	curClient := s.agyClient
 	s.agyRuntimeMu.Unlock()
 
@@ -2744,14 +2754,15 @@ func (s *Service) interruptAntigravityTurn(ctx context.Context, sess Session) er
 		return nil
 	}
 	if curClient != nil {
-		return curClient.SessionCancel(sess.ThreadID)
+		return curClient.SessionCancel(threadID)
 	}
 	return nil
 }
 
 func (s *Service) steerAntigravityTurn(ctx context.Context, sess Session, opts StartTurnOptions) (Session, string, bool, error) {
+	threadID := sess.ActiveNativeThreadID()
 	s.agyRuntimeMu.Lock()
-	ts := s.agyActiveTurns[sess.ThreadID]
+	ts := s.agyActiveTurns[threadID]
 	s.agyRuntimeMu.Unlock()
 
 	if ts != nil {
@@ -2785,10 +2796,11 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 	}
 
 	hist := s.loadAntigravitySessionData(sess.ID)
-	if len(hist.Turns) == 0 && sess.ThreadID != "" {
-		if importedTurns := s.hydrateExternalAntigravityTranscript(sess.ThreadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
+	threadID := sess.ActiveNativeThreadID()
+	if len(hist.Turns) == 0 && threadID != "" {
+		if importedTurns := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
 			hist.Turns = importedTurns
-			hist.ThreadID = sess.ThreadID
+			hist.ThreadID = threadID
 			s.saveAntigravitySessionData(sess.ID, hist)
 		}
 	}
@@ -3048,9 +3060,9 @@ func (s *Service) loadOlderAntigravityTurns(sess Session, beforeTurnID string, b
 func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
 	_ = ctx
 	_ = proj
-	effModel := firstNonEmptyString(opts.Model, sess.Model)
-	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.ReasoningEffort)
-	effSandbox := NormalizeSandboxMode(firstNonEmptyString(opts.SandboxMode, sess.SandboxMode))
+	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
+	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
+	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	title := strings.TrimSpace(opts.Title)
 	titleAuto := title == ""
@@ -3076,7 +3088,7 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 		}
 	}
 
-	forked, snap, err := s.store.CreateForkedSession(sess, "", title, effModel, effEffort, effSandbox, titleAuto)
+	forked, snap, err := s.store.CreateForkedSession(sess, "", title, effModel, effEffort, effRuntime, titleAuto)
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
@@ -3088,9 +3100,10 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 		digest := buildSideChatDigest(forkedTurns)
 		if strings.TrimSpace(digest) != "" {
 			if updated, snap2, uErr := s.store.UpdateSession(forked.ID, func(st *Session) {
-				st.ContextFraming = "This session was forked from an earlier conversation. Continue seamlessly using the prior conversation history below."
-				st.ContextDigest = "This session was forked from an earlier conversation. Prior conversation history:\n" + digest
-				st.ContextDelivered = false
+				sc := st.EnsureSideChatState()
+				sc.ContextFraming = "This session was forked from an earlier conversation. Continue seamlessly using the prior conversation history below."
+				sc.ContextDigest = "This session was forked from an earlier conversation. Prior conversation history:\n" + digest
+				sc.ContextDelivered = false
 			}); uErr == nil {
 				forked = updated
 				snap = snap2
@@ -3137,7 +3150,7 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 	s.clearSessionRuntimeMeta(sess.ID)
 	s.clearSessionTurnDiff(sess.ID)
 
-	oldThreadID := sess.ThreadID
+	oldThreadID := sess.ActiveNativeThreadID()
 	hist.Turns = hist.Turns[:keep]
 	hist.ThreadID = ""
 	hist.TurnDiff = ""
@@ -3157,18 +3170,19 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 
 	digest := buildSideChatDigest(hist.Turns)
 	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *Session) bool {
-		st.ThreadID = ""
+		st.ClearActiveProviderThread()
 		st.Status = "idle"
 		st.TurnStartedAt = nil
 		st.LastError = ""
+		sc := st.EnsureSideChatState()
 		if strings.TrimSpace(digest) != "" {
-			st.ContextFraming = "Conversation rewound to an earlier point. Use the kept history below as context."
-			st.ContextDigest = "Conversation rewound to an earlier point. Kept history:\n" + digest
-			st.ContextDelivered = false
+			sc.ContextFraming = "Conversation rewound to an earlier point. Use the kept history below as context."
+			sc.ContextDigest = "Conversation rewound to an earlier point. Kept history:\n" + digest
+			sc.ContextDelivered = false
 		} else {
-			st.ContextFraming = ""
-			st.ContextDigest = ""
-			st.ContextDelivered = false
+			sc.ContextFraming = ""
+			sc.ContextDigest = ""
+			sc.ContextDelivered = false
 		}
 		return true
 	})
@@ -3274,7 +3288,7 @@ func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID 
 
 	for _, ch := range children {
 		parentSess, _, ok := s.store.FindSessionByThreadIDAny(ch.ParentConversationID)
-		if !ok || parentSess.Engine != EngineAntigravity {
+		if !ok || parentSess.EffectiveEngine() != EngineAntigravity {
 			continue
 		}
 		title := firstNonEmptyString(ch.Title, FormatSubagentDisplayTitle("", ch.AgentName, ch.Preview, ch.ConversationID))
@@ -3292,7 +3306,8 @@ func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID 
 		})
 		if uErr == nil {
 			_, _, _ = s.store.UpdateSession(childSess.ID, func(st *Session) {
-				st.Engine = EngineAntigravity
+				st.UserSelection.Driver = DriverACP
+				st.UserSelection.ProviderInstanceID = "acp:antigravity"
 			})
 			if ch.AppDataDir != "" {
 				hist := s.loadAntigravitySessionData(childSess.ID)

@@ -27,17 +27,21 @@ func StripMergeBackPrefix(text, prefix string) string {
 
 // StripMergeBackPrefixes removes the longest matching merge-back context from a user prompt.
 func StripMergeBackPrefixes(text string, sess Session) string {
-	prefix := sess.MergeBackPrefix
+	sc := sess.SideChat
+	if sc == nil {
+		return text
+	}
+	prefix := sc.MergeBackPrefix
 	if !strings.HasPrefix(text, prefix) {
 		prefix = ""
 	}
-	for _, candidate := range sess.MergeBackPrefixes {
+	for _, candidate := range sc.MergeBackPrefixes {
 		if len(candidate) > len(prefix) && strings.HasPrefix(text, candidate) {
 			prefix = candidate
 		}
 	}
-	if sess.MergeBackPending && sess.MergeBackDigest != "" {
-		pending := makeMergeBackPrefix(sess.MergeBackDigest)
+	if sc.MergeBackPending && sc.MergeBackDigest != "" {
+		pending := makeMergeBackPrefix(sc.MergeBackDigest)
 		if len(pending) > len(prefix) && strings.HasPrefix(text, pending+conversationContextSeparator) {
 			prefix = pending
 		}
@@ -45,21 +49,43 @@ func StripMergeBackPrefixes(text string, sess Session) string {
 	return StripMergeBackPrefix(text, prefix)
 }
 
+// StripHandoffContext removes any leading <kong_handoff_bundle>...</kong_handoff_bundle> prefix from hydrated user messages.
+func StripHandoffContext(text string) string {
+	const openTag = "<kong_handoff_bundle>"
+	const closeTag = "</kong_handoff_bundle>"
+	for strings.HasPrefix(text, openTag) {
+		end := strings.Index(text, closeTag)
+		if end < 0 {
+			break
+		}
+		rest := text[end+len(closeTag):]
+		rest = strings.TrimPrefix(rest, conversationContextSeparator)
+		rest = strings.TrimLeft(rest, "\r\n")
+		text = rest
+	}
+	return text
+}
+
 // sideChatInlineContext returns the side-chat prefix carried in the thread's history.
 func sideChatInlineContext(sess Session) string {
-	if sess.SideChatForked {
-		if sess.ContextFraming != "" {
-			return sess.ContextFraming
+	sc := sess.SideChat
+	if sc == nil {
+		return ""
+	}
+	if sc.ForkedFromParent {
+		if sc.ContextFraming != "" {
+			return sc.ContextFraming
 		}
 		return sideChatFraming
 	}
-	return sess.ContextDigest
+	return sc.ContextDigest
 }
 
 // StripConversationContext returns the original user message from provider history.
 func StripConversationContext(text string, sess Session) string {
-	if context := sideChatInlineContext(sess); context != "" {
-		text = strings.TrimPrefix(text, context+conversationContextSeparator)
+	text = StripHandoffContext(text)
+	if ctxPrefix := sideChatInlineContext(sess); ctxPrefix != "" {
+		text = strings.TrimPrefix(text, ctxPrefix+conversationContextSeparator)
 	}
 	return StripMergeBackPrefixes(text, sess)
 }

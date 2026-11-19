@@ -42,9 +42,10 @@ var searchSeq atomic.Uint64
 
 func (o StartTurnOptions) toTurnOptions() TurnOptions {
 	return TurnOptions{
+		Engine:          o.Engine,
 		Model:           o.Model,
 		ReasoningEffort: o.ReasoningEffort,
-		SandboxMode:     o.SandboxMode,
+		RuntimeMode:     o.RuntimeMode,
 		ServiceTier:     o.ServiceTier,
 		Attachments:     o.Attachments,
 		Media:           o.Media,
@@ -540,13 +541,14 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 	if !ok {
 		return Session{}, "", false, ErrSessionNotFound
 	}
-	if NormalizeEngine(sess.Engine) == EngineAntigravity {
+	if sess.EffectiveEngine() == EngineAntigravity {
 		return s.steerAntigravityTurn(ctx, sess, opts)
 	}
 
+	threadID := sess.ActiveNativeThreadID()
 	expectedTurnID := s.activeTurn(sess.ID)
 	proc, _, hasProc := s.currentProc()
-	if sess.Status != "running" || sess.ThreadID == "" || expectedTurnID == "" || !hasProc || proc == nil {
+	if sess.Status != "running" || threadID == "" || expectedTurnID == "" || !hasProc || proc == nil {
 		startedSess, startedTurn, err := s.StartTurnWithOptions(ctx, opts.SessionID, opts.Prompt, opts.toTurnOptions())
 		return startedSess, startedTurn, false, err
 	}
@@ -570,7 +572,7 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	resp, err := proc.Client.Turn.Steer(rpcCtx, protocol.TurnSteerParams{
-		ThreadID:            sess.ThreadID,
+		ThreadID:            threadID,
 		ExpectedTurnID:      expectedTurnID,
 		Input:               inputs,
 		ClientUserMessageID: protocol.Ptr(clientMsgID),
@@ -618,7 +620,7 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 	s.emitEvent(SessionEvent{
 		Type:      "item_completed",
 		SessionID: sess.ID,
-		ThreadID:  sess.ThreadID,
+		ThreadID:  threadID,
 		TurnID:    turnID,
 		ItemID:    steeredItem.ID,
 		Phase:     "steer",
@@ -925,7 +927,7 @@ func (s *Service) CompactSession(ctx context.Context, sessionID string) error {
 	if !ok {
 		return ErrSessionNotFound
 	}
-	if NormalizeEngine(sess.Engine) == EngineAntigravity {
+	if sess.EffectiveEngine() == EngineAntigravity {
 		return errors.New("Antigravity manages conversation context automatically")
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -935,13 +937,13 @@ func (s *Service) CompactSession(ctx context.Context, sessionID string) error {
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	defer cancel()
 
-	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.Model, sess.ReasoningEffort, sess.SandboxMode)
+	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, sess.RuntimeMode)
 	if err != nil {
 		return err
 	}
-	if sess.ThreadID == "" && threadID != "" {
+	if sess.ActiveNativeThreadID() == "" && threadID != "" {
 		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-			st.ThreadID = threadID
+			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
 		}); err == nil {
 			s.notifyIndexChanged(snap)
 		}

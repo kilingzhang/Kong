@@ -17,21 +17,22 @@ import (
 )
 
 func (s *Service) ensureSessionLoadedProc(ctx context.Context, proc *appserver.Process, sess Session, proj Project) error {
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return errors.New("session has no underlying codex thread")
 	}
-	if s.isThreadLoaded(sess.ThreadID) {
+	if s.isThreadLoaded(threadID) {
 		return nil
 	}
-	effSandbox := NormalizeSandboxMode(sess.SandboxMode)
-	sandbox, _, approval := protocolSandboxConfig(effSandbox)
+	effRuntime := NormalizeRuntimeMode(sess.RuntimeMode)
+	sandbox, _, approval := protocolSandboxConfig(effRuntime)
 	var devInstr *string
 	if sess.IsCreation() {
 		instr := BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR"))
 		devInstr = &instr
 	}
 	resumeParams := protocol.ThreadResumeParams{
-		ThreadID:              sess.ThreadID,
+		ThreadID:              threadID,
 		Cwd:                   protocol.Ptr(proj.RootPath),
 		DeveloperInstructions: devInstr,
 		ApprovalPolicy:        &approval,
@@ -40,8 +41,11 @@ func (s *Service) ensureSessionLoadedProc(ctx context.Context, proc *appserver.P
 	if s.ProtocolProfile().UsePaginatedHydration {
 		resumeParams.ExcludeTurns = protocol.Ptr(true)
 	}
-	if sess.Model != "" {
-		resumeParams.Model = protocol.Ptr(sess.Model)
+	if sess.UserSelection.Model != "" {
+		resumeParams.Model = protocol.Ptr(sess.UserSelection.Model)
+	}
+	if cfg := codexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
+		resumeParams.Config = cfg
 	}
 	resp, err := proc.Client.Thread.Resume(ctx, resumeParams)
 	if err != nil {
@@ -51,7 +55,7 @@ func (s *Service) ensureSessionLoadedProc(ctx context.Context, proc *appserver.P
 	return nil
 }
 
-// ForkSession forks an existing session's Codex thread into a new session linked via ForkedFromID.
+// ForkSession forks an existing session's Codex thread into a new session linked via Lineage.ForkedFromID.
 func forkPlaceholderTitle(base string) string {
 	base = strings.TrimSpace(base)
 	switch {
@@ -72,24 +76,25 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 	if _, err := os.Stat(proj.RootPath); err != nil {
 		return Session{}, IndexSnapshot{}, fmt.Errorf("project directory unavailable: %w", err)
 	}
-	if NormalizeEngine(sess.Engine) == EngineAntigravity {
+	if sess.EffectiveEngine() == EngineAntigravity {
 		return s.forkAntigravitySession(ctx, sess, proj, opts)
 	}
 
 	effModel := strings.TrimSpace(opts.Model)
 	if effModel == "" {
-		effModel = sess.Model
+		effModel = sess.UserSelection.Model
 	}
 	effEffort := strings.TrimSpace(opts.ReasoningEffort)
 	if effEffort == "" {
-		effEffort = sess.ReasoningEffort
+		effEffort = sess.UserSelection.Effort
 	}
-	effSandbox := NormalizeSandboxMode(firstNonEmptyString(opts.SandboxMode, sess.SandboxMode))
-	sandboxMode, _, approval := protocolSandboxConfig(effSandbox)
+	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	sandboxMode, _, approval := protocolSandboxConfig(effRuntime)
 
 	newThreadID := ""
 	upstreamTitle := ""
-	if sess.ThreadID != "" {
+	srcThreadID := sess.ActiveNativeThreadID()
+	if srcThreadID != "" {
 		proc, _, err := s.ensureProcess(ctx)
 		if err != nil {
 			return Session{}, IndexSnapshot{}, err
@@ -99,7 +104,7 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 
 		_ = s.ensureSessionLoadedProc(rpcCtx, proc, sess, proj)
 		params := protocol.ThreadForkParams{
-			ThreadID:       sess.ThreadID,
+			ThreadID:       srcThreadID,
 			Cwd:            protocol.Ptr(proj.RootPath),
 			ApprovalPolicy: &approval,
 			Sandbox:        &sandboxMode,
@@ -137,8 +142,6 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 	title := strings.TrimSpace(opts.Title)
 	titleAuto := title == ""
 	if titleAuto {
-		// Every fork gets its own title from its first message, even when the
-		// upstream fork inherited a name from the source thread.
 		base := strings.TrimSpace(upstreamTitle)
 		if base == "" {
 			base = strings.TrimSpace(sess.Title)
@@ -146,7 +149,7 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 		title = forkPlaceholderTitle(base)
 	}
 
-	forked, snap, err := s.store.CreateForkedSession(sess, newThreadID, title, effModel, effEffort, effSandbox, titleAuto)
+	forked, snap, err := s.store.CreateForkedSession(sess, newThreadID, title, effModel, effEffort, effRuntime, titleAuto)
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
@@ -249,10 +252,11 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	if !ok {
 		return HydrateResult{}, ErrSessionNotFound
 	}
-	if NormalizeEngine(sess.Engine) == EngineAntigravity {
+	if sess.EffectiveEngine() == EngineAntigravity {
 		return s.rollbackAntigravitySession(ctx, sess, numTurns)
 	}
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return HydrateResult{}, errors.New("session has no thread history to roll back")
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -268,7 +272,7 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	profile := s.ProtocolProfile()
 	if !profile.UseThreadRevert {
 		resp, err := proc.Client.Thread.Rollback(rpcCtx, protocol.ThreadRollbackParams{
-			ThreadID: sess.ThreadID,
+			ThreadID: threadID,
 			NumTurns: numTurns,
 		})
 		if err != nil {
@@ -278,7 +282,7 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 		return s.finishSessionRewind(ctx, sess, resp.Thread)
 	}
 
-	beforeTurnID, totalTurns, lookupErr := s.resolveBeforeTurnIDForRollbackV2(rpcCtx, proc, sess.ThreadID, numTurns)
+	beforeTurnID, totalTurns, lookupErr := s.resolveBeforeTurnIDForRollbackV2(rpcCtx, proc, threadID, numTurns)
 	if lookupErr != nil {
 		return HydrateResult{}, lookupErr
 	}
@@ -289,7 +293,7 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 		return HydrateResult{}, errors.New("unable to resolve turn id for thread/revert")
 	}
 	revResp, err := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
-		ThreadID:     sess.ThreadID,
+		ThreadID:     threadID,
 		BeforeTurnID: beforeTurnID,
 	})
 	if err != nil {
@@ -309,10 +313,11 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	if !ok {
 		return HydrateResult{}, ErrSessionNotFound
 	}
-	if NormalizeEngine(sess.Engine) == EngineAntigravity {
+	if sess.EffectiveEngine() == EngineAntigravity {
 		return s.revertAntigravitySession(ctx, sess, cleanTurn)
 	}
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return HydrateResult{}, errors.New("session has no thread history to revert")
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -329,7 +334,7 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	if !profile.UseThreadRevert {
 		numTurns := uint32(1)
 		if readResp, rErr := proc.Client.Thread.Read(rpcCtx, protocol.ThreadReadParams{
-			ThreadID:     sess.ThreadID,
+			ThreadID:     threadID,
 			IncludeTurns: protocol.Ptr(true),
 		}); rErr == nil {
 			for i, trn := range readResp.Thread.Turns {
@@ -340,7 +345,7 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 			}
 		}
 		rbResp, rbErr := proc.Client.Thread.Rollback(rpcCtx, protocol.ThreadRollbackParams{
-			ThreadID: sess.ThreadID,
+			ThreadID: threadID,
 			NumTurns: numTurns,
 		})
 		if rbErr != nil {
@@ -351,7 +356,7 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	}
 
 	resp, err := proc.Client.Thread.Revert(rpcCtx, protocol.ThreadRevertParams{
-		ThreadID:     sess.ThreadID,
+		ThreadID:     threadID,
 		BeforeTurnID: cleanTurn,
 	})
 	if err != nil {
@@ -380,7 +385,7 @@ func (s *Service) finishSessionRewind(ctx context.Context, sess Session, th prot
 	s.emitEvent(SessionEvent{
 		Type:      "thread_reverted",
 		SessionID: sess.ID,
-		ThreadID:  sess.ThreadID,
+		ThreadID:  sess.ActiveNativeThreadID(),
 	})
 	return s.HydrateSession(ctx, sess.ID)
 }
@@ -400,11 +405,11 @@ func (s *Service) UnarchiveSession(ctx context.Context, sessionID string) (Sessi
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
-	if sess.ThreadID != "" && NormalizeEngine(sess.Engine) != EngineAntigravity {
+	if tid := sess.ActiveNativeThreadID(); tid != "" && sess.EffectiveEngine() != EngineAntigravity {
 		if proc, _, ok := s.currentProc(); ok {
 			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			if _, uErr := proc.Client.Thread.Unarchive(rpcCtx, protocol.ThreadUnarchiveParams{ThreadID: sess.ThreadID}); uErr == nil {
-				s.markThreadLoaded(sess.ThreadID)
+			if _, uErr := proc.Client.Thread.Unarchive(rpcCtx, protocol.ThreadUnarchiveParams{ThreadID: tid}); uErr == nil {
+				s.markThreadLoaded(tid)
 			}
 			cancel()
 		}
@@ -415,7 +420,6 @@ func (s *Service) UnarchiveSession(ctx context.Context, sessionID string) (Sessi
 
 // DeleteSession permanently deletes a session locally and invokes Thread.Delete upstream.
 func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSnapshot, error) {
-	// Hidden children (side chats and subagents) belong to their parent, so deleting the parent removes them too.
 	for _, childID := range s.store.ChildSessionIDs(sessionID) {
 		if _, err := s.DeleteSession(ctx, childID); err != nil && !errors.Is(err, ErrSessionNotFound) {
 			return IndexSnapshot{}, err
@@ -437,13 +441,13 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	if err != nil {
 		return IndexSnapshot{}, err
 	}
-	if NormalizeEngine(sess.Engine) == EngineAntigravity {
+	if sess.EffectiveEngine() == EngineAntigravity {
 		s.deleteAntigravitySessionHistory(sess)
-	} else if sess.ThreadID != "" {
-		s.unmarkThreadLoaded(sess.ThreadID)
+	} else if tid := sess.ActiveNativeThreadID(); tid != "" {
+		s.unmarkThreadLoaded(tid)
 		if proc, _, ok := s.currentProc(); ok {
 			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_, _ = proc.Client.Thread.Delete(rpcCtx, protocol.ThreadDeleteParams{ThreadID: sess.ThreadID})
+			_, _ = proc.Client.Thread.Delete(rpcCtx, protocol.ThreadDeleteParams{ThreadID: tid})
 			cancel()
 		}
 	}
@@ -690,7 +694,8 @@ func (s *Service) ListThreadTurns(ctx context.Context, sessionID, cursor string,
 	if !ok {
 		return protocol.ThreadTurnsListResponse{}, ErrSessionNotFound
 	}
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return protocol.ThreadTurnsListResponse{}, nil
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -703,14 +708,12 @@ func (s *Service) ListThreadTurns(ctx context.Context, sessionID, cursor string,
 	if asc {
 		dir = protocol.SortDirectionAsc
 	}
-	// Paginated stores reject the full turn view; turns came back item-less and
-	// callers read them through thread/items/list (agent.thread.items).
 	view := protocol.TurnItemsViewFull
 	if s.ProtocolProfile().UsePaginatedHydration {
 		view = protocol.TurnItemsViewSummary
 	}
 	params := protocol.ThreadTurnsListParams{
-		ThreadID:      sess.ThreadID,
+		ThreadID:      threadID,
 		SortDirection: &dir,
 		ItemsView:     &view,
 	}
@@ -729,7 +732,8 @@ func (s *Service) ListThreadItems(ctx context.Context, sessionID, turnID, cursor
 	if !ok {
 		return protocol.ThreadItemsListResponse{}, ErrSessionNotFound
 	}
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return protocol.ThreadItemsListResponse{}, nil
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -739,7 +743,7 @@ func (s *Service) ListThreadItems(ctx context.Context, sessionID, turnID, cursor
 	rpcCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	params := protocol.ThreadItemsListParams{
-		ThreadID: sess.ThreadID,
+		ThreadID: threadID,
 	}
 	if strings.TrimSpace(turnID) != "" {
 		params.TurnID = protocol.Ptr(strings.TrimSpace(turnID))
@@ -753,14 +757,15 @@ func (s *Service) ListThreadItems(ctx context.Context, sessionID, turnID, cursor
 	return proc.Client.Thread.ItemsList(rpcCtx, params)
 }
 
-// GetThreadGoal reads and persists the current thread goal snapshot for sessionID.
-func (s *Service) GetThreadGoal(ctx context.Context, sessionID string) (*ThreadGoalSnapshot, error) {
+// GetThreadGoal reads and persists the current GoalState for sessionID.
+func (s *Service) GetThreadGoal(ctx context.Context, sessionID string) (*GoalState, error) {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return nil, ErrSessionNotFound
 	}
-	if sess.ThreadID == "" {
-		return cloneGoal(sess.Goal), nil
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" || sess.EffectiveEngine() != EngineCodex {
+		return cloneGoal(sess.Schedulers.Goal), nil
 	}
 	proc, _, err := s.ensureProcess(ctx)
 	if err != nil {
@@ -768,24 +773,53 @@ func (s *Service) GetThreadGoal(ctx context.Context, sessionID string) (*ThreadG
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	resp, err := proc.Client.Thread.GoalGet(rpcCtx, protocol.ThreadGoalGetParams{ThreadID: sess.ThreadID})
+	resp, err := proc.Client.Thread.GoalGet(rpcCtx, protocol.ThreadGoalGetParams{ThreadID: threadID})
 	if err != nil {
 		return nil, err
 	}
 	goal := convertProtocolGoal(resp.Goal)
-	s.applyGoalUpdate(sess.ID, sess.ThreadID, goal, false)
+	s.applyGoalUpdate(sess.ID, threadID, goal, false)
 	return cloneGoal(goal), nil
 }
 
-// SetThreadGoal creates or updates a session's thread goal via Thread.GoalSet.
-func (s *Service) SetThreadGoal(ctx context.Context, opts ThreadGoalSetOptions) (*ThreadGoalSnapshot, error) {
+// SetThreadGoal creates or updates a session's GoalState (and syncs Thread.GoalSet on Codex).
+func (s *Service) SetThreadGoal(ctx context.Context, opts ThreadGoalSetOptions) (*GoalState, error) {
 	return s.setThreadGoal(ctx, opts, true)
 }
 
-func (s *Service) setThreadGoal(ctx context.Context, opts ThreadGoalSetOptions, emit bool) (*ThreadGoalSnapshot, error) {
+func (s *Service) setThreadGoal(ctx context.Context, opts ThreadGoalSetOptions, emit bool) (*GoalState, error) {
 	sess, proj, ok := s.store.FindSession(opts.SessionID)
 	if !ok {
 		return nil, ErrSessionNotFound
+	}
+	if sess.EffectiveEngine() != EngineCodex {
+		nowMs := time.Now().UnixMilli()
+		next := sess.Schedulers.Goal.Clone()
+		if next == nil {
+			next = &GoalState{CreatedAt: nowMs}
+		}
+		if obj := strings.TrimSpace(opts.Objective); obj != "" {
+			next.Objective = obj
+		}
+		if st := strings.TrimSpace(opts.Status); st != "" {
+			next.Status = st
+		} else if next.Status == "" {
+			next.Status = "active"
+		}
+		if opts.MaxTurns > 0 {
+			next.MaxTurns = opts.MaxTurns
+		}
+		if opts.DeadlineUnix > 0 {
+			next.DeadlineUnix = opts.DeadlineUnix
+		}
+		if opts.ClearBudget {
+			next.MaxTokens = 0
+		} else if opts.TokenBudget != nil {
+			next.MaxTokens = *opts.TokenBudget
+		}
+		next.UpdatedAt = nowMs
+		s.applyGoalUpdate(sess.ID, sess.ActiveNativeThreadID(), next, emit)
+		return cloneGoal(next), nil
 	}
 	proc, _, err := s.ensureProcess(ctx)
 	if err != nil {
@@ -794,13 +828,13 @@ func (s *Service) setThreadGoal(ctx context.Context, opts ThreadGoalSetOptions, 
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.Model, sess.ReasoningEffort, NormalizeSandboxMode(sess.SandboxMode))
+	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, NormalizeRuntimeMode(sess.RuntimeMode))
 	if err != nil {
 		return nil, err
 	}
-	if sess.ThreadID == "" && threadID != "" {
+	if sess.ActiveNativeThreadID() == "" && threadID != "" {
 		_, _, _, _ = s.store.UpdateSessionAny(sess.ID, false, func(st *Session) bool {
-			st.ThreadID = threadID
+			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
 			return true
 		})
 	}
@@ -827,11 +861,19 @@ func (s *Service) setThreadGoal(ctx context.Context, opts ThreadGoalSetOptions, 
 		return nil, err
 	}
 	goal := convertProtocolGoal(&resp.Goal)
+	if goal != nil {
+		if opts.MaxTurns > 0 {
+			goal.MaxTurns = opts.MaxTurns
+		}
+		if opts.DeadlineUnix > 0 {
+			goal.DeadlineUnix = opts.DeadlineUnix
+		}
+	}
 	s.applyGoalUpdate(sess.ID, threadID, goal, emit)
 	return cloneGoal(goal), nil
 }
 
-// ClearThreadGoal clears the active goal for sessionID via Thread.GoalClear.
+// ClearThreadGoal clears the active goal for sessionID.
 func (s *Service) ClearThreadGoal(ctx context.Context, sessionID string) error {
 	return s.clearThreadGoal(ctx, sessionID, true)
 }
@@ -841,8 +883,9 @@ func (s *Service) clearThreadGoal(ctx context.Context, sessionID string, emit bo
 	if !ok {
 		return ErrSessionNotFound
 	}
-	if sess.ThreadID == "" {
-		s.applyGoalUpdate(sess.ID, "", nil, emit)
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" || sess.EffectiveEngine() != EngineCodex {
+		s.applyGoalUpdate(sess.ID, threadID, nil, emit)
 		return nil
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -853,12 +896,12 @@ func (s *Service) clearThreadGoal(ctx context.Context, sessionID string, emit bo
 	defer cancel()
 	origin := protocol.ThreadGoalMutationOriginUser
 	if _, err := proc.Client.Thread.GoalClear(rpcCtx, protocol.ThreadGoalClearParams{
-		ThreadID: sess.ThreadID,
+		ThreadID: threadID,
 		Origin:   &origin,
 	}); err != nil {
 		return err
 	}
-	s.applyGoalUpdate(sess.ID, sess.ThreadID, nil, emit)
+	s.applyGoalUpdate(sess.ID, threadID, nil, emit)
 	return nil
 }
 
@@ -874,13 +917,13 @@ func (s *Service) AddThreadAttachment(ctx context.Context, sessionID, attType, i
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.Model, sess.ReasoningEffort, NormalizeSandboxMode(sess.SandboxMode))
+	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, NormalizeRuntimeMode(sess.RuntimeMode))
 	if err != nil {
 		return ThreadAttachmentMeta{}, "", err
 	}
-	if sess.ThreadID == "" && threadID != "" {
+	if sess.ActiveNativeThreadID() == "" && threadID != "" {
 		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-			st.ThreadID = threadID
+			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
 		}); err == nil {
 			s.notifyIndexChanged(snap)
 		}
@@ -912,7 +955,8 @@ func (s *Service) ListThreadAttachments(ctx context.Context, sessionID, cursor s
 	if !ok {
 		return nil, "", ErrSessionNotFound
 	}
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return nil, "", nil
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -921,7 +965,7 @@ func (s *Service) ListThreadAttachments(ctx context.Context, sessionID, cursor s
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	params := protocol.ThreadAttachmentListParams{ThreadID: sess.ThreadID}
+	params := protocol.ThreadAttachmentListParams{ThreadID: threadID}
 	if strings.TrimSpace(cursor) != "" {
 		params.Cursor = protocol.Ptr(strings.TrimSpace(cursor))
 	}
@@ -951,7 +995,8 @@ func (s *Service) RemoveThreadAttachment(ctx context.Context, sessionID, attType
 	if !ok {
 		return ErrSessionNotFound
 	}
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return nil
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -961,7 +1006,7 @@ func (s *Service) RemoveThreadAttachment(ctx context.Context, sessionID, attType
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	_, err = proc.Client.Thread.AttachmentRemove(rpcCtx, protocol.ThreadAttachmentRemoveParams{
-		ThreadID:       sess.ThreadID,
+		ThreadID:       threadID,
 		AttachmentType: attType,
 		IdentityKey:    identityKey,
 	})
@@ -1004,7 +1049,8 @@ func (s *Service) UpdateThreadMetadata(ctx context.Context, patch ThreadMetadata
 	if !ok {
 		return ErrSessionNotFound
 	}
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return errors.New("session has no underlying codex thread")
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -1033,7 +1079,7 @@ func (s *Service) UpdateThreadMetadata(ctx context.Context, patch ThreadMetadata
 		gitPatch.SHA = protocol.OptionalNullable[string]{Present: true, Value: &v}
 	}
 	_, err = proc.Client.Thread.MetadataUpdate(rpcCtx, protocol.ThreadMetadataUpdateParams{
-		ThreadID: sess.ThreadID,
+		ThreadID: threadID,
 		GitInfo:  gitPatch,
 	})
 	return err
@@ -1051,13 +1097,13 @@ func (s *Service) RunThreadShellCommand(ctx context.Context, sessionID, command 
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.Model, sess.ReasoningEffort, NormalizeSandboxMode(sess.SandboxMode))
+	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, NormalizeRuntimeMode(sess.RuntimeMode))
 	if err != nil {
 		return err
 	}
-	if sess.ThreadID == "" && threadID != "" {
+	if sess.ActiveNativeThreadID() == "" && threadID != "" {
 		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-			st.ThreadID = threadID
+			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
 		}); err == nil {
 			s.notifyIndexChanged(snap)
 		}
@@ -1076,7 +1122,8 @@ func (s *Service) ApproveGuardianAction(ctx context.Context, sessionID string, e
 	if !ok {
 		return ErrSessionNotFound
 	}
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return errors.New("session has no underlying codex thread")
 	}
 	proc, _, err := s.ensureProcess(ctx)
@@ -1086,7 +1133,7 @@ func (s *Service) ApproveGuardianAction(ctx context.Context, sessionID string, e
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	_, err = proc.Client.Thread.ApproveGuardianDeniedAction(rpcCtx, protocol.ThreadApproveGuardianDeniedActionParams{
-		ThreadID: sess.ThreadID,
+		ThreadID: threadID,
 		Event:    event,
 	})
 	return err
@@ -1104,13 +1151,13 @@ func (s *Service) InjectThreadItems(ctx context.Context, sessionID string, items
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.Model, sess.ReasoningEffort, NormalizeSandboxMode(sess.SandboxMode))
+	threadID, _, _, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, NormalizeRuntimeMode(sess.RuntimeMode))
 	if err != nil {
 		return err
 	}
-	if sess.ThreadID == "" && threadID != "" {
+	if sess.ActiveNativeThreadID() == "" && threadID != "" {
 		if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-			st.ThreadID = threadID
+			st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, 0)
 		}); err == nil {
 			s.notifyIndexChanged(snap)
 		}
@@ -1132,20 +1179,21 @@ func (s *Service) UnsubscribeSessionThread(ctx context.Context, sessionID string
 	if !ok {
 		return "", ErrSessionNotFound
 	}
-	if sess.ThreadID == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return string(protocol.ThreadUnsubscribeStatusNotLoaded), nil
 	}
 	proc, _, ok := s.currentProc()
 	if !ok {
-		s.unmarkThreadLoaded(sess.ThreadID)
+		s.unmarkThreadLoaded(threadID)
 		return string(protocol.ThreadUnsubscribeStatusNotLoaded), nil
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	resp, err := proc.Client.Thread.Unsubscribe(rpcCtx, protocol.ThreadUnsubscribeParams{
-		ThreadID: sess.ThreadID,
+		ThreadID: threadID,
 	})
-	s.unmarkThreadLoaded(sess.ThreadID)
+	s.unmarkThreadLoaded(threadID)
 	if err != nil {
 		return "", err
 	}
@@ -1172,23 +1220,23 @@ func (s *Service) StartReview(ctx context.Context, opts ReviewStartOptions) (Ses
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	defer cancel()
 
-	effSandbox := NormalizeSandboxMode(sess.SandboxMode)
-	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.Model, sess.ReasoningEffort, effSandbox)
+	effRuntime := NormalizeRuntimeMode(sess.RuntimeMode)
+	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, effRuntime)
 	if err != nil {
 		return Session{}, "", err
 	}
 	turnStartedAt := time.Now().UnixMilli()
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-		st.ThreadID = threadID
+		st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, turnStartedAt)
 		st.Status = "running"
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.LastError = ""
-		if resolvedModel != "" && st.Model == "" {
-			st.Model = resolvedModel
+		if resolvedModel != "" && st.UserSelection.Model == "" {
+			st.UserSelection.Model = resolvedModel
 		}
-		if resolvedEffort != "" && st.ReasoningEffort == "" {
-			st.ReasoningEffort = resolvedEffort
+		if resolvedEffort != "" && st.UserSelection.Effort == "" {
+			st.UserSelection.Effort = resolvedEffort
 		}
 	})
 	if err != nil {
@@ -1248,12 +1296,12 @@ func buildReviewTarget(opts ReviewStartOptions) (protocol.ReviewTargetWrapper, e
 	}
 }
 
-func (s *Service) applyGoalUpdate(sessionID, threadID string, goal *ThreadGoalSnapshot, emit bool) {
+func (s *Service) applyGoalUpdate(sessionID, threadID string, goal *GoalState, emit bool) {
 	if _, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
-		if goalsEqual(st.Goal, goal) {
+		if goalsEqual(st.Schedulers.Goal, goal) {
 			return false
 		}
-		st.Goal = cloneGoal(goal)
+		st.Schedulers.Goal = cloneGoal(goal)
 		return true
 	}); err == nil && changed {
 		s.notifyIndexChanged(snap)
@@ -1282,40 +1330,29 @@ func (s *Service) emitStoredGoalUpdate(sessionID string) {
 	if !ok {
 		return
 	}
-	s.applyGoalUpdate(sess.ID, sess.ThreadID, cloneGoal(sess.Goal), true)
+	s.applyGoalUpdate(sess.ID, sess.ActiveNativeThreadID(), cloneGoal(sess.Schedulers.Goal), true)
 }
 
-func goalsEqual(a, b *ThreadGoalSnapshot) bool {
+func goalsEqual(a, b *GoalState) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	if a.Objective != b.Objective || a.Status != b.Status || a.TokensUsed != b.TokensUsed ||
-		a.TimeUsedSeconds != b.TimeUsedSeconds || a.CreatedAt != b.CreatedAt || a.UpdatedAt != b.UpdatedAt {
-		return false
-	}
-	if (a.TokenBudget == nil) != (b.TokenBudget == nil) {
-		return false
-	}
-	if a.TokenBudget != nil && *a.TokenBudget != *b.TokenBudget {
-		return false
-	}
-	return true
+	return *a == *b
 }
 
-func convertProtocolGoal(g *protocol.ThreadGoal) *ThreadGoalSnapshot {
+func convertProtocolGoal(g *protocol.ThreadGoal) *GoalState {
 	if g == nil {
 		return nil
 	}
-	var budget *int64
-	if g.TokenBudget != nil {
-		v := *g.TokenBudget
-		budget = &v
+	var maxTokens int64
+	if g.TokenBudget != nil && *g.TokenBudget > 0 {
+		maxTokens = *g.TokenBudget
 	}
-	return &ThreadGoalSnapshot{
+	return &GoalState{
 		Objective:       g.Objective,
 		Status:          string(g.Status),
-		TokensUsed:      g.TokensUsed,
-		TokenBudget:     budget,
+		MaxTokens:       maxTokens,
+		UsedTokens:      g.TokensUsed,
 		TimeUsedSeconds: g.TimeUsedSeconds,
 		CreatedAt:       unixSecOrMsToMs(g.CreatedAt),
 		UpdatedAt:       unixSecOrMsToMs(g.UpdatedAt),

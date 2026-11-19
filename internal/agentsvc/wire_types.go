@@ -6,10 +6,13 @@ import (
 
 // TurnOptions configures optional per-turn execution parameters.
 type TurnOptions struct {
+	Engine          string
 	Model           string
 	ReasoningEffort string
-	SandboxMode     string
+	RuntimeMode     string
 	ServiceTier     string
+	ProfileOverride *ExecutionProfile
+	Handoff         *HandoffBundle
 	Attachments     []string
 	Media           []MediaInput
 	Skills          []SkillInput
@@ -63,16 +66,20 @@ const (
 	TitleStatusFailed    = "failed"
 )
 
-// CreateSessionOptions configures creation of a Codex or Antigravity session with optional role metadata.
+// CreateSessionOptions configures creation of a Schema v2 multi-engine session.
 type CreateSessionOptions struct {
 	ProjectID       string
 	Title           string
 	TitleAuto       bool
 	Model           string
 	ReasoningEffort string
-	SandboxMode     string
+	ServiceTier     string
+	RuntimeMode     string
 	Engine          string
+	UserSelection   *ExecutionProfile
+	Lineage         *SessionLineage
 	Role            string
+	WorktreeLeaseID string
 }
 
 // ErrRequestNotFound indicates a referenced pending interactive request no longer exists.

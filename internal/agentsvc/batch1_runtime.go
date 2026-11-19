@@ -307,7 +307,7 @@ func (s *Service) DismissSessionWarning(sessionID, msg string) bool {
 		threadID := ""
 		if s.store != nil {
 			if sess, _, ok := s.store.FindSessionAny(sid); ok {
-				threadID = sess.ThreadID
+				threadID = sess.ActiveNativeThreadID()
 			}
 		}
 		s.emitEvent(SessionEvent{
@@ -780,7 +780,7 @@ func (s *Service) registerBatch1Listeners(client *protocol.Client) []func() {
 			s.batcher.Add(SessionEvent{
 				Type:      "command_output_delta",
 				SessionID: sess.ID,
-				ThreadID:  sess.ThreadID,
+				ThreadID:  sess.ActiveNativeThreadID(),
 				TurnID:    turnID,
 				ItemID:    n.ItemID,
 				Delta:     "stdin> " + stdinLine,
@@ -809,7 +809,7 @@ func (s *Service) registerBatch1Listeners(client *protocol.Client) []func() {
 			s.emitEvent(SessionEvent{
 				Type:      "item_started",
 				SessionID: sess.ID,
-				ThreadID:  sess.ThreadID,
+				ThreadID:  sess.ActiveNativeThreadID(),
 				TurnID:    turnID,
 				ItemID:    ti.ID,
 				Status:    ti.Kind,
@@ -857,7 +857,7 @@ func (s *Service) registerBatch1Listeners(client *protocol.Client) []func() {
 			s.emitEvent(SessionEvent{
 				Type:       "item_completed",
 				SessionID:  sess.ID,
-				ThreadID:   sess.ThreadID,
+				ThreadID:   sess.ActiveNativeThreadID(),
 				TurnID:     turnID,
 				ItemID:     ti.ID,
 				Status:     ti.Kind,
@@ -908,7 +908,7 @@ func (s *Service) broadcastGlobalWarning(evType, msg string) {
 		s.emitEvent(SessionEvent{
 			Type:      evType,
 			SessionID: sess.ID,
-			ThreadID:  sess.ThreadID,
+			ThreadID:  sess.ActiveNativeThreadID(),
 			Text:      msg,
 		})
 	}

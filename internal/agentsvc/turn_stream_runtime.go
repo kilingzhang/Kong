@@ -802,7 +802,7 @@ func (s *Service) resolveSessionByThreadID(threadID string) (Session, Project, b
 }
 
 func (s *Service) resolveTurnIDForThread(sess Session, rawThreadID, rawTurnID string) string {
-	if rawThreadID == "" || rawThreadID == sess.ThreadID {
+	if rawThreadID == "" || sess.HasNativeThreadID(rawThreadID) {
 		return rawTurnID
 	}
 	if active := s.activeTurn(sess.ID); active != "" {

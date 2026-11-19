@@ -31,9 +31,10 @@ func cloneQueuedTurnSlice(list []QueuedTurn) []QueuedTurn {
 
 func (qt QueuedTurn) toTurnOptions() TurnOptions {
 	return TurnOptions{
+		Engine:          qt.Engine,
 		Model:           qt.Model,
 		ReasoningEffort: qt.ReasoningEffort,
-		SandboxMode:     qt.SandboxMode,
+		RuntimeMode:     qt.RuntimeMode,
 		ServiceTier:     qt.ServiceTier,
 		Attachments:     slices.Clone(qt.Attachments),
 		Media:           slices.Clone(qt.Media),
@@ -46,9 +47,10 @@ func (qt QueuedTurn) toStartTurnOptions(sessionID string) StartTurnOptions {
 	return StartTurnOptions{
 		SessionID:       sessionID,
 		Prompt:          qt.Prompt,
+		Engine:          qt.Engine,
 		Model:           qt.Model,
 		ReasoningEffort: qt.ReasoningEffort,
-		SandboxMode:     qt.SandboxMode,
+		RuntimeMode:     qt.RuntimeMode,
 		ServiceTier:     qt.ServiceTier,
 		Attachments:     slices.Clone(qt.Attachments),
 		Media:           slices.Clone(qt.Media),
@@ -132,9 +134,10 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 	if !hasExistingQueue && !s.isSessionBusyForQueue(sessionID, sess) {
 		s.queueMu.Unlock()
 		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, opts.Prompt, TurnOptions{
+			Engine:          opts.Engine,
 			Model:           opts.Model,
 			ReasoningEffort: opts.ReasoningEffort,
-			SandboxMode:     opts.SandboxMode,
+			RuntimeMode:     opts.RuntimeMode,
 			ServiceTier:     opts.ServiceTier,
 			Attachments:     cleanAttachments,
 			Media:           cleanMedia,
@@ -156,9 +159,10 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 		ID:              newID("qturn"),
 		CreatedAtMs:     time.Now().UnixMilli(),
 		Prompt:          opts.Prompt,
+		Engine:          strings.TrimSpace(opts.Engine),
 		Model:           strings.TrimSpace(opts.Model),
 		ReasoningEffort: strings.TrimSpace(opts.ReasoningEffort),
-		SandboxMode:     strings.TrimSpace(opts.SandboxMode),
+		RuntimeMode:     strings.TrimSpace(opts.RuntimeMode),
 		ServiceTier:     strings.TrimSpace(opts.ServiceTier),
 		Attachments:     cleanAttachments,
 		Media:           cleanMedia,
@@ -177,7 +181,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 	s.emitEvent(SessionEvent{
 		Type:      "queue_updated",
 		SessionID: sessionID,
-		ThreadID:  sess.ThreadID,
+		ThreadID:  sess.ActiveNativeThreadID(),
 	})
 	qtCopy := cloneQueuedTurn(qt)
 	return EnqueueTurnResult{
@@ -229,7 +233,7 @@ func (s *Service) RemoveQueuedTurn(sessionID, queueID string) (QueuedTurn, []Que
 	s.emitEvent(SessionEvent{
 		Type:      "queue_updated",
 		SessionID: sessionID,
-		ThreadID:  sess.ThreadID,
+		ThreadID:  sess.ActiveNativeThreadID(),
 	})
 	return removed, snap, true, nil
 }
@@ -270,7 +274,7 @@ func (s *Service) MoveQueuedTurn(sessionID, queueID, targetID string, before boo
 	s.emitEvent(SessionEvent{
 		Type:      "queue_updated",
 		SessionID: sessionID,
-		ThreadID:  sess.ThreadID,
+		ThreadID:  sess.ActiveNativeThreadID(),
 	})
 	return nil
 }
@@ -321,7 +325,7 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 	s.emitEvent(SessionEvent{
 		Type:      "queue_updated",
 		SessionID: sessionID,
-		ThreadID:  sess.ThreadID,
+		ThreadID:  sess.ActiveNativeThreadID(),
 	})
 
 	updatedSess, turnID, steered, err := s.SteerTurnDetailed(ctx, qt.toStartTurnOptions(sessionID))
@@ -339,7 +343,7 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 		s.emitEvent(SessionEvent{
 			Type:      "queue_updated",
 			SessionID: sessionID,
-			ThreadID:  sess.ThreadID,
+			ThreadID:  sess.ActiveNativeThreadID(),
 		})
 		return SteerQueuedTurnResult{}, err
 	}
@@ -410,7 +414,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	s.emitEvent(SessionEvent{
 		Type:      "queued_turn_dispatched",
 		SessionID: sessionID,
-		ThreadID:  sess.ThreadID,
+		ThreadID:  sess.ActiveNativeThreadID(),
 		ItemID:    dispatchedItemID,
 		Text:      qt.Prompt,
 		Item:      &userItem,
@@ -427,7 +431,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 			s.emitEvent(SessionEvent{
 				Type:      "goal_command_completed",
 				SessionID: sessionID,
-				ThreadID:  sess.ThreadID,
+				ThreadID:  sess.ActiveNativeThreadID(),
 				Text:      qt.Prompt,
 			})
 			if s.hasQueuedTurns(sessionID) {
@@ -446,7 +450,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		s.emitEvent(SessionEvent{
 			Type:      "queued_turn_failed",
 			SessionID: sessionID,
-			ThreadID:  sess.ThreadID,
+			ThreadID:  sess.ActiveNativeThreadID(),
 			ItemID:    dispatchedItemID,
 			Error:     err.Error(),
 		})
@@ -456,7 +460,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		s.emitEvent(SessionEvent{
 			Type:      "goal_command_completed",
 			SessionID: sessionID,
-			ThreadID:  sess.ThreadID,
+			ThreadID:  sess.ActiveNativeThreadID(),
 			Text:      qt.Prompt,
 		})
 		if s.hasQueuedTurns(sessionID) {

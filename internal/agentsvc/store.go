@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -23,28 +24,32 @@ var (
 	ErrSessionNotFound = errors.New("session not found")
 	// ErrInvalidRootPath indicates the project path is empty or not an existing directory.
 	ErrInvalidRootPath = errors.New("project root path must be an existing directory")
+	// ErrUnsupportedStoreSchema indicates agent_store.json does not carry schema_version: 2.
+	ErrUnsupportedStoreSchema = errors.New("unsupported agent store schema version")
 )
 
 type storeDisk struct {
-	Version           int       `json:"version"`
-	Revision          uint64    `json:"revision"`
-	Projects          []Project `json:"projects"`
-	Sessions          []Session `json:"sessions"`
-	DismissedWarnings []string  `json:"dismissed_warnings,omitempty"`
+	SchemaVersion     int                `json:"schema_version"`
+	Revision          uint64             `json:"revision"`
+	Projects          []Project          `json:"projects"`
+	Sessions          []Session          `json:"sessions"`
+	Profiles          []ExecutionProfile `json:"profiles,omitempty"`
+	DismissedWarnings []string           `json:"dismissed_warnings,omitempty"`
 }
 
-// Store persists projects and sessions atomically under stateDir/agent_store.json.
+// Store persists Schema v2 projects, sessions, and custom profiles atomically under stateDir/agent_store.json.
 type Store struct {
 	mu                sync.RWMutex
 	path              string
 	revision          uint64
 	projects          []Project
 	sessions          []Session
+	profiles          []ExecutionProfile
 	dismissedWarnings []string
 	now               func() time.Time
 }
 
-// NewStore loads or initializes a Store backed by path.
+// NewStore loads or initializes a Schema v2 Store backed by path.
 func NewStore(path string) (*Store, error) {
 	s := &Store{
 		path: path,
@@ -83,8 +88,7 @@ func (s *Store) DismissedWarningKeys() []string {
 	return append([]string(nil), s.dismissedWarnings...)
 }
 
-// AddDismissedWarning persists a warning class so it stays hidden across
-// sessions and restarts.
+// AddDismissedWarning persists a warning class so it stays hidden across sessions and restarts.
 func (s *Store) AddDismissedWarning(key string) (bool, error) {
 	clean := strings.TrimSpace(key)
 	if clean == "" {
@@ -106,49 +110,108 @@ func (s *Store) AddDismissedWarning(key string) (bool, error) {
 	return true, nil
 }
 
+// Profiles returns cloned persisted custom/overridden ExecutionProfiles.
+func (s *Store) Profiles() []ExecutionProfile {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]ExecutionProfile, len(s.profiles))
+	for i := range s.profiles {
+		out[i] = s.profiles[i].Clone()
+	}
+	return out
+}
+
+// SetProfiles persists the supplied ExecutionProfiles slice and bumps the store revision.
+func (s *Store) SetProfiles(profiles []ExecutionProfile) (IndexSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	prev := s.profiles
+	next := make([]ExecutionProfile, 0, len(profiles))
+	for _, p := range profiles {
+		if strings.TrimSpace(p.ID) == "" {
+			continue
+		}
+		next = append(next, NormalizeExecutionProfile(p))
+	}
+	s.profiles = next
+	s.revision++
+	if err := s.saveLocked(); err != nil {
+		s.profiles = prev
+		s.revision--
+		return IndexSnapshot{}, err
+	}
+	return s.snapshotLocked(), nil
+}
+
 func (s *Store) loadLocked() error {
 	data, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read codex store: %w", err)
+		return fmt.Errorf("read agent store: %w", err)
 	}
 	if len(data) == 0 {
 		return nil
 	}
 	var disk storeDisk
 	if err := json.Unmarshal(data, &disk); err != nil {
-		return fmt.Errorf("decode codex store: %w", err)
+		return fmt.Errorf("decode agent store: %w", err)
+	}
+	if disk.SchemaVersion != StoreSchemaVersion {
+		return fmt.Errorf("%w: got schema_version=%d, expected %d; run 'kong state migrate'", ErrUnsupportedStoreSchema, disk.SchemaVersion, StoreSchemaVersion)
 	}
 	s.revision = disk.Revision
 	s.projects = cloneProjects(disk.Projects)
 	s.sessions = cloneSessions(disk.Sessions)
+	s.profiles = make([]ExecutionProfile, 0, len(disk.Profiles))
+	for _, p := range disk.Profiles {
+		if strings.TrimSpace(p.ID) != "" {
+			s.profiles = append(s.profiles, NormalizeExecutionProfile(p))
+		}
+	}
 	s.dismissedWarnings = normalizeWarningKeys(disk.DismissedWarnings)
 
-	migrated := false
+	changed := false
 	creationProjIDs := make(map[string]bool)
 	for i := range s.projects {
 		if s.projects[i].IsCreation() {
 			creationProjIDs[s.projects[i].ID] = true
 			if strings.TrimSpace(s.projects[i].Name) == "" {
 				s.projects[i].Name = CreationProjectName
-				migrated = true
+				changed = true
 			}
 		}
 	}
 	for i := range s.sessions {
 		if s.sessions[i].TitlePending {
-			// A restart drops any in-flight title generation; never leave the UI dimmed.
 			s.sessions[i].TitlePending = false
-			migrated = true
+			changed = true
 		}
-		if creationProjIDs[s.sessions[i].ProjectID] && strings.TrimSpace(s.sessions[i].Role) == "" {
-			s.sessions[i].Role = SessionRoleCreation
-			migrated = true
+		if s.sessions[i].Lineage.Kind == "" {
+			if s.sessions[i].ProviderSubagent != nil {
+				s.sessions[i].Lineage.Kind = LineageKindSubagent
+			} else {
+				s.sessions[i].Lineage.Kind = LineageKindRoot
+			}
+			changed = true
+		}
+		if creationProjIDs[s.sessions[i].ProjectID] && strings.TrimSpace(s.sessions[i].Lineage.Role) == "" {
+			s.sessions[i].Lineage.Role = SessionRoleCreation
+			changed = true
+		}
+		normMode := NormalizeRuntimeMode(s.sessions[i].RuntimeMode)
+		if s.sessions[i].RuntimeMode != normMode {
+			s.sessions[i].RuntimeMode = normMode
+			changed = true
+		}
+		s.sessions[i].UserSelection = NormalizeExecutionProfile(s.sessions[i].UserSelection)
+		if s.sessions[i].ProviderThreads == nil {
+			s.sessions[i].ProviderThreads = []ProviderThreadBinding{}
 		}
 	}
-	if migrated {
+	if changed {
 		_ = s.saveLocked()
 	}
 	return nil
@@ -160,22 +223,23 @@ func (s *Store) saveLocked() error {
 	}
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create codex store dir: %w", err)
+		return fmt.Errorf("create agent store dir: %w", err)
 	}
 	disk := storeDisk{
-		Version:           1,
+		SchemaVersion:     StoreSchemaVersion,
 		Revision:          s.revision,
 		Projects:          s.projects,
 		Sessions:          s.sessions,
+		Profiles:          s.profiles,
 		DismissedWarnings: s.dismissedWarnings,
 	}
 	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode codex store: %w", err)
+		return fmt.Errorf("encode agent store: %w", err)
 	}
 	tmp, err := os.CreateTemp(dir, "agent_store-*.json")
 	if err != nil {
-		return fmt.Errorf("create temp codex store: %w", err)
+		return fmt.Errorf("create temp agent store: %w", err)
 	}
 	tmpName := tmp.Name()
 	cleanup := true
@@ -186,23 +250,23 @@ func (s *Store) saveLocked() error {
 	}()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write temp codex store: %w", err)
+		return fmt.Errorf("write temp agent store: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("sync temp codex store: %w", err)
+		return fmt.Errorf("sync temp agent store: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp codex store: %w", err)
+		return fmt.Errorf("close temp agent store: %w", err)
 	}
 	if err := os.Rename(tmpName, s.path); err != nil {
-		return fmt.Errorf("replace codex store: %w", err)
+		return fmt.Errorf("replace agent store: %w", err)
 	}
 	cleanup = false
 	return nil
 }
 
-// Snapshot returns a consistent copy of active projects and sessions.
+// Snapshot returns a consistent copy of active projects, sessions, and custom profiles.
 func (s *Store) Snapshot() IndexSnapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -270,10 +334,19 @@ func (s *Store) snapshotLocked() IndexSnapshot {
 		return archivedSessions[i].ID < archivedSessions[j].ID
 	})
 
+	var profiles []ExecutionProfile
+	if len(s.profiles) > 0 {
+		profiles = make([]ExecutionProfile, len(s.profiles))
+		for i := range s.profiles {
+			profiles[i] = s.profiles[i].Clone()
+		}
+	}
+
 	return IndexSnapshot{
 		Projects:         projects,
 		Sessions:         sessions,
 		ArchivedSessions: archivedSessions,
+		Profiles:         profiles,
 		Revision:         s.revision,
 	}
 }
@@ -454,7 +527,7 @@ func (s *Store) RemoveProject(projectID string) (IndexSnapshot, error) {
 	return s.snapshotLocked(), nil
 }
 
-// CreateSession adds a new Codex session under an active project with default sandbox mode.
+// CreateSession adds a new session under an active project with default full-access RuntimeMode.
 func (s *Store) CreateSession(projectID, title, model, effort string) (Session, IndexSnapshot, error) {
 	return s.CreateSessionWithOptions(CreateSessionOptions{
 		ProjectID:       projectID,
@@ -464,18 +537,18 @@ func (s *Store) CreateSession(projectID, title, model, effort string) (Session, 
 	})
 }
 
-// CreateSessionWithSandbox adds a new Codex session under an active project with the specified sandbox mode.
-func (s *Store) CreateSessionWithSandbox(projectID, title, model, effort, sandboxMode string) (Session, IndexSnapshot, error) {
+// CreateSessionWithSandbox adds a new session under an active project with the specified RuntimeMode.
+func (s *Store) CreateSessionWithSandbox(projectID, title, model, effort, runtimeMode string) (Session, IndexSnapshot, error) {
 	return s.CreateSessionWithOptions(CreateSessionOptions{
 		ProjectID:       projectID,
 		Title:           title,
 		Model:           model,
 		ReasoningEffort: effort,
-		SandboxMode:     sandboxMode,
+		RuntimeMode:     runtimeMode,
 	})
 }
 
-// CreateSessionWithOptions adds a new Codex session under an active project.
+// CreateSessionWithOptions adds a new Schema v2 session under an active project.
 func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -497,9 +570,26 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 	if role == "" && isCreationProj {
 		role = SessionRoleCreation
 	}
-	sandboxRaw := strings.TrimSpace(opts.SandboxMode)
-	if sandboxRaw == "" && isCreationProj {
-		sandboxRaw = SandboxModeWorkspaceWrite
+
+	lineage := SessionLineage{
+		Kind: LineageKindRoot,
+		Role: role,
+	}
+	if opts.Lineage != nil {
+		lineage = *opts.Lineage
+		if lineage.Kind == "" {
+			lineage.Kind = LineageKindRoot
+		}
+		if lineage.Role == "" {
+			lineage.Role = role
+		}
+	}
+
+	var sel ExecutionProfile
+	if opts.UserSelection != nil {
+		sel = NormalizeExecutionProfile(*opts.UserSelection)
+	} else {
+		sel = NewUserSelectionProfile(opts.Engine, opts.Model, opts.ReasoningEffort, opts.ServiceTier)
 	}
 
 	nowMs := s.now().UnixMilli()
@@ -508,11 +598,11 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 		ProjectID:       opts.ProjectID,
 		Title:           strings.TrimSpace(opts.Title),
 		TitleAuto:       opts.TitleAuto && strings.TrimSpace(opts.Title) != "",
-		Model:           strings.TrimSpace(opts.Model),
-		ReasoningEffort: strings.TrimSpace(opts.ReasoningEffort),
-		SandboxMode:     NormalizeSandboxMode(sandboxRaw),
-		Engine:          NormalizeEngine(opts.Engine),
-		Role:            role,
+		Lineage:         lineage,
+		UserSelection:   sel,
+		RuntimeMode:     NormalizeRuntimeMode(opts.RuntimeMode),
+		WorktreeLeaseID: strings.TrimSpace(opts.WorktreeLeaseID),
+		ProviderThreads: []ProviderThreadBinding{},
 		Status:          "idle",
 		CreatedAt:       nowMs,
 		UpdatedAt:       nowMs,
@@ -524,7 +614,7 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 		s.revision--
 		return Session{}, IndexSnapshot{}, err
 	}
-	return sess, s.snapshotLocked(), nil
+	return cloneSession(sess), s.snapshotLocked(), nil
 }
 
 // FindLatestSessionByRole returns the most recently updated active session matching role.
@@ -547,7 +637,7 @@ func (s *Store) FindLatestSessionByRole(role string) (Session, bool) {
 	found := false
 	for i := range s.sessions {
 		sess := s.sessions[i]
-		if sess.ArchivedAt != nil || sess.Role != want {
+		if sess.ArchivedAt != nil || sess.Lineage.Role != want {
 			continue
 		}
 		if _, ok := activeProjects[sess.ProjectID]; !ok {
@@ -586,14 +676,14 @@ func (s *Store) FindSession(sessionID string) (Session, Project, bool) {
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return sess, cloneProject(s.projects[j]), true
+				return cloneSession(sess), cloneProject(s.projects[j]), true
 			}
 		}
 	}
 	return Session{}, Project{}, false
 }
 
-// FindSessionByThreadID looks up an active session associated with a Codex thread ID.
+// FindSessionByThreadID looks up an active session associated with a native provider thread ID.
 func (s *Store) FindSessionByThreadID(threadID string) (Session, Project, bool) {
 	if strings.TrimSpace(threadID) == "" {
 		return Session{}, Project{}, false
@@ -603,12 +693,12 @@ func (s *Store) FindSessionByThreadID(threadID string) (Session, Project, bool) 
 
 	for i := range s.sessions {
 		sess := s.sessions[i]
-		if sess.ThreadID != threadID || sess.ArchivedAt != nil {
+		if !sess.HasNativeThreadID(threadID) || sess.ArchivedAt != nil {
 			continue
 		}
 		for j := range s.projects {
 			if s.projects[j].ID == sess.ProjectID && s.projects[j].ArchivedAt == nil {
-				return sess, cloneProject(s.projects[j]), true
+				return cloneSession(sess), cloneProject(s.projects[j]), true
 			}
 		}
 	}
@@ -631,8 +721,8 @@ func (s *Store) UpdateSession(sessionID string, fn func(*Session)) (Session, Ind
 		return Session{}, IndexSnapshot{}, ErrSessionNotFound
 	}
 
-	prev := s.sessions[idx]
-	next := prev
+	prev := cloneSession(s.sessions[idx])
+	next := cloneSession(prev)
 	fn(&next)
 	next.UpdatedAt = s.now().UnixMilli()
 	s.sessions[idx] = next
@@ -708,9 +798,7 @@ func pinOrderMidpoint(a, b string) string {
 	return pinOrderDigits[digitA:digitA+1] + pinOrderMidpoint(restA, "")
 }
 
-// PinOrderKeyBetween returns a lexicographic fractional key sorting strictly
-// between prev and next (empty strings indicate open ends). Returns "" if bounds
-// are corrupt or inverted.
+// PinOrderKeyBetween returns a lexicographic fractional key sorting strictly between prev and next.
 func PinOrderKeyBetween(prev, next string) string {
 	if prev != "" && !isValidPinOrderKey(prev) {
 		return ""
@@ -839,7 +927,6 @@ func (s *Store) SetSessionPinned(sessionID string, pinned bool) (Session, IndexS
 }
 
 // SetSessionSettled marks or clears the lightweight settled state of an active session.
-// Settling clears pinning so settled items live solely in the Settled drawer.
 func (s *Store) SetSessionSettled(sessionID string, settled bool) (Session, IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -973,7 +1060,7 @@ func (s *Store) MovePinnedSession(sessionID string, delta int) (Session, IndexSn
 	return cloneSession(s.sessions[idx]), s.snapshotLocked(), nil
 }
 
-// FailRunningSessions marks any "running" sessions as error (e.g. if codex exits unexpectedly).
+// FailRunningSessions marks any "running" sessions as error (e.g. if a provider process exits unexpectedly).
 func (s *Store) FailRunningSessions(errText string) (IndexSnapshot, []Session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -987,18 +1074,18 @@ func (s *Store) FailRunningSessions(errText string) (IndexSnapshot, []Session) {
 		s.sessions[i].Status = "error"
 		s.sessions[i].TurnStartedAt = nil
 		s.sessions[i].LastError = errText
-		if s.sessions[i].Subagent && IsSubagentActiveStatus(s.sessions[i].SubagentStatus) {
-			s.sessions[i].SubagentStatus = SubagentStatusFailed
-			s.sessions[i].SubagentCompletedAt = &nowMs
-			if s.sessions[i].SubagentResult == "" {
-				s.sessions[i].SubagentResult = errText
+		if sub := s.sessions[i].ProviderSubagent; sub != nil && IsSubagentActiveStatus(sub.Status) {
+			sub.Status = SubagentStatusFailed
+			sub.CompletedAt = &nowMs
+			if sub.Result == "" {
+				sub.Result = errText
 			}
 		}
 		if !s.sessions[i].IsHiddenChild() {
 			s.sessions[i].HasUnread = true
 		}
 		s.sessions[i].UpdatedAt = nowMs
-		changed = append(changed, s.sessions[i])
+		changed = append(changed, cloneSession(s.sessions[i]))
 	}
 	if len(changed) == 0 {
 		return s.snapshotLocked(), nil
@@ -1023,9 +1110,9 @@ func (s *Store) RecoverRunningSessions() ([]Session, IndexSnapshot) {
 		s.sessions[i].HasUnread = false
 		s.sessions[i].TurnStartedAt = nil
 		s.sessions[i].SettledAt = nil
-		if s.sessions[i].Subagent && IsSubagentActiveStatus(s.sessions[i].SubagentStatus) {
-			s.sessions[i].SubagentStatus = SubagentStatusInterrupted
-			s.sessions[i].SubagentCompletedAt = &nowMs
+		if sub := s.sessions[i].ProviderSubagent; sub != nil && IsSubagentActiveStatus(sub.Status) {
+			sub.Status = SubagentStatusInterrupted
+			sub.CompletedAt = &nowMs
 		}
 		s.sessions[i].UpdatedAt = nowMs
 		changed = append(changed, cloneSession(s.sessions[i]))
@@ -1126,7 +1213,7 @@ func (s *Store) FindSessionAny(sessionID string) (Session, Project, bool) {
 	return Session{}, Project{}, false
 }
 
-// FindSessionByThreadIDAny looks up an active or archived session by Codex thread ID.
+// FindSessionByThreadIDAny looks up an active or archived session by native provider thread ID.
 func (s *Store) FindSessionByThreadIDAny(threadID string) (Session, Project, bool) {
 	if strings.TrimSpace(threadID) == "" {
 		return Session{}, Project{}, false
@@ -1136,7 +1223,7 @@ func (s *Store) FindSessionByThreadIDAny(threadID string) (Session, Project, boo
 
 	for i := range s.sessions {
 		sess := s.sessions[i]
-		if sess.ThreadID != threadID {
+		if !sess.HasNativeThreadID(threadID) {
 			continue
 		}
 		for j := range s.projects {
@@ -1149,7 +1236,7 @@ func (s *Store) FindSessionByThreadIDAny(threadID string) (Session, Project, boo
 }
 
 // CreateForkedSession persists a forked child session linked to src.
-func (s *Store) CreateForkedSession(src Session, newThreadID, title, model, effort, sandboxMode string, titleAuto bool) (Session, IndexSnapshot, error) {
+func (s *Store) CreateForkedSession(src Session, newThreadID, title, model, effort, runtimeMode string, titleAuto bool) (Session, IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1165,22 +1252,43 @@ func (s *Store) CreateForkedSession(src Session, newThreadID, title, model, effo
 	}
 
 	nowMs := s.now().UnixMilli()
+	sel := NormalizeExecutionProfile(src.UserSelection)
+	if strings.TrimSpace(model) != "" {
+		sel.Model = strings.TrimSpace(model)
+	}
+	if strings.TrimSpace(effort) != "" {
+		sel.Effort = strings.TrimSpace(effort)
+	}
+	mode := src.RuntimeMode
+	if strings.TrimSpace(runtimeMode) != "" {
+		mode = runtimeMode
+	}
+
+	var sc *SideChatState
+	if inline := sideChatInlineContext(src); inline != "" {
+		sc = &SideChatState{ContextDigest: inline}
+	}
+
 	forked := Session{
-		ID:              newID("sess"),
-		ProjectID:       src.ProjectID,
-		ThreadID:        strings.TrimSpace(newThreadID),
-		ForkedFromID:    src.ID,
-		ContextDigest:   sideChatInlineContext(src),
-		Title:           strings.TrimSpace(title),
-		TitleAuto:       titleAuto && strings.TrimSpace(title) != "",
-		Model:           strings.TrimSpace(model),
-		ReasoningEffort: strings.TrimSpace(effort),
-		SandboxMode:     NormalizeSandboxMode(sandboxMode),
-		Engine:          NormalizeEngine(src.Engine),
-		Role:            src.Role,
+		ID:        newID("sess"),
+		ProjectID: src.ProjectID,
+		Title:     strings.TrimSpace(title),
+		TitleAuto: titleAuto && strings.TrimSpace(title) != "",
+		Lineage: SessionLineage{
+			Kind:         LineageKindRoot,
+			ForkedFromID: src.ID,
+			Role:         src.Lineage.Role,
+		},
+		SideChat:        sc,
+		UserSelection:   sel,
+		RuntimeMode:     NormalizeRuntimeMode(mode),
+		ProviderThreads: []ProviderThreadBinding{},
 		Status:          "idle",
 		CreatedAt:       nowMs,
 		UpdatedAt:       nowMs,
+	}
+	if strings.TrimSpace(newThreadID) != "" {
+		forked.BindProviderThread(sel.Driver, sel.ProviderInstanceID, sel.ServerID, newThreadID, nowMs)
 	}
 	s.sessions = append(s.sessions, forked)
 	s.revision++
@@ -1192,10 +1300,8 @@ func (s *Store) CreateForkedSession(src Session, newThreadID, title, model, effo
 	return cloneSession(forked), s.snapshotLocked(), nil
 }
 
-// CreateSideChatSession persists a hidden side chat beside parent. Its Codex
-// thread is created lazily on the first message so a running parent can still
-// open one.
-func (s *Store) CreateSideChatSession(parent Session, title, model, effort, sandboxMode string) (Session, IndexSnapshot, error) {
+// CreateSideChatSession persists a hidden fleeting side chat beside parent.
+func (s *Store) CreateSideChatSession(parent Session, title, model, effort, runtimeMode string) (Session, IndexSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1211,18 +1317,33 @@ func (s *Store) CreateSideChatSession(parent Session, title, model, effort, sand
 	}
 
 	nowMs := s.now().UnixMilli()
+	sel := NormalizeExecutionProfile(parent.UserSelection)
+	if strings.TrimSpace(model) != "" {
+		sel.Model = strings.TrimSpace(model)
+	}
+	if strings.TrimSpace(effort) != "" {
+		sel.Effort = strings.TrimSpace(effort)
+	}
+	mode := parent.RuntimeMode
+	if strings.TrimSpace(runtimeMode) != "" {
+		mode = runtimeMode
+	}
+
 	sideChat := Session{
-		ID:              newID("sess"),
-		ProjectID:       parent.ProjectID,
-		ParentSessionID: parent.ID,
-		SideChat:        true,
-		ForkPending:     true,
-		Title:           strings.TrimSpace(title),
-		Model:           strings.TrimSpace(model),
-		ReasoningEffort: strings.TrimSpace(effort),
-		SandboxMode:     NormalizeSandboxMode(sandboxMode),
-		Engine:          NormalizeEngine(parent.Engine),
-		Role:            parent.Role,
+		ID:        newID("sess"),
+		ProjectID: parent.ProjectID,
+		Title:     strings.TrimSpace(title),
+		Lineage: SessionLineage{
+			ParentSessionID: parent.ID,
+			Kind:            LineageKindSideChatFleeting,
+			Role:            parent.Lineage.Role,
+		},
+		SideChat: &SideChatState{
+			ForkPending: true,
+		},
+		UserSelection:   sel,
+		RuntimeMode:     NormalizeRuntimeMode(mode),
+		ProviderThreads: []ProviderThreadBinding{},
 		Status:          "idle",
 		CreatedAt:       nowMs,
 		UpdatedAt:       nowMs,
@@ -1237,6 +1358,71 @@ func (s *Store) CreateSideChatSession(parent Session, title, model, effort, sand
 	return cloneSession(sideChat), s.snapshotLocked(), nil
 }
 
+// CreateSwarmChildSession persists an isolated Swarm worker or verifier child session inheriting parent RuntimeMode.
+func (s *Store) CreateSwarmChildSession(parent Session, opts SpawnChildSessionOptions) (Session, IndexSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	hasProj := false
+	for i := range s.projects {
+		if s.projects[i].ID == parent.ProjectID && s.projects[i].ArchivedAt == nil {
+			hasProj = true
+			break
+		}
+	}
+	if !hasProj {
+		return Session{}, IndexSnapshot{}, ErrProjectNotFound
+	}
+
+	nowMs := s.now().UnixMilli()
+	role := strings.TrimSpace(opts.Role)
+	if role == "" {
+		role = SessionRoleWorker
+	}
+	sched := opts.InitialSchedulers.Clone()
+	if sched.Swarm == nil && opts.SwarmID != "" {
+		mode := strings.TrimSpace(opts.Mode)
+		if mode == "" {
+			mode = "adaptive"
+		}
+		sched.Swarm = &SwarmBinding{
+			SwarmID:    opts.SwarmID,
+			MemberName: opts.MemberName,
+			Archetype:  opts.Archetype,
+			Mode:       mode,
+		}
+	}
+	child := Session{
+		ID:        newID("sess"),
+		ProjectID: parent.ProjectID,
+		Title:     strings.TrimSpace(opts.Title),
+		TitleAuto: strings.TrimSpace(opts.Title) != "",
+		Lineage: SessionLineage{
+			ParentSessionID: parent.ID,
+			ForkedFromID:    strings.TrimSpace(opts.ForkFromSessionID),
+			Kind:            LineageKindSwarmChild,
+			SwarmID:         strings.TrimSpace(opts.SwarmID),
+			Role:            role,
+		},
+		UserSelection:   NormalizeExecutionProfile(opts.Profile),
+		RuntimeMode:     NormalizeRuntimeMode(parent.RuntimeMode),
+		WorktreeLeaseID: strings.TrimSpace(opts.WorktreeLeaseID),
+		ProviderThreads: []ProviderThreadBinding{},
+		Schedulers:      sched,
+		Status:          "idle",
+		CreatedAt:       nowMs,
+		UpdatedAt:       nowMs,
+	}
+	s.sessions = append(s.sessions, child)
+	s.revision++
+	if err := s.saveLocked(); err != nil {
+		s.sessions = s.sessions[:len(s.sessions)-1]
+		s.revision--
+		return Session{}, IndexSnapshot{}, err
+	}
+	return cloneSession(child), s.snapshotLocked(), nil
+}
+
 // SideChatIDs returns the live side chats opened beside parentID.
 func (s *Store) SideChatIDs(parentID string) []string {
 	parentID = strings.TrimSpace(parentID)
@@ -1249,14 +1435,14 @@ func (s *Store) SideChatIDs(parentID string) []string {
 	var ids []string
 	for i := range s.sessions {
 		sess := s.sessions[i]
-		if sess.SideChat && sess.ParentSessionID == parentID {
+		if sess.IsSideChat() && sess.Lineage.ParentSessionID == parentID {
 			ids = append(ids, sess.ID)
 		}
 	}
 	return ids
 }
 
-// ChildSessionIDs returns direct hidden children (side chats and subagents) owned by parentID.
+// ChildSessionIDs returns direct hidden children (side chats, subagents, swarm children) owned by parentID.
 func (s *Store) ChildSessionIDs(parentID string) []string {
 	parentID = strings.TrimSpace(parentID)
 	if parentID == "" {
@@ -1268,11 +1454,30 @@ func (s *Store) ChildSessionIDs(parentID string) []string {
 	var ids []string
 	for i := range s.sessions {
 		sess := s.sessions[i]
-		if sess.IsHiddenChild() && sess.ParentSessionID == parentID {
+		if sess.IsHiddenChild() && sess.Lineage.ParentSessionID == parentID {
 			ids = append(ids, sess.ID)
 		}
 	}
 	return ids
+}
+
+// ChildSessions returns cloned direct hidden child sessions owned by parentID.
+func (s *Store) ChildSessions(parentID string) []Session {
+	parentID = strings.TrimSpace(parentID)
+	if parentID == "" {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var out []Session
+	for i := range s.sessions {
+		sess := s.sessions[i]
+		if sess.IsHiddenChild() && sess.Lineage.ParentSessionID == parentID {
+			out = append(out, cloneSession(sess))
+		}
+	}
+	return out
 }
 
 // DescendantSessionIDs returns all hidden descendant session IDs beneath parentID, children before parents.
@@ -1287,8 +1492,8 @@ func (s *Store) DescendantSessionIDs(parentID string) []string {
 	byParent := make(map[string][]string)
 	for i := range s.sessions {
 		sess := s.sessions[i]
-		if sess.IsHiddenChild() && sess.ParentSessionID != "" {
-			byParent[sess.ParentSessionID] = append(byParent[sess.ParentSessionID], sess.ID)
+		if sess.IsHiddenChild() && sess.Lineage.ParentSessionID != "" {
+			byParent[sess.Lineage.ParentSessionID] = append(byParent[sess.Lineage.ParentSessionID], sess.ID)
 		}
 	}
 	seen := map[string]bool{parentID: true}
@@ -1320,7 +1525,7 @@ func (s *Store) SubagentSessionsFor(parentID string) []Session {
 	var out []Session
 	for i := range s.sessions {
 		sess := s.sessions[i]
-		if sess.Subagent && sess.ParentSessionID == parentID {
+		if sess.IsSubagent() && sess.Lineage.ParentSessionID == parentID {
 			out = append(out, cloneSession(sess))
 		}
 	}
@@ -1352,36 +1557,41 @@ func equalInt64Ptr(a, b *int64) bool {
 	return *a == *b
 }
 
+func equalSubagentMeta(a, b *ProviderSubagentMeta) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Origin == b.Origin &&
+		a.Status == b.Status &&
+		a.SubagentID == b.SubagentID &&
+		a.AgentPath == b.AgentPath &&
+		a.Role == b.Role &&
+		a.ParentThreadID == b.ParentThreadID &&
+		a.ParentTurn == b.ParentTurn &&
+		a.Prompt == b.Prompt &&
+		a.Result == b.Result &&
+		equalInt64Ptr(a.StartedAt, b.StartedAt) &&
+		equalInt64Ptr(a.CompletedAt, b.CompletedAt) &&
+		a.WorktreePath == b.WorktreePath &&
+		a.Branch == b.Branch &&
+		a.RemoteEnvironmentID == b.RemoteEnvironmentID &&
+		a.RemoteEnvironmentLabel == b.RemoteEnvironmentLabel &&
+		a.RemoteThreadID == b.RemoteThreadID
+}
+
 func subagentSessionChanged(a, b Session) bool {
-	return a.ParentSessionID != b.ParentSessionID ||
-		a.ThreadID != b.ThreadID ||
-		a.Subagent != b.Subagent ||
-		a.SubagentOrigin != b.SubagentOrigin ||
-		a.SubagentStatus != b.SubagentStatus ||
-		a.SubagentID != b.SubagentID ||
-		a.SubagentPath != b.SubagentPath ||
-		a.SubagentRole != b.SubagentRole ||
-		a.ParentThreadID != b.ParentThreadID ||
-		a.ParentTurnID != b.ParentTurnID ||
-		a.SubagentPrompt != b.SubagentPrompt ||
-		a.SubagentResult != b.SubagentResult ||
+	return a.Lineage != b.Lineage ||
+		a.ActiveNativeThreadID() != b.ActiveNativeThreadID() ||
+		!equalSubagentMeta(a.ProviderSubagent, b.ProviderSubagent) ||
 		a.Title != b.Title ||
 		a.TitleAuto != b.TitleAuto ||
-		a.Model != b.Model ||
-		a.ReasoningEffort != b.ReasoningEffort ||
+		a.UserSelection.Model != b.UserSelection.Model ||
+		a.UserSelection.Effort != b.UserSelection.Effort ||
 		a.Status != b.Status ||
-		!equalInt64Ptr(a.SubagentStartedAt, b.SubagentStartedAt) ||
-		!equalInt64Ptr(a.SubagentCompletedAt, b.SubagentCompletedAt) ||
-		!equalInt64Ptr(a.TurnStartedAt, b.TurnStartedAt) ||
-		a.WorktreePath != b.WorktreePath ||
-		a.Branch != b.Branch ||
-		a.RemoteEnvironmentID != b.RemoteEnvironmentID ||
-		a.RemoteEnvironmentLabel != b.RemoteEnvironmentLabel ||
-		a.RemoteThreadID != b.RemoteThreadID
+		!equalInt64Ptr(a.TurnStartedAt, b.TurnStartedAt)
 }
 
 // UpsertSubagentSession inserts or updates a hidden child session for a spawned subagent.
-// Returns (session, snapshot, changed, error) so callers can suppress redundant notifications.
 func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Session, IndexSnapshot, bool, error) {
 	threadID := strings.TrimSpace(opts.ThreadID)
 	subagentID := strings.TrimSpace(opts.SubagentID)
@@ -1403,7 +1613,7 @@ func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sessio
 			parentIdx = i
 			break
 		}
-		if parentThreadID != "" && s.sessions[i].ThreadID == parentThreadID {
+		if parentThreadID != "" && s.sessions[i].HasNativeThreadID(parentThreadID) {
 			parentIdx = i
 		}
 	}
@@ -1426,7 +1636,11 @@ func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sessio
 	existingIdx := -1
 	for i := range s.sessions {
 		sess := s.sessions[i]
-		if (threadID != "" && sess.ThreadID == threadID) || (subagentID != "" && sess.SubagentID == subagentID) {
+		if threadID != "" && sess.HasNativeThreadID(threadID) {
+			existingIdx = i
+			break
+		}
+		if subagentID != "" && sess.ProviderSubagent != nil && sess.ProviderSubagent.SubagentID == subagentID {
 			existingIdx = i
 			break
 		}
@@ -1435,67 +1649,71 @@ func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sessio
 	if existingIdx >= 0 {
 		prev := cloneSession(s.sessions[existingIdx])
 		next := cloneSession(prev)
-		next.Subagent = true
-		if next.ThreadID == "" && threadID != "" {
-			next.ThreadID = threadID
+		if next.ProviderSubagent == nil {
+			next.ProviderSubagent = &ProviderSubagentMeta{}
 		}
-		if next.ParentSessionID == "" {
-			next.ParentSessionID = parent.ID
+		sub := next.ProviderSubagent
+		next.Lineage.Kind = LineageKindSubagent
+		if next.Lineage.ParentSessionID == "" {
+			next.Lineage.ParentSessionID = parent.ID
 		}
-		if next.ParentThreadID == "" {
-			next.ParentThreadID = firstNonEmptyString(parentThreadID, parent.ThreadID)
+		if next.Lineage.Role == "" && parent.Lineage.Role != "" {
+			next.Lineage.Role = parent.Lineage.Role
 		}
-		if next.ParentTurnID == "" && strings.TrimSpace(opts.ParentTurnID) != "" {
-			next.ParentTurnID = strings.TrimSpace(opts.ParentTurnID)
+		if next.ActiveNativeThreadID() == "" && threadID != "" {
+			next.BindProviderThread(next.UserSelection.Driver, next.UserSelection.ProviderInstanceID, next.UserSelection.ServerID, threadID, nowMs)
 		}
-		if next.SubagentOrigin == "" {
-			next.SubagentOrigin = firstNonEmptyString(strings.TrimSpace(opts.Origin), SubagentOriginProviderNative)
+		if sub.ParentThreadID == "" {
+			sub.ParentThreadID = firstNonEmptyTrimmed(parentThreadID, parent.ActiveNativeThreadID())
 		}
-		if next.SubagentID == "" && subagentID != "" {
-			next.SubagentID = subagentID
+		if sub.ParentTurn == "" && strings.TrimSpace(opts.ParentTurnID) != "" {
+			sub.ParentTurn = strings.TrimSpace(opts.ParentTurnID)
 		}
-		if path := strings.TrimSpace(opts.AgentPath); path != "" && path != "/root" && (next.SubagentPath == "" || next.SubagentPath == "/root") {
-			next.SubagentPath = path
+		if sub.Origin == "" {
+			sub.Origin = firstNonEmptyTrimmed(opts.Origin, SubagentOriginProviderNative)
 		}
-		if role := strings.TrimSpace(opts.Role); role != "" && next.SubagentRole == "" {
-			next.SubagentRole = role
+		if sub.SubagentID == "" && subagentID != "" {
+			sub.SubagentID = subagentID
 		}
-		if next.Role == "" && parent.Role != "" {
-			next.Role = parent.Role
+		if path := strings.TrimSpace(opts.AgentPath); path != "" && path != "/root" && (sub.AgentPath == "" || sub.AgentPath == "/root") {
+			sub.AgentPath = path
+		}
+		if role := strings.TrimSpace(opts.Role); role != "" && sub.Role == "" {
+			sub.Role = role
 		}
 		if title := strings.TrimSpace(opts.Title); title != "" && (next.Title == "" || (next.TitleAuto && next.Title != title)) {
 			next.Title = title
 			next.TitleAuto = true
 		}
 		if model := strings.TrimSpace(opts.Model); model != "" {
-			next.Model = model
-		} else if next.Model == "" {
-			next.Model = parent.Model
+			next.UserSelection.Model = model
+		} else if next.UserSelection.Model == "" {
+			next.UserSelection.Model = parent.UserSelection.Model
 		}
 		if effort := strings.TrimSpace(opts.ReasoningEffort); effort != "" {
-			next.ReasoningEffort = effort
-		} else if next.ReasoningEffort == "" {
-			next.ReasoningEffort = parent.ReasoningEffort
+			next.UserSelection.Effort = effort
+		} else if next.UserSelection.Effort == "" {
+			next.UserSelection.Effort = parent.UserSelection.Effort
 		}
-		if next.SubagentStartedAt == nil && opts.StartedAtMs > 0 {
+		if sub.StartedAt == nil && opts.StartedAtMs > 0 {
 			ts := opts.StartedAtMs
-			next.SubagentStartedAt = &ts
+			sub.StartedAt = &ts
 		}
 		nextStatus := strings.TrimSpace(opts.Status)
-		if nextStatus != "" && !(IsSubagentSettledStatus(next.SubagentStatus) && IsSubagentActiveStatus(nextStatus)) {
-			next.SubagentStatus = nextStatus
+		if nextStatus != "" && !(IsSubagentSettledStatus(sub.Status) && IsSubagentActiveStatus(nextStatus)) {
+			sub.Status = nextStatus
 			next.Status = subagentStatusToSessionStatus(nextStatus, next.Status)
 			if IsSubagentSettledStatus(nextStatus) {
 				next.TurnStartedAt = nil
-				if next.SubagentCompletedAt == nil || opts.CompletedAtMs > 0 {
+				if sub.CompletedAt == nil || opts.CompletedAtMs > 0 {
 					ts := opts.CompletedAtMs
 					if ts <= 0 {
 						ts = nowMs
 					}
-					next.SubagentCompletedAt = &ts
+					sub.CompletedAt = &ts
 				}
 			} else if IsSubagentActiveStatus(nextStatus) {
-				next.SubagentCompletedAt = nil
+				sub.CompletedAt = nil
 				if next.TurnStartedAt == nil {
 					ts := opts.StartedAtMs
 					if ts <= 0 {
@@ -1505,26 +1723,26 @@ func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sessio
 				}
 			}
 		}
-		if pr := strings.TrimSpace(opts.Prompt); pr != "" && next.SubagentPrompt == "" {
-			next.SubagentPrompt = pr
+		if pr := strings.TrimSpace(opts.Prompt); pr != "" && sub.Prompt == "" {
+			sub.Prompt = pr
 		}
-		if res := strings.TrimSpace(opts.Result); res != "" && (next.SubagentResult == "" || IsSubagentSettledStatus(next.SubagentStatus)) {
-			next.SubagentResult = res
+		if res := strings.TrimSpace(opts.Result); res != "" && (sub.Result == "" || IsSubagentSettledStatus(sub.Status)) {
+			sub.Result = res
 		}
 		if v := strings.TrimSpace(opts.WorktreePath); v != "" {
-			next.WorktreePath = v
+			sub.WorktreePath = v
 		}
 		if v := strings.TrimSpace(opts.Branch); v != "" {
-			next.Branch = v
+			sub.Branch = v
 		}
 		if v := strings.TrimSpace(opts.RemoteEnvironmentID); v != "" {
-			next.RemoteEnvironmentID = v
+			sub.RemoteEnvironmentID = v
 		}
 		if v := strings.TrimSpace(opts.RemoteEnvironmentLabel); v != "" {
-			next.RemoteEnvironmentLabel = v
+			sub.RemoteEnvironmentLabel = v
 		}
 		if v := strings.TrimSpace(opts.RemoteThreadID); v != "" {
-			next.RemoteThreadID = v
+			sub.RemoteThreadID = v
 		}
 		if !subagentSessionChanged(prev, next) {
 			return prev, s.snapshotLocked(), false, nil
@@ -1540,8 +1758,8 @@ func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sessio
 		return cloneSession(next), s.snapshotLocked(), true, nil
 	}
 
-	origin := firstNonEmptyString(strings.TrimSpace(opts.Origin), SubagentOriginProviderNative)
-	subStatus := firstNonEmptyString(strings.TrimSpace(opts.Status), SubagentStatusSpawning)
+	origin := firstNonEmptyTrimmed(opts.Origin, SubagentOriginProviderNative)
+	subStatus := firstNonEmptyTrimmed(opts.Status, SubagentStatusSpawning)
 	startedAt := opts.StartedAtMs
 	if startedAt <= 0 {
 		startedAt = nowMs
@@ -1559,40 +1777,53 @@ func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sessio
 		turnStartedAt = &ts
 	}
 	title := strings.TrimSpace(opts.Title)
+	sel := NormalizeExecutionProfile(parent.UserSelection)
+	sel.Model = firstNonEmptyTrimmed(opts.Model, parent.UserSelection.Model)
+	sel.Effort = firstNonEmptyTrimmed(opts.ReasoningEffort, parent.UserSelection.Effort)
+
 	sess := Session{
-		ID:                     newID("sess"),
-		ProjectID:              parent.ProjectID,
-		ThreadID:               threadID,
-		ParentSessionID:        parent.ID,
-		Subagent:               true,
-		SubagentOrigin:         origin,
-		SubagentStatus:         subStatus,
-		SubagentID:             subagentID,
-		SubagentPath:           strings.TrimSpace(opts.AgentPath),
-		SubagentRole:           strings.TrimSpace(opts.Role),
-		ParentThreadID:         firstNonEmptyString(parentThreadID, parent.ThreadID),
-		ParentTurnID:           strings.TrimSpace(opts.ParentTurnID),
-		SubagentPrompt:         strings.TrimSpace(opts.Prompt),
-		SubagentResult:         strings.TrimSpace(opts.Result),
-		WorktreePath:           strings.TrimSpace(opts.WorktreePath),
-		Branch:                 strings.TrimSpace(opts.Branch),
-		RemoteEnvironmentID:    strings.TrimSpace(opts.RemoteEnvironmentID),
-		RemoteEnvironmentLabel: strings.TrimSpace(opts.RemoteEnvironmentLabel),
-		RemoteThreadID:         strings.TrimSpace(opts.RemoteThreadID),
-		Title:                  title,
-		TitleAuto:              title != "",
-		Model:                  firstNonEmptyString(strings.TrimSpace(opts.Model), parent.Model),
-		ReasoningEffort:        firstNonEmptyString(strings.TrimSpace(opts.ReasoningEffort), parent.ReasoningEffort),
-		SandboxMode:            NormalizeSandboxMode(parent.SandboxMode),
-		Engine:                 firstNonEmptyString(parent.Engine, EngineCodex),
-		Role:                   parent.Role,
-		Status:                 sessStatus,
-		CreatedAt:              startedAt,
-		UpdatedAt:              nowMs,
-		TurnStartedAt:          turnStartedAt,
-		SubagentStartedAt:      &startedAt,
-		SubagentCompletedAt:    completedAt,
-		ArchivedAt:             parent.ArchivedAt,
+		ID:        newID("sess"),
+		ProjectID: parent.ProjectID,
+		Title:     title,
+		TitleAuto: title != "",
+		Lineage: SessionLineage{
+			ParentSessionID: parent.ID,
+			Kind:            LineageKindSubagent,
+			Role:            parent.Lineage.Role,
+		},
+		ProviderSubagent: &ProviderSubagentMeta{
+			Origin:                 origin,
+			Status:                 subStatus,
+			SubagentID:             subagentID,
+			AgentPath:              strings.TrimSpace(opts.AgentPath),
+			Role:                   strings.TrimSpace(opts.Role),
+			ParentThreadID:         firstNonEmptyTrimmed(parentThreadID, parent.ActiveNativeThreadID()),
+			ParentTurn:             strings.TrimSpace(opts.ParentTurnID),
+			Prompt:                 strings.TrimSpace(opts.Prompt),
+			Result:                 strings.TrimSpace(opts.Result),
+			StartedAt:              &startedAt,
+			CompletedAt:            completedAt,
+			WorktreePath:           strings.TrimSpace(opts.WorktreePath),
+			Branch:                 strings.TrimSpace(opts.Branch),
+			RemoteEnvironmentID:    strings.TrimSpace(opts.RemoteEnvironmentID),
+			RemoteEnvironmentLabel: strings.TrimSpace(opts.RemoteEnvironmentLabel),
+			RemoteThreadID:         strings.TrimSpace(opts.RemoteThreadID),
+		},
+		UserSelection:   sel,
+		RuntimeMode:     NormalizeRuntimeMode(parent.RuntimeMode),
+		ProviderThreads: []ProviderThreadBinding{},
+		Status:          sessStatus,
+		CreatedAt:       startedAt,
+		UpdatedAt:       nowMs,
+		TurnStartedAt:   turnStartedAt,
+		ArchivedAt:       slices.Clone([]*int64{parent.ArchivedAt})[0],
+	}
+	if sess.ArchivedAt != nil {
+		v := *sess.ArchivedAt
+		sess.ArchivedAt = &v
+	}
+	if threadID != "" {
+		sess.BindProviderThread(sel.Driver, sel.ProviderInstanceID, sel.ServerID, threadID, startedAt)
 	}
 	s.sessions = append(s.sessions, sess)
 	s.revision++
@@ -1706,7 +1937,8 @@ func (s *Store) ImportExternalThread(projID string, rec ThreadImportRecord) (Ses
 // ImportExternalThreadWithEngine inserts or updates an upstream thread for the specified runtime engine under projID.
 func (s *Store) ImportExternalThreadWithEngine(projID string, rec ThreadImportRecord, engine string) (Session, bool, error) {
 	normEngine := NormalizeEngine(engine)
-	if strings.TrimSpace(rec.ThreadID) == "" {
+	threadID := strings.TrimSpace(rec.ThreadID)
+	if threadID == "" {
 		return Session{}, false, errors.New("thread_id is required")
 	}
 	if rec.IsSubagent || strings.TrimSpace(rec.ParentThreadID) != "" {
@@ -1728,14 +1960,13 @@ func (s *Store) ImportExternalThreadWithEngine(projID string, rec ThreadImportRe
 
 	nowMs := s.now().UnixMilli()
 	for i := range s.sessions {
-		if s.sessions[i].ThreadID != rec.ThreadID || NormalizeEngine(s.sessions[i].Engine) != normEngine {
+		if !s.sessions[i].HasNativeThreadID(threadID) || s.sessions[i].EffectiveEngine() != normEngine {
 			continue
 		}
 		prev := cloneSession(s.sessions[i])
 		changed := false
 		if title := strings.TrimSpace(rec.Title); title != "" &&
 			(s.sessions[i].Title == "" || (s.sessions[i].TitleAuto && !rec.TitleAuto)) {
-			// A real upstream thread name supersedes a first-prompt placeholder.
 			s.sessions[i].Title = title
 			s.sessions[i].TitleAuto = rec.TitleAuto
 			changed = true
@@ -1789,22 +2020,25 @@ func (s *Store) ImportExternalThreadWithEngine(projID string, rec ThreadImportRe
 		archivedAt = &ts
 		status = "archived"
 	}
+	sel := NewUserSelectionProfile(normEngine, rec.Model, rec.ReasoningEffort, "")
 	sess := Session{
-		ID:              newID("sess"),
-		ProjectID:       projID,
-		ThreadID:        strings.TrimSpace(rec.ThreadID),
-		ForkedFromID:    strings.TrimSpace(rec.ForkedFromID),
-		Title:           strings.TrimSpace(rec.Title),
-		TitleAuto:       rec.TitleAuto && strings.TrimSpace(rec.Title) != "",
-		Model:           strings.TrimSpace(rec.Model),
-		ReasoningEffort: strings.TrimSpace(rec.ReasoningEffort),
-		SandboxMode:     SandboxModeWorkspaceWrite,
-		Engine:          normEngine,
+		ID:        newID("sess"),
+		ProjectID: projID,
+		Title:     strings.TrimSpace(rec.Title),
+		TitleAuto: rec.TitleAuto && strings.TrimSpace(rec.Title) != "",
+		Lineage: SessionLineage{
+			Kind:         LineageKindRoot,
+			ForkedFromID: strings.TrimSpace(rec.ForkedFromID),
+		},
+		UserSelection:   sel,
+		RuntimeMode:     RuntimeModeFullAccess,
+		ProviderThreads: []ProviderThreadBinding{},
 		Status:          status,
 		CreatedAt:       createdAt,
 		UpdatedAt:       updatedAt,
 		ArchivedAt:      archivedAt,
 	}
+	sess.BindProviderThread(sel.Driver, sel.ProviderInstanceID, sel.ServerID, threadID, createdAt)
 	s.sessions = append(s.sessions, sess)
 	s.revision++
 	if err := s.saveLocked(); err != nil {

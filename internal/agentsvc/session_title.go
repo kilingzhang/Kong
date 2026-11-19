@@ -64,10 +64,10 @@ This session is a fork of the session %q. Keep the inherited subject, and add th
 }
 
 func (s *Service) forkSourceTitle(sess Session) string {
-	if strings.TrimSpace(sess.ForkedFromID) == "" {
+	if strings.TrimSpace(sess.Lineage.ForkedFromID) == "" {
 		return ""
 	}
-	if source, _, ok := s.store.FindSessionAny(sess.ForkedFromID); ok {
+	if source, _, ok := s.store.FindSessionAny(sess.Lineage.ForkedFromID); ok {
 		if title := strings.TrimSpace(source.Title); title != "" {
 			return title
 		}
@@ -86,7 +86,7 @@ func (s *Service) sessionTitlePrompt(sess Session, regenerate bool) string {
 	if source := s.forkSourceTitle(sess); source != "" {
 		prompt = sessionTitleForkPrompt(prompt, source)
 	}
-	if sess.SideChat {
+	if sess.IsSideChat() {
 		prompt += "\n\nThis is a side chat beside the main thread. Title only the user's question in the side chat. Ignore inherited main-thread history and side-chat setup instructions."
 	}
 	return prompt
@@ -186,7 +186,7 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 	if sess.IsCreation() {
 		return Session{}, IndexSnapshot{}, errors.New("Creation Mode sessions keep their title")
 	}
-	if NormalizeEngine(sess.Engine) == EngineAntigravity {
+	if sess.EffectiveEngine() == EngineAntigravity {
 		hist := s.loadAntigravitySessionData(sess.ID)
 		for _, t := range hist.Turns {
 			for _, it := range t.Items {
@@ -211,7 +211,8 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 		}
 		return sess, s.Index(), nil
 	}
-	if strings.TrimSpace(sess.ThreadID) == "" {
+	threadID := sess.ActiveNativeThreadID()
+	if threadID == "" {
 		return Session{}, IndexSnapshot{}, errors.New("session has no Codex thread to title yet")
 	}
 	if !s.ProtocolProfile().SupportsPromptSuggestion {
@@ -231,7 +232,7 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 	if loadErr != nil {
 		return Session{}, IndexSnapshot{}, loadErr
 	}
-	turnID, err := s.latestCompletedThreadTurn(ctx, proc, sess.ThreadID)
+	turnID, err := s.latestCompletedThreadTurn(ctx, proc, threadID)
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
@@ -241,7 +242,7 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 	s.invalidatePromptSuggestion(sessionID)
 	updated, snap, started := s.startSessionTitleSample(
 		sess,
-		sess.ThreadID,
+		threadID,
 		turnID,
 		s.sessionTitlePrompt(sess, true),
 		sess.Title,

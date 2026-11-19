@@ -2,21 +2,31 @@ package agentsvc
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 )
 
-// EngineCodex identifies the Codex runtime engine for Milestone M1 sessions.
-const EngineCodex = "codex"
+// StoreSchemaVersion is the persisted agent_store.json schema version (Schema v2 clean slate).
+const StoreSchemaVersion = 2
 
-// EngineAntigravity identifies the Google Antigravity CLI (agy) runtime engine.
-const EngineAntigravity = "antigravity"
-
-// External CLI runtime driver identifiers managed alongside Codex and Antigravity.
+// Engine / vendor runtime identifiers.
 const (
-	EngineClaude   = "claude"
-	EngineOpenCode = "opencode"
-	EngineGrok     = "grok"
-	EnginePi       = "pi"
+	EngineCodex       = "codex"
+	EngineAntigravity = "antigravity"
+	EngineClaude      = "claude"
+	EngineOpenCode    = "opencode"
+	EngineGrok        = "grok"
+	EnginePi          = "pi"
+	EngineKimi        = "kimi"
+)
+
+// Driver family identifiers used by ProviderDriver and ExecutionProfile.Driver.
+const (
+	DriverCodex  = "codex"
+	DriverClaude = "claude"
+	DriverACP    = "acp"
+	DriverRemote = "remote"
 )
 
 // ExternalCLIDrivers lists managed external coding-agent CLIs in display order.
@@ -32,32 +42,422 @@ func IsExternalCLIDriver(driver string) bool {
 	}
 }
 
-// Session roles & project metadata keys for internal workflows such as Creation Mode.
+// NormalizeEngine maps raw or empty engine strings to a canonical runtime identifier.
+func NormalizeEngine(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case EngineAntigravity, "agy", "acp:antigravity", "acp:agy":
+		return EngineAntigravity
+	case EngineClaude, "claude:default":
+		return EngineClaude
+	case EngineOpenCode, "acp:opencode":
+		return EngineOpenCode
+	case EngineGrok, "acp:grok":
+		return EngineGrok
+	case EnginePi, "acp:pi":
+		return EnginePi
+	case EngineKimi, "acp:kimi":
+		return EngineKimi
+	default:
+		return EngineCodex
+	}
+}
+
+// DriverAndInstanceForEngine maps a logical engine name to (Driver, ProviderInstanceID).
+func DriverAndInstanceForEngine(engine string) (driver, instanceID string) {
+	switch NormalizeEngine(engine) {
+	case EngineClaude:
+		return DriverClaude, "claude:default"
+	case EngineAntigravity:
+		return DriverACP, "acp:antigravity"
+	case EngineOpenCode:
+		return DriverACP, "acp:opencode"
+	case EngineGrok:
+		return DriverACP, "acp:grok"
+	case EnginePi:
+		return DriverACP, "acp:pi"
+	case EngineKimi:
+		return DriverACP, "acp:kimi"
+	default:
+		return DriverCodex, "codex:default"
+	}
+}
+
+// EngineForProfile derives the UI/runtime engine slug from an ExecutionProfile.
+func EngineForProfile(p ExecutionProfile) string {
+	inst := strings.ToLower(strings.TrimSpace(p.ProviderInstanceID))
+	drv := strings.ToLower(strings.TrimSpace(p.Driver))
+	switch {
+	case drv == DriverClaude || strings.HasPrefix(inst, "claude:"):
+		return EngineClaude
+	case inst == "acp:antigravity" || inst == "acp:agy" || drv == EngineAntigravity:
+		return EngineAntigravity
+	case inst == "acp:opencode" || drv == EngineOpenCode:
+		return EngineOpenCode
+	case inst == "acp:grok" || drv == EngineGrok:
+		return EngineGrok
+	case inst == "acp:pi" || drv == EnginePi:
+		return EnginePi
+	case inst == "acp:kimi" || drv == EngineKimi:
+		return EngineKimi
+	default:
+		return EngineCodex
+	}
+}
+
+// VendorFamily returns the vendor family identifier used for cross-vendor PreferHeteroAuthor checks.
+func VendorFamily(p ExecutionProfile) string {
+	inst := strings.ToLower(strings.TrimSpace(p.ProviderInstanceID))
+	drv := strings.ToLower(strings.TrimSpace(p.Driver))
+	switch {
+	case drv == DriverClaude || strings.HasPrefix(inst, "claude:"):
+		return DriverClaude
+	case drv == DriverACP || strings.HasPrefix(inst, "acp:"):
+		if idx := strings.IndexByte(inst, ':'); idx >= 0 && idx+1 < len(inst) {
+			return "acp:" + inst[idx+1:]
+		}
+		return DriverACP
+	default:
+		return DriverCodex
+	}
+}
+
+// Built-in semantic ExecutionProfile slot identifiers.
 const (
-	SessionRoleCreation  = "creation"
+	ProfileSlotInherit    = "inherit"
+	ProfileSlotPlanner    = "planner"
+	ProfileSlotExecutor   = "executor"
+	ProfileSlotVerifier   = "verifier"
+	ProfileSlotResearcher = "researcher"
+)
+
+// BuiltInProfileSlotIDs lists the 5 standard semantic profile slots in canonical order.
+var BuiltInProfileSlotIDs = []string{
+	ProfileSlotInherit,
+	ProfileSlotPlanner,
+	ProfileSlotExecutor,
+	ProfileSlotVerifier,
+	ProfileSlotResearcher,
+}
+
+// IsBuiltInProfileSlot reports whether id is one of the 5 standard semantic profile slots.
+func IsBuiltInProfileSlot(id string) bool {
+	return slices.Contains(BuiltInProfileSlotIDs, strings.ToLower(strings.TrimSpace(id)))
+}
+
+// Session roles & project metadata keys for internal workflows such as Creation Mode and Swarm.
+const (
+	SessionRoleCreation    = "creation"
+	SessionRoleCoordinator = "coordinator"
+	SessionRoleWorker      = "worker"
+	SessionRoleVerifier    = "verifier"
+
 	ProjectMetaSystemKey = "system"
 	CreationProjectName  = "Kong"
 )
 
-// Canonical sandbox access modes persisted on sessions and mapped to Codex protocol policies.
+// Canonical session lineage kinds.
 const (
-	SandboxModeWorkspaceWrite = "workspace-write"
-	SandboxModeReadOnly       = "read-only"
-	SandboxModeFullAccess     = "danger-full-access"
+	LineageKindRoot             = "root"
+	LineageKindSideChatFleeting = "sidechat_fleeting"
+	LineageKindSideChatRetained = "sidechat_retained"
+	LineageKindSwarmChild       = "swarm_child"
+	LineageKindSubagent         = "subagent"
 )
 
-// NormalizeSandboxMode maps raw or empty sandbox mode strings to a canonical constant.
-func NormalizeSandboxMode(raw string) string {
-	switch strings.TrimSpace(raw) {
-	case SandboxModeReadOnly:
-		return SandboxModeReadOnly
-	case SandboxModeFullAccess:
-		return SandboxModeFullAccess
-	case SandboxModeWorkspaceWrite:
-		return SandboxModeWorkspaceWrite
+// Canonical RuntimeMode values persisted on Schema v2 sessions.
+// Top-level sessions default to RuntimeModeFullAccess ("full-access"), inherited by child sessions.
+const (
+	RuntimeModeFullAccess     = "full-access"
+	RuntimeModeWorkspaceWrite = "workspace-write"
+	RuntimeModeReadOnly       = "read-only"
+
+	// CodexSandboxDangerFullAccess is the Codex wire-protocol sandbox string for RuntimeModeFullAccess.
+	CodexSandboxDangerFullAccess = "danger-full-access"
+)
+
+// NormalizeRuntimeMode maps raw or empty runtime permission strings to a canonical Schema v2 mode.
+// Empty values and legacy "danger-full-access" normalize to RuntimeModeFullAccess ("full-access"),
+// while preserving explicit "workspace-write" and "read-only" selections.
+func NormalizeRuntimeMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case RuntimeModeReadOnly:
+		return RuntimeModeReadOnly
+	case RuntimeModeWorkspaceWrite:
+		return RuntimeModeWorkspaceWrite
+	case RuntimeModeFullAccess, CodexSandboxDangerFullAccess, "":
+		return RuntimeModeFullAccess
 	default:
-		return SandboxModeWorkspaceWrite
+		return RuntimeModeFullAccess
 	}
+}
+
+// RuntimeModeToCodexPolicies maps a canonical RuntimeMode to Codex wire (sandbox, approvalPolicy) strings.
+func RuntimeModeToCodexPolicies(mode string) (sandboxMode, approvalPolicy string) {
+	switch NormalizeRuntimeMode(mode) {
+	case RuntimeModeReadOnly:
+		return RuntimeModeReadOnly, "on-request"
+	case RuntimeModeWorkspaceWrite:
+		return RuntimeModeWorkspaceWrite, "on-request"
+	default:
+		return CodexSandboxDangerFullAccess, "never"
+	}
+}
+
+// ExecutionProfile binds a logical slot to a concrete provider account, host, model, effort,
+// service tier, skills, and quota failover list. RuntimeMode always inherits from the parent session.
+type ExecutionProfile struct {
+	ID                 string   `json:"id"`                               // "inherit" | "planner" | "executor" | "verifier" | "researcher" | custom ID
+	ProviderInstanceID string   `json:"provider_instance_id"`             // e.g. "codex:default" | "claude:work" | "acp:kimi"
+	Driver             string   `json:"driver"`                           // "codex" | "claude" | "acp" | "remote"
+	ServerID           string   `json:"server_id,omitempty"`              // ""/"local" or remote host ID e.g. "host:linux-gpu"
+	Model              string   `json:"model"`                            // e.g. "claude-opus-4-6" | "gpt-5.3-codex-spark"
+	Effort             string   `json:"effort,omitempty"`                 // "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+	ServiceTier        string   `json:"service_tier,omitempty"`           // "standard" | "fast"
+	DefaultSkills      []string `json:"default_skills,omitempty"`
+	AppendPrompt       string   `json:"append_prompt,omitempty"`
+	PreferHeteroAuthor bool     `json:"prefer_hetero_author,omitempty"`   // verifier prefers a different vendor than the author under review
+	FailoverChain      []string `json:"failover_chain,omitempty"`         // fallback profile IDs on 429 limits or transient outages
+}
+
+// Clone returns a deep copy of ExecutionProfile.
+func (p ExecutionProfile) Clone() ExecutionProfile {
+	p.DefaultSkills = slices.Clone(p.DefaultSkills)
+	p.FailoverChain = slices.Clone(p.FailoverChain)
+	return p
+}
+
+// NewUserSelectionProfile constructs a normalized user selection profile for a session.
+func NewUserSelectionProfile(engine, model, effort, serviceTier string) ExecutionProfile {
+	drv, inst := DriverAndInstanceForEngine(engine)
+	return ExecutionProfile{
+		ID:                 ProfileSlotInherit,
+		ProviderInstanceID: inst,
+		Driver:             drv,
+		Model:              strings.TrimSpace(model),
+		Effort:             strings.TrimSpace(effort),
+		ServiceTier:        strings.TrimSpace(serviceTier),
+	}
+}
+
+// NormalizeExecutionProfile fills missing Driver / ProviderInstanceID defaults on p.
+func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
+	out := p.Clone()
+	out.ID = strings.TrimSpace(out.ID)
+	if out.ID == "" {
+		out.ID = ProfileSlotInherit
+	}
+	out.Driver = strings.ToLower(strings.TrimSpace(out.Driver))
+	out.ProviderInstanceID = strings.TrimSpace(out.ProviderInstanceID)
+	out.ServerID = strings.TrimSpace(out.ServerID)
+	out.Model = strings.TrimSpace(out.Model)
+	out.Effort = strings.TrimSpace(out.Effort)
+	out.ServiceTier = strings.TrimSpace(out.ServiceTier)
+	if out.Driver == "" && out.ProviderInstanceID != "" {
+		low := strings.ToLower(out.ProviderInstanceID)
+		switch {
+		case strings.HasPrefix(low, "claude:"):
+			out.Driver = DriverClaude
+		case strings.HasPrefix(low, "acp:"):
+			out.Driver = DriverACP
+		case strings.HasPrefix(low, "remote:"):
+			out.Driver = DriverRemote
+		default:
+			out.Driver = DriverCodex
+		}
+	}
+	if out.Driver == "" {
+		out.Driver = DriverCodex
+	}
+	switch out.Driver {
+	case EngineAntigravity, EngineOpenCode, EngineGrok, EnginePi, EngineKimi:
+		drv, inst := DriverAndInstanceForEngine(out.Driver)
+		out.Driver = drv
+		if out.ProviderInstanceID == "" {
+			out.ProviderInstanceID = inst
+		}
+	}
+	if out.ProviderInstanceID == "" {
+		switch out.Driver {
+		case DriverClaude:
+			out.ProviderInstanceID = "claude:default"
+		case DriverACP:
+			out.ProviderInstanceID = "acp:antigravity"
+		case DriverRemote:
+			out.ProviderInstanceID = "remote:default"
+		default:
+			out.ProviderInstanceID = "codex:default"
+		}
+	}
+	return out
+}
+
+// SessionLineage describes parent/fork/swarm ownership and kind for a Schema v2 Session.
+type SessionLineage struct {
+	ParentSessionID string `json:"parent_session_id,omitempty"`
+	ForkedFromID    string `json:"forked_from_id,omitempty"`
+	Kind            string `json:"kind"`              // "root" | "sidechat_fleeting" | "sidechat_retained" | "swarm_child" | "subagent"
+	SwarmID         string `json:"swarm_id,omitempty"`
+	Role            string `json:"role,omitempty"`    // "coordinator" | "worker" | "verifier" | "creation"
+}
+
+// SideChatState consolidates side-chat branching and parent merge-back fields on a Session.
+type SideChatState struct {
+	ForkPending              bool     `json:"fork_pending,omitempty"`
+	ForkedFromParent         bool     `json:"forked_from_parent,omitempty"`
+	OwnTurnIDs               []string `json:"own_turn_ids,omitempty"`
+	CompletedTurnID          string   `json:"completed_turn_id,omitempty"`
+	ContextFraming           string   `json:"context_framing,omitempty"`
+	ContextDigest            string   `json:"context_digest,omitempty"`
+	ContextDelivered         bool     `json:"context_delivered,omitempty"`
+	MergeBackPending         bool     `json:"merge_back_pending,omitempty"`
+	MergeBackDigest          string   `json:"merge_back_digest,omitempty"`
+	MergeBackSourceSessionID string   `json:"merge_back_source_session_id,omitempty"`
+	MergeBackPrefix          string   `json:"merge_back_prefix,omitempty"`
+	MergeBackPrefixes        []string `json:"merge_back_prefixes,omitempty"`
+	MergedBackAt             *int64   `json:"merged_back_at,omitempty"`
+}
+
+// Clone returns a deep copy of SideChatState.
+func (sc *SideChatState) Clone() *SideChatState {
+	if sc == nil {
+		return nil
+	}
+	cp := *sc
+	cp.OwnTurnIDs = slices.Clone(sc.OwnTurnIDs)
+	cp.MergeBackPrefixes = slices.Clone(sc.MergeBackPrefixes)
+	if sc.MergedBackAt != nil {
+		v := *sc.MergedBackAt
+		cp.MergedBackAt = &v
+	}
+	return &cp
+}
+
+// ProviderSubagentMeta holds structured metadata for provider-native or app-owned subagent sessions.
+type ProviderSubagentMeta struct {
+	Origin                 string `json:"origin,omitempty"` // "provider_native" | "app_owned"
+	Status                 string `json:"status,omitempty"`
+	SubagentID             string `json:"subagent_id,omitempty"`
+	AgentPath              string `json:"agent_path,omitempty"`
+	Role                   string `json:"role,omitempty"`
+	ParentThreadID         string `json:"parent_thread_id,omitempty"`
+	ParentTurn             string `json:"parent_turn_id,omitempty"`
+	Prompt                 string `json:"prompt,omitempty"`
+	Result                 string `json:"result,omitempty"`
+	StartedAt              *int64 `json:"started_at,omitempty"`
+	CompletedAt            *int64 `json:"completed_at,omitempty"`
+	WorktreePath           string `json:"worktree_path,omitempty"`
+	Branch                 string `json:"branch,omitempty"`
+	RemoteEnvironmentID    string `json:"remote_environment_id,omitempty"`
+	RemoteEnvironmentLabel string `json:"remote_environment_label,omitempty"`
+	RemoteThreadID         string `json:"remote_thread_id,omitempty"`
+}
+
+// Clone returns a deep copy of ProviderSubagentMeta.
+func (m *ProviderSubagentMeta) Clone() *ProviderSubagentMeta {
+	if m == nil {
+		return nil
+	}
+	cp := *m
+	if m.StartedAt != nil {
+		v := *m.StartedAt
+		cp.StartedAt = &v
+	}
+	if m.CompletedAt != nil {
+		v := *m.CompletedAt
+		cp.CompletedAt = &v
+	}
+	return &cp
+}
+
+// GoalState holds cross-engine Goal & budget state inside SessionSchedulers.
+type GoalState struct {
+	Status          string `json:"status"` // "active" | "paused" | "completed" | "blocked" | "usage_limited" | "budget_limited"
+	Objective       string `json:"objective"`
+	MaxTurns        int    `json:"max_turns,omitempty"`
+	MaxTokens       int64  `json:"max_tokens,omitempty"`
+	DeadlineUnix    int64  `json:"deadline_unix,omitempty"`
+	UsedTurns       int    `json:"used_turns"`
+	UsedTokens      int64  `json:"used_tokens"`
+	TimeUsedSeconds int64  `json:"time_used_seconds,omitempty"`
+	CreatedAt       int64  `json:"created_at,omitempty"`
+	UpdatedAt       int64  `json:"updated_at,omitempty"`
+}
+
+// Clone returns a deep copy of GoalState.
+func (g *GoalState) Clone() *GoalState {
+	if g == nil {
+		return nil
+	}
+	cp := *g
+	return &cp
+}
+
+// OrchestratorState holds single-session Planner <-> Executor relay state inside SessionSchedulers.
+type OrchestratorState struct {
+	Enabled                 bool   `json:"enabled"`
+	Phase                   string `json:"phase"` // "plan" | "execute" | "plan_review"
+	PlannerSlot             string `json:"planner_slot,omitempty"`
+	ExecutorSlot            string `json:"executor_slot,omitempty"`
+	ActivePlan              string `json:"active_plan,omitempty"`
+	InvocationsSinceHandoff int    `json:"invocations_since_handoff"`
+	ConsecutiveCmdFailures  int    `json:"consecutive_cmd_failures"`
+}
+
+// Clone returns a deep copy of OrchestratorState.
+func (o *OrchestratorState) Clone() *OrchestratorState {
+	if o == nil {
+		return nil
+	}
+	cp := *o
+	return &cp
+}
+
+// SwarmBinding binds a coordinator or worker session to a Swarm collaboration board.
+type SwarmBinding struct {
+	SwarmID                string `json:"swarm_id"`
+	MemberName             string `json:"member_name"`
+	Archetype              string `json:"archetype,omitempty"` // "research" | "scoped_edit" | "complex_module" | "verify"
+	Mode                   string `json:"mode"`                // "adaptive" | "strict"
+	CoordinatorPassthrough bool   `json:"coordinator_passthrough,omitempty"`
+	PriorOrchestratorOn    bool   `json:"prior_orchestrator_on,omitempty"`
+	LastReadSeq            int64  `json:"last_read_seq"`
+	LastParkBlockedSeq     int64  `json:"last_park_blocked_seq"`
+}
+
+// Clone returns a deep copy of SwarmBinding.
+func (sw *SwarmBinding) Clone() *SwarmBinding {
+	if sw == nil {
+		return nil
+	}
+	cp := *sw
+	return &cp
+}
+
+// SessionSchedulers holds all three orthogonal built-in scheduler states.
+// When all three pointers are nil (default), the session runs in standard single-model mode.
+type SessionSchedulers struct {
+	Goal         *GoalState         `json:"goal,omitempty"`
+	Orchestrator *OrchestratorState `json:"orchestrator,omitempty"`
+	Swarm        *SwarmBinding      `json:"swarm,omitempty"`
+}
+
+// Clone returns a deep copy of SessionSchedulers.
+func (sc SessionSchedulers) Clone() SessionSchedulers {
+	return SessionSchedulers{
+		Goal:         sc.Goal.Clone(),
+		Orchestrator: sc.Orchestrator.Clone(),
+		Swarm:        sc.Swarm.Clone(),
+	}
+}
+
+// ProviderThreadBinding binds a Kong Session to one native vendor thread.
+type ProviderThreadBinding struct {
+	Ref                string `json:"ref"`
+	ProviderInstanceID string `json:"provider_instance_id"`
+	Driver             string `json:"driver"`
+	ServerID           string `json:"server_id,omitempty"`
+	NativeThreadID     string `json:"native_thread_id"`
+	CreatedAt          int64  `json:"created_at"`
 }
 
 // Project represents a workspace folder tracked by Kong for Agent sessions.
@@ -72,102 +472,349 @@ type Project struct {
 	Meta       map[string]string `json:"meta,omitempty"`
 }
 
-// Session represents a persistent conversational Agent thread tied to a Project.
-type Session struct {
-	ID           string `json:"id"`
-	ProjectID    string `json:"project_id"`
-	ThreadID     string `json:"thread_id,omitempty"`
-	ForkedFromID string `json:"forked_from_id,omitempty"`
-	// ParentSessionID links a side chat to the session it was opened beside.
-	// Side chats are hidden from session lists and live inside their parent.
-	ParentSessionID string `json:"parent_session_id,omitempty"`
-	SideChat        bool   `json:"side_chat,omitempty"`
-	// Subagent marks a child thread spawned inside a parent session (either
-	// provider-native subagents like Codex multi-agent threads, or reserved
-	// app-owned delegations). Hidden from top-level session pickers.
-	Subagent       bool   `json:"subagent,omitempty"`
-	SubagentOrigin string `json:"subagent_origin,omitempty"` // "provider_native" | "app_owned"
-	SubagentStatus string `json:"subagent_status,omitempty"` // "spawning" | "running" | "waiting" | "completed" | "failed" | "interrupted"
-	SubagentID     string `json:"subagent_id,omitempty"`
-	SubagentPath   string `json:"subagent_path,omitempty"`
-	SubagentRole   string `json:"subagent_role,omitempty"`
-	ParentThreadID string `json:"parent_thread_id,omitempty"`
-	ParentTurnID   string `json:"parent_turn_id,omitempty"`
-	SubagentPrompt string `json:"subagent_prompt,omitempty"`
-	SubagentResult string `json:"subagent_result,omitempty"`
-	// Reserved app_owned subagent extension fields (unused for provider_native).
-	WorktreePath           string `json:"worktree_path,omitempty"`
-	Branch                 string `json:"branch,omitempty"`
-	RemoteEnvironmentID    string `json:"remote_environment_id,omitempty"`
-	RemoteEnvironmentLabel string `json:"remote_environment_label,omitempty"`
-	RemoteThreadID         string `json:"remote_thread_id,omitempty"`
-	// SideChatRetained promotes a fleeting side chat to a kept branch
-	// in place, without creating a new session.
-	SideChatRetained bool `json:"side_chat_retained,omitempty"`
-	// ForkPending marks a side chat whose Codex thread is created on its first
-	// message, so the parent may still be running when the side chat opens.
-	ForkPending bool `json:"fork_pending,omitempty"`
-	// SideChatForked marks a side chat that inherited the parent's native
-	// thread, so retries carry the framing without repeating the digest.
-	SideChatForked     bool     `json:"side_chat_forked,omitempty"`
-	SideChatOwnTurnIDs []string `json:"side_chat_own_turn_ids,omitempty"`
-	// SideChatCompletedTurnID tracks the most recent successfully finished side turn.
-	SideChatCompletedTurnID string `json:"side_chat_completed_turn_id,omitempty"`
-	// ContextFraming is the fixed side-chat instruction. ContextDigest holds the
-	// fallback prefix or the prefix inherited by a standalone fork.
-	ContextFraming   string `json:"context_framing,omitempty"`
-	ContextDigest    string `json:"context_digest,omitempty"`
-	ContextDelivered bool   `json:"context_delivered,omitempty"`
-	// MessageCount counts accepted turns, so closing a side chat deletes only
-	// one the user never sent a message in.
-	MessageCount int `json:"message_count,omitempty"`
-	// MergeBackPending carries a side chat's delta into the parent's next turn.
-	MergeBackPending bool   `json:"merge_back_pending,omitempty"`
-	MergeBackDigest  string `json:"merge_back_digest,omitempty"`
-	// MergeBackSourceSessionID lets the same side chat refresh its pending delta.
-	MergeBackSourceSessionID string   `json:"merge_back_source_session_id,omitempty"`
-	MergeBackPrefix          string   `json:"merge_back_prefix,omitempty"`
-	MergeBackPrefixes        []string `json:"merge_back_prefixes,omitempty"`
-	MergedBackAt             *int64   `json:"merged_back_at,omitempty"`
-	Title                    string   `json:"title,omitempty"`
-	// TitleAuto marks a placeholder title derived from the first prompt. It may be
-	// replaced by a generated title; user renames and upstream thread names clear it.
-	TitleAuto bool `json:"title_auto,omitempty"`
-	// TitlePending is transient and true while a title generation sample is running.
-	TitlePending         bool                `json:"title_pending,omitempty"`
-	Model                string              `json:"model,omitempty"`
-	ReasoningEffort      string              `json:"reasoning_effort,omitempty"`
-	SandboxMode          string              `json:"sandbox_mode,omitempty"`
-	Engine               string              `json:"engine,omitempty"`
-	Role                 string              `json:"role,omitempty"`
-	Status               string              `json:"status"`
-	HasUnread            bool                `json:"has_unread,omitempty"`
-	LastUnreadKey        string              `json:"last_unread_key,omitempty"`
-	AckedUnreadKey       string              `json:"acked_unread_key,omitempty"`
-	Goal                 *ThreadGoalSnapshot `json:"goal,omitempty"`
-	CreatedAt            int64               `json:"created_at"`
-	UpdatedAt            int64               `json:"updated_at"`
-	TurnStartedAt        *int64              `json:"turn_started_at,omitempty"`
-	SubagentStartedAt    *int64              `json:"subagent_started_at,omitempty"`
-	SubagentCompletedAt  *int64              `json:"subagent_completed_at,omitempty"`
-	PinnedAt             *int64              `json:"pinned_at,omitempty"`
-	PinOrderKey          string              `json:"pin_order_key,omitempty"`
-	SettledAt            *int64              `json:"settled_at,omitempty"`
-	ArchivedAt           *int64              `json:"archived_at,omitempty"`
-	LastError            string              `json:"last_error,omitempty"`
-	PendingCount         int                 `json:"pendingCount,omitempty"`
-	PendingApprovalCount int                 `json:"pendingApprovalCount,omitempty"`
+// IsCreation reports whether the project is the internal Creation Mode system workspace.
+func (p Project) IsCreation() bool {
+	return p.Meta != nil && p.Meta[ProjectMetaSystemKey] == SessionRoleCreation
 }
 
-// ThreadGoalSnapshot mirrors goal tracking state reported by Codex thread/goal/*.
-type ThreadGoalSnapshot struct {
-	Objective       string `json:"objective"`
-	Status          string `json:"status"`
-	TokensUsed      int64  `json:"tokensUsed"`
-	TokenBudget     *int64 `json:"tokenBudget,omitempty"`
-	TimeUsedSeconds int64  `json:"timeUsedSeconds"`
-	CreatedAt       int64  `json:"createdAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
+// Session represents a Schema v2 multi-engine conversational Agent session tied to a Project.
+type Session struct {
+	ID                   string                  `json:"id"`
+	ProjectID            string                  `json:"project_id"`
+	Title                string                  `json:"title,omitempty"`
+	TitleAuto            bool                    `json:"title_auto,omitempty"`
+	TitlePending         bool                    `json:"title_pending,omitempty"`
+	Lineage              SessionLineage          `json:"lineage"`
+	SideChat             *SideChatState          `json:"side_chat,omitempty"`
+	ProviderSubagent     *ProviderSubagentMeta   `json:"provider_subagent,omitempty"`
+	UserSelection        ExecutionProfile        `json:"user_selection"`
+	RuntimeMode          string                  `json:"runtime_mode"` // NormalizeRuntimeMode("") == "full-access"; child sessions inherit it
+	WorktreeLeaseID      string                  `json:"worktree_lease_id,omitempty"`
+	ProviderThreads      []ProviderThreadBinding `json:"provider_threads"`
+	ActiveThreadRef      string                  `json:"active_thread_ref"`
+	Schedulers           SessionSchedulers       `json:"schedulers,omitempty"`
+	Status               string                  `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
+	HasUnread            bool                    `json:"has_unread,omitempty"`
+	LastUnreadKey        string                  `json:"last_unread_key,omitempty"`
+	AckedUnreadKey       string                  `json:"acked_unread_key,omitempty"`
+	MessageCount         int                     `json:"message_count,omitempty"`
+	PendingCount         int                     `json:"pendingCount,omitempty"`
+	PendingApprovalCount int                     `json:"pendingApprovalCount,omitempty"`
+	PinnedAt             *int64                  `json:"pinned_at,omitempty"`
+	PinOrderKey          string                  `json:"pin_order_key,omitempty"`
+	TurnStartedAt        *int64                  `json:"turn_started_at,omitempty"`
+	SettledAt            *int64                  `json:"settled_at,omitempty"`
+	CreatedAt            int64                   `json:"created_at"`
+	UpdatedAt            int64                   `json:"updated_at"`
+	ArchivedAt           *int64                  `json:"archived_at,omitempty"`
+	LastError            string                  `json:"last_error,omitempty"`
+}
+
+// ActiveThread returns the currently active ProviderThreadBinding if bound.
+func (s Session) ActiveThread() (ProviderThreadBinding, bool) {
+	if s.ActiveThreadRef != "" {
+		for _, pt := range s.ProviderThreads {
+			if pt.Ref == s.ActiveThreadRef {
+				return pt, true
+			}
+		}
+	}
+	if len(s.ProviderThreads) > 0 {
+		return s.ProviderThreads[len(s.ProviderThreads)-1], true
+	}
+	return ProviderThreadBinding{}, false
+}
+
+// ActiveNativeThreadID returns the active native provider thread ID, or "" if unbound.
+func (s Session) ActiveNativeThreadID() string {
+	pt, ok := s.ActiveThread()
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(pt.NativeThreadID)
+}
+
+// HasNativeThreadID reports whether nativeID matches any bound ProviderThread on s.
+func (s Session) HasNativeThreadID(nativeID string) bool {
+	want := strings.TrimSpace(nativeID)
+	if want == "" {
+		return false
+	}
+	for _, pt := range s.ProviderThreads {
+		if pt.NativeThreadID == want {
+			return true
+		}
+	}
+	return false
+}
+
+// NativeThreadIDForInstance returns the most recent native thread bound to (driver, instanceID, serverID).
+func (s Session) NativeThreadIDForInstance(driver, instanceID, serverID string) (ProviderThreadBinding, bool) {
+	drv := strings.ToLower(strings.TrimSpace(driver))
+	inst := strings.TrimSpace(instanceID)
+	srv := strings.TrimSpace(serverID)
+	for i := len(s.ProviderThreads) - 1; i >= 0; i-- {
+		pt := s.ProviderThreads[i]
+		if strings.ToLower(pt.Driver) == drv &&
+			(inst == "" || pt.ProviderInstanceID == inst) &&
+			pt.ServerID == srv &&
+			pt.NativeThreadID != "" {
+			return pt, true
+		}
+	}
+	return ProviderThreadBinding{}, false
+}
+
+// BindProviderThread idempotently records or activates a native provider thread on s.
+func (s *Session) BindProviderThread(driver, instanceID, serverID, nativeThreadID string, createdAt int64) ProviderThreadBinding {
+	nativeThreadID = strings.TrimSpace(nativeThreadID)
+	if nativeThreadID == "" {
+		if s.ProviderThreads == nil {
+			s.ProviderThreads = []ProviderThreadBinding{}
+		}
+		return ProviderThreadBinding{}
+	}
+	norm := NormalizeExecutionProfile(ExecutionProfile{
+		Driver:             driver,
+		ProviderInstanceID: instanceID,
+		ServerID:           serverID,
+	})
+	for i := range s.ProviderThreads {
+		if s.ProviderThreads[i].NativeThreadID == nativeThreadID && s.ProviderThreads[i].Driver == norm.Driver {
+			if norm.ProviderInstanceID != "" {
+				s.ProviderThreads[i].ProviderInstanceID = norm.ProviderInstanceID
+			}
+			s.ProviderThreads[i].ServerID = norm.ServerID
+			s.ActiveThreadRef = s.ProviderThreads[i].Ref
+			return s.ProviderThreads[i]
+		}
+	}
+	ref := fmt.Sprintf("pt-%d", len(s.ProviderThreads)+1)
+	for {
+		collision := false
+		for _, existing := range s.ProviderThreads {
+			if existing.Ref == ref {
+				collision = true
+				break
+			}
+		}
+		if !collision {
+			break
+		}
+		ref += "x"
+	}
+	if createdAt <= 0 {
+		createdAt = s.UpdatedAt
+		if createdAt <= 0 {
+			createdAt = s.CreatedAt
+		}
+	}
+	binding := ProviderThreadBinding{
+		Ref:                ref,
+		ProviderInstanceID: norm.ProviderInstanceID,
+		Driver:             norm.Driver,
+		ServerID:           norm.ServerID,
+		NativeThreadID:     nativeThreadID,
+		CreatedAt:          createdAt,
+	}
+	s.ProviderThreads = append(s.ProviderThreads, binding)
+	s.ActiveThreadRef = ref
+	return binding
+}
+
+// ClearActiveProviderThread clears ActiveThreadRef and removes the active binding (e.g. on thread reset).
+func (s *Session) ClearActiveProviderThread() {
+	if s.ActiveThreadRef == "" {
+		s.ProviderThreads = []ProviderThreadBinding{}
+		return
+	}
+	ref := s.ActiveThreadRef
+	s.ActiveThreadRef = ""
+	filtered := make([]ProviderThreadBinding, 0, len(s.ProviderThreads))
+	for _, pt := range s.ProviderThreads {
+		if pt.Ref != ref {
+			filtered = append(filtered, pt)
+		}
+	}
+	s.ProviderThreads = filtered
+	if len(s.ProviderThreads) > 0 {
+		s.ActiveThreadRef = s.ProviderThreads[len(s.ProviderThreads)-1].Ref
+	}
+}
+
+// EffectiveEngine returns the canonical UI/runtime engine slug ("codex", "claude", "antigravity", ...).
+func (s Session) EffectiveEngine() string {
+	return EngineForProfile(s.UserSelection)
+}
+
+// EnsureSideChatState returns s.SideChat, allocating it on demand if nil.
+func (s *Session) EnsureSideChatState() *SideChatState {
+	if s.SideChat == nil {
+		s.SideChat = &SideChatState{}
+	}
+	return s.SideChat
+}
+
+// IsCreation reports whether the session runs the internal Creation Mode agent role.
+func (s Session) IsCreation() bool {
+	return s.Lineage.Role == SessionRoleCreation
+}
+
+// IsSideChat reports whether the session is a fleeting or retained side chat.
+func (s Session) IsSideChat() bool {
+	return s.Lineage.Kind == LineageKindSideChatFleeting || s.Lineage.Kind == LineageKindSideChatRetained
+}
+
+// IsRetainedSideChat reports whether the session is a promoted/retained side chat branch.
+func (s Session) IsRetainedSideChat() bool {
+	return s.Lineage.Kind == LineageKindSideChatRetained
+}
+
+// IsSwarmChild reports whether the session is a child worker spawned by Swarm.
+func (s Session) IsSwarmChild() bool {
+	return s.Lineage.Kind == LineageKindSwarmChild
+}
+
+// IsSubagent reports whether the session is a provider-native or app-owned subagent child.
+func (s Session) IsSubagent() bool {
+	return s.ProviderSubagent != nil || s.Lineage.Kind == LineageKindSubagent
+}
+
+// IsHiddenChild reports whether the session is hidden from top-level sidebar/switcher lists.
+func (s Session) IsHiddenChild() bool {
+	return s.IsSideChat() || s.IsSubagent() || s.IsSwarmChild()
+}
+
+// IsProviderNativeSubagent reports whether the session is a provider-managed subagent thread.
+func (s Session) IsProviderNativeSubagent() bool {
+	if !s.IsSubagent() {
+		return false
+	}
+	if s.ProviderSubagent == nil {
+		return true
+	}
+	return s.ProviderSubagent.Origin == "" || s.ProviderSubagent.Origin == SubagentOriginProviderNative
+}
+
+// HasActiveSchedulers reports whether any of Goal, Orchestrator, or Swarm is active on s.
+func (s Session) HasActiveSchedulers() bool {
+	if s.Schedulers.Goal != nil && s.Schedulers.Goal.Status != "" && s.Schedulers.Goal.Status != "completed" {
+		return true
+	}
+	if s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled {
+		return true
+	}
+	if s.Schedulers.Swarm != nil && s.Schedulers.Swarm.SwarmID != "" {
+		return true
+	}
+	return false
+}
+
+// CommandSummary summarizes a recent shell command execution for cross-phase / cross-vendor handoff.
+type CommandSummary struct {
+	Command    string `json:"command"`
+	Cwd        string `json:"cwd,omitempty"`
+	ExitCode   int    `json:"exit_code"`
+	DurationMs int64  `json:"duration_ms,omitempty"`
+	StderrTail string `json:"stderr_tail,omitempty"`
+}
+
+// HandoffBundle carries bounded workspace context (UnifiedDiff <= 64 KiB, CommandSummary tails <= 8 KiB each)
+// across vendor switches, Orchestrator phase flips, and Verifier reviews without sharing private vendor reasoning tokens.
+type HandoffBundle struct {
+	Kind            string           `json:"kind"` // "user_switch" | "plan_to_exec" | "exec_to_review" | "to_verifier" | "failover"
+	Instruction     string           `json:"instruction,omitempty"`
+	UnifiedDiff     string           `json:"unified_diff,omitempty"`
+	RecentCommands  []CommandSummary `json:"recent_commands,omitempty"`
+	TouchedFiles    []string         `json:"touched_files,omitempty"`
+	UserQueuedDelta []string         `json:"user_queued_delta,omitempty"`
+}
+
+// ToolDescriptor describes a dynamically scoped internal MCP or Codex control tool.
+type ToolDescriptor struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+}
+
+// SchedulerEventMeta describes a chronological 26pt scheduler_event timeline card
+// (phase handoff, 2-failure escalation, soft-gate notice, goal pause/complete, failover).
+type SchedulerEventMeta struct {
+	Module       string `json:"module"`                   // "goal" | "orchestrator" | "swarm" | "switch"
+	EventKind    string `json:"event_kind"`               // "phase_handoff" | "two_failure_escalation" | "soft_gate" | "goal_paused" | "goal_completed" | "failover"
+	FromPhase    string `json:"from_phase,omitempty"`
+	ToPhase      string `json:"to_phase,omitempty"`
+	FromSlot     string `json:"from_slot,omitempty"`
+	ToSlot       string `json:"to_slot,omitempty"`
+	Title        string `json:"title"`
+	Detail       string `json:"detail,omitempty"`
+	TargetTurnID string `json:"target_turn_id,omitempty"`
+	TargetSeq    int64  `json:"target_seq,omitempty"`
+	CreatedAtMs  int64  `json:"created_at_ms,omitempty"`
+}
+
+// SwarmTask describes one task entry inside a narrator-free Swarm plan.json.
+type SwarmTask struct {
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Assignee string `json:"assignee,omitempty"`
+	Status   string `json:"status,omitempty"`
+}
+
+// SwarmThreadMeta describes a named channel/thread inside a Swarm plan.json.
+type SwarmThreadMeta struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// SwarmPlan represents the static narrator-free plan.json written by the Coordinator.
+type SwarmPlan struct {
+	Goal    string            `json:"goal"`
+	Mode    string            `json:"mode,omitempty"` // "adaptive" | "strict"
+	Tasks   []SwarmTask       `json:"tasks,omitempty"`
+	Threads []SwarmThreadMeta `json:"threads,omitempty"`
+}
+
+// SwarmMemberStatus summarizes derived live state for one Swarm member on the board.
+type SwarmMemberStatus struct {
+	Name            string           `json:"name"`
+	SessionID       string           `json:"session_id"`
+	Role            string           `json:"role"`                // "coordinator" | "worker" | "verifier"
+	Archetype       string           `json:"archetype,omitempty"` // "research" | "scoped_edit" | "complex_module" | "verify"
+	DerivedStatus   string           `json:"derived_status"`      // "working" | "waiting_on_coordinator" | "needs_you" | "idle" | "done" | "killed"
+	Profile         ExecutionProfile `json:"profile"`
+	WorktreeLeaseID string           `json:"worktree_lease_id,omitempty"`
+	SpawnedBy       string           `json:"spawned_by,omitempty"`
+	LastSeq         int64            `json:"last_seq,omitempty"`
+	OrcPromoted     bool             `json:"orc_promoted,omitempty"`
+}
+
+// SwarmBoardMessage is one monotonic #seq entry from board.jsonl.
+type SwarmBoardMessage struct {
+	Seq             int64    `json:"seq"`
+	SwarmID         string   `json:"swarm_id,omitempty"`
+	Sender          string   `json:"sender"`
+	SenderSessionID string   `json:"sender_session_id,omitempty"`
+	Kind            string   `json:"kind,omitempty"` // "message" | "brief" | "done" | "alert"
+	Text            string   `json:"text"`
+	Mentions        []string `json:"mentions,omitempty"`
+	Done            bool     `json:"done,omitempty"`
+	ScreenshotPath  string   `json:"screenshot_path,omitempty"`
+	ScreenshotTitle string   `json:"screenshot_title,omitempty"`
+	CreatedAtMs     int64    `json:"created_at_ms"`
+}
+
+// SwarmBoardDelta carries a cursor-paged (after_seq, <= 32 KiB/frame) Swarm board update.
+type SwarmBoardDelta struct {
+	SwarmID              string              `json:"swarm_id"`
+	AfterSeq             int64               `json:"after_seq"`
+	LastSeq              int64               `json:"last_seq"`
+	HasMore              bool                `json:"has_more,omitempty"`
+	Plan                 *SwarmPlan          `json:"plan,omitempty"`
+	Members              []SwarmMemberStatus `json:"members,omitempty"`
+	Messages             []SwarmBoardMessage `json:"messages,omitempty"`
+	NeedsYouReason       string              `json:"needs_you_reason,omitempty"`
+	WaitingOnCoordinator []string            `json:"waiting_on_coordinator,omitempty"`
 }
 
 // ThreadAttachmentMeta describes an attachment record on a Codex thread.
@@ -193,7 +840,7 @@ type ForkSessionOptions struct {
 	Title           string `json:"title,omitempty"`
 	Model           string `json:"model,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	SandboxMode     string `json:"sandbox_mode,omitempty"`
+	RuntimeMode     string `json:"runtime_mode,omitempty"`
 }
 
 // CreateSideChatOptions configures a side chat opened beside a parent session.
@@ -202,7 +849,7 @@ type CreateSideChatOptions struct {
 	Title           string `json:"title,omitempty"`
 	Model           string `json:"model,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	SandboxMode     string `json:"sandbox_mode,omitempty"`
+	RuntimeMode     string `json:"runtime_mode,omitempty"`
 }
 
 // Subagent origin and lifecycle status constants aligned with T3 Code orchestration contracts.
@@ -273,13 +920,15 @@ type ReviewStartOptions struct {
 	Instructions string `json:"instructions,omitempty"`
 }
 
-// ThreadGoalSetOptions creates or updates a session thread goal.
+// ThreadGoalSetOptions creates or updates a session goal.
 type ThreadGoalSetOptions struct {
-	SessionID   string `json:"session_id"`
-	Objective   string `json:"objective,omitempty"`
-	Status      string `json:"status,omitempty"`
-	TokenBudget *int64 `json:"token_budget,omitempty"`
-	ClearBudget bool   `json:"clear_budget,omitempty"`
+	SessionID    string `json:"session_id"`
+	Objective    string `json:"objective,omitempty"`
+	Status       string `json:"status,omitempty"`
+	MaxTurns     int    `json:"max_turns,omitempty"`
+	TokenBudget  *int64 `json:"token_budget,omitempty"`
+	DeadlineUnix int64  `json:"deadline_unix,omitempty"`
+	ClearBudget  bool   `json:"clear_budget,omitempty"`
 }
 
 // ThreadMetadataPatch updates stored Git metadata on a thread.
@@ -293,7 +942,7 @@ type ThreadMetadataPatch struct {
 	ClearSHA       bool    `json:"clear_sha,omitempty"`
 }
 
-// ThreadImportRecord captures normalized metadata for importing upstream Codex threads.
+// ThreadImportRecord captures normalized metadata for importing upstream provider threads.
 type ThreadImportRecord struct {
 	ThreadID        string
 	ForkedFromID    string
@@ -311,35 +960,16 @@ type ThreadImportRecord struct {
 	Status          string
 }
 
-// IsCreation reports whether the project is the internal Creation Mode system workspace.
-func (p Project) IsCreation() bool {
-	return p.Meta != nil && p.Meta[ProjectMetaSystemKey] == SessionRoleCreation
-}
-
-// IsCreation reports whether the session runs the internal Creation Mode agent role.
-func (s Session) IsCreation() bool {
-	return s.Role == SessionRoleCreation
-}
-
-// IsHiddenChild reports whether the session is hidden from top-level sidebar/switcher lists.
-func (s Session) IsHiddenChild() bool {
-	return s.SideChat || s.Subagent
-}
-
-// IsProviderNativeSubagent reports whether the session is a provider-managed subagent thread.
-func (s Session) IsProviderNativeSubagent() bool {
-	return s.Subagent && (s.SubagentOrigin == "" || s.SubagentOrigin == SubagentOriginProviderNative)
-}
-
 // IndexSnapshot is the project/session index synchronized across daemon clients.
 type IndexSnapshot struct {
-	Projects         []Project `json:"projects"`
-	Sessions         []Session `json:"sessions"`
-	ArchivedSessions []Session `json:"archived_sessions,omitempty"`
-	Revision         uint64    `json:"revision"`
+	Projects         []Project          `json:"projects"`
+	Sessions         []Session          `json:"sessions"`
+	ArchivedSessions []Session          `json:"archived_sessions,omitempty"`
+	Profiles         []ExecutionProfile `json:"profiles,omitempty"`
+	Revision         uint64             `json:"revision"`
 }
 
-// ModelOption describes an available Codex model and its reasoning efforts.
+// ModelOption describes an available provider model and its reasoning efforts.
 type ModelOption struct {
 	ID                     string   `json:"id"`
 	Model                  string   `json:"model"`
@@ -352,9 +982,6 @@ type ModelOption struct {
 }
 
 // SupportsFast reports whether this model supports Fast / priority inference.
-// A nil ServiceTiers slice means the catalog did not advertise tier metadata
-// (legacy server or synthetic test fixture) and defaults to true; an explicit
-// empty slice ([]string{}) means the model does not support Fast mode.
 func (m ModelOption) SupportsFast() bool {
 	if m.ServiceTiers == nil {
 		return true
@@ -369,7 +996,6 @@ func (m ModelOption) SupportsFast() bool {
 }
 
 // FindModelOption resolves modelID (or default model when modelID is empty) from models.
-// Also matches bare slugs when modelID has a "codex/" prefix (e.g. "codex/gpt-6.2-sol").
 func FindModelOption(models []ModelOption, modelID string) (ModelOption, bool) {
 	if len(models) == 0 {
 		return ModelOption{}, false
@@ -399,7 +1025,7 @@ func FindModelOption(models []ModelOption, modelID string) (ModelOption, bool) {
 	return ModelOption{}, false
 }
 
-// AccountStatus summarizes the authenticated Codex account visible to kongd.
+// AccountStatus summarizes the authenticated provider account visible to kongd.
 type AccountStatus struct {
 	SignedIn           bool   `json:"signed_in"`
 	AuthMode           string `json:"auth_mode,omitempty"`
@@ -460,14 +1086,11 @@ type PendingQuestionOption struct {
 
 // PendingQuestion describes a question requested from the user during tool execution.
 type PendingQuestion struct {
-	ID       string `json:"id"`
-	Header   string `json:"header,omitempty"`
-	Question string `json:"question"`
-	IsOther  bool   `json:"isOther,omitempty"`
-	IsSecret bool   `json:"isSecret,omitempty"`
-	// IsMultiSelect marks a question that accepts more than one option. The
-	// current app-server request_user_input schema does not send this flag;
-	// Kong also lets the user opt into multi-select from the card itself.
+	ID            string                  `json:"id"`
+	Header        string                  `json:"header,omitempty"`
+	Question      string                  `json:"question"`
+	IsOther       bool                    `json:"isOther,omitempty"`
+	IsSecret      bool                    `json:"isSecret,omitempty"`
 	IsMultiSelect bool                    `json:"isMultiSelect,omitempty"`
 	Options       []PendingQuestionOption `json:"options,omitempty"`
 }
@@ -497,8 +1120,8 @@ type ElicitationField struct {
 	Name        string              `json:"name"`
 	Title       string              `json:"title,omitempty"`
 	Description string              `json:"description,omitempty"`
-	Type        string              `json:"type"`             // "string", "number", "integer", "boolean", "array"
-	Format      string              `json:"format,omitempty"` // "email", "uri", "date", "date-time", "password"
+	Type        string              `json:"type"`
+	Format      string              `json:"format,omitempty"`
 	Required    bool                `json:"required,omitempty"`
 	IsSecret    bool                `json:"isSecret,omitempty"`
 	Options     []ElicitationOption `json:"options,omitempty"`
@@ -591,13 +1214,14 @@ type MentionInput struct {
 	Path string `json:"path"`
 }
 
-// StartTurnOptions configures starting or steering a Codex turn.
+// StartTurnOptions configures starting or steering an Agent turn.
 type StartTurnOptions struct {
 	SessionID       string         `json:"session_id"`
 	Prompt          string         `json:"prompt"`
+	Engine          string         `json:"engine,omitempty"`
 	Model           string         `json:"model,omitempty"`
 	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
-	SandboxMode     string         `json:"sandbox_mode,omitempty"`
+	RuntimeMode     string         `json:"runtime_mode,omitempty"`
 	ServiceTier     string         `json:"service_tier,omitempty"`
 	Attachments     []string       `json:"attachments,omitempty"`
 	Media           []MediaInput   `json:"media,omitempty"`
@@ -606,7 +1230,7 @@ type StartTurnOptions struct {
 	Priority        bool           `json:"priority,omitempty"`
 }
 
-// SkillMeta describes an installed Codex skill available in a workspace.
+// SkillMeta describes an installed workspace skill.
 type SkillMeta struct {
 	Name             string `json:"name"`
 	Description      string `json:"description"`
@@ -628,24 +1252,18 @@ type FuzzyFileHit struct {
 
 // TokenUsageSnapshot captures cumulative and last-turn token counts for a session thread.
 type TokenUsageSnapshot struct {
-	TotalTokens               int64 `json:"totalTokens"`
-	InputTokens               int64 `json:"inputTokens"`
-	CachedInputTokens         int64 `json:"cachedInputTokens"`
-	OutputTokens              int64 `json:"outputTokens"`
-	ReasoningOutputTokens     int64 `json:"reasoningOutputTokens"`
-	LastTurnTotalTokens       int64 `json:"lastTurnTotalTokens"`
-	LastInputTokens           int64 `json:"lastInputTokens"`
-	LastCachedInputTokens     int64 `json:"lastCachedInputTokens"`
-	LastOutputTokens          int64 `json:"lastOutputTokens"`
-	LastReasoningOutputTokens int64 `json:"lastReasoningOutputTokens"`
-	// TokensPerSecond is the most recent measured decode rate: answer tokens
-	// over the window from the answer's first streamed token to the response
-	// end. Reasoning tokens stay out when an answer came. A response that
-	// cannot be measured (compaction, burst reply, time-to-first-token) keeps
-	// the previous session rate, so 0 means no rate has been measured yet.
-	// It matches how magpie's usage page scores the same reply.
-	TokensPerSecond    float64 `json:"tokensPerSecond,omitempty"`
-	ModelContextWindow *int64  `json:"modelContextWindow"`
+	TotalTokens               int64   `json:"totalTokens"`
+	InputTokens               int64   `json:"inputTokens"`
+	CachedInputTokens         int64   `json:"cachedInputTokens"`
+	OutputTokens              int64   `json:"outputTokens"`
+	ReasoningOutputTokens     int64   `json:"reasoningOutputTokens"`
+	LastTurnTotalTokens       int64   `json:"lastTurnTotalTokens"`
+	LastInputTokens           int64   `json:"lastInputTokens"`
+	LastCachedInputTokens     int64   `json:"lastCachedInputTokens"`
+	LastOutputTokens          int64   `json:"lastOutputTokens"`
+	LastReasoningOutputTokens int64   `json:"lastReasoningOutputTokens"`
+	TokensPerSecond           float64 `json:"tokensPerSecond,omitempty"`
+	ModelContextWindow        *int64  `json:"modelContextWindow"`
 }
 
 // MemoryCitationEntryMeta describes one source note inside an assistant memory citation.
@@ -697,10 +1315,10 @@ type AnsweredInputRecord struct {
 	HandlerAttribution string              `json:"handler_attribution,omitempty"`
 }
 
-// TurnItem is one rendered message, thought, or tool step inside a hydrated turn.
+// TurnItem is one rendered message, thought, tool step, or scheduler_event card inside a hydrated turn.
 type TurnItem struct {
 	ID                  string              `json:"id"`
-	Kind                string              `json:"kind"` // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
+	Kind                string              `json:"kind"` // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction", "scheduler_event"
 	Phase               string              `json:"phase,omitempty"`
 	Source              string              `json:"source,omitempty"`
 	ProcessID           string              `json:"process_id,omitempty"`
@@ -726,6 +1344,7 @@ type TurnItem struct {
 	Mentions            []MentionInput      `json:"mentions,omitempty"`
 	Citations           *MemoryCitationMeta `json:"citations,omitempty"`
 	Subagents           []SubagentStateMeta `json:"subagents,omitempty"`
+	SchedulerEvent      *SchedulerEventMeta `json:"scheduler_event,omitempty"`
 	ApprovalOutcome     string              `json:"approvalOutcome,omitempty"`
 	HandlerAttribution  string              `json:"handlerAttribution,omitempty"`
 	CompactedFromTokens int64               `json:"compacted_from_tokens,omitempty"`
@@ -734,7 +1353,7 @@ type TurnItem struct {
 	HasDetail           bool                `json:"has_detail,omitempty"`
 }
 
-// HydrateTurn contains one turn reconstructed from Thread.Read.
+// HydrateTurn contains one turn reconstructed from provider history.
 type HydrateTurn struct {
 	TurnID         string     `json:"turn_id"`
 	Status         string     `json:"status"`
@@ -770,9 +1389,10 @@ type QueuedTurn struct {
 	ID              string         `json:"id"`
 	CreatedAtMs     int64          `json:"created_at_ms"`
 	Prompt          string         `json:"prompt"`
+	Engine          string         `json:"engine,omitempty"`
 	Model           string         `json:"model,omitempty"`
 	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
-	SandboxMode     string         `json:"sandbox_mode,omitempty"`
+	RuntimeMode     string         `json:"runtime_mode,omitempty"`
 	ServiceTier     string         `json:"service_tier,omitempty"`
 	Attachments     []string       `json:"attachments,omitempty"`
 	Media           []MediaInput   `json:"media,omitempty"`
@@ -814,7 +1434,7 @@ type HydrateResult struct {
 	QueuedTurns      []QueuedTurn          `json:"queued_turns,omitempty"`
 	TokenUsage       *TokenUsageSnapshot   `json:"tokenUsage,omitempty"`
 	TurnDiff         string                `json:"turnDiff,omitempty"`
-	Goal             *ThreadGoalSnapshot   `json:"goal,omitempty"`
+	Goal             *GoalState            `json:"goal,omitempty"`
 	Warnings         []string              `json:"warnings,omitempty"`
 	ModelReroute     string                `json:"modelReroute,omitempty"`
 	PromptSuggestion *PromptSuggestion     `json:"promptSuggestion,omitempty"`
@@ -851,11 +1471,13 @@ type SessionEvent struct {
 	Outcome            string              `json:"outcome,omitempty"`
 	HandlerAttribution string              `json:"handlerAttribution,omitempty"`
 	TokenUsage         *TokenUsageSnapshot `json:"tokenUsage,omitempty"`
-	Goal               *ThreadGoalSnapshot `json:"goal,omitempty"`
+	Goal               *GoalState          `json:"goal,omitempty"`
+	SchedulerEvent     *SchedulerEventMeta `json:"scheduler_event,omitempty"`
+	SwarmDelta         *SwarmBoardDelta    `json:"swarm_delta,omitempty"`
 	RawEvent           json.RawMessage     `json:"rawEvent,omitempty"`
 }
 
-// CodexBinaryMode values select how Kong resolves the Codex CLI binary.
+// CodexBinaryMode values select how Kong resolves external CLI binaries.
 const (
 	BinaryModeAuto    = "auto"
 	BinaryModeManaged = "managed"
@@ -868,7 +1490,7 @@ const (
 	BinaryChannelBeta   = "beta"
 )
 
-// CodexBinaryPhase values describe the active lifecycle state of Codex binary operations.
+// CodexBinaryPhase values describe the active lifecycle state of CLI binary operations.
 const (
 	BinaryPhaseIdle        = "idle"
 	BinaryPhaseChecking    = "checking"
@@ -882,7 +1504,7 @@ const (
 	BinaryPhaseCancelled   = "cancelled"
 )
 
-// CodexBinarySource values identify who installed or provides the active Codex CLI binary.
+// CodexBinarySource values identify who installed or provides the active CLI binary.
 const (
 	BinarySourceManaged  = "managed"
 	BinarySourceHomebrew = "homebrew"

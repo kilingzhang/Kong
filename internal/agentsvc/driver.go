@@ -1,0 +1,159 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+)
+
+// ErrUnsupportedCapability indicates an underlying provider/ACP binary does not implement
+// an optional catalog operation (e.g. skill or tool listing), avoiding fabricated empty lists.
+var ErrUnsupportedCapability = errors.New("capability unsupported by provider")
+
+// TransitionKind classifies how ProviderSwitchService transitions a session's provider runtime before a turn.
+type TransitionKind string
+
+const (
+	TransitionReuse                TransitionKind = "reuse"
+	TransitionSwitchModelInSession TransitionKind = "switch_model_in_session"
+	TransitionRestartAndResume     TransitionKind = "restart_and_resume"
+	TransitionCreateWithHandoff    TransitionKind = "create_with_handoff"
+)
+
+// ProviderTurnRequest supplies the prompt, effective parameters, and optional context/handoff for a turn.
+type ProviderTurnRequest struct {
+	SessionID      string
+	TurnIDHint     string
+	Prompt         string
+	Model          string
+	Effort         string
+	ServiceTier    string
+	RuntimeMode    string
+	DeveloperInstr string
+	AppendContext  []string
+	Handoff        *HandoffBundle
+	Attachments    []string
+	Media          []MediaInput
+	Skills         []SkillInput
+	Mentions       []MentionInput
+	AllowedTools   []string
+}
+
+// ProviderForkOptions configures branching an existing native provider session.
+type ProviderForkOptions struct {
+	SourceNativeThreadID string
+	LastTurnID           string
+	ExcludeTurns         bool
+	Cwd                  string
+	Model                string
+	Effort               string
+	RuntimeMode          string
+}
+
+// ProviderSessionConfig configures opening or resuming a live ProviderSession.
+type ProviderSessionConfig struct {
+	SessionID              string
+	ProviderInstanceID     string
+	ServerID               string
+	Cwd                    string
+	RuntimeMode            string // "full-access" | "workspace-write" | "read-only"
+	Profile                ExecutionProfile
+	ResumeNativeThreadID   string
+	ResumeAtTurnID         string
+	ForkFromNativeThreadID string
+	DeveloperInstructions  string
+	MCPEndpointURL         string
+	MCPBearerToken         string
+	DynamicTools           []ToolDescriptor
+	DelegatedTaskWillWake  func() bool // guards 30m idle exit when child tasks will wake parent
+	OnEvent                func(SessionEvent)
+	OnStep                 func(StepEvent)
+	OnApproval             func(ctx context.Context, req ApprovalRequest) (RequestDecision, error)
+}
+
+// ProviderSession represents an open vendor session (Claude stream-json, Codex app-server thread, ACP stdio, or remote kongd).
+type ProviderSession interface {
+	Driver() string
+	ProviderInstanceID() string
+	ServerID() string
+	NativeThreadID() string
+	Cwd() string
+	RuntimeMode() string
+	CurrentModel() string
+	CurrentEffort() string
+	Alive() bool
+	SwitchModelInSession(ctx context.Context, model, effort, serviceTier string) error
+	AttachMCP(ctx context.Context, endpointURL, bearerToken string) error
+	StartTurn(ctx context.Context, req ProviderTurnRequest) (turnID string, err error)
+	SteerTurn(ctx context.Context, req ProviderTurnRequest) (turnID string, steered bool, err error)
+	InterruptTurn(ctx context.Context, turnID string) error
+	ForkSession(ctx context.Context, opts ProviderForkOptions) (newNativeThreadID string, err error)
+	Close() error
+}
+
+// ProviderDriver manages vendor session creation, model/skill discovery, and lifecycle teardown.
+type ProviderDriver interface {
+	Name() string
+	OpenSession(ctx context.Context, cfg ProviderSessionConfig) (ProviderSession, error)
+	ListModels(ctx context.Context, providerInstanceID string) ([]ModelOption, error)
+	ListSkills(ctx context.Context, cwd string) ([]SkillMeta, error)
+	Close() error
+}
+
+// WorktreeLease describes an isolated git worktree leased under <StateDir>/worktrees/<projectID>/<leaseID>.
+type WorktreeLease struct {
+	ID          string `json:"id"`
+	ProjectID   string `json:"project_id"`
+	ProjectRoot string `json:"project_root"`
+	SessionID   string `json:"session_id,omitempty"`
+	MemberName  string `json:"member_name,omitempty"`
+	Path        string `json:"path"`
+	Branch      string `json:"branch"`
+	BaseRef     string `json:"base_ref,omitempty"`
+	BaseSHA     string `json:"base_sha,omitempty"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
+// WorktreeAcquireOptions configures leasing an isolated git worktree for a Swarm worker.
+type WorktreeAcquireOptions struct {
+	ProjectID   string
+	ProjectRoot string
+	SessionID   string
+	MemberName  string
+	Branch      string
+	BaseRef     string
+}
+
+// WorktreeStatus summarizes batched git status metadata for a leased worktree.
+type WorktreeStatus struct {
+	LeaseID      string   `json:"lease_id"`
+	Path         string   `json:"path"`
+	Branch       string   `json:"branch"`
+	HeadSHA      string   `json:"head_sha,omitempty"`
+	Dirty        bool     `json:"dirty"`
+	TouchedFiles []string `json:"touched_files,omitempty"`
+}
+
+// WorktreeManager manages isolated git worktree leases with single-batch metadata sampling and go.mod relative symlinks.
+type WorktreeManager interface {
+	Acquire(ctx context.Context, opts WorktreeAcquireOptions) (WorktreeLease, error)
+	Get(leaseID string) (WorktreeLease, bool)
+	ListByProject(projectID string) []WorktreeLease
+	SampleStatuses(ctx context.Context, projectID string) (map[string]WorktreeStatus, error)
+	Release(ctx context.Context, leaseID string, force bool) error
+	ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]bool) ([]string, error)
+}
+
+// MCPGateway manages the dynamically scoped internal control tool gateway (loopback Bearer HTTP /mcp + Codex fast path).
+type MCPGateway interface {
+	AttachSession(sess *Session) (endpointURL string, bearerToken string, err error)
+	RevokeSession(sessionID string)
+	VisibleTools(sess *Session) []ToolDescriptor
+	GateToolsUntil(sessionID string, allowedTools []string)
+	ClearToolGate(sessionID string)
+	NotifyToolsChanged(sessionID string)
+	IsToolGated(sessionID, toolName string) (gated bool, reason string)
+	CallTool(ctx context.Context, callerSessionID, toolName string, args json.RawMessage) (json.RawMessage, error)
+}

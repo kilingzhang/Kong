@@ -26,12 +26,13 @@ func sideChatFooter(parentSessionID string) string {
 	return fmt.Sprintf("The parent session is %s. Use the main thread's history above as context.", parentSessionID)
 }
 
-// CreateSideChat opens a hidden side chat beside opts.ParentSessionID. The
-// Codex thread is created on the first message, so the parent may be running.
+// CreateSideChat opens a hidden side chat beside opts.ParentSessionID.
 func (s *Service) CreateSideChat(opts CreateSideChatOptions) (Session, IndexSnapshot, error) {
 	parentID := strings.TrimSpace(opts.ParentSessionID)
 	reject := func(stage string, parent Session, err error) (Session, IndexSnapshot, error) {
-		s.diagOperationFailure("sidechat.create_failed", stage, Session{ParentSessionID: parent.ID}, err)
+		s.diagOperationFailure("sidechat.create_failed", stage, Session{
+			Lineage: SessionLineage{ParentSessionID: parent.ID},
+		}, err)
 		return Session{}, IndexSnapshot{}, err
 	}
 	if parentID == "" {
@@ -50,10 +51,10 @@ func (s *Service) CreateSideChat(opts CreateSideChatOptions) (Session, IndexSnap
 	if _, err := os.Stat(proj.RootPath); err != nil {
 		return reject("project_stat", parent, fmt.Errorf("project directory unavailable: %w", err))
 	}
-	model := firstNonEmptyString(opts.Model, parent.Model)
-	effort := firstNonEmptyString(opts.ReasoningEffort, parent.ReasoningEffort)
-	sandbox := firstNonEmptyString(opts.SandboxMode, parent.SandboxMode)
-	sess, snap, err := s.store.CreateSideChatSession(parent, opts.Title, model, effort, sandbox)
+	model := firstNonEmptyString(opts.Model, parent.UserSelection.Model)
+	effort := firstNonEmptyString(opts.ReasoningEffort, parent.UserSelection.Effort)
+	runtimeMode := firstNonEmptyString(opts.RuntimeMode, parent.RuntimeMode)
+	sess, snap, err := s.store.CreateSideChatSession(parent, opts.Title, model, effort, runtimeMode)
 	if err != nil {
 		return reject("persist_session", parent, err)
 	}
@@ -71,7 +72,7 @@ func (s *Service) SideChatIDs(parentID string) []string {
 	return s.store.SideChatIDs(parentID)
 }
 
-// ChildSessionIDs returns direct hidden children (side chats and subagents) owned by parentID.
+// ChildSessionIDs returns direct hidden children (side chats, subagents, swarm workers) owned by parentID.
 func (s *Service) ChildSessionIDs(parentID string) []string {
 	return s.store.ChildSessionIDs(parentID)
 }
@@ -87,11 +88,11 @@ func (s *Service) PromoteSideChat(sessionID string) (Session, IndexSnapshot, err
 	if !ok {
 		return Session{}, IndexSnapshot{}, ErrSessionNotFound
 	}
-	if !sess.SideChat {
+	if !sess.IsSideChat() {
 		return Session{}, IndexSnapshot{}, errors.New("session is not a side chat")
 	}
 	updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
-		st.SideChatRetained = true
+		st.Lineage.Kind = LineageKindSideChatRetained
 	})
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
@@ -100,14 +101,17 @@ func (s *Service) PromoteSideChat(sessionID string) (Session, IndexSnapshot, err
 	return updated, s.withPendingCounts(snap), nil
 }
 
-// CloseSideChat deletes an unused, unretained side chat. Other side chats
-// stay available under their parent.
+// CloseSideChat deletes an unused, unretained side chat. Other side chats stay available under their parent.
 func (s *Service) CloseSideChat(ctx context.Context, sessionID string) (IndexSnapshot, bool, error) {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return IndexSnapshot{}, false, ErrSessionNotFound
 	}
-	if !sess.SideChat || sess.SideChatRetained || sess.MessageCount > 0 || len(sess.SideChatOwnTurnIDs) > 0 || sess.Status == "running" {
+	var ownTurnCount int
+	if sess.SideChat != nil {
+		ownTurnCount = len(sess.SideChat.OwnTurnIDs)
+	}
+	if !sess.IsSideChat() || sess.IsRetainedSideChat() || sess.MessageCount > 0 || ownTurnCount > 0 || sess.Status == "running" {
 		return IndexSnapshot{}, false, nil
 	}
 	snap, err := s.DeleteSession(ctx, sessionID)
@@ -117,24 +121,23 @@ func (s *Service) CloseSideChat(ctx context.Context, sessionID string) (IndexSna
 	return snap, true, nil
 }
 
-// MergeBackSideChat queues the side chat's visible delta for the parent's next
-// turn. The current turn keeps the context it had when it started.
+// MergeBackSideChat queues the side chat's visible delta for the parent's next turn.
 func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (Session, IndexSnapshot, error) {
 	side, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return Session{}, IndexSnapshot{}, ErrSessionNotFound
 	}
-	if !side.SideChat || strings.TrimSpace(side.ParentSessionID) == "" {
+	if !side.IsSideChat() || strings.TrimSpace(side.Lineage.ParentSessionID) == "" {
 		return Session{}, IndexSnapshot{}, errors.New("session is not a side chat")
 	}
-	parent, _, ok := s.store.FindSession(side.ParentSessionID)
+	parent, _, ok := s.store.FindSession(side.Lineage.ParentSessionID)
 	if !ok {
 		return Session{}, IndexSnapshot{}, ErrSessionNotFound
 	}
 	if err := mergeBackTargetError(parent, side.ID); err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
-	if side.Status == "running" || side.ThreadID == "" || s.hasQueuedTurns(side.ID) {
+	if side.Status == "running" || side.ActiveNativeThreadID() == "" || s.hasQueuedTurns(side.ID) {
 		return Session{}, IndexSnapshot{}, errSideChatNeedsCompletedTurn
 	}
 	hyd, err := s.HydrateSession(ctx, side.ID)
@@ -151,17 +154,17 @@ func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (Sess
 		return Session{}, IndexSnapshot{}, errors.New("the side chat has no visible messages to bring back")
 	}
 	now := time.Now().UnixMilli()
-	// Recheck after loading history, so two side chats cannot both claim the pending slot.
 	var blocked error
 	updated, snap, _, err := s.store.UpdateSessionAny(parent.ID, true, func(st *Session) bool {
 		blocked = mergeBackTargetError(*st, side.ID)
 		if blocked != nil {
 			return false
 		}
-		st.MergeBackPending = true
-		st.MergeBackDigest = digest
-		st.MergeBackSourceSessionID = side.ID
-		st.MergedBackAt = &now
+		sc := st.EnsureSideChatState()
+		sc.MergeBackPending = true
+		sc.MergeBackDigest = digest
+		sc.MergeBackSourceSessionID = side.ID
+		sc.MergedBackAt = &now
 		return true
 	})
 	if err != nil {
@@ -171,7 +174,7 @@ func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (Sess
 		return Session{}, IndexSnapshot{}, blocked
 	}
 	_, sideSnap, err := s.store.UpdateSession(side.ID, func(st *Session) {
-		st.MergedBackAt = &now
+		st.EnsureSideChatState().MergedBackAt = &now
 	})
 	if err == nil {
 		snap = sideSnap
@@ -186,7 +189,7 @@ func mergeBackTargetError(parent Session, sourceID string) error {
 	if parent.ArchivedAt != nil {
 		return ErrSessionNotFound
 	}
-	if parent.MergeBackPending && parent.MergeBackSourceSessionID != sourceID {
+	if parent.SideChat != nil && parent.SideChat.MergeBackPending && parent.SideChat.MergeBackSourceSessionID != sourceID {
 		return errors.New("the main thread already has side chat context waiting; send a message there first")
 	}
 	return nil
@@ -201,12 +204,9 @@ func latestSideChatCompletedTurn(turns []HydrateTurn) int {
 	return -1
 }
 
-// buildSideChatContext snapshots the parent's visible activity. The framing is
-// used for a native fork, which already inherits the parent history; the full
-// digest is used when the side chat starts a fresh thread.
 func (s *Service) buildSideChatContext(ctx context.Context, sess Session) (framing, full string) {
 	framing = sideChatFraming
-	parentID := strings.TrimSpace(sess.ParentSessionID)
+	parentID := strings.TrimSpace(sess.Lineage.ParentSessionID)
 	if parentID == "" {
 		return framing, framing
 	}
@@ -223,9 +223,6 @@ func (s *Service) buildSideChatContext(ctx context.Context, sess Session) (frami
 	return framing, makeSideChatContext(framing, digest, parentID)
 }
 
-// makeSideChatContext assembles the fixed framing, the parent delta, and the
-// parent reference. The cap covers the whole block, so fixed lines are
-// reserved before any digest line.
 func makeSideChatContext(framing, digest, parentSessionID string) string {
 	if strings.TrimSpace(framing) == "" {
 		framing = sideChatFraming
@@ -269,8 +266,6 @@ func splitSideChatDigest(digest string) []string {
 	return strings.Split(digest, "\n")
 }
 
-// buildSideChatDigest summarizes visible parent items oldest first. The caller
-// applies the character cap when assembling the context.
 func buildSideChatDigest(turns []HydrateTurn) string {
 	return strings.Join(sideChatDigestLines(turns), "\n")
 }
@@ -287,8 +282,6 @@ func sideChatDigestLines(turns []HydrateTurn) []string {
 	return lines
 }
 
-// buildMergeBackDigest caps the delta on its own because it is prepended to a
-// user prompt rather than assembled with the side-chat framing.
 func buildMergeBackDigest(turns []HydrateTurn) string {
 	lines := sideChatDigestLines(turns)
 	kept := []string{}
@@ -365,17 +358,17 @@ func filterSideChatTurns(turns []HydrateTurn, sess Session) []HydrateTurn {
 }
 
 func sideChatOwnsTurn(sess Session, turnID string) bool {
-	if slices.Contains(sess.SideChatOwnTurnIDs, turnID) {
+	var ownTurnIDs []string
+	if sess.SideChat != nil {
+		ownTurnIDs = sess.SideChat.OwnTurnIDs
+	}
+	if slices.Contains(ownTurnIDs, turnID) {
 		return true
 	}
-	if sess.MessageCount <= len(sess.SideChatOwnTurnIDs) {
+	if sess.MessageCount <= len(ownTurnIDs) {
 		return false
 	}
-	// Older native forks recorded accepted turn counts, but not the IDs. Codex
-	// assigns UUIDv7 IDs to the fork and user turns. An inherited turn predates
-	// the fork. Strict ordering excludes unrecognizable or same-ms IDs, and
-	// avoids guessing a suffix from counts that can outlive a rewind.
-	forkTime := agentUUIDv7Time(sess.ThreadID)
+	forkTime := agentUUIDv7Time(sess.ActiveNativeThreadID())
 	return forkTime > 0 && agentUUIDv7Time(turnID) > forkTime
 }
 
