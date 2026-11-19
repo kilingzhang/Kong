@@ -131,7 +131,7 @@ func TestProfilesSettingsUI(t *testing.T) {
 	if _, ok := ut.Find(tx.SchedProfilesPermissionNote()); !ok {
 		t.Fatalf("expected full-access permission inheritance note")
 	}
-	// Capture Built-in Slots card in Light EN, Dark EN, and Light zh-Hans.
+	// Capture Built-in Slots card in Light EN, Dark EN, Light zh-Hans, and signature Model·Effort popover open!
 	ut.Scroll(600, 360, 0, 820)
 	ut.Frame()
 	saveUITesterRenderSnapshot(t, ut, "02a-profiles-builtin-en")
@@ -142,6 +142,26 @@ func TestProfilesSettingsUI(t *testing.T) {
 	a.setLanguage("zh-Hans")
 	ut.Frame()
 	saveUITesterRenderSnapshot(t, ut, "02c-profiles-builtin-zh")
+	// Open signature Model·Effort pixel-art popover (Stage 1) on Planner in zh-Hans!
+	a.settings.profiles.pickerOpenID = agentsvc.ProfileSlotPlanner
+	a.settings.profiles.pickerScope = agentsvc.DriverClaude
+	ut.Frame()
+	saveUITesterRenderSnapshot(t, ut, "02d-profiles-picker-zh")
+	// Stage 2: drill into cross-engine model list.
+	a.settings.profiles.pickerListOpen = true
+	ut.Frame()
+	saveUITesterRenderSnapshot(t, ut, "02e-profiles-picker-stage2-zh")
+	a.settings.profiles.closePicker()
+	// Open Planner options drawer: Failover chain + collapsed Advanced (no Hetero switch on Planner).
+	for _, prof := range a.executionProfilesList() {
+		if prof.ID == agentsvc.ProfileSlotPlanner {
+			a.settings.profiles.beginEdit(prof)
+			break
+		}
+	}
+	ut.Frame()
+	saveUITesterRenderSnapshot(t, ut, "02f-profiles-drawer-zh")
+	a.settings.profiles.cancelEdit()
 	a.setLanguage("en")
 	ut.Frame()
 
@@ -163,9 +183,6 @@ func TestProfilesSettingsUI(t *testing.T) {
 	ut.Frame()
 	if _, ok := ut.Find(tx.SchedProfilesFieldServerID()); !ok {
 		t.Fatalf("expected localized ServerID input when editing Remote profile")
-	}
-	if _, ok := ut.Find(tx.SchedProfilesEffortAuto()); !ok {
-		t.Fatalf("expected localized Auto effort button")
 	}
 	a.settings.profiles.draftModel = "claude-sonnet-4-6"
 	a.commitExecutionProfileDraft()
