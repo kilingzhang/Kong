@@ -94,11 +94,14 @@ and its embedded frameworks without needing a provisioning profile. Xcode
 Cloud's outer archive then re-signs the app, and its TestFlight export applies
 the distribution certificate and store profile. This avoids relying on a
 local Xcode account or installed profile inside the cloud build phase.
-Cloud builds use `1000 + CI_BUILD_NUMBER` as `CFBundleVersion`; local archives
-keep the build number in `mygo.json`. Override it with
-`KONG_IOS_BUILD_NUMBER` when needed.
-Xcode may adjust the build number again during export, so verify the uploaded
-build's value in App Store Connect instead of assuming the archive value.
+The CI archive uses `1000 + CI_BUILD_NUMBER` as `CFBundleVersion`; local
+archives keep the build number in `mygo.json`. Override it with
+`KONG_IOS_BUILD_NUMBER` when needed. This value is only the archive's build
+number. Xcode Cloud replaces it during export and upload with the product's
+`Settings > Build Number > Next Build Number`, then increments that value for
+each run. Set it above the latest App Store Connect upload before relying on a
+cloud build, and verify the final uploaded value in App Store Connect instead
+of assuming the archive value.
 
 The project keeps automatic signing enabled and does not pin a signing
 identity: Xcode Cloud chooses the App Store distribution certificate and
