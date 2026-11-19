@@ -93,6 +93,8 @@ name so MyGo selects the distribution profile that Xcode Cloud installed.
 Cloud builds use `1000 + CI_BUILD_NUMBER` as `CFBundleVersion`; local archives
 keep the build number in `mygo.json`. Override it with
 `KONG_IOS_BUILD_NUMBER` when needed.
+Xcode may adjust the build number again during export, so verify the uploaded
+build's value in App Store Connect instead of assuming the archive value.
 
 The project keeps automatic signing enabled and does not pin a signing
 identity: Xcode Cloud chooses the App Store distribution certificate and
@@ -100,6 +102,8 @@ profile for the Archive action. For a local command-line archive, override
 `CODE_SIGN_STYLE=Manual`, `CODE_SIGN_IDENTITY="iPhone Distribution"`, and the
 UUID of a distribution profile so Xcode does not fall back to a development
 profile.
+`DEVELOPMENT_TEAM` is intentionally committed in `project.yml` because the
+cloud build needs it; certificates, profiles, and tokens are not.
 
 The project file is generated from `project.yml`:
 
