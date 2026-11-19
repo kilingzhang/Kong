@@ -391,8 +391,8 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 	}, &sessOut); err != nil {
 		t.Fatalf("agent.session.create(antigravity): %v", err)
 	}
-	if sessOut.Session.Engine != agentsvc.EngineAntigravity {
-		t.Fatalf("session engine = %q, want antigravity", sessOut.Session.Engine)
+	if sessOut.Session.EffectiveEngine() != agentsvc.EngineAntigravity {
+		t.Fatalf("session engine = %q, want antigravity", sessOut.Session.EffectiveEngine())
 	}
 
 	var syncOut struct {

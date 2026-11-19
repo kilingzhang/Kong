@@ -186,23 +186,22 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 
 	case "agent.session.create":
 		var in struct {
-			ProjectID       string `json:"project_id"`
-			Title           string `json:"title"`
-			AutoTitle       bool   `json:"auto_title"`
-			Model           string `json:"model"`
-			ReasoningEffort string `json:"reasoning_effort"`
-			RuntimeMode     string `json:"runtime_mode"`
-			SandboxMode     string `json:"sandbox_mode"`
-			Engine          string `json:"engine"`
-			Role            string `json:"role"`
-			Attach          bool   `json:"attach"`
+			ProjectID       string                      `json:"project_id"`
+			Title           string                      `json:"title"`
+			AutoTitle       bool                        `json:"auto_title"`
+			Model           string                      `json:"model"`
+			ReasoningEffort string                      `json:"reasoning_effort"`
+			ServiceTier     string                      `json:"service_tier"`
+			RuntimeMode     string                      `json:"runtime_mode"`
+			Engine          string                      `json:"engine"`
+			UserSelection   *agentsvc.ExecutionProfile  `json:"user_selection"`
+			Lineage         *agentsvc.SessionLineage    `json:"lineage"`
+			Role            string                      `json:"role"`
+			WorktreeLeaseID string                      `json:"worktree_lease_id"`
+			Attach          bool                        `json:"attach"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
-		}
-		effMode := strings.TrimSpace(in.RuntimeMode)
-		if effMode == "" {
-			effMode = strings.TrimSpace(in.SandboxMode)
 		}
 		sess, snap, err := s.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
 			ProjectID:       in.ProjectID,
@@ -210,9 +209,13 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			TitleAuto:       in.AutoTitle,
 			Model:           in.Model,
 			ReasoningEffort: in.ReasoningEffort,
-			RuntimeMode:     effMode,
+			ServiceTier:     in.ServiceTier,
+			RuntimeMode:     strings.TrimSpace(in.RuntimeMode),
 			Engine:          in.Engine,
+			UserSelection:   in.UserSelection,
+			Lineage:         in.Lineage,
 			Role:            in.Role,
+			WorktreeLeaseID: in.WorktreeLeaseID,
 		})
 		if err != nil {
 			return nil, mapAgentError(err)
@@ -458,17 +461,19 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 
 	case "agent.turn.start":
 		var in struct {
-			SessionID       string                  `json:"session_id"`
-			Prompt          string                  `json:"prompt"`
-			Model           string                  `json:"model"`
-			ReasoningEffort string                  `json:"reasoning_effort"`
-			RuntimeMode     string                  `json:"runtime_mode"`
-			SandboxMode     string                  `json:"sandbox_mode"`
-			ServiceTier     string                  `json:"service_tier"`
-			Attachments     []string                `json:"attachments"`
-			Media           []agentsvc.MediaInput   `json:"media"`
-			Skills          []agentsvc.SkillInput   `json:"skills"`
-			Mentions        []agentsvc.MentionInput `json:"mentions"`
+			SessionID       string                      `json:"session_id"`
+			Prompt          string                      `json:"prompt"`
+			Engine          string                      `json:"engine"`
+			Model           string                      `json:"model"`
+			ReasoningEffort string                      `json:"reasoning_effort"`
+			RuntimeMode     string                      `json:"runtime_mode"`
+			ServiceTier     string                      `json:"service_tier"`
+			ProfileOverride *agentsvc.ExecutionProfile  `json:"profile_override"`
+			Handoff         *agentsvc.HandoffBundle     `json:"handoff"`
+			Attachments     []string                    `json:"attachments"`
+			Media           []agentsvc.MediaInput       `json:"media"`
+			Skills          []agentsvc.SkillInput       `json:"skills"`
+			Mentions        []agentsvc.MentionInput     `json:"mentions"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
@@ -476,15 +481,14 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
 		}
-		effMode := strings.TrimSpace(in.RuntimeMode)
-		if effMode == "" {
-			effMode = strings.TrimSpace(in.SandboxMode)
-		}
 		sess, turnID, err := s.agent.StartTurnWithOptions(ctx, in.SessionID, in.Prompt, agentsvc.TurnOptions{
+			Engine:          in.Engine,
 			Model:           in.Model,
 			ReasoningEffort: in.ReasoningEffort,
-			RuntimeMode:     effMode,
+			RuntimeMode:     strings.TrimSpace(in.RuntimeMode),
 			ServiceTier:     in.ServiceTier,
+			ProfileOverride: in.ProfileOverride,
+			Handoff:         in.Handoff,
 			Attachments:     in.Attachments,
 			Media:           in.Media,
 			Skills:          in.Skills,
@@ -1139,6 +1143,40 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		return marshalResp(map[string]any{
 			"session": sess,
 			"turn_id": turnID,
+		})
+
+	case "agent.profile.list":
+		return marshalResp(map[string]any{
+			"profiles": s.agent.Profiles(),
+		})
+
+	case "agent.profile.upsert":
+		var in agentsvc.ExecutionProfile
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+		}
+		prof, snap, err := s.agent.UpsertProfile(in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"profile": prof,
+			"index":   snap,
+		})
+
+	case "agent.profile.delete":
+		var in struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+		}
+		snap, err := s.agent.DeleteProfile(in.ID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"index": snap,
 		})
 
 	default:

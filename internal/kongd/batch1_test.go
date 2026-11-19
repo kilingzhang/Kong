@@ -229,7 +229,7 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 	if _, err := c.Call(ctx, "agent.session.fork", agentsvc.ForkSessionOptions{SessionID: sessOut.Session.ID}, &forkOut); err != nil {
 		t.Fatalf("agent.session.fork: %v", err)
 	}
-	if forkOut.Session.ForkedFromID != sessOut.Session.ID {
+	if forkOut.Session.Lineage.ForkedFromID != sessOut.Session.ID {
 		t.Fatalf("expected forked_from_id=%q, got %+v", sessOut.Session.ID, forkOut.Session)
 	}
 

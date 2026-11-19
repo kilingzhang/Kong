@@ -174,8 +174,8 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 			t.Fatal(apiErr)
 		}
 		side := reply.Session
-		if side.ID == "" || side.ParentSessionID != parent.ID || !side.SideChat ||
-			!side.ForkPending || side.SideChatRetained || !slices.ContainsFunc(reply.Index.Sessions, func(session agentsvc.Session) bool {
+		if side.ID == "" || side.Lineage.ParentSessionID != parent.ID || !side.IsSideChat() ||
+			side.SideChat == nil || !side.SideChat.ForkPending || side.IsRetainedSideChat() || !slices.ContainsFunc(reply.Index.Sessions, func(session agentsvc.Session) bool {
 			return session.ID == side.ID
 		}) {
 			t.Fatalf("unexpected created side chat: %+v", reply)
@@ -201,8 +201,8 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	if apiErr := call("agent.sidechat.promote", "session_id", side.ID, &promoted); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	if promoted.Session.ID != side.ID || promoted.Session.ThreadID != "side-thread" ||
-		promoted.Session.ParentSessionID != parent.ID || !promoted.Session.SideChatRetained || promoted.Session.MessageCount != 1 {
+	if promoted.Session.ID != side.ID || promoted.Session.ActiveNativeThreadID() != "side-thread" ||
+		promoted.Session.Lineage.ParentSessionID != parent.ID || !promoted.Session.IsRetainedSideChat() || promoted.Session.MessageCount != 1 {
 		t.Fatalf("promotion did not retain the existing side chat: %+v", promoted.Session)
 	}
 
@@ -210,8 +210,8 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, &merged); apiErr != nil {
 		t.Fatal(apiErr)
 	}
-	if merged.Session.ID != parent.ID || !merged.Session.MergeBackPending || merged.Session.MergeBackSourceSessionID != side.ID ||
-		merged.Session.MergeBackDigest != "- User: Why does it fail?\n- Assistant: The input is missing." {
+	if merged.Session.ID != parent.ID || merged.Session.SideChat == nil || !merged.Session.SideChat.MergeBackPending || merged.Session.SideChat.MergeBackSourceSessionID != side.ID ||
+		merged.Session.SideChat.MergeBackDigest != "- User: Why does it fail?\n- Assistant: The input is missing." {
 		t.Fatalf("unexpected merge-back parent: %+v", merged.Session)
 	}
 	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr != nil {
@@ -614,19 +614,19 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		t.Fatalf("expected 0 session events on c1 after detach, got %d -> %d", beforeCount, afterCount)
 	}
 
-	// Verify sandbox_mode passes cleanly through codex.session.create and codex.turn.start.
+	// Verify runtime_mode passes cleanly through agent.session.create and agent.turn.start.
 	var sbSessResp struct {
 		Session agentsvc.Session `json:"session"`
 	}
 	if _, err := c1.Call(ctx, "agent.session.create", map[string]any{
 		"project_id":   projResp.Project.ID,
-		"title":        "Sandbox Sess",
-		"sandbox_mode": agentsvc.SandboxModeReadOnly,
+		"title":        "Runtime Mode Sess",
+		"runtime_mode": agentsvc.RuntimeModeReadOnly,
 	}, &sbSessResp); err != nil {
-		t.Fatalf("agent.session.create with sandbox_mode: %v", err)
+		t.Fatalf("agent.session.create with runtime_mode: %v", err)
 	}
-	if sbSessResp.Session.SandboxMode != agentsvc.SandboxModeReadOnly {
-		t.Fatalf("expected created sandbox_mode=%q, got %q", agentsvc.SandboxModeReadOnly, sbSessResp.Session.SandboxMode)
+	if sbSessResp.Session.RuntimeMode != agentsvc.RuntimeModeReadOnly {
+		t.Fatalf("expected created runtime_mode=%q, got %q", agentsvc.RuntimeModeReadOnly, sbSessResp.Session.RuntimeMode)
 	}
 	var sbTurnResp struct {
 		Session agentsvc.Session `json:"session"`
@@ -634,13 +634,13 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 	}
 	if _, err := c1.Call(ctx, "agent.turn.start", map[string]any{
 		"session_id":   sbSessResp.Session.ID,
-		"prompt":       "switch sandbox mode",
-		"sandbox_mode": agentsvc.SandboxModeFullAccess,
+		"prompt":       "switch runtime mode",
+		"runtime_mode": agentsvc.RuntimeModeFullAccess,
 	}, &sbTurnResp); err != nil {
-		t.Fatalf("agent.turn.start with sandbox_mode: %v", err)
+		t.Fatalf("agent.turn.start with runtime_mode: %v", err)
 	}
-	if sbTurnResp.Session.SandboxMode != agentsvc.SandboxModeFullAccess || sbTurnResp.TurnID == "" {
-		t.Fatalf("expected updated sandbox_mode=%q and turn_id, got %+v", agentsvc.SandboxModeFullAccess, sbTurnResp)
+	if sbTurnResp.Session.RuntimeMode != agentsvc.RuntimeModeFullAccess || sbTurnResp.TurnID == "" {
+		t.Fatalf("expected updated runtime_mode=%q and turn_id, got %+v", agentsvc.RuntimeModeFullAccess, sbTurnResp)
 	}
 
 	// Verify codex.project.pin, codex.session.pin, and codex.session.pin_move RPCs.
