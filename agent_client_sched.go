@@ -1,0 +1,800 @@
+package main
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"kong/internal/agentsvc"
+)
+
+// AgentSwarmBoardDeltaNotification matches kongd's dirty-checked cursor-paged `agent/swarmBoardDelta` event frame.
+type AgentSwarmBoardDeltaNotification struct {
+	SessionID string                   `json:"session_id"`
+	Delta     agentsvc.SwarmBoardDelta `json:"delta"`
+}
+
+// AgentGoalActionResult captures responses from agent.goal.{set,pause,resume,clear,status}.
+type AgentGoalActionResult struct {
+	Session     agentsvc.Session    `json:"session"`
+	Goal        *agentsvc.GoalState `json:"goal,omitempty"`
+	Summary     string              `json:"summary,omitempty"`
+	StartPrompt string              `json:"start_prompt,omitempty"`
+	TurnID      string              `json:"turn_id,omitempty"`
+}
+
+// AgentOrchestratorStatusResult captures responses from agent.orchestrator.{enable,disable,force_review,status}.
+type AgentOrchestratorStatusResult struct {
+	Session        agentsvc.Session            `json:"session"`
+	Orchestrator   *agentsvc.OrchestratorState `json:"orchestrator,omitempty"`
+	SoftGateActive bool                        `json:"soft_gate_active,omitempty"`
+	SoftGateNotice string                      `json:"soft_gate_notice,omitempty"`
+}
+
+// AgentSwarmStartResult captures responses from agent.swarm.start.
+type AgentSwarmStartResult struct {
+	SwarmID string                   `json:"swarm_id"`
+	Session agentsvc.Session         `json:"session"`
+	Delta   agentsvc.SwarmBoardDelta `json:"delta"`
+}
+
+// AgentSwarmManageResult captures responses from agent.swarm.{mode,member.kill,member.model}.
+type AgentSwarmManageResult struct {
+	Action  string                       `json:"action"`
+	SwarmID string                       `json:"swarm_id"`
+	Mode    string                       `json:"mode,omitempty"`
+	Title   string                       `json:"title,omitempty"`
+	Member  *agentsvc.SwarmMemberStatus  `json:"member,omitempty"`
+	Members []agentsvc.SwarmMemberStatus `json:"members,omitempty"`
+	Plan    *agentsvc.SwarmPlan          `json:"plan,omitempty"`
+	Ended   bool                         `json:"ended,omitempty"`
+}
+
+// AgentSwarmPostResult captures responses from agent.swarm.post.
+type AgentSwarmPostResult struct {
+	Message agentsvc.SwarmBoardMessage `json:"message"`
+	Woken   []string                   `json:"woken,omitempty"`
+}
+
+// AgentSwarmSnapshot holds live derived Swarm board metadata returned by agent.swarm.status.
+type AgentSwarmSnapshot struct {
+	SwarmID              string                       `json:"swarm_id"`
+	HeadSeq              int64                        `json:"head_seq"`
+	Plan                 *agentsvc.SwarmPlan          `json:"plan,omitempty"`
+	Members              []agentsvc.SwarmMemberStatus `json:"members,omitempty"`
+	NeedsYouReason       string                       `json:"needs_you_reason,omitempty"`
+	WaitingOnCoordinator []string                     `json:"waiting_on_coordinator,omitempty"`
+}
+
+// AgentSwarmStatusResult captures responses from agent.swarm.status.
+type AgentSwarmStatusResult struct {
+	Active   bool                `json:"active"`
+	Snapshot *AgentSwarmSnapshot `json:"snapshot,omitempty"`
+	Session  *agentsvc.Session   `json:"session,omitempty"`
+}
+
+// agentSwarmBoardView tracks incrementally merged cursor-paged Swarm board state for one session.
+type agentSwarmBoardView struct {
+	SwarmID              string
+	LastSeq              int64
+	HasMore              bool
+	Plan                 *agentsvc.SwarmPlan
+	Members              []agentsvc.SwarmMemberStatus
+	Messages             []agentsvc.SwarmBoardMessage
+	NeedsYouReason       string
+	WaitingOnCoordinator []string
+}
+
+func qualifyAgentSwarmDeltaNotification(serverID string, notif AgentSwarmBoardDeltaNotification) AgentSwarmBoardDeltaNotification {
+	if serverID == "" || serverID == localServerID {
+		return notif
+	}
+	if notif.SessionID != "" {
+		notif.SessionID = qualifyServerEntityID(serverID, notif.SessionID)
+	}
+	for i := range notif.Delta.Members {
+		if notif.Delta.Members[i].SessionID != "" {
+			notif.Delta.Members[i].SessionID = qualifyServerEntityID(serverID, notif.Delta.Members[i].SessionID)
+		}
+	}
+	for i := range notif.Delta.Messages {
+		if notif.Delta.Messages[i].SenderSessionID != "" {
+			notif.Delta.Messages[i].SenderSessionID = qualifyServerEntityID(serverID, notif.Delta.Messages[i].SenderSessionID)
+		}
+	}
+	return notif
+}
+
+func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
+	if sv == nil || ev.SchedulerEvent == nil {
+		return
+	}
+	meta := *ev.SchedulerEvent
+	sv.schedulerEvents = append(sv.schedulerEvents, meta)
+
+	itemID := strings.TrimSpace(ev.ItemID)
+	if itemID == "" {
+		a.agent.localOptimistic++
+		itemID = "sched-evt-" + time.Now().Format("150405.000")
+	}
+	if existing := sv.lookupRenderItem(ev.TurnID, itemID); existing != nil {
+		existing.SchedulerEvent = &meta
+		existing.Text = meta.Title
+		existing.Output = meta.Detail
+		existing.Completed = true
+		existing.Status = "completed"
+		sv.contentSeq++
+		return
+	}
+	ri := &agentRenderItem{
+		ID:             itemID,
+		TurnID:         ev.TurnID,
+		Kind:           "scheduler_event",
+		Phase:          meta.ToPhase,
+		Text:           meta.Title,
+		Output:         meta.Detail,
+		Status:         "completed",
+		CompletedAtMs:  meta.CreatedAtMs,
+		Completed:      true,
+		SchedulerEvent: &meta,
+	}
+	sv.items = append(sv.items, ri)
+	sv.indexRenderItem(ri)
+	sv.contentSeq++
+}
+
+func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(delta.SwarmID) == "" {
+		return
+	}
+	sv := a.agent.ensureSessionView(sessionID)
+	if sv.swarmBoard == nil || sv.swarmBoard.SwarmID != delta.SwarmID {
+		sv.swarmBoard = &agentSwarmBoardView{
+			SwarmID: delta.SwarmID,
+		}
+	}
+	vb := sv.swarmBoard
+	if delta.Plan != nil {
+		planCopy := *delta.Plan
+		planCopy.Tasks = slices.Clone(delta.Plan.Tasks)
+		planCopy.Threads = slices.Clone(delta.Plan.Threads)
+		vb.Plan = &planCopy
+	}
+	if delta.Members != nil {
+		members := make([]agentsvc.SwarmMemberStatus, len(delta.Members))
+		for i, m := range delta.Members {
+			m.Profile = m.Profile.Clone()
+			members[i] = m
+		}
+		vb.Members = members
+	}
+	vb.NeedsYouReason = delta.NeedsYouReason
+	vb.WaitingOnCoordinator = slices.Clone(delta.WaitingOnCoordinator)
+	vb.HasMore = delta.HasMore
+	if delta.LastSeq > vb.LastSeq {
+		vb.LastSeq = delta.LastSeq
+	}
+	if len(delta.Messages) > 0 {
+		bySeq := make(map[int64]agentsvc.SwarmBoardMessage, len(vb.Messages)+len(delta.Messages))
+		for _, m := range vb.Messages {
+			bySeq[m.Seq] = m
+		}
+		for _, m := range delta.Messages {
+			m.Mentions = slices.Clone(m.Mentions)
+			bySeq[m.Seq] = m
+			if m.Seq > vb.LastSeq {
+				vb.LastSeq = m.Seq
+			}
+		}
+		merged := make([]agentsvc.SwarmBoardMessage, 0, len(bySeq))
+		for _, m := range bySeq {
+			merged = append(merged, m)
+		}
+		sort.Slice(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
+		vb.Messages = merged
+	}
+	sv.contentSeq++
+}
+
+func (a *app) agentRunMain(fn func()) {
+	if fn == nil {
+		return
+	}
+	if a.runtimeReady {
+		mygo.RunOnMain(fn)
+	} else {
+		fn()
+	}
+}
+
+func (a *app) agentProfiles() []agentsvc.ExecutionProfile {
+	if len(a.agent.profiles) > 0 {
+		out := make([]agentsvc.ExecutionProfile, len(a.agent.profiles))
+		for i, p := range a.agent.profiles {
+			out[i] = p.Clone()
+		}
+		return out
+	}
+	if len(a.agent.index.Profiles) > 0 {
+		out := make([]agentsvc.ExecutionProfile, len(a.agent.index.Profiles))
+		for i, p := range a.agent.index.Profiles {
+			out[i] = p.Clone()
+		}
+		return out
+	}
+	return nil
+}
+
+func (a *app) agentListProfiles(serverID string, onDone func([]agentsvc.ExecutionProfile, error)) {
+	sid := strings.TrimSpace(serverID)
+	if sid == "" {
+		sid = localServerID
+	}
+	if a.agentUseLocalFallback(sid) {
+		if svc := a.ensureLocalAgentSvc(); svc != nil {
+			list := svc.Profiles()
+			a.agent.profiles = list
+			a.invalidateAllWindows()
+			if onDone != nil {
+				onDone(list, nil)
+			}
+			return
+		}
+	}
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out struct {
+			Profiles []agentsvc.ExecutionProfile `json:"profiles"`
+		}
+		_, err := a.callAgentRPC(ctx, sid, "agent.profile.list", map[string]any{}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.agent.profiles = out.Profiles
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out.Profiles, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProfile, onDone func(agentsvc.ExecutionProfile, error)) {
+	sid := strings.TrimSpace(serverID)
+	if sid == "" {
+		sid = localServerID
+	}
+	if a.agentUseLocalFallback(sid) {
+		if svc := a.ensureLocalAgentSvc(); svc != nil {
+			prof, snap, err := svc.UpsertProfile(profile)
+			if err == nil {
+				a.agent.profiles = snap.Profiles
+				a.recordLocalAgentIndex(snap)
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(prof, err)
+			}
+			return
+		}
+	}
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out struct {
+			Profile agentsvc.ExecutionProfile `json:"profile"`
+			Index   agentsvc.IndexSnapshot    `json:"index"`
+		}
+		_, err := a.callAgentRPC(ctx, sid, "agent.profile.upsert", profile, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.agent.profiles = out.Index.Profiles
+				a.recordServerAgentIndex(sid, out.Index)
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out.Profile, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentDeleteProfile(serverID, profileID string, onDone func(error)) {
+	sid := strings.TrimSpace(serverID)
+	if sid == "" {
+		sid = localServerID
+	}
+	if a.agentUseLocalFallback(sid) {
+		if svc := a.ensureLocalAgentSvc(); svc != nil {
+			snap, err := svc.DeleteProfile(profileID)
+			if err == nil {
+				a.agent.profiles = snap.Profiles
+				a.recordLocalAgentIndex(snap)
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(err)
+			}
+			return
+		}
+	}
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out struct {
+			Index agentsvc.IndexSnapshot `json:"index"`
+		}
+		_, err := a.callAgentRPC(ctx, sid, "agent.profile.delete", map[string]any{"id": profileID}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.agent.profiles = out.Index.Profiles
+				a.recordServerAgentIndex(sid, out.Index)
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentGoalSet(sessionID, objective string, maxTurns int, maxTokens int64, minutes int, startTurn bool, onDone func(AgentGoalActionResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var out AgentGoalActionResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.goal.set", map[string]any{
+			"session_id": sessionID,
+			"objective":  objective,
+			"max_turns":  maxTurns,
+			"max_tokens": maxTokens,
+			"minutes":    minutes,
+			"start_turn": startTurn,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				sv := a.agent.ensureSessionView(sessionID)
+				sv.goal = out.Goal.Clone()
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentGoalPause(sessionID, reason string, onDone func(AgentGoalActionResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var out AgentGoalActionResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.goal.pause", map[string]any{
+			"session_id": sessionID,
+			"reason":     reason,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				sv := a.agent.ensureSessionView(sessionID)
+				sv.goal = out.Goal.Clone()
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentGoalResume(sessionID string, maxTurns int, maxTokens int64, minutes int, startTurn bool, onDone func(AgentGoalActionResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var out AgentGoalActionResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.goal.resume", map[string]any{
+			"session_id": sessionID,
+			"max_turns":  maxTurns,
+			"max_tokens": maxTokens,
+			"minutes":    minutes,
+			"start_turn": startTurn,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				sv := a.agent.ensureSessionView(sessionID)
+				sv.goal = out.Goal.Clone()
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentGoalClear(sessionID string, onDone func(AgentGoalActionResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var out AgentGoalActionResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.goal.clear", map[string]any{"session_id": sessionID}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				sv := a.agent.ensureSessionView(sessionID)
+				sv.goal = nil
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentGoalStatus(sessionID string, onDone func(AgentGoalActionResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out AgentGoalActionResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.goal.status", map[string]any{"session_id": sessionID}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				sv := a.agent.ensureSessionView(sessionID)
+				sv.goal = out.Goal.Clone()
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentOrchestratorEnable(sessionID, plannerSlot, executorSlot string, onDone func(AgentOrchestratorStatusResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var out AgentOrchestratorStatusResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.orchestrator.enable", map[string]any{
+			"session_id":    sessionID,
+			"planner_slot":  plannerSlot,
+			"executor_slot": executorSlot,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentOrchestratorDisable(sessionID string, onDone func(AgentOrchestratorStatusResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var out AgentOrchestratorStatusResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.orchestrator.disable", map[string]any{"session_id": sessionID}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentOrchestratorForceReview(sessionID string, onDone func(AgentOrchestratorStatusResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var out AgentOrchestratorStatusResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.orchestrator.force_review", map[string]any{"session_id": sessionID}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentOrchestratorStatus(sessionID string, onDone func(AgentOrchestratorStatusResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out AgentOrchestratorStatusResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.orchestrator.status", map[string]any{"session_id": sessionID}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentSwarmStart(sessionID, goalText, mode string, onDone func(AgentSwarmStartResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var out AgentSwarmStartResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.start", map[string]any{
+			"session_id": sessionID,
+			"goal":       goalText,
+			"mode":       mode,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.applyAgentSwarmBoardDelta(sessionID, out.Delta)
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentSwarmStop(sessionID string, onDone func(error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.stop", map[string]any{"session_id": sessionID}, nil)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentSwarmSetMode(sessionID, mode string, onDone func(AgentSwarmManageResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var out AgentSwarmManageResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.mode", map[string]any{
+			"session_id": sessionID,
+			"mode":       mode,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentSwarmBoardDelta(sessionID, swarmID string, afterSeq int64, onDone func(agentsvc.SwarmBoardDelta, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out agentsvc.SwarmBoardDelta
+		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.board.delta", map[string]any{
+			"session_id": sessionID,
+			"swarm_id":   swarmID,
+			"after_seq":  afterSeq,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil && sessionID != "" {
+				a.applyAgentSwarmBoardDelta(sessionID, out)
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentSwarmPost(sessionID, text string, onDone func(AgentSwarmPostResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var out AgentSwarmPostResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.post", map[string]any{
+			"session_id": sessionID,
+			"text":       text,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentSwarmMemberKill(sessionID, name string, onDone func(AgentSwarmManageResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var out AgentSwarmManageResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.member.kill", map[string]any{
+			"session_id": sessionID,
+			"name":       name,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentSwarmMemberModel(sessionID, name, profileID, model, effort string, onDone func(AgentSwarmManageResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var out AgentSwarmManageResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.member.model", map[string]any{
+			"session_id": sessionID,
+			"name":       name,
+			"profile":    profileID,
+			"model":      model,
+			"effort":     effort,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.invalidateAllWindows()
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}
+
+func (a *app) agentSwarmStatus(sessionID, swarmID string, onDone func(AgentSwarmStatusResult, error)) {
+	sid, _ := splitServerEntityID(sessionID)
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out AgentSwarmStatusResult
+		_, err := a.callAgentRPC(ctx, sid, "agent.swarm.status", map[string]any{
+			"session_id": sessionID,
+			"swarm_id":   swarmID,
+		}, &out)
+		a.agentRunMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+		})
+	}()
+}

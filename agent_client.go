@@ -99,6 +99,7 @@ type agentRenderItem struct {
 	Mentions            []agentsvc.MentionInput
 	Citations           *agentsvc.MemoryCitationMeta
 	Subagents           []agentsvc.SubagentStateMeta
+	SchedulerEvent      *agentsvc.SchedulerEventMeta
 	ApprovalOutcome     string
 	HandlerAttribution  string
 	CompactedFromTokens int64
@@ -201,6 +202,8 @@ type agentSessionView struct {
 	hasSavedPaneState       bool
 	turnDiff                string
 	goal                    *agentsvc.GoalState
+	schedulerEvents         []agentsvc.SchedulerEventMeta
+	swarmBoard              *agentSwarmBoardView
 	warnings                []string
 	modelReroute            string
 	promptSuggestion        *agentsvc.PromptSuggestion
@@ -586,6 +589,7 @@ type agentFrontendState struct {
 	dismissedSuggestions  map[string]bool
 	sidebarRefresh        ui.RefreshState
 	sidebarRefreshSeq     uint64
+	profiles              []agentsvc.ExecutionProfile
 }
 
 func newAgentFrontendState() agentFrontendState {
@@ -1048,6 +1052,12 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			}
 			return true
 		}
+	case "agent/swarmBoardDelta":
+		var notif AgentSwarmBoardDeltaNotification
+		if json.Unmarshal(raw, &notif) == nil && notif.SessionID != "" {
+			a.applyAgentSwarmBoardDelta(notif.SessionID, notif.Delta)
+			return true
+		}
 	case "codex_binary_changed":
 		var st agentsvc.CodexBinaryState
 		if json.Unmarshal(raw, &st) == nil {
@@ -1090,6 +1100,9 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 
 func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 	a.agent.index = snap
+	if len(snap.Profiles) > 0 {
+		a.agent.profiles = snap.Profiles
+	}
 	if a.agent.selectedProjectID != "" {
 		if _, ok := a.agentFindProject(a.agent.selectedProjectID); !ok {
 			a.agent.selectedProjectID = ""
@@ -3546,6 +3559,14 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		return
 	case "thread_goal_cleared":
 		sv.goal = nil
+		return
+	case "scheduler_event":
+		a.applyAgentSchedulerEvent(sv, ev)
+		return
+	case "swarm_board_delta":
+		if ev.SwarmDelta != nil {
+			a.applyAgentSwarmBoardDelta(ev.SessionID, *ev.SwarmDelta)
+		}
 		return
 	case "warning_dismissed":
 		key := strings.TrimSpace(ev.WarningKey)

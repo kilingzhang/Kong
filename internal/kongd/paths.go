@@ -38,6 +38,9 @@ type Config struct {
 	KeepAlive              bool
 	CodexProcessFactory    func(ctx context.Context) (*appserver.Process, string, error) `json:"-"`
 	AntigravityConnFactory agentsvc.AntigravityConnFactory                               `json:"-"`
+	AgentDrivers           map[string]agentsvc.ProviderDriver                            `json:"-"`
+	WorktreeManager        agentsvc.WorktreeManager                                      `json:"-"`
+	DisableMCPHTTP         bool                                                          `json:"-"`
 }
 
 // RuntimeRecord is written atomically while a server instance is alive.

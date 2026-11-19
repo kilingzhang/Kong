@@ -10,6 +10,10 @@ import (
 	"strings"
 
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/ctrlmcp"
+	"kong/internal/agentsvc/sched/goal"
+	"kong/internal/agentsvc/sched/orchestrator"
+	"kong/internal/agentsvc/sched/swarm"
 	"kong/internal/termsvc"
 )
 
@@ -1179,6 +1183,467 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			"index": snap,
 		})
 
+	case "agent.goal.set":
+		if s.sched == nil || s.sched.Goal == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+			Objective string `json:"objective"`
+			MaxTurns  int    `json:"max_turns"`
+			MaxTokens int64  `json:"max_tokens"`
+			Minutes   int    `json:"minutes"`
+			StartTurn bool   `json:"start_turn"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		res, err := s.sched.Goal.SetGoal(ctx, in.SessionID, goal.SetOptions{
+			Objective: in.Objective,
+			MaxTurns:  in.MaxTurns,
+			MaxTokens: in.MaxTokens,
+			Minutes:   in.Minutes,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		s.agent.EmitGoalState(in.SessionID, res.Goal)
+		turnID := ""
+		sess := res.Session
+		if in.StartTurn && strings.TrimSpace(res.StartPrompt) != "" {
+			startedSess, tid, startErr := s.agent.StartTurnWithOptions(ctx, in.SessionID, res.StartPrompt, agentsvc.TurnOptions{
+				IsSchedulerTurn: true,
+			})
+			if startErr != nil {
+				return nil, mapAgentError(startErr)
+			}
+			sess = startedSess
+			turnID = tid
+		}
+		return marshalResp(map[string]any{
+			"session":      sess,
+			"goal":         res.Goal,
+			"summary":      res.Summary,
+			"start_prompt": res.StartPrompt,
+			"turn_id":      turnID,
+		})
+
+	case "agent.goal.pause":
+		if s.sched == nil || s.sched.Goal == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+			Reason    string `json:"reason"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		res, err := s.sched.Goal.PauseGoal(ctx, in.SessionID, in.Reason)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		s.agent.EmitGoalState(in.SessionID, res.Goal)
+		return marshalResp(map[string]any{
+			"session": res.Session,
+			"goal":    res.Goal,
+			"summary": res.Summary,
+		})
+
+	case "agent.goal.resume":
+		if s.sched == nil || s.sched.Goal == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+			MaxTurns  int    `json:"max_turns"`
+			MaxTokens int64  `json:"max_tokens"`
+			Minutes   int    `json:"minutes"`
+			StartTurn bool   `json:"start_turn"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		res, err := s.sched.Goal.ResumeGoal(ctx, in.SessionID, goal.BudgetOverrides{
+			MaxTurns:  in.MaxTurns,
+			MaxTokens: in.MaxTokens,
+			Minutes:   in.Minutes,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		s.agent.EmitGoalState(in.SessionID, res.Goal)
+		turnID := ""
+		sess := res.Session
+		if in.StartTurn && strings.TrimSpace(res.StartPrompt) != "" {
+			startedSess, tid, startErr := s.agent.StartTurnWithOptions(ctx, in.SessionID, res.StartPrompt, agentsvc.TurnOptions{
+				IsSchedulerTurn: true,
+			})
+			if startErr != nil {
+				return nil, mapAgentError(startErr)
+			}
+			sess = startedSess
+			turnID = tid
+		}
+		return marshalResp(map[string]any{
+			"session":      sess,
+			"goal":         res.Goal,
+			"summary":      res.Summary,
+			"start_prompt": res.StartPrompt,
+			"turn_id":      turnID,
+		})
+
+	case "agent.goal.clear":
+		if s.sched == nil || s.sched.Goal == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		res, err := s.sched.Goal.ClearGoal(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		s.agent.EmitGoalState(in.SessionID, nil)
+		return marshalResp(map[string]any{
+			"session": res.Session,
+			"goal":    res.Goal,
+			"summary": res.Summary,
+		})
+
+	case "agent.goal.status":
+		if s.sched == nil || s.sched.Goal == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "goal scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		res, err := s.sched.Goal.ShowGoal(in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": res.Session,
+			"goal":    res.Goal,
+			"summary": res.Summary,
+		})
+
+	case "agent.orchestrator.enable":
+		if s.sched == nil || s.sched.Orchestrator == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "orchestrator scheduler unavailable")
+		}
+		var in struct {
+			SessionID    string `json:"session_id"`
+			PlannerSlot  string `json:"planner_slot"`
+			ExecutorSlot string `json:"executor_slot"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, _, ok := s.agent.FindSession(in.SessionID)
+		if !ok {
+			return nil, mapAgentError(agentsvc.ErrSessionNotFound)
+		}
+		if err := s.sched.Orchestrator.Enable(&sess, in.PlannerSlot, in.ExecutorSlot); err != nil {
+			return nil, mapAgentError(err)
+		}
+		latest, _, _ := s.agent.FindSession(in.SessionID)
+		return marshalResp(map[string]any{
+			"session":      latest,
+			"orchestrator": latest.Schedulers.Orchestrator,
+		})
+
+	case "agent.orchestrator.disable":
+		if s.sched == nil || s.sched.Orchestrator == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "orchestrator scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, _, ok := s.agent.FindSession(in.SessionID)
+		if !ok {
+			return nil, mapAgentError(agentsvc.ErrSessionNotFound)
+		}
+		if err := s.sched.Orchestrator.Disable(&sess); err != nil {
+			return nil, mapAgentError(err)
+		}
+		latest, _, _ := s.agent.FindSession(in.SessionID)
+		return marshalResp(map[string]any{
+			"session":      latest,
+			"orchestrator": latest.Schedulers.Orchestrator,
+		})
+
+	case "agent.orchestrator.force_review":
+		if s.sched == nil || s.sched.Orchestrator == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "orchestrator scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, _, ok := s.agent.FindSession(in.SessionID)
+		if !ok {
+			return nil, mapAgentError(agentsvc.ErrSessionNotFound)
+		}
+		if err := s.sched.Orchestrator.ForceReview(&sess); err != nil {
+			return nil, mapAgentError(err)
+		}
+		latest, _, _ := s.agent.FindSession(in.SessionID)
+		active, notice := s.sched.Orchestrator.SoftGateNotice(in.SessionID)
+		return marshalResp(map[string]any{
+			"session":          latest,
+			"orchestrator":     latest.Schedulers.Orchestrator,
+			"soft_gate_active": active,
+			"soft_gate_notice": notice,
+		})
+
+	case "agent.orchestrator.status":
+		if s.sched == nil || s.sched.Orchestrator == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "orchestrator scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, _, ok := s.agent.FindSession(in.SessionID)
+		if !ok {
+			return nil, mapAgentError(agentsvc.ErrSessionNotFound)
+		}
+		active, notice := s.sched.Orchestrator.SoftGateNotice(in.SessionID)
+		return marshalResp(map[string]any{
+			"session":          sess,
+			"orchestrator":     sess.Schedulers.Orchestrator,
+			"soft_gate_active": active,
+			"soft_gate_notice": notice,
+		})
+
+	case "agent.swarm.start":
+		if s.sched == nil || s.sched.Swarm == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+		}
+		var in struct {
+			SessionID string                    `json:"session_id"`
+			SwarmID   string                    `json:"swarm_id"`
+			Goal      string                    `json:"goal"`
+			Mode      string                    `json:"mode"`
+			Tasks     []agentsvc.SwarmTask      `json:"tasks"`
+			Threads   []agentsvc.SwarmThreadMeta `json:"threads"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		swarmID, err := s.sched.Swarm.StartCollaboration(ctx, in.SessionID, swarm.StartOptions{
+			SwarmID: in.SwarmID,
+			Goal:    in.Goal,
+			Mode:    in.Mode,
+			Tasks:   in.Tasks,
+			Threads: in.Threads,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		latest, _, _ := s.agent.FindSession(in.SessionID)
+		delta, _ := s.sched.Swarm.ReadBoardDelta(swarmID, 0, swarm.MaxBoardDeltaBytes)
+		return marshalResp(map[string]any{
+			"swarm_id": swarmID,
+			"session":  latest,
+			"delta":    delta,
+		})
+
+	case "agent.swarm.stop":
+		if s.sched == nil || s.sched.Swarm == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.sched.Swarm.EndCollaboration(ctx, in.SessionID); err != nil {
+			return nil, mapAgentError(err)
+		}
+		latest, _, _ := s.agent.FindSession(in.SessionID)
+		return marshalResp(map[string]any{
+			"session": latest,
+			"ok":      true,
+		})
+
+	case "agent.swarm.mode":
+		if s.sched == nil || s.sched.Swarm == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+			Mode      string `json:"mode"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		res, err := s.sched.Swarm.HandleManage(ctx, in.SessionID, swarm.ManageArgs{
+			Action: "mode",
+			Mode:   in.Mode,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
+
+	case "agent.swarm.board.delta":
+		if s.sched == nil || s.sched.Swarm == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+			SwarmID   string `json:"swarm_id"`
+			AfterSeq  int64  `json:"after_seq"`
+			MaxBytes  int    `json:"max_bytes"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		swarmID := strings.TrimSpace(in.SwarmID)
+		if swarmID == "" && strings.TrimSpace(in.SessionID) != "" {
+			if sess, _, ok := s.agent.FindSession(in.SessionID); ok && sess.Schedulers.Swarm != nil {
+				swarmID = strings.TrimSpace(sess.Schedulers.Swarm.SwarmID)
+			}
+		}
+		if swarmID == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "swarm_id or active swarm session_id is required")
+		}
+		maxBytes := in.MaxBytes
+		if maxBytes <= 0 || maxBytes > swarm.MaxBoardDeltaBytes {
+			maxBytes = swarm.MaxBoardDeltaBytes
+		}
+		delta, err := s.sched.Swarm.ReadBoardDelta(swarmID, in.AfterSeq, maxBytes)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(delta)
+
+	case "agent.swarm.post":
+		if s.sched == nil || s.sched.Swarm == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+			Text      string `json:"text"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		res, err := s.sched.Swarm.HandlePostMessage(ctx, in.SessionID, swarm.PostMessageArgs{
+			Text: in.Text,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
+
+	case "agent.swarm.member.kill":
+		if s.sched == nil || s.sched.Swarm == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+			Name      string `json:"name"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		res, err := s.sched.Swarm.HandleManage(ctx, in.SessionID, swarm.ManageArgs{
+			Action: "kill",
+			Name:   in.Name,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
+
+	case "agent.swarm.member.model":
+		if s.sched == nil || s.sched.Swarm == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+			Name      string `json:"name"`
+			Profile   string `json:"profile"`
+			Model     string `json:"model"`
+			Effort    string `json:"effort"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		res, err := s.sched.Swarm.HandleManage(ctx, in.SessionID, swarm.ManageArgs{
+			Action:  "model",
+			Name:    in.Name,
+			Profile: in.Profile,
+			Model:   in.Model,
+			Effort:  in.Effort,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
+
+	case "agent.swarm.status":
+		if s.sched == nil || s.sched.Swarm == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
+		}
+		var in struct {
+			SessionID string `json:"session_id"`
+			SwarmID   string `json:"swarm_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		swarmID := strings.TrimSpace(in.SwarmID)
+		var sess agentsvc.Session
+		hasSess := false
+		if strings.TrimSpace(in.SessionID) != "" {
+			if found, _, ok := s.agent.FindSession(in.SessionID); ok {
+				sess = found
+				hasSess = true
+				if swarmID == "" && found.Schedulers.Swarm != nil {
+					swarmID = strings.TrimSpace(found.Schedulers.Swarm.SwarmID)
+				}
+			}
+		}
+		if swarmID == "" {
+			if hasSess {
+				return marshalResp(map[string]any{
+					"active":  false,
+					"session": sess,
+				})
+			}
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "swarm_id or session_id is required")
+		}
+		snap, err := s.sched.Swarm.DeriveSnapshot(swarmID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		resp := map[string]any{
+			"active":   true,
+			"snapshot": snap,
+		}
+		if hasSess {
+			resp["session"] = sess
+		}
+		return marshalResp(resp)
+
 	default:
 		return nil, NewAPIError(ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 	}
@@ -1341,6 +1806,10 @@ func (s *Server) emitAgentSessionEvent(ev agentsvc.SessionEvent) {
 	if ev.SessionID == "" {
 		return
 	}
+	if ev.Type == "swarm_board_delta" && ev.SwarmDelta != nil {
+		s.emitDirtyCheckedSwarmBoardDelta(ev.SessionID, *ev.SwarmDelta)
+		return
+	}
 	raw, err := json.Marshal(ev)
 	if err != nil {
 		return
@@ -1355,8 +1824,21 @@ func (s *Server) emitAgentSessionEvent(ev agentsvc.SessionEvent) {
 
 func mapAgentError(err error) *APIError {
 	switch {
-	case errors.Is(err, agentsvc.ErrProjectNotFound), errors.Is(err, agentsvc.ErrSessionNotFound), errors.Is(err, agentsvc.ErrRequestNotFound), errors.Is(err, agentsvc.ErrItemNotFound):
+	case errors.Is(err, agentsvc.ErrProjectNotFound),
+		errors.Is(err, agentsvc.ErrSessionNotFound),
+		errors.Is(err, agentsvc.ErrRequestNotFound),
+		errors.Is(err, agentsvc.ErrItemNotFound),
+		errors.Is(err, agentsvc.ErrProfileNotFound),
+		errors.Is(err, swarm.ErrSwarmNotFound),
+		errors.Is(err, swarm.ErrMemberNotFound):
 		return NewAPIError(ErrCodeNotFound, 404, err.Error())
+	case errors.Is(err, ctrlmcp.ErrCapabilityDenied),
+		errors.Is(err, goal.ErrCapabilityDenied),
+		errors.Is(err, orchestrator.ErrCapabilityDenied),
+		errors.Is(err, swarm.ErrCapabilityDenied):
+		return NewAPIError(ErrCodeRefused, 403, err.Error())
+	case errors.Is(err, swarm.ErrRateLimited):
+		return NewAPIError(ErrCodeRefused, 429, err.Error())
 	case errors.Is(err, agentsvc.ErrInvalidRootPath):
 		return NewAPIError(ErrCodeBadRequest, 400, err.Error())
 	default:

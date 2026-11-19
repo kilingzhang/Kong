@@ -29,6 +29,7 @@ type localAgentService interface {
 	ConfigureExternalCLISharedPolicy(ctx context.Context, policy string, intervalHours float64) map[string]agentsvc.CodexBinaryState
 	CreateSessionWithOptions(opts agentsvc.CreateSessionOptions) (agentsvc.Session, agentsvc.IndexSnapshot, error)
 	CreateSideChat(opts agentsvc.CreateSideChatOptions) (agentsvc.Session, agentsvc.IndexSnapshot, error)
+	DeleteProfile(id string) (agentsvc.IndexSnapshot, error)
 	DeleteSession(ctx context.Context, sessionID string) (agentsvc.IndexSnapshot, error)
 	DismissSessionWarning(sessionID, msg string) bool
 	EnqueueTurn(ctx context.Context, opts agentsvc.StartTurnOptions) (agentsvc.EnqueueTurnResult, error)
@@ -52,6 +53,7 @@ type localAgentService interface {
 	MergeBackSideChat(ctx context.Context, sessionID string) (agentsvc.Session, agentsvc.IndexSnapshot, error)
 	MovePinnedSession(sessionID string, delta int) (agentsvc.Session, agentsvc.IndexSnapshot, error)
 	MoveQueuedTurn(sessionID, queueID, targetID string, before bool) error
+	Profiles() []agentsvc.ExecutionProfile
 	PromoteSideChat(sessionID string) (agentsvc.Session, agentsvc.IndexSnapshot, error)
 	RefreshAntigravityModels(ctx context.Context) (agentsvc.AntigravityStatus, error)
 	RegenerateSessionTitle(ctx context.Context, sessionID string) (agentsvc.Session, agentsvc.IndexSnapshot, error)
@@ -85,4 +87,5 @@ type localAgentService interface {
 	UninstallAntigravityBinary(ctx context.Context) (agentsvc.CodexBinaryState, error)
 	UninstallCodexBinary(ctx context.Context) (agentsvc.CodexBinaryState, error)
 	UninstallKongCLI(ctx context.Context) (agentsvc.KongCLICommandState, error)
+	UpsertProfile(profile agentsvc.ExecutionProfile) (agentsvc.ExecutionProfile, agentsvc.IndexSnapshot, error)
 }

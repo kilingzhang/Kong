@@ -1438,6 +1438,13 @@ func (a *app) handleRemoteHostEvent(serverID string, gen uint64, ev kongd.Sequen
 			}
 		}
 
+	case "agent/swarmBoardDelta":
+		var notif AgentSwarmBoardDeltaNotification
+		if json.Unmarshal(ev.Data, &notif) == nil && notif.SessionID != "" {
+			q := qualifyAgentSwarmDeltaNotification(serverID, notif)
+			a.applyAgentSwarmBoardDelta(q.SessionID, q.Delta)
+		}
+
 	case "terminal_index_changed":
 		var payload struct {
 			Terminals []termsvc.SessionInfo `json:"terminals"`

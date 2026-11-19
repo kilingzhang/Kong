@@ -6,6 +6,7 @@ import (
 	"context"
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 )
 
 func (a *app) ensureLocalAgentSvc() localAgentService {
@@ -74,6 +75,9 @@ func (a *app) ensureLocalAgentSvc() localAgentService {
 	if err != nil {
 		a.recordDiag("agent", "local_service_init_failed", diagnosticErrorFields(err))
 		return nil
+	}
+	if _, schedErr := kongd.AttachSchedulingRuntime(svc, kongd.SchedulingRuntimeOptions{}); schedErr != nil {
+		a.recordDiag("agent", "local_scheduling_init_failed", diagnosticErrorFields(schedErr))
 	}
 	svc.SetPromptSuggestionsEnabled(a.prefs.Developer.PromptSuggestions)
 	a.agent.localSvc = svc

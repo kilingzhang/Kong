@@ -241,12 +241,15 @@ type Server struct {
 	clients         map[string]*clientState
 	tokens          map[string]string // reconnectToken -> clientID
 	pendingPerforms map[string]pendingPerformEntry
-	agent           *agentsvc.Service
-	usage           *usagesvc.Service
-	terms           *termsvc.Service
-	agentSubMu      sync.RWMutex
-	agentSubs       map[string]map[*controlConn]struct{}
-	connSubs        map[*controlConn]map[string]struct{}
+	agent             *agentsvc.Service
+	sched             *SchedulingRuntime
+	usage             *usagesvc.Service
+	terms             *termsvc.Service
+	agentSubMu        sync.RWMutex
+	agentSubs         map[string]map[*controlConn]struct{}
+	connSubs          map[*controlConn]map[string]struct{}
+	swarmDeltaMu      sync.Mutex
+	swarmDeltaDigests map[string][32]byte
 	creation         creationRuntime
 	stopping        bool
 	shutdownCh      chan struct{}
@@ -354,6 +357,18 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		return nil, err
 	}
 	s.agent = agentSvc
+	schedRuntime, err := AttachSchedulingRuntime(agentSvc, SchedulingRuntimeOptions{
+		KongExecutable: exePath,
+		Drivers:        resolved.AgentDrivers,
+		Worktrees:      resolved.WorktreeManager,
+		DisableMCPHTTP: resolved.DisableMCPHTTP,
+		RemoteDialer:   s.dialRemoteAgentHost,
+	})
+	if err != nil {
+		_ = agentSvc.Close()
+		return nil, err
+	}
+	s.sched = schedRuntime
 	usageSvc, err := usagesvc.New(usagesvc.Options{
 		StateDir:          resolved.StateDir,
 		HostID:            hostID,

@@ -1755,8 +1755,8 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 	if err != nil {
 		return nil, "", err
 	}
-	var stderrBuf bytes.Buffer
-	cmd.Stderr = &stderrBuf
+	stderrBuf := newStderrTail(64 * 1024)
+	cmd.Stderr = stderrBuf
 
 	if err := cmd.Start(); err != nil {
 		return nil, "", err
@@ -1790,7 +1790,7 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 	}
 	reqBytes, _ := json.Marshal(initReq)
 	if _, err := stdinPipe.Write(append(reqBytes, '\n')); err != nil {
-		return nil, stderrBuf.String(), err
+		return nil, stderrBuf.Tail(), err
 	}
 
 	type readResult struct {
@@ -1821,10 +1821,10 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 
 	select {
 	case <-ctx.Done():
-		return nil, stderrBuf.String(), ctx.Err()
+		return nil, stderrBuf.Tail(), ctx.Err()
 	case r := <-resCh:
 		_ = stdinPipe.Close()
-		return r.resp, stderrBuf.String(), r.err
+		return r.resp, stderrBuf.Tail(), r.err
 	}
 }
 
