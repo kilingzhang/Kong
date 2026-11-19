@@ -857,3 +857,226 @@ func TestClaudeStreamingHandoffAndInterrupt(t *testing.T) {
 		t.Fatalf("ParseAskUserQuestions = %+v", qs)
 	}
 }
+
+func TestClaudeToolResultCompletionAndMultiStepNonStreamedBlocks(t *testing.T) {
+	factory := func(_ context.Context, _ LaunchSpec) (ProcessPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+
+		go func() {
+			defer serverIn.Close()
+			defer serverOut.Close()
+			send := func(v any) {
+				b, _ := json.Marshal(v)
+				_, _ = serverOut.Write(append(b, '\n'))
+			}
+			sc := bufio.NewScanner(serverIn)
+			for sc.Scan() {
+				var raw map[string]any
+				if json.Unmarshal(sc.Bytes(), &raw) != nil {
+					continue
+				}
+				switch raw["type"] {
+				case "control_request":
+					reqID, _ := raw["request_id"].(string)
+					send(map[string]any{
+						"type": "control_response",
+						"response": map[string]any{
+							"subtype":    "success",
+							"request_id": reqID,
+							"response":   map[string]any{"session_id": "claude-multi-1"},
+						},
+					})
+				case "user":
+					// Step 1: streamed thinking + streamed text + assistant frame with Bash tool_use.
+					send(map[string]any{
+						"type": "stream_event",
+						"event": map[string]any{
+							"type":  "content_block_delta",
+							"delta": map[string]any{"type": "thinking_delta", "thinking": "Step 1 thought"},
+						},
+					})
+					send(map[string]any{
+						"type": "stream_event",
+						"event": map[string]any{
+							"type":  "content_block_delta",
+							"delta": map[string]any{"type": "text_delta", "text": "Running tests"},
+						},
+					})
+					send(map[string]any{
+						"type": "assistant",
+						"message": map[string]any{
+							"content": []map[string]any{
+								{"type": "thinking", "thinking": "Step 1 thought"},
+								{"type": "text", "text": "Running tests"},
+								{
+									"type":  "tool_use",
+									"id":    "toolu_cmd_fail",
+									"name":  "Bash",
+									"input": map[string]any{"command": "go test ./pkg/a"},
+								},
+							},
+						},
+					})
+					// User tool_result with is_error=true and explicit exitCode + stderr in tool_use_result.
+					send(map[string]any{
+						"type": "user",
+						"message": map[string]any{
+							"content": []map[string]any{
+								{
+									"type":        "tool_result",
+									"tool_use_id": "toolu_cmd_fail",
+									"is_error":    true,
+									"content":     []map[string]any{{"type": "text", "text": "FAIL pkg/a"}},
+								},
+							},
+						},
+						"tool_use_result": map[string]any{
+							"exitCode": 2,
+							"stderr":   "assertion failed in a_test.go:42",
+						},
+					})
+					// Second Bash tool_use + default exit code 0 on success.
+					send(map[string]any{
+						"type": "assistant",
+						"message": map[string]any{
+							"content": []map[string]any{
+								{
+									"type":  "tool_use",
+									"id":    "toolu_cmd_ok",
+									"name":  "Bash",
+									"input": map[string]any{"command": "go vet ./pkg/a"},
+								},
+							},
+						},
+					})
+					send(map[string]any{
+						"type": "user",
+						"message": map[string]any{
+							"content": []map[string]any{
+								{
+									"type":        "tool_result",
+									"tool_use_id": "toolu_cmd_ok",
+									"is_error":    false,
+									"content":     "ok",
+								},
+							},
+						},
+					})
+					// Step 2: NON-streamed assistant frame with BOTH thinking and text after tool_result!
+					send(map[string]any{
+						"type": "assistant",
+						"message": map[string]any{
+							"content": []map[string]any{
+								{"type": "thinking", "thinking": "Step 2 non-streamed thought"},
+								{"type": "text", "text": "Step 2 non-streamed reply"},
+							},
+						},
+					})
+					send(map[string]any{
+						"type":       "result",
+						"subtype":    "success",
+						"session_id": "claude-multi-1",
+					})
+				}
+			}
+		}()
+
+		return ProcessPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{ProcessFactory: factory})
+	defer drv.Close()
+
+	var mu sync.Mutex
+	var events []agentsvc.SessionEvent
+	var steps []agentsvc.StepEvent
+	done := make(chan struct{})
+
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:   "sess-multi",
+		Cwd:         "/tmp/repo",
+		RuntimeMode: agentsvc.RuntimeModeFullAccess,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+			if ev.Type == "turn_completed" {
+				close(done)
+			}
+		},
+		OnStep: func(st agentsvc.StepEvent) {
+			mu.Lock()
+			steps = append(steps, st)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "Run multi-step"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for multi-step turn_completed")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	// Verify Defect #1: both commands completed with accurate ExitCode, Command, and StderrTail on SessionEvent & StepEvent.
+	var sawFailItemDone, sawOkItemDone bool
+	var sawStep2Thought, sawStep2Text bool
+	var step1TextCount int
+	for _, ev := range events {
+		if ev.Type == "item_completed" && ev.Item != nil {
+			if ev.ItemID == "toolu_cmd_fail" && ev.Item.Status == "failed" && ev.Item.ExitCode != nil && *ev.Item.ExitCode == 2 && ev.Item.Command == "go test ./pkg/a" {
+				sawFailItemDone = true
+			}
+			if ev.ItemID == "toolu_cmd_ok" && ev.Item.Status == "completed" && ev.Item.ExitCode != nil && *ev.Item.ExitCode == 0 && ev.Item.Command == "go vet ./pkg/a" {
+				sawOkItemDone = true
+			}
+		}
+		if ev.Type == "agent_delta" && ev.Delta == "Running tests" {
+			step1TextCount++
+		}
+		if ev.Type == "reasoning_text_delta" && ev.Delta == "Step 2 non-streamed thought" {
+			sawStep2Thought = true
+		}
+		if ev.Type == "agent_delta" && ev.Delta == "Step 2 non-streamed reply" {
+			sawStep2Text = true
+		}
+	}
+	if !sawFailItemDone || !sawOkItemDone {
+		t.Fatalf("missing tool_result item_completed events: fail=%v ok=%v", sawFailItemDone, sawOkItemDone)
+	}
+	if step1TextCount != 1 {
+		t.Fatalf("step 1 streamed text duplicated: count=%d, want 1", step1TextCount)
+	}
+	if !sawStep2Thought || !sawStep2Text {
+		t.Fatalf("missing step 2 non-streamed blocks: thought=%v text=%v", sawStep2Thought, sawStep2Text)
+	}
+
+	var sawFailStep, sawOkStep bool
+	for _, st := range steps {
+		if st.ItemID == "toolu_cmd_fail" && st.Kind == agentsvc.StepKindCommand && st.ExitCode != nil && *st.ExitCode == 2 && st.Command == "go test ./pkg/a" && strings.Contains(st.StderrTail, "a_test.go:42") {
+			sawFailStep = true
+		}
+		if st.ItemID == "toolu_cmd_ok" && st.Kind == agentsvc.StepKindCommand && st.ExitCode != nil && *st.ExitCode == 0 && st.Command == "go vet ./pkg/a" {
+			sawOkStep = true
+		}
+	}
+	if !sawFailStep || !sawOkStep {
+		t.Fatalf("missing completed command StepEvents with ExitCode: fail=%v ok=%v steps=%+v", sawFailStep, sawOkStep, steps)
+	}
+}

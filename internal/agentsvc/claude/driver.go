@@ -536,15 +536,25 @@ type Session struct {
 	mcpEndpointURL string
 	mcpBearerToken string
 
-	turnSeq         atomic.Int64
-	activeTurnID    string
-	activeTurnDone  chan struct{}
-	itemSeq         int64
-	curStreamKind   string
-	curStreamID     string
-	curStreamText   string
-	curAssistantTxt string
-	lastMsgUUID     string
+	turnSeq          atomic.Int64
+	activeTurnID     string
+	activeTurnDone   chan struct{}
+	itemSeq          int64
+	curStreamKind    string
+	curStreamID      string
+	curStreamText    string
+	streamedThinking bool
+	streamedText     bool
+	inFlightTools    map[string]inFlightClaudeTool
+	lastMsgUUID      string
+}
+
+type inFlightClaudeTool struct {
+	ItemKind string
+	StepKind agentsvc.StepKind
+	ToolName string
+	Command  string
+	Cwd      string
 }
 
 func (s *Session) Driver() string             { return agentsvc.DriverClaude }
@@ -818,6 +828,9 @@ func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
 	closed := s.closed
 	s.activeTurnID = ""
 	s.activeTurnDone = nil
+	s.inFlightTools = nil
+	s.streamedThinking = false
+	s.streamedText = false
 	s.mu.Unlock()
 
 	if activeTurn != "" {
@@ -1003,7 +1016,9 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	s.curStreamKind = ""
 	s.curStreamID = ""
 	s.curStreamText = ""
-	s.curAssistantTxt = ""
+	s.streamedThinking = false
+	s.streamedText = false
+	s.inFlightTools = make(map[string]inFlightClaudeTool)
 	s.mu.Unlock()
 
 	s.emitEvent(agentsvc.SessionEvent{
@@ -1275,6 +1290,9 @@ func (s *Session) handleStreamLine(line []byte) {
 	case "assistant":
 		s.handleAssistantFrame(line)
 
+	case "user":
+		s.handleUserFrame(line)
+
 	case "result":
 		s.handleResultFrame(line)
 	}
@@ -1428,12 +1446,15 @@ func (s *Session) handleStreamEvent(line []byte) {
 	switch frame.Event.Delta.Type {
 	case "thinking_delta":
 		if frame.Event.Delta.Thinking != "" {
+			s.mu.Lock()
+			s.streamedThinking = true
+			s.mu.Unlock()
 			s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", frame.Event.Delta.Thinking)
 		}
 	case "text_delta":
 		if frame.Event.Delta.Text != "" {
 			s.mu.Lock()
-			s.curAssistantTxt += frame.Event.Delta.Text
+			s.streamedText = true
 			s.mu.Unlock()
 			s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", frame.Event.Delta.Text)
 		}
@@ -1444,14 +1465,18 @@ func (s *Session) handleAssistantFrame(line []byte) {
 	var frame struct {
 		Message struct {
 			Content []struct {
-				Type     string          `json:"type"`
-				ID       string          `json:"id,omitempty"`
-				Name     string          `json:"name,omitempty"`
-				Input    json.RawMessage `json:"input,omitempty"`
-				Text     string          `json:"text,omitempty"`
-				Thinking string          `json:"thinking,omitempty"`
+				Type      string          `json:"type"`
+				ID        string          `json:"id,omitempty"`
+				ToolUseID string          `json:"tool_use_id,omitempty"`
+				Name      string          `json:"name,omitempty"`
+				Input     json.RawMessage `json:"input,omitempty"`
+				Content   json.RawMessage `json:"content,omitempty"`
+				IsError   bool            `json:"is_error,omitempty"`
+				Text      string          `json:"text,omitempty"`
+				Thinking  string          `json:"thinking,omitempty"`
 			} `json:"content"`
 		} `json:"message"`
+		ToolUseResult json.RawMessage `json:"tool_use_result,omitempty"`
 	}
 	if json.Unmarshal(line, &frame) != nil {
 		return
@@ -1460,34 +1485,70 @@ func (s *Session) handleAssistantFrame(line []byte) {
 	s.mu.Lock()
 	turnID := s.activeTurnID
 	nativeID := s.nativeThreadID
-	hadStreamed := s.curAssistantTxt != ""
+	hadStreamedThinking := s.streamedThinking
+	hadStreamedText := s.streamedText
+	s.streamedThinking = false
+	s.streamedText = false
 	s.mu.Unlock()
 
 	for _, blk := range frame.Message.Content {
 		switch blk.Type {
+		case "thinking":
+			if !hadStreamedThinking && blk.Thinking != "" {
+				s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", blk.Thinking)
+			}
+
+		case "text":
+			if !hadStreamedText && blk.Text != "" {
+				s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", blk.Text)
+			}
+
 		case "tool_use":
 			s.flushOpenStreamItem(nativeID, turnID)
 			itemKind := "mcp_tool"
 			stepKind := agentsvc.StepKindToolCall
 			cmdStr := ""
+			toolCwd := s.cwd
 			if strings.EqualFold(blk.Name, "Bash") {
 				itemKind = "command"
 				stepKind = agentsvc.StepKindCommand
 				var inObj struct {
 					Command string `json:"command"`
+					Cwd     string `json:"cwd"`
 				}
 				if json.Unmarshal(blk.Input, &inObj) == nil {
 					cmdStr = inObj.Command
+					if strings.TrimSpace(inObj.Cwd) != "" {
+						toolCwd = strings.TrimSpace(inObj.Cwd)
+					}
 				}
-			} else if strings.EqualFold(blk.Name, "Edit") || strings.EqualFold(blk.Name, "Write") {
+			} else if strings.EqualFold(blk.Name, "Edit") || strings.EqualFold(blk.Name, "Write") ||
+				strings.EqualFold(blk.Name, "MultiEdit") || strings.EqualFold(blk.Name, "NotebookEdit") {
 				itemKind = "file_change"
 				stepKind = agentsvc.StepKindFileChange
 			}
+
+			if strings.TrimSpace(blk.ID) != "" {
+				s.mu.Lock()
+				if s.inFlightTools == nil {
+					s.inFlightTools = make(map[string]inFlightClaudeTool)
+				}
+				s.inFlightTools[blk.ID] = inFlightClaudeTool{
+					ItemKind: itemKind,
+					StepKind: stepKind,
+					ToolName: blk.Name,
+					Command:  cmdStr,
+					Cwd:      toolCwd,
+				}
+				s.mu.Unlock()
+			}
+
 			item := &agentsvc.TurnItem{
 				ID:       blk.ID,
 				Kind:     itemKind,
 				ToolName: blk.Name,
 				Command:  cmdStr,
+				Cwd:      toolCwd,
 				Status:   "running",
 			}
 			s.emitEvent(agentsvc.SessionEvent{
@@ -1505,15 +1566,197 @@ func (s *Session) handleAssistantFrame(line []byte) {
 				Kind:     stepKind,
 				ToolName: blk.Name,
 				Command:  cmdStr,
-				Cwd:      s.cwd,
+				Cwd:      toolCwd,
 			})
 
-		case "text":
-			if !hadStreamed && blk.Text != "" {
-				s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", blk.Text)
+		case "tool_result", "mcp_tool_result":
+			id := strings.TrimSpace(blk.ToolUseID)
+			if id == "" {
+				id = strings.TrimSpace(blk.ID)
 			}
+			s.emitToolResult(nativeID, turnID, id, blk.Content, blk.IsError, frame.ToolUseResult)
 		}
 	}
+}
+
+func (s *Session) handleUserFrame(line []byte) {
+	var frame struct {
+		Message struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+		ToolUseResult json.RawMessage `json:"tool_use_result,omitempty"`
+	}
+	if json.Unmarshal(line, &frame) != nil || len(frame.Message.Content) == 0 {
+		return
+	}
+	trimmed := bytes.TrimSpace(frame.Message.Content)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return
+	}
+
+	var blocks []struct {
+		Type      string          `json:"type"`
+		ToolUseID string          `json:"tool_use_id"`
+		Content   json.RawMessage `json:"content"`
+		IsError   bool            `json:"is_error"`
+	}
+	if json.Unmarshal(trimmed, &blocks) != nil {
+		return
+	}
+
+	s.mu.Lock()
+	turnID := s.activeTurnID
+	nativeID := s.nativeThreadID
+	s.streamedThinking = false
+	s.streamedText = false
+	s.mu.Unlock()
+
+	for _, blk := range blocks {
+		if blk.Type != "tool_result" && blk.Type != "mcp_tool_result" {
+			continue
+		}
+		s.emitToolResult(nativeID, turnID, strings.TrimSpace(blk.ToolUseID), blk.Content, blk.IsError, frame.ToolUseResult)
+	}
+}
+
+func (s *Session) emitToolResult(nativeID, turnID, toolUseID string, rawContent json.RawMessage, isError bool, rawToolUseResult json.RawMessage) {
+	if toolUseID == "" {
+		return
+	}
+	s.flushOpenStreamItem(nativeID, turnID)
+
+	s.mu.Lock()
+	meta, hasMeta := s.inFlightTools[toolUseID]
+	delete(s.inFlightTools, toolUseID)
+	s.mu.Unlock()
+
+	if !hasMeta {
+		meta = inFlightClaudeTool{
+			ItemKind: "mcp_tool",
+			StepKind: agentsvc.StepKindToolCall,
+			Cwd:      s.cwd,
+		}
+	}
+	if meta.Cwd == "" {
+		meta.Cwd = s.cwd
+	}
+
+	contentText := extractClaudeToolContent(rawContent)
+	stdoutText, stderrText, explicitExit := parseClaudeToolUseResult(rawToolUseResult)
+
+	output := contentText
+	if output == "" {
+		switch {
+		case stdoutText != "" && stderrText != "":
+			output = stdoutText + "\n" + stderrText
+		case stdoutText != "":
+			output = stdoutText
+		case stderrText != "":
+			output = stderrText
+		}
+	}
+
+	exitCode := explicitExit
+	if meta.StepKind == agentsvc.StepKindCommand && exitCode == nil {
+		code := int32(0)
+		if isError {
+			code = 1
+		}
+		exitCode = &code
+	}
+
+	failed := isError || (exitCode != nil && *exitCode != 0)
+	status := "completed"
+	if failed {
+		status = "failed"
+	}
+
+	stderrTail := stderrText
+	if stderrTail == "" && failed {
+		stderrTail = output
+	}
+	stderrTail = agentsvc.CapUTF8BytesTail(stderrTail, agentsvc.MaxHandoffCommandTailBytes)
+
+	item := &agentsvc.TurnItem{
+		ID:       toolUseID,
+		Kind:     meta.ItemKind,
+		ToolName: meta.ToolName,
+		Command:  meta.Command,
+		Cwd:      meta.Cwd,
+		Output:   output,
+		ExitCode: exitCode,
+		Status:   status,
+	}
+	s.emitEvent(agentsvc.SessionEvent{
+		Type:      "item_completed",
+		SessionID: s.sessionID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		ItemID:    toolUseID,
+		Status:    status,
+		Item:      item,
+	})
+	s.emitStep(agentsvc.StepEvent{
+		TurnID:     turnID,
+		ItemID:     toolUseID,
+		Kind:       meta.StepKind,
+		ToolName:   meta.ToolName,
+		Command:    meta.Command,
+		Cwd:        meta.Cwd,
+		ExitCode:   exitCode,
+		StderrTail: stderrTail,
+		Output:     output,
+	})
+}
+
+func extractClaudeToolContent(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if json.Unmarshal(trimmed, &s) == nil {
+			return s
+		}
+	}
+	if trimmed[0] == '[' {
+		var parts []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(trimmed, &parts) == nil {
+			var lines []string
+			for _, p := range parts {
+				if p.Text != "" {
+					lines = append(lines, p.Text)
+				}
+			}
+			return strings.Join(lines, "\n")
+		}
+	}
+	return string(trimmed)
+}
+
+func parseClaudeToolUseResult(raw json.RawMessage) (stdout, stderr string, exitCode *int32) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return "", "", nil
+	}
+	var obj struct {
+		Stdout   string `json:"stdout"`
+		Stderr   string `json:"stderr"`
+		ExitCode *int32 `json:"exitCode"`
+		ExitSnk  *int32 `json:"exit_code"`
+	}
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return "", "", nil
+	}
+	ec := obj.ExitCode
+	if ec == nil {
+		ec = obj.ExitSnk
+	}
+	return obj.Stdout, obj.Stderr, ec
 }
 
 func (s *Session) handleResultFrame(line []byte) {
@@ -1543,6 +1786,9 @@ func (s *Session) handleResultFrame(line []byte) {
 	doneCh := s.activeTurnDone
 	s.activeTurnID = ""
 	s.activeTurnDone = nil
+	s.inFlightTools = nil
+	s.streamedThinking = false
+	s.streamedText = false
 	s.mu.Unlock()
 
 	s.flushOpenStreamItem(nativeID, turnID)

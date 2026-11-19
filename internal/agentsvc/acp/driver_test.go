@@ -499,3 +499,229 @@ func TestACPPermissionRoutingAndAdvertisedModels(t *testing.T) {
 		t.Fatalf("expected OnApproval for AskUserQuestion: called=%v req=%+v", approvalCalled, approvalSeen)
 	}
 }
+
+func TestACPToolCallUpdatePreservesMetadataExitCodeAndStartTurnHotSwitch(t *testing.T) {
+	var reqMu sync.Mutex
+	var methods []string
+	var setModelID, setEffortVal string
+
+	factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+
+		go func() {
+			defer serverIn.Close()
+			defer serverOut.Close()
+			send := func(v any) {
+				b, _ := json.Marshal(v)
+				_, _ = serverOut.Write(append(b, '\n'))
+			}
+			sc := bufio.NewScanner(serverIn)
+			for sc.Scan() {
+				var msg struct {
+					ID     json.RawMessage `json:"id,omitempty"`
+					Method string          `json:"method,omitempty"`
+					Params map[string]any  `json:"params,omitempty"`
+				}
+				if json.Unmarshal(sc.Bytes(), &msg) != nil || msg.Method == "" {
+					continue
+				}
+				reqMu.Lock()
+				methods = append(methods, msg.Method)
+				if msg.Method == "session/set_model" {
+					setModelID, _ = msg.Params["modelId"].(string)
+				}
+				if msg.Method == "session/set_config_option" {
+					setEffortVal, _ = msg.Params["value"].(string)
+				}
+				reqMu.Unlock()
+
+				switch msg.Method {
+				case "initialize":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      msg.ID,
+						"result": map[string]any{
+							"sessionId": "acp-tool-1",
+							"configOptions": []map[string]any{
+								{"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "low"},
+							},
+						},
+					})
+				case "session/set_model", "session/set_config_option", "session/close":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
+				case "session/prompt":
+					sid, _ := msg.Params["sessionId"].(string)
+					// Tool 1: execute with rawInput.command, then sparse tool_call_update failing with exitCode 2 & stderr.
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": sid,
+							"update": map[string]any{
+								"sessionUpdate": "tool_call",
+								"toolCallId":    "tc-cmd-fail",
+								"title":         "Run go test",
+								"kind":          "execute",
+								"status":        "in_progress",
+								"rawInput":      map[string]any{"command": "go test ./internal/..."},
+							},
+						},
+					})
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": sid,
+							"update": map[string]any{
+								"sessionUpdate": "tool_call_update",
+								"toolCallId":    "tc-cmd-fail",
+								"status":        "failed",
+								"rawOutput":     map[string]any{"exitCode": 2, "stderr": "FAIL internal/foo"},
+							},
+						},
+					})
+					// Tool 2: command with no rawInput (falls back to title) and sparse completed update (default exitCode 0).
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": sid,
+							"update": map[string]any{
+								"sessionUpdate": "tool_call",
+								"toolCallId":    "tc-cmd-ok",
+								"title":         "go vet ./...",
+								"kind":          "command",
+								"status":        "in_progress",
+							},
+						},
+					})
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": sid,
+							"update": map[string]any{
+								"sessionUpdate": "tool_call_update",
+								"toolCallId":    "tc-cmd-ok",
+								"status":        "completed",
+								"rawOutput":     "clean",
+							},
+						},
+					})
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"stopReason": "end_turn"}})
+				}
+			}
+		}()
+
+		return StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	defer drv.Close()
+
+	var mu sync.Mutex
+	var events []agentsvc.SessionEvent
+	var steps []agentsvc.StepEvent
+	done := make(chan struct{})
+
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:          "sess-acp-tools",
+		ProviderInstanceID: "acp:opencode",
+		Cwd:                "/tmp/repo",
+		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+			if ev.Type == "turn_completed" {
+				close(done)
+			}
+		},
+		OnStep: func(st agentsvc.StepEvent) {
+			mu.Lock()
+			steps = append(steps, st)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+
+	// Defect #4: per-turn req.Model & req.Effort trigger SwitchModelInSession before session/prompt.
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID: "sess-acp-tools",
+		Prompt:    "Verify tests",
+		Model:     "opencode-pro",
+		Effort:    "high",
+	}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for ACP tool turn completion")
+	}
+
+	// Verify Defect #4 ordering: set_model and set_config_option ran before session/prompt.
+	reqMu.Lock()
+	gotSetModel, gotSetEffort := setModelID, setEffortVal
+	var idxSetModel, idxSetCfg, idxPrompt = -1, -1, -1
+	for i, m := range methods {
+		switch m {
+		case "session/set_model":
+			idxSetModel = i
+		case "session/set_config_option":
+			idxSetCfg = i
+		case "session/prompt":
+			idxPrompt = i
+		}
+	}
+	reqMu.Unlock()
+	if gotSetModel != "opencode-pro" || gotSetEffort != "high" || idxSetModel < 0 || idxSetCfg < 0 || idxPrompt < idxSetModel || idxPrompt < idxSetCfg {
+		t.Fatalf("StartTurn per-turn hot-switch failed: model=%q effort=%q methods=%v", gotSetModel, gotSetEffort, methods)
+	}
+
+	// Verify Defect #3: start & terminal StepEvents + item_completed preserve Kind, ToolName, Command, ExitCode, StderrTail.
+	mu.Lock()
+	defer mu.Unlock()
+	var sawFailStart, sawFailDone, sawOkDone bool
+	for _, st := range steps {
+		if st.ItemID == "tc-cmd-fail" && st.Kind == agentsvc.StepKindCommand && st.Command == "go test ./internal/..." && st.ExitCode == nil {
+			sawFailStart = true
+		}
+		if st.ItemID == "tc-cmd-fail" && st.Kind == agentsvc.StepKindCommand && st.ToolName == "Run go test" && st.Command == "go test ./internal/..." && st.ExitCode != nil && *st.ExitCode == 2 && strings.Contains(st.StderrTail, "FAIL internal/foo") {
+			sawFailDone = true
+		}
+		if st.ItemID == "tc-cmd-ok" && st.Kind == agentsvc.StepKindCommand && st.Command == "go vet ./..." && st.ExitCode != nil && *st.ExitCode == 0 {
+			sawOkDone = true
+		}
+	}
+	if !sawFailStart || !sawFailDone || !sawOkDone {
+		t.Fatalf("missing expected ACP command StepEvents: start=%v failDone=%v okDone=%v steps=%+v", sawFailStart, sawFailDone, sawOkDone, steps)
+	}
+
+	var sawFailItem, sawOkItem bool
+	for _, ev := range events {
+		if ev.Type == "item_completed" && ev.Item != nil {
+			if ev.ItemID == "tc-cmd-fail" && ev.Item.Kind == "command" && ev.Item.Command == "go test ./internal/..." && ev.Item.ExitCode != nil && *ev.Item.ExitCode == 2 {
+				sawFailItem = true
+			}
+			if ev.ItemID == "tc-cmd-ok" && ev.Item.Kind == "command" && ev.Item.Command == "go vet ./..." && ev.Item.ExitCode != nil && *ev.Item.ExitCode == 0 {
+				sawOkItem = true
+			}
+		}
+	}
+	if !sawFailItem || !sawOkItem {
+		t.Fatalf("missing expected ACP item_completed events: fail=%v ok=%v", sawFailItem, sawOkItem)
+	}
+}

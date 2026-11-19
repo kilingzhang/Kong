@@ -368,6 +368,16 @@ type Session struct {
 	curStreamKind    string
 	curStreamID      string
 	curStreamText    string
+	inFlightTools    map[string]inFlightACPTool
+}
+
+type inFlightACPTool struct {
+	ItemKind string
+	StepKind agentsvc.StepKind
+	ToolName string
+	Command  string
+	Cwd      string
+	Started  bool
 }
 
 func (s *Session) Driver() string             { return agentsvc.DriverACP }
@@ -561,6 +571,42 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		s.mu.Unlock()
 		return "", errors.New("acp session already has an active turn")
 	}
+	curModel := s.model
+	curEffort := s.effort
+	curTier := s.serviceTier
+	s.mu.Unlock()
+
+	wantModel := strings.TrimSpace(req.Model)
+	wantEffort := strings.TrimSpace(req.Effort)
+	wantTier := strings.TrimSpace(req.ServiceTier)
+	needModel := wantModel != "" && wantModel != curModel
+	needEffort := wantEffort != "" && wantEffort != curEffort
+	needTier := wantTier != "" && wantTier != curTier
+	if needModel || needEffort || needTier {
+		applyModel, applyEffort, applyTier := "", "", ""
+		if needModel {
+			applyModel = wantModel
+		}
+		if needEffort {
+			applyEffort = wantEffort
+		}
+		if needTier {
+			applyTier = wantTier
+		}
+		if err := s.SwitchModelInSession(ctx, applyModel, applyEffort, applyTier); err != nil {
+			return "", err
+		}
+	}
+
+	s.mu.Lock()
+	if !s.alive || s.client == nil {
+		s.mu.Unlock()
+		return "", errors.New("acp session closed")
+	}
+	if s.activeTurnID != "" {
+		s.mu.Unlock()
+		return "", errors.New("acp session already has an active turn")
+	}
 	turnID := strings.TrimSpace(req.TurnIDHint)
 	if turnID == "" {
 		turnID = fmt.Sprintf("acp-turn-%d", s.turnSeq.Add(1))
@@ -575,6 +621,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	s.curStreamKind = ""
 	s.curStreamID = ""
 	s.curStreamText = ""
+	s.inFlightTools = make(map[string]inFlightACPTool)
 	s.mu.Unlock()
 
 	s.emitEvent(agentsvc.SessionEvent{
@@ -596,6 +643,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 				s.activeTurnID = ""
 				s.activeTurnCancel = nil
 				s.activeTurnDone = nil
+				s.inFlightTools = nil
 			}
 			s.mu.Unlock()
 			close(turnDone)
@@ -910,25 +958,92 @@ func (s *Session) handleSessionUpdate(notif sessionNotification) {
 			return
 		}
 		s.flushOpenStreamItem(nativeID, turnID)
+		toolCallID := strings.TrimSpace(tc.ToolCallID)
 		status := strings.ToLower(strings.TrimSpace(tc.Status))
-		itemKind := "mcp_tool"
-		stepKind := agentsvc.StepKindToolCall
-		if strings.EqualFold(tc.Kind, "execute") || strings.EqualFold(tc.Kind, "command") {
-			itemKind = "command"
-			stepKind = agentsvc.StepKindCommand
-		} else if strings.EqualFold(tc.Kind, "edit") || strings.EqualFold(tc.Kind, "write") {
-			itemKind = "file_change"
-			stepKind = agentsvc.StepKindFileChange
+		isTerminal := status == "completed" || status == "failed" || status == "error"
+
+		// Merge delta fields into cached per-ToolCallID metadata so sparse tool_call_update
+		// frames never lose Kind, ToolName, Command, or Cwd from the initial tool_call frame.
+		deltaCmd, deltaCwd := parseACPToolRawInput(tc.RawInput)
+		s.mu.Lock()
+		if s.inFlightTools == nil {
+			s.inFlightTools = make(map[string]inFlightACPTool)
 		}
+		meta, hasMeta := s.inFlightTools[toolCallID]
+		if !hasMeta {
+			meta = inFlightACPTool{
+				ItemKind: "mcp_tool",
+				StepKind: agentsvc.StepKindToolCall,
+				Cwd:      s.cwd,
+			}
+		}
+		if rawKind := strings.TrimSpace(tc.Kind); rawKind != "" {
+			switch strings.ToLower(rawKind) {
+			case "execute", "command", "bash", "shell":
+				meta.ItemKind = "command"
+				meta.StepKind = agentsvc.StepKindCommand
+			case "edit", "write", "file_change":
+				meta.ItemKind = "file_change"
+				meta.StepKind = agentsvc.StepKindFileChange
+			}
+		}
+		if title := strings.TrimSpace(tc.Title); title != "" {
+			meta.ToolName = title
+		}
+		if deltaCmd != "" {
+			meta.Command = deltaCmd
+		}
+		if deltaCwd != "" {
+			meta.Cwd = deltaCwd
+		}
+		if meta.Cwd == "" {
+			meta.Cwd = s.cwd
+		}
+		if meta.StepKind == agentsvc.StepKindCommand && meta.Command == "" && meta.ToolName != "" {
+			meta.Command = meta.ToolName
+		}
+
+		alreadyStarted := meta.Started
+		if isTerminal {
+			delete(s.inFlightTools, toolCallID)
+		} else {
+			meta.Started = true
+			s.inFlightTools[toolCallID] = meta
+		}
+		s.mu.Unlock()
+
+		output, stderrText, explicitExit := parseACPToolRawOutput(tc.RawOutput)
+		var exitCode *int32
+		var stderrTail string
 		evType := "item_started"
-		if status == "completed" || status == "failed" || status == "error" {
+		if isTerminal {
 			evType = "item_completed"
+			exitCode = explicitExit
+			if meta.StepKind == agentsvc.StepKindCommand && exitCode == nil {
+				code := int32(0)
+				if status == "failed" || status == "error" {
+					code = 1
+				}
+				exitCode = &code
+			}
+			if exitCode != nil && *exitCode != 0 && status == "completed" {
+				status = "failed"
+			}
+			stderrTail = stderrText
+			if stderrTail == "" && (status == "failed" || status == "error" || (exitCode != nil && *exitCode != 0)) {
+				stderrTail = output
+			}
+			stderrTail = agentsvc.CapUTF8BytesTail(stderrTail, agentsvc.MaxHandoffCommandTailBytes)
 		}
+
 		item := &agentsvc.TurnItem{
-			ID:       tc.ToolCallID,
-			Kind:     itemKind,
-			ToolName: tc.Title,
-			Output:   strings.TrimSpace(string(tc.RawOutput)),
+			ID:       toolCallID,
+			Kind:     meta.ItemKind,
+			ToolName: meta.ToolName,
+			Command:  meta.Command,
+			Cwd:      meta.Cwd,
+			Output:   output,
+			ExitCode: exitCode,
 			Status:   status,
 		}
 		s.emitEvent(agentsvc.SessionEvent{
@@ -936,18 +1051,30 @@ func (s *Session) handleSessionUpdate(notif sessionNotification) {
 			SessionID: s.sessionID,
 			ThreadID:  nativeID,
 			TurnID:    turnID,
-			ItemID:    tc.ToolCallID,
+			ItemID:    toolCallID,
 			Status:    status,
 			Item:      item,
 		})
-		if evType == "item_completed" {
+		if isTerminal {
+			s.emitStep(agentsvc.StepEvent{
+				TurnID:     turnID,
+				ItemID:     toolCallID,
+				Kind:       meta.StepKind,
+				ToolName:   meta.ToolName,
+				Command:    meta.Command,
+				Cwd:        meta.Cwd,
+				ExitCode:   exitCode,
+				StderrTail: stderrTail,
+				Output:     output,
+			})
+		} else if !alreadyStarted {
 			s.emitStep(agentsvc.StepEvent{
 				TurnID:   turnID,
-				ItemID:   tc.ToolCallID,
-				Kind:     stepKind,
-				ToolName: tc.Title,
-				Cwd:      s.cwd,
-				Output:   item.Output,
+				ItemID:   toolCallID,
+				Kind:     meta.StepKind,
+				ToolName: meta.ToolName,
+				Command:  meta.Command,
+				Cwd:      meta.Cwd,
 			})
 		}
 
@@ -1126,6 +1253,74 @@ func buildACPPromptBlocks(req agentsvc.ProviderTurnRequest) []map[string]any {
 		}
 	}
 	return blocks
+}
+
+func parseACPToolRawInput(raw json.RawMessage) (command, cwd string) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return "", ""
+	}
+	var obj struct {
+		Command string `json:"command"`
+		Cmd     string `json:"cmd"`
+		Cwd     string `json:"cwd"`
+	}
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return "", ""
+	}
+	cmd := strings.TrimSpace(obj.Command)
+	if cmd == "" {
+		cmd = strings.TrimSpace(obj.Cmd)
+	}
+	return cmd, strings.TrimSpace(obj.Cwd)
+}
+
+func parseACPToolRawOutput(raw json.RawMessage) (output, stderr string, exitCode *int32) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", "", nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if json.Unmarshal(trimmed, &s) == nil {
+			return s, "", nil
+		}
+	}
+	if trimmed[0] == '{' {
+		var obj struct {
+			Output   string `json:"output"`
+			Text     string `json:"text"`
+			Stdout   string `json:"stdout"`
+			Stderr   string `json:"stderr"`
+			ExitCode *int32 `json:"exitCode"`
+			ExitSnk  *int32 `json:"exit_code"`
+		}
+		if json.Unmarshal(trimmed, &obj) == nil {
+			ec := obj.ExitCode
+			if ec == nil {
+				ec = obj.ExitSnk
+			}
+			out := obj.Output
+			if out == "" {
+				out = obj.Text
+			}
+			if out == "" {
+				switch {
+				case obj.Stdout != "" && obj.Stderr != "":
+					out = obj.Stdout + "\n" + obj.Stderr
+				case obj.Stdout != "":
+					out = obj.Stdout
+				case obj.Stderr != "":
+					out = obj.Stderr
+				}
+			}
+			if out == "" {
+				out = string(trimmed)
+			}
+			return out, obj.Stderr, ec
+		}
+	}
+	return string(trimmed), "", nil
 }
 
 func extractModelsFromSessionResult(res sessionResult) []agentsvc.ModelOption {
