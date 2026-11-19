@@ -90,7 +90,7 @@ func seedThreadSession(t *testing.T, svc *Service, repoDir, title string) Sessio
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.ThreadID = "thr-title"
+		st.SetActiveNativeThreadID("thr-title")
 	}); err != nil {
 		t.Fatal(err)
 	}

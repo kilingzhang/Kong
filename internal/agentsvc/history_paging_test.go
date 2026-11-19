@@ -153,7 +153,7 @@ func newHistoryPagingService(t *testing.T, turnIDs []string) (*Service, string) 
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) {
-		s.ThreadID = "thr-page"
+		s.SetActiveNativeThreadID("thr-page")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -561,7 +561,7 @@ func TestLoadTurnItemsAndItemDetailPullRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) {
-		s.ThreadID = "thr-pull"
+		s.SetActiveNativeThreadID("thr-pull")
 	}); err != nil {
 		t.Fatal(err)
 	}

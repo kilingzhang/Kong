@@ -89,7 +89,7 @@ func setupSubagentTestService(
 		t.Fatal(err)
 	}
 	parent, _, err = svc.store.UpdateSession(parent.ID, func(st *Session) {
-		st.ThreadID = "th-root"
+		st.SetActiveNativeThreadID("th-root")
 		st.Status = "running"
 	})
 	if err != nil {
@@ -156,7 +156,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	})
 
 	tr.emitNotify(ctx, "turn/started", map[string]any{
-		"threadId": parent.ThreadID,
+		"threadId": parent.ActiveNativeThreadID(),
 		"turn":     map[string]any{"id": "turn-parent-1", "status": "inProgress", "items": []any{}},
 	})
 	// Early child turn arrives BEFORE parent spawnAgent creates mapping.
@@ -167,14 +167,14 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 
 	// /root interacted noise must be ignored completely.
 	tr.emitNotify(ctx, "item/started", map[string]any{
-		"threadId":    parent.ThreadID,
+		"threadId":    parent.ActiveNativeThreadID(),
 		"turnId":      "turn-parent-1",
 		"startedAtMs": 990,
 		"item": map[string]any{
 			"type":          "subAgentActivity",
 			"id":            "act-noise",
 			"agentPath":     "/root",
-			"agentThreadId": parent.ThreadID,
+			"agentThreadId": parent.ActiveNativeThreadID(),
 			"kind":          "interacted",
 		},
 	})
@@ -182,7 +182,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	// Canonical child starts via subAgentActivity(started) + item/completed for the start notification,
 	// followed by spawnAgent collabAgentToolCall for the same child thread.
 	tr.emitNotify(ctx, "item/started", map[string]any{
-		"threadId":    parent.ThreadID,
+		"threadId":    parent.ActiveNativeThreadID(),
 		"turnId":      "turn-parent-1",
 		"startedAtMs": 1000,
 		"item": map[string]any{
@@ -195,7 +195,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 		},
 	})
 	tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId":      parent.ThreadID,
+		"threadId":      parent.ActiveNativeThreadID(),
 		"turnId":        "turn-parent-1",
 		"completedAtMs": 1005,
 		"item": map[string]any{
@@ -209,7 +209,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 		},
 	})
 	tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId":      parent.ThreadID,
+		"threadId":      parent.ActiveNativeThreadID(),
 		"turnId":        "turn-parent-1",
 		"completedAtMs": 1015,
 		"item": map[string]any{
@@ -217,7 +217,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 			"id":                "call-spawn-alpha",
 			"tool":              "spawnAgent",
 			"status":            "completed",
-			"senderThreadId":    parent.ThreadID,
+			"senderThreadId":    parent.ActiveNativeThreadID(),
 			"receiverThreadIds": []string{"th-alpha"},
 			"prompt":            "Inspect shared markup entry points",
 			"agentsStates": map[string]any{
@@ -227,7 +227,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	})
 	// Subsequent wait must NOT create a second item.
 	tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId":      parent.ThreadID,
+		"threadId":      parent.ActiveNativeThreadID(),
 		"turnId":        "turn-parent-1",
 		"completedAtMs": 1030,
 		"item": map[string]any{
@@ -235,7 +235,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 			"id":                "call-wait-alpha",
 			"tool":              "wait",
 			"status":            "inProgress",
-			"senderThreadId":    parent.ThreadID,
+			"senderThreadId":    parent.ActiveNativeThreadID(),
 			"receiverThreadIds": []string{"th-alpha"},
 			"agentsStates": map[string]any{
 				"th-alpha": map[string]any{"status": "running"},
@@ -282,7 +282,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 
 	// Late spawn snapshot attempting to set spawning must NOT reopen settled child.
 	tr.emitNotify(ctx, "item/completed", map[string]any{
-		"threadId":      parent.ThreadID,
+		"threadId":      parent.ActiveNativeThreadID(),
 		"turnId":        "turn-parent-1",
 		"completedAtMs": 1250,
 		"item": map[string]any{
@@ -290,7 +290,7 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 			"id":                "call-spawn-late",
 			"tool":              "spawnAgent",
 			"status":            "completed",
-			"senderThreadId":    parent.ThreadID,
+			"senderThreadId":    parent.ActiveNativeThreadID(),
 			"receiverThreadIds": []string{"th-alpha"},
 			"agentsStates": map[string]any{
 				"th-alpha": map[string]any{"status": "pendingInit"},
@@ -302,17 +302,17 @@ func TestSubagentCanonicalDedupNoiseAndProgress(t *testing.T) {
 	collected := collectEventsUntil(events, 350*time.Millisecond, nil)
 
 	childSess, _, ok := svc.store.FindSessionByThreadID("th-alpha")
-	if !ok || !childSess.Subagent || childSess.ParentSessionID != parent.ID {
+	if !ok || !childSess.IsSubagent() || childSess.Lineage.ParentSessionID != parent.ID {
 		t.Fatalf("expected stored hidden child session, got ok=%v sess=%+v", ok, childSess)
 	}
-	if childSess.SubagentStatus != SubagentStatusCompleted {
-		t.Fatalf("expected settled-state guard to preserve completed, got %q", childSess.SubagentStatus)
+	if childSess.ProviderSubagent == nil || childSess.ProviderSubagent.Status != SubagentStatusCompleted {
+		t.Fatalf("expected settled-state guard to preserve completed, got %+v", childSess.ProviderSubagent)
 	}
 	if childSess.HasUnread {
 		t.Fatalf("child subagent turn must not set HasUnread")
 	}
-	if !strings.Contains(childSess.SubagentResult, "markdown_entry.go") {
-		t.Fatalf("expected child result summary recorded, got %q", childSess.SubagentResult)
+	if !strings.Contains(childSess.ProviderSubagent.Result, "markdown_entry.go") {
+		t.Fatalf("expected child result summary recorded, got %q", childSess.ProviderSubagent.Result)
 	}
 	// Provider-native child cannot accept direct prompts.
 	if _, _, err := svc.StartTurn(ctx, childSess.ID, "hello", "", ""); err == nil {
@@ -371,11 +371,11 @@ func TestSubagentApprovalBubblingAndCascadeInterrupt(t *testing.T) {
 	})
 
 	tr.emitNotify(ctx, "turn/started", map[string]any{
-		"threadId": parent.ThreadID,
+		"threadId": parent.ActiveNativeThreadID(),
 		"turn":     map[string]any{"id": "turn-parent-2", "status": "inProgress", "items": []any{}},
 	})
 	tr.emitNotify(ctx, "item/started", map[string]any{
-		"threadId":    parent.ThreadID,
+		"threadId":    parent.ActiveNativeThreadID(),
 		"turnId":      "turn-parent-2",
 		"startedAtMs": 2000,
 		"item": map[string]any{
@@ -428,8 +428,8 @@ func TestSubagentApprovalBubblingAndCascadeInterrupt(t *testing.T) {
 	}
 	// While pending, child subagent must reflect "waiting".
 	waitingSess, _, _ := svc.store.FindSession(childSess.ID)
-	if waitingSess.SubagentStatus != SubagentStatusWaiting {
-		t.Fatalf("expected child SubagentStatus=waiting, got %q", waitingSess.SubagentStatus)
+	if waitingSess.ProviderSubagent == nil || waitingSess.ProviderSubagent.Status != SubagentStatusWaiting {
+		t.Fatalf("expected child SubagentStatus=waiting, got %+v", waitingSess.ProviderSubagent)
 	}
 
 	// Answer approval -> child returns to running.
@@ -438,8 +438,8 @@ func TestSubagentApprovalBubblingAndCascadeInterrupt(t *testing.T) {
 	}
 	<-reqDone
 	resumedSess, _, _ := svc.store.FindSession(childSess.ID)
-	if resumedSess.SubagentStatus != SubagentStatusRunning {
-		t.Fatalf("expected child SubagentStatus=running after approval, got %q", resumedSess.SubagentStatus)
+	if resumedSess.ProviderSubagent == nil || resumedSess.ProviderSubagent.Status != SubagentStatusRunning {
+		t.Fatalf("expected child SubagentStatus=running after approval, got %+v", resumedSess.ProviderSubagent)
 	}
 
 	// Parent InterruptTurn cascades to child AND records interrupted parent turn.
@@ -498,7 +498,7 @@ func TestSubagentIdleParentWake(t *testing.T) {
 
 	child, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
-		ParentThreadID:  parent.ThreadID,
+		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ParentTurnID:    "turn-parent-done",
 		ThreadID:        "th-wake-child",
 		AgentPath:       "/root/wake_worker",
@@ -508,7 +508,7 @@ func TestSubagentIdleParentWake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.registerChildThread(parent.ThreadID, child.ThreadID)
+	svc.registerChildThread(parent.ActiveNativeThreadID(), child.ActiveNativeThreadID())
 
 	tr.emitNotify(ctx, "turn/completed", map[string]any{
 		"threadId": "th-wake-child",
@@ -549,7 +549,7 @@ func TestSubagentHydrateFoldingSyncFilteringAndCascadeDelete(t *testing.T) {
 			{Value: &protocol.SubAgentActivityThreadItem{
 				ID:            "noise-root",
 				AgentPath:     "/root",
-				AgentThreadID: parent.ThreadID,
+				AgentThreadID: parent.ActiveNativeThreadID(),
 				Kind:          protocol.SubAgentActivityKindInteracted,
 			}},
 			{Value: &protocol.SubAgentActivityThreadItem{
@@ -563,7 +563,7 @@ func TestSubagentHydrateFoldingSyncFilteringAndCascadeDelete(t *testing.T) {
 				ID:                "spawn-g-1",
 				Tool:              protocol.CollabAgentToolSpawnAgent,
 				Status:            protocol.CollabAgentToolCallStatusCompleted,
-				SenderThreadId:    parent.ThreadID,
+				SenderThreadId:    parent.ActiveNativeThreadID(),
 				ReceiverThreadIds: []string{"th-gamma"},
 				Model:             protocol.Ptr("gpt-5.4"),
 				AgentsStates: map[string]protocol.CollabAgentState{
@@ -575,7 +575,7 @@ func TestSubagentHydrateFoldingSyncFilteringAndCascadeDelete(t *testing.T) {
 				ID:                "wait-g-1",
 				Tool:              protocol.CollabAgentToolWait,
 				Status:            protocol.CollabAgentToolCallStatusCompleted,
-				SenderThreadId:    parent.ThreadID,
+				SenderThreadId:    parent.ActiveNativeThreadID(),
 				ReceiverThreadIds: []string{"th-gamma"},
 			}},
 		},
@@ -737,11 +737,11 @@ func TestSubagentV2RolloutInputHydrationAndEnvelopeStripping(t *testing.T) {
 		t.Fatalf("expected 2 canonical subagent items, got %+v", parentTurns[0].Items)
 	}
 	v2Sess, _, ok := svc.store.FindSessionByThreadID("th-v2-child")
-	if !ok || v2Sess.SubagentPrompt != "Inspect V2 routes and exit." {
+	if !ok || v2Sess.ProviderSubagent == nil || v2Sess.ProviderSubagent.Prompt != "Inspect V2 routes and exit." {
 		t.Fatalf("expected persisted plaintext SubagentPrompt from parent spawn_agent, got ok=%v sess=%+v", ok, v2Sess)
 	}
 	encSess, _, ok := svc.store.FindSessionByThreadID("th-enc-child")
-	if !ok || encSess.SubagentPrompt != "" {
+	if !ok || encSess.ProviderSubagent == nil || encSess.ProviderSubagent.Prompt != "" {
 		t.Fatalf("expected encrypted ZDR spawn_agent message stripped to empty prompt, got %+v", encSess)
 	}
 
@@ -763,7 +763,7 @@ func TestSubagentV2RolloutInputHydrationAndEnvelopeStripping(t *testing.T) {
 	// 3. V1 child session with existing UserMessageThreadItem must not duplicate input.
 	v1Sess, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
-		ParentThreadID:  parent.ThreadID,
+		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ThreadID:        "th-v1-child",
 		AgentPath:       "/root/v1_worker",
 	})
@@ -781,7 +781,7 @@ func TestSubagentV2RolloutInputHydrationAndEnvelopeStripping(t *testing.T) {
 	// 4. Absent rollout falls back to persisted SubagentPrompt without error.
 	fbSess, _, _, err := svc.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
 		ParentSessionID: parent.ID,
-		ParentThreadID:  parent.ThreadID,
+		ParentThreadID:  parent.ActiveNativeThreadID(),
 		ThreadID:        "th-fallback-child",
 		AgentPath:       "/root/fallback_worker",
 		Prompt:          "Persisted fallback prompt.",

@@ -622,6 +622,15 @@ func (s *Session) BindProviderThread(driver, instanceID, serverID, nativeThreadI
 	return binding
 }
 
+// SetActiveNativeThreadID binds nativeThreadID using s.UserSelection (or clears the active binding when empty).
+func (s *Session) SetActiveNativeThreadID(nativeThreadID string) {
+	if strings.TrimSpace(nativeThreadID) == "" {
+		s.ClearActiveProviderThread()
+		return
+	}
+	s.BindProviderThread(s.UserSelection.Driver, s.UserSelection.ProviderInstanceID, s.UserSelection.ServerID, nativeThreadID, 0)
+}
+
 // ClearActiveProviderThread clears ActiveThreadRef and removes the active binding (e.g. on thread reset).
 func (s *Session) ClearActiveProviderThread() {
 	if s.ActiveThreadRef == "" {

@@ -41,18 +41,18 @@ func TestCreateSideChatLinksParentAndStartsPending(t *testing.T) {
 		ParentSessionID: parent.ID,
 		Model:           "gpt-5.4",
 		ReasoningEffort: "high",
-		SandboxMode:     SandboxModeReadOnly,
+		RuntimeMode:     RuntimeModeReadOnly,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !side.SideChat || side.ParentSessionID != parent.ID || !side.ForkPending {
+	if !side.IsSideChat() || side.Lineage.ParentSessionID != parent.ID || side.SideChat == nil || !side.SideChat.ForkPending {
 		t.Fatalf("unexpected side chat: %+v", side)
 	}
-	if side.ThreadID != "" {
+	if side.ActiveNativeThreadID() != "" {
 		t.Fatalf("side chat should not create a thread before its first message")
 	}
-	if side.Model != "gpt-5.4" || side.ReasoningEffort != "high" || side.SandboxMode != SandboxModeReadOnly {
+	if side.UserSelection.Model != "gpt-5.4" || side.UserSelection.Effort != "high" || side.RuntimeMode != RuntimeModeReadOnly {
 		t.Fatalf("side chat did not snapshot settings: %+v", side)
 	}
 	found := false
@@ -143,7 +143,7 @@ func TestCloseSideChatKeepsEmptyPromotedBranch(t *testing.T) {
 		t.Fatalf("promoted side chat should stay: deleted=%v err=%v", deleted, err)
 	}
 	retained, _, ok := svc.store.FindSessionAny(side.ID)
-	if !ok || !retained.SideChatRetained || retained.ParentSessionID != parent.ID || retained.ThreadID != "" {
+	if !ok || retained.Lineage.Kind != LineageKindSideChatRetained || retained.Lineage.ParentSessionID != parent.ID || retained.ActiveNativeThreadID() != "" {
 		t.Fatalf("empty promoted side chat lost its state: %+v", retained)
 	}
 }
@@ -190,7 +190,7 @@ func TestMergeBackRejectsRunningSideChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(side.ID, func(st *Session) {
-		st.ThreadID = "side-thread"
+		st.SetActiveNativeThreadID("side-thread")
 		st.Status = "running"
 	}); err != nil {
 		t.Fatal(err)
@@ -327,8 +327,8 @@ func TestSideChatFirstTurnStartsThreadWithFraming(t *testing.T) {
 	if got := StripConversationContext(prompt, updated); got != "What changed?" {
 		t.Fatalf("visible side chat prompt = %q", got)
 	}
-	if updated.ThreadID != "thr-side" || !updated.ContextDelivered || updated.MessageCount != 1 || updated.ForkPending ||
-		!slices.Equal(updated.SideChatOwnTurnIDs, []string{"turn-side"}) {
+	if updated.ActiveNativeThreadID() != "thr-side" || updated.SideChat == nil || !updated.SideChat.ContextDelivered || updated.MessageCount != 1 || updated.SideChat.ForkPending ||
+		!slices.Equal(updated.SideChat.OwnTurnIDs, []string{"turn-side"}) {
 		t.Fatalf("side chat did not settle after its first turn: %+v", updated)
 	}
 }
@@ -387,7 +387,7 @@ func TestSideChatFirstTurnForksIdleParent(t *testing.T) {
 		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
 	})
 	if _, _, err := svc.store.UpdateSession(parent.ID, func(st *Session) {
-		st.ThreadID = "thr-parent"
+		st.SetActiveNativeThreadID("thr-parent")
 		st.Status = "idle"
 	}); err != nil {
 		t.Fatal(err)
@@ -504,7 +504,7 @@ func TestMergeBackQueuesDeltaForParentNextTurn(t *testing.T) {
 	}
 	legacyPrefix := makeMergeBackPrefix("- User: Previous side question")
 	if _, _, err := svc.store.UpdateSession(parent.ID, func(session *Session) {
-		session.MergeBackPrefix = legacyPrefix
+		session.EnsureSideChatState().MergeBackPrefix = legacyPrefix
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestMergeBackQueuesDeltaForParentNextTurn(t *testing.T) {
 		"turn":     map[string]any{"id": "turn-thr-side", "status": "completed", "items": []any{}},
 	})
 	completedSide, _, ok := svc.store.FindSession(side.ID)
-	if !ok || completedSide.SideChatCompletedTurnID != "turn-thr-side" {
+	if !ok || completedSide.SideChat == nil || completedSide.SideChat.CompletedTurnID != "turn-thr-side" {
 		t.Fatalf("live completed side turn was not recorded: %+v", completedSide)
 	}
 	activeParent, activeTurn, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Keep working", TurnOptions{})
@@ -541,17 +541,17 @@ func TestMergeBackQueuesDeltaForParentNextTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	pendingParent, _, ok := svc.store.FindSessionAny(parent.ID)
-	if !ok || pendingParent.Status != "running" || !pendingParent.MergeBackPending || pendingParent.MergeBackSourceSessionID != side.ID {
+	if !ok || pendingParent.Status != "running" || pendingParent.SideChat == nil || !pendingParent.SideChat.MergeBackPending || pendingParent.SideChat.MergeBackSourceSessionID != side.ID {
 		t.Fatalf("merge-back was not queued: %+v", pendingParent)
 	}
 	tr.emitNotify(context.Background(), "turn/completed", map[string]any{
-		"threadId": activeParent.ThreadID,
+		"threadId": activeParent.ActiveNativeThreadID(),
 		"turn":     map[string]any{"id": activeTurn, "status": "completed", "items": []any{}},
 	})
 	var updatedParent Session
 	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		updatedParent, _, _ = svc.store.FindSessionAny(parent.ID)
-		if !updatedParent.MergeBackPending && updatedParent.MessageCount == 2 {
+		if (updatedParent.SideChat == nil || !updatedParent.SideChat.MergeBackPending) && updatedParent.MessageCount == 2 {
 			break
 		}
 	}
@@ -568,13 +568,13 @@ func TestMergeBackQueuesDeltaForParentNextTurn(t *testing.T) {
 	if !strings.Contains(input, "Because of the lock.") {
 		t.Fatalf("parent prompt lost the side chat delta: %q", input)
 	}
-	if updatedParent.MergeBackPending || updatedParent.MergeBackSourceSessionID != "" || updatedParent.MergeBackPrefix == "" {
+	if updatedParent.SideChat == nil || updatedParent.SideChat.MergeBackPending || updatedParent.SideChat.MergeBackSourceSessionID != "" || updatedParent.SideChat.MergeBackPrefix == "" {
 		t.Fatalf("merge-back was not consumed: %+v", updatedParent)
 	}
-	if !slices.Equal(updatedParent.MergeBackPrefixes, []string{legacyPrefix, updatedParent.MergeBackPrefix}) {
+	if !slices.Equal(updatedParent.SideChat.MergeBackPrefixes, []string{legacyPrefix, updatedParent.SideChat.MergeBackPrefix}) {
 		t.Fatalf("merge-back prefixes were not preserved in history: %+v", updatedParent)
 	}
-	if got := StripMergeBackPrefix(input, updatedParent.MergeBackPrefix); got != "Apply it" {
+	if got := StripMergeBackPrefix(input, updatedParent.SideChat.MergeBackPrefix); got != "Apply it" {
 		t.Fatalf("stripped parent prompt = %q", got)
 	}
 }
@@ -611,7 +611,7 @@ func TestMergeBackStopsAtCompletedTurnAndRefreshesSameSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(side.ID, func(st *Session) {
-		st.ThreadID = "side-thread"
+		st.SetActiveNativeThreadID("side-thread")
 		st.Status = "error"
 		st.MessageCount = 1
 	}); err != nil {
@@ -626,7 +626,7 @@ func TestMergeBackStopsAtCompletedTurnAndRefreshesSameSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.MergeBackSourceSessionID != side.ID || updated.MergeBackDigest != "- User: First question\n- Assistant: First answer" {
+	if updated.SideChat == nil || updated.SideChat.MergeBackSourceSessionID != side.ID || updated.SideChat.MergeBackDigest != "- User: First question\n- Assistant: First answer" {
 		t.Fatalf("merge-back included a failed tail or lost its source: %+v", updated)
 	}
 	if _, _, err := svc.MergeBackSideChat(ctx, other.ID); err == nil || !strings.Contains(err.Error(), "already has side chat context") {
@@ -638,7 +638,7 @@ func TestMergeBackStopsAtCompletedTurnAndRefreshesSameSource(t *testing.T) {
 	}
 	setTurns(first, second, failed)
 	hydrated, err := svc.HydrateSession(ctx, side.ID)
-	if err != nil || hydrated.Session.SideChatCompletedTurnID != "second" {
+	if err != nil || hydrated.Session.SideChat == nil || hydrated.Session.SideChat.CompletedTurnID != "second" {
 		t.Fatalf("hydrate did not recover the completed side turn: %+v, err=%v", hydrated.Session, err)
 	}
 	updated, _, err = svc.MergeBackSideChat(ctx, side.ID)
@@ -646,8 +646,8 @@ func TestMergeBackStopsAtCompletedTurnAndRefreshesSameSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "- User: First question\n- Assistant: First answer\n- User: Second question\n- Assistant: Second answer"
-	if updated.MergeBackDigest != want {
-		t.Fatalf("same source did not refresh its pending merge-back: %q", updated.MergeBackDigest)
+	if updated.SideChat == nil || updated.SideChat.MergeBackDigest != want {
+		t.Fatalf("same source did not refresh its pending merge-back: %+v", updated.SideChat)
 	}
 }
 
@@ -682,8 +682,8 @@ func TestForkedSideChatHydrateAndMergeBackUseOnlyOwnTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(side.ID, func(session *Session) {
-		session.ThreadID = "fork-thread"
-		session.SideChatForked = true
+		session.SetActiveNativeThreadID("fork-thread")
+		session.EnsureSideChatState().ForkedFromParent = true
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -705,7 +705,7 @@ func TestForkedSideChatHydrateAndMergeBackUseOnlyOwnTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(turnIDs(hydrated.Turns), []string{"own"}) || hydrated.Truncated ||
-		!slices.Equal(hydrated.Session.SideChatOwnTurnIDs, []string{"own"}) {
+		hydrated.Session.SideChat == nil || !slices.Equal(hydrated.Session.SideChat.OwnTurnIDs, []string{"own"}) {
 		t.Fatalf("unexpected hydrated fork: %+v", hydrated)
 	}
 	if _, _, err := svc.MergeBackSideChat(ctx, side.ID); err == nil || err.Error() != "Available after a finished reply." {
@@ -716,8 +716,8 @@ func TestForkedSideChatHydrateAndMergeBackUseOnlyOwnTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "- User: Side question\n- Assistant: Side answer"; updated.MergeBackDigest != want || !updated.MergeBackPending {
-		t.Fatalf("merge-back digest = %q, want %q", updated.MergeBackDigest, want)
+	if want := "- User: Side question\n- Assistant: Side answer"; updated.SideChat == nil || updated.SideChat.MergeBackDigest != want || !updated.SideChat.MergeBackPending {
+		t.Fatalf("merge-back state = %+v, want %q", updated.SideChat, want)
 	}
 }
 
@@ -760,10 +760,11 @@ func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(side.ID, func(st *Session) {
-		st.ThreadID = forkID
-		st.SideChatForked = true
-		st.ForkPending = false
-		st.ContextDelivered = true
+		st.SetActiveNativeThreadID(forkID)
+		sc := st.EnsureSideChatState()
+		sc.ForkedFromParent = true
+		sc.ForkPending = false
+		sc.ContextDelivered = true
 		st.MessageCount = 2
 	}); err != nil {
 		t.Fatal(err)
@@ -780,8 +781,8 @@ func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
 	}
 	merged, _, err := svc.MergeBackSideChat(ctx, side.ID)
 	want := "- User: Side question\n- Assistant: Side answer\n- User: Second question\n- Assistant: Second answer"
-	if err != nil || merged.MergeBackDigest != want {
-		t.Fatalf("merge-back of legacy side chat: digest=%q err=%v", merged.MergeBackDigest, err)
+	if err != nil || merged.SideChat == nil || merged.SideChat.MergeBackDigest != want {
+		t.Fatalf("merge-back of legacy side chat: state=%+v err=%v", merged.SideChat, err)
 	}
 
 	// An older rewind removed the second side turn without decrementing MessageCount.
@@ -794,8 +795,8 @@ func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
 	transport.emitNotify(ctx, "turn/completed", map[string]any{"threadId": forkID, "turn": next})
 	hydrated, err = svc.HydrateSession(ctx, side.ID)
 	if err != nil || !slices.Equal(turnIDs(hydrated.Turns), []string{firstID, nextID}) ||
-		!slices.Equal(hydrated.Session.SideChatOwnTurnIDs, []string{nextID}) {
-		t.Fatalf("new turn after a legacy rewind: turns=%v recorded=%v err=%v", turnIDs(hydrated.Turns), hydrated.Session.SideChatOwnTurnIDs, err)
+		hydrated.Session.SideChat == nil || !slices.Equal(hydrated.Session.SideChat.OwnTurnIDs, []string{nextID}) {
+		t.Fatalf("new turn after a legacy rewind: turns=%v sideChat=%+v err=%v", turnIDs(hydrated.Turns), hydrated.Session.SideChat, err)
 	}
 }
 
@@ -848,13 +849,16 @@ func TestForkSideChatAtTurnCreatesStandaloneSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, _, err := svc.store.UpdateSession(side.ID, func(st *Session) {
-				st.ThreadID = sourceThread
-				st.ForkPending = false
-				st.SideChatForked = tc.retained
-				st.SideChatRetained = tc.retained
-				st.ContextDelivered = true
+				st.SetActiveNativeThreadID(sourceThread)
+				if tc.retained {
+					st.Lineage.Kind = LineageKindSideChatRetained
+				}
+				sc := st.EnsureSideChatState()
+				sc.ForkPending = false
+				sc.ForkedFromParent = tc.retained
+				sc.ContextDelivered = true
 				if !tc.retained {
-					st.ContextDigest = tc.prefix
+					sc.ContextDigest = tc.prefix
 				}
 			}); err != nil {
 				t.Fatal(err)
@@ -866,7 +870,7 @@ func TestForkSideChatAtTurnCreatesStandaloneSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if forked.SideChat || forked.ParentSessionID != "" || forked.ForkedFromID != side.ID || forked.ThreadID != forkThread {
+			if forked.IsSideChat() || forked.Lineage.ParentSessionID != "" || forked.Lineage.ForkedFromID != side.ID || forked.ActiveNativeThreadID() != forkThread {
 				t.Fatalf("fork should be a standalone session linked to its source: %+v", forked)
 			}
 			if _, err := svc.DeleteSession(ctx, side.ID); err != nil {
@@ -908,9 +912,10 @@ func TestMergeBackPrefixesAreStrippedFromHistoryAndLiveItems(t *testing.T) {
 		return protocol.Response{ID: req.ID, Result: body}, err
 	})
 	if _, _, err := svc.store.UpdateSession(parent.ID, func(session *Session) {
-		session.ThreadID = "parent-thread"
-		session.MergeBackPrefix = legacyPrefix
-		session.MergeBackPrefixes = []string{firstPrefix, secondPrefix}
+		session.SetActiveNativeThreadID("parent-thread")
+		sc := session.EnsureSideChatState()
+		sc.MergeBackPrefix = legacyPrefix
+		sc.MergeBackPrefixes = []string{firstPrefix, secondPrefix}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -930,8 +935,9 @@ func TestMergeBackPrefixesAreStrippedFromHistoryAndLiveItems(t *testing.T) {
 	}
 
 	if _, _, err := svc.store.UpdateSession(parent.ID, func(session *Session) {
-		session.MergeBackPending = true
-		session.MergeBackDigest = "- User: New question"
+		sc := session.EnsureSideChatState()
+		sc.MergeBackPending = true
+		sc.MergeBackDigest = "- User: New question"
 	}); err != nil {
 		t.Fatal(err)
 	}

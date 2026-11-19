@@ -29,7 +29,7 @@ func TestCompactionTokensLiveBeforeCompleted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) { s.ThreadID = "thr-compact-1" }); err != nil {
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) { s.SetActiveNativeThreadID("thr-compact-1") }); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 
@@ -121,7 +121,7 @@ func TestCompactionTokensWithoutItemStartedAndLateTokenUsage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) { s.ThreadID = "thr-compact-2" }); err != nil {
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(s *Session) { s.SetActiveNativeThreadID("thr-compact-2") }); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 

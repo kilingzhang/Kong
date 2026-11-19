@@ -619,13 +619,13 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 		Engine:          EngineAntigravity,
 		Model:           "gemini-4-carbon",
 		ReasoningEffort: "high",
-		SandboxMode:     SandboxModeReadOnly,
+		RuntimeMode:     RuntimeModeReadOnly,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sess.Engine != EngineAntigravity {
-		t.Fatalf("Session.Engine = %q, want %q", sess.Engine, EngineAntigravity)
+	if sess.EffectiveEngine() != EngineAntigravity {
+		t.Fatalf("Session.EffectiveEngine() = %q, want %q", sess.EffectiveEngine(), EngineAntigravity)
 	}
 
 	// Turn 1:
@@ -867,8 +867,8 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	if err != nil {
 		t.Fatalf("CreateSideChat: %v", err)
 	}
-	if side.Engine != EngineAntigravity {
-		t.Fatalf("sidechat Engine = %q, want %q", side.Engine, EngineAntigravity)
+	if side.EffectiveEngine() != EngineAntigravity {
+		t.Fatalf("sidechat EffectiveEngine = %q, want %q", side.EffectiveEngine(), EngineAntigravity)
 	}
 
 	forked, _, err := svc.ForkSession(ctx, ForkSessionOptions{
@@ -878,8 +878,8 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	if err != nil {
 		t.Fatalf("ForkSession: %v", err)
 	}
-	if forked.Engine != EngineAntigravity {
-		t.Fatalf("forked Engine = %q, want %q", forked.Engine, EngineAntigravity)
+	if forked.EffectiveEngine() != EngineAntigravity {
+		t.Fatalf("forked EffectiveEngine = %q, want %q", forked.EffectiveEngine(), EngineAntigravity)
 	}
 	forkHyd, err := svc.HydrateSession(ctx, forked.ID)
 	if err != nil || len(forkHyd.Turns) != 1 {
@@ -897,7 +897,7 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	// Verify SQLite step_type == 17 429 quota outcome marks turn failed with LastError when sqlite3 is available.
 	if _, lookErr := exec.LookPath("sqlite3"); lookErr == nil {
 		curSess, _, _ := svc.FindSession(sess.ID)
-		dbPath := filepath.Join(stateDir, "providers", "antigravity", "default", "antigravity-acp", "conversations", curSess.ThreadID+".db")
+		dbPath := filepath.Join(stateDir, "providers", "antigravity", "default", "antigravity-acp", "conversations", curSess.ActiveNativeThreadID()+".db")
 		_ = os.Remove(dbPath)
 		quotaPayload := []byte("Error 429, Message: Quota exhausted [reason:QUOTA_EXHAUSTED quotaResetDelay:45m], Status: RESOURCE_EXHAUSTED")
 		peer.promptHandler = func(_ *mockACPPeerConn, _ string, _ []map[string]any) (string, error) {
@@ -958,10 +958,10 @@ func TestAntigravityStreamingInterleavingApprovalsQuestionsAndHistory(t *testing
 	}
 	var extSessID string
 	for _, s := range snap.Sessions {
-		if s.ThreadID == "ext-conv-77" {
+		if s.ActiveNativeThreadID() == "ext-conv-77" {
 			extSessID = s.ID
-			if s.Engine != EngineAntigravity {
-				t.Fatalf("imported session Engine = %q, want %q", s.Engine, EngineAntigravity)
+			if s.EffectiveEngine() != EngineAntigravity {
+				t.Fatalf("imported session EffectiveEngine = %q, want %q", s.EffectiveEngine(), EngineAntigravity)
 			}
 			break
 		}

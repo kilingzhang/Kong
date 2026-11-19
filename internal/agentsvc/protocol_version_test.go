@@ -266,7 +266,7 @@ func TestV2ProtocolGateMockEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, _, err := svc.store.UpdateSessionAny(sess.ID, false, func(s *Session) bool {
-		s.ThreadID = "thr-v2"
+		s.SetActiveNativeThreadID("thr-v2")
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -493,12 +493,12 @@ func TestRealCodexBinaryHandshakeV2Profile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	thID, _, _, err := svc.ensureThreadForSession(ctx, proc, sess, proj, "", "", SandboxModeReadOnly)
+	thID, _, _, err := svc.ensureThreadForSession(ctx, proc, sess, proj, "", "", RuntimeModeReadOnly)
 	if err != nil {
 		t.Fatalf("ensureThreadForSession: %v", err)
 	}
 	_, _, _, _ = svc.store.UpdateSessionAny(sess.ID, false, func(s *Session) bool {
-		s.ThreadID = thID
+		s.SetActiveNativeThreadID(thID)
 		return true
 	})
 	hyd, err := svc.HydrateSession(ctx, sess.ID)

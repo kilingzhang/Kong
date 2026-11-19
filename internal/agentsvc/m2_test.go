@@ -2145,7 +2145,7 @@ func TestHydrateSessionRecoversTokenUsageFromRollout(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.ThreadID = "thr-rollout"
+		st.SetActiveNativeThreadID("thr-rollout")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -2511,7 +2511,7 @@ func TestNormalizeFileChangeDiffAndLiveApprovalChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.ThreadID = "thr-live-fc"
+		st.SetActiveNativeThreadID("thr-live-fc")
 	}); err != nil {
 		t.Fatal(err)
 	}

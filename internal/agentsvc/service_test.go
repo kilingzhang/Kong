@@ -451,7 +451,7 @@ func TestServiceMultiTurnStreamInterruptAndHydrate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("StartTurn 1: %v", err)
 	}
-	if updated.ThreadID != "thr-1" || turnID != "turn-1" || updated.Title != "hi codex" {
+	if updated.ActiveNativeThreadID() != "thr-1" || turnID != "turn-1" || updated.Title != "hi codex" {
 		t.Fatalf("unexpected StartTurn 1 result: %+v turn=%q", updated, turnID)
 	}
 
@@ -1162,18 +1162,18 @@ func TestSandboxModePersistenceAndProtocolMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithSandbox(proj.ID, "SB Talk", "gpt-5.4", "medium", SandboxModeFullAccess)
+	sess, _, err := svc.CreateSessionWithSandbox(proj.ID, "SB Talk", "gpt-5.4", "medium", RuntimeModeFullAccess)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sess.SandboxMode != SandboxModeFullAccess {
-		t.Fatalf("expected initial sandbox_mode=%q, got %q", SandboxModeFullAccess, sess.SandboxMode)
+	if sess.RuntimeMode != RuntimeModeFullAccess {
+		t.Fatalf("expected initial runtime_mode=%q, got %q", RuntimeModeFullAccess, sess.RuntimeMode)
 	}
 
-	if _, _, err := svc.StartTurnWithSandbox(context.Background(), sess.ID, "full access turn", "", "", SandboxModeFullAccess); err != nil {
+	if _, _, err := svc.StartTurnWithSandbox(context.Background(), sess.ID, "full access turn", "", "", RuntimeModeFullAccess); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := svc.StartTurnWithSandbox(context.Background(), sess.ID, "read only turn", "", "", SandboxModeReadOnly); err != nil {
+	if _, _, err := svc.StartTurnWithSandbox(context.Background(), sess.ID, "read only turn", "", "", RuntimeModeReadOnly); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1203,15 +1203,15 @@ func TestSandboxModePersistenceAndProtocolMapping(t *testing.T) {
 	notifyWG.Wait()
 	_ = svc.Close()
 
-	// Re-open Store from disk to verify sandbox_mode persisted across restarts.
+	// Re-open Store from disk to verify runtime_mode persisted across restarts.
 	svc2, err := New(Options{StateDir: filepath.Join(tmp, "state")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer svc2.Close()
 	persisted, _, ok := svc2.store.FindSession(sess.ID)
-	if !ok || persisted.SandboxMode != SandboxModeReadOnly {
-		t.Fatalf("expected persisted sandbox_mode=%q, got ok=%v sess=%+v", SandboxModeReadOnly, ok, persisted)
+	if !ok || persisted.RuntimeMode != RuntimeModeReadOnly {
+		t.Fatalf("expected persisted runtime_mode=%q, got ok=%v sess=%+v", RuntimeModeReadOnly, ok, persisted)
 	}
 }
 
@@ -1657,14 +1657,14 @@ func TestNewServiceRecoversStaleRunningSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := st.CreateSessionWithSandbox(proj.ID, "Stuck Running", "gpt-5.4", "medium", SandboxModeWorkspaceWrite)
+	sess, _, err := st.CreateSessionWithSandbox(proj.ID, "Stuck Running", "gpt-5.4", "medium", RuntimeModeWorkspaceWrite)
 	if err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now().UnixMilli()
 	if _, _, err := st.UpdateSession(sess.ID, func(s *Session) {
 		s.Status = "running"
-		s.ThreadID = "thr-crashed"
+		s.SetActiveNativeThreadID("thr-crashed")
 		s.TurnStartedAt = &started
 	}); err != nil {
 		t.Fatal(err)
@@ -1713,7 +1713,7 @@ func TestHydrateSessionSingleTurnBudgetAndProcessError(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := st.UpdateSession(sessErr.ID, func(s *Session) {
-		s.ThreadID = "thr-broken"
+		s.SetActiveNativeThreadID("thr-broken")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1794,7 +1794,7 @@ func TestHydrateSessionSingleTurnBudgetAndProcessError(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svcBig.store.UpdateSession(sessBig.ID, func(s *Session) {
-		s.ThreadID = "thr-big"
+		s.SetActiveNativeThreadID("thr-big")
 	}); err != nil {
 		t.Fatal(err)
 	}

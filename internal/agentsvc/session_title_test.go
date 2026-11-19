@@ -321,12 +321,12 @@ func TestForkSessionGeneratesTitleAfterFirstMessage(t *testing.T) {
 	}
 	mu.Unlock()
 
-	svc.markThreadLoaded(forked.ThreadID)
+	svc.markThreadLoaded(forked.ActiveNativeThreadID())
 	if _, _, err := svc.StartTurn(context.Background(), forked.ID, "try a new cache strategy", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	tr.emitNotify(context.Background(), protocol.NotifyTurnCompleted, map[string]any{
-		"threadId": forked.ThreadID,
+		"threadId": forked.ActiveNativeThreadID(),
 		"turn":     map[string]any{"id": "turn-m2-1", "status": "completed", "items": []any{}},
 	})
 	waitSessionTitle(t, svc, forked.ID, "缓存方案新分支")

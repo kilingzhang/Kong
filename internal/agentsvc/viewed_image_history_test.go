@@ -104,7 +104,7 @@ func TestViewedImageHistoryRecoversMissingOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
-		st.ThreadID = threadID
+		st.SetActiveNativeThreadID(threadID)
 	}); err != nil {
 		t.Fatal(err)
 	}

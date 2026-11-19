@@ -868,7 +868,7 @@ printf '%%s\n' '#!/bin/sh' \
 		t.Fatal(err)
 	}
 	_ = svc.completeTurnRuntime("sess-turn", "turn-99")
-	svc.runPostTurnWithDeferredRecycle(Session{ID: "sess-turn", Subagent: true}, "thread-99", "turn-99", protocol.TurnStatusCompleted, false, nil)
+	svc.runPostTurnWithDeferredRecycle(Session{ID: "sess-turn", ProviderSubagent: &ProviderSubagentMeta{Origin: SubagentOriginProviderNative}}, "thread-99", "turn-99", protocol.TurnStatusCompleted, false, nil)
 
 	settledAfterTurn := waitBinaryState(t, svc, 5*time.Second, func(st CodexBinaryState) bool {
 		return !st.DaemonRunning && !st.RestartRequired

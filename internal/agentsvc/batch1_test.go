@@ -320,7 +320,7 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForkSession: %v", err)
 	}
-	if forked.ForkedFromID != sess.ID || forked.ThreadID != "thr-forked-1" || forked.Title != "Fork Branch" {
+	if forked.Lineage.ForkedFromID != sess.ID || forked.ActiveNativeThreadID() != "thr-forked-1" || forked.Title != "Fork Branch" {
 		t.Fatalf("unexpected forked session: %+v", forked)
 	}
 	if !slices.ContainsFunc(snap.Sessions, func(s Session) bool { return s.ID == forked.ID }) {
@@ -341,7 +341,7 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, _, err := svc.store.UpdateSessionAny(pgSess.ID, false, func(s *Session) bool {
-		s.ThreadID = "thr-paginated"
+		s.SetActiveNativeThreadID("thr-paginated")
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -415,8 +415,8 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 	if imported != 2 {
 		t.Fatalf("expected 2 matching threads imported (ignoring unrelated cwd), got %d", imported)
 	}
-	if !slices.ContainsFunc(syncSnap.Sessions, func(s Session) bool { return s.ThreadID == "thr-ext-active" }) ||
-		!slices.ContainsFunc(syncSnap.ArchivedSessions, func(s Session) bool { return s.ThreadID == "thr-ext-arch" }) {
+	if !slices.ContainsFunc(syncSnap.Sessions, func(s Session) bool { return s.ActiveNativeThreadID() == "thr-ext-active" }) ||
+		!slices.ContainsFunc(syncSnap.ArchivedSessions, func(s Session) bool { return s.ActiveNativeThreadID() == "thr-ext-arch" }) {
 		t.Fatalf("expected active and archived imported sessions in snapshot: %+v", syncSnap)
 	}
 	loaded, err := svc.ListLoadedThreads(ctx, "", 50)
@@ -443,7 +443,7 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 		Objective:   "Ship Batch 1",
 		TokenBudget: &budget,
 	})
-	if err != nil || goal == nil || goal.Objective != "Ship Batch 1" || goal.TokenBudget == nil || *goal.TokenBudget != 50000 {
+	if err != nil || goal == nil || goal.Objective != "Ship Batch 1" || goal.MaxTokens != 50000 {
 		t.Fatalf("SetThreadGoal failed: %+v err=%v", goal, err)
 	}
 	gotGoal, err := svc.GetThreadGoal(ctx, sess.ID)
@@ -453,8 +453,8 @@ func TestBatch1ThreadServiceOpsAndReview(t *testing.T) {
 	if err := svc.ClearThreadGoal(ctx, sess.ID); err != nil {
 		t.Fatalf("ClearThreadGoal: %v", err)
 	}
-	if cleared, _, _ := svc.store.FindSession(sess.ID); cleared.Goal != nil {
-		t.Fatalf("expected local goal cleared, got %+v", cleared.Goal)
+	if cleared, _, _ := svc.store.FindSession(sess.ID); cleared.Schedulers.Goal != nil {
+		t.Fatalf("expected local goal cleared, got %+v", cleared.Schedulers.Goal)
 	}
 
 	// 8. Attachments Add / List / Owners / Remove
@@ -1034,7 +1034,7 @@ func TestBatch1RollbackUsesThreadRevertOnModernCodex0169(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, _, err := svc.store.UpdateSessionAny(zeroSess.ID, false, func(s *Session) bool {
-		s.ThreadID = "thr-zero"
+		s.SetActiveNativeThreadID("thr-zero")
 		return true
 	}); err != nil {
 		t.Fatal(err)
