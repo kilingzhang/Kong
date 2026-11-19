@@ -239,7 +239,7 @@ func (s *Service) startTurnWithScheduling(ctx context.Context, sessionID, prompt
 			}
 			if cmdRes.Handled {
 				if cmdRes.StopActiveRun {
-					_ = s.InterruptTurn(ctx, sessionID)
+					_ = s.interruptTurn(ctx, sessionID, false)
 				}
 				if strings.TrimSpace(cmdRes.StartPrompt) != "" {
 					nextOpts := opts
@@ -480,6 +480,8 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	}
 
 	// Lazily attach MCPGateway ONLY when schedulers are active AND at least one control tool is visible.
+	// On session reuse / in-session model switch, preserve the live Bearer token via TouchSession so
+	// long-lived ACP mcp-bridge / Claude HTTP clients never get HTTP 401 from token revocation on Turn 2+.
 	var (
 		mcpEndpoint  string
 		mcpToken     string
@@ -489,12 +491,21 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		if gw := s.Gateway(); gw != nil {
 			visibleTools = gw.VisibleTools(&sess)
 			if len(visibleTools) > 0 {
-				ep, tok, err := gw.AttachSession(&sess)
-				if err != nil {
-					return sess, "", fmt.Errorf("attach control mcp gateway: %w", err)
+				reusableTransition := decision.Kind == TransitionReuse || decision.Kind == TransitionSwitchModelInSession
+				if reuseEP, reuseTok, ok := s.liveAttachedMCP(sessionID); reusableTransition && ok {
+					mcpEndpoint = reuseEP
+					mcpToken = reuseTok
+					if toucher, ok := gw.(mcpSessionToucher); ok {
+						toucher.TouchSession(sessionID)
+					}
+				} else {
+					ep, tok, err := gw.AttachSession(&sess)
+					if err != nil {
+						return sess, "", fmt.Errorf("attach control mcp gateway: %w", err)
+					}
+					mcpEndpoint = ep
+					mcpToken = tok
 				}
-				mcpEndpoint = ep
-				mcpToken = tok
 			}
 		}
 	}
@@ -564,22 +575,54 @@ func isSharedCodexDriver(drv ProviderDriver) bool {
 	return ok && sc.UsesSharedServiceProcess()
 }
 
+type mcpSessionToucher interface {
+	TouchSession(sessionID string)
+}
+
+func (s *Service) liveAttachedMCP(sessionID string) (endpoint, token string, ok bool) {
+	s.providerMu.Lock()
+	managed := s.providerSessions[sessionID]
+	var ps ProviderSession
+	if managed != nil && managed.mcpAttached && managed.mcpEndpoint != "" && managed.mcpToken != "" {
+		ps = managed.ps
+		endpoint = managed.mcpEndpoint
+		token = managed.mcpToken
+	}
+	s.providerMu.Unlock()
+	if ps == nil || !ps.Alive() {
+		return "", "", false
+	}
+	return endpoint, token, true
+}
+
 func (s *Service) liveSessionSnapshot(sessionID string, sess Session) LiveSessionSnapshot {
 	s.providerMu.Lock()
 	managed := s.providerSessions[sessionID]
+	var (
+		ps          ProviderSession
+		model       string
+		effort      string
+		serviceTier string
+	)
+	if managed != nil {
+		ps = managed.ps
+		model = managed.model
+		effort = managed.effort
+		serviceTier = managed.serviceTier
+	}
 	s.providerMu.Unlock()
-	if managed != nil && managed.ps != nil && managed.ps.Alive() {
+	if ps != nil && ps.Alive() {
 		return LiveSessionSnapshot{
 			Active:             true,
-			Driver:             managed.ps.Driver(),
-			ProviderInstanceID: managed.ps.ProviderInstanceID(),
-			ServerID:           managed.ps.ServerID(),
-			NativeThreadID:     managed.ps.NativeThreadID(),
-			Cwd:                managed.ps.Cwd(),
-			RuntimeMode:        managed.ps.RuntimeMode(),
-			Model:              firstNonEmptyString(managed.ps.CurrentModel(), managed.model),
-			Effort:             firstNonEmptyString(managed.ps.CurrentEffort(), managed.effort),
-			ServiceTier:        managed.serviceTier,
+			Driver:             ps.Driver(),
+			ProviderInstanceID: ps.ProviderInstanceID(),
+			ServerID:           ps.ServerID(),
+			NativeThreadID:     ps.NativeThreadID(),
+			Cwd:                ps.Cwd(),
+			RuntimeMode:        ps.RuntimeMode(),
+			Model:              firstNonEmptyString(ps.CurrentModel(), model),
+			Effort:             firstNonEmptyString(ps.CurrentEffort(), effort),
+			ServiceTier:        serviceTier,
 		}
 	}
 	return LiveSessionSnapshot{Active: false}
@@ -670,18 +713,31 @@ func (s *Service) startProviderDriverTurn(
 		}, nil
 	}
 
+	attachLiveMCPIfNeeded := func(target *managedProviderSession) {
+		if target == nil || len(visibleTools) == 0 || mcpEndpoint == "" || mcpToken == "" {
+			return
+		}
+		s.providerMu.Lock()
+		needsAttach := !target.mcpAttached || target.mcpEndpoint != mcpEndpoint || target.mcpToken != mcpToken
+		ps := target.ps
+		s.providerMu.Unlock()
+		if !needsAttach || ps == nil {
+			return
+		}
+		if attachErr := ps.AttachMCP(ctx, mcpEndpoint, mcpToken); attachErr == nil {
+			s.providerMu.Lock()
+			target.mcpAttached = true
+			target.mcpEndpoint = mcpEndpoint
+			target.mcpToken = mcpToken
+			s.providerMu.Unlock()
+		}
+	}
+
 	switch decision.Kind {
 	case TransitionReuse:
 		if existing != nil && existing.ps != nil && existing.ps.Alive() {
 			managed = existing
-			if len(visibleTools) > 0 && mcpEndpoint != "" && mcpToken != "" &&
-				(!managed.mcpAttached || managed.mcpEndpoint != mcpEndpoint || managed.mcpToken != mcpToken) {
-				if attachErr := managed.ps.AttachMCP(ctx, mcpEndpoint, mcpToken); attachErr == nil {
-					managed.mcpAttached = true
-					managed.mcpEndpoint = mcpEndpoint
-					managed.mcpToken = mcpToken
-				}
-			}
+			attachLiveMCPIfNeeded(managed)
 		} else {
 			managed, err = openFreshOrResume(decision.ResumeNativeThreadID)
 		}
@@ -690,17 +746,12 @@ func (s *Service) startProviderDriverTurn(
 		if existing != nil && existing.ps != nil && existing.ps.Alive() {
 			if swErr := existing.ps.SwitchModelInSession(ctx, effProfile.Model, effProfile.Effort, effProfile.ServiceTier); swErr == nil {
 				managed = existing
+				s.providerMu.Lock()
 				managed.model = effProfile.Model
 				managed.effort = effProfile.Effort
 				managed.serviceTier = effProfile.ServiceTier
-				if len(visibleTools) > 0 && mcpEndpoint != "" && mcpToken != "" &&
-					(!managed.mcpAttached || managed.mcpEndpoint != mcpEndpoint || managed.mcpToken != mcpToken) {
-					if attachErr := managed.ps.AttachMCP(ctx, mcpEndpoint, mcpToken); attachErr == nil {
-						managed.mcpAttached = true
-						managed.mcpEndpoint = mcpEndpoint
-						managed.mcpToken = mcpToken
-					}
-				}
+				s.providerMu.Unlock()
+				attachLiveMCPIfNeeded(managed)
 			} else {
 				managed, err = openFreshOrResume(decision.ResumeNativeThreadID)
 			}
@@ -1070,9 +1121,6 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 			}
 		}
 		s.schedMu.Unlock()
-	}
-	if step.Kind == StepKindControlTool && strings.TrimSpace(step.ToolName) != "" {
-		s.RecordControlSignal(sid, step.ToolName, nil)
 	}
 
 	sess, _, ok := s.store.FindSession(sid)
@@ -1507,8 +1555,20 @@ func (s *Service) interruptLiveProviderSession(ctx context.Context, sessionID st
 func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, opts StartTurnOptions) (Session, string, bool, bool, error) {
 	s.providerMu.Lock()
 	managed := s.providerSessions[sess.ID]
+	var (
+		ps          ProviderSession
+		model       string
+		effort      string
+		serviceTier string
+	)
+	if managed != nil {
+		ps = managed.ps
+		model = managed.model
+		effort = managed.effort
+		serviceTier = managed.serviceTier
+	}
 	s.providerMu.Unlock()
-	if managed == nil || managed.ps == nil || !managed.ps.Alive() {
+	if ps == nil || !ps.Alive() {
 		return Session{}, "", false, false, nil
 	}
 	expectedTurnID := s.activeTurn(sess.ID)
@@ -1525,16 +1585,16 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 		SessionID:   sess.ID,
 		TurnIDHint:  expectedTurnID,
 		Prompt:      opts.Prompt,
-		Model:       firstNonEmptyString(opts.Model, managed.model),
-		Effort:      firstNonEmptyString(opts.ReasoningEffort, managed.effort),
-		ServiceTier: firstNonEmptyString(opts.ServiceTier, managed.serviceTier),
+		Model:       firstNonEmptyString(opts.Model, model),
+		Effort:      firstNonEmptyString(opts.ReasoningEffort, effort),
+		ServiceTier: firstNonEmptyString(opts.ServiceTier, serviceTier),
 		RuntimeMode: NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode)),
 		Attachments: cleanAttachments,
 		Media:       cleanMedia,
 		Skills:      cleanSkills,
 		Mentions:    cleanMentions,
 	}
-	turnID, steered, err := managed.ps.SteerTurn(ctx, req)
+	turnID, steered, err := ps.SteerTurn(ctx, req)
 	if err != nil {
 		return Session{}, "", false, true, err
 	}

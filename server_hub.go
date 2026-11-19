@@ -1886,7 +1886,7 @@ func qualifyMapEntityIDs(sid string, m map[string]any, parentKey string) {
 		switch tv := v.(type) {
 		case string:
 			switch k {
-			case "session_id", "sessionId", "subagent_session_id", "subagentSessionId", "project_id", "projectId", "forked_from_id", "forkedFromId", "parent_session_id", "parentSessionId", "origin_session_id", "originSessionId", "target_session_id", "targetSessionId", "merge_back_source_session_id":
+			case "session_id", "sessionId", "subagent_session_id", "subagentSessionId", "sender_session_id", "project_id", "projectId", "forked_from_id", "forkedFromId", "parent_session_id", "parentSessionId", "origin_session_id", "originSessionId", "target_session_id", "targetSessionId", "merge_back_source_session_id":
 				if tv != "" {
 					m[k] = qualifyServerEntityID(sid, tv)
 				}

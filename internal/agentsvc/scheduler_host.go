@@ -170,9 +170,6 @@ func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionO
 	if err != nil {
 		return Session{}, err
 	}
-	if gw := s.Gateway(); gw != nil && !allSchedulersNil(&child) && len(gw.VisibleTools(&child)) > 0 {
-		_, _, _ = gw.AttachSession(&child)
-	}
 	s.notifyIndexChanged(s.withPendingCounts(snap))
 	return child, nil
 }

@@ -1155,8 +1155,16 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		})
 
 	case "agent.profile.upsert":
+		var wrapped struct {
+			Profile *agentsvc.ExecutionProfile `json:"profile"`
+		}
 		var in agentsvc.ExecutionProfile
-		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ID) == "" {
+		if err := json.Unmarshal(payload, &wrapped); err == nil && wrapped.Profile != nil {
+			in = *wrapped.Profile
+		} else if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
+		}
+		if strings.TrimSpace(in.ID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "id is required")
 		}
 		prof, snap, err := s.agent.UpsertProfile(in)

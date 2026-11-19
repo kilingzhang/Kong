@@ -1761,12 +1761,18 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 	if err := cmd.Start(); err != nil {
 		return nil, "", err
 	}
-	defer func() {
-		if cmd.Process != nil {
+	waited := false
+	finishCmd := func(kill bool) {
+		if waited {
+			return
+		}
+		waited = true
+		if kill && cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
 		_ = cmd.Wait()
-	}()
+	}
+	defer finishCmd(true)
 
 	if clientVersion == "" {
 		clientVersion = "0.2.9"
@@ -1790,6 +1796,8 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 	}
 	reqBytes, _ := json.Marshal(initReq)
 	if _, err := stdinPipe.Write(append(reqBytes, '\n')); err != nil {
+		_ = stdinPipe.Close()
+		finishCmd(true)
 		return nil, stderrBuf.Tail(), err
 	}
 
@@ -1821,9 +1829,14 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 
 	select {
 	case <-ctx.Done():
+		_ = stdinPipe.Close()
+		finishCmd(true)
 		return nil, stderrBuf.Tail(), ctx.Err()
 	case r := <-resCh:
 		_ = stdinPipe.Close()
+		// When stdout hit EOF/error, let cmd.Wait flush os/exec's stderr copy goroutine
+		// before reading stderrBuf.Tail() (bounded by CommandContext's deadline).
+		finishCmd(r.err == nil)
 		return r.resp, stderrBuf.Tail(), r.err
 	}
 }

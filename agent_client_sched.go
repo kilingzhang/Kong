@@ -296,7 +296,9 @@ func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProf
 			Profile agentsvc.ExecutionProfile `json:"profile"`
 			Index   agentsvc.IndexSnapshot    `json:"index"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.profile.upsert", profile, &out)
+		_, err := a.callAgentRPC(ctx, sid, "agent.profile.upsert", map[string]any{
+			"profile": profile,
+		}, &out)
 		a.agentRunMain(func() {
 			if a.serverGenFor(sid) != gen {
 				return

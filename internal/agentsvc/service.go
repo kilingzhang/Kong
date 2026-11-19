@@ -1038,6 +1038,10 @@ func (s *Service) startCodexTurn(
 
 // InterruptTurn cancels the currently running turn and any open blocking requests for sessionID, if any.
 func (s *Service) InterruptTurn(ctx context.Context, sessionID string) error {
+	return s.interruptTurn(ctx, sessionID, true)
+}
+
+func (s *Service) interruptTurn(ctx context.Context, sessionID string, pauseGoal bool) error {
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return ErrSessionNotFound
@@ -1045,10 +1049,10 @@ func (s *Service) InterruptTurn(ctx context.Context, sessionID string) error {
 	if sess.IsSubagent() {
 		return s.interruptSubagentChild(ctx, sess)
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
-		return s.interruptAntigravityTurn(ctx, sess)
-	}
 	pauseActiveGoal := func() {
+		if !pauseGoal {
+			return
+		}
 		if sess.Schedulers.Goal == nil || NormalizeThreadGoalStatus(sess.Schedulers.Goal.Status) != "active" {
 			return
 		}
@@ -1076,6 +1080,11 @@ func (s *Service) InterruptTurn(ctx context.Context, sessionID string) error {
 		}
 	}
 	if handled, err := s.interruptLiveProviderSession(ctx, sessionID); handled {
+		pauseActiveGoal()
+		return err
+	}
+	if sess.EffectiveEngine() == EngineAntigravity {
+		err := s.interruptAntigravityTurn(ctx, sess)
 		pauseActiveGoal()
 		return err
 	}
@@ -1118,7 +1127,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 	if !ok {
 		return HydrateResult{}, ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
+	if sess.EffectiveEngine() == EngineAntigravity && !s.hasLiveProviderSession(sessionID) {
 		return s.hydrateAntigravitySession(ctx, sess)
 	}
 	sess.PendingCount = s.pendingCountForSession(sessionID)

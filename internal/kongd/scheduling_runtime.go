@@ -477,30 +477,53 @@ type SwarmBoardDeltaNotification struct {
 	Delta     agentsvc.SwarmBoardDelta `json:"delta"`
 }
 
-func (s *Server) emitDirtyCheckedSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {
-	if sessionID == "" || strings.TrimSpace(delta.SwarmID) == "" {
-		return
-	}
+func marshalBoundedSwarmBoardDeltaNotification(sessionID string, delta agentsvc.SwarmBoardDelta) (SwarmBoardDeltaNotification, []byte, bool) {
 	notif := SwarmBoardDeltaNotification{
 		SessionID: sessionID,
 		Delta:     delta,
 	}
 	raw, err := json.Marshal(notif)
 	if err != nil {
-		return
+		return SwarmBoardDeltaNotification{}, nil, false
 	}
-	// Enforce strict <= 32 KiB per-frame wire ceiling on streamed board delta notifications.
-	if len(raw) > swarm.MaxBoardDeltaBytes {
-		trimmed := delta
-		trimmed.Messages = nil
-		if len(delta.Messages) > 0 {
-			trimmed.HasMore = true
+	if len(raw) <= swarm.MaxBoardDeltaBytes {
+		return notif, raw, true
+	}
+
+	// Enforce strict <= 32 KiB per-frame wire ceiling by popping trailing messages one by one,
+	// setting HasMore=true and recomputing LastSeq from the last retained message (or 0 if none fit)
+	// so the client cursor never skips dropped messages.
+	trimmed := delta
+	if len(delta.Messages) > 0 {
+		trimmed.Messages = append([]agentsvc.SwarmBoardMessage(nil), delta.Messages...)
+	}
+	for len(raw) > swarm.MaxBoardDeltaBytes && len(trimmed.Messages) > 0 {
+		trimmed.Messages = trimmed.Messages[:len(trimmed.Messages)-1]
+		trimmed.HasMore = true
+		if len(trimmed.Messages) > 0 {
+			trimmed.LastSeq = trimmed.Messages[len(trimmed.Messages)-1].Seq
+		} else {
+			trimmed.LastSeq = 0
 		}
 		notif.Delta = trimmed
 		raw, err = json.Marshal(notif)
-		if err != nil || len(raw) > swarm.MaxBoardDeltaBytes {
-			return
+		if err != nil {
+			return SwarmBoardDeltaNotification{}, nil, false
 		}
+	}
+	if len(raw) > swarm.MaxBoardDeltaBytes {
+		return SwarmBoardDeltaNotification{}, nil, false
+	}
+	return notif, raw, true
+}
+
+func (s *Server) emitDirtyCheckedSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {
+	if sessionID == "" || strings.TrimSpace(delta.SwarmID) == "" {
+		return
+	}
+	_, raw, ok := marshalBoundedSwarmBoardDeltaNotification(sessionID, delta)
+	if !ok {
+		return
 	}
 
 	digest := sha256.Sum256(raw)

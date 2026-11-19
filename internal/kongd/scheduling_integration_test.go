@@ -164,17 +164,19 @@ func (d *scriptedMockDriver) AllSessionsClosed() bool {
 }
 
 type scriptedMockSession struct {
-	driver      *scriptedMockDriver
-	cfg         agentsvc.ProviderSessionConfig
-	nativeTID   string
-	mu          sync.Mutex
-	model       string
-	effort      string
-	serviceTier string
-	mcpURL      string
-	mcpToken    string
-	alive       bool
-	interrupted bool
+	driver         *scriptedMockDriver
+	cfg            agentsvc.ProviderSessionConfig
+	nativeTID      string
+	mu             sync.Mutex
+	model          string
+	effort         string
+	serviceTier    string
+	mcpURL         string
+	mcpToken       string
+	alive          bool
+	interrupted    bool
+	steeredPrompts []string
+	interruptCount int
 }
 
 func (s *scriptedMockSession) Driver() string             { return s.driver.name }
@@ -338,14 +340,30 @@ func (s *scriptedMockSession) RequestApproval(ctx context.Context, req agentsvc.
 }
 
 func (s *scriptedMockSession) SteerTurn(_ context.Context, req agentsvc.ProviderTurnRequest) (string, bool, error) {
+	s.mu.Lock()
+	s.steeredPrompts = append(s.steeredPrompts, req.Prompt)
+	s.mu.Unlock()
 	return req.TurnIDHint, true, nil
 }
 
 func (s *scriptedMockSession) InterruptTurn(context.Context, string) error {
 	s.mu.Lock()
 	s.interrupted = true
+	s.interruptCount++
 	s.mu.Unlock()
 	return nil
+}
+
+func (s *scriptedMockSession) SteeredPrompts() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.steeredPrompts)
+}
+
+func (s *scriptedMockSession) InterruptCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.interruptCount
 }
 
 func (s *scriptedMockSession) ForkSession(context.Context, agentsvc.ProviderForkOptions) (string, error) {
@@ -1798,12 +1816,46 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 	var (
 		execStarted        = make(chan struct{}, 1)
 		execRelease        = make(chan struct{})
+		goalGateMu         sync.Mutex
+		goalGate           = make(chan struct{})
+		goalTurnEntered    = make(chan struct{}, 4)
 		interjectReviewSaw = make(chan *agentsvc.HandoffBundle, 1)
 		plannerStep        atomic.Int32
 	)
+	resetGoalGate := func() {
+		goalGateMu.Lock()
+		goalGate = make(chan struct{})
+		goalGateMu.Unlock()
+	}
+	releaseGoalGate := func() {
+		goalGateMu.Lock()
+		ch := goalGate
+		select {
+		case <-ch:
+		default:
+			close(ch)
+		}
+		goalGateMu.Unlock()
+	}
 
-	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(_ context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
+	claudeDrv := newScriptedMockDriver(agentsvc.DriverClaude, func(ctx context.Context, ps *scriptedMockSession, req agentsvc.ProviderTurnRequest, turnID string) {
 		mcpURL, mcpTok := ps.MCPCredentials()
+		if strings.Contains(req.Prompt, "Ship cross-engine feature") || strings.Contains(strings.Join(req.AppendContext, "\n"), "Ship cross-engine feature") {
+			select {
+			case goalTurnEntered <- struct{}{}:
+			default:
+			}
+			goalGateMu.Lock()
+			ch := goalGate
+			goalGateMu.Unlock()
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				return
+			}
+			ps.CompleteTurn(turnID, "completed", "goal step ok", "")
+			return
+		}
 		if mcpURL != "" && mcpTok != "" && strings.Contains(req.Prompt, "Build feature via orchestrator") {
 			if plannerStep.Add(1) == 1 {
 				_, _ = postControlMCP(t, mcpURL, mcpTok, "tools/call", map[string]any{
@@ -1864,13 +1916,15 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 		ID:                 "custom-auditor",
 		Driver:             agentsvc.DriverClaude,
 		ProviderInstanceID: "claude:default",
+		ServerID:           "host:linux-gpu",
 		Model:              "claude-opus-4-6",
 		Effort:             "high",
 		PreferHeteroAuthor: true,
 		FailoverChain:      []string{agentsvc.ProfileSlotExecutor},
 	}
-	if apiErr := callRPCJSON(t, srv, "agent.profile.upsert", customProf, nil); apiErr != nil {
-		t.Fatalf("agent.profile.upsert: %v", apiErr)
+	// Verify wrapped {"profile": ...} payload preserves ServerID (used by multi-host routeAgentRPC).
+	if apiErr := callRPCJSON(t, srv, "agent.profile.upsert", map[string]any{"profile": customProf}, nil); apiErr != nil {
+		t.Fatalf("agent.profile.upsert (wrapped): %v", apiErr)
 	}
 	var afterUpsert struct {
 		Profiles []agentsvc.ExecutionProfile `json:"profiles"`
@@ -1882,13 +1936,18 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 	for _, p := range afterUpsert.Profiles {
 		if p.ID == "custom-auditor" {
 			foundCustom = true
-			if !p.PreferHeteroAuthor || len(p.FailoverChain) != 1 || p.FailoverChain[0] != agentsvc.ProfileSlotExecutor {
+			if p.ServerID != "host:linux-gpu" || !p.PreferHeteroAuthor || len(p.FailoverChain) != 1 || p.FailoverChain[0] != agentsvc.ProfileSlotExecutor {
 				t.Fatalf("custom profile fields lost on round-trip: %+v", p)
 			}
 		}
 	}
 	if !foundCustom {
 		t.Fatal("expected custom-auditor profile after upsert")
+	}
+	// Verify backwards-compatible flat ExecutionProfile payload also works.
+	customProf.Effort = "medium"
+	if apiErr := callRPCJSON(t, srv, "agent.profile.upsert", customProf, nil); apiErr != nil {
+		t.Fatalf("agent.profile.upsert (flat): %v", apiErr)
 	}
 	if apiErr := callRPCJSON(t, srv, "agent.profile.delete", map[string]any{"id": "custom-auditor"}, nil); apiErr != nil {
 		t.Fatalf("agent.profile.delete: %v", apiErr)
@@ -1934,13 +1993,24 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 	}, nil); apiErr != nil {
 		t.Fatalf("/goal set: %v", apiErr)
 	}
-	waitForCondition(t, 3*time.Second, "goal active after /goal slash command", func() bool {
-		c, _, ok := srv.agent.FindSession(sid)
-		return ok && c.Schedulers.Goal != nil && c.Schedulers.Goal.Objective == "Ship cross-engine feature"
-	})
+	select {
+	case <-goalTurnEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for /goal turn to start")
+	}
+	// Regression (Finding 1): /goal <obj> MUST keep Goal.Status == "active" (never immediately paused by StopActiveRun).
+	cur, _, _ = srv.agent.FindSession(sid)
+	if cur.Schedulers.Goal == nil || cur.Schedulers.Goal.Objective != "Ship cross-engine feature" || cur.Schedulers.Goal.Status != "active" {
+		t.Fatalf("expected active goal immediately after /goal <obj>, got %+v", cur.Schedulers.Goal)
+	}
 	if apiErr := callRPCJSON(t, srv, "agent.goal.pause", map[string]any{"session_id": sid, "reason": "user pause"}, nil); apiErr != nil {
 		t.Fatalf("agent.goal.pause: %v", apiErr)
 	}
+	releaseGoalGate()
+	waitForCondition(t, 3*time.Second, "session idle after goal pause", func() bool {
+		c, _, ok := srv.agent.FindSession(sid)
+		return ok && c.Status == "idle"
+	})
 	var goalStatus struct {
 		Goal *agentsvc.GoalState `json:"goal"`
 	}
@@ -1950,9 +2020,27 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 	if goalStatus.Goal == nil || goalStatus.Goal.Status != "paused" {
 		t.Fatalf("expected paused goal, got %+v", goalStatus.Goal)
 	}
+	// Regression (Finding 1): /goal resume MUST keep Goal.Status == "active" (never immediately re-paused).
+	resetGoalGate()
+	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
+		"session_id": sid,
+		"prompt":     "/goal resume",
+	}, nil); apiErr != nil {
+		t.Fatalf("/goal resume: %v", apiErr)
+	}
+	select {
+	case <-goalTurnEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for /goal resume turn to start")
+	}
+	cur, _, _ = srv.agent.FindSession(sid)
+	if cur.Schedulers.Goal == nil || cur.Schedulers.Goal.Status != "active" {
+		t.Fatalf("expected active goal immediately after /goal resume, got %+v", cur.Schedulers.Goal)
+	}
 	if apiErr := callRPCJSON(t, srv, "agent.goal.clear", map[string]any{"session_id": sid}, nil); apiErr != nil {
 		t.Fatalf("agent.goal.clear: %v", apiErr)
 	}
+	releaseGoalGate()
 	waitForCondition(t, 3*time.Second, "session idle before /swarm", func() bool {
 		c, _, ok := srv.agent.FindSession(sid)
 		return ok && c.Status == "idle"
@@ -2039,5 +2127,298 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 	case <-time.After(5 * time.Second):
 		cur, _, _ = srv.agent.FindSession(sid)
 		t.Fatalf("timed out waiting for plan_review after user interjection; status=%s orc=%+v", cur.Status, cur.Schedulers.Orchestrator)
+	}
+}
+
+// --- Regression Suite 7: Reused Session Preserves Live MCP Token & Unverified StepKindControlTool ---
+
+func TestSchedulingIntegration_ReusedSessionPreservesLiveMCPTokenAndIgnoresUnverifiedControlStep(t *testing.T) {
+	var (
+		turnNum    atomic.Int32
+		turn1URL   string
+		turn1Tok   string
+		tokMu      sync.Mutex
+		turn2OK    atomic.Bool
+		turn3OK    atomic.Bool
+		goalDoneCh = make(chan struct{}, 1)
+	)
+
+	acpDrv := newScriptedMockDriver(agentsvc.DriverACP, func(_ context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+		n := turnNum.Add(1)
+		ep, tok := ps.MCPCredentials()
+		switch n {
+		case 1:
+			tokMu.Lock()
+			turn1URL = ep
+			turn1Tok = tok
+			tokMu.Unlock()
+			if status, _ := postControlMCP(t, ep, tok, "tools/list", nil); status != http.StatusOK {
+				ps.CompleteTurn(turnID, "failed", "", fmt.Sprintf("turn 1 tools/list HTTP %d", status))
+				return
+			}
+			// Regression (Finding 7): emitting an unverified StepKindControlTool("goal_complete")
+			// WITHOUT a verified ctrlmcp call must NOT mark outcome.GoalCompleted=true or silence Goal Guard [32]!
+			ps.EmitStep(agentsvc.StepEvent{
+				TurnID:   turnID,
+				ItemID:   "spoof-goal-complete",
+				Kind:     agentsvc.StepKindControlTool,
+				ToolName: ctrlmcp.ToolGoalComplete,
+			})
+			ps.CompleteTurn(turnID, "completed", "turn 1 finished without verified goal_complete", "")
+
+		case 2:
+			// Turn 2 is driven by Goal Guard [32] on the REUSED ACP session (TransitionReuse).
+			// Regression (Finding 2): Turn 1's original Bearer token MUST still be valid (HTTP 200, NOT HTTP 401!).
+			tokMu.Lock()
+			origURL, origTok := turn1URL, turn1Tok
+			tokMu.Unlock()
+			if origTok == "" || tok != origTok {
+				ps.CompleteTurn(turnID, "failed", "", fmt.Sprintf("expected reused MCP token %q, got %q", origTok, tok))
+				return
+			}
+			if status, _ := postControlMCP(t, origURL, origTok, "tools/list", nil); status != http.StatusOK {
+				ps.CompleteTurn(turnID, "failed", "", fmt.Sprintf("turn 2 with turn 1 token got HTTP %d", status))
+				return
+			}
+			turn2OK.Store(true)
+			ps.CompleteTurn(turnID, "completed", "turn 2 verified reused token", "")
+
+		default:
+			// Turn 3: verify Turn 1 token STILL works on tools/call goal_complete!
+			tokMu.Lock()
+			origURL, origTok := turn1URL, turn1Tok
+			tokMu.Unlock()
+			status, _ := postControlMCP(t, origURL, origTok, "tools/call", map[string]any{
+				"name": ctrlmcp.ToolGoalComplete,
+				"arguments": map[string]any{
+					"summary":  "Token preserved across turns",
+					"evidence": "tools/list + goal_complete succeeded with Turn 1 Bearer token",
+				},
+			})
+			if status == http.StatusOK {
+				turn3OK.Store(true)
+			}
+			ps.CompleteTurn(turnID, "completed", "done", "")
+			select {
+			case goalDoneCh <- struct{}{}:
+			default:
+			}
+		}
+	})
+
+	scrubLiveKongEnv(t)
+	stateDir := t.TempDir()
+	projDir := t.TempDir()
+	srv, err := NewServer(Config{
+		StateDir:       stateDir,
+		SocketPath:     filepath.Join(stateDir, "s.sock"),
+		AllowAnonymous: true,
+		AgentDrivers: map[string]agentsvc.ProviderDriver{
+			agentsvc.DriverACP: acpDrv,
+		},
+		WorktreeManager: newMockWorktreeManager(t.TempDir()),
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.agent.Close() })
+
+	proj, _, err := srv.agent.AddProject("acp-token-test", projDir)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	var createResp struct {
+		Session agentsvc.Session `json:"session"`
+	}
+	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
+		"project_id": proj.ID,
+		"engine":     agentsvc.EngineAntigravity,
+		"model":      "gemini-2.5-pro",
+	}, &createResp); apiErr != nil {
+		t.Fatalf("create acp session: %v", apiErr)
+	}
+	sid := createResp.Session.ID
+
+	if apiErr := callRPCJSON(t, srv, "agent.goal.set", map[string]any{
+		"session_id": sid,
+		"objective":  "Verify reused MCP token survives across turns",
+		"max_turns":  5,
+		"start_turn": true,
+	}, nil); apiErr != nil {
+		t.Fatalf("agent.goal.set: %v", apiErr)
+	}
+
+	select {
+	case <-goalDoneCh:
+	case <-time.After(5 * time.Second):
+		cur, _, _ := srv.agent.FindSession(sid)
+		t.Fatalf("timed out waiting for Goal completion across reused ACP session; turns=%d status=%s goal=%+v err=%q",
+			turnNum.Load(), cur.Status, cur.Schedulers.Goal, cur.LastError)
+	}
+	if !turn2OK.Load() || !turn3OK.Load() {
+		t.Fatalf("expected reused Turn 1 Bearer token valid on Turn 2 and Turn 3: turn2=%v turn3=%v", turn2OK.Load(), turn3OK.Load())
+	}
+	if opens := acpDrv.OpenConfigs(); len(opens) != 1 {
+		t.Fatalf("expected single reused ACP OpenSession across 3 turns, got %d", len(opens))
+	}
+}
+
+// --- Regression Suite 8: Bounded SwarmBoardDelta Notification Envelope Trimming ---
+
+func TestMarshalBoundedSwarmBoardDeltaNotification_PopsTrailingWithoutSkippingSeq(t *testing.T) {
+	chunk := strings.Repeat("Z", 7*1024)
+	msgs := make([]agentsvc.SwarmBoardMessage, 0, 5)
+	for i := 1; i <= 5; i++ {
+		msgs = append(msgs, agentsvc.SwarmBoardMessage{
+			Seq:    int64(i),
+			Sender: "worker-1",
+			Text:   fmt.Sprintf("msg-%d %s", i, chunk),
+		})
+	}
+	delta := agentsvc.SwarmBoardDelta{
+		SwarmID:  "swarm-trim-1",
+		LastSeq:  5,
+		HasMore:  false,
+		Messages: msgs,
+	}
+
+	notif, raw, ok := marshalBoundedSwarmBoardDeltaNotification("sess-coord", delta)
+	if !ok {
+		t.Fatal("expected marshalBoundedSwarmBoardDeltaNotification to succeed")
+	}
+	if len(raw) > swarm.MaxBoardDeltaBytes {
+		t.Fatalf("marshaled notification exceeded 32 KiB cap: %d > %d", len(raw), swarm.MaxBoardDeltaBytes)
+	}
+	if len(notif.Delta.Messages) == 0 || len(notif.Delta.Messages) >= len(msgs) {
+		t.Fatalf("expected trailing messages popped (preserving leading ones), got %d of %d", len(notif.Delta.Messages), len(msgs))
+	}
+	if !notif.Delta.HasMore {
+		t.Fatal("expected HasMore=true when trailing messages were popped")
+	}
+	wantLastSeq := notif.Delta.Messages[len(notif.Delta.Messages)-1].Seq
+	if notif.Delta.LastSeq != wantLastSeq || notif.Delta.LastSeq >= 5 {
+		t.Fatalf("expected LastSeq recomputed to last retained message seq (%d < 5), got %d", wantLastSeq, notif.Delta.LastSeq)
+	}
+
+	// Single oversized message (> 32 KiB) must drop cleanly with LastSeq=0 and HasMore=true so cursor never skips it.
+	oversized := agentsvc.SwarmBoardDelta{
+		SwarmID: "swarm-trim-2",
+		LastSeq: 9,
+		Messages: []agentsvc.SwarmBoardMessage{
+			{Seq: 9, Sender: "worker-1", Text: strings.Repeat("Q", swarm.MaxBoardDeltaBytes+1024)},
+		},
+	}
+	notif2, raw2, ok2 := marshalBoundedSwarmBoardDeltaNotification("sess-coord", oversized)
+	if !ok2 || len(raw2) > swarm.MaxBoardDeltaBytes {
+		t.Fatalf("expected bounded fallback notification, ok=%v len=%d", ok2, len(raw2))
+	}
+	if len(notif2.Delta.Messages) != 0 || !notif2.Delta.HasMore || notif2.Delta.LastSeq != 0 {
+		t.Fatalf("expected empty messages + HasMore=true + LastSeq=0 for oversized single message, got %+v", notif2.Delta)
+	}
+}
+
+// --- Regression Suite 9: Live ACP Antigravity ProviderSession Interrupt, Steer & Hydrate ---
+
+func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHydrate(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+
+	acpDrv := newScriptedMockDriver(agentsvc.DriverACP, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return
+		}
+		ps.CompleteTurn(turnID, "interrupted", "", "")
+	})
+
+	scrubLiveKongEnv(t)
+	stateDir := t.TempDir()
+	projDir := t.TempDir()
+	srv, err := NewServer(Config{
+		StateDir:       stateDir,
+		SocketPath:     filepath.Join(stateDir, "s.sock"),
+		AllowAnonymous: true,
+		AgentDrivers: map[string]agentsvc.ProviderDriver{
+			agentsvc.DriverACP: acpDrv,
+		},
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(func() {
+		close(release)
+		_ = srv.agent.Close()
+	})
+
+	proj, _, err := srv.agent.AddProject("agy-live-acp", projDir)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	var createResp struct {
+		Session agentsvc.Session `json:"session"`
+	}
+	if apiErr := callRPCJSON(t, srv, "agent.session.create", map[string]any{
+		"project_id": proj.ID,
+		"engine":     agentsvc.EngineAntigravity,
+		"model":      "gemini-2.5-pro",
+	}, &createResp); apiErr != nil {
+		t.Fatalf("create antigravity session: %v", apiErr)
+	}
+	sid := createResp.Session.ID
+
+	if apiErr := callRPCJSON(t, srv, "agent.turn.start", map[string]any{
+		"session_id": sid,
+		"prompt":     "Long running ACP turn",
+	}, nil); apiErr != nil {
+		t.Fatalf("start ACP turn: %v", apiErr)
+	}
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for ACP turn to start")
+	}
+
+	// 1. HydrateSession must serve live state without falling into legacy Antigravity hydrator.
+	hyd, err := srv.agent.HydrateSession(context.Background(), sid)
+	if err != nil {
+		t.Fatalf("HydrateSession on live ACP Antigravity session failed: %v", err)
+	}
+	if hyd.Session.ID != sid || hyd.ActiveTurnID == "" {
+		t.Fatalf("unexpected hydrate result: %+v", hyd)
+	}
+
+	// 2. SteerTurnDetailed must dispatch to live ACP ProviderSession.SteerTurn.
+	_, _, steered, err := srv.agent.SteerTurnDetailed(context.Background(), agentsvc.StartTurnOptions{
+		SessionID: sid,
+		Prompt:    "Please focus on tests",
+	})
+	if err != nil || !steered {
+		t.Fatalf("SteerTurnDetailed on live ACP Antigravity session failed: steered=%v err=%v", steered, err)
+	}
+
+	// 3. InterruptTurn must dispatch to live ACP ProviderSession.InterruptTurn.
+	if err := srv.agent.InterruptTurn(context.Background(), sid); err != nil {
+		t.Fatalf("InterruptTurn on live ACP Antigravity session failed: %v", err)
+	}
+
+	acpDrv.mu.Lock()
+	var livePS *scriptedMockSession
+	if len(acpDrv.sessions) > 0 {
+		livePS = acpDrv.sessions[0]
+	}
+	acpDrv.mu.Unlock()
+	if livePS == nil {
+		t.Fatal("expected live ACP ProviderSession")
+	}
+	if prompts := livePS.SteeredPrompts(); len(prompts) != 1 || prompts[0] != "Please focus on tests" {
+		t.Fatalf("expected live ACP ProviderSession.SteerTurn invoked, got %v", prompts)
+	}
+	if livePS.InterruptCount() != 1 {
+		t.Fatalf("expected live ACP ProviderSession.InterruptTurn invoked once, got %d", livePS.InterruptCount())
 	}
 }
