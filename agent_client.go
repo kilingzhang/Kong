@@ -207,6 +207,9 @@ type agentSessionView struct {
 	schedulerEvents            []agentsvc.SchedulerEventMeta
 	swarmBoard                 *agentSwarmBoardView
 	swarmBoardUI               *swarmBoardUIState
+	swarmDeltaInFlight         bool
+	swarmDeltaRequestedZero    bool
+	swarmDeltaLastAfterSeq     int64
 	warnings                []string
 	modelReroute            string
 	promptSuggestion        *agentsvc.PromptSuggestion
@@ -1137,6 +1140,16 @@ func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 	for _, sess := range snap.Sessions {
 		sv := a.agent.ensureSessionView(sess.ID)
 		sv.status = sess.Status
+		sv.orchestrator = sess.Schedulers.Orchestrator.Clone()
+		if sv.orchestrator == nil || !sv.orchestrator.Enabled || !strings.EqualFold(sv.orchestrator.Phase, "execute") {
+			sv.orchestratorSoftGateNotice = ""
+		}
+		if sess.Schedulers.Goal != nil {
+			sv.goal = sess.Schedulers.Goal.Clone()
+		}
+		if sess.Schedulers.Swarm != nil && strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) != "" && sv.swarmBoard == nil && a.hasAttachedServerForSession(sess.ID) {
+			a.requestSwarmBoardDeltaOnce(sess.ID, sess.Schedulers.Swarm.SwarmID, 0)
+		}
 		if sess.Status != "" && sess.Status != "running" {
 			a.clearActivityIfPresent(agentWorkingActivityID(sess.ID))
 			sv.compacting = false
@@ -3093,6 +3106,16 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	sv.turnDiff = res.TurnDiff
 	a.syncTurnDiffPreviewPanes(res.Session.ID, res.TurnDiff)
 	sv.goal = cloneThreadGoal(res.Goal)
+	if sv.goal == nil && res.Session.Schedulers.Goal != nil {
+		sv.goal = res.Session.Schedulers.Goal.Clone()
+	}
+	sv.orchestrator = res.Session.Schedulers.Orchestrator.Clone()
+	if sv.orchestrator == nil || !sv.orchestrator.Enabled || !strings.EqualFold(sv.orchestrator.Phase, "execute") {
+		sv.orchestratorSoftGateNotice = ""
+	}
+	if res.Session.Schedulers.Swarm != nil && strings.TrimSpace(res.Session.Schedulers.Swarm.SwarmID) != "" && sv.swarmBoard == nil && a.hasAttachedServerForSession(res.Session.ID) {
+		a.requestSwarmBoardDeltaOnce(res.Session.ID, res.Session.Schedulers.Swarm.SwarmID, 0)
+	}
 	if len(res.Warnings) > 0 {
 		sv.warnings = append([]string(nil), res.Warnings...)
 	} else {

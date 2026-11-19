@@ -12,17 +12,20 @@ import (
 const newCustomProfileSentinel = "__new__"
 
 type executionProfilesSettingsState struct {
-	requestedInitial bool
-	editingID        string
-	draftID          string
-	draftDriver      string
-	draftProvider    string
-	draftModel       string
-	draftEffort      string
-	draftServiceTier string
-	draftHetero      bool
-	draftFailover    string
-	statusError      string
+	requestedInitial   bool
+	editingID          string
+	draftID            string
+	draftDriver        string
+	draftProvider      string
+	draftServerID      string
+	draftModel         string
+	draftEffort        string
+	draftServiceTier   string
+	draftDefaultSkills []string
+	draftAppendPrompt  string
+	draftHetero        bool
+	draftFailover      string
+	statusError        string
 }
 
 func defaultClientExecutionProfiles() []agentsvc.ExecutionProfile {
@@ -109,12 +112,15 @@ func (s *executionProfilesSettingsState) beginEdit(prof agentsvc.ExecutionProfil
 		s.draftDriver = agentsvc.DriverCodex
 	}
 	s.draftProvider = prof.ProviderInstanceID
+	s.draftServerID = prof.ServerID
 	s.draftModel = prof.Model
 	s.draftEffort = prof.Effort
 	s.draftServiceTier = prof.ServiceTier
 	if s.draftServiceTier == "" {
 		s.draftServiceTier = "standard"
 	}
+	s.draftDefaultSkills = slices.Clone(prof.DefaultSkills)
+	s.draftAppendPrompt = prof.AppendPrompt
 	s.draftHetero = prof.PreferHeteroAuthor
 	s.draftFailover = strings.Join(prof.FailoverChain, ", ")
 	s.statusError = ""
@@ -125,9 +131,12 @@ func (s *executionProfilesSettingsState) beginCreate() {
 	s.draftID = ""
 	s.draftDriver = agentsvc.DriverClaude
 	s.draftProvider = "claude:default"
+	s.draftServerID = ""
 	s.draftModel = "claude-sonnet-4-6"
 	s.draftEffort = "medium"
 	s.draftServiceTier = "standard"
+	s.draftDefaultSkills = nil
+	s.draftAppendPrompt = ""
 	s.draftHetero = false
 	s.draftFailover = agentsvc.ProfileSlotExecutor
 	s.statusError = ""
@@ -212,16 +221,19 @@ func (a *app) commitExecutionProfileDraft() {
 		id = ps.editingID
 	}
 	if id == "" {
-		ps.statusError = "Profile ID is required"
+		ps.statusError = a.msg().SchedProfilesErrorIDRequired()
 		return
 	}
 	prof := agentsvc.ExecutionProfile{
 		ID:                 id,
 		ProviderInstanceID: strings.TrimSpace(ps.draftProvider),
 		Driver:             strings.TrimSpace(ps.draftDriver),
+		ServerID:           strings.TrimSpace(ps.draftServerID),
 		Model:              strings.TrimSpace(ps.draftModel),
 		Effort:             strings.TrimSpace(ps.draftEffort),
 		ServiceTier:        strings.TrimSpace(ps.draftServiceTier),
+		DefaultSkills:      slices.Clone(ps.draftDefaultSkills),
+		AppendPrompt:       ps.draftAppendPrompt,
 		PreferHeteroAuthor: ps.draftHetero,
 		FailoverChain:      parseFailoverChainInput(ps.draftFailover),
 	}
@@ -320,7 +332,7 @@ func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.M
 			if prof.PreferHeteroAuthor {
 				ui.Box(c.Key("profile-hetero-badge-"+prof.ID)).Padding(2, 6).Radius(4).
 					Background(p.Accent.Alpha(0.14)).Children(func() {
-					ui.Text(c, "Hetero").FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+					ui.Text(c, tx.SchedProfilesHeteroBadge()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
 				})
 			}
 			editBtn := ui.Button(c.Key("profile-edit-"+prof.ID), tx.SchedProfilesEditAction()).
@@ -416,6 +428,16 @@ func (a *app) renderExecutionProfileEditor(c *ui.Context, p uiPalette, tx locale
 				Height(28).Grow(1).FontSize(12.5).Radius(6)
 		})
 
+		// Remote ServerID (shown when Remote engine is selected or ServerID is configured).
+		if strings.EqualFold(ps.draftDriver, agentsvc.DriverRemote) || strings.TrimSpace(ps.draftServerID) != "" {
+			ui.Row(c.Key("profile-edit-server-row")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tx.SchedProfilesFieldServerID()).FontSize(12).TextColor(p.Muted).Width(116)
+				ui.TextInput(c.Key("profile-edit-server-input"), &ps.draftServerID).
+					Placeholder(tx.SchedProfilesFieldServerIDPlaceholder()).
+					Height(28).Grow(1).FontSize(12.5).Radius(6)
+			})
+		}
+
 		// Model.
 		ui.Row(c.Key("profile-edit-model-row")).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.SchedProfilesFieldModel()).FontSize(12).TextColor(p.Muted).Width(116)
@@ -430,12 +452,14 @@ func (a *app) renderExecutionProfileEditor(c *ui.Context, p uiPalette, tx locale
 			efforts := []string{"", "low", "medium", "high", "xhigh", "max"}
 			ui.Row(c.Key("profile-edit-effort-opts")).Gap(4).Children(func() {
 				for _, ef := range efforts {
+					keyName := ef
 					label := ef
 					if label == "" {
-						label = "auto"
+						keyName = "auto"
+						label = tx.SchedProfilesEffortAuto()
 					}
 					active := strings.EqualFold(ps.draftEffort, ef)
-					btn := ui.ButtonBase(c.Key("profile-effort-"+label)).
+					btn := ui.ButtonBase(c.Key("profile-effort-"+keyName)).
 						Height(24).Padding(0, 8).Radius(5).Center().Label(label).AccessSelected(active)
 					if active {
 						btn.Background(p.Accent.Alpha(0.18)).Border(1, p.Accent.Alpha(0.5))

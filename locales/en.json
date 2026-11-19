@@ -4595,5 +4595,11 @@
   "swarmBoardScreenshotsTitle": "Screenshots",
   "swarmBoardSliderBefore": "Before",
   "swarmBoardSliderAfter": "After",
-  "swarmBoardSliderCompare": "Drag to compare"
+  "swarmBoardSliderCompare": "Drag to compare",
+  "swarmBoardLoadMore": "Load more messages",
+  "schedProfilesErrorIDRequired": "Profile ID is required.",
+  "schedProfilesHeteroBadge": "Hetero",
+  "schedProfilesEffortAuto": "Auto",
+  "schedProfilesFieldServerID": "Remote host ID",
+  "schedProfilesFieldServerIDPlaceholder": "e.g. host:linux-gpu"
 }

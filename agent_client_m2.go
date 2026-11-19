@@ -1644,13 +1644,26 @@ func (a *app) agentSubmitOrSteer(blockID, prompt string) {
 		a.agentStartSideChatFromComposer(blockID, prompt, sidePrompt)
 		return
 	}
-	if orcAction, ok := parseAgentOrchestratorCommand(prompt); ok {
-		a.handleAgentOrchestratorCommand(blockID, orcAction)
-		return
+	// Bare "/swarm" opens the Swarm Board companion split directly when already active on a bound session.
+	// All other /swarm and /orchestrator (/orc) commands forward to kongd's authoritative slash router
+	// whenever attached to a server or starting from a draft pane (so /swarm <goal> starts the Coordinator turn).
+	if orcAction, orcPlanner, orcExecutor, ok := parseAgentOrchestratorCommand(prompt); ok {
+		if blk.SessionID != "" && !a.hasAttachedServerForSession(blk.SessionID) {
+			a.handleAgentOrchestratorCommand(blockID, orcAction, orcPlanner, orcExecutor)
+			return
+		}
 	}
-	if swarmAction, swarmGoal, swarmMode, ok := parseAgentSwarmCommand(prompt); ok {
-		a.handleAgentSwarmCommand(blockID, swarmAction, swarmGoal, swarmMode)
-		return
+	if swarmAction, swarmArg, swarmMode, ok := parseAgentSwarmCommand(prompt); ok {
+		if swarmAction == "open" && blk.SessionID != "" {
+			pv := a.agent.ensurePaneView(blockID)
+			pv.draft = ""
+			a.ensureSwarmBoardSplitOpen(blockID, blk.SessionID)
+			return
+		}
+		if blk.SessionID != "" && !a.hasAttachedServerForSession(blk.SessionID) {
+			a.handleAgentSwarmCommand(blockID, swarmAction, swarmArg, swarmMode)
+			return
+		}
 	}
 	pv := a.agent.ensurePaneView(blockID)
 	if blk.SessionID != "" {

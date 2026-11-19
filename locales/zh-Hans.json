@@ -2930,5 +2930,11 @@
   "swarmBoardScreenshotsTitle": "截图对比",
   "swarmBoardSliderBefore": "修改前",
   "swarmBoardSliderAfter": "修改后",
-  "swarmBoardSliderCompare": "拖动对比"
+  "swarmBoardSliderCompare": "拖动对比",
+  "swarmBoardLoadMore": "加载更多消息",
+  "schedProfilesErrorIDRequired": "请填写配置 ID。",
+  "schedProfilesHeteroBadge": "异构核验",
+  "schedProfilesEffortAuto": "自动",
+  "schedProfilesFieldServerID": "远程主机 ID",
+  "schedProfilesFieldServerIDPlaceholder": "例如 host:linux-gpu"
 }

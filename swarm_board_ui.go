@@ -816,23 +816,8 @@ func (a *app) renderSwarmScreenshotsPanel(
 			Background(p.SurfaceSubtle.Mix(p.Text, 0.05)).Border(1, p.Border).Clip().
 			Bind(&st.sliderHandle).Label(tx.SwarmBoardSliderCompare())
 
+		// Rely solely on ui.SliderBase's native pointer tracking so drag stays 1:1.
 		st.sliderPos = float32(st.sliderVal)
-		if dx, _, held := slider.Dragged(); held && dx != 0 {
-			bounds := st.sliderHandle.Bounds(c)
-			w := bounds.W
-			if w <= 1 {
-				w = 240
-			}
-			next := st.sliderVal + float64(dx/w)
-			if next < 0.05 {
-				next = 0.05
-			}
-			if next > 0.95 {
-				next = 0.95
-			}
-			st.sliderVal = next
-			st.sliderPos = float32(next)
-		}
 
 		beforeTint := p.SurfaceSubtle.Mix(p.Warning, 0.14)
 		afterTint := p.SurfaceSubtle.Mix(p.Accent, 0.16)
@@ -952,6 +937,17 @@ func (a *app) renderSwarmMessageLog(
 							})
 						})
 						ui.Text(c, m.Text).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
+					})
+				}
+				if vb.HasMore {
+					sessID := blk.OwnerSessionID
+					if sessID == "" {
+						sessID = blk.SessionID
+					}
+					moreBtn := ui.Button(c.Key("swarm-load-more-"+blk.ID), tx.SwarmBoardLoadMore()).
+						Height(26).Padding(0, 10).Radius(6).FontSize(11.5)
+					moreBtn.OnClick(func() {
+						a.requestSwarmBoardDeltaOnce(sessID, vb.SwarmID, vb.LastSeq)
 					})
 				}
 			})

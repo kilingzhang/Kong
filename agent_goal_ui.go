@@ -80,6 +80,10 @@ func agentGoalBudgetProgress(goal *agentsvc.GoalState, now time.Time) (float32, 
 }
 
 func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.GoalState, working bool) agentGoalPresentation {
+	return a.agentGoalPresentationAt(tx, goal, working, time.Now())
+}
+
+func (a *app) agentGoalPresentationAt(tx locales.Messages, goal *agentsvc.GoalState, working bool, now time.Time) agentGoalPresentation {
 	if goal == nil {
 		return agentGoalPresentation{}
 	}
@@ -107,7 +111,7 @@ func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.GoalStat
 	if goal.TimeUsedSeconds >= 60 {
 		usage = append(usage, formatAgentWorkDuration(goal.TimeUsedSeconds*1000))
 	}
-	progress, hasBudget := agentGoalBudgetProgress(goal, time.Now())
+	progress, hasBudget := agentGoalBudgetProgress(goal, now)
 	pausedForBudget := status == "budget_limited" || status == "usage_limited" ||
 		(status == "paused" && hasBudget && progress >= 1.0)
 	isComplete := status == "complete" || status == "completed"
@@ -140,7 +144,7 @@ func (a *app) renderAgentSessionGoalLine(
 		return
 	}
 	working := sess.Status == "running" || (sv != nil && (sv.status == "running" || sv.activeTurnID != ""))
-	presentation := a.agentGoalPresentation(tx, goal, working)
+	presentation := a.agentGoalPresentationAt(tx, goal, working, c.Now())
 	if presentation.objective == "" {
 		return
 	}

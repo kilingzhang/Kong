@@ -124,13 +124,51 @@ func TestProfilesSettingsUI(t *testing.T) {
 			t.Fatalf("expected built-in profile slot %q in settings UI", slot)
 		}
 	}
-	// Verify Hetero badge for verifier and full-access inheritance note.
-	if _, ok := ut.Find("Hetero"); !ok {
-		t.Fatalf("expected Hetero badge on default verifier profile")
+	// Verify localized Hetero badge for verifier and full-access inheritance note.
+	if _, ok := ut.Find(tx.SchedProfilesHeteroBadge()); !ok {
+		t.Fatalf("expected localized Hetero badge on default verifier profile")
 	}
 	if _, ok := ut.Find(tx.SchedProfilesPermissionNote()); !ok {
 		t.Fatalf("expected full-access permission inheritance note")
 	}
+
+	// Verify Remote driver exposes localized ServerID input and editing preserves ServerID, DefaultSkills, AppendPrompt.
+	seeded := agentsvc.ExecutionProfile{
+		ID:                 "remote-gpu",
+		ProviderInstanceID: "remote:gpu",
+		Driver:             agentsvc.DriverRemote,
+		ServerID:           "host:linux-gpu",
+		Model:              "claude-opus-4-6",
+		Effort:             "high",
+		ServiceTier:        "standard",
+		DefaultSkills:      []string{"test-value", "plain-language"},
+		AppendPrompt:       "Keep diffs minimal.",
+		FailoverChain:      []string{"planner"},
+	}
+	a.agentUpsertProfile(localServerID, seeded, nil)
+	a.settings.profiles.beginEdit(seeded)
+	ut.Frame()
+	if _, ok := ut.Find(tx.SchedProfilesFieldServerID()); !ok {
+		t.Fatalf("expected localized ServerID input when editing Remote profile")
+	}
+	if _, ok := ut.Find(tx.SchedProfilesEffortAuto()); !ok {
+		t.Fatalf("expected localized Auto effort button")
+	}
+	a.settings.profiles.draftModel = "claude-sonnet-4-6"
+	a.commitExecutionProfileDraft()
+	ut.Frame()
+	var preserved *agentsvc.ExecutionProfile
+	for _, prof := range a.executionProfilesList() {
+		if prof.ID == "remote-gpu" {
+			cp := prof
+			preserved = &cp
+			break
+		}
+	}
+	if preserved == nil || preserved.ServerID != "host:linux-gpu" || len(preserved.DefaultSkills) != 2 || preserved.AppendPrompt != "Keep diffs minimal." || preserved.Model != "claude-sonnet-4-6" {
+		t.Fatalf("expected edit/save to preserve ServerID, DefaultSkills, and AppendPrompt, got %+v", preserved)
+	}
+	a.agentDeleteProfile(localServerID, "remote-gpu", nil)
 
 	// Create a custom profile via state & commit flow and verify CRUD.
 	a.settings.profiles.beginCreate()
@@ -467,7 +505,7 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 		t.Fatalf("expected mode=adaptive after click, got %q", sv.swarmBoard.Plan.Mode)
 	}
 
-	// 4. Test Screenshot interactive drag comparison slider.
+	// 4. Test Screenshot interactive drag comparison slider (1:1 travel, no 2x doubling).
 	st := a.ensureSwarmBoardUIState(sess.ID)
 	sliderR, ok := tt.Find(tx.SwarmBoardSliderCompare())
 	if !ok {
@@ -476,15 +514,18 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 	origPos := st.sliderPos
 	midX := sliderR.X + sliderR.W*0.5
 	midY := sliderR.Y + sliderR.H*0.5
+	dragDX := float32(60)
 	tt.Move(midX, midY)
 	tt.Press(midX, midY)
 	tt.Frame()
-	tt.Move(midX+60, midY)
+	tt.Move(midX+dragDX, midY)
 	tt.Frame()
-	tt.Release(midX+60, midY)
+	tt.Release(midX+dragDX, midY)
 	tt.Frame()
-	if st.sliderPos <= origPos {
-		t.Fatalf("expected screenshot sliderPos to increase after rightward drag, was %.2f now %.2f", origPos, st.sliderPos)
+	expectedDelta := dragDX / sliderR.W
+	gotDelta := st.sliderPos - origPos
+	if gotDelta <= 0.05 || math.Abs(float64(gotDelta-expectedDelta)) > 0.08 {
+		t.Fatalf("expected ~1:1 slider drag delta %.2f, got %.2f (orig=%.2f now=%.2f sliderW=%.1f)", expectedDelta, gotDelta, origPos, st.sliderPos, sliderR.W)
 	}
 
 	saveSchedulingRenderSnapshot(t, tt, "05-swarm-board-split-en")
@@ -554,12 +595,22 @@ func TestSwarmBoardSplitTrackScrollAndSlider(t *testing.T) {
 		t.Fatalf("Swarm Board scrollbar drag up failed to unpin")
 	}
 
-	// 6. Test #seq jump.
+	// 6. Test #seq jump actually scrolls to #2 and clears pendingJumpSeq.
+	st.pinnedBottom = true
+	st.scroll.Y = st.scroll.MaxY
+	tt.Frame()
+	beforeJumpY := st.scroll.Y
 	a.swarmBoardJumpToSeq(sess.ID, 2)
 	tt.Frame()
 	tt.Frame()
 	if st.highlightSeq != 2 {
 		t.Fatalf("expected highlightSeq=2 after jump, got %d", st.highlightSeq)
+	}
+	if st.pendingJumpSeq != 0 {
+		t.Fatalf("expected pendingJumpSeq cleared after jump resolution, got %d", st.pendingJumpSeq)
+	}
+	if st.scroll.Y >= beforeJumpY-40 {
+		t.Fatalf("expected scroll.Y to jump upward toward #2, before=%.1f after=%.1f", beforeJumpY, st.scroll.Y)
 	}
 
 	// 7. Test bilingual zh-Hans rendering and export PNG snapshot.
@@ -640,5 +691,189 @@ func TestSchedulingUIAnimationStyleOffZeroTimers(t *testing.T) {
 	}
 	if tt.FramePending() {
 		t.Fatalf("expected zero active animation timers and zero idle redraws (FramePending==false) when Animation Style is Off")
+	}
+}
+
+func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
+	h, a, tt, proj, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+		return protocol.Response{}, false, nil
+	})
+	_ = h
+	tt.SetSize(1200, 760)
+	a.motion = int(motionOff)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+	tt.Frame()
+
+	// 1. applyAgentIndex updates live Orchestrator phase from backend snapshot (plan -> execute).
+	updated := sess
+	updated.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
+		Enabled:      true,
+		Phase:        "execute",
+		PlannerSlot:  agentsvc.ProfileSlotPlanner,
+		ExecutorSlot: agentsvc.ProfileSlotExecutor,
+	}
+	a.applyAgentIndex(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{proj},
+		Sessions: []agentsvc.Session{updated},
+	})
+	tt.Frame()
+	if sv.orchestrator == nil || sv.orchestrator.Phase != "execute" {
+		t.Fatalf("expected applyAgentIndex to sync phase=execute, got %+v", sv.orchestrator)
+	}
+
+	// 2. Updating Planner/Executor slot while active preserves live phase=execute.
+	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotVerifier, agentsvc.ProfileSlotExecutor)
+	if sv.orchestrator == nil || sv.orchestrator.Phase != "execute" || sv.orchestrator.PlannerSlot != agentsvc.ProfileSlotVerifier {
+		t.Fatalf("expected active slot override to keep phase=execute and update planner slot, got %+v", sv.orchestrator)
+	}
+
+	// 3. Backend soft_gate scheduler_event sets soft-gate notice; phase_handoff -> plan_review clears it.
+	a.applyAgentSchedulerEvent(sv, agentsvc.SessionEvent{
+		Type:      "scheduler_event",
+		SessionID: sess.ID,
+		TurnID:    "t-sync",
+		ItemID:    "se-sg",
+		SchedulerEvent: &agentsvc.SchedulerEventMeta{
+			Module:    "orchestrator",
+			EventKind: "soft_gate",
+			Title:     "Soft gate active",
+			Detail:    "Finish tests then hand back to planner.",
+		},
+	})
+	if sv.orchestratorSoftGateNotice != "Finish tests then hand back to planner." {
+		t.Fatalf("expected soft-gate notice from scheduler_event, got %q", sv.orchestratorSoftGateNotice)
+	}
+	a.applyAgentSchedulerEvent(sv, agentsvc.SessionEvent{
+		Type:      "scheduler_event",
+		SessionID: sess.ID,
+		TurnID:    "t-sync",
+		ItemID:    "se-handoff",
+		SchedulerEvent: &agentsvc.SchedulerEventMeta{
+			Module:    "orchestrator",
+			EventKind: "phase_handoff",
+			FromPhase: "execute",
+			ToPhase:   "plan_review",
+			Title:     "Returned to planner",
+		},
+	})
+	if sv.orchestrator == nil || sv.orchestrator.Phase != "plan_review" {
+		t.Fatalf("expected phase_handoff to update phase=plan_review, got %+v", sv.orchestrator)
+	}
+	if sv.orchestratorSoftGateNotice != "" {
+		t.Fatalf("expected soft-gate notice cleared on leaving execute, got %q", sv.orchestratorSoftGateNotice)
+	}
+
+	// 4. applyAgentHydrateResult with Orchestrator disabled clears sv.orchestrator.
+	cleared := updated
+	cleared.Schedulers.Orchestrator = nil
+	a.applyAgentHydrateResult(agentsvc.HydrateResult{Session: cleared})
+	if sv.orchestrator != nil {
+		t.Fatalf("expected applyAgentHydrateResult to clear disabled orchestrator, got %+v", sv.orchestrator)
+	}
+
+	// 5. Role slot override persists onto built-in verifier ExecutionProfile.
+	a.applyOrchestratorRoleSlotOverride(agentsvc.ProfileSlotVerifier, agentsvc.ProfileSlotPlanner)
+	var verProf *agentsvc.ExecutionProfile
+	for _, prof := range a.executionProfilesList() {
+		if prof.ID == agentsvc.ProfileSlotVerifier {
+			cp := prof
+			verProf = &cp
+			break
+		}
+	}
+	if verProf == nil || verProf.Model != "claude-opus-4-6" || !verProf.PreferHeteroAuthor {
+		t.Fatalf("expected verifier role override to persist planner model while keeping PreferHeteroAuthor, got %+v", verProf)
+	}
+	_ = blkID
+}
+
+func TestSchedulingSlashCommandParsingAndForwarding(t *testing.T) {
+	// Verify /swarm subcommands never misparse status/post as start.
+	casesSwarm := []struct {
+		prompt     string
+		wantAction string
+		wantArg    string
+		wantMode   string
+	}{
+		{"/swarm", "open", "", "adaptive"},
+		{"/swarm status", "status", "", ""},
+		{"/swarm post @verifier please run race tests", "post", "@verifier please run race tests", ""},
+		{"/swarm stop", "stop", "", ""},
+		{"/swarm mode strict", "mode", "", "strict"},
+		{"/swarm refactor storage --strict", "start", "refactor storage", "strict"},
+	}
+	for _, tc := range casesSwarm {
+		act, arg, mode, ok := parseAgentSwarmCommand(tc.prompt)
+		if !ok || act != tc.wantAction || arg != tc.wantArg || mode != tc.wantMode {
+			t.Fatalf("parseAgentSwarmCommand(%q) = (%q,%q,%q,%v), want (%q,%q,%q,true)", tc.prompt, act, arg, mode, ok, tc.wantAction, tc.wantArg, tc.wantMode)
+		}
+	}
+
+	// Verify /orc and /orchestrator subcommands never misparse status or explicit slots.
+	casesOrc := []struct {
+		prompt     string
+		wantAction string
+		wantPlan   string
+		wantExec   string
+	}{
+		{"/orc", "toggle", "", ""},
+		{"/orc status", "status", "", ""},
+		{"/orc on planner executor", "enable", "planner", "executor"},
+		{"/orchestrator off", "disable", "", ""},
+		{"/orc review", "force_review", "", ""},
+	}
+	for _, tc := range casesOrc {
+		act, pl, ex, ok := parseAgentOrchestratorCommand(tc.prompt)
+		if !ok || act != tc.wantAction || pl != tc.wantPlan || ex != tc.wantExec {
+			t.Fatalf("parseAgentOrchestratorCommand(%q) = (%q,%q,%q,%v), want (%q,%q,%q,true)", tc.prompt, act, pl, ex, ok, tc.wantAction, tc.wantPlan, tc.wantExec)
+		}
+	}
+}
+
+func TestSwarmBoardHydrateDeltaAndCursorPaging(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+
+	// Verify single-in-flight cursor-paging guard and monotonic after_seq tracking.
+	sv := a.agent.ensureSessionView("sess-page")
+	a.applyAgentSwarmBoardDelta("sess-page", agentsvc.SwarmBoardDelta{
+		SwarmID: "swarm-page",
+		LastSeq: 2,
+		HasMore: true,
+		Plan:    &agentsvc.SwarmPlan{Goal: "Paged board", Mode: "adaptive"},
+		Messages: []agentsvc.SwarmBoardMessage{
+			{Seq: 1, SwarmID: "swarm-page", Sender: "coordinator", Text: "msg 1"},
+			{Seq: 2, SwarmID: "swarm-page", Sender: "worker-1", Text: "msg 2"},
+		},
+	})
+	if sv.swarmBoard == nil || !sv.swarmBoard.HasMore || sv.swarmBoard.LastSeq != 2 {
+		t.Fatalf("expected first cursor page merged with HasMore=true LastSeq=2, got %+v", sv.swarmBoard)
+	}
+
+	// Second cursor page merges cleanly and clears HasMore.
+	a.applyAgentSwarmBoardDelta("sess-page", agentsvc.SwarmBoardDelta{
+		SwarmID:  "swarm-page",
+		AfterSeq: 2,
+		LastSeq:  3,
+		HasMore:  false,
+		Messages: []agentsvc.SwarmBoardMessage{
+			{Seq: 3, SwarmID: "swarm-page", Sender: "verifier", Text: "msg 3", Done: true},
+		},
+	})
+	if sv.swarmBoard.HasMore || sv.swarmBoard.LastSeq != 3 || len(sv.swarmBoard.Messages) != 3 {
+		t.Fatalf("expected second cursor page merged cleanly, got HasMore=%v LastSeq=%d len=%d", sv.swarmBoard.HasMore, sv.swarmBoard.LastSeq, len(sv.swarmBoard.Messages))
+	}
+
+	// Verify single-in-flight guard blocks duplicate concurrent delta fetches.
+	sv.swarmDeltaInFlight = true
+	sv.swarmDeltaLastAfterSeq = 3
+	a.requestSwarmBoardDeltaOnce("sess-page", "swarm-page", 3)
+	if sv.swarmDeltaLastAfterSeq != 3 {
+		t.Fatalf("expected in-flight guard to keep cursor unchanged")
 	}
 }

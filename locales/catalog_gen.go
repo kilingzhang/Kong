@@ -24341,3 +24341,65 @@ func SwarmBoardSliderCompare() string { return In(i18n.Locale()).SwarmBoardSlide
 func (msgs Messages) SwarmBoardSliderCompare() string {
 	return Catalog.Format(msgs.locale, "swarmBoardSliderCompare", nil)
 }
+
+// SwarmBoardLoadMore says "Load more messages"
+// in the language the app shows.
+func SwarmBoardLoadMore() string { return In(i18n.Locale()).SwarmBoardLoadMore() }
+
+// SwarmBoardLoadMore says "Load more messages"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardLoadMore() string {
+	return Catalog.Format(msgs.locale, "swarmBoardLoadMore", nil)
+}
+
+// SchedProfilesErrorIDRequired says "Profile ID is required."
+// in the language the app shows.
+func SchedProfilesErrorIDRequired() string { return In(i18n.Locale()).SchedProfilesErrorIDRequired() }
+
+// SchedProfilesErrorIDRequired says "Profile ID is required."
+// in the language of msgs.
+func (msgs Messages) SchedProfilesErrorIDRequired() string {
+	return Catalog.Format(msgs.locale, "schedProfilesErrorIDRequired", nil)
+}
+
+// SchedProfilesHeteroBadge says "Hetero"
+// in the language the app shows.
+func SchedProfilesHeteroBadge() string { return In(i18n.Locale()).SchedProfilesHeteroBadge() }
+
+// SchedProfilesHeteroBadge says "Hetero"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesHeteroBadge() string {
+	return Catalog.Format(msgs.locale, "schedProfilesHeteroBadge", nil)
+}
+
+// SchedProfilesEffortAuto says "Auto"
+// in the language the app shows.
+func SchedProfilesEffortAuto() string { return In(i18n.Locale()).SchedProfilesEffortAuto() }
+
+// SchedProfilesEffortAuto says "Auto"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesEffortAuto() string {
+	return Catalog.Format(msgs.locale, "schedProfilesEffortAuto", nil)
+}
+
+// SchedProfilesFieldServerID says "Remote host ID"
+// in the language the app shows.
+func SchedProfilesFieldServerID() string { return In(i18n.Locale()).SchedProfilesFieldServerID() }
+
+// SchedProfilesFieldServerID says "Remote host ID"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldServerID() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldServerID", nil)
+}
+
+// SchedProfilesFieldServerIDPlaceholder says "e.g. host:linux-gpu"
+// in the language the app shows.
+func SchedProfilesFieldServerIDPlaceholder() string {
+	return In(i18n.Locale()).SchedProfilesFieldServerIDPlaceholder()
+}
+
+// SchedProfilesFieldServerIDPlaceholder says "e.g. host:linux-gpu"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldServerIDPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldServerIDPlaceholder", nil)
+}

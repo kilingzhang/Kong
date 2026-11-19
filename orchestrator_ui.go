@@ -165,7 +165,7 @@ func (a *app) renderAgentOrchestratorPopover(
 				ui.Text(c, tx.SchedOrcPopoverSubtitle()).FontSize(11.5).TextColor(tones.Secondary)
 			})
 
-			renderSlotRow := func(keySuffix, label string, current *string) {
+			renderSlotRow := func(keySuffix, label string, current *string, onPick func(string)) {
 				ui.Column(c.Key("orc-slot-row-"+keySuffix+"-"+blk.ID)).FillWidth().Gap(4).Children(func() {
 					ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
 					ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
@@ -190,16 +190,31 @@ func (a *app) renderAgentOrchestratorPopover(
 							picked := id
 							chip.OnClick(func() {
 								*current = picked
+								if onPick != nil {
+									onPick(picked)
+								}
 							})
 						}
 					})
 				})
 			}
 
-			renderSlotRow("planner", tx.SchedOrcPlannerLabel(), &pv.orchestratorPlannerSlot)
-			renderSlotRow("executor", tx.SchedOrcExecutorLabel(), &pv.orchestratorExecutorSlot)
-			renderSlotRow("verifier", tx.SchedOrcVerifierLabel(), &pv.orchestratorVerifierSlot)
-			renderSlotRow("researcher", tx.SchedOrcResearcherLabel(), &pv.orchestratorResearcherSlot)
+			renderSlotRow("planner", tx.SchedOrcPlannerLabel(), &pv.orchestratorPlannerSlot, func(_ string) {
+				if active {
+					a.triggerOrchestratorEnable(sess.ID, sv, pv.orchestratorPlannerSlot, pv.orchestratorExecutorSlot)
+				}
+			})
+			renderSlotRow("executor", tx.SchedOrcExecutorLabel(), &pv.orchestratorExecutorSlot, func(_ string) {
+				if active {
+					a.triggerOrchestratorEnable(sess.ID, sv, pv.orchestratorPlannerSlot, pv.orchestratorExecutorSlot)
+				}
+			})
+			renderSlotRow("verifier", tx.SchedOrcVerifierLabel(), &pv.orchestratorVerifierSlot, func(picked string) {
+				a.applyOrchestratorRoleSlotOverride(agentsvc.ProfileSlotVerifier, picked)
+			})
+			renderSlotRow("researcher", tx.SchedOrcResearcherLabel(), &pv.orchestratorResearcherSlot, func(picked string) {
+				a.applyOrchestratorRoleSlotOverride(agentsvc.ProfileSlotResearcher, picked)
+			})
 
 			ui.Row(c.Key("orc-popover-actions-"+blk.ID)).FillWidth().Gap(6).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
 				if active {
@@ -255,6 +270,40 @@ func (a *app) renderAgentOrchestratorSoftGateBanner(
 	})
 }
 
+func (a *app) applyOrchestratorRoleSlotOverride(targetSlot, sourceProfileID string) {
+	targetSlot = strings.TrimSpace(targetSlot)
+	sourceProfileID = strings.TrimSpace(sourceProfileID)
+	if targetSlot == "" || sourceProfileID == "" || strings.EqualFold(targetSlot, sourceProfileID) {
+		return
+	}
+	var src, dst agentsvc.ExecutionProfile
+	var foundSrc, foundDst bool
+	for _, prof := range a.executionProfilesList() {
+		if strings.EqualFold(prof.ID, sourceProfileID) {
+			src = prof.Clone()
+			foundSrc = true
+		}
+		if strings.EqualFold(prof.ID, targetSlot) {
+			dst = prof.Clone()
+			foundDst = true
+		}
+	}
+	if !foundSrc {
+		return
+	}
+	if !foundDst {
+		dst = agentsvc.ExecutionProfile{ID: targetSlot}
+	}
+	dst.ID = targetSlot
+	dst.ProviderInstanceID = src.ProviderInstanceID
+	dst.Driver = src.Driver
+	dst.ServerID = src.ServerID
+	dst.Model = src.Model
+	dst.Effort = src.Effort
+	dst.ServiceTier = src.ServiceTier
+	a.agentUpsertProfile(localServerID, dst, nil)
+}
+
 func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, plannerSlot, executorSlot string) {
 	if strings.TrimSpace(plannerSlot) == "" {
 		plannerSlot = agentsvc.ProfileSlotPlanner
@@ -263,13 +312,19 @@ func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, 
 		executorSlot = agentsvc.ProfileSlotExecutor
 	}
 	if sv != nil {
+		phase := "plan"
+		if sv.orchestrator != nil && sv.orchestrator.Enabled && strings.TrimSpace(sv.orchestrator.Phase) != "" {
+			phase = sv.orchestrator.Phase
+		}
 		sv.orchestrator = &agentsvc.OrchestratorState{
 			Enabled:      true,
-			Phase:        "plan",
+			Phase:        phase,
 			PlannerSlot:  plannerSlot,
 			ExecutorSlot: executorSlot,
 		}
-		sv.orchestratorSoftGateNotice = ""
+		if !strings.EqualFold(phase, "execute") {
+			sv.orchestratorSoftGateNotice = ""
+		}
 		sv.contentSeq++
 		a.invalidateAllWindows()
 	}
@@ -313,33 +368,45 @@ func (a *app) triggerOrchestratorForceReview(sessionID string, sv *agentSessionV
 	}
 }
 
-func parseAgentOrchestratorCommand(prompt string) (action string, ok bool) {
+func parseAgentOrchestratorCommand(prompt string) (action, plannerSlot, executorSlot string, ok bool) {
 	trimmed := strings.TrimSpace(prompt)
 	lower := strings.ToLower(trimmed)
 	var rest string
 	switch {
 	case lower == "/orchestrator" || lower == "/orc":
-		return "toggle", true
+		return "toggle", "", "", true
 	case strings.HasPrefix(lower, "/orchestrator "):
-		rest = strings.TrimSpace(lower[len("/orchestrator "):])
+		rest = strings.TrimSpace(trimmed[len("/orchestrator "):])
 	case strings.HasPrefix(lower, "/orc "):
-		rest = strings.TrimSpace(lower[len("/orc "):])
+		rest = strings.TrimSpace(trimmed[len("/orc "):])
 	default:
-		return "", false
+		return "", "", "", false
 	}
-	switch rest {
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "toggle", "", "", true
+	}
+	switch strings.ToLower(fields[0]) {
 	case "on", "enable", "start":
-		return "enable", true
+		if len(fields) >= 2 {
+			plannerSlot = fields[1]
+		}
+		if len(fields) >= 3 {
+			executorSlot = fields[2]
+		}
+		return "enable", plannerSlot, executorSlot, true
 	case "off", "disable", "stop":
-		return "disable", true
+		return "disable", "", "", true
 	case "review", "force-review", "force_review":
-		return "force_review", true
+		return "force_review", "", "", true
+	case "status":
+		return "status", "", "", true
 	default:
-		return "toggle", true
+		return "toggle", "", "", true
 	}
 }
 
-func parseAgentSwarmCommand(prompt string) (action, goalText, mode string, ok bool) {
+func parseAgentSwarmCommand(prompt string) (action, argText, mode string, ok bool) {
 	trimmed := strings.TrimSpace(prompt)
 	lower := strings.ToLower(trimmed)
 	if lower == "/swarm" {
@@ -349,24 +416,48 @@ func parseAgentSwarmCommand(prompt string) (action, goalText, mode string, ok bo
 		return "", "", "", false
 	}
 	rest := strings.TrimSpace(trimmed[len("/swarm "):])
-	restLower := strings.ToLower(rest)
-	switch {
-	case restLower == "stop" || restLower == "end":
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "open", "", "adaptive", true
+	}
+	first := strings.ToLower(fields[0])
+	switch first {
+	case "stop", "end":
 		return "stop", "", "", true
-	case restLower == "mode strict" || restLower == "--strict":
-		return "mode", "", "strict", true
-	case restLower == "mode adaptive" || restLower == "--adaptive":
+	case "status":
+		return "status", "", "", true
+	case "post":
+		return "post", strings.TrimSpace(rest[len(fields[0]):]), "", true
+	case "mode":
+		if len(fields) >= 2 && strings.EqualFold(fields[1], "strict") {
+			return "mode", "", "strict", true
+		}
 		return "mode", "", "adaptive", true
+	case "--strict":
+		if len(fields) == 1 {
+			return "mode", "", "strict", true
+		}
+	case "--adaptive", "--auto":
+		if len(fields) == 1 {
+			return "mode", "", "adaptive", true
+		}
 	}
 	mode = "adaptive"
-	if strings.Contains(restLower, "--strict") {
-		mode = "strict"
-		rest = strings.TrimSpace(strings.ReplaceAll(rest, "--strict", ""))
+	goalWords := make([]string, 0, len(fields))
+	for _, tok := range fields {
+		switch strings.ToLower(tok) {
+		case "--strict":
+			mode = "strict"
+		case "--adaptive", "--auto":
+			mode = "adaptive"
+		default:
+			goalWords = append(goalWords, tok)
+		}
 	}
-	return "start", rest, mode, true
+	return "start", strings.TrimSpace(strings.Join(goalWords, " ")), mode, true
 }
 
-func (a *app) handleAgentOrchestratorCommand(blockID, action string) {
+func (a *app) handleAgentOrchestratorCommand(blockID, action, plannerSlot, executorSlot string) {
 	blk := a.ensureLayout().Blocks[blockID]
 	if blk == nil {
 		return
@@ -380,23 +471,31 @@ func (a *app) handleAgentOrchestratorCommand(blockID, action string) {
 	sv := a.agent.ensureSessionView(blk.SessionID)
 	sess, _ := a.agentFindSession(blk.SessionID)
 	orc := a.effectiveSessionOrchestrator(sv, sess)
+	if plannerSlot == "" {
+		plannerSlot = pv.orchestratorPlannerSlot
+	}
+	if executorSlot == "" {
+		executorSlot = pv.orchestratorExecutorSlot
+	}
 	switch action {
 	case "enable":
-		a.triggerOrchestratorEnable(blk.SessionID, sv, pv.orchestratorPlannerSlot, pv.orchestratorExecutorSlot)
+		a.triggerOrchestratorEnable(blk.SessionID, sv, plannerSlot, executorSlot)
 	case "disable":
 		a.triggerOrchestratorDisable(blk.SessionID, sv)
 	case "force_review":
 		a.triggerOrchestratorForceReview(blk.SessionID, sv)
+	case "status":
+		a.queueToast("info", orchestratorPhaseLabel(a.msg(), orc), "")
 	default:
 		if orc != nil && orc.Enabled {
 			a.triggerOrchestratorDisable(blk.SessionID, sv)
 		} else {
-			a.triggerOrchestratorEnable(blk.SessionID, sv, pv.orchestratorPlannerSlot, pv.orchestratorExecutorSlot)
+			a.triggerOrchestratorEnable(blk.SessionID, sv, plannerSlot, executorSlot)
 		}
 	}
 }
 
-func (a *app) handleAgentSwarmCommand(blockID, action, goalText, mode string) {
+func (a *app) handleAgentSwarmCommand(blockID, action, argText, mode string) {
 	blk := a.ensureLayout().Blocks[blockID]
 	if blk == nil {
 		return
@@ -412,6 +511,10 @@ func (a *app) handleAgentSwarmCommand(blockID, action, goalText, mode string) {
 		a.triggerSwarmStop(sessionID)
 	case "mode":
 		a.triggerSwarmSetMode(sessionID, mode)
+	case "status":
+		a.ensureSwarmBoardSplitOpen(blockID, sessionID)
+	case "post":
+		a.triggerSwarmPost(sessionID, argText)
 	case "open":
 		a.ensureSwarmBoardSplitOpen(blockID, sessionID)
 	case "start":
@@ -419,7 +522,7 @@ func (a *app) handleAgentSwarmCommand(blockID, action, goalText, mode string) {
 			mode = "adaptive"
 		}
 		if a.hasAttachedServerForSession(sessionID) {
-			a.agentSwarmStart(sessionID, goalText, mode, func(res AgentSwarmStartResult, err error) {
+			a.agentSwarmStart(sessionID, argText, mode, func(res AgentSwarmStartResult, err error) {
 				if err == nil {
 					a.ensureSwarmBoardSplitOpen(blockID, sessionID)
 				}
@@ -428,7 +531,7 @@ func (a *app) handleAgentSwarmCommand(blockID, action, goalText, mode string) {
 			a.applyAgentSwarmBoardDelta(sessionID, agentsvc.SwarmBoardDelta{
 				SwarmID: "swarm-" + sessionID,
 				Plan: &agentsvc.SwarmPlan{
-					Goal: goalText,
+					Goal: argText,
 					Mode: mode,
 				},
 			})

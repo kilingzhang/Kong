@@ -115,6 +115,33 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 	meta := *ev.SchedulerEvent
 	sv.schedulerEvents = append(sv.schedulerEvents, meta)
 
+	// Keep live Orchestrator phase and soft-gate banner synced with backend scheduler events.
+	switch strings.ToLower(strings.TrimSpace(meta.EventKind)) {
+	case "soft_gate":
+		notice := strings.TrimSpace(meta.Detail)
+		if notice == "" {
+			notice = strings.TrimSpace(meta.Title)
+		}
+		if notice == "" {
+			notice = a.msg().SchedOrcSoftGateBanner()
+		}
+		sv.orchestratorSoftGateNotice = notice
+	case "phase_handoff", "two_failure_escalation", "scoped_edit_promote", "hot_promote":
+		if strings.TrimSpace(meta.ToPhase) != "" {
+			if sv.orchestrator != nil {
+				cp := sv.orchestrator.Clone()
+				cp.Phase = strings.TrimSpace(meta.ToPhase)
+				sv.orchestrator = cp
+			}
+			if !strings.EqualFold(strings.TrimSpace(meta.ToPhase), "execute") {
+				sv.orchestratorSoftGateNotice = ""
+			}
+		}
+	case "orchestrator_disabled":
+		sv.orchestrator = nil
+		sv.orchestratorSoftGateNotice = ""
+	}
+
 	itemID := strings.TrimSpace(ev.ItemID)
 	if itemID == "" {
 		a.agent.localOptimistic++
@@ -155,6 +182,8 @@ func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBo
 		sv.swarmBoard = &agentSwarmBoardView{
 			SwarmID: delta.SwarmID,
 		}
+		sv.swarmDeltaRequestedZero = false
+		sv.swarmDeltaLastAfterSeq = 0
 	}
 	vb := sv.swarmBoard
 	if delta.Plan != nil {
@@ -198,6 +227,42 @@ func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBo
 	}
 	sv.contentSeq++
 	a.maybeAutoOpenSwarmBoardSplit(sessionID, delta.SwarmID)
+	if vb.HasMore && a.hasAttachedServerForSession(sessionID) {
+		a.requestSwarmBoardDeltaOnce(sessionID, vb.SwarmID, vb.LastSeq)
+	}
+}
+
+// requestSwarmBoardDeltaOnce fetches one cursor-paged SwarmBoardDelta with single-in-flight
+// and monotonic after_seq guards (zero idle polling).
+func (a *app) requestSwarmBoardDeltaOnce(sessionID, swarmID string, afterSeq int64) {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(swarmID) == "" {
+		return
+	}
+	sv := a.agent.ensureSessionView(sessionID)
+	if sv.swarmDeltaInFlight {
+		return
+	}
+	if afterSeq == 0 && sv.swarmDeltaRequestedZero {
+		return
+	}
+	if afterSeq > 0 && afterSeq <= sv.swarmDeltaLastAfterSeq {
+		return
+	}
+	prevAfterSeq := sv.swarmDeltaLastAfterSeq
+	prevZero := sv.swarmDeltaRequestedZero
+	sv.swarmDeltaInFlight = true
+	if afterSeq == 0 {
+		sv.swarmDeltaRequestedZero = true
+	} else if afterSeq > sv.swarmDeltaLastAfterSeq {
+		sv.swarmDeltaLastAfterSeq = afterSeq
+	}
+	a.agentSwarmBoardDelta(sessionID, swarmID, afterSeq, func(_ agentsvc.SwarmBoardDelta, err error) {
+		sv.swarmDeltaInFlight = false
+		if err != nil {
+			sv.swarmDeltaLastAfterSeq = prevAfterSeq
+			sv.swarmDeltaRequestedZero = prevZero
+		}
+	})
 }
 
 func (a *app) agentRunMain(fn func()) {
