@@ -859,7 +859,7 @@
   "sidebarSearchLabel": "Search Sessions",
   "sidebarSearchClear": "Clear Search",
   "sidebarSearchEmpty": "No matching sessions",
-  "sidebarProjectFilter": "Filter by Project",
+  "sidebarProjectFilter": "Filter Sessions",
   "sidebarProjectFilterActive": "Filtered by {project}",
   "@sidebarProjectFilterActive": {
     "placeholders": {
@@ -877,6 +877,44 @@
     }
   },
   "sidebarProjectSearchPlaceholder": "Search projects…",
+  "sidebarMachine": "Machine",
+  "sidebarMachines": "Machines",
+  "sidebarAllMachines": "All Machines",
+  "sidebarMachineScope": "Machine: {machine}",
+  "@sidebarMachineScope": {
+    "placeholders": {
+      "machine": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarMachineFilterActive": "Filtered by machine: {machine}",
+  "@sidebarMachineFilterActive": {
+    "placeholders": {
+      "machine": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarFilterProjectCount": "{count, plural, one {# project} other {# projects}}",
+  "@sidebarFilterProjectCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sidebarClearFilterScope": "Clear filters ({scope})",
+  "@sidebarClearFilterScope": {
+    "placeholders": {
+      "scope": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarUnreadFailure": "Failed",
+  "sidebarUnreadResult": "New result",
+  "sidebarClearFilters": "Clear Filters",
   "sidebarAllProjects": "All Projects",
   "sidebarShowAllProjects": "Show All Projects",
   "sidebarFilterByProject": "Filter by {project}",
@@ -1875,6 +1913,7 @@
   "agentSlashFastDesc": "Toggle Fast mode",
   "agentSlashClearDesc": "Clear current draft & attachments",
   "agentDropFilesHint": "Drop files or images to attach",
+  "agentDropSessionHint": "Drop to reference session",
   "agentPastedImageLabel": "Pasted image",
   "agentRemoveChip": "Remove",
   "agentContextTitle": "Context window",
@@ -4388,6 +4427,48 @@
       }
     }
   },
+  "extCliStatusRemovingFmt": "Uninstalling {name}…",
+  "@extCliStatusRemovingFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliUninstallAction": "Uninstall",
+  "extCliUninstallActionAriaFmt": "Uninstall {name}",
+  "@extCliUninstallActionAriaFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliUninstallConfirmTitleFmt": "Uninstall {name}?",
+  "@extCliUninstallConfirmTitleFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliUninstallConfirmDetailFmt": "Kong will uninstall {name} using the command below. Login credentials, settings, and session history are kept.",
+  "@extCliUninstallConfirmDetailFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliUninstallConfirmBtn": "Uninstall",
+  "extCliUninstallConfirmActionAriaFmt": "Confirm uninstall {name}",
+  "@extCliUninstallConfirmActionAriaFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "extCliErrCustomPathInvalidFmt": "Custom {name} executable not found or not executable.",
   "@extCliErrCustomPathInvalidFmt": {
     "placeholders": {
@@ -4475,5 +4556,36 @@
       }
     }
   },
-  "composerPickerEffortAuto": "Reasoning depth is managed automatically by this model."
+  "composerPickerEffortAuto": "Reasoning depth is managed automatically by this model.",
+  "remoteRetry": "Retry",
+  "remoteStatusRetryStopped": "Connection failed (auto-retry paused)",
+  "remoteStatusWaitingKeychain": "Waiting for iCloud Keychain secret (enable iCloud Passwords & Keychain)",
+  "remoteTransportLAN": "LAN",
+  "remoteTransportP2P": "P2P Direct",
+  "remoteTransportRelay": "Relay",
+  "serverP2PDirect": "Cross-Network Direct (P2P)",
+  "serverP2PDetail": "Connect directly across networks over encrypted QUIC without Tailscale",
+  "serverP2PNATPublic": "Direct reachable (Public / IPv6 / UPnP)",
+  "serverP2PNATCone": "Hole-punch ready (Cone NAT)",
+  "serverP2PNATSymmetric": "Symmetric NAT (needs relay or Tailscale if peer is also symmetric)",
+  "serverP2PNATUnknown": "Enabled — checks NAT on demand",
+  "serverP2PProbe": "Check NAT",
+  "serverP2PProbing": "Checking…",
+  "serverRelayLabel": "Self-Hosted Relay / TURN (Optional)",
+  "serverRelayDetail": "End-to-end encrypted fallback for dual symmetric NAT or UDP-blocked networks",
+  "serverRelayConnected": "Connected to self-hosted relay (synced via iCloud Keychain)",
+  "serverRelayConnecting": "Connecting to self-hosted relay…",
+  "serverRelayTURNReady": "Standard TURN relay configured",
+  "serverRelayErrorFmt": "Relay error: {reason}",
+  "@serverRelayErrorFmt": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "serverRelayPlaceholder": "kong-relay://token@host:8443 or turn://user:pass@host:3478",
+  "serverRelaySave": "Save",
+  "serverRelayCopyCmd": "Copy VPS Cmd",
+  "serverRelayCopiedCmd": "Copied"
 }

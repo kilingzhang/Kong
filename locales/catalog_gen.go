@@ -7500,11 +7500,11 @@ func (msgs Messages) SidebarSearchEmpty() string {
 	return Catalog.Format(msgs.locale, "sidebarSearchEmpty", nil)
 }
 
-// SidebarProjectFilter says "Filter by Project"
+// SidebarProjectFilter says "Filter Sessions"
 // in the language the app shows.
 func SidebarProjectFilter() string { return In(i18n.Locale()).SidebarProjectFilter() }
 
-// SidebarProjectFilter says "Filter by Project"
+// SidebarProjectFilter says "Filter Sessions"
 // in the language of msgs.
 func (msgs Messages) SidebarProjectFilter() string {
 	return Catalog.Format(msgs.locale, "sidebarProjectFilter", nil)
@@ -7544,6 +7544,114 @@ func SidebarProjectSearchPlaceholder() string {
 // in the language of msgs.
 func (msgs Messages) SidebarProjectSearchPlaceholder() string {
 	return Catalog.Format(msgs.locale, "sidebarProjectSearchPlaceholder", nil)
+}
+
+// SidebarMachine says "Machine"
+// in the language the app shows.
+func SidebarMachine() string { return In(i18n.Locale()).SidebarMachine() }
+
+// SidebarMachine says "Machine"
+// in the language of msgs.
+func (msgs Messages) SidebarMachine() string {
+	return Catalog.Format(msgs.locale, "sidebarMachine", nil)
+}
+
+// SidebarMachines says "Machines"
+// in the language the app shows.
+func SidebarMachines() string { return In(i18n.Locale()).SidebarMachines() }
+
+// SidebarMachines says "Machines"
+// in the language of msgs.
+func (msgs Messages) SidebarMachines() string {
+	return Catalog.Format(msgs.locale, "sidebarMachines", nil)
+}
+
+// SidebarAllMachines says "All Machines"
+// in the language the app shows.
+func SidebarAllMachines() string { return In(i18n.Locale()).SidebarAllMachines() }
+
+// SidebarAllMachines says "All Machines"
+// in the language of msgs.
+func (msgs Messages) SidebarAllMachines() string {
+	return Catalog.Format(msgs.locale, "sidebarAllMachines", nil)
+}
+
+// SidebarMachineScope says "Machine: {machine}"
+// in the language the app shows.
+func SidebarMachineScope(machine string) string {
+	return In(i18n.Locale()).SidebarMachineScope(machine)
+}
+
+// SidebarMachineScope says "Machine: {machine}"
+// in the language of msgs.
+func (msgs Messages) SidebarMachineScope(machine string) string {
+	return Catalog.Format(msgs.locale, "sidebarMachineScope", map[string]any{"machine": machine})
+}
+
+// SidebarMachineFilterActive says "Filtered by machine: {machine}"
+// in the language the app shows.
+func SidebarMachineFilterActive(machine string) string {
+	return In(i18n.Locale()).SidebarMachineFilterActive(machine)
+}
+
+// SidebarMachineFilterActive says "Filtered by machine: {machine}"
+// in the language of msgs.
+func (msgs Messages) SidebarMachineFilterActive(machine string) string {
+	return Catalog.Format(msgs.locale, "sidebarMachineFilterActive", map[string]any{"machine": machine})
+}
+
+// SidebarFilterProjectCount says "{count, plural, one {# project} other {# projects}}"
+// in the language the app shows.
+func SidebarFilterProjectCount(count int) string {
+	return In(i18n.Locale()).SidebarFilterProjectCount(count)
+}
+
+// SidebarFilterProjectCount says "{count, plural, one {# project} other {# projects}}"
+// in the language of msgs.
+func (msgs Messages) SidebarFilterProjectCount(count int) string {
+	return Catalog.Format(msgs.locale, "sidebarFilterProjectCount", map[string]any{"count": count})
+}
+
+// SidebarClearFilterScope says "Clear filters ({scope})"
+// in the language the app shows.
+func SidebarClearFilterScope(scope string) string {
+	return In(i18n.Locale()).SidebarClearFilterScope(scope)
+}
+
+// SidebarClearFilterScope says "Clear filters ({scope})"
+// in the language of msgs.
+func (msgs Messages) SidebarClearFilterScope(scope string) string {
+	return Catalog.Format(msgs.locale, "sidebarClearFilterScope", map[string]any{"scope": scope})
+}
+
+// SidebarUnreadFailure says "Failed"
+// in the language the app shows.
+func SidebarUnreadFailure() string { return In(i18n.Locale()).SidebarUnreadFailure() }
+
+// SidebarUnreadFailure says "Failed"
+// in the language of msgs.
+func (msgs Messages) SidebarUnreadFailure() string {
+	return Catalog.Format(msgs.locale, "sidebarUnreadFailure", nil)
+}
+
+// SidebarUnreadResult says "New result"
+// in the language the app shows.
+func SidebarUnreadResult() string { return In(i18n.Locale()).SidebarUnreadResult() }
+
+// SidebarUnreadResult says "New result"
+// in the language of msgs.
+func (msgs Messages) SidebarUnreadResult() string {
+	return Catalog.Format(msgs.locale, "sidebarUnreadResult", nil)
+}
+
+// SidebarClearFilters says "Clear Filters"
+// in the language the app shows.
+func SidebarClearFilters() string { return In(i18n.Locale()).SidebarClearFilters() }
+
+// SidebarClearFilters says "Clear Filters"
+// in the language of msgs.
+func (msgs Messages) SidebarClearFilters() string {
+	return Catalog.Format(msgs.locale, "sidebarClearFilters", nil)
 }
 
 // SidebarAllProjects says "All Projects"
@@ -11730,6 +11838,16 @@ func AgentDropFilesHint() string { return In(i18n.Locale()).AgentDropFilesHint()
 // in the language of msgs.
 func (msgs Messages) AgentDropFilesHint() string {
 	return Catalog.Format(msgs.locale, "agentDropFilesHint", nil)
+}
+
+// AgentDropSessionHint says "Drop to reference session"
+// in the language the app shows.
+func AgentDropSessionHint() string { return In(i18n.Locale()).AgentDropSessionHint() }
+
+// AgentDropSessionHint says "Drop to reference session"
+// in the language of msgs.
+func (msgs Messages) AgentDropSessionHint() string {
+	return Catalog.Format(msgs.locale, "agentDropSessionHint", nil)
 }
 
 // AgentPastedImageLabel says "Pasted image"
@@ -22822,6 +22940,86 @@ func (msgs Messages) ExtCliStatusUpdatingFmt(name string) string {
 	return Catalog.Format(msgs.locale, "extCliStatusUpdatingFmt", map[string]any{"name": name})
 }
 
+// ExtCliStatusRemovingFmt says "Uninstalling {name}…"
+// in the language the app shows.
+func ExtCliStatusRemovingFmt(name string) string {
+	return In(i18n.Locale()).ExtCliStatusRemovingFmt(name)
+}
+
+// ExtCliStatusRemovingFmt says "Uninstalling {name}…"
+// in the language of msgs.
+func (msgs Messages) ExtCliStatusRemovingFmt(name string) string {
+	return Catalog.Format(msgs.locale, "extCliStatusRemovingFmt", map[string]any{"name": name})
+}
+
+// ExtCliUninstallAction says "Uninstall"
+// in the language the app shows.
+func ExtCliUninstallAction() string { return In(i18n.Locale()).ExtCliUninstallAction() }
+
+// ExtCliUninstallAction says "Uninstall"
+// in the language of msgs.
+func (msgs Messages) ExtCliUninstallAction() string {
+	return Catalog.Format(msgs.locale, "extCliUninstallAction", nil)
+}
+
+// ExtCliUninstallActionAriaFmt says "Uninstall {name}"
+// in the language the app shows.
+func ExtCliUninstallActionAriaFmt(name string) string {
+	return In(i18n.Locale()).ExtCliUninstallActionAriaFmt(name)
+}
+
+// ExtCliUninstallActionAriaFmt says "Uninstall {name}"
+// in the language of msgs.
+func (msgs Messages) ExtCliUninstallActionAriaFmt(name string) string {
+	return Catalog.Format(msgs.locale, "extCliUninstallActionAriaFmt", map[string]any{"name": name})
+}
+
+// ExtCliUninstallConfirmTitleFmt says "Uninstall {name}?"
+// in the language the app shows.
+func ExtCliUninstallConfirmTitleFmt(name string) string {
+	return In(i18n.Locale()).ExtCliUninstallConfirmTitleFmt(name)
+}
+
+// ExtCliUninstallConfirmTitleFmt says "Uninstall {name}?"
+// in the language of msgs.
+func (msgs Messages) ExtCliUninstallConfirmTitleFmt(name string) string {
+	return Catalog.Format(msgs.locale, "extCliUninstallConfirmTitleFmt", map[string]any{"name": name})
+}
+
+// ExtCliUninstallConfirmDetailFmt says "Kong will uninstall {name} using the command below. Login credentials, settings, and session history are kept."
+// in the language the app shows.
+func ExtCliUninstallConfirmDetailFmt(name string) string {
+	return In(i18n.Locale()).ExtCliUninstallConfirmDetailFmt(name)
+}
+
+// ExtCliUninstallConfirmDetailFmt says "Kong will uninstall {name} using the command below. Login credentials, settings, and session history are kept."
+// in the language of msgs.
+func (msgs Messages) ExtCliUninstallConfirmDetailFmt(name string) string {
+	return Catalog.Format(msgs.locale, "extCliUninstallConfirmDetailFmt", map[string]any{"name": name})
+}
+
+// ExtCliUninstallConfirmBtn says "Uninstall"
+// in the language the app shows.
+func ExtCliUninstallConfirmBtn() string { return In(i18n.Locale()).ExtCliUninstallConfirmBtn() }
+
+// ExtCliUninstallConfirmBtn says "Uninstall"
+// in the language of msgs.
+func (msgs Messages) ExtCliUninstallConfirmBtn() string {
+	return Catalog.Format(msgs.locale, "extCliUninstallConfirmBtn", nil)
+}
+
+// ExtCliUninstallConfirmActionAriaFmt says "Confirm uninstall {name}"
+// in the language the app shows.
+func ExtCliUninstallConfirmActionAriaFmt(name string) string {
+	return In(i18n.Locale()).ExtCliUninstallConfirmActionAriaFmt(name)
+}
+
+// ExtCliUninstallConfirmActionAriaFmt says "Confirm uninstall {name}"
+// in the language of msgs.
+func (msgs Messages) ExtCliUninstallConfirmActionAriaFmt(name string) string {
+	return Catalog.Format(msgs.locale, "extCliUninstallConfirmActionAriaFmt", map[string]any{"name": name})
+}
+
 // ExtCliErrCustomPathInvalidFmt says "Custom {name} executable not found or not executable."
 // in the language the app shows.
 func ExtCliErrCustomPathInvalidFmt(name string) string {
@@ -23368,4 +23566,244 @@ func ComposerPickerEffortAuto() string { return In(i18n.Locale()).ComposerPicker
 // in the language of msgs.
 func (msgs Messages) ComposerPickerEffortAuto() string {
 	return Catalog.Format(msgs.locale, "composerPickerEffortAuto", nil)
+}
+
+// RemoteRetry says "Retry"
+// in the language the app shows.
+func RemoteRetry() string { return In(i18n.Locale()).RemoteRetry() }
+
+// RemoteRetry says "Retry"
+// in the language of msgs.
+func (msgs Messages) RemoteRetry() string {
+	return Catalog.Format(msgs.locale, "remoteRetry", nil)
+}
+
+// RemoteStatusRetryStopped says "Connection failed (auto-retry paused)"
+// in the language the app shows.
+func RemoteStatusRetryStopped() string { return In(i18n.Locale()).RemoteStatusRetryStopped() }
+
+// RemoteStatusRetryStopped says "Connection failed (auto-retry paused)"
+// in the language of msgs.
+func (msgs Messages) RemoteStatusRetryStopped() string {
+	return Catalog.Format(msgs.locale, "remoteStatusRetryStopped", nil)
+}
+
+// RemoteStatusWaitingKeychain says "Waiting for iCloud Keychain secret (enable iCloud Passwords & Keychain)"
+// in the language the app shows.
+func RemoteStatusWaitingKeychain() string { return In(i18n.Locale()).RemoteStatusWaitingKeychain() }
+
+// RemoteStatusWaitingKeychain says "Waiting for iCloud Keychain secret (enable iCloud Passwords & Keychain)"
+// in the language of msgs.
+func (msgs Messages) RemoteStatusWaitingKeychain() string {
+	return Catalog.Format(msgs.locale, "remoteStatusWaitingKeychain", nil)
+}
+
+// RemoteTransportLAN says "LAN"
+// in the language the app shows.
+func RemoteTransportLAN() string { return In(i18n.Locale()).RemoteTransportLAN() }
+
+// RemoteTransportLAN says "LAN"
+// in the language of msgs.
+func (msgs Messages) RemoteTransportLAN() string {
+	return Catalog.Format(msgs.locale, "remoteTransportLAN", nil)
+}
+
+// RemoteTransportP2P says "P2P Direct"
+// in the language the app shows.
+func RemoteTransportP2P() string { return In(i18n.Locale()).RemoteTransportP2P() }
+
+// RemoteTransportP2P says "P2P Direct"
+// in the language of msgs.
+func (msgs Messages) RemoteTransportP2P() string {
+	return Catalog.Format(msgs.locale, "remoteTransportP2P", nil)
+}
+
+// RemoteTransportRelay says "Relay"
+// in the language the app shows.
+func RemoteTransportRelay() string { return In(i18n.Locale()).RemoteTransportRelay() }
+
+// RemoteTransportRelay says "Relay"
+// in the language of msgs.
+func (msgs Messages) RemoteTransportRelay() string {
+	return Catalog.Format(msgs.locale, "remoteTransportRelay", nil)
+}
+
+// ServerP2PDirect says "Cross-Network Direct (P2P)"
+// in the language the app shows.
+func ServerP2PDirect() string { return In(i18n.Locale()).ServerP2PDirect() }
+
+// ServerP2PDirect says "Cross-Network Direct (P2P)"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDirect() string {
+	return Catalog.Format(msgs.locale, "serverP2PDirect", nil)
+}
+
+// ServerP2PDetail says "Connect directly across networks over encrypted QUIC without Tailscale"
+// in the language the app shows.
+func ServerP2PDetail() string { return In(i18n.Locale()).ServerP2PDetail() }
+
+// ServerP2PDetail says "Connect directly across networks over encrypted QUIC without Tailscale"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDetail() string {
+	return Catalog.Format(msgs.locale, "serverP2PDetail", nil)
+}
+
+// ServerP2PNATPublic says "Direct reachable (Public / IPv6 / UPnP)"
+// in the language the app shows.
+func ServerP2PNATPublic() string { return In(i18n.Locale()).ServerP2PNATPublic() }
+
+// ServerP2PNATPublic says "Direct reachable (Public / IPv6 / UPnP)"
+// in the language of msgs.
+func (msgs Messages) ServerP2PNATPublic() string {
+	return Catalog.Format(msgs.locale, "serverP2PNATPublic", nil)
+}
+
+// ServerP2PNATCone says "Hole-punch ready (Cone NAT)"
+// in the language the app shows.
+func ServerP2PNATCone() string { return In(i18n.Locale()).ServerP2PNATCone() }
+
+// ServerP2PNATCone says "Hole-punch ready (Cone NAT)"
+// in the language of msgs.
+func (msgs Messages) ServerP2PNATCone() string {
+	return Catalog.Format(msgs.locale, "serverP2PNATCone", nil)
+}
+
+// ServerP2PNATSymmetric says "Symmetric NAT (needs relay or Tailscale if peer is also symmetric)"
+// in the language the app shows.
+func ServerP2PNATSymmetric() string { return In(i18n.Locale()).ServerP2PNATSymmetric() }
+
+// ServerP2PNATSymmetric says "Symmetric NAT (needs relay or Tailscale if peer is also symmetric)"
+// in the language of msgs.
+func (msgs Messages) ServerP2PNATSymmetric() string {
+	return Catalog.Format(msgs.locale, "serverP2PNATSymmetric", nil)
+}
+
+// ServerP2PNATUnknown says "Enabled — checks NAT on demand"
+// in the language the app shows.
+func ServerP2PNATUnknown() string { return In(i18n.Locale()).ServerP2PNATUnknown() }
+
+// ServerP2PNATUnknown says "Enabled — checks NAT on demand"
+// in the language of msgs.
+func (msgs Messages) ServerP2PNATUnknown() string {
+	return Catalog.Format(msgs.locale, "serverP2PNATUnknown", nil)
+}
+
+// ServerP2PProbe says "Check NAT"
+// in the language the app shows.
+func ServerP2PProbe() string { return In(i18n.Locale()).ServerP2PProbe() }
+
+// ServerP2PProbe says "Check NAT"
+// in the language of msgs.
+func (msgs Messages) ServerP2PProbe() string {
+	return Catalog.Format(msgs.locale, "serverP2PProbe", nil)
+}
+
+// ServerP2PProbing says "Checking…"
+// in the language the app shows.
+func ServerP2PProbing() string { return In(i18n.Locale()).ServerP2PProbing() }
+
+// ServerP2PProbing says "Checking…"
+// in the language of msgs.
+func (msgs Messages) ServerP2PProbing() string {
+	return Catalog.Format(msgs.locale, "serverP2PProbing", nil)
+}
+
+// ServerRelayLabel says "Self-Hosted Relay / TURN (Optional)"
+// in the language the app shows.
+func ServerRelayLabel() string { return In(i18n.Locale()).ServerRelayLabel() }
+
+// ServerRelayLabel says "Self-Hosted Relay / TURN (Optional)"
+// in the language of msgs.
+func (msgs Messages) ServerRelayLabel() string {
+	return Catalog.Format(msgs.locale, "serverRelayLabel", nil)
+}
+
+// ServerRelayDetail says "End-to-end encrypted fallback for dual symmetric NAT or UDP-blocked networks"
+// in the language the app shows.
+func ServerRelayDetail() string { return In(i18n.Locale()).ServerRelayDetail() }
+
+// ServerRelayDetail says "End-to-end encrypted fallback for dual symmetric NAT or UDP-blocked networks"
+// in the language of msgs.
+func (msgs Messages) ServerRelayDetail() string {
+	return Catalog.Format(msgs.locale, "serverRelayDetail", nil)
+}
+
+// ServerRelayConnected says "Connected to self-hosted relay (synced via iCloud Keychain)"
+// in the language the app shows.
+func ServerRelayConnected() string { return In(i18n.Locale()).ServerRelayConnected() }
+
+// ServerRelayConnected says "Connected to self-hosted relay (synced via iCloud Keychain)"
+// in the language of msgs.
+func (msgs Messages) ServerRelayConnected() string {
+	return Catalog.Format(msgs.locale, "serverRelayConnected", nil)
+}
+
+// ServerRelayConnecting says "Connecting to self-hosted relay…"
+// in the language the app shows.
+func ServerRelayConnecting() string { return In(i18n.Locale()).ServerRelayConnecting() }
+
+// ServerRelayConnecting says "Connecting to self-hosted relay…"
+// in the language of msgs.
+func (msgs Messages) ServerRelayConnecting() string {
+	return Catalog.Format(msgs.locale, "serverRelayConnecting", nil)
+}
+
+// ServerRelayTURNReady says "Standard TURN relay configured"
+// in the language the app shows.
+func ServerRelayTURNReady() string { return In(i18n.Locale()).ServerRelayTURNReady() }
+
+// ServerRelayTURNReady says "Standard TURN relay configured"
+// in the language of msgs.
+func (msgs Messages) ServerRelayTURNReady() string {
+	return Catalog.Format(msgs.locale, "serverRelayTURNReady", nil)
+}
+
+// ServerRelayErrorFmt says "Relay error: {reason}"
+// in the language the app shows.
+func ServerRelayErrorFmt(reason string) string { return In(i18n.Locale()).ServerRelayErrorFmt(reason) }
+
+// ServerRelayErrorFmt says "Relay error: {reason}"
+// in the language of msgs.
+func (msgs Messages) ServerRelayErrorFmt(reason string) string {
+	return Catalog.Format(msgs.locale, "serverRelayErrorFmt", map[string]any{"reason": reason})
+}
+
+// ServerRelayPlaceholder says "kong-relay://token@host:8443 or turn://user:pass@host:3478"
+// in the language the app shows.
+func ServerRelayPlaceholder() string { return In(i18n.Locale()).ServerRelayPlaceholder() }
+
+// ServerRelayPlaceholder says "kong-relay://token@host:8443 or turn://user:pass@host:3478"
+// in the language of msgs.
+func (msgs Messages) ServerRelayPlaceholder() string {
+	return Catalog.Format(msgs.locale, "serverRelayPlaceholder", nil)
+}
+
+// ServerRelaySave says "Save"
+// in the language the app shows.
+func ServerRelaySave() string { return In(i18n.Locale()).ServerRelaySave() }
+
+// ServerRelaySave says "Save"
+// in the language of msgs.
+func (msgs Messages) ServerRelaySave() string {
+	return Catalog.Format(msgs.locale, "serverRelaySave", nil)
+}
+
+// ServerRelayCopyCmd says "Copy VPS Cmd"
+// in the language the app shows.
+func ServerRelayCopyCmd() string { return In(i18n.Locale()).ServerRelayCopyCmd() }
+
+// ServerRelayCopyCmd says "Copy VPS Cmd"
+// in the language of msgs.
+func (msgs Messages) ServerRelayCopyCmd() string {
+	return Catalog.Format(msgs.locale, "serverRelayCopyCmd", nil)
+}
+
+// ServerRelayCopiedCmd says "Copied"
+// in the language the app shows.
+func ServerRelayCopiedCmd() string { return In(i18n.Locale()).ServerRelayCopiedCmd() }
+
+// ServerRelayCopiedCmd says "Copied"
+// in the language of msgs.
+func (msgs Messages) ServerRelayCopiedCmd() string {
+	return Catalog.Format(msgs.locale, "serverRelayCopiedCmd", nil)
 }

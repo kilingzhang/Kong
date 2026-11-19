@@ -25,10 +25,10 @@
     }
   },
   "ios": {
-    "team": "XXXXXXXXXX",
+    "team": "SD58V5WA54",
     "distribution": "app-store",
     "provisioningProfile": "Kong TestFlight",
-    "buildNumber": "5",
+    "buildNumber": "6",
     "infoPlist": {
       "CFBundleShortVersionString": "0.2.9",
       "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",

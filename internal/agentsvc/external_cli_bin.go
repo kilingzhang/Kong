@@ -33,16 +33,16 @@ const (
 var strictPlainSemverRegex = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 type extCLIRuntimeEntry struct {
-	Config           CodexBinaryConfig
-	CachedLatest     string
-	LastCheckedAt    int64
-	Phase            string
-	OperationID      string
-	TargetVersion    string
-	ProgressLine     string
-	ErrorKind        string
-	ErrorDetail      string
-	OpCancel         context.CancelFunc
+	Config        CodexBinaryConfig
+	CachedLatest  string
+	LastCheckedAt int64
+	Phase         string
+	OperationID   string
+	TargetVersion string
+	ProgressLine  string
+	ErrorKind     string
+	ErrorDetail   string
+	OpCancel      context.CancelFunc
 }
 
 type persistedExtCLIRuntime struct {
@@ -1576,6 +1576,7 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 
 	cand := s.resolveExternalCLICandidate(ctx, drv, cfg, baseEnv, mergedPath)
 	_, _, _, _, canInstall := s.resolveExternalCLIInstallCommand(drv, baseEnv, mergedPath)
+	removePlan := removalPlanForExternalCLI(drv, cand, baseEnv, mergedPath)
 
 	latestVer := rt.CachedLatest
 	updateAvail := false
@@ -1616,7 +1617,13 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 		CanInstallManaged:  canInstall && cfg.Mode != BinaryModeCustom,
 		CanUpdate:          canUpdate,
 		CanRemoveManaged:   false,
-		ActiveSessionCount: s.activeTurnCount(),
+		CanRemove:          removePlan.valid() && cfg.Mode != BinaryModeCustom,
+		RemoveCommand:      removePlan.Command,
+		RemoveBin:          removePlan.Bin,
+		RemoveArgs:         removePlan.Args,
+		RemoveEnv:          removePlan.Env,
+		RemovePaths:        removePlan.Paths,
+		ActiveSessionCount: s.activeTurnCountForEngine(drv),
 		Phase:              phase,
 		OperationID:        rt.OperationID,
 		TargetVersion:      rt.TargetVersion,

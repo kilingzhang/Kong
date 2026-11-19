@@ -51,6 +51,13 @@ func (t *tailnetService) publish(v NetworkStatus) {
 		v.TLSFingerprint = t.owner.network.TLSFingerprint
 		v.LANAddresses = t.owner.network.LANAddresses
 	}
+	v.P2PEnabled = t.owner.network.P2PEnabled
+	v.P2PPort = t.owner.network.P2PPort
+	v.NATType = t.owner.network.NATType
+	v.PublicAddresses = t.owner.network.PublicAddresses
+	v.P2PAddresses = t.owner.network.P2PAddresses
+	v.RelayState = t.owner.network.RelayState
+	v.RelayError = t.owner.network.RelayError
 	if v.Address == "" {
 		v.Address = primaryRemoteAddress(v)
 	}

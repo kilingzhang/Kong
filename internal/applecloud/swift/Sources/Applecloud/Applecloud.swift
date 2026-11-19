@@ -7,9 +7,19 @@ func makeService() -> any Service { AppleCloudService() }
 
 private let kongContainerID = "iCloud.app.kong"
 private let kvsHostKeyPrefix = "kong.mesh.host."
+private let kvsP2PSignalPrefix = "kong.p2p.sig."
+private let kvsSharedRelayKey = "kong.mesh.relay_url"
 private let tokenKeychainService = "app.kong.mesh.host-token"
 private let tailscaleKeychainService = "app.kong.mesh.tailscale"
 private let tailscaleKeychainAccount = "shared-auth-key"
+private let relayKeychainService = "app.kong.mesh.relay"
+private let relayKeychainAccount = "shared-relay-url"
+private let p2pSignalTTLSeconds: Int64 = 60
+
+private struct StoredP2PSignal: Codable {
+    var payload: String
+    var updatedUnix: Int64
+}
 
 private struct StoredHostCard: Codable {
     var hostID: String
@@ -57,10 +67,7 @@ final class AppleCloudService: Service {
         let hid = card.hostID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !hid.isEmpty else { return }
 
-        if !token.isEmpty {
-            try saveKeychainSecret(service: tokenKeychainService, account: hid, secret: token)
-        }
-
+        // Publish non-secret public host coordinates to private iCloud KVS (strictly NO bearer token).
         let stored = StoredHostCard(
             hostID: hid,
             label: card.label,
@@ -74,6 +81,11 @@ final class AppleCloudService: Service {
         let store = NSUbiquitousKeyValueStore.default
         store.set(data, forKey: kvsHostKeyPrefix + hid)
         _ = store.synchronize()
+
+        // Secrets are synced exclusively through end-to-end encrypted iCloud Data Protection Keychain.
+        if !token.isEmpty {
+            try saveKeychainSecret(service: tokenKeychainService, account: hid, secret: token)
+        }
     }
 
     func fetchPeerHosts() async throws -> [CloudPeerHost] {
@@ -96,6 +108,7 @@ final class AppleCloudService: Service {
             guard let stored = try? decoder.decode(StoredHostCard.self, from: data) else { continue }
             let hid = stored.hostID.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !hid.isEmpty else { continue }
+            // Read bearer secrets strictly from end-to-end encrypted iCloud Keychain (never KVS).
             let tok = loadKeychainSecret(service: tokenKeychainService, account: hid) ?? ""
             let card = CloudHostCard(
                 hostID: hid,
@@ -124,6 +137,94 @@ final class AppleCloudService: Service {
     func loadSharedTailscaleKey() async throws -> String {
         guard hasICloudEntitlement() else { return "" }
         return loadKeychainSecret(service: tailscaleKeychainService, account: tailscaleKeychainAccount) ?? ""
+    }
+
+    func saveSharedRelayURL(relayURL: String) async throws {
+        guard hasICloudEntitlement() else { return }
+        // Purge any legacy KVS entry so relay credentials live strictly in iCloud Keychain.
+        let store = NSUbiquitousKeyValueStore.default
+        if store.object(forKey: kvsSharedRelayKey) != nil {
+            store.removeObject(forKey: kvsSharedRelayKey)
+            _ = store.synchronize()
+        }
+        let trimmed = relayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            deleteKeychainSecret(service: relayKeychainService, account: relayKeychainAccount)
+            return
+        }
+        try saveKeychainSecret(service: relayKeychainService, account: relayKeychainAccount, secret: trimmed)
+    }
+
+    func loadSharedRelayURL() async throws -> String {
+        guard hasICloudEntitlement() else { return "" }
+        // Purge any legacy KVS copy on read so credentials never remain in KVS.
+        let store = NSUbiquitousKeyValueStore.default
+        if store.object(forKey: kvsSharedRelayKey) != nil {
+            store.removeObject(forKey: kvsSharedRelayKey)
+            _ = store.synchronize()
+        }
+        return loadKeychainSecret(service: relayKeychainService, account: relayKeychainAccount) ?? ""
+    }
+
+    func publishP2PSignal(key: String, payload: String) async throws {
+        guard hasICloudEntitlement() else { return }
+        let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanKey.isEmpty else { return }
+        let fullKey = cleanKey.hasPrefix(kvsP2PSignalPrefix) ? cleanKey : (kvsP2PSignalPrefix + cleanKey)
+        let store = NSUbiquitousKeyValueStore.default
+        if payload.isEmpty {
+            store.removeObject(forKey: fullKey)
+            _ = store.synchronize()
+            return
+        }
+        let item = StoredP2PSignal(payload: payload, updatedUnix: Int64(Date().timeIntervalSince1970))
+        let data = try JSONEncoder().encode(item)
+        store.set(data, forKey: fullKey)
+        _ = store.synchronize()
+    }
+
+    func fetchP2PSignals(prefix: String) async throws -> [P2PSignal] {
+        guard hasICloudEntitlement() else { return [] }
+        let store = NSUbiquitousKeyValueStore.default
+        _ = store.synchronize()
+        let dict = store.dictionaryRepresentation
+        let decoder = JSONDecoder()
+        let now = Int64(Date().timeIntervalSince1970)
+        let cleanPrefix = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullPrefix = cleanPrefix.hasPrefix(kvsP2PSignalPrefix) ? cleanPrefix : (kvsP2PSignalPrefix + cleanPrefix)
+
+        var out: [P2PSignal] = []
+        var pruned = false
+        for (key, raw) in dict {
+            guard key.hasPrefix(kvsP2PSignalPrefix) else { continue }
+            let data: Data
+            if let d = raw as? Data {
+                data = d
+            } else if let s = raw as? String, let d = s.data(using: .utf8) {
+                data = d
+            } else {
+                store.removeObject(forKey: key)
+                pruned = true
+                continue
+            }
+            guard let item = try? decoder.decode(StoredP2PSignal.self, from: data) else {
+                store.removeObject(forKey: key)
+                pruned = true
+                continue
+            }
+            if now - item.updatedUnix > p2pSignalTTLSeconds || item.updatedUnix - now > 30 {
+                store.removeObject(forKey: key)
+                pruned = true
+                continue
+            }
+            guard key.hasPrefix(fullPrefix) else { continue }
+            let shortKey = String(key.dropFirst(kvsP2PSignalPrefix.count))
+            out.append(P2PSignal(key: shortKey, payload: item.payload, updatedUnix: item.updatedUnix))
+        }
+        if pruned {
+            _ = store.synchronize()
+        }
+        return out
     }
 
     func watchNetwork() -> AsyncThrowingStream<String, Error> {

@@ -114,12 +114,17 @@ func (a *app) renderAgentCitationCard(
 	pv *agentPaneView,
 	cit assistantCitation,
 	key string,
-) {
+	sidebarPreview bool,
+) ui.Element {
+	var card ui.Element
 	ui.Column(c.Key("cite-embed-" + key)).MinWidth(0).Gap(5).Children(func() {
-		card := ui.ButtonBase(c.Key("cite-card-"+key)).AlignSelf(ui.Start).MaxWidth(480).MinWidth(0).
+		card = ui.ButtonBase(c.Key("cite-card-"+key)).AlignSelf(ui.Start).MaxWidth(480).MinWidth(0).
 			Padding(5, 8).Radius(8).AlignItems(ui.Start).Justify(ui.Start).
 			Border(0.5, p.Text.Alpha(0.08)).Cursor(ui.CursorPointer).
 			Role(ui.RoleLink).Label(tx.AgentCitationCardLabel())
+		if sidebarPreview {
+			card.Padding(0, 8).Height(agentSidebarPreviewControlHeight).AlignItems(ui.Center)
+		}
 		shade, hoverShade := float32(0.055), float32(0.09)
 		if t.Dark {
 			shade, hoverShade = 0.24, 0.34
@@ -132,12 +137,27 @@ func (a *app) renderAgentCitationCard(
 			card.Border(1, p.Accent.Alpha(0.55))
 		}
 		card.OnClick(func() {
-			a.agentRevealCitation(c, a.ensureLayout().Blocks[blockID], pv, cit)
+			wl := a.ensureLayout()
+			blk := wl.Blocks[blockID]
+			view := pv
+			if blockID == "" {
+				if blk = a.focusedWorkspaceChat(wl.activeWindow()); blk == nil {
+					a.bindActivePaneToSession(cit.ThreadID)
+					blk = a.focusedWorkspaceChat(wl.activeWindow())
+				}
+				if blk != nil {
+					view = a.agent.ensurePaneView(blk.ID)
+				}
+			}
+			a.agentRevealCitation(c, blk, view, cit)
 		})
 		card.Children(func() {
-			ui.RichText(c, assistantCitationCardSpans(cit, p, tones)...).
+			quote := ui.RichText(c, assistantCitationCardSpans(cit, p, tones)...).
 				FontSize(max(11.5, a.contentFontSize()-1.5)).LineHeight(1.35).
 				MaxLines(2).Ellipsis("…").MinWidth(0).Shrink(1)
+			if sidebarPreview {
+				quote.SingleLine()
+			}
 		})
 		if comment := assistantCitationComment(cit); comment != "" {
 			ui.Text(c, comment).
@@ -145,21 +165,49 @@ func (a *app) renderAgentCitationCard(
 				TextColor(p.Text).MinWidth(0)
 		}
 	})
+	return card
 }
 
-func (a *app) renderAgentUserCitationBody(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blockID, key, text string, citations []assistantCitationMatch) {
+func (a *app) renderAgentUserCitationBody(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blockID, key, text string, refs []agentPromptReference, sidebarPreview bool) {
 	pv := a.agent.panes[blockID]
 	renderText := func(part string) {
 		if strings.TrimSpace(part) != "" {
-			ui.Text(c, strings.Trim(part, "\r\n")).FontSize(a.contentFontSize()).
+			part = strings.Trim(part, "\r\n")
+			if sidebarPreview {
+				part = strings.Join(strings.Fields(part), " ")
+			}
+			prose := ui.Text(c, part).FontSize(a.contentFontSize()).
 				LineHeight(a.proseLineHeight()).TextColor(p.Text).MinWidth(0)
+			if sidebarPreview {
+				prose.SingleLine().Ellipsis("…")
+			}
 		}
 	}
 	cursor := 0
-	for i, match := range citations {
+	for i, match := range refs {
 		renderText(text[cursor:match.start])
-		a.renderAgentCitationCard(c, c.Theme(), p, tones, tx, blockID, pv, match.citation,
-			fmt.Sprintf("%s-%d", key, i))
+		refKey := fmt.Sprintf("%s-%d", key, i)
+		if match.session != nil {
+			label := a.agentPromptReferenceLabel(tx, match)
+			link := ui.ButtonBase(c.Key("user-session-reference-"+refKey)).
+				AlignSelf(ui.Start).MaxWidth(480).MinWidth(0).
+				Padding(5, 8).Gap(5).AlignItems(ui.Center).Radius(8).
+				Background(p.Accent.Alpha(0.08)).Cursor(ui.CursorPointer).
+				Role(ui.RoleLink).Label(label)
+			keepAgentPreviewControlInView(link, sidebarPreview)
+			if link.Hovered() || link.FocusVisible() {
+				link.Background(p.Accent.Alpha(0.15))
+			}
+			a.configureAgentSessionReferenceLink(link, match.session, label)
+			link.Children(func() {
+				engineBrandIcon(match.session.AgentType).drawView(c, 14, p.AccentOnContainer, 0, false).Shrink(0)
+				ui.Text(c, "· "+match.session.displayTitle(tx)).FontSize(12).FontWeight(500).TextColor(p.AccentOnContainer).
+					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+			})
+		} else {
+			card := a.renderAgentCitationCard(c, c.Theme(), p, tones, tx, blockID, pv, match.citation, refKey, sidebarPreview)
+			keepAgentPreviewControlInView(card, sidebarPreview)
+		}
 		cursor = match.end
 	}
 	renderText(text[cursor:])
@@ -203,7 +251,7 @@ func (a *app) renderAgentAssistantBody(
 				}
 			}
 			a.renderAgentCitationCard(c, t, p, tones, tx, blockID, pv, match.citation,
-				fmt.Sprintf("%s-%d", agentItemKey(item), i))
+				fmt.Sprintf("%s-%d", agentItemKey(item), i), false)
 			cursor = match.end
 		}
 		if cursor < len(item.Text) {

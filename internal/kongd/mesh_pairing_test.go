@@ -591,3 +591,30 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 		t.Fatal("expected bundle token to be invalidated after 5 wrong PIN attempts")
 	}
 }
+
+func TestVirtualBridgeInterfacesAndSubnetsExcludedFromLAN(t *testing.T) {
+	for _, excluded := range []string{
+		"lo0", "bridge0", "bridge100", "vmenet0", "anpi0", "ap1",
+		"awdl0", "llw0", "utun10", "docker0", "br-1234abcd",
+		"vmnet1", "vboxnet0", "tailscale0", "wg0", "feth0", "orb0",
+	} {
+		if !isVirtualOrNonLANInterface(excluded) {
+			t.Fatalf("expected virtual/non-LAN interface %q to be excluded", excluded)
+		}
+	}
+	for _, allowed := range []string{"en0", "en1", "eth0", "wlan0"} {
+		if isVirtualOrNonLANInterface(allowed) {
+			t.Fatalf("expected real LAN interface %q to be allowed", allowed)
+		}
+	}
+	for _, blockedIP := range []string{"192.168.64.1", "192.168.64.12", "192.168.65.1", "192.168.65.254"} {
+		if !isVirtualBridgeIPv4(net.ParseIP(blockedIP)) {
+			t.Fatalf("expected VM/container bridge IP %s to be excluded", blockedIP)
+		}
+	}
+	for _, okIP := range []string{"192.168.199.179", "192.168.31.241", "10.0.0.231", "172.16.0.10"} {
+		if isVirtualBridgeIPv4(net.ParseIP(okIP)) {
+			t.Fatalf("expected normal private LAN IP %s not to be treated as virtual bridge", okIP)
+		}
+	}
+}

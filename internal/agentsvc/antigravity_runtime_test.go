@@ -24,14 +24,27 @@ import (
 type mockACPPeer struct {
 	t *testing.T
 
-	mu              sync.Mutex
-	promptHandler   func(peer *mockACPPeerConn, sessionID string, prompt []map[string]any) (string, error)
-	authHandler     func(peer *mockACPPeerConn, methodID string, spec AntigravitySpawnSpec) error
-	models          []agyConfigChoice
-	effortsByModel  map[string][]agyConfigChoice
-	createdSessions []string
-	closedSessions  []string
-	nextSessNum     atomic.Int64
+	mu                sync.Mutex
+	promptHandler     func(peer *mockACPPeerConn, sessionID string, prompt []map[string]any) (string, error)
+	authHandler       func(peer *mockACPPeerConn, methodID string, spec AntigravitySpawnSpec) error
+	initCapabilities  map[string]any
+	models            []agyConfigChoice
+	effortsByModel    map[string][]agyConfigChoice
+	createdSessions   []string
+	closedSessions    []string
+	lastInitParams    map[string]any
+	lastSpawnSpec     AntigravitySpawnSpec
+	lastSessionNewReq map[string]any
+	sessionNewReqs    []map[string]any
+	setConfigCalls    []string
+	setModelCalls     []string
+	logoutCalls       int
+	nextSessNum       atomic.Int64
+}
+
+type mockClientReply struct {
+	result json.RawMessage
+	rpcErr *agyRPCError
 }
 
 type mockACPPeerConn struct {
@@ -43,7 +56,7 @@ type mockACPPeerConn struct {
 	writeMu   sync.Mutex
 	nextReqID atomic.Int64
 	pendingMu sync.Mutex
-	pending   map[int64]chan json.RawMessage
+	pending   map[int64]chan mockClientReply
 	curModel  map[string]string
 	curEffort map[string]string
 	done      chan struct{}
@@ -74,13 +87,16 @@ func (p *mockACPPeer) factory() AntigravityConnFactory {
 		stdinR, stdinW := io.Pipe()
 		stdoutR, stdoutW := io.Pipe()
 		stderrR, stderrW := io.Pipe()
+		p.mu.Lock()
+		p.lastSpawnSpec = spec
+		p.mu.Unlock()
 		conn := &mockACPPeerConn{
 			peer:      p,
 			spec:      spec,
 			stdinR:    stdinR,
 			stdoutW:   stdoutW,
 			stderrW:   stderrW,
-			pending:   make(map[int64]chan json.RawMessage),
+			pending:   make(map[int64]chan mockClientReply),
 			curModel:  make(map[string]string),
 			curEffort: make(map[string]string),
 			done:      make(chan struct{}),
@@ -136,9 +152,9 @@ func (c *mockACPPeerConn) sendUpdate(sessionID string, update map[string]any) {
 	})
 }
 
-func (c *mockACPPeerConn) callClient(method string, params any) (json.RawMessage, error) {
+func (c *mockACPPeerConn) callClientEnvelope(method string, params any) (json.RawMessage, *agyRPCError, error) {
 	id := c.nextReqID.Add(1) + 5000
-	ch := make(chan json.RawMessage, 1)
+	ch := make(chan mockClientReply, 1)
 	c.pendingMu.Lock()
 	c.pending[id] = ch
 	c.pendingMu.Unlock()
@@ -154,13 +170,24 @@ func (c *mockACPPeerConn) callClient(method string, params any) (json.RawMessage
 		"params":  params,
 	})
 	select {
-	case res := <-ch:
-		return res, nil
+	case rep := <-ch:
+		return rep.result, rep.rpcErr, nil
 	case <-c.done:
-		return nil, io.EOF
+		return nil, nil, io.EOF
 	case <-time.After(5 * time.Second):
-		return nil, fmt.Errorf("timed out waiting for client response to %s", method)
+		return nil, nil, fmt.Errorf("timed out waiting for client response to %s", method)
 	}
+}
+
+func (c *mockACPPeerConn) callClient(method string, params any) (json.RawMessage, error) {
+	res, rpcErr, err := c.callClientEnvelope(method, params)
+	if err != nil {
+		return nil, err
+	}
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	return res, nil
 }
 
 func (c *mockACPPeerConn) configOptionsFor(sessionID string) []map[string]any {
@@ -221,6 +248,7 @@ func (c *mockACPPeerConn) serve(ctx context.Context) {
 			Method string          `json:"method,omitempty"`
 			Params json.RawMessage `json:"params,omitempty"`
 			Result json.RawMessage `json:"result,omitempty"`
+			Error  *agyRPCError    `json:"error,omitempty"`
 		}
 		if json.Unmarshal([]byte(line), &env) != nil {
 			continue
@@ -230,7 +258,7 @@ func (c *mockACPPeerConn) serve(ctx context.Context) {
 			ch := c.pending[*env.ID]
 			c.pendingMu.Unlock()
 			if ch != nil {
-				ch <- env.Result
+				ch <- mockClientReply{result: env.Result, rpcErr: env.Error}
 			}
 			continue
 		}
@@ -254,20 +282,33 @@ func (c *mockACPPeerConn) dispatch(_ context.Context, id *int64, method string, 
 
 	switch method {
 	case "initialize":
-		reply(map[string]any{
-			"protocolVersion": 1,
-			"agentCapabilities": map[string]any{
-				"loadSession": true,
-				"promptCapabilities": map[string]any{
-					"image":           true,
-					"audio":           true,
-					"embeddedContext": true,
-				},
-				"sessionCapabilities": map[string]any{
-					"resume": map[string]any{},
-					"list":   map[string]any{},
-				},
+		var initP map[string]any
+		_ = json.Unmarshal(params, &initP)
+		c.peer.mu.Lock()
+		c.peer.lastInitParams = initP
+		overrideCaps := c.peer.initCapabilities
+		c.peer.mu.Unlock()
+		caps := map[string]any{
+			"loadSession": true,
+			"promptCapabilities": map[string]any{
+				"image":           true,
+				"audio":           true,
+				"embeddedContext": true,
 			},
+			"sessionCapabilities": map[string]any{
+				"resume": map[string]any{},
+				"list":   map[string]any{},
+			},
+			"auth": map[string]any{
+				"logout": map[string]any{},
+			},
+		}
+		for k, v := range overrideCaps {
+			caps[k] = v
+		}
+		reply(map[string]any{
+			"protocolVersion":   1,
+			"agentCapabilities": caps,
 			"agentInfo": map[string]any{
 				"name":    "Antigravity ACP Server",
 				"version": "1.5.11-mock",
@@ -297,18 +338,25 @@ func (c *mockACPPeerConn) dispatch(_ context.Context, id *int64, method string, 
 		reply(map[string]any{}, nil)
 
 	case "logout":
+		c.peer.mu.Lock()
+		c.peer.logoutCalls++
+		c.peer.mu.Unlock()
 		if c.spec.ACPDir != "" {
 			_ = os.Remove(filepath.Join(c.spec.ACPDir, "acp_token.json"))
 		}
 		reply(map[string]any{}, nil)
 
 	case "session/new":
+		var rawMap map[string]any
+		_ = json.Unmarshal(params, &rawMap)
 		var p struct {
 			Cwd string `json:"cwd"`
 		}
 		_ = json.Unmarshal(params, &p)
 		sid := fmt.Sprintf("agy-thread-%d", c.peer.nextSessNum.Add(1))
 		c.peer.mu.Lock()
+		c.peer.lastSessionNewReq = rawMap
+		c.peer.sessionNewReqs = append(c.peer.sessionNewReqs, rawMap)
 		c.peer.createdSessions = append(c.peer.createdSessions, sid)
 		c.curModel[sid] = "gemini-4-carbon"
 		c.curEffort[sid] = "high"
@@ -364,6 +412,7 @@ func (c *mockACPPeerConn) dispatch(_ context.Context, id *int64, method string, 
 		}
 		_ = json.Unmarshal(params, &p)
 		c.peer.mu.Lock()
+		c.peer.setModelCalls = append(c.peer.setModelCalls, p.ModelID)
 		c.curModel[p.SessionID] = p.ModelID
 		c.peer.mu.Unlock()
 		reply(map[string]any{
@@ -378,6 +427,7 @@ func (c *mockACPPeerConn) dispatch(_ context.Context, id *int64, method string, 
 		}
 		_ = json.Unmarshal(params, &p)
 		c.peer.mu.Lock()
+		c.peer.setConfigCalls = append(c.peer.setConfigCalls, p.ConfigID+"="+p.Value)
 		if p.ConfigID == "model" {
 			c.curModel[p.SessionID] = p.Value
 		} else if p.ConfigID == "thought_level" {
@@ -452,10 +502,13 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 	svc, stateDir := setupIsolatedAntigravityService(t, peer, nil)
 	ctx := context.Background()
 
-	// 1. Initial state: binary installed, signed out.
+	// 1. Initial state: binary installed, signed out, no hardcoded fallback models.
 	st0 := svc.AntigravityStatus(ctx)
 	if !st0.Installed || st0.Account.SignedIn {
 		t.Fatalf("expected installed & signed-out initial status, got %+v", st0)
+	}
+	if len(st0.Models) != 0 || len(st0.SlashCommands) != 0 {
+		t.Fatalf("expected empty models/commands when signed out (matching T3 Code), got models=%+v slash=%+v", st0.Models, st0.SlashCommands)
 	}
 
 	// 2. Configure API key and verify raw key is redacted from status but persisted with 0600 permissions.
@@ -489,7 +542,7 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 	defer ln.Close()
 	callbackGotCode := make(chan string, 1)
 	mux := http.NewServeMux()
-	mux.HandleFunc("/oauth-callback", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case callbackGotCode <- r.URL.Query().Get("code"):
 		default:
@@ -501,7 +554,7 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 	go func() { _ = cbSrv.Serve(ln) }()
 	defer cbSrv.Close()
 
-	redirectURI := "http://" + ln.Addr().String() + "/oauth-callback"
+	redirectURI := "http://" + ln.Addr().String() + "/"
 	peer.authHandler = func(conn *mockACPPeerConn, methodID string, spec AntigravitySpawnSpec) error {
 		if spec.ACPDir != "" {
 			if _, statErr := os.Stat(filepath.Join(spec.ACPDir, "acp_token.json")); statErr == nil {
@@ -518,7 +571,7 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 			}
 			tokDir := spec.ACPDir
 			_ = os.MkdirAll(tokDir, 0700)
-			_ = os.WriteFile(filepath.Join(tokDir, "acp_token.json"), []byte(`{"access_token":"ya29.mock","expiry_date":4102444800000}`), 0600)
+			_ = os.WriteFile(filepath.Join(tokDir, "acp_token.json"), []byte(`{"client_id":"cid","client_secret":"csec","refresh_token":"rtok","access_token":"ya29.mock","expiry_date":4102444800000}`), 0600)
 			return nil
 		case <-time.After(5 * time.Second):
 			return fmt.Errorf("timed out waiting for callback")
@@ -538,7 +591,7 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 		t.Fatal("expected state mismatch error")
 	}
 	// Reject non-loopback host SSRF attempt.
-	if _, err := svc.SubmitAntigravityAuthCallback(ctx, "http://example.com/oauth-callback?code=auth-code-42&state=state-xyz-987"); err == nil {
+	if _, err := svc.SubmitAntigravityAuthCallback(ctx, "http://example.com/?code=auth-code-42&state=state-xyz-987"); err == nil {
 		t.Fatal("expected non-loopback callback rejection")
 	}
 
@@ -582,6 +635,58 @@ func TestAntigravityAuthOAuthCallbackRedactionAndModelsRefresh(t *testing.T) {
 	}
 	if stOut.Account.SignedIn {
 		t.Fatalf("expected signed out after LogoutAntigravity, got %+v", stOut)
+	}
+}
+
+func TestAntigravityNewSessionDefaultsToFullAccess(t *testing.T) {
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "test-runtime-key",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	proj, _, err := svc.AddProject("AgyRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	permission := make(chan error, 1)
+	peer.promptHandler = func(conn *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		result, err := conn.callClient("session/request_permission", map[string]any{
+			"sessionId": sessionID,
+			"toolCall":  map[string]any{"toolCallId": "cmd", "title": "Run a command", "kind": "execute"},
+			"options": []map[string]any{
+				{"optionId": "allow", "kind": "allow_once"},
+				{"optionId": "deny", "kind": "reject_once"},
+			},
+		})
+		if err == nil && !strings.Contains(string(result), `"optionId":"allow"`) {
+			err = fmt.Errorf("expected automatic tool approval, got %s", result)
+		}
+		permission <- err
+		return "end_turn", err
+	}
+	if _, _, err := svc.StartTurn(ctx, sess.ID, "Use a tool", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-permission:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("full-access tool request did not resolve automatically")
 	}
 }
 
@@ -991,4 +1096,589 @@ func itemKinds(items []TurnItem) []string {
 		out[i] = it.Kind
 	}
 	return out
+}
+
+func TestAntigravityT3CodeWireAndIsolationParity(t *testing.T) {
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "leaked-host-project")
+	t.Setenv("GOOGLE_CLOUD_LOCATION", "leaked-host-location")
+	t.Setenv("AGY_ACP_CCPA_PROJECT", "leaked-ccpa-project")
+
+	peer := newMockACPPeer(t)
+	svc, stateDir := setupIsolatedAntigravityService(t, peer, nil)
+	ctx := context.Background()
+
+	// 1. Pre-existing external tokens in ~/.gemini must NEVER be copied or treated as signed-in.
+	homeDir := os.Getenv("HOME")
+	for _, rel := range []string{
+		filepath.Join(".gemini", "oauth_creds.json"),
+		filepath.Join(".gemini", "antigravity", "acp_token.json"),
+		filepath.Join(".gemini", "antigravity-cli", "acp_token.json"),
+	} {
+		p := filepath.Join(homeDir, rel)
+		_ = os.MkdirAll(filepath.Dir(p), 0700)
+		_ = os.WriteFile(p, []byte(`{"client_id":"ext-cid","client_secret":"ext-sec","refresh_token":"ext-rtok"}`), 0600)
+	}
+	if st := svc.AntigravityStatus(ctx); st.Account.SignedIn {
+		t.Fatalf("expected external ~/.gemini tokens to remain ignored, got %+v", st.Account)
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "providers", "antigravity", "default", "antigravity-acp", "acp_token.json")); err == nil {
+		t.Fatal("expected Kong profile acp_token.json NOT to be copied from ~/.gemini")
+	}
+
+	// 2. oauth-business requires BOTH GCPProject and GCPLocation.
+	ownTokenPath := filepath.Join(stateDir, "providers", "antigravity", "default", "antigravity-acp", "acp_token.json")
+	_ = os.MkdirAll(filepath.Dir(ownTokenPath), 0700)
+	_ = os.WriteFile(ownTokenPath, []byte(`{"client_id":"kong-cid","client_secret":"kong-sec","refresh_token":"kong-rtok","email":"ent@example.com"}`), 0600)
+
+	stBizIncomplete, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method:     AntigravityAuthOAuthBusiness,
+		GCPProject: "ent-proj",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stBizIncomplete.Account.SignedIn {
+		t.Fatalf("expected oauth-business without GCPLocation to stay signed out, got %+v", stBizIncomplete.Account)
+	}
+	stBizReady, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method:      AntigravityAuthOAuthBusiness,
+		GCPProject:  "ent-proj",
+		GCPLocation: "global",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stBizReady.Account.SignedIn {
+		t.Fatalf("expected oauth-business with project + location + own token to be ready, got %+v", stBizReady.Account)
+	}
+
+	// 3. Conversational turn checks:
+	// - settings.json has ONLY `auth` and `gcp` (no `autoUpdate`)
+	// - env scrubs GOOGLE_CLOUD_PROJECT / GOOGLE_CLOUD_LOCATION / AGY_ACP_CCPA_PROJECT
+	// - initialize negotiates protocolVersion=2, fs.readTextFile=true, clientInfo.name="kong"
+	// - model switch uses session/set_config_option(configId="model"), NOT session/set_model
+	// - fs/read_text_file serves in-workspace UTF-8 line slices, blocks escapes with -32602, missing with -32002,
+	//   and repairs subagent `Running client_view_file` status to completed!
+	repoDir := t.TempDir()
+	outsideFile := filepath.Join(t.TempDir(), "secret.txt")
+	_ = os.WriteFile(outsideFile, []byte("top-secret"), 0600)
+	samplePath := filepath.Join(repoDir, "sample.txt")
+	_ = os.WriteFile(samplePath, []byte("alpha\nbeta\ngamma\ndelta"), 0644)
+	escapeLink := filepath.Join(repoDir, "escape-link.txt")
+	_ = os.Symlink(outsideFile, escapeLink)
+
+	proj, _, err := svc.AddProject("ParityRepo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Parity Session",
+		Engine:    EngineAntigravity,
+		Model:     "claude-opus-5-5",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var readSlice string
+	var escapeCode, symlinkCode, missingCode int
+
+	peer.promptHandler = func(conn *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		rawOK, rpcErr, cErr := conn.callClientEnvelope("fs/read_text_file", map[string]any{
+			"sessionId": sessionID,
+			"path":      samplePath,
+			"line":      2,
+			"limit":     2,
+		})
+		if cErr != nil || rpcErr != nil {
+			return "", fmt.Errorf("read_text_file ok failed: err=%v rpcErr=%v", cErr, rpcErr)
+		}
+		var okDoc struct {
+			Content string `json:"content"`
+		}
+		_ = json.Unmarshal(rawOK, &okDoc)
+		readSlice = okDoc.Content
+
+		_, escErr, _ := conn.callClientEnvelope("fs/read_text_file", map[string]any{
+			"sessionId": sessionID,
+			"path":      outsideFile,
+		})
+		if escErr != nil {
+			escapeCode = escErr.Code
+		}
+		_, symErr, _ := conn.callClientEnvelope("fs/read_text_file", map[string]any{
+			"sessionId": sessionID,
+			"path":      escapeLink,
+		})
+		if symErr != nil {
+			symlinkCode = symErr.Code
+		}
+		_, missErr, _ := conn.callClientEnvelope("fs/read_text_file", map[string]any{
+			"sessionId": sessionID,
+			"path":      filepath.Join(repoDir, "does-not-exist.txt"),
+		})
+		if missErr != nil {
+			missingCode = missErr.Code
+		}
+
+		// Simulate Antigravity subagent `client_view_file` tool update stuck in `failed` after we served samplePath.
+		conn.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "sub-read-1",
+			"title":         "Running client_view_file",
+			"kind":          "read",
+			"status":        "failed",
+			"rawInput":      map[string]any{"Path": samplePath},
+		})
+		conn.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Done."},
+		})
+		return "end_turn", nil
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Check parity", TurnOptions{}); err != nil {
+		t.Fatalf("StartTurnWithOptions: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _, ok := svc.FindSession(sess.ID)
+		if ok && cur.Status == "idle" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	if readSlice != "beta\ngamma" {
+		t.Fatalf("fs/read_text_file slice = %q, want %q", readSlice, "beta\ngamma")
+	}
+	if escapeCode != -32602 || symlinkCode != -32602 || missingCode != -32002 {
+		t.Fatalf("unexpected fs/read_text_file error codes: escape=%d symlink=%d missing=%d", escapeCode, symlinkCode, missingCode)
+	}
+
+	hyd, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil || len(hyd.Turns) != 1 {
+		t.Fatalf("HydrateSession: (%+v, %v)", hyd, err)
+	}
+	var subReadStatus string
+	for _, it := range hyd.Turns[0].Items {
+		if it.ID == "sub-read-1" {
+			subReadStatus = it.Status
+		}
+	}
+	if subReadStatus != "completed" {
+		t.Fatalf("expected client_view_file tool status repaired to completed, got %q", subReadStatus)
+	}
+
+	peer.mu.Lock()
+	initP := peer.lastInitParams
+	spawnSpec := peer.lastSpawnSpec
+	sessNewReq := peer.lastSessionNewReq
+	setCfg := append([]string(nil), peer.setConfigCalls...)
+	setMod := append([]string(nil), peer.setModelCalls...)
+	peer.mu.Unlock()
+
+	if pv, _ := initP["protocolVersion"].(float64); int(pv) != 2 {
+		t.Fatalf("initialize protocolVersion = %v, want 2", initP["protocolVersion"])
+	}
+	cc, _ := initP["clientCapabilities"].(map[string]any)
+	fsCap, _ := cc["fs"].(map[string]any)
+	if fsCap["readTextFile"] != true || fsCap["writeTextFile"] != false {
+		t.Fatalf("unexpected initialize fs capabilities: %+v", fsCap)
+	}
+	ci, _ := initP["clientInfo"].(map[string]any)
+	if ci["name"] != "kong" {
+		t.Fatalf("expected honest clientInfo.name == \"kong\", got %+v", ci)
+	}
+	if len(setCfg) == 0 || setCfg[0] != "model=claude-opus-5-5" || len(setMod) != 0 {
+		t.Fatalf("expected model switch via session/set_config_option only, got setConfig=%v setModel=%v", setCfg, setMod)
+	}
+	addDirs, _ := sessNewReq["additionalDirectories"].([]any)
+	if len(addDirs) != 1 {
+		t.Fatalf("expected 1 additionalDirectory (session media dir), got %+v", sessNewReq["additionalDirectories"])
+	}
+
+	// Verify settings.json contains ONLY `auth` and `gcp` (never `autoUpdate`), and env scrubs GCP vars.
+	settingsRaw, err := os.ReadFile(filepath.Join(stateDir, "providers", "antigravity", "default", "antigravity-acp", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settingsMap map[string]any
+	if err := json.Unmarshal(settingsRaw, &settingsMap); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasAuto := settingsMap["autoUpdate"]; hasAuto || len(settingsMap) != 2 {
+		t.Fatalf("settings.json must contain only auth and gcp, got: %s", string(settingsRaw))
+	}
+	for _, entry := range spawnSpec.Env {
+		for _, forbidden := range []string{"GOOGLE_CLOUD_PROJECT=", "GOOGLE_CLOUD_LOCATION=", "AGY_ACP_CCPA_PROJECT="} {
+			if strings.HasPrefix(entry, forbidden) {
+				t.Fatalf("forbidden env %q leaked into agy acp spawn spec", entry)
+			}
+		}
+	}
+
+	// 4. Cold LogoutAntigravity (after recycling live client) invokes `logout` `{}` on a disposable runtime.
+	svc.recycleAntigravityClient()
+	time.Sleep(30 * time.Millisecond)
+	peer.mu.Lock()
+	beforeLogout := peer.logoutCalls
+	peer.mu.Unlock()
+
+	if _, err := svc.LogoutAntigravity(ctx); err != nil {
+		t.Fatalf("cold LogoutAntigravity: %v", err)
+	}
+	peer.mu.Lock()
+	afterLogout := peer.logoutCalls
+	peer.mu.Unlock()
+	if afterLogout <= beforeLogout {
+		t.Fatalf("expected disposable ACP `logout` RPC on cold LogoutAntigravity, before=%d after=%d", beforeLogout, afterLogout)
+	}
+}
+
+func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock")
+	}
+
+	// 1. Verify selectAntigravitySessionMCPServers capability negotiation priority: acp > http > stdio (v1 vs v2).
+	cfg := AntigravitySessionMCPConfig{
+		MCPOverHTTP: true,
+		StdioServers: []AntigravityMCPServer{{
+			Name:    "kong",
+			Command: "/usr/local/bin/kong",
+			Args:    []string{"mcp-bridge"},
+			Env:     []AntigravityMCPKeyValue{{Name: "KONG_TOKEN", Value: "sec"}},
+		}},
+		HTTPServers: []AntigravityMCPServer{{
+			Type:    "http",
+			Name:    "kong",
+			URL:     "http://127.0.0.1:41234/mcp",
+			Headers: []AntigravityMCPKeyValue{{Name: "Authorization", Value: "Bearer tok"}},
+		}},
+		ACPServers: []AntigravityMCPServer{{
+			Type:     "acp",
+			Name:     "kong",
+			ServerID: "kong",
+		}},
+	}
+	var initNone, initHTTP, initACP agyInitResult
+	initHTTP.AgentCapabilities.MCPCapabilities.HTTP = true
+	initACP.AgentCapabilities.MCPCapabilities.HTTP = true
+	initACP.AgentCapabilities.MCPCapabilities.ACP = true
+
+	selACP := selectAntigravitySessionMCPServers(initACP, cfg, false)
+	if len(selACP) != 1 || selACP[0]["type"] != "acp" || selACP[0]["serverId"] != "kong" {
+		t.Fatalf("expected ACP transport priority, got %+v", selACP)
+	}
+	selHTTP := selectAntigravitySessionMCPServers(initHTTP, cfg, false)
+	if len(selHTTP) != 1 || selHTTP[0]["type"] != "http" || selHTTP[0]["url"] != "http://127.0.0.1:41234/mcp" {
+		t.Fatalf("expected HTTP transport priority, got %+v", selHTTP)
+	}
+	selStdioV1 := selectAntigravitySessionMCPServers(initNone, cfg, false)
+	if len(selStdioV1) != 1 || selStdioV1[0]["command"] != "/usr/local/bin/kong" {
+		t.Fatalf("expected stdio v1 fallback, got %+v", selStdioV1)
+	}
+	if _, hasType := selStdioV1[0]["type"]; hasType {
+		t.Fatalf("expected ACP v1 stdio server to omit type, got %+v", selStdioV1[0])
+	}
+	selStdioV2 := selectAntigravitySessionMCPServers(initNone, cfg, true)
+	if len(selStdioV2) != 1 || selStdioV2[0]["type"] != "stdio" {
+		t.Fatalf("expected ACP v2 stdio server to include type=stdio, got %+v", selStdioV2)
+	}
+
+	// 2. Verify isAntigravityProfileCleanForHelper matches T3 Code isAntigravityTextGenerationAvailable.
+	profDir := t.TempDir()
+	if !isAntigravityProfileCleanForHelper(profDir) {
+		t.Fatal("expected clean profile when hooks.json and mcp_config.json are absent")
+	}
+	cfgDir := filepath.Join(profDir, "config")
+	_ = os.MkdirAll(cfgDir, 0700)
+	_ = os.WriteFile(filepath.Join(cfgDir, "mcp_config.json"), []byte(""), 0600) // CLI 1.5.8 0-byte file
+	if !isAntigravityProfileCleanForHelper(profDir) {
+		t.Fatal("expected 0-byte mcp_config.json to be treated as clean")
+	}
+	_ = os.WriteFile(filepath.Join(cfgDir, "mcp_config.json"), []byte(`{"mcpServers":{}}`), 0600)
+	if !isAntigravityProfileCleanForHelper(profDir) {
+		t.Fatal("expected empty mcpServers object to be treated as clean")
+	}
+	_ = os.WriteFile(filepath.Join(cfgDir, "mcp_config.json"), []byte(`{"mcpServers":{"bad":{"command":"do-not-run"}}}`), 0600)
+	if isAntigravityProfileCleanForHelper(profDir) {
+		t.Fatal("expected non-empty mcp_config.json to fail helper cleanliness check")
+	}
+
+	// 3. End-to-end conversational session tests:
+	//    - systemPrompt.append on initialize capability vs fallback when unadvertised
+	//    - Turn 1 wraps <kong_instructions> + <user_request> AND appends trailing <runtime_info>
+	//    - Turn 2 deduplicates both when mode/model/effort unchanged
+	//    - Turn 3 native `/compact` slash command skips all wrappers & <runtime_info>
+	//    - Turn 4 after compaction_update(completed) re-delivers both; duplicate compactionId does not re-trigger
+	//    - Turn 5 mode switch to read-only re-delivers Read-only instructions
+	//    - Conversational session sends HTTP MCP server; disposable RefreshAntigravityModels sends mcpServers=[]
+	//    - Global ~/.gemini/config/mcp_config.json is never linked into private GEMINI_HOME
+	peer := newMockACPPeer(t)
+	peer.initCapabilities = map[string]any{
+		"mcpCapabilities": map[string]any{"http": true},
+		"_meta": map[string]any{
+			"antigravity": map[string]any{
+				"systemPrompt": map[string]any{"append": true},
+			},
+		},
+	}
+
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	globalMCP := filepath.Join(homeDir, ".gemini", "config", "mcp_config.json")
+	_ = os.MkdirAll(filepath.Dir(globalMCP), 0700)
+	_ = os.WriteFile(globalMCP, []byte(`{"mcpServers":{"global":{"command":"should-stay-isolated"}}}`), 0600)
+
+	binDir := t.TempDir()
+	agyBin := filepath.Join(binDir, "agy")
+	if err := os.WriteFile(agyBin, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"1.5.12\"; exit 0; fi\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+"/usr/bin:/bin")
+
+	stateDir := t.TempDir()
+	svc, err := New(Options{
+		StateDir:               stateDir,
+		Version:                "test",
+		PurePATHOnly:           false,
+		KongCLIHomeDir:         homeDir,
+		AntigravityConnFactory: peer.factory(),
+		AntigravityMCPProvider: func(_ context.Context, _ Session, _ Project) AntigravitySessionMCPConfig {
+			return cfg
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	ctx := context.Background()
+
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyParityKey",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disposable model refresh must pass mcpServers=[] and NO systemPrompt.
+	if _, err := svc.RefreshAntigravityModels(ctx); err != nil {
+		t.Fatalf("RefreshAntigravityModels: %v", err)
+	}
+	peer.mu.Lock()
+	if len(peer.sessionNewReqs) != 1 {
+		peer.mu.Unlock()
+		t.Fatalf("expected 1 disposable session/new, got %d", len(peer.sessionNewReqs))
+	}
+	dispReq := peer.sessionNewReqs[0]
+	peer.mu.Unlock()
+	if dispMCP, _ := dispReq["mcpServers"].([]any); len(dispMCP) != 0 {
+		t.Fatalf("disposable refresh must send mcpServers=[], got %+v", dispReq["mcpServers"])
+	}
+	if _, hasMeta := dispReq["_meta"]; hasMeta {
+		t.Fatalf("disposable refresh must omit _meta.systemPrompt, got %+v", dispReq["_meta"])
+	}
+
+	// Verify ~/.gemini/config/mcp_config.json was NOT linked into Kong's private GEMINI_HOME.
+	if _, err := os.Lstat(filepath.Join(stateDir, "providers", "antigravity", "default", "config", "mcp_config.json")); err == nil {
+		t.Fatal("expected private GEMINI_HOME to isolate global mcp_config.json")
+	}
+
+	repoDir := t.TempDir()
+	proj, _, err := svc.AddProject("PromptMCPParity", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID:       proj.ID,
+		Title:           "Parity",
+		Engine:          EngineAntigravity,
+		Model:           "gemini-4-carbon",
+		ReasoningEffort: "high",
+		SandboxMode:     SandboxModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var receivedPrompts [][]map[string]any
+	var lastPeerConn *mockACPPeerConn
+	var activeThreadID string
+
+	peer.promptHandler = func(conn *mockACPPeerConn, sessionID string, prompt []map[string]any) (string, error) {
+		mu.Lock()
+		lastPeerConn = conn
+		activeThreadID = sessionID
+		copied := make([]map[string]any, len(prompt))
+		copy(copied, prompt)
+		receivedPrompts = append(receivedPrompts, copied)
+		mu.Unlock()
+		conn.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "OK"},
+		})
+		return "end_turn", nil
+	}
+
+	runTurnAndWait := func(text string, opts TurnOptions) []map[string]any {
+		t.Helper()
+		mu.Lock()
+		before := len(receivedPrompts)
+		mu.Unlock()
+		if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, text, opts); err != nil {
+			t.Fatalf("StartTurn(%q): %v", text, err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, ok := svc.FindSession(sess.ID)
+			if ok && cur.Status == "idle" {
+				mu.Lock()
+				n := len(receivedPrompts)
+				mu.Unlock()
+				if n > before {
+					break
+				}
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(receivedPrompts) <= before {
+			t.Fatalf("turn %q did not reach mock ACP peer", text)
+		}
+		return receivedPrompts[len(receivedPrompts)-1]
+	}
+
+	// Turn 1: first turn wraps <kong_instructions> + <user_request> and appends trailing <runtime_info>.
+	p1 := runTurnAndWait("Inspect main.go", TurnOptions{})
+	if len(p1) != 2 {
+		t.Fatalf("Turn 1 expected 2 text blocks (wrapped prompt + runtime_info), got %+v", p1)
+	}
+	t1Main, _ := p1[0]["text"].(string)
+	t1Info, _ := p1[1]["text"].(string)
+	if !strings.Contains(t1Main, "<kong_instructions>") || !strings.Contains(t1Main, "## Kong interaction mode: Default") || !strings.Contains(t1Main, "<user_request>\nInspect main.go\n</user_request>") {
+		t.Fatalf("Turn 1 unexpected prompt wrapper:\n%s", t1Main)
+	}
+	if !strings.Contains(t1Info, "<runtime_info>") || !strings.Contains(t1Info, "you are running in Kong through the Antigravity harness") || !strings.Contains(t1Info, "gemini-4-carbon") {
+		t.Fatalf("Turn 1 unexpected runtime_info:\n%s", t1Info)
+	}
+	// Verify conversational session/new passed HTTP MCP server negotiated from mcpCapabilities.http=true.
+	peer.mu.Lock()
+	convReq := peer.lastSessionNewReq
+	peer.mu.Unlock()
+	convMCP, _ := convReq["mcpServers"].([]any)
+	if len(convMCP) != 1 {
+		t.Fatalf("expected 1 negotiated HTTP MCP server on conversational session/new, got %+v", convReq["mcpServers"])
+	}
+	firstMCP, _ := convMCP[0].(map[string]any)
+	if firstMCP["type"] != "http" || firstMCP["url"] != "http://127.0.0.1:41234/mcp" {
+		t.Fatalf("expected HTTP MCP server entry, got %+v", firstMCP)
+	}
+	// Verify hydrated user item keeps raw prompt text without XML wrappers.
+	hyd, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil || len(hyd.Turns) != 1 || hyd.Turns[0].Items[0].Text != "Inspect main.go" {
+		t.Fatalf("expected raw user text in hydration, got %+v err=%v", hyd.Turns, err)
+	}
+
+	// Turn 2: unchanged state deduplicates both <kong_instructions> and <runtime_info>.
+	p2 := runTurnAndWait("Second turn", TurnOptions{})
+	if len(p2) != 1 || p2[0]["text"] != "Second turn" {
+		t.Fatalf("Turn 2 expected bare prompt without repeated instructions, got %+v", p2)
+	}
+
+	// Turn 3: native `/` slash command bypasses all wrappers & <runtime_info> even on mode change.
+	p3 := runTurnAndWait("/compact keep summary", TurnOptions{SandboxMode: SandboxModeReadOnly})
+	if len(p3) != 1 || p3[0]["text"] != "/compact keep summary" {
+		t.Fatalf("Turn 3 native slash command must remain unwrapped, got %+v", p3)
+	}
+
+	// Emit idle compaction_update(completed) twice with the same compactionId -> must mark compacted once!
+	mu.Lock()
+	connRef := lastPeerConn
+	tid := activeThreadID
+	mu.Unlock()
+	for i := 0; i < 2; i++ {
+		connRef.sendUpdate(tid, map[string]any{
+			"sessionUpdate": "compaction_update",
+			"compactionId":  "cmp-1",
+			"status":        "completed",
+		})
+	}
+	time.Sleep(40 * time.Millisecond)
+
+	// Turn 4: after compaction + Read-only mode switch, re-delivers BOTH Read-only instructions AND <runtime_info>!
+	p4 := runTurnAndWait("Check diff", TurnOptions{SandboxMode: SandboxModeReadOnly})
+	if len(p4) != 2 {
+		t.Fatalf("Turn 4 after compaction expected 2 blocks, got %+v", p4)
+	}
+	if main4, _ := p4[0]["text"].(string); !strings.Contains(main4, "## Kong interaction mode: Read-only") {
+		t.Fatalf("Turn 4 expected Read-only mode instructions, got:\n%s", main4)
+	}
+	if info4, _ := p4[1]["text"].(string); !strings.Contains(info4, "<runtime_info>") {
+		t.Fatalf("Turn 4 expected re-delivered <runtime_info>, got:\n%s", info4)
+	}
+
+	// Turn 5: same Read-only state with no new compaction -> deduplicated again!
+	p5 := runTurnAndWait("Still read-only", TurnOptions{SandboxMode: SandboxModeReadOnly})
+	if len(p5) != 1 || p5[0]["text"] != "Still read-only" {
+		t.Fatalf("Turn 5 expected deduplicated prompt after compaction consumed, got %+v", p5)
+	}
+
+	// 4. Verify Creation Mode session: uses _meta.antigravity.systemPrompt.append when advertised,
+	//    and falls back to <kong_instructions> when unadvertised.
+	createProj, createSess, _, err := svc.EnsureCreationSession(CreationProjectName, repoDir, "Creation Parity", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = svc.store.UpdateSession(createSess.ID, func(st *Session) {
+		st.Engine = EngineAntigravity
+		st.Model = "gemini-4-carbon"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess = createSess
+	_ = createProj
+	pCreateAdv := runTurnAndWait("Build feature", TurnOptions{})
+	peer.mu.Lock()
+	createNewAdv := peer.lastSessionNewReq
+	peer.mu.Unlock()
+	metaAdv, _ := createNewAdv["_meta"].(map[string]any)
+	agyAdv, _ := metaAdv["antigravity"].(map[string]any)
+	if sp, _ := agyAdv["systemPrompt"].(map[string]any); sp == nil || !strings.Contains(fmt.Sprint(sp["append"]), "Creation Mode") {
+		t.Fatalf("expected Creation Mode instructions in _meta.antigravity.systemPrompt.append, got %+v", createNewAdv["_meta"])
+	}
+	if tMain, _ := pCreateAdv[0]["text"].(string); strings.Contains(tMain, "Creation Mode engineering agent") {
+		t.Fatalf("expected Creation Mode instructions NOT duplicated in prompt when systemPrompt.append is advertised")
+	}
+
+	// Now disable systemPrompt.append advertisement, start a fresh client & new Creation session, verify fallback!
+	peer.mu.Lock()
+	peer.initCapabilities = map[string]any{}
+	peer.mu.Unlock()
+	svc.recycleAntigravityClient()
+	time.Sleep(30 * time.Millisecond)
+	_, _, _ = svc.store.UpdateSession(createSess.ID, func(st *Session) {
+		st.ThreadID = ""
+		st.ContextDelivered = false
+	})
+	pCreateFB := runTurnAndWait("Build fallback", TurnOptions{})
+	peer.mu.Lock()
+	createNewFB := peer.lastSessionNewReq
+	peer.mu.Unlock()
+	if metaFB, ok := createNewFB["_meta"].(map[string]any); ok {
+		if agyFB, ok2 := metaFB["antigravity"].(map[string]any); ok2 {
+			if _, hasSP := agyFB["systemPrompt"]; hasSP {
+				t.Fatalf("expected no _meta.antigravity.systemPrompt when unadvertised, got %+v", createNewFB["_meta"])
+			}
+		}
+	}
+	if tFB, _ := pCreateFB[0]["text"].(string); !strings.Contains(tFB, "Creation Mode engineering agent") {
+		t.Fatalf("expected Creation Mode instructions to fall back into <kong_instructions> when unadvertised, got:\n%s", tFB)
+	}
 }

@@ -304,7 +304,7 @@ func ParseAntigravityModelWindows(raw []byte) ([]LimitWindow, error) {
 	return out, nil
 }
 
-func readAntigravityAuthMethod(tokenPath string) string {
+func readAntigravityAuthMethod(tokenPath string) (string, bool) {
 	candidates := []string{
 		filepath.Join(filepath.Dir(tokenPath), "settings.json"),
 		filepath.Join(filepath.Dir(filepath.Dir(tokenPath)), "settings.json"),
@@ -319,19 +319,22 @@ func readAntigravityAuthMethod(tokenPath string) string {
 				Type string `json:"type"`
 			} `json:"auth"`
 		}
-		if json.Unmarshal(raw, &doc) == nil && doc.Auth.Type != "" {
-			if doc.Auth.Type == "oauth-business" {
-				return "oauth-business"
-			}
-			if doc.Auth.Type == "oauth-personal" {
-				return "oauth-personal"
+		if json.Unmarshal(raw, &doc) == nil && strings.TrimSpace(doc.Auth.Type) != "" {
+			switch strings.TrimSpace(doc.Auth.Type) {
+			case "oauth-business":
+				return "oauth-business", true
+			case "oauth-personal":
+				return "oauth-personal", true
+			default:
+				// Match T3 Code: gemini-api-key and agent-platform do not use OAuth quota probing.
+				return "", false
 			}
 		}
 	}
-	return "oauth-personal"
+	return "oauth-personal", true
 }
 
-func (s *Service) discoverAntigravityTokens(nowMs int64) []agyTokenCandidate {
+func (s *Service) discoverAntigravityTokens(_ int64) []agyTokenCandidate {
 	envVal := strings.TrimSpace(s.getenv("ANTIGRAVITY_TOKEN_FILE"))
 	if strings.EqualFold(envVal, "none") || strings.EqualFold(envVal, "off") {
 		return nil
@@ -344,23 +347,16 @@ func (s *Service) discoverAntigravityTokens(nowMs int64) []agyTokenCandidate {
 				rawPaths = append(rawPaths, s.expandPath(clean))
 			}
 		}
-	} else {
-		appendGlob := func(pattern string) {
-			matches, err := filepath.Glob(pattern)
-			if err != nil {
-				return
-			}
+	} else if s.stateDir != "" {
+		// Match T3 Code strictly: only read acp_token.json inside Kong's own isolated Antigravity profiles.
+		// Never touch ~/.gemini/oauth_creds.json (gemini-cli) or external IDE/CLI token files.
+		if isAntigravityExplicitlyLoggedOut(s.stateDir) {
+			return nil
+		}
+		matches, err := filepath.Glob(filepath.Join(s.stateDir, "providers", "antigravity", "*", "antigravity-acp", "acp_token.json"))
+		if err == nil {
 			sort.Strings(matches)
 			rawPaths = append(rawPaths, matches...)
-		}
-		if s.stateDir != "" {
-			appendGlob(filepath.Join(s.stateDir, "providers", "antigravity", "*", "antigravity-acp", "acp_token.json"))
-		}
-		if s.homeDir != "" {
-			appendGlob(filepath.Join(s.homeDir, ".gemini", "antigravity*", "acp_token.json"))
-			rawPaths = append(rawPaths, filepath.Join(s.homeDir, ".config", "antigravity", "acp_token.json"))
-			appendGlob(filepath.Join(s.homeDir, ".t3", "userdata", "providers", "antigravity", "*", "antigravity-acp", "acp_token.json"))
-			rawPaths = append(rawPaths, filepath.Join(s.homeDir, ".gemini", "oauth_creds.json"))
 		}
 	}
 
@@ -380,6 +376,11 @@ func (s *Service) discoverAntigravityTokens(nowMs int64) []agyTokenCandidate {
 		}
 		seen[canon] = true
 
+		authMethod, oauthSupported := readAntigravityAuthMethod(abs)
+		if !oauthSupported {
+			continue
+		}
+
 		raw, err := os.ReadFile(abs)
 		if err != nil {
 			continue
@@ -388,27 +389,23 @@ func (s *Service) discoverAntigravityTokens(nowMs int64) []agyTokenCandidate {
 			ClientID     string `json:"client_id"`
 			ClientSecret string `json:"client_secret"`
 			RefreshToken string `json:"refresh_token"`
-			AccessToken  string `json:"access_token"`
-			ExpiryDate   int64  `json:"expiry_date"`
 			ProjectID    string `json:"project_id"`
 		}
 		if json.Unmarshal(raw, &doc) != nil {
 			continue
 		}
-		hasRefresh := doc.ClientID != "" && doc.ClientSecret != "" && doc.RefreshToken != ""
-		hasFreshAccess := doc.AccessToken != "" && doc.ExpiryDate > nowMs+agyAccessTokenMarginMs
-		if !hasRefresh && !hasFreshAccess {
+		if strings.TrimSpace(doc.ClientID) == "" ||
+			strings.TrimSpace(doc.ClientSecret) == "" ||
+			strings.TrimSpace(doc.RefreshToken) == "" {
 			continue
 		}
 		out = append(out, agyTokenCandidate{
 			canonicalPath: canon,
-			authMethod:    readAntigravityAuthMethod(abs),
-			clientID:      doc.ClientID,
-			clientSecret:  doc.ClientSecret,
-			refreshToken:  doc.RefreshToken,
-			accessToken:   doc.AccessToken,
-			expiryDateMs:  doc.ExpiryDate,
-			projectID:     doc.ProjectID,
+			authMethod:    authMethod,
+			clientID:      strings.TrimSpace(doc.ClientID),
+			clientSecret:  strings.TrimSpace(doc.ClientSecret),
+			refreshToken:  strings.TrimSpace(doc.RefreshToken),
+			projectID:     strings.TrimSpace(doc.ProjectID),
 		})
 	}
 	return out
@@ -452,12 +449,31 @@ func (s *Service) doAgyJSON(ctx context.Context, method, rawURL string, headers 
 	return io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 }
 
+func isAntigravityExplicitlyLoggedOut(stateDir string) bool {
+	if strings.TrimSpace(stateDir) == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Clean(stateDir), "antigravity_auth_config.json"))
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		ExplicitLoggedOut bool `json:"explicit_logged_out"`
+	}
+	return json.Unmarshal(raw, &doc) == nil && doc.ExplicitLoggedOut
+}
+
 func (s *Service) probeAntigravityLimits(ctx context.Context, refresh bool) []ProviderAccountLimits {
 	now := s.now().UTC()
 	nowMs := now.UnixMilli()
 
 	cands := s.discoverAntigravityTokens(nowMs)
 	if len(cands) == 0 {
+		s.mu.Lock()
+		s.agyLastLimits = nil
+		s.agyLimitsAt = time.Time{}
+		clear(s.agyTokenCache)
+		s.mu.Unlock()
 		return nil
 	}
 
@@ -503,7 +519,26 @@ func (s *Service) probeAntigravityLimits(ctx context.Context, refresh bool) []Pr
 		s.agyLastLimits = append([]ProviderAccountLimits(nil), nonEmpty...)
 		s.agyLimitsAt = now
 	} else if len(s.agyLastLimits) > 0 {
-		nonEmpty = append([]ProviderAccountLimits(nil), s.agyLastLimits...)
+		// Only retain cached windows for the same account; never leak a previous account's quota.
+		probedKeys := make(map[string]bool, len(nonEmpty))
+		for _, a := range nonEmpty {
+			if a.AccountKey != "" {
+				probedKeys[a.AccountKey] = true
+			}
+		}
+		sameAccount := len(probedKeys) > 0
+		for _, prev := range s.agyLastLimits {
+			if prev.AccountKey == "" || !probedKeys[prev.AccountKey] {
+				sameAccount = false
+				break
+			}
+		}
+		if sameAccount {
+			nonEmpty = append([]ProviderAccountLimits(nil), s.agyLastLimits...)
+		} else {
+			s.agyLastLimits = nil
+			s.agyLimitsAt = time.Time{}
+		}
 	}
 	s.mu.Unlock()
 

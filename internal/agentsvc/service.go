@@ -72,6 +72,8 @@ type Options struct {
 	ProcessFactory func(ctx context.Context) (*appserver.Process, string, error)
 	// AntigravityConnFactory overrides spawning `agy acp` (primarily for deterministic unit/UI tests).
 	AntigravityConnFactory AntigravityConnFactory
+	// AntigravityMCPProvider resolves capability-negotiated per-session MCP servers for conversational Antigravity sessions.
+	AntigravityMCPProvider AntigravityMCPProvider
 }
 
 type turnKey struct {
@@ -138,6 +140,7 @@ type Service struct {
 	onTitleEvent   func(TitleEvent)
 	diag           func(category, event string, fields map[string]any)
 	processFactory func(ctx context.Context) (*appserver.Process, string, error)
+	firstMessages  firstUserMessageCache
 
 	procMu                  sync.Mutex
 	closed                  bool
@@ -287,6 +290,7 @@ type Service struct {
 	agyLastStatusBroadcast string
 	onAgyStatusChanged     func(AntigravityStatus)
 	agyConnFactory         AntigravityConnFactory
+	agyMCPProvider         AntigravityMCPProvider
 	agyMemHistory          map[string]persistedAntigravitySessionData
 
 	npmRegistryURL          string
@@ -401,6 +405,7 @@ func New(opts Options) (*Service, error) {
 		onAgyBinaryStateChanged:         opts.OnAntigravityBinaryStateChanged,
 		onAgyStatusChanged:              opts.OnAntigravityStatusChanged,
 		agyConnFactory:                  opts.AntigravityConnFactory,
+		agyMCPProvider:                  opts.AntigravityMCPProvider,
 		onExtCLIStateChanged:            opts.OnExternalCLIBinaryStateChanged,
 		onKongCLIStateChange:            opts.OnKongCLIStateChanged,
 		kongCLIHomeDir:                  strings.TrimSpace(opts.KongCLIHomeDir),
@@ -531,7 +536,7 @@ func (s *Service) CreateSessionWithSandbox(projectID, title, model, effort, sand
 	})
 }
 
-// CreateSessionWithOptions creates a new idle Codex session with explicit role & sandbox options.
+// CreateSessionWithOptions creates a new idle session with optional role and sandbox settings.
 func (s *Service) CreateSessionWithOptions(opts CreateSessionOptions) (Session, IndexSnapshot, error) {
 	sess, snap, err := s.store.CreateSessionWithOptions(opts)
 	if err != nil {
@@ -559,10 +564,9 @@ func (s *Service) EnsureCreationSession(projectName, repoDir, title string, crea
 		}
 	}
 	sess, snap2, err := s.store.CreateSessionWithOptions(CreateSessionOptions{
-		ProjectID:   proj.ID,
-		Title:       title,
-		SandboxMode: SandboxModeWorkspaceWrite,
-		Role:        SessionRoleCreation,
+		ProjectID: proj.ID,
+		Title:     title,
+		Role:      SessionRoleCreation,
 	})
 	if err != nil {
 		return Project{}, Session{}, IndexSnapshot{}, err

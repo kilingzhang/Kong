@@ -8,6 +8,9 @@ cd "$REPO_ROOT"
 SIGN_ID="${KONG_SIGN_IDENTITY:-}"
 DEFAULT_KEY_FILE="${MYGO_UPDATER_PRIVATE_KEY_FILE:-$HOME/Library/Application Support/mygo/update-keys/mygo-update.key}"
 DO_UPLOAD=0
+DO_PUBLISH=0
+RESUME_IOS=""
+NOTES_FILE=""
 BETA=0
 SKIP_DMG=0
 EXTRA_ARGS=()
@@ -17,6 +20,19 @@ while [ "$#" -gt 0 ]; do
     --upload)
       DO_UPLOAD=1
       shift
+      ;;
+    --publish)
+      DO_UPLOAD=1
+      DO_PUBLISH=1
+      shift
+      ;;
+    --resume-ios)
+      RESUME_IOS=1
+      shift
+      ;;
+    --notes-file)
+      NOTES_FILE="${2:?--notes-file requires a path}"
+      shift 2
       ;;
     --beta)
       BETA=1
@@ -28,15 +44,18 @@ while [ "$#" -gt 0 ]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: script/publish-release.sh [--upload] [--beta] [--sign "Developer ID ..."] [-- extra mygo build flags]
+Usage: script/publish-release.sh --publish [--beta] [--notes-file FILE] [--sign "Developer ID ..."]
+       script/publish-release.sh --publish [--beta] --resume-ios [--notes-file FILE]
+       script/publish-release.sh [--upload] [--beta] [--sign "Developer ID ..."] [-- extra mygo build flags]
 
-Builds signed Kong release artifacts using the slim Creation Mode split bundle layout
-(update-darwin-arm64.json, kong-<ver>-darwin-arm64.tar.gz, .dmg, kong-<ver>-src.tar.zst, SHA256SUMS)
-signed by MYGO_UPDATER_PRIVATE_KEY or the default mygo-update.key file.
-Pass --upload to create/update a draft GitHub release on <owner>/kong-releases.
-Pass --beta to publish a prerelease. The version in mygo.json must carry a
-prerelease suffix such as 0.2.8-beta.1, and the draft must be published with
---prerelease so stable clients skip it.
+--publish runs the full test suite, builds macOS and iOS, and verifies iOS
+TestFlight distribution before publishing the macOS GitHub Release.
+--beta requires a prerelease version such as 0.2.9-beta.1.
+--resume-ios continues an interrupted --publish using the same macOS draft
+and the already uploaded iOS build for the configured version and build number.
+--notes-file supplies GitHub release notes. Otherwise the draft notes are used.
+--upload is the macOS-only maintenance entry point for uploading assets.
+Without --publish or --upload, the script only builds signed macOS artifacts.
 EOF
       exit 0
       ;;
@@ -62,8 +81,12 @@ EOF
   esac
 done
 
-if [ -z "$SIGN_ID" ] || [ "$SIGN_ID" = "-" ]; then
-  echo "error: formal Developer ID signing identity is required; set KONG_SIGN_IDENTITY or pass --sign" >&2
+if [ "$DO_PUBLISH" -eq 0 ] && { [ -n "$RESUME_IOS" ] || [ -n "$NOTES_FILE" ]; }; then
+  echo "error: --resume-ios and --notes-file require --publish" >&2
+  exit 1
+fi
+if [ -n "$NOTES_FILE" ] && { [ ! -f "$NOTES_FILE" ] || [ ! -r "$NOTES_FILE" ]; }; then
+  echo "error: cannot read release notes at $NOTES_FILE" >&2
   exit 1
 fi
 
@@ -91,6 +114,113 @@ case "$CFG_VERSION" in
     ;;
 esac
 
+OUT_DIR="$REPO_ROOT/build/darwin-arm64"
+TAR_NAME="kong-${CFG_VERSION}-darwin-arm64.tar.gz"
+DMG_NAME="Kong-${CFG_VERSION}-darwin-arm64.dmg"
+SRC_ARC_NAME="kong-${CFG_VERSION}-src.tar.zst"
+MANIFEST_PATH="$OUT_DIR/update-darwin-arm64.json"
+SUMS_PATH="$REPO_ROOT/build/SHA256SUMS"
+
+SUM_FILES=("$TAR_NAME" "$SRC_ARC_NAME")
+if [ "$SKIP_DMG" -eq 0 ]; then
+  SUM_FILES+=("$DMG_NAME")
+fi
+for srv_target in linux-amd64 linux-arm64 darwin-arm64 darwin-amd64; do
+  SUM_FILES+=("kong-server-${CFG_VERSION}-${srv_target}.tar.gz")
+done
+UPLOAD_ASSETS=()
+for asset in "${SUM_FILES[@]}"; do
+  UPLOAD_ASSETS+=("$OUT_DIR/$asset")
+done
+UPLOAD_ASSETS+=("$SUMS_PATH")
+
+github_draft_state() {
+  local result
+  if result=$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft 2>&1); then
+    if [ "$result" = true ]; then
+      echo draft
+      return
+    fi
+    echo "error: $TAG is already public on $REPO. Use a new version for the next paired release." >&2
+    return 1
+  fi
+  if [ "$result" = "release not found" ]; then
+    echo missing
+    return
+  fi
+  printf 'error: could not check GitHub release %s: %s\n' "$TAG" "$result" >&2
+  return 1
+}
+
+publish_pair() {
+  local assets path name url
+  local edit_args=(--draft=false "--prerelease=$PRERELEASE")
+  assets=$(gh release view "$TAG" --repo "$REPO" --json isDraft,isPrerelease,assets --jq \
+    "select(.isDraft and .isPrerelease == $PRERELEASE) | .assets[] | select(.state == \"uploaded\" and .size > 0) | .name")
+  for path in "${UPLOAD_ASSETS[@]}" "$MANIFEST_PATH"; do
+    name=${path##*/}
+    case $'\n'"$assets"$'\n' in
+      *$'\n'"$name"$'\n'*) ;;
+      *) echo "error: $TAG requires a macOS draft on the requested channel with uploaded asset $name" >&2; return 1 ;;
+    esac
+  done
+
+  if ! python3 "$SCRIPT_DIR/publish-ios-testflight.py" publish ${RESUME_IOS:+--resume}; then
+    echo "error: TestFlight verification failed. The macOS release remains a draft." >&2
+    echo "If the configured iOS build reached App Store Connect, repeat with --resume-ios and the same version and build number." >&2
+    return 1
+  fi
+
+  if [ -n "$NOTES_FILE" ]; then
+    edit_args+=(--notes-file "$NOTES_FILE")
+  fi
+  echo "==> Publishing macOS release $TAG"
+  if ! gh release edit "$TAG" --repo "$REPO" "${edit_args[@]}"; then
+    echo "error: iOS TestFlight is ready. If $TAG is still a GitHub draft, retry with --resume-ios." >&2
+    return 1
+  fi
+  url=$(gh release view "$TAG" --repo "$REPO" --json isDraft,isPrerelease,url --jq \
+    "select(.isDraft == false and .isPrerelease == $PRERELEASE) | .url")
+  if [ -z "$url" ]; then
+    echo "error: could not verify that $TAG is public on the requested channel" >&2
+    return 1
+  fi
+  echo "==> macOS and iOS TestFlight release verified: $url"
+}
+
+if [ "$DO_UPLOAD" -eq 1 ]; then
+  REPO="${KONG_RELEASES_REPO:-$(python3 -c 'import json; print(json.load(open("mygo.json"))["updates"]["github"])')}"
+  case "$REPO" in
+    example/*)
+      echo "error: set KONG_RELEASES_REPO=owner/repo or update mygo.json updates.github before uploading" >&2
+      exit 1
+      ;;
+  esac
+  TAG="v${CFG_VERSION}"
+  PRERELEASE=false
+  if [ "$BETA" -eq 1 ]; then
+    PRERELEASE=true
+  fi
+fi
+
+if [ "$DO_PUBLISH" -eq 1 ]; then
+  draft_state=$(github_draft_state)
+  command -v asc >/dev/null || { echo "error: the asc CLI is required for TestFlight distribution" >&2; exit 1; }
+  if [ -n "$RESUME_IOS" ]; then
+    if [ "$draft_state" != draft ]; then
+      echo "error: --resume-ios requires an existing macOS draft for $TAG" >&2
+      exit 1
+    fi
+    publish_pair
+    exit 0
+  fi
+fi
+
+if [ -z "$SIGN_ID" ] || [ "$SIGN_ID" = "-" ]; then
+  echo "error: formal Developer ID signing identity is required; set KONG_SIGN_IDENTITY or pass --sign" >&2
+  exit 1
+fi
+
 if [ -z "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
   if [ ! -f "$DEFAULT_KEY_FILE" ]; then
     echo "error: MYGO_UPDATER_PRIVATE_KEY is unset and key file was not found at $DEFAULT_KEY_FILE" >&2
@@ -105,19 +235,19 @@ go tool mygo i18n check .
 go tool mygo generate .
 go tool mygo vet .
 
+if [ "$DO_PUBLISH" -eq 1 ]; then
+  echo "==> Running full Kong test suite"
+  env -u KONG_SERVER_SOCK -u KONG_SERVER -u KONG_STATE_DIR -u KONG_PREFERENCES_PATH \
+    CI=true KONG_LIVE_PREVIEW=0 "$SCRIPT_DIR/test.sh"
+  python3 "$SCRIPT_DIR/publish-ios-testflight.py" prepare
+fi
+
 echo "==> Generating initial update metadata via mygo build"
 BUILD_ARGS=(-skip-dmg -sign "$SIGN_ID")
 if [ "${#EXTRA_ARGS[@]}" -gt 0 ]; then
   BUILD_ARGS+=("${EXTRA_ARGS[@]}")
 fi
 go tool mygo build "${BUILD_ARGS[@]}"
-
-OUT_DIR="$REPO_ROOT/build/darwin-arm64"
-TAR_NAME="kong-${CFG_VERSION}-darwin-arm64.tar.gz"
-DMG_NAME="Kong-${CFG_VERSION}-darwin-arm64.dmg"
-SRC_ARC_NAME="kong-${CFG_VERSION}-src.tar.zst"
-MANIFEST_PATH="$OUT_DIR/update-darwin-arm64.json"
-SUMS_PATH="$REPO_ROOT/build/SHA256SUMS"
 
 echo "==> Replacing Kong.app with slim Creation Mode split bundle"
 "$SCRIPT_DIR/build-creation-bundle.sh" --release --no-local-cache --sign "$SIGN_ID" --out "$OUT_DIR/Kong.app"
@@ -194,8 +324,6 @@ func main() {
 GO
 go run "$SIGN_HELPER" "$OUT_DIR/$TAR_NAME" "$MANIFEST_PATH"
 
-UPLOAD_ASSETS=("$OUT_DIR/$TAR_NAME" "$OUT_DIR/$SRC_ARC_NAME")
-SUM_FILES=("$TAR_NAME" "$SRC_ARC_NAME")
 if [ "$SKIP_DMG" -eq 0 ]; then
   echo "==> Creating and signing $DMG_NAME"
   DMG_STAGE="$(mktemp -d /tmp/kong-dmg-stage.XXXXXX)"
@@ -204,34 +332,25 @@ if [ "$SKIP_DMG" -eq 0 ]; then
   hdiutil create -volname Kong -srcfolder "$DMG_STAGE" -ov -format UDZO "$OUT_DIR/$DMG_NAME"
   rm -rf "$DMG_STAGE"
   /usr/bin/codesign --force --timestamp --sign "$SIGN_ID" "$OUT_DIR/$DMG_NAME"
-  UPLOAD_ASSETS+=("$OUT_DIR/$DMG_NAME")
-  SUM_FILES+=("$DMG_NAME")
 fi
 
 echo "==> Building multi-arch standalone server tarballs"
 chmod +x "$SCRIPT_DIR/build-server-tarballs.sh"
 "$SCRIPT_DIR/build-server-tarballs.sh" --out-dir "$OUT_DIR" --sign "$SIGN_ID"
-for srv_target in linux-amd64 linux-arm64 darwin-arm64 darwin-amd64; do
-  srv_tar="kong-server-${CFG_VERSION}-${srv_target}.tar.gz"
-  UPLOAD_ASSETS+=("$OUT_DIR/$srv_tar")
-  SUM_FILES+=("$srv_tar")
-done
 
 echo "==> Regenerating $SUMS_PATH"
 (cd "$OUT_DIR" && shasum -a 256 "${SUM_FILES[@]}" >"$SUMS_PATH")
-UPLOAD_ASSETS+=("$SUMS_PATH")
-
 if [ "$DO_UPLOAD" -eq 1 ]; then
-  REPO="${KONG_RELEASES_REPO:-$(python3 -c 'import json; print(json.load(open("mygo.json"))["updates"]["github"])')}"
-  case "$REPO" in
-    example/*)
-      echo "error: set KONG_RELEASES_REPO=owner/repo or update mygo.json updates.github before --upload" >&2
-      exit 1
-      ;;
-  esac
-  TAG="v${CFG_VERSION}"
-  echo "==> Uploading draft release $TAG to $REPO"
-  if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+  if [ "$DO_PUBLISH" -eq 1 ]; then
+    draft_state=$(github_draft_state)
+  elif gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+    draft_state=draft
+  else
+    draft_state=missing
+  fi
+
+  echo "==> Uploading macOS assets for $TAG to $REPO"
+  if [ "$draft_state" = draft ]; then
     gh release upload "$TAG" --repo "$REPO" --clobber "${UPLOAD_ASSETS[@]}"
     gh release upload "$TAG" --repo "$REPO" --clobber "$MANIFEST_PATH"
     if [ "$BETA" -eq 1 ]; then
@@ -244,7 +363,10 @@ if [ "$DO_UPLOAD" -eq 1 ]; then
       gh release create "$TAG" --repo "$REPO" --draft --title "Kong ${CFG_VERSION}" --generate-notes "${UPLOAD_ASSETS[@]}" "$MANIFEST_PATH"
     fi
   fi
-  if [ "$BETA" -eq 1 ]; then
+  if [ "$DO_PUBLISH" -eq 1 ]; then
+    publish_pair
+    exit 0
+  elif [ "$BETA" -eq 1 ]; then
     echo "==> Draft $TAG is a prerelease. Publish it after adding notes with:"
     echo "    gh release edit $TAG --repo $REPO --prerelease --draft=false --notes-file <notes>"
   else

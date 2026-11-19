@@ -397,9 +397,10 @@ func (a *app) isCompactSidebarTrackpadSwipe(ev ui.InputEvent) bool {
 		return false
 	}
 	f := &a.prefs.Interface
+	swipeDX := trackpadSwipeDX(ev)
 	if !a.compactWorkspace || a.compactSidebarOpen || !f.Trackpad || f.Gesture == "Off" ||
 		ev.Kind != ui.InputScroll || !ev.Precise || ev.Momentum || ev.Mods != 0 ||
-		-ev.DX <= 1.5*max(ev.DY, -ev.DY) {
+		-swipeDX <= 1.5*max(ev.DY, -ev.DY) {
 		return false
 	}
 	return (ev.X >= 0 && ev.X <= compactSidebarEdge) || !a.canNavigateHistory(-1)
@@ -410,9 +411,10 @@ func (a *app) isCompactSidebarTrackpadClose(ev ui.InputEvent) bool {
 		return false
 	}
 	f := &a.prefs.Interface
+	swipeDX := trackpadSwipeDX(ev)
 	return a.compactWorkspace && a.compactSidebarOpen && f.Trackpad && f.Gesture != "Off" &&
 		ev.Kind == ui.InputScroll && ev.Precise && !ev.Momentum && ev.Mods == 0 &&
-		ev.DX > 1.5*max(ev.DY, -ev.DY)
+		swipeDX > 1.5*max(ev.DY, -ev.DY)
 }
 
 func (a *app) blurFocusedInputs(c *ui.Context) {
@@ -447,7 +449,7 @@ func (a *app) handleCompactSidebarTrackpadSwipe(ev ui.InputEvent) bool {
 		a.gestureX = 0
 	}
 	a.gestureTime = ev.Time
-	a.gestureX += ev.DX
+	a.gestureX += trackpadSwipeDX(ev)
 	if a.gestureX <= -compactSidebarTravel {
 		a.gestureX = 0
 		a.compactSidebarOpen = true
@@ -482,7 +484,7 @@ func (a *app) handleCompactSidebarTrackpadCloseWithContext(c *ui.Context, ev ui.
 		a.gestureX = 0
 	}
 	a.gestureTime = ev.Time
-	a.gestureX += ev.DX
+	a.gestureX += trackpadSwipeDX(ev)
 	if a.gestureX >= compactSidebarTravel {
 		a.gestureX = 0
 		a.compactSidebarOpen = false

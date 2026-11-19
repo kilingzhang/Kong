@@ -903,6 +903,112 @@ func TestAntigravityLimitsProbe(t *testing.T) {
 	}
 }
 
+func TestAntigravityTokenDiscoveryStrictT3CodeIsolation(t *testing.T) {
+	now := time.Date(2026, 11, 19, 6, 0, 0, 0, time.UTC)
+	oauthCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		oauthCalls++
+		switch r.URL.Path {
+		case "/token":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"ya29.isolated","expires_in":3600}`))
+		case "/oauth2/v2/userinfo":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"isolated-u1","email":"isolated@example.com"}`))
+		case "/v1internal:retrieveUserQuotaSummary":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"groups":[{"displayName":"Gemini Carbon","buckets":[{"bucketId":"c-5h","window":"5h","remainingFraction":0.9,"resetTime":"` + now.Add(time.Hour).Format(time.RFC3339) + `"}]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	homeDir := t.TempDir()
+	stateDir := filepath.Join(t.TempDir(), "kong-state")
+	fullForeignTok := []byte(`{"client_id":"foreign-cid","client_secret":"foreign-sec","refresh_token":"foreign-rtok"}`)
+
+	// Plant foreign tokens in ~/.gemini/oauth_creds.json, ~/.gemini/antigravity*, ~/.config/antigravity, and ~/.t3.
+	for _, rel := range []string{
+		filepath.Join(".gemini", "oauth_creds.json"),
+		filepath.Join(".gemini", "antigravity", "acp_token.json"),
+		filepath.Join(".gemini", "antigravity-cli", "acp_token.json"),
+		filepath.Join(".config", "antigravity", "acp_token.json"),
+		filepath.Join(".t3", "providers", "antigravity", "default", "antigravity-acp", "acp_token.json"),
+	} {
+		p := filepath.Join(homeDir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, fullForeignTok, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Plant a Kong profile configured as gemini-api-key (must NOT probe OAuth token) + an incomplete OAuth token.
+	apiKeyProf := filepath.Join(stateDir, "providers", "antigravity", "apikey", "antigravity-acp")
+	_ = os.MkdirAll(apiKeyProf, 0o700)
+	_ = os.WriteFile(filepath.Join(apiKeyProf, "settings.json"), []byte(`{"auth":{"type":"gemini-api-key"}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(apiKeyProf, "acp_token.json"), fullForeignTok, 0o600)
+
+	brokenProf := filepath.Join(stateDir, "providers", "antigravity", "broken", "antigravity-acp")
+	_ = os.MkdirAll(brokenProf, 0o700)
+	_ = os.WriteFile(filepath.Join(brokenProf, "settings.json"), []byte(`{"auth":{"type":"oauth-personal"}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(brokenProf, "acp_token.json"), []byte(`{"access_token":"ya29.only-access"}`), 0o600)
+
+	svc, err := New(Options{
+		StateDir: stateDir,
+		HostID:   "hostid:strict-agy",
+		HomeDir:  homeDir,
+		Env: map[string]string{
+			"CODEX_HOME": filepath.Join(homeDir, "none-codex"),
+		},
+		HTTPClient:              srv.Client(),
+		AntigravityOAuthURL:     srv.URL,
+		AntigravityAPIEndpoints: []string{srv.URL},
+		Now:                     func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snap0 := svc.Limits(context.Background(), true)
+	if len(snap0.Accounts) != 0 || oauthCalls != 0 {
+		t.Fatalf("expected 0 foreign token probes, got accounts=%+v oauthCalls=%d", snap0.Accounts, oauthCalls)
+	}
+
+	// Now plant a valid Kong-owned oauth-personal profile and verify ONLY it is probed.
+	ownProf := filepath.Join(stateDir, "providers", "antigravity", "default", "antigravity-acp")
+	if err := os.MkdirAll(ownProf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ownProf, "settings.json"), []byte(`{"auth":{"type":"oauth-personal"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ownProf, "acp_token.json"), []byte(`{"client_id":"kong-cid","client_secret":"kong-sec","refresh_token":"kong-rtok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	snap1 := svc.Limits(context.Background(), true)
+	if len(snap1.Accounts) != 1 || snap1.Accounts[0].Email != "isolated@example.com" {
+		t.Fatalf("expected 1 isolated Kong Antigravity account, got %+v", snap1.Accounts)
+	}
+
+	// Verify explicit_logged_out blocks quota probing and clears cached Antigravity limits.
+	if err := os.WriteFile(filepath.Join(stateDir, "antigravity_auth_config.json"), []byte(`{"method":"oauth-personal","explicit_logged_out":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap2 := svc.Limits(context.Background(), false)
+	if len(snap2.Accounts) != 0 {
+		t.Fatalf("expected 0 Antigravity accounts after explicit logout, got %+v", snap2.Accounts)
+	}
+	for _, spec := range svc.antigravityDirs() {
+		if strings.Contains(spec.homePath, filepath.Join(".t3", "userdata")) {
+			t.Fatalf("antigravityDirs must not scan foreign ~/.t3/userdata directory: %+v", spec)
+		}
+	}
+}
+
 func TestAntigravityHostVerification(t *testing.T) {
 	if os.Getenv("KONG_VERIFY_HOST_AGY") != "1" {
 		t.Skip("set KONG_VERIFY_HOST_AGY=1 to inspect real local Antigravity DBs and quota read-only")

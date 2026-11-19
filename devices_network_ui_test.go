@@ -354,3 +354,197 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 		t.Fatalf("expected wheeling back to top to reach Y=0, got %v", a.server.scroll.Y)
 	}
 }
+
+func TestDevicesNetworkRetryStoppedShowsManualRetryCTA(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+
+	rec := kongd.HostRecord{
+		ID:        "h-offline-1",
+		HostID:    "host-offline-1",
+		Label:     "kong-game",
+		Endpoints: []string{"https://10.0.0.231:8421"},
+		Token:     "paired-secret-token",
+		Source:    "icloud",
+	}
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{rec}
+	a.hub.conns[rec.ID] = &serverConnState{
+		record:           rec,
+		connected:        false,
+		connecting:       false,
+		retriesExhausted: true,
+		retryAttempt:     maxRemoteHostAutoRetries + 1,
+		activeRouteIdx:   -1,
+		lastErr:          "dial tcp 10.0.0.231:8421: i/o timeout",
+	}
+	a.hub.mu.Unlock()
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
+	if !tt.HasText("连接失败（已停止自动重试） · https://10.0.0.231:8421") {
+		t.Fatalf("missing zh-Hans retry-stopped status text in %v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "重试"); !ok {
+		t.Fatalf("missing zh-Hans Retry button in %v", tt.Texts())
+	}
+	saveDevicesTestPNG(t, tt.Image(), "retry-stopped-zh.png")
+
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
+	if !tt.HasText("Connection failed (auto-retry paused) · https://10.0.0.231:8421") {
+		t.Fatalf("missing en retry-stopped status text in %v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Retry"); !ok {
+		t.Fatalf("missing en Retry button in %v", tt.Texts())
+	}
+	saveDevicesTestPNG(t, tt.Image(), "retry-stopped-en.png")
+}
+
+func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.server.draftReady = true
+	a.server.advancedOpen = true
+	a.server.draft = kongd.ServerSettings{
+		LANEnabled:    true,
+		P2PEnabled:    true,
+		RelayURL:      "kong-relay://tok@relay.example.com:8443",
+		TailscaleMode: "off",
+	}
+	a.server.status = kongd.ServerStatus{
+		HostID:    "hostid:localmac",
+		HostLabel: "MacBook Pro",
+		Settings:  a.server.draft,
+		Network: kongd.NetworkStatus{
+			LANAddresses:    []string{"https://192.168.1.20:8421"},
+			P2PEnabled:      true,
+			P2PPort:         8421,
+			NATType:         "cone",
+			PublicAddresses: []string{"quic://[240e:390::1]:8421"},
+			P2PAddresses:    []string{"p2p://localmac"},
+			RelayState:      "connected",
+		},
+	}
+
+	recP2P := kongd.HostRecord{
+		ID:        "host:home-mac",
+		HostID:    "hostid:homemac",
+		Label:     "Home Studio",
+		Endpoints: []string{"https://192.168.1.50:8421", "p2p://homemac"},
+		Source:    "icloud",
+	}
+	recRelay := kongd.HostRecord{
+		ID:        "host:office-mac",
+		HostID:    "hostid:officemac",
+		Label:     "Office Mini",
+		Endpoints: []string{"p2p://officemac"},
+		Source:    "icloud",
+	}
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{recP2P, recRelay}
+	a.hub.conns[recP2P.ID] = &serverConnState{
+		record:         recP2P,
+		connected:      true,
+		activeRouteIdx: 1,
+		activeEndpoint: "p2p://homemac",
+		transportKind:  "p2p",
+		rttMs:          24,
+	}
+	a.hub.conns[recRelay.ID] = &serverConnState{
+		record:         recRelay,
+		connected:      true,
+		activeRouteIdx: 0,
+		activeEndpoint: "p2p://officemac",
+		transportKind:  "relay",
+		rttMs:          68,
+	}
+	a.hub.mu.Unlock()
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 1340)
+	for _, want := range []string{
+		"跨网直连 (P2P)",
+		"支持跨网打洞（锥形 NAT）",
+		"P2P 直连",
+		"中继",
+		"自建中继 / TURN（可选）",
+		"已连接自建中继（已通过 iCloud 钥匙串同步）",
+		"复制部署命令",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing zh-Hans P2P/Relay UI text %q in %v", want, tt.Texts())
+		}
+	}
+	saveDevicesTestPNG(t, tt.Image(), "p2p-and-relay-zh.png")
+
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
+	for _, want := range []string{
+		"Cross-Network Direct (P2P)",
+		"Hole-punch ready (Cone NAT)",
+		"P2P Direct",
+		"Relay",
+		"Self-Hosted Relay / TURN (Optional)",
+		"Connected to self-hosted relay (synced via iCloud Keychain)",
+		"Copy VPS Cmd",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing en P2P/Relay UI text %q in %v", want, tt.Texts())
+		}
+	}
+	saveDevicesTestPNG(t, tt.Image(), "p2p-and-relay-en.png")
+}
+
+func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+
+	rec := kongd.HostRecord{
+		ID:        "h-kc-wait",
+		HostID:    "host-kc-wait",
+		Label:     "Mac Mini",
+		Endpoints: []string{"p2p://macmini"},
+		Token:     "", // missing Keychain secret!
+		Source:    "icloud",
+	}
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{rec}
+	a.hub.conns[rec.ID] = &serverConnState{
+		record:           rec,
+		connected:        false,
+		retriesExhausted: true,
+		activeRouteIdx:   -1,
+		lastErr:          "p2p connection requires a paired host token",
+	}
+	a.hub.mu.Unlock()
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
+	if !tt.HasText("等待 iCloud 钥匙串同步密钥（请在系统设置开启「密码与钥匙串」） · p2p://macmini") {
+		t.Fatalf("missing zh-Hans waiting-keychain status in %v", tt.Texts())
+	}
+	saveDevicesTestPNG(t, tt.Image(), "waiting-keychain-zh.png")
+
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
+	if !tt.HasText("Waiting for iCloud Keychain secret (enable iCloud Passwords & Keychain) · p2p://macmini") {
+		t.Fatalf("missing en waiting-keychain status in %v", tt.Texts())
+	}
+	saveDevicesTestPNG(t, tt.Image(), "waiting-keychain-en.png")
+}

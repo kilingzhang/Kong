@@ -60,13 +60,37 @@ export KONG_SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)'
 ./script/build-creation-bundle.sh --sign "$KONG_SIGN_IDENTITY" --out build/Kong.app
 ```
 
-Release upload:
+## Publish macOS and iOS together
+
+Run the release commands on a Mac with Developer ID signing, an iOS App Store
+distribution profile, and authenticated `gh` and `asc` CLIs.
 
 ```sh
 export KONG_SIGN_IDENTITY='Developer ID Application: Your Name (TEAMID)'
 export MYGO_UPDATER_PRIVATE_KEY_FILE="$HOME/Library/Application Support/mygo/update-keys/mygo-update.key"
-./script/publish-release.sh --upload
+
+./script/publish-release.sh --publish        # stable macOS + iOS TestFlight
+./script/publish-release.sh --publish --beta # macOS prerelease + iOS TestFlight
 ```
+
+Set the release version in `mygo.json` and `internal/kongd` before running.
+For a Beta such as `0.2.10-beta.1`, keep the iOS
+`ios.infoPlist.CFBundleShortVersionString` at `0.2.10`. Set a new
+`ios.buildNumber` for each new iOS upload. Both channels use Kong Remote's
+`Internal Testers` group by default. `KONG_ASC_APP_ID` and
+`KONG_TESTFLIGHT_GROUP` override the App Store Connect app and internal group.
+
+The script runs the full test suite, builds and verifies both packages, and
+prepares a GitHub draft. It publishes the draft after the configured iOS build
+is valid and ready in the TestFlight group. Pass `--notes-file FILE` to set GitHub
+release notes. Published GitHub releases are protected from replacement by
+this command.
+
+If the iOS upload reached App Store Connect and the macOS draft is still
+pending, rerun with `--resume-ios`, keeping the same channel, version, and iOS
+build number. This verifies the original TestFlight build and publishes the
+existing macOS draft. If the iOS build has yet to be uploaded, rerun without
+`--resume-ios`.
 
 `MYGO_UPDATER_PRIVATE_KEY` can be supplied directly instead of the key file.
 Never commit signing certificates, provisioning profiles, updater private keys,

@@ -6,9 +6,20 @@ import (
 	"kong/internal/agentsvc"
 )
 
-// syncDraftComposerSelection points a draft pane's model, effort, and access
-// mode at the project it now composes for, and remembers the outgoing
-// project's selection on the way.
+// agentEffectiveSandboxMode defaults new drafts to full access. Bound sessions
+// use their stored mode, including the workspace-write fallback for legacy data.
+func agentEffectiveSandboxMode(override, stored string, isDraft bool) string {
+	if override != "" {
+		return agentsvc.NormalizeSandboxMode(override)
+	}
+	if isDraft {
+		return agentsvc.SandboxModeFullAccess
+	}
+	return agentsvc.NormalizeSandboxMode(stored)
+}
+
+// syncDraftComposerSelection restores the new project's engine, model, and
+// effort while remembering the outgoing project's selection.
 func (a *app) syncDraftComposerSelection(blk *UIBlock, pv *agentPaneView, projectID string) {
 	a.syncComposerSelectionForProject(blk, pv, projectID, false)
 }
@@ -31,11 +42,11 @@ func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, p
 		return
 	}
 	if allowSession && pv.composerSelProject == "" &&
-		(pv.engineOverride != "" || pv.modelOverride != "" || pv.effortOverride != "" || pv.sandboxOverride != "") {
+		(pv.engineOverride != "" || pv.modelOverride != "" || pv.effortOverride != "") {
 		// An empty session that already carries an explicit selection keeps it;
 		// the project memory only fills a fresh New Session surface.
 		pv.composerSelProject = projectID
-		pv.composerSelApplied = composerProjectSelection{Engine: pv.engineOverride, Model: pv.modelOverride, Effort: pv.effortOverride, Sandbox: pv.sandboxOverride}
+		pv.composerSelApplied = composerProjectSelection{Engine: pv.engineOverride, Model: pv.modelOverride, Effort: pv.effortOverride}
 		return
 	}
 	if pv.composerSelProject == projectID {
@@ -45,7 +56,7 @@ func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, p
 		// stored selection minus the dropped values is safe to re-apply;
 		// anything else is a newer user choice and stays untouched.
 		if sel, ok := a.composerSelectionForProject(projectID); ok {
-			cur := composerProjectSelection{Engine: pv.engineOverride, Model: pv.modelOverride, Effort: pv.effortOverride, Sandbox: pv.sandboxOverride}
+			cur := composerProjectSelection{Engine: pv.engineOverride, Model: pv.modelOverride, Effort: pv.effortOverride}
 			if composerSelectionSubsetOf(cur, sel) {
 				a.applyComposerSelectionFromProject(pv, projectID)
 			}
@@ -64,11 +75,11 @@ func (a *app) saveComposerSelectionIfChanged(pv *agentPaneView) {
 	if a == nil || pv == nil || pv.composerSelProject == "" {
 		return
 	}
-	cur := composerProjectSelection{Engine: pv.engineOverride, Model: pv.modelOverride, Effort: pv.effortOverride, Sandbox: pv.sandboxOverride}
+	cur := composerProjectSelection{Engine: pv.engineOverride, Model: pv.modelOverride, Effort: pv.effortOverride}
 	if cur == pv.composerSelApplied {
 		return
 	}
-	a.setComposerSelectionForProjectWithEngine(pv.composerSelProject, cur.Engine, cur.Model, cur.Effort, cur.Sandbox)
+	a.setComposerSelectionForProject(pv.composerSelProject, cur.Engine, cur.Model, cur.Effort)
 }
 
 // composerSelectionSubsetOf reports whether the pane shows the stored
@@ -92,7 +103,7 @@ func composerSelectionSubsetOf(pane, stored composerProjectSelection) bool {
 		return agentsvc.NormalizeEngine(e)
 	}
 	if !matches(normEngine(pane.Engine), normEngine(stored.Engine)) ||
-		!matches(pane.Model, stored.Model) || !matches(pane.Effort, stored.Effort) || !matches(pane.Sandbox, stored.Sandbox) {
+		!matches(pane.Model, stored.Model) || !matches(pane.Effort, stored.Effort) {
 		return false
 	}
 	return differs
@@ -106,7 +117,6 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 		pv.engineOverride = ""
 		pv.modelOverride = ""
 		pv.effortOverride = ""
-		pv.sandboxOverride = ""
 		pv.composerSelApplied = composerProjectSelection{}
 		return
 	}
@@ -140,17 +150,11 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	}
 	pv.modelOverride = model
 	pv.effortOverride = effort
-	pv.sandboxOverride = strings.TrimSpace(sel.Sandbox)
-	if pv.sandboxOverride != "" {
-		pv.sandboxOverride = agentsvc.NormalizeSandboxMode(pv.sandboxOverride)
-	}
-	pv.composerSelApplied = composerProjectSelection{Engine: engine, Model: model, Effort: pv.effortOverride, Sandbox: pv.sandboxOverride}
+	pv.composerSelApplied = composerProjectSelection{Engine: engine, Model: model, Effort: effort}
 }
 
-// codexRememberComposerSelection stores the pane's current selection under the
-// project it composes for, so the next visit restores it. In a session the
-// session's own model, effort, and access stand in for unset overrides, so the
-// project remembers what the footer actually shows.
+// agentRememberComposerSelection stores the pane's engine, model, and effort
+// under the project it composes for, using session values for unset overrides.
 func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 	if a == nil || pv == nil || blk == nil {
 		return
@@ -162,7 +166,6 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 	engine := pv.engineOverride
 	model := pv.modelOverride
 	effort := pv.effortOverride
-	sandbox := pv.sandboxOverride
 	if blk.SessionID != "" {
 		sess, ok := a.agentFindSession(blk.SessionID)
 		if !ok {
@@ -177,9 +180,6 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 		}
 		if effort == "" {
 			effort = sess.ReasoningEffort
-		}
-		if sandbox == "" && strings.TrimSpace(sess.SandboxMode) != "" {
-			sandbox = agentsvc.NormalizeSandboxMode(sess.SandboxMode)
 		}
 	} else {
 		projectID = pv.composerSelProject
@@ -196,13 +196,13 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 	}
 	if blk.SessionID == "" {
 		pv.composerSelProject = projectID
-		pv.composerSelApplied = composerProjectSelection{Engine: normStoredEngine, Model: model, Effort: effort, Sandbox: sandbox}
+		pv.composerSelApplied = composerProjectSelection{Engine: normStoredEngine, Model: model, Effort: effort}
 	} else if pv.composerSelProject == projectID {
 		// Keep the switch-time diff honest for an empty session that already
 		// carries this project's selection.
-		pv.composerSelApplied = composerProjectSelection{Engine: normStoredEngine, Model: pv.modelOverride, Effort: pv.effortOverride, Sandbox: pv.sandboxOverride}
+		pv.composerSelApplied = composerProjectSelection{Engine: normStoredEngine, Model: pv.modelOverride, Effort: pv.effortOverride}
 	}
-	a.setComposerSelectionForProjectWithEngine(projectID, normStoredEngine, model, effort, sandbox)
+	a.setComposerSelectionForProject(projectID, normStoredEngine, model, effort)
 }
 
 // codexValidComposerModel keeps a remembered model only while the daemon still

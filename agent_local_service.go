@@ -7,6 +7,7 @@ import (
 
 // localCodexService supports the desktop fallback used by headless UI tests.
 type localAgentService interface {
+	FirstUserMessages(context.Context, []string) agentsvc.FirstUserMessagesResult
 	AddKongCLIToPath(ctx context.Context) (agentsvc.KongCLICommandState, error)
 	AddProject(name, rootPath string) (agentsvc.Project, agentsvc.IndexSnapshot, error)
 	AntigravityBinaryStatus(ctx context.Context) agentsvc.CodexBinaryState
@@ -83,6 +84,7 @@ type localAgentService interface {
 	SyncExternalThreads(ctx context.Context, projectID string, includeArchived bool) (int, agentsvc.IndexSnapshot, error)
 	UnarchiveSession(ctx context.Context, sessionID string) (agentsvc.Session, agentsvc.IndexSnapshot, error)
 	UninstallAntigravityBinary(ctx context.Context) (agentsvc.CodexBinaryState, error)
+	UninstallCLIRuntime(ctx context.Context, driver string) (agentsvc.CodexBinaryState, error)
 	UninstallCodexBinary(ctx context.Context) (agentsvc.CodexBinaryState, error)
 	UninstallKongCLI(ctx context.Context) (agentsvc.KongCLICommandState, error)
 }

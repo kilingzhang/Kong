@@ -271,6 +271,14 @@ func (a *app) saveRemoteHostDraft() {
 				return
 			}
 			st.editorOpen = false
+			if out.Host.ID != "" && !out.Host.Disabled {
+				a.hub.mu.Lock()
+				if cur := a.hub.conns[out.Host.ID]; cur != nil {
+					cur.retryAttempt = 0
+					cur.retriesExhausted = false
+				}
+				a.hub.mu.Unlock()
+			}
 			a.applyHostsListOutput(kongd.HostsListOutput{
 				Hosts: out.Hosts,
 				Hash:  out.Hash,
@@ -501,6 +509,12 @@ func (a *app) setSSHTermGuardAsync(enabled bool) {
 
 func transportBadgeText(tx locales.Messages, kind string) string {
 	switch kind {
+	case "lan":
+		return tx.RemoteTransportLAN()
+	case "p2p":
+		return tx.RemoteTransportP2P()
+	case "relay":
+		return tx.RemoteTransportRelay()
 	case "tailscale":
 		return "Tailscale"
 	case "ssh":
@@ -962,6 +976,12 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 						case conn.needsInstall:
 							dotColor = p.Warning
 							statusLabel = tx.RemoteStatusMissingServer()
+						case hostRec.Source == "icloud" && strings.TrimSpace(hostRec.Token) == "" && (conn.retriesExhausted || conn.lastErr != ""):
+							dotColor = p.Warning
+							statusLabel = tx.RemoteStatusWaitingKeychain()
+						case conn.retriesExhausted:
+							dotColor = p.Danger
+							statusLabel = tx.RemoteStatusRetryStopped()
 						case conn.lastErr != "":
 							dotColor = p.Danger
 						}
@@ -979,8 +999,8 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							dotTip = tx.RemoteStatusInstalling()
 							dotClick = nil
 						case !conn.connected:
-							dotTip = tx.ServerReconnect()
-							dotClick = func() { a.connectRemoteHostAsync(hostRec.ID) }
+							dotTip = tx.RemoteRetry()
+							dotClick = func() { a.retryRemoteHostAsync(hostRec.ID) }
 						}
 						summary := ui.Column(c).MinWidth(0).Gap(2)
 						if a.isDesktopPlatform() {
@@ -1053,9 +1073,12 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							} else if conn.connected || conn.connecting {
 								settingsButton(c, "remote-disconnect-"+hostRec.ID, p, tx.RemoteDisconnect()).
 									OnClick(func() { a.toggleRemoteHostDisabled(hostRec, true) })
+							} else if conn.retriesExhausted {
+								settingsPrimaryButton(c, "remote-retry-"+hostRec.ID, p, tx.RemoteRetry()).
+									OnClick(func() { a.retryRemoteHostAsync(hostRec.ID) })
 							} else {
-								settingsButton(c, "remote-retry-"+hostRec.ID, p, tx.ServerReconnect()).
-									OnClick(func() { a.connectRemoteHostAsync(hostRec.ID) })
+								settingsButton(c, "remote-retry-"+hostRec.ID, p, tx.RemoteRetry()).
+									OnClick(func() { a.retryRemoteHostAsync(hostRec.ID) })
 							}
 							settingsButton(c, "remote-edit-"+hostRec.ID, p, tx.RemoteEdit()).
 								OnClick(func() { a.openEditRemoteHostModal(hostRec) })

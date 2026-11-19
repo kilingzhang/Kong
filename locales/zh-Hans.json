@@ -731,10 +731,20 @@
   "sidebarSearchLabel": "搜索会话",
   "sidebarSearchClear": "清除搜索",
   "sidebarSearchEmpty": "未找到匹配的会话",
-  "sidebarProjectFilter": "按项目筛选",
+  "sidebarProjectFilter": "筛选会话",
   "sidebarProjectFilterActive": "已按 {project} 筛选",
   "sidebarProjectFilterMulti": "已按 {count} 个项目筛选",
   "sidebarProjectSearchPlaceholder": "搜索项目…",
+  "sidebarMachine": "机器",
+  "sidebarMachines": "机器",
+  "sidebarAllMachines": "全部机器",
+  "sidebarMachineScope": "机器：{machine}",
+  "sidebarMachineFilterActive": "按机器筛选：{machine}",
+  "sidebarFilterProjectCount": "{count} 个项目",
+  "sidebarClearFilterScope": "清除筛选（{scope}）",
+  "sidebarUnreadFailure": "失败",
+  "sidebarUnreadResult": "新结果",
+  "sidebarClearFilters": "清除筛选",
   "sidebarAllProjects": "全部项目",
   "sidebarShowAllProjects": "显示全部项目",
   "sidebarFilterByProject": "仅看 {project}",
@@ -1163,6 +1173,7 @@
   "agentSlashFastDesc": "切换极速模式",
   "agentSlashClearDesc": "清空当前草稿与附件",
   "agentDropFilesHint": "松开以添加文件或图片附件",
+  "agentDropSessionHint": "松开以引用会话",
   "agentPastedImageLabel": "粘贴的图片",
   "agentRemoveChip": "移除",
   "agentContextTitle": "上下文窗口",
@@ -2723,6 +2734,48 @@
       }
     }
   },
+  "extCliStatusRemovingFmt": "正在卸载 {name}…",
+  "@extCliStatusRemovingFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliUninstallAction": "卸载",
+  "extCliUninstallActionAriaFmt": "卸载 {name}",
+  "@extCliUninstallActionAriaFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliUninstallConfirmTitleFmt": "卸载 {name}？",
+  "@extCliUninstallConfirmTitleFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliUninstallConfirmDetailFmt": "将使用下方命令卸载 {name}。登录凭据、设置和会话记录会保留。",
+  "@extCliUninstallConfirmDetailFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliUninstallConfirmBtn": "卸载",
+  "extCliUninstallConfirmActionAriaFmt": "确认卸载 {name}",
+  "@extCliUninstallConfirmActionAriaFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "extCliErrCustomPathInvalidFmt": "指定的自定义 {name} 可执行文件不存在或不可执行。",
   "@extCliErrCustomPathInvalidFmt": {
     "placeholders": {
@@ -2810,5 +2863,36 @@
       }
     }
   },
-  "composerPickerEffortAuto": "该模型自动调节推理深度。"
+  "composerPickerEffortAuto": "该模型自动调节推理深度。",
+  "remoteRetry": "重试",
+  "remoteStatusRetryStopped": "连接失败（已停止自动重试）",
+  "remoteStatusWaitingKeychain": "等待 iCloud 钥匙串同步密钥（请在系统设置开启「密码与钥匙串」）",
+  "remoteTransportLAN": "局域网",
+  "remoteTransportP2P": "P2P 直连",
+  "remoteTransportRelay": "中继",
+  "serverP2PDirect": "跨网直连 (P2P)",
+  "serverP2PDetail": "无需 Tailscale，通过加密 QUIC 跨网直连或打洞连通",
+  "serverP2PNATPublic": "可直接连通（公网 / IPv6 / UPnP）",
+  "serverP2PNATCone": "支持跨网打洞（锥形 NAT）",
+  "serverP2PNATSymmetric": "对称型 NAT（双端对称时需自建中继或 Tailscale）",
+  "serverP2PNATUnknown": "已开启（建连时按需探测 NAT）",
+  "serverP2PProbe": "检测网络",
+  "serverP2PProbing": "检测中…",
+  "serverRelayLabel": "自建中继 / TURN（可选）",
+  "serverRelayDetail": "双端对称型 NAT 或禁 UDP 网络时的端到端加密转发，中继节点无法解密内容",
+  "serverRelayConnected": "已连接自建中继（已通过 iCloud 钥匙串同步）",
+  "serverRelayConnecting": "正在连接自建中继…",
+  "serverRelayTURNReady": "已配置标准 TURN 服务器",
+  "serverRelayErrorFmt": "中继异常：{reason}",
+  "@serverRelayErrorFmt": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "serverRelayPlaceholder": "kong-relay://密钥@域名:8443 或 turn://用户:密码@域名:3478",
+  "serverRelaySave": "保存",
+  "serverRelayCopyCmd": "复制部署命令",
+  "serverRelayCopiedCmd": "已复制"
 }

@@ -498,8 +498,8 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 		role = SessionRoleCreation
 	}
 	sandboxRaw := strings.TrimSpace(opts.SandboxMode)
-	if sandboxRaw == "" && isCreationProj {
-		sandboxRaw = SandboxModeWorkspaceWrite
+	if sandboxRaw == "" {
+		sandboxRaw = SandboxModeFullAccess
 	}
 
 	nowMs := s.now().UnixMilli()

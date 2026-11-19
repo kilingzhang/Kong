@@ -21,6 +21,8 @@ type Config struct {
 	Endpoint                string
 	ExtraListeners          []string
 	DirectListenAddr        string
+	P2PListenAddr           string
+	STUNServers             []string
 	MDNSListenAddr          string
 	MDNSDiscoverAddr        string
 	WebSocketOriginPatterns []string

@@ -424,6 +424,8 @@ const helperAppInfoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 	<string>Kong Server</string>
 	<key>CFBundleDisplayName</key>
 	<string>Kong Server</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon.icns</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

@@ -231,6 +231,36 @@ func isPrivateLANIPv4(ip net.IP) bool {
 	}
 }
 
+func isVirtualOrNonLANInterface(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return true
+	}
+	for _, prefix := range []string{
+		"lo", "utun", "ipsec", "gif", "stf",
+		"bridge", "vmenet", "anpi", "ap", "awdl", "llw", "feth", "pktap", "xhc", "p2p",
+		"docker", "br-", "veth", "virbr", "vmnet", "vboxnet", "podman",
+		"cni", "flannel", "cali", "cilium", "kube",
+		"tailscale", "wg", "zt", "tun", "tap", "ppp", "colima", "orb",
+	} {
+		if strings.HasPrefix(n, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isVirtualBridgeIPv4 excludes host-only VM/container subnets that cannot be
+// routed from other machines (Apple Virtualization 192.168.64.0/24 and
+// Docker Desktop / OrbStack / Lima 192.168.65.0/24).
+func isVirtualBridgeIPv4(ip net.IP) bool {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return false
+	}
+	return ip4[0] == 192 && ip4[1] == 168 && (ip4[2] == 64 || ip4[2] == 65)
+}
+
 func enumerateLANIPv4s() []net.IP {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -240,6 +270,9 @@ func enumerateLANIPv4s() []net.IP {
 	seen := make(map[string]struct{})
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagPointToPoint != 0 {
+			continue
+		}
+		if isVirtualOrNonLANInterface(iface.Name) {
 			continue
 		}
 		ifAddrs, err := iface.Addrs()
@@ -254,7 +287,7 @@ func enumerateLANIPv4s() []net.IP {
 			case *net.IPAddr:
 				ip = v.IP
 			}
-			if !isPrivateLANIPv4(ip) {
+			if !isPrivateLANIPv4(ip) || isVirtualBridgeIPv4(ip) {
 				continue
 			}
 			ip4 := ip.To4()

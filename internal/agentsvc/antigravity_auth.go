@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -48,62 +47,19 @@ type activeAntigravityLoginFlow struct {
 	done        chan struct{}
 }
 
-func defaultAntigravityModels() []ModelOption {
-	textAndImage := []string{"text", "image"}
-	return []ModelOption{
-		{
-			ID:                     "gemini-4-carbon",
-			Model:                  "gemini-4-carbon",
-			DisplayName:            "Gemini 4 Carbon",
-			IsDefault:              true,
-			DefaultReasoningEffort: "high",
-			SupportedEfforts:       []string{"low", "medium", "high"},
-			InputModalities:        textAndImage,
-		},
-		{
-			ID:                     "gemini-4-argon",
-			Model:                  "gemini-4-argon",
-			DisplayName:            "Gemini 4 Argon",
-			DefaultReasoningEffort: "high",
-			SupportedEfforts:       []string{"low", "medium", "high"},
-			InputModalities:        textAndImage,
-		},
-		{
-			ID:                     "gemini-4-hydrogen",
-			Model:                  "gemini-4-hydrogen",
-			DisplayName:            "Gemini 4 Hydrogen",
-			DefaultReasoningEffort: "medium",
-			SupportedEfforts:       []string{"low", "medium", "high"},
-			InputModalities:        textAndImage,
-		},
-		{
-			ID:                     "gemini-3.8-flash",
-			Model:                  "gemini-3.8-flash",
-			DisplayName:            "Gemini 3.8 Flash",
-			DefaultReasoningEffort: "medium",
-			SupportedEfforts:       []string{"low", "medium", "high"},
-			InputModalities:        textAndImage,
-		},
-		{
-			ID:              "claude-opus-5-5",
-			Model:           "claude-opus-5-5",
-			DisplayName:     "Claude Opus 5.5",
-			InputModalities: textAndImage,
-		},
-		{
-			ID:              "claude-sonnet-4-6",
-			Model:           "claude-sonnet-4-6",
-			DisplayName:     "Claude Sonnet 4.6",
-			InputModalities: textAndImage,
-		},
-	}
-}
-
 func (s *Service) antigravityProfileRootDir() string {
 	if strings.TrimSpace(s.stateDir) == "" {
 		return ""
 	}
 	return filepath.Join(filepath.Clean(s.stateDir), "providers", "antigravity", "default")
+}
+
+func (s *Service) antigravityRuntimeTempRootDir() string {
+	if strings.TrimSpace(s.stateDir) == "" {
+		return ""
+	}
+	// Keep beside providers/antigravity, matching T3 Code resolveAntigravityInstanceDirectories.
+	return filepath.Join(filepath.Clean(s.stateDir), "antigravity-tmp", "default")
 }
 
 func (s *Service) antigravityACPDataDir() string {
@@ -141,20 +97,31 @@ func (s *Service) initAntigravityRuntimeManager() {
 			}
 		}
 	}
-	if cachePath := s.antigravityModelsCachePath(); cachePath != "" {
-		if raw, err := os.ReadFile(cachePath); err == nil {
-			var cached persistedAntigravityModelsCache
-			if json.Unmarshal(raw, &cached) == nil {
-				if len(cached.Models) > 0 {
-					s.agyCachedModels = cached.Models
-				}
-				if len(cached.SlashCommands) > 0 {
-					s.agySlashCommands = cached.SlashCommands
+	if acct := s.computeAntigravityAccountLocked(); acct.SignedIn {
+		if cachePath := s.antigravityModelsCachePath(); cachePath != "" {
+			if raw, err := os.ReadFile(cachePath); err == nil {
+				var cached persistedAntigravityModelsCache
+				if json.Unmarshal(raw, &cached) == nil {
+					if len(cached.Models) > 0 {
+						s.agyCachedModels = cached.Models
+					}
+					if len(cached.SlashCommands) > 0 {
+						s.agySlashCommands = cached.SlashCommands
+					}
 				}
 			}
 		}
 	}
 	s.agyRuntimeMu.Unlock()
+}
+
+// clearAntigravityAccountMetadataLocked mirrors T3 Code AntigravityProvider.clearAccountMetadata:
+// drops cached models, slash commands, and in-memory signed-in state on sign-out or auth-required.
+func (s *Service) clearAntigravityAccountMetadataLocked() string {
+	s.agyAuthSignedInMem = false
+	s.agyCachedModels = nil
+	s.agySlashCommands = nil
+	return s.antigravityModelsCachePath()
 }
 
 func (s *Service) saveAntigravityAuthLocked() error {
@@ -253,135 +220,137 @@ func hasValidAntigravityTokenFile(path string) (bool, string) {
 		ClientID     string `json:"client_id"`
 		ClientSecret string `json:"client_secret"`
 		RefreshToken string `json:"refresh_token"`
-		AccessToken  string `json:"access_token"`
-		ExpiryDate   int64  `json:"expiry_date"`
 		Email        string `json:"email"`
 		AccountEmail string `json:"account_email"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return false, ""
 	}
-	hasRefresh := doc.ClientID != "" && doc.ClientSecret != "" && doc.RefreshToken != ""
-	hasFreshAccess := doc.AccessToken != "" && doc.ExpiryDate > time.Now().UnixMilli()+60_000
-	if !hasRefresh && !hasFreshAccess {
+	if strings.TrimSpace(doc.ClientID) == "" ||
+		strings.TrimSpace(doc.ClientSecret) == "" ||
+		strings.TrimSpace(doc.RefreshToken) == "" {
 		return false, ""
 	}
 	label := firstNonEmptyString(doc.Email, doc.AccountEmail)
 	return true, label
 }
 
-func (s *Service) maybeSeedAntigravityOAuthTokenLocked(acpDir string) {
-	if acpDir == "" || s.agyAuth.ExplicitLoggedOut {
+func retireAntigravityTempLeftovers(tempRoot string) {
+	if tempRoot == "" {
 		return
 	}
-	method := NormalizeAntigravityAuthMethod(s.agyAuth.Method)
-	if method != AntigravityAuthOAuthPersonal {
+	parent := filepath.Dir(tempRoot)
+	prefix := filepath.Base(tempRoot) + ".old-"
+	entries, err := os.ReadDir(parent)
+	if err != nil {
 		return
 	}
-	targetToken := filepath.Join(acpDir, "acp_token.json")
-	if ok, _ := hasValidAntigravityTokenFile(targetToken); ok {
-		return
-	}
-	if s.purePATHOnly {
-		return
-	}
-	homeDir := s.kongCLIHomeDir
-	if homeDir == "" {
-		homeDir, _ = os.UserHomeDir()
-	}
-	if homeDir == "" {
-		return
-	}
-	candidates := []string{
-		filepath.Join(homeDir, ".gemini", "antigravity-cli", "acp_token.json"),
-		filepath.Join(homeDir, ".gemini", "antigravity", "acp_token.json"),
-		filepath.Join(homeDir, ".config", "antigravity", "acp_token.json"),
-	}
-	for _, cand := range candidates {
-		ok, label := hasValidAntigravityTokenFile(cand)
-		if !ok {
-			continue
-		}
-		raw, err := os.ReadFile(cand)
-		if err != nil {
-			continue
-		}
-		if writeAtomicSecretFile(targetToken, raw) == nil {
-			if label != "" && s.agyAuth.AccountLabel == "" {
-				s.agyAuth.AccountLabel = label
-			}
-			return
+	for _, ent := range entries {
+		if strings.HasPrefix(ent.Name(), prefix) {
+			victim := filepath.Join(parent, ent.Name())
+			go func(dir string) { _ = os.RemoveAll(dir) }(victim)
 		}
 	}
 }
 
-func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, auth persistedAntigravityAuth) (AntigravitySpawnSpec, error) {
+func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, auth persistedAntigravityAuth, cwd string) (AntigravitySpawnSpec, func(), error) {
 	profileDir := s.antigravityProfileRootDir()
+	ownsProfileTmp := false
 	if profileDir == "" {
 		tmpBase, err := os.MkdirTemp("", "kong-agy-profile-*")
 		if err != nil {
-			return AntigravitySpawnSpec{}, err
+			return AntigravitySpawnSpec{}, nil, err
 		}
 		profileDir = tmpBase
+		ownsProfileTmp = true
 	}
 	acpDir := filepath.Join(profileDir, "antigravity-acp")
-	tmpDir := filepath.Join(profileDir, "runtime-tmp")
+	tempRoot := s.antigravityRuntimeTempRootDir()
+	if tempRoot == "" {
+		tempRoot = filepath.Join(acpDir, "tmp")
+	}
 
-	// Retire previous runtime-tmp directory asynchronously so stale temp locks never block startup.
-	if st, err := os.Stat(tmpDir); err == nil && st.IsDir() {
-		retired := fmt.Sprintf("%s.old-%d", tmpDir, time.Now().UnixNano())
-		if os.Rename(tmpDir, retired) == nil {
-			go func(dir string) { _ = os.RemoveAll(dir) }(retired)
+	retireAntigravityTempLeftovers(tempRoot)
+	for _, d := range []string{profileDir, acpDir, filepath.Join(acpDir, "conversations"), tempRoot} {
+		if err := os.MkdirAll(d, 0700); err != nil {
+			if ownsProfileTmp {
+				_ = os.RemoveAll(profileDir)
+			}
+			return AntigravitySpawnSpec{}, nil, err
+		}
+		if runtime.GOOS != "windows" {
+			_ = os.Chmod(d, 0700)
 		}
 	}
-	for _, d := range []string{profileDir, acpDir, filepath.Join(acpDir, "conversations"), tmpDir} {
-		if err := os.MkdirAll(d, 0700); err != nil {
-			return AntigravitySpawnSpec{}, err
+
+	// One temp directory per process so cleanup never deletes files another running session still reads.
+	runTmpDir, err := os.MkdirTemp(tempRoot, "run-")
+	if err != nil {
+		if ownsProfileTmp {
+			_ = os.RemoveAll(profileDir)
+		}
+		return AntigravitySpawnSpec{}, nil, err
+	}
+	cleanupTmp := func() {
+		_ = os.RemoveAll(runTmpDir)
+		if ownsProfileTmp {
+			_ = os.RemoveAll(profileDir)
 		}
 	}
 
 	method := NormalizeAntigravityAuthMethod(auth.Method)
-	settings := map[string]any{
-		"auth": map[string]any{
-			"type": method,
-		},
-		"autoUpdate": false,
+	// Match T3 Code antigravityProfileSettings: write only `auth.type` and optional `gcp.{project,location}`.
+	type profileAuthBlock struct {
+		Type string `json:"type"`
 	}
-	if method == AntigravityAuthOAuthBusiness || method == AntigravityAuthAgentPlatform {
-		gcp := map[string]any{}
-		if p := strings.TrimSpace(auth.GCPProject); p != "" {
-			gcp["project"] = p
-		}
-		if loc := strings.TrimSpace(auth.GCPLocation); loc != "" {
-			gcp["location"] = loc
-		}
-		if len(gcp) > 0 {
-			settings["gcp"] = gcp
+	type profileGCPBlock struct {
+		Project  string `json:"project,omitempty"`
+		Location string `json:"location,omitempty"`
+	}
+	type profileSettingsDoc struct {
+		Auth profileAuthBlock `json:"auth"`
+		GCP  *profileGCPBlock `json:"gcp,omitempty"`
+	}
+	settingsDoc := profileSettingsDoc{
+		Auth: profileAuthBlock{Type: method},
+	}
+	if p, loc := strings.TrimSpace(auth.GCPProject), strings.TrimSpace(auth.GCPLocation); p != "" || loc != "" {
+		settingsDoc.GCP = &profileGCPBlock{
+			Project:  p,
+			Location: loc,
 		}
 	}
-	if settingsBytes, err := json.MarshalIndent(settings, "", "  "); err == nil {
-		_ = writeAtomicSecretFile(filepath.Join(acpDir, "settings.json"), settingsBytes)
+	if settingsBytes, mErr := json.Marshal(settingsDoc); mErr == nil {
+		_ = writeAtomicSecretFile(filepath.Join(acpDir, "settings.json"), append(settingsBytes, '\n'))
 	}
 
-	// Link global user skills into the isolated GEMINI_HOME profile so ~/.gemini/skills & ~/.gemini/config/skills work seamlessly.
+	// Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills from ~/.gemini matching T3 Code AntigravitySkills.ts.
 	homeDir := s.kongCLIHomeDir
 	if homeDir == "" {
 		homeDir, _ = os.UserHomeDir()
 	}
 	if homeDir != "" && !s.purePATHOnly {
-		linkSkillDirIfPresent(filepath.Join(homeDir, ".gemini", "skills"), filepath.Join(profileDir, "skills"))
-		if err := os.MkdirAll(filepath.Join(profileDir, "config"), 0700); err == nil {
-			linkSkillDirIfPresent(filepath.Join(homeDir, ".gemini", "config", "skills"), filepath.Join(profileDir, "config", "skills"))
-		}
+		userGemini := filepath.Join(homeDir, ".gemini")
+		reconcileAntigravitySkillLink(
+			filepath.Join(userGemini, "config", "skills"),
+			filepath.Join(profileDir, "config", "skills"),
+		)
+		reconcileAntigravitySkillLink(
+			filepath.Join(userGemini, "antigravity-cli", "skills"),
+			filepath.Join(profileDir, "antigravity-cli", "skills"),
+		)
 	}
 
-	browserScript, err := writeAntigravityBrowserCaptureScript(tmpDir)
+	browserScript, err := writeAntigravityBrowserCaptureScript(runTmpDir)
 	if err != nil {
-		return AntigravitySpawnSpec{}, err
+		cleanupTmp()
+		return AntigravitySpawnSpec{}, nil, err
 	}
 
-	env := buildIsolatedAntigravityEnv(baseEnv, profileDir, tmpDir, "")
+	env := buildIsolatedAntigravityEnv(baseEnv, profileDir, runTmpDir, "")
 	env = replaceOrSetEnv(env, "BROWSER", browserScript)
+	// Match T3 Code antigravityEnvironment: put GCP project/location only in settings.json;
+	// never inject GOOGLE_CLOUD_PROJECT, GOOGLE_CLOUD_LOCATION, or AGY_ACP_CCPA_PROJECT into env.
 	switch method {
 	case AntigravityAuthGeminiAPIKey:
 		if key := strings.TrimSpace(auth.APIKey); key != "" {
@@ -391,40 +360,84 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 		if key := strings.TrimSpace(auth.APIKey); key != "" {
 			env = replaceOrSetEnv(env, "GOOGLE_API_KEY", key)
 		}
-		if proj := strings.TrimSpace(auth.GCPProject); proj != "" {
-			env = replaceOrSetEnv(env, "GOOGLE_CLOUD_PROJECT", proj)
-		}
-		if loc := strings.TrimSpace(auth.GCPLocation); loc != "" {
-			env = replaceOrSetEnv(env, "GOOGLE_CLOUD_LOCATION", loc)
-		}
-	case AntigravityAuthOAuthBusiness:
-		if proj := strings.TrimSpace(auth.GCPProject); proj != "" {
-			env = replaceOrSetEnv(env, "GOOGLE_CLOUD_PROJECT", proj)
-			env = replaceOrSetEnv(env, "AGY_ACP_CCPA_PROJECT", proj)
-		}
+	}
+
+	spawnDir := strings.TrimSpace(cwd)
+	if spawnDir == "" {
+		spawnDir = profileDir
 	}
 
 	args := []string{"acp", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"}
 	return AntigravitySpawnSpec{
 		ExecutablePath: exePath,
 		Args:           args,
-		Dir:            profileDir,
+		Dir:            spawnDir,
 		ProfileDir:     profileDir,
 		ACPDir:         acpDir,
-		TmpDir:         tmpDir,
+		TmpDir:         runTmpDir,
 		Env:            env,
-	}, nil
+	}, cleanupTmp, nil
 }
 
-func linkSkillDirIfPresent(srcDir, dstLink string) {
-	info, err := os.Stat(srcDir)
+func reconcileAntigravitySkillLink(targetDir, linkPath string) {
+	info, err := os.Stat(targetDir)
 	if err != nil || !info.IsDir() {
+		// Remove dangling symlink so the harness's own mkdir never fails.
+		if li, lErr := os.Lstat(linkPath); lErr == nil && li.Mode()&os.ModeSymlink != 0 {
+			_ = os.Remove(linkPath)
+		}
 		return
 	}
-	if _, err := os.Lstat(dstLink); err == nil {
+	if li, lErr := os.Lstat(linkPath); lErr == nil {
+		if li.Mode()&os.ModeSymlink != 0 {
+			if dest, rErr := os.Readlink(linkPath); rErr == nil {
+				resolved := dest
+				if !filepath.IsAbs(resolved) {
+					resolved = filepath.Join(filepath.Dir(linkPath), resolved)
+				}
+				if filepath.Clean(resolved) == filepath.Clean(targetDir) {
+					return
+				}
+			}
+			_ = os.Remove(linkPath)
+		} else if li.IsDir() {
+			// Empty directory placeholder from a prior launch without the link;os.Remove refuses non-empty dirs.
+			if rmErr := os.Remove(linkPath); rmErr != nil {
+				return
+			}
+		} else {
+			return
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(linkPath), 0700); err != nil {
 		return
 	}
-	_ = os.Symlink(srcDir, dstLink)
+	_ = os.Symlink(targetDir, linkPath)
+}
+
+func antigravityAuthConfigIssue(auth persistedAntigravityAuth) string {
+	switch NormalizeAntigravityAuthMethod(auth.Method) {
+	case AntigravityAuthOAuthPersonal:
+		return ""
+	case AntigravityAuthOAuthBusiness:
+		if strings.TrimSpace(auth.GCPProject) != "" && strings.TrimSpace(auth.GCPLocation) != "" {
+			return ""
+		}
+		return "Gemini Enterprise needs a GCP project and location in Antigravity settings."
+	case AntigravityAuthGeminiAPIKey:
+		if strings.TrimSpace(auth.APIKey) != "" {
+			return ""
+		}
+		return "Enter a Gemini API key in Antigravity settings."
+	case AntigravityAuthAgentPlatform:
+		if strings.TrimSpace(auth.APIKey) != "" ||
+			(strings.TrimSpace(auth.GCPProject) != "" && strings.TrimSpace(auth.GCPLocation) != "") {
+			return ""
+		}
+		return "Agent Platform needs an API key, or a GCP project and location, in Antigravity settings."
+	default:
+		return ""
+	}
 }
 
 func (s *Service) computeAntigravityAccountLocked() AccountStatus {
@@ -457,9 +470,17 @@ func (s *Service) computeAntigravityAccountLocked() AccountStatus {
 			RequiresOpenaiAuth: !ready,
 		}
 	default:
+		if method == AntigravityAuthOAuthBusiness &&
+			(strings.TrimSpace(s.agyAuth.GCPProject) == "" || strings.TrimSpace(s.agyAuth.GCPLocation) == "") {
+			return AccountStatus{
+				SignedIn:           false,
+				AuthMode:           method,
+				RequiresOpenaiAuth: true,
+			}
+		}
 		acpDir := s.antigravityACPDataDir()
-		if acpDir != "" {
-			s.maybeSeedAntigravityOAuthTokenLocked(acpDir)
+		if acpDir != "" && !s.agyAuth.ExplicitLoggedOut {
+			// Match T3 Code strictly: read only Kong's own profile acp_token.json; never copy external tokens.
 			tokenPath := filepath.Join(acpDir, "acp_token.json")
 			if ok, tokenLabel := hasValidAntigravityTokenFile(tokenPath); ok {
 				label := firstNonEmptyString(tokenLabel, s.agyAuth.AccountLabel)
@@ -526,11 +547,13 @@ func (s *Service) AntigravityStatus(ctx context.Context) AntigravityStatus {
 	if authState.Phase == "" {
 		authState.Phase = AntigravityAuthPhaseIdle
 	}
-	models := cloneModelOptions(s.agyCachedModels)
-	if len(models) == 0 {
-		models = defaultAntigravityModels()
+	// Match T3 Code AntigravityProvider: never expose hardcoded or cached models/commands when not installed or signed out.
+	var models []ModelOption
+	var slash []string
+	if installed && acct.SignedIn {
+		models = cloneModelOptions(s.agyCachedModels)
+		slash = append([]string(nil), s.agySlashCommands...)
 	}
-	slash := append([]string(nil), s.agySlashCommands...)
 	errStr := s.agyLastErr
 	if errStr == "" && !installed && binState.ErrorDetail != "" {
 		errStr = binState.ErrorDetail
@@ -637,15 +660,10 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 	s.agyRuntimeMu.Lock()
 	authCfg := s.agyAuth
 	method := NormalizeAntigravityAuthMethod(authCfg.Method)
-	if method == AntigravityAuthOAuthBusiness && strings.TrimSpace(authCfg.GCPProject) == "" {
+	if issue := antigravityAuthConfigIssue(authCfg); issue != "" {
 		s.agyRuntimeMu.Unlock()
 		release()
-		return s.AntigravityStatus(ctx), errors.New("Google Cloud project ID is required for Gemini Enterprise sign-in")
-	}
-	if method == AntigravityAuthGeminiAPIKey && strings.TrimSpace(authCfg.APIKey) == "" {
-		s.agyRuntimeMu.Unlock()
-		release()
-		return s.AntigravityStatus(ctx), errors.New("Gemini API key is required before verifying credentials")
+		return s.AntigravityStatus(ctx), errors.New(issue)
 	}
 	flowID := newID("agyauth")
 	expiresAt := time.Now().Add(antigravityLoginTimeout).UnixMilli()
@@ -665,25 +683,44 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 	s.agyLastErr = ""
 	s.agyRuntimeMu.Unlock()
 
+	// Stop existing session runtime before starting sign-in, matching T3 Code AntigravityAuth.runSignIn.
+	s.recycleAntigravityClient()
+
 	urlReadyCh := make(chan struct{}, 1)
 
 	go func() {
 		defer close(flow.done)
 		defer loginCancel()
 
-		spec, prepErr := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg)
+		setupCwd, cwdErr := os.MkdirTemp("", "kong-agy-setup-*")
+		if cwdErr != nil {
+			release()
+			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, cwdErr.Error())
+			return
+		}
+		defer os.RemoveAll(setupCwd)
+
+		spec, cleanupTmp, prepErr := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, setupCwd)
 		if prepErr != nil {
 			release()
 			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, prepErr.Error())
 			return
 		}
+		releaseAll := func() {
+			release()
+			if cleanupTmp != nil {
+				cleanupTmp()
+			}
+		}
+
 		binVer := s.AntigravityBinaryStatus(loginCtx).InstalledVersion
 		client, startErr := startAntigravityACPClient(loginCtx, agyACPClientOptions{
-			Spec:           spec,
-			ClientVersion:  s.version,
-			RuntimeVersion: binVer,
-			ReleaseLease:   release,
-			ConnFactory:    s.agyConnFactory,
+			Spec:            spec,
+			ClientVersion:   s.version,
+			RuntimeVersion:  binVer,
+			ClientFileReads: false,
+			ReleaseLease:    releaseAll,
+			ConnFactory:     s.agyConnFactory,
 			OnAuthURL: func(authURL, redirectURI, state string) {
 				s.agyRuntimeMu.Lock()
 				if s.agyLoginFlow == flow {
@@ -710,10 +747,10 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, startErr.Error())
 			return
 		}
-		defer func() { _ = client.Close() }()
 
 		authErr := client.Authenticate(loginCtx, method)
 		if authErr != nil {
+			_ = client.Close()
 			if errors.Is(loginCtx.Err(), context.Canceled) {
 				s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseCancelled, "")
 			} else {
@@ -722,8 +759,11 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 			return
 		}
 
-		// Discover live models immediately on the authenticated client.
-		models, slash := s.discoverModelsFromACPClient(loginCtx, client, spec.ACPDir)
+		// Discover live models immediately on the authenticated disposable client, then close before deleting temp session files.
+		models, slash, probeSessID := s.discoverModelsOnDisposableClient(loginCtx, client, setupCwd)
+		runtimeVer := client.runtimeVersion
+		_ = client.Close()
+		removeAntigravityTempSessionFiles(spec.ACPDir, probeSessID, setupCwd)
 
 		s.agyRuntimeMu.Lock()
 		if s.agyLoginFlow == flow {
@@ -743,7 +783,7 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 			FlowID: flow.flowID,
 		}
 		_ = s.saveAntigravityAuthLocked()
-		s.saveAntigravityModelsCacheLocked(client.runtimeVersion)
+		s.saveAntigravityModelsCacheLocked(runtimeVer)
 		s.agyRuntimeMu.Unlock()
 
 		s.recycleAntigravityClient()
@@ -860,7 +900,7 @@ func (s *Service) SubmitAntigravityAuthCallback(ctx context.Context, rawCallback
 	return s.maybeBroadcastAntigravityStatus(ctx), nil
 }
 
-// LogoutAntigravity clears stored Antigravity OAuth tokens / API keys and recycles any running ACP process.
+// LogoutAntigravity clears stored Antigravity OAuth tokens / API keys and invokes native ACP `logout`.
 func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -869,6 +909,7 @@ func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, err
 
 	s.agyRuntimeMu.Lock()
 	curClient := s.agyClient
+	authSnapshot := s.agyAuth
 	s.agyClient = nil
 	s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 	s.agyAuth.ExplicitLoggedOut = true
@@ -876,17 +917,27 @@ func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, err
 	if s.agyAuth.Method == AntigravityAuthGeminiAPIKey || s.agyAuth.Method == AntigravityAuthAgentPlatform {
 		s.agyAuth.APIKey = ""
 	}
+	s.agyCachedModels = nil
+	s.agySlashCommands = nil
 	s.agyAuthSignedInMem = false
 	s.agyAuthState = AntigravityAuthState{Phase: AntigravityAuthPhaseIdle}
 	s.agyLastErr = ""
 	_ = s.saveAntigravityAuthLocked()
 	s.agyRuntimeMu.Unlock()
 
+	if cachePath := s.antigravityModelsCachePath(); cachePath != "" {
+		_ = os.Remove(cachePath)
+	}
+
 	if curClient != nil {
-		logoutCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		logoutCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_ = curClient.Logout(logoutCtx)
 		cancel()
 		_ = curClient.Close()
+	} else {
+		// Match T3 Code AntigravityAuth.logout: start a short-lived ACP runtime to invoke native `logout`
+		// so the runtime clears credentials for the active `auth.type` cleanly.
+		s.invokeDisposableAntigravityLogout(ctx, authSnapshot)
 	}
 	if acpDir := s.antigravityACPDataDir(); acpDir != "" {
 		_ = os.Remove(filepath.Join(acpDir, "acp_token.json"))
@@ -894,69 +945,211 @@ func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, err
 	return s.maybeBroadcastAntigravityStatus(ctx), nil
 }
 
-// RefreshAntigravityModels queries the live Antigravity ACP server for available models and thinking levels.
+func (s *Service) invokeDisposableAntigravityLogout(ctx context.Context, authCfg persistedAntigravityAuth) {
+	var (
+		exePath string
+		baseEnv []string
+		release func()
+		err     error
+	)
+	if s.agyConnFactory != nil {
+		exePath = "agy"
+		baseEnv, _ = s.buildBaseEnvironment(ctx)
+		release = func() {}
+	} else {
+		exePath, baseEnv, release, err = s.AcquireAntigravityBinary(ctx)
+		if err != nil {
+			return
+		}
+	}
+	tmpCwd, err := os.MkdirTemp("", "kong-agy-logout-*")
+	if err != nil {
+		release()
+		return
+	}
+	defer os.RemoveAll(tmpCwd)
+
+	spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, tmpCwd)
+	if err != nil {
+		release()
+		return
+	}
+	releaseAll := func() {
+		release()
+		if cleanupTmp != nil {
+			cleanupTmp()
+		}
+	}
+
+	logoutCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	client, err := startAntigravityACPClient(logoutCtx, agyACPClientOptions{
+		Spec:            spec,
+		ClientVersion:   s.version,
+		RuntimeVersion:  s.AntigravityBinaryStatus(logoutCtx).InstalledVersion,
+		ClientFileReads: false,
+		ReleaseLease:    releaseAll,
+		ConnFactory:     s.agyConnFactory,
+	})
+	if err != nil {
+		return
+	}
+	defer func() { _ = client.Close() }()
+
+	if client.initRes.AgentCapabilities.Auth == nil || client.initRes.AgentCapabilities.Auth.Logout != nil {
+		_ = client.Logout(logoutCtx)
+	}
+}
+
+// RefreshAntigravityModels queries a disposable Antigravity ACP runtime for available models and thinking levels,
+// matching T3 Code AntigravityDriver.refreshModels.
 func (s *Service) RefreshAntigravityModels(ctx context.Context) (AntigravityStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	client, err := s.ensureAntigravityClient(ctx)
+	s.agyRuntimeMu.Lock()
+	authCfg := s.agyAuth
+	acct := s.computeAntigravityAccountLocked()
+	s.agyRuntimeMu.Unlock()
+
+	if issue := antigravityAuthConfigIssue(authCfg); issue != "" {
+		return s.AntigravityStatus(ctx), errors.New(issue)
+	}
+	if !acct.SignedIn {
+		return s.AntigravityStatus(ctx), errors.New("Sign in to Antigravity in provider settings before refreshing models.")
+	}
+
+	var (
+		exePath string
+		baseEnv []string
+		release func()
+		err     error
+	)
+	if s.agyConnFactory != nil {
+		exePath = "agy"
+		baseEnv, _ = s.buildBaseEnvironment(ctx)
+		release = func() {}
+	} else {
+		exePath, baseEnv, release, err = s.AcquireAntigravityBinary(ctx)
+		if err != nil {
+			return s.AntigravityStatus(ctx), err
+		}
+	}
+
+	probeCwd, err := os.MkdirTemp("", "kong-agy-models-*")
+	if err != nil {
+		release()
+		return s.AntigravityStatus(ctx), err
+	}
+	defer os.RemoveAll(probeCwd)
+
+	spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, probeCwd)
+	if err != nil {
+		release()
+		return s.AntigravityStatus(ctx), err
+	}
+	releaseAll := func() {
+		release()
+		if cleanupTmp != nil {
+			cleanupTmp()
+		}
+	}
+
+	refreshCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+
+	client, err := startAntigravityACPClient(refreshCtx, agyACPClientOptions{
+		Spec:            spec,
+		ClientVersion:   s.version,
+		RuntimeVersion:  s.AntigravityBinaryStatus(refreshCtx).InstalledVersion,
+		ClientFileReads: false,
+		ReleaseLease:    releaseAll,
+		ConnFactory:     s.agyConnFactory,
+		OnSessionUpdate: s.handleAntigravitySessionUpdate,
+	})
 	if err != nil {
 		return s.AntigravityStatus(ctx), err
 	}
-	models, slash := s.discoverModelsFromACPClient(ctx, client, client.spec.ACPDir)
+
+	if authErr := client.Authenticate(refreshCtx, authCfg.Method); authErr != nil {
+		_ = client.Close()
+		var cacheToRemove string
+		if isAntigravityAuthRequiredError(authErr) {
+			s.agyRuntimeMu.Lock()
+			cacheToRemove = s.clearAntigravityAccountMetadataLocked()
+			s.agyLastErr = authErr.Error()
+			s.agyRuntimeMu.Unlock()
+		}
+		if cacheToRemove != "" {
+			_ = os.Remove(cacheToRemove)
+		}
+		return s.maybeBroadcastAntigravityStatus(ctx), authErr
+	}
+
+	models, slash, probeSessID := s.discoverModelsOnDisposableClient(refreshCtx, client, probeCwd)
+	runtimeVer := client.runtimeVersion
+	// Close the disposable ACP process BEFORE deleting its temporary session SQLite files, matching T3 Code.
+	_ = client.Close()
+	removeAntigravityTempSessionFiles(spec.ACPDir, probeSessID, probeCwd)
+
 	if len(models) > 0 {
 		s.agyRuntimeMu.Lock()
 		s.agyCachedModels = models
 		if len(slash) > 0 {
 			s.agySlashCommands = slash
 		}
-		s.saveAntigravityModelsCacheLocked(client.runtimeVersion)
+		s.saveAntigravityModelsCacheLocked(runtimeVer)
 		s.agyRuntimeMu.Unlock()
 	}
 	return s.maybeBroadcastAntigravityStatus(ctx), nil
 }
 
-func (s *Service) discoverModelsFromACPClient(ctx context.Context, client *agyACPClient, acpDir string) ([]ModelOption, []string) {
-	probeCwd, err := os.MkdirTemp("", "kong-agy-models-*")
-	if err != nil {
-		return nil, nil
-	}
-	defer os.RemoveAll(probeCwd)
-
-	rpcCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+func (s *Service) discoverModelsOnDisposableClient(ctx context.Context, client *agyACPClient, probeCwd string) ([]ModelOption, []string, string) {
+	rpcCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	sessRes, err := client.SessionNew(rpcCtx, probeCwd, nil)
+	// Disposable helper runtimes always pass mcpServers=[] and no systemPrompt.append, matching T3 Code.
+	sessRes, err := client.SessionNew(rpcCtx, probeCwd, nil, nil, nil)
 	if err != nil || sessRes.SessionID == "" {
-		return nil, nil
+		return nil, nil, ""
 	}
-	defer func() {
-		closeCtx, closeCancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = client.SessionClose(closeCtx, sessRes.SessionID)
-		closeCancel()
-		removeAntigravityTempSessionFiles(acpDir, sessRes.SessionID, probeCwd)
-	}()
+	sessID := sessRes.SessionID
 
 	models := parseModelsFromConfigOptions(sessRes.ConfigOptions)
 	if len(models) == 0 {
-		return nil, nil
+		return nil, nil, sessID
 	}
 	initialModel := currentModelFromConfigOptions(sessRes.ConfigOptions)
-	// Probe per-model thinking effort options when the model isn't already active.
-	for i := range models {
-		if models[i].ID == initialModel {
-			defEff, efforts := parseThoughtEffortsFromConfigOptions(sessRes.ConfigOptions)
-			models[i].DefaultReasoningEffort = defEff
-			models[i].SupportedEfforts = efforts
-			continue
+	modelOptID := modelOptionIDFromConfigOptions(sessRes.ConfigOptions)
+	if modelOptID == "" {
+		modelOptID = "model"
+	}
+
+	// Match T3 Code AntigravityDriver.publishCatalog:
+	// Only probe per-model thinking levels when the initial model exposes a `thought_level` config option,
+	// use `session/set_config_option` (`setModel`), and restore `initialModel` at the end.
+	if thoughtOptionIDFromConfigOptions(sessRes.ConfigOptions) != "" && initialModel != "" {
+		defEff, efforts := parseThoughtEffortsFromConfigOptions(sessRes.ConfigOptions)
+		for i := range models {
+			if models[i].ID == initialModel {
+				models[i].DefaultReasoningEffort = defEff
+				models[i].SupportedEfforts = efforts
+				continue
+			}
+			setRes, setErr := client.SessionSetConfigOption(rpcCtx, sessID, modelOptID, models[i].ID)
+			if setErr != nil {
+				setRes, setErr = client.SessionSetModel(rpcCtx, sessID, models[i].ID)
+			}
+			if setErr != nil {
+				continue
+			}
+			mDef, mEfforts := parseThoughtEffortsFromConfigOptions(setRes.ConfigOptions)
+			models[i].DefaultReasoningEffort = mDef
+			models[i].SupportedEfforts = mEfforts
 		}
-		setRes, setErr := client.SessionSetModel(rpcCtx, sessRes.SessionID, models[i].ID)
-		if setErr != nil {
-			continue
-		}
-		defEff, efforts := parseThoughtEffortsFromConfigOptions(setRes.ConfigOptions)
-		models[i].DefaultReasoningEffort = defEff
-		models[i].SupportedEfforts = efforts
+		// Restore initial default model on the session, matching T3 Code `[...models, { value: current }]`.
+		_, _ = client.SessionSetConfigOption(rpcCtx, sessID, modelOptID, initialModel)
 	}
 
 	for attempt := 0; attempt < 15; attempt++ {
@@ -971,7 +1164,16 @@ func (s *Service) discoverModelsFromACPClient(ctx context.Context, client *agyAC
 	s.agyRuntimeMu.Lock()
 	slash := append([]string(nil), s.agySlashCommands...)
 	s.agyRuntimeMu.Unlock()
-	return models, slash
+	return models, slash, sessID
+}
+
+func modelOptionIDFromConfigOptions(opts []agyConfigOption) string {
+	for _, o := range opts {
+		if (o.ID == "model" || o.Category == "model") && o.Type == "select" {
+			return o.ID
+		}
+	}
+	return ""
 }
 
 func parseModelsFromConfigOptions(opts []agyConfigOption) []ModelOption {
@@ -1084,4 +1286,56 @@ func removeAntigravityTempSessionFiles(acpDir, sessionID, expectedCwd string) {
 		_ = os.Remove(base + suffix)
 	}
 	_ = os.RemoveAll(filepath.Join(acpDir, "brain", sessionID))
+}
+
+// isAntigravityProfileCleanForHelper mirrors T3 Code isAntigravityTextGenerationAvailable:
+// verifies <profileDir>/config/{hooks.json,mcp_config.json} are absent, 0-byte (CLI 1.5.8+),
+// or contain an empty hooks/mcpServers object (<= 64 KB) before running non-interactive helper tasks.
+func isAntigravityProfileCleanForHelper(profileDir string) bool {
+	if strings.TrimSpace(profileDir) == "" {
+		return true
+	}
+	for _, spec := range []struct {
+		file string
+		key  string
+	}{
+		{file: "hooks.json", key: "hooks"},
+		{file: "mcp_config.json", key: "mcpServers"},
+	} {
+		p := filepath.Join(profileDir, "config", spec.file)
+		info, err := os.Stat(p)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return false
+		}
+		if !info.Mode().IsRegular() || info.Size() > 64_000 {
+			return false
+		}
+		raw, rErr := os.ReadFile(p)
+		if rErr != nil {
+			return false
+		}
+		trimmed := strings.TrimSpace(string(raw))
+		if trimmed == "" {
+			continue
+		}
+		var doc map[string]any
+		if json.Unmarshal([]byte(trimmed), &doc) != nil {
+			return false
+		}
+		target := doc
+		if nested, exists := doc[spec.key]; exists {
+			nestedMap, ok := nested.(map[string]any)
+			if !ok {
+				return false
+			}
+			target = nestedMap
+		}
+		if len(target) > 0 {
+			return false
+		}
+	}
+	return true
 }

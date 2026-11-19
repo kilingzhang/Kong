@@ -88,7 +88,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		return marshalResp(st)
 
 	case "codex.binary.uninstall":
-		st, err := s.agent.UninstallCodexBinary(ctx)
+		st, err := s.agent.UninstallCLIRuntime(ctx, agentsvc.EngineCodex)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
@@ -119,6 +119,15 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 
 	case "agent.index.list":
 		return marshalResp(s.agent.Index())
+
+	case "agent.session.first_user_messages":
+		var in struct {
+			SessionIDs []string `json:"session_ids"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || len(in.SessionIDs) == 0 || len(in.SessionIDs) > agentsvc.FirstUserMessagesBatchLimit {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, fmt.Sprintf("session_ids must contain 1 to %d IDs", agentsvc.FirstUserMessagesBatchLimit))
+		}
+		return marshalResp(s.agent.FirstUserMessages(ctx, in.SessionIDs))
 
 	case "agent.project.add":
 		var in struct {

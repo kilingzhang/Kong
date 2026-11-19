@@ -1572,13 +1572,7 @@ func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (mode
 	if effort == "" && hasSession {
 		effort = sess.ReasoningEffort
 	}
-	if sandbox == "" {
-		if hasSession && sess.SandboxMode != "" {
-			sandbox = agentsvc.NormalizeSandboxMode(sess.SandboxMode)
-		} else {
-			sandbox = agentsvc.SandboxModeWorkspaceWrite
-		}
-	}
+	sandbox = agentEffectiveSandboxMode(sandbox, sess.SandboxMode, blk != nil && blk.SessionID == "")
 	effEngine := a.effectivePaneEngine(blk, pv)
 	if pv != nil && effEngine != agentsvc.EngineAntigravity {
 		sid := a.blockWorkspaceServerID(blk)
@@ -2751,7 +2745,7 @@ func (a *app) agentReconnectDaemon() {
 	a.agent.daemonErr = ""
 	for _, h := range a.remoteHostsSnapshot() {
 		if !h.Disabled && a.serverClientFor(h.ID) == nil {
-			a.connectRemoteHostAsync(h.ID)
+			a.retryRemoteHostAsync(h.ID)
 		}
 	}
 	if a.server.client == nil || !a.server.connected {

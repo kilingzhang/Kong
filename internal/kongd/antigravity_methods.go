@@ -159,7 +159,7 @@ func (s *Server) dispatchAntigravityMethod(ctx context.Context, _ *controlConn, 
 		return marshalResp(st)
 
 	case "antigravity.binary.uninstall":
-		st, err := s.agent.UninstallAntigravityBinary(ctx)
+		st, err := s.agent.UninstallCLIRuntime(ctx, agentsvc.EngineAntigravity)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}

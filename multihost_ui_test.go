@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,7 +94,7 @@ func TestServerHubEntityQualificationAndMergedIndex(t *testing.T) {
 	}
 }
 
-func TestMultiHostSidebarBilingualAndMotionOff(t *testing.T) {
+func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 
@@ -108,13 +109,13 @@ func TestMultiHostSidebarBilingualAndMotionOff(t *testing.T) {
 		Sessions: []agentsvc.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Fix local layout", UpdatedAt: 100}},
 	})
 
-	// Single-host mode: multi-host headers and "Manage Devices…" must NOT appear.
+	// A local-only sidebar needs no machine label.
 	tt := ui.NewTester(a.view, 1180, 760)
 	if !tt.HasText("Fix local layout") {
 		t.Fatal("expected local session in single-host sidebar")
 	}
-	if tt.HasText("Manage Devices…") {
-		t.Fatal("single-host sidebar should not render Manage Devices button")
+	if tt.HasText("Local") {
+		t.Fatal("local-only sidebar should omit the Local badge")
 	}
 
 	// Enable multi-host mode with SSH (connected), Tailscale (needs install), and TCP (offline).
@@ -141,48 +142,99 @@ func TestMultiHostSidebarBilingualAndMotionOff(t *testing.T) {
 	}
 	a.hub.mu.Unlock()
 	a.recordServerAgentIndex("gpu-box", agentsvc.IndexSnapshot{
-		Projects: []agentsvc.Project{{ID: "p-gpu", Name: "remote-ml", RootPath: "/home/example/ml"}},
+		Projects: []agentsvc.Project{
+			{ID: "p-gpu", Name: "remote-ml", RootPath: "/home/example/ml"},
+			{ID: "p-idle", Name: "Idle Repo", RootPath: "/home/example/idle"},
+		},
 		Sessions: []agentsvc.Session{{ID: "s-gpu", ProjectID: "p-gpu", Title: "Train transformer", UpdatedAt: 200}},
 	})
 
 	tt.Frame()
-	for _, want := range []string{"Local", "GPU Box", "SSH", "Train transformer", "Tailnet Mac", "Tailscale", "Install Server", "Edge VM", "Reconnect"} {
-		if !tt.HasText(want) {
-			t.Fatalf("missing expected multi-host sidebar text %q in EN", want)
+	engineLabel := a.engineDisplayLabel(a.msg(), agentsvc.EngineCodex)
+	assertBadge := func(title, project, machine string) {
+		t.Helper()
+		row, rowOK := tt.AccessByRole(ui.RoleButton, title)
+		proj, projOK := tt.Find(project)
+		badge, badgeOK := tt.Find(machine)
+		if !rowOK || !projOK || !badgeOK || badge.X <= proj.X ||
+			badge.X+badge.W > row.Bounds.X+row.Bounds.W ||
+			badge.Y < row.Bounds.Y || badge.Y+badge.H > row.Bounds.Y+row.Bounds.H ||
+			badge.Y <= proj.Y {
+			t.Fatalf("expected machine %q on the metadata line below project %q inside %q: row=%+v project=%+v badge=%+v", machine, project, title, row.Bounds, proj, badge)
+		}
+		if _, ok := tt.AccessByRole(ui.RoleButton, machine); ok {
+			t.Fatalf("found machine group button %q", machine)
+		}
+		if row.Description != engineLabel {
+			t.Fatalf("expected %q to describe its engine as %q, got %q", title, engineLabel, row.Description)
 		}
 	}
-	if tt.HasText("Manage Devices…") {
-		t.Fatal("multi-host sidebar should not render Manage Devices button")
+	assertBadge("Fix local layout", "local-repo", "Local")
+	assertBadge("Train transformer", "remote-ml", "GPU Box")
+	remote, _ := tt.AccessByRole(ui.RoleButton, "Train transformer")
+	local, _ := tt.AccessByRole(ui.RoleButton, "Fix local layout")
+	if remote.Bounds.Y >= local.Bounds.Y {
+		t.Fatal("expected the newer remote session above the older local session")
+	}
+	for _, unwanted := range []string{"Tailnet Mac", "Edge VM", "Install Server", "Reconnect", "Idle Repo"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("unexpected standalone sidebar row %q", unwanted)
+		}
 	}
 
-	// Collapsing GPU Box hides its session row; clicking again restores it.
-	if err := tt.Click("GPU Box"); err != nil {
-		t.Fatalf("collapse GPU Box: %v", err)
+	if err := tt.Click(a.msg().SidebarProjectFilter()); err != nil {
+		t.Fatal(err)
 	}
-	if tt.HasText("Train transformer") {
-		t.Fatal("expected Train transformer to hide when GPU Box host group is collapsed")
+	if !tt.HasText("Idle Repo") || !tt.HasText(a.msg().RemoteOpenFolderOnHost("GPU Box")) {
+		t.Fatal("expected idle projects and remote folder picker in the project filter")
 	}
-	if err := tt.Click("GPU Box"); err != nil {
-		t.Fatalf("expand GPU Box: %v", err)
-	}
-	if !tt.HasText("Train transformer") {
-		t.Fatal("expected Train transformer to reappear when GPU Box host group is expanded")
-	}
+	tt.Key(0, ui.KeyEscape)
 
-	// Switch to Simplified Chinese and verify bilingual labels.
-	a.prefs.Interface.Language = "zh-Hans"
+	save := func(name string) {
+		t.Helper()
+		dir := os.Getenv("KONG_RENDER_DIR")
+		if dir == "" {
+			return
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		if err := png.Encode(file, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("sidebar-machine-labels-en.png")
+	a.material = 1
 	tt.Frame()
-	for _, want := range []string{"本机", "安装服务端"} {
-		if !tt.HasText(want) {
-			t.Fatalf("missing expected multi-host sidebar text %q in zh-Hans", want)
-		}
-	}
-	if tt.HasText("管理设备…") {
-		t.Fatal("multi-host sidebar should not render 管理设备 button in zh-Hans")
-	}
+	assertBadge("Fix local layout", "local-repo", "Local")
+	assertBadge("Train transformer", "remote-ml", "GPU Box")
+	save("sidebar-machine-labels-en-classic.png")
+	a.material = 0
+
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.SetDark(true)
+	tt.Frame()
+	assertBadge("Fix local layout", "local-repo", "本机")
+	assertBadge("Train transformer", "remote-ml", "GPU Box")
+	save("sidebar-machine-labels-zh.png")
+	a.material = 1
+	tt.Frame()
+	assertBadge("Fix local layout", "local-repo", "本机")
+	assertBadge("Train transformer", "remote-ml", "GPU Box")
+	save("sidebar-machine-labels-zh-classic.png")
+	a.material = 0
+
+	a.agent.searchQuery = "Train"
+	tt.Frame()
+	assertBadge("Train transformer", "remote-ml", "GPU Box")
 }
 
-func TestMultiHostPinnedSessionsAboveHostLists(t *testing.T) {
+func TestMultiHostPinnedSessionsAboveRecents(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 	env := setupSidebarTestWorkspace(t, "en")
@@ -213,9 +265,9 @@ func TestMultiHostPinnedSessionsAboveHostLists(t *testing.T) {
 
 	newChat, newOK := findSidebarButton(tt, tx.SidebarNewChat())
 	pinned, pinOK := tt.Find(tx.SidebarPinnedShelf())
-	local, localOK := findSidebarButton(tt, tx.HostLocalLabel())
-	if !newOK || !pinOK || !localOK || newChat.Y+newChat.H > pinned.Y || pinned.Y >= local.Y {
-		t.Fatalf("expected Pinned between New chat and Local: new=%+v pinned=%+v local=%+v", newChat, pinned, local)
+	recents, recentsOK := tt.Find(tx.SidebarRecentsShelf())
+	if !newOK || !pinOK || !recentsOK || newChat.Y+newChat.H > pinned.Y || pinned.Y >= recents.Y {
+		t.Fatalf("expected Pinned between New chat and Recents: new=%+v pinned=%+v recents=%+v", newChat, pinned, recents)
 	}
 	assertPinned := func(title string) ui.Rect {
 		t.Helper()
@@ -227,14 +279,15 @@ func TestMultiHostPinnedSessionsAboveHostLists(t *testing.T) {
 				row = info.Bounds
 			}
 		}
-		if count != 1 || row.Y < pinned.Y+pinned.H || row.Y+row.H > local.Y {
+		if count != 1 || row.Y < pinned.Y+pinned.H || row.Y+row.H > recents.Y {
 			t.Fatalf("expected exactly one row for %q in Pinned: count=%d bounds=%+v", title, count, row)
 		}
 		return row
 	}
 	localPinned := assertPinned(env.s2.Title)
 	remotePinned := assertPinned("Remote pinned session")
-	if remotePinned.Y <= localPinned.Y || !tt.HasText("Remote Mac · Remote Repo") {
+	badge, badgeOK := tt.Find(host.Label)
+	if remotePinned.Y <= localPinned.Y || !badgeOK || badge.Y < remotePinned.Y || badge.Y+badge.H > remotePinned.Y+remotePinned.H {
 		t.Fatalf("expected remote pin below local pin with its host shown: local=%+v remote=%+v", localPinned, remotePinned)
 	}
 	remoteSessionID := qualifyServerEntityID(host.ID, "remote-pin")
@@ -252,13 +305,6 @@ func TestMultiHostPinnedSessionsAboveHostLists(t *testing.T) {
 		}
 	}
 
-	click(t, tt, tx.HostLocalLabel())
-	click(t, tt, host.Label)
-	assertPinned(env.s2.Title)
-	assertPinned("Remote pinned session")
-	if tt.HasText(env.s3.Title) || tt.HasText("Remote recent session") {
-		t.Fatal("expected collapsing host groups to hide their ordinary session rows")
-	}
 	click(t, tt, env.s2.Title)
 	if w := a.ensureLayout(); w.Blocks[w.activeWindow().FocusedBlockID].SessionID != env.s2.ID {
 		t.Fatal("expected clicking a pinned row to activate its session")
@@ -269,11 +315,53 @@ func TestMultiHostPinnedSessionsAboveHostLists(t *testing.T) {
 			break
 		}
 	}
-	click(t, tt, tx.HostLocalLabel())
-	local, _ = findSidebarButton(tt, tx.HostLocalLabel())
+	recents, recentsOK = tt.Find(tx.SidebarRecentsShelf())
 	unpinned, ok := findSidebarButton(tt, env.s2.Title)
-	if !ok || unpinned.Y < local.Y+local.H {
-		t.Fatalf("expected unpinned session back under Local: local=%+v row=%+v", local, unpinned)
+	if !ok || !recentsOK || unpinned.Y < recents.Y+recents.H {
+		t.Fatalf("expected unpinned session back under Recents: recents=%+v row=%+v", recents, unpinned)
+	}
+}
+
+func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	env := setupSidebarTestWorkspace(t, "en")
+	a, tt := env.a, env.tt
+
+	host := kongd.HostRecord{ID: "remote", Label: "Remote Mac"}
+	a.hub.hosts = []kongd.HostRecord{host}
+	a.hub.conns[host.ID] = &serverConnState{record: host, connected: true, transportKind: "ssh"}
+	a.recordLocalAgentIndex(env.svc.Index())
+	marker := time.Now().UnixMilli()
+	a.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "remote-project", Name: "Remote Repo"}},
+		Sessions: []agentsvc.Session{{
+			ID: "remote-settled", ProjectID: "remote-project", Title: "Remote Settled", SettledAt: &marker,
+		}},
+	})
+	a.agent.settledExpanded = true
+	tt.Frame()
+
+	row, ok := findSidebarButton(tt, "Remote Settled")
+	if !ok {
+		t.Fatalf("expected the settled session row, texts=%v", tt.Texts())
+	}
+	machine, ok := tt.Find(host.Label)
+	if !ok || machine.Y < row.Y || machine.Y+machine.H > row.Y+row.H {
+		t.Fatalf("expected plain machine label inside the settled row: row=%+v machine=%+v", row, machine)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, host.Label); ok {
+		t.Fatalf("found machine group button %q in the settled row", host.Label)
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		file, err := os.Create(filepath.Join(dir, "settled-plain-machine-label.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		if err := png.Encode(file, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -881,15 +969,6 @@ func TestTailscaleCustomDomainTransportBadge(t *testing.T) {
 	}
 	a.hub.mu.Unlock()
 
-	// Verify Sidebar badge shows Tailscale (and NOT HTTPS).
-	sidebarTester := ui.NewTester(a.view, 1180, 760)
-	if !sidebarTester.HasText("office-mac") || !sidebarTester.HasText("Tailscale") {
-		t.Fatal("expected office-mac with Tailscale badge in sidebar")
-	}
-	if sidebarTester.HasText("HTTPS") {
-		t.Fatal("did not expect HTTPS badge for Headscale Tailscale host in sidebar")
-	}
-
 	// Verify Settings -> Devices & Network badge shows Tailscale (and NOT HTTPS).
 	for idx, cat := range settingsCategories {
 		if cat.id == "devices" {
@@ -966,13 +1045,12 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 		t.Fatalf("EN remote hostNotConnectedError = %q, want %q", got, "Not connected to office-mac. Reconnecting…")
 	}
 
-	// 2. Verify multi-host sidebar renders Reconnect / 重连 on the Local / 本机 section when disconnected after server_stopping,
-	// and localized toast appears instead of raw English "not connected to host".
+	// 2. A cached local session keeps its label while the disconnect toast uses the selected language.
 	a.prefs.Interface.Language = "zh-Hans"
 	a.queueErrorToast(hostNotConnectedError{serverID: localServerID})
 	tt := ui.NewTester(a.view, 1180, 760)
-	if !tt.HasText("本机") || !tt.HasText("重连") {
-		t.Fatal("expected 本机 section with 重连 button when local server is disconnected")
+	if !tt.HasText("本机") || !tt.HasText("客户端与服务端日志位置确认") {
+		t.Fatal("expected cached local session with 本机 badge while disconnected")
 	}
 	if !tt.HasText("Kong 服务未连接") {
 		t.Fatal("expected localized Kong 服务未连接 error toast")

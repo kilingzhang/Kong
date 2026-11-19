@@ -150,6 +150,8 @@ func classifyEndpointTransport(ep string) string {
 		return "local"
 	case strings.HasPrefix(e, "ssh://"):
 		return "ssh"
+	case strings.HasPrefix(e, "quic://"), strings.HasPrefix(e, "p2p://"):
+		return "p2p"
 	case strings.HasPrefix(e, "tailnet://"), strings.HasPrefix(e, "tailnet-serve://"):
 		return "tailscale"
 	case strings.HasPrefix(e, "https://"), strings.HasPrefix(e, "wss://"):
@@ -198,6 +200,14 @@ func classifyEndpointTransportWithNetwork(ep string, localNet kongd.NetworkStatu
 }
 
 func classifyConnectedTransport(ep string, status kongd.ServerStatus) string {
+	if status.You != nil {
+		switch status.You.Transport {
+		case "relay":
+			return "relay"
+		case "p2p":
+			return "p2p"
+		}
+	}
 	base := classifyEndpointTransport(ep)
 	if base != "https" {
 		return base
@@ -219,6 +229,9 @@ func classifyConnectedTransport(ep string, status kongd.ServerStatus) string {
 
 func (a *app) hostTransportKind(rec kongd.HostRecord, conn serverConnState) string {
 	if conn.connected {
+		if conn.transportKind == "relay" || conn.transportKind == "p2p" {
+			return conn.transportKind
+		}
 		ep := conn.activeEndpoint
 		if ep == "" && len(rec.Endpoints) > 0 {
 			ep = rec.Endpoints[0]
@@ -243,7 +256,7 @@ func (a *app) hostTransportKind(rec kongd.HostRecord, conn serverConnState) stri
 func isInsecureRemoteEndpoint(ep string) bool {
 	e := strings.TrimSpace(ep)
 	switch {
-	case strings.HasPrefix(e, "unix://"), strings.HasPrefix(e, "ssh://"), strings.HasPrefix(e, "https://"), strings.HasPrefix(e, "wss://"):
+	case strings.HasPrefix(e, "unix://"), strings.HasPrefix(e, "ssh://"), strings.HasPrefix(e, "https://"), strings.HasPrefix(e, "wss://"), strings.HasPrefix(e, "quic://"), strings.HasPrefix(e, "p2p://"):
 		return false
 	case strings.HasPrefix(e, "tcp://"):
 		hostPort := strings.TrimPrefix(e, "tcp://")
@@ -304,6 +317,7 @@ type serverConnState struct {
 	lastErr           string
 	gen               uint64
 	retryAttempt      int
+	retriesExhausted  bool
 	stopRequested     bool
 }
 
@@ -644,12 +658,21 @@ func (a *app) applyHostsListOutput(out kongd.HostsListOutput) {
 				st.transportKind = ""
 			}
 		}
-		if !rec.Disabled && (endpointsChanged || wasDisabled || (!st.connected && !st.connecting)) {
+		if wasDisabled {
+			st.retryAttempt = 0
+			st.retriesExhausted = false
+		}
+		if !rec.Disabled && !st.retriesExhausted && (endpointsChanged || wasDisabled || (!st.connected && !st.connecting)) {
 			toConnect = append(toConnect, rec.ID)
 		}
 	}
 	a.hub.mu.Unlock()
 
+	if sid := a.agent.machineFilterID; sid != "" {
+		if _, exists := wanted[sid]; len(out.Hosts) == 0 || (sid != localServerID && !exists) {
+			a.agentSelectMachineFilter("")
+		}
+	}
 	a.loadRemoteHostsCache()
 	for _, cli := range toClose {
 		go cli.Close(context.Background())
@@ -672,10 +695,12 @@ func (a *app) remoteClientLabel() string {
 }
 
 const (
-	happyEyeballsStagger = 250 * time.Millisecond
-	directDialTimeout    = 4 * time.Second
-	sshDialTimeout       = 45 * time.Second
-	failbackDebounce     = 800 * time.Millisecond
+	happyEyeballsStagger     = 250 * time.Millisecond
+	directDialTimeout        = 4 * time.Second
+	p2pDialTimeout           = 12 * time.Second
+	sshDialTimeout           = 45 * time.Second
+	failbackDebounce         = 800 * time.Millisecond
+	maxRemoteHostAutoRetries = 3
 )
 
 func buildInitialRouteStates(endpoints []string, localNet kongd.NetworkStatus) []endpointRouteState {
@@ -694,10 +719,15 @@ func buildInitialRouteStates(endpoints []string, localNet kongd.NetworkStatus) [
 }
 
 func dialTimeoutForEndpoint(ep string) time.Duration {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ep)), "ssh://") {
+	lower := strings.ToLower(strings.TrimSpace(ep))
+	switch {
+	case strings.HasPrefix(lower, "ssh://"):
 		return sshDialTimeout
+	case strings.HasPrefix(lower, "p2p://"):
+		return p2pDialTimeout
+	default:
+		return directDialTimeout
 	}
-	return directDialTimeout
 }
 
 func (a *app) runHubUIUpdate(fn func()) {
@@ -711,6 +741,12 @@ func (a *app) runHubUIUpdate(fn func()) {
 func (a *app) connectSingleEndpoint(ctx context.Context, sid string, connTag *atomic.Uint64, rec kongd.HostRecord, ep string) (*kongd.Client, kongd.BootstrapOutput, int64, error) {
 	stateDir := a.server.cfg.StateDir
 	clientLabel := a.remoteClientLabel()
+	var p2pDial func(context.Context) (kongd.P2PDialResult, error)
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ep)), "p2p://") {
+		p2pDial = func(dCtx context.Context) (kongd.P2PDialResult, error) {
+			return a.dialP2PHost(dCtx, rec, ep)
+		}
+	}
 	start := time.Now()
 	c, b, err := kongd.Connect(ctx, kongd.ClientOptions{
 		Config:          kongd.Config{StateDir: stateDir},
@@ -720,6 +756,7 @@ func (a *app) connectSingleEndpoint(ctx context.Context, sid string, connTag *at
 		SSHAgent:        rec.SSHAgent,
 		AskpassHandler:  a.sshPrompts.HandlerForHost(sid, rec.Label),
 		BearerToken:     rec.Token,
+		P2PDial:         p2pDial,
 		WantDataTickets: true,
 		ClientLabel:     clientLabel,
 		ClientKind:      "app",
@@ -748,6 +785,33 @@ func (a *app) connectSingleEndpoint(ctx context.Context, sid string, connTag *at
 	})
 	rtt := max(time.Since(start).Milliseconds(), 1)
 	return c, b, rtt, err
+}
+
+// retryRemoteHostAsync resets bounded auto-retry exhaustion on explicit user action
+// (e.g. clicking Retry in Settings) and immediately dials the host again.
+func (a *app) retryRemoteHostAsync(serverID string) {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		if platformDesktop {
+			a.connectServerAsync()
+		}
+		return
+	}
+	var triggerCloud bool
+	a.hub.mu.Lock()
+	if st := a.hub.conns[sid]; st != nil {
+		st.retryAttempt = 0
+		st.retriesExhausted = false
+		st.lastErr = ""
+		if st.record.Source == "icloud" && strings.TrimSpace(st.record.Token) == "" {
+			triggerCloud = true
+		}
+	}
+	a.hub.mu.Unlock()
+	if triggerCloud {
+		a.triggerCloudMeshSync()
+	}
+	a.connectRemoteHostAsync(sid)
 }
 
 // connectRemoteHostAsync runs a 250ms staggered Happy Eyeballs race across `record.Endpoints`.
@@ -917,11 +981,13 @@ func (a *app) connectRemoteHostAsync(serverID string) {
 				cur.lastErr = summarizeRouteErrors(routesSnapshot)
 				cur.retryAttempt++
 				attempt := cur.retryAttempt
+				exhausted := missingRemoteBinary || attempt > maxRemoteHostAutoRetries
+				cur.retriesExhausted = exhausted
 				a.hub.mu.Unlock()
 				a.recordDiag("server", "connect_failed", map[string]any{
-					"server_id": sid, "attempt": attempt, "needs_install": missingRemoteBinary,
+					"server_id": sid, "attempt": attempt, "needs_install": missingRemoteBinary, "exhausted": exhausted,
 				})
-				if !missingRemoteBinary {
+				if !exhausted {
 					a.scheduleRemoteHostRetry(sid, gen, attempt)
 				}
 				a.invalidateAllWindows()
@@ -932,11 +998,19 @@ func (a *app) connectRemoteHostAsync(serverID string) {
 			cur.client = winner.client
 			cur.connected = true
 			cur.retryAttempt = 0
+			cur.retriesExhausted = false
 			cur.needsInstall = false
 			cur.lastErr = ""
 			cur.activeRouteIdx = winner.idx
 			cur.activeEndpoint = winner.ep
-			cur.transportKind = classifyConnectedTransport(winner.ep, winner.boot.ServerStatus)
+			resolvedTK := classifyConnectedTransport(winner.ep, winner.boot.ServerStatus)
+			if rt := winner.client.ResolvedTransport(); rt == "relay" || rt == "p2p" {
+				resolvedTK = rt
+			}
+			cur.transportKind = resolvedTK
+			if winner.idx >= 0 && winner.idx < len(routesSnapshot) {
+				routesSnapshot[winner.idx].Transport = resolvedTK
+			}
 			cur.rttMs = winner.rttMs
 			cur.status = winner.boot.ServerStatus
 			cur.agentIndex = qualifyAgentIndex(sid, winner.boot.AgentIndex)
@@ -1005,8 +1079,20 @@ func (a *app) enrichConnectedHostMetadata(rec kongd.HostRecord, st kongd.ServerS
 				additions = append(additions, aEP)
 			}
 		}
-		if len(additions) > 0 && len(updated.Endpoints)+len(additions) <= 16 {
+		var tailAdditions []string
+		for _, aEP := range st.Network.PublicAddresses {
+			if aEP = strings.TrimSpace(aEP); aEP != "" && !slices.Contains(updated.Endpoints, aEP) && !slices.Contains(additions, aEP) {
+				tailAdditions = append(tailAdditions, aEP)
+			}
+		}
+		for _, aEP := range st.Network.P2PAddresses {
+			if aEP = strings.TrimSpace(aEP); aEP != "" && !slices.Contains(updated.Endpoints, aEP) && !slices.Contains(additions, aEP) && !slices.Contains(tailAdditions, aEP) {
+				tailAdditions = append(tailAdditions, aEP)
+			}
+		}
+		if len(additions)+len(tailAdditions) > 0 && len(updated.Endpoints)+len(additions)+len(tailAdditions) <= 16 {
 			merged := append(additions, updated.Endpoints...)
+			merged = append(merged, tailAdditions...)
 			updated.Endpoints = merged
 			changed = true
 		}
@@ -1095,7 +1181,8 @@ func (a *app) probeHigherRoutesForHost(sid string, startGen uint64, rec kongd.Ho
 	var wg sync.WaitGroup
 	for i := 0; i < maxIdx && i < len(rec.Endpoints); i++ {
 		ep := strings.TrimSpace(rec.Endpoints[i])
-		if ep == "" || strings.HasPrefix(strings.ToLower(ep), "ssh://") {
+		lowerEP := strings.ToLower(ep)
+		if ep == "" || strings.HasPrefix(lowerEP, "ssh://") || strings.HasPrefix(lowerEP, "p2p://") {
 			continue
 		}
 		wg.Add(1)
@@ -1196,7 +1283,8 @@ func (a *app) pingSingleEndpointAsync(serverID string, routeIdx int) {
 		defer cancel()
 		start := time.Now()
 		var probeErr error
-		if strings.HasPrefix(strings.ToLower(ep), "ssh://") {
+		lowerEP := strings.ToLower(ep)
+		if strings.HasPrefix(lowerEP, "ssh://") || strings.HasPrefix(lowerEP, "quic://") || strings.HasPrefix(lowerEP, "p2p://") {
 			var tag atomic.Uint64
 			c, _, _, err := a.connectSingleEndpoint(ctx, sid, &tag, rec, ep)
 			probeErr = err
@@ -1492,11 +1580,13 @@ func (a *app) handleRemoteHostDisconnect(serverID string, gen uint64, dErr error
 	}
 	st.retryAttempt++
 	attempt := st.retryAttempt
-	shouldRetry := !st.stopRequested && !st.record.Disabled && !a.allowQuit
+	exhausted := attempt > maxRemoteHostAutoRetries
+	st.retriesExhausted = exhausted
+	shouldRetry := !st.stopRequested && !st.record.Disabled && !a.allowQuit && !exhausted
 	a.hub.mu.Unlock()
 
-	if shouldRetry {
-		a.recordDiag("server", "disconnected", map[string]any{"server_id": serverID, "attempt": attempt})
+	if shouldRetry || exhausted {
+		a.recordDiag("server", "disconnected", map[string]any{"server_id": serverID, "attempt": attempt, "exhausted": exhausted})
 	}
 	a.onRemoteHostAgentDisconnected(serverID)
 	a.onRemoteHostTerminalsDisconnected(serverID)
@@ -1507,6 +1597,9 @@ func (a *app) handleRemoteHostDisconnect(serverID string, gen uint64, dErr error
 }
 
 func (a *app) scheduleRemoteHostRetry(serverID string, gen uint64, attempt int) {
+	if attempt <= 0 || attempt > maxRemoteHostAutoRetries {
+		return
+	}
 	delay := 1500 * time.Millisecond
 	for i := 1; i < attempt && delay < 15*time.Second; i++ {
 		delay *= 2
@@ -1518,7 +1611,7 @@ func (a *app) scheduleRemoteHostRetry(serverID string, gen uint64, attempt int) 
 		mygo.RunOnMain(func() {
 			a.hub.mu.RLock()
 			st := a.hub.conns[serverID]
-			ok := st != nil && st.gen == gen && !st.stopRequested && !st.record.Disabled && !st.connected && !st.connecting && !a.allowQuit
+			ok := st != nil && st.gen == gen && !st.stopRequested && !st.record.Disabled && !st.retriesExhausted && !st.connected && !st.connecting && !a.allowQuit
 			a.hub.mu.RUnlock()
 			if ok {
 				a.connectRemoteHostAsync(serverID)

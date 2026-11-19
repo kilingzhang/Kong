@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -216,7 +217,7 @@ func (a *app) runCodexBinaryRPC(method string, payload any, timeout time.Duratio
 		}
 		a.invalidateAllWindows()
 	case "codex.binary.uninstall":
-		if st, err := svc.UninstallCodexBinary(context.Background()); err == nil {
+		if st, err := svc.UninstallCLIRuntime(context.Background(), agentsvc.EngineCodex); err == nil {
 			a.applyCodexBinaryState(st)
 		} else {
 			a.applyCodexBinaryState(svc.CodexBinaryStatus(context.Background()))
@@ -277,6 +278,11 @@ func (a *app) updateCodexBinaryAsync() {
 }
 
 func (a *app) confirmCodexBinaryUninstall() {
+	st := a.currentCodexBinaryState()
+	if st.CanRemove && st.Source != agentsvc.BinarySourceManaged {
+		a.confirmExternalCLIUninstall(agentsvc.EngineCodex)
+		return
+	}
 	a.agent.binaryConfirmOpen = true
 	a.invalidateAllWindows()
 }
@@ -423,7 +429,7 @@ func (a *app) runAntigravityBinaryRPC(method string, payload any, timeout time.D
 		}
 		a.invalidateAllWindows()
 	case "antigravity.binary.uninstall":
-		if st, err := svc.UninstallAntigravityBinary(context.Background()); err == nil {
+		if st, err := svc.UninstallCLIRuntime(context.Background(), agentsvc.EngineAntigravity); err == nil {
 			a.applyAntigravityBinaryState(st)
 		} else {
 			a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
@@ -658,6 +664,52 @@ func (a *app) applyExternalCLIBinaryState(st agentsvc.CodexBinaryState) {
 	a.agent.extBinaryLoaded[st.Driver] = true
 }
 
+func (a *app) applyCLIRuntimeBinaryState(st agentsvc.CodexBinaryState) {
+	switch st.Driver {
+	case agentsvc.EngineCodex:
+		a.applyCodexBinaryState(st)
+	case agentsvc.EngineAntigravity:
+		a.applyAntigravityBinaryState(st)
+	default:
+		a.applyExternalCLIBinaryState(st)
+	}
+}
+
+func (a *app) currentCLIRuntimeBinaryState(driver string) agentsvc.CodexBinaryState {
+	switch driver {
+	case agentsvc.EngineCodex:
+		return a.currentCodexBinaryState()
+	case agentsvc.EngineAntigravity:
+		return a.currentAntigravityBinaryState()
+	default:
+		a.ensureExtCLIMaps()
+		return a.agent.extBinaries[driver]
+	}
+}
+
+func (a *app) refreshCLIRuntimeBinaryAsync(driver string) {
+	switch driver {
+	case agentsvc.EngineCodex:
+		a.refreshCodexBinaryStatusAsync()
+	case agentsvc.EngineAntigravity:
+		a.refreshAntigravityBinaryStatusAsync()
+	default:
+		a.refreshExternalCLIBinariesAsync()
+	}
+}
+
+func (a *app) setCLIRuntimeReqBusy(driver string, busy bool) {
+	switch driver {
+	case agentsvc.EngineCodex:
+		a.agent.binaryReqBusy = busy
+	case agentsvc.EngineAntigravity:
+		a.agent.agyBinaryReqBusy = busy
+	default:
+		a.ensureExtCLIMaps()
+		a.agent.extBinaryReqBusy[driver] = busy
+	}
+}
+
 func (a *app) applyExternalCLIRuntimesMap(m map[string]agentsvc.CodexBinaryState) {
 	for _, drv := range agentsvc.ExternalCLIDrivers {
 		if st, ok := m[drv]; ok {
@@ -734,7 +786,7 @@ func (a *app) runExternalCLIBinaryRPC(driver, method string, payload any, timeou
 	if a.server.client != nil && a.server.connected {
 		client := a.server.client
 		gen := a.server.gen
-		a.agent.extBinaryReqBusy[driver] = true
+		a.setCLIRuntimeReqBusy(driver, true)
 		a.invalidateAllWindows()
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -745,11 +797,11 @@ func (a *app) runExternalCLIBinaryRPC(driver, method string, payload any, timeou
 				if a.server.gen != gen {
 					return
 				}
-				a.agent.extBinaryReqBusy[driver] = false
-				if err == nil && shouldApplyBinaryRPCState(a.agent.extBinaries[driver], st) {
-					a.applyExternalCLIBinaryState(st)
+				a.setCLIRuntimeReqBusy(driver, false)
+				if err == nil && shouldApplyBinaryRPCState(a.currentCLIRuntimeBinaryState(driver), st) {
+					a.applyCLIRuntimeBinaryState(st)
 				} else if err != nil {
-					a.refreshExternalCLIBinariesAsync()
+					a.refreshCLIRuntimeBinaryAsync(driver)
 				}
 				a.invalidateAllWindows()
 			})
@@ -778,6 +830,23 @@ func (a *app) runExternalCLIBinaryRPC(driver, method string, payload any, timeou
 			a.applyExternalCLIBinaryState(st)
 		} else if cur, sErr := svc.ExternalCLIBinaryStatus(context.Background(), driver); sErr == nil {
 			a.applyExternalCLIBinaryState(cur)
+		}
+		a.invalidateAllWindows()
+	case "cli.runtime.uninstall":
+		st, err := svc.UninstallCLIRuntime(context.Background(), driver)
+		if err == nil || st.Driver != "" {
+			a.applyCLIRuntimeBinaryState(st)
+		} else {
+			switch driver {
+			case agentsvc.EngineCodex:
+				a.applyCodexBinaryState(svc.CodexBinaryStatus(context.Background()))
+			case agentsvc.EngineAntigravity:
+				a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+			default:
+				if cur, sErr := svc.ExternalCLIBinaryStatus(context.Background(), driver); sErr == nil {
+					a.applyExternalCLIBinaryState(cur)
+				}
+			}
 		}
 		a.invalidateAllWindows()
 	case "cli.runtime.cancel":
@@ -826,6 +895,16 @@ func (a *app) cancelExternalCLIBinaryAsync(driver string) {
 		"driver":       driver,
 		"operation_id": opID,
 	}, 10*time.Second)
+}
+
+func (a *app) confirmExternalCLIUninstall(driver string) {
+	a.agent.extConfirmDriver = driver
+	a.agent.extConfirmOpen = true
+	a.invalidateAllWindows()
+}
+
+func (a *app) uninstallExternalCLIBinaryAsync(driver string) {
+	a.runExternalCLIBinaryRPC(driver, "cli.runtime.uninstall", map[string]any{"driver": driver}, 2*time.Minute)
 }
 
 func (a *app) applyKongCLIState(st agentsvc.KongCLICommandState) {
@@ -947,6 +1026,11 @@ func (a *app) updateAntigravityBinaryAsync() {
 }
 
 func (a *app) confirmAntigravityBinaryUninstall() {
+	st := a.currentAntigravityBinaryState()
+	if st.CanRemove && st.Source != agentsvc.BinarySourceManaged {
+		a.confirmExternalCLIUninstall(agentsvc.EngineAntigravity)
+		return
+	}
 	a.agent.agyConfirmOpen = true
 	a.invalidateAllWindows()
 }
@@ -1111,13 +1195,15 @@ func (a *app) externalCLIRowSpec(tx locales.Messages, driver string) cliRuntimeR
 		updateAriaLabelFn: func(ver string) string {
 			return tx.ExtCliUpdateActionAriaFmt(title, ver)
 		},
-		cancelAriaLabel: tx.ExtCliCancelActionAriaFmt(title),
-		statusSummary:   extCliStatusSummary(tx, title, st),
-		errorText:       extCliErrorMessage(tx, title, st),
-		onInstall:       func() { a.installExternalCLIBinaryAsync(drv) },
-		onUpdate:        func() { a.updateExternalCLIBinaryAsync(drv) },
-		onCheck:         func() { a.checkExternalCLIBinaryUpdatesAsync(drv) },
-		onCancel:        func() { a.cancelExternalCLIBinaryAsync(drv) },
+		cancelAriaLabel:    tx.ExtCliCancelActionAriaFmt(title),
+		uninstallAriaLabel: tx.ExtCliUninstallActionAriaFmt(title),
+		statusSummary:      extCliStatusSummary(tx, title, st),
+		errorText:          extCliErrorMessage(tx, title, st),
+		onInstall:          func() { a.installExternalCLIBinaryAsync(drv) },
+		onUpdate:           func() { a.updateExternalCLIBinaryAsync(drv) },
+		onCheck:            func() { a.checkExternalCLIBinaryUpdatesAsync(drv) },
+		onCancel:           func() { a.cancelExternalCLIBinaryAsync(drv) },
+		onConfirmUninstall: func() { a.confirmExternalCLIUninstall(drv) },
 	}
 }
 
@@ -1257,7 +1343,7 @@ func (a *app) renderCLIRuntimeRow(c *ui.Context, p uiPalette, spec cliRuntimeRow
 	disableMotion := a.agentMotionDisabled(c)
 	hasControlBackend := (a.server.client != nil && a.server.connected) || a.agent.localSvc != nil
 
-	ui.Row(c.Key(spec.keyPrefix + "-row")).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key(spec.keyPrefix+"-row")).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Box(c).Size(30, 30).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.08)).Shrink(0).Center().Children(func() {
 			spec.icon.standardView(c, p.Text)
 		})
@@ -1335,7 +1421,7 @@ func (a *app) renderCLIRuntimeRow(c *ui.Context, p uiPalette, spec cliRuntimeRow
 				}
 			}
 
-			if st.CanRemoveManaged {
+			if st.CanRemoveManaged || st.CanRemove {
 				btn := settingsDangerButton(c, spec.keyPrefix+"-uninstall", p, tx.CodexBinUninstallAction()).
 					Disabled(busy || st.ActiveSessionCount > 0 || !hasControlBackend).
 					OnClick(spec.onConfirmUninstall)
@@ -1349,7 +1435,7 @@ func (a *app) renderCLIRuntimeRow(c *ui.Context, p uiPalette, spec cliRuntimeRow
 	showProgressBar := st.Phase == agentsvc.BinaryPhaseDownloading && st.TotalBytes > 0
 	errText := spec.errorText
 	if showProgressBar || (active && st.ProgressLine != "") || (errText != "" && !active) {
-		ui.Column(c.Key(spec.keyPrefix + "-feedback")).FillWidth().Padding(0, 0, 8, 0).Gap(4).Children(func() {
+		ui.Column(c.Key(spec.keyPrefix+"-feedback")).FillWidth().Padding(0, 0, 8, 0).Gap(4).Children(func() {
 			if showProgressBar {
 				frac := float32(st.DownloadedBytes) / float32(st.TotalBytes)
 				renderHD2DDitherProgressBar(c, spec.keyPrefix+"-progress-bar", 7, clamp01(frac), t.Dark, p, ui.Color{}, disableMotion)
@@ -1370,13 +1456,53 @@ func (a *app) renderCLIRuntimeRow(c *ui.Context, p uiPalette, spec cliRuntimeRow
 func (a *app) codexBinaryConfirmation(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
 	a.renderRuntimeUninstallDialog(c, p, "codex-bin", &a.agent.binaryConfirmOpen, &a.agent.binaryConfirmCancel,
-		tx.CodexBinUninstallConfirmTitle(), tx.CodexBinUninstallConfirmDetail(), a.uninstallCodexBinaryAsync)
+		tx.CodexBinUninstallConfirmTitle(), tx.CodexBinUninstallConfirmDetail(), "", tx.CodexBinUninstallConfirmBtn(), "", a.uninstallCodexBinaryAsync)
 }
 
 func (a *app) antigravityBinaryConfirmation(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
 	a.renderRuntimeUninstallDialog(c, p, "agy-bin", &a.agent.agyConfirmOpen, &a.agent.agyConfirmCancel,
-		tx.AgyBinUninstallConfirmTitle(), tx.AgyBinUninstallConfirmDetail(), a.uninstallAntigravityBinaryAsync)
+		tx.AgyBinUninstallConfirmTitle(), tx.AgyBinUninstallConfirmDetail(), "", tx.CodexBinUninstallConfirmBtn(), "", a.uninstallAntigravityBinaryAsync)
+}
+
+func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p uiPalette) {
+	if !a.agent.extConfirmOpen || a.agent.extConfirmDriver == "" {
+		return
+	}
+	tx := a.tx(c)
+	driver := a.agent.extConfirmDriver
+	var st agentsvc.CodexBinaryState
+	switch driver {
+	case agentsvc.EngineCodex:
+		st = a.currentCodexBinaryState()
+	case agentsvc.EngineAntigravity:
+		st = a.currentAntigravityBinaryState()
+	default:
+		st = a.currentExternalCLIBinaryState(driver)
+	}
+	name := externalCLIRuntimeName(tx, driver)
+	a.renderRuntimeUninstallDialog(c, p, "ext-cli-"+driver, &a.agent.extConfirmOpen, &a.agent.extConfirmCancel,
+		tx.ExtCliUninstallConfirmTitleFmt(name), tx.ExtCliUninstallConfirmDetailFmt(name), st.RemoveCommand,
+		tx.ExtCliUninstallConfirmBtn(), tx.ExtCliUninstallConfirmActionAriaFmt(name), func() { a.uninstallExternalCLIBinaryAsync(driver) })
+}
+
+func externalCLIRuntimeName(tx locales.Messages, driver string) string {
+	switch driver {
+	case agentsvc.EngineCodex:
+		return tx.CodexBinTitle()
+	case agentsvc.EngineClaude:
+		return tx.ClaudeBinTitle()
+	case agentsvc.EngineAntigravity:
+		return tx.AgyBinTitle()
+	case agentsvc.EngineOpenCode:
+		return tx.OpenCodeBinTitle()
+	case agentsvc.EngineGrok:
+		return tx.GrokBinTitle()
+	case agentsvc.EnginePi:
+		return tx.PiBinTitle()
+	default:
+		return driver
+	}
 }
 
 func (a *app) renderRuntimeUninstallDialog(
@@ -1387,11 +1513,14 @@ func (a *app) renderRuntimeUninstallDialog(
 	cancelHandle *ui.Handle,
 	title string,
 	detail string,
+	command string,
+	confirmLabel string,
+	confirmAriaLabel string,
 	onConfirm func(),
 ) {
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	_, _, _, _, _, trackColor, _, popupColor := settingsSurfacesFor(t)
 	cancel := func() { *open = false }
 	ui.DialogBase(c.Key(keyPrefix+"-uninstall-confirm"), open, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
@@ -1415,15 +1544,24 @@ func (a *app) renderRuntimeUninstallDialog(
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(p.Text)
 				ui.Text(c, detail).FontSize(12.5).TextColor(p.Muted)
+				if strings.TrimSpace(command) != "" {
+					ui.Column(c).FillWidth().Padding(10, 8).Radius(8).Gap(4).
+						Background(trackColor).Border(1, t.Text.Alpha(.08)).Children(func() {
+						ui.Text(c, command).Font(a.monoFontFamily()).FontSize(11.5).TextColor(p.Text).FillWidth()
+					})
+				}
 			})
 			ui.Row(c).Gap(8).FillWidth().Children(func() {
 				settingsButton(c, keyPrefix+"-confirm-cancel", p, tx.CodexBinCancelAction()).
 					Bind(cancelHandle).Grow(1).MinHeight(btnH).OnClick(cancel)
-				settingsDangerButton(c, keyPrefix+"-confirm-uninstall", p, tx.CodexBinUninstallConfirmBtn()).
+				btn := settingsDangerButton(c, keyPrefix+"-confirm-uninstall", p, confirmLabel).
 					Grow(1).MinHeight(btnH).OnClick(func() {
 					cancel()
 					onConfirm()
 				})
+				if confirmAriaLabel != "" {
+					btn.Label(confirmAriaLabel)
+				}
 			})
 		})
 	})
@@ -1561,6 +1699,8 @@ func extCliStatusSummary(tx locales.Messages, title string, st agentsvc.CodexBin
 		return tx.ExtCliStatusCheckingFmt(title)
 	case agentsvc.BinaryPhaseUpdating, agentsvc.BinaryPhaseDownloading, agentsvc.BinaryPhaseExtracting, agentsvc.BinaryPhaseVerifying:
 		return tx.ExtCliStatusUpdatingFmt(title)
+	case agentsvc.BinaryPhaseRemoving:
+		return tx.ExtCliStatusRemovingFmt(title)
 	case agentsvc.BinaryPhaseCancelled:
 		if !st.Installed {
 			return tx.CodexBinStatusCancelled()

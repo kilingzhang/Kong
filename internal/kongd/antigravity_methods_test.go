@@ -29,7 +29,7 @@ func buildRPCMockAntigravityArchive(t *testing.T, version string) ([]byte, strin
 if [ "$1" = "--version" ]; then echo "%s"; exit 0; fi
 if [ "$1" = "acp" ]; then
   read -r _line || true
-  printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"agentInfo":{"name":"Antigravity ACP Server","version":"%s"},"authMethods":[{"id":"oauth-personal","name":"Log in with Google"}]}}\n'
+  printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}},"auth":{"logout":{}}},"agentInfo":{"name":"Antigravity ACP Server","version":"%s"},"authMethods":[{"id":"oauth-personal","name":"Log in with Google"}]}}\n'
   exit 0
 fi
 exit 0
@@ -238,12 +238,17 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 						case "initialize":
 							res = map[string]any{
 								"protocolVersion": 1,
-								"agentInfo":       map[string]any{"name": "Antigravity ACP Server", "version": "1.5.11"},
-								"authMethods":     []map[string]any{{"id": "gemini-api-key", "name": "Gemini API Key"}},
+								"agentCapabilities": map[string]any{
+									"loadSession":         true,
+									"sessionCapabilities": map[string]any{"resume": map[string]any{}},
+									"auth":                map[string]any{"logout": map[string]any{}},
+								},
+								"agentInfo":   map[string]any{"name": "Antigravity ACP Server", "version": "1.5.11"},
+								"authMethods": []map[string]any{{"id": "gemini-api-key", "name": "Gemini API Key"}},
 							}
 						case "authenticate", "logout", "session/close":
 							res = map[string]any{}
-						case "session/new", "session/set_model":
+						case "session/new", "session/set_model", "session/set_config_option":
 							res = map[string]any{
 								"sessionId": "rpc-agy-sess-1",
 								"configOptions": []map[string]any{
@@ -393,6 +398,9 @@ func TestAntigravityRuntimeAuthModelsAndSessionRPC(t *testing.T) {
 	}
 	if sessOut.Session.Engine != agentsvc.EngineAntigravity {
 		t.Fatalf("session engine = %q, want antigravity", sessOut.Session.Engine)
+	}
+	if sessOut.Session.SandboxMode != agentsvc.SandboxModeFullAccess {
+		t.Fatalf("new Antigravity session sandbox mode = %q, want full access", sessOut.Session.SandboxMode)
 	}
 
 	var syncOut struct {

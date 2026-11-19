@@ -2377,6 +2377,11 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) CodexBinaryState {
 		}
 	}
 
+	removePlan := binaryRemovalPlan{}
+	if active.Valid && active.Source != BinarySourceManaged && cfg.Mode != BinaryModeCustom {
+		removePlan = removalPlanForResolvedCandidate(EngineCodex, active, baseEnv, mergedPath)
+	}
+
 	return CodexBinaryState{
 		Driver:                EngineCodex,
 		Config:                cfg,
@@ -2396,6 +2401,12 @@ func (s *Service) buildBinaryStateLocked(ctx context.Context) CodexBinaryState {
 		CanInstallManaged:     canInstallManaged,
 		CanUpdate:             canUpdate,
 		CanRemoveManaged:      managedExists || managedCand.Valid,
+		CanRemove:             removePlan.valid(),
+		RemoveCommand:         removePlan.Command,
+		RemoveBin:             removePlan.Bin,
+		RemoveArgs:            removePlan.Args,
+		RemoveEnv:             removePlan.Env,
+		RemovePaths:           removePlan.Paths,
 		ActiveSessionCount:    s.activeTurnCount(),
 		DaemonRunning:         daemonRunning,
 		DaemonBinaryPath:      daemonBin,
@@ -2423,6 +2434,42 @@ func (s *Service) activeTurnCount() int {
 	s.runtimeMu.Lock()
 	defer s.runtimeMu.Unlock()
 	return len(s.activeTurnBySession) + len(s.startingTurnBySession)
+}
+
+func (s *Service) activeTurnCountForEngine(engine string) int {
+	if s == nil || s.store == nil {
+		return 0
+	}
+	s.runtimeMu.Lock()
+	sessionIDs := make([]string, 0, len(s.activeTurnBySession)+len(s.startingTurnBySession))
+	for id := range s.activeTurnBySession {
+		sessionIDs = append(sessionIDs, id)
+	}
+	for id := range s.startingTurnBySession {
+		if _, ok := s.activeTurnBySession[id]; !ok {
+			sessionIDs = append(sessionIDs, id)
+		}
+	}
+	s.runtimeMu.Unlock()
+	if len(sessionIDs) == 0 {
+		return 0
+	}
+	engine = strings.ToLower(strings.TrimSpace(engine))
+	count := 0
+	for _, id := range sessionIDs {
+		sess, _, ok := s.store.FindSessionAny(id)
+		if !ok {
+			continue
+		}
+		sessEngine := strings.ToLower(strings.TrimSpace(sess.Engine))
+		if sessEngine == "" {
+			sessEngine = EngineCodex
+		}
+		if sessEngine == engine {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *Service) recycleIdleProcess(onlyIfInside string) (recycled bool, deferred bool) {

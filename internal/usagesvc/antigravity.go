@@ -670,9 +670,6 @@ func (s *Service) antigravityDirs() []antigravityDirSpec {
 	if s.stateDir != "" {
 		appendACPDirs(filepath.Join(s.stateDir, "providers", "antigravity", "*", "antigravity-acp"))
 	}
-	if configured == "" && s.homeDir != "" {
-		appendACPDirs(filepath.Join(s.homeDir, ".t3", "userdata", "providers", "antigravity", "*", "antigravity-acp"))
-	}
 
 	seen := make(map[string]bool)
 	var specs []antigravityDirSpec

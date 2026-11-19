@@ -306,7 +306,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		return tt.HasText("v0.170.0 · Ready")
 	})
 
-	// 4. Verify external Homebrew install stays clean: no Install Managed and no Uninstall.
+	// 4. Verify external Homebrew install exposes package-manager uninstall with the exact command.
 	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
 		Driver:            agentsvc.EngineCodex,
 		Installed:         true,
@@ -317,20 +317,33 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 		ProtocolMode:      agentsvc.ProtocolModeV2,
 		CanInstallManaged: true,
 		CanRemoveManaged:  false,
+		CanRemove:         true,
+		RemoveCommand:     "brew uninstall --cask codex",
 		Phase:             agentsvc.BinaryPhaseIdle,
 	})
 	drain()
 	tt.Frame()
-	for _, want := range []string{"Homebrew", "v0.169.0 · Ready", "Check Updates"} {
+	for _, want := range []string{"Homebrew", "v0.169.0 · Ready", "Check Updates", "Uninstall"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing expected homebrew text %q", want)
 		}
 	}
-	for _, unwanted := range []string{"Install Managed", "Uninstall", "Binary source", "Auto-check engine updates"} {
+	for _, unwanted := range []string{"Install Managed", "Binary source", "Auto-check engine updates"} {
 		if tt.HasText(unwanted) {
 			t.Fatalf("unexpected control %q shown in homebrew single-row UI", unwanted)
 		}
 	}
+	click(t, tt, "Uninstall")
+	drain()
+	tt.Frame()
+	for _, want := range []string{"Uninstall Codex CLI?", "brew uninstall --cask codex"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing external Codex uninstall confirmation text %q", want)
+		}
+	}
+	click(t, tt, "Cancel")
+	drain()
+	tt.Frame()
 
 	// Restore real managed Codex state and test Uninstall confirmation modal & clean uninstall.
 	a.applyCodexBinaryState(svc.CodexBinaryStatus(context.Background()))
@@ -939,7 +952,69 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 		t.Fatal("expected installed Grok CLI to remain visible with no optional CLI toggle left")
 	}
 
-	// 4. Switch to zh-Hans -> verify live localization across all new sections.
+	// 4. Uninstall an installed external CLI through its detected native layout, then reinstall it.
+	click(t, tt, "Uninstall Pi")
+	drain()
+	tt.Frame()
+	for _, want := range []string{"Uninstall Pi?", "Remove ~/pi-bin/pi", "Login credentials, settings, and session history are kept."} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing Pi uninstall confirmation text %q", want)
+		}
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "external-cli-uninstall.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	click(t, tt, "Confirm uninstall Pi")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("Install Pi") && !tt.HasText("v0.52.0 · Ready")
+	})
+	if _, err := os.Stat(piBin); !os.IsNotExist(err) {
+		t.Fatalf("expected Pi executable to be removed, err=%v", err)
+	}
+	click(t, tt, "Install Pi")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v0.52.0 · Ready")
+	})
+
+	// 5. Uninstall an external Antigravity install and verify its row updates from its own state.
+	agyBin := filepath.Join(piBinDir, "agy")
+	if err := os.WriteFile(agyBin, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"1.5.12\"; exit 0; fi\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshAntigravityBinaryStatusAsync()
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v1.5.12 · Ready")
+	})
+	click(t, tt, "Uninstall Antigravity")
+	drain()
+	tt.Frame()
+	for _, want := range []string{"Uninstall Antigravity CLI?", "Remove ~/pi-bin/agy"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing Antigravity uninstall confirmation text %q", want)
+		}
+	}
+	click(t, tt, "Confirm uninstall Antigravity CLI")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("Install Antigravity") && !tt.HasText("v1.5.12 · Ready")
+	})
+	if _, err := os.Stat(agyBin); !os.IsNotExist(err) {
+		t.Fatalf("expected Antigravity executable to be removed, err=%v", err)
+	}
+
+	// 6. Switch to zh-Hans -> verify live localization across all new sections.
 	a.setLanguage("zh-Hans")
 	drain()
 	tt.Frame()
@@ -953,7 +1028,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 		}
 	}
 
-	// 5. Verify external CLI active phase status copy names the target CLI (never bleeds "Codex CLI") and respects Motion Off.
+	// 7. Verify external CLI active phase status copy names the target CLI (never bleeds "Codex CLI") and respects Motion Off.
 	a.motion = int(motionOff)
 	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
 		Driver:    agentsvc.EngineClaude,

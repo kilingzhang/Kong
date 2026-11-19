@@ -812,9 +812,19 @@ func agentMediaDisplayName(tx locales.Messages, m agentsvc.MediaInput) string {
 	}
 }
 
-func (a *app) agentOpenMediaSource(blockID, projectRoot string, m agentsvc.MediaInput) {
+type agentUserMessageLocation struct {
+	blockID     string
+	projectRoot string
+	serverID    string
+}
+
+func (a *app) agentMessageLocation(blockID, projectRoot string) agentUserMessageLocation {
+	return agentUserMessageLocation{blockID, projectRoot, a.blockWorkspaceServerIDByID(blockID)}
+}
+
+func (a *app) agentOpenMediaSource(location agentUserMessageLocation, m agentsvc.MediaInput) {
 	if m.Path != "" {
-		a.openFilePreviewFromBlock(blockID, projectRoot, filePreviewTarget{Path: m.Path})
+		a.openFilePreviewFromBlock(location.blockID, location.projectRoot, filePreviewTarget{Path: m.Path, ServerID: location.serverID})
 		return
 	}
 	if agentMediaIsHTTPURL(m.URL) {
@@ -934,16 +944,22 @@ func (a *app) handleAgentComposerDrop(c *ui.Context, blkID string, card ui.Eleme
 	return fileOver || dataOver
 }
 
-func renderAgentComposerDropOverlay(c *ui.Context, p uiPalette, surf agentSurfaceSpec, tx locales.Messages) {
-	// Absolute overlays keep the composer height invariant (Delta H = 0) during file drag-over.
+func renderAgentComposerDropOverlay(c *ui.Context, p uiPalette, surf agentSurfaceSpec, tx locales.Messages, session bool) {
+	// Absolute overlays keep the composer height invariant during drag-over.
 	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(15).
 		Background(p.Accent.Alpha(0.05)).IgnoreInput(true)
 	ui.Row(c).Absolute().Right(12).Top(10).ZIndex(4).
 		Padding(3, 9).Radius(99).Gap(5).AlignItems(ui.Center).
 		Background(surf.PopoverBg).Border(1, p.Accent.Alpha(0.55)).
 		IgnoreInput(true).Children(func() {
-		agentPaperclipIcon.standardView(c, p.Accent).Shrink(0)
-		ui.Text(c, tx.AgentDropFilesHint()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+		hint := tx.AgentDropFilesHint()
+		if session {
+			hint = tx.AgentDropSessionHint()
+			ui.Image(c, citationQuoteSVG).Size(14, 14).Shrink(0).TextColor(p.Accent)
+		} else {
+			agentPaperclipIcon.standardView(c, p.Accent).Shrink(0)
+		}
+		ui.Text(c, hint).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
 	})
 }
 
@@ -1389,10 +1405,10 @@ func (a *app) renderAgentUserBubbleBox(c *ui.Context, tones agentTones, p uiPale
 		MinWidth(0).Shrink(1).Padding(8, 12).Radius(12).
 		Background(tones.UserBubbleBg)
 	bubble.Border(0.75, tones.CardBorder)
-	a.renderAgentUserMessageBody(c, bubble, tones, p, tx, sv, blockID, projectRoot, item)
+	a.renderAgentUserMessageBody(c, bubble, tones, p, tx, sv, a.agentMessageLocation(blockID, projectRoot), item, false)
 }
 
-func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, blockID, projectRoot string, item *agentRenderItem) {
+func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, location agentUserMessageLocation, item *agentRenderItem, sidebarPreview bool) {
 	itemKey := agentItemKey(item)
 	media, _ := agentNormalizeMediaAndAttachments(item.Media, item.Attachments)
 	trimmedText := strings.TrimSpace(item.Text)
@@ -1431,7 +1447,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 						})
 					}
 					for idx, mn := range item.Mentions {
-						lbl, tip, tgt, canOpen := agentMentionChipDisplay(projectRoot, mn)
+						lbl, tip, tgt, canOpen := agentMentionChipDisplay(location.projectRoot, mn)
 						if lbl == "" {
 							continue
 						}
@@ -1439,6 +1455,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 							mBtn := ui.ButtonBase(c.Key("user-mention-"+itemKey+"-"+strconv.Itoa(idx))).
 								Padding(2, 7).Radius(99).Center().
 								Background(tones.CardBg).Border(0.5, tones.CardBorder).Label(lbl)
+							keepAgentPreviewControlInView(mBtn, sidebarPreview)
 							if tip != "" {
 								mBtn.Tooltip(tip)
 							}
@@ -1449,7 +1466,8 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 								ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 							})
 							mBtn.OnClick(func() {
-								a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
+								tgt.ServerID = location.serverID
+								a.openFilePreviewFromBlock(location.blockID, location.projectRoot, tgt)
 								c.Services().Invalidate()
 							})
 						} else {
@@ -1474,7 +1492,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 						m := imgItem
 						src := agentMediaItemSource(m)
 						label := agentMediaDisplayName(tx, m)
-						thumb := a.agentLoadImageThumbForBlock(blockID, src)
+						thumb := a.agentLoadImageThumbForServer(location.serverID, src)
 						hasThumb := thumb != nil && thumb.ok && thumb.src != nil
 						canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || hasThumb
 
@@ -1492,30 +1510,36 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 								tileH = max(72, th*scale)
 							}
 						}
+						if sidebarPreview {
+							tileW, tileH = 44, agentSidebarPreviewControlHeight
+						}
 
 						tile := ui.ButtonBase(c.Key("user-att-img-"+itemKey+"-"+strconv.Itoa(idx))).
-							Size(tileW, tileH).Radius(10).Clip().Center().
+							Size(tileW, tileH).MaxWidthPercent(100).MinWidth(0).Radius(10).Clip().Center().
 							Background(tones.CardBg).Border(0.5, tones.CardBorder).
 							Label(label).Disabled(!canOpen)
+						keepAgentPreviewControlInView(tile, sidebarPreview)
 						if canOpen {
 							tile.Tooltip(tx.AgentPreviewFileTooltip(label))
 							if tile.Pressed() {
 								tile.Opacity(0.88)
 							}
 							tile.OnClick(func() {
-								a.agentPreviewMedia(blockID, projectRoot, m, label)
+								a.agentPreviewMediaAt(location, m, label)
 							})
 						}
 						tile.Children(func() {
 							if thumb != nil && thumb.src != nil {
 								ui.Image(c, thumb.src).Fill().Fit(ui.Cover)
+							} else if sidebarPreview {
+								agentVisionIcon.standardView(c, tones.Secondary)
 							} else {
 								ui.Column(c).Fill().Center().Padding(8).Gap(4).Children(func() {
 									agentVisionIcon.standardView(c, tones.Secondary)
 									ui.Text(c, label).FontSize(10.5).TextColor(tones.Secondary).MaxWidth(tileW - 14).SingleLine().Ellipsis("…")
 								})
 							}
-							if hasThumb {
+							if hasThumb && !sidebarPreview {
 								if hint := a.agentProgress(tile, "img-open-hint-"+itemKey+"-"+strconv.Itoa(idx), tile.Hovered(), c); hint > 0.01 {
 									ui.Box(c).Absolute().Right(6).Top(6).Size(22, 22).Radius(11).Center().
 										Background(ui.RGBA(0, 0, 0, 0.42)).Opacity(hint).Children(func() {
@@ -1523,7 +1547,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 									})
 								}
 							}
-							if m.Detail != "" && m.Detail != agentsvc.ImageDetailAuto {
+							if !sidebarPreview && m.Detail != "" && m.Detail != agentsvc.ImageDetailAuto {
 								detailTxt := agentImageDetailShortLabel(tx, m.Detail)
 								ui.Box(c).Absolute().Right(5).Bottom(5).Padding(1, 5).Radius(4).
 									Background(p.SurfaceRaised.Alpha(0.90)).Border(0.5, p.Border).Children(func() {
@@ -1550,9 +1574,15 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 						canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) ||
 							strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:audio/")
 
-						ui.Row(c.Key("user-audio-pill-"+itemKey+"-"+strconv.Itoa(idx))).
+						player := ui.Row(c.Key("user-audio-pill-"+itemKey+"-"+strconv.Itoa(idx))).
 							Width(260).MaxWidthPercent(100).Padding(7, 10).Radius(10).Gap(8).AlignItems(ui.Center).
-							Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
+							Background(tones.CardBg).Border(0.5, tones.CardBorder)
+						playSize := float32(26)
+						if sidebarPreview {
+							player.Height(agentSidebarPreviewControlHeight).Padding(0, 6).Radius(6).Gap(5)
+							playSize = 20
+						}
+						player.Children(func() {
 							playIcon := agentPlayIcon
 							playLbl := tx.AgentAudioPlay()
 							if playing {
@@ -1560,8 +1590,9 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 								playLbl = tx.AgentAudioStop()
 							}
 							playBtn := ui.ButtonBase(c.Key("user-audio-play-"+itemKey+"-"+strconv.Itoa(idx))).
-								Size(26, 26).Radius(13).Center().Shrink(0).
+								Size(playSize, playSize).Radius(playSize / 2).Center().Shrink(0).
 								Background(p.Accent).Label(playLbl).Tooltip(playLbl).Disabled(!canPlay)
+							keepAgentPreviewControlInView(playBtn, sidebarPreview)
 							if canPlay {
 								if playBtn.Pressed() {
 									playBtn.Background(p.Accent.Alpha(0.84))
@@ -1581,13 +1612,14 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 									nameBtn := ui.ButtonBase(c.Key("user-audio-name-" + itemKey + "-" + strconv.Itoa(idx))).
 										Grow(1).MinWidth(0).AlignItems(ui.Center).Justify(ui.Start).Radius(4).
 										Label(label).Disabled(!canOpen)
+									keepAgentPreviewControlInView(nameBtn, sidebarPreview)
 									if canOpen {
 										nameBtn.Tooltip(tx.AgentPreviewFileTooltip(label))
 										if nameBtn.Hovered() {
 											nameBtn.Background(p.Hover)
 										}
 										nameBtn.OnClick(func() {
-											a.agentPreviewMedia(blockID, projectRoot, m, label)
+											a.agentPreviewMediaAt(location, m, label)
 										})
 									}
 									nameBtn.Children(func() {
@@ -1607,6 +1639,9 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 									}
 								})
 
+								if sidebarPreview {
+									return
+								}
 								var frac float32
 								if active && dur > 0 {
 									frac = float32(max(0.0, min(1.0, pos.Seconds()/dur.Seconds())))
@@ -1614,9 +1649,10 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 								waveBtn := ui.ButtonBase(c.Key("user-audio-wave-" + itemKey + "-" + strconv.Itoa(idx))).
 									FillWidth().Height(12).Radius(3).Label(label).
 									Tooltip(tx.AgentPreviewFileTooltip(label)).Disabled(!canOpen)
+								keepAgentPreviewControlInView(waveBtn, sidebarPreview)
 								if canOpen {
 									waveBtn.OnClick(func() {
-										a.agentPreviewMedia(blockID, projectRoot, m, label)
+										a.agentPreviewMediaAt(location, m, label)
 									})
 								}
 								waveBtn.Children(func() {
@@ -1661,9 +1697,10 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 						displayName := agentMediaDisplayName(tx, m)
 						canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL)
 						chipBtn := ui.ButtonBase(c.Key("user-att-chip-"+itemKey+"-"+strconv.Itoa(idx))).
-							Height(24).Padding(0, 8).Radius(6).Gap(5).AlignItems(ui.Center).
+							Height(24).MaxWidthPercent(100).MinWidth(0).Padding(0, 8).Radius(6).Gap(5).AlignItems(ui.Center).
 							Background(tones.CardBg).Border(0.5, tones.CardBorder).
 							Label(displayName).Disabled(!canOpen)
+						keepAgentPreviewControlInView(chipBtn, sidebarPreview)
 						if canOpen {
 							chipBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
 							if chipBtn.Pressed() {
@@ -1672,26 +1709,33 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 								chipBtn.Background(p.Hover)
 							}
 							chipBtn.OnClick(func() {
-								a.agentOpenMediaSource(blockID, projectRoot, m)
+								a.agentOpenMediaSource(location, m)
 							})
 						}
 						chipBtn.Children(func() {
 							agentComposerFileIcon(src).standardView(c, tones.Secondary).Shrink(0)
-							ui.Text(c, displayName).FontSize(11).TextColor(tones.Secondary).MaxWidth(170).SingleLine().Ellipsis("…")
+							ui.Text(c, displayName).FontSize(11).TextColor(tones.Secondary).MaxWidth(170).MinWidth(0).SingleLine().Ellipsis("…")
 						})
 					}
 				})
 			}
 
 			if !hideText {
-				if citations := collectAssistantCitations(item.Text); len(citations) > 0 {
-					a.renderAgentUserCitationBody(c, p, tones, tx, blockID, itemKey, item.Text, citations)
+				if refs := collectAgentPromptReferences(item.Text); len(refs) > 0 {
+					a.renderAgentUserCitationBody(c, p, tones, tx, location.blockID, itemKey, item.Text, refs, sidebarPreview)
 					return
 				}
 				fontSize := a.contentFontSize()
 				lineHeight := a.proseLineHeight()
 				if sv == nil {
-					ui.Text(c, item.Text).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
+					text := item.Text
+					if sidebarPreview {
+						text = strings.Join(strings.Fields(text), " ")
+					}
+					prose := ui.Text(c, text).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
+					if sidebarPreview {
+						prose.SingleLine().Ellipsis("…")
+					}
 					return
 				}
 				maxLines := agentUserBubbleMaxLines(fontSize, lineHeight)

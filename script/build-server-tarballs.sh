@@ -7,6 +7,7 @@ cd "$REPO_ROOT"
 
 OUT_DIR="$REPO_ROOT/build/darwin-arm64"
 SIGN_ID=""
+APP_ICON="$REPO_ROOT/build/darwin-arm64/Kong.app/Contents/Resources/AppIcon.icns"
 TARGETS="linux-amd64 linux-arm64 darwin-arm64 darwin-amd64"
 
 while [ "$#" -gt 0 ]; do
@@ -19,16 +20,20 @@ while [ "$#" -gt 0 ]; do
       SIGN_ID="${2:?--sign requires a signing identity}"
       shift 2
       ;;
+    --app-icon)
+      APP_ICON="${2:?--app-icon requires a path}"
+      shift 2
+      ;;
     --targets)
       TARGETS="${2:?--targets requires space/comma-separated os-arch targets}"
       shift 2
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: script/build-server-tarballs.sh [--out-dir DIR] [--sign "Developer ID ..."] [--targets "linux-amd64 linux-arm64 darwin-arm64 darwin-amd64"]
+Usage: script/build-server-tarballs.sh [--out-dir DIR] [--sign "Developer ID ..."] [--app-icon PATH] [--targets "linux-amd64 linux-arm64 darwin-arm64 darwin-amd64"]
 
 Builds standalone headless Kong server archives:
-  kong-server-<version>-<os>-<arch>.tar.gz (bin/kong + lib/libghostty-vt.<ext>)
+  kong-server-<version>-<os>-<arch>.tar.gz (bin/kong + lib/libghostty-vt.<ext>; macOS also gets lib/AppIcon.icns)
 EOF
       exit 0
       ;;
@@ -114,6 +119,15 @@ for target in ${TARGETS//,/ }; do
   chmod 0755 "$stage_dir/bin/kong"
 
   lib_name="$(fetch_ghostty_lib "${goos}-${goarch}" "$stage_dir/lib")"
+
+  if [ "$goos" = "darwin" ]; then
+    if [ ! -f "$APP_ICON" ]; then
+      echo "error: AppIcon.icns missing for macOS server bundle: $APP_ICON (use --app-icon)" >&2
+      exit 1
+    fi
+    cp "$APP_ICON" "$stage_dir/lib/AppIcon.icns"
+    chmod 0644 "$stage_dir/lib/AppIcon.icns"
+  fi
 
   if [ "$goos" = "darwin" ] && [ -n "$SIGN_ID" ] && [ "$(uname -s)" = "Darwin" ]; then
     /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$stage_dir/lib/$lib_name"

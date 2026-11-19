@@ -144,11 +144,12 @@ func TestSidebarDrawerHeaderAlignmentAndSymmetry(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing footer appearance button")
 			}
-			// Settled drawer: 4pt bottom padding + 0.5pt footer rule + 5pt footer padding.
+			// Drawer bottom padding, sidebar section gap, and footer inset.
+			const wantGap = 15.25
 			settledToFooter := footerBtn.Bounds.Y - (settledHdr.Bounds.Y + settledHdr.Bounds.H)
 			t.Logf("%s spacing: settled->footer=%.2f", cfg.name, settledToFooter)
-			if math.Abs(float64(settledToFooter-9.5)) > 0.6 {
-				t.Fatalf("settled->footer gap=%.2f DIP, want ~9.5 (4+0.5+5)", settledToFooter)
+			if math.Abs(float64(settledToFooter-wantGap)) > 0.6 {
+				t.Fatalf("settled->footer gap=%.2f DIP, want %.2f", settledToFooter, wantGap)
 			}
 
 			// 2. Measure every element's vertical center inside the settled header.

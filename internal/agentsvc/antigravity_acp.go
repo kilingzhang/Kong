@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,10 +23,14 @@ import (
 )
 
 const (
-	agySTDOUTAuthPrefix = "Open the following link to authenticate the ACP server:"
-	agySTDERRAuthMarker = "__KONG_AGY_AUTH_URL__"
-	agyMaxJSONRPCLine   = 16 * 1024 * 1024
+	agySTDOUTAuthPrefix   = "Open the following link to authenticate the ACP server:"
+	agySTDERRAuthMarker   = "__KONG_AGY_AUTH_URL__"
+	agyMaxJSONRPCLine     = 16 * 1024 * 1024
+	agyMaxAuthURLLen      = 16_384
+	agySignInRequiredText = "Sign in to Antigravity in Settings before you continue."
 )
+
+var agySignInRequiredErr = errors.New(agySignInRequiredText)
 
 type agyRPCError struct {
 	Code    int             `json:"code"`
@@ -49,6 +52,9 @@ func isAntigravityAuthRequiredError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, agySignInRequiredErr) {
+		return true
+	}
 	var rpcErr *agyRPCError
 	if errors.As(err, &rpcErr) && rpcErr != nil {
 		if rpcErr.Code == -32000 {
@@ -65,6 +71,7 @@ func isAntigravityAuthRequiredError(err error) bool {
 	lower := strings.ToLower(err.Error())
 	return strings.Contains(lower, "authentication required") ||
 		strings.Contains(lower, "not authenticated") ||
+		strings.Contains(lower, "sign in to antigravity") ||
 		strings.Contains(lower, "oauth token")
 }
 
@@ -77,16 +84,44 @@ type agyInitResult struct {
 			Audio           bool `json:"audio"`
 			EmbeddedContext bool `json:"embeddedContext"`
 		} `json:"promptCapabilities"`
+		MCPCapabilities struct {
+			Stdio bool `json:"stdio"`
+			HTTP  bool `json:"http"`
+			SSE   bool `json:"sse"`
+			ACP   bool `json:"acp"`
+		} `json:"mcpCapabilities"`
 		SessionCapabilities struct {
 			Resume map[string]any `json:"resume"`
 			List   map[string]any `json:"list"`
 		} `json:"sessionCapabilities"`
+		Auth *struct {
+			Logout map[string]any `json:"logout"`
+		} `json:"auth,omitempty"`
 		Meta map[string]any `json:"_meta"`
 	} `json:"agentCapabilities"`
+	Capabilities *struct {
+		Session *struct {
+			Prompt *struct {
+				Image           any `json:"image"`
+				Audio           any `json:"audio"`
+				EmbeddedContext any `json:"embeddedContext"`
+			} `json:"prompt,omitempty"`
+			MCP *struct {
+				Stdio any `json:"stdio"`
+				HTTP  any `json:"http"`
+				SSE   any `json:"sse"`
+				ACP   any `json:"acp"`
+			} `json:"mcp,omitempty"`
+		} `json:"session,omitempty"`
+	} `json:"capabilities,omitempty"`
 	AgentInfo struct {
 		Name    string `json:"name"`
 		Version string `json:"version"`
 	} `json:"agentInfo"`
+	Info *struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	} `json:"info,omitempty"`
 	AuthMethods []struct {
 		ID          string `json:"id"`
 		Name        string `json:"name"`
@@ -201,16 +236,29 @@ type agyElicitationRequest struct {
 	Meta            map[string]any  `json:"_meta,omitempty"`
 }
 
+type agyReadTextFileRequest struct {
+	SessionID string `json:"sessionId,omitempty"`
+	Path      string `json:"path"`
+	Line      *int   `json:"line,omitempty"`
+	Limit     *int   `json:"limit,omitempty"`
+}
+
+type agyReadTextFileResponse struct {
+	Content string `json:"content"`
+}
+
 type agyACPClientOptions struct {
 	Spec            AntigravitySpawnSpec
 	ClientVersion   string
 	RuntimeVersion  string
+	ClientFileReads bool
 	ReleaseLease    func()
 	ConnFactory     AntigravityConnFactory
 	OnAuthURL       func(authURL, redirectURI, state string)
 	OnSessionUpdate func(agySessionNotification)
 	OnPermission    func(ctx context.Context, req agyPermissionRequest) (any, error)
 	OnElicitation   func(ctx context.Context, req agyElicitationRequest) (any, error)
+	OnReadTextFile  func(ctx context.Context, req agyReadTextFileRequest) (agyReadTextFileResponse, error)
 	OnDisconnected  func(err error)
 }
 
@@ -229,6 +277,7 @@ type agyACPClient struct {
 	releaseLease   func()
 	stderrTail     *stderrTail
 	initRes        agyInitResult
+	isV2Wire       bool
 	binaryPath     string
 	runtimeVersion string
 
@@ -251,6 +300,7 @@ type agyACPClient struct {
 	onSessionUpdate func(agySessionNotification)
 	onPermission    func(ctx context.Context, req agyPermissionRequest) (any, error)
 	onElicitation   func(ctx context.Context, req agyElicitationRequest) (any, error)
+	onReadTextFile  func(ctx context.Context, req agyReadTextFileRequest) (agyReadTextFileResponse, error)
 	onDisconnected  func(err error)
 }
 
@@ -288,6 +338,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 		onSessionUpdate: opts.OnSessionUpdate,
 		onPermission:    opts.OnPermission,
 		onElicitation:   opts.OnElicitation,
+		onReadTextFile:  opts.OnReadTextFile,
 		onDisconnected:  opts.OnDisconnected,
 	}
 
@@ -298,19 +349,29 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 	initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	clientInfo := antigravityClientInfoForVersion(c.runtimeVersion, opts.ClientVersion)
+	clientInfo := antigravityClientInfo(opts.ClientVersion)
+	readTextFile := opts.ClientFileReads && normalizeAntigravityVersionString(c.runtimeVersion) != "1.4.5"
+	elicitationCap := map[string]any{
+		"form": map[string]any{},
+		"url":  map[string]any{},
+	}
 	initParams := map[string]any{
-		"protocolVersion": 1,
+		"protocolVersion": 2,
+		"info":            clientInfo,
+		"capabilities": map[string]any{
+			"elicitation": elicitationCap,
+		},
 		"clientCapabilities": map[string]any{
 			"fs": map[string]any{
-				"readTextFile":  false,
+				"readTextFile":  readTextFile,
 				"writeTextFile": false,
 			},
 			"terminal": false,
-			"elicitation": map[string]any{
-				"form": map[string]any{},
-				"url":  map[string]any{},
+			"session": map[string]any{
+				"notices":    map[string]any{},
+				"compaction": map[string]any{},
 			},
+			"elicitation": elicitationCap,
 		},
 		"clientInfo": clientInfo,
 	}
@@ -324,7 +385,40 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 		return nil, fmt.Errorf("antigravity ACP initialize failed: %w", err)
 	}
 	c.initRes = initRes
-	if v := normalizeAntigravityVersionString(initRes.AgentInfo.Version); v != "" {
+	c.isV2Wire = initRes.Info != nil
+	if initRes.Info != nil && initRes.AgentInfo.Name == "" {
+		c.initRes.AgentInfo.Name = initRes.Info.Name
+		c.initRes.AgentInfo.Version = initRes.Info.Version
+	}
+	if initRes.Capabilities != nil && initRes.Capabilities.Session != nil {
+		sessCap := initRes.Capabilities.Session
+		if sessCap.Prompt != nil {
+			if sessCap.Prompt.Image != nil {
+				c.initRes.AgentCapabilities.PromptCapabilities.Image = true
+			}
+			if sessCap.Prompt.Audio != nil {
+				c.initRes.AgentCapabilities.PromptCapabilities.Audio = true
+			}
+			if sessCap.Prompt.EmbeddedContext != nil {
+				c.initRes.AgentCapabilities.PromptCapabilities.EmbeddedContext = true
+			}
+		}
+		if sessCap.MCP != nil {
+			if sessCap.MCP.Stdio != nil {
+				c.initRes.AgentCapabilities.MCPCapabilities.Stdio = true
+			}
+			if sessCap.MCP.HTTP != nil {
+				c.initRes.AgentCapabilities.MCPCapabilities.HTTP = true
+			}
+			if sessCap.MCP.SSE != nil {
+				c.initRes.AgentCapabilities.MCPCapabilities.SSE = true
+			}
+			if sessCap.MCP.ACP != nil {
+				c.initRes.AgentCapabilities.MCPCapabilities.ACP = true
+			}
+		}
+	}
+	if v := normalizeAntigravityVersionString(c.initRes.AgentInfo.Version); v != "" {
 		c.runtimeVersion = v
 	} else if pipes.ServerVersion != "" {
 		c.runtimeVersion = pipes.ServerVersion
@@ -373,16 +467,9 @@ func spawnAntigravityStdioProcess(spec AntigravitySpawnSpec) (AntigravityStdioPi
 	}, nil
 }
 
-func antigravityClientInfoForVersion(runtimeVer, clientVer string) map[string]any {
+func antigravityClientInfo(clientVer string) map[string]any {
 	if strings.TrimSpace(clientVer) == "" {
 		clientVer = "0.2.9"
-	}
-	norm := normalizeAntigravityVersionString(runtimeVer)
-	if norm != "" && compareSemverStrings(norm, "1.5.1") < 0 {
-		return map[string]any{
-			"name":    "zed",
-			"version": "0.0.0",
-		}
 	}
 	return map[string]any{
 		"name":    "kong",
@@ -411,39 +498,62 @@ func writeAntigravityBrowserCaptureScript(tmpDir string) (string, error) {
 	return p, nil
 }
 
+func containsAnyWhitespace(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '\t', '\r', '\n', '\v', '\f':
+			return true
+		}
+	}
+	return false
+}
+
 func parseGoogleOAuthAuthorizationURL(raw string) (cleanURL, redirectURI, state string, ok bool) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if trimmed == "" || len(trimmed) > agyMaxAuthURLLen || containsAnyWhitespace(trimmed) {
 		return "", "", "", false
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "accounts.google.com") {
+	if err != nil || u.Scheme != "https" || u.Host != "accounts.google.com" || u.User != nil || u.Fragment != "" {
 		return "", "", "", false
 	}
-	if u.Path != "/o/oauth2/v2/auth" && u.Path != "/o/oauth2/auth" {
+	if u.Path != "/o/oauth2/v2/auth" {
 		return "", "", "", false
 	}
 	q := u.Query()
-	if q.Get("response_type") != "code" || strings.TrimSpace(q.Get("client_id")) == "" {
+	if len(q["response_type"]) != 1 || q.Get("response_type") != "code" || strings.TrimSpace(q.Get("client_id")) == "" {
 		return "", "", "", false
 	}
-	st := strings.TrimSpace(q.Get("state"))
-	redir := strings.TrimSpace(q.Get("redirect_uri"))
-	if st == "" || redir == "" {
+	if len(q["state"]) != 1 || len(q["redirect_uri"]) != 1 {
+		return "", "", "", false
+	}
+	st := q.Get("state")
+	redir := q.Get("redirect_uri")
+	if st == "" || len(st) > 512 || containsAnyWhitespace(st) || redir == "" {
 		return "", "", "", false
 	}
 	ru, err := url.Parse(redir)
-	if err != nil || ru.Scheme != "http" {
+	if err != nil || ru.Scheme != "http" || ru.User != nil || ru.RawQuery != "" || ru.Fragment != "" {
 		return "", "", "", false
 	}
-	host := ru.Hostname()
-	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+	if ru.Hostname() != "127.0.0.1" || (ru.Path != "/" && ru.Path != "") {
 		return "", "", "", false
 	}
-	if ru.Port() == "" {
+	portStr := ru.Port()
+	if portStr == "" || portStr[0] == '0' {
 		return "", "", "", false
 	}
-	return u.String(), redir, st, true
+	portNum := 0
+	for i := 0; i < len(portStr); i++ {
+		if portStr[i] < '0' || portStr[i] > '9' {
+			return "", "", "", false
+		}
+		portNum = portNum*10 + int(portStr[i]-'0')
+	}
+	if portNum < 1024 || portNum > 65535 {
+		return "", "", "", false
+	}
+	return trimmed, redir, st, true
 }
 
 func validateAntigravityLoopbackCallbackURL(rawCallback, expectedRedirectURI, expectedState string) (string, error) {
@@ -451,49 +561,50 @@ func validateAntigravityLoopbackCallbackURL(rawCallback, expectedRedirectURI, ex
 	if trimmed == "" {
 		return "", errors.New("callback URL is required")
 	}
-	cb, err := url.Parse(trimmed)
-	if err != nil || cb.Scheme != "http" {
-		return "", errors.New("callback URL must start with http://127.0.0.1 or http://localhost")
+	if len(trimmed) > agyMaxAuthURLLen {
+		return "", errors.New("the sign-in response URL is too long")
 	}
-	cbHost := cb.Hostname()
-	if cbHost != "127.0.0.1" && cbHost != "localhost" && cbHost != "::1" {
-		return "", errors.New("callback URL must target the local loopback listener")
+	cb, err := url.Parse(trimmed)
+	if err != nil || cb.Scheme != "http" || cb.User != nil || cb.Fragment != "" {
+		return "", errors.New("paste the complete redirect URL from the Google sign-in page")
+	}
+	if cb.Hostname() != "127.0.0.1" {
+		return "", errors.New("this redirect URL does not belong to the current sign-in")
 	}
 	if cb.Port() == "" {
 		return "", errors.New("callback URL is missing the local callback port")
 	}
 	q := cb.Query()
-	if errParam := strings.TrimSpace(q.Get("error")); errParam != "" {
-		return "", fmt.Errorf("Google OAuth returned error: %s", errParam)
+	states := q["state"]
+	if len(states) != 1 || states[0] == "" || (expectedState != "" && states[0] != expectedState) {
+		return "", errors.New("this redirect URL does not belong to the current sign-in")
 	}
-	if strings.TrimSpace(q.Get("code")) == "" {
-		return "", errors.New("callback URL is missing the authorization code parameter")
+	codes := q["code"]
+	errs := q["error"]
+	validCodeOnly := len(codes) == 1 && codes[0] != "" && len(errs) == 0
+	validErrOnly := len(errs) == 1 && errs[0] != "" && len(codes) == 0
+	if !validCodeOnly && !validErrOnly {
+		return "", errors.New("the redirect URL must contain one Google sign-in response")
 	}
-	gotState := strings.TrimSpace(q.Get("state"))
-	if gotState == "" {
-		return "", errors.New("callback URL is missing the OAuth state parameter")
-	}
-	if expectedState != "" && gotState != expectedState {
-		return "", errors.New("callback URL state does not match the active sign-in flow")
+	issuers := q["iss"]
+	if len(issuers) > 1 || (len(issuers) == 1 && issuers[0] != "https://accounts.google.com") {
+		return "", errors.New("the redirect URL is not a Google sign-in response")
 	}
 	if expectedRedirectURI != "" {
-		if exp, pErr := url.Parse(expectedRedirectURI); pErr == nil {
-			if cb.Port() != exp.Port() {
-				return "", fmt.Errorf("callback URL port %s does not match active sign-in port %s", cb.Port(), exp.Port())
-			}
-			expPath := exp.Path
-			if expPath == "" {
-				expPath = "/"
-			}
-			cbPath := cb.Path
-			if cbPath == "" {
-				cbPath = "/"
-			}
-			if cbPath != expPath {
-				return "", errors.New("callback URL path does not match the active sign-in redirect path")
-			}
-			// Normalize localhost -> 127.0.0.1 if the listener bound 127.0.0.1.
-			cb.Host = net.JoinHostPort(exp.Hostname(), exp.Port())
+		exp, pErr := url.Parse(expectedRedirectURI)
+		if pErr != nil {
+			return "", errors.New("invalid active sign-in redirect URI")
+		}
+		expPath := exp.Path
+		if expPath == "" {
+			expPath = "/"
+		}
+		cbPath := cb.Path
+		if cbPath == "" {
+			cbPath = "/"
+		}
+		if cb.Host != exp.Host || cbPath != expPath {
+			return "", errors.New("this redirect URL does not belong to the current sign-in")
 		}
 	}
 	return cb.String(), nil
@@ -505,13 +616,21 @@ func (c *agyACPClient) maybeEmitAuthURL(raw string) {
 		return
 	}
 	c.mu.Lock()
+	cb := c.onAuthURL
+	if cb == nil {
+		c.mu.Unlock()
+		// Match T3 Code: non-interactive sessions immediately fail with sign-in required
+		// rather than hanging on an unseen loopback OAuth listener.
+		c.failAllPending(agySignInRequiredErr)
+		go func() { _ = c.Close() }()
+		return
+	}
 	already := c.emittedURLs[cleanURL]
 	if !already {
 		c.emittedURLs[cleanURL] = true
 	}
-	cb := c.onAuthURL
 	c.mu.Unlock()
-	if !already && cb != nil {
+	if !already {
 		cb(cleanURL, redir, st)
 	}
 }
@@ -697,9 +816,16 @@ func (c *agyACPClient) handleInboundRequest(rawID json.RawMessage, method string
 		}
 		_ = c.writeResponse(rawID, res, nil)
 
-	case "elicitation/create":
+	case "elicitation/create", "session/elicitation", "_session/elicitation":
+		wrapLegacy := method != "elicitation/create"
+		wrapElicitation := func(val any) any {
+			if wrapLegacy {
+				return map[string]any{"action": val}
+			}
+			return val
+		}
 		if c.onElicitation == nil {
-			_ = c.writeResponse(rawID, map[string]any{"action": "decline"}, nil)
+			_ = c.writeResponse(rawID, wrapElicitation(map[string]any{"action": "decline"}), nil)
 			return
 		}
 		var req agyElicitationRequest
@@ -709,7 +835,29 @@ func (c *agyACPClient) handleInboundRequest(rawID json.RawMessage, method string
 		}
 		res, err := c.onElicitation(c.reqCtx, req)
 		if err != nil {
-			_ = c.writeResponse(rawID, map[string]any{"action": "cancel"}, nil)
+			_ = c.writeResponse(rawID, wrapElicitation(map[string]any{"action": "cancel"}), nil)
+			return
+		}
+		_ = c.writeResponse(rawID, wrapElicitation(res), nil)
+
+	case "fs/read_text_file":
+		if c.onReadTextFile == nil {
+			_ = c.writeResponse(rawID, nil, &agyRPCError{Code: -32601, Message: "fs/read_text_file is disabled"})
+			return
+		}
+		var req agyReadTextFileRequest
+		if err := json.Unmarshal(params, &req); err != nil {
+			_ = c.writeResponse(rawID, nil, &agyRPCError{Code: -32602, Message: err.Error()})
+			return
+		}
+		res, err := c.onReadTextFile(c.reqCtx, req)
+		if err != nil {
+			var rpcErr *agyRPCError
+			if errors.As(err, &rpcErr) && rpcErr != nil {
+				_ = c.writeResponse(rawID, nil, rpcErr)
+			} else {
+				_ = c.writeResponse(rawID, nil, &agyRPCError{Code: -32602, Message: err.Error()})
+			}
 			return
 		}
 		_ = c.writeResponse(rawID, res, nil)
@@ -817,13 +965,115 @@ func (c *agyACPClient) Authenticate(ctx context.Context, methodID string) error 
 }
 
 func (c *agyACPClient) Logout(ctx context.Context) error {
-	return c.Call(ctx, "auth/logout", map[string]any{}, nil)
+	method := "logout"
+	if c.isV2Wire {
+		method = "auth/logout"
+	}
+	return c.Call(ctx, method, map[string]any{}, nil)
 }
 
-func (c *agyACPClient) SessionNew(ctx context.Context, cwd string, meta map[string]any) (agySessionResult, error) {
+func serializeAntigravityMCPServer(srv AntigravityMCPServer, isV2Wire bool) (map[string]any, bool) {
+	name := strings.TrimSpace(srv.Name)
+	if name == "" {
+		return nil, false
+	}
+	kind := strings.ToLower(strings.TrimSpace(srv.Type))
+	if kind == "" {
+		switch {
+		case strings.TrimSpace(srv.ServerID) != "":
+			kind = "acp"
+		case strings.TrimSpace(srv.URL) != "":
+			kind = "http"
+		default:
+			kind = "stdio"
+		}
+	}
+	out := map[string]any{"name": name}
+	switch kind {
+	case "acp":
+		sid := strings.TrimSpace(srv.ServerID)
+		if sid == "" {
+			sid = name
+		}
+		out["type"] = "acp"
+		out["serverId"] = sid
+	case "http", "sse":
+		u := strings.TrimSpace(srv.URL)
+		if u == "" {
+			return nil, false
+		}
+		out["type"] = kind
+		out["url"] = u
+		headers := make([]map[string]string, 0, len(srv.Headers))
+		for _, h := range srv.Headers {
+			if strings.TrimSpace(h.Name) != "" {
+				headers = append(headers, map[string]string{"name": h.Name, "value": h.Value})
+			}
+		}
+		out["headers"] = headers
+	default:
+		cmd := strings.TrimSpace(srv.Command)
+		if cmd == "" {
+			return nil, false
+		}
+		// Match effect-acp toV2McpServer: omit "type" on ACP v1 stdio servers, include "type":"stdio" on v2.
+		if isV2Wire {
+			out["type"] = "stdio"
+		}
+		out["command"] = cmd
+		args := srv.Args
+		if args == nil {
+			args = []string{}
+		}
+		out["args"] = args
+		envEntries := make([]map[string]string, 0, len(srv.Env))
+		for _, e := range srv.Env {
+			if strings.TrimSpace(e.Name) != "" {
+				envEntries = append(envEntries, map[string]string{"name": e.Name, "value": e.Value})
+			}
+		}
+		out["env"] = envEntries
+	}
+	if len(srv.Meta) > 0 {
+		out["_meta"] = srv.Meta
+	}
+	return out, true
+}
+
+// selectAntigravitySessionMCPServers mirrors T3 Code AcpSessionRuntime.sessionMcpServers:
+// 1) ACP transport if agent advertises mcpCapabilities.acp and acpServers exist
+// 2) HTTP transport if agent advertises mcpCapabilities.http, MCPOverHTTP is enabled, and httpServers exist
+// 3) Stdio fallback otherwise (or empty [] when no servers are configured).
+func selectAntigravitySessionMCPServers(initRes agyInitResult, cfg AntigravitySessionMCPConfig, isV2Wire bool) []map[string]any {
+	var chosen []AntigravityMCPServer
+	caps := initRes.AgentCapabilities.MCPCapabilities
+	switch {
+	case caps.ACP && len(cfg.ACPServers) > 0:
+		chosen = cfg.ACPServers
+	case caps.HTTP && cfg.MCPOverHTTP && len(cfg.HTTPServers) > 0:
+		chosen = cfg.HTTPServers
+	default:
+		chosen = cfg.StdioServers
+	}
+	out := make([]map[string]any, 0, len(chosen))
+	for _, srv := range chosen {
+		if wire, ok := serializeAntigravityMCPServer(srv, isV2Wire); ok {
+			out = append(out, wire)
+		}
+	}
+	return out
+}
+
+func (c *agyACPClient) SessionNew(ctx context.Context, cwd string, additionalDirs []string, mcpServers []map[string]any, meta map[string]any) (agySessionResult, error) {
+	if mcpServers == nil {
+		mcpServers = []map[string]any{}
+	}
 	params := map[string]any{
 		"cwd":        cwd,
-		"mcpServers": []any{},
+		"mcpServers": mcpServers,
+	}
+	if len(additionalDirs) > 0 {
+		params["additionalDirectories"] = additionalDirs
 	}
 	if len(meta) > 0 {
 		params["_meta"] = meta
@@ -833,11 +1083,17 @@ func (c *agyACPClient) SessionNew(ctx context.Context, cwd string, meta map[stri
 	return res, err
 }
 
-func (c *agyACPClient) SessionResume(ctx context.Context, sessionID, cwd string, meta map[string]any) (agySessionResult, error) {
+func (c *agyACPClient) SessionResume(ctx context.Context, sessionID, cwd string, additionalDirs []string, mcpServers []map[string]any, meta map[string]any) (agySessionResult, error) {
+	if mcpServers == nil {
+		mcpServers = []map[string]any{}
+	}
 	params := map[string]any{
 		"sessionId":  sessionID,
 		"cwd":        cwd,
-		"mcpServers": []any{},
+		"mcpServers": mcpServers,
+	}
+	if len(additionalDirs) > 0 {
+		params["additionalDirectories"] = additionalDirs
 	}
 	if len(meta) > 0 {
 		params["_meta"] = meta
@@ -854,11 +1110,17 @@ func (c *agyACPClient) SessionResume(ctx context.Context, sessionID, cwd string,
 	return res, err
 }
 
-func (c *agyACPClient) SessionLoad(ctx context.Context, sessionID, cwd string, meta map[string]any) (agySessionResult, error) {
+func (c *agyACPClient) SessionLoad(ctx context.Context, sessionID, cwd string, additionalDirs []string, mcpServers []map[string]any, meta map[string]any) (agySessionResult, error) {
+	if mcpServers == nil {
+		mcpServers = []map[string]any{}
+	}
 	params := map[string]any{
 		"sessionId":  sessionID,
 		"cwd":        cwd,
-		"mcpServers": []any{},
+		"mcpServers": mcpServers,
+	}
+	if len(additionalDirs) > 0 {
+		params["additionalDirectories"] = additionalDirs
 	}
 	if len(meta) > 0 {
 		params["_meta"] = meta
@@ -981,8 +1243,16 @@ func performAntigravityLoopbackCallback(ctx context.Context, validatedURL string
 	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
+	// Match T3 Code: send the one-shot loopback callback with no proxy, no redirect following, and no keep-alive.
+	transport := &http.Transport{
+		Proxy:             nil,
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
+
 	client := &http.Client{
-		Timeout: 10 * time.Second,
+		Timeout:   10 * time.Second,
+		Transport: transport,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -997,7 +1267,7 @@ func performAntigravityLoopbackCallback(ctx context.Context, validatedURL string
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
 	_ = resp.Body.Close()
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("local OAuth callback returned HTTP %d", resp.StatusCode)
 	}
 	return nil

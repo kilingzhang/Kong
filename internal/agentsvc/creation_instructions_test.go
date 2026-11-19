@@ -96,6 +96,9 @@ func TestCreationRolePersistenceAndDeveloperInstructions(t *testing.T) {
 	if !proj.IsCreation() || !sess.IsCreation() || proj.Name != CreationProjectName {
 		t.Fatalf("expected IsCreation project (%q) & session, got proj=%+v sess=%+v", CreationProjectName, proj, sess)
 	}
+	if sess.SandboxMode != SandboxModeFullAccess {
+		t.Fatalf("new Creation Mode session sandbox mode = %q, want full access", sess.SandboxMode)
+	}
 
 	// Reusing without createNew returns the exact same session.
 	_, sessAgain, _, err := svc.EnsureCreationSession(CreationProjectName, repoDir, "Creation Mode", false)

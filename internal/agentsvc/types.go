@@ -339,6 +339,15 @@ type IndexSnapshot struct {
 	Revision         uint64    `json:"revision"`
 }
 
+// FirstUserMessagesBatchLimit bounds the number of sessions in a preview request.
+const FirstUserMessagesBatchLimit = 16
+
+// FirstUserMessagesResult contains previews keyed by session ID. A nil entry
+// means the session has no user message. Missing entries can be retried.
+type FirstUserMessagesResult struct {
+	Items map[string]*TurnItem `json:"items"`
+}
+
 // ModelOption describes an available Codex model and its reasoning efforts.
 type ModelOption struct {
 	ID                     string   `json:"id"`
@@ -963,6 +972,12 @@ type CodexBinaryState struct {
 	CanInstallManaged     bool              `json:"can_install_managed"`
 	CanUpdate             bool              `json:"can_update"`
 	CanRemoveManaged      bool              `json:"can_remove_managed"`
+	CanRemove             bool              `json:"can_remove,omitempty"`
+	RemoveCommand         string            `json:"remove_command,omitempty"`
+	RemoveBin             string            `json:"-"`
+	RemoveArgs            []string          `json:"-"`
+	RemoveEnv             []string          `json:"-"`
+	RemovePaths           []string          `json:"-"`
 	ActiveSessionCount    int               `json:"active_session_count"`
 	DaemonRunning         bool              `json:"daemon_running"`
 	DaemonBinaryPath      string            `json:"daemon_binary_path,omitempty"`

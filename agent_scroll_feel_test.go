@@ -338,4 +338,210 @@ func TestScrollFeelCodeBlockAxisAndHistoryDisambiguation(t *testing.T) {
 	if a.agent.swipeDir != 0 {
 		t.Fatalf("expected content history swipe inactive while scrolling wide code block, got swipeDir=%d", a.agent.swipeDir)
 	}
+	if a.collapsed {
+		t.Fatal("horizontal swipe over scrollable code block collapsed the desktop sidebar")
+	}
+	// Even after hitting the code block's horizontal scroll edge during the same
+	// finger gesture, continuing to swipe must not suddenly collapse the sidebar.
+	tt.ScrollPhase(cx, cy, 45, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
+	for range 25 {
+		tt.ScrollPhase(cx, cy, 120, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
+	}
+	tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
+	tt.Frame()
+	if a.collapsed {
+		t.Fatal("continuing a code-block horizontal scroll past its edge collapsed the sidebar")
+	}
+}
+
+func TestScrollFeelTraditionalDirectionGesturesAndTerminalMultiplier(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Trackpad = true
+	a.prefs.Interface.Gesture = "Auto"
+	a.prefs.Interface.Layout = 1
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	mult := a.terminalScrollMultiplierFromPrefs()
+	if mult.Precision != 1 || mult.Discrete != 3 {
+		t.Fatalf("default terminal scroll multiplier = %+v, want {Precision:1 Discrete:3}", mult)
+	}
+
+	proj, _, err := h.svc.AddProject("Traditional-Scroll", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess1, _, err := h.svc.CreateSession(proj.ID, "Session One", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess2, snap, err := h.svc.CreateSession(proj.ID, "Session Two", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1120, 760)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.bindActivePaneToSession(sess1.ID)
+	tt.Frame()
+	a.bindActivePaneToSession(sess2.ID)
+	tt.Frame()
+
+	// Under macOS Traditional Scrolling (Natural Scrolling OFF):
+	// - physical swipe LEFT produces ev.DX < 0, ScrollDirectionTraditional
+	// - physical swipe RIGHT produces ev.DX > 0, ScrollDirectionTraditional
+	now := time.Now()
+	if !a.handleSidebarGesture(ui.InputEvent{
+		Kind: ui.InputScroll, Precise: true, DX: -95,
+		Phase: ui.ScrollPhaseBegan, ScrollDirection: ui.ScrollDirectionTraditional, Time: now,
+	}) || !a.collapsed {
+		t.Fatalf("traditional physical swipe LEFT should collapse left sidebar (collapsed=%v)", a.collapsed)
+	}
+	if !a.handleSidebarGesture(ui.InputEvent{
+		Kind: ui.InputScroll, Precise: true, DX: 95,
+		Phase: ui.ScrollPhaseBegan, ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(400 * time.Millisecond),
+	}) || a.collapsed {
+		t.Fatalf("traditional physical swipe RIGHT should expand left sidebar (collapsed=%v)", a.collapsed)
+	}
+
+	// Right-docked sidebar mirrors physical direction: swipe RIGHT collapses, swipe LEFT opens.
+	a.prefs.Interface.Layout = 2
+	if !a.handleSidebarGesture(ui.InputEvent{
+		Kind: ui.InputScroll, Precise: true, DX: 95,
+		Phase: ui.ScrollPhaseBegan, ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(800 * time.Millisecond),
+	}) || !a.collapsed {
+		t.Fatalf("traditional physical swipe RIGHT should collapse right sidebar (collapsed=%v)", a.collapsed)
+	}
+	if !a.handleSidebarGesture(ui.InputEvent{
+		Kind: ui.InputScroll, Precise: true, DX: -95,
+		Phase: ui.ScrollPhaseBegan, ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(1200 * time.Millisecond),
+	}) || a.collapsed {
+		t.Fatalf("traditional physical swipe LEFT should expand right sidebar (collapsed=%v)", a.collapsed)
+	}
+	a.prefs.Interface.Layout = 1
+
+	// Content history navigation under Traditional Scrolling: physical swipe RIGHT goes BACK (sess2 -> sess1),
+	// physical swipe LEFT goes FORWARD (sess1 -> sess2).
+	tt.ScrollPhaseDirection(700, 360, 0, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
+	tt.ScrollPhaseDirection(700, 360, 50, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
+	tt.ScrollPhaseDirection(700, 360, 50, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
+	tt.ScrollPhaseDirection(700, 360, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
+	tt.Frame()
+	if cur := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID].SessionID; cur != sess1.ID {
+		t.Fatalf("traditional physical swipe RIGHT should navigate back to %s, got %s", sess1.ID, cur)
+	}
+	tt.ScrollPhaseDirection(700, 360, 0, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
+	tt.ScrollPhaseDirection(700, 360, -50, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
+	tt.ScrollPhaseDirection(700, 360, -50, 0, ui.ScrollPhaseChanged, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
+	tt.ScrollPhaseDirection(700, 360, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone, ui.ScrollDirectionTraditional)
+	tt.Frame()
+	if cur := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID].SessionID; cur != sess2.ID {
+		t.Fatalf("traditional physical swipe LEFT should navigate forward to %s, got %s", sess2.ID, cur)
+	}
+
+	// Compact drawer under Traditional Scrolling: physical swipe RIGHT opens, physical swipe LEFT closes.
+	a.compactWorkspace = true
+	a.compactSidebarOpen = false
+	a.gestureX = 0
+	if !a.handleCompactSidebarTrackpadSwipe(ui.InputEvent{
+		Kind: ui.InputScroll, Precise: true, X: 20, DX: 80,
+		ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(2 * time.Second),
+	}) || !a.compactSidebarOpen {
+		t.Fatalf("traditional physical swipe RIGHT should open compact sidebar (open=%v)", a.compactSidebarOpen)
+	}
+	if !a.handleCompactSidebarTrackpadCloseWithContext(nil, ui.InputEvent{
+		Kind: ui.InputScroll, Precise: true, X: 120, DX: -80,
+		ScrollDirection: ui.ScrollDirectionTraditional, Time: now.Add(2500 * time.Millisecond),
+	}) || a.compactSidebarOpen {
+		t.Fatalf("traditional physical swipe LEFT should close compact sidebar (open=%v)", a.compactSidebarOpen)
+	}
+}
+
+func TestScrollFeelSystemScrollbarPreferences(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionNatural)
+	a.prefs.Interface.Motion = int(motionNatural)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("System-Scrollbars", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Scrollbar Prefs Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1120, 760)
+	a.bindActivePaneToSession(sess.ID)
+	_, pv := seedLongScrollSession(t, a, sess.ID, h.repoDir, 18)
+
+	// 1. AlwaysShowScrollbars renders scrollbar pixels in the right gutter without hover or scroll activity.
+	tt.SetPreferences(ui.Preferences{TextScale: 1, AlwaysShowScrollbars: false})
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	vp := pv.chatViewportBounds
+	if vp.W <= 0 || vp.H <= 0 {
+		t.Fatalf("invalid chat viewport bounds: %+v", vp)
+	}
+	imgHidden := tt.Image()
+
+	tt.SetPreferences(ui.Preferences{
+		TextScale:              1,
+		AlwaysShowScrollbars:   true,
+		ScrollbarClickJumps:    true,
+		DisableScrollAnimation: true,
+	})
+	tt.Frame()
+	tt.Advance(2 * time.Second)
+	imgAlways := tt.Image()
+
+	gutterDiff := 0
+	x0 := max(0, int(vp.X+vp.W-14))
+	x1 := min(imgAlways.Bounds().Max.X, int(vp.X+vp.W))
+	y0 := max(0, int(vp.Y))
+	y1 := min(imgAlways.Bounds().Max.Y, int(vp.Y+vp.H))
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			if imgHidden.RGBAAt(x, y) != imgAlways.RGBAAt(x, y) {
+				gutterDiff++
+			}
+		}
+	}
+	if gutterDiff == 0 {
+		t.Fatalf("expected AlwaysShowScrollbars=true to paint resting scrollbar in right gutter [%d..%d, %d..%d]", x0, x1, y0, y1)
+	}
+
+	// 2. DisableScrollAnimation makes discrete mouse wheel settle immediately in 1 frame (no glide).
+	startY := pv.scroll.Y
+	cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
+	tt.Wheel(cx, cy, 0, -120)
+	immediateY := pv.scroll.Y
+	if immediateY >= startY-100 {
+		t.Fatalf("expected DisableScrollAnimation=true wheel to settle immediately (startY=%v immediateY=%v)", startY, immediateY)
+	}
+	tt.Advance(200 * time.Millisecond)
+	if math.Abs(float64(pv.scroll.Y-immediateY)) > 0.5 {
+		t.Fatalf("expected no residual wheel glide when DisableScrollAnimation=true (immediate=%v after=%v)", immediateY, pv.scroll.Y)
+	}
+
+	// 3. ScrollbarClickJumps jumps directly toward top of track when clicking near top.
+	barX := vp.X + vp.W - 6
+	topTrackY := vp.Y + 24
+	tt.Move(barX, topTrackY)
+	tt.Press(barX, topTrackY)
+	tt.Release(barX, topTrackY)
+	tt.Frame()
+	if pv.scroll.Y > pv.scroll.MaxY*0.2 {
+		t.Fatalf("expected ScrollbarClickJumps top track click to jump near top, got Y=%v MaxY=%v", pv.scroll.Y, pv.scroll.MaxY)
+	}
 }

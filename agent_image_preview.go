@@ -94,9 +94,13 @@ func (a *app) loadImagePreviewGIF(data []byte) {
 // chat wherever they come from, other files in the file preview pane, audio
 // with nothing to open inline, and a remote URL in the browser.
 func (a *app) agentPreviewMedia(blockID, projectRoot string, m agentsvc.MediaInput, label string) {
+	a.agentPreviewMediaAt(a.agentMessageLocation(blockID, projectRoot), m, label)
+}
+
+func (a *app) agentPreviewMediaAt(location agentUserMessageLocation, m agentsvc.MediaInput, label string) {
 	switch m.Kind {
 	case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
-		if thumb := a.agentLoadImageThumbForBlock(blockID, agentMediaItemSource(m)); thumb != nil && thumb.ok && thumb.src != nil {
+		if thumb := a.agentLoadImageThumbForServer(location.serverID, agentMediaItemSource(m)); thumb != nil && thumb.ok && thumb.src != nil {
 			a.openImagePreview(label, thumb.src, thumb.w, thumb.h, thumb.size, thumb.gifData)
 			return
 		}
@@ -108,7 +112,7 @@ func (a *app) agentPreviewMedia(blockID, projectRoot string, m agentsvc.MediaInp
 			}
 		}
 	}
-	a.agentOpenMediaSource(blockID, projectRoot, m)
+	a.agentOpenMediaSource(location, m)
 }
 
 func (a *app) closeImagePreview() {
