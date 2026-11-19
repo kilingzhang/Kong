@@ -2,7 +2,6 @@ package main
 
 import (
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
@@ -30,208 +29,72 @@ func orchestratorPhaseLabel(tx locales.Messages, orc *agentsvc.OrchestratorState
 	}
 }
 
-func (a *app) renderAgentOrchestratorCapsule(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, sv *agentSessionView, disableMotion bool,
-) {
-	if blk == nil || pv == nil {
-		return
-	}
-	sess, _ := a.agentFindSession(blk.SessionID)
-	orc := a.effectiveSessionOrchestrator(sv, sess)
-	active := orc != nil && orc.Enabled
-	compact := !active && !pv.orchestratorPopoverOpen
-
-	label := tx.SchedOrcCapsuleLabel()
-	if active {
-		plannerSlot := strings.TrimSpace(orc.PlannerSlot)
-		if plannerSlot == "" {
-			plannerSlot = agentsvc.ProfileSlotPlanner
+func (a *app) orchestratorGlobalSlotModels(tx locales.Messages) (plannerName, executorName string) {
+	plannerName = tx.SchedProfilesSlotPlanner()
+	executorName = tx.SchedProfilesSlotExecutor()
+	for _, prof := range a.executionProfilesList() {
+		switch strings.ToLower(strings.TrimSpace(prof.ID)) {
+		case agentsvc.ProfileSlotPlanner:
+			plannerName = a.profileModelDisplayName(tx, prof.Driver, prof.Model)
+		case agentsvc.ProfileSlotExecutor:
+			executorName = a.profileModelDisplayName(tx, prof.Driver, prof.Model)
 		}
-		executorSlot := strings.TrimSpace(orc.ExecutorSlot)
-		if executorSlot == "" {
-			executorSlot = agentsvc.ProfileSlotExecutor
-		}
-		label = executionProfileSlotTitle(tx, plannerSlot) + " ⇄ " + executionProfileSlotTitle(tx, executorSlot) + " · " + orchestratorPhaseLabel(tx, orc)
 	}
-
-	ctrlH := workspaceControlSize(c, 26)
-	btn := ui.ButtonBase(c.Key("composer-orchestrator-"+blk.ID)).
-		Height(ctrlH).Radius(ctrlH/2).Center().Shrink(1).MinWidth(0).
-		Label(label).Tooltip(tx.SchedOrcCapsuleTooltip()).AccessSelected(active || pv.orchestratorPopoverOpen)
-	if compact {
-		btn.Width(ctrlH)
-	} else {
-		btn.Padding(0, 9)
-	}
-
-	if active {
-		btn.Background(p.Accent.Alpha(0.14)).Border(1, p.Accent.Alpha(0.35))
-	} else if pv.orchestratorPopoverOpen {
-		btn.Background(p.Hover).Border(1, p.Border)
-	} else if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if btn.Hovered() {
-		btn.Background(p.Hover)
-	}
-
-	btn.Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			iconColor := tones.Secondary
-			if active {
-				iconColor = p.Accent
-			}
-			agentPlanRunIcon.standardView(c, iconColor).Shrink(0)
-			if !compact {
-				textColor := tones.Secondary
-				weight := 400
-				if active {
-					textColor = p.Accent
-					weight = 500
-				}
-				txt := ui.Text(c, label).FontSize(12).TextColor(textColor).SingleLine().Ellipsis("…").MinWidth(0)
-				if weight != 400 {
-					txt.FontWeight(weight)
-				}
-			}
-		})
-	})
-
-	btn.OnClick(func() {
-		pv.orchestratorPopoverOpen = !pv.orchestratorPopoverOpen
-		if pv.orchestratorPopoverOpen {
-			pv.orchestratorPopoverOpenedAt = c.Now()
-			if pv.orchestratorPlannerSlot == "" {
-				if orc != nil && orc.PlannerSlot != "" {
-					pv.orchestratorPlannerSlot = orc.PlannerSlot
-				} else {
-					pv.orchestratorPlannerSlot = agentsvc.ProfileSlotPlanner
-				}
-			}
-			if pv.orchestratorExecutorSlot == "" {
-				if orc != nil && orc.ExecutorSlot != "" {
-					pv.orchestratorExecutorSlot = orc.ExecutorSlot
-				} else {
-					pv.orchestratorExecutorSlot = agentsvc.ProfileSlotExecutor
-				}
-			}
-			if pv.orchestratorVerifierSlot == "" {
-				pv.orchestratorVerifierSlot = agentsvc.ProfileSlotVerifier
-			}
-			if pv.orchestratorResearcherSlot == "" {
-				pv.orchestratorResearcherSlot = agentsvc.ProfileSlotResearcher
-			}
-		} else {
-			pv.orchestratorPopoverOpenedAt = time.Time{}
-		}
-	})
-
-	if !pv.orchestratorPopoverOpen {
-		pv.orchestratorPopoverOpenedAt = time.Time{}
-		return
-	}
-
-	a.renderAgentOrchestratorPopover(c, t, p, tones, tx, blk, pv, sv, sess, btn, disableMotion)
+	return plannerName, executorName
 }
 
-func (a *app) renderAgentOrchestratorPopover(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView, sv *agentSessionView, sess agentsvc.Session,
-	anchor ui.Element, disableMotion bool,
-) {
-	orc := a.effectiveSessionOrchestrator(sv, sess)
-	active := orc != nil && orc.Enabled
-	profiles := a.executionProfilesList()
-
-	pop := ui.Popover(c.Key("orchestrator-popover-"+blk.ID), anchor, &pv.orchestratorPopoverOpen, func() {
-		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Column(c).FillWidth().Gap(3).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						agentPlanRunIcon.standardView(c, p.Accent).Shrink(0)
-						ui.Text(c, tx.SchedOrcPopoverTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-					})
-					badgeBg := p.Text.Alpha(0.07)
-					badgeFg := tones.Secondary
-					if active {
-						badgeBg = p.Accent.Alpha(0.15)
-						badgeFg = p.Accent
-					}
-					ui.Box(c).Padding(2, 7).Radius(99).Background(badgeBg).Children(func() {
-						ui.Text(c, orchestratorPhaseLabel(tx, orc)).FontSize(10.5).FontWeight(500).TextColor(badgeFg).SingleLine()
-					})
-				})
-				ui.Text(c, tx.SchedOrcPopoverSubtitle()).FontSize(11.5).TextColor(tones.Secondary)
-			})
-
-			slotOptions := make([]selectOption, 0, len(profiles))
-			for _, prof := range profiles {
-				optLabel := executionProfileSlotTitle(tx, prof.ID)
-				if m := strings.TrimSpace(prof.Model); m != "" {
-					optLabel += " · " + m
-				}
-				slotOptions = append(slotOptions, selectOption{Value: prof.ID, Label: optLabel})
-			}
-
-			renderSlotRow := func(keySuffix, label string, current *string, onPick func(string)) {
-				ui.Row(c.Key("orc-slot-row-"+keySuffix+"-"+blk.ID)).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text).Width(82).SingleLine()
-					settingsSelect(c.Key("orc-slot-select-"+keySuffix+"-"+blk.ID), current, slotOptions).
-						Grow(1).MinWidth(180).Label(label).
-						OnChange(func() {
-							if onPick != nil {
-								onPick(*current)
-							}
-						})
-				})
-			}
-
-			renderSlotRow("planner", tx.SchedOrcPlannerLabel(), &pv.orchestratorPlannerSlot, func(_ string) {
-				if active {
-					a.triggerOrchestratorEnable(sess.ID, sv, pv.orchestratorPlannerSlot, pv.orchestratorExecutorSlot)
-				}
-			})
-			renderSlotRow("executor", tx.SchedOrcExecutorLabel(), &pv.orchestratorExecutorSlot, func(_ string) {
-				if active {
-					a.triggerOrchestratorEnable(sess.ID, sv, pv.orchestratorPlannerSlot, pv.orchestratorExecutorSlot)
-				}
-			})
-			renderSlotRow("verifier", tx.SchedOrcVerifierLabel(), &pv.orchestratorVerifierSlot, func(picked string) {
-				a.applyOrchestratorRoleSlotOverride(agentsvc.ProfileSlotVerifier, picked)
-			})
-			renderSlotRow("researcher", tx.SchedOrcResearcherLabel(), &pv.orchestratorResearcherSlot, func(picked string) {
-				a.applyOrchestratorRoleSlotOverride(agentsvc.ProfileSlotResearcher, picked)
-			})
-
-			ui.Box(c).FillWidth().Height(1).Background(p.Border)
-			ui.Row(c.Key("orc-popover-actions-"+blk.ID)).FillWidth().Gap(8).Justify(ui.End).Padding(2, 0, 0, 0).Children(func() {
-				if active {
-					settingsButton(c, "orc-force-review-"+blk.ID, p, tx.SchedOrcForceReviewAction()).OnClick(func() {
-						a.triggerOrchestratorForceReview(sess.ID, sv)
-						pv.orchestratorPopoverOpen = false
-					})
-					settingsDangerButton(c, "orc-disable-"+blk.ID, p, tx.SchedOrcDisableAction()).OnClick(func() {
-						a.triggerOrchestratorDisable(sess.ID, sv)
-						pv.orchestratorPopoverOpen = false
-					})
-				} else {
-					settingsPrimaryButton(c, "orc-enable-"+blk.ID, p, tx.SchedOrcEnableAction()).OnClick(func() {
-						a.triggerOrchestratorEnable(sess.ID, sv, pv.orchestratorPlannerSlot, pv.orchestratorExecutorSlot)
-						pv.orchestratorPopoverOpen = false
-					})
-				}
-			})
-		})
-	})
-	pop.Label(tx.SchedOrcPopoverTitle()).Width(336).Padding(14).Radius(12).
-		Background(p.SurfaceRaised).Border(1, p.Border).
-		Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24)).
-		AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, 6, 0)
-
-	if !disableMotion && !pv.orchestratorPopoverOpenedAt.IsZero() {
-		enterOp, enterSc, enterY, _ := agentPopoverEntrance(c.Now(), pv.orchestratorPopoverOpenedAt, disableMotion)
-		pop.Opacity(enterOp).Scale(enterSc, enterSc).Translate(0, enterY)
+// availableComposerOrchestrations returns the registered multi-agent orchestration modes
+// selectable under the "Orchestration" scope in the composer model picker.
+func (a *app) availableComposerOrchestrations(tx locales.Messages) []composerModelRowItem {
+	plannerName, executorName := a.orchestratorGlobalSlotModels(tx)
+	return []composerModelRowItem{
+		{
+			Engine:          composerScopeOrchestration,
+			AgentLabel:      tx.ComposerPickerOrchestration(),
+			AgentIcon:       agentPlanRunIcon,
+			Value:           orchestrationIDOrchestrator,
+			Label:           tx.SchedOrcCapsuleLabel(),
+			Subtitle:        tx.SchedOrcRoleSummaryFmt(plannerName, executorName),
+			IsOrchestration: true,
+		},
 	}
+}
+
+func (a *app) activePaneOrchestration(blk *UIBlock, pv *agentPaneView, sv *agentSessionView) (string, *agentsvc.OrchestratorState) {
+	if blk != nil && blk.SessionID != "" {
+		sess, _ := a.agentFindSession(blk.SessionID)
+		if orc := a.effectiveSessionOrchestrator(sv, sess); orc != nil && orc.Enabled {
+			return orchestrationIDOrchestrator, orc
+		}
+		return "", nil
+	}
+	if pv != nil && pv.pendingOrchestrationID != "" {
+		return pv.pendingOrchestrationID, nil
+	}
+	return "", nil
+}
+
+func (a *app) selectComposerOrchestration(blk *UIBlock, pv *agentPaneView, orchID string, closePopover bool) {
+	if pv == nil {
+		return
+	}
+	normID := strings.ToLower(strings.TrimSpace(orchID))
+	switch normID {
+	case orchestrationIDOrchestrator:
+		if blk != nil && blk.SessionID != "" {
+			sv := a.agent.ensureSessionView(blk.SessionID)
+			pv.pendingOrchestrationID = ""
+			a.triggerOrchestratorEnable(blk.SessionID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+		} else {
+			pv.pendingOrchestrationID = orchestrationIDOrchestrator
+		}
+	}
+	pv.modelPickerQuery = ""
+	pv.modelListOpen = false
+	if closePopover {
+		pv.modelPickerOpen = false
+	}
+	a.invalidateAllWindows()
 }
 
 func (a *app) renderAgentOrchestratorSoftGateBanner(
@@ -250,40 +113,6 @@ func (a *app) renderAgentOrchestratorSoftGateBanner(
 		ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
 		ui.Text(c, notice).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0)
 	})
-}
-
-func (a *app) applyOrchestratorRoleSlotOverride(targetSlot, sourceProfileID string) {
-	targetSlot = strings.TrimSpace(targetSlot)
-	sourceProfileID = strings.TrimSpace(sourceProfileID)
-	if targetSlot == "" || sourceProfileID == "" || strings.EqualFold(targetSlot, sourceProfileID) {
-		return
-	}
-	var src, dst agentsvc.ExecutionProfile
-	var foundSrc, foundDst bool
-	for _, prof := range a.executionProfilesList() {
-		if strings.EqualFold(prof.ID, sourceProfileID) {
-			src = prof.Clone()
-			foundSrc = true
-		}
-		if strings.EqualFold(prof.ID, targetSlot) {
-			dst = prof.Clone()
-			foundDst = true
-		}
-	}
-	if !foundSrc {
-		return
-	}
-	if !foundDst {
-		dst = agentsvc.ExecutionProfile{ID: targetSlot}
-	}
-	dst.ID = targetSlot
-	dst.ProviderInstanceID = src.ProviderInstanceID
-	dst.Driver = src.Driver
-	dst.ServerID = src.ServerID
-	dst.Model = src.Model
-	dst.Effort = src.Effort
-	dst.ServiceTier = src.ServiceTier
-	a.agentUpsertProfile(localServerID, dst, nil)
 }
 
 func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, plannerSlot, executorSlot string) {
@@ -447,17 +276,33 @@ func (a *app) handleAgentOrchestratorCommand(blockID, action, plannerSlot, execu
 	pv := a.agent.ensurePaneView(blockID)
 	pv.draft = ""
 	if blk.SessionID == "" {
-		pv.orchestratorPopoverOpen = true
+		switch action {
+		case "enable":
+			pv.pendingOrchestrationID = orchestrationIDOrchestrator
+		case "disable":
+			pv.pendingOrchestrationID = ""
+		case "status":
+			pv.modelPickerOpen = true
+			pv.modelListOpen = true
+			pv.modelPickerScope = composerScopeOrchestration
+		default:
+			if pv.pendingOrchestrationID != "" {
+				pv.pendingOrchestrationID = ""
+			} else {
+				pv.pendingOrchestrationID = orchestrationIDOrchestrator
+			}
+		}
+		a.invalidateAllWindows()
 		return
 	}
 	sv := a.agent.ensureSessionView(blk.SessionID)
 	sess, _ := a.agentFindSession(blk.SessionID)
 	orc := a.effectiveSessionOrchestrator(sv, sess)
 	if plannerSlot == "" {
-		plannerSlot = pv.orchestratorPlannerSlot
+		plannerSlot = agentsvc.ProfileSlotPlanner
 	}
 	if executorSlot == "" {
-		executorSlot = pv.orchestratorExecutorSlot
+		executorSlot = agentsvc.ProfileSlotExecutor
 	}
 	switch action {
 	case "enable":

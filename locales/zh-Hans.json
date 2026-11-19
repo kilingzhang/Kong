@@ -2805,6 +2805,8 @@
     }
   },
   "composerPickerSearchAllPlaceholder": "搜索智能体或模型…",
+  "composerPickerOrchestration": "编排",
+  "composerPickerSearchWithOrchPlaceholder": "搜索智能体、模型或编排…",
   "composerPickerAgentLockedFmt": "当前会话已绑定 {agent}，新建会话即可切换智能体。",
   "@composerPickerAgentLockedFmt": {
     "placeholders": {
@@ -2885,7 +2887,7 @@
   "schedProfilesDriverClaude": "Claude",
   "schedProfilesDriverACP": "ACP",
   "schedProfilesDriverRemote": "远程",
-  "schedOrcCapsuleLabel": "编排",
+  "schedOrcCapsuleLabel": "Orchestrator",
   "schedOrcCapsuleTooltip": "配置双阶段规划与执行接力",
   "schedOrcEnableAction": "开启编排",
   "schedOrcDisableAction": "关闭",
@@ -2901,6 +2903,18 @@
   "schedOrcVerifierLabel": "核验者",
   "schedOrcResearcherLabel": "检索者",
   "schedOrcSoftGateBanner": "已触发方案复核：执行者收尾当前步骤后将交还规划者。",
+  "schedOrcConfigureRolesAction": "配置角色",
+  "schedOrcRoleSummaryFmt": "规划者: {planner} · 执行者: {executor}",
+  "@schedOrcRoleSummaryFmt": {
+    "placeholders": {
+      "planner": {
+        "type": "String"
+      },
+      "executor": {
+        "type": "String"
+      }
+    }
+  },
   "schedEventPhaseHandoff": "阶段交接",
   "schedEventSoftGate": "已请求方案复核",
   "schedEventHotPromote": "已升级为方案复核",

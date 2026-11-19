@@ -84,8 +84,8 @@ func TestSchedulingUIDefaultSingleModelUnchanged(t *testing.T) {
 	if _, found := tt.Find(tx.AgentGoalPauseAction()); found {
 		t.Fatalf("expected no Goal banner in default chat")
 	}
-	if _, found := tt.Find(tx.SchedOrcCapsuleLabel()); !found {
-		t.Fatalf("expected subtle Orchestrator opt-in capsule in composer for block %s", blkID)
+	if _, found := tt.Find(tx.SchedOrcCapsuleLabel()); found {
+		t.Fatalf("expected no standalone Orchestrator capsule in default single-model composer for block %s", blkID)
 	}
 
 	saveSchedulingRenderSnapshot(t, tt, "01-default-chat-en")
@@ -147,9 +147,12 @@ func TestProfilesSettingsUI(t *testing.T) {
 	a.settings.profiles.pickerScope = agentsvc.DriverClaude
 	ut.Frame()
 	saveUITesterRenderSnapshot(t, ut, "02d-profiles-picker-zh")
-	// Stage 2: drill into cross-engine model list.
+	// Stage 2: drill into cross-engine model list and ensure Orchestration is NOT shown inside Settings -> Execution Profiles.
 	a.settings.profiles.pickerListOpen = true
 	ut.Frame()
+	if _, ok := ut.Find(tx.ComposerPickerOrchestration()); ok {
+		t.Fatalf("expected Orchestration scope hidden inside Settings Execution Profiles picker")
+	}
 	saveUITesterRenderSnapshot(t, ut, "02e-profiles-picker-stage2-zh")
 	a.settings.profiles.closePicker()
 	// Open Planner options drawer: Failover chain + collapsed Advanced (no Hetero switch on Planner).
@@ -269,25 +272,79 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		}
 	}
 
-	// 2. Open Orchestrator popover via capsule click, enable Orchestrator, and verify slot overrides.
+	// 2. Verify Orchestration lives inside the shared composer Model·Effort picker (no standalone capsule).
 	tt.Frame()
-	capR, ok := tt.Find(tx.SchedOrcCapsuleLabel())
+	if _, ok := tt.Find(tx.SchedOrcCapsuleLabel()); ok {
+		t.Fatalf("expected no standalone Orchestrator capsule in default single-model composer")
+	}
+	pv.modelPickerOpen = true
+	pv.modelListOpen = true
+	pv.modelPickerScope = composerScopeOrchestration
+	tt.Frame()
+	if _, ok := tt.Find(tx.ComposerPickerOrchestration()); !ok {
+		t.Fatalf("expected Orchestration navigation tab in composer picker")
+	}
+	orchRowR, ok := tt.Find(tx.SchedOrcCapsuleLabel())
 	if !ok {
-		t.Fatalf("expected Orchestrator capsule in composer")
+		t.Fatalf("expected Orchestrator row under Orchestration tab")
 	}
-	tt.ClickAt(capR.X+capR.W/2, capR.Y+capR.H/2)
-	tt.Frame()
-	if !pv.orchestratorPopoverOpen {
-		t.Fatalf("expected Orchestrator popover to open on capsule click")
-	}
-	if _, ok := tt.Find(tx.SchedOrcEnableAction()); !ok {
-		t.Fatalf("expected Enable Orchestrator button in popover")
-	}
-	saveSchedulingRenderSnapshot(t, tt, "03a-orchestrator-popover-en")
+	saveSchedulingRenderSnapshot(t, tt, "03a-orchestration-picker-en")
 
+	a.setLanguage("zh-Hans")
+	tt.Frame()
+	saveSchedulingRenderSnapshot(t, tt, "03a-orchestration-picker-zh")
+
+	// Star Orchestrator -> verify it appears in Favorites -> then unstar to keep prefs clean.
+	a.toggleFavoriteEngineModel(composerScopeOrchestration, orchestrationIDOrchestrator)
+	pv.modelPickerScope = composerScopeFavorites
+	tt.Frame()
+	if _, ok := tt.Find(a.msg().SchedOrcCapsuleLabel()); !ok {
+		t.Fatalf("expected starred Orchestrator to appear in Favorites")
+	}
+	a.toggleFavoriteEngineModel(composerScopeOrchestration, orchestrationIDOrchestrator)
+	pv.modelPickerScope = composerScopeOrchestration
+	tt.Frame()
+	orchRowR, ok = tt.Find(a.msg().SchedOrcCapsuleLabel())
+	if !ok {
+		t.Fatalf("expected Orchestrator row in zh-Hans")
+	}
+	// Click Orchestrator row -> enables Orchestrator immediately using global profiles & switches back to Stage 1 status card.
+	tt.ClickAt(orchRowR.X+orchRowR.W/2, orchRowR.Y+orchRowR.H/2)
+	tt.Frame()
+	if sv.orchestrator == nil || !sv.orchestrator.Enabled {
+		t.Fatalf("expected clicking Orchestrator row to enable session orchestrator")
+	}
+	if _, ok := tt.Find(a.msg().SchedOrcConfigureRolesAction()); !ok {
+		t.Fatalf("expected Stage 1 Orchestrator status card with Configure Roles button")
+	}
+	if _, ok := tt.Find(a.msg().SchedOrcDisableAction()); !ok {
+		t.Fatalf("expected Stage 1 Orchestrator status card with Disable button")
+	}
+	saveSchedulingRenderSnapshot(t, tt, "03b-orchestrator-status-zh")
+
+	// Also verify Stage 1 Status Card in English during "execute" phase with Force Review visible cleanly.
+	if sv.orchestrator != nil {
+		sv.orchestrator.Phase = "execute"
+	}
+	a.setLanguage("en")
+	tt.Frame()
+	if _, ok := tt.Find(a.msg().SchedOrcForceReviewAction()); !ok {
+		t.Fatalf("expected Force Review button on Stage 1 Orchestrator status card during execute phase")
+	}
+	saveSchedulingRenderSnapshot(t, tt, "03b-orchestrator-status-en")
+
+	// Switching back to a single model automatically disables Orchestrator.
+	a.selectComposerEngineAndModel(a.msg(), a.ensureLayout().Blocks[blkID], pv, localServerID, agentsvc.EngineCodex, "gpt-5.4", false)
+	tt.Frame()
+	if sv.orchestrator != nil && sv.orchestrator.Enabled {
+		t.Fatalf("expected selecting single model to disable Orchestrator")
+	}
+
+	a.setLanguage("en")
+	pv.modelPickerOpen = false
+	pv.modelListOpen = false
 	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
-	pv.orchestratorPopoverOpen = false
-	sv.orchestratorSoftGateNotice = tx.SchedOrcSoftGateBanner()
+	sv.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
 
 	// 3. Seed strictly interleaved chronological timeline items:
 	// thought -> phase_handoff -> command -> soft_gate -> scoped_edit_promote -> failover -> assistant.
@@ -802,18 +859,21 @@ func TestOrchestratorLiveSyncAndActiveSlotOverrides(t *testing.T) {
 		t.Fatalf("expected applyAgentHydrateResult to clear disabled orchestrator, got %+v", sv.orchestrator)
 	}
 
-	// 5. Role slot override persists onto built-in verifier ExecutionProfile.
-	a.applyOrchestratorRoleSlotOverride(agentsvc.ProfileSlotVerifier, agentsvc.ProfileSlotPlanner)
-	var verProf *agentsvc.ExecutionProfile
-	for _, prof := range a.executionProfilesList() {
-		if prof.ID == agentsvc.ProfileSlotVerifier {
-			cp := prof
-			verProf = &cp
-			break
-		}
+	// 5. Global planner/executor ExecutionProfile edits feed availableComposerOrchestrations directly,
+	// and draft panes carry pendingOrchestrationID until bound or switched back to a single model.
+	pName, eName := a.orchestratorGlobalSlotModels(a.msg())
+	if pName == "" || eName == "" {
+		t.Fatalf("expected non-empty global slot model names, got planner=%q executor=%q", pName, eName)
 	}
-	if verProf == nil || verProf.Model != "claude-opus-4-6" || !verProf.PreferHeteroAuthor {
-		t.Fatalf("expected verifier role override to persist planner model while keeping PreferHeteroAuthor, got %+v", verProf)
+	draftBlk := &UIBlock{ID: "draft-orch-test"}
+	draftPV := a.agent.ensurePaneView(draftBlk.ID)
+	a.selectComposerOrchestration(draftBlk, draftPV, orchestrationIDOrchestrator, true)
+	if id, _ := a.activePaneOrchestration(draftBlk, draftPV, nil); id != orchestrationIDOrchestrator {
+		t.Fatalf("expected draft pane to retain pendingOrchestrationID=%q, got %q", orchestrationIDOrchestrator, id)
+	}
+	a.selectComposerEngineAndModel(a.msg(), draftBlk, draftPV, localServerID, agentsvc.EngineCodex, "gpt-5.4", true)
+	if id, _ := a.activePaneOrchestration(draftBlk, draftPV, nil); id != "" {
+		t.Fatalf("expected single-model switch to clear pendingOrchestrationID, got %q", id)
 	}
 	_ = blkID
 }

@@ -23378,6 +23378,28 @@ func (msgs Messages) ComposerPickerSearchAllPlaceholder() string {
 	return Catalog.Format(msgs.locale, "composerPickerSearchAllPlaceholder", nil)
 }
 
+// ComposerPickerOrchestration says "Orchestration"
+// in the language the app shows.
+func ComposerPickerOrchestration() string { return In(i18n.Locale()).ComposerPickerOrchestration() }
+
+// ComposerPickerOrchestration says "Orchestration"
+// in the language of msgs.
+func (msgs Messages) ComposerPickerOrchestration() string {
+	return Catalog.Format(msgs.locale, "composerPickerOrchestration", nil)
+}
+
+// ComposerPickerSearchWithOrchPlaceholder says "Search agents, models, or orchestration…"
+// in the language the app shows.
+func ComposerPickerSearchWithOrchPlaceholder() string {
+	return In(i18n.Locale()).ComposerPickerSearchWithOrchPlaceholder()
+}
+
+// ComposerPickerSearchWithOrchPlaceholder says "Search agents, models, or orchestration…"
+// in the language of msgs.
+func (msgs Messages) ComposerPickerSearchWithOrchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "composerPickerSearchWithOrchPlaceholder", nil)
+}
+
 // ComposerPickerAgentLockedFmt says "This session already uses {agent}. Start a new chat to switch agents."
 // in the language the app shows.
 func ComposerPickerAgentLockedFmt(agent string) string {
@@ -24040,6 +24062,28 @@ func SchedOrcSoftGateBanner() string { return In(i18n.Locale()).SchedOrcSoftGate
 // in the language of msgs.
 func (msgs Messages) SchedOrcSoftGateBanner() string {
 	return Catalog.Format(msgs.locale, "schedOrcSoftGateBanner", nil)
+}
+
+// SchedOrcConfigureRolesAction says "Configure Roles"
+// in the language the app shows.
+func SchedOrcConfigureRolesAction() string { return In(i18n.Locale()).SchedOrcConfigureRolesAction() }
+
+// SchedOrcConfigureRolesAction says "Configure Roles"
+// in the language of msgs.
+func (msgs Messages) SchedOrcConfigureRolesAction() string {
+	return Catalog.Format(msgs.locale, "schedOrcConfigureRolesAction", nil)
+}
+
+// SchedOrcRoleSummaryFmt says "Planner: {planner} · Executor: {executor}"
+// in the language the app shows.
+func SchedOrcRoleSummaryFmt(planner string, executor string) string {
+	return In(i18n.Locale()).SchedOrcRoleSummaryFmt(planner, executor)
+}
+
+// SchedOrcRoleSummaryFmt says "Planner: {planner} · Executor: {executor}"
+// in the language of msgs.
+func (msgs Messages) SchedOrcRoleSummaryFmt(planner string, executor string) string {
+	return Catalog.Format(msgs.locale, "schedOrcRoleSummaryFmt", map[string]any{"planner": planner, "executor": executor})
 }
 
 // SchedEventPhaseHandoff says "Phase handoff"

@@ -7911,9 +7911,18 @@ func (a *app) renderAgentBottomContextStrip(
 					meMaxW = 112
 				}
 			}
+			activeOrchID, activeOrc := a.activePaneOrchestration(blk, pv, sv)
+			orchActive := activeOrchID != ""
 			meBtn := ui.ButtonBase(c.Key("composer-model-effort-"+blk.ID)).
-				Height(workspaceControlSize(c, 26)).Padding(0, mePadX).Radius(6).Gap(meGap).MinWidth(workspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center).
-				Label(combinedLabel).AccessSelected(pv.modelPickerOpen)
+				Height(workspaceControlSize(c, 26)).Padding(0, mePadX).Radius(6).Gap(meGap).MinWidth(workspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center)
+			if orchActive {
+				orchPhase := orchestratorPhaseLabel(tx, activeOrc)
+				if activeOrc == nil {
+					orchPhase = tx.SchedOrcPhasePlan()
+				}
+				combinedLabel = tx.SchedOrcCapsuleLabel() + " · " + orchPhase
+			}
+			meBtn.Label(combinedLabel).AccessSelected(pv.modelPickerOpen || orchActive)
 			if meBtn.Pressed() {
 				meBtn.Background(p.Pressed)
 				if !disableMotion {
@@ -7923,8 +7932,24 @@ func (a *app) renderAgentBottomContextStrip(
 				meBtn.Background(surf.RowSelected)
 			} else if meBtn.Hovered() {
 				meBtn.Background(surf.RowHover)
+			} else if orchActive {
+				meBtn.Background(p.Accent.Alpha(0.10)).Border(1, p.Accent.Alpha(0.30))
 			}
 			meBtn.Children(func() {
+				if orchActive {
+					orchPhase := orchestratorPhaseLabel(tx, activeOrc)
+					if activeOrc == nil {
+						orchPhase = tx.SchedOrcPhasePlan()
+					}
+					agentPlanRunIcon.standardView(c, p.Accent).Shrink(0)
+					ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
+					if orchPhase != "" {
+						ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						ui.Text(c, orchPhase).FontSize(12).FontWeight(500).TextColor(p.Accent).SingleLine().Shrink(0)
+					}
+					chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+					return
+				}
 				if isFast && a.modelSupportsFastForEngine(metaSID, effEngine, effModel) {
 					agentBoltIcon.standardView(c, p.Accent).Shrink(0)
 				} else {
@@ -7964,7 +7989,6 @@ func (a *app) renderAgentBottomContextStrip(
 			a.agentSandboxSelect(c.Key("composer-sandbox-"+blk.ID), t, p, tones, tx, &pv.sandboxOverride, effSandbox, func(string) {
 				a.agentRememberComposerSelection(blk, pv)
 			}).Shrink(1)
-			a.renderAgentOrchestratorCapsule(c, t, p, tones, tx, blk, pv, sv, disableMotion)
 			a.renderAgentContextRingControl(c, t, p, tones, tx, blk, pv, sv, disableMotion)
 			if a.viewport.KeyboardOpen || (!a.isDesktopPlatform() && pv.composerFocused) {
 				kbH := workspaceControlSize(c, 26)
@@ -8025,28 +8049,37 @@ type modelEffortPickerState struct {
 }
 
 type modelEffortPickerProps struct {
-	keyID                 string
-	attachFrom            ui.Anchor
-	attachTo              ui.Anchor
-	serverID              string
-	engine                string
-	canSwitchEngine       bool
-	startsNewChatOnSwitch bool
-	model                 string
-	shownEffort     string
-	fastMode        bool
-	hasOverride     bool
-	state           modelEffortPickerState
-	extraAgents     []composerAgentSpec
-	agentModelsFn   func(engine string) []composerModelRowItem
-	effortOptionsFn func(engine, model string) []selectOption
-	recEffortFn     func(engine, model string) string
-	supportsFastFn  func(engine, model string) bool
-	modelDisplayFn  func(engine, model string) string
-	onSelectModel   func(engine, model string, closePopover bool)
-	onSelectEffort  func(effort string)
-	onToggleFast    func(nextFast bool)
-	onReset         func()
+	keyID                    string
+	attachFrom               ui.Anchor
+	attachTo                 ui.Anchor
+	serverID                 string
+	engine                   string
+	canSwitchEngine          bool
+	startsNewChatOnSwitch    bool
+	model                    string
+	shownEffort              string
+	fastMode                 bool
+	hasOverride              bool
+	state                    modelEffortPickerState
+	extraAgents              []composerAgentSpec
+	orchestrations           []composerModelRowItem
+	activeOrchestrationID    string
+	orchestrationPhase       string
+	orchestrationPlanner     string
+	orchestrationExecutor    string
+	canForceReview           bool
+	onConfigureOrchestration func()
+	onForceReview            func()
+	onDisableOrchestration   func()
+	agentModelsFn            func(engine string) []composerModelRowItem
+	effortOptionsFn          func(engine, model string) []selectOption
+	recEffortFn              func(engine, model string) string
+	supportsFastFn           func(engine, model string) bool
+	modelDisplayFn           func(engine, model string) string
+	onSelectModel            func(engine, model string, closePopover bool)
+	onSelectEffort           func(effort string)
+	onToggleFast             func(nextFast bool)
+	onReset                  func()
 }
 
 func (a *app) renderAgentModelEffortPopover(
@@ -8063,18 +8096,58 @@ func (a *app) renderAgentModelEffortPopover(
 			popSID, _ = splitServerEntityID(proj.ID)
 		}
 	}
+	var sv *agentSessionView
+	if blk != nil && blk.SessionID != "" {
+		sv = a.agent.sessions[blk.SessionID]
+	}
+	activeOrchID, activeOrc := a.activePaneOrchestration(blk, pv, sv)
+	orchPhase := ""
+	canForceReview := false
+	if activeOrchID != "" {
+		if activeOrc != nil {
+			orchPhase = orchestratorPhaseLabel(tx, activeOrc)
+			canForceReview = blk != nil && blk.SessionID != "" && strings.EqualFold(activeOrc.Phase, "execute")
+		} else {
+			orchPhase = tx.SchedOrcPhasePlan()
+		}
+	}
+	plannerModel, executorModel := a.orchestratorGlobalSlotModels(tx)
+
 	a.renderModelEffortPopoverCore(c, t, p, tones, tx, anchor, modelEffortPickerProps{
-		keyID:                 blk.ID,
-		attachFrom:            ui.AnchorTopEnd,
-		attachTo:              ui.AnchorBottomEnd,
-		serverID:              popSID,
-		engine:                effEngine,
-		canSwitchEngine:       canSwitchEngine,
-		startsNewChatOnSwitch: startsNewChatOnSwitch,
-		model:           effModel,
-		shownEffort:     shownEffort,
-		fastMode:        a.agentPaneFastMode(pv),
-		hasOverride:     pv.modelOverride != "" || pv.effortOverride != "",
+		keyID:                    blk.ID,
+		attachFrom:               ui.AnchorTopEnd,
+		attachTo:                 ui.AnchorBottomEnd,
+		serverID:                 popSID,
+		engine:                   effEngine,
+		canSwitchEngine:          canSwitchEngine,
+		startsNewChatOnSwitch:    startsNewChatOnSwitch,
+		model:                    effModel,
+		shownEffort:              shownEffort,
+		fastMode:                 a.agentPaneFastMode(pv),
+		hasOverride:              pv.modelOverride != "" || pv.effortOverride != "",
+		orchestrations:           a.availableComposerOrchestrations(tx),
+		activeOrchestrationID:    activeOrchID,
+		orchestrationPhase:       orchPhase,
+		orchestrationPlanner:     plannerModel,
+		orchestrationExecutor:    executorModel,
+		canForceReview:           canForceReview,
+		onConfigureOrchestration: func() {
+			a.openSettingsCategory("integrations")
+		},
+		onForceReview: func() {
+			if blk != nil && blk.SessionID != "" {
+				svCur := a.agent.ensureSessionView(blk.SessionID)
+				a.triggerOrchestratorForceReview(blk.SessionID, svCur)
+			}
+		},
+		onDisableOrchestration: func() {
+			pv.pendingOrchestrationID = ""
+			if blk != nil && blk.SessionID != "" {
+				svCur := a.agent.ensureSessionView(blk.SessionID)
+				a.triggerOrchestratorDisable(blk.SessionID, svCur)
+			}
+			a.invalidateAllWindows()
+		},
 		state: modelEffortPickerState{
 			open:           &pv.modelPickerOpen,
 			listOpen:       &pv.modelListOpen,
@@ -8156,7 +8229,17 @@ func (a *app) renderModelEffortPopoverCore(
 			if ex, ok := extraByID[effEngine]; ok && ex.Label != "" {
 				activeAgentLabel = ex.Label
 			}
+			hasOrchestrations := len(props.orchestrations) > 0
 			favRows := a.favoriteComposerModelRows(tx, popSID, canSwitchEngine, effEngine)
+			if hasOrchestrations {
+				for _, orow := range props.orchestrations {
+					if a.isFavoriteEngineModel(composerScopeOrchestration, orow.Value) {
+						orow.ShowAgent = true
+						orow.LockedOther = false
+						favRows = append(favRows, orow)
+					}
+				}
+			}
 			if props.agentModelsFn != nil && len(props.extraAgents) > 0 {
 				for _, ex := range props.extraAgents {
 					for _, row := range props.agentModelsFn(ex.ID) {
@@ -8175,16 +8258,19 @@ func (a *app) renderModelEffortPopoverCore(
 				}
 			}
 
-			// Resolve active Stage 2 scope ("favorites" or a valid agent ID).
+			// Resolve active Stage 2 scope ("favorites", "orchestration", or a valid agent ID).
 			scope := strings.TrimSpace(*st.scope)
 			if scope == "" {
-				if *st.favOnly {
+				switch {
+				case props.activeOrchestrationID != "" && hasOrchestrations:
+					scope = composerScopeOrchestration
+				case *st.favOnly:
 					scope = composerScopeFavorites
-				} else {
+				default:
 					scope = effEngine
 				}
 			}
-			if scope != composerScopeFavorites {
+			if scope != composerScopeFavorites && !(scope == composerScopeOrchestration && hasOrchestrations) {
 				validAgent := false
 				for _, ag := range agents {
 					if ag.ID == scope && (canSwitchEngine || ag.ID == effEngine) {
@@ -8193,7 +8279,11 @@ func (a *app) renderModelEffortPopoverCore(
 					}
 				}
 				if !validAgent {
-					scope = effEngine
+					if props.activeOrchestrationID != "" && hasOrchestrations {
+						scope = composerScopeOrchestration
+					} else {
+						scope = effEngine
+					}
 				}
 			}
 			*st.scope = scope
@@ -8251,8 +8341,24 @@ func (a *app) renderModelEffortPopoverCore(
 						}
 					}
 				}
+				if hasOrchestrations {
+					orchMatchAll := strings.Contains("orchestration", q) || strings.Contains("编排", q)
+					for _, orow := range props.orchestrations {
+						if orchMatchAll ||
+							strings.Contains(strings.ToLower(orow.Label), q) ||
+							strings.Contains(strings.ToLower(orow.Value), q) ||
+							strings.Contains(strings.ToLower(orow.Subtitle), q) ||
+							strings.Contains(strings.ToLower(orow.AgentLabel), q) {
+							orow.ShowAgent = true
+							orow.LockedOther = false
+							candidateRows = append(candidateRows, orow)
+						}
+					}
+				}
 			case scope == composerScopeFavorites:
 				candidateRows = favRows
+			case scope == composerScopeOrchestration && hasOrchestrations:
+				candidateRows = props.orchestrations
 			default:
 				if props.agentModelsFn != nil {
 					if _, isExtra := extraByID[scope]; isExtra {
@@ -8264,15 +8370,15 @@ func (a *app) renderModelEffortPopoverCore(
 				}
 			}
 
-			canCollapse := (sheet || *st.listOpen) && q == "" && scope != composerScopeFavorites && len(candidateRows) > 4
+			canCollapse := (sheet || *st.listOpen) && q == "" && scope != composerScopeFavorites && scope != composerScopeOrchestration && len(candidateRows) > 4
 			visibleRows := candidateRows
 			if canCollapse && !*st.expanded {
 				visibleRows = candidateRows[:4]
 			}
 
 			// Power-user keyboard shortcuts across BOTH Stage 1 and Stage 2:
-			// Cmd+1..9 immediately selects (Agent + Model) and closes the popover.
-			// On Stage 1 (!*st.listOpen): uses cross-agent Favorites when starred, otherwise the active agent's top models.
+			// Cmd+1..9 immediately selects (Agent + Model / Orchestration) and closes the popover.
+			// On Stage 1 (!*st.listOpen): uses cross-agent Favorites when starred, otherwise active Orchestration or active agent's top models.
 			{
 				shortcutRows := visibleRows
 				maxHotkeys := 4
@@ -8280,6 +8386,8 @@ func (a *app) renderModelEffortPopoverCore(
 					if usableFavCount > 0 {
 						shortcutRows = favRows
 						maxHotkeys = 9
+					} else if props.activeOrchestrationID != "" && hasOrchestrations {
+						shortcutRows = props.orchestrations
 					} else {
 						if props.agentModelsFn != nil {
 							if _, isExtra := extraByID[effEngine]; isExtra {
@@ -8318,6 +8426,9 @@ func (a *app) renderModelEffortPopoverCore(
 
 			if *st.listOpen || sheet {
 				scopeOrder := []string{composerScopeFavorites}
+				if hasOrchestrations {
+					scopeOrder = append(scopeOrder, composerScopeOrchestration)
+				}
 				for _, ag := range agents {
 					if canSwitchEngine || ag.ID == effEngine {
 						scopeOrder = append(scopeOrder, ag.ID)
@@ -8341,6 +8452,149 @@ func (a *app) renderModelEffortPopoverCore(
 			}
 
 			renderEffortSection := func(allowDrill bool) {
+				if props.activeOrchestrationID != "" {
+					now := c.Now()
+					if !sheet && allowDrill {
+						cfgW, _ := c.MeasureText(0, ui.Span{Text: tx.SchedOrcConfigureRolesAction(), Size: 11.5, Weight: 500})
+						disW, _ := c.MeasureText(0, ui.Span{Text: tx.SchedOrcDisableAction(), Size: 11.5, Weight: 500})
+						// Configure Roles (icon + 16px pad + 18px icon/gap) + Disable (18px pad) + gaps + outer card padding.
+						footerNeed := (cfgW + 34) + (disW + 18) + 2*effortCardPadX + 18
+						if props.canForceReview && props.onForceReview != nil {
+							revW, _ := c.MeasureText(0, ui.Span{Text: tx.SchedOrcForceReviewAction(), Size: 11.5, Weight: 500})
+							footerNeed += (revW + 16) + 6
+						}
+						orchCardW := min(float32(360), max(effortCardWidth, footerNeed))
+						panel.Column().Width(orchCardW).MaxWidthPercent(94).
+							Margin(4, 0, 4, 0).Padding(12, effortCardPadX, 14, effortCardPadX).Gap(10).Radius(16).
+							Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
+							Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).
+							AttachTo(anchor, attachFrom, attachTo).
+							Label(tx.SchedOrcPopoverTitle())
+						enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, *st.openedAt, disableMotion)
+						if entering {
+							panel.Opacity(enterOp).Scale(enterSc, enterSc)
+							c.AnimationFrame()
+						}
+						if enterY != 0 {
+							panel.Translate(0, enterY)
+						}
+					}
+
+					ui.Column(c.Key("orch-stage1-hdr-"+keyID)).FillWidth().AlignItems(ui.Center).Gap(3).Children(func() {
+						phaseText := props.orchestrationPhase
+						if phaseText == "" {
+							phaseText = tx.SchedOrcPhasePlan()
+						}
+						ui.Text(c, phaseText).FontSize(15).FontWeight(600).TextColor(p.Accent).SingleLine()
+
+						if allowDrill {
+							drillBtn := ui.ButtonBase(c.Key("model-drill-"+keyID)).
+								Height(22).Padding(0, 8).Radius(6).Gap(4).
+								AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).MaxWidthPercent(100).
+								Label(tx.SchedOrcCapsuleLabel())
+							if drillBtn.Pressed() {
+								drillBtn.Background(p.Pressed)
+							} else if drillBtn.Hovered() {
+								drillBtn.Background(surf.RowHover)
+							}
+							drillBtn.Children(func() {
+								agentPlanRunIcon.standardView(c, p.Accent).Shrink(0)
+								ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+								agentChevronRight.standardView(c, tones.Tertiary).Shrink(0)
+							}).OnClick(func() {
+								*st.listOpen = true
+								*st.query = ""
+								*st.scope = composerScopeOrchestration
+								*st.favOnly = false
+								if !disableMotion {
+									*st.stageChangedAt = c.Now()
+								}
+							})
+						} else {
+							ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+								agentPlanRunIcon.standardView(c, p.Accent).Shrink(0)
+								ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+							})
+						}
+					})
+
+					ui.Column(c.Key("orch-stage1-roles-"+keyID)).FillWidth().Padding(8, 10).Gap(5).Radius(10).
+						Background(p.SurfaceSubtle.Alpha(0.75)).Border(0.5, surf.PopoverBorder).Children(func() {
+						renderRoleLine := func(roleLbl, modelLbl string) {
+							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+								ui.Text(c, roleLbl).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+								ui.Text(c, modelLbl).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+							})
+						}
+						renderRoleLine(tx.SchedOrcPlannerLabel(), props.orchestrationPlanner)
+						renderRoleLine(tx.SchedOrcExecutorLabel(), props.orchestrationExecutor)
+					})
+
+					ui.Row(c.Key("orch-stage1-actions-"+keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						cfgBtn := ui.ButtonBase(c.Key("orch-stage1-cfg-"+keyID)).
+							Height(26).Padding(0, 8).Radius(6).Gap(4).
+							AlignItems(ui.Center).Justify(ui.Center).
+							Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
+							Label(tx.SchedOrcConfigureRolesAction())
+						if cfgBtn.Pressed() {
+							cfgBtn.Background(p.Pressed)
+						} else if cfgBtn.Hovered() {
+							cfgBtn.Background(surf.RowHover)
+						}
+						cfgBtn.Children(func() {
+							settingsIcon.standardView(c, tones.Secondary).Shrink(0)
+							ui.Text(c, tx.SchedOrcConfigureRolesAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+						}).OnClick(func() {
+							*st.open = false
+							*st.listOpen = false
+							*st.query = ""
+							if props.onConfigureOrchestration != nil {
+								props.onConfigureOrchestration()
+							}
+						})
+
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							if props.canForceReview && props.onForceReview != nil {
+								revBtn := ui.ButtonBase(c.Key("orch-stage1-review-"+keyID)).
+									Height(26).Padding(0, 8).Radius(6).Center().
+									Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
+									Label(tx.SchedOrcForceReviewAction())
+								if revBtn.Pressed() {
+									revBtn.Background(p.Pressed)
+								} else if revBtn.Hovered() {
+									revBtn.Background(surf.RowHover)
+								}
+								revBtn.Children(func() {
+									ui.Text(c, tx.SchedOrcForceReviewAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+								}).OnClick(func() {
+									props.onForceReview()
+									*st.open = false
+									*st.listOpen = false
+								})
+							}
+							disBtn := ui.ButtonBase(c.Key("orch-stage1-disable-"+keyID)).
+								Height(26).Padding(0, 9).Radius(6).Center().
+								Background(p.Danger.Alpha(0.10)).Border(0.5, p.Danger.Alpha(0.28)).
+								Label(tx.SchedOrcDisableAction())
+							if disBtn.Pressed() {
+								disBtn.Background(p.Danger.Alpha(0.18))
+							} else if disBtn.Hovered() {
+								disBtn.Background(p.Danger.Alpha(0.14))
+							}
+							disBtn.Children(func() {
+								ui.Text(c, tx.SchedOrcDisableAction()).FontSize(11.5).FontWeight(500).TextColor(p.Danger).SingleLine()
+							}).OnClick(func() {
+								if props.onDisableOrchestration != nil {
+									props.onDisableOrchestration()
+								}
+								*st.open = false
+								*st.listOpen = false
+							})
+						})
+					})
+					return
+				}
+
 				var effortOpts []selectOption
 				if props.effortOptionsFn != nil {
 					effortOpts = props.effortOptionsFn(effEngine, effModel)
@@ -8540,6 +8794,8 @@ func (a *app) renderModelEffortPopoverCore(
 				placeholder := tx.ComposerPickerSearchAllPlaceholder()
 				if !canSwitchEngine {
 					placeholder = tx.AgentModelSearchPlaceholder()
+				} else if hasOrchestrations {
+					placeholder = tx.ComposerPickerSearchWithOrchPlaceholder()
 				}
 				searchRow := ui.Row(c.Key("model-picker-search-box-"+keyID)).FillWidth().Height(searchH).
 					Padding(0, 6).Gap(6).AlignItems(ui.Center).
@@ -8566,7 +8822,7 @@ func (a *app) renderModelEffortPopoverCore(
 			}
 
 			renderRows := func() {
-				if startsNewChatOnSwitch && q == "" && scope != composerScopeFavorites && scope != effEngine {
+				if startsNewChatOnSwitch && q == "" && scope != composerScopeFavorites && scope != composerScopeOrchestration && scope != effEngine {
 					ui.Row(c.Key("model-picker-newchat-hint-"+keyID)).FillWidth().Padding(5, 8).Margin(0, 0, 4, 0).Radius(7).
 						Background(p.SurfaceSubtle.Alpha(0.75)).Border(0.5, surf.PopoverBorder).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, tx.ComposerPickerStartsNewChatFmt(activeAgentLabel)).FontSize(11).TextColor(tones.Secondary).Grow(1).MinWidth(0)
@@ -8655,7 +8911,12 @@ func (a *app) renderModelEffortPopoverCore(
 				}
 				hotkeyIdx := 0
 				for _, row := range visibleRows {
-					isActive := row.Engine == effEngine && row.Value == effModel
+					isActive := false
+					if row.IsOrchestration {
+						isActive = row.Value == props.activeOrchestrationID
+					} else {
+						isActive = props.activeOrchestrationID == "" && row.Engine == effEngine && row.Value == effModel
+					}
 					isFav := a.isFavoriteEngineModel(row.Engine, row.Value)
 					slugSuffix := row.Value
 					if slugSuffix == "" {
@@ -8670,17 +8931,24 @@ func (a *app) renderModelEffortPopoverCore(
 						showShortcut = "⌘" + strconv.Itoa(hotkeyIdx+1)
 						hotkeyIdx++
 					}
+					curRowH := rowH
+					if row.Subtitle != "" {
+						curRowH = 44
+						if sheet {
+							curRowH = 54
+						}
+					}
 
-					ui.Row(c.Key("model-row-" + keyID + "-" + keySuffix)).FillWidth().MinHeight(rowH).PaddingEnd(12).Gap(2).AlignItems(ui.Center).Children(func() {
+					ui.Row(c.Key("model-row-" + keyID + "-" + keySuffix)).FillWidth().MinHeight(curRowH).PaddingEnd(12).Gap(2).AlignItems(ui.Center).Children(func() {
 						item := ui.ButtonBase(c.Key("model-opt-"+keyID+"-"+keySuffix)).
-							MinHeight(rowH).Grow(1).MinWidth(0).Radius(6).Padding(0, 8).Gap(6).
+							MinHeight(curRowH).Grow(1).MinWidth(0).Radius(6).Padding(0, 8).Gap(6).
 							AlignItems(ui.Center).Justify(ui.Start).
 							Role(ui.RoleOption).Label(row.Label).AccessSelected(isActive).
 							Disabled(lockedRow)
 						if lockedRow {
 							item.Opacity(0.42).Tooltip(tx.ComposerPickerAgentLockedFmt(activeAgentLabel))
 						} else {
-							if startsNewChatOnSwitch && row.Engine != effEngine {
+							if !row.IsOrchestration && startsNewChatOnSwitch && row.Engine != effEngine {
 								item.Tooltip(tx.ComposerPickerStartsNewChatFmt(activeAgentLabel))
 							}
 							if item.Pressed() {
@@ -8693,32 +8961,43 @@ func (a *app) renderModelEffortPopoverCore(
 							}
 						}
 						item.Children(func() {
-							if row.ShowAgent {
-								iconCol := tones.Secondary
-								if isActive {
-									iconCol = p.Accent
-								}
+							iconCol := tones.Secondary
+							if isActive {
+								iconCol = p.Accent
+							}
+							if row.IsOrchestration {
+								row.AgentIcon.standardView(c, iconCol).Shrink(0)
+							} else if row.ShowAgent {
 								row.AgentIcon.drawView(c, 13, iconCol, 0, false).Shrink(0)
 							} else if row.Value == "" {
 								agentSparkIcon.standardView(c, p.Accent).Shrink(0)
 							} else {
-								iconCol := tones.Secondary
-								if isActive {
-									iconCol = p.Accent
-								}
 								row.AgentIcon.drawView(c, 12.5, iconCol, 0, false).Shrink(0)
 							}
 
-							lbl := ui.Text(c, row.Label).FontSize(12.5).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
-							if isActive {
-								lbl.FontWeight(600)
-								agentCheckIcon.standardView(c, p.Accent).Shrink(0)
+							if row.Subtitle != "" {
+								ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+									ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
+										lbl := ui.Text(c, row.Label).FontSize(12.5).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
+										if isActive {
+											lbl.FontWeight(600)
+											agentCheckIcon.standardView(c, p.Accent).Shrink(0)
+										}
+									})
+									ui.Text(c, row.Subtitle).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+								})
+							} else {
+								lbl := ui.Text(c, row.Label).FontSize(12.5).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
+								if isActive {
+									lbl.FontWeight(600)
+									agentCheckIcon.standardView(c, p.Accent).Shrink(0)
+								}
+								ui.Box(c).Grow(1).MinWidth(4)
 							}
-							ui.Box(c).Grow(1).MinWidth(4)
 							if row.ShowAgent {
 								ui.Text(c, row.AgentLabel).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 							}
-							if startsNewChatOnSwitch && row.Engine != effEngine && row.ShowAgent {
+							if !row.IsOrchestration && startsNewChatOnSwitch && row.Engine != effEngine && row.ShowAgent {
 								ui.Text(c, tx.ComposerPickerNewChatBadge()).FontSize(10).TextColor(p.Accent).SingleLine().Shrink(0)
 							}
 							if agentSliceHasModality(row.Modalities, "image") {
@@ -8742,6 +9021,25 @@ func (a *app) renderModelEffortPopoverCore(
 								props.onSelectModel(rEng, rVal, false)
 							}
 						})
+
+						if row.IsOrchestration && props.onConfigureOrchestration != nil {
+							cfgBtn := ui.ButtonBase(c.Key("model-orch-cfg-"+keyID+"-"+keySuffix)).
+								Size(starSize, starSize).Radius(6).Center().Shrink(0).
+								Label(tx.SchedOrcConfigureRolesAction()).Tooltip(tx.SchedOrcConfigureRolesAction())
+							if cfgBtn.Pressed() {
+								cfgBtn.Background(p.Pressed)
+							} else if cfgBtn.Hovered() {
+								cfgBtn.Background(surf.RowHover)
+							}
+							cfgBtn.Children(func() {
+								settingsIcon.standardView(c, tones.Tertiary)
+							}).OnClick(func() {
+								*st.open = false
+								*st.listOpen = false
+								*st.query = ""
+								props.onConfigureOrchestration()
+							})
+						}
 
 						starLbl := tx.AgentModelFavoriteAdd()
 						starIcon := agentStarOutlineIcon
@@ -8841,6 +9139,9 @@ func (a *app) renderModelEffortPopoverCore(
 									favStar = agentStarFilledIcon
 								}
 								renderSheetPill("model-sheet-fav-"+keyID, composerScopeFavorites, tx.AgentModelFavorites(), favStar, true, len(favRows), false)
+								if hasOrchestrations {
+									renderSheetPill("model-sheet-orch-"+keyID, composerScopeOrchestration, tx.ComposerPickerOrchestration(), agentPlanRunIcon, true, len(props.orchestrations), false)
+								}
 								for _, ag := range agents {
 									locked := !canSwitchEngine && ag.ID != effEngine
 									renderSheetPill("model-sheet-ag-"+keyID+"-"+ag.ID, ag.ID, ag.Label, ag.Icon, false, 0, locked)
@@ -8860,14 +9161,45 @@ func (a *app) renderModelEffortPopoverCore(
 				return
 			}
 
+			railW := float32(138)
+			measureRailLabel := func(lbl string) {
+				if lbl == "" {
+					return
+				}
+				w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: 12, Weight: 600})
+				if need := w + 70; need > railW {
+					railW = need
+				}
+			}
+			measureRailLabel(tx.AgentModelFavorites())
+			if hasOrchestrations {
+				measureRailLabel(tx.ComposerPickerOrchestration())
+			}
+			for _, ag := range agents {
+				measureRailLabel(ag.Label)
+			}
+			if railW > 180 {
+				railW = 180
+			}
+
 			winW, winH := c.Size()
 			panelMaxH := min(float32(396), max(float32(256), winH*0.58))
-			panelMaxW := max(float32(512), min(float32(820), winW-24))
-			panelW := float32(512)
+			panelMaxW := max(float32(512), min(float32(840), winW-24))
+			panelW := max(float32(512), railW+374)
 			for _, row := range visibleRows {
 				lblW, _ := c.MeasureText(0, ui.Span{Text: row.Label, Size: 12.5, Weight: 600})
-				// Left rail (138) + right pane padding (14) + row padding/star/gaps (44) + item padding/icon/check/spacer (64).
-				rowNeed := float32(260) + lblW
+				textW := lblW
+				if row.Subtitle != "" {
+					subW, _ := c.MeasureText(0, ui.Span{Text: row.Subtitle, Size: 11})
+					if subW > textW {
+						textW = subW
+					}
+				}
+				// Left rail (railW) + right pane padding (14) + row padding/star/gaps (44) + item padding/icon/check/spacer (64).
+				rowNeed := railW + 122 + textW
+				if row.IsOrchestration && props.onConfigureOrchestration != nil {
+					rowNeed += 28
+				}
 				if row.ShowAgent && row.AgentLabel != "" {
 					agW, _ := c.MeasureText(0, ui.Span{Text: row.AgentLabel, Size: 10.5})
 					rowNeed += agW + 6
@@ -8886,7 +9218,7 @@ func (a *app) renderModelEffortPopoverCore(
 			if panelW > panelMaxW {
 				panelW = panelMaxW
 			}
-			panel.Row().Width(panelW).MaxWidthPercent(95).MaxHeight(panelMaxH).Margin(4, 0, 4, 0).Padding(0).Gap(0).Radius(14).Clip().
+			panel.Row().Width(panelW).MaxWidthPercent(95).MaxHeight(panelMaxH).AlignItems(ui.Stretch).Margin(4, 0, 4, 0).Padding(0).Gap(0).Radius(14).Clip().
 				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 				Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).
 				AttachTo(anchor, attachFrom, attachTo).
@@ -8897,14 +9229,15 @@ func (a *app) renderModelEffortPopoverCore(
 				c.AnimationFrame()
 			}
 
-			// Left Navigation Rail: Back to Effort -> ★ Favorites -> Scalable Vertical Agent List.
-			ui.Column(c.Key("model-picker-rail-"+keyID)).Width(138).Shrink(0).
+			// Left Navigation Rail: Back to Effort/Orchestrator -> ★ Favorites -> [Orchestration] -> Scalable Vertical Agent List.
+			ui.Column(c.Key("model-picker-rail-"+keyID)).Width(railW).Shrink(0).
 				Padding(7, 6).Gap(4).
 				Background(p.SurfaceSubtle.Alpha(0.45)).
 				BorderWidth(0, 1, 0, 0).BorderColor(surf.PopoverBorder).Children(func() {
-				effortShort := agentEffortLabel(tx, shownEffort)
 				backLbl := tx.ComposerPickerBackEffort()
-				if effortShort != "" {
+				if props.activeOrchestrationID != "" {
+					backLbl = tx.SchedOrcCapsuleLabel()
+				} else if effortShort := agentEffortLabel(tx, shownEffort); effortShort != "" {
 					backLbl = tx.ComposerPickerBackEffortFmt(effortShort)
 				}
 				backBtn := ui.ButtonBase(c.Key("model-back-effort-"+keyID)).
@@ -8967,19 +9300,57 @@ func (a *app) renderModelEffortPopoverCore(
 					setScope(composerScopeFavorites, true)
 				})
 
+				if hasOrchestrations {
+					orchActiveTab := scope == composerScopeOrchestration && q == ""
+					orchBound := props.activeOrchestrationID != ""
+					orchBtn := ui.ButtonBase(c.Key("model-tab-orch-"+keyID)).
+						FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).
+						AlignItems(ui.Center).Justify(ui.Start).
+						Label(tx.ComposerPickerOrchestration()).AccessSelected(orchActiveTab)
+					orchIconCol := tones.Secondary
+					orchTxtCol := tones.Secondary
+					if orchActiveTab {
+						orchBtn.Background(surf.SegmentActiveBg)
+						orchIconCol = p.Accent
+						orchTxtCol = p.Text
+					} else if orchBtn.Pressed() {
+						orchBtn.Background(p.Pressed)
+					} else if orchBtn.Hovered() {
+						orchBtn.Background(surf.RowHover)
+					}
+					orchBtn.Children(func() {
+						agentPlanRunIcon.standardView(c, orchIconCol).Shrink(0)
+						lbl := ui.Text(c, tx.ComposerPickerOrchestration()).FontSize(12).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(orchTxtCol)
+						if orchActiveTab {
+							lbl.FontWeight(600)
+						}
+						ui.Box(c).Grow(1)
+						if orchBound {
+							ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent).Shrink(0)
+						}
+					})
+					orchBtn.OnClick(func() {
+						*st.query = ""
+						setScope(composerScopeOrchestration, true)
+					})
+				}
+
 				// Scalable Vertical Agents Section.
 				ui.Row(c).FillWidth().Padding(5, 8, 1, 8).Children(func() {
 					ui.Text(c, tx.ComposerPickerAgentsSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
 				})
 
 				railMaxH := max(float32(84), panelMaxH-106)
+				if hasOrchestrations {
+					railMaxH = max(float32(72), panelMaxH-138)
+				}
 				ui.Scroll(c.Key("model-picker-agent-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(railMaxH).Children(func() {
 					ui.Column(c).FillWidth().Gap(2).Children(func() {
 						for _, ag := range agents {
 							agSpec := ag
 							agSelected := scope == agSpec.ID && q == ""
-							agBound := agSpec.ID == effEngine
-							locked := !canSwitchEngine && !agBound
+							agBound := props.activeOrchestrationID == "" && agSpec.ID == effEngine
+							locked := !canSwitchEngine && agSpec.ID != effEngine
 
 							agBtn := ui.ButtonBase(c.Key("composer-agent-rail-"+keyID+"-"+agSpec.ID)).
 								FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).

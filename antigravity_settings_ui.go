@@ -38,6 +38,23 @@ func (a *app) canSwitchPaneEngine(blk *UIBlock) bool {
 	return sess.MessageCount == 0 && strings.TrimSpace(sess.ActiveNativeThreadID()) == ""
 }
 
+// canSwitchEngineViaNewDraft reports whether picking a model from another agent can switch
+// in place (draft / empty session) or open a fresh draft in the same project while leaving
+// the current normal session untouched in Recents.
+func (a *app) canSwitchEngineViaNewDraft(blk *UIBlock) bool {
+	if a.canSwitchPaneEngine(blk) {
+		return true
+	}
+	if blk == nil || blk.SessionID == "" {
+		return false
+	}
+	sess, ok := a.agentFindSession(blk.SessionID)
+	if !ok {
+		return true
+	}
+	return !sess.IsHiddenChild() && !sess.IsCreation()
+}
+
 func (a *app) effectivePaneEngine(blk *UIBlock, pv *agentPaneView) string {
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
@@ -378,7 +395,11 @@ func (a *app) antigravitySyncExternalThreads(projectID string, done func(importe
 	}()
 }
 
-const composerScopeFavorites = "favorites"
+const (
+	composerScopeFavorites      = "favorites"
+	composerScopeOrchestration  = "orchestration"
+	orchestrationIDOrchestrator = "orchestrator"
+)
 
 type composerAgentSpec struct {
 	ID        string
@@ -388,14 +409,16 @@ type composerAgentSpec struct {
 }
 
 type composerModelRowItem struct {
-	Engine      string
-	AgentLabel  string
-	AgentIcon   iconRef
-	Value       string
-	Label       string
-	Modalities  []string
-	ShowAgent   bool
-	LockedOther bool
+	Engine          string
+	AgentLabel      string
+	AgentIcon       iconRef
+	Value           string
+	Label           string
+	Subtitle        string
+	Modalities      []string
+	ShowAgent       bool
+	LockedOther     bool
+	IsOrchestration bool
 }
 
 func engineBrandIcon(engine string) iconRef {
@@ -470,25 +493,50 @@ func (a *app) selectComposerEngineAndModel(
 	if pv == nil {
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(targetEngine), composerScopeOrchestration) {
+		a.selectComposerOrchestration(blk, pv, modelVal, closePopover)
+		return
+	}
+	pv.pendingOrchestrationID = ""
+	if blk != nil && blk.SessionID != "" {
+		sv := a.agent.sessions[blk.SessionID]
+		sess, _ := a.agentFindSession(blk.SessionID)
+		if orc := a.effectiveSessionOrchestrator(sv, sess); orc != nil && orc.Enabled {
+			a.triggerOrchestratorDisable(blk.SessionID, sv)
+		}
+	}
 	normEngine := agentsvc.NormalizeEngine(targetEngine)
 	curEngine := a.effectivePaneEngine(blk, pv)
 	if normEngine != curEngine {
-		if !a.canSwitchPaneEngine(blk) {
-			return
-		}
-		pv.engineOverride = normEngine
-		if normEngine == agentsvc.EngineAntigravity && pv.fastMode {
-			a.agentSetPaneFastMode(pv, false)
-		}
-		if blk != nil && blk.SessionID != "" {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() != normEngine {
-				oldID := blk.SessionID
-				if sess.ProjectID != "" {
-					pv.targetProjectID = sess.ProjectID
-				}
-				blk.SessionID = ""
-				a.agentDeleteSession(oldID)
+		if a.canSwitchPaneEngine(blk) {
+			pv.engineOverride = normEngine
+			if normEngine == agentsvc.EngineAntigravity && pv.fastMode {
+				a.agentSetPaneFastMode(pv, false)
 			}
+			if blk != nil && blk.SessionID != "" {
+				if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() != normEngine {
+					oldID := blk.SessionID
+					if sess.ProjectID != "" {
+						pv.targetProjectID = sess.ProjectID
+					}
+					blk.SessionID = ""
+					a.agentDeleteSession(oldID)
+				}
+			}
+		} else if a.canSwitchEngineViaNewDraft(blk) {
+			projID := ""
+			if blk != nil && blk.SessionID != "" {
+				if sess, ok := a.agentFindSession(blk.SessionID); ok {
+					projID = sess.ProjectID
+				}
+			}
+			a.switchChatBlockToDraft(blk, projID)
+			pv.engineOverride = normEngine
+			if normEngine == agentsvc.EngineAntigravity && pv.fastMode {
+				a.agentSetPaneFastMode(pv, false)
+			}
+		} else {
+			return
 		}
 	} else if a.canSwitchPaneEngine(blk) {
 		pv.engineOverride = normEngine
@@ -758,7 +806,7 @@ func (a *app) renderAntigravitySignInBanner(c *ui.Context, p uiPalette, tx local
 			ui.Text(c, tx.AgyBannerSignInAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 		})
 		signInBtn.OnClick(func() {
-			a.runAntigravityAuthRPCForServer(serverID, "antigravity.auth.login", nil, 15*time.Second)
+			a.runAntigravityAuthRPCForServer(serverID, "antigravity.auth.login", nil, 20*time.Second)
 		})
 
 		settingsBtn := ui.ButtonBase(c.Key("agy-banner-auth-settings-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
@@ -794,7 +842,10 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
 			renderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, a.agentMotionDisabled(c))
 			msg := tx.AgyStatusWaitingAuth()
-			if st.AuthState.Phase == agentsvc.AntigravityAuthPhaseVerifying {
+			switch st.AuthState.Phase {
+			case agentsvc.AntigravityAuthPhaseStarting:
+				msg = tx.AgyStatusStartingAuth()
+			case agentsvc.AntigravityAuthPhaseVerifying:
 				msg = tx.AgyStatusVerifyingAuth()
 			}
 			ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
@@ -886,6 +937,9 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 	}
 
 	hasControlBackend := (a.server.client != nil && a.server.connected) || a.agent.localSvc != nil
+	if hasControlBackend && !a.agent.antigravityLoaded && !a.agent.antigravityLoading {
+		a.refreshAntigravityStatusAsync()
+	}
 	busy := form.busy || a.agent.antigravityLoading
 
 	settingsHeading(c, p, tx.AgyAccountHeading())
@@ -985,13 +1039,21 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 		settingsRule(c, p)
 		phase := st.AuthState.Phase
 		waiting := phase == agentsvc.AntigravityAuthPhaseStarting || phase == agentsvc.AntigravityAuthPhaseWaiting || phase == agentsvc.AntigravityAuthPhaseVerifying
+		authURL := strings.TrimSpace(st.AuthState.AuthorizationURL)
+		if waiting && authURL != "" && a.runtimeReady && a.agent.antigravityAutoOpened != authURL {
+			a.agent.antigravityAutoOpened = authURL
+			services.OpenURL(authURL)
+		}
 
 		var statusText string
 		var dotColor ui.Color
 		switch {
 		case waiting:
 			statusText = tx.AgyStatusWaitingAuth()
-			if phase == agentsvc.AntigravityAuthPhaseVerifying {
+			switch phase {
+			case agentsvc.AntigravityAuthPhaseStarting:
+				statusText = tx.AgyStatusStartingAuth()
+			case agentsvc.AntigravityAuthPhaseVerifying:
 				statusText = tx.AgyStatusVerifyingAuth()
 			}
 			dotColor = p.Info
@@ -1021,7 +1083,6 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 			})
 
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				authURL := strings.TrimSpace(st.AuthState.AuthorizationURL)
 				if waiting {
 					if authURL != "" {
 						settingsPrimaryButton(c, "agy-acct-open-url", p, tx.AgyBannerOpenLinkAction()).
@@ -1055,7 +1116,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					settingsPrimaryButton(c, "agy-acct-signin", p, signInLbl).
 						Disabled(busy || !hasControlBackend || !st.Installed).
 						OnClick(func() {
-							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.login", nil, 15*time.Second)
+							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.login", nil, 20*time.Second)
 						})
 				}
 			})

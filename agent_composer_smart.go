@@ -479,8 +479,10 @@ func (a *app) acceptAgentComposerPopupItem(
 				End:   trig.end,
 				Text:  "/orchestrator ",
 			}
-			pv.orchestratorPopoverOpen = true
-			pv.orchestratorPopoverOpenedAt = c.Now()
+			pv.modelPickerOpen = true
+			pv.modelListOpen = true
+			pv.modelPickerScope = composerScopeOrchestration
+			pv.modelPickerOpenedAt = c.Now()
 			pv.composerHandle.Focus(c)
 		case agentSlashSwarm:
 			pv.pendingTextReplace = &agentPendingReplace{

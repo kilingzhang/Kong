@@ -4470,6 +4470,8 @@
     }
   },
   "composerPickerSearchAllPlaceholder": "Search agents or models…",
+  "composerPickerOrchestration": "Orchestration",
+  "composerPickerSearchWithOrchPlaceholder": "Search agents, models, or orchestration…",
   "composerPickerAgentLockedFmt": "This session already uses {agent}. Start a new chat to switch agents.",
   "@composerPickerAgentLockedFmt": {
     "placeholders": {
@@ -4566,6 +4568,18 @@
   "schedOrcVerifierLabel": "Verifier",
   "schedOrcResearcherLabel": "Researcher",
   "schedOrcSoftGateBanner": "Plan review due: executor is wrapping up before handing back to planner.",
+  "schedOrcConfigureRolesAction": "Configure Roles",
+  "schedOrcRoleSummaryFmt": "Planner: {planner} · Executor: {executor}",
+  "@schedOrcRoleSummaryFmt": {
+    "placeholders": {
+      "planner": {
+        "type": "String"
+      },
+      "executor": {
+        "type": "String"
+      }
+    }
+  },
   "schedEventPhaseHandoff": "Phase handoff",
   "schedEventSoftGate": "Plan review requested",
   "schedEventHotPromote": "Promoted to plan review",
