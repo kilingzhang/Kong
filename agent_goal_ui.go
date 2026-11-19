@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"time"
 
 	"kong/internal/agentsvc"
 	"kong/locales"
@@ -10,10 +11,15 @@ import (
 )
 
 type agentGoalPresentation struct {
-	title     string
-	objective string
-	usage     string
-	canResume bool
+	status          string
+	title           string
+	objective       string
+	usage           string
+	progress        float32
+	hasBudget       bool
+	canPause        bool
+	canResume       bool
+	pausedForBudget bool
 }
 
 func agentGoalStatusTitle(tx locales.Messages, status string) string {
@@ -28,11 +34,49 @@ func agentGoalStatusTitle(tx locales.Messages, status string) string {
 		return tx.AgentGoalStatusUsageLimited()
 	case "budget_limited":
 		return tx.AgentGoalStatusBudgetLimited()
-	case "complete":
+	case "complete", "completed":
 		return tx.AgentGoalStatusComplete()
 	default:
 		return tx.AgentGoalStatusSet()
 	}
+}
+
+func agentGoalBudgetProgress(goal *agentsvc.GoalState, now time.Time) (float32, bool) {
+	if goal == nil {
+		return 0, false
+	}
+	var frac float32
+	hasBudget := false
+	if goal.MaxTurns > 0 {
+		hasBudget = true
+		if f := float32(goal.UsedTurns) / float32(goal.MaxTurns); f > frac {
+			frac = f
+		}
+	}
+	if goal.MaxTokens > 0 {
+		hasBudget = true
+		if f := float32(goal.UsedTokens) / float32(goal.MaxTokens); f > frac {
+			frac = f
+		}
+	}
+	if goal.DeadlineUnix > 0 && goal.CreatedAt > 0 && goal.DeadlineUnix > goal.CreatedAt {
+		hasBudget = true
+		total := float64(goal.DeadlineUnix - goal.CreatedAt)
+		elapsed := float64(now.Unix() - goal.CreatedAt)
+		if elapsed < 0 {
+			elapsed = 0
+		}
+		if f := float32(elapsed / total); f > frac {
+			frac = f
+		}
+	}
+	if frac < 0 {
+		frac = 0
+	}
+	if frac > 1 {
+		frac = 1
+	}
+	return frac, hasBudget
 }
 
 func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.GoalState, working bool) agentGoalPresentation {
@@ -44,8 +88,13 @@ func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.GoalStat
 	if status == "active" && !working {
 		title = tx.AgentGoalStatusSet()
 	}
-	usage := make([]string, 0, 2)
-	if goal.UsedTokens > 0 {
+	usage := make([]string, 0, 3)
+	if goal.MaxTurns > 0 {
+		usage = append(usage, tx.AgentGoalTurnsBudgetFmt(goal.UsedTurns, goal.MaxTurns))
+	} else if goal.UsedTurns > 0 {
+		usage = append(usage, tx.AgentGoalTurnsUsedFmt(goal.UsedTurns))
+	}
+	if goal.UsedTokens > 0 || goal.MaxTokens > 0 {
 		if goal.MaxTokens > 0 {
 			usage = append(usage, tx.AgentGoalUsageBudgetFmt(
 				formatAgentTokenCount(goal.UsedTokens),
@@ -58,54 +107,168 @@ func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.GoalStat
 	if goal.TimeUsedSeconds >= 60 {
 		usage = append(usage, formatAgentWorkDuration(goal.TimeUsedSeconds*1000))
 	}
+	progress, hasBudget := agentGoalBudgetProgress(goal, time.Now())
+	pausedForBudget := status == "budget_limited" || status == "usage_limited" ||
+		(status == "paused" && hasBudget && progress >= 1.0)
+	isComplete := status == "complete" || status == "completed"
 	return agentGoalPresentation{
-		title:     title,
-		objective: strings.TrimSpace(goal.Objective),
-		usage:     strings.Join(usage, " · "),
-		canResume: status != "active" && status != "complete" && status != "completed",
+		status:          status,
+		title:           title,
+		objective:       strings.TrimSpace(goal.Objective),
+		usage:           strings.Join(usage, " · "),
+		progress:        progress,
+		hasBudget:       hasBudget,
+		canPause:        status == "active",
+		canResume:       status != "active" && !isComplete,
+		pausedForBudget: pausedForBudget,
 	}
+}
+
+func (a *app) effectiveSessionGoal(sv *agentSessionView, sess agentsvc.Session) *agentsvc.GoalState {
+	if sv != nil && sv.goal != nil {
+		return sv.goal
+	}
+	return sess.Schedulers.Goal
 }
 
 func (a *app) renderAgentSessionGoalLine(
 	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
 	blockID string, sv *agentSessionView, sess agentsvc.Session,
 ) {
-	if sv == nil || sv.goal == nil || strings.TrimSpace(sv.goal.Objective) == "" {
+	goal := a.effectiveSessionGoal(sv, sess)
+	if goal == nil || strings.TrimSpace(goal.Objective) == "" {
 		return
 	}
-	working := sess.Status == "running" || sv.status == "running" || sv.activeTurnID != ""
-	presentation := a.agentGoalPresentation(tx, sv.goal, working)
+	working := sess.Status == "running" || (sv != nil && (sv.status == "running" || sv.activeTurnID != ""))
+	presentation := a.agentGoalPresentation(tx, goal, working)
 	if presentation.objective == "" {
 		return
 	}
 
-	row := ui.Row(c.Key("session-goal-now-"+sess.ID)).FillWidth().MinWidth(0).
-		Padding(0, 1, 8, 1).Gap(6).AlignItems(ui.Center)
-	row.Children(func() {
-		ui.Box(c).Size(uiIconSize, uiIconSize).Center().Shrink(0).Children(func() {
-			agentGoalIcon.standardView(c, tones.Secondary)
-		})
-		title := presentation.title
-		if presentation.usage != "" {
-			title += " · " + presentation.usage
-		}
-		ui.Text(c, title).FontSize(max(11.5, a.contentFontSize()-1.5)).
-			TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
-		ui.Text(c, presentation.objective).FontSize(max(11.5, a.contentFontSize()-1.5)).
-			TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+	bannerBg := p.SurfaceSubtle.Mix(p.Accent, 0.06)
+	bannerBorder := p.Border
+	if presentation.pausedForBudget {
+		bannerBg = p.Warning.Alpha(0.10)
+		bannerBorder = p.Warning.Alpha(0.35)
+	}
 
-		if presentation.canResume && !working {
-			btn := agentGoalInlineAction(c, p, "goal-resume-"+sess.ID, tx.AgentGoalResumeAction(), p.Text)
-			btn.OnClick(func() {
-				a.agentSubmitGoalCommand(blockID, "/goal resume")
+	card := ui.Column(c.Key("session-goal-now-"+sess.ID)).FillWidth().MinWidth(0).
+		Padding(8, 10).Gap(6).Radius(8).
+		Background(bannerBg).Border(1, bannerBorder)
+	card.Children(func() {
+		ui.Row(c.Key("session-goal-hdr-"+sess.ID)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Box(c).Size(uiIconSize, uiIconSize).Center().Shrink(0).Children(func() {
+				agentGoalIcon.standardView(c, tones.Secondary)
 			})
-			ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).Shrink(0)
-		}
-		clr := agentGoalInlineAction(c, p, "goal-clear-now-"+sess.ID, tx.AgentGoalClearAction(), tones.Secondary)
-		clr.OnClick(func() {
-			a.agentSubmitGoalCommand(blockID, "/goal clear")
+			title := presentation.title
+			if presentation.usage != "" {
+				title += " · " + presentation.usage
+			}
+			ui.Text(c, title).FontSize(max(11.5, a.contentFontSize()-1.5)).FontWeight(600).
+				TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(c, presentation.objective).FontSize(max(11.5, a.contentFontSize()-1.5)).
+				TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+
+			if presentation.canPause {
+				pauseBtn := agentGoalInlineAction(c, p, "goal-pause-"+sess.ID, tx.AgentGoalPauseAction(), p.Text)
+				pauseBtn.OnClick(func() {
+					a.triggerAgentGoalPause(sess.ID, sv)
+				})
+				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).Shrink(0)
+			}
+			if presentation.canResume && !working {
+				resumeBtn := agentGoalInlineAction(c, p, "goal-resume-"+sess.ID, tx.AgentGoalResumeAction(), p.Accent)
+				resumeBtn.OnClick(func() {
+					a.triggerAgentGoalResume(blockID, sess.ID, sv)
+				})
+				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).Shrink(0)
+			}
+			clr := agentGoalInlineAction(c, p, "goal-clear-now-"+sess.ID, tx.AgentGoalClearAction(), tones.Secondary)
+			clr.OnClick(func() {
+				a.triggerAgentGoalClear(blockID, sess.ID, sv)
+			})
 		})
+
+		if presentation.hasBudget {
+			fillColor := p.Accent
+			if presentation.pausedForBudget || presentation.progress >= 0.9 {
+				fillColor = p.Warning
+			}
+			track := ui.Box(c.Key("session-goal-bar-"+sess.ID)).FillWidth().Height(4).Radius(2).
+				Background(p.Text.Alpha(0.08))
+			track.Draw(func(pt *ui.Painter, r ui.Rect) {
+				if r.W <= 0 || r.H <= 0 {
+					return
+				}
+				fillW := r.W * presentation.progress
+				if fillW > 0 {
+					pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, fillColor, 2)
+				}
+			})
+		}
+
+		if presentation.pausedForBudget {
+			ui.Text(c, tx.AgentGoalPausedForBudget()).FontSize(11.5).
+				TextColor(p.Warning).SingleLine().Ellipsis("…")
+		}
 	})
+}
+
+func (a *app) triggerAgentGoalPause(sessionID string, sv *agentSessionView) {
+	if sv != nil && sv.goal != nil {
+		cp := sv.goal.Clone()
+		cp.Status = "paused"
+		sv.goal = cp
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentGoalPause(sessionID, "user_paused", nil)
+	}
+}
+
+func (a *app) triggerAgentGoalResume(blockID, sessionID string, sv *agentSessionView) {
+	if sv != nil && sv.goal != nil {
+		cp := sv.goal.Clone()
+		cp.Status = "active"
+		sv.goal = cp
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentGoalResume(sessionID, 0, 0, 0, true, nil)
+		return
+	}
+	if blockID != "" {
+		a.agentSubmitGoalCommand(blockID, "/goal resume")
+	}
+}
+
+func (a *app) triggerAgentGoalClear(blockID, sessionID string, sv *agentSessionView) {
+	if sv != nil {
+		sv.goal = nil
+		sv.contentSeq++
+		a.invalidateAllWindows()
+	}
+	if a.hasAttachedServerForSession(sessionID) {
+		a.agentGoalClear(sessionID, nil)
+		return
+	}
+	if blockID != "" {
+		a.agentSubmitGoalCommand(blockID, "/goal clear")
+	}
+}
+
+func (a *app) hasAttachedServerForSession(sessionID string) bool {
+	if strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	sid, _ := splitServerEntityID(sessionID)
+	if sid == "" {
+		sid = localServerID
+	}
+	_, client, _ := a.routeAgentRPC(sid, nil)
+	return client != nil
 }
 
 func agentGoalInlineAction(c *ui.Context, p uiPalette, key, label string, color ui.Color) ui.Element {

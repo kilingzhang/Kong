@@ -669,7 +669,7 @@
   "searchKeywordsIntegrations": "集成 编码代理 工具 应用 codex antigravity agy claude opencode grok pi kong 命令行 cli path 运行时 安装 更新 卸载 自定义路径 homebrew npm",
   "searchKeywordsNotifications": "提醒 声音 通知 音色库 角标 位置 逐个试听 8bit 合成",
   "searchKeywordsCreation": "创造 创造模式 创意工坊 工坊物品 合集 官方原版 定制 个性化 改造 热更 补丁 定制 Kong",
-  "searchKeywordsLabs": "实验 实验功能 实验开关 输入预测 输入提示预测 提示词预测 极简 极简模式 极简流式 流式 时间线 折叠 进展 布局 布局辅助线 辅助线 组件 边界 内边距 外边距 调试 对齐 间距 界面检查",
+  "searchKeywordsLabs": "实验 实验功能 实验开关 输入预测 输入提示预测 提示词预测 极简 极简模式 极简流式 流式 时间线 折叠 进展 布局 布局辅助线 辅助线 组件 边界 内边距 外边距 调试 排布 间距 界面检查",
   "searchKeywordsLogs": "日志 诊断 诊断包 导出诊断包 调试 排查 清空 版本 槽位 外观 服务状态",
   "searchKeywordsAdvanced": "高级 重置 恢复 默认 出厂设置 偏好 配置 清空 清除 导入 历史 同步 会话 codex",
   "searchKeywordsArchive": "归档 已归档 会话 历史 恢复 取消归档 打开 删除 项目 清理",
@@ -2810,5 +2810,125 @@
       }
     }
   },
-  "composerPickerEffortAuto": "该模型自动调节推理深度。"
+  "composerPickerEffortAuto": "该模型自动调节推理深度。",
+  "agentSlashOrchestratorDesc": "为当前会话开启或关闭双阶段规划与执行接力",
+  "agentSlashSwarmDesc": "开启多智能体协作并打开共享消息板",
+  "agentGoalPauseAction": "暂停",
+  "agentGoalTurnsBudgetFmt": "{used} / {budget} 轮",
+  "@agentGoalTurnsBudgetFmt": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "budget": {
+        "type": "int"
+      }
+    }
+  },
+  "agentGoalTurnsUsedFmt": "{used} 轮",
+  "@agentGoalTurnsUsedFmt": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      }
+    }
+  },
+  "agentGoalPausedForBudget": "已达到预算上限并暂停。继续以放宽预算，或清除当前目标。",
+  "schedProfilesHeading": "执行配置",
+  "schedProfilesDesc": "为内置角色槽位和自定义配置指定引擎、模型、推理强度和故障切换链。所有槽位统一继承父会话权限（默认完全访问）。",
+  "schedProfilesBuiltInHeading": "内置槽位",
+  "schedProfilesCustomHeading": "自定义配置",
+  "schedProfilesCustomEmpty": "暂无自定义配置。",
+  "schedProfilesAddAction": "新增配置",
+  "schedProfilesEditAction": "编辑",
+  "schedProfilesSaveAction": "保存配置",
+  "schedProfilesCancelAction": "取消",
+  "schedProfilesDeleteAction": "删除",
+  "schedProfilesSlotInherit": "继承",
+  "schedProfilesSlotInheritDesc": "沿用父会话当前选择的引擎与模型。",
+  "schedProfilesSlotPlanner": "规划者",
+  "schedProfilesSlotPlannerDesc": "负责方案设计、任务拆分与最终复核。",
+  "schedProfilesSlotExecutor": "执行者",
+  "schedProfilesSlotExecutorDesc": "负责代码修改与连续测试迭代。",
+  "schedProfilesSlotVerifier": "核验者",
+  "schedProfilesSlotVerifierDesc": "负责独立审查与测试核验。",
+  "schedProfilesSlotResearcher": "检索者",
+  "schedProfilesSlotResearcherDesc": "负责快速代码检索与日志排查。",
+  "schedProfilesFieldID": "配置 ID",
+  "schedProfilesFieldIDPlaceholder": "例如 fast-review",
+  "schedProfilesFieldDriver": "引擎",
+  "schedProfilesFieldProvider": "服务实例",
+  "schedProfilesFieldModel": "模型",
+  "schedProfilesFieldModelPlaceholder": "例如 claude-sonnet-4-5",
+  "schedProfilesFieldEffort": "推理强度",
+  "schedProfilesFieldServiceTier": "服务档位",
+  "schedProfilesFieldHetero": "优先使用与作者不同的模型厂商",
+  "schedProfilesFieldHeteroDesc": "核验修改时优先选择异构厂商模型以减少盲区。",
+  "schedProfilesFieldFailover": "故障切换链",
+  "schedProfilesFieldFailoverPlaceholder": "逗号分隔的配置 ID（如 executor, inherit）",
+  "schedProfilesPermissionNote": "权限说明：始终继承父会话权限（默认完全访问，不降级为只读）。",
+  "schedProfilesTierStandard": "标准",
+  "schedProfilesTierFast": "快速",
+  "schedProfilesDriverCodex": "Codex",
+  "schedProfilesDriverClaude": "Claude",
+  "schedProfilesDriverACP": "ACP",
+  "schedProfilesDriverRemote": "远程",
+  "schedOrcCapsuleLabel": "编排",
+  "schedOrcCapsuleTooltip": "配置双阶段规划与执行接力",
+  "schedOrcEnableAction": "开启编排",
+  "schedOrcDisableAction": "关闭",
+  "schedOrcForceReviewAction": "立即复核",
+  "schedOrcPhasePlan": "规划中",
+  "schedOrcPhaseExecute": "执行中",
+  "schedOrcPhaseReview": "方案复核",
+  "schedOrcPhaseInactive": "已关闭",
+  "schedOrcPopoverTitle": "编排接力",
+  "schedOrcPopoverSubtitle": "在不重启会话的前提下于规划者与执行者间切换。",
+  "schedOrcPlannerLabel": "规划者",
+  "schedOrcExecutorLabel": "执行者",
+  "schedOrcVerifierLabel": "核验者",
+  "schedOrcResearcherLabel": "检索者",
+  "schedOrcSoftGateBanner": "已触发方案复核：执行者收尾当前步骤后将交还规划者。",
+  "schedEventPhaseHandoff": "阶段交接",
+  "schedEventSoftGate": "已请求方案复核",
+  "schedEventHotPromote": "已升级为方案复核",
+  "schedEventFailover": "已切换备用配置",
+  "schedEventBudget": "目标预算更新",
+  "schedEventGeneric": "调度事件",
+  "schedEventDetailsShow": "详情",
+  "schedEventDetailsHide": "收起",
+  "swarmBoardTitle": "协作消息板",
+  "swarmBoardOpenAction": "协作",
+  "swarmBoardOpenTooltip": "打开协作消息板",
+  "swarmBoardCloseTooltip": "关闭协作消息板",
+  "swarmBoardModeAdaptive": "自适应",
+  "swarmBoardModeStrict": "严格单模",
+  "swarmBoardEndAction": "结束协作",
+  "swarmBoardNeedsYou": "需要你处理",
+  "swarmBoardWaitingCoordFmt": "等待 @coordinator（{members}）",
+  "@swarmBoardWaitingCoordFmt": {
+    "placeholders": {
+      "members": {
+        "type": "String"
+      }
+    }
+  },
+  "swarmBoardMemberWorking": "运行中",
+  "swarmBoardMemberWaiting": "等待中",
+  "swarmBoardMemberIdle": "空闲",
+  "swarmBoardMemberDone": "已完成",
+  "swarmBoardMemberStopped": "已停止",
+  "swarmBoardMemberKilled": "已移除",
+  "swarmBoardMemberSwitchModel": "切换模型",
+  "swarmBoardMemberKill": "移除",
+  "swarmBoardEmptyMessages": "消息板暂无消息。",
+  "swarmBoardJumpSeqPlaceholder": "#序号",
+  "swarmBoardJumpSeqAction": "跳转",
+  "swarmBoardJumpLatest": "最新",
+  "swarmBoardPostPlaceholder": "发送到消息板（@成员名可唤醒）…",
+  "swarmBoardPostAction": "发送",
+  "swarmBoardScreenshotsTitle": "截图对比",
+  "swarmBoardSliderBefore": "修改前",
+  "swarmBoardSliderAfter": "修改后",
+  "swarmBoardSliderCompare": "拖动对比"
 }

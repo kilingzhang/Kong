@@ -32,8 +32,11 @@ const (
 	agentSlashReview   agentSlashCmdID = "review"
 	agentSlashFork     agentSlashCmdID = "fork"
 	agentSlashBtw      agentSlashCmdID = "btw"
-	agentSlashRollback agentSlashCmdID = "rollback"
-	agentSlashGoal     agentSlashCmdID = "goal"
+	agentSlashRollback     agentSlashCmdID = "rollback"
+	agentSlashGoal         agentSlashCmdID = "goal"
+	agentSlashOrchestrator agentSlashCmdID = "orchestrator"
+	agentSlashOrc          agentSlashCmdID = "orc"
+	agentSlashSwarm        agentSlashCmdID = "swarm"
 )
 
 type agentComposerTrigger struct {
@@ -352,6 +355,9 @@ func (a *app) buildAgentComposerPopupItems(
 			{agentSlashBtw, btwSubtitle},
 			{agentSlashRollback, tx.AgentSlashRollbackDesc()},
 			{agentSlashGoal, tx.AgentSlashGoalDesc()},
+			{agentSlashOrchestrator, tx.AgentSlashOrchestratorDesc()},
+			{agentSlashOrc, tx.AgentSlashOrchestratorDesc()},
+			{agentSlashSwarm, tx.AgentSlashSwarmDesc()},
 		}
 		if blk != nil && blk.SessionID != "" {
 			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
@@ -465,6 +471,22 @@ func (a *app) acceptAgentComposerPopupItem(
 				Start: trig.start,
 				End:   trig.end,
 				Text:  "/goal ",
+			}
+			pv.composerHandle.Focus(c)
+		case agentSlashOrchestrator, agentSlashOrc:
+			pv.pendingTextReplace = &agentPendingReplace{
+				Start: trig.start,
+				End:   trig.end,
+				Text:  "/orchestrator ",
+			}
+			pv.orchestratorPopoverOpen = true
+			pv.orchestratorPopoverOpenedAt = c.Now()
+			pv.composerHandle.Focus(c)
+		case agentSlashSwarm:
+			pv.pendingTextReplace = &agentPendingReplace{
+				Start: trig.start,
+				End:   trig.end,
+				Text:  "/swarm ",
 			}
 			pv.composerHandle.Focus(c)
 		case agentSlashCompact:

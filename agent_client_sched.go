@@ -197,6 +197,7 @@ func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBo
 		vb.Messages = merged
 	}
 	sv.contentSeq++
+	a.maybeAutoOpenSwarmBoardSplit(sessionID, delta.SwarmID)
 }
 
 func (a *app) agentRunMain(fn func()) {
@@ -518,6 +519,10 @@ func (a *app) agentOrchestratorEnable(sessionID, plannerSlot, executorSlot strin
 				return
 			}
 			if err == nil {
+				sv := a.agent.ensureSessionView(sessionID)
+				sv.orchestrator = out.Orchestrator.Clone()
+				sv.orchestratorSoftGateNotice = out.SoftGateNotice
+				sv.contentSeq++
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -541,6 +546,10 @@ func (a *app) agentOrchestratorDisable(sessionID string, onDone func(AgentOrches
 				return
 			}
 			if err == nil {
+				sv := a.agent.ensureSessionView(sessionID)
+				sv.orchestrator = out.Orchestrator.Clone()
+				sv.orchestratorSoftGateNotice = ""
+				sv.contentSeq++
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -564,6 +573,10 @@ func (a *app) agentOrchestratorForceReview(sessionID string, onDone func(AgentOr
 				return
 			}
 			if err == nil {
+				sv := a.agent.ensureSessionView(sessionID)
+				sv.orchestrator = out.Orchestrator.Clone()
+				sv.orchestratorSoftGateNotice = out.SoftGateNotice
+				sv.contentSeq++
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {

@@ -121,6 +121,7 @@ type settingsState struct {
 	inWindowOpen      bool
 	showCategories    bool
 	wasStacked        bool
+	profiles          executionProfilesSettingsState
 }
 
 func newSettingsState() settingsState {

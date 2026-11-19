@@ -4475,5 +4475,125 @@
       }
     }
   },
-  "composerPickerEffortAuto": "Reasoning depth is managed automatically by this model."
+  "composerPickerEffortAuto": "Reasoning depth is managed automatically by this model.",
+  "agentSlashOrchestratorDesc": "Toggle two-phase Planner and Executor relay for this session",
+  "agentSlashSwarmDesc": "Start multi-agent collaboration with a shared message board",
+  "agentGoalPauseAction": "Pause",
+  "agentGoalTurnsBudgetFmt": "{used} / {budget} turns",
+  "@agentGoalTurnsBudgetFmt": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "budget": {
+        "type": "int"
+      }
+    }
+  },
+  "agentGoalTurnsUsedFmt": "{used} turns",
+  "@agentGoalTurnsUsedFmt": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      }
+    }
+  },
+  "agentGoalPausedForBudget": "Paused at budget limit. Resume to extend or clear the goal.",
+  "schedProfilesHeading": "Execution Profiles",
+  "schedProfilesDesc": "Map built-in role slots and custom profiles to a provider, model, reasoning effort, and failover chain. All slots inherit the parent session permission mode (Full Access by default).",
+  "schedProfilesBuiltInHeading": "Built-in Slots",
+  "schedProfilesCustomHeading": "Custom Profiles",
+  "schedProfilesCustomEmpty": "No custom profiles yet.",
+  "schedProfilesAddAction": "Add Profile",
+  "schedProfilesEditAction": "Edit",
+  "schedProfilesSaveAction": "Save Profile",
+  "schedProfilesCancelAction": "Cancel",
+  "schedProfilesDeleteAction": "Delete",
+  "schedProfilesSlotInherit": "Inherit",
+  "schedProfilesSlotInheritDesc": "Use the parent session's active provider and model.",
+  "schedProfilesSlotPlanner": "Planner",
+  "schedProfilesSlotPlannerDesc": "Architecture planning, task breakdown, and final review.",
+  "schedProfilesSlotExecutor": "Executor",
+  "schedProfilesSlotExecutorDesc": "Code edits and iterative test runs.",
+  "schedProfilesSlotVerifier": "Verifier",
+  "schedProfilesSlotVerifierDesc": "Independent review and test verification.",
+  "schedProfilesSlotResearcher": "Researcher",
+  "schedProfilesSlotResearcherDesc": "Fast code search and log triage.",
+  "schedProfilesFieldID": "Profile ID",
+  "schedProfilesFieldIDPlaceholder": "e.g. fast-review",
+  "schedProfilesFieldDriver": "Engine",
+  "schedProfilesFieldProvider": "Provider instance",
+  "schedProfilesFieldModel": "Model",
+  "schedProfilesFieldModelPlaceholder": "e.g. claude-sonnet-4-5",
+  "schedProfilesFieldEffort": "Effort",
+  "schedProfilesFieldServiceTier": "Service tier",
+  "schedProfilesFieldHetero": "Prefer different vendor than author",
+  "schedProfilesFieldHeteroDesc": "Pick a reviewer from a different model vendor when verifying edits.",
+  "schedProfilesFieldFailover": "Failover chain",
+  "schedProfilesFieldFailoverPlaceholder": "Comma-separated profile IDs (e.g. executor, inherit)",
+  "schedProfilesPermissionNote": "Permissions: inherits parent session (Full Access by default; no read-only downgrade).",
+  "schedProfilesTierStandard": "Standard",
+  "schedProfilesTierFast": "Fast",
+  "schedProfilesDriverCodex": "Codex",
+  "schedProfilesDriverClaude": "Claude",
+  "schedProfilesDriverACP": "ACP",
+  "schedProfilesDriverRemote": "Remote",
+  "schedOrcCapsuleLabel": "Orchestrator",
+  "schedOrcCapsuleTooltip": "Configure two-phase Planner and Executor relay",
+  "schedOrcEnableAction": "Enable Orchestrator",
+  "schedOrcDisableAction": "Disable",
+  "schedOrcForceReviewAction": "Force Review",
+  "schedOrcPhasePlan": "Planning",
+  "schedOrcPhaseExecute": "Executing",
+  "schedOrcPhaseReview": "Plan Review",
+  "schedOrcPhaseInactive": "Off",
+  "schedOrcPopoverTitle": "Orchestrator Relay",
+  "schedOrcPopoverSubtitle": "Switch between Planner and Executor without restarting the session.",
+  "schedOrcPlannerLabel": "Planner",
+  "schedOrcExecutorLabel": "Executor",
+  "schedOrcVerifierLabel": "Verifier",
+  "schedOrcResearcherLabel": "Researcher",
+  "schedOrcSoftGateBanner": "Plan review due: executor is wrapping up before handing back to planner.",
+  "schedEventPhaseHandoff": "Phase handoff",
+  "schedEventSoftGate": "Plan review requested",
+  "schedEventHotPromote": "Promoted to plan review",
+  "schedEventFailover": "Failover switched",
+  "schedEventBudget": "Goal budget update",
+  "schedEventGeneric": "Scheduler event",
+  "schedEventDetailsShow": "Details",
+  "schedEventDetailsHide": "Hide",
+  "swarmBoardTitle": "Swarm Board",
+  "swarmBoardOpenAction": "Swarm",
+  "swarmBoardOpenTooltip": "Open Swarm Board",
+  "swarmBoardCloseTooltip": "Close Swarm Board",
+  "swarmBoardModeAdaptive": "Adaptive",
+  "swarmBoardModeStrict": "Strict",
+  "swarmBoardEndAction": "End collaboration",
+  "swarmBoardNeedsYou": "Needs you",
+  "swarmBoardWaitingCoordFmt": "Waiting on @coordinator ({members})",
+  "@swarmBoardWaitingCoordFmt": {
+    "placeholders": {
+      "members": {
+        "type": "String"
+      }
+    }
+  },
+  "swarmBoardMemberWorking": "Working",
+  "swarmBoardMemberWaiting": "Waiting",
+  "swarmBoardMemberIdle": "Idle",
+  "swarmBoardMemberDone": "Done",
+  "swarmBoardMemberStopped": "Stopped",
+  "swarmBoardMemberKilled": "Removed",
+  "swarmBoardMemberSwitchModel": "Switch model",
+  "swarmBoardMemberKill": "Remove",
+  "swarmBoardEmptyMessages": "No board messages yet.",
+  "swarmBoardJumpSeqPlaceholder": "#seq",
+  "swarmBoardJumpSeqAction": "Jump",
+  "swarmBoardJumpLatest": "Latest",
+  "swarmBoardPostPlaceholder": "Post to board (@name to wake)…",
+  "swarmBoardPostAction": "Send",
+  "swarmBoardScreenshotsTitle": "Screenshots",
+  "swarmBoardSliderBefore": "Before",
+  "swarmBoardSliderAfter": "After",
+  "swarmBoardSliderCompare": "Drag to compare"
 }

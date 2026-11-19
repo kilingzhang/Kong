@@ -310,6 +310,7 @@ func (a *app) integrationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	unavailable := false
 	a.codexBinarySettingsSection(c, p, card)
+	a.executionProfilesSettingsSection(c, p, card)
 	settingsHeading(c, p, tx.IntegrationsHeading(), false)
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.IntegrationsEnableTitle(), tx.IntegrationsEnableDesc(), func() {

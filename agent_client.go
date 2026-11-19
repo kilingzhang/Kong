@@ -200,10 +200,13 @@ type agentSessionView struct {
 	savedReqOtherText       map[string]string
 	savedReqMultiSelect     map[string]bool
 	hasSavedPaneState       bool
-	turnDiff                string
-	goal                    *agentsvc.GoalState
-	schedulerEvents         []agentsvc.SchedulerEventMeta
-	swarmBoard              *agentSwarmBoardView
+	turnDiff                   string
+	goal                       *agentsvc.GoalState
+	orchestrator               *agentsvc.OrchestratorState
+	orchestratorSoftGateNotice string
+	schedulerEvents            []agentsvc.SchedulerEventMeta
+	swarmBoard                 *agentSwarmBoardView
+	swarmBoardUI               *swarmBoardUIState
 	warnings                []string
 	modelReroute            string
 	promptSuggestion        *agentsvc.PromptSuggestion
@@ -322,8 +325,14 @@ type agentPaneView struct {
 	modelPickerFavOnly        bool
 	modelPickerScope          string
 	modelPickerStageChangedAt time.Time
-	modelPickerExpanded       bool
-	modelListOpen             bool
+	modelPickerExpanded         bool
+	modelListOpen               bool
+	orchestratorPopoverOpen     bool
+	orchestratorPopoverOpenedAt time.Time
+	orchestratorPlannerSlot     string
+	orchestratorExecutorSlot    string
+	orchestratorVerifierSlot    string
+	orchestratorResearcherSlot  string
 	lastSendAt                time.Time
 	lastRenderedEffort        string
 	prevRenderedEffort        string
@@ -6569,7 +6578,7 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 	if pv.draft != "" || agentHasSendableContent(pv) || len(sv.pendingRequests) > 0 || len(sv.queuedTurns) > 0 {
 		return ""
 	}
-	if pv.modelPickerOpen || pv.reviewPopoverOpen || pv.contextPopoverOpen || pv.creationPopoverOpen {
+	if pv.modelPickerOpen || pv.reviewPopoverOpen || pv.contextPopoverOpen || pv.creationPopoverOpen || pv.orchestratorPopoverOpen {
 		return ""
 	}
 	if sv.activeTurnID != "" || sv.status == "running" || sv.interrupted || sv.status == "interrupted" || sv.status == "error" {

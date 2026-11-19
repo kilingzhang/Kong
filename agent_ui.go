@@ -2698,6 +2698,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 						// of at the top where an active reader never sees them.
 						a.renderAgentSessionNoticesBar(c, p, tones, surf, tx, sv, sess)
 						a.renderAgentSideChatWaitingBanner(c, p, tx, blk, sess)
+						a.renderAgentOrchestratorSoftGateBanner(c, p, tones, tx, sv, sess)
 						a.renderAgentSessionGoalLine(c, p, tones, tx, blk.ID, sv, sess)
 
 						if sv.interrupted && !lastAssistantInterrupted {
@@ -3723,6 +3724,7 @@ const (
 	agentTimelineThinking agentTimelineGroupKind = iota
 	agentTimelineTools
 	agentTimelineSubagents
+	agentTimelineSchedulerEvent
 	agentTimelineText
 )
 
@@ -3957,7 +3959,7 @@ func agentTraceItemHasBody(it *agentRenderItem) bool {
 		return strings.TrimSpace(it.Text) != ""
 	case "plan":
 		return strings.TrimSpace(it.Text) != ""
-	case "command", "file_change", "mcp_tool", "web_search", "image_view", "collab", "subagent":
+	case "command", "file_change", "mcp_tool", "web_search", "image_view", "collab", "subagent", "scheduler_event":
 		return true
 	default:
 		if ok, matched := agentBatch1TraceHasBody(it); matched {
@@ -4923,6 +4925,16 @@ func buildAgentTimelineGroups(items []*agentRenderItem) []agentTimelineGroup {
 		case "subagent":
 			flushSpan()
 			subagentSpan = append(subagentSpan, it)
+		case "scheduler_event":
+			flushSpan()
+			flushSubagents()
+			groups = append(groups, agentTimelineGroup{
+				kind:       agentTimelineSchedulerEvent,
+				key:        agentItemKey(it),
+				items:      []*agentRenderItem{it},
+				running:    false,
+				durationMs: it.DurationMs,
+			})
 		case "user_input", "userInput":
 			// The answered question card is the canonical representation; the
 			// raw tool item may contain a secret answer and must never render.
@@ -5261,6 +5273,22 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 		}
 	}
 	if onlyText {
+		col.Children(func() {
+			a.renderAgentTimelineGroups(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, groups, forceGroupsOpen, false, glintProg)
+		})
+		return
+	}
+	// Scheduler events (phase handoffs, soft-gate escalations, hot promotions,
+	// failover switches, budget updates) must stay strictly interleaved in
+	// chronological order with thoughts, tools, and messages.
+	hasSchedulerEvent := false
+	for _, g := range groups {
+		if g.kind == agentTimelineSchedulerEvent {
+			hasSchedulerEvent = true
+			break
+		}
+	}
+	if hasSchedulerEvent {
 		col.Children(func() {
 			a.renderAgentTimelineGroups(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, groups, forceGroupsOpen, false, glintProg)
 		})
@@ -6135,6 +6163,11 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, t *ui.Theme, p uiPalette, 
 		return
 	case agentTimelineSubagents:
 		a.renderAgentSubagentGroup(c, t, p, tones, tx, pv, blockID, sv, traceKey, g, forceOpen)
+		return
+	case agentTimelineSchedulerEvent:
+		if len(g.items) > 0 && g.items[0] != nil {
+			a.renderAgentSchedulerEventCard(c, t, p, tones, tx, sv, blockID, g.items[0])
+		}
 		return
 	case agentTimelineTools:
 		if len(g.items) == 1 {
@@ -7404,7 +7437,7 @@ func (a *app) renderAgentUnifiedComposer(
 							}
 							if len(trigItems) > 0 {
 								chosen := trigItems[pv.composerTriggerIdx]
-								if chosen.kind == "/" && chosen.slashID != agentSlashBtw && chosen.slashID != agentSlashGoal {
+								if chosen.kind == "/" && chosen.slashID != agentSlashBtw && chosen.slashID != agentSlashGoal && chosen.slashID != agentSlashOrchestrator && chosen.slashID != agentSlashOrc && chosen.slashID != agentSlashSwarm {
 									k.SetText("")
 									pv.draft = ""
 								}
@@ -7854,6 +7887,7 @@ func (a *app) renderAgentBottomContextStrip(
 			a.agentSandboxSelect(c.Key("composer-sandbox-"+blk.ID), t, p, tones, tx, &pv.sandboxOverride, effSandbox, func(string) {
 				a.agentRememberComposerSelection(blk, pv)
 			}).Shrink(1)
+			a.renderAgentOrchestratorCapsule(c, t, p, tones, tx, blk, pv, sv, disableMotion)
 			a.renderAgentContextRingControl(c, t, p, tones, tx, blk, pv, sv, disableMotion)
 			if a.viewport.KeyboardOpen || (!a.isDesktopPlatform() && pv.composerFocused) {
 				kbH := workspaceControlSize(c, 26)

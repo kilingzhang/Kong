@@ -4016,3 +4016,142 @@ func (a *app) prepareAgentGenericCard(
 		renderBody:  renderBody,
 	}
 }
+
+func schedulerEventKindLabel(tx locales.Messages, kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "phase_handoff":
+		return tx.SchedEventPhaseHandoff()
+	case "soft_gate":
+		return tx.SchedEventSoftGate()
+	case "two_failure_escalation", "scoped_edit_promote", "hot_promote":
+		return tx.SchedEventHotPromote()
+	case "failover":
+		return tx.SchedEventFailover()
+	case "goal_paused", "goal_completed", "budget":
+		return tx.SchedEventBudget()
+	default:
+		return tx.SchedEventGeneric()
+	}
+}
+
+// renderAgentSchedulerEventCard renders a chronological 26pt collapsible card
+// for phase handoffs, soft-gate escalations, scoped_edit hot promotions,
+// failover switches, and goal budget events. Zero animation timers are armed
+// when Animation Style is Off.
+func (a *app) renderAgentSchedulerEventCard(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	sv *agentSessionView, blockID string, item *agentRenderItem,
+) {
+	if item == nil {
+		return
+	}
+	itemKey := agentItemKey(item)
+	meta := item.SchedulerEvent
+	eventKind := ""
+	title := strings.TrimSpace(item.Text)
+	detail := strings.TrimSpace(item.Output)
+	transition := ""
+	var targetSeq int64
+	if meta != nil {
+		eventKind = meta.EventKind
+		if strings.TrimSpace(meta.Title) != "" {
+			title = strings.TrimSpace(meta.Title)
+		}
+		if strings.TrimSpace(meta.Detail) != "" {
+			detail = strings.TrimSpace(meta.Detail)
+		}
+		targetSeq = meta.TargetSeq
+		if meta.FromPhase != "" && meta.ToPhase != "" {
+			transition = meta.FromPhase + " → " + meta.ToPhase
+		} else if meta.FromSlot != "" && meta.ToSlot != "" {
+			transition = meta.FromSlot + " → " + meta.ToSlot
+		} else if meta.ToPhase != "" {
+			transition = meta.ToPhase
+		} else if meta.ToSlot != "" {
+			transition = meta.ToSlot
+		}
+	}
+	if title == "" {
+		title = schedulerEventKindLabel(tx, eventKind)
+	}
+
+	accentColor := p.Accent
+	switch strings.ToLower(strings.TrimSpace(eventKind)) {
+	case "soft_gate", "two_failure_escalation", "scoped_edit_promote", "hot_promote", "goal_paused":
+		accentColor = p.Warning
+	case "failover":
+		accentColor = p.Danger
+	}
+
+	expanded := sv != nil && sv.isToolExpanded(item)
+	hasDetails := detail != "" || targetSeq > 0
+
+	wrap := ui.Column(c.Key("sched-event-card-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Gap(0)
+	wrap.Children(func() {
+		// Exact 26pt collapsible header row.
+		hdr := ui.ButtonBase(c.Key("sched-event-hdr-"+itemKey)).
+			FillWidth().MinWidth(0).Height(26).Padding(0, 8).Radius(6).
+			Background(p.SurfaceSubtle.Mix(accentColor, 0.08)).Border(1, accentColor.Alpha(0.24)).
+			Label(title)
+		if hdr.Pressed() {
+			hdr.Background(p.SurfaceSubtle.Mix(accentColor, 0.16))
+		} else if hdr.Hovered() {
+			hdr.Background(p.SurfaceSubtle.Mix(accentColor, 0.12))
+		}
+		hdr.Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).Background(accentColor).Shrink(0)
+				ui.Text(c, title).FontSize(11.5).FontWeight(500).TextColor(p.Text).
+					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				if transition != "" {
+					ui.Box(c).Padding(1, 6).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(0).Children(func() {
+						ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(accentColor).SingleLine()
+					})
+				}
+				if hasDetails {
+					toggleLabel := tx.SchedEventDetailsShow()
+					if expanded {
+						toggleLabel = tx.SchedEventDetailsHide()
+					}
+					ui.Text(c, toggleLabel).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+				}
+			})
+		})
+		if hasDetails {
+			hdr.OnClick(func() {
+				if sv != nil {
+					sv.setToolExpanded(item, !expanded)
+					a.invalidateAllWindows()
+				}
+			})
+		}
+
+		if expanded && hasDetails {
+			ui.Row(c.Key("sched-event-body-"+itemKey)).FillWidth().MinWidth(0).Padding(6, 8, 6, 10).Gap(8).Children(func() {
+				// 1pt detail rail.
+				ui.Box(c).Width(1).FillHeight().Background(accentColor.Alpha(0.45)).Shrink(0)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+					if detail != "" {
+						ui.Text(c, detail).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+					}
+					if targetSeq > 0 {
+						jumpLabel := fmt.Sprintf("#%d", targetSeq)
+						jumpBtn := ui.ButtonBase(c.Key("sched-event-jump-"+itemKey)).
+							Height(20).Padding(0, 6).Radius(4).Background(p.Accent.Alpha(0.12)).
+							Center().Label(jumpLabel)
+						jumpBtn.Children(func() {
+							ui.Text(c, jumpLabel).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+						})
+						seq := targetSeq
+						jumpBtn.OnClick(func() {
+							if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+								a.ensureSwarmBoardSplitOpen(blockID, blk.SessionID)
+								a.swarmBoardJumpToSeq(blk.SessionID, seq)
+							}
+						})
+					}
+				})
+			})
+		}
+	})
+}

@@ -23369,3 +23369,975 @@ func ComposerPickerEffortAuto() string { return In(i18n.Locale()).ComposerPicker
 func (msgs Messages) ComposerPickerEffortAuto() string {
 	return Catalog.Format(msgs.locale, "composerPickerEffortAuto", nil)
 }
+
+// AgentSlashOrchestratorDesc says "Toggle two-phase Planner and Executor relay for this session"
+// in the language the app shows.
+func AgentSlashOrchestratorDesc() string { return In(i18n.Locale()).AgentSlashOrchestratorDesc() }
+
+// AgentSlashOrchestratorDesc says "Toggle two-phase Planner and Executor relay for this session"
+// in the language of msgs.
+func (msgs Messages) AgentSlashOrchestratorDesc() string {
+	return Catalog.Format(msgs.locale, "agentSlashOrchestratorDesc", nil)
+}
+
+// AgentSlashSwarmDesc says "Start multi-agent collaboration with a shared message board"
+// in the language the app shows.
+func AgentSlashSwarmDesc() string { return In(i18n.Locale()).AgentSlashSwarmDesc() }
+
+// AgentSlashSwarmDesc says "Start multi-agent collaboration with a shared message board"
+// in the language of msgs.
+func (msgs Messages) AgentSlashSwarmDesc() string {
+	return Catalog.Format(msgs.locale, "agentSlashSwarmDesc", nil)
+}
+
+// AgentGoalPauseAction says "Pause"
+// in the language the app shows.
+func AgentGoalPauseAction() string { return In(i18n.Locale()).AgentGoalPauseAction() }
+
+// AgentGoalPauseAction says "Pause"
+// in the language of msgs.
+func (msgs Messages) AgentGoalPauseAction() string {
+	return Catalog.Format(msgs.locale, "agentGoalPauseAction", nil)
+}
+
+// AgentGoalTurnsBudgetFmt says "{used} / {budget} turns"
+// in the language the app shows.
+func AgentGoalTurnsBudgetFmt(used int, budget int) string {
+	return In(i18n.Locale()).AgentGoalTurnsBudgetFmt(used, budget)
+}
+
+// AgentGoalTurnsBudgetFmt says "{used} / {budget} turns"
+// in the language of msgs.
+func (msgs Messages) AgentGoalTurnsBudgetFmt(used int, budget int) string {
+	return Catalog.Format(msgs.locale, "agentGoalTurnsBudgetFmt", map[string]any{"used": used, "budget": budget})
+}
+
+// AgentGoalTurnsUsedFmt says "{used} turns"
+// in the language the app shows.
+func AgentGoalTurnsUsedFmt(used int) string { return In(i18n.Locale()).AgentGoalTurnsUsedFmt(used) }
+
+// AgentGoalTurnsUsedFmt says "{used} turns"
+// in the language of msgs.
+func (msgs Messages) AgentGoalTurnsUsedFmt(used int) string {
+	return Catalog.Format(msgs.locale, "agentGoalTurnsUsedFmt", map[string]any{"used": used})
+}
+
+// AgentGoalPausedForBudget says "Paused at budget limit. Resume to extend or clear the goal."
+// in the language the app shows.
+func AgentGoalPausedForBudget() string { return In(i18n.Locale()).AgentGoalPausedForBudget() }
+
+// AgentGoalPausedForBudget says "Paused at budget limit. Resume to extend or clear the goal."
+// in the language of msgs.
+func (msgs Messages) AgentGoalPausedForBudget() string {
+	return Catalog.Format(msgs.locale, "agentGoalPausedForBudget", nil)
+}
+
+// SchedProfilesHeading says "Execution Profiles"
+// in the language the app shows.
+func SchedProfilesHeading() string { return In(i18n.Locale()).SchedProfilesHeading() }
+
+// SchedProfilesHeading says "Execution Profiles"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesHeading() string {
+	return Catalog.Format(msgs.locale, "schedProfilesHeading", nil)
+}
+
+// SchedProfilesDesc says "Map built-in role slots and custom profiles to a provider, model, reasoning effort, and failover chain. All slots inh…"
+// in the language the app shows.
+func SchedProfilesDesc() string { return In(i18n.Locale()).SchedProfilesDesc() }
+
+// SchedProfilesDesc says "Map built-in role slots and custom profiles to a provider, model, reasoning effort, and failover chain. All slots inh…"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesDesc() string {
+	return Catalog.Format(msgs.locale, "schedProfilesDesc", nil)
+}
+
+// SchedProfilesBuiltInHeading says "Built-in Slots"
+// in the language the app shows.
+func SchedProfilesBuiltInHeading() string { return In(i18n.Locale()).SchedProfilesBuiltInHeading() }
+
+// SchedProfilesBuiltInHeading says "Built-in Slots"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesBuiltInHeading() string {
+	return Catalog.Format(msgs.locale, "schedProfilesBuiltInHeading", nil)
+}
+
+// SchedProfilesCustomHeading says "Custom Profiles"
+// in the language the app shows.
+func SchedProfilesCustomHeading() string { return In(i18n.Locale()).SchedProfilesCustomHeading() }
+
+// SchedProfilesCustomHeading says "Custom Profiles"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesCustomHeading() string {
+	return Catalog.Format(msgs.locale, "schedProfilesCustomHeading", nil)
+}
+
+// SchedProfilesCustomEmpty says "No custom profiles yet."
+// in the language the app shows.
+func SchedProfilesCustomEmpty() string { return In(i18n.Locale()).SchedProfilesCustomEmpty() }
+
+// SchedProfilesCustomEmpty says "No custom profiles yet."
+// in the language of msgs.
+func (msgs Messages) SchedProfilesCustomEmpty() string {
+	return Catalog.Format(msgs.locale, "schedProfilesCustomEmpty", nil)
+}
+
+// SchedProfilesAddAction says "Add Profile"
+// in the language the app shows.
+func SchedProfilesAddAction() string { return In(i18n.Locale()).SchedProfilesAddAction() }
+
+// SchedProfilesAddAction says "Add Profile"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesAddAction() string {
+	return Catalog.Format(msgs.locale, "schedProfilesAddAction", nil)
+}
+
+// SchedProfilesEditAction says "Edit"
+// in the language the app shows.
+func SchedProfilesEditAction() string { return In(i18n.Locale()).SchedProfilesEditAction() }
+
+// SchedProfilesEditAction says "Edit"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesEditAction() string {
+	return Catalog.Format(msgs.locale, "schedProfilesEditAction", nil)
+}
+
+// SchedProfilesSaveAction says "Save Profile"
+// in the language the app shows.
+func SchedProfilesSaveAction() string { return In(i18n.Locale()).SchedProfilesSaveAction() }
+
+// SchedProfilesSaveAction says "Save Profile"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSaveAction() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSaveAction", nil)
+}
+
+// SchedProfilesCancelAction says "Cancel"
+// in the language the app shows.
+func SchedProfilesCancelAction() string { return In(i18n.Locale()).SchedProfilesCancelAction() }
+
+// SchedProfilesCancelAction says "Cancel"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesCancelAction() string {
+	return Catalog.Format(msgs.locale, "schedProfilesCancelAction", nil)
+}
+
+// SchedProfilesDeleteAction says "Delete"
+// in the language the app shows.
+func SchedProfilesDeleteAction() string { return In(i18n.Locale()).SchedProfilesDeleteAction() }
+
+// SchedProfilesDeleteAction says "Delete"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesDeleteAction() string {
+	return Catalog.Format(msgs.locale, "schedProfilesDeleteAction", nil)
+}
+
+// SchedProfilesSlotInherit says "Inherit"
+// in the language the app shows.
+func SchedProfilesSlotInherit() string { return In(i18n.Locale()).SchedProfilesSlotInherit() }
+
+// SchedProfilesSlotInherit says "Inherit"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotInherit() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotInherit", nil)
+}
+
+// SchedProfilesSlotInheritDesc says "Use the parent session's active provider and model."
+// in the language the app shows.
+func SchedProfilesSlotInheritDesc() string { return In(i18n.Locale()).SchedProfilesSlotInheritDesc() }
+
+// SchedProfilesSlotInheritDesc says "Use the parent session's active provider and model."
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotInheritDesc() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotInheritDesc", nil)
+}
+
+// SchedProfilesSlotPlanner says "Planner"
+// in the language the app shows.
+func SchedProfilesSlotPlanner() string { return In(i18n.Locale()).SchedProfilesSlotPlanner() }
+
+// SchedProfilesSlotPlanner says "Planner"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotPlanner() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotPlanner", nil)
+}
+
+// SchedProfilesSlotPlannerDesc says "Architecture planning, task breakdown, and final review."
+// in the language the app shows.
+func SchedProfilesSlotPlannerDesc() string { return In(i18n.Locale()).SchedProfilesSlotPlannerDesc() }
+
+// SchedProfilesSlotPlannerDesc says "Architecture planning, task breakdown, and final review."
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotPlannerDesc() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotPlannerDesc", nil)
+}
+
+// SchedProfilesSlotExecutor says "Executor"
+// in the language the app shows.
+func SchedProfilesSlotExecutor() string { return In(i18n.Locale()).SchedProfilesSlotExecutor() }
+
+// SchedProfilesSlotExecutor says "Executor"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotExecutor() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotExecutor", nil)
+}
+
+// SchedProfilesSlotExecutorDesc says "Code edits and iterative test runs."
+// in the language the app shows.
+func SchedProfilesSlotExecutorDesc() string { return In(i18n.Locale()).SchedProfilesSlotExecutorDesc() }
+
+// SchedProfilesSlotExecutorDesc says "Code edits and iterative test runs."
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotExecutorDesc() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotExecutorDesc", nil)
+}
+
+// SchedProfilesSlotVerifier says "Verifier"
+// in the language the app shows.
+func SchedProfilesSlotVerifier() string { return In(i18n.Locale()).SchedProfilesSlotVerifier() }
+
+// SchedProfilesSlotVerifier says "Verifier"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotVerifier() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotVerifier", nil)
+}
+
+// SchedProfilesSlotVerifierDesc says "Independent review and test verification."
+// in the language the app shows.
+func SchedProfilesSlotVerifierDesc() string { return In(i18n.Locale()).SchedProfilesSlotVerifierDesc() }
+
+// SchedProfilesSlotVerifierDesc says "Independent review and test verification."
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotVerifierDesc() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotVerifierDesc", nil)
+}
+
+// SchedProfilesSlotResearcher says "Researcher"
+// in the language the app shows.
+func SchedProfilesSlotResearcher() string { return In(i18n.Locale()).SchedProfilesSlotResearcher() }
+
+// SchedProfilesSlotResearcher says "Researcher"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotResearcher() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotResearcher", nil)
+}
+
+// SchedProfilesSlotResearcherDesc says "Fast code search and log triage."
+// in the language the app shows.
+func SchedProfilesSlotResearcherDesc() string {
+	return In(i18n.Locale()).SchedProfilesSlotResearcherDesc()
+}
+
+// SchedProfilesSlotResearcherDesc says "Fast code search and log triage."
+// in the language of msgs.
+func (msgs Messages) SchedProfilesSlotResearcherDesc() string {
+	return Catalog.Format(msgs.locale, "schedProfilesSlotResearcherDesc", nil)
+}
+
+// SchedProfilesFieldID says "Profile ID"
+// in the language the app shows.
+func SchedProfilesFieldID() string { return In(i18n.Locale()).SchedProfilesFieldID() }
+
+// SchedProfilesFieldID says "Profile ID"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldID() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldID", nil)
+}
+
+// SchedProfilesFieldIDPlaceholder says "e.g. fast-review"
+// in the language the app shows.
+func SchedProfilesFieldIDPlaceholder() string {
+	return In(i18n.Locale()).SchedProfilesFieldIDPlaceholder()
+}
+
+// SchedProfilesFieldIDPlaceholder says "e.g. fast-review"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldIDPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldIDPlaceholder", nil)
+}
+
+// SchedProfilesFieldDriver says "Engine"
+// in the language the app shows.
+func SchedProfilesFieldDriver() string { return In(i18n.Locale()).SchedProfilesFieldDriver() }
+
+// SchedProfilesFieldDriver says "Engine"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldDriver() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldDriver", nil)
+}
+
+// SchedProfilesFieldProvider says "Provider instance"
+// in the language the app shows.
+func SchedProfilesFieldProvider() string { return In(i18n.Locale()).SchedProfilesFieldProvider() }
+
+// SchedProfilesFieldProvider says "Provider instance"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldProvider() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldProvider", nil)
+}
+
+// SchedProfilesFieldModel says "Model"
+// in the language the app shows.
+func SchedProfilesFieldModel() string { return In(i18n.Locale()).SchedProfilesFieldModel() }
+
+// SchedProfilesFieldModel says "Model"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldModel() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldModel", nil)
+}
+
+// SchedProfilesFieldModelPlaceholder says "e.g. claude-sonnet-4-5"
+// in the language the app shows.
+func SchedProfilesFieldModelPlaceholder() string {
+	return In(i18n.Locale()).SchedProfilesFieldModelPlaceholder()
+}
+
+// SchedProfilesFieldModelPlaceholder says "e.g. claude-sonnet-4-5"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldModelPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldModelPlaceholder", nil)
+}
+
+// SchedProfilesFieldEffort says "Effort"
+// in the language the app shows.
+func SchedProfilesFieldEffort() string { return In(i18n.Locale()).SchedProfilesFieldEffort() }
+
+// SchedProfilesFieldEffort says "Effort"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldEffort() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldEffort", nil)
+}
+
+// SchedProfilesFieldServiceTier says "Service tier"
+// in the language the app shows.
+func SchedProfilesFieldServiceTier() string { return In(i18n.Locale()).SchedProfilesFieldServiceTier() }
+
+// SchedProfilesFieldServiceTier says "Service tier"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldServiceTier() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldServiceTier", nil)
+}
+
+// SchedProfilesFieldHetero says "Prefer different vendor than author"
+// in the language the app shows.
+func SchedProfilesFieldHetero() string { return In(i18n.Locale()).SchedProfilesFieldHetero() }
+
+// SchedProfilesFieldHetero says "Prefer different vendor than author"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldHetero() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldHetero", nil)
+}
+
+// SchedProfilesFieldHeteroDesc says "Pick a reviewer from a different model vendor when verifying edits."
+// in the language the app shows.
+func SchedProfilesFieldHeteroDesc() string { return In(i18n.Locale()).SchedProfilesFieldHeteroDesc() }
+
+// SchedProfilesFieldHeteroDesc says "Pick a reviewer from a different model vendor when verifying edits."
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldHeteroDesc() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldHeteroDesc", nil)
+}
+
+// SchedProfilesFieldFailover says "Failover chain"
+// in the language the app shows.
+func SchedProfilesFieldFailover() string { return In(i18n.Locale()).SchedProfilesFieldFailover() }
+
+// SchedProfilesFieldFailover says "Failover chain"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldFailover() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldFailover", nil)
+}
+
+// SchedProfilesFieldFailoverPlaceholder says "Comma-separated profile IDs (e.g. executor, inherit)"
+// in the language the app shows.
+func SchedProfilesFieldFailoverPlaceholder() string {
+	return In(i18n.Locale()).SchedProfilesFieldFailoverPlaceholder()
+}
+
+// SchedProfilesFieldFailoverPlaceholder says "Comma-separated profile IDs (e.g. executor, inherit)"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesFieldFailoverPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedProfilesFieldFailoverPlaceholder", nil)
+}
+
+// SchedProfilesPermissionNote says "Permissions: inherits parent session (Full Access by default; no read-only downgrade)."
+// in the language the app shows.
+func SchedProfilesPermissionNote() string { return In(i18n.Locale()).SchedProfilesPermissionNote() }
+
+// SchedProfilesPermissionNote says "Permissions: inherits parent session (Full Access by default; no read-only downgrade)."
+// in the language of msgs.
+func (msgs Messages) SchedProfilesPermissionNote() string {
+	return Catalog.Format(msgs.locale, "schedProfilesPermissionNote", nil)
+}
+
+// SchedProfilesTierStandard says "Standard"
+// in the language the app shows.
+func SchedProfilesTierStandard() string { return In(i18n.Locale()).SchedProfilesTierStandard() }
+
+// SchedProfilesTierStandard says "Standard"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesTierStandard() string {
+	return Catalog.Format(msgs.locale, "schedProfilesTierStandard", nil)
+}
+
+// SchedProfilesTierFast says "Fast"
+// in the language the app shows.
+func SchedProfilesTierFast() string { return In(i18n.Locale()).SchedProfilesTierFast() }
+
+// SchedProfilesTierFast says "Fast"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesTierFast() string {
+	return Catalog.Format(msgs.locale, "schedProfilesTierFast", nil)
+}
+
+// SchedProfilesDriverCodex says "Codex"
+// in the language the app shows.
+func SchedProfilesDriverCodex() string { return In(i18n.Locale()).SchedProfilesDriverCodex() }
+
+// SchedProfilesDriverCodex says "Codex"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesDriverCodex() string {
+	return Catalog.Format(msgs.locale, "schedProfilesDriverCodex", nil)
+}
+
+// SchedProfilesDriverClaude says "Claude"
+// in the language the app shows.
+func SchedProfilesDriverClaude() string { return In(i18n.Locale()).SchedProfilesDriverClaude() }
+
+// SchedProfilesDriverClaude says "Claude"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesDriverClaude() string {
+	return Catalog.Format(msgs.locale, "schedProfilesDriverClaude", nil)
+}
+
+// SchedProfilesDriverACP says "ACP"
+// in the language the app shows.
+func SchedProfilesDriverACP() string { return In(i18n.Locale()).SchedProfilesDriverACP() }
+
+// SchedProfilesDriverACP says "ACP"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesDriverACP() string {
+	return Catalog.Format(msgs.locale, "schedProfilesDriverACP", nil)
+}
+
+// SchedProfilesDriverRemote says "Remote"
+// in the language the app shows.
+func SchedProfilesDriverRemote() string { return In(i18n.Locale()).SchedProfilesDriverRemote() }
+
+// SchedProfilesDriverRemote says "Remote"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesDriverRemote() string {
+	return Catalog.Format(msgs.locale, "schedProfilesDriverRemote", nil)
+}
+
+// SchedOrcCapsuleLabel says "Orchestrator"
+// in the language the app shows.
+func SchedOrcCapsuleLabel() string { return In(i18n.Locale()).SchedOrcCapsuleLabel() }
+
+// SchedOrcCapsuleLabel says "Orchestrator"
+// in the language of msgs.
+func (msgs Messages) SchedOrcCapsuleLabel() string {
+	return Catalog.Format(msgs.locale, "schedOrcCapsuleLabel", nil)
+}
+
+// SchedOrcCapsuleTooltip says "Configure two-phase Planner and Executor relay"
+// in the language the app shows.
+func SchedOrcCapsuleTooltip() string { return In(i18n.Locale()).SchedOrcCapsuleTooltip() }
+
+// SchedOrcCapsuleTooltip says "Configure two-phase Planner and Executor relay"
+// in the language of msgs.
+func (msgs Messages) SchedOrcCapsuleTooltip() string {
+	return Catalog.Format(msgs.locale, "schedOrcCapsuleTooltip", nil)
+}
+
+// SchedOrcEnableAction says "Enable Orchestrator"
+// in the language the app shows.
+func SchedOrcEnableAction() string { return In(i18n.Locale()).SchedOrcEnableAction() }
+
+// SchedOrcEnableAction says "Enable Orchestrator"
+// in the language of msgs.
+func (msgs Messages) SchedOrcEnableAction() string {
+	return Catalog.Format(msgs.locale, "schedOrcEnableAction", nil)
+}
+
+// SchedOrcDisableAction says "Disable"
+// in the language the app shows.
+func SchedOrcDisableAction() string { return In(i18n.Locale()).SchedOrcDisableAction() }
+
+// SchedOrcDisableAction says "Disable"
+// in the language of msgs.
+func (msgs Messages) SchedOrcDisableAction() string {
+	return Catalog.Format(msgs.locale, "schedOrcDisableAction", nil)
+}
+
+// SchedOrcForceReviewAction says "Force Review"
+// in the language the app shows.
+func SchedOrcForceReviewAction() string { return In(i18n.Locale()).SchedOrcForceReviewAction() }
+
+// SchedOrcForceReviewAction says "Force Review"
+// in the language of msgs.
+func (msgs Messages) SchedOrcForceReviewAction() string {
+	return Catalog.Format(msgs.locale, "schedOrcForceReviewAction", nil)
+}
+
+// SchedOrcPhasePlan says "Planning"
+// in the language the app shows.
+func SchedOrcPhasePlan() string { return In(i18n.Locale()).SchedOrcPhasePlan() }
+
+// SchedOrcPhasePlan says "Planning"
+// in the language of msgs.
+func (msgs Messages) SchedOrcPhasePlan() string {
+	return Catalog.Format(msgs.locale, "schedOrcPhasePlan", nil)
+}
+
+// SchedOrcPhaseExecute says "Executing"
+// in the language the app shows.
+func SchedOrcPhaseExecute() string { return In(i18n.Locale()).SchedOrcPhaseExecute() }
+
+// SchedOrcPhaseExecute says "Executing"
+// in the language of msgs.
+func (msgs Messages) SchedOrcPhaseExecute() string {
+	return Catalog.Format(msgs.locale, "schedOrcPhaseExecute", nil)
+}
+
+// SchedOrcPhaseReview says "Plan Review"
+// in the language the app shows.
+func SchedOrcPhaseReview() string { return In(i18n.Locale()).SchedOrcPhaseReview() }
+
+// SchedOrcPhaseReview says "Plan Review"
+// in the language of msgs.
+func (msgs Messages) SchedOrcPhaseReview() string {
+	return Catalog.Format(msgs.locale, "schedOrcPhaseReview", nil)
+}
+
+// SchedOrcPhaseInactive says "Off"
+// in the language the app shows.
+func SchedOrcPhaseInactive() string { return In(i18n.Locale()).SchedOrcPhaseInactive() }
+
+// SchedOrcPhaseInactive says "Off"
+// in the language of msgs.
+func (msgs Messages) SchedOrcPhaseInactive() string {
+	return Catalog.Format(msgs.locale, "schedOrcPhaseInactive", nil)
+}
+
+// SchedOrcPopoverTitle says "Orchestrator Relay"
+// in the language the app shows.
+func SchedOrcPopoverTitle() string { return In(i18n.Locale()).SchedOrcPopoverTitle() }
+
+// SchedOrcPopoverTitle says "Orchestrator Relay"
+// in the language of msgs.
+func (msgs Messages) SchedOrcPopoverTitle() string {
+	return Catalog.Format(msgs.locale, "schedOrcPopoverTitle", nil)
+}
+
+// SchedOrcPopoverSubtitle says "Switch between Planner and Executor without restarting the session."
+// in the language the app shows.
+func SchedOrcPopoverSubtitle() string { return In(i18n.Locale()).SchedOrcPopoverSubtitle() }
+
+// SchedOrcPopoverSubtitle says "Switch between Planner and Executor without restarting the session."
+// in the language of msgs.
+func (msgs Messages) SchedOrcPopoverSubtitle() string {
+	return Catalog.Format(msgs.locale, "schedOrcPopoverSubtitle", nil)
+}
+
+// SchedOrcPlannerLabel says "Planner"
+// in the language the app shows.
+func SchedOrcPlannerLabel() string { return In(i18n.Locale()).SchedOrcPlannerLabel() }
+
+// SchedOrcPlannerLabel says "Planner"
+// in the language of msgs.
+func (msgs Messages) SchedOrcPlannerLabel() string {
+	return Catalog.Format(msgs.locale, "schedOrcPlannerLabel", nil)
+}
+
+// SchedOrcExecutorLabel says "Executor"
+// in the language the app shows.
+func SchedOrcExecutorLabel() string { return In(i18n.Locale()).SchedOrcExecutorLabel() }
+
+// SchedOrcExecutorLabel says "Executor"
+// in the language of msgs.
+func (msgs Messages) SchedOrcExecutorLabel() string {
+	return Catalog.Format(msgs.locale, "schedOrcExecutorLabel", nil)
+}
+
+// SchedOrcVerifierLabel says "Verifier"
+// in the language the app shows.
+func SchedOrcVerifierLabel() string { return In(i18n.Locale()).SchedOrcVerifierLabel() }
+
+// SchedOrcVerifierLabel says "Verifier"
+// in the language of msgs.
+func (msgs Messages) SchedOrcVerifierLabel() string {
+	return Catalog.Format(msgs.locale, "schedOrcVerifierLabel", nil)
+}
+
+// SchedOrcResearcherLabel says "Researcher"
+// in the language the app shows.
+func SchedOrcResearcherLabel() string { return In(i18n.Locale()).SchedOrcResearcherLabel() }
+
+// SchedOrcResearcherLabel says "Researcher"
+// in the language of msgs.
+func (msgs Messages) SchedOrcResearcherLabel() string {
+	return Catalog.Format(msgs.locale, "schedOrcResearcherLabel", nil)
+}
+
+// SchedOrcSoftGateBanner says "Plan review due: executor is wrapping up before handing back to planner."
+// in the language the app shows.
+func SchedOrcSoftGateBanner() string { return In(i18n.Locale()).SchedOrcSoftGateBanner() }
+
+// SchedOrcSoftGateBanner says "Plan review due: executor is wrapping up before handing back to planner."
+// in the language of msgs.
+func (msgs Messages) SchedOrcSoftGateBanner() string {
+	return Catalog.Format(msgs.locale, "schedOrcSoftGateBanner", nil)
+}
+
+// SchedEventPhaseHandoff says "Phase handoff"
+// in the language the app shows.
+func SchedEventPhaseHandoff() string { return In(i18n.Locale()).SchedEventPhaseHandoff() }
+
+// SchedEventPhaseHandoff says "Phase handoff"
+// in the language of msgs.
+func (msgs Messages) SchedEventPhaseHandoff() string {
+	return Catalog.Format(msgs.locale, "schedEventPhaseHandoff", nil)
+}
+
+// SchedEventSoftGate says "Plan review requested"
+// in the language the app shows.
+func SchedEventSoftGate() string { return In(i18n.Locale()).SchedEventSoftGate() }
+
+// SchedEventSoftGate says "Plan review requested"
+// in the language of msgs.
+func (msgs Messages) SchedEventSoftGate() string {
+	return Catalog.Format(msgs.locale, "schedEventSoftGate", nil)
+}
+
+// SchedEventHotPromote says "Promoted to plan review"
+// in the language the app shows.
+func SchedEventHotPromote() string { return In(i18n.Locale()).SchedEventHotPromote() }
+
+// SchedEventHotPromote says "Promoted to plan review"
+// in the language of msgs.
+func (msgs Messages) SchedEventHotPromote() string {
+	return Catalog.Format(msgs.locale, "schedEventHotPromote", nil)
+}
+
+// SchedEventFailover says "Failover switched"
+// in the language the app shows.
+func SchedEventFailover() string { return In(i18n.Locale()).SchedEventFailover() }
+
+// SchedEventFailover says "Failover switched"
+// in the language of msgs.
+func (msgs Messages) SchedEventFailover() string {
+	return Catalog.Format(msgs.locale, "schedEventFailover", nil)
+}
+
+// SchedEventBudget says "Goal budget update"
+// in the language the app shows.
+func SchedEventBudget() string { return In(i18n.Locale()).SchedEventBudget() }
+
+// SchedEventBudget says "Goal budget update"
+// in the language of msgs.
+func (msgs Messages) SchedEventBudget() string {
+	return Catalog.Format(msgs.locale, "schedEventBudget", nil)
+}
+
+// SchedEventGeneric says "Scheduler event"
+// in the language the app shows.
+func SchedEventGeneric() string { return In(i18n.Locale()).SchedEventGeneric() }
+
+// SchedEventGeneric says "Scheduler event"
+// in the language of msgs.
+func (msgs Messages) SchedEventGeneric() string {
+	return Catalog.Format(msgs.locale, "schedEventGeneric", nil)
+}
+
+// SchedEventDetailsShow says "Details"
+// in the language the app shows.
+func SchedEventDetailsShow() string { return In(i18n.Locale()).SchedEventDetailsShow() }
+
+// SchedEventDetailsShow says "Details"
+// in the language of msgs.
+func (msgs Messages) SchedEventDetailsShow() string {
+	return Catalog.Format(msgs.locale, "schedEventDetailsShow", nil)
+}
+
+// SchedEventDetailsHide says "Hide"
+// in the language the app shows.
+func SchedEventDetailsHide() string { return In(i18n.Locale()).SchedEventDetailsHide() }
+
+// SchedEventDetailsHide says "Hide"
+// in the language of msgs.
+func (msgs Messages) SchedEventDetailsHide() string {
+	return Catalog.Format(msgs.locale, "schedEventDetailsHide", nil)
+}
+
+// SwarmBoardTitle says "Swarm Board"
+// in the language the app shows.
+func SwarmBoardTitle() string { return In(i18n.Locale()).SwarmBoardTitle() }
+
+// SwarmBoardTitle says "Swarm Board"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardTitle() string {
+	return Catalog.Format(msgs.locale, "swarmBoardTitle", nil)
+}
+
+// SwarmBoardOpenAction says "Swarm"
+// in the language the app shows.
+func SwarmBoardOpenAction() string { return In(i18n.Locale()).SwarmBoardOpenAction() }
+
+// SwarmBoardOpenAction says "Swarm"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardOpenAction() string {
+	return Catalog.Format(msgs.locale, "swarmBoardOpenAction", nil)
+}
+
+// SwarmBoardOpenTooltip says "Open Swarm Board"
+// in the language the app shows.
+func SwarmBoardOpenTooltip() string { return In(i18n.Locale()).SwarmBoardOpenTooltip() }
+
+// SwarmBoardOpenTooltip says "Open Swarm Board"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardOpenTooltip() string {
+	return Catalog.Format(msgs.locale, "swarmBoardOpenTooltip", nil)
+}
+
+// SwarmBoardCloseTooltip says "Close Swarm Board"
+// in the language the app shows.
+func SwarmBoardCloseTooltip() string { return In(i18n.Locale()).SwarmBoardCloseTooltip() }
+
+// SwarmBoardCloseTooltip says "Close Swarm Board"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardCloseTooltip() string {
+	return Catalog.Format(msgs.locale, "swarmBoardCloseTooltip", nil)
+}
+
+// SwarmBoardModeAdaptive says "Adaptive"
+// in the language the app shows.
+func SwarmBoardModeAdaptive() string { return In(i18n.Locale()).SwarmBoardModeAdaptive() }
+
+// SwarmBoardModeAdaptive says "Adaptive"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardModeAdaptive() string {
+	return Catalog.Format(msgs.locale, "swarmBoardModeAdaptive", nil)
+}
+
+// SwarmBoardModeStrict says "Strict"
+// in the language the app shows.
+func SwarmBoardModeStrict() string { return In(i18n.Locale()).SwarmBoardModeStrict() }
+
+// SwarmBoardModeStrict says "Strict"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardModeStrict() string {
+	return Catalog.Format(msgs.locale, "swarmBoardModeStrict", nil)
+}
+
+// SwarmBoardEndAction says "End collaboration"
+// in the language the app shows.
+func SwarmBoardEndAction() string { return In(i18n.Locale()).SwarmBoardEndAction() }
+
+// SwarmBoardEndAction says "End collaboration"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardEndAction() string {
+	return Catalog.Format(msgs.locale, "swarmBoardEndAction", nil)
+}
+
+// SwarmBoardNeedsYou says "Needs you"
+// in the language the app shows.
+func SwarmBoardNeedsYou() string { return In(i18n.Locale()).SwarmBoardNeedsYou() }
+
+// SwarmBoardNeedsYou says "Needs you"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardNeedsYou() string {
+	return Catalog.Format(msgs.locale, "swarmBoardNeedsYou", nil)
+}
+
+// SwarmBoardWaitingCoordFmt says "Waiting on @coordinator ({members})"
+// in the language the app shows.
+func SwarmBoardWaitingCoordFmt(members string) string {
+	return In(i18n.Locale()).SwarmBoardWaitingCoordFmt(members)
+}
+
+// SwarmBoardWaitingCoordFmt says "Waiting on @coordinator ({members})"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardWaitingCoordFmt(members string) string {
+	return Catalog.Format(msgs.locale, "swarmBoardWaitingCoordFmt", map[string]any{"members": members})
+}
+
+// SwarmBoardMemberWorking says "Working"
+// in the language the app shows.
+func SwarmBoardMemberWorking() string { return In(i18n.Locale()).SwarmBoardMemberWorking() }
+
+// SwarmBoardMemberWorking says "Working"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardMemberWorking() string {
+	return Catalog.Format(msgs.locale, "swarmBoardMemberWorking", nil)
+}
+
+// SwarmBoardMemberWaiting says "Waiting"
+// in the language the app shows.
+func SwarmBoardMemberWaiting() string { return In(i18n.Locale()).SwarmBoardMemberWaiting() }
+
+// SwarmBoardMemberWaiting says "Waiting"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardMemberWaiting() string {
+	return Catalog.Format(msgs.locale, "swarmBoardMemberWaiting", nil)
+}
+
+// SwarmBoardMemberIdle says "Idle"
+// in the language the app shows.
+func SwarmBoardMemberIdle() string { return In(i18n.Locale()).SwarmBoardMemberIdle() }
+
+// SwarmBoardMemberIdle says "Idle"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardMemberIdle() string {
+	return Catalog.Format(msgs.locale, "swarmBoardMemberIdle", nil)
+}
+
+// SwarmBoardMemberDone says "Done"
+// in the language the app shows.
+func SwarmBoardMemberDone() string { return In(i18n.Locale()).SwarmBoardMemberDone() }
+
+// SwarmBoardMemberDone says "Done"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardMemberDone() string {
+	return Catalog.Format(msgs.locale, "swarmBoardMemberDone", nil)
+}
+
+// SwarmBoardMemberStopped says "Stopped"
+// in the language the app shows.
+func SwarmBoardMemberStopped() string { return In(i18n.Locale()).SwarmBoardMemberStopped() }
+
+// SwarmBoardMemberStopped says "Stopped"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardMemberStopped() string {
+	return Catalog.Format(msgs.locale, "swarmBoardMemberStopped", nil)
+}
+
+// SwarmBoardMemberKilled says "Removed"
+// in the language the app shows.
+func SwarmBoardMemberKilled() string { return In(i18n.Locale()).SwarmBoardMemberKilled() }
+
+// SwarmBoardMemberKilled says "Removed"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardMemberKilled() string {
+	return Catalog.Format(msgs.locale, "swarmBoardMemberKilled", nil)
+}
+
+// SwarmBoardMemberSwitchModel says "Switch model"
+// in the language the app shows.
+func SwarmBoardMemberSwitchModel() string { return In(i18n.Locale()).SwarmBoardMemberSwitchModel() }
+
+// SwarmBoardMemberSwitchModel says "Switch model"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardMemberSwitchModel() string {
+	return Catalog.Format(msgs.locale, "swarmBoardMemberSwitchModel", nil)
+}
+
+// SwarmBoardMemberKill says "Remove"
+// in the language the app shows.
+func SwarmBoardMemberKill() string { return In(i18n.Locale()).SwarmBoardMemberKill() }
+
+// SwarmBoardMemberKill says "Remove"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardMemberKill() string {
+	return Catalog.Format(msgs.locale, "swarmBoardMemberKill", nil)
+}
+
+// SwarmBoardEmptyMessages says "No board messages yet."
+// in the language the app shows.
+func SwarmBoardEmptyMessages() string { return In(i18n.Locale()).SwarmBoardEmptyMessages() }
+
+// SwarmBoardEmptyMessages says "No board messages yet."
+// in the language of msgs.
+func (msgs Messages) SwarmBoardEmptyMessages() string {
+	return Catalog.Format(msgs.locale, "swarmBoardEmptyMessages", nil)
+}
+
+// SwarmBoardJumpSeqPlaceholder says "#seq"
+// in the language the app shows.
+func SwarmBoardJumpSeqPlaceholder() string { return In(i18n.Locale()).SwarmBoardJumpSeqPlaceholder() }
+
+// SwarmBoardJumpSeqPlaceholder says "#seq"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardJumpSeqPlaceholder() string {
+	return Catalog.Format(msgs.locale, "swarmBoardJumpSeqPlaceholder", nil)
+}
+
+// SwarmBoardJumpSeqAction says "Jump"
+// in the language the app shows.
+func SwarmBoardJumpSeqAction() string { return In(i18n.Locale()).SwarmBoardJumpSeqAction() }
+
+// SwarmBoardJumpSeqAction says "Jump"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardJumpSeqAction() string {
+	return Catalog.Format(msgs.locale, "swarmBoardJumpSeqAction", nil)
+}
+
+// SwarmBoardJumpLatest says "Latest"
+// in the language the app shows.
+func SwarmBoardJumpLatest() string { return In(i18n.Locale()).SwarmBoardJumpLatest() }
+
+// SwarmBoardJumpLatest says "Latest"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardJumpLatest() string {
+	return Catalog.Format(msgs.locale, "swarmBoardJumpLatest", nil)
+}
+
+// SwarmBoardPostPlaceholder says "Post to board (@name to wake)…"
+// in the language the app shows.
+func SwarmBoardPostPlaceholder() string { return In(i18n.Locale()).SwarmBoardPostPlaceholder() }
+
+// SwarmBoardPostPlaceholder says "Post to board (@name to wake)…"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardPostPlaceholder() string {
+	return Catalog.Format(msgs.locale, "swarmBoardPostPlaceholder", nil)
+}
+
+// SwarmBoardPostAction says "Send"
+// in the language the app shows.
+func SwarmBoardPostAction() string { return In(i18n.Locale()).SwarmBoardPostAction() }
+
+// SwarmBoardPostAction says "Send"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardPostAction() string {
+	return Catalog.Format(msgs.locale, "swarmBoardPostAction", nil)
+}
+
+// SwarmBoardScreenshotsTitle says "Screenshots"
+// in the language the app shows.
+func SwarmBoardScreenshotsTitle() string { return In(i18n.Locale()).SwarmBoardScreenshotsTitle() }
+
+// SwarmBoardScreenshotsTitle says "Screenshots"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardScreenshotsTitle() string {
+	return Catalog.Format(msgs.locale, "swarmBoardScreenshotsTitle", nil)
+}
+
+// SwarmBoardSliderBefore says "Before"
+// in the language the app shows.
+func SwarmBoardSliderBefore() string { return In(i18n.Locale()).SwarmBoardSliderBefore() }
+
+// SwarmBoardSliderBefore says "Before"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardSliderBefore() string {
+	return Catalog.Format(msgs.locale, "swarmBoardSliderBefore", nil)
+}
+
+// SwarmBoardSliderAfter says "After"
+// in the language the app shows.
+func SwarmBoardSliderAfter() string { return In(i18n.Locale()).SwarmBoardSliderAfter() }
+
+// SwarmBoardSliderAfter says "After"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardSliderAfter() string {
+	return Catalog.Format(msgs.locale, "swarmBoardSliderAfter", nil)
+}
+
+// SwarmBoardSliderCompare says "Drag to compare"
+// in the language the app shows.
+func SwarmBoardSliderCompare() string { return In(i18n.Locale()).SwarmBoardSliderCompare() }
+
+// SwarmBoardSliderCompare says "Drag to compare"
+// in the language of msgs.
+func (msgs Messages) SwarmBoardSliderCompare() string {
+	return Catalog.Format(msgs.locale, "swarmBoardSliderCompare", nil)
+}

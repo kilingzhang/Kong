@@ -1644,6 +1644,14 @@ func (a *app) agentSubmitOrSteer(blockID, prompt string) {
 		a.agentStartSideChatFromComposer(blockID, prompt, sidePrompt)
 		return
 	}
+	if orcAction, ok := parseAgentOrchestratorCommand(prompt); ok {
+		a.handleAgentOrchestratorCommand(blockID, orcAction)
+		return
+	}
+	if swarmAction, swarmGoal, swarmMode, ok := parseAgentSwarmCommand(prompt); ok {
+		a.handleAgentSwarmCommand(blockID, swarmAction, swarmGoal, swarmMode)
+		return
+	}
 	pv := a.agent.ensurePaneView(blockID)
 	if blk.SessionID != "" {
 		if sess, hasSess := a.agentFindSession(blk.SessionID); hasSess && sess.IsProviderNativeSubagent() {

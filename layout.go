@@ -21,6 +21,7 @@ const (
 	blockKindFilePreview = "file-preview"
 	blockKindTerminal    = "terminal"
 	blockKindExplorer    = "explorer"
+	blockKindSwarmBoard  = "swarm-board"
 
 	layerKindTiled    = "tiled"
 	layerKindFloating = "floating"
@@ -1750,6 +1751,9 @@ func (a *app) blockTitle(tx locales.Messages, blk *UIBlock) string {
 	if blk != nil && blk.Kind == blockKindTerminal {
 		return a.terminalBlockTitle(tx, blk)
 	}
+	if blk != nil && blk.Kind == blockKindSwarmBoard {
+		return tx.SwarmBoardTitle()
+	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
 			if title := strings.TrimSpace(sess.Title); title != "" {
@@ -1782,6 +1786,9 @@ func (a *app) blockIcon(blk *UIBlock) iconRef {
 	}
 	if blk != nil && blk.Kind == blockKindTerminal {
 		return terminalIcon
+	}
+	if blk != nil && blk.Kind == blockKindSwarmBoard {
+		return agentCollabIcon
 	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
@@ -2374,6 +2381,11 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 									addAction(headerActionTone, "split-sidechat-"+blk.ID, agentSideChatIcon, sideChatTip, func() {
 										a.agentStartSideChat(blk.ID, "")
 									})
+									if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.swarmBoard != nil {
+										addAction(headerActionTone, "open-swarm-board-"+blk.ID, agentCollabIcon, tx.SwarmBoardOpenTooltip(), func() {
+											a.ensureSwarmBoardSplitOpen(blk.ID, blk.SessionID)
+										})
+									}
 								}
 							}
 							if isTiled && (leafW <= 0 || leafW >= 280) && explorerRoom(470) {
@@ -2399,6 +2411,9 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 							}
 							if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
 								addAction(headerActionTone, "close-"+blk.ID, closeIcon, tx.LayoutClosePane(), func() {
+									if blk.Kind == blockKindSwarmBoard {
+										a.closeSwarmBoardBlock(blk)
+									}
 									wl.closeBlock(blk.ID)
 									a.syncAgentAttachments()
 									a.recordWorkspaceNav()
@@ -2529,6 +2544,8 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 			a.renderExplorerBlock(c, t, p, m, blk, fadeContent)
 		case blockKindTerminal:
 			a.renderTerminalBlock(c, t, p, m, blk, fadeContent)
+		case blockKindSwarmBoard:
+			a.renderSwarmBoardBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		default:
 			a.renderAgentChatBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		}
