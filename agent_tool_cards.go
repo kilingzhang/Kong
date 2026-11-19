@@ -4052,6 +4052,20 @@ func (a *app) renderAgentSchedulerEventCard(
 	detail := strings.TrimSpace(item.Output)
 	transition := ""
 	var targetSeq int64
+	formatSchedToken := func(tok string) string {
+		switch strings.ToLower(strings.TrimSpace(tok)) {
+		case "plan":
+			return tx.SchedOrcPhasePlan()
+		case "execute":
+			return tx.SchedOrcPhaseExecute()
+		case "plan_review":
+			return tx.SchedOrcPhaseReview()
+		case agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor, agentsvc.ProfileSlotVerifier, agentsvc.ProfileSlotResearcher, agentsvc.ProfileSlotInherit:
+			return executionProfileSlotTitle(tx, tok)
+		default:
+			return tok
+		}
+	}
 	if meta != nil {
 		eventKind = meta.EventKind
 		if strings.TrimSpace(meta.Title) != "" {
@@ -4062,13 +4076,13 @@ func (a *app) renderAgentSchedulerEventCard(
 		}
 		targetSeq = meta.TargetSeq
 		if meta.FromPhase != "" && meta.ToPhase != "" {
-			transition = meta.FromPhase + " → " + meta.ToPhase
+			transition = formatSchedToken(meta.FromPhase) + " → " + formatSchedToken(meta.ToPhase)
 		} else if meta.FromSlot != "" && meta.ToSlot != "" {
-			transition = meta.FromSlot + " → " + meta.ToSlot
+			transition = formatSchedToken(meta.FromSlot) + " → " + formatSchedToken(meta.ToSlot)
 		} else if meta.ToPhase != "" {
-			transition = meta.ToPhase
+			transition = formatSchedToken(meta.ToPhase)
 		} else if meta.ToSlot != "" {
-			transition = meta.ToSlot
+			transition = formatSchedToken(meta.ToSlot)
 		}
 	}
 	if title == "" {
@@ -4086,34 +4100,34 @@ func (a *app) renderAgentSchedulerEventCard(
 	expanded := sv != nil && sv.isToolExpanded(item)
 	hasDetails := detail != "" || targetSeq > 0
 
-	wrap := ui.Column(c.Key("sched-event-card-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Gap(0)
+	wrap := ui.Column(c.Key("sched-event-card-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Gap(0).Padding(2, 0)
 	wrap.Children(func() {
-		// Exact 26pt collapsible header row.
+		// Exact 26pt collapsible header row matching Kong's restrained timeline rhythm.
 		hdr := ui.ButtonBase(c.Key("sched-event-hdr-"+itemKey)).
-			FillWidth().MinWidth(0).Height(26).Padding(0, 8).Radius(6).
-			Background(p.SurfaceSubtle.Mix(accentColor, 0.08)).Border(1, accentColor.Alpha(0.24)).
+			FillWidth().MinWidth(0).Height(26).Padding(0, 9).Radius(7).
+			Background(p.Text.Alpha(0.035)).Border(1, p.Border).
 			Label(title)
 		if hdr.Pressed() {
-			hdr.Background(p.SurfaceSubtle.Mix(accentColor, 0.16))
+			hdr.Background(p.Text.Alpha(0.08))
 		} else if hdr.Hovered() {
-			hdr.Background(p.SurfaceSubtle.Mix(accentColor, 0.12))
+			hdr.Background(p.Text.Alpha(0.06))
 		}
 		hdr.Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(6, 6).Radius(3).Background(accentColor).Shrink(0)
-				ui.Text(c, title).FontSize(11.5).FontWeight(500).TextColor(p.Text).
+				ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				if transition != "" {
-					ui.Box(c).Padding(1, 6).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(0).Children(func() {
+					ui.Box(c).Padding(1.5, 6.5).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(0).Children(func() {
 						ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(accentColor).SingleLine()
 					})
 				}
 				if hasDetails {
-					toggleLabel := tx.SchedEventDetailsShow()
 					if expanded {
-						toggleLabel = tx.SchedEventDetailsHide()
+						profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+					} else {
+						profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
 					}
-					ui.Text(c, toggleLabel).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}
 			})
 		})

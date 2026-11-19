@@ -149,56 +149,79 @@ func (a *app) renderAgentSessionGoalLine(
 		return
 	}
 
-	bannerBg := p.SurfaceSubtle.Mix(p.Accent, 0.06)
+	bannerBg := p.Text.Alpha(0.035)
 	bannerBorder := p.Border
+	iconTone := p.Accent
 	if presentation.pausedForBudget {
-		bannerBg = p.Warning.Alpha(0.10)
-		bannerBorder = p.Warning.Alpha(0.35)
+		bannerBg = p.Warning.Alpha(0.09)
+		bannerBorder = p.Warning.Alpha(0.32)
+		iconTone = p.Warning
+	}
+
+	goalPillBtn := func(key, label string, primary bool, onClick func()) {
+		btn := ui.ButtonBase(c.Key(key)).Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).Label(label)
+		if primary {
+			bg := p.Accent.Alpha(0.16)
+			if btn.Pressed() {
+				bg = p.Accent.Alpha(0.28)
+			} else if btn.Hovered() {
+				bg = p.Accent.Alpha(0.22)
+			}
+			btn.Background(bg).Border(1, p.Accent.Alpha(0.35))
+		} else {
+			bg := p.Text.Alpha(0.06)
+			if btn.Pressed() {
+				bg = p.Text.Alpha(0.14)
+			} else if btn.Hovered() {
+				bg = p.Text.Alpha(0.10)
+			}
+			btn.Background(bg).Border(1, p.Border)
+		}
+		fg := tones.Secondary
+		if primary {
+			fg = p.Accent
+		}
+		btn.Children(func() {
+			ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+		}).OnClick(onClick)
 	}
 
 	card := ui.Column(c.Key("session-goal-now-"+sess.ID)).FillWidth().MinWidth(0).
-		Padding(8, 10).Gap(6).Radius(8).
+		Padding(9, 12).Gap(7).Radius(9).
 		Background(bannerBg).Border(1, bannerBorder)
 	card.Children(func() {
-		ui.Row(c.Key("session-goal-hdr-"+sess.ID)).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		// Row 1: Goal icon + full-width objective + crisp pill action buttons.
+		ui.Row(c.Key("session-goal-hdr-"+sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(uiIconSize, uiIconSize).Center().Shrink(0).Children(func() {
-				agentGoalIcon.standardView(c, tones.Secondary)
+				agentGoalIcon.standardView(c, iconTone)
 			})
-			title := presentation.title
-			if presentation.usage != "" {
-				title += " · " + presentation.usage
-			}
-			ui.Text(c, title).FontSize(max(11.5, a.contentFontSize()-1.5)).FontWeight(600).
-				TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0)
-			ui.Text(c, presentation.objective).FontSize(max(11.5, a.contentFontSize()-1.5)).
-				TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Text(c, presentation.objective).FontSize(max(12, a.contentFontSize()-1)).FontWeight(500).
+				TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
-			if presentation.canPause {
-				pauseBtn := agentGoalInlineAction(c, p, "goal-pause-"+sess.ID, tx.AgentGoalPauseAction(), p.Text)
-				pauseBtn.OnClick(func() {
-					a.triggerAgentGoalPause(sess.ID, sv)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if presentation.canPause {
+					goalPillBtn("goal-pause-"+sess.ID, tx.AgentGoalPauseAction(), false, func() {
+						a.triggerAgentGoalPause(sess.ID, sv)
+					})
+				}
+				if presentation.canResume && (!working || presentation.status == "paused" || presentation.pausedForBudget) {
+					goalPillBtn("goal-resume-"+sess.ID, tx.AgentGoalResumeAction(), true, func() {
+						a.triggerAgentGoalResume(blockID, sess.ID, sv)
+					})
+				}
+				goalPillBtn("goal-clear-now-"+sess.ID, tx.AgentGoalClearAction(), false, func() {
+					a.triggerAgentGoalClear(blockID, sess.ID, sv)
 				})
-				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).Shrink(0)
-			}
-			if presentation.canResume && (!working || presentation.status == "paused" || presentation.pausedForBudget) {
-				resumeBtn := agentGoalInlineAction(c, p, "goal-resume-"+sess.ID, tx.AgentGoalResumeAction(), p.Accent)
-				resumeBtn.OnClick(func() {
-					a.triggerAgentGoalResume(blockID, sess.ID, sv)
-				})
-				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).Shrink(0)
-			}
-			clr := agentGoalInlineAction(c, p, "goal-clear-now-"+sess.ID, tx.AgentGoalClearAction(), tones.Secondary)
-			clr.OnClick(func() {
-				a.triggerAgentGoalClear(blockID, sess.ID, sv)
 			})
 		})
 
+		// Row 2: Budget progress bar.
 		if presentation.hasBudget {
 			fillColor := p.Accent
 			if presentation.pausedForBudget || presentation.progress >= 0.9 {
 				fillColor = p.Warning
 			}
-			track := ui.Box(c.Key("session-goal-bar-"+sess.ID)).FillWidth().Height(4).Radius(2).
+			track := ui.Box(c.Key("session-goal-bar-"+sess.ID)).FillWidth().Height(3).Radius(1.5).
 				Background(p.Text.Alpha(0.08))
 			track.Draw(func(pt *ui.Painter, r ui.Rect) {
 				if r.W <= 0 || r.H <= 0 {
@@ -206,15 +229,28 @@ func (a *app) renderAgentSessionGoalLine(
 				}
 				fillW := r.W * presentation.progress
 				if fillW > 0 {
-					pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, fillColor, 2)
+					pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, fillColor, 1.5)
 				}
 			})
 		}
 
-		if presentation.pausedForBudget {
-			ui.Text(c, tx.AgentGoalPausedForBudget()).FontSize(11.5).
-				TextColor(p.Warning).SingleLine().Ellipsis("…")
-		}
+		// Row 3: Status & tabular metrics + paused notice.
+		ui.Row(c.Key("session-goal-meta-"+sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			metaText := presentation.title
+			if presentation.usage != "" {
+				metaText += " · " + presentation.usage
+			}
+			metaColor := tones.Secondary
+			if presentation.pausedForBudget {
+				metaColor = p.Warning
+			}
+			ui.Text(c, metaText).FontSize(11).FontFeatures("tnum").
+				TextColor(metaColor).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			if presentation.pausedForBudget {
+				ui.Text(c, tx.AgentGoalPausedForBudget()).FontSize(11).
+					TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Shrink(1)
+			}
+		})
 	})
 }
 

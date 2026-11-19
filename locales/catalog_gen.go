@@ -5960,86 +5960,24 @@ func (msgs Messages) NotifOpenSettings() string {
 	return Catalog.Format(msgs.locale, "notifOpenSettings", nil)
 }
 
-// IntegrationsHeading says "Coding Agents"
+// NotifTestTitle says "Test notification"
 // in the language the app shows.
-func IntegrationsHeading() string { return In(i18n.Locale()).IntegrationsHeading() }
+func NotifTestTitle() string { return In(i18n.Locale()).NotifTestTitle() }
 
-// IntegrationsHeading says "Coding Agents"
+// NotifTestTitle says "Test notification"
 // in the language of msgs.
-func (msgs Messages) IntegrationsHeading() string {
-	return Catalog.Format(msgs.locale, "integrationsHeading", nil)
+func (msgs Messages) NotifTestTitle() string {
+	return Catalog.Format(msgs.locale, "notifTestTitle", nil)
 }
 
-// IntegrationsEnableTitle says "Integrate with available agents"
+// NotifTestBody says "System notifications are working."
 // in the language the app shows.
-func IntegrationsEnableTitle() string { return In(i18n.Locale()).IntegrationsEnableTitle() }
+func NotifTestBody() string { return In(i18n.Locale()).NotifTestBody() }
 
-// IntegrationsEnableTitle says "Integrate with available agents"
+// NotifTestBody says "System notifications are working."
 // in the language of msgs.
-func (msgs Messages) IntegrationsEnableTitle() string {
-	return Catalog.Format(msgs.locale, "integrationsEnableTitle", nil)
-}
-
-// IntegrationsEnableDesc says "Unavailable: Kong does not have agent connections yet."
-// in the language the app shows.
-func IntegrationsEnableDesc() string { return In(i18n.Locale()).IntegrationsEnableDesc() }
-
-// IntegrationsEnableDesc says "Unavailable: Kong does not have agent connections yet."
-// in the language of msgs.
-func (msgs Messages) IntegrationsEnableDesc() string {
-	return Catalog.Format(msgs.locale, "integrationsEnableDesc", nil)
-}
-
-// IntegrationsEnableFooter says "Connect coding agents to report their status and activity."
-// in the language the app shows.
-func IntegrationsEnableFooter() string { return In(i18n.Locale()).IntegrationsEnableFooter() }
-
-// IntegrationsEnableFooter says "Connect coding agents to report their status and activity."
-// in the language of msgs.
-func (msgs Messages) IntegrationsEnableFooter() string {
-	return Catalog.Format(msgs.locale, "integrationsEnableFooter", nil)
-}
-
-// IntegrationsBehaviorHeading says "Agent Behavior"
-// in the language the app shows.
-func IntegrationsBehaviorHeading() string { return In(i18n.Locale()).IntegrationsBehaviorHeading() }
-
-// IntegrationsBehaviorHeading says "Agent Behavior"
-// in the language of msgs.
-func (msgs Messages) IntegrationsBehaviorHeading() string {
-	return Catalog.Format(msgs.locale, "integrationsBehaviorHeading", nil)
-}
-
-// IntegrationsNameSessionsTitle says "Let agents name sessions"
-// in the language the app shows.
-func IntegrationsNameSessionsTitle() string { return In(i18n.Locale()).IntegrationsNameSessionsTitle() }
-
-// IntegrationsNameSessionsTitle says "Let agents name sessions"
-// in the language of msgs.
-func (msgs Messages) IntegrationsNameSessionsTitle() string {
-	return Catalog.Format(msgs.locale, "integrationsNameSessionsTitle", nil)
-}
-
-// IntegrationsNameSessionsDesc says "Unavailable: Kong does not have agent sessions yet."
-// in the language the app shows.
-func IntegrationsNameSessionsDesc() string { return In(i18n.Locale()).IntegrationsNameSessionsDesc() }
-
-// IntegrationsNameSessionsDesc says "Unavailable: Kong does not have agent sessions yet."
-// in the language of msgs.
-func (msgs Messages) IntegrationsNameSessionsDesc() string {
-	return Catalog.Format(msgs.locale, "integrationsNameSessionsDesc", nil)
-}
-
-// IntegrationsNameSessionsFooter says "Changes apply to new agent sessions."
-// in the language the app shows.
-func IntegrationsNameSessionsFooter() string {
-	return In(i18n.Locale()).IntegrationsNameSessionsFooter()
-}
-
-// IntegrationsNameSessionsFooter says "Changes apply to new agent sessions."
-// in the language of msgs.
-func (msgs Messages) IntegrationsNameSessionsFooter() string {
-	return Catalog.Format(msgs.locale, "integrationsNameSessionsFooter", nil)
+func (msgs Messages) NotifTestBody() string {
+	return Catalog.Format(msgs.locale, "notifTestBody", nil)
 }
 
 // ServerStopped says "Stopped"
@@ -23562,11 +23500,11 @@ func (msgs Messages) SchedProfilesSlotPlanner() string {
 	return Catalog.Format(msgs.locale, "schedProfilesSlotPlanner", nil)
 }
 
-// SchedProfilesSlotPlannerDesc says "Architecture planning, task breakdown, and final review."
+// SchedProfilesSlotPlannerDesc says "Plan work, split tasks, and review."
 // in the language the app shows.
 func SchedProfilesSlotPlannerDesc() string { return In(i18n.Locale()).SchedProfilesSlotPlannerDesc() }
 
-// SchedProfilesSlotPlannerDesc says "Architecture planning, task breakdown, and final review."
+// SchedProfilesSlotPlannerDesc says "Plan work, split tasks, and review."
 // in the language of msgs.
 func (msgs Messages) SchedProfilesSlotPlannerDesc() string {
 	return Catalog.Format(msgs.locale, "schedProfilesSlotPlannerDesc", nil)
@@ -23602,11 +23540,11 @@ func (msgs Messages) SchedProfilesSlotVerifier() string {
 	return Catalog.Format(msgs.locale, "schedProfilesSlotVerifier", nil)
 }
 
-// SchedProfilesSlotVerifierDesc says "Independent review and test verification."
+// SchedProfilesSlotVerifierDesc says "Independent code review and testing."
 // in the language the app shows.
 func SchedProfilesSlotVerifierDesc() string { return In(i18n.Locale()).SchedProfilesSlotVerifierDesc() }
 
-// SchedProfilesSlotVerifierDesc says "Independent review and test verification."
+// SchedProfilesSlotVerifierDesc says "Independent code review and testing."
 // in the language of msgs.
 func (msgs Messages) SchedProfilesSlotVerifierDesc() string {
 	return Catalog.Format(msgs.locale, "schedProfilesSlotVerifierDesc", nil)

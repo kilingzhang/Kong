@@ -52,7 +52,7 @@ func (a *app) renderAgentOrchestratorCapsule(
 		if executorSlot == "" {
 			executorSlot = agentsvc.ProfileSlotExecutor
 		}
-		label = plannerSlot + " ⇄ " + executorSlot + " · " + orchestratorPhaseLabel(tx, orc)
+		label = executionProfileSlotTitle(tx, plannerSlot) + " ⇄ " + executionProfileSlotTitle(tx, executorSlot) + " · " + orchestratorPhaseLabel(tx, orc)
 	}
 
 	ctrlH := workspaceControlSize(c, 26)
@@ -62,7 +62,7 @@ func (a *app) renderAgentOrchestratorCapsule(
 	if compact {
 		btn.Width(ctrlH)
 	} else {
-		btn.Padding(0, 8)
+		btn.Padding(0, 9)
 	}
 
 	if active {
@@ -77,11 +77,11 @@ func (a *app) renderAgentOrchestratorCapsule(
 
 	btn.Children(func() {
 		ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			dotColor := tones.Tertiary
+			iconColor := tones.Secondary
 			if active {
-				dotColor = p.Accent
+				iconColor = p.Accent
 			}
-			ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
+			agentPlanRunIcon.standardView(c, iconColor).Shrink(0)
 			if !compact {
 				textColor := tones.Secondary
 				weight := 400
@@ -142,60 +142,47 @@ func (a *app) renderAgentOrchestratorPopover(
 	orc := a.effectiveSessionOrchestrator(sv, sess)
 	active := orc != nil && orc.Enabled
 	profiles := a.executionProfilesList()
-	slotIDs := make([]string, 0, len(profiles))
-	for _, prof := range profiles {
-		slotIDs = append(slotIDs, prof.ID)
-	}
 
 	pop := ui.Popover(c.Key("orchestrator-popover-"+blk.ID), anchor, &pv.orchestratorPopoverOpen, func() {
 		ui.Column(c).FillWidth().Gap(10).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
+			ui.Column(c).FillWidth().Gap(3).Children(func() {
 				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.SchedOrcPopoverTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-					badgeBg := p.Text.Alpha(0.08)
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						agentPlanRunIcon.standardView(c, p.Accent).Shrink(0)
+						ui.Text(c, tx.SchedOrcPopoverTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
+					})
+					badgeBg := p.Text.Alpha(0.07)
 					badgeFg := tones.Secondary
 					if active {
 						badgeBg = p.Accent.Alpha(0.15)
 						badgeFg = p.Accent
 					}
-					ui.Box(c).Padding(2, 6).Radius(4).Background(badgeBg).Children(func() {
-						ui.Text(c, orchestratorPhaseLabel(tx, orc)).FontSize(11).FontWeight(500).TextColor(badgeFg).SingleLine()
+					ui.Box(c).Padding(2, 7).Radius(99).Background(badgeBg).Children(func() {
+						ui.Text(c, orchestratorPhaseLabel(tx, orc)).FontSize(10.5).FontWeight(500).TextColor(badgeFg).SingleLine()
 					})
 				})
 				ui.Text(c, tx.SchedOrcPopoverSubtitle()).FontSize(11.5).TextColor(tones.Secondary)
 			})
 
+			slotOptions := make([]selectOption, 0, len(profiles))
+			for _, prof := range profiles {
+				optLabel := executionProfileSlotTitle(tx, prof.ID)
+				if m := strings.TrimSpace(prof.Model); m != "" {
+					optLabel += " · " + m
+				}
+				slotOptions = append(slotOptions, selectOption{Value: prof.ID, Label: optLabel})
+			}
+
 			renderSlotRow := func(keySuffix, label string, current *string, onPick func(string)) {
-				ui.Column(c.Key("orc-slot-row-"+keySuffix+"-"+blk.ID)).FillWidth().Gap(4).Children(func() {
-					ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
-					ui.Row(c).FillWidth().Gap(4).Wrap().Children(func() {
-						for _, id := range slotIDs {
-							selected := strings.EqualFold(*current, id)
-							chip := ui.ButtonBase(c.Key("orc-slot-"+keySuffix+"-"+id+"-"+blk.ID)).
-								Height(22).Padding(0, 8).Radius(5).Center().Label(id).AccessSelected(selected)
-							if selected {
-								chip.Background(p.Accent.Alpha(0.18)).Border(1, p.Accent.Alpha(0.45))
-							} else if chip.Hovered() {
-								chip.Background(p.Hover).Border(1, p.Border)
-							} else {
-								chip.Border(1, p.Border)
+				ui.Row(c.Key("orc-slot-row-"+keySuffix+"-"+blk.ID)).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text).Width(82).SingleLine()
+					settingsSelect(c.Key("orc-slot-select-"+keySuffix+"-"+blk.ID), current, slotOptions).
+						Grow(1).MinWidth(180).Label(label).
+						OnChange(func() {
+							if onPick != nil {
+								onPick(*current)
 							}
-							chip.Children(func() {
-								col := p.Text
-								if selected {
-									col = p.Accent
-								}
-								ui.Text(c, id).FontSize(11).TextColor(col).SingleLine()
-							})
-							picked := id
-							chip.OnClick(func() {
-								*current = picked
-								if onPick != nil {
-									onPick(picked)
-								}
-							})
-						}
-					})
+						})
 				})
 			}
 
@@ -216,25 +203,19 @@ func (a *app) renderAgentOrchestratorPopover(
 				a.applyOrchestratorRoleSlotOverride(agentsvc.ProfileSlotResearcher, picked)
 			})
 
-			ui.Row(c.Key("orc-popover-actions-"+blk.ID)).FillWidth().Gap(6).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
+			ui.Box(c).FillWidth().Height(1).Background(p.Border)
+			ui.Row(c.Key("orc-popover-actions-"+blk.ID)).FillWidth().Gap(8).Justify(ui.End).Padding(2, 0, 0, 0).Children(func() {
 				if active {
-					forceBtn := ui.Button(c.Key("orc-force-review-"+blk.ID), tx.SchedOrcForceReviewAction()).
-						Height(26).Padding(0, 10).Radius(6).FontSize(12)
-					forceBtn.OnClick(func() {
+					settingsButton(c, "orc-force-review-"+blk.ID, p, tx.SchedOrcForceReviewAction()).OnClick(func() {
 						a.triggerOrchestratorForceReview(sess.ID, sv)
 						pv.orchestratorPopoverOpen = false
 					})
-
-					disableBtn := ui.Button(c.Key("orc-disable-"+blk.ID), tx.SchedOrcDisableAction()).
-						Height(26).Padding(0, 10).Radius(6).FontSize(12)
-					disableBtn.OnClick(func() {
+					settingsDangerButton(c, "orc-disable-"+blk.ID, p, tx.SchedOrcDisableAction()).OnClick(func() {
 						a.triggerOrchestratorDisable(sess.ID, sv)
 						pv.orchestratorPopoverOpen = false
 					})
 				} else {
-					enableBtn := ui.Button(c.Key("orc-enable-"+blk.ID), tx.SchedOrcEnableAction()).
-						Height(26).Padding(0, 10).Radius(6).FontSize(12)
-					enableBtn.OnClick(func() {
+					settingsPrimaryButton(c, "orc-enable-"+blk.ID, p, tx.SchedOrcEnableAction()).OnClick(func() {
 						a.triggerOrchestratorEnable(sess.ID, sv, pv.orchestratorPlannerSlot, pv.orchestratorExecutorSlot)
 						pv.orchestratorPopoverOpen = false
 					})
@@ -242,8 +223,9 @@ func (a *app) renderAgentOrchestratorPopover(
 			})
 		})
 	})
-	pop.Label(tx.SchedOrcPopoverTitle()).Width(320).Padding(12).Radius(12).
+	pop.Label(tx.SchedOrcPopoverTitle()).Width(336).Padding(14).Radius(12).
 		Background(p.SurfaceRaised).Border(1, p.Border).
+		Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24)).
 		AttachTo(anchor, ui.AnchorTop, ui.AnchorBottom).Margin(0, 0, 6, 0)
 
 	if !disableMotion && !pv.orchestratorPopoverOpenedAt.IsZero() {

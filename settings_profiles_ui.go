@@ -32,6 +32,8 @@ type executionProfilesSettingsState struct {
 	draftAppendPrompt  string
 	draftHetero        bool
 	draftFailover      string
+	draftEffortSeg     int
+	draftTierSeg       int
 	statusError        string
 }
 
@@ -257,10 +259,8 @@ func (a *app) profileModelOptions(tx locales.Messages, driver, currentModel stri
 		for _, opt := range a.agentModelSelectOptions(tx) {
 			add(opt.Value, opt.Label)
 		}
-		if len(opts) <= 1 {
-			add("gpt-5.4", "GPT-5.4")
-			add("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark")
-		}
+		add("gpt-5.4", "GPT-5.4")
+		add("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark")
 	case agentsvc.DriverClaude:
 		add("", tx.AgentModelDefault())
 		add("claude-opus-4-6", "Claude Opus 4.6")
@@ -473,7 +473,7 @@ func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.M
 			driverOpts := profileDriverOptions(tx)
 			profCopyForDriver := prof.Clone()
 			settingsSelect(c.Key("profile-inline-driver-"+prof.ID), &driverVal, driverOpts).
-				Width(98).Label(title + " " + tx.SchedProfilesFieldDriver()).
+				Width(92).Label(title + " " + tx.SchedProfilesFieldDriver()).
 				OnChange(func() {
 					if strings.EqualFold(driverVal, profCopyForDriver.Driver) {
 						return
@@ -497,7 +497,7 @@ func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.M
 			modelOpts := a.profileModelOptions(tx, driverVal, modelVal)
 			profCopyForModel := prof.Clone()
 			settingsSelect(c.Key("profile-inline-model-"+prof.ID), &modelVal, modelOpts).
-				Width(168).Label(title + " " + tx.SchedProfilesFieldModel()).
+				Width(182).Label(title + " " + tx.SchedProfilesFieldModel()).
 				OnChange(func() {
 					if modelVal == profCopyForModel.Model {
 						return
@@ -591,35 +591,35 @@ func (a *app) renderExecutionProfileEditor(c *ui.Context, p uiPalette, tx locale
 			xhighLabel,
 			agentEffortLabel(tx, "max"),
 		}
-		effortIdx := 0
+		ps.draftEffortSeg = 0
 		for i, v := range effortVals {
 			if strings.EqualFold(ps.draftEffort, v) {
-				effortIdx = i
+				ps.draftEffortSeg = i
 				break
 			}
 		}
 		ui.Row(c.Key("profile-edit-effort-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.SchedProfilesFieldEffort()).FontSize(12).TextColor(p.Muted).Width(116)
-			a.segmented(c.Key("profile-effort-seg"), &effortIdx, effortLabels...).
+			a.segmented(c.Key("profile-effort-seg"), &ps.draftEffortSeg, effortLabels...).
 				Grow(1).Label(tx.SchedProfilesFieldEffort()).
 				OnChange(func() {
-					if effortIdx >= 0 && effortIdx < len(effortVals) {
-						ps.draftEffort = effortVals[effortIdx]
+					if ps.draftEffortSeg >= 0 && ps.draftEffortSeg < len(effortVals) {
+						ps.draftEffort = effortVals[ps.draftEffortSeg]
 					}
 				})
 		})
 
 		// Service Tier native segmented control.
-		tierIdx := 0
+		ps.draftTierSeg = 0
 		if strings.EqualFold(ps.draftServiceTier, "fast") {
-			tierIdx = 1
+			ps.draftTierSeg = 1
 		}
 		ui.Row(c.Key("profile-edit-tier-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.SchedProfilesFieldServiceTier()).FontSize(12).TextColor(p.Muted).Width(116)
-			a.segmented(c.Key("profile-tier-seg"), &tierIdx, tx.SchedProfilesTierStandard(), tx.SchedProfilesTierFast()).
+			a.segmented(c.Key("profile-tier-seg"), &ps.draftTierSeg, tx.SchedProfilesTierStandard(), tx.SchedProfilesTierFast()).
 				Width(200).Label(tx.SchedProfilesFieldServiceTier()).
 				OnChange(func() {
-					if tierIdx == 1 {
+					if ps.draftTierSeg == 1 {
 						ps.draftServiceTier = "fast"
 					} else {
 						ps.draftServiceTier = "standard"
@@ -627,16 +627,26 @@ func (a *app) renderExecutionProfileEditor(c *ui.Context, p uiPalette, tx locale
 				})
 		})
 
-		// Interactive Failover Chain chips (click to add/remove in order).
+		// Interactive Failover Chain chips (ordered: active sequence 1, 2, ... first, then remaining candidates).
 		activeFailover := parseFailoverChainInput(ps.draftFailover)
+		orderedCands := make([]string, 0, len(allProfiles))
+		for _, id := range activeFailover {
+			if !strings.EqualFold(id, ps.editingID) && !strings.EqualFold(id, agentsvc.ProfileSlotInherit) {
+				orderedCands = append(orderedCands, id)
+			}
+		}
+		for _, cand := range allProfiles {
+			if strings.EqualFold(cand.ID, ps.editingID) || strings.EqualFold(cand.ID, agentsvc.ProfileSlotInherit) {
+				continue
+			}
+			if !slices.Contains(orderedCands, cand.ID) {
+				orderedCands = append(orderedCands, cand.ID)
+			}
+		}
 		ui.Row(c.Key("profile-edit-failover-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.SchedProfilesFieldFailover()).FontSize(12).TextColor(p.Muted).Width(116)
 			ui.Row(c.Key("profile-failover-chips")).Gap(6).Wrap().Grow(1).MinWidth(0).Children(func() {
-				for _, cand := range allProfiles {
-					if strings.EqualFold(cand.ID, ps.editingID) || strings.EqualFold(cand.ID, agentsvc.ProfileSlotInherit) {
-						continue
-					}
-					cid := cand.ID
+				for _, cid := range orderedCands {
 					pos := slices.Index(activeFailover, cid)
 					selected := pos >= 0
 					chipLabel := executionProfileSlotTitle(tx, cid)

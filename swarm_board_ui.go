@@ -29,6 +29,7 @@ type swarmBoardUIState struct {
 	lastContentSeq      uint64
 	lastMaxY            float32
 	lastRenderedScrollY float32
+	modeSeg             int
 	jumpSeqInput        string
 	highlightSeq        int64
 	pendingJumpSeq      int64
@@ -571,52 +572,27 @@ func (a *app) renderSwarmBoardBlock(
 				})
 			})
 
-			ui.Row(c.Key("swarm-mode-row-"+blk.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c).Gap(4).Children(func() {
-					modes := []struct {
-						id    string
-						label string
-					}{
-						{"adaptive", tx.SwarmBoardModeAdaptive()},
-						{"strict", tx.SwarmBoardModeStrict()},
-					}
-					for _, md := range modes {
-						active := mode == md.id
-						mb := ui.ButtonBase(c.Key("swarm-mode-"+md.id+"-"+blk.ID)).
-							Height(22).Padding(0, 8).Radius(5).Center().Label(md.label).AccessSelected(active)
-						if active {
-							mb.Background(p.Accent.Alpha(0.16)).Border(1, p.Accent.Alpha(0.45))
-						} else if mb.Hovered() {
-							mb.Background(p.Hover).Border(1, p.Border)
+			ui.Row(c.Key("swarm-mode-row-"+blk.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				st.modeSeg = 0
+				if mode == "strict" {
+					st.modeSeg = 1
+				}
+				a.segmented(c.Key("swarm-mode-seg-"+blk.ID), &st.modeSeg, tx.SwarmBoardModeAdaptive(), tx.SwarmBoardModeStrict()).
+					Width(156).Label(tx.SwarmBoardTitle()).
+					OnChange(func() {
+						if st.modeSeg == 1 {
+							a.triggerSwarmSetMode(sessID, "strict")
 						} else {
-							mb.Border(1, p.Border)
+							a.triggerSwarmSetMode(sessID, "adaptive")
 						}
-						mb.Children(func() {
-							col := tones.Secondary
-							if active {
-								col = p.Accent
-							}
-							ui.Text(c, md.label).FontSize(11).FontWeight(500).TextColor(col).SingleLine()
-						})
-						targetMode := md.id
-						mb.OnClick(func() {
-							a.triggerSwarmSetMode(sessID, targetMode)
-						})
-					}
-				})
+					})
 
 				// #seq jump input.
 				ui.Row(c.Key("swarm-seq-jump-"+blk.ID)).Gap(4).AlignItems(ui.Center).Children(func() {
 					ui.TextInput(c.Key("swarm-seq-input-"+blk.ID), &st.jumpSeqInput).
 						Placeholder(tx.SwarmBoardJumpSeqPlaceholder()).
-						Width(64).Height(22).FontSize(11).Radius(5)
-					jumpBtn := ui.ButtonBase(c.Key("swarm-seq-go-"+blk.ID)).
-						Height(22).Padding(0, 7).Radius(5).Center().
-						Border(1, p.Border).Label(tx.SwarmBoardJumpSeqAction())
-					jumpBtn.Children(func() {
-						ui.Text(c, tx.SwarmBoardJumpSeqAction()).FontSize(11).TextColor(p.Text).SingleLine()
-					})
-					jumpBtn.OnClick(func() {
+						Width(64).Height(26).FontSize(11.5).Radius(6)
+					settingsButton(c, "swarm-seq-go-"+blk.ID, p, tx.SwarmBoardJumpSeqAction()).OnClick(func() {
 						raw := strings.TrimPrefix(strings.TrimSpace(st.jumpSeqInput), "#")
 						if seq, err := strconv.ParseInt(raw, 10, 64); err == nil && seq > 0 {
 							a.swarmBoardJumpToSeq(sessID, seq)
@@ -679,69 +655,127 @@ func (a *app) renderSwarmBoardBlock(
 	})
 }
 
+func swarmArchetypeLabel(tx locales.Messages, archetype string) string {
+	switch strings.ToLower(strings.TrimSpace(archetype)) {
+	case "research":
+		return tx.SchedProfilesSlotResearcher()
+	case "scoped_edit":
+		return tx.SchedProfilesSlotExecutor()
+	case "complex_module":
+		return tx.SchedProfilesSlotPlanner() + " · " + tx.SchedProfilesSlotExecutor()
+	case "verify":
+		return tx.SchedProfilesSlotVerifier()
+	default:
+		return strings.TrimSpace(archetype)
+	}
+}
+
+func swarmStatusColors(p uiPalette, tones agentTones, status string) (ui.Color, ui.Color) {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "working":
+		return p.Success, p.Success.Alpha(0.14)
+	case "waiting", "waiting_on_coordinator":
+		return p.Warning, p.Warning.Alpha(0.14)
+	case "needs_you":
+		return p.Danger, p.Danger.Alpha(0.14)
+	case "done":
+		return p.Accent, p.Accent.Alpha(0.14)
+	default:
+		return tones.Secondary, p.Text.Alpha(0.07)
+	}
+}
+
+func stripSwarmScreenshotLines(raw string) (string, []string) {
+	lines := strings.Split(raw, "\n")
+	kept := make([]string, 0, len(lines))
+	var captions []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(strings.ToLower(trimmed), "screenshot:") {
+			rest := strings.TrimSpace(trimmed[len("screenshot:"):])
+			caption := rest
+			if _, capPart, ok := strings.Cut(rest, "|"); ok && strings.TrimSpace(capPart) != "" {
+				caption = strings.TrimSpace(capPart)
+			}
+			if caption != "" {
+				captions = append(captions, caption)
+			}
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n")), captions
+}
+
 func (a *app) renderSwarmRosterBar(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
 	blk *UIBlock, sessID string, vb *agentSwarmBoardView, st *swarmBoardUIState, disableMotion bool,
 ) {
 	profiles := a.executionProfilesList()
-	ui.Row(c.Key("swarm-roster-"+blk.ID)).FillWidth().Padding(8, 10).Gap(6).Wrap().Children(func() {
+	ui.Column(c.Key("swarm-roster-"+blk.ID)).FillWidth().Padding(6, 12, 8, 12).Gap(5).Children(func() {
 		for _, member := range vb.Members {
 			m := member
+			statusFg, statusBg := swarmStatusColors(p, tones, m.DerivedStatus)
 			card := ui.Row(c.Key("swarm-member-"+m.Name+"-"+blk.ID)).
-				Padding(5, 8).Radius(8).Gap(6).AlignItems(ui.Center).
-				Background(p.SurfaceSubtle.Mix(p.Text, 0.03)).Border(1, p.Border)
+				FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
+				Background(p.Text.Alpha(0.03)).Border(1, p.Border)
 			card.Children(func() {
 				renderSwarmMemberPixelSprite(c, 22, t.Dark, p, m.Role, m.Archetype, m.DerivedStatus, disableMotion)
-				ui.Column(c).Gap(1).MinWidth(0).Children(func() {
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "@"+m.Name).FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine()
-						ui.Text(c, swarmMemberStatusLabel(tx, m.DerivedStatus)).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+						ui.Text(c, "@"+m.Name).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+						ui.Box(c).Padding(1, 6).Radius(99).Background(statusBg).Shrink(0).Children(func() {
+							ui.Text(c, swarmMemberStatusLabel(tx, m.DerivedStatus)).FontSize(10).FontWeight(500).TextColor(statusFg).SingleLine()
+						})
 					})
 					meta := m.Profile.Model
 					if meta == "" {
 						meta = m.Profile.ID
 					}
-					if m.Archetype != "" {
+					if arch := swarmArchetypeLabel(tx, m.Archetype); arch != "" {
 						if meta != "" {
-							meta = m.Archetype + " · " + meta
+							meta = arch + " · " + meta
 						} else {
-							meta = m.Archetype
+							meta = arch
 						}
 					}
 					if meta != "" {
-						ui.Text(c, meta).FontSize(10).TextColor(tones.Tertiary).SingleLine()
+						ui.Text(c, meta).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
 					}
 				})
 
 				if !strings.EqualFold(m.Role, "coordinator") && !strings.EqualFold(m.DerivedStatus, "killed") {
-					switchBtn := ui.ButtonBase(c.Key("swarm-member-model-"+m.Name+"-"+blk.ID)).
-						Height(20).Padding(0, 5).Radius(4).Center().Border(1, p.Border).
-						Label(tx.SwarmBoardMemberSwitchModel()).Tooltip(tx.SwarmBoardMemberSwitchModel())
-					switchBtn.Children(func() {
-						ui.Text(c, tx.SwarmBoardMemberSwitchModel()).FontSize(10).TextColor(tones.Secondary).SingleLine()
-					})
-					switchBtn.OnClick(func() {
-						// Cycle to next registered profile slot cleanly.
-						if len(profiles) > 0 {
-							nextIdx := 0
-							for i, pr := range profiles {
-								if pr.ID == m.Profile.ID {
-									nextIdx = (i + 1) % len(profiles)
-									break
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+						switchBtn := ui.ButtonBase(c.Key("swarm-member-model-"+m.Name+"-"+blk.ID)).
+							Height(22).Padding(0, 7).Radius(5).Center().
+							Background(p.Text.Alpha(0.05)).Border(1, p.Border).
+							Label(tx.SwarmBoardMemberSwitchModel()).Tooltip(tx.SwarmBoardMemberSwitchModel())
+						switchBtn.Children(func() {
+							ui.Text(c, tx.SwarmBoardMemberSwitchModel()).FontSize(10.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+						})
+						switchBtn.OnClick(func() {
+							if len(profiles) > 0 {
+								nextIdx := 0
+								for i, pr := range profiles {
+									if pr.ID == m.Profile.ID {
+										nextIdx = (i + 1) % len(profiles)
+										break
+									}
 								}
+								a.triggerSwarmMemberModel(sessID, m.Name, profiles[nextIdx].ID)
 							}
-							a.triggerSwarmMemberModel(sessID, m.Name, profiles[nextIdx].ID)
-						}
-					})
+						})
 
-					killBtn := ui.ButtonBase(c.Key("swarm-member-kill-"+m.Name+"-"+blk.ID)).
-						Height(20).Padding(0, 5).Radius(4).Center().Border(1, p.Danger.Alpha(0.3)).
-						Label(tx.SwarmBoardMemberKill()).Tooltip(tx.SwarmBoardMemberKill())
-					killBtn.Children(func() {
-						ui.Text(c, tx.SwarmBoardMemberKill()).FontSize(10).TextColor(p.Danger).SingleLine()
-					})
-					killBtn.OnClick(func() {
-						a.triggerSwarmMemberKill(sessID, m.Name)
+						killBtn := ui.ButtonBase(c.Key("swarm-member-kill-"+m.Name+"-"+blk.ID)).
+							Height(22).Padding(0, 7).Radius(5).Center().
+							Background(p.Danger.Alpha(0.10)).Border(1, p.Danger.Alpha(0.28)).
+							Label(tx.SwarmBoardMemberKill()).Tooltip(tx.SwarmBoardMemberKill())
+						killBtn.Children(func() {
+							ui.Text(c, tx.SwarmBoardMemberKill()).FontSize(10.5).FontWeight(500).TextColor(p.Danger).SingleLine()
+						})
+						killBtn.OnClick(func() {
+							a.triggerSwarmMemberKill(sessID, m.Name)
+						})
 					})
 				}
 			})
@@ -936,7 +970,20 @@ func (a *app) renderSwarmMessageLog(
 								}
 							})
 						})
-						ui.Text(c, m.Text).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
+						bodyText, shotCaps := stripSwarmScreenshotLines(m.Text)
+						if bodyText != "" {
+							ui.Text(c, bodyText).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
+						}
+						if len(shotCaps) > 0 {
+							ui.Row(c).FillWidth().Gap(5).Wrap().Padding(2, 0, 0, 0).Children(func() {
+								for i, capText := range shotCaps {
+									ui.Box(c.Key(fmt.Sprintf("swarm-msg-shot-%d-%d", m.Seq, i))).
+										Padding(2, 7).Radius(5).Background(p.Accent.Alpha(0.12)).Border(1, p.Accent.Alpha(0.25)).Children(func() {
+										ui.Text(c, tx.SwarmBoardScreenshotsTitle()+": "+capText).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…")
+									})
+								}
+							})
+						}
 					})
 				}
 				if vb.HasMore {

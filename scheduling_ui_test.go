@@ -131,10 +131,19 @@ func TestProfilesSettingsUI(t *testing.T) {
 	if _, ok := ut.Find(tx.SchedProfilesPermissionNote()); !ok {
 		t.Fatalf("expected full-access permission inheritance note")
 	}
-	// Capture Built-in Slots card before opening the custom profile creator.
+	// Capture Built-in Slots card in Light EN, Dark EN, and Light zh-Hans.
 	ut.Scroll(600, 360, 0, 820)
 	ut.Frame()
 	saveUITesterRenderSnapshot(t, ut, "02a-profiles-builtin-en")
+	ut.SetDark(true)
+	ut.Frame()
+	saveUITesterRenderSnapshot(t, ut, "02b-profiles-builtin-dark")
+	ut.SetDark(false)
+	a.setLanguage("zh-Hans")
+	ut.Frame()
+	saveUITesterRenderSnapshot(t, ut, "02c-profiles-builtin-zh")
+	a.setLanguage("en")
+	ut.Frame()
 
 	// Verify Remote driver exposes localized ServerID input and editing preserves ServerID, DefaultSkills, AppendPrompt.
 	seeded := agentsvc.ExecutionProfile{
@@ -260,6 +269,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	if _, ok := tt.Find(tx.SchedOrcEnableAction()); !ok {
 		t.Fatalf("expected Enable Orchestrator button in popover")
 	}
+	saveSchedulingRenderSnapshot(t, tt, "03a-orchestrator-popover-en")
 
 	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
 	pv.orchestratorPopoverOpen = false
