@@ -838,3 +838,92 @@ func TestInterruptedPendingSignalClearedAndSoftGateAutoHandback(t *testing.T) {
 		t.Fatalf("expected both queued user interjections in handoff, got %+v", actAuto.Handoff)
 	}
 }
+
+func TestOrchestratorAuditRegressionsCmdItemDedupAndPreserveTwoFailureGate(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("duplicate command finish event with same ItemID does not falsely trigger 2-failure handback or duplicate recentCommands", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithReviewCadence(20))
+		sess := newRootSession("s-cmd-dedup")
+		host.putSession(sess)
+		_ = mod.Enable(&sess, "", "")
+		_, _ = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+			TurnID:         "t0",
+			Status:         "completed",
+			ControlSignal:  ToolExitPlanMode,
+			ControlPayload: json.RawMessage(`{"plan":"Run tests"}`),
+		})
+		cur := host.getSession(sess.ID)
+
+		// Start event (ExitCode == nil), then finish event (ExitCode == 1), then replayed finish event with same ItemID.
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "cmd-1", Kind: agentsvc.StepKindCommand, Command: "go test ./..."})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "cmd-1", Kind: agentsvc.StepKindCommand, Command: "go test ./...", ExitCode: int32Ptr(1), StderrTail: "FAIL once"})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "cmd-1", Kind: agentsvc.StepKindCommand, Command: "go test ./...", ExitCode: int32Ptr(1), StderrTail: "FAIL once"})
+
+		if cur.Schedulers.Orchestrator.InvocationsSinceHandoff != 1 {
+			t.Fatalf("expected InvocationsSinceHandoff=1, got %d", cur.Schedulers.Orchestrator.InvocationsSinceHandoff)
+		}
+		if cur.Schedulers.Orchestrator.ConsecutiveCmdFailures != 1 {
+			t.Fatalf("replayed finish with same ItemID must keep ConsecutiveCmdFailures=1, got %d", cur.Schedulers.Orchestrator.ConsecutiveCmdFailures)
+		}
+		if gated, _ := mod.SoftGateNotice(sess.ID); gated {
+			t.Fatal("single failed command replayed with same ItemID must NOT trigger 2-failure soft gate")
+		}
+
+		// Verify handoff carries only 1 recent command summary for cmd-1.
+		act, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
+			TurnID:         "t1",
+			Status:         "completed",
+			ControlSignal:  ToolEnterPlanMode,
+			ControlPayload: json.RawMessage(`{"reason":"done"}`),
+		})
+		if err != nil {
+			t.Fatalf("OnTurnSettled: %v", err)
+		}
+		if act.Handoff == nil || len(act.Handoff.RecentCommands) != 1 {
+			t.Fatalf("expected exactly 1 deduplicated command summary, got %+v", act.Handoff)
+		}
+	})
+
+	t.Run("interjection or ForceReview preserves active SoftGateTwoFailures and prevents duplicate escalation events", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithReviewCadence(20))
+		sess := newRootSession("s-preserve-2fail")
+		host.putSession(sess)
+		_ = mod.Enable(&sess, "", "")
+		_, _ = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+			TurnID:         "t0",
+			Status:         "completed",
+			ControlSignal:  ToolExitPlanMode,
+			ControlPayload: json.RawMessage(`{"plan":"Fix bug"}`),
+		})
+		cur := host.getSession(sess.ID)
+
+		// Trigger 2-failure mandatory handback.
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "c1", Kind: agentsvc.StepKindCommand, Command: "go test ./...", ExitCode: int32Ptr(1)})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "c2", Kind: agentsvc.StepKindCommand, Command: "go test ./...", ExitCode: int32Ptr(1)})
+
+		// Follow-up user interjection + ForceReview must preserve 2-failure guidance and reason.
+		mod.NotifyUserInterjection(sess.ID, "Please check timeout logic too")
+		if err := mod.ForceReview(&cur); err != nil {
+			t.Fatalf("ForceReview: %v", err)
+		}
+		gated, notice := mod.SoftGateNotice(sess.ID)
+		if !gated || !strings.Contains(notice, "Do not attempt a 3rd fix") || !strings.Contains(notice, "Please check timeout logic too") {
+			t.Fatalf("expected 2-failure notice preserved alongside user follow-up, got gated=%v notice=%q", gated, notice)
+		}
+
+		// A 3rd failure must NOT emit a duplicate two_failure_escalation event because SoftGateTwoFailures was preserved.
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "c3", Kind: agentsvc.StepKindCommand, Command: "go test ./...", ExitCode: int32Ptr(1)})
+		escCount := 0
+		for _, ev := range host.eventsFor(sess.ID) {
+			if ev.EventKind == EventKindTwoFailureEscalation {
+				escCount++
+			}
+		}
+		if escCount != 1 {
+			t.Fatalf("expected exactly 1 two_failure_escalation event (no downgrade/duplicate), got %d", escCount)
+		}
+	})
+}

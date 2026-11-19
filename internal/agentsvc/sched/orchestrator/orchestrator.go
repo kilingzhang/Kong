@@ -124,6 +124,7 @@ type ControlToolAck struct {
 
 type sessionRuntime struct {
 	seenStepItemIDs         map[string]struct{}
+	seenCmdResultItemIDs    map[string]struct{}
 	invocationsSinceHandoff int
 
 	lastFailedCmd       string
@@ -146,6 +147,7 @@ type sessionRuntime struct {
 
 func (st *sessionRuntime) resetForPhaseTransition() {
 	st.seenStepItemIDs = nil
+	st.seenCmdResultItemIDs = nil
 	st.invocationsSinceHandoff = 0
 	st.lastFailedCmd = ""
 	st.consecutiveFailures = 0
@@ -687,52 +689,67 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 	}
 
 	// Evaluate completed command exit codes for the 2-failure mandatory handback rule.
+	// Deduplicate finished command results by non-empty ItemID so start (ExitCode==nil) + finish (ExitCode!=nil)
+	// works normally while duplicate/replayed finish events never double-increment consecutiveFailures.
 	if step.Kind == agentsvc.StepKindCommand && step.ExitCode != nil {
-		normCmd := normalizeCommand(step.Command)
-		exitCode := *step.ExitCode
-		stderrTail := agentsvc.CapUTF8BytesTail(firstNonEmpty(step.StderrTail, step.Output), agentsvc.MaxHandoffCommandTailBytes)
-		if normCmd != "" {
-			st.recentCommands = appendCommandSummary(st.recentCommands, agentsvc.CommandSummary{
-				Command:    strings.TrimSpace(step.Command),
-				Cwd:        strings.TrimSpace(step.Cwd),
-				ExitCode:   int(exitCode),
-				DurationMs: step.DurationMs,
-				StderrTail: stderrTail,
-			})
-			if exitCode == 0 {
-				if normCmd == st.lastFailedCmd {
-					st.lastFailedCmd = ""
-					st.consecutiveFailures = 0
-					st.lastFailedExitCode = 0
-					st.lastStderrTail = ""
-					updatedFailures = 0
-				}
+		cmdAlreadyProcessed := false
+		if itemID := strings.TrimSpace(step.ItemID); itemID != "" {
+			if st.seenCmdResultItemIDs == nil {
+				st.seenCmdResultItemIDs = make(map[string]struct{})
+			}
+			if _, exists := st.seenCmdResultItemIDs[itemID]; exists {
+				cmdAlreadyProcessed = true
 			} else {
-				if normCmd == st.lastFailedCmd {
-					st.consecutiveFailures++
+				st.seenCmdResultItemIDs[itemID] = struct{}{}
+			}
+		}
+		if !cmdAlreadyProcessed {
+			normCmd := normalizeCommand(step.Command)
+			exitCode := *step.ExitCode
+			stderrTail := agentsvc.CapUTF8BytesTail(firstNonEmpty(step.StderrTail, step.Output), agentsvc.MaxHandoffCommandTailBytes)
+			if normCmd != "" {
+				st.recentCommands = appendCommandSummary(st.recentCommands, agentsvc.CommandSummary{
+					Command:    strings.TrimSpace(step.Command),
+					Cwd:        strings.TrimSpace(step.Cwd),
+					ExitCode:   int(exitCode),
+					DurationMs: step.DurationMs,
+					StderrTail: stderrTail,
+				})
+				if exitCode == 0 {
+					if normCmd == st.lastFailedCmd {
+						st.lastFailedCmd = ""
+						st.consecutiveFailures = 0
+						st.lastFailedExitCode = 0
+						st.lastStderrTail = ""
+						updatedFailures = 0
+					}
 				} else {
-					st.lastFailedCmd = normCmd
-					st.consecutiveFailures = 1
-				}
-				st.lastFailedExitCode = exitCode
-				st.lastStderrTail = stderrTail
-				updatedFailures = st.consecutiveFailures
+					if normCmd == st.lastFailedCmd {
+						st.consecutiveFailures++
+					} else {
+						st.lastFailedCmd = normCmd
+						st.consecutiveFailures = 1
+					}
+					st.lastFailedExitCode = exitCode
+					st.lastStderrTail = stderrTail
+					updatedFailures = st.consecutiveFailures
 
-				if st.consecutiveFailures >= m.maxConsecutiveFailures {
-					alreadyTwoFailure := st.softGateActive && st.softGateReason == SoftGateTwoFailures
-					twoFailureDetail = fmt.Sprintf(
-						"Command %q failed %d consecutive times (exit %d). Do not attempt a 3rd fix; call %s immediately to hand back to planner with unified diff and stderr.",
-						normCmd,
-						st.consecutiveFailures,
-						exitCode,
-						ToolEnterPlanMode,
-					)
-					twoFailureNotice = fmt.Sprintf("%s %s", PlanReviewDueMarker, twoFailureDetail)
-					st.softGateActive = true
-					st.softGateReason = SoftGateTwoFailures
-					st.softGateNotice = twoFailureNotice
-					if !alreadyTwoFailure {
-						triggerTwoFailure = true
+					if st.consecutiveFailures >= m.maxConsecutiveFailures {
+						alreadyTwoFailure := st.softGateActive && st.softGateReason == SoftGateTwoFailures
+						twoFailureDetail = fmt.Sprintf(
+							"Command %q failed %d consecutive times (exit %d). Do not attempt a 3rd fix; call %s immediately to hand back to planner with unified diff and stderr.",
+							normCmd,
+							st.consecutiveFailures,
+							exitCode,
+							ToolEnterPlanMode,
+						)
+						twoFailureNotice = fmt.Sprintf("%s %s", PlanReviewDueMarker, twoFailureDetail)
+						st.softGateActive = true
+						st.softGateReason = SoftGateTwoFailures
+						st.softGateNotice = twoFailureNotice
+						if !alreadyTwoFailure {
+							triggerTwoFailure = true
+						}
 					}
 				}
 			}
@@ -1138,9 +1155,17 @@ func (m *Module) engageSoftGate(sessionID string, reason SoftGateReason, notice,
 	m.mu.Lock()
 	st := m.runtimeLocked(sessionID)
 	wasGated := st.softGateActive
-	st.softGateActive = true
-	st.softGateReason = reason
-	st.softGateNotice = notice
+	if st.softGateActive && st.softGateReason == SoftGateTwoFailures && reason != SoftGateTwoFailures {
+		// Preserve higher-priority 2-failure mandatory handback reason and notice;
+		// optionally append user interjection context without downgrading softGateReason.
+		if reason == SoftGateUserInterjection && strings.TrimSpace(notice) != "" && !strings.Contains(st.softGateNotice, notice) {
+			st.softGateNotice = st.softGateNotice + "\n" + notice
+		}
+	} else {
+		st.softGateActive = true
+		st.softGateReason = reason
+		st.softGateNotice = notice
+	}
 	m.mu.Unlock()
 
 	if !wasGated {

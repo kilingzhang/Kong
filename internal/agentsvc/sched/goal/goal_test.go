@@ -819,3 +819,73 @@ func TestGoalEdgeCasesInterruptedFailedPostTurnBudgetAndErrors(t *testing.T) {
 		t.Fatalf("duplicate TurnID after phase flip must rest via watermark, got %+v err=%v", actSecond, err)
 	}
 }
+
+func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("TokensDelta without TotalTokens followed by cumulative TotalTokens does not double-count", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host)
+		sess := newRootSession("s-tok-dedup")
+		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Obj", MaxTokens: 5000}
+		host.putSession(sess)
+
+		_ = mod.OnStepObserved(ctx, &sess, agentsvc.StepEvent{TurnID: "t1", Kind: agentsvc.StepKindTokenUsage, TokensDelta: 2000})
+		_ = mod.OnStepObserved(ctx, &sess, agentsvc.StepEvent{TurnID: "t1", Kind: agentsvc.StepKindTokenUsage, TotalTokens: 3500})
+		_ = mod.OnStepObserved(ctx, &sess, agentsvc.StepEvent{TurnID: "t1", Kind: agentsvc.StepKindTokenUsage, TotalTokens: 3500})
+		if got := host.getSession(sess.ID).Schedulers.Goal.UsedTokens; got != 3500 {
+			t.Fatalf("expected UsedTokens=3500 without double-counting, got %d", got)
+		}
+	})
+
+	t.Run("OnTurnSettled usage reconciliation is idempotent per TurnID across deferral and replay", func(t *testing.T) {
+		host := newMockHost()
+		insp := &mockSwarmInspector{}
+		mod := New(host, WithSwarmPendingInspector(insp))
+		sess := newRootSession("s-reconcile-idem")
+		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Obj", MaxTokens: 3000, UsedTurns: 1}
+		sess.Schedulers.Swarm = &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator", CoordinatorPassthrough: true}
+		host.putSession(sess)
+
+		// 1st settle on t1 defers to Swarm; reconciles 2000 tokens and 10s once.
+		insp.setPending(sess.ID, true)
+		out := agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", TokensUsed: 2000, DurationMs: 10_000}
+		act1, err := mod.OnTurnSettled(ctx, &sess, out)
+		if err != nil || act1.Kind != agentsvc.SettledDeferredToSwarm {
+			t.Fatalf("expected SettledDeferredToSwarm, got %+v err=%v", act1, err)
+		}
+		// 2nd settle on SAME TurnID t1 (post-deferral re-evaluation) must NOT double-count 2000 -> 4000 (which would trip MaxTokens=3000!).
+		insp.setPending(sess.ID, false)
+		cur := host.getSession(sess.ID)
+		act2, err := mod.OnTurnSettled(ctx, &cur, out)
+		if err != nil || act2.Kind != agentsvc.SettledContinueTurn {
+			t.Fatalf("expected SettledContinueTurn without false budget pause, got %+v err=%v", act2, err)
+		}
+		// 3rd duplicate settle on SAME TurnID t1 must rest via watermark AND keep counters unchanged.
+		cur = host.getSession(sess.ID)
+		act3, err := mod.OnTurnSettled(ctx, &cur, out)
+		if err != nil || act3.Kind != agentsvc.SettledLetRest {
+			t.Fatalf("expected SettledLetRest on duplicate TurnID, got %+v err=%v", act3, err)
+		}
+		final := host.getSession(sess.ID).Schedulers.Goal
+		if final.UsedTokens != 2000 || final.TimeUsedSeconds != 10 || final.Status != StatusActive {
+			t.Fatalf("expected exact single reconciliation (tokens=2000 secs=10 active), got %+v", final)
+		}
+	})
+
+	t.Run("normalized execute phase check hides and denies goal_complete", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host)
+		sess := newRootSession("s-norm-exec")
+		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Obj"}
+		sess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: " Execute "}
+		host.putSession(sess)
+
+		if ExposeGoalComplete(&sess) {
+			t.Fatal("mixed-case/whitespace Execute phase must still hide goal_complete")
+		}
+		if _, err := mod.HandleGoalComplete(ctx, sess.ID, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !errors.Is(err, ErrCapabilityDenied) {
+			t.Fatalf("expected capability_denied on normalized Execute phase, got %v", err)
+		}
+	})
+}

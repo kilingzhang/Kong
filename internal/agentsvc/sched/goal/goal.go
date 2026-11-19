@@ -122,6 +122,7 @@ type sessionTracker struct {
 	activeTurnID        string
 	turnTokensAccounted int64
 	turnMaxTotalTokens  int64
+	lastReconciledKey   string
 }
 
 // Module implements the built-in cross-engine Goal & budget SchedulerModule.
@@ -541,6 +542,13 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 
 	g.UsedTurns++
 	g.UpdatedAt = now.Unix()
+	m.mu.Lock()
+	st := m.trackerLocked(s.ID)
+	st.activeTurnID = ""
+	st.turnTokensAccounted = 0
+	st.turnMaxTotalTokens = 0
+	st.lastReconciledKey = ""
+	m.mu.Unlock()
 	if m.host != nil {
 		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
 			if cur.Schedulers.Goal != nil && cur.Schedulers.Goal.Status == StatusActive {
@@ -592,12 +600,19 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 	case step.TokensDelta > 0:
 		delta = step.TokensDelta
 		st.turnTokensAccounted += delta
+		if st.turnTokensAccounted > st.turnMaxTotalTokens {
+			st.turnMaxTotalTokens = st.turnTokensAccounted
+		}
 		if step.TotalTokens > st.turnMaxTotalTokens {
 			st.turnMaxTotalTokens = step.TotalTokens
 		}
 	case step.TotalTokens > 0:
-		if step.TotalTokens > st.turnMaxTotalTokens {
-			delta = step.TotalTokens - st.turnMaxTotalTokens
+		baseline := st.turnMaxTotalTokens
+		if st.turnTokensAccounted > baseline {
+			baseline = st.turnTokensAccounted
+		}
+		if step.TotalTokens > baseline {
+			delta = step.TotalTokens - baseline
 			st.turnMaxTotalTokens = step.TotalTokens
 			st.turnTokensAccounted += delta
 		}
@@ -810,25 +825,38 @@ func (m *Module) HandleGoalComplete(ctx context.Context, callerSessionID string,
 }
 
 func (m *Module) reconcileTurnOutcomeUsage(s *agentsvc.Session, outcome agentsvc.TurnOutcome, now time.Time) {
-	var extraTokens int64
+	tid := strings.TrimSpace(outcome.TurnID)
+	reconcileKey := fmt.Sprintf("used_turns=%d", s.Schedulers.Goal.UsedTurns)
+	if tid != "" {
+		reconcileKey = "turn=" + tid
+	}
+
+	var (
+		extraTokens int64
+		extraSecs   int64
+	)
 	m.mu.Lock()
 	st := m.trackerLocked(s.ID)
-	if outcome.TurnID != "" && st.activeTurnID != outcome.TurnID {
-		st.activeTurnID = outcome.TurnID
+	if st.lastReconciledKey == reconcileKey {
+		m.mu.Unlock()
+		return
+	}
+	if tid != "" && st.activeTurnID != tid {
+		st.activeTurnID = tid
 		st.turnTokensAccounted = 0
 		st.turnMaxTotalTokens = 0
 	}
 	if outcome.TokensUsed > st.turnTokensAccounted {
 		extraTokens = outcome.TokensUsed - st.turnTokensAccounted
 		st.turnTokensAccounted = outcome.TokensUsed
+		if outcome.TokensUsed > st.turnMaxTotalTokens {
+			st.turnMaxTotalTokens = outcome.TokensUsed
+		}
 	}
-	// Reset per-turn token counters for the next turn.
-	st.turnTokensAccounted = 0
-	st.turnMaxTotalTokens = 0
-	st.activeTurnID = ""
+	st.lastReconciledKey = reconcileKey
+	extraSecs = outcome.DurationMs / 1000
 	m.mu.Unlock()
 
-	extraSecs := outcome.DurationMs / 1000
 	if extraTokens <= 0 && extraSecs <= 0 {
 		return
 	}
@@ -902,7 +930,7 @@ func (m *Module) routeToOrchestratorReview(s *agentsvc.Session, outcome agentsvc
 		plannerSlot = agentsvc.ProfileSlotPlanner
 	}
 
-	phaseChanged := fromPhase != orchestratorPhasePlanReview
+	phaseChanged := !strings.EqualFold(strings.TrimSpace(fromPhase), orchestratorPhasePlanReview)
 	orc.Phase = orchestratorPhasePlanReview
 	orc.InvocationsSinceHandoff = 0
 	orc.ConsecutiveCmdFailures = 0
@@ -1011,7 +1039,7 @@ func isOrchestratorExecuting(s *agentsvc.Session) bool {
 	if s.Schedulers.Swarm != nil && s.Schedulers.Swarm.CoordinatorPassthrough {
 		return false
 	}
-	return s.Schedulers.Orchestrator.Phase == orchestratorPhaseExecute
+	return strings.EqualFold(strings.TrimSpace(s.Schedulers.Orchestrator.Phase), orchestratorPhaseExecute)
 }
 
 func budgetExceededReason(g *agentsvc.GoalState, now time.Time) string {
