@@ -980,6 +980,8 @@ func dispatchInternalGroup(args []string) int {
 	switch args[0] {
 	case "askpass":
 		return sshaskpass.RunHelperClient(args[1:], os.Stdout, os.Stderr)
+	case "mcp-bridge":
+		return runMCPBridgeCommand(args[1:])
 	case "dial-stdio":
 		fs := flag.NewFlagSet("dial-stdio", flag.ContinueOnError)
 		sock := fs.String("socket", "", "remote kongd unix socket path")
