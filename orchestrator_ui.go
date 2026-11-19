@@ -40,6 +40,7 @@ func (a *app) renderAgentOrchestratorCapsule(
 	sess, _ := a.agentFindSession(blk.SessionID)
 	orc := a.effectiveSessionOrchestrator(sv, sess)
 	active := orc != nil && orc.Enabled
+	compact := !active && !pv.orchestratorPopoverOpen
 
 	label := tx.SchedOrcCapsuleLabel()
 	if active {
@@ -56,8 +57,13 @@ func (a *app) renderAgentOrchestratorCapsule(
 
 	ctrlH := workspaceControlSize(c, 26)
 	btn := ui.ButtonBase(c.Key("composer-orchestrator-"+blk.ID)).
-		Height(ctrlH).Padding(0, 8).Radius(ctrlH/2).Center().Shrink(1).MinWidth(0).
+		Height(ctrlH).Radius(ctrlH/2).Center().Shrink(1).MinWidth(0).
 		Label(label).Tooltip(tx.SchedOrcCapsuleTooltip()).AccessSelected(active || pv.orchestratorPopoverOpen)
+	if compact {
+		btn.Width(ctrlH)
+	} else {
+		btn.Padding(0, 8)
+	}
 
 	if active {
 		btn.Background(p.Accent.Alpha(0.14)).Border(1, p.Accent.Alpha(0.35))
@@ -76,15 +82,17 @@ func (a *app) renderAgentOrchestratorCapsule(
 				dotColor = p.Accent
 			}
 			ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
-			textColor := tones.Secondary
-			weight := 400
-			if active {
-				textColor = p.Accent
-				weight = 500
-			}
-			txt := ui.Text(c, label).FontSize(12).TextColor(textColor).SingleLine().Ellipsis("…").MinWidth(0)
-			if weight != 400 {
-				txt.FontWeight(weight)
+			if !compact {
+				textColor := tones.Secondary
+				weight := 400
+				if active {
+					textColor = p.Accent
+					weight = 500
+				}
+				txt := ui.Text(c, label).FontSize(12).TextColor(textColor).SingleLine().Ellipsis("…").MinWidth(0)
+				if weight != 400 {
+					txt.FontWeight(weight)
+				}
 			}
 		})
 	})

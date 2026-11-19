@@ -33,8 +33,8 @@ type swarmBoardUIState struct {
 	highlightSeq        int64
 	pendingJumpSeq      int64
 	postDraft           string
+	sliderVal           float64
 	sliderPos           float32
-	sliderDragBase      float32
 	sliderDragging      bool
 	dismissedSwarmID    string
 	modelPickerMember   string
@@ -50,6 +50,7 @@ func (a *app) ensureSwarmBoardUIState(sessionID string) *swarmBoardUIState {
 		sv.swarmBoardUI = &swarmBoardUIState{
 			pinnedBottom: true,
 			inited:       true,
+			sliderVal:    0.5,
 			sliderPos:    0.5,
 			seqHandles:   make(map[int64]ui.Handle),
 			imgCache:     make(map[string]ui.ImageSource),
@@ -780,7 +781,7 @@ func (a *app) renderSwarmScreenshotsPanel(
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.SwarmBoardScreenshotsTitle()).FontSize(11.5).FontWeight(600).TextColor(p.Text)
 			if len(shots) >= 2 {
-				ui.Text(c, tx.SwarmBoardSliderCompare()).FontSize(10.5).TextColor(tones.Tertiary)
+				ui.Text(c, tx.SwarmBoardSliderBefore()+" / "+tx.SwarmBoardSliderAfter()).FontSize(10.5).TextColor(tones.Tertiary)
 			}
 		})
 
@@ -807,30 +808,30 @@ func (a *app) renderSwarmScreenshotsPanel(
 		beforeSrc := a.loadSwarmScreenshotImage(st, before.Path)
 		afterSrc := a.loadSwarmScreenshotImage(st, after.Path)
 
-		slider := ui.Box(c.Key("swarm-screenshot-slider-"+blk.ID)).FillWidth().Height(112).Radius(8).
+		if st.sliderVal < 0.05 || st.sliderVal > 0.95 {
+			st.sliderVal = 0.5
+		}
+		slider := ui.SliderBase(c.Key("swarm-screenshot-slider-"+blk.ID), &st.sliderVal, 0.05, 0.95).
+			Step(0.01).FocusRing(false).FillWidth().Height(112).Radius(8).
 			Background(p.SurfaceSubtle.Mix(p.Text, 0.05)).Border(1, p.Border).Clip().
 			Bind(&st.sliderHandle).Label(tx.SwarmBoardSliderCompare())
 
-		if dx, _, held := slider.Dragged(); held {
-			if !st.sliderDragging {
-				st.sliderDragging = true
-				st.sliderDragBase = st.sliderPos
-			}
+		st.sliderPos = float32(st.sliderVal)
+		if dx, _, held := slider.Dragged(); held && dx != 0 {
 			bounds := st.sliderHandle.Bounds(c)
 			w := bounds.W
 			if w <= 1 {
 				w = 240
 			}
-			pos := st.sliderDragBase + dx/w
-			if pos < 0.05 {
-				pos = 0.05
+			next := st.sliderVal + float64(dx/w)
+			if next < 0.05 {
+				next = 0.05
 			}
-			if pos > 0.95 {
-				pos = 0.95
+			if next > 0.95 {
+				next = 0.95
 			}
-			st.sliderPos = pos
-		} else {
-			st.sliderDragging = false
+			st.sliderVal = next
+			st.sliderPos = float32(next)
 		}
 
 		beforeTint := p.SurfaceSubtle.Mix(p.Warning, 0.14)
@@ -842,28 +843,26 @@ func (a *app) renderSwarmScreenshotsPanel(
 
 		slider.Children(func() {
 			// Full-bleed After layer underneath.
-			ui.Box(c).Absolute().Left(0).Top(0).Fill().Background(afterTint).Children(func() {
+			ui.Box(c).Absolute().Left(0).Top(0).Fill().Background(afterTint).IgnoreInput(true).Children(func() {
 				if afterSrc != nil {
-					ui.Image(c, afterSrc).Fill().Fit(ui.Cover)
+					ui.Image(c, afterSrc).Fill().Fit(ui.Cover).IgnoreInput(true)
 				}
 			})
 			// Clipped Before layer on the left up to sliderPos%.
 			ui.Box(c).Absolute().Left(0).Top(0).WidthPercent(st.sliderPos*100).FillHeight().
-				Background(beforeTint).Clip().Children(func() {
+				Background(beforeTint).Clip().IgnoreInput(true).Children(func() {
 				if beforeSrc != nil {
-					ui.Image(c, beforeSrc).Fill().Fit(ui.Cover)
+					ui.Image(c, beforeSrc).Fill().Fit(ui.Cover).IgnoreInput(true)
 				}
 			})
-		})
-
-		slider.Draw(func(pt *ui.Painter, r ui.Rect) {
-			if r.W <= 0 || r.H <= 0 {
-				return
-			}
-			splitX := r.X + r.W*st.sliderPos
-			pt.Fill(ui.Rect{X: splitX - 1, Y: r.Y, W: 2, H: r.H}, dividerColor, 0)
-			knobY := r.Y + r.H*0.5 - 10
-			pt.Fill(ui.Rect{X: splitX - 8, Y: knobY, W: 16, H: 20}, dividerColor, 8)
+			// Vertical wipe divider line + center handle knob rendered on top.
+			ui.Box(c).Absolute().LeftPercent(st.sliderPos*100).Top(0).FillHeight().Width(2).
+				Translate(-1, 0).Background(dividerColor).IgnoreInput(true)
+			ui.Box(c).Absolute().LeftPercent(st.sliderPos*100).TopPercent(50).Size(16, 22).
+				Translate(-8, -11).Radius(8).Background(dividerColor).
+				Border(1, ui.RGBA(0, 0, 0, 0.25)).Center().IgnoreInput(true).Children(func() {
+				ui.Text(c, "↔").FontSize(10).FontWeight(700).TextColor(ui.RGB(20, 24, 34)).SingleLine()
+			})
 		})
 
 		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Gap(8).Children(func() {

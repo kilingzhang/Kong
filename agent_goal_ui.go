@@ -176,7 +176,7 @@ func (a *app) renderAgentSessionGoalLine(
 				})
 				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).Shrink(0)
 			}
-			if presentation.canResume && !working {
+			if presentation.canResume && (!working || presentation.status == "paused" || presentation.pausedForBudget) {
 				resumeBtn := agentGoalInlineAction(c, p, "goal-resume-"+sess.ID, tx.AgentGoalResumeAction(), p.Accent)
 				resumeBtn.OnClick(func() {
 					a.triggerAgentGoalResume(blockID, sess.ID, sv)
