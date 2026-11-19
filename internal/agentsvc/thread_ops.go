@@ -431,6 +431,15 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	}
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	s.clearActiveTurn(sessionID)
+	s.closeLiveProviderSession(sessionID)
+	s.takeTurnTracking(sessionID)
+	s.resetSchedulerLoopCount(sessionID)
+	if gw := s.Gateway(); gw != nil {
+		gw.RevokeSession(sessionID)
+	}
+	if hc := s.HookChain(); hc != nil {
+		hc.ResetSessionWatermarks(sessionID)
+	}
 	s.clearSessionRuntimeMeta(sessionID)
 	s.clearSessionTurnDiff(sessionID)
 	s.clearSessionWarnings(sessionID)

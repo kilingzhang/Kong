@@ -177,18 +177,31 @@ type Service struct {
 	titleAttempts         map[string]int
 	titleSeq              atomic.Uint64
 
-	hookMu               sync.RWMutex
-	dynamicTools         map[string]DynamicToolHandler
-	authRefreshHandler   AuthTokensRefreshHandler
-	attestationHandler   AttestationHandler
-	profiles             *ProfileRegistry
-	switcher             *ProviderSwitchService
-	drivers              map[string]ProviderDriver
-	hookChain            HookChain
-	mcpGateway           MCPGateway
-	worktreeMgr          WorktreeManager
-	recentCommandsBySess map[string][]CommandSummary
-	touchedFilesBySess   map[string][]string
+	hookMu                sync.RWMutex
+	dynamicTools          map[string]DynamicToolHandler
+	authRefreshHandler    AuthTokensRefreshHandler
+	attestationHandler    AttestationHandler
+	profiles              *ProfileRegistry
+	switcher              *ProviderSwitchService
+	drivers               map[string]ProviderDriver
+	hookChain             HookChain
+	mcpGateway            MCPGateway
+	worktreeMgr           WorktreeManager
+	recentCommandsBySess  map[string][]CommandSummary
+	touchedFilesBySess    map[string][]string
+	slashHandlers         []SlashCommandHandler
+	interjectionHandlers  []UserInterjectionHandler
+	maxSchedContinuations int
+
+	providerMu       sync.Mutex
+	providerSessions map[string]*managedProviderSession
+
+	schedMu         sync.Mutex
+	turnTrackBySess map[string]*activeTurnTracking
+	schedLoopCount  map[string]int
+	schedCtx        context.Context
+	schedCancel     context.CancelFunc
+	schedWG         sync.WaitGroup
 
 	reqMu       sync.Mutex
 	reqClosed   bool
@@ -211,6 +224,7 @@ type Service struct {
 
 	queueMu           sync.Mutex
 	queuedBySession   map[string][]QueuedTurn
+	queuedMetaByID    map[string]TurnOptions
 	drainingBySession map[string]bool
 
 	subagentMu                sync.RWMutex
@@ -439,7 +453,12 @@ func New(opts Options) (*Service, error) {
 		worktreeMgr:                     opts.Worktrees,
 		recentCommandsBySess:            make(map[string][]CommandSummary),
 		touchedFilesBySess:              make(map[string][]string),
+		maxSchedContinuations:           defaultMaxSchedulerContinuations,
+		providerSessions:                make(map[string]*managedProviderSession),
+		turnTrackBySess:                 make(map[string]*activeTurnTracking),
+		schedLoopCount:                  make(map[string]int),
 	}
+	svc.schedCtx, svc.schedCancel = context.WithCancel(context.Background())
 	for name, drv := range opts.Drivers {
 		if drv == nil {
 			continue
@@ -662,6 +681,15 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 	}
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	s.clearActiveTurn(sessionID)
+	s.closeLiveProviderSession(sessionID)
+	s.takeTurnTracking(sessionID)
+	s.resetSchedulerLoopCount(sessionID)
+	if gw := s.Gateway(); gw != nil {
+		gw.RevokeSession(sessionID)
+	}
+	if hc := s.HookChain(); hc != nil {
+		hc.ResetSessionWatermarks(sessionID)
+	}
 	s.clearSessionRuntimeMeta(sessionID)
 	s.clearSessionExtraRuntime(sessionID)
 	s.clearSessionStreamState(sessionID)
@@ -769,56 +797,35 @@ func (s *Service) StartTurnWithSandbox(ctx context.Context, sessionID, prompt, m
 
 // StartTurnWithOptions starts a turn with optional service tier, file/image/audio attachments, skills, and mentions.
 func (s *Service) StartTurnWithOptions(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
-	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
-	cleanSkills := normalizeSkillInputs(opts.Skills)
-	cleanMentions := normalizeMentionInputs(opts.Mentions)
-	command := ParseGoalCommand(
-		prompt,
-		len(cleanAttachments) > 0 || len(cleanMedia) > 0 ||
-			len(cleanSkills) > 0 || len(cleanMentions) > 0,
-	)
-	if command != nil {
-		return s.startGoalCommand(ctx, sessionID, *command, opts)
-	}
-	return s.startTurnWithOptionsRaw(ctx, sessionID, prompt, opts)
+	return s.startTurnWithScheduling(ctx, sessionID, prompt, opts)
 }
 
 func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
+	return s.executeScheduledOrDirectTurn(ctx, sessionID, prompt, opts)
+}
+
+func (s *Service) startCodexTurn(
+	ctx context.Context,
+	sess Session,
+	proj Project,
+	cwd string,
+	prompt string,
+	opts TurnOptions,
+	plan TurnPlan,
+	effProfile ExecutionProfile,
+	effRuntime string,
+	handoff *HandoffBundle,
+	isScheduledOverride bool,
+) (Session, string, error) {
+	sessionID := sess.ID
 	trimmedPrompt := strings.TrimSpace(prompt)
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
 	cleanMentions := normalizeMentionInputs(opts.Mentions)
-	if trimmedPrompt == "" && len(cleanMedia) == 0 && len(cleanSkills) == 0 && len(cleanMentions) == 0 {
-		s.diagOperationFailure("turn.start_failed", "empty_input", Session{}, nil)
-		return Session{}, "", errors.New("prompt must not be empty")
+	if cwd == "" {
+		cwd = proj.RootPath
 	}
-	sess, proj, ok := s.store.FindSession(sessionID)
-	if !ok {
-		s.diagOperationFailure("turn.start_failed", "find_session", Session{}, ErrSessionNotFound)
-		return Session{}, "", ErrSessionNotFound
-	}
-	if sess.IsProviderNativeSubagent() {
-		err := errors.New("provider-native subagents run on their own")
-		s.diagOperationFailure("turn.start_failed", "provider_native_subagent", sess, err)
-		return Session{}, "", err
-	}
-	if !sess.IsSubagent() {
-		s.clearInterruptedThreadMarker(sess.ActiveNativeThreadID())
-	}
-	if _, err := os.Stat(proj.RootPath); err != nil {
-		s.diagOperationFailure("turn.start_failed", "project_stat", sess, err)
-		return Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
-	}
-	targetEngine := sess.EffectiveEngine()
-	if strings.TrimSpace(opts.Engine) != "" {
-		targetEngine = NormalizeEngine(opts.Engine)
-	}
-	if opts.ProfileOverride != nil {
-		targetEngine = EngineForProfile(*opts.ProfileOverride)
-	}
-	if targetEngine == EngineAntigravity {
-		return s.startAntigravityTurn(ctx, sess, proj, prompt, opts)
-	}
+
 	proc, _, err := s.ensureProcess(ctx)
 	if err != nil {
 		s.diagOperationFailure("turn.start_failed", "appserver", sess, err)
@@ -830,32 +837,23 @@ func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt
 		return Session{}, "", err
 	}
 
-	effModel := strings.TrimSpace(opts.Model)
+	effModel := strings.TrimSpace(effProfile.Model)
 	if effModel == "" {
 		effModel = sess.UserSelection.Model
 	}
-	effReasoning := strings.TrimSpace(opts.ReasoningEffort)
+	effReasoning := strings.TrimSpace(effProfile.Effort)
 	if effReasoning == "" {
 		effReasoning = sess.UserSelection.Effort
 	}
-	if opts.ProfileOverride != nil {
-		if opts.ProfileOverride.Model != "" {
-			effModel = opts.ProfileOverride.Model
-		}
-		if opts.ProfileOverride.Effort != "" {
-			effReasoning = opts.ProfileOverride.Effort
-		}
-	}
-	effRuntime := strings.TrimSpace(opts.RuntimeMode)
-	if effRuntime == "" {
-		effRuntime = sess.RuntimeMode
-	}
 	effRuntime = NormalizeRuntimeMode(effRuntime)
+
+	codexProj := proj
+	codexProj.RootPath = cwd
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	defer cancel()
 
-	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSession(rpcCtx, proc, sess, proj, effModel, effReasoning, effRuntime)
+	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSession(rpcCtx, proc, sess, codexProj, effModel, effReasoning, effRuntime)
 	if err != nil {
 		_, snap, _ := s.store.UpdateSession(sessionID, func(st *Session) {
 			st.Status = "error"
@@ -894,9 +892,9 @@ func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt
 	}
 
 	turnStartedAt := time.Now().UnixMilli()
-	persistUserModel := opts.ProfileOverride == nil
+	persistUserModel := !isScheduledOverride
 	updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
-		st.BindProviderThread(DriverCodex, "codex:default", st.UserSelection.ServerID, threadID, turnStartedAt)
+		st.BindProviderThread(DriverCodex, firstNonEmptyString(effProfile.ProviderInstanceID, "codex:default"), effProfile.ServerID, threadID, turnStartedAt)
 		st.Status = "running"
 		st.HasUnread = false
 		if st.LastUnreadKey != "" {
@@ -907,6 +905,8 @@ func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt
 		st.LastError = ""
 		st.RuntimeMode = effRuntime
 		if persistUserModel {
+			st.UserSelection.Driver = DriverCodex
+			st.UserSelection.ProviderInstanceID = firstNonEmptyString(effProfile.ProviderInstanceID, "codex:default")
 			if resolvedModel != "" {
 				st.UserSelection.Model = resolvedModel
 			} else if effModel != "" {
@@ -930,10 +930,7 @@ func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt
 	updated.PendingCount = s.pendingCountForSession(sessionID)
 	s.notifyIndexChanged(snap)
 
-	providerPrompt := prompt
-	if opts.Handoff != nil {
-		providerPrompt = FormatHandoffContext(*opts.Handoff) + conversationContextSeparator + providerPrompt
-	}
+	providerPrompt := buildScheduledPrompt(prompt, plan, handoff)
 	mergeBackPrefix := ""
 	if updated.SideChat != nil && updated.SideChat.MergeBackPending && strings.TrimSpace(updated.SideChat.MergeBackDigest) != "" {
 		mergeBackPrefix = makeMergeBackPrefix(updated.SideChat.MergeBackDigest)
@@ -950,7 +947,7 @@ func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt
 	inputs := buildTurnInputs(providerPrompt, cleanMedia, cleanSkills, cleanMentions)
 	params := protocol.TurnStartParams{
 		ThreadID:       threadID,
-		Cwd:            protocol.Ptr(proj.RootPath),
+		Cwd:            protocol.Ptr(cwd),
 		ApprovalPolicy: &approvalPolicy,
 		SandboxPolicy:  &sandboxPolicy,
 		Summary:        &protocol.ReasoningSummaryWrapper{Value: summaryMode},
@@ -966,10 +963,7 @@ func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt
 		params.Effort = &re
 	}
 	appliedFast := false
-	effTier := opts.ServiceTier
-	if effTier == "" && opts.ProfileOverride != nil {
-		effTier = opts.ProfileOverride.ServiceTier
-	}
+	effTier := firstNonEmptyString(effProfile.ServiceTier, opts.ServiceTier)
 	switch strings.ToLower(strings.TrimSpace(effTier)) {
 	case string(protocol.ServiceTierFast), "priority":
 		if s.agentModelSupportsFast(rpcCtx, proc, turnModel) {
@@ -988,17 +982,9 @@ func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt
 	if err != nil {
 		s.diagOperationFailure("turn.start_failed", "turn/start", updated, err)
 		s.abortTurnStart(sessionID, pending)
-		failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *Session) {
-			st.Status = "error"
-			st.TurnStartedAt = nil
-			st.LastError = err.Error()
-			if !st.IsSideChat() {
-				st.HasUnread = true
-			}
-		})
-		s.notifyIndexChanged(failSnap)
-		return failed, "", err
+		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, err)
 	}
+	s.setTurnTrackingID(sessionID, turnResp.Turn.ID)
 
 	if wantInterrupt := s.finishTurnStart(sessionID, pending, turnResp.Turn.ID); wantInterrupt && threadID != "" && turnResp.Turn.ID != "" {
 		intCtx, intCancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1063,6 +1049,19 @@ func (s *Service) InterruptTurn(ctx context.Context, sessionID string) error {
 		if sess.Schedulers.Goal == nil || NormalizeThreadGoalStatus(sess.Schedulers.Goal.Status) != "active" {
 			return
 		}
+		if s.hasRegisteredSlashHandlers() || s.hasLiveProviderSession(sessionID) {
+			if updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
+				if st.Schedulers.Goal != nil && NormalizeThreadGoalStatus(st.Schedulers.Goal.Status) == "active" {
+					st.Schedulers.Goal.Status = "paused"
+					st.Schedulers.Goal.UpdatedAt = time.Now().Unix()
+				}
+			}); err == nil {
+				s.notifyIndexChanged(s.withPendingCounts(snap))
+				s.NotifyToolsChanged(sessionID)
+				s.EmitGoalState(sessionID, updated.Schedulers.Goal)
+			}
+			return
+		}
 		if _, err := s.SetThreadGoal(ctx, ThreadGoalSetOptions{
 			SessionID: sessionID,
 			Status:    "paused",
@@ -1072,6 +1071,10 @@ func (s *Service) InterruptTurn(ctx context.Context, sessionID string) error {
 				"error":      redact.Line(err.Error()),
 			})
 		}
+	}
+	if handled, err := s.interruptLiveProviderSession(ctx, sessionID); handled {
+		pauseActiveGoal()
+		return err
 	}
 	activeTurn := s.activeTurn(sessionID)
 	threadID := sess.ActiveNativeThreadID()
@@ -1127,7 +1130,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 		LastSeq:         s.SessionLastSeq(sessionID),
 	}
 	threadID := sess.ActiveNativeThreadID()
-	if threadID == "" {
+	if threadID == "" || (sess.EffectiveEngine() != EngineCodex && sess.EffectiveEngine() != EngineAntigravity) || s.hasLiveProviderSession(sessionID) {
 		return res, nil
 	}
 
@@ -1357,6 +1360,7 @@ func (s *Service) Close() error {
 			unsub()
 		}
 	}
+	s.closeSchedulerRuntime()
 	s.batcher.Close()
 	if proc != nil {
 		return proc.Close()
@@ -2005,6 +2009,35 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 			if sess.IsSubagent() {
 				s.reportSubagentProgress(sess, ti)
 			}
+			switch ti.Kind {
+			case "command":
+				s.observeStep(context.Background(), sess.ID, StepEvent{
+					TurnID:     n.TurnID,
+					ItemID:     ti.ID,
+					Kind:       StepKindCommand,
+					Command:    ti.Command,
+					Cwd:        ti.Cwd,
+					ExitCode:   ti.ExitCode,
+					Output:     ti.Output,
+					StderrTail: ti.Output,
+					DurationMs: ti.DurationMs,
+				})
+			case "file_change":
+				s.observeStep(context.Background(), sess.ID, StepEvent{
+					TurnID:  n.TurnID,
+					ItemID:  ti.ID,
+					Kind:    StepKindFileChange,
+					Changes: slices.Clone(ti.Changes),
+				})
+			case "mcp_tool":
+				s.observeStep(context.Background(), sess.ID, StepEvent{
+					TurnID:   n.TurnID,
+					ItemID:   ti.ID,
+					Kind:     StepKindToolCall,
+					ToolName: ti.ToolName,
+					Output:   ti.Output,
+				})
+			}
 			tiCopy := ti
 			s.emitEvent(SessionEvent{
 				Type:               "item_completed",
@@ -2128,7 +2161,34 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 			if sess.IsSubagent() {
 				s.handleChildTurnCompleted(sess, n.Turn.Status, completedTurnItems, errMsg)
 			}
-			if s.hasPendingDaemonRecycle() {
+			tr := s.takeTurnTracking(sess.ID)
+			codexOutcomeStatus := "completed"
+			switch n.Turn.Status {
+			case protocol.TurnStatusFailed:
+				codexOutcomeStatus = "failed"
+			case protocol.TurnStatusInterrupted:
+				codexOutcomeStatus = "interrupted"
+			}
+			codexOutcome := s.buildTurnOutcome(sess.ID, n.Turn.ID, codexOutcomeStatus, errMsg, durMs, tr, sess)
+			if codexOutcome.AssistantText == "" {
+				for _, item := range completedTurnItems {
+					if item.Kind == "assistant" && item.Text != "" {
+						codexOutcome.AssistantText = item.Text
+					}
+				}
+			}
+			schedHandlesPostTurn := s.HookChain() != nil && (!allSchedulersNil(&sess) || codexOutcome.IsRateLimited || codexOutcome.IsTransientFault)
+			if schedHandlesPostTurn {
+				retryPrompt := ""
+				if tr != nil {
+					retryPrompt = tr.prompt
+				}
+				if len(restoreItems) > 0 {
+					go s.restoreCompactedDeveloperContext(sess.ID, n.ThreadID, restoreItems)
+					restoreItems = nil
+				}
+				s.scheduleTurnSettled(sess.ID, codexOutcome, retryPrompt, willDrainQueue)
+			} else if s.hasPendingDaemonRecycle() {
 				if willDrainQueue || sess.IsSubagent() || n.Turn.Status != protocol.TurnStatusCompleted || n.Turn.ID == "" {
 					s.invalidatePromptSuggestion(sess.ID)
 				}

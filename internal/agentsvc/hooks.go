@@ -191,6 +191,23 @@ type SpawnChildSessionOptions struct {
 	InitialSchedulers  SessionSchedulers
 }
 
+// SlashCommandResult describes the outcome of an injected all-engine slash command handler
+// (/goal, /orchestrator, /orc, /swarm) without importing scheduler subpackages into agentsvc.
+type SlashCommandResult struct {
+	Handled       bool
+	Session       Session
+	StartPrompt   string
+	TitleSeed     string
+	StopActiveRun bool
+}
+
+// SlashCommandHandler intercepts and applies a slash command across any active engine.
+type SlashCommandHandler func(ctx context.Context, sessionID, prompt string, hasNonText bool) (SlashCommandResult, error)
+
+// UserInterjectionHandler notifies an active scheduler (such as Orchestrator during execute)
+// when the user sends a follow-up message mid-turn without hard-killing subprocesses.
+type UserInterjectionHandler func(sessionID, text string)
+
 // SchedulerHost exposes kernel session, profile, worktree, MCP gateway, and event operations
 // to built-in scheduler modules without circular imports.
 type SchedulerHost interface {

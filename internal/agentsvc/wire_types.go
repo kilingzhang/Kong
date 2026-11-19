@@ -13,6 +13,9 @@ type TurnOptions struct {
 	ServiceTier     string
 	ProfileOverride *ExecutionProfile
 	Handoff         *HandoffBundle
+	AppendContext   []string
+	AllowedTools    []string
+	IsSchedulerTurn bool
 	Attachments     []string
 	Media           []MediaInput
 	Skills          []SkillInput

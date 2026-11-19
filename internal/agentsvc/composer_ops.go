@@ -541,8 +541,17 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 	if !ok {
 		return Session{}, "", false, ErrSessionNotFound
 	}
+	if sess.Status == "running" {
+		s.NotifyUserInterjection(sess.ID, opts.Prompt)
+	}
 	if sess.EffectiveEngine() == EngineAntigravity {
 		return s.steerAntigravityTurn(ctx, sess, opts)
+	}
+	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, opts); handled {
+		if psErr != nil {
+			return Session{}, "", false, psErr
+		}
+		return psSess, psTurnID, psSteered, nil
 	}
 
 	threadID := sess.ActiveNativeThreadID()

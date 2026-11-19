@@ -170,6 +170,9 @@ func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionO
 	if err != nil {
 		return Session{}, err
 	}
+	if gw := s.Gateway(); gw != nil && !allSchedulersNil(&child) && len(gw.VisibleTools(&child)) > 0 {
+		_, _, _ = gw.AttachSession(&child)
+	}
 	s.notifyIndexChanged(s.withPendingCounts(snap))
 	return child, nil
 }
@@ -181,15 +184,12 @@ func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, ove
 		return ErrSessionNotFound
 	}
 	opts := TurnOptions{
-		RuntimeMode: sess.RuntimeMode,
+		RuntimeMode:     sess.RuntimeMode,
+		IsSchedulerTurn: true,
 	}
 	if override != nil {
 		cp := override.Clone()
 		opts.ProfileOverride = &cp
-		opts.Engine = EngineForProfile(cp)
-		opts.Model = cp.Model
-		opts.ReasoningEffort = cp.Effort
-		opts.ServiceTier = cp.ServiceTier
 	}
 	if handoff != nil {
 		hb := *handoff
@@ -197,6 +197,9 @@ func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, ove
 		hb.TouchedFiles = slices.Clone(handoff.TouchedFiles)
 		hb.UserQueuedDelta = slices.Clone(handoff.UserQueuedDelta)
 		opts.Handoff = &hb
+	}
+	if s.isSessionBusyForQueue(sessionID, sess) {
+		return s.enqueueSchedulerWakeTurn(sessionID, prompt, opts)
 	}
 	_, _, err := s.StartTurnWithOptions(ctx, sessionID, prompt, opts)
 	return err
@@ -210,6 +213,9 @@ func (s *Service) InterruptSession(ctx context.Context, sessionID string) error 
 // CloseChildSession interrupts and archives or deletes a child session and revokes its MCP token.
 func (s *Service) CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error {
 	_ = s.InterruptTurn(ctx, sessionID)
+	s.closeLiveProviderSession(sessionID)
+	s.takeTurnTracking(sessionID)
+	s.resetSchedulerLoopCount(sessionID)
 	if gw := s.Gateway(); gw != nil {
 		gw.RevokeSession(sessionID)
 	}
@@ -323,9 +329,25 @@ func (s *Service) EmitSchedulerEvent(sessionID string, ev SchedulerEventMeta) {
 		return
 	}
 	cp := ev
+	itemID := newID("sched")
+	ti := TurnItem{
+		ID:             itemID,
+		Kind:           "scheduler_event",
+		Phase:          cp.ToPhase,
+		Text:           cp.Title,
+		Output:         cp.Detail,
+		Status:         "completed",
+		CompletedAtMs:  cp.CreatedAtMs,
+		SchedulerEvent: &cp,
+	}
 	s.emitEvent(SessionEvent{
 		SessionID:      sessionID,
+		TurnID:         cp.TargetTurnID,
+		ItemID:         itemID,
 		Type:           "scheduler_event",
+		Title:          cp.Title,
+		Text:           cp.Detail,
+		Item:           &ti,
 		SchedulerEvent: &cp,
 	})
 }

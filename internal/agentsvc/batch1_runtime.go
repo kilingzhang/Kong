@@ -77,6 +77,59 @@ func (s *Service) handleDynamicToolCall(ctx context.Context, params protocol.Dyn
 		return declinedResp, nil
 	}
 
+	toolName := strings.TrimSpace(params.Tool)
+	rawArgs := json.RawMessage(nil)
+	if params.Arguments != nil {
+		if b, mErr := json.Marshal(params.Arguments); mErr == nil {
+			rawArgs = b
+		}
+	}
+
+	// Codex RegisterDynamicTool fast path: route built-in scheduling control tools directly to MCPGateway.
+	if gw := s.Gateway(); gw != nil && !allSchedulersNil(&sess) && isBuiltInControlToolName(toolName) {
+		resJSON, callErr := gw.CallTool(ctx, sess.ID, toolName, rawArgs)
+		if callErr != nil {
+			return protocol.DynamicToolCallResponse{
+				Success: false,
+				ContentItems: []protocol.DynamicToolCallOutputContentItemWrapper{
+					{Value: &protocol.InputTextDynamicToolCallOutputContentItem{Text: callErr.Error()}},
+				},
+			}, nil
+		}
+		items := []protocol.DynamicToolCallOutputContentItemWrapper{}
+		if len(resJSON) > 0 {
+			items = append(items, protocol.DynamicToolCallOutputContentItemWrapper{
+				Value: &protocol.InputTextDynamicToolCallOutputContentItem{Text: string(resJSON)},
+			})
+		}
+		return protocol.DynamicToolCallResponse{
+			Success:      true,
+			ContentItems: items,
+		}, nil
+	}
+
+	if dec, aErr := s.evaluateSchedulerApproval(ctx, sess, ApprovalRequest{
+		TurnID:        s.resolveTurnIDForThread(sess, params.ThreadID, params.TurnID),
+		ItemID:        params.CallID,
+		Kind:          PendingRequestDynamicToolCall,
+		ToolName:      toolName,
+		ToolNamespace: derefString(params.Namespace),
+		Arguments:     rawArgs,
+	}); aErr == nil {
+		if dec.Action == ApprovalDeny {
+			items := []protocol.DynamicToolCallOutputContentItemWrapper{}
+			if strings.TrimSpace(dec.Reason) != "" {
+				items = append(items, protocol.DynamicToolCallOutputContentItemWrapper{
+					Value: &protocol.InputTextDynamicToolCallOutputContentItem{Text: dec.Reason},
+				})
+			}
+			return protocol.DynamicToolCallResponse{
+				Success:      false,
+				ContentItems: items,
+			}, nil
+		}
+	}
+
 	req := PendingRequest{
 		Kind:          PendingRequestDynamicToolCall,
 		SessionID:     sess.ID,

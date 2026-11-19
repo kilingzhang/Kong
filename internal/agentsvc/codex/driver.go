@@ -86,6 +86,12 @@ func (d *Driver) Name() string {
 	return agentsvc.DriverCodex
 }
 
+// UsesSharedServiceProcess reports whether this Codex driver delegates to Service's shared
+// on-demand app-server process rather than an isolated external transport.
+func (d *Driver) UsesSharedServiceProcess() bool {
+	return d.svc != nil
+}
+
 func (d *Driver) ensureProcess(ctx context.Context) (*appserver.Process, int, error) {
 	d.closedMu.RLock()
 	closed := d.closed

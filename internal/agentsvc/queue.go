@@ -84,9 +84,42 @@ func (s *Service) clearSessionQueue(sessionID string) {
 		return
 	}
 	s.queueMu.Lock()
+	for _, qt := range s.queuedBySession[sessionID] {
+		delete(s.queuedMetaByID, qt.ID)
+	}
 	delete(s.queuedBySession, sessionID)
 	delete(s.drainingBySession, sessionID)
 	s.queueMu.Unlock()
+}
+
+func (s *Service) enqueueSchedulerWakeTurn(sessionID, prompt string, opts TurnOptions) error {
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok {
+		return ErrSessionNotFound
+	}
+	qt := QueuedTurn{
+		ID:          newID("qturn"),
+		CreatedAtMs: time.Now().UnixMilli(),
+		Prompt:      prompt,
+		RuntimeMode: strings.TrimSpace(opts.RuntimeMode),
+		Priority:    true,
+	}
+	s.queueMu.Lock()
+	if s.queuedBySession == nil {
+		s.queuedBySession = make(map[string][]QueuedTurn)
+	}
+	if s.queuedMetaByID == nil {
+		s.queuedMetaByID = make(map[string]TurnOptions)
+	}
+	s.queuedMetaByID[qt.ID] = opts
+	s.queuedBySession[sessionID] = append([]QueuedTurn{qt}, s.queuedBySession[sessionID]...)
+	s.queueMu.Unlock()
+	s.emitEvent(SessionEvent{
+		Type:      "queue_updated",
+		SessionID: sessionID,
+		ThreadID:  sess.ActiveNativeThreadID(),
+	})
+	return nil
 }
 
 func (s *Service) isSessionBusyForQueue(sessionID string, sess Session) bool {
@@ -178,6 +211,9 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 	snap := cloneQueuedTurnSlice(s.queuedBySession[sessionID])
 	s.queueMu.Unlock()
 
+	// Notify active schedulers (e.g. Orchestrator execute phase) of a mid-run user follow-up outside queueMu.
+	s.NotifyUserInterjection(sessionID, opts.Prompt)
+
 	s.emitEvent(SessionEvent{
 		Type:      "queue_updated",
 		SessionID: sessionID,
@@ -221,6 +257,7 @@ func (s *Service) RemoveQueuedTurn(sessionID, queueID string) (QueuedTurn, []Que
 		return QueuedTurn{}, snap, false, nil
 	}
 	removed := cloneQueuedTurn(cur[idx])
+	delete(s.queuedMetaByID, removed.ID)
 	next := slices.Delete(slices.Clone(cur), idx, idx+1)
 	if len(next) == 0 {
 		delete(s.queuedBySession, sessionID)
@@ -380,6 +417,8 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	s.drainingBySession[sessionID] = true
 	cur := s.queuedBySession[sessionID]
 	qt := cloneQueuedTurn(cur[0])
+	metaOpts, hasMeta := s.queuedMetaByID[qt.ID]
+	delete(s.queuedMetaByID, qt.ID)
 	next := slices.Clone(cur[1:])
 	if len(next) == 0 {
 		delete(s.queuedBySession, sessionID)
@@ -420,7 +459,11 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		Item:      &userItem,
 	})
 
-	_, turnID, err := s.StartTurnWithOptions(context.Background(), sessionID, qt.Prompt, qt.toTurnOptions())
+	turnOpts := qt.toTurnOptions()
+	if hasMeta {
+		turnOpts = metaOpts
+	}
+	_, turnID, err := s.StartTurnWithOptions(context.Background(), sessionID, qt.Prompt, turnOpts)
 	if err != nil {
 		command := ParseGoalCommand(
 			qt.Prompt,

@@ -922,6 +922,49 @@ func TestAttachSessionCloseAtomicRaceSafety(t *testing.T) {
 	}
 }
 
+func TestLazyHTTPStartsOnlyOnActiveSchedulerAttach(t *testing.T) {
+	gw, err := NewGateway(Options{LazyHTTP: true})
+	if err != nil {
+		t.Fatalf("NewGateway(LazyHTTP): %v", err)
+	}
+	defer func() { _ = gw.Close() }()
+
+	if ep := gw.EndpointURL(); ep != "" {
+		t.Fatalf("expected empty EndpointURL before any active scheduler attaches, got %q", ep)
+	}
+
+	// Default single-model session must NOT start the HTTP listener.
+	ep, tok, err := gw.AttachSession(&agentsvc.Session{ID: "sess-default"})
+	if err != nil {
+		t.Fatalf("AttachSession(default): %v", err)
+	}
+	if ep != "" || tok != "" {
+		t.Fatalf("expected empty endpoint/token for default session, got (%q, %q)", ep, tok)
+	}
+	if got := gw.EndpointURL(); got != "" {
+		t.Fatalf("default session must not start lazy HTTP listener, got %q", got)
+	}
+
+	// Active scheduler session starts the HTTP listener lazily and serves /mcp.
+	active := &agentsvc.Session{
+		ID: "sess-active",
+		Schedulers: agentsvc.SessionSchedulers{
+			Goal: &agentsvc.GoalState{Status: "active", Objective: "test"},
+		},
+	}
+	ep, tok, err = gw.AttachSession(active)
+	if err != nil {
+		t.Fatalf("AttachSession(active): %v", err)
+	}
+	if ep == "" || tok == "" {
+		t.Fatalf("expected non-empty endpoint and token for active session, got (%q, %q)", ep, tok)
+	}
+	status, body := postMCP(t, ep, tok, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	if status != http.StatusOK || !strings.Contains(body, ToolGoalComplete) {
+		t.Fatalf("expected HTTP 200 with %s, got status=%d body=%s", ToolGoalComplete, status, body)
+	}
+}
+
 func postMCP(t *testing.T, endpoint, token, payload string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewBufferString(payload))

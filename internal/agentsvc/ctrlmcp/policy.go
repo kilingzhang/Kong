@@ -188,7 +188,7 @@ var (
 
 	schemaOrcEnterPlanMode = json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","description":"Why execution is returning to planner review."}},"required":["reason"],"additionalProperties":false}`)
 
-	schemaSwarmManageCoordinator = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill","title","end"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"title":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
+	schemaSwarmManageCoordinator = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill","title","plan","mode","end"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"title":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
 
 	schemaSwarmManageWorker = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
 
@@ -474,7 +474,7 @@ func resolveSwarmManageTargetCheck(raw json.RawMessage) TargetCheck {
 		return TargetSwarmMember
 	case "model", "kill":
 		return TargetOwnedChildrenOrCoord
-	case "title", "end", "close":
+	case "title", "plan", "mode", "end", "close":
 		return TargetCoordinatorOnly
 	default:
 		// Unknown or missing action fails closed to CoordinatorOnly (and is rejected in checkTargetAccess).
@@ -494,7 +494,7 @@ func checkTargetAccess(
 
 	if toolName == ToolSwarmManage {
 		switch args.Action {
-		case "status", "models", "add", "model", "kill", "title", "end", "close":
+		case "status", "models", "add", "model", "kill", "title", "plan", "mode", "end", "close":
 		default:
 			return capabilityDenied(toolName, fmt.Sprintf("unsupported swarm_manage action %q", args.Action))
 		}

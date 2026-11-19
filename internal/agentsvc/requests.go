@@ -522,6 +522,29 @@ func (s *Service) handleCommandExecutionApproval(ctx context.Context, params pro
 		req.NetworkProtocol = string(params.NetworkApprovalContext.Protocol)
 	}
 
+	if dec, aErr := s.evaluateSchedulerApproval(ctx, sess, ApprovalRequest{
+		TurnID:  req.TurnID,
+		ItemID:  req.ItemID,
+		Kind:    PendingRequestCommandExecution,
+		Command: req.Command,
+		Cwd:     req.Cwd,
+	}); aErr == nil {
+		switch dec.Action {
+		case ApprovalDeny:
+			return protocol.CommandExecutionRequestApprovalResponse{
+				Decision: protocol.CommandExecutionApprovalDecisionWrapper{
+					Value: protocol.CommandExecutionApprovalDecisionDecline,
+				},
+			}, nil
+		case ApprovalAllow:
+			return protocol.CommandExecutionRequestApprovalResponse{
+				Decision: protocol.CommandExecutionApprovalDecisionWrapper{
+					Value: protocol.CommandExecutionApprovalDecisionAccept,
+				},
+			}, nil
+		}
+	}
+
 	resp, err := s.waitPendingRequest(ctx, req, defaultResp, func(decision RequestDecision) (any, string, error) {
 		wireDecision, outcome, mapErr := mapCommandExecutionDecision(decision, req, allowSession)
 		if mapErr != nil {
@@ -626,6 +649,24 @@ func (s *Service) handleFileChangeApproval(ctx context.Context, params protocol.
 	}
 	applySubagentAttribution(&req, subagent)
 
+	if dec, aErr := s.evaluateSchedulerApproval(ctx, sess, ApprovalRequest{
+		TurnID:  req.TurnID,
+		ItemID:  req.ItemID,
+		Kind:    PendingRequestFileChange,
+		Changes: changes,
+	}); aErr == nil {
+		switch dec.Action {
+		case ApprovalDeny:
+			return protocol.FileChangeRequestApprovalResponse{
+				Decision: protocol.FileChangeApprovalDecisionDecline,
+			}, nil
+		case ApprovalAllow:
+			return protocol.FileChangeRequestApprovalResponse{
+				Decision: protocol.FileChangeApprovalDecisionAccept,
+			}, nil
+		}
+	}
+
 	resp, err := s.waitPendingRequest(ctx, req, defaultResp, func(decision RequestDecision) (any, string, error) {
 		wireDecision, outcome, mapErr := mapFileChangeDecision(decision)
 		if mapErr != nil {
@@ -681,6 +722,26 @@ func (s *Service) handlePermissionsApproval(ctx context.Context, params protocol
 		Permissions:       summarizeRequestedPermissions(params.Permissions),
 	}
 	applySubagentAttribution(&req, subagent)
+
+	if dec, aErr := s.evaluateSchedulerApproval(ctx, sess, ApprovalRequest{
+		TurnID: req.TurnID,
+		ItemID: req.ItemID,
+		Kind:   PendingRequestPermissions,
+		Cwd:    req.Cwd,
+	}); aErr == nil {
+		switch dec.Action {
+		case ApprovalDeny:
+			return protocol.PermissionsRequestApprovalResponse{
+				Permissions: protocol.GrantedPermissionProfile{},
+			}, nil
+		case ApprovalAllow:
+			scope := protocol.PermissionGrantScopeTurn
+			return protocol.PermissionsRequestApprovalResponse{
+				Permissions: cloneGrantedPermissionProfile(params.Permissions),
+				Scope:       &scope,
+			}, nil
+		}
+	}
 
 	resp, err := s.waitPendingRequest(ctx, req, defaultResp, func(decision RequestDecision) (any, string, error) {
 		return mapPermissionsDecision(decision, params.Permissions)
@@ -1212,6 +1273,17 @@ func (s *Service) recordTokenUsage(threadID string, usage protocol.ThreadTokenUs
 		ThreadID:   threadID,
 		TokenUsage: evSnap,
 	})
+	tok := snap.LastTurnTotalTokens
+	if tok <= 0 {
+		tok = snap.TotalTokens
+	}
+	if tok > 0 {
+		s.observeStep(context.Background(), sess.ID, StepEvent{
+			TurnID:      s.activeTurn(sess.ID),
+			Kind:        StepKindTokenUsage,
+			TotalTokens: tok,
+		})
+	}
 }
 
 const (

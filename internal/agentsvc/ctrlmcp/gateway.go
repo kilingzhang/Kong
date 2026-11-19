@@ -43,6 +43,9 @@ type Options struct {
 	OnToolsChanged func(sessionID string)
 	// DisableHTTP skips binding the loopback HTTP /mcp server (useful for in-process-only tests).
 	DisableHTTP bool
+	// LazyHTTP defers binding the loopback HTTP /mcp listener until the first non-default AttachSession call,
+	// so default single-model sessions open zero extra sockets and incur zero idle listeners.
+	LazyHTTP bool
 }
 
 type registeredTool struct {
@@ -85,6 +88,9 @@ type Gateway struct {
 	subscribers map[string]map[*notificationSub]struct{}
 	closed      bool
 
+	listenAddr  string
+	disableHTTP bool
+	lazyHTTP    bool
 	endpointURL string
 	listener    net.Listener
 	httpServer  *http.Server
@@ -92,8 +98,12 @@ type Gateway struct {
 }
 
 // NewGateway constructs a ctrlmcp Gateway pre-seeded with the 7 built-in control tool policies
-// and starts its loopback HTTP /mcp server on 127.0.0.1:0 unless opts.DisableHTTP is true.
+// and starts its loopback HTTP /mcp server on 127.0.0.1:0 unless opts.DisableHTTP or opts.LazyHTTP is true.
 func NewGateway(opts Options) (*Gateway, error) {
+	listenAddr := strings.TrimSpace(opts.ListenAddr)
+	if listenAddr == "" {
+		listenAddr = "127.0.0.1:0"
+	}
 	g := &Gateway{
 		tokens:         NewTokenRegistry(opts.TokenTTL, opts.WallNowMs, opts.MonotonicNowMs),
 		sessionLookup:  opts.SessionLookup,
@@ -104,6 +114,9 @@ func NewGateway(opts Options) (*Gateway, error) {
 		sessions:       make(map[string]*agentsvc.Session),
 		gates:          make(map[string]*toolGateState),
 		subscribers:    make(map[string]map[*notificationSub]struct{}),
+		listenAddr:     listenAddr,
+		disableHTTP:    opts.DisableHTTP,
+		lazyHTTP:       opts.LazyHTTP,
 	}
 
 	for _, decl := range BuiltInToolDecls() {
@@ -111,38 +124,47 @@ func NewGateway(opts Options) (*Gateway, error) {
 		g.toolOrder = append(g.toolOrder, decl.Name)
 	}
 
-	if !opts.DisableHTTP {
-		listenAddr := strings.TrimSpace(opts.ListenAddr)
-		if listenAddr == "" {
-			listenAddr = "127.0.0.1:0"
+	if !opts.DisableHTTP && !opts.LazyHTTP {
+		if err := g.startHTTPServerLocked(); err != nil {
+			return nil, err
 		}
-		ln, err := net.Listen("tcp", listenAddr)
-		if err != nil {
-			return nil, fmt.Errorf("ctrlmcp listen %s: %w", listenAddr, err)
-		}
-		mux := http.NewServeMux()
-		mux.HandleFunc("/mcp", g.handleMCP)
-		srv := &http.Server{
-			Handler:           mux,
-			ReadHeaderTimeout: 10 * time.Second,
-		}
-		g.listener = ln
-		g.httpServer = srv
-		g.endpointURL = fmt.Sprintf("http://%s/mcp", ln.Addr().String())
-		g.serveDone = make(chan struct{})
-		go func() {
-			defer close(g.serveDone)
-			_ = srv.Serve(ln)
-		}()
 	}
 
 	return g, nil
 }
 
+func (g *Gateway) startHTTPServerLocked() error {
+	if g.disableHTTP || g.httpServer != nil {
+		return nil
+	}
+	ln, err := net.Listen("tcp", g.listenAddr)
+	if err != nil {
+		return fmt.Errorf("ctrlmcp listen %s: %w", g.listenAddr, err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp", g.handleMCP)
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	g.listener = ln
+	g.httpServer = srv
+	g.endpointURL = fmt.Sprintf("http://%s/mcp", ln.Addr().String())
+	g.serveDone = make(chan struct{})
+	go func() {
+		defer close(g.serveDone)
+		_ = srv.Serve(ln)
+	}()
+	return nil
+}
+
 // EndpointURL returns the loopback HTTP /mcp URL (e.g. "http://127.0.0.1:<port>/mcp"),
-// or "" if HTTP serving was disabled.
+// or "" if HTTP serving was disabled or has not yet started lazily.
 func (g *Gateway) EndpointURL() string {
-	return g.endpointURL
+	g.mu.RLock()
+	ep := g.endpointURL
+	g.mu.RUnlock()
+	return ep
 }
 
 // TokenRegistry exposes the underlying SHA-256 hash-only dual-clock TokenRegistry.
@@ -251,15 +273,22 @@ func (g *Gateway) AttachSession(sess *agentsvc.Session) (string, string, error) 
 		g.mu.Unlock()
 		return "", "", errors.New("ctrlmcp gateway is closed")
 	}
+	if !g.disableHTTP && g.httpServer == nil {
+		if err := g.startHTTPServerLocked(); err != nil {
+			g.mu.Unlock()
+			return "", "", err
+		}
+	}
 	rawToken, _, err := g.tokens.Issue(sid)
 	if err != nil {
 		g.mu.Unlock()
 		return "", "", err
 	}
 	g.sessions[sid] = cloneSession(sess)
+	endpoint := g.endpointURL
 	g.mu.Unlock()
 
-	return g.endpointURL, rawToken, nil
+	return endpoint, rawToken, nil
 }
 
 // UpdateSessionSnapshot updates the cached session state snapshot stored in the gateway

@@ -49,19 +49,36 @@ func StripMergeBackPrefixes(text string, sess Session) string {
 	return StripMergeBackPrefix(text, prefix)
 }
 
-// StripHandoffContext removes any leading <kong_handoff_bundle>...</kong_handoff_bundle> prefix from hydrated user messages.
+// StripHandoffContext removes any leading <kong_handoff_bundle> or <kong_scheduler_context>
+// blocks injected before user messages on replay.
 func StripHandoffContext(text string) string {
-	const openTag = "<kong_handoff_bundle>"
-	const closeTag = "</kong_handoff_bundle>"
-	for strings.HasPrefix(text, openTag) {
-		end := strings.Index(text, closeTag)
-		if end < 0 {
+	type tagPair struct {
+		open  string
+		close string
+	}
+	pairs := []tagPair{
+		{open: "<kong_handoff_bundle>", close: "</kong_handoff_bundle>"},
+		{open: "<kong_scheduler_context>", close: "</kong_scheduler_context>"},
+	}
+	for {
+		trimmed := false
+		for _, pair := range pairs {
+			if !strings.HasPrefix(text, pair.open) {
+				continue
+			}
+			end := strings.Index(text, pair.close)
+			if end < 0 {
+				continue
+			}
+			rest := text[end+len(pair.close):]
+			rest = strings.TrimPrefix(rest, conversationContextSeparator)
+			rest = strings.TrimLeft(rest, "\r\n")
+			text = rest
+			trimmed = true
+		}
+		if !trimmed {
 			break
 		}
-		rest := text[end+len(closeTag):]
-		rest = strings.TrimPrefix(rest, conversationContextSeparator)
-		rest = strings.TrimLeft(rest, "\r\n")
-		text = rest
 	}
 	return text
 }
