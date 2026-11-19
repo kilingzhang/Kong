@@ -7061,6 +7061,7 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 	var (
 		mu       sync.Mutex
+		notifyWG sync.WaitGroup
 		rawTurns []string
 		turnSeq  int
 	)
@@ -7114,7 +7115,9 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 			tid := fmt.Sprintf("turn-fast-ui-%d", turnSeq)
 			rawTurns = append(rawTurns, string(req.Params))
 			mu.Unlock()
+			notifyWG.Add(1)
 			go func(id string) {
+				defer notifyWG.Done()
 				tr.emitNotify(context.Background(), "turn/started", map[string]any{
 					"threadId": "thr-fast-ui",
 					"turn":     map[string]any{"id": id, "status": "inProgress", "items": []any{}},
@@ -7130,6 +7133,10 @@ func TestAgentFastModeUnsupportedModelUIAndMidSessionReset(t *testing.T) {
 			return protocol.Response{ID: req.ID, Result: b}, nil
 		}
 		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	})
+	t.Cleanup(func() {
+		notifyWG.Wait()
+		_ = h.svc.Close()
 	})
 
 	a := newApp()
