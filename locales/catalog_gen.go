@@ -5960,24 +5960,86 @@ func (msgs Messages) NotifOpenSettings() string {
 	return Catalog.Format(msgs.locale, "notifOpenSettings", nil)
 }
 
-// NotifTestTitle says "Test notification"
+// IntegrationsHeading says "Coding Agents"
 // in the language the app shows.
-func NotifTestTitle() string { return In(i18n.Locale()).NotifTestTitle() }
+func IntegrationsHeading() string { return In(i18n.Locale()).IntegrationsHeading() }
 
-// NotifTestTitle says "Test notification"
+// IntegrationsHeading says "Coding Agents"
 // in the language of msgs.
-func (msgs Messages) NotifTestTitle() string {
-	return Catalog.Format(msgs.locale, "notifTestTitle", nil)
+func (msgs Messages) IntegrationsHeading() string {
+	return Catalog.Format(msgs.locale, "integrationsHeading", nil)
 }
 
-// NotifTestBody says "System notifications are working."
+// IntegrationsEnableTitle says "Integrate with available agents"
 // in the language the app shows.
-func NotifTestBody() string { return In(i18n.Locale()).NotifTestBody() }
+func IntegrationsEnableTitle() string { return In(i18n.Locale()).IntegrationsEnableTitle() }
 
-// NotifTestBody says "System notifications are working."
+// IntegrationsEnableTitle says "Integrate with available agents"
 // in the language of msgs.
-func (msgs Messages) NotifTestBody() string {
-	return Catalog.Format(msgs.locale, "notifTestBody", nil)
+func (msgs Messages) IntegrationsEnableTitle() string {
+	return Catalog.Format(msgs.locale, "integrationsEnableTitle", nil)
+}
+
+// IntegrationsEnableDesc says "Unavailable: Kong does not have agent connections yet."
+// in the language the app shows.
+func IntegrationsEnableDesc() string { return In(i18n.Locale()).IntegrationsEnableDesc() }
+
+// IntegrationsEnableDesc says "Unavailable: Kong does not have agent connections yet."
+// in the language of msgs.
+func (msgs Messages) IntegrationsEnableDesc() string {
+	return Catalog.Format(msgs.locale, "integrationsEnableDesc", nil)
+}
+
+// IntegrationsEnableFooter says "Connect coding agents to report their status and activity."
+// in the language the app shows.
+func IntegrationsEnableFooter() string { return In(i18n.Locale()).IntegrationsEnableFooter() }
+
+// IntegrationsEnableFooter says "Connect coding agents to report their status and activity."
+// in the language of msgs.
+func (msgs Messages) IntegrationsEnableFooter() string {
+	return Catalog.Format(msgs.locale, "integrationsEnableFooter", nil)
+}
+
+// IntegrationsBehaviorHeading says "Agent Behavior"
+// in the language the app shows.
+func IntegrationsBehaviorHeading() string { return In(i18n.Locale()).IntegrationsBehaviorHeading() }
+
+// IntegrationsBehaviorHeading says "Agent Behavior"
+// in the language of msgs.
+func (msgs Messages) IntegrationsBehaviorHeading() string {
+	return Catalog.Format(msgs.locale, "integrationsBehaviorHeading", nil)
+}
+
+// IntegrationsNameSessionsTitle says "Let agents name sessions"
+// in the language the app shows.
+func IntegrationsNameSessionsTitle() string { return In(i18n.Locale()).IntegrationsNameSessionsTitle() }
+
+// IntegrationsNameSessionsTitle says "Let agents name sessions"
+// in the language of msgs.
+func (msgs Messages) IntegrationsNameSessionsTitle() string {
+	return Catalog.Format(msgs.locale, "integrationsNameSessionsTitle", nil)
+}
+
+// IntegrationsNameSessionsDesc says "Unavailable: Kong does not have agent sessions yet."
+// in the language the app shows.
+func IntegrationsNameSessionsDesc() string { return In(i18n.Locale()).IntegrationsNameSessionsDesc() }
+
+// IntegrationsNameSessionsDesc says "Unavailable: Kong does not have agent sessions yet."
+// in the language of msgs.
+func (msgs Messages) IntegrationsNameSessionsDesc() string {
+	return Catalog.Format(msgs.locale, "integrationsNameSessionsDesc", nil)
+}
+
+// IntegrationsNameSessionsFooter says "Changes apply to new agent sessions."
+// in the language the app shows.
+func IntegrationsNameSessionsFooter() string {
+	return In(i18n.Locale()).IntegrationsNameSessionsFooter()
+}
+
+// IntegrationsNameSessionsFooter says "Changes apply to new agent sessions."
+// in the language of msgs.
+func (msgs Messages) IntegrationsNameSessionsFooter() string {
+	return Catalog.Format(msgs.locale, "integrationsNameSessionsFooter", nil)
 }
 
 // ServerStopped says "Stopped"
