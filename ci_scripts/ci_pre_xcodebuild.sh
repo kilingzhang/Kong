@@ -20,3 +20,5 @@ code_version="$(sed -nE 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"([^"]+)
 [[ "$version" == "$code_version" ]] || ci_die "mygo.json version ${version} does not match internal/kongd ${code_version}"
 
 ci_log "Kong ${version}: mygo.json, Info.plist, and internal/kongd agree"
+
+ci_prepare_ios_signing

@@ -106,3 +106,140 @@ ci_print_build_identity() {
 		ci_log "Xcode Cloud build ${CI_BUILD_NUMBER}"
 	fi
 }
+
+ci_ios_team() {
+	local root="$1" team=""
+
+	team="${CI_TEAM_ID:-}"
+	if [[ -z "$team" && -f "$root/project.yml" ]]; then
+		team="$(sed -nE 's/^[[:space:]]*DEVELOPMENT_TEAM:[[:space:]]*([A-Z0-9]+).*/\1/p' "$root/project.yml" | head -n 1)"
+	fi
+	if [[ -z "$team" && -f "$root/Kong.xcodeproj/project.pbxproj" ]]; then
+		team="$(sed -nE 's/.*DEVELOPMENT_TEAM = ([A-Z0-9]+);.*/\1/p' "$root/Kong.xcodeproj/project.pbxproj" | head -n 1)"
+	fi
+	[[ "$team" =~ ^[A-Z0-9]{10}$ ]] || ci_die "could not determine the iOS development team"
+	printf '%s\n' "$team"
+}
+
+# ci_prepare_ios_signing makes Xcode install the automatic signing assets
+# before MyGo runs. Xcode Cloud starts the outer archive with
+# CODE_SIGN_IDENTITY=-, so the MyGo build phase cannot find a distribution
+# profile until an App Store export has populated the profile directories.
+ci_prepare_ios_signing() (
+	set -euo pipefail
+
+	local root team identifier work archive export_dir ipa stage app profile_plist
+	local profile_uuid profile_appid get_task_allow beta_reports_active profile_dir
+	root="$(ci_repo_root)"
+	[[ "${CI_XCODE_CLOUD:-}" == "TRUE" || "${CI:-}" == "TRUE" ]] || return 0
+	[[ "${CI_XCODEBUILD_ACTION:-}" == "archive" ]] || return 0
+	[[ "${CI_PRODUCT_PLATFORM:-iOS}" == "iOS" ]] || return 0
+
+	team="$(ci_ios_team "$root")"
+	identifier="$(
+		python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["identifier"])' \
+			"$root/mygo.json"
+	)"
+	work="${CI_DERIVED_DATA_PATH:-$root/build/xcode-cloud}/signing-preparation"
+	rm -rf "$work"
+	mkdir -p "$work"
+	archive="$work/Kong.xcarchive"
+	export_dir="$work/export"
+
+	ci_log "Preparing automatic iOS signing for team ${team}"
+	# The nested archive must not run the MyGo build phase. Xcode Cloud's
+	# development identity override cannot be combined with automatic App Store
+	# signing, so remove it for this separate archive.
+	env -u CODE_SIGN_IDENTITY \
+		KONG_SKIP_MYGO_BUILD=1 \
+		xcodebuild \
+			-project "$root/Kong.xcodeproj" \
+			-scheme Kong \
+			-configuration Release \
+			-destination generic/platform=iOS \
+			-archivePath "$archive" \
+			-derivedDataPath "$work/DerivedData" \
+			-allowProvisioningUpdates \
+			CODE_SIGN_STYLE=Automatic \
+			AD_HOC_CODE_SIGNING_ALLOWED=NO \
+			DEVELOPMENT_TEAM="$team" \
+			archive
+
+	cat > "$work/ExportOptions.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>method</key>
+	<string>app-store-connect</string>
+	<key>signingStyle</key>
+	<string>automatic</string>
+	<key>teamID</key>
+	<string>${team}</string>
+	<key>manageAppVersionAndBuildNumber</key>
+	<false/>
+	<key>uploadSymbols</key>
+	<false/>
+</dict>
+</plist>
+EOF
+
+	# An archive signed for development still only installs a development
+	# profile. The App Store export asks Xcode for the store profile MyGo needs.
+	env -u CODE_SIGN_IDENTITY \
+		xcodebuild \
+		-exportArchive \
+		-archivePath "$archive" \
+		-exportPath "$export_dir" \
+		-exportOptionsPlist "$work/ExportOptions.plist" \
+		-allowProvisioningUpdates
+
+	ipa=""
+	for candidate in "$export_dir"/*.ipa; do
+		if [[ -f "$candidate" ]]; then
+			ipa="$candidate"
+			break
+		fi
+	done
+	[[ -n "$ipa" ]] || ci_die "Xcode's App Store export produced no IPA"
+
+	stage="$work/ipa"
+	ditto -x -k "$ipa" "$stage"
+	app=""
+	for candidate in "$stage"/Payload/*.app; do
+		if [[ -d "$candidate" ]]; then
+			app="$candidate"
+			break
+		fi
+	done
+	[[ -d "$app" ]] || ci_die "Xcode's App Store export has no Payload/*.app"
+	[[ -f "$app/embedded.mobileprovision" ]] || ci_die "Xcode's App Store export has no provisioning profile"
+
+	profile_plist="$work/profile.plist"
+	security cms -D -i "$app/embedded.mobileprovision" > "$profile_plist"
+	profile_uuid="$(plutil -extract UUID raw -o - "$profile_plist")"
+	profile_appid="$(
+		plutil -extract Entitlements.application-identifier raw -o - "$profile_plist"
+	)"
+	get_task_allow="$(
+		plutil -extract Entitlements.get-task-allow raw -o - "$profile_plist"
+	)"
+	beta_reports_active="$(
+		plutil -extract Entitlements.beta-reports-active raw -o - "$profile_plist"
+	)"
+
+	[[ "$profile_appid" == "$team.$identifier" ]] ||
+		ci_die "the App Store profile is for ${profile_appid}, not ${team}.${identifier}"
+	[[ "$get_task_allow" == "false" ]] ||
+		ci_die "the App Store profile is a development profile"
+	[[ "$beta_reports_active" == "true" ]] ||
+		ci_die "the App Store profile cannot distribute through TestFlight"
+
+	for profile_dir in \
+		"$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+		"$HOME/Library/MobileDevice/Provisioning Profiles"; do
+		mkdir -p "$profile_dir"
+		cp "$app/embedded.mobileprovision" "$profile_dir/$profile_uuid.mobileprovision"
+	done
+	ci_log "Installed App Store profile ${profile_uuid} for ${profile_appid}"
+)

@@ -90,6 +90,13 @@ on another Mac.
 The CI scripts install the Go version from `go.mod`, derive the signing team
 from the target's `DEVELOPMENT_TEAM`, and clear the machine-specific profile
 name so MyGo selects the distribution profile that Xcode Cloud installed.
+Before the outer archive runs, `ci_pre_xcodebuild.sh` performs a nested Xcode
+archive with automatic signing and no MyGo build phase, then an App Store
+export of that archive. The export makes Xcode create and install the store
+profile for `app.kong`; the script verifies its team, bundle ID, development
+entitlement, and TestFlight entitlement before MyGo runs. Xcode Cloud's outer
+archive starts with `CODE_SIGN_IDENTITY=-`, so this preparation step is
+required for a MyGo-built app in a custom build phase.
 Cloud builds use `1000 + CI_BUILD_NUMBER` as `CFBundleVersion`; local archives
 keep the build number in `mygo.json`. Override it with
 `KONG_IOS_BUILD_NUMBER` when needed.

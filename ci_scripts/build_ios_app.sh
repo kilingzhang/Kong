@@ -9,6 +9,11 @@ source "$SCRIPT_DIR/lib.sh"
 root="$(ci_repo_root)"
 cd "$root"
 
+if [[ "${KONG_SKIP_MYGO_BUILD:-}" == "1" ]]; then
+	ci_log "Skipping the MyGo build while Xcode prepares signing"
+	exit 0
+fi
+
 ci_ensure_go
 
 version="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
