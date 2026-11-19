@@ -22,6 +22,7 @@ var (
 type executionProfilesSettingsState struct {
 	requestedInitial   bool
 	editingID          string
+	newDrawerOpen      bool
 	draftID            string
 	draftDriver        string
 	draftProvider      string
@@ -147,6 +148,7 @@ func (s *executionProfilesSettingsState) beginEdit(prof agentsvc.ExecutionProfil
 
 func (s *executionProfilesSettingsState) beginCreate() {
 	s.editingID = newCustomProfileSentinel
+	s.newDrawerOpen = false
 	s.draftID = ""
 	s.draftDriver = agentsvc.DriverClaude
 	s.draftProvider = "claude:default"
@@ -163,6 +165,7 @@ func (s *executionProfilesSettingsState) beginCreate() {
 
 func (s *executionProfilesSettingsState) cancelEdit() {
 	s.editingID = ""
+	s.newDrawerOpen = false
 	s.statusError = ""
 }
 
@@ -431,6 +434,7 @@ func (a *app) commitExecutionProfileDraft() {
 		prof.ProviderInstanceID = prof.Driver + ":default"
 	}
 	ps.editingID = ""
+	ps.newDrawerOpen = false
 	ps.statusError = ""
 	a.agentUpsertProfile(localServerID, prof, func(_ agentsvc.ExecutionProfile, err error) {
 		if err != nil {
@@ -500,7 +504,7 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 			if len(custom) > 0 {
 				settingsRule(c, p)
 			}
-			a.renderExecutionProfileEditor(c, p, tx, allProfiles, true, false)
+			a.renderNewExecutionProfileRow(c, p, tx, allProfiles)
 		}
 	})
 	if ps.statusError != "" {
@@ -788,35 +792,69 @@ func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.M
 	}
 }
 
-func (a *app) renderExecutionProfileEditor(c *ui.Context, p uiPalette, tx locales.Messages, allProfiles []agentsvc.ExecutionProfile, isNew, deletable bool) {
+func (a *app) renderNewExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, allProfiles []agentsvc.ExecutionProfile) {
 	ps := &a.settings.profiles
 	t := c.Theme()
+	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+	draftProf := agentsvc.ExecutionProfile{
+		ID:                 newCustomProfileSentinel,
+		Driver:             ps.draftDriver,
+		ProviderInstanceID: ps.draftProvider,
+		Model:              ps.draftModel,
+		Effort:             ps.draftEffort,
+		ServiceTier:        ps.draftServiceTier,
+	}
+
+	ui.Row(c.Key("profile-row-"+newCustomProfileSentinel)).FillWidth().Padding(11, 14).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(func() {
+		// Left: inline Profile ID input (same slot position as built-in title).
+		ui.TextInput(c.Key("profile-edit-id-input"), &ps.draftID).
+			Placeholder(tx.SchedProfilesFieldIDPlaceholder()).
+			Height(28).Grow(1).MinWidth(110).MaxWidth(210).FontSize(12.5).Radius(7)
+
+		ui.Box(c).Grow(1).MinWidth(0)
+
+		// Right: exact same shared Model·Effort pill + disclosure chevron + Save action.
+		ui.Row(c.Key("profile-actions-"+newCustomProfileSentinel)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			a.renderProfileModelEffortPill(c, t, p, tx, newCustomProfileSentinel, draftProf, true)
+
+			expanded := ps.newDrawerOpen
+			toggle := ui.ButtonBase(c.Key("profile-edit-"+newCustomProfileSentinel)).
+				Size(28, 28).Radius(7).Center().Shrink(0).
+				Label(tx.SchedProfilesEditAction()).Tooltip(tx.SchedProfilesEditAction()).
+				AccessSelected(expanded)
+			toggleFill := settingsButtonFill(t, segmentColor, toggle.Hovered(), toggle.Pressed())
+			if expanded {
+				toggleFill = p.Accent.Alpha(0.14)
+				toggle.Border(1, p.Accent.Alpha(0.35))
+			} else {
+				toggle.Border(1, t.Text.Alpha(0.12))
+			}
+			toggle.Background(toggleFill).Children(func() {
+				if expanded {
+					profileDisclosureOpenIcon.standardView(c, p.Accent)
+				} else {
+					profileDisclosureClosedIcon.standardView(c, p.Muted)
+				}
+			}).OnClick(func() {
+				ps.newDrawerOpen = !ps.newDrawerOpen
+			})
+
+			settingsPrimaryButton(c, "profile-new-save", p, tx.SchedProfilesSaveAction()).OnClick(func() {
+				a.commitExecutionProfileDraft()
+			})
+		})
+	})
+
+	if ps.newDrawerOpen {
+		a.renderExecutionProfileEditor(c, p, tx, allProfiles, true, false)
+	}
+}
+
+func (a *app) renderExecutionProfileEditor(c *ui.Context, p uiPalette, tx locales.Messages, allProfiles []agentsvc.ExecutionProfile, isNew, deletable bool) {
+	ps := &a.settings.profiles
 	settingsRule(c, p)
 	ui.Column(c.Key("profile-editor-"+ps.editingID)).FillWidth().Padding(12, 16, 14, 16).Gap(10).
 		Background(p.Text.Alpha(0.025)).Children(func() {
-		if isNew {
-			// Profile ID.
-			ui.Row(c.Key("profile-edit-id-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedProfilesFieldID()).FontSize(12).TextColor(p.Muted).Width(116)
-				ui.TextInput(c.Key("profile-edit-id-input"), &ps.draftID).
-					Placeholder(tx.SchedProfilesFieldIDPlaceholder()).
-					Height(28).Grow(1).FontSize(12.5).Radius(6)
-			})
-
-			// Reuse the exact same signature Model·Effort pill for new profile creation!
-			draftProf := agentsvc.ExecutionProfile{
-				ID:                 newCustomProfileSentinel,
-				Driver:             ps.draftDriver,
-				ProviderInstanceID: ps.draftProvider,
-				Model:              ps.draftModel,
-				Effort:             ps.draftEffort,
-				ServiceTier:        ps.draftServiceTier,
-			}
-			ui.Row(c.Key("profile-edit-model-pill-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedProfilesFieldModel()).FontSize(12).TextColor(p.Muted).Width(116)
-				a.renderProfileModelEffortPill(c, t, p, tx, newCustomProfileSentinel, draftProf, true)
-			})
-		}
 
 		// Interactive Failover Chain chips (ordered: active sequence 1, 2, ... first, then remaining candidates).
 		activeFailover := parseFailoverChainInput(ps.draftFailover)
