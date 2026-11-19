@@ -191,6 +191,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			AutoTitle       bool   `json:"auto_title"`
 			Model           string `json:"model"`
 			ReasoningEffort string `json:"reasoning_effort"`
+			RuntimeMode     string `json:"runtime_mode"`
 			SandboxMode     string `json:"sandbox_mode"`
 			Engine          string `json:"engine"`
 			Role            string `json:"role"`
@@ -199,13 +200,17 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
 		}
+		effMode := strings.TrimSpace(in.RuntimeMode)
+		if effMode == "" {
+			effMode = strings.TrimSpace(in.SandboxMode)
+		}
 		sess, snap, err := s.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
 			ProjectID:       in.ProjectID,
 			Title:           in.Title,
 			TitleAuto:       in.AutoTitle,
 			Model:           in.Model,
 			ReasoningEffort: in.ReasoningEffort,
-			SandboxMode:     in.SandboxMode,
+			RuntimeMode:     effMode,
 			Engine:          in.Engine,
 			Role:            in.Role,
 		})
@@ -457,6 +462,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Prompt          string                  `json:"prompt"`
 			Model           string                  `json:"model"`
 			ReasoningEffort string                  `json:"reasoning_effort"`
+			RuntimeMode     string                  `json:"runtime_mode"`
 			SandboxMode     string                  `json:"sandbox_mode"`
 			ServiceTier     string                  `json:"service_tier"`
 			Attachments     []string                `json:"attachments"`
@@ -470,10 +476,14 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
 		}
+		effMode := strings.TrimSpace(in.RuntimeMode)
+		if effMode == "" {
+			effMode = strings.TrimSpace(in.SandboxMode)
+		}
 		sess, turnID, err := s.agent.StartTurnWithOptions(ctx, in.SessionID, in.Prompt, agentsvc.TurnOptions{
 			Model:           in.Model,
 			ReasoningEffort: in.ReasoningEffort,
-			SandboxMode:     in.SandboxMode,
+			RuntimeMode:     effMode,
 			ServiceTier:     in.ServiceTier,
 			Attachments:     in.Attachments,
 			Media:           in.Media,

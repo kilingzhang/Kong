@@ -61,14 +61,14 @@ func parseLeadingGlobalFlags(args []string) (cliTarget, []string, bool) {
 
 func isCLIGroup(cmd string) bool {
 	switch cmd {
-	case "server", "api", "plugin", "hosts", "login-server", "inspect", "creation", "update", "__internal":
+	case "server", "api", "plugin", "hosts", "login-server", "inspect", "creation", "update", "state", "__internal":
 		return true
 	default:
 		return false
 	}
 }
 
-// Run dispatches server, api, plugin, hosts, login-server, creation, inspect, and __internal CLI subcommands
+// Run dispatches server, api, plugin, hosts, login-server, creation, inspect, state, and __internal CLI subcommands
 // and returns whether args matched.
 func Run(args []string) (bool, int) {
 	if os.Getenv(sshaskpass.EnvInternalMode) == "askpass" {
@@ -105,6 +105,8 @@ func Run(args []string) (bool, int) {
 		return true, runLoginServerCommand(rest[1:])
 	case "update":
 		return true, dispatchUpdateGroup(rest[1:])
+	case "state":
+		return true, dispatchStateGroup(rest[1:])
 	case "inspect":
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
