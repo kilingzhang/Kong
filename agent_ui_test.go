@@ -1009,7 +1009,7 @@ func TestAgentModelAndEffortPopupsAndScrollLockJumpToLatest(t *testing.T) {
 	if !ok {
 		t.Fatal("expected unified model·effort trigger to display 'Default Model · Low'")
 	}
-	sandTrigger, hasSand := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxWorkspaceWrite())
+	sandTrigger, hasSand := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess())
 	if !hasSand || math.Abs(float64(meTrigger.Bounds.Y-sandTrigger.Bounds.Y)) > 0.5 || meTrigger.Bounds.X >= sandTrigger.Bounds.X {
 		t.Fatalf("expected Model · Effort left of Sandbox on bottom strip: me=%+v sand=%+v", meTrigger.Bounds, sandTrigger.Bounds)
 	}
@@ -2712,7 +2712,7 @@ func TestAgentPolishEdgeCasesMarkdownOverflowContextMenuAndNarrowBar(t *testing.
 		t.Fatalf("expected single-row composer bar in 720x480 zh-Hans: attachY=%.1f sendY=%.1f",
 			attachZhBtn.Bounds.Y, sendZhBtn.Bounds.Y)
 	}
-	sandboxZhBtn, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxWorkspaceWrite())
+	sandboxZhBtn, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess())
 	if !ok {
 		t.Fatal("missing zh-Hans sandbox popup button")
 	}
@@ -3202,8 +3202,8 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if !tt.HasText(a.msg().AgentEmptySessionReady()) || tt.HasText("or switch or add project") {
 		t.Fatal("expected clean New Session hero title without legacy project switcher subtitle")
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || !tt.HasText("feat/hero-ui") || !tt.HasText("Workspace write") {
-		t.Fatal("expected Kong-Repo bottom project selector, feat/hero-ui branch badge, and Workspace write selector")
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || !tt.HasText("feat/hero-ui") || !tt.HasText("Full access") {
+		t.Fatal("expected Kong-Repo bottom project selector, feat/hero-ui branch badge, and Full access selector")
 	}
 
 	// 2b. Narrow split (900x600): metadata wraps cleanly without ellipsizing branch or project name,
@@ -3286,7 +3286,10 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatal("expected project switch to preserve draft and restore Kong-Repo selector & git metadata")
 	}
 
-	// 4. Select Full access sandbox, clear draft to retype via input, and auto-create session on Send.
+	// 4. Verify Workspace write <-> Full access popup selection, clear draft to retype via input, and auto-create session on Send.
+	click(t, tt, "Full access")
+	tt.Frame()
+	chooseOption("Workspace write")
 	click(t, tt, "Workspace write")
 	tt.Frame()
 	chooseOption("Full access")
@@ -3353,12 +3356,12 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	tt.SetSize(720, 480)
 	tt.Frame()
 
-	for _, want := range []string{a.msg().AgentEmptySessionReady(), "Plain-Docs", "工作区读写"} {
+	for _, want := range []string{a.msg().AgentEmptySessionReady(), "Plain-Docs", "完全访问"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected zh-Hans New Session text %q", want)
 		}
 	}
-	for _, bounded := range []string{"工作区读写", "发送"} {
+	for _, bounded := range []string{"完全访问", "发送"} {
 		r, found := tt.Find(bounded)
 		if !found || r.W <= 0 || r.X < 0 || r.X+r.W > 720 || r.Y < 0 || r.Y+r.H > 480 {
 			t.Fatalf("720x480 element %q out of bounds or missing: found=%v rect=%+v", bounded, found, r)
@@ -3368,7 +3371,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatalf("720x480 bottom project selector out of bounds or missing: ok=%v bounds=%+v", ok, pInfo.Bounds)
 	}
 
-	click(t, tt, "工作区读写")
+	click(t, tt, "完全访问")
 	tt.Frame()
 	chooseOption("只读访问")
 	pv = a.agent.ensurePaneView(blkID)
@@ -4334,7 +4337,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 			if math.Abs(float64(fcJump2Dbg.Bounds.Y-fcStickyY)) > 1.5 {
 				t.Fatalf("expected preceding Jump to file 2/3 sticky-pinned near Y=%.1f when gap=%.1f, got=%+v", fcStickyY, gap, fcJump2Dbg.Bounds)
 			}
-		} else if math.Abs(float64((fcJump3.Bounds.Y-fcJump2Dbg.Bounds.Y)-27.0)) > 1.5 {
+		} else if j2UnclippedY := fcJump2Dbg.Bounds.Y + fcJump2Dbg.Bounds.H - fcJump3.Bounds.H; math.Abs(float64((fcJump3.Bounds.Y-j2UnclippedY)-27.0)) > 1.5 {
 			t.Fatalf("expected active push-off spacing ~27pt between 2/3 and 3/3 (gap=%.1f), got j2=%+v j3=%+v", gap, fcJump2Dbg.Bounds, fcJump3.Bounds)
 		}
 	}
@@ -4910,11 +4913,16 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	assertExactAll := func(st *testing.T, label string, wantW, wantH float32) {
 		st.Helper()
 		found := false
+		visible := 0
 		for _, info := range tt.AccessAll() {
 			if info.Name != label {
 				continue
 			}
 			found = true
+			if info.Bounds.W == 0 && info.Bounds.H == 0 {
+				continue
+			}
+			visible++
 			if wantW > 0 && math.Abs(float64(info.Bounds.W-wantW)) > 0.5 {
 				st.Fatalf("label %q expected W=%.0f, got %.1f (%+v)", label, wantW, info.Bounds.W, info.Bounds)
 			}
@@ -4924,6 +4932,9 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 		}
 		if !found {
 			st.Fatalf("missing accessibility element %q", label)
+		}
+		if visible == 0 {
+			st.Fatalf("all accessibility elements for %q are clipped off-screen", label)
 		}
 	}
 
@@ -5016,7 +5027,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 			if !ok || math.Abs(float64(brInfo.Bounds.H-26)) > 0.5 {
 				st.Fatalf("branch pill expected ok=true H==26, got ok=%v bounds=%+v", ok, brInfo.Bounds)
 			}
-			assertExactAll(st, m.AgentSandboxWorkspaceWrite(), 0, 26)
+			assertExactAll(st, m.AgentSandboxFullAccess(), 0, 26)
 			assertExactAll(st, m.AgentModelDefault()+" · "+m.AgentEffortMedium(), 0, 26)
 			assertExactAll(st, m.AgentSend(), 30, 30)
 
@@ -5154,10 +5165,19 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	a.applyAgentIndex(snap)
 	tt.Frame()
 
-	// Compact 720x480 window geometry check.
+	// Compact 720x480 window geometry check (scroll bottom to verify assistant action bar, then back to top for trace steps).
 	tt.SetSize(720, 480)
 	tt.Frame()
-	verifyChatGeometry()
+	pv720 := a.agent.ensurePaneView(blkID)
+	pv720.scroll.Y = math.MaxFloat32
+	tt.Frame()
+	assertExactAll(t, a.msg().AgentCopyMessage(), 0, 22)
+	pv720.scroll.Y = 0
+	tt.Frame()
+	assertSidebarToggleInk(t)
+	assertExactAll(t, a.msg().AgentCopyDiff(), 22, 22)
+	assertExactAll(t, a.msg().AgentSend(), 30, 30)
+	assertExactAll(t, a.msg().AgentModelDefault()+" · "+a.msg().AgentEffortMedium(), 0, 26)
 	// The compact header keeps only the drawer toggle; pane actions such as
 	// splitting live in the pane header, which is hidden at this size.
 	for _, label := range []string{a.msg().ShowSidebar(), a.msg().AgentSend()} {
@@ -6404,10 +6424,9 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	winW, winH = 720, 480
 	tt.SetSize(winW, winH)
 	tt.Frame()
-	if info, ok := tt.AccessByRole(ui.RoleButton, "收起"); ok {
-		if info.Bounds.X < 0 || info.Bounds.X+info.Bounds.W > 720 || info.Bounds.H <= 0 {
-			t.Fatalf("narrow 720x480 WebSearch footer clipped: %+v", info.Bounds)
-		}
+	info := scrollAndFind("收起")
+	if info.Bounds.X < 0 || info.Bounds.X+info.Bounds.W > 720 || info.Bounds.H <= 0 {
+		t.Fatalf("narrow 720x480 WebSearch footer clipped: %+v", info.Bounds)
 	}
 	a.setLanguage("en")
 	tt.Frame()

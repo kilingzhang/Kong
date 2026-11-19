@@ -153,8 +153,15 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Allow async host_environment one-shot, then check steady frames again.
-	time.Sleep(50 * time.Millisecond)
+	// Allow async host_environment one-shot to land, then check steady frames again.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		b, _ := os.ReadFile(diagLogPath)
+		if strings.Contains(string(b), `"host_environment"`) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	logBytesAfterProbe, _ := os.ReadFile(diagLogPath)
 	sizeSteady := len(logBytesAfterProbe)
 	for range 5 {

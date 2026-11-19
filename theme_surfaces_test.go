@@ -216,7 +216,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	}
 	draftProj, hasProj := tt.AccessByRole(ui.RolePopUpButton, proj.Name)
 	draftBranch, hasBr := tt.AccessByRole(ui.RoleGroup, "feat/warm-clay")
-	draftSand, hasSand := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxWorkspaceWrite())
+	draftSand, hasSand := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess())
 	draftME, hasME := tt.AccessByRole(ui.RoleButton, "Default Model · Low")
 	draftSend, hasSend := tt.AccessByRole(ui.RoleButton, a.msg().AgentSend())
 	if !hasProj || !hasBr || !hasSand || !hasME || !hasSend {
@@ -312,7 +312,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 
 	actProj, ok1 := tt.AccessByRole(ui.RolePopUpButton, proj.Name)
 	actBr, ok2 := tt.AccessByRole(ui.RoleGroup, "feat/warm-clay")
-	actSand, ok3 := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxWorkspaceWrite())
+	actSand, ok3 := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess())
 	actME, ok4 := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High")
 	actSend, ok5 := tt.AccessByRole(ui.RoleButton, a.msg().AgentSend())
 	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {

@@ -105,11 +105,11 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	// Pick Full access.
+	// Pick Workspace write (non-default over Schema v2 Full access default).
 	click(a.msg().AgentSandboxFullAccess())
-	click(a.msg().AgentSandboxFullAccess())
+	click(a.msg().AgentSandboxWorkspaceWrite())
 
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
+	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeWorkspaceWrite {
 		t.Fatalf("selection not applied in draft: model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if sel, ok := a.composerSelectionForProject(proj.ID); !ok || sel.Model != "gpt-6.1-sol" {
@@ -127,14 +127,14 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	if blk := a.ensureLayout().Blocks[blkID]; blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected draft pane after New chat")
 	}
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
+	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeWorkspaceWrite {
 		t.Fatalf("selection lost after session round trip: model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
 		t.Fatalf("expected restored model label after round trip, texts=%v", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess()); !ok {
-		t.Fatalf("expected restored Full access label after round trip, texts=%v", tt.Texts())
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxWorkspaceWrite()); !ok {
+		t.Fatalf("expected restored Workspace write label after round trip, texts=%v", tt.Texts())
 	}
 }
 

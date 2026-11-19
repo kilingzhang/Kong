@@ -55,15 +55,23 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 	tt.Frame()
 	click(t, tt, a.msg().AgentModelShowMore()+" ›")
 
-	opt, ok := tt.AccessByRole(ui.RoleOption, "Model 10")
-	if !ok {
+	if _, ok := tt.AccessByRole(ui.RoleOption, "Model 10"); !ok {
 		t.Fatalf("expected Model 10 in the expanded list, texts=%v", tt.Texts())
 	}
+	visibleOpt, ok := tt.AccessByRole(ui.RoleOption, "Model 02")
+	if !ok {
+		t.Fatalf("expected visible Model 02 in the expanded list, texts=%v", tt.Texts())
+	}
+	optMidX := visibleOpt.Bounds.X + visibleOpt.Bounds.W/2
+	optMidY := visibleOpt.Bounds.Y + visibleOpt.Bounds.H/2
 	var scrollArea ui.AccessInfo
 	for _, info := range tt.AccessAll() {
-		if info.Role == ui.RoleScroll && info.Bounds.X <= opt.Bounds.X && opt.Bounds.X <= info.Bounds.X+info.Bounds.W {
-			scrollArea = info
-			break
+		if info.Role == ui.RoleScroll &&
+			info.Bounds.X <= optMidX && optMidX <= info.Bounds.X+info.Bounds.W &&
+			info.Bounds.Y <= optMidY && optMidY <= info.Bounds.Y+info.Bounds.H {
+			if scrollArea.Role != ui.RoleScroll || info.Bounds.W < scrollArea.Bounds.W {
+				scrollArea = info
+			}
 		}
 	}
 	if scrollArea.Role != ui.RoleScroll {
@@ -87,7 +95,7 @@ func TestAgentModelPickerStarStaysClearOfScrollbar(t *testing.T) {
 		t.Fatalf("show-less label is not horizontally centered: label center %v, list center %v", textCenter, listCenter)
 	}
 
-	opt, ok = tt.AccessByRole(ui.RoleOption, "Model 10")
+	opt, ok := tt.AccessByRole(ui.RoleOption, "Model 10")
 	if !ok {
 		t.Fatalf("expected Model 10 after scrolling to the list end, texts=%v", tt.Texts())
 	}
@@ -140,7 +148,7 @@ func inkCenterX(img *image.RGBA, r ui.Rect) (float32, bool) {
 	bg := img.RGBAAt(int(r.X)+3, int(r.Y)+3)
 	minX, maxX := float64(r.X+r.W), float64(r.X)
 	for y := int(r.Y) + 6; y < int(r.Y+r.H)-6; y++ {
-		for x := int(r.X) + 8; x < int(r.X+r.W)-8; x++ {
+		for x := int(r.X) + 12; x < int(r.X+r.W)-12; x++ {
 			c := img.RGBAAt(x, y)
 			delta := pixelDelta(int(c.R)-int(bg.R)) + pixelDelta(int(c.G)-int(bg.G)) + pixelDelta(int(c.B)-int(bg.B))
 			if delta < 60 {
