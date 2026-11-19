@@ -110,14 +110,21 @@ ci_print_build_identity() {
 ci_ios_team() {
 	local root="$1" team=""
 
-	team="${CI_TEAM_ID:-}"
+	team="${DEVELOPMENT_TEAM:-}"
+	if [[ ! "$team" =~ ^[A-Z0-9]{10}$ ]]; then
+		team="${CI_TEAM_ID:-}"
+	fi
+	if [[ ! "$team" =~ ^[A-Z0-9]{10}$ ]]; then
+		team=""
+	fi
 	if [[ -z "$team" && -f "$root/project.yml" ]]; then
 		team="$(sed -nE 's/^[[:space:]]*DEVELOPMENT_TEAM:[[:space:]]*([A-Z0-9]+).*/\1/p' "$root/project.yml" | head -n 1)"
 	fi
 	if [[ -z "$team" && -f "$root/Kong.xcodeproj/project.pbxproj" ]]; then
 		team="$(sed -nE 's/.*DEVELOPMENT_TEAM = ([A-Z0-9]+);.*/\1/p' "$root/Kong.xcodeproj/project.pbxproj" | head -n 1)"
 	fi
-	[[ "$team" =~ ^[A-Z0-9]{10}$ ]] || ci_die "could not determine the iOS development team"
+	[[ "$team" =~ ^[A-Z0-9]{10}$ ]] ||
+		ci_die "could not determine the iOS development team (DEVELOPMENT_TEAM=${DEVELOPMENT_TEAM:-unset}, CI_TEAM_ID=${CI_TEAM_ID:-unset})"
 	printf '%s\n' "$team"
 }
 
