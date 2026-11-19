@@ -1,0 +1,709 @@
+//go:build !ios && !android
+
+package ctrlmcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"kong/internal/agentsvc"
+)
+
+var _ agentsvc.MCPGateway = (*Gateway)(nil)
+
+// Options configures a ctrlmcp Gateway instance.
+type Options struct {
+	// ListenAddr specifies the loopback TCP listen address for the HTTP /mcp server.
+	// Defaults to "127.0.0.1:0" when empty.
+	ListenAddr string
+	// TokenTTL configures the dual-clock liveness window for issued Bearer tokens.
+	// Defaults to DefaultTokenTTL (24h).
+	TokenTTL time.Duration
+	// WallNowMs and MonotonicNowMs optionally override the dual-clock sources for deterministic tests.
+	WallNowMs      func() int64
+	MonotonicNowMs func() int64
+	// SessionLookup resolves the latest live Session snapshot by session ID (e.g. Service.FindSession).
+	// When nil or not found, Gateway falls back to the snapshot captured at AttachSession/UpdateSession.
+	SessionLookup func(sessionID string) (*agentsvc.Session, bool)
+	// SwarmAuth resolves live Swarm membership and ownership state for lock-held TargetCheck validation.
+	SwarmAuth SwarmAuthLookup
+	// WithAuthLock optionally wraps lock-held authorization revalidation with a caller-supplied lock
+	// (such as a session or Swarm mutex) before handler execution.
+	WithAuthLock func(sessionID string, fn func() error) error
+	// OnToolsChanged is invoked whenever NotifyToolsChanged fires for a session.
+	OnToolsChanged func(sessionID string)
+	// DisableHTTP skips binding the loopback HTTP /mcp server (useful for in-process-only tests).
+	DisableHTTP bool
+}
+
+type registeredTool struct {
+	decl    ToolDecl
+	handler ToolHandler
+}
+
+type toolGateState struct {
+	allowedSet  map[string]bool
+	allowedList []string
+}
+
+type notificationSub struct {
+	ch     chan []byte
+	doneCh chan struct{}
+	once   sync.Once
+}
+
+func (s *notificationSub) close() {
+	s.once.Do(func() {
+		close(s.doneCh)
+	})
+}
+
+// Gateway implements agentsvc.MCPGateway with a single loopback HTTP /mcp JSON-RPC 2.0 server
+// (Bearer SHA-256 token auth + SSE notifications/tools/list_changed) and an in-process fast path
+// (VisibleTools / CallTool) for Codex RegisterDynamicTool.
+type Gateway struct {
+	tokens         *TokenRegistry
+	sessionLookup  func(sessionID string) (*agentsvc.Session, bool)
+	swarmAuth      SwarmAuthLookup
+	withAuthLock   func(sessionID string, fn func() error) error
+	onToolsChanged func(sessionID string)
+
+	mu          sync.RWMutex
+	tools       map[string]*registeredTool
+	toolOrder   []string
+	sessions    map[string]*agentsvc.Session
+	gates       map[string]*toolGateState
+	subscribers map[string]map[*notificationSub]struct{}
+	closed      bool
+
+	endpointURL string
+	listener    net.Listener
+	httpServer  *http.Server
+	serveDone   chan struct{}
+}
+
+// NewGateway constructs a ctrlmcp Gateway pre-seeded with the 7 built-in control tool policies
+// and starts its loopback HTTP /mcp server on 127.0.0.1:0 unless opts.DisableHTTP is true.
+func NewGateway(opts Options) (*Gateway, error) {
+	g := &Gateway{
+		tokens:         NewTokenRegistry(opts.TokenTTL, opts.WallNowMs, opts.MonotonicNowMs),
+		sessionLookup:  opts.SessionLookup,
+		swarmAuth:      opts.SwarmAuth,
+		withAuthLock:   opts.WithAuthLock,
+		onToolsChanged: opts.OnToolsChanged,
+		tools:          make(map[string]*registeredTool),
+		sessions:       make(map[string]*agentsvc.Session),
+		gates:          make(map[string]*toolGateState),
+		subscribers:    make(map[string]map[*notificationSub]struct{}),
+	}
+
+	for _, decl := range BuiltInToolDecls() {
+		g.tools[decl.Name] = &registeredTool{decl: decl}
+		g.toolOrder = append(g.toolOrder, decl.Name)
+	}
+
+	if !opts.DisableHTTP {
+		listenAddr := strings.TrimSpace(opts.ListenAddr)
+		if listenAddr == "" {
+			listenAddr = "127.0.0.1:0"
+		}
+		ln, err := net.Listen("tcp", listenAddr)
+		if err != nil {
+			return nil, fmt.Errorf("ctrlmcp listen %s: %w", listenAddr, err)
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc("/mcp", g.handleMCP)
+		srv := &http.Server{
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		g.listener = ln
+		g.httpServer = srv
+		g.endpointURL = fmt.Sprintf("http://%s/mcp", ln.Addr().String())
+		g.serveDone = make(chan struct{})
+		go func() {
+			defer close(g.serveDone)
+			_ = srv.Serve(ln)
+		}()
+	}
+
+	return g, nil
+}
+
+// EndpointURL returns the loopback HTTP /mcp URL (e.g. "http://127.0.0.1:<port>/mcp"),
+// or "" if HTTP serving was disabled.
+func (g *Gateway) EndpointURL() string {
+	return g.endpointURL
+}
+
+// TokenRegistry exposes the underlying SHA-256 hash-only dual-clock TokenRegistry.
+func (g *Gateway) TokenRegistry() *TokenRegistry {
+	return g.tokens
+}
+
+// SetSessionLookup updates the live session lookup callback used during tools/list and lock-held tools/call.
+func (g *Gateway) SetSessionLookup(fn func(sessionID string) (*agentsvc.Session, bool)) {
+	g.mu.Lock()
+	g.sessionLookup = fn
+	g.mu.Unlock()
+}
+
+// SetSwarmAuth updates the pluggable Swarm membership/ownership lookup used during TargetCheck validation.
+func (g *Gateway) SetSwarmAuth(lookup SwarmAuthLookup) {
+	g.mu.Lock()
+	g.swarmAuth = lookup
+	g.mu.Unlock()
+}
+
+// SetOnToolsChanged updates the callback invoked on NotifyToolsChanged.
+func (g *Gateway) SetOnToolsChanged(fn func(sessionID string)) {
+	g.mu.Lock()
+	g.onToolsChanged = fn
+	g.mu.Unlock()
+}
+
+// RegisterTool registers or updates a dynamically scoped control tool and its handler.
+// If decl.Name matches a built-in control tool and policy callbacks or schema are omitted,
+// the canonical built-in policy defaults are preserved automatically.
+func (g *Gateway) RegisterTool(decl ToolDecl, handler ToolHandler) error {
+	name := strings.TrimSpace(decl.Name)
+	if name == "" {
+		return errors.New("tool name is required")
+	}
+	decl.Name = name
+
+	if builtin, ok := builtInDeclByName(name); ok {
+		if decl.Description == "" {
+			decl.Description = builtin.Description
+		}
+		if len(decl.InputSchema) == 0 {
+			decl.InputSchema = builtin.InputSchema
+		}
+		if decl.ExposeToModel == nil {
+			decl.ExposeToModel = builtin.ExposeToModel
+			decl.TargetCheck = builtin.TargetCheck
+		}
+		if decl.ResolveTargetCheck == nil {
+			decl.ResolveTargetCheck = builtin.ResolveTargetCheck
+		}
+		if decl.DescribeForSession == nil {
+			decl.DescribeForSession = builtin.DescribeForSession
+		}
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, exists := g.tools[name]; !exists {
+		g.toolOrder = append(g.toolOrder, name)
+	}
+	g.tools[name] = &registeredTool{
+		decl:    decl,
+		handler: handler,
+	}
+	return nil
+}
+
+// SetToolHandler attaches or replaces the execution handler for an already-registered tool.
+func (g *Gateway) SetToolHandler(name string, handler ToolHandler) error {
+	key := strings.TrimSpace(name)
+	if key == "" {
+		return errors.New("tool name is required")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	entry, ok := g.tools[key]
+	if !ok {
+		return &GatewayError{
+			Code:    ErrCodeToolNotFound,
+			Message: fmt.Sprintf("tool %q is not registered", key),
+			Tool:    key,
+		}
+	}
+	entry.handler = handler
+	return nil
+}
+
+// AttachSession binds sess to the gateway and returns (endpointURL, bearerToken, nil).
+// For default single-model sessions (all three SessionSchedulers pointers nil), AttachSession
+// returns ("", "", nil) with zero token minted so no MCP server is attached.
+func (g *Gateway) AttachSession(sess *agentsvc.Session) (string, string, error) {
+	if sess == nil || strings.TrimSpace(sess.ID) == "" {
+		return "", "", errors.New("valid session with non-empty ID is required")
+	}
+	if allSchedulersNil(sess) {
+		return "", "", nil
+	}
+
+	g.mu.RLock()
+	closed := g.closed
+	g.mu.RUnlock()
+	if closed {
+		return "", "", errors.New("ctrlmcp gateway is closed")
+	}
+
+	rawToken, _, err := g.tokens.Issue(sess.ID)
+	if err != nil {
+		return "", "", err
+	}
+
+	sid := strings.TrimSpace(sess.ID)
+	g.mu.Lock()
+	g.sessions[sid] = cloneSession(sess)
+	g.mu.Unlock()
+
+	return g.endpointURL, rawToken, nil
+}
+
+// UpdateSessionSnapshot updates the cached session state snapshot stored in the gateway
+// and emits notifications/tools/list_changed for sess.ID.
+func (g *Gateway) UpdateSessionSnapshot(sess *agentsvc.Session) {
+	if sess == nil || strings.TrimSpace(sess.ID) == "" {
+		return
+	}
+	sid := strings.TrimSpace(sess.ID)
+	g.mu.Lock()
+	g.sessions[sid] = cloneSession(sess)
+	g.mu.Unlock()
+	g.NotifyToolsChanged(sid)
+}
+
+// TouchSession refreshes dual-clock token liveness for an active session turn.
+func (g *Gateway) TouchSession(sessionID string) {
+	g.tokens.TouchSession(sessionID)
+}
+
+// RevokeSession invalidates all Bearer tokens, clears cached snapshots and soft gates,
+// and closes any active SSE notification streams for sessionID.
+func (g *Gateway) RevokeSession(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	g.tokens.RevokeSession(sid)
+
+	g.mu.Lock()
+	delete(g.sessions, sid)
+	delete(g.gates, sid)
+	subs := g.subscribers[sid]
+	delete(g.subscribers, sid)
+	g.mu.Unlock()
+
+	for sub := range subs {
+		sub.close()
+	}
+}
+
+// VisibleTools evaluates the live dynamic tool list for sess, applying ExposeToModel rules,
+// role-narrowed schemas, and any active GateToolsUntil soft gate.
+// Returns nil/empty for default single-model sessions (all three SessionSchedulers pointers nil).
+func (g *Gateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor {
+	if sess == nil || allSchedulersNil(sess) {
+		return nil
+	}
+	sid := strings.TrimSpace(sess.ID)
+
+	g.mu.RLock()
+	order := slices.Clone(g.toolOrder)
+	decls := make([]ToolDecl, 0, len(order))
+	for _, name := range order {
+		if entry := g.tools[name]; entry != nil {
+			decls = append(decls, entry.decl)
+		}
+	}
+	gate := g.gates[sid]
+	g.mu.RUnlock()
+
+	out := make([]agentsvc.ToolDescriptor, 0, len(decls))
+	for _, decl := range decls {
+		if decl.ExposeToModel != nil && !decl.ExposeToModel(sess) {
+			continue
+		}
+		if gate != nil && !gate.allows(decl.Name) {
+			continue
+		}
+		desc := decl.Description
+		schema := decl.InputSchema
+		if decl.DescribeForSession != nil {
+			desc, schema = decl.DescribeForSession(sess)
+		}
+		if len(schema) == 0 {
+			schema = json.RawMessage(`{"type":"object"}`)
+		}
+		out = append(out, agentsvc.ToolDescriptor{
+			Name:        decl.Name,
+			Description: desc,
+			InputSchema: slices.Clone(schema),
+		})
+	}
+	return out
+}
+
+// GateToolsUntil activates a synchronous soft gate for sessionID restricting tool exposure
+// and execution strictly to allowedTools, and broadcasts notifications/tools/list_changed.
+func (g *Gateway) GateToolsUntil(sessionID string, allowedTools []string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	allowedSet := make(map[string]bool, len(allowedTools))
+	allowedList := make([]string, 0, len(allowedTools))
+	for _, raw := range allowedTools {
+		name := strings.TrimSpace(raw)
+		if name == "" || allowedSet[name] {
+			continue
+		}
+		allowedSet[name] = true
+		allowedList = append(allowedList, name)
+	}
+	sort.Strings(allowedList)
+
+	g.mu.Lock()
+	if len(allowedList) == 0 {
+		delete(g.gates, sid)
+	} else {
+		g.gates[sid] = &toolGateState{
+			allowedSet:  allowedSet,
+			allowedList: allowedList,
+		}
+	}
+	g.mu.Unlock()
+
+	g.NotifyToolsChanged(sid)
+}
+
+// ClearToolGate lifts any active soft gate for sessionID and broadcasts notifications/tools/list_changed.
+func (g *Gateway) ClearToolGate(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	g.mu.Lock()
+	delete(g.gates, sid)
+	g.mu.Unlock()
+
+	g.NotifyToolsChanged(sid)
+}
+
+// IsToolGated reports whether toolName is currently refused by an active GateToolsUntil soft gate.
+// AskUserQuestion is never gated.
+func (g *Gateway) IsToolGated(sessionID, toolName string) (bool, string) {
+	sid := strings.TrimSpace(sessionID)
+	name := strings.TrimSpace(toolName)
+	if sid == "" || name == "" || strings.EqualFold(name, "AskUserQuestion") {
+		return false, ""
+	}
+	g.mu.RLock()
+	gate := g.gates[sid]
+	g.mu.RUnlock()
+	return gate.check(name)
+}
+
+func (gs *toolGateState) allows(toolName string) bool {
+	if gs == nil {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(toolName), "AskUserQuestion") {
+		return true
+	}
+	return gs.allowedSet[strings.TrimSpace(toolName)]
+}
+
+func (gs *toolGateState) check(toolName string) (bool, string) {
+	if gs == nil || gs.allows(toolName) {
+		return false, ""
+	}
+	return true, fmt.Sprintf("soft gate active: only [%s] permitted until handoff completes", strings.Join(gs.allowedList, ", "))
+}
+
+// SubscribeNotifications subscribes to raw JSON-RPC 2.0 server notifications (such as
+// notifications/tools/list_changed) emitted for sessionID.
+func (g *Gateway) SubscribeNotifications(sessionID string) (ch <-chan []byte, done <-chan struct{}, unsubscribe func()) {
+	sid := strings.TrimSpace(sessionID)
+	sub := &notificationSub{
+		ch:     make(chan []byte, 16),
+		doneCh: make(chan struct{}),
+	}
+	g.mu.Lock()
+	if g.closed || sid == "" {
+		sub.close()
+	} else {
+		if g.subscribers[sid] == nil {
+			g.subscribers[sid] = make(map[*notificationSub]struct{})
+		}
+		g.subscribers[sid][sub] = struct{}{}
+	}
+	g.mu.Unlock()
+
+	unsub := func() {
+		g.mu.Lock()
+		if set := g.subscribers[sid]; set != nil {
+			delete(set, sub)
+			if len(set) == 0 {
+				delete(g.subscribers, sid)
+			}
+		}
+		g.mu.Unlock()
+		sub.close()
+	}
+	return sub.ch, sub.doneCh, unsub
+}
+
+var toolsListChangedNotification = []byte(`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`)
+
+// NotifyToolsChanged emits MCP notifications/tools/list_changed to all connected SSE streams,
+// in-process subscribers, and the optional OnToolsChanged callback for sessionID.
+func (g *Gateway) NotifyToolsChanged(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+
+	g.mu.RLock()
+	var subs []*notificationSub
+	for sub := range g.subscribers[sid] {
+		subs = append(subs, sub)
+	}
+	cb := g.onToolsChanged
+	g.mu.RUnlock()
+
+	for _, sub := range subs {
+		select {
+		case <-sub.doneCh:
+		case sub.ch <- toolsListChangedNotification:
+		default:
+		}
+	}
+	if cb != nil {
+		cb(sid)
+	}
+}
+
+// CallTool executes an in-process control tool call (Codex RegisterDynamicTool fast path)
+// through the exact same authorization, exposure, soft-gate, and TargetCheck pipeline as HTTP /mcp.
+func (g *Gateway) CallTool(ctx context.Context, callerSessionID, toolName string, args json.RawMessage) (json.RawMessage, error) {
+	return g.executeToolCall(ctx, callerSessionID, nil, toolName, args)
+}
+
+func (g *Gateway) executeToolCall(
+	ctx context.Context,
+	callerSessionID string,
+	tokenHash *([32]byte),
+	toolName string,
+	args json.RawMessage,
+) (json.RawMessage, error) {
+	sid := strings.TrimSpace(callerSessionID)
+	name := strings.TrimSpace(toolName)
+	if sid == "" {
+		return nil, capabilityDenied(name, "caller session identity is required")
+	}
+	if name == "" {
+		return nil, &GatewayError{
+			Code:    ErrCodeToolNotFound,
+			Message: "tool name is required",
+		}
+	}
+
+	var (
+		handler ToolHandler
+		caller  CallerIdentity
+	)
+
+	revalidate := func() error {
+		g.mu.RLock()
+		lookup := g.sessionLookup
+		g.mu.RUnlock()
+
+		var externalSess *agentsvc.Session
+		if lookup != nil {
+			if s, ok := lookup(sid); ok && s != nil {
+				externalSess = cloneSession(s)
+			}
+		}
+
+		g.mu.RLock()
+		if g.closed {
+			g.mu.RUnlock()
+			return &GatewayError{
+				Code:    ErrCodeUnauthorized,
+				Message: "gateway is closed",
+				Tool:    name,
+			}
+		}
+		if tokenHash != nil {
+			resolvedSID, active := g.tokens.IsHashActive(*tokenHash)
+			if !active || resolvedSID != sid {
+				g.mu.RUnlock()
+				return &GatewayError{
+					Code:    ErrCodeUnauthorized,
+					Message: "bearer credential was revoked or expired",
+					Tool:    name,
+				}
+			}
+		}
+		liveSess := externalSess
+		if liveSess == nil {
+			if cached := g.sessions[sid]; cached != nil {
+				liveSess = cloneSession(cached)
+			}
+		}
+		if liveSess == nil {
+			g.mu.RUnlock()
+			return capabilityDenied(name, "caller session not found or inactive")
+		}
+		entry, exists := g.tools[name]
+		gate := g.gates[sid]
+		swarmAuth := g.swarmAuth
+		var decl ToolDecl
+		if exists && entry != nil {
+			decl = entry.decl
+			handler = entry.handler
+		}
+		g.mu.RUnlock()
+
+		// 1. Check policy exposure first so unauthorized role/phase calls always return capability_denied.
+		if exists {
+			if allSchedulersNil(liveSess) {
+				return capabilityDenied(name, "control tools are unavailable in default single-model mode")
+			}
+			if decl.ExposeToModel != nil && !decl.ExposeToModel(liveSess) {
+				return capabilityDenied(name, fmt.Sprintf("tool %q is not exposed in the caller's current role or phase", name))
+			}
+		}
+
+		// 2. Check synchronous soft gate (GateToolsUntil).
+		if gated, reason := gate.check(name); gated {
+			return &GatewayError{
+				Code:    ErrCodeToolGated,
+				Message: reason,
+				Tool:    name,
+			}
+		}
+
+		// 3. Unknown tool fails cleanly when not soft-gated.
+		if !exists {
+			return &GatewayError{
+				Code:    ErrCodeToolNotFound,
+				Message: fmt.Sprintf("tool %q is not registered", name),
+				Tool:    name,
+			}
+		}
+
+		// 4. Derive caller identity STRICTLY from the authenticated session (never JSON args)
+		//    and validate TargetCheck against live session & Swarm ownership state.
+		caller = buildCallerIdentity(sid, liveSess)
+		effectiveCheck := decl.TargetCheck
+		if decl.ResolveTargetCheck != nil {
+			effectiveCheck = decl.ResolveTargetCheck(args)
+		}
+		if err := checkTargetAccess(effectiveCheck, name, caller, liveSess, args, swarmAuth); err != nil {
+			return err
+		}
+
+		if handler == nil {
+			return &GatewayError{
+				Code:    ErrCodeHandlerNotRegistered,
+				Message: fmt.Sprintf("tool %q has no handler registered", name),
+				Tool:    name,
+			}
+		}
+		return nil
+	}
+
+	g.mu.RLock()
+	authLock := g.withAuthLock
+	g.mu.RUnlock()
+
+	if authLock != nil {
+		if err := authLock(sid, revalidate); err != nil {
+			return nil, err
+		}
+	} else {
+		if err := revalidate(); err != nil {
+			return nil, err
+		}
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return handler(ctx, caller, args)
+}
+
+func (g *Gateway) resolveLiveSession(sessionID string) (*agentsvc.Session, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return nil, false
+	}
+	g.mu.RLock()
+	lookup := g.sessionLookup
+	g.mu.RUnlock()
+
+	if lookup != nil {
+		if sess, ok := lookup(sid); ok && sess != nil {
+			return cloneSession(sess), true
+		}
+	}
+	g.mu.RLock()
+	cached := g.sessions[sid]
+	var cloned *agentsvc.Session
+	if cached != nil {
+		cloned = cloneSession(cached)
+	}
+	g.mu.RUnlock()
+	return cloned, cloned != nil
+}
+
+// Close shuts down the loopback HTTP server, terminates active SSE streams, and revokes all tokens.
+func (g *Gateway) Close() error {
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return nil
+	}
+	g.closed = true
+	allSubs := g.subscribers
+	g.subscribers = make(map[string]map[*notificationSub]struct{})
+	srv := g.httpServer
+	done := g.serveDone
+	g.mu.Unlock()
+
+	for _, subs := range allSubs {
+		for sub := range subs {
+			sub.close()
+		}
+	}
+	g.tokens.RevokeAll()
+
+	var shutdownErr error
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		shutdownErr = srv.Shutdown(ctx)
+		if done != nil {
+			<-done
+		}
+	}
+	return shutdownErr
+}
+
+func cloneSession(s *agentsvc.Session) *agentsvc.Session {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.UserSelection = s.UserSelection.Clone()
+	cp.Schedulers = s.Schedulers.Clone()
+	cp.SideChat = s.SideChat.Clone()
+	cp.ProviderSubagent = s.ProviderSubagent.Clone()
+	cp.ProviderThreads = slices.Clone(s.ProviderThreads)
+	return &cp
+}
