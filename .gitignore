@@ -71,6 +71,13 @@ mygo-update.pub
 *.swo
 *~
 
+# Xcode local state
+DerivedData/
+*.xcarchive
+*.xcresult
+xcuserdata/
+*.xcuserstate
+
 # Preview gallery fixtures (fake demo data, not runtime secrets)
 !resources/preview-demos/.env
 !resources/preview-demos/failures.db
