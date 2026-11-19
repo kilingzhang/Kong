@@ -35,19 +35,19 @@ func (a *app) canSwitchPaneEngine(blk *UIBlock) bool {
 	if sess.IsHiddenChild() || sess.IsCreation() || sess.Status == "running" {
 		return false
 	}
-	return sess.MessageCount == 0 && strings.TrimSpace(sess.ThreadID) == ""
+	return sess.MessageCount == 0 && strings.TrimSpace(sess.ActiveNativeThreadID()) == ""
 }
 
 func (a *app) effectivePaneEngine(blk *UIBlock, pv *agentPaneView) string {
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
 			if !a.canSwitchPaneEngine(blk) {
-				return agentsvc.NormalizeEngine(sess.Engine)
+				return sess.EffectiveEngine()
 			}
 			if pv != nil && strings.TrimSpace(pv.engineOverride) != "" {
 				return agentsvc.NormalizeEngine(pv.engineOverride)
 			}
-			return agentsvc.NormalizeEngine(sess.Engine)
+			return sess.EffectiveEngine()
 		}
 	}
 	if pv != nil && strings.TrimSpace(pv.engineOverride) != "" {
@@ -81,7 +81,7 @@ func (a *app) switchPaneEngine(blk *UIBlock, pv *agentPaneView, targetEngine str
 		a.agentSetPaneFastMode(pv, false)
 	}
 	if blk != nil && blk.SessionID != "" {
-		if sess, ok := a.agentFindSession(blk.SessionID); ok && agentsvc.NormalizeEngine(sess.Engine) != norm {
+		if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() != norm {
 			oldID := blk.SessionID
 			if sess.ProjectID != "" {
 				pv.targetProjectID = sess.ProjectID
@@ -526,7 +526,7 @@ func (a *app) selectComposerEngineAndModel(
 			a.agentSetPaneFastMode(pv, false)
 		}
 		if blk != nil && blk.SessionID != "" {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && agentsvc.NormalizeEngine(sess.Engine) != normEngine {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() != normEngine {
 				oldID := blk.SessionID
 				if sess.ProjectID != "" {
 					pv.targetProjectID = sess.ProjectID

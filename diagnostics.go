@@ -42,7 +42,7 @@ const (
 // When an upstream Codex thread ID is assigned, it matches `codex resume <id>`;
 // before the first turn starts, it falls back to Kong's local session ID.
 func agentSessionCopyID(sess agentsvc.Session) string {
-	if tid := strings.TrimSpace(sess.ThreadID); tid != "" {
+	if tid := strings.TrimSpace(sess.ActiveNativeThreadID()); tid != "" {
 		return tid
 	}
 	return strings.TrimSpace(sess.ID)
@@ -742,7 +742,7 @@ func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
 					var threadID string
 					if blk.SessionID != "" {
 						if sess, ok := a.agentFindSession(blk.SessionID); ok {
-							threadID = sess.ThreadID
+							threadID = sess.ActiveNativeThreadID()
 						}
 					}
 					ps := diagPaneSummary{
@@ -777,14 +777,14 @@ func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
 	appendSess := func(list *[]diagSessionSummary, s agentsvc.Session, archived bool) {
 		sum := diagSessionSummary{
 			SessionID:       s.ID,
-			ThreadID:        s.ThreadID,
+			ThreadID:        s.ActiveNativeThreadID(),
 			CopyID:          agentSessionCopyID(s),
 			ProjectID:       s.ProjectID,
-			Engine:          s.Engine,
-			Role:            s.Role,
-			Model:           s.Model,
-			ReasoningEffort: s.ReasoningEffort,
-			SandboxMode:     s.SandboxMode,
+			Engine:          s.EffectiveEngine(),
+			Role:            s.Lineage.Role,
+			Model:           s.UserSelection.Model,
+			ReasoningEffort: s.UserSelection.Effort,
+			SandboxMode:     s.RuntimeMode,
 			Status:          s.Status,
 			CreatedAt:       s.CreatedAt,
 			UpdatedAt:       s.UpdatedAt,

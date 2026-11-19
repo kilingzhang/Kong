@@ -2162,7 +2162,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5, 5).Radius(1.5).
 							Background(dotColor).Label(dotTip).Tooltip(dotTip).Shrink(0)
 					}
-					if sess.ForkedFromID != "" {
+					if sess.Lineage.ForkedFromID != "" {
 						agentForkIcon.standardView(c, tones.Tertiary).Shrink(0)
 					}
 					lbl := ui.Text(c, title).FontSize(max(12.5, m.FontSize-0.5)).FontWeight(500).
@@ -2182,7 +2182,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						if startMs > 0 {
 							elapsed = max(0, c.Now().Sub(time.UnixMilli(startMs)))
 						}
-						goal := sess.Goal
+						goal := sess.Schedulers.Goal
 						if sv := a.agent.sessions[sess.ID]; sv != nil && sv.goal != nil {
 							goal = sv.goal
 						}
@@ -2283,11 +2283,14 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		if (blk.SessionID == "" || !ok) && pv.creatingSession && pv.creatingSessionView != nil {
 			if proj, hasProj := a.agentFindProject(pv.creatingProjectID); hasProj {
 				sess = agentsvc.Session{
-					ProjectID:       proj.ID,
-					Model:           pv.creatingModel,
-					ReasoningEffort: pv.creatingEffort,
-					SandboxMode:     pv.creatingSandbox,
-					Status:          "running",
+					ProjectID: proj.ID,
+					UserSelection: agentsvc.ExecutionProfile{
+						ID:     agentsvc.ProfileSlotInherit,
+						Model:  pv.creatingModel,
+						Effort: pv.creatingEffort,
+					},
+					RuntimeMode: pv.creatingSandbox,
+					Status:      "running",
 				}
 				sv = pv.creatingSessionView
 				ok = true
@@ -2318,7 +2321,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 			}
 		}
 		proj, _ := a.agentFindProject(sess.ProjectID)
-		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ThreadID) == "" && len(sv.items) == 0 && sv.turnError == "" && sv.retryNotice == "" && !sv.truncated && sess.Status != "running" {
+		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.items) == 0 && sv.turnError == "" && sv.retryNotice == "" && !sv.truncated && sess.Status != "running" {
 			pv.lastSessionID = sess.ID
 			pv.lastContentSeq = sv.contentSeq
 			a.renderAgentNewSessionPane(c, t, p, tones, m, tx, blk, pv, proj, sess, true, paneW)
@@ -2399,7 +2402,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 			pv.turnHeightsTouch = touchMode
 		}
 		sidePad := float32(16)
-		if sess.ForkedFromID != "" {
+		if sess.Lineage.ForkedFromID != "" {
 			// The fork origin stays pinned above the transcript so it remains
 			// visible when the inherited history opens scrolled to the bottom.
 			ui.Row(c.Key("chat-fork-context-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
@@ -2494,9 +2497,9 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					chatCol.Children(func() {
 						surf := a.agentSurfaces(t, p)
 
-						if sess.Subagent && len(sv.items) > 0 {
+						if sess.IsSubagent() && len(sv.items) > 0 {
 							a.renderAgentSubagentContextBanner(c, p, tones, tx, blk, sess)
-						} else if sess.SideChat && len(sv.items) > 0 {
+						} else if sess.IsSideChat() && len(sv.items) > 0 {
 							a.renderAgentSideChatContextBanner(c, p, tones, tx, blk, sess)
 						}
 						if sv.truncated {
@@ -2507,17 +2510,17 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 								a.renderAgentSessionLoading(c, p, tones, tx, sess.ID, sv)
 							} else {
 								emptyLabel := tx.AgentEmptySessionReady()
-								if sess.Subagent {
+								if sess.IsSubagent() {
 									emptyLabel = tx.AgentSubagentRunsOnItsOwn()
-								} else if sess.SideChat {
+								} else if sess.IsSideChat() {
 									emptyLabel = tx.AgentSideChatEmpty()
 								}
 								ui.Column(c.Key("chat-session-empty-"+sess.ID)).FillWidth().Padding(48, 16, 24, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 									ui.Box(c).Size(36, 36).Radius(10).Center().
 										Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
-										if sess.Subagent {
-											agentSubagentProviderIcon(sess.Model, sess.Engine).drawView(c, 18, tones.Secondary, 0, false)
-										} else if sess.SideChat {
+										if sess.IsSubagent() {
+											agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).drawView(c, 18, tones.Secondary, 0, false)
+										} else if sess.IsSideChat() {
 											agentSideChatIcon.standardView(c, tones.Secondary)
 										} else {
 											renderPixelPlanetBadge(c, 20, t.Dark, p)
@@ -2857,11 +2860,10 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages, blk *UIBlock, pv *agentPaneView, proj agentsvc.Project, sess agentsvc.Session, hasSession bool, paneW float32) {
 	if !hasSession {
 		a.syncDraftComposerSelection(blk, pv, proj.ID)
-	} else if strings.TrimSpace(sess.Model) == "" && strings.TrimSpace(sess.ReasoningEffort) == "" &&
-		agentsvc.NormalizeSandboxMode(sess.SandboxMode) == agentsvc.SandboxModeWorkspaceWrite {
+	} else if strings.TrimSpace(sess.UserSelection.Model) == "" && strings.TrimSpace(sess.UserSelection.Effort) == "" &&
+		agentsvc.NormalizeRuntimeMode(sess.RuntimeMode) == agentsvc.RuntimeModeFullAccess {
 		// An untouched empty session shows the same New Session surface as a
-		// draft, so it starts from the project's remembered selection. The
-		// store always normalizes an unset access mode to workspace-write.
+		// draft, so it starts from the project's remembered selection.
 		a.syncEmptySessionComposerSelection(blk, pv, proj.ID)
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
@@ -2871,11 +2873,11 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 	}
 	effModel := pv.modelOverride
 	if effModel == "" && hasSession {
-		effModel = sess.Model
+		effModel = sess.UserSelection.Model
 	}
 	effEffort := pv.effortOverride
 	if effEffort == "" && hasSession {
-		effEffort = sess.ReasoningEffort
+		effEffort = sess.UserSelection.Effort
 	}
 	shownEffort := effEffort
 	if shownEffort == "" {
@@ -2883,10 +2885,10 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 	}
 	effSandbox := pv.sandboxOverride
 	if effSandbox == "" {
-		if hasSession && sess.SandboxMode != "" {
-			effSandbox = agentsvc.NormalizeSandboxMode(sess.SandboxMode)
+		if hasSession && sess.RuntimeMode != "" {
+			effSandbox = agentsvc.NormalizeRuntimeMode(sess.RuntimeMode)
 		} else {
-			effSandbox = agentsvc.SandboxModeWorkspaceWrite
+			effSandbox = agentsvc.RuntimeModeFullAccess
 		}
 	}
 
@@ -3084,10 +3086,10 @@ func (a *app) populateAgentProjectPopup(c *ui.Context, sel ui.SelectParts[string
 }
 
 func agentSandboxIcon(mode string) iconRef {
-	switch agentsvc.NormalizeSandboxMode(mode) {
-	case agentsvc.SandboxModeReadOnly:
+	switch agentsvc.NormalizeRuntimeMode(mode) {
+	case agentsvc.RuntimeModeReadOnly:
 		return agentShieldReadIcon
-	case agentsvc.SandboxModeFullAccess:
+	case agentsvc.RuntimeModeFullAccess:
 		return agentShieldFullIcon
 	default:
 		return agentShieldWriteIcon
@@ -3095,16 +3097,16 @@ func agentSandboxIcon(mode string) iconRef {
 }
 
 func (a *app) agentSandboxSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, selected *string, effective string, onSelect func(string)) ui.Element {
-	eff := agentsvc.NormalizeSandboxMode(effective)
+	eff := agentsvc.NormalizeRuntimeMode(effective)
 	options := []selectOption{
-		{Value: agentsvc.SandboxModeWorkspaceWrite, Label: tx.AgentSandboxWorkspaceWrite()},
-		{Value: agentsvc.SandboxModeReadOnly, Label: tx.AgentSandboxReadOnly()},
-		{Value: agentsvc.SandboxModeFullAccess, Label: tx.AgentSandboxFullAccess()},
+		{Value: agentsvc.RuntimeModeFullAccess, Label: tx.AgentSandboxFullAccess()},
+		{Value: agentsvc.RuntimeModeWorkspaceWrite, Label: tx.AgentSandboxWorkspaceWrite()},
+		{Value: agentsvc.RuntimeModeReadOnly, Label: tx.AgentSandboxReadOnly()},
 	}
 	surf := a.agentSurfaces(t, p)
 	sel := ui.SelectBase(c, selected)
 	b := sel.Trigger
-	shownLabel := tx.AgentSandboxWorkspaceWrite()
+	shownLabel := tx.AgentSandboxFullAccess()
 	for _, opt := range options {
 		if opt.Value == eff {
 			shownLabel = opt.Label
@@ -3127,7 +3129,7 @@ func (a *app) agentSandboxSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones 
 	}
 	iconColor := tones.Secondary
 	labelColor := tones.Secondary
-	if eff == agentsvc.SandboxModeFullAccess {
+	if eff == agentsvc.RuntimeModeFullAccess {
 		iconColor = p.Warning
 	}
 	b.Children(func() {
@@ -3159,7 +3161,7 @@ func (a *app) agentSandboxSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones 
 				item.Background(surf.RowSelected)
 			}
 			itemIconColor := tones.Secondary
-			if opt.Value == agentsvc.SandboxModeFullAccess {
+			if opt.Value == agentsvc.RuntimeModeFullAccess {
 				itemIconColor = p.Warning
 			}
 			item.Children(func() {
@@ -6804,11 +6806,11 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 	}
 	effModel := pv.modelOverride
 	if effModel == "" {
-		effModel = sess.Model
+		effModel = sess.UserSelection.Model
 	}
 	effEffort := pv.effortOverride
 	if effEffort == "" {
-		effEffort = sess.ReasoningEffort
+		effEffort = sess.UserSelection.Effort
 	}
 	shownEffort := effEffort
 	if shownEffort == "" {
@@ -6816,10 +6818,10 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 	}
 	effSandbox := pv.sandboxOverride
 	if effSandbox == "" {
-		if sess.SandboxMode != "" {
-			effSandbox = agentsvc.NormalizeSandboxMode(sess.SandboxMode)
+		if sess.RuntimeMode != "" {
+			effSandbox = agentsvc.NormalizeRuntimeMode(sess.RuntimeMode)
 		} else {
-			effSandbox = agentsvc.SandboxModeWorkspaceWrite
+			effSandbox = agentsvc.RuntimeModeFullAccess
 		}
 	}
 	proj, hasProj := a.agentFindProject(sess.ProjectID)
@@ -7246,7 +7248,7 @@ func (a *app) renderAgentUnifiedComposer(
 				offeredSuggestion := a.agentOfferedPromptSuggestion(blk, pv, sv, running, isDraft)
 				basePlaceholder := tx.AgentComposerPlaceholder()
 				if blk != nil && blk.SessionID != "" {
-					if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.SideChat {
+					if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsSideChat() {
 						basePlaceholder = tx.AgentSideChatComposerPlaceholder()
 					}
 				}

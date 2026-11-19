@@ -66,14 +66,18 @@ func (a *app) archiveSettingsFilteredSessions(
 		if sid, _ := splitServerEntityID(sess.ID); sid != localServerID {
 			serverName = a.serverLabel(sid)
 		}
+		remoteEnv := ""
+		if sess.ProviderSubagent != nil {
+			remoteEnv = sess.ProviderSubagent.RemoteEnvironmentLabel
+		}
 		haystack := strings.Join([]string{
 			sess.Title,
 			sess.ID,
-			sess.ThreadID,
+			sess.ActiveNativeThreadID(),
 			projectName,
 			projectRoot,
 			serverName,
-			sess.RemoteEnvironmentLabel,
+			remoteEnv,
 		}, " ")
 		if strings.Contains(strings.ToLower(haystack), q) {
 			out = append(out, sess)

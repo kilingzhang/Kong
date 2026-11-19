@@ -123,7 +123,7 @@ func (p *composerPreferences) normalize() {
 		sel.Effort = strings.TrimSpace(sel.Effort)
 		sel.Sandbox = strings.TrimSpace(sel.Sandbox)
 		if sel.Sandbox != "" {
-			sel.Sandbox = agentsvc.NormalizeSandboxMode(sel.Sandbox)
+			sel.Sandbox = agentsvc.NormalizeRuntimeMode(sel.Sandbox)
 		}
 		if cleanID == "" || (sel.Engine == "" && sel.Model == "" && sel.Effort == "" && sel.Sandbox == "") {
 			delete(p.Projects, id)
@@ -168,7 +168,7 @@ func (a *app) setComposerSelectionForProjectWithEngine(projectID, engine, model,
 		Sandbox: strings.TrimSpace(sandbox),
 	}
 	if sel.Sandbox != "" {
-		sel.Sandbox = agentsvc.NormalizeSandboxMode(sel.Sandbox)
+		sel.Sandbox = agentsvc.NormalizeRuntimeMode(sel.Sandbox)
 	}
 	if prev, ok := a.prefs.Composer.Projects[pid]; ok && prev == sel {
 		return

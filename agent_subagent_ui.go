@@ -19,24 +19,29 @@ func formatAgentSubagentDisplayTitle(meta agentsvc.SubagentStateMeta, sess *agen
 	title := meta.Title
 	threadID := meta.ThreadID
 	if sess != nil {
-		if agentPath == "" {
-			agentPath = sess.SubagentPath
+		if agentPath == "" && sess.ProviderSubagent != nil {
+			agentPath = sess.ProviderSubagent.AgentPath
 		}
-		if role == "" {
-			role = sess.SubagentRole
+		if role == "" && sess.ProviderSubagent != nil {
+			role = sess.ProviderSubagent.Role
 		}
 		if title == "" {
 			title = sess.Title
 		}
 		if threadID == "" {
-			threadID = sess.ThreadID
+			threadID = sess.ActiveNativeThreadID()
 		}
 	}
 	return agentsvc.FormatSubagentDisplayTitle(agentPath, role, title, threadID)
 }
 
 func formatAgentSubagentSessionTitle(sess agentsvc.Session) string {
-	return agentsvc.FormatSubagentDisplayTitle(sess.SubagentPath, sess.SubagentRole, sess.Title, sess.ThreadID)
+	var agentPath, role string
+	if sess.ProviderSubagent != nil {
+		agentPath = sess.ProviderSubagent.AgentPath
+		role = sess.ProviderSubagent.Role
+	}
+	return agentsvc.FormatSubagentDisplayTitle(agentPath, role, sess.Title, sess.ActiveNativeThreadID())
 }
 
 func agentSubagentMiddleTruncate(raw string, maxRunes int) string {
@@ -57,9 +62,10 @@ func agentSubagentMiddleTruncate(raw string, maxRunes int) string {
 }
 
 func agentSubagentEffectiveStatus(it *agentRenderItem, meta agentsvc.SubagentStateMeta, sess *agentsvc.Session) string {
-	if sess != nil && sess.SubagentStatus != "" {
-		if agentsvc.IsSubagentSettledStatus(sess.SubagentStatus) || meta.Status == "" || agentsvc.IsSubagentActiveStatus(sess.SubagentStatus) {
-			return sess.SubagentStatus
+	if sess != nil && sess.ProviderSubagent != nil && sess.ProviderSubagent.Status != "" {
+		st := sess.ProviderSubagent.Status
+		if agentsvc.IsSubagentSettledStatus(st) || meta.Status == "" || agentsvc.IsSubagentActiveStatus(st) {
+			return st
 		}
 	}
 	if meta.Status != "" {
@@ -107,8 +113,8 @@ func agentSubagentStatusTone(p uiPalette, tones agentTones, status string) ui.Co
 
 func agentSubagentCardDetail(tx locales.Messages, it *agentRenderItem, meta agentsvc.SubagentStateMeta, sess *agentsvc.Session, status string) string {
 	promptSource := strings.TrimSpace(meta.Message)
-	if promptSource == "" && sess != nil {
-		promptSource = strings.TrimSpace(sess.SubagentPrompt)
+	if promptSource == "" && sess != nil && sess.ProviderSubagent != nil {
+		promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
 	}
 	if agentsvc.IsSubagentActiveStatus(status) {
 		if progress := strings.TrimSpace(meta.Progress); progress != "" {
@@ -122,8 +128,8 @@ func agentSubagentCardDetail(tx locales.Messages, it *agentRenderItem, meta agen
 		}
 	}
 	rawResult := meta.Result
-	if rawResult == "" && sess != nil {
-		rawResult = sess.SubagentResult
+	if rawResult == "" && sess != nil && sess.ProviderSubagent != nil {
+		rawResult = sess.ProviderSubagent.Result
 	}
 	if rawResult == "" && it != nil {
 		rawResult = it.Text
@@ -142,8 +148,8 @@ func agentSubagentTiming(nowMs int64, it *agentRenderItem, meta agentsvc.Subagen
 	if startMs <= 0 && it != nil {
 		startMs = it.StartedAtMs
 	}
-	if startMs <= 0 && sess != nil && sess.SubagentStartedAt != nil {
-		startMs = *sess.SubagentStartedAt
+	if startMs <= 0 && sess != nil && sess.ProviderSubagent != nil && sess.ProviderSubagent.StartedAt != nil {
+		startMs = *sess.ProviderSubagent.StartedAt
 	}
 	if startMs <= 0 && sess != nil {
 		startMs = sess.CreatedAt
@@ -153,8 +159,8 @@ func agentSubagentTiming(nowMs int64, it *agentRenderItem, meta agentsvc.Subagen
 	if endMs <= 0 && it != nil {
 		endMs = it.CompletedAtMs
 	}
-	if endMs <= 0 && sess != nil && sess.SubagentCompletedAt != nil {
-		endMs = *sess.SubagentCompletedAt
+	if endMs <= 0 && sess != nil && sess.ProviderSubagent != nil && sess.ProviderSubagent.CompletedAt != nil {
+		endMs = *sess.ProviderSubagent.CompletedAt
 	}
 
 	active = agentsvc.IsSubagentActiveStatus(status)
@@ -300,12 +306,14 @@ func (a *app) renderAgentSubagentRow(
 	worktree := meta.WorktreePath
 	envLabel := meta.RemoteEnvironmentLabel
 	if sess != nil {
-		model = firstNonEmptyString(model, sess.Model)
-		effort = firstNonEmptyString(effort, sess.ReasoningEffort)
-		engine = firstNonEmptyString(sess.Engine, engine)
-		branch = firstNonEmptyString(branch, sess.Branch)
-		worktree = firstNonEmptyString(worktree, sess.WorktreePath)
-		envLabel = firstNonEmptyString(envLabel, sess.RemoteEnvironmentLabel)
+		model = firstNonEmptyString(model, sess.UserSelection.Model)
+		effort = firstNonEmptyString(effort, sess.UserSelection.Effort)
+		engine = firstNonEmptyString(sess.EffectiveEngine(), engine)
+		if sess.ProviderSubagent != nil {
+			branch = firstNonEmptyString(branch, sess.ProviderSubagent.Branch)
+			worktree = firstNonEmptyString(worktree, sess.ProviderSubagent.WorktreePath)
+			envLabel = firstNonEmptyString(envLabel, sess.ProviderSubagent.RemoteEnvironmentLabel)
+		}
 	}
 
 	nowMs := c.Now().UnixMilli()
@@ -317,13 +325,13 @@ func (a *app) renderAgentSubagentRow(
 	statusLabel := agentSubagentStatusLabel(tx, status)
 	detail := agentSubagentCardDetail(tx, it, meta, sess, status)
 	promptSource := strings.TrimSpace(meta.Message)
-	if promptSource == "" && sess != nil {
-		promptSource = strings.TrimSpace(sess.SubagentPrompt)
+	if promptSource == "" && sess != nil && sess.ProviderSubagent != nil {
+		promptSource = strings.TrimSpace(sess.ProviderSubagent.Prompt)
 	}
 	promptPreview := agentsvc.CleanSubagentResultPreview(promptSource, 220)
 	previewSource := meta.Result
-	if previewSource == "" && sess != nil {
-		previewSource = sess.SubagentResult
+	if previewSource == "" && sess != nil && sess.ProviderSubagent != nil {
+		previewSource = sess.ProviderSubagent.Result
 	}
 	if previewSource == "" {
 		previewSource = firstNonEmptyString(it.Text, promptSource)
@@ -501,8 +509,8 @@ func (a *app) renderAgentSubagentGroup(
 					model := meta.Model
 					engine := agentsvc.EngineCodex
 					if sess != nil {
-						model = firstNonEmptyString(model, sess.Model)
-						engine = firstNonEmptyString(sess.Engine, engine)
+						model = firstNonEmptyString(model, sess.UserSelection.Model)
+						engine = firstNonEmptyString(sess.EffectiveEngine(), engine)
 					}
 					av := renderAgentSubagentAvatar(c, p, tones, model, engine, status, 18, true)
 					if i > 0 {
@@ -569,7 +577,7 @@ func (a *app) agentCloseCompanionTab(blk *UIBlock, targetSessionID string) {
 	}
 	targetID := firstNonEmptyString(strings.TrimSpace(targetSessionID), blk.SessionID)
 	sess, hasSess := a.agentFindSession(targetID)
-	closeSideChat := hasSess && sess.SideChat
+	closeSideChat := hasSess && sess.IsSideChat()
 
 	if len(blk.SideChatTabs) <= 1 {
 		if a.closeSideChatPaneBlock(blk) {
@@ -633,10 +641,10 @@ func (a *app) renderAgentCompanionTabStrip(
 			}
 			selected := currentSess.ID == tabID
 			label := strings.TrimSpace(tabSess.Title)
-			if tabSess.Subagent {
-				label = agentsvc.FormatSubagentDisplayTitle(tabSess.SubagentPath, tabSess.SubagentRole, tabSess.Title, tabSess.ThreadID)
+			if tabSess.IsSubagent() {
+				label = formatAgentSubagentSessionTitle(tabSess)
 			} else if label == "" {
-				if tabSess.SideChatRetained {
+				if tabSess.IsRetainedSideChat() {
 					label = tx.AgentSideChatBranch()
 				} else {
 					label = tx.AgentSideChatFleeting()
@@ -656,8 +664,12 @@ func (a *app) renderAgentCompanionTabStrip(
 					btn.Background(p.Hover)
 				}
 				btn.Children(func() {
-					if tabSess.Subagent {
-						subStatus := firstNonEmptyString(tabSess.SubagentStatus, agentsvc.SubagentStatusCompleted)
+					if tabSess.IsSubagent() {
+						st := ""
+						if tabSess.ProviderSubagent != nil {
+							st = tabSess.ProviderSubagent.Status
+						}
+						subStatus := firstNonEmptyString(st, agentsvc.SubagentStatusCompleted)
 						ui.Box(c).Size(5, 5).Radius(2.5).Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
 					} else if need := a.agentSideChatAttentionKind(tabSess); need != "" {
 						dotColor := p.Info
@@ -699,7 +711,7 @@ func (a *app) renderAgentSubagentHeader(
 	wl *workspaceLayout, blk *UIBlock, sess agentsvc.Session,
 	leafW float32, headerActionTone ui.Color, showUnzoom, showClose bool,
 ) {
-	parent, hasParent := a.agentFindSession(sess.ParentSessionID)
+	parent, hasParent := a.agentFindSession(sess.Lineage.ParentSessionID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
@@ -707,12 +719,16 @@ func (a *app) renderAgentSubagentHeader(
 			parentTitle = parent.Title
 		}
 	}
-	subStatus := firstNonEmptyString(sess.SubagentStatus, agentsvc.SubagentStatusCompleted)
+	rawSt := ""
+	if sess.ProviderSubagent != nil {
+		rawSt = sess.ProviderSubagent.Status
+	}
+	subStatus := firstNonEmptyString(rawSt, agentsvc.SubagentStatusCompleted)
 	if sess.Status == "running" && !agentsvc.IsSubagentSettledStatus(subStatus) && subStatus != agentsvc.SubagentStatusWaiting {
 		subStatus = agentsvc.SubagentStatusRunning
 	}
 	active := agentsvc.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
-	title := agentsvc.FormatSubagentDisplayTitle(sess.SubagentPath, sess.SubagentRole, sess.Title, sess.ThreadID)
+	title := formatAgentSubagentSessionTitle(sess)
 
 	narrow := leafW > 0 && leafW < 340
 	btnSize := float32(24)
@@ -723,7 +739,7 @@ func (a *app) renderAgentSubagentHeader(
 	if leafW > 0 && leafW < 280 {
 		actionGap = 2
 	}
-	modelText := strings.TrimSpace(sess.Model)
+	modelText := strings.TrimSpace(sess.UserSelection.Model)
 	showModel := modelText != "" && (leafW <= 0 || (!active && leafW >= 360) || (active && leafW >= 420))
 
 	ui.Row(c.Key("subagent-hdr-title-"+blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
@@ -804,10 +820,10 @@ func (a *app) renderAgentSubagentContextBanner(
 	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
 	blk *UIBlock, sess agentsvc.Session,
 ) {
-	if !sess.Subagent || strings.TrimSpace(sess.ParentSessionID) == "" {
+	if !sess.IsSubagent() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
 		return
 	}
-	parent, hasParent := a.agentFindSession(sess.ParentSessionID)
+	parent, hasParent := a.agentFindSession(sess.Lineage.ParentSessionID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
@@ -818,7 +834,7 @@ func (a *app) renderAgentSubagentContextBanner(
 	row := ui.Row(c.Key("subagent-spawned-by-"+blk.ID)).FillWidth().Padding(4, 0, 2, 0).
 		Gap(6).AlignItems(ui.Center).MinWidth(0)
 	row.Children(func() {
-		agentSubagentProviderIcon(sess.Model, sess.Engine).drawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
+		agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).drawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
 		ui.Text(c, tx.AgentSubagentSpawnedBy()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 		if hasParent {
 			parentBtn := ui.ButtonBase(c.Key("subagent-context-open-"+blk.ID)).
@@ -844,7 +860,11 @@ func (a *app) renderAgentProviderSubagentBar(
 	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
 	blk *UIBlock, sess agentsvc.Session, paneW float32,
 ) {
-	subStatus := firstNonEmptyString(sess.SubagentStatus, agentsvc.SubagentStatusCompleted)
+	rawSt := ""
+	if sess.ProviderSubagent != nil {
+		rawSt = sess.ProviderSubagent.Status
+	}
+	subStatus := firstNonEmptyString(rawSt, agentsvc.SubagentStatusCompleted)
 	if sess.Status == "running" && !agentsvc.IsSubagentSettledStatus(subStatus) && subStatus != agentsvc.SubagentStatusWaiting {
 		subStatus = agentsvc.SubagentStatusRunning
 	}
@@ -852,7 +872,7 @@ func (a *app) renderAgentProviderSubagentBar(
 	sidePad := float32(16)
 	colMaxW := a.agentChatColumnMaxWidth(paneW)
 	rootID := a.agentRootCompanionParentID(sess.ID)
-	openTargetID := firstNonEmptyString(rootID, sess.ParentSessionID)
+	openTargetID := firstNonEmptyString(rootID, sess.Lineage.ParentSessionID)
 
 	dock := ui.Row(c.Key("provider-subagent-dock-" + blk.ID)).FillWidth().Shrink(0).
 		Padding(6, sidePad, 12, sidePad).Justify(ui.Center)
@@ -862,7 +882,7 @@ func (a *app) renderAgentProviderSubagentBar(
 			Background(tones.CardBg).Border(0.75, tones.CardBorder)
 		card.Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				renderAgentSubagentAvatar(c, p, tones, sess.Model, sess.Engine, subStatus, 20, true)
+				renderAgentSubagentAvatar(c, p, tones, sess.UserSelection.Model, sess.EffectiveEngine(), subStatus, 20, true)
 				ui.Text(c, tx.AgentSubagentRunsOnItsOwn()).FontSize(12).TextColor(tones.Secondary).
 					SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
 			})

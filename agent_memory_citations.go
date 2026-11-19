@@ -213,7 +213,7 @@ func (a *app) renderAgentMemoryFile(c *ui.Context, t *ui.Theme, p uiPalette, sur
 func (a *app) renderAgentMemorySession(c *ui.Context, p uiPalette, surf agentSurfaceSpec, tones agentTones, tx locales.Messages, blockID, serverID string, card *agentMemoryCitationCard, threadID string) {
 	for _, session := range a.agent.index.Sessions {
 		sid, _ := splitServerEntityID(session.ID)
-		if sid != serverID || session.ThreadID != threadID {
+		if sid != serverID || session.ActiveNativeThreadID() != threadID {
 			continue
 		}
 		title := strings.TrimSpace(session.Title)

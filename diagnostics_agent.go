@@ -128,7 +128,7 @@ func (a *app) recordAgentHydrateDiag(res agentsvc.HydrateResult, sv *agentSessio
 	}
 	fields := diagAgentViewFields(sv)
 	fields["session_id"] = res.Session.ID
-	fields["thread_id"] = res.Session.ThreadID
+	fields["thread_id"] = res.Session.ActiveNativeThreadID()
 	fields["before_items"] = beforeItems
 	fields["preserved_local"] = preservedLocal
 	fields["backend_turns"] = len(res.Turns)

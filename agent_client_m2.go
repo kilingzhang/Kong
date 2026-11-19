@@ -1567,16 +1567,16 @@ func (a *app) agentResolvePaneTurnOptions(blk *UIBlock, pv *agentPaneView) (mode
 		sandbox = pv.sandboxOverride
 	}
 	if model == "" && hasSession {
-		model = sess.Model
+		model = sess.UserSelection.Model
 	}
 	if effort == "" && hasSession {
-		effort = sess.ReasoningEffort
+		effort = sess.UserSelection.Effort
 	}
 	if sandbox == "" {
-		if hasSession && sess.SandboxMode != "" {
-			sandbox = agentsvc.NormalizeSandboxMode(sess.SandboxMode)
+		if hasSession && sess.RuntimeMode != "" {
+			sandbox = agentsvc.NormalizeRuntimeMode(sess.RuntimeMode)
 		} else {
-			sandbox = agentsvc.SandboxModeWorkspaceWrite
+			sandbox = agentsvc.RuntimeModeFullAccess
 		}
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
@@ -1746,7 +1746,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 		if a.canSwitchPaneEngine(blk) {
 			if sess, ok := a.agentFindSession(blk.SessionID); ok {
 				wantEngine := a.effectivePaneEngine(blk, pv)
-				if agentsvc.NormalizeEngine(sess.Engine) != wantEngine && sess.ProjectID != "" {
+				if sess.EffectiveEngine() != wantEngine && sess.ProjectID != "" {
 					oldID := blk.SessionID
 					pv.targetProjectID = sess.ProjectID
 					blk.SessionID = ""
@@ -2008,7 +2008,7 @@ func (a *app) agentStartTurnM2Internal(sessionID, blockID, prompt, model, effort
 				_, turnID, err := svc.StartTurnWithOptions(context.Background(), sessionID, providerPrompt, agentsvc.TurnOptions{
 					Model:           model,
 					ReasoningEffort: effort,
-					SandboxMode:     sandboxMode,
+					RuntimeMode:     sandboxMode,
 					ServiceTier:     serviceTier,
 					Attachments:     atts,
 					Media:           cleanMedia,
@@ -2088,7 +2088,7 @@ func (a *app) agentStartTurnM2Internal(sessionID, blockID, prompt, model, effort
 				"reasoning_effort": effort,
 			}
 			if sandboxMode != "" {
-				params["sandbox_mode"] = agentsvc.NormalizeSandboxMode(sandboxMode)
+				params["runtime_mode"] = agentsvc.NormalizeRuntimeMode(sandboxMode)
 			}
 			if serviceTier != "" {
 				params["service_tier"] = serviceTier
@@ -2194,7 +2194,7 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 				TitleAuto:       initTitle != "",
 				Model:           model,
 				ReasoningEffort: effort,
-				SandboxMode:     sandboxMode,
+				RuntimeMode:     sandboxMode,
 				Engine:          effEngine,
 			})
 			if err != nil {
@@ -2274,7 +2274,7 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 			params["reasoning_effort"] = effort
 		}
 		if sandboxMode != "" {
-			params["sandbox_mode"] = agentsvc.NormalizeSandboxMode(sandboxMode)
+			params["runtime_mode"] = agentsvc.NormalizeRuntimeMode(sandboxMode)
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.create", params, &out)
 		mygo.RunOnMain(func() {

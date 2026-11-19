@@ -1561,14 +1561,14 @@ func qualifyAgentSessionStruct(sid string, s agentsvc.Session) agentsvc.Session 
 	}
 	s.ID = qualifyServerEntityID(sid, s.ID)
 	s.ProjectID = qualifyServerEntityID(sid, s.ProjectID)
-	if s.ForkedFromID != "" {
-		s.ForkedFromID = qualifyServerEntityID(sid, s.ForkedFromID)
+	if s.Lineage.ForkedFromID != "" {
+		s.Lineage.ForkedFromID = qualifyServerEntityID(sid, s.Lineage.ForkedFromID)
 	}
-	if s.ParentSessionID != "" {
-		s.ParentSessionID = qualifyServerEntityID(sid, s.ParentSessionID)
+	if s.Lineage.ParentSessionID != "" {
+		s.Lineage.ParentSessionID = qualifyServerEntityID(sid, s.Lineage.ParentSessionID)
 	}
-	if s.MergeBackSourceSessionID != "" {
-		s.MergeBackSourceSessionID = qualifyServerEntityID(sid, s.MergeBackSourceSessionID)
+	if s.SideChat != nil && s.SideChat.MergeBackSourceSessionID != "" {
+		s.SideChat.MergeBackSourceSessionID = qualifyServerEntityID(sid, s.SideChat.MergeBackSourceSessionID)
 	}
 	return s
 }

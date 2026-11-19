@@ -35,7 +35,7 @@ func agentGoalStatusTitle(tx locales.Messages, status string) string {
 	}
 }
 
-func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.ThreadGoalSnapshot, working bool) agentGoalPresentation {
+func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.GoalState, working bool) agentGoalPresentation {
 	if goal == nil {
 		return agentGoalPresentation{}
 	}
@@ -45,14 +45,14 @@ func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.ThreadGo
 		title = tx.AgentGoalStatusSet()
 	}
 	usage := make([]string, 0, 2)
-	if goal.TokensUsed > 0 {
-		if goal.TokenBudget != nil && *goal.TokenBudget > 0 {
+	if goal.UsedTokens > 0 {
+		if goal.MaxTokens > 0 {
 			usage = append(usage, tx.AgentGoalUsageBudgetFmt(
-				formatAgentTokenCount(goal.TokensUsed),
-				formatAgentTokenCount(*goal.TokenBudget),
+				formatAgentTokenCount(goal.UsedTokens),
+				formatAgentTokenCount(goal.MaxTokens),
 			))
 		} else {
-			usage = append(usage, tx.AgentGoalUsageTokensFmt(formatAgentTokenCount(goal.TokensUsed)))
+			usage = append(usage, tx.AgentGoalUsageTokensFmt(formatAgentTokenCount(goal.UsedTokens)))
 		}
 	}
 	if goal.TimeUsedSeconds >= 60 {
@@ -62,7 +62,7 @@ func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.ThreadGo
 		title:     title,
 		objective: strings.TrimSpace(goal.Objective),
 		usage:     strings.Join(usage, " · "),
-		canResume: status != "active" && status != "complete",
+		canResume: status != "active" && status != "complete" && status != "completed",
 	}
 }
 

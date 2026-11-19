@@ -13,7 +13,7 @@ import (
 // the top of a forked session's timeline. The source title is clickable and
 // takes the user back to the session this one was forked from.
 func (a *app) renderAgentForkContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
-	sourceID := strings.TrimSpace(sess.ForkedFromID)
+	sourceID := strings.TrimSpace(sess.Lineage.ForkedFromID)
 	if sourceID == "" {
 		return
 	}

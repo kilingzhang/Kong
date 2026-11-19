@@ -16,7 +16,7 @@ func (a *app) renderAgentSideChatHeader(
 	wl *workspaceLayout, blk *UIBlock, sess agentsvc.Session,
 	leafW float32, headerActionTone ui.Color, showUnzoom, showClose bool,
 ) {
-	parent, hasParent := a.agentFindSession(sess.ParentSessionID)
+	parent, hasParent := a.agentFindSession(sess.Lineage.ParentSessionID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
@@ -40,7 +40,7 @@ func (a *app) renderAgentSideChatHeader(
 			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
 		badge.Children(func() {
 			label := tx.AgentSideChatFleeting()
-			if sess.SideChatRetained {
+			if sess.IsRetainedSideChat() {
 				label = tx.AgentSideChatBranch()
 			}
 			ui.Text(c, label).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
@@ -48,7 +48,7 @@ func (a *app) renderAgentSideChatHeader(
 
 		title := strings.TrimSpace(sess.Title)
 		if title == "" {
-			if sess.SideChatRetained {
+			if sess.IsRetainedSideChat() {
 				title = tx.AgentSideChatBranch()
 			} else {
 				title = tx.AgentSideChatFleeting()
@@ -76,7 +76,7 @@ func (a *app) renderAgentSideChatHeader(
 			})
 		}
 
-		if !sess.SideChatRetained {
+		if !sess.IsRetainedSideChat() {
 			promote := ui.ButtonBase(c.Key("sidechat-promote-"+blk.ID)).
 				Size(btnSize, btnSize).Radius(6).Center().Shrink(0).Label(tx.AgentSideChatPromote()).
 				Tooltip(tx.AgentSideChatPromoteHint())
@@ -97,10 +97,14 @@ func (a *app) renderAgentSideChatHeader(
 		bringBackReason := ""
 		sideSV := a.agent.sessions[sess.ID]
 		sideBusy := sess.Status == "running" || (sideSV != nil && (sideSV.status == "running" || len(sideSV.queuedTurns) > 0))
-		hasFinishedReply := sess.SideChatCompletedTurnID != "" || (sideSV != nil && sideSV.sideChatCompletedTurnID != "")
+		completedTurnID := ""
+		if sess.SideChat != nil {
+			completedTurnID = sess.SideChat.CompletedTurnID
+		}
+		hasFinishedReply := completedTurnID != "" || (sideSV != nil && sideSV.sideChatCompletedTurnID != "")
 		if !hasParent {
 			bringBackReason = tx.AgentSideChatParentMissing()
-		} else if parent.MergeBackPending && parent.MergeBackSourceSessionID != sess.ID {
+		} else if parent.SideChat != nil && parent.SideChat.MergeBackPending && parent.SideChat.MergeBackSourceSessionID != sess.ID {
 			bringBackReason = tx.AgentSideChatBringBackAlreadyPending()
 		} else if sideBusy || !hasFinishedReply {
 			bringBackReason = tx.AgentSideChatBringBackEmpty()
@@ -187,7 +191,7 @@ func (a *app) renderAgentSideChatRow(c *ui.Context, p uiPalette, tones agentTone
 			chat := chat
 			label := strings.TrimSpace(chat.Title)
 			if label == "" {
-				if chat.SideChatRetained {
+				if chat.IsRetainedSideChat() {
 					label = tx.AgentSideChatBranch()
 				} else {
 					label = tx.AgentSideChatFleeting()
@@ -219,7 +223,7 @@ func (a *app) renderAgentSideChatRow(c *ui.Context, p uiPalette, tones agentTone
 					ui.Box(c.Key("sidechat-dot-"+chat.ID)).Size(5, 5).Radius(2.5).
 						Background(dotColor).Shrink(0)
 				}
-				if chat.SideChatRetained {
+				if chat.IsRetainedSideChat() {
 					agentForkIcon.standardView(c, tones.Tertiary).Shrink(0)
 				}
 				ui.Text(c, label).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
@@ -247,10 +251,16 @@ func (a *app) renderAgentSideChatRow(c *ui.Context, p uiPalette, tones agentTone
 			ui.Text(c, tx.AgentSubagentRowLabel()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			for _, sub := range subs {
 				sub := sub
-				label := agentsvc.FormatSubagentDisplayTitle(sub.SubagentPath, sub.SubagentRole, sub.Title, sub.ThreadID)
+				subPath, subRole, subSt := "", "", ""
+				if sub.ProviderSubagent != nil {
+					subPath = sub.ProviderSubagent.AgentPath
+					subRole = sub.ProviderSubagent.Role
+					subSt = sub.ProviderSubagent.Status
+				}
+				label := agentsvc.FormatSubagentDisplayTitle(subPath, subRole, sub.Title, sub.ActiveNativeThreadID())
 				pane := wl.Blocks[a.agentSideChatBlockFor(sub.ID)]
 				active := pane != nil && pane.SessionID == sub.ID
-				subStatus := firstNonEmptyString(sub.SubagentStatus, agentsvc.SubagentStatusCompleted)
+				subStatus := firstNonEmptyString(subSt, agentsvc.SubagentStatusCompleted)
 				chip := ui.ButtonBase(c.Key("subagent-chip-"+blk.ID+"-"+sub.ID)).
 					Height(22).Padding(0, 8).Radius(11).Gap(5).AlignItems(ui.Center).
 					Label(label).Tooltip(tx.AgentSubagentOpenHint() + " · " + agentSubagentStatusLabel(tx, subStatus))
@@ -283,10 +293,10 @@ func (a *app) renderAgentSideChatRow(c *ui.Context, p uiPalette, tones agentTone
 // renderCodexSideChatContextBanner shows T3's "Context from <parent>" header at
 // the top of a side chat's timeline and navigates back to the parent on click.
 func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
-	if !sess.SideChat || strings.TrimSpace(sess.ParentSessionID) == "" {
+	if !sess.IsSideChat() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
 		return
 	}
-	parent, hasParent := a.agentFindSession(sess.ParentSessionID)
+	parent, hasParent := a.agentFindSession(sess.Lineage.ParentSessionID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
@@ -322,7 +332,7 @@ func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones
 // renderCodexSideChatWaitingBanner surfaces side chats waiting on approvals or
 // questions at the end of the parent timeline, matching T3's childInputNowItem.
 func (a *app) renderAgentSideChatWaitingBanner(c *ui.Context, p uiPalette, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
-	if sess.SideChat || a.agentSideChatPendingRequestKind(sess) != "" {
+	if sess.IsSideChat() || a.agentSideChatPendingRequestKind(sess) != "" {
 		return
 	}
 	var waiting []agentsvc.Session
@@ -455,7 +465,7 @@ func (a *app) agentSideChatDeleteOverlay(c *ui.Context, t *ui.Theme, p uiPalette
 // renderCodexMergeBackNotice tells the parent that a side chat's delta rides
 // its next message.
 func (a *app) renderAgentMergeBackNotice(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
-	if !sess.MergeBackPending {
+	if sess.SideChat == nil || !sess.SideChat.MergeBackPending {
 		return
 	}
 	row := ui.Row(c.Key("sidechat-mergeback-"+blk.ID)).FillWidth().Height(28).Shrink(0).

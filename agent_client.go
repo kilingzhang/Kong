@@ -200,7 +200,7 @@ type agentSessionView struct {
 	savedReqMultiSelect     map[string]bool
 	hasSavedPaneState       bool
 	turnDiff                string
-	goal                    *agentsvc.ThreadGoalSnapshot
+	goal                    *agentsvc.GoalState
 	warnings                []string
 	modelReroute            string
 	promptSuggestion        *agentsvc.PromptSuggestion
@@ -1771,7 +1771,7 @@ func (a *app) bindWorkspaceSession(sessionID, preferredBlockID string) {
 			return
 		}
 		if blk := a.bindWorkspaceChat(parent.ID, preferredBlockID); blk != nil {
-			if sess.Subagent {
+			if sess.IsSubagent() {
 				a.agentOpenSubagentPane(sessionID, blk.ID)
 			} else {
 				a.agentOpenSideChatPane(sessionID, blk.ID)
@@ -1838,7 +1838,7 @@ findVisible:
 		if switched {
 			a.recordDiag("session", "selected", map[string]any{
 				"session_id": sess.ID,
-				"thread_id":  sess.ThreadID,
+				"thread_id":  sess.ActiveNativeThreadID(),
 				"block_id":   blk.ID,
 				"status":     sess.Status,
 			})
@@ -3035,7 +3035,10 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	prevOldestTurnID := sv.oldestLoadedTurnID
 	hasEarlier := agentHydrateHasEarlierTurns(res)
 	sv.hydrated = true
-	sv.sideChatCompletedTurnID = res.Session.SideChatCompletedTurnID
+	sv.sideChatCompletedTurnID = ""
+	if res.Session.SideChat != nil {
+		sv.sideChatCompletedTurnID = res.Session.SideChat.CompletedTurnID
+	}
 	sv.needsHydrate = false
 	sv.hydrating = false
 	sv.hydrateAttempt = 0
@@ -3891,7 +3894,7 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 	case "turn_completed":
 		a.recordAgentTurnEndLeftoversDiag(sv, ev)
 		if ev.Status == "completed" {
-			if sess, ok := a.agentFindSession(ev.SessionID); ok && sess.SideChat {
+			if sess, ok := a.agentFindSession(ev.SessionID); ok && sess.IsSideChat() {
 				sv.sideChatCompletedTurnID = ev.TurnID
 			}
 		}
@@ -5259,7 +5262,7 @@ func (a *app) agentSessionMatchesQuery(sess agentsvc.Session, proj agentsvc.Proj
 	title := strings.ToLower(strings.TrimSpace(sess.Title))
 	if strings.Contains(title, q) ||
 		strings.Contains(strings.ToLower(sess.ID), q) ||
-		strings.Contains(strings.ToLower(sess.ThreadID), q) ||
+		strings.Contains(strings.ToLower(sess.ActiveNativeThreadID()), q) ||
 		strings.Contains(strings.ToLower(proj.Name), q) ||
 		strings.Contains(strings.ToLower(filepath.Base(proj.RootPath)), q) ||
 		strings.Contains(strings.ToLower(a.projectDisplayName(a.msg(), proj)), q) {
@@ -5288,7 +5291,7 @@ func (a *app) agentMatchingSessions(query string) []agentsvc.Session {
 		if sess.IsHiddenChild() {
 			continue
 		}
-		idMatch := strings.Contains(strings.ToLower(sess.ID), q) || strings.Contains(strings.ToLower(sess.ThreadID), q)
+		idMatch := strings.Contains(strings.ToLower(sess.ID), q) || strings.Contains(strings.ToLower(sess.ActiveNativeThreadID()), q)
 		if isUntouchedEmptySession(sess) && !idMatch {
 			continue
 		}
@@ -5659,7 +5662,7 @@ func (a *app) navEntryLabel(tx locales.Messages, e workspaceNavEntry) string {
 }
 
 func isUntouchedEmptySession(s agentsvc.Session) bool {
-	return strings.TrimSpace(s.ThreadID) == "" &&
+	return strings.TrimSpace(s.ActiveNativeThreadID()) == "" &&
 		strings.TrimSpace(s.Title) == "" &&
 		(s.Status == "" || s.Status == "idle") &&
 		s.PinnedAt == nil &&
@@ -5840,7 +5843,7 @@ func agentTitleRegenBlockedReason(tx locales.Messages, sess agentsvc.Session, tu
 		return tx.AgentTitleRegenBlockedArchived()
 	case sess.IsCreation():
 		return tx.AgentTitleRegenBlockedCreation()
-	case strings.TrimSpace(sess.ThreadID) == "":
+	case strings.TrimSpace(sess.ActiveNativeThreadID()) == "":
 		return tx.AgentTitleRegenBlockedNoThread()
 	}
 	return ""

@@ -1755,11 +1755,11 @@ func (a *app) blockTitle(tx locales.Messages, blk *UIBlock) string {
 			if title := strings.TrimSpace(sess.Title); title != "" {
 				return title
 			}
-			if sess.Subagent {
+			if sess.IsSubagent() {
 				return formatAgentSubagentSessionTitle(sess)
 			}
-			if sess.SideChat {
-				if sess.SideChatRetained {
+			if sess.IsSideChat() {
+				if sess.IsRetainedSideChat() {
 					return tx.AgentSideChatBranch()
 				}
 				return tx.AgentSideChatFleeting()
@@ -1785,10 +1785,10 @@ func (a *app) blockIcon(blk *UIBlock) iconRef {
 	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
-			if sess.Subagent {
-				return agentSubagentProviderIcon(sess.Model, sess.Engine)
+			if sess.IsSubagent() {
+				return agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine())
 			}
-			if sess.SideChat {
+			if sess.IsSideChat() {
 				return agentSideChatIcon
 			}
 		}
@@ -2037,7 +2037,7 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 						tones := a.agentChatTones(t, p)
 						showClose := isTiled || !isSingleInLayer
 						showUnzoom := win.ZoomedBlockID == blk.ID && (leafW <= 0 || leafW >= 110)
-						if companionSess.Subagent {
+						if companionSess.IsSubagent() {
 							a.renderAgentSubagentHeader(c, p, tones, tx, wl, blk, companionSess, leafW, headerActionTone, showUnzoom, showClose)
 						} else {
 							a.renderAgentSideChatHeader(c, p, tones, tx, wl, blk, companionSess, leafW, headerActionTone, showUnzoom, showClose)

@@ -163,13 +163,13 @@ func agentComposerFileIcon(path string) iconRef {
 }
 
 func agentCycleSandboxMode(current string) string {
-	switch agentsvc.NormalizeSandboxMode(current) {
-	case agentsvc.SandboxModeWorkspaceWrite:
-		return agentsvc.SandboxModeReadOnly
-	case agentsvc.SandboxModeReadOnly:
-		return agentsvc.SandboxModeFullAccess
+	switch agentsvc.NormalizeRuntimeMode(current) {
+	case agentsvc.RuntimeModeFullAccess:
+		return agentsvc.RuntimeModeWorkspaceWrite
+	case agentsvc.RuntimeModeWorkspaceWrite:
+		return agentsvc.RuntimeModeReadOnly
 	default:
-		return agentsvc.SandboxModeWorkspaceWrite
+		return agentsvc.RuntimeModeFullAccess
 	}
 }
 

@@ -45,7 +45,7 @@ func (a *app) agentSideChatsFor(parentID string) []agentsvc.Session {
 	}
 	var chats []agentsvc.Session
 	for _, sess := range a.agent.index.Sessions {
-		if sess.SideChat && sess.ParentSessionID == parentID && sess.ArchivedAt == nil {
+		if sess.IsSideChat() && sess.Lineage.ParentSessionID == parentID && sess.ArchivedAt == nil {
 			chats = append(chats, sess)
 		}
 	}
@@ -72,7 +72,7 @@ func (a *app) agentSideChatDisabledReasonForSession(tx locales.Messages, sess ag
 	if sess.ArchivedAt != nil {
 		return tx.AgentSideChatParentMissing()
 	}
-	hasActivity := sess.ThreadID != "" || sess.MessageCount > 0 || sess.Status == "running"
+	hasActivity := sess.ActiveNativeThreadID() != "" || sess.MessageCount > 0 || sess.Status == "running"
 	if !hasActivity {
 		if sv := a.agent.sessions[sess.ID]; sv != nil && (len(sv.items) > 0 || sv.activeTurnID != "" || sv.status == "running") {
 			hasActivity = true
@@ -152,7 +152,7 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 		ParentSessionID: parent.ID,
 		Model:           model,
 		ReasoningEffort: effort,
-		SandboxMode:     sandbox,
+		RuntimeMode:     sandbox,
 	}
 	sid, _ := splitServerEntityID(parent.ID)
 	recordOpenFailure := func(stage, sessionID string, err error) {
@@ -260,7 +260,7 @@ func (a *app) agentRequestDeleteSideChat(sess agentsvc.Session) {
 	}
 	title := strings.TrimSpace(sess.Title)
 	if title == "" {
-		if sess.SideChatRetained {
+		if sess.IsRetainedSideChat() {
 			title = a.msg().AgentSideChatBranch()
 		} else {
 			title = a.msg().AgentSideChatFleeting()
@@ -280,10 +280,10 @@ func (a *app) agentRootCompanionParentID(sessionID string) string {
 	cur := strings.TrimSpace(sessionID)
 	for depth := 0; depth < 8 && cur != ""; depth++ {
 		sess, ok := a.agentFindSession(cur)
-		if !ok || !sess.IsHiddenChild() || strings.TrimSpace(sess.ParentSessionID) == "" {
+		if !ok || !sess.IsHiddenChild() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
 			break
 		}
-		cur = sess.ParentSessionID
+		cur = sess.Lineage.ParentSessionID
 	}
 	return cur
 }
@@ -295,7 +295,7 @@ func (a *app) agentSubagentsFor(parentID string) []agentsvc.Session {
 	}
 	var subs []agentsvc.Session
 	for _, sess := range a.agent.index.Sessions {
-		if sess.Subagent && sess.ArchivedAt == nil && sess.ParentSessionID == parentID {
+		if sess.IsSubagent() && sess.ArchivedAt == nil && sess.Lineage.ParentSessionID == parentID {
 			subs = append(subs, sess)
 		}
 	}
@@ -317,13 +317,17 @@ func (a *app) agentResolveSubagentSession(sessionID, threadID string) (agentsvc.
 	sid := strings.TrimSpace(sessionID)
 	tid := strings.TrimSpace(threadID)
 	if sid != "" {
-		if sess, ok := a.agentFindSession(sid); ok && sess.Subagent {
+		if sess, ok := a.agentFindSession(sid); ok && sess.IsSubagent() {
 			return sess, true
 		}
 	}
 	if tid != "" {
 		for _, sess := range a.agent.index.Sessions {
-			if sess.Subagent && sess.ArchivedAt == nil && (sess.ThreadID == tid || sess.SubagentID == "codex:"+tid) {
+			subID := ""
+			if sess.ProviderSubagent != nil {
+				subID = sess.ProviderSubagent.SubagentID
+			}
+			if sess.IsSubagent() && sess.ArchivedAt == nil && (sess.ActiveNativeThreadID() == tid || subID == "codex:"+tid) {
 				return sess, true
 			}
 		}
@@ -404,7 +408,7 @@ func (a *app) agentOpenSideChatPane(sideChatID, parentBlockID string) string {
 	if parent == nil || parent.SessionID == "" {
 		return ""
 	}
-	if side, found := a.agentFindSession(sideChatID); found && (!side.SideChat || side.ParentSessionID != parent.SessionID || side.ArchivedAt != nil) {
+	if side, found := a.agentFindSession(sideChatID); found && (!side.IsSideChat() || side.Lineage.ParentSessionID != parent.SessionID || side.ArchivedAt != nil) {
 		return ""
 	}
 	rootID := a.agentRootCompanionParentID(parent.SessionID)

@@ -229,7 +229,7 @@ func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView
 				parentBlockID = a.agentSideChatBlockFor(rootID)
 			}
 			var sideBlockID string
-			if citSess.Subagent {
+			if citSess.IsSubagent() {
 				sideBlockID = a.agentOpenSubagentPane(citSess.ID, parentBlockID)
 			} else {
 				sideBlockID = a.agentOpenSideChatPane(citSess.ID, parentBlockID)

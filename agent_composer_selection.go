@@ -142,7 +142,7 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	pv.effortOverride = effort
 	pv.sandboxOverride = strings.TrimSpace(sel.Sandbox)
 	if pv.sandboxOverride != "" {
-		pv.sandboxOverride = agentsvc.NormalizeSandboxMode(pv.sandboxOverride)
+		pv.sandboxOverride = agentsvc.NormalizeRuntimeMode(pv.sandboxOverride)
 	}
 	pv.composerSelApplied = composerProjectSelection{Engine: engine, Model: model, Effort: pv.effortOverride, Sandbox: pv.sandboxOverride}
 }
@@ -170,16 +170,16 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 		}
 		projectID = sess.ProjectID
 		if engine == "" {
-			engine = sess.Engine
+			engine = sess.EffectiveEngine()
 		}
 		if model == "" {
-			model = sess.Model
+			model = sess.UserSelection.Model
 		}
 		if effort == "" {
-			effort = sess.ReasoningEffort
+			effort = sess.UserSelection.Effort
 		}
-		if sandbox == "" && strings.TrimSpace(sess.SandboxMode) != "" {
-			sandbox = agentsvc.NormalizeSandboxMode(sess.SandboxMode)
+		if sandbox == "" && strings.TrimSpace(sess.RuntimeMode) != "" {
+			sandbox = agentsvc.NormalizeRuntimeMode(sess.RuntimeMode)
 		}
 	} else {
 		projectID = pv.composerSelProject

@@ -40,16 +40,8 @@ var (
 	agentSideChatIcon  = iconRef{symbol: "bubble.left.and.bubble.right", weight: sfsymbols.Medium}
 )
 
-func cloneThreadGoal(g *agentsvc.ThreadGoalSnapshot) *agentsvc.ThreadGoalSnapshot {
-	if g == nil {
-		return nil
-	}
-	cp := *g
-	if g.TokenBudget != nil {
-		b := *g.TokenBudget
-		cp.TokenBudget = &b
-	}
-	return &cp
+func cloneThreadGoal(g *agentsvc.GoalState) *agentsvc.GoalState {
+	return g.Clone()
 }
 
 // codexSessionVisible reports whether any pane currently shows the session, so
@@ -463,7 +455,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 	for added := true; added; {
 		added = false
 		for _, sess := range a.agent.index.Sessions {
-			if sess.IsHiddenChild() && deletedIDs[sess.ParentSessionID] && !deletedIDs[sess.ID] {
+			if sess.IsHiddenChild() && deletedIDs[sess.Lineage.ParentSessionID] && !deletedIDs[sess.ID] {
 				deletedIDs[sess.ID] = true
 				added = true
 			}

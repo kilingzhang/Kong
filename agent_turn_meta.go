@@ -471,7 +471,7 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, tones agentTones, p uiPalett
 	// Rolling back is turn-level: it rewinds to before the message that started
 	// the turn. Mid-turn guidance and read-only subagent prompts show no rollback.
 	isSubagentSess := false
-	if sess, ok := a.agentFindSession(sessID); ok && sess.Subagent {
+	if sess, ok := a.agentFindSession(sessID); ok && sess.IsSubagent() {
 		isSubagentSess = true
 	}
 	canRollback := !isSubagentSess && sessID != "" && sv != nil && sv.status != "running" && strings.TrimSpace(item.TurnID) != "" &&
