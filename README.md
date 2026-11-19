@@ -82,21 +82,18 @@ name, not a portable default. Revert machine-specific changes before committing.
 
 `Kong.xcodeproj` is a thin container for Xcode Cloud. Its `Kong` target only
 carries a stub `main.c`: the `Build Kong with MyGo` phase runs
-`go tool mygo build -platform ios`, unpacks the resulting IPA into the build
-products directory, and lets Xcode sign and archive the app. The matching
-`Kong` scheme is shared, so Xcode Cloud can use it without opening the project
-on another Mac.
+`go tool mygo build -platform ios -ios-unsigned`, unpacks the resulting IPA
+into the build products directory, and lets Xcode sign and archive the app.
+The matching `Kong` scheme is shared, so Xcode Cloud can use it without
+opening the project on another Mac.
 
 The CI scripts install the Go version from `go.mod`, derive the signing team
 from the target's `DEVELOPMENT_TEAM`, and clear the machine-specific profile
-name so MyGo selects the distribution profile that Xcode Cloud installed.
-Before the outer archive runs, `ci_pre_xcodebuild.sh` performs a nested Xcode
-archive with automatic signing and no MyGo build phase, then an App Store
-export of that archive. The export makes Xcode create and install the store
-profile for `app.kong`; the script verifies its team, bundle ID, development
-entitlement, and TestFlight entitlement before MyGo runs. Xcode Cloud's outer
-archive starts with `CODE_SIGN_IDENTITY=-`, so this preparation step is
-required for a MyGo-built app in a custom build phase.
+name. MyGo builds the iOS app with `-ios-unsigned`, which ad-hoc signs the app
+and its embedded frameworks without needing a provisioning profile. Xcode
+Cloud's outer archive then re-signs the app, and its TestFlight export applies
+the distribution certificate and store profile. This avoids relying on a
+local Xcode account or installed profile inside the cloud build phase.
 Cloud builds use `1000 + CI_BUILD_NUMBER` as `CFBundleVersion`; local archives
 keep the build number in `mygo.json`. Override it with
 `KONG_IOS_BUILD_NUMBER` when needed.

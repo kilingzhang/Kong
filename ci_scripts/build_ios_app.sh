@@ -9,11 +9,6 @@ source "$SCRIPT_DIR/lib.sh"
 root="$(ci_repo_root)"
 cd "$root"
 
-if [[ "${KONG_SKIP_MYGO_BUILD:-}" == "1" ]]; then
-	ci_log "Skipping the MyGo build while Xcode prepares signing"
-	exit 0
-fi
-
 ci_ensure_go
 
 version="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
@@ -48,8 +43,8 @@ path = "mygo.json"
 with open(path, encoding="utf-8") as f:
     config = json.load(f)
 config.setdefault("ios", {})["team"] = team
-# The profile name is machine-specific. Xcode Cloud installs the distribution
-# profile for this team and bundle ID; let MyGo select the best fit.
+# The profile name is machine-specific. An unsigned build does not need it,
+# and Xcode's outer archive applies the distribution signing assets.
 config["ios"]["provisioningProfile"] = ""
 config["ios"]["buildNumber"] = build_number
 with open(path, "w", encoding="utf-8") as f:
@@ -62,7 +57,7 @@ rm -rf "$out"
 mkdir -p "$out"
 
 ci_log "Building Kong ${version} (${build_number}) for team ${team}"
-go tool mygo build -platform ios -o "$out"
+go tool mygo build -platform ios -ios-unsigned -o "$out"
 
 ipa=""
 for candidate in "$out"/ios-arm64/*.ipa; do
