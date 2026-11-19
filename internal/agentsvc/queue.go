@@ -129,7 +129,10 @@ func (s *Service) isSessionBusyForQueue(sessionID string, sess Session) bool {
 	s.runtimeMu.Lock()
 	busy := s.activeTurnBySession[sessionID] != "" || s.startingTurnBySession[sessionID] != nil
 	s.runtimeMu.Unlock()
-	return busy
+	if busy {
+		return true
+	}
+	return s.isTurnActive(sessionID)
 }
 
 // EnqueueTurn appends a follow-up turn to sessionID's queue while a turn is running (or when

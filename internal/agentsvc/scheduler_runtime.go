@@ -263,7 +263,93 @@ func (s *Service) startTurnWithScheduling(ctx context.Context, sessionID, prompt
 	return s.executeScheduledOrDirectTurn(ctx, sessionID, prompt, opts)
 }
 
+func (s *Service) serviceRunCtx() context.Context {
+	if s.schedCtx != nil {
+		return s.schedCtx
+	}
+	return context.Background()
+}
+
+func (s *Service) tryReserveTurnSlot(sessionID string, expectedEpoch uint64, checkEpoch bool) (uint64, bool) {
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	if s.turnActiveBySess == nil {
+		s.turnActiveBySess = make(map[string]bool)
+	}
+	if s.turnEpochBySess == nil {
+		s.turnEpochBySess = make(map[string]uint64)
+	}
+	if s.turnActiveBySess[sessionID] {
+		return 0, false
+	}
+	if checkEpoch && s.turnEpochBySess[sessionID] != expectedEpoch {
+		return 0, false
+	}
+	s.turnEpochBySess[sessionID]++
+	s.turnActiveBySess[sessionID] = true
+	return s.turnEpochBySess[sessionID], true
+}
+
+func (s *Service) markTurnSlotActive(sessionID string) uint64 {
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	if s.turnActiveBySess == nil {
+		s.turnActiveBySess = make(map[string]bool)
+	}
+	if s.turnEpochBySess == nil {
+		s.turnEpochBySess = make(map[string]uint64)
+	}
+	s.turnEpochBySess[sessionID]++
+	s.turnActiveBySess[sessionID] = true
+	return s.turnEpochBySess[sessionID]
+}
+
+func (s *Service) releaseTurnSlot(sessionID string) {
+	s.schedMu.Lock()
+	delete(s.turnActiveBySess, sessionID)
+	s.schedMu.Unlock()
+}
+
+func (s *Service) releaseTurnSlotIfEpoch(sessionID string, epoch uint64) {
+	s.schedMu.Lock()
+	if s.turnEpochBySess[sessionID] == epoch {
+		delete(s.turnActiveBySess, sessionID)
+	}
+	s.schedMu.Unlock()
+}
+
+func (s *Service) clearTurnSlotState(sessionID string) {
+	s.schedMu.Lock()
+	delete(s.turnActiveBySess, sessionID)
+	delete(s.turnEpochBySess, sessionID)
+	s.schedMu.Unlock()
+}
+
+func (s *Service) isTurnActive(sessionID string) bool {
+	s.schedMu.Lock()
+	active := s.turnActiveBySess[sessionID]
+	s.schedMu.Unlock()
+	return active
+}
+
+func (s *Service) sessionTurnEpoch(sessionID string) uint64 {
+	s.schedMu.Lock()
+	epoch := s.turnEpochBySess[sessionID]
+	s.schedMu.Unlock()
+	return epoch
+}
+
 func (s *Service) executeScheduledOrDirectTurn(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
+	epoch := s.markTurnSlotActive(sessionID)
+	return s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, prompt, opts, epoch)
+}
+
+func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, sessionID, prompt string, opts TurnOptions, slotEpoch uint64) (retSess Session, retTurnID string, retErr error) {
+	defer func() {
+		if retErr != nil || strings.TrimSpace(retTurnID) == "" {
+			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
+		}
+	}()
 	trimmedPrompt := strings.TrimSpace(prompt)
 	_, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
@@ -564,7 +650,7 @@ func (s *Service) startProviderDriverTurn(
 		if effProfile.AppendPrompt != "" {
 			cfg.DeveloperInstructions = effProfile.AppendPrompt
 		}
-		ps, openErr := drv.OpenSession(ctx, cfg)
+		ps, openErr := drv.OpenSession(s.serviceRunCtx(), cfg)
 		if openErr != nil {
 			return nil, openErr
 		}
@@ -630,6 +716,7 @@ func (s *Service) startProviderDriverTurn(
 	}
 
 	if err != nil {
+		s.releaseTurnSlot(sessionID)
 		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, err)
 	}
 
@@ -712,6 +799,7 @@ func (s *Service) startProviderDriverTurn(
 	turnID, startErr := managed.ps.StartTurn(ctx, turnReq)
 	if startErr != nil {
 		s.abortTurnStart(sessionID, pending)
+		s.releaseTurnSlot(sessionID)
 		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, startErr)
 	}
 
@@ -1235,19 +1323,25 @@ func (s *Service) scheduleTurnSettled(sessionID string, outcome TurnOutcome, ret
 		return
 	}
 
+	settledEpoch := s.sessionTurnEpoch(sessionID)
 	s.schedWG.Add(1)
 	go func() {
 		defer s.schedWG.Done()
-		s.runTurnSettled(sessionID, outcome, retryPrompt, willDrainQueue)
+		s.runTurnSettled(sessionID, settledEpoch, outcome, retryPrompt, willDrainQueue)
 	}()
 }
 
-func (s *Service) runTurnSettled(sessionID string, outcome TurnOutcome, retryPrompt string, willDrainQueue bool) {
+func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome TurnOutcome, retryPrompt string, willDrainQueue bool) {
 	ctx := s.schedCtx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if ctx.Err() != nil {
+		return
+	}
+	// If a newer turn has already started on sessionID (e.g., via Swarm doorbell WakeSession
+	// or an explicit user turn), skip stale settlement hooks to avoid duplicate overlapping turns.
+	if s.sessionTurnEpoch(sessionID) != settledEpoch || s.isTurnActive(sessionID) {
 		return
 	}
 
@@ -1271,7 +1365,13 @@ func (s *Service) runTurnSettled(sessionID string, outcome TurnOutcome, retryPro
 			}
 			switch action.Kind {
 			case SettledContinueTurn, SettledRetryWithFailover:
+				nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
+				if !reserved {
+					// Another turn won admission while OnTurnSettled was evaluating; do not duplicate.
+					return
+				}
 				if s.incSchedulerLoopCount(sessionID) > s.maxSchedulerContinuations() {
+					s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
 					s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
 						Module:       "kernel",
 						EventKind:    "loop_guard",
@@ -1296,7 +1396,7 @@ func (s *Service) runTurnSettled(sessionID string, outcome TurnOutcome, retryPro
 					AppendContext:   action.AppendContext,
 					IsSchedulerTurn: true,
 				}
-				if _, _, startErr := s.executeScheduledOrDirectTurn(ctx, sessionID, nextPrompt, nextOpts); startErr != nil {
+				if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, nextPrompt, nextOpts, nextEpoch); startErr != nil {
 					s.diagEvent("agent", "scheduler.continue_failed", map[string]any{
 						"session_id": sessionID,
 						"kind":       string(action.Kind),
@@ -1312,7 +1412,7 @@ func (s *Service) runTurnSettled(sessionID string, outcome TurnOutcome, retryPro
 		}
 	}
 
-	if willDrainQueue && ctx.Err() == nil {
+	if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
 		s.drainNextQueuedTurn(sessionID)
 	}
 }

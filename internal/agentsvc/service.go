@@ -197,11 +197,13 @@ type Service struct {
 	providerSessions map[string]*managedProviderSession
 
 	schedMu         sync.Mutex
-	turnTrackBySess map[string]*activeTurnTracking
-	schedLoopCount  map[string]int
-	schedCtx        context.Context
-	schedCancel     context.CancelFunc
-	schedWG         sync.WaitGroup
+	turnTrackBySess  map[string]*activeTurnTracking
+	turnEpochBySess  map[string]uint64
+	turnActiveBySess map[string]bool
+	schedLoopCount   map[string]int
+	schedCtx         context.Context
+	schedCancel      context.CancelFunc
+	schedWG          sync.WaitGroup
 
 	reqMu       sync.Mutex
 	reqClosed   bool
@@ -683,6 +685,7 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 	s.clearActiveTurn(sessionID)
 	s.closeLiveProviderSession(sessionID)
 	s.takeTurnTracking(sessionID)
+	s.clearTurnSlotState(sessionID)
 	s.resetSchedulerLoopCount(sessionID)
 	if gw := s.Gateway(); gw != nil {
 		gw.RevokeSession(sessionID)
@@ -2469,7 +2472,6 @@ func (s *Service) onNotificationTurnStarted(sessionID, turnID string) bool {
 
 func (s *Service) completeTurnRuntime(sessionID, turnID string) int64 {
 	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
 	if p := s.startingTurnBySession[sessionID]; p != nil && turnID != "" {
 		p.completedTurnIDs[turnID] = true
 		p.interruptRequested = false
@@ -2496,6 +2498,8 @@ func (s *Service) completeTurnRuntime(sessionID, turnID string) int64 {
 			delete(s.liveFileChanges, ik)
 		}
 	}
+	s.runtimeMu.Unlock()
+	s.releaseTurnSlot(sessionID)
 	if !ok {
 		return 0
 	}

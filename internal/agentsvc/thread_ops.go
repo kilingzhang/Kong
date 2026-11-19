@@ -433,6 +433,7 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	s.clearActiveTurn(sessionID)
 	s.closeLiveProviderSession(sessionID)
 	s.takeTurnTracking(sessionID)
+	s.clearTurnSlotState(sessionID)
 	s.resetSchedulerLoopCount(sessionID)
 	if gw := s.Gateway(); gw != nil {
 		gw.RevokeSession(sessionID)

@@ -179,10 +179,16 @@ func (s *Service) SpawnChildSession(ctx context.Context, opts SpawnChildSessionO
 
 // WakeSession starts or enqueues a continuation turn on sessionID with optional profile override and handoff context.
 func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, override *ExecutionProfile, handoff *HandoffBundle) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return ErrSessionNotFound
 	}
+	// Detach woken turn lifetime from transient caller contexts (e.g. HTTP /mcp tool requests)
+	// and bind it to the Service lifecycle instead.
+	wakeCtx := s.serviceRunCtx()
 	opts := TurnOptions{
 		RuntimeMode:     sess.RuntimeMode,
 		IsSchedulerTurn: true,
@@ -198,10 +204,24 @@ func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, ove
 		hb.UserQueuedDelta = slices.Clone(handoff.UserQueuedDelta)
 		opts.Handoff = &hb
 	}
+	if sess.Schedulers.Swarm != nil {
+		// Swarm members must never have duplicate overlapping or queued wake turns:
+		// if a turn is already active/starting, unread board messages are caught by
+		// BeforeTurnStart, P3 ParkGuard [31], or P4 IdleObserver.
+		if s.isSessionBusyForQueue(sessionID, sess) {
+			return nil
+		}
+		epoch, reserved := s.tryReserveTurnSlot(sessionID, 0, false)
+		if !reserved {
+			return nil
+		}
+		_, _, err := s.executeScheduledOrDirectTurnWithEpoch(wakeCtx, sessionID, prompt, opts, epoch)
+		return err
+	}
 	if s.isSessionBusyForQueue(sessionID, sess) {
 		return s.enqueueSchedulerWakeTurn(sessionID, prompt, opts)
 	}
-	_, _, err := s.StartTurnWithOptions(ctx, sessionID, prompt, opts)
+	_, _, err := s.StartTurnWithOptions(wakeCtx, sessionID, prompt, opts)
 	return err
 }
 
@@ -215,6 +235,7 @@ func (s *Service) CloseChildSession(ctx context.Context, sessionID string, delet
 	_ = s.InterruptTurn(ctx, sessionID)
 	s.closeLiveProviderSession(sessionID)
 	s.takeTurnTracking(sessionID)
+	s.clearTurnSlotState(sessionID)
 	s.resetSchedulerLoopCount(sessionID)
 	if gw := s.Gateway(); gw != nil {
 		gw.RevokeSession(sessionID)
