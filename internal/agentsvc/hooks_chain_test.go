@@ -731,3 +731,32 @@ func TestHookChainConcurrentRaceSafety(t *testing.T) {
 		t.Fatalf("expected watermark to allow exactly 1 winner across %d concurrent goroutines, got %d", workers, wonCount.Load())
 	}
 }
+
+func TestHookChainUnboundSwarmSkipped(t *testing.T) {
+	chain := NewHookChain(NewProfileRegistry())
+	swarmMod := &stubSwarmModule{
+		stubSchedulerModule: &stubSchedulerModule{id: "swarm", order: OrderSwarm},
+	}
+	chain.Register(swarmMod)
+
+	// Unbound SwarmBinding with empty SwarmID must NOT activate the swarm module.
+	sess := &Session{
+		ID: "sess-unbound-swarm",
+		Schedulers: SessionSchedulers{
+			Swarm: &SwarmBinding{SwarmID: ""},
+		},
+	}
+	if err := chain.RunBeforeTurnStart(context.Background(), sess, &TurnPlan{}); err != nil {
+		t.Fatalf("RunBeforeTurnStart: %v", err)
+	}
+	if err := chain.RunOnStepObserved(context.Background(), sess, StepEvent{Kind: StepKindCommand}); err != nil {
+		t.Fatalf("RunOnStepObserved: %v", err)
+	}
+	if act, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"}); err != nil || act.Kind != SettledLetRest {
+		t.Fatalf("RunOnTurnSettled: act=%+v err=%v", act, err)
+	}
+	if swarmMod.beforeCalls.Load() != 0 || swarmMod.stepCalls.Load() != 0 || swarmMod.settledCalls.Load() != 0 || swarmMod.idleCalls.Load() != 0 {
+		t.Fatalf("unbound SwarmBinding must not invoke swarm module (before=%d step=%d settled=%d idle=%d)",
+			swarmMod.beforeCalls.Load(), swarmMod.stepCalls.Load(), swarmMod.settledCalls.Load(), swarmMod.idleCalls.Load())
+	}
+}

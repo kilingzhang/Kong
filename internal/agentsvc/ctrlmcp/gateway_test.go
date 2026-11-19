@@ -733,6 +733,195 @@ func TestCustomToolRegisterToolOverride(t *testing.T) {
 	}
 }
 
+func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
+	gw, err := NewGateway(Options{DisableHTTP: true})
+	if err != nil {
+		t.Fatalf("NewGateway: %v", err)
+	}
+	defer func() { _ = gw.Close() }()
+
+	if err := gw.SetToolHandler(ToolGoalComplete, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"ok":true}`), nil
+	}); err != nil {
+		t.Fatalf("SetToolHandler: %v", err)
+	}
+
+	// Regression #1a: Unbound &SwarmBinding{} (empty SwarmID) must NOT expose swarm_* tools,
+	// must NOT suppress orc_* tools, and must NOT bypass hiding goal_complete in execute phase.
+	unboundSwarmExec := &agentsvc.Session{
+		ID: "sess-unbound-swarm-exec",
+		Schedulers: agentsvc.SessionSchedulers{
+			Goal:         &agentsvc.GoalState{Status: "active"},
+			Orchestrator: &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"},
+			Swarm:        &agentsvc.SwarmBinding{}, // empty SwarmID
+		},
+	}
+	if got := toolNames(gw.VisibleTools(unboundSwarmExec)); !slices.Equal(got, []string{ToolOrcEnterPlanMode}) {
+		t.Fatalf("unbound SwarmBinding in execute phase must expose ONLY [%s], got %v", ToolOrcEnterPlanMode, got)
+	}
+	_, _, _ = gw.AttachSession(unboundSwarmExec)
+	if _, err := gw.CallTool(context.Background(), unboundSwarmExec.ID, ToolGoalComplete, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !IsCapabilityDenied(err) {
+		t.Fatalf("unbound SwarmBinding in execute phase must deny goal_complete, got %v", err)
+	}
+
+	// Regression #1b: Non-root child sessions (sidechat, subagent, parented child) NEVER expose or allow goal_complete.
+	nonRootCases := []*agentsvc.Session{
+		{
+			ID:      "sess-sidechat-fleeting",
+			Lineage: agentsvc.SessionLineage{ParentSessionID: "root-1", Kind: agentsvc.LineageKindSideChatFleeting},
+			Schedulers: agentsvc.SessionSchedulers{
+				Goal: &agentsvc.GoalState{Status: "active"},
+			},
+		},
+		{
+			ID:      "sess-sidechat-retained",
+			Lineage: agentsvc.SessionLineage{ParentSessionID: "root-1", Kind: agentsvc.LineageKindSideChatRetained},
+			Schedulers: agentsvc.SessionSchedulers{
+				Goal: &agentsvc.GoalState{Status: "active"},
+			},
+		},
+		{
+			ID:               "sess-subagent",
+			Lineage:          agentsvc.SessionLineage{ParentSessionID: "root-1", Kind: agentsvc.LineageKindSubagent},
+			ProviderSubagent: &agentsvc.ProviderSubagentMeta{Origin: agentsvc.SubagentOriginAppOwned},
+			Schedulers: agentsvc.SessionSchedulers{
+				Goal: &agentsvc.GoalState{Status: "active"},
+			},
+		},
+		{
+			ID:      "sess-parented-child",
+			Lineage: agentsvc.SessionLineage{ParentSessionID: "root-1", Kind: agentsvc.LineageKindRoot},
+			Schedulers: agentsvc.SessionSchedulers{
+				Goal: &agentsvc.GoalState{Status: "active"},
+			},
+		},
+	}
+	for _, child := range nonRootCases {
+		if got := toolNames(gw.VisibleTools(child)); len(got) != 0 {
+			t.Fatalf("non-root session %s must not expose goal_complete, got %v", child.ID, got)
+		}
+		_, _, _ = gw.AttachSession(child)
+		if _, err := gw.CallTool(context.Background(), child.ID, ToolGoalComplete, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !IsCapabilityDenied(err) {
+			t.Fatalf("non-root session %s calling goal_complete must be capability_denied, got %v", child.ID, err)
+		}
+	}
+}
+
+func TestRegisterToolPreservesBuiltInTargetCheckOnCustomExpose(t *testing.T) {
+	killedSess := &agentsvc.Session{
+		ID:      "sess-killed-reg",
+		Lineage: agentsvc.SessionLineage{ParentSessionID: "root", Kind: agentsvc.LineageKindSwarmChild, SwarmID: "sw-1", Role: agentsvc.SessionRoleWorker},
+		Schedulers: agentsvc.SessionSchedulers{
+			Swarm: &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "killed-w"},
+		},
+	}
+	activeSess := &agentsvc.Session{
+		ID:      "sess-active-reg",
+		Lineage: agentsvc.SessionLineage{ParentSessionID: "root", Kind: agentsvc.LineageKindSwarmChild, SwarmID: "sw-1", Role: agentsvc.SessionRoleWorker},
+		Schedulers: agentsvc.SessionSchedulers{
+			Swarm: &agentsvc.SwarmBinding{SwarmID: "sw-1", MemberName: "active-w"},
+		},
+	}
+
+	gw, err := NewGateway(Options{
+		DisableHTTP: true,
+		SwarmAuth: SwarmAuthFuncs{
+			SessionMemberFn: func(sessionID string) (SwarmMemberInfo, bool) {
+				switch sessionID {
+				case killedSess.ID:
+					return SwarmMemberInfo{SwarmID: "sw-1", SessionID: killedSess.ID, MemberName: "killed-w", Role: agentsvc.SessionRoleWorker, Killed: true}, true
+				case activeSess.ID:
+					return SwarmMemberInfo{SwarmID: "sw-1", SessionID: activeSess.ID, MemberName: "active-w", Role: agentsvc.SessionRoleWorker, Killed: false}, true
+				default:
+					return SwarmMemberInfo{}, false
+				}
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewGateway: %v", err)
+	}
+	defer func() { _ = gw.Close() }()
+
+	// Regression #2: Registering built-in ToolSwarmPostMessage with a custom ExposeToModel
+	// and omitted (zero-value) TargetCheck MUST preserve TargetSwarmMember, not downgrade to TargetCallerSelf.
+	if err := gw.RegisterTool(ToolDecl{
+		Name: ToolSwarmPostMessage,
+		ExposeToModel: func(sess *agentsvc.Session) bool {
+			return sess != nil && sess.Schedulers.Swarm != nil
+		},
+	}, func(_ context.Context, _ CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"ok":true}`), nil
+	}); err != nil {
+		t.Fatalf("RegisterTool: %v", err)
+	}
+
+	_, _, _ = gw.AttachSession(killedSess)
+	_, _, _ = gw.AttachSession(activeSess)
+
+	if _, err := gw.CallTool(context.Background(), killedSess.ID, ToolSwarmPostMessage, json.RawMessage(`{"text":"hi"}`)); !IsCapabilityDenied(err) {
+		t.Fatalf("killed member must be rejected by preserved TargetSwarmMember, got %v", err)
+	}
+	if _, err := gw.CallTool(context.Background(), activeSess.ID, ToolSwarmPostMessage, json.RawMessage(`{"swarm_id":"sw-other","text":"leak"}`)); !IsCapabilityDenied(err) {
+		t.Fatalf("cross-swarm post must be rejected by preserved TargetSwarmMember, got %v", err)
+	}
+	if _, err := gw.CallTool(context.Background(), activeSess.ID, ToolSwarmPostMessage, json.RawMessage(`{"text":"hello"}`)); err != nil {
+		t.Fatalf("active member same-swarm post should succeed, got %v", err)
+	}
+}
+
+func TestAttachSessionCloseAtomicRaceSafety(t *testing.T) {
+	// Regression #3: Concurrent AttachSession vs Close must NEVER leave a minted token
+	// or cached session alive after Close() returns.
+	for round := 0; round < 20; round++ {
+		gw, err := NewGateway(Options{DisableHTTP: true})
+		if err != nil {
+			t.Fatalf("NewGateway: %v", err)
+		}
+
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				sess := &agentsvc.Session{
+					ID: "sess-race-close-" + string(rune('a'+idx)),
+					Schedulers: agentsvc.SessionSchedulers{
+						Goal: &agentsvc.GoalState{Status: "active"},
+					},
+				}
+				_, _, _ = gw.AttachSession(sess)
+			}(i)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_ = gw.Close()
+		}()
+		close(start)
+		wg.Wait()
+
+		if count := gw.TokenRegistry().ActiveHashCount(); count != 0 {
+			t.Fatalf("round %d: expected 0 active tokens after Close(), got %d", round, count)
+		}
+		gw.mu.RLock()
+		sessCount := len(gw.sessions)
+		gw.mu.RUnlock()
+		if sessCount != 0 {
+			t.Fatalf("round %d: expected 0 cached sessions after Close(), got %d", round, sessCount)
+		}
+		if _, _, err := gw.AttachSession(&agentsvc.Session{
+			ID:         "sess-after-close",
+			Schedulers: agentsvc.SessionSchedulers{Goal: &agentsvc.GoalState{Status: "active"}},
+		}); err == nil {
+			t.Fatalf("round %d: AttachSession after Close() must fail", round)
+		}
+	}
+}
+
 func postMCP(t *testing.T, endpoint, token, payload string) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewBufferString(payload))

@@ -190,6 +190,8 @@ func (g *Gateway) RegisterTool(decl ToolDecl, handler ToolHandler) error {
 		}
 		if decl.ExposeToModel == nil {
 			decl.ExposeToModel = builtin.ExposeToModel
+		}
+		if decl.TargetCheck == TargetCallerSelf && builtin.TargetCheck != TargetCallerSelf {
 			decl.TargetCheck = builtin.TargetCheck
 		}
 		if decl.ResolveTargetCheck == nil {
@@ -243,20 +245,17 @@ func (g *Gateway) AttachSession(sess *agentsvc.Session) (string, string, error) 
 		return "", "", nil
 	}
 
-	g.mu.RLock()
-	closed := g.closed
-	g.mu.RUnlock()
-	if closed {
-		return "", "", errors.New("ctrlmcp gateway is closed")
-	}
-
-	rawToken, _, err := g.tokens.Issue(sess.ID)
-	if err != nil {
-		return "", "", err
-	}
-
 	sid := strings.TrimSpace(sess.ID)
 	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return "", "", errors.New("ctrlmcp gateway is closed")
+	}
+	rawToken, _, err := g.tokens.Issue(sid)
+	if err != nil {
+		g.mu.Unlock()
+		return "", "", err
+	}
 	g.sessions[sid] = cloneSession(sess)
 	g.mu.Unlock()
 
@@ -271,6 +270,10 @@ func (g *Gateway) UpdateSessionSnapshot(sess *agentsvc.Session) {
 	}
 	sid := strings.TrimSpace(sess.ID)
 	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return
+	}
 	g.sessions[sid] = cloneSession(sess)
 	g.mu.Unlock()
 	g.NotifyToolsChanged(sid)
@@ -288,9 +291,9 @@ func (g *Gateway) RevokeSession(sessionID string) {
 	if sid == "" {
 		return
 	}
-	g.tokens.RevokeSession(sid)
 
 	g.mu.Lock()
+	g.tokens.RevokeSession(sid)
 	delete(g.sessions, sid)
 	delete(g.gates, sid)
 	subs := g.subscribers[sid]
@@ -670,6 +673,9 @@ func (g *Gateway) Close() error {
 		return nil
 	}
 	g.closed = true
+	g.tokens.RevokeAll()
+	g.sessions = make(map[string]*agentsvc.Session)
+	g.gates = make(map[string]*toolGateState)
 	allSubs := g.subscribers
 	g.subscribers = make(map[string]map[*notificationSub]struct{})
 	srv := g.httpServer
@@ -681,7 +687,6 @@ func (g *Gateway) Close() error {
 			sub.close()
 		}
 	}
-	g.tokens.RevokeAll()
 
 	var shutdownErr error
 	if srv != nil {

@@ -293,7 +293,7 @@ func normalizedOrchestratorPhase(sess *agentsvc.Session) string {
 }
 
 func isSwarmActive(sess *agentsvc.Session) bool {
-	return sess != nil && sess.Schedulers.Swarm != nil
+	return swarmIDOf(sess) != ""
 }
 
 func swarmIDOf(sess *agentsvc.Session) string {
@@ -373,16 +373,26 @@ func buildCallerIdentity(sessionID string, sess *agentsvc.Session) CallerIdentit
 	}
 }
 
+func isNonRootChild(sess *agentsvc.Session) bool {
+	if sess == nil {
+		return true
+	}
+	if sess.IsHiddenChild() || isSwarmWorker(sess) {
+		return true
+	}
+	return strings.TrimSpace(sess.Lineage.ParentSessionID) != ""
+}
+
 // exposeGoalComplete implements:
+// - Root sessions ONLY (sidechats, subagents, Swarm workers/children NEVER see goal_complete)
 // - Goal solo -> exposed
 // - Goal + Orchestrator -> exposed in plan/plan_review ONLY; HIDDEN in execute so Executor cannot bypass Planner sign-off
 // - Swarm Coordinator + Goal -> exposed on root Coordinator
-// - Swarm Worker -> NEVER exposed
 func exposeGoalComplete(sess *agentsvc.Session) bool {
 	if !isGoalActive(sess) {
 		return false
 	}
-	if isSwarmWorker(sess) {
+	if isNonRootChild(sess) {
 		return false
 	}
 	if isSwarmCoordinator(sess) {

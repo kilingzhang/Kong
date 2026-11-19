@@ -531,7 +531,7 @@ func isModuleActiveForSession(s *Session, mod SchedulerModule) bool {
 	case "orchestrator":
 		return s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled
 	case "swarm":
-		return s.Schedulers.Swarm != nil
+		return s.Schedulers.Swarm != nil && strings.TrimSpace(s.Schedulers.Swarm.SwarmID) != ""
 	default:
 		return true
 	}
