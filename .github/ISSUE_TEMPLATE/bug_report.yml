@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report unexpected behavior in the client UI, session orchestration, or runtime
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Problem description
+      description: Describe the problem clearly and briefly.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that trigger the problem in order.
+      placeholder: |
+        1. Open the main board or a session window...
+        2. Perform an action...
+        3. Observe the unexpected behavior...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: Describe what should happen under normal conditions.
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: macOS version, chip architecture, and relevant Claude Code / Codex versions.
+      placeholder: "macOS 15.x (Apple Silicon), Claude Code 2.1.x"
+    validations:
+      required: false

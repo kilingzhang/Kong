@@ -1,0 +1,79 @@
+# Build outputs & compiled binaries
+/build/
+**/.build/
+/.mygo/
+/kong
+*.app/
+*.dmg
+*.exe
+*.dll
+*.so
+*.dylib
+mygo_windows_*.syso
+
+# Go test & coverage artifacts
+*.test
+*.out
+/coverage.txt
+/coverage.html
+
+# Runtime dependencies & caches
+runtime/node_modules/
+node_modules/
+.bun/
+__pycache__/
+*.pyc
+**/.swiftpm/
+
+# Local databases, logs & runtime state
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+*.jsonl
+
+# Local AI / design / agent workspaces & study dumps (never commit or hash)
+/.agents/
+/.archify/
+/.impeccable/
+/.claude/
+/.cursor/
+/app-study/
+/docs/archive/
+/design/reference/
+*.mov
+*.mp4
+*.tar.zst
+*.tar.gz
+
+# Environment & credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+*.provisionprofile
+mygo-update.key
+mygo-update.pub
+
+# OS & editor metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Preview gallery fixtures (fake demo data, not runtime secrets)
+!resources/preview-demos/.env
+!resources/preview-demos/failures.db
+!resources/preview-demos/trail.jsonl
+!resources/preview-demos/*.mp4
+!resources/preview-demos/*.mp3

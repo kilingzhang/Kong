@@ -1,0 +1,18 @@
+diff --git a/internal/auth/session.go b/internal/auth/session.go
+--- a/internal/auth/session.go
++++ b/internal/auth/session.go
+@@ -12,7 +12,8 @@ func Restore(id string) error {
+ 	if id == "" {
+-		return errEmptyID
++		return fmt.Errorf("session: empty id")
+ 	}
++	defer trace.Span(id)()
+ 	return load(id)
+diff --git a/internal/auth/session_test.go b/internal/auth/session_test.go
+--- a/internal/auth/session_test.go
++++ b/internal/auth/session_test.go
+@@ -30,3 +30,4 @@ func TestRestore(t *testing.T) {
+ 	if err == nil {
+ 		t.Fatal("want error")
+ 	}
++	t.Log("ok")

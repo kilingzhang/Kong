@@ -1,0 +1,296 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	defaultBatchWindow    = 16 * time.Millisecond
+	defaultDeltaChunkSize = 64 * 1024
+)
+
+type batchKey struct {
+	sessionID    string
+	turnID       string
+	itemID       string
+	eventType    string
+	summaryIndex int64
+}
+
+type batchEntry struct {
+	key      batchKey
+	threadID string
+	phase    string
+	status   string
+	buf      strings.Builder
+}
+
+// DeltaBatcher coalesces high-frequency text deltas over a 16ms window while
+// supporting synchronous ordered flushes and 64 KiB UTF-8 safe chunk splitting.
+type DeltaBatcher struct {
+	window    time.Duration
+	chunkSize int
+	emit      func(SessionEvent)
+
+	emitMu sync.Mutex
+	mu     sync.Mutex
+	closed bool
+	timer  *time.Timer
+	order  []batchKey
+	items  map[batchKey]*batchEntry
+}
+
+// NewDeltaBatcher constructs a batcher with default 16ms window and 64 KiB chunking.
+func NewDeltaBatcher(emit func(SessionEvent)) *DeltaBatcher {
+	return newDeltaBatcherWithConfig(defaultBatchWindow, defaultDeltaChunkSize, emit)
+}
+
+func newDeltaBatcherWithConfig(window time.Duration, chunkSize int, emit func(SessionEvent)) *DeltaBatcher {
+	if window <= 0 {
+		window = defaultBatchWindow
+	}
+	if chunkSize <= 0 {
+		chunkSize = defaultDeltaChunkSize
+	}
+	return &DeltaBatcher{
+		window:    window,
+		chunkSize: chunkSize,
+		emit:      emit,
+		items:     make(map[batchKey]*batchEntry),
+	}
+}
+
+// Add enqueues a delta event and schedules a coalesced flush if not already armed.
+func (b *DeltaBatcher) Add(ev SessionEvent) {
+	if ev.Delta == "" || b.emit == nil {
+		return
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+
+	k := batchKey{
+		sessionID:    ev.SessionID,
+		turnID:       ev.TurnID,
+		itemID:       ev.ItemID,
+		eventType:    ev.Type,
+		summaryIndex: ev.SummaryIndex,
+	}
+	entry, ok := b.items[k]
+	if !ok {
+		entry = &batchEntry{key: k, threadID: ev.ThreadID, phase: ev.Phase, status: ev.Status}
+		b.items[k] = entry
+		b.order = append(b.order, k)
+	}
+	if entry.threadID == "" && ev.ThreadID != "" {
+		entry.threadID = ev.ThreadID
+	}
+	if entry.phase == "" && ev.Phase != "" {
+		entry.phase = ev.Phase
+	}
+	if entry.status == "" && ev.Status != "" {
+		entry.status = ev.Status
+	}
+	entry.buf.WriteString(ev.Delta)
+
+	if b.timer == nil {
+		b.timer = time.AfterFunc(b.window, b.flushAll)
+	}
+}
+
+// FlushItem synchronously drains and emits buffered deltas for a session/turn up to itemID,
+// draining any earlier buffered deltas in the same turn first so cross-item order never inverts.
+func (b *DeltaBatcher) FlushItem(sessionID, turnID, itemID string) {
+	b.flushWhere(func(k batchKey) bool {
+		if k.sessionID != sessionID {
+			return false
+		}
+		if turnID != "" && k.turnID != "" && k.turnID != turnID {
+			return false
+		}
+		return true
+	})
+}
+
+// FlushTurn synchronously drains and emits all buffered deltas for a turn.
+func (b *DeltaBatcher) FlushTurn(sessionID, turnID string) {
+	b.flushWhere(func(k batchKey) bool {
+		return k.sessionID == sessionID && (turnID == "" || k.turnID == "" || k.turnID == turnID)
+	})
+}
+
+// FlushSession synchronously drains and emits all buffered deltas for a session in arrival order.
+func (b *DeltaBatcher) FlushSession(sessionID string) {
+	b.flushWhere(func(k batchKey) bool {
+		return sessionID == "" || k.sessionID == sessionID
+	})
+}
+
+// EmitOrdered flushes any pending buffered deltas for ev.SessionID and then emits ev
+// while holding emitMu, guaranteeing strict causal ordering between deltas and lifecycle events.
+func (b *DeltaBatcher) EmitOrdered(ev SessionEvent) {
+	if b == nil {
+		return
+	}
+	b.emitMu.Lock()
+	defer b.emitMu.Unlock()
+
+	var drained []SessionEvent
+	b.mu.Lock()
+	if !b.closed && len(b.order) > 0 {
+		drained = b.drainLocked(func(k batchKey) bool {
+			return ev.SessionID == "" || k.sessionID == ev.SessionID
+		})
+		if len(b.order) == 0 && b.timer != nil {
+			b.timer.Stop()
+			b.timer = nil
+		} else if len(b.order) > 0 && b.timer == nil {
+			b.timer = time.AfterFunc(b.window, b.flushAll)
+		}
+	}
+	b.mu.Unlock()
+
+	b.emitDrained(drained)
+	if b.emit != nil {
+		b.emit(ev)
+	}
+}
+
+// Close stops timers and flushes any remaining buffered deltas before returning.
+func (b *DeltaBatcher) Close() {
+	b.emitMu.Lock()
+	defer b.emitMu.Unlock()
+
+	b.mu.Lock()
+	b.closed = true
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+	drained := b.drainLocked(func(batchKey) bool { return true })
+	b.mu.Unlock()
+
+	b.emitDrained(drained)
+}
+
+func (b *DeltaBatcher) flushAll() {
+	b.flushWhere(func(batchKey) bool { return true })
+}
+
+func (b *DeltaBatcher) flushWhere(match func(batchKey) bool) {
+	b.emitMu.Lock()
+	defer b.emitMu.Unlock()
+
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	drained := b.drainLocked(match)
+	if len(b.order) == 0 && b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	} else if len(b.order) > 0 && b.timer == nil {
+		b.timer = time.AfterFunc(b.window, b.flushAll)
+	}
+	b.mu.Unlock()
+
+	b.emitDrained(drained)
+}
+
+func (b *DeltaBatcher) drainLocked(match func(batchKey) bool) []SessionEvent {
+	if len(b.order) == 0 {
+		return nil
+	}
+	var out []SessionEvent
+	kept := b.order[:0]
+	for _, k := range b.order {
+		entry := b.items[k]
+		if entry == nil {
+			continue
+		}
+		if match(k) {
+			delete(b.items, k)
+			if entry.buf.Len() > 0 {
+				out = append(out, SessionEvent{
+					SessionID:    k.sessionID,
+					ThreadID:     entry.threadID,
+					TurnID:       k.turnID,
+					ItemID:       k.itemID,
+					Type:         k.eventType,
+					Phase:        entry.phase,
+					Status:       entry.status,
+					SummaryIndex: k.summaryIndex,
+					Delta:        entry.buf.String(),
+				})
+			}
+		} else {
+			kept = append(kept, k)
+		}
+	}
+	if len(kept) == 0 {
+		b.order = nil
+		if b.timer != nil {
+			b.timer.Stop()
+			b.timer = nil
+		}
+	} else {
+		b.order = kept
+	}
+	return out
+}
+
+func (b *DeltaBatcher) emitDrained(events []SessionEvent) {
+	if b.emit == nil || len(events) == 0 {
+		return
+	}
+	for _, ev := range events {
+		chunks := splitUTF8Chunks(ev.Delta, b.chunkSize)
+		if len(chunks) <= 1 {
+			b.emit(ev)
+			continue
+		}
+		total := len(chunks)
+		for idx, ch := range chunks {
+			chunkEv := ev
+			chunkEv.Delta = ch
+			chunkEv.ChunkIndex = idx
+			chunkEv.ChunkTotal = total
+			b.emit(chunkEv)
+		}
+	}
+}
+
+func splitUTF8Chunks(s string, maxBytes int) []string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return []string{s}
+	}
+	var chunks []string
+	start := 0
+	for start < len(s) {
+		end := start + maxBytes
+		if end >= len(s) {
+			chunks = append(chunks, s[start:])
+			break
+		}
+		for end > start && !utf8.RuneStart(s[end]) {
+			end--
+		}
+		if end == start {
+			// Single rune exceeds maxBytes (cannot happen with maxBytes >= 4, guard anyway).
+			_, size := utf8.DecodeRuneInString(s[start:])
+			end = start + size
+		}
+		chunks = append(chunks, s[start:end])
+		start = end
+	}
+	return chunks
+}

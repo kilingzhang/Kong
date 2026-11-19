@@ -1,0 +1,11 @@
+body {
+  margin: 0;
+  font-family: -apple-system, "PingFang SC", sans-serif;
+  background: linear-gradient(160deg, #f7f4ee, #e9eef8);
+  color: #222;
+}
+main { padding: 28px 32px; }
+h1 { font-size: 26px; margin: 0 0 8px; letter-spacing: -0.02em; }
+p { color: #555; }
+.badge { display: inline-block; margin-top: 14px; padding: 6px 12px; border-radius: 999px; background: #cc5f43; color: white; font-size: 12px; }
+img { display: block; margin-top: 18px; border-radius: 12px; box-shadow: 0 8px 24px rgba(30, 40, 70, .18); width: 180px; }

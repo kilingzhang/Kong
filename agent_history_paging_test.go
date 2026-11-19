@@ -1,0 +1,388 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+)
+
+func TestAgentOlderTurnsPrependAndControlState(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("paging-proj", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Paging Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.truncated = true
+	sv.oldestLoadedTurnID = "turn-new"
+	sv.items = []*agentRenderItem{{
+		ID: "u-new", TurnID: "turn-new", Kind: "user", Text: "newest prompt",
+	}}
+	sv.rebuildItemIndexes()
+	tt.Frame()
+
+	if !tt.HasText("Load earlier turns") {
+		t.Fatal("expected the load-earlier control for a truncated timeline")
+	}
+
+	sv.olderBusy = true
+	tt.Frame()
+	if !tt.HasText("Loading earlier turns…") {
+		t.Fatal("expected the busy label while older turns load")
+	}
+	sv.olderBusy = false
+
+	a.applyAgentOlderTurns(sess.ID, agentsvc.OlderTurnsResult{
+		Turns: []agentsvc.HydrateTurn{{
+			TurnID:        "turn-old",
+			Status:        "completed",
+			DurationMs:    61000,
+			CompletedAtMs: 1700000061000,
+			Items: []agentsvc.TurnItem{
+				{ID: "u-old", Kind: "user", Text: "oldest prompt"},
+				{ID: "a-old", Kind: "assistant", Text: "oldest answer"},
+			},
+		}},
+		HasMore: false,
+	})
+	tt.Frame()
+
+	if !tt.HasText("oldest prompt") || !tt.HasText("oldest answer") || !tt.HasText("newest prompt") {
+		t.Fatal("expected older turns prepended above the newest prompt")
+	}
+	if len(sv.items) != 3 || sv.items[0].ID != "u-old" || sv.items[2].ID != "u-new" {
+		t.Fatalf("unexpected item order after prepend: %+v", agentItemIDsForTest(sv.items))
+	}
+	if sv.oldestLoadedTurnID != "turn-old" {
+		t.Fatalf("expected oldest loaded turn to advance, got %q", sv.oldestLoadedTurnID)
+	}
+	if sv.truncated {
+		t.Fatal("expected the control to disappear once the oldest page is loaded")
+	}
+	if sv.turnDurationMs["turn-old"] != 61000 {
+		t.Fatalf("expected older turn duration preserved, got %d", sv.turnDurationMs["turn-old"])
+	}
+	if tt.HasText("Load earlier turns") {
+		t.Fatal("load-earlier control should be gone when no older history remains")
+	}
+}
+
+func TestAgentErrIsMethodNotFound(t *testing.T) {
+	if !agentErrIsMethodNotFound(&kongd.APIError{Code: kongd.ErrCodeMethodNotFound, Status: 404, Message: "unknown method"}) {
+		t.Fatal("expected the structured method_not_found error to be detected")
+	}
+	if agentErrIsMethodNotFound(&kongd.APIError{Code: kongd.ErrCodeTimeout, Status: 504}) {
+		t.Fatal("a timeout must stay a normal error")
+	}
+	if agentErrIsMethodNotFound(errors.New("unknown method")) {
+		t.Fatal("an unstructured error must not be mistaken for method_not_found")
+	}
+}
+
+func TestAgentOlderTurnsUnsupportedServerShowsHintAndRecovers(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("paging-unsupported", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Paging Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.truncated = true
+	sv.oldestLoadedTurnID = "turn-new"
+	sv.items = []*agentRenderItem{{
+		ID: "u-new", TurnID: "turn-new", Kind: "user", Text: "newest prompt",
+	}}
+	sv.rebuildItemIndexes()
+	// Simulate a server build that predates codex.session.older_turns.
+	a.server.gen = 3
+	sv.olderUnsupportedGen = 3
+	tt.Frame()
+
+	a.pendingToasts = nil
+	r, ok := tt.Find("Load earlier turns")
+	if !ok {
+		t.Fatalf("missing the load-earlier control, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Frame()
+	if sv.olderBusy {
+		t.Fatal("clicking the control against an old server must not start a request")
+	}
+	if !tt.HasText("The Kong server needs to update before earlier turns can load.") {
+		t.Fatalf("expected a server-update hint instead of a raw 404, texts=%v toasts=%v", tt.Texts(), pendingToastTexts(a))
+	}
+	if !a.agentOlderUnsupported(sess.ID, sv) {
+		t.Fatal("expected the current server generation to be marked unsupported")
+	}
+
+	// A server restart bumps the generation, which clears the stale state so
+	// the control and the scroll trigger work again without a new session.
+	a.server.gen = 4
+	if a.agentOlderUnsupported(sess.ID, sv) {
+		t.Fatal("older-turn support should recover after the server reconnects")
+	}
+}
+
+func agentItemIDsForTest(items []*agentRenderItem) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if item != nil {
+			out = append(out, item.ID)
+		}
+	}
+	return out
+}
+
+func TestAgentPullFallbackAutoRecoversProseToolStepsAndOmittedSteps(t *testing.T) {
+	fullAnswer := "Repository status: no commit or branch was created. Personal submodule entries were cleared, and all checks passed."
+	fullCmdOutput := "PASS: TestCodexPullFallback Verified Output Line 1\nPASS: Line 2"
+
+	var h *agentTestHarness
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/list":
+			thr := mockThreadPayload("thr-ui-pull", h.repoDir)
+			thr["name"] = "Repository status review"
+			b, _ := json.Marshal(map[string]any{"data": []any{thr}})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/read":
+			thr := mockThreadPayload("thr-ui-pull", h.repoDir)
+			thr["historyMode"] = "paginated"
+			thr["turns"] = []any{}
+			b, _ := json.Marshal(map[string]any{"thread": thr})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/items/list":
+			b, _ := json.Marshal(map[string]any{
+				"data": []any{
+					map[string]any{
+						"turnId": "turn-pull",
+						"item": map[string]any{
+							"type": "userMessage", "id": "u-pull",
+							"content": []any{map[string]any{"type": "text", "text": "Clean up the workspace and translate anything that can be translated."}},
+						},
+					},
+					map[string]any{
+						"turnId": "turn-pull",
+						"item": map[string]any{
+							"type": "commandExecution", "id": "cmd-01",
+							"command": "git status --short", "cwd": h.repoDir,
+							"commandActions": []any{}, "aggregatedOutput": "M codex_client.go", "status": "completed",
+						},
+					},
+					map[string]any{
+						"turnId": "turn-pull",
+						"item": map[string]any{
+							"type": "commandExecution", "id": "cmd-02",
+							"command": "go test ./internal/codexsvc", "cwd": h.repoDir,
+							"commandActions": []any{}, "aggregatedOutput": fullCmdOutput, "status": "completed",
+						},
+					},
+					map[string]any{
+						"turnId": "turn-pull",
+						"item": map[string]any{
+							"type": "agentMessage", "id": "a-pull", "text": fullAnswer,
+						},
+					},
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		}
+		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	})
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, snap, err := h.svc.SyncExternalThreads(context.Background(), proj.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Sessions) == 0 {
+		t.Fatal("expected synced thr-ui-pull session")
+	}
+	sess := snap.Sessions[0]
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	// Seed an already-loaded full older turn to verify contiguous preservation across re-hydrate.
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.truncated = false
+	sv.oldestLoadedTurnID = "turn-prev"
+	sv.items = []*agentRenderItem{
+		{ID: "u-prev", TurnID: "turn-prev", Kind: "user", Text: "Check the repository status first.", Completed: true, Status: "completed"},
+		{ID: "a-prev", TurnID: "turn-prev", Kind: "assistant", Text: "Remove the root instruction file, then move signing configuration to environment variables.", Completed: true, Status: "completed"},
+	}
+	sv.rebuildItemIndexes()
+
+	hasEarlier := true
+	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+		Session:         sess,
+		Truncated:       true,
+		HasEarlierTurns: &hasEarlier,
+		PreviousTurnID:  "turn-prev",
+		Turns: []agentsvc.HydrateTurn{{
+			TurnID:         "turn-pull",
+			Status:         "completed",
+			DurationMs:     45000,
+			ItemsTruncated: true,
+			OmittedItems:   1,
+			OmittedBefore:  "cmd-02",
+			Items: []agentsvc.TurnItem{
+				{ID: "u-pull", Kind: "user", Text: "Clean up the workspace and translate anything that can be translated.", Status: "completed"},
+				{ID: "cmd-02", Kind: "command", Command: "go test ./internal/codexsvc", Output: "", Status: "completed", DurationMs: 2000, DetailTruncated: true, HasDetail: true},
+				{ID: "a-pull", Kind: "assistant", Text: "Repository status: no commit or branch was created. Pe\n…", Status: "completed", DetailTruncated: true},
+			},
+		}},
+	})
+	tt.Frame()
+
+	// 1. Contiguous earlier turn must stay preserved in memory.
+	if len(sv.items) < 5 || sv.items[0].ID != "u-prev" || sv.items[1].ID != "a-prev" {
+		t.Fatalf("expected contiguous older turn preserved across re-hydrate, got %v", agentItemIDsForTest(sv.items))
+	}
+
+	// 2. Truncated assistant answer auto-pulls full text in background.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		ans := sv.lookupRenderItem("turn-pull", "a-pull")
+		if ans != nil && !ans.DetailTruncated && strings.Contains(ans.Text, "all checks passed") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	ans := sv.lookupRenderItem("turn-pull", "a-pull")
+	if ans == nil || ans.DetailTruncated || ans.Text != fullAnswer {
+		t.Fatalf("expected assistant answer auto-pulled to full text, got %+v", ans)
+	}
+	if !tt.HasText("Remove the root instruction file, then move signing configuration to environment variables.") {
+		t.Fatalf("expected preserved earlier answer visible, texts=%v", tt.Texts())
+	}
+
+	if renderDir := os.Getenv("KONG_RENDER_DIR"); renderDir != "" {
+		writeRender(t, renderDir, "pull-fallback-before-steps.png", tt)
+	}
+
+	// 3. Omitted step divider renders in zh-Hans and pulls cmd-01 in chronological order on click.
+	omittedBtn, ok := tt.Find("加载更早的 1 个步骤")
+	if !ok {
+		t.Fatalf("expected omitted steps divider in zh-Hans, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(omittedBtn.X+omittedBtn.W/2, omittedBtn.Y+omittedBtn.H/2)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if sv.lookupRenderItem("turn-pull", "cmd-01") != nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if gotIDs := agentItemIDsForTest(sv.items); strings.Join(gotIDs, ",") != "u-prev,a-prev,u-pull,cmd-01,cmd-02,a-pull" {
+		t.Fatalf("expected cmd-01 spliced chronologically before cmd-02, got %v", gotIDs)
+	}
+	if tt.HasText("加载更早的 1 个步骤") {
+		t.Fatal("expected omitted steps divider cleared after loading all omitted steps")
+	}
+
+	// 4. Expanding Worked-for and clicking stripped cmd-02 pulls its full output; also verify Animation Style: Off.
+	a.motion = int(motionOff)
+	tt.Frame()
+	workedRect, ok := tt.Find("工作了 2s")
+	if !ok {
+		t.Fatalf("missing Worked-for disclosure row, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(workedRect.X+workedRect.W/2, workedRect.Y+workedRect.H/2)
+	tt.Frame()
+	tt.Frame()
+
+	cmdRect, ok := tt.Find("已执行 go test ./internal/codexsvc")
+	if !ok {
+		t.Fatalf("missing cmd-02 row inside expanded trace, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(cmdRect.X+cmdRect.W/2, cmdRect.Y+cmdRect.H/2)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		cmd2 := sv.lookupRenderItem("turn-pull", "cmd-02")
+		if cmd2 != nil && !cmd2.DetailTruncated && strings.Contains(cmd2.Output, "Verified Output Line 1") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cmd2 := sv.lookupRenderItem("turn-pull", "cmd-02")
+	if cmd2 == nil || cmd2.DetailTruncated || cmd2.Output != fullCmdOutput {
+		t.Fatalf("expected cmd-02 output pulled on expand, got %+v", cmd2)
+	}
+
+	// 5. Manual retry button recovers when an item previously failed auto-pull (tested in English too).
+	a.prefs.Interface.Language = "en"
+	ans.Text = "Truncated fallback\n…"
+	ans.DetailTruncated = true
+	ans.DetailError = true
+	sv.contentSeq++
+	tt.Frame()
+
+	retryRect, ok := tt.Find("Load full content")
+	if !ok {
+		t.Fatalf("expected manual Load full content retry button, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(retryRect.X+retryRect.W/2, retryRect.Y+retryRect.H/2)
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if !ans.DetailTruncated && ans.Text == fullAnswer {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if ans.DetailTruncated || ans.Text != fullAnswer {
+		t.Fatalf("expected manual retry click to pull full answer, got truncated=%v text=%q", ans.DetailTruncated, ans.Text)
+	}
+	if renderDir := os.Getenv("KONG_RENDER_DIR"); renderDir != "" {
+		writeRender(t, renderDir, "pull-fallback-recovered.png", tt)
+	}
+}

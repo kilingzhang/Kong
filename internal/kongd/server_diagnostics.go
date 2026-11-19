@@ -1,0 +1,171 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"syscall"
+	"time"
+)
+
+func (s *Server) logDiagnostic(category, event string, fields map[string]any) {
+	logServerDiagnostic(s.logger, category, event, fields)
+}
+
+func logServerDiagnostic(logger *log.Logger, category, event string, fields map[string]any) {
+	if logger == nil {
+		return
+	}
+	rec := map[string]any{
+		"ts":       time.Now().UTC().Format(time.RFC3339Nano),
+		"category": category,
+		"event":    event,
+		"fields":   fields,
+	}
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	const maxDiagServerLineBytes = 4096
+	if len(line) > maxDiagServerLineBytes {
+		// Bound long error tails while keeping the record valid JSON.
+		shortFields := make(map[string]any, len(fields))
+		for key, value := range fields {
+			if text, ok := value.(string); ok && len(text) > 512 {
+				value = text[:512]
+			}
+			shortFields[key] = value
+		}
+		rec["fields"] = shortFields
+		rec["fields_truncated"] = true
+		line, _ = json.Marshal(rec)
+		if len(line) > maxDiagServerLineBytes {
+			delete(rec, "fields")
+			line, _ = json.Marshal(rec)
+		}
+	}
+	logger.Printf("diag %s", line)
+}
+
+func (s *Server) logRequestFailure(cc *controlConn, req controlRequest, stage, reason, code string, status int) {
+	fields := map[string]any{
+		"stage":        stage,
+		"method":       controlDiagnosticIdentifier(req.Method),
+		"request_id":   controlDiagnosticIdentifier(req.ID),
+		"client_id":    cc.diagnosticClientID(),
+		"api_revision": cc.rev,
+		"code":         ControlDiagnosticErrorCode(code),
+	}
+	if status != 0 {
+		fields["status"] = status
+	}
+	if reason != "" {
+		fields["reason"] = reason
+	}
+	if !req.admittedAt.IsZero() {
+		fields["duration_ms"] = time.Since(req.admittedAt).Milliseconds()
+	}
+	s.logDiagnostic("control_rpc", "request_failed", fields)
+}
+
+func (s *Server) logControlHandshakeFailure(p Principal, stage, reason string, status int, closeCode uint16) {
+	fields := controlConnectionFields(p, stage, reason, closeCode)
+	if status != 0 {
+		fields["status"] = status
+	}
+	s.logDiagnostic("control_rpc", "connection_failed", fields)
+}
+
+func (cc *controlConn) logConnectionFailure(stage, reason string, closeCode uint16, pending int) {
+	fields := controlConnectionFields(cc.principal, stage, reason, closeCode)
+	fields["client_id"] = cc.diagnosticClientID()
+	fields["api_revision"] = cc.rev
+	fields["inflight_requests"] = pending
+	logServerDiagnostic(cc.logger, "control_rpc", "connection_failed", fields)
+}
+
+// Report the first failure if concurrent reads and writes lose the same connection.
+func (cc *controlConn) logConnectionFailureOnce(stage, reason string, closeCode uint16) {
+	cc.mu.Lock()
+	pending := len(cc.inflight)
+	quietDisconnect := stage == "read" && pending == 0 && cc.backlogBytes == 0 && (reason == "peer_disconnected" || closeCode == WSCloseGoingAway)
+	if cc.closed || cc.failureReported || quietDisconnect {
+		cc.mu.Unlock()
+		return
+	}
+	cc.failureReported = true
+	cc.mu.Unlock()
+	cc.logConnectionFailure(stage, reason, closeCode, pending)
+}
+
+func (cc *controlConn) logReadFailure(err error) {
+	if errors.Is(err, net.ErrClosed) {
+		return
+	}
+	reason, closeCode := controlTransportFailure(err)
+	cc.logConnectionFailureOnce("read", reason, closeCode)
+}
+
+func (cc *controlConn) diagnosticClientID() string {
+	if cc.client != nil {
+		return cc.client.ID
+	}
+	return ""
+}
+
+func controlConnectionFields(p Principal, stage, reason string, closeCode uint16) map[string]any {
+	fields := map[string]any{
+		"stage":     stage,
+		"reason":    reason,
+		"transport": p.Transport,
+		"admission": p.Admission,
+	}
+	if closeCode != 0 {
+		fields["close_code"] = closeCode
+	}
+	return fields
+}
+
+func controlTransportFailure(err error) (reason string, closeCode uint16) {
+	var closeErr *WSCloseError
+	var netErr net.Error
+	switch {
+	case errors.As(err, &closeErr):
+		return "websocket_closed", closeErr.Code
+	case errors.Is(err, errWSFrameTooLarge):
+		return "frame_too_large", WSCloseMessageTooBig
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "timeout", 0
+	case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return "peer_disconnected", 0
+	case errors.Is(err, net.ErrClosed):
+		return "connection_closed", 0
+	default:
+		return "transport_error", 0
+	}
+}
+
+func controlUpgradeFailure(err error) (reason string, status int) {
+	// The WebSocket upgrade helper writes fixed HTTP errors for these cases.
+	// Hijack and transport errors may include arbitrary endpoint details.
+	switch err.Error() {
+	case "forbidden websocket origin":
+		return "forbidden_origin", http.StatusForbidden
+	case "missing websocket upgrade headers":
+		return "upgrade_required", http.StatusUpgradeRequired
+	case "unsupported websocket version":
+		return "unsupported_websocket_version", http.StatusBadRequest
+	case "missing Sec-WebSocket-Key":
+		return "missing_websocket_key", http.StatusBadRequest
+	case "http hijacker unsupported":
+		return "hijack_unsupported", http.StatusInternalServerError
+	default:
+		reason, _ = controlTransportFailure(err)
+		return reason, 0
+	}
+}

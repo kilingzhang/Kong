@@ -1,0 +1,73 @@
+package main
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/locales"
+)
+
+// renderCodexForkContextBanner shows a "Forked from <source>" system line at
+// the top of a forked session's timeline. The source title is clickable and
+// takes the user back to the session this one was forked from.
+func (a *app) renderAgentForkContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
+	sourceID := strings.TrimSpace(sess.ForkedFromID)
+	if sourceID == "" {
+		return
+	}
+	source, hasSource := a.agentFindSessionAny(sourceID)
+	sourceTitle := tx.AgentUntitledSession()
+	if hasSource && strings.TrimSpace(source.Title) != "" {
+		sourceTitle = strings.TrimSpace(source.Title)
+	}
+	key := "fork-context-" + blk.ID
+
+	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Box(c).Grow(1).MinWidth(12).Height(1).Shrink(1).Background(tones.CardBorder)
+		ui.Row(c.Key(key + "-center")).Gap(6).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+			agentForkIcon.standardView(c, tones.Tertiary).Shrink(0)
+			ui.Text(c, tx.AgentForkedFrom()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+			if !hasSource {
+				ui.Text(c, tx.AgentForkedFromMissing()).FontSize(11.5).TextColor(tones.Tertiary).
+					SingleLine().Ellipsis("…").MinWidth(0)
+				return
+			}
+			openBtn := ui.ButtonBase(c.Key(key+"-open")).Height(22).Padding(0, 6).Radius(6).MinWidth(0).Shrink(1).
+				Label(tx.AgentForkedFrom() + " " + sourceTitle).Tooltip(tx.AgentForkedFromHint())
+			if openBtn.Hovered() {
+				openBtn.Background(p.Hover)
+			}
+			openBtn.Children(func() {
+				ui.Text(c, sourceTitle).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).
+					SingleLine().Ellipsis("…")
+			})
+			openBtn.OnClick(func() {
+				a.agentForkSourceOpen(sourceID)
+				c.Services().Invalidate()
+			})
+		})
+		ui.Box(c).Grow(1).MinWidth(12).Height(1).Shrink(1).Background(tones.CardBorder)
+	})
+}
+
+// codexForkSourceOpen jumps to the source session of a fork. An archived source
+// is restored first so the active pane has a session to show.
+func (a *app) agentForkSourceOpen(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	if _, ok := a.agentFindSession(sessionID); ok {
+		a.agentFocusSessionBlock(sessionID)
+		return
+	}
+	if _, ok := a.agentFindSessionAny(sessionID); ok {
+		a.agentUnarchiveSessionWithDone(sessionID, func() {
+			a.agentFocusSessionBlock(sessionID)
+		})
+		return
+	}
+	a.actionBlockedToast(a.msg().AgentForkedFrom(), a.msg().AgentForkedFromMissing())
+}

@@ -1,0 +1,976 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+
+	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
+)
+
+func testHostTargetTriple() string {
+	switch runtime.GOOS {
+	case "darwin":
+		if runtime.GOARCH == "arm64" {
+			return "aarch64-apple-darwin"
+		}
+		if runtime.GOARCH == "amd64" {
+			return "x86_64-apple-darwin"
+		}
+	case "linux":
+		if runtime.GOARCH == "arm64" {
+			return "aarch64-unknown-linux-musl"
+		}
+		if runtime.GOARCH == "amd64" {
+			return "x86_64-unknown-linux-musl"
+		}
+	}
+	return ""
+}
+
+func buildUITestCodexArchive(t *testing.T, version, target string) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	writeFile := func(name string, mode int64, body []byte) {
+		hdr := &tar.Header{Name: name, Mode: mode, Size: int64(len(body)), Typeflag: tar.TypeReg}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest, _ := json.Marshal(map[string]any{
+		"layoutVersion": 1,
+		"version":       version,
+		"target":        target,
+		"entrypoint":    "bin/codex",
+	})
+	writeFile("codex-package.json", 0644, manifest)
+	writeFile("bin/codex", 0755, []byte(fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"codex-cli %s\"; exit 0; fi\nexit 0\n", version)))
+	writeFile("bin/codex-code-mode-host", 0755, []byte("#!/bin/sh\nexit 0\n"))
+	writeFile("codex-path/rg", 0755, []byte("#!/bin/sh\nexit 0\n"))
+	_ = tw.Close()
+	_ = gz.Close()
+	data := buf.Bytes()
+	sum := sha256.Sum256(data)
+	return data, hex.EncodeToString(sum[:])
+}
+
+func buildUITestAntigravityScript(version string) []byte {
+	return []byte(fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "%s"
+  exit 0
+fi
+if [ "$1" = "acp" ]; then
+  read -r _line || true
+  printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"agentInfo":{"name":"Antigravity ACP Server","version":"%s"},"authMethods":[{"id":"oauth-personal","name":"Log in with Google"}]}}\n'
+  exit 0
+fi
+exit 0
+`, version, version))
+}
+
+func buildUITestAntigravityArchive(t *testing.T, version string) ([]byte, string) {
+	t.Helper()
+	body := buildUITestAntigravityScript(version)
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	hdr := &tar.Header{Name: "antigravity", Mode: 0755, Size: int64(len(body)), Typeflag: tar.TypeReg}
+	if err := tw.WriteHeader(hdr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+	data := buf.Bytes()
+	sum := sha512.Sum512(data)
+	return data, hex.EncodeToString(sum[:])
+}
+
+func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock")
+	}
+	target := testHostTargetTriple()
+	if target == "" {
+		t.Skip("unsupported target")
+	}
+
+	arc169, sha169 := buildUITestCodexArchive(t, "0.169.0", target)
+	arc170, sha170 := buildUITestCodexArchive(t, "0.170.0", target)
+	agy1510, agySha1510 := buildUITestAntigravityArchive(t, "1.5.10")
+	agy1511, agySha1511 := buildUITestAntigravityArchive(t, "1.5.11")
+
+	var (
+		mu         sync.Mutex
+		version    = "0.169.0"
+		arc        = arc169
+		sha        = sha169
+		agyVersion = "1.5.10"
+		agyArc     = agy1510
+		agySha     = agySha1510
+		agyStall   = false
+	)
+	agyStartedCh := make(chan struct{}, 4)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		v, d, s := version, arc, sha
+		av, ad, as, stall := agyVersion, agyArc, agySha, agyStall
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/feed":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version": v,
+				"assets": map[string]any{
+					target: map[string]any{
+						"version":       v,
+						"target":        target,
+						"url":           srv.URL + "/pkg.tar.gz",
+						"sha256":        s,
+						"archive_bytes": len(d),
+					},
+				},
+			})
+		case "/pkg.tar.gz":
+			_, _ = w.Write(d)
+		case "/agy-feed":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"version":       av,
+				"url":           srv.URL + "/agy.tar.gz",
+				"sha512":        as,
+				"archive_bytes": len(ad),
+			})
+		case "/agy.tar.gz":
+			if stall {
+				w.Header().Set("Content-Length", fmt.Sprintf("%d", len(ad)))
+				w.WriteHeader(http.StatusOK)
+				half := len(ad) / 2
+				if half > 0 {
+					_, _ = w.Write(ad[:half])
+				}
+				if fl, ok := w.(http.Flusher); ok {
+					fl.Flush()
+				}
+				select {
+				case agyStartedCh <- struct{}{}:
+				default:
+				}
+				<-r.Context().Done()
+				return
+			}
+			_, _ = w.Write(ad)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	stateDir := t.TempDir()
+	pathBinDir := t.TempDir()
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("PATH", pathBinDir)
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+
+	var (
+		qMu   sync.Mutex
+		queue []func()
+	)
+	enqueue := func(fn func()) {
+		qMu.Lock()
+		queue = append(queue, fn)
+		qMu.Unlock()
+	}
+	drain := func() {
+		for {
+			qMu.Lock()
+			if len(queue) == 0 {
+				qMu.Unlock()
+				return
+			}
+			cur := append([]func(){}, queue...)
+			queue = nil
+			qMu.Unlock()
+			for _, fn := range cur {
+				fn()
+			}
+		}
+	}
+	a.agent.binaryDispatchMain = enqueue
+
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir:                  stateDir,
+		ReleaseFeedURL:            srv.URL + "/feed",
+		AntigravityReleaseFeedURL: srv.URL + "/agy-feed",
+		PurePATHOnly:              true,
+		OnBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+			cp := st
+			enqueue(func() {
+				a.applyCodexBinaryState(cp)
+			})
+		},
+		OnAntigravityBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+			cp := st
+			enqueue(func() {
+				a.applyAntigravityBinaryState(cp)
+			})
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	a.setTestAgentService(svc)
+
+	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
+	pumpUntil := func(timeout time.Duration, pred func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			drain()
+			tt.Frame()
+			if pred() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for UI condition")
+	}
+
+	// 1. Navigate to Integrations and verify unified CLI Runtimes card with both rows uninstalled + update policy controls.
+	click(t, tt, "Integrations")
+	drain()
+	tt.Frame()
+	for _, want := range []string{
+		"CLI Runtimes", "Codex CLI", "Antigravity CLI", "Not installed",
+		"Install Codex", "Install Antigravity",
+		"Automatic updates", "Check and notify", "Check interval",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing expected initial text %q", want)
+		}
+	}
+	for _, unwanted := range []string{"Check Updates", "Install Managed", "Binary source", "Auto-check engine updates"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("unexpected removed control %q shown in uninstalled CLI Runtimes UI", unwanted)
+		}
+	}
+
+	// 2. Click Install Codex -> upgrades to 0.169.0 and displays version + Check Updates + Uninstall.
+	click(t, tt, "Install Codex")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v0.169.0 · Ready") && tt.HasText("Check Updates") && tt.HasText("Uninstall")
+	})
+	for _, unwanted := range []string{"Install Managed", "Reinstall"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("unexpected control %q shown when managed Codex is installed", unwanted)
+		}
+	}
+
+	// 3. Switch Codex feed to 0.170.0, click Check Updates -> Update to 0.170.0 -> install update.
+	mu.Lock()
+	version, arc, sha = "0.170.0", arc170, sha170
+	mu.Unlock()
+	click(t, tt, "Check Updates")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("Update to 0.170.0")
+	})
+	click(t, tt, "Update to 0.170.0")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v0.170.0 · Ready")
+	})
+
+	// 4. Verify external Homebrew install stays clean: no Install Managed and no Uninstall.
+	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineCodex,
+		Installed:         true,
+		ExecutablePath:    "/opt/homebrew/bin/codex",
+		Source:            agentsvc.BinarySourceHomebrew,
+		InstalledVersion:  "0.169.0",
+		Compatibility:     "supported",
+		ProtocolMode:      agentsvc.ProtocolModeV2,
+		CanInstallManaged: true,
+		CanRemoveManaged:  false,
+		Phase:             agentsvc.BinaryPhaseIdle,
+	})
+	drain()
+	tt.Frame()
+	for _, want := range []string{"Homebrew", "v0.169.0 · Ready", "Check Updates"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing expected homebrew text %q", want)
+		}
+	}
+	for _, unwanted := range []string{"Install Managed", "Uninstall", "Binary source", "Auto-check engine updates"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("unexpected control %q shown in homebrew single-row UI", unwanted)
+		}
+	}
+
+	// Restore real managed Codex state and test Uninstall confirmation modal & clean uninstall.
+	a.applyCodexBinaryState(svc.CodexBinaryStatus(context.Background()))
+	drain()
+	tt.Frame()
+	click(t, tt, "Uninstall")
+	drain()
+	tt.Frame()
+	if !tt.HasText("Uninstall managed Codex?") {
+		t.Fatal("missing uninstall confirmation modal")
+	}
+	click(t, tt, "Uninstall Runtime")
+	pumpUntil(5*time.Second, func() bool {
+		return !a.agent.binary.Installed && !a.agent.binaryConfirmOpen
+	})
+
+	// 5. Exercise Antigravity CLI download -> cancel -> retry -> managed install -> update -> uninstall.
+	mu.Lock()
+	agyStall = true
+	mu.Unlock()
+	click(t, tt, "Install Antigravity")
+	select {
+	case <-agyStartedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for stalled Antigravity download to start")
+	}
+	pumpUntil(5*time.Second, func() bool {
+		return a.agent.agyBinary.Phase == agentsvc.BinaryPhaseDownloading && tt.HasText("Cancel")
+	})
+	click(t, tt, "Cancel Antigravity Operation")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("Cancelled. Previous runtime kept.") && tt.HasText("Retry")
+	})
+
+	mu.Lock()
+	agyStall = false
+	mu.Unlock()
+	click(t, tt, "Retry Antigravity Install")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v1.5.10 · Ready") && a.agent.agyBinary.CanRemoveManaged
+	})
+
+	mu.Lock()
+	agyVersion, agyArc, agySha = "1.5.11", agy1511, agySha1511
+	mu.Unlock()
+	click(t, tt, "Check Antigravity Updates")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("Update to 1.5.11")
+	})
+	click(t, tt, "Update Antigravity to 1.5.11")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v1.5.11 · Ready")
+	})
+
+	click(t, tt, "Uninstall Antigravity")
+	drain()
+	tt.Frame()
+	if !tt.HasText("Uninstall managed Antigravity?") {
+		t.Fatal("missing Antigravity uninstall confirmation modal")
+	}
+	click(t, tt, "Uninstall Runtime")
+	pumpUntil(5*time.Second, func() bool {
+		return !a.agent.agyBinary.Installed && !a.agent.agyConfirmOpen
+	})
+
+	// 6. Exercise system $PATH agy single-copy takeover + atomic in-place update (zero managed copy).
+	agy1512, agySha1512 := buildUITestAntigravityArchive(t, "1.5.12")
+	pathAgy := filepath.Join(pathBinDir, "agy")
+	if err := os.WriteFile(pathAgy, buildUITestAntigravityScript("1.5.11"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	drain()
+	tt.Frame()
+	for _, want := range []string{"System PATH", "v1.5.11 · Ready", "Check Updates"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing adopted system PATH agy text %q", want)
+		}
+	}
+	if tt.HasText("Install Antigravity") || tt.HasText("Uninstall") {
+		t.Fatal("adopted system PATH agy must not offer duplicate Install or Uninstall actions")
+	}
+	mu.Lock()
+	agyVersion, agyArc, agySha = "1.5.12", agy1512, agySha1512
+	mu.Unlock()
+	click(t, tt, "Check Antigravity Updates")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("Update to 1.5.12")
+	})
+	click(t, tt, "Update Antigravity to 1.5.12")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v1.5.12 · Ready") && a.agent.agyBinary.Source == agentsvc.BinarySourceSystem
+	})
+	if _, err := os.Stat(filepath.Join(stateDir, "tools", "antigravity")); !os.IsNotExist(err) {
+		t.Fatalf("expected zero managed duplicate copy after in-place system PATH update, got err=%v", err)
+	}
+	if err := os.Remove(pathAgy); err != nil {
+		t.Fatal(err)
+	}
+	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	drain()
+	tt.Frame()
+
+	// 7. Test live language switch EN -> zh-Hans + update policy/interval controls + IPv6/page-size error copy.
+	a.setLanguage("zh-Hans")
+	drain()
+	tt.Frame()
+	for _, want := range []string{
+		"CLI 运行时", "Codex CLI", "Antigravity CLI", "未安装",
+		"安装 Codex", "安装 Antigravity",
+		"自动更新", "自动检查并提示", "自动检查间隔（小时）",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing zh-Hans translation %q", want)
+		}
+	}
+	for _, unwanted := range []string{"可执行文件来源", "自动检查引擎更新", "托管安装"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("unexpected removed zh-Hans control %q", unwanted)
+		}
+	}
+	a.prefs.Integrations.RuntimeUpdatePolicy = agentsvc.BinaryUpdatePolicyAuto
+	a.prefs.Integrations.RuntimeCheckIntervalHours = 3
+	a.cliRuntimeUpdatePreferencesChanged()
+	drain()
+	tt.Frame()
+	if got := svc.AntigravityBinaryStatus(context.Background()).Config; got.UpdatePolicy != agentsvc.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
+		t.Fatalf("expected Antigravity config synced to auto / 3h, got %+v", got)
+	}
+	if got := svc.CodexBinaryStatus(context.Background()).Config; got.UpdatePolicy != agentsvc.BinaryUpdatePolicyAuto || got.CheckIntervalHours != 3 || !got.AutoUpdateEngines {
+		t.Fatalf("expected Codex config synced to auto / 3h, got %+v", got)
+	}
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+		Driver:    agentsvc.EngineAntigravity,
+		Phase:     agentsvc.BinaryPhaseFailed,
+		ErrorKind: "ipv6_required",
+	})
+	tt.Frame()
+	if !tt.HasText("IPv6") {
+		t.Fatal("expected localized IPv6 diagnostic error in zh-Hans")
+	}
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+		Driver:    agentsvc.EngineAntigravity,
+		Phase:     agentsvc.BinaryPhaseFailed,
+		ErrorKind: "large_page_kernel",
+	})
+	tt.Frame()
+	if !tt.HasText("4 KiB") {
+		t.Fatal("expected localized 4 KiB page-size diagnostic error in zh-Hans")
+	}
+	a.prefs.Integrations.RuntimeUpdatePolicy = agentsvc.BinaryUpdatePolicyCheck
+	a.prefs.Integrations.RuntimeCheckIntervalHours = 1
+	a.cliRuntimeUpdatePreferencesChanged()
+	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+	drain()
+	tt.Frame()
+
+	// 8. Verify Animation Style Off -> zero pending frames both at rest and during active download progress.
+	a.motion = int(motionOff)
+	a.preferencesChanged()
+	drain()
+	tt.Frame()
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("expected zero pending frames when idle under Animation Style: Off")
+	}
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+		Driver:          agentsvc.EngineAntigravity,
+		Phase:           agentsvc.BinaryPhaseDownloading,
+		OperationID:     "agy-op-motion-off",
+		DownloadedBytes: 50_000_000,
+		TotalBytes:      200_000_000,
+	})
+	tt.Frame()
+	tt.Frame()
+	if tt.FramePending() {
+		t.Fatal("expected zero continuous animation frames during download when Animation Style: Off")
+	}
+	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+
+	// 9. Verify Integrations TrackScroll works smoothly across wheel, small swipe, and scrollbar drag (down and back up).
+	a.setLanguage("en")
+	drain()
+	tt.SetSize(900, 220)
+	tt.Frame()
+	if a.agent.binarySettingsScroll.MaxY <= 0 {
+		t.Fatalf("expected compact window to make Integrations scrollable, got MaxY=%v", a.agent.binarySettingsScroll.MaxY)
+	}
+	tt.Scroll(560, 140, 0, 80)
+	tt.Frame()
+	afterWheel := a.agent.binarySettingsScroll.Y
+	tt.Scroll(560, 140, 0, 12)
+	tt.Frame()
+	afterSwipe := a.agent.binarySettingsScroll.Y
+	if afterWheel <= 0 || afterSwipe <= afterWheel {
+		t.Fatalf("expected Integrations TrackScroll to scroll cleanly on wheel+swipe: wheel=%v swipe=%v", afterWheel, afterSwipe)
+	}
+	const (
+		trackTop = float32(54)
+		viewH    = float32(220) - trackTop
+	)
+	maxY := a.agent.binarySettingsScroll.MaxY
+	thumbLen := max(float32(28), viewH*viewH/(viewH+maxY))
+	thumbY := trackTop + (afterSwipe/maxY)*(viewH-thumbLen) + thumbLen/2
+	dragToY := min(float32(214), thumbY+60)
+	tt.Press(895, thumbY)
+	tt.Move(895, dragToY)
+	tt.Release(895, dragToY)
+	tt.Frame()
+	if a.agent.binarySettingsScroll.Y <= afterSwipe {
+		t.Fatalf("expected scrollbar thumb drag to advance scroll offset from %v (thumbY=%v maxY=%v), got %v", afterSwipe, thumbY, maxY, a.agent.binarySettingsScroll.Y)
+	}
+	afterDragDown := a.agent.binarySettingsScroll.Y
+	tt.Scroll(560, 140, 0, -50)
+	tt.Frame()
+	if a.agent.binarySettingsScroll.Y >= afterDragDown {
+		t.Fatalf("expected upward wheel scroll to move offset up from %v, got %v", afterDragDown, a.agent.binarySettingsScroll.Y)
+	}
+
+	// 10. Verify one-click Install Codex CTA in chat missing-binary banner.
+	a.prefs.Interface.OnboardingCompleted = true
+	if _, snap, err := svc.AddProject("demo", t.TempDir()); err != nil {
+		t.Fatal(err)
+	} else {
+		a.applyAgentIndex(snap)
+	}
+	a.agent.daemonLoaded = true
+	a.agent.daemon = agentsvc.DaemonStatus{Running: false, CodexPath: ""}
+	chatTT := newTester(t, a)
+	chatTT.Frame()
+	if !chatTT.HasText("Codex CLI not found in PATH") || !chatTT.HasText("Install Codex") {
+		t.Fatalf("expected missing-binary chat banner to include inline Install Codex CTA")
+	}
+	click(t, chatTT, "Install Codex")
+	pumpUntil(5*time.Second, func() bool {
+		chatTT.Frame()
+		return a.agent.binary.Installed && a.agent.binary.InstalledVersion == "0.170.0"
+	})
+}
+
+func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	if dir == "" {
+		t.Skip("KONG_RENDER_DIR not set")
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	save := func(name string, tt *testpreview.Tester) {
+		t.Helper()
+		tt.Frame()
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Light zh-Hans unified CLI Runtimes card (Homebrew Codex + System PATH Antigravity).
+	a := newApp()
+	a.agent.localSvc = &agentsvc.Service{}
+	a.prefs.Interface.Language = "zh-Hans"
+	a.settings.navigate(5) // integrations
+	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineCodex,
+		Installed:         true,
+		ExecutablePath:    "/opt/homebrew/bin/codex",
+		Source:            agentsvc.BinarySourceHomebrew,
+		InstalledVersion:  "0.169.0",
+		Compatibility:     "supported",
+		ProtocolMode:      agentsvc.ProtocolModeV2,
+		CanInstallManaged: true,
+		Phase:             agentsvc.BinaryPhaseIdle,
+	})
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineAntigravity,
+		Installed:         true,
+		ExecutablePath:    "/Users/example/.local/bin/agy",
+		Source:            agentsvc.BinarySourceSystem,
+		InstalledVersion:  "1.5.11",
+		Compatibility:     "supported",
+		ProtocolMode:      "acp-v1",
+		CanInstallManaged: false,
+		CanUpdate:         true,
+		CanRemoveManaged:  false,
+		Phase:             agentsvc.BinaryPhaseIdle,
+	})
+	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
+	save("codex-bin-light-zh-homebrew.png", tt)
+
+	// 2. Light EN managed installs (Codex update available + Antigravity managed ready).
+	a.prefs.Interface.Language = "en"
+	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineCodex,
+		Installed:         true,
+		ExecutablePath:    "/Users/example/Library/Application Support/Kong/tools/codex/0.169.0/bin/codex",
+		Source:            agentsvc.BinarySourceManaged,
+		InstalledVersion:  "0.169.0",
+		ManagedInstalled:  true,
+		ManagedVersion:    "0.169.0",
+		Compatibility:     "supported",
+		ProtocolMode:      agentsvc.ProtocolModeV2,
+		LatestVersion:     "0.170.0",
+		UpdateAvailable:   true,
+		CanInstallManaged: true,
+		CanUpdate:         true,
+		CanRemoveManaged:  true,
+		Phase:             agentsvc.BinaryPhaseIdle,
+		Config:            agentsvc.CodexBinaryConfig{Mode: agentsvc.BinaryModeManaged, Channel: agentsvc.BinaryChannelStable},
+	})
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineAntigravity,
+		Installed:         true,
+		ExecutablePath:    "/Users/example/Library/Application Support/Kong/tools/antigravity/1.5.11/antigravity",
+		Source:            agentsvc.BinarySourceManaged,
+		InstalledVersion:  "1.5.11",
+		ManagedInstalled:  true,
+		ManagedVersion:    "1.5.11",
+		Compatibility:     "supported",
+		ProtocolMode:      "acp-v1",
+		CanInstallManaged: true,
+		CanUpdate:         true,
+		CanRemoveManaged:  true,
+		Phase:             agentsvc.BinaryPhaseIdle,
+		Config:            agentsvc.CodexBinaryConfig{Mode: agentsvc.BinaryModeAuto, Channel: agentsvc.BinaryChannelStable},
+	})
+	save("codex-bin-light-en-installed.png", tt)
+
+	// 3. Dark EN Antigravity downloading progress bar alongside ready Codex.
+	a.prefs.Interface.Scheme = 2
+	tt.SetDark(true)
+	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineCodex,
+		Installed:         true,
+		ExecutablePath:    "/opt/homebrew/bin/codex",
+		Source:            agentsvc.BinarySourceHomebrew,
+		InstalledVersion:  "0.169.0",
+		Compatibility:     "supported",
+		ProtocolMode:      agentsvc.ProtocolModeV2,
+		CanInstallManaged: true,
+		Phase:             agentsvc.BinaryPhaseIdle,
+	})
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineAntigravity,
+		CanInstallManaged: true,
+		Phase:             agentsvc.BinaryPhaseDownloading,
+		OperationID:       "agy-op-demo",
+		TargetVersion:     "1.5.11",
+		DownloadedBytes:   88_400_000,
+		TotalBytes:        226_000_000,
+		Config:            agentsvc.CodexBinaryConfig{Mode: agentsvc.BinaryModeAuto, Channel: agentsvc.BinaryChannelStable},
+	})
+	save("codex-bin-dark-en-downloading.png", tt)
+
+	// 4. Light zh-Hans both runtimes not installed.
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.SetDark(false)
+	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineCodex,
+		Installed:         false,
+		CanInstallManaged: true,
+		Phase:             agentsvc.BinaryPhaseIdle,
+	})
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineAntigravity,
+		Installed:         false,
+		CanInstallManaged: true,
+		Phase:             agentsvc.BinaryPhaseIdle,
+	})
+	save("codex-bin-light-zh-not-installed.png", tt)
+
+	// 5. Light zh-Hans full Integrations view with Kong CLI + Codex + Antigravity + Claude Code + OpenCode + Pi.
+	a.applyKongCLIState(agentsvc.KongCLICommandState{
+		Supported:     true,
+		InstalledPath: "/Users/example/.local/bin/kong",
+		OnPath:        true,
+	})
+	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
+		Driver:           agentsvc.EngineCodex,
+		Installed:        true,
+		Source:           agentsvc.BinarySourceHomebrew,
+		InstalledVersion: "0.170.0",
+		Compatibility:    "supported",
+		Phase:            agentsvc.BinaryPhaseIdle,
+	})
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{
+		Driver:           agentsvc.EngineAntigravity,
+		Installed:        true,
+		Source:           agentsvc.BinarySourceManaged,
+		InstalledVersion: "1.5.11",
+		Compatibility:    "supported",
+		CanRemoveManaged: true,
+		Phase:            agentsvc.BinaryPhaseIdle,
+	})
+	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+		Driver:           agentsvc.EngineClaude,
+		Installed:        true,
+		Source:           agentsvc.BinarySourceNative,
+		InstalledVersion: "2.0.76",
+		LatestVersion:    "2.0.80",
+		UpdateAvailable:  true,
+		CanUpdate:        true,
+		Compatibility:    "supported",
+		Phase:            agentsvc.BinaryPhaseIdle,
+	})
+	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+		Driver:            agentsvc.EngineOpenCode,
+		Installed:         false,
+		CanInstallManaged: true,
+		Phase:             agentsvc.BinaryPhaseIdle,
+	})
+	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+		Driver:           agentsvc.EnginePi,
+		Installed:        true,
+		Source:           agentsvc.BinarySourceNpm,
+		InstalledVersion: "0.53.0",
+		Compatibility:    "supported",
+		Phase:            agentsvc.BinaryPhaseIdle,
+	})
+	tt.SetSize(960, 780)
+	save("cli-runtimes-all-clis-zh.png", tt)
+}
+
+func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script mock")
+	}
+	t.Setenv("CI", "true")
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	homeDir := t.TempDir()
+	piBinDir := filepath.Join(homeDir, "pi-bin")
+	helperDir := filepath.Join(t.TempDir(), "Contents", "Helpers")
+	for _, d := range []string{piBinDir, helperDir} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	helperBin := filepath.Join(helperDir, "kong")
+	if err := os.WriteFile(helperBin, []byte("#!/bin/sh\necho kong\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	piBin := filepath.Join(piBinDir, "pi")
+	piInstaller := filepath.Join(homeDir, "install-pi.sh")
+	piScript := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' '#!/bin/sh' 'if [ \"$1\" = \"--version\" ]; then echo \"pi 0.52.0\"; exit 0; fi' 'exit 0' > %q\nchmod +x %q\n", piBin, piBin)
+	if err := os.WriteFile(piInstaller, []byte(piScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+	grokBin := filepath.Join(piBinDir, "grok")
+	grokInstaller := filepath.Join(homeDir, "install-grok.sh")
+	grokScript := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' '#!/bin/sh' 'if [ \"$1\" = \"--version\" ]; then echo \"grok 0.2.1\"; exit 0; fi' 'exit 0' > %q\nchmod +x %q\n", grokBin, grokBin)
+	if err := os.WriteFile(grokInstaller, []byte(grokScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HOME", homeDir)
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("PATH", piBinDir+":/usr/bin:/bin")
+
+	var qMu sync.Mutex
+	var mainQueue []func()
+	enqueue := func(fn func()) {
+		qMu.Lock()
+		mainQueue = append(mainQueue, fn)
+		qMu.Unlock()
+	}
+	drain := func() {
+		for {
+			qMu.Lock()
+			if len(mainQueue) == 0 {
+				qMu.Unlock()
+				return
+			}
+			batch := mainQueue
+			mainQueue = nil
+			qMu.Unlock()
+			for _, fn := range batch {
+				fn()
+			}
+		}
+	}
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.agent.binaryDispatchMain = enqueue
+
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir:                 t.TempDir(),
+		PurePATHOnly:             true,
+		KongCLIHomeDir:           homeDir,
+		KongCLIBundledExecutable: helperBin,
+		ExternalInstallCommands: map[string][]string{
+			agentsvc.EngineClaude:   {"/bin/sh", "-c", "exit 0"},
+			agentsvc.EngineOpenCode: {"/bin/sh", "-c", "exit 0"},
+			agentsvc.EngineGrok:     {"/bin/sh", grokInstaller},
+			agentsvc.EnginePi:       {"/bin/sh", piInstaller},
+		},
+		OnExternalCLIBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
+			enqueue(func() { a.applyExternalCLIBinaryState(st) })
+		},
+		OnKongCLIStateChanged: func(st agentsvc.KongCLICommandState) {
+			enqueue(func() { a.applyKongCLIState(st) })
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	a.setTestAgentService(svc)
+
+	tt := testpreview.NewTester(t, a.settingsView, 960, 860)
+	pumpUntil := func(timeout time.Duration, pred func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			drain()
+			tt.Frame()
+			if pred() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for UI condition")
+	}
+	assertVerticalOrder := func(labels ...string) {
+		t.Helper()
+		prevY := float32(-1)
+		for i, lbl := range labels {
+			r, ok := tt.Find(lbl)
+			if !ok {
+				t.Fatalf("expected element %q to be visible when checking order", lbl)
+			}
+			if i > 0 && !(r.Y > prevY) {
+				t.Fatalf("expected %q (Y=%.1f) to render below %q (Y=%.1f)", lbl, r.Y, labels[i-1], prevY)
+			}
+			prevY = r.Y
+		}
+	}
+
+	click(t, tt, "Integrations")
+	drain()
+	tt.Frame()
+
+	// 1. Primary CLIs (Codex, Claude, Antigravity, Pi, OpenCode) + Kong CLI + "Show more CLIs (1)" are shown; uninstalled Grok stays collapsed.
+	for _, want := range []string{
+		"Command-Line Tool", "Kong CLI", "Install",
+		"CLI Runtimes", "Codex CLI", "Claude Code", "Antigravity CLI", "Pi", "OpenCode",
+		"Install Claude Code", "Install Pi", "Install OpenCode", "Show more CLIs (1)",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing expected initial text %q", want)
+		}
+	}
+	if tt.HasText("Grok CLI") || tt.HasText("Install Grok") {
+		t.Fatal("expected uninstalled secondary CLI (Grok) to stay collapsed initially")
+	}
+	assertVerticalOrder("Codex CLI", "Claude Code", "Antigravity CLI", "Pi", "OpenCode")
+
+	// 2. Install Kong CLI -> Add to PATH -> verify ~/.zshrc updated.
+	click(t, tt, "Install")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("Add to PATH") && tt.HasText("Remove")
+	})
+	click(t, tt, "Add to PATH")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("added to ~/.zshrc") && !tt.HasText("Add to PATH")
+	})
+
+	// 3. Install always-visible Pi, expand "Show more CLIs (1)" to verify Grok order & collapse, then install Grok -> stays visible.
+	click(t, tt, "Install Pi")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v0.52.0 · Ready")
+	})
+	click(t, tt, "Show more CLIs (1)")
+	drain()
+	tt.Frame()
+	for _, want := range []string{"Grok CLI", "Install Grok", "Hide uninstalled optional CLIs"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing expanded optional CLI text %q", want)
+		}
+	}
+	assertVerticalOrder("Codex CLI", "Claude Code", "Antigravity CLI", "Pi", "OpenCode", "Grok CLI")
+
+	click(t, tt, "Hide uninstalled optional CLIs")
+	drain()
+	tt.Frame()
+	if tt.HasText("Grok CLI") || !tt.HasText("Show more CLIs (1)") {
+		t.Fatal("expected uninstalled Grok CLI to collapse again behind Show more CLIs (1)")
+	}
+
+	click(t, tt, "Show more CLIs (1)")
+	drain()
+	tt.Frame()
+	click(t, tt, "Install Grok")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v0.2.1 · Ready")
+	})
+	if !tt.HasText("Grok CLI") || tt.HasText("Hide uninstalled optional CLIs") || tt.HasText("Show more CLIs") {
+		t.Fatal("expected installed Grok CLI to remain visible with no optional CLI toggle left")
+	}
+
+	// 4. Switch to zh-Hans -> verify live localization across all new sections.
+	a.setLanguage("zh-Hans")
+	drain()
+	tt.Frame()
+	for _, want := range []string{
+		"命令行工具", "Kong CLI", "移除",
+		"CLI 运行时", "Claude Code", "Pi", "OpenCode", "Grok CLI", "安装 Claude Code", "安装 OpenCode",
+		"v0.52.0 · 就绪", "v0.2.1 · 就绪",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing zh-Hans text %q", want)
+		}
+	}
+
+	// 5. Verify external CLI active phase status copy names the target CLI (never bleeds "Codex CLI") and respects Motion Off.
+	a.motion = int(motionOff)
+	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+		Driver:    agentsvc.EngineClaude,
+		Installed: true,
+		Source:    agentsvc.BinarySourceNative,
+		Phase:     agentsvc.BinaryPhaseUpdating,
+	})
+	tt.Frame()
+	if !tt.HasText("正在安装或更新 Claude Code…") {
+		t.Fatal("missing zh-Hans Claude Code updating status summary")
+	}
+	if tt.HasText("正在更新 Codex CLI…") {
+		t.Fatal("external CLI updating status unexpectedly bled Codex CLI copy")
+	}
+	a.setLanguage("en")
+	tt.Frame()
+	if !tt.HasText("Updating Claude Code…") || tt.HasText("Updating Codex CLI…") {
+		t.Fatal("unexpected English Claude Code updating status summary")
+	}
+}

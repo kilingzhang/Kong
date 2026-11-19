@@ -1,0 +1,44 @@
+{
+  "name": "Kong",
+  "identifier": "app.kong",
+  "version": "0.2.9",
+  "out": "build",
+  "urlSchemes": [
+    "kong"
+  ],
+  "updates": {
+    "publicKey": "5wtW/PrttYQRz019EM618VN3eO/FNkciUmcAAoLE7OM=",
+    "github": "kilingzhang/kong-releases",
+    "deltas": 0
+  },
+  "i18n": {
+    "dir": "locales",
+    "source": "en"
+  },
+  "macos": {
+    "signingIdentity": "Developer ID Application: Example Developer (XXXXXXXXXX)",
+    "entitlements": "cmd/kong-host/entitlements.plist",
+    "icon": "script/icons/AppIcon.car",
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",
+      "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes."
+    }
+  },
+  "ios": {
+    "team": "XXXXXXXXXX",
+    "distribution": "app-store",
+    "provisioningProfile": "Kong TestFlight",
+    "buildNumber": "5",
+    "infoPlist": {
+      "CFBundleShortVersionString": "0.2.9",
+      "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",
+      "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes.",
+      "NSPhotoLibraryUsageDescription": "Kong uses your photo library to attach images to coding sessions."
+    }
+  },
+  "android": {
+    "permissions": [
+      "CAMERA"
+    ]
+  }
+}

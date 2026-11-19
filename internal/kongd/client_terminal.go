@@ -1,0 +1,67 @@
+package kongd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"runtime"
+	"strings"
+
+	"kong/internal/termsvc"
+)
+
+// DialTerminalStream opens a binary `kong.terminal.v1` WebSocket stream for
+// terminalID and adapts it into a *termsvc.StreamConn.
+func (c *Client) DialTerminalStream(ctx context.Context, terminalID string, onMeta func(termsvc.SessionInfo)) (*termsvc.StreamConn, error) {
+	terminalID = strings.TrimSpace(terminalID)
+	if terminalID == "" {
+		return nil, errors.New("terminal_id is required")
+	}
+	path := "/api/data?terminal_id=" + url.QueryEscape(terminalID)
+	if tok := c.takeDataTicket(terminalID); tok != "" {
+		path += "&ticket=" + url.QueryEscape(tok)
+	}
+	dialOpts := c.buildWSDialOptions(TerminalDataSubprotocol)
+	ws, err := dialWebSocketWithOptions(ctx, c.dialTransport, path, dialOpts)
+	if err != nil {
+		return nil, err
+	}
+	if ws.Subprotocol() != TerminalDataSubprotocol {
+		_ = ws.CloseWithStatus(WSCloseProtocolError, "unexpected subprotocol")
+		return nil, fmt.Errorf("unexpected subprotocol %q", ws.Subprotocol())
+	}
+	return termsvc.NewClientStreamConn(&wsFrameRWC{ws: ws, serverSide: false}, onMeta), nil
+}
+
+type wsFrameRWC struct {
+	ws         *WSConn
+	serverSide bool
+}
+
+func (w *wsFrameRWC) ReadFrame() ([]byte, error) {
+	op, payload, err := w.ws.ReadMessage()
+	if err != nil {
+		return nil, err
+	}
+	if op != wsOpBinary {
+		_ = w.ws.CloseWithStatus(WSCloseUnsupportedData, "binary frame required")
+		return nil, errors.New("unexpected non-binary websocket frame")
+	}
+	return payload, nil
+}
+
+func (w *wsFrameRWC) WriteFrame(data []byte) error {
+	return w.ws.WriteBinary(data)
+}
+
+func (w *wsFrameRWC) Close() error {
+	if w.serverSide {
+		return w.ws.CloseWithStatus(WSCloseBlockClosed, "terminal closed")
+	}
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		// Detaching a pane must cancel a stalled stream write immediately.
+		return w.ws.ForceClose()
+	}
+	return w.ws.CloseWithStatus(WSCloseNormal, "")
+}

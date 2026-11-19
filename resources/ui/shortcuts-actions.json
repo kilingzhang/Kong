@@ -1,0 +1,464 @@
+[
+  {
+    "id": "client.window.close",
+    "category": "Window",
+    "title": "Close Window",
+    "description": "dismiss this window",
+    "default": "shift+cmd+w"
+  },
+  {
+    "id": "client.window.fullscreen.toggle",
+    "category": "Window",
+    "title": "Toggle Full Screen",
+    "description": "enter or leave full screen view",
+    "default": "ctrl+cmd+f"
+  },
+  {
+    "id": "client.close",
+    "category": "Window",
+    "title": "Close Pane or Window",
+    "description": "close whatever has focus, a pane or the window",
+    "default": "cmd+w"
+  },
+  {
+    "id": "client.palette.toggle",
+    "category": "App",
+    "title": "Command Palette…",
+    "description": "find and run any command",
+    "default": "shift+cmd+p"
+  },
+  {
+    "id": "client.settings",
+    "category": "App",
+    "title": "Settings…",
+    "description": "open preferences and options",
+    "default": "cmd+,"
+  },
+  {
+    "id": "client.diagnostics",
+    "category": "App",
+    "title": "Kong Diagnostics",
+    "description": "troubleshooting logs and server report",
+    "default": "shift+cmd+,"
+  },
+  {
+    "id": "client.screensaver",
+    "category": "App",
+    "title": "Start ScreenSaver",
+    "description": "lock the view with an idle animation",
+    "default": "ctrl+cmd+s"
+  },
+  {
+    "id": "client.layout_guides.toggle",
+    "category": "Window",
+    "title": "Toggle Layout Guides",
+    "description": "show layout grid, bounds and spacing for UI inspection",
+    "default": "alt+cmd+l"
+  },
+  {
+    "id": "client.version.copy",
+    "category": "App",
+    "title": "Copy Version Info",
+    "description": "put the app and server version on the clipboard",
+    "default": ""
+  },
+  {
+    "id": "client.debug.copy",
+    "category": "App",
+    "title": "Copy Debug Info",
+    "description": "put a support report with build and environment details on the clipboard",
+    "default": ""
+  },
+  {
+    "id": "client.update.accept",
+    "category": "App",
+    "title": "Install Update",
+    "description": "install the available upgrade",
+    "default": "shift+cmd+u"
+  },
+  {
+    "id": "client.update.accept_when_idle",
+    "category": "App",
+    "title": "Relaunch when Idle",
+    "description": "restart into the new version once nothing is busy",
+    "default": "alt+shift+cmd+u"
+  },
+  {
+    "id": "client.update.check",
+    "category": "App",
+    "title": "Check for Updates in Background",
+    "description": "quietly look for a newer version",
+    "default": ""
+  },
+  {
+    "id": "client.update.status",
+    "category": "App",
+    "title": "Report Update Status",
+    "description": "show the current version, channel and update state",
+    "default": ""
+  },
+  {
+    "id": "client.update.install",
+    "category": "App",
+    "title": "Install Update and Relaunch",
+    "description": "download, install and restart into the latest version",
+    "default": ""
+  },
+  {
+    "id": "client.shortcuts.edit",
+    "category": "App",
+    "title": "Change Shortcut…",
+    "description": "rebind keys and hotkeys",
+    "default": ""
+  },
+  {
+    "id": "session.new",
+    "category": "Session",
+    "title": "New Session",
+    "description": "start another agent conversation",
+    "default": "shift+cmd+n"
+  },
+  {
+    "id": "session.switch",
+    "category": "Session",
+    "title": "Change Session…",
+    "description": "jump to a different conversation",
+    "default": "cmd+k"
+  },
+  {
+    "id": "session.pin",
+    "category": "Session",
+    "title": "Pin or Unpin Session",
+    "description": "keep a conversation at the top of the sidebar, favorite",
+    "default": "alt+cmd+p"
+  },
+  {
+    "id": "session.settle",
+    "category": "Session",
+    "title": "Settle Session",
+    "description": "mark a conversation finished and move on",
+    "default": "alt+cmd+e"
+  },
+  {
+    "id": "session.next_attention",
+    "category": "Session",
+    "title": "Jump to Next Attention Session",
+    "description": "go to the next conversation waiting on you, errors or unread",
+    "default": "alt+cmd+n"
+  },
+  {
+    "id": "session.decision_deck",
+    "category": "Session",
+    "title": "Open Decision Deck",
+    "description": "review pending approvals in one overlay",
+    "default": "alt+cmd+d"
+  },
+  {
+    "id": "session.overview",
+    "category": "Session",
+    "title": "Session Overview",
+    "description": "see every conversation at once in a live grid",
+    "default": "ctrl+cmd+m"
+  },
+  {
+    "id": "client.tab.new",
+    "category": "Tab",
+    "title": "New Tab",
+    "description": "open another tab",
+    "default": "cmd+t"
+  },
+  {
+    "id": "client.tab.close",
+    "category": "Tab",
+    "title": "Close Tab",
+    "description": "close the current tab",
+    "default": "alt+cmd+w"
+  },
+  {
+    "id": "client.tab.close_others",
+    "category": "Tab",
+    "title": "Close Other Tabs",
+    "description": "keep only the current tab",
+    "default": ""
+  },
+  {
+    "id": "client.tab.next",
+    "category": "Tab",
+    "title": "Show Next Tab",
+    "description": "move to the tab on the right",
+    "default": "ctrl+tab"
+  },
+  {
+    "id": "client.tab.previous",
+    "category": "Tab",
+    "title": "Show Previous Tab",
+    "description": "move to the tab on the left",
+    "default": "ctrl+shift+tab"
+  },
+  {
+    "id": "pane.split.left",
+    "category": "Pane",
+    "title": "Split Pane Left",
+    "description": "open a new pane on the left side",
+    "default": "shift+cmd+left"
+  },
+  {
+    "id": "pane.split.right",
+    "category": "Pane",
+    "title": "Split Pane Right",
+    "description": "open a new pane on the right side",
+    "default": "cmd+d"
+  },
+  {
+    "id": "pane.split.up",
+    "category": "Pane",
+    "title": "Split Pane Up",
+    "description": "open a new pane above",
+    "default": "shift+cmd+up"
+  },
+  {
+    "id": "pane.split.down",
+    "category": "Pane",
+    "title": "Split Pane Down",
+    "description": "open a new pane below",
+    "default": "shift+cmd+d"
+  },
+  {
+    "id": "pane.split.auto",
+    "category": "Pane",
+    "title": "Split Pane Best Fit",
+    "description": "open a new pane wherever there is most room",
+    "default": ""
+  },
+  {
+    "id": "pane.focus.left",
+    "category": "Pane",
+    "title": "Focus Pane Left",
+    "description": "move keyboard focus to the pane on the left",
+    "default": "alt+cmd+left"
+  },
+  {
+    "id": "pane.focus.right",
+    "category": "Pane",
+    "title": "Focus Pane Right",
+    "description": "move keyboard focus to the pane on the right",
+    "default": "alt+cmd+right"
+  },
+  {
+    "id": "pane.focus.up",
+    "category": "Pane",
+    "title": "Focus Pane Up",
+    "description": "move keyboard focus to the pane above",
+    "default": "alt+cmd+up"
+  },
+  {
+    "id": "pane.focus.down",
+    "category": "Pane",
+    "title": "Focus Pane Down",
+    "description": "move keyboard focus to the pane below",
+    "default": "alt+cmd+down"
+  },
+  {
+    "id": "pane.float",
+    "category": "Pane",
+    "title": "Float Pane",
+    "description": "switch a pane between floating and tiled, pop out or dock",
+    "default": "alt+cmd+enter"
+  },
+  {
+    "id": "pane.new_floating",
+    "category": "Pane",
+    "title": "New Floating Pane",
+    "description": "create an overlay terminal window, scratchpad",
+    "default": ""
+  },
+  {
+    "id": "pane.minimize_floating",
+    "category": "Pane",
+    "title": "Minimize Floating Window",
+    "description": "tuck away or bring back one floating window",
+    "default": "alt+cmd+m"
+  },
+  {
+    "id": "pane.minimize_all_floating",
+    "category": "Pane",
+    "title": "Minimize Floating Windows",
+    "description": "tuck away or bring back every floating window",
+    "default": "alt+shift+cmd+enter"
+  },
+  {
+    "id": "pane.zoom",
+    "category": "Pane",
+    "title": "Zoom Pane",
+    "description": "enlarge one pane or restore the layout",
+    "default": "shift+cmd+enter"
+  },
+  {
+    "id": "pane.toggle_terminal",
+    "category": "Pane",
+    "title": "Toggle Bottom Terminal",
+    "description": "show or hide the terminal drawer at the bottom",
+    "default": "cmd+j"
+  },
+  {
+    "id": "pane.toggle_changes",
+    "category": "Pane",
+    "title": "Toggle Changes Panel",
+    "description": "show or hide the git diff review side panel",
+    "default": "alt+cmd+g"
+  },
+  {
+    "id": "pane.close",
+    "category": "Pane",
+    "title": "Close Pane",
+    "description": "remove the focused pane",
+    "default": "cmd+w"
+  },
+  {
+    "id": "pane.close_others",
+    "category": "Pane",
+    "title": "Close Other Panes",
+    "description": "keep only the focused pane",
+    "default": ""
+  },
+  {
+    "id": "pane.balance",
+    "category": "Pane",
+    "title": "Balance Splits",
+    "description": "give all splits equal size",
+    "default": ""
+  },
+  {
+    "id": "pane.golden_ratio",
+    "category": "Pane",
+    "title": "Golden Ratio Split (61.8 : 38.2)",
+    "description": "resize a split to the 61.8 to 38.2 phi proportion",
+    "default": "ctrl+alt+g"
+  },
+  {
+    "id": "pane.copy_id",
+    "category": "Pane",
+    "title": "Copy Pane ID",
+    "description": "put the pane identifier on the clipboard",
+    "default": ""
+  },
+  {
+    "id": "pane.paste",
+    "category": "Pane",
+    "title": "Paste into Pane",
+    "description": "insert clipboard text into the terminal",
+    "default": ""
+  },
+  {
+    "id": "pane.copy",
+    "category": "Pane",
+    "title": "Copy from Pane",
+    "description": "copy the highlighted terminal text",
+    "default": ""
+  },
+  {
+    "id": "pane.select_all",
+    "category": "Pane",
+    "title": "Select All in Pane",
+    "description": "highlight the whole scrollback",
+    "default": ""
+  },
+  {
+    "id": "client.find.open",
+    "category": "Find",
+    "title": "Find…",
+    "description": "search for text",
+    "default": "cmd+f"
+  },
+  {
+    "id": "client.find.next",
+    "category": "Find",
+    "title": "Find Next",
+    "description": "go to the following match",
+    "default": "cmd+g"
+  },
+  {
+    "id": "client.find.previous",
+    "category": "Find",
+    "title": "Find Previous",
+    "description": "go to the earlier match",
+    "default": "shift+cmd+g"
+  },
+  {
+    "id": "client.font.increase",
+    "category": "View",
+    "title": "Increase Font Size",
+    "description": "make terminal text bigger",
+    "default": "cmd+shift+="
+  },
+  {
+    "id": "client.font.decrease",
+    "category": "View",
+    "title": "Decrease Font Size",
+    "description": "make terminal text smaller",
+    "default": "cmd+-"
+  },
+  {
+    "id": "client.font.reset",
+    "category": "View",
+    "title": "Reset Font Size",
+    "description": "restore the default terminal text size",
+    "default": "cmd+0"
+  },
+  {
+    "id": "client.sidebar.toggle",
+    "category": "View",
+    "title": "Toggle Sidebar",
+    "description": "show or hide the side list",
+    "default": "cmd+/"
+  },
+  {
+    "id": "client.sidebar.filter.focus",
+    "category": "View",
+    "title": "Focus Tab Filter",
+    "description": "type to filter sessions and hosts in the sidebar",
+    "default": ""
+  },
+  {
+    "id": "client.config.copy_path",
+    "category": "View",
+    "title": "Copy Config File Path",
+    "description": "put the settings file location on the clipboard",
+    "default": ""
+  },
+  {
+    "id": "client.navigation.back",
+    "category": "View",
+    "title": "Back",
+    "description": "return to the previous view in history",
+    "default": "cmd+["
+  },
+  {
+    "id": "client.navigation.forward",
+    "category": "View",
+    "title": "Forward",
+    "description": "go to the next view in history",
+    "default": "cmd+]"
+  },
+  {
+    "id": "client.creation.open",
+    "category": "App",
+    "title": "Enter Creation Mode",
+    "description": "customize Kong by editing its own source",
+    "default": "cmd+shift+e"
+  },
+  {
+    "id": "client.creation.workshop",
+    "category": "App",
+    "title": "Open Creative Workshop",
+    "description": "manage, export and revert your custom patches",
+    "default": ""
+  },
+  {
+    "id": "client.usage.open",
+    "category": "View",
+    "title": "Open Usage",
+    "description": "token counts, spend, limits and quota charts",
+    "default": "cmd+u"
+  }
+]

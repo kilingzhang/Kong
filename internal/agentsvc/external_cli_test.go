@@ -1,0 +1,377 @@
+package agentsvc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestKongCLICommandLifecyclePathAndShadowSafety(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink and shell profile test")
+	}
+
+	homeDir := t.TempDir()
+	stateDir := t.TempDir()
+	bundleDir := t.TempDir()
+	foreignDir := t.TempDir()
+
+	bundledKong := filepath.Join(bundleDir, "Contents", "Helpers", "kong")
+	if err := os.MkdirAll(filepath.Dir(bundledKong), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundledKong, []byte("#!/bin/sh\necho kong-helper-ok\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("PATH", "/usr/bin:/bin")
+
+	var evMu sync.Mutex
+	var events []KongCLICommandState
+
+	svc, err := New(Options{
+		StateDir:                 stateDir,
+		PurePATHOnly:             true,
+		KongCLIHomeDir:           homeDir,
+		KongCLIBundledExecutable: bundledKong,
+		OnKongCLIStateChanged: func(st KongCLICommandState) {
+			evMu.Lock()
+			events = append(events, st)
+			evMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	// 1. Initially supported and not installed
+	st0 := svc.KongCLIStatus(context.Background())
+	if !st0.Supported || st0.InstalledPath != "" || st0.OnPath {
+		t.Fatalf("expected initial uninstalled supported Kong CLI state, got %+v", st0)
+	}
+
+	// 2. Install creates ~/.local/bin/kong symlink and reports ~/.zshrc PATH setup
+	st1, err := svc.InstallKongCLI(context.Background())
+	if err != nil {
+		t.Fatalf("InstallKongCLI: %v", err)
+	}
+	wantLink := filepath.Join(homeDir, ".local", "bin", "kong")
+	if st1.InstalledPath != wantLink || st1.OnPath {
+		t.Fatalf("expected installed at %s (off PATH), got %+v", wantLink, st1)
+	}
+	if st1.PathSetup == nil || st1.PathSetup.File != "~/.zshrc" || st1.PathSetup.Added {
+		t.Fatalf("expected ~/.zshrc PathSetup(Added=false), got %+v", st1.PathSetup)
+	}
+
+	// 3. AddKongCLIToPath appends idempotently to ~/.zshrc
+	st2, err := svc.AddKongCLIToPath(context.Background())
+	if err != nil {
+		t.Fatalf("AddKongCLIToPath: %v", err)
+	}
+	if st2.PathSetup == nil || !st2.PathSetup.Added {
+		t.Fatalf("expected PathSetup.Added=true, got %+v", st2)
+	}
+	if _, err := svc.AddKongCLIToPath(context.Background()); err != nil {
+		t.Fatalf("second AddKongCLIToPath: %v", err)
+	}
+	zshrcBytes, err := os.ReadFile(filepath.Join(homeDir, ".zshrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := strings.Count(string(zshrcBytes), `export PATH="$PATH:$HOME/.local/bin"`); count != 1 {
+		t.Fatalf("expected exact PATH line once in .zshrc, got %d in:\n%s", count, string(zshrcBytes))
+	}
+
+	// 4. Once ~/.local/bin is on PATH, OnPath=true
+	t.Setenv("PATH", filepath.Join(homeDir, ".local", "bin")+":/usr/bin:/bin")
+	st3 := svc.KongCLIStatus(context.Background())
+	if !st3.OnPath || st3.PathSetup != nil {
+		t.Fatalf("expected OnPath=true and nil PathSetup when folder is on PATH, got %+v", st3)
+	}
+
+	// 5. Uninstall removes our symlink cleanly
+	st4, err := svc.UninstallKongCLI(context.Background())
+	if err != nil {
+		t.Fatalf("UninstallKongCLI: %v", err)
+	}
+	if st4.InstalledPath != "" || st4.OnPath {
+		t.Fatalf("expected uninstalled Kong CLI state, got %+v", st4)
+	}
+
+	// 6. Foreign `kong` binary earlier on PATH (e.g. Kong API Gateway) blocks clobbering and stays untouched on uninstall
+	foreignKong := filepath.Join(foreignDir, "kong")
+	if err := os.WriteFile(foreignKong, []byte("#!/bin/sh\necho foreign-kong-gateway\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", foreignDir+":"+filepath.Join(homeDir, ".local", "bin")+":/usr/bin:/bin")
+	stShadow := svc.KongCLIStatus(context.Background())
+	if stShadow.ShadowedBy != foreignKong {
+		t.Fatalf("expected ShadowedBy=%s, got %+v", foreignKong, stShadow)
+	}
+	if _, err := svc.InstallKongCLI(context.Background()); err == nil {
+		t.Fatal("expected InstallKongCLI to refuse when shadowed by foreign kong")
+	} else {
+		var opErr *BinaryOpError
+		if !errors.As(err, &opErr) || opErr.Kind != "cli_shadowed" {
+			t.Fatalf("expected cli_shadowed error, got %v", err)
+		}
+	}
+	if _, err := svc.UninstallKongCLI(context.Background()); err != nil {
+		t.Fatalf("UninstallKongCLI with foreign kong: %v", err)
+	}
+	if !isExecutableRegularFile(foreignKong) {
+		t.Fatal("UninstallKongCLI must never remove a foreign kong binary")
+	}
+
+	evMu.Lock()
+	evCount := len(events)
+	evMu.Unlock()
+	if evCount < 3 {
+		t.Fatalf("expected Kong CLI state broadcasts, got %d", evCount)
+	}
+}
+
+func TestExternalCLIRuntimesClaudeOpenCodeGrokPiLifecycle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script mock")
+	}
+
+	homeDir := t.TempDir()
+	stateDir := t.TempDir()
+	localBin := filepath.Join(homeDir, ".local", "bin")
+	claudeVerDir := filepath.Join(homeDir, ".local", "share", "claude", "versions")
+	openCodeBinDir := filepath.Join(homeDir, ".opencode", "bin")
+	grokHome := filepath.Join(homeDir, ".grok")
+	grokBinDir := filepath.Join(grokHome, "bin")
+	grokDownloads := filepath.Join(grokHome, "downloads")
+	piBinDir := filepath.Join(homeDir, "pi-bin")
+
+	for _, d := range []string{localBin, claudeVerDir, openCodeBinDir, grokBinDir, grokDownloads, piBinDir} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Seed native Claude Code 2.0.70 (`claude update` upgrades in place to 2.0.80)
+	claudeReal := filepath.Join(claudeVerDir, "2.0.70")
+	claudeScript := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "2.0.70 (Claude Code)"
+  exit 0
+fi
+if [ "$1" = "update" ]; then
+  printf '%%s\n' '#!/bin/sh' 'if [ "$1" = "--version" ]; then echo "2.0.80 (Claude Code)"; exit 0; fi' 'exit 0' > %q
+  chmod +x %q
+  echo "Updated Claude Code to 2.0.80"
+  exit 0
+fi
+exit 0
+`, claudeReal, claudeReal)
+	if err := os.WriteFile(claudeReal, []byte(claudeScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+	claudeLink := filepath.Join(localBin, "claude")
+	if err := os.Symlink(claudeReal, claudeLink); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Seed OpenCode 1.2.10 curl install (`opencode upgrade --method curl` upgrades to 1.2.12 and checks HOME)
+	openCodeBin := filepath.Join(openCodeBinDir, "opencode")
+	openCodeHomeLog := filepath.Join(homeDir, "opencode_home.txt")
+	openCodeScript := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "opencode 1.2.10"
+  exit 0
+fi
+if [ "$1" = "upgrade" ] && [ "$2" = "--method" ] && [ "$3" = "curl" ]; then
+  printf '%%s' "$HOME" > %q
+  printf '%%s\n' '#!/bin/sh' 'if [ "$1" = "--version" ]; then echo "opencode 1.2.12"; exit 0; fi' 'exit 0' > %q
+  chmod +x %q
+  exit 0
+fi
+exit 1
+`, openCodeHomeLog, openCodeBin, openCodeBin)
+	if err := os.WriteFile(openCodeBin, []byte(openCodeScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Seed Grok 0.1.8 script install (`grok update` checks GROK_HOME and stripped npm_config_user_agent)
+	grokBin := filepath.Join(grokBinDir, "grok")
+	grokEnvLog := filepath.Join(homeDir, "grok_env.txt")
+	grokScript := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "grok 0.1.8"
+  exit 0
+fi
+if [ "$1" = "update" ]; then
+  printf 'GROK_HOME=%%s|UA=%%s|ALLOW=%%s' "$GROK_HOME" "$npm_config_user_agent" "$npm_config_allow_scripts" > %q
+  printf '%%s\n' '#!/bin/sh' 'if [ "$1" = "--version" ]; then echo "grok 0.1.9"; exit 0; fi' 'exit 0' > %q
+  chmod +x %q
+  exit 0
+fi
+exit 1
+`, grokEnvLog, grokBin, grokBin)
+	if err := os.WriteFile(grokBin, []byte(grokScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Pi starts NOT installed; custom install command writes pi 0.52.0, and `pi update --self` upgrades to 0.53.0
+	piBin := filepath.Join(piBinDir, "pi")
+	piInstaller := filepath.Join(homeDir, "install-pi.sh")
+	piInstallerScript := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' '#!/bin/sh' \
+  'if [ "$1" = "--version" ]; then echo "pi 0.52.0"; exit 0; fi' \
+  'if [ "$1" = "update" ] && [ "$2" = "--self" ]; then' \
+  '  printf "%%s\n" "#!/bin/sh" "if [ \"\$1\" = \"--version\" ]; then echo \"pi 0.53.0\"; exit 0; fi" "exit 0" > %q' \
+  '  chmod +x %q' \
+  '  exit 0' \
+  'fi' \
+  'exit 0' > %q
+chmod +x %q
+`, piBin, piBin, piBin, piBin)
+	if err := os.WriteFile(piInstaller, []byte(piInstallerScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mock Claude releases + npm registry server
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/claude/latest":
+			_, _ = w.Write([]byte("2.0.80\n"))
+		case "/npm/opencode-ai/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "1.2.12"})
+		case "/npm/@xai-official/grok/latest", "/npm/@xai-official%2Fgrok/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "0.1.9"})
+		case "/npm/@earendil-works/pi-coding-agent/latest", "/npm/@earendil-works%2Fpi-coding-agent/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "0.53.0"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("HOME", homeDir)
+	t.Setenv("npm_config_user_agent", "npm/10.9.0 node/v22.0.0")
+	t.Setenv("PATH", strings.Join([]string{localBin, openCodeBinDir, grokBinDir, piBinDir, "/usr/bin", "/bin"}, ":"))
+
+	svc, err := New(Options{
+		StateDir:          stateDir,
+		PurePATHOnly:      true,
+		ClaudeReleasesURL: srv.URL + "/claude",
+		NPMRegistryURL:    srv.URL + "/npm",
+		ExternalInstallCommands: map[string][]string{
+			EnginePi: {"/bin/sh", piInstaller},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	waitExt := func(driver string, pred func(CodexBinaryState) bool) CodexBinaryState {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		var last CodexBinaryState
+		for time.Now().Before(deadline) {
+			st, err := svc.ExternalCLIBinaryStatus(context.Background(), driver)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last = st
+			if pred(st) {
+				return st
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s state; last=%+v", driver, last)
+		return last
+	}
+
+	// Verify initial detection across all 4 drivers
+	all := svc.ExternalCLIRuntimesStatus(context.Background())
+	if !all[EngineClaude].Installed || all[EngineClaude].Source != BinarySourceNative || all[EngineClaude].InstalledVersion != "2.0.70" {
+		t.Fatalf("unexpected initial Claude state: %+v", all[EngineClaude])
+	}
+	if !all[EngineOpenCode].Installed || all[EngineOpenCode].Source != BinarySourceNative || all[EngineOpenCode].InstalledVersion != "1.2.10" {
+		t.Fatalf("unexpected initial OpenCode state: %+v", all[EngineOpenCode])
+	}
+	if !all[EngineGrok].Installed || all[EngineGrok].InstalledVersion != "0.1.8" {
+		t.Fatalf("unexpected initial Grok state: %+v", all[EngineGrok])
+	}
+	if all[EnginePi].Installed || !all[EnginePi].CanInstallManaged {
+		t.Fatalf("expected Pi uninstalled & installable, got %+v", all[EnginePi])
+	}
+
+	// Check & update Claude Code (2.0.70 -> 2.0.80)
+	chkClaude, err := svc.CheckExternalCLIBinaryUpdates(context.Background(), EngineClaude)
+	if err != nil || !chkClaude.UpdateAvailable || chkClaude.LatestVersion != "2.0.80" || !chkClaude.CanUpdate {
+		t.Fatalf("CheckExternalCLIBinaryUpdates(claude): st=%+v err=%v", chkClaude, err)
+	}
+	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), EngineClaude); err != nil {
+		t.Fatal(err)
+	}
+	waitExt(EngineClaude, func(st CodexBinaryState) bool {
+		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "2.0.80"
+	})
+
+	// Check & update OpenCode 1.x (1.2.10 -> 1.2.12 via opencode-ai feed & HOME preservation)
+	chkOC, err := svc.CheckExternalCLIBinaryUpdates(context.Background(), EngineOpenCode)
+	if err != nil || !chkOC.UpdateAvailable || chkOC.LatestVersion != "1.2.12" {
+		t.Fatalf("CheckExternalCLIBinaryUpdates(opencode): st=%+v err=%v", chkOC, err)
+	}
+	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), EngineOpenCode); err != nil {
+		t.Fatal(err)
+	}
+	waitExt(EngineOpenCode, func(st CodexBinaryState) bool {
+		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "1.2.12"
+	})
+	if gotHome, _ := os.ReadFile(openCodeHomeLog); !sameBinaryPath(string(gotHome), homeDir) {
+		t.Fatalf("expected OpenCode upgrade HOME=%s, got %q", homeDir, string(gotHome))
+	}
+
+	// Check & update Grok (0.1.8 -> 0.1.9 with GROK_HOME and stripped npm_config_user_agent)
+	chkGrok, err := svc.CheckExternalCLIBinaryUpdates(context.Background(), EngineGrok)
+	if err != nil || !chkGrok.UpdateAvailable || chkGrok.LatestVersion != "0.1.9" {
+		t.Fatalf("CheckExternalCLIBinaryUpdates(grok): st=%+v err=%v", chkGrok, err)
+	}
+	if _, err := svc.StartExternalCLIBinaryUpdate(context.Background(), EngineGrok); err != nil {
+		t.Fatal(err)
+	}
+	waitExt(EngineGrok, func(st CodexBinaryState) bool {
+		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.1.9"
+	})
+	realGrokHome := grokHome
+	if r, err := filepath.EvalSymlinks(grokHome); err == nil {
+		realGrokHome = r
+	}
+	wantGrokEnv := fmt.Sprintf("GROK_HOME=%s|UA=|ALLOW=@xai-official/grok", realGrokHome)
+	if gotEnv, _ := os.ReadFile(grokEnvLog); string(gotEnv) != wantGrokEnv && string(gotEnv) != fmt.Sprintf("GROK_HOME=%s|UA=|ALLOW=@xai-official/grok", grokHome) {
+		t.Fatalf("expected Grok update env %q, got %q", wantGrokEnv, string(gotEnv))
+	}
+
+	// Install Pi (0.52.0), then auto-update when idle (`UpdatePolicy == "auto"`) -> 0.53.0!
+	if _, err := svc.StartExternalCLIBinaryInstall(context.Background(), EnginePi); err != nil {
+		t.Fatalf("StartExternalCLIBinaryInstall(pi): %v", err)
+	}
+	waitExt(EnginePi, func(st CodexBinaryState) bool {
+		return st.Phase == BinaryPhaseSucceeded && st.Installed && st.InstalledVersion == "0.52.0"
+	})
+	_ = svc.ConfigureExternalCLISharedPolicy(context.Background(), BinaryUpdatePolicyAuto, 2)
+	_ = svc.MaybeAutoCheckExternalCLIBinaries(context.Background(), true)
+	waitExt(EnginePi, func(st CodexBinaryState) bool {
+		return st.Phase == BinaryPhaseSucceeded && st.InstalledVersion == "0.53.0" && !st.UpdateAvailable
+	})
+}

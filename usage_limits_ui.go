@@ -1,0 +1,653 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/usagesvc"
+	"kong/locales"
+)
+
+func usageCursorWindowDetails(
+	prov usagesvc.ProviderKind,
+	w usagesvc.PoolWindow,
+	winCount int,
+	tx locales.Messages,
+) (string, string) {
+	if prov == usagesvc.ProviderCursor {
+		switch w.ID {
+		case "totalPercentUsed":
+			if winCount == 1 {
+				return tx.UsageLimitsWindowMonthly(), ""
+			}
+			return tx.UsageLimitsCursorOverall(), tx.UsageLimitsCursorOverallDesc()
+		case "autoPercentUsed":
+			return tx.UsageLimitsCursorModels(), tx.UsageLimitsCursorModelsDesc()
+		case "apiPercentUsed":
+			return tx.UsageLimitsCursorOtherModels(), tx.UsageLimitsCursorOtherModelsDesc()
+		}
+	}
+	return usageWindowTitle(w, tx), ""
+}
+
+func usageWindowTitle(w usagesvc.PoolWindow, tx locales.Messages) string {
+	switch w.ID {
+	case "autoPercentUsed":
+		return tx.UsageLimitsCursorModels()
+	case "apiPercentUsed":
+		return tx.UsageLimitsCursorOtherModels()
+	}
+	switch w.PoolKey {
+	case "monthly:individual":
+		return tx.UsageLimitsWindowCredit()
+	}
+	if w.Label != "" && (w.Kind == usagesvc.LimitWindowOther || strings.Contains(w.Label, "·")) {
+		return w.Label
+	}
+	switch w.Kind {
+	case usagesvc.LimitWindowWeekly:
+		return tx.UsageLimitsWindowWeekly()
+	case usagesvc.LimitWindowMonthly:
+		if w.Label == "Monthly credit limit" {
+			return tx.UsageLimitsWindowCredit()
+		}
+		return tx.UsageLimitsWindowMonthly()
+	default:
+		return tx.UsageLimitsWindowSession()
+	}
+}
+
+func usagePaceTextAndColor(pace usagesvc.PaceInfo, p uiPalette, tx locales.Messages) (string, ui.Color) {
+	switch pace.Direction {
+	case usagesvc.PaceAhead:
+		return tx.UsageLimitsPaceAhead(), p.Warning
+	case usagesvc.PaceUnder:
+		return tx.UsageLimitsPaceUnder(), p.Success
+	default:
+		return tx.UsageLimitsPaceOn(), p.Muted
+	}
+}
+
+func usageCreditsBadgeColors(p uiPalette, depleted bool) (bg, fg ui.Color) {
+	if depleted {
+		return p.DangerContainer, p.DangerOnContainer
+	}
+	return p.SuccessContainer, p.SuccessOnContainer
+}
+
+func usageFormatPlanLabel(plan string) string {
+	clean := strings.TrimSpace(plan)
+	if clean == "" {
+		return "—"
+	}
+	switch strings.ToLower(clean) {
+	case "plus":
+		return "ChatGPT Plus"
+	case "pro":
+		return "ChatGPT Pro"
+	case "prolite":
+		return "ChatGPT Pro Lite"
+	case "promax":
+		return "ChatGPT Pro Max"
+	case "free":
+		return "Free"
+	case "go":
+		return "Go"
+	case "team":
+		return "Team"
+	case "business":
+		return "Business"
+	case "enterprise":
+		return "Enterprise"
+	case "edu":
+		return "Edu"
+	case "oauth-personal":
+		return "Google Personal"
+	case "oauth-business":
+		return "Google Cloud"
+	default:
+		return clean
+	}
+}
+
+func (a *app) renderUsageLimitsSection(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tx locales.Messages,
+	compact bool,
+) {
+	pools, loading := a.currentLimitPools()
+	now := a.usage.limitsNow
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	targetIDs := a.usageSelectedHostIDs()
+	if len(targetIDs) == 0 {
+		ui.Box(c).FillWidth().Padding(48, 24).Center().Children(func() {
+			ui.Text(c, tx.UsageEmptyHosts()).FontSize(13).TextColor(p.Muted)
+		})
+		return
+	}
+
+	// Collect per-host error / apiKey hints.
+	var hostErrors []string
+	onlyAPIKey := false
+	for _, sid := range targetIDs {
+		if e := a.usage.limitsErr[sid]; e != "" {
+			hostErrors = append(hostErrors, a.serverLabel(sid)+": "+e)
+		}
+		if snap, ok := a.usage.limits[sid]; ok {
+			for _, acct := range snap.Accounts {
+				if acct.UnavailableReason == "apiKey" {
+					onlyAPIKey = true
+				}
+			}
+			for _, se := range snap.SourceErrors {
+				if msg := strings.TrimSpace(se); msg != "" {
+					hostErrors = append(hostErrors, a.serverLabel(sid)+": "+msg)
+				}
+			}
+		}
+	}
+
+	hasWindows := false
+	for _, pool := range pools {
+		if len(pool.Windows) > 0 || pool.HasCredits {
+			hasWindows = true
+			break
+		}
+	}
+
+	if !hasWindows && loading {
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
+			ui.Box(c).FillWidth().Height(92).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border).Center().Children(func() {
+				renderPixelOrbitSpinner(c, 16, t.Dark, p, a.agentMotionDisabled(c))
+			})
+			ui.Box(c).FillWidth().Height(92).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
+		})
+		return
+	}
+
+	if !hasWindows {
+		card := ui.Column(c.Key("usage-limits-empty")).FillWidth().Padding(28, 24).Gap(10).Radius(13).
+			Background(p.SurfaceRaised).Border(1, p.Border).AlignItems(ui.Center)
+		card.Children(func() {
+			usageIcon.standardView(c, p.Muted)
+			ui.Text(c, tx.UsageLimitsEmptyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+			body := tx.UsageLimitsEmptyBody()
+			if onlyAPIKey {
+				body = tx.UsageLimitsApiKeyNote()
+			}
+			ui.Text(c, body).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(460)
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				settingsButton(c, "usage-limits-switch-cost", p, tx.UsageLimitsSwitchToCost()).OnClick(func() {
+					a.selectUsageMetric("cost")
+				})
+				settingsButton(c, "usage-limits-hubs", p, tx.UsageHubsMenu()).OnClick(func() {
+					a.openUsageLimitSourcesDialog("")
+				})
+			})
+		})
+		if len(hostErrors) > 0 {
+			ui.Column(c).FillWidth().Margin(12, 0, 0, 0).Padding(10, 12).Radius(10).
+				Background(p.WarningContainer).Border(1, p.Warning.Alpha(0.35)).Gap(4).Children(func() {
+				for _, msg := range hostErrors {
+					ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer)
+				}
+			})
+		}
+		return
+	}
+
+	ui.Column(c.Key("usage-limits-pools")).FillWidth().Gap(20).Children(func() {
+		if a.usage.redeemErr != "" {
+			ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
+				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Text(c, a.usage.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0)
+				cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
+				if cls.Hovered() {
+					cls.Background(p.Hover)
+				}
+				cls.Children(func() { closeIcon.standardView(c, p.DangerOnContainer) })
+				cls.OnClick(func() { a.usage.redeemErr = "" })
+			})
+		} else if a.usage.redeemStatus != "" {
+			ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
+				Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Text(c, a.usage.redeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
+				cls := ui.ButtonBase(c.Key("usage-redeem-status-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
+				if cls.Hovered() {
+					cls.Background(p.Hover)
+				}
+				cls.Children(func() { closeIcon.standardView(c, p.AccentOnContainer) })
+				cls.OnClick(func() { a.usage.redeemStatus = "" })
+			})
+		}
+		var allErrors []string
+		allErrors = append(allErrors, hostErrors...)
+
+		for _, pool := range pools {
+			allErrors = append(allErrors, pool.Errors...)
+			if len(pool.Windows) == 0 && !pool.HasCredits {
+				continue
+			}
+			prov := pool.Driver
+			provColor := usageProviderSeriesColor(t, p, prov)
+
+			ui.Column(c.Key("pool-"+string(prov))).FillWidth().Gap(10).Children(func() {
+				// Provider section header
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					usageProviderIcon(prov).standardView(c, provColor)
+					ui.Text(c, usageProviderDisplayName(prov)).FontSize(14).FontWeight(600).TextColor(p.Text)
+					ui.Box(c).Grow(1)
+					if pool.HasCredits && (len(pool.Accounts) > 1 || len(pool.Windows) == 0) {
+						depleted := pool.TotalCreditsBalance == "0" && !pool.CreditsUnlimited
+						bg, fg := usageCreditsBadgeColors(p, depleted)
+						badgeTxt := tx.UsageLimitsCreditsBadge(pool.TotalCreditsBalance)
+						if pool.CreditsUnlimited {
+							badgeTxt = tx.UsageLimitsCreditsUnlimitedBadge()
+						}
+						ui.Box(c).Padding(2, 7).Radius(5).Background(bg).Children(func() {
+							ui.Text(c, badgeTxt).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
+						})
+					}
+					if pool.HasChatGPTSharing {
+						services := c.Services()
+						btn := ui.ButtonBase(c.Key("pool-chatgpt-usage-"+string(prov))).
+							Height(24).Padding(0, 8).Radius(6).Gap(5).AlignItems(ui.Center).
+							Label(tx.UsageManageChatGPT())
+						if btn.Hovered() {
+							btn.Background(p.Hover)
+						}
+						btn.Children(func() {
+							ui.Text(c, tx.UsageManageChatGPT()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+							externalOpenIcon.standardView(c, p.Muted)
+						})
+						btn.OnClick(func() {
+							services.OpenURL("https://chatgpt.com/#settings/Usage")
+						})
+					}
+				})
+
+				// Pool window cards
+				for _, win := range pool.Windows {
+					a.renderPoolWindowCard(c, t, p, tx, prov, win, len(pool.Windows), now, compact)
+				}
+			})
+		}
+
+		if len(allErrors) > 0 {
+			ui.Column(c.Key("usage-limits-errors")).FillWidth().Padding(10, 12).Radius(10).
+				Background(p.WarningContainer).Border(1, p.Warning.Alpha(0.35)).Gap(4).Children(func() {
+				for _, msg := range allErrors {
+					ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer)
+				}
+			})
+		}
+	})
+}
+
+func (a *app) renderPoolWindowCard(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tx locales.Messages,
+	prov usagesvc.ProviderKind,
+	win usagesvc.PoolWindow,
+	winCount int,
+	now time.Time,
+	compact bool,
+) {
+	card := ui.Column(c.Key("pool-win-"+string(prov)+"-"+win.PoolKey)).FillWidth().
+		Padding(14, 16).Gap(12).Radius(13).Background(p.SurfaceRaised).Border(1, p.Border)
+
+	winTitle, winDesc := usageCursorWindowDetails(prov, win, winCount, tx)
+
+	renderSummary := func() {
+		ui.Column(c).MinWidth(168).Shrink(0).Gap(4).Children(func() {
+			ui.Text(c, winTitle).FontSize(12).FontWeight(500).TextColor(p.Muted).SingleLine()
+			if winDesc != "" {
+				ui.Text(c, winDesc).FontSize(11).TextColor(p.Muted).MaxWidth(220)
+			}
+			remStr := fmt.Sprintf("%d", win.RemainingPercent)
+			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
+				ui.Text(c, tx.UsageLimitsRemaining(remStr)).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+			})
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				if win.Pace.Valid {
+					paceTxt, paceCol := usagePaceTextAndColor(win.Pace, p, tx)
+					ui.Text(c, paceTxt).FontSize(11.5).TextColor(paceCol).SingleLine()
+				}
+				if len(win.Segments) > 1 && win.NextRefillAt != "" && win.NextRefillPct > 0 {
+					if rt, err := time.Parse(time.RFC3339, win.NextRefillAt); err == nil {
+						rem := rt.Sub(now)
+						if rem > 0 {
+							refillTxt := tx.UsageLimitsNextRefill(fmt.Sprintf("%d", win.NextRefillPct), usagesvc.FormatCompactDuration(rem))
+							ui.Text(c, refillTxt).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+						}
+					}
+				}
+			})
+		})
+	}
+
+	renderBar := func() {
+		multi := len(win.Segments) > 1
+		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			for idx, seg := range win.Segments {
+				segKey := string(prov) + "|" + win.PoolKey + "|" + seg.AccountKey + "|" + fmt.Sprintf("%d", idx)
+				a.renderPoolSegment(c, t, p, tx, prov, win, seg, segKey, multi, now)
+			}
+		})
+	}
+
+	card.Children(func() {
+		if compact {
+			renderSummary()
+			renderBar()
+		} else {
+			ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Center).Children(func() {
+				renderSummary()
+				renderBar()
+			})
+		}
+	})
+}
+
+func (a *app) renderPoolSegment(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tx locales.Messages,
+	prov usagesvc.ProviderKind,
+	win usagesvc.PoolWindow,
+	seg usagesvc.PoolSegment,
+	segKey string,
+	multi bool,
+	now time.Time,
+) {
+	if seg.ZeroSpendCap {
+		ui.Box(c.Key("seg-"+segKey)).Grow(1).MinWidth(0).Height(32).Radius(8).
+			Border(1, p.BorderStrong).Center().Children(func() {
+			ui.Text(c, tx.UsageLimitsZeroCap()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+		})
+		return
+	}
+
+	barColor := usageProviderSeriesColor(t, p, prov)
+	if prov == usagesvc.ProviderCodex {
+		barColor = p.Accent
+	}
+	fillAlpha := float32(0.24)
+	if !t.Dark {
+		fillAlpha = 0.22
+	}
+	if multi {
+		fillAlpha = 0.28
+	}
+
+	var creditsBadgeTxt string
+	if usagesvc.HasDisplayableCredits(seg.Credits) {
+		if seg.Credits.Unlimited {
+			creditsBadgeTxt = tx.UsageLimitsCreditsUnlimitedBadge()
+		} else if multi {
+			creditsBadgeTxt = tx.UsageLimitsCreditsBadgeCompact(usagesvc.FormatCreditsBalance(seg.Credits.Balance))
+		} else {
+			creditsBadgeTxt = tx.UsageLimitsCreditsBadge(usagesvc.FormatCreditsBalance(seg.Credits.Balance))
+		}
+	}
+	labelParts := []string{}
+	if seg.Email != "" {
+		labelParts = append(labelParts, seg.Email)
+	}
+	labelParts = append(labelParts, fmt.Sprintf("%d%%", seg.RemainingPercent))
+	if creditsBadgeTxt != "" {
+		labelParts = append(labelParts, creditsBadgeTxt)
+	}
+
+	isActive := a.usage.limitPopoverOpen && a.usage.activeSegKey == segKey
+	btn := ui.ButtonBase(c.Key("seg-"+segKey)).Grow(1).MinWidth(0).Height(32).Radius(8).Clip().
+		Label(strings.Join(labelParts, " "))
+	trackBg := p.SurfaceSubtle
+	borderCol := p.Border
+	if btn.Hovered() || isActive {
+		borderCol = p.BorderStrong
+	}
+	btn.Background(trackBg).Border(1, borderCol)
+
+	btn.Draw(func(pt *ui.Painter, r ui.Rect) {
+		if r.W <= 2 || r.H <= 2 {
+			return
+		}
+		remFrac := float32(max(0, min(100, seg.RemainingPercent))) / 100.0
+		fillW := r.W * remFrac
+
+		pacePct := -1
+		if seg.Pace.Valid && r.W >= 24 {
+			pacePct = seg.Pace.PaceRemainingPercent
+		}
+		paceX := float32(-1)
+		if pacePct >= 0 {
+			paceX = r.X + r.W*(float32(pacePct)/100.0)
+			paceX = max(r.X+4, min(r.X+r.W-4, paceX))
+		}
+
+		// Clip fill around a 6pt transparent notch centered at paceX (T3 Code pace gap)
+		paintFillRect := func(rect ui.Rect, col ui.Color) {
+			if rect.W <= 0 {
+				return
+			}
+			if paceX < 0 {
+				pt.Fill(rect, col, 0)
+				return
+			}
+			gapLeft := paceX - 3
+			gapRight := paceX + 3
+			if rect.X < gapLeft {
+				w := min(rect.X+rect.W, gapLeft) - rect.X
+				if w > 0 {
+					pt.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: w, H: rect.H}, col, 0)
+				}
+			}
+			if rect.X+rect.W > gapRight {
+				sx := max(rect.X, gapRight)
+				w := rect.X + rect.W - sx
+				if w > 0 {
+					pt.Fill(ui.Rect{X: sx, Y: rect.Y, W: w, H: rect.H}, col, 0)
+				}
+			}
+		}
+
+		// Weekly-exhausted session refill hatch preview
+		if seg.RemainingPercent == 0 && seg.RefillPercent > 0 {
+			hatchCol := barColor.Alpha(0.14)
+			pt.Clip(r, 8, func() {
+				for hx := r.X - r.H; hx < r.X+r.W+r.H; hx += 8 {
+					path := (&ui.Path{}).MoveTo(hx, r.Y+r.H).LineTo(hx+r.H, r.Y)
+					pt.StrokePath(path, 2.5, hatchCol)
+				}
+			})
+		}
+
+		if fillW > 0 {
+			paintFillRect(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor.Alpha(fillAlpha))
+		}
+
+		if paceX >= 0 {
+			pt.Fill(ui.Rect{X: paceX - 1, Y: r.Y + 3, W: 2, H: r.H - 6}, p.Text.Alpha(0.85), 1)
+		}
+	})
+
+	btn.Children(func() {
+		ui.Row(c).Fill().Padding(0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			nameText := seg.ServerLabel
+			if seg.Email != "" {
+				if a.usage.revealedEmails[seg.Email] {
+					nameText = seg.Email
+				} else {
+					nameText = usagesvc.MaskEmail(seg.Email)
+				}
+			}
+			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+				ui.Text(c, nameText).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(1)
+				if multi {
+					ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+				}
+			})
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if creditsBadgeTxt != "" {
+					bg, fg := usageCreditsBadgeColors(p, usagesvc.IsDepletedCredits(seg.Credits))
+					ui.Box(c).Padding(1, 6).Radius(4).Background(bg).Children(func() {
+						ui.Text(c, creditsBadgeTxt).
+							FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
+					})
+				}
+				if seg.ResetCredits != nil && seg.ResetCredits.AvailableCount > 0 {
+					ui.Box(c).Padding(1, 5).Radius(4).Background(p.AccentContainer).Children(func() {
+						ui.Text(c, fmt.Sprintf("↻%d", seg.ResetCredits.AvailableCount)).
+							FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(p.AccentOnContainer).SingleLine()
+					})
+				}
+				if seg.ResetsAt != "" {
+					if rt, err := time.Parse(time.RFC3339, seg.ResetsAt); err == nil {
+						rem := rt.Sub(now)
+						durTxt := usagesvc.FormatCompactDuration(rem)
+						if rem <= 0 {
+							durTxt = "0m"
+						}
+						ui.Box(c).Padding(1, 5).Radius(4).Background(trackBg.Alpha(0.88)).Children(func() {
+							ui.Text(c, "↻ "+durTxt).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+						})
+					}
+				}
+			})
+		})
+	})
+
+	btn.OnClick(func() {
+		if a.usage.limitPopoverOpen && a.usage.activeSegKey == segKey {
+			a.usage.limitPopoverOpen = false
+			a.usage.activeSegKey = ""
+		} else {
+			a.usage.activeSegKey = segKey
+			a.usage.limitPopoverOpen = true
+		}
+	})
+
+	if isActive {
+		specs := a.agentSurfaces(t, p)
+		phonePopoverOrSheet(c, "usage-limit-sheet-"+segKey, btn, &a.usage.limitPopoverOpen, usageWindowTitle(win, tx),
+			specs.PopoverBg, specs.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
+				if !sheet {
+					panel.Width(286).Padding(12, 14).Gap(8).Radius(10).
+						Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
+						Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.24))
+				}
+				ui.Column(c).FillWidth().Gap(7).Children(func() {
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, usageWindowTitle(win, tx)).FontSize(12.5).FontWeight(600).TextColor(p.Text)
+						ui.Text(c, tx.UsageLimitsRemaining(fmt.Sprintf("%d", seg.RemainingPercent))).
+							FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text)
+					})
+					detailRow := func(label, value string) {
+						ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).Children(func() {
+							ui.Text(c, label).FontSize(11.5).TextColor(p.Muted)
+							ui.Text(c, value).FontSize(11.5).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+						})
+					}
+					if seg.Email != "" {
+						shownEmail := usagesvc.MaskEmail(seg.Email)
+						if a.usage.revealedEmails[seg.Email] {
+							shownEmail = seg.Email
+						}
+						emailBtn := ui.ButtonBase(c.Key("reveal-email-"+segKey)).FillWidth().Padding(4, 6).Radius(6).
+							Tooltip(tx.UsageLimitsRevealEmail()).Label(tx.UsageLimitsAccountLabel())
+						if emailBtn.Hovered() {
+							emailBtn.Background(p.Hover)
+						}
+						emailBtn.Children(func() {
+							ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).Children(func() {
+								ui.Text(c, tx.UsageLimitsAccountLabel()).FontSize(11.5).TextColor(p.Muted)
+								ui.Text(c, shownEmail).FontSize(11.5).TextColor(p.Text).SingleLine()
+							})
+						})
+						emailBtn.OnClick(func() {
+							a.usage.revealedEmails[seg.Email] = !a.usage.revealedEmails[seg.Email]
+						})
+					}
+					detailRow(tx.UsageLimitsHostLabel(), seg.ServerLabel)
+					if seg.SourceLabel != "" {
+						detailRow(tx.UsageLimitsViaLabel(), seg.SourceLabel)
+					}
+					planVal := seg.PlanType
+					if planVal == "" {
+						planVal = seg.AuthMode
+					}
+					detailRow(tx.UsageLimitsPlanLabel(), usageFormatPlanLabel(planVal))
+					if seg.ResetsAt != "" {
+						countdown := usageResetCountdownText(seg.ResetsAt, now, tx)
+						exact := usageFormatDateTimeShort(seg.ResetsAt, tx)
+						val := exact
+						if countdown != "" {
+							val = countdown + " · " + exact
+						}
+						detailRow(tx.UsageLimitsResetsLabel(), val)
+					}
+					if seg.Pace.Valid {
+						paceTxt, _ := usagePaceTextAndColor(seg.Pace, p, tx)
+						detailRow(tx.UsageLimitsEvenPaceLabel(), fmt.Sprintf("%d%% · %s", seg.Pace.PaceRemainingPercent, paceTxt))
+					}
+					if usagesvc.HasDisplayableCredits(seg.Credits) {
+						val := usagesvc.FormatCreditsBalance(seg.Credits.Balance)
+						if seg.Credits.Unlimited {
+							val = tx.UsageLimitsCreditsUnlimited()
+						}
+						detailRow(tx.UsageLimitsCreditsLabel(), val)
+					}
+					if seg.ResetCredits != nil {
+						detailRow(tx.UsageLimitsResetCredits(), fmt.Sprintf("%d", seg.ResetCredits.AvailableCount))
+						if seg.ResetCredits.AvailableCount > 0 && seg.Redeemable {
+							renderedOpt := false
+							if len(seg.ResetCredits.Options) > 0 {
+								ui.Column(c).FillWidth().Gap(6).Margin(2, 0, 0, 0).Children(func() {
+									for _, opt := range seg.ResetCredits.Options {
+										if opt.AvailableCount <= 0 {
+											continue
+										}
+										renderedOpt = true
+										optCopy := opt
+										segCopy := seg
+										lbl := optCopy.Label
+										if lbl == "" {
+											lbl = optCopy.CreditID
+										}
+										btnLabel := tx.UsageLimitsRedeemLeft(lbl, optCopy.AvailableCount)
+										settingsButton(c, "usage-redeem-"+segKey+"-"+optCopy.CreditID, p, btnLabel).
+											FillWidth().Disabled(a.usage.redeemBusy).OnClick(func() {
+											a.usage.limitPopoverOpen = false
+											a.openUsageRedeemDialog(segCopy.ServerID, prov, segCopy, &optCopy)
+										})
+									}
+								})
+							}
+							if !renderedOpt {
+								segCopy := seg
+								ui.Box(c).FillWidth().Margin(2, 0, 0, 0).Children(func() {
+									settingsButton(c, "usage-redeem-"+segKey, p, tx.UsageLimitsUseReset()).
+										FillWidth().Disabled(a.usage.redeemBusy).OnClick(func() {
+										a.usage.limitPopoverOpen = false
+										a.openUsageRedeemDialog(segCopy.ServerID, prov, segCopy, nil)
+									})
+								})
+							}
+						}
+					}
+				})
+			})
+	}
+}

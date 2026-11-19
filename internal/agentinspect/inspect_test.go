@@ -1,0 +1,204 @@
+package agentinspect
+
+import (
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"kong/internal/creation"
+)
+
+func TestConfigSnapshotAndPreferenceValues(t *testing.T) {
+	stateDir := t.TempDir()
+	root := filepath.Join(stateDir, "creation")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := `{
+  "v": 1,
+  "generated_at": "2026-11-17T00:00:00Z",
+  "compact": {"v": 1, "categories": []},
+  "settings": [
+    {"key": "interface.language", "category": "interface", "title": "Language", "summary": "Interface language.", "type": "enum", "apply": "live", "risk": "safe", "reversible": true, "keywords": ["locale"]},
+    {"key": "developer.enabled", "category": "logs", "title": "Diagnostic logging", "summary": "Collect diagnostics.", "type": "bool", "apply": "live", "risk": "sensitive", "reversible": true}
+  ]
+}`
+	if err := os.WriteFile(filepath.Join(root, "config-meta.json"), []byte(snapshot), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "preferences.json"), []byte(`{"interface":{"language":"zh-Hans"},"developer":{"enabled":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := loadConfigSnapshot(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setting, ok := findConfigSetting(loaded, "developer.enabled")
+	if !ok || setting.Category != "logs" {
+		t.Fatalf("unexpected setting: %+v ok=%v", setting, ok)
+	}
+	values, err := loadPreferenceValues(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["interface.language"] != "zh-Hans" || values["developer.enabled"] != true {
+		t.Fatalf("unexpected flattened values: %+v", values)
+	}
+}
+
+func TestConfigSnapshotMissingIsExplained(t *testing.T) {
+	_, err := loadConfigSnapshot(t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "launch Kong once") {
+		t.Fatalf("expected a launch hint, got %v", err)
+	}
+}
+
+func TestLogTailGzipAndRedaction(t *testing.T) {
+	stateDir := t.TempDir()
+	diagnostics := filepath.Join(stateDir, "diagnostics")
+	if err := os.MkdirAll(diagnostics, 0700); err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(diagnostics, "client.log")
+	lines := []string{
+		`{"ts":"2026-11-17T00:00:00Z","event":"started"}`,
+		fmt.Sprintf(`{"ts":"2026-11-17T00:00:01Z","event":"error","error":"failed to read %s with token=abcdef"}`, filepath.Join(home, "Kong")),
+	}
+	if err := os.WriteFile(active, []byte(strings.Join(lines, "\n")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rotated := filepath.Join(diagnostics, "client.log-1.log.gz")
+	f, err := os.Create(rotated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	if _, err := gz.Write([]byte(`{"event":"rotated"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got := tailSource(stateDir, "client", 10)
+	if len(got) != 3 || !strings.Contains(strings.Join(got, "\n"), "rotated") {
+		t.Fatalf("unexpected tail: %v", got)
+	}
+	redacted := redactedLines(got)
+	joined := strings.Join(redacted, "\n")
+	if strings.Contains(joined, "/Users/example") || strings.Contains(joined, "abcdef") {
+		t.Fatalf("tail leaked sensitive text: %s", joined)
+	}
+	if !strings.Contains(joined, "~/Kong") {
+		t.Fatalf("expected home path shortened: %s", joined)
+	}
+}
+
+func TestLogFilesAndListMetadata(t *testing.T) {
+	stateDir := t.TempDir()
+	for _, dir := range []string{"diagnostics", "diagnostics/builds", "servers"} {
+		if err := os.MkdirAll(filepath.Join(stateDir, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{
+		"diagnostics/client.log",
+		"diagnostics/builds/b-1.log",
+		"servers/abc.log",
+	} {
+		if err := os.WriteFile(filepath.Join(stateDir, path), []byte("line\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := logFilesForSource(stateDir, "all")
+	if len(files) != 3 {
+		t.Fatalf("expected 3 log files, got %+v", files)
+	}
+	summaries := logFileSummaries(stateDir, files)
+	for _, summary := range summaries {
+		if strings.HasPrefix(summary["file"].(string), "/") {
+			t.Fatalf("log summary leaked an absolute path: %+v", summary)
+		}
+	}
+}
+
+func TestStoreDecodeAndFilter(t *testing.T) {
+	stateDir := t.TempDir()
+	store := `{
+  "version": 1,
+  "revision": 7,
+  "projects": [{"id":"p1","name":"Kong","root_path":"/Users/example/Kong","created_at":1,"updated_at":2}],
+  "sessions": [
+    {"id":"s1","project_id":"p1","title":"Fix the login","status":"idle","updated_at":2},
+    {"id":"s2","project_id":"p1","title":"Archived","status":"archived","archived_at":3,"updated_at":3}
+  ]
+}`
+	if err := os.WriteFile(filepath.Join(stateDir, "agent_store.json"), []byte(store), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var disk storeDisk
+	if err := readJSONBounded(filepath.Join(stateDir, "agent_store.json"), maxStoreBytes, &disk); err != nil {
+		t.Fatal(err)
+	}
+	if len(disk.Projects) != 1 || len(disk.Sessions) != 2 {
+		t.Fatalf("unexpected store decode: %+v", disk)
+	}
+}
+
+func TestRedactValueHandlesStructs(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	redacted := redactValue(creation.ResolvedToolchain{Dir: filepath.Join(home, "Kong", "toolchain"), Ready: true})
+	m, ok := redacted.(map[string]any)
+	if !ok {
+		t.Fatalf("expected a JSON-shaped map, got %T", redacted)
+	}
+	if dir, _ := m["dir"].(string); strings.Contains(dir, home) {
+		t.Fatalf("toolchain path leaked: %+v", m)
+	}
+}
+
+func TestErrorLogEntryIgnoresTestFailures(t *testing.T) {
+	if _, ok := errorLogEntry("server", "--- FAIL: TestThing/error0.99 (0.00s)"); ok {
+		t.Fatal("test failure line should not be treated as an app error")
+	}
+	if entry, ok := errorLogEntry("client", `{"ts":"2026-11-17T00:00:00Z","event":"error","error":"failed to connect"}`); !ok || entry["error"] != "failed to connect" {
+		t.Fatalf("expected structured error entry, got %+v ok=%v", entry, ok)
+	}
+	if _, ok := errorLogEntry("server", "panic: runtime error: index out of range"); !ok {
+		t.Fatal("panic line should be an error")
+	}
+}
+
+func TestRunRejectsUnknownSubject(t *testing.T) {
+	err := Run(context.Background(), []string{"not-a-subject"})
+	if !errors.Is(err, ErrUsage) {
+		t.Fatalf("Run unknown subject = %v, want ErrUsage", err)
+	}
+}
+
+func TestReadJSONBoundedRejectsOversize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.json")
+	if err := os.WriteFile(path, []byte(`{"a":"`+strings.Repeat("x", 64)+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var dst map[string]any
+	if err := readJSONBounded(path, 16, &dst); err == nil {
+		t.Fatal("expected an oversize error")
+	}
+}

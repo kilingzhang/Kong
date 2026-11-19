@@ -1,0 +1,349 @@
+package main
+
+import (
+	"fmt"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"kong/internal/agentsvc"
+)
+
+func TestFormatAgentWorkDuration(t *testing.T) {
+	cases := []struct {
+		ms   int64
+		want string
+	}{
+		{0, ""},
+		{120, "1s"},
+		{59_400, "59s"},
+		{60_000, "1m 00s"},
+		{743_000, "12m 23s"},
+		{3_600_000, "1h 00m"},
+		{5_430_000, "1h 30m"},
+	}
+	for _, tc := range cases {
+		if got := formatAgentWorkDuration(tc.ms); got != tc.want {
+			t.Fatalf("formatCodexWorkDuration(%d) = %q, want %q", tc.ms, got, tc.want)
+		}
+	}
+}
+
+func TestFormatAgentSentTime(t *testing.T) {
+	now := time.Date(2026, 11, 16, 18, 30, 0, 0, time.Local)
+	today := time.Date(2026, 11, 16, 9, 5, 0, 0, time.Local)
+	earlier := time.Date(2026, 11, 2, 9, 5, 0, 0, time.Local)
+	lastYear := time.Date(2025, 12, 31, 23, 59, 0, 0, time.Local)
+	if got := formatAgentSentTime(today.UnixMilli(), now); got != "09:05" {
+		t.Fatalf("same-day time = %q, want 09:05", got)
+	}
+	if got := formatAgentSentTime(earlier.UnixMilli(), now); got != "11-02 09:05" {
+		t.Fatalf("same-year time = %q, want 11-02 09:05", got)
+	}
+	if got := formatAgentSentTime(lastYear.UnixMilli(), now); got != "2025-12-31 23:59" {
+		t.Fatalf("prior-year time = %q, want 2025-12-31 23:59", got)
+	}
+	if got := formatAgentSentTime(0, now); got != "" {
+		t.Fatalf("missing time = %q, want empty", got)
+	}
+}
+
+func TestAgentTurnWorkedMsFor(t *testing.T) {
+	now := time.Now()
+	sv := &agentSessionView{
+		status:         "idle",
+		turnDurationMs: map[string]int64{"t1": 95_000},
+		activeTurnID:   "",
+	}
+	item := &agentRenderItem{TurnID: "t1", SentAtMs: now.Add(-2 * time.Minute).UnixMilli()}
+	if got, live := agentTurnWorkedMsFor(sv, item, now); got != 95_000 || live {
+		t.Fatalf("completed turn = (%d, %t), want (95000, false)", got, live)
+	}
+
+	sv.status = "running"
+	sv.activeTurnID = "t2"
+	running := &agentRenderItem{TurnID: "t2", SentAtMs: now.Add(-3 * time.Second).UnixMilli()}
+	if got, live := agentTurnWorkedMsFor(sv, running, now); got < 2_500 || got > 3_500 || !live {
+		t.Fatalf("running turn = (%d, %t), want live elapsed near 3000ms", got, live)
+	}
+
+	// Mid-turn guidance shares the turn ID; the live clock must count from the
+	// message that started the turn, not from the guidance itself.
+	sv.items = []*agentRenderItem{
+		{Kind: "user", TurnID: "t2", SentAtMs: now.Add(-90 * time.Second).UnixMilli()},
+		{Kind: "user", TurnID: "t2", Phase: "steer", SentAtMs: now.Add(-10 * time.Second).UnixMilli()},
+	}
+	steer := &agentRenderItem{TurnID: "t2", Kind: "user", Phase: "steer", SentAtMs: now.Add(-10 * time.Second).UnixMilli()}
+	if got, live := agentTurnWorkedMsFor(sv, steer, now); got < 89_000 || got > 91_000 || !live {
+		t.Fatalf("steer item elapsed = (%d, %t), want elapsed from turn start near 90000ms", got, live)
+	}
+
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	sv.items = []*agentRenderItem{
+		{TurnID: "t3", DurationMs: 1_200},
+		{TurnID: "t3", DurationMs: 800},
+	}
+	fallback := &agentRenderItem{TurnID: "t3"}
+	if got, live := agentTurnWorkedMsFor(sv, fallback, now); got != 2_000 || live {
+		t.Fatalf("fallback sum = (%d, %t), want (2000, false)", got, live)
+	}
+}
+
+func TestAgentUserMetaWorkedMsForSkipsSteer(t *testing.T) {
+	now := time.Now()
+	sv := &agentSessionView{
+		status:       "running",
+		activeTurnID: "t1",
+		items: []*agentRenderItem{
+			{Kind: "user", TurnID: "t1", SentAtMs: now.Add(-60 * time.Second).UnixMilli()},
+			{Kind: "user", TurnID: "t1", Phase: "steer", SentAtMs: now.Add(-5 * time.Second).UnixMilli()},
+		},
+	}
+	steer := &agentRenderItem{Kind: "user", TurnID: "t1", Phase: "steer", SentAtMs: now.Add(-5 * time.Second).UnixMilli()}
+	if got, live := agentUserMetaWorkedMsFor(sv, steer, now); got != 0 || live {
+		t.Fatalf("steer bubble worked = (%d, %t), want no timer", got, live)
+	}
+	start := &agentRenderItem{Kind: "user", TurnID: "t1", SentAtMs: now.Add(-60 * time.Second).UnixMilli()}
+	if got, live := agentUserMetaWorkedMsFor(sv, start, now); got < 59_000 || got > 61_000 || !live {
+		t.Fatalf("turn start worked = (%d, %t), want live elapsed near 60000ms", got, live)
+	}
+
+	// A steer that fell back to starting a fresh turn owns that turn's timer.
+	sv.status = "running"
+	sv.activeTurnID = "t2"
+	freshSteer := &agentRenderItem{Kind: "user", TurnID: "t2", Phase: "steer", SentAtMs: now.Add(-4 * time.Second).UnixMilli()}
+	if got, live := agentUserMetaWorkedMsFor(sv, freshSteer, now); got < 3_500 || got > 4_500 || !live {
+		t.Fatalf("steer-owned turn worked = (%d, %t), want live elapsed near 4000ms", got, live)
+	}
+}
+
+func TestAnalyzeAgentTurnTraceSkipsTurnDurationForSteeredTurn(t *testing.T) {
+	now := time.Now()
+	items := []*agentRenderItem{
+		{ID: "u1", Kind: "user", TurnID: "t1", SentAtMs: now.Add(-90 * time.Second).UnixMilli()},
+		{ID: "c1", Kind: "command", TurnID: "t1", Command: "ls", Completed: true, Status: "completed"},
+		{ID: "u2", Kind: "user", TurnID: "t1", Phase: "steer", SentAtMs: now.Add(-10 * time.Second).UnixMilli()},
+		{ID: "c2", Kind: "command", TurnID: "t1", Command: "pwd", Completed: true, Status: "completed"},
+	}
+	sv := &agentSessionView{
+		turnDurationMs: map[string]int64{"t1": 95_000},
+		items:          items,
+	}
+	for _, idx := range []int{1, 3} {
+		seg := agentTurnSegment{turnID: "t1", traceItems: []*agentRenderItem{items[idx]}}
+		if sum := analyzeAgentTurnTrace(sv, seg); sum.traceDurMs != 0 {
+			t.Fatalf("segment %d borrowed the steered turn's total duration: %d", idx, sum.traceDurMs)
+		}
+	}
+	// Without guidance the same fallback is still valid for a plain turn.
+	sv.items = items[:2]
+	seg := agentTurnSegment{turnID: "t1", traceItems: []*agentRenderItem{items[1]}}
+	if sum := analyzeAgentTurnTrace(sv, seg); sum.traceDurMs != 95_000 {
+		t.Fatalf("plain turn fallback = %d, want 95000", sum.traceDurMs)
+	}
+}
+
+func TestAgentIsMidTurnSteer(t *testing.T) {
+	start := &agentRenderItem{ID: "u1", Kind: "user", TurnID: "t1"}
+	steer := &agentRenderItem{ID: "u2", Kind: "user", TurnID: "t1", Phase: "steer"}
+	sv := &agentSessionView{items: []*agentRenderItem{start, steer}}
+	if !agentIsMidTurnSteer(sv, steer) {
+		t.Fatal("guidance folded into a running turn must count as mid-turn")
+	}
+	if agentIsMidTurnSteer(sv, start) {
+		t.Fatal("the turn's starting message is not mid-turn guidance")
+	}
+	fresh := &agentRenderItem{ID: "u3", Kind: "user", TurnID: "t2", Phase: "steer"}
+	if agentIsMidTurnSteer(sv, fresh) {
+		t.Fatal("guidance that started its own turn must not count as mid-turn")
+	}
+
+	// A steer-phase message can itself start a turn (steer fell back to a new
+	// turn); guidance after it still belongs to that turn.
+	fallbackStart := &agentRenderItem{ID: "u4", Kind: "user", TurnID: "t3", Phase: "steer"}
+	fallbackSteer := &agentRenderItem{ID: "u5", Kind: "user", TurnID: "t3", Phase: "steer"}
+	sv.items = []*agentRenderItem{fallbackStart, fallbackSteer}
+	if agentIsMidTurnSteer(sv, fallbackStart) {
+		t.Fatal("the first message of a turn is its start even when phase says steer")
+	}
+	if !agentIsMidTurnSteer(sv, fallbackSteer) {
+		t.Fatal("later guidance in the same turn must count as mid-turn")
+	}
+
+	// Optimistic guidance has no turn ID until the server answers; it already
+	// belongs to the running turn and must not start a clock of its own.
+	sv.status = "running"
+	pending := &agentRenderItem{ID: "u6", Kind: "user", Phase: "steer"}
+	if !agentIsMidTurnSteer(sv, pending) {
+		t.Fatal("optimistic guidance without a turn ID belongs to the running turn")
+	}
+	sv.status = "idle"
+	if agentIsMidTurnSteer(sv, pending) {
+		t.Fatal("an unknown-turn steer outside a running turn is not mid-turn")
+	}
+}
+
+func TestAgentTurnEndMsFor(t *testing.T) {
+	sv := &agentSessionView{
+		turnCompletedAtMs: map[string]int64{"t1": 5_000},
+		turnDurationMs:    map[string]int64{"t2": 2_000},
+		items: []*agentRenderItem{
+			{ID: "u2", Kind: "user", TurnID: "t2", SentAtMs: 1_000},
+			{TurnID: "t2", DurationMs: 500},
+		},
+	}
+	if got := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t1"}); got != 5_000 {
+		t.Fatalf("recorded completion = %d, want 5000", got)
+	}
+	if got := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t2"}); got != 3_000 {
+		t.Fatalf("start plus duration = %d, want 3000", got)
+	}
+	sv.turnDurationMs = map[string]int64{}
+	if got := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t2"}); got != 1_500 {
+		t.Fatalf("start plus summed item duration = %d, want 1500", got)
+	}
+}
+
+func TestAgentRollbackConfirmHandlesManyFilesLazily(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("rollback-100", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Rollback 100", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	sv := a.agent.ensureSessionView(sess.ID)
+	user := &agentRenderItem{
+		ID: "u-100", TurnID: "turn-100", Kind: "user", Text: "change 100 files",
+		Status: "completed", Completed: true, SentAtMs: time.Now().UnixMilli(),
+	}
+	sv.items = []*agentRenderItem{user}
+	for i := 0; i < 100; i++ {
+		sv.items = append(sv.items, &agentRenderItem{
+			ID: fmt.Sprintf("fc-%03d", i), TurnID: "turn-100", Kind: "file_change",
+			Status: "completed", Completed: true,
+			Changes: []agentsvc.FileChangeMeta{{
+				Path: fmt.Sprintf("/tmp/rollback100/f%03d.go", i), Kind: "update",
+				Additions: 1, Deletions: 1, Diff: "@@ -1 +1 @@\n-old\n+new",
+			}},
+		})
+	}
+	sv.status = "idle"
+	a.agentOpenRollbackConfirm(blkID, sv, user)
+	st := &a.agent.rollbackConfirm
+	if !st.open || st.fileCount != 100 || len(st.files) != 100 {
+		t.Fatalf("expected all 100 changed files listed, got open=%v count=%d files=%d", st.open, st.fileCount, len(st.files))
+	}
+	if st.totalAdditions != 100 || st.totalDeletions != 100 {
+		t.Fatalf("expected totals +100/-100, got +%d/-%d", st.totalAdditions, st.totalDeletions)
+	}
+	for idx, f := range st.files {
+		if f.RowsLoaded || len(f.Rows) != 0 {
+			t.Fatalf("file %d parsed its diff before expansion", idx)
+		}
+	}
+	a.invalidateAllWindows()
+	tt.Frame()
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "rollback-04-many-files.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	// Expanding one file parses only that file's rows.
+	st.expandedFiles[0] = true
+	st.files[0].RowsLoaded = true
+	st.files[0].Rows = []agentDiffRow{{kind: "add", raw: "+new"}}
+	if st.files[1].RowsLoaded {
+		t.Fatalf("expanding one file must not load the others")
+	}
+}
+
+func TestAgentSteerBubbleRunsSingleTurnTimer(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("steer-timer", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Steer timer", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	now := time.Now()
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.status = "running"
+	sv.activeTurnID = "turn-timer"
+	sv.items = []*agentRenderItem{
+		{ID: "u-start", TurnID: "turn-timer", Kind: "user", Text: "Start the work",
+			Status: "completed", Completed: true, SentAtMs: now.Add(-2 * time.Minute).UnixMilli()},
+		{ID: "u-steer", TurnID: "turn-timer", Kind: "user", Phase: "steer", Text: "Also check the sidebar",
+			Status: "completed", Completed: true, SentAtMs: now.Add(-10 * time.Second).UnixMilli()},
+	}
+	a.invalidateAllWindows()
+	tt.Frame()
+
+	tx := a.msg()
+	workedPrefix := strings.TrimSuffix(tx.AgentTurnWorkedFor("%s"), "%s")
+	if workedPrefix == tx.AgentTurnWorkedFor("%s") {
+		t.Fatalf("worked label %q does not expose a duration placeholder", tx.AgentTurnWorkedFor("%s"))
+	}
+	// "Worked " is also a prefix of the tool-group summary "Worked for …";
+	// only turn timers count here.
+	groupPrefix := strings.TrimSuffix(tx.AgentWorkedFor("%s"), "%s")
+	worked := 0
+	for _, text := range tt.Texts() {
+		if groupPrefix != workedPrefix && strings.HasPrefix(text, groupPrefix) {
+			continue
+		}
+		if strings.HasPrefix(text, workedPrefix) {
+			worked++
+		}
+	}
+	if worked != 1 {
+		t.Fatalf("expected exactly one turn timer, got %d, texts=%v", worked, tt.Texts())
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "turn-meta-01-steer-single-timer.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+}

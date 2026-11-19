@@ -1,0 +1,238 @@
+package main
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/testpreview"
+)
+
+func TestAgentCitationToolbarInsertsLink(t *testing.T) {
+	t.Run("light", func(t *testing.T) { testAgentCitationToolbarInsertsLink(t, "en", false, "") })
+	t.Run("dark", func(t *testing.T) { testAgentCitationToolbarInsertsLink(t, "zh-Hans", true, "") })
+	t.Run("orchard", func(t *testing.T) { testAgentCitationToolbarInsertsLink(t, "en", false, "sage-morning") })
+}
+
+func testAgentCitationToolbarInsertsLink(t *testing.T, language string, dark bool, lightTheme string) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = language
+	snapshot := language
+	if lightTheme != "" {
+		a.prefs.Themes.LightID = lightTheme
+		snapshot += "-" + lightTheme
+	}
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("kong-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Citation", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	tt.SetDark(dark)
+	if os.Getenv("KONG_RENDER_DIR") != "" {
+		tt.SetScale(2)
+	}
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
+		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "Alpha beta gamma delta epsilon zeta eta theta."},
+	}
+	sv.contentSeq++
+	tt.Frame()
+
+	var bounds ui.Rect
+	found := false
+	for _, info := range tt.AccessAll() {
+		if strings.Contains(info.Name, "Alpha beta gamma") {
+			bounds, found = info.Bounds, true
+			break
+		}
+	}
+	if !found {
+		var names []string
+		for _, info := range tt.AccessAll() {
+			if info.Name != "" {
+				names = append(names, info.Name)
+			}
+		}
+		t.Fatalf("assistant text not found in access tree: %v", names)
+	}
+	tt.Press(bounds.X+40, bounds.Y+bounds.H/2)
+	tt.Move(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	tt.Frame()
+
+	blockID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.panes[blockID]
+	sel := citationSelectionFor(pv)
+	if sel == nil {
+		t.Fatal("selection did not produce a citation")
+	}
+	if sel.citation.MessageID != "a1" {
+		t.Fatalf("citation source: %#v", sel.citation)
+	}
+	if sel.citation.Start <= 0 || string([]rune(sv.items[1].Text)[sel.citation.Start:sel.citation.End]) != sel.citation.Text {
+		t.Fatalf("selected range does not match source: %#v", sel.citation)
+	}
+	wantLabel := assistantCitationLabel(sel.citation)
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection()); !ok {
+		t.Fatal("Cite button did not appear")
+	}
+	saveCitationSnapshot(t, tt, "selection-"+snapshot)
+	click(t, tt, a.msg().AgentCiteSelection())
+	tt.Frame()
+	tt.Frame()
+	if !strings.Contains(pv.draft, "[Assistant quote](kong-citation://v1/") {
+		t.Fatalf("composer draft has no citation link: %q", pv.draft)
+	}
+	if citationSelectionFor(pv) != nil || len(tt.SelectedTexts(pv.chatColID)) != 0 {
+		t.Fatal("citation selection remained after inserting it")
+	}
+	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().AgentCitationComment()); !ok {
+		t.Fatal("Cite did not open the comment popover")
+	}
+	if !tt.Focused(a.msg().AgentCitationComment()) {
+		t.Fatal("comment did not receive keyboard focus")
+	}
+	saveCitationSnapshot(t, tt, "comment-"+snapshot)
+	click(t, tt, a.msg().AgentCitationSave())
+	tt.Frame()
+	if !hasAccessContaining(tt, wantLabel) {
+		t.Fatalf("composer citation chip %q did not render", wantLabel)
+	}
+	if len(pv.composerCitationRects) == 0 {
+		t.Fatal("inline citation chip did not render")
+	}
+	// composerCitationRects are input-local; click the accessible link itself
+	// so the test is independent of the composer's window position.
+	link, ok := tt.AccessByRole(ui.RoleLink, wantLabel)
+	if !ok {
+		t.Fatalf("composer citation chip %q has no clickable link", wantLabel)
+	}
+	tt.ClickAt(link.Bounds.X+min(link.Bounds.W/2, 40), link.Bounds.Y+link.Bounds.H/2)
+	tt.Frame()
+	if pv.citationHighlight.MessageID != "a1" {
+		t.Fatalf("inline citation chip did not reveal its source: %#v", pv.citationHighlight)
+	}
+	tt.Advance(325 * time.Millisecond)
+	saveCitationSnapshot(t, tt, "inline-"+snapshot)
+	tt.Advance(3 * time.Second)
+}
+
+func saveCitationSnapshot(t *testing.T, tt *testpreview.Tester, name string) {
+	t.Helper()
+	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "citation-"+name+".png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAgentCitationCommentEditing(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("kong-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Citation comment", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Explain this."},
+		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "Alpha beta gamma delta epsilon zeta eta theta."},
+	}
+	sv.contentSeq++
+	tt.Frame()
+
+	var bounds ui.Rect
+	found := false
+	for _, info := range tt.AccessAll() {
+		if strings.Contains(info.Name, "Alpha beta gamma") {
+			bounds, found = info.Bounds, true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("assistant text not found")
+	}
+	tt.Press(bounds.X+4, bounds.Y+bounds.H/2)
+	tt.Move(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	tt.Release(bounds.X+bounds.W*0.55, bounds.Y+bounds.H/2)
+	tt.Frame()
+	click(t, tt, "Cite")
+	tt.Frame()
+
+	input, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentCitationComment())
+	if !ok {
+		t.Fatal("citation comment field did not open")
+	}
+	tt.ClickAt(input.Bounds.X+input.Bounds.W/2, input.Bounds.Y+input.Bounds.H/2)
+	tt.Type("Looks good")
+	tt.Frame()
+	click(t, tt, "Save")
+	tt.Frame()
+
+	blockID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.panes[blockID]
+	if pv == nil || !strings.Contains(pv.draft, "comment=Looks+good") {
+		t.Fatalf("comment was not saved into the citation: %q", pv.draft)
+	}
+	click(t, tt, a.msg().AgentCitationEditComment())
+	tt.Type(" revised")
+	tt.Key(0, ui.KeyEscape)
+	if pv.citationComment != nil || !strings.Contains(pv.draft, "comment=Looks+good") || strings.Contains(pv.draft, "revised") {
+		t.Fatalf("Escape did not discard the edit: %q", pv.draft)
+	}
+	before := pv.draft
+	tt.Press(bounds.X+9, bounds.Y+bounds.H/2)
+	tt.Move(bounds.X+bounds.W*0.68, bounds.Y+bounds.H/2)
+	tt.Release(bounds.X+bounds.W*0.68, bounds.Y+bounds.H/2)
+	click(t, tt, a.msg().AgentCiteSelection())
+	tt.Key(0, ui.KeyEscape)
+	if pv.citationComment != nil || pv.draft != before {
+		t.Fatalf("Escape did not remove the new cite: %q, wanted %q", pv.draft, before)
+	}
+	click(t, tt, a.msg().AgentCitationEditComment())
+	blocks := len(a.ensureLayout().Blocks)
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	if len(a.ensureLayout().Blocks) != blocks || pv.citationComment != nil {
+		t.Fatal("Cmd+Enter in the comment editor must send without splitting the pane")
+	}
+}

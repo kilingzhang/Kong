@@ -1,0 +1,882 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"image/png"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/skip2/go-qrcode"
+	"kong/internal/kongd"
+	"kong/internal/testpreview"
+)
+
+func TestTrayMenuReflectsServerConnectionState(t *testing.T) {
+	a := newApp()
+	m := a.trayMenu()
+	if item := m.ItemByID("tray-server-start"); item == nil || item.Click == nil {
+		t.Fatal("missing tray-server-start item when disconnected")
+	}
+
+	a.server.connected = true
+	a.server.status = kongd.ServerStatus{Running: true, PID: 4242, InstanceID: "abcdef123456"}
+	m = a.trayMenu()
+	if item := m.ItemByID("tray-server-stop"); item == nil || item.Click == nil {
+		t.Fatal("missing tray-server-stop item when connected")
+	}
+	statusItem := m.ItemByID("tray-server-status")
+	if statusItem == nil || statusItem.Label != "Kong Server" || statusItem.Subtitle != a.msg().TrayServerRunning() || len(statusItem.Submenu) == 0 {
+		t.Fatalf("unexpected server status label: %+v", statusItem)
+	}
+}
+
+func TestSettingsServerCardAndSidebarStatus(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	a.server.adopted = true
+	a.server.status = kongd.ServerStatus{
+		Running:     true,
+		PID:         9876,
+		InstanceID:  "inst-1234567890",
+		SocketPath:  "/tmp/kong-test.sock",
+		ClientCount: 1,
+	}
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
+	if !tt.HasText("Running") {
+		t.Fatal("missing running subtitle in Settings sidebar")
+	}
+	if !tt.HasText("Stop Server…") {
+		t.Fatal("missing stop control in Server settings")
+	}
+	if err := tt.Click("Server Information"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Running Server") {
+		t.Fatal("missing server version information")
+	}
+}
+
+func TestAppPingSyncsWithInProcessServer(t *testing.T) {
+	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := kongd.NewServer(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, err := kongd.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	c1, boot1, err := kongd.Connect(ctx, kongd.ClientOptions{
+		Config:      cfg,
+		ClientLabel: "app-1",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("connect 1: %v", err)
+	}
+	a := newApp()
+	a.server.cfg = cfg
+	a.server.client = c1
+	a.server.connected = true
+	a.server.status = boot1.ServerStatus
+	a.applyServerState(boot1.State)
+
+	a.syncServerPing()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		var snap kongd.StateSnapshot
+		if _, err := c1.Call(ctx, "state.get", nil, &snap); err == nil {
+			if v, _ := snap.Data["ping_count"].(float64); int(v) == 1 {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	a.disconnectServerClient()
+
+	c2, boot2, err := kongd.Connect(ctx, kongd.ClientOptions{
+		Config:      cfg,
+		ClientLabel: "app-2",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("connect 2: %v", err)
+	}
+	defer c2.Close(ctx)
+	gotPing, _ := boot2.State.Data["ping_count"].(float64)
+	if int(gotPing) != 1 {
+		t.Fatalf("expected pingCount=1 after client reconnect, got %+v", boot2.State.Data)
+	}
+
+	cancel()
+	<-done
+}
+
+func TestServerCommandsRequirePermissionAndAllowlistedAction(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	if err := a.executeServerCommand(kongd.ClientCommand{Action: "sidebar.toggle"}); err == nil {
+		t.Fatal("command accepted without permission")
+	}
+	a.prefs.Server.RemoteControl = true
+	for _, cmd := range []kongd.ClientCommand{{Action: "shell.exec"}, {Action: "sidebar.toggle", Argument: "unexpected"}, {Action: "workspace.navigate", Argument: "invalid"}} {
+		if err := a.executeServerCommand(cmd); err == nil {
+			t.Fatalf("unsupported command accepted: %+v", cmd)
+		}
+	}
+	if err := a.executeServerCommand(kongd.ClientCommand{Action: "workspace.navigate", Argument: sectionAppearance}); err != nil {
+		t.Fatal(err)
+	}
+	if a.section != sectionAppearance {
+		t.Fatal("navigation was not applied")
+	}
+	if err := a.executeServerCommand(kongd.ClientCommand{Action: "sidebar.toggle"}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.collapsed {
+		t.Fatal("sidebar action was not applied")
+	}
+}
+
+func TestServerStatusRefreshPreservesUnsubmittedText(t *testing.T) {
+	a := newApp()
+	st := kongd.ServerStatus{Settings: kongd.ServerSettings{Hostname: "saved", ControlURL: "https://controlplane.tailscale.com"}}
+	a.acceptServerStatus(st)
+	a.server.draft.Hostname = "editing"
+	a.acceptServerStatus(st)
+	if a.server.draft.Hostname != "editing" {
+		t.Fatal("periodic refresh discarded current edit")
+	}
+	st.Settings.Hostname = "changed-elsewhere"
+	a.acceptServerStatus(st)
+	if a.server.draft.Hostname != "changed-elsewhere" {
+		t.Fatal("external settings change was not reflected")
+	}
+}
+
+func TestServerTaggedNodeDisablesAccountRestriction(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	a.server.draft.TailscaleEnabled = true
+	a.server.draft.TailscaleMode = "tsnet"
+	a.server.status.Settings.TailscaleEnabled = true
+	a.server.status.Settings.TailscaleMode = "tsnet"
+	a.server.status.Network = kongd.NetworkStatus{SignedIn: true, LoginName: "test@example.com", Tags: []string{"tag:server"}}
+	tt := testpreview.NewTester(t, func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+	}, 680, 950)
+	control, ok := tt.AccessByRole(ui.RoleSwitch, "Limit access to your Tailscale account")
+	if !ok || !control.Disabled {
+		t.Fatal("tagged-node account restriction must be disabled")
+	}
+	if !tt.HasText("Signed in as test@example.com") {
+		t.Fatal("missing actual signed-in identity")
+	}
+}
+
+func TestServerSmallMTUWarningNamesInterfacesAndRecommendedMTU(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	a.server.status.Network = kongd.NetworkStatus{
+		SmallMTUWarning:     true,
+		SmallMTURequired:    1360,
+		SmallMTURecommended: 1200,
+		SmallMTUInterfaces:  []kongd.SmallMTUInterface{{Name: "eth0", MTU: 1280}},
+	}
+	render := func() *testpreview.Tester {
+		return testpreview.NewTester(t, func(c *ui.Context) {
+			ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+		}, 680, 1200)
+	}
+	tt := render()
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		f, err := os.Create(filepath.Join(dir, "server-small-mtu.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !tt.HasText("eth0 (MTU 1280)") {
+		t.Fatal("small MTU warning must name the offending interface and its MTU")
+	}
+	if !tt.HasText("1360 bytes") || !tt.HasText("TS_DEBUG_MTU=1200") {
+		t.Fatal("small MTU warning must show the required size and suggested tunnel MTU")
+	}
+	a.prefs.Interface.Language = "zh-Hans"
+	zh := render()
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		zh.Frame()
+		f, err := os.Create(filepath.Join(dir, "server-small-mtu-zh.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, zh.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !zh.HasText("eth0 (MTU 1280)") || !zh.HasText("1360 字节") || !zh.HasText("TS_DEBUG_MTU=1200") {
+		t.Fatal("small MTU warning must stay localized with the same details")
+	}
+}
+
+func TestServerConfirmationCancelsOnReturnAndRunsOnlyExplicitAction(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	calls := 0
+	show := func() {
+		a.server.confirmOpen = true
+		a.server.confirmTitle = "Stop Kong Server?"
+		a.server.confirmDetail = "All clients disconnect."
+		a.server.confirmLabel = "Stop Server"
+		a.server.confirmAction = func() { calls++ }
+	}
+	show()
+	tt := testpreview.NewTester(t, func(c *ui.Context) { ui.Column(c).Fill(); a.serverConfirmation(c, uiColors(false)) }, 680, 560)
+	tt.Key(0, ui.KeyEnter)
+	if a.server.confirmOpen || calls != 0 {
+		t.Fatal("Return must cancel without stopping server")
+	}
+	show()
+	tt.Frame()
+	if err := tt.Click("Stop Server"); err != nil {
+		t.Fatal(err)
+	}
+	if a.server.confirmOpen || calls != 1 {
+		t.Fatal("explicit action did not execute once")
+	}
+}
+
+func TestServerAddressCopyShowsFeedback(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	a.server.status.Network.Address = "https://kong.test.ts.net"
+	tt := testpreview.NewTester(t, func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+	}, 680, 950)
+	if err := tt.Click("Copy"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.Clipboard() != a.server.status.Network.Address {
+		t.Fatal("copy did not write actual remote address")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Copied"); !ok {
+		t.Fatal("copy feedback missing")
+	}
+}
+
+func TestServerTextFieldsCommitOnFocusLossAndKeepDirtyDraft(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	for _, field := range []struct {
+		label, value string
+		client       bool
+	}{{"Preferred Hostname", "edited-host", false}, {"Label", "Edited Client", true}} {
+		t.Run(field.label, func(t *testing.T) {
+			a := newApp()
+			a.prefs.Interface.Language = "en"
+			a.server.connected = true
+			if field.client {
+				a.server.advancedOpen = true
+			}
+			st := kongd.ServerStatus{Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
+			a.acceptServerStatus(st)
+			tt := testpreview.NewTester(t, func(c *ui.Context) {
+				ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+			}, 680, 1200)
+			focusServerTestField(t, tt, field.label)
+			tt.Key(ui.Super, ui.KeyA)
+			tt.Type(field.value)
+			if a.server.settingsQueued || a.server.clientQueued {
+				t.Fatal("typing submitted an operation before focus left")
+			}
+			if !field.client {
+				updated := st
+				updated.Settings.Hostname = "changed-elsewhere"
+				a.acceptServerStatus(updated)
+				tt.Frame()
+				actual := a.server.draft.Hostname
+				if actual != field.value {
+					t.Fatalf("status refresh overwrote field: want %q, got %q; dirty=%v", field.value, actual, a.server.settingsDirty)
+				}
+			}
+			tt.Key(0, ui.KeyTab)
+			if field.client && !a.server.clientQueued || !field.client && !a.server.settingsQueued {
+				t.Fatal("leaving edited field did not queue a commit")
+			}
+		})
+	}
+}
+
+func TestServerFieldUnmountCommitsAndUnchangedBlurDoesNotSubmit(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	st := kongd.ServerStatus{Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}}
+	a.acceptServerStatus(st)
+	shown := true
+	tt := testpreview.NewTester(t, func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() {
+			if shown {
+				a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef"))
+			}
+		})
+	}, 680, 950)
+	focusServerTestField(t, tt, "Preferred Hostname")
+	tt.Key(0, ui.KeyTab)
+	if a.server.settingsQueued || a.server.clientQueued {
+		t.Fatal("unchanged focus loss submitted settings")
+	}
+	focusServerTestField(t, tt, "Preferred Hostname")
+	tt.Key(ui.Super, ui.KeyA)
+	tt.Type("leaving-server")
+	shown = false
+	tt.Frame()
+	if !a.server.settingsQueued {
+		t.Fatal("leaving Server page discarded an unsubmitted edit")
+	}
+}
+
+func TestServerRepeatedCommitMatchesInFlightSnapshot(t *testing.T) {
+	a := newApp()
+	a.server.draft = kongd.ServerSettings{Hostname: "in-flight"}
+	snapshot := a.server.draft
+	a.server.settingsInFlight = &snapshot
+	a.applyServerSettings()
+	a.applyServerSettings()
+	if a.server.settingsQueued {
+		t.Fatal("repeated blur queued an identical settings request")
+	}
+	desired := a.prefs.Server
+	a.server.clientInFlight = &desired
+	a.updateServerClientPreferences()
+	a.updateServerClientPreferences()
+	if a.server.clientQueued {
+		t.Fatal("repeated blur queued an identical client request")
+	}
+	a.server.draft.Hostname = "newer-edit"
+	a.applyServerSettings()
+	if !a.server.settingsQueued {
+		t.Fatal("newer edit was not queued behind in-flight request")
+	}
+}
+
+func focusServerTestField(t *testing.T, tt *testpreview.Tester, label string) {
+	t.Helper()
+	field, ok := tt.AccessByRole(ui.RoleTextField, label)
+	if !ok {
+		t.Fatal("missing field " + label)
+	}
+	tt.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+}
+
+func TestServerHostnameCommitsWhenWindowLosesFocus(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	a.acceptServerStatus(kongd.ServerStatus{Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "saved-host", ControlURL: "https://controlplane.tailscale.com"}})
+	tt := testpreview.NewTester(t, func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { a.devicesSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+	}, 680, 950)
+	focusServerTestField(t, tt, "Preferred Hostname")
+	tt.Key(ui.Super, ui.KeyA)
+	tt.Type("window-blur")
+	tt.SetFocused(false)
+	if !a.server.settingsQueued {
+		t.Fatal("window focus loss did not commit the edited hostname")
+	}
+}
+
+func TestServerFieldWidthsAdaptToSettingsWindow(t *testing.T) {
+	for _, width := range []int{760, 893} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			a := newApp()
+			a.prefs.Interface.Language = "en"
+			a.server.connected = true
+			a.server.advancedOpen = true
+			a.acceptServerStatus(kongd.ServerStatus{Running: true, Version: kongd.Version, APIRevision: kongd.APIRevision, Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "kong-test", ControlURL: "https://controlplane.tailscale.com"}})
+			tt := testpreview.NewTester(t, a.settingsView, width, 1400)
+			fields := map[string]ui.AccessInfo{}
+			for _, label := range []string{"Preferred Hostname", "Label"} {
+				field, ok := tt.AccessByRole(ui.RoleTextField, label)
+				if !ok {
+					t.Fatal("missing field " + label)
+				}
+				fields[label] = field
+				if field.Bounds.W < 160 || field.Bounds.X+field.Bounds.W > float32(width)-29 {
+					t.Fatalf("%s overflows settings content: %+v", label, field.Bounds)
+				}
+			}
+			refWidth := fields["Preferred Hostname"].Bounds.W
+			refRight := fields["Preferred Hostname"].Bounds.X + refWidth
+			for _, label := range []string{"Label"} {
+				b := fields[label].Bounds
+				if math.Abs(float64(b.W-refWidth)) > .6 {
+					t.Fatalf("%s width=%v differs from aligned field width=%v", label, b.W, refWidth)
+				}
+				if math.Abs(float64((b.X+b.W)-refRight)) > .6 {
+					t.Fatalf("%s right edge=%v differs from aligned right edge=%v", label, b.X+b.W, refRight)
+				}
+			}
+			host, client := fields["Preferred Hostname"].Bounds, fields["Label"].Bounds
+			t.Logf("window=%d uniformWidth=%v fieldHeight=%v rightEdge=%v/%v", width, host.W, host.H, host.X+host.W, client.X+client.W)
+		})
+	}
+}
+
+func TestServerVersionPopoverCompactGeometryAndDismissal(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	a.acceptServerStatus(kongd.ServerStatus{Running: true, Version: "0.0.9-fixture", APIRevision: 2})
+	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
+	if err := tt.Click("Server Information"); err != nil {
+		t.Fatal(err)
+	}
+	popup, ok := tt.AccessByRole(ui.RolePopup, "Server Information")
+	if !ok {
+		t.Fatal("missing version popover")
+	}
+	anchor, ok := tt.AccessByRole(ui.RoleButton, "Server Information")
+	if !ok {
+		t.Fatal("missing info anchor")
+	}
+	t.Logf("panel=%+v anchor=%+v", popup.Bounds, anchor.Bounds)
+	if popup.Bounds.Y < 0 {
+		t.Fatal("popover is clipped above window")
+	}
+	if popup.Bounds.W != 318 || popup.Bounds.H != 81 {
+		t.Fatalf("popover bounds=%+v", popup.Bounds)
+	}
+	if delta := anchor.Bounds.Y - popup.Bounds.Y - popup.Bounds.H; delta < 7.5 || delta > 8.5 {
+		t.Fatalf("popover is not 8 points above anchor: panel=%+v anchor=%+v", popup.Bounds, anchor.Bounds)
+	}
+	if delta := popup.Bounds.X + popup.Bounds.W/2 - anchor.Bounds.X - anchor.Bounds.W/2; delta < -.6 || delta > .6 {
+		t.Fatal("popover is not centered over info anchor")
+	}
+	labels := []string{"Running Server", "After restart", "API revision"}
+	var lastY float32
+	for i, label := range labels {
+		row, ok := tt.AccessByRole(ui.RoleText, label)
+		if !ok {
+			t.Fatal("missing " + label)
+		}
+		if row.Bounds.Y < popup.Bounds.Y || row.Bounds.Y+row.Bounds.H > popup.Bounds.Y+popup.Bounds.H {
+			t.Fatal("popover row clipped")
+		}
+		if row.Bounds.W != 90 {
+			t.Fatalf("%s label width=%v", label, row.Bounds.W)
+		}
+		if i > 0 {
+			delta := row.Bounds.Y - lastY
+			if delta < 22.5 || delta > 23.5 {
+				t.Fatalf("row pitch=%v", delta)
+			}
+		}
+		lastY = row.Bounds.Y
+	}
+	if !tt.HasText("0.0.9-fixture") || !tt.HasText(kongd.Version) || !tt.HasText("2") {
+		t.Fatal("actual server version values missing")
+	}
+	if tt.HasText("Kong Server keeps running when you close Kong.") {
+		t.Fatal("unexpected footer")
+	}
+	tt.Key(0, ui.KeyEscape)
+	if a.server.infoOpen {
+		t.Fatal("Escape did not dismiss info popover")
+	}
+	if err := tt.Click("Server Information"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.server.infoOpen {
+		t.Fatal("info button did not reopen popover")
+	}
+	if err := tt.Click("Server Information"); err != nil {
+		t.Fatal(err)
+	}
+	if a.server.infoOpen {
+		t.Fatal("info button did not toggle popover closed")
+	}
+}
+
+func TestStoppedServerRejectsLateRunningStatus(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.stopRequested = true
+	a.server.connected = false
+	a.acceptServerStatus(kongd.ServerStatus{Running: true, PID: 1234, ClientCount: 1})
+	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
+	if a.server.status.Running || !tt.HasText("Stopped") || !tt.HasText("Start Server") || tt.HasText("Disconnected") {
+		t.Fatal("late status replaced the stopped server state")
+	}
+}
+
+func TestServerErrorStaysInItsCard(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	a.server.advancedOpen = true
+	tt := testpreview.NewTester(t, a.settingsView, 893, 1500)
+	tt.Frame()
+	tailscale, ok := tt.Find("Tailscale")
+	if !ok {
+		t.Fatalf("expected the Tailscale heading, texts=%v", tt.Texts())
+	}
+	adv, ok := tt.Find("Advanced Network & SSH")
+	if !ok {
+		t.Fatalf("expected the Advanced Network & SSH heading, texts=%v", tt.Texts())
+	}
+
+	a.server.lastErr = "sign-in failed: network unreachable"
+	a.server.lastErrScope = serverErrScopeTailscale
+	tt.Frame()
+	r, ok := tt.Find("sign-in failed: network unreachable")
+	if !ok {
+		t.Fatalf("expected the Tailscale failure to render, texts=%v", tt.Texts())
+	}
+	if r.Y <= tailscale.Y || r.Y >= adv.Y {
+		t.Fatalf("expected the Tailscale error inside its card, errY=%.1f tailscaleY=%.1f advY=%.1f", r.Y, tailscale.Y, adv.Y)
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			if f, err := os.Create(filepath.Join(dir, "server-01-error-in-card.png")); err == nil {
+				_ = png.Encode(f, tt.Image())
+				_ = f.Close()
+			}
+		}
+	}
+	if err := tt.Click(a.msg().NotifDismiss()); err != nil {
+		t.Fatalf("expected a dismiss control for the server error: %v", err)
+	}
+	tt.Frame()
+	if a.server.lastErr != "" || tt.HasText("sign-in failed: network unreachable") {
+		t.Fatalf("expected dismiss to clear the server error, got %q", a.server.lastErr)
+	}
+
+	a.server.lastErr = "server start failed"
+	a.server.lastErrScope = serverErrScopeServer
+	tt.Frame()
+	r, ok = tt.Find("server start failed")
+	if !ok || r.Y >= tailscale.Y {
+		t.Fatalf("expected the server error above the Tailscale heading, errY=%.1f tailscaleY=%.1f", r.Y, tailscale.Y)
+	}
+
+	a.server.lastErr = "client label failed"
+	a.server.lastErrScope = serverErrScopeClient
+	tt.Frame()
+	r, ok = tt.Find("client label failed")
+	if !ok || r.Y <= adv.Y {
+		t.Fatalf("expected the client error inside the Advanced section, errY=%.1f advY=%.1f", r.Y, adv.Y)
+	}
+}
+
+func TestTailscaleSignInSheetAndEnrollmentStates(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = false
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 1500)
+	if !tt.HasText("Waiting for Kong Server to start.") {
+		t.Fatal("expected Remote Address disconnected status when server is stopped")
+	}
+
+	// Server running, signed out on default Tailscale control plane.
+	a.server.connected = true
+	a.acceptServerStatus(kongd.ServerStatus{
+		Running: true,
+		Settings: kongd.ServerSettings{
+			TailscaleEnabled: true,
+			TailscaleMode:    "tsnet",
+			Hostname:         "office-mac",
+			Serve:            true,
+			RestrictAccount:  true,
+			ControlURL:       "https://controlplane.tailscale.com",
+		},
+	})
+	tt.Frame()
+
+	// Verify legacy AllowTailnetMembers toggle is gone, Tailscale Mode segmented control is present, and Control Server is read-only "Tailscale".
+	if tt.HasText("Allow Other Tailnet Members") {
+		t.Fatal("unexpected legacy control Allow Other Tailnet Members on Reference-aligned Server page")
+	}
+	for _, want := range []string{"Tailscale Mode", "Auto", "Built-in", "Off"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing Tailscale Mode control text %q", want)
+		}
+	}
+	if !tt.HasText("Sign in to Tailscale to start serving.") {
+		t.Fatal("expected Remote Address signed-out status")
+	}
+	if !tt.HasText("Control Server") || !tt.HasText("Tailscale") || !tt.HasText("Choose a custom control server when signing in.") {
+		t.Fatal("expected read-only Control Server row displaying Tailscale with signed-out subtitle")
+	}
+
+	// Open TailnetSignInSheet via "Sign In…" button and verify field validation.
+	if err := tt.Click("Sign In…"); err != nil {
+		t.Fatalf("click Sign In…: %v", err)
+	}
+	if !a.server.signInOpen || !tt.HasText("Choose a hostname, optional tags, and a control server for this Mac.") {
+		t.Fatal("expected TailnetSignInSheet to open")
+	}
+	a.server.signInHostname = "-bad-host-"
+	a.submitTailnetSignIn()
+	if a.server.signInErrKind != "hostname" {
+		t.Fatalf("expected hostname validation error, got %q", a.server.signInErrKind)
+	}
+
+	a.server.signInHostname = "office-mac"
+	a.server.signInTags = "tag:bad_tag"
+	a.submitTailnetSignIn()
+	if a.server.signInErrKind != "tags" {
+		t.Fatalf("expected tags validation error, got %q", a.server.signInErrKind)
+	}
+
+	// Test interactive multi-tag chip editing inside TailnetSignInSheet (auto tag: prefix, batch add, chip removal).
+	a.server.signInTags = ""
+	a.server.signInErrKind = ""
+	a.server.signInTagInput = "dev, gpu, tag:dev"
+	tt.Frame()
+	if err := tt.Click("Add"); err != nil {
+		t.Fatalf("click Add in sign-in sheet: %v", err)
+	}
+	if a.server.signInTags != "tag:dev,tag:gpu" || a.server.signInTagInput != "" {
+		t.Fatalf("expected sign-in chips tag:dev,tag:gpu with cleared input, got tags=%q input=%q", a.server.signInTags, a.server.signInTagInput)
+	}
+	if !tt.HasText("tag:dev") || !tt.HasText("tag:gpu") {
+		t.Fatal("expected tag:dev and tag:gpu chips to render inside TailnetSignInSheet")
+	}
+	if err := tt.Click("Remove tag:gpu"); err != nil {
+		t.Fatalf("click Remove tag:gpu chip: %v", err)
+	}
+	if a.server.signInTags != "tag:dev" {
+		t.Fatalf("expected removing chip to leave tag:dev, got %q", a.server.signInTags)
+	}
+
+	a.server.signInTags = "tag:dev"
+	a.server.signInControlURL = "ftp://invalid.example.com"
+	a.submitTailnetSignIn()
+	tt.Frame()
+	if a.server.signInErrKind != "control" || !tt.HasText("Use an http or https URL, like https://control.example.com.") {
+		t.Fatalf("expected control server validation error banner, got %q", a.server.signInErrKind)
+	}
+
+	// Expand "Use an auth key…" disclosure and then dismiss sheet via Cancel.
+	if err := tt.Click("Use an auth key…"); err != nil {
+		t.Fatalf("click Use an auth key…: %v", err)
+	}
+	if !a.server.signInAuthKeyOpen || !tt.HasText("Optional pre-authentication key for unattended sign-in.") {
+		t.Fatal("expected Auth Key disclosure to expand")
+	}
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatalf("click Cancel on TailnetSignInSheet: %v", err)
+	}
+	if a.server.signInOpen {
+		t.Fatal("expected Cancel to close TailnetSignInSheet")
+	}
+
+	// Verify Ready to connect… enrollment state (Reopen + browserOpenFailed fallback + Cancel).
+	var openedURLs []string
+	a.server.openExternalURL = func(raw string) error {
+		openedURLs = append(openedURLs, raw)
+		return nil
+	}
+	a.server.pendingAuthURL = "https://hs.example.net/register/nodekey:abc"
+	a.server.browserOpenFailed = true
+	tt.Frame()
+	if !tt.HasText("Ready to connect…") || !tt.HasText("Kong couldn’t open your browser. Use Reopen to try again.") {
+		t.Fatal("expected Ready to connect… with browser-open fallback subtitle")
+	}
+	if err := tt.Click("Reopen"); err != nil {
+		t.Fatalf("click Reopen: %v", err)
+	}
+	if len(openedURLs) != 1 || openedURLs[0] != "https://hs.example.net/register/nodekey:abc" || a.server.browserOpenFailed {
+		t.Fatalf("expected Reopen to invoke openExternalURL and clear browserOpenFailed, got %+v", openedURLs)
+	}
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatalf("click Cancel during Ready to connect: %v", err)
+	}
+	if a.server.pendingAuthURL != "" {
+		t.Fatal("expected Cancel to clear pendingAuthURL")
+	}
+
+	// Verify signed-in untagged state: single ACL switch updates both RestrictAccount and AllowTailnetMembers,
+	// and Serve=false renders "Not serving over Tailscale."
+	a.acceptServerStatus(kongd.ServerStatus{
+		Running: true,
+		Settings: kongd.ServerSettings{
+			TailscaleEnabled:    true,
+			TailscaleMode:       "tsnet",
+			Hostname:            "office-mac",
+			Serve:               false,
+			RestrictAccount:     true,
+			AllowTailnetMembers: false,
+			ControlURL:          "https://hs.example.net",
+		},
+		Network: kongd.NetworkStatus{
+			SignedIn:  true,
+			LoginName: "alice@example.com",
+			DNSName:   "office-mac-1.ts.example.net",
+		},
+	})
+	tt.Frame()
+	if !tt.HasText("Not serving over Tailscale.") {
+		t.Fatal("expected Not serving over Tailscale. when Serve is disabled")
+	}
+	if !tt.HasText("https://hs.example.net") || !tt.HasText("Sign out and back in to change the control server.") {
+		t.Fatal("expected custom Control Server URL to display read-only with signed-in subtitle")
+	}
+	if !tt.HasText("Tailscale assigned office-mac-1.ts.example.net for your address. The address may differ to keep it unique.") {
+		t.Fatal("expected assigned-hostname notice when DNS label differs from preferred hostname")
+	}
+
+	aclSw, ok := tt.AccessByRole(ui.RoleSwitch, "Limit access to your Tailscale account")
+	if !ok || aclSw.Disabled || !aclSw.Checked {
+		t.Fatalf("expected enabled checked ACL switch for untagged node, got %+v (ok=%v)", aclSw, ok)
+	}
+	tt.ClickAt(aclSw.Bounds.X+aclSw.Bounds.W/2, aclSw.Bounds.Y+aclSw.Bounds.H/2)
+	if a.server.draft.RestrictAccount || !a.server.draft.AllowTailnetMembers {
+		t.Fatalf("toggling ACL switch off must set RestrictAccount=false and AllowTailnetMembers=true, got %+v", a.server.draft)
+	}
+
+	// Test multi-tag editing on the main Tailscale card (adding multiple chips, removing a chip, invalid hint, pending-sync notice).
+	a.server.tagsInput = "dev, remote"
+	tt.Frame()
+	if err := tt.Click("Add"); err != nil {
+		t.Fatalf("click Add on main card: %v", err)
+	}
+	if a.server.draft.AdvertiseTags != "tag:dev,tag:remote" || !tt.HasText("tag:dev") || !tt.HasText("tag:remote") {
+		t.Fatalf("expected main card tags tag:dev,tag:remote, got %q", a.server.draft.AdvertiseTags)
+	}
+	if err := tt.Click("Remove tag:remote"); err != nil {
+		t.Fatalf("click Remove tag:remote on main card: %v", err)
+	}
+	if a.server.draft.AdvertiseTags != "tag:dev" {
+		t.Fatalf("expected removing tag:remote to leave tag:dev, got %q", a.server.draft.AdvertiseTags)
+	}
+
+	// Verify Simplified Chinese (zh-Hans) with Animation Style: Off and non-colliding Client Name label.
+	a.prefs.Interface.Language = "zh-Hans"
+	a.server.advancedOpen = true
+	tt.Frame()
+	if tt.HasText("接入模式") || tt.HasText("允许同一 Tailnet 成员访问") {
+		t.Fatal("zh-Hans view must not render legacy Tailscale mode dropdown or second ACL switch")
+	}
+	for _, wantZH := range []string{"已登录 Tailscale", "通过 Tailscale 提供服务", "仅允许自己的 Tailscale 账户访问", "标签", "添加", "客户端名称", "向本机和远程 Kong 服务器标识此客户端的名称。", "控制服务器", "如需更改控制服务器，请退出登录后重新登录。"} {
+		if !tt.HasText(wantZH) {
+			t.Fatalf("missing expected zh-Hans Reference-aligned label %q", wantZH)
+		}
+	}
+}
+
+func TestServerPairingPopoverCentersCopyAndQR(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.server.connected = true
+	a.server.status.Network.Address = "https://kong.test.ts.net"
+	code, err := qrcode.New("kong://pair?b=test", qrcode.Medium)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiresAt := time.Now().Add(5 * time.Minute)
+	a.server.pairing = kongd.PairingInfo{Code: "kong://pair?b=test", PIN: "123456", ExpiresAt: expiresAt}
+	a.server.qr = ui.NewBitmap(code.Image(448))
+	a.server.pairOpen = true
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 760)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "取消"); !ok {
+		t.Fatal("missing pairing cancel button")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleText, "配对新设备"); !ok {
+		t.Fatalf("missing pairing modal title in %v", tt.Texts())
+	}
+	for _, want := range []string{"局域网 6 位配对码", "123 456", "复制配对码", "复制配对口令", "重新生成"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing pairing modal text %q in %v", want, tt.Texts())
+		}
+	}
+	foundCountdown := false
+	for _, txt := range tt.Texts() {
+		if len(txt) > len("剩余有效时间 ") && txt[:len("剩余有效时间 ")] == "剩余有效时间 " {
+			foundCountdown = true
+			break
+		}
+	}
+	if !foundCountdown {
+		t.Fatalf("missing pairing countdown text in %v", tt.Texts())
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			if f, err := os.Create(filepath.Join(dir, "server-pair-popover.png")); err == nil {
+				_ = png.Encode(f, tt.Image())
+				_ = f.Close()
+			}
+		}
+	}
+
+	// Verify expired copy and regenerate CTA.
+	a.server.pairing.ExpiresAt = time.Now().Add(-time.Second)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleText, "配对码已过期"); !ok {
+		t.Fatalf("missing expired pairing text in %v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "重新生成"); !ok {
+		t.Fatal("missing regenerate button in expired state")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "取消"); !ok {
+		t.Fatal("missing cancel button in expired state")
+	}
+
+	// Verify instant Device Paired confirmation closes cleanly on Done.
+	a.server.pairedConfirmClient = "iPhone"
+	tt.Frame()
+	if !tt.HasText("设备配对成功") {
+		t.Fatalf("missing paired confirmation title in %v", tt.Texts())
+	}
+	if err := tt.Click("完成"); err != nil {
+		t.Fatalf("click Done on paired confirmation: %v", err)
+	}
+	if a.server.pairOpen || a.server.pairedConfirmClient != "" {
+		t.Fatalf("expected Done to close pairing modal cleanly: open=%v client=%q", a.server.pairOpen, a.server.pairedConfirmClient)
+	}
+}

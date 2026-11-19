@@ -1,0 +1,96 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func contextTestWrite(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestParseAgentContextPreview(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "AGENTS.md")
+	contextTestWrite(t, root, "# Root\n\nRead @docs/RULES.md and @../outside.md.\n\n## Rules\n\nRoot rules.\n")
+	contextTestWrite(t, filepath.Join(dir, "docs", "RULES.md"), "# Rules\n\nUse tabs.\n\n## Rules\n\nNested duplicate.\n")
+	contextTestWrite(t, filepath.Join(dir, "..", "outside.md"), "# Outside\n\n## Rules\n\nOutside rules.\n")
+
+	ctx := parseAgentContextPreview(root, mustRead(t, root))
+	if ctx == nil || len(ctx.Files) < 3 {
+		t.Fatalf("context files = %+v", ctx)
+	}
+	if len(ctx.Missing) != 0 {
+		t.Fatalf("unexpected missing refs: %v", ctx.Missing)
+	}
+	found := false
+	for _, f := range ctx.Files {
+		if strings.HasSuffix(filepath.ToSlash(f.Path), "docs/RULES.md") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("nested reference missing: %+v", ctx.Files)
+	}
+	if len(ctx.DuplicateSections) == 0 {
+		t.Fatalf("duplicate sections not detected: %+v", ctx.Files)
+	}
+	if ctx.TotalTokens == 0 {
+		t.Fatal("context tokens not estimated")
+	}
+
+	missingRoot := filepath.Join(dir, "CLAUDE.md")
+	contextTestWrite(t, missingRoot, "See @docs/NOPE.md and @docs/RULES.md.\n")
+	mctx := parseAgentContextPreview(missingRoot, mustRead(t, missingRoot))
+	if mctx == nil || len(mctx.Missing) != 1 || mctx.Missing[0] != "docs/NOPE.md" {
+		t.Fatalf("missing refs = %+v", mctx)
+	}
+	if got := parseAgentContextPreview(filepath.Join(dir, "README.md"), "no refs"); got != nil {
+		t.Fatal("README.md must not get an agent context card")
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestScanSkillPackage(t *testing.T) {
+	dir := t.TempDir()
+	skill := filepath.Join(dir, "skills", "demo")
+	contextTestWrite(t, filepath.Join(skill, "SKILL.md"), "---\nname: demo\ndescription: Demo skill\n---\n\nRead references/guide.md and scripts/run.sh. Missing: references/nope.md.\n")
+	contextTestWrite(t, filepath.Join(skill, "references", "guide.md"), "# Guide\n\nUse the demo.\n")
+	contextTestWrite(t, filepath.Join(skill, "scripts", "run.sh"), "echo demo\n")
+
+	fm := parseMarkdownFrontMatter(filepath.Join(skill, "SKILL.md"), mustRead(t, filepath.Join(skill, "SKILL.md")))
+	if fm == nil || !fm.IsSkill {
+		t.Fatalf("front matter = %+v", fm)
+	}
+	if len(fm.Resources) != 2 || fm.FolderTokens == 0 {
+		t.Fatalf("resources = %+v tokens=%d", fm.Resources, fm.FolderTokens)
+	}
+	if len(fm.MissingRefs) != 1 || fm.MissingRefs[0] != "references/nope.md" {
+		t.Fatalf("missing refs = %v", fm.MissingRefs)
+	}
+	referenced := 0
+	for _, res := range fm.Resources {
+		if res.Referenced {
+			referenced++
+		}
+	}
+	if referenced != 2 {
+		t.Fatalf("referenced resources = %d (%+v)", referenced, fm.Resources)
+	}
+}

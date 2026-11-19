@@ -1,0 +1,427 @@
+package kongd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeTailnet struct {
+	denied         bool
+	ownerPrincipal *Principal
+	applied        ServerSettings
+}
+
+func (f *fakeTailnet) Apply(_ context.Context, v ServerSettings) error  { f.applied = v; return nil }
+func (*fakeTailnet) Login(context.Context) (string, error)              { return "https://login.example/auth", nil }
+func (*fakeTailnet) Logout(context.Context) error                       { return nil }
+func (*fakeTailnet) Rename(_ context.Context, _ string) error           { return nil }
+func (*fakeTailnet) Close()                                             {}
+func (*fakeTailnet) DiscoverPeers(context.Context) ([]DiscoveredHost, error) { return nil, nil }
+func (*fakeTailnet) RefreshAddresses() error                                 { return nil }
+func (f *fakeTailnet) Authorize(context.Context, string) (Principal, error) {
+	if f.denied {
+		return Principal{}, errors.New("denied")
+	}
+	if f.ownerPrincipal != nil {
+		return *f.ownerPrincipal, nil
+	}
+	return Principal{Kind: "anonymous", Admission: AdmissionAnonymous, Transport: "tsnet", Path: "tailscale"}, nil
+}
+func managementServer(t *testing.T) *Server {
+	t.Helper()
+	s, e := NewServer(Config{StateDir: t.TempDir()}, log.New(io.Discard, "", 0))
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.tailnet = &fakeTailnet{}
+	return s
+}
+func requestJSON(t *testing.T, h http.Handler, method, path, principal string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	r := httptest.NewRequest(method, path, bytes.NewReader(b))
+	if principal == "" {
+		uid := os.Getuid()
+		r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, Principal{Kind: "peer", Transport: "unix", UID: &uid}))
+	}
+	if principal != "" {
+		r = r.WithContext(context.WithValue(r.Context(), principalKey{}, principal))
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+func TestPairingSingleUseExpirationPersistence(t *testing.T) {
+	dir := t.TempDir()
+	p := newPairingService(dir)
+	card := HostCard{Label: "Kong", Endpoints: []string{"https://kong.tail.example"}}
+	info, e := p.create(card)
+	if e != nil {
+		t.Fatal(e)
+	}
+	nonce := info.Bundle.Token
+	token, e := p.exchange(nonce, "Phone")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = p.exchange(nonce, "Phone"); e == nil {
+		t.Fatal("pairing code reused")
+	}
+	id := p.authenticate(token)
+	if id == "" || p.authenticate("wrong") != "" {
+		t.Fatal("credential authentication failed")
+	}
+	if newPairingService(dir).authenticate(token) != id {
+		t.Fatal("credential did not survive reload")
+	}
+	data, _ := os.ReadFile(p.path)
+	if strings.Contains(string(data), token) || strings.Contains(string(data), nonce) {
+		t.Fatal("plaintext secret persisted")
+	}
+	fi, _ := os.Stat(p.path)
+	if fi.Mode().Perm() != 0600 {
+		t.Fatalf("mode %o", fi.Mode().Perm())
+	}
+	info, _ = p.create(card)
+	p.expires = time.Now().Add(-time.Second)
+	if _, e = p.exchange(info.Bundle.Token, ""); e == nil {
+		t.Fatal("expired nonce accepted")
+	}
+	info, _ = p.create(card)
+	p.cancel()
+	if _, e = p.exchange(info.Bundle.Token, ""); e == nil {
+		t.Fatal("cancelled nonce accepted")
+	}
+}
+func TestPairingFailsClosedOnCorruptStore(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "paired-clients.json"), []byte("{"), 0600)
+	p := newPairingService(dir)
+	if _, err := p.create(HostCard{Label: "Kong", Endpoints: []string{"https://server.example"}}); err == nil {
+		t.Fatal("corrupt store accepted")
+	}
+}
+
+func TestClientOwnershipAndRemoteRedaction(t *testing.T) {
+	s := managementServer(t)
+	uid := os.Getuid()
+	s.clients["desktop"] = &clientState{ID: "desktop", Principal: Principal{Kind: "peer", Transport: "unix", UID: &uid}, Info: &ClientSelfInfo{Label: "Desktop"}}
+	s.network = NetworkStatus{AuthURL: "https://secret.example", Address: "https://remote.example"}
+	s.listeners = []ListenerInfo{{Endpoint: "unix:///secret/socket"}}
+	w := requestJSON(t, http.HandlerFunc(s.handleClientPreferences), "PUT", "/api/client/preferences", "alice", ClientPreferences{ClientID: "desktop", RemoteControl: true})
+	if w.Code != 404 {
+		t.Fatal("paired identity changed local client", w.Code)
+	}
+	r := httptest.NewRequest("GET", "/api/status", nil)
+	r = r.WithContext(context.WithValue(r.Context(), principalKey{}, "alice"))
+	s.mu.Lock()
+	st := s.statusForRequestLocked(r)
+	s.mu.Unlock()
+	if st.SocketPath != "" || st.Network.AuthURL != "" || st.PID != 0 || st.ResponsiblePath != "" || len(st.Listeners) != 0 || st.You != nil {
+		t.Fatal("remote status leaked local metadata", st)
+	}
+}
+func TestCommandPermissionAcknowledgementAndOwnership(t *testing.T) {
+	s := managementServer(t)
+	uid := os.Getuid()
+	cl := &clientState{ID: "target", Principal: Principal{Kind: "peer", Transport: "unix", UID: &uid}}
+	cc := newControlConn(nil, CurrentAPIRevision, nil, cl.Principal, cl)
+	cl.ActiveConn = cc
+	s.clients[cl.ID] = cl
+	cmd := ClientCommand{TargetID: cl.ID, Action: "app.show"}
+	h := http.HandlerFunc(s.handleClientCommand)
+	if w := requestJSON(t, h, "POST", "/api/clients/command", "alice", cmd); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	cl.RemoteControl = true
+	w := requestJSON(t, h, "POST", "/api/clients/command", "alice", cmd)
+	if w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var result CommandResult
+	_ = json.Unmarshal(w.Body.Bytes(), &result)
+	var ev EventMessage
+	_ = json.Unmarshal(<-cc.outCh, &ev)
+	var delivered ClientCommand
+	_ = json.Unmarshal(ev.Payload.Payload, &delivered)
+	if ev.Seq != 1 || ev.Payload.Type != "remote_command" || delivered.ID != result.ID {
+		t.Fatal("command not delivered on sequenced control channel", ev)
+	}
+	rh := http.HandlerFunc(s.handleCommandResult)
+	if w = requestJSON(t, rh, "GET", "/api/clients/command/result?id="+result.ID, "bob", nil); w.Code != 404 {
+		t.Fatal("result visible to another requester")
+	}
+	ack := map[string]string{"id": result.ID, "client_id": "target", "error": ""}
+	if w = requestJSON(t, rh, "POST", "/api/clients/command/result", "alice", ack); w.Code != 404 {
+		t.Fatal("remote requester acknowledged target command")
+	}
+	if w = requestJSON(t, rh, "POST", "/api/clients/command/result", "", ack); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w = requestJSON(t, rh, "POST", "/api/clients/command/result", "", ack); w.Code != 409 {
+		t.Fatal("duplicate acknowledgement accepted")
+	}
+	w = requestJSON(t, rh, "GET", "/api/clients/command/result?id="+result.ID, "alice", nil)
+	_ = json.Unmarshal(w.Body.Bytes(), &result)
+	if result.State != "completed" {
+		t.Fatal(result)
+	}
+	cmd.Action = "exec"
+	if w = requestJSON(t, h, "POST", "/api/clients/command", "alice", cmd); w.Code != 400 {
+		t.Fatal("arbitrary action accepted")
+	}
+}
+func TestSettingsValidatePersistAndControlURLGuard(t *testing.T) {
+	s := managementServer(t)
+	v := s.settings
+	v.Hostname = "kong-test"
+	v.RestrictAccount = true
+	w := requestJSON(t, http.HandlerFunc(s.handleSettings), "PUT", "/api/settings", "", v)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	reloaded, e := NewServer(s.cfg, nil)
+	if e != nil || reloaded.settings != v {
+		t.Fatal("settings not persisted", e)
+	}
+	v.Hostname = "Invalid"
+	if w = requestJSON(t, http.HandlerFunc(s.handleSettings), "PUT", "/api/settings", "", v); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
+	v = s.settings
+	s.network.SignedIn = true
+	v.ControlURL = "https://other.example"
+	if w = requestJSON(t, http.HandlerFunc(s.handleSettings), "PUT", "/api/settings", "", v); w.Code != 409 {
+		t.Fatal(w.Code)
+	}
+}
+func TestRemoteRoutesDenyUnpairedAndPrivilegedAccess(t *testing.T) {
+	s := managementServer(t)
+	h := s.remoteHandler()
+	for _, path := range []string{"/api/status", "/api/control", "/api/data"} {
+		if w := requestJSON(t, h, "GET", path, "", nil); w.Code != 401 {
+			t.Fatal(path, w.Code)
+		}
+	}
+	pair, _ := s.pairing.create(HostCard{Label: "Remote", Endpoints: []string{"https://remote.example"}})
+	token, _ := s.pairing.exchange(pair.Bundle.Token, "browser")
+	for _, path := range []string{"/api/bootstrap", "/api/events", "/api/call", "/api/settings", "/api/pairing", "/api/network/login", "/api/client/preferences"} {
+		r := httptest.NewRequest("POST", path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 404 {
+			t.Fatal(path, w.Code)
+		}
+	}
+	r := httptest.NewRequest("GET", "/api/control", nil)
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusUpgradeRequired {
+		t.Fatalf("expected 426 on authenticated non-WS /api/control, got %d", w.Code)
+	}
+	s.tailnet.(*fakeTailnet).denied = true
+	if w := requestJSON(t, h, "GET", "/", "", nil); w.Code != 403 {
+		t.Fatal("identity check bypassed")
+	}
+}
+func TestManagementHTTPRequiresSameUserUnixPeer(t *testing.T) {
+	s := managementServer(t)
+	mux := http.NewServeMux()
+	s.registerManagementRoutes(mux)
+	for _, p := range []Principal{{Kind: "anonymous", Transport: "tcp"}, {Kind: "peer", Transport: "tcp"}, {Kind: "peer", Transport: "unix"}} {
+		r := httptest.NewRequest("POST", "/api/network/login", nil)
+		r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, p))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatal("untrusted management admitted", p, w.Code)
+		}
+	}
+	uid := os.Getuid() + 1
+	r := httptest.NewRequest("POST", "/api/network/login", nil)
+	r = r.WithContext(context.WithValue(r.Context(), ctxKeyPrincipal{}, Principal{Kind: "peer", Transport: "unix", UID: &uid}))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatal("other Unix user admitted")
+	}
+}
+func runningManagementServer(t *testing.T) *Server {
+	t.Helper()
+	s := managementServer(t)
+	s.cfg.ExtraListeners = []string{"tcp://127.0.0.1:0"}
+	s.cfg.AllowAnonymous = true
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Run(runCtx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	for {
+		if _, err := ProbeStatus(ctx, s.cfg.SocketPath); err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return s
+}
+func TestClientManagementAPIsOverControlRPC(t *testing.T) {
+	s := runningManagementServer(t)
+	ctx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	commands := make(chan SequencedEvent, 2)
+	c, boot, err := Connect(ctx, ClientOptions{Config: s.cfg, ClientLabel: "Desktop", RemoteControl: true, OnEvent: func(ev SequencedEvent) {
+		if ev.Type == "remote_command" {
+			commands <- ev
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	st, err := c.GetStatus(ctx)
+	if err != nil || len(st.Clients) != 1 || !st.Clients[0].RemoteControl || st.APIRevision != CurrentAPIRevision {
+		t.Fatal(st, err)
+	}
+	st, err = c.UpdateClientPreferences(ctx, "Renamed desktop", false)
+	if err != nil || st.Clients[0].Label != "Renamed desktop" || st.Clients[0].RemoteControl {
+		t.Fatal(st, err)
+	}
+	settings := st.Settings
+	settings.Hostname = "kong-management-test"
+	st, err = c.UpdateSettings(ctx, settings)
+	if err != nil || st.Settings != settings {
+		t.Fatal(st, err)
+	}
+	authURL, err := c.Login(ctx)
+	if err != nil || authURL != "https://login.example/auth" {
+		t.Fatal(authURL, err)
+	}
+	s.mu.Lock()
+	s.network.Address = "https://kong.tail.example"
+	s.network.AuthURL = "https://secret.example"
+	s.mu.Unlock()
+	pair, err := c.CreatePairing(ctx)
+	if err != nil || !strings.HasPrefix(pair.Code, "kong://pair?b=") || len(pair.PIN) != 6 {
+		t.Fatal(pair, err)
+	}
+	if err = c.CancelPairing(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.UpdateClientPreferences(ctx, "Desktop", true); err != nil {
+		t.Fatal(err)
+	}
+	w := requestJSON(t, http.HandlerFunc(s.handleClientCommand), "POST", "/api/clients/command", "alice", ClientCommand{TargetID: boot.ClientID, Action: "app.show"})
+	if w.Code != 202 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var command ClientCommand
+	select {
+	case ev := <-commands:
+		if ev.Seq == 0 {
+			t.Fatal("unsequenced command")
+		}
+		_ = json.Unmarshal(ev.Data, &command)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err = c.AckCommand(ctx, command.ID, errors.New("Window unavailable.")); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	result := s.commandResults[command.ID]
+	s.mu.Unlock()
+	if result.State != "failed" || result.Error != "Window unavailable." {
+		t.Fatal(result)
+	}
+	other, err := ConnectControl(ctx, ClientOptions{Config: s.cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close(context.Background())
+	if _, err = other.CallRaw(ctx, "management.client.preferences", ClientPreferences{ClientID: boot.ClientID, RemoteControl: false}); err == nil {
+		t.Fatal("client changed another client's preferences")
+	}
+	if err = other.AckCommand(ctx, command.ID, nil); err == nil {
+		t.Fatal("another client acknowledged target command")
+	}
+	s.mu.Lock()
+	endpoint := s.listeners[1].Endpoint
+	s.mu.Unlock()
+	tcp, err := ConnectControl(ctx, ClientOptions{Config: s.cfg, Endpoint: endpoint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close(context.Background())
+	if _, err = tcp.GetStatus(ctx); err == nil {
+		t.Fatal("anonymous TCP obtained privileged management status")
+	}
+	if _, err = tcp.Login(ctx); err == nil {
+		t.Fatal("anonymous TCP triggered login")
+	}
+	raw, err := tcp.CallRaw(ctx, "server.status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var public ServerStatus
+	_ = json.Unmarshal(raw, &public)
+	if public.Network.AuthURL != "" {
+		t.Fatal("public status leaked auth URL")
+	}
+	if err = c.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, err = c.GetStatus(ctx)
+	if err != nil || st.Settings.TailscaleEnabled {
+		t.Fatal(st, err)
+	}
+}
+
+func TestServerStoppingEventArrivesBeforeDisconnect(t *testing.T) {
+	s := runningManagementServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	observed := make(chan string, 4)
+	c, err := ConnectControl(ctx, ClientOptions{Config: s.cfg, OnEvent: func(ev SequencedEvent) {
+		if ev.Type == "server_stopping" {
+			observed <- "stopping"
+		}
+	}, OnDisconnect: func(error) { observed <- "disconnected" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	if _, err = c.CallRaw(ctx, "server.stop", nil); err != nil {
+		t.Fatal("shutdown response lost", err)
+	}
+	select {
+	case event := <-observed:
+		if event != "stopping" {
+			t.Fatal("control closed before stopping event", event)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}

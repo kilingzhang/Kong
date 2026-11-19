@@ -1,0 +1,770 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
+)
+
+func maybeWriteRenderSnapshot(t *testing.T, name string, tt *testpreview.Tester) {
+	t.Helper()
+	dir := os.Getenv("KONG_RENDER_DIR")
+	if dir == "" {
+		return
+	}
+	writeRender(t, dir, name, tt)
+}
+
+func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	a.agent.daemonLoaded = true
+	a.agent.daemon = agentsvc.DaemonStatus{
+		Running:   true,
+		CodexPath: "/usr/local/bin/codex",
+		Account:   agentsvc.AccountStatus{SignedIn: true},
+		Models: []agentsvc.ModelOption{{
+			ID:                     "gpt-5.4",
+			Model:                  "gpt-5.4",
+			DisplayName:            "GPT-5.4",
+			IsDefault:              true,
+			DefaultReasoningEffort: "medium",
+			SupportedEfforts:       []string{"low", "medium", "high"},
+			InputModalities:        []string{"text", "image"},
+		}},
+	}
+	a.agent.antigravityLoaded = true
+	a.agent.antigravity = agentsvc.AntigravityStatus{
+		Installed:  true,
+		BinaryPath: "/usr/local/bin/agy",
+		AuthConfig: agentsvc.AntigravityAuthConfig{Method: agentsvc.AntigravityAuthOAuthPersonal},
+		AuthState:  agentsvc.AntigravityAuthState{Phase: agentsvc.AntigravityAuthPhaseIdle},
+		Account:    agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"},
+		Models: []agentsvc.ModelOption{
+			{
+				ID:                     "gemini-4-carbon",
+				Model:                  "gemini-4-carbon",
+				DisplayName:            "Gemini 4 Carbon",
+				IsDefault:              true,
+				DefaultReasoningEffort: "high",
+				SupportedEfforts:       []string{"low", "medium", "high"},
+				InputModalities:        []string{"text", "image"},
+			},
+			{
+				ID:              "claude-opus-5-5",
+				Model:           "claude-opus-5-5",
+				DisplayName:     "Claude Opus 5.5",
+				InputModalities: []string{"text", "image"},
+			},
+		},
+	}
+
+	proj, snap, err := h.svc.AddProject("Agy-Composer", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1120, 760)
+	tt.SetDark(true)
+	tt.SetVibrancy(false)
+	tt.Frame()
+
+	// 1. Open Stage 1 Effort Selector card: pure Effort Slider without stacked engine bars.
+	var trigger ui.AccessInfo
+	var foundTrigger bool
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && (strings.Contains(info.Name, "Default Model") || strings.Contains(info.Name, "GPT-5.4")) {
+			trigger = info
+			foundTrigger = true
+			break
+		}
+	}
+	if !foundTrigger {
+		t.Fatalf("missing model picker trigger in draft composer, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+	tt.Frame()
+	if tt.HasText("All models") {
+		t.Fatalf("Stage 1 Effort popover should not show Stage 2 list controls, texts=%v", tt.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "agy-picker-stage1-effort-dark.png", tt)
+
+	// 2. Drill into Stage 2 Picker (0 favorites initially -> opens on active agent Codex).
+	drill, ok := tt.AccessByRole(ui.RoleButton, "Default Model")
+	if !ok {
+		t.Fatalf("missing model drill-down button in Effort popover, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(drill.Bounds.X+drill.Bounds.W/2, drill.Bounds.Y+drill.Bounds.H/2)
+	tt.Frame()
+
+	for _, want := range []string{"Favorites", "Agents", "Codex", "Antigravity", "GPT-5.4"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing Stage 2 picker text %q, texts=%v", want, tt.Texts())
+		}
+	}
+
+	// Star GPT-5.4 under Codex.
+	gptOpt, ok := tt.AccessByRole(ui.RoleOption, "GPT-5.4")
+	if !ok {
+		t.Fatalf("missing GPT-5.4 option under Codex, texts=%v", tt.Texts())
+	}
+	gptStar, ok := starButtonAtY(tt.AccessAll(), a.msg().AgentModelFavoriteAdd(), gptOpt.Bounds.Y+gptOpt.Bounds.H/2)
+	if !ok {
+		t.Fatalf("missing star button for GPT-5.4, bounds=%v", gptOpt.Bounds)
+	}
+	tt.ClickAt(gptStar.Bounds.X+gptStar.Bounds.W/2, gptStar.Bounds.Y+gptStar.Bounds.H/2)
+	tt.Frame()
+
+	// 3. Click Antigravity in Left Rail -> browses Antigravity models cleanly.
+	agyRail, ok := tt.AccessByRole(ui.RoleButton, "Antigravity")
+	if !ok {
+		t.Fatalf("missing Antigravity button in left rail, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(agyRail.Bounds.X+agyRail.Bounds.W/2, agyRail.Bounds.Y+agyRail.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText("Gemini 4 Carbon") || !tt.HasText("Claude Opus 5.5") {
+		t.Fatalf("expected Antigravity models on right pane, texts=%v", tt.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "agy-picker-stage2-agents-dark.png", tt)
+
+	// Star Gemini 4 Carbon and Claude Opus 5.5 under Antigravity.
+	for _, modelTitle := range []string{"Gemini 4 Carbon", "Claude Opus 5.5"} {
+		mOpt, hasOpt := tt.AccessByRole(ui.RoleOption, modelTitle)
+		if !hasOpt {
+			t.Fatalf("missing %s option, texts=%v", modelTitle, tt.Texts())
+		}
+		stBtn, hasStar := starButtonAtY(tt.AccessAll(), a.msg().AgentModelFavoriteAdd(), mOpt.Bounds.Y+mOpt.Bounds.H/2)
+		if !hasStar {
+			t.Fatalf("missing star button for %s", modelTitle)
+		}
+		tt.ClickAt(stBtn.Bounds.X+stBtn.Bounds.W/2, stBtn.Bounds.Y+stBtn.Bounds.H/2)
+		tt.Frame()
+	}
+
+	// 4. Click Favorites at top of Left Rail -> shows ALL 3 cross-agent (Agent + Model) favorites together!
+	favRail, ok := tt.AccessByRole(ui.RoleButton, "Favorites")
+	if !ok {
+		t.Fatalf("missing Favorites button in left rail, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(favRail.Bounds.X+favRail.Bounds.W/2, favRail.Bounds.Y+favRail.Bounds.H/2)
+	tt.Frame()
+	for _, wantFav := range []string{"GPT-5.4", "Gemini 4 Carbon", "Claude Opus 5.5"} {
+		if !tt.HasText(wantFav) {
+			t.Fatalf("expected cross-agent favorite %q in Favorites view, texts=%v", wantFav, tt.Texts())
+		}
+	}
+	maybeWriteRenderSnapshot(t, "agy-picker-stage2-favorites-dark.png", tt)
+
+	// Also capture Light + zh-Hans snapshot of Cross-Agent Favorites.
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.SetDark(false)
+	tt.Frame()
+	if !tt.HasText("收藏") || !tt.HasText("智能体") {
+		t.Fatalf("expected zh-Hans labels in Stage 2 picker, texts=%v", tt.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "agy-picker-stage2-favorites-light-zh.png", tt)
+	a.prefs.Interface.Language = "en"
+	tt.SetDark(true)
+	tt.Frame()
+
+	// 5. One-click select "Gemini 4 Carbon" from Favorites -> switches BOTH Agent (antigravity) & Model, returns to Stage 1 Effort card!
+	gemOpt, ok := tt.AccessByRole(ui.RoleOption, "Gemini 4 Carbon")
+	if !ok {
+		t.Fatalf("missing Gemini 4 Carbon in Favorites, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(gemOpt.Bounds.X+gemOpt.Bounds.W/2, gemOpt.Bounds.Y+gemOpt.Bounds.H/2)
+	tt.Frame()
+
+	mem, hasMem := a.composerSelectionForProject(proj.ID)
+	if !hasMem || mem.Engine != agentsvc.EngineAntigravity || mem.Model != "gemini-4-carbon" {
+		t.Fatalf("expected 1-click cross-agent favorite to set antigravity + gemini-4-carbon, got (%+v, %v)", mem, hasMem)
+	}
+	maybeWriteRenderSnapshot(t, "agy-model-picker-dark.png", tt)
+
+	// 6. Re-drill into Stage 2: since favorites exist, it automatically opens directly on ★ Favorites!
+	drillAgy, ok := tt.AccessByRole(ui.RoleButton, "Gemini 4 Carbon")
+	if !ok {
+		t.Fatalf("missing Gemini 4 Carbon drill-down button in Effort card, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(drillAgy.Bounds.X+drillAgy.Bounds.W/2, drillAgy.Bounds.Y+drillAgy.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText("GPT-5.4") {
+		t.Fatalf("expected drilling down with favorites to land directly on cross-agent Favorites, texts=%v", tt.Texts())
+	}
+
+	// Click GPT-5.4 in Favorites -> 1-click switches back to Codex + gpt-5.4!
+	gptFavOpt, ok := tt.AccessByRole(ui.RoleOption, "GPT-5.4")
+	if !ok {
+		t.Fatal("missing GPT-5.4 in Favorites")
+	}
+	tt.ClickAt(gptFavOpt.Bounds.X+gptFavOpt.Bounds.W/2, gptFavOpt.Bounds.Y+gptFavOpt.Bounds.H/2)
+	tt.Frame()
+	mem, _ = a.composerSelectionForProject(proj.ID)
+	if agentsvc.NormalizeEngine(mem.Engine) != agentsvc.EngineCodex || mem.Model != "gpt-5.4" {
+		t.Fatalf("expected 1-click favorite back to codex + gpt-5.4, got %+v", mem)
+	}
+
+	// 7. Cross-agent search: drill in, type "opus" -> finds Antigravity's Claude Opus 5.5 and switches in 1 click!
+	wl := a.ensureLayout()
+	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.modelListOpen = true
+	pv.modelPickerScope = agentsvc.EngineCodex
+	pv.modelPickerQuery = "opus"
+	tt.Frame()
+	opusOpt, ok := tt.AccessByRole(ui.RoleOption, "Claude Opus 5.5")
+	if !ok {
+		t.Fatalf("expected cross-agent search 'opus' to find Claude Opus 5.5 from Codex scope, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(opusOpt.Bounds.X+opusOpt.Bounds.W/2, opusOpt.Bounds.Y+opusOpt.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText(a.msg().ComposerPickerEffortAuto()) {
+		t.Fatalf("expected auto effort caption on Claude Opus 5.5 Stage 1 card, texts=%v", tt.Texts())
+	}
+
+	// Close popover and verify setup banners for Antigravity states.
+	pv.modelPickerOpen = false
+
+	// State A: Missing binary banner.
+	a.agent.antigravity.Installed = false
+	a.agent.antigravity.BinaryPath = ""
+	a.applyAntigravityBinaryState(agentsvc.CodexBinaryState{Driver: agentsvc.EngineAntigravity, CanInstallManaged: true})
+	tt.Frame()
+	if !tt.HasText("Antigravity CLI (agy) is not installed.") || !tt.HasText("Install Antigravity") {
+		t.Fatalf("expected missing Antigravity binary banner, texts=%v", tt.Texts())
+	}
+
+	// State B: Installed but signed-out banner.
+	a.agent.antigravity.Installed = true
+	a.agent.antigravity.BinaryPath = "/usr/local/bin/agy"
+	a.agent.antigravity.Account = agentsvc.AccountStatus{SignedIn: false}
+	tt.Frame()
+	if !tt.HasText("Sign in to Google Antigravity to send messages.") || !tt.HasText("Sign in") {
+		t.Fatalf("expected Antigravity sign-in banner, texts=%v", tt.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "agy-banner-signin-dark.png", tt)
+
+	// State C: Waiting for OAuth callback banner (must NOT open host browser when a.runtimeReady == false).
+	a.agent.antigravity.AuthState = agentsvc.AntigravityAuthState{
+		Phase:            agentsvc.AntigravityAuthPhaseWaiting,
+		FlowID:           "flow-ui-1",
+		AuthorizationURL: "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&redirect_uri=http%3A%2F%2F127.0.0.1%3A43123%2Foauth-callback&state=st1",
+	}
+	tt.Frame()
+	if !tt.HasText("Complete sign-in in your browser to continue.") || !tt.HasText("Open Link") || !tt.HasText("Complete") {
+		t.Fatalf("expected Antigravity OAuth callback banner, texts=%v", tt.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "agy-banner-oauth-callback-dark.png", tt)
+}
+
+func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"1.5.11\"; exit 0; fi\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+"/usr/bin:/bin")
+
+	idxCh := make(chan agentsvc.IndexSnapshot, 32)
+	evtCh := make(chan agentsvc.SessionEvent, 128)
+	var reqSeq atomic.Int64
+
+	connFactory := func(ctx context.Context, _ agentsvc.AntigravitySpawnSpec) (agentsvc.AntigravityStdioPipes, error) {
+		stdinR, stdinW := io.Pipe()
+		stdoutR, stdoutW := io.Pipe()
+		stderrR, stderrW := io.Pipe()
+		done := make(chan struct{})
+		var once sync.Once
+		var writeMu sync.Mutex
+		pending := make(map[int64]chan json.RawMessage)
+		var pendingMu sync.Mutex
+
+		writeJSON := func(v any) {
+			raw, _ := json.Marshal(v)
+			writeMu.Lock()
+			_, _ = stdoutW.Write(append(raw, '\n'))
+			writeMu.Unlock()
+		}
+		sendUpdate := func(sid string, upd map[string]any) {
+			writeJSON(map[string]any{
+				"jsonrpc": "2.0",
+				"method":  "session/update",
+				"params":  map[string]any{"sessionId": sid, "update": upd},
+			})
+		}
+		closeAll := func() error {
+			once.Do(func() {
+				_ = stdinR.Close()
+				_ = stdoutW.Close()
+				_ = stderrW.Close()
+				close(done)
+			})
+			return nil
+		}
+
+		go func() {
+			defer closeAll()
+			sc := bufio.NewScanner(stdinR)
+			sc.Buffer(make([]byte, 64*1024), 2*1024*1024)
+			for sc.Scan() {
+				var env struct {
+					ID     *int64          `json:"id,omitempty"`
+					Method string          `json:"method,omitempty"`
+					Params json.RawMessage `json:"params,omitempty"`
+					Result json.RawMessage `json:"result,omitempty"`
+				}
+				if json.Unmarshal(sc.Bytes(), &env) != nil {
+					continue
+				}
+				if env.Method == "" && env.ID != nil {
+					pendingMu.Lock()
+					ch := pending[*env.ID]
+					pendingMu.Unlock()
+					if ch != nil {
+						ch <- env.Result
+					}
+					continue
+				}
+				go func(id *int64, method string, params json.RawMessage) {
+					switch method {
+					case "initialize":
+						writeJSON(map[string]any{
+							"jsonrpc": "2.0", "id": *id,
+							"result": map[string]any{
+								"protocolVersion": 1,
+								"agentInfo":       map[string]any{"name": "Antigravity ACP Server", "version": "1.5.11"},
+								"authMethods":     []map[string]any{{"id": "gemini-api-key", "name": "Gemini API key"}},
+							},
+						})
+					case "authenticate", "session/close", "session/set_model", "session/set_config_option":
+						writeJSON(map[string]any{"jsonrpc": "2.0", "id": *id, "result": map[string]any{}})
+					case "session/new", "session/resume":
+						writeJSON(map[string]any{
+							"jsonrpc": "2.0", "id": *id,
+							"result": map[string]any{
+								"sessionId": "ui-agy-thread-1",
+								"configOptions": []map[string]any{
+									{
+										"id": "model", "category": "model", "type": "select", "currentValue": "gemini-4-carbon",
+										"options": []map[string]any{{"value": "gemini-4-carbon", "name": "Gemini 4 Carbon"}},
+									},
+								},
+							},
+						})
+					case "session/prompt":
+						var p struct {
+							SessionID string `json:"sessionId"`
+						}
+						_ = json.Unmarshal(params, &p)
+						sendUpdate(p.SessionID, map[string]any{
+							"sessionUpdate": "agent_thought_chunk",
+							"content":       map[string]any{"type": "text", "text": "Checking config files before updating deployment target."},
+						})
+						sendUpdate(p.SessionID, map[string]any{
+							"sessionUpdate": "tool_call",
+							"toolCallId":    "tc-diff-1",
+							"title":         "Edit deploy.yaml",
+							"kind":          "edit",
+							"status":        "completed",
+							"content": []map[string]any{{
+								"type":    "diff",
+								"path":    "deploy.yaml",
+								"oldText": "replicas: 1\n",
+								"newText": "replicas: 3\n",
+							}},
+						})
+						// Ask user via elicitation/create.
+						cid := reqSeq.Add(1) + 900
+						ch := make(chan json.RawMessage, 1)
+						pendingMu.Lock()
+						pending[cid] = ch
+						pendingMu.Unlock()
+						writeJSON(map[string]any{
+							"jsonrpc": "2.0", "id": cid, "method": "elicitation/create",
+							"params": map[string]any{
+								"sessionId":     p.SessionID,
+								"mode":          "form",
+								"elicitationId": "ask-rollout-1",
+								"message":       "Select rollout strategy",
+								"requestedSchema": map[string]any{
+									"type": "object",
+									"properties": map[string]any{
+										"select_0": map[string]any{
+											"type":        "string",
+											"title":       "Rollout mode",
+											"description": "Choose how replicas roll out",
+											"enum":        []string{"Canary 10%", "Blue-Green"},
+										},
+										"write_in_0": map[string]any{
+											"type":        "string",
+											"description": "Custom rollout note",
+										},
+									},
+								},
+							},
+						})
+						select {
+						case <-ch:
+						case <-done:
+							return
+						}
+						// Second thought segment AFTER tool + question.
+						sendUpdate(p.SessionID, map[string]any{
+							"sessionUpdate": "agent_thought_chunk",
+							"content":       map[string]any{"type": "text", "text": "Applying Canary 10% rollout and summarizing."},
+						})
+						sendUpdate(p.SessionID, map[string]any{
+							"sessionUpdate": "agent_message_chunk",
+							"content":       map[string]any{"type": "text", "text": "Updated `deploy.yaml` to 3 replicas with **Canary 10%** rollout."},
+						})
+						writeJSON(map[string]any{
+							"jsonrpc": "2.0", "id": *id,
+							"result": map[string]any{"stopReason": "end_turn"},
+						})
+					}
+				}(env.ID, env.Method, env.Params)
+			}
+		}()
+		return agentsvc.AntigravityStdioPipes{
+			Stdin: stdinW, Stdout: stdoutR, Stderr: stderrR, ServerVersion: "1.5.11",
+			Wait: func() error { <-done; return nil }, Kill: closeAll,
+		}, nil
+	}
+
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir:               t.TempDir(),
+		Version:                "test",
+		PurePATHOnly:           true,
+		AntigravityConnFactory: connFactory,
+		OnIndexChanged:         func(s agentsvc.IndexSnapshot) { idxCh <- s },
+		OnSessionEvent:         func(e agentsvc.SessionEvent) { evtCh <- e },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	ctx := context.Background()
+	st, err := svc.ConfigureAntigravityAuth(ctx, agentsvc.AntigravityAuthConfig{
+		Method: agentsvc.AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyUITestKey",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(svc)
+	a.agent.antigravityLoaded = true
+	a.agent.antigravity = st
+
+	var qMu sync.Mutex
+	var mainQ []func()
+	a.agent.binaryDispatchMain = func(fn func()) {
+		qMu.Lock()
+		mainQ = append(mainQ, fn)
+		qMu.Unlock()
+	}
+
+	repoDir := t.TempDir()
+	proj, snap, err := svc.AddProject("Deploy-Service", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		ProjectID:       proj.ID,
+		Title:           "Rollout deploy.yaml",
+		Engine:          agentsvc.EngineAntigravity,
+		Model:           "gemini-4-carbon",
+		ReasoningEffort: "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1120, 780)
+	tt.SetDark(true)
+	tt.SetVibrancy(false)
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	pump := func() {
+		for {
+			qMu.Lock()
+			fns := append([]func(){}, mainQ...)
+			mainQ = nil
+			qMu.Unlock()
+			for _, fn := range fns {
+				fn()
+			}
+			select {
+			case s := <-idxCh:
+				a.applyAgentIndex(s)
+			case ev := <-evtCh:
+				a.applyAgentSessionEvent(ev)
+			default:
+				tt.Frame()
+				return
+			}
+		}
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "Scale replicas to 3 and ask me about rollout", agentsvc.TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait until Ask Card appears in UI.
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		pump()
+		if tt.HasText("Choose how replicas roll out") && tt.HasText("Canary 10%") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !tt.HasText("Choose how replicas roll out") || !tt.HasText("Canary 10%") {
+		t.Fatalf("expected live Antigravity Ask Card in timeline, texts=%v", tt.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "agy-live-ask-card-dark.png", tt)
+
+	// Answer Ask Card via svc.RespondRequest.
+	reqs := svc.PendingRequests(sess.ID)
+	if len(reqs) != 1 {
+		t.Fatalf("expected 1 pending request, got %d", len(reqs))
+	}
+	if err := svc.RespondRequest(ctx, sess.ID, reqs[0].ID, agentsvc.RequestDecision{
+		Answers: map[string][]string{"select_0": {"Canary 10%"}},
+	}); err != nil {
+		t.Fatalf("RespondRequest: %v", err)
+	}
+
+	// Wait until turn completes and final assistant text renders.
+	deadline = time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		pump()
+		curSess, ok := a.agentFindSession(sess.ID)
+		if ok && curSess.Status == "idle" && tt.HasText("Canary 10%") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	pump()
+
+	// Verify chronological non-hoisted thinking items in session view: 2 separate thought items!
+	sv := a.agent.ensureSessionView(sess.ID)
+	var renderedKinds []string
+	for _, it := range sv.items {
+		renderedKinds = append(renderedKinds, it.Kind)
+	}
+	wantRenderKinds := []string{"user", "thought", "file_change", "thought", "assistant"}
+	if fmt.Sprint(renderedKinds) != fmt.Sprint(wantRenderKinds) {
+		t.Fatalf("session view item kinds = %v, want %v", renderedKinds, wantRenderKinds)
+	}
+
+	// Verify engine cannot be switched once session has turns.
+	wl := a.ensureLayout()
+	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	if a.canSwitchPaneEngine(blk) {
+		t.Fatal("expected canSwitchPaneEngine=false on session with turns")
+	}
+
+	maybeWriteRenderSnapshot(t, "agy-live-timeline-complete-dark.png", tt)
+	tt.SetDark(false)
+	tt.Frame()
+	maybeWriteRenderSnapshot(t, "agy-live-timeline-complete-light.png", tt)
+}
+
+func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock")
+	}
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"1.5.11\"; exit 0; fi\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+"/usr/bin:/bin")
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+
+	var qMu sync.Mutex
+	var mainQ []func()
+	enqueue := func(fn func()) {
+		qMu.Lock()
+		mainQ = append(mainQ, fn)
+		qMu.Unlock()
+	}
+	drain := func() {
+		for {
+			qMu.Lock()
+			if len(mainQ) == 0 {
+				qMu.Unlock()
+				return
+			}
+			fns := append([]func(){}, mainQ...)
+			mainQ = nil
+			qMu.Unlock()
+			for _, fn := range fns {
+				fn()
+			}
+		}
+	}
+	a.agent.binaryDispatchMain = enqueue
+
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir:     t.TempDir(),
+		PurePATHOnly: true,
+		OnAntigravityStatusChanged: func(st agentsvc.AntigravityStatus) {
+			cp := st
+			enqueue(func() {
+				a.agent.antigravityLoaded = true
+				a.agent.antigravity = cp
+			})
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	a.setTestAgentService(svc)
+
+	repoDir := t.TempDir()
+	proj, snap, err := svc.AddProject("Import-Target", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	// Seed an external Antigravity conversation matching repoDir.
+	extConvDir := filepath.Join(homeDir, ".gemini", "antigravity-cli", "conversations")
+	_ = os.MkdirAll(extConvDir, 0700)
+	metaRaw, _ := json.Marshal(map[string]any{
+		"cwd":       repoDir,
+		"title":     "Imported Antigravity Thread",
+		"createdAt": "2026-11-19T01:00:00Z",
+		"updatedAt": "2026-11-19T02:00:00Z",
+	})
+	_ = os.WriteFile(filepath.Join(extConvDir, "ui-ext-conv-1.meta"), metaRaw, 0600)
+
+	a.agent.antigravityLoaded = true
+	a.agent.antigravity = svc.AntigravityStatus(context.Background())
+	a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
+
+	tt := testpreview.NewTester(t, a.settingsView, 940, 660)
+	tt.SetDark(true)
+	tt.SetVibrancy(false)
+
+	// 1. Settings -> Integrations -> Antigravity Account card.
+	click(t, tt, "Integrations")
+	drain()
+	tt.Frame()
+
+	for _, want := range []string{
+		"CLI Runtimes", "Antigravity CLI",
+		"Antigravity Account", "Authentication method", "Google Account (OAuth)",
+		"Account status", "Not signed in", "Sign in with Google",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing Integrations text %q, texts=%v", want, tt.Texts())
+		}
+	}
+
+	// Switch method draft to Gemini API Key and verify API Key fields render.
+	a.agent.agySettings.inited = true
+	a.agent.agySettings.lastSynced = a.agent.antigravity.AuthConfig
+	a.agent.agySettings.authMethod = agentsvc.AntigravityAuthGeminiAPIKey
+	a.agent.agySettings.apiKeyDraft = "AIzaSySettingsKey"
+	tt.Frame()
+	if !tt.HasText("API key") || !tt.HasText("Save") {
+		t.Fatalf("expected Gemini API Key fields in Antigravity Account card, texts=%v", tt.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "agy-settings-integrations-dark-en.png", tt)
+
+	// Verify zh-Hans + Light mode rendering on Integrations page.
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.SetDark(false)
+	tt.Frame()
+	for _, wantZH := range []string{"Antigravity 账号", "认证方式", "账号状态"} {
+		if !tt.HasText(wantZH) {
+			t.Fatalf("missing zh-Hans Integrations text %q, texts=%v", wantZH, tt.Texts())
+		}
+	}
+	maybeWriteRenderSnapshot(t, "agy-settings-integrations-light-zh.png", tt)
+
+	// 2. Settings -> Advanced -> Import History -> Antigravity.
+	a.prefs.Interface.Language = "en"
+	tt.SetDark(true)
+	tt.Frame()
+	click(t, tt, "Advanced")
+	tt.Frame()
+
+	a.historyImport.agent = agentsvc.EngineAntigravity
+	a.historyImport.projectID = proj.ID
+	tt.Frame()
+	if !tt.HasText("Import History") || !tt.HasText("Antigravity") {
+		t.Fatalf("expected Antigravity selected in Import History, texts=%v", tt.Texts())
+	}
+	a.historyImportRun()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		drain()
+		tt.Frame()
+		if a.historyImport.completed {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !a.historyImport.completed || a.historyImport.imported != 1 {
+		t.Fatalf("expected Antigravity history import to import 1 thread, state=%+v", a.historyImport)
+	}
+	maybeWriteRenderSnapshot(t, "agy-settings-import-history-dark.png", tt)
+
+	// 3. Onboarding Step 3 -> Antigravity CLI ready row.
+	a.agent.antigravity.Account = agentsvc.AccountStatus{SignedIn: true, AccountLabel: "dev@example.com"}
+	a.startOnboarding(false)
+	a.onboarding.step = onboardStepReady
+	ttMain := newTester(t, a)
+	ttMain.SetSize(1020, 720)
+	ttMain.SetDark(true)
+	ttMain.SetVibrancy(false)
+	ttMain.Frame()
+	if !ttMain.HasText("Antigravity CLI ready") {
+		t.Fatalf("expected Onboarding Step 3 to display 'Antigravity CLI ready', texts=%v", ttMain.Texts())
+	}
+	maybeWriteRenderSnapshot(t, "agy-onboarding-ready-dark.png", ttMain)
+}

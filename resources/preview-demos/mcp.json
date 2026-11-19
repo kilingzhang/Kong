@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "kong": {
+      "command": "node",
+      "args": ["server.js"],
+      "env": {"API_KEY": "demo-not-a-real-key"}
+    }
+  },
+  "theme": "dark",
+  "version": "1.0.0"
+}

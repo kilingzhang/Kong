@@ -1,0 +1,548 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+
+	"kong/internal/workbench"
+	"kong/locales"
+)
+
+type agentCitationCommentAction uint8
+
+const (
+	citationCommentSave agentCitationCommentAction = iota + 1
+	citationCommentSend
+	citationCommentCancel
+)
+
+type agentCitationCommentState struct {
+	citation       assistantCitation
+	start          int
+	anchor         ui.Rect
+	draft          string
+	action         agentCitationCommentAction
+	removeOnCancel bool
+	insertionStart int
+	insertionEnd   int
+	replaced       string
+	needsFocus     bool
+}
+
+func (pv *agentPaneView) openAgentCitationComment(citation assistantCitation, start int, anchor ui.Rect) {
+	pv.citationComment = &agentCitationCommentState{
+		citation: citation, start: start, anchor: anchor,
+		draft: assistantCitationComment(citation), needsFocus: true,
+	}
+}
+
+func (pv *agentPaneView) openNewAgentCitationComment(citation assistantCitation, start, insertionStart, insertionEnd int, anchor ui.Rect, replaced string) {
+	pv.openAgentCitationComment(citation, start, anchor)
+	state := pv.citationComment
+	state.removeOnCancel = true
+	state.insertionStart, state.insertionEnd = insertionStart, insertionEnd
+	state.replaced = replaced
+}
+
+func assistantCitationFlatText(s string) string {
+	var out strings.Builder
+	space := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			if !space {
+				out.WriteByte(' ')
+			}
+			space = true
+			continue
+		}
+		out.WriteRune(r)
+		space = false
+	}
+	return out.String()
+}
+
+func assistantCitationStandalone(text string, match assistantCitationMatch) bool {
+	lineStart := strings.LastIndexByte(text[:match.start], '\n') + 1
+	lineEnd := len(text)
+	if i := strings.IndexByte(text[match.end:], '\n'); i >= 0 {
+		lineEnd = match.end + i
+	}
+	return strings.TrimSpace(text[lineStart:match.start]) == "" &&
+		strings.TrimSpace(text[match.end:lineEnd]) == ""
+}
+
+func assistantCitationByteRangeToRune(text string, start, end int) (int, int) {
+	start = max(0, min(start, len(text)))
+	end = max(start, min(end, len(text)))
+	return len([]rune(text[:start])), len([]rune(text[:end]))
+}
+
+func assistantCitationCardSpans(cit assistantCitation, p uiPalette, tones agentTones) []ui.Span {
+	quote := assistantCitationFlatText(cit.Text)
+	if cit.Prefix == "" && cit.Suffix == "" {
+		return []ui.Span{{Text: strings.TrimSpace(quote), Color: tones.Secondary}}
+	}
+	spans := make([]ui.Span, 0, 3)
+	if prefix := assistantCitationFlatText(cit.Prefix); prefix != "" {
+		spans = append(spans, ui.Span{Text: "…" + prefix, Color: tones.Secondary})
+	}
+	spans = append(spans, ui.Span{
+		Text:       quote,
+		Color:      p.Text,
+		Background: p.Accent.Alpha(0.13),
+		Radius:     2,
+	})
+	if suffix := assistantCitationFlatText(cit.Suffix); suffix != "" {
+		spans = append(spans, ui.Span{Text: suffix + "…", Color: tones.Secondary})
+	}
+	return spans
+}
+
+func (a *app) renderAgentCitationCard(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tones agentTones,
+	tx locales.Messages,
+	blockID string,
+	pv *agentPaneView,
+	cit assistantCitation,
+	key string,
+) {
+	ui.Column(c.Key("cite-embed-" + key)).MinWidth(0).Gap(5).Children(func() {
+		card := ui.ButtonBase(c.Key("cite-card-"+key)).AlignSelf(ui.Start).MaxWidth(480).MinWidth(0).
+			Padding(5, 8).Radius(8).AlignItems(ui.Start).Justify(ui.Start).
+			Border(0.5, p.Text.Alpha(0.08)).Cursor(ui.CursorPointer).
+			Role(ui.RoleLink).Label(tx.AgentCitationCardLabel())
+		shade, hoverShade := float32(0.055), float32(0.09)
+		if t.Dark {
+			shade, hoverShade = 0.24, 0.34
+		}
+		if card.Hovered() {
+			shade = hoverShade
+		}
+		card.Background(ui.RGBA(0, 0, 0, shade))
+		if card.FocusVisible() {
+			card.Border(1, p.Accent.Alpha(0.55))
+		}
+		card.OnClick(func() {
+			a.agentRevealCitation(c, a.ensureLayout().Blocks[blockID], pv, cit)
+		})
+		card.Children(func() {
+			ui.RichText(c, assistantCitationCardSpans(cit, p, tones)...).
+				FontSize(max(11.5, a.contentFontSize()-1.5)).LineHeight(1.35).
+				MaxLines(2).Ellipsis("…").MinWidth(0).Shrink(1)
+		})
+		if comment := assistantCitationComment(cit); comment != "" {
+			ui.Text(c, comment).
+				FontSize(a.contentFontSize()).LineHeight(a.proseLineHeight()).
+				TextColor(p.Text).MinWidth(0)
+		}
+	})
+}
+
+func (a *app) renderAgentUserCitationBody(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blockID, key, text string, citations []assistantCitationMatch) {
+	pv := a.agent.panes[blockID]
+	renderText := func(part string) {
+		if strings.TrimSpace(part) != "" {
+			ui.Text(c, strings.Trim(part, "\r\n")).FontSize(a.contentFontSize()).
+				LineHeight(a.proseLineHeight()).TextColor(p.Text).MinWidth(0)
+		}
+	}
+	cursor := 0
+	for i, match := range citations {
+		renderText(text[cursor:match.start])
+		a.renderAgentCitationCard(c, c.Theme(), p, tones, tx, blockID, pv, match.citation,
+			fmt.Sprintf("%s-%d", key, i))
+		cursor = match.end
+	}
+	renderText(text[cursor:])
+}
+
+func (a *app) renderAgentAssistantBody(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tones agentTones,
+	tx locales.Messages,
+	pv *agentPaneView,
+	blockID, projectRoot string,
+	item *agentRenderItem,
+	mdOpts *markdown.Options,
+) (ui.Element, bool) {
+	if item == nil {
+		return ui.Text(c, ""), true
+	}
+	if !item.Completed || item.Status == "running" {
+		return workbench.RenderMarkdown(c, item.Text, mdOpts, true), true
+	}
+	matches := collectAssistantCitations(item.Text)
+	standalone := make([]assistantCitationMatch, 0, len(matches))
+	for _, match := range matches {
+		if assistantCitationStandalone(item.Text, match) {
+			standalone = append(standalone, match)
+		}
+	}
+	if len(standalone) == 0 {
+		return workbench.RenderMarkdown(c, item.Text, mdOpts, false), true
+	}
+	body := ui.Column(c.Key("msg-body-" + agentItemKey(item))).FillWidth().MinWidth(0).Gap(8)
+	body.Children(func() {
+		cursor := 0
+		for i, match := range standalone {
+			if match.start > cursor {
+				text := item.Text[cursor:match.start]
+				if strings.TrimSpace(text) != "" {
+					workbench.RenderMarkdown(c, text, mdOpts, false)
+				}
+			}
+			a.renderAgentCitationCard(c, t, p, tones, tx, blockID, pv, match.citation,
+				fmt.Sprintf("%s-%d", agentItemKey(item), i))
+			cursor = match.end
+		}
+		if cursor < len(item.Text) {
+			text := item.Text[cursor:]
+			if strings.TrimSpace(text) != "" {
+				workbench.RenderMarkdown(c, text, mdOpts, false)
+			}
+		}
+	})
+	return body, false
+}
+
+func (a *app) agentRevealCitation(c *ui.Context, blk *UIBlock, pv *agentPaneView, cit assistantCitation) {
+	if pv == nil {
+		return
+	}
+	if cit.ThreadID != "" && blk != nil && cit.ThreadID != blk.SessionID {
+		if citSess, ok := a.agentFindSession(cit.ThreadID); ok && citSess.IsHiddenChild() {
+			rootID := a.agentRootCompanionParentID(citSess.ID)
+			parentBlockID := a.agentSideChatBlockFor(rootID)
+			if parentBlockID == "" && a.agentSideChatBlockFor(citSess.ID) == "" {
+				a.bindActivePaneToSession(rootID)
+				parentBlockID = a.agentSideChatBlockFor(rootID)
+			}
+			var sideBlockID string
+			if citSess.Subagent {
+				sideBlockID = a.agentOpenSubagentPane(citSess.ID, parentBlockID)
+			} else {
+				sideBlockID = a.agentOpenSideChatPane(citSess.ID, parentBlockID)
+			}
+			if sideBlockID != "" {
+				a.agent.ensurePaneView(sideBlockID).citationPendingReveal = &cit
+				c.Invalidate()
+			}
+			return
+		}
+		if current, ok := a.agentFindSession(blk.SessionID); ok && current.IsHiddenChild() {
+			a.agentFocusSessionBlock(cit.ThreadID)
+			if targetBlockID := a.agentSideChatBlockFor(cit.ThreadID); targetBlockID != "" {
+				a.agent.ensurePaneView(targetBlockID).citationPendingReveal = &cit
+				c.Invalidate()
+			}
+			return
+		}
+		pv.citationPendingReveal = &cit
+		a.switchBlockSessionWithDraftProject(blk, cit.ThreadID, "")
+		c.Invalidate()
+		return
+	}
+	rect, ok := pv.itemBounds[cit.MessageID]
+	if !ok || rect.H <= 0 {
+		pv.citationPendingReveal = &cit
+		c.Invalidate()
+		return
+	}
+	a.agentScrollToCitation(c, pv, rect, cit)
+	c.Invalidate()
+}
+
+const (
+	citationPulseDuration = 975 * time.Millisecond
+	citationHighlightHold = 2550 * time.Millisecond
+	citationHighlightTime = 3 * time.Second
+)
+
+func (a *app) agentScrollToCitation(c *ui.Context, pv *agentPaneView, rect ui.Rect, cit assistantCitation) {
+	if chat := c.Resolve(pv.chatColHandle); chat.Valid() {
+		root := pv.citationMessageElementIDs[cit.MessageID]
+		if start, end, ok := findAssistantCitationRange(chat.SubtreeText(root), cit); ok {
+			if bounds, ok := chat.SubtreeRangeBounds(root, start, end); ok {
+				rect = bounds
+			}
+		}
+	}
+	viewport := pv.chatViewportBounds
+	target := pv.scroll.Y + rect.Y - viewport.Y - 120
+	target = max(float32(0), min(target, pv.scroll.MaxY))
+	var glide ui.Animation
+	if !a.agentMotionDisabled(c) {
+		glide = a.agentScrollGlideAnim()
+	}
+	pv.scroll.ScrollTo(0, target, glide)
+	pv.citationHighlight = cit
+	pv.citationHighlightUntil = c.Now().Add(citationHighlightTime)
+	pv.pinnedBottom = false
+}
+
+func (a *app) renderAgentCitationHighlight(c *ui.Context, p uiPalette, pv *agentPaneView, messageID string, root uint64, el ui.Element) {
+	cit := pv.citationHighlight
+	until := pv.citationHighlightUntil
+	comment := pv.citationComment
+	commenting := comment != nil && comment.citation.MessageID == messageID &&
+		(comment.citation.ThreadID == "" || comment.citation.ThreadID == pv.lastSessionID)
+	if commenting {
+		cit = comment.citation
+	} else if cit.MessageID != messageID || !c.Now().Before(until) {
+		return
+	}
+
+	chat := c.Resolve(pv.chatColHandle)
+	if !chat.Valid() {
+		return
+	}
+	disableMotion := a.agentMotionDisabled(c)
+	var rects []ui.Rect
+	var resolved bool
+	el.Draw(func(pt *ui.Painter, _ ui.Rect) {
+		if !resolved {
+			resolved = true
+			source := chat.SubtreeText(root)
+			start, end, ok := findAssistantCitationRange(source, cit)
+			if commenting && comment.removeOnCancel {
+				// The active selection identifies its occurrence even in repeated text.
+				runes := []rune(source)
+				if cit.Start >= 0 && cit.End <= len(runes) && cit.Start < cit.End && string(runes[cit.Start:cit.End]) == cit.Text {
+					start, end, ok = cit.Start, cit.End, true
+				}
+			}
+			if ok {
+				rects = chat.SubtreeRangeRects(root, start, end)
+			}
+		}
+		if len(rects) == 0 {
+			return
+		}
+		alpha := float32(0.22)
+		if !commenting {
+			elapsed := citationHighlightTime - until.Sub(pt.Now())
+			if elapsed >= citationHighlightTime {
+				return
+			}
+			if disableMotion {
+				pt.After(citationHighlightTime - elapsed)
+			} else if elapsed < citationPulseDuration {
+				const halfPulse = 325 * time.Millisecond
+				phase := elapsed % (2 * halfPulse)
+				if phase > halfPulse {
+					phase = 2*halfPulse - phase
+				}
+				fraction := float32(phase) / float32(halfPulse)
+				alpha *= 0.3 + 0.7*fraction*fraction*(3-2*fraction)
+				pt.AnimationFrameRate(60)
+			} else if elapsed < citationHighlightHold {
+				pt.After(citationHighlightHold - elapsed)
+			} else {
+				alpha *= float32(citationHighlightTime-elapsed) / float32(citationHighlightTime-citationHighlightHold)
+				pt.AnimationFrameRate(60)
+			}
+		}
+		for _, rect := range rects {
+			pt.Fill(ui.Rect{X: rect.X, Y: rect.Y + 1, W: rect.W, H: max(0, rect.H-2)}, p.Accent.Alpha(alpha), 3)
+		}
+	})
+}
+
+func (a *app) renderAgentCitationCommentEditor(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tones agentTones,
+	tx locales.Messages,
+	blk *UIBlock,
+	pv *agentPaneView,
+	group ui.Element,
+	onSend func(string),
+) {
+	state := pv.citationComment
+	if state == nil {
+		return
+	}
+	if state.action != 0 {
+		action := state.action
+		state.action = 0
+		a.finishAgentCitationComment(c, pv, action, true, onSend)
+		if pv.citationComment == nil {
+			return
+		}
+	}
+
+	bounds := group.Bounds()
+	anchor := state.anchor
+	if anchor.W <= 0 || anchor.H <= 0 {
+		anchor = bounds
+	}
+	marker := ui.Box(c.Key("citation-comment-anchor-"+blk.ID)).
+		Size(max(1, anchor.W), max(1, anchor.H)).Absolute().
+		Left(anchor.X - bounds.X).Top(anchor.Y - bounds.Y).IgnoreInput(true)
+	at, self := ui.AnchorTopStart, ui.AnchorBottomStart
+	if state.removeOnCancel {
+		at, self = ui.AnchorBottomStart, ui.AnchorTopStart
+	}
+
+	surf := a.agentSurfaces(t, p)
+	bg := p.SurfaceRaised
+	bg.A = 255
+	renderCommentBody := func(card ui.Element) {
+		input := ui.TextAreaBase(c.Key("citation-comment-in-"+blk.ID), &state.draft).
+			Bind(&pv.citationCommentHandle).
+			FillWidth().MinWidth(0).Lines(2, 5).MinHeight(a.touchControlSize(c, 38)).
+			FontSize(a.contentFontSize()).TextColor(p.Text).
+			Label(tx.AgentCitationComment()).
+			Placeholder(tx.AgentCitationCommentPlaceholder()).
+			PlaceholderColor(tones.Tertiary)
+		if state.needsFocus {
+			state.needsFocus = false
+			input.SetTextSelection(utf8.RuneCountInString(state.draft), utf8.RuneCountInString(state.draft))
+			pv.citationCommentHandle.Focus(c)
+		}
+		send := func() { a.finishAgentCitationComment(c, pv, citationCommentSend, true, onSend) }
+		input.OnShortcut(ui.Cmd, ui.KeyEnter, send)
+		if ui.Cmd != ui.Ctrl {
+			input.OnShortcut(ui.Ctrl, ui.KeyEnter, send)
+		}
+		input.OnTextKey(func(k ui.TextKey) bool {
+			switch {
+			case k.Key == ui.KeyEscape && k.Mods == 0:
+				state.action = citationCommentCancel
+			case k.Key == ui.KeyEnter && k.Mods == 0:
+				state.action = citationCommentSave
+			default:
+				return false
+			}
+			state.draft = k.Text()
+			return true
+		})
+		tooLong := assistantCitationRuneLen(state.draft) > assistantCitationMaxCommentLength
+		if tooLong {
+			ui.Text(c, tx.AgentCitationCommentTooLong()).FontSize(11).TextColor(p.Danger)
+		}
+		btnH := a.touchControlSize(c, 24)
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(6).Children(func() {
+			cancel := ui.ButtonBase(c.Key("citation-comment-cancel-"+blk.ID)).
+				MinHeight(btnH).Padding(0, 9).Radius(5).Center().
+				Border(0.5, surf.PopoverBorder).Label(tx.AgentCitationCancel())
+			if cancel.Pressed() {
+				cancel.Background(p.Pressed)
+			} else if cancel.Hovered() {
+				cancel.Background(p.Hover)
+			}
+			cancel.Children(func() {
+				ui.Text(c, tx.AgentCitationCancel()).FontSize(11.5).FontWeight(500).TextColor(p.Text)
+			})
+			cancel.OnClick(func() {
+				a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
+			})
+
+			save := ui.ButtonBase(c.Key("citation-comment-save-"+blk.ID)).
+				MinHeight(btnH).Padding(0, 9).Radius(5).Center().Background(p.AccentContainer).
+				Label(tx.AgentCitationSave()).Disabled(tooLong)
+			if save.Hovered() {
+				save.Background(p.AccentContainer.Mix(p.Accent, 0.13))
+			}
+			save.Children(func() {
+				ui.Text(c, tx.AgentCitationSave()).FontSize(11.5).FontWeight(600).
+					TextColor(p.AccentOnContainer)
+			})
+			save.OnClick(func() {
+				a.finishAgentCitationComment(c, pv, citationCommentSave, true, onSend)
+			})
+		})
+	}
+	if a.viewport.IsCompactOrShort() || a.viewport.KeyboardOpen {
+		dialogOpen := true
+		ui.DialogBase(c.Key("citation-comment-dialog-"+blk.ID), &dialogOpen, func(backdrop, panel ui.Element) {
+			backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
+			sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 420)
+			card := panel.Column().
+				Role(ui.RolePopup).Label(tx.AgentCitationComment()).
+				Gap(8).
+				Background(bg).
+				Shadow(0, 5, 18, 0, ui.RGBA(0, 0, 0, 0.22)).Clip()
+			a.styleAdaptiveDialogPanel(c, card, sheet, surf.PopoverBorder, 12, 12, 12, 12)
+			if a.bindAdaptiveSheetGesture(c, "citation-comment-dialog-"+blk.ID, sheet, nil, func() {
+				a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
+			}, backdrop, card, 0.36, surf.PopoverBorder) {
+				return
+			}
+			card.Children(func() {
+				renderCommentBody(card)
+			})
+			c.OnWindowShortcut(0, ui.KeyEscape, func() {
+				a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
+			})
+		})
+		if !dialogOpen {
+			a.finishAgentCitationComment(c, pv, citationCommentSave, false, onSend)
+		}
+		return
+	}
+	ui.Overlay(c, func() {
+		card := ui.Column(c.Key("citation-comment-"+blk.ID)).
+			Role(ui.RolePopup).Label(tx.AgentCitationComment()).
+			Width(320).MaxWidthPercent(92).
+			Padding(10).Radius(10).Gap(7).
+			Background(bg).Border(0.5, surf.PopoverBorder).
+			Shadow(0, 5, 18, 0, ui.RGBA(0, 0, 0, 0.17)).
+			AttachTo(marker, at, self).Margin(6, 0).AttachEdgeMargin(10)
+		card.Children(func() {
+			renderCommentBody(card)
+		})
+		if card.OverlayShortcut(0, ui.KeyEscape) {
+			a.finishAgentCitationComment(c, pv, citationCommentCancel, true, onSend)
+		} else if card.PressedOutside() {
+			a.finishAgentCitationComment(c, pv, citationCommentSave, false, onSend)
+		}
+	})
+}
+
+func (a *app) finishAgentCitationComment(c *ui.Context, pv *agentPaneView, action agentCitationCommentAction, focusComposer bool, onSend func(string)) {
+	state := pv.citationComment
+	if state == nil || (action != citationCommentCancel && assistantCitationRuneLen(state.draft) > assistantCitationMaxCommentLength) {
+		return
+	}
+
+	pv.citationComment = nil
+	in := c.Resolve(pv.composerHandle)
+	if !in.Valid() {
+		c.Invalidate()
+		return
+	}
+	for _, match := range collectAssistantCitations(pv.draft) {
+		start, end := assistantCitationByteRangeToRune(pv.draft, match.start, match.end)
+		if start != state.start || serializeAssistantCitation(match.citation) != serializeAssistantCitation(state.citation) {
+			continue
+		}
+		if action != citationCommentCancel {
+			in.ReplaceText(start, end, serializeAssistantCitation(withAssistantCitationComment(match.citation, state.draft)))
+		} else if state.removeOnCancel {
+			in.ReplaceText(state.insertionStart, state.insertionEnd, state.replaced)
+		}
+		if action == citationCommentSend {
+			text := pv.draft
+			in.ReplaceText(0, utf8.RuneCountInString(text), "")
+			onSend(text)
+		}
+		break
+	}
+	if focusComposer {
+		pv.composerHandle.Focus(c)
+	}
+	c.Invalidate()
+}

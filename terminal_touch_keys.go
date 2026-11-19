@@ -1,0 +1,177 @@
+package main
+
+import (
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/vt"
+	"github.com/egoist/mygo/ui"
+)
+
+const terminalMobileMinCols = 80
+
+// terminalTouchState tracks sticky modifier keys and viewport wrapping mode for
+// the shared mobile terminal accessory bar.
+type terminalTouchState struct {
+	Control       bool
+	Alt           bool
+	FitScreenCols bool
+}
+
+// terminalMobileCols chooses either the screen-fit column count or at least 80
+// columns so TUI tables and structured CLI output do not wrap awkwardly on
+// narrow phone viewports.
+func terminalMobileCols(availW, cellW float32, fitScreenCols bool) int {
+	screenCols := max(1, int(availW/max(cellW, 1)))
+	if fitScreenCols {
+		return screenCols
+	}
+	return max(terminalMobileMinCols, screenCols)
+}
+
+func (s *terminalTouchState) consumeModifiers() vt.KeyMod {
+	var mods vt.KeyMod
+	if s.Control {
+		mods |= vt.ModCtrl
+		s.Control = false
+	}
+	if s.Alt {
+		mods |= vt.ModAlt
+		s.Alt = false
+	}
+	return mods
+}
+
+// dispatchTextInput sends typed characters while applying active sticky Ctrl/Alt
+// modifiers when a single rune is entered.
+func (s *terminalTouchState) dispatchTextInput(text string, sendKey func(rune, vt.KeyMod), sendText func(string)) {
+	if text == "" {
+		return
+	}
+	if (s.Control || s.Alt) && utf8.RuneCountInString(text) == 1 {
+		r, _ := utf8.DecodeRuneInString(text)
+		mods := s.consumeModifiers()
+		sendKey(r, mods)
+		return
+	}
+	s.Control = false
+	s.Alt = false
+	sendText(text)
+}
+
+type terminalTouchBarActions struct {
+	SendKey  func(code rune, mods vt.KeyMod)
+	SendText func(text string)
+	Paste    func(text string)
+	Focus    func()
+	Dismiss  func()
+}
+
+type terminalAccessoryItem struct {
+	id      string
+	label   string
+	active  bool
+	onClick func()
+}
+
+func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p uiPalette, st *terminalTouchState, act terminalTouchBarActions) {
+	if st == nil {
+		return
+	}
+	tx := a.tx(c)
+	services := c.Services()
+	colsLabel := tx.TerminalKeyColsFit()
+	if st.FitScreenCols {
+		colsLabel = tx.TerminalKeyCols80()
+	}
+	sendSpecial := func(code rune, extra vt.KeyMod) {
+		mods := st.consumeModifiers() | extra
+		if act.SendKey != nil {
+			act.SendKey(code, mods)
+		}
+		if act.Focus != nil {
+			act.Focus()
+		}
+	}
+	sendLiteral := func(text string) {
+		if st.Control || st.Alt {
+			r, _ := utf8.DecodeRuneInString(text)
+			mods := st.consumeModifiers()
+			if act.SendKey != nil {
+				act.SendKey(r, mods)
+			}
+		} else if act.SendText != nil {
+			act.SendText(text)
+		}
+		if act.Focus != nil {
+			act.Focus()
+		}
+	}
+
+	items := []terminalAccessoryItem{
+		{id: "term-key-esc", label: tx.TerminalKeyEscape(), onClick: func() { sendSpecial(vt.KeyEscape, 0) }},
+		{id: "term-key-tab", label: tx.TerminalKeyTab(), onClick: func() { sendSpecial(vt.KeyTab, 0) }},
+		{id: "term-key-ctrl", label: tx.TerminalKeyControl(), active: st.Control, onClick: func() {
+			st.Control = !st.Control
+			if act.Focus != nil {
+				act.Focus()
+			}
+		}},
+		{id: "term-key-alt", label: tx.TerminalKeyAlt(), active: st.Alt, onClick: func() {
+			st.Alt = !st.Alt
+			if act.Focus != nil {
+				act.Focus()
+			}
+		}},
+		{id: "term-key-ctrl-c", label: tx.TerminalKeyCtrlC(), onClick: func() { sendSpecial('c', vt.ModCtrl) }},
+		{id: "term-key-ctrl-d", label: tx.TerminalKeyCtrlD(), onClick: func() { sendSpecial('d', vt.ModCtrl) }},
+		{id: "term-key-up", label: "↑", onClick: func() { sendSpecial(vt.KeyUp, 0) }},
+		{id: "term-key-down", label: "↓", onClick: func() { sendSpecial(vt.KeyDown, 0) }},
+		{id: "term-key-left", label: "←", onClick: func() { sendSpecial(vt.KeyLeft, 0) }},
+		{id: "term-key-right", label: "→", onClick: func() { sendSpecial(vt.KeyRight, 0) }},
+		{id: "term-key-slash", label: "/", onClick: func() { sendLiteral("/") }},
+		{id: "term-key-dash", label: "-", onClick: func() { sendLiteral("-") }},
+		{id: "term-key-pipe", label: "|", onClick: func() { sendLiteral("|") }},
+		{id: "term-key-tilde", label: "~", onClick: func() { sendLiteral("~") }},
+		{id: "term-key-paste", label: tx.TerminalKeyPaste(), onClick: func() {
+			if clip := services.ReadClipboard(); clip != "" && act.Paste != nil {
+				act.Paste(clip)
+			}
+			if act.Focus != nil {
+				act.Focus()
+			}
+		}},
+		{id: "term-key-cols", label: colsLabel, active: st.FitScreenCols, onClick: func() {
+			st.FitScreenCols = !st.FitScreenCols
+			c.Invalidate()
+		}},
+		{id: "term-key-dismiss-kb", label: tx.TerminalKeyDismissKB(), onClick: func() {
+			if act.Dismiss != nil {
+				act.Dismiss()
+			}
+		}},
+	}
+
+	ui.ScrollHorizontal(c.Key("term-touch-accessory")).FillWidth().Height(42).Shrink(0).
+		Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
+		ui.Row(c).Padding(3, 6).Gap(4).AlignItems(ui.Center).Children(func() {
+			for _, it := range items {
+				item := it
+				btn := ui.ButtonBase(c.Key(item.id)).MinWidth(40).Height(36).Padding(0, 10).Radius(7).
+					Center().Shrink(0).KeepFocus().Label(item.label).AccessSelected(item.active)
+				fg := p.Text
+				if item.active {
+					btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.45))
+					fg = p.AccentOnContainer
+				} else if btn.Pressed() {
+					btn.Background(p.Pressed).Border(0.5, p.Border)
+				} else {
+					btn.Background(p.SurfaceRaised).Border(0.5, p.Border)
+				}
+				btn.Children(func() {
+					ui.Text(c, item.label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+				})
+				btn.OnClick(item.onClick)
+			}
+		})
+	})
+}

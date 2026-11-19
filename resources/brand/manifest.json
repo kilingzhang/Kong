@@ -1,0 +1,225 @@
+{
+  "source": "https://github.com/lobehub/lobe-icons",
+  "sourcePage": "https://lobehub.com/icons/lobehub",
+  "commit": "55746b0b082258211121c70bd26e6878fd3bd292",
+  "license": "MIT",
+  "note": "Official coding-agent and model-provider marks. Most are filled currentColor paths so the app tints them with the surrounding text color; poolside.svg uses its own gradient.",
+  "icons": {
+    "ace.svg": {
+      "brand": "Ace",
+      "sourcePath": "packages/static-svg/icons/ace.svg",
+      "variant": "monochrome",
+      "sha256": "31d5d667664478f1a6aa92ea488f7eed2a4c8acab2e4a7b338c5478f79671112"
+    },
+    "amp.svg": {
+      "brand": "Amp",
+      "sourcePath": "packages/static-svg/icons/amp.svg",
+      "variant": "monochrome",
+      "sha256": "fe6f671b2090884586cac0e4dba455483d73502a88fb0a788f14d136c75ef6a7"
+    },
+    "antigravity.svg": {
+      "brand": "Antigravity",
+      "sourcePath": "packages/static-svg/icons/antigravity.svg",
+      "variant": "monochrome",
+      "sha256": "5f36c4240a42c1d9df333b1b8dfa3d056941a3a327a495663a80bb4925f505e3"
+    },
+    "claude.svg": {
+      "brand": "Claude",
+      "sourcePath": "packages/static-svg/icons/claude.svg",
+      "variant": "monochrome",
+      "sha256": "f515f180e0284dca08192ec0f4290e768a66208f1a74dc696b238be9c1f9e89d"
+    },
+    "claudecode.svg": {
+      "brand": "Claude Code",
+      "sourcePath": "packages/static-svg/icons/claudecode.svg",
+      "variant": "monochrome",
+      "sha256": "0c4fb019dea323c9d79bed345564315ca0dcf6ab70181830aa79da11440004d4"
+    },
+    "cline.svg": {
+      "brand": "Cline",
+      "sourcePath": "packages/static-svg/icons/cline.svg",
+      "variant": "monochrome",
+      "sha256": "00e9ff82c32468fe79b3db4467de0747a39bb923449bef1f99f1a0c6f86101b5"
+    },
+    "codex.svg": {
+      "brand": "Codex",
+      "sourcePath": "packages/static-svg/icons/codex.svg",
+      "variant": "monochrome",
+      "sha256": "39ba8008f1bc724521e4b2bde2e1bface48f8c49baa7a6f7ca2a2e412b6358f4"
+    },
+    "cursor.svg": {
+      "brand": "Cursor",
+      "sourcePath": "packages/static-svg/icons/cursor.svg",
+      "variant": "monochrome",
+      "sha256": "1122dfe59df8122541fa326ecdb8f080fdb226153f05d2744452ed381b3280de"
+    },
+    "deepseek.svg": {
+      "brand": "DeepSeek",
+      "sourcePath": "packages/static-svg/icons/deepseek.svg",
+      "variant": "monochrome",
+      "sha256": "77523a006ac636fa56d7a7a93297b2ff828c645b8e91d770c389d75c59f38693"
+    },
+    "devin.svg": {
+      "brand": "Devin",
+      "sourcePath": "packages/static-svg/icons/devin.svg",
+      "variant": "monochrome",
+      "sha256": "7c1d6b65166d366170835fc178a1d78288a10dda61a69ce9fabb0725a0e5767a"
+    },
+    "gemini.svg": {
+      "brand": "Gemini",
+      "sourcePath": "packages/static-svg/icons/gemini.svg",
+      "variant": "monochrome",
+      "sha256": "9278a67094fd9e06e939bafff45dabf61428af5bd50cc63b04eb98263b4409db"
+    },
+    "geminicli.svg": {
+      "brand": "Gemini CLI",
+      "sourcePath": "packages/static-svg/icons/geminicli.svg",
+      "variant": "monochrome",
+      "sha256": "630373d4c548c6e071fc6420e445927babe4f1b323dd433bcb803cbaae041365"
+    },
+    "githubcopilot.svg": {
+      "brand": "GitHub Copilot",
+      "sourcePath": "packages/static-svg/icons/githubcopilot.svg",
+      "variant": "monochrome",
+      "sha256": "ea0e7526b9e2924d9bc2152f6d31cec355a65f6df2e2f7228cb6ce90e902d6bf"
+    },
+    "goose.svg": {
+      "brand": "Goose",
+      "sourcePath": "packages/static-svg/icons/goose.svg",
+      "variant": "monochrome",
+      "sha256": "d2fd02a3925471a9803abf2c850c8a241b3a505ce4780cda8624fd340e063be4"
+    },
+    "grok.svg": {
+      "brand": "Grok",
+      "sourcePath": "packages/static-svg/icons/grok.svg",
+      "variant": "monochrome",
+      "sha256": "322f7e7628bdcfcf177bdd5bd1708d23ba062217d946707efd78baac943188f1"
+    },
+    "grokbot.svg": {
+      "brand": "Grok Bot",
+      "sourcePath": "packages/static-svg/icons/grokbot.svg",
+      "variant": "monochrome",
+      "sha256": "3b297550d1d163297c5dd2e9aacc887dbf3dc2d87f9c600b692abbea4bbe2a66"
+    },
+    "hermesagent.svg": {
+      "brand": "Hermes Agent",
+      "sourcePath": "packages/static-svg/icons/hermesagent.svg",
+      "variant": "monochrome",
+      "sha256": "4763287e7ba4d4949384dc4aff3cf6a59d2a3ed758b87257531ad08958ada23b"
+    },
+    "lovable.svg": {
+      "brand": "Lovable",
+      "sourcePath": "packages/static-svg/icons/lovable.svg",
+      "variant": "monochrome",
+      "sha256": "7eab751325453c37a4536f360759f671a75d0bad9371ee8f60b0735ec2562457"
+    },
+    "magic.svg": {
+      "brand": "Magic",
+      "sourcePath": "packages/static-svg/icons/magic.svg",
+      "variant": "monochrome",
+      "sha256": "81f98e05f544344a8fdb1f3bdf69bfb571998e076564664c83982ced083bb1d5"
+    },
+    "manus.svg": {
+      "brand": "Manus",
+      "sourcePath": "packages/static-svg/icons/manus.svg",
+      "variant": "monochrome",
+      "sha256": "01cee116fef72d02af7eeaaeafcf637d2ed320f524dcab2d49b2ad83cbaf3081"
+    },
+    "mistral.svg": {
+      "brand": "Mistral",
+      "sourcePath": "packages/static-svg/icons/mistral.svg",
+      "variant": "monochrome",
+      "sha256": "556b9f8bad629d82bd17691b905431c3adb6396fb088e7b963de91da9a404462"
+    },
+    "muse.svg": {
+      "brand": "Muse Code",
+      "sourcePath": "t3code/packages/provider-muse/src/client.ts",
+      "variant": "gradient",
+      "sha256": "961306ff1e7a242e3a18f4712452a4ead35aca01bafbd3d967dae1122cc05d79"
+    },
+    "ollama.svg": {
+      "brand": "Ollama",
+      "sourcePath": "packages/static-svg/icons/ollama.svg",
+      "variant": "monochrome",
+      "sha256": "37ea6e5fa9a63016d6a960815cd6f9badc745c13bf8e36b915f43c0c083f4f44"
+    },
+    "openai.svg": {
+      "brand": "OpenAI",
+      "sourcePath": "packages/static-svg/icons/openai.svg",
+      "variant": "monochrome",
+      "sha256": "9ac01a6a1c2e4dd9c9fea22d1add945b69403bfbc9d1eb23a1dc94316382b305"
+    },
+    "opencode.svg": {
+      "brand": "OpenCode",
+      "sourcePath": "packages/static-svg/icons/opencode.svg",
+      "variant": "monochrome",
+      "sha256": "85147dcec9b62195bb2dd69e9f8e83798e0e0d1d3b495ea5dd4585ec247f795e"
+    },
+    "openhands.svg": {
+      "brand": "OpenHands",
+      "sourcePath": "packages/static-svg/icons/openhands.svg",
+      "variant": "monochrome",
+      "sha256": "70b4304424c75cb43a7ae59004e896fde42d0385a8b39debb6b45314046ee90e"
+    },
+    "openrouter.svg": {
+      "brand": "OpenRouter",
+      "sourcePath": "packages/static-svg/icons/openrouter.svg",
+      "variant": "monochrome",
+      "sha256": "08afdb5da1840f7e380015d311101529c5d541384e8d4f6dacd7f4444f10e950"
+    },
+    "pi.svg": {
+      "brand": "Pi",
+      "sourcePath": "packages/static-svg/icons/pi.svg",
+      "variant": "monochrome",
+      "sha256": "e5d729b3703232e9dcfbe75d2b643c86df12d039725340eed6e98083f5774c9e"
+    },
+    "poolside.svg": {
+      "brand": "Poolside",
+      "sourcePath": "packages/static-svg/icons/poolside.svg",
+      "variant": "gradient",
+      "sha256": "9b5d410bccd40a369bc07869a6c38e772788a25ef8bd6993a0f2d0f268500146"
+    },
+    "qwen.svg": {
+      "brand": "Qwen",
+      "sourcePath": "packages/static-svg/icons/qwen.svg",
+      "variant": "monochrome",
+      "sha256": "2d38971d6172da183ba52c2d058f7ecaf448aad70a92ab04300ee4383c1b4242"
+    },
+    "replit.svg": {
+      "brand": "Replit",
+      "sourcePath": "packages/static-svg/icons/replit.svg",
+      "variant": "monochrome",
+      "sha256": "f5335ae321e950f86ef67f20931c04d210a08ec929f8630b100c994f2f3d451e"
+    },
+    "roocode.svg": {
+      "brand": "Roo Code",
+      "sourcePath": "packages/static-svg/icons/roocode.svg",
+      "variant": "monochrome",
+      "sha256": "6b28640575efcbdc7f0020f49a88a7280c56ce0f783f1b589b03bb0cb7385fc0"
+    },
+    "trae.svg": {
+      "brand": "Trae",
+      "sourcePath": "packages/static-svg/icons/trae.svg",
+      "variant": "monochrome",
+      "sha256": "98f890f94144bf83d7f8611dcf6a78b76f06859d2588dc62542784d97eb91b20"
+    },
+    "v0.svg": {
+      "brand": "v0",
+      "sourcePath": "packages/static-svg/icons/v0.svg",
+      "variant": "monochrome",
+      "sha256": "a336ff361dc47cd5be530f4f5aa935c77c697b83e7aca816669ba76d707fb9e5"
+    },
+    "windsurf.svg": {
+      "brand": "Windsurf",
+      "sourcePath": "packages/static-svg/icons/windsurf.svg",
+      "variant": "monochrome",
+      "sha256": "54ca939511b005a0fb6b872e0fd66407e676a56922eb1af48661411707b2a7b9"
+    },
+    "zeroone.svg": {
+      "brand": "01.AI",
+      "sourcePath": "packages/static-svg/icons/zeroone.svg",
+      "variant": "monochrome",
+      "sha256": "294e8a8d12d722df83f9d4a988068b6b10d4cbe6da3e1c937f76901184ff74b4"
+    }
+  }
+}

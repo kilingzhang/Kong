@@ -1,0 +1,156 @@
+# Kong Design and Visual Language Specification
+
+This document defines Kong's overall design positioning, interface geometry, material layers, default cosmic pixel framework, theme color system, graphics responsibilities, and motion rules. Before changing interface layout, controls, icons, themes, or animations, consult this specification and the corresponding code modules.
+
+---
+
+## 1. Design Positioning and Responsibility Boundaries
+
+Kong's design language can be summarized as: **a restrained, clean macOS native engineering interface skeleton + a global HD-2D modern optical pixel default visual framework + a purely skinable multi-theme color system**. It stays calm like deep-space obsidian most of the time, then delivers arcade overload feedback at key interaction moments.
+
+Three boundaries divide responsibilities across areas:
+
+1. **High-frequency coding and reading areas**: session message streams, code blocks, diffs, terminal blocks, settings forms, and menus keep high-DPI vector typography, flat hairline separators, and clear contrast. They never use jagged pixel fonts or decorative noise.
+2. **Brand, spatial state, and micro-feedback**: the app icon, menu bar icon, sidebar marks, onboarding, empty-session star map, screensaver canvas, energy progress bars, and loading/completion/approval/send moments all use grid-aligned, unfeathered **cosmic pixel** graphics and theme-following **optical bloom**.
+3. **Decoupled visual framework and palette**: **pixels are the default visual framework for the whole app, not a single theme**. Themes under `Settings → Themes` only represent color schemes. Switching any built-in or imported theme keeps the pixel framework unchanged while the full set of pixel sprites, crystal rims, and blooms follows that theme palette.
+
+---
+
+## 2. Interface Skeleton, Geometry, and Two-Tier Materials
+
+Related implementation: [design_tokens.go](design_tokens.go), [interface.go](interface.go), [settings.go](settings.go)
+
+### 2.1 Core Dimensions (`UIMetrics` and Settings Panels)
+
+- **Window and hierarchy corner radii**:
+  - The main window defaults to `1360×840pt` (minimum `480×556pt`) with `13pt` window corners. Tiled workspace panes use `0pt` radii and `0pt` gaps, separated by `1pt` dividers (the Classic sidebar edge is `0.5pt`).
+  - Floating surfaces, cards, and pills follow the Fibonacci integer ladder (`8, 13, 21pt`): floating panels and settings cards use `13pt` (onboarding cards and empty-state cards also use `13pt`), the floating status pill expands to `13pt` and collapses to `20pt` (minimum height `40pt`), floating popovers use `10pt`, tags and theme swatches use `8pt`, and the sidebar selection capsule uses `15pt` (row height `30pt`).
+- **Main workspace skeleton**:
+  - The main sidebar defaults to `288pt` wide (three golden-ratio steps, `φ⁻³ ≈ 23.6%`, draggable from `220–380pt`, leaving `76.4%` for content). Panel headers are `36pt` tall. Content uses a compact `21pt` inset or a comfortable `34pt` inset (`34 / 21 ≈ 1.619`).
+  - Below `760pt` of available width, the sidebar covers the workspace from the left. The title bar button or a rightward swipe from the left screen edge opens it. Tapping the scrim or selecting a session closes it. Chat controls on touch screens use at least `44pt` targets.
+  - The sidebar header uses a compact single-row layout: an adaptive search field on the left (no border or fill at rest, subtle fill on hover, highlighted stroke on focus) with three `28×28pt` icon buttons on the right for project filtering, adding a project, and starting a new chat. Host groups, idle project rows, group headers, and drawer headers all use a `36pt` row height. Two-line session cards size themselves to their title and project name.
+  - Standard buttons are `24pt` tall. Segmented controls are `30pt` outside and `28pt` inside. Switches are `36×18pt` with `9pt` corners.
+- **Adjustable content column width**:
+  - The session timeline, composer, and new-session column default to a maximum width of `840pt` (legacy `contentWidth` values migrate automatically). `Settings → Interface` and `Settings → Interface → Typography` provide a continuous `640–1400pt` slider (`20pt` steps, with the rightmost step meaning `Fill`) plus shortcut-panel nudges. Narrow windows and split view shrink to fill the available width, and Markdown file preview widens in sync (minimum `740pt`).
+- **Settings window and theme editor**:
+  - The settings window defaults to `900×556pt` (minimum `760×470pt`, `900 / 556 ≈ 1.618`). The settings sidebar is `212pt` wide (`φ⁻³ ≈ 23.6%`), category rows are `32pt` tall, the search field is `30pt` tall, cards use `16pt` horizontal insets, and standard settings rows are `42pt` tall.
+  - The theme editor modal defaults to `744×460pt` (minimum `614×380pt`, `744 / 460 ≈ 1.617`).
+
+### 2.2 Type Scale and Text Opacity Ladder
+
+- **Base type scale**: page titles `17pt`, body `13pt` (conversation body defaults to `14pt` with a default line height of `1.62`), supporting labels `12pt`, and group headers, captions, and footnotes `11pt`.
+- **Configurable fonts and scaling**: `Settings → Interface → Typography` adjusts the interface font (`fontFamily`; selecting a Latin-only family automatically adds a `PingFang SC` fallback so Chinese curly quotes and weights stay balanced), code and monospace fonts (`monoFontFamily`), body size (`fontSize`: `12–20pt`), body line height (`lineHeight`: `1.20–2.00`, default `1.62`), sidebar text size (`sidebarText`: `13–20pt`), and overall main-workspace scale (`uiScale`: `80%–150%`).
+- **Turn spacing and hover action bar**: the session timeline groups content by turn (`turn-grp-`) and keeps a three-level vertical rhythm: "thought eyebrow to body `5pt` (expanded `9pt`) < in-turn bubbles and replies `12pt` / paragraph gap `0.82em` < cross-turn visual gap `~41pt`". User bubbles cap at `min(74%, 620pt)`. Time, copy, and revert metadata sits on its own row below the bubble, aligned to the bubble's right edge. Together with the borderless ghost icon buttons below historical replies, it stays hidden at rest and fades in smoothly when the turn is hovered (space is reserved and no idle animation frames run).
+- **Opacity instead of gray steps**:
+  - Unselected sidebar labels overlay transparency directly on the theme body color (`0.67` in light mode, `0.735` in dark mode) so the theme hue remains.
+  - Panel header titles and the main mark keep `100%` body color. Secondary action icons on the right side of the header drop to `0.315` (`chromeFaintAlpha`) so visual emphasis stays on session content.
+
+### 2.3 Three-Level Luminance Depth and Two Material Modes
+
+In both light and dark modes, the main workspace always keeps three levels: **the active panel is the brightest focus, the sidebar recedes one level, and inactive split panes recede one more level**.
+
+- **Classic (`material == 1`)**: solid color layers for long coding sessions. The active panel uses `Canvas`, the sidebar uses `SurfaceSubtle`, and inactive splits are dimmed proportionally.
+- **Glass (`material == 0`)**: AppKit window backing vibrancy (`VibrancyHUD`) plus `shellGlassBackdrop`:
+  - **Background scrim**: when theme tinting (`Tint`) is on, overlay `p.ShellTint`. When tinting is off, use a neutral frost scrim (`rgba(252, 252, 254, 0.755)` in light mode, `rgba(14, 15, 18, 0.48)` in dark mode).
+  - **Area layering**: the sidebar stays transparent to reveal the window's vibrancy base. With pane translucency (`GlassPanes`) enabled, the active panel lifts slightly (a `38%` white overlay in light mode, a `3.2%` lift in dark mode), while inactive splits dim slightly (a `3.5%` dark overlay in light mode, a `10.5%` black overlay in dark mode).
+  - **Selection capsule**: selected sidebar rows use `selectionCapsule` and `selectionRim` (`24%` white top and bottom highlights plus dark side edges in dark mode, a uniform `0.5pt` stroke in light mode).
+
+### 2.4 Global Golden Ratio (φ ≈ 1.618) and the Fibonacci Ladder
+
+- **Golden-ratio constant system**: [design_tokens.go](design_tokens.go) defines `goldenPhi = 1.618034` (φ), `goldenInv = 0.618034` (φ⁻¹), `goldenMinor = 0.381966` (φ⁻²), `goldenThird = 0.236068` (φ⁻³), `goldenFourth = 0.145898` (φ⁻⁴), and `goldenSplitPct = 61.8034`.
+- **Golden ratio for splits and floating surfaces**:
+  - Terminal companion splits (`Split with Terminal`) and file preview splits default to **61.8% main conversation : 38.2% auxiliary panel**. `Customize panes` in Settings offers a default golden-ratio toggle for new splits (`GoldenSplits`) and an `Apply 61.8 : 38.2` button. The `pane.golden_ratio` shortcut (`⌃⌥G`) cycles between `61.8 : 38.2`, `38.2 : 61.8`, and `50 : 50`.
+  - New floating panels default to `0.618 × 0.618` of the available size, starting at `φ⁻⁴ ≈ 14.6%` from the top.
+- **1.618 ratio for cards and preview frames**:
+  - Appearance and material choice cards in Settings use a preview frame with `AspectRatio(goldenPhi)`. The single app icon preview is `89pt` tall (Fibonacci `89`). Theme cards are `120×74pt` (`120 / 74 ≈ 1.62`). Onboarding step previews are `55pt` tall (`34pt` in compact mode, `55 / 34 ≈ 1.618`).
+- **Spatial composition focus `0.382 : 0.618`**:
+  - Onboarding (`onboarding.go`), the empty-session cosmos (`agent_ui.go`), and empty project pages (`agent_ui.go`) all use a vertical focus split of `0.382` above and `0.618` below. Onboarding and cosmos nebula blooms anchor at `(0.382, 0.236)`, `(0.618, 0.618)`, and `(0.618, 0.146)`. Screensaver HUD and exit prompt margins are `Left/Right 34pt, Bottom 21pt` (`34 / 21 ≈ 1.619`).
+- **Fibonacci integer ladder and energy multipliers**:
+  - Insets, card radii, and pixel sprite sizes prefer `2, 3, 5, 8, 13, 21, 34, 55, 89pt` and integer pixel grids (`3×3 / 5×5 / 7×7 / 9×9`). This matches φ steps while keeping high-DPI integer edges crisp.
+  - HD-2D motion optics and particle energy multipliers (`hd2dEnergyScale`) progress as `Natural: 0.786 (1/√φ)` → `Snappy: 1.0 (φ⁰)` → `Overdrive: 1.618 (φ¹)`. `Off` and Reduce Motion remain `0`.
+
+---
+
+## 3. Default Cosmic Pixel Framework
+
+Related implementation: [pixel_sprites.go](pixel_sprites.go), [agent_cosmos.go](agent_cosmos.go), [onboarding.go](onboarding.go), [screensaver.go](screensaver.go), [tray.go](tray.go), [script/build-kong-icons.py](script/build-kong-icons.py)
+
+Every pixel element is built from grid-aligned, right-angled square blocks around one brand motif: **"an eclipse-notched star ring + an escaping satellite at the upper right + diagonal trail sparks"**.
+
+### 3.1 App Icon and Menu Bar Icon
+
+- **macOS App Icon (`resources/icon.png` and `resources/appicons/*.png`)**:
+  - [script/build-kong-icons.py](script/build-kong-icons.py) generates it deterministically on a `1024×1024` canvas inside a continuous-curvature rounded rectangle defined by `CROP_BOX = (100, 100, 924, 924)`.
+  - The subject is a `28px` stepped pixel-mosaic star ring, a `5×5` escaping satellite at the upper right, and two diagonal sparks. Each tile keeps a `2px` recessed gap plus upper-left highlight and lower-right bevel shading. A low-contrast `28px` pixel grid and four corner stars sit underneath.
+  - `default-light` and `default-dark` are the light and dark base patterns. At runtime Kong samples the active theme while preserving the base pattern's outline and texture. Preview changes in the theme editor update the icon only after the theme is saved and applied.
+  - The running Dock icon, Settings preview, onboarding, tray menu, and tray panel share the same themed artwork. The menu bar status icon uses its `36×36` color version. A new artwork is generated only when an actually used color or the light/dark mode changes.
+  - Finder keeps using the system icon inside the signed bundle. `Assets.car` is generated by [script/build-app-icon-catalog.sh](script/build-app-icon-catalog.sh). Switching Kong themes never rewrites the app bundle or macOS appearance settings.
+- **Native system interfaces**: macOS native menus, the About panel, file dialogs, notification banners, and permission prompts follow the system appearance. Kong's custom theme palette cannot override them.
+- **Sidebar brand mark (`renderPixelKongMark`)**:
+  - A `7×7` pixel star ring. While a session is running, the upper-right satellite blinks between two states on a `260ms` beat to signal activity.
+
+### 3.2 Spatial Atmosphere Canvas, Optical Crystals, and Pixel Micro-Sprites
+
+- **Empty-session interactive star map (`agent_cosmos.go`)**: a square pixel lattice forms nebula bands and an escaping sapphire satellite at the upper right. Restrained HD-2D optical soft light overlays the empty sky and bright clusters while avoiding the bottom composer bay. Clicking a falling star blooms a burst of star particles and glow. With no interaction it stays quiet.
+- **Onboarding and screensaver pixel flow fields (`onboarding.go`, `screensaver.go`)**: lookup-table noise distorts a flowing pixel matrix. Low-contrast HD-2D soft light overlays the dual-flow cloud canopy and highlighted star clusters, and a low-density reading sanctuary sits at the center so the first-screen title, action cards, and screensaver clock and status summary remain legible. The onboarding first-screen mark has a two-tone optical halo and `4` corner pixel particles.
+- **Settings preview backdrop (`renderPixelChoiceBackdrop`)**: a `10pt` fine pixel grid with constellation dots. Mini windows and backdrops inside appearance and material cards reflect the currently selected light or dark theme in real time through `previewPalette`.
+- **Screensaver pixel aquarium (`screensaver_aquarium.go`)**: five pixel fish types, neon tetra, goldfish, angelfish, clownfish, and pufferfish, cruise above the flowing pixel field at their own depth bands. Clicking drops food, the fish school toward it, feeding raises micro-ripples and bubbles, and sustained feeding grows them smoothly. Reduce Motion freezes the scene, and hiding or minimizing the window pauses its timers.
+- **Micro state sprites (`pixel_sprites.go`)**:
+  - `renderPixelOrbitSpinner`: a `5×5` pixel grid with a primary-colored star core and eight outer points stepping clockwise every `75ms` as a comet tail. While running, a subtle optical tail glow sits at the comet head and center.
+  - `renderPixelTurnGlint`: when a turn completes, a `5×5` cross and diagonal star sparkle with a soft expanding glow while the summary text briefly highlights, then returns to calm.
+  - `renderPixelStatusSprite`, `renderPixelPlanetBadge`, `renderPixelProgressRing`, and `renderPixelStateDot`: `7×7` pixel states for error, blocked, complete, downloadable, and harvest; a `9×9` pixel planet badge for empty lists; a `4×4` pixel progress ring with `12` outer cells for updates and context usage; and `3×3` pixel beacons for server, tray, and hot-update state.
+
+### 3.3 HD-2D Modern Optical Pixels and Arcade Overload Feedback
+
+Related implementation: [pixel_hd2d.go](pixel_hd2d.go), [agent_effort_slider.go](agent_effort_slider.go), [agent_approvals_ui.go](agent_approvals_ui.go), [agent_ui.go](agent_ui.go), [creation_ui.go](creation_ui.go)
+
+1. **Optical crystal rims and engraved lines (`applyHD2DCrystalRim`, `drawHD2DPixelLattice`)**: interactive pills, the composer bay, the slash-command popover, and onboarding cards carry fine, sharp optical highlight ridges along their top edges. When the composer is focused or hovered during a drag, corner pixel brackets and two-tone soft corner glows light up (with zero timers while focused at rest).
+2. **Checkerboard pixel-dither progress bars (`renderHD2DDitherProgressBar`)**: the context usage popover, update downloads, and Creation Mode build and transfer bars share a `2×2` Bayer pixel-dither fill, a `2px` bright leading edge, and a soft optical leading bloom (stronger at high load, `≥ 75%`).
+3. **Peak arcade feedback (`drawHD2DShockwaveBurst`, `hd2dMicroShakeOffset`, `renderHD2DStaggeredText`)**: reasoning effort slider overload at the top stop ([agent_effort_slider.go](agent_effort_slider.go)), starship-jump charge on long press ([pill_ui.go](pill_ui.go)), send-click rising pulse sparks and button rebound, approval-card acceptance ([agent_approvals_ui.go](agent_approvals_ui.go)) with a top-edge light sweep and micro-shake, Creation Mode `Build` and `Apply` click shockwaves, and model or effort changes flipping letter by letter all follow the theme palette through `pixelAccents(dark, p)`. With `Animation Style: Off` or the system Reduce Motion setting, they fall back to static pixels with zero timers.
+
+---
+
+## 4. Pure Color Theme System and Three-Color Linkage
+
+Related implementation: [themes.go](themes.go), [design_tokens.go](design_tokens.go)
+
+- **Pure color naming**: built-in and custom themes express color atmosphere only. Theme names must not contain visual-framework words such as `"Pixel"` or `"Galactic"`.
+  - **Default light `Starlight Mist` (`starlight-mist`)**: canvas `#f6f7fb`, sidebar `#eef0f7`, floating surface white `#ffffff`, body `#171926`, primary coral red `#cc5f43`, and default pixel accents `#7c4dff` (violet) and `#2589bd` (gemstone teal).
+  - **Default dark `Obsidian Dusk` (`obsidian-dusk`)**: canvas `#10131e`, sidebar `#161a28`, floating surface `#1c2030`, body `#eef0f8`, primary coral orange `#e07a5f`, and default pixel accents `#a78bfa` and `#67e8f9`.
+  - **Multi-theme extension and legacy compatibility**: more than 40 built-in light and dark palettes include `Warm Clay`, `Paper Harbor`, `Deep Signal`, `Ink Harbor`, and `Copper Dusk`, and Ghostty and iTerm themes can be imported. `normalizeThemeID` maps legacy `galactic-pixel-light` and `galactic-pixel-dark` configurations to the new default IDs.
+- **Dynamic three-color pixel accents (`pixelAccents(dark, p)`)**:
+  - Every app pixel sprite, star map, flow field, preview backdrop, and composer focus stroke obtains `(p.Accent, p.PixelSecondary, p.PixelTertiary)` through `pixelAccents(dark, p)`. Rendering code never hardcodes fixed violet or cyan values.
+  - When switching to a non-default theme, `themePalette` derives `PixelSecondary` and `PixelTertiary` by blending that theme's own ANSI palette (ANSI 5 and 6 in light mode, ANSI 13 and 14 in dark mode, falling back to `p.Info` when absent) with `p.Accent`, so the full pixel system remains harmonious with the current palette.
+
+---
+
+## 5. Three-Tier Graphics Responsibilities and Highlight Pills
+
+Related implementation: [kubai_icons.go](kubai_icons.go), [icons.go](icons.go), [pill_ui.go](pill_ui.go)
+
+- **Strict three-tier icon responsibilities**:
+  1. **Kubai multilayer color icons** (`resources/kubai/*@3x.png`): reserved for entry icons such as Settings sidebar categories. They must be drawn in native color with `ui.Image` and never overridden by a monochrome `ui.Icon`, so their frames, shadows, and highlight layers survive.
+  2. **SF Symbols and monochrome vector icons** (`icons.go`, `resources/ui/icons/*.svg`): used in high-frequency spots such as toolbars, panel headers, and list row buttons, and inherit the surrounding text color and opacity. All functional icons use `iconRef.standardView` at the natural optical size of `uiIconSize` (16 DIP), matching the visual size of the three reference icons at the bottom of the sidebar for appearance, creation, and settings. Only glyphs etched into fixed plates, such as the tab terminal badge panel, scale with the plate.
+  3. **Cosmic pixel sprites** (`pixel_sprites.go`): used for brand marks, running-state breathing and rotation, completion sparkles, and empty-state accents.
+- **Optical highlight pills (Pill UI, `pill_ui.go`)**:
+  - Used for global status notices, update progress, and floating feedback. Minimum height is `40pt` (collapsed radius `20pt`, expanded radius `16pt`). Container size uses a physical spring (`Stiffness: 480, Damping: 40`), and progress and count digits use a rolling numeric spring (`Stiffness: 900, Damping: 54`).
+
+---
+
+## 6. Motion Rhythm, Bilingual Constraints, and Performance Red Lines
+
+Related implementation: [design_tokens.go](design_tokens.go), [settings_controls.go](settings_controls.go), [agent_ui.go](agent_ui.go)
+
+- **Four global animation styles**:
+  - **`Snappy` (fast, default)**: uses the crisp ease-out curve `pixelEaseOut = cubic-bezier(0.23, 1, 0.32, 1)`. Sidebar and onboarding steps run `220ms`, popovers and bubbles `170–180ms`, and switch thumb travel `140ms` (`60ms` ease-out press scale, `250ms` damped spring release). Peak interactions use restrained HD-2D optical glow and pixel sparks.
+  - **`Natural`**: uses lightly bouncy physical springs (for example, sidebar `Duration: 220ms, Bounce: 0.15`) and a slightly slower overall cadence.
+  - **`Overdrive`**: increases spring rebound (sidebar `190ms, Bounce: 0.20`) and enables send micro-shake and higher-energy optical pixel shockwaves.
+  - **`Off` and system Reduce Motion**: every transition jumps immediately to its end value. The pixel orbit loader becomes a static five-point pixel cross constellation with no timers. Flow fields, star maps, and blooms render frozen and run zero background timers.
+- **Continuous versus discrete responsibilities**: window splits, pill morphs, and switch thumbs keep high-frame-rate continuous interpolation. Pixel sprites stay on discrete grid steps and never produce subpixel blurred trails.
+- **Unified loading feedback for slow RPCs**: user-triggered actions that clearly need waiting (creating a branch, reverting, starting a review, compacting context, syncing history, and so on) register in the in-flight records in `agent_pending_ops.go`. The trigger site swaps in `renderPixelOrbitSpinner` in place and rejects repeated clicks. Confirmation popovers stay open with progress during the operation and dismiss automatically when it finishes. Slow in-session operations (branch, revert, review, compact) also float a non-interactive progress pill above the composer, anchored to the action's origin and reading path, so progress stays visible after the trigger scrolls away. When it appears together with the "Back to latest" button, they stack vertically. If a popover or floating surface already shows progress, the pill does not duplicate it. On failure the same pill switches in place to an error summary for 8 seconds, while the full error still goes to the error banner at the end of the conversation. Revert confirmation and review popovers stay open and show the reason in place on failure. Records expire automatically when the RPC times out, and with `Animation Style: Off` the indicator is a static pixel cross with no persistent timers.
+- **Placement of session state**: state that blocks the next send (missing Codex, sign-in required, daemon error, disconnected) stays fixed above the composer and does not scroll with the conversation. Warnings and model-reroute notices for the latest turn follow the end of the conversation so long threads cannot scroll them away. Notices that belong to conversation content, such as history truncation, stay in their original timeline position.
+- **Results next to actions**: errors and confirmations appear in the control, card, or popover that triggered them, never at the other end of the page. Settings errors float below the page header and can be dismissed without shifting the page being edited. Server operation errors appear inside the relevant card. Background sidebar actions such as rename, archive, delete, and sync, plus tray actions, deliver results to the current window's pill surface through `queueToast`. When a blocking question exists, a prompt with a "View question" jump stays fixed above the composer. Terminal font-size previews stay below the header while scrolling. No notice should move the control the user just clicked.
+- **Resource and interaction red lines**:
+  - **Zero idle cost**: with no running animation or a hidden window, timers and background redraws drop to zero. Compare visible state before every redraw.
+  - **Streaming auto-follow scrolling (`TrackScroll`)**: pin to the bottom only when the scroll view is at the bottom and the user is not actively scrolling with the wheel or trackpad. Never force-write the scroll offset every frame and interrupt momentum.
+  - **Equal-length English and Chinese compatibility**: support live switching between the system default, `en`, and `zh-Hans`. Interactive controls bind stable untranslated `c.Key(...)` identifiers, and minimum control widths must fit both languages (for example, the four-step `Animation style` segmented control uses `.MinWidth(340)`, onboarding uses `.MinWidth(336)`, onboarding cards use `.MaxWidth(520)`, and segments use `padX = 5.5`).

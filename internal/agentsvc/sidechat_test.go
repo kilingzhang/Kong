@@ -1,0 +1,985 @@
+package agentsvc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver"
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+)
+
+func newSideChatTestService(t *testing.T) (*Service, Project, Session) {
+	t.Helper()
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	proj, _, err := svc.AddProject("Sidechat", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := svc.CreateSession(proj.ID, "Parent", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, proj, parent
+}
+
+func TestCreateSideChatLinksParentAndStartsPending(t *testing.T) {
+	svc, _, parent := newSideChatTestService(t)
+	side, snap, err := svc.CreateSideChat(CreateSideChatOptions{
+		ParentSessionID: parent.ID,
+		Model:           "gpt-5.4",
+		ReasoningEffort: "high",
+		SandboxMode:     SandboxModeReadOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !side.SideChat || side.ParentSessionID != parent.ID || !side.ForkPending {
+		t.Fatalf("unexpected side chat: %+v", side)
+	}
+	if side.ThreadID != "" {
+		t.Fatalf("side chat should not create a thread before its first message")
+	}
+	if side.Model != "gpt-5.4" || side.ReasoningEffort != "high" || side.SandboxMode != SandboxModeReadOnly {
+		t.Fatalf("side chat did not snapshot settings: %+v", side)
+	}
+	found := false
+	for _, sess := range snap.Sessions {
+		if sess.ID == side.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("side chat missing from index snapshot")
+	}
+}
+
+func TestCreateSideChatRejectsNesting(t *testing.T) {
+	svc, _, parent := newSideChatTestService(t)
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: side.ID}); err == nil {
+		t.Fatalf("expected nested side chat to be rejected")
+	}
+}
+
+func TestCreateSideChatRejectsUnavailableProject(t *testing.T) {
+	svc, proj, parent := newSideChatTestService(t)
+	var diagnostic map[string]any
+	svc.diag = func(category, event string, fields map[string]any) {
+		if category == "agent" && event == "sidechat.create_failed" {
+			diagnostic = fields
+		}
+	}
+	if err := os.Remove(proj.RootPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("create with unavailable project returned %v", err)
+	}
+	if diagnostic["stage"] != "project_stat" || diagnostic["reason"] != "not_found" || diagnostic["parent_session_id"] != parent.ID {
+		t.Fatalf("missing side chat failure diagnosis: %v", diagnostic)
+	}
+	raw, err := json.Marshal(diagnostic)
+	if err != nil || strings.Contains(string(raw), proj.RootPath) {
+		t.Fatal("diagnostic should not include a raw path")
+	}
+}
+
+func TestCloseSideChatDeletesOnlyUnused(t *testing.T) {
+	svc, _, parent := newSideChatTestService(t)
+	unused, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.UpdateSession(used.ID, func(st *Session) {
+		st.MessageCount = 1
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, deleted, err := svc.CloseSideChat(context.Background(), unused.ID); err != nil || !deleted {
+		t.Fatalf("unused side chat should be deleted: deleted=%v err=%v", deleted, err)
+	}
+	if _, deleted, err := svc.CloseSideChat(context.Background(), used.ID); err != nil || deleted {
+		t.Fatalf("used side chat should stay: deleted=%v err=%v", deleted, err)
+	}
+	if _, _, ok := svc.store.FindSessionAny(unused.ID); ok {
+		t.Fatalf("unused side chat still exists")
+	}
+	if _, _, ok := svc.store.FindSessionAny(used.ID); !ok {
+		t.Fatalf("used side chat was deleted")
+	}
+}
+
+func TestCloseSideChatKeepsEmptyPromotedBranch(t *testing.T) {
+	svc, _, parent := newSideChatTestService(t)
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.PromoteSideChat(side.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, deleted, err := svc.CloseSideChat(context.Background(), side.ID); err != nil || deleted {
+		t.Fatalf("promoted side chat should stay: deleted=%v err=%v", deleted, err)
+	}
+	retained, _, ok := svc.store.FindSessionAny(side.ID)
+	if !ok || !retained.SideChatRetained || retained.ParentSessionID != parent.ID || retained.ThreadID != "" {
+		t.Fatalf("empty promoted side chat lost its state: %+v", retained)
+	}
+}
+
+func TestDeleteSessionCascadesSideChats(t *testing.T) {
+	svc, _, parent := newSideChatTestService(t)
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeleteSession(context.Background(), parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := svc.store.FindSessionAny(side.ID); ok {
+		t.Fatalf("side chat survived its parent")
+	}
+}
+
+func TestSideChatContextKeepsNewestAndReservesFraming(t *testing.T) {
+	var lines []string
+	for i := 0; i < 200; i++ {
+		lines = append(lines, "- User: message "+strings.Repeat("x", 80))
+	}
+	digest := strings.Join(lines, "\n")
+	ctx := makeSideChatContext(sideChatFraming, digest, "sess-parent")
+	if !strings.HasPrefix(ctx, sideChatFraming) {
+		t.Fatalf("context lost framing: %q", ctx[:80])
+	}
+	if !strings.Contains(ctx, "- Earlier items truncated.") {
+		t.Fatalf("context did not report truncation")
+	}
+	if len(ctx) > sideChatContextMaxChars+len(sideChatFraming) {
+		t.Fatalf("context exceeded cap: %d", len(ctx))
+	}
+	if !strings.Contains(ctx, "message "+strings.Repeat("x", 80)) {
+		t.Fatalf("context lost digest lines")
+	}
+}
+
+func TestMergeBackRejectsRunningSideChat(t *testing.T) {
+	svc, _, parent := newSideChatTestService(t)
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.UpdateSession(side.ID, func(st *Session) {
+		st.ThreadID = "side-thread"
+		st.Status = "running"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.MergeBackSideChat(context.Background(), side.ID); !errors.Is(err, errSideChatNeedsCompletedTurn) {
+		t.Fatalf("expected merge-back to reject a running side chat, got %v", err)
+	}
+}
+
+func TestStripMergeBackPrefix(t *testing.T) {
+	prefix := makeMergeBackPrefix("- User: hello")
+	text := prefix + "\n\nUser message:\nWhat changed?"
+	if got := StripMergeBackPrefix(text, prefix); got != "What changed?" {
+		t.Fatalf("unexpected stripped text: %q", got)
+	}
+	if got := StripMergeBackPrefix("plain", prefix); got != "plain" {
+		t.Fatalf("plain text changed: %q", got)
+	}
+}
+
+func newSideChatTurnService(t *testing.T, onSend func(req protocol.Request) (protocol.Response, error)) (*Service, Project, Session, *mockTransport) {
+	t.Helper()
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tr := &mockTransport{}
+	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "account/read":
+			b, _ := json.Marshal(map[string]any{
+				"requiresOpenaiAuth": false,
+				"account":            map[string]any{"type": "chatgpt", "email": "dev@example.com", "planType": "plus"},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "model/list":
+			b, _ := json.Marshal(map[string]any{"data": []any{map[string]any{
+				"id": "gpt-5.4", "model": "gpt-5.4", "displayName": "GPT-5.4", "isDefault": true,
+				"defaultReasoningEffort": "medium",
+			}}})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		}
+		return onSend(req)
+	}
+	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
+	svc, err := New(Options{
+		StateDir:      filepath.Join(tmp, "state"),
+		ServerVersion: "0.156.0",
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/usr/local/bin/codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	proj, _, err := svc.AddProject("Sidechat", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := svc.CreateSession(proj.ID, "Parent", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc, proj, parent, tr
+}
+
+func TestSideChatFirstTurnStartsThreadWithFraming(t *testing.T) {
+	var mu sync.Mutex
+	threadStarts := 0
+	var devInstr, turnPrompt string
+	svc, _, parent, _ := newSideChatTurnService(t, func(req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			var p struct {
+				DeveloperInstructions string `json:"developerInstructions"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			mu.Lock()
+			threadStarts++
+			devInstr = p.DeveloperInstructions
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": "/tmp/repo", "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"},
+				"thread": map[string]any{
+					"id": "thr-side", "projectId": nil, "sessionId": "sess-wire", "cliVersion": "1.0.0",
+					"createdAt": 1700000000, "cwd": "/tmp/repo", "modelProvider": "openai", "preview": "",
+					"source": "exec", "status": map[string]any{"type": "idle"}, "turns": []any{},
+					"updatedAt": 1700000000, "ephemeral": false,
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			var p struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			mu.Lock()
+			if len(p.Input) > 0 {
+				turnPrompt = p.Input[0].Text
+			}
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-side", "status": "inProgress", "items": []any{}}})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		}
+		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	})
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "What changed?", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	starts := threadStarts
+	instr, prompt := devInstr, turnPrompt
+	mu.Unlock()
+	if starts != 1 {
+		t.Fatalf("expected one thread/start, got %d", starts)
+	}
+	if instr != "" || !strings.HasPrefix(prompt, sideChatFraming) {
+		t.Fatalf("expected inline side chat framing, got developerInstructions=%q and prompt=%q", instr, prompt)
+	}
+	updated, _, ok := svc.store.FindSessionAny(side.ID)
+	if !ok {
+		t.Fatal("side chat disappeared")
+	}
+	if got := StripConversationContext(prompt, updated); got != "What changed?" {
+		t.Fatalf("visible side chat prompt = %q", got)
+	}
+	if updated.ThreadID != "thr-side" || !updated.ContextDelivered || updated.MessageCount != 1 || updated.ForkPending ||
+		!slices.Equal(updated.SideChatOwnTurnIDs, []string{"turn-side"}) {
+		t.Fatalf("side chat did not settle after its first turn: %+v", updated)
+	}
+}
+
+func TestSideChatFirstTurnForksIdleParent(t *testing.T) {
+	var mu sync.Mutex
+	forks, starts := 0, 0
+	var devInstr, turnPrompt string
+	var excludeTurns *bool
+	svc, _, parent, _ := newSideChatTurnService(t, func(req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/fork":
+			var p struct {
+				DeveloperInstructions string `json:"developerInstructions"`
+				ExcludeTurns          *bool  `json:"excludeTurns"`
+			}
+			if err := json.Unmarshal(req.Params, &p); err != nil {
+				return protocol.Response{}, err
+			}
+			mu.Lock()
+			forks++
+			devInstr = p.DeveloperInstructions
+			excludeTurns = p.ExcludeTurns
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": "/tmp/repo", "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"},
+				"thread": map[string]any{
+					"id": "thr-forked-side", "projectId": nil, "sessionId": "sess-wire", "cliVersion": "1.0.0",
+					"createdAt": 1700000000, "cwd": "/tmp/repo", "modelProvider": "openai", "preview": "",
+					"source": "exec", "status": map[string]any{"type": "idle"}, "turns": []any{},
+					"updatedAt": 1700000000, "ephemeral": false,
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/start":
+			mu.Lock()
+			starts++
+			mu.Unlock()
+		case "turn/start":
+			var p struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			mu.Lock()
+			if len(p.Input) > 0 {
+				turnPrompt = p.Input[0].Text
+			}
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-forked", "status": "inProgress", "items": []any{}}})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		}
+		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	})
+	if _, _, err := svc.store.UpdateSession(parent.ID, func(st *Session) {
+		st.ThreadID = "thr-parent"
+		st.Status = "idle"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "Why?", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	forkCount, startCount, instr, prompt, exclude := forks, starts, devInstr, turnPrompt, excludeTurns
+	mu.Unlock()
+	if forkCount != 1 || startCount != 0 {
+		t.Fatalf("expected native fork only, forks=%d starts=%d", forkCount, startCount)
+	}
+	if exclude == nil || !*exclude {
+		t.Fatal("expected native fork to send excludeTurns: true")
+	}
+	if want := sideChatFraming + conversationContextSeparator + "Why?"; instr != "" || prompt != want {
+		t.Fatalf("native fork should send only its framing with the prompt: instructions=%q prompt=%q", instr, prompt)
+	}
+}
+
+func TestMergeBackQueuesDeltaForParentNextTurn(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tr := &mockTransport{}
+	var mu sync.Mutex
+	var parentInputs []string
+	sideTurnStarted := false
+	threadStarts := 0
+	m2BaseTransportHandlers(repoDir, tr, func(ctx context.Context, req protocol.Request) (protocol.Response, bool, error) {
+		switch req.Method {
+		case "thread/start":
+			mu.Lock()
+			threadStarts++
+			threadID := "thr-parent"
+			if threadStarts == 1 {
+				threadID = "thr-side"
+			}
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": repoDir, "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"},
+				"thread":  m2ThreadWire(threadID, repoDir, []any{}),
+			})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		case "turn/start":
+			var p struct {
+				ThreadID string `json:"threadId"`
+				Input    []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"input"`
+			}
+			_ = json.Unmarshal(req.Params, &p)
+			text := ""
+			for _, in := range p.Input {
+				if in.Type == "text" && in.Text != "" {
+					text = in.Text
+					break
+				}
+			}
+			mu.Lock()
+			turnID := "turn-" + p.ThreadID
+			if p.ThreadID == "thr-side" {
+				sideTurnStarted = true
+			} else {
+				parentInputs = append(parentInputs, text)
+				turnID = fmt.Sprintf("parent-turn-%d", len(parentInputs))
+			}
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		case "thread/read":
+			turns := []any{
+				map[string]any{
+					"id": "turn-side-1", "status": "completed", "durationMs": 120,
+					"items": []any{
+						map[string]any{"type": "userMessage", "id": "side-user", "content": []any{map[string]any{"type": "text", "text": "Why is it slow?"}}},
+						map[string]any{"type": "agentMessage", "id": "side-assistant", "text": "Because of the lock."},
+					},
+				},
+			}
+			b, _ := json.Marshal(map[string]any{"thread": m2ThreadWire("thr-side", repoDir, turns)})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		}
+		return protocol.Response{}, false, nil
+	})
+	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
+	svc, err := New(Options{
+		StateDir: filepath.Join(tmp, "state"),
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/usr/local/bin/codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	proj, _, err := svc.AddProject("Sidechat", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := svc.CreateSession(proj.ID, "Parent", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPrefix := makeMergeBackPrefix("- User: Previous side question")
+	if _, _, err := svc.store.UpdateSession(parent.ID, func(session *Session) {
+		session.MergeBackPrefix = legacyPrefix
+	}); err != nil {
+		t.Fatal(err)
+	}
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), side.ID, "Why is it slow?", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	started := sideTurnStarted
+	mu.Unlock()
+	if !started {
+		t.Fatalf("side chat turn did not start")
+	}
+	tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+		"threadId": "thr-side",
+		"turn":     map[string]any{"id": "turn-thr-side", "status": "completed", "items": []any{}},
+	})
+	completedSide, _, ok := svc.store.FindSession(side.ID)
+	if !ok || completedSide.SideChatCompletedTurnID != "turn-thr-side" {
+		t.Fatalf("live completed side turn was not recorded: %+v", completedSide)
+	}
+	activeParent, activeTurn, err := svc.StartTurnWithOptions(context.Background(), parent.ID, "Keep working", TurnOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := svc.EnqueueTurn(context.Background(), StartTurnOptions{SessionID: parent.ID, Prompt: "Apply it"})
+	if err != nil || queued.Dispatched || len(queued.QueuedTurns) != 1 {
+		t.Fatalf("expected the second message to queue: %+v, %v", queued, err)
+	}
+	if _, _, err := svc.MergeBackSideChat(context.Background(), side.ID); err != nil {
+		t.Fatal(err)
+	}
+	pendingParent, _, ok := svc.store.FindSessionAny(parent.ID)
+	if !ok || pendingParent.Status != "running" || !pendingParent.MergeBackPending || pendingParent.MergeBackSourceSessionID != side.ID {
+		t.Fatalf("merge-back was not queued: %+v", pendingParent)
+	}
+	tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+		"threadId": activeParent.ThreadID,
+		"turn":     map[string]any{"id": activeTurn, "status": "completed", "items": []any{}},
+	})
+	var updatedParent Session
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		updatedParent, _, _ = svc.store.FindSessionAny(parent.ID)
+		if !updatedParent.MergeBackPending && updatedParent.MessageCount == 2 {
+			break
+		}
+	}
+	mu.Lock()
+	inputs := slices.Clone(parentInputs)
+	mu.Unlock()
+	if len(inputs) != 2 || inputs[0] != "Keep working" {
+		t.Fatalf("expected the current turn followed by the queued turn, got %q", inputs)
+	}
+	input := inputs[1]
+	if !strings.HasPrefix(input, "Merge-back context from a side chat.") {
+		t.Fatalf("parent prompt did not carry merge-back context: %q", input)
+	}
+	if !strings.Contains(input, "Because of the lock.") {
+		t.Fatalf("parent prompt lost the side chat delta: %q", input)
+	}
+	if updatedParent.MergeBackPending || updatedParent.MergeBackSourceSessionID != "" || updatedParent.MergeBackPrefix == "" {
+		t.Fatalf("merge-back was not consumed: %+v", updatedParent)
+	}
+	if !slices.Equal(updatedParent.MergeBackPrefixes, []string{legacyPrefix, updatedParent.MergeBackPrefix}) {
+		t.Fatalf("merge-back prefixes were not preserved in history: %+v", updatedParent)
+	}
+	if got := StripMergeBackPrefix(input, updatedParent.MergeBackPrefix); got != "Apply it" {
+		t.Fatalf("stripped parent prompt = %q", got)
+	}
+}
+
+func TestMergeBackStopsAtCompletedTurnAndRefreshesSameSource(t *testing.T) {
+	first := sideChatTestTurn("first", "First question", "First answer")
+	second := sideChatTestTurn("second", "Second question", "Second answer")
+	failed := sideChatTestTurn("failed", "Failed question", "Partial failed answer")
+	failed["status"] = "failed"
+	running := sideChatTestTurn("running", "Running question", "Partial running answer")
+	running["status"] = "inProgress"
+	var turnsMu sync.Mutex
+	turns := []any{failed}
+	setTurns := func(next ...any) {
+		turnsMu.Lock()
+		defer turnsMu.Unlock()
+		turns = next
+	}
+	svc, _, parent, _ := newSideChatTurnService(t, func(req protocol.Request) (protocol.Response, error) {
+		if req.Method != "thread/read" {
+			return protocol.Response{}, fmt.Errorf("unexpected method %s", req.Method)
+		}
+		turnsMu.Lock()
+		defer turnsMu.Unlock()
+		body, err := json.Marshal(map[string]any{"thread": m2ThreadWire("side-thread", "/tmp", turns)})
+		return protocol.Response{ID: req.ID, Result: body}, err
+	})
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.UpdateSession(side.ID, func(st *Session) {
+		st.ThreadID = "side-thread"
+		st.Status = "error"
+		st.MessageCount = 1
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, _, err := svc.MergeBackSideChat(ctx, side.ID); !errors.Is(err, errSideChatNeedsCompletedTurn) {
+		t.Fatalf("failed-only side chat returned %v", err)
+	}
+	setTurns(first, failed)
+	updated, _, err := svc.MergeBackSideChat(ctx, side.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.MergeBackSourceSessionID != side.ID || updated.MergeBackDigest != "- User: First question\n- Assistant: First answer" {
+		t.Fatalf("merge-back included a failed tail or lost its source: %+v", updated)
+	}
+	if _, _, err := svc.MergeBackSideChat(ctx, other.ID); err == nil || !strings.Contains(err.Error(), "already has side chat context") {
+		t.Fatalf("another side chat could replace pending context: %v", err)
+	}
+	setTurns(first, second, running)
+	if _, _, err := svc.MergeBackSideChat(ctx, side.ID); !errors.Is(err, errSideChatNeedsCompletedTurn) {
+		t.Fatalf("side chat with a newer running turn returned %v", err)
+	}
+	setTurns(first, second, failed)
+	hydrated, err := svc.HydrateSession(ctx, side.ID)
+	if err != nil || hydrated.Session.SideChatCompletedTurnID != "second" {
+		t.Fatalf("hydrate did not recover the completed side turn: %+v, err=%v", hydrated.Session, err)
+	}
+	updated, _, err = svc.MergeBackSideChat(ctx, side.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "- User: First question\n- Assistant: First answer\n- User: Second question\n- Assistant: Second answer"
+	if updated.MergeBackDigest != want {
+		t.Fatalf("same source did not refresh its pending merge-back: %q", updated.MergeBackDigest)
+	}
+}
+
+func TestForkedSideChatHydrateAndMergeBackUseOnlyOwnTurns(t *testing.T) {
+	inherited := sideChatTestTurn("inherited", "Main question", "Main answer")
+	own := sideChatTestTurn("own", "Side question", "Side answer")
+	svc, _, parent, transport := newSideChatTurnService(t, func(req protocol.Request) (protocol.Response, error) {
+		var result any
+		switch req.Method {
+		case "thread/read":
+			thread := m2ThreadWire("fork-thread", "/tmp", []any{})
+			thread["preview"] = "Main question"
+			thread["historyMode"] = "paginated"
+			result = map[string]any{"thread": thread}
+		case "thread/turns/list":
+			var params protocol.ThreadTurnsListParams
+			if err := json.Unmarshal(req.Params, &params); err != nil {
+				return protocol.Response{}, err
+			}
+			if params.Cursor != nil {
+				return protocol.Response{}, fmt.Errorf("history page unavailable")
+			}
+			result = map[string]any{"data": []any{inherited, own}, "nextCursor": "more"}
+		default:
+			return protocol.Response{}, fmt.Errorf("unexpected method %s", req.Method)
+		}
+		body, err := json.Marshal(result)
+		return protocol.Response{ID: req.ID, Result: body}, err
+	})
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Main question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.UpdateSession(side.ID, func(session *Session) {
+		session.ThreadID = "fork-thread"
+		session.SideChatForked = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	hydrated, err := svc.HydrateSession(ctx, side.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hydrated.Turns) != 0 || hydrated.Truncated || hydrated.Session.TitleAuto {
+		t.Fatalf("fresh fork exposed inherited history, truncation, or title migration: %+v", hydrated)
+	}
+
+	for range 2 {
+		transport.emitNotify(ctx, "turn/started", map[string]any{"threadId": "fork-thread", "turn": own})
+	}
+	hydrated, err = svc.HydrateSession(ctx, side.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(turnIDs(hydrated.Turns), []string{"own"}) || hydrated.Truncated ||
+		!slices.Equal(hydrated.Session.SideChatOwnTurnIDs, []string{"own"}) {
+		t.Fatalf("unexpected hydrated fork: %+v", hydrated)
+	}
+	if _, _, err := svc.MergeBackSideChat(ctx, side.ID); err == nil || err.Error() != "Available after a finished reply." {
+		t.Fatalf("merge-back while running returned %v", err)
+	}
+	transport.emitNotify(ctx, "turn/completed", map[string]any{"threadId": "fork-thread", "turn": own})
+	updated, _, err := svc.MergeBackSideChat(ctx, side.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "- User: Side question\n- Assistant: Side answer"; updated.MergeBackDigest != want || !updated.MergeBackPending {
+		t.Fatalf("merge-back digest = %q, want %q", updated.MergeBackDigest, want)
+	}
+}
+
+func TestLegacyNativeSideChatRecoversOwnTurns(t *testing.T) {
+	const (
+		forkID   = "018bcfe5-6810-7000-8000-000000000001"
+		parentID = "018bcfe5-6800-7000-8000-000000000001"
+		firstID  = "018bcfe5-6820-7000-8000-000000000001"
+		secondID = "018bcfe5-6830-7000-8000-000000000001"
+		nextID   = "018bcfe5-6840-7000-8000-000000000001"
+	)
+	history := []any{
+		sideChatTestTurn(parentID, "Parent question", "Parent answer"),
+		sideChatTestTurn("018bcfe5-6810-7000-8000-000000000002", "Ambiguous question", "Ambiguous answer"),
+		sideChatTestTurn(firstID, "Side question", "Side answer"),
+		sideChatTestTurn(secondID, "Second question", "Second answer"),
+	}
+	next := sideChatTestTurn(nextID, "Next question", "Next answer")
+	var historyMu sync.Mutex
+	svc, _, parent, transport := newSideChatTurnService(t, func(req protocol.Request) (protocol.Response, error) {
+		historyMu.Lock()
+		defer historyMu.Unlock()
+		var result any
+		switch req.Method {
+		case "thread/read":
+			result = map[string]any{"thread": m2ThreadWire(forkID, "/tmp", history)}
+		case "thread/turns/list":
+			result = map[string]any{"data": history}
+		case "turn/start":
+			history = append(history, next)
+			result = map[string]any{"turn": map[string]any{"id": nextID, "status": "inProgress", "items": []any{}}}
+		default:
+			return protocol.Response{}, fmt.Errorf("unexpected method %s", req.Method)
+		}
+		body, err := json.Marshal(result)
+		return protocol.Response{ID: req.ID, Result: body}, err
+	})
+	side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.UpdateSession(side.ID, func(st *Session) {
+		st.ThreadID = forkID
+		st.SideChatForked = true
+		st.ForkPending = false
+		st.ContextDelivered = true
+		st.MessageCount = 2
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	hydrated, err := svc.HydrateSession(ctx, side.ID)
+	if err != nil || !slices.Equal(turnIDs(hydrated.Turns), []string{firstID, secondID}) {
+		t.Fatalf("hydrate of legacy side chat: turns=%v err=%v", turnIDs(hydrated.Turns), err)
+	}
+	svc.markThreadLoaded(forkID)
+	older, err := svc.LoadOlderTurns(ctx, side.ID, secondID, 0)
+	if err != nil || older.HasMore || !slices.Equal(turnIDs(older.Turns), []string{firstID}) {
+		t.Fatalf("older turns of legacy side chat: turns=%v more=%v err=%v", turnIDs(older.Turns), older.HasMore, err)
+	}
+	merged, _, err := svc.MergeBackSideChat(ctx, side.ID)
+	want := "- User: Side question\n- Assistant: Side answer\n- User: Second question\n- Assistant: Second answer"
+	if err != nil || merged.MergeBackDigest != want {
+		t.Fatalf("merge-back of legacy side chat: digest=%q err=%v", merged.MergeBackDigest, err)
+	}
+
+	// An older rewind removed the second side turn without decrementing MessageCount.
+	historyMu.Lock()
+	history = history[:len(history)-1]
+	historyMu.Unlock()
+	if _, _, err := svc.StartTurnWithOptions(ctx, side.ID, "Next question", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	transport.emitNotify(ctx, "turn/completed", map[string]any{"threadId": forkID, "turn": next})
+	hydrated, err = svc.HydrateSession(ctx, side.ID)
+	if err != nil || !slices.Equal(turnIDs(hydrated.Turns), []string{firstID, nextID}) ||
+		!slices.Equal(hydrated.Session.SideChatOwnTurnIDs, []string{nextID}) {
+		t.Fatalf("new turn after a legacy rewind: turns=%v recorded=%v err=%v", turnIDs(hydrated.Turns), hydrated.Session.SideChatOwnTurnIDs, err)
+	}
+}
+
+func TestForkSideChatAtTurnCreatesStandaloneSession(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		retained bool
+		prefix   string
+	}{
+		{name: "fleeting with digest", prefix: "Side chat context with the parent's latest activity"},
+		{name: "retained with native history", retained: true, prefix: sideChatFraming},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const sourceThread, forkThread, turnID = "side-thread", "standalone-fork", "side-first-turn"
+			turn := sideChatTestTurn(turnID, tc.prefix+conversationContextSeparator+"Side question", "Side answer")
+			svc, _, parent, _ := newSideChatTurnService(t, func(req protocol.Request) (protocol.Response, error) {
+				thread := m2ThreadWire(forkThread, "/tmp", []any{turn})
+				var result any
+				switch req.Method {
+				case "thread/fork":
+					var params struct {
+						ThreadID   string `json:"threadId"`
+						LastTurnID string `json:"lastTurnId"`
+					}
+					if err := json.Unmarshal(req.Params, &params); err != nil {
+						return protocol.Response{}, err
+					}
+					if params.ThreadID != sourceThread || params.LastTurnID != turnID {
+						return protocol.Response{}, fmt.Errorf("unexpected fork params: %s", req.Params)
+					}
+					result = map[string]any{
+						"thread": thread, "cwd": "/tmp", "model": "gpt-5.4", "modelProvider": "openai",
+						"approvalPolicy": "on-request", "approvalsReviewer": "user",
+						"sandbox": map[string]any{"type": "workspaceWrite"},
+					}
+				case "thread/read":
+					result = map[string]any{"thread": thread}
+				case "thread/turns/list":
+					result = map[string]any{"data": []any{turn}}
+				case "thread/delete":
+					result = struct{}{}
+				default:
+					return protocol.Response{}, fmt.Errorf("unexpected method %s", req.Method)
+				}
+				body, err := json.Marshal(result)
+				return protocol.Response{ID: req.ID, Result: body}, err
+			})
+			side, _, err := svc.CreateSideChat(CreateSideChatOptions{ParentSessionID: parent.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := svc.store.UpdateSession(side.ID, func(st *Session) {
+				st.ThreadID = sourceThread
+				st.ForkPending = false
+				st.SideChatForked = tc.retained
+				st.SideChatRetained = tc.retained
+				st.ContextDelivered = true
+				if !tc.retained {
+					st.ContextDigest = tc.prefix
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			svc.markThreadLoaded(sourceThread)
+
+			ctx := context.Background()
+			forked, _, err := svc.ForkSession(ctx, ForkSessionOptions{SessionID: side.ID, LastTurnID: turnID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if forked.SideChat || forked.ParentSessionID != "" || forked.ForkedFromID != side.ID || forked.ThreadID != forkThread {
+				t.Fatalf("fork should be a standalone session linked to its source: %+v", forked)
+			}
+			if _, err := svc.DeleteSession(ctx, side.ID); err != nil {
+				t.Fatal(err)
+			}
+			hydrated, err := svc.HydrateSession(ctx, forked.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(hydrated.Turns) != 1 || len(hydrated.Turns[0].Items) != 2 || hydrated.Turns[0].Items[0].Text != "Side question" {
+				t.Fatalf("fork should restore the original question with its reply: %+v", hydrated.Turns)
+			}
+		})
+	}
+}
+
+func TestMergeBackPrefixesAreStrippedFromHistoryAndLiveItems(t *testing.T) {
+	const separator = "\n\nUser message:\n"
+	legacyPrefix := makeMergeBackPrefix("- User: Question")
+	firstPrefix := makeMergeBackPrefix("- User: Question one")
+	secondPrefix := makeMergeBackPrefix("- User: Question two")
+	turns := []any{
+		sideChatTestTurn("legacy", legacyPrefix+separator+"Original prompt", "Original reply"),
+		sideChatTestTurn("first", firstPrefix+separator+"First prompt", "First reply"),
+		sideChatTestTurn("second", secondPrefix+separator+"Second prompt", "Second reply"),
+		sideChatTestTurn("boundary", "Current prompt", "Current reply"),
+	}
+	svc, _, parent, transport := newSideChatTurnService(t, func(req protocol.Request) (protocol.Response, error) {
+		var result any
+		switch req.Method {
+		case "thread/read":
+			result = map[string]any{"thread": m2ThreadWire("parent-thread", "/tmp", turns)}
+		case "thread/turns/list":
+			result = map[string]any{"data": turns}
+		default:
+			return protocol.Response{}, fmt.Errorf("unexpected method %s", req.Method)
+		}
+		body, err := json.Marshal(result)
+		return protocol.Response{ID: req.ID, Result: body}, err
+	})
+	if _, _, err := svc.store.UpdateSession(parent.ID, func(session *Session) {
+		session.ThreadID = "parent-thread"
+		session.MergeBackPrefix = legacyPrefix
+		session.MergeBackPrefixes = []string{firstPrefix, secondPrefix}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	hydrated, err := svc.HydrateSession(ctx, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantText := []string{"Original prompt", "First prompt", "Second prompt", "Current prompt"}
+	if len(hydrated.Turns) != len(wantText) {
+		t.Fatalf("hydrated %d turns, want %d", len(hydrated.Turns), len(wantText))
+	}
+	for index, turn := range hydrated.Turns {
+		if len(turn.Items) != 2 || turn.Items[0].Text != wantText[index] {
+			t.Fatalf("hydrated turn %s has items %+v", turn.TurnID, turn.Items)
+		}
+	}
+
+	if _, _, err := svc.store.UpdateSession(parent.ID, func(session *Session) {
+		session.MergeBackPending = true
+		session.MergeBackDigest = "- User: New question"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pending := sideChatTestTurn("pending", makeMergeBackPrefix("- User: New question")+separator+"New prompt", "")
+	for _, turn := range append(slices.Clone(turns[:3]), pending) {
+		wire := turn.(map[string]any)
+		params := map[string]any{
+			"threadId": "parent-thread", "turnId": wire["id"], "item": wire["items"].([]any)[0],
+			"startedAtMs": 100, "completedAtMs": 110,
+		}
+		transport.emitNotify(ctx, "item/started", params)
+		transport.emitNotify(ctx, "item/completed", params)
+	}
+	svc.FlushSession(parent.ID)
+	events, _, _ := svc.ReplayEventsSince(parent.ID, 0)
+	var streamed []string
+	for _, event := range events {
+		if event.Type == "item_started" || event.Type == "item_completed" {
+			if event.Item == nil || event.Text != event.Item.Text {
+				t.Fatalf("event text and item differ: %+v", event)
+			}
+			streamed = append(streamed, event.Text)
+		}
+	}
+	wantStream := []string{"Original prompt", "Original prompt", "First prompt", "First prompt", "Second prompt", "Second prompt", "New prompt", "New prompt"}
+	if !slices.Equal(streamed, wantStream) {
+		t.Fatalf("live user text = %q, want %q", streamed, wantStream)
+	}
+
+	older, err := svc.LoadOlderTurns(ctx, parent.ID, "boundary", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if older.HasMore || !slices.Equal(turnIDs(older.Turns), []string{"legacy", "first", "second"}) {
+		t.Fatalf("unexpected older turns: %+v", older)
+	}
+	for index, turn := range older.Turns {
+		if len(turn.Items) != 2 || turn.Items[0].Text != wantText[index] {
+			t.Fatalf("older turn %s has items %+v", turn.TurnID, turn.Items)
+		}
+	}
+}
+
+func sideChatTestTurn(turnID, prompt, reply string) map[string]any {
+	return map[string]any{
+		"id": turnID, "status": "completed", "items": []any{
+			map[string]any{"type": "userMessage", "id": "user-" + turnID, "content": []any{map[string]any{"type": "text", "text": prompt}}},
+			map[string]any{"type": "agentMessage", "id": "assistant-" + turnID, "text": reply},
+		},
+	}
+}

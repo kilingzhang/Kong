@@ -1,0 +1,285 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"kong/internal/termsvc"
+)
+
+type terminalIDInput struct {
+	TerminalID string `json:"terminal_id"`
+	ID         string `json:"id"`
+}
+
+func (in terminalIDInput) resolvedID() string {
+	if s := strings.TrimSpace(in.TerminalID); s != "" {
+		return s
+	}
+	return strings.TrimSpace(in.ID)
+}
+
+func (s *Server) registerTerminalMethods() {
+	s.RegisterMethod("terminal.create", "Create a persistent PTY terminal session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.terms == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		var in termsvc.CreateParams
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		info, err := s.terms.Create(in)
+		if err != nil {
+			return nil, mapTerminalError(err)
+		}
+		return info, nil
+	})
+
+	s.RegisterMethod("terminal.list", "List active and exited persistent terminal sessions.", false, func(_ context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
+		if s.terms == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		list := s.terms.List()
+		if list == nil {
+			list = []termsvc.SessionInfo{}
+		}
+		return map[string]any{"terminals": list}, nil
+	})
+
+	s.RegisterMethod("terminal.get", "Fetch metadata for one terminal session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.terms == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		var in terminalIDInput
+		if err := json.Unmarshal(payload, &in); err != nil || in.resolvedID() == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
+		}
+		info, ok := s.terms.Get(in.resolvedID())
+		if !ok {
+			return nil, NewAPIError(ErrCodeNotFound, 404, termsvc.ErrSessionNotFound.Error())
+		}
+		return info, nil
+	})
+
+	s.RegisterMethod("terminal.resize", "Resize a terminal session grid and cell pixel metrics.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.terms == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		var in struct {
+			termsvc.ResizeParams
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if strings.TrimSpace(in.TerminalID) == "" {
+			in.TerminalID = strings.TrimSpace(in.ID)
+		}
+		if in.TerminalID == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
+		}
+		info, err := s.terms.Resize(in.ResizeParams)
+		if err != nil {
+			return nil, mapTerminalError(err)
+		}
+		return info, nil
+	})
+
+	s.RegisterMethod("terminal.clear", "Clear terminal scrollback and screen above the current prompt.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.terms == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		var in terminalIDInput
+		if err := json.Unmarshal(payload, &in); err != nil || in.resolvedID() == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
+		}
+		cleared, err := s.terms.Clear(in.resolvedID())
+		if err != nil {
+			return nil, mapTerminalError(err)
+		}
+		return map[string]any{"cleared": cleared}, nil
+	})
+
+	s.RegisterMethod("terminal.restart", "Restart the shell or command inside an existing terminal session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.terms == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		var in struct {
+			termsvc.RestartParams
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if strings.TrimSpace(in.TerminalID) == "" {
+			in.TerminalID = strings.TrimSpace(in.ID)
+		}
+		if in.TerminalID == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
+		}
+		info, err := s.terms.Restart(in.RestartParams)
+		if err != nil {
+			return nil, mapTerminalError(err)
+		}
+		return info, nil
+	})
+
+	s.RegisterMethod("terminal.close", "Terminate and remove a persistent terminal session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.terms == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		var in terminalIDInput
+		if err := json.Unmarshal(payload, &in); err != nil || in.resolvedID() == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
+		}
+		return map[string]any{"closed": s.terms.CloseSession(in.resolvedID())}, nil
+	})
+
+	s.RegisterMethod("terminal.bind_session", "Bind a persistent terminal session to an owning Agent Session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.terms == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		var in struct {
+			termsvc.BindSessionParams
+			ID        string `json:"id"`
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if strings.TrimSpace(in.TerminalID) == "" {
+			in.TerminalID = strings.TrimSpace(in.ID)
+		}
+		if strings.TrimSpace(in.AgentSessionID) == "" {
+			in.AgentSessionID = strings.TrimSpace(in.SessionID)
+		}
+		if in.TerminalID == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
+		}
+		info, err := s.terms.BindAgentSession(in.TerminalID, in.AgentSessionID)
+		if err != nil {
+			return nil, mapTerminalError(err)
+		}
+		return info, nil
+	})
+
+	s.RegisterMethod("terminal.ticket", "Issue short-lived (15s) single-use data_tickets for /api/data terminal WebSocket streams.", false, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+		if s.terms == nil || s.tickets == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
+		}
+		var in struct {
+			TerminalID  string   `json:"terminal_id,omitempty"`
+			ID          string   `json:"id,omitempty"`
+			TerminalIDs []string `json:"terminal_ids,omitempty"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		var ids []string
+		if single := strings.TrimSpace(in.TerminalID); single != "" {
+			ids = append(ids, single)
+		} else if single := strings.TrimSpace(in.ID); single != "" {
+			ids = append(ids, single)
+		}
+		for _, raw := range in.TerminalIDs {
+			if trimmed := strings.TrimSpace(raw); trimmed != "" {
+				ids = append(ids, trimmed)
+			}
+		}
+		if len(ids) == 0 {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id or terminal_ids is required")
+		}
+		tickets := make(map[string]string, len(ids))
+		var firstTicket string
+		for _, tid := range ids {
+			if _, ok := s.terms.Get(tid); !ok {
+				return nil, NewAPIError(ErrCodeNotFound, 404, termsvc.ErrSessionNotFound.Error())
+			}
+			tok := s.tickets.issue(tid, p)
+			tickets[tid] = tok
+			if firstTicket == "" {
+				firstTicket = tok
+			}
+		}
+		return map[string]any{
+			"ticket":  firstTicket,
+			"tickets": tickets,
+			"ttl_sec": int(dataTicketTTL.Seconds()),
+		}, nil
+	})
+}
+
+func mapTerminalError(err error) *APIError {
+	switch {
+	case errors.Is(err, termsvc.ErrSessionNotFound):
+		return NewAPIError(ErrCodeNotFound, 404, err.Error())
+	case errors.Is(err, termsvc.ErrSessionExists):
+		return NewAPIError(ErrCodeConflict, 409, err.Error())
+	case errors.Is(err, termsvc.ErrInvalidParams):
+		return NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	default:
+		return NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+}
+
+func (s *Server) handleDataWS(w http.ResponseWriter, r *http.Request) {
+	terminalID := strings.TrimSpace(r.URL.Query().Get("terminal_id"))
+	ticket := strings.TrimSpace(r.URL.Query().Get("ticket"))
+	p := principalFromContext(r.Context())
+
+	if ticket != "" && s.tickets != nil {
+		if ticketP, ok := s.tickets.consume(ticket, terminalID); ok {
+			p = ticketP
+		} else if !s.checkAdmission(p) {
+			http.Error(w, "invalid or expired data ticket", http.StatusForbidden)
+			return
+		}
+	}
+	if !s.checkAdmission(p) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if terminalID == "" {
+		http.Error(w, "terminal_id is required", http.StatusBadRequest)
+		return
+	}
+
+	ws, err := upgradeWebSocketWithOptions(w, r, wsUpgradeOptions{
+		AllowedSubprotocols: []string{TerminalDataSubprotocol},
+		AllowedOrigins:      s.cfg.WebSocketOriginPatterns,
+		Principal:           p,
+	})
+	if err != nil {
+		return
+	}
+	if ws.Subprotocol() != TerminalDataSubprotocol {
+		_ = ws.CloseWithStatus(WSCloseProtocolError, "subprotocol kong.terminal.v1 required")
+		return
+	}
+
+	s.mu.Lock()
+	stopping := s.stopping
+	s.mu.Unlock()
+	if stopping {
+		_ = ws.CloseWithStatus(WSCloseGoingAway, "server shutting down")
+		return
+	}
+	if s.terms == nil {
+		_ = ws.CloseWithStatus(WSCloseBlockClosed, "terminal service unavailable")
+		return
+	}
+
+	rwc := &wsFrameRWC{ws: ws, serverSide: true}
+	if err := s.terms.AttachFrameConn(terminalID, rwc); err != nil {
+		_ = ws.CloseWithStatus(WSCloseBlockClosed, "terminal closed")
+	}
+}

@@ -1,0 +1,4479 @@
+{
+  "@@locale": "en",
+  "appName": "Kong",
+  "navWorkspace": "Workspace",
+  "navAppearance": "Appearance",
+  "navLabel": "Navigation",
+  "settingsEllipsis": "Settings…",
+  "settingsTitle": "Settings",
+  "hideSidebar": "Hide Sidebar",
+  "showSidebar": "Show Sidebar",
+  "resizeSidebar": "Resize Sidebar",
+  "navBack": "Back",
+  "navForward": "Forward",
+  "contentPaneLabel": "Content Pane",
+  "workspaceHeroTitle": "Stay focused, start here.",
+  "workspaceHeroSubtitle": "A light interface with clear hierarchy.",
+  "workspacePreviewSection": "Interface Preview",
+  "workspaceFeatureNavTitle": "Sidebar & Navigation",
+  "workspaceFeatureNavDesc": "Preserves current content when switching pages.",
+  "workspaceFeatureMaterialTitle": "Materials & Depth",
+  "workspaceFeatureMaterialDesc": "Soft glass, fine borders, and selection feedback.",
+  "workspaceFeatureInteractionTitle": "Continuous Interaction",
+  "workspaceFeatureInteractionDesc": "Toggle the sidebar with ⌘/, reversible mid-animation.",
+  "workspaceInteractionSection": "Interaction Preview",
+  "workspacePressTitle": "Press & Feedback",
+  "workspacePressDesc": "Try pressing the button, then switch pages. The count is preserved.",
+  "workspacePressButton": "Press Feedback",
+  "workspacePressCount": "{count, plural, =0 {Pressed 0 times} one {Pressed # time} other {Pressed # times}}",
+  "@workspacePressCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workspaceActionCompleted": "Action completed",
+  "workspaceCustomizeAppearance": "Customize Appearance",
+  "appearanceHeroTitle": "Make the interface yours.",
+  "appearanceHeroSubtitle": "Appearance follows the system. Changes here take effect immediately.",
+  "appearanceMaterialTitle": "Material",
+  "appearanceMaterialDesc": "Glass preserves background depth; Classic uses solid colors.",
+  "materialGlass": "Glass",
+  "materialClassic": "Classic",
+  "appearanceDensityTitle": "Density",
+  "appearanceDensityDesc": "Adjust navigation row height and content padding.",
+  "densityCompact": "Compact",
+  "densityComfortable": "Comfortable",
+  "appearanceAnimationTitle": "Animation",
+  "appearanceAnimationDesc": "Snappy settle, gentle spring, arcade overdrive, or instant switch.",
+  "motionSnappy": "Snappy",
+  "motionNatural": "Natural",
+  "motionOverdrive": "Overdrive",
+  "motionOff": "Off",
+  "appearanceSidebarPreview": "Sidebar Preview",
+  "appearanceSidebarPreviewDesc": "Click repeatedly or press ⌘/ to reverse direction mid-animation.",
+  "appearanceToggleSidebar": "Toggle Sidebar",
+  "appearanceRestoreDefault": "Restore Default Appearance",
+  "systemReduceMotionEnabled": "System Reduce Motion is enabled.",
+  "systemReduceTransparencyEnabled": "System Reduce Transparency is enabled.",
+  "menuAboutKong": "About Kong",
+  "menuCheckUpdates": "Check for Updates…",
+  "menuWelcomeGuide": "Welcome Guide…",
+  "menuScreensaver": "Screensaver",
+  "menuFile": "File",
+  "menuClosePane": "Close Pane",
+  "updateDialogTitle": "Check for Updates",
+  "updateDialogMessage": "This is a local preview build",
+  "updateDialogDetail": "Automatic update service is not connected yet.",
+  "dialogOK": "OK",
+  "trayOpenKong": "Open Kong",
+  "trayQuitKong": "Quit Kong",
+  "trayServerDisconnected": "Server: Not connected",
+  "trayServerStart": "Start and Connect Server",
+  "trayServerConnecting": "Server: Connecting…",
+  "trayServerRunning": "Server: Running",
+  "trayServerRunningPID": "Server: Running (PID {pid})",
+  "@trayServerRunningPID": {
+    "placeholders": {
+      "pid": {
+        "type": "String"
+      }
+    }
+  },
+  "trayServerStop": "Stop Server",
+  "settingsSearchPlaceholder": "Search Settings",
+  "settingsClearSearch": "Clear search",
+  "settingsCategoriesLabel": "Settings Categories",
+  "settingsNoMatches": "No matching settings",
+  "settingsBack": "Back",
+  "settingsForward": "Forward",
+  "catDevices": "Devices & Network",
+  "catInterface": "Interface",
+  "catThemes": "Themes",
+  "catTerminal": "Terminal",
+  "catShortcuts": "Shortcuts",
+  "catIntegrations": "Integrations",
+  "catNotifications": "Notifications",
+  "catCreation": "Creation",
+  "catLabs": "Labs",
+  "catLogs": "Logs & Diagnostics",
+  "catAdvanced": "Advanced",
+  "catArchive": "Archive",
+  "historyImportHeading": "Import History",
+  "historyImportAgentTitle": "Agent",
+  "historyImportAgentDesc": "Choose the coding agent whose history to import.",
+  "historyImportAgentCodex": "Codex",
+  "historyImportProjectTitle": "Project",
+  "historyImportProjectDesc": "Choose the Kong project that receives the imported sessions.",
+  "historyImportTitle": "Import history",
+  "historyImportDesc": "Past conversations appear as sessions in the selected project.",
+  "historyImportAction": "Import",
+  "historyImporting": "Importing…",
+  "historyImportFootnote": "Sessions already in Kong are updated instead of duplicated. Nothing is deleted.",
+  "historyImportDone": "{count, plural, =0 {No new sessions to import} one {Imported # session} other {Imported # sessions}}",
+  "@historyImportDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "historyImportFailed": "Import failed: {error}",
+  "@historyImportFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "historyImportNoProject": "Add a project first",
+  "historyImportBusy": "An import is already running.",
+  "historyImportServiceUnavailable": "Codex is not available right now.",
+  "historyImportHostOffline": "The project's host is not connected.",
+  "historyImportInterrupted": "The server connection changed during the import. Try again.",
+  "advancedResetHeading": "Reset",
+  "advancedResetTitle": "Reset All Settings",
+  "advancedResetDesc": "Restore every setting on every page to its default value. Projects, sessions, and custom themes are kept.",
+  "advancedResetAction": "Reset All Settings…",
+  "advancedResetFootnote": "Language, theme, shortcuts, terminal, and notification settings all return to their defaults.",
+  "advancedResetConfirmTitle": "Reset all settings?",
+  "advancedResetConfirmDetail": "Every setting returns to its default, including language, theme, shortcuts, terminal, and notifications. This cannot be undone.",
+  "advancedResetConfirmAction": "Reset",
+  "advancedResetCancel": "Cancel",
+  "advancedResetDone": "All settings are back to their defaults.",
+  "catDeveloper": "Developer",
+  "serverSubtitleIdle": "Not running · Click Start to run persistently in background",
+  "serverSubtitleConnecting": "Starting and connecting background server…",
+  "serverModeNew": "New instance",
+  "serverModeAdopted": "Connected to existing persistent instance",
+  "serverSubtitleRunning": "Running · PID {pid} · {mode}",
+  "@serverSubtitleRunning": {
+    "placeholders": {
+      "pid": {
+        "type": "String"
+      },
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "serverTitle": "Kong Server",
+  "serverStop": "Stop Server…",
+  "serverStart": "Start Server",
+  "serverLocalEndpoint": "Local Endpoint",
+  "serverDefaultSocket": "Default local Unix Socket",
+  "serverReconnect": "Reconnect",
+  "serverBackgroundInstance": "Background Instance",
+  "serverBackgroundInstanceDesc": "Stays running after closing windows or quitting; auto-reconnects on next launch.",
+  "serverNotStarted": "Not started",
+  "serverInstanceClients": "{id} · {count, plural, one {# client} other {# clients}}",
+  "@serverInstanceClients": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "serverUpdates": "Server Updates",
+  "serverUpdatesDesc": "Update service is not connected yet.",
+  "serverCheckUpdates": "Check for Updates",
+  "serverRemoteAddress": "Remote Address",
+  "serverNotConfigured": "Not configured",
+  "serverPair": "Pair",
+  "tailscaleHeading": "Tailscale",
+  "tailscaleNotSignedIn": "Not signed in to Tailscale",
+  "tailscaleConnectUnavailable": "Connection feature is not connected yet.",
+  "tailscaleSignIn": "Sign In",
+  "tailscaleServe": "Serve via Tailscale",
+  "tailscaleServeDesc": "Allow devices on your Tailnet to connect to this machine.",
+  "tailscaleOwnAccount": "Allow only your own account",
+  "tailscaleOwnAccountDesc": "Control access using your Tailnet access policy.",
+  "tailscaleTags": "Tags",
+  "tailscaleControlServer": "Control Server",
+  "tailscalePreferredHostname": "Preferred Hostname",
+  "tailscalePreferredHostnameDesc": "Used to generate the remote connection address.",
+  "sidebarConnectedPID": "Connected · PID {pid}",
+  "@sidebarConnectedPID": {
+    "placeholders": {
+      "pid": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarConnecting": "Connecting…",
+  "sidebarNotConnected": "Not connected",
+  "terminalDefaultShell": "Default Shell",
+  "terminalDefaultShellDesc": "Shell started when opening a new terminal pane.",
+  "followSystem": "Follow System",
+  "terminalFont": "Font",
+  "terminalFontDesc": "Font family used in terminal panes.",
+  "terminalFontValue": "Monospace",
+  "terminalCursor": "Cursor",
+  "terminalCursorDesc": "Shape of the terminal cursor.",
+  "terminalCursorValue": "Block",
+  "remoteHostsTitle": "Devices",
+  "remoteHostsDesc": "No devices added; connection feature is not connected yet.",
+  "remoteAddHost": "Add Device",
+  "remoteSSHConfig": "SSH Config",
+  "remoteSSHConfigDesc": "SSH config import is not connected yet.",
+  "remoteImportConfig": "Import Config",
+  "developerLogs": "Diagnostic Logs",
+  "developerLogsDesc": "Log export is not connected yet.",
+  "developerExportLogs": "Export Logs",
+  "developerDebugTools": "Debug Tools",
+  "developerDebugToolsDesc": "Developer tools are not connected yet.",
+  "developerOpen": "Open",
+  "languageHeading": "Language",
+  "languageLabel": "Display language",
+  "languageFollowSystem": "Follow System",
+  "languageFollowSystemDesc": "Follows system language ({lang}).",
+  "languageSelectedDesc": "Changes take effect immediately across all windows and menus.",
+  "languageAutonymEn": "English",
+  "languageAutonymZhHans": "简体中文",
+  "interfaceAppearanceHeading": "Appearance",
+  "interfaceColorScheme": "Color scheme",
+  "schemeAuto": "Auto",
+  "schemeLight": "Light",
+  "schemeDark": "Dark",
+  "interfaceStyle": "Interface style",
+  "interfaceTint": "Tint with theme",
+  "interfaceGlassPanes": "Use glass for panes",
+  "interfaceGlassNote": "ⓘ Pane background colors ignore the theme when Glass is active.",
+  "interfaceToolbarHeading": "Toolbar",
+  "interfaceToolbarLayout": "Toolbar layout",
+  "layoutAbove": "Above",
+  "layoutLeft": "Left Side",
+  "layoutRight": "Right Side",
+  "interfaceToolbarBehavior": "Toolbar behavior",
+  "behaviorAlwaysShow": "Always show",
+  "behaviorShowOnHover": "Show on hover",
+  "behaviorHidden": "Hidden",
+  "interfaceCustomizeTabs": "Customize tabs",
+  "subpageTabsTitle": "Tabs",
+  "interfacePanesHeading": "Panes",
+  "interfacePaneStyle": "Pane style",
+  "interfacePaneHeaderBehavior": "Pane header behavior",
+  "interfaceCustomizePanes": "Customize panes",
+  "subpagePanesTitle": "Panes",
+  "interfaceTypographyHeading": "Typography",
+  "subpageTypographyTitle": "Typography",
+  "interfaceScale": "Interface scale",
+  "interfaceScaleDesc": "Scales the main workspace window, toolbars, and controls.",
+  "interfaceContentWidth": "Content width",
+  "interfaceContentWidthDesc": "Adjusts the maximum column width for chat messages, composer, and Markdown previews (drag to the right end for full width).",
+  "contentWidthFull": "Full",
+  "contentWidthWider": "Widen content column",
+  "contentWidthNarrower": "Narrow content column",
+  "interfaceTextSize": "Text size",
+  "interfaceTextSizeDesc": "Base font size for messages, composer input, and file previews.",
+  "interfaceCustomizeTypography": "Customize fonts & spacing",
+  "typographyRestoreDefault": "Reset Typography",
+  "typographyPreviewTitle": "Preview",
+  "typographyPreviewUserSample": "Can we adjust the overall font and reading size?",
+  "typographyPreviewAssistantSample": "Updated interface font, monospace code font, text size, and line spacing.",
+  "typographyFontsHeading": "Fonts",
+  "typographyUIFont": "Interface font",
+  "typographyUIFontDesc": "Used for menus, sidebars, messages, and headings.",
+  "typographyUIFontSystem": "System Default",
+  "typographyCustomUIFont": "Custom interface font",
+  "typographyMonoFont": "Monospace font",
+  "typographyMonoFontDesc": "Used for code blocks, diffs, tool output, and file previews.",
+  "typographyCustomMonoFont": "Custom monospace font",
+  "typographySizingHeading": "Sizing & Spacing",
+  "typographyLineHeight": "Line height",
+  "typographyLineHeightDesc": "Line spacing multiplier for messages and Markdown.",
+  "interfaceWindowHeading": "Window",
+  "interfaceSidebarTextSize": "Sidebar text size",
+  "sidebarTextSystem": "System",
+  "interfacePreserveWidth": "Preserve width when resizing sidebar",
+  "interfaceSidebarGesture": "Use a gesture to toggle the sidebar",
+  "gestureSwipe": "Swipe",
+  "gestureScroll": "Scroll",
+  "gestureOff": "Off",
+  "interfaceGestureNote": "Hold the ⌥ key to scroll content sideways, such as long lines in a terminal.",
+  "interfaceGesturesHeading": "Gestures",
+  "interfaceTrackpadGestures": "Use trackpad gestures",
+  "interfaceTrackpadGesturesDesc": "Swipe horizontally to toggle the sidebar.",
+  "interfacePinchZoom": "Pinch to zoom panes",
+  "interfacePinchZoomDesc": "Unavailable: requires a terminal pane zoom runtime.",
+  "interfaceAnimationHeading": "Animation",
+  "interfaceAnimationStyle": "Animation style",
+  "interfaceAppIconHeading": "App Icon",
+  "iconDynamic": "Dynamic",
+  "iconDynamicDesc": "The icon in the Dock, menu bar, and Kong follows the active Kong theme. Finder uses the macOS icon style.",
+  "interfaceMenuBarIconNote": "The menu bar and its panel use smaller versions of the same themed icon.",
+  "interfaceMenuBarOnlyNote": "Menu bar only hides the Dock icon and the macOS app menu bar. The menu bar and its panel use smaller versions of the same themed icon.",
+  "interfaceShowAppIcon": "Show app icon",
+  "iconLocDockAndMenu": "Dock and menu bar",
+  "iconLocDockOnly": "Dock only",
+  "iconLocMenuOnly": "Menu bar only",
+  "interfaceStartupHeading": "Startup",
+  "interfaceShowOnLaunch": "Show window on launch",
+  "tabsHeading": "Tab icons",
+  "tabsPreviewWork": "Feature work",
+  "tabsPreviewReview": "Code review",
+  "tabsShowIcons": "Show tab icons",
+  "tabsShowIconsDesc": "Show up to three pane icons in vertical tabs.",
+  "tabsColorIcons": "Use color for tab icons",
+  "optAlways": "Always",
+  "optWhenActive": "When active",
+  "optNever": "Never",
+  "tabsShellIconTheme": "Shell icon theme",
+  "tabsShellIconThemeDesc": "Choose whether terminal surfaces and tab badges use Light, Dark, or the window theme.",
+  "optUseTheme": "Use theme",
+  "panesPaddingHeading": "Padding",
+  "panesMinSize": "Minimum size",
+  "panesPadXLabel": "Horizontal padding in points",
+  "panesPadYLabel": "Vertical padding in points",
+  "panesFillProgram": "Fill with program colors",
+  "panesFillProgramDesc": "Extend pane padding with adjacent terminal cell colors.",
+  "optAutomatic": "Automatic",
+  "panesIncludeHeader": "Include pane header",
+  "panesActiveHeading": "Active Pane",
+  "panesHighlightActive": "Highlight active pane edges",
+  "panesHighlightActiveDesc": "Highlights the edges of the focused pane.",
+  "panesFadeInactive": "Fade inactive panes",
+  "panesFadeInactiveDesc": "Dim inactive split panes so the active pane stands out.",
+  "optSurfaceAndContent": "Surface & Content",
+  "optSurface": "Surface",
+  "optContent": "Content",
+  "panesSplitsHeading": "Splits & Focus",
+  "panesAutobalance": "Autobalance splits",
+  "panesAutobalanceDesc": "Keep split panes evenly sized when adding new splits.",
+  "panesGoldenSplits": "Use golden ratio (61.8 : 38.2) for new splits",
+  "panesGoldenSplitsDesc": "Give the primary pane 61.8% and the secondary pane 38.2% when splitting.",
+  "panesApplyGoldenTitle": "Golden ratio split",
+  "panesApplyGoldenDesc": "Cycle the focused split between 61.8 : 38.2, 38.2 : 61.8, and 50 : 50.",
+  "panesApplyGoldenBtn": "Apply 61.8 : 38.2",
+  "panesFocusMouse": "Focus follows mouse",
+  "panesFocusMouseDesc": "Focus a split pane automatically when moving the pointer over it.",
+  "themesLightMode": "Light Mode",
+  "themesDarkMode": "Dark Mode",
+  "themesActiveSuffix": " — Active",
+  "themesActiveBadge": "Active",
+  "themesNewLight": "New Light Theme",
+  "themesNewDark": "New Dark Theme",
+  "themesNew": "New",
+  "themesUntitled": "Untitled Theme",
+  "themesUseExtended": "Use extended theme palette",
+  "themesImportHeading": "Import Theme",
+  "themesImportRowTitle": "Import a Ghostty or iTerm theme file",
+  "themesImportRowDesc": "Themes are matched to an appearance based on their background color.",
+  "themesImportButton": "Import…",
+  "themesGroupBuiltIn": "Built-in",
+  "themesGroupDefault": "Default",
+  "themesGroupCustom": "Custom",
+  "themesSelectLabel": "{name} theme",
+  "themesDuplicate": "Duplicate…",
+  "themesCopySuffix": "{name} Copy",
+  "themesEdit": "Edit…",
+  "themesDelete": "Delete",
+  "themesDialogImportTitle": "Import Theme",
+  "themesDialogImportButton": "Import",
+  "themesDialogFilterName": "Ghostty or iTerm themes",
+  "themesWindowTitle": "Theme",
+  "themeEditorNameLabel": "Name:",
+  "themeEditorNameAcc": "Theme name",
+  "themeEditorLight": "Light Theme",
+  "themeEditorDark": "Dark Theme",
+  "themeEditorColors": "Colors",
+  "themeEditorPreview": "Preview",
+  "themeEditorTerminal": "Terminal",
+  "themeEditorBackground": "Background",
+  "themeEditorText": "Text",
+  "themeEditorCursor": "Cursor",
+  "themeEditorCursorText": "Cursor Text",
+  "themeEditorSelection": "Selection",
+  "themeEditorSelectedText": "Selected Text",
+  "themeEditorAnsiStandard": "ANSI Standard",
+  "themeEditorAnsiBright": "ANSI Bright",
+  "themeEditorAnsiBlack": "Black",
+  "themeEditorAnsiRed": "Red",
+  "themeEditorAnsiGreen": "Green",
+  "themeEditorAnsiYellow": "Yellow",
+  "themeEditorAnsiBlue": "Blue",
+  "themeEditorAnsiMagenta": "Magenta",
+  "themeEditorAnsiCyan": "Cyan",
+  "themeEditorAnsiWhite": "White",
+  "themeEditorExtendedPalette": "Extended Palette",
+  "themeEditorAutoRegenerate": "Automatically regenerate palette",
+  "themeEditorAutoRegenerateDesc": "Uses Kong's ANSI interpolation to derive extended palette colors.",
+  "themeEditorReversePalette": "Reverse palette",
+  "themeEditorReversePaletteDesc": "Orders the generated grayscale ramp from background to text.",
+  "themeEditorShowPalette": "Show Palette",
+  "themeEditorRevert": "Revert",
+  "themeEditorCancel": "Cancel",
+  "themeEditorSaveApply": "Save & Apply",
+  "themeEditorHexAcc": "{name} Hex {index}",
+  "@themeEditorHexAcc": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "shortcutsConfigButton": "Configuration",
+  "shortcutsCopyConfigPath": "Copy Configuration File Path",
+  "shortcutsCopyLua": "Copy Recorded Shortcuts as Lua",
+  "shortcutsResetRecorded": "Reset Recorded Shortcuts",
+  "shortcutsResetBlocked": "Nothing recorded yet.",
+  "shortcutsFilterLabel": "Filter Shortcuts",
+  "shortcutsFilterPlaceholder": "Filter Shortcuts…",
+  "shortcutsIntro": "Recorded shortcuts take priority over default bindings. Search for a key, such as cmd+k, to inspect conflicts. Lua configuration files are not loaded or executed in this preview.",
+  "shortcutsNoMatches": "No matching shortcuts",
+  "shortcutsGlobalUnavailable": "Unavailable: system-wide shortcut registration is not implemented.",
+  "shortcutsWindowNewUnavailable": "Unavailable: shared preferences and native menu ownership across windows are not implemented.",
+  "shortcutsGenericUnavailable": "Unavailable: this action requires a service that is not implemented in this preview.",
+  "shortcutsFooterNote": "Unavailable actions cannot be recorded. Lua export copies keybinding statements to the clipboard; it does not apply a configuration file.",
+  "shortcutsArgsUnavailable": "Unavailable: this action requires arguments, and this preview does not execute Lua configuration files.",
+  "shortcutsTypeShortcut": "Type shortcut",
+  "shortcutsRecordKeysLabel": "Record shortcut keys",
+  "shortcutsCancelRecording": "Cancel Recording",
+  "shortcutsRemoveLabel": "Remove shortcut from {title}",
+  "shortcutsRecordButton": "Record Shortcut",
+  "shortcutsChangeLabel": "Change the shortcut for {title}",
+  "shortcutsRecordLabel": "Record a shortcut for {title}",
+  "shortcutsConflict": "Conflicts with {id}; the higher priority binding takes precedence. Unavailable actions do not run.",
+  "shortcutCatGlobal": "Global",
+  "shortcutCatWindow": "Window",
+  "shortcutCatApp": "App",
+  "shortcutCatSession": "Session",
+  "shortcutCatHost": "Host",
+  "shortcutCatTab": "Tab",
+  "shortcutCatPane": "Pane",
+  "shortcutCatKeys": "Keys",
+  "shortcutCatFind": "Find",
+  "shortcutCatView": "View",
+  "shortcutAction_client_visibility_toggle": "Toggle Visibility",
+  "shortcutAction_client_window_new": "New Window",
+  "shortcutAction_client_window_close": "Close Window",
+  "shortcutAction_client_window_fullscreen_toggle": "Toggle Full Screen",
+  "shortcutAction_client_close": "Close",
+  "shortcutAction_client_palette_toggle": "Command Palette…",
+  "shortcutAction_client_settings": "Settings…",
+  "shortcutAction_client_diagnostics": "Kong Diagnostics",
+  "shortcutAction_client_onboarding": "Open Onboarding Session…",
+  "shortcutAction_client_screensaver": "Start Screensaver",
+  "shortcutAction_client_layout_guides_toggle": "Toggle Layout Guides",
+  "shortcutAction_client_permissions": "Grant System Permissions…",
+  "shortcutAction_client_version_copy": "Copy Version Info",
+  "shortcutAction_client_debug_copy": "Copy Debug Info",
+  "shortcutAction_client_pair_device": "Pair Device with QR Code…",
+  "shortcutAction_client_update_accept": "Install Update",
+  "shortcutAction_client_update_accept_when_idle": "Relaunch when Idle",
+  "shortcutAction_client_update_check": "Check for Updates in Background",
+  "shortcutAction_client_update_status": "Report Update Status",
+  "shortcutAction_client_update_install": "Install Update and Relaunch",
+  "shortcutAction_client_update_set_automation": "Set Update Automation",
+  "shortcutAction_client_update_set_channel": "Set Update Channel",
+  "shortcutAction_client_notice_dismiss": "Dismiss Notice",
+  "shortcutAction_client_shortcuts_edit": "Change Shortcut…",
+  "shortcutAction_client_agents_setup": "Install Kong for Agents",
+  "shortcutAction_client_server_restart": "Restart Server…",
+  "shortcutAction_session_new": "New Session",
+  "shortcutAction_session_switch": "Change Session…",
+  "shortcutAction_session_select": "Go to Session",
+  "shortcutAction_session_next": "Next Session",
+  "shortcutAction_session_previous": "Previous Session",
+  "shortcutAction_session_rename": "Rename Session",
+  "shortcutAction_session_pin": "Pin or Unpin Session",
+  "shortcutAction_session_close": "Close Session",
+  "shortcutAction_session_refresh": "Refresh Sessions",
+  "shortcutAction_session_collapse": "Collapse Session",
+  "shortcutAction_session_expand": "Expand Session",
+  "shortcutAction_session_collapse_others": "Collapse Other Sessions",
+  "shortcutAction_client_host_switch": "Switch Host",
+  "shortcutAction_client_device_add": "Add Device…",
+  "shortcutAction_client_host_remove": "Remove Host…",
+  "shortcutAction_client_tab_new": "New Tab",
+  "shortcutAction_client_tab_close": "Close Tab",
+  "shortcutAction_client_tab_close_others": "Close Other Tabs",
+  "shortcutAction_client_tab_rename": "Rename Tab",
+  "shortcutAction_client_tab_next": "Show Next Tab",
+  "shortcutAction_client_tab_previous": "Show Previous Tab",
+  "shortcutAction_client_tab_goto": "Go to Tab",
+  "shortcutAction_client_tab_move": "Move Tab",
+  "shortcutAction_client_tab_move_backward": "Move Tab Backward",
+  "shortcutAction_client_tab_move_forward": "Move Tab Forward",
+  "shortcutAction_client_tab_move_to_new_window": "Move Tab to New Window",
+  "shortcutAction_pane_split": "Split Pane",
+  "shortcutAction_pane_split_left": "Split Pane Left",
+  "shortcutAction_pane_split_right": "Split Pane Right",
+  "shortcutAction_pane_split_up": "Split Pane Up",
+  "shortcutAction_pane_split_down": "Split Pane Down",
+  "shortcutAction_pane_split_auto": "Split Pane Best Fit",
+  "shortcutAction_pane_focus": "Focus Pane",
+  "shortcutAction_pane_focus_left": "Focus Pane Left",
+  "shortcutAction_pane_focus_right": "Focus Pane Right",
+  "shortcutAction_pane_focus_up": "Focus Pane Up",
+  "shortcutAction_pane_focus_down": "Focus Pane Down",
+  "shortcutAction_pane_focus_next": "Focus Next Pane",
+  "shortcutAction_pane_focus_previous": "Focus Previous Pane",
+  "shortcutAction_pane_move": "Move Pane",
+  "shortcutAction_pane_move_left": "Move Pane Left",
+  "shortcutAction_pane_move_right": "Move Pane Right",
+  "shortcutAction_pane_move_up": "Move Pane Up",
+  "shortcutAction_pane_move_down": "Move Pane Down",
+  "shortcutAction_pane_float": "Float Pane",
+  "shortcutAction_pane_new_floating": "New Floating Pane",
+  "shortcutAction_pane_minimize_floating": "Minimize Floating Window",
+  "shortcutAction_pane_minimize_all_floating": "Minimize Floating Windows",
+  "shortcutAction_pane_zoom": "Zoom Pane",
+  "shortcutAction_pane_close": "Close Pane",
+  "shortcutAction_pane_close_others": "Close Other Panes",
+  "shortcutAction_pane_balance": "Balance Splits",
+  "shortcutAction_pane_golden_ratio": "Golden Ratio Split (61.8 : 38.2)",
+  "shortcutAction_pane_resize": "Resize Pane",
+  "shortcutAction_pane_move_to_new_tab": "Move Pane to New Tab",
+  "shortcutAction_pane_move_to_tab": "Move Pane to Tab…",
+  "shortcutAction_pane_go_to_directory": "Go to Directory…",
+  "shortcutAction_pane_go_to": "Go to Anything…",
+  "shortcutAction_pane_view_activity": "View Activity…",
+  "shortcutAction_pane_insert_path": "Insert Path…",
+  "shortcutAction_pane_copy_id": "Copy Pane ID",
+  "shortcutAction_pane_rename": "Rename Pane",
+  "shortcutAction_pane_paste": "Paste into Pane",
+  "shortcutAction_pane_copy": "Copy from Pane",
+  "shortcutAction_pane_select_all": "Select All in Pane",
+  "shortcutAction_pane_send_key": "Send Key",
+  "shortcutAction_client_key_forward": "Send Key to Server",
+  "shortcutAction_client_prompt_previous": "Jump to Previous Prompt",
+  "shortcutAction_client_prompt_next": "Jump to Next Prompt",
+  "shortcutAction_client_scroll_page_up": "Scroll Page Up",
+  "shortcutAction_client_scroll_page_down": "Scroll Page Down",
+  "shortcutAction_client_quick_look": "Quick Look",
+  "shortcutAction_client_mode_enter": "Enter Mode",
+  "shortcutAction_client_mode_exit": "Exit Mode",
+  "shortcutAction_client_mode_exit_all": "Exit All Modes",
+  "shortcutAction_client_find_open": "Find…",
+  "shortcutAction_client_find_next": "Find Next",
+  "shortcutAction_client_find_previous": "Find Previous",
+  "shortcutAction_client_font_increase": "Increase Font Size",
+  "shortcutAction_client_font_decrease": "Decrease Font Size",
+  "shortcutAction_client_font_reset": "Reset Font Size",
+  "shortcutAction_client_sidebar_toggle": "Toggle Sidebar",
+  "shortcutAction_client_sidebar_activity_toggle": "Toggle Activity",
+  "shortcutAction_client_sidebar_activity_by_session": "Show Activity by Session",
+  "shortcutAction_client_sidebar_activity_by_priority": "Show Activity by Priority",
+  "shortcutAction_client_sidebar_filter_focus": "Focus Tab Filter",
+  "shortcutAction_client_tab_style_toggle": "Toggle Toolbar Layout",
+  "shortcutAction_client_toolbar_reveal": "Reveal Toolbar",
+  "shortcutAction_client_pane_header_reveal": "Reveal Pane Header",
+  "shortcutAction_client_theme_change": "Change Theme…",
+  "shortcutAction_client_theme_import": "Import Theme File",
+  "shortcutAction_client_appearance_switch_mode": "Switch Appearance Mode",
+  "shortcutAction_client_config_copy_path": "Copy Config File Path",
+  "shortcutAction_client_config_reload": "Reload Config",
+  "shortcutAction_client_navigation_back": "Back",
+  "shortcutAction_client_navigation_forward": "Forward",
+  "shortcutAction_client_creation_open": "Enter Creation Mode",
+  "shortcutAction_client_creation_workshop": "Open Creative Workshop",
+  "notifDismiss": "Dismiss",
+  "notifStatusWorking": "Working",
+  "notifStatusBlocked": "Blocked",
+  "notifStatusError": "Error",
+  "notifStatusDone": "Done",
+  "notifStatusWorkingDesc": "Shown while a program is running.",
+  "notifStatusBlockedDesc": "Shown when a program needs you to respond.",
+  "notifStatusErrorDesc": "Shown when a program encounters an error.",
+  "notifStatusDoneDesc": "Shown when a program finishes.",
+  "notifEnableStatus": "Enable status",
+  "notifShowInTabs": "Show in-app notifications",
+  "notifShowSystem": "Show system notifications",
+  "notifBadgeDock": "Badge Dock icon",
+  "notifPlaySound": "Play sound",
+  "notifPlaySounds": "Play sounds",
+  "notifPlaySoundsDesc": "Turns every enabled status sound on or off.",
+  "notifSound": "Sound",
+  "notifSoundDesc": "Kong-synthesized 8-bit cue for this status.",
+  "notifSoundNeedsMaster": "Turn on Play sounds under Program Activity to hear this status.",
+  "notifSoundNeedsStatus": "Enable this status to use its sound.",
+  "notifChannelNeedsInApp": "Turn on Show in-app notifications under Program Activity.",
+  "notifChannelNeedsSystem": "Turn on Show system notifications under Program Activity.",
+  "notifSystemNeedsPermission": "Allow notifications in System Settings before system alerts can appear.",
+  "notifChannelNeedsDock": "Turn on Badge Dock icon under Program Activity.",
+  "notifSoundPlay": "Preview sound",
+  "notifSoundAttention": "Attention",
+  "notifSoundWarning": "Warning",
+  "notifSoundError": "Error",
+  "notifSoundSuccess": "Success",
+  "notifSoundReady": "Ready",
+  "notifSoundLoading": "Loading",
+  "notifSoundLibrary": "Sound library",
+  "notifSoundLibraryDesc": "Preview each cue at the current volume. Choose the cue for a status on that status page.",
+  "notifSoundLibraryNeedsMaster": "Turn on Play sounds above to preview the library.",
+  "notifSoundPreviewName": "Preview {sound}",
+  "notifSoundTap": "Tap",
+  "notifSoundVolumePlay": "Preview at this volume",
+  "notifInAppHeading": "In-App Notifications",
+  "notifPosition": "Notification position",
+  "notifDisplayedAt": "Displayed {position}",
+  "notifPreviewTitle": "Notification preview",
+  "notifPosTopLeft": "Top left",
+  "notifPosTopCenter": "Top center",
+  "notifPosTopRight": "Top right",
+  "notifPosBottomLeft": "Bottom left",
+  "notifPosBottomCenter": "Bottom center",
+  "notifPosBottomRight": "Bottom right",
+  "notifProgramActivityHeading": "Program Activity",
+  "notifProgramActivityDesc": "How agent turns, updates, terminals, and Tailscale statuses are delivered",
+  "notifSoundVolume": "Sound volume",
+  "notifSummaryTabs": "In-app",
+  "notifSummaryNotifications": "Notifications",
+  "notifSummaryDockBadge": "Dock Badge",
+  "notifSummarySound": "Sound: {sound}",
+  "notifTerminal": "Terminal notifications",
+  "notifTerminalDesc": "Show notifications for terminal bells and program notices (OSC 9 and OSC 777).",
+  "notifTerminalNeedsDone": "Terminal notifications use the Done status. Enable Done to use them.",
+  "notifTailscaleSignIn": "Tailscale sign-in",
+  "notifTailscaleApproval": "Tailscale device approval",
+  "notifTailscaleFailures": "Tailscale failures",
+  "notifTailscaleUsesStatuses": "Sign-in and approval alerts use Blocked. Failures use Error.",
+  "notifNeedsBlockedStatus": "Enable the Blocked status to use this.",
+  "notifNeedsErrorStatus": "Enable the Error status to use this.",
+  "notifSystemHeading": "System & Tailscale",
+  "notifSystemPermission": "System notification permission",
+  "notifCheck": "Check",
+  "notifAllow": "Allow notifications",
+  "notifOpenSettings": "Open Settings",
+  "integrationsHeading": "Coding Agents",
+  "integrationsEnableTitle": "Integrate with available agents",
+  "integrationsEnableDesc": "Unavailable: Kong does not have agent connections yet.",
+  "integrationsEnableFooter": "Connect coding agents to report their status and activity.",
+  "integrationsBehaviorHeading": "Agent Behavior",
+  "integrationsNameSessionsTitle": "Let agents name sessions",
+  "integrationsNameSessionsDesc": "Unavailable: Kong does not have agent sessions yet.",
+  "integrationsNameSessionsFooter": "Changes apply to new agent sessions.",
+  "serverStopped": "Stopped",
+  "serverStopping": "Stopping…",
+  "serverStarting": "Starting…",
+  "serverRunningFor": "Running for",
+  "serverInformation": "Server Information",
+  "serverKeepsRunning": "Kong Server keeps running when you close Kong. Clients can reconnect to the same background server.",
+  "serverStopTitle": "Stop Kong Server?",
+  "serverStopDetail": "All connected clients will disconnect. Start the server again to restore connections.",
+  "serverStopDetailActive": "{count, plural, one {# running session will be interrupted.} other {# running sessions will be interrupted.}} All connected clients will disconnect. Start the server again to restore connections.",
+  "@serverStopDetailActive": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "serverStopConfirm": "Stop Server",
+  "serverUpToDate": "Server is up to date",
+  "serverUpdateAvailable": "New API features are available",
+  "serverRunningVersion": "Running Server",
+  "serverAfterRestart": "After restart",
+  "serverAPIRevision": "API revision",
+  "serverRestart": "Restart Server…",
+  "serverRestartTitle": "Restart Kong Server?",
+  "serverRestartConfirm": "Restart Server",
+  "serverUpdatePending": "Server update ready",
+  "serverUpdatePendingDetail": "The new build changed Kong Server. Restart it to apply.",
+  "serverUpdateTitle": "Kong Server Update",
+  "serverUpdateDetailFmt": "{count, plural, one {Restarting now interrupts # running session.} other {Restarting now interrupts # running sessions.}} The sessions resume from their threads after the restart.",
+  "serverUpdateNow": "Restart Now",
+  "serverUpdateWhenIdle": "When Idle",
+  "serverUpdateLater": "Later",
+  "serverUpdateAppliedTitle": "Kong Server Updated",
+  "serverUpdateAppliedBody": "The server is now running the new build.",
+  "serverUpdateFailed": "Kong Server did not switch to the new build. Restart it from the menu.",
+  "serverNotAvailable": "Not available",
+  "serverCopy": "Copy",
+  "serverCopied": "Copied",
+  "serverScanToPair": "Scan to connect to Kong Server",
+  "serverExpires": "Expires at",
+  "serverPairExpired": "This pairing code has expired.",
+  "serverCancel": "Cancel",
+  "serverSignedOut": "Not signed in",
+  "serverSignedIn": "Signed in to Tailscale",
+  "serverSignOut": "Sign Out…",
+  "serverSignOutTitle": "Sign out of Tailscale?",
+  "serverSignOutDetail": "This Mac leaves your tailnet. The next time you turn Tailscale on, you’ll need to sign in again.",
+  "serverSignOutConfirm": "Sign Out",
+  "serverSignIn": "Sign In",
+  "serverServe": "Serve over Tailscale",
+  "serverRestrictAccount": "Limit access to your Tailscale account",
+  "serverTaggedAccount": "Unavailable for tagged devices. Tagged devices have no personal owner—your tailnet’s policy decides who can connect.",
+  "serverTags": "Tags",
+  "serverNone": "None",
+  "serverTagsHelp": "Tags are managed by your Tailnet administrator. Tagged nodes are governed by Tailnet access policies.",
+  "serverControlServer": "Control Server",
+  "serverControlHelp": "Sign out and back in to change the control server.",
+  "serverHostname": "Preferred Hostname",
+  "serverClientInfo": "Client Info",
+  "serverLabel": "Label",
+  "serverRemoteControl": "Remote Control",
+  "serverRemoteControlHelp": "Let Kong and other clients perform actions in this app.",
+  "serverCopyVersions": "Copy Version Info",
+  "serverDisconnected": "Disconnected",
+  "serverSignedInAs": "Signed in as",
+  "serverServeDetail": "Connect to your local Kong server over your Tailnet.",
+  "serverHostnameDetail": "Used to generate the Tailscale address.",
+  "serverUpdateDetail": "Update the server to enable them.",
+  "serverUpdate": "Update Server…",
+  "serverRunning": "Running",
+  "notifPermAuthorized": "Authorized",
+  "notifPermDenied": "Denied",
+  "notifPermNotDetermined": "Not requested",
+  "notifPermUnknown": "Unknown",
+  "notifPermUnchecked": "Not checked",
+  "notifPermCheckError": "Check failed: {error}",
+  "@notifPermCheckError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "errCreateTrayIcon": "Create menu bar icon: {error}",
+  "@errCreateTrayIcon": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "errSetTrayIcon": "Set menu bar icon: {error}",
+  "errSetDockIcon": "Set Dock icon: {error}",
+  "@errSetTrayIcon": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "errLoadPreferences": "Failed to load settings: {error}",
+  "@errLoadPreferences": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "errSavePreferences": "Failed to save settings: {error}",
+  "@errSavePreferences": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "errImportTheme": "Import theme failed: {error}",
+  "@errImportTheme": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "searchKeywordsDevices": "devices network server tailscale lan wifi mdns icloud remote hosts pairing qr pin routes ssh agent askpass known_hosts",
+  "searchKeywordsInterface": "interface appearance language display english chinese follow system color scheme tint glass classic toolbar layout behavior above left side right side tabs panes comfortable compact window sidebar text size preserve width gesture trackpad animation snappy natural overdrive off bloom hd2d arcade app icon dock launch padding highlight inactive focus onboarding welcome guide setup screensaver aquarium fish feed tank ambient idle starlight mist obsidian dusk pixel update updates auto-update automatic check beta prerelease release version changelog typography font family monospace code font scale zoom text size line height content width column adaptive wide golden ratio phi 61.8 黄金分割 黄金比例 check interval frequency hours startup launch",
+  "searchKeywordsThemes": "themes color light dark extended palette import ghostty iterm starlight mist obsidian dusk pixel cosmos nebula warm clay terracotta classic",
+  "searchKeywordsTerminal": "terminal shell zsh bash command font size line height cursor blink scrollback contrast paste option",
+  "searchKeywordsShortcuts": "shortcuts keyboard hotkey keybinding pin back forward filter",
+  "searchKeywordsIntegrations": "integrations coding agents tools apps codex antigravity agy claude opencode grok pi kong cli runtime path binary install update uninstall custom path homebrew npm",
+  "searchKeywordsNotifications": "notifications position activity tabs system badge dock sound library volume preview audition cue 8-bit synthesized working blocked error done terminal permission allow settings",
+  "searchKeywordsCreation": "creation creation mode creative workshop workshop item collection vanilla modify kong source hot reload custom build patch",
+  "searchKeywordsLabs": "labs experimental experiments prompt suggestion prediction next message minimal stream streaming timeline ephemeral progress updates layout guides overlay component bounds padding margin debug inspect alignment spacing",
+  "searchKeywordsLogs": "logs diagnostics diagnostic bundle export debug copy clear version slot appearance server status troubleshooting",
+  "searchKeywordsAdvanced": "advanced reset restore default defaults factory settings configuration preferences erase clear import history sync codex sessions",
+  "searchKeywordsArchive": "archive archived threads history restore unarchive reopen delete project cleanup",
+  "searchKeywordsDeveloper": "developer developer mode experimental labs prompt suggestion prediction next message debug diagnostics diagnostic bundle export logs zip create creation mode creative workshop item collection customize custom build patch",
+  "layoutTabPrefix": "Window {index}",
+  "@layoutTabPrefix": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "layoutNewTab": "New Tab",
+  "layoutCloseTab": "Close Tab",
+  "layoutAddFloat": "+ Float",
+  "layoutSplitH": "Split →",
+  "layoutSplitV": "Split ↓",
+  "layoutZoom": "Zoom",
+  "layoutUnzoom": "Restore",
+  "layoutMinimize": "Minimize",
+  "layoutRestoreFloat": "Float: {title}",
+  "@layoutRestoreFloat": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutPaneActions": "Pane actions",
+  "layoutClosePane": "Close",
+  "layoutSwapNext": "Swap",
+  "layoutLayerTiled": "Tiled",
+  "layoutLayerFloating": "Floating",
+  "agentWindowsSection": "Windows",
+  "agentProjectsSection": "Projects",
+  "agentPinnedSection": "Pinned",
+  "agentAddProject": "Add Project…",
+  "agentHeaderProjectCrumb": "Project: {name}",
+  "agentAddProjectDialogTitle": "Select Project Folder",
+  "agentAddProjectDialogConfirm": "Add",
+  "agentNoProjectsHint": "Add a folder to start an Agent session.",
+  "agentNewSession": "New Session",
+  "agentUntitledSession": "New Session",
+  "agentPaneTitle": "Agent Session",
+  "agentNoSessionsHint": "No sessions yet",
+  "agentPinSession": "Pin Session",
+  "agentUnpinSession": "Unpin Session",
+  "agentMovePinUp": "Move Up",
+  "agentMovePinDown": "Move Down",
+  "agentPinProject": "Pin Project",
+  "agentUnpinProject": "Unpin Project",
+  "agentRenameSession": "Rename…",
+  "agentRegenerateTitle": "Regenerate Title",
+  "agentRegeneratingTitle": "Regenerating…",
+  "agentTitleUnchangedToast": "Title unchanged",
+  "agentTitleRegenBlockedPending": "Already generating.",
+  "agentTitleRegenBlockedRunning": "Wait for this turn to end.",
+  "agentTitleRegenBlockedArchived": "Reopen it first.",
+  "agentTitleRegenBlockedCreation": "Creation Mode keeps its title.",
+  "agentTitleRegenBlockedNoThread": "Send a message first.",
+  "agentPinMoveBlockedTop": "Already first in pinned.",
+  "agentPinMoveBlockedBottom": "Already last in pinned.",
+  "agentOpenFileAction": "Open File",
+  "agentOpenFileBlocked": "The file may have moved.",
+  "agentMediaPreviewBlocked": "Nothing to preview.",
+  "agentRemoteFolderBlocked": "Connect the host first.",
+  "agentRenamePlaceholder": "Session name",
+  "agentRenameSave": "Save",
+  "agentRenameCancel": "Cancel",
+  "agentArchiveSession": "Archive Session",
+  "agentRemoveProject": "Remove Project",
+  "sidebarSearchPlaceholder": "Search",
+  "sidebarSearchLabel": "Search Sessions",
+  "sidebarSearchClear": "Clear Search",
+  "sidebarSearchEmpty": "No matching sessions",
+  "sidebarProjectFilter": "Filter by Project",
+  "sidebarProjectFilterActive": "Filtered by {project}",
+  "@sidebarProjectFilterActive": {
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarProjectFilterMulti": "Filtered by {count} projects",
+  "@sidebarProjectFilterMulti": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarProjectSearchPlaceholder": "Search projects…",
+  "sidebarAllProjects": "All Projects",
+  "sidebarShowAllProjects": "Show All Projects",
+  "sidebarFilterByProject": "Filter by {project}",
+  "@sidebarFilterByProject": {
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNewSessionInProjectHint": "Shift+click: New session in current project",
+  "sidebarNewSessionPickerTitle": "New Session in…",
+  "sidebarNoMatchingProjects": "No matching projects",
+  "agentEmptyNoProjectTitle": "Open a Project",
+  "agentEmptyNoProjectBody": "Choose a workspace folder or drop one here to start an Agent session.",
+  "agentEmptyDropFolderHint": "Drop folder to open project",
+  "agentEmptyNoSessionTitle": "Start a Session",
+  "agentEmptyNoSessionBody": "Create or select a session under {project} to begin.",
+  "@agentEmptyNoSessionBody": {
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "agentEmptySessionReady": "What should we work on?",
+  "agentSessionLoading": "Loading conversation…",
+  "agentSessionLoadingRetryFmt": "Loading conversation… retrying ({attempt}/{max})",
+  "@agentSessionLoadingRetryFmt": {
+    "placeholders": {
+      "attempt": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "agentSessionLoadFailed": "Couldn't load this conversation. Try again, or restart Kong if it keeps failing.",
+  "agentHeroBuildPrefix": "What should we build in ",
+  "agentHeroBuildSuffix": "?",
+  "agentSwitchOrAddProject": "or switch or add project",
+  "agentCurrentCheckout": "Current checkout",
+  "agentProjectFolder": "Project folder",
+  "agentGitBranchTooltip": "Git branch: {branch}",
+  "@agentGitBranchTooltip": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "agentSandboxWorkspaceWrite": "Workspace write",
+  "agentSandboxReadOnly": "Read-only",
+  "agentSandboxFullAccess": "Full access",
+  "agentHistoryTruncated": "Showing most recent turns in this session.",
+  "agentHistoryLoadEarlier": "Load earlier turns",
+  "agentHistoryLoadingEarlier": "Loading earlier turns…",
+  "agentHistoryNeedsServerUpdate": "The Kong server needs to update before earlier turns can load.",
+  "agentTurnLoadEarlierSteps": "Load {count, plural, one {# earlier step} other {# earlier steps}}",
+  "@agentTurnLoadEarlierSteps": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentTurnLoadingEarlierSteps": "Loading earlier steps…",
+  "agentItemLoadFull": "Load full content",
+  "agentItemLoadingFull": "Loading full content…",
+  "agentThinkingLive": "Thinking…",
+  "agentThoughtDuration": "Thought for {seconds}s",
+  "@agentThoughtDuration": {
+    "placeholders": {
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "agentThoughtDone": "Thought",
+  "agentTraceSteps": "· {count, plural, one {# step} other {# steps}}",
+  "@agentTraceSteps": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentThinkingFor": "Thinking for {duration}",
+  "@agentThinkingFor": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentThoughtFor": "Thought for {duration}",
+  "@agentThoughtFor": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentWorkedFor": "Worked for {duration}",
+  "@agentWorkedFor": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentGroupExplored": "Explored {count, plural, one {# file} other {# files}}",
+  "@agentGroupExplored": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentGroupRan": "ran {count, plural, one {# command} other {# commands}}",
+  "@agentGroupRan": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentGroupEdited": "edited {count, plural, one {# file} other {# files}}",
+  "@agentGroupEdited": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentAskingQuestions": "Asking {count, plural, one {# question} other {# questions}}",
+  "@agentAskingQuestions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentAskedQuestions": "Asked {count, plural, one {# question} other {# questions}}",
+  "@agentAskedQuestions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentMultiSelect": "Multi-select",
+  "agentMessageShowMore": "Show more",
+  "agentMessageShowLess": "Show less",
+  "agentContinue": "Continue",
+  "agentContinuePrompt": "Continue",
+  "agentContinueTooltip": "Continue where you left off",
+  "agentResumeQueueTooltip": "Resume queued messages",
+  "agentSubmit": "Submit",
+  "agentSkip": "Skip",
+  "agentSkipped": "Skipped",
+  "agentOtherAnswer": "Other (write your answer)",
+  "agentToolReadFile": "Read {target}",
+  "@agentToolReadFile": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolListFiles": "Listed {target}",
+  "@agentToolListFiles": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolSearch": "Searched {target}",
+  "@agentToolSearch": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunCommand": "Ran {command}",
+  "@agentToolRunCommand": {
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolCommandDefault": "Ran command",
+  "agentToolFileAdded": "Added {path}",
+  "@agentToolFileAdded": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolFileUpdated": "Edited {path}",
+  "@agentToolFileUpdated": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolFileDeleted": "Deleted {path}",
+  "@agentToolFileDeleted": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolFilesChanged": "{count, plural, one {Edited # file} other {Edited # files}}",
+  "@agentToolFilesChanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentToolMcpCall": "Called {name}",
+  "@agentToolMcpCall": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolWebSearch": "Searched web: {query}",
+  "@agentToolWebSearch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolWebSearchDefault": "Searched web",
+  "agentToolViewImage": "Viewed image {path}",
+  "@agentToolViewImage": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolPlan": "Updated plan",
+  "agentToolSubagent": "Agent: {name}",
+  "@agentToolSubagent": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolCompacted": "Compacted context",
+  "agentToolCompacting": "Compacting context…",
+  "agentToolCompactFailed": "Context compaction failed",
+  "agentToolCompactInterrupted": "Context compaction stopped",
+  "agentToolRunningReadFile": "Reading {target}",
+  "@agentToolRunningReadFile": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningListFiles": "Listing {target}",
+  "@agentToolRunningListFiles": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningSearch": "Searching {target}",
+  "@agentToolRunningSearch": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningCommand": "Running {command}",
+  "@agentToolRunningCommand": {
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningCommandDefault": "Running command",
+  "agentToolBackgroundCommand": "Running {command} in background",
+  "@agentToolBackgroundCommand": {
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolBackgroundCommandDefault": "Running in background",
+  "agentToolBackgroundListFiles": "Listing {target} in background",
+  "@agentToolBackgroundListFiles": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolBackgroundReadFile": "Reading {target} in background",
+  "@agentToolBackgroundReadFile": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolBackgroundSearch": "Searching {target} in background",
+  "@agentToolBackgroundSearch": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningFileUpdate": "Editing {path}",
+  "@agentToolRunningFileUpdate": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningFilesChanged": "{count, plural, one {Editing # file} other {Editing # files}}",
+  "@agentToolRunningFilesChanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentToolRunningMcpCall": "Calling {name}",
+  "@agentToolRunningMcpCall": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningWebSearch": "Searching web: {query}",
+  "@agentToolRunningWebSearch": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningWebSearchDefault": "Searching web",
+  "agentToolRunningPlan": "Updating plan",
+  "agentToolExitCode": "exit {code}",
+  "@agentToolExitCode": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolFailed": "Failed",
+  "agentToolDeclined": "Skipped",
+  "agentToolShowMoreLines": "{count, plural, one {Show # more line} other {Show # more lines}}",
+  "@agentToolShowMoreLines": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentToolShowMore": "Show all",
+  "agentToolShowLess": "Show less",
+  "agentToolSectionParams": "Parameters",
+  "agentToolSectionResult": "Output",
+  "agentToolSectionPrompt": "Task",
+  "agentToolDiffAdded": "Added",
+  "agentToolDiffDeleted": "Deleted",
+  "agentToolDiffMoved": "Moved",
+  "agentToolPlanProgress": "{done}/{total} done",
+  "@agentToolPlanProgress": {
+    "placeholders": {
+      "done": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolMatchCount": "{count, plural, one {# match} other {# matches}}",
+  "@agentToolMatchCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentToolItemCount": "{count, plural, one {# item} other {# items}}",
+  "@agentToolItemCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentToolJumpToFile": "Jump to file",
+  "agentCopyMessage": "Copy",
+  "agentCopiedMessage": "Copied",
+  "agentCopyCommand": "Copy Command",
+  "agentCopyOutput": "Copy Output",
+  "agentCopyDiff": "Copy Diff",
+  "agentOpenFile": "Open",
+  "agentCopyPath": "Copy Path",
+  "agentOpenURL": "Open Link",
+  "agentCopyURL": "Copy Link",
+  "agentJumpToLatest": "↓ Jump to latest",
+  "agentTurnInterrupted": "Interrupted",
+  "agentComposerPlaceholder": "Ask anything. @ files, $ skills, / commands",
+  "agentSend": "Send",
+  "agentStop": "Stop",
+  "agentModelDefault": "Default Model",
+  "agentEffortNone": "None",
+  "agentEffortMinimal": "Minimal",
+  "agentEffortLow": "Low",
+  "agentEffortMedium": "Medium",
+  "agentEffortHigh": "High",
+  "agentEffortXHigh": "Extra High",
+  "agentEffortMax": "Max",
+  "agentEffortUltra": "Ultra",
+  "agentStatusOffline": "Kong Server offline",
+  "codexStatusMissingBinary": "Codex CLI not found in PATH",
+  "codexStatusAuthRequired": "Sign in to Codex CLI (`codex login`) to start turns",
+  "filePreviewPaneTitle": "File Preview",
+  "filePreviewOpenSplit": "Preview in Split",
+  "filePreviewOpenExternal": "Open in Default App",
+  "filePreviewRevealInFinder": "Reveal in Finder",
+  "filePreviewCopyPathWithLine": "Copy Path with Line",
+  "filePreviewCopiedPath": "Copied",
+  "filePreviewCrumbExpand": "Show full path",
+  "filePreviewModeRendered": "Preview",
+  "filePreviewModeSource": "Code",
+  "filePreviewModeDiff": "Diff",
+  "filePreviewEmptyDiffBody": "Empty file (0 lines).",
+  "filePreviewNotOnDiskYet": "Pending write",
+  "filePreviewToggleWrap": "Toggle Word Wrap",
+  "filePreviewFind": "Find in File",
+  "filePreviewGoToLine": "Go to Line…",
+  "filePreviewJumpTarget": "Line {line}",
+  "@filePreviewJumpTarget": {
+    "placeholders": {
+      "line": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewJumpRange": "Lines {start}–{end}",
+  "@filePreviewJumpRange": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewStatusCursor": "Ln {line}, Col {col}",
+  "@filePreviewStatusCursor": {
+    "placeholders": {
+      "line": {
+        "type": "String"
+      },
+      "col": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewStatusLines": "{count} lines",
+  "@filePreviewStatusLines": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewPlainText": "Plain Text",
+  "filePreviewLoading": "Loading file…",
+  "filePreviewNotFoundTitle": "File Not Found",
+  "filePreviewNotFoundBody": "The file may have been moved, renamed, or deleted.",
+  "filePreviewDirectoryTitle": "Folder",
+  "filePreviewDirectoryBody": "Directory previews open in Finder.",
+  "filePreviewBinaryTitle": "Binary File",
+  "filePreviewBinaryBody": "This binary file cannot be displayed as text.",
+  "filePreviewLargeFileNotice": "Showing first {limit} of large file",
+  "@filePreviewLargeFileNotice": {
+    "placeholders": {
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewCSVEmpty": "No rows to preview.",
+  "filePreviewCSVColumnName": "Column {number}",
+  "@filePreviewCSVColumnName": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewCSVRowsLimit": "Showing first {count, plural, one {# row} other {# rows}}",
+  "@filePreviewCSVRowsLimit": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewCSVColumnsLimit": "Showing first {count, plural, one {# column} other {# columns}}",
+  "@filePreviewCSVColumnsLimit": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewCopyCell": "Copy Cell",
+  "filePreviewCopyRow": "Copy Row",
+  "filePreviewRenderUnavailable": "Preview unavailable",
+  "filePreviewStatusRows": "{count, plural, one {# row} other {# rows}}",
+  "@filePreviewStatusRows": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewStatusColumns": "{count, plural, one {# column} other {# columns}}",
+  "@filePreviewStatusColumns": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewVideoTitle": "Video",
+  "filePreviewVideoLoading": "Loading video…",
+  "filePreviewVideoBuffering": "Buffering…",
+  "filePreviewVideoError": "This video cannot be played.",
+  "filePreviewVideoPlay": "Play video",
+  "filePreviewVideoPause": "Pause video",
+  "filePreviewVideoSeek": "Seek",
+  "filePreviewVideoMute": "Mute",
+  "filePreviewVideoUnmute": "Unmute",
+  "filePreviewVideoLoop": "Loop",
+  "filePreviewSkillLabel": "Skill",
+  "filePreviewFrontMatterLabel": "File info",
+  "filePreviewSkillWhenToUse": "When to use",
+  "filePreviewSkillLicense": "License",
+  "filePreviewSkillVersion": "Version",
+  "filePreviewSkillDate": "Date",
+  "sidebarProjectsRow": "Projects",
+  "filePreviewJSONLEvents": "{count, plural, one {# event} other {# events}}",
+  "@filePreviewJSONLEvents": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewJSONLFilterAll": "All",
+  "filePreviewJSONLFilterMessages": "Messages",
+  "filePreviewJSONLFilterTools": "Tools",
+  "filePreviewJSONLFilterErrors": "Errors",
+  "filePreviewJSONLRoleUser": "User",
+  "filePreviewJSONLRoleAssistant": "Assistant",
+  "filePreviewJSONLRoleTool": "Tool",
+  "filePreviewJSONLRoleSystem": "System",
+  "filePreviewJSONLRoleEvent": "Event",
+  "filePreviewJSONLRoleError": "Error",
+  "filePreviewJSONLEmpty": "No events to show.",
+  "filePreviewNotebookCode": "Code",
+  "filePreviewNotebookMarkdown": "Markdown",
+  "filePreviewNotebookRaw": "Raw",
+  "filePreviewNotebookOutput": "Output",
+  "filePreviewNotebookEmpty": "This notebook has no cells.",
+  "filePreviewStatusCells": "{count, plural, one {# cell} other {# cells}}",
+  "filePreviewStatusTables": "{count, plural, one {# table} other {# tables}}",
+  "@filePreviewStatusTables": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@filePreviewStatusCells": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewPatchLabel": "Patch",
+  "filePreviewPatchFiles": "{count, plural, one {# file} other {# files}}",
+  "@filePreviewPatchFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewPatchEmpty": "No changes to show.",
+  "filePreviewSQLiteTables": "Tables",
+  "filePreviewSQLiteSchema": "Schema",
+  "filePreviewSQLiteRows": "{count, plural, one {# row} other {# rows}}",
+  "@filePreviewSQLiteRows": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewSQLiteEmpty": "This database has no tables.",
+  "filePreviewSQLiteReadOnly": "Read only",
+  "filePreviewConfigReveal": "Show sensitive values",
+  "filePreviewConfigHide": "Hide sensitive values",
+  "filePreviewEnvTracked": "Tracked by Git",
+  "filePreviewEnvUntracked": "Not tracked by Git",
+  "filePreviewEnvEmpty": "No variables in this file.",
+  "filePreviewConfigEmpty": "Nothing to show in this file.",
+  "filePreviewStatusKeys": "{count, plural, one {# key} other {# keys}}",
+  "@filePreviewStatusKeys": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewStatusTokens": "~{count} tokens",
+  "@filePreviewStatusTokens": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewCopyAsContext": "Copy as Context",
+  "filePreviewGitModified": "Modified",
+  "filePreviewGitAdded": "Added",
+  "filePreviewGitUntracked": "Untracked",
+  "filePreviewGitClean": "Clean",
+  "filePreviewGitDiff": "Git Diff",
+  "filePreviewGitLastCommit": "Last commit {hash} · {time}",
+  "@filePreviewGitLastCommit": {
+    "placeholders": {
+      "hash": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewAgentContext": "Agent instructions",
+  "filePreviewAgentContextCurrent": "Current",
+  "filePreviewAgentContextSummary": "{files, plural, one {# file} other {# files}} · ~{tokens} tokens",
+  "@filePreviewAgentContextSummary": {
+    "placeholders": {
+      "files": {
+        "type": "int"
+      },
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewAgentContextMissing": "{count, plural, one {# missing reference} other {# missing references}}",
+  "@filePreviewAgentContextMissing": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewAgentContextDuplicates": "{count, plural, one {# repeated section} other {# repeated sections}}",
+  "@filePreviewAgentContextDuplicates": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewSkillResources": "Skill files",
+  "filePreviewSkillMissingRefs": "{count, plural, one {# referenced file missing} other {# referenced files missing}}",
+  "@filePreviewSkillMissingRefs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewSkillFolderTokens": "~{count} tokens in this skill",
+  "@filePreviewSkillFolderTokens": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewMermaidUnsupported": "This diagram type is not supported yet.",
+  "filePreviewMermaidSource": "Mermaid source",
+  "sidebarWorkingShelf": "Working",
+  "sidebarPinnedShelf": "Pinned",
+  "sidebarRecentsShelf": "Recents",
+  "sidebarSettledShelf": "Settled",
+  "sidebarNewChat": "New chat",
+  "sidebarToggleAppearance": "Toggle Appearance",
+  "sidebarOpenSettings": "Open Settings",
+  "sidebarDurationSeconds": "{seconds}s",
+  "@sidebarDurationSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarDurationMinutes": "{minutes}m",
+  "@sidebarDurationMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarDurationHoursMinutes": "{hours}h {minutes}m",
+  "@sidebarDurationHoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "String"
+      },
+      "minutes": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarRelativeNow": "now",
+  "sidebarRelativeMinutes": "{minutes}m",
+  "@sidebarRelativeMinutes": {
+    "placeholders": {
+      "minutes": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarRelativeHours": "{hours}h",
+  "@sidebarRelativeHours": {
+    "placeholders": {
+      "hours": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarRelativeDays": "{days}d",
+  "@sidebarRelativeDays": {
+    "placeholders": {
+      "days": {
+        "type": "String"
+      }
+    }
+  },
+  "agentSettleSession": "Settle",
+  "agentReopenSession": "Reopen",
+  "agentSettledEmpty": "No settled sessions",
+  "agentModelPickerLabel": "Select model and reasoning effort",
+  "agentModelSearchPlaceholder": "Search models…",
+  "agentModelNoMatches": "No matching models",
+  "agentEffortGroupLabel": "Reasoning",
+  "agentEffortMin": "Min",
+  "agentAttachFiles": "Attach files",
+  "agentRemoveAttachment": "Remove attachment",
+  "agentModelFavorites": "Favorites",
+  "agentModelAll": "All models",
+  "agentModelFavoriteAdd": "Add to favorites",
+  "agentModelFavoriteRemove": "Remove from favorites",
+  "agentModelFavoritesEmpty": "No favorite models yet. Star any model in All models.",
+  "agentModelShowMore": "Show more",
+  "agentModelShowLess": "Show fewer",
+  "agentSpeedStandard": "Standard",
+  "agentSpeedFast": "Fast",
+  "agentFastMode": "Fast mode",
+  "agentFastModeUnsupported": "Fast mode unavailable for this model",
+  "agentResetModelEffort": "Reset to default",
+  "agentEffortFaster": "Faster",
+  "agentEffortSmarter": "Smarter",
+  "agentEffortRecommended": "Recommended",
+  "agentTraceReadEdited": "Read {read}, edited {edited}",
+  "@agentTraceReadEdited": {
+    "placeholders": {
+      "read": {
+        "type": "int"
+      },
+      "edited": {
+        "type": "int"
+      }
+    }
+  },
+  "agentTraceReadOnly": "{count, plural, one {Read # file} other {Read # files}}",
+  "@agentTraceReadOnly": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentTraceEditedOnly": "{count, plural, one {Edited # file} other {Edited # files}}",
+  "@agentTraceEditedOnly": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "paletteTitle": "Quick Switcher",
+  "paletteSearchPlaceholder": "Search sessions, projects, or commands…",
+  "paletteNoMatches": "No matching sessions, projects, or commands",
+  "paletteSectionCommands": "Commands",
+  "paletteSectionSessions": "Sessions",
+  "paletteSectionProjects": "Projects",
+  "paletteTagLocal": "Local",
+  "paletteCmdNewChat": "New Chat",
+  "paletteCmdSettleSession": "Settle Session",
+  "paletteCmdReopenSession": "Reopen Session",
+  "paletteCmdToggleSidebar": "Toggle Sidebar",
+  "paletteCmdSplitRight": "Split Pane Right",
+  "paletteCmdSplitDown": "Split Pane Down",
+  "paletteCmdToggleAppearance": "Toggle Dark / Light Appearance",
+  "paletteCmdSwitchMaterialClassic": "Switch Material to Classic",
+  "paletteCmdSwitchMaterialGlass": "Switch Material to Glass",
+  "paletteCmdOpenSettings": "Open Settings…",
+  "paletteCmdCustomizeTypography": "Customize Typography…",
+  "paletteCmdIncreaseFont": "Increase Font Size",
+  "paletteCmdDecreaseFont": "Decrease Font Size",
+  "paletteCmdResetFont": "Reset Font Size & Scale",
+  "paletteCmdWidenContent": "Widen Content Column",
+  "paletteCmdNarrowContent": "Narrow Content Column",
+  "paletteCmdWelcomeGuide": "Open Welcome Guide",
+  "paletteHintNavigate": "↑↓ Navigate",
+  "paletteHintConfirm": "↵ Select",
+  "paletteHintClose": "⎋ Close",
+  "onboardingSettingsTitle": "Welcome guide",
+  "onboardingSettingsDesc": "Replay the interactive introduction and setup flow.",
+  "onboardingSettingsOpen": "Open",
+  "onboardingSkip": "Skip",
+  "onboardingClose": "Close",
+  "onboardingBack": "Back",
+  "onboardingContinue": "Continue",
+  "onboardingGetStarted": "Get Started",
+  "onboardingEnterKong": "Enter Kong",
+  "onboardingStepProgress": "Step {current} of {total}",
+  "@onboardingStepProgress": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "onboardingHeroPrefix": "Meet",
+  "onboardingHeroBrand": "Kong",
+  "onboardingHeroSubtitle": "A calm, native workspace for parallel agent sessions.",
+  "onboardingPillParallel": "Parallel Sessions",
+  "onboardingPillSplits": "Tiled & Floating Panes",
+  "onboardingPillRemote": "Local & Tailscale Server",
+  "onboardingAppearanceTitle": "Shape your surface",
+  "onboardingAppearanceSubtitle": "Every choice updates the workspace and fluid canvas immediately.",
+  "onboardingReadyTitle": "Ready to build",
+  "onboardingReadySubtitle": "Connect a project folder now, or jump straight into your workspace.",
+  "onboardingEnvHeading": "Environment",
+  "onboardingCodexReady": "Codex CLI ready",
+  "onboardingCodexChecking": "Codex CLI initializes on first chat",
+  "onboardingCodexAuthNeeded": "Codex CLI needs sign-in (codex login)",
+  "onboardingCodexMissing": "Codex CLI not found in PATH",
+  "onboardingServerConnected": "Background server connected",
+  "onboardingServerLocal": "Local workspace mode",
+  "onboardingProjectHeading": "Project folder",
+  "onboardingProjectEmpty": "No project linked yet",
+  "onboardingProjectChoose": "Choose Folder…",
+  "onboardingProjectAddAnother": "Add Folder…",
+  "onboardingOpenProjectAndStart": "Open Folder & Start…",
+  "onboardingShortcutsHeading": "Shortcuts",
+  "onboardingShortcutNewChat": "New chat",
+  "onboardingShortcutPalette": "Quick switcher",
+  "onboardingShortcutSidebar": "Toggle sidebar",
+  "pillExpandDetails": "Show details",
+  "pillCollapseDetails": "Hide details",
+  "pillDemoChecking": "Checking for updates",
+  "pillDemoAvailable": "An update is available",
+  "pillDemoDownload": "Download",
+  "pillDemoDownloading": "Downloading update",
+  "pillDemoInstalled": "Update installed.",
+  "pillDemoInstalledBody": "Your terminal tabs won't be lost",
+  "pillDemoRelaunch": "Relaunch Now",
+  "agentReqCommandTitle": "Command approval",
+  "agentReqFileChangeTitle": "File change approval",
+  "agentReqPermissionsTitle": "Permissions request",
+  "agentReqUserInputTitle": "Question from Agent",
+  "agentReqMcpTitle": "MCP input request",
+  "agentReqQueueBadge": "{current} of {total}",
+  "@agentReqQueueBadge": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "agentReqAllowOnce": "Allow once",
+  "agentReqAllowSession": "Allow for session",
+  "agentReqDecline": "Decline",
+  "agentReqCancel": "Cancel",
+  "agentReqSubmit": "Submit",
+  "agentReqNext": "Next",
+  "agentReqPrev": "Back",
+  "agentReqScopeTurn": "This turn",
+  "agentReqScopeSession": "Entire session",
+  "agentReqViewDiff": "View diff",
+  "agentReqOtherOption": "Other…",
+  "agentReqOtherPlaceholder": "Type a custom answer…",
+  "agentReqSecretPlaceholder": "Enter secret value…",
+  "agentReqOpenURL": "Open link",
+  "agentReqForwardedDispatcher": "Forwarded to Dispatcher",
+  "agentReqOutcomeAccepted": "Approved",
+  "agentReqOutcomeAcceptedSession": "Approved for session",
+  "agentReqOutcomeDeclined": "Declined",
+  "agentReqOutcomeCancelled": "Cancelled",
+  "agentReqOutcomeAnswered": "Answered",
+  "agentReqWaitingAnswer": "Waiting for your answer",
+  "agentReqShowQuestion": "Show Question",
+  "agentReqAttrByUser": "by you",
+  "agentReqAttrByDispatcher": "by Dispatcher",
+  "agentSidebarPendingBadge": "{count} pending",
+  "@agentSidebarPendingBadge": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSteerButton": "Steer",
+  "agentSteerTooltip": "Steer active turn immediately",
+  "agentSteeredBadge": "Steered",
+  "agentQueueTooltip": "Queue follow-up message",
+  "agentQueueDeckTitle": "Queued ({count})",
+  "@agentQueueDeckTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentQueueDeckHintRunning": "Sends after active turn",
+  "agentQueueDeckHintPaused": "Auto-send paused",
+  "agentQueueReorderTooltip": "Drag to reorder. When focused, use Up or Down.",
+  "agentQueueSendNowButton": "Send now",
+  "agentQueueSendNowTooltip": "Send this queued message now",
+  "agentQueueEditTooltip": "Edit in composer",
+  "agentQueueRemoveTooltip": "Remove from queue",
+  "agentMentionHeader": "Files",
+  "agentMentionEmpty": "No matching files",
+  "agentSkillHeader": "Skills",
+  "agentSkillEmpty": "No skills found in workspace",
+  "agentSkillPreviewViewInstructions": "View instructions",
+  "agentSlashHeader": "Commands",
+  "agentSlashCompactDesc": "Summarize & compact conversation context",
+  "agentSlashNewDesc": "Start a new session",
+  "agentSlashModelDesc": "Switch model or reasoning effort",
+  "agentSlashSandboxDesc": "Cycle sandbox permissions",
+  "agentSlashFastDesc": "Toggle Fast mode",
+  "agentSlashClearDesc": "Clear current draft & attachments",
+  "agentDropFilesHint": "Drop files or images to attach",
+  "agentPastedImageLabel": "Pasted image",
+  "agentRemoveChip": "Remove",
+  "agentContextTitle": "Context window",
+  "agentContextUsedPct": "{pct}% used",
+  "@agentContextUsedPct": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "agentContextTokensOf": "{used} / {limit} tokens",
+  "@agentContextTokensOf": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "agentContextTokensOnly": "{used} tokens",
+  "@agentContextTokensOnly": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      }
+    }
+  },
+  "agentContextInput": "Input",
+  "agentContextCached": "Cached",
+  "agentContextOutput": "Output",
+  "agentContextReasoning": "Reasoning",
+  "agentContextSessionTotal": "Session total",
+  "agentContextSessionBreakdown": "In {input} · Cached {cached} · Out {output}",
+  "@agentContextSessionBreakdown": {
+    "placeholders": {
+      "input": {
+        "type": "String"
+      },
+      "cached": {
+        "type": "String"
+      },
+      "output": {
+        "type": "String"
+      }
+    }
+  },
+  "agentContextUsedShort": "used",
+  "agentContextOfLimit": "of {limit} tokens",
+  "@agentContextOfLimit": {
+    "placeholders": {
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "agentContextTokensUnit": "tokens",
+  "agentContextFreeTokens": "{free} tokens free",
+  "@agentContextFreeTokens": {
+    "placeholders": {
+      "free": {
+        "type": "String"
+      }
+    }
+  },
+  "agentContextUncached": "Uncached",
+  "agentContextSliceShare": "{tokens} · {share} of window",
+  "@agentContextSliceShare": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      },
+      "share": {
+        "type": "String"
+      }
+    }
+  },
+  "agentContextCacheHitRate": "Cache hit",
+  "agentContextSpeedLabel": "Speed",
+  "agentContextTokensPerSec": "{rate} tokens/s",
+  "@agentContextTokensPerSec": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "agentCompactAction": "Compact context",
+  "agentCompactingAction": "Compacting…",
+  "agentDaemonErrorRetry": "Reconnect",
+  "creationSidebarAction": "Enter Creation Mode",
+  "creationSidebarTooltip": "Shape Kong the way you imagine (⇧⌘E)",
+  "creationSessionTitle": "Creation Mode",
+  "creationBannerTitle": "Creation Mode",
+  "creationBannerDesc": "Describe the Kong you want and it gets built · loads once checks pass",
+  "creationSlotFactory": "Vanilla",
+  "creationSlotCustom": "Build {build}",
+  "@creationSlotCustom": {
+    "placeholders": {
+      "build": {
+        "type": "String"
+      }
+    }
+  },
+  "creationToolchainMissing": "The first creation needs the local Go + Zig toolchain (~145 MB one-time download)",
+  "creationToolchainSetupAction": "Prepare Creation Tools",
+  "creationSetupAllNeeded": "The first creation needs the release source archive and local Go + Zig toolchain on demand (~158 MB)",
+  "creationSetupAllBtn": "Prepare Source & Toolchain",
+  "creationSourceNeeded": "Current release source workspace required (~14 MB on-demand download)",
+  "creationSourceUpgradeNeeded": "Newer release detected; download matching source archive and migrate your items (~14 MB)",
+  "creationDownloadSourceBtn": "Download Source",
+  "creationDownloadingSource": "Preparing source workspace ({stage}) · {pct}%",
+  "@creationDownloadingSource": {
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "creationToolchainInstalling": "Preparing build tools ({stage}) · {pct}%",
+  "@creationToolchainInstalling": {
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      },
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "creationToolchainReadyBadge": "Toolchain Ready",
+  "creationBuildAction": "Inspect & Build",
+  "creationBuildRunning": "Creating · {stage}",
+  "@creationBuildRunning": {
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "creationStageBoundary": "Checking modified files",
+  "creationStageStatic": "Checking locales & types",
+  "creationStageTests": "Running related tests",
+  "creationStageCoreBuild": "Compiling core library",
+  "creationStageServerBuild": "Compiling background daemon",
+  "creationBuildPendingReady": "Version {build} verified and ready to load",
+  "@creationBuildPendingReady": {
+    "placeholders": {
+      "build": {
+        "type": "String"
+      }
+    }
+  },
+  "creationApplyHotSwap": "Load This Version (~1s)",
+  "creationApplyWithServerRestart": "Restart Daemon & Load (~2s)",
+  "creationApplying": "Verifying and loading this version…",
+  "creationOpenWorkshop": "Open Creative Workshop",
+  "creationRevertFactory": "Back to Vanilla",
+  "creationShowLogs": "Show Build Logs",
+  "creationHideLogs": "Hide Build Logs",
+  "creationCopyLogs": "Copy Logs",
+  "creationLogsCopied": "Copied",
+  "creationHeaderFailed": "Creation Failed",
+  "creationHeaderApplyFailed": "Load Failed",
+  "creationHeaderNeedsAdapt": "{count} item(s) to adapt",
+  "@creationHeaderNeedsAdapt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "creationHeaderBuilding": "Creating…",
+  "creationHeaderBuildingPct": "Creating {pct}%",
+  "@creationHeaderBuildingPct": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "creationHeaderApplying": "Loading…",
+  "creationHeaderSourcePct": "Source {pct}%",
+  "@creationHeaderSourcePct": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "creationHeaderToolchainPct": "Toolchain {pct}%",
+  "@creationHeaderToolchainPct": {
+    "placeholders": {
+      "pct": {
+        "type": "int"
+      }
+    }
+  },
+  "creationFallbackNotice": "Auto-returned to Vanilla ({reason}). Your source and workshop items are preserved.",
+  "@creationFallbackNotice": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "creationUpgradeToast": "Kong upgraded to a new official release; loaded Vanilla from {slot}.",
+  "@creationUpgradeToast": {
+    "placeholders": {
+      "slot": {
+        "type": "String"
+      }
+    }
+  },
+  "creationUpgradeBannerTitle": "Official release upgraded · {count} item(s) need adaptation",
+  "@creationUpgradeBannerTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "creationUpgradeBannerClean": "Official release upgraded · Rebuild enabled items on the new release",
+  "creationAdaptWithAI": "Adapt with AI",
+  "creationErrorNoBundleHost": "Creation Mode requires running inside a packaged Kong.app bundle.",
+  "creationSubpageWorkshop": "Creative Workshop",
+  "creationDevCardTitle": "Creation Mode",
+  "creationDevCardDesc": "Manage the active build, toolchain, and Creative Workshop",
+  "creationActiveRuntimeRow": "Active Build",
+  "creationEnvRow": "Source & Toolchain",
+  "creationFeatureCountSummary": "Creative Workshop: {active} items enabled · {total} total",
+  "@creationFeatureCountSummary": {
+    "placeholders": {
+      "active": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "creationEmptyFeaturesTitle": "Creative Workshop has no items yet",
+  "creationEmptyFeaturesDesc": "Enter Creation Mode to turn the interface, shortcuts, or features you want into Workshop Items; verified changes appear here.",
+  "creationStatusActive": "Enabled",
+  "creationStatusDisabled": "Disabled",
+  "creationStatusUpstreamed": "Added to Official {ver}",
+  "@creationStatusUpstreamed": {
+    "placeholders": {
+      "ver": {
+        "type": "String"
+      }
+    }
+  },
+  "creationStatusNeedsAdapt": "Needs Adaptation",
+  "creationInspectDiff": "Diff ({count} files)",
+  "@creationInspectDiff": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "creationHideDiff": "Hide Diff",
+  "creationContributePatch": "Submit to Official",
+  "creationPatchCopied": "Copied .patch",
+  "creationRebuildStack": "Rebuild Enabled Items",
+  "creationSavedVersionsTitle": "Collections",
+  "creationVersionCountSummary": "{count} collection(s)",
+  "@creationVersionCountSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "creationSaveVersionBtn": "Save as Collection",
+  "creationSaveOnlyBtn": "Save Only",
+  "creationVersionNamePlaceholder": "Name this collection (e.g. Compact Sidebar)",
+  "creationSaveConfirm": "Save",
+  "creationCancel": "Cancel",
+  "creationRenameVersion": "Rename",
+  "creationDeleteVersion": "Delete",
+  "creationConfirmDeleteVersion": "Confirm",
+  "creationSwitchToVersion": "Load",
+  "creationRebuildVersion": "Rebuild & Load",
+  "creationDevelopFromVersion": "Continue From This Collection",
+  "creationDevelopFromVersionLong": "Continue From This Collection",
+  "creationDevelopFromFactory": "Start Creating From Vanilla",
+  "creationVersionRunningBadge": "Active",
+  "creationVersionBaseBadge": "Current Base",
+  "creationVersionReadyBadge": "Instant Load",
+  "creationVersionNeedsRebuildBadge": "Needs Rebuild",
+  "creationWorkingBaseLabel": "Current collection based on: {name}",
+  "@creationWorkingBaseLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "creationWorkingBaseModified": "Current collection based on: {name} (unsaved changes)",
+  "@creationWorkingBaseModified": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "creationDefaultVersionName": "Collection {time}",
+  "@creationDefaultVersionName": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "creationEmptyVersionsTitle": "No saved collections yet",
+  "creationEmptyVersionsDesc": "Enable a few items, then click “Save as Collection” to keep a buildable snapshot here.",
+  "creationManageVersionsBtn": "All Collections ({count})",
+  "@creationManageVersionsBtn": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "creationVersionMetaFiles": "{count} file(s)",
+  "@creationVersionMetaFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "creationOverviewSectionTitle": "Overview",
+  "creationOverviewCurrentCollection": "Current Collection: {count} item(s)",
+  "@creationOverviewCurrentCollection": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "creationOverviewCurrentCollectionDirty": "Current Collection: {count} item(s) (unsaved changes)",
+  "@creationOverviewCurrentCollectionDirty": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "creationOverviewActiveBuild": "Active: {name}",
+  "@creationOverviewActiveBuild": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "creationItemsSectionTitle": "Workshop Items",
+  "creationVanillaCardTitle": "Vanilla · 0 items",
+  "creationVanillaCardDesc": "Official Kong build with no workshop items enabled.",
+  "creationCollectionMetaSummary": "Version {version} · {items} item(s) · {files} file(s)",
+  "@creationCollectionMetaSummary": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "items": {
+        "type": "int"
+      },
+      "files": {
+        "type": "int"
+      }
+    }
+  },
+  "creationCollectionItemsBtn": "Items ({count})",
+  "@creationCollectionItemsBtn": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "creationHideItems": "Hide Items",
+  "creationWorkshopSettingsSummary": "Creative Workshop: {active} items enabled · {total} total · {collections} collections",
+  "@creationWorkshopSettingsSummary": {
+    "placeholders": {
+      "active": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "collections": {
+        "type": "int"
+      }
+    }
+  },
+  "agentVoiceRecord": "Record voice message",
+  "agentVoiceRecording": "Recording…",
+  "agentVoiceCancel": "Cancel recording",
+  "agentVoiceDone": "Attach voice note",
+  "agentVoiceNoteLabel": "Voice note",
+  "agentAudioPlay": "Play audio",
+  "agentAudioStop": "Stop audio",
+  "agentVoiceMicDenied": "Microphone access is required for voice input.",
+  "agentVoiceOpenSettings": "Open Settings",
+  "agentImageDetailAuto": "Auto",
+  "agentImageDetailLow": "Low",
+  "agentImageDetailHigh": "High",
+  "agentImageDetailOriginal": "Original",
+  "agentImageDetailTooltip": "Image detail: {detail} (click to cycle)",
+  "@agentImageDetailTooltip": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "agentRemoteImageLabel": "Image URL",
+  "agentRemoteAudioLabel": "Audio URL",
+  "agentPastedAudioLabel": "Pasted audio",
+  "agentPreviewFileTooltip": "Preview {name}",
+  "@agentPreviewFileTooltip": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentImagePreviewTitle": "Image Preview",
+  "agentImagePreviewClose": "Close Preview",
+  "agentImagePreviewZoomIn": "Zoom In",
+  "agentImagePreviewZoomOut": "Zoom Out",
+  "agentImagePreviewFit": "Fit to Window",
+  "agentImagePreviewSize": "{width} × {height} px",
+  "@agentImagePreviewSize": {
+    "placeholders": {
+      "width": {
+        "type": "String"
+      },
+      "height": {
+        "type": "String"
+      }
+    }
+  },
+  "agentFilterAllSupported": "All Supported Files",
+  "agentFilterImages": "Images",
+  "agentFilterAudio": "Audio",
+  "agentFilterDocsCode": "Documents & Code",
+  "agentModalityVision": "Supports image input",
+  "agentModalityAudio": "Supports audio input",
+  "agentModalityMismatch": "{model} may not accept {modality} attachments.",
+  "@agentModalityMismatch": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      },
+      "modality": {
+        "type": "String"
+      }
+    }
+  },
+  "agentModalityImageWord": "image",
+  "agentModalityAudioWord": "audio",
+  "agentModalitySwitchModel": "Switch model",
+  "agentAudioPreviewSubtitle": "Audio file",
+  "paletteCmdScreensaver": "Start Screensaver",
+  "screensaverHeading": "Screensaver",
+  "screensaverSettingsTitle": "Pixel aquarium screensaver",
+  "screensaverSettingsDesc": "Full-window flowing pixel aquarium. Different fish drift by, click to feed them, and watch them grow.",
+  "screensaverSettingsStart": "Preview",
+  "screensaverIdleLabel": "Start when idle",
+  "screensaverIdle5m": "After 5 minutes",
+  "screensaverIdle10m": "After 10 minutes",
+  "screensaverIdle15m": "After 15 minutes",
+  "screensaverIdle30m": "After 30 minutes",
+  "screensaverShowHUD": "Show clock and session status",
+  "screensaverShowHUDDesc": "Display a minimal corner clock and active agent count while active.",
+  "screensaverRunningSessions": "{count, plural, one {# session running} other {# sessions running}}",
+  "@screensaverRunningSessions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "screensaverIdleStatus": "Workspace calm",
+  "screensaverDismissHint": "Move pointer for ripples · Click to feed · Esc to exit",
+  "screensaverPendingApprovals": "{count, plural, one {# approval waiting — click to review} other {# approvals waiting — click to review}}",
+  "@screensaverPendingApprovals": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "screensaverTasksCompleted": "All sessions completed",
+  "trayExitScreensaver": "Exit Screensaver",
+  "agentSlashEffortDesc": "Cycle reasoning effort",
+  "agentReqSuggestedRule": "Suggested rule",
+  "agentReqAllowAlwaysRule": "Always allow rule",
+  "agentReqOutcomeAcceptedRule": "Approved · rule saved",
+  "agentReqRequiredBadge": "Required",
+  "agentReqBoolTrue": "Enabled",
+  "agentReqBoolFalse": "Disabled",
+  "agentReqInvalidNumber": "Enter a valid number",
+  "agentReqRangeMinMax": "Range {min}–{max}",
+  "@agentReqRangeMinMax": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "agentReqRangeMin": "Min {min}",
+  "@agentReqRangeMin": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      }
+    }
+  },
+  "agentReqRangeMax": "Max {max}",
+  "@agentReqRangeMax": {
+    "placeholders": {
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "menuRestartToUpdate": "Restart to Update…",
+  "updatesHeading": "Updates",
+  "updatesCurrentVersion": "Kong {version}",
+  "@updatesCurrentVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesStatusUpToDate": "Up to date",
+  "updatesStatusLastChecked": "Up to date · Last checked {time}",
+  "@updatesStatusLastChecked": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesStatusNeverChecked": "Automatic updates enabled",
+  "updatesStatusManualIdle": "Automatic checks turned off",
+  "updatesStatusChecking": "Checking for updates…",
+  "updatesStatusAvailable": "Kong {version} is available",
+  "@updatesStatusAvailable": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesStatusDownloading": "Downloading Kong {version} ({percent}%)…",
+  "@updatesStatusDownloading": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "updatesStatusReady": "Kong {version} is ready to install",
+  "@updatesStatusReady": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesStatusReadyIdle": "Kong {version} will apply automatically when sessions are idle",
+  "@updatesStatusReadyIdle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesStatusDevDisabled": "Automatic updates are only available in packaged Kong.app builds",
+  "updatesStatusErrorCheck": "Could not check for updates: {detail}",
+  "@updatesStatusErrorCheck": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesStatusErrorInstall": "Could not install update: {detail}",
+  "@updatesStatusErrorInstall": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesActionCheck": "Check for Updates",
+  "updatesActionChecking": "Checking…",
+  "updatesActionDownload": "Download Update",
+  "updatesActionDownloading": "Downloading…",
+  "updatesActionRelaunch": "Relaunch Now",
+  "updatesActionRetry": "Retry",
+  "updatesActionSkip": "Skip This Version",
+  "updatesVersionSkippedFmt": "Version {version} skipped",
+  "@updatesVersionSkippedFmt": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesReleaseNotesHeading": "Release Notes — {version}",
+  "@updatesReleaseNotesHeading": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesAutoLabel": "Automatic updates",
+  "updatesAutoDesc": "Choose how Kong checks for and downloads new releases from GitHub.",
+  "updatesAutoDownload": "Automatically download updates",
+  "updatesAutoNotify": "Check and notify me",
+  "updatesAutoManual": "Check manually",
+  "updatesIntervalLabel": "Check interval",
+  "updatesIntervalDesc": "Hours between automatic checks. Kong still checks once after every launch.",
+  "updatesChannelLabel": "Update channel",
+  "updatesChannelDesc": "Stable receives verified releases; Beta includes pre-release builds.",
+  "updatesChannelStable": "Stable",
+  "updatesChannelBeta": "Beta (Pre-release)",
+  "updatesPillChecking": "Checking for updates",
+  "updatesPillUpToDate": "Kong is up to date",
+  "updatesPillUpToDateBody": "Kong {version} is currently the newest version available.",
+  "@updatesPillUpToDateBody": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesPillAvailable": "Kong {version} available",
+  "@updatesPillAvailable": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesPillDownloading": "Downloading Kong {version}",
+  "@updatesPillDownloading": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesPillReady": "Kong {version} is ready",
+  "@updatesPillReady": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesPillReadyBody": "Your coding sessions won't be lost",
+  "updatesPillIdleArmed": "Update armed for idle restart",
+  "updatesPillErrorTitle": "Update failed",
+  "updatesPillDevTitle": "Updates unavailable in preview build",
+  "sidebarUpdateAvailable": "Kong {version} available — Click to download",
+  "@sidebarUpdateAvailable": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarUpdateDownloading": "Downloading Kong {version} ({percent}%)",
+  "@sidebarUpdateDownloading": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarUpdateReady": "Kong {version} ready — Click to restart and update",
+  "@sidebarUpdateReady": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarUpdateReadyIdle": "Kong {version} ready (will restart when idle) — Click to restart now",
+  "@sidebarUpdateReadyIdle": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarUpdateRetry": "Kong {version} download failed — Click to retry",
+  "@sidebarUpdateRetry": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutSplitTerminal": "Split with Terminal",
+  "layoutNewTerminalTab": "New Terminal Tab",
+  "paletteCmdNewTerminal": "New Terminal Tab",
+  "paletteCmdNewExplorer": "Open File Explorer",
+  "paletteCmdPreviewGallery": "Open Preview Gallery",
+  "explorerTitle": "Explorer",
+  "explorerGalleryTitle": "Preview Gallery",
+  "explorerEmptyTitle": "No Project Open",
+  "explorerEmptyBody": "Open a session to browse its files.",
+  "explorerNoFiles": "This folder is empty.",
+  "explorerLoading": "Loading…",
+  "explorerError": "Cannot read this folder.",
+  "explorerTruncated": "Showing the first 2,000 items.",
+  "explorerShowHidden": "Show Hidden Files",
+  "explorerHideHidden": "Hide Hidden Files",
+  "explorerRefresh": "Refresh",
+  "explorerRevealRoot": "Reveal Root in Finder",
+  "explorerEntries": "{count, plural, one {# item} other {# items}}",
+  "@explorerEntries": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "layoutSplitExplorer": "Split with Explorer",
+  "paletteCmdSplitTerminalRight": "Split Terminal Right",
+  "paletteCmdSplitTerminalDown": "Split Terminal Down",
+  "paletteCmdNewFloatingTerminal": "New Floating Terminal",
+  "paletteCmdTerminalFind": "Find in Terminal",
+  "paletteCmdTerminalClear": "Clear Terminal",
+  "paletteCmdTerminalRestart": "Restart Terminal",
+  "paletteSectionTerminals": "Open Terminals",
+  "terminalInput": "Terminal input",
+  "terminalKeyEscape": "Esc",
+  "terminalKeyTab": "Tab",
+  "terminalKeyControl": "Ctrl",
+  "terminalPaneTitle": "Terminal",
+  "terminalActionFind": "Find in Terminal",
+  "terminalActionClear": "Clear Terminal",
+  "terminalErrorTitle": "Unable to open terminal",
+  "terminalRestartButton": "Restart",
+  "terminalConnecting": "Starting terminal…",
+  "terminalFindPlaceholder": "Find in terminal",
+  "terminalFindMatches": "{selected} / {total}",
+  "@terminalFindMatches": {
+    "placeholders": {
+      "selected": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "terminalFindNoMatches": "No matches",
+  "terminalFindClose": "Close find bar",
+  "terminalExitedClean": "Process exited cleanly (0)",
+  "terminalExitedWithCode": "Process exited ({code})",
+  "@terminalExitedWithCode": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "terminalExitedBadge": "Exited",
+  "terminalBellNotice": "Terminal bell triggered",
+  "terminalOpenAction": "Show",
+  "terminalPreviewTitle": "Preview",
+  "terminalShellHeading": "Shell",
+  "terminalShellZsh": "Zsh",
+  "terminalShellBash": "Bash",
+  "terminalShellCustom": "Custom Command",
+  "terminalCustomShell": "Shell Command",
+  "terminalCustomShellDesc": "Executable path and optional arguments (for example /opt/homebrew/bin/fish -l).",
+  "terminalExitBehavior": "On Process Exit",
+  "terminalExitKeep": "Keep pane open",
+  "terminalExitCloseClean": "Close on clean exit",
+  "terminalExitCloseAlways": "Always close",
+  "terminalTypographyHeading": "Typography & Cursor",
+  "terminalFontFamily": "Font Family",
+  "terminalFontMonospace": "System Monospace",
+  "terminalFontCustom": "Custom…",
+  "terminalCustomFontFamily": "Custom Font Name",
+  "terminalCustomFontFamilyDesc": "Comma-separated font family list.",
+  "terminalFontSize": "Font Size",
+  "terminalFontSizeDesc": "Terminal text size in points.",
+  "terminalLineHeight": "Line Height",
+  "terminalLineHeightDesc": "Multiplier applied to each terminal row height.",
+  "terminalFontThicken": "Thicken Font",
+  "terminalFontThickenDesc": "Render terminal glyphs with heavier Core Text stroke smoothing.",
+  "terminalCursorBlock": "Block",
+  "terminalCursorBar": "Bar",
+  "terminalCursorUnderline": "Underline",
+  "terminalCursorBlink": "Blink Cursor",
+  "terminalCursorBlinkDesc": "Blink the cursor while the terminal is focused.",
+  "terminalInteractionHeading": "Interaction & Buffer",
+  "terminalOptionAsAlt": "Option as Meta / Alt",
+  "terminalOptionAsAltDesc": "Send Escape sequences instead of macOS special characters when holding Option.",
+  "terminalCopyOnSelect": "Copy on Select",
+  "terminalCopyOnSelectDesc": "Automatically copy selected text to the clipboard when mouse selection ends.",
+  "terminalRightClick": "Right Click",
+  "terminalRightClickMenu": "Context menu",
+  "terminalRightClickCopyOrPaste": "Copy selection or paste",
+  "terminalRightClickPaste": "Paste from clipboard",
+  "terminalScrollbackMB": "Scrollback Buffer (MB)",
+  "terminalScrollbackDesc": "Memory kept for scrollback history above the viewport (1–256 MB).",
+  "terminalMinContrast": "Minimum Contrast",
+  "terminalMinContrastDesc": "Adjust foreground colors when needed to meet this WCAG contrast ratio (1.0–21.0).",
+  "agentSlashReviewDesc": "Run code review on current changes",
+  "agentSlashForkDesc": "Fork session from latest turn",
+  "agentSlashBtwDesc": "Ask a quick question about the main thread",
+  "agentSlashRollbackDesc": "Roll back the last turn",
+  "agentSlashGoalDesc": "Set a goal the agent keeps working toward until it is done. Add an objective, or pause, resume, clear.",
+  "agentSideChatFleeting": "Side chat",
+  "agentSideChatBranch": "Branch",
+  "agentSideChatParentHint": "Open the main thread",
+  "agentSideChatParentMissing": "Main thread unavailable",
+  "agentSideChatBringBack": "Bring back",
+  "agentSideChatBringBackHint": "Adds this side chat to the main thread's next message.",
+  "agentSideChatBringBackAlreadyPending": "Main thread already has side chat context waiting. Send a message there first.",
+  "agentSideChatBringBackEmpty": "Available after a finished reply.",
+  "agentSideChatBringBackDone": "Queued for the main thread’s next message.",
+  "agentSideChatDelete": "Delete side chat",
+  "agentSideChatDeleteConfirmTitle": "Delete side chat \"{title}\"?",
+  "@agentSideChatDeleteConfirmTitle": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "agentSideChatDeleteConfirmBody": "This permanently clears its conversation history.",
+  "agentSideChatDeleteConfirmAction": "Delete",
+  "agentSideChatPromote": "Keep as branch",
+  "agentSideChatPromoteHint": "Keeps this side chat as a branch instead of a fleeting one.",
+  "agentSideChatStarting": "Starting side chat…",
+  "agentSideChatTextOnly": "Side chats take text only",
+  "agentSideChatTextOnlyBody": "Remove the attachments and context, then send it again.",
+  "agentSideChatCannotNest": "Side chats cannot start side chats.",
+  "agentSideChatNeedsParentMessage": "Send the main thread's first message before opening a side chat.",
+  "agentSideChatRowLabel": "Side chats",
+  "agentSideChatNew": "New side chat",
+  "agentSideChatNewHint": "Ask a side question while the main thread keeps working.",
+  "agentSideChatEmpty": "Ask a question about the main thread.",
+  "agentSideChatComposerPlaceholder": "Ask a question about the main thread…",
+  "agentSideChatContextFrom": "Context from",
+  "agentForkedFrom": "Forked from",
+  "agentForkedFromHint": "Open the source session",
+  "agentForkedFromMissing": "Source session unavailable",
+  "agentSideChatWaitingInput": "Side chat needs input",
+  "agentSideChatWaitingApproval": "Side chat needs approval",
+  "agentSideChatsWaitingInput": "{count} side chats need input",
+  "@agentSideChatsWaitingInput": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSideChatsWaitingApproval": "{count} side chats need approval",
+  "@agentSideChatsWaitingApproval": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSideChatsWaitingMixed": "{count} side chats need you",
+  "@agentSideChatsWaitingMixed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSideChatOpenQuestion": "Open question",
+  "agentSideChatOpenApproval": "Open approval",
+  "agentSideChatPendingMerge": "Queued for the main thread’s next message.",
+  "agentCiteSelection": "Cite",
+  "agentCitationTooLong": "Selection is too long",
+  "agentCitationCardLabel": "Citation",
+  "agentCitationComment": "Add a comment",
+  "agentCitationAddComment": "Add comment",
+  "agentCitationEditComment": "Edit comment",
+  "agentCitationCommentPlaceholder": "Write a comment…",
+  "agentCitationCommentTooLong": "Comment is too long",
+  "agentCitationCancel": "Cancel",
+  "agentCitationSave": "Save",
+  "agentReviewTitle": "Code Review",
+  "agentReviewUncommitted": "Uncommitted",
+  "agentReviewBaseBranch": "Base branch",
+  "agentReviewCommit": "Commit",
+  "agentReviewCustom": "Custom",
+  "agentReviewBranchPlaceholder": "Base branch (e.g. main)",
+  "agentReviewCommitPlaceholder": "Commit SHA",
+  "agentReviewPromptPlaceholder": "Review instructions…",
+  "agentReviewStartAction": "Start Review",
+  "agentReviewStartingAction": "Starting review…",
+  "agentGoalTitle": "Goal",
+  "agentGoalStatusPursuing": "Pursuing goal",
+  "agentGoalStatusSet": "Goal set",
+  "agentGoalStatusPaused": "Goal paused",
+  "agentGoalStatusBlocked": "Goal blocked",
+  "agentGoalStatusUsageLimited": "Goal hit a usage limit",
+  "agentGoalStatusBudgetLimited": "Goal reached its token budget",
+  "agentGoalStatusComplete": "Goal complete",
+  "agentGoalResumeAction": "Resume",
+  "agentGoalClearAction": "Clear",
+  "agentGoalUsageTokensFmt": "{used} tokens",
+  "@agentGoalUsageTokensFmt": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      }
+    }
+  },
+  "agentGoalUsageBudgetFmt": "{used} / {budget} tokens",
+  "@agentGoalUsageBudgetFmt": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "budget": {
+        "type": "String"
+      }
+    }
+  },
+  "agentGoalNone": "No goal is set.",
+  "agentGoalTooLong": "Goal objective is too long. Shorten it and send /goal again.",
+  "agentTurnForkAction": "Fork",
+  "agentForkingAction": "Creating fork…",
+  "agentTurnRollbackAction": "Rollback",
+  "agentTurnRollbackTooltip": "Roll back to before this message",
+  "agentRollingBackAction": "Rolling back…",
+  "agentCopyUserMessage": "Copy message",
+  "agentCopiedUserMessage": "Message copied",
+  "agentTurnSentAt": "Sent at {time}",
+  "@agentTurnSentAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "agentTurnWorkedFor": "Worked {duration}",
+  "@agentTurnWorkedFor": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentTurnEndedAt": "Ended {time}",
+  "@agentTurnEndedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "agentRollbackConfirmTitle": "Roll back to this message?",
+  "agentRollbackConfirmBody": "{count, plural, one {This removes # turn from the conversation} other {This removes # turns from the conversation}} and puts the message back in the composer.",
+  "@agentRollbackConfirmBody": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentRollbackFilesTitle": "File changes in these turns",
+  "agentRollbackFilesHint": "Click a file to view its changes",
+  "agentRollbackFileFilter": "Filter files",
+  "agentRollbackNoMatches": "No matching files",
+  "agentRollbackFileCount": "{count, plural, one {# file} other {# files}}",
+  "@agentRollbackFileCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentRollbackMoreFiles": "{count, plural, one {# more file not shown} other {# more files not shown}}",
+  "@agentRollbackMoreFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentRollbackMoreLines": "{count, plural, one {# more line not shown} other {# more lines not shown}}",
+  "@agentRollbackMoreLines": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentRollbackNoFiles": "These turns did not change any files.",
+  "agentRollbackFilesNote": "Rolling back removes the conversation turns only. Workspace files stay as they are.",
+  "agentRollbackConfirmAction": "Roll back",
+  "agentRollbackCancelAction": "Cancel",
+  "agentHeaderDiffAction": "Diff",
+  "agentTurnDiffTitle": "Turn Changes",
+  "agentModelReroutedFmt": "Model switched: {summary}",
+  "@agentModelReroutedFmt": {
+    "placeholders": {
+      "summary": {
+        "type": "String"
+      }
+    }
+  },
+  "agentDismissNotice": "Dismiss",
+  "agentArchivedSection": "Archived",
+  "agentUnarchiveAction": "Unarchive",
+  "agentDeleteSessionPermAction": "Delete",
+  "archiveHeading": "Archived threads",
+  "archiveSearchLabel": "Search archived threads",
+  "archiveSearchPlaceholder": "Search archived threads",
+  "archiveClearSearch": "Clear archived thread search",
+  "archiveNoThreads": "No archived threads",
+  "archiveEmptyHint": "Archived threads will appear here.",
+  "archiveNoMatches": "No archived threads match your search",
+  "archiveNoMatchesHint": "Try a title, project, or session ID.",
+  "archiveSelectAll": "Select all archived threads",
+  "archiveSelectThread": "Select {title}",
+  "@archiveSelectThread": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "archiveSelectionSummary": "{selected} of {count} selected",
+  "@archiveSelectionSummary": {
+    "placeholders": {
+      "selected": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveClearSelection": "Clear",
+  "archiveRestoreSelected": "Unarchive {count}",
+  "@archiveRestoreSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveDeleteSelected": "Delete {count}",
+  "@archiveDeleteSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveOpenAction": "Open",
+  "archiveOpenThread": "Open {title}",
+  "@archiveOpenThread": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "archiveRestoreThread": "Unarchive {title}",
+  "@archiveRestoreThread": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "archiveDeleteThread": "Delete {title}",
+  "@archiveDeleteThread": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "archiveThreadCount": "{count, plural, one {# thread} other {# threads}}",
+  "@archiveThreadCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveRowArchived": "Archived {archived}",
+  "@archiveRowArchived": {
+    "placeholders": {
+      "archived": {
+        "type": "String"
+      }
+    }
+  },
+  "archiveRowMeta": "Archived {archived} · Created {created}",
+  "@archiveRowMeta": {
+    "placeholders": {
+      "archived": {
+        "type": "String"
+      },
+      "created": {
+        "type": "String"
+      }
+    }
+  },
+  "archiveNoProject": "No project",
+  "archiveDeleteConfirmTitle": "{count, plural, one {Delete this archived thread?} other {Delete # archived threads?}}",
+  "@archiveDeleteConfirmTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveDeleteConfirmTitleNamed": "Delete thread \"{title}\"?",
+  "@archiveDeleteConfirmTitleNamed": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "archiveDeleteConfirmDetail": "{count, plural, one {This permanently deletes the thread and its history. This action cannot be undone.} other {This permanently deletes # archived threads and their history. This action cannot be undone.}}",
+  "@archiveDeleteConfirmDetail": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "archiveDeleteCancelAction": "Cancel",
+  "archiveDeleteConfirmAction": "Delete permanently",
+  "agentUnreadBadgeTooltip": "Unread updates",
+  "agentUnreadErrorBadgeTooltip": "Unread error",
+  "agentForkedBadge": "Forked",
+  "agentReqDynamicToolTitle": "Dynamic tool request",
+  "agentReqDynamicToolOutputPlaceholder": "Tool result text (optional)…",
+  "agentReqDynamicToolRunAllow": "Return output",
+  "agentStepReviewEntered": "Entered review mode",
+  "agentStepReviewExited": "Finished review mode",
+  "agentStepImageGenRunning": "Generating image",
+  "agentStepImageGenDone": "Generated image",
+  "agentStepHookPrompt": "Hook prompt",
+  "agentStepSleepFmt": "Paused {duration}",
+  "@agentStepSleepFmt": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "agentStepToolOutputFmt": "Tool output · {name}",
+  "@agentStepToolOutputFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentStepUnknownFmt": "Item · {kind}",
+  "@agentStepUnknownFmt": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinHeading": "Codex Runtime",
+  "codexBinTitle": "Codex CLI",
+  "codexBinSourceManaged": "Managed",
+  "codexBinSourceHomebrew": "Homebrew",
+  "codexBinSourceNpm": "npm",
+  "codexBinSourcePnpm": "pnpm",
+  "codexBinSourceBun": "Bun",
+  "codexBinSourceYarn": "Yarn",
+  "codexBinSourceVolta": "Volta",
+  "codexBinSourceMise": "mise",
+  "codexBinSourceCustom": "Custom",
+  "codexBinSourceSystem": "System PATH",
+  "codexBinCompatLegacyBadge": "Legacy",
+  "codexBinStatusReadyFmt": "v{version} · Ready",
+  "@codexBinStatusReadyFmt": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinStatusUpdateAvailFmt": "v{version} → v{latest} available",
+  "@codexBinStatusUpdateAvailFmt": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "latest": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinStatusNotInstalled": "Not installed",
+  "codexBinStatusRestartPending": "Restart Codex server after current turn to apply update",
+  "codexBinStatusChecking": "Checking for Codex updates…",
+  "codexBinStatusDownloadingFmt": "Downloading Codex {downloaded} / {total}",
+  "@codexBinStatusDownloadingFmt": {
+    "placeholders": {
+      "downloaded": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinStatusExtracting": "Extracting Codex package…",
+  "codexBinStatusVerifying": "Verifying Codex runtime…",
+  "codexBinStatusUpdating": "Updating Codex CLI…",
+  "codexBinStatusRemoving": "Removing managed Codex…",
+  "codexBinStatusCancelled": "Cancelled. Previous runtime kept.",
+  "codexBinCheckUpdates": "Check Updates",
+  "codexBinInstallAction": "Install Codex",
+  "codexBinInstallManagedAction": "Install Managed",
+  "codexBinUpdateActionFmt": "Update to {version}",
+  "@codexBinUpdateActionFmt": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinReinstallAction": "Reinstall",
+  "codexBinRetryAction": "Retry",
+  "codexBinCancelAction": "Cancel",
+  "codexBinUninstallAction": "Uninstall",
+  "codexBinModeTitle": "Binary source",
+  "codexBinModeDesc": "Choose how Kong locates the Codex CLI executable.",
+  "codexBinModeAuto": "Auto (Managed + PATH)",
+  "codexBinModeManaged": "Managed by Kong",
+  "codexBinModeCustom": "Custom path",
+  "codexBinCustomPathTitle": "Custom binary path",
+  "codexBinCustomPathPlaceholder": "/path/to/codex",
+  "codexBinApplyPath": "Apply",
+  "codexBinClearPath": "Clear",
+  "codexBinCopyPath": "Copy path",
+  "codexBinCopiedPath": "Copied",
+  "codexBinAutoUpdateTitle": "Auto-check engine updates",
+  "codexBinAutoUpdateDesc": "Check for newer Codex CLI releases on startup.",
+  "codexBinUninstallConfirmTitle": "Uninstall managed Codex?",
+  "codexBinUninstallConfirmDetail": "Removes the Codex runtime downloaded by Kong. Your OpenAI login and session history are preserved.",
+  "codexBinUninstallConfirmBtn": "Uninstall Runtime",
+  "codexBinErrUnsupportedPlatform": "OpenAI does not publish a managed Codex package for this platform.",
+  "codexBinErrDownloadFmt": "Download failed: {detail}",
+  "@codexBinErrDownloadFmt": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinErrChecksum": "Checksum verification failed; nothing was installed.",
+  "codexBinErrExtract": "Failed to unpack Codex archive safely.",
+  "codexBinErrVerifyFmt": "Verification failed: {detail}",
+  "@codexBinErrVerifyFmt": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinErrActiveSessions": "Stop active Codex sessions before uninstalling.",
+  "codexBinErrCustomPathInManaged": "Clear the custom path inside managed Codex before uninstalling.",
+  "codexBinErrCustomPathInvalid": "Custom Codex binary is missing or not executable.",
+  "codexBinErrUpdateCmdFmt": "Update failed: {detail}",
+  "@codexBinErrUpdateCmdFmt": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinErrRemoveFmt": "Uninstall failed: {detail}",
+  "@codexBinErrRemoveFmt": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinErrCheckFmt": "Update check failed: {detail}",
+  "@codexBinErrCheckFmt": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "cliRuntimesHeading": "CLI Runtimes",
+  "cliRuntimesAutoLabel": "Automatic updates",
+  "cliRuntimesAutoDesc": "Choose how Kong checks and updates installed CLI runtimes.",
+  "cliRuntimesPolicyCheck": "Check and notify",
+  "cliRuntimesPolicyAuto": "Auto-update when idle",
+  "cliRuntimesPolicyManual": "Check manually",
+  "cliRuntimesIntervalLabel": "Check interval",
+  "cliRuntimesIntervalDesc": "Hours between automatic CLI runtime update checks (1–24 hours).",
+  "agyBinTitle": "Antigravity CLI",
+  "agyBinInstallAction": "Install Antigravity",
+  "agyBinStatusChecking": "Checking for Antigravity updates…",
+  "agyBinStatusDownloadingFmt": "Downloading Antigravity {downloaded} / {total}",
+  "@agyBinStatusDownloadingFmt": {
+    "placeholders": {
+      "downloaded": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "agyBinStatusExtracting": "Extracting Antigravity package…",
+  "agyBinStatusVerifying": "Verifying Antigravity runtime…",
+  "agyBinStatusUpdating": "Updating Antigravity CLI…",
+  "agyBinStatusRemoving": "Removing managed Antigravity…",
+  "agyBinCheckUpdatesAria": "Check Antigravity Updates",
+  "agyBinUpdateActionAriaFmt": "Update Antigravity to {version}",
+  "@agyBinUpdateActionAriaFmt": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "agyBinRetryActionAria": "Retry Antigravity Install",
+  "agyBinCancelActionAria": "Cancel Antigravity Operation",
+  "agyBinUninstallActionAria": "Uninstall Antigravity",
+  "agyBinUninstallConfirmTitle": "Uninstall managed Antigravity?",
+  "agyBinUninstallConfirmDetail": "Removes the Antigravity runtime downloaded by Kong. Your Google login and session history are preserved.",
+  "agyBinErrUnsupportedPlatform": "Google does not publish an Antigravity CLI runtime for this platform.",
+  "agyBinErrExtract": "Failed to unpack Antigravity archive safely.",
+  "agyBinErrActiveSessions": "Stop active Antigravity sessions before uninstalling.",
+  "agyBinErrCustomPathInManaged": "Clear the custom path inside managed Antigravity before uninstalling.",
+  "agyBinErrCustomPathInvalid": "Custom Antigravity binary is missing or not executable.",
+  "agyBinErrIPv6Required": "Antigravity requires IPv6 socket support. Enable IPv6 in this environment (on WSL, remove ipv6.disable=1 from .wslconfig and run wsl --shutdown).",
+  "agyBinErrLargePageKernel": "Google's linux-arm64 Antigravity runtime requires a kernel with 4 KiB memory pages; this kernel uses larger pages (such as Asahi Linux or Raspberry Pi 5).",
+  "developerModeTitle": "Diagnostic logging",
+  "developerModeDesc": "Record local client, rendering, and server diagnostics on this Mac.",
+  "developerBundleTitle": "Diagnostic bundle",
+  "developerBundleDisabledDesc": "Turn on diagnostic logging to start collecting diagnostics before exporting.",
+  "developerBundleReadyDesc": "Export sanitized settings, window and session state, and logs as a .zip archive.",
+  "developerBundleExportingDesc": "Building diagnostic bundle…",
+  "developerBundleSavedFmt": "Saved {file}",
+  "@developerBundleSavedFmt": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "developerExportBundleAction": "Export Bundle…",
+  "developerExportingAction": "Exporting…",
+  "developerExportDialogTitle": "Export Diagnostic Bundle",
+  "developerExportDialogButton": "Export",
+  "developerExportFilterName": "ZIP archive",
+  "developerDebugSummaryTitle": "Debug summary",
+  "developerDebugSummaryDesc": "Copy version, active slot, appearance, and server status to the clipboard.",
+  "logsStorageTitle": "Storage",
+  "logsUsageFmt": "{size} · {count} files",
+  "@logsUsageFmt": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "logsRevealAction": "Show Logs",
+  "logsClearAction": "Clear Logs",
+  "logsClearedAction": "Cleared",
+  "logsRetentionNote": "Logs stay on this Mac, rotate daily, and are capped at 100 MB.",
+  "errExportDiagnostics": "Export diagnostic bundle failed: {detail}",
+  "@errExportDiagnostics": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "agentCopySessionID": "Copy Session ID",
+  "experimentalHeading": "Experimental",
+  "experimentalPromptSuggestionsTitle": "Prompt suggestions",
+  "experimentalPromptSuggestionsDesc": "Predict the next message in the empty composer after a Codex turn completes. Press Tab to fill, Esc to dismiss. Sends one extra low-effort cached sample per turn (requires Codex 0.165+).",
+  "experimentalPromptSuggestionsUnsupportedFmt": "Current Codex CLI ({version}) is older than 0.165.0; update Codex CLI in Integrations to use prompt suggestions.",
+  "@experimentalPromptSuggestionsUnsupportedFmt": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "agentPromptSuggestionTabPill": "⇥ Tab",
+  "agentPromptSuggestionAcceptAction": "Accept prompt suggestion",
+  "agentPromptSuggestionAcceptHint": "Press Tab to fill · Esc to dismiss",
+  "agentReconnectingProgressFmt": "Connection interrupted, reconnecting ({attempt}/{max})…",
+  "@agentReconnectingProgressFmt": {
+    "placeholders": {
+      "attempt": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "agentReconnectingDetailFmt": "Connection interrupted, reconnecting: {detail}",
+  "@agentReconnectingDetailFmt": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "agentReconnectingGeneric": "Connection interrupted, reconnecting…",
+  "agentErrLocalGatewayStatusFmt": "Local proxy ({host}) returned {status}. Check the local proxy process and its upstream connection.",
+  "@agentErrLocalGatewayStatusFmt": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "agentErrUpstreamStatusFmt": "Upstream service ({host}) returned {status}.",
+  "@agentErrUpstreamStatusFmt": {
+    "placeholders": {
+      "status": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "agentErrLocalGatewayUnreachableFmt": "Cannot connect to local proxy ({host}). Check whether the local proxy is running.",
+  "@agentErrLocalGatewayUnreachableFmt": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "agentRetryAction": "Retry",
+  "agentCopyError": "Copy Error",
+  "agentCopiedError": "Copied",
+  "experimentalMinimalStreamTitle": "Minimal streaming timeline",
+  "experimentalMinimalStreamDesc": "While an answer is streaming, hide finished tool steps, fold earlier short progress notes, and keep one live status line at the bottom.",
+  "layoutGuidesTitle": "Layout Guides",
+  "layoutGuidesDesc": "Outline every component's box, padding, and margin over the window, and read the size of the pane under the pointer.",
+  "layoutGuidesWindowFmt": "Window {size}",
+  "@layoutGuidesWindowFmt": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutGuidesRectFmt": "{width} × {height} at {x}, {y}",
+  "@layoutGuidesRectFmt": {
+    "placeholders": {
+      "width": {
+        "type": "String"
+      },
+      "height": {
+        "type": "String"
+      },
+      "x": {
+        "type": "String"
+      },
+      "y": {
+        "type": "String"
+      }
+    }
+  },
+  "layoutGuidesIdle": "Move the pointer over a pane to read its size.",
+  "layoutGuidesSidebar": "Sidebar",
+  "layoutGuidesContent": "Content",
+  "layoutGuidesMargin": "Margin",
+  "agentWorkedForUpdates": "Worked for {duration} · {count, plural, one {# update} other {# updates}}",
+  "@agentWorkedForUpdates": {
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentProgressUpdatesCount": "{count, plural, one {# update} other {# updates}}",
+  "@agentProgressUpdatesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentToolProposedPlan": "Proposed plan",
+  "agentToolRunningProposedPlan": "Drafting plan",
+  "agentToolOpenPageFmt": "Opened page: {query}",
+  "@agentToolOpenPageFmt": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolOpenPageDefault": "Opened page",
+  "agentToolRunningOpenPageFmt": "Opening page: {query}",
+  "@agentToolRunningOpenPageFmt": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningOpenPageDefault": "Opening page",
+  "agentToolFindInPageFmt": "Searched page: {query}",
+  "@agentToolFindInPageFmt": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolFindInPageDefault": "Searched page",
+  "agentToolRunningFindInPageFmt": "Searching page: {query}",
+  "@agentToolRunningFindInPageFmt": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolRunningFindInPageDefault": "Searching page",
+  "agentStepHookRunningFmt": "Running hook: {name}",
+  "@agentStepHookRunningFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentStepHookDoneFmt": "Ran hook: {name}",
+  "@agentStepHookDoneFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentStepHookRunningDefault": "Running hook",
+  "agentStepHookDefault": "Ran hook",
+  "agentToolUserShellFmt": "Ran shell: {command}",
+  "@agentToolUserShellFmt": {
+    "placeholders": {
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "agentToolUserShellDefault": "Ran shell command",
+  "agentCitationsCount": "{count, plural, one {# memory source} other {# memory sources}}",
+  "@agentCitationsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentMemoryCitationsTitle": "Memory sources",
+  "agentMemoryCitationSessions": "Source sessions",
+  "agentMemoryCitationMissingPath": "Memory file",
+  "agentMemoryCitationOpenFile": "Open {file}",
+  "@agentMemoryCitationOpenFile": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "agentMemoryCitationUnavailable": "Source file unavailable",
+  "agentMemoryCitationRangeUnavailable": "Cited lines unavailable",
+  "agentMemoryCitationSessionUnavailable": "Session unavailable in this workspace",
+  "agentToolSectionSubagents": "Subagents",
+  "hostLocalLabel": "Local",
+  "remoteManageHosts": "Manage Devices…",
+  "remoteOpenFolderOnHost": "Open Folder on {host}…",
+  "@remoteOpenFolderOnHost": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteHostNotConnected": "Not connected to {host}. Reconnecting…",
+  "@remoteHostNotConnected": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteEmptyTitle": "No devices added",
+  "remoteEmptyDetail": "Connect to Tailscale nodes, SSH servers, or remote Kong instances from one workspace.",
+  "remoteStatusOffline": "Offline",
+  "remoteStatusDisabled": "Paused",
+  "remoteStatusInstalling": "Installing server…",
+  "remoteStatusMissingServer": "Server not installed",
+  "remotePingLatency": "Ping and refresh latency",
+  "remotePingFailed": "Ping failed",
+  "remoteInstallServer": "Install Server",
+  "remoteOpenFolder": "Open Folder",
+  "remoteConnect": "Connect",
+  "remoteDisconnect": "Disconnect",
+  "remoteEdit": "Edit",
+  "remoteRemove": "Remove",
+  "remoteRemoveConfirmTitle": "Remove “{host}”?",
+  "@remoteRemoveConfirmTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "remoteRemoveConfirmDetail": "This removes the device from your device list. Files and sessions on the remote machine are not affected.",
+  "remoteAddHostTitle": "Add Device",
+  "remoteEditHostTitle": "Edit Device",
+  "remoteFieldLabel": "Display Name",
+  "remoteFieldEndpoints": "Endpoints",
+  "remoteFieldEndpointsHint": "Tried in order. Supports ssh://user@host, https://host.ts.net, and tcp://host:port.",
+  "remoteMobileEndpointsHint": "Paste a Kong pairing link, or enter HTTPS, WSS, HTTP, WS, or TCP addresses.",
+  "remoteMobileInvalidEndpoint": "Enter a valid network address or a single Kong pairing link.",
+  "remoteMobilePairingRejected": "The device rejected the pairing link. Generate a fresh link in Devices & Network settings and try again.",
+  "remoteMobileInsecureEndpointWarning": "This address sends credentials and traffic without encryption. Use HTTPS or WSS on untrusted networks.",
+  "remoteAddEndpoint": "Add Endpoint",
+  "remoteMoveUp": "Move Up",
+  "remoteInsecureEndpointWarning": "Unencrypted endpoint over a non-local network. Prefer ssh:// or https:// (Tailscale) to protect credentials and traffic.",
+  "remoteFieldSSHAgent": "SSH Agent",
+  "remoteSSHAgentDefault": "System Default",
+  "remoteSSHAgentCustom": "Custom Socket Path…",
+  "remoteFieldToken": "Access Token (Optional)",
+  "remoteFieldTokenPlaceholder": "Required only for direct TCP/HTTP endpoints",
+  "remoteSaveHost": "Save Device",
+  "remoteSSHImportTitle": "Import from ~/.ssh/config",
+  "remoteSSHImportDetail": "Discover concrete SSH host aliases from your local OpenSSH configuration.",
+  "remoteSSHImportEmpty": "No matching SSH hosts found in ~/.ssh/config.",
+  "remoteAlreadyAdded": "Added",
+  "remoteImportSelected": "{count, plural, =0 {Import Selected} one {Import # Host} other {Import # Hosts}}",
+  "@remoteImportSelected": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "remoteSSHTermGuardTitle": "Terminal Compatibility Guard",
+  "remoteSSHTermGuardDetail": "Send TERM=xterm-256color over SSH when the local terminal uses xterm-ghostty so remote tools work without extra terminfo files.",
+  "remoteSSHTermGuardUnsupported": "Requires OpenSSH 7.8 or newer ({version} detected).",
+  "@remoteSSHTermGuardUnsupported": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "remotePickerTitle": "Open Folder on {host}",
+  "@remotePickerTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "remotePickerUp": "Parent Folder",
+  "remotePickerHome": "Home Directory",
+  "remotePickerPathLabel": "Folder Path",
+  "remotePickerToggleHidden": "Toggle Hidden Folders",
+  "remotePickerRefresh": "Refresh",
+  "remotePickerNewFolder": "New Folder",
+  "remotePickerNewFolderPlaceholder": "New folder name",
+  "remotePickerCreate": "Create",
+  "remotePickerInvalidFolderName": "Enter a valid folder name without path separators.",
+  "remotePickerFilterPlaceholder": "Filter folders…",
+  "remotePickerLoading": "Loading…",
+  "remotePickerEmpty": "No subfolders found",
+  "remotePickerOpenDir": "Enter Folder",
+  "remotePickerSelect": "Open Folder",
+  "sshPromptErrMissingHostTarget": "Could not determine the host entry to remove from known_hosts.",
+  "sshPromptHostKeyNewTitle": "Verify New SSH Host Key",
+  "sshPromptHostKeyNewDesc": "First connection to {host}. Check the key fingerprint below before trusting this host.",
+  "@sshPromptHostKeyNewDesc": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "sshPromptTrustConnect": "Trust & Connect",
+  "sshPromptHostKeyChangedTitle": "SSH Host Key Changed",
+  "sshPromptHostKeyChangedDesc": "The host key presented by {host} does not match your known_hosts record. Someone could be intercepting the connection, or the server was reinstalled.",
+  "@sshPromptHostKeyChangedDesc": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "sshPromptOffendingKey": "Recorded at {line}",
+  "@sshPromptOffendingKey": {
+    "placeholders": {
+      "line": {
+        "type": "String"
+      }
+    }
+  },
+  "sshPromptRemoveOldKey": "Remove Old Key & Reconnect",
+  "sshPromptTouchKeyTitle": "Touch Your Security Key",
+  "sshPromptTouchKeyDesc": "Confirm presence on your hardware security key to continue SSH authentication.",
+  "sshPromptSecurityKeyPINTitle": "Security Key PIN",
+  "sshPromptPassphraseTitle": "SSH Key Passphrase",
+  "sshPromptPassphraseDesc": "Enter the passphrase to unlock {path}.",
+  "@sshPromptPassphraseDesc": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "sshPromptOTPTitle": "Verification Code",
+  "sshPromptPasswordTitle": "SSH Password",
+  "sshPromptPasswordDesc": "Enter the password for {host}.",
+  "@sshPromptPasswordDesc": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "sshPromptUnlock": "Unlock",
+  "sshPromptVerify": "Verify",
+  "sshPromptContinue": "Continue",
+  "serverHostID": "Host ID",
+  "serverTailscaleSignInTitle": "Sign in to Tailscale",
+  "serverTailscaleSignInSubtitle": "Access Kong securely from your other devices.",
+  "serverTailscaleSignInAction": "Sign In…",
+  "serverTailscalePreparingTitle": "Preparing to sign in…",
+  "serverTailscalePreparingDetail": "This may take a moment.",
+  "serverTailscaleReadyTitle": "Ready to connect…",
+  "serverTailscaleReadyDetail": "Finish the process in your browser.",
+  "serverTailscaleBrowserOpenFailed": "Kong couldn’t open your browser. Use Reopen to try again.",
+  "serverTailscaleReopen": "Reopen",
+  "serverTailscaleReopenTooltip": "Reopen Tailscale sign-in in your browser",
+  "serverTailscaleCancelSignInTooltip": "Cancel Tailscale sign-in",
+  "serverTailscaleWaitingApprovalTitle": "Waiting for Approval",
+  "serverTailscaleWaitingApprovalDetail": "Approve this device in the Tailscale admin console.",
+  "serverTailscaleSigningOutTitle": "Signing out of Tailscale…",
+  "serverTailscaleSigningOutDetail": "Removing this Mac’s saved Tailscale login.",
+  "serverAddrWaitingServer": "Waiting for Kong Server to start.",
+  "serverAddrSignInFirst": "Sign in to Tailscale to start serving.",
+  "serverAddrNotServing": "Not serving over Tailscale.",
+  "serverAddrWaitingCert": "Waiting for an HTTPS certificate…",
+  "serverAddrMagicDNSDisabled": "Enable MagicDNS and HTTPS certificates in the tailnet DNS settings.",
+  "serverOpenDNSSettings": "Open DNS Settings",
+  "serverRetryServe": "Retry",
+  "serverRetryServeTooltip": "Retry serving over Tailscale",
+  "serverRestrictAccountDetail": "Restrict callers to your account or allow tailnet members.",
+  "serverRestrictVerifyOwner": "Kong will verify the caller is signed in to your Tailscale account.",
+  "serverRestrictVerifyLoginFmt": "Kong will verify the caller is signed in as {login}.",
+  "@serverRestrictVerifyLoginFmt": {
+    "placeholders": {
+      "login": {
+        "type": "String"
+      }
+    }
+  },
+  "serverHostnameAssignedFmt": "Tailscale assigned {address} for your address. The address may differ to keep it unique.",
+  "@serverHostnameAssignedFmt": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "serverTagsDetailSignedIn": "Add or remove Tailnet ACL tags. Some control servers require signing out and back in for tag changes to take effect.",
+  "serverTagsDetailSignedOut": "Add one or more Tailnet ACL tags before signing in (e.g. dev or tag:dev).",
+  "serverTagInputPlaceholder": "dev or tag:dev",
+  "serverTagAdd": "Add",
+  "serverTagRemoveTooltipFmt": "Remove {tag}",
+  "@serverTagRemoveTooltipFmt": {
+    "placeholders": {
+      "tag": {
+        "type": "String"
+      }
+    }
+  },
+  "serverTagsPendingSyncFmt": "Active on tailnet: {tags}. Sign out and back in if your control server restricts live tag updates.",
+  "@serverTagsPendingSyncFmt": {
+    "placeholders": {
+      "tags": {
+        "type": "String"
+      }
+    }
+  },
+  "serverControlDetailSignedIn": "Sign out and back in to change the control server.",
+  "serverControlDetailSignedOut": "Choose a custom control server when signing in.",
+  "serverSignInSheetDesc": "Choose a hostname, optional tags, and a control server for this Mac.",
+  "serverSignInHostnameLabel": "Tailscale hostname",
+  "serverSignInHostnameHint": "Use 1–63 letters, numbers, or hyphens. The name can’t begin or end with a hyphen.",
+  "serverSignInTagsHint": "Optional. Add multiple tags (press Enter, Space, or comma) so your tailnet’s policy decides who can connect.",
+  "serverSignInTagsError": "Use names like dev or tag:dev (starts with a letter; only letters, numbers, or hyphens).",
+  "serverSignInControlLabel": "Tailscale control server",
+  "serverSignInControlHint": "Optional. The URL of a self-hosted control server. Leave empty to use Tailscale.",
+  "serverSignInControlError": "Use an http or https URL, like https://control.example.com.",
+  "serverSignInUseAuthKey": "Use an auth key…",
+  "serverAuthKey": "Auth Key",
+  "serverAuthKeyDetail": "Optional pre-authentication key for unattended sign-in.",
+  "serverLabelDetail": "Name this app reports to the local and remote Kong servers.",
+  "serverSmallMTUWarning": "{interfaces} smaller than the {required} bytes that Tailscale's WireGuard packets need. Packets will be fragmented, and connections may stall. To fix this, raise the interface MTU, or start Kong Server with TS_DEBUG_MTU={recommended}.",
+  "@serverSmallMTUWarning": {
+    "placeholders": {
+      "interfaces": {
+        "type": "String"
+      },
+      "required": {
+        "type": "String"
+      },
+      "recommended": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsDone": "Done",
+  "agentAttachPhotos": "Photo Library",
+  "agentAttachTakePhoto": "Take Photo",
+  "serverPairedDevices": "Paired Web & Mobile Clients",
+  "serverRevoke": "Revoke",
+  "remoteScanQR": "Scan QR Code",
+  "remoteScanQRHint": "Point the camera at the pairing QR code in Kong desktop Settings → Devices & Network.",
+  "remotePastePairing": "Paste Pairing Token",
+  "remoteClipboardNoPairing": "Clipboard does not contain a valid Kong pairing token.",
+  "codeBlockRun": "Run",
+  "codeBlockRunInTerminal": "Run in Terminal",
+  "sidebarOpenUsage": "Open Usage",
+  "paletteCmdOpenUsage": "Open Usage",
+  "shortcutAction_client_usage_open": "Open Usage",
+  "menuUsage": "Usage…",
+  "usageTitle": "Usage",
+  "usageMetricCost": "Cost",
+  "usageMetricTokens": "Tokens",
+  "usageMetricLimits": "Limits",
+  "usagePeriod24h": "Past 24h",
+  "usagePeriod7d": "7 days",
+  "usagePeriod30d": "30 days",
+  "usagePeriod90d": "90 days",
+  "usageAllHosts": "All hosts",
+  "usageHostsCount": "{count, plural, one {# host} other {# hosts}}",
+  "@usageHostsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "usageAllProviders": "All providers",
+  "usageNoProviders": "No providers",
+  "usageProvidersCount": "{count, plural, one {# provider} other {# providers}}",
+  "@usageProvidersCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "usageModelPricesMenu": "Model prices",
+  "usageRefresh": "Refresh",
+  "usageClose": "Close",
+  "usageHostStatusReady": "Ready",
+  "usageHostStatusScanning": "Scanning…",
+  "usageHostStatusOffline": "Offline",
+  "usageHostStatusIncompatible": "Update required",
+  "usageDateRange": "{start} to {end}",
+  "@usageDateRange": {
+    "placeholders": {
+      "start": {
+        "type": "String"
+      },
+      "end": {
+        "type": "String"
+      }
+    }
+  },
+  "usageHourlyCostTitle": "Hourly cost",
+  "usageDailyCostTitle": "Daily cost",
+  "usageHourlyTokensTitle": "Hourly processed tokens",
+  "usageDailyTokensTitle": "Daily processed tokens",
+  "usageSessionsEstimate": "{count, plural, =0 {0 sessions · API estimate} one {# session · API estimate} other {# sessions · API estimate}}",
+  "@usageSessionsEstimate": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "usageSessionsCount": "{count, plural, =0 {0 sessions} one {# session} other {# sessions}}",
+  "@usageSessionsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "usageProviderSecondaryCost": "{share} of cost · {tokens} tokens",
+  "@usageProviderSecondaryCost": {
+    "placeholders": {
+      "share": {
+        "type": "String"
+      },
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "usageProviderSecondaryTokens": "{share} of tokens · {cost}",
+  "@usageProviderSecondaryTokens": {
+    "placeholders": {
+      "share": {
+        "type": "String"
+      },
+      "cost": {
+        "type": "String"
+      }
+    }
+  },
+  "usageUnpricedInfo": "API estimate excludes {share} unpriced records.",
+  "@usageUnpricedInfo": {
+    "placeholders": {
+      "share": {
+        "type": "String"
+      }
+    }
+  },
+  "usageManageChatGPT": "Manage usage",
+  "usageShareOfCost": "{share} of cost",
+  "@usageShareOfCost": {
+    "placeholders": {
+      "share": {
+        "type": "String"
+      }
+    }
+  },
+  "usageShareOfTokens": "{share} of tokens",
+  "@usageShareOfTokens": {
+    "placeholders": {
+      "share": {
+        "type": "String"
+      }
+    }
+  },
+  "usageStatProcessed": "Processed tokens",
+  "usageStatCachedInput": "Cached input",
+  "usageStatUncachedInput": "Uncached input",
+  "usageStatOutput": "Output",
+  "usageStatCacheSavings": "Cache savings",
+  "usageTokensByType": "Tokens by type",
+  "usageCostByType": "Cost by type",
+  "usageCostBySpeed": "Cost by speed",
+  "usageSpeedPremium": "Premium {amount}",
+  "@usageSpeedPremium": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "usageSegInput": "Input",
+  "usageSegCacheRead": "Cache read",
+  "usageSegCacheWrite": "Cache write",
+  "usageSegOutput": "Output",
+  "usageSegOther": "Other",
+  "usageSegStandard": "Standard",
+  "usageSegFast": "Fast",
+  "usageSegUltrafast": "Ultrafast",
+  "usageBreakdownTabModel": "Model",
+  "usageBreakdownTabDay": "Day",
+  "usageBreakdownTabHour": "Hour",
+  "usageColRank": "#",
+  "usageColModel": "Model",
+  "usageColCost": "Cost",
+  "usageColShare": "Share",
+  "usageColTokens": "Tokens",
+  "usageColTotal": "Total",
+  "usageUnpriced": "Unpriced",
+  "usageEmptyActivity": "No activity in this window.",
+  "usageEmptyHosts": "Select at least one host to see usage.",
+  "usageDuplicateNotice": "Deduplicated shared directory: {sources}",
+  "@usageDuplicateNotice": {
+    "placeholders": {
+      "sources": {
+        "type": "String"
+      }
+    }
+  },
+  "usageMismatchNotice": "Host contract version mismatch: {hosts}",
+  "@usageMismatchNotice": {
+    "placeholders": {
+      "hosts": {
+        "type": "String"
+      }
+    }
+  },
+  "usageChartTotal": "Total",
+  "usageChartNoData": "No usage points in this window.",
+  "usageModelPer1M": "Per 1M tokens",
+  "usageModelCacheHit": "Cache hit",
+  "usageModelUnpricedNote": "{tokens} tokens have no known price",
+  "@usageModelUnpricedNote": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "usageSetPrice": "Set price",
+  "usagePriceTitle": "Model prices & aliases",
+  "usagePriceSubtitle": "Set custom USD per 1M tokens or map an unrecognized model ID to a known model.",
+  "usagePriceApplyTo": "Apply to",
+  "usagePriceAddRow": "Add model",
+  "usagePriceColModel": "Model ID",
+  "usagePriceColAlias": "Map to",
+  "usagePriceColInput": "Input",
+  "usagePriceColOutput": "Output",
+  "usagePriceColCacheRead": "Cache read",
+  "usagePriceColCacheWrite": "Cache write",
+  "usagePriceInputRateHint": "Input rate",
+  "usagePriceMixedHint": "Mixed",
+  "usagePriceCountedAs": "Counted as {target}",
+  "@usagePriceCountedAs": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "usagePriceSave": "Save",
+  "usagePriceCancel": "Cancel",
+  "usagePriceReset": "Reset",
+  "usagePriceErrSelfAlias": "A model cannot map to itself.",
+  "usagePriceErrAliasCycle": "Alias mapping contains a cycle.",
+  "usagePriceErrNumber": "Prices must be non-negative numbers.",
+  "usagePriceErrModelMissing": "Enter a model ID for each row.",
+  "usageLimitsEmptyTitle": "No rate limits available",
+  "usageLimitsEmptyBody": "Sign in with a ChatGPT account in Codex or a Google account in Antigravity to see live quota windows.",
+  "usageLimitsApiKeyNote": "Using API key authentication — switch to Cost or Tokens to inspect spend.",
+  "usageLimitsSwitchToCost": "View Cost",
+  "usageLimitsRemaining": "{pct}% left",
+  "@usageLimitsRemaining": {
+    "placeholders": {
+      "pct": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsPaceAhead": "Ahead of pace",
+  "usageLimitsPaceOn": "On pace",
+  "usageLimitsPaceUnder": "Under pace",
+  "usageLimitsResetsNow": "Resets now",
+  "usageLimitsResetsSoon": "Resets momentarily",
+  "usageLimitsResetsIn": "Resets in {dur}",
+  "@usageLimitsResetsIn": {
+    "placeholders": {
+      "dur": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsWindowSession": "Session",
+  "usageLimitsWindowWeekly": "Weekly",
+  "usageLimitsWindowMonthly": "Monthly",
+  "usageLimitsWindowCredit": "Monthly credit limit",
+  "usageLimitsResetsLabel": "Resets",
+  "usageHostNeedsUpdate": "Update Kong Server on this host to view its usage.",
+  "usageLimitsPlanLabel": "Plan",
+  "usageLimitsHostLabel": "Host",
+  "usageLimitsAccountLabel": "Account",
+  "usageLimitsEvenPaceLabel": "Even pace target",
+  "usageLimitsResetCredits": "Reset credits",
+  "usageLimitsCreditsLabel": "Available credits",
+  "usageLimitsCreditsBadge": "{amount} credits",
+  "@usageLimitsCreditsBadge": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsCreditsBadgeCompact": "{amount} cr",
+  "@usageLimitsCreditsBadgeCompact": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsCreditsUnlimited": "Unlimited",
+  "usageLimitsCreditsUnlimitedBadge": "Unlimited credits",
+  "usageLimitsNextRefill": "↻ +{pct}% in {dur}",
+  "@usageLimitsNextRefill": {
+    "placeholders": {
+      "pct": {
+        "type": "String"
+      },
+      "dur": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsRevealEmail": "Click to reveal or hide email",
+  "usageLimitsZeroCap": "$0 cap",
+  "usageHubsMenu": "CLIProxy hubs…",
+  "usageHubsTitle": "CLIProxyAPI hubs",
+  "usageHubsSubtitle": "Show quota windows for every account pooled on each hub.",
+  "usageHubsEmpty": "No hubs configured.",
+  "usageHubsAddTitle": "Add a CLIProxyAPI hub",
+  "usageHubsAddURL": "Hub URL",
+  "usageHubsAddKey": "Management key",
+  "usageHubsAddLabel": "Label (optional)",
+  "usageHubsAddLabelHint": "Defaults to the hub's host name",
+  "usageHubsAddBtn": "Add hub",
+  "usageHubsRemoveBtn": "Remove",
+  "usageHubsRemoveConfirm": "Remove {label}?",
+  "@usageHubsRemoveConfirm": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "usageHubsRemoveDesc": "The hub's management key is deleted from this server. Its accounts leave the Limits view; the hub itself is untouched.",
+  "usageHubsRemoveConfirmBtn": "Remove hub",
+  "usageHubsSavedKey": "Key saved",
+  "usageHubsDisabledTag": "Disabled",
+  "usageHubsEnable": "Enable",
+  "usageHubsDisable": "Disable",
+  "usageHubsErrInvalid": "Enter a valid http:// or https:// hub URL and management key.",
+  "usageLimitsViaLabel": "Via",
+  "usageLimitsCursorOverall": "Overall",
+  "usageLimitsCursorOverallDesc": "All usage on your plan this billing cycle.",
+  "usageLimitsCursorModels": "Cursor Models",
+  "usageLimitsCursorModelsDesc": "Grok, Composer, and Auto use this allowance.",
+  "usageLimitsCursorOtherModels": "Other Models",
+  "usageLimitsCursorOtherModelsDesc": "Usage allowance for third-party models such as Claude, GPT, and Gemini.",
+  "usageLimitsUseReset": "Use reset",
+  "usageLimitsUseShort": "Use",
+  "usageLimitsRedeemTitle": "Use a reset credit?",
+  "usageLimitsRedeemGenericDesc": "This redeems one credit on your account and clears the current rate-limit windows. It cannot be undone.",
+  "usageLimitsRedeemOptionDesc": "{label}: {description} This cannot be undone.",
+  "@usageLimitsRedeemOptionDesc": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "description": {
+        "type": "String"
+      }
+    }
+  },
+  "usageLimitsRedeemConfirmBtn": "Use credit",
+  "usageLimitsRedeemLeft": "{label} · {count} left",
+  "@usageLimitsRedeemLeft": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "usageLimitsOutcomeReset": "Reset applied. Your windows have cleared.",
+  "usageLimitsOutcomeNothing": "Nothing to reset right now.",
+  "usageLimitsOutcomeNoCredit": "No reset credit left.",
+  "usageLimitsOutcomeRedeemed": "That credit was already redeemed.",
+  "usageRefreshRatesDone": "Updated model rate table ({count} models).",
+  "@usageRefreshRatesDone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "onboardingMobileReadyTitle": "Connect to Kong",
+  "onboardingMobileReadySubtitle": "Scan the pairing QR code from Kong on your Mac, or enter your workstation address.",
+  "onboardingMobileStatusSaved": "{count, plural, one {# device saved} other {# devices saved}}",
+  "@onboardingMobileStatusSaved": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "onboardingMobileStatusNone": "No device connected yet",
+  "onboardingMobilePairHowTo": "On your Mac, open Settings → Devices & Network → Pair New Device…",
+  "screensaverExitButton": "Exit",
+  "screensaverTouchDismissHint": "Tap to feed · Swipe up or tap Exit",
+  "agentComposerActionsLabel": "Insert & attachments",
+  "agentComposerMentionFile": "Mention file (@)",
+  "agentComposerUseSkill": "Use skill ($)",
+  "agentComposerSlashCommand": "Slash command (/)",
+  "agentHideKeyboard": "Hide keyboard",
+  "agentInspectorOpenLabel": "Inspector",
+  "agentInspectorCountLabel": "Inspector ({count})",
+  "@agentInspectorCountLabel": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filePreviewMoreActions": "More actions",
+  "terminalKeyAlt": "Alt",
+  "terminalKeyCtrlC": "Ctrl+C",
+  "terminalKeyCtrlD": "Ctrl+D",
+  "terminalKeyPaste": "Paste",
+  "terminalKeyCols80": "80c",
+  "terminalKeyColsFit": "Fit",
+  "terminalKeyDismissKB": "Hide",
+  "serverThisMacHeading": "This Mac",
+  "serverLANDirect": "Local Network (LAN)",
+  "serverLANDirectDetail": "Allow paired devices on the same Wi-Fi or Ethernet to connect over fingerprint-verified TLS",
+  "serverLANListening": "Listening on {addresses}",
+  "@serverLANListening": {
+    "placeholders": {
+      "addresses": {
+        "type": "String"
+      }
+    }
+  },
+  "serverTailscaleModeLabel": "Tailscale Mode",
+  "serverTailscaleModeDetail": "Use system Tailscale automatically when signed in, or run Kong's built-in node",
+  "serverTailscaleModeAuto": "Auto",
+  "serverTailscaleModeBuiltIn": "Built-in",
+  "serverTailscaleModeOff": "Off",
+  "serverTailscaleAutoAdopted": "Using system Tailscale",
+  "serverTailscaleAutoWaiting": "System Tailscale is not running; sign in to Tailscale or switch to Built-in",
+  "serverICloudMesh": "iCloud Auto-Mesh",
+  "serverICloudSynced": "Synced across your Apple Account",
+  "serverICloudSignedOut": "Sign in to iCloud in System Settings to sync devices automatically",
+  "serverICloudRestricted": "iCloud Drive or CloudKit access is restricted on this device",
+  "serverICloudNotProvisioned": "Unavailable in unprovisioned build (LAN & Tailscale pairing active)",
+  "serverICloudUnsupported": "iCloud sync is unavailable on this platform",
+  "serverICloudSyncNow": "Sync Now",
+  "serverPairNewDevice": "Pair New Device…",
+  "pairModalTitle": "Pair a New Device",
+  "pairModalSubtitle": "Scan the QR code with Kong on iPhone or iPad, paste the pairing token on another computer, or enter the 6-digit PIN on the same local network.",
+  "pairModalPINLabel": "6-Digit LAN PIN",
+  "pairModalCopyToken": "Copy Pairing Token",
+  "pairModalCopyPIN": "Copy PIN",
+  "pairModalCountdown": "Expires in {time}",
+  "@pairModalCountdown": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "pairModalExpired": "Pairing code expired",
+  "pairModalRegenerate": "Generate New Code",
+  "pairModalSuccessTitle": "Device Paired",
+  "pairModalSuccessBody": "{device} is now authorized and connected with all available routes.",
+  "@pairModalSuccessBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "pairModalDone": "Done",
+  "discoverHeading": "Nearby & Same-Account Devices",
+  "discoverRefresh": "Scan",
+  "discoverScanning": "Scanning…",
+  "discoverEmpty": "No unadded Kong devices found on your local network or Tailscale account.",
+  "discoverConnectDirect": "Connect",
+  "discoverPairWithPIN": "Pair with PIN…",
+  "discoverBadgeTailscale": "Same Tailscale Account",
+  "discoverBadgeLAN": "Local Network",
+  "pinModalTitle": "Enter 6-Digit PIN",
+  "pinModalPrompt": "Open \"Pair New Device\" on {host} and enter its 6-digit PIN:",
+  "@pinModalPrompt": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "pinModalPlaceholder": "000000",
+  "pinModalSubmit": "Pair & Connect",
+  "myDevicesHeading": "My Devices",
+  "remoteSourceICloud": "iCloud",
+  "remoteSourceLAN": "LAN",
+  "remoteRoutesToggle": "Routes ({count})",
+  "@remoteRoutesToggle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "remoteRouteActive": "Active",
+  "remoteRouteTest": "Test",
+  "remoteRouteTesting": "Testing…",
+  "remoteRouteMoveUp": "Move Up",
+  "remoteRouteMoveDown": "Move Down",
+  "serverAdvancedHeading": "Advanced Network & SSH",
+  "serverSharedTSKeyLabel": "iCloud Shared Tailscale Auth Key",
+  "serverSharedTSKeyDetail": "Optional reusable auth key saved in iCloud Keychain for built-in nodes",
+  "serverSharedTSKeyPlaceholder": "tskey-auth-…",
+  "serverSharedTSKeySave": "Save to iCloud",
+  "serverSharedTSKeySaved": "Saved in iCloud Keychain",
+  "serverSharedTSKeyClear": "Clear",
+  "agentSubagentLabel": "Subagent",
+  "agentSubagentsCount": "{count} subagents",
+  "agentSubagentRowLabel": "Subagents",
+  "agentSubagentCannotStartSideChat": "Subagents cannot start side chats.",
+  "agentSubagentStatusSpawning": "Starting",
+  "agentSubagentStatusRunning": "Running",
+  "agentSubagentStatusWaiting": "Waiting",
+  "agentSubagentStatusCompleted": "Completed",
+  "agentSubagentStatusFailed": "Failed",
+  "agentSubagentStatusInterrupted": "Stopped",
+  "agentSubagentMixWorking": "{count} working",
+  "agentSubagentMixWaiting": "{count} waiting",
+  "agentSubagentMixDone": "{count} done",
+  "agentSubagentMixFailed": "{count} failed",
+  "agentSubagentMixStopped": "{count} stopped",
+  "agentSubagentRunsOnItsOwn": "Runs on its own",
+  "agentSubagentSpawnedBy": "Spawned by",
+  "agentSubagentOpenParent": "Open parent",
+  "agentSubagentStopAction": "Stop",
+  "agentSubagentStopHint": "Stop this subagent",
+  "agentSubagentOpenHint": "Open subagent transcript",
+  "agentSubagentWaitingApproval": "Waiting for approval",
+  "agentSubagentModelLabel": "Model",
+  "agentSubagentBranchLabel": "Branch",
+  "agentSubagentWorktreeLabel": "Worktree",
+  "agentSubagentAttributionBadge": "Subagent · {title}",
+  "kongCliHeading": "Command-Line Tool",
+  "kongCliTitle": "Kong CLI",
+  "kongCliInstallAction": "Install",
+  "kongCliRemoveAction": "Remove",
+  "kongCliAddToPathAction": "Add to PATH",
+  "kongCliDescNotInstalled": "Run the kong command from any terminal.",
+  "kongCliDescReadyFmt": "Installed at {path}. Ready in new terminals.",
+  "@kongCliDescReadyFmt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "kongCliDescPathAddedFmt": "Installed at {path} and added to {file}. Open a new terminal to use it.",
+  "@kongCliDescPathAddedFmt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      },
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "kongCliDescNeedsPathFmt": "Installed at {path}, which is not on your PATH yet.",
+  "@kongCliDescNeedsPathFmt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "kongCliDescShadowedFmt": "Another kong command at {path} runs first in new terminals. Remove it to use Kong's CLI.",
+  "@kongCliDescShadowedFmt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "codexBinSourceNative": "Official",
+  "codexBinSourceVitePlus": "Vite+",
+  "claudeBinTitle": "Claude Code",
+  "claudeBinInstallAction": "Install Claude Code",
+  "openCodeBinTitle": "OpenCode",
+  "openCodeBinInstallAction": "Install OpenCode",
+  "grokBinTitle": "Grok CLI",
+  "grokBinInstallAction": "Install Grok",
+  "piBinTitle": "Pi",
+  "piBinInstallAction": "Install Pi",
+  "cliRuntimesMoreShowFmt": "Show more CLIs ({count})",
+  "@cliRuntimesMoreShowFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "cliRuntimesMoreHide": "Hide uninstalled optional CLIs",
+  "extCliCheckUpdatesAriaFmt": "Check {name} for updates",
+  "@extCliCheckUpdatesAriaFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliUpdateActionAriaFmt": "Update {name} to v{version}",
+  "@extCliUpdateActionAriaFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliCancelActionAriaFmt": "Cancel {name} operation",
+  "@extCliCancelActionAriaFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliRetryActionAriaFmt": "Retry {name} installation",
+  "@extCliRetryActionAriaFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliErrInstallUnavailFmt": "Cannot install automatically: {detail}",
+  "@extCliErrInstallUnavailFmt": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliStatusCheckingFmt": "Checking {name} for updates…",
+  "@extCliStatusCheckingFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliStatusUpdatingFmt": "Updating {name}…",
+  "@extCliStatusUpdatingFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extCliErrCustomPathInvalidFmt": "Custom {name} executable not found or not executable.",
+  "@extCliErrCustomPathInvalidFmt": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "composerEngineCodex": "Codex",
+  "composerEngineAntigravity": "Antigravity",
+  "agyStatusMissingBinary": "Antigravity CLI (agy) is not installed.",
+  "agyStatusAuthRequired": "Sign in to Google Antigravity to send messages.",
+  "agyStatusWaitingAuth": "Complete sign-in in your browser to continue.",
+  "agyStatusVerifyingAuth": "Verifying Antigravity sign-in…",
+  "agyBannerSignInAction": "Sign in",
+  "agyBannerOpenLinkAction": "Open Link",
+  "agyBannerCopyLinkAction": "Copy Link",
+  "agyBannerCallbackPlaceholder": "Paste http://127.0.0.1:… redirect URL here",
+  "agyBannerSubmitCallbackAction": "Complete",
+  "agyBannerSettingsAction": "Settings",
+  "agyAccountHeading": "Antigravity Account",
+  "agyAccountMethodTitle": "Authentication method",
+  "agyAccountMethodDesc": "Choose how Kong authenticates the Antigravity ACP runtime.",
+  "agyAccountMethodPersonal": "Google Account (OAuth)",
+  "agyAccountMethodBusiness": "Gemini Enterprise (OAuth)",
+  "agyAccountMethodApiKey": "Gemini API Key",
+  "agyAccountMethodVertex": "Google Cloud / Vertex AI",
+  "agyAccountApiKeyTitle": "API key",
+  "agyAccountApiKeyDesc": "Stored locally with restricted file permissions for Antigravity ACP.",
+  "agyAccountApiKeyPlaceholder": "Enter API key…",
+  "agyAccountApiKeySavedPlaceholder": "Saved (enter a new key to replace)",
+  "agyAccountSaveAction": "Save",
+  "agyAccountClearKeyAction": "Clear",
+  "agyAccountGcpProjectTitle": "Google Cloud project",
+  "agyAccountGcpProjectDesc": "Project ID used for Gemini Enterprise or Vertex AI requests.",
+  "agyAccountGcpProjectPlaceholder": "my-gcp-project",
+  "agyAccountGcpLocationTitle": "Google Cloud location",
+  "agyAccountGcpLocationDesc": "Region for Vertex AI requests (for example us-central1 or global).",
+  "agyAccountGcpLocationPlaceholder": "us-central1",
+  "agyAccountStatusTitle": "Account status",
+  "agyAccountSignedInFmt": "Signed in · {label}",
+  "@agyAccountSignedInFmt": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "agyAccountSignedOut": "Not signed in",
+  "agyAccountSignInAction": "Sign in with Google",
+  "agyAccountVerifyAction": "Verify credentials",
+  "agyAccountSignOutAction": "Sign out",
+  "agyAccountRefreshModelsAction": "Refresh models",
+  "agyAccountCallbackTitle": "Loopback callback URL",
+  "agyAccountCallbackDesc": "If your browser cannot reach this host directly, paste the final http://127.0.0.1 redirect URL.",
+  "historyImportAgentAntigravity": "Antigravity",
+  "onboardingAgyReady": "Antigravity CLI ready",
+  "onboardingAgyAuthNeeded": "Antigravity CLI installed — sign in when ready",
+  "onboardingAgyOptional": "Antigravity CLI optional — install anytime in Settings",
+  "composerPickerAgentsSection": "Agents",
+  "composerPickerBackEffort": "Effort",
+  "composerPickerBackEffortFmt": "Effort · {effort}",
+  "@composerPickerBackEffortFmt": {
+    "placeholders": {
+      "effort": {
+        "type": "String"
+      }
+    }
+  },
+  "composerPickerFavSubtitle": "Star models from any agent for 1-click switching.",
+  "composerPickerBrowseCurrentFmt": "Browse {agent} models",
+  "@composerPickerBrowseCurrentFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "composerPickerSearchAllPlaceholder": "Search agents or models…",
+  "composerPickerAgentLockedFmt": "This session already uses {agent}. Start a new chat to switch agents.",
+  "@composerPickerAgentLockedFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "composerPickerEffortAuto": "Reasoning depth is managed automatically by this model."
+}

@@ -1,0 +1,7 @@
+[app]
+name = "Kong"
+version = "0.2.3"
+
+[preview]
+default = "adaptive"
+max_rows = 5000

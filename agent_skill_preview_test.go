@@ -1,0 +1,304 @@
+package main
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
+)
+
+// newSkillPreviewHarness prepares a draft composer whose project exposes one
+// "review" skill backed by a real SKILL.md, the shape the $ trigger lists.
+func newSkillPreviewHarness(t *testing.T) (*app, *testpreview.Tester, string) {
+	t.Helper()
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	a.agent.daemonLoaded = true
+	a.agent.daemon = agentsvc.DaemonStatus{
+		Running:   true,
+		CodexPath: "/usr/local/bin/codex",
+		Models: []agentsvc.ModelOption{
+			{Model: "gpt-5.4", DisplayName: "GPT-5.4", IsDefault: true, DefaultReasoningEffort: "medium", SupportedEfforts: []string{"low", "medium", "high"}},
+		},
+	}
+	proj, snap, err := h.svc.AddProject("Skills", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillDir := filepath.Join(h.repoDir, "skills", "review")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	skillPath := filepath.Join(skillDir, "SKILL.md")
+	if err := os.WriteFile(skillPath, []byte("# Review\n\nReview the current changes and report correctness issues.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.agent.skillsByProject[proj.ID] = []agentsvc.SkillMeta{{
+		Name:        "review",
+		Description: "Review the current changes and report correctness issues before they ship.",
+		Path:        skillPath,
+		Enabled:     true,
+	}}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	tt.Frame()
+	return a, tt, skillPath
+}
+
+// focusDraftWithSkill types "$review" into the draft composer, then dismisses
+// the skill popup so the token stays as plain text, as a user editing a draft
+// would see it. The returned caret sits right after the token.
+func focusDraftWithSkill(t *testing.T, a *app, tt *testpreview.Tester) (ui.Rect, bool) {
+	t.Helper()
+	tx := a.msg()
+	click(t, tt, tx.AgentComposerPlaceholder())
+	tt.Type("$review")
+	tt.Frame()
+	if !tt.HasText(tx.AgentSkillHeader()) {
+		t.Fatalf("expected $ popup listing the skill, texts=%v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	return tt.TextCaret()
+}
+
+func TestComposerSkillTokenScan(t *testing.T) {
+	skills := []agentsvc.SkillMeta{
+		{Name: "review", Description: "Review changes", Path: "/tmp/review/SKILL.md", Enabled: true},
+		{Name: "off", Description: "Disabled", Path: "/tmp/off/SKILL.md", Enabled: false},
+	}
+	draft := "Run $review, check foo$review and $off and $missing. Then $Review."
+	tokens := agentScanSkillTokens(draft, skills)
+	if len(tokens) != 2 {
+		t.Fatalf("expected only the enabled skill's word-start tokens, got %+v", tokens)
+	}
+	runes := []rune(draft)
+	for _, tok := range tokens {
+		if got := string(runes[tok.start:tok.end]); got != "$review" && got != "$Review" {
+			t.Fatalf("unexpected token text %q", got)
+		}
+		if tok.name != "review" {
+			t.Fatalf("expected the canonical skill name, got %q", tok.name)
+		}
+	}
+	if got := agentScanSkillTokens("$review.", skills); len(got) != 1 || got[0].end != 7 {
+		t.Fatalf("expected the sentence period to end the token, got %+v", got)
+	}
+}
+
+func TestComposerSkillTokenHoverCardAndInstructions(t *testing.T) {
+	a, tt, skillPath := newSkillPreviewHarness(t)
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(blkID)
+
+	caret, ok := focusDraftWithSkill(t, a, tt)
+	if !ok {
+		t.Fatal("expected the caret after the $review token")
+	}
+	if pv.draft != "$review" {
+		t.Fatalf("expected the token to stay in the draft, got %q", pv.draft)
+	}
+	if pv.skillCard.open {
+		t.Fatal("expected no skill card before the pointer rests on the token")
+	}
+
+	// Rest the pointer on the token; the card opens after the hover delay.
+	tt.Move(10, 10)
+	tt.Frame()
+	tt.Move(caret.X-4, caret.Y+caret.H/2)
+	tt.Frame()
+	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Frame()
+	if !pv.skillCard.open {
+		t.Fatalf("expected hovering $review to open its card, hover=%q", pv.skillCard.hoverKey)
+	}
+	if !tt.HasText("Review the current changes and report correctness issues before they ship.") {
+		t.Fatalf("expected the skill description in the card, texts=%v", tt.Texts())
+	}
+	if !tt.HasText(a.msg().AgentSkillPreviewViewInstructions()) {
+		t.Fatalf("expected the %q action, texts=%v", a.msg().AgentSkillPreviewViewInstructions(), tt.Texts())
+	}
+	saveSkillCardSnapshot(t, tt, "codex_skill_card_hover_light")
+
+	// Moving away closes the card, as a hover card does.
+	tt.Move(10, 10)
+	tt.Frame()
+	tt.Advance(agentSkillCardCloseDelay + 60*time.Millisecond)
+	tt.Frame()
+	if pv.skillCard.open {
+		t.Fatal("expected the card to close after the pointer leaves the token")
+	}
+
+	// Hover again and open the skill's instructions from the card action.
+	tt.Move(caret.X-4, caret.Y+caret.H/2)
+	tt.Frame()
+	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Frame()
+	if !pv.skillCard.open {
+		t.Fatal("expected the card to reopen on hover")
+	}
+	viewLabel := a.msg().AgentSkillPreviewViewInstructions()
+	viewRect, ok := tt.Find(viewLabel)
+	if !ok {
+		t.Fatalf("expected %q in the card, texts=%v", viewLabel, tt.Texts())
+	}
+	tt.ClickAt(viewRect.X+viewRect.W/2, viewRect.Y+viewRect.H/2)
+	tt.Frame()
+	if pv.skillCard.open {
+		t.Fatal("expected the card to close after View instructions")
+	}
+	previewBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	if previewBlk == nil || previewBlk.FilePath != skillPath {
+		t.Fatalf("expected the skill's SKILL.md in the file preview, blk=%+v", previewBlk)
+	}
+	if fp := a.filePreviews[previewBlk.ID]; fp == nil || fp.path != skillPath {
+		t.Fatalf("expected the preview pane loaded %q, got %+v", skillPath, fp)
+	}
+}
+
+func TestComposerSkillTokenHoverOnLaterLine(t *testing.T) {
+	a, tt, _ := newSkillPreviewHarness(t)
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(blkID)
+
+	click(t, tt, a.msg().AgentComposerPlaceholder())
+	pv.draft = "First line\nUse $review"
+	tt.Frame()
+	tt.Key(0, ui.KeyEnd)
+	tt.Key(0, ui.KeyDown)
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	// The caret after the token opens the $ popup; dismiss it to hover the
+	// token as existing text.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	caret, ok := tt.TextCaret()
+	if !ok {
+		t.Fatal("expected a caret on the second line")
+	}
+	tt.Move(caret.X-4, caret.Y+caret.H/2)
+	tt.Frame()
+	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Frame()
+	if !pv.skillCard.open || pv.skillCard.start != len([]rune("First line\nUse ")) {
+		t.Fatalf("expected the card on the second-line token, card=%+v", pv.skillCard)
+	}
+	saveSkillCardSnapshot(t, tt, "codex_skill_card_hover_second_line")
+}
+
+func TestComposerSkillTokenClickPinsCard(t *testing.T) {
+	a, tt, _ := newSkillPreviewHarness(t)
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(blkID)
+
+	caret, ok := focusDraftWithSkill(t, a, tt)
+	if !ok {
+		t.Fatal("expected the caret after the $review token")
+	}
+	tt.ClickAt(caret.X-30, caret.Y+caret.H/2)
+	tt.Frame()
+	if !pv.skillCard.open || !pv.skillCard.pinned {
+		t.Fatalf("expected clicking $review to pin its card, open=%v pinned=%v", pv.skillCard.open, pv.skillCard.pinned)
+	}
+	if !tt.HasText(a.msg().AgentSkillPreviewViewInstructions()) {
+		t.Fatalf("expected the card action after clicking the token, texts=%v", tt.Texts())
+	}
+	if pv.composerTriggerKind != "" {
+		t.Fatalf("expected no $ trigger from the click that pins the card, kind=%q", pv.composerTriggerKind)
+	}
+
+	// A pinned card survives the pointer leaving it.
+	tt.Move(10, 10)
+	tt.Frame()
+	tt.Advance(agentSkillCardCloseDelay + 60*time.Millisecond)
+	tt.Frame()
+	if !pv.skillCard.open || !pv.skillCard.pinned {
+		t.Fatal("expected the pinned card to stay open after the pointer leaves")
+	}
+
+	// A second click on the token closes it again.
+	tt.Advance(800 * time.Millisecond)
+	tt.ClickAt(caret.X-4, caret.Y+caret.H/2)
+	tt.Frame()
+	if pv.skillCard.open {
+		t.Fatal("expected a second click on the token to close the pinned card")
+	}
+
+	// Escape closes it without touching the draft.
+	tt.Advance(800 * time.Millisecond)
+	tt.ClickAt(caret.X-4, caret.Y+caret.H/2)
+	tt.Frame()
+	if !pv.skillCard.open || !pv.skillCard.pinned {
+		t.Fatal("expected clicking the token to pin the card again")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if pv.skillCard.open {
+		t.Fatal("expected Escape to close the pinned card")
+	}
+	if pv.draft != "$review" {
+		t.Fatalf("expected Escape to leave the draft alone, got %q", pv.draft)
+	}
+}
+
+func TestComposerSkillTokenCardLocalized(t *testing.T) {
+	a, tt, _ := newSkillPreviewHarness(t)
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(blkID)
+
+	caret, ok := focusDraftWithSkill(t, a, tt)
+	if !ok {
+		t.Fatal("expected the caret after the $review token")
+	}
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.Move(caret.X-4, caret.Y+caret.H/2)
+	tt.Frame()
+	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Frame()
+	if !pv.skillCard.open {
+		t.Fatal("expected the card to open in Chinese")
+	}
+	if !tt.HasText("查看说明") {
+		t.Fatalf("expected the localized action, texts=%v", tt.Texts())
+	}
+	saveSkillCardSnapshot(t, tt, "codex_skill_card_hover_zh")
+
+	a.prefs.Interface.Language = "en"
+	tt.SetDark(true)
+	tt.Move(10, 10)
+	tt.Frame()
+	tt.Move(caret.X-4, caret.Y+caret.H/2)
+	tt.Frame()
+	tt.Advance(agentSkillCardDelay + 60*time.Millisecond)
+	tt.Frame()
+	saveSkillCardSnapshot(t, tt, "codex_skill_card_hover_dark")
+}
+
+func saveSkillCardSnapshot(t *testing.T, tt *testpreview.Tester, name string) {
+	t.Helper()
+	dir := os.Getenv("KONG_RENDER_DIR")
+	if dir == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tt.Frame()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+}

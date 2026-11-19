@@ -1,0 +1,385 @@
+package kongd
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+var (
+	ErrPairingRejected = errors.New("Kong server rejected the pairing request")
+	ErrInvalidPairing  = errors.New("Invalid pairing code")
+)
+
+const (
+	pairExchangeSingleTimeout = 4 * time.Second
+	pairExchangeStagger       = 250 * time.Millisecond
+)
+
+// EncodePairingCode serializes a v2 multi-network pairing bundle as a kong://pair?b=... token.
+func EncodePairingCode(b PairingBundle) (string, error) {
+	b.Version = 2
+	b.HostID = strings.TrimSpace(b.HostID)
+	b.Label = strings.TrimSpace(b.Label)
+	b.Token = strings.TrimSpace(b.Token)
+	if !validPairingSecret(b.Token) {
+		return "", ErrInvalidPairing
+	}
+	if b.TLSFP != "" {
+		normFP, ok := NormalizeTLSFingerprint(b.TLSFP)
+		if !ok {
+			return "", ErrInvalidPairing
+		}
+		b.TLSFP = normFP
+	}
+	var clean []string
+	for _, ep := range b.Endpoints {
+		ep = strings.TrimSpace(ep)
+		if ep == "" {
+			continue
+		}
+		if err := ValidateRemoteEndpoint(ep); err != nil {
+			continue
+		}
+		clean = appendUniqueString(clean, ep)
+	}
+	if len(clean) == 0 {
+		return "", ErrInvalidPairing
+	}
+	b.Endpoints = clean
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return "", err
+	}
+	return "kong://pair?b=" + base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// ParsePairingCode parses either a kong://pair?b=... deep link or a bare base64url v2 bundle payload.
+func ParsePairingCode(raw string) (PairingBundle, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return PairingBundle{}, ErrInvalidPairing
+	}
+	payload := s
+	if strings.HasPrefix(strings.ToLower(s), "kong://") {
+		u, err := url.Parse(s)
+		if err != nil || !strings.EqualFold(u.Host, "pair") {
+			return PairingBundle{}, ErrInvalidPairing
+		}
+		payload = strings.TrimSpace(u.Query().Get("b"))
+		if payload == "" {
+			return PairingBundle{}, ErrInvalidPairing
+		}
+	}
+
+	rawJSON, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(payload, "="))
+	if err != nil {
+		rawJSON, err = base64.URLEncoding.DecodeString(payload)
+		if err != nil {
+			return PairingBundle{}, ErrInvalidPairing
+		}
+	}
+
+	var b PairingBundle
+	if err := json.Unmarshal(rawJSON, &b); err != nil {
+		return PairingBundle{}, ErrInvalidPairing
+	}
+	if b.Version != 2 || !validPairingSecret(b.Token) {
+		return PairingBundle{}, ErrInvalidPairing
+	}
+	b.HostID = strings.TrimSpace(b.HostID)
+	b.Label = strings.TrimSpace(b.Label)
+	b.Token = strings.TrimSpace(b.Token)
+	if b.TLSFP != "" {
+		normFP, ok := NormalizeTLSFingerprint(b.TLSFP)
+		if !ok {
+			return PairingBundle{}, ErrInvalidPairing
+		}
+		b.TLSFP = normFP
+	}
+	var clean []string
+	for _, ep := range b.Endpoints {
+		ep = strings.TrimSpace(ep)
+		if ep == "" {
+			continue
+		}
+		if err := ValidateRemoteEndpoint(ep); err != nil {
+			return PairingBundle{}, ErrInvalidPairing
+		}
+		clean = appendUniqueString(clean, ep)
+	}
+	if len(clean) == 0 {
+		return PairingBundle{}, ErrInvalidPairing
+	}
+	b.Endpoints = clean
+	if b.Label == "" {
+		if u, err := url.Parse(clean[0]); err == nil && u.Hostname() != "" {
+			b.Label = u.Hostname()
+		} else {
+			b.Label = "Kong Host"
+		}
+	}
+	return b, nil
+}
+
+func validPairingSecret(secret string) bool {
+	if len(secret) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(secret)
+	return err == nil
+}
+
+func validPairingPIN(pin string) bool {
+	if len(pin) != 6 {
+		return false
+	}
+	for i := 0; i < len(pin); i++ {
+		if pin[i] < '0' || pin[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func postPairExchange(ctx context.Context, client *http.Client, endpoint string, body []byte) (PairExchangeResult, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/api/pair/exchange", bytes.NewReader(body))
+	if err != nil {
+		return PairExchangeResult{}, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	pairClient := *client
+	pairClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := pairClient.Do(req)
+	if err != nil {
+		return PairExchangeResult{}, 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return PairExchangeResult{}, resp.StatusCode, ErrPairingRejected
+	}
+	var out PairExchangeResult
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&out); err != nil || !validPairingSecret(out.Token) {
+		return PairExchangeResult{}, resp.StatusCode, ErrPairingRejected
+	}
+	return out, resp.StatusCode, nil
+}
+
+func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel string, fallbackEPs []string, fallbackFP string) HostRecord {
+	hid := strings.TrimSpace(ex.Host.HostID)
+	if hid == "" {
+		hid = strings.TrimSpace(fallbackHostID)
+	}
+	lbl := strings.TrimSpace(ex.Host.Label)
+	if lbl == "" {
+		lbl = strings.TrimSpace(fallbackLabel)
+	}
+	if lbl == "" {
+		lbl = "Kong Host"
+	}
+	fp, _ := NormalizeTLSFingerprint(ex.Host.TLSFingerprint)
+	if fp == "" {
+		fp, _ = NormalizeTLSFingerprint(fallbackFP)
+	}
+	var eps []string
+	for _, rawEP := range append(append([]string(nil), ex.Host.Endpoints...), fallbackEPs...) {
+		ep := strings.TrimSpace(rawEP)
+		if ep == "" {
+			continue
+		}
+		if err := ValidateRemoteEndpoint(ep); err != nil {
+			continue
+		}
+		eps = appendUniqueString(eps, ep)
+	}
+	return HostRecord{
+		HostID:         hid,
+		Label:          lbl,
+		Endpoints:      eps,
+		TLSFingerprint: fp,
+		Token:          ex.Token,
+		Source:         "user",
+	}
+}
+
+// ExchangePairingBundle dials the bundle's endpoints concurrently (250ms stagger) using the pinned SPKI fingerprint
+// and exchanges the bundle token for a long-lived HostRecord containing the server's latest HostCard.
+func ExchangePairingBundle(ctx context.Context, b PairingBundle, clientLabel string) (HostRecord, error) {
+	return exchangePairingBundleWithClient(ctx, b, clientLabel, nil)
+}
+
+func exchangePairingBundleWithClient(ctx context.Context, b PairingBundle, clientLabel string, customClient *http.Client) (HostRecord, error) {
+	if len(b.Endpoints) == 0 || !validPairingSecret(b.Token) {
+		return HostRecord{}, ErrInvalidPairing
+	}
+	body, err := json.Marshal(struct {
+		Token string `json:"token"`
+		Label string `json:"label"`
+	}{Token: b.Token, Label: strings.TrimSpace(clientLabel)})
+	if err != nil {
+		return HostRecord{}, err
+	}
+
+	raceCtx, cancelRace := context.WithCancel(ctx)
+	defer cancelRace()
+
+	type attemptOutcome struct {
+		res    PairExchangeResult
+		status int
+		err    error
+	}
+	ch := make(chan attemptOutcome, len(b.Endpoints))
+	earlyNext := make(chan struct{}, len(b.Endpoints))
+	var wg sync.WaitGroup
+
+	for i, ep := range b.Endpoints {
+		if i > 0 {
+			timer := time.NewTimer(pairExchangeStagger)
+			select {
+			case <-raceCtx.Done():
+				timer.Stop()
+				goto collect
+			case <-earlyNext:
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
+		if raceCtx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(targetEP string) {
+			defer wg.Done()
+			attCtx, cancelAtt := context.WithTimeout(raceCtx, pairExchangeSingleTimeout)
+			defer cancelAtt()
+			hc := customClient
+			baseURL := targetEP
+			if hc == nil {
+				c, resolvedURL, cErr := HTTPClientForOptions(ClientOptions{
+					Endpoint:       targetEP,
+					TLSFingerprint: b.TLSFP,
+				}, pairExchangeSingleTimeout)
+				if cErr != nil {
+					ch <- attemptOutcome{err: cErr}
+					select {
+					case earlyNext <- struct{}{}:
+					default:
+					}
+					return
+				}
+				if tr, ok := c.Transport.(*http.Transport); ok && tr != nil {
+					defer tr.CloseIdleConnections()
+				}
+				hc = c
+				baseURL = resolvedURL
+			}
+			res, status, pErr := postPairExchange(attCtx, hc, baseURL, body)
+			ch <- attemptOutcome{res: res, status: status, err: pErr}
+			if pErr != nil {
+				select {
+				case earlyNext <- struct{}{}:
+				default:
+				}
+			}
+		}(ep)
+	}
+
+collect:
+	go func() {
+		wg.Wait()
+		close(ch)
+	}()
+
+	var lastErr error
+	for out := range ch {
+		if out.err == nil {
+			cancelRace()
+			return buildPairedHostRecord(out.res, b.HostID, b.Label, b.Endpoints, b.TLSFP), nil
+		}
+		lastErr = out.err
+		if out.status == http.StatusForbidden || errors.Is(out.err, ErrPairingRejected) {
+			cancelRace()
+			return HostRecord{}, ErrPairingRejected
+		}
+	}
+	if lastErr == nil {
+		lastErr = ErrPairingRejected
+	}
+	return HostRecord{}, lastErr
+}
+
+// ExchangePairingPIN exchanges a 6-digit pairing PIN over a discovered/known endpoint with optional TLS SPKI pinning.
+func ExchangePairingPIN(ctx context.Context, endpoint, tlsFingerprint, pin, clientLabel string) (HostRecord, error) {
+	return exchangePairingPINWithClient(ctx, endpoint, tlsFingerprint, pin, clientLabel, nil)
+}
+
+func exchangePairingPINWithClient(ctx context.Context, endpoint, tlsFingerprint, pin, clientLabel string, customClient *http.Client) (HostRecord, error) {
+	ep := strings.TrimSpace(endpoint)
+	if err := ValidateRemoteEndpoint(ep); err != nil {
+		return HostRecord{}, err
+	}
+	pin = strings.TrimSpace(pin)
+	if !validPairingPIN(pin) {
+		return HostRecord{}, ErrPairingRejected
+	}
+	normFP, _ := NormalizeTLSFingerprint(tlsFingerprint)
+
+	body, err := json.Marshal(struct {
+		PIN   string `json:"pin"`
+		Label string `json:"label"`
+	}{PIN: pin, Label: strings.TrimSpace(clientLabel)})
+	if err != nil {
+		return HostRecord{}, err
+	}
+
+	attCtx, cancel := context.WithTimeout(ctx, pairExchangeSingleTimeout)
+	defer cancel()
+	hc := customClient
+	baseURL := ep
+	if hc == nil {
+		c, resolvedURL, cErr := HTTPClientForOptions(ClientOptions{
+			Endpoint:       ep,
+			TLSFingerprint: normFP,
+		}, pairExchangeSingleTimeout)
+		if cErr != nil {
+			return HostRecord{}, cErr
+		}
+		if tr, ok := c.Transport.(*http.Transport); ok && tr != nil {
+			defer tr.CloseIdleConnections()
+		}
+		hc = c
+		baseURL = resolvedURL
+	}
+	res, _, err := postPairExchange(attCtx, hc, baseURL, body)
+	if err != nil {
+		return HostRecord{}, err
+	}
+	return buildPairedHostRecord(res, "", "", []string{ep}, normFP), nil
+}
+
+func executeHostsPairInput(ctx context.Context, in HostsPairInput, defaultLabel string) (HostRecord, error) {
+	clientLabel := strings.TrimSpace(in.Label)
+	if clientLabel == "" {
+		clientLabel = strings.TrimSpace(defaultLabel)
+	}
+	if clientLabel == "" {
+		clientLabel = "Kong"
+	}
+	if strings.TrimSpace(in.Code) != "" {
+		bundle, err := ParsePairingCode(in.Code)
+		if err != nil {
+			return HostRecord{}, err
+		}
+		return ExchangePairingBundle(ctx, bundle, clientLabel)
+	}
+	return ExchangePairingPIN(ctx, in.Endpoint, in.TLSFingerprint, in.PIN, clientLabel)
+}

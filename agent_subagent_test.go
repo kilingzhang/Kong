@@ -1,0 +1,1002 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
+)
+
+func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHarness, *app, agentsvc.Project, agentsvc.Session, agentsvc.Session, agentsvc.Session, agentsvc.Session, agentsvc.Session) {
+	t.Helper()
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = language
+	a.motion = motion
+	a.prefs.Interface.Motion = motion
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("Subagents UI", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := h.svc.CreateSession(proj.ID, "Refactor Markdown Cards", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	subAlpha, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: parent.ID,
+		ParentThreadID:  "th-parent",
+		ParentTurnID:    "turn-1",
+		ThreadID:        "th-alpha",
+		SubagentID:      "codex:th-alpha",
+		AgentPath:       "/root/shared_markup_entry",
+		Role:            "explorer",
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusCompleted,
+		Model:           "gpt-5.4-mini",
+		ReasoningEffort: "low",
+		Result:          "Audited markdown entry points and updated card styling in codex_ui.go.",
+		StartedAtMs:     now - 14000,
+		CompletedAtMs:   now - 2000,
+		Branch:          "feat/shared-markup",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subBeta, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: parent.ID,
+		ParentThreadID:  "th-parent",
+		ParentTurnID:    "turn-2",
+		ThreadID:        "th-beta",
+		SubagentID:      "codex:th-beta",
+		AgentPath:       "/root/layout_pass",
+		Role:            "worker",
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusRunning,
+		Model:           "gpt-5.4",
+		ReasoningEffort: "medium",
+		StartedAtMs:     now - 8000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subGamma, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: parent.ID,
+		ParentThreadID:  "th-parent",
+		ParentTurnID:    "turn-2",
+		ThreadID:        "th-gamma",
+		SubagentID:      "codex:th-gamma",
+		AgentPath:       "/root/i18n_audit",
+		Role:            "reviewer",
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusCompleted,
+		Model:           "gpt-5.4-mini",
+		ReasoningEffort: "low",
+		Result:          "All localization keys match cleanly.",
+		StartedAtMs:     now - 7000,
+		CompletedAtMs:   now - 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sideChat, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{
+		ParentSessionID: parent.ID,
+		Title:           "Side note",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	sv := a.agent.ensureSessionView(parent.ID)
+	sv.hydrated = true
+	sv.status = "idle"
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: now - 15000, Text: "Review shared markup entry and check layout."},
+		{
+			ID: "subagent:th-alpha", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentsvc.SubagentStatusCompleted,
+			StartedAtMs: now - 14000, CompletedAtMs: now - 2000, DurationMs: 12000,
+			Text: "Audited markdown entry points and updated card styling in codex_ui.go.",
+			Subagents: []agentsvc.SubagentStateMeta{{
+				SubagentID: subAlpha.SubagentID, SessionID: subAlpha.ID, ThreadID: "th-alpha",
+				AgentPath: "/root/shared_markup_entry", Role: "explorer", Title: "Shared Markup Entry",
+				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4-mini", ReasoningEffort: "low",
+				Status: agentsvc.SubagentStatusCompleted,
+				Result: "Audited markdown entry points and updated card styling in codex_ui.go.",
+				Branch: "feat/shared-markup", StartedAtMs: now - 14000, CompletedAtMs: now - 2000,
+			}},
+		},
+		{ID: "a1", TurnID: "turn-1", Kind: "assistant", Completed: true, Status: "completed", SentAtMs: now - 1500, Text: "Single subagent completed cleanly."},
+		{ID: "u2", TurnID: "turn-2", Kind: "user", Completed: true, Status: "completed", SentAtMs: now - 9000, Text: "Run layout pass and i18n audit in parallel."},
+		{
+			ID: "subagent:th-beta", TurnID: "turn-2", Kind: "subagent", Completed: false, Status: agentsvc.SubagentStatusRunning,
+			StartedAtMs: now - 8000, Text: "Reading codex_ui.go",
+			Subagents: []agentsvc.SubagentStateMeta{{
+				SubagentID: subBeta.SubagentID, SessionID: subBeta.ID, ThreadID: "th-beta",
+				AgentPath: "/root/layout_pass", Role: "worker", Title: "Layout Pass",
+				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4", ReasoningEffort: "medium",
+				Status: agentsvc.SubagentStatusRunning, Progress: "Reading codex_ui.go",
+				StartedAtMs: now - 8000,
+			}},
+		},
+		{
+			ID: "subagent:th-gamma", TurnID: "turn-2", Kind: "subagent", Completed: true, Status: agentsvc.SubagentStatusCompleted,
+			StartedAtMs: now - 7000, CompletedAtMs: now - 3000, DurationMs: 4000,
+			Text: "All localization keys match cleanly.",
+			Subagents: []agentsvc.SubagentStateMeta{{
+				SubagentID: subGamma.SubagentID, SessionID: subGamma.ID, ThreadID: "th-gamma",
+				AgentPath: "/root/i18n_audit", Role: "reviewer", Title: "I18n Audit",
+				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4-mini", ReasoningEffort: "low",
+				Status: agentsvc.SubagentStatusCompleted,
+				Result: "All localization keys match cleanly.",
+				StartedAtMs: now - 7000, CompletedAtMs: now - 3000,
+			}},
+		},
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+
+	subAlphaView := a.agent.ensureSessionView(subAlpha.ID)
+	subAlphaView.hydrated = true
+	subAlphaView.status = "idle"
+	subAlphaView.items = []*agentRenderItem{
+		{ID: "sa-u1", TurnID: "t-sa", Kind: "user", Completed: true, Status: "completed", Text: "Inspect shared markup entry points"},
+		{ID: "sa-cmd1", TurnID: "t-sa", Kind: "command", Completed: true, Status: "completed", DurationMs: 450, Command: "grep -rn renderCodexChat .", Output: "codex_ui.go:2280"},
+		{ID: "sa-a1", TurnID: "t-sa", Kind: "assistant", Completed: true, Status: "completed", Text: "Audited markdown entry points and updated card styling in codex_ui.go."},
+	}
+	for _, it := range subAlphaView.items {
+		subAlphaView.indexRenderItem(it)
+	}
+	subAlphaView.contentSeq++
+
+	return h, a, proj, parent, subAlpha, subBeta, subGamma, sideChat
+}
+
+func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
+	h, a, _, parent, subAlpha, subBeta, subGamma, sideChat := seedSubagentUIApp(t, int(motionOff), "en")
+	// Settle beta too so zero background timers remain once checked.
+	_ = subBeta
+	_ = subGamma
+
+	// 1. Subagent child threads must NEVER appear in sidebar shelves, palette/search results.
+	working, pinned, recents, settled, _ := a.agentSidebarShelfBuckets()
+	for _, s := range append(append(append(working, pinned...), recents...), settled...) {
+		if s.IsHiddenChild() {
+			t.Fatalf("hidden child session leaked into sidebar bucket: %+v", s)
+		}
+	}
+	matches := a.agentMatchingSessions("shared")
+	for _, s := range matches {
+		if s.IsHiddenChild() {
+			t.Fatalf("hidden child session leaked into search/palette matches: %+v", s)
+		}
+	}
+
+	// Verify nested grandchild resolves root parent cleanly without extra splits.
+	grandChild, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: subAlpha.ID,
+		ParentThreadID:  subAlpha.ThreadID,
+		ThreadID:        "th-nested",
+		AgentPath:       "/root/shared_markup_entry/nested_check",
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusCompleted,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	if gotRoot := a.agentRootCompanionParentID(grandChild.ID); gotRoot != parent.ID {
+		t.Fatalf("expected root companion parent %q, got %q", parent.ID, gotRoot)
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1440, 820)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.bindActivePaneToSession(parent.ID)
+	tt.Frame()
+	tt.Frame()
+
+	// Must show formatted title "Shared Markup Entry" and stacked group "2 subagents" / "1 working · 1 done".
+	if !tt.HasText("Shared Markup Entry") {
+		t.Fatalf("expected formatted subagent title in parent timeline, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("2 subagents") {
+		t.Fatalf("expected stacked multi-subagent group summary, texts=%v", tt.Texts())
+	}
+
+	// Open side chat first, then click Shared Markup Entry -> shares ONE companion split on right (62:38).
+	wl := a.ensureLayout()
+	parentBlockID := wl.activeWindow().FocusedBlockID
+	companionBlockID := a.agentOpenSideChatPane(sideChat.ID, parentBlockID)
+	if companionBlockID == "" {
+		t.Fatal("failed to open side chat pane")
+	}
+	tt.Frame()
+
+	rowR, ok := tt.Find("Shared Markup Entry · Completed")
+	if !ok {
+		t.Fatalf("expected clickable subagent row access label, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(rowR.X+rowR.W/2, rowR.Y+rowR.H/2)
+	tt.Frame()
+
+	if len(wl.Blocks) != 2 {
+		t.Fatalf("expected subagent to reuse the single companion split, got %d blocks", len(wl.Blocks))
+	}
+	compBlk := wl.Blocks[companionBlockID]
+	if compBlk == nil || compBlk.SessionID != subAlpha.ID || len(compBlk.SideChatTabs) != 2 {
+		t.Fatalf("expected subagent tab active alongside sidechat in shared SideChatTabs, got blk=%+v", compBlk)
+	}
+	// Verify subagent companion pane chrome: Spawned by + ProviderSubagentBar ("Runs on its own") + no regular composer.
+	if !tt.HasText(a.msg().AgentSubagentSpawnedBy()) {
+		t.Fatalf("expected Spawned by banner in companion pane, texts=%v", tt.Texts())
+	}
+	if !tt.HasText(a.msg().AgentSubagentRunsOnItsOwn()) {
+		t.Fatalf("expected ProviderSubagentBar read-only copy, texts=%v", tt.Texts())
+	}
+	composerCount := 0
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleTextField && info.Name == a.msg().AgentComposerPlaceholder() {
+			composerCount++
+		}
+	}
+	if composerCount != 1 {
+		t.Fatalf("expected only parent pane to expose an editable composer, got %d", composerCount)
+	}
+
+	// Opening nested grandchild reuses the SAME companion block (no 3rd nested split).
+	nestedBlock := a.agentOpenSubagentPane(grandChild.ID, companionBlockID)
+	if nestedBlock != companionBlockID || len(wl.Blocks) != 2 {
+		t.Fatalf("expected nested subagent to reuse companion block %q, got %q (blocks=%d)", companionBlockID, nestedBlock, len(wl.Blocks))
+	}
+
+	// Closing a subagent tab removes it from SideChatTabs without triggering sideChatDeleteConfirm.
+	a.agentCloseCompanionTab(compBlk, grandChild.ID)
+	if a.agent.sideChatDeleteConfirm.open {
+		t.Fatal("closing a subagent tab must never open side-chat delete confirmation")
+	}
+	if compBlk.SessionID != subAlpha.ID && len(compBlk.SideChatTabs) != 2 {
+		t.Fatalf("unexpected companion state after closing grandchild tab: %+v", compBlk)
+	}
+
+	// Bubbled pending approval attribution badge renders on parent and opens target subagent on click.
+	psv := a.agent.ensureSessionView(parent.ID)
+	psv.pendingRequests = []agentsvc.PendingRequest{{
+		ID:                "req-sub-1",
+		Kind:              agentsvc.PendingRequestCommandExecution,
+		SessionID:         parent.ID,
+		Command:           "go test ./...",
+		SubagentSessionID: subBeta.ID,
+		SubagentTitle:     "Layout Pass",
+	}}
+	psv.contentSeq++
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+
+	badgeLabel := a.msg().AgentSubagentAttributionBadge("Layout Pass")
+	if !tt.HasText(badgeLabel) {
+		t.Fatalf("expected bubbled approval attribution badge %q, texts=%v", badgeLabel, tt.Texts())
+	}
+	if err := tt.Click(badgeLabel); err != nil {
+		t.Fatalf("failed to click approval attribution badge: %v", err)
+	}
+	tt.Frame()
+	if compBlk.SessionID != subBeta.ID {
+		t.Fatalf("clicking approval attribution badge did not switch companion split to %q, got %q", subBeta.ID, compBlk.SessionID)
+	}
+}
+
+func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
+	for _, motionName := range []string{"smooth", "off"} {
+		t.Run(motionName, func(t *testing.T) {
+			m := int(motionNatural)
+			reduce := false
+			if motionName == "off" {
+				m = int(motionOff)
+				reduce = true
+			}
+			h, a, _, parent, subAlpha, subBeta, _, _ := seedSubagentUIApp(t, m, "en")
+			// Settle all subagents so we also verify zero idle timers when settled.
+			_, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+				ParentSessionID: parent.ID,
+				ParentThreadID:  "th-parent",
+				ThreadID:        subBeta.ThreadID,
+				Status:          agentsvc.SubagentStatusCompleted,
+				CompletedAtMs:   time.Now().UnixMilli(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.applyAgentIndex(snap)
+			psv := a.agent.ensureSessionView(parent.ID)
+			for _, it := range psv.items {
+				if it.ID == "subagent:th-beta" {
+					it.Status = agentsvc.SubagentStatusCompleted
+					it.Completed = true
+				}
+			}
+			psv.contentSeq++
+
+			// Seed long child subagent transcript to exercise TrackScroll 3 inputs.
+			ssv := a.agent.ensureSessionView(subAlpha.ID)
+			baseMs := time.Now().Add(-time.Minute).UnixMilli()
+			var longItems []*agentRenderItem
+			for i := range 22 {
+				tid := fmt.Sprintf("sa-turn-%02d", i)
+				longItems = append(longItems,
+					&agentRenderItem{ID: fmt.Sprintf("sau-%02d", i), TurnID: tid, Kind: "command", Completed: true, Status: "completed", DurationMs: 200, Command: fmt.Sprintf("grep -n step_%02d codex_ui.go", i), Output: strings.Repeat("match line\n", 10)},
+					&agentRenderItem{ID: fmt.Sprintf("saa-%02d", i), TurnID: tid, Kind: "assistant", Completed: true, Status: "completed", SentAtMs: baseMs + int64(i)*1000, Text: fmt.Sprintf("Step %02d analysis complete across companion view.", i)},
+				)
+			}
+			ssv.items = longItems
+			for _, it := range ssv.items {
+				ssv.indexRenderItem(it)
+			}
+			ssv.contentSeq++
+
+			tt := testpreview.NewTester(t, a.view, 1380, 780)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: reduce, TextScale: 1})
+			a.bindActivePaneToSession(parent.ID)
+			tt.Frame()
+			parentBlockID := a.ensureLayout().activeWindow().FocusedBlockID
+			compID := a.agentOpenSubagentPane(subAlpha.ID, parentBlockID)
+			if compID == "" {
+				t.Fatal("failed to open subagent companion pane")
+			}
+			tt.Frame()
+			tt.Advance(400 * time.Millisecond)
+			tt.Frame()
+
+			// With all subagents settled and disclosures settled, there must be ZERO idle redraw timers.
+			if tt.FramePending() {
+				t.Fatalf("%s: expected 0 pending timers/frames when all subagents are settled", motionName)
+			}
+
+			pv := a.agent.ensurePaneView(compID)
+			if !pv.pinnedBottom || pv.scroll.MaxY < 600 {
+				t.Fatalf("%s: expected tall pinned subagent pane, pinned=%v maxY=%v", motionName, pv.pinnedBottom, pv.scroll.MaxY)
+			}
+			vp := pv.chatViewportBounds
+			cx, cy := vp.X+vp.W*0.5, vp.Y+vp.H*0.45
+
+			// 1. Mouse wheel up unpins cleanly, wheel down re-pins.
+			tt.Move(cx, cy)
+			tt.Wheel(cx, cy, 0, -140)
+			tt.Advance(220 * time.Millisecond)
+			if pv.pinnedBottom {
+				t.Fatalf("%s: wheel up did not unpin subagent pane", motionName)
+			}
+			savedY := pv.scroll.Y
+			ssv.contentSeq++
+			tt.Frame()
+			if math.Abs(float64(pv.scroll.Y-savedY)) > 1 {
+				t.Fatalf("%s: unpinned subagent pane snapped from %v to %v", motionName, savedY, pv.scroll.Y)
+			}
+			tt.Wheel(cx, cy, 0, 500)
+			tt.Advance(250 * time.Millisecond)
+			if !pv.pinnedBottom {
+				t.Fatalf("%s: wheel down did not re-pin subagent pane", motionName)
+			}
+
+			// 2. Phased trackpad swipe up unpins cleanly, swipe down re-pins.
+			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
+			for range 5 {
+				tt.ScrollPhase(cx, cy, 0, -12, ui.ScrollPhaseChanged, ui.ScrollPhaseNone)
+			}
+			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
+			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+			tt.Frame()
+			if pv.pinnedBottom {
+				t.Fatalf("%s: trackpad swipe up did not unpin subagent pane", motionName)
+			}
+			tt.ScrollPhase(cx, cy, 0, 260, ui.ScrollPhaseBegan, ui.ScrollPhaseNone)
+			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseEnded, ui.ScrollPhaseNone)
+			tt.ScrollPhase(cx, cy, 0, 0, ui.ScrollPhaseNone, ui.ScrollPhaseEnded)
+			tt.Frame()
+			if !pv.pinnedBottom {
+				t.Fatalf("%s: trackpad swipe down did not re-pin subagent pane", motionName)
+			}
+
+			// 3. Scrollbar thumb drag up unpins.
+			barX := vp.X + vp.W - 7
+			thumbY := vp.Y + vp.H - 42
+			tt.Move(barX, thumbY)
+			tt.Frame()
+			tt.Press(barX, thumbY)
+			tt.Frame()
+			tt.Move(barX, thumbY-110)
+			tt.Frame()
+			tt.Release(barX, thumbY-110)
+			tt.Frame()
+			if pv.pinnedBottom || pv.scroll.Y >= pv.scroll.MaxY-40 {
+				t.Fatalf("%s: scrollbar drag up did not unpin subagent pane: Y=%v MaxY=%v", motionName, pv.scroll.Y, pv.scroll.MaxY)
+			}
+		})
+	}
+}
+
+func TestRenderAgentSubagentSnapshots(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	_, a, _, parent, subAlpha, _, _, sideChat := seedSubagentUIApp(t, int(motionOff), "en")
+	tt := testpreview.NewTester(t, a.view, 1440, 820)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.bindActivePaneToSession(parent.ID)
+	tt.Frame()
+	tt.Frame()
+
+	if dir != "" {
+		writeRender(t, dir, "subagent-single-and-group-collapsed.png", tt)
+	}
+
+	// Hover single subagent row to capture lazy TooltipBase popover.
+	if rowR, ok := tt.Find("Shared Markup Entry · Completed"); ok {
+		tt.Move(rowR.X+rowR.W/2, rowR.Y+rowR.H/2)
+		tt.Advance(700 * time.Millisecond)
+		tt.Frame()
+		if !tt.HasText("gpt-5.4-mini") {
+			t.Fatalf("expected hover tooltip with model metadata, texts=%v", tt.Texts())
+		}
+		if dir != "" {
+			writeRender(t, dir, "subagent-tooltip.png", tt)
+		}
+		tt.Move(4, 4)
+		tt.Frame()
+	}
+
+	// Expand multi-subagent group ("2 subagents").
+	grpR, ok := tt.Find("2 subagents · 1 working · 1 done")
+	if !ok {
+		t.Fatalf("expected multi-subagent group header, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(grpR.X+grpR.W/2, grpR.Y+grpR.H/2)
+	tt.Frame()
+	if !tt.HasText("Layout Pass") || !tt.HasText("I18n Audit") {
+		t.Fatalf("expected expanded subagent rows, texts=%v", tt.Texts())
+	}
+	if dir != "" {
+		writeRender(t, dir, "subagent-group-expanded.png", tt)
+	}
+
+	// Open side chat + subagent in right 62:38 companion split.
+	parentBlockID := a.ensureLayout().activeWindow().FocusedBlockID
+	_ = a.agentOpenSideChatPane(sideChat.ID, parentBlockID)
+	_ = a.agentOpenSubagentPane(subAlpha.ID, parentBlockID)
+	tt.Frame()
+	tt.Frame()
+	if dir != "" {
+		writeRender(t, dir, "subagent-companion-split.png", tt)
+	}
+}
+
+func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
+	h, a, proj, parentA, subAlpha, subBeta, subGamma, sideChat := seedSubagentUIApp(t, int(motionOff), "en")
+	tt := newTester(t, a)
+	tt.SetSize(1280, 800)
+
+	parentB, _, err := h.svc.CreateSession(proj.ID, "Session Beta", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, snap, err := h.svc.CreateSession(proj.ID, "Independent Peer", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grandChild, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: subAlpha.ID,
+		ParentThreadID:  subAlpha.ThreadID,
+		ThreadID:        "th-nested-follow",
+		AgentPath:       "/root/shared_markup_entry/nested_follow",
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusCompleted,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	a.bindActivePaneToSession(parentA.ID)
+	tt.Frame()
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	if parentBlock == nil || parentBlock.SessionID != parentA.ID {
+		t.Fatalf("expected active block bound to %q, got %+v", parentA.ID, parentBlock)
+	}
+
+	peerBlockID := wl.splitBlockSideWithPercent(parentBlock.ID, "left", blockKindAgentChat, 65)
+	if peerBlockID == "" {
+		t.Fatal("independent peer chat pane did not open")
+	}
+	wl.Blocks[peerBlockID].SessionID = peer.ID
+
+	compBlockID := a.agentOpenSideChatPane(sideChat.ID, parentBlock.ID)
+	if compBlockID == "" {
+		t.Fatal("side chat companion split did not open")
+	}
+	if got := a.agentOpenSubagentPane(subAlpha.ID, parentBlock.ID); got != compBlockID {
+		t.Fatalf("expected subagent to share companion block %q, got %q", compBlockID, got)
+	}
+	if got := a.agentOpenSubagentPane(grandChild.ID, compBlockID); got != compBlockID {
+		t.Fatalf("expected nested subagent to share companion block %q, got %q", compBlockID, got)
+	}
+	tt.Frame()
+
+	split := findSplitParent(win.Layers[0].Layout, parentBlock.ID)
+	if split == nil || split.Direction != "horizontal" || split.First.BlockID != parentBlock.ID || split.Second.BlockID != compBlockID || split.Percent != 62 {
+		t.Fatalf("expected 62:38 right companion split, got %+v", split)
+	}
+	compPane := a.agent.ensurePaneView(compBlockID)
+	compPane.pinnedBottom = false
+	compPane.scroll.Y = 42
+
+	// Switch to Session Beta even while focus is inside the right companion pane.
+	win.FocusedBlockID = compBlockID
+	a.bindActivePaneToSession(parentB.ID)
+	tt.Frame()
+
+	key := sessionPaneOwnerKey(parentA.ID, "", "")
+	parked := a.term.sessionLayouts[key]
+	if parentBlock.SessionID != parentB.ID || wl.Blocks[compBlockID] != nil || parked == nil || parked.Blocks[compBlockID] == nil {
+		t.Fatalf("switching away from %q did not park subagent companion pane: live=%v parked=%+v", parentA.ID, leafBlockIDsInWindow(win), parked)
+	}
+	if win.FocusedBlockID != parentBlock.ID {
+		t.Fatalf("expected focus back on %q after parking companion pane, got %q", parentBlock.ID, win.FocusedBlockID)
+	}
+	if wl.Blocks[peerBlockID].SessionID != peer.ID {
+		t.Fatal("switching from companion split modified unrelated peer chat pane")
+	}
+
+	// Switching to a draft (New chat) must keep Session Beta clean and keep parentA's split parked.
+	a.switchChatBlockToDraft(parentBlock, proj.ID)
+	tt.Frame()
+	if parentBlock.SessionID != "" || wl.Blocks[compBlockID] != nil || a.term.sessionLayouts[key] == nil {
+		t.Fatalf("switching to draft lost or leaked parked companion split: session=%q compLive=%v parked=%v", parentBlock.SessionID, wl.Blocks[compBlockID] != nil, a.term.sessionLayouts[key] != nil)
+	}
+
+	// Switching back to parentA restores the exact 62:38 right companion split and SideChatTabs.
+	a.bindActivePaneToSession(parentA.ID)
+	tt.Frame()
+	restored := wl.Blocks[compBlockID]
+	if parentBlock.SessionID != parentA.ID || restored == nil || restored.SessionID != grandChild.ID || len(restored.SideChatTabs) != 3 {
+		t.Fatalf("switching back did not restore companion split and SideChatTabs: parent=%q restored=%+v", parentBlock.SessionID, restored)
+	}
+	restoredSplit := findSplitParent(win.Layers[0].Layout, parentBlock.ID)
+	if restoredSplit == nil || restoredSplit.Percent != 62 || restoredSplit.Second.BlockID != compBlockID {
+		t.Fatalf("subagent companion split ratio/position was not restored: %+v", restoredSplit)
+	}
+
+	// Switching away and removing companion sessions from index prunes parked companion layout.
+	a.bindActivePaneToSession(parentB.ID)
+	tt.Frame()
+	a.applyAgentIndex(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{proj},
+		Sessions: []agentsvc.Session{parentA, parentB, peer, subBeta, subGamma},
+	})
+	a.pruneStaleBlockSessions()
+	if a.term.sessionLayouts[key] != nil {
+		t.Fatalf("removing parked subagent and side chat left sessionLayouts entry intact: %+v", a.term.sessionLayouts[key])
+	}
+	a.bindActivePaneToSession(parentA.ID)
+	tt.Frame()
+	if wl.Blocks[compBlockID] != nil {
+		t.Fatal("switching back restored deleted companion pane")
+	}
+}
+
+func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	configs := []struct {
+		name     string
+		material int
+		glass    bool
+		snapName string
+	}{
+		{name: "light-glass", material: 0, glass: true, snapName: "companion-header-glass.png"},
+		{name: "light-classic", material: 1, glass: false, snapName: "companion-header-classic.png"},
+	}
+
+	for _, cfg := range configs {
+		t.Run(cfg.name, func(t *testing.T) {
+			t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+			h := newAgentTestHarness(t, nil)
+			a := newApp()
+			a.prefs.Interface.Language = "en"
+			a.prefs.Interface.Scheme = 1
+			a.prefs.Interface.Material = cfg.material
+			a.prefs.Interface.GlassPanes = cfg.glass
+			a.material = cfg.material
+			a.motion = int(motionOff)
+			a.prefs.Interface.Motion = int(motionOff)
+			a.setTestAgentService(h.svc)
+
+			proj, _, err := h.svc.AddProject("qishui-go", h.repoDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent, _, err := h.svc.CreateSession(proj.ID, "测试 Codex 会话环境", "gpt-5.4", "medium")
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UnixMilli()
+			subProbe, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+				ParentSessionID: parent.ID,
+				ParentThreadID:  "th-parent",
+				ParentTurnID:    "turn-1",
+				ThreadID:        "th-probe",
+				SubagentID:      "codex:th-probe",
+				Title:           "Probe qishui-go",
+				Origin:          agentsvc.SubagentOriginProviderNative,
+				Status:          agentsvc.SubagentStatusCompleted,
+				Model:           "mistral/deepseek-v4-1-flash-1017",
+				Result:          "go vet ./... exited with 0",
+				StartedAtMs:     now - 3000,
+				CompletedAtMs:   now - 1000,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sideChat, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{
+				ParentSessionID: parent.ID,
+				Title:           "Side note check",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.applyAgentIndex(snap)
+
+			psv := a.agent.ensureSessionView(parent.ID)
+			psv.hydrated = true
+			psv.items = []*agentRenderItem{
+				{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", Text: "随便派个子代理我看看"},
+				{
+					ID: "subagent:th-probe", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentsvc.SubagentStatusCompleted,
+					DurationMs: 1000, Text: "go vet ./... exited with 0",
+					Subagents: []agentsvc.SubagentStateMeta{{
+						SubagentID: subProbe.SubagentID, SessionID: subProbe.ID, ThreadID: "th-probe",
+						Title: "Probe qishui-go", Origin: agentsvc.SubagentOriginProviderNative,
+						Model: "mistral/deepseek-v4-1-flash-1017", Status: agentsvc.SubagentStatusCompleted,
+					}},
+				},
+			}
+			for _, it := range psv.items {
+				psv.indexRenderItem(it)
+			}
+			psv.contentSeq++
+
+			ssv := a.agent.ensureSessionView(subProbe.ID)
+			ssv.hydrated = true
+			ssv.items = []*agentRenderItem{
+				{ID: "sa-a1", TurnID: "t-sa", Kind: "assistant", Completed: true, Status: "completed", Text: "go vet ./... exited with 0"},
+			}
+			for _, it := range ssv.items {
+				ssv.indexRenderItem(it)
+			}
+			ssv.contentSeq++
+
+			tt := testpreview.NewTester(t, a.view, 1360, 840)
+			tt.SetScale(2)
+			tt.SetVibrancy(cfg.material == 0)
+			tt.SetPreferences(ui.Preferences{NoHover: true, ReduceMotion: true, TextScale: 1})
+			tt.SetTitleBar(ui.TitleBar{Height: 38, Left: 74, Bottom: 38})
+			a.bindActivePaneToSession(parent.ID)
+			tt.Frame()
+
+			wl := a.ensureLayout()
+			parentBlockID := wl.activeWindow().FocusedBlockID
+			compID := a.agentOpenSubagentPane(subProbe.ID, parentBlockID)
+			if compID == "" {
+				t.Fatal("failed to open subagent companion pane")
+			}
+			tt.Frame()
+			tt.Frame()
+
+			if tt.FramePending() {
+				t.Fatalf("%s: expected 0 pending frames when settled with ReduceMotion", cfg.name)
+			}
+			if dir != "" {
+				writeRender(t, dir, cfg.snapName, tt)
+			}
+
+			leftClose, ok := tt.AccessByRole(ui.RoleButton, a.msg().LayoutClosePane())
+			if !ok {
+				t.Fatalf("%s: missing left pane close button", cfg.name)
+			}
+			rightClose, ok := tt.AccessByRole(ui.RoleButton, a.msg().MenuClosePane())
+			if !ok {
+				t.Fatalf("%s: missing right companion close button", cfg.name)
+			}
+			leftCloseCenterY := leftClose.Bounds.Y + leftClose.Bounds.H/2
+			rightCloseCenterY := rightClose.Bounds.Y + rightClose.Bounds.H/2
+			if math.Abs(float64(leftCloseCenterY-rightCloseCenterY)) > 0.5 {
+				t.Fatalf("%s: close buttons misaligned vertically: leftY=%.2f rightY=%.2f", cfg.name, leftCloseCenterY, rightCloseCenterY)
+			}
+
+			badgeR, ok := tt.Find(a.msg().AgentSubagentLabel())
+			if !ok {
+				t.Fatalf("%s: missing Subagent badge", cfg.name)
+			}
+			if badgeR.Y >= 16 {
+				t.Fatalf("%s: Subagent badge pushed down (likely 10pt spacer returned): Y=%.2f", cfg.name, badgeR.Y)
+			}
+			badgeCenterY := badgeR.Y + badgeR.H/2
+			if math.Abs(float64(badgeCenterY-leftCloseCenterY)) > 1.5 {
+				t.Fatalf("%s: Subagent badge not centered on top header line: badgeY=%.2f hdrCenterY=%.2f", cfg.name, badgeCenterY, leftCloseCenterY)
+			}
+
+			if !tt.HasText("Probe qishui-go") {
+				t.Fatalf("%s: expected full subagent title \"Probe qishui-go\" preserved next to long model slug, texts=%v", cfg.name, tt.Texts())
+			}
+
+			// In Glass single-tab mode, verify the strip above the Subagent badge has no horizontal top border line.
+			if cfg.material == 0 {
+				img := tt.Image()
+				compBlk := wl.Blocks[compID]
+				midX := int((compBlk.lastBounds.X + compBlk.lastBounds.W*0.5) * 2)
+				maxY := int(badgeR.Y*2) - 2
+				if maxY > 3 {
+					base := img.RGBAAt(midX, 2)
+					for py := 3; py <= maxY; py++ {
+						px := img.RGBAAt(midX, py)
+						dr := int(px.R) - int(base.R)
+						dg := int(px.G) - int(base.G)
+						db := int(px.B) - int(base.B)
+						if dr < 0 {
+							dr = -dr
+						}
+						if dg < 0 {
+							dg = -dg
+						}
+						if db < 0 {
+							db = -db
+						}
+						if max(dr, max(dg, db)) > 3 {
+							t.Fatalf("%s: unexpected border/stroke above Subagent header at (%d,%d): px=%v base=%v", cfg.name, midX, py, px, base)
+						}
+					}
+				}
+			}
+
+			// Switch companion pane to single SideChat and verify top alignment.
+			if err := tt.Click(a.msg().MenuClosePane()); err != nil {
+				t.Fatalf("%s: close subagent split: %v", cfg.name, err)
+			}
+			tt.Frame()
+			sideCompID := a.agentOpenSideChatPane(sideChat.ID, parentBlockID)
+			if sideCompID == "" {
+				t.Fatalf("%s: failed to open side chat pane", cfg.name)
+			}
+			tt.Frame()
+			tt.Frame()
+
+			sideBadgeR, ok := tt.Find(a.msg().AgentSideChatFleeting())
+			if !ok {
+				t.Fatalf("%s: missing Side chat badge", cfg.name)
+			}
+			if sideBadgeR.Y >= 16 {
+				t.Fatalf("%s: Side chat badge pushed down: Y=%.2f", cfg.name, sideBadgeR.Y)
+			}
+			sideClose, ok := tt.AccessByRole(ui.RoleButton, a.msg().MenuClosePane())
+			if !ok {
+				t.Fatalf("%s: missing Side chat close button", cfg.name)
+			}
+			leftClose, _ = tt.AccessByRole(ui.RoleButton, a.msg().LayoutClosePane())
+			if math.Abs(float64((leftClose.Bounds.Y+leftClose.Bounds.H/2)-(sideClose.Bounds.Y+sideClose.Bounds.H/2))) > 0.5 {
+				t.Fatalf("%s: side chat close button misaligned: left=%+v right=%+v", cfg.name, leftClose.Bounds, sideClose.Bounds)
+			}
+
+			// Re-open subagent, collapse sidebar, zoom companion pane -> clears traffic lights & offers Restore.
+			compID = a.agentOpenSubagentPane(subProbe.ID, parentBlockID)
+			a.collapsed = true
+			wl.toggleZoom(compID)
+			tt.Frame()
+			tt.Frame()
+
+			zoomBadgeR, ok := tt.Find(a.msg().AgentSubagentLabel())
+			if !ok {
+				t.Fatalf("%s: missing Subagent badge while zoomed", cfg.name)
+			}
+			if zoomBadgeR.X < 74+8 {
+				t.Fatalf("%s: zoomed Subagent badge X=%.2f overlaps macOS traffic lights (< 82)", cfg.name, zoomBadgeR.X)
+			}
+			restoreBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().LayoutUnzoom())
+			if !ok {
+				t.Fatalf("%s: missing Restore (unzoom) button on zoomed companion pane", cfg.name)
+			}
+			tt.ClickAt(restoreBtn.Bounds.X+restoreBtn.Bounds.W/2, restoreBtn.Bounds.Y+restoreBtn.Bounds.H/2)
+			tt.Frame()
+			if wl.activeWindow().ZoomedBlockID != "" || len(wl.Blocks) != 2 {
+				t.Fatalf("%s: Restore did not unzoom back to 2-pane split: zoomed=%q blocks=%d", cfg.name, wl.activeWindow().ZoomedBlockID, len(wl.Blocks))
+			}
+
+			// Floating single companion pane omits duplicate inner MenuClosePane button.
+			floatID := a.floatBlockToNewLayer(wl, wl.Blocks[compID])
+			if floatID == "" {
+				t.Fatalf("%s: failed to float companion pane", cfg.name)
+			}
+			wl.Blocks[floatID].SessionID = subProbe.ID
+			wl.Blocks[floatID].Companion = true
+			wl.closeBlock(compID)
+			tt.Frame()
+			tt.Frame()
+			if openParentBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSubagentOpenParent()); !ok {
+				t.Fatalf("%s: floating single companion pane lost Open parent action", cfg.name)
+			} else if badgeFloatR, ok := tt.Find(a.msg().AgentSubagentLabel()); !ok {
+				t.Fatalf("%s: floating single companion pane lost Subagent badge", cfg.name)
+			} else if math.Abs(float64((openParentBtn.Bounds.Y+openParentBtn.Bounds.H/2)-(badgeFloatR.Y+badgeFloatR.H/2))) > 2.0 {
+				t.Fatalf("%s: floating companion header Open parent not aligned with Subagent badge: btn=%+v badge=%+v", cfg.name, openParentBtn.Bounds, badgeFloatR)
+			}
+			if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().MenuClosePane()); ok {
+				t.Fatalf("%s: floating single companion pane rendered duplicate inner close button", cfg.name)
+			}
+		})
+	}
+}
+
+func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	tmp := t.TempDir()
+	childRollout := filepath.Join(tmp, "rollout-child-v2.jsonl")
+	childRolloutContent := strings.Join([]string{
+		`{"timestamp":"2026-11-18T18:49:41.000Z","type":"turn_context","payload":{"turn_id":"turn-child-1"}}`,
+		`{"timestamp":"2026-11-18T18:49:41.725Z","type":"response_item","payload":{"type":"agent_message","id":"amsg-child-1","author":"/root","recipient":"/root/probe_check","content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/probe_check\nSender: /root\nPayload:\nInspect qishui-go and report exit code."}],"internal_chat_message_metadata_passthrough":{"turn_id":"turn-child-1","create_time":1795027781.725}}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(childRollout, []byte(childRolloutContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	h := newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/read", "thread/resume":
+			// Mimic Codex multi-agent V2: child turns omit UserMessageThreadItem and
+			// carry only assistant/command items alongside Thread.Path rollout.
+			body := fmt.Sprintf(`{"thread":{"id":"th-probe-ui","projectId":null,"sessionId":"sess-wire-probe","cliVersion":"0.156.0","createdAt":1795027780,"updatedAt":1795027787,"cwd":%q,"path":%q,"model":"mistral/deepseek-v4-1-flash-1017","modelProvider":"openai","preview":"","source":"exec","ephemeral":false,"status":{"type":"idle"},"turns":[{"id":"turn-child-1","status":"completed","startedAt":1795027781,"items":[{"type":"commandExecution","id":"cmd-1","command":"go vet ./...","commandActions":[],"cwd":%q,"status":"completed","aggregatedOutput":"EXIT=0\n"},{"type":"agentMessage","id":"msg-1","text":"Audited routes cleanly.","phase":"final_answer"}]}]}}`, tmp, childRollout, tmp)
+			return protocol.Response{ID: req.ID, Result: []byte(body)}, nil
+		}
+		return protocol.Response{ID: req.ID, Result: []byte(`{}`)}, nil
+	})
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("V2InputProj", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := h.svc.CreateSession(proj.ID, "Parent Session", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	subProbe, _, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: parent.ID,
+		ParentThreadID:  "th-parent-ui",
+		ParentTurnID:    "turn-p-1",
+		ThreadID:        "th-probe-ui",
+		SubagentID:      "codex:th-probe-ui",
+		AgentPath:       "/root/probe_check",
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusCompleted,
+		Model:           "mistral/deepseek-v4-1-flash-1017",
+		Result:          "Audited routes cleanly.",
+		StartedAtMs:     now - 5000,
+		CompletedAtMs:   now - 1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	subActive, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
+		ParentSessionID: parent.ID,
+		ParentThreadID:  "th-parent-ui",
+		ParentTurnID:    "turn-p-1",
+		ThreadID:        "th-active-ui",
+		SubagentID:      "codex:th-active-ui",
+		AgentPath:       "/root/active_worker",
+		Origin:          agentsvc.SubagentOriginProviderNative,
+		Status:          agentsvc.SubagentStatusRunning,
+		Model:           "gpt-5.4-mini",
+		Prompt:          "Check API health endpoints carefully.",
+		StartedAtMs:     now - 2000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	a.bindActivePaneToSession(parent.ID)
+	tt.Frame()
+
+	// Verify active subagent row shows its prompt preview before progress/result arrives.
+	psv := a.agent.ensureSessionView(parent.ID)
+	psv.hydrated = true
+	psv.items = []*agentRenderItem{{
+		ID: "subagent:th-active-ui", TurnID: "turn-p-1", Kind: "subagent", Status: agentsvc.SubagentStatusRunning,
+		Subagents: []agentsvc.SubagentStateMeta{{
+			SubagentID: "codex:th-active-ui", SessionID: subActive.ID, ThreadID: "th-active-ui",
+			AgentPath: "/root/active_worker", Title: "Active Worker", Status: agentsvc.SubagentStatusRunning,
+			Message: "Check API health endpoints carefully.",
+		}},
+	}}
+	psv.indexRenderItem(psv.items[0])
+	psv.contentSeq++
+	tt.Frame()
+	if !hasTextFragment(tt, "Check API health endpoints") {
+		t.Fatalf("expected active subagent card to display assigned prompt preview, texts=%v", tt.Texts())
+	}
+
+	// Open completed V2 subagent companion pane and hydrate from Service (rollout -> user turn item).
+	wl := a.ensureLayout()
+	parentBlkID := wl.activeWindow().FocusedBlockID
+	compID := a.agentOpenSubagentPane(subProbe.ID, parentBlkID)
+	if compID == "" {
+		t.Fatal("failed to open V2 subagent companion pane")
+	}
+	hyd, err := h.svc.HydrateSession(t.Context(), subProbe.ID)
+	if err != nil {
+		t.Fatalf("HydrateSession V2 subagent: %v", err)
+	}
+	a.applyAgentHydrateResult(hyd)
+	tt.Frame()
+	tt.Frame()
+
+	promptLoc, okPrompt := tt.Find("Inspect qishui-go and report exit code.")
+	if !okPrompt {
+		t.Fatalf("expected subagent input prompt rendered in companion pane, texts=%v", tt.Texts())
+	}
+	replyLoc, okReply := tt.Find("Audited routes cleanly.")
+	if !okReply {
+		t.Fatalf("expected subagent output rendered in companion pane, texts=%v", tt.Texts())
+	}
+	if promptLoc.Y >= replyLoc.Y {
+		t.Fatalf("expected subagent input prompt (Y=%.1f) above reply output (Y=%.1f)", promptLoc.Y, replyLoc.Y)
+	}
+	if hasTextFragment(tt, "Message Type: NEW_TASK") {
+		t.Fatalf("envelope metadata leaked into rendered subagent prompt, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopyUserMessage()); !ok {
+		t.Fatal("expected Copy message button on subagent input bubble")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentTurnRollbackAction()); ok {
+		t.Fatal("subagent input bubble should not expose interactive Rollback action")
+	}
+
+	// Verify out-of-order live followup turn item insertion puts user input above commentary/assistant.
+	ssv := a.agent.ensureSessionView(subProbe.ID)
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ThreadID, TurnID: "turn-child-2",
+		ItemID: "msg-live-2", Status: "completed",
+		Item: &agentsvc.TurnItem{ID: "msg-live-2", Kind: "assistant", Text: "Followup done."},
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ThreadID, TurnID: "turn-child-2",
+		ItemID: "amsg-live-2", Status: "completed", Text: "Check tests too.",
+		Item: &agentsvc.TurnItem{ID: "amsg-live-2", Kind: "user", Text: "Check tests too.", StartedAtMs: now},
+	})
+	tt.Frame()
+	var turn2Kinds []string
+	for _, it := range ssv.items {
+		if it.TurnID == "turn-child-2" {
+			turn2Kinds = append(turn2Kinds, it.Kind)
+		}
+	}
+	if len(turn2Kinds) != 2 || turn2Kinds[0] != "user" || turn2Kinds[1] != "assistant" {
+		t.Fatalf("expected out-of-order user item inserted before assistant, got kinds=%v", turn2Kinds)
+	}
+}

@@ -1,0 +1,1145 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"kong/locales"
+)
+
+type antigravitySettingsFormState struct {
+	inited      bool
+	lastSynced  agentsvc.AntigravityAuthConfig
+	authMethod  string
+	apiKeyDraft string
+	gcpProject  string
+	gcpLocation string
+	callbackURL string
+	busy        bool
+	feedbackErr string
+}
+
+func (a *app) canSwitchPaneEngine(blk *UIBlock) bool {
+	if blk == nil || blk.SessionID == "" {
+		return true
+	}
+	sess, ok := a.agentFindSession(blk.SessionID)
+	if !ok {
+		return true
+	}
+	if sess.IsHiddenChild() || sess.IsCreation() || sess.Status == "running" {
+		return false
+	}
+	return sess.MessageCount == 0 && strings.TrimSpace(sess.ThreadID) == ""
+}
+
+func (a *app) effectivePaneEngine(blk *UIBlock, pv *agentPaneView) string {
+	if blk != nil && blk.SessionID != "" {
+		if sess, ok := a.agentFindSession(blk.SessionID); ok {
+			if !a.canSwitchPaneEngine(blk) {
+				return agentsvc.NormalizeEngine(sess.Engine)
+			}
+			if pv != nil && strings.TrimSpace(pv.engineOverride) != "" {
+				return agentsvc.NormalizeEngine(pv.engineOverride)
+			}
+			return agentsvc.NormalizeEngine(sess.Engine)
+		}
+	}
+	if pv != nil && strings.TrimSpace(pv.engineOverride) != "" {
+		return agentsvc.NormalizeEngine(pv.engineOverride)
+	}
+	sid := a.blockWorkspaceServerID(blk)
+	if sid == localServerID {
+		if a.agent.daemonLoaded && a.agent.daemon.CodexPath == "" {
+			if agySt, ok := a.antigravityStatusForServer(localServerID); ok && agySt.Installed {
+				return agentsvc.EngineAntigravity
+			}
+		}
+	}
+	return agentsvc.EngineCodex
+}
+
+func (a *app) switchPaneEngine(blk *UIBlock, pv *agentPaneView, targetEngine string) {
+	if pv == nil || !a.canSwitchPaneEngine(blk) {
+		return
+	}
+	norm := agentsvc.NormalizeEngine(targetEngine)
+	cur := a.effectivePaneEngine(blk, pv)
+	if norm == cur && strings.TrimSpace(pv.engineOverride) == norm {
+		return
+	}
+	pv.engineOverride = norm
+	pv.modelOverride = ""
+	pv.effortOverride = ""
+	pv.modelPickerQuery = ""
+	if norm == agentsvc.EngineAntigravity && pv.fastMode {
+		a.agentSetPaneFastMode(pv, false)
+	}
+	if blk != nil && blk.SessionID != "" {
+		if sess, ok := a.agentFindSession(blk.SessionID); ok && agentsvc.NormalizeEngine(sess.Engine) != norm {
+			oldID := blk.SessionID
+			if sess.ProjectID != "" {
+				pv.targetProjectID = sess.ProjectID
+			}
+			blk.SessionID = ""
+			a.agentDeleteSession(oldID)
+		}
+	}
+	a.agentRememberComposerSelection(blk, pv)
+	a.invalidateAllWindows()
+}
+
+func (a *app) antigravityModelsForServer(serverID string) []agentsvc.ModelOption {
+	if st, ok := a.antigravityStatusForServer(serverID); ok && len(st.Models) > 0 {
+		return st.Models
+	}
+	return []agentsvc.ModelOption{
+		{
+			ID:                     "gemini-4-carbon",
+			Model:                  "gemini-4-carbon",
+			DisplayName:            "Gemini 4 Carbon",
+			IsDefault:              true,
+			DefaultReasoningEffort: "high",
+			SupportedEfforts:       []string{"low", "medium", "high"},
+			InputModalities:        []string{"text", "image"},
+		},
+		{
+			ID:                     "gemini-4-argon",
+			Model:                  "gemini-4-argon",
+			DisplayName:            "Gemini 4 Argon",
+			DefaultReasoningEffort: "high",
+			SupportedEfforts:       []string{"low", "medium", "high"},
+			InputModalities:        []string{"text", "image"},
+		},
+		{
+			ID:                     "gemini-4-hydrogen",
+			Model:                  "gemini-4-hydrogen",
+			DisplayName:            "Gemini 4 Hydrogen",
+			DefaultReasoningEffort: "medium",
+			SupportedEfforts:       []string{"low", "medium", "high"},
+			InputModalities:        []string{"text", "image"},
+		},
+		{
+			ID:                     "gemini-3.8-flash",
+			Model:                  "gemini-3.8-flash",
+			DisplayName:            "Gemini 3.8 Flash",
+			DefaultReasoningEffort: "medium",
+			SupportedEfforts:       []string{"low", "medium", "high"},
+			InputModalities:        []string{"text", "image"},
+		},
+		{
+			ID:              "claude-opus-5-5",
+			Model:           "claude-opus-5-5",
+			DisplayName:     "Claude Opus 5.5",
+			InputModalities: []string{"text", "image"},
+		},
+		{
+			ID:              "claude-sonnet-4-6",
+			Model:           "claude-sonnet-4-6",
+			DisplayName:     "Claude Sonnet 4.6",
+			InputModalities: []string{"text", "image"},
+		},
+	}
+}
+
+func (a *app) modelsForEngine(serverID, engine string) []agentsvc.ModelOption {
+	if agentsvc.NormalizeEngine(engine) == agentsvc.EngineAntigravity {
+		return a.antigravityModelsForServer(serverID)
+	}
+	return a.agent.daemon.Models
+}
+
+func (a *app) modelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []selectOption {
+	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+		return a.agentModelSelectOptions(tx)
+	}
+	models := a.antigravityModelsForServer(serverID)
+	opts := []selectOption{{Value: "", Label: tx.AgentModelDefault()}}
+	for _, m := range models {
+		name := strings.TrimSpace(m.DisplayName)
+		if name == "" {
+			name = m.Model
+		}
+		opts = append(opts, selectOption{Value: m.Model, Label: name})
+	}
+	return opts
+}
+
+func (a *app) modelOptionForEngine(serverID, engine, modelID string) (agentsvc.ModelOption, bool) {
+	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+		return a.agentModelOption(modelID)
+	}
+	models := a.antigravityModelsForServer(serverID)
+	if len(models) == 0 {
+		return agentsvc.ModelOption{}, false
+	}
+	if strings.TrimSpace(modelID) == "" {
+		for _, m := range models {
+			if m.IsDefault {
+				return m, true
+			}
+		}
+		return models[0], true
+	}
+	for _, m := range models {
+		if m.Model == modelID || m.ID == modelID {
+			return m, true
+		}
+	}
+	return agentsvc.ModelOption{}, false
+}
+
+func (a *app) defaultEffortForEngineModel(serverID, engine, modelID string) string {
+	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+		return a.agentDefaultEffortForModel(modelID)
+	}
+	if m, ok := a.modelOptionForEngine(serverID, engine, modelID); ok {
+		if strings.TrimSpace(m.DefaultReasoningEffort) != "" {
+			return strings.TrimSpace(m.DefaultReasoningEffort)
+		}
+		if len(m.SupportedEfforts) > 0 {
+			return m.SupportedEfforts[0]
+		}
+		return ""
+	}
+	return "medium"
+}
+
+func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []selectOption {
+	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+		return a.agentEffortSelectOptions(tx, modelID)
+	}
+	m, ok := a.modelOptionForEngine(serverID, engine, modelID)
+	if !ok || len(m.SupportedEfforts) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(m.SupportedEfforts))
+	out := make([]selectOption, 0, len(m.SupportedEfforts))
+	for _, raw := range m.SupportedEfforts {
+		e := strings.TrimSpace(raw)
+		if e == "" || seen[e] {
+			continue
+		}
+		seen[e] = true
+		out = append(out, selectOption{Value: e, Label: agentEffortLabel(tx, e)})
+	}
+	return out
+}
+
+func (a *app) modelModalitiesForEngine(serverID, engine, modelID string) []string {
+	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+		return a.agentModelModalities(modelID)
+	}
+	if m, ok := a.modelOptionForEngine(serverID, engine, modelID); ok && len(m.InputModalities) > 0 {
+		return m.InputModalities
+	}
+	return []string{"text", "image"}
+}
+
+func (a *app) modelSupportsFastForEngine(serverID, engine, modelID string) bool {
+	if agentsvc.NormalizeEngine(engine) == agentsvc.EngineAntigravity {
+		return false
+	}
+	if m, ok := a.modelOptionForEngine(serverID, engine, modelID); ok {
+		return m.SupportsFast()
+	}
+	return true
+}
+
+func (a *app) openSettingsCategory(catID string) {
+	for i, cat := range settingsCategories {
+		if cat.id == catID {
+			a.settings.selected = i
+			a.settings.subpage = ""
+			break
+		}
+	}
+	a.openSettings()
+}
+
+func (a *app) runAntigravityAuthRPCForServer(serverID, method string, payload any, timeout time.Duration) {
+	sid := normalizeServerID(serverID)
+	a.agent.agySettings.busy = true
+	a.agent.agySettings.feedbackErr = ""
+	a.invalidateAllWindows()
+
+	if a.agentUseLocalFallback(sid) {
+		svc := a.ensureLocalAgentSvc()
+		if svc == nil {
+			a.agent.agySettings.busy = false
+			a.invalidateAllWindows()
+			return
+		}
+		run := func() {
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			var (
+				st  agentsvc.AntigravityStatus
+				err error
+			)
+			switch method {
+			case "antigravity.auth.configure":
+				cfg, _ := payload.(agentsvc.AntigravityAuthConfig)
+				st, err = svc.ConfigureAntigravityAuth(ctx, cfg)
+			case "antigravity.auth.login":
+				st, err = svc.StartAntigravityLogin(ctx)
+			case "antigravity.auth.callback":
+				in, _ := payload.(map[string]any)
+				cb, _ := in["callback_url"].(string)
+				st, err = svc.SubmitAntigravityAuthCallback(ctx, cb)
+			case "antigravity.auth.cancel":
+				st, err = svc.CancelAntigravityLogin(ctx)
+			case "antigravity.auth.logout":
+				st, err = svc.LogoutAntigravity(ctx)
+			case "antigravity.models.refresh":
+				st, err = svc.RefreshAntigravityModels(ctx)
+			}
+			finish := func() {
+				a.agent.agySettings.busy = false
+				if err != nil {
+					a.agent.agySettings.feedbackErr = err.Error()
+				} else {
+					a.agent.agySettings.feedbackErr = ""
+					a.agent.agySettings.callbackURL = ""
+				}
+				a.applyAntigravityStatus(sid, st)
+				a.invalidateAllWindows()
+			}
+			if a.runtimeReady {
+				mygo.RunOnMain(finish)
+			} else {
+				finish()
+			}
+		}
+		if a.runtimeReady {
+			go run()
+		} else {
+			run()
+		}
+		return
+	}
+
+	client := a.serverClientFor(sid)
+	if client == nil {
+		a.agent.agySettings.busy = false
+		a.invalidateAllWindows()
+		return
+	}
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		var st agentsvc.AntigravityStatus
+		_, err := client.Call(ctx, method, payload, &st)
+		apply := func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			a.agent.agySettings.busy = false
+			if err != nil {
+				a.agent.agySettings.feedbackErr = err.Error()
+			} else {
+				a.agent.agySettings.feedbackErr = ""
+				a.agent.agySettings.callbackURL = ""
+				a.applyAntigravityStatus(sid, st)
+			}
+			a.invalidateAllWindows()
+		}
+		if a.runtimeReady {
+			mygo.RunOnMain(apply)
+		} else {
+			apply()
+		}
+	}()
+}
+
+func (a *app) antigravitySyncExternalThreads(projectID string, done func(imported int, err error)) {
+	finish := func(imported int, err error) {
+		if done != nil {
+			done(imported, err)
+		}
+	}
+	opKey := agentPendingOpKey(agentPendingSync, projectID)
+	if opKey != "" && !a.beginAgentPendingOp(opKey, agentSyncOpTimeout, "") {
+		finish(0, errors.New(a.msg().HistoryImportBusy()))
+		return
+	}
+	complete := func(imported int, err error) {
+		a.finishAgentPendingOp(opKey)
+		finish(imported, err)
+	}
+	sid := localServerID
+	if projectID != "" {
+		sid, _ = splitServerEntityID(projectID)
+	}
+	if a.agentUseLocalFallback(sid) {
+		if svc := a.ensureLocalAgentSvc(); svc != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
+				defer cancel()
+				imported, snap, err := svc.SyncExternalAntigravityThreads(ctx, projectID, true)
+				a.agentRunOnMain(func() {
+					if err == nil {
+						a.recordLocalAgentIndex(snap)
+						a.invalidateAllWindows()
+					}
+					complete(imported, err)
+				})
+			}()
+			return
+		}
+		complete(0, errors.New(a.msg().HistoryImportServiceUnavailable()))
+		return
+	}
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
+		defer cancel()
+		var out struct {
+			Imported int                    `json:"imported"`
+			Index    agentsvc.IndexSnapshot `json:"index"`
+		}
+		_, err := a.callAgentRPC(ctx, sid, "antigravity.session.sync_external", map[string]any{
+			"project_id":       projectID,
+			"include_archived": true,
+		}, &out)
+		a.agentRunOnMain(func() {
+			if err != nil {
+				complete(0, err)
+				return
+			}
+			if a.serverGenFor(sid) == gen {
+				a.recordServerAgentIndex(sid, out.Index)
+				a.invalidateAllWindows()
+			}
+			complete(out.Imported, nil)
+		})
+	}()
+}
+
+const composerScopeFavorites = "favorites"
+
+type composerAgentSpec struct {
+	ID        string
+	Label     string
+	Icon      iconRef
+	Installed bool
+}
+
+type composerModelRowItem struct {
+	Engine      string
+	AgentLabel  string
+	AgentIcon   iconRef
+	Value       string
+	Label       string
+	Modalities  []string
+	ShowAgent   bool
+	LockedOther bool
+}
+
+func engineBrandIcon(engine string) iconRef {
+	switch normalizeFavoriteAgentID(engine) {
+	case agentsvc.EngineAntigravity:
+		return antigravityBrandIcon
+	case "claudecode", "claude":
+		return claudeCodeBrandIcon
+	case "pi":
+		return piBrandIcon
+	case "opencode":
+		return openCodeBrandIcon
+	case "cursor":
+		return cursorBrandIcon
+	case "grok":
+		return grokBrandIcon
+	default:
+		return codexBrandIcon
+	}
+}
+
+func (a *app) engineDisplayLabel(tx locales.Messages, engine string) string {
+	switch normalizeFavoriteAgentID(engine) {
+	case agentsvc.EngineAntigravity:
+		return tx.ComposerEngineAntigravity()
+	case "claudecode", "claude":
+		return "Claude Code"
+	case "pi":
+		return "Pi"
+	case "opencode":
+		return "OpenCode"
+	case "cursor":
+		return "Cursor"
+	case "grok":
+		return "Grok"
+	default:
+		return tx.ComposerEngineCodex()
+	}
+}
+
+// availableComposerAgents returns the ordered catalog of interactive coding agents
+// integrated into the Composer picker. Adding future agents only appends to this list.
+func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []composerAgentSpec {
+	sid := normalizeServerID(serverID)
+	codexInstalled := true
+	if sid == localServerID && a.agent.daemonLoaded {
+		codexInstalled = strings.TrimSpace(a.agent.daemon.CodexPath) != ""
+	}
+	agyInstalled := false
+	if agySt, ok := a.antigravityStatusForServer(sid); ok {
+		agyInstalled = agySt.Installed
+	}
+	return []composerAgentSpec{
+		{
+			ID:        agentsvc.EngineCodex,
+			Label:     tx.ComposerEngineCodex(),
+			Icon:      codexBrandIcon,
+			Installed: codexInstalled,
+		},
+		{
+			ID:        agentsvc.EngineAntigravity,
+			Label:     tx.ComposerEngineAntigravity(),
+			Icon:      antigravityBrandIcon,
+			Installed: agyInstalled,
+		},
+	}
+}
+
+func (a *app) selectComposerEngineAndModel(
+	tx locales.Messages, blk *UIBlock, pv *agentPaneView, serverID, targetEngine, modelVal string, closePopover bool,
+) {
+	if pv == nil {
+		return
+	}
+	normEngine := agentsvc.NormalizeEngine(targetEngine)
+	curEngine := a.effectivePaneEngine(blk, pv)
+	if normEngine != curEngine {
+		if !a.canSwitchPaneEngine(blk) {
+			return
+		}
+		pv.engineOverride = normEngine
+		if normEngine == agentsvc.EngineAntigravity && pv.fastMode {
+			a.agentSetPaneFastMode(pv, false)
+		}
+		if blk != nil && blk.SessionID != "" {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && agentsvc.NormalizeEngine(sess.Engine) != normEngine {
+				oldID := blk.SessionID
+				if sess.ProjectID != "" {
+					pv.targetProjectID = sess.ProjectID
+				}
+				blk.SessionID = ""
+				a.agentDeleteSession(oldID)
+			}
+		}
+	} else if a.canSwitchPaneEngine(blk) {
+		pv.engineOverride = normEngine
+	}
+
+	pv.modelOverride = modelVal
+	if pv.effortOverride != "" {
+		valid := false
+		for _, opt := range a.effortSelectOptionsForEngine(tx, serverID, normEngine, modelVal) {
+			if opt.Value == pv.effortOverride {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			pv.effortOverride = ""
+		}
+	}
+	a.agentRememberComposerSelection(blk, pv)
+	pv.modelPickerQuery = ""
+	pv.modelListOpen = false
+	if closePopover {
+		pv.modelPickerOpen = false
+	}
+	a.invalidateAllWindows()
+}
+
+func (a *app) favoriteComposerModelRows(
+	tx locales.Messages, serverID string, canSwitch bool, activeEngine string,
+) []composerModelRowItem {
+	agents := a.availableComposerAgents(tx, serverID)
+	knownAgent := make(map[string]composerAgentSpec, len(agents))
+	for _, ag := range agents {
+		knownAgent[ag.ID] = ag
+	}
+
+	var selectable []composerModelRowItem
+	var locked []composerModelRowItem
+	seen := make(map[string]bool)
+
+	for _, raw := range a.prefs.Interface.FavoriteModels {
+		eng, slug, ok := parseFavoriteModelEntry(raw)
+		if !ok {
+			continue
+		}
+		ag, supported := knownAgent[eng]
+		if !supported {
+			continue
+		}
+		dedupKey := eng + ":" + strings.ToLower(slug)
+		if seen[dedupKey] {
+			continue
+		}
+		seen[dedupKey] = true
+
+		label := slug
+		if slug == "" {
+			label = tx.AgentModelDefault()
+		}
+		for _, opt := range a.modelSelectOptionsForEngine(tx, serverID, eng) {
+			if strings.EqualFold(opt.Value, slug) {
+				slug = opt.Value
+				label = opt.Label
+				break
+			}
+		}
+		isLocked := !canSwitch && eng != activeEngine
+		row := composerModelRowItem{
+			Engine:      eng,
+			AgentLabel:  ag.Label,
+			AgentIcon:   ag.Icon,
+			Value:       slug,
+			Label:       label,
+			Modalities:  a.modelModalitiesForEngine(serverID, eng, slug),
+			ShowAgent:   true,
+			LockedOther: isLocked,
+		}
+		if isLocked {
+			locked = append(locked, row)
+		} else {
+			selectable = append(selectable, row)
+		}
+	}
+	return append(selectable, locked...)
+}
+
+func (a *app) agentComposerModelRows(tx locales.Messages, serverID, engine string) []composerModelRowItem {
+	normEngine := agentsvc.NormalizeEngine(engine)
+	agLabel := a.engineDisplayLabel(tx, normEngine)
+	agIcon := engineBrandIcon(normEngine)
+	opts := a.modelSelectOptionsForEngine(tx, serverID, normEngine)
+	rows := make([]composerModelRowItem, 0, len(opts))
+	for _, opt := range opts {
+		rows = append(rows, composerModelRowItem{
+			Engine:     normEngine,
+			AgentLabel: agLabel,
+			AgentIcon:  agIcon,
+			Value:      opt.Value,
+			Label:      opt.Label,
+			Modalities: a.modelModalitiesForEngine(serverID, normEngine, opt.Value),
+		})
+	}
+	return rows
+}
+
+func (a *app) searchComposerModelRows(
+	tx locales.Messages, serverID, query, preferredScope, activeEngine string, canSwitch bool,
+) []composerModelRowItem {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	agents := a.availableComposerAgents(tx, serverID)
+	ordered := make([]composerAgentSpec, 0, len(agents))
+	firstID := preferredScope
+	if firstID == "" || firstID == composerScopeFavorites {
+		firstID = activeEngine
+	}
+	for _, ag := range agents {
+		if ag.ID == firstID && (canSwitch || ag.ID == activeEngine) {
+			ordered = append(ordered, ag)
+		}
+	}
+	for _, ag := range agents {
+		if ag.ID != firstID && (canSwitch || ag.ID == activeEngine) {
+			ordered = append(ordered, ag)
+		}
+	}
+
+	var matches []composerModelRowItem
+	for _, ag := range ordered {
+		agMatch := strings.Contains(strings.ToLower(ag.Label), q) || strings.Contains(strings.ToLower(ag.ID), q)
+		for _, opt := range a.modelSelectOptionsForEngine(tx, serverID, ag.ID) {
+			if !agMatch &&
+				!strings.Contains(strings.ToLower(opt.Label), q) &&
+				!strings.Contains(strings.ToLower(opt.Value), q) {
+				continue
+			}
+			matches = append(matches, composerModelRowItem{
+				Engine:     ag.ID,
+				AgentLabel: ag.Label,
+				AgentIcon:  ag.Icon,
+				Value:      opt.Value,
+				Label:      opt.Label,
+				Modalities: a.modelModalitiesForEngine(serverID, ag.ID, opt.Value),
+				ShowAgent:  len(ordered) > 1,
+			})
+		}
+	}
+	return matches
+}
+
+func (a *app) renderRuntimeSetupBanners(
+	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
+	blk *UIBlock, effEngine, serverID string,
+) {
+	sid := normalizeServerID(serverID)
+	if agentsvc.NormalizeEngine(effEngine) != agentsvc.EngineAntigravity {
+		if sid == localServerID {
+			if a.agent.daemonLoaded {
+				if a.agent.daemon.CodexPath == "" {
+					a.renderCodexMissingBinaryBanner(c, p, tx)
+				} else if a.agent.daemon.Account.RequiresOpenaiAuth && !a.agent.daemon.Account.SignedIn {
+					a.renderAgentNoticeBanner(c, p, "warning", tx.CodexStatusAuthRequired())
+				}
+			}
+			if a.agent.daemonErr != "" {
+				a.renderAgentDaemonErrBanner(c, p, tx)
+			}
+		}
+		return
+	}
+
+	agySt, loaded := a.antigravityStatusForServer(sid)
+	if !loaded {
+		return
+	}
+	if !agySt.Installed && sid == localServerID {
+		a.renderAntigravityMissingBinaryBanner(c, p, tx)
+		return
+	}
+	phase := agySt.AuthState.Phase
+	if phase == agentsvc.AntigravityAuthPhaseStarting || phase == agentsvc.AntigravityAuthPhaseWaiting || phase == agentsvc.AntigravityAuthPhaseVerifying {
+		a.renderAntigravityWaitingAuthBanner(c, p, tones, tx, blk, sid, agySt)
+		return
+	}
+	if !agySt.Account.SignedIn {
+		a.renderAntigravitySignInBanner(c, p, tx, sid, agySt)
+		return
+	}
+	if agySt.Error != "" {
+		a.renderAgentNoticeBanner(c, p, "warning", displayHomeText(agySt.Error))
+	}
+}
+
+func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p uiPalette, tx locales.Messages) {
+	binSt := a.currentAntigravityBinaryState()
+	active := codexBinaryPhaseActive(binSt.Phase)
+	hasControlBackend := (a.server.client != nil && a.server.connected) || a.agent.localSvc != nil
+
+	tone := resolvePillTone("warning", p)
+	msg := tx.AgyStatusMissingBinary()
+	if active {
+		msg = msg + " · " + agyBinStatusSummary(tx, binSt)
+	} else if errMsg := agyBinErrorMessage(tx, binSt); errMsg != "" && binSt.Phase == agentsvc.BinaryPhaseFailed {
+		msg = errMsg
+	}
+
+	banner := ui.Row(c.Key("agy-missing-bin-banner")).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(10).AlignItems(ui.Center).MinWidth(0)
+	a.applyPillSurface(banner, c, p, 18, false)
+	banner.Children(func() {
+		renderPillStatusGlyph(c, "agy-missing-bin-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+
+		if binSt.Phase == agentsvc.BinaryPhaseDownloading || binSt.Phase == agentsvc.BinaryPhaseUpdating {
+			cancelBtn := ui.ButtonBase(c.Key("agy-banner-cancel-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+				Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction()).
+				Disabled(a.agent.agyBinaryReqBusy)
+			cancelBtn.Children(func() {
+				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+			cancelBtn.OnClick(a.cancelAntigravityBinaryInstallAsync)
+			return
+		}
+
+		if hasControlBackend && binSt.CanInstallManaged {
+			lbl := tx.AgyBinInstallAction()
+			if binSt.Phase == agentsvc.BinaryPhaseFailed || binSt.Phase == agentsvc.BinaryPhaseCancelled {
+				lbl = tx.CodexBinRetryAction()
+			}
+			installBtn := ui.ButtonBase(c.Key("agy-banner-install-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+				Background(p.Accent).Label(lbl).Disabled(a.agent.agyBinaryReqBusy || active)
+			installBtn.Children(func() {
+				ui.Text(c, lbl).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+			})
+			installBtn.OnClick(func() {
+				a.installAntigravityBinaryAsync(false)
+			})
+		}
+
+		settingsBtn := ui.ButtonBase(c.Key("agy-banner-settings-btn")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+			Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerSettingsAction())
+		settingsBtn.Children(func() {
+			ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+		})
+		settingsBtn.OnClick(func() {
+			a.openSettingsCategory("integrations")
+		})
+	})
+}
+
+func (a *app) renderAntigravitySignInBanner(c *ui.Context, p uiPalette, tx locales.Messages, serverID string, st agentsvc.AntigravityStatus) {
+	tone := resolvePillTone("warning", p)
+	banner := ui.Row(c.Key("agy-auth-req-banner-" + serverID)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
+	a.applyPillSurface(banner, c, p, 18, false)
+	banner.Children(func() {
+		renderPillStatusGlyph(c, "agy-auth-req-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		msg := tx.AgyStatusAuthRequired()
+		if st.AuthState.Phase == agentsvc.AntigravityAuthPhaseFailed && strings.TrimSpace(st.AuthState.Message) != "" {
+			msg = st.AuthState.Message
+		}
+		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+
+		signInBtn := ui.ButtonBase(c.Key("agy-banner-signin-btn-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+			Background(p.Accent).Label(tx.AgyBannerSignInAction()).Disabled(a.agent.agySettings.busy)
+		signInBtn.Children(func() {
+			ui.Text(c, tx.AgyBannerSignInAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+		})
+		signInBtn.OnClick(func() {
+			a.runAntigravityAuthRPCForServer(serverID, "antigravity.auth.login", nil, 15*time.Second)
+		})
+
+		settingsBtn := ui.ButtonBase(c.Key("agy-banner-auth-settings-"+serverID)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+			Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerSettingsAction())
+		settingsBtn.Children(func() {
+			ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+		})
+		settingsBtn.OnClick(func() {
+			a.openSettingsCategory("integrations")
+		})
+	})
+}
+
+func (a *app) renderAntigravityWaitingAuthBanner(
+	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
+	blk *UIBlock, serverID string, st agentsvc.AntigravityStatus,
+) {
+	services := c.Services()
+	authURL := strings.TrimSpace(st.AuthState.AuthorizationURL)
+	if authURL != "" && a.runtimeReady && a.agent.antigravityAutoOpened != authURL {
+		a.agent.antigravityAutoOpened = authURL
+		services.OpenURL(authURL)
+	}
+
+	blkKey := "draft"
+	if blk != nil && blk.ID != "" {
+		blkKey = blk.ID
+	}
+
+	card := ui.Column(c.Key("agy-waiting-auth-card-"+blkKey)).FillWidth().Padding(8, 12).Gap(8).MinWidth(0)
+	a.applyPillSurface(card, c, p, 14, false)
+	card.Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
+			renderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, a.agentMotionDisabled(c))
+			msg := tx.AgyStatusWaitingAuth()
+			if st.AuthState.Phase == agentsvc.AntigravityAuthPhaseVerifying {
+				msg = tx.AgyStatusVerifyingAuth()
+			}
+			ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+
+			if authURL != "" {
+				openBtn := ui.ButtonBase(c.Key("agy-wait-open-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+					Background(p.Accent).Label(tx.AgyBannerOpenLinkAction())
+				openBtn.Children(func() {
+					ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+				})
+				openBtn.OnClick(func() {
+					services.OpenURL(authURL)
+				})
+
+				copyBtn := ui.ButtonBase(c.Key("agy-wait-copy-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+					Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerCopyLinkAction())
+				copyBtn.Children(func() {
+					ui.Text(c, tx.AgyBannerCopyLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				})
+				copyBtn.OnClick(func() {
+					services.WriteClipboard(authURL)
+				})
+			}
+
+			cancelBtn := ui.ButtonBase(c.Key("agy-wait-cancel-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+				Background(p.Hover).Border(0.5, p.Border).Label(tx.CodexBinCancelAction())
+			cancelBtn.Children(func() {
+				ui.Text(c, tx.CodexBinCancelAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+			cancelBtn.OnClick(func() {
+				a.runAntigravityAuthRPCForServer(serverID, "antigravity.auth.cancel", nil, 10*time.Second)
+			})
+		})
+
+		if st.AuthState.Phase == agentsvc.AntigravityAuthPhaseWaiting {
+			ui.Row(c.Key("agy-wait-cb-row-"+blkKey)).FillWidth().Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				in := ui.TextInputBase(c.Key("agy-wait-cb-in-"+blkKey), &a.agent.antigravityCallbackIn).
+					Grow(1).MinWidth(0).Height(26).Padding(0, 8).Radius(7).
+					FontSize(12).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
+					Background(p.SurfaceSubtle).Border(0.5, p.Border).
+					Placeholder(tx.AgyBannerCallbackPlaceholder()).Label(tx.AgyBannerCallbackPlaceholder())
+				submitCallback := func() {
+					cb := strings.TrimSpace(a.agent.antigravityCallbackIn)
+					if cb == "" {
+						return
+					}
+					a.runAntigravityAuthRPCForServer(serverID, "antigravity.auth.callback", map[string]any{"callback_url": cb}, 15*time.Second)
+				}
+				in.OnSubmit(submitCallback)
+
+				subBtn := ui.ButtonBase(c.Key("agy-wait-cb-submit-"+blkKey)).Height(26).Padding(0, 10).Radius(7).Center().Shrink(0).
+					Background(p.Accent).Label(tx.AgyBannerSubmitCallbackAction()).
+					Disabled(strings.TrimSpace(a.agent.antigravityCallbackIn) == "" || a.agent.agySettings.busy)
+				subBtn.Children(func() {
+					ui.Text(c, tx.AgyBannerSubmitCallbackAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+				})
+				subBtn.OnClick(submitCallback)
+			})
+		}
+		if a.agent.agySettings.feedbackErr != "" {
+			ui.Text(c, displayHomeText(a.agent.agySettings.feedbackErr)).FontSize(11.5).TextColor(p.Danger)
+		}
+	})
+}
+
+func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	services := c.Services()
+	disableMotion := a.agentMotionDisabled(c)
+	st := a.agent.antigravity
+	form := &a.agent.agySettings
+
+	if !form.inited || form.lastSynced != st.AuthConfig {
+		form.inited = true
+		form.lastSynced = st.AuthConfig
+		form.authMethod = agentsvc.NormalizeAntigravityAuthMethod(st.AuthConfig.Method)
+		form.gcpProject = st.AuthConfig.GCPProject
+		form.gcpLocation = st.AuthConfig.GCPLocation
+	}
+	if form.authMethod == "" {
+		form.authMethod = agentsvc.AntigravityAuthOAuthPersonal
+	}
+
+	methodOpts := []selectOption{
+		{Value: agentsvc.AntigravityAuthOAuthPersonal, Label: tx.AgyAccountMethodPersonal()},
+		{Value: agentsvc.AntigravityAuthOAuthBusiness, Label: tx.AgyAccountMethodBusiness()},
+		{Value: agentsvc.AntigravityAuthGeminiAPIKey, Label: tx.AgyAccountMethodApiKey()},
+		{Value: agentsvc.AntigravityAuthAgentPlatform, Label: tx.AgyAccountMethodVertex()},
+	}
+
+	hasControlBackend := (a.server.client != nil && a.server.connected) || a.agent.localSvc != nil
+	busy := form.busy || a.agent.antigravityLoading
+
+	settingsHeading(c, p, tx.AgyAccountHeading())
+	settingsCard(c, card, func() {
+		settingsRow(c, p, tx.AgyAccountMethodTitle(), tx.AgyAccountMethodDesc(), func() {
+			sel := settingsSelect(c.Key("agy-account-method"), &form.authMethod, methodOpts).
+				MinWidth(210).Label(tx.AgyAccountMethodTitle()).Disabled(busy || !hasControlBackend)
+			sel.OnChange(func() {
+				a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+					Method:      form.authMethod,
+					GCPProject:  form.gcpProject,
+					GCPLocation: form.gcpLocation,
+				}, 10*time.Second)
+			})
+		})
+
+		needsKey := form.authMethod == agentsvc.AntigravityAuthGeminiAPIKey || form.authMethod == agentsvc.AntigravityAuthAgentPlatform
+		needsGCP := form.authMethod == agentsvc.AntigravityAuthOAuthBusiness || form.authMethod == agentsvc.AntigravityAuthAgentPlatform
+		needsLoc := form.authMethod == agentsvc.AntigravityAuthAgentPlatform
+
+		if needsKey {
+			settingsRule(c, p)
+			placeholder := tx.AgyAccountApiKeyPlaceholder()
+			if st.AuthConfig.HasAPIKey {
+				placeholder = tx.AgyAccountApiKeySavedPlaceholder()
+			}
+			settingsRow(c, p, tx.AgyAccountApiKeyTitle(), tx.AgyAccountApiKeyDesc(), func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					settingsTextField(c, "agy-account-api-key", &form.apiKeyDraft, tx.AgyAccountApiKeyTitle(), placeholder, 200).Password()
+					saveKeyBtn := settingsPrimaryButton(c, "agy-account-save-key", p, tx.AgyAccountSaveAction()).
+						Disabled(busy || !hasControlBackend || strings.TrimSpace(form.apiKeyDraft) == "")
+					saveKeyBtn.OnClick(func() {
+						key := strings.TrimSpace(form.apiKeyDraft)
+						form.apiKeyDraft = ""
+						a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+							Method:      form.authMethod,
+							APIKey:      key,
+							GCPProject:  form.gcpProject,
+							GCPLocation: form.gcpLocation,
+						}, 10*time.Second)
+					})
+					if st.AuthConfig.HasAPIKey {
+						clearBtn := settingsButton(c, "agy-account-clear-key", p, tx.AgyAccountClearKeyAction()).
+							Disabled(busy || !hasControlBackend)
+						clearBtn.OnClick(func() {
+							form.apiKeyDraft = ""
+							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+								Method:      form.authMethod,
+								ClearAPIKey: true,
+								GCPProject:  form.gcpProject,
+								GCPLocation: form.gcpLocation,
+							}, 10*time.Second)
+						})
+					}
+				})
+			})
+		}
+
+		if needsGCP {
+			settingsRule(c, p)
+			settingsRow(c, p, tx.AgyAccountGcpProjectTitle(), tx.AgyAccountGcpProjectDesc(), func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					settingsTextField(c, "agy-account-gcp-proj", &form.gcpProject, tx.AgyAccountGcpProjectTitle(), tx.AgyAccountGcpProjectPlaceholder(), 180)
+					if !needsLoc {
+						saveGCP := settingsButton(c, "agy-account-save-gcp", p, tx.AgyAccountSaveAction()).
+							Disabled(busy || !hasControlBackend)
+						saveGCP.OnClick(func() {
+							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+								Method:      form.authMethod,
+								GCPProject:  strings.TrimSpace(form.gcpProject),
+								GCPLocation: strings.TrimSpace(form.gcpLocation),
+							}, 10*time.Second)
+						})
+					}
+				})
+			})
+		}
+
+		if needsLoc {
+			settingsRule(c, p)
+			settingsRow(c, p, tx.AgyAccountGcpLocationTitle(), tx.AgyAccountGcpLocationDesc(), func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					settingsTextField(c, "agy-account-gcp-loc", &form.gcpLocation, tx.AgyAccountGcpLocationTitle(), tx.AgyAccountGcpLocationPlaceholder(), 150)
+					saveLoc := settingsButton(c, "agy-account-save-loc", p, tx.AgyAccountSaveAction()).
+						Disabled(busy || !hasControlBackend)
+					saveLoc.OnClick(func() {
+						a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+							Method:      form.authMethod,
+							GCPProject:  strings.TrimSpace(form.gcpProject),
+							GCPLocation: strings.TrimSpace(form.gcpLocation),
+						}, 10*time.Second)
+					})
+				})
+			})
+		}
+
+		settingsRule(c, p)
+		phase := st.AuthState.Phase
+		waiting := phase == agentsvc.AntigravityAuthPhaseStarting || phase == agentsvc.AntigravityAuthPhaseWaiting || phase == agentsvc.AntigravityAuthPhaseVerifying
+
+		var statusText string
+		var dotColor ui.Color
+		switch {
+		case waiting:
+			statusText = tx.AgyStatusWaitingAuth()
+			if phase == agentsvc.AntigravityAuthPhaseVerifying {
+				statusText = tx.AgyStatusVerifyingAuth()
+			}
+			dotColor = p.Info
+		case st.Account.SignedIn:
+			lbl := strings.TrimSpace(st.Account.AccountLabel)
+			if lbl == "" {
+				lbl = "Antigravity"
+			}
+			statusText = tx.AgyAccountSignedInFmt(lbl)
+			dotColor = p.Success
+		default:
+			statusText = tx.AgyAccountSignedOut()
+			dotColor = p.Muted.Alpha(0.55)
+		}
+
+		ui.Row(c.Key("agy-account-status-row")).Padding(10, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+				ui.Text(c, tx.AgyAccountStatusTitle()).FontSize(13.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if waiting {
+						renderPixelOrbitSpinner(c, 11, c.Theme().Dark, p, disableMotion)
+					} else {
+						renderPixelStateDot(c, 8, dotColor, dotColor.Mix(ui.Hex("#ffffff"), 0.28), false, disableMotion)
+					}
+					ui.Text(c, statusText).FontSize(11.5).TextColor(p.Muted).SingleLine().Shrink(1)
+				})
+			})
+
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				authURL := strings.TrimSpace(st.AuthState.AuthorizationURL)
+				if waiting {
+					if authURL != "" {
+						settingsPrimaryButton(c, "agy-acct-open-url", p, tx.AgyBannerOpenLinkAction()).
+							OnClick(func() { services.OpenURL(authURL) })
+						settingsButton(c, "agy-acct-copy-url", p, tx.AgyBannerCopyLinkAction()).
+							OnClick(func() { services.WriteClipboard(authURL) })
+					}
+					settingsButton(c, "agy-acct-cancel-login", p, tx.CodexBinCancelAction()).
+						OnClick(func() {
+							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.cancel", nil, 10*time.Second)
+						})
+					return
+				}
+
+				if st.Account.SignedIn {
+					settingsButton(c, "agy-acct-refresh-models", p, tx.AgyAccountRefreshModelsAction()).
+						Disabled(busy || !hasControlBackend || !st.Installed).
+						OnClick(func() {
+							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.models.refresh", nil, 30*time.Second)
+						})
+					settingsButton(c, "agy-acct-signout", p, tx.AgyAccountSignOutAction()).
+						Disabled(busy || !hasControlBackend).
+						OnClick(func() {
+							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.logout", nil, 10*time.Second)
+						})
+				} else {
+					signInLbl := tx.AgyAccountSignInAction()
+					if needsKey {
+						signInLbl = tx.AgyAccountVerifyAction()
+					}
+					settingsPrimaryButton(c, "agy-acct-signin", p, signInLbl).
+						Disabled(busy || !hasControlBackend || !st.Installed).
+						OnClick(func() {
+							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.login", nil, 15*time.Second)
+						})
+				}
+			})
+		})
+
+		if phase == agentsvc.AntigravityAuthPhaseWaiting {
+			settingsRule(c, p)
+			settingsRow(c, p, tx.AgyAccountCallbackTitle(), tx.AgyAccountCallbackDesc(), func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					in := settingsTextField(c, "agy-acct-callback-url", &form.callbackURL, tx.AgyAccountCallbackTitle(), tx.AgyBannerCallbackPlaceholder(), 220)
+					submitCB := func() {
+						cb := strings.TrimSpace(form.callbackURL)
+						if cb == "" {
+							return
+						}
+						a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.callback", map[string]any{"callback_url": cb}, 15*time.Second)
+					}
+					in.OnSubmit(submitCB)
+					settingsPrimaryButton(c, "agy-acct-submit-cb", p, tx.AgyBannerSubmitCallbackAction()).
+						Disabled(busy || strings.TrimSpace(form.callbackURL) == "").
+						OnClick(submitCB)
+				})
+			})
+		}
+
+		errText := firstNonEmptyUIString(form.feedbackErr, st.AuthState.Message, st.Error)
+		if errText != "" && (form.feedbackErr != "" || st.AuthState.Phase == agentsvc.AntigravityAuthPhaseFailed || st.Error != "") {
+			ui.Column(c.Key("agy-account-err")).FillWidth().Padding(0, 0, 8, 0).Children(func() {
+				ui.Text(c, displayHomeText(errText)).FontSize(11.5).TextColor(p.Danger)
+			})
+		}
+	})
+}
+
+func firstNonEmptyUIString(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}

@@ -1,0 +1,1317 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"kong/internal/agentsvc"
+	"kong/internal/termsvc"
+)
+
+func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
+	if s.agent == nil {
+		return nil, NewAPIError(ErrCodeInternal, 500, "codex service unavailable")
+	}
+
+	switch method {
+	case "codex.status":
+		return marshalResp(s.agent.Status(ctx))
+
+	case "codex.binary.status":
+		return marshalResp(s.agent.CodexBinaryStatus(ctx))
+
+	case "codex.binary.configure":
+		var in agentsvc.CodexBinaryConfig
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		st, err := s.agent.ConfigureCodexBinary(ctx, in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(st)
+
+	case "codex.binary.check_updates":
+		st, err := s.agent.CheckCodexBinaryUpdates(ctx)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(st)
+
+	case "codex.binary.auto_check":
+		st, err := s.agent.MaybeAutoCheckCodexBinary(ctx, false)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(st)
+
+	case "codex.binary.install":
+		var in agentsvc.CodexInstallOptions
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		st, err := s.agent.StartCodexBinaryInstall(ctx, in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(st)
+
+	case "codex.binary.cancel":
+		var in struct {
+			OperationID string `json:"operation_id"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		st, err := s.agent.CancelCodexBinaryInstall(ctx, in.OperationID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(st)
+
+	case "codex.binary.update":
+		st, err := s.agent.StartCodexBinaryUpdate(ctx)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(st)
+
+	case "codex.binary.uninstall":
+		st, err := s.agent.UninstallCodexBinary(ctx)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(st)
+
+	case "agent.experimental.status":
+		return marshalResp(s.agent.ExperimentalStatus())
+
+	case "agent.experimental.configure":
+		var in agentsvc.ExperimentalConfig
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		st := s.agent.ConfigureExperimental(in)
+		s.mu.Lock()
+		s.broadcastAllLocked("agent_experimental_changed", st)
+		s.mu.Unlock()
+		return marshalResp(st)
+
+	case "agent.memory_citations.read":
+		var entries []agentsvc.MemoryCitationEntryMeta
+		if err := json.Unmarshal(payload, &entries); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return marshalResp(agentsvc.ReadMemoryCitationSources(ctx, entries))
+
+	case "agent.index.list":
+		return marshalResp(s.agent.Index())
+
+	case "agent.project.add":
+		var in struct {
+			Name     string `json:"name"`
+			RootPath string `json:"root_path"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		proj, snap, err := s.agent.AddProject(in.Name, in.RootPath)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"project": proj,
+			"index":   snap,
+		})
+
+	case "agent.project.remove":
+		var in struct {
+			ProjectID string `json:"project_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+		}
+		snap, err := s.agent.RemoveProject(in.ProjectID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		s.pruneArchivedSessionSubs(snap)
+		if s.terms != nil {
+			s.terms.CloseByProject(in.ProjectID)
+			active := make(map[string]struct{}, len(snap.Sessions))
+			for _, sess := range snap.Sessions {
+				active[sess.ID] = struct{}{}
+			}
+			s.terms.CloseMatching(func(info termsvc.SessionInfo) bool {
+				if info.AgentSessionID == "" {
+					return false
+				}
+				_, ok := active[info.AgentSessionID]
+				return !ok
+			})
+		}
+		return marshalResp(map[string]any{"index": snap})
+
+	case "agent.project.pin":
+		var in struct {
+			ProjectID string `json:"project_id"`
+			Pinned    bool   `json:"pinned"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+		}
+		proj, snap, err := s.agent.SetProjectPinned(in.ProjectID, in.Pinned)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"project": proj,
+			"index":   snap,
+		})
+
+	case "agent.session.create":
+		var in struct {
+			ProjectID       string `json:"project_id"`
+			Title           string `json:"title"`
+			AutoTitle       bool   `json:"auto_title"`
+			Model           string `json:"model"`
+			ReasoningEffort string `json:"reasoning_effort"`
+			SandboxMode     string `json:"sandbox_mode"`
+			Engine          string `json:"engine"`
+			Role            string `json:"role"`
+			Attach          bool   `json:"attach"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+		}
+		sess, snap, err := s.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+			ProjectID:       in.ProjectID,
+			Title:           in.Title,
+			TitleAuto:       in.AutoTitle,
+			Model:           in.Model,
+			ReasoningEffort: in.ReasoningEffort,
+			SandboxMode:     in.SandboxMode,
+			Engine:          in.Engine,
+			Role:            in.Role,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		attached := false
+		var lastSeq uint64
+		if cc != nil && in.Attach {
+			s.attachAgentSession(cc, sess.ID)
+			attached = true
+			lastSeq = s.agent.SessionLastSeq(sess.ID)
+		}
+		return marshalResp(map[string]any{
+			"session":  sess,
+			"index":    snap,
+			"attached": attached,
+			"last_seq": lastSeq,
+		})
+
+	case "agent.session.rename":
+		var in struct {
+			SessionID string `json:"session_id"`
+			Title     string `json:"title"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.RenameSession(ctx, in.SessionID, in.Title)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.session.regenerate_title":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.RegenerateSessionTitle(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.session.archive":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		snap, err := s.agent.ArchiveSession(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		s.dropSessionSubscribers(in.SessionID)
+		if s.terms != nil {
+			s.terms.CloseByAgentSession(in.SessionID)
+		}
+		return marshalResp(map[string]any{"index": snap})
+
+	case "agent.session.pin":
+		var in struct {
+			SessionID string `json:"session_id"`
+			Pinned    bool   `json:"pinned"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.SetSessionPinned(in.SessionID, in.Pinned)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.session.settle":
+		var in struct {
+			SessionID string `json:"session_id"`
+			Settled   bool   `json:"settled"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.SetSessionSettled(in.SessionID, in.Settled)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.session.pin_move":
+		var in struct {
+			SessionID string `json:"session_id"`
+			Delta     int    `json:"delta"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.MovePinnedSession(in.SessionID, in.Delta)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.session.attach":
+		var in struct {
+			SessionID   string  `json:"session_id"`
+			Hydrate     bool    `json:"hydrate"`
+			AfterSeq    *uint64 `json:"after_seq"`
+			BatchReplay bool    `json:"batch_replay"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, found := s.findActiveSession(in.SessionID)
+		if !found {
+			return nil, NewAPIError(ErrCodeNotFound, 404, agentsvc.ErrSessionNotFound.Error())
+		}
+		if !in.Hydrate {
+			if in.AfterSeq != nil {
+				replayed, lastSeq, ok := s.attachAndReplayAgentSession(cc, in.SessionID, *in.AfterSeq, in.BatchReplay)
+				if ok {
+					var respEvents []agentsvc.SessionEvent
+					if cc == nil || !in.BatchReplay {
+						respEvents = replayed
+					}
+					return marshalResp(agentsvc.HydrateResult{
+						Session:         sess,
+						Replayed:        true,
+						ReplayedEvents:  respEvents,
+						ActiveTurnID:    s.agent.ActiveTurnID(in.SessionID),
+						PendingRequests: s.agent.PendingRequests(in.SessionID),
+						AnsweredInputs:  s.agent.AnsweredInputsForSession(in.SessionID),
+						QueuedTurns:     s.agent.QueuedTurns(in.SessionID),
+						TokenUsage:      s.agent.TokenUsageForSession(in.SessionID),
+						LastSeq:         lastSeq,
+					})
+				}
+				// Replay ring overflowed or restarted; fall through to full HydrateSession so no items are lost.
+			} else {
+				if cc != nil {
+					s.attachAgentSession(cc, in.SessionID)
+				}
+				return marshalResp(agentsvc.HydrateResult{
+					Session:         sess,
+					ActiveTurnID:    s.agent.ActiveTurnID(in.SessionID),
+					PendingRequests: s.agent.PendingRequests(in.SessionID),
+					AnsweredInputs:  s.agent.AnsweredInputsForSession(in.SessionID),
+					QueuedTurns:     s.agent.QueuedTurns(in.SessionID),
+					TokenUsage:      s.agent.TokenUsageForSession(in.SessionID),
+					LastSeq:         s.agent.SessionLastSeq(in.SessionID),
+				})
+			}
+		} else if cc != nil {
+			s.attachAgentSession(cc, in.SessionID)
+		}
+		hyd, err := s.agent.HydrateSession(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(hyd)
+
+	case "agent.session.older_turns":
+		var in struct {
+			SessionID    string `json:"session_id"`
+			BeforeTurnID string `json:"before_turn_id"`
+			BudgetBytes  int    `json:"budget_bytes"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		resp, err := s.agent.LoadOlderTurns(ctx, in.SessionID, in.BeforeTurnID, in.BudgetBytes)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
+	case "agent.session.turn_items":
+		var in struct {
+			SessionID    string `json:"session_id"`
+			TurnID       string `json:"turn_id"`
+			BeforeItemID string `json:"before_item_id"`
+			BudgetBytes  int    `json:"budget_bytes"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.TurnID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id and turn_id are required")
+		}
+		resp, err := s.agent.LoadTurnItems(ctx, in.SessionID, in.TurnID, in.BeforeItemID, in.BudgetBytes)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
+	case "agent.session.item_detail":
+		var in struct {
+			SessionID string `json:"session_id"`
+			TurnID    string `json:"turn_id"`
+			ItemID    string `json:"item_id"`
+			Offset    int    `json:"offset"`
+			MaxBytes  int    `json:"max_bytes"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.ItemID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id and item_id are required")
+		}
+		resp, err := s.agent.LoadItemDetail(ctx, in.SessionID, in.TurnID, in.ItemID, in.Offset, in.MaxBytes)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
+	case "agent.session.detach":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		if cc != nil {
+			if strings.TrimSpace(in.SessionID) == "" {
+				s.detachAllAgentSessions(cc)
+			} else {
+				s.detachAgentSession(cc, in.SessionID)
+			}
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.turn.start":
+		var in struct {
+			SessionID       string                  `json:"session_id"`
+			Prompt          string                  `json:"prompt"`
+			Model           string                  `json:"model"`
+			ReasoningEffort string                  `json:"reasoning_effort"`
+			SandboxMode     string                  `json:"sandbox_mode"`
+			ServiceTier     string                  `json:"service_tier"`
+			Attachments     []string                `json:"attachments"`
+			Media           []agentsvc.MediaInput   `json:"media"`
+			Skills          []agentsvc.SkillInput   `json:"skills"`
+			Mentions        []agentsvc.MentionInput `json:"mentions"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
+			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		}
+		sess, turnID, err := s.agent.StartTurnWithOptions(ctx, in.SessionID, in.Prompt, agentsvc.TurnOptions{
+			Model:           in.Model,
+			ReasoningEffort: in.ReasoningEffort,
+			SandboxMode:     in.SandboxMode,
+			ServiceTier:     in.ServiceTier,
+			Attachments:     in.Attachments,
+			Media:           in.Media,
+			Skills:          in.Skills,
+			Mentions:        in.Mentions,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"turn_id": turnID,
+		})
+
+	case "agent.turn.enqueue":
+		var in agentsvc.StartTurnOptions
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
+			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		}
+		res, err := s.agent.EnqueueTurn(ctx, in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
+
+	case "agent.turn.queue.move":
+		var in struct {
+			SessionID string `json:"session_id"`
+			QueueID   string `json:"queue_id"`
+			TargetID  string `json:"target_id"`
+			Before    bool   `json:"before"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" ||
+			strings.TrimSpace(in.QueueID) == "" || strings.TrimSpace(in.TargetID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id, queue_id and target_id are required")
+		}
+		if err := s.agent.MoveQueuedTurn(in.SessionID, in.QueueID, in.TargetID, in.Before); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.turn.queue.remove":
+		var in struct {
+			SessionID string `json:"session_id"`
+			QueueID   string `json:"queue_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		removed, queued, found, err := s.agent.RemoveQueuedTurn(in.SessionID, in.QueueID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"removed":      removed,
+			"queued_turns": queued,
+			"found":        found,
+		})
+
+	case "agent.turn.queue.steer":
+		var in struct {
+			SessionID string `json:"session_id"`
+			QueueID   string `json:"queue_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.QueueID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id and queue_id are required")
+		}
+		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
+			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		}
+		res, err := s.agent.SteerQueuedTurn(ctx, in.SessionID, in.QueueID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(res)
+
+	case "agent.turn.steer":
+		var in agentsvc.StartTurnOptions
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
+			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		}
+		sess, turnID, steered, err := s.agent.SteerTurnDetailed(ctx, in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"turn_id": turnID,
+			"steered": steered,
+		})
+
+	case "agent.turn.interrupt":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.agent.InterruptTurn(ctx, in.SessionID); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.request.respond":
+		var in struct {
+			SessionID          string                    `json:"session_id"`
+			SessionIDCamel     string                    `json:"sessionId"`
+			RequestID          string                    `json:"request_id"`
+			RequestIDCamel     string                    `json:"requestId"`
+			Decision           *agentsvc.RequestDecision `json:"decision"`
+			Action             string                    `json:"action"`
+			GrantScope         string                    `json:"grantScope"`
+			Answers            map[string][]string       `json:"answers"`
+			HandlerAttribution string                    `json:"handlerAttribution"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		sessID := strings.TrimSpace(in.SessionID)
+		if sessID == "" {
+			sessID = strings.TrimSpace(in.SessionIDCamel)
+		}
+		reqID := strings.TrimSpace(in.RequestID)
+		if reqID == "" {
+			reqID = strings.TrimSpace(in.RequestIDCamel)
+		}
+		if reqID == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "request_id is required")
+		}
+		var dec agentsvc.RequestDecision
+		if in.Decision != nil {
+			dec = *in.Decision
+		} else {
+			dec = agentsvc.RequestDecision{
+				Action:             in.Action,
+				GrantScope:         in.GrantScope,
+				Answers:            in.Answers,
+				HandlerAttribution: in.HandlerAttribution,
+			}
+		}
+		if err := s.agent.RespondRequest(ctx, sessID, reqID, dec); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.files.search":
+		var in struct {
+			ProjectID      string `json:"project_id"`
+			ProjectIDCamel string `json:"projectId"`
+			Query          string `json:"query"`
+			Limit          int    `json:"limit"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		projID := strings.TrimSpace(in.ProjectID)
+		if projID == "" {
+			projID = strings.TrimSpace(in.ProjectIDCamel)
+		}
+		if projID == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+		}
+		hits, err := s.agent.SearchFiles(ctx, projID, in.Query, in.Limit)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"hits": hits})
+
+	case "agent.skills.list":
+		var in struct {
+			ProjectID        string `json:"project_id"`
+			ProjectIDCamel   string `json:"projectId"`
+			ForceReload      bool   `json:"force_reload"`
+			ForceReloadCamel bool   `json:"forceReload"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		projID := strings.TrimSpace(in.ProjectID)
+		if projID == "" {
+			projID = strings.TrimSpace(in.ProjectIDCamel)
+		}
+		if projID == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+		}
+		skills, err := s.agent.ListSkills(ctx, projID, in.ForceReload || in.ForceReloadCamel)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"skills": skills})
+
+	case "agent.session.compact":
+		var in struct {
+			SessionID      string `json:"session_id"`
+			SessionIDCamel string `json:"sessionId"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		sessID := strings.TrimSpace(in.SessionID)
+		if sessID == "" {
+			sessID = strings.TrimSpace(in.SessionIDCamel)
+		}
+		if sessID == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.agent.CompactSession(ctx, sessID); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.session.fork":
+		var in agentsvc.ForkSessionOptions
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
+			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		}
+		sess, snap, err := s.agent.ForkSession(ctx, in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.sidechat.create":
+		var in agentsvc.CreateSideChatOptions
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ParentSessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "parent_session_id is required")
+		}
+		sess, snap, err := s.agent.CreateSideChat(in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.sidechat.promote":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.PromoteSideChat(in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.sidechat.merge_back":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.MergeBackSideChat(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.sidechat.close":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		snap, deleted, err := s.agent.CloseSideChat(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		if deleted {
+			s.dropSessionSubscribers(in.SessionID)
+			if s.terms != nil {
+				s.terms.CloseByAgentSession(in.SessionID)
+			}
+		}
+		return marshalResp(map[string]any{
+			"index":   snap,
+			"deleted": deleted,
+		})
+
+	case "agent.session.rollback":
+		var in struct {
+			SessionID string `json:"session_id"`
+			NumTurns  uint32 `json:"num_turns"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		hyd, err := s.agent.RollbackSession(ctx, in.SessionID, in.NumTurns)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(hyd)
+
+	case "agent.session.revert":
+		var in struct {
+			SessionID    string `json:"session_id"`
+			BeforeTurnID string `json:"before_turn_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		hyd, err := s.agent.RevertSession(ctx, in.SessionID, in.BeforeTurnID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(hyd)
+
+	case "agent.session.unarchive":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.UnarchiveSession(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.session.delete":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		childIDs := s.agent.DescendantSessionIDs(in.SessionID)
+		snap, err := s.agent.DeleteSession(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		for _, sessionID := range append(childIDs, in.SessionID) {
+			s.dropSessionSubscribers(sessionID)
+			if s.terms != nil {
+				s.terms.CloseByAgentSession(sessionID)
+			}
+		}
+		return marshalResp(map[string]any{"index": snap})
+
+	case "agent.session.mark_read":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.MarkSessionRead(in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.session.dismiss_warning":
+		var in struct {
+			SessionID string `json:"session_id"`
+			Message   string `json:"message"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if strings.TrimSpace(in.Message) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "message is required")
+		}
+		ok := s.agent.DismissSessionWarning(in.SessionID, in.Message)
+		return marshalResp(map[string]any{"ok": ok})
+
+	case "agent.threads.sync":
+		var in struct {
+			ProjectID       string `json:"project_id"`
+			IncludeArchived bool   `json:"include_archived"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		imported, snap, err := s.agent.SyncExternalThreads(ctx, in.ProjectID, in.IncludeArchived)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"imported": imported,
+			"index":    snap,
+		})
+
+	case "agent.threads.list":
+		resp, err := s.agent.ListThreadsRaw(ctx, payload)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
+	case "agent.threads.loaded":
+		var in struct {
+			Cursor string `json:"cursor"`
+			Limit  uint32 `json:"limit"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		resp, err := s.agent.ListLoadedThreads(ctx, in.Cursor, in.Limit)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
+	case "agent.thread.turns":
+		var in struct {
+			SessionID string `json:"session_id"`
+			Cursor    string `json:"cursor"`
+			Limit     uint32 `json:"limit"`
+			Asc       bool   `json:"asc"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		resp, err := s.agent.ListThreadTurns(ctx, in.SessionID, in.Cursor, in.Limit, in.Asc)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
+	case "agent.thread.items":
+		var in struct {
+			SessionID string `json:"session_id"`
+			TurnID    string `json:"turn_id"`
+			Cursor    string `json:"cursor"`
+			Limit     uint32 `json:"limit"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		resp, err := s.agent.ListThreadItems(ctx, in.SessionID, in.TurnID, in.Cursor, in.Limit)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
+	case "agent.thread.goal.get":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		goal, err := s.agent.GetThreadGoal(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"goal": goal})
+
+	case "agent.thread.goal.set":
+		var in agentsvc.ThreadGoalSetOptions
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		goal, err := s.agent.SetThreadGoal(ctx, in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"goal": goal})
+
+	case "agent.thread.goal.clear":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.agent.ClearThreadGoal(ctx, in.SessionID); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.thread.attachment.add":
+		var in struct {
+			SessionID      string          `json:"session_id"`
+			AttachmentType string          `json:"attachment_type"`
+			IdentityKey    string          `json:"identity_key"`
+			Payload        json.RawMessage `json:"payload"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		att, outcome, err := s.agent.AddThreadAttachment(ctx, in.SessionID, in.AttachmentType, in.IdentityKey, in.Payload)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"attachment": att,
+			"outcome":    outcome,
+		})
+
+	case "agent.thread.attachment.list":
+		var in struct {
+			SessionID string `json:"session_id"`
+			Cursor    string `json:"cursor"`
+			Limit     uint32 `json:"limit"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		atts, next, err := s.agent.ListThreadAttachments(ctx, in.SessionID, in.Cursor, in.Limit)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"attachments": atts,
+			"next_cursor": next,
+		})
+
+	case "agent.thread.attachment.remove":
+		var in struct {
+			SessionID      string `json:"session_id"`
+			AttachmentType string `json:"attachment_type"`
+			IdentityKey    string `json:"identity_key"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.agent.RemoveThreadAttachment(ctx, in.SessionID, in.AttachmentType, in.IdentityKey); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.thread.attachment.owners":
+		var in struct {
+			AttachmentType string `json:"attachment_type"`
+			IdentityKey    string `json:"identity_key"`
+			Cursor         string `json:"cursor"`
+			Limit          uint32 `json:"limit"`
+			Archived       *bool  `json:"archived"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.IdentityKey) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "identity_key is required")
+		}
+		owners, next, err := s.agent.ListThreadAttachmentOwners(ctx, in.AttachmentType, in.IdentityKey, in.Cursor, in.Limit, in.Archived)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"owners":      owners,
+			"next_cursor": next,
+		})
+
+	case "agent.thread.metadata.update":
+		var in agentsvc.ThreadMetadataPatch
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.agent.UpdateThreadMetadata(ctx, in); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.thread.shell":
+		var in struct {
+			SessionID string `json:"session_id"`
+			Command   string `json:"command"`
+			TimeoutMs *int64 `json:"timeout_ms"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.agent.RunThreadShellCommand(ctx, in.SessionID, in.Command, in.TimeoutMs); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.thread.guardian.approve":
+		var in struct {
+			SessionID string          `json:"session_id"`
+			Event     json.RawMessage `json:"event"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.agent.ApproveGuardianAction(ctx, in.SessionID, in.Event); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.thread.inject_items":
+		var in struct {
+			SessionID string            `json:"session_id"`
+			Items     []json.RawMessage `json:"items"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.agent.InjectThreadItems(ctx, in.SessionID, in.Items); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
+
+	case "agent.thread.unsubscribe":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		st, err := s.agent.UnsubscribeSessionThread(ctx, in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"status": st})
+
+	case "agent.review.start":
+		var in agentsvc.ReviewStartOptions
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
+			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		}
+		sess, turnID, err := s.agent.StartReview(ctx, in)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"turn_id": turnID,
+		})
+
+	default:
+		return nil, NewAPIError(ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
+	}
+}
+
+func (s *Server) findActiveSession(sessionID string) (agentsvc.Session, bool) {
+	snap := s.agent.Index()
+	for _, sess := range snap.Sessions {
+		if sess.ID == sessionID {
+			return sess, true
+		}
+	}
+	return agentsvc.Session{}, false
+}
+
+func (s *Server) attachAgentSession(cc *controlConn, sessionID string) {
+	if cc == nil || sessionID == "" {
+		return
+	}
+	s.agentSubMu.Lock()
+	defer s.agentSubMu.Unlock()
+	s.attachAgentSessionLocked(cc, sessionID)
+}
+
+func (s *Server) attachAgentSessionLocked(cc *controlConn, sessionID string) {
+	peers := s.agentSubs[sessionID]
+	if peers == nil {
+		peers = make(map[*controlConn]struct{})
+		s.agentSubs[sessionID] = peers
+	}
+	peers[cc] = struct{}{}
+	sessions := s.connSubs[cc]
+	if sessions == nil {
+		sessions = make(map[string]struct{})
+		s.connSubs[cc] = sessions
+	}
+	sessions[sessionID] = struct{}{}
+}
+
+func (s *Server) attachAndReplayAgentSession(cc *controlConn, sessionID string, afterSeq uint64, batchReplay bool) ([]agentsvc.SessionEvent, uint64, bool) {
+	if s.agent == nil || sessionID == "" {
+		return nil, 0, false
+	}
+	// Flush buffered deltas outside codexSubMu so synchronous flush callbacks never lock-invert.
+	s.agent.FlushSession(sessionID)
+
+	s.agentSubMu.Lock()
+	defer s.agentSubMu.Unlock()
+	if cc != nil {
+		s.attachAgentSessionLocked(cc, sessionID)
+	}
+	replayed, lastSeq, ok := s.agent.ReplayCommittedEventsSince(sessionID, afterSeq)
+	if !ok {
+		return nil, lastSeq, false
+	}
+	if cc != nil && len(replayed) > 0 {
+		if batchReplay {
+			const replayBatchChunk = 128
+			for start := 0; start < len(replayed); start += replayBatchChunk {
+				end := min(len(replayed), start+replayBatchChunk)
+				raw, err := json.Marshal(replayed[start:end])
+				if err != nil {
+					continue
+				}
+				cc.enqueueEvent("agent_session_events_batch", raw)
+			}
+		} else {
+			for _, ev := range replayed {
+				raw, err := json.Marshal(ev)
+				if err != nil {
+					continue
+				}
+				cc.enqueueEvent("agent_session_event", raw)
+			}
+		}
+	}
+	return replayed, lastSeq, true
+}
+
+func (s *Server) detachAgentSession(cc *controlConn, sessionID string) {
+	if cc == nil || sessionID == "" {
+		return
+	}
+	s.agentSubMu.Lock()
+	defer s.agentSubMu.Unlock()
+	if peers := s.agentSubs[sessionID]; peers != nil {
+		delete(peers, cc)
+		if len(peers) == 0 {
+			delete(s.agentSubs, sessionID)
+		}
+	}
+	if sessions := s.connSubs[cc]; sessions != nil {
+		delete(sessions, sessionID)
+		if len(sessions) == 0 {
+			delete(s.connSubs, cc)
+		}
+	}
+}
+
+func (s *Server) detachAllAgentSessions(cc *controlConn) {
+	if cc == nil {
+		return
+	}
+	s.agentSubMu.Lock()
+	defer s.agentSubMu.Unlock()
+	sessions := s.connSubs[cc]
+	for sid := range sessions {
+		if peers := s.agentSubs[sid]; peers != nil {
+			delete(peers, cc)
+			if len(peers) == 0 {
+				delete(s.agentSubs, sid)
+			}
+		}
+	}
+	delete(s.connSubs, cc)
+}
+
+func (s *Server) dropSessionSubscribers(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	s.agentSubMu.Lock()
+	defer s.agentSubMu.Unlock()
+	peers := s.agentSubs[sessionID]
+	for cc := range peers {
+		if sessions := s.connSubs[cc]; sessions != nil {
+			delete(sessions, sessionID)
+			if len(sessions) == 0 {
+				delete(s.connSubs, cc)
+			}
+		}
+	}
+	delete(s.agentSubs, sessionID)
+}
+
+func (s *Server) pruneArchivedSessionSubs(snap agentsvc.IndexSnapshot) {
+	active := make(map[string]struct{}, len(snap.Sessions))
+	for _, sess := range snap.Sessions {
+		active[sess.ID] = struct{}{}
+	}
+	s.agentSubMu.Lock()
+	defer s.agentSubMu.Unlock()
+	for sid, peers := range s.agentSubs {
+		if _, ok := active[sid]; ok {
+			continue
+		}
+		for cc := range peers {
+			if sessions := s.connSubs[cc]; sessions != nil {
+				delete(sessions, sid)
+				if len(sessions) == 0 {
+					delete(s.connSubs, cc)
+				}
+			}
+		}
+		delete(s.agentSubs, sid)
+	}
+}
+
+func (s *Server) emitAgentSessionEvent(ev agentsvc.SessionEvent) {
+	if ev.SessionID == "" {
+		return
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	s.agentSubMu.RLock()
+	defer s.agentSubMu.RUnlock()
+	peers := s.agentSubs[ev.SessionID]
+	for cc := range peers {
+		cc.enqueueEvent("agent_session_event", raw)
+	}
+}
+
+func mapAgentError(err error) *APIError {
+	switch {
+	case errors.Is(err, agentsvc.ErrProjectNotFound), errors.Is(err, agentsvc.ErrSessionNotFound), errors.Is(err, agentsvc.ErrRequestNotFound), errors.Is(err, agentsvc.ErrItemNotFound):
+		return NewAPIError(ErrCodeNotFound, 404, err.Error())
+	case errors.Is(err, agentsvc.ErrInvalidRootPath):
+		return NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	default:
+		return NewAPIError(ErrCodeBadRequest, 400, err.Error())
+	}
+}

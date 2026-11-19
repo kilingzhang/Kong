@@ -1,0 +1,279 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/kongd"
+)
+
+// appServerDomain returns the server source domain embedded in this app
+// bundle. It identifies the server inputs the bundle was built from, so a
+// running server with the same domain does not need a restart for a UI-only
+// update. Older bundles and dev builds carry no domain and disable detection.
+func (a *app) appServerDomain() string {
+	if a.server.localDomainReady {
+		return a.server.localDomain
+	}
+	a.server.localDomainReady = true
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	macOSDir := filepath.Dir(exe)
+	if filepath.Base(macOSDir) != "MacOS" {
+		return ""
+	}
+	domain := bundleServerDomain(filepath.Join(filepath.Dir(macOSDir), "Info.plist"))
+	if domain == "" {
+		return ""
+	}
+	a.server.localDomain = domain
+	return domain
+}
+
+// bundleServerDomain reads the server build domain from a bundle's Info.plist.
+func bundleServerDomain(plistPath string) string {
+	out, err := exec.Command("/usr/bin/plutil", "-extract", "KongServerDomainSHA256", "raw", plistPath).Output()
+	if err != nil {
+		return ""
+	}
+	domain := strings.TrimSpace(string(out))
+	if domain == "" || strings.ContainsAny(domain, " \n\t") {
+		return ""
+	}
+	return domain
+}
+
+// noteServerUpdateStatus reconciles this app's server build with the running
+// server and drives the graceful update policy: an idle server restarts on its
+// own, a busy one asks first, and a UI-only update leaves it untouched.
+func (a *app) noteServerUpdateStatus(st kongd.ServerStatus) {
+	s := &a.server
+	local := strings.TrimSpace(a.appServerDomain())
+	running := strings.TrimSpace(st.ServerDomain)
+	s.runningDomain = running
+	if local == "" {
+		// This app cannot identify its server build (dev run or a bundle built
+		// before build domains existed), so it must not restart anything.
+		s.updatePending = false
+		s.updatePromptOpen = false
+		s.updateRestarting = false
+		s.updateRestartAt = time.Time{}
+		return
+	}
+	// A running server that reports no domain predates build-domain reporting;
+	// restart it once so the comparison can take over from then on.
+	pending := running == "" || local != running
+	if pending && !s.updatePending {
+		// A freshly installed bundle re-arms the prompt and idle policy.
+		s.updatePrompted = false
+		s.updateManual = false
+		s.updateRestartAt = time.Time{}
+	}
+	if !pending && s.updatePending && s.updateRestarting {
+		s.updateRestarting = false
+		s.updateRestartAt = time.Time{}
+		a.queueToast("success", a.msg().ServerUpdateAppliedTitle(), a.msg().ServerUpdateAppliedBody())
+	}
+	if !pending {
+		s.updateRestarting = false
+		s.updatePromptOpen = false
+		s.updatePrompted = false
+		s.updateManual = false
+		s.updateRestartAt = time.Time{}
+	}
+	s.updatePending = pending
+	a.maybeAdvanceServerUpdate()
+}
+
+// maybeAdvanceServerUpdate restarts an idle server or asks the user when
+// running turns would be cut. A restart that never reports the new domain is
+// treated as failed instead of retrying forever.
+func (a *app) maybeAdvanceServerUpdate() {
+	s := &a.server
+	if !s.updatePending || a.allowQuit {
+		return
+	}
+	if s.updateRestarting {
+		if !s.updateRestartAt.IsZero() && time.Since(s.updateRestartAt) < 25*time.Second {
+			return
+		}
+		s.updateRestarting = false
+		s.updateRestartAt = time.Time{}
+		s.updateManual = true
+		s.updatePromptOpen = false
+		s.lastErrScope = serverErrScopeServer
+		s.lastErr = a.msg().ServerUpdateFailed()
+		a.invalidateAllWindows()
+		return
+	}
+	if s.stopping || s.connecting || !s.connected {
+		return
+	}
+	active, known := a.serverUpdateTurns()
+	if !known {
+		// Cold start: the codex index has not arrived yet, so the local
+		// session list cannot confirm idleness. Hold the automatic restart
+		// until it does instead of cutting turns we cannot see.
+		return
+	}
+	switch s.updateAction(active) {
+	case serverUpdateRestart:
+		s.updatePromptOpen = false
+		a.applyServerUpdateNow()
+	case serverUpdateAsk:
+		s.updatePrompted = true
+		s.updatePromptOpen = true
+		a.invalidateAllWindows()
+	}
+}
+
+type serverUpdateAction int
+
+const (
+	serverUpdateHold serverUpdateAction = iota
+	serverUpdateRestart
+	serverUpdateAsk
+)
+
+// serverUpdateTurns returns the number of turns a restart would interrupt.
+// The server's ActiveTurns is authoritative; the client session list is only
+// trusted once the index has arrived, because before that it is empty.
+func (a *app) serverUpdateTurns() (int, bool) {
+	active := a.server.status.ActiveTurns
+	if active == 0 && !a.agent.indexLoaded {
+		return 0, false
+	}
+	return active, true
+}
+
+// updateAction decides what a pending server update does at the given number
+// of running turns: restart when idle, ask when work would be interrupted,
+// and stay quiet once the user chose Later.
+func (s *serverRuntime) updateAction(activeTurns int) serverUpdateAction {
+	if !s.updatePending || s.updateManual {
+		return serverUpdateHold
+	}
+	if activeTurns == 0 {
+		return serverUpdateRestart
+	}
+	if !s.updatePrompted {
+		return serverUpdateAsk
+	}
+	return serverUpdateHold
+}
+
+// applyServerUpdateNow restarts the server even while sessions are running;
+// their turns are interrupted and resume from their threads afterwards.
+func (a *app) applyServerUpdateNow() {
+	s := &a.server
+	if !s.updatePending || !s.connected || s.stopping {
+		return
+	}
+	s.updatePromptOpen = false
+	s.updatePrompted = true
+	s.updateManual = false
+	s.updateRestarting = true
+	s.updateRestartAt = time.Now()
+	a.restartServerAsync()
+	a.invalidateAllWindows()
+}
+
+// applyServerUpdateWhenIdle keeps the automatic policy armed so the restart
+// happens as soon as the last running turn finishes.
+func (a *app) applyServerUpdateWhenIdle() {
+	s := &a.server
+	s.updateManual = false
+	s.updatePromptOpen = false
+	a.invalidateAllWindows()
+	a.maybeAdvanceServerUpdate()
+}
+
+// deferServerUpdate keeps the update pending but stops the automatic prompt
+// and idle restart; Settings and the tray menu keep an explicit entry.
+func (a *app) deferServerUpdate() {
+	s := &a.server
+	s.updateManual = true
+	s.updatePrompted = true
+	s.updatePromptOpen = false
+	a.invalidateAllWindows()
+}
+
+// showServerUpdatePrompt opens the main window and surfaces the pending server
+// update, for the tray menu and the Settings card.
+func (a *app) showServerUpdatePrompt() {
+	if a.win == nil || !a.win.IsVisible() {
+		a.openMainWindow()
+	}
+	a.openServerUpdatePrompt()
+}
+
+func (a *app) openServerUpdatePrompt() {
+	s := &a.server
+	if !s.updatePending {
+		return
+	}
+	s.updatePrompted = true
+	s.updateManual = false
+	s.updatePromptOpen = true
+	a.invalidateAllWindows()
+}
+
+// relaunchForInstall restarts the app into the bundle that was just installed
+// while the server keeps running across the relaunch.
+func (a *app) relaunchForInstall() {
+	a.stopUpdaterRuntime()
+	a.allowQuit = true
+	mygo.App.Relaunch()
+}
+
+// serverUpdateOverlay asks how to apply a server update when running turns
+// would be interrupted.
+func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
+	s := &a.server
+	if !s.updatePromptOpen || !s.updatePending {
+		return
+	}
+	tx := a.tx(c)
+	t := c.Theme()
+	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	active := s.status.ActiveTurns
+	ui.DialogBase(c.Key("server-update-prompt"), &s.updatePromptOpen, func(backdrop, panel ui.Element) {
+		scrimAlpha := float32(.28)
+		shadowAlpha := float32(.24)
+		borderAlpha := float32(.12)
+		if t.Dark {
+			scrimAlpha = .56
+			shadowAlpha = .52
+			borderAlpha = .16
+		}
+		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
+		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 396)
+		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
+		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
+		if a.bindAdaptiveSheetGesture(c, "server-update-prompt", sheet, &s.updatePromptOpen, a.deferServerUpdate, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+			return
+		}
+		btnH := a.touchControlSize(c, 30)
+		panel.Children(func() {
+			ui.Column(c).Gap(6).Children(func() {
+				ui.Text(c, tx.ServerUpdateTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.ServerUpdateDetailFmt(active)).FontSize(12.5).TextColor(p.Muted)
+			})
+			ui.Row(c).Gap(8).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
+				settingsButton(c, "server-update-later", p, tx.ServerUpdateLater()).
+					Grow(1).MinHeight(btnH).OnClick(a.deferServerUpdate)
+				settingsButton(c, "server-update-idle", p, tx.ServerUpdateWhenIdle()).
+					Grow(1).MinHeight(btnH).OnClick(a.applyServerUpdateWhenIdle)
+				settingsDangerButton(c, "server-update-now", p, tx.ServerUpdateNow()).
+					Grow(1).MinHeight(btnH).OnClick(a.applyServerUpdateNow)
+			})
+		})
+	})
+}

@@ -1,0 +1,998 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
+)
+
+func TestParseAgentSideChatCommand(t *testing.T) {
+	cases := []struct {
+		text   string
+		prompt string
+		ok     bool
+	}{
+		{"/btw", "", true},
+		{"  /BTW  why does this fail?\nline two ", "why does this fail?\nline two", true},
+		{"/btw check @src/a.ts", "check @src/a.ts", true},
+		{"\ufeff/btw\u00a0check this\u00a0", "check this", true},
+		{"/btw\ufeffcheck this", "check this", true},
+		{"/btw\u0085check this", "", false},
+		{"/side", "", false},
+		{"/side check this", "", false},
+		{"/btwx", "", false},
+		{"ask /btw later", "", false},
+	}
+	for _, tc := range cases {
+		prompt, ok := parseAgentSideChatCommand(tc.text)
+		if ok != tc.ok || prompt != tc.prompt {
+			t.Fatalf("parse(%q) = (%q, %v), want (%q, %v)", tc.text, prompt, ok, tc.prompt, tc.ok)
+		}
+	}
+}
+
+func TestSidebarHidesSideChats(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	working, pinned, recents, settled, _ := a.agentSidebarShelfBuckets()
+	for _, list := range [][]agentsvc.Session{working, pinned, recents, settled} {
+		for _, sess := range list {
+			if sess.ID == side.ID {
+				t.Fatalf("side chat appeared in the sidebar shelves")
+			}
+		}
+	}
+	for _, sess := range a.agentMatchingSessions("side") {
+		if sess.ID == side.ID {
+			t.Fatalf("side chat appeared in sidebar search")
+		}
+	}
+}
+
+func TestSideChatPaneRendersToolbar(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	if id := a.agentOpenSideChatPane(side.ID, parentBlock.ID); id == "" {
+		t.Fatalf("side chat pane was not created")
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+
+	for _, label := range []string{"Side chat", "Parent thread", "Bring back", "Delete side chat", a.msg().MenuClosePane(), "Keep as branch"} {
+		if !tt.HasText(label) {
+			t.Fatalf("missing side chat toolbar label %q", label)
+		}
+	}
+	if action, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatBringBack()); !ok || !action.Disabled {
+		t.Fatal("bring back should require a completed side chat reply")
+	}
+	for i := range snap.Sessions {
+		switch snap.Sessions[i].ID {
+		case parent.ID:
+			snap.Sessions[i].Status = "running"
+		case side.ID:
+			snap.Sessions[i].SideChatCompletedTurnID = "completed-side-turn"
+		}
+	}
+	a.applyAgentIndex(snap)
+	tt.Frame()
+	if action, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatBringBack()); !ok || action.Disabled {
+		t.Fatal("bring back should be available while the main thread is running")
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "side-chat-bring-back.png", tt)
+	}
+}
+
+func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
+	const sideThread, forkThread, turnID = "thr-side", "thr-standalone-fork", "turn-side"
+	var h *agentTestHarness
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+		var result any
+		switch req.Method {
+		case "thread/start", "thread/fork":
+			threadID := sideThread
+			if req.Method == "thread/fork" {
+				var params struct {
+					ThreadID   string `json:"threadId"`
+					LastTurnID string `json:"lastTurnId"`
+				}
+				if err := json.Unmarshal(req.Params, &params); err != nil {
+					return protocol.Response{}, err
+				}
+				if params.ThreadID != sideThread || params.LastTurnID != turnID {
+					return protocol.Response{}, fmt.Errorf("unexpected fork params: %s", req.Params)
+				}
+				threadID = forkThread
+			}
+			result = map[string]any{
+				"thread": mockThreadPayload(threadID, h.repoDir), "cwd": h.repoDir, "model": "gpt-5.4",
+				"modelProvider": "openai", "approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"sandbox": map[string]any{"type": "workspaceWrite"},
+			}
+		case "turn/start":
+			result = map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}}
+		case "thread/read":
+			result = map[string]any{"thread": mockThreadPayload(forkThread, h.repoDir)}
+		default:
+			result = struct{}{}
+		}
+		body, err := json.Marshal(result)
+		return protocol.Response{ID: req.ID, Result: body}, err
+	})
+	proj, _, err := h.svc.AddProject("Side chat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	side, _, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Side question"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, _, err := h.svc.StartTurnWithOptions(ctx, side.ID, "Side question", agentsvc.TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.tr.emitNotify(ctx, "turn/completed", map[string]any{
+		"threadId": sideThread, "turn": map[string]any{"id": turnID, "status": "completed", "items": []any{}},
+	})
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	a.bindActivePaneToSession(side.ID)
+	sideView := a.agent.ensureSessionView(side.ID)
+	sideView.hydrated = true
+	sideView.items = []*agentRenderItem{
+		{ID: "side-question", TurnID: turnID, Kind: "user", Text: "Side question", Completed: true},
+		{ID: "side-answer", TurnID: turnID, Kind: "assistant", Text: "Side answer", Completed: true, Status: "completed"},
+	}
+	tt := newTester(t, a)
+	tt.Frame()
+	requireButtonByAccessOrText(t, tt, a.msg().AgentTurnForkAction())
+
+	_, snap, err := h.svc.PromoteSideChat(side.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	tt.Frame()
+	fork := requireButtonByAccessOrText(t, tt, a.msg().AgentTurnForkAction())
+	tt.ClickAt(fork.X+fork.W/2, fork.Y+fork.H/2)
+	tt.Frame()
+	wl := a.ensureLayout()
+	active := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	if active == nil {
+		t.Fatal("fork did not open a session")
+	}
+	forked, ok := a.agentFindSession(active.SessionID)
+	if !ok || forked.SideChat || forked.ForkedFromID != side.ID || forked.ThreadID != forkThread {
+		t.Fatalf("active session is not the standalone fork: %+v", forked)
+	}
+	origin := requireButtonByAccessOrText(t, tt, a.msg().AgentForkedFrom()+" "+side.Title)
+	tt.ClickAt(origin.X+origin.W/2, origin.Y+origin.H/2)
+	tt.Frame()
+	if blk := wl.Blocks[wl.activeWindow().FocusedBlockID]; blk == nil || blk.SessionID != side.ID {
+		t.Fatal("fork origin did not reopen the source side chat")
+	}
+}
+
+func TestParentChatListsSideChats(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	if _, snap, err = h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"}); err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	// A real parent has at least one message; the row belongs to that surface,
+	// not to the empty new-session pane.
+	sv := a.agent.ensureSessionView(parent.ID)
+	sv.items = append(sv.items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+
+	for _, label := range []string{"Side chats", "Why is it slow?"} {
+		if !tt.HasText(label) {
+			t.Fatalf("missing side chat row label %q", label)
+		}
+	}
+	if tt.HasText("+ " + a.msg().AgentSideChatFleeting()) {
+		t.Fatal("the add side chat button still renders its text label")
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "parent-side-chat-row.png", tt)
+	}
+}
+
+func TestSlashBtwIsOnlySideChatSuggestion(t *testing.T) {
+	_, a, tt, _, parent, blockID := newM2AppHarness(t, nil)
+	pv := a.agent.ensurePaneView(blockID)
+	items := a.buildAgentComposerPopupItems(nil, pv, agentsvc.Project{}, false, "", "", a.msg(), agentComposerTrigger{kind: "/", query: "side"})
+	if len(items) != 0 {
+		t.Fatalf("/side matched a command in an empty draft: %v", items)
+	}
+	click(t, tt, a.msg().AgentComposerPlaceholder())
+	tt.Type("/")
+	tt.Frame()
+	if !tt.HasText("/btw") || tt.HasText("/side") {
+		t.Fatal("slash menu should show /btw as the only side chat command")
+	}
+
+	tt.Type("side")
+	tt.Frame()
+	if pv.draft != "/side" || pv.composerTriggerKind != "" {
+		t.Fatalf("/side should stay plain text, draft=%q trigger=%q", pv.draft, pv.composerTriggerKind)
+	}
+
+	tt.Key(ui.Super, ui.KeyA)
+	tt.Type("/bt")
+	tt.Frame()
+	if !tt.HasText(a.msg().AgentSlashBtwDesc()) {
+		t.Fatal("missing /btw command description")
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if pv.draft != "/btw " {
+		t.Fatalf("completing /btw changed the draft to %q", pv.draft)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	chats := a.agentSideChatsFor(parent.ID)
+	if len(chats) != 1 || a.agentSideChatBlockFor(chats[0].ID) == "" {
+		t.Fatal("submitting bare /btw did not open an empty side chat pane")
+	}
+}
+
+func TestSlashBtwCreatesSideChatPane(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reject bool
+	}{
+		{name: "accepted"},
+		{name: "rejected", reject: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testSlashBtwStart(t, tc.reject)
+		})
+	}
+}
+
+func testSlashBtwStart(t *testing.T, reject bool) {
+	t.Helper()
+	const command = "/btw why is it slow?"
+	var parentPane *agentPaneView
+	var draftAtTurnStart string
+	var h *agentTestHarness
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": h.repoDir, "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"},
+				"thread": map[string]any{
+					"id": "thr-side-ui", "projectId": nil, "sessionId": "sess-wire", "cliVersion": "1.0.0",
+					"createdAt": 1700000000, "cwd": h.repoDir, "modelProvider": "openai", "preview": "",
+					"source": "exec", "status": map[string]any{"type": "idle"}, "turns": []any{},
+					"updatedAt": 1700000000, "ephemeral": false,
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			draftAtTurnStart = parentPane.draft
+			if reject {
+				return protocol.Response{}, errors.New("first side chat turn rejected")
+			}
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-side-ui", "status": "inProgress", "items": []any{}}})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		}
+		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	})
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{
+		{ID: "parent-message", TurnID: "parent-turn", Kind: "user", Text: "Look at this project"},
+	}
+	parentPane = a.agent.ensurePaneView(parentBlock.ID)
+	parentPane.draft = command
+
+	a.agentSubmitOrSteer(parentBlock.ID, command)
+	if draftAtTurnStart != command {
+		t.Fatalf("draft while the first side chat turn awaited acceptance = %q, want %q", draftAtTurnStart, command)
+	}
+	if reject {
+		if parentPane.draft != command {
+			t.Fatalf("rejected side chat turn changed parent draft to %q", parentPane.draft)
+		}
+		if chats := a.agentSideChatsFor(parent.ID); len(chats) != 0 {
+			t.Fatalf("rejected side chat turn left unused sessions: %+v", chats)
+		}
+		if win.FocusedBlockID != parentBlock.ID {
+			t.Fatal("rejected side chat turn changed the active pane")
+		}
+		return
+	}
+
+	var side agentsvc.Session
+	for _, sess := range a.agent.index.Sessions {
+		if sess.SideChat {
+			side = sess
+			break
+		}
+	}
+	if side.ID == "" {
+		t.Fatalf("slash command did not create a side chat")
+	}
+	if side.ParentSessionID != parent.ID {
+		t.Fatalf("side chat linked to %q, want %q", side.ParentSessionID, parent.ID)
+	}
+	if parentPane.draft != "" {
+		t.Fatalf("parent draft was not cleared: %q", parentPane.draft)
+	}
+	if a.agentSideChatBlockFor(side.ID) == "" {
+		t.Fatalf("side chat pane was not opened")
+	}
+}
+
+func TestParentSideChatRowAddButtonCreatesChat(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	if _, snap, err = h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"}); err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	sv := a.agent.ensureSessionView(parent.ID)
+	sv.items = append(sv.items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+	pv := a.agent.ensurePaneView(parentBlock.ID)
+	pv.draft = "A draft for the main thread"
+	pv.attachments = []string{"parent-notes.md"}
+
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+	if err := tt.Click("New side chat"); err != nil {
+		t.Fatalf("click add side chat: %v", err)
+	}
+	tt.Frame()
+
+	count := 0
+	for _, sess := range a.agent.index.Sessions {
+		if sess.SideChat && sess.ParentSessionID == parent.ID {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Fatalf("expected a second side chat, got %d", count)
+	}
+	if pv.draft != "A draft for the main thread" || !slices.Equal(pv.attachments, []string{"parent-notes.md"}) {
+		t.Fatalf("creating a side chat changed the parent's composer: draft %q, attachments %v", pv.draft, pv.attachments)
+	}
+	sidePane := a.agent.ensurePaneView(win.FocusedBlockID)
+	if win.FocusedBlockID == parentBlock.ID || sidePane.draft != "" || len(sidePane.attachments) != 0 {
+		t.Fatalf("new side chat did not get its own empty composer: draft %q, attachments %v", sidePane.draft, sidePane.attachments)
+	}
+}
+
+func TestSideChatClosePanePreservesUnused(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	sideBlock := a.agentOpenSideChatPane(side.ID, parentBlock.ID)
+	if sideBlock == "" {
+		t.Fatalf("side chat pane was not created")
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+	if err := tt.Click(a.msg().MenuClosePane()); err != nil {
+		t.Fatalf("click close pane: %v", err)
+	}
+	tt.Frame()
+
+	if _, ok := a.agentFindSession(side.ID); !ok {
+		t.Fatal("closing the pane discarded the unused side chat")
+	}
+	if a.agentSideChatBlockFor(side.ID) != "" {
+		t.Fatalf("closed side chat pane survived")
+	}
+}
+
+func TestParentShowsPendingMergeBackNotice(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	sv := a.agent.ensureSessionView(parent.ID)
+	sv.items = append(sv.items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+	index := a.agent.index
+	for i := range index.Sessions {
+		if index.Sessions[i].ID == parent.ID {
+			index.Sessions[i].MergeBackPending = true
+		}
+	}
+	a.applyAgentIndex(index)
+
+	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+
+	if !tt.HasText("Queued for the main thread’s next message.") {
+		t.Fatalf("missing pending merge-back notice")
+	}
+}
+
+func TestSideChatToolbarFitsNarrowWindow(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, snap, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Why is it slow?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	if id := a.agentOpenSideChatPane(side.ID, parentBlock.ID); id == "" {
+		t.Fatalf("side chat pane was not created")
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1024, 740)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+	for _, label := range []string{"Bring back", "Delete side chat", a.msg().MenuClosePane()} {
+		if !tt.HasText(label) {
+			t.Fatalf("missing narrow toolbar label %q", label)
+		}
+	}
+	if err := tt.Click(a.msg().MenuClosePane()); err != nil {
+		t.Fatalf("close pane in narrow window: %v", err)
+	}
+}
+
+func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
+	a := newApp()
+	const host = "workstation"
+	const parentID = "@workstation/parent"
+	const sideID = "@workstation/side"
+	serverID, _, wire := a.routeAgentRPC(localServerID, agentsvc.CreateSideChatOptions{ParentSessionID: parentID})
+	params, ok := wire.(json.RawMessage)
+	if !ok {
+		t.Fatalf("expected serialized RPC params, got %T", wire)
+	}
+	var opts agentsvc.CreateSideChatOptions
+	if err := json.Unmarshal(params, &opts); err != nil {
+		t.Fatal(err)
+	}
+	if serverID != host || opts.ParentSessionID != "parent" {
+		t.Fatalf("create routed to %q with parent %q", serverID, opts.ParentSessionID)
+	}
+
+	var response struct {
+		Session agentsvc.Session       `json:"session"`
+		Index   agentsvc.IndexSnapshot `json:"index"`
+	}
+	raw := json.RawMessage(`{"session":{"id":"side","parent_session_id":"parent","side_chat":true},"index":{"sessions":[{"id":"parent"},{"id":"side","parent_session_id":"parent","side_chat":true}]}}`)
+	if err := json.Unmarshal(qualifyAgentRawPayload(host, raw), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Session.ID != sideID || response.Session.ParentSessionID != parentID {
+		t.Fatalf("remote create response lost the parent link: %+v", response.Session)
+	}
+	a.applyAgentIndex(response.Index)
+	assertListed := func() {
+		t.Helper()
+		chats := a.agentSideChatsFor(parentID)
+		if len(chats) != 1 || chats[0].ID != sideID {
+			t.Fatalf("remote side chat not listed under its parent: %+v", chats)
+		}
+	}
+	assertListed()
+
+	// Broadcasts arrive as Go structs; verify the link survives that path too.
+	a.applyAgentIndex(qualifyAgentIndex(host, agentsvc.IndexSnapshot{
+		Sessions: []agentsvc.Session{{ID: "parent"}, {ID: "side", SideChat: true, ParentSessionID: "parent"}},
+	}))
+	assertListed()
+}
+
+func TestArchivedSideChatIsHidden(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	archivedAt := int64(42)
+	a.applyAgentIndex(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
+		Sessions: []agentsvc.Session{
+			{ID: "parent", ProjectID: "project", Title: "Parent", ThreadID: "parent-thread"},
+			{ID: "visible", ProjectID: "project", Title: "Current side chat", SideChat: true, ParentSessionID: "parent"},
+		},
+		ArchivedSessions: []agentsvc.Session{
+			{ID: "archived", ProjectID: "project", Title: "Archived main thread", ArchivedAt: &archivedAt},
+			{ID: "hidden", ProjectID: "project", Title: "Archived side chat", ArchivedAt: &archivedAt, SideChat: true, ParentSessionID: "parent"},
+		},
+	})
+	wl := a.ensureLayout()
+	wl.Blocks[wl.activeWindow().FocusedBlockID].SessionID = "parent"
+	tt := newTester(t, a)
+	if !tt.HasText("Current side chat") {
+		t.Fatal("missing current side chat from rendered UI")
+	}
+	if tt.HasText("Archived main thread") {
+		t.Fatal("archived thread appeared in the sidebar")
+	}
+	if tt.HasText("Archived side chat") {
+		t.Fatal("archived side chat appeared in a list")
+	}
+
+	archiveSettingsTester := testpreview.NewTester(t, a.settingsView, 900, 580)
+	a.settings.navigate(settingsCategoryIndexForTest("archive"))
+	archiveSettingsTester.Frame()
+	if !archiveSettingsTester.HasText("Archived main thread") {
+		t.Fatalf("missing archived main thread from settings (texts=%v)", archiveSettingsTester.Texts())
+	}
+	if archiveSettingsTester.HasText("Archived side chat") {
+		t.Fatal("archived side chat appeared in settings")
+	}
+}
+
+func TestSideChatBlockedComposerCommandPreservesDraftAndAttachments(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, snap, err := h.svc.CreateSession(proj.ID, "Parent thread", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	wl := a.ensureLayout()
+	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	blk.SessionID = parent.ID
+	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{
+		{ID: "message", TurnID: "parent-turn", Kind: "user", Text: "Review the project"},
+	}
+	tt := newTester(t, a)
+	input, ok := tt.Find(a.msg().AgentComposerPlaceholder())
+	if !ok {
+		t.Fatal("missing main thread composer")
+	}
+	tt.ClickAt(input.X+20, input.Y+input.H/2)
+	const command = "/btw why is this slow?"
+	tt.Type(command)
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.attachments = []string{"trace.txt"}
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if pv.draft != command || !slices.Equal(pv.attachments, []string{"trace.txt"}) {
+		t.Fatalf("blocked command changed draft %q or attachments %v", pv.draft, pv.attachments)
+	}
+	if chats := a.agentSideChatsFor(parent.ID); len(chats) != 0 {
+		t.Fatalf("blocked command opened a side chat: %+v", chats)
+	}
+	if !tt.HasText(a.msg().AgentSideChatTextOnly()) {
+		t.Fatal("missing text-only warning after submitting the command")
+	}
+	pv.attachments = nil
+	commandWithCitation := command + " " + serializeAssistantCitation(assistantCitationTestValue())
+	pv.draft = commandWithCitation
+	a.agentSubmitOrSteer(blk.ID, commandWithCitation)
+	if pv.draft != commandWithCitation || len(a.agentSideChatsFor(parent.ID)) != 0 {
+		t.Fatal("side chat command with a citation lost its draft or created a side chat")
+	}
+}
+
+func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
+	const prompt = "Apply the small fix"
+	const digest = "Use the existing cache."
+	const prefix = "Merge-back context from a side chat.\n\nSide chat delta:\n" + digest
+	const wireText = prefix + "\n\nUser message:\n" + prompt
+	a := newApp()
+	parent := agentsvc.Session{ID: "parent", MergeBackPending: true, MergeBackDigest: digest}
+	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent}})
+	sv := a.agent.ensureSessionView(parent.ID)
+	optimistic := a.newOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
+	sv.items = append(sv.items, optimistic)
+	sv.indexRenderItem(optimistic)
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{SessionID: parent.ID, Type: "turn_started", TurnID: "turn"})
+
+	item := &agentsvc.TurnItem{ID: "wire-user", Kind: "user", Text: wireText}
+	event := agentsvc.SessionEvent{
+		SessionID: parent.ID, Type: "item_started", TurnID: "turn",
+		ItemID: item.ID, Text: wireText, Item: item,
+	}
+	a.applyAgentSessionEvent(event)
+	if len(sv.items) != 1 || sv.items[0] != optimistic || optimistic.ID != item.ID || optimistic.Text != prompt {
+		t.Fatalf("live event did not reconcile the optimistic item: snapshot %+v, timeline length %d", optimistic, len(sv.items))
+	}
+
+	parent.MergeBackPending = false
+	parent.MergeBackDigest = ""
+	parent.MergeBackPrefixes = []string{prefix}
+	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent}})
+	event.Type = "item_completed"
+	a.applyAgentSessionEvent(event)
+	if len(sv.items) != 1 || optimistic.optimistic || !optimistic.Completed || optimistic.Text != prompt {
+		t.Fatalf("completion duplicated the user bubble or exposed merge-back context: snapshot %+v, timeline length %d", optimistic, len(sv.items))
+	}
+	if item.Text != wireText {
+		t.Fatal("the original event payload was modified")
+	}
+}
+
+func TestSideChatDeleteRequiresConfirmation(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Sidechat", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _, err := h.svc.CreateSession(proj.ID, "Parent thread", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "Investigate latency"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	wl := a.ensureLayout()
+	parentPane := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	parentPane.SessionID = parent.ID
+	sidePane := a.agentOpenSideChatPane(side.ID, parentPane.ID)
+	tt := newTester(t, a)
+	tx := a.msg()
+	click := func(label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+		tt.Frame()
+	}
+	click(tx.AgentSideChatDelete())
+	if !tt.HasText(tx.AgentSideChatDeleteConfirmTitle(side.Title)) {
+		t.Fatal("deletion did not display a confirmation naming the side chat")
+	}
+	if _, ok := a.agentFindSession(side.ID); !ok {
+		t.Fatal("side chat was deleted before confirmation")
+	}
+	click(tx.AgentRollbackCancelAction())
+	if a.agent.sideChatDeleteConfirm.open || wl.Blocks[sidePane] == nil {
+		t.Fatal("cancel did not dismiss the dialog and keep the side chat pane")
+	}
+
+	click(tx.AgentSideChatDelete())
+	click(tx.AgentSideChatDeleteConfirmAction())
+	if _, ok := a.agentFindSession(side.ID); ok || wl.Blocks[sidePane] != nil {
+		t.Fatal("confirmed deletion did not remove the side chat and its pane")
+	}
+	if wl.Blocks[parentPane.ID] != parentPane || parentPane.SessionID != parent.ID {
+		t.Fatal("confirmed side-chat deletion changed its parent pane")
+	}
+}
+
+func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.applyAgentIndex(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
+		Sessions: []agentsvc.Session{
+			{ID: "parent", ProjectID: "project", Title: "Parent thread", ThreadID: "parent-thread"},
+			{ID: "question", ProjectID: "project", Title: "First child", SideChat: true, ParentSessionID: "parent", CreatedAt: 1},
+			{ID: "approval", ProjectID: "project", Title: "Second child", SideChat: true, ParentSessionID: "parent", CreatedAt: 2},
+		},
+	})
+	question := a.agent.ensureSessionView("question")
+	question.pendingRequests = []agentsvc.PendingRequest{{
+		ID: "question-request", SessionID: "question", Kind: agentsvc.PendingRequestUserInput,
+		Questions: []agentsvc.PendingQuestion{{ID: "question", Question: "Which cache should I use?"}},
+	}}
+	approval := a.agent.ensureSessionView("approval")
+	approval.pendingRequests = []agentsvc.PendingRequest{{
+		ID: "approval-request", SessionID: "approval", Kind: agentsvc.PendingRequestCommandExecution, Command: "go test",
+	}}
+	wl := a.ensureLayout()
+	parentBlock := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	parentBlock.SessionID = "parent"
+	parent := a.agent.ensureSessionView("parent")
+	parent.items = []*agentRenderItem{{ID: "parent-message", TurnID: "parent-turn", Kind: "user", Text: "Review the project"}}
+	tt := newTester(t, a)
+	tx := a.msg()
+	if !tt.HasText(tx.AgentSideChatsWaitingMixed(2)) || tt.HasText(tx.AgentSideChatOpenApproval()) {
+		t.Fatalf("banner did not use the first waiting child's request kind: %v", tt.Texts())
+	}
+	if err := tt.Click(tx.AgentSideChatOpenQuestion()); err != nil {
+		t.Fatal(err)
+	}
+	if focused := wl.Blocks[wl.activeWindow().FocusedBlockID]; focused == nil || focused.SessionID != "question" {
+		t.Fatalf("Open question focused %+v", focused)
+	}
+
+	question.pendingRequests = nil
+	parent.pendingRequests = []agentsvc.PendingRequest{{
+		ID: "parent-request", SessionID: "parent", Kind: agentsvc.PendingRequestUserInput,
+		Questions: []agentsvc.PendingQuestion{{ID: "parent-question", Question: "Should I continue?"}},
+	}}
+	a.agentFocusSessionBlock("parent")
+	tt.Frame()
+	if tt.HasText(tx.AgentSideChatOpenApproval()) {
+		t.Fatal("child banner competed with the parent's pending request")
+	}
+
+	parent.pendingRequests = nil
+	tt.Frame()
+	if !tt.HasText(tx.AgentSideChatWaitingApproval()) {
+		t.Fatal("missing approval banner after the parent's request cleared")
+	}
+	if err := tt.Click(tx.AgentSideChatOpenApproval()); err != nil {
+		t.Fatal(err)
+	}
+	if focused := wl.Blocks[wl.activeWindow().FocusedBlockID]; focused == nil || focused.SessionID != "approval" {
+		t.Fatalf("Open approval focused %+v", focused)
+	}
+}
+
+func TestSideChatPaneTargetsParentWindowAndReusesExistingPane(t *testing.T) {
+	a := newApp()
+	wl := a.ensureLayout()
+	parentWindow := wl.activeWindow()
+	parentID := parentWindow.FocusedBlockID
+	wl.Blocks[parentID].SessionID = "parent"
+	otherWindow := wl.addWindow(blockKindAgentChat)
+	otherID := otherWindow.FocusedBlockID
+	wl.Blocks[otherID].SessionID = "unrelated"
+
+	sidePane := a.agentOpenSideChatPane("side", parentID)
+	if sidePane == "" || wl.activeWindow() != parentWindow || parentWindow.FocusedBlockID != sidePane {
+		t.Fatalf("side chat was not focused in its parent window: pane %q, window %q", sidePane, wl.ActiveWindowID)
+	}
+	split := findSplitParent(parentWindow.Layers[0].Layout, parentID)
+	if split == nil || split.Direction != "horizontal" || split.First.BlockID != parentID || split.Second.BlockID != sidePane {
+		t.Fatalf("side chat was not placed to its parent's right: %+v", split)
+	}
+	if otherWindow.FocusedBlockID != otherID || wl.Blocks[otherID].SessionID != "unrelated" {
+		t.Fatal("opening the side chat changed the unrelated window")
+	}
+
+	sideView := a.agent.ensurePaneView(sidePane)
+	sideView.draft = "An unfinished side question"
+	blockCount := len(wl.Blocks)
+	wl.ActiveWindowID = otherWindow.ID
+	if reopened := a.agentOpenSideChatPane("side", otherID); reopened != sidePane || len(wl.Blocks) != blockCount || wl.activeWindow() != parentWindow {
+		t.Fatalf("reopening did not focus the existing side chat pane: reopened %q, window %q", reopened, wl.ActiveWindowID)
+	}
+	if sideView.draft != "An unfinished side question" {
+		t.Fatal("refocusing the side chat changed its composer draft")
+	}
+}
+
+func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
+	a := newApp()
+	parent := agentsvc.Session{ID: "parent", Title: "Parent"}
+	side := agentsvc.Session{ID: "side", Title: "Side", SideChat: true, ParentSessionID: parent.ID}
+	other := agentsvc.Session{ID: "other", Title: "Other"}
+	peer := agentsvc.Session{ID: "peer", Title: "Independent chat"}
+	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent, side, other, peer}})
+	a.bindActivePaneToSession(parent.ID)
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	parentBlock := wl.Blocks[win.FocusedBlockID]
+	peerBlockID := wl.splitBlockSideWithPercent(parentBlock.ID, "left", blockKindAgentChat, 65)
+	if peerBlockID == "" {
+		t.Fatal("independent chat pane did not open")
+	}
+	wl.Blocks[peerBlockID].SessionID = peer.ID
+	sideBlockID := a.agentOpenSideChatPane(side.ID, parentBlock.ID)
+	if sideBlockID == "" {
+		t.Fatal("side chat did not open")
+	}
+	sidePane := a.agent.ensurePaneView(sideBlockID)
+	sidePane.draft = "Side draft to keep"
+	split := findSplitParent(win.Layers[0].Layout, parentBlock.ID)
+	if split == nil {
+		t.Fatal("missing parent split")
+	}
+	splitPercent := split.Percent
+	a.bindActivePaneToSession(other.ID)
+
+	key := sessionPaneOwnerKey(parent.ID, "", "")
+	parked := a.term.sessionLayouts[key]
+	if parentBlock.SessionID != other.ID || wl.Blocks[sideBlockID] != nil || parked == nil || parked.Blocks[sideBlockID] == nil {
+		t.Fatalf("switching away from parent did not park the side chat: live blocks %v, parked layout %+v", leafBlockIDsInWindow(win), parked)
+	}
+	if _, ok := a.agentFindSession(side.ID); !ok {
+		t.Fatal("switching away deleted the unused side chat")
+	}
+	if wl.Blocks[peerBlockID].SessionID != peer.ID {
+		t.Fatal("switching from the focused side chat changed an unrelated chat pane")
+	}
+
+	a.bindActivePaneToSession(parent.ID)
+	restored := wl.Blocks[sideBlockID]
+	if parentBlock.SessionID != parent.ID || restored == nil || restored.SessionID != side.ID ||
+		a.agent.panes[sideBlockID] != sidePane || sidePane.draft != "Side draft to keep" {
+		t.Fatal("switching back did not restore the same side chat and composer draft")
+	}
+	restoredSplit := findSplitParent(win.Layers[0].Layout, parentBlock.ID)
+	if restoredSplit == nil || restoredSplit.Percent != splitPercent || restoredSplit.Second.BlockID != sideBlockID {
+		t.Fatalf("side chat split was not restored: %+v", restoredSplit)
+	}
+
+	a.bindActivePaneToSession(other.ID)
+	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent, other, peer}})
+	a.pruneStaleBlockSessions()
+	if a.term.sessionLayouts[key] != nil || a.agent.panes[sideBlockID] != nil {
+		t.Fatal("removing a parked side chat from the index left its pane allocated")
+	}
+	a.bindActivePaneToSession(parent.ID)
+	if wl.Blocks[sideBlockID] != nil {
+		t.Fatal("switching back restored a deleted side chat pane")
+	}
+}

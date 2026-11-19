@@ -1,0 +1,151 @@
+package main
+
+import (
+	"reflect"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+)
+
+// settingsDifferFromDefaults reports whether any page holds a value other
+// than its default. Custom themes, the finished welcome guide, update checks,
+// and per-project composer memory are not settings, so they are ignored.
+func (a *app) settingsDifferFromDefaults() bool {
+	p := a.prefs
+	p.Themes.Custom = nil
+	p.Interface.OnboardingCompleted = false
+	p.Updates.SkippedVersion = ""
+	p.Updates.LastCheckedAt = ""
+	p.Composer.Projects = nil
+	want := defaultPreferences()
+	want.Themes.Custom = nil
+	want.Interface.OnboardingCompleted = false
+	want.Composer.Projects = nil
+	return !reflect.DeepEqual(p, want)
+}
+
+// advancedSettings holds app-level actions. Resetting every setting lives
+// here because it spans all of the pages above rather than any one of them.
+func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	s := &a.settings
+	now := c.Now()
+	done := !s.resetDoneUntil.IsZero() && now.Before(s.resetDoneUntil)
+	if done {
+		c.After(s.resetDoneUntil.Sub(now))
+	}
+	a.historyImportSection(c, p, card)
+	settingsHeading(c, p, tx.AdvancedResetHeading())
+	custom := a.settingsDifferFromDefaults()
+	settingsCard(c, card, func() {
+		settingsRow(c, p, tx.AdvancedResetTitle(), tx.AdvancedResetDesc(), func() {
+			btn := settingsDangerButton(c, "advanced-reset-all", p, tx.AdvancedResetAction()).
+				Disabled(!custom).
+				OnClick(func() { s.resetConfirmOpen = true })
+			if !custom {
+				btn.Opacity(0.45)
+			}
+		})
+	})
+	if done {
+		settingsFootnote(c, p, "✓ "+tx.AdvancedResetDone())
+		return
+	}
+	settingsFootnote(c, p, tx.AdvancedResetFootnote())
+}
+
+// resetAllSettings puts every preferences page back to its defaults and
+// applies the result to the running app. Custom themes are the user's own
+// content, and the welcome guide and update checks are one-time state rather
+// than settings, so they survive the reset.
+func (a *app) resetAllSettings(now time.Time) {
+	customThemes := a.prefs.Themes.Custom
+	onboarded := a.prefs.Interface.OnboardingCompleted
+	skippedVersion := a.prefs.Updates.SkippedVersion
+	lastCheckedAt := a.prefs.Updates.LastCheckedAt
+	projectSelections := a.prefs.Composer.Projects
+	integrationsChanged := a.prefs.Integrations != defaultIntegrationPreferences()
+
+	a.prefs = defaultPreferences()
+	a.prefs.Themes.Custom = customThemes
+	a.prefs.Interface.OnboardingCompleted = onboarded
+	a.prefs.Updates.SkippedVersion = skippedVersion
+	a.prefs.Updates.LastCheckedAt = lastCheckedAt
+	a.prefs.Composer.Projects = projectSelections
+
+	// preferencesChanged writes these mirrors back into the preferences, so
+	// they have to carry the new defaults before it runs.
+	a.material = a.prefs.Interface.Material
+	a.density = a.prefs.Interface.Density
+	a.paneStyle = 1 - a.density
+	a.motion = a.prefs.Interface.Motion
+	a.sidebarWidth = a.prefs.Interface.SidebarWidth
+
+	a.cancelShortcutRecording()
+	a.setLanguage(a.prefs.Interface.Language)
+	a.updateAppIcon()
+	a.syncShortcutMenu()
+	// The running service keeps its own copy of the Codex binary config, and
+	// syncs it back into preferences, so a reset has to reach it as well.
+	if integrationsChanged && (a.server.connected && a.server.client != nil || a.agent.localSvc != nil) {
+		a.configureCodexBinaryConfig(agentsvc.CodexBinaryConfig{
+			Mode:               agentsvc.BinaryModeAuto,
+			Channel:            agentsvc.BinaryChannelStable,
+			UpdatePolicy:       agentsvc.BinaryUpdatePolicyCheck,
+			CheckIntervalHours: agentsvc.DefaultBinaryCheckIntervalHours,
+		})
+		a.configureAntigravityBinaryConfig(agentsvc.CodexBinaryConfig{
+			Mode:               agentsvc.BinaryModeAuto,
+			Channel:            agentsvc.BinaryChannelStable,
+			UpdatePolicy:       agentsvc.BinaryUpdatePolicyCheck,
+			CheckIntervalHours: agentsvc.DefaultBinaryCheckIntervalHours,
+		})
+		a.configureExternalCLISharedPolicy(agentsvc.BinaryUpdatePolicyCheck, agentsvc.DefaultBinaryCheckIntervalHours)
+	}
+	a.syncAgentExperimentalSettings()
+	a.settings.resetDoneUntil = now.Add(2400 * time.Millisecond)
+	a.invalidateAllWindows()
+}
+
+func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
+	tx := a.tx(c)
+	t := c.Theme()
+	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	s := &a.settings
+	cancel := func() { s.resetConfirmOpen = false }
+	ui.DialogBase(c.Key("settings-reset-confirmation"), &s.resetConfirmOpen, func(backdrop, panel ui.Element) {
+		scrimAlpha := float32(.28)
+		shadowAlpha := float32(.24)
+		borderAlpha := float32(.12)
+		if t.Dark {
+			scrimAlpha = .56
+			shadowAlpha = .52
+			borderAlpha = .16
+		}
+		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
+		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
+		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
+		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
+		if a.bindAdaptiveSheetGesture(c, "settings-reset-confirmation", sheet, &s.resetConfirmOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+			return
+		}
+		btnH := a.touchControlSize(c, 30)
+		panel.Children(func() {
+			c.OnShortcut(0, ui.KeyEscape, cancel)
+			ui.Column(c).Gap(6).Children(func() {
+				ui.Text(c, tx.AdvancedResetConfirmTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.AdvancedResetConfirmDetail()).FontSize(12.5).TextColor(p.Muted)
+			})
+			ui.Row(c).Gap(8).FillWidth().Children(func() {
+				settingsButton(c, "settings-reset-cancel", p, tx.AdvancedResetCancel()).
+					Bind(&s.resetConfirmCancel).Grow(1).MinHeight(btnH).OnClick(cancel)
+				settingsDangerButton(c, "settings-reset-confirm", p, tx.AdvancedResetConfirmAction()).
+					Grow(1).MinHeight(btnH).OnClick(func() {
+					cancel()
+					a.resetAllSettings(c.Now())
+				})
+			})
+		})
+	})
+}

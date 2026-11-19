@@ -1,0 +1,82 @@
+package agentsvc
+
+import (
+	"errors"
+)
+
+// TurnOptions configures optional per-turn execution parameters.
+type TurnOptions struct {
+	Model           string
+	ReasoningEffort string
+	SandboxMode     string
+	ServiceTier     string
+	Attachments     []string
+	Media           []MediaInput
+	Skills          []SkillInput
+	Mentions        []MentionInput
+	titleSeed       string
+}
+
+// OlderTurnsResult is one page of history older than the caller's oldest
+// loaded turn. HasMore reports that at least one older turn still exists.
+type OlderTurnsResult struct {
+	Turns   []HydrateTurn `json:"turns"`
+	HasMore bool          `json:"has_more,omitempty"`
+}
+
+// TurnItemsPageResult is one page of omitted intermediate items inside a single
+// turn, preceding beforeItemID in chronological order.
+type TurnItemsPageResult struct {
+	TurnID        string     `json:"turn_id"`
+	Items         []TurnItem `json:"items"`
+	HasMore       bool       `json:"has_more,omitempty"`
+	OmittedItems  int        `json:"omitted_items,omitempty"`
+	OmittedBefore string     `json:"omitted_before,omitempty"`
+}
+
+// ItemDetailChunkResult carries one bounded byte slice of a full JSON-encoded
+// TurnItem so arbitrarily large items can be pulled below MaxMessageBytes.
+type ItemDetailChunkResult struct {
+	TurnID     string `json:"turn_id"`
+	ItemID     string `json:"item_id"`
+	Chunk      []byte `json:"chunk,omitempty"`
+	NextOffset int    `json:"next_offset,omitempty"`
+	TotalBytes int    `json:"total_bytes"`
+	HasMore    bool   `json:"has_more,omitempty"`
+}
+
+// TitleEvent reports the outcome of a title generation the user asked for, so
+// the client can show progress and failures instead of silence.
+type TitleEvent struct {
+	SessionID string `json:"session_id,omitempty"`
+	Kind      string `json:"kind"`
+	// Status is updated, unchanged, or failed.
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+const (
+	TitleEventSingle = "single"
+
+	TitleStatusUpdated   = "updated"
+	TitleStatusUnchanged = "unchanged"
+	TitleStatusFailed    = "failed"
+)
+
+// CreateSessionOptions configures creation of a Codex or Antigravity session with optional role metadata.
+type CreateSessionOptions struct {
+	ProjectID       string
+	Title           string
+	TitleAuto       bool
+	Model           string
+	ReasoningEffort string
+	SandboxMode     string
+	Engine          string
+	Role            string
+}
+
+// ErrRequestNotFound indicates a referenced pending interactive request no longer exists.
+var ErrRequestNotFound = errors.New("pending request not found")
+
+// ErrItemNotFound indicates a requested turn item does not exist in persisted or live state.
+var ErrItemNotFound = errors.New("turn item not found")

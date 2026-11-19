@@ -1,0 +1,9 @@
+permissions:
+  allow:
+    - Read
+    - Grep
+  deny:
+    - Bash(rm -rf *)
+model: gpt-6.1-sol
+env:
+  TOKEN: demo-not-a-real-key

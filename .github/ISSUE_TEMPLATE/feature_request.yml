@@ -1,0 +1,20 @@
+name: Feature Request
+description: Suggest improvements to session scheduling, the UI experience, or upstream integrations
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case and current limitations
+      description: Describe where you encounter friction and what you want to achieve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the interaction or behavior you would like.
+    validations:
+      required: true

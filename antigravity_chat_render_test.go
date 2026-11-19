@@ -1,0 +1,223 @@
+package main
+
+import (
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"kong/internal/agentsvc"
+)
+
+func TestRenderAntigravityAskCard(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	if dir == "" {
+		t.Skip("KONG_RENDER_DIR not set")
+	}
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Deploy-QA", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Ask card preview", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1100, 780)
+	tt.SetDark(true)
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Configure the deploy target."},
+	}
+	sv.pendingRequests = []agentsvc.PendingRequest{{
+		ID:        "req-ask-preview",
+		SessionID: sess.ID,
+		TurnID:    "t1",
+		Kind:      agentsvc.PendingRequestUserInput,
+		Questions: []agentsvc.PendingQuestion{
+			{
+				ID:       "q1",
+				Header:   "Deploy target",
+				Question: "Select environment",
+				IsOther:  true,
+				Options: []agentsvc.PendingQuestionOption{
+					{Label: "Staging", Description: "Safe pre-prod"},
+					{Label: "Prod", Description: "Live traffic"},
+				},
+			},
+			{
+				ID:       "q2",
+				Header:   "API Secret",
+				Question: "Provide signing secret",
+				IsSecret: true,
+			},
+		},
+	}}
+	sv.contentSeq++
+	tt.Frame()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	writeRender(t, dir, "ag-ask-card-single.png", tt)
+
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(blkID)
+	pv.reqQuestionIdx = 1
+	sv.contentSeq++
+	tt.Frame()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	writeRender(t, dir, "ag-ask-card-secret.png", tt)
+
+	sv.pendingRequests = nil
+	sv.answeredUserInputs = map[string]agentAnsweredUserInput{"req-ask-preview": {
+		Questions: []agentsvc.PendingQuestion{
+			{ID: "q1", Question: "Select environment"},
+			{ID: "q2", Question: "Provide signing secret", IsSecret: true},
+		},
+		Answers: map[string][]string{
+			"q1": {"Staging"},
+			"q2": {"top-secret-token"},
+		},
+		TurnID: "t1",
+		At:     time.Now(),
+	}}
+	sv.contentSeq++
+	tt.Frame()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	writeRender(t, dir, "ag-ask-card-answered.png", tt)
+
+	sv.answeredUserInputs = nil
+	sv.pendingRequests = []agentsvc.PendingRequest{{
+		ID:        "req-ask-multi",
+		SessionID: sess.ID,
+		TurnID:    "t1",
+		Kind:      agentsvc.PendingRequestUserInput,
+		Questions: []agentsvc.PendingQuestion{{
+			ID:            "q1",
+			Header:        "Targets",
+			Question:      "Which environments should deploy?",
+			IsOther:       true,
+			IsMultiSelect: true,
+			Options: []agentsvc.PendingQuestionOption{
+				{Label: "Staging", Description: "Safe pre-prod"},
+				{Label: "Prod", Description: "Live traffic"},
+				{Label: "Canary", Description: "1% of traffic"},
+			},
+		}},
+	}}
+	pv.reqActiveID = "req-ask-multi"
+	pv.reqDraftAnswers = nil
+	pv.reqOtherSelected = nil
+	pv.reqOtherText = nil
+	pv.reqQuestionIdx = 0
+	pv.reqMultiSelect = nil
+	pv.reqDraftAnswers = map[string][]string{"q1": {"Staging", "Canary"}}
+	sv.contentSeq++
+	tt.Frame()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	writeRender(t, dir, "ag-ask-card-multi.png", tt)
+
+	sv.pendingRequests = nil
+	sv.items = append(sv.items, &agentRenderItem{
+		ID: "u2", TurnID: "t2", Kind: "user", Completed: true, Status: "completed",
+		Text: "Deploy the new build to staging first, verify the migration report, check the latency budget, compare the error rate against the previous release, then promote to production only after the canary window closes without regressions.\n\nSecond paragraph with the rollback plan and the owner list.\n\nThird paragraph with the exact verification commands and the expected output.\n\nFourth paragraph with the monitoring dashboard links.\n\nFifth paragraph with the release note draft.\n\nSixth paragraph that should stay behind the fold until expanded.",
+	})
+	sv.expandedUserMsgs = nil
+	sv.contentSeq++
+	tt.Frame()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	writeRender(t, dir, "ag-user-clamp.png", tt)
+
+	sv.expandedUserMsgs = map[string]bool{"u2": true}
+	sv.contentSeq++
+	tt.Frame()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	writeRender(t, dir, "ag-user-expanded.png", tt)
+}
+
+func TestRenderAgentLabelMotion(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	if dir == "" {
+		t.Skip("KONG_RENDER_DIR not set")
+	}
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Label-Motion", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Label motion", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	tt.SetSize(1100, 780)
+	tt.SetDark(true)
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Check the deploy."},
+		{
+			ID: "th1", TurnID: "t1", Kind: "thought", Completed: false, Status: "running",
+			SentAtMs:    tt.Now().Add(-1000 * time.Millisecond).UnixMilli(),
+			ThoughtText: "Inspecting the deployment configuration and the migration order.",
+		},
+	}
+	sv.contentSeq++
+	tt.Frame()
+	wroteRoll := false
+	for i := 0; i < 24 && !wroteRoll; i++ {
+		tt.Advance(120 * time.Millisecond)
+		tt.Frame()
+		if agentLabelMorphElapsed >= 70*time.Millisecond && agentLabelMorphElapsed <= 240*time.Millisecond {
+			writeRender(t, dir, "ag-label-roll.png", tt)
+			wroteRoll = true
+		}
+	}
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	writeRender(t, dir, "ag-label-roll-late.png", tt)
+
+	sv.items[1].Completed = true
+	sv.items[1].Status = "completed"
+	sv.contentSeq++
+	tt.Frame()
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	writeRender(t, dir, "ag-label-blur.png", tt)
+}
+
+func writeRender(t *testing.T, dir, name string, tt interface{ Image() *image.RGBA }) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+}

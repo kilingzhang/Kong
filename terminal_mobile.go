@@ -1,0 +1,472 @@
+//go:build ios || android
+
+package main
+
+import (
+	"image/color"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	uv "github.com/charmbracelet/ultraviolet"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/vt"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/termsvc"
+)
+
+type paneTerminalTheme struct {
+	Foreground, Background, Cursor, CursorText ui.Color
+	Selection, SelectionText                   ui.Color
+	Search, SearchText                         ui.Color
+	SearchSelected, SearchSelectedText         ui.Color
+	Palette                                    [16]ui.Color
+}
+
+type paneTerminalFont struct {
+	Family                      string
+	Size, LineHeight, CellWidth float32
+	Thicken                     bool
+}
+
+type paneTerminalSearchStatus struct {
+	Total, Selected int
+	Searching       bool
+}
+
+type terminalAppliedStructuralOpts struct{}
+
+type paneTerminal struct {
+	conn *termsvc.StreamConn
+	mu   sync.Mutex
+	vt   *vt.Emulator
+	done chan struct{}
+	once sync.Once
+	work chan func()
+	out  chan []byte
+
+	input         string
+	touch         terminalTouchState
+	list          ui.ListState
+	lastSize      termsvc.ResizeParams
+	searchMatches []int
+	selectedMatch int
+}
+
+func (*app) ensureLocalTerminalService() localTerminalService { return nil }
+
+func terminalCurrentText(_ *paneTerminal) string { return "" }
+
+func terminalReadyForStagedInput(term *paneTerminal, _, _ string, waited time.Duration) bool {
+	if term == nil {
+		return false
+	}
+	return waited >= 120*time.Millisecond
+}
+
+// The view reads typography and colors from preferences each frame.
+func (*app) applyTerminalSettingsLive() {}
+
+func platformTerminalTheme(dark bool) *paneTerminalTheme {
+	p := uiColors(dark)
+	th := &paneTerminalTheme{Foreground: p.Text, Background: p.Canvas}
+	for i := range th.Palette {
+		th.Palette[i] = terminalUIColor(ansi.BasicColor(i), p.Text)
+	}
+	return th
+}
+
+func (*app) newClientTerminal(_ string, conn *termsvc.StreamConn, _ string, _ bool) (*paneTerminal, terminalAppliedStructuralOpts, error) {
+	emulator := vt.NewEmulator(80, 24)
+	emulator.SetScrollbackSize(2000)
+	return &paneTerminal{
+		conn: conn, vt: emulator, done: make(chan struct{}), work: make(chan func(), 128),
+		out:  make(chan []byte, 64),
+		list: ui.ListState{FollowEnd: true},
+	}, terminalAppliedStructuralOpts{}, nil
+}
+
+func (a *app) startPlatformTerminal(blockID string, term *paneTerminal) {
+	window := a.win
+	// The emulator's output pipe carries key sequences and VT replies.
+	// Drain it independently so a stalled network write cannot hold the
+	// emulator lock while the UI is trying to read the grid.
+	go func() {
+		defer term.Close()
+		buffer := make([]byte, 32<<10)
+		for {
+			n, err := term.vt.Read(buffer)
+			if n > 0 {
+				select {
+				case term.out <- slices.Clone(buffer[:n]):
+				case <-term.done:
+					return
+				default:
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer term.Close()
+		for {
+			select {
+			case <-term.done:
+				return
+			case output := <-term.out:
+				if _, err := term.conn.Write(output); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		for {
+			select {
+			case <-term.done:
+				return
+			case work := <-term.work:
+				work()
+			}
+		}
+	}()
+	go func() {
+		defer term.Close()
+		buffer := make([]byte, 32<<10)
+		for {
+			n, err := term.conn.Read(buffer)
+			if n > 0 {
+				term.mu.Lock()
+				_, _ = term.vt.Write(buffer[:n])
+				term.mu.Unlock()
+				if window != nil {
+					window.Invalidate()
+				}
+			}
+			if err != nil {
+				a.agentRunOnMain(func() {
+					if v := a.term.views[blockID]; v != nil && v.term == term {
+						if !v.info.Exited {
+							v.errMsg = a.msg().TerminalErrorTitle()
+							if err != io.EOF {
+								v.errMsg = err.Error()
+							}
+							v.term = nil
+						}
+						a.invalidateAllWindows()
+					}
+				})
+				return
+			}
+		}
+	}()
+}
+
+func (t *paneTerminal) Close() error {
+	var err error
+	t.once.Do(func() {
+		close(t.done)
+		// InputPipe is the emulator's pipe writer. Closing it wakes Read
+		// without changing emulator state from the network goroutine.
+		if writer, ok := t.vt.InputPipe().(io.Closer); ok {
+			_ = writer.Close()
+		}
+		err = t.conn.Close()
+	})
+	return err
+}
+
+func (t *paneTerminal) Size() (int, int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.vt.Width(), t.vt.Height()
+}
+
+func (t *paneTerminal) Resize(cols, rows int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	cols, rows = min(cols, 512), min(rows, 256)
+	if t.vt.Width() != cols || t.vt.Height() != rows {
+		t.vt.Resize(cols, rows)
+	}
+}
+
+func (t *paneTerminal) Dir() string   { return "" }
+func (t *paneTerminal) Title() string { return "" }
+
+func (t *paneTerminal) queue(work func()) bool {
+	select {
+	case <-t.done:
+		return false
+	case t.work <- work:
+		return true
+	default:
+		// Disconnect on backpressure so users do not continue typing into a
+		// terminal that can no longer deliver their keystrokes.
+		go t.Close()
+		return false
+	}
+}
+
+func (t *paneTerminal) Paste(text string) {
+	t.queue(func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.vt.Paste(text)
+	})
+}
+
+func (t *paneTerminal) sendText(text string) {
+	if text == "" {
+		return
+	}
+	t.queue(func() { _, _ = io.WriteString(t.vt.InputPipe(), text) })
+}
+
+func (t *paneTerminal) sendKey(code rune, mods vt.KeyMod) {
+	t.queue(func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.vt.SendKey(vt.KeyPressEvent{Code: code, Mod: mods})
+	})
+}
+
+func (t *paneTerminal) sendSize(size termsvc.ResizeParams) {
+	if size != t.lastSize && t.queue(func() {
+		_ = t.conn.ResizePixels(size.Cols, size.Rows, size.CellWidth, size.CellHeight)
+	}) {
+		t.lastSize = size
+	}
+}
+
+func (t *paneTerminal) Search(query string) {
+	t.EndSearch()
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	history := t.vt.ScrollbackLen()
+	for y := 0; y < history+t.vt.Height(); y++ {
+		var line strings.Builder
+		for x := 0; x < t.vt.Width(); x++ {
+			if cell := t.cell(x, y, history); cell != nil && cell.Width > 0 {
+				line.WriteString(cell.Content)
+			}
+		}
+		if strings.Contains(strings.ToLower(line.String()), query) {
+			t.searchMatches = append(t.searchMatches, y)
+		}
+	}
+	if len(t.searchMatches) > 0 {
+		t.list.ScrollTo(t.searchMatches[0], ui.Center)
+	}
+}
+
+func (t *paneTerminal) EndSearch() {
+	t.selectedMatch = 0
+	t.searchMatches = nil
+}
+
+func (t *paneTerminal) SearchStatus() paneTerminalSearchStatus {
+	total := len(t.searchMatches)
+	if total == 0 {
+		return paneTerminalSearchStatus{}
+	}
+	return paneTerminalSearchStatus{Total: total, Selected: t.selectedMatch + 1}
+}
+
+func (t *paneTerminal) moveMatch(delta int) {
+	total := len(t.searchMatches)
+	if total > 0 {
+		t.selectedMatch = (t.selectedMatch + delta + total) % total
+		t.list.ScrollTo(t.searchMatches[t.selectedMatch], ui.Center)
+	}
+}
+
+func (t *paneTerminal) SearchPrevious() { t.moveMatch(-1) }
+func (t *paneTerminal) SearchNext()     { t.moveMatch(1) }
+
+func (t *paneTerminal) cell(x, y, history int) *uv.Cell {
+	if y < history {
+		return t.vt.ScrollbackCellAt(x, y)
+	}
+	return t.vt.CellAt(x, y-history)
+}
+
+func terminalUIColor(c color.Color, fallback ui.Color) ui.Color {
+	if c == nil {
+		return fallback
+	}
+	r, g, b, _ := c.RGBA()
+	return ui.RGBA(uint8(r>>8), uint8(g>>8), uint8(b>>8), 1)
+}
+
+func (t *paneTerminal) row(y int, theme *paneTerminalTheme) []ui.Span {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	history := t.vt.ScrollbackLen()
+	cursor := t.vt.CursorPosition()
+	spans := make([]ui.Span, 0, 8)
+	for x := 0; x < t.vt.Width(); x++ {
+		cell := t.cell(x, y, history)
+		if cell == nil {
+			break
+		}
+		if cell.Width <= 0 {
+			continue
+		}
+		fg := terminalUIColor(cell.Style.Fg, theme.Foreground)
+		bg := terminalUIColor(cell.Style.Bg, ui.Color{})
+		if cell.Style.Attrs&uv.AttrReverse != 0 {
+			fg, bg = terminalUIColor(cell.Style.Bg, theme.Background), fg
+		}
+		if !t.vt.CursorHidden() && cursor.X == x && cursor.Y+history == y {
+			fg, bg = theme.CursorText, theme.Cursor
+		}
+		weight := 400
+		if cell.Style.Attrs&uv.AttrBold != 0 {
+			weight = 700
+		}
+		span := ui.Span{
+			Text: cell.Content, Color: fg, Background: bg, Weight: weight,
+			Italic: cell.Style.Attrs&uv.AttrItalic != 0, Underline: cell.Style.Underline != 0,
+		}
+		spans = append(spans, span)
+	}
+	return spans
+}
+
+func (a *app) renderTerminalSurface(c *ui.Context, p uiPalette, v *terminalBlockView) ui.Element {
+	term := v.term
+	tx := a.tx(c)
+	th := a.appTerminalTheme(a.resolvedShellDark(c.Theme().Dark))
+	font := a.terminalFontFromPrefs()
+	if font.Family == "" {
+		font.Family = "monospace"
+	}
+	cellW, _ := c.MeasureText(0, ui.Span{Text: "M", Font: font.Family, Size: font.Size})
+	cellW = max(cellW*font.CellWidth, 1)
+	lineH := max(font.Size*font.LineHeight, 1)
+	surface := ui.Column(c).Fill().MinHeight(0).Background(th.Background)
+	touch := a.useTouchUI(c)
+	surface.Children(func() {
+		term.mu.Lock()
+		n := term.vt.ScrollbackLen() + term.vt.Height()
+		term.mu.Unlock()
+		gridWrap := ui.Box(c.Key("term-grid-wrap")).Grow(1).FillWidth().MinHeight(0)
+		bounds := gridWrap.Bounds()
+		cols := terminalMobileCols(bounds.W-16, cellW, term.touch.FitScreenCols)
+		if bounds.W > 16 && bounds.H > 0 {
+			term.sendSize(termsvc.ResizeParams{
+				Cols: cols, Rows: max(1, int(bounds.H/lineH)),
+				CellWidth: max(1, int(cellW)), CellHeight: max(1, int(lineH)),
+			})
+		}
+		if gridWrap.Pressed() {
+			v.focusBind = true
+			v.pendingFocus = true
+			v.viewHandle.Focus(c)
+		}
+		renderGridList := func(list ui.Element) {
+			list.Rows(func(row ui.ListRow) {
+				line := ui.Box(c).FillWidth().Height(lineH).Clip()
+				if len(term.searchMatches) != 0 && term.searchMatches[term.selectedMatch] == row.Index {
+					line.Background(th.SearchSelected.Alpha(.25))
+				}
+				line.Children(func() {
+					ui.RichText(c, term.row(row.Index, th)...).Font(font.Family).FontSize(font.Size).
+						LineHeight(font.LineHeight).SingleLine().Selectable()
+				})
+			})
+		}
+		gridWrap.Children(func() {
+			listW := float32(cols)*cellW + 16
+			if !term.touch.FitScreenCols && bounds.W > 16 && listW > bounds.W {
+				ui.ScrollHorizontal(c.Key("term-grid-x")).Fill().MinWidth(0).Children(func() {
+					list := ui.List(c.Key("term-grid"), &term.list, n).Width(listW).FillHeight().PaddingX(8).Clip()
+					renderGridList(list)
+				})
+			} else {
+				list := ui.List(c.Key("term-grid"), &term.list, n).Fill().PaddingX(8).Clip()
+				renderGridList(list)
+			}
+		})
+
+		if touch {
+			a.renderTerminalTouchKeys(c, p, term, &v.viewHandle, v)
+		}
+		in := ui.TextInputBase(c.Key("term-input"), &term.input).Bind(&v.viewHandle).FocusBind(&v.focusBind, true).FillWidth().
+			Height(2).Padding(0).Opacity(0).Font(font.Family).FontSize(font.Size).
+			Label(tx.TerminalInput()).TextColor(th.Foreground).
+			ReturnKey(ui.ReturnGo).OnPaste(func(text string) bool {
+			term.Paste(text)
+			return true
+		}).OnTextKey(term.textKey).OnChange(func() {
+			text := term.input
+			term.input = ""
+			term.touch.dispatchTextInput(text, term.sendKey, term.sendText)
+		}).OnSubmit(func() { term.sendKey(vt.KeyEnter, 0) })
+		_ = in
+		if v.pendingFocus {
+			v.pendingFocus = false
+			v.focusBind = true
+			v.viewHandle.Focus(c)
+		}
+	})
+	return surface
+}
+
+var terminalTextKeys = map[ui.Key]rune{
+	ui.KeyEnter: vt.KeyEnter, ui.KeyTab: vt.KeyTab, ui.KeyEscape: vt.KeyEscape,
+	ui.KeyUp: vt.KeyUp, ui.KeyDown: vt.KeyDown, ui.KeyLeft: vt.KeyLeft, ui.KeyRight: vt.KeyRight,
+	ui.KeyBackspace: vt.KeyBackspace, ui.KeyDelete: vt.KeyDelete,
+	ui.KeyHome: vt.KeyHome, ui.KeyEnd: vt.KeyEnd, ui.KeyPageUp: vt.KeyPgUp, ui.KeyPageDown: vt.KeyPgDown,
+}
+
+func (t *paneTerminal) textKey(key ui.TextKey) bool {
+	code, special := terminalTextKeys[key.Key]
+	var mods vt.KeyMod
+	if key.Mods&ui.Ctrl != 0 || t.touch.Control {
+		mods |= vt.ModCtrl
+		if key.Key >= ui.KeyA && key.Key <= ui.KeyZ {
+			code = rune('a' + key.Key - ui.KeyA)
+			special = true
+		}
+	}
+	if key.Mods&ui.Alt != 0 || t.touch.Alt {
+		mods |= vt.ModAlt
+	}
+	if !special {
+		return false
+	}
+	if key.Mods&ui.Shift != 0 {
+		mods |= vt.ModShift
+	}
+	t.touch.Control = false
+	t.touch.Alt = false
+	t.sendKey(code, mods)
+	return true
+}
+
+func (a *app) renderTerminalTouchKeys(c *ui.Context, p uiPalette, term *paneTerminal, input *ui.Handle, v *terminalBlockView) {
+	a.renderTerminalTouchAccessoryBar(c, p, &term.touch, terminalTouchBarActions{
+		SendKey:  term.sendKey,
+		SendText: term.sendText,
+		Paste:    term.Paste,
+		Focus: func() {
+			if v != nil {
+				v.focusBind = true
+			}
+			input.Focus(c)
+		},
+		Dismiss: func() { a.blurFocusedInputs(c) },
+	})
+}

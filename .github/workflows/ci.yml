@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Vet & Headless Tests (macOS)
+    runs-on: macos-26
+    steps:
+      - name: Checkout Kong
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Verify macOS 26 SDK
+        run: |
+          xcodebuild -version
+          sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+          echo "macOS SDK: $sdk_version"
+          major="${sdk_version%%.*}"
+          if [ "$major" -lt 26 ]; then
+            echo "::error::macOS 26 SDK or newer is required; found $sdk_version"
+            exit 1
+          fi
+
+      - name: Run MyGo i18n check
+        run: go tool mygo i18n check .
+
+      - name: Run MyGo UI vet
+        run: go tool mygo vet .
+
+      - name: Run Go unit tests
+        env:
+          CGO_ENABLED: "0"
+        run: ./script/test.sh
+
+  build-cgo:
+    name: CGO, Native & E2E Builds (macOS)
+    runs-on: macos-26
+    steps:
+      - name: Checkout Kong
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Verify macOS 26 SDK
+        run: |
+          xcodebuild -version
+          sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+          echo "macOS SDK: $sdk_version"
+          major="${sdk_version%%.*}"
+          if [ "$major" -lt 26 ]; then
+            echo "::error::macOS 26 SDK or newer is required; found $sdk_version"
+            exit 1
+          fi
+
+      - name: Check CGO, native packages, and e2e builds
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go build ./internal/notices ./internal/windowchrome ./cmd/kong ./internal/servercli ./locales
+          go test -tags e2e -c -o "${RUNNER_TEMP}/kong.test" .
+          go build -buildmode=c-shared -tags kong_core,e2e -o "${RUNNER_TEMP}/libKongCore.dylib" .

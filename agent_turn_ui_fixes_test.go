@@ -1,0 +1,935 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+)
+
+func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("multi-ans-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Multi Answer Segmentation", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	sv.turnDurationMs = map[string]int64{"turn-ma": 14_000}
+	sv.turnCompletedAtMs = map[string]int64{"turn-ma": time.Now().UnixMilli()}
+	sv.items = []*agentRenderItem{
+		{ID: "u-ma", TurnID: "turn-ma", Kind: "user", Completed: true, Status: "completed", SentAtMs: time.Now().Add(-14 * time.Second).UnixMilli(), Text: "Run two milestones and update plan"},
+		{ID: "th-1", TurnID: "turn-ma", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "Checking milestone 1"},
+		{ID: "cmd-1", TurnID: "turn-ma", Kind: "command", Completed: true, Status: "completed", Command: "go test ./internal/...", DurationMs: 6_000},
+		{ID: "ans-1", TurnID: "turn-ma", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "First milestone answer stays visible."},
+		{ID: "th-2", TurnID: "turn-ma", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "Checking milestone 2"},
+		{ID: "cmd-2", TurnID: "turn-ma", Kind: "command", Completed: true, Status: "completed", Command: "go vet .", DurationMs: 8_000},
+		{
+			ID: "ans-2", TurnID: "turn-ma", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "Second milestone answer stays visible.",
+			Citations: &agentsvc.MemoryCitationMeta{
+				Entries:   []agentsvc.MemoryCitationEntryMeta{{Path: "MEMORY.md", LineStart: 1, Note: "terminal answer footer"}},
+				ThreadIDs: []string{"source-session-id"},
+			},
+		},
+		{ID: "pl-tail", TurnID: "turn-ma", Kind: "plan", Source: "checklist", Completed: true, Status: "completed", Text: "1. [x] Verify both milestones"},
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+	tt.Frame()
+
+	segs := groupAgentTurnSegments(sv.items, "")
+	if len(segs) != 4 {
+		t.Fatalf("len(segs) = %d, want 4 (user, ans-1, ans-2, post-answer tail)", len(segs))
+	}
+	if segs[1].answerItem == nil || segs[1].answerItem.ID != "ans-1" {
+		t.Fatalf("expected segs[1] answerItem ans-1, got %+v", segs[1].answerItem)
+	}
+	if segs[2].answerItem == nil || segs[2].answerItem.ID != "ans-2" {
+		t.Fatalf("expected segs[2] answerItem ans-2, got %+v", segs[2].answerItem)
+	}
+	if !segs[3].isPostAnswerTail {
+		t.Fatalf("expected segs[3] to be marked isPostAnswerTail")
+	}
+
+	for _, want := range []string{
+		"First milestone answer stays visible.",
+		"Second milestone answer stays visible.",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing expected answer text %q; texts=%v", want, tt.Texts())
+		}
+	}
+	endedCount := 0
+	for _, text := range tt.Texts() {
+		if strings.HasPrefix(text, "Ended ") {
+			endedCount++
+		}
+	}
+	if endedCount != 1 {
+		t.Fatalf("expected exactly one terminal footer for a multi-answer turn, got %d; texts=%v", endedCount, tt.Texts())
+	}
+	if !tt.HasText("1 memory source") {
+		t.Fatalf("expected terminal answer citations in the single footer; texts=%v", tt.Texts())
+	}
+	click(t, tt, a.msg().AgentCitationsCount(1))
+	popup, ok := tt.AccessByRole(ui.RolePopup, a.msg().AgentMemoryCitationsTitle())
+	if !ok {
+		t.Fatalf("expected memory citation card after clicking the footer; texts=%v", tt.Texts())
+	}
+	if popup.Bounds.W <= 0 || popup.Bounds.W > 345 {
+		t.Fatalf("expected a compact memory citation card; got %+v", popup.Bounds)
+	}
+	for _, want := range []string{"MEMORY.md", "terminal answer footer", "source-session-id"} {
+		if !tt.HasText(want) {
+			t.Fatalf("memory citation card does not show %q; texts=%v", want, tt.Texts())
+		}
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopySessionID()); !ok {
+		t.Fatal("unavailable source session has no copy ID action")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if _, open := tt.AccessByRole(ui.RolePopup, a.msg().AgentMemoryCitationsTitle()); open {
+		t.Fatal("Escape did not close the memory citation card")
+	}
+	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "codex-multi-answer-single-footer.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tt.FramePending() {
+		t.Fatal("expected zero pending frames at rest")
+	}
+}
+
+func TestAgentSingleCommentarySettledTurnPromotesToAnswerWithCopyFooter(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("single-comm-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Single Commentary Turn", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	sv.items = []*agentRenderItem{
+		{ID: "u-sc", TurnID: "turn-sc", Kind: "user", Completed: true, Status: "completed", Text: "Quick status check"},
+		{ID: "cm-sc", TurnID: "turn-sc", Kind: "commentary", Phase: "commentary", Completed: true, Status: "completed", Text: "Everything is clean and up to date."},
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+	tt.Frame()
+
+	if !tt.HasText("Everything is clean and up to date.") {
+		t.Fatalf("missing promoted single commentary text; texts=%v", tt.Texts())
+	}
+	if _, hasCopy := tt.AccessByRole(ui.RoleButton, a.msg().AgentCopyMessage()); !hasCopy {
+		t.Fatalf("expected Copy footer button on promoted single-commentary turn; texts=%v", tt.Texts())
+	}
+	if tt.FramePending() {
+		t.Fatal("expected zero pending frames at rest")
+	}
+}
+
+func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("live-trace-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Empty Final Answer Start", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		SessionID: sess.ID,
+		TurnID:    "turn-live",
+		Type:      "turn_started",
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		SessionID: sess.ID,
+		TurnID:    "turn-live",
+		ItemID:    "u-live",
+		Type:      "item_completed",
+		Item:      &agentsvc.TurnItem{ID: "u-live", Kind: "user", Status: "completed", Text: "Inspect trace"},
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		SessionID: sess.ID,
+		TurnID:    "turn-live",
+		ItemID:    "cmd-1",
+		Type:      "item_completed",
+		Item:      &agentsvc.TurnItem{ID: "cmd-1", Kind: "command", Status: "completed", Command: "ls -la", DurationMs: 2_000},
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		SessionID: sess.ID,
+		TurnID:    "turn-live",
+		ItemID:    "cmd-2",
+		Type:      "item_completed",
+		Item:      &agentsvc.TurnItem{ID: "cmd-2", Kind: "command", Status: "completed", Command: "pwd", DurationMs: 2_000},
+	})
+	// Empty item_started(final_answer) arrives before the first token delta:
+	// trace must stay in live mode rather than collapsing into "Worked for 4s" early.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		SessionID: sess.ID,
+		TurnID:    "turn-live",
+		ItemID:    "ans-live",
+		Type:      "item_started",
+		Status:    "assistant",
+		Phase:     "final_answer",
+		Item:      &agentsvc.TurnItem{ID: "ans-live", Kind: "assistant", Phase: "final_answer", Status: "running"},
+	})
+	tt.Frame()
+
+	if tt.HasText("Worked for 4s") {
+		t.Fatalf("did not expect trace to collapse into Worked for 4s before first answer token arrives; texts=%v", tt.Texts())
+	}
+
+	// First token arrives: trace settles cleanly into Worked for 4s while prose streams below.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		SessionID: sess.ID,
+		TurnID:    "turn-live",
+		ItemID:    "ans-live",
+		Type:      "agent_delta",
+		Phase:     "final_answer",
+		Delta:     "Streaming final answer now.",
+	})
+	tt.Frame()
+
+	if !tt.HasText("Worked for 4s") {
+		t.Fatalf("expected trace to settle into Worked for 4s once answer text arrives; texts=%v", tt.Texts())
+	}
+	if !tt.HasText("Streaming final answer now.") {
+		t.Fatalf("expected streamed answer text; texts=%v", tt.Texts())
+	}
+}
+
+func TestAgentCrossTurnDuplicateItemIDsSeqDedupAndTruncatedOverwriteGuard(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("dup-id-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Cross Turn Collision", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+
+	// Turn 1 uses ItemID "msg_0".
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Seq: 1, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_started"})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Seq: 2, SessionID: sess.ID, TurnID: "turn-1", ItemID: "msg_0", Type: "item_started", Status: "assistant", Phase: "final_answer",
+		Item: &agentsvc.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "running"},
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Seq: 3, SessionID: sess.ID, TurnID: "turn-1", ItemID: "msg_0", Type: "agent_delta", Phase: "final_answer", Delta: "Turn one answer.",
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Seq: 4, SessionID: sess.ID, TurnID: "turn-1", ItemID: "msg_0", Type: "item_completed", Status: "assistant", Phase: "final_answer",
+		Item: &agentsvc.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "Turn one answer."},
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Seq: 5, SessionID: sess.ID, TurnID: "turn-1", Type: "turn_completed", Status: "completed"})
+
+	// Turn 2 ALSO reuses ItemID "msg_0" (OpenAI-compatible / DeepSeek adapter behavior).
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Seq: 6, SessionID: sess.ID, TurnID: "turn-2", Type: "turn_started"})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Seq: 7, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "item_started", Status: "assistant", Phase: "final_answer",
+		Item: &agentsvc.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "running"},
+	})
+	fullStreamed := "Turn two full streamed prose: " + strings.Repeat("A", 1024)
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Seq: 8, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "agent_delta", Phase: "final_answer", Delta: fullStreamed,
+	})
+	// Duplicate replay of Seq 8 must be ignored.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Seq: 8, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "agent_delta", Phase: "final_answer", Delta: fullStreamed,
+	})
+	// Server sends truncated item_completed payload: client must keep full streamed prose.
+	truncatedServerText := fullStreamed[:120] + "\n… [truncated]\n" + fullStreamed[len(fullStreamed)-80:]
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Seq: 9, SessionID: sess.ID, TurnID: "turn-2", ItemID: "msg_0", Type: "item_completed", Status: "assistant", Phase: "final_answer",
+		Item: &agentsvc.TurnItem{ID: "msg_0", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: truncatedServerText},
+	})
+
+	it1 := sv.lookupRenderItem("turn-1", "msg_0")
+	it2 := sv.lookupRenderItem("turn-2", "msg_0")
+	if it1 == nil || it2 == nil || it1 == it2 {
+		t.Fatalf("expected distinct items for (turn-1,msg_0) and (turn-2,msg_0): it1=%p it2=%p", it1, it2)
+	}
+	if it1.Text != "Turn one answer." {
+		t.Fatalf("turn-1 msg_0 text clobbered: got %q", it1.Text)
+	}
+	if it2.Text != fullStreamed {
+		t.Fatalf("turn-2 msg_0 text len=%d, want full streamed len=%d", len(it2.Text), len(fullStreamed))
+	}
+	if agentItemKey(it1) == agentItemKey(it2) {
+		t.Fatalf("expected distinct UI keys for cross-turn duplicate item IDs, got %q", agentItemKey(it1))
+	}
+}
+
+func TestCodexDeliverablesProtocolMappingsAndAnsweredInputsAnchorCleanly(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("deliverables-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Deliverables & Anchors", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1100, 900)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+
+	// Hydrate two turns plus persisted AnsweredInputs (one scoped to turn-1, one unscoped "").
+	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+		Session: sess,
+		LastSeq: 20,
+		Turns: []agentsvc.HydrateTurn{
+			{
+				TurnID:     "turn-1",
+				Status:     "completed",
+				DurationMs: 5_000,
+				Items: []agentsvc.TurnItem{
+					{
+						ID:     "u-1",
+						Kind:   "user",
+						Status: "completed",
+						Text:   "Review @codex_ui.go and @Notion Spec",
+						Mentions: []agentsvc.MentionInput{
+							{Name: "codex_ui.go", Path: "codex_ui.go"},
+							{Name: "Notion Spec", Path: "mcp://notion/spec-42"},
+						},
+					},
+					{ID: "ws-open", Kind: "web_search", Source: "open_page", Query: "https://example.com/docs", Status: "completed"},
+					{ID: "sh-user", Kind: "command", Source: "user_shell", Command: "git status -sb", Output: "## main", Status: "completed"},
+					{ID: "img-1", Kind: "image_gen", Output: "Generated mockup.png", Status: "completed"},
+					{ID: "rev-1", Kind: "review_exited", Text: "LGTM, no regressions.", Status: "completed"},
+					{
+						ID:     "ans-1",
+						Kind:   "assistant",
+						Phase:  "final_answer",
+						Status: "completed",
+						Text:   "Completed turn one review.",
+						Citations: &agentsvc.MemoryCitationMeta{
+							Entries: []agentsvc.MemoryCitationEntryMeta{
+								{Path: "AGENTS.md", LineStart: 10, LineEnd: 18, Note: "MyGo UI invariants"},
+							},
+						},
+					},
+				},
+			},
+			{
+				TurnID:     "turn-2",
+				Status:     "completed",
+				DurationMs: 3_000,
+				Items: []agentsvc.TurnItem{
+					{ID: "u-2", Kind: "user", Status: "completed", Text: "Draft a plan only"},
+					{ID: "th-2", Kind: "thought", Status: "completed", ThoughtSummary: "Planning architecture"},
+					{ID: "pl-prop", Kind: "plan", Source: "proposed", Status: "completed", Text: "1. Update backend\n2. Update UI"},
+				},
+			},
+		},
+		AnsweredInputs: []agentsvc.AnsweredInputRecord{
+			{
+				ID:        "ans-rec-t1",
+				TurnID:    "turn-1",
+				Questions: []agentsvc.PendingQuestion{{ID: "q1", Question: "Target branch?"}},
+				Answers:   map[string][]string{"q1": {"main (t1 scoped)"}},
+			},
+			{
+				ID:        "ans-rec-unscoped",
+				TurnID:    "",
+				Questions: []agentsvc.PendingQuestion{{ID: "q2", Question: "Fallback question?"}},
+				Answers:   map[string][]string{"q2": {"bottom-anchored answer"}},
+			},
+		},
+	})
+	tt.Frame()
+
+	for _, want := range []string{
+		"@codex_ui.go",
+		"@Notion Spec",
+		"Ran shell: git status -sb",
+		"Generated image",
+		"Finished review mode",
+		"1 memory source",
+		"Proposed plan",
+		"main (t1 scoped)",
+		"bottom-anchored answer",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing expected UI text %q; texts=%v", want, tt.Texts())
+		}
+	}
+
+	// Verify TurnID == "" answered input renders AFTER Turn 2 rather than hijacking Turn 1.
+	u2Node, ok := tt.Find("Draft a plan only")
+	if !ok {
+		t.Fatalf("missing turn-2 user prompt; texts=%v", tt.Texts())
+	}
+	t1AnsCard, ok := tt.Find("main (t1 scoped)")
+	if !ok {
+		t.Fatalf("missing turn-1 answered input card")
+	}
+	unscopedCard, ok := tt.Find("bottom-anchored answer")
+	if !ok {
+		t.Fatalf("missing unscoped answered input card")
+	}
+	if !(t1AnsCard.Y < u2Node.Y && unscopedCard.Y > u2Node.Y) {
+		t.Fatalf("expected t1 card above turn-2 user bubble and unscoped card below turn-2: t1Y=%.1f u2Y=%.1f unscopedY=%.1f",
+			t1AnsCard.Y, u2Node.Y, unscopedCard.Y)
+	}
+
+	// Also unit-check localized step labels for open_page, find_in_page, and hook items.
+	tx := a.msg()
+	if got := agentToolStepLabel(tx, h.repoDir, &agentRenderItem{Kind: "web_search", Source: "open_page", Query: "https://go.dev", Completed: true}); got != "Opened page: https://go.dev" {
+		t.Fatalf("open_page label = %q", got)
+	}
+	if got := agentToolStepLabel(tx, h.repoDir, &agentRenderItem{Kind: "web_search", Source: "find_in_page", Query: "SyncMap", Completed: true}); got != "Searched page: SyncMap" {
+		t.Fatalf("find_in_page label = %q", got)
+	}
+	if got := agentToolStepLabel(tx, h.repoDir, &agentRenderItem{Kind: "hook", ToolName: "pre-commit", Completed: true}); got != "Ran hook: pre-commit" {
+		t.Fatalf("hook label = %q", got)
+	}
+
+	if tt.FramePending() {
+		t.Fatal("expected zero pending frames at rest")
+	}
+}
+
+func TestAgentRollbackCrossTurnDuplicateItemIDAndMentionsRestore(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("rollback-dup-id-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Rollback Dup ID", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+	_, chatBlk := a.ensureChatTargetInActiveWindow()
+	if chatBlk == nil {
+		t.Fatal("missing active chat block")
+	}
+
+	// Both turns reuse ID "msg_0" on their user item, matching real OpenAI Responses item IDs.
+	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+		Session: sess,
+		LastSeq: 12,
+		Turns: []agentsvc.HydrateTurn{
+			{
+				TurnID: "turn-1",
+				Status: "completed",
+				Items: []agentsvc.TurnItem{
+					{ID: "msg_0", Kind: "user", Status: "completed", Text: "First turn prompt"},
+					{
+						ID:     "fc_1",
+						Kind:   "file_change",
+						Status: "completed",
+						Changes: []agentsvc.FileChangeMeta{
+							{Path: "turn1_only.go", Kind: "add", Additions: 10},
+						},
+					},
+					{ID: "ans_1", Kind: "assistant", Status: "completed", Text: "Done turn 1"},
+				},
+			},
+			{
+				TurnID: "turn-2",
+				Status: "completed",
+				Items: []agentsvc.TurnItem{
+					{
+						ID:     "msg_0",
+						Kind:   "user",
+						Status: "completed",
+						Text:   "Second turn checking @server_hub.go",
+						Mentions: []agentsvc.MentionInput{
+							{Name: "server_hub.go", Path: "server_hub.go"},
+						},
+						Skills: []agentsvc.SkillInput{
+							{Name: "mygo-maintenance", Path: "/skills/mygo/SKILL.md"},
+						},
+					},
+					{
+						ID:     "fc_2",
+						Kind:   "file_change",
+						Status: "completed",
+						Changes: []agentsvc.FileChangeMeta{
+							{Path: "turn2_only.go", Kind: "update", Additions: 4, Deletions: 1},
+						},
+					},
+					{ID: "ans_2", Kind: "assistant", Status: "completed", Text: "Done turn 2"},
+				},
+			},
+		},
+	})
+	tt.Frame()
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	turn2User := sv.lookupRenderItem("turn-2", "msg_0")
+	if turn2User == nil || turn2User.TurnID != "turn-2" {
+		t.Fatalf("expected turn-2 msg_0 item, got %+v", turn2User)
+	}
+	// Detach pointer identity so codexOpenRollbackConfirm exercises ID + TurnID matching.
+	detachedCopy := *turn2User
+	a.agentOpenRollbackConfirm(chatBlk.ID, sv, &detachedCopy)
+
+	st := &a.agent.rollbackConfirm
+	if !st.open {
+		t.Fatal("expected rollback confirm dialog to open")
+	}
+	if st.turnCount != 1 {
+		t.Fatalf("rollback turnCount = %d, want 1 (must not match turn-1 msg_0)", st.turnCount)
+	}
+	if len(st.files) != 1 || st.files[0].Path != "turn2_only.go" {
+		t.Fatalf("rollback files = %+v, want only turn2_only.go", st.files)
+	}
+
+	a.agentRestoreDraft(sess.ID, &st.restore)
+	pv := a.agent.ensurePaneView(chatBlk.ID)
+	if pv.draft != "Second turn checking @server_hub.go" {
+		t.Fatalf("restored draft = %q", pv.draft)
+	}
+	if len(pv.mentions) != 1 || pv.mentions[0].Name != "server_hub.go" || pv.mentions[0].Path != "server_hub.go" {
+		t.Fatalf("restored mentions = %+v, want server_hub.go mention", pv.mentions)
+	}
+	if len(pv.selectedSkills) != 1 || pv.selectedSkills[0].Name != "mygo-maintenance" {
+		t.Fatalf("restored selectedSkills = %+v, want mygo-maintenance", pv.selectedSkills)
+	}
+}
+
+func TestAgentReconnectPreservesLastSeqWithinSameServerEpochAndResetsOnRestart(t *testing.T) {
+	a := newApp()
+	localSID := "sess-local-epoch"
+	remoteSID := "@gpu-box/sess-remote-epoch"
+
+	localSV := a.agent.ensureSessionView(localSID)
+	localSV.hydrated = true
+	localSV.lastSeq = 42
+
+	remoteSV := a.agent.ensureSessionView(remoteSID)
+	remoteSV.hydrated = true
+	remoteSV.lastSeq = 77
+
+	started := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
+	epoch1 := kongd.ServerStatus{InstanceID: "inst-1", PID: 1001, StartedAt: started}
+	epoch2 := kongd.ServerStatus{InstanceID: "inst-2", PID: 2002, StartedAt: started.Add(time.Minute)}
+	if !sameKongdProcessEpoch(epoch1, epoch1) {
+		t.Fatal("expected identical InstanceID to match epoch")
+	}
+	if sameKongdProcessEpoch(epoch1, epoch2) {
+		t.Fatal("expected distinct InstanceID to fail epoch match")
+	}
+
+	// Local disconnect + same-epoch reconnect preserves lastSeq and clears needsHydrate for ring replay.
+	a.onAgentServerDisconnected()
+	if localSV.lastSeq != 42 || !localSV.needsHydrate {
+		t.Fatalf("after disconnect: lastSeq=%d needsHydrate=%v, want 42 and true", localSV.lastSeq, localSV.needsHydrate)
+	}
+	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, true)
+	if localSV.lastSeq != 42 || localSV.needsHydrate {
+		t.Fatalf("after same-epoch reconnect: lastSeq=%d needsHydrate=%v, want 42 and false", localSV.lastSeq, localSV.needsHydrate)
+	}
+
+	// Local server restart (sameEpoch == false) resets lastSeq and forces full hydrate.
+	a.onAgentServerDisconnected()
+	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, false)
+	if localSV.lastSeq != 0 || !localSV.needsHydrate {
+		t.Fatalf("after restarted server reconnect: lastSeq=%d needsHydrate=%v, want 0 and true", localSV.lastSeq, localSV.needsHydrate)
+	}
+
+	// Local idle historical session (lastSeq == 0) ALSO stays needsHydrate=false on same-epoch reconnect and pane switch.
+	idleLocalSID := "sess-local-idle-zero"
+	idleLocalSV := a.agent.ensureSessionView(idleLocalSID)
+	idleLocalSV.hydrated = true
+	idleLocalSV.lastSeq = 0
+	a.onAgentServerDisconnected()
+	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, true)
+	if idleLocalSV.needsHydrate {
+		t.Fatal("expected hydrated historical session (lastSeq==0) to skip full re-hydrate on same-epoch reconnect")
+	}
+	a.agent.attached[idleLocalSID] = true
+	a.syncAgentAttachments() // detaches idleLocalSID because no pane desires it
+	if idleLocalSV.needsHydrate {
+		t.Fatal("expected detaching hydrated historical session (lastSeq==0) on pane switch NOT to force needsHydrate")
+	}
+
+	// Remote disconnect + same-epoch reconnect preserves remote lastSeq and clears needsHydrate (even when lastSeq == 0).
+	idleRemoteSID := "@gpu-box/sess-remote-idle-zero"
+	idleRemoteSV := a.agent.ensureSessionView(idleRemoteSID)
+	idleRemoteSV.hydrated = true
+	idleRemoteSV.lastSeq = 0
+	a.onRemoteHostAgentDisconnected("gpu-box")
+	if remoteSV.lastSeq != 77 || !remoteSV.needsHydrate || !idleRemoteSV.needsHydrate {
+		t.Fatalf("after remote disconnect: lastSeq=%d needsHydrate=%v, want 77 and true", remoteSV.lastSeq, remoteSV.needsHydrate)
+	}
+	a.reattachDisconnectedSessionsForServer("gpu-box", true)
+	if remoteSV.lastSeq != 77 || remoteSV.needsHydrate || idleRemoteSV.needsHydrate {
+		t.Fatalf("after same-epoch remote reconnect: remoteNeeds=%v idleRemoteNeeds=%v, want false", remoteSV.needsHydrate, idleRemoteSV.needsHydrate)
+	}
+
+	// Remote server restart (sameEpoch == false) resets remote lastSeq and forces full hydrate.
+	a.onRemoteHostAgentDisconnected("gpu-box")
+	a.reattachDisconnectedSessionsForServer("gpu-box", false)
+	if remoteSV.lastSeq != 0 || !remoteSV.needsHydrate || !idleRemoteSV.needsHydrate {
+		t.Fatalf("after restarted remote reconnect: lastSeq=%d needsHydrate=%v, want 0 and true", remoteSV.lastSeq, remoteSV.needsHydrate)
+	}
+}
+
+func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	localState := t.TempDir()
+	t.Setenv("KONG_STATE_DIR", localState)
+
+	createRelease := make(chan struct{})
+	createStarted := make(chan struct{}, 1)
+
+	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: localState})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := kongd.NewServer(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	defer func() {
+		closeIfOpen := func(ch chan struct{}) {
+			select {
+			case <-ch:
+			default:
+				close(ch)
+			}
+		}
+		closeIfOpen(createRelease)
+		cancel()
+		<-done
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, pErr := kongd.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cl, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
+		Config:      cfg,
+		ClientLabel: "test-frame0-new-sess",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer cl.Close(ctx)
+
+	repoDir := t.TempDir()
+	var projResp struct {
+		Project agentsvc.Project       `json:"project"`
+		Index   agentsvc.IndexSnapshot `json:"index"`
+	}
+	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "FastNewProj", "root_path": repoDir}, &projResp); err != nil {
+		t.Fatalf("agent.project.add: %v", err)
+	}
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.OnboardingCompleted = true
+	a.server.cfg = cfg
+	a.server.client = cl
+	a.server.connected = true
+	a.server.gen = 1
+	a.applyServerState(boot.State)
+	a.applyAgentIndex(projResp.Index)
+	a.agent.selectedProjectID = projResp.Project.ID
+	a.agent.daemonLoaded = true
+	a.agent.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/usr/bin/true"}
+
+	tt := newTester(t, a)
+	var blk *UIBlock
+	for _, cand := range a.ensureLayout().Blocks {
+		if cand != nil && cand.Kind == blockKindAgentChat {
+			blk = cand
+			break
+		}
+	}
+	if blk == nil {
+		t.Fatal("missing chat block")
+	}
+	blk.SessionID = ""
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.targetProjectID = projResp.Project.ID
+	tt.Frame()
+
+	// Pause server-side session creation briefly by holding server connection busy? Even simpler:
+	// inspect the exact Frame 0 render state immediately after codexSubmitPrompt while creatingSession is true!
+	_ = createRelease
+	_ = createStarted
+	pv.draft = "Ship zero-frame New Session UX"
+
+	// Temporarily point server.gen so the background goroutine does not mutate pv before Frame 0 assertion,
+	// then restore and verify full handoff via bindCreatedCodexSessionAndStartTurnM2WithAttach.
+	a.agentCreateAndStartTurnM2(projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentsvc.SandboxModeWorkspaceWrite, "", nil, nil, nil, nil)
+	if !pv.creatingSession || pv.creatingSessionView == nil || pv.creatingOptItem == nil {
+		t.Fatalf("expected optimistic creatingSessionView on submit, got creating=%v view=%v opt=%v", pv.creatingSession, pv.creatingSessionView, pv.creatingOptItem)
+	}
+	optKey := pv.creatingOptItem.uiKey
+	// Park the async RPC callback by bumping server.gen so Frame 0 is deterministic with zero races.
+	a.server.gen++
+
+	tt.Frame()
+	if !tt.HasText("Ship zero-frame New Session UX") {
+		t.Fatalf("Frame 0 missing optimistic user prompt bubble; texts=%v", tt.Texts())
+	}
+	if !tt.HasText("Thinking") {
+		t.Fatalf("Frame 0 missing immediate Thinking trace; texts=%v", tt.Texts())
+	}
+
+	// Now simulate the atomic codex.session.create(attach=true) completion and verify seamless handoff.
+	var createdOut struct {
+		Session  agentsvc.Session       `json:"session"`
+		Index    agentsvc.IndexSnapshot `json:"index"`
+		Attached bool                   `json:"attached"`
+		LastSeq  uint64                 `json:"last_seq"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
+		"project_id": projResp.Project.ID,
+		"title":      "Zero Frame",
+		"attach":     true,
+	}, &createdOut); err != nil {
+		t.Fatalf("agent.session.create: %v", err)
+	}
+	handed := pv.creatingOptItem
+	pv.creatingSession = false
+	pv.creatingOptItem = nil
+	pv.creatingSessionView = nil
+	// Park turn.start callback as well so we inspect synchronous handoff state cleanly.
+	a.bindCreatedAgentSessionAndStartTurnM2WithAttach(
+		projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentsvc.SandboxModeWorkspaceWrite, "",
+		nil, nil, nil, nil, createdOut.Session, createdOut.Index, createdOut.Attached, createdOut.LastSeq, handed,
+	)
+	a.server.gen++
+
+	sv := a.agent.ensureSessionView(createdOut.Session.ID)
+	if !a.agent.attached[createdOut.Session.ID] || sv.attachInFlight {
+		t.Fatalf("expected atomic create(attach=true) to mark session attached without firing codexAttachSession, attached=%v attachInFlight=%v",
+			a.agent.attached[createdOut.Session.ID], sv.attachInFlight)
+	}
+	if len(sv.items) != 1 || sv.items[0].uiKey != optKey {
+		t.Fatalf("expected exact same optimistic user item (%q) handed off to created session, got items=%+v", optKey, sv.items)
+	}
+	tt.Frame()
+	if !tt.HasText("Ship zero-frame New Session UX") || !tt.HasText("Thinking") {
+		t.Fatalf("post-bind frame lost user prompt or Thinking trace; texts=%v", tt.Texts())
+	}
+}
+
+func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	localState := t.TempDir()
+	remoteState := t.TempDir()
+	t.Setenv("KONG_STATE_DIR", localState)
+
+	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: remoteState})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := kongd.NewServer(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, pErr := kongd.ProbeStatus(ctx, cfg.SocketPath); pErr == nil && st.Running {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	remoteClient, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
+		Config:      cfg,
+		ClientLabel: "test-remote-sync",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("connect remote server: %v", err)
+	}
+	defer remoteClient.Close(ctx)
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	a.server.status = kongd.ServerStatus{Running: true, HostID: "local-mac-host"}
+	rec := kongd.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"unix://" + cfg.SocketPath}}
+	remoteStatus := boot.ServerStatus
+	remoteStatus.HostID = "remote-linux-host"
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{rec}
+	a.hub.conns["gpu-box"] = &serverConnState{
+		record:        rec,
+		client:        remoteClient,
+		connected:     true,
+		transportKind: "ssh",
+		status:        remoteStatus,
+	}
+	a.hub.mu.Unlock()
+
+	// 1. Toggling PromptSuggestions pushes experimental config to connected remote hosts.
+	a.prefs.Developer.PromptSuggestions = true
+	a.syncAgentExperimentalSettings()
+	waitUntil(t, 2*time.Second, func() bool {
+		var exp agentsvc.ExperimentalState
+		if _, cErr := remoteClient.Call(ctx, "agent.experimental.status", nil, &exp); cErr != nil {
+			return false
+		}
+		return exp.Config.PromptSuggestions
+	})
+
+	// 2. Normalizing an attached local PNG puts it in BOTH media and attachments; staging must upload once.
+	var pngBuf bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(0, 0, color.NRGBA{R: 20, G: 140, B: 220, A: 255})
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	localSrcDir := t.TempDir()
+	localImg := filepath.Join(localSrcDir, "chart.png")
+	if err := os.WriteFile(localImg, pngBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	normMedia, normAtts := agentNormalizeMediaAndAttachments(nil, []string{localImg})
+	stagedAtts, stagedMedia, err := a.stageRemoteTurnAttachments(ctx, "gpu-box", normAtts, normMedia)
+	if err != nil {
+		t.Fatalf("stageRemoteTurnAttachments: %v", err)
+	}
+	if len(stagedAtts) != 1 || len(stagedMedia) != 1 {
+		t.Fatalf("expected 1 staged att and 1 staged media, got %+v / %+v", stagedAtts, stagedMedia)
+	}
+	if stagedAtts[0] != stagedMedia[0].Path {
+		t.Fatalf("expected single deduplicated remote upload path, got att=%q vs media=%q", stagedAtts[0], stagedMedia[0].Path)
+	}
+
+	// 3. Remove the local copy and verify codexLoadImageThumbForServer loads a remote-only image via FSRead.
+	remoteOnlyDir := t.TempDir()
+	remoteOnlyPath := filepath.Join(remoteOnlyDir, "remote_gen.png")
+	if err := os.WriteFile(remoteOnlyPath, pngBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Because HostIDs differ, shouldUseRemoteFS("gpu-box") routes through remoteClient.FSRead.
+	waitUntil(t, 2*time.Second, func() bool {
+		entry := a.agentLoadImageThumbForServer("gpu-box", remoteOnlyPath)
+		return entry != nil && entry.loaded && entry.ok
+	})
+}

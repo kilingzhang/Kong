@@ -1,0 +1,284 @@
+package kongd
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func stageTreeFixture(t *testing.T) (Config, string) {
+	t.Helper()
+	root := t.TempDir()
+	cfg, err := ResolveConfig(Config{StateDir: filepath.Join(root, "state")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := filepath.Join(root, "Kong.app", "Contents")
+	exe := filepath.Join(contents, "MacOS", "Kong")
+	if err := writeFileAtomic(exe, []byte("host-bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	resource := filepath.Join(contents, "Resources", "libRuntimeFixture.dylib")
+	if err := writeFileAtomic(resource, []byte("dylib-fixture"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	return cfg, exe
+}
+
+func stageFixture(t *testing.T) (Config, string) {
+	t.Helper()
+	root := t.TempDir()
+	cfg, err := ResolveConfig(Config{StateDir: filepath.Join(root, "state")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := filepath.Join(root, "Kong.app", "Contents")
+	exe := filepath.Join(contents, "MacOS", "Kong")
+	running, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(exe, data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	resource := filepath.Join(contents, "Resources", "libRuntimeFixture.dylib")
+	if err := os.MkdirAll(filepath.Dir(resource), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "darwin" && exec.Command("/usr/bin/clang", "--version").Run() == nil {
+		cmd := exec.Command("/usr/bin/clang", "-dynamiclib", "-x", "c", "-o", resource, "-")
+		cmd.Stdin = strings.NewReader("int fixture_value(void) { return 7; }\n")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build native fixture: %v: %s", err, out)
+		}
+	} else if runtime.GOOS == "darwin" {
+		if err := writeFileAtomic(resource, data, 0755); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.WriteFile(resource, []byte("fixture"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cfg, exe
+}
+func TestHelperRuntimeSelectionPreservesNativeTrees(t *testing.T) {
+	t.Parallel()
+	cfg, exe := stageTreeFixture(t)
+	_ = cfg
+	contents := filepath.Dir(filepath.Dir(exe))
+	bundle := filepath.Join(contents, "Resources", "NativeAssets.bundle", "nested", "schema.bin")
+	if err := writeFileAtomic(bundle, []byte("schema"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	framework := filepath.Join(contents, "Frameworks", "Example.framework")
+	if err := writeFileAtomic(filepath.Join(framework, "Versions", "A", "Example"), []byte("framework"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("A", filepath.Join(framework, "Versions", "Current")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(contents, "Resources", "unrelated-ui.png"), []byte("artwork"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := helperRuntimeFiles(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]helperFile{}
+	for _, f := range files {
+		found[filepath.ToSlash(f.path)] = f
+	}
+	if found["Resources/libRuntimeFixture.dylib"].data == nil || string(found["Resources/NativeAssets.bundle/nested/schema.bin"].data) != "schema" || found["Frameworks/Example.framework/Versions/Current"].link != "A" {
+		t.Fatal("native runtime tree incomplete")
+	}
+	if _, ok := found["Resources/unrelated-ui.png"]; ok {
+		t.Fatal("copied unrelated UI resources")
+	}
+	if err := os.Symlink("/tmp", filepath.Join(contents, "Resources", "escape.bundle")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := helperRuntimeFiles(exe); err == nil {
+		t.Fatal("external native resource symlink accepted")
+	}
+}
+
+func TestHelperRuntimeSelectionSkipsCoreDylibAndKongServerDeps(t *testing.T) {
+	t.Parallel()
+	_, exe := stageTreeFixture(t)
+	contents := filepath.Dir(filepath.Dir(exe))
+	coreDylib := filepath.Join(contents, "Frameworks", "libKongCore.dylib")
+	if err := writeFileAtomic(coreDylib, []byte("core-ui-dylib"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	files, err := helperRuntimeFiles(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if filepath.Base(f.path) == "libKongCore.dylib" {
+			t.Fatalf("libKongCore.dylib must be omitted from staged server helper, got %s", f.path)
+		}
+	}
+
+	serverBin := filepath.Join(contents, "Helpers", "kong")
+	if err := writeFileAtomic(serverBin, []byte("server-bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	serverDeps, err := helperRuntimeFiles(serverBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(serverDeps) != 0 {
+		t.Fatalf("kong must stage zero runtime dependencies when libghostty-vt.dylib is absent, got %d", len(serverDeps))
+	}
+}
+
+func TestHelperRuntimeSelectionStagesGhosttyVTForKongServer(t *testing.T) {
+	t.Parallel()
+	_, exe := stageTreeFixture(t)
+	contents := filepath.Dir(filepath.Dir(exe))
+	serverBin := filepath.Join(contents, "Helpers", "kong")
+	if err := writeFileAtomic(serverBin, []byte("server-bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(contents, "Frameworks", "libKongCore.dylib"), []byte("core"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(contents, "Resources", "NativeAssets.bundle", "data.bin"), []byte("asset"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ghostty := filepath.Join(contents, "Resources", "libghostty-vt.dylib")
+	if err := writeFileAtomic(ghostty, []byte("ghostty-vt"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	deps, err := helperRuntimeFiles(serverBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deps) != 1 || filepath.ToSlash(deps[0].path) != "Resources/libghostty-vt.dylib" || string(deps[0].data) != "ghostty-vt" {
+		t.Fatalf("expected only Resources/libghostty-vt.dylib for kong, got %+v", deps)
+	}
+}
+func TestStageHelperPublishesCompleteVersionAndInvalidatesRuntimeChanges(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("AppKit bundle staging is macOS-specific")
+	}
+	cfg, exe := stageFixture(t)
+	staged, err := stageServerHelperBundle(cfg, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource := filepath.Join(filepath.Dir(filepath.Dir(staged)), "Resources", "libRuntimeFixture.dylib")
+	if _, err := os.Stat(resource); err != nil {
+		t.Fatal("native runtime omitted", err)
+	}
+	if out, err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", filepath.Dir(filepath.Dir(filepath.Dir(staged)))).CombinedOutput(); err != nil {
+		t.Fatalf("helper signature invalid: %v: %s", err, out)
+	}
+	again, err := stageServerHelperBundle(cfg, exe)
+	if err != nil || again != staged {
+		t.Fatal("valid cached helper not reused", again, err)
+	}
+	// Change a native resource without changing the Go executable.
+	asset := filepath.Join(filepath.Dir(filepath.Dir(exe)), "Resources", "NativeAssets.bundle", "data.bin")
+	if err := writeFileAtomic(asset, []byte("runtime-v2"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	next, err := stageServerHelperBundle(cfg, exe)
+	if err != nil || next == staged {
+		t.Fatal("runtime-only change reused old version", next, err)
+	}
+	if _, err := os.Stat(staged); err != nil {
+		t.Fatal("previous helper version was overwritten")
+	}
+	if err := os.Remove(filepath.Join(filepath.Dir(filepath.Dir(next)), "Resources", "libRuntimeFixture.dylib")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stageServerHelperBundle(cfg, exe); err == nil {
+		t.Fatal("incomplete cached runtime accepted")
+	}
+	if err := os.Symlink("/missing/runtime", filepath.Join(filepath.Dir(filepath.Dir(exe)), "Resources", "broken.dylib")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stageServerHelperBundle(cfg, exe); err == nil {
+		t.Fatal("unreadable source native dependency accepted")
+	}
+	entries, err := os.ReadDir(cfg.HelperVersionsDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".staging-") {
+			t.Fatal("partial version left published", e.Name())
+		}
+	}
+}
+func TestStartDoesNotFallbackAfterStagingFailure(t *testing.T) {
+	t.Parallel()
+	cfg, err := ResolveConfig(Config{StateDir: t.TempDir(), Executable: "/missing/kong", StageBin: true, DetachMode: "setsid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Start(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "stage server helper") {
+		t.Fatal("stage error was hidden", err)
+	}
+	if _, err := os.Stat(cfg.RuntimePath()); !os.IsNotExist(err) {
+		t.Fatal("runtime published after staging failure", err)
+	}
+}
+func TestServerRefusesCorruptPersistentState(t *testing.T) {
+	t.Parallel()
+	cfg, err := ResolveConfig(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(cfg.StatePath(), []byte("{broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewServer(cfg, nil); err == nil || !strings.Contains(err.Error(), "shared state") {
+		t.Fatal("corrupt state ignored", err)
+	}
+	if _, err := os.Stat(cfg.SocketPath); !os.IsNotExist(err) {
+		t.Fatal("listener created despite load failure", err)
+	}
+	if _, err := os.Stat(cfg.RuntimePath()); !os.IsNotExist(err) {
+		t.Fatal("running status published despite load failure", err)
+	}
+}
+
+func TestResolveConfigPrefersBundledKongServerInSplitHostApp(t *testing.T) {
+	t.Setenv(EnvServerBin, "")
+	root := t.TempDir()
+	contents := filepath.Join(root, "Kong.app", "Contents")
+	exe := filepath.Join(contents, "MacOS", "Kong")
+	if err := writeFileAtomic(exe, []byte("host-bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDefaultServerExecutable(exe); got != exe {
+		t.Fatalf("without libKongCore/kong: got %q, want %q", got, exe)
+	}
+	coreDylib := filepath.Join(contents, "Frameworks", "libKongCore.dylib")
+	if err := writeFileAtomic(coreDylib, []byte("core-dylib"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDefaultServerExecutable(exe); got != exe {
+		t.Fatalf("without Helpers/kong: got %q, want %q", got, exe)
+	}
+	serverBin := filepath.Join(contents, "Helpers", "kong")
+	if err := writeFileAtomic(serverBin, []byte("server-bin"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDefaultServerExecutable(exe); got != serverBin {
+		t.Fatalf("with split host bundle: got %q, want %q", got, serverBin)
+	}
+}

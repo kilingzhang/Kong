@@ -1,0 +1,167 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestConfigMetadataCoversEveryPreference(t *testing.T) {
+	metas, order := configMeta()
+	if len(order) != len(metas) {
+		t.Fatalf("metadata order %d does not match map %d", len(order), len(metas))
+	}
+	for _, key := range preferenceLeafPaths() {
+		meta, ok := metas[key]
+		if !ok {
+			t.Fatalf("missing metadata for preference %q", key)
+		}
+		if meta.Category == "" || meta.Title == "" || meta.Summary == "" ||
+			meta.Type == "" || meta.Apply == "" || meta.Risk == "" {
+			t.Fatalf("incomplete metadata for %q: %+v", key, meta)
+		}
+	}
+	critical := []string{
+		"interface.language",
+		"interface.motion",
+		"interface.glassPanes",
+		"terminal.shellMode",
+		"updates.automation",
+		"developer.enabled",
+	}
+	for _, key := range critical {
+		if !metas[key].Explicit {
+			t.Fatalf("critical preference %q should have explicit metadata", key)
+		}
+	}
+}
+
+func TestConfigCategoriesFollowSettingsIA(t *testing.T) {
+	cases := []struct {
+		key      string
+		category string
+	}{
+		{"developer.enabled", "logs"},
+		{"developer.promptSuggestions", "labs"},
+		{"updates.automation", "advanced"},
+		{"composer.projects", "advanced"},
+		{"interface.language", "interface"},
+	}
+	for _, tc := range cases {
+		meta, ok := ConfigDescribe(tc.key)
+		if !ok {
+			t.Fatalf("missing metadata for %q", tc.key)
+		}
+		if meta.Category != tc.category {
+			t.Fatalf("%s category = %q, want %q", tc.key, meta.Category, tc.category)
+		}
+	}
+}
+
+func TestConfigCompactIndexStaysSmall(t *testing.T) {
+	raw, err := json.Marshal(ConfigCompactIndex())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > 1536 {
+		t.Fatalf("compact config index is %d bytes, want <= 1536:\n%s", len(raw), raw)
+	}
+}
+
+func TestConfigSearchDescribeAndGet(t *testing.T) {
+	results := ConfigSearch("language", 10)
+	found := false
+	for _, meta := range results {
+		if meta.Key == "interface.language" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("config search for language did not return interface.language: %+v", results)
+	}
+
+	meta, ok := ConfigDescribe("interface.language")
+	if !ok || meta.Risk != SettingRiskSafe || meta.Apply != SettingApplyLive {
+		t.Fatalf("unexpected metadata for interface.language: ok=%v meta=%+v", ok, meta)
+	}
+	if _, ok := ConfigDescribe("does.not.exist"); ok {
+		t.Fatal("unknown config key should not resolve")
+	}
+
+	prefs := defaultPreferences()
+	value, ok := ConfigGet(&prefs, "interface.language")
+	if !ok {
+		t.Fatal("expected interface.language value")
+	}
+	if value != "" {
+		t.Fatalf("default language = %v, want empty follow-system value", value)
+	}
+}
+
+func TestConfigCategoryLoadsOneSection(t *testing.T) {
+	entries := ConfigCategory("interface")
+	if len(entries) == 0 {
+		t.Fatal("expected interface metadata entries")
+	}
+	for _, meta := range entries {
+		if meta.Category != "interface" {
+			t.Fatalf("category loader leaked %q from %q", meta.Category, meta.Key)
+		}
+	}
+	if got := ConfigCategory("does-not-exist"); len(got) != 0 {
+		t.Fatalf("unknown category returned %d entries", len(got))
+	}
+}
+
+func TestConfigRelatedResolvesDependencies(t *testing.T) {
+	related, ok := ConfigRelated("interface.glassPanes")
+	if !ok {
+		t.Fatal("expected metadata for interface.glassPanes")
+	}
+	deps, ok := related["dependsOn"].([]SettingMeta)
+	if !ok || len(deps) == 0 {
+		t.Fatalf("expected resolved dependencies, got %+v", related["dependsOn"])
+	}
+	if deps[0].Key != "interface.material" {
+		t.Fatalf("unexpected dependency: %+v", deps)
+	}
+}
+
+func TestConfigMetadataJSON(t *testing.T) {
+	raw, err := ConfigMetadataJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []SettingMeta
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) == 0 {
+		t.Fatal("expected metadata snapshot entries")
+	}
+}
+
+func TestWriteConfigMetaSnapshot(t *testing.T) {
+	stateDir := t.TempDir()
+	if err := writeConfigMetaSnapshot(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(stateDir, "creation", "config-meta.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot struct {
+		V        int            `json:"v"`
+		Compact  map[string]any `json:"compact"`
+		Settings []SettingMeta  `json:"settings"`
+	}
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.V != 1 || len(snapshot.Settings) == 0 || snapshot.Compact == nil {
+		t.Fatalf("unexpected snapshot: %+v", snapshot)
+	}
+}
