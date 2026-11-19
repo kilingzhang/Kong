@@ -1,0 +1,762 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+type stubSchedulerModule struct {
+	id         string
+	order      int
+	beforeFn   func(ctx context.Context, s *Session, plan *TurnPlan) error
+	approvalFn func(ctx context.Context, s *Session, req ApprovalRequest) (ApprovalDecision, error)
+	stepFn     func(ctx context.Context, s *Session, step StepEvent) error
+	settledFn  func(ctx context.Context, s *Session, outcome TurnOutcome) (SettledAction, error)
+
+	beforeCalls   atomic.Int32
+	approvalCalls atomic.Int32
+	stepCalls     atomic.Int32
+	settledCalls  atomic.Int32
+}
+
+func (m *stubSchedulerModule) ID() string { return m.id }
+func (m *stubSchedulerModule) Order() int { return m.order }
+
+func (m *stubSchedulerModule) BeforeTurnStart(ctx context.Context, s *Session, plan *TurnPlan) error {
+	m.beforeCalls.Add(1)
+	if m.beforeFn != nil {
+		return m.beforeFn(ctx, s, plan)
+	}
+	return nil
+}
+
+func (m *stubSchedulerModule) OnApprovalRequest(ctx context.Context, s *Session, req ApprovalRequest) (ApprovalDecision, error) {
+	m.approvalCalls.Add(1)
+	if m.approvalFn != nil {
+		return m.approvalFn(ctx, s, req)
+	}
+	return ApprovalDecision{Action: ApprovalPassThrough}, nil
+}
+
+func (m *stubSchedulerModule) OnStepObserved(ctx context.Context, s *Session, step StepEvent) error {
+	m.stepCalls.Add(1)
+	if m.stepFn != nil {
+		return m.stepFn(ctx, s, step)
+	}
+	return nil
+}
+
+func (m *stubSchedulerModule) OnTurnSettled(ctx context.Context, s *Session, outcome TurnOutcome) (SettledAction, error) {
+	m.settledCalls.Add(1)
+	if m.settledFn != nil {
+		return m.settledFn(ctx, s, outcome)
+	}
+	return SettledAction{Kind: SettledLetRest}, nil
+}
+
+type stubSwarmModule struct {
+	*stubSchedulerModule
+	pendingFn func(s *Session) bool
+	idleFn    func(ctx context.Context, s *Session, outcome TurnOutcome) error
+	idleCalls atomic.Int32
+}
+
+func (m *stubSwarmModule) HasPendingWork(s *Session) bool {
+	if m.pendingFn != nil {
+		return m.pendingFn(s)
+	}
+	return false
+}
+
+func (m *stubSwarmModule) OnSessionIdle(ctx context.Context, s *Session, outcome TurnOutcome) error {
+	m.idleCalls.Add(1)
+	if m.idleFn != nil {
+		return m.idleFn(ctx, s, outcome)
+	}
+	return nil
+}
+
+func TestHookChainDefaultSingleModelZeroCalls(t *testing.T) {
+	reg := NewProfileRegistry()
+	chain := NewHookChain(reg)
+
+	goalMod := &stubSchedulerModule{id: "goal", order: OrderGoal}
+	swarmMod := &stubSwarmModule{stubSchedulerModule: &stubSchedulerModule{id: "swarm", order: OrderSwarm}}
+	orcMod := &stubSchedulerModule{id: "orchestrator", order: OrderOrchestrator}
+	customMod := &stubSchedulerModule{id: "custom", order: 50}
+
+	chain.Register(orcMod)
+	chain.Register(customMod)
+	chain.Register(goalMod)
+	chain.Register(swarmMod)
+
+	// Default session: all 3 SessionSchedulers pointers nil.
+	sess := &Session{
+		ID:            "sess-default",
+		UserSelection: NewUserSelectionProfile(EngineCodex, "gpt-5.4", "medium", ""),
+	}
+
+	plan := &TurnPlan{}
+	if err := chain.RunBeforeTurnStart(context.Background(), sess, plan); err != nil {
+		t.Fatalf("RunBeforeTurnStart: %v", err)
+	}
+	dec, err := chain.RunOnApprovalRequest(context.Background(), sess, ApprovalRequest{
+		Kind:     PendingRequestCommandExecution,
+		ToolName: "bash",
+	})
+	if err != nil {
+		t.Fatalf("RunOnApprovalRequest: %v", err)
+	}
+	if dec.Action != ApprovalPassThrough {
+		t.Fatalf("expected ApprovalPassThrough, got %q", dec.Action)
+	}
+	if err := chain.RunOnStepObserved(context.Background(), sess, StepEvent{Kind: StepKindCommand}); err != nil {
+		t.Fatalf("RunOnStepObserved: %v", err)
+	}
+	settled, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"})
+	if err != nil {
+		t.Fatalf("RunOnTurnSettled: %v", err)
+	}
+	if settled.Kind != SettledLetRest {
+		t.Fatalf("expected SettledLetRest, got %q", settled.Kind)
+	}
+
+	for _, mod := range []*stubSchedulerModule{goalMod, swarmMod.stubSchedulerModule, orcMod, customMod} {
+		if mod.beforeCalls.Load() != 0 || mod.approvalCalls.Load() != 0 || mod.stepCalls.Load() != 0 || mod.settledCalls.Load() != 0 {
+			t.Fatalf("module %s was called in default single-model mode (before=%d approval=%d step=%d settled=%d)",
+				mod.id, mod.beforeCalls.Load(), mod.approvalCalls.Load(), mod.stepCalls.Load(), mod.settledCalls.Load())
+		}
+	}
+	if swarmMod.idleCalls.Load() != 0 {
+		t.Fatalf("expected 0 IdleObserver calls in default mode, got %d", swarmMod.idleCalls.Load())
+	}
+}
+
+func TestHookChainBeforeTurnStartOrderAndAbortShortCircuit(t *testing.T) {
+	chain := NewHookChain(NewProfileRegistry())
+	var seq []string
+
+	orcMod := &stubSchedulerModule{
+		id:    "orchestrator",
+		order: OrderOrchestrator,
+		beforeFn: func(_ context.Context, _ *Session, plan *TurnPlan) error {
+			seq = append(seq, "orchestrator")
+			plan.AppendContext = append(plan.AppendContext, "<plan>")
+			return nil
+		},
+	}
+	swarmMod := &stubSchedulerModule{
+		id:    "swarm",
+		order: OrderSwarm,
+		beforeFn: func(_ context.Context, _ *Session, plan *TurnPlan) error {
+			seq = append(seq, "swarm")
+			plan.AppendContext = append(plan.AppendContext, "<swarm>")
+			return nil
+		},
+	}
+	goalMod := &stubSchedulerModule{
+		id:    "goal",
+		order: OrderGoal,
+		beforeFn: func(_ context.Context, _ *Session, plan *TurnPlan) error {
+			seq = append(seq, "goal")
+			plan.AppendContext = append(plan.AppendContext, "<goal>")
+			return nil
+		},
+	}
+
+	// Register out of order to verify sorting by Order().
+	chain.Register(orcMod)
+	chain.Register(swarmMod)
+	chain.Register(goalMod)
+
+	mods := chain.Modules()
+	gotIDs := []string{mods[0].ID(), mods[1].ID(), mods[2].ID()}
+	if !slices.Equal(gotIDs, []string{"goal", "swarm", "orchestrator"}) {
+		t.Fatalf("unexpected module order: %v", gotIDs)
+	}
+
+	sess := &Session{
+		ID: "sess-all3",
+		Schedulers: SessionSchedulers{
+			Goal:         &GoalState{Status: "active", Objective: "ship"},
+			Swarm:        &SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator"},
+			Orchestrator: &OrchestratorState{Enabled: true, Phase: "plan"},
+		},
+	}
+
+	plan := &TurnPlan{}
+	if err := chain.RunBeforeTurnStart(context.Background(), sess, plan); err != nil {
+		t.Fatalf("RunBeforeTurnStart: %v", err)
+	}
+	if !slices.Equal(seq, []string{"goal", "swarm", "orchestrator"}) {
+		t.Fatalf("expected execution order [goal swarm orchestrator], got %v", seq)
+	}
+	if !slices.Equal(plan.AppendContext, []string{"<goal>", "<swarm>", "<plan>"}) {
+		t.Fatalf("unexpected AppendContext: %v", plan.AppendContext)
+	}
+
+	// Verify short-circuit on plan.AbortReason != "".
+	seq = nil
+	goalMod.beforeFn = func(_ context.Context, _ *Session, plan *TurnPlan) error {
+		seq = append(seq, "goal")
+		plan.AbortReason = "token budget exceeded"
+		plan.AbortAsPaused = true
+		return nil
+	}
+	abortPlan := &TurnPlan{}
+	if err := chain.RunBeforeTurnStart(context.Background(), sess, abortPlan); err != nil {
+		t.Fatalf("RunBeforeTurnStart abort: %v", err)
+	}
+	if !slices.Equal(seq, []string{"goal"}) {
+		t.Fatalf("expected short-circuit after goal abort, got %v", seq)
+	}
+	if abortPlan.AbortReason != "token budget exceeded" || !abortPlan.AbortAsPaused {
+		t.Fatalf("expected AbortReason preserved, got %+v", abortPlan)
+	}
+}
+
+func TestHookChainApprovalNeverBlocksUserInputAndShortCircuits(t *testing.T) {
+	chain := NewHookChain(NewProfileRegistry())
+	var called []string
+
+	goalMod := &stubSchedulerModule{
+		id:    "goal",
+		order: OrderGoal,
+		approvalFn: func(_ context.Context, _ *Session, req ApprovalRequest) (ApprovalDecision, error) {
+			called = append(called, "goal")
+			if req.ToolName == "read_only_check" {
+				return ApprovalDecision{Action: ApprovalAllow, Reason: "auto-allowed"}, nil
+			}
+			return ApprovalDecision{Action: ApprovalPassThrough}, nil
+		},
+	}
+	orcMod := &stubSchedulerModule{
+		id:    "orchestrator",
+		order: OrderOrchestrator,
+		approvalFn: func(_ context.Context, _ *Session, req ApprovalRequest) (ApprovalDecision, error) {
+			called = append(called, "orchestrator")
+			return ApprovalDecision{Action: ApprovalDeny, Reason: "soft gate active"}, nil
+		},
+	}
+	chain.Register(orcMod)
+	chain.Register(goalMod)
+
+	sess := &Session{
+		ID: "sess-approval",
+		Schedulers: SessionSchedulers{
+			Goal:         &GoalState{Status: "active"},
+			Orchestrator: &OrchestratorState{Enabled: true, Phase: "execute"},
+		},
+	}
+
+	// 1. IsUserInput == true MUST NEVER be blocked and invokes zero modules.
+	for _, req := range []ApprovalRequest{
+		{Kind: PendingRequestCommandExecution, ToolName: "AskUserQuestion", IsUserInput: true},
+		{Kind: PendingRequestUserInput, ToolName: "question"},
+		{Kind: PendingRequestDynamicToolCall, ToolName: "AskUserQuestion"},
+	} {
+		dec, err := chain.RunOnApprovalRequest(context.Background(), sess, req)
+		if err != nil {
+			t.Fatalf("userInput approval error: %v", err)
+		}
+		if dec.Action != ApprovalPassThrough {
+			t.Fatalf("expected userInput request %+v to pass through, got %+v", req, dec)
+		}
+	}
+	if len(called) != 0 {
+		t.Fatalf("expected zero module calls for user input requests, got %v", called)
+	}
+
+	// 2. Short-circuit on ApprovalAllow from Goal (Orchestrator must not run).
+	dec, err := chain.RunOnApprovalRequest(context.Background(), sess, ApprovalRequest{
+		Kind:     PendingRequestCommandExecution,
+		ToolName: "read_only_check",
+	})
+	if err != nil {
+		t.Fatalf("allow request error: %v", err)
+	}
+	if dec.Action != ApprovalAllow || dec.HandledBy != "goal" {
+		t.Fatalf("expected ApprovalAllow handled by goal, got %+v", dec)
+	}
+	if !slices.Equal(called, []string{"goal"}) {
+		t.Fatalf("expected short-circuit after goal allow, got %v", called)
+	}
+
+	// 3. Pass-through from Goal -> ApprovalDeny from Orchestrator.
+	called = nil
+	dec, err = chain.RunOnApprovalRequest(context.Background(), sess, ApprovalRequest{
+		Kind:     PendingRequestCommandExecution,
+		ToolName: "bash",
+	})
+	if err != nil {
+		t.Fatalf("deny request error: %v", err)
+	}
+	if dec.Action != ApprovalDeny || dec.HandledBy != "orchestrator" {
+		t.Fatalf("expected ApprovalDeny handled by orchestrator, got %+v", dec)
+	}
+	if !slices.Equal(called, []string{"goal", "orchestrator"}) {
+		t.Fatalf("expected [goal orchestrator], got %v", called)
+	}
+}
+
+func TestHookChainStepObservedFanOutAndDynamicActivation(t *testing.T) {
+	chain := NewHookChain(NewProfileRegistry())
+	var seen []string
+
+	errSwarm := errors.New("swarm step warning")
+	swarmMod := &stubSchedulerModule{
+		id:    "swarm",
+		order: OrderSwarm,
+		stepFn: func(_ context.Context, s *Session, _ StepEvent) error {
+			seen = append(seen, "swarm")
+			// Simulate scoped_edit 2-failure hot promotion enabling Orchestrator in memory.
+			s.Schedulers.Orchestrator = &OrchestratorState{Enabled: true, Phase: "plan_review"}
+			return errSwarm
+		},
+	}
+	orcMod := &stubSchedulerModule{
+		id:    "orchestrator",
+		order: OrderOrchestrator,
+		stepFn: func(_ context.Context, _ *Session, _ StepEvent) error {
+			seen = append(seen, "orchestrator")
+			return nil
+		},
+	}
+	goalMod := &stubSchedulerModule{
+		id:    "goal",
+		order: OrderGoal,
+		stepFn: func(_ context.Context, _ *Session, _ StepEvent) error {
+			seen = append(seen, "goal")
+			return nil
+		},
+	}
+
+	chain.Register(orcMod)
+	chain.Register(swarmMod)
+	chain.Register(goalMod)
+
+	// Goal is nil (inactive), Swarm active, Orchestrator initially nil until Swarm promotes it.
+	sess := &Session{
+		ID: "sess-worker",
+		Schedulers: SessionSchedulers{
+			Swarm: &SwarmBinding{SwarmID: "sw-1", MemberName: "w1", Archetype: "scoped_edit"},
+		},
+	}
+
+	err := chain.RunOnStepObserved(context.Background(), sess, StepEvent{Kind: StepKindCommand, Command: "go test"})
+	if !errors.Is(err, errSwarm) {
+		t.Fatalf("expected joined swarm error, got %v", err)
+	}
+	if !slices.Equal(seen, []string{"swarm", "orchestrator"}) {
+		t.Fatalf("expected fan-out to [swarm orchestrator] (skipping inactive goal), got %v", seen)
+	}
+}
+
+func TestHookChainOnTurnSettledP1FaultRecoveryChain(t *testing.T) {
+	reg := NewProfileRegistry(
+		ExecutionProfile{
+			ID:                 "primary",
+			Driver:             DriverClaude,
+			ProviderInstanceID: "claude:default",
+			Model:              "claude-opus-4-6",
+			FailoverChain:      []string{"fallback-a", "fallback-b"},
+		},
+		ExecutionProfile{
+			ID:                 "fallback-a",
+			Driver:             DriverCodex,
+			ProviderInstanceID: "codex:default",
+			Model:              "gpt-5.3-codex-spark",
+			FailoverChain:      []string{"primary"}, // cyclic back-edge must NOT loop
+		},
+		ExecutionProfile{
+			ID:                 "fallback-b",
+			Driver:             DriverClaude,
+			ProviderInstanceID: "claude:backup",
+			Model:              "claude-sonnet-4-6",
+		},
+	)
+	chain := NewHookChain(reg)
+
+	orcMod := &stubSchedulerModule{
+		id:    "orchestrator",
+		order: OrderOrchestrator,
+		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+			return SettledAction{Kind: SettledContinueTurn, Tier: TierIntraTurnPhase}, nil
+		},
+	}
+	swarmMod := &stubSwarmModule{stubSchedulerModule: &stubSchedulerModule{id: "swarm", order: OrderSwarm}}
+	chain.Register(orcMod)
+	chain.Register(swarmMod)
+
+	sess := &Session{
+		ID: "sess-failover",
+		Schedulers: SessionSchedulers{
+			Orchestrator: &OrchestratorState{Enabled: true, Phase: "execute"},
+			Swarm:        &SwarmBinding{SwarmID: "sw-1", MemberName: "w1"},
+		},
+	}
+
+	primary, _ := reg.Get("primary")
+
+	// Hop 1: primary hits 429 -> rotates to fallback-a and SKIPS P2/P3/P4.
+	act1, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
+		Status:        "failed",
+		IsRateLimited: true,
+		ActiveProfile: primary,
+		UnifiedDiff:   "diff --git a/x.go b/x.go\n+ok\n",
+		ErrorText:     "HTTP 429 rate_limit_error",
+	})
+	if err != nil {
+		t.Fatalf("hop 1 error: %v", err)
+	}
+	if act1.Kind != SettledRetryWithFailover || act1.Tier != TierFaultRecovery {
+		t.Fatalf("expected P1 SettledRetryWithFailover, got %+v", act1)
+	}
+	if act1.ProfileOverride == nil || act1.ProfileOverride.ID != "fallback-a" {
+		t.Fatalf("expected failover to fallback-a, got %+v", act1.ProfileOverride)
+	}
+	if act1.Handoff == nil || act1.Handoff.Kind != "failover" || act1.Handoff.UnifiedDiff == "" {
+		t.Fatalf("expected failover HandoffBundle preserving diff, got %+v", act1.Handoff)
+	}
+	if orcMod.settledCalls.Load() != 0 || swarmMod.settledCalls.Load() != 0 || swarmMod.idleCalls.Load() != 0 {
+		t.Fatalf("expected P2/P3/P4 skipped on P1 retry")
+	}
+
+	// Hop 2: fallback-a hits transient fault -> skips cyclic primary, rotates via origin chain to fallback-b.
+	act2, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
+		Status:           "failed",
+		IsTransientFault: true,
+		ActiveProfile:    *act1.ProfileOverride,
+		ErrorText:        "503 upstream overloaded",
+	})
+	if err != nil {
+		t.Fatalf("hop 2 error: %v", err)
+	}
+	if act2.Kind != SettledRetryWithFailover || act2.ProfileOverride == nil || act2.ProfileOverride.ID != "fallback-b" {
+		t.Fatalf("expected failover to fallback-b, got %+v", act2)
+	}
+
+	// Hop 3: fallback-b fails -> failover chain exhausted -> falls through to P2.
+	act3, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
+		Status:           "failed",
+		IsTransientFault: true,
+		ActiveProfile:    *act2.ProfileOverride,
+	})
+	if err != nil {
+		t.Fatalf("hop 3 error: %v", err)
+	}
+	if act3.Kind != SettledContinueTurn || act3.Tier != TierIntraTurnPhase {
+		t.Fatalf("expected fallthrough to P2 once failover chain exhausted, got %+v", act3)
+	}
+
+	// Healthy turn clears failover state so primary can fail over again on a later outage.
+	orcMod.settledFn = nil
+	if _, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
+		Status:        "completed",
+		ActiveProfile: primary,
+	}); err != nil {
+		t.Fatalf("healthy turn error: %v", err)
+	}
+	act4, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
+		Status:        "failed",
+		IsRateLimited: true,
+		ActiveProfile: primary,
+	})
+	if err != nil {
+		t.Fatalf("post-recovery failover error: %v", err)
+	}
+	if act4.Kind != SettledRetryWithFailover || act4.ProfileOverride == nil || act4.ProfileOverride.ID != "fallback-a" {
+		t.Fatalf("expected fresh failover to fallback-a after healthy turn, got %+v", act4)
+	}
+}
+
+func TestHookChainOnTurnSettledP2SkipsP3AndP4(t *testing.T) {
+	chain := NewHookChain(NewProfileRegistry())
+
+	goalMod := &stubSchedulerModule{
+		id:    "goal",
+		order: OrderGoal,
+		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+			return SettledAction{Kind: SettledContinueTurn, Tier: TierStopGuard, GuardPriority: GuardPriorityGoal, NextPrompt: "continue goal"}, nil
+		},
+	}
+	swarmMod := &stubSwarmModule{
+		stubSchedulerModule: &stubSchedulerModule{
+			id:    "swarm",
+			order: OrderSwarm,
+			settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+				return SettledAction{Kind: SettledContinueTurn, Tier: TierStopGuard, GuardPriority: GuardPrioritySwarmPark, NextPrompt: "unread mention"}, nil
+			},
+		},
+	}
+	orcMod := &stubSchedulerModule{
+		id:    "orchestrator",
+		order: OrderOrchestrator,
+		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+			return SettledAction{Kind: SettledContinueTurn, Tier: TierIntraTurnPhase, NextPrompt: "execute plan"}, nil
+		},
+	}
+
+	chain.Register(goalMod)
+	chain.Register(swarmMod)
+	chain.Register(orcMod)
+
+	sess := &Session{
+		ID: "sess-p2-wins",
+		Schedulers: SessionSchedulers{
+			Goal:         &GoalState{Status: "active"},
+			Swarm:        &SwarmBinding{SwarmID: "sw-1", MemberName: "w1"},
+			Orchestrator: &OrchestratorState{Enabled: true, Phase: "plan"},
+		},
+	}
+
+	act, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{
+		Status:        "completed",
+		ControlSignal: "orc_exit_plan_mode",
+	})
+	if err != nil {
+		t.Fatalf("RunOnTurnSettled: %v", err)
+	}
+	if act.Kind != SettledContinueTurn || act.Tier != TierIntraTurnPhase || act.NextPrompt != "execute plan" {
+		t.Fatalf("expected P2 Orchestrator action, got %+v", act)
+	}
+	if swarmMod.settledCalls.Load() != 0 || goalMod.settledCalls.Load() != 0 {
+		t.Fatalf("P3 guards must be skipped when P2 continues (swarm=%d goal=%d)", swarmMod.settledCalls.Load(), goalMod.settledCalls.Load())
+	}
+	if swarmMod.idleCalls.Load() != 0 {
+		t.Fatalf("P4 IdleObserver must be skipped when P2 continues (idle=%d)", swarmMod.idleCalls.Load())
+	}
+}
+
+func TestHookChainOnTurnSettledP3GuardOrderWatermarkAndDeferredP4(t *testing.T) {
+	chain := NewHookChain(NewProfileRegistry())
+	var order []string
+	var pendingWork atomic.Bool
+	var sawSwarmPending atomic.Bool
+	var swarmSeq atomic.Int64
+	swarmSeq.Store(5)
+
+	goalMod := &stubSchedulerModule{
+		id:    "goal",
+		order: OrderGoal,
+		settledFn: func(_ context.Context, _ *Session, outcome TurnOutcome) (SettledAction, error) {
+			order = append(order, "goal")
+			sawSwarmPending.Store(outcome.SwarmHasPending)
+			if outcome.SwarmHasPending {
+				return SettledAction{
+					Kind:          SettledDeferredToSwarm,
+					Tier:          TierStopGuard,
+					GuardPriority: GuardPriorityGoal,
+				}, nil
+			}
+			return SettledAction{
+				Kind:          SettledContinueTurn,
+				Tier:          TierStopGuard,
+				GuardPriority: GuardPriorityGoal,
+				GuardKey:      "goal-turn",
+				StateSeq:      1,
+				NextPrompt:    "keep going on goal",
+			}, nil
+		},
+	}
+
+	swarmMod := &stubSwarmModule{
+		stubSchedulerModule: &stubSchedulerModule{
+			id:    "swarm",
+			order: OrderSwarm,
+			settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+				order = append(order, "swarm")
+				seq := swarmSeq.Load()
+				if seq <= 0 {
+					return SettledAction{Kind: SettledLetRest}, nil
+				}
+				return SettledAction{
+					Kind:          SettledContinueTurn,
+					Tier:          TierStopGuard,
+					GuardPriority: GuardPrioritySwarmPark,
+					GuardKey:      "park",
+					StateSeq:      seq,
+					NextPrompt:    "unread @mention",
+				}, nil
+			},
+		},
+		pendingFn: func(_ *Session) bool {
+			return pendingWork.Load()
+		},
+	}
+
+	chain.Register(goalMod)
+	chain.Register(swarmMod)
+
+	sess := &Session{
+		ID: "sess-p3",
+		Schedulers: SessionSchedulers{
+			Goal:  &GoalState{Status: "active", Objective: "finish"},
+			Swarm: &SwarmBinding{SwarmID: "sw-1", MemberName: "coordinator"},
+		},
+	}
+
+	// 1. First call at StateSeq=5: Swarm ParkGuard [31] runs FIRST and wins; Goal [32] & P4 skipped.
+	act, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"})
+	if err != nil {
+		t.Fatalf("call 1 error: %v", err)
+	}
+	if act.Kind != SettledContinueTurn || act.GuardPriority != GuardPrioritySwarmPark {
+		t.Fatalf("expected Swarm ParkGuard [31] win, got %+v", act)
+	}
+	if !slices.Equal(order, []string{"swarm"}) {
+		t.Fatalf("expected only [swarm] invoked when ParkGuard wins, got %v", order)
+	}
+	if swarmMod.idleCalls.Load() != 0 {
+		t.Fatalf("P4 must not run on continuation")
+	}
+
+	// 2. Second call at EXACT SAME StateSeq=5: watermark suppresses Swarm [31], so Goal [32] runs!
+	//    With pendingWork=true, SwarmPendingInspector populates outcome.SwarmHasPending=true,
+	//    Goal [32] yields SettledDeferredToSwarm, AND P4 IdleObserver runs!
+	order = nil
+	pendingWork.Store(true)
+	act, err = chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"})
+	if err != nil {
+		t.Fatalf("call 2 error: %v", err)
+	}
+	if !slices.Equal(order, []string{"swarm", "goal"}) {
+		t.Fatalf("expected strict P3 order [swarm goal], got %v", order)
+	}
+	if !sawSwarmPending.Load() {
+		t.Fatalf("expected Goal Guard to observe SwarmHasPending=true via SwarmPendingInspector")
+	}
+	if act.Kind != SettledDeferredToSwarm {
+		t.Fatalf("expected SettledDeferredToSwarm, got %+v", act)
+	}
+	if swarmMod.idleCalls.Load() != 1 {
+		t.Fatalf("expected P4 IdleObserver called once on SettledDeferredToSwarm, got %d", swarmMod.idleCalls.Load())
+	}
+
+	// 3. Advancing StateSeq=6 allows Swarm ParkGuard [31] to intercept again.
+	order = nil
+	swarmSeq.Store(6)
+	act, err = chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"})
+	if err != nil {
+		t.Fatalf("call 3 error: %v", err)
+	}
+	if act.Kind != SettledContinueTurn || act.GuardPriority != GuardPrioritySwarmPark || act.StateSeq != 6 {
+		t.Fatalf("expected Swarm ParkGuard [31] intercept at seq 6, got %+v", act)
+	}
+	if swarmMod.idleCalls.Load() != 1 {
+		t.Fatalf("expected P4 IdleObserver NOT called on continuation, got %d", swarmMod.idleCalls.Load())
+	}
+
+	// 4. ResetSessionWatermarks allows StateSeq=5 to intercept again, without affecting another session.
+	otherSess := &Session{
+		ID: "sess-other",
+		Schedulers: SessionSchedulers{
+			Swarm: &SwarmBinding{SwarmID: "sw-2", MemberName: "coordinator"},
+		},
+	}
+	swarmSeq.Store(5)
+	if actOther, err := chain.RunOnTurnSettled(context.Background(), otherSess, TurnOutcome{Status: "completed"}); err != nil || actOther.Kind != SettledContinueTurn {
+		t.Fatalf("expected independent watermark on otherSess, got %+v err=%v", actOther, err)
+	}
+
+	chain.ResetSessionWatermarks(sess.ID)
+	actReset, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"})
+	if err != nil || actReset.Kind != SettledContinueTurn || actReset.StateSeq != 5 {
+		t.Fatalf("expected seq 5 to intercept again after ResetSessionWatermarks, got %+v err=%v", actReset, err)
+	}
+	// otherSess watermark was NOT reset so seq 5 is still suppressed there.
+	actOtherDup, err := chain.RunOnTurnSettled(context.Background(), otherSess, TurnOutcome{Status: "completed"})
+	if err != nil || actOtherDup.Kind != SettledLetRest {
+		t.Fatalf("expected otherSess seq 5 still suppressed after resetting sess.ID, got %+v err=%v", actOtherDup, err)
+	}
+}
+
+func TestHookChainConcurrentRaceSafety(t *testing.T) {
+	reg := NewProfileRegistry()
+	chain := NewHookChain(reg)
+
+	goalMod := &stubSchedulerModule{
+		id:    "goal",
+		order: OrderGoal,
+		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+			return SettledAction{
+				Kind:          SettledContinueTurn,
+				Tier:          TierStopGuard,
+				GuardPriority: GuardPriorityGoal,
+				GuardKey:      "goal",
+				StateSeq:      1,
+			}, nil
+		},
+	}
+	swarmMod := &stubSwarmModule{
+		stubSchedulerModule: &stubSchedulerModule{id: "swarm", order: OrderSwarm},
+	}
+	chain.Register(goalMod)
+	chain.Register(swarmMod)
+
+	const workers = 16
+	var wg sync.WaitGroup
+	var wonCount atomic.Int32
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			sess := &Session{
+				ID: "shared-session",
+				Schedulers: SessionSchedulers{
+					Goal:  &GoalState{Status: "active"},
+					Swarm: &SwarmBinding{SwarmID: "sw-1", MemberName: "coord"},
+				},
+			}
+			_ = chain.RunBeforeTurnStart(context.Background(), sess, &TurnPlan{})
+			_, _ = chain.RunOnApprovalRequest(context.Background(), sess, ApprovalRequest{ToolName: "bash"})
+			_ = chain.RunOnStepObserved(context.Background(), sess, StepEvent{Kind: StepKindToolCall})
+			act, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"})
+			if err == nil && act.Kind == SettledContinueTurn {
+				wonCount.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	// Exactly ONE goroutine may win the watermark for ("shared-session", "goal", "goal", 1).
+	if wonCount.Load() != 1 {
+		t.Fatalf("expected watermark to allow exactly 1 winner across %d concurrent goroutines, got %d", workers, wonCount.Load())
+	}
+}
+
+func TestHookChainUnboundSwarmSkipped(t *testing.T) {
+	chain := NewHookChain(NewProfileRegistry())
+	swarmMod := &stubSwarmModule{
+		stubSchedulerModule: &stubSchedulerModule{id: "swarm", order: OrderSwarm},
+	}
+	chain.Register(swarmMod)
+
+	// Unbound SwarmBinding with empty SwarmID must NOT activate the swarm module.
+	sess := &Session{
+		ID: "sess-unbound-swarm",
+		Schedulers: SessionSchedulers{
+			Swarm: &SwarmBinding{SwarmID: ""},
+		},
+	}
+	if err := chain.RunBeforeTurnStart(context.Background(), sess, &TurnPlan{}); err != nil {
+		t.Fatalf("RunBeforeTurnStart: %v", err)
+	}
+	if err := chain.RunOnStepObserved(context.Background(), sess, StepEvent{Kind: StepKindCommand}); err != nil {
+		t.Fatalf("RunOnStepObserved: %v", err)
+	}
+	if act, err := chain.RunOnTurnSettled(context.Background(), sess, TurnOutcome{Status: "completed"}); err != nil || act.Kind != SettledLetRest {
+		t.Fatalf("RunOnTurnSettled: act=%+v err=%v", act, err)
+	}
+	if swarmMod.beforeCalls.Load() != 0 || swarmMod.stepCalls.Load() != 0 || swarmMod.settledCalls.Load() != 0 || swarmMod.idleCalls.Load() != 0 {
+		t.Fatalf("unbound SwarmBinding must not invoke swarm module (before=%d step=%d settled=%d idle=%d)",
+			swarmMod.beforeCalls.Load(), swarmMod.stepCalls.Load(), swarmMod.settledCalls.Load(), swarmMod.idleCalls.Load())
+	}
+}

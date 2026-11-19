@@ -1,0 +1,285 @@
+//go:build !ios && !android
+
+package ctrlmcp
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+const (
+	mcpProtocolVersion = "2025-03-26"
+	maxMCPRequestBytes = 4 << 20 // 4 MiB
+)
+
+type jsonRPCRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type jsonRPCError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type jsonRPCResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *jsonRPCError   `json:"error,omitempty"`
+}
+
+type mcpToolWire struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+}
+
+type mcpTextContent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type mcpCallToolResult struct {
+	Content           []mcpTextContent `json:"content"`
+	StructuredContent json.RawMessage  `json:"structuredContent,omitempty"`
+	IsError           bool             `json:"isError"`
+}
+
+func (g *Gateway) handleMCP(w http.ResponseWriter, r *http.Request) {
+	// Refuse browser Origin headers before touching credentials, matching MCP security rules & t3code.
+	if r.Header.Get("Origin") != "" {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+
+	rawToken, presented := parseBearerToken(r.Header.Get("Authorization"))
+	sessionID, tokenHash, ok := g.tokens.Resolve(rawToken)
+	if !ok {
+		writeUnauthorized(w, presented)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodPost:
+		g.handleMCPPost(w, r, sessionID, tokenHash)
+	case http.MethodGet:
+		g.handleMCPSSE(w, r, sessionID)
+	case http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.Header().Set("Allow", "GET, POST, DELETE")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionID string, tokenHash [32]byte) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMCPRequestBytes))
+	if err != nil {
+		writeJSONRPCError(w, json.RawMessage("null"), -32700, "failed to read request body")
+		return
+	}
+	var req jsonRPCRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSONRPCError(w, json.RawMessage("null"), -32700, "invalid JSON-RPC payload")
+		return
+	}
+	if req.JSONRPC != "2.0" || strings.TrimSpace(req.Method) == "" {
+		id := req.ID
+		if len(id) == 0 {
+			id = json.RawMessage("null")
+		}
+		writeJSONRPCError(w, id, -32600, "invalid JSON-RPC 2.0 request")
+		return
+	}
+
+	// JSON-RPC notifications omit "id" and receive HTTP 202 Accepted with an empty body.
+	if len(req.ID) == 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	switch req.Method {
+	case "initialize":
+		var initParams struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &initParams)
+		proto := strings.TrimSpace(initParams.ProtocolVersion)
+		if proto == "" {
+			proto = mcpProtocolVersion
+		}
+		writeJSONRPCResult(w, req.ID, map[string]any{
+			"protocolVersion": proto,
+			"capabilities": map[string]any{
+				"tools": map[string]any{
+					"listChanged": true,
+				},
+			},
+			"serverInfo": map[string]any{
+				"name":    "kong-ctrlmcp",
+				"version": "1.0.0",
+			},
+		})
+
+	case "ping":
+		writeJSONRPCResult(w, req.ID, map[string]any{})
+
+	case "tools/list":
+		liveSess, ok := g.resolveLiveSession(sessionID)
+		if !ok || liveSess == nil {
+			writeJSONRPCResult(w, req.ID, map[string]any{"tools": []mcpToolWire{}})
+			return
+		}
+		visible := g.VisibleTools(liveSess)
+		wireTools := make([]mcpToolWire, 0, len(visible))
+		for _, t := range visible {
+			schema := t.InputSchema
+			if len(schema) == 0 {
+				schema = json.RawMessage(`{"type":"object"}`)
+			}
+			wireTools = append(wireTools, mcpToolWire{
+				Name:        t.Name,
+				Description: t.Description,
+				InputSchema: schema,
+			})
+		}
+		writeJSONRPCResult(w, req.ID, map[string]any{"tools": wireTools})
+
+	case "tools/call":
+		var callParams struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &callParams); err != nil || strings.TrimSpace(callParams.Name) == "" {
+			writeJSONRPCError(w, req.ID, -32602, "tools/call requires non-empty params.name")
+			return
+		}
+		res, err := g.executeToolCall(r.Context(), sessionID, &tokenHash, callParams.Name, callParams.Arguments)
+		if err != nil {
+			if errors.Is(err, ErrUnauthorized) {
+				writeUnauthorized(w, true)
+				return
+			}
+			var gwErr *GatewayError
+			if !errors.As(err, &gwErr) {
+				gwErr = &GatewayError{
+					Code:    "tool_error",
+					Message: err.Error(),
+					Tool:    callParams.Name,
+				}
+			}
+			errJSON, _ := json.Marshal(gwErr)
+			writeJSONRPCResult(w, req.ID, mcpCallToolResult{
+				Content:           []mcpTextContent{{Type: "text", Text: string(errJSON)}},
+				StructuredContent: errJSON,
+				IsError:           true,
+			})
+			return
+		}
+		if len(res) == 0 {
+			res = json.RawMessage(`{}`)
+		}
+		writeJSONRPCResult(w, req.ID, mcpCallToolResult{
+			Content:           []mcpTextContent{{Type: "text", Text: string(res)}},
+			StructuredContent: res,
+			IsError:           false,
+		})
+
+	default:
+		writeJSONRPCError(w, req.ID, -32601, fmt.Sprintf("method %q not found", req.Method))
+	}
+}
+
+func (g *Gateway) handleMCPSSE(w http.ResponseWriter, r *http.Request, sessionID string) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+
+	ch, done, unsub := g.SubscribeNotifications(sessionID)
+	defer unsub()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, ": connected\n\n")
+	flusher.Flush()
+
+	ctx := r.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			return
+		case payload := <-ch:
+			if _, err := fmt.Fprintf(w, "event: message\ndata: %s\n\n", payload); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+func parseBearerToken(header string) (token string, presented bool) {
+	trimmed := strings.TrimSpace(header)
+	if trimmed == "" {
+		return "", false
+	}
+	parts := strings.Fields(trimmed)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return "", true
+	}
+	return parts[1], parts[1] != ""
+}
+
+func writeUnauthorized(w http.ResponseWriter, presentedToken bool) {
+	challenge := "Bearer"
+	if presentedToken {
+		challenge = `Bearer error="invalid_token"`
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("WWW-Authenticate", challenge)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error":   "invalid_mcp_credential",
+		"message": "A valid Kong MCP bearer credential is required.",
+	})
+}
+
+func writeJSONRPCResult(w http.ResponseWriter, id json.RawMessage, result any) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(jsonRPCResponse{
+		JSONRPC: "2.0",
+		ID:      id,
+		Result:  result,
+	})
+}
+
+func writeJSONRPCError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(jsonRPCResponse{
+		JSONRPC: "2.0",
+		ID:      id,
+		Error: &jsonRPCError{
+			Code:    code,
+			Message: message,
+		},
+	})
+}
