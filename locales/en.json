@@ -643,6 +643,8 @@
   "notifCheck": "Check",
   "notifAllow": "Allow notifications",
   "notifOpenSettings": "Open Settings",
+  "notifTestTitle": "Test Notification",
+  "notifTestBody": "Kong notifications are working.",
   "integrationsHeading": "Coding Agents",
   "integrationsEnableTitle": "Integrate with available agents",
   "integrationsEnableDesc": "Unavailable: Kong does not have agent connections yet.",
@@ -4400,12 +4402,13 @@
   "composerEngineAntigravity": "Antigravity",
   "agyStatusMissingBinary": "Antigravity CLI (agy) is not installed.",
   "agyStatusAuthRequired": "Sign in to Google Antigravity to send messages.",
+  "agyStatusStartingAuth": "Starting Antigravity sign-in…",
   "agyStatusWaitingAuth": "Complete sign-in in your browser to continue.",
   "agyStatusVerifyingAuth": "Verifying Antigravity sign-in…",
   "agyBannerSignInAction": "Sign in",
   "agyBannerOpenLinkAction": "Open Link",
   "agyBannerCopyLinkAction": "Copy Link",
-  "agyBannerCallbackPlaceholder": "Paste http://127.0.0.1:… redirect URL here",
+  "agyBannerCallbackPlaceholder": "Paste http://localhost:… redirect URL here",
   "agyBannerSubmitCallbackAction": "Complete",
   "agyBannerSettingsAction": "Settings",
   "agyAccountHeading": "Antigravity Account",
@@ -4475,6 +4478,15 @@
       }
     }
   },
+  "composerPickerStartsNewChatFmt": "This chat uses {agent} · Picking a model starts a new chat",
+  "@composerPickerStartsNewChatFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "composerPickerNewChatBadge": "New chat",
   "composerPickerEffortAuto": "Reasoning depth is managed automatically by this model.",
   "agentSlashOrchestratorDesc": "Toggle two-phase Planner and Executor relay for this session",
   "agentSlashSwarmDesc": "Start multi-agent collaboration with a shared message board",

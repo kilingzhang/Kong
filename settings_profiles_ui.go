@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +22,6 @@ var (
 type executionProfilesSettingsState struct {
 	requestedInitial   bool
 	editingID          string
-	advancedOpen       bool
 	draftID            string
 	draftDriver        string
 	draftProvider      string
@@ -37,13 +35,16 @@ type executionProfilesSettingsState struct {
 	draftFailover      string
 	statusError        string
 
-	// Signature Model·Effort·Fast·Engine popover state (shared across rows; one open at a time).
-	pickerOpenID   string
-	pickerOpenedAt time.Time
-	pickerListOpen bool
-	pickerQuery    string
-	pickerScope    string
-	pickerSlider   agentEffortSliderState
+	// Shared Model·Effort·Fast·Agent popover state (one open at a time across rows).
+	pickerOpenID         string
+	pickerOpenedAt       time.Time
+	pickerStageChangedAt time.Time
+	pickerListOpen       bool
+	pickerQuery          string
+	pickerScope          string
+	pickerFavOnly        bool
+	pickerExpanded       bool
+	pickerSlider         agentEffortSliderState
 }
 
 func defaultClientExecutionProfiles() []agentsvc.ExecutionProfile {
@@ -124,7 +125,6 @@ func (a *app) executionProfilesList() []agentsvc.ExecutionProfile {
 
 func (s *executionProfilesSettingsState) beginEdit(prof agentsvc.ExecutionProfile) {
 	s.editingID = prof.ID
-	s.advancedOpen = strings.EqualFold(prof.Driver, agentsvc.DriverRemote) || strings.TrimSpace(prof.ServerID) != ""
 	s.draftID = prof.ID
 	s.draftDriver = prof.Driver
 	if s.draftDriver == "" {
@@ -147,7 +147,6 @@ func (s *executionProfilesSettingsState) beginEdit(prof agentsvc.ExecutionProfil
 
 func (s *executionProfilesSettingsState) beginCreate() {
 	s.editingID = newCustomProfileSentinel
-	s.advancedOpen = false
 	s.draftID = ""
 	s.draftDriver = agentsvc.DriverClaude
 	s.draftProvider = "claude:default"
@@ -164,7 +163,6 @@ func (s *executionProfilesSettingsState) beginCreate() {
 
 func (s *executionProfilesSettingsState) cancelEdit() {
 	s.editingID = ""
-	s.advancedOpen = false
 	s.statusError = ""
 }
 
@@ -172,7 +170,9 @@ func (s *executionProfilesSettingsState) closePicker() {
 	s.pickerOpenID = ""
 	s.pickerListOpen = false
 	s.pickerQuery = ""
+	s.pickerExpanded = false
 	s.pickerOpenedAt = time.Time{}
+	s.pickerStageChangedAt = time.Time{}
 }
 
 func parseFailoverChainInput(raw string) []string {
@@ -334,71 +334,15 @@ func (a *app) profileSupportsFast(driver, model string) bool {
 	return a.modelSupportsFastForEngine(localServerID, agentsvc.EngineCodex, model)
 }
 
-type profilePickerModelRow struct {
-	Driver     string
-	ProviderID string
-	Model      string
-	Label      string
-	IconKey    string
-	EngineName string
-}
-
-func (a *app) profilePickerModelRows(tx locales.Messages, scope, query string) []profilePickerModelRow {
-	q := strings.ToLower(strings.TrimSpace(query))
-	all := make([]profilePickerModelRow, 0, 20)
-	add := func(driver, providerID, model, label, iconKey, engName string) {
-		if q != "" {
-			hay := strings.ToLower(label + " " + model + " " + engName + " " + driver)
-			if !strings.Contains(hay, q) {
-				return
-			}
-		}
-		all = append(all, profilePickerModelRow{
-			Driver:     driver,
-			ProviderID: providerID,
-			Model:      model,
-			Label:      label,
-			IconKey:    iconKey,
-			EngineName: engName,
-		})
+func profileDriverProviderForEngine(engine string) (driver, providerID string) {
+	switch strings.ToLower(strings.TrimSpace(engine)) {
+	case agentsvc.DriverClaude:
+		return agentsvc.DriverClaude, "claude:default"
+	case agentsvc.EngineAntigravity, agentsvc.DriverACP:
+		return agentsvc.DriverACP, "acp:antigravity"
+	default:
+		return agentsvc.DriverCodex, "codex:default"
 	}
-
-	includeScope := func(target string) bool {
-		return q != "" || strings.EqualFold(scope, target)
-	}
-
-	if includeScope(agentsvc.DriverCodex) {
-		codexOpts := a.agentModelSelectOptions(tx)
-		seenCodex := make(map[string]bool)
-		for _, opt := range codexOpts {
-			if seenCodex[opt.Value] {
-				continue
-			}
-			seenCodex[opt.Value] = true
-			add(agentsvc.DriverCodex, "codex:default", opt.Value, opt.Label, agentsvc.EngineCodex, tx.SchedProfilesDriverCodex())
-		}
-		if !seenCodex["gpt-5.4"] {
-			add(agentsvc.DriverCodex, "codex:default", "gpt-5.4", "GPT-5.4", agentsvc.EngineCodex, tx.SchedProfilesDriverCodex())
-		}
-		if !seenCodex["gpt-5.3-codex-spark"] {
-			add(agentsvc.DriverCodex, "codex:default", "gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", agentsvc.EngineCodex, tx.SchedProfilesDriverCodex())
-		}
-	}
-
-	if includeScope(agentsvc.DriverClaude) {
-		add(agentsvc.DriverClaude, "claude:default", "claude-opus-4-6", "Claude Opus 4.6", "claude", tx.SchedProfilesDriverClaude())
-		add(agentsvc.DriverClaude, "claude:default", "claude-sonnet-4-6", "Claude Sonnet 4.6", "claude", tx.SchedProfilesDriverClaude())
-		add(agentsvc.DriverClaude, "claude:default", "claude-haiku-4-5", "Claude Haiku 4.5", "claude", tx.SchedProfilesDriverClaude())
-	}
-
-	if includeScope(agentsvc.EngineAntigravity) {
-		agyOpts := a.modelSelectOptionsForEngine(tx, localServerID, agentsvc.EngineAntigravity)
-		for _, opt := range agyOpts {
-			add(agentsvc.DriverACP, "acp:antigravity", opt.Value, opt.Label, agentsvc.EngineAntigravity, tx.ComposerEngineAntigravity())
-		}
-	}
-
-	return all
 }
 
 func (a *app) upsertProfileImmediate(prof agentsvc.ExecutionProfile) {
@@ -487,7 +431,6 @@ func (a *app) commitExecutionProfileDraft() {
 		prof.ProviderInstanceID = prof.Driver + ":default"
 	}
 	ps.editingID = ""
-	ps.advancedOpen = false
 	ps.statusError = ""
 	a.agentUpsertProfile(localServerID, prof, func(_ agentsvc.ExecutionProfile, err error) {
 		if err != nil {
@@ -633,316 +576,135 @@ func (a *app) renderProfileModelEffortPill(
 	}
 }
 
-// renderProfileModelEffortPopover reuses Kong's signature pixel-art effort slider,
-// fast-mode toggle, and cross-engine model picker so Engine, Model, Effort, and
-// Fast mode stay 100% linked just like the chat composer.
+// renderProfileModelEffortPopover directly reuses Kong's shared composer Model·Effort·Agent
+// popover component (vertical agent rail, Favorites, search, Cmd+1..9 shortcuts, pixel-art
+// effort slider, and Fast toggle) so Settings and Composer share one exact UI and linked behavior.
 func (a *app) renderProfileModelEffortPopover(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
 	keyID string, prof agentsvc.ExecutionProfile, anchor ui.Element, isDraft bool,
 ) {
 	ps := &a.settings.profiles
-	surf := a.agentSurfaces(t, p)
-	disableMotion := a.agentMotionDisabled(c)
 	open := ps.pickerOpenID == keyID
 	if !open {
 		return
 	}
 
-	synthBlk := &UIBlock{ID: "profile-" + keyID}
-	effortOpts := a.profileEffortOptions(tx, prof.Driver, prof.Model)
+	effEngine := profileEngineIconKey(prof.Driver, prof.ProviderInstanceID)
 	shownEffort := strings.TrimSpace(prof.Effort)
-	if shownEffort == "" {
-		shownEffort = a.profileRecommendedEffort(prof.Driver, prof.Model)
-	}
-	maxIdx := max(0, len(effortOpts)-1)
-	activeIdx := 0
-	for i, opt := range effortOpts {
-		if strings.EqualFold(opt.Value, shownEffort) {
-			activeIdx = i
-			break
-		}
-	}
 	recEffort := a.profileRecommendedEffort(prof.Driver, prof.Model)
-	recIdx := 0
-	for i, opt := range effortOpts {
-		if strings.EqualFold(opt.Value, recEffort) {
-			recIdx = i
-			break
-		}
+	if shownEffort == "" {
+		shownEffort = recEffort
 	}
-	modelName := a.profileModelDisplayName(tx, prof.Driver, prof.Model)
-	canFast := a.profileSupportsFast(prof.Driver, prof.Model)
-	isFast := canFast && strings.EqualFold(prof.ServiceTier, "fast")
-	now := c.Now()
+	isFast := a.profileSupportsFast(prof.Driver, prof.Model) && strings.EqualFold(prof.ServiceTier, "fast")
 
-	pop := ui.PopoverBase(c.Key("profile-me-popover-"+keyID), anchor, &open, func(panel ui.Element) {
-		c.OnWindowShortcut(0, ui.KeyEscape, func() {
-			ps.closePicker()
-		})
-
-		if !ps.pickerListOpen {
-			// Stage 1: Signature pixel-art Effort slider + Fast bolt + Model drill-down.
-			modelKey := prof.Driver + "|" + prof.Model + "|" + strconv.Itoa(len(effortOpts))
-			if len(effortOpts) > 0 {
-				ps.pickerSlider.sync(modelKey, activeIdx, maxIdx, effortOpts, now, disableMotion)
+	a.renderModelEffortPopoverCore(c, t, p, tones, tx, anchor, modelEffortPickerProps{
+		keyID:           "profile-" + keyID,
+		attachFrom:      ui.AnchorBottomEnd,
+		attachTo:        ui.AnchorTopEnd,
+		serverID:        localServerID,
+		engine:          effEngine,
+		canSwitchEngine: true,
+		model:           prof.Model,
+		shownEffort:     shownEffort,
+		fastMode:        isFast,
+		hasOverride:     !strings.EqualFold(shownEffort, recEffort),
+		state: modelEffortPickerState{
+			open:           &open,
+			listOpen:       &ps.pickerListOpen,
+			query:          &ps.pickerQuery,
+			scope:          &ps.pickerScope,
+			favOnly:        &ps.pickerFavOnly,
+			expanded:       &ps.pickerExpanded,
+			openedAt:       &ps.pickerOpenedAt,
+			stageChangedAt: &ps.pickerStageChangedAt,
+			effortSlider:   &ps.pickerSlider,
+		},
+		extraAgents: []composerAgentSpec{
+			{
+				ID:        agentsvc.DriverClaude,
+				Label:     tx.SchedProfilesDriverClaude(),
+				Icon:      engineBrandIcon("claude"),
+				Installed: true,
+			},
+		},
+		agentModelsFn: func(engine string) []composerModelRowItem {
+			if engine != agentsvc.DriverClaude {
+				return nil
 			}
-			dx, dy := ps.pickerSlider.shakeAt(now, disableMotion)
-			if dx != 0 || dy != 0 {
-				c.AnimationFrame()
+			lbl := tx.SchedProfilesDriverClaude()
+			ic := engineBrandIcon("claude")
+			return []composerModelRowItem{
+				{Engine: agentsvc.DriverClaude, AgentLabel: lbl, AgentIcon: ic, Value: "claude-opus-4-6", Label: "Claude Opus 4.6"},
+				{Engine: agentsvc.DriverClaude, AgentLabel: lbl, AgentIcon: ic, Value: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6"},
+				{Engine: agentsvc.DriverClaude, AgentLabel: lbl, AgentIcon: ic, Value: "claude-haiku-4-5", Label: "Claude Haiku 4.5"},
 			}
-
-			panel.Column().Width(effortCardWidth).MaxWidthPercent(94).
-				Margin(6, 0, 6, 0).Padding(12, effortCardPadX, 14, effortCardPadX).Gap(10).Radius(16).
-				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-				Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).
-				AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-				Label(tx.AgentModelPickerLabel())
-			enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, ps.pickerOpenedAt, disableMotion)
-			if entering {
-				panel.Opacity(enterOp).Scale(enterSc, enterSc)
-				c.AnimationFrame()
+		},
+		effortOptionsFn: func(engine, model string) []selectOption {
+			drv, _ := profileDriverProviderForEngine(engine)
+			return a.profileEffortOptions(tx, drv, model)
+		},
+		recEffortFn: func(engine, model string) string {
+			drv, _ := profileDriverProviderForEngine(engine)
+			return a.profileRecommendedEffort(drv, model)
+		},
+		supportsFastFn: func(engine, model string) bool {
+			drv, _ := profileDriverProviderForEngine(engine)
+			return a.profileSupportsFast(drv, model)
+		},
+		modelDisplayFn: func(engine, model string) string {
+			drv, _ := profileDriverProviderForEngine(engine)
+			return a.profileModelDisplayName(tx, drv, model)
+		},
+		onSelectModel: func(engine, model string, closePopover bool) {
+			drv, provID := profileDriverProviderForEngine(engine)
+			a.applyProfileModelSelection(tx, prof, drv, provID, model, isDraft)
+			ps.pickerListOpen = false
+			ps.pickerQuery = ""
+			if closePopover {
+				open = false
 			}
-			if dx != 0 || dy != 0 || enterY != 0 {
-				panel.Translate(dx, dy+enterY)
+		},
+		onSelectEffort: func(val string) {
+			if isDraft {
+				ps.draftEffort = val
+				return
 			}
-
-			btnSize := float32(26)
-			ui.Row(c.Key("profile-effort-hdr-"+keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				if !canFast {
-					ui.ButtonBase(c.Key("profile-fast-btn-"+keyID)).
-						Size(btnSize, btnSize).Radius(7).Center().Shrink(0).Opacity(0.35).Disabled(true).
-						Label(tx.AgentFastMode()).Tooltip(tx.AgentFastModeUnsupported()).
-						Children(func() {
-							agentBoltOutlineIcon.standardView(c, tones.Tertiary)
-						})
-				} else {
-					fastBtn := ui.ButtonBase(c.Key("profile-fast-btn-"+keyID)).
-						Size(btnSize, btnSize).Radius(7).Center().Shrink(0).
-						Label(tx.AgentFastMode()).Tooltip(tx.AgentFastMode()).AccessSelected(isFast)
-					fastCol := tones.Tertiary
-					boltIcon := agentBoltOutlineIcon
-					if fastBtn.Pressed() {
-						fastBtn.Background(p.Pressed)
-					} else if isFast {
-						fastBtn.Background(p.AccentContainer)
-						fastCol = p.Accent
-						boltIcon = agentBoltIcon
-					} else if fastBtn.Hovered() {
-						fastBtn.Background(surf.RowHover)
-						fastCol = tones.Secondary
-					}
-					fastBtn.Children(func() {
-						boltIcon.standardView(c, fastCol)
-					}).OnClick(func() {
-						nextTier := "fast"
-						if isFast {
-							nextTier = "standard"
-						}
-						if isDraft {
-							ps.draftServiceTier = nextTier
-							return
-						}
-						next := prof.Clone()
-						next.ServiceTier = nextTier
-						if ps.editingID == next.ID {
-							ps.draftServiceTier = nextTier
-						}
-						a.upsertProfileImmediate(next)
-					})
-				}
-
-				ui.Column(c.Key("profile-effort-title-"+keyID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(2).Children(func() {
-					activeLabel := agentEffortLabel(tx, shownEffort)
-					if activeIdx >= 0 && activeIdx < len(effortOpts) {
-						activeLabel = effortOpts[activeIdx].Label
-					}
-					if activeLabel == "" {
-						activeLabel = modelName
-					}
-					a.renderEffortAnimatedTitle(c, t, p, &ps.pickerSlider, activeLabel, now, disableMotion)
-
-					drillBtn := ui.ButtonBase(c.Key("profile-model-drill-"+keyID)).
-						Height(22).Padding(0, 7).Radius(6).Gap(4).
-						AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).MaxWidthPercent(100).
-						Label(modelName)
-					if drillBtn.Pressed() {
-						drillBtn.Background(p.Pressed)
-					} else if drillBtn.Hovered() {
-						drillBtn.Background(surf.RowHover)
-					}
-					drillBtn.Children(func() {
-						engineBrandIcon(profileEngineIconKey(prof.Driver, prof.ProviderInstanceID)).standardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, modelName).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-						agentChevronRight.standardView(c, tones.Tertiary).Shrink(0)
-					}).OnClick(func() {
-						ps.pickerListOpen = true
-						ps.pickerQuery = ""
-						ps.pickerScope = profileScopeForDriver(prof.Driver)
-					})
-				})
-
-				// Reset effort to recommended default.
-				isRec := strings.EqualFold(shownEffort, recEffort)
-				resetBtn := ui.ButtonBase(c.Key("profile-effort-reset-"+keyID)).
-					Size(btnSize, btnSize).Radius(7).Center().Shrink(0).
-					Label(tx.AgentResetModelEffort()).Tooltip(tx.AgentResetModelEffort()).
-					Disabled(isRec)
-				resetCol := tones.Tertiary
-				if isRec {
-					resetBtn.Opacity(0.32)
-				} else if resetBtn.Pressed() {
-					resetBtn.Background(p.Pressed)
-					resetCol = p.Text
-				} else if resetBtn.Hovered() {
-					resetBtn.Background(surf.RowHover)
-					resetCol = tones.Secondary
-				}
-				resetBtn.Children(func() {
-					agentResetIcon.standardView(c, resetCol)
-				}).OnClick(func() {
-					if isDraft {
-						ps.draftEffort = recEffort
-						return
-					}
-					next := prof.Clone()
-					next.Effort = recEffort
-					if ps.editingID == next.ID {
-						ps.draftEffort = recEffort
-					}
-					a.upsertProfileImmediate(next)
-				})
-			})
-
-			if len(effortOpts) > 1 {
-				a.renderAgentPixelEffortSlider(c, t, p, tones, surf, tx, synthBlk, &ps.pickerSlider, effortOpts, recIdx, maxIdx, disableMotion, func(val string) {
-					if isDraft {
-						ps.draftEffort = val
-						return
-					}
-					next := prof.Clone()
-					next.Effort = val
-					if ps.editingID == next.ID {
-						ps.draftEffort = val
-					}
-					a.upsertProfileImmediate(next)
-				})
-			} else {
-				ui.Row(c).FillWidth().Justify(ui.Center).Padding(2, 4, 0, 4).Children(func() {
-					ui.Text(c, tx.ComposerPickerEffortAuto()).FontSize(11).TextColor(tones.Tertiary).SingleLine()
-				})
+			next := prof.Clone()
+			next.Effort = val
+			if ps.editingID == next.ID {
+				ps.draftEffort = val
 			}
-			return
-		}
-
-		// Stage 2: Cross-engine model picker with Search + Engine tabs + real discovered models.
-		panel.Column().Width(316).MaxWidthPercent(94).
-			Margin(6, 0, 6, 0).Padding(8).Gap(6).Radius(14).
-			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-			Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).
-			AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-			Label(tx.AgentModelPickerLabel())
-
-		// Top bar: Back to Effort slider + Search box.
-		ui.Row(c.Key("profile-picker-top-"+keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			backBtn := ui.ButtonBase(c.Key("profile-picker-back-"+keyID)).
-				Size(24, 24).Radius(6).Center().Shrink(0).Label(tx.SchedProfilesCancelAction())
-			if backBtn.Hovered() {
-				backBtn.Background(surf.RowHover)
+			a.upsertProfileImmediate(next)
+		},
+		onToggleFast: func(nextFast bool) {
+			nextTier := "standard"
+			if nextFast {
+				nextTier = "fast"
 			}
-			backBtn.Children(func() {
-				backIcon.standardView(c, tones.Secondary)
-			}).OnClick(func() {
-				ps.pickerListOpen = false
-				ps.pickerQuery = ""
-			})
-			ui.Row(c).Grow(1).MinWidth(0).Height(26).Padding(0, 6).Gap(5).AlignItems(ui.Center).
-				Radius(6).Background(p.Text.Alpha(0.05)).Children(func() {
-				agentSearchIcon.standardView(c, tones.Tertiary).Shrink(0)
-				ui.TextInputBase(c.Key("profile-picker-search-"+keyID), &ps.pickerQuery).
-					Grow(1).MinWidth(0).Height(22).FontSize(12).TextColor(p.Text).
-					PlaceholderColor(tones.Tertiary).Placeholder(tx.ComposerPickerSearchAllPlaceholder())
-			})
-		})
-
-		// Engine scope tabs (Codex / Claude / Antigravity).
-		scopes := []struct {
-			id      string
-			label   string
-			iconKey string
-		}{
-			{agentsvc.DriverCodex, tx.SchedProfilesDriverCodex(), agentsvc.EngineCodex},
-			{agentsvc.DriverClaude, tx.SchedProfilesDriverClaude(), "claude"},
-			{agentsvc.EngineAntigravity, tx.ComposerEngineAntigravity(), agentsvc.EngineAntigravity},
-		}
-		ui.Row(c.Key("profile-picker-scopes-"+keyID)).FillWidth().Gap(4).Children(func() {
-			for _, sc := range scopes {
-				active := strings.EqualFold(ps.pickerScope, sc.id) && strings.TrimSpace(ps.pickerQuery) == ""
-				tab := ui.ButtonBase(c.Key("profile-picker-tab-"+keyID+"-"+sc.id)).
-					Height(24).Padding(0, 8).Radius(6).Gap(5).Grow(1).Center().
-					Label(sc.label).AccessSelected(active)
-				if active {
-					tab.Background(p.Accent.Alpha(0.14)).Border(1, p.Accent.Alpha(0.35))
-				} else if tab.Hovered() {
-					tab.Background(surf.RowHover)
-				}
-				scID := sc.id
-				tab.Children(func() {
-					col := tones.Secondary
-					if active {
-						col = p.Accent
-					}
-					engineBrandIcon(sc.iconKey).standardView(c, col).Shrink(0)
-					ui.Text(c, sc.label).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
-				}).OnClick(func() {
-					ps.pickerScope = scID
-					ps.pickerQuery = ""
-				})
+			if isDraft {
+				ps.draftServiceTier = nextTier
+				return
 			}
-		})
-
-		// Scrollable model list.
-		rows := a.profilePickerModelRows(tx, ps.pickerScope, ps.pickerQuery)
-		ui.Scroll(c.Key("profile-picker-scroll-"+keyID)).FillWidth().MaxHeight(220).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				if len(rows) == 0 {
-					ui.Text(c, tx.AgentModelNoMatches()).FontSize(12).TextColor(tones.Tertiary).Padding(10, 8)
-					return
-				}
-				for i, r := range rows {
-					row := r
-					isActive := strings.EqualFold(prof.Driver, row.Driver) && prof.Model == row.Model
-					item := ui.ButtonBase(c.Key(fmt.Sprintf("profile-picker-opt-%s-%d", keyID, i))).
-						FillWidth().Height(28).Radius(6).Padding(0, 8).Gap(6).
-						AlignItems(ui.Center).Justify(ui.Start).
-						Role(ui.RoleOption).Label(row.Label).AccessSelected(isActive)
-					if item.Pressed() {
-						item.Background(p.Pressed)
-					} else if item.Hovered() || isActive {
-						item.Background(surf.RowSelected)
-					}
-					item.Children(func() {
-						iconCol := tones.Secondary
-						if isActive {
-							iconCol = p.Accent
-						}
-						engineBrandIcon(row.IconKey).standardView(c, iconCol).Shrink(0)
-						lbl := ui.Text(c, row.Label).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						if isActive {
-							lbl.FontWeight(600)
-							agentCheckIcon.standardView(c, p.Accent).Shrink(0)
-						}
-						if strings.TrimSpace(ps.pickerQuery) != "" {
-							ui.Text(c, row.EngineName).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-						}
-					}).OnClick(func() {
-						a.applyProfileModelSelection(tx, prof, row.Driver, row.ProviderID, row.Model, isDraft)
-						ps.pickerListOpen = false
-					})
-				}
-			})
-		})
+			next := prof.Clone()
+			next.ServiceTier = nextTier
+			if ps.editingID == next.ID {
+				ps.draftServiceTier = nextTier
+			}
+			a.upsertProfileImmediate(next)
+		},
+		onReset: func() {
+			if isDraft {
+				ps.draftEffort = recEffort
+				return
+			}
+			next := prof.Clone()
+			next.Effort = recEffort
+			if ps.editingID == next.ID {
+				ps.draftEffort = recEffort
+			}
+			a.upsertProfileImmediate(next)
+		},
 	})
-	_ = pop
 	if !open {
 		ps.closePicker()
 	}
@@ -1123,47 +885,13 @@ func (a *app) renderExecutionProfileEditor(c *ui.Context, p uiPalette, tx locale
 			})
 		}
 
-		// Advanced technical fields (Custom model ID, Provider instance, Remote host ID) neatly collapsed by default.
-		showAdvanced := ps.advancedOpen || strings.EqualFold(ps.draftDriver, agentsvc.DriverRemote) || strings.TrimSpace(ps.draftServerID) != ""
-		ui.Row(c.Key("profile-edit-adv-toggle-row")).FillWidth().AlignItems(ui.Center).Children(func() {
-			advBtn := ui.ButtonBase(c.Key("profile-edit-adv-toggle")).
-				Height(22).Padding(0, 6).Radius(5).Gap(4).AlignItems(ui.Center).
-				Label(tx.CatAdvanced())
-			if advBtn.Hovered() {
-				advBtn.Background(p.Hover)
-			}
-			advBtn.Children(func() {
-				if showAdvanced {
-					profileDisclosureOpenIcon.standardView(c, p.Muted)
-				} else {
-					profileDisclosureClosedIcon.standardView(c, p.Muted)
-				}
-				ui.Text(c, tx.CatAdvanced()).FontSize(11.5).FontWeight(500).TextColor(p.Muted).SingleLine()
-			}).OnClick(func() {
-				ps.advancedOpen = !ps.advancedOpen
-			})
-		})
-
-		if showAdvanced {
-			ui.Column(c.Key("profile-edit-adv-body")).FillWidth().Gap(8).Padding(2, 0, 0, 0).Children(func() {
-				ui.Row(c.Key("profile-edit-model-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.SchedProfilesCustomModelField()).FontSize(12).TextColor(p.Muted).Width(116)
-					ui.TextInput(c.Key("profile-edit-model-input"), &ps.draftModel).
-						Placeholder(tx.SchedProfilesFieldModelPlaceholder()).
-						Height(26).Grow(1).FontSize(12).Radius(6)
-					ui.Text(c, tx.SchedProfilesFieldProvider()).FontSize(12).TextColor(p.Muted).Shrink(0)
-					ui.TextInput(c.Key("profile-edit-provider-input"), &ps.draftProvider).
-						Height(26).Width(140).FontSize(12).Radius(6)
-				})
-
-				if strings.EqualFold(ps.draftDriver, agentsvc.DriverRemote) || strings.TrimSpace(ps.draftServerID) != "" {
-					ui.Row(c.Key("profile-edit-server-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tx.SchedProfilesFieldServerID()).FontSize(12).TextColor(p.Muted).Width(116)
-						ui.TextInput(c.Key("profile-edit-server-input"), &ps.draftServerID).
-							Placeholder(tx.SchedProfilesFieldServerIDPlaceholder()).
-							Height(26).Grow(1).FontSize(12).Radius(6)
-					})
-				}
+		// Remote host ID: only shown when editing a Remote profile.
+		if strings.EqualFold(ps.draftDriver, agentsvc.DriverRemote) || strings.TrimSpace(ps.draftServerID) != "" {
+			ui.Row(c.Key("profile-edit-server-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, tx.SchedProfilesFieldServerID()).FontSize(12).TextColor(p.Muted).Width(116)
+				ui.TextInput(c.Key("profile-edit-server-input"), &ps.draftServerID).
+					Placeholder(tx.SchedProfilesFieldServerIDPlaceholder()).
+					Height(26).Grow(1).FontSize(12).Radius(6)
 			})
 		}
 

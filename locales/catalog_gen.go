@@ -5960,6 +5960,26 @@ func (msgs Messages) NotifOpenSettings() string {
 	return Catalog.Format(msgs.locale, "notifOpenSettings", nil)
 }
 
+// NotifTestTitle says "Test Notification"
+// in the language the app shows.
+func NotifTestTitle() string { return In(i18n.Locale()).NotifTestTitle() }
+
+// NotifTestTitle says "Test Notification"
+// in the language of msgs.
+func (msgs Messages) NotifTestTitle() string {
+	return Catalog.Format(msgs.locale, "notifTestTitle", nil)
+}
+
+// NotifTestBody says "Kong notifications are working."
+// in the language the app shows.
+func NotifTestBody() string { return In(i18n.Locale()).NotifTestBody() }
+
+// NotifTestBody says "Kong notifications are working."
+// in the language of msgs.
+func (msgs Messages) NotifTestBody() string {
+	return Catalog.Format(msgs.locale, "notifTestBody", nil)
+}
+
 // IntegrationsHeading says "Coding Agents"
 // in the language the app shows.
 func IntegrationsHeading() string { return In(i18n.Locale()).IntegrationsHeading() }
@@ -22874,6 +22894,16 @@ func (msgs Messages) AgyStatusAuthRequired() string {
 	return Catalog.Format(msgs.locale, "agyStatusAuthRequired", nil)
 }
 
+// AgyStatusStartingAuth says "Starting Antigravity sign-in…"
+// in the language the app shows.
+func AgyStatusStartingAuth() string { return In(i18n.Locale()).AgyStatusStartingAuth() }
+
+// AgyStatusStartingAuth says "Starting Antigravity sign-in…"
+// in the language of msgs.
+func (msgs Messages) AgyStatusStartingAuth() string {
+	return Catalog.Format(msgs.locale, "agyStatusStartingAuth", nil)
+}
+
 // AgyStatusWaitingAuth says "Complete sign-in in your browser to continue."
 // in the language the app shows.
 func AgyStatusWaitingAuth() string { return In(i18n.Locale()).AgyStatusWaitingAuth() }
@@ -22924,11 +22954,11 @@ func (msgs Messages) AgyBannerCopyLinkAction() string {
 	return Catalog.Format(msgs.locale, "agyBannerCopyLinkAction", nil)
 }
 
-// AgyBannerCallbackPlaceholder says "Paste http://127.0.0.1:… redirect URL here"
+// AgyBannerCallbackPlaceholder says "Paste http://localhost:… redirect URL here"
 // in the language the app shows.
 func AgyBannerCallbackPlaceholder() string { return In(i18n.Locale()).AgyBannerCallbackPlaceholder() }
 
-// AgyBannerCallbackPlaceholder says "Paste http://127.0.0.1:… redirect URL here"
+// AgyBannerCallbackPlaceholder says "Paste http://localhost:… redirect URL here"
 // in the language of msgs.
 func (msgs Messages) AgyBannerCallbackPlaceholder() string {
 	return Catalog.Format(msgs.locale, "agyBannerCallbackPlaceholder", nil)
@@ -23358,6 +23388,28 @@ func ComposerPickerAgentLockedFmt(agent string) string {
 // in the language of msgs.
 func (msgs Messages) ComposerPickerAgentLockedFmt(agent string) string {
 	return Catalog.Format(msgs.locale, "composerPickerAgentLockedFmt", map[string]any{"agent": agent})
+}
+
+// ComposerPickerStartsNewChatFmt says "This chat uses {agent} · Picking a model starts a new chat"
+// in the language the app shows.
+func ComposerPickerStartsNewChatFmt(agent string) string {
+	return In(i18n.Locale()).ComposerPickerStartsNewChatFmt(agent)
+}
+
+// ComposerPickerStartsNewChatFmt says "This chat uses {agent} · Picking a model starts a new chat"
+// in the language of msgs.
+func (msgs Messages) ComposerPickerStartsNewChatFmt(agent string) string {
+	return Catalog.Format(msgs.locale, "composerPickerStartsNewChatFmt", map[string]any{"agent": agent})
+}
+
+// ComposerPickerNewChatBadge says "New chat"
+// in the language the app shows.
+func ComposerPickerNewChatBadge() string { return In(i18n.Locale()).ComposerPickerNewChatBadge() }
+
+// ComposerPickerNewChatBadge says "New chat"
+// in the language of msgs.
+func (msgs Messages) ComposerPickerNewChatBadge() string {
+	return Catalog.Format(msgs.locale, "composerPickerNewChatBadge", nil)
 }
 
 // ComposerPickerEffortAuto says "Reasoning depth is managed automatically by this model."

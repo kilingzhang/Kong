@@ -578,6 +578,8 @@
   "notifCheck": "检查",
   "notifAllow": "允许通知",
   "notifOpenSettings": "打开设置",
+  "notifTestTitle": "测试通知",
+  "notifTestBody": "Kong 通知已正常工作。",
   "integrationsHeading": "编码代理",
   "integrationsEnableTitle": "与可用代理集成",
   "integrationsEnableDesc": "不可用：Kong 尚未接入代理连接。",
@@ -2735,12 +2737,13 @@
   "composerEngineAntigravity": "Antigravity",
   "agyStatusMissingBinary": "尚未安装 Antigravity CLI (agy)。",
   "agyStatusAuthRequired": "请先登录 Google Antigravity 后再发送消息。",
+  "agyStatusStartingAuth": "正在连接 Antigravity 账号…",
   "agyStatusWaitingAuth": "请在浏览器中完成登录以继续。",
   "agyStatusVerifyingAuth": "正在验证 Antigravity 登录状态…",
   "agyBannerSignInAction": "登录",
   "agyBannerOpenLinkAction": "打开链接",
   "agyBannerCopyLinkAction": "复制链接",
-  "agyBannerCallbackPlaceholder": "在此粘贴 http://127.0.0.1:… 回调链接",
+  "agyBannerCallbackPlaceholder": "在此粘贴 http://localhost:… 回调链接",
   "agyBannerSubmitCallbackAction": "完成验证",
   "agyBannerSettingsAction": "设置",
   "agyAccountHeading": "Antigravity 账号",
@@ -2810,6 +2813,15 @@
       }
     }
   },
+  "composerPickerStartsNewChatFmt": "当前对话使用 {agent} · 选择模型将新建对话",
+  "@composerPickerStartsNewChatFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "composerPickerNewChatBadge": "新对话",
   "composerPickerEffortAuto": "该模型自动调节推理深度。",
   "agentSlashOrchestratorDesc": "为当前会话开启或关闭双阶段规划与执行接力",
   "agentSlashSwarmDesc": "开启多智能体协作并打开共享消息板",

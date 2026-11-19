@@ -2175,7 +2175,6 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 				Margin(2, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
 			meta.Children(func() {
 				if branch != "" {
-					agentBranchIcon.standardView(c, tones.Tertiary).Shrink(0)
 					ui.Text(c, branch).FontSize(max(10.5, m.FontSize-2.5)).TextColor(tones.Secondary).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				} else {
@@ -7911,6 +7910,9 @@ func (a *app) renderAgentBottomContextStrip(
 				pv.modelPickerQuery = ""
 				if pv.modelPickerOpen {
 					pv.modelPickerOpenedAt = c.Now()
+					if agySt, ok := a.antigravityStatusForServer(metaSID); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
+						a.refreshAntigravityStatusForServerAsync(metaSID)
+					}
 				} else {
 					pv.modelPickerOpenedAt = time.Time{}
 				}
@@ -7977,32 +7979,162 @@ func agentPopoverEntrance(now, openedAt time.Time, disableMotion bool) (float32,
 	return 0.68 + 0.32*u, 0.97 + 0.03*u, 4 * (1 - u), true
 }
 
+type modelEffortPickerState struct {
+	open           *bool
+	listOpen       *bool
+	query          *string
+	scope          *string
+	favOnly        *bool
+	expanded       *bool
+	openedAt       *time.Time
+	stageChangedAt *time.Time
+	effortSlider   *agentEffortSliderState
+}
+
+type modelEffortPickerProps struct {
+	keyID                 string
+	attachFrom            ui.Anchor
+	attachTo              ui.Anchor
+	serverID              string
+	engine                string
+	canSwitchEngine       bool
+	startsNewChatOnSwitch bool
+	model                 string
+	shownEffort     string
+	fastMode        bool
+	hasOverride     bool
+	state           modelEffortPickerState
+	extraAgents     []composerAgentSpec
+	agentModelsFn   func(engine string) []composerModelRowItem
+	effortOptionsFn func(engine, model string) []selectOption
+	recEffortFn     func(engine, model string) string
+	supportsFastFn  func(engine, model string) bool
+	modelDisplayFn  func(engine, model string) string
+	onSelectModel   func(engine, model string, closePopover bool)
+	onSelectEffort  func(effort string)
+	onToggleFast    func(nextFast bool)
+	onReset         func()
+}
+
 func (a *app) renderAgentModelEffortPopover(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
 	blk *UIBlock, pv *agentPaneView, anchor ui.Element, effModel, shownEffort string,
 ) {
+	effEngine := a.effectivePaneEngine(blk, pv)
+	canSwitchInPlace := a.canSwitchPaneEngine(blk)
+	canSwitchEngine := a.canSwitchEngineViaNewDraft(blk)
+	startsNewChatOnSwitch := !canSwitchInPlace && canSwitchEngine
+	popSID := a.blockWorkspaceServerID(blk)
+	if popSID == localServerID {
+		if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
+			popSID, _ = splitServerEntityID(proj.ID)
+		}
+	}
+	a.renderModelEffortPopoverCore(c, t, p, tones, tx, anchor, modelEffortPickerProps{
+		keyID:                 blk.ID,
+		attachFrom:            ui.AnchorTopEnd,
+		attachTo:              ui.AnchorBottomEnd,
+		serverID:              popSID,
+		engine:                effEngine,
+		canSwitchEngine:       canSwitchEngine,
+		startsNewChatOnSwitch: startsNewChatOnSwitch,
+		model:           effModel,
+		shownEffort:     shownEffort,
+		fastMode:        a.agentPaneFastMode(pv),
+		hasOverride:     pv.modelOverride != "" || pv.effortOverride != "",
+		state: modelEffortPickerState{
+			open:           &pv.modelPickerOpen,
+			listOpen:       &pv.modelListOpen,
+			query:          &pv.modelPickerQuery,
+			scope:          &pv.modelPickerScope,
+			favOnly:        &pv.modelPickerFavOnly,
+			expanded:       &pv.modelPickerExpanded,
+			openedAt:       &pv.modelPickerOpenedAt,
+			stageChangedAt: &pv.modelPickerStageChangedAt,
+			effortSlider:   &pv.effortSlider,
+		},
+		onSelectModel: func(engine, model string, closePopover bool) {
+			a.selectComposerEngineAndModel(tx, blk, pv, popSID, engine, model, closePopover)
+		},
+		onSelectEffort: func(val string) {
+			pv.effortOverride = val
+			a.agentRememberComposerSelection(blk, pv)
+		},
+		onToggleFast: func(nextFast bool) {
+			a.agentSetPaneFastMode(pv, nextFast)
+		},
+		onReset: func() {
+			pv.modelOverride = ""
+			pv.effortOverride = ""
+			a.agentRememberComposerSelection(blk, pv)
+		},
+	})
+}
+
+func (a *app) renderModelEffortPopoverCore(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	anchor ui.Element, props modelEffortPickerProps,
+) {
+	st := props.state
+	if st.open == nil || st.listOpen == nil || st.query == nil || st.scope == nil || st.favOnly == nil || st.expanded == nil || st.openedAt == nil || st.stageChangedAt == nil || st.effortSlider == nil {
+		return
+	}
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
-	phonePopoverOrSheet(c, "model-effort-sheet-"+blk.ID, anchor, &pv.modelPickerOpen, tx.AgentModelPickerLabel(),
+	keyID := props.keyID
+	blkShim := &UIBlock{ID: keyID}
+	attachFrom := props.attachFrom
+	attachTo := props.attachTo
+	if attachFrom == 0 && attachTo == 0 {
+		attachFrom = ui.AnchorTopEnd
+		attachTo = ui.AnchorBottomEnd
+	}
+	phonePopoverOrSheet(c, "model-effort-sheet-"+keyID, anchor, st.open, tx.AgentModelPickerLabel(),
 		surf.PopoverBg, surf.PopoverBorder, func() { a.blurFocusedInputs(c) }, func(panel ui.Element, sheet bool) {
 			c.OnWindowShortcut(0, ui.KeyEscape, func() {
-				pv.modelPickerOpen = false
-				pv.modelListOpen = false
-				pv.modelPickerQuery = ""
+				*st.open = false
+				*st.listOpen = false
+				*st.query = ""
 			})
 
-			effEngine := a.effectivePaneEngine(blk, pv)
-			canSwitchEngine := a.canSwitchPaneEngine(blk)
-			popSID := a.blockWorkspaceServerID(blk)
-			if popSID == localServerID {
-				if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
-					popSID, _ = splitServerEntityID(proj.ID)
-				}
-			}
+			effEngine := props.engine
+			effModel := props.model
+			shownEffort := props.shownEffort
+			canSwitchEngine := props.canSwitchEngine
+			startsNewChatOnSwitch := props.startsNewChatOnSwitch
+			popSID := props.serverID
 
 			agents := a.availableComposerAgents(tx, popSID)
+			extraByID := make(map[string]composerAgentSpec, len(props.extraAgents))
+			for _, ex := range props.extraAgents {
+				dup := false
+				for _, ag := range agents {
+					if ag.ID == ex.ID {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					agents = append(agents, ex)
+				}
+				extraByID[ex.ID] = ex
+			}
 			activeAgentLabel := a.engineDisplayLabel(tx, effEngine)
+			if ex, ok := extraByID[effEngine]; ok && ex.Label != "" {
+				activeAgentLabel = ex.Label
+			}
 			favRows := a.favoriteComposerModelRows(tx, popSID, canSwitchEngine, effEngine)
+			if props.agentModelsFn != nil && len(props.extraAgents) > 0 {
+				for _, ex := range props.extraAgents {
+					for _, row := range props.agentModelsFn(ex.ID) {
+						if a.isFavoriteEngineModel(row.Engine, row.Value) {
+							row.ShowAgent = true
+							row.LockedOther = !canSwitchEngine && row.Engine != effEngine
+							favRows = append(favRows, row)
+						}
+					}
+				}
+			}
 			usableFavCount := 0
 			for _, fr := range favRows {
 				if !fr.LockedOther {
@@ -8011,9 +8143,9 @@ func (a *app) renderAgentModelEffortPopover(
 			}
 
 			// Resolve active Stage 2 scope ("favorites" or a valid agent ID).
-			scope := strings.TrimSpace(pv.modelPickerScope)
+			scope := strings.TrimSpace(*st.scope)
 			if scope == "" {
-				if pv.modelPickerFavOnly {
+				if *st.favOnly {
 					scope = composerScopeFavorites
 				} else {
 					scope = effEngine
@@ -8031,35 +8163,41 @@ func (a *app) renderAgentModelEffortPopover(
 					scope = effEngine
 				}
 			}
-			pv.modelPickerScope = scope
-			pv.modelPickerFavOnly = scope == composerScopeFavorites
+			*st.scope = scope
+			*st.favOnly = scope == composerScopeFavorites
 
 			setScope := func(nextScope string, viaPointer bool) {
-				if pv.modelPickerScope == nextScope {
+				if *st.scope == nextScope {
 					return
 				}
-				pv.modelPickerScope = nextScope
-				pv.modelPickerFavOnly = nextScope == composerScopeFavorites
-				pv.modelPickerExpanded = false
+				*st.scope = nextScope
+				*st.favOnly = nextScope == composerScopeFavorites
+				*st.expanded = false
 				if viaPointer && !disableMotion {
-					pv.modelPickerStageChangedAt = c.Now()
+					*st.stageChangedAt = c.Now()
 				} else {
-					pv.modelPickerStageChangedAt = time.Time{}
+					*st.stageChangedAt = time.Time{}
 				}
 			}
 
-			q := strings.ToLower(strings.TrimSpace(pv.modelPickerQuery))
-			activeEngineModels := a.modelSelectOptionsForEngine(tx, popSID, effEngine)
-			shownModelName := tx.AgentModelDefault()
-			if effModel == "" && effEngine == agentsvc.EngineAntigravity {
-				if defMod, ok := a.modelOptionForEngine(popSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
-					shownModelName = strings.TrimSpace(defMod.DisplayName)
-				}
+			q := strings.ToLower(strings.TrimSpace(*st.query))
+			shownModelName := ""
+			if props.modelDisplayFn != nil {
+				shownModelName = props.modelDisplayFn(effEngine, effModel)
 			}
-			for _, opt := range activeEngineModels {
-				if opt.Value == effModel && (effModel != "" || effEngine != agentsvc.EngineAntigravity) {
-					shownModelName = opt.Label
-					break
+			if shownModelName == "" {
+				activeEngineModels := a.modelSelectOptionsForEngine(tx, popSID, effEngine)
+				shownModelName = tx.AgentModelDefault()
+				if effModel == "" && effEngine == agentsvc.EngineAntigravity {
+					if defMod, ok := a.modelOptionForEngine(popSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
+						shownModelName = strings.TrimSpace(defMod.DisplayName)
+					}
+				}
+				for _, opt := range activeEngineModels {
+					if opt.Value == effModel && (effModel != "" || effEngine != agentsvc.EngineAntigravity) {
+						shownModelName = opt.Label
+						break
+					}
 				}
 			}
 
@@ -8067,30 +8205,58 @@ func (a *app) renderAgentModelEffortPopover(
 			switch {
 			case q != "":
 				candidateRows = a.searchComposerModelRows(tx, popSID, q, scope, effEngine, canSwitchEngine)
+				if props.agentModelsFn != nil && len(props.extraAgents) > 0 {
+					for _, ex := range props.extraAgents {
+						for _, row := range props.agentModelsFn(ex.ID) {
+							if strings.Contains(strings.ToLower(row.Label), q) ||
+								strings.Contains(strings.ToLower(row.Value), q) ||
+								strings.Contains(strings.ToLower(row.AgentLabel), q) {
+								row.ShowAgent = true
+								row.LockedOther = !canSwitchEngine && row.Engine != effEngine
+								candidateRows = append(candidateRows, row)
+							}
+						}
+					}
+				}
 			case scope == composerScopeFavorites:
 				candidateRows = favRows
 			default:
-				candidateRows = a.agentComposerModelRows(tx, popSID, scope)
+				if props.agentModelsFn != nil {
+					if _, isExtra := extraByID[scope]; isExtra {
+						candidateRows = props.agentModelsFn(scope)
+					}
+				}
+				if candidateRows == nil {
+					candidateRows = a.agentComposerModelRows(tx, popSID, scope)
+				}
 			}
 
-			canCollapse := (sheet || pv.modelListOpen) && q == "" && scope != composerScopeFavorites && len(candidateRows) > 4
+			canCollapse := (sheet || *st.listOpen) && q == "" && scope != composerScopeFavorites && len(candidateRows) > 4
 			visibleRows := candidateRows
-			if canCollapse && !pv.modelPickerExpanded {
+			if canCollapse && !*st.expanded {
 				visibleRows = candidateRows[:4]
 			}
 
 			// Power-user keyboard shortcuts across BOTH Stage 1 and Stage 2:
 			// Cmd+1..9 immediately selects (Agent + Model) and closes the popover.
-			// On Stage 1 (!pv.modelListOpen): uses cross-agent Favorites when starred, otherwise the active agent's top models.
+			// On Stage 1 (!*st.listOpen): uses cross-agent Favorites when starred, otherwise the active agent's top models.
 			{
 				shortcutRows := visibleRows
 				maxHotkeys := 4
-				if !pv.modelListOpen && !sheet {
+				if !*st.listOpen && !sheet {
 					if usableFavCount > 0 {
 						shortcutRows = favRows
 						maxHotkeys = 9
 					} else {
-						shortcutRows = a.agentComposerModelRows(tx, popSID, effEngine)
+						if props.agentModelsFn != nil {
+							if _, isExtra := extraByID[effEngine]; isExtra {
+								shortcutRows = props.agentModelsFn(effEngine)
+							} else {
+								shortcutRows = a.agentComposerModelRows(tx, popSID, effEngine)
+							}
+						} else {
+							shortcutRows = a.agentComposerModelRows(tx, popSID, effEngine)
+						}
 						if len(shortcutRows) > 4 {
 							shortcutRows = shortcutRows[:4]
 						}
@@ -8109,13 +8275,15 @@ func (a *app) renderAgentModelEffortPopover(
 					rEng := row.Engine
 					rVal := row.Value
 					c.OnWindowShortcut(ui.Super, ui.Key1+ui.Key(hotkeyIdx), func() {
-						a.selectComposerEngineAndModel(tx, blk, pv, popSID, rEng, rVal, true)
+						if props.onSelectModel != nil {
+							props.onSelectModel(rEng, rVal, true)
+						}
 					})
 					hotkeyIdx++
 				}
 			}
 
-			if pv.modelListOpen || sheet {
+			if *st.listOpen || sheet {
 				scopeOrder := []string{composerScopeFavorites}
 				for _, ag := range agents {
 					if canSwitchEngine || ag.ID == effEngine {
@@ -8140,7 +8308,12 @@ func (a *app) renderAgentModelEffortPopover(
 			}
 
 			renderEffortSection := func(allowDrill bool) {
-				effortOpts := a.effortSelectOptionsForEngine(tx, popSID, effEngine, effModel)
+				var effortOpts []selectOption
+				if props.effortOptionsFn != nil {
+					effortOpts = props.effortOptionsFn(effEngine, effModel)
+				} else {
+					effortOpts = a.effortSelectOptionsForEngine(tx, popSID, effEngine, effModel)
+				}
 				maxIdx := max(0, len(effortOpts)-1)
 				activeIdx := 0
 				for i, opt := range effortOpts {
@@ -8149,7 +8322,12 @@ func (a *app) renderAgentModelEffortPopover(
 						break
 					}
 				}
-				recEffort := a.defaultEffortForEngineModel(popSID, effEngine, effModel)
+				recEffort := ""
+				if props.recEffortFn != nil {
+					recEffort = props.recEffortFn(effEngine, effModel)
+				} else {
+					recEffort = a.defaultEffortForEngineModel(popSID, effEngine, effModel)
+				}
 				recIdx := 0
 				for i, opt := range effortOpts {
 					if opt.Value == recEffort {
@@ -8160,10 +8338,10 @@ func (a *app) renderAgentModelEffortPopover(
 				modelKey := effEngine + "|" + effModel + "|" + strconv.Itoa(len(effortOpts))
 				now := c.Now()
 				if len(effortOpts) > 0 {
-					pv.effortSlider.sync(modelKey, activeIdx, maxIdx, effortOpts, now, disableMotion)
+					st.effortSlider.sync(modelKey, activeIdx, maxIdx, effortOpts, now, disableMotion)
 				}
 
-				dx, dy := pv.effortSlider.shakeAt(now, disableMotion)
+				dx, dy := st.effortSlider.shakeAt(now, disableMotion)
 				if dx != 0 || dy != 0 {
 					c.AnimationFrame()
 				}
@@ -8172,9 +8350,9 @@ func (a *app) renderAgentModelEffortPopover(
 						Margin(4, 0, 4, 0).Padding(12, effortCardPadX, 14, effortCardPadX).Gap(10).Radius(16).
 						Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 						Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).
-						AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd).
+						AttachTo(anchor, attachFrom, attachTo).
 						Label(tx.AgentModelPickerLabel())
-					enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, pv.modelPickerOpenedAt, disableMotion)
+					enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, *st.openedAt, disableMotion)
 					if entering {
 						panel.Opacity(enterOp).Scale(enterSc, enterSc)
 						c.AnimationFrame()
@@ -8188,21 +8366,26 @@ func (a *app) renderAgentModelEffortPopover(
 				if sheet {
 					btnSize = 40
 				}
-				canFast := a.modelSupportsFastForEngine(popSID, effEngine, effModel)
-				isFast := canFast && a.agentPaneFastMode(pv)
-				ui.Row(c.Key("effort-header-" + blk.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+				canFast := false
+				if props.supportsFastFn != nil {
+					canFast = props.supportsFastFn(effEngine, effModel)
+				} else {
+					canFast = a.modelSupportsFastForEngine(popSID, effEngine, effModel)
+				}
+				isFast := canFast && props.fastMode
+				ui.Row(c.Key("effort-header-" + keyID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 					if effEngine != agentsvc.EngineCodex {
 						// Invisible balance spacer matching resetBtn width so the Effort title & Agent·Model pill stay centered without duplicating the Agent icon.
 						ui.Box(c).Size(btnSize, btnSize).Shrink(0)
 					} else if !canFast {
-						ui.ButtonBase(c.Key("fast-mode-btn-"+blk.ID)).
+						ui.ButtonBase(c.Key("fast-mode-btn-"+keyID)).
 							Size(btnSize, btnSize).Radius(7).Center().Shrink(0).Opacity(0.38).Disabled(true).
 							Label(tx.AgentFastMode()).Tooltip(tx.AgentFastModeUnsupported()).AccessSelected(false).
 							Children(func() {
 								agentBoltOutlineIcon.standardView(c, tones.Tertiary)
 							})
 					} else {
-						fastBtn := ui.ButtonBase(c.Key("fast-mode-btn-"+blk.ID)).
+						fastBtn := ui.ButtonBase(c.Key("fast-mode-btn-"+keyID)).
 							Size(btnSize, btnSize).Radius(7).Center().Shrink(0).
 							Label(tx.AgentFastMode()).Tooltip(tx.AgentFastMode()).AccessSelected(isFast)
 						fastCol := tones.Tertiary
@@ -8221,11 +8404,13 @@ func (a *app) renderAgentModelEffortPopover(
 							boltIcon.standardView(c, fastCol)
 						})
 						fastBtn.OnClick(func() {
-							a.agentSetPaneFastMode(pv, !isFast)
+							if props.onToggleFast != nil {
+								props.onToggleFast(!isFast)
+							}
 						})
 					}
 
-					ui.Column(c.Key("effort-title-col-" + blk.ID)).Grow(1).MinWidth(0).
+					ui.Column(c.Key("effort-title-col-" + keyID)).Grow(1).MinWidth(0).
 						AlignItems(ui.Center).Gap(2).Children(func() {
 						activeLabel := agentEffortLabel(tx, shownEffort)
 						if activeIdx >= 0 && activeIdx < len(effortOpts) {
@@ -8234,10 +8419,10 @@ func (a *app) renderAgentModelEffortPopover(
 						if activeLabel == "" {
 							activeLabel = shownModelName
 						}
-						a.renderEffortAnimatedTitle(c, t, p, &pv.effortSlider, activeLabel, now, disableMotion)
+						a.renderEffortAnimatedTitle(c, t, p, st.effortSlider, activeLabel, now, disableMotion)
 
 						if allowDrill {
-							modelDrillBtn := ui.ButtonBase(c.Key("model-drill-"+blk.ID)).
+							modelDrillBtn := ui.ButtonBase(c.Key("model-drill-"+keyID)).
 								Height(22).Padding(0, 7).Radius(6).Gap(4).
 								AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).MaxWidthPercent(100).
 								Label(shownModelName)
@@ -8255,17 +8440,17 @@ func (a *app) renderAgentModelEffortPopover(
 								agentChevronRight.standardView(c, tones.Tertiary).Shrink(0)
 							})
 							modelDrillBtn.OnClick(func() {
-								pv.modelListOpen = true
-								pv.modelPickerQuery = ""
+								*st.listOpen = true
+								*st.query = ""
 								if usableFavCount > 0 {
-									pv.modelPickerScope = composerScopeFavorites
-									pv.modelPickerFavOnly = true
+									*st.scope = composerScopeFavorites
+									*st.favOnly = true
 								} else {
-									pv.modelPickerScope = effEngine
-									pv.modelPickerFavOnly = false
+									*st.scope = effEngine
+									*st.favOnly = false
 								}
 								if !disableMotion {
-									pv.modelPickerStageChangedAt = c.Now()
+									*st.stageChangedAt = c.Now()
 								}
 							})
 						} else {
@@ -8276,8 +8461,8 @@ func (a *app) renderAgentModelEffortPopover(
 						}
 					})
 
-					hasOverride := pv.modelOverride != "" || pv.effortOverride != ""
-					resetBtn := ui.ButtonBase(c.Key("model-reset-btn-"+blk.ID)).
+					hasOverride := props.hasOverride
+					resetBtn := ui.ButtonBase(c.Key("model-reset-btn-"+keyID)).
 						Size(btnSize, btnSize).Radius(7).Center().Shrink(0).
 						Label(tx.AgentResetModelEffort()).Tooltip(tx.AgentResetModelEffort()).
 						Disabled(!hasOverride)
@@ -8295,16 +8480,17 @@ func (a *app) renderAgentModelEffortPopover(
 						agentResetIcon.standardView(c, resetCol)
 					})
 					resetBtn.OnClick(func() {
-						pv.modelOverride = ""
-						pv.effortOverride = ""
-						a.agentRememberComposerSelection(blk, pv)
+						if props.onReset != nil {
+							props.onReset()
+						}
 					})
 				})
 
 				if len(effortOpts) > 1 {
-					a.renderAgentPixelEffortSlider(c, t, p, tones, surf, tx, blk, &pv.effortSlider, effortOpts, recIdx, maxIdx, disableMotion, func(val string) {
-						pv.effortOverride = val
-						a.agentRememberComposerSelection(blk, pv)
+					a.renderAgentPixelEffortSlider(c, t, p, tones, surf, tx, blkShim, st.effortSlider, effortOpts, recIdx, maxIdx, disableMotion, func(val string) {
+						if props.onSelectEffort != nil {
+							props.onSelectEffort(val)
+						}
 					})
 				} else {
 					ui.Row(c).FillWidth().Justify(ui.Center).Padding(2, 4, 0, 4).Children(func() {
@@ -8322,12 +8508,12 @@ func (a *app) renderAgentModelEffortPopover(
 				if !canSwitchEngine {
 					placeholder = tx.AgentModelSearchPlaceholder()
 				}
-				searchRow := ui.Row(c.Key("model-picker-search-box-"+blk.ID)).FillWidth().Height(searchH).
+				searchRow := ui.Row(c.Key("model-picker-search-box-"+keyID)).FillWidth().Height(searchH).
 					Padding(0, 6).Gap(6).AlignItems(ui.Center).
 					BorderWidth(0, 0, 1, 0).BorderColor(surf.PopoverBorder)
 				searchRow.Children(func() {
 					agentSearchIcon.standardView(c, tones.Tertiary).Shrink(0)
-					in := ui.TextInputBase(c.Key("model-picker-search-"+blk.ID), &pv.modelPickerQuery).
+					in := ui.TextInputBase(c.Key("model-picker-search-"+keyID), st.query).
 						Grow(1).MinWidth(0).Height(searchH - 4).
 						FontSize(12.5).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 						Placeholder(placeholder).Label(tx.AgentModelSearchPlaceholder())
@@ -8336,9 +8522,9 @@ func (a *app) renderAgentModelEffortPopover(
 					}
 					in.OnTextKey(func(k ui.TextKey) bool {
 						if k.Key == ui.KeyEscape {
-							pv.modelPickerOpen = false
-							pv.modelListOpen = false
-							pv.modelPickerQuery = ""
+							*st.open = false
+							*st.listOpen = false
+							*st.query = ""
 							return true
 						}
 						return false
@@ -8347,14 +8533,20 @@ func (a *app) renderAgentModelEffortPopover(
 			}
 
 			renderRows := func() {
+				if startsNewChatOnSwitch && q == "" && scope != composerScopeFavorites && scope != effEngine {
+					ui.Row(c.Key("model-picker-newchat-hint-"+keyID)).FillWidth().Padding(5, 8).Margin(0, 0, 4, 0).Radius(7).
+						Background(p.SurfaceSubtle.Alpha(0.75)).Border(0.5, surf.PopoverBorder).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tx.ComposerPickerStartsNewChatFmt(activeAgentLabel)).FontSize(11).TextColor(tones.Secondary).Grow(1).MinWidth(0)
+					})
+				}
 				if len(visibleRows) == 0 {
 					if scope == composerScopeFavorites && q == "" {
-						ui.Column(c.Key("model-fav-empty-"+blk.ID)).FillWidth().Padding(14, 10).Gap(8).
+						ui.Column(c.Key("model-fav-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
 							AlignItems(ui.Start).Children(func() {
 							ui.Text(c, tx.AgentModelFavoritesEmpty()).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary)
 							ui.Text(c, tx.ComposerPickerFavSubtitle()).FontSize(11.5).TextColor(tones.Tertiary)
 							browseLbl := tx.ComposerPickerBrowseCurrentFmt(activeAgentLabel)
-							browseBtn := ui.ButtonBase(c.Key("model-fav-browse-agent-"+blk.ID)).
+							browseBtn := ui.ButtonBase(c.Key("model-fav-browse-agent-"+keyID)).
 								Height(26).Padding(0, 10).Radius(6).Gap(5).
 								AlignItems(ui.Center).Justify(ui.Center).
 								Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
@@ -8371,6 +8563,43 @@ func (a *app) renderAgentModelEffortPopover(
 							})
 							browseBtn.OnClick(func() {
 								setScope(effEngine, true)
+							})
+						})
+						return
+					}
+					if scope == agentsvc.EngineAntigravity && q == "" {
+						agySt, _ := a.antigravityStatusForServer(popSID)
+						ui.Column(c.Key("model-agy-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
+							AlignItems(ui.Start).Children(func() {
+							msg := tx.AgyStatusAuthRequired()
+							if !agySt.Installed {
+								msg = tx.AgyStatusMissingBinary()
+							}
+							ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary)
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								if agySt.Installed && !agySt.Account.SignedIn {
+									signBtn := ui.ButtonBase(c.Key("model-agy-signin-"+keyID)).
+										Height(26).Padding(0, 10).Radius(6).Center().
+										Background(p.Accent).Label(tx.AgyBannerSignInAction())
+									signBtn.Children(func() {
+										ui.Text(c, tx.AgyBannerSignInAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+									})
+									signBtn.OnClick(func() {
+										a.runAntigravityAuthRPCForServer(popSID, "antigravity.auth.login", nil, 20*time.Second)
+									})
+								}
+								setBtn := ui.ButtonBase(c.Key("model-agy-settings-"+keyID)).
+									Height(26).Padding(0, 10).Radius(6).Center().
+									Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
+									Label(tx.AgyBannerSettingsAction())
+								setBtn.Children(func() {
+									ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+								})
+								setBtn.OnClick(func() {
+									*st.open = false
+									*st.listOpen = false
+									a.openSettingsCategory("integrations")
+								})
 							})
 						})
 						return
@@ -8409,21 +8638,26 @@ func (a *app) renderAgentModelEffortPopover(
 						hotkeyIdx++
 					}
 
-					ui.Row(c.Key("model-row-" + blk.ID + "-" + keySuffix)).FillWidth().MinHeight(rowH).PaddingEnd(12).Gap(2).AlignItems(ui.Center).Children(func() {
-						item := ui.ButtonBase(c.Key("model-opt-"+blk.ID+"-"+keySuffix)).
+					ui.Row(c.Key("model-row-" + keyID + "-" + keySuffix)).FillWidth().MinHeight(rowH).PaddingEnd(12).Gap(2).AlignItems(ui.Center).Children(func() {
+						item := ui.ButtonBase(c.Key("model-opt-"+keyID+"-"+keySuffix)).
 							MinHeight(rowH).Grow(1).MinWidth(0).Radius(6).Padding(0, 8).Gap(6).
 							AlignItems(ui.Center).Justify(ui.Start).
 							Role(ui.RoleOption).Label(row.Label).AccessSelected(isActive).
 							Disabled(lockedRow)
 						if lockedRow {
 							item.Opacity(0.42).Tooltip(tx.ComposerPickerAgentLockedFmt(activeAgentLabel))
-						} else if item.Pressed() {
-							item.Background(p.Pressed)
-							if !disableMotion {
-								item.Scale(0.99, 0.99)
+						} else {
+							if startsNewChatOnSwitch && row.Engine != effEngine {
+								item.Tooltip(tx.ComposerPickerStartsNewChatFmt(activeAgentLabel))
 							}
-						} else if item.Hovered() || isActive {
-							item.Background(surf.RowSelected)
+							if item.Pressed() {
+								item.Background(p.Pressed)
+								if !disableMotion {
+									item.Scale(0.99, 0.99)
+								}
+							} else if item.Hovered() || isActive {
+								item.Background(surf.RowSelected)
+							}
 						}
 						item.Children(func() {
 							if row.ShowAgent {
@@ -8451,14 +8685,17 @@ func (a *app) renderAgentModelEffortPopover(
 							if row.ShowAgent {
 								ui.Text(c, row.AgentLabel).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 							}
+							if startsNewChatOnSwitch && row.Engine != effEngine && row.ShowAgent {
+								ui.Text(c, tx.ComposerPickerNewChatBadge()).FontSize(10).TextColor(p.Accent).SingleLine().Shrink(0)
+							}
 							if agentSliceHasModality(row.Modalities, "image") {
-								ui.Box(c.Key("model-mod-vis-" + blk.ID + "-" + keySuffix)).Shrink(0).
+								ui.Box(c.Key("model-mod-vis-" + keyID + "-" + keySuffix)).Shrink(0).
 									Label(tx.AgentModalityVision()).Tooltip(tx.AgentModalityVision()).Children(func() {
 									agentVisionIcon.standardView(c, tones.Tertiary)
 								})
 							}
 							if agentSliceHasModality(row.Modalities, "audio") {
-								ui.Box(c.Key("model-mod-aud-" + blk.ID + "-" + keySuffix)).Shrink(0).
+								ui.Box(c.Key("model-mod-aud-" + keyID + "-" + keySuffix)).Shrink(0).
 									Label(tx.AgentModalityAudio()).Tooltip(tx.AgentModalityAudio()).Children(func() {
 									agentAudioWaveIcon.standardView(c, tones.Tertiary)
 								})
@@ -8468,7 +8705,9 @@ func (a *app) renderAgentModelEffortPopover(
 							}
 						})
 						item.OnClick(func() {
-							a.selectComposerEngineAndModel(tx, blk, pv, popSID, rEng, rVal, false)
+							if props.onSelectModel != nil {
+								props.onSelectModel(rEng, rVal, false)
+							}
 						})
 
 						starLbl := tx.AgentModelFavoriteAdd()
@@ -8479,7 +8718,7 @@ func (a *app) renderAgentModelEffortPopover(
 							starIcon = agentStarFilledIcon
 							starCol = p.Accent
 						}
-						starBtn := ui.ButtonBase(c.Key("model-star-"+blk.ID+"-"+keySuffix)).
+						starBtn := ui.ButtonBase(c.Key("model-star-"+keyID+"-"+keySuffix)).
 							Size(starSize, starSize).Radius(6).Center().Shrink(0).
 							Label(starLbl).Tooltip(starLbl).AccessSelected(isFav)
 						if starBtn.Pressed() {
@@ -8498,10 +8737,10 @@ func (a *app) renderAgentModelEffortPopover(
 
 				if canCollapse {
 					moreLbl := tx.AgentModelShowMore() + " ›"
-					if pv.modelPickerExpanded {
+					if *st.expanded {
 						moreLbl = "‹ " + tx.AgentModelShowLess()
 					}
-					moreBtn := ui.ButtonBase(c.Key("model-show-more-"+blk.ID)).
+					moreBtn := ui.ButtonBase(c.Key("model-show-more-"+keyID)).
 						FillWidth().MinHeight(a.touchControlSize(c, 26)).Radius(6).Padding(0, 8).
 						AlignItems(ui.Center).Justify(ui.Center).Label(moreLbl)
 					if moreBtn.Pressed() {
@@ -8513,7 +8752,7 @@ func (a *app) renderAgentModelEffortPopover(
 						ui.Text(c, moreLbl).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
 					})
 					moreBtn.OnClick(func() {
-						pv.modelPickerExpanded = !pv.modelPickerExpanded
+						*st.expanded = !*st.expanded
 					})
 				}
 			}
@@ -8521,12 +8760,12 @@ func (a *app) renderAgentModelEffortPopover(
 			if sheet {
 				// On narrow mobile sheets, render Effort Slider + single horizontal scrollable
 				// Scope Pill Strip ([★ Favorites] [Codex] [Antigravity] ...) + Search + touch rows.
-				ui.Scroll(c.Key("model-effort-sheet-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Scroll(c.Key("model-effort-sheet-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
 					ui.Column(c).FillWidth().Gap(12).Children(func() {
 						renderEffortSection(false)
 						ui.Box(c).Height(1).FillWidth().Background(surf.PopoverBorder)
 
-						ui.ScrollHorizontal(c.Key("model-sheet-scope-scroll-" + blk.ID)).FillWidth().Children(func() {
+						ui.ScrollHorizontal(c.Key("model-sheet-scope-scroll-" + keyID)).FillWidth().Children(func() {
 							ui.Row(c).Gap(6).Padding(2, 0).AlignItems(ui.Center).Children(func() {
 								renderSheetPill := func(pillKey, scopeID, label string, icon iconRef, isStar bool, badge int, locked bool) {
 									active := scope == scopeID && q == ""
@@ -8559,7 +8798,7 @@ func (a *app) renderAgentModelEffortPopover(
 										}
 									})
 									pill.OnClick(func() {
-										pv.modelPickerQuery = ""
+										*st.query = ""
 										setScope(scopeID, true)
 									})
 								}
@@ -8568,10 +8807,10 @@ func (a *app) renderAgentModelEffortPopover(
 								if usableFavCount > 0 || scope == composerScopeFavorites {
 									favStar = agentStarFilledIcon
 								}
-								renderSheetPill("model-sheet-fav-"+blk.ID, composerScopeFavorites, tx.AgentModelFavorites(), favStar, true, len(favRows), false)
+								renderSheetPill("model-sheet-fav-"+keyID, composerScopeFavorites, tx.AgentModelFavorites(), favStar, true, len(favRows), false)
 								for _, ag := range agents {
 									locked := !canSwitchEngine && ag.ID != effEngine
-									renderSheetPill("model-sheet-ag-"+blk.ID+"-"+ag.ID, ag.ID, ag.Label, ag.Icon, false, 0, locked)
+									renderSheetPill("model-sheet-ag-"+keyID+"-"+ag.ID, ag.ID, ag.Label, ag.Icon, false, 0, locked)
 								}
 							})
 						})
@@ -8583,7 +8822,7 @@ func (a *app) renderAgentModelEffortPopover(
 				return
 			}
 
-			if !pv.modelListOpen {
+			if !*st.listOpen {
 				renderEffortSection(true)
 				return
 			}
@@ -8593,16 +8832,16 @@ func (a *app) renderAgentModelEffortPopover(
 			panel.Row().Width(512).MaxWidthPercent(95).MaxHeight(panelMaxH).Margin(4, 0, 4, 0).Padding(0).Gap(0).Radius(14).Clip().
 				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 				Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).
-				AttachTo(anchor, ui.AnchorTopEnd, ui.AnchorBottomEnd).
+				AttachTo(anchor, attachFrom, attachTo).
 				Label(tx.AgentModelPickerLabel())
 			now := c.Now()
-			if enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, pv.modelPickerOpenedAt, disableMotion); entering {
+			if enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, *st.openedAt, disableMotion); entering {
 				panel.Opacity(enterOp).Scale(enterSc, enterSc).Translate(0, enterY)
 				c.AnimationFrame()
 			}
 
 			// Left Navigation Rail: Back to Effort -> ★ Favorites -> Scalable Vertical Agent List.
-			ui.Column(c.Key("model-picker-rail-"+blk.ID)).Width(138).Shrink(0).
+			ui.Column(c.Key("model-picker-rail-"+keyID)).Width(138).Shrink(0).
 				Padding(7, 6).Gap(4).
 				Background(p.SurfaceSubtle.Alpha(0.45)).
 				BorderWidth(0, 1, 0, 0).BorderColor(surf.PopoverBorder).Children(func() {
@@ -8611,7 +8850,7 @@ func (a *app) renderAgentModelEffortPopover(
 				if effortShort != "" {
 					backLbl = tx.ComposerPickerBackEffortFmt(effortShort)
 				}
-				backBtn := ui.ButtonBase(c.Key("model-back-effort-"+blk.ID)).
+				backBtn := ui.ButtonBase(c.Key("model-back-effort-"+keyID)).
 					FillWidth().Height(26).Padding(0, 6).Radius(6).Gap(3).
 					AlignItems(ui.Center).Justify(ui.Start).
 					Label(backLbl)
@@ -8625,15 +8864,15 @@ func (a *app) renderAgentModelEffortPopover(
 					ui.Text(c, backLbl).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 				})
 				backBtn.OnClick(func() {
-					pv.modelListOpen = false
-					pv.modelPickerQuery = ""
+					*st.listOpen = false
+					*st.query = ""
 				})
 
 				ui.Box(c).Height(1).FillWidth().Margin(1, 2).Background(surf.PopoverBorder)
 
 				// Primary Cross-Agent Favorites Item.
 				favActive := scope == composerScopeFavorites && q == ""
-				favBtn := ui.ButtonBase(c.Key("model-tab-fav-"+blk.ID)).
+				favBtn := ui.ButtonBase(c.Key("model-tab-fav-"+keyID)).
 					FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).
 					AlignItems(ui.Center).Justify(ui.Start).
 					Label(tx.AgentModelFavorites()).AccessSelected(favActive)
@@ -8667,7 +8906,7 @@ func (a *app) renderAgentModelEffortPopover(
 					}
 				})
 				favBtn.OnClick(func() {
-					pv.modelPickerQuery = ""
+					*st.query = ""
 					setScope(composerScopeFavorites, true)
 				})
 
@@ -8677,7 +8916,7 @@ func (a *app) renderAgentModelEffortPopover(
 				})
 
 				railMaxH := max(float32(84), panelMaxH-106)
-				ui.Scroll(c.Key("model-picker-agent-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(railMaxH).Children(func() {
+				ui.Scroll(c.Key("model-picker-agent-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(railMaxH).Children(func() {
 					ui.Column(c).FillWidth().Gap(2).Children(func() {
 						for _, ag := range agents {
 							agSpec := ag
@@ -8685,7 +8924,7 @@ func (a *app) renderAgentModelEffortPopover(
 							agBound := agSpec.ID == effEngine
 							locked := !canSwitchEngine && !agBound
 
-							agBtn := ui.ButtonBase(c.Key("composer-agent-rail-"+blk.ID+"-"+agSpec.ID)).
+							agBtn := ui.ButtonBase(c.Key("composer-agent-rail-"+keyID+"-"+agSpec.ID)).
 								FillWidth().Height(28).Padding(0, 8).Radius(7).Gap(6).
 								AlignItems(ui.Center).Justify(ui.Start).
 								Label(agSpec.Label).AccessSelected(agSelected).Disabled(locked)
@@ -8714,7 +8953,7 @@ func (a *app) renderAgentModelEffortPopover(
 								}
 							})
 							agBtn.OnClick(func() {
-								pv.modelPickerQuery = ""
+								*st.query = ""
 								setScope(agSpec.ID, true)
 							})
 						}
@@ -8723,22 +8962,22 @@ func (a *app) renderAgentModelEffortPopover(
 			})
 
 			// Right Content Pane: Search + Scrollable Model Rows with subtle pointer-only crossfade.
-			rightPane := ui.Column(c.Key("model-picker-right-"+blk.ID)).Grow(1).MinWidth(0).
+			rightPane := ui.Column(c.Key("model-picker-right-"+keyID)).Grow(1).MinWidth(0).
 				Padding(7, 6, 7, 8).Gap(6)
-			if !disableMotion && !pv.modelPickerStageChangedAt.IsZero() {
-				elapsed := now.Sub(pv.modelPickerStageChangedAt).Seconds()
+			if !disableMotion && !(*st.stageChangedAt).IsZero() {
+				elapsed := now.Sub(*st.stageChangedAt).Seconds()
 				if elapsed >= 0 && elapsed < 0.11 {
 					tFrac := float32(1 - math.Pow(1-elapsed/0.11, 2))
 					rightPane.Opacity(0.76 + 0.24*tFrac)
 					c.AnimationFrame()
 				} else {
-					pv.modelPickerStageChangedAt = time.Time{}
+					*st.stageChangedAt = time.Time{}
 				}
 			}
 			rightPane.Children(func() {
 				renderSearchBar()
 				scrollMaxH := max(float32(96), panelMaxH-52)
-				ui.Scroll(c.Key("model-picker-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(scrollMaxH).Children(func() {
+				ui.Scroll(c.Key("model-picker-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).MaxHeight(scrollMaxH).Children(func() {
 					ui.Column(c).FillWidth().Gap(2).Children(renderRows)
 				})
 			})
