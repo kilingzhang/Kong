@@ -39,7 +39,7 @@ func TestComposerSelectionRestoresOnFirstRender(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	a.prefs.Composer.Projects = map[string]composerProjectSelection{
-		proj.ID: {Model: "gpt-6.1-sol", Effort: "high", Sandbox: agentsvc.SandboxModeFullAccess},
+		proj.ID: {Model: "gpt-6.1-sol", Effort: "high", Sandbox: agentsvc.RuntimeModeFullAccess},
 	}
 
 	tt := newTester(t, a)
@@ -106,10 +106,10 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	// Pick Full access.
-	click(a.msg().AgentSandboxWorkspaceWrite())
+	click(a.msg().AgentSandboxFullAccess())
 	click(a.msg().AgentSandboxFullAccess())
 
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.SandboxModeFullAccess {
+	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("selection not applied in draft: model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if sel, ok := a.composerSelectionForProject(proj.ID); !ok || sel.Model != "gpt-6.1-sol" {
@@ -127,7 +127,7 @@ func TestComposerSelectionSurvivesSessionRoundTrip(t *testing.T) {
 	if blk := a.ensureLayout().Blocks[blkID]; blk == nil || blk.SessionID != "" {
 		t.Fatalf("expected draft pane after New chat")
 	}
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.SandboxModeFullAccess {
+	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("selection lost after session round trip: model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
@@ -157,7 +157,7 @@ func TestComposerSelectionInEmptySession(t *testing.T) {
 	}
 	a.applyAgentIndex(snap3)
 	a.prefs.Composer.Projects = map[string]composerProjectSelection{
-		proj.ID: {Model: "gpt-6.1-sol", Effort: "high", Sandbox: agentsvc.SandboxModeFullAccess},
+		proj.ID: {Model: "gpt-6.1-sol", Effort: "high", Sandbox: agentsvc.RuntimeModeFullAccess},
 	}
 
 	tt := newTester(t, a)
@@ -169,7 +169,7 @@ func TestComposerSelectionInEmptySession(t *testing.T) {
 	// Open the untouched empty session, as the sidebar does.
 	a.switchBlockSession(blk, empty.ID)
 	tt.Frame()
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.SandboxModeFullAccess {
+	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("empty session did not start from the remembered selection: model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
@@ -181,7 +181,7 @@ func TestComposerSelectionInEmptySession(t *testing.T) {
 	tt.Frame()
 	a.switchBlockSession(blk, empty.ID)
 	tt.Frame()
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.SandboxModeFullAccess {
+	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("empty session lost selection: model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
@@ -201,7 +201,7 @@ func TestComposerSelectionRememberedFromSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, snap, err := h.svc.CreateSessionWithSandbox(proj.ID, "Existing", "gpt-5.4", "medium", agentsvc.SandboxModeReadOnly)
+	sess, snap, err := h.svc.CreateSessionWithSandbox(proj.ID, "Existing", "gpt-5.4", "medium", agentsvc.RuntimeModeReadOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,17 +218,17 @@ func TestComposerSelectionRememberedFromSession(t *testing.T) {
 
 	// Change only the access mode; the session's own model and effort must be
 	// remembered together with it.
-	pv.sandboxOverride = agentsvc.SandboxModeFullAccess
+	pv.sandboxOverride = agentsvc.RuntimeModeFullAccess
 	a.agentRememberComposerSelection(blk, pv)
 	sel, ok := a.composerSelectionForProject(proj.ID)
-	if !ok || sel.Model != "gpt-5.4" || sel.Effort != "medium" || sel.Sandbox != agentsvc.SandboxModeFullAccess {
+	if !ok || sel.Model != "gpt-5.4" || sel.Effort != "medium" || sel.Sandbox != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("expected session selection remembered, got %+v ok=%v", sel, ok)
 	}
 
 	// The next New Session starts from that selection.
 	a.agentCreateSession(proj.ID, "")
 	tt.Frame()
-	if pv.modelOverride != "gpt-5.4" || pv.effortOverride != "medium" || pv.sandboxOverride != agentsvc.SandboxModeFullAccess {
+	if pv.modelOverride != "gpt-5.4" || pv.effortOverride != "medium" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("new session did not inherit the last selection: model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-5.4 · Medium"); !ok {
@@ -247,7 +247,7 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 	}
 	a.applyAgentIndex(snap)
 	a.prefs.Composer.Projects = map[string]composerProjectSelection{
-		proj.ID: {Model: "auto/deepseek-v4.1-flash", Sandbox: agentsvc.SandboxModeFullAccess},
+		proj.ID: {Model: "auto/deepseek-v4.1-flash", Sandbox: agentsvc.RuntimeModeFullAccess},
 	}
 
 	// Startup sees a partial list that does not include the remembered model.
@@ -260,7 +260,7 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 	if pv.modelOverride != "" {
 		t.Fatalf("expected the unknown model to be held back, got %q", pv.modelOverride)
 	}
-	if pv.sandboxOverride != agentsvc.SandboxModeFullAccess {
+	if pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("expected the access mode to apply regardless of the model, got %q", pv.sandboxOverride)
 	}
 
@@ -271,7 +271,7 @@ func TestComposerSelectionHealsWhenModelListLoads(t *testing.T) {
 	})
 	a.invalidateAllWindows()
 	tt.Frame()
-	if pv.modelOverride != "auto/deepseek-v4.1-flash" || pv.sandboxOverride != agentsvc.SandboxModeFullAccess {
+	if pv.modelOverride != "auto/deepseek-v4.1-flash" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("expected the remembered selection to heal, model=%q sandbox=%q", pv.modelOverride, pv.sandboxOverride)
 	}
 }
@@ -291,7 +291,7 @@ func TestComposerSelectionRestoresAfterStaleSession(t *testing.T) {
 	}
 	a.applyAgentIndex(snap)
 	a.prefs.Composer.Projects = map[string]composerProjectSelection{
-		proj.ID: {Model: "gpt-6.1-sol", Effort: "high", Sandbox: agentsvc.SandboxModeFullAccess},
+		proj.ID: {Model: "gpt-6.1-sol", Effort: "high", Sandbox: agentsvc.RuntimeModeFullAccess},
 	}
 
 	tt := newTester(t, a)
@@ -311,7 +311,7 @@ func TestComposerSelectionRestoresAfterStaleSession(t *testing.T) {
 	if blk.SessionID != "" {
 		t.Fatalf("expected the pane to fall back to a draft")
 	}
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.SandboxModeFullAccess {
+	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("expected the remembered selection after the stale session, model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 }

@@ -60,8 +60,10 @@ func TestAgentViewDiagnosticsRecordShrinkAndMissingAnswer(t *testing.T) {
 	}
 	sv.itemByID = map[string]*agentRenderItem{"u1": sv.items[0], "t1": sv.items[1], "c1": sv.items[2]}
 
+	diagSess := agentsvc.Session{ID: "sess-diag", Status: "idle"}
+	diagSess.SetActiveNativeThreadID("thr-diag")
 	a.applyAgentHydrateResult(agentsvc.HydrateResult{
-		Session: agentsvc.Session{ID: "sess-diag", ThreadID: "thr-diag", Status: "idle"},
+		Session: diagSess,
 		Turns: []agentsvc.HydrateTurn{{
 			TurnID: "turn-1",
 			Status: "completed",

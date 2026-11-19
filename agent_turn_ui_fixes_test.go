@@ -772,7 +772,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 
 	// Temporarily point server.gen so the background goroutine does not mutate pv before Frame 0 assertion,
 	// then restore and verify full handoff via bindCreatedCodexSessionAndStartTurnM2WithAttach.
-	a.agentCreateAndStartTurnM2(projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentsvc.SandboxModeWorkspaceWrite, "", nil, nil, nil, nil)
+	a.agentCreateAndStartTurnM2(projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentsvc.RuntimeModeWorkspaceWrite, "", nil, nil, nil, nil)
 	if !pv.creatingSession || pv.creatingSessionView == nil || pv.creatingOptItem == nil {
 		t.Fatalf("expected optimistic creatingSessionView on submit, got creating=%v view=%v opt=%v", pv.creatingSession, pv.creatingSessionView, pv.creatingOptItem)
 	}
@@ -808,7 +808,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	pv.creatingSessionView = nil
 	// Park turn.start callback as well so we inspect synchronous handoff state cleanly.
 	a.bindCreatedAgentSessionAndStartTurnM2WithAttach(
-		projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentsvc.SandboxModeWorkspaceWrite, "",
+		projResp.Project.ID, blk.ID, "Ship zero-frame New Session UX", "", "", agentsvc.RuntimeModeWorkspaceWrite, "",
 		nil, nil, nil, nil, createdOut.Session, createdOut.Index, createdOut.Attached, createdOut.LastSeq, handed,
 	)
 	a.server.gen++

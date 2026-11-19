@@ -300,7 +300,7 @@ func TestAgentHydrateRestoresProviderCitationPrompt(t *testing.T) {
 	sv.indexRenderItem(item)
 
 	a.applyAgentHydrateResult(agentsvc.HydrateResult{
-		Session: agentsvc.Session{ID: sess.ID, ThreadID: sess.ThreadID, Status: "running"},
+		Session: sess,
 		Turns: []agentsvc.HydrateTurn{{
 			TurnID: turnID, Status: "running",
 			Items: []agentsvc.TurnItem{{ID: "user-1", Kind: "user", Text: wire, Status: "completed"}},

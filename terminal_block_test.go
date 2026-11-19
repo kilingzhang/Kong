@@ -807,7 +807,7 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.bindCreatedAgentSessionAndStartTurn(proj.ID, chatBlk.ID, "hello terminal", "", "", agentsvc.SandboxModeWorkspaceWrite, "", nil, createdSess, createdSnap)
+	a.bindCreatedAgentSessionAndStartTurn(proj.ID, chatBlk.ID, "hello terminal", "", "", agentsvc.RuntimeModeWorkspaceWrite, "", nil, createdSess, createdSnap)
 	tt.Frame()
 
 	if wl.Blocks[termID] == nil {

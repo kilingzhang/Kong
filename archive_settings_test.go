@@ -59,12 +59,14 @@ func TestArchiveSettingsMovesThreadsOutOfSidebarAndSupportsSearchAndBatch(t *tes
 	tx := a.msg()
 	archivedAt := time.Now().Add(-30 * time.Minute).UnixMilli()
 	a.agent.index.ArchivedSessions = append(a.agent.index.ArchivedSessions, agentsvc.Session{
-		ID:              "archived-side-chat",
-		ProjectID:       projA.ID,
-		Title:           "Hidden side chat",
-		SideChat:        true,
-		ParentSessionID: sessionA.ID,
-		ArchivedAt:      &archivedAt,
+		ID:        "archived-side-chat",
+		ProjectID: projA.ID,
+		Title:     "Hidden side chat",
+		Lineage: agentsvc.SessionLineage{
+			Kind:            agentsvc.LineageKindSideChatFleeting,
+			ParentSessionID: sessionA.ID,
+		},
+		ArchivedAt: &archivedAt,
 	})
 
 	main := newTester(t, a)

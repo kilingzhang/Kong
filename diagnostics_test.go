@@ -211,17 +211,20 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	a.agent.index.Projects = []agentsvc.Project{
 		{ID: "proj-1", Name: "SecretCustomerProject", RootPath: secretProjPath},
 	}
-	a.agent.index.Sessions = []agentsvc.Session{
-		{
-			ID:        "sess-render-bug-1",
-			ProjectID: "proj-1",
-			ThreadID:  "019a8888-1111-2222-3333-444455556666",
-			Title:     "PRIVATE_SESSION_TITLE_DO_NOT_EXPORT",
-			Model:     "gpt-5.4",
-			Status:    "error",
-			LastError: "failed reading " + secretProjPath + "/secret.env",
+	diagBugSess := agentsvc.Session{
+		ID:        "sess-render-bug-1",
+		ProjectID: "proj-1",
+		Title:     "PRIVATE_SESSION_TITLE_DO_NOT_EXPORT",
+		UserSelection: agentsvc.ExecutionProfile{
+			ID:     agentsvc.ProfileSlotInherit,
+			Driver: agentsvc.DriverCodex,
+			Model:  "gpt-5.4",
 		},
+		Status:    "error",
+		LastError: "failed reading " + secretProjPath + "/secret.env",
 	}
+	diagBugSess.SetActiveNativeThreadID("019a8888-1111-2222-3333-444455556666")
+	a.agent.index.Sessions = []agentsvc.Session{diagBugSess}
 	sv := a.agent.ensureSessionView("sess-render-bug-1")
 	sv.hydrated = true
 	sv.items = []*agentRenderItem{
@@ -399,20 +402,31 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 	a.agent.index.Projects = []agentsvc.Project{
 		{ID: "proj-alpha", Name: "alpha", RootPath: "/tmp/alpha"},
 	}
+	testThreadBindings := func(tid string) []agentsvc.ProviderThreadBinding {
+		if tid == "" {
+			return nil
+		}
+		return []agentsvc.ProviderThreadBinding{{
+			Ref:                "pt-1",
+			Driver:             agentsvc.DriverCodex,
+			ProviderInstanceID: "codex:default",
+			NativeThreadID:     tid,
+		}}
+	}
 	a.agent.index.Sessions = []agentsvc.Session{
 		{
-			ID:        "sess-active-1",
-			ProjectID: "proj-alpha",
-			ThreadID:  "019a1111-aaaa-bbbb-cccc-000000000001",
-			Title:     "Main Render Session",
-			Status:    "idle",
-			CreatedAt: nowMs - 5000,
-			UpdatedAt: nowMs - 5000,
+			ID:              "sess-active-1",
+			ProjectID:       "proj-alpha",
+			ProviderThreads: testThreadBindings("019a1111-aaaa-bbbb-cccc-000000000001"),
+			ActiveThreadRef: "pt-1",
+			Title:           "Main Render Session",
+			Status:          "idle",
+			CreatedAt:       nowMs - 5000,
+			UpdatedAt:       nowMs - 5000,
 		},
 		{
 			ID:        "sess-draft-local",
 			ProjectID: "proj-alpha",
-			ThreadID:  "", // Unstarted draft session without upstream ThreadID
 			Title:     "Draft Local Session",
 			Status:    "idle",
 			PinnedAt:  &pinnedTs,
@@ -420,35 +434,38 @@ func TestSessionContextMenuCopySessionIDAcrossAllSurfaces(t *testing.T) {
 			UpdatedAt: nowMs - 4000,
 		},
 		{
-			ID:        "sess-recent-3",
-			ProjectID: "proj-alpha",
-			ThreadID:  "019a3333-aaaa-bbbb-cccc-000000000003",
-			Title:     "Recent Session",
-			Status:    "idle",
-			CreatedAt: nowMs - 3000,
-			UpdatedAt: nowMs - 3000,
+			ID:              "sess-recent-3",
+			ProjectID:       "proj-alpha",
+			ProviderThreads: testThreadBindings("019a3333-aaaa-bbbb-cccc-000000000003"),
+			ActiveThreadRef: "pt-1",
+			Title:           "Recent Session",
+			Status:          "idle",
+			CreatedAt:       nowMs - 3000,
+			UpdatedAt:       nowMs - 3000,
 		},
 		{
-			ID:        "sess-settled-4",
-			ProjectID: "proj-alpha",
-			ThreadID:  "019a4444-aaaa-bbbb-cccc-000000000004",
-			Title:     "Settled Session",
-			SettledAt: &settledTs,
-			Status:    "idle",
-			CreatedAt: nowMs - 2000,
-			UpdatedAt: nowMs - 2000,
+			ID:              "sess-settled-4",
+			ProjectID:       "proj-alpha",
+			ProviderThreads: testThreadBindings("019a4444-aaaa-bbbb-cccc-000000000004"),
+			ActiveThreadRef: "pt-1",
+			Title:           "Settled Session",
+			SettledAt:       &settledTs,
+			Status:          "idle",
+			CreatedAt:       nowMs - 2000,
+			UpdatedAt:       nowMs - 2000,
 		},
 	}
 	a.agent.index.ArchivedSessions = []agentsvc.Session{
 		{
-			ID:         "sess-archived-5",
-			ProjectID:  "proj-alpha",
-			ThreadID:   "019a5555-aaaa-bbbb-cccc-000000000005",
-			Title:      "Archived Session",
-			ArchivedAt: &archivedTs,
-			Status:     "idle",
-			CreatedAt:  nowMs - 6000,
-			UpdatedAt:  nowMs - 6000,
+			ID:              "sess-archived-5",
+			ProjectID:       "proj-alpha",
+			ProviderThreads: testThreadBindings("019a5555-aaaa-bbbb-cccc-000000000005"),
+			ActiveThreadRef: "pt-1",
+			Title:           "Archived Session",
+			ArchivedAt:      &archivedTs,
+			Status:          "idle",
+			CreatedAt:       nowMs - 6000,
+			UpdatedAt:       nowMs - 6000,
 		},
 	}
 	a.agent.settledExpanded = true
@@ -612,13 +629,19 @@ func TestDiagnosticsAndSessionCopyRenderArtifacts(t *testing.T) {
 	// Session context menu snapshot with Copy Session ID in zh-Hans.
 	a.agent.index.Projects = []agentsvc.Project{{ID: "p1", Name: "Kong", RootPath: "/Users/example/Kong"}}
 	a.agent.index.Sessions = []agentsvc.Session{{
-		ID:        "sess-demo-1",
+		ID: "sess-demo-1",
 		ProjectID: "p1",
-		ThreadID:  "019a9999-1111-2222-3333-abcdefabcdef",
-		Title:     "排查毛玻璃渲染闪烁",
-		Status:    "idle",
-		CreatedAt: time.Now().UnixMilli(),
-		UpdatedAt: time.Now().UnixMilli(),
+		ProviderThreads: []agentsvc.ProviderThreadBinding{{
+			Ref:                "pt-1",
+			Driver:             agentsvc.DriverCodex,
+			ProviderInstanceID: "codex:default",
+			NativeThreadID:     "019a9999-1111-2222-3333-abcdefabcdef",
+		}},
+		ActiveThreadRef: "pt-1",
+		Title:           "排查毛玻璃渲染闪烁",
+		Status:          "idle",
+		CreatedAt:       time.Now().UnixMilli(),
+		UpdatedAt:       time.Now().UnixMilli(),
 	}}
 	ttMain := testpreview.NewTester(t, a.view, 1280, 800)
 	ttMain.SetDark(true)
@@ -701,11 +724,17 @@ func TestAgentReconnectNoticeAndActionableTurnError(t *testing.T) {
 		{
 			ID:        "sess-reconn-test",
 			ProjectID: "p-kong",
-			ThreadID:  "01a1e026-2990-7793-93f9-2b0b30639370",
-			Title:     "Reconnect Lifecycle Check",
-			Status:    "idle",
-			CreatedAt: nowMs - 10000,
-			UpdatedAt: nowMs - 5000,
+			ProviderThreads: []agentsvc.ProviderThreadBinding{{
+				Ref:                "pt-1",
+				Driver:             agentsvc.DriverCodex,
+				ProviderInstanceID: "codex:default",
+				NativeThreadID:     "01a1e026-2990-7793-93f9-2b0b30639370",
+			}},
+			ActiveThreadRef: "pt-1",
+			Title:           "Reconnect Lifecycle Check",
+			Status:          "idle",
+			CreatedAt:       nowMs - 10000,
+			UpdatedAt:       nowMs - 5000,
 		},
 	}
 

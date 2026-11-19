@@ -55,8 +55,8 @@ func TestAgentForkContextBannerNavigatesToSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forked.ForkedFromID != sess.ID {
-		t.Fatalf("expected forked_from_id %q, got %q", sess.ID, forked.ForkedFromID)
+	if forked.Lineage.ForkedFromID != sess.ID {
+		t.Fatalf("expected forked_from_id %q, got %q", sess.ID, forked.Lineage.ForkedFromID)
 	}
 	a.applyAgentIndex(snap)
 	a.bindActivePaneToSession(forked.ID)

@@ -456,7 +456,7 @@ func TestScreensaverHUDPluralizationPureAndMotionOff(t *testing.T) {
 			t.Fatalf("%s 1-session HUD text missing: %v", lang.code, tt.Texts())
 		}
 
-		a.agent.index.Sessions = append(a.agent.index.Sessions, agentsvc.Session{ID: "self-1", Status: "running", Role: agentsvc.SessionRoleCreation})
+		a.agent.index.Sessions = append(a.agent.index.Sessions, agentsvc.Session{ID: "self-1", Status: "running", Lineage: agentsvc.SessionLineage{Role: agentsvc.SessionRoleCreation}})
 		tt.Frame()
 		if !tt.HasText(lang.two) {
 			t.Fatalf("%s 2-session HUD text missing (including creation): %v", lang.code, tt.Texts())
@@ -546,7 +546,7 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	aDark.agent.index.Sessions = []agentsvc.Session{
 		{ID: "s1", Status: "running"},
 		{ID: "s2", Status: "running"},
-		{ID: "self", Status: "running", Role: agentsvc.SessionRoleCreation},
+		{ID: "self", Status: "running", Lineage: agentsvc.SessionLineage{Role: agentsvc.SessionRoleCreation}},
 	}
 	save("screensaver-dark-hud-en", aDark, false, true, false)
 

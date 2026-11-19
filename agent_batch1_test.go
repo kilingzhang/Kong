@@ -804,7 +804,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 	sv.items = items
 	sv.warnings = []string{"Sandbox token warning"}
 	sv.modelReroute = "gpt-5.4 → gpt-5.4-safe (highRiskCyberActivity)"
-	sv.goal = &agentsvc.ThreadGoalSnapshot{Objective: "Maintain zero idle redraws"}
+	sv.goal = &agentsvc.GoalState{Objective: "Maintain zero idle redraws"}
 	sv.status = "running"
 	sv.activeTurnID = "t-b1"
 	sv.contentSeq++
@@ -939,14 +939,14 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 		t.Fatal(err)
 	}
 	started, _, ok := h.svc.FindSession(sess2.ID)
-	if !ok || started.ThreadID == "" {
+	if !ok || started.ActiveNativeThreadID() == "" {
 		t.Fatalf("expected started session to own a thread, got %+v", started)
 	}
 	a.applyAgentIndex(h.svc.Index())
 	sv2 := a.agent.ensureSessionView(sess2.ID)
 	sv2.items = []*agentRenderItem{{ID: "u2", TurnID: "t2", Kind: "user", Text: "hi", Status: "completed", Completed: true}}
 	h.tr.emitNotify(context.Background(), "thread/readState/changed", map[string]any{
-		"threadId":  started.ThreadID,
+		"threadId":  started.ActiveNativeThreadID(),
 		"readState": map[string]any{"revision": "r3", "firstUnread": map[string]any{"type": "turn", "turnId": "t-b1"}},
 	})
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
@@ -959,7 +959,7 @@ func TestAgentBatch1ItemsInterleavingDynamicToolSidebarAndTrackScroll(t *testing
 		t.Fatal("expected unread badge to stay hidden while the session is running")
 	}
 	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
-		"threadId": started.ThreadID,
+		"threadId": started.ActiveNativeThreadID(),
 		"turn":     map[string]any{"id": turnID, "status": "completed", "items": []any{}},
 	})
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
@@ -1041,7 +1041,7 @@ func TestAgentBatch1RenderArtifacts(t *testing.T) {
 
 	a.applyAgentIndex(h.svc.Index())
 	sv.turnDiff = "--- a/app.go\n+++ b/app.go\n@@ -1,2 +1,3 @@\n func main() {\n+\tlog.Println(\"ok\")\n }\n"
-	sv.goal = &agentsvc.ThreadGoalSnapshot{Objective: "Wire 100% of codex-sdk-go Batch 1"}
+	sv.goal = &agentsvc.GoalState{Objective: "Wire 100% of codex-sdk-go Batch 1"}
 	sv.modelReroute = "gpt-5.4 → gpt-5.4-safe (highRiskCyberActivity)"
 	sv.warnings = []string{"Guardian flagged unverified URL"}
 	sv.items = []*agentRenderItem{

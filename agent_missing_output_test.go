@@ -334,7 +334,7 @@ func TestAgentDetachedSessionRehydratesCompletedTurnOnReselect(t *testing.T) {
 	}
 	var sessA, sessB agentsvc.Session
 	for _, s := range snap.Sessions {
-		switch s.ThreadID {
+		switch s.ActiveNativeThreadID() {
 		case "thr-a":
 			sessA = s
 		case "thr-b":

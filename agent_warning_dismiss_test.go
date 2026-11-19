@@ -13,12 +13,12 @@ func TestAgentWarningDismissClearsServiceState(t *testing.T) {
 	if live, ok := a.agentFindSession(sess.ID); ok {
 		sess = live
 	}
-	if sess.ThreadID == "" {
+	if sess.ActiveNativeThreadID() == "" {
 		t.Fatal("harness session has no thread id")
 	}
 
 	h.tr.emitNotify(context.Background(), "warning", map[string]any{
-		"threadId": sess.ThreadID,
+		"threadId": sess.ActiveNativeThreadID(),
 		"message":  warning,
 	})
 	h.waitForEvent(t, a, tt, "warning")
@@ -45,7 +45,7 @@ func TestAgentWarningDismissClearsServiceState(t *testing.T) {
 
 	const refreshed = "Combined user instructions use 35320 bytes, above the 32768-byte `project_doc_max_bytes` setting. The total includes global and thread instructions. The limit applies only to project files."
 	h.tr.emitNotify(context.Background(), "warning", map[string]any{
-		"threadId": sess.ThreadID,
+		"threadId": sess.ActiveNativeThreadID(),
 		"message":  refreshed,
 	})
 	tt.Frame()

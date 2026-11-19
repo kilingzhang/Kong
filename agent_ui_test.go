@@ -1169,7 +1169,7 @@ func TestAgentSessionHydrateLoadingRetryAndFailureBanner(t *testing.T) {
 	a.runtimeReady = true
 	for i := range a.agent.index.Sessions {
 		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].ThreadID = "thr-hydrate-states"
+			a.agent.index.Sessions[i].SetActiveNativeThreadID("thr-hydrate-states")
 		}
 	}
 
@@ -3326,7 +3326,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatal("expected New Session hero to transition to timeline after sending")
 	}
 	sessions := harness.svc.Index().Sessions
-	if len(sessions) != 1 || sessions[0].ProjectID != projGit.ID || sessions[0].SandboxMode != agentsvc.SandboxModeFullAccess {
+	if len(sessions) != 1 || sessions[0].ProjectID != projGit.ID || sessions[0].RuntimeMode != agentsvc.RuntimeModeFullAccess {
 		t.Fatalf("unexpected auto-created session: %+v", sessions)
 	}
 	mu.Lock()
@@ -6007,7 +6007,7 @@ func TestAgentSessionAttachmentIsolationDraftPreservationAndInterruptedHydrate(t
 	pv.draft = "Queued follow up text"
 	tt.Frame()
 	pv.creatingSession = false
-	a.bindCreatedAgentSessionAndStartTurn(proj.ID, blk.ID, "Initial message", "", "", agentsvc.SandboxModeWorkspaceWrite, "", nil, createdSess, createdSnap)
+	a.bindCreatedAgentSessionAndStartTurn(proj.ID, blk.ID, "Initial message", "", "", agentsvc.RuntimeModeWorkspaceWrite, "", nil, createdSess, createdSnap)
 	tt.Frame()
 	if pv.draft != "Queued follow up text" {
 		t.Fatalf("expected follow-up draft typed during session creation to survive bind, got %q", pv.draft)

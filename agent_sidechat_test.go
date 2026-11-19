@@ -123,7 +123,7 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 		case parent.ID:
 			snap.Sessions[i].Status = "running"
 		case side.ID:
-			snap.Sessions[i].SideChatCompletedTurnID = "completed-side-turn"
+			snap.Sessions[i].EnsureSideChatState().CompletedTurnID = "completed-side-turn"
 		}
 	}
 	a.applyAgentIndex(snap)
@@ -222,7 +222,7 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 		t.Fatal("fork did not open a session")
 	}
 	forked, ok := a.agentFindSession(active.SessionID)
-	if !ok || forked.SideChat || forked.ForkedFromID != side.ID || forked.ThreadID != forkThread {
+	if !ok || forked.IsSideChat() || forked.Lineage.ForkedFromID != side.ID || forked.ActiveNativeThreadID() != forkThread {
 		t.Fatalf("active session is not the standalone fork: %+v", forked)
 	}
 	origin := requireButtonByAccessOrText(t, tt, a.msg().AgentForkedFrom()+" "+side.Title)
@@ -406,7 +406,7 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 
 	var side agentsvc.Session
 	for _, sess := range a.agent.index.Sessions {
-		if sess.SideChat {
+		if sess.IsSideChat() {
 			side = sess
 			break
 		}
@@ -414,8 +414,8 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 	if side.ID == "" {
 		t.Fatalf("slash command did not create a side chat")
 	}
-	if side.ParentSessionID != parent.ID {
-		t.Fatalf("side chat linked to %q, want %q", side.ParentSessionID, parent.ID)
+	if side.Lineage.ParentSessionID != parent.ID {
+		t.Fatalf("side chat linked to %q, want %q", side.Lineage.ParentSessionID, parent.ID)
 	}
 	if parentPane.draft != "" {
 		t.Fatalf("parent draft was not cleared: %q", parentPane.draft)
@@ -465,7 +465,7 @@ func TestParentSideChatRowAddButtonCreatesChat(t *testing.T) {
 
 	count := 0
 	for _, sess := range a.agent.index.Sessions {
-		if sess.SideChat && sess.ParentSessionID == parent.ID {
+		if sess.IsSideChat() && sess.Lineage.ParentSessionID == parent.ID {
 			count++
 		}
 	}
@@ -552,7 +552,7 @@ func TestParentShowsPendingMergeBackNotice(t *testing.T) {
 	index := a.agent.index
 	for i := range index.Sessions {
 		if index.Sessions[i].ID == parent.ID {
-			index.Sessions[i].MergeBackPending = true
+			index.Sessions[i].EnsureSideChatState().MergeBackPending = true
 		}
 	}
 	a.applyAgentIndex(index)
@@ -630,11 +630,11 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 		Session agentsvc.Session       `json:"session"`
 		Index   agentsvc.IndexSnapshot `json:"index"`
 	}
-	raw := json.RawMessage(`{"session":{"id":"side","parent_session_id":"parent","side_chat":true},"index":{"sessions":[{"id":"parent"},{"id":"side","parent_session_id":"parent","side_chat":true}]}}`)
+	raw := json.RawMessage(`{"session":{"id":"side","lineage":{"kind":"sidechat_fleeting","parent_session_id":"parent"}},"index":{"sessions":[{"id":"parent","lineage":{"kind":"root"}},{"id":"side","lineage":{"kind":"sidechat_fleeting","parent_session_id":"parent"}}]}}`)
 	if err := json.Unmarshal(qualifyAgentRawPayload(host, raw), &response); err != nil {
 		t.Fatal(err)
 	}
-	if response.Session.ID != sideID || response.Session.ParentSessionID != parentID {
+	if response.Session.ID != sideID || response.Session.Lineage.ParentSessionID != parentID {
 		t.Fatalf("remote create response lost the parent link: %+v", response.Session)
 	}
 	a.applyAgentIndex(response.Index)
@@ -649,7 +649,7 @@ func TestRemoteSideChatParentIDRoundTrip(t *testing.T) {
 
 	// Broadcasts arrive as Go structs; verify the link survives that path too.
 	a.applyAgentIndex(qualifyAgentIndex(host, agentsvc.IndexSnapshot{
-		Sessions: []agentsvc.Session{{ID: "parent"}, {ID: "side", SideChat: true, ParentSessionID: "parent"}},
+		Sessions: []agentsvc.Session{{ID: "parent"}, {ID: "side", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}}},
 	}))
 	assertListed()
 }
@@ -663,12 +663,23 @@ func TestArchivedSideChatIsHidden(t *testing.T) {
 	a.applyAgentIndex(agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
 		Sessions: []agentsvc.Session{
-			{ID: "parent", ProjectID: "project", Title: "Parent", ThreadID: "parent-thread"},
-			{ID: "visible", ProjectID: "project", Title: "Current side chat", SideChat: true, ParentSessionID: "parent"},
+			{
+				ID:        "parent",
+				ProjectID: "project",
+				Title:     "Parent",
+				ProviderThreads: []agentsvc.ProviderThreadBinding{{
+					Ref:                "pt-1",
+					Driver:             agentsvc.DriverCodex,
+					ProviderInstanceID: "codex:default",
+					NativeThreadID:     "parent-thread",
+				}},
+				ActiveThreadRef: "pt-1",
+			},
+			{ID: "visible", ProjectID: "project", Title: "Current side chat", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}},
 		},
 		ArchivedSessions: []agentsvc.Session{
 			{ID: "archived", ProjectID: "project", Title: "Archived main thread", ArchivedAt: &archivedAt},
-			{ID: "hidden", ProjectID: "project", Title: "Archived side chat", ArchivedAt: &archivedAt, SideChat: true, ParentSessionID: "parent"},
+			{ID: "hidden", ProjectID: "project", Title: "Archived side chat", ArchivedAt: &archivedAt, Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}},
 		},
 	})
 	wl := a.ensureLayout()
@@ -753,7 +764,7 @@ func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
 	const prefix = "Merge-back context from a side chat.\n\nSide chat delta:\n" + digest
 	const wireText = prefix + "\n\nUser message:\n" + prompt
 	a := newApp()
-	parent := agentsvc.Session{ID: "parent", MergeBackPending: true, MergeBackDigest: digest}
+	parent := agentsvc.Session{ID: "parent", SideChat: &agentsvc.SideChatState{MergeBackPending: true, MergeBackDigest: digest}}
 	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent}})
 	sv := a.agent.ensureSessionView(parent.ID)
 	optimistic := a.newOptimisticAgentUserItem(prompt, prompt, nil, nil, nil, nil)
@@ -771,9 +782,9 @@ func TestSideChatMergeBackUserEventReconcilesOptimisticItem(t *testing.T) {
 		t.Fatalf("live event did not reconcile the optimistic item: snapshot %+v, timeline length %d", optimistic, len(sv.items))
 	}
 
-	parent.MergeBackPending = false
-	parent.MergeBackDigest = ""
-	parent.MergeBackPrefixes = []string{prefix}
+	parent.SideChat.MergeBackPending = false
+	parent.SideChat.MergeBackDigest = ""
+	parent.SideChat.MergeBackPrefixes = []string{prefix}
 	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent}})
 	event.Type = "item_completed"
 	a.applyAgentSessionEvent(event)
@@ -844,9 +855,20 @@ func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 	a.applyAgentIndex(agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{{ID: "project", Name: "Project", RootPath: t.TempDir()}},
 		Sessions: []agentsvc.Session{
-			{ID: "parent", ProjectID: "project", Title: "Parent thread", ThreadID: "parent-thread"},
-			{ID: "question", ProjectID: "project", Title: "First child", SideChat: true, ParentSessionID: "parent", CreatedAt: 1},
-			{ID: "approval", ProjectID: "project", Title: "Second child", SideChat: true, ParentSessionID: "parent", CreatedAt: 2},
+			{
+				ID:        "parent",
+				ProjectID: "project",
+				Title:     "Parent thread",
+				ProviderThreads: []agentsvc.ProviderThreadBinding{{
+					Ref:                "pt-1",
+					Driver:             agentsvc.DriverCodex,
+					ProviderInstanceID: "codex:default",
+					NativeThreadID:     "parent-thread",
+				}},
+				ActiveThreadRef: "pt-1",
+			},
+			{ID: "question", ProjectID: "project", Title: "First child", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}, CreatedAt: 1},
+			{ID: "approval", ProjectID: "project", Title: "Second child", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: "parent"}, CreatedAt: 2},
 		},
 	})
 	question := a.agent.ensureSessionView("question")
@@ -936,7 +958,7 @@ func TestSideChatPaneTargetsParentWindowAndReusesExistingPane(t *testing.T) {
 func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 	a := newApp()
 	parent := agentsvc.Session{ID: "parent", Title: "Parent"}
-	side := agentsvc.Session{ID: "side", Title: "Side", SideChat: true, ParentSessionID: parent.ID}
+	side := agentsvc.Session{ID: "side", Title: "Side", Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting, ParentSessionID: parent.ID}}
 	other := agentsvc.Session{ID: "other", Title: "Other"}
 	peer := agentsvc.Session{ID: "peer", Title: "Independent chat"}
 	a.applyAgentIndex(agentsvc.IndexSnapshot{Sessions: []agentsvc.Session{parent, side, other, peer}})

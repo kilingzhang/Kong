@@ -110,7 +110,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 			StartedAtMs: now - 14000, CompletedAtMs: now - 2000, DurationMs: 12000,
 			Text: "Audited markdown entry points and updated card styling in codex_ui.go.",
 			Subagents: []agentsvc.SubagentStateMeta{{
-				SubagentID: subAlpha.SubagentID, SessionID: subAlpha.ID, ThreadID: "th-alpha",
+				SubagentID: subAlpha.ProviderSubagent.SubagentID, SessionID: subAlpha.ID, ThreadID: "th-alpha",
 				AgentPath: "/root/shared_markup_entry", Role: "explorer", Title: "Shared Markup Entry",
 				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4-mini", ReasoningEffort: "low",
 				Status: agentsvc.SubagentStatusCompleted,
@@ -124,7 +124,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 			ID: "subagent:th-beta", TurnID: "turn-2", Kind: "subagent", Completed: false, Status: agentsvc.SubagentStatusRunning,
 			StartedAtMs: now - 8000, Text: "Reading codex_ui.go",
 			Subagents: []agentsvc.SubagentStateMeta{{
-				SubagentID: subBeta.SubagentID, SessionID: subBeta.ID, ThreadID: "th-beta",
+				SubagentID: subBeta.ProviderSubagent.SubagentID, SessionID: subBeta.ID, ThreadID: "th-beta",
 				AgentPath: "/root/layout_pass", Role: "worker", Title: "Layout Pass",
 				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4", ReasoningEffort: "medium",
 				Status: agentsvc.SubagentStatusRunning, Progress: "Reading codex_ui.go",
@@ -136,7 +136,7 @@ func seedSubagentUIApp(t *testing.T, motion int, language string) (*agentTestHar
 			StartedAtMs: now - 7000, CompletedAtMs: now - 3000, DurationMs: 4000,
 			Text: "All localization keys match cleanly.",
 			Subagents: []agentsvc.SubagentStateMeta{{
-				SubagentID: subGamma.SubagentID, SessionID: subGamma.ID, ThreadID: "th-gamma",
+				SubagentID: subGamma.ProviderSubagent.SubagentID, SessionID: subGamma.ID, ThreadID: "th-gamma",
 				AgentPath: "/root/i18n_audit", Role: "reviewer", Title: "I18n Audit",
 				Origin: agentsvc.SubagentOriginProviderNative, Model: "gpt-5.4-mini", ReasoningEffort: "low",
 				Status: agentsvc.SubagentStatusCompleted,
@@ -189,7 +189,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	// Verify nested grandchild resolves root parent cleanly without extra splits.
 	grandChild, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
 		ParentSessionID: subAlpha.ID,
-		ParentThreadID:  subAlpha.ThreadID,
+		ParentThreadID:  subAlpha.ActiveNativeThreadID(),
 		ThreadID:        "th-nested",
 		AgentPath:       "/root/shared_markup_entry/nested_check",
 		Origin:          agentsvc.SubagentOriginProviderNative,
@@ -314,7 +314,7 @@ func TestAgentSubagentCompanionScrollAndZeroIdleTimers(t *testing.T) {
 			_, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
 				ParentSessionID: parent.ID,
 				ParentThreadID:  "th-parent",
-				ThreadID:        subBeta.ThreadID,
+				ThreadID:        subBeta.ActiveNativeThreadID(),
 				Status:          agentsvc.SubagentStatusCompleted,
 				CompletedAtMs:   time.Now().UnixMilli(),
 			})
@@ -497,7 +497,7 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	}
 	grandChild, snap, _, err := h.svc.UpsertSubagentSession(agentsvc.UpsertSubagentSessionOptions{
 		ParentSessionID: subAlpha.ID,
-		ParentThreadID:  subAlpha.ThreadID,
+		ParentThreadID:  subAlpha.ActiveNativeThreadID(),
 		ThreadID:        "th-nested-follow",
 		AgentPath:       "/root/shared_markup_entry/nested_follow",
 		Origin:          agentsvc.SubagentOriginProviderNative,
@@ -666,7 +666,7 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 					ID: "subagent:th-probe", TurnID: "turn-1", Kind: "subagent", Completed: true, Status: agentsvc.SubagentStatusCompleted,
 					DurationMs: 1000, Text: "go vet ./... exited with 0",
 					Subagents: []agentsvc.SubagentStateMeta{{
-						SubagentID: subProbe.SubagentID, SessionID: subProbe.ID, ThreadID: "th-probe",
+						SubagentID: subProbe.ProviderSubagent.SubagentID, SessionID: subProbe.ID, ThreadID: "th-probe",
 						Title: "Probe qishui-go", Origin: agentsvc.SubagentOriginProviderNative,
 						Model: "mistral/deepseek-v4-1-flash-1017", Status: agentsvc.SubagentStatusCompleted,
 					}},
@@ -980,12 +980,12 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	// Verify out-of-order live followup turn item insertion puts user input above commentary/assistant.
 	ssv := a.agent.ensureSessionView(subProbe.ID)
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{
-		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ThreadID, TurnID: "turn-child-2",
+		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ActiveNativeThreadID(), TurnID: "turn-child-2",
 		ItemID: "msg-live-2", Status: "completed",
 		Item: &agentsvc.TurnItem{ID: "msg-live-2", Kind: "assistant", Text: "Followup done."},
 	})
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{
-		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ThreadID, TurnID: "turn-child-2",
+		Type: "item_completed", SessionID: subProbe.ID, ThreadID: subProbe.ActiveNativeThreadID(), TurnID: "turn-child-2",
 		ItemID: "amsg-live-2", Status: "completed", Text: "Check tests too.",
 		Item: &agentsvc.TurnItem{ID: "amsg-live-2", Kind: "user", Text: "Check tests too.", StartedAtMs: now},
 	})

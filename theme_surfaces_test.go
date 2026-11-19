@@ -916,11 +916,11 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	click(t, tt, a.msg().AgentSandboxWorkspaceWrite())
+	click(t, tt, a.msg().AgentSandboxFullAccess())
 	click(t, tt, a.msg().AgentSandboxReadOnly())
 	blkID := a.ensureLayout().activeWindow().FocusedBlockID
 	pv := a.agent.ensurePaneView(blkID)
-	if !a.prefs.Interface.FastMode || pv.sandboxOverride != agentsvc.SandboxModeReadOnly {
+	if !a.prefs.Interface.FastMode || pv.sandboxOverride != agentsvc.RuntimeModeReadOnly {
 		t.Fatalf("expected FastMode=true and sandboxOverride=read-only, got fast=%v sandbox=%q", a.prefs.Interface.FastMode, pv.sandboxOverride)
 	}
 

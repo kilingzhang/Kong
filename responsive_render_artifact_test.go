@@ -34,7 +34,8 @@ func TestResponsiveRenderArtifact(t *testing.T) {
 		a.prefs.Interface.Language = "en"
 		a.prefs.Interface.Scheme = 2
 		proj := agentsvc.Project{ID: "orbitkit", Name: "OrbitKit", RootPath: t.TempDir()}
-		sess := agentsvc.Session{ID: "orbit-thread", ProjectID: proj.ID, ThreadID: "preview-thread", Title: "Scheduler retries", Status: "idle"}
+		sess := agentsvc.Session{ID: "orbit-thread", ProjectID: proj.ID, Title: "Scheduler retries", Status: "idle"}
+		sess.SetActiveNativeThreadID("preview-thread")
 		a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{
 			sess,
 			{ID: "orbit-followup", ProjectID: proj.ID, Title: "Worker health checks", Status: "idle"},

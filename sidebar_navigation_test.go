@@ -1363,7 +1363,7 @@ func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 		sess := &a.agent.index.Sessions[i]
 		switch sess.ID {
 		case env.s1.ID:
-			sess.Goal = &agentsvc.ThreadGoalSnapshot{Status: "active"}
+			sess.Schedulers.Goal = &agentsvc.GoalState{Status: "active"}
 		case env.s2.ID:
 			sess.PendingCount = 1
 		}

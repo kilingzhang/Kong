@@ -46,7 +46,7 @@ func TestRegenerateTitleClickShowsProgressThenError(t *testing.T) {
 	// user must see.
 	for i := range a.agent.index.Sessions {
 		if a.agent.index.Sessions[i].ID == sess.ID {
-			a.agent.index.Sessions[i].ThreadID = "thr-feedback"
+			a.agent.index.Sessions[i].SetActiveNativeThreadID("thr-feedback")
 		}
 	}
 
@@ -111,12 +111,13 @@ func TestTitleRegenBlockedReasonOrderAndToast(t *testing.T) {
 		{"pending wins over running", func(s *agentsvc.Session) { s.TitlePending = true }, true, tx.AgentTitleRegenBlockedPending()},
 		{"running", func(*agentsvc.Session) {}, true, tx.AgentTitleRegenBlockedRunning()},
 		{"archived", func(s *agentsvc.Session) { s.ArchivedAt = &archivedAt }, false, tx.AgentTitleRegenBlockedArchived()},
-		{"creation mode", func(s *agentsvc.Session) { s.Role = agentsvc.SessionRoleCreation }, false, tx.AgentTitleRegenBlockedCreation()},
-		{"no thread", func(s *agentsvc.Session) { s.ThreadID = "  " }, false, tx.AgentTitleRegenBlockedNoThread()},
+		{"creation mode", func(s *agentsvc.Session) { s.Lineage.Role = agentsvc.SessionRoleCreation }, false, tx.AgentTitleRegenBlockedCreation()},
+		{"no thread", func(s *agentsvc.Session) { s.SetActiveNativeThreadID("") }, false, tx.AgentTitleRegenBlockedNoThread()},
 		{"available", func(*agentsvc.Session) {}, false, ""},
 	}
 	for _, tc := range cases {
-		sess := agentsvc.Session{ID: "sess-1", ThreadID: "thr-1"}
+		sess := agentsvc.Session{ID: "sess-1"}
+		sess.SetActiveNativeThreadID("thr-1")
 		tc.mutate(&sess)
 		if got := agentTitleRegenBlockedReason(tx, sess, tc.turnActive); got != tc.want {
 			t.Fatalf("%s: blocked reason = %q, want %q", tc.name, got, tc.want)
