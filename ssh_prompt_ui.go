@@ -60,9 +60,9 @@ func newSSHPromptCenter(a *app) sshPromptCenter {
 		retryHostFn: func(serverID string) {
 			if a != nil && serverID != "" {
 				if a.runtimeReady {
-					mygo.RunOnMain(func() { a.connectRemoteHostAsync(serverID) })
+					mygo.RunOnMain(func() { a.retryRemoteHostAsync(serverID) })
 				} else {
-					a.connectRemoteHostAsync(serverID)
+					a.retryRemoteHostAsync(serverID)
 				}
 			}
 		},
@@ -246,7 +246,7 @@ func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
 			entry.resolve(sshaskpass.Response{Canceled: true})
 			a.sshPrompts.removeEntry(entry.id)
 			if serverID != "" {
-				a.connectRemoteHostAsync(serverID)
+				a.retryRemoteHostAsync(serverID)
 			}
 			a.invalidateAllWindows()
 		}

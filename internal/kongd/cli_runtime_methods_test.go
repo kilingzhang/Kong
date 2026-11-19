@@ -25,8 +25,9 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	homeDir := t.TempDir()
 	binDir := filepath.Join(homeDir, ".local", "bin")
 	claudeVerDir := filepath.Join(homeDir, ".local", "share", "claude", "versions")
+	claudeVersionDir := filepath.Join(claudeVerDir, "2.0.70")
 	helperDir := filepath.Join(t.TempDir(), "Contents", "Helpers")
-	for _, d := range []string{binDir, claudeVerDir, helperDir} {
+	for _, d := range []string{binDir, claudeVersionDir, helperDir} {
 		if err := os.MkdirAll(d, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +38,7 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	claudeReal := filepath.Join(claudeVerDir, "2.0.70")
+	claudeReal := filepath.Join(claudeVersionDir, "claude")
 	claudeScript := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.0.70 (Claude Code)\"; exit 0; fi\nexit 0\n"
 	if err := os.WriteFile(claudeReal, []byte(claudeScript), 0755); err != nil {
 		t.Fatal(err)
@@ -155,6 +156,17 @@ func TestCLIRuntimeAndKongCLIManagementRPC(t *testing.T) {
 	}
 	if !cSt.UpdateAvailable || cSt.LatestVersion != "2.0.81" {
 		t.Fatalf("expected claude update 2.0.81 available, got %+v", cSt)
+	}
+
+	var uninstallSt agentsvc.CodexBinaryState
+	if _, err := cl.Call(ctx, "cli.runtime.uninstall", map[string]any{"driver": "claude"}, &uninstallSt); err != nil {
+		t.Fatalf("cli.runtime.uninstall(claude): %v", err)
+	}
+	if uninstallSt.Installed || uninstallSt.CanRemove {
+		t.Fatalf("expected Claude to be uninstalled over RPC, got %+v", uninstallSt)
+	}
+	if _, err := os.Stat(claudeReal); !os.IsNotExist(err) {
+		t.Fatalf("expected Claude version directory to be removed, err=%v", err)
 	}
 
 	time.Sleep(50 * time.Millisecond)

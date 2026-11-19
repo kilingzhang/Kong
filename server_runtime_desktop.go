@@ -77,7 +77,7 @@ func (a *app) installRemoteServerOverSSH(serverID string, onDone func(error)) {
 			}
 			a.hub.mu.Unlock()
 			if err == nil {
-				a.connectRemoteHostAsync(sid)
+				a.retryRemoteHostAsync(sid)
 			}
 			if onDone != nil {
 				onDone(err)

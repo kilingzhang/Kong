@@ -68,6 +68,9 @@ func stageFixture(t *testing.T) (Config, string) {
 			t.Fatal(err)
 		}
 	}
+	if err := writeFileAtomic(filepath.Join(contents, "Resources", "AppIcon.icns"), []byte("icns-fixture"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	return cfg, exe
 }
 func TestHelperRuntimeSelectionPreservesNativeTrees(t *testing.T) {
@@ -168,6 +171,52 @@ func TestHelperRuntimeSelectionStagesGhosttyVTForKongServer(t *testing.T) {
 		t.Fatalf("expected only Resources/libghostty-vt.dylib for kong, got %+v", deps)
 	}
 }
+
+func TestHelperAppIconFallsBackToHostBundle(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	hostContents := filepath.Join(root, "Kong.app", "Contents")
+	hostExe := filepath.Join(hostContents, "MacOS", "Kong")
+	if err := writeFileAtomic(hostExe, []byte("host"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(hostContents, "Resources", "AppIcon.icns"), []byte("host-icon"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	selfDevExe := filepath.Join(root, "self-dev", "builds", "slot-a", "kong")
+	if err := writeFileAtomic(selfDevExe, []byte("server"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	icon, err := helperAppIcon(selfDevExe, hostExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if icon == nil || icon.path != filepath.Join("Resources", "AppIcon.icns") || string(icon.data) != "host-icon" {
+		t.Fatalf("expected host bundle icon fallback, got %+v", icon)
+	}
+}
+
+func TestHelperAppIconFindsStandaloneServerIcon(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	serverExe := filepath.Join(root, "bin", "kong")
+	if err := writeFileAtomic(serverExe, []byte("server"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(root, "lib", "AppIcon.icns"), []byte("server-icon"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	icon, err := helperAppIcon(serverExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if icon == nil || icon.path != filepath.Join("Resources", "AppIcon.icns") || string(icon.data) != "server-icon" {
+		t.Fatalf("expected standalone server icon, got %+v", icon)
+	}
+}
+
 func TestStageHelperPublishesCompleteVersionAndInvalidatesRuntimeChanges(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "darwin" {
@@ -184,6 +233,15 @@ func TestStageHelperPublishesCompleteVersionAndInvalidatesRuntimeChanges(t *test
 	}
 	if out, err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", filepath.Dir(filepath.Dir(filepath.Dir(staged)))).CombinedOutput(); err != nil {
 		t.Fatalf("helper signature invalid: %v: %s", err, out)
+	}
+	stagedContents := filepath.Dir(filepath.Dir(staged))
+	icon, err := os.ReadFile(filepath.Join(stagedContents, "Resources", "AppIcon.icns"))
+	if err != nil || string(icon) != "icns-fixture" {
+		t.Fatalf("helper app icon missing or changed: %v", err)
+	}
+	plist, err := os.ReadFile(filepath.Join(stagedContents, "Info.plist"))
+	if err != nil || !strings.Contains(string(plist), "<key>CFBundleIconFile</key>") {
+		t.Fatalf("helper plist does not declare its app icon: %v", err)
 	}
 	again, err := stageServerHelperBundle(cfg, exe)
 	if err != nil || again != staged {
@@ -221,6 +279,104 @@ func TestStageHelperPublishesCompleteVersionAndInvalidatesRuntimeChanges(t *test
 		if strings.HasPrefix(e.Name(), ".staging-") {
 			t.Fatal("partial version left published", e.Name())
 		}
+	}
+}
+
+func helperCDHash(t *testing.T, app string) string {
+	t.Helper()
+	out, err := exec.Command("/usr/bin/codesign", "-dvvv", app).CombinedOutput()
+	if err != nil {
+		t.Fatalf("read helper signature: %v: %s", err, out)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "CDHash=") {
+			return strings.TrimPrefix(line, "CDHash=")
+		}
+	}
+	t.Fatalf("helper signature has no CDHash:\n%s", out)
+	return ""
+}
+
+func TestStagePrebuiltServerHelperPreservesSignatureAndIcon(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("AppKit bundle staging is macOS-specific")
+	}
+	root := t.TempDir()
+	cfg, err := ResolveConfig(Config{StateDir: filepath.Join(root, "state")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := filepath.Join(root, "Kong.app", "Contents")
+	helperBin := filepath.Join(contents, "Helpers", "kong")
+	running, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(helperBin, data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	prebuilt := filepath.Join(contents, serverHelperAppResourceDir, serverHelperAppName)
+	prebuiltContents := filepath.Join(prebuilt, "Contents")
+	if err := writeFileAtomic(filepath.Join(prebuiltContents, "MacOS", "kong"), data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(prebuiltContents, "Info.plist"), []byte(helperAppInfoPlist), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(filepath.Join(prebuiltContents, "Resources", "AppIcon.icns"), []byte("prebuilt-icon"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{
+		filepath.Join(prebuiltContents, "MacOS", "kong"),
+		prebuilt,
+	} {
+		out, err := exec.Command("/usr/bin/codesign", "--force", "--identifier", ServerBundleID, "--sign", "-", target).CombinedOutput()
+		if err != nil {
+			t.Fatalf("sign prebuilt helper fixture: %v: %s", err, out)
+		}
+	}
+	before := helperCDHash(t, prebuilt)
+
+	staged, err := stageServerHelperBundle(cfg, helperBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagedContents := filepath.Dir(filepath.Dir(staged))
+	stagedApp := filepath.Dir(stagedContents)
+	if after := helperCDHash(t, stagedApp); after != before {
+		t.Fatalf("staging re-signed the prebuilt helper: CDHash %s -> %s", before, after)
+	}
+	icon, err := os.ReadFile(filepath.Join(stagedContents, "Resources", "AppIcon.icns"))
+	if err != nil || string(icon) != "prebuilt-icon" {
+		t.Fatalf("staged helper icon missing or changed: %v", err)
+	}
+	rel, err := filepath.Rel(cfg.HelperVersionsDir(), staged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 2 {
+		t.Fatalf("unexpected staged helper path: %s", staged)
+	}
+	tag := parts[0]
+	current, err := os.Readlink(filepath.Join(cfg.HelperVersionsDir(), "Current"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current != filepath.Join(tag, serverHelperAppName) {
+		t.Fatalf("Current points to %q, want %q", current, filepath.Join(tag, serverHelperAppName))
+	}
+	if _, err := os.Stat(filepath.Join(cfg.HelperVersionsDir(), tag, "runtime-manifest.json")); err != nil {
+		t.Fatal("staged helper manifest missing", err)
+	}
+	again, err := stageServerHelperBundle(cfg, helperBin)
+	if err != nil || again != staged {
+		t.Fatalf("valid prebuilt helper not reused: %s, %v", again, err)
 	}
 }
 func TestStartDoesNotFallbackAfterStagingFailure(t *testing.T) {

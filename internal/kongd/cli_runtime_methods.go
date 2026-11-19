@@ -136,6 +136,21 @@ func (s *Server) dispatchCLIRuntimeMethod(ctx context.Context, _ *controlConn, m
 		}
 		return marshalResp(st)
 
+	case "cli.runtime.uninstall":
+		var in struct {
+			Driver string `json:"driver"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		st, err := s.agent.UninstallCLIRuntime(ctx, in.Driver)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(st)
+
 	case "cli.runtime.cancel":
 		var in struct {
 			Driver      string `json:"driver"`

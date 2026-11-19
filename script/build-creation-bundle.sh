@@ -163,6 +163,50 @@ CFG_VERSION="$(printf '%s\n' "$CFG_META" | sed -n '1p')"
 EFF_BUNDLE_ID="$(printf '%s\n' "$CFG_META" | sed -n '2p')"
 SOURCE_URL="$(printf '%s\n' "$CFG_META" | sed -n '3p')"
 
+echo "==> Staging signed Kong Server.app helper"
+HELPER_ROOT="$OUT_ABS/Contents/Resources/KongServer"
+HELPER_APP="$HELPER_ROOT/Kong Server.app"
+HELPER_CONTENTS="$HELPER_APP/Contents"
+HELPER_EXE="$HELPER_CONTENTS/MacOS/kong"
+HELPER_ICON="$HELPER_CONTENTS/Resources/AppIcon.icns"
+HELPER_GHOSTTY="$HELPER_CONTENTS/Resources/libghostty-vt.dylib"
+if [ ! -f "$OUT_ABS/Contents/Resources/libghostty-vt.dylib" ]; then
+  echo "error: libghostty-vt.dylib missing before staging Kong Server.app" >&2
+  exit 1
+fi
+if [ ! -f "$OUT_ABS/Contents/Resources/AppIcon.icns" ]; then
+  echo "error: AppIcon.icns missing before staging Kong Server.app" >&2
+  exit 1
+fi
+rm -rf "$HELPER_ROOT"
+mkdir -p "$HELPER_CONTENTS/MacOS" "$HELPER_CONTENTS/Resources"
+install -m 755 "$OUT_ABS/Contents/Helpers/kong" "$HELPER_EXE"
+install -m 644 "$OUT_ABS/Contents/Resources/libghostty-vt.dylib" "$HELPER_GHOSTTY"
+install -m 644 "$OUT_ABS/Contents/Resources/AppIcon.icns" "$HELPER_ICON"
+python3 - "$HELPER_CONTENTS/Info.plist" "$CFG_VERSION" <<'PY'
+import plistlib
+import sys
+
+plist_path, version = sys.argv[1:]
+info = {
+    "CFBundleExecutable": "kong",
+    "CFBundleIdentifier": "app.kong.server",
+    "CFBundleName": "Kong Server",
+    "CFBundleDisplayName": "Kong Server",
+    "CFBundleIconFile": "AppIcon.icns",
+    "CFBundlePackageType": "APPL",
+    "CFBundleShortVersionString": version,
+    "CFBundleVersion": "1",
+    "LSUIElement": True,
+}
+with open(plist_path, "wb") as file:
+    plistlib.dump(info, file, fmt=plistlib.FMT_XML, sort_keys=False)
+PY
+/usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_GHOSTTY"
+/usr/bin/codesign --force --options runtime --timestamp --identifier app.kong.server --sign "$SIGN_ID" "$HELPER_EXE"
+/usr/bin/codesign --force --options runtime --timestamp --identifier app.kong.server --sign "$SIGN_ID" "$HELPER_APP"
+/usr/bin/codesign --verify --deep --strict "$HELPER_APP"
+
 STAGE_SRC="$(mktemp -d "${TMPDIR:-/tmp}/kong-pack-src.XXXXXX")"
 cleanup() {
   rm -rf "$STAGE_SRC"
@@ -428,6 +472,43 @@ if [ ! -f "$SRC_ARCHIVE_OUT" ]; then
 fi
 if [ ! -f "$OUT_ABS/Contents/Resources/libghostty-vt.dylib" ]; then
   echo "error: libghostty-vt.dylib missing in $OUT_ABS/Contents/Resources" >&2
+  exit 1
+fi
+if [ ! -f "$OUT_ABS/Contents/Resources/AppIcon.icns" ]; then
+  echo "error: AppIcon.icns missing in $OUT_ABS/Contents/Resources" >&2
+  exit 1
+fi
+if [ ! -f "$HELPER_EXE" ] || [ ! -f "$HELPER_ICON" ]; then
+  echo "error: nested Kong Server.app is incomplete at $HELPER_APP" >&2
+  exit 1
+fi
+if [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$HELPER_CONTENTS/Info.plist")" != "app.kong.server" ]; then
+  echo "error: nested Kong Server.app has the wrong bundle identifier" >&2
+  exit 1
+fi
+if [ "$(/usr/bin/plutil -extract CFBundleIconFile raw -o - "$HELPER_CONTENTS/Info.plist")" != "AppIcon.icns" ]; then
+  echo "error: nested Kong Server.app does not declare AppIcon.icns" >&2
+  exit 1
+fi
+/usr/bin/codesign --verify --deep --strict "$HELPER_APP"
+HELPER_CODESIGN_INFO="$(/usr/bin/codesign -dv --verbose=4 "$HELPER_APP" 2>&1)"
+if ! printf '%s\n' "$HELPER_CODESIGN_INFO" | grep -q "Identifier=app.kong.server"; then
+  echo "error: nested Kong Server.app has the wrong code identifier:" >&2
+  printf '%s\n' "$HELPER_CODESIGN_INFO" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$HELPER_CODESIGN_INFO" | grep -q "Authority=Developer ID Application: "; then
+  echo "error: nested Kong Server.app is not signed with Developer ID:" >&2
+  printf '%s\n' "$HELPER_CODESIGN_INFO" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$HELPER_CODESIGN_INFO" | grep -q "TeamIdentifier=$SIGN_TEAM_ID"; then
+  echo "error: nested Kong Server.app has the wrong TeamIdentifier:" >&2
+  printf '%s\n' "$HELPER_CODESIGN_INFO" >&2
+  exit 1
+fi
+if printf '%s\n' "$HELPER_CODESIGN_INFO" | grep -q "Signature=adhoc"; then
+  echo "error: nested Kong Server.app must not use an ad-hoc signature" >&2
   exit 1
 fi
 /usr/bin/codesign --verify --deep --strict "$OUT_ABS"

@@ -35,6 +35,7 @@ func defaultServerSettings() ServerSettings {
 	}
 	return ServerSettings{
 		LANEnabled:       true,
+		P2PEnabled:       true,
 		TailscaleEnabled: true,
 		TailscaleMode:    "auto",
 		Serve:            true,
@@ -74,6 +75,17 @@ func validateServerSettings(v ServerSettings) error {
 			if !isValidTailscaleTag(tag) {
 				return errors.New("advertise_tags entries must look like tag:name")
 			}
+		}
+	}
+	if v.RelayURL != "" {
+		ru, rErr := url.Parse(strings.TrimSpace(v.RelayURL))
+		if rErr != nil || ru.Hostname() == "" {
+			return errors.New("relay_url must be a valid kong-relay://, https://, http://, turn://, or turns:// URL")
+		}
+		switch strings.ToLower(ru.Scheme) {
+		case "kong-relay", "https", "http", "turn", "turns":
+		default:
+			return errors.New("relay_url scheme must be kong-relay, https, http, turn, or turns")
 		}
 	}
 	return nil
@@ -174,6 +186,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		v.ControlURL = "https://controlplane.tailscale.com"
 	}
 	v.TailscaleMode = strings.TrimSpace(v.TailscaleMode)
+	v.RelayURL = strings.TrimSpace(v.RelayURL)
 	v.AdvertiseTags = strings.Join(splitAdvertiseTags(v.AdvertiseTags), ",")
 	authKey := strings.TrimSpace(v.AuthKey)
 	v.AuthKey = "" // never persist one-time auth_key to disk or status
@@ -380,15 +393,35 @@ func (s *Server) reconcileDirectAndAddresses() {
 	}
 	s.mu.Lock()
 	wantLAN := s.settings.LANEnabled
+	wantP2P := s.settings.P2PEnabled
+	relayURL := strings.TrimSpace(s.settings.RelayURL)
 	wantTailscaled := s.network.ActiveTailscaleMode == "tailscaled" || (s.network.ActiveTailscaleMode == "tsnet" && s.settings.Serve)
 	explicitAddr := strings.TrimSpace(s.cfg.DirectListenAddr)
 	hostID := s.hostID
 	hostLabel := s.currentHostLabelLocked()
+	savedPort := s.settings.DirectPort
 	s.mu.Unlock()
 
 	port, err := s.direct.Reconcile(wantLAN, wantTailscaled)
 	if err != nil {
 		s.logger.Printf("reconcile direct TLS listener: %v", err)
+	}
+
+	p2pPort := 0
+	kickInitialProbe := false
+	if s.p2p != nil {
+		prefPort := port
+		if prefPort <= 0 {
+			prefPort = savedPort
+		}
+		var pErr error
+		p2pPort, pErr = s.p2p.Reconcile(wantP2P, prefPort)
+		if pErr != nil {
+			s.logger.Printf("reconcile P2P QUIC listener: %v", pErr)
+		}
+		if wantP2P && p2pPort > 0 && !isTestBinary() && s.p2p.LastProbe().ProbedAt.IsZero() {
+			kickInitialProbe = true
+		}
 	}
 
 	var saveSettings *ServerSettings
@@ -409,6 +442,24 @@ func (s *Server) reconcileDirectAndAddresses() {
 		next.LANAddresses = enumerateLANAddresses(port, bindHost)
 	} else {
 		next.LANAddresses = nil
+	}
+	next.P2PEnabled = wantP2P
+	next.P2PPort = p2pPort
+	if wantP2P && p2pPort > 0 {
+		if ep := FormatP2PEndpoint(hostID); ep != "" {
+			next.P2PAddresses = []string{ep}
+		}
+		if s.p2p != nil {
+			lp := s.p2p.LastProbe()
+			if lp.NATType != "" {
+				next.NATType = string(lp.NATType)
+			}
+			next.PublicAddresses = append([]string(nil), lp.PublicEndpoints...)
+		}
+	} else {
+		next.P2PAddresses = nil
+		next.PublicAddresses = nil
+		next.NATType = ""
 	}
 	next.Address = primaryRemoteAddress(next)
 	changed := !reflect.DeepEqual(s.network, next)
@@ -465,6 +516,16 @@ func (s *Server) reconcileDirectAndAddresses() {
 			_ = writeFileAtomic(filepath.Join(s.cfg.ServerDir(), "settings.json"), data, 0600)
 		}
 	}
+	if s.relay != nil {
+		s.relay.Reconcile(relayURL)
+	}
+	if kickInitialProbe && s.p2p != nil {
+		go func() {
+			pCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			defer cancel()
+			_ = s.p2p.Probe(pCtx, false)
+		}()
+	}
 }
 
 func primaryRemoteAddress(n NetworkStatus) string {
@@ -477,6 +538,11 @@ func primaryRemoteAddress(n NetworkStatus) string {
 		return n.Address
 	}
 	for _, a := range n.LANAddresses {
+		if strings.TrimSpace(a) != "" {
+			return a
+		}
+	}
+	for _, a := range n.PublicAddresses {
 		if strings.TrimSpace(a) != "" {
 			return a
 		}

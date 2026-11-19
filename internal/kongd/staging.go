@@ -22,6 +22,12 @@ type helperFile struct {
 	link string
 }
 
+const (
+	helperTagNamespace         = "kong-helper-runtime-v2\x00"
+	serverHelperAppResourceDir = "Resources/KongServer"
+	serverHelperAppName        = "Kong Server.app"
+)
+
 // helperRuntimeFiles selects native runtime dependencies, excluding application
 // artwork, translations, caches, and unrelated UI assets.
 func helperRuntimeFiles(exePath string) ([]helperFile, error) {
@@ -56,6 +62,134 @@ func helperRuntimeFiles(exePath string) ([]helperFile, error) {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
 	return files, nil
+}
+
+func helperAppIcon(exePaths ...string) (*helperFile, error) {
+	for _, exePath := range exePaths {
+		icon, err := helperAppIconFromExecutable(exePath)
+		if err != nil {
+			return nil, err
+		}
+		if icon != nil {
+			return icon, nil
+		}
+	}
+	return nil, nil
+}
+
+func helperAppIconFromExecutable(exePath string) (*helperFile, error) {
+	resolvedExe, err := filepath.EvalSymlinks(exePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	contents := filepath.Dir(filepath.Dir(resolvedExe))
+	candidates := []string{
+		filepath.Join(contents, "Resources", "AppIcon.icns"),
+		filepath.Join(contents, "lib", "AppIcon.icns"),
+	}
+	for _, candidate := range candidates {
+		data, err := os.ReadFile(candidate)
+		if err == nil {
+			return &helperFile{
+				path: filepath.Join("Resources", "AppIcon.icns"),
+				data: data,
+				mode: 0644,
+			}, nil
+		}
+		if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("read app icon %s: %w", candidate, err)
+		}
+	}
+	return nil, nil
+}
+
+// prebuiltServerHelperApp returns the release-built helper app only when
+// exePath is the bundled Helpers/kong binary from the same app. Self-edited
+// slot binaries must continue through the normal staging path.
+func prebuiltServerHelperApp(exePath string) string {
+	resolved, err := filepath.EvalSymlinks(exePath)
+	if err != nil {
+		return ""
+	}
+	if filepath.Base(resolved) != "kong" || filepath.Base(filepath.Dir(resolved)) != "Helpers" {
+		return ""
+	}
+	app := filepath.Join(
+		filepath.Dir(filepath.Dir(resolved)),
+		filepath.FromSlash(serverHelperAppResourceDir),
+		serverHelperAppName,
+	)
+	if info, err := os.Stat(app); err == nil && info.IsDir() {
+		return app
+	}
+	return ""
+}
+
+func helperBundleFiles(app string) ([]helperFile, string, error) {
+	contents := filepath.Join(app, "Contents")
+	canonical, err := filepath.EvalSymlinks(contents)
+	if err != nil {
+		return nil, "", err
+	}
+	var files []helperFile
+	err = filepath.WalkDir(canonical, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == canonical || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(canonical, path)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		f := helperFile{path: filepath.ToSlash(rel), mode: info.Mode()}
+		if info.Mode()&os.ModeSymlink != 0 {
+			f.link, err = os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			resolved, err := filepath.EvalSymlinks(path)
+			if err != nil {
+				return err
+			}
+			inside, err := filepath.Rel(canonical, resolved)
+			if err != nil || filepath.IsAbs(f.link) || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("helper bundle symlink escapes bundle: %s", path)
+			}
+		} else if info.Mode().IsRegular() {
+			f.data, err = os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+		} else {
+			return fmt.Errorf("unsupported helper bundle file: %s", path)
+		}
+		files = append(files, f)
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
+	return files, helperFilesTag(files), nil
+}
+
+func helperFilesTag(files []helperFile) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(helperTagNamespace))
+	for _, f := range files {
+		sum := sha256.Sum256(f.data)
+		fmt.Fprintf(h, "%s\x00%d\x00%s\x00%x\n", f.path, f.mode, f.link, sum)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:20]
 }
 
 func kongServerRuntimeFiles(exePath string) ([]helperFile, error) {
@@ -184,6 +318,14 @@ func helperInputs(exePath string) ([]helperFile, string, error) {
 			return nil, "", err
 		}
 		files = append(files, deps...)
+		hostExe, _ := os.Executable()
+		icon, err := helperAppIcon(exePath, hostExe)
+		if err != nil {
+			return nil, "", err
+		}
+		if icon != nil {
+			files = append(files, *icon)
+		}
 	} else {
 		files = []helperFile{{path: "kong", data: data, mode: 0755}}
 		deps, err := nonDarwinRuntimeFiles(exePath)
@@ -192,13 +334,7 @@ func helperInputs(exePath string) ([]helperFile, string, error) {
 		}
 		files = append(files, deps...)
 	}
-	h := sha256.New()
-	_, _ = h.Write([]byte("kong-helper-runtime-v2\x00"))
-	for _, f := range files {
-		sum := sha256.Sum256(f.data)
-		fmt.Fprintf(h, "%s\x00%d\x00%s\x00%x\n", f.path, f.mode, f.link, sum)
-	}
-	return files, hex.EncodeToString(h.Sum(nil))[:20], nil
+	return files, helperFilesTag(files), nil
 }
 
 type helperManifest struct {
@@ -212,7 +348,7 @@ func writeHelperManifest(version, tag string, files []helperFile) error {
 		if f.mode.IsDir() || f.link != "" {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(version, "Kong Server.app", "Contents", f.path))
+		data, err := os.ReadFile(filepath.Join(version, serverHelperAppName, "Contents", f.path))
 		if err != nil {
 			return err
 		}
@@ -274,6 +410,11 @@ func helperMatches(contents, tag string, files []helperFile) error {
 func stageServerHelperBundle(cfg Config, exePath string) (string, error) {
 	if strings.HasSuffix(exePath, ".test") {
 		return exePath, nil
+	}
+	if runtime.GOOS == "darwin" {
+		if app := prebuiltServerHelperApp(exePath); app != "" {
+			return stagePrebuiltServerHelperBundle(cfg, app)
+		}
 	}
 	files, tag, err := helperInputs(exePath)
 	if err != nil {
@@ -337,24 +478,78 @@ func stageServerHelperBundle(cfg Config, exePath string) (string, error) {
 			return "", fmt.Errorf("publish helper version: %w", err)
 		}
 	}
-	current := filepath.Join(versions, "Current")
-	tmp, err := os.CreateTemp(versions, ".current-")
+	if err := publishCurrentHelper(versions, tag); err != nil {
+		return "", err
+	}
+	return filepath.Join(contents, "MacOS", "kong"), nil
+}
+
+// stagePrebuiltServerHelperBundle copies a release-signed helper app without
+// touching its code signature. Re-signing here would invalidate the stable
+// Developer ID identity that TCC uses across server updates.
+func stagePrebuiltServerHelperBundle(cfg Config, prebuiltApp string) (string, error) {
+	if out, err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", prebuiltApp).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("verify prebuilt helper bundle: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	files, tag, err := helperBundleFiles(prebuiltApp)
 	if err != nil {
 		return "", err
 	}
+	versions := cfg.HelperVersionsDir()
+	if err := os.MkdirAll(versions, 0700); err != nil {
+		return "", err
+	}
+	version := filepath.Join(versions, tag)
+	app := filepath.Join(version, serverHelperAppName)
+	contents := filepath.Join(app, "Contents")
+	if _, err := os.Stat(version); err == nil {
+		if err := helperMatches(contents, tag, files); err != nil {
+			return "", fmt.Errorf("existing staged helper is incomplete: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
+	} else {
+		temp, err := os.MkdirTemp(versions, ".staging-")
+		if err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(temp)
+		stageApp := filepath.Join(temp, serverHelperAppName)
+		if out, err := exec.Command("/usr/bin/ditto", prebuiltApp, stageApp).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("copy prebuilt helper bundle: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		if err := writeHelperManifest(temp, tag, files); err != nil {
+			return "", err
+		}
+		if err := os.Rename(temp, version); err != nil {
+			return "", fmt.Errorf("publish helper version: %w", err)
+		}
+	}
+	if err := publishCurrentHelper(versions, tag); err != nil {
+		return "", err
+	}
+	return filepath.Join(contents, "MacOS", "kong"), nil
+}
+
+func publishCurrentHelper(versions, tag string) error {
+	current := filepath.Join(versions, "Current")
+	tmp, err := os.CreateTemp(versions, ".current-")
+	if err != nil {
+		return err
+	}
 	link := tmp.Name()
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return err
 	}
 	defer os.Remove(link)
 	if err := os.Remove(link); err != nil {
-		return "", err
+		return err
 	}
-	if err := os.Symlink(filepath.Join(tag, "Kong Server.app"), link); err != nil {
-		return "", err
+	if err := os.Symlink(filepath.Join(tag, serverHelperAppName), link); err != nil {
+		return err
 	}
 	if err := os.Rename(link, current); err != nil {
-		return "", fmt.Errorf("publish current helper: %w", err)
+		return fmt.Errorf("publish current helper: %w", err)
 	}
-	return filepath.Join(contents, "MacOS", "kong"), nil
+	return nil
 }

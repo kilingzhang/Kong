@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/testpreview"
 )
 
@@ -438,21 +437,9 @@ func TestSidebarHeaderProjectRowAlignment(t *testing.T) {
 	}
 }
 
-func TestSidebarHeaderAndHostRowsShareHeight(t *testing.T) {
+func TestSidebarHeaderControlsShareHeight(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
-
-	rec := kongd.HostRecord{ID: "host:remote-mac", Label: "remote-mac", Endpoints: []string{"https://remote-mac.example.ts.net"}}
-	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{rec}
-	a.hub.conns[rec.ID] = &serverConnState{
-		record:         rec,
-		connected:      true,
-		activeEndpoint: rec.Endpoints[0],
-		transportKind:  "tailscale",
-	}
-	a.hub.mu.Unlock()
-	tt.Frame()
 
 	findSidebar := func(role ui.Role, name string) ui.Rect {
 		t.Helper()
@@ -469,8 +456,6 @@ func TestSidebarHeaderAndHostRowsShareHeight(t *testing.T) {
 	filterBtn := findSidebar(ui.RoleButton, a.msg().SidebarProjectFilter())
 	addBtn := findSidebar(ui.RoleButton, a.msg().AgentAddProject())
 	newBtn := findSidebar(ui.RoleButton, a.msg().SidebarNewChat())
-	localRow := findSidebar(ui.RoleButton, a.msg().HostLocalLabel())
-	remoteRow := findSidebar(ui.RoleButton, rec.Label)
 
 	if math.Abs(float64(search.H-agentSidebarHeaderHeight)) > 0.5 {
 		t.Fatalf("expected search field height %.2f to equal %.2f", search.H, agentSidebarHeaderHeight)
@@ -490,46 +475,15 @@ func TestSidebarHeaderAndHostRowsShareHeight(t *testing.T) {
 			t.Fatalf("expected %s vertically centered with search field: btn=%+v search=%+v", b.name, b.r, search)
 		}
 	}
-	if search.Y+search.H >= localRow.Y {
-		t.Fatalf("expected header search above local host row: search=%+v local=%+v", search, localRow)
-	}
-
-	for _, row := range []struct {
-		name string
-		h    float32
-	}{
-		{"local host", localRow.H},
-		{"remote host", remoteRow.H},
-	} {
-		if math.Abs(float64(row.h-agentSidebarRowHeight)) > 0.5 {
-			t.Fatalf("expected %s row height %.2f to equal %.2f, bounds height=%.2f", row.name, row.h, agentSidebarRowHeight, row.h)
-		}
-	}
-
-	// An idle project row (for example the Creation Mode repo) uses the 36pt row baseline.
-	idleDir := filepath.Join(env.dir, "gamma-tools")
-	if err := os.MkdirAll(idleDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	idleProj, idleSnap, err := env.svc.AddProject("Gamma Tools", idleDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.applyAgentIndex(idleSnap)
-	tt.Frame()
-	idleRow := findSidebar(ui.RoleButton, a.projectDisplayName(a.msg(), idleProj))
-	if math.Abs(float64(idleRow.H-agentSidebarRowHeight)) > 0.5 {
-		t.Fatalf("expected idle project row height %.2f to equal %.2f, bounds height=%.2f", idleRow.H, agentSidebarRowHeight, idleRow.H)
-	}
 }
 
 func TestSidebarShelfAndDrawerRowsShareHeight(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
 
-	// A running session renders the collapsible working shelf header.
+	// A background running session renders the collapsible working shelf header.
 	for i := range a.agent.index.Sessions {
-		if a.agent.index.Sessions[i].ID == env.s1.ID {
+		if a.agent.index.Sessions[i].ID == env.s2.ID {
 			a.agent.index.Sessions[i].Status = "running"
 		}
 	}
@@ -941,53 +895,169 @@ func TestPinningSessionsProjectsAndPersistence(t *testing.T) {
 	}
 }
 
-func TestPinnedSidebarScrollsSeparatelyInCompactWindow(t *testing.T) {
+func TestPinnedSidebarRenameKeepsRowHeight(t *testing.T) {
+	env := setupSidebarTestWorkspace(t, "en")
+	a, tt := env.a, env.tt
+	m := a.msg()
+	a.agentSetSessionPinned(env.s1.ID, true)
+	tt.Frame()
+
+	recents, ok := tt.Find(m.SidebarRecentsShelf())
+	if !ok {
+		t.Fatal("missing Recents header")
+	}
+	assertRecentsPosition := func(state string) {
+		t.Helper()
+		if got, ok := tt.Find(m.SidebarRecentsShelf()); !ok || math.Abs(float64(got.Y-recents.Y)) > 0.5 {
+			t.Fatalf("Recents moved while %s: before=%+v after=%+v", state, recents, got)
+		}
+	}
+	openRename := func(title string) {
+		t.Helper()
+		row, ok := findSidebarButton(tt, title)
+		if !ok {
+			t.Fatalf("missing pinned session %q", title)
+		}
+		tt.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+		tt.Frame()
+		if err := tt.ChooseMenuItem(m.AgentRenameSession()); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		info, ok := tt.AccessByRole(ui.RoleTextField, m.AgentRenamePlaceholder())
+		if !ok || !tt.Focused(m.AgentRenamePlaceholder()) ||
+			math.Abs(float64(info.Bounds.Y-row.Y)) > 0.5 || math.Abs(float64(info.Bounds.H-row.H)) > 0.5 ||
+			info.Bounds.W < row.W-16 {
+			t.Fatalf("rename field must be focused and fill the session row: row=%+v field=%+v", row, info.Bounds)
+		}
+		for _, label := range []string{m.AgentRenameSave(), m.AgentRenameCancel()} {
+			if _, ok := tt.AccessByRole(ui.RoleButton, label); ok {
+				t.Fatalf("unexpected rename button %q", label)
+			}
+		}
+		assertRecentsPosition("editing")
+	}
+	assertClosed := func(title, state string) {
+		t.Helper()
+		assertRecentsPosition(state)
+		if _, ok := tt.AccessByRole(ui.RoleTextField, m.AgentRenamePlaceholder()); ok {
+			t.Fatalf("rename field stayed open after %s", state)
+		}
+		if _, ok := findSidebarButton(tt, title); !ok {
+			t.Fatalf("expected session title %q after %s", title, state)
+		}
+	}
+
+	const renamed = "Keep Sidebar Rows Aligned"
+	openRename(env.s1.Title)
+	tt.Key(ui.Super, ui.KeyA)
+	tt.Type(renamed)
+	click(t, tt, m.SidebarSearchLabel())
+	assertClosed(renamed, "saving on blur")
+	if !tt.Focused(m.SidebarSearchLabel()) {
+		t.Fatal("clicking search while renaming must still focus search")
+	}
+
+	revision := env.svc.Index().Revision
+	openRename(renamed)
+	click(t, tt, m.SidebarSearchLabel())
+	assertClosed(renamed, "leaving the title unchanged")
+
+	openRename(renamed)
+	tt.Type(" draft")
+	tt.Key(0, ui.KeyEscape)
+	assertClosed(renamed, "canceling with Escape")
+	if got := env.svc.Index().Revision; got != revision {
+		t.Fatalf("unchanged or canceled rename wrote to the index: before=%d after=%d", revision, got)
+	}
+
+	openRename(renamed)
+	tt.Key(ui.Super, ui.KeyA)
+	tt.Type("   ")
+	click(t, tt, m.SidebarSearchLabel())
+	assertClosed(renamed, "leaving a blank title")
+	if got := env.svc.Index().Revision; got != revision {
+		t.Fatalf("blank rename wrote to the index: before=%d after=%d", revision, got)
+	}
+
+	openRename(renamed)
+	tt.Key(ui.Super, ui.KeyA)
+	tt.Type("Window Blur")
+	tt.SetFocused(false)
+	tt.Frame()
+	assertClosed("Window Blur", "switching windows")
+	tt.SetFocused(true)
+
+	openRename("Window Blur")
+	tt.Key(ui.Super, ui.KeyA)
+	tt.Type("Enter Saves")
+	tt.Key(0, ui.KeyEnter)
+	assertClosed("Enter Saves", "pressing Enter")
+}
+
+func TestSidebarShelvesScrollTogetherInCompactWindow(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
 	snap := env.svc.Index()
 	now := time.Now().UnixMilli()
 	for i := range 8 {
-		id := fmt.Sprintf("pin-%02d", i)
-		snap.Sessions = append(snap.Sessions, agentsvc.Session{
-			ID: id, ProjectID: env.proj1.ID, Title: id, PinnedAt: &now, PinOrderKey: id,
-		})
-		id = fmt.Sprintf("recent-%02d", i)
-		snap.Sessions = append(snap.Sessions, agentsvc.Session{
-			ID: id, ProjectID: env.proj1.ID, Title: id, UpdatedAt: now + int64(8-i),
-		})
+		pin := fmt.Sprintf("pin-%02d", i)
+		snap.Sessions = append(snap.Sessions,
+			agentsvc.Session{ID: pin, ProjectID: env.proj1.ID, Title: pin, PinnedAt: &now, PinOrderKey: pin, Status: "running"},
+			agentsvc.Session{ID: fmt.Sprintf("recent-%02d", i), ProjectID: env.proj1.ID, Title: fmt.Sprintf("Recent %02d", i), UpdatedAt: now + int64(8-i)},
+			agentsvc.Session{ID: fmt.Sprintf("work-%02d", i), ProjectID: env.proj1.ID, Title: fmt.Sprintf("Working %02d", i), Status: "running"},
+		)
 	}
+	snap.Sessions = append(snap.Sessions,
+		agentsvc.Session{ID: "waiting", ProjectID: env.proj1.ID, Title: "Waiting for input", Status: "running", PendingCount: 1},
+		agentsvc.Session{ID: "settled", ProjectID: env.proj1.ID, Title: "Settled result", SettledAt: &now},
+	)
 	a.applyAgentIndex(snap)
+	working, pinned, _, _, _ := a.agentSidebarShelfBuckets()
+	if len(working) != 9 || len(pinned) != 8 {
+		t.Fatalf("expected unpinned running sessions in Working and running pins in Pinned, working=%d pinned=%d", len(working), len(pinned))
+	}
+	a.agent.workingExpanded = true
+	a.agent.settledExpanded = true
 	tt.SetSize(640, 556)
 	a.compactSidebarOpen = true
 	tt.Frame()
 
-	pinned, pinOK := tt.Find(a.msg().SidebarPinnedShelf())
+	scroll := &a.agent.sidebarListScroll
+	if scroll.MaxY <= 12 || scroll.Y != 0 {
+		t.Fatalf("expected the long list to start above its bottom, scroll=%+v", scroll)
+	}
 	first, firstOK := findSidebarButton(tt, "pin-00")
-	recents, recentOK := tt.Find(a.msg().SidebarRecentsShelf())
-	if !pinOK || !firstOK || !recentOK || first.Y < pinned.Y+pinned.H || first.Y+first.H > recents.Y {
-		t.Fatalf("expected both lists visible in the compact drawer: pinned=%+v first=%+v recents=%+v", pinned, first, recents)
+	search, searchOK := tt.AccessByRole(ui.RoleTextField, a.msg().SidebarSearchLabel())
+	if !firstOK || !searchOK {
+		t.Fatal("expected to start at the top of Pinned, below the fixed search")
 	}
-	tt.Scroll(first.X+first.W/2, first.Y+first.H/2, 0, 1000)
+	x, y := first.X+first.W/2, first.Y+first.H/2
+	tt.Move(x, y)
+	tt.Scroll(x, y, 0, 4000)
+	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	last, lastOK := findSidebarButton(tt, "pin-07")
-	if !lastOK || last.Y < pinned.Y+pinned.H || last.Y+last.H > recents.Y {
-		t.Fatalf("expected scrolling Pinned to reveal its last item: last=%+v recents=%+v", last, recents)
+	if math.Abs(float64(scroll.MaxY-scroll.Y)) > 1 {
+		t.Fatalf("expected scrolling to the bottom to remove overflow below, scroll=%+v", scroll)
 	}
-	if after, ok := tt.Find(a.msg().SidebarRecentsShelf()); !ok || after != recents {
-		t.Fatalf("scrolling Pinned shifted Recents: before=%+v after=%+v", recents, after)
+	if after, ok := findSidebarButton(tt, "pin-00"); ok && after.H > 0 {
+		t.Fatalf("scrolling down should move Pinned out of view: before=%+v after=%+v", first, after)
 	}
-	tt.Scroll(recents.X+recents.W/2, recents.Y+recents.H/2, 0, 1000)
+	lastWorking, workOK := findSidebarButton(tt, "Working 07")
+	settledRow, settledOK := findSidebarButton(tt, "Settled result")
+	if !workOK || !settledOK || lastWorking.H == 0 || settledRow.H == 0 || lastWorking.Y+lastWorking.H > settledRow.Y || settledRow.H >= first.H {
+		t.Fatalf("one scroll should reveal the last Working row and compact Settled row, work=%+v settled=%+v", lastWorking, settledRow)
+	}
+	if after, ok := tt.AccessByRole(ui.RoleTextField, a.msg().SidebarSearchLabel()); !ok || after.Bounds != search.Bounds {
+		t.Fatal("search should stay fixed while the shelves scroll")
+	}
+	x, y = lastWorking.X+lastWorking.W/2, lastWorking.Y+lastWorking.H/2
+	tt.Move(x, y)
+	tt.Scroll(x, y, 0, -4000)
+	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	if after, ok := tt.Find(a.msg().SidebarRecentsShelf()); ok && after.Y >= recents.Y {
-		t.Fatalf("expected Recents to scroll independently: before=%+v after=%+v", recents, after)
-	}
-	if after, ok := findSidebarButton(tt, "pin-07"); !ok || after != last {
-		t.Fatalf("scrolling Recents shifted Pinned: before=%+v after=%+v", last, after)
-	}
-	click(t, tt, "pin-07")
-	wl := a.ensureLayout()
-	if a.compactSidebarOpen || wl.Blocks[wl.activeWindow().FocusedBlockID].SessionID != "pin-07" {
-		t.Fatal("expected selecting a pinned session to open it and dismiss the compact drawer")
+	if after, ok := findSidebarButton(tt, "pin-00"); !ok || after != first {
+		t.Fatalf("scrolling over a Working row should return to Pinned, before=%+v after=%+v", first, after)
 	}
 }
 
@@ -1338,9 +1408,86 @@ func TestProjectFilterPopoverRedesignPolishAndInvariants(t *testing.T) {
 	}
 }
 
+func TestSidebarMovesUnpinnedRunningSessionsToWorking(t *testing.T) {
+	env := setupSidebarTestWorkspace(t, "en")
+	a, tt := env.a, env.tt
+	snap := env.svc.Index()
+	pinnedAt := tt.Now().UnixMilli()
+	snap.Sessions = append(snap.Sessions,
+		agentsvc.Session{ID: "waiting", ProjectID: env.proj1.ID, Title: "Waiting for input", Status: "running", PendingCount: 1},
+		agentsvc.Session{ID: "pinned-running", ProjectID: env.proj1.ID, Title: "Pinned session", Status: "idle", PinnedAt: &pinnedAt},
+	)
+	for i := range snap.Sessions {
+		sess := &snap.Sessions[i]
+		switch sess.ID {
+		case env.s1.ID:
+			sess.UpdatedAt = tt.Now().UnixMilli()
+		case env.s2.ID:
+			sess.Status, sess.HasUnread = "error", true
+		case env.s3.ID:
+			sess.Status, sess.HasUnread = "idle", true
+		}
+	}
+	a.bindActivePaneToSession("")
+	a.applyAgentIndex(snap)
+	tt.Frame()
+
+	row := func(title string) ui.Rect {
+		t.Helper()
+		r, ok := findSidebarButton(tt, title)
+		if !ok || r.H == 0 {
+			t.Fatalf("missing visible sidebar row %q", title)
+		}
+		return r
+	}
+	failed, result, ordinary := row(env.s2.Title), row(env.s3.Title), row(env.s1.Title)
+	if !(failed.Y < result.Y && result.Y < ordinary.Y) {
+		t.Fatalf("expected unread failure, unread result, ordinary: %v %v %v", failed, result, ordinary)
+	}
+	if !tt.HasText(a.msg().SidebarUnreadFailure()) || !tt.HasText(a.msg().SidebarUnreadResult()) {
+		t.Fatal("expected visible failure and new result labels")
+	}
+
+	pinned := row("Pinned session")
+	click(t, tt, env.s1.Title)
+	a.setAgentSessionStatus(env.s1.ID, "running", "")
+	a.setAgentSessionStatus("pinned-running", "running", "")
+	tt.Frame()
+	if got := row("Pinned session"); got != pinned {
+		t.Fatalf("pinned row moved when its turn started: %v -> %v", pinned, got)
+	}
+	for _, title := range []string{env.s1.Title, "Waiting for input"} {
+		if got, ok := findSidebarButton(tt, title); ok && got.H > 0 {
+			t.Fatalf("running session %q should be in collapsed Working", title)
+		}
+	}
+	click(t, tt, a.msg().SidebarWorkingShelf())
+	header := row(a.msg().SidebarWorkingShelf())
+	if got := row("Pinned session"); got != pinned || got.Y >= header.Y {
+		t.Fatalf("running pin should stay above Working: %v", got)
+	}
+	for _, title := range []string{env.s1.Title, "Waiting for input"} {
+		if got := row(title); got.Y < header.Y+header.H {
+			t.Fatalf("running session %q should appear under Working: %v", title, got)
+		}
+	}
+	if a.activeSidebarSessionID(nil) != env.s1.ID {
+		t.Fatal("moving the row to Working should preserve the selected session")
+	}
+
+	a.setAgentSessionStatus(env.s1.ID, "idle", "")
+	a.setAgentSessionStatus("pinned-running", "idle", "")
+	tt.Frame()
+	header = row(a.msg().SidebarWorkingShelf())
+	if row("Pinned session") != pinned || row(env.s1.Title).Y >= header.Y {
+		t.Fatal("finished pin should stay in place and the unpinned session should return to Recents")
+	}
+}
+
 func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
+	a.agent.workingExpanded = true
 	s4, snap, err := env.svc.CreateSession(env.proj2.ID, "Completed Unread Session", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -1450,39 +1597,42 @@ func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 				}
 				return row.Bounds
 			}
-			goal := sessionBounds(env.s1.Title)
-			goal.H /= 2
-			assertRegionColor("running goal", goal, colors.running)
+			topLine := func(r ui.Rect) ui.Rect {
+				r.Y += 7
+				r.H = 20
+				return r
+			}
+			titleLine := func(r ui.Rect) ui.Rect {
+				r.Y += 29
+				r.H = 20
+				return r
+			}
+			metaLine := func(r ui.Rect) ui.Rect {
+				r.Y += 51
+				r.H = 16
+				return r
+			}
+
+			assertRegionColor("running goal", topLine(sessionBounds(env.s1.Title)), colors.running)
 
 			running := sessionBounds(env.s2.Title)
-			timer, indicators := running, running
-			timer.H /= 2
-			indicators.Y += timer.H
-			indicators.H -= timer.H
-			assertRegionColor("running timer", timer, colors.running)
-			assertRegionColor("running spinner", indicators, colors.running)
+			assertRegionColor("running timer", topLine(running), colors.running)
+			indicators := metaLine(running)
+			trailing := indicators
+			trailing.X += trailing.W * 0.75
+			trailing.W *= 0.25
+			assertRegionColor("running spinner at row end", trailing, colors.running)
 			assertRegionColor("pending indicator", indicators, colors.pending)
 			assertRegionColor("pending background", indicators, colors.pendingBackground)
-			assertNoRegionColor("running row completed dot", timer, colors.completed)
-			assertNoRegionColor("running row failed dot", timer, colors.failed)
+			assertNoRegionColor("running row completed dot", topLine(running), colors.completed)
+			assertNoRegionColor("running row failed dot", topLine(running), colors.failed)
 
 			failed := sessionBounds(env.s3.Title)
-			failedTop, failedBottom := failed, failed
-			failedTop.H /= 2
-			failedBottom.Y += failedTop.H
-			failedBottom.H -= failedTop.H
-			// Exclude the 22pt project monogram on the left when checking the title/project text columns.
-			failedTop.X += 32
-			failedTop.W -= 32
-			failedBottom.X += 32
-			failedBottom.W -= 32
-			assertRegionColor("failed unread dot before title", failedTop, colors.failed)
-			assertNoRegionColor("failed rowcompleted dot", failedTop, colors.completed)
-			assertNoRegionColor("failed row second dot before project", failedBottom, colors.failed)
+			assertRegionColor("failed unread dot before title", titleLine(failed), colors.failed)
+			assertNoRegionColor("failed row completed dot", titleLine(failed), colors.completed)
+			assertNoRegionColor("failed row second dot before metadata", metaLine(failed), colors.failed)
 
 			interrupted := sessionBounds(s5.Title)
-			interrupted.X += 32
-			interrupted.W -= 32
 			assertNoRegionColor("interrupted row completed dot", interrupted, colors.completed)
 			assertNoRegionColor("interrupted row failed dot", interrupted, colors.failed)
 		})
@@ -1543,6 +1693,24 @@ func TestSidebarNavigationRenderSnapshots(t *testing.T) {
 	a.bindActivePaneToSession(env.s3.ID)
 	tt.Frame()
 	save(tt, "01-expanded-pinned-light-glass-en.png")
+	settled, _, err := env.svc.CreateSession(env.proj2.ID, "Completed review", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(env.svc.Index())
+	a.agentSetSessionSettled(settled.ID, true)
+	a.setAgentSessionStatus(env.s2.ID, "running", "")
+	a.agent.workingExpanded = true
+	a.agent.settledExpanded = true
+	save(tt, "01a-shared-scroll-compact-settled.png")
+	a.agent.workingExpanded = false
+	a.agent.settledExpanded = false
+	a.agent.renamingSessionID = env.s1.ID
+	a.agent.renamingSessionSource = "pin-sess-"
+	a.agent.renameDraft = env.s1.Title
+	save(tt, "01b-pinned-rename-light-glass-en.png")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 
 	// Open Project Filter popover in zh-Hans Dark Glass.
 	a.setLanguage("zh-Hans")

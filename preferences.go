@@ -92,14 +92,12 @@ type developerPreferences struct {
 	LayoutGuides      bool `json:"layoutGuides,omitempty"`
 }
 
-// composerProjectSelection is the model, reasoning effort, and access mode a
-// project's new-session composer last used, restored whenever the composer
-// returns to that project.
+// composerProjectSelection holds the engine, model, and reasoning effort last
+// used by a project's composer.
 type composerProjectSelection struct {
-	Engine  string `json:"engine,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
-	Sandbox string `json:"sandbox,omitempty"`
+	Engine string `json:"engine,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 type composerPreferences struct {
@@ -121,11 +119,7 @@ func (p *composerPreferences) normalize() {
 		}
 		sel.Model = strings.TrimSpace(sel.Model)
 		sel.Effort = strings.TrimSpace(sel.Effort)
-		sel.Sandbox = strings.TrimSpace(sel.Sandbox)
-		if sel.Sandbox != "" {
-			sel.Sandbox = agentsvc.NormalizeRuntimeMode(sel.Sandbox)
-		}
-		if cleanID == "" || (sel.Engine == "" && sel.Model == "" && sel.Effort == "" && sel.Sandbox == "") {
+		if cleanID == "" || sel == (composerProjectSelection{}) {
 			delete(p.Projects, id)
 			continue
 		}
@@ -145,11 +139,7 @@ func (a *app) composerSelectionForProject(projectID string) (composerProjectSele
 	return sel, ok
 }
 
-func (a *app) setComposerSelectionForProject(projectID, model, effort, sandbox string) {
-	a.setComposerSelectionForProjectWithEngine(projectID, "", model, effort, sandbox)
-}
-
-func (a *app) setComposerSelectionForProjectWithEngine(projectID, engine, model, effort, sandbox string) {
+func (a *app) setComposerSelectionForProject(projectID, engine, model, effort string) {
 	pid := strings.TrimSpace(projectID)
 	if pid == "" {
 		return
@@ -162,18 +152,14 @@ func (a *app) setComposerSelectionForProjectWithEngine(projectID, engine, model,
 		}
 	}
 	sel := composerProjectSelection{
-		Engine:  cleanEngine,
-		Model:   strings.TrimSpace(model),
-		Effort:  strings.TrimSpace(effort),
-		Sandbox: strings.TrimSpace(sandbox),
-	}
-	if sel.Sandbox != "" {
-		sel.Sandbox = agentsvc.NormalizeRuntimeMode(sel.Sandbox)
+		Engine: cleanEngine,
+		Model:  strings.TrimSpace(model),
+		Effort: strings.TrimSpace(effort),
 	}
 	if prev, ok := a.prefs.Composer.Projects[pid]; ok && prev == sel {
 		return
 	}
-	if sel.Engine == "" && sel.Model == "" && sel.Effort == "" && sel.Sandbox == "" {
+	if sel == (composerProjectSelection{}) {
 		delete(a.prefs.Composer.Projects, pid)
 	} else {
 		if a.prefs.Composer.Projects == nil {

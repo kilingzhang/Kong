@@ -261,15 +261,15 @@ type agentMdOptsKey struct {
 	remoteFS        bool
 	compactViewport bool
 	textColor       ui.Color
-	mutedColor    ui.Color
-	accentColor   ui.Color
-	cardBg        ui.Color
-	cardBorder    ui.Color
-	cardSubHeader ui.Color
-	cardHeaderBg  ui.Color
-	cardFooterBg  ui.Color
-	cardSep       ui.Color
-	cardBadgeBg   ui.Color
+	mutedColor      ui.Color
+	accentColor     ui.Color
+	cardBg          ui.Color
+	cardBorder      ui.Color
+	cardSubHeader   ui.Color
+	cardHeaderBg    ui.Color
+	cardFooterBg    ui.Color
+	cardSep         ui.Color
+	cardBadgeBg     ui.Color
 }
 
 type agentCodeLinkCacheEntry struct {
@@ -493,10 +493,10 @@ type agentFrontendState struct {
 	sessions              map[string]*agentSessionView
 	panes                 map[string]*agentPaneView
 	collapsedProjects     map[string]bool
-	collapsedHosts        map[string]bool
 	selectedProjectID     string
 	renamingSessionID     string
 	renamingSessionSource string
+	renameOriginalTitle   string
 	renameDraft           string
 	searchQuery           string
 	searchHighlightIdx    int
@@ -509,6 +509,8 @@ type agentFrontendState struct {
 	searchShown               string
 	searchShownQuery          string
 	projectFilterIDs          map[string]bool
+	machineFilterID           string
+	machineFilterPicking      bool
 	projectFilterOpen         bool
 	projectFilterQuery        string
 	sidebarHeaderHandle       ui.Handle
@@ -522,8 +524,12 @@ type agentFrontendState struct {
 	// found under, as searchShown does for the sidebar's search.
 	projectFilterShown      string
 	projectFilterShownQuery string
-	workingCollapsed        bool
+	workingExpanded         bool
 	settledExpanded         bool
+	sidebarRecentSessionID  string
+	sidebarRecentPosition   int
+	sidebarListScroll       ui.ScrollState
+	sidebarSearchScroll     ui.ScrollState
 	rollbackConfirm         agentRollbackConfirm
 	sideChatDeleteConfirm   agentSideChatDeleteConfirm
 	imagePreview            agentImagePreview
@@ -537,71 +543,77 @@ type agentFrontendState struct {
 	// to it, and paletteShownQuery the query it was found under: the entry
 	// highlighted then scrolls into view once, so the wheel scrolls on
 	// past it, and the first entry again as the query changes.
-	paletteShown          string
-	paletteShownQuery     string
-	hoveredSessionID      string
-	hoveredProjectID      string
-	navHistory            []workspaceNavEntry
-	navIndex              int
-	navApplying           bool
-	swipeDir              int // -1 back, +1 forward, 0 idle
-	swipeDist             float32
-	swipeY                float32
-	swipeTime             time.Time
-	swipeLocked           bool
-	swipeIgnored          bool
-	attached              map[string]bool
-	opSeq                 uint64
-	codeLinkStatCache     map[string]bool
-	gitBranchCache        map[string]*agentGitBranchEntry
-	imageThumbCache       map[string]*agentThumbEntry
-	skillsByProject       map[string][]agentsvc.SkillMeta
-	skillsLoading         map[string]bool
-	reqInFlight           map[string]bool
-	queueDecks            map[string]*agentQueueDeckUIState
-	pendingOps            map[string]agentPendingOp
-	actionNotices         map[string]agentActionNotice
-	stateDir              string
-	localSvc              localAgentService
-	localOptimistic       int
-	cosmosSeedOverride    uint64
-	voiceRecorderFactory  func() agentVoiceRecorder
-	voice                 agentVoiceState
-	audioPlayback         agentAudioPlaybackState
-	audioMetaMu           sync.Mutex
-	audioMetaCache        map[string]agentAudioMeta
-	binary                agentsvc.CodexBinaryState
-	binaryLoaded          bool
-	binaryLoading         bool
-	binaryReqBusy         bool
-	binaryModeDraft       string
-	binaryCustomPathDraft string
-	binaryPathDirty       bool
-	binaryCopiedUntil     time.Time
-	binaryConfirmOpen     bool
-	binaryConfirmCancel   ui.Handle
-	agyBinary             agentsvc.CodexBinaryState
-	agyBinaryLoaded       bool
-	agyBinaryLoading      bool
-	agyBinaryReqBusy      bool
-	agyConfirmOpen        bool
-	agyConfirmCancel      ui.Handle
-	extBinaries           map[string]agentsvc.CodexBinaryState
-	extBinaryLoaded       map[string]bool
-	extBinaryReqBusy      map[string]bool
-	extBinaryLoading      bool
-	extMoreExpanded       bool
-	kongCLI               agentsvc.KongCLICommandState
-	kongCLILoaded         bool
-	kongCLILoading        bool
-	kongCLIReqBusy        bool
-	kongCLIErrText        string
-	binarySettingsScroll  ui.ScrollState
-	binaryDispatchMain    func(func())
-	dismissedSuggestions  map[string]bool
-	sidebarRefresh        ui.RefreshState
-	sidebarRefreshSeq     uint64
-	profiles              []agentsvc.ExecutionProfile
+	paletteShown           string
+	paletteShownQuery      string
+	hoveredSessionID       string
+	hoveredProjectID       string
+	sidebarHoverCardID     string
+	sidebarHoverCardSince  time.Time
+	sidebarHoverCardAnchor ui.Handle
+	navHistory             []workspaceNavEntry
+	navIndex               int
+	navApplying            bool
+	swipeDir               int // -1 back, +1 forward, 0 idle
+	swipeDist              float32
+	swipeY                 float32
+	swipeTime              time.Time
+	swipeLocked            bool
+	swipeIgnored           bool
+	attached               map[string]bool
+	opSeq                  uint64
+	codeLinkStatCache      map[string]bool
+	gitBranchCache         map[string]*agentGitBranchEntry
+	imageThumbCache        map[string]*agentThumbEntry
+	skillsByProject        map[string][]agentsvc.SkillMeta
+	skillsLoading          map[string]bool
+	reqInFlight            map[string]bool
+	queueDecks             map[string]*agentQueueDeckUIState
+	pendingOps             map[string]agentPendingOp
+	actionNotices          map[string]agentActionNotice
+	stateDir               string
+	localSvc               localAgentService
+	localOptimistic        int
+	cosmosSeedOverride     uint64
+	voiceRecorderFactory   func() agentVoiceRecorder
+	voice                  agentVoiceState
+	audioPlayback          agentAudioPlaybackState
+	audioMetaMu            sync.Mutex
+	audioMetaCache         map[string]agentAudioMeta
+	binary                 agentsvc.CodexBinaryState
+	binaryLoaded           bool
+	binaryLoading          bool
+	binaryReqBusy          bool
+	binaryModeDraft        string
+	binaryCustomPathDraft  string
+	binaryPathDirty        bool
+	binaryCopiedUntil      time.Time
+	binaryConfirmOpen      bool
+	binaryConfirmCancel    ui.Handle
+	agyBinary              agentsvc.CodexBinaryState
+	agyBinaryLoaded        bool
+	agyBinaryLoading       bool
+	agyBinaryReqBusy       bool
+	agyConfirmOpen         bool
+	agyConfirmCancel       ui.Handle
+	extBinaries            map[string]agentsvc.CodexBinaryState
+	extBinaryLoaded        map[string]bool
+	extBinaryReqBusy       map[string]bool
+	extBinaryLoading       bool
+	extConfirmOpen         bool
+	extConfirmCancel       ui.Handle
+	extConfirmDriver       string
+	extMoreExpanded        bool
+	kongCLI                agentsvc.KongCLICommandState
+	kongCLILoaded          bool
+	kongCLILoading         bool
+	kongCLIReqBusy         bool
+	kongCLIErrText         string
+	binarySettingsScroll   ui.ScrollState
+	binaryDispatchMain     func(func())
+	dismissedSuggestions   map[string]bool
+	sidebarRefresh         ui.RefreshState
+	sidebarRefreshSeq      uint64
+	profiles               []agentsvc.ExecutionProfile
 }
 
 func newAgentFrontendState() agentFrontendState {
@@ -1452,12 +1464,17 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 		}
 		if needDraftSwitch {
 			draft := pv.draft
+			draftSandbox := ""
+			if blk.SessionID == "" {
+				draftSandbox = pv.sandboxOverride
+			}
 			atts := cloneAgentStrings(pv.attachments)
 			media := cloneAgentMedia(pv.media)
 			skills := cloneAgentSkills(pv.selectedSkills)
 			mentions := cloneAgentMentions(pv.mentions)
 			a.switchChatBlockToDraft(blk, projectID)
 			pv.draft = draft
+			pv.sandboxOverride = draftSandbox
 			pv.attachments = atts
 			pv.media = media
 			pv.selectedSkills = skills
@@ -5204,11 +5221,57 @@ func (a *app) agentIsProjectInScope(projectID string) bool {
 	return a.agent.projectFilterIDs[projectID]
 }
 
+func (a *app) agentIsMachineInScope(serverID string) bool {
+	return a.agent.machineFilterID == "" || a.agent.machineFilterID == serverID
+}
+
+func agentSessionServerID(sess agentsvc.Session) string {
+	sid, _ := splitServerEntityID(sess.ID)
+	if sid == localServerID {
+		sid, _ = splitServerEntityID(sess.ProjectID)
+	}
+	return sid
+}
+
+func (a *app) agentIsSessionInScope(sess agentsvc.Session) bool {
+	return a.agentIsProjectInScope(sess.ProjectID) && a.agentIsMachineInScope(agentSessionServerID(sess))
+}
+
+func (a *app) agentSelectMachineFilter(serverID string) {
+	if a.agent.machineFilterID == serverID {
+		return
+	}
+	a.agent.machineFilterID = serverID
+	a.agent.sidebarRecentSessionID = ""
+	for projectID := range a.agent.projectFilterIDs {
+		sid, _ := splitServerEntityID(projectID)
+		if !a.agentIsMachineInScope(sid) {
+			delete(a.agent.projectFilterIDs, projectID)
+		}
+	}
+	a.agent.searchHighlightIdx = 0
+	a.agent.searchShown = ""
+}
+
+func (s *agentFrontendState) resetProjectFilterSearch() {
+	s.projectFilterQuery = ""
+	s.projectFilterHighlight = -1
+	s.projectFilterShown = ""
+}
+
 func (a *app) agentClearProjectFilter() {
 	if len(a.agent.projectFilterIDs) == 0 {
 		return
 	}
 	clear(a.agent.projectFilterIDs)
+	a.agent.sidebarRecentSessionID = ""
+}
+
+func (a *app) agentClearSidebarFilters() {
+	a.agentClearProjectFilter()
+	a.agentSelectMachineFilter("")
+	a.agent.searchHighlightIdx = 0
+	a.agent.searchShown = ""
 }
 
 func (a *app) agentSelectProjectFilter(projectID string, multi bool) {
@@ -5217,6 +5280,7 @@ func (a *app) agentSelectProjectFilter(projectID string, multi bool) {
 		a.openCreationSession(false)
 		return
 	}
+	a.agent.sidebarRecentSessionID = ""
 	if a.agent.projectFilterIDs == nil {
 		a.agent.projectFilterIDs = make(map[string]bool)
 	}
@@ -5249,6 +5313,9 @@ func (a *app) agentEnsureProjectRevealed(projectID string) {
 	}
 	if !a.agentIsProjectInScope(projectID) {
 		a.agentClearProjectFilter()
+	}
+	if sid, _ := splitServerEntityID(projectID); !a.agentIsMachineInScope(sid) {
+		a.agentSelectMachineFilter("")
 	}
 	delete(a.agent.collapsedProjects, projectID)
 }
@@ -5348,7 +5415,7 @@ func (a *app) agentMatchingSessions(query string) []agentsvc.Session {
 		if isUntouchedEmptySession(sess) && !idMatch {
 			continue
 		}
-		if !a.agentIsProjectInScope(sess.ProjectID) {
+		if !a.agentIsSessionInScope(sess) {
 			continue
 		}
 		proj, ok := a.agentFindProject(sess.ProjectID)
@@ -5380,49 +5447,58 @@ func (a *app) focusSidebarSearch() bool {
 }
 
 func (a *app) triggerShortcutNewSession() {
+	proj, ok := a.agentPreferredNewSessionProject()
+	if ok {
+		a.agentCreateSession(proj.ID, "")
+		return
+	}
+	if sid := a.agent.machineFilterID; sid != "" {
+		a.openRemoteProjectPicker(sid, "")
+		return
+	}
 	userProjs := a.agentUserProjects()
 	if len(userProjs) == 0 {
 		a.agentOpenProjectPicker("")
 		return
 	}
-	proj, ok := a.agentPreferredNewSessionProject()
-	if !ok {
-		proj = userProjs[0]
-	}
-	a.agentCreateSession(proj.ID, "")
+	a.agentCreateSession(userProjs[0].ID, "")
 }
 
 func (a *app) agentPreferredNewSessionProject() (agentsvc.Project, bool) {
+	inScope := func(projectID string) bool {
+		sid, _ := splitServerEntityID(projectID)
+		return a.agentIsMachineInScope(sid) && a.agentIsProjectInScope(projectID)
+	}
 	if wl := a.ensureLayout(); wl != nil {
 		if win := wl.activeWindow(); win != nil {
 			blk := wl.Blocks[win.FocusedBlockID]
 			if blk != nil && blk.Kind == blockKindTerminal && blk.ProjectID != "" {
-				if proj, ok := a.agentFindProject(blk.ProjectID); ok && a.agentIsProjectInScope(proj.ID) {
+				if proj, ok := a.agentFindProject(blk.ProjectID); ok && inScope(proj.ID) {
 					return proj, true
 				}
 			}
 			if blk == nil || blk.Kind != blockKindAgentChat {
 				blk = a.primaryChatBlockInWindow(win)
 			}
-			if proj, ok := a.agentPaneProject(blk); ok && a.agentIsProjectInScope(proj.ID) {
+			if proj, ok := a.agentPaneProject(blk); ok && inScope(proj.ID) {
 				return proj, true
 			}
 		}
 	}
 	if len(a.agent.projectFilterIDs) == 1 {
 		for pid := range a.agent.projectFilterIDs {
-			if proj, ok := a.agentFindProject(pid); ok {
+			if proj, ok := a.agentFindProject(pid); ok && inScope(proj.ID) {
 				return proj, true
 			}
 		}
 	}
-	if a.agent.selectedProjectID != "" && a.agentIsProjectInScope(a.agent.selectedProjectID) {
+	if a.agent.selectedProjectID != "" && inScope(a.agent.selectedProjectID) {
 		if proj, ok := a.agentFindProject(a.agent.selectedProjectID); ok {
 			return proj, true
 		}
 	}
 	for _, proj := range a.agentUserProjects() {
-		if a.agentIsProjectInScope(proj.ID) {
+		if inScope(proj.ID) {
 			return proj, true
 		}
 	}
@@ -5727,7 +5803,7 @@ func isUntouchedEmptySession(s agentsvc.Session) bool {
 func derivePromptSessionTitle(prompt string) string {
 	const maxRunes = 44
 	firstLine := ""
-	for _, line := range strings.Split(prompt, "\n") {
+	for _, line := range strings.Split(agentSessionTitleText(prompt), "\n") {
 		if trimmed := strings.TrimSpace(strings.TrimSuffix(line, "\r")); trimmed != "" {
 			firstLine = trimmed
 			break
@@ -5814,18 +5890,10 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 }
 
 func (a *app) agentRenameSession(sessionID, title string) {
-	clean := strings.TrimSpace(title)
-	if clean == "" {
-		a.agent.renamingSessionID = ""
-		a.agent.renamingSessionSource = ""
-		return
-	}
-	a.agent.renamingSessionID = ""
-	a.agent.renamingSessionSource = ""
 	sid, _ := splitServerEntityID(sessionID)
 	if a.agentUseLocalFallback(sid) {
 		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			if _, snap, err := svc.RenameSession(context.Background(), sessionID, clean); err == nil {
+			if _, snap, err := svc.RenameSession(context.Background(), sessionID, title); err == nil {
 				a.recordLocalAgentIndex(snap)
 				a.invalidateAllWindows()
 			} else {
@@ -5844,7 +5912,7 @@ func (a *app) agentRenameSession(sessionID, title string) {
 		}
 		_, err := a.callAgentRPC(ctx, sid, "agent.session.rename", map[string]any{
 			"session_id": sessionID,
-			"title":      clean,
+			"title":      title,
 		}, &out)
 		mygo.RunOnMain(func() {
 			if a.serverGenFor(sid) != gen {

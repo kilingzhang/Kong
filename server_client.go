@@ -53,6 +53,8 @@ type serverRuntime struct {
 	pairCopyPINUntil    time.Time
 	pairTickStop        chan struct{}
 	copiedUntil         time.Time
+	relayCopiedUntil    time.Time
+	p2pProbing          bool
 	advancedOpen        bool
 	sharedTSKeyInput    string
 
@@ -1056,4 +1058,26 @@ func (a *app) handleClientPerformRequest(ctx context.Context, action string, _ j
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+func (a *app) probeP2PAsync() {
+	if a.server.p2pProbing || !a.server.connected || a.server.client == nil {
+		return
+	}
+	cli := a.server.client
+	a.server.p2pProbing = true
+	a.invalidateAllWindows()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		res, err := cli.ProbeP2P(ctx, true)
+		cancel()
+		mygo.RunOnMain(func() {
+			a.server.p2pProbing = false
+			if err == nil {
+				a.server.status.Network.NATType = string(res.NATType)
+				a.server.status.Network.PublicAddresses = append([]string(nil), res.PublicEndpoints...)
+			}
+			a.invalidateAllWindows()
+		})
+	}()
 }

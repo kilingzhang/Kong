@@ -21,12 +21,32 @@ Verification is scoped to the change. Run the smallest check that would fail if 
 - **Go change**: `go tool mygo vet .` plus the affected packages, for example `./script/test.sh ./internal/kongd`. Root-package changes use `./script/test.sh .`.
 - **UI change**: the affected `ui.Tester` snapshot or regression test, plus the Stage 2 check for the touched surface.
 - **Localization or user-facing copy change**: `go tool mygo i18n check .` and `go tool mygo generate .` in addition to the above.
-- **Release**: run the full suite with `./script/test.sh` before `script/publish-release.sh` or tagging. Release is the only point where the full suite is mandatory.
+- **Release**: `./script/publish-release.sh --publish` runs the full suite before building a paired release. For manual release steps or tagging, run `./script/test.sh` first. Release is the only point where the full suite is mandatory.
 
 - **Scrub leaked agent environment variables when needed**: agent shells may export `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, or `CLAUDE_CODE_MODEL_CATALOG`. When running model discovery, provider probing, or live E2E/RPC tests, run under `env -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL -u CLAUDE_CODE_MODEL_CATALOG` if inherited values pollute runtime selection; never misdiagnose an agent env leak as a code regression.
 - **Isolate Kong server discovery in every test run**: Kong-spawned agent and terminal processes inherit `KONG_SERVER_SOCK`, `KONG_SERVER`, and `KONG_STATE_DIR` pointing at the running daily instance. Clear these variables, pass an explicit isolated `StateDir`, and never create projects, sessions, or Codex threads in the user's real store.
 
 Do not run the full suite on every change or repeat it for reassurance.
+
+## Publishing a Release
+
+Publish macOS and iOS together for each Kong release. Use
+`./script/publish-release.sh --publish` for stable or
+`./script/publish-release.sh --publish --beta` for a test release. The script
+publishes the macOS GitHub draft after verifying that the matching iOS build
+is available to the configured internal TestFlight group. Use `--resume-ios`
+with the same version and build number to finish an interrupted release when
+the iOS build is already uploaded and the macOS draft is complete.
+
+## Daily macOS Installation
+
+When the user asks to replace the daily Kong app, run `./script/install-daily.py`
+from the repository after the applicable verification. Add `--test '<regex>'`
+to run focused Go tests before replacing the app. The installer builds and signs
+an isolated copy of the current source, checks the signing team, replaces
+`/Applications/Kong.app`, and verifies that the relaunched process loads its core.
+If startup fails, it restores the previous bundle. Use Kong's built-in update
+flow for the background server.
 
 ## On-Demand Playbooks
 

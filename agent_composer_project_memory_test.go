@@ -96,20 +96,20 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	// Pick Full access.
+	// Pick Read only for this draft.
 	click(t, tt, a.msg().AgentSandboxFullAccess())
 	tt.Frame()
-	chooseOption(a.msg().AgentSandboxFullAccess())
-	if pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
-		t.Fatalf("expected full access sandbox, got %q", pv.sandboxOverride)
+	chooseOption(a.msg().AgentSandboxReadOnly())
+	if pv.sandboxOverride != agentsvc.RuntimeModeReadOnly {
+		t.Fatalf("expected read-only sandbox, got %q", pv.sandboxOverride)
 	}
 
 	sel, ok := a.composerSelectionForProject(projA.ID)
-	if !ok || sel.Model != "gpt-6.1-sol" || sel.Effort != "high" || sel.Sandbox != agentsvc.RuntimeModeFullAccess {
+	if !ok || sel.Model != "gpt-6.1-sol" || sel.Effort != "high" {
 		t.Fatalf("expected project A selection remembered, got %+v (ok=%v)", sel, ok)
 	}
 
-	// Switch project: the composer shows the other project's own defaults.
+	// Switch project: model and effort follow the project, access follows the draft.
 	projTrigger, ok := tt.AccessByRole(ui.RolePopUpButton, projA.Name)
 	if !ok {
 		t.Fatalf("missing project selector %q", projA.Name)
@@ -120,14 +120,14 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	if pv.composerSelProject != projB.ID {
 		t.Fatalf("expected composer bound to project B %q, got %q", projB.ID, pv.composerSelProject)
 	}
-	if pv.modelOverride != "" || pv.effortOverride != "" || pv.sandboxOverride != "" {
+	if pv.modelOverride != "" || pv.effortOverride != "" || pv.sandboxOverride != agentsvc.RuntimeModeReadOnly {
 		t.Fatalf("project B must not inherit project A selection: model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Default Model · Low"); !ok {
 		t.Fatalf("expected project B default Model·Effort label: %v", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess()); !ok {
-		t.Fatalf("expected project B default sandbox label: %v", tt.Texts())
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxReadOnly()); !ok {
+		t.Fatalf("expected draft's read-only sandbox label: %v", tt.Texts())
 	}
 
 	// Switch back: project A's remembered selection returns.
@@ -141,24 +141,23 @@ func TestComposerProjectSelectionMemory(t *testing.T) {
 	if pv.composerSelProject != projA.ID {
 		t.Fatalf("expected composer bound back to project A, got %q", pv.composerSelProject)
 	}
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
+	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeReadOnly {
 		t.Fatalf("expected project A selection restored, got model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
 		t.Fatalf("expected restored GPT-6.1-Sol · High label: %v", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess()); !ok {
-		t.Fatalf("expected restored Full access label: %v", tt.Texts())
-	}
-
-	// A fresh new-session command in the same project keeps that selection.
+	// A fresh New Session keeps the model and effort and defaults to Full access.
 	a.agentCreateSession(projA.ID, "")
 	tt.Frame()
-	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != agentsvc.RuntimeModeFullAccess {
+	if pv.modelOverride != "gpt-6.1-sol" || pv.effortOverride != "high" || pv.sandboxOverride != "" {
 		t.Fatalf("expected new session command to restore project selection, got model=%q effort=%q sandbox=%q", pv.modelOverride, pv.effortOverride, pv.sandboxOverride)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High"); !ok {
 		t.Fatalf("expected new session to show GPT-6.1-Sol · High: %v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess()); !ok {
+		t.Fatalf("expected new session to show Full access: %v", tt.Texts())
 	}
 }
 
@@ -170,14 +169,14 @@ func TestComposerProjectSelectionPersistsAcrossRestart(t *testing.T) {
 	if err := a.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
-	a.setComposerSelectionForProject("proj-1", "gpt-6.1-sol", "high", agentsvc.RuntimeModeFullAccess)
+	a.setComposerSelectionForProject("proj-1", "", "gpt-6.1-sol", "high")
 
 	b := newApp()
 	if err := b.loadPreferences(); err != nil {
 		t.Fatal(err)
 	}
 	sel, ok := b.composerSelectionForProject("proj-1")
-	if !ok || sel.Model != "gpt-6.1-sol" || sel.Effort != "high" || sel.Sandbox != agentsvc.RuntimeModeFullAccess {
+	if !ok || sel.Model != "gpt-6.1-sol" || sel.Effort != "high" {
 		t.Fatalf("expected project selection restored from disk, got %+v (ok=%v)", sel, ok)
 	}
 

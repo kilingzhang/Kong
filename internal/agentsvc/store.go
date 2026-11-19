@@ -570,7 +570,6 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 	if role == "" && isCreationProj {
 		role = SessionRoleCreation
 	}
-
 	lineage := SessionLineage{
 		Kind: LineageKindRoot,
 		Role: role,

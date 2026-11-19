@@ -2772,7 +2772,7 @@ func (a *app) agentReconnectDaemon() {
 	a.agent.daemonErr = ""
 	for _, h := range a.remoteHostsSnapshot() {
 		if !h.Disabled && a.serverClientFor(h.ID) == nil {
-			a.connectRemoteHostAsync(h.ID)
+			a.retryRemoteHostAsync(h.ID)
 		}
 	}
 	if a.server.client == nil || !a.server.connected {

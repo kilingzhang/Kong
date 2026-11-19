@@ -77,6 +77,8 @@ type Options struct {
 	HookChain  HookChain
 	MCPGateway MCPGateway
 	Worktrees  WorktreeManager
+	// AntigravityMCPProvider resolves capability-negotiated per-session MCP servers for conversational Antigravity sessions.
+	AntigravityMCPProvider AntigravityMCPProvider
 }
 
 type turnKey struct {
@@ -143,6 +145,7 @@ type Service struct {
 	onTitleEvent   func(TitleEvent)
 	diag           func(category, event string, fields map[string]any)
 	processFactory func(ctx context.Context) (*appserver.Process, string, error)
+	firstMessages  firstUserMessageCache
 
 	procMu                  sync.Mutex
 	closed                  bool
@@ -316,6 +319,7 @@ type Service struct {
 	agyLastStatusBroadcast string
 	onAgyStatusChanged     func(AntigravityStatus)
 	agyConnFactory         AntigravityConnFactory
+	agyMCPProvider         AntigravityMCPProvider
 	agyMemHistory          map[string]persistedAntigravitySessionData
 
 	npmRegistryURL          string
@@ -430,6 +434,7 @@ func New(opts Options) (*Service, error) {
 		onAgyBinaryStateChanged:         opts.OnAntigravityBinaryStateChanged,
 		onAgyStatusChanged:              opts.OnAntigravityStatusChanged,
 		agyConnFactory:                  opts.AntigravityConnFactory,
+		agyMCPProvider:                  opts.AntigravityMCPProvider,
 		onExtCLIStateChanged:            opts.OnExternalCLIBinaryStateChanged,
 		onKongCLIStateChange:            opts.OnKongCLIStateChanged,
 		kongCLIHomeDir:                  strings.TrimSpace(opts.KongCLIHomeDir),
@@ -613,10 +618,9 @@ func (s *Service) EnsureCreationSession(projectName, repoDir, title string, crea
 		}
 	}
 	sess, snap2, err := s.store.CreateSessionWithOptions(CreateSessionOptions{
-		ProjectID:   proj.ID,
-		Title:       title,
-		RuntimeMode: RuntimeModeWorkspaceWrite,
-		Role:        SessionRoleCreation,
+		ProjectID: proj.ID,
+		Title:     title,
+		Role:      SessionRoleCreation,
 	})
 	if err != nil {
 		return Project{}, Session{}, IndexSnapshot{}, err

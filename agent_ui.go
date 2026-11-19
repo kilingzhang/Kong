@@ -433,8 +433,7 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Padding(topPadding, 8, 6, 8).Gap(6).Children(func() {
 		a.renderAgentSidebarHeader(c, t, p, m, tx)
 
-		multiHost := a.hasRemoteHosts()
-		if !multiHost && len(a.agentUserProjects()) == 0 {
+		if !a.hasRemoteHosts() && len(a.agentUserProjects()) == 0 {
 			ui.Column(c.Key("sidebar-no-projects")).Grow(1).Padding(6, 10).Children(func() {
 				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(11, m.FontSize-1)).TextColor(p.Muted)
 			})
@@ -448,381 +447,158 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 			return
 		}
 
-		working, pinned, recents, settled, anyRunning := a.agentSidebarShelfBuckets()
-		if anyRunning {
-			c.After(time.Second)
+		working, pinned, recents, settled, _ := a.agentSidebarShelfBuckets()
+		recents = a.keepActiveSidebarRecent(activeSessionID, recents)
+		list := agentSidebarScroll(c, "sidebar-projects-scroll", &a.agent.sidebarListScroll)
+		previews := agentSidebarPreviewRequests{}
+		if a.useTouchUI(c) && list.PullToRefresh(&a.agent.sidebarRefresh) {
+			a.triggerSidebarPullRefresh()
 		}
-		ui.Column(c.Key("sidebar-session-lists")).Grow(1).MinHeight(0).MinWidth(0).Gap(6).Children(func() {
-			if len(pinned) > 0 {
-				a.renderAgentPinnedShelf(c, t, p, m, tx, pinned, activeSessionID)
-			}
-			sScroll := ui.Scroll(c.Key("sidebar-projects-scroll")).Grow(1).MinHeight(0).MinWidth(0)
-			if a.useTouchUI(c) && sScroll.PullToRefresh(&a.agent.sidebarRefresh) {
-				a.triggerSidebarPullRefresh()
-			}
-			sScroll.Children(func() {
-				if multiHost {
-					a.renderAgentMultiHostSidebar(c, t, p, tones, m, tx, activeSessionID, working, pinned, recents)
-				} else {
-					a.renderAgentSingleHostSidebar(c, t, p, tones, m, tx, activeSessionID, working, recents, len(pinned)+len(settled) == 0)
+		viewportH := list.LayoutBounds().H
+		list.Children(func() {
+			ui.Column(c.Key("sidebar-session-lists")).MinHeight(viewportH).MinWidth(0).Gap(6).Shrink(0).Children(func() {
+				if len(pinned) > 0 {
+					a.renderAgentPinnedShelf(c, t, p, m, tx, pinned, activeSessionID, &previews)
+				}
+				a.renderAgentRecentsShelf(c, t, p, tones, m, tx, activeSessionID, recents, len(pinned)+len(working)+len(settled) == 0, &previews)
+				ui.Spacer(c)
+				if len(working) > 0 {
+					a.renderAgentWorkingDrawer(c, t, p, tones, m, tx, working, activeSessionID, &previews)
+				}
+				if len(settled) > 0 || a.agent.settledExpanded {
+					a.renderAgentSettledDrawer(c, t, p, tones, m, tx, settled, activeSessionID, &previews)
 				}
 			})
 		})
-
-		ui.Column(c.Key("sidebar-bottom-stack")).MinWidth(0).Shrink(0).Children(func() {
-			if len(settled) > 0 || a.agent.settledExpanded {
-				a.renderAgentSettledDrawer(c, t, p, tones, m, tx, settled, activeSessionID)
-			}
-			a.renderAgentSidebarFooter(c, t, p, tones, tx)
-		})
+		a.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
+		a.renderAgentSidebarFooter(c, t, p, tones, tx)
 	})
+}
+
+func agentSidebarScroll(c *ui.Context, key string, scroll *ui.ScrollState) ui.Element {
+	list := ui.Scroll(c.Key(key)).Grow(1).MinHeight(0).MinWidth(0).Scrollbars(false).TrackScroll(scroll)
+	if h := list.LayoutBounds().H; h > 0 && scroll.MaxY-scroll.Y > 1 {
+		fadeHeight := min(12, h/3, scroll.MaxY-scroll.Y)
+		opaque := ui.RGB(0, 0, 0)
+		list.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: opaque, At: 0},
+			{Color: opaque, At: 1 - fadeHeight/h},
+			{Color: ui.Transparent, At: 1},
+		}})
+	}
+	return list
+}
+
+// Keep the focused row in place while it is still in Recents.
+func (a *app) keepActiveSidebarRecent(activeID string, recents []agentsvc.Session) []agentsvc.Session {
+	recentIndex := slices.IndexFunc(recents, func(sess agentsvc.Session) bool { return sess.ID == activeID })
+	if recentIndex < 0 {
+		a.agent.sidebarRecentSessionID = ""
+		return recents
+	}
+	if a.agent.sidebarRecentSessionID != activeID {
+		a.agent.sidebarRecentSessionID = activeID
+		a.agent.sidebarRecentPosition = recentIndex
+		return recents
+	}
+	if position := a.agent.sidebarRecentPosition; position != recentIndex {
+		sess := recents[recentIndex]
+		recents = slices.Delete(recents, recentIndex, recentIndex+1)
+		recents = slices.Insert(recents, min(position, len(recents)), sess)
+	}
+	return recents
 }
 
 func (a *app) renderAgentPinnedShelf(
 	c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages,
-	pinned []agentsvc.Session, activeSessionID string,
+	pinned []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
 ) {
-	ui.Column(c.Key("sidebar-pinned-section")).Gap(3).MinWidth(0).MinHeight(0).
-		MaxHeight(200).MaxHeightPercent(50).Children(func() {
-		a.renderAgentShelfHeader(c, t, p, "sidebar-pinned-hdr", tx.SidebarPinnedShelf(), len(pinned), false, false, nil)
-		ui.Scroll(c.Key("sidebar-pinned-scroll")).MinWidth(0).MinHeight(0).Children(func() {
-			ui.Column(c).Gap(3).MinWidth(0).Children(func() {
-				for _, sess := range pinned {
-					a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "pin-sess-", true, false)
-				}
-			})
-		})
-	})
-}
-
-func (a *app) renderAgentSingleHostSidebar(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages,
-	activeSessionID string, working, recents []agentsvc.Session, showEmptyHint bool,
-) {
-	ui.Column(c).Gap(10).MinWidth(0).Padding(0, 0, 6, 0).Children(func() {
-		if len(working) > 0 {
-			workGroup := ui.Column(c.Key("sidebar-working-section")).Gap(3).MinWidth(0)
-			workProg := a.agentProgress(workGroup, "work-open", !a.agent.workingCollapsed, c)
-			workGroup.Children(func() {
-				a.renderAgentShelfHeader(c, t, p, "sidebar-working-hdr", tx.SidebarWorkingShelf(), len(working), true, a.agent.workingCollapsed, func() {
-					a.agent.workingCollapsed = !a.agent.workingCollapsed
-				})
-				if !a.agent.workingCollapsed || workProg > 0.005 {
-					clip := ui.Column(c.Key("sidebar-working-clip")).MinWidth(0).Shrink(0)
-					var inner ui.Element
-					clip.Children(func() {
-						inner = ui.Column(c.Key("sidebar-working-inner")).Gap(3).MinWidth(0).Shrink(0)
-						inner.Children(func() {
-							for _, sess := range working {
-								a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "work-sess-", false, false)
-							}
-						})
-					})
-					if workProg < 0.999 {
-						clip.ClipY().Height(max(0, workProg) * inner.LayoutBounds().H).Opacity(max(0, min(1, workProg))).IgnoreInput(a.agent.workingCollapsed)
-					}
-				}
-			})
-		}
-
-		if len(recents) > 0 {
-			ui.Column(c.Key("sidebar-recents-section")).Gap(3).MinWidth(0).Children(func() {
-				a.renderAgentShelfHeader(c, t, p, "sidebar-recents-hdr", tx.SidebarRecentsShelf(), len(recents), false, false, nil)
-				for _, sess := range recents {
-					a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "sess-", false, false)
-				}
-			})
-		} else if len(working) == 0 && showEmptyHint {
-			ui.Row(c.Key("sidebar-empty-sessions")).Padding(8, 10).MinWidth(0).Children(func() {
-				ui.Text(c, tx.AgentNoSessionsHint()).FontSize(max(11.5, m.FontSize-1)).TextColor(tones.Tertiary)
-			})
+	ui.Column(c.Key("sidebar-pinned-section")).Gap(3).MinWidth(0).Shrink(0).Children(func() {
+		a.renderAgentShelfHeader(c, t, p, "sidebar-pinned-hdr", tx.SidebarPinnedShelf())
+		for _, sess := range pinned {
+			a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "pin-sess-", false, -1, previews)
 		}
 	})
 }
 
-func (a *app) renderAgentMultiHostSidebar(
+func (a *app) renderAgentRecentsShelf(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages,
-	activeSessionID string, working, pinned, recents []agentsvc.Session,
+	activeSessionID string, recents []agentsvc.Session, showEmptyHint bool, previews *agentSidebarPreviewRequests,
 ) {
-	surf := a.agentSurfaces(t, p)
-	disableMotion := a.agentMotionDisabled(c)
-	scoped := len(a.agent.projectFilterIDs) > 0
-	allUserProjs := a.agentUserProjects()
-
-	filterSessions := func(list []agentsvc.Session, sid string) []agentsvc.Session {
-		var out []agentsvc.Session
-		for _, s := range list {
-			ownerSID, _ := splitServerEntityID(s.ID)
-			if ownerSID == localServerID && s.ProjectID != "" {
-				ownerSID, _ = splitServerEntityID(s.ProjectID)
+	if len(recents) > 0 {
+		ui.Column(c.Key("sidebar-recents-section")).Gap(3).MinWidth(0).Shrink(0).Children(func() {
+			a.renderAgentShelfHeader(c, t, p, "sidebar-recents-hdr", tx.SidebarRecentsShelf())
+			for i, sess := range recents {
+				a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "sess-", false, i, previews)
 			}
-			if ownerSID == sid {
-				out = append(out, s)
-			}
-		}
-		return out
-	}
-
-	filterIdleProjs := func(sid string, used map[string]bool) []agentsvc.Project {
-		var out []agentsvc.Project
-		for _, pr := range allUserProjs {
-			ownerSID, _ := splitServerEntityID(pr.ID)
-			if ownerSID != sid {
-				continue
-			}
-			if scoped && !a.agentIsProjectInScope(pr.ID) {
-				continue
-			}
-			if !used[pr.ID] {
-				out = append(out, pr)
-			}
-		}
-		return out
-	}
-
-	renderHostSection := func(sid, hostLabel, transportKind string, dotColor ui.Color, pulsing, canOpenFolder, showInstall, installing, showRetry bool, emptyHint string) {
-		collapsed := a.agent.collapsedHosts[sid]
-		hWork := filterSessions(working, sid)
-		hPin := filterSessions(pinned, sid)
-		hRec := filterSessions(recents, sid)
-		usedProj := make(map[string]bool, len(hWork)+len(hPin)+len(hRec))
-		for _, s := range hWork {
-			usedProj[s.ProjectID] = true
-		}
-		for _, s := range hPin {
-			usedProj[s.ProjectID] = true
-		}
-		for _, s := range hRec {
-			usedProj[s.ProjectID] = true
-		}
-		idleProjs := filterIdleProjs(sid, usedProj)
-		totalCount := len(hWork) + len(hRec)
-
-		ui.Column(c.Key("sidebar-host-group-" + sid)).Gap(3).MinWidth(0).Children(func() {
-			ui.Row(c.Key("sidebar-host-hdr-row-" + sid)).FillWidth().Height(agentSidebarRowHeight).Gap(4).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				hdrBtn := ui.ButtonBase(c.Key("sidebar-host-hdr-"+sid)).Grow(1).FillHeight().MinWidth(0).
-					Padding(0, 6).Radius(6).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
-					Label(hostLabel)
-				if hdrBtn.Pressed() {
-					hdrBtn.Background(p.Pressed)
-				} else if hdrBtn.Hovered() {
-					hdrBtn.Background(surf.RowHover)
-				}
-				rot := float32(90)
-				if collapsed {
-					rot = 0
-				}
-				hdrBtn.Children(func() {
-					renderAgentDisclosureChevron(c, 10, 0.75, rot, tones.Tertiary)
-					renderPixelStateDot(c, 7, dotColor, dotColor.Mix(ui.Hex("#ffffff"), .28), pulsing, disableMotion)
-					ui.Text(c, hostLabel).FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-					if transportKind != "" {
-						ui.Box(c).Height(16).Padding(0, 5).Radius(4).Background(t.Text.Alpha(0.06)).Center().Shrink(0).Children(func() {
-							ui.Text(c, transportBadgeText(tx, transportKind)).FontSize(9.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
-						})
-					}
-					ui.Box(c).Grow(1).MinWidth(0)
-					if collapsed && totalCount > 0 {
-						ui.Text(c, strconv.Itoa(totalCount)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
-					}
-				})
-				hdrBtn.OnClick(func() {
-					if a.agent.collapsedHosts == nil {
-						a.agent.collapsedHosts = make(map[string]bool)
-					}
-					a.agent.collapsedHosts[sid] = !a.agent.collapsedHosts[sid]
-				})
-
-				if showInstall {
-					instBtn := ui.ButtonBase(c.Key("sidebar-host-install-"+sid)).Height(20).Padding(0, 7).Radius(5).
-						Center().Shrink(0).Label(tx.RemoteInstallServer()).Disabled(installing)
-					if instBtn.Pressed() {
-						instBtn.Background(p.Accent.Mix(ui.Hex("#000000"), .16))
-					} else if instBtn.Hovered() {
-						instBtn.Background(p.Accent.Mix(ui.Hex("#ffffff"), .10))
-					} else {
-						instBtn.Background(p.Accent)
-					}
-					instBtn.Children(func() {
-						ui.Text(c, tx.RemoteInstallServer()).FontSize(10.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-					})
-					instBtn.OnClick(func() {
-						a.installRemoteServerOverSSH(sid, nil)
-					})
-				} else if showRetry {
-					retryBtn := ui.ButtonBase(c.Key("sidebar-host-retry-"+sid)).Height(20).Padding(0, 7).Radius(5).
-						Border(1, t.Text.Alpha(0.12)).Center().Shrink(0).Label(tx.ServerReconnect())
-					if retryBtn.Pressed() {
-						retryBtn.Background(p.Pressed)
-					} else if retryBtn.Hovered() {
-						retryBtn.Background(surf.RowHover)
-					}
-					retryBtn.Children(func() {
-						ui.Text(c, tx.ServerReconnect()).FontSize(10.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-					})
-					retryBtn.OnClick(func() {
-						if sid == localServerID {
-							a.connectServerAsync()
-						} else {
-							a.connectRemoteHostAsync(sid)
-						}
-					})
-				}
-
-				openLbl := tx.RemoteOpenFolderOnHost(hostLabel)
-				addBtn := ui.ButtonBase(c.Key("sidebar-host-add-proj-"+sid)).Size(22, 22).Radius(6).Center().Shrink(0).
-					Label(openLbl).Tooltip(openLbl)
-				if addBtn.Pressed() {
-					addBtn.Background(p.Pressed)
-				} else if addBtn.Hovered() && canOpenFolder {
-					addBtn.Background(surf.RowHover)
-				}
-				iconTone := tones.Secondary
-				if !canOpenFolder {
-					iconTone = tones.Tertiary.Alpha(0.45)
-				} else if addBtn.Hovered() || addBtn.Pressed() {
-					iconTone = p.Text
-				}
-				addBtn.Children(func() {
-					agentFolderPlusIcon.standardView(c, iconTone)
-				})
-				addBtn.OnClick(func() {
-					if canOpenFolder {
-						a.openRemoteProjectPicker(sid, "")
-					} else {
-						a.actionBlockedToast(openLbl, tx.AgentRemoteFolderBlocked())
-					}
-				})
-			})
-
-			if collapsed {
-				return
-			}
-
-			ui.Column(c.Key("sidebar-host-body-"+sid)).Gap(3).MinWidth(0).Padding(0, 0, 2, 0).Children(func() {
-				for _, sess := range hWork {
-					a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "work-sess-", false, false)
-				}
-				for _, sess := range hRec {
-					a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "sess-", false, false)
-				}
-				for _, pr := range idleProjs {
-					if pr.IsCreation() {
-						continue
-					}
-					projItem := pr
-					projName := a.projectDisplayName(tx, projItem)
-					pBtn := ui.ButtonBase(c.Key("sidebar-host-proj-"+projItem.ID)).FillWidth().Height(agentSidebarRowHeight).
-						Padding(0, 8, 0, 14).Radius(7).Gap(7).AlignItems(ui.Center).Justify(ui.Start).
-						Label(projName).Tooltip(displayHomePath(projItem.RootPath))
-					if pBtn.Pressed() {
-						pBtn.Background(p.Pressed)
-					} else if pBtn.Hovered() {
-						pBtn.Background(surf.RowHover)
-					}
-					pBtn.Children(func() {
-						agentFolderIcon.standardView(c, tones.Tertiary).Shrink(0)
-						ui.Text(c, projName).FontSize(max(12, m.FontSize-0.5)).TextColor(tones.Secondary).
-							Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					})
-					pBtn.OnClick(func() {
-						a.agentCreateSession(projItem.ID, "")
-					})
-				}
-				if totalCount == 0 && len(hPin) == 0 && len(idleProjs) == 0 && emptyHint != "" {
-					ui.Row(c.Key("sidebar-host-empty-"+sid)).Padding(4, 14).MinWidth(0).Children(func() {
-						ui.Text(c, emptyHint).FontSize(11).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
-					})
-				}
-			})
+		})
+	} else if showEmptyHint {
+		ui.Row(c.Key("sidebar-empty-sessions")).Padding(8, 10).MinWidth(0).Children(func() {
+			ui.Text(c, tx.AgentNoSessionsHint()).FontSize(max(11.5, m.FontSize-1)).TextColor(tones.Tertiary)
 		})
 	}
+}
 
-	ui.Column(c).Gap(8).MinWidth(0).Padding(0, 0, 6, 0).Children(func() {
-		if a.isDesktopPlatform() {
-			// 1. Local host group
-			localDot := p.Muted.Alpha(.55)
-			localPulsing := false
-			localHint := tx.AgentNoSessionsHint()
-			if a.server.connected || a.agent.localSvc != nil {
-				localDot = p.Success
-			} else if a.server.connecting {
-				localDot = p.Warning
-				localPulsing = true
-				localHint = tx.SidebarConnecting()
-			} else {
-				if a.server.lastErr != "" {
-					localDot = p.Danger
-				}
-				localHint = tx.RemoteStatusOffline()
+func (a *app) renderAgentWorkingDrawer(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages,
+	working []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
+) {
+	const rowGap = 3
+	group := a.agentSidebarDrawer(c, p, "sidebar-working-section")
+	prog := a.agentProgress(group, "work-open", a.agent.workingExpanded, c)
+	group.Children(func() {
+		a.renderAgentDrawerHeader(c, t, p, tones, "sidebar-working-hdr", tx.SidebarWorkingShelf(), len(working), agentBoltOutlineIcon, prog, func() {
+			a.agent.workingExpanded = !a.agent.workingExpanded
+		})
+		if a.agent.workingExpanded || prog > 0.005 {
+			clip := ui.Column(c.Key("sidebar-working-rows")).MinWidth(0).Shrink(0)
+			var content ui.Element
+			clip.Children(func() {
+				content = ui.Column(c.Key("sidebar-working-content")).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
+				content.Children(func() {
+					for _, sess := range working {
+						a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "work-sess-", false, -1, previews)
+					}
+				})
+			})
+			if prog < 0.999 {
+				contentH := max(content.LayoutBounds().H, float32(len(working))*(agentSessionCardHeight(m)+rowGap)-rowGap)
+				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!a.agent.workingExpanded)
 			}
-			if len(filterIdleProjs(localServerID, nil)) == 0 && len(filterSessions(working, localServerID))+len(filterSessions(pinned, localServerID))+len(filterSessions(recents, localServerID)) == 0 {
-				localHint = tx.AgentNoProjectsHint()
-			}
-			localShowRetry := (a.runtimeReady || a.server.stopRequested || a.server.lost || a.server.lastErr != "") &&
-				!a.server.connected && !a.server.connecting && a.agent.localSvc == nil
-			renderHostSection(
-				localServerID,
-				tx.HostLocalLabel(),
-				"local",
-				localDot,
-				localPulsing,
-				true,
-				false,
-				false,
-				localShowRetry,
-				localHint,
-			)
-		}
-
-		// 2. Remote host groups
-		for _, rec := range a.remoteHostsSnapshot() {
-			conn, _ := a.remoteConnSnapshot(rec.ID)
-			dotColor := p.Muted.Alpha(.55)
-			pulsing := false
-			hint := tx.RemoteStatusOffline()
-			switch {
-			case rec.Disabled:
-				hint = tx.RemoteStatusDisabled()
-			case conn.installing:
-				dotColor = p.Warning
-				pulsing = true
-				hint = tx.RemoteStatusInstalling()
-			case conn.connecting:
-				dotColor = p.Warning
-				pulsing = true
-				hint = tx.SidebarConnecting()
-			case conn.connected:
-				dotColor = p.Success
-				hint = tx.AgentNoSessionsHint()
-			case conn.needsInstall:
-				dotColor = p.Warning
-				hint = tx.RemoteStatusMissingServer()
-			case conn.lastErr != "":
-				dotColor = p.Danger
-				hint = tx.RemoteStatusOffline()
-			}
-			tk := a.hostTransportKind(rec, conn)
-			showInstall := !rec.Disabled && (conn.needsInstall || conn.installing)
-			showRetry := !rec.Disabled && !showInstall && !conn.connected && !conn.connecting
-			renderHostSection(
-				rec.ID,
-				rec.Label,
-				tk,
-				dotColor,
-				pulsing,
-				conn.connected && !rec.Disabled,
-				showInstall,
-				conn.installing,
-				showRetry,
-				hint,
-			)
 		}
 	})
+}
+
+type sidebarSessionPriority int
+
+const (
+	sidebarNeedsInput sidebarSessionPriority = iota
+	sidebarUnreadFailure
+	sidebarUnreadResult
+	sidebarOrdinarySession
+)
+
+func (a *app) sidebarSessionPendingCount(sess agentsvc.Session) int {
+	if sv := a.agent.sessions[sess.ID]; sv != nil {
+		return max(sess.PendingCount, len(sv.pendingRequests))
+	}
+	return sess.PendingCount
+}
+
+func sidebarPriority(sess agentsvc.Session, pending int) sidebarSessionPriority {
+	switch {
+	case pending > 0:
+		return sidebarNeedsInput
+	case sess.HasUnread && sess.Status == "error":
+		return sidebarUnreadFailure
+	case sess.HasUnread && sess.Status != "running" && sess.Status != "interrupted":
+		return sidebarUnreadResult
+	default:
+		return sidebarOrdinarySession
+	}
 }
 
 func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []agentsvc.Session, anyRunning bool) {
-	scoped := len(a.agent.projectFilterIDs) > 0
 	for _, sess := range a.agent.index.Sessions {
 		if sess.IsHiddenChild() {
 			continue
@@ -830,7 +606,7 @@ func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []ag
 		if isUntouchedEmptySession(sess) {
 			continue
 		}
-		if scoped && !a.agentIsProjectInScope(sess.ProjectID) {
+		if !a.agentIsSessionInScope(sess) {
 			continue
 		}
 		running := sess.Status == "running"
@@ -847,13 +623,6 @@ func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []ag
 		}
 	}
 	slices.SortStableFunc(working, func(a, b agentsvc.Session) int {
-		aRun, bRun := a.Status == "running", b.Status == "running"
-		if aRun != bRun {
-			if aRun {
-				return -1
-			}
-			return 1
-		}
 		if a.UpdatedAt != b.UpdatedAt {
 			if a.UpdatedAt > b.UpdatedAt {
 				return -1
@@ -877,20 +646,25 @@ func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []ag
 			return strings.Compare(ah, bh)
 		}
 	})
-	slices.SortStableFunc(recents, func(a, b agentsvc.Session) int {
-		if a.UpdatedAt != b.UpdatedAt {
-			if a.UpdatedAt > b.UpdatedAt {
+	slices.SortStableFunc(recents, func(first, second agentsvc.Session) int {
+		priorityA := sidebarPriority(first, a.sidebarSessionPendingCount(first))
+		priorityB := sidebarPriority(second, a.sidebarSessionPendingCount(second))
+		if priorityA != priorityB {
+			return int(priorityA - priorityB)
+		}
+		if first.UpdatedAt != second.UpdatedAt {
+			if first.UpdatedAt > second.UpdatedAt {
 				return -1
 			}
 			return 1
 		}
-		if a.CreatedAt != b.CreatedAt {
-			if a.CreatedAt > b.CreatedAt {
+		if first.CreatedAt != second.CreatedAt {
+			if first.CreatedAt > second.CreatedAt {
 				return -1
 			}
 			return 1
 		}
-		return strings.Compare(a.ID, b.ID)
+		return strings.Compare(first.ID, second.ID)
 	})
 	slices.SortStableFunc(settled, func(a, b agentsvc.Session) int {
 		var sa, sb int64
@@ -956,42 +730,23 @@ func (a *app) renderAgentDrawerHeader(
 	}
 }
 
-func (a *app) renderAgentShelfHeader(c *ui.Context, t *ui.Theme, p uiPalette, key, label string, count int, collapsible, collapsed bool, onToggle func()) {
+func (a *app) renderAgentShelfHeader(c *ui.Context, t *ui.Theme, p uiPalette, key, label string) {
 	tones := a.agentChatTones(t, p)
-	surf := a.agentSurfaces(t, p)
-	if !collapsible {
-		ui.Row(c.Key(key)).Height(agentSidebarRowHeight).Padding(0, 8).Gap(5).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tones.Secondary).SingleLine().Grow(1).MinWidth(0)
-		})
-		return
-	}
-	btn := ui.ButtonBase(c.Key(key)).FillWidth().Height(agentSidebarRowHeight).Padding(0, 6).Radius(6).Gap(5).AlignItems(ui.Center).Justify(ui.Start).Label(label)
-	if btn.Pressed() {
-		btn.Background(p.Pressed)
-	} else if btn.Hovered() {
-		btn.Background(surf.RowHover)
-	}
-	rot := float32(90)
-	if collapsed {
-		rot = 0
-	}
-	btn.Children(func() {
-		ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tones.Secondary).SingleLine()
-		renderAgentDisclosureChevron(c, 10, 0.75, rot, tones.Tertiary)
-		ui.Box(c).Grow(1).MinWidth(0)
-		ui.Text(c, strconv.Itoa(count)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+	ui.Row(c.Key(key)).Height(agentSidebarRowHeight).Padding(0, 8).Gap(5).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tones.Secondary).SingleLine().Grow(1).MinWidth(0)
 	})
-	if onToggle != nil {
-		btn.OnClick(onToggle)
-	}
 }
 
-func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages, settled []agentsvc.Session, activeSessionID string) {
+func (a *app) agentSidebarDrawer(c *ui.Context, p uiPalette, key string) ui.Element {
 	border := p.Border
 	if a.material == 0 {
 		border = p.Text.Alpha(0.12)
 	}
-	group := ui.Column(c.Key("sidebar-settled-drawer")).MinWidth(0).Shrink(0).Padding(4, 0, 4, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(border).Gap(3)
+	return ui.Column(c.Key(key)).MinWidth(0).Shrink(0).Padding(4, 0, 4, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(border).Gap(3)
+}
+
+func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages, settled []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests) {
+	group := a.agentSidebarDrawer(c, p, "sidebar-settled-drawer")
 	prog := a.agentProgress(group, "settled-open", a.agent.settledExpanded, c)
 	group.Children(func() {
 		a.renderAgentDrawerHeader(c, t, p, tones, "sidebar-settled-hdr", tx.SidebarSettledShelf(), len(settled), agentSettleCheckIcon, prog, func() {
@@ -999,25 +754,26 @@ func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, 
 		})
 
 		if a.agent.settledExpanded || prog > 0.005 {
-			maxH := float32(168)
-			if prog < 0.999 {
-				maxH = max(1, 168*prog)
-			}
-			drawer := ui.Scroll(c.Key("sidebar-settled-scroll")).MaxHeight(maxH).MinWidth(0).
-				Opacity(max(0, min(1, prog))).IgnoreInput(!a.agent.settledExpanded)
-			drawer.Children(func() {
-				ui.Column(c).Gap(2).MinWidth(0).Children(func() {
+			const rowGap = 2
+			clip := ui.Column(c.Key("sidebar-settled-rows")).MinWidth(0).Shrink(0)
+			var content ui.Element
+			clip.Children(func() {
+				content = ui.Column(c.Key("sidebar-settled-content")).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
+				content.Children(func() {
 					if len(settled) == 0 {
-						ui.Row(c.Key("sidebar-settled-empty")).Padding(4, 10).Children(func() {
+						ui.Row(c.Key("sidebar-settled-empty")).Height(28).Padding(0, 10).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, tx.AgentSettledEmpty()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
 						})
-						return
 					}
 					for _, sess := range settled {
-						a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "settled-sess-", false, false)
+						a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "settled-sess-", false, -1, previews)
 					}
 				})
 			})
+			if prog < 0.999 {
+				contentH := max(content.LayoutBounds().H, float32(len(settled))*(agentSettledRowHeight(c, m)+rowGap)-rowGap)
+				clip.Height(max(28, contentH) * prog).ClipY().Opacity(max(0, prog)).IgnoreInput(!a.agent.settledExpanded)
+			}
 		}
 	})
 }
@@ -1250,6 +1006,7 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
 	tones := a.agentChatTones(t, p)
+	scopedProjects := a.agentScopedFilterProjects()
 
 	styleIconBtn := func(btn ui.Element, active bool) ui.Color {
 		if btn.Pressed() {
@@ -1356,6 +1113,8 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 			}
 		})
 
+		a.renderSidebarFilterScopeChip(c, p, tones, tx, scopedProjects)
+
 		hasProjects := len(a.agentUserProjects()) > 0 || a.hasRemoteHosts()
 		ui.Row(c.Key("sidebar-header-actions")).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
 			if usesTouchControls(c) {
@@ -1372,7 +1131,6 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 				})
 			}
 			if hasProjects {
-				scopedProjects := a.agentScopedFilterProjects()
 				filterLabel := tx.SidebarProjectFilter()
 				if len(scopedProjects) == 1 {
 					filterLabel = tx.SidebarProjectFilterActive(a.projectDisplayName(tx, scopedProjects[0]))
@@ -1380,6 +1138,15 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 					filterLabel = tx.SidebarProjectFilterMulti(strconv.Itoa(len(scopedProjects)))
 				} else if len(a.agent.projectFilterIDs) > 0 {
 					filterLabel = tx.SidebarProjectFilterMulti(strconv.Itoa(len(a.agent.projectFilterIDs)))
+				}
+				machineFiltered := a.agent.machineFilterID != ""
+				if machineFiltered {
+					machine := a.serverLabel(a.agent.machineFilterID)
+					if len(a.agent.projectFilterIDs) == 0 {
+						filterLabel = tx.SidebarMachineFilterActive(machine)
+					} else {
+						filterLabel += " · " + machine
+					}
 				}
 
 				filterBtn := ui.ButtonBase(c.Key("sidebar-project-filter")).
@@ -1413,6 +1180,8 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 								renderProjectMonogram(c, t.Dark, p, scopedProjects[1].Name, 14, 3.5, 7.5, false)
 							})
 						})
+					case machineFiltered:
+						sidebarMachineIcon.standardView(c, p.Accent)
 					default:
 						agentListFilterIcon.standardView(c, filterIconTone)
 					}
@@ -1421,8 +1190,8 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 					next := !a.agent.projectFilterOpen
 					a.agent.projectFilterOpen = next
 					if next {
-						a.agent.projectFilterQuery = ""
-						a.agent.projectFilterHighlight = -1
+						a.agent.machineFilterPicking = false
+						a.agent.resetProjectFilterSearch()
 						a.agent.projectFilterPendingFocus = true
 						a.agent.projectFilterOpenedAt = c.Now()
 					}
@@ -1488,6 +1257,41 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 	})
 }
 
+func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, projects []agentsvc.Project) {
+	var scope []string
+	if machine := a.agent.machineFilterID; machine != "" {
+		scope = append(scope, a.serverLabel(machine))
+	}
+	switch count := len(a.agent.projectFilterIDs); {
+	case count == 1 && len(projects) == 1:
+		scope = append(scope, a.projectDisplayName(tx, projects[0]))
+	case count > 0:
+		scope = append(scope, tx.SidebarFilterProjectCount(count))
+	}
+	if len(scope) == 0 {
+		return
+	}
+
+	text := strings.Join(scope, " · ")
+	label := tx.SidebarClearFilterScope(text)
+	chip := ui.ButtonBase(c.Key("sidebar-clear-scope")).
+		MaxWidthPercent(30).MinWidth(0).Shrink(1).Height(workspaceControlSize(c, 22)).
+		Padding(0, 4, 0, 6).Gap(2).Radius(6).AlignItems(ui.Center).KeepFocus().
+		Label(label).Tooltip(label).Background(p.Text.Alpha(0.07))
+	switch {
+	case chip.Pressed():
+		chip.Background(p.Pressed)
+	case chip.Hovered():
+		chip.Background(p.Hover)
+	}
+	chip.Children(func() {
+		ui.Text(c, text).FontSize(10.5).FontWeight(500).
+			TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
+		closeIcon.view(c, 12, tones.Secondary).Shrink(0)
+	})
+	chip.OnClick(a.agentClearSidebarFilters)
+}
+
 func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages, triggerAnchor, layoutAnchor ui.Element) {
 	surf := a.agentSurfaces(t, p)
 	services := c.Services()
@@ -1530,18 +1334,48 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 			return
 		}
 
-		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+		c.OnWindowShortcut(0, ui.KeyEscape, func() { a.agent.projectFilterOpen = false })
+		if a.hasRemoteHosts() {
+			if a.agent.machineFilterPicking {
+				a.renderSidebarMachineChoices(c, t, p, tones, m, tx)
+				return
+			}
+			a.renderSidebarMachineScope(c, t, p, tones, m, tx)
+		}
+		projectsInScope := func(query string) []agentsvc.Project {
+			return slices.DeleteFunc(a.agentFilteredProjects(query), func(proj agentsvc.Project) bool {
+				sid, _ := splitServerEntityID(proj.ID)
+				return !a.agentIsMachineInScope(sid)
+			})
+		}
+		filtered := projectsInScope(a.agent.projectFilterQuery)
+		type folderAction struct {
+			serverID string
+			label    string
+		}
+		var folderActions []folderAction
+		if a.agentIsMachineInScope(localServerID) {
+			folderActions = append(folderActions, folderAction{localServerID, tx.AgentAddProject()})
+		}
+		for _, rec := range a.remoteHostsSnapshot() {
+			if rec.Disabled || !a.agentIsMachineInScope(rec.ID) {
+				continue
+			}
+			if conn, ok := a.remoteConnSnapshot(rec.ID); ok && conn.connected {
+				folderActions = append(folderActions, folderAction{rec.ID, tx.RemoteOpenFolderOnHost(a.serverLabel(rec.ID))})
+			}
+		}
+		openFolder := func(serverID string) {
 			a.agent.projectFilterOpen = false
-		})
-
-		filtered := a.agentFilteredProjects(a.agent.projectFilterQuery)
-		totalActions := 1 + len(filtered) + 1
+			a.openRemoteProjectPicker(serverID, "")
+		}
+		totalActions := 1 + len(filtered) + len(folderActions)
 		if a.agent.projectFilterHighlight >= totalActions {
 			a.agent.projectFilterHighlight = totalActions - 1
 		}
 
 		runHighlightAction := func(curFiltered []agentsvc.Project, idx int, shift bool) bool {
-			total := 1 + len(curFiltered) + 1
+			total := 1 + len(curFiltered) + len(folderActions)
 			if idx < 0 || idx >= total {
 				return false
 			}
@@ -1553,8 +1387,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 				a.agentSelectProjectFilter(curFiltered[idx-1].ID, shift)
 				return true
 			}
-			a.agent.projectFilterOpen = false
-			a.agentOpenProjectPicker("")
+			openFolder(folderActions[idx-1-len(curFiltered)].serverID)
 			return true
 		}
 
@@ -1575,7 +1408,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 				a.agent.projectFilterSearchHandle.Focus(c)
 			}
 			in.OnChange(func() {
-				if strings.TrimSpace(a.agent.projectFilterQuery) != "" {
+				if q := strings.TrimSpace(a.agent.projectFilterQuery); q != "" && len(projectsInScope(q)) > 0 {
 					a.agent.projectFilterHighlight = 1
 				} else {
 					a.agent.projectFilterHighlight = -1
@@ -1600,13 +1433,12 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 				case ui.KeyEnter:
 					curFiltered := filtered
 					idx := a.agent.projectFilterHighlight
-					if curQ := k.Text(); curQ != a.agent.projectFilterQuery {
-						curFiltered = a.agentFilteredProjects(curQ)
-						if strings.TrimSpace(curQ) != "" && len(curFiltered) > 0 {
-							idx = 1
-						}
+					curQ := k.Text()
+					if curQ != a.agent.projectFilterQuery {
+						curFiltered = projectsInScope(curQ)
+						idx = -1
 					}
-					if idx < 0 && strings.TrimSpace(a.agent.projectFilterQuery) != "" && len(curFiltered) > 0 {
+					if idx < 0 && strings.TrimSpace(curQ) != "" && len(curFiltered) > 0 {
 						idx = 1
 					}
 					return runHighlightAction(curFiltered, idx, k.Mods&ui.Shift != 0)
@@ -1629,8 +1461,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 					closeIcon.standardView(c, a.sidebarChromeIconTone(t, p, clr.Hovered() || clr.Pressed()))
 				})
 				clr.OnClick(func() {
-					a.agent.projectFilterQuery = ""
-					a.agent.projectFilterHighlight = -1
+					a.agent.resetProjectFilterSearch()
 					a.agent.projectFilterSearchHandle.Focus(c)
 				})
 			}
@@ -1748,7 +1579,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 								rowTip = tx.CreationSidebarTooltip()
 							}
 							projLabel := a.projectDisplayName(tx, proj)
-							if a.hasRemoteHosts() && !isVirtualCreation {
+							if a.agent.machineFilterID == "" && a.hasRemoteHosts() && !isVirtualCreation {
 								projLabel = a.serverLabel(projSID) + " · " + projLabel
 							}
 							rowBtn := ui.ButtonBase(c.Key("filter-proj-"+proj.ID)).FillHeight().Grow(1).MinWidth(0).
@@ -1822,68 +1653,36 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 					}
 				}
 
-				ui.Box(c).Height(1).FillWidth().Margin(2, 2).Background(surf.PopoverBorder)
-				addIdx := 1 + len(filtered)
-				addRow := ui.ButtonBase(c.Key("project-filter-add")).FillWidth().Height(30).Radius(7).
-					Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
-					Label(tx.AgentAddProject())
-				if hlIdx == addIdx && a.agent.projectFilterShown != "add" {
-					// The highlight moved to it: it scrolls into view once.
-					a.agent.projectFilterShown = "add"
-					addRow.ScrollIntoView()
+				if len(folderActions) > 0 {
+					ui.Box(c).Height(1).FillWidth().Margin(2, 2).Background(surf.PopoverBorder)
 				}
-				addTone := tones.Secondary
-				switch {
-				case addRow.Pressed():
-					addRow.Background(p.Pressed)
-					addTone = p.Text
-				case addRow.Hovered() || hlIdx == addIdx:
-					addRow.Background(surf.RowHover)
-					addTone = p.Text
-				}
-				addRow.Children(func() {
-					ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
-						agentFolderPlusIcon.standardView(c, p.Accent)
-					})
-					ui.Text(c, tx.AgentAddProject()).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(addTone).SingleLine()
-				})
-				addRow.OnClick(func() {
-					a.agent.projectFilterOpen = false
-					a.agentOpenProjectPicker("")
-				})
-
-				for _, rec := range a.remoteHostsSnapshot() {
-					hostRec := rec
-					if hostRec.Disabled {
-						continue
-					}
-					conn, ok := a.remoteConnSnapshot(hostRec.ID)
-					if !ok || !conn.connected {
-						continue
-					}
-					rLbl := tx.RemoteOpenFolderOnHost(hostRec.Label)
-					rRow := ui.ButtonBase(c.Key("project-filter-add-remote-"+hostRec.ID)).FillWidth().Height(30).Radius(7).
+				for i, action := range folderActions {
+					key := "project-filter-add-" + action.serverID
+					row := ui.ButtonBase(c.Key(key)).FillWidth().Height(30).Radius(7).
 						Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
-						Label(rLbl)
-					rTone := tones.Secondary
-					switch {
-					case rRow.Pressed():
-						rRow.Background(p.Pressed)
-						rTone = p.Text
-					case rRow.Hovered():
-						rRow.Background(surf.RowHover)
-						rTone = p.Text
+						Label(action.label)
+					highlighted := hlIdx == 1+len(filtered)+i
+					if highlighted && a.agent.projectFilterShown != key {
+						a.agent.projectFilterShown = key
+						row.ScrollIntoView()
 					}
-					rRow.Children(func() {
+					tone := tones.Secondary
+					switch {
+					case row.Pressed():
+						row.Background(p.Pressed)
+						tone = p.Text
+					case row.Hovered() || highlighted:
+						row.Background(surf.RowHover)
+						tone = p.Text
+					}
+					row.Children(func() {
 						ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
 							agentFolderPlusIcon.standardView(c, p.Accent)
 						})
-						ui.Text(c, rLbl).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(rTone).SingleLine().Ellipsis("…")
+						ui.Text(c, action.label).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(tone).
+							Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 					})
-					rRow.OnClick(func() {
-						a.agent.projectFilterOpen = false
-						a.openRemoteProjectPicker(hostRec.ID, "")
-					})
+					row.OnClick(func() { openFolder(action.serverID) })
 				}
 			})
 		})
@@ -1895,10 +1694,14 @@ func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPa
 	if len(matches) == 0 {
 		ui.Column(c.Key("sidebar-search-empty")).Padding(12, 10).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
 			ui.Text(c, tx.SidebarSearchEmpty()).FontSize(max(11.5, m.FontSize-1)).TextColor(p.Muted)
-			if len(a.agent.projectFilterIDs) > 0 {
-				widenBtn := ui.Button(c.Key("sidebar-search-widen"), tx.SidebarShowAllProjects()).
+			if len(a.agent.projectFilterIDs) > 0 || a.agent.machineFilterID != "" {
+				label := tx.SidebarShowAllProjects()
+				if a.agent.machineFilterID != "" {
+					label = tx.SidebarClearFilters()
+				}
+				widenBtn := ui.Button(c.Key("sidebar-search-widen"), label).
 					Height(24).Radius(6).Padding(0, 10).FontSize(11.5)
-				widenBtn.OnClick(func() { a.agentClearProjectFilter() })
+				widenBtn.OnClick(a.agentClearSidebarFilters)
 			}
 		})
 		return
@@ -1912,13 +1715,16 @@ func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPa
 		a.agent.searchShownQuery = a.agent.searchQuery
 		a.agent.searchShown = ""
 	}
-	ui.Scroll(c.Key("sidebar-search-scroll")).Grow(1).MinHeight(0).MinWidth(0).Children(func() {
+	list := agentSidebarScroll(c, "sidebar-search-scroll", &a.agent.sidebarSearchScroll)
+	previews := agentSidebarPreviewRequests{}
+	list.Children(func() {
 		ui.Column(c).Gap(3).MinWidth(0).Children(func() {
 			for i, sess := range matches {
-				a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "search-sess-", false, i == hlIdx)
+				a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "search-sess-", i == hlIdx, -1, &previews)
 			}
 		})
 	})
+	a.renderAgentSidebarHoverCard(c, t, p, tx, previews.hover)
 }
 
 type sidebarSessionColors struct {
@@ -1950,48 +1756,88 @@ func sidebarStatusSpritePalette(color ui.Color) uiPalette {
 	return uiPalette{Accent: color, PixelSecondary: color, PixelTertiary: color}
 }
 
-func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages, sess agentsvc.Session, active bool, keyPrefix string, showRemoteHost bool, searchHighlighted bool) {
-	showRename := a.agent.renamingSessionID == sess.ID && (a.agent.renamingSessionSource == "" && keyPrefix == "sess-" || a.agent.renamingSessionSource == keyPrefix)
+func agentSessionCardHeight(m UIMetrics) float32 {
+	return max(78, m.RowHeight+48)
+}
+
+func agentSettledRowHeight(c *ui.Context, m UIMetrics) float32 {
+	return workspaceControlSize(c, max(28, m.FontSize+9))
+}
+
+func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages, sess agentsvc.Session, active bool, keyPrefix string, searchHighlighted bool, recentPosition int, previews *agentSidebarPreviewRequests) {
+	sessRowH, monogramSize, monogramRadius := agentSessionCardHeight(m), float32(16), float32(4)
+	compact := keyPrefix == "settled-sess-"
+	if compact {
+		sessRowH, monogramSize, monogramRadius = agentSettledRowHeight(c, m), 16, 4
+	}
+	renameSource := a.agent.renamingSessionSource
+	showRename := a.agent.renamingSessionID == sess.ID && (renameSource == "" && keyPrefix == "sess-" || renameSource == keyPrefix)
 	if showRename {
-		ui.Row(c.Key(keyPrefix+"rename-"+sess.ID)).Padding(2, 4, 2, 10).Gap(4).AlignItems(ui.Center).MinWidth(0).Children(func() {
+		if a.agent.sidebarHoverCardID == sess.ID {
+			a.agent.sidebarHoverCardID = ""
+			a.agent.sidebarHoverCardSince = time.Time{}
+		}
+		finish := func(title string) {
+			if a.agent.renamingSessionID != sess.ID || a.agent.renamingSessionSource != renameSource {
+				return
+			}
+			a.agent.renamingSessionID = ""
+			a.agent.renamingSessionSource = ""
+			title = strings.TrimSpace(title)
+			if title != "" && title != strings.TrimSpace(a.agent.renameOriginalTitle) && title != strings.TrimSpace(sess.Title) {
+				a.agentRenameSession(sess.ID, title)
+			}
+		}
+		ui.Row(c.Key(keyPrefix+"rename-"+sess.ID)).Height(sessRowH).Shrink(0).
+			Padding(0, 4, 0, 10).AlignItems(ui.Center).MinWidth(0).Children(func() {
 			in := ui.TextInput(c.Key("rename-in-"+sess.ID), &a.agent.renameDraft).
-				Grow(1).MinWidth(0).Height(24).FontSize(12).
+				Grow(1).MinWidth(0).Height(sessRowH).FontSize(12).
 				AutoFocus().
 				Placeholder(tx.AgentRenamePlaceholder()).
 				Label(tx.AgentRenamePlaceholder())
 			in.OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEnter && k.Mods == 0 {
-					a.agentRenameSession(sess.ID, k.Text())
+					finish(k.Text())
 					return true
 				}
 				if k.Key == ui.KeyEscape {
-					a.agent.renamingSessionID = ""
-					a.agent.renamingSessionSource = ""
+					finish("")
 					return true
 				}
 				return false
 			})
-			ui.Button(c.Key("rename-save-"+sess.ID), tx.AgentRenameSave()).Height(22).FontSize(11).OnClick(func() {
-				a.agentRenameSession(sess.ID, a.agent.renameDraft)
+			in.OnUnmount(func() {
+				finish(a.agent.renameDraft)
 			})
-			ui.Button(c.Key("rename-cancel-"+sess.ID), tx.AgentRenameCancel()).Height(22).FontSize(11).OnClick(func() {
-				a.agent.renamingSessionID = ""
-				a.agent.renamingSessionSource = ""
-			})
+			if in.FocusLeft() {
+				// Apply pending text input before reading the draft on blur.
+				in.Changed()
+				finish(a.agent.renameDraft)
+			}
 		})
 		return
 	}
 
-	title := strings.TrimSpace(sess.Title)
-	if title == "" {
-		title = tx.AgentUntitledSession()
-	}
+	title := agentSessionTitleText(sess.Title)
 	glass := a.material == 0
-	sessRowH := max(float32(48), max(m.RowHeight, m.FontSize+17)+18)
 	sessRadius := float32(9)
 	tones := a.agentChatTones(t, p)
 	statusColors := sidebarSessionStatusColors(t.Dark)
-	failed := sess.Status == "error"
+	pendingCount := a.sidebarSessionPendingCount(sess)
+	priority := sidebarPriority(sess, pendingCount)
+	statusLabel, statusTip := "", ""
+	statusTone := statusColors.completed
+	if !active {
+		switch priority {
+		case sidebarUnreadFailure:
+			statusLabel = tx.SidebarUnreadFailure()
+			statusTip = tx.AgentUnreadErrorBadgeTooltip()
+			statusTone = statusColors.failed
+		case sidebarUnreadResult:
+			statusLabel = tx.SidebarUnreadResult()
+			statusTip = tx.AgentUnreadBadgeTooltip()
+		}
+	}
 	proj, hasProj := a.agentFindProject(sess.ProjectID)
 	projLabel := tx.AgentProjectFolder()
 	if hasProj && strings.TrimSpace(proj.Name) != "" {
@@ -2001,14 +1847,19 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 	if hasProj {
 		projText = a.projectDisplayName(tx, proj)
 	}
-	if showRemoteHost {
-		if sid, _ := splitServerEntityID(sess.ID); sid != localServerID {
-			projText = a.serverLabel(sid) + " · " + projText
-		}
+	sid := agentSessionServerID(sess)
+	hostLabel := ""
+	if sid != localServerID {
+		hostLabel = a.serverLabel(sid)
+	} else if a.hasRemoteHosts() {
+		hostLabel = tx.HostLocalLabel()
 	}
 	services := c.Services()
 
-	row := ui.Row(c.Key(keyPrefix + "row-" + sess.ID)).Height(sessRowH).Radius(sessRadius).AlignItems(ui.Center).MinWidth(0).Shrink(0)
+	row := ui.Column(c.Key(keyPrefix + "row-" + sess.ID)).MinHeight(sessRowH).Radius(sessRadius).MinWidth(0).Shrink(0)
+	if title == "" {
+		title = tx.AgentUntitledSession()
+	}
 	if searchHighlighted && a.agent.searchShown != sess.ID {
 		// The highlight moved to it: it scrolls into view once, so the
 		// wheel scrolls on past it.
@@ -2018,11 +1869,27 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 	rowHovered := row.Hovered()
 	if rowHovered {
 		a.agent.hoveredSessionID = sess.ID
+		if a.agent.sidebarHoverCardID != sess.ID {
+			a.agent.sidebarHoverCardID = sess.ID
+			a.agent.sidebarHoverCardSince = c.Now()
+		}
+		if elapsed := c.Now().Sub(a.agent.sidebarHoverCardSince); elapsed < agentSidebarHoverCardDelay {
+			c.After(agentSidebarHoverCardDelay - elapsed)
+		}
+		row.Bind(&a.agent.sidebarHoverCardAnchor)
+		previews.hover = &agentSidebarHoverCardRequest{session: sess}
+	} else if a.agent.sidebarHoverCardID == sess.ID {
+		a.agent.sidebarHoverCardID = ""
+		a.agent.sidebarHoverCardSince = time.Time{}
 	}
 	singleProjFiltered := hasProj && len(a.agent.projectFilterIDs) == 1 && a.agent.projectFilterIDs[proj.ID]
 	// A running turn keeps its session out of every settle/archive affordance:
 	// those only make sense once the turn has stopped.
 	turnRunning := sess.Status == "running"
+	if turnRunning {
+		c.After(time.Second)
+	}
+	showAction := rowHovered && !turnRunning
 	row.ContextMenu(func(menu *ui.Menu) {
 		pinLbl := tx.AgentPinSession()
 		if sess.PinnedAt != nil {
@@ -2079,6 +1946,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		if menu.Item(tx.AgentRenameSession()).Chosen() {
 			a.agent.renamingSessionID = sess.ID
 			a.agent.renamingSessionSource = keyPrefix
+			a.agent.renameOriginalTitle = sess.Title
 			a.agent.renameDraft = sess.Title
 		}
 		regenLbl := tx.AgentRegenerateTitle()
@@ -2104,36 +1972,48 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 	})
 
 	hasPin := sess.PinnedAt != nil
-	pinW, pinH := workspaceControlSize(c, 20), workspaceControlSize(c, 18)
-	pinBottom := float32(5)
-	if pinH > 18 {
-		pinBottom = (sessRowH - pinH) / 2
+	pinH := min(workspaceControlSize(c, 18), 20)
+	pinW := pinH
+	reopenSize := min(sessRowH, workspaceControlSize(c, 22))
+	actionLabel := tx.AgentSettleSession()
+	actionIcon := agentSettleCheckIcon
+	if sess.SettledAt != nil {
+		actionLabel = tx.AgentReopenSession()
+		actionIcon = agentResetIcon
 	}
-	actionReserveW := float32(0)
-	if hasPin {
-		actionReserveW = pinW + 4
+	renderHostMeta := func(maxWidthPercent float32) {
+		if hostLabel == "" {
+			return
+		}
+		ui.Row(c).MaxWidthPercent(maxWidthPercent).MinWidth(0).Shrink(0).
+			AlignItems(ui.Center).Tooltip(tx.SidebarMachineScope(hostLabel)).Children(func() {
+			ui.Text(c, hostLabel).FontSize(max(10, m.FontSize-3)).FontWeight(500).
+				TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+		})
 	}
 
 	surf := a.agentSurfaces(t, p)
 	row.Children(func() {
-		btn := ui.ButtonBase(c.Key(keyPrefix+"btn-"+sess.ID)).FillHeight().Grow(1).MinWidth(0).
-			Padding(6, 10, 6, 9).Radius(sessRadius).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
-			Label(title).AccessSelected(active)
-		if glass {
-			btn.Border(selectionRimWidth(t.Dark), ui.Color{})
+		effEngine := sess.EffectiveEngine()
+		engineLabel := a.engineDisplayLabel(tx, effEngine)
+		branch := strings.TrimSpace(sess.Branch)
+		if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
+			branch, _ = a.agentGitBranchForProject(proj)
 		}
-		if active {
-			if glass {
-				btn.LinearGradient(selectionCapsule(t.Dark)).BorderLinearGradient(selectionRim(t.Dark))
-			} else {
-				btn.Background(surf.RowSelected)
+		openSession := func() {
+			a.compactSidebarOpen = false
+			if recentPosition >= 0 {
+				a.agent.sidebarRecentSessionID = sess.ID
+				a.agent.sidebarRecentPosition = recentPosition
 			}
-		} else if btn.Pressed() {
-			btn.Background(p.Pressed)
-		} else if searchHighlighted {
-			btn.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.45))
-		} else if rowHovered {
-			btn.Background(surf.RowHover)
+			a.bindActivePaneToSession(sess.ID)
+		}
+		ref := newAgentSessionReference(sess, strings.TrimSpace(proj.Name))
+		var btn, content ui.Element
+		sessionButton := func() ui.Element {
+			btn := ui.ButtonBase(c.Key(keyPrefix + "btn-" + sess.ID)).Label(title).AccessSelected(active).OnClick(openSession)
+			btn.Description(engineLabel)
+			return btn
 		}
 
 		labelColor := tabLabelColor(t.Dark, p)
@@ -2147,33 +2027,97 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			}
 		}
 
-		btn.Children(func() {
-			renderProjectMonogram(c, t.Dark, p, projLabel, 22, 6, 10, false)
+		monogram := func(size, radius, fontSize float32) {
+			renderProjectMonogram(c, t.Dark, p, projLabel, size, radius, fontSize, false)
+		}
 
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).MinWidth(0).Children(func() {
-					if sess.HasUnread && !active && !turnRunning && sess.Status != "interrupted" {
-						dotColor := statusColors.completed
-						dotTip := tx.AgentUnreadBadgeTooltip()
-						if failed {
-							dotColor = statusColors.failed
-							dotTip = tx.AgentUnreadErrorBadgeTooltip()
-						}
+		if compact {
+			btn = sessionButton().Height(sessRowH).Radius(sessRadius).Drag(ref)
+			content = btn
+			content.FillWidth().Shrink(0).MinWidth(0).Padding(0, reopenSize+7, 0, 9).
+				Gap(8).AlignItems(ui.Center).Justify(ui.Start).Tooltip(projText)
+			content.Children(func() {
+				monogram(monogramSize, monogramRadius, 8)
+				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
+					if statusTip != "" {
 						ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5, 5).Radius(1.5).
-							Background(dotColor).Label(dotTip).Tooltip(dotTip).Shrink(0)
+							Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 					}
 					if sess.Lineage.ForkedFromID != "" {
 						agentForkIcon.standardView(c, tones.Tertiary).Shrink(0)
 					}
-					lbl := ui.Text(c, title).FontSize(max(12.5, m.FontSize-0.5)).FontWeight(500).
+					ui.Text(c, title).FontSize(max(12, m.FontSize-1)).FontWeight(500).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(labelColor)
-					if active {
-						lbl.FontWeight(600)
+					renderHostMeta(30)
+				})
+			})
+			if glass {
+				row.Border(selectionRimWidth(t.Dark), ui.Color{})
+			}
+			if active {
+				if glass {
+					row.LinearGradient(selectionCapsule(t.Dark)).BorderLinearGradient(selectionRim(t.Dark))
+				} else {
+					row.Background(surf.RowSelected)
+				}
+			} else if btn.Pressed() {
+				row.Background(p.Pressed)
+			} else if searchHighlighted {
+				row.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.45))
+			} else if rowHovered {
+				row.Background(surf.RowHover)
+			}
+			reopen := ui.ButtonBase(c.Key(keyPrefix+"reopen-"+sess.ID)).
+				Absolute().Right(4).Top((sessRowH-reopenSize)/2).Size(reopenSize, reopenSize).
+				Radius(5).Center().Label(tx.AgentReopenSession()).Tooltip(tx.AgentReopenSession())
+			if reopen.Pressed() {
+				reopen.Background(p.Pressed)
+			} else if reopen.Hovered() {
+				reopen.Background(p.Hover)
+			}
+			if !rowHovered && !btn.Focused() && !reopen.Focused() && !a.useTouchUI(c) {
+				reopen.Opacity(0)
+			}
+			reopen.Children(func() { agentResetIcon.standardView(c, tones.Secondary) })
+			reopen.OnClick(func() { a.agentSetSessionSettled(sess.ID, false) })
+			return
+		}
+
+		btn = sessionButton().Height(sessRowH).Radius(sessRadius).Drag(ref)
+		content = btn
+		content.Column().FillWidth().Shrink(0).MinWidth(0).Padding(7, 10, 7, 9).
+			Gap(0).AlignItems(ui.Start).Justify(ui.Start)
+		content.Children(func() {
+			topRow := ui.Row(c.Key(keyPrefix + "top-" + sess.ID)).FillWidth().Height(20).
+				AlignItems(ui.Center).Gap(6).MinWidth(0)
+			if showAction {
+				topRow.Padding(0, 70, 0, 0)
+			}
+			topRow.Children(func() {
+				monogram(monogramSize, monogramRadius, 8)
+				if hasPin {
+					pb := ui.ButtonBase(c.Key(keyPrefix+"pin-"+sess.ID)).
+						Size(pinW, pinH).Radius(4).Center().
+						Label(tx.AgentUnpinSession()).Tooltip(tx.AgentUnpinSession())
+					if pb.Pressed() {
+						pb.Background(p.Pressed)
+					} else if pb.Hovered() {
+						pb.Background(p.Hover)
 					}
-					if sess.TitlePending {
-						lbl.Opacity(0.55)
+					pinIcon := agentPinFillIcon
+					pinTone := p.Accent
+					if pb.Hovered() || pb.Pressed() {
+						pinIcon = agentPinSlashIcon
+						pinTone = p.Text
 					}
-					if sess.Status == "running" {
+					pb.Children(func() { pinIcon.standardView(c, pinTone) })
+					pb.OnClick(func() { a.agentSetSessionPinned(sess.ID, false) })
+				}
+				ui.Text(c, projText).FontSize(max(11.5, m.FontSize-1.5)).FontWeight(400).
+					TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+
+				renderStatus := func() {
+					if turnRunning {
 						startMs := max(sess.UpdatedAt, sess.CreatedAt)
 						if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
 							startMs = *sess.TurnStartedAt
@@ -2187,17 +2131,20 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 							goal = sv.goal
 						}
 						if goal != nil && agentsvc.NormalizeThreadGoalStatus(goal.Status) == "active" {
-							ui.Row(c).Gap(3).AlignItems(ui.Center).Shrink(0).Children(func() {
-								agentGoalIcon.standardView(c, statusColors.running)
-								ui.Text(c, tx.AgentGoalTitle()).
-									FontSize(max(10.5, m.FontSize-2)).FontWeight(500).
-									TextColor(statusColors.running).SingleLine().Shrink(0)
-							})
+							agentGoalIcon.standardView(c, statusColors.running)
+							ui.Text(c, tx.AgentGoalTitle()).
+								FontSize(max(10.5, m.FontSize-2)).FontWeight(500).
+								TextColor(statusColors.running).SingleLine().Shrink(0)
 						} else {
 							ui.Text(c, formatSidebarDuration(tx, elapsed)).
 								FontSize(max(10.5, m.FontSize-2)).FontWeight(500).FontFeatures("tnum").
 								TextColor(statusColors.running).SingleLine().Shrink(0)
 						}
+					} else if statusLabel != "" {
+						age := formatSidebarRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
+						ui.Text(c, statusLabel).
+							FontSize(max(10.5, m.FontSize-2)).FontWeight(500).TextColor(statusTone).
+							SingleLine().Shrink(0).Tooltip(age)
 					} else {
 						tsMs := max(sess.UpdatedAt, sess.CreatedAt)
 						if age := formatSidebarRelativeAge(tx, c.Now(), tsMs); age != "" {
@@ -2206,61 +2153,112 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 								TextColor(tones.Tertiary).SingleLine().Shrink(0)
 						}
 					}
-				})
-
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).MinWidth(0).Children(func() {
-					ui.Text(c, projText).FontSize(max(11, m.FontSize-2)).TextColor(tones.Secondary).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					pendingCount := sess.PendingCount
-					if sv := a.agent.sessions[sess.ID]; sv != nil && len(sv.pendingRequests) > pendingCount {
-						pendingCount = len(sv.pendingRequests)
+				}
+				statusSlot := ui.Row(c.Key(keyPrefix + "status-slot-" + sess.ID)).Height(20).
+					Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(4)
+				statusSlot.Children(func() {
+					if showAction {
+						return
 					}
-					if pendingCount > 0 {
-						badge := tx.AgentSidebarPendingBadge(pendingCount)
-						ui.Row(c.Key(keyPrefix+"pending-"+sess.ID)).
-							Padding(2, 6.5).Radius(99).Gap(4).AlignItems(ui.Center).Shrink(0).
-							Background(statusColors.pendingBackground).Border(0.5, statusColors.pending.Alpha(0.26)).
-							Tooltip(badge).Children(func() {
-							renderPixelPendingBeacon(c, 10, t.Dark, sidebarStatusSpritePalette(statusColors.pending))
-							ui.Text(c, badge).FontSize(10).FontWeight(600).FontFeatures("tnum").
-								TextColor(statusColors.pending).SingleLine()
-						})
-					}
-					if sess.Status == "running" {
-						renderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
-					}
-					if actionReserveW > 0 {
-						ui.Box(c).Width(actionReserveW).Height(1).Shrink(0)
-					}
+					status := ui.Row(c.Key(keyPrefix + "status-" + sess.ID)).Shrink(0).
+						AlignItems(ui.Center).Gap(3).Justify(ui.End)
+					status.Children(renderStatus)
 				})
 			})
-		})
-		btn.OnClick(func() {
-			a.compactSidebarOpen = false
-			a.bindActivePaneToSession(sess.ID)
-		})
 
-		if hasPin {
-			pb := ui.ButtonBase(c.Key(keyPrefix+"pin-"+sess.ID)).
-				Absolute().Right(6).Bottom(pinBottom).Size(pinW, pinH).Radius(5).Center().
-				Label(tx.AgentUnpinSession()).Tooltip(tx.AgentUnpinSession())
-			if pb.Pressed() {
-				pb.Background(p.Pressed)
-			} else if pb.Hovered() {
-				if active || !rowHovered {
-					pb.Background(p.Hover)
-				} else {
-					pb.Border(0.75, tones.Tertiary.Alpha(0.45))
+			titleRow := ui.Row(c.Key(keyPrefix+"title-"+sess.ID)).FillWidth().Height(20).
+				Margin(2, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
+			titleRow.Children(func() {
+				if statusTip != "" {
+					ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5, 5).Radius(1.5).
+						Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 				}
+				if sess.Lineage.ForkedFromID != "" {
+					agentForkIcon.standardView(c, tones.Tertiary).Shrink(0)
+				}
+				lbl := ui.Text(c, title).FontSize(max(13, m.FontSize+0.5)).FontWeight(500).
+					SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(labelColor)
+				if active {
+					lbl.FontWeight(600)
+				}
+				if sess.TitlePending {
+					lbl.Opacity(0.55)
+				}
+			})
+
+			meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(16).
+				Margin(2, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
+			meta.Children(func() {
+				if branch != "" {
+					agentBranchIcon.standardView(c, tones.Tertiary).Shrink(0)
+					ui.Text(c, branch).FontSize(max(10.5, m.FontSize-2.5)).TextColor(tones.Secondary).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				} else {
+					ui.Box(c).Grow(1).Height(1)
+				}
+				if pendingCount > 0 {
+					badge := tx.AgentSidebarPendingBadge(pendingCount)
+					ui.Row(c.Key(keyPrefix+"pending-"+sess.ID)).
+						Padding(2, 6.5).Radius(99).Gap(4).AlignItems(ui.Center).Shrink(0).
+						Background(statusColors.pendingBackground).Border(0.5, statusColors.pending.Alpha(0.26)).
+						Tooltip(badge).Children(func() {
+						renderPixelPendingBeacon(c, 10, t.Dark, sidebarStatusSpritePalette(statusColors.pending))
+						ui.Text(c, badge).FontSize(10).FontWeight(600).FontFeatures("tnum").
+							TextColor(statusColors.pending).SingleLine()
+					})
+				}
+				if hostLabel != "" {
+					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2).
+						Tooltip(tx.SidebarMachineScope(hostLabel)).Children(func() {
+						sidebarMachineIcon.standardView(c, tones.Tertiary).Shrink(0).
+							Label(tx.SidebarMachineScope(hostLabel))
+						ui.Text(c, hostLabel).FontSize(max(10, m.FontSize-3)).FontWeight(500).
+							TextColor(tones.Tertiary).SingleLine().Shrink(0)
+					})
+				}
+				engineBrandIcon(effEngine).view(c, 12, tones.Tertiary).Shrink(0).
+					Label(engineLabel).Tooltip(engineLabel)
+				if sess.Status == "running" {
+					renderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
+				}
+			})
+		})
+		if glass {
+			row.Border(selectionRimWidth(t.Dark), ui.Color{})
+		}
+		if active {
+			if glass {
+				row.LinearGradient(selectionCapsule(t.Dark)).BorderLinearGradient(selectionRim(t.Dark))
+			} else {
+				row.Background(surf.RowSelected)
 			}
-			pinIcon := agentPinFillIcon
-			pinTone := p.Accent
-			if pb.Hovered() || pb.Pressed() {
-				pinIcon = agentPinSlashIcon
-				pinTone = p.Text
+		} else if btn.Pressed() {
+			row.Background(p.Pressed)
+		} else if searchHighlighted {
+			row.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.45))
+		} else if rowHovered {
+			row.Background(surf.RowHover)
+		}
+
+		if showAction {
+			action := ui.ButtonBase(c.Key(keyPrefix+"settle-"+sess.ID)).
+				Absolute().Right(10).Top(7).Height(20).Padding(0, 4).Radius(5).Gap(4).
+				AlignItems(ui.Center).Justify(ui.Center).Label(actionLabel)
+			if action.Pressed() {
+				action.Background(p.Pressed)
+			} else if action.Hovered() {
+				action.Background(p.Hover)
 			}
-			pb.Children(func() { pinIcon.standardView(c, pinTone) })
-			pb.OnClick(func() { a.agentSetSessionPinned(sess.ID, false) })
+			tone := tones.Secondary
+			if action.Hovered() || action.Pressed() {
+				tone = p.Text
+			}
+			action.Children(func() {
+				actionIcon.standardView(c, tone).Shrink(0)
+				ui.Text(c, actionLabel).FontSize(max(10.5, m.FontSize-2)).FontWeight(500).
+					TextColor(tone).SingleLine().Shrink(0)
+			})
+			action.OnClick(func() { a.agentToggleSessionSettled(sess.ID) })
 		}
 	})
 }
@@ -2862,9 +2860,9 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 	if !hasSession {
 		a.syncDraftComposerSelection(blk, pv, proj.ID)
 	} else if strings.TrimSpace(sess.UserSelection.Model) == "" && strings.TrimSpace(sess.UserSelection.Effort) == "" &&
-		agentsvc.NormalizeRuntimeMode(sess.RuntimeMode) == agentsvc.RuntimeModeFullAccess {
+		agentsvc.NormalizeRuntimeMode(sess.RuntimeMode) != agentsvc.RuntimeModeReadOnly {
 		// An untouched empty session shows the same New Session surface as a
-		// draft, so it starts from the project's remembered selection.
+		// draft, so it can use the project's remembered model and effort.
 		a.syncEmptySessionComposerSelection(blk, pv, proj.ID)
 	}
 	effEngine := a.effectivePaneEngine(blk, pv)
@@ -6772,7 +6770,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, t *ui.Theme, p uiPalette, 
 			if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
 				sessID = blk.SessionID
 			}
-			if sessID != "" && sv != nil && sv.status != "running" && item.TurnID != "" {
+			if sessID != "" && agentTurnCanFork(sv, item) {
 				forkKey := agentPendingOpKey(agentPendingFork, sessID)
 				forkActive := a.agentPendingOpActive(c, forkKey)
 				forkTarget := a.agentPendingOpDetail(forkKey)
@@ -6824,6 +6822,21 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, t *ui.Theme, p uiPalette, 
 			}
 		})
 	})
+}
+
+// A running session can fork any completed turn. Only the turn that is
+// currently producing output is excluded, because lastTurnId must reference a
+// persisted, finished turn.
+func agentTurnCanFork(sv *agentSessionView, item *agentRenderItem) bool {
+	if sv == nil || item == nil {
+		return false
+	}
+	turnID := strings.TrimSpace(item.TurnID)
+	if turnID == "" || !item.Completed || item.Status == "running" {
+		return false
+	}
+	activeTurnID := strings.TrimSpace(sv.activeTurnID)
+	return activeTurnID == "" || turnID != activeTurnID
 }
 
 func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, pv *agentPaneView, sess agentsvc.Session, paneW float32) {
@@ -6949,9 +6962,10 @@ func (a *app) renderAgentUserInputPrompt(c *ui.Context, p uiPalette, tx locales.
 const composerCursorDwell = 65 * time.Millisecond
 
 type agentComposerCitation struct {
-	citation   assistantCitation
-	start, end int
-	label      string
+	start, end  int
+	label       string
+	text        string
+	chromeWidth float32
 }
 
 // Snap an interior endpoint outward so mouse selections and word navigation
@@ -6977,7 +6991,7 @@ func handleComposerCitationKey(k ui.TextKey, draft string, chips []agentComposer
 	text := k.Text()
 	if text != draft {
 		chips = make([]agentComposerCitation, 0, len(chips))
-		for _, match := range collectAssistantCitations(text) {
+		for _, match := range collectAgentPromptReferences(text) {
 			start, end := assistantCitationByteRangeToRune(text, match.start, match.end)
 			chips = append(chips, agentComposerCitation{start: start, end: end})
 		}
@@ -7047,7 +7061,7 @@ func (a *app) renderAgentComposerCitations(
 	c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blk *UIBlock,
 	pv *agentPaneView, body, in ui.Element,
 ) []agentComposerCitation {
-	matches := collectAssistantCitations(pv.draft)
+	matches := collectAgentPromptReferences(pv.draft)
 	if len(matches) == 0 {
 		pv.composerCitationRects = pv.composerCitationRects[:0]
 		return nil
@@ -7056,7 +7070,6 @@ func (a *app) renderAgentComposerCitations(
 	const gap float32 = 3
 	fontSize := a.contentFontSize()
 	iconSize := min(float32(14), fontSize)
-	chromeWidth := 2*iconSize + 3*gap
 	maxWidth := float32(260)
 	if width := in.Bounds().W; width > 0 {
 		maxWidth = min(maxWidth, width)
@@ -7067,10 +7080,17 @@ func (a *app) renderAgentComposerCitations(
 	from, to := anchor, caret
 	for _, match := range matches {
 		start, end := assistantCitationByteRangeToRune(pv.draft, match.start, match.end)
-		label := assistantCitationLabel(match.citation)
-		labelWidth, _ := c.MeasureText(0, ui.Span{Text: label, Size: fontSize, Weight: 500})
+		label := a.agentPromptReferenceLabel(tx, match)
+		text := label
+		chromeWidth := iconSize + gap
+		if match.session == nil {
+			chromeWidth = 2*iconSize + 3*gap
+		} else {
+			text = "· " + match.session.displayTitle(tx)
+		}
+		labelWidth, _ := c.MeasureText(0, ui.Span{Text: text, Size: fontSize, Weight: 500})
 		width := min(maxWidth, chromeWidth+float32(math.Ceil(float64(labelWidth))))
-		chip := agentComposerCitation{citation: match.citation, start: start, end: end, label: label}
+		chip := agentComposerCitation{start: start, end: end, label: label, text: text, chromeWidth: chromeWidth}
 		chips = append(chips, chip)
 		from, to = chip.selection(from, to)
 		// The first rune reserves the inline box. The serialized tail stays
@@ -7089,33 +7109,43 @@ func (a *app) renderAgentComposerCitations(
 	ink := p.AccentOnContainer
 	bounds := body.LayoutBounds()
 	inputBounds := in.LayoutBounds()
-	for i, chip := range chips {
+	for i, match := range matches {
 		if i >= len(pv.composerCitationRects) {
 			break
 		}
 		rect := pv.composerCitationRects[i]
-		if rect.W < chromeWidth || rect.H <= 0 {
+		chip := chips[i]
+		if rect.W < chip.chromeWidth || rect.H <= 0 {
 			continue
 		}
+		label := chip.label
 		key := blk.ID + "-" + strconv.Itoa(i)
 		ui.Row(c.Key("composer-inline-citation-"+key)).
 			Absolute().Left(inputBounds.X-bounds.X+rect.X).Top(inputBounds.Y-bounds.Y+rect.Y).Size(rect.W, rect.H).
 			AlignItems(ui.Center).Gap(gap).ZIndex(1).Children(func() {
 			link := ui.ButtonBase(c.Key("composer-citation-open-" + key)).
 				FillHeight().MinWidth(0).Grow(1).Gap(gap).AlignItems(ui.Center).Radius(3).
-				Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(chip.label).Tooltip(chip.label)
+				Cursor(ui.CursorPointer).Role(ui.RoleLink).Label(label)
 			link.Children(func() {
-				ui.Image(c, citationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
-				label := ui.Text(c, chip.label).FontSize(fontSize).FontWeight(500).TextColor(ink).
+				if match.session == nil {
+					ui.Image(c, citationQuoteSVG).Size(iconSize, iconSize).Shrink(0).TextColor(ink)
+				} else {
+					engineBrandIcon(match.session.AgentType).drawView(c, iconSize, ink, 0, false).Shrink(0)
+				}
+				text := ui.Text(c, chip.text).FontSize(fontSize).FontWeight(500).TextColor(ink).
 					SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 				if link.Hovered() || link.FocusVisible() {
-					label.Underline().UnderlineOffset(2)
+					text.Underline().UnderlineOffset(2)
 				}
 			})
-			link.OnClick(func() { a.agentRevealCitation(c, blk, pv, chip.citation) })
+			if match.session != nil {
+				a.configureAgentSessionReferenceLink(link, match.session, label)
+				return
+			}
+			link.Tooltip(label).OnClick(func() { a.agentRevealCitation(c, blk, pv, match.citation) })
 
 			editLabel := tx.AgentCitationAddComment()
-			if assistantCitationComment(chip.citation) != "" {
+			if assistantCitationComment(match.citation) != "" {
 				editLabel = tx.AgentCitationEditComment()
 			}
 			edit := ui.ButtonBase(c.Key("composer-citation-comment-" + key)).
@@ -7130,7 +7160,7 @@ func (a *app) renderAgentComposerCitations(
 			anchor := rect
 			anchor.X, anchor.Y = in.LocalToWindow(rect.X, rect.Y)
 			edit.OnClick(func() {
-				pv.openAgentCitationComment(chip.citation, chip.start, anchor)
+				pv.openAgentCitationComment(match.citation, chip.start, anchor)
 				c.Invalidate()
 			})
 		})
@@ -7196,7 +7226,7 @@ func (a *app) renderAgentUnifiedComposer(
 	a.drawAgentApprovalSparkBurst(c, t, p, blk.ID, group, disableMotion)
 	group.Children(func() {
 		var local *agentComposerSmartLocal
-		var dragOver bool
+		var fileDragOver bool
 		card := workbench.ComposerCard(c.Key("composer-card-"+blk.ID), workbench.ComposerStyle{
 			Radius:      16,
 			Background:  surf.PopoverBg,
@@ -7207,7 +7237,7 @@ func (a *app) renderAgentUnifiedComposer(
 			ShadowColor: ui.RGBA(0, 0, 0, .07),
 		}, func(card ui.Element) {
 			local = ui.Local(card, "composer-smart-state", func() agentComposerSmartLocal { return agentComposerSmartLocal{} })
-			dragOver = a.handleAgentComposerDrop(c, blk.ID, card)
+			fileDragOver = a.handleAgentComposerDrop(c, blk.ID, card)
 		})
 		if !disableMotion && !pv.lastSendAt.IsZero() {
 			raw := c.Now().Sub(pv.lastSendAt).Seconds() / 0.22
@@ -7271,9 +7301,12 @@ func (a *app) renderAgentUnifiedComposer(
 				pv.composerPtrSettled = true
 				pv.composerHandle.Focus(c)
 			})
+			ref, sessionDropped := ui.Drop[agentSessionReference](inputBody)
+			_, sessionOver := ui.DragOver[agentSessionReference](inputBody)
+			dragOver := fileDragOver || sessionOver
 			inputBody.Children(func() {
 				if dragOver {
-					renderAgentComposerDropOverlay(c, p, surf, tx)
+					renderAgentComposerDropOverlay(c, p, surf, tx, sessionOver)
 				}
 				a.renderAgentComposerChips(c, p, tones, surf, tx, blk, pv, proj.RootPath)
 				a.renderAgentComposerVoiceAndModalityNotices(c, p, surf, tx, blk, pv, effModel)
@@ -7305,6 +7338,11 @@ func (a *app) renderAgentUnifiedComposer(
 					pv.pendingTextReplace = nil
 					in.ReplaceText(r.Start, r.End, r.Text)
 					offeredSuggestion = a.agentOfferedPromptSuggestion(blk, pv, sv, running, isDraft)
+				}
+				if sessionDropped {
+					_, caret := in.TextAnchorCaret()
+					insertAgentSessionReference(in, pv.draft, caret, ref)
+					pv.composerHandle.Focus(c)
 				}
 				chips := a.renderAgentComposerCitations(c, t, p, tx, blk, pv, inputBody, in)
 				citationDraft := pv.draft
@@ -8307,7 +8345,7 @@ func (a *app) renderAgentModelEffortPopover(
 			renderRows := func() {
 				if len(visibleRows) == 0 {
 					if scope == composerScopeFavorites && q == "" {
-						ui.Column(c.Key("model-fav-empty-" + blk.ID)).FillWidth().Padding(14, 10).Gap(8).
+						ui.Column(c.Key("model-fav-empty-"+blk.ID)).FillWidth().Padding(14, 10).Gap(8).
 							AlignItems(ui.Start).Children(func() {
 							ui.Text(c, tx.AgentModelFavoritesEmpty()).FontSize(12.5).FontWeight(500).TextColor(tones.Secondary)
 							ui.Text(c, tx.ComposerPickerFavSubtitle()).FontSize(11.5).TextColor(tones.Tertiary)
@@ -8560,7 +8598,7 @@ func (a *app) renderAgentModelEffortPopover(
 			}
 
 			// Left Navigation Rail: Back to Effort -> ★ Favorites -> Scalable Vertical Agent List.
-			ui.Column(c.Key("model-picker-rail-" + blk.ID)).Width(138).Shrink(0).
+			ui.Column(c.Key("model-picker-rail-"+blk.ID)).Width(138).Shrink(0).
 				Padding(7, 6).Gap(4).
 				Background(p.SurfaceSubtle.Alpha(0.45)).
 				BorderWidth(0, 1, 0, 0).BorderColor(surf.PopoverBorder).Children(func() {
@@ -8681,7 +8719,7 @@ func (a *app) renderAgentModelEffortPopover(
 			})
 
 			// Right Content Pane: Search + Scrollable Model Rows with subtle pointer-only crossfade.
-			rightPane := ui.Column(c.Key("model-picker-right-" + blk.ID)).Grow(1).MinWidth(0).
+			rightPane := ui.Column(c.Key("model-picker-right-"+blk.ID)).Grow(1).MinWidth(0).
 				Padding(7, 6, 7, 8).Gap(6)
 			if !disableMotion && !pv.modelPickerStageChangedAt.IsZero() {
 				elapsed := now.Sub(pv.modelPickerStageChangedAt).Seconds()

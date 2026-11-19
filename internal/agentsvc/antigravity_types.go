@@ -107,3 +107,36 @@ type AntigravityStdioPipes struct {
 
 // AntigravityConnFactory overrides spawning `agy acp` subprocesses in deterministic unit/UI tests.
 type AntigravityConnFactory func(ctx context.Context, spec AntigravitySpawnSpec) (AntigravityStdioPipes, error)
+
+// AntigravityMCPKeyValue represents a header or environment entry in an ACP MCP server descriptor.
+type AntigravityMCPKeyValue struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// AntigravityMCPServer describes one MCP server injected into ACP session/new, session/resume, or session/load.
+// Matches EffectAcpSchema.McpServer across stdio, http, sse, and acp transports.
+type AntigravityMCPServer struct {
+	Type     string                   `json:"type,omitempty"` // "", "stdio", "http", "sse", "acp"
+	Name     string                   `json:"name"`
+	Command  string                   `json:"command,omitempty"`
+	Args     []string                 `json:"args,omitempty"`
+	Env      []AntigravityMCPKeyValue `json:"env,omitempty"`
+	URL      string                   `json:"url,omitempty"`
+	Headers  []AntigravityMCPKeyValue `json:"headers,omitempty"`
+	ServerID string                   `json:"serverId,omitempty"`
+	Meta     map[string]any           `json:"_meta,omitempty"`
+}
+
+// AntigravitySessionMCPConfig supplies transport variants for capability-negotiated MCP injection,
+// matching T3 Code AcpSessionRuntime (acp > http when MCPOverHTTP > stdio fallback).
+type AntigravitySessionMCPConfig struct {
+	StdioServers []AntigravityMCPServer
+	HTTPServers  []AntigravityMCPServer
+	ACPServers   []AntigravityMCPServer
+	MCPOverHTTP  bool
+}
+
+// AntigravityMCPProvider resolves per-session MCP servers for conversational Antigravity sessions.
+// Disposable helper runtimes (login, logout, model refresh) never call this and always pass mcpServers=[].
+type AntigravityMCPProvider func(ctx context.Context, sess Session, proj Project) AntigravitySessionMCPConfig

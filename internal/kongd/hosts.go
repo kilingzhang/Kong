@@ -99,13 +99,19 @@ func validateEndpointScheme(ep string) error {
 	if ep == "" {
 		return errors.New("endpoint cannot be empty")
 	}
-	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "ssh://"} {
+	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "quic://", "p2p://", "ssh://"} {
 		if strings.HasPrefix(ep, prefix) {
 			rest := strings.TrimSpace(strings.TrimPrefix(ep, prefix))
 			if rest == "" {
 				return fmt.Errorf("endpoint %q is missing target address", ep)
 			}
-			if prefix == "http://" || prefix == "https://" || prefix == "ws://" || prefix == "wss://" {
+			if prefix == "p2p://" {
+				if _, ok := ParseP2PEndpoint(ep); !ok {
+					return fmt.Errorf("invalid P2P endpoint %q", ep)
+				}
+				return nil
+			}
+			if prefix == "http://" || prefix == "https://" || prefix == "ws://" || prefix == "wss://" || prefix == "quic://" {
 				u, err := url.Parse(ep)
 				if err != nil || u.Host == "" {
 					return fmt.Errorf("invalid URL endpoint %q", ep)
@@ -114,7 +120,7 @@ func validateEndpointScheme(ep string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("unsupported endpoint scheme in %q (expected unix://, tcp://, ws://, wss://, http://, https://, or ssh://)", ep)
+	return fmt.Errorf("unsupported endpoint scheme in %q (expected unix://, tcp://, ws://, wss://, http://, https://, quic://, p2p://, or ssh://)", ep)
 }
 
 func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error) {

@@ -483,6 +483,7 @@ type Session struct {
 	ProjectID            string                  `json:"project_id"`
 	Title                string                  `json:"title,omitempty"`
 	TitleAuto            bool                    `json:"title_auto,omitempty"`
+	Branch               string                  `json:"branch,omitempty"`
 	TitlePending         bool                    `json:"title_pending,omitempty"`
 	Lineage              SessionLineage          `json:"lineage"`
 	SideChat             *SideChatState          `json:"side_chat,omitempty"`
@@ -976,6 +977,15 @@ type IndexSnapshot struct {
 	ArchivedSessions []Session          `json:"archived_sessions,omitempty"`
 	Profiles         []ExecutionProfile `json:"profiles,omitempty"`
 	Revision         uint64             `json:"revision"`
+}
+
+// FirstUserMessagesBatchLimit bounds the number of sessions in a preview request.
+const FirstUserMessagesBatchLimit = 16
+
+// FirstUserMessagesResult contains previews keyed by session ID. A nil entry
+// means the session has no user message. Missing entries can be retried.
+type FirstUserMessagesResult struct {
+	Items map[string]*TurnItem `json:"items"`
 }
 
 // ModelOption describes an available provider model and its reasoning efforts.
@@ -1594,6 +1604,12 @@ type CodexBinaryState struct {
 	CanInstallManaged     bool              `json:"can_install_managed"`
 	CanUpdate             bool              `json:"can_update"`
 	CanRemoveManaged      bool              `json:"can_remove_managed"`
+	CanRemove             bool              `json:"can_remove,omitempty"`
+	RemoveCommand         string            `json:"remove_command,omitempty"`
+	RemoveBin             string            `json:"-"`
+	RemoveArgs            []string          `json:"-"`
+	RemoveEnv             []string          `json:"-"`
+	RemovePaths           []string          `json:"-"`
 	ActiveSessionCount    int               `json:"active_session_count"`
 	DaemonRunning         bool              `json:"daemon_running"`
 	DaemonBinaryPath      string            `json:"daemon_binary_path,omitempty"`

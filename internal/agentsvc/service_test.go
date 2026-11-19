@@ -1162,7 +1162,7 @@ func TestSandboxModePersistenceAndProtocolMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSessionWithSandbox(proj.ID, "SB Talk", "gpt-5.4", "medium", RuntimeModeFullAccess)
+	sess, _, err := svc.CreateSession(proj.ID, "SB Talk", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1170,7 +1170,7 @@ func TestSandboxModePersistenceAndProtocolMapping(t *testing.T) {
 		t.Fatalf("expected initial runtime_mode=%q, got %q", RuntimeModeFullAccess, sess.RuntimeMode)
 	}
 
-	if _, _, err := svc.StartTurnWithSandbox(context.Background(), sess.ID, "full access turn", "", "", RuntimeModeFullAccess); err != nil {
+	if _, _, err := svc.StartTurn(context.Background(), sess.ID, "full access turn", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := svc.StartTurnWithSandbox(context.Background(), sess.ID, "read only turn", "", "", RuntimeModeReadOnly); err != nil {

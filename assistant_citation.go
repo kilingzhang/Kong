@@ -9,20 +9,22 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"kong/internal/promptref"
 )
 
 const (
 	assistantCitationVersion           = 1
 	assistantCitationProtocol          = "kong-citation:"
-	assistantCitationHrefPrefix        = "kong-citation://v1/"
+	assistantCitationHrefPrefix        = promptref.AssistantQuoteHrefPrefix
 	assistantCitationMaxTextLength     = 8000
 	assistantCitationMaxCommentLength  = 8000
 	assistantCitationContextLength     = 32
 	assistantCitationMaxIDLength       = 4096
 	assistantCitationMaxSafeInteger    = int64(9007199254740991)
 	assistantCitationMaxHrefLength     = 9*(assistantCitationMaxTextLength+assistantCitationMaxCommentLength+3*assistantCitationMaxIDLength+2*assistantCitationContextLength) + 1000
-	assistantCitationProviderTag       = "assistant_citations"
-	assistantCitationProviderTagClosed = "</assistant_citations>"
+	assistantCitationProviderTag       = promptref.AssistantCitationsTag
+	assistantCitationProviderTagClosed = promptref.AssistantCitationsClose
 )
 
 // assistantCitation is a quote of an assistant response. The full quote is
@@ -54,7 +56,7 @@ type assistantCitationProviderEntry struct {
 }
 
 var (
-	assistantCitationLinkRE  = regexp.MustCompile(`\[Assistant quote\]\((kong-citation://v1/[^\s)]+)\)`)
+	assistantCitationLinkRE  = regexp.MustCompile(`\[Assistant quote\]\((` + regexp.QuoteMeta(assistantCitationHrefPrefix) + `[^\s)]+)\)`)
 	assistantCitationDigitRE = regexp.MustCompile(`^\d{1,16}$`)
 )
 
@@ -407,7 +409,7 @@ func expandAssistantCitationsForProvider(prompt string) string {
 			break
 		}
 	}
-	return b.String() + "\n\n<" + assistantCitationProviderTag + ">\n" + description + "\n" + string(data) + "\n" + assistantCitationProviderTagClosed
+	return b.String() + promptref.AssistantCitationsOpen + description + "\n" + string(data) + "\n" + assistantCitationProviderTagClosed
 }
 
 func escapeAssistantCitationMarkdown(text string) string {
@@ -462,7 +464,7 @@ func renderAssistantCitationsAsText(prompt string) string {
 // links the composer held, so a hydrated user message keeps its citation
 // chips instead of showing the expanded provider context.
 func restoreAssistantCitationsInPrompt(prompt string) string {
-	openTag := "\n\n<" + assistantCitationProviderTag + ">\n"
+	openTag := promptref.AssistantCitationsOpen
 	open := strings.LastIndex(prompt, openTag)
 	if open < 0 {
 		return prompt

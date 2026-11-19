@@ -95,56 +95,11 @@ func (a *app) switchPaneEngine(blk *UIBlock, pv *agentPaneView, targetEngine str
 }
 
 func (a *app) antigravityModelsForServer(serverID string) []agentsvc.ModelOption {
-	if st, ok := a.antigravityStatusForServer(serverID); ok && len(st.Models) > 0 {
+	// Match T3 Code AntigravityProvider: never show hardcoded models when not installed or signed out.
+	if st, ok := a.antigravityStatusForServer(serverID); ok && st.Installed && st.Account.SignedIn && len(st.Models) > 0 {
 		return st.Models
 	}
-	return []agentsvc.ModelOption{
-		{
-			ID:                     "gemini-4-carbon",
-			Model:                  "gemini-4-carbon",
-			DisplayName:            "Gemini 4 Carbon",
-			IsDefault:              true,
-			DefaultReasoningEffort: "high",
-			SupportedEfforts:       []string{"low", "medium", "high"},
-			InputModalities:        []string{"text", "image"},
-		},
-		{
-			ID:                     "gemini-4-argon",
-			Model:                  "gemini-4-argon",
-			DisplayName:            "Gemini 4 Argon",
-			DefaultReasoningEffort: "high",
-			SupportedEfforts:       []string{"low", "medium", "high"},
-			InputModalities:        []string{"text", "image"},
-		},
-		{
-			ID:                     "gemini-4-hydrogen",
-			Model:                  "gemini-4-hydrogen",
-			DisplayName:            "Gemini 4 Hydrogen",
-			DefaultReasoningEffort: "medium",
-			SupportedEfforts:       []string{"low", "medium", "high"},
-			InputModalities:        []string{"text", "image"},
-		},
-		{
-			ID:                     "gemini-3.8-flash",
-			Model:                  "gemini-3.8-flash",
-			DisplayName:            "Gemini 3.8 Flash",
-			DefaultReasoningEffort: "medium",
-			SupportedEfforts:       []string{"low", "medium", "high"},
-			InputModalities:        []string{"text", "image"},
-		},
-		{
-			ID:              "claude-opus-5-5",
-			Model:           "claude-opus-5-5",
-			DisplayName:     "Claude Opus 5.5",
-			InputModalities: []string{"text", "image"},
-		},
-		{
-			ID:              "claude-sonnet-4-6",
-			Model:           "claude-sonnet-4-6",
-			DisplayName:     "Claude Sonnet 4.6",
-			InputModalities: []string{"text", "image"},
-		},
-	}
+	return nil
 }
 
 func (a *app) modelsForEngine(serverID, engine string) []agentsvc.ModelOption {
@@ -207,7 +162,7 @@ func (a *app) defaultEffortForEngineModel(serverID, engine, modelID string) stri
 		}
 		return ""
 	}
-	return "medium"
+	return ""
 }
 
 func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []selectOption {
@@ -949,7 +904,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 
 		needsKey := form.authMethod == agentsvc.AntigravityAuthGeminiAPIKey || form.authMethod == agentsvc.AntigravityAuthAgentPlatform
 		needsGCP := form.authMethod == agentsvc.AntigravityAuthOAuthBusiness || form.authMethod == agentsvc.AntigravityAuthAgentPlatform
-		needsLoc := form.authMethod == agentsvc.AntigravityAuthAgentPlatform
+		needsLoc := needsGCP
 
 		if needsKey {
 			settingsRule(c, p)

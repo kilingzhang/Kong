@@ -200,6 +200,9 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	if !hasMem || mem.Engine != agentsvc.EngineAntigravity || mem.Model != "gemini-4-carbon" {
 		t.Fatalf("expected 1-click cross-agent favorite to set antigravity + gemini-4-carbon, got (%+v, %v)", mem, hasMem)
 	}
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess()); !ok {
+		t.Fatalf("expected Full access after switching a new session to Antigravity, texts=%v", tt.Texts())
+	}
 	maybeWriteRenderSnapshot(t, "agy-model-picker-dark.png", tt)
 
 	// 6. Re-drill into Stage 2: since favorites exist, it automatically opens directly on ★ Favorites!

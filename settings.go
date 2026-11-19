@@ -730,6 +730,7 @@ func (a *app) renderSettingsOverlays(c *ui.Context, p uiPalette) {
 	}
 	a.codexBinaryConfirmation(c, p)
 	a.antigravityBinaryConfirmation(c, p)
+	a.externalCLIUninstallConfirmation(c, p)
 	a.settingsResetConfirmation(c, p)
 	a.archiveDeleteConfirmation(c, p)
 	a.renderThemeEditorDialog(c)

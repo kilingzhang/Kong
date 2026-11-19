@@ -1,0 +1,122 @@
+package main
+
+import (
+	"github.com/egoist/mygo/ui"
+
+	"kong/locales"
+)
+
+var sidebarMachineIcon = iconRef{
+	symbol: "desktopcomputer",
+	svg: ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">` +
+			`<rect x="1.5" y="2" width="13" height="9" rx="1.5"/><path d="M8 11v3m-3 0h6"/>` +
+			`</svg>`,
+	)),
+}
+
+func (a *app) renderSidebarMachineScope(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages) {
+	surf := a.agentSurfaces(t, p)
+	value := tx.SidebarAllMachines()
+	tone := tones.Secondary
+	if sid := a.agent.machineFilterID; sid != "" {
+		value = a.serverLabel(sid)
+		tone = p.Accent
+	}
+	btn := ui.ButtonBase(c.Key("sidebar-machine-scope")).FillWidth().Height(workspaceControlSize(c, 30)).
+		Shrink(0).Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
+		Label(tx.SidebarMachineScope(value))
+	switch {
+	case btn.Pressed():
+		btn.Background(p.Pressed)
+	case btn.Hovered():
+		btn.Background(surf.RowHover)
+	default:
+		btn.Background(p.Text.Alpha(0.045))
+	}
+	btn.Children(func() {
+		sidebarMachineIcon.standardView(c, tone).Shrink(0)
+		ui.Text(c, tx.SidebarMachine()).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).SingleLine().Shrink(0)
+		ui.Text(c, value).FontSize(max(12, m.FontSize-0.5)).TextColor(tone).
+			Grow(1).MinWidth(0).TextAlign(ui.End).SingleLine().Ellipsis("…")
+		renderAgentDisclosureChevron(c, 10, 0.75, 0, tones.Tertiary)
+	})
+	btn.OnClick(func() { a.agent.machineFilterPicking = true })
+}
+
+func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages) {
+	surf := a.agentSurfaces(t, p)
+	returnToProjects := func() {
+		a.agent.machineFilterPicking = false
+		a.agent.projectFilterPendingFocus = true
+	}
+	back := ui.ButtonBase(c.Key("sidebar-machine-back")).FillWidth().Height(workspaceControlSize(c, 30)).
+		Shrink(0).Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).
+		Label(tx.NavBack()).AutoFocus()
+	if back.Pressed() {
+		back.Background(p.Pressed)
+	} else if back.Hovered() {
+		back.Background(surf.RowHover)
+	}
+	back.Children(func() {
+		navBackIcon.standardView(c, tones.Secondary).Shrink(0)
+		ui.Text(c, tx.SidebarMachines()).FontSize(max(12, m.FontSize-0.5)).FontWeight(600).TextColor(p.Text).SingleLine()
+	})
+	back.OnClick(returnToProjects)
+
+	ui.Box(c).Height(1).FillWidth().Margin(2, 2).Background(surf.PopoverBorder)
+	ui.Scroll(c.Key("sidebar-machine-scroll")).Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).Gap(2).Children(func() {
+			option := func(id, name, status string) {
+				selected := a.agent.machineFilterID == id
+				btn := ui.ButtonBase(c.Key("sidebar-machine-"+id)).FillWidth().Height(workspaceControlSize(c, 30)).
+					Radius(7).Padding(0, 8).Gap(8).AlignItems(ui.Center).Justify(ui.Start).Label(name).AccessSelected(selected)
+				switch {
+				case btn.Pressed():
+					btn.Background(p.Pressed)
+				case selected:
+					btn.Background(surf.RowSelected)
+				case btn.Hovered():
+					btn.Background(surf.RowHover)
+				}
+				btn.Children(func() {
+					sidebarMachineIcon.standardView(c, tones.Secondary).Shrink(0)
+					ui.Text(c, name).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
+						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					if status != "" {
+						ui.Text(c, status).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+					}
+					ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
+						if selected {
+							agentCheckIcon.standardView(c, p.Accent)
+						}
+					})
+				})
+				btn.OnClick(func() {
+					if !selected {
+						a.agent.resetProjectFilterSearch()
+					}
+					a.agentSelectMachineFilter(id)
+					returnToProjects()
+				})
+			}
+			option("", tx.SidebarAllMachines(), "")
+			if a.isDesktopPlatform() {
+				option(localServerID, tx.HostLocalLabel(), "")
+			}
+			for _, rec := range a.remoteHostsSnapshot() {
+				conn, _ := a.remoteConnSnapshot(rec.ID)
+				status := ""
+				switch {
+				case rec.Disabled:
+					status = tx.RemoteStatusDisabled()
+				case conn.connecting:
+					status = tx.SidebarConnecting()
+				case !conn.connected:
+					status = tx.RemoteStatusOffline()
+				}
+				option(rec.ID, a.serverLabel(rec.ID), status)
+			}
+		})
+	})
+}

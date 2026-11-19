@@ -962,6 +962,10 @@ func (s *Service) materializeInlineImage(sessionID, source, itemID, rawResult st
 	if !ok {
 		return "", false
 	}
+	return s.storeSessionMedia(sessionID, source, itemID, ext, data)
+}
+
+func (s *Service) storeSessionMedia(sessionID, source, itemID, ext string, data []byte) (string, bool) {
 	baseDir := s.stateDir
 	if baseDir == "" {
 		baseDir = os.TempDir()

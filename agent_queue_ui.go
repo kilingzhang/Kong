@@ -782,9 +782,9 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 	}()
 }
 
-func agentQueuedTurnLabel(qt agentsvc.QueuedTurn) string {
-	if citations := collectAssistantCitations(qt.Prompt); len(citations) > 0 {
-		return assistantCitationLabel(citations[0].citation)
+func (a *app) agentQueuedTurnLabel(tx locales.Messages, qt agentsvc.QueuedTurn) string {
+	if refs := collectAgentPromptReferences(qt.Prompt); len(refs) > 0 {
+		return a.agentPromptReferenceLabel(tx, refs[0])
 	}
 	trimmed := strings.TrimSpace(qt.Prompt)
 	if trimmed != "" {
@@ -985,7 +985,7 @@ func (a *app) renderAgentQueuedTurnsDeckBody(
 							if reorderable {
 								message.Drag(agentQueueDrag{blk.ID, sessionID, item.ID}).
 									Cursor(ui.CursorGrab).Tooltip(tx.AgentQueueReorderTooltip()).
-									Focusable().FocusRing(true).Label(agentQueuedTurnLabel(item))
+									Focusable().FocusRing(true).Label(a.agentQueuedTurnLabel(tx, item))
 								if message.Dragging() {
 									message.Cursor(ui.CursorGrabbing).Opacity(0.38).Background(surf.SegmentTrackBg)
 								} else if message.Hovered() || message.FocusVisible() {
@@ -1017,10 +1017,10 @@ func (a *app) renderAgentQueuedTurnsDeckBody(
 									})
 								}
 								body := ui.Box(c.Key("queued-message-body")).Grow(1).MinWidth(0)
-								a.renderAgentUserMessageBody(c, body, tones, p, tx, nil, blk.ID, projectRoot, &agentRenderItem{
+								a.renderAgentUserMessageBody(c, body, tones, p, tx, nil, a.agentMessageLocation(blk.ID, projectRoot), &agentRenderItem{
 									uiKey: messageKey, Text: item.Prompt, Attachments: item.Attachments,
 									Media: item.Media, Skills: item.Skills, Mentions: item.Mentions,
-								})
+								}, false)
 							})
 
 							if running {

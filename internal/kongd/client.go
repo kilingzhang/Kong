@@ -40,6 +40,7 @@ type ClientOptions struct {
 	Headers         http.Header
 	TLSConfig       *tls.Config
 	CustomDial      func(ctx context.Context) (net.Conn, error)
+	P2PDial         func(ctx context.Context) (P2PDialResult, error)
 	ClientLabel     string
 	ClientKind      string // "app", "cli", "agent"
 	Actions         []string
@@ -64,6 +65,7 @@ type Client struct {
 	opts     ClientOptions
 
 	clientSSHClientState
+	clientP2PState
 
 	mu             sync.Mutex
 	ws             *WSConn
@@ -206,6 +208,12 @@ func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 		cfg := tlsConfigForEndpoint(tlsCfg, tlsFP, u.Hostname())
 		td := &tls.Dialer{NetDialer: dialer, Config: cfg}
 		return td.DialContext(ctx, "tcp", addr)
+
+	case strings.HasPrefix(ep, "quic://"):
+		return c.dialQUICEndpoint(ctx, ep, tlsCfg, tlsFP)
+
+	case strings.HasPrefix(ep, "p2p://"):
+		return c.dialP2PEndpoint(ctx)
 
 	case strings.HasPrefix(ep, "ssh://"):
 		return c.dialSSH(ctx, dialer)
@@ -702,6 +710,7 @@ func (c *Client) Close(_ context.Context) {
 		_ = ws.CloseWithStatus(WSCloseNormal, "")
 	}
 	c.closeSSH()
+	c.closeP2P()
 }
 
 func (c *Client) SimulateAbnormalDrop() {

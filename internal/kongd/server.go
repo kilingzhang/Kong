@@ -214,6 +214,8 @@ type Server struct {
 	network         NetworkStatus
 	tailnet         tailnetBackend
 	direct          *directListenerService
+	p2p             *p2pListenerService
+	relay           *relayClientManager
 	mdns            *mdnsResponder
 	pairing         *pairingService
 	commandResults  map[string]CommandResult
@@ -403,12 +405,15 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	s.registerHostMethods()
 	s.registerFSMethods()
 	s.registerSSHMethods()
+	s.registerP2PMethods()
 	s.network.State = "disabled"
 	directSvc, tlsFP, err := newDirectListenerService(s)
 	if err != nil {
 		return nil, err
 	}
 	s.direct = directSvc
+	s.p2p = newP2PListenerService(s, directSvc.cert, tlsFP)
+	s.relay = newRelayClientManager(s)
 	s.network.TLSFingerprint = tlsFP
 	s.tailnet = newTailnetService(s)
 	s.pairing = newPairingService(s.cfg.ServerDir())
@@ -755,6 +760,8 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	defer s.direct.Close()
+	defer s.relay.Close()
+	defer s.p2p.Close()
 	defer s.closeMDNS()
 	defer s.tailnet.Close()
 	s.reconcileDirectAndAddresses()

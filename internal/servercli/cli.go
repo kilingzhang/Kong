@@ -61,7 +61,7 @@ func parseLeadingGlobalFlags(args []string) (cliTarget, []string, bool) {
 
 func isCLIGroup(cmd string) bool {
 	switch cmd {
-	case "server", "api", "plugin", "hosts", "login-server", "inspect", "creation", "update", "state", "__internal":
+	case "server", "api", "plugin", "hosts", "login-server", "relay", "inspect", "creation", "update", "state", "__internal":
 		return true
 	default:
 		return false
@@ -103,6 +103,8 @@ func Run(args []string) (bool, int) {
 		return true, dispatchHostsGroup(target, rest[1:])
 	case "login-server":
 		return true, runLoginServerCommand(rest[1:])
+	case "relay":
+		return true, dispatchRelayGroup(rest[1:])
 	case "update":
 		return true, dispatchUpdateGroup(rest[1:])
 	case "state":

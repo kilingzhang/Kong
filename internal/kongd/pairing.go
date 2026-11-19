@@ -354,7 +354,17 @@ func (s *Server) currentHostCardLocked() HostCard {
 			endpoints = appendUniqueString(endpoints, a)
 		}
 	}
+	for _, a := range s.network.PublicAddresses {
+		if a = strings.TrimSpace(a); a != "" {
+			endpoints = appendUniqueString(endpoints, a)
+		}
+	}
 	for _, a := range s.network.TailscaleAddresses {
+		if a = strings.TrimSpace(a); a != "" {
+			endpoints = appendUniqueString(endpoints, a)
+		}
+	}
+	for _, a := range s.network.P2PAddresses {
 		if a = strings.TrimSpace(a); a != "" {
 			endpoints = appendUniqueString(endpoints, a)
 		}
@@ -586,8 +596,22 @@ func (s *Server) handlePairExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := strings.TrimSpace(req.Token)
+	usedPIN := false
 	if secret == "" {
 		secret = strings.TrimSpace(req.PIN)
+		usedPIN = true
+	}
+	if baseP, ok := r.Context().Value(ctxKeyPrincipal{}).(Principal); ok {
+		if baseP.Transport == "p2p" || baseP.Transport == "relay" {
+			// Disallow short 6-digit PIN redemption over public P2P/relay transports
+			// (whether passed in "pin" or smuggled in "token").
+			if usedPIN || len(secret) < 32 {
+				writeJSON(w, 403, map[string]string{
+					"error": "6-digit PIN pairing is restricted to local networks; use a full pairing token or iCloud Auto-Mesh over P2P/relay.",
+				})
+				return
+			}
+		}
 	}
 	token, summary, err := s.pairing.exchangeSummary(secret, req.Label)
 	if err != nil {

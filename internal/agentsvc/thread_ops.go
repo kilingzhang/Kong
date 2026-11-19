@@ -367,6 +367,7 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 }
 
 func (s *Service) finishSessionRewind(ctx context.Context, sess Session, th protocol.Thread) (HydrateResult, error) {
+	s.firstMessages.invalidate(sess.ID)
 	s.cancelPendingRequestsForSession(sess.ID, "cancelled")
 	s.clearActiveTurn(sess.ID)
 	s.clearSessionRuntimeMeta(sess.ID)
@@ -451,6 +452,7 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	if err != nil {
 		return IndexSnapshot{}, err
 	}
+	s.firstMessages.invalidate(sessionID)
 	if sess.EffectiveEngine() == EngineAntigravity {
 		s.deleteAntigravitySessionHistory(sess)
 	} else if tid := sess.ActiveNativeThreadID(); tid != "" {

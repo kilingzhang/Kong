@@ -591,11 +591,17 @@ func TestAgentSidebarCollapseContextMenuRenameAndArchive(t *testing.T) {
 	a.bindActivePaneToSession(sess.ID)
 	tt.Frame()
 
-	// Collapsing Working shelf animates out child sessions monotonically downward and expands back.
+	// Working starts collapsed and its rows remain visible during the close animation.
 	a.setAgentSessionStatus(sess2.ID, "running", "")
 	tt.Frame()
-	if !tt.HasText(a.msg().SidebarWorkingShelf()) || !tt.HasText("Sibling Talk") {
-		t.Fatal("expected Working shelf with running Sibling Talk")
+	if !tt.HasText(a.msg().SidebarWorkingShelf()) || tt.HasText("Sibling Talk") {
+		t.Fatal("expected Working header with the running session hidden by default")
+	}
+	click(t, tt, a.msg().SidebarWorkingShelf())
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("Sibling Talk") {
+		t.Fatal("expected Working to reveal the running session")
 	}
 	click(t, tt, a.msg().SidebarWorkingShelf())
 	tt.Advance(60 * time.Millisecond)
@@ -669,15 +675,16 @@ func TestAgentSidebarCollapseContextMenuRenameAndArchive(t *testing.T) {
 	tt.CloseMenu()
 	tt.Frame()
 
-	// Right-click session -> Rename… -> Cancel exits cleanly -> Rename… -> Save commits.
+	// Blurring an unmodified title exits the editor. Blurring a changed
+	// title persists it through the server.
 	rightClickSidebarSession("Initial Talk")
 	if err := tt.ChooseMenuItem("Rename…"); err != nil {
 		t.Fatalf("ChooseMenuItem Rename… failed: %v", err)
 	}
 	tt.Frame()
-	click(t, tt, "Cancel")
-	if !tt.HasText("Initial Talk") || tt.HasText("Save") {
-		t.Fatal("expected Cancel to exit inline rename without changing title")
+	click(t, tt, a.msg().SidebarSearchLabel())
+	if _, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentRenamePlaceholder()); ok || !tt.HasText("Initial Talk") {
+		t.Fatal("expected blur to close the unchanged editor")
 	}
 
 	rightClickSidebarSession("Initial Talk")
@@ -688,9 +695,9 @@ func TestAgentSidebarCollapseContextMenuRenameAndArchive(t *testing.T) {
 	if inInfo, ok := tt.AccessByRole(ui.RoleTextField, a.msg().AgentRenamePlaceholder()); !ok || inInfo.Bounds.W < 40 {
 		t.Fatalf("inline rename TextField too narrow or missing: ok=%v bounds=%+v", ok, inInfo.Bounds)
 	}
-	a.agent.renameDraft = "Refined Title"
-	tt.Frame()
-	click(t, tt, "Save")
+	tt.Key(ui.Super, ui.KeyA)
+	tt.Type("Refined Title")
+	click(t, tt, a.msg().SidebarSearchLabel())
 	h.pump(a, tt)
 	if !tt.HasText("Refined Title") {
 		t.Fatal("expected renamed session title in sidebar")
@@ -1930,9 +1937,9 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 		if sb.Y <= recentsHdr.Y {
 			t.Fatalf("layout=%d expected session below Recents shelf (sessY=%.1f <= recentsY=%.1f)", layout, sb.Y, recentsHdr.Y)
 		}
-		wantSessH := max(float32(48), rowH+18)
+		wantSessH := max(float32(78), rowH+48)
 		if sb.H != wantSessH {
-			t.Fatalf("layout=%d expected 2-line card height %.1f, got %.1f", layout, wantSessH, sb.H)
+			t.Fatalf("layout=%d expected T3 three-line card height %.1f, got %.1f", layout, wantSessH, sb.H)
 		}
 		if !sidebarSessBtns[0].Checked {
 			t.Fatalf("layout=%d expected active session button Checked=true (AccessSelected), got %+v", layout, sidebarSessBtns[0])
@@ -2123,6 +2130,7 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 
 	// 5. Working shelf disclosure collapse/expand across Snappy, Natural, MotionOff, and ReduceMotion.
 	a.setAgentSessionStatus(s2.ID, "running", "")
+	a.agent.workingExpanded = true
 	tt.Frame()
 	hasSidebarSession := func(name string) bool {
 		for _, info := range tt.AccessAll() {
@@ -3010,7 +3018,7 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	// The live group sits at the very bottom, so the pinned flag may re-engage
 	// after the collapse clamps the scroll; the header must not move upward.
 
-	// 5. Sidebar Working shelf disclosure collapses and re-expands strictly downward with fixed header and monotonic Recents offset.
+	// 5. The bottom-aligned Working drawer expands upward while Recents stays put.
 	runSess, runSnap, err := h.svc.CreateSession(projBeta.ID, "Active Build", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -3019,51 +3027,45 @@ func TestAgentDisclosuresExpandDownwardKeepingOriginFixed(t *testing.T) {
 	a.setAgentSessionStatus(runSess.ID, "running", "")
 	tt.Frame()
 
-	workHdr, ok := tt.AccessByRole(ui.RoleButton, a.msg().SidebarWorkingShelf())
-	if !ok {
-		t.Fatal("missing Working shelf button")
+	workingY := func() float32 {
+		t.Helper()
+		hdr, ok := tt.AccessByRole(ui.RoleButton, a.msg().SidebarWorkingShelf())
+		if !ok {
+			t.Fatal("missing Working drawer button")
+		}
+		return hdr.Bounds.Y
 	}
-	recentsInit, ok := tt.Find(a.msg().SidebarRecentsShelf())
-	if !ok {
-		t.Fatal("missing Recents shelf header")
+	recentsY := func() float32 {
+		t.Helper()
+		hdr, ok := tt.Find(a.msg().SidebarRecentsShelf())
+		if !ok {
+			t.Fatal("missing Recents shelf header")
+		}
+		return hdr.Y
 	}
-	wBeforeY := workHdr.Bounds.Y
-	rInitY := recentsInit.Y
+	collapsedY, initialRecentsY := workingY(), recentsY()
+	if collapsedY <= initialRecentsY {
+		t.Fatal("Working must appear below Recents")
+	}
 
-	click(t, tt, a.msg().SidebarWorkingShelf())
-	prevR := rInitY
-	for i := range 16 {
-		tt.Advance(16 * time.Millisecond)
-		tt.Frame()
-		wNow, _ := tt.AccessByRole(ui.RoleButton, a.msg().SidebarWorkingShelf())
-		rNow, _ := tt.Find(a.msg().SidebarRecentsShelf())
-		if math.Abs(float64(wNow.Bounds.Y-wBeforeY)) > 0.5 {
-			t.Fatalf("sidebar collapse frame %d: Working Y shifted %.1f -> %.1f", i, wBeforeY, wNow.Bounds.Y)
+	for _, opening := range []bool{true, false} {
+		lastY := workingY()
+		click(t, tt, a.msg().SidebarWorkingShelf())
+		for i := range 20 {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+			gotY := workingY()
+			if math.Abs(float64(recentsY()-initialRecentsY)) > 0.5 {
+				t.Fatalf("frame %d: Working disclosure shifted Recents", i)
+			}
+			if opening && gotY > lastY+0.5 || !opening && gotY < lastY-0.5 {
+				t.Fatalf("frame %d: Working moved in the wrong direction from %.1f to %.1f", i, lastY, gotY)
+			}
+			lastY = gotY
 		}
-		if rNow.Y > prevR+0.1 {
-			t.Fatalf("sidebar collapse frame %d: Recents jumped downward %.1f -> %.1f", i, prevR, rNow.Y)
+		if opening && lastY >= collapsedY-20 || !opening && math.Abs(float64(lastY-collapsedY)) > 0.5 {
+			t.Fatalf("unexpected Working drawer position %.1f, collapsed at %.1f", lastY, collapsedY)
 		}
-		prevR = rNow.Y
-	}
-	rCollapsedY := prevR
-
-	click(t, tt, a.msg().SidebarWorkingShelf())
-	prevR = rCollapsedY
-	for i := range 16 {
-		tt.Advance(16 * time.Millisecond)
-		tt.Frame()
-		wNow, _ := tt.AccessByRole(ui.RoleButton, a.msg().SidebarWorkingShelf())
-		rNow, _ := tt.Find(a.msg().SidebarRecentsShelf())
-		if math.Abs(float64(wNow.Bounds.Y-wBeforeY)) > 0.5 {
-			t.Fatalf("sidebar expand frame %d: Working Y shifted %.1f -> %.1f", i, wBeforeY, wNow.Bounds.Y)
-		}
-		if rNow.Y < prevR-0.1 {
-			t.Fatalf("sidebar expand frame %d: Recents moved upward %.1f -> %.1f", i, prevR, rNow.Y)
-		}
-		prevR = rNow.Y
-	}
-	if prevR <= rCollapsedY+20 {
-		t.Fatalf("expected Recents to move downward monotonically on expand: collapsed=%.1f final=%.1f", rCollapsedY, prevR)
 	}
 }
 
@@ -3286,13 +3288,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatal("expected project switch to preserve draft and restore Kong-Repo selector & git metadata")
 	}
 
-	// 4. Verify Workspace write <-> Full access popup selection, clear draft to retype via input, and auto-create session on Send.
-	click(t, tt, "Full access")
-	tt.Frame()
-	chooseOption("Workspace write")
-	click(t, tt, "Workspace write")
-	tt.Frame()
-	chooseOption("Full access")
+	// 4. Send the first message without changing the default access mode.
 	if !tt.HasText("Full access") {
 		t.Fatal("expected Full access shown in sandbox trigger")
 	}
@@ -3356,12 +3352,13 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	tt.SetSize(720, 480)
 	tt.Frame()
 
-	for _, want := range []string{a.msg().AgentEmptySessionReady(), "Plain-Docs", "完全访问"} {
+	fullAccess := a.msg().AgentSandboxFullAccess()
+	for _, want := range []string{a.msg().AgentEmptySessionReady(), "Plain-Docs", fullAccess} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected zh-Hans New Session text %q", want)
 		}
 	}
-	for _, bounded := range []string{"完全访问", "发送"} {
+	for _, bounded := range []string{fullAccess, "发送"} {
 		r, found := tt.Find(bounded)
 		if !found || r.W <= 0 || r.X < 0 || r.X+r.W > 720 || r.Y < 0 || r.Y+r.H > 480 {
 			t.Fatalf("720x480 element %q out of bounds or missing: found=%v rect=%+v", bounded, found, r)
@@ -3371,7 +3368,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 		t.Fatalf("720x480 bottom project selector out of bounds or missing: ok=%v bounds=%+v", ok, pInfo.Bounds)
 	}
 
-	click(t, tt, "完全访问")
+	click(t, tt, fullAccess)
 	tt.Frame()
 	chooseOption("只读访问")
 	pv = a.agent.ensurePaneView(blkID)
@@ -4337,8 +4334,13 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 			if math.Abs(float64(fcJump2Dbg.Bounds.Y-fcStickyY)) > 1.5 {
 				t.Fatalf("expected preceding Jump to file 2/3 sticky-pinned near Y=%.1f when gap=%.1f, got=%+v", fcStickyY, gap, fcJump2Dbg.Bounds)
 			}
-		} else if j2UnclippedY := fcJump2Dbg.Bounds.Y + fcJump2Dbg.Bounds.H - fcJump3.Bounds.H; math.Abs(float64((fcJump3.Bounds.Y-j2UnclippedY)-27.0)) > 1.5 {
-			t.Fatalf("expected active push-off spacing ~27pt between 2/3 and 3/3 (gap=%.1f), got j2=%+v j3=%+v", gap, fcJump2Dbg.Bounds, fcJump3.Bounds)
+		} else {
+			// The top of the outgoing button may be clipped during push-off.
+			visibleGap := fcJump3.Bounds.Y - (fcJump2Dbg.Bounds.Y + fcJump2Dbg.Bounds.H)
+			wantGap := 27 - fcJump3.Bounds.H
+			if fcJump2Dbg.Bounds.H <= 0 || math.Abs(float64(visibleGap-wantGap)) > 1.5 {
+				t.Fatalf("expected visible push-off gap %.1fpt, got %.1fpt (j2=%+v j3=%+v)", wantGap, visibleGap, fcJump2Dbg.Bounds, fcJump3.Bounds)
+			}
 		}
 	}
 	clickBtn("Edited 3 files")
@@ -4723,10 +4725,10 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 
 	findMonogramChip := func(cardRect ui.Rect) ui.Rect {
 		return ui.Rect{
-			X: cardRect.X + 9,
-			Y: cardRect.Y + (cardRect.H-22)/2,
-			W: 22,
-			H: 22,
+			X: cardRect.X + 10,
+			Y: cardRect.Y + 9,
+			W: 16,
+			H: 16,
 		}
 	}
 
@@ -4763,9 +4765,9 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 		return minX, minY, maxX, maxY, maxX >= minX && maxY >= minY
 	}
 
-	// 1. Default SidebarText=13: verify 2-line session card height, 22x22 monogram chip ink, and alignment in Left & Right layouts.
+	// 1. Default SidebarText=13: verify T3 three-line session card height, 16x16 monogram chip ink, and alignment in Left & Right layouts.
 	wantRowH := uiMetrics(false).RowHeight
-	wantSessH := max(float32(48), wantRowH+18)
+	wantSessH := max(float32(78), wantRowH+48)
 	for _, layout := range []int{1, 2} {
 		a.prefs.Interface.Layout = layout
 		tt.Move(600, 300)
@@ -4777,13 +4779,13 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 			t.Fatalf("layout=%d session card height = %.1f, want %.1f", layout, s2Rect.H, wantSessH)
 		}
 		if math.Abs(float64(s2Rect.X-s1Rect.X)) > 0.5 {
-			t.Fatalf("layout=%d expected aligned 2-line session cards (s1X=%.1f s2X=%.1f)", layout, s1Rect.X, s2Rect.X)
+			t.Fatalf("layout=%d expected aligned three-line session cards (s1X=%.1f s2X=%.1f)", layout, s1Rect.X, s2Rect.X)
 		}
 
 		activeChipRect := findMonogramChip(s1Rect)
 		aMinX, aMinY, aMaxX, aMaxY, okActiveChip := inkBoundsInRect(activeChipRect, int(s1Rect.X+s1Rect.W-8), int(s1Rect.Y+2))
-		if !okActiveChip || (aMaxX-aMinX+1) < 16 || (aMaxY-aMinY+1) < 16 {
-			t.Fatalf("layout=%d active monogram chip box ink too small (%dx%d ok=%v), want >=16x16", layout, aMaxX-aMinX+1, aMaxY-aMinY+1, okActiveChip)
+		if !okActiveChip || (aMaxX-aMinX+1) < 14 || (aMaxY-aMinY+1) < 14 {
+			t.Fatalf("layout=%d active monogram chip box ink too small (%dx%d ok=%v), want >=14x14", layout, aMaxX-aMinX+1, aMaxY-aMinY+1, okActiveChip)
 		}
 		chipRect := findMonogramChip(s2Rect)
 		bgX, bgY := int(s2Rect.X+s2Rect.W-8), int(s2Rect.Y+2)
@@ -4796,13 +4798,13 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 		}
 
 		sessTitleScan := ui.Rect{
-			X: s2Rect.X + 9 + 22 + 8 - 1,
-			Y: s2Rect.Y + 4,
-			W: (s2Rect.X + s2Rect.W - 8) - (s2Rect.X + 9 + 22 + 7),
+			X: s2Rect.X + 10,
+			Y: s2Rect.Y + 29,
+			W: (s2Rect.X + s2Rect.W - 8) - (s2Rect.X + 10),
 			H: 20,
 		}
 		s1TitleScan := sessTitleScan
-		s1TitleScan.Y = s1Rect.Y + 4
+		s1TitleScan.Y = s1Rect.Y + 29
 		s1TitleX, _, _, _, ok1 := inkBoundsInRect(s1TitleScan, int(s1Rect.X+s1Rect.W-8), int(s1Rect.Y+2))
 		s2TitleX, _, _, _, ok2 := inkBoundsInRect(sessTitleScan, bgX, bgY)
 		if !ok1 || !ok2 {
@@ -4818,12 +4820,13 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	a.prefs.Interface.SidebarText = 20
 	tt.Frame()
 	s2Large := findSidebarBtn("New Thread", 1, 1100)
-	if s2Large.H != 55 {
-		t.Fatalf("SidebarText=20 expected 2-line session card height 55 (37+18), got %.1f", s2Large.H)
+	if wantLarge := max(float32(78), uiMetrics(false).RowHeight+48); s2Large.H != wantLarge {
+		t.Fatalf("SidebarText=20 expected three-line session card height %.1f, got %.1f", wantLarge, s2Large.H)
 	}
 	if s2Large.X+s2Large.W > a.sidebarWidth+1 {
 		t.Fatalf("SidebarText=20 card=%+v overflowed sidebar=%.1f", s2Large, a.sidebarWidth)
 	}
+	saveSnapshot(t, tt, "sidebar-session-card-text-20")
 	a.prefs.Interface.SidebarText = 13
 
 	// 3. Working shelf disclosure collapse/expand across Snappy, Natural, MotionOff, and ReduceMotion.
@@ -4837,6 +4840,7 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 			break
 		}
 	}
+	a.agent.workingExpanded = true
 	tt.Move(600, 300)
 	tt.Frame()
 
@@ -4884,6 +4888,23 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	click(t, tt, a.msg().SidebarWorkingShelf())
 	if !tt.HasText("New Thread") {
 		t.Fatal("ReduceMotion expected immediate expand on click")
+	}
+}
+
+func revealAgentTimelineControl(t *testing.T, tt *testpreview.Tester, pv *agentPaneView, label string, height float32) ui.Rect {
+	t.Helper()
+	pv.pinnedBottom = false
+	for offset := float32(0); ; offset += 100 {
+		pv.scroll.Y = min(offset, pv.scroll.MaxY)
+		tt.Frame()
+		for _, info := range tt.AccessAll() {
+			if info.Name == label && info.Bounds.W > 0 && info.Bounds.H >= height-0.5 {
+				return info.Bounds
+			}
+		}
+		if offset >= pv.scroll.MaxY {
+			t.Fatalf("could not reveal %q at its expected height %.1f in the timeline", label, height)
+		}
 	}
 }
 
@@ -5126,14 +5147,19 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
-	verifyChatGeometry := func() {
+	verifyChatChrome := func() {
 		t.Helper()
 		cur := a.msg()
 		assertSidebarToggleInk(t)
-		assertExactAll(t, cur.AgentCopyMessage(), 0, 22)
-		assertExactAll(t, cur.AgentCopyDiff(), 22, 22)
 		assertExactAll(t, cur.AgentSend(), 30, 30)
 		assertExactAll(t, cur.AgentModelDefault()+" · "+cur.AgentEffortMedium(), 0, 26)
+	}
+	verifyChatGeometry := func() {
+		t.Helper()
+		cur := a.msg()
+		verifyChatChrome()
+		assertExactAll(t, cur.AgentCopyMessage(), 0, 22)
+		assertExactAll(t, cur.AgentCopyDiff(), 22, 22)
 		step := findLabelContaining("go test")
 		wantStepH := float64(a.agentChatRowMinHeight())
 		if math.Abs(float64(step.Bounds.H)-wantStepH) > 0.5 {
@@ -5165,19 +5191,26 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	a.applyAgentIndex(snap)
 	tt.Frame()
 
-	// Compact 720x480 window geometry check (scroll bottom to verify assistant action bar, then back to top for trace steps).
+	// Compact 720x480 window geometry check.
+	stepLabel := findLabelContaining("go test").Name
 	tt.SetSize(720, 480)
 	tt.Frame()
-	pv720 := a.agent.ensurePaneView(blkID)
-	pv720.scroll.Y = math.MaxFloat32
-	tt.Frame()
-	assertExactAll(t, a.msg().AgentCopyMessage(), 0, 22)
-	pv720.scroll.Y = 0
-	tt.Frame()
-	assertSidebarToggleInk(t)
-	assertExactAll(t, a.msg().AgentCopyDiff(), 22, 22)
-	assertExactAll(t, a.msg().AgentSend(), 30, 30)
-	assertExactAll(t, a.msg().AgentModelDefault()+" · "+a.msg().AgentEffortMedium(), 0, 26)
+	verifyChatChrome()
+	pv := a.agent.ensurePaneView(blkID)
+	for _, control := range []struct {
+		label         string
+		width, height float32
+	}{
+		{a.msg().AgentCopyMessage(), 0, 22},
+		{a.msg().AgentCopyDiff(), 22, 22},
+		{stepLabel, 0, a.agentChatRowMinHeight()},
+	} {
+		bounds := revealAgentTimelineControl(t, tt, pv, control.label, control.height)
+		if math.Abs(float64(bounds.H-control.height)) > 0.5 ||
+			(control.width > 0 && math.Abs(float64(bounds.W-control.width)) > 0.5) {
+			t.Fatalf("720x480 control %q expected W=%.1f (0 means any) H=%.1f, got %+v", control.label, control.width, control.height, bounds)
+		}
+	}
 	// The compact header keeps only the drawer toggle; pane actions such as
 	// splitting live in the pane header, which is hidden at this size.
 	for _, label := range []string{a.msg().ShowSidebar(), a.msg().AgentSend()} {
@@ -5707,7 +5740,7 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 	})
 }
 
-func TestAgentSessionRowHoverHasNoInlineSettleChip(t *testing.T) {
+func TestAgentSessionRowHoverShowsInlineSettleAction(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -5735,19 +5768,19 @@ func TestAgentSessionRowHoverHasNoInlineSettleChip(t *testing.T) {
 	}
 	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
 	tt.Frame()
-	for _, info := range tt.AccessAll() {
-		if info.Role != ui.RoleButton {
-			continue
-		}
-		if info.Name == a.msg().AgentSettleSession() || info.Name == a.msg().AgentReopenSession() {
-			t.Fatalf("session row hover must not expose an inline settle chip, got %+v", info)
-		}
+	action, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSettleSession())
+	if !ok || action.Offscreen {
+		t.Fatal("session row hover should expose the T3 Settle action")
+	}
+	if action.Bounds.X < rect.X || action.Bounds.X+action.Bounds.W > rect.X+rect.W ||
+		action.Bounds.Y < rect.Y || action.Bounds.Y+action.Bounds.H > rect.Y+30 {
+		t.Fatalf("Settle action should stay in the card's top-right slot: row=%+v action=%+v", rect, action.Bounds)
 	}
 	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		f, err := os.Create(filepath.Join(dir, "session-row-hover-no-settle.png"))
+		f, err := os.Create(filepath.Join(dir, "session-row-hover-settle.png"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -6424,9 +6457,9 @@ func TestAgentWebSearchAndToolCardMarkdownRendering(t *testing.T) {
 	winW, winH = 720, 480
 	tt.SetSize(winW, winH)
 	tt.Frame()
-	info := scrollAndFind("收起")
-	if info.Bounds.X < 0 || info.Bounds.X+info.Bounds.W > 720 || info.Bounds.H <= 0 {
-		t.Fatalf("narrow 720x480 WebSearch footer clipped: %+v", info.Bounds)
+	footer := revealAgentTimelineControl(t, tt, pv, a.msg().AgentToolShowLess(), lessBtn.Bounds.H)
+	if footer.X < 0 || footer.X+footer.W > float32(winW) {
+		t.Fatalf("narrow 720x480 WebSearch footer overflows window: %+v", footer)
 	}
 	a.setLanguage("en")
 	tt.Frame()

@@ -237,13 +237,13 @@ func parseCustomAntigravityFeed(body []byte, target, defaultExe, defaultFormat s
 		return nil, false
 	}
 	var doc struct {
-		Version        string                              `json:"version"`
-		URL            string                              `json:"url"`
-		SHA512         string                              `json:"sha512"`
-		SHA256         string                              `json:"sha256"`
-		ArchiveBytes   int64                               `json:"archive_bytes"`
-		Format         string                              `json:"format"`
-		ExecutableName string                              `json:"executable_name"`
+		Version        string                             `json:"version"`
+		URL            string                             `json:"url"`
+		SHA512         string                             `json:"sha512"`
+		SHA256         string                             `json:"sha256"`
+		ArchiveBytes   int64                              `json:"archive_bytes"`
+		Format         string                             `json:"format"`
+		ExecutableName string                             `json:"executable_name"`
 		Assets         map[string]AntigravityReleaseAsset `json:"assets"`
 	}
 	if err := json.Unmarshal(trimmed, &doc); err != nil {
@@ -1667,8 +1667,43 @@ func extractAntigravityArchive(ctx context.Context, archivePath, destDir, format
 	return extractedPath, extractedBytes, nil
 }
 
+func resolveLinuxCABundlePath(baseEnv []string) string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	var nixCert string
+	for _, kv := range baseEnv {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "SSL_CERT_FILE", "SSL_CERT_DIR":
+			if strings.TrimSpace(v) != "" {
+				return ""
+			}
+		case "NIX_SSL_CERT_FILE":
+			nixCert = strings.TrimSpace(v)
+		}
+	}
+	for _, cand := range []string{
+		nixCert,
+		"/etc/ssl/certs/ca-bundle.crt",
+		"/etc/ssl/certs/ca-certificates.crt",
+		"/etc/pki/tls/certs/ca-bundle.crt",
+		"/etc/ssl/cert.pem",
+	} {
+		if cand != "" && filepath.IsAbs(cand) {
+			if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+				return cand
+			}
+		}
+	}
+	return ""
+}
+
 func buildIsolatedAntigravityEnv(baseEnv []string, geminiHome, tmpDir, harnessPath string) []string {
-	out := make([]string, 0, len(baseEnv)+8)
+	out := make([]string, 0, len(baseEnv)+9)
 	for _, kv := range baseEnv {
 		k, _, _ := strings.Cut(kv, "=")
 		if scrubbedAntigravityEnvKeys[strings.ToUpper(k)] {
@@ -1681,6 +1716,9 @@ func buildIsolatedAntigravityEnv(baseEnv []string, geminiHome, tmpDir, harnessPa
 		browserSuppress = "cmd /c exit 0"
 	} else if _, err := os.Stat(browserSuppress); err != nil {
 		browserSuppress = "true"
+	}
+	if caBundle := resolveLinuxCABundlePath(baseEnv); caBundle != "" {
+		out = append(out, "SSL_CERT_FILE="+caBundle)
 	}
 	out = append(out,
 		"GEMINI_HOME="+geminiHome,
@@ -1708,7 +1746,13 @@ type agyACPInitResponse struct {
 	Result  *struct {
 		ProtocolVersion   int `json:"protocolVersion"`
 		AgentCapabilities struct {
-			LoadSession bool `json:"loadSession"`
+			LoadSession         bool `json:"loadSession"`
+			SessionCapabilities struct {
+				Resume map[string]any `json:"resume"`
+			} `json:"sessionCapabilities"`
+			Auth *struct {
+				Logout map[string]any `json:"logout"`
+			} `json:"auth,omitempty"`
 		} `json:"agentCapabilities"`
 		AgentInfo struct {
 			Name    string `json:"name"`
@@ -1720,7 +1764,7 @@ type agyACPInitResponse struct {
 	} `json:"result,omitempty"`
 }
 
-func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clientVersion string, baseEnv []string) (*agyACPInitResponse, string, error) {
+func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clientVersion string, baseEnv []string) (response *agyACPInitResponse, stderrText string, err error) {
 	verifyDir, err := os.MkdirTemp("", "kong-agy-acp-*")
 	if err != nil {
 		return nil, "", err
@@ -1746,6 +1790,8 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 	cmd := exec.CommandContext(ctx, exePath, args...)
 	cmd.Dir = verifyDir
 	cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, tmpDir, harnessPath)
+	// A runtime child can inherit stderr and keep its copy goroutine alive.
+	cmd.WaitDelay = time.Second
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
@@ -1774,24 +1820,21 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 	}
 	defer finishCmd(true)
 
-	if clientVersion == "" {
-		clientVersion = "0.2.9"
-	}
+	clientInfo := antigravityClientInfo(clientVersion)
 	initReq := map[string]any{
 		"jsonrpc": "2.0",
 		"id":      1,
 		"method":  "initialize",
 		"params": map[string]any{
-			"protocolVersion": 1,
+			"protocolVersion": 2,
+			"info":            clientInfo,
+			"capabilities":    map[string]any{},
 			"clientCapabilities": map[string]any{
 				"fs":       map[string]any{"readTextFile": false, "writeTextFile": false},
 				"terminal": false,
+				"session":  map[string]any{"notices": map[string]any{}, "compaction": map[string]any{}},
 			},
-			"clientInfo": map[string]any{
-				"name":    "kong",
-				"title":   "Kong",
-				"version": clientVersion,
-			},
+			"clientInfo": clientInfo,
 		},
 	}
 	reqBytes, _ := json.Marshal(initReq)
@@ -1868,10 +1911,14 @@ func verifyAntigravityACP(ctx context.Context, exePath, harnessPath, expectedVer
 			break
 		}
 	}
+	hasResume := res.AgentCapabilities.SessionCapabilities.Resume != nil
+	hasLogout := res.AgentCapabilities.Auth != nil && res.AgentCapabilities.Auth.Logout != nil
 	if res.AgentInfo.Name != expectedName ||
 		(expectedVersion != "" && gotVer != expectedVersion) ||
 		(res.ProtocolVersion != 1 && res.ProtocolVersion != 2) ||
 		!res.AgentCapabilities.LoadSession ||
+		!hasResume ||
+		!hasLogout ||
 		!hasOAuth {
 		return newBinaryOpError("verify_failed", fmt.Sprintf("The downloaded runtime did not identify as Google Antigravity %s (got %q %q).", expectedVersion, res.AgentInfo.Name, res.AgentInfo.Version), nil)
 	}
@@ -2297,30 +2344,33 @@ func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, cli
 	}
 	if harnessPath == "" {
 		tmpDir, err := os.MkdirTemp("", "kong-agy-ver-*")
-		if err == nil {
-			defer os.RemoveAll(tmpDir)
-			geminiHome := filepath.Join(tmpDir, "gemini")
-			runTmp := filepath.Join(tmpDir, "tmp")
-			_ = os.MkdirAll(geminiHome, 0700)
-			_ = os.MkdirAll(runTmp, 0700)
+		if err != nil {
+			return Semver{}
+		}
+		defer os.RemoveAll(tmpDir)
+		geminiHome := filepath.Join(tmpDir, "gemini")
+		runTmp := filepath.Join(tmpDir, "tmp")
+		_ = os.MkdirAll(geminiHome, 0700)
+		_ = os.MkdirAll(runTmp, 0700)
 
-			pCtx, cancel := context.WithTimeout(ctx, antigravityVersionProbeTimeout)
-			cmd := exec.CommandContext(pCtx, execPath, "--version")
-			cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, runTmp, "")
-			var out bytes.Buffer
-			cmd.Stdout = &out
-			cmd.Stderr = &out
-			err := cmd.Run()
-			cancel()
-			if err == nil {
-				if sv := parseAntigravityVersionOutput(out.String()); sv.Known {
-					return sv
-				}
+		pCtx, cancel := context.WithTimeout(ctx, antigravityVersionProbeTimeout)
+		cmd := exec.CommandContext(pCtx, execPath, "--version")
+		cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, runTmp, "")
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		err = cmd.Run()
+		cancel()
+		if err == nil {
+			if sv := parseAntigravityVersionOutput(out.String()); sv.Known {
+				return sv
 			}
 		}
+		// Never spawn `agy acp` during passive CLI version probing.
+		return Semver{}
 	}
 
-	// Fallback for legacy ACP bundles that lack `--version`.
+	// Legacy ACP bundles with a separate localharness_external sibling lack `--version`.
 	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	resp, _, err := runAntigravityACPInitialize(initCtx, execPath, harnessPath, clientVersion, baseEnv)
@@ -2525,6 +2575,11 @@ func (s *Service) buildAntigravityBinaryStateLocked(ctx context.Context) CodexBi
 		totalBytes = s.agyCachedAsset.ArchiveBytes
 	}
 
+	removePlan := binaryRemovalPlan{}
+	if active.Valid && active.Source != BinarySourceManaged && cfg.Mode != BinaryModeCustom {
+		removePlan = removalPlanForResolvedCandidate(EngineAntigravity, active, baseEnv, mergedPath)
+	}
+
 	return CodexBinaryState{
 		Driver:                EngineAntigravity,
 		Config:                cfg,
@@ -2544,6 +2599,12 @@ func (s *Service) buildAntigravityBinaryStateLocked(ctx context.Context) CodexBi
 		CanInstallManaged:     canInstallManaged,
 		CanUpdate:             canUpdate,
 		CanRemoveManaged:      (managedExists || managedCand.Valid) && !localCand.Valid,
+		CanRemove:             removePlan.valid(),
+		RemoveCommand:         removePlan.Command,
+		RemoveBin:             removePlan.Bin,
+		RemoveArgs:            removePlan.Args,
+		RemoveEnv:             removePlan.Env,
+		RemovePaths:           removePlan.Paths,
 		ActiveSessionCount:    s.activeAgyLeaseCountLocked(),
 		Phase:                 phase,
 		OperationID:           s.agyOperationID,

@@ -144,6 +144,47 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			})
 		})
 
+		// Cross-network direct P2P (QUIC + STUN/UPnP/IPv6 + iCloud hole punching)
+		settingsRule(c, p)
+		p2pVal := s.draft.P2PEnabled
+		p2pDetail := tx.ServerP2PDetail()
+		if p2pVal && s.connected {
+			switch n.NATType {
+			case "public":
+				if len(n.PublicAddresses) > 0 {
+					p2pDetail = tx.ServerP2PNATPublic() + " · " + n.PublicAddresses[0]
+				} else {
+					p2pDetail = tx.ServerP2PNATPublic()
+				}
+			case "cone":
+				p2pDetail = tx.ServerP2PNATCone()
+			case "symmetric":
+				p2pDetail = tx.ServerP2PNATSymmetric()
+			default:
+				p2pDetail = tx.ServerP2PNATUnknown()
+			}
+		}
+		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if p2pVal && s.connected {
+					probeLbl := tx.ServerP2PProbe()
+					if s.p2pProbing {
+						probeLbl = tx.ServerP2PProbing()
+					}
+					settingsButton(c, "server-p2p-probe", p, probeLbl).
+						Disabled(disabled || s.p2pProbing).
+						OnClick(a.probeP2PAsync)
+				}
+				settingsSwitchKeyed(c.Key("server-p2p-enabled"), &p2pVal).
+					Label(tx.ServerP2PDirect()).
+					Disabled(disabled).
+					OnChange(func() {
+						s.draft.P2PEnabled = p2pVal
+						a.applyServerSettings()
+					})
+			})
+		})
+
 		// Primary reachable address row (when Tailscale address differs from LAN or MagicDNS disabled)
 		address := n.Address
 		addrDetail := serverRemoteAddressDetail(tx, s)
@@ -523,6 +564,56 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					})
 				})
 			}
+
+			// Optional Self-Hosted Relay / TURN fallback (end-to-end encrypted; synced via iCloud)
+			settingsRule(c, p)
+			relayDetail := tx.ServerRelayDetail()
+			switch s.status.Network.RelayState {
+			case "connected":
+				relayDetail = tx.ServerRelayConnected()
+			case "connecting":
+				relayDetail = tx.ServerRelayConnecting()
+			case "ready":
+				relayDetail = tx.ServerRelayTURNReady()
+			case "error":
+				if s.status.Network.RelayError != "" {
+					relayDetail = tx.ServerRelayErrorFmt(s.status.Network.RelayError)
+				}
+			}
+			saveRelay := func() {
+				s.draft.RelayURL = strings.TrimSpace(s.draft.RelayURL)
+				a.applyServerSettings()
+				a.saveSharedRelayURLAsync(s.draft.RelayURL)
+			}
+			copyCmdLbl := tx.ServerRelayCopyCmd()
+			if time.Now().Before(s.relayCopiedUntil) {
+				copyCmdLbl = tx.ServerRelayCopiedCmd()
+			}
+			services := c.Services()
+			ui.Column(c.Key("server-relay-section")).FillWidth().Gap(8).Padding(10, 0).Children(func() {
+				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, tx.ServerRelayLabel()).FontSize(13).TextColor(p.Text)
+						ui.Text(c, relayDetail).FontSize(11.5).TextColor(p.Muted)
+					})
+					settingsButton(c, "server-relay-copy-cmd", p, copyCmdLbl).
+						OnClick(func() {
+							services.WriteClipboard("kong relay serve --listen :8443 --host <your-vps-ip>")
+							s.relayCopiedUntil = time.Now().Add(2 * time.Second)
+							a.invalidateAllWindows()
+						})
+				})
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					settingsTextField(c, "server-relay-url", &s.draft.RelayURL, tx.ServerRelayLabel(), tx.ServerRelayPlaceholder(), 0).
+						Grow(1).MinWidth(0).
+						Disabled(disabled).
+						OnChange(func() { s.settingsDirty = true }).
+						OnSubmit(saveRelay)
+					settingsButton(c, "server-relay-save", p, tx.ServerRelaySave()).
+						Disabled(disabled).
+						OnClick(saveRelay)
+				})
+			})
 
 			settingsRule(c, p)
 			a.ensureRemoteSSHProbeLoaded(false)

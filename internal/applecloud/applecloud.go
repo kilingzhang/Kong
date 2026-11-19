@@ -32,8 +32,16 @@ type CloudPeerHost struct {
 	Token string
 }
 
+// P2PSignal is a short-lived (<=60s) rendezvous message exchanged over private iCloud KVS
+// for zero-third-party-account UDP hole punching between same-Apple-ID devices.
+type P2PSignal struct {
+	Key         string
+	Payload     string
+	UpdatedUnix int64
+}
+
 // Service manages iCloud Private CloudKit host sync, iCloud Keychain secret sync,
-// and Network.NWPathMonitor interface transitions on macOS and iOS.
+// P2P rendezvous signaling, and Network.NWPathMonitor interface transitions on macOS and iOS.
 //
 //mygo:native
 type Service interface {
@@ -42,5 +50,9 @@ type Service interface {
 	FetchPeerHosts(ctx context.Context) ([]CloudPeerHost, error)
 	SaveSharedTailscaleKey(ctx context.Context, authKey string) error
 	LoadSharedTailscaleKey(ctx context.Context) (string, error)
+	SaveSharedRelayURL(ctx context.Context, relayURL string) error
+	LoadSharedRelayURL(ctx context.Context) (string, error)
+	PublishP2PSignal(ctx context.Context, key string, payload string) error
+	FetchP2PSignals(ctx context.Context, prefix string) ([]P2PSignal, error)
 	WatchNetwork(ctx context.Context) iter.Seq2[string, error]
 }

@@ -60,7 +60,7 @@ func (a *app) terminalScrollMultiplierFromPrefs() terminal.ScrollMultiplier {
 	}
 	return terminal.ScrollMultiplier{
 		Precision: s,
-		Discrete:  s,
+		Discrete:  3 * s,
 	}
 }
 

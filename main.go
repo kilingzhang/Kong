@@ -92,6 +92,7 @@ type app struct {
 	remotePicker              remoteFolderPickerState
 	remoteHostsUI             remoteHostsUIState
 	cloudMesh                 appleCloudState
+	p2pHooks                  *p2pDialHooks
 	qrScanner                 mobileQRScannerState
 	pendingOpenURL            string
 	layout                    *workspaceLayout
@@ -99,6 +100,7 @@ type app struct {
 	trayPanel                 trayPanelState
 	gestureX                  float32
 	gestureTime               time.Time
+	gestureIgnored            bool
 	allowQuit                 bool
 	backgrounded              bool
 	runtimeReady              bool
@@ -575,7 +577,9 @@ func (a *app) view(c *ui.Context) {
 	}
 	if !a.compactWorkspace {
 		if !a.touchInputActive && !usesTouchControls(c) {
-			shell.HandleInput(a.handleSidebarGesture)
+			shell.HandleInput(func(ev ui.InputEvent) bool {
+				return a.handleSidebarGestureWithContext(c, ev)
+			})
 		}
 	} else if !a.compactSidebarOpen {
 		if desktopPlatform && !a.touchInputActive && !usesTouchControls(c) {
@@ -1221,20 +1225,76 @@ func (a *app) openMainWindow() {
 	w.Focus()
 	a.markVisibleActiveSessionRead()
 }
+// trackpadSwipeDX maps horizontal trackpad InputScroll travel into Kong's
+// physical-gesture convention (negative = fingers moved right, positive =
+// fingers moved left), regardless of whether macOS Natural Scrolling is on or off.
+func trackpadSwipeDX(ev ui.InputEvent) float32 {
+	if ev.ScrollDirection == ui.ScrollDirectionTraditional {
+		return -ev.DX
+	}
+	return ev.DX
+}
+
 func (a *app) handleSidebarGesture(ev ui.InputEvent) bool {
+	return a.handleSidebarGestureWithContext(nil, ev)
+}
+
+func (a *app) handleSidebarGestureWithContext(c *ui.Context, ev ui.InputEvent) bool {
 	if a.touchInputActive || !a.isDesktopPlatform() {
 		return false
 	}
 	f := &a.prefs.Interface
 	// Pinch is deliberately not consumed: this preview has no pane zoom runtime.
-	if !f.Trackpad || ev.Kind != ui.InputScroll || !ev.Precise || ev.Momentum || ev.Mods&ui.Alt != 0 || f.Gesture == "Off" || math.Abs(float64(ev.DX)) <= math.Abs(float64(ev.DY))*1.5 {
+	if !f.Trackpad || ev.Kind != ui.InputScroll || !ev.Precise || ev.Momentum || ev.Mods&ui.Alt != 0 || f.Gesture == "Off" {
+		return false
+	}
+	if ev.Phase == ui.ScrollPhaseEnded || ev.Phase == ui.ScrollPhaseCanceled {
+		a.gestureX = 0
+		a.gestureIgnored = false
+		return false
+	}
+	if ev.Phase == ui.ScrollPhaseBegan {
+		a.gestureX = 0
+		a.gestureIgnored = false
+		if ev.DX == 0 && ev.DY == 0 {
+			return false
+		}
+	}
+	if !ev.Time.IsZero() && ev.Time.Sub(a.gestureTime) > 300*time.Millisecond {
+		a.gestureX = 0
+		a.gestureIgnored = false
+	}
+	if a.gestureIgnored {
+		if !ev.Time.IsZero() {
+			a.gestureTime = ev.Time
+		}
+		return false
+	}
+	if math.Abs(float64(ev.DX)) <= math.Abs(float64(ev.DY))*1.5 {
+		return false
+	}
+	// Never steal horizontal scrolling from wide code blocks, diffs, or tables,
+	// including when the same finger drag hits the horizontal scroll edge.
+	if c != nil && ev.DX != 0 && c.CanScrollUnderPointer(ev.DX, 0) {
+		a.gestureX = 0
+		if ev.Phase != ui.ScrollPhaseNone {
+			a.gestureIgnored = true
+		}
+		if !ev.Time.IsZero() {
+			a.gestureTime = ev.Time
+		}
 		return false
 	}
 	if ev.Time.Sub(a.gestureTime) > 300*time.Millisecond {
 		a.gestureX = 0
 	}
 	a.gestureTime = ev.Time
-	a.gestureX += ev.DX
+	swipeDX := trackpadSwipeDX(ev)
+	if f.Layout == 2 {
+		// Right-docked sidebar hides on swipe right and opens on swipe left.
+		swipeDX = -swipeDX
+	}
+	a.gestureX += swipeDX
 	if a.gestureX > 80 {
 		if !a.collapsed {
 			a.toggleSidebar()
@@ -1296,8 +1356,9 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 	if now.Sub(a.agent.swipeTime) > 300*time.Millisecond {
 		a.resetContentHistorySwipe()
 	}
+	swipeDX := trackpadSwipeDX(ev)
 	// Preserve the left-edge trackpad swipe to reopen a collapsed left sidebar.
-	if a.collapsed && f.Layout == 1 && f.Gesture != "Off" && ev.X < 48 && ev.DX < 0 && !a.agent.swipeLocked {
+	if a.collapsed && f.Layout == 1 && f.Gesture != "Off" && ev.X < 48 && swipeDX < 0 && !a.agent.swipeLocked {
 		return false
 	}
 	if a.agent.swipeIgnored {
@@ -1311,7 +1372,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 		return false
 	}
 	if !a.agent.swipeLocked {
-		a.agent.swipeDist += ev.DX
+		a.agent.swipeDist += swipeDX
 		a.agent.swipeY += ev.DY
 		a.agent.swipeTime = now
 		absX := math.Abs(float64(a.agent.swipeDist))
@@ -1336,7 +1397,7 @@ func (a *app) handleContentHistoryGestureWithContext(c *ui.Context, ev ui.InputE
 		}
 		a.agent.swipeDir = dir
 	} else {
-		a.agent.swipeDist += ev.DX
+		a.agent.swipeDist += swipeDX
 		a.agent.swipeTime = now
 	}
 	const triggerDist = 80

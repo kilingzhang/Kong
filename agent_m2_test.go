@@ -1827,7 +1827,8 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	}
 
 	// --- 4e. M1 Polish: inline session rename .AutoFocus() + active-session daemonErr banner ---
-	// Running session renders inside the "Working" shelf ("work-sess-"), so set source prefix to match context menu.
+	// Open Working and use the same row source as its context menu.
+	a.agent.workingExpanded = true
 	a.agent.renamingSessionID = sess.ID
 	a.agent.renamingSessionSource = "work-sess-"
 	a.agent.renameDraft = sess.Title

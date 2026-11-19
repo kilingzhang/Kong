@@ -100,9 +100,11 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 		case "thread/loaded/list":
 			b, _ := json.Marshal(map[string]any{"data": []string{"thr-rpc-1"}})
 			return protocol.Response{ID: req.ID, Result: b}, nil
-		case "thread/list", "thread/turns/list", "thread/items/list":
+		case "thread/list", "thread/turns/list":
 			b, _ := json.Marshal(map[string]any{"data": []any{}})
 			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/items/list":
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[{"turnId":"turn-rpc-1","item":{"type":"userMessage","id":"first","content":[{"type":"text","text":"hi"}]}}]}`)}, nil
 		case "thread/goal/set", "thread/goal/get":
 			b, _ := json.Marshal(map[string]any{
 				"goal": map[string]any{
@@ -218,8 +220,16 @@ func TestBatch1AgentRPCMethodsEndToEnd(t *testing.T) {
 	if _, err := c.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID, "title": "Base"}, &sessOut); err != nil {
 		t.Fatalf("agent.session.create: %v", err)
 	}
+	previews, err := c.AgentFirstUserMessages(ctx, []string{sessOut.Session.ID})
+	if item, ok := previews[sessOut.Session.ID]; err != nil || !ok || item != nil {
+		t.Fatalf("new session preview: %+v, %v", previews, err)
+	}
 	if _, err := c.Call(ctx, "agent.turn.start", map[string]any{"session_id": sessOut.Session.ID, "prompt": "hi"}, nil); err != nil {
 		t.Fatalf("agent.turn.start: %v", err)
+	}
+	previews, err = c.AgentFirstUserMessages(ctx, []string{sessOut.Session.ID})
+	if item := previews[sessOut.Session.ID]; err != nil || item == nil || item.Text != "hi" {
+		t.Fatalf("started session preview: %+v, %v", previews, err)
 	}
 
 	var forkOut struct {

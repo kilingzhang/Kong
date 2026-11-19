@@ -426,16 +426,23 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 		t.Fatalf("expected content area back on New Session hero after settling, texts=%v", tt.Texts())
 	}
 
-	// Expanding Settled drawer exposes the settled session; it reopens from its context menu.
+	// A compact Settled row opens the chat and offers a separate Reopen action.
 	tt.ClickAt(settledHdr.Bounds.X+settledHdr.Bounds.W/2, settledHdr.Bounds.Y+settledHdr.Bounds.H/2)
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 	if !tt.HasText("Completed Refactor") {
 		t.Fatal("expected settled session visible inside expanded Settled drawer")
 	}
+	compactRow, ok := findSidebarCard("Completed Refactor")
+	if !ok || compactRow.H > 32 || compactRow.H >= sessRow.H {
+		t.Fatalf("expected compact Settled row, settled=%+v recent=%+v", compactRow, sessRow)
+	}
 	click(t, tt, "Completed Refactor")
 	tt.Frame()
-	chooseSidebarSessionMenu("Completed Refactor", a.msg().AgentReopenSession())
+	if active := a.activeSidebarSessionID(a.ensureLayout()); active != sSettle.ID {
+		t.Fatalf("clicking the settled row opened %q, want %q", active, sSettle.ID)
+	}
+	click(t, tt, a.msg().AgentReopenSession())
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
 	if !tt.HasText(a.msg().AgentSettledEmpty()) {
@@ -477,6 +484,9 @@ func TestThemeSurfacesSettleReopenWorkingTimerAndDrawer(t *testing.T) {
 	if !tt.HasText(a.msg().SidebarWorkingShelf()) {
 		t.Fatal("expected Working shelf header when a session is running")
 	}
+	click(t, tt, a.msg().SidebarWorkingShelf())
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
 	hasTimerInitially := false
 	for _, txt := range tt.Texts() {
 		if strings.HasSuffix(txt, "s") && len(txt) <= 4 {
