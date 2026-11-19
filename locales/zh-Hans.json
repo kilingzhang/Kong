@@ -2935,6 +2935,8 @@
   "schedProfilesErrorIDRequired": "请填写配置 ID。",
   "schedProfilesHeteroBadge": "异构核验",
   "schedProfilesEffortAuto": "自动",
+  "schedProfilesInheritFollows": "跟随当前会话",
+  "schedProfilesCustomModelField": "自定义模型 ID",
   "schedProfilesFieldServerID": "远程主机 ID",
   "schedProfilesFieldServerIDPlaceholder": "例如 host:linux-gpu",
   "sidebarMachine": "机器",

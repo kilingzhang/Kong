@@ -131,6 +131,10 @@ func TestProfilesSettingsUI(t *testing.T) {
 	if _, ok := ut.Find(tx.SchedProfilesPermissionNote()); !ok {
 		t.Fatalf("expected full-access permission inheritance note")
 	}
+	// Capture Built-in Slots card before opening the custom profile creator.
+	ut.Scroll(600, 360, 0, 820)
+	ut.Frame()
+	saveUITesterRenderSnapshot(t, ut, "02a-profiles-builtin-en")
 
 	// Verify Remote driver exposes localized ServerID input and editing preserves ServerID, DefaultSkills, AppendPrompt.
 	seeded := agentsvc.ExecutionProfile{

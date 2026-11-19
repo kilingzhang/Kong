@@ -24362,11 +24362,11 @@ func (msgs Messages) SchedProfilesErrorIDRequired() string {
 	return Catalog.Format(msgs.locale, "schedProfilesErrorIDRequired", nil)
 }
 
-// SchedProfilesHeteroBadge says "Hetero"
+// SchedProfilesHeteroBadge says "Cross-vendor"
 // in the language the app shows.
 func SchedProfilesHeteroBadge() string { return In(i18n.Locale()).SchedProfilesHeteroBadge() }
 
-// SchedProfilesHeteroBadge says "Hetero"
+// SchedProfilesHeteroBadge says "Cross-vendor"
 // in the language of msgs.
 func (msgs Messages) SchedProfilesHeteroBadge() string {
 	return Catalog.Format(msgs.locale, "schedProfilesHeteroBadge", nil)
@@ -24380,6 +24380,26 @@ func SchedProfilesEffortAuto() string { return In(i18n.Locale()).SchedProfilesEf
 // in the language of msgs.
 func (msgs Messages) SchedProfilesEffortAuto() string {
 	return Catalog.Format(msgs.locale, "schedProfilesEffortAuto", nil)
+}
+
+// SchedProfilesInheritFollows says "Follows session"
+// in the language the app shows.
+func SchedProfilesInheritFollows() string { return In(i18n.Locale()).SchedProfilesInheritFollows() }
+
+// SchedProfilesInheritFollows says "Follows session"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesInheritFollows() string {
+	return Catalog.Format(msgs.locale, "schedProfilesInheritFollows", nil)
+}
+
+// SchedProfilesCustomModelField says "Custom model ID"
+// in the language the app shows.
+func SchedProfilesCustomModelField() string { return In(i18n.Locale()).SchedProfilesCustomModelField() }
+
+// SchedProfilesCustomModelField says "Custom model ID"
+// in the language of msgs.
+func (msgs Messages) SchedProfilesCustomModelField() string {
+	return Catalog.Format(msgs.locale, "schedProfilesCustomModelField", nil)
 }
 
 // SchedProfilesFieldServerID says "Remote host ID"
