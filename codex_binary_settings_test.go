@@ -83,7 +83,7 @@ if [ "$1" = "--version" ]; then
 fi
 if [ "$1" = "acp" ]; then
   read -r _line || true
-  printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"agentInfo":{"name":"Antigravity ACP Server","version":"%s"},"authMethods":[{"id":"oauth-personal","name":"Log in with Google"}]}}\n'
+  printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}},"auth":{"logout":{}}},"agentInfo":{"name":"Antigravity ACP Server","version":"%s"},"authMethods":[{"id":"oauth-personal","name":"Log in with Google"}]}}\n'
   exit 0
 fi
 exit 0
@@ -260,7 +260,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		t.Fatalf("timed out waiting for UI condition")
+		t.Fatalf("timed out waiting for UI condition (agyBinary=%+v, texts=%v)", a.agent.agyBinary, tt.Texts())
 	}
 
 	// 1. Navigate to Integrations and verify unified CLI Runtimes card with both rows uninstalled + update policy controls.
@@ -873,7 +873,7 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		t.Fatalf("timed out waiting for UI condition")
+		t.Fatalf("timed out waiting for UI condition (agyBinary=%+v, texts=%v)", a.agent.agyBinary, tt.Texts())
 	}
 	assertVerticalOrder := func(labels ...string) {
 		t.Helper()

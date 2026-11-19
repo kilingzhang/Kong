@@ -808,11 +808,11 @@ func TestAgentRunningSessionHidesSettleAndArchiveAffordances(t *testing.T) {
 	tt.CloseMenu()
 	tt.Frame()
 
-	// Once the turn stops, the same affordances return.
+	// Once the turn stops, the same affordances return (hover shows inline Settle and context menu lists Settle + Archive).
 	a.setAgentSessionStatus(sess.ID, "idle", "")
 	tt.Frame()
-	if info, ok := hoverThenFindSettle(); ok {
-		t.Fatalf("idle session must not show an inline Settle button, got %+v", info)
+	if _, ok := hoverThenFindSettle(); !ok {
+		t.Fatalf("idle session should show an inline Settle button on hover")
 	}
 	labels = openMenu()
 	if !labels[a.msg().AgentSettleSession()] || !labels[a.msg().AgentArchiveSession()] {

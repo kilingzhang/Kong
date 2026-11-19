@@ -319,6 +319,10 @@ func TestAgentM2ApprovalsAndUserInputDeckAndAttribution(t *testing.T) {
 	if !tt.HasText(tx.AgentReqAllowOnce()) || !tt.HasText(tx.AgentReqAllowSession()) || !tt.HasText(tx.AgentReqDecline()) {
 		t.Fatalf("expected Allow once / Allow for session / Decline buttons in CommandExecution deck, texts=%v", tt.Texts())
 	}
+	if !a.agent.workingExpanded {
+		a.agent.workingExpanded = true
+		tt.Frame()
+	}
 	if !tt.HasText(tx.AgentSidebarPendingBadge(1)) {
 		t.Fatalf("expected sidebar amber pending badge %q, texts=%v", tx.AgentSidebarPendingBadge(1), tt.Texts())
 	}

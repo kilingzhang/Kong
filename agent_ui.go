@@ -1287,7 +1287,7 @@ func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, tones age
 	chip.Children(func() {
 		ui.Text(c, text).FontSize(10.5).FontWeight(500).
 			TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
-		closeIcon.view(c, 12, tones.Secondary).Shrink(0)
+		closeIcon.standardView(c, tones.Secondary).Shrink(0)
 	})
 	chip.OnClick(a.agentClearSidebarFilters)
 }
@@ -2096,22 +2096,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			topRow.Children(func() {
 				monogram(monogramSize, monogramRadius, 8)
 				if hasPin {
-					pb := ui.ButtonBase(c.Key(keyPrefix+"pin-"+sess.ID)).
-						Size(pinW, pinH).Radius(4).Center().
-						Label(tx.AgentUnpinSession()).Tooltip(tx.AgentUnpinSession())
-					if pb.Pressed() {
-						pb.Background(p.Pressed)
-					} else if pb.Hovered() {
-						pb.Background(p.Hover)
-					}
-					pinIcon := agentPinFillIcon
-					pinTone := p.Accent
-					if pb.Hovered() || pb.Pressed() {
-						pinIcon = agentPinSlashIcon
-						pinTone = p.Text
-					}
-					pb.Children(func() { pinIcon.standardView(c, pinTone) })
-					pb.OnClick(func() { a.agentSetSessionPinned(sess.ID, false) })
+					ui.Box(c).Size(pinW, pinH).Shrink(0)
 				}
 				ui.Text(c, projText).FontSize(max(11.5, m.FontSize-1.5)).FontWeight(400).
 					TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -2216,7 +2201,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 							TextColor(tones.Tertiary).SingleLine().Shrink(0)
 					})
 				}
-				engineBrandIcon(effEngine).view(c, 12, tones.Tertiary).Shrink(0).
+				engineBrandIcon(effEngine).standardView(c, tones.Tertiary).Shrink(0).
 					Label(engineLabel).Tooltip(engineLabel)
 				if sess.Status == "running" {
 					renderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
@@ -2238,6 +2223,25 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			row.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.45))
 		} else if rowHovered {
 			row.Background(surf.RowHover)
+		}
+
+		if hasPin {
+			pb := ui.ButtonBase(c.Key(keyPrefix+"pin-"+sess.ID)).
+				Absolute().Left(9+monogramSize+6).Top(7+(20-pinH)/2).Size(pinW, pinH).Radius(4).Center().
+				Label(tx.AgentUnpinSession()).Tooltip(tx.AgentUnpinSession())
+			if pb.Pressed() {
+				pb.Background(p.Pressed)
+			} else if pb.Hovered() {
+				pb.Background(p.Hover)
+			}
+			pinIcon := agentPinFillIcon
+			pinTone := p.Accent
+			if pb.Hovered() || pb.Pressed() {
+				pinIcon = agentPinSlashIcon
+				pinTone = p.Text
+			}
+			pb.Children(func() { pinIcon.standardView(c, pinTone) })
+			pb.OnClick(func() { a.agentSetSessionPinned(sess.ID, false) })
 		}
 
 		if showAction {

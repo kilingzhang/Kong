@@ -206,7 +206,7 @@ func TestRemoteHostStatusDotShowsLatencyAndPings(t *testing.T) {
 	if !tt.HasText("Offline") {
 		t.Fatalf("expected Offline label for a disconnected host, got %v", tt.Texts())
 	}
-	offlineDot, ok := tt.AccessByRole(ui.RoleButton, "remote-mac · Reconnect")
+	offlineDot, ok := tt.AccessByRole(ui.RoleButton, "remote-mac · "+a.msg().RemoteRetry())
 	if !ok {
 		t.Fatalf("missing reconnect dot button, got %v", tt.Texts())
 	}

@@ -121,7 +121,7 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 					})
 				}
 				ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-					engineBrandIcon(effEngine).view(c, 12, tones.Tertiary).Shrink(0)
+					engineBrandIcon(effEngine).standardView(c, tones.Tertiary).Shrink(0)
 					ui.Text(c, modelLabel).FontSize(12).TextColor(tones.Secondary).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
