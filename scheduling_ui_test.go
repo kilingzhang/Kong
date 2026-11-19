@@ -181,9 +181,6 @@ func TestProfilesSettingsUI(t *testing.T) {
 	a.agentUpsertProfile(localServerID, seeded, nil)
 	a.settings.profiles.beginEdit(seeded)
 	ut.Frame()
-	if _, ok := ut.Find(tx.SchedProfilesFieldServerID()); !ok {
-		t.Fatalf("expected localized ServerID input when editing Remote profile")
-	}
 	a.settings.profiles.draftModel = "claude-sonnet-4-6"
 	a.commitExecutionProfileDraft()
 	ut.Frame()

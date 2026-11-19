@@ -31,6 +31,28 @@ type agentTones struct {
 	UserBubbleBg ui.Color
 }
 
+type agentSidebarTones struct {
+	TitleActive ui.Color
+	TitleFailed ui.Color
+	TitleRecede ui.Color
+	Section     ui.Color
+	Meta        ui.Color
+}
+
+func (a *app) agentSidebarTextTones(t *ui.Theme, p uiPalette) agentSidebarTones {
+	sectionAlpha := float32(0.60)
+	if t.Dark {
+		sectionAlpha = 0.64
+	}
+	return agentSidebarTones{
+		TitleActive: p.Text,
+		TitleFailed: p.Text.Alpha(0.95),
+		TitleRecede: p.Text.Alpha(0.75),
+		Section:     p.Text.Alpha(sectionAlpha),
+		Meta:        p.Text.Alpha(0.56),
+	}
+}
+
 func (a *app) agentChatTones(t *ui.Theme, p uiPalette) agentTones {
 	if a.material == 0 {
 		if t.Dark {
@@ -425,6 +447,7 @@ func (a *app) agentProgress(el ui.Element, key string, open bool, c *ui.Context)
 func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, wl *workspaceLayout, topPadding float32) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
+	sideTones := a.agentSidebarTextTones(t, p)
 	activeSessionID := a.activeSidebarSessionID(wl)
 
 	a.agent.hoveredSessionID = ""
@@ -435,7 +458,7 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 
 		if !a.hasRemoteHosts() && len(a.agentUserProjects()) == 0 {
 			ui.Column(c.Key("sidebar-no-projects")).Grow(1).Padding(6, 10).Children(func() {
-				ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(11, m.FontSize-1)).TextColor(p.Muted)
+					ui.Text(c, tx.AgentNoProjectsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
 			})
 			a.renderAgentSidebarFooter(c, t, p, tones, tx)
 			return
@@ -458,15 +481,15 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 		list.Children(func() {
 			ui.Column(c.Key("sidebar-session-lists")).MinHeight(viewportH).MinWidth(0).Gap(6).Shrink(0).Children(func() {
 				if len(pinned) > 0 {
-					a.renderAgentPinnedShelf(c, t, p, m, tx, pinned, activeSessionID, &previews)
+						a.renderAgentPinnedShelf(c, t, p, sideTones, m, tx, pinned, activeSessionID, &previews)
 				}
-				a.renderAgentRecentsShelf(c, t, p, tones, m, tx, activeSessionID, recents, len(pinned)+len(working)+len(settled) == 0, &previews)
+					a.renderAgentRecentsShelf(c, t, p, sideTones, m, tx, activeSessionID, recents, len(pinned)+len(working)+len(settled) == 0, &previews)
 				ui.Spacer(c)
 				if len(working) > 0 {
-					a.renderAgentWorkingDrawer(c, t, p, tones, m, tx, working, activeSessionID, &previews)
+						a.renderAgentWorkingDrawer(c, t, p, sideTones, m, tx, working, activeSessionID, &previews)
 				}
 				if len(settled) > 0 || a.agent.settledExpanded {
-					a.renderAgentSettledDrawer(c, t, p, tones, m, tx, settled, activeSessionID, &previews)
+						a.renderAgentSettledDrawer(c, t, p, sideTones, m, tx, settled, activeSessionID, &previews)
 				}
 			})
 		})
@@ -510,11 +533,11 @@ func (a *app) keepActiveSidebarRecent(activeID string, recents []agentsvc.Sessio
 }
 
 func (a *app) renderAgentPinnedShelf(
-	c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
 	pinned []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
 ) {
 	ui.Column(c.Key("sidebar-pinned-section")).Gap(3).MinWidth(0).Shrink(0).Children(func() {
-		a.renderAgentShelfHeader(c, t, p, "sidebar-pinned-hdr", tx.SidebarPinnedShelf())
+		a.renderAgentShelfHeader(c, sideTones, m, "sidebar-pinned-hdr", tx.SidebarPinnedShelf())
 		for _, sess := range pinned {
 			a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "pin-sess-", false, -1, previews)
 		}
@@ -522,32 +545,32 @@ func (a *app) renderAgentPinnedShelf(
 }
 
 func (a *app) renderAgentRecentsShelf(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
 	activeSessionID string, recents []agentsvc.Session, showEmptyHint bool, previews *agentSidebarPreviewRequests,
 ) {
 	if len(recents) > 0 {
 		ui.Column(c.Key("sidebar-recents-section")).Gap(3).MinWidth(0).Shrink(0).Children(func() {
-			a.renderAgentShelfHeader(c, t, p, "sidebar-recents-hdr", tx.SidebarRecentsShelf())
+			a.renderAgentShelfHeader(c, sideTones, m, "sidebar-recents-hdr", tx.SidebarRecentsShelf())
 			for i, sess := range recents {
 				a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "sess-", false, i, previews)
 			}
 		})
 	} else if showEmptyHint {
 		ui.Row(c.Key("sidebar-empty-sessions")).Padding(8, 10).MinWidth(0).Children(func() {
-			ui.Text(c, tx.AgentNoSessionsHint()).FontSize(max(11.5, m.FontSize-1)).TextColor(tones.Tertiary)
+			ui.Text(c, tx.AgentNoSessionsHint()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Meta)
 		})
 	}
 }
 
 func (a *app) renderAgentWorkingDrawer(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages,
+	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
 	working []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
 ) {
 	const rowGap = 3
 	group := a.agentSidebarDrawer(c, p, "sidebar-working-section")
 	prog := a.agentProgress(group, "work-open", a.agent.workingExpanded, c)
 	group.Children(func() {
-		a.renderAgentDrawerHeader(c, t, p, tones, "sidebar-working-hdr", tx.SidebarWorkingShelf(), len(working), agentBoltOutlineIcon, prog, func() {
+		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-working-hdr", tx.SidebarWorkingShelf(), len(working), agentBoltOutlineIcon, prog, func() {
 			a.agent.workingExpanded = !a.agent.workingExpanded
 		})
 		if a.agent.workingExpanded || prog > 0.005 {
@@ -708,7 +731,7 @@ func renderAgentDisclosureChevron(c *ui.Context, width, scale, degrees float32, 
 }
 
 func (a *app) renderAgentDrawerHeader(
-	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones,
+	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics,
 	key, label string, count int, icon iconRef, prog float32, onToggle func(),
 ) {
 	surf := a.agentSurfaces(t, p)
@@ -720,20 +743,19 @@ func (a *app) renderAgentDrawerHeader(
 		hdr.Background(surf.RowHover)
 	}
 	hdr.Children(func() {
-		renderAgentDisclosureChevron(c, 10, 0.75, prog*90, tones.Tertiary)
-		icon.standardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tones.Secondary).Grow(1).MinWidth(0).SingleLine()
-		ui.Text(c, strconv.Itoa(count)).FontSize(11).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
+		renderAgentDisclosureChevron(c, 10, 0.75, prog*90, sideTones.Meta)
+		icon.standardView(c, sideTones.Section).Shrink(0)
+		ui.Text(c, label).FontSize(max(12, m.FontSize-1)).FontWeight(500).TextColor(sideTones.Section).Grow(1).MinWidth(0).SingleLine()
+		ui.Text(c, strconv.Itoa(count)).FontSize(max(12, m.FontSize-1)).FontWeight(400).FontFeatures("tnum").TextColor(sideTones.Section).SingleLine().Shrink(0)
 	})
 	if onToggle != nil {
 		hdr.OnClick(onToggle)
 	}
 }
 
-func (a *app) renderAgentShelfHeader(c *ui.Context, t *ui.Theme, p uiPalette, key, label string) {
-	tones := a.agentChatTones(t, p)
+func (a *app) renderAgentShelfHeader(c *ui.Context, sideTones agentSidebarTones, m UIMetrics, key, label string) {
 	ui.Row(c.Key(key)).Height(agentSidebarRowHeight).Padding(0, 8).Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(11).FontWeight(600).TextColor(tones.Secondary).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(c, label).FontSize(max(12, m.FontSize-1)).FontWeight(500).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
 	})
 }
 
@@ -745,11 +767,11 @@ func (a *app) agentSidebarDrawer(c *ui.Context, p uiPalette, key string) ui.Elem
 	return ui.Column(c.Key(key)).MinWidth(0).Shrink(0).Padding(4, 0, 4, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(border).Gap(3)
 }
 
-func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages, settled []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests) {
+func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages, settled []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests) {
 	group := a.agentSidebarDrawer(c, p, "sidebar-settled-drawer")
 	prog := a.agentProgress(group, "settled-open", a.agent.settledExpanded, c)
 	group.Children(func() {
-		a.renderAgentDrawerHeader(c, t, p, tones, "sidebar-settled-hdr", tx.SidebarSettledShelf(), len(settled), agentSettleCheckIcon, prog, func() {
+		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-settled-hdr", tx.SidebarSettledShelf(), len(settled), agentSettleCheckIcon, prog, func() {
 			a.agent.settledExpanded = !a.agent.settledExpanded
 		})
 
@@ -762,7 +784,7 @@ func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, 
 				content.Children(func() {
 					if len(settled) == 0 {
 						ui.Row(c.Key("sidebar-settled-empty")).Height(28).Padding(0, 10).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tx.AgentSettledEmpty()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+							ui.Text(c, tx.AgentSettledEmpty()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Meta).SingleLine()
 						})
 					}
 					for _, sess := range settled {
@@ -1006,6 +1028,7 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
 	tones := a.agentChatTones(t, p)
+	sideTones := a.agentSidebarTextTones(t, p)
 	scopedProjects := a.agentScopedFilterProjects()
 
 	styleIconBtn := func(btn ui.Element, active bool) ui.Color {
@@ -1049,8 +1072,8 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 			in := ui.TextInputBase(c.Key("sidebar-search-in"), &a.agent.searchQuery).
 				Bind(&a.agent.searchHandle).
 				Grow(1).FillHeight().MinWidth(0).
-				FontSize(max(12.5, m.FontSize-0.5)).
-				TextColor(p.Text).PlaceholderColor(iconTone).
+				FontSize(m.FontSize+1).FontWeight(500).
+				TextColor(p.Text).PlaceholderColor(sideTones.Section).
 				Placeholder(tx.SidebarSearchPlaceholder()).
 				Label(tx.SidebarSearchLabel())
 			if a.agent.searchPendingFocus {
@@ -1113,7 +1136,7 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 			}
 		})
 
-		a.renderSidebarFilterScopeChip(c, p, tones, tx, scopedProjects)
+		a.renderSidebarFilterScopeChip(c, p, sideTones, m, tx, scopedProjects)
 
 		hasProjects := len(a.agentUserProjects()) > 0 || a.hasRemoteHosts()
 		ui.Row(c.Key("sidebar-header-actions")).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
@@ -1257,7 +1280,7 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 	})
 }
 
-func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, projects []agentsvc.Project) {
+func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages, projects []agentsvc.Project) {
 	var scope []string
 	if machine := a.agent.machineFilterID; machine != "" {
 		scope = append(scope, a.serverLabel(machine))
@@ -1285,9 +1308,9 @@ func (a *app) renderSidebarFilterScopeChip(c *ui.Context, p uiPalette, tones age
 		chip.Background(p.Hover)
 	}
 	chip.Children(func() {
-		ui.Text(c, text).FontSize(10.5).FontWeight(500).
-			TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
-		closeIcon.standardView(c, tones.Secondary).Shrink(0)
+		ui.Text(c, text).FontSize(max(11, m.FontSize-2)).FontWeight(500).
+			TextColor(sideTones.Section).SingleLine().Ellipsis("…").MinWidth(0)
+		closeIcon.standardView(c, sideTones.Section).Shrink(0)
 	})
 	chip.OnClick(a.agentClearSidebarFilters)
 }
@@ -1399,7 +1422,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 			in := ui.TextInputBase(c.Key("project-filter-search-in"), &a.agent.projectFilterQuery).
 				Bind(&a.agent.projectFilterSearchHandle).
 				Grow(1).MinWidth(0).
-				FontSize(max(12, m.FontSize-0.5)).
+				FontSize(m.FontSize).FontWeight(500).
 				TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 				Placeholder(tx.SidebarProjectSearchPlaceholder()).
 				Label(tx.SidebarProjectSearchPlaceholder())
@@ -1503,9 +1526,9 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 					lbl := ui.Text(c, tx.SidebarAllProjects()).FontSize(max(12, m.FontSize-0.5)).
 						Grow(1).MinWidth(0).SingleLine().TextColor(p.Text)
 					if allSelected {
-						lbl.FontWeight(600)
-					} else {
 						lbl.FontWeight(500)
+					} else {
+						lbl.FontWeight(400)
 					}
 					ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 						if allSelected {
@@ -1517,7 +1540,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 
 				if len(filtered) == 0 {
 					ui.Row(c).Padding(8, 8).Children(func() {
-						ui.Text(c, tx.SidebarNoMatchingProjects()).FontSize(11.5).TextColor(p.Muted).SingleLine()
+						ui.Text(c, tx.SidebarNoMatchingProjects()).FontSize(max(12, m.FontSize-1)).TextColor(tones.Tertiary).SingleLine()
 					})
 				} else {
 					for i, proj := range filtered {
@@ -1600,7 +1623,7 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 								lbl := ui.Text(c, projLabel).FontSize(max(12, m.FontSize-0.5)).
 									Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(p.Text)
 								if inScope {
-									lbl.FontWeight(600)
+									lbl.FontWeight(500)
 								}
 								if showPin {
 									ui.Box(c).Width(pinSize + 2).Height(1).Shrink(0)
@@ -1690,17 +1713,18 @@ func (a *app) renderAgentProjectFilterPopover(c *ui.Context, t *ui.Theme, p uiPa
 }
 
 func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages, activeSessionID string) {
+	sideTones := a.agentSidebarTextTones(t, p)
 	matches := a.agentMatchingSessions(a.agent.searchQuery)
 	if len(matches) == 0 {
 		ui.Column(c.Key("sidebar-search-empty")).Padding(12, 10).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
-			ui.Text(c, tx.SidebarSearchEmpty()).FontSize(max(11.5, m.FontSize-1)).TextColor(p.Muted)
+			ui.Text(c, tx.SidebarSearchEmpty()).FontSize(max(12, m.FontSize-1)).TextColor(sideTones.Section)
 			if len(a.agent.projectFilterIDs) > 0 || a.agent.machineFilterID != "" {
 				label := tx.SidebarShowAllProjects()
 				if a.agent.machineFilterID != "" {
 					label = tx.SidebarClearFilters()
 				}
 				widenBtn := ui.Button(c.Key("sidebar-search-widen"), label).
-					Height(24).Radius(6).Padding(0, 10).FontSize(11.5)
+					Height(24).Radius(6).Padding(0, 10).FontSize(max(12, m.FontSize-1))
 				widenBtn.OnClick(a.agentClearSidebarFilters)
 			}
 		})
@@ -1791,7 +1815,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		ui.Row(c.Key(keyPrefix+"rename-"+sess.ID)).Height(sessRowH).Shrink(0).
 			Padding(0, 4, 0, 10).AlignItems(ui.Center).MinWidth(0).Children(func() {
 			in := ui.TextInput(c.Key("rename-in-"+sess.ID), &a.agent.renameDraft).
-				Grow(1).MinWidth(0).Height(sessRowH).FontSize(12).
+				Grow(1).MinWidth(0).Height(sessRowH).FontSize(m.FontSize+1).FontWeight(500).
 				AutoFocus().
 				Placeholder(tx.AgentRenamePlaceholder()).
 				Label(tx.AgentRenamePlaceholder())
@@ -1821,7 +1845,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 	title := agentSessionTitleText(sess.Title)
 	glass := a.material == 0
 	sessRadius := float32(9)
-	tones := a.agentChatTones(t, p)
+	sideTones := a.agentSidebarTextTones(t, p)
 	statusColors := sidebarSessionStatusColors(t.Dark)
 	pendingCount := a.sidebarSessionPendingCount(sess)
 	priority := sidebarPriority(sess, pendingCount)
@@ -1987,8 +2011,8 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		}
 		ui.Row(c).MaxWidthPercent(maxWidthPercent).MinWidth(0).Shrink(0).
 			AlignItems(ui.Center).Tooltip(tx.SidebarMachineScope(hostLabel)).Children(func() {
-			ui.Text(c, hostLabel).FontSize(max(10, m.FontSize-3)).FontWeight(500).
-				TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+			ui.Text(c, hostLabel).FontSize(max(12, m.FontSize-1)).FontWeight(400).
+				TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 	}
 
@@ -2016,15 +2040,27 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			return btn
 		}
 
-		labelColor := tabLabelColor(t.Dark, p)
-		if active {
-			labelColor = p.Text
+		hasUnread := !active && statusLabel != ""
+		isError := sess.Status == "error"
+		shouldRecede := !active && !searchHighlighted && pendingCount == 0 && !hasUnread && !isError
+		titleWeight := 500
+		if shouldRecede {
+			titleWeight = 400
 		}
-		if glass {
-			labelColor = p.Text
-			if !active && !searchHighlighted {
-				labelColor = labelColor.Alpha(chromeMuted(t.Dark))
-			}
+		var labelColor ui.Color
+		switch {
+		case rowHovered || searchHighlighted || active || pendingCount > 0:
+			labelColor = sideTones.TitleActive
+		case compact && hasUnread:
+			labelColor = sideTones.Section
+		case hasUnread:
+			labelColor = sideTones.TitleActive
+		case isError:
+			labelColor = sideTones.TitleFailed
+		case compact:
+			labelColor = sideTones.Meta
+		default:
+			labelColor = sideTones.TitleRecede
 		}
 
 		monogram := func(size, radius, fontSize float32) {
@@ -2044,9 +2080,9 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 							Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 					}
 					if sess.Lineage.ForkedFromID != "" {
-						agentForkIcon.standardView(c, tones.Tertiary).Shrink(0)
+					agentForkIcon.standardView(c, sideTones.Meta).Shrink(0)
 					}
-					ui.Text(c, title).FontSize(max(12, m.FontSize-1)).FontWeight(500).
+				ui.Text(c, title).FontSize(m.FontSize+1).FontWeight(titleWeight).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(labelColor)
 					renderHostMeta(30)
 				})
@@ -2078,7 +2114,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			if !rowHovered && !btn.Focused() && !reopen.Focused() && !a.useTouchUI(c) {
 				reopen.Opacity(0)
 			}
-			reopen.Children(func() { agentResetIcon.standardView(c, tones.Secondary) })
+			reopen.Children(func() { agentResetIcon.standardView(c, sideTones.Section) })
 			reopen.OnClick(func() { a.agentSetSessionSettled(sess.ID, false) })
 			return
 		}
@@ -2098,8 +2134,8 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 				if hasPin {
 					ui.Box(c).Size(pinW, pinH).Shrink(0)
 				}
-				ui.Text(c, projText).FontSize(max(11.5, m.FontSize-1.5)).FontWeight(400).
-					TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				ui.Text(c, projText).FontSize(max(12, m.FontSize-1)).FontWeight(400).
+					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
 				renderStatus := func() {
 					if turnRunning {
@@ -2118,24 +2154,24 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						if goal != nil && agentsvc.NormalizeThreadGoalStatus(goal.Status) == "active" {
 							agentGoalIcon.standardView(c, statusColors.running)
 							ui.Text(c, tx.AgentGoalTitle()).
-								FontSize(max(10.5, m.FontSize-2)).FontWeight(500).
+								FontSize(max(12, m.FontSize-1)).FontWeight(500).
 								TextColor(statusColors.running).SingleLine().Shrink(0)
 						} else {
 							ui.Text(c, formatSidebarDuration(tx, elapsed)).
-								FontSize(max(10.5, m.FontSize-2)).FontWeight(500).FontFeatures("tnum").
+								FontSize(max(12, m.FontSize-1)).FontWeight(500).FontFeatures("tnum").
 								TextColor(statusColors.running).SingleLine().Shrink(0)
 						}
 					} else if statusLabel != "" {
 						age := formatSidebarRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
 						ui.Text(c, statusLabel).
-							FontSize(max(10.5, m.FontSize-2)).FontWeight(500).TextColor(statusTone).
+							FontSize(max(12, m.FontSize-1)).FontWeight(500).TextColor(statusTone).
 							SingleLine().Shrink(0).Tooltip(age)
 					} else {
 						tsMs := max(sess.UpdatedAt, sess.CreatedAt)
 						if age := formatSidebarRelativeAge(tx, c.Now(), tsMs); age != "" {
 							ui.Text(c, age).
-								FontSize(max(10.5, m.FontSize-2)).FontFeatures("tnum").
-								TextColor(tones.Tertiary).SingleLine().Shrink(0)
+								FontSize(max(12, m.FontSize-1)).FontWeight(400).FontFeatures("tnum").
+								TextColor(sideTones.Meta).SingleLine().Shrink(0)
 						}
 					}
 				}
@@ -2159,13 +2195,10 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 				}
 				if sess.Lineage.ForkedFromID != "" {
-					agentForkIcon.standardView(c, tones.Tertiary).Shrink(0)
+					agentForkIcon.standardView(c, sideTones.Meta).Shrink(0)
 				}
-				lbl := ui.Text(c, title).FontSize(max(13, m.FontSize+0.5)).FontWeight(500).
+				lbl := ui.Text(c, title).FontSize(m.FontSize+1).FontWeight(titleWeight).
 					SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(labelColor)
-				if active {
-					lbl.FontWeight(600)
-				}
 				if sess.TitlePending {
 					lbl.Opacity(0.55)
 				}
@@ -2175,7 +2208,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 				Margin(2, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
 			meta.Children(func() {
 				if branch != "" {
-					ui.Text(c, branch).FontSize(max(10.5, m.FontSize-2.5)).TextColor(tones.Secondary).
+					ui.Text(c, branch).FontSize(max(12, m.FontSize-1)).FontWeight(400).TextColor(sideTones.Meta).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				} else {
 					ui.Box(c).Grow(1).Height(1)
@@ -2187,20 +2220,20 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						Background(statusColors.pendingBackground).Border(0.5, statusColors.pending.Alpha(0.26)).
 						Tooltip(badge).Children(func() {
 						renderPixelPendingBeacon(c, 10, t.Dark, sidebarStatusSpritePalette(statusColors.pending))
-						ui.Text(c, badge).FontSize(10).FontWeight(600).FontFeatures("tnum").
+						ui.Text(c, badge).FontSize(max(10.5, m.FontSize-2.5)).FontWeight(500).FontFeatures("tnum").
 							TextColor(statusColors.pending).SingleLine()
 					})
 				}
 				if hostLabel != "" {
 					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2).
 						Tooltip(tx.SidebarMachineScope(hostLabel)).Children(func() {
-						sidebarMachineIcon.standardView(c, tones.Tertiary).Shrink(0).
+						sidebarMachineIcon.standardView(c, sideTones.Meta).Shrink(0).
 							Label(tx.SidebarMachineScope(hostLabel))
-						ui.Text(c, hostLabel).FontSize(max(10, m.FontSize-3)).FontWeight(500).
-							TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						ui.Text(c, hostLabel).FontSize(max(12, m.FontSize-1)).FontWeight(400).
+							TextColor(sideTones.Meta).SingleLine().Shrink(0)
 					})
 				}
-				engineBrandIcon(effEngine).standardView(c, tones.Tertiary).Shrink(0).
+				engineBrandIcon(effEngine).standardView(c, sideTones.Meta).Shrink(0).
 					Label(engineLabel).Tooltip(engineLabel)
 				if sess.Status == "running" {
 					renderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
@@ -2252,13 +2285,13 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			} else if action.Hovered() {
 				action.Background(p.Hover)
 			}
-			tone := tones.Secondary
+			tone := sideTones.Section
 			if action.Hovered() || action.Pressed() {
 				tone = p.Text
 			}
 			action.Children(func() {
 				actionIcon.standardView(c, tone).Shrink(0)
-				ui.Text(c, actionLabel).FontSize(max(10.5, m.FontSize-2)).FontWeight(500).
+				ui.Text(c, actionLabel).FontSize(max(12, m.FontSize-1)).FontWeight(400).
 					TextColor(tone).SingleLine().Shrink(0)
 			})
 			action.OnClick(func() { a.agentToggleSessionSettled(sess.ID) })
@@ -8827,9 +8860,33 @@ func (a *app) renderModelEffortPopoverCore(
 				return
 			}
 
-			_, winH := c.Size()
+			winW, winH := c.Size()
 			panelMaxH := min(float32(396), max(float32(256), winH*0.58))
-			panel.Row().Width(512).MaxWidthPercent(95).MaxHeight(panelMaxH).Margin(4, 0, 4, 0).Padding(0).Gap(0).Radius(14).Clip().
+			panelMaxW := max(float32(512), min(float32(820), winW-24))
+			panelW := float32(512)
+			for _, row := range visibleRows {
+				lblW, _ := c.MeasureText(0, ui.Span{Text: row.Label, Size: 12.5, Weight: 600})
+				// Left rail (138) + right pane padding (14) + row padding/star/gaps (44) + item padding/icon/check/spacer (64).
+				rowNeed := float32(260) + lblW
+				if row.ShowAgent && row.AgentLabel != "" {
+					agW, _ := c.MeasureText(0, ui.Span{Text: row.AgentLabel, Size: 10.5})
+					rowNeed += agW + 6
+				}
+				if agentSliceHasModality(row.Modalities, "image") {
+					rowNeed += 20
+				}
+				if agentSliceHasModality(row.Modalities, "audio") {
+					rowNeed += 20
+				}
+				rowNeed += 26 // ⌘1..9 shortcut room
+				if rowNeed > panelW {
+					panelW = rowNeed
+				}
+			}
+			if panelW > panelMaxW {
+				panelW = panelMaxW
+			}
+			panel.Row().Width(panelW).MaxWidthPercent(95).MaxHeight(panelMaxH).Margin(4, 0, 4, 0).Padding(0).Gap(0).Radius(14).Clip().
 				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 				Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).
 				AttachTo(anchor, attachFrom, attachTo).

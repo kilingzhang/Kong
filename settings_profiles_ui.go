@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -17,12 +16,12 @@ const newCustomProfileSentinel = "__new__"
 var (
 	profileDisclosureClosedIcon = iconRef{symbol: "chevron.right", weight: sfsymbols.Medium}
 	profileDisclosureOpenIcon   = iconRef{symbol: "chevron.down", weight: sfsymbols.Medium}
+	profileDeleteIcon           = iconRef{symbol: "trash", weight: sfsymbols.Medium}
 )
 
 type executionProfilesSettingsState struct {
 	requestedInitial   bool
 	editingID          string
-	newDrawerOpen      bool
 	draftID            string
 	draftDriver        string
 	draftProvider      string
@@ -148,7 +147,6 @@ func (s *executionProfilesSettingsState) beginEdit(prof agentsvc.ExecutionProfil
 
 func (s *executionProfilesSettingsState) beginCreate() {
 	s.editingID = newCustomProfileSentinel
-	s.newDrawerOpen = false
 	s.draftID = ""
 	s.draftDriver = agentsvc.DriverClaude
 	s.draftProvider = "claude:default"
@@ -165,7 +163,6 @@ func (s *executionProfilesSettingsState) beginCreate() {
 
 func (s *executionProfilesSettingsState) cancelEdit() {
 	s.editingID = ""
-	s.newDrawerOpen = false
 	s.statusError = ""
 }
 
@@ -434,7 +431,6 @@ func (a *app) commitExecutionProfileDraft() {
 		prof.ProviderInstanceID = prof.Driver + ":default"
 	}
 	ps.editingID = ""
-	ps.newDrawerOpen = false
 	ps.statusError = ""
 	a.agentUpsertProfile(localServerID, prof, func(_ agentsvc.ExecutionProfile, err error) {
 		if err != nil {
@@ -536,7 +532,7 @@ func (a *app) renderProfileModelEffortPill(
 
 	pill := ui.ButtonBase(c.Key("profile-me-pill-"+keyID)).
 		Height(28).Padding(0, 8, 0, 10).Radius(8).Gap(6).
-		MinWidth(210).MaxWidth(286).Shrink(0).
+		MinWidth(180).MaxWidth(380).Shrink(0).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).
 		Label(combinedLabel).AccessSelected(isOpen)
 	fill := settingsButtonFill(t, segmentColor, pill.Hovered(), pill.Pressed())
@@ -714,22 +710,11 @@ func (a *app) renderProfileModelEffortPopover(
 	}
 }
 
-func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, prof agentsvc.ExecutionProfile, allProfiles []agentsvc.ExecutionProfile, deletable bool) {
-	ps := &a.settings.profiles
+func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, prof agentsvc.ExecutionProfile, _ []agentsvc.ExecutionProfile, deletable bool) {
 	t := c.Theme()
-	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
 	title := executionProfileSlotTitle(tx, prof.ID)
 	desc := executionProfileSlotDesc(tx, prof.ID)
 	isInherit := strings.EqualFold(prof.ID, agentsvc.ProfileSlotInherit)
-	expanded := ps.editingID == prof.ID
-
-	if desc == "" && len(prof.FailoverChain) > 0 {
-		names := make([]string, 0, len(prof.FailoverChain))
-		for _, id := range prof.FailoverChain {
-			names = append(names, executionProfileSlotTitle(tx, id))
-		}
-		desc = "→ " + strings.Join(names, ", ")
-	}
 
 	ui.Row(c.Key("profile-row-"+prof.ID)).FillWidth().Padding(11, 14).Gap(12).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		// Title + compact badge + clean 1-line role description.
@@ -748,7 +733,7 @@ func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.M
 			}
 		})
 
-		// Right side: Inherit calm badge OR Kong's signature Model·Effort pill + disclosure chevron.
+		// Right side: Inherit calm badge OR Kong's shared Model·Effort pill (+ Delete on custom profiles).
 		if isInherit {
 			ui.Box(c.Key("profile-inherit-pill")).Padding(4, 10).Radius(6).Shrink(0).
 				Background(p.Text.Alpha(0.045)).Children(func() {
@@ -760,42 +745,38 @@ func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.M
 		ui.Row(c.Key("profile-actions-"+prof.ID)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			a.renderProfileModelEffortPill(c, t, p, tx, prof.ID, prof, false)
 
-			toggle := ui.ButtonBase(c.Key("profile-edit-"+prof.ID)).
-				Size(28, 28).Radius(7).Center().Shrink(0).
-				Label(tx.SchedProfilesEditAction()).Tooltip(tx.SchedProfilesEditAction()).
-				AccessSelected(expanded)
-			toggleFill := settingsButtonFill(t, segmentColor, toggle.Hovered(), toggle.Pressed())
-			if expanded {
-				toggleFill = p.Accent.Alpha(0.14)
-				toggle.Border(1, p.Accent.Alpha(0.35))
-			} else {
-				toggle.Border(1, t.Text.Alpha(0.12))
+			if deletable {
+				delID := prof.ID
+				delBtn := ui.ButtonBase(c.Key("profile-delete-"+delID)).
+					Size(28, 28).Radius(7).Center().Shrink(0).
+					Label(tx.SchedProfilesDeleteAction()).Tooltip(tx.SchedProfilesDeleteAction())
+				if delBtn.Pressed() {
+					delBtn.Background(p.Danger.Alpha(0.16))
+				} else if delBtn.Hovered() {
+					delBtn.Background(p.Danger.Alpha(0.10))
+				}
+				delBtn.Children(func() {
+					col := p.Muted
+					if delBtn.Hovered() || delBtn.Pressed() {
+						col = p.Danger
+					}
+					profileDeleteIcon.standardView(c, col)
+				}).OnClick(func() {
+					a.agentDeleteProfile(localServerID, delID, func(err error) {
+						if err != nil {
+							a.settings.profiles.statusError = err.Error()
+							a.invalidateAllWindows()
+						}
+					})
+				})
 			}
-			toggle.Background(toggleFill).Children(func() {
-				if expanded {
-					profileDisclosureOpenIcon.standardView(c, p.Accent)
-				} else {
-					profileDisclosureClosedIcon.standardView(c, p.Muted)
-				}
-			}).OnClick(func() {
-				if expanded {
-					ps.cancelEdit()
-				} else {
-					ps.beginEdit(prof)
-				}
-			})
 		})
 	})
-
-	if expanded {
-		a.renderExecutionProfileEditor(c, p, tx, allProfiles, false, deletable)
-	}
 }
 
-func (a *app) renderNewExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, allProfiles []agentsvc.ExecutionProfile) {
+func (a *app) renderNewExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, _ []agentsvc.ExecutionProfile) {
 	ps := &a.settings.profiles
 	t := c.Theme()
-	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
 	draftProf := agentsvc.ExecutionProfile{
 		ID:                 newCustomProfileSentinel,
 		Driver:             ps.draftDriver,
@@ -813,149 +794,12 @@ func (a *app) renderNewExecutionProfileRow(c *ui.Context, p uiPalette, tx locale
 
 		ui.Box(c).Grow(1).MinWidth(0)
 
-		// Right: exact same shared Model·Effort pill + disclosure chevron + Save action.
+		// Right: exact same shared Model·Effort pill + Save action.
 		ui.Row(c.Key("profile-actions-"+newCustomProfileSentinel)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 			a.renderProfileModelEffortPill(c, t, p, tx, newCustomProfileSentinel, draftProf, true)
 
-			expanded := ps.newDrawerOpen
-			toggle := ui.ButtonBase(c.Key("profile-edit-"+newCustomProfileSentinel)).
-				Size(28, 28).Radius(7).Center().Shrink(0).
-				Label(tx.SchedProfilesEditAction()).Tooltip(tx.SchedProfilesEditAction()).
-				AccessSelected(expanded)
-			toggleFill := settingsButtonFill(t, segmentColor, toggle.Hovered(), toggle.Pressed())
-			if expanded {
-				toggleFill = p.Accent.Alpha(0.14)
-				toggle.Border(1, p.Accent.Alpha(0.35))
-			} else {
-				toggle.Border(1, t.Text.Alpha(0.12))
-			}
-			toggle.Background(toggleFill).Children(func() {
-				if expanded {
-					profileDisclosureOpenIcon.standardView(c, p.Accent)
-				} else {
-					profileDisclosureClosedIcon.standardView(c, p.Muted)
-				}
-			}).OnClick(func() {
-				ps.newDrawerOpen = !ps.newDrawerOpen
-			})
-
 			settingsPrimaryButton(c, "profile-new-save", p, tx.SchedProfilesSaveAction()).OnClick(func() {
 				a.commitExecutionProfileDraft()
-			})
-		})
-	})
-
-	if ps.newDrawerOpen {
-		a.renderExecutionProfileEditor(c, p, tx, allProfiles, true, false)
-	}
-}
-
-func (a *app) renderExecutionProfileEditor(c *ui.Context, p uiPalette, tx locales.Messages, allProfiles []agentsvc.ExecutionProfile, isNew, deletable bool) {
-	ps := &a.settings.profiles
-	settingsRule(c, p)
-	ui.Column(c.Key("profile-editor-"+ps.editingID)).FillWidth().Padding(12, 16, 14, 16).Gap(10).
-		Background(p.Text.Alpha(0.025)).Children(func() {
-
-		// Interactive Failover Chain chips (ordered: active sequence 1, 2, ... first, then remaining candidates).
-		activeFailover := parseFailoverChainInput(ps.draftFailover)
-		orderedCands := make([]string, 0, len(allProfiles))
-		for _, id := range activeFailover {
-			if !strings.EqualFold(id, ps.editingID) && !strings.EqualFold(id, agentsvc.ProfileSlotInherit) {
-				orderedCands = append(orderedCands, id)
-			}
-		}
-		for _, cand := range allProfiles {
-			if strings.EqualFold(cand.ID, ps.editingID) || strings.EqualFold(cand.ID, agentsvc.ProfileSlotInherit) {
-				continue
-			}
-			if !slices.Contains(orderedCands, cand.ID) {
-				orderedCands = append(orderedCands, cand.ID)
-			}
-		}
-		ui.Row(c.Key("profile-edit-failover-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.SchedProfilesFieldFailover()).FontSize(12).TextColor(p.Muted).Width(116)
-			ui.Row(c.Key("profile-failover-chips")).Gap(6).Wrap().Grow(1).MinWidth(0).Children(func() {
-				for _, cid := range orderedCands {
-					pos := slices.Index(activeFailover, cid)
-					selected := pos >= 0
-					chipLabel := executionProfileSlotTitle(tx, cid)
-					if selected {
-						chipLabel = fmt.Sprintf("%d · %s", pos+1, chipLabel)
-					}
-					chip := ui.ButtonBase(c.Key("profile-failover-"+cid)).
-						Height(24).Padding(0, 9).Radius(6).Center().
-						Label(chipLabel).AccessSelected(selected)
-					if selected {
-						chip.Background(p.Accent.Alpha(0.14)).Border(1, p.Accent.Alpha(0.45))
-					} else if chip.Hovered() {
-						chip.Background(p.Hover).Border(1, p.Border)
-					} else {
-						chip.Border(1, p.Border)
-					}
-					chip.Children(func() {
-						col := p.Muted
-						if selected {
-							col = p.Accent
-						}
-						ui.Text(c, chipLabel).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
-					}).OnClick(func() {
-						cur := parseFailoverChainInput(ps.draftFailover)
-						if idx := slices.Index(cur, cid); idx >= 0 {
-							cur = append(cur[:idx], cur[idx+1:]...)
-						} else {
-							cur = append(cur, cid)
-						}
-						ps.draftFailover = strings.Join(cur, ", ")
-					})
-				}
-			})
-		})
-
-		// PreferHeteroAuthor switch: only relevant for Verifier and custom profiles (not Planner/Executor/Researcher).
-		showHetero := isNew || deletable || strings.EqualFold(ps.editingID, agentsvc.ProfileSlotVerifier) || ps.draftHetero
-		if showHetero {
-			ui.Row(c.Key("profile-edit-hetero-row")).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(2, 0, 0, 0).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, tx.SchedProfilesFieldHetero()).FontSize(12.5).TextColor(p.Text)
-					ui.Text(c, tx.SchedProfilesFieldHeteroDesc()).FontSize(11.5).TextColor(p.Muted)
-				})
-				settingsSwitch(c.Key("profile-edit-hetero-switch"), &ps.draftHetero).Label(tx.SchedProfilesFieldHetero())
-			})
-		}
-
-		// Remote host ID: only shown when editing a Remote profile.
-		if strings.EqualFold(ps.draftDriver, agentsvc.DriverRemote) || strings.TrimSpace(ps.draftServerID) != "" {
-			ui.Row(c.Key("profile-edit-server-row")).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tx.SchedProfilesFieldServerID()).FontSize(12).TextColor(p.Muted).Width(116)
-				ui.TextInput(c.Key("profile-edit-server-input"), &ps.draftServerID).
-					Placeholder(tx.SchedProfilesFieldServerIDPlaceholder()).
-					Height(26).Grow(1).FontSize(12).Radius(6)
-			})
-		}
-
-		// Footer: Delete (left, if custom) + Cancel & Save (right).
-		ui.Row(c.Key("profile-edit-footer")).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(4, 0, 0, 0).Children(func() {
-			if deletable && !isNew {
-				delID := ps.editingID
-				settingsDangerButton(c, "profile-delete-"+delID, p, tx.SchedProfilesDeleteAction()).OnClick(func() {
-					ps.cancelEdit()
-					a.agentDeleteProfile(localServerID, delID, func(err error) {
-						if err != nil {
-							a.settings.profiles.statusError = err.Error()
-							a.invalidateAllWindows()
-						}
-					})
-				})
-			} else {
-				ui.Box(c).Size(1, 1)
-			}
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				settingsButton(c, "profile-edit-cancel", p, tx.SchedProfilesCancelAction()).OnClick(func() {
-					ps.cancelEdit()
-				})
-				settingsPrimaryButton(c, "profile-edit-save", p, tx.SchedProfilesSaveAction()).OnClick(func() {
-					a.commitExecutionProfileDraft()
-				})
 			})
 		})
 	})
