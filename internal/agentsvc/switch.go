@@ -14,6 +14,12 @@ const (
 	MaxHandoffUnifiedDiffBytes = 64 * 1024
 	// MaxHandoffCommandTailBytes caps each CommandSummary.StderrTail at 8 KiB.
 	MaxHandoffCommandTailBytes = 8 * 1024
+	// MaxHandoffInstructionBytes caps HandoffBundle.Instruction at 16 KiB.
+	MaxHandoffInstructionBytes = 16 * 1024
+	// MaxHandoffRecentCommands caps HandoffBundle.RecentCommands to the latest 12 entries.
+	MaxHandoffRecentCommands = 12
+	// MaxHandoffTouchedFiles caps HandoffBundle.TouchedFiles to 64 deduplicated paths.
+	MaxHandoffTouchedFiles = 64
 
 	handoffBlockOpenTag  = "<kong_handoff_bundle>"
 	handoffBlockCloseTag = "</kong_handoff_bundle>"
@@ -219,17 +225,36 @@ func BuildHandoffBundle(
 	touchedFiles []string,
 	userQueuedDelta []string,
 ) HandoffBundle {
+	if len(recentCommands) > MaxHandoffRecentCommands {
+		recentCommands = recentCommands[len(recentCommands)-MaxHandoffRecentCommands:]
+	}
 	cappedCommands := make([]CommandSummary, len(recentCommands))
 	for i, cmd := range recentCommands {
 		cmd.StderrTail = CapUTF8BytesTail(cmd.StderrTail, MaxHandoffCommandTailBytes)
 		cappedCommands[i] = cmd
 	}
+	var cappedFiles []string
+	if len(touchedFiles) > 0 {
+		seen := make(map[string]bool, len(touchedFiles))
+		cappedFiles = make([]string, 0, min(len(touchedFiles), MaxHandoffTouchedFiles))
+		for _, raw := range touchedFiles {
+			p := strings.TrimSpace(raw)
+			if p == "" || seen[p] {
+				continue
+			}
+			seen[p] = true
+			cappedFiles = append(cappedFiles, p)
+			if len(cappedFiles) >= MaxHandoffTouchedFiles {
+				break
+			}
+		}
+	}
 	return HandoffBundle{
 		Kind:            strings.TrimSpace(kind),
-		Instruction:     strings.TrimSpace(instruction),
+		Instruction:     CapUTF8BytesHead(strings.TrimSpace(instruction), MaxHandoffInstructionBytes),
 		UnifiedDiff:     CapUTF8BytesHead(unifiedDiff, MaxHandoffUnifiedDiffBytes),
 		RecentCommands:  cappedCommands,
-		TouchedFiles:    slices.Clone(touchedFiles),
+		TouchedFiles:    cappedFiles,
 		UserQueuedDelta: slices.Clone(userQueuedDelta),
 	}
 }

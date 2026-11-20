@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -119,6 +120,7 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 		threadStarts    []map[string]any
 		threadResumes   []map[string]any
 		turnStartModels []string
+		turnStartTexts  []string
 		schedEvents     []agentsvc.SessionEvent
 		turnSeq         int
 		tr              *fakeCodexTransport
@@ -170,6 +172,8 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 			tid, _ := body["threadId"].(string)
 			mod, _ := body["model"].(string)
 			turnStartModels = append(turnStartModels, mod)
+			rawInputBytes, _ := json.Marshal(body["input"])
+			turnStartTexts = append(turnStartTexts, string(rawInputBytes))
 			mu.Unlock()
 			turnID := fmt.Sprintf("turn-%d", curTurn)
 			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
@@ -199,6 +203,26 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 								"plan": "1. Fix Codex MCP injection\n2. Verify E2E handoff",
 							},
 						})
+					}
+				} else if curTurn == 3 {
+					// While Turn 3 (Executor) is actively running in PhaseExecute, tools/list MUST expose orc_enter_plan_mode!
+					mu.Lock()
+					trRes := threadResumes[len(threadResumes)-1]
+					mu.Unlock()
+					if ep3, auth3, ok3 := extractCtrlMCPFromConfig(trRes["config"]); ok3 {
+						execList := callRealCtrlMCP(t, ep3, auth3, "tools/list", map[string]any{})
+						execTools, _ := execList["tools"].([]any)
+						foundEnter, foundExit := false, false
+						for _, item := range execTools {
+							if tm, _ := item.(map[string]any); tm["name"] == "orc_enter_plan_mode" {
+								foundEnter = true
+							} else if tm["name"] == "orc_exit_plan_mode" {
+								foundExit = true
+							}
+						}
+						if !foundEnter || foundExit {
+							t.Errorf("expected execute phase tools/list to expose orc_enter_plan_mode and hide orc_exit_plan_mode, got %+v", execTools)
+						}
 					}
 				}
 				tr.emitNotify(context.Background(), "turn/completed", map[string]any{
@@ -336,26 +360,12 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	if len(threadStarts) < 2 {
 		t.Fatalf("expected >= 2 thread/start calls, got %d", len(threadStarts))
 	}
-	ep, auth, hasMCP := extractCtrlMCPFromConfig(threadStarts[1]["config"])
+	_, _, hasMCP := extractCtrlMCPFromConfig(threadStarts[1]["config"])
 	if !hasMCP {
 		t.Fatalf("expected kong-ctrlmcp in Orchestrator thread/start config, got %+v", threadStarts[1]["config"])
 	}
 	if len(threadResumes) == 0 {
 		t.Fatalf("expected thread/resume on plan -> execute tools change so Codex refreshes tools/list")
-	}
-	// Verify tools/list in execute phase now exposes orc_enter_plan_mode and hides orc_exit_plan_mode.
-	execList := callRealCtrlMCP(t, ep, auth, "tools/list", map[string]any{})
-	execTools, _ := execList["tools"].([]any)
-	foundEnter, foundExit := false, false
-	for _, item := range execTools {
-		if tm, _ := item.(map[string]any); tm["name"] == "orc_enter_plan_mode" {
-			foundEnter = true
-		} else if tm["name"] == "orc_exit_plan_mode" {
-			foundExit = true
-		}
-	}
-	if !foundEnter || foundExit {
-		t.Fatalf("expected execute phase tools/list to expose orc_enter_plan_mode and hide orc_exit_plan_mode, got %+v", execTools)
 	}
 	if len(turnStartModels) < 3 {
 		t.Fatalf("expected 3 turn/start calls (plain, planner, executor), got %v", turnStartModels)
@@ -366,6 +376,13 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	if turnStartModels[2] != "auto/deepseek-v4.1-flash" {
 		t.Fatalf("expected Executor turn to use deepseek-v4.1-flash, got %q", turnStartModels[2])
 	}
+	// Same-thread model switch MUST NOT inject duplicate <kong_handoff_bundle>, and <plan> must appear EXACTLY ONCE (not duplicated by SettledAction + BeforeTurnStart).
+	if strings.Contains(turnStartTexts[2], "kong_handoff_bundle") {
+		t.Fatalf("expected NO <kong_handoff_bundle> on same-thread Codex model switch, got %s", turnStartTexts[2])
+	}
+	if cnt := strings.Count(turnStartTexts[2], "1. Fix Codex MCP injection"); cnt != 1 {
+		t.Fatalf("expected <plan> injected exactly once in Executor turn input, got count=%d in %s", cnt, turnStartTexts[2])
+	}
 	if len(schedEvents) == 0 {
 		t.Fatalf("expected scheduler_event(phase_handoff) broadcast on Planner -> Executor transition")
 	}
@@ -373,6 +390,24 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	// 3. Mid-session enable on an already-loaded plain thread MUST trigger thread/resume with kong-ctrlmcp!
 	resumesBefore := len(threadResumes)
 	mu.Unlock()
+
+	// Wait briefly for Executor Turn 3 completion processing: solo Orchestrator should settle cleanly back to plan phase without forcing a redundant review turn.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if latest, _, ok := svc.FindSession(orchSess.ID); ok && latest.Status == "idle" && latest.Schedulers.Orchestrator != nil && latest.Schedulers.Orchestrator.Phase == orchestrator.PhasePlan {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if latest, _, ok := svc.FindSession(orchSess.ID); !ok || latest.Schedulers.Orchestrator == nil || latest.Schedulers.Orchestrator.Phase != orchestrator.PhasePlan {
+		t.Fatalf("expected solo Orchestrator execute completion to reset back to plan without forced review, got %+v", latest.Schedulers.Orchestrator)
+	}
+	mu.Lock()
+	if len(turnStartModels) != 3 {
+		t.Fatalf("expected zero extra forced review turn after clean solo Executor completion, got %d turns (%v)", len(turnStartModels), turnStartModels)
+	}
+	mu.Unlock()
+
 	if err := mgr.Enable(&plainSess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
 		mu.Lock()
 		t.Fatal(err)
@@ -387,5 +422,30 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	}
 	if _, _, ok := extractCtrlMCPFromConfig(threadResumes[len(threadResumes)-1]["config"]); !ok {
 		t.Fatalf("expected mid-session thread/resume to attach kong-ctrlmcp, got %+v", threadResumes[len(threadResumes)-1]["config"])
+	}
+}
+
+func TestDefaultReviewCadenceZeroAndBoundedHandoffCaps(t *testing.T) {
+	if orchestrator.DefaultReviewCadence != 0 {
+		t.Fatalf("expected DefaultReviewCadence == 0 to avoid periodic execute interruption, got %d", orchestrator.DefaultReviewCadence)
+	}
+	cmds := make([]agentsvc.CommandSummary, 30)
+	for i := range cmds {
+		cmds[i] = agentsvc.CommandSummary{Command: fmt.Sprintf("cmd-%d", i), ExitCode: 0}
+	}
+	files := make([]string, 100)
+	for i := range files {
+		files[i] = fmt.Sprintf("pkg/file_%d.go", i)
+	}
+	hb := agentsvc.BuildHandoffBundle("exec_to_review", "check results", "diff", cmds, files, nil)
+	if len(hb.RecentCommands) != agentsvc.MaxHandoffRecentCommands {
+		t.Fatalf("expected RecentCommands capped at %d, got %d", agentsvc.MaxHandoffRecentCommands, len(hb.RecentCommands))
+	}
+	// Must retain the LATEST commands (cmd-18 .. cmd-29), not the oldest!
+	if hb.RecentCommands[0].Command != "cmd-18" || hb.RecentCommands[len(hb.RecentCommands)-1].Command != "cmd-29" {
+		t.Fatalf("expected latest 12 commands retained, got first=%q last=%q", hb.RecentCommands[0].Command, hb.RecentCommands[len(hb.RecentCommands)-1].Command)
+	}
+	if len(hb.TouchedFiles) != agentsvc.MaxHandoffTouchedFiles {
+		t.Fatalf("expected TouchedFiles capped at %d, got %d", agentsvc.MaxHandoffTouchedFiles, len(hb.TouchedFiles))
 	}
 }

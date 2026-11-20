@@ -466,17 +466,24 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	})
 
 	handoff := opts.Handoff
-	if decision.Kind == TransitionCreateWithHandoff && handoff == nil {
-		diff, cmds, files := s.SessionDiffAndCommands(sessionID)
-		hb := BuildHandoffBundle(
-			"user_switch",
-			"Continue the conversation seamlessly on the newly selected model/provider.",
-			diff,
-			cmds,
-			files,
-			nil,
-		)
-		handoff = &hb
+	if decision.Kind == TransitionCreateWithHandoff {
+		if handoff == nil {
+			diff, cmds, files := s.SessionDiffAndCommands(sessionID)
+			hb := BuildHandoffBundle(
+				"user_switch",
+				"Continue the conversation seamlessly on the newly selected model/provider.",
+				diff,
+				cmds,
+				files,
+				nil,
+			)
+			handoff = &hb
+		}
+	} else if decision.ResumeNativeThreadID != "" {
+		// Reusing or hot-switching models on the same native thread (reuse, switch_model_in_session,
+		// or same-vendor restart_and_resume) already preserves full conversation history in the thread.
+		// Never re-inject HandoffBundle into the user prompt on same-thread transitions.
+		handoff = nil
 	}
 
 	// Lazily attach MCPGateway ONLY when schedulers are active AND at least one control tool is visible.
@@ -709,6 +716,44 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess Session) LiveSessio
 			Model:              firstNonEmptyString(ps.CurrentModel(), model),
 			Effort:             firstNonEmptyString(ps.CurrentEffort(), effort),
 			ServiceTier:        serviceTier,
+		}
+	}
+	// Recognize shared Codex and shared Antigravity ACP threads loaded in Service so Evaluate
+	// accurately reports reuse / switch_model_in_session on in-session phase switches.
+	if activeBinding, hasActive := sess.ActiveThread(); hasActive && activeBinding.NativeThreadID != "" {
+		tid := strings.TrimSpace(activeBinding.NativeThreadID)
+		drv := strings.ToLower(strings.TrimSpace(activeBinding.Driver))
+		switch drv {
+		case DriverCodex:
+			if s.isThreadLoaded(tid) {
+				return LiveSessionSnapshot{
+					Active:             true,
+					Driver:             activeBinding.Driver,
+					ProviderInstanceID: activeBinding.ProviderInstanceID,
+					ServerID:           activeBinding.ServerID,
+					NativeThreadID:     tid,
+					RuntimeMode:        NormalizeRuntimeMode(sess.RuntimeMode),
+					Model:              sess.UserSelection.Model,
+					Effort:             sess.UserSelection.Effort,
+					ServiceTier:        sess.UserSelection.ServiceTier,
+				}
+			}
+		case DriverACP:
+			s.agyRuntimeMu.Lock()
+			_, loaded := s.agyLoadedSessions[tid]
+			s.agyRuntimeMu.Unlock()
+			if loaded {
+				return LiveSessionSnapshot{
+					Active:             true,
+					Driver:             activeBinding.Driver,
+					ProviderInstanceID: activeBinding.ProviderInstanceID,
+					ServerID:           activeBinding.ServerID,
+					NativeThreadID:     tid,
+					RuntimeMode:        NormalizeRuntimeMode(sess.RuntimeMode),
+					Model:              sess.UserSelection.Model,
+					Effort:             sess.UserSelection.Effort,
+				}
+			}
 		}
 	}
 	return LiveSessionSnapshot{Active: false}
@@ -1583,12 +1628,17 @@ func classifyFaultError(errText string) (isRateLimited bool, isTransient bool) {
 func buildScheduledPrompt(prompt string, plan TurnPlan, handoff *HandoffBundle) string {
 	var parts []string
 	if handoff != nil {
-		parts = append(parts, FormatHandoffContext(*handoff))
+		hb := *handoff
+		// Avoid duplicating the full plan text when <plan> is already attached in AppendContext.
+		if hb.Kind == "plan_to_exec" && len(plan.AppendContext) > 0 {
+			hb.Instruction = "Execute the approved <plan> attached below."
+		}
+		parts = append(parts, FormatHandoffContext(hb))
 	}
 	if len(plan.AppendContext) > 0 {
 		var ctxBlocks []string
 		for _, blk := range plan.AppendContext {
-			if t := strings.TrimSpace(blk); t != "" {
+			if t := strings.TrimSpace(blk); t != "" && !slices.Contains(ctxBlocks, t) {
 				ctxBlocks = append(ctxBlocks, t)
 			}
 		}
