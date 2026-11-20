@@ -212,18 +212,40 @@ func humanizeOrchestratorSoftGateNotice(tx locales.Messages, raw string) string 
 	if trimmed == "" {
 		return ""
 	}
-	lower := strings.ToLower(trimmed)
-	if strings.Contains(lower, "[plan review due]") ||
-		strings.Contains(lower, "reached review cadence") ||
-		strings.Contains(lower, "orc_enter_plan_mode") {
+	if isInternalPromptLeak(trimmed) ||
+		trimmed == locales.In("en").SchedOrcSoftGateBanner() ||
+		trimmed == locales.In("zh-Hans").SchedOrcSoftGateBanner() {
 		return tx.SchedOrcSoftGateBanner()
 	}
 	return trimmed
 }
 
+func isInternalPromptLeak(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if lower == "" {
+		return false
+	}
+	return strings.Contains(lower, "[plan review due]") ||
+		strings.Contains(lower, "reached review cadence") ||
+		strings.Contains(lower, "orc_enter_plan_mode") ||
+		strings.Contains(lower, "orc_exit_plan_mode") ||
+		strings.Contains(lower, "handing back to planner") ||
+		lower == "execution review requested"
+}
+
+func extractOneLineHeadline(raw string) string {
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		clean := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#*-0123456789. "))
+		if clean != "" {
+			return clean
+		}
+	}
+	return ""
+}
+
 // resolveSchedulerEventCopy maps structured fixed-flow scheduler events (EventKind + ReasonCode +
-// counters) to localized UI strings, keeping business summaries (e.g. plan excerpt / handback
-// reason) intact while never leaking internal LLM prompts into the UI.
+// counters) to localized UI strings, keeping concise business summaries (e.g. plan headline or
+// failure detail) while stripping internal LLM prompts and repetitive boilerplate.
 func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEventMeta, fallbackTitle, fallbackDetail string) (title, detail string) {
 	title = strings.TrimSpace(fallbackTitle)
 	detail = strings.TrimSpace(fallbackDetail)
@@ -234,24 +256,27 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 		if strings.TrimSpace(meta.Detail) != "" {
 			detail = strings.TrimSpace(meta.Detail)
 		}
+		if isInternalPromptLeak(detail) {
+			detail = ""
+		}
 		switch strings.ToLower(strings.TrimSpace(meta.ReasonCode)) {
 		case "enabled":
 			return tx.SchedOrcEventEnabledTitle(), ""
 		case "disabled":
 			return tx.SchedOrcEventDisabledTitle(), ""
 		case "plan_to_execute":
+			if strings.Contains(detail, "\n") {
+				detail = extractOneLineHeadline(detail)
+			}
 			return tx.SchedOrcEventPlanToExecTitle(), detail
 		case "execute_to_review":
 			return tx.SchedOrcEventExecToReviewTitle(), detail
 		case "review_cadence":
-			if meta.StepCount > 0 {
-				return tx.SchedOrcEventCadenceTitle(), tx.SchedOrcEventCadenceDetailFmt(meta.StepCount)
-			}
-			return tx.SchedOrcEventCadenceTitle(), tx.SchedOrcSoftGateBanner()
+			return tx.SchedOrcEventCadenceTitle(), detail
 		case "manual_review":
-			return tx.SchedOrcEventManualReviewTitle(), tx.SchedOrcEventManualReviewDetail()
+			return tx.SchedOrcEventManualReviewTitle(), detail
 		case "user_interjection":
-			return tx.SchedOrcEventUserFollowUpTitle(), tx.SchedOrcEventUserFollowUpDetail()
+			return tx.SchedOrcEventUserFollowUpTitle(), detail
 		case "two_failures":
 			cnt := meta.FailureCount
 			if cnt <= 0 {
@@ -261,18 +286,17 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 		}
 		// Legacy persisted events (emitted before ReasonCode existed).
 		lowerTitle := strings.ToLower(title)
-		lowerDetail := strings.ToLower(detail)
 		switch strings.ToLower(strings.TrimSpace(meta.EventKind)) {
 		case "soft_gate":
-			if strings.Contains(lowerTitle, "[plan review due]") || strings.Contains(lowerTitle, "review cadence") {
+			if isInternalPromptLeak(title) || strings.Contains(lowerTitle, "review cadence") {
 				title = tx.SchedOrcEventCadenceTitle()
-			}
-			if strings.Contains(lowerDetail, "[plan review due]") || strings.Contains(lowerDetail, "reached review cadence") || strings.Contains(lowerDetail, "orc_enter_plan_mode") {
-				detail = tx.SchedOrcSoftGateBanner()
 			}
 		case "phase_handoff":
 			if lowerTitle == "handoff to executor" {
 				title = tx.SchedOrcEventPlanToExecTitle()
+				if strings.Contains(detail, "\n") {
+					detail = extractOneLineHeadline(detail)
+				}
 			} else if lowerTitle == "handoff to planner" || lowerTitle == "handoff to planner review" {
 				title = tx.SchedOrcEventExecToReviewTitle()
 			}
@@ -281,6 +305,8 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 		case "orchestrator_disabled":
 			return tx.SchedOrcEventDisabledTitle(), ""
 		}
+	} else if isInternalPromptLeak(detail) {
+		detail = ""
 	}
 	return title, detail
 }
@@ -462,8 +488,7 @@ func (a *app) renderOrchestratorPaneBlock(
 
 	ui.Column(c.Key("orc-pane-root-"+blk.ID)).Fill().MinHeight(0).Children(func() {
 		// Pinned Top Header: plain-language status + unified 3-step relay (step + owner + model) + actions + tab bar
-		ui.Column(c.Key("orc-pane-header-"+blk.ID)).FillWidth().Padding(12, 14, 10, 14).Gap(10).Shrink(0).
-			BorderBottom(0.5, p.Border).Children(func() {
+		ui.Column(c.Key("orc-pane-header-"+blk.ID)).FillWidth().Padding(12, 14, 10, 14).Gap(10).Shrink(0).Children(func() {
 			// Status row: phase badge + one-line plain summary
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Row(c).Padding(2, 8).Radius(5).Gap(5).Shrink(0).
@@ -634,6 +659,7 @@ func (a *app) renderOrchestratorPaneBlock(
 				}
 			})
 		})
+		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 
 		// Scrollable Body: either rich Markdown-rendered Active Plan OR Markdown-rendered Handoff Log
 		ui.Scroll(c.Key("orc-pane-scroll-"+blk.ID)).Grow(1).MinHeight(0).FillWidth().TrackScroll(&st.scroll).Children(func() {
@@ -663,7 +689,6 @@ func (a *app) renderOrchestratorPaneBlock(
 				}
 				for i := len(sv.schedulerEvents) - 1; i >= 0; i-- {
 					ev := sv.schedulerEvents[i]
-					kindLabel := orchestratorEventKindLabel(tx, ev.EventKind)
 					evTone := orchestratorPhaseTone(p, ev.ToPhase)
 					if strings.EqualFold(ev.EventKind, "soft_gate") || strings.EqualFold(ev.EventKind, "two_failure_escalation") {
 						evTone = p.Warning
@@ -674,32 +699,29 @@ func (a *app) renderOrchestratorPaneBlock(
 					}
 					evCopy := ev
 					evTitle, evDetail := resolveSchedulerEventCopy(tx, &evCopy, ev.Title, ev.Detail)
+					if evTitle == "" {
+						evTitle = orchestratorEventKindLabel(tx, ev.EventKind)
+					}
 					ts := ""
 					if ev.CreatedAtMs > 0 {
 						ts = time.UnixMilli(ev.CreatedAtMs).Format("15:04:05")
 					}
-					ui.Column(c.Key(fmt.Sprintf("orc-ev-%s-%d", blk.ID, i))).FillWidth().Padding(10, 12).Radius(8).Gap(6).
+					ui.Column(c.Key(fmt.Sprintf("orc-ev-%s-%d", blk.ID, i))).FillWidth().Padding(9, 12).Radius(8).Gap(4).
 						Background(p.SurfaceSubtle).Border(0.5, p.Border).Children(func() {
 						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Box(c).Padding(1, 6).Radius(4).Background(evTone.Alpha(0.14)).Shrink(0).Children(func() {
-								ui.Text(c, kindLabel).FontSize(10.5).FontWeight(600).TextColor(evTone).SingleLine()
-							})
+							ui.Box(c).Size(6, 6).Radius(3).Background(evTone).Shrink(0)
+							ui.Text(c, evTitle).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 							if transition != "" {
-								ui.Text(c, transition).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							} else {
-								ui.Spacer(c)
+								ui.Box(c).Padding(1, 6).Radius(4).Background(evTone.Alpha(0.12)).Shrink(0).Children(func() {
+									ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(evTone).SingleLine()
+								})
 							}
 							if ts != "" {
 								ui.Text(c, ts).FontSize(10.5).TextColor(p.Muted).SingleLine().Shrink(0)
 							}
 						})
-						if evTitle != "" {
-							ui.Text(c, evTitle).FontSize(12).FontWeight(600).TextColor(p.Text)
-						}
 						if evDetail != "" {
-							ui.Column(c.Key(fmt.Sprintf("orc-ev-md-%s-%d", blk.ID, i))).FillWidth().MinWidth(0).Children(func() {
-								workbench.RenderMarkdown(c, evDetail, mdOpts, false)
-							})
+							ui.Text(c, evDetail).FontSize(11.5).TextColor(p.Muted).Padding(0, 0, 0, 12)
 						}
 					})
 				}

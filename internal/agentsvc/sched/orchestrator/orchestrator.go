@@ -901,12 +901,12 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 
 	case phase == PhaseExecute && softGated && !strings.EqualFold(strings.TrimSpace(outcome.Status), "failed"):
 		// Soft gate was active (2-failure rule, cadence, user interjection, or ForceReview) and the turn settled:
-		// complete the ordered handback to plan_review so review gates are never silently dropped.
-		reason := softGateNotice
-		if reason == "" {
-			reason = fmt.Sprintf("%s Handing back to planner for review.", PlanReviewDueMarker)
+		// complete the ordered handback to plan_review without leaking internal LLM markers into UI event Detail.
+		llmReason := softGateNotice
+		if llmReason == "" {
+			llmReason = fmt.Sprintf("%s Handing back to planner for review.", PlanReviewDueMarker)
 		}
-		return m.transitionToPlanReview(s, reason, "", outcome)
+		return m.transitionToPlanReviewWithDisplay(s, llmReason, "", "", outcome)
 
 	default:
 		// If solo Orchestrator (no active Goal) finished an execute turn cleanly without orc_enter_plan_mode
@@ -1099,7 +1099,7 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, h
 		FromSlot:     plannerSlot,
 		ToSlot:       execSlot,
 		Title:        "Handoff to executor",
-		Detail:       summarizeText(planText, 240),
+		Detail:       extractPlanHeadline(planText),
 		TargetTurnID: outcome.TurnID,
 		CreatedAtMs:  m.now().UnixMilli(),
 	}
@@ -1126,6 +1126,14 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, h
 }
 
 func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason, handoffBrief string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+	displayDetail := summarizeText(reason, 200)
+	if isInternalOrchestratorMarkerText(displayDetail) {
+		displayDetail = ""
+	}
+	return m.transitionToPlanReviewWithDisplay(s, reason, displayDetail, handoffBrief, outcome)
+}
+
+func (m *Module) transitionToPlanReviewWithDisplay(s *agentsvc.Session, reason, displayDetail, handoffBrief string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	orc := s.Schedulers.Orchestrator
 	plannerSlot := slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner)
 	execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
@@ -1193,7 +1201,7 @@ func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason, handoffBrie
 		FromSlot:     execSlot,
 		ToSlot:       plannerSlot,
 		Title:        "Handoff to planner review",
-		Detail:       summarizeText(reason, 240),
+		Detail:       strings.TrimSpace(displayDetail),
 		TargetTurnID: outcome.TurnID,
 		CreatedAtMs:  m.now().UnixMilli(),
 	}
@@ -1384,6 +1392,25 @@ func extractReasonText(payload json.RawMessage, fallback string) string {
 		}
 	}
 	return strings.TrimSpace(fallback)
+}
+
+func extractPlanHeadline(planText string) string {
+	for _, line := range strings.Split(strings.TrimSpace(planText), "\n") {
+		clean := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#*-0123456789. "))
+		if clean != "" {
+			return summarizeText(clean, 140)
+		}
+	}
+	return ""
+}
+
+func isInternalOrchestratorMarkerText(s string) bool {
+	lower := strings.ToLower(strings.TrimSpace(s))
+	return strings.Contains(lower, "[plan review due]") ||
+		strings.Contains(lower, "reached review cadence") ||
+		strings.Contains(lower, "orc_enter_plan_mode") ||
+		strings.Contains(lower, "orc_exit_plan_mode") ||
+		lower == "execution review requested"
 }
 
 func summarizeText(s string, maxBytes int) string {

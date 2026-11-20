@@ -377,6 +377,22 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	}
 	saveSchedulingRenderSnapshot(t, tt, "03d-orchestrator-split-zh")
 
+	// Also render Tab 1 (Handoff Log) with real legacy + structured events to verify zero raw English leak & crisp 1-line milestones!
+	sv.schedulerEvents = append(sv.schedulerEvents, agentsvc.SchedulerEventMeta{
+		Module: "orchestrator", EventKind: "phase_handoff", ReasonCode: "execute_to_review",
+		FromPhase: "execute", ToPhase: "plan_review",
+		Title: "Handoff to planner review",
+		Detail: "[plan review due] Reached review cadence (12/12 invocations since handoff). Finish reporting completed steps, checks run, and remaining work, then call orc_enter_plan_mode.",
+		CreatedAtMs: 1795104240000,
+	})
+	a.ensureOrchestratorPaneUIState(sess.ID).activeTab = 1
+	tt.Frame()
+	if _, ok := tt.Find("orc_enter_plan_mode"); ok {
+		t.Fatalf("expected internal English prompt marker never to leak into Handoff Log UI")
+	}
+	saveSchedulingRenderSnapshot(t, tt, "03f-orchestrator-handoff-log-zh")
+	a.ensureOrchestratorPaneUIState(sess.ID).activeTab = 0
+
 	tt.SetDark(true)
 	tt.Frame()
 	saveSchedulingRenderSnapshot(t, tt, "03e-orchestrator-split-zh-dark")
