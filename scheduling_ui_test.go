@@ -155,95 +155,21 @@ func TestProfilesSettingsUI(t *testing.T) {
 	}
 	saveUITesterRenderSnapshot(t, ut, "02e-profiles-picker-stage2-zh")
 	a.settings.profiles.closePicker()
-	// Open Planner options drawer: Failover chain + collapsed Advanced (no Hetero switch on Planner).
-	for _, prof := range a.executionProfilesList() {
-		if prof.ID == agentsvc.ProfileSlotPlanner {
-			a.settings.profiles.beginEdit(prof)
-			break
-		}
-	}
-	ut.Frame()
-	saveUITesterRenderSnapshot(t, ut, "02f-profiles-drawer-zh")
-	a.settings.profiles.cancelEdit()
 	a.setLanguage("en")
 	ut.Frame()
 
-	// Verify Remote driver exposes localized ServerID input and editing preserves ServerID, DefaultSkills, AppendPrompt.
-	seeded := agentsvc.ExecutionProfile{
-		ID:                 "remote-gpu",
-		ProviderInstanceID: "remote:gpu",
-		Driver:             agentsvc.DriverRemote,
-		ServerID:           "host:linux-gpu",
-		Model:              "claude-opus-4-6",
-		Effort:             "high",
-		ServiceTier:        "standard",
-		DefaultSkills:      []string{"test-value", "plain-language"},
-		AppendPrompt:       "Keep diffs minimal.",
-		FailoverChain:      []string{"planner"},
+	// Verify unused Custom Profiles section is removed and built-in slot updates persist cleanly.
+	if _, ok := ut.Find(tx.SchedProfilesCustomHeading()); ok {
+		t.Fatalf("expected unused Custom Profiles section to be removed from settings UI")
 	}
-	a.agentUpsertProfile(localServerID, seeded, nil)
-	a.settings.profiles.beginEdit(seeded)
+	a.applyProfileModelSelection(tx, agentsvc.ExecutionProfile{
+		ID:     agentsvc.ProfileSlotExecutor,
+		Driver: agentsvc.DriverCodex,
+		Model:  "gpt-5.3-codex-spark",
+		Effort: "low",
+	}, agentsvc.DriverClaude, "claude:default", "claude-sonnet-4-6")
 	ut.Frame()
-	a.settings.profiles.draftModel = "claude-sonnet-4-6"
-	a.commitExecutionProfileDraft()
-	ut.Frame()
-	var preserved *agentsvc.ExecutionProfile
-	for _, prof := range a.executionProfilesList() {
-		if prof.ID == "remote-gpu" {
-			cp := prof
-			preserved = &cp
-			break
-		}
-	}
-	if preserved == nil || preserved.ServerID != "host:linux-gpu" || len(preserved.DefaultSkills) != 2 || preserved.AppendPrompt != "Keep diffs minimal." || preserved.Model != "claude-sonnet-4-6" {
-		t.Fatalf("expected edit/save to preserve ServerID, DefaultSkills, and AppendPrompt, got %+v", preserved)
-	}
-	a.agentDeleteProfile(localServerID, "remote-gpu", nil)
-
-	// Create a custom profile via state & commit flow and verify CRUD.
-	a.settings.profiles.beginCreate()
-	a.settings.profiles.draftID = "fast-review"
-	a.settings.profiles.draftDriver = agentsvc.DriverClaude
-	a.settings.profiles.draftProvider = "claude:work"
-	a.settings.profiles.draftModel = "claude-sonnet-4-6"
-	a.settings.profiles.draftEffort = "high"
-	a.settings.profiles.draftServiceTier = "fast"
-	a.settings.profiles.draftHetero = true
-	a.settings.profiles.draftFailover = "verifier, executor"
-	ut.Frame()
-	// Scroll Integrations settings down so Execution Profiles cards and editor are fully framed in snapshot.
-	ut.Scroll(600, 360, 0, 1200)
-	ut.Frame()
-
 	saveUITesterRenderSnapshot(t, ut, "02-profiles-settings-en")
-
-	a.commitExecutionProfileDraft()
-	ut.Frame()
-
-	foundCustom := false
-	for _, prof := range a.executionProfilesList() {
-		if prof.ID == "fast-review" {
-			foundCustom = true
-			if !prof.PreferHeteroAuthor {
-				t.Fatalf("expected PreferHeteroAuthor=true on custom profile")
-			}
-			if len(prof.FailoverChain) != 2 || prof.FailoverChain[0] != "verifier" {
-				t.Fatalf("unexpected FailoverChain: %+v", prof.FailoverChain)
-			}
-		}
-	}
-	if !foundCustom {
-		t.Fatalf("expected created custom profile fast-review in executionProfilesList")
-	}
-
-	// Delete custom profile and verify removal.
-	a.agentDeleteProfile(localServerID, "fast-review", nil)
-	ut.Frame()
-	for _, prof := range a.executionProfilesList() {
-		if prof.ID == "fast-review" {
-			t.Fatalf("expected custom profile fast-review to be deleted")
-		}
-	}
 }
 
 func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {

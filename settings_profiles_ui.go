@@ -5,35 +5,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
-const newCustomProfileSentinel = "__new__"
-
-var (
-	profileDisclosureClosedIcon = iconRef{symbol: "chevron.right", weight: sfsymbols.Medium}
-	profileDisclosureOpenIcon   = iconRef{symbol: "chevron.down", weight: sfsymbols.Medium}
-	profileDeleteIcon           = iconRef{symbol: "trash", weight: sfsymbols.Medium}
-)
-
 type executionProfilesSettingsState struct {
-	requestedInitial   bool
-	editingID          string
-	draftID            string
-	draftDriver        string
-	draftProvider      string
-	draftServerID      string
-	draftModel         string
-	draftEffort        string
-	draftServiceTier   string
-	draftDefaultSkills []string
-	draftAppendPrompt  string
-	draftHetero        bool
-	draftFailover      string
-	statusError        string
+	requestedInitial bool
+	statusError      string
 
 	// Shared Model·Effort·Fast·Agent popover state (one open at a time across rows).
 	pickerOpenID         string
@@ -123,49 +102,6 @@ func (a *app) executionProfilesList() []agentsvc.ExecutionProfile {
 	return out
 }
 
-func (s *executionProfilesSettingsState) beginEdit(prof agentsvc.ExecutionProfile) {
-	s.editingID = prof.ID
-	s.draftID = prof.ID
-	s.draftDriver = prof.Driver
-	if s.draftDriver == "" {
-		s.draftDriver = agentsvc.DriverCodex
-	}
-	s.draftProvider = prof.ProviderInstanceID
-	s.draftServerID = prof.ServerID
-	s.draftModel = prof.Model
-	s.draftEffort = prof.Effort
-	s.draftServiceTier = prof.ServiceTier
-	if s.draftServiceTier == "" {
-		s.draftServiceTier = "standard"
-	}
-	s.draftDefaultSkills = slices.Clone(prof.DefaultSkills)
-	s.draftAppendPrompt = prof.AppendPrompt
-	s.draftHetero = prof.PreferHeteroAuthor
-	s.draftFailover = strings.Join(prof.FailoverChain, ", ")
-	s.statusError = ""
-}
-
-func (s *executionProfilesSettingsState) beginCreate() {
-	s.editingID = newCustomProfileSentinel
-	s.draftID = ""
-	s.draftDriver = agentsvc.DriverClaude
-	s.draftProvider = "claude:default"
-	s.draftServerID = ""
-	s.draftModel = "claude-sonnet-4-6"
-	s.draftEffort = "medium"
-	s.draftServiceTier = "standard"
-	s.draftDefaultSkills = nil
-	s.draftAppendPrompt = ""
-	s.draftHetero = false
-	s.draftFailover = agentsvc.ProfileSlotExecutor
-	s.statusError = ""
-}
-
-func (s *executionProfilesSettingsState) cancelEdit() {
-	s.editingID = ""
-	s.statusError = ""
-}
-
 func (s *executionProfilesSettingsState) closePicker() {
 	s.pickerOpenID = ""
 	s.pickerListOpen = false
@@ -173,19 +109,6 @@ func (s *executionProfilesSettingsState) closePicker() {
 	s.pickerExpanded = false
 	s.pickerOpenedAt = time.Time{}
 	s.pickerStageChangedAt = time.Time{}
-}
-
-func parseFailoverChainInput(raw string) []string {
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		id := strings.TrimSpace(part)
-		if id == "" || slices.Contains(out, id) {
-			continue
-		}
-		out = append(out, id)
-	}
-	return out
 }
 
 func executionProfileSlotTitle(tx locales.Messages, id string) string {
@@ -358,8 +281,7 @@ func (a *app) upsertProfileImmediate(prof agentsvc.ExecutionProfile) {
 	})
 }
 
-func (a *app) applyProfileModelSelection(tx locales.Messages, prof agentsvc.ExecutionProfile, driver, providerID, model string, isDraft bool) {
-	ps := &a.settings.profiles
+func (a *app) applyProfileModelSelection(tx locales.Messages, prof agentsvc.ExecutionProfile, driver, providerID, model string) {
 	next := prof.Clone()
 	next.Driver = driver
 	if providerID != "" {
@@ -386,58 +308,7 @@ func (a *app) applyProfileModelSelection(tx locales.Messages, prof agentsvc.Exec
 		next.ServiceTier = "standard"
 	}
 
-	if isDraft {
-		ps.draftDriver = next.Driver
-		ps.draftProvider = next.ProviderInstanceID
-		ps.draftModel = next.Model
-		ps.draftEffort = next.Effort
-		ps.draftServiceTier = next.ServiceTier
-		return
-	}
-	if ps.editingID == next.ID {
-		ps.draftDriver = next.Driver
-		ps.draftProvider = next.ProviderInstanceID
-		ps.draftModel = next.Model
-		ps.draftEffort = next.Effort
-		ps.draftServiceTier = next.ServiceTier
-	}
 	a.upsertProfileImmediate(next)
-}
-
-func (a *app) commitExecutionProfileDraft() {
-	ps := &a.settings.profiles
-	id := strings.TrimSpace(ps.draftID)
-	if ps.editingID != newCustomProfileSentinel {
-		id = ps.editingID
-	}
-	if id == "" {
-		ps.statusError = a.msg().SchedProfilesErrorIDRequired()
-		return
-	}
-	prof := agentsvc.ExecutionProfile{
-		ID:                 id,
-		ProviderInstanceID: strings.TrimSpace(ps.draftProvider),
-		Driver:             strings.TrimSpace(ps.draftDriver),
-		ServerID:           strings.TrimSpace(ps.draftServerID),
-		Model:              strings.TrimSpace(ps.draftModel),
-		Effort:             strings.TrimSpace(ps.draftEffort),
-		ServiceTier:        strings.TrimSpace(ps.draftServiceTier),
-		DefaultSkills:      slices.Clone(ps.draftDefaultSkills),
-		AppendPrompt:       ps.draftAppendPrompt,
-		PreferHeteroAuthor: ps.draftHetero,
-		FailoverChain:      parseFailoverChainInput(ps.draftFailover),
-	}
-	if prof.ProviderInstanceID == "" && prof.Driver != "" {
-		prof.ProviderInstanceID = prof.Driver + ":default"
-	}
-	ps.editingID = ""
-	ps.statusError = ""
-	a.agentUpsertProfile(localServerID, prof, func(_ agentsvc.ExecutionProfile, err error) {
-		if err != nil {
-			a.settings.profiles.statusError = err.Error()
-			a.invalidateAllWindows()
-		}
-	})
 }
 
 func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
@@ -449,12 +320,10 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 	}
 
 	allProfiles := a.executionProfilesList()
-	var builtIn, custom []agentsvc.ExecutionProfile
+	var builtIn []agentsvc.ExecutionProfile
 	for _, prof := range allProfiles {
 		if agentsvc.IsBuiltInProfileSlot(prof.ID) {
 			builtIn = append(builtIn, prof)
-		} else {
-			custom = append(custom, prof)
 		}
 	}
 
@@ -468,41 +337,11 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 			if i > 0 {
 				settingsRule(c, p)
 			}
-			a.renderExecutionProfileRow(c, p, tx, prof, allProfiles, false)
+			a.renderExecutionProfileRow(c, p, tx, prof)
 		}
 	})
 	settingsFootnote(c, p, tx.SchedProfilesPermissionNote())
 
-	// Custom profiles card with right-aligned Add Profile action.
-	ui.Row(c.Key("sched-profiles-custom-hdr")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Padding(20, 0, 8, 0).Children(func() {
-		ui.Text(c, tx.SchedProfilesCustomHeading()).FontSize(13).FontWeight(600).TextColor(p.Text)
-		settingsButton(c, "profile-add-custom", p, tx.SchedProfilesAddAction()).OnClick(func() {
-			if ps.editingID == newCustomProfileSentinel {
-				ps.cancelEdit()
-			} else {
-				ps.beginCreate()
-			}
-		})
-	})
-	settingsCard(c, card, func() {
-		if len(custom) == 0 && ps.editingID != newCustomProfileSentinel {
-			ui.Row(c.Key("sched-profiles-custom-empty")).FillWidth().Padding(14, 16).Children(func() {
-				ui.Text(c, tx.SchedProfilesCustomEmpty()).FontSize(12.5).TextColor(p.Muted)
-			})
-		}
-		for i, prof := range custom {
-			if i > 0 {
-				settingsRule(c, p)
-			}
-			a.renderExecutionProfileRow(c, p, tx, prof, allProfiles, true)
-		}
-		if ps.editingID == newCustomProfileSentinel {
-			if len(custom) > 0 {
-				settingsRule(c, p)
-			}
-			a.renderNewExecutionProfileRow(c, p, tx, allProfiles)
-		}
-	})
 	if ps.statusError != "" {
 		ui.Text(c, ps.statusError).FontSize(12).TextColor(p.Danger).Padding(6, 4, 0, 4)
 	}
@@ -510,7 +349,7 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 
 func (a *app) renderProfileModelEffortPill(
 	c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages,
-	keyID string, prof agentsvc.ExecutionProfile, isDraft bool,
+	keyID string, prof agentsvc.ExecutionProfile,
 ) {
 	ps := &a.settings.profiles
 	tones := a.agentChatTones(t, p)
@@ -572,7 +411,7 @@ func (a *app) renderProfileModelEffortPill(
 	})
 
 	if isOpen {
-		a.renderProfileModelEffortPopover(c, t, p, tones, tx, keyID, prof, pill, isDraft)
+		a.renderProfileModelEffortPopover(c, t, p, tones, tx, keyID, prof, pill)
 	}
 }
 
@@ -581,7 +420,7 @@ func (a *app) renderProfileModelEffortPill(
 // effort slider, and Fast toggle) so Settings and Composer share one exact UI and linked behavior.
 func (a *app) renderProfileModelEffortPopover(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	keyID string, prof agentsvc.ExecutionProfile, anchor ui.Element, isDraft bool,
+	keyID string, prof agentsvc.ExecutionProfile, anchor ui.Element,
 ) {
 	ps := &a.settings.profiles
 	open := ps.pickerOpenID == keyID
@@ -657,7 +496,7 @@ func (a *app) renderProfileModelEffortPopover(
 		},
 		onSelectModel: func(engine, model string, closePopover bool) {
 			drv, provID := profileDriverProviderForEngine(engine)
-			a.applyProfileModelSelection(tx, prof, drv, provID, model, isDraft)
+			a.applyProfileModelSelection(tx, prof, drv, provID, model)
 			ps.pickerListOpen = false
 			ps.pickerQuery = ""
 			if closePopover {
@@ -665,15 +504,8 @@ func (a *app) renderProfileModelEffortPopover(
 			}
 		},
 		onSelectEffort: func(val string) {
-			if isDraft {
-				ps.draftEffort = val
-				return
-			}
 			next := prof.Clone()
 			next.Effort = val
-			if ps.editingID == next.ID {
-				ps.draftEffort = val
-			}
 			a.upsertProfileImmediate(next)
 		},
 		onToggleFast: func(nextFast bool) {
@@ -681,27 +513,13 @@ func (a *app) renderProfileModelEffortPopover(
 			if nextFast {
 				nextTier = "fast"
 			}
-			if isDraft {
-				ps.draftServiceTier = nextTier
-				return
-			}
 			next := prof.Clone()
 			next.ServiceTier = nextTier
-			if ps.editingID == next.ID {
-				ps.draftServiceTier = nextTier
-			}
 			a.upsertProfileImmediate(next)
 		},
 		onReset: func() {
-			if isDraft {
-				ps.draftEffort = recEffort
-				return
-			}
 			next := prof.Clone()
 			next.Effort = recEffort
-			if ps.editingID == next.ID {
-				ps.draftEffort = recEffort
-			}
 			a.upsertProfileImmediate(next)
 		},
 	})
@@ -710,7 +528,7 @@ func (a *app) renderProfileModelEffortPopover(
 	}
 }
 
-func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, prof agentsvc.ExecutionProfile, _ []agentsvc.ExecutionProfile, deletable bool) {
+func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, prof agentsvc.ExecutionProfile) {
 	t := c.Theme()
 	title := executionProfileSlotTitle(tx, prof.ID)
 	desc := executionProfileSlotDesc(tx, prof.ID)
@@ -733,7 +551,7 @@ func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.M
 			}
 		})
 
-		// Right side: Inherit calm badge OR Kong's shared Model·Effort pill (+ Delete on custom profiles).
+		// Right side: Inherit calm badge OR Kong's shared Model·Effort pill.
 		if isInherit {
 			ui.Box(c.Key("profile-inherit-pill")).Padding(4, 10).Radius(6).Shrink(0).
 				Background(p.Text.Alpha(0.045)).Children(func() {
@@ -742,65 +560,6 @@ func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.M
 			return
 		}
 
-		ui.Row(c.Key("profile-actions-"+prof.ID)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			a.renderProfileModelEffortPill(c, t, p, tx, prof.ID, prof, false)
-
-			if deletable {
-				delID := prof.ID
-				delBtn := ui.ButtonBase(c.Key("profile-delete-"+delID)).
-					Size(28, 28).Radius(7).Center().Shrink(0).
-					Label(tx.SchedProfilesDeleteAction()).Tooltip(tx.SchedProfilesDeleteAction())
-				if delBtn.Pressed() {
-					delBtn.Background(p.Danger.Alpha(0.16))
-				} else if delBtn.Hovered() {
-					delBtn.Background(p.Danger.Alpha(0.10))
-				}
-				delBtn.Children(func() {
-					col := p.Muted
-					if delBtn.Hovered() || delBtn.Pressed() {
-						col = p.Danger
-					}
-					profileDeleteIcon.standardView(c, col)
-				}).OnClick(func() {
-					a.agentDeleteProfile(localServerID, delID, func(err error) {
-						if err != nil {
-							a.settings.profiles.statusError = err.Error()
-							a.invalidateAllWindows()
-						}
-					})
-				})
-			}
-		})
-	})
-}
-
-func (a *app) renderNewExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.Messages, _ []agentsvc.ExecutionProfile) {
-	ps := &a.settings.profiles
-	t := c.Theme()
-	draftProf := agentsvc.ExecutionProfile{
-		ID:                 newCustomProfileSentinel,
-		Driver:             ps.draftDriver,
-		ProviderInstanceID: ps.draftProvider,
-		Model:              ps.draftModel,
-		Effort:             ps.draftEffort,
-		ServiceTier:        ps.draftServiceTier,
-	}
-
-	ui.Row(c.Key("profile-row-"+newCustomProfileSentinel)).FillWidth().Padding(11, 14).Gap(10).AlignItems(ui.Center).MinWidth(0).Children(func() {
-		// Left: inline Profile ID input (same slot position as built-in title).
-		ui.TextInput(c.Key("profile-edit-id-input"), &ps.draftID).
-			Placeholder(tx.SchedProfilesFieldIDPlaceholder()).
-			Height(28).Grow(1).MinWidth(110).MaxWidth(210).FontSize(12.5).Radius(7)
-
-		ui.Box(c).Grow(1).MinWidth(0)
-
-		// Right: exact same shared Model·Effort pill + Save action.
-		ui.Row(c.Key("profile-actions-"+newCustomProfileSentinel)).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			a.renderProfileModelEffortPill(c, t, p, tx, newCustomProfileSentinel, draftProf, true)
-
-			settingsPrimaryButton(c, "profile-new-save", p, tx.SchedProfilesSaveAction()).OnClick(func() {
-				a.commitExecutionProfileDraft()
-			})
-		})
+		a.renderProfileModelEffortPill(c, t, p, tx, prof.ID, prof)
 	})
 }
