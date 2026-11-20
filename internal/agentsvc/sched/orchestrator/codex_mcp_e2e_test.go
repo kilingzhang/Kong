@@ -1,0 +1,391 @@
+//go:build !ios && !android
+
+package orchestrator_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver"
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+
+	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/ctrlmcp"
+	"kong/internal/agentsvc/sched/orchestrator"
+)
+
+type fakeCodexTransport struct {
+	mu           sync.Mutex
+	notify       protocol.NotificationHandler
+	onSend       func(ctx context.Context, req protocol.Request) (protocol.Response, error)
+}
+
+func (f *fakeCodexTransport) Send(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+	if f.onSend != nil {
+		return f.onSend(ctx, req)
+	}
+	return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+}
+
+func (f *fakeCodexTransport) Notify(_ context.Context, _ protocol.Notification) error { return nil }
+func (f *fakeCodexTransport) OnNotify(h protocol.NotificationHandler) {
+	f.mu.Lock()
+	f.notify = h
+	f.mu.Unlock()
+}
+func (f *fakeCodexTransport) OnRequest(_ protocol.RequestHandler) {}
+func (f *fakeCodexTransport) Close() error                        { return nil }
+
+func (f *fakeCodexTransport) emitNotify(ctx context.Context, method string, params any) {
+	f.mu.Lock()
+	h := f.notify
+	f.mu.Unlock()
+	if h == nil {
+		return
+	}
+	raw, _ := json.Marshal(params)
+	h(ctx, protocol.Notification{Method: method, Params: raw})
+}
+
+func callRealCtrlMCP(t *testing.T, url, authHeader, method string, params any) map[string]any {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  method,
+		"params":  params,
+	})
+	if err != nil {
+		t.Fatalf("marshal mcp %s: %v", method, err)
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("new http req: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", authHeader)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("http post %s: %v", method, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("mcp %s status=%d", method, resp.StatusCode)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode mcp %s: %v", method, err)
+	}
+	if out["error"] != nil {
+		t.Fatalf("mcp %s returned jsonrpc error: %+v", method, out["error"])
+	}
+	res, _ := out["result"].(map[string]any)
+	return res
+}
+
+func extractCtrlMCPFromConfig(raw any) (url, authHeader string, ok bool) {
+	cfg, _ := raw.(map[string]any)
+	servers, _ := cfg["mcp_servers"].(map[string]any)
+	entry, _ := servers["kong-ctrlmcp"].(map[string]any)
+	if entry == nil {
+		return "", "", false
+	}
+	u, _ := entry["url"].(string)
+	hdrs, _ := entry["http_headers"].(map[string]any)
+	auth, _ := hdrs["Authorization"].(string)
+	return u, auth, u != "" && auth != ""
+}
+
+// TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff exercises the real
+// startCodexTurn -> thread/start & thread/resume -> real HTTP ctrlmcp -> orc_exit_plan_mode ->
+// OnTurnSettled -> phase_handoff -> Executor turn/start path end-to-end without mocking ProviderDriver.
+func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu              sync.Mutex
+		threadStarts    []map[string]any
+		threadResumes   []map[string]any
+		turnStartModels []string
+		schedEvents     []agentsvc.SessionEvent
+		turnSeq         int
+		tr              *fakeCodexTransport
+		turn2Done       = make(chan struct{})
+	)
+
+	tr = &fakeCodexTransport{}
+	tr.onSend = func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
+		var body map[string]any
+		_ = json.Unmarshal(req.Params, &body)
+		switch req.Method {
+		case "initialize":
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"userAgent":"codex/0.170.0"}`)}, nil
+		case "thread/start":
+			mu.Lock()
+			threadStarts = append(threadStarts, body)
+			tid := fmt.Sprintf("thr-%d", len(threadStarts))
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{
+				"thread":            map[string]any{"id": tid, "preview": "", "ephemeral": false, "modelProvider": "openai", "createdAt": 1, "updatedAt": 1, "status": map[string]any{"type": "idle"}, "cwd": repoDir, "cliVersion": "0.170.0", "source": "appServer", "turns": []any{}, "projectId": "", "sessionId": tid},
+				"model":             body["model"],
+				"modelProvider":     "openai",
+				"cwd":               repoDir,
+				"approvalPolicy":    "never",
+				"approvalsReviewer": "user",
+				"sandbox":           map[string]any{"type": "dangerFullAccess"},
+				"reasoningEffort":   "high",
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/resume":
+			mu.Lock()
+			threadResumes = append(threadResumes, body)
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{
+				"thread":            map[string]any{"id": body["threadId"], "preview": "", "ephemeral": false, "modelProvider": "openai", "createdAt": 1, "updatedAt": 1, "status": map[string]any{"type": "idle"}, "cwd": repoDir, "cliVersion": "0.170.0", "source": "appServer", "turns": []any{}, "projectId": "", "sessionId": body["threadId"]},
+				"model":             body["model"],
+				"modelProvider":     "openai",
+				"cwd":               repoDir,
+				"approvalPolicy":    "never",
+				"approvalsReviewer": "user",
+				"sandbox":           map[string]any{"type": "dangerFullAccess"},
+				"reasoningEffort":   "high",
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			mu.Lock()
+			turnSeq++
+			curTurn := turnSeq
+			tid, _ := body["threadId"].(string)
+			mod, _ := body["model"].(string)
+			turnStartModels = append(turnStartModels, mod)
+			mu.Unlock()
+			turnID := fmt.Sprintf("turn-%d", curTurn)
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
+			go func() {
+				// Simulate real Codex calling kong-ctrlmcp over HTTP on Turn 2 (the Orchestrator Planner turn).
+				if curTurn == 2 {
+					mu.Lock()
+					ts := threadStarts[len(threadStarts)-1]
+					mu.Unlock()
+					ep, auth, ok := extractCtrlMCPFromConfig(ts["config"])
+					if ok {
+						callRealCtrlMCP(t, ep, auth, "initialize", map[string]any{"protocolVersion": "2025-03-26"})
+						listRes := callRealCtrlMCP(t, ep, auth, "tools/list", map[string]any{})
+						toolsRaw, _ := listRes["tools"].([]any)
+						foundExit := false
+						for _, item := range toolsRaw {
+							if tm, _ := item.(map[string]any); tm["name"] == "orc_exit_plan_mode" {
+								foundExit = true
+							}
+						}
+						if !foundExit {
+							t.Errorf("expected orc_exit_plan_mode in ctrlmcp tools/list during plan phase, got %+v", toolsRaw)
+						}
+						callRealCtrlMCP(t, ep, auth, "tools/call", map[string]any{
+							"name": "orc_exit_plan_mode",
+							"arguments": map[string]any{
+								"plan": "1. Fix Codex MCP injection\n2. Verify E2E handoff",
+							},
+						})
+					}
+				}
+				tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+					"threadId": tid,
+					"turn":     map[string]any{"id": turnID, "status": "completed", "durationMs": 20, "items": []any{}},
+				})
+				if curTurn == 3 {
+					close(turn2Done)
+				}
+			}()
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		default:
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		}
+	}
+
+	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/opt/homebrew/bin/codex", nil
+		},
+		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Type == "scheduler_event" {
+				mu.Lock()
+				schedEvents = append(schedEvents, ev)
+				mu.Unlock()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("agentsvc.New: %v", err)
+	}
+	defer svc.Close()
+
+	// Seed planner & executor Codex profiles (matching user's real configuration).
+	if _, _, err := svc.UpsertProfile(agentsvc.ExecutionProfile{
+		ID:                 agentsvc.ProfileSlotPlanner,
+		ProviderInstanceID: "codex:default",
+		Driver:             agentsvc.DriverCodex,
+		Model:              "google/models/gemini-4-carbon",
+		Effort:             "high",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.UpsertProfile(agentsvc.ExecutionProfile{
+		ID:                 agentsvc.ProfileSlotExecutor,
+		ProviderInstanceID: "codex:default",
+		Driver:             agentsvc.DriverCodex,
+		Model:              "auto/deepseek-v4.1-flash",
+		Effort:             "high",
+		ServiceTier:        "fast",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	gw, err := ctrlmcp.NewGateway(ctrlmcp.Options{
+		LazyHTTP: true,
+		SessionLookup: func(sessionID string) (*agentsvc.Session, bool) {
+			sess, _, ok := svc.FindSession(sessionID)
+			if !ok {
+				return nil, false
+			}
+			return &sess, true
+		},
+	})
+	if err != nil {
+		t.Fatalf("ctrlmcp.NewGateway: %v", err)
+	}
+	defer gw.Close()
+	svc.SetMCPGateway(gw)
+
+	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
+	mgr := orchestrator.New(svc)
+	hc.Register(mgr)
+	svc.SetHookChain(hc)
+
+	_ = gw.SetToolHandler(ctrlmcp.ToolOrcExitPlanMode, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		res, err := mgr.HandleExitPlanMode(ctx, caller.SessionID, args)
+		if err == nil {
+			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolOrcExitPlanMode, args)
+		}
+		return res, err
+	})
+	_ = gw.SetToolHandler(ctrlmcp.ToolOrcEnterPlanMode, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		res, err := mgr.HandleEnterPlanMode(ctx, caller.SessionID, args)
+		if err == nil {
+			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolOrcEnterPlanMode, args)
+		}
+		return res, err
+	})
+
+	proj, _, err := svc.AddProject("Kong", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Default single-model session: thread/start must NOT inject mcp_servers.
+	plainSess, _, err := svc.CreateSession(proj.ID, "Plain", "auto/deepseek-v4.1-flash", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurn(context.Background(), plainSess.ID, "hello", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	mu.Lock()
+	if _, _, hasMCP := extractCtrlMCPFromConfig(threadStarts[0]["config"]); hasMCP {
+		mu.Unlock()
+		t.Fatalf("expected no kong-ctrlmcp on default single-model thread/start, got %+v", threadStarts[0]["config"])
+	}
+	mu.Unlock()
+
+	// 2. Orchestrator session: thread/start MUST inject kong-ctrlmcp, orc_exit_plan_mode MUST trigger
+	// phase_handoff -> thread/resume (updated tools) -> Executor turn/start with executor model!
+	orchSess, _, err := svc.CreateSession(proj.ID, "Orch", "auto/deepseek-v4.1-flash", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Enable(&orchSess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurn(context.Background(), orchSess.ID, "Fix server permissions", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-turn2Done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for Orchestrator Planner -> Executor automatic handoff turn")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(threadStarts) < 2 {
+		t.Fatalf("expected >= 2 thread/start calls, got %d", len(threadStarts))
+	}
+	ep, auth, hasMCP := extractCtrlMCPFromConfig(threadStarts[1]["config"])
+	if !hasMCP {
+		t.Fatalf("expected kong-ctrlmcp in Orchestrator thread/start config, got %+v", threadStarts[1]["config"])
+	}
+	if len(threadResumes) == 0 {
+		t.Fatalf("expected thread/resume on plan -> execute tools change so Codex refreshes tools/list")
+	}
+	// Verify tools/list in execute phase now exposes orc_enter_plan_mode and hides orc_exit_plan_mode.
+	execList := callRealCtrlMCP(t, ep, auth, "tools/list", map[string]any{})
+	execTools, _ := execList["tools"].([]any)
+	foundEnter, foundExit := false, false
+	for _, item := range execTools {
+		if tm, _ := item.(map[string]any); tm["name"] == "orc_enter_plan_mode" {
+			foundEnter = true
+		} else if tm["name"] == "orc_exit_plan_mode" {
+			foundExit = true
+		}
+	}
+	if !foundEnter || foundExit {
+		t.Fatalf("expected execute phase tools/list to expose orc_enter_plan_mode and hide orc_exit_plan_mode, got %+v", execTools)
+	}
+	if len(turnStartModels) < 3 {
+		t.Fatalf("expected 3 turn/start calls (plain, planner, executor), got %v", turnStartModels)
+	}
+	if turnStartModels[1] != "google/models/gemini-4-carbon" {
+		t.Fatalf("expected Planner turn to use gemini-4-carbon, got %q", turnStartModels[1])
+	}
+	if turnStartModels[2] != "auto/deepseek-v4.1-flash" {
+		t.Fatalf("expected Executor turn to use deepseek-v4.1-flash, got %q", turnStartModels[2])
+	}
+	if len(schedEvents) == 0 {
+		t.Fatalf("expected scheduler_event(phase_handoff) broadcast on Planner -> Executor transition")
+	}
+
+	// 3. Mid-session enable on an already-loaded plain thread MUST trigger thread/resume with kong-ctrlmcp!
+	resumesBefore := len(threadResumes)
+	mu.Unlock()
+	if err := mgr.Enable(&plainSess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+		mu.Lock()
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurn(context.Background(), plainSess.ID, "now run with orchestrator", "", ""); err != nil {
+		mu.Lock()
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(threadResumes) <= resumesBefore {
+		t.Fatalf("expected thread/resume when enabling Orchestrator on an already-loaded Codex thread")
+	}
+	if _, _, ok := extractCtrlMCPFromConfig(threadResumes[len(threadResumes)-1]["config"]); !ok {
+		t.Fatalf("expected mid-session thread/resume to attach kong-ctrlmcp, got %+v", threadResumes[len(threadResumes)-1]["config"])
+	}
+}

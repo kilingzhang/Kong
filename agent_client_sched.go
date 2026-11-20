@@ -131,11 +131,17 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 			if sv.orchestrator != nil {
 				cp := sv.orchestrator.Clone()
 				cp.Phase = strings.TrimSpace(meta.ToPhase)
+				if strings.EqualFold(cp.Phase, "execute") && strings.TrimSpace(meta.Detail) != "" && strings.TrimSpace(cp.ActivePlan) == "" {
+					cp.ActivePlan = strings.TrimSpace(meta.Detail)
+				}
 				sv.orchestrator = cp
 			}
 			if !strings.EqualFold(strings.TrimSpace(meta.ToPhase), "execute") {
 				sv.orchestratorSoftGateNotice = ""
 			}
+		}
+		if strings.TrimSpace(ev.SessionID) != "" {
+			a.maybeAutoOpenOrchestratorSplit(ev.SessionID)
 		}
 	case "orchestrator_disabled":
 		sv.orchestrator = nil

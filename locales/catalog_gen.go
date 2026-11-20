@@ -4730,6 +4730,30 @@ func (msgs Messages) ShortcutActionPaneZoom() string {
 	return Catalog.Format(msgs.locale, "shortcutAction_pane_zoom", nil)
 }
 
+// ShortcutActionPaneToggleTerminal says "Toggle Bottom Terminal"
+// in the language the app shows.
+func ShortcutActionPaneToggleTerminal() string {
+	return In(i18n.Locale()).ShortcutActionPaneToggleTerminal()
+}
+
+// ShortcutActionPaneToggleTerminal says "Toggle Bottom Terminal"
+// in the language of msgs.
+func (msgs Messages) ShortcutActionPaneToggleTerminal() string {
+	return Catalog.Format(msgs.locale, "shortcutAction_pane_toggle_terminal", nil)
+}
+
+// ShortcutActionPaneToggleChanges says "Toggle Changes Panel"
+// in the language the app shows.
+func ShortcutActionPaneToggleChanges() string {
+	return In(i18n.Locale()).ShortcutActionPaneToggleChanges()
+}
+
+// ShortcutActionPaneToggleChanges says "Toggle Changes Panel"
+// in the language of msgs.
+func (msgs Messages) ShortcutActionPaneToggleChanges() string {
+	return Catalog.Format(msgs.locale, "shortcutAction_pane_toggle_changes", nil)
+}
+
 // ShortcutActionPaneClose says "Close Pane"
 // in the language the app shows.
 func ShortcutActionPaneClose() string { return In(i18n.Locale()).ShortcutActionPaneClose() }
@@ -24086,6 +24110,158 @@ func (msgs Messages) SchedOrcRoleSummaryFmt(planner string, executor string) str
 	return Catalog.Format(msgs.locale, "schedOrcRoleSummaryFmt", map[string]any{"planner": planner, "executor": executor})
 }
 
+// SchedOrcPaneTitle says "Orchestrator"
+// in the language the app shows.
+func SchedOrcPaneTitle() string { return In(i18n.Locale()).SchedOrcPaneTitle() }
+
+// SchedOrcPaneTitle says "Orchestrator"
+// in the language of msgs.
+func (msgs Messages) SchedOrcPaneTitle() string {
+	return Catalog.Format(msgs.locale, "schedOrcPaneTitle", nil)
+}
+
+// SchedOrcOpenPaneAction says "Panel"
+// in the language the app shows.
+func SchedOrcOpenPaneAction() string { return In(i18n.Locale()).SchedOrcOpenPaneAction() }
+
+// SchedOrcOpenPaneAction says "Panel"
+// in the language of msgs.
+func (msgs Messages) SchedOrcOpenPaneAction() string {
+	return Catalog.Format(msgs.locale, "schedOrcOpenPaneAction", nil)
+}
+
+// SchedOrcStagePlanShort says "Plan"
+// in the language the app shows.
+func SchedOrcStagePlanShort() string { return In(i18n.Locale()).SchedOrcStagePlanShort() }
+
+// SchedOrcStagePlanShort says "Plan"
+// in the language of msgs.
+func (msgs Messages) SchedOrcStagePlanShort() string {
+	return Catalog.Format(msgs.locale, "schedOrcStagePlanShort", nil)
+}
+
+// SchedOrcStageExecuteShort says "Execute"
+// in the language the app shows.
+func SchedOrcStageExecuteShort() string { return In(i18n.Locale()).SchedOrcStageExecuteShort() }
+
+// SchedOrcStageExecuteShort says "Execute"
+// in the language of msgs.
+func (msgs Messages) SchedOrcStageExecuteShort() string {
+	return Catalog.Format(msgs.locale, "schedOrcStageExecuteShort", nil)
+}
+
+// SchedOrcStageReviewShort says "Review"
+// in the language the app shows.
+func SchedOrcStageReviewShort() string { return In(i18n.Locale()).SchedOrcStageReviewShort() }
+
+// SchedOrcStageReviewShort says "Review"
+// in the language of msgs.
+func (msgs Messages) SchedOrcStageReviewShort() string {
+	return Catalog.Format(msgs.locale, "schedOrcStageReviewShort", nil)
+}
+
+// SchedOrcStepsFmt says "Steps {used} / {limit}"
+// in the language the app shows.
+func SchedOrcStepsFmt(used int, limit int) string {
+	return In(i18n.Locale()).SchedOrcStepsFmt(used, limit)
+}
+
+// SchedOrcStepsFmt says "Steps {used} / {limit}"
+// in the language of msgs.
+func (msgs Messages) SchedOrcStepsFmt(used int, limit int) string {
+	return Catalog.Format(msgs.locale, "schedOrcStepsFmt", map[string]any{"used": used, "limit": limit})
+}
+
+// SchedOrcFailuresFmt says "Consecutive failures: {count}"
+// in the language the app shows.
+func SchedOrcFailuresFmt(count int) string { return In(i18n.Locale()).SchedOrcFailuresFmt(count) }
+
+// SchedOrcFailuresFmt says "Consecutive failures: {count}"
+// in the language of msgs.
+func (msgs Messages) SchedOrcFailuresFmt(count int) string {
+	return Catalog.Format(msgs.locale, "schedOrcFailuresFmt", map[string]any{"count": count})
+}
+
+// SchedOrcRosterSection says "Roles"
+// in the language the app shows.
+func SchedOrcRosterSection() string { return In(i18n.Locale()).SchedOrcRosterSection() }
+
+// SchedOrcRosterSection says "Roles"
+// in the language of msgs.
+func (msgs Messages) SchedOrcRosterSection() string {
+	return Catalog.Format(msgs.locale, "schedOrcRosterSection", nil)
+}
+
+// SchedOrcRoleActiveBadge says "Active"
+// in the language the app shows.
+func SchedOrcRoleActiveBadge() string { return In(i18n.Locale()).SchedOrcRoleActiveBadge() }
+
+// SchedOrcRoleActiveBadge says "Active"
+// in the language of msgs.
+func (msgs Messages) SchedOrcRoleActiveBadge() string {
+	return Catalog.Format(msgs.locale, "schedOrcRoleActiveBadge", nil)
+}
+
+// SchedOrcRoleStandbyBadge says "Standby"
+// in the language the app shows.
+func SchedOrcRoleStandbyBadge() string { return In(i18n.Locale()).SchedOrcRoleStandbyBadge() }
+
+// SchedOrcRoleStandbyBadge says "Standby"
+// in the language of msgs.
+func (msgs Messages) SchedOrcRoleStandbyBadge() string {
+	return Catalog.Format(msgs.locale, "schedOrcRoleStandbyBadge", nil)
+}
+
+// SchedOrcPlanSection says "Active Plan"
+// in the language the app shows.
+func SchedOrcPlanSection() string { return In(i18n.Locale()).SchedOrcPlanSection() }
+
+// SchedOrcPlanSection says "Active Plan"
+// in the language of msgs.
+func (msgs Messages) SchedOrcPlanSection() string {
+	return Catalog.Format(msgs.locale, "schedOrcPlanSection", nil)
+}
+
+// SchedOrcPlanEmpty says "Waiting for the planner to submit an execution plan and hand off to the executor."
+// in the language the app shows.
+func SchedOrcPlanEmpty() string { return In(i18n.Locale()).SchedOrcPlanEmpty() }
+
+// SchedOrcPlanEmpty says "Waiting for the planner to submit an execution plan and hand off to the executor."
+// in the language of msgs.
+func (msgs Messages) SchedOrcPlanEmpty() string {
+	return Catalog.Format(msgs.locale, "schedOrcPlanEmpty", nil)
+}
+
+// SchedOrcEventsSection says "Phase & Handoff Log"
+// in the language the app shows.
+func SchedOrcEventsSection() string { return In(i18n.Locale()).SchedOrcEventsSection() }
+
+// SchedOrcEventsSection says "Phase & Handoff Log"
+// in the language of msgs.
+func (msgs Messages) SchedOrcEventsSection() string {
+	return Catalog.Format(msgs.locale, "schedOrcEventsSection", nil)
+}
+
+// SchedOrcEventsEmpty says "No phase handoffs recorded yet."
+// in the language the app shows.
+func SchedOrcEventsEmpty() string { return In(i18n.Locale()).SchedOrcEventsEmpty() }
+
+// SchedOrcEventsEmpty says "No phase handoffs recorded yet."
+// in the language of msgs.
+func (msgs Messages) SchedOrcEventsEmpty() string {
+	return Catalog.Format(msgs.locale, "schedOrcEventsEmpty", nil)
+}
+
+// SchedOrcInactiveNotice says "Orchestrator is not enabled for this session."
+// in the language the app shows.
+func SchedOrcInactiveNotice() string { return In(i18n.Locale()).SchedOrcInactiveNotice() }
+
+// SchedOrcInactiveNotice says "Orchestrator is not enabled for this session."
+// in the language of msgs.
+func (msgs Messages) SchedOrcInactiveNotice() string {
+	return Catalog.Format(msgs.locale, "schedOrcInactiveNotice", nil)
+}
+
 // SchedEventPhaseHandoff says "Phase handoff"
 // in the language the app shows.
 func SchedEventPhaseHandoff() string { return In(i18n.Locale()).SchedEventPhaseHandoff() }
@@ -24956,4 +25132,720 @@ func ServerRelayCopiedCmd() string { return In(i18n.Locale()).ServerRelayCopiedC
 // in the language of msgs.
 func (msgs Messages) ServerRelayCopiedCmd() string {
 	return Catalog.Format(msgs.locale, "serverRelayCopiedCmd", nil)
+}
+
+// GitChangesPaneTitle says "Changes"
+// in the language the app shows.
+func GitChangesPaneTitle() string { return In(i18n.Locale()).GitChangesPaneTitle() }
+
+// GitChangesPaneTitle says "Changes"
+// in the language of msgs.
+func (msgs Messages) GitChangesPaneTitle() string {
+	return Catalog.Format(msgs.locale, "gitChangesPaneTitle", nil)
+}
+
+// GitChangesNoProject says "Select a project to inspect repository changes."
+// in the language the app shows.
+func GitChangesNoProject() string { return In(i18n.Locale()).GitChangesNoProject() }
+
+// GitChangesNoProject says "Select a project to inspect repository changes."
+// in the language of msgs.
+func (msgs Messages) GitChangesNoProject() string {
+	return Catalog.Format(msgs.locale, "gitChangesNoProject", nil)
+}
+
+// GitChangesLoading says "Checking repository…"
+// in the language the app shows.
+func GitChangesLoading() string { return In(i18n.Locale()).GitChangesLoading() }
+
+// GitChangesLoading says "Checking repository…"
+// in the language of msgs.
+func (msgs Messages) GitChangesLoading() string {
+	return Catalog.Format(msgs.locale, "gitChangesLoading", nil)
+}
+
+// GitChangesBaseHead says "HEAD"
+// in the language the app shows.
+func GitChangesBaseHead() string { return In(i18n.Locale()).GitChangesBaseHead() }
+
+// GitChangesBaseHead says "HEAD"
+// in the language of msgs.
+func (msgs Messages) GitChangesBaseHead() string {
+	return Catalog.Format(msgs.locale, "gitChangesBaseHead", nil)
+}
+
+// GitChangesBasePrefix says "vs {base}"
+// in the language the app shows.
+func GitChangesBasePrefix(base string) string { return In(i18n.Locale()).GitChangesBasePrefix(base) }
+
+// GitChangesBasePrefix says "vs {base}"
+// in the language of msgs.
+func (msgs Messages) GitChangesBasePrefix(base string) string {
+	return Catalog.Format(msgs.locale, "gitChangesBasePrefix", map[string]any{"base": base})
+}
+
+// GitChangesCleanTitle says "Working tree clean"
+// in the language the app shows.
+func GitChangesCleanTitle() string { return In(i18n.Locale()).GitChangesCleanTitle() }
+
+// GitChangesCleanTitle says "Working tree clean"
+// in the language of msgs.
+func (msgs Messages) GitChangesCleanTitle() string {
+	return Catalog.Format(msgs.locale, "gitChangesCleanTitle", nil)
+}
+
+// GitChangesCleanDesc says "Modified, added, and deleted files will appear here."
+// in the language the app shows.
+func GitChangesCleanDesc() string { return In(i18n.Locale()).GitChangesCleanDesc() }
+
+// GitChangesCleanDesc says "Modified, added, and deleted files will appear here."
+// in the language of msgs.
+func (msgs Messages) GitChangesCleanDesc() string {
+	return Catalog.Format(msgs.locale, "gitChangesCleanDesc", nil)
+}
+
+// GitChangesCleanShort says "Clean"
+// in the language the app shows.
+func GitChangesCleanShort() string { return In(i18n.Locale()).GitChangesCleanShort() }
+
+// GitChangesCleanShort says "Clean"
+// in the language of msgs.
+func (msgs Messages) GitChangesCleanShort() string {
+	return Catalog.Format(msgs.locale, "gitChangesCleanShort", nil)
+}
+
+// GitChangesBinaryBadge says "binary"
+// in the language the app shows.
+func GitChangesBinaryBadge() string { return In(i18n.Locale()).GitChangesBinaryBadge() }
+
+// GitChangesBinaryBadge says "binary"
+// in the language of msgs.
+func (msgs Messages) GitChangesBinaryBadge() string {
+	return Catalog.Format(msgs.locale, "gitChangesBinaryBadge", nil)
+}
+
+// GitChangesBinaryFile says "Binary file changes are not shown inline."
+// in the language the app shows.
+func GitChangesBinaryFile() string { return In(i18n.Locale()).GitChangesBinaryFile() }
+
+// GitChangesBinaryFile says "Binary file changes are not shown inline."
+// in the language of msgs.
+func (msgs Messages) GitChangesBinaryFile() string {
+	return Catalog.Format(msgs.locale, "gitChangesBinaryFile", nil)
+}
+
+// GitChangesTruncatedBadge says "Truncated"
+// in the language the app shows.
+func GitChangesTruncatedBadge() string { return In(i18n.Locale()).GitChangesTruncatedBadge() }
+
+// GitChangesTruncatedBadge says "Truncated"
+// in the language of msgs.
+func (msgs Messages) GitChangesTruncatedBadge() string {
+	return Catalog.Format(msgs.locale, "gitChangesTruncatedBadge", nil)
+}
+
+// GitChangesOpenFileTooltip says "Open file"
+// in the language the app shows.
+func GitChangesOpenFileTooltip() string { return In(i18n.Locale()).GitChangesOpenFileTooltip() }
+
+// GitChangesOpenFileTooltip says "Open file"
+// in the language of msgs.
+func (msgs Messages) GitChangesOpenFileTooltip() string {
+	return Catalog.Format(msgs.locale, "gitChangesOpenFileTooltip", nil)
+}
+
+// GitChangesLoadingDiff says "Loading diff…"
+// in the language the app shows.
+func GitChangesLoadingDiff() string { return In(i18n.Locale()).GitChangesLoadingDiff() }
+
+// GitChangesLoadingDiff says "Loading diff…"
+// in the language of msgs.
+func (msgs Messages) GitChangesLoadingDiff() string {
+	return Catalog.Format(msgs.locale, "gitChangesLoadingDiff", nil)
+}
+
+// WorkspaceMenuTooltip says "Workspace & Git menu"
+// in the language the app shows.
+func WorkspaceMenuTooltip() string { return In(i18n.Locale()).WorkspaceMenuTooltip() }
+
+// WorkspaceMenuTooltip says "Workspace & Git menu"
+// in the language of msgs.
+func (msgs Messages) WorkspaceMenuTooltip() string {
+	return Catalog.Format(msgs.locale, "workspaceMenuTooltip", nil)
+}
+
+// WorkspaceToggleTerminalTooltip says "Toggle terminal"
+// in the language the app shows.
+func WorkspaceToggleTerminalTooltip() string {
+	return In(i18n.Locale()).WorkspaceToggleTerminalTooltip()
+}
+
+// WorkspaceToggleTerminalTooltip says "Toggle terminal"
+// in the language of msgs.
+func (msgs Messages) WorkspaceToggleTerminalTooltip() string {
+	return Catalog.Format(msgs.locale, "workspaceToggleTerminalTooltip", nil)
+}
+
+// WorkspaceToggleChangesTooltip says "Toggle changes panel"
+// in the language the app shows.
+func WorkspaceToggleChangesTooltip() string { return In(i18n.Locale()).WorkspaceToggleChangesTooltip() }
+
+// WorkspaceToggleChangesTooltip says "Toggle changes panel"
+// in the language of msgs.
+func (msgs Messages) WorkspaceToggleChangesTooltip() string {
+	return Catalog.Format(msgs.locale, "workspaceToggleChangesTooltip", nil)
+}
+
+// WorkspaceEnvTitle says "Environment & project"
+// in the language the app shows.
+func WorkspaceEnvTitle() string { return In(i18n.Locale()).WorkspaceEnvTitle() }
+
+// WorkspaceEnvTitle says "Environment & project"
+// in the language of msgs.
+func (msgs Messages) WorkspaceEnvTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceEnvTitle", nil)
+}
+
+// WorkspaceOpenInApp says "Open in {name}"
+// in the language the app shows.
+func WorkspaceOpenInApp(name string) string { return In(i18n.Locale()).WorkspaceOpenInApp(name) }
+
+// WorkspaceOpenInApp says "Open in {name}"
+// in the language of msgs.
+func (msgs Messages) WorkspaceOpenInApp(name string) string {
+	return Catalog.Format(msgs.locale, "workspaceOpenInApp", map[string]any{"name": name})
+}
+
+// WorkspaceOpenInTitle says "Open in application"
+// in the language the app shows.
+func WorkspaceOpenInTitle() string { return In(i18n.Locale()).WorkspaceOpenInTitle() }
+
+// WorkspaceOpenInTitle says "Open in application"
+// in the language of msgs.
+func (msgs Messages) WorkspaceOpenInTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceOpenInTitle", nil)
+}
+
+// WorkspaceChooseOpenInApp says "Choose application"
+// in the language the app shows.
+func WorkspaceChooseOpenInApp() string { return In(i18n.Locale()).WorkspaceChooseOpenInApp() }
+
+// WorkspaceChooseOpenInApp says "Choose application"
+// in the language of msgs.
+func (msgs Messages) WorkspaceChooseOpenInApp() string {
+	return Catalog.Format(msgs.locale, "workspaceChooseOpenInApp", nil)
+}
+
+// WorkspaceOpenInExplorer says "Open in Explorer"
+// in the language the app shows.
+func WorkspaceOpenInExplorer() string { return In(i18n.Locale()).WorkspaceOpenInExplorer() }
+
+// WorkspaceOpenInExplorer says "Open in Explorer"
+// in the language of msgs.
+func (msgs Messages) WorkspaceOpenInExplorer() string {
+	return Catalog.Format(msgs.locale, "workspaceOpenInExplorer", nil)
+}
+
+// WorkspaceAddProjectScript says "Add project script"
+// in the language the app shows.
+func WorkspaceAddProjectScript() string { return In(i18n.Locale()).WorkspaceAddProjectScript() }
+
+// WorkspaceAddProjectScript says "Add project script"
+// in the language of msgs.
+func (msgs Messages) WorkspaceAddProjectScript() string {
+	return Catalog.Format(msgs.locale, "workspaceAddProjectScript", nil)
+}
+
+// WorkspaceEditScript says "Edit script"
+// in the language the app shows.
+func WorkspaceEditScript() string { return In(i18n.Locale()).WorkspaceEditScript() }
+
+// WorkspaceEditScript says "Edit script"
+// in the language of msgs.
+func (msgs Messages) WorkspaceEditScript() string {
+	return Catalog.Format(msgs.locale, "workspaceEditScript", nil)
+}
+
+// WorkspaceDeleteScript says "Delete script"
+// in the language the app shows.
+func WorkspaceDeleteScript() string { return In(i18n.Locale()).WorkspaceDeleteScript() }
+
+// WorkspaceDeleteScript says "Delete script"
+// in the language of msgs.
+func (msgs Messages) WorkspaceDeleteScript() string {
+	return Catalog.Format(msgs.locale, "workspaceDeleteScript", nil)
+}
+
+// WorkspaceScriptNameLabel says "Name"
+// in the language the app shows.
+func WorkspaceScriptNameLabel() string { return In(i18n.Locale()).WorkspaceScriptNameLabel() }
+
+// WorkspaceScriptNameLabel says "Name"
+// in the language of msgs.
+func (msgs Messages) WorkspaceScriptNameLabel() string {
+	return Catalog.Format(msgs.locale, "workspaceScriptNameLabel", nil)
+}
+
+// WorkspaceScriptNamePlaceholder says "e.g. Dev server"
+// in the language the app shows.
+func WorkspaceScriptNamePlaceholder() string {
+	return In(i18n.Locale()).WorkspaceScriptNamePlaceholder()
+}
+
+// WorkspaceScriptNamePlaceholder says "e.g. Dev server"
+// in the language of msgs.
+func (msgs Messages) WorkspaceScriptNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "workspaceScriptNamePlaceholder", nil)
+}
+
+// WorkspaceScriptCommandLabel says "Command"
+// in the language the app shows.
+func WorkspaceScriptCommandLabel() string { return In(i18n.Locale()).WorkspaceScriptCommandLabel() }
+
+// WorkspaceScriptCommandLabel says "Command"
+// in the language of msgs.
+func (msgs Messages) WorkspaceScriptCommandLabel() string {
+	return Catalog.Format(msgs.locale, "workspaceScriptCommandLabel", nil)
+}
+
+// WorkspaceScriptCommandPlaceholder says "e.g. npm run dev"
+// in the language the app shows.
+func WorkspaceScriptCommandPlaceholder() string {
+	return In(i18n.Locale()).WorkspaceScriptCommandPlaceholder()
+}
+
+// WorkspaceScriptCommandPlaceholder says "e.g. npm run dev"
+// in the language of msgs.
+func (msgs Messages) WorkspaceScriptCommandPlaceholder() string {
+	return Catalog.Format(msgs.locale, "workspaceScriptCommandPlaceholder", nil)
+}
+
+// WorkspaceScriptValidationErr says "Enter both a script name and a command."
+// in the language the app shows.
+func WorkspaceScriptValidationErr() string { return In(i18n.Locale()).WorkspaceScriptValidationErr() }
+
+// WorkspaceScriptValidationErr says "Enter both a script name and a command."
+// in the language of msgs.
+func (msgs Messages) WorkspaceScriptValidationErr() string {
+	return Catalog.Format(msgs.locale, "workspaceScriptValidationErr", nil)
+}
+
+// WorkspaceNotGitRepo says "Not a Git repository"
+// in the language the app shows.
+func WorkspaceNotGitRepo() string { return In(i18n.Locale()).WorkspaceNotGitRepo() }
+
+// WorkspaceNotGitRepo says "Not a Git repository"
+// in the language of msgs.
+func (msgs Messages) WorkspaceNotGitRepo() string {
+	return Catalog.Format(msgs.locale, "workspaceNotGitRepo", nil)
+}
+
+// WorkspaceBranchesTitle says "Switch branch"
+// in the language the app shows.
+func WorkspaceBranchesTitle() string { return In(i18n.Locale()).WorkspaceBranchesTitle() }
+
+// WorkspaceBranchesTitle says "Switch branch"
+// in the language of msgs.
+func (msgs Messages) WorkspaceBranchesTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceBranchesTitle", nil)
+}
+
+// WorkspaceBranchesSearchPlaceholder says "Filter or create branch…"
+// in the language the app shows.
+func WorkspaceBranchesSearchPlaceholder() string {
+	return In(i18n.Locale()).WorkspaceBranchesSearchPlaceholder()
+}
+
+// WorkspaceBranchesSearchPlaceholder says "Filter or create branch…"
+// in the language of msgs.
+func (msgs Messages) WorkspaceBranchesSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "workspaceBranchesSearchPlaceholder", nil)
+}
+
+// WorkspaceCreateBranch says "Create branch \"{name}\""
+// in the language the app shows.
+func WorkspaceCreateBranch(name string) string { return In(i18n.Locale()).WorkspaceCreateBranch(name) }
+
+// WorkspaceCreateBranch says "Create branch \"{name}\""
+// in the language of msgs.
+func (msgs Messages) WorkspaceCreateBranch(name string) string {
+	return Catalog.Format(msgs.locale, "workspaceCreateBranch", map[string]any{"name": name})
+}
+
+// WorkspaceSwitchingBranch says "Switching branch…"
+// in the language the app shows.
+func WorkspaceSwitchingBranch() string { return In(i18n.Locale()).WorkspaceSwitchingBranch() }
+
+// WorkspaceSwitchingBranch says "Switching branch…"
+// in the language of msgs.
+func (msgs Messages) WorkspaceSwitchingBranch() string {
+	return Catalog.Format(msgs.locale, "workspaceSwitchingBranch", nil)
+}
+
+// WorkspaceBranchesEmpty says "No branches found"
+// in the language the app shows.
+func WorkspaceBranchesEmpty() string { return In(i18n.Locale()).WorkspaceBranchesEmpty() }
+
+// WorkspaceBranchesEmpty says "No branches found"
+// in the language of msgs.
+func (msgs Messages) WorkspaceBranchesEmpty() string {
+	return Catalog.Format(msgs.locale, "workspaceBranchesEmpty", nil)
+}
+
+// WorkspaceBranchSwitchedTitle says "Switched branch"
+// in the language the app shows.
+func WorkspaceBranchSwitchedTitle() string { return In(i18n.Locale()).WorkspaceBranchSwitchedTitle() }
+
+// WorkspaceBranchSwitchedTitle says "Switched branch"
+// in the language of msgs.
+func (msgs Messages) WorkspaceBranchSwitchedTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceBranchSwitchedTitle", nil)
+}
+
+// WorkspaceGitActionsTitle says "Git actions"
+// in the language the app shows.
+func WorkspaceGitActionsTitle() string { return In(i18n.Locale()).WorkspaceGitActionsTitle() }
+
+// WorkspaceGitActionsTitle says "Git actions"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitActionsTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceGitActionsTitle", nil)
+}
+
+// WorkspaceGitMenuMore says "More Git actions"
+// in the language the app shows.
+func WorkspaceGitMenuMore() string { return In(i18n.Locale()).WorkspaceGitMenuMore() }
+
+// WorkspaceGitMenuMore says "More Git actions"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitMenuMore() string {
+	return Catalog.Format(msgs.locale, "workspaceGitMenuMore", nil)
+}
+
+// WorkspaceGitActionCommit says "Commit"
+// in the language the app shows.
+func WorkspaceGitActionCommit() string { return In(i18n.Locale()).WorkspaceGitActionCommit() }
+
+// WorkspaceGitActionCommit says "Commit"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitActionCommit() string {
+	return Catalog.Format(msgs.locale, "workspaceGitActionCommit", nil)
+}
+
+// WorkspaceGitActionCommitPush says "Commit & push"
+// in the language the app shows.
+func WorkspaceGitActionCommitPush() string { return In(i18n.Locale()).WorkspaceGitActionCommitPush() }
+
+// WorkspaceGitActionCommitPush says "Commit & push"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitActionCommitPush() string {
+	return Catalog.Format(msgs.locale, "workspaceGitActionCommitPush", nil)
+}
+
+// WorkspaceGitActionCreatePR says "Create PR"
+// in the language the app shows.
+func WorkspaceGitActionCreatePR() string { return In(i18n.Locale()).WorkspaceGitActionCreatePR() }
+
+// WorkspaceGitActionCreatePR says "Create PR"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitActionCreatePR() string {
+	return Catalog.Format(msgs.locale, "workspaceGitActionCreatePR", nil)
+}
+
+// WorkspaceGitActionPull says "Pull"
+// in the language the app shows.
+func WorkspaceGitActionPull() string { return In(i18n.Locale()).WorkspaceGitActionPull() }
+
+// WorkspaceGitActionPull says "Pull"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitActionPull() string {
+	return Catalog.Format(msgs.locale, "workspaceGitActionPull", nil)
+}
+
+// WorkspaceGitActionFetch says "Fetch"
+// in the language the app shows.
+func WorkspaceGitActionFetch() string { return In(i18n.Locale()).WorkspaceGitActionFetch() }
+
+// WorkspaceGitActionFetch says "Fetch"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitActionFetch() string {
+	return Catalog.Format(msgs.locale, "workspaceGitActionFetch", nil)
+}
+
+// WorkspaceGitMessageLabel says "Commit message"
+// in the language the app shows.
+func WorkspaceGitMessageLabel() string { return In(i18n.Locale()).WorkspaceGitMessageLabel() }
+
+// WorkspaceGitMessageLabel says "Commit message"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitMessageLabel() string {
+	return Catalog.Format(msgs.locale, "workspaceGitMessageLabel", nil)
+}
+
+// WorkspaceGitMessagePlaceholder says "Describe your changes…"
+// in the language the app shows.
+func WorkspaceGitMessagePlaceholder() string {
+	return In(i18n.Locale()).WorkspaceGitMessagePlaceholder()
+}
+
+// WorkspaceGitMessagePlaceholder says "Describe your changes…"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitMessagePlaceholder() string {
+	return Catalog.Format(msgs.locale, "workspaceGitMessagePlaceholder", nil)
+}
+
+// WorkspaceGitGenerateMessage says "Generate"
+// in the language the app shows.
+func WorkspaceGitGenerateMessage() string { return In(i18n.Locale()).WorkspaceGitGenerateMessage() }
+
+// WorkspaceGitGenerateMessage says "Generate"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitGenerateMessage() string {
+	return Catalog.Format(msgs.locale, "workspaceGitGenerateMessage", nil)
+}
+
+// WorkspaceGitStageAll says "Include all changes"
+// in the language the app shows.
+func WorkspaceGitStageAll() string { return In(i18n.Locale()).WorkspaceGitStageAll() }
+
+// WorkspaceGitStageAll says "Include all changes"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitStageAll() string {
+	return Catalog.Format(msgs.locale, "workspaceGitStageAll", nil)
+}
+
+// WorkspaceGitPRTitleLabel says "PR title"
+// in the language the app shows.
+func WorkspaceGitPRTitleLabel() string { return In(i18n.Locale()).WorkspaceGitPRTitleLabel() }
+
+// WorkspaceGitPRTitleLabel says "PR title"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitPRTitleLabel() string {
+	return Catalog.Format(msgs.locale, "workspaceGitPRTitleLabel", nil)
+}
+
+// WorkspaceGitPRTitlePlaceholder says "Pull request title (optional)"
+// in the language the app shows.
+func WorkspaceGitPRTitlePlaceholder() string {
+	return In(i18n.Locale()).WorkspaceGitPRTitlePlaceholder()
+}
+
+// WorkspaceGitPRTitlePlaceholder says "Pull request title (optional)"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitPRTitlePlaceholder() string {
+	return Catalog.Format(msgs.locale, "workspaceGitPRTitlePlaceholder", nil)
+}
+
+// WorkspaceGitPRBaseLabel says "Base branch"
+// in the language the app shows.
+func WorkspaceGitPRBaseLabel() string { return In(i18n.Locale()).WorkspaceGitPRBaseLabel() }
+
+// WorkspaceGitPRBaseLabel says "Base branch"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitPRBaseLabel() string {
+	return Catalog.Format(msgs.locale, "workspaceGitPRBaseLabel", nil)
+}
+
+// WorkspaceGitPRDraft says "Draft"
+// in the language the app shows.
+func WorkspaceGitPRDraft() string { return In(i18n.Locale()).WorkspaceGitPRDraft() }
+
+// WorkspaceGitPRDraft says "Draft"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitPRDraft() string {
+	return Catalog.Format(msgs.locale, "workspaceGitPRDraft", nil)
+}
+
+// WorkspaceGitGHMissing says "Install GitHub CLI (gh) to create pull requests."
+// in the language the app shows.
+func WorkspaceGitGHMissing() string { return In(i18n.Locale()).WorkspaceGitGHMissing() }
+
+// WorkspaceGitGHMissing says "Install GitHub CLI (gh) to create pull requests."
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitGHMissing() string {
+	return Catalog.Format(msgs.locale, "workspaceGitGHMissing", nil)
+}
+
+// WorkspaceGitRunning says "Running…"
+// in the language the app shows.
+func WorkspaceGitRunning() string { return In(i18n.Locale()).WorkspaceGitRunning() }
+
+// WorkspaceGitRunning says "Running…"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitRunning() string {
+	return Catalog.Format(msgs.locale, "workspaceGitRunning", nil)
+}
+
+// WorkspaceGitActionDoneTitle says "Git action completed"
+// in the language the app shows.
+func WorkspaceGitActionDoneTitle() string { return In(i18n.Locale()).WorkspaceGitActionDoneTitle() }
+
+// WorkspaceGitActionDoneTitle says "Git action completed"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitActionDoneTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceGitActionDoneTitle", nil)
+}
+
+// WorkspaceGitPRCreatedTitle says "Pull request created"
+// in the language the app shows.
+func WorkspaceGitPRCreatedTitle() string { return In(i18n.Locale()).WorkspaceGitPRCreatedTitle() }
+
+// WorkspaceGitPRCreatedTitle says "Pull request created"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitPRCreatedTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceGitPRCreatedTitle", nil)
+}
+
+// WorkspaceGitCommittedTitle says "Committed {sha}"
+// in the language the app shows.
+func WorkspaceGitCommittedTitle(sha string) string {
+	return In(i18n.Locale()).WorkspaceGitCommittedTitle(sha)
+}
+
+// WorkspaceGitCommittedTitle says "Committed {sha}"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitCommittedTitle(sha string) string {
+	return Catalog.Format(msgs.locale, "workspaceGitCommittedTitle", map[string]any{"sha": sha})
+}
+
+// WorkspaceGitCommittedPushedTitle says "Committed and pushed"
+// in the language the app shows.
+func WorkspaceGitCommittedPushedTitle() string {
+	return In(i18n.Locale()).WorkspaceGitCommittedPushedTitle()
+}
+
+// WorkspaceGitCommittedPushedTitle says "Committed and pushed"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitCommittedPushedTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceGitCommittedPushedTitle", nil)
+}
+
+// WorkspaceGitPushedTitle says "Pushed to remote"
+// in the language the app shows.
+func WorkspaceGitPushedTitle() string { return In(i18n.Locale()).WorkspaceGitPushedTitle() }
+
+// WorkspaceGitPushedTitle says "Pushed to remote"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitPushedTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceGitPushedTitle", nil)
+}
+
+// WorkspaceGitPulledTitle says "Pulled latest changes"
+// in the language the app shows.
+func WorkspaceGitPulledTitle() string { return In(i18n.Locale()).WorkspaceGitPulledTitle() }
+
+// WorkspaceGitPulledTitle says "Pulled latest changes"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitPulledTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceGitPulledTitle", nil)
+}
+
+// WorkspaceGitFetchedTitle says "Fetched remote updates"
+// in the language the app shows.
+func WorkspaceGitFetchedTitle() string { return In(i18n.Locale()).WorkspaceGitFetchedTitle() }
+
+// WorkspaceGitFetchedTitle says "Fetched remote updates"
+// in the language of msgs.
+func (msgs Messages) WorkspaceGitFetchedTitle() string {
+	return Catalog.Format(msgs.locale, "workspaceGitFetchedTitle", nil)
+}
+
+// PaletteCmdToggleTerminal says "Toggle Bottom Terminal"
+// in the language the app shows.
+func PaletteCmdToggleTerminal() string { return In(i18n.Locale()).PaletteCmdToggleTerminal() }
+
+// PaletteCmdToggleTerminal says "Toggle Bottom Terminal"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdToggleTerminal() string {
+	return Catalog.Format(msgs.locale, "paletteCmdToggleTerminal", nil)
+}
+
+// PaletteCmdToggleChanges says "Toggle Changes Panel"
+// in the language the app shows.
+func PaletteCmdToggleChanges() string { return In(i18n.Locale()).PaletteCmdToggleChanges() }
+
+// PaletteCmdToggleChanges says "Toggle Changes Panel"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdToggleChanges() string {
+	return Catalog.Format(msgs.locale, "paletteCmdToggleChanges", nil)
+}
+
+// PaletteCmdSwitchBranch says "Switch Git Branch…"
+// in the language the app shows.
+func PaletteCmdSwitchBranch() string { return In(i18n.Locale()).PaletteCmdSwitchBranch() }
+
+// PaletteCmdSwitchBranch says "Switch Git Branch…"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdSwitchBranch() string {
+	return Catalog.Format(msgs.locale, "paletteCmdSwitchBranch", nil)
+}
+
+// PaletteCmdGitCommitPush says "Commit & Push Changes…"
+// in the language the app shows.
+func PaletteCmdGitCommitPush() string { return In(i18n.Locale()).PaletteCmdGitCommitPush() }
+
+// PaletteCmdGitCommitPush says "Commit & Push Changes…"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdGitCommitPush() string {
+	return Catalog.Format(msgs.locale, "paletteCmdGitCommitPush", nil)
+}
+
+// PaletteCmdFloatPane says "Float Current Pane"
+// in the language the app shows.
+func PaletteCmdFloatPane() string { return In(i18n.Locale()).PaletteCmdFloatPane() }
+
+// PaletteCmdFloatPane says "Float Current Pane"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdFloatPane() string {
+	return Catalog.Format(msgs.locale, "paletteCmdFloatPane", nil)
+}
+
+// PaletteCmdSwapPane says "Swap Pane with Next"
+// in the language the app shows.
+func PaletteCmdSwapPane() string { return In(i18n.Locale()).PaletteCmdSwapPane() }
+
+// PaletteCmdSwapPane says "Swap Pane with Next"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdSwapPane() string {
+	return Catalog.Format(msgs.locale, "paletteCmdSwapPane", nil)
+}
+
+// PaletteCmdZoomPane says "Toggle Zoom Pane"
+// in the language the app shows.
+func PaletteCmdZoomPane() string { return In(i18n.Locale()).PaletteCmdZoomPane() }
+
+// PaletteCmdZoomPane says "Toggle Zoom Pane"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdZoomPane() string {
+	return Catalog.Format(msgs.locale, "paletteCmdZoomPane", nil)
+}
+
+// PaletteCmdClosePane says "Close Current Pane"
+// in the language the app shows.
+func PaletteCmdClosePane() string { return In(i18n.Locale()).PaletteCmdClosePane() }
+
+// PaletteCmdClosePane says "Close Current Pane"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdClosePane() string {
+	return Catalog.Format(msgs.locale, "paletteCmdClosePane", nil)
+}
+
+// PaletteCmdNewSideChat says "New Side Chat"
+// in the language the app shows.
+func PaletteCmdNewSideChat() string { return In(i18n.Locale()).PaletteCmdNewSideChat() }
+
+// PaletteCmdNewSideChat says "New Side Chat"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdNewSideChat() string {
+	return Catalog.Format(msgs.locale, "paletteCmdNewSideChat", nil)
+}
+
+// PaletteCmdOpenSwarmBoard says "Open Swarm Board"
+// in the language the app shows.
+func PaletteCmdOpenSwarmBoard() string { return In(i18n.Locale()).PaletteCmdOpenSwarmBoard() }
+
+// PaletteCmdOpenSwarmBoard says "Open Swarm Board"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdOpenSwarmBoard() string {
+	return Catalog.Format(msgs.locale, "paletteCmdOpenSwarmBoard", nil)
 }

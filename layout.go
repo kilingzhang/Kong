@@ -21,7 +21,9 @@ const (
 	blockKindFilePreview = "file-preview"
 	blockKindTerminal    = "terminal"
 	blockKindExplorer    = "explorer"
-	blockKindSwarmBoard  = "swarm-board"
+	blockKindSwarmBoard   = "swarm-board"
+	blockKindOrchestrator = "orchestrator"
+	blockKindGitChanges   = "git-changes"
 
 	layerKindTiled    = "tiled"
 	layerKindFloating = "floating"
@@ -84,6 +86,7 @@ type UIBlock struct {
 	ExplorerExpanded     map[string]bool `json:"explorer_expanded,omitempty"`
 	ExplorerShowHidden   bool            `json:"explorer_show_hidden,omitempty"`
 	ExplorerSelectedPath string          `json:"explorer_selected_path,omitempty"`
+	GitChangesBaseRef    string          `json:"git_changes_base_ref,omitempty"`
 	TerminalCommand      []string        `json:"-"`
 
 	leafHandle ui.Handle
@@ -318,6 +321,10 @@ func copyBlockContentIdentity(dst, src *UIBlock) {
 		dst.ProjectID = src.ProjectID
 		dst.FilePath = src.FilePath
 		dst.TurnDiffSessionID = src.TurnDiffSessionID
+	} else if src.Kind == blockKindGitChanges {
+		dst.SessionID = src.SessionID
+		dst.ProjectID = src.ProjectID
+		dst.GitChangesBaseRef = src.GitChangesBaseRef
 	}
 }
 
@@ -1754,6 +1761,12 @@ func (a *app) blockTitle(tx locales.Messages, blk *UIBlock) string {
 	if blk != nil && blk.Kind == blockKindSwarmBoard {
 		return tx.SwarmBoardTitle()
 	}
+	if blk != nil && blk.Kind == blockKindOrchestrator {
+		return tx.SchedOrcPaneTitle()
+	}
+	if blk != nil && blk.Kind == blockKindGitChanges {
+		return tx.GitChangesPaneTitle()
+	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
 			if title := strings.TrimSpace(sess.Title); title != "" {
@@ -1789,6 +1802,12 @@ func (a *app) blockIcon(blk *UIBlock) iconRef {
 	}
 	if blk != nil && blk.Kind == blockKindSwarmBoard {
 		return agentCollabIcon
+	}
+	if blk != nil && blk.Kind == blockKindOrchestrator {
+		return agentPlanRunIcon
+	}
+	if blk != nil && blk.Kind == blockKindGitChanges {
+		return agentDiffIcon
 	}
 	if blk != nil && blk.SessionID != "" {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
@@ -1946,7 +1965,14 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 			if isCreationPane {
 				creationHdr = computeCreationHeaderLayout(creationW, showHeaderActions, isSingleInLayer, a.effectiveCreationStatus().PendingReady)
 			}
-			headerVisible := isSideChatPane || isCreationPane || a.prefs.Interface.HeaderBehavior == "Always show" || (a.prefs.Interface.HeaderBehavior == "Show on hover" && (noHover || hovered || (creationPV != nil && creationPV.creationPopoverOpen)))
+			isRegularAgentChat := blk.Kind == blockKindAgentChat && !isSideChatPane && !isCreationPane
+			wsPopoverOpen := false
+			if isRegularAgentChat {
+				if chatPV := a.agent.panes[blk.ID]; chatPV != nil && chatPV.workspacePopoverOpen {
+					wsPopoverOpen = true
+				}
+			}
+			headerVisible := isSideChatPane || isCreationPane || wsPopoverOpen || a.prefs.Interface.HeaderBehavior == "Always show" || (a.prefs.Interface.HeaderBehavior == "Show on hover" && (noHover || hovered || (creationPV != nil && creationPV.creationPopoverOpen)))
 			if headerVisible {
 				// Over the glass material the reference app draws the pane glyph and its
 				// title at the theme's full content color, the same tone as
@@ -1973,6 +1999,9 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 				a.reconcilePaneProjectPicker(blk)
 				surf := a.agentSurfaces(t, p)
 				hdr := ui.Row(c.Key("leaf-hdr-"+blk.ID)).Height(hdrHeight).Shrink(0).Padding(0, right, 0, left).Gap(6).AlignItems(ui.Center).Clip()
+				if isRegularAgentChat {
+					a.attachAgentHeaderContextMenu(hdr, tx, wl, win, layer, blk, isTiled, isSingleInLayer)
+				}
 				if isTiled && a.isDesktopPlatform() {
 					hdr.DragWindow()
 				} else if a.phoneWorkspace && a.useTouchUI(c) && isTiled && !isSingleInLayer && layer != nil && layer.Layout != nil {
@@ -2036,7 +2065,7 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 							ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
 						} else if blk.Kind == blockKindTerminal && surf.HeaderHairline.A > 0 {
 							ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(surf.HeaderHairline)
-						} else if blk.Kind == blockKindExplorer {
+						} else if blk.Kind == blockKindExplorer || blk.Kind == blockKindGitChanges {
 							ui.Box(c.Key("leaf-hdr-hairline-" + blk.ID)).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).Background(p.Border.Alpha(0.85))
 						}
 					}
@@ -2165,7 +2194,7 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 									explorerTitle.Tooltip(displayHomePath(root))
 								}
 							}
-						} else if blk.Kind == blockKindFilePreview || blk.SessionID != "" {
+						} else if blk.Kind == blockKindFilePreview || blk.Kind == blockKindGitChanges || blk.SessionID != "" {
 							paneSwitcherVisible := a.phoneWorkspace && isTiled && len(tiledPaneIDs) > 1 && leafW >= 250
 							if !(paneSwitcherVisible && (blk.Kind == blockKindFilePreview || blk.Kind == blockKindTerminal)) {
 								hdrIcon := a.blockIcon(blk)
@@ -2191,7 +2220,7 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 						a.renderCreationHeaderActions(c, t, p, m, tx, blk, creationHdr)
 					}
 
-					if blk.Kind == blockKindAgentChat && blk.SessionID != "" && !(showHeaderActions && leafW > 0 && leafW < 280) {
+					if blk.Kind == blockKindAgentChat && isCreationPane && blk.SessionID != "" && !(showHeaderActions && leafW > 0 && leafW < 280) {
 						if leafW <= 0 || leafW >= 320 {
 							if sv := a.agent.sessions[blk.SessionID]; sv != nil && strings.TrimSpace(sv.turnDiff) != "" {
 								diffLbl := tx.AgentHeaderDiffAction()
@@ -2217,10 +2246,14 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 						explorerRootPath = a.explorerRoot(blk)
 						explorerChrome = a.explorerHeaderChromeVisible(blk, explorerRootPath)
 					}
-					if showHeaderActions || explorerChrome {
+					if showHeaderActions || explorerChrome || wsPopoverOpen {
 						actionGap := float32(6)
 						if leafW > 0 && leafW < 280 {
 							actionGap = 2
+						}
+						if isRegularAgentChat && !a.compactWorkspace {
+							a.renderAgentWorkspaceHeaderActions(c, t, p, m, tx, wl, win, blk, headerActionTone, actionGap)
+							return
 						}
 						type paneAction struct {
 							label string
@@ -2262,6 +2295,22 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 								}
 							}
 							if a.compactWorkspace {
+								if isRegularAgentChat {
+									overflow = append(overflow,
+										paneAction{
+											label: tx.WorkspaceMenuTooltip(),
+											run:   func() { a.openAgentWorkspacePopover(c, blk.ID, "") },
+										},
+										paneAction{
+											label: tx.WorkspaceToggleTerminalTooltip(),
+											run:   func() { a.toggleWorkspaceTerminalSplit(blk.ID) },
+										},
+										paneAction{
+											label: tx.WorkspaceToggleChangesTooltip(),
+											run:   func() { a.toggleWorkspaceChangesSplit(blk.ID, false, "") },
+										},
+									)
+								}
 								overflow = append(overflow, paneAction{
 									label: tx.PaletteTitle(),
 									run:   func() { a.openQuickPalette(false) },
@@ -2295,6 +2344,39 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 										}
 									})
 								}
+							}
+							if blk.Kind == blockKindGitChanges && showHeaderActions {
+								addAction(headerActionTone, "changes-refresh-"+blk.ID, refreshIcon, tx.ExplorerRefresh(), func() {
+									a.refreshGitChangesPane(blk.ID, true)
+								})
+								wrapTone := headerActionTone
+								if gp := a.gitChanges[blk.ID]; gp != nil && gp.softWrap {
+									wrapTone = p.Accent
+								}
+								addAction(wrapTone, "changes-wrap-"+blk.ID, wrapLinesIcon, tx.FilePreviewToggleWrap(), func() {
+									gp := a.ensureGitChangesPane(blk.ID)
+									gp.softWrap = !gp.softWrap
+									c.Services().Invalidate()
+								})
+								zoomLabel := tx.LayoutZoom()
+								zoomGlyph := zoomIcon
+								if win.ZoomedBlockID == blk.ID {
+									zoomLabel = tx.LayoutUnzoom()
+									zoomGlyph = unzoomIcon
+								}
+								if (!isSingleInLayer || win.ZoomedBlockID == blk.ID) && (leafW <= 0 || leafW >= 110) {
+									addAction(headerActionTone, "zoom-"+blk.ID, zoomGlyph, zoomLabel, func() {
+										wl.toggleZoom(blk.ID)
+									})
+								}
+								if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
+									addAction(headerActionTone, "close-"+blk.ID, closeIcon, tx.LayoutClosePane(), func() {
+										wl.closeBlock(blk.ID)
+										a.syncAgentAttachments()
+										a.recordWorkspaceNav()
+									})
+								}
+								return
 							}
 							if !showHeaderActions {
 								return
@@ -2413,6 +2495,8 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 								addAction(headerActionTone, "close-"+blk.ID, closeIcon, tx.LayoutClosePane(), func() {
 									if blk.Kind == blockKindSwarmBoard {
 										a.closeSwarmBoardBlock(blk)
+									} else if blk.Kind == blockKindOrchestrator {
+										a.closeOrchestratorPaneBlock(blk)
 									}
 									wl.closeBlock(blk.ID)
 									a.syncAgentAttachments()
@@ -2515,6 +2599,11 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 										}
 									}
 								})
+								if isRegularAgentChat {
+									a.renderAgentWorkspacePopoverSheet(c, t, p, m, tx, blk, btn)
+								}
+							} else if isRegularAgentChat {
+								a.renderAgentWorkspacePopoverSheet(c, t, p, m, tx, blk, hdr)
 							}
 						} else {
 							ui.Row(c.Key("leaf-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(renderActions)
@@ -2546,6 +2635,10 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 			a.renderTerminalBlock(c, t, p, m, blk, fadeContent)
 		case blockKindSwarmBoard:
 			a.renderSwarmBoardBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+		case blockKindOrchestrator:
+			a.renderOrchestratorPaneBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+		case blockKindGitChanges:
+			a.renderGitChangesBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		default:
 			a.renderAgentChatBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		}

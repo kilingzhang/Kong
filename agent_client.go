@@ -204,6 +204,7 @@ type agentSessionView struct {
 	goal                       *agentsvc.GoalState
 	orchestrator               *agentsvc.OrchestratorState
 	orchestratorSoftGateNotice string
+	orchestratorPaneUI         *orchestratorPaneUIState
 	schedulerEvents            []agentsvc.SchedulerEventMeta
 	swarmBoard                 *agentSwarmBoardView
 	swarmBoardUI               *swarmBoardUIState
@@ -367,6 +368,32 @@ type agentPaneView struct {
 	reqSubmitting             bool
 	contextPopoverOpen        bool
 	creationPopoverOpen       bool
+	workspacePopoverOpen      bool
+	workspacePopoverOpenedAt  time.Time
+	workspacePopoverView      string // "", "env", "open_in", "script_form", "branches", "git_menu", "git_action"
+	wsEnvQuery                string
+	wsBranchQuery             string
+	wsBranches                []kongd.FSGitBranchItem
+	wsBranchesLoading         bool
+	wsBranchesErr             string
+	wsBranchesRoot            string
+	wsCheckoutBusy            bool
+	wsScriptEditID            string
+	wsScriptName              string
+	wsScriptCmd               string
+	wsScriptErr               string
+	wsScriptBusy              bool
+	wsGitActionMode           string // "commit_push", "commit", "create_pr"
+	wsGitMsg                  string
+	wsGitMsgDirty             bool
+	wsGitMsgGenLoading        bool
+	wsGitMsgGenKey            string
+	wsGitStageAll             bool
+	wsPRTitle                 string
+	wsPRBase                  string
+	wsPRDraft                 bool
+	wsGitBusy                 bool
+	wsGitErr                  string
 	reviewPopoverOpen         bool
 	reviewError               string
 	reviewOpenedAt            time.Time
@@ -425,6 +452,14 @@ type agentGitBranchEntry struct {
 	isRepo    bool
 	checkedAt time.Time
 	loading   bool
+}
+
+type agentGitSummaryEntry struct {
+	summary   kongd.FSGitSummaryOutput
+	checkedAt time.Time
+	loading   bool
+	err       string
+	gen       uint64
 }
 
 type agentThumbEntry struct {
@@ -558,6 +593,7 @@ type agentFrontendState struct {
 	opSeq                  uint64
 	codeLinkStatCache      map[string]bool
 	gitBranchCache         map[string]*agentGitBranchEntry
+	gitSummaryCache        map[string]*agentGitSummaryEntry
 	imageThumbCache        map[string]*agentThumbEntry
 	skillsByProject        map[string][]agentsvc.SkillMeta
 	skillsLoading          map[string]bool
@@ -621,6 +657,7 @@ func newAgentFrontendState() agentFrontendState {
 		attached:             make(map[string]bool),
 		codeLinkStatCache:    make(map[string]bool),
 		gitBranchCache:       make(map[string]*agentGitBranchEntry),
+		gitSummaryCache:      make(map[string]*agentGitSummaryEntry),
 		imageThumbCache:      make(map[string]*agentThumbEntry),
 		skillsByProject:      make(map[string][]agentsvc.SkillMeta),
 		skillsLoading:        make(map[string]bool),
@@ -4039,6 +4076,7 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 			lastTurnAssistant.Completed = true
 		}
 		a.recordAgentTurnCompletedDiag(sv, ev)
+		a.refreshGitStateAfterTurn(ev.SessionID)
 
 	case "thread_name_updated":
 		if ev.Title != "" {
@@ -4977,6 +5015,55 @@ func (a *app) agentToggleProjectPin(projectID string) {
 	if proj, ok := a.agentFindProject(projectID); ok {
 		a.agentSetProjectPinned(projectID, proj.PinnedAt == nil)
 	}
+}
+
+func (a *app) agentSetProjectScripts(projectID string, scripts []agentsvc.ProjectScript, done func(error)) {
+	if projectID == "" {
+		if done != nil {
+			done(errors.New("project_id is required"))
+		}
+		return
+	}
+	sid, _ := splitServerEntityID(projectID)
+	if a.agentUseLocalFallback(sid) {
+		if svc := a.ensureLocalAgentSvc(); svc != nil {
+			_, snap, err := svc.SetProjectScripts(projectID, scripts)
+			if err == nil {
+				a.recordLocalAgentIndex(snap)
+				a.invalidateAllWindows()
+			}
+			if done != nil {
+				done(err)
+			}
+		} else if done != nil {
+			done(errors.New("agent service unavailable"))
+		}
+		return
+	}
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		var out struct {
+			Index agentsvc.IndexSnapshot `json:"index"`
+		}
+		_, err := a.callAgentRPC(ctx, sid, "agent.project.scripts.set", map[string]any{
+			"project_id": projectID,
+			"scripts":    scripts,
+		}, &out)
+		mygo.RunOnMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err == nil {
+				a.recordServerAgentIndex(sid, out.Index)
+				a.invalidateAllWindows()
+			}
+			if done != nil {
+				done(err)
+			}
+		})
+	}()
 }
 
 func (a *app) agentSetSessionPinned(sessionID string, pinned bool) {
@@ -6689,7 +6776,7 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 	if pv.draft != "" || agentHasSendableContent(pv) || len(sv.pendingRequests) > 0 || len(sv.queuedTurns) > 0 {
 		return ""
 	}
-	if pv.modelPickerOpen || pv.reviewPopoverOpen || pv.contextPopoverOpen || pv.creationPopoverOpen {
+	if pv.modelPickerOpen || pv.reviewPopoverOpen || pv.contextPopoverOpen || pv.creationPopoverOpen || pv.workspacePopoverOpen {
 		return ""
 	}
 	if sv.activeTurnID != "" || sv.status == "running" || sv.interrupted || sv.status == "interrupted" || sv.status == "error" {

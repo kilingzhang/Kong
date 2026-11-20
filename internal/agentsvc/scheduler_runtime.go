@@ -491,7 +491,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		if gw := s.Gateway(); gw != nil {
 			visibleTools = gw.VisibleTools(&sess)
 			if len(visibleTools) > 0 {
-				reusableTransition := decision.Kind == TransitionReuse || decision.Kind == TransitionSwitchModelInSession
+				reusableTransition := decision.Kind != TransitionCreateWithHandoff
 				if reuseEP, reuseTok, ok := s.liveAttachedMCP(sessionID); reusableTransition && ok {
 					mcpEndpoint = reuseEP
 					mcpToken = reuseTok
@@ -518,10 +518,22 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 
 	drv, hasDrv := s.Driver(driverKey)
 
-	// Legacy Antigravity test path when AntigravityConnFactory is injected explicitly.
-	if driverKey == DriverACP && EngineForProfile(effProfile) == EngineAntigravity && s.agyConnFactory != nil {
+	toolsSig := visibleToolsSignature(visibleTools)
+
+	// Dedicated Antigravity ACP runtime: provides managed/custom agy binary resolution,
+	// isolated GEMINI_HOME/settings.json, OAuth/keyring auth, T3 Code wire parity, and MCP negotiation.
+	// Custom test ProviderDrivers (or acp.Driver with an explicit TransportFactory) still use ProviderDriver.
+	if driverKey == DriverACP && EngineForProfile(effProfile) == EngineAntigravity && (s.agyConnFactory != nil || !hasDrv || isSharedAntigravityDriver(drv)) {
 		s.closeLiveProviderSession(sessionID)
-		return s.startAntigravityTurn(ctx, sess, proj, buildScheduledPrompt(prompt, plan, handoff), opts)
+		s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
+		agyOpts := opts
+		if strings.TrimSpace(effProfile.Model) != "" {
+			agyOpts.Model = strings.TrimSpace(effProfile.Model)
+		}
+		if strings.TrimSpace(effProfile.Effort) != "" {
+			agyOpts.ReasoningEffort = strings.TrimSpace(effProfile.Effort)
+		}
+		return s.startAntigravityTurn(ctx, sess, proj, buildScheduledPrompt(prompt, plan, handoff), agyOpts, mcpEndpoint, mcpToken, toolsSig)
 	}
 
 	// Use ProviderDriver path for claude, acp, remote, or any non-shared/custom codex ProviderDriver.
@@ -549,7 +561,63 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	// Built-in shared Codex app-server path: close any previous non-Codex ProviderSession first.
 	s.closeLiveProviderSession(sessionID)
 	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
-	return s.startCodexTurn(ctx, sess, proj, cwd, prompt, opts, plan, effProfile, effRuntime, handoff, isScheduledOverride)
+	return s.startCodexTurn(ctx, sess, proj, cwd, prompt, opts, plan, effProfile, effRuntime, handoff, isScheduledOverride, mcpEndpoint, mcpToken, toolsSig)
+}
+
+type sharedMCPAttachment struct {
+	endpoint string
+	token    string
+	threadID string
+	toolsSig string
+}
+
+func visibleToolsSignature(tools []ToolDescriptor) string {
+	if len(tools) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(tools))
+	for _, t := range tools {
+		if n := strings.TrimSpace(t.Name); n != "" {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ",")
+}
+
+func (s *Service) recordSharedMCPAttachment(sessionID, threadID, endpoint, token, toolsSig string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || strings.TrimSpace(endpoint) == "" || strings.TrimSpace(token) == "" {
+		return
+	}
+	s.procMu.Lock()
+	if s.sharedMCPBySession == nil {
+		s.sharedMCPBySession = make(map[string]sharedMCPAttachment)
+	}
+	s.sharedMCPBySession[sid] = sharedMCPAttachment{
+		endpoint: strings.TrimSpace(endpoint),
+		token:    strings.TrimSpace(token),
+		threadID: strings.TrimSpace(threadID),
+		toolsSig: strings.TrimSpace(toolsSig),
+	}
+	s.procMu.Unlock()
+}
+
+func (s *Service) isSharedMCPAttached(sessionID, threadID, endpoint, token, toolsSig string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || strings.TrimSpace(endpoint) == "" {
+		return true
+	}
+	s.procMu.Lock()
+	att, ok := s.sharedMCPBySession[sid]
+	s.procMu.Unlock()
+	if !ok {
+		return false
+	}
+	return att.threadID == strings.TrimSpace(threadID) &&
+		att.endpoint == strings.TrimSpace(endpoint) &&
+		att.token == strings.TrimSpace(token) &&
+		att.toolsSig == strings.TrimSpace(toolsSig)
 }
 
 func isBuiltInControlToolName(name string) bool {
@@ -575,6 +643,18 @@ func isSharedCodexDriver(drv ProviderDriver) bool {
 	return ok && sc.UsesSharedServiceProcess()
 }
 
+type sharedAntigravityProcessDriver interface {
+	UsesSharedAntigravityRuntime() bool
+}
+
+func isSharedAntigravityDriver(drv ProviderDriver) bool {
+	if drv == nil {
+		return false
+	}
+	sa, ok := drv.(sharedAntigravityProcessDriver)
+	return ok && sa.UsesSharedAntigravityRuntime()
+}
+
 type mcpSessionToucher interface {
 	TouchSession(sessionID string)
 }
@@ -589,10 +669,16 @@ func (s *Service) liveAttachedMCP(sessionID string) (endpoint, token string, ok 
 		token = managed.mcpToken
 	}
 	s.providerMu.Unlock()
-	if ps == nil || !ps.Alive() {
-		return "", "", false
+	if ps != nil && ps.Alive() {
+		return endpoint, token, true
 	}
-	return endpoint, token, true
+	s.procMu.Lock()
+	att, sharedOK := s.sharedMCPBySession[strings.TrimSpace(sessionID)]
+	s.procMu.Unlock()
+	if sharedOK && att.endpoint != "" && att.token != "" {
+		return att.endpoint, att.token, true
+	}
+	return "", "", false
 }
 
 func (s *Service) liveSessionSnapshot(sessionID string, sess Session) LiveSessionSnapshot {

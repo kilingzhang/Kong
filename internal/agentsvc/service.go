@@ -158,6 +158,7 @@ type Service struct {
 	serverProfile           CodexProtocolProfile
 	unsubs                  []func()
 	loadedThreads           map[string]bool
+	sharedMCPBySession      map[string]sharedMCPAttachment
 
 	runtimeMu             sync.Mutex
 	activeTurnBySession   map[string]string
@@ -389,6 +390,7 @@ func New(opts Options) (*Service, error) {
 		diag:                            opts.Diag,
 		processFactory:                  opts.ProcessFactory,
 		loadedThreads:                   make(map[string]bool),
+		sharedMCPBySession:              make(map[string]sharedMCPAttachment),
 		activeTurnBySession:             make(map[string]string),
 		startingTurnBySession:           make(map[string]*pendingTurnStart),
 		turnStartedAt:                   make(map[turnKey]time.Time),
@@ -532,6 +534,16 @@ func (s *Service) RemoveProject(projectID string) (IndexSnapshot, error) {
 // SetProjectPinned pins or unpins an active project and broadcasts the updated snapshot.
 func (s *Service) SetProjectPinned(projectID string, pinned bool) (Project, IndexSnapshot, error) {
 	proj, snap, err := s.store.SetProjectPinned(projectID, pinned)
+	if err != nil {
+		return Project{}, IndexSnapshot{}, err
+	}
+	s.notifyIndexChanged(snap)
+	return proj, snap, nil
+}
+
+// SetProjectScripts updates the configured scripts of an active project and broadcasts the updated snapshot.
+func (s *Service) SetProjectScripts(projectID string, scripts []ProjectScript) (Project, IndexSnapshot, error) {
+	proj, snap, err := s.store.SetProjectScripts(projectID, scripts)
 	if err != nil {
 		return Project{}, IndexSnapshot{}, err
 	}
@@ -770,11 +782,28 @@ func (s *Service) Status(ctx context.Context) DaemonStatus {
 }
 
 func codexResumeEffortConfig(effort string) json.RawMessage {
-	eff := strings.TrimSpace(effort)
-	if eff == "" {
+	return buildCodexThreadConfig(effort, "", "")
+}
+
+func buildCodexThreadConfig(effort, mcpEndpoint, mcpToken string) json.RawMessage {
+	cfg := make(map[string]any, 2)
+	if eff := strings.TrimSpace(effort); eff != "" {
+		cfg["model_reasoning_effort"] = eff
+	}
+	if ep := strings.TrimSpace(mcpEndpoint); ep != "" && strings.TrimSpace(mcpToken) != "" {
+		cfg["mcp_servers"] = map[string]any{
+			"kong-ctrlmcp": map[string]any{
+				"url": ep,
+				"http_headers": map[string]string{
+					"Authorization": "Bearer " + strings.TrimSpace(mcpToken),
+				},
+			},
+		}
+	}
+	if len(cfg) == 0 {
 		return nil
 	}
-	b, err := json.Marshal(map[string]any{"model_reasoning_effort": eff})
+	b, err := json.Marshal(cfg)
 	if err != nil {
 		return nil
 	}
@@ -823,6 +852,9 @@ func (s *Service) startCodexTurn(
 	effRuntime string,
 	handoff *HandoffBundle,
 	isScheduledOverride bool,
+	mcpEndpoint string,
+	mcpToken string,
+	toolsSig string,
 ) (Session, string, error) {
 	sessionID := sess.ID
 	trimmedPrompt := strings.TrimSpace(prompt)
@@ -860,7 +892,7 @@ func (s *Service) startCodexTurn(
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	defer cancel()
 
-	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSession(rpcCtx, proc, sess, codexProj, effModel, effReasoning, effRuntime)
+	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSessionWithMCP(rpcCtx, proc, sess, codexProj, effModel, effReasoning, effRuntime, mcpEndpoint, mcpToken, toolsSig)
 	if err != nil {
 		_, snap, _ := s.store.UpdateSession(sessionID, func(st *Session) {
 			st.Status = "error"
@@ -1363,6 +1395,7 @@ func (s *Service) Close() error {
 	s.procForceRecycle = false
 	s.unsubs = nil
 	s.loadedThreads = make(map[string]bool)
+	s.sharedMCPBySession = make(map[string]sharedMCPAttachment)
 	s.procMu.Unlock()
 	s.clearCachedCodexModels()
 
@@ -1448,6 +1481,7 @@ func (s *Service) ensureProcess(ctx context.Context) (*appserver.Process, string
 	}
 	s.unsubs = unsubs
 	s.loadedThreads = make(map[string]bool)
+	s.sharedMCPBySession = make(map[string]sharedMCPAttachment)
 	finalPath := s.codexPath
 	s.procMu.Unlock()
 	s.clearCachedCodexModels()
@@ -1523,6 +1557,7 @@ func (s *Service) watchProcess(proc *appserver.Process) {
 		unsubs = s.unsubs
 		s.unsubs = nil
 		s.loadedThreads = make(map[string]bool)
+	s.sharedMCPBySession = make(map[string]sharedMCPAttachment)
 	}
 	s.procMu.Unlock()
 	if wasCurrent {
@@ -1594,6 +1629,21 @@ func (s *Service) ensureThreadForSession(
 	effort string,
 	runtimeMode string,
 ) (threadID string, resolvedModel string, resolvedEffort string, err error) {
+	return s.ensureThreadForSessionWithMCP(ctx, proc, sess, proj, model, effort, runtimeMode, "", "", "")
+}
+
+func (s *Service) ensureThreadForSessionWithMCP(
+	ctx context.Context,
+	proc *appserver.Process,
+	sess Session,
+	proj Project,
+	model string,
+	effort string,
+	runtimeMode string,
+	mcpEndpoint string,
+	mcpToken string,
+	toolsSig string,
+) (threadID string, resolvedModel string, resolvedEffort string, err error) {
 	sandbox, _, approval := protocolSandboxConfig(runtimeMode)
 	var developerInstructions *string
 	if sess.IsCreation() {
@@ -1661,12 +1711,18 @@ func (s *Service) ensureThreadForSession(
 		if model != "" {
 			params.Model = protocol.Ptr(model)
 		}
+		if cfg := buildCodexThreadConfig("", mcpEndpoint, mcpToken); len(cfg) > 0 {
+			params.Config = cfg
+		}
 		resp, err := proc.Client.Thread.Start(ctx, params)
 		if err != nil {
 			s.diagOperationFailure("thread.prepare_failed", "thread/start", sess, err)
 			return "", "", "", err
 		}
 		s.markThreadLoaded(resp.Thread.ID)
+		if mcpEndpoint != "" && mcpToken != "" {
+			s.recordSharedMCPAttachment(sess.ID, resp.Thread.ID, mcpEndpoint, mcpToken, toolsSig)
+		}
 		if resp.ReasoningEffort != nil && effort == "" {
 			effort = string(*resp.ReasoningEffort)
 		}
@@ -1676,7 +1732,7 @@ func (s *Service) ensureThreadForSession(
 		return resp.Thread.ID, model, effort, nil
 	}
 
-	if s.isThreadLoaded(curThreadID) {
+	if s.isThreadLoaded(curThreadID) && (mcpEndpoint == "" || s.isSharedMCPAttached(sess.ID, curThreadID, mcpEndpoint, mcpToken, toolsSig)) {
 		return curThreadID, model, effort, nil
 	}
 	resumeParams := protocol.ThreadResumeParams{
@@ -1692,7 +1748,7 @@ func (s *Service) ensureThreadForSession(
 	if model != "" {
 		resumeParams.Model = protocol.Ptr(model)
 	}
-	if cfg := codexResumeEffortConfig(effort); len(cfg) > 0 {
+	if cfg := buildCodexThreadConfig(effort, mcpEndpoint, mcpToken); len(cfg) > 0 {
 		resumeParams.Config = cfg
 	}
 	resp, err := proc.Client.Thread.Resume(ctx, resumeParams)
@@ -1701,6 +1757,9 @@ func (s *Service) ensureThreadForSession(
 		return "", "", "", err
 	}
 	s.markThreadLoaded(resp.Thread.ID)
+	if mcpEndpoint != "" && mcpToken != "" {
+		s.recordSharedMCPAttachment(sess.ID, resp.Thread.ID, mcpEndpoint, mcpToken, toolsSig)
+	}
 	if resp.ReasoningEffort != nil && effort == "" {
 		effort = string(*resp.ReasoningEffort)
 	}

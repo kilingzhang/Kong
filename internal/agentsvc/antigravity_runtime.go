@@ -315,7 +315,7 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 	spawned = client
 
 	authCtx, authCancel := context.WithTimeout(ctx, 20*time.Second)
-	authErr := client.Authenticate(authCtx, authCfg.Method)
+	authRes, authErr := client.AuthenticateWithInfo(authCtx, authCfg.Method)
 	authCancel()
 	if authErr != nil {
 		_ = client.Close()
@@ -342,6 +342,20 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 	s.agyClient = client
 	s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 	s.agyLastErr = ""
+	s.agyAuthSignedInMem = true
+	authChanged := false
+	if !s.agyAuth.SignedIn || s.agyAuth.ExplicitLoggedOut {
+		s.agyAuth.SignedIn = true
+		s.agyAuth.ExplicitLoggedOut = false
+		authChanged = true
+	}
+	if tierName := authRes.TierName(); tierName != "" && strings.TrimSpace(s.agyAuth.AccountLabel) == "" {
+		s.agyAuth.AccountLabel = tierName
+		authChanged = true
+	}
+	if authChanged {
+		_ = s.saveAntigravityAuthLocked()
+	}
 	s.agyRuntimeMu.Unlock()
 
 	s.maybeBroadcastAntigravityStatus(ctx)
@@ -731,10 +745,33 @@ func (s *Service) resolveAntigravityModelDisplayName(modelID string) string {
 	return ""
 }
 
-func (s *Service) resolveAntigravitySessionMCPServers(ctx context.Context, client *agyACPClient, sess Session, proj Project) []map[string]any {
+func (s *Service) resolveAntigravitySessionMCPServers(ctx context.Context, client *agyACPClient, sess Session, proj Project, mcpEndpoint, mcpToken string) []map[string]any {
 	cfg := AntigravitySessionMCPConfig{MCPOverHTTP: true}
 	if s.agyMCPProvider != nil {
 		cfg = s.agyMCPProvider(ctx, sess, proj)
+	}
+	if ep := strings.TrimSpace(mcpEndpoint); ep != "" && strings.TrimSpace(mcpToken) != "" {
+		tok := strings.TrimSpace(mcpToken)
+		cfg.MCPOverHTTP = true
+		cfg.HTTPServers = append(slices.Clone(cfg.HTTPServers), AntigravityMCPServer{
+			Type: "http",
+			Name: "kong-ctrlmcp",
+			URL:  ep,
+			Headers: []AntigravityMCPKeyValue{
+				{Name: "Authorization", Value: "Bearer " + tok},
+			},
+		})
+		if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
+			cfg.StdioServers = append(slices.Clone(cfg.StdioServers), AntigravityMCPServer{
+				Type:    "stdio",
+				Name:    "kong-ctrlmcp",
+				Command: exe,
+				Args:    []string{"__internal", "mcp-bridge", "--endpoint", ep, "--token-env", "KONG_MCP_TOKEN"},
+				Env: []AntigravityMCPKeyValue{
+					{Name: "KONG_MCP_TOKEN", Value: tok},
+				},
+			})
+		}
 	}
 	return selectAntigravitySessionMCPServers(client.initRes, cfg, client.isV2Wire)
 }
@@ -746,6 +783,9 @@ func (s *Service) ensureAntigravitySession(
 	proj Project,
 	wantModel string,
 	wantEffort string,
+	mcpEndpoint string,
+	mcpToken string,
+	toolsSig string,
 ) (threadID, resolvedModel, resolvedEffort string, err error) {
 	meta := buildAntigravitySessionMeta(client.initRes, client.runtimeVersion, sess, s.stateDir, proj.RootPath)
 	threadID = sess.ActiveNativeThreadID()
@@ -756,7 +796,7 @@ func (s *Service) ensureAntigravitySession(
 			additionalDirs = []string{mediaDir}
 		}
 	}
-	mcpServers := s.resolveAntigravitySessionMCPServers(ctx, client, sess, proj)
+	mcpServers := s.resolveAntigravitySessionMCPServers(ctx, client, sess, proj, mcpEndpoint, mcpToken)
 
 	s.agyRuntimeMu.Lock()
 	loadedMeta, alreadyLoaded := s.agyLoadedSessions[threadID]
@@ -774,7 +814,7 @@ func (s *Service) ensureAntigravitySession(
 			return "", "", "", errors.New("antigravity session/new returned empty sessionId")
 		}
 		cfgOpts = res.ConfigOptions
-	} else if !alreadyLoaded {
+	} else if !alreadyLoaded || (mcpEndpoint != "" && !s.isSharedMCPAttached(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig)) {
 		s.maybeStageImportedAntigravityDB(client.spec.ACPDir, sess)
 		res, rErr := client.SessionResume(ctx, threadID, proj.RootPath, additionalDirs, mcpServers, meta)
 		if rErr != nil {
@@ -1069,7 +1109,7 @@ func filePathToFileURI(path string) string {
 	return u.String()
 }
 
-func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj Project, prompt string, opts TurnOptions) (Session, string, error) {
+func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj Project, prompt string, opts TurnOptions, mcpEndpoint, mcpToken, toolsSig string) (Session, string, error) {
 	trimmedPrompt := strings.TrimSpace(prompt)
 	cleanAttachments, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
@@ -1109,7 +1149,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	prevThreadID := sess.ActiveNativeThreadID()
-	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort)
+	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort, mcpEndpoint, mcpToken, toolsSig)
 	cancel()
 	if err != nil {
 		_, snap, _ := s.store.UpdateSession(sess.ID, func(st *Session) {
@@ -1118,6 +1158,9 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		})
 		s.notifyIndexChanged(snap)
 		return Session{}, "", err
+	}
+	if mcpEndpoint != "" && mcpToken != "" {
+		s.recordSharedMCPAttachment(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig)
 	}
 
 	autoTitle := sess.Title

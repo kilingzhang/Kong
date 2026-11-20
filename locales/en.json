@@ -526,6 +526,8 @@
   "shortcutAction_pane_minimize_floating": "Minimize Floating Window",
   "shortcutAction_pane_minimize_all_floating": "Minimize Floating Windows",
   "shortcutAction_pane_zoom": "Zoom Pane",
+  "shortcutAction_pane_toggle_terminal": "Toggle Bottom Terminal",
+  "shortcutAction_pane_toggle_changes": "Toggle Changes Panel",
   "shortcutAction_pane_close": "Close Pane",
   "shortcutAction_pane_close_others": "Close Other Panes",
   "shortcutAction_pane_balance": "Balance Splits",
@@ -4580,6 +4582,38 @@
       }
     }
   },
+  "schedOrcPaneTitle": "Orchestrator",
+  "schedOrcOpenPaneAction": "Panel",
+  "schedOrcStagePlanShort": "Plan",
+  "schedOrcStageExecuteShort": "Execute",
+  "schedOrcStageReviewShort": "Review",
+  "schedOrcStepsFmt": "Steps {used} / {limit}",
+  "@schedOrcStepsFmt": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "schedOrcFailuresFmt": "Consecutive failures: {count}",
+  "@schedOrcFailuresFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "schedOrcRosterSection": "Roles",
+  "schedOrcRoleActiveBadge": "Active",
+  "schedOrcRoleStandbyBadge": "Standby",
+  "schedOrcPlanSection": "Active Plan",
+  "schedOrcPlanEmpty": "Waiting for the planner to submit an execution plan and hand off to the executor.",
+  "schedOrcEventsSection": "Phase & Handoff Log",
+  "schedOrcEventsEmpty": "No phase handoffs recorded yet.",
+  "schedOrcInactiveNotice": "Orchestrator is not enabled for this session.",
   "schedEventPhaseHandoff": "Phase handoff",
   "schedEventSoftGate": "Plan review requested",
   "schedEventHotPromote": "Promoted to plan review",
@@ -4741,5 +4775,103 @@
   "serverRelayPlaceholder": "kong-relay://token@host:8443 or turn://user:pass@host:3478",
   "serverRelaySave": "Save",
   "serverRelayCopyCmd": "Copy VPS Cmd",
-  "serverRelayCopiedCmd": "Copied"
+  "serverRelayCopiedCmd": "Copied",
+  "gitChangesPaneTitle": "Changes",
+  "gitChangesNoProject": "Select a project to inspect repository changes.",
+  "gitChangesLoading": "Checking repository…",
+  "gitChangesBaseHead": "HEAD",
+  "gitChangesBasePrefix": "vs {base}",
+  "@gitChangesBasePrefix": {
+    "placeholders": {
+      "base": {
+        "type": "String"
+      }
+    }
+  },
+  "gitChangesCleanTitle": "Working tree clean",
+  "gitChangesCleanDesc": "Modified, added, and deleted files will appear here.",
+  "gitChangesCleanShort": "Clean",
+  "gitChangesBinaryBadge": "binary",
+  "gitChangesBinaryFile": "Binary file changes are not shown inline.",
+  "gitChangesTruncatedBadge": "Truncated",
+  "gitChangesOpenFileTooltip": "Open file",
+  "gitChangesLoadingDiff": "Loading diff…",
+  "workspaceMenuTooltip": "Workspace & Git menu",
+  "workspaceToggleTerminalTooltip": "Toggle terminal",
+  "workspaceToggleChangesTooltip": "Toggle changes panel",
+  "workspaceEnvTitle": "Environment & project",
+  "workspaceOpenInApp": "Open in {name}",
+  "@workspaceOpenInApp": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceOpenInTitle": "Open in application",
+  "workspaceChooseOpenInApp": "Choose application",
+  "workspaceOpenInExplorer": "Open in Explorer",
+  "workspaceAddProjectScript": "Add project script",
+  "workspaceEditScript": "Edit script",
+  "workspaceDeleteScript": "Delete script",
+  "workspaceScriptNameLabel": "Name",
+  "workspaceScriptNamePlaceholder": "e.g. Dev server",
+  "workspaceScriptCommandLabel": "Command",
+  "workspaceScriptCommandPlaceholder": "e.g. npm run dev",
+  "workspaceScriptValidationErr": "Enter both a script name and a command.",
+  "workspaceNotGitRepo": "Not a Git repository",
+  "workspaceBranchesTitle": "Switch branch",
+  "workspaceBranchesSearchPlaceholder": "Filter or create branch…",
+  "workspaceCreateBranch": "Create branch \"{name}\"",
+  "@workspaceCreateBranch": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceSwitchingBranch": "Switching branch…",
+  "workspaceBranchesEmpty": "No branches found",
+  "workspaceBranchSwitchedTitle": "Switched branch",
+  "workspaceGitActionsTitle": "Git actions",
+  "workspaceGitMenuMore": "More Git actions",
+  "workspaceGitActionCommit": "Commit",
+  "workspaceGitActionCommitPush": "Commit & push",
+  "workspaceGitActionCreatePR": "Create PR",
+  "workspaceGitActionPull": "Pull",
+  "workspaceGitActionFetch": "Fetch",
+  "workspaceGitMessageLabel": "Commit message",
+  "workspaceGitMessagePlaceholder": "Describe your changes…",
+  "workspaceGitGenerateMessage": "Generate",
+  "workspaceGitStageAll": "Include all changes",
+  "workspaceGitPRTitleLabel": "PR title",
+  "workspaceGitPRTitlePlaceholder": "Pull request title (optional)",
+  "workspaceGitPRBaseLabel": "Base branch",
+  "workspaceGitPRDraft": "Draft",
+  "workspaceGitGHMissing": "Install GitHub CLI (gh) to create pull requests.",
+  "workspaceGitRunning": "Running…",
+  "workspaceGitActionDoneTitle": "Git action completed",
+  "workspaceGitPRCreatedTitle": "Pull request created",
+  "workspaceGitCommittedTitle": "Committed {sha}",
+  "@workspaceGitCommittedTitle": {
+    "placeholders": {
+      "sha": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceGitCommittedPushedTitle": "Committed and pushed",
+  "workspaceGitPushedTitle": "Pushed to remote",
+  "workspaceGitPulledTitle": "Pulled latest changes",
+  "workspaceGitFetchedTitle": "Fetched remote updates",
+  "paletteCmdToggleTerminal": "Toggle Bottom Terminal",
+  "paletteCmdToggleChanges": "Toggle Changes Panel",
+  "paletteCmdSwitchBranch": "Switch Git Branch…",
+  "paletteCmdGitCommitPush": "Commit & Push Changes…",
+  "paletteCmdFloatPane": "Float Current Pane",
+  "paletteCmdSwapPane": "Swap Pane with Next",
+  "paletteCmdZoomPane": "Toggle Zoom Pane",
+  "paletteCmdClosePane": "Close Current Pane",
+  "paletteCmdNewSideChat": "New Side Chat",
+  "paletteCmdOpenSwarmBoard": "Open Swarm Board"
 }

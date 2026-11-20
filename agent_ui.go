@@ -2446,6 +2446,14 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 				})
 			})
 		}
+		if orc := a.effectiveSessionOrchestrator(sv, sess); orc != nil && orc.Enabled {
+			ui.Row(c.Key("chat-orc-strip-wrap-"+blk.ID)).FillWidth().Justify(ui.Center).
+				Padding(8, sidePad, 2, sidePad).Children(func() {
+				ui.Box(c.Key("chat-orc-strip-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Children(func() {
+					a.renderAgentOrchestratorTopStrip(c, p, tones, tx, blk, sv, sess, orc)
+				})
+			})
+		}
 		timelineWrap := ui.Box(c.Key("chat-timeline-wrap-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
 		if pv != nil {
 			pv.chatViewportBounds = timelineWrap.Bounds()

@@ -27,6 +27,7 @@ type mockACPPeer struct {
 	mu                sync.Mutex
 	promptHandler     func(peer *mockACPPeerConn, sessionID string, prompt []map[string]any) (string, error)
 	authHandler       func(peer *mockACPPeerConn, methodID string, spec AntigravitySpawnSpec) error
+	authResult        map[string]any
 	initCapabilities  map[string]any
 	models            []agyConfigChoice
 	effortsByModel    map[string][]agyConfigChoice
@@ -328,6 +329,7 @@ func (c *mockACPPeerConn) dispatch(_ context.Context, id *int64, method string, 
 		_ = json.Unmarshal(params, &p)
 		c.peer.mu.Lock()
 		fn := c.peer.authHandler
+		resObj := c.peer.authResult
 		c.peer.mu.Unlock()
 		if fn != nil {
 			if err := fn(c, p.MethodID, c.spec); err != nil {
@@ -335,7 +337,10 @@ func (c *mockACPPeerConn) dispatch(_ context.Context, id *int64, method string, 
 				return
 			}
 		}
-		reply(map[string]any{}, nil)
+		if resObj == nil {
+			resObj = map[string]any{}
+		}
+		reply(resObj, nil)
 
 	case "logout":
 		c.peer.mu.Lock()
@@ -1684,5 +1689,253 @@ func TestAntigravitySystemPromptAndMCPParityWithT3Code(t *testing.T) {
 	}
 	if tFB, _ := pCreateFB[0]["text"].(string); !strings.Contains(tFB, "Creation Mode engineering agent") {
 		t.Fatalf("expected Creation Mode instructions to fall back into <kong_instructions> when unadvertised, got:\n%s", tFB)
+	}
+}
+
+func TestAntigravityKeyringSignInAndRealCLI1512OAuthCapture(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell test")
+	}
+
+	// 1. Real agy 1.5.12 OAuth URL format (/o/oauth2/auth, localhost, /auth/callback)
+	//    must parse and validate for both localhost and 127.0.0.1 callback pastes.
+	realAuthURL := "https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com&code_challenge=abc&code_challenge_method=S256&prompt=consent&redirect_uri=http%3A%2F%2Flocalhost%3A59817%2Fauth%2Fcallback&response_type=code&scope=email&state=real-state-123"
+	parsed, redir, oauthState, ok := parseGoogleOAuthAuthorizationURL(realAuthURL)
+	if !ok || parsed != realAuthURL || redir != "http://localhost:59817/auth/callback" || oauthState != "real-state-123" {
+		t.Fatalf("parseGoogleOAuthAuthorizationURL failed for agy 1.5.12 URL: ok=%v parsed=%q redir=%q state=%q", ok, parsed, redir, oauthState)
+	}
+
+	cb1, err := validateAntigravityLoopbackCallbackURL("http://localhost:59817/auth/callback?code=xyz&state=real-state-123", redir, oauthState)
+	if err != nil || cb1 != "http://localhost:59817/auth/callback?code=xyz&state=real-state-123" {
+		t.Fatalf("expected valid localhost callback, got %q err=%v", cb1, err)
+	}
+	cb2, err := validateAntigravityLoopbackCallbackURL("http://127.0.0.1:59817/auth/callback?code=xyz&state=real-state-123", redir, oauthState)
+	if err != nil || !strings.HasPrefix(cb2, "http://localhost:59817/auth/callback?") {
+		t.Fatalf("expected 127.0.0.1 paste to normalize to expected host, got %q err=%v", cb2, err)
+	}
+	if _, err := validateAntigravityLoopbackCallbackURL("http://localhost:59817/auth/callback?code=xyz&state=wrong", redir, oauthState); err == nil {
+		t.Fatal("expected mismatched state to fail")
+	}
+	if _, err := validateAntigravityLoopbackCallbackURL("http://evil.example:59817/auth/callback?code=xyz&state=real-state-123", redir, oauthState); err == nil {
+		t.Fatal("expected non-loopback host to fail")
+	}
+
+	// 2. Login browser PATH shim must capture the OAuth URL to file even when child stderr is discarded
+	//    (matching agy 1.5.12 calling exec.Command("open", url) / exec.Command("xdg-open", url) with stderr -> /dev/null).
+	runTmp := t.TempDir()
+	spec := AntigravitySpawnSpec{
+		Env:    []string{"PATH=/usr/bin:/bin"},
+		TmpDir: runTmp,
+	}
+	captureFile, err := installAntigravityLoginBrowserShim(&spec)
+	if err != nil {
+		t.Fatalf("installAntigravityLoginBrowserShim: %v", err)
+	}
+	var shimPath string
+	for _, kv := range spec.Env {
+		if strings.HasPrefix(kv, "PATH=") {
+			shimPath = strings.TrimPrefix(kv, "PATH=")
+		}
+	}
+	openerName := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		openerName = "open"
+	}
+	cmd := exec.Command("/bin/sh", "-c", openerName+` "$1"`, "_", realAuthURL)
+	cmd.Env = []string{"PATH=" + shimPath}
+	cmd.Stdout = nil
+	cmd.Stderr = nil // discarded, just like agy 1.5.12
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("shim %s failed: %v", openerName, err)
+	}
+	capturedRaw, err := os.ReadFile(captureFile)
+	if err != nil {
+		t.Fatalf("expected capture file %s to be written: %v", captureFile, err)
+	}
+	if strings.TrimSpace(string(capturedRaw)) != realAuthURL {
+		t.Fatalf("captured URL mismatch: got %q want %q", strings.TrimSpace(string(capturedRaw)), realAuthURL)
+	}
+
+	// 3. macOS Keychain-style sign-in (authenticate returns _meta.antigravity.tier.name WITHOUT writing acp_token.json)
+	//    must persist SignedIn=true + AccountLabel="Google AI Ultra" across Service restart (even with no ConnFactory),
+	//    expose discovered models, and reset cleanly on LogoutAntigravity or auth method switch.
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"1.5.12\"; exit 0; fi\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	stateDir := t.TempDir()
+
+	peer := newMockACPPeer(t)
+	peer.authResult = map[string]any{
+		"_meta": map[string]any{
+			"antigravity": map[string]any{
+				"tier": map[string]any{
+					"id":   "ultra",
+					"name": "Google AI Ultra",
+				},
+			},
+		},
+	}
+
+	svc, err := New(Options{
+		StateDir:               stateDir,
+		Version:                "test",
+		PurePATHOnly:           true,
+		AntigravityConnFactory: peer.factory(),
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx := context.Background()
+
+	stBefore := svc.AntigravityStatus(ctx)
+	if stBefore.Account.SignedIn {
+		t.Fatalf("expected signed out before login, got %+v", stBefore.Account)
+	}
+
+	stAfter, err := svc.StartAntigravityLogin(ctx)
+	if err != nil {
+		t.Fatalf("StartAntigravityLogin: %v", err)
+	}
+	if !stAfter.Account.SignedIn || stAfter.AuthState.Phase != AntigravityAuthPhaseSucceeded {
+		t.Fatalf("expected keyring sign-in to mark SignedIn=true & phase=succeeded without acp_token.json, got account=%+v authState=%+v", stAfter.Account, stAfter.AuthState)
+	}
+	if stAfter.Account.AccountLabel != "Google AI Ultra" {
+		t.Fatalf("expected AccountLabel='Google AI Ultra', got %q", stAfter.Account.AccountLabel)
+	}
+	if len(stAfter.Models) == 0 {
+		t.Fatalf("expected discovered models after login, got %+v", stAfter.Models)
+	}
+	if _, statErr := os.Stat(filepath.Join(svc.antigravityACPDataDir(), "acp_token.json")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected test to simulate keyring auth without acp_token.json, statErr=%v", statErr)
+	}
+	_ = svc.Close()
+
+	// Fresh Service instance (NO ConnFactory, mimicking real production kongd!) must still report SignedIn=true + AccountLabel + models!
+	svcReloaded, err := New(Options{
+		StateDir:     stateDir,
+		Version:      "test",
+		PurePATHOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("New reloaded: %v", err)
+	}
+	stReloaded := svcReloaded.AntigravityStatus(ctx)
+	if !stReloaded.Account.SignedIn || stReloaded.Account.AccountLabel != "Google AI Ultra" || len(stReloaded.Models) == 0 {
+		t.Fatalf("expected persisted keyring sign-in to survive production Service restart, got account=%+v models=%d", stReloaded.Account, len(stReloaded.Models))
+	}
+
+	// Switching auth method must clear persisted SignedIn and AccountLabel.
+	svcReloaded.agyConnFactory = peer.factory()
+	stSwitched, err := svcReloaded.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method:      AntigravityAuthOAuthBusiness,
+		GCPProject:  "corp-proj",
+		GCPLocation: "us-central1",
+	})
+	if err != nil {
+		t.Fatalf("ConfigureAntigravityAuth: %v", err)
+	}
+	if stSwitched.Account.SignedIn || stSwitched.Account.AccountLabel != "" {
+		t.Fatalf("expected auth method switch to clear SignedIn & AccountLabel, got %+v", stSwitched.Account)
+	}
+
+	// Sign in again, then LogoutAntigravity must clear persisted SignedIn across restart.
+	if _, err := svcReloaded.StartAntigravityLogin(ctx); err != nil {
+		t.Fatalf("re-login: %v", err)
+	}
+	stLoggedOut, err := svcReloaded.LogoutAntigravity(ctx)
+	if err != nil {
+		t.Fatalf("LogoutAntigravity: %v", err)
+	}
+	if stLoggedOut.Account.SignedIn {
+		t.Fatalf("expected SignedIn=false after LogoutAntigravity, got %+v", stLoggedOut.Account)
+	}
+	_ = svcReloaded.Close()
+
+	svcAfterLogout, err := New(Options{
+		StateDir:     stateDir,
+		Version:      "test",
+		PurePATHOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("New after logout: %v", err)
+	}
+	defer func() { _ = svcAfterLogout.Close() }()
+	if st := svcAfterLogout.AntigravityStatus(ctx); st.Account.SignedIn {
+		t.Fatalf("expected logout to persist across restart, got %+v", st.Account)
+	}
+}
+
+func TestResolveAntigravitySessionMCPServersInjectsCtrlMCP(t *testing.T) {
+	svc, err := New(Options{
+		StateDir:     t.TempDir(),
+		Version:      "test",
+		PurePATHOnly: true,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	sess := Session{ID: "sess-agy-orc"}
+	proj := Project{ID: "proj-1", RootPath: t.TempDir()}
+
+	httpClient := &agyACPClient{}
+	httpClient.initRes.AgentCapabilities.MCPCapabilities.HTTP = true
+
+	// Without mcpEndpoint: no kong-ctrlmcp entry injected.
+	plain := svc.resolveAntigravitySessionMCPServers(context.Background(), httpClient, sess, proj, "", "")
+	for _, srv := range plain {
+		if name, _ := srv["name"].(string); name == "kong-ctrlmcp" {
+			t.Fatalf("expected no kong-ctrlmcp when mcpEndpoint is empty, got %+v", plain)
+		}
+	}
+
+	// With mcpCapabilities.http=true: injects kong-ctrlmcp HTTP MCP server with Authorization: Bearer <token>.
+	withCtrl := svc.resolveAntigravitySessionMCPServers(context.Background(), httpClient, sess, proj, "http://127.0.0.1:45678/mcp", "secret-tok")
+	foundHTTP := false
+	for _, srv := range withCtrl {
+		if name, _ := srv["name"].(string); name == "kong-ctrlmcp" {
+			foundHTTP = true
+			if typ, _ := srv["type"].(string); typ != "http" {
+				t.Fatalf("expected kong-ctrlmcp type=http, got %+v", srv)
+			}
+			if u, _ := srv["url"].(string); u != "http://127.0.0.1:45678/mcp" {
+				t.Fatalf("expected kong-ctrlmcp url, got %+v", srv)
+			}
+			headers, _ := srv["headers"].([]map[string]string)
+			gotAuth := ""
+			for _, h := range headers {
+				if strings.EqualFold(h["name"], "Authorization") {
+					gotAuth = h["value"]
+				}
+			}
+			if gotAuth != "Bearer secret-tok" {
+				t.Fatalf("expected Authorization Bearer header, got %+v", srv)
+			}
+		}
+	}
+	if !foundHTTP {
+		t.Fatalf("expected kong-ctrlmcp HTTP server in Antigravity MCP servers, got %+v", withCtrl)
+	}
+
+	// With mcpCapabilities.http=false: falls back to stdio kong __internal mcp-bridge.
+	stdioClient := &agyACPClient{}
+	withStdio := svc.resolveAntigravitySessionMCPServers(context.Background(), stdioClient, sess, proj, "http://127.0.0.1:45678/mcp", "secret-tok")
+	foundStdio := false
+	for _, srv := range withStdio {
+		if name, _ := srv["name"].(string); name == "kong-ctrlmcp" {
+			foundStdio = true
+			if cmd, _ := srv["command"].(string); cmd == "" {
+				t.Fatalf("expected stdio kong-ctrlmcp command, got %+v", srv)
+			}
+		}
+	}
+	if !foundStdio {
+		t.Fatalf("expected kong-ctrlmcp stdio fallback when HTTP MCP is unsupported, got %+v", withStdio)
 	}
 }

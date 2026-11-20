@@ -461,6 +461,8 @@
   "shortcutAction_pane_minimize_floating": "最小化浮动窗口",
   "shortcutAction_pane_minimize_all_floating": "最小化所有浮动窗口",
   "shortcutAction_pane_zoom": "缩放面板",
+  "shortcutAction_pane_toggle_terminal": "开关底部终端",
+  "shortcutAction_pane_toggle_changes": "开关变更面板",
   "shortcutAction_pane_close": "关闭面板",
   "shortcutAction_pane_close_others": "关闭其他面板",
   "shortcutAction_pane_balance": "均衡分屏",
@@ -2915,6 +2917,38 @@
       }
     }
   },
+  "schedOrcPaneTitle": "编排面板",
+  "schedOrcOpenPaneAction": "编排面板",
+  "schedOrcStagePlanShort": "规划",
+  "schedOrcStageExecuteShort": "执行",
+  "schedOrcStageReviewShort": "复核",
+  "schedOrcStepsFmt": "执行步数 {used} / {limit}",
+  "@schedOrcStepsFmt": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
+  "schedOrcFailuresFmt": "连续失败 {count} 次",
+  "@schedOrcFailuresFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "schedOrcRosterSection": "角色分配",
+  "schedOrcRoleActiveBadge": "当前运行",
+  "schedOrcRoleStandbyBadge": "待命",
+  "schedOrcPlanSection": "当前方案",
+  "schedOrcPlanEmpty": "规划者尚未提交执行方案，完成规划后将自动交接给执行者。",
+  "schedOrcEventsSection": "阶段与交接记录",
+  "schedOrcEventsEmpty": "暂无阶段交接记录。",
+  "schedOrcInactiveNotice": "当前会话未开启编排。",
   "schedEventPhaseHandoff": "阶段交接",
   "schedEventSoftGate": "已请求方案复核",
   "schedEventHotPromote": "已升级为方案复核",
@@ -3048,5 +3082,103 @@
   "serverRelayPlaceholder": "kong-relay://密钥@域名:8443 或 turn://用户:密码@域名:3478",
   "serverRelaySave": "保存",
   "serverRelayCopyCmd": "复制部署命令",
-  "serverRelayCopiedCmd": "已复制"
+  "serverRelayCopiedCmd": "已复制",
+  "gitChangesPaneTitle": "变更",
+  "gitChangesNoProject": "选择项目以查看仓库变更。",
+  "gitChangesLoading": "正在检查仓库…",
+  "gitChangesBaseHead": "HEAD",
+  "gitChangesBasePrefix": "对比 {base}",
+  "@gitChangesBasePrefix": {
+    "placeholders": {
+      "base": {
+        "type": "String"
+      }
+    }
+  },
+  "gitChangesCleanTitle": "工作区暂无变更",
+  "gitChangesCleanDesc": "修改、新增和删除的文件会显示在这里。",
+  "gitChangesCleanShort": "无变更",
+  "gitChangesBinaryBadge": "二进制",
+  "gitChangesBinaryFile": "暂不展示二进制文件差异内容。",
+  "gitChangesTruncatedBadge": "已截断",
+  "gitChangesOpenFileTooltip": "打开文件",
+  "gitChangesLoadingDiff": "正在加载差异…",
+  "workspaceMenuTooltip": "工作区与 Git 菜单",
+  "workspaceToggleTerminalTooltip": "开关终端",
+  "workspaceToggleChangesTooltip": "开关变更面板",
+  "workspaceEnvTitle": "环境与项目",
+  "workspaceOpenInApp": "在 {name} 中打开",
+  "@workspaceOpenInApp": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceOpenInTitle": "选择打开方式",
+  "workspaceChooseOpenInApp": "选择打开方式",
+  "workspaceOpenInExplorer": "在文件树中打开",
+  "workspaceAddProjectScript": "添加项目脚本",
+  "workspaceEditScript": "编辑脚本",
+  "workspaceDeleteScript": "删除脚本",
+  "workspaceScriptNameLabel": "名称",
+  "workspaceScriptNamePlaceholder": "例如：启动开发服务",
+  "workspaceScriptCommandLabel": "命令",
+  "workspaceScriptCommandPlaceholder": "例如：npm run dev",
+  "workspaceScriptValidationErr": "请填写脚本名称和执行命令。",
+  "workspaceNotGitRepo": "当前目录不是 Git 仓库",
+  "workspaceBranchesTitle": "切换分支",
+  "workspaceBranchesSearchPlaceholder": "搜索或新建分支…",
+  "workspaceCreateBranch": "新建分支「{name}」",
+  "@workspaceCreateBranch": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceSwitchingBranch": "正在切换分支…",
+  "workspaceBranchesEmpty": "未找到分支",
+  "workspaceBranchSwitchedTitle": "已切换分支",
+  "workspaceGitActionsTitle": "Git 操作",
+  "workspaceGitMenuMore": "更多 Git 操作",
+  "workspaceGitActionCommit": "仅提交",
+  "workspaceGitActionCommitPush": "提交并推送",
+  "workspaceGitActionCreatePR": "创建 PR",
+  "workspaceGitActionPull": "拉取 (Pull)",
+  "workspaceGitActionFetch": "获取更新 (Fetch)",
+  "workspaceGitMessageLabel": "提交说明",
+  "workspaceGitMessagePlaceholder": "填写本次提交说明…",
+  "workspaceGitGenerateMessage": "自动生成",
+  "workspaceGitStageAll": "包含全部修改",
+  "workspaceGitPRTitleLabel": "PR 标题",
+  "workspaceGitPRTitlePlaceholder": "PR 标题（可选）",
+  "workspaceGitPRBaseLabel": "目标分支",
+  "workspaceGitPRDraft": "草稿",
+  "workspaceGitGHMissing": "请先安装 GitHub CLI (gh) 再创建 PR。",
+  "workspaceGitRunning": "处理中…",
+  "workspaceGitActionDoneTitle": "Git 操作完成",
+  "workspaceGitPRCreatedTitle": "PR 已创建",
+  "workspaceGitCommittedTitle": "已提交 {sha}",
+  "@workspaceGitCommittedTitle": {
+    "placeholders": {
+      "sha": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceGitCommittedPushedTitle": "已提交并推送",
+  "workspaceGitPushedTitle": "已推送到远程",
+  "workspaceGitPulledTitle": "已拉取最新代码",
+  "workspaceGitFetchedTitle": "已获取远程更新",
+  "paletteCmdToggleTerminal": "开关底部终端",
+  "paletteCmdToggleChanges": "开关变更面板",
+  "paletteCmdSwitchBranch": "切换 Git 分支…",
+  "paletteCmdGitCommitPush": "提交并推送变更…",
+  "paletteCmdFloatPane": "浮动当前面板",
+  "paletteCmdSwapPane": "与下一面板交换位置",
+  "paletteCmdZoomPane": "缩放 / 还原当前面板",
+  "paletteCmdClosePane": "关闭当前面板",
+  "paletteCmdNewSideChat": "新建闪念支线",
+  "paletteCmdOpenSwarmBoard": "打开蜂群看板"
 }

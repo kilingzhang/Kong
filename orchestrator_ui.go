@@ -85,6 +85,7 @@ func (a *app) selectComposerOrchestration(blk *UIBlock, pv *agentPaneView, orchI
 			sv := a.agent.ensureSessionView(blk.SessionID)
 			pv.pendingOrchestrationID = ""
 			a.triggerOrchestratorEnable(blk.SessionID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+			a.ensureOrchestratorSplitOpen(blk.ID, blk.SessionID)
 		} else {
 			pv.pendingOrchestrationID = orchestrationIDOrchestrator
 		}
@@ -306,17 +307,20 @@ func (a *app) handleAgentOrchestratorCommand(blockID, action, plannerSlot, execu
 	switch action {
 	case "enable":
 		a.triggerOrchestratorEnable(blk.SessionID, sv, plannerSlot, executorSlot)
+		a.ensureOrchestratorSplitOpen(blockID, blk.SessionID)
 	case "disable":
 		a.triggerOrchestratorDisable(blk.SessionID, sv)
 	case "force_review":
 		a.triggerOrchestratorForceReview(blk.SessionID, sv)
+		a.ensureOrchestratorSplitOpen(blockID, blk.SessionID)
 	case "status":
-		a.queueToast("info", orchestratorPhaseLabel(a.msg(), orc), "")
+		a.ensureOrchestratorSplitOpen(blockID, blk.SessionID)
 	default:
 		if orc != nil && orc.Enabled {
 			a.triggerOrchestratorDisable(blk.SessionID, sv)
 		} else {
 			a.triggerOrchestratorEnable(blk.SessionID, sv, plannerSlot, executorSlot)
+			a.ensureOrchestratorSplitOpen(blockID, blk.SessionID)
 		}
 	}
 }

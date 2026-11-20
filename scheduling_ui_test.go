@@ -308,7 +308,8 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected Orchestrator row in zh-Hans")
 	}
-	// Click Orchestrator row -> enables Orchestrator immediately using global profiles & closes popover directly.
+	// Click Orchestrator row -> enables Orchestrator immediately using global profiles,
+	// closes popover directly, and auto-opens the dedicated Orchestrator split pane.
 	tt.ClickAt(orchRowR.X+orchRowR.W/2, orchRowR.Y+orchRowR.H/2)
 	tt.Frame()
 	if sv.orchestrator == nil || !sv.orchestrator.Enabled {
@@ -317,8 +318,11 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	if pv.modelPickerOpen {
 		t.Fatalf("expected clicking Orchestrator row to close picker popover directly")
 	}
+	if a.findOrchestratorBlockInWindow(a.ensureLayout().activeWindow(), sess.ID) == nil {
+		t.Fatalf("expected clicking Orchestrator row to auto-open blockKindOrchestrator split pane")
+	}
 	// Clicking the active Orchestrator composer pill opens Stage 2 picker directly (no intermediate status card).
-	pillR, ok := tt.Find(a.msg().SchedOrcCapsuleLabel())
+	pillR, ok := tt.Find(a.msg().SchedOrcCapsuleLabel() + " · " + a.msg().SchedOrcPhasePlan())
 	if !ok {
 		t.Fatalf("expected active Orchestrator pill in composer")
 	}
@@ -341,7 +345,28 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	pv.modelPickerOpen = false
 	pv.modelListOpen = false
 	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
+	sv.orchestrator.Phase = "execute"
+	sv.orchestrator.InvocationsSinceHandoff = 4
+	sv.orchestrator.ActivePlan = "1. Unify Screen Recording and Accessibility checks in kongd.\n2. Expose live permission status via RPC.\n3. Verify with headless tests and cua-pool."
 	sv.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
+	sv.schedulerEvents = []agentsvc.SchedulerEventMeta{
+		{
+			Module: "orchestrator", EventKind: "phase_handoff",
+			FromPhase: "plan", ToPhase: "execute",
+			FromSlot: "planner", ToSlot: "executor",
+			Title:       "Planner handed off to Executor",
+			Detail:      "Plan approved: 3 steps across daemon and UI.",
+			CreatedAtMs: 1795104000000,
+		},
+		{
+			Module: "orchestrator", EventKind: "soft_gate",
+			FromPhase: "execute", ToPhase: "plan_review",
+			Title:       "Soft gate: plan review requested",
+			Detail:      "Executor wrapping up before returning to Planner.",
+			CreatedAtMs: 1795104120000,
+		},
+	}
+	a.ensureOrchestratorSplitOpen(blkID, sess.ID)
 
 	// 3. Seed strictly interleaved chronological timeline items:
 	// thought -> phase_handoff -> command -> soft_gate -> scoped_edit_promote -> failover -> assistant.
@@ -417,7 +442,21 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		t.Fatalf("expected scheduler_event card details after click expand")
 	}
 
-	saveSchedulingRenderSnapshot(t, tt, "03-orchestrator-timeline-en")
+	saveSchedulingRenderSnapshot(t, tt, "03c-orchestrator-split-en")
+
+	a.setLanguage("zh-Hans")
+	tt.Frame()
+	if _, ok := tt.Find(a.msg().SchedOrcPlanSection()); !ok {
+		t.Fatalf("expected Orchestrator split pane Active Plan section in zh-Hans")
+	}
+	saveSchedulingRenderSnapshot(t, tt, "03d-orchestrator-split-zh")
+
+	tt.SetDark(true)
+	tt.Frame()
+	saveSchedulingRenderSnapshot(t, tt, "03e-orchestrator-split-zh-dark")
+	tt.SetDark(false)
+	a.setLanguage("en")
+	tt.Frame()
 
 	// Disable Orchestrator and verify clean return to single-model state.
 	a.triggerOrchestratorDisable(sess.ID, sv)
