@@ -6176,6 +6176,18 @@ func (msgs Messages) ServerStopDetailActive(count int) string {
 	return Catalog.Format(msgs.locale, "serverStopDetailActive", map[string]any{"count": count})
 }
 
+// ServerStopDetailSharing says "{count, plural, one {# client is viewing or controlling this Mac's desktop.} other {# clients are viewing or controll…"
+// in the language the app shows.
+func ServerStopDetailSharing(count int) string {
+	return In(i18n.Locale()).ServerStopDetailSharing(count)
+}
+
+// ServerStopDetailSharing says "{count, plural, one {# client is viewing or controlling this Mac's desktop.} other {# clients are viewing or controll…"
+// in the language of msgs.
+func (msgs Messages) ServerStopDetailSharing(count int) string {
+	return Catalog.Format(msgs.locale, "serverStopDetailSharing", map[string]any{"count": count})
+}
+
 // ServerStopConfirm says "Stop Server"
 // in the language the app shows.
 func ServerStopConfirm() string { return In(i18n.Locale()).ServerStopConfirm() }
@@ -23938,6 +23950,16 @@ func (msgs Messages) SchedOrcCapsuleLabel() string {
 	return Catalog.Format(msgs.locale, "schedOrcCapsuleLabel", nil)
 }
 
+// SchedOrcPickerDesc says "Planner designs and reviews; Executor implements"
+// in the language the app shows.
+func SchedOrcPickerDesc() string { return In(i18n.Locale()).SchedOrcPickerDesc() }
+
+// SchedOrcPickerDesc says "Planner designs and reviews; Executor implements"
+// in the language of msgs.
+func (msgs Messages) SchedOrcPickerDesc() string {
+	return Catalog.Format(msgs.locale, "schedOrcPickerDesc", nil)
+}
+
 // SchedOrcCapsuleTooltip says "Configure two-phase Planner and Executor relay"
 // in the language the app shows.
 func SchedOrcCapsuleTooltip() string { return In(i18n.Locale()).SchedOrcCapsuleTooltip() }
@@ -27298,4 +27320,418 @@ func HostcapAllowControl() string { return In(i18n.Locale()).HostcapAllowControl
 // in the language of msgs.
 func (msgs Messages) HostcapAllowControl() string {
 	return Catalog.Format(msgs.locale, "hostcapAllowControl", nil)
+}
+
+// HostcapPairSeparately says "Pair separately for desktop sharing"
+// in the language the app shows.
+func HostcapPairSeparately() string { return In(i18n.Locale()).HostcapPairSeparately() }
+
+// HostcapPairSeparately says "Pair separately for desktop sharing"
+// in the language of msgs.
+func (msgs Messages) HostcapPairSeparately() string {
+	return Catalog.Format(msgs.locale, "hostcapPairSeparately", nil)
+}
+
+// RemoteDesktopOpen says "Desktop"
+// in the language the app shows.
+func RemoteDesktopOpen() string { return In(i18n.Locale()).RemoteDesktopOpen() }
+
+// RemoteDesktopOpen says "Desktop"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopOpen() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopOpen", nil)
+}
+
+// RemoteDesktopTitle says "Shared desktop"
+// in the language the app shows.
+func RemoteDesktopTitle() string { return In(i18n.Locale()).RemoteDesktopTitle() }
+
+// RemoteDesktopTitle says "Shared desktop"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopTitle", nil)
+}
+
+// RemoteDesktopClose says "Close"
+// in the language the app shows.
+func RemoteDesktopClose() string { return In(i18n.Locale()).RemoteDesktopClose() }
+
+// RemoteDesktopClose says "Close"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopClose() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopClose", nil)
+}
+
+// RemoteDesktopConnecting says "Connecting to that Mac's desktop…"
+// in the language the app shows.
+func RemoteDesktopConnecting() string { return In(i18n.Locale()).RemoteDesktopConnecting() }
+
+// RemoteDesktopConnecting says "Connecting to that Mac's desktop…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopConnecting() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopConnecting", nil)
+}
+
+// RemoteDesktopUnsupported says "This Mac does not provide desktop sharing. Update Kong Server on that Mac."
+// in the language the app shows.
+func RemoteDesktopUnsupported() string { return In(i18n.Locale()).RemoteDesktopUnsupported() }
+
+// RemoteDesktopUnsupported says "This Mac does not provide desktop sharing. Update Kong Server on that Mac."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopUnsupported() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopUnsupported", nil)
+}
+
+// RemoteDesktopNeedsEncryptionTitle says "An encrypted route is required"
+// in the language the app shows.
+func RemoteDesktopNeedsEncryptionTitle() string {
+	return In(i18n.Locale()).RemoteDesktopNeedsEncryptionTitle()
+}
+
+// RemoteDesktopNeedsEncryptionTitle says "An encrypted route is required"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopNeedsEncryptionTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopNeedsEncryptionTitle", nil)
+}
+
+// RemoteDesktopNeedsEncryptionDetail says "The desktop credential only travels over TLS, QUIC, P2P or SSH. Add one of those routes for this Mac, then open the d…"
+// in the language the app shows.
+func RemoteDesktopNeedsEncryptionDetail() string {
+	return In(i18n.Locale()).RemoteDesktopNeedsEncryptionDetail()
+}
+
+// RemoteDesktopNeedsEncryptionDetail says "The desktop credential only travels over TLS, QUIC, P2P or SSH. Add one of those routes for this Mac, then open the d…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopNeedsEncryptionDetail() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopNeedsEncryptionDetail", nil)
+}
+
+// RemoteDesktopPermissionTitle says "Permission needed on that Mac"
+// in the language the app shows.
+func RemoteDesktopPermissionTitle() string { return In(i18n.Locale()).RemoteDesktopPermissionTitle() }
+
+// RemoteDesktopPermissionTitle says "Permission needed on that Mac"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPermissionTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPermissionTitle", nil)
+}
+
+// RemoteDesktopPermissionDetail says "Turn on Screen Recording and Accessibility for Kong Server in System Settings on that Mac, then try again."
+// in the language the app shows.
+func RemoteDesktopPermissionDetail() string { return In(i18n.Locale()).RemoteDesktopPermissionDetail() }
+
+// RemoteDesktopPermissionDetail says "Turn on Screen Recording and Accessibility for Kong Server in System Settings on that Mac, then try again."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPermissionDetail() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPermissionDetail", nil)
+}
+
+// RemoteDesktopNeedsRestart says "Kong Server on that Mac must restart before it can use the new permissions."
+// in the language the app shows.
+func RemoteDesktopNeedsRestart() string { return In(i18n.Locale()).RemoteDesktopNeedsRestart() }
+
+// RemoteDesktopNeedsRestart says "Kong Server on that Mac must restart before it can use the new permissions."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopNeedsRestart() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopNeedsRestart", nil)
+}
+
+// RemoteDesktopRemoteDisabledTitle says "Desktop sharing is off for this device"
+// in the language the app shows.
+func RemoteDesktopRemoteDisabledTitle() string {
+	return In(i18n.Locale()).RemoteDesktopRemoteDisabledTitle()
+}
+
+// RemoteDesktopRemoteDisabledTitle says "Desktop sharing is off for this device"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopRemoteDisabledTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopRemoteDisabledTitle", nil)
+}
+
+// RemoteDesktopRemoteDisabledDetail says "On that Mac, open Settings > Devices and turn on screen viewing for this device."
+// in the language the app shows.
+func RemoteDesktopRemoteDisabledDetail() string {
+	return In(i18n.Locale()).RemoteDesktopRemoteDisabledDetail()
+}
+
+// RemoteDesktopRemoteDisabledDetail says "On that Mac, open Settings > Devices and turn on screen viewing for this device."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopRemoteDisabledDetail() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopRemoteDisabledDetail", nil)
+}
+
+// RemoteDesktopPairingTitle says "Pair this device for desktop sharing"
+// in the language the app shows.
+func RemoteDesktopPairingTitle() string { return In(i18n.Locale()).RemoteDesktopPairingTitle() }
+
+// RemoteDesktopPairingTitle says "Pair this device for desktop sharing"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPairingTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPairingTitle", nil)
+}
+
+// RemoteDesktopPairingDetail says "Enter the 6-digit desktop pairing PIN shown on that Mac, or paste the desktop pairing code."
+// in the language the app shows.
+func RemoteDesktopPairingDetail() string { return In(i18n.Locale()).RemoteDesktopPairingDetail() }
+
+// RemoteDesktopPairingDetail says "Enter the 6-digit desktop pairing PIN shown on that Mac, or paste the desktop pairing code."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPairingDetail() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPairingDetail", nil)
+}
+
+// RemoteDesktopPairingPIN says "Desktop PIN"
+// in the language the app shows.
+func RemoteDesktopPairingPIN() string { return In(i18n.Locale()).RemoteDesktopPairingPIN() }
+
+// RemoteDesktopPairingPIN says "Desktop PIN"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPairingPIN() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPairingPIN", nil)
+}
+
+// RemoteDesktopPairingPINPlaceholder says "6 digits"
+// in the language the app shows.
+func RemoteDesktopPairingPINPlaceholder() string {
+	return In(i18n.Locale()).RemoteDesktopPairingPINPlaceholder()
+}
+
+// RemoteDesktopPairingPINPlaceholder says "6 digits"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPairingPINPlaceholder() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPairingPINPlaceholder", nil)
+}
+
+// RemoteDesktopPairingCode says "Pairing code"
+// in the language the app shows.
+func RemoteDesktopPairingCode() string { return In(i18n.Locale()).RemoteDesktopPairingCode() }
+
+// RemoteDesktopPairingCode says "Pairing code"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPairingCode() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPairingCode", nil)
+}
+
+// RemoteDesktopPairingCodePlaceholder says "Paste the desktop pairing code"
+// in the language the app shows.
+func RemoteDesktopPairingCodePlaceholder() string {
+	return In(i18n.Locale()).RemoteDesktopPairingCodePlaceholder()
+}
+
+// RemoteDesktopPairingCodePlaceholder says "Paste the desktop pairing code"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPairingCodePlaceholder() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPairingCodePlaceholder", nil)
+}
+
+// RemoteDesktopPairButton says "Pair"
+// in the language the app shows.
+func RemoteDesktopPairButton() string { return In(i18n.Locale()).RemoteDesktopPairButton() }
+
+// RemoteDesktopPairButton says "Pair"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPairButton() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPairButton", nil)
+}
+
+// RemoteDesktopPaired says "Paired for desktop sharing: {label}"
+// in the language the app shows.
+func RemoteDesktopPaired(label string) string { return In(i18n.Locale()).RemoteDesktopPaired(label) }
+
+// RemoteDesktopPaired says "Paired for desktop sharing: {label}"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPaired(label string) string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPaired", map[string]any{"label": label})
+}
+
+// RemoteDesktopReadOnly says "A window is view only. Choose a display to control it."
+// in the language the app shows.
+func RemoteDesktopReadOnly() string { return In(i18n.Locale()).RemoteDesktopReadOnly() }
+
+// RemoteDesktopReadOnly says "A window is view only. Choose a display to control it."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopReadOnly() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopReadOnly", nil)
+}
+
+// RemoteDesktopLeaseConflict says "Another device is controlling that Mac. Try again when it releases control."
+// in the language the app shows.
+func RemoteDesktopLeaseConflict() string { return In(i18n.Locale()).RemoteDesktopLeaseConflict() }
+
+// RemoteDesktopLeaseConflict says "Another device is controlling that Mac. Try again when it releases control."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopLeaseConflict() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopLeaseConflict", nil)
+}
+
+// RemoteDesktopDisplays says "Displays"
+// in the language the app shows.
+func RemoteDesktopDisplays() string { return In(i18n.Locale()).RemoteDesktopDisplays() }
+
+// RemoteDesktopDisplays says "Displays"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopDisplays() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopDisplays", nil)
+}
+
+// RemoteDesktopWindows says "Windows"
+// in the language the app shows.
+func RemoteDesktopWindows() string { return In(i18n.Locale()).RemoteDesktopWindows() }
+
+// RemoteDesktopWindows says "Windows"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopWindows() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopWindows", nil)
+}
+
+// RemoteDesktopDisplayFallback says "Screen {id}"
+// in the language the app shows.
+func RemoteDesktopDisplayFallback(id string) string {
+	return In(i18n.Locale()).RemoteDesktopDisplayFallback(id)
+}
+
+// RemoteDesktopDisplayFallback says "Screen {id}"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopDisplayFallback(id string) string {
+	return Catalog.Format(msgs.locale, "remoteDesktopDisplayFallback", map[string]any{"id": id})
+}
+
+// RemoteDesktopNoTargets says "No shareable displays or windows were reported."
+// in the language the app shows.
+func RemoteDesktopNoTargets() string { return In(i18n.Locale()).RemoteDesktopNoTargets() }
+
+// RemoteDesktopNoTargets says "No shareable displays or windows were reported."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopNoTargets() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopNoTargets", nil)
+}
+
+// RemoteDesktopSnapshot says "Snapshot"
+// in the language the app shows.
+func RemoteDesktopSnapshot() string { return In(i18n.Locale()).RemoteDesktopSnapshot() }
+
+// RemoteDesktopSnapshot says "Snapshot"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopSnapshot() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopSnapshot", nil)
+}
+
+// RemoteDesktopAcquire says "Take control"
+// in the language the app shows.
+func RemoteDesktopAcquire() string { return In(i18n.Locale()).RemoteDesktopAcquire() }
+
+// RemoteDesktopAcquire says "Take control"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAcquire() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAcquire", nil)
+}
+
+// RemoteDesktopRelease says "Release control"
+// in the language the app shows.
+func RemoteDesktopRelease() string { return In(i18n.Locale()).RemoteDesktopRelease() }
+
+// RemoteDesktopRelease says "Release control"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopRelease() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopRelease", nil)
+}
+
+// RemoteDesktopWatching says "Viewing"
+// in the language the app shows.
+func RemoteDesktopWatching() string { return In(i18n.Locale()).RemoteDesktopWatching() }
+
+// RemoteDesktopWatching says "Viewing"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopWatching() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopWatching", nil)
+}
+
+// RemoteDesktopControlling says "In control"
+// in the language the app shows.
+func RemoteDesktopControlling() string { return In(i18n.Locale()).RemoteDesktopControlling() }
+
+// RemoteDesktopControlling says "In control"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopControlling() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopControlling", nil)
+}
+
+// RemoteDesktopRetry says "Try again"
+// in the language the app shows.
+func RemoteDesktopRetry() string { return In(i18n.Locale()).RemoteDesktopRetry() }
+
+// RemoteDesktopRetry says "Try again"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopRetry() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopRetry", nil)
+}
+
+// RemoteDesktopKeyCmd says "Cmd"
+// in the language the app shows.
+func RemoteDesktopKeyCmd() string { return In(i18n.Locale()).RemoteDesktopKeyCmd() }
+
+// RemoteDesktopKeyCmd says "Cmd"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopKeyCmd() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopKeyCmd", nil)
+}
+
+// RemoteDesktopKeyCtrl says "Ctrl"
+// in the language the app shows.
+func RemoteDesktopKeyCtrl() string { return In(i18n.Locale()).RemoteDesktopKeyCtrl() }
+
+// RemoteDesktopKeyCtrl says "Ctrl"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopKeyCtrl() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopKeyCtrl", nil)
+}
+
+// RemoteDesktopKeyOpt says "Opt"
+// in the language the app shows.
+func RemoteDesktopKeyOpt() string { return In(i18n.Locale()).RemoteDesktopKeyOpt() }
+
+// RemoteDesktopKeyOpt says "Opt"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopKeyOpt() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopKeyOpt", nil)
+}
+
+// RemoteDesktopKeyShift says "Shift"
+// in the language the app shows.
+func RemoteDesktopKeyShift() string { return In(i18n.Locale()).RemoteDesktopKeyShift() }
+
+// RemoteDesktopKeyShift says "Shift"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopKeyShift() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopKeyShift", nil)
+}
+
+// RemoteDesktopKeyEsc says "Esc"
+// in the language the app shows.
+func RemoteDesktopKeyEsc() string { return In(i18n.Locale()).RemoteDesktopKeyEsc() }
+
+// RemoteDesktopKeyEsc says "Esc"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopKeyEsc() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopKeyEsc", nil)
+}
+
+// RemoteDesktopKeyTab says "Tab"
+// in the language the app shows.
+func RemoteDesktopKeyTab() string { return In(i18n.Locale()).RemoteDesktopKeyTab() }
+
+// RemoteDesktopKeyTab says "Tab"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopKeyTab() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopKeyTab", nil)
+}
+
+// RemoteDesktopSurfaceLabel says "Remote desktop"
+// in the language the app shows.
+func RemoteDesktopSurfaceLabel() string { return In(i18n.Locale()).RemoteDesktopSurfaceLabel() }
+
+// RemoteDesktopSurfaceLabel says "Remote desktop"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopSurfaceLabel() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopSurfaceLabel", nil)
 }

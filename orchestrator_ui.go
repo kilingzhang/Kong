@@ -46,7 +46,6 @@ func (a *app) orchestratorGlobalSlotModels(tx locales.Messages) (plannerName, ex
 // availableComposerOrchestrations returns the registered multi-agent orchestration modes
 // selectable under the "Orchestration" scope in the composer model picker.
 func (a *app) availableComposerOrchestrations(tx locales.Messages) []composerModelRowItem {
-	plannerName, executorName := a.orchestratorGlobalSlotModels(tx)
 	return []composerModelRowItem{
 		{
 			Engine:          composerScopeOrchestration,
@@ -54,7 +53,7 @@ func (a *app) availableComposerOrchestrations(tx locales.Messages) []composerMod
 			AgentIcon:       agentPlanRunIcon,
 			Value:           orchestrationIDOrchestrator,
 			Label:           tx.SchedOrcCapsuleLabel(),
-			Subtitle:        tx.SchedOrcRoleSummaryFmt(plannerName, executorName),
+			Subtitle:        tx.SchedOrcPickerDesc(),
 			IsOrchestration: true,
 		},
 	}

@@ -671,6 +671,14 @@
       }
     }
   },
+  "serverStopDetailSharing": "{count, plural, one {# client is viewing or controlling this Mac's desktop.} other {# clients are viewing or controlling this Mac's desktop.}} Stopping the server ends desktop sharing. All connected clients will disconnect.",
+  "@serverStopDetailSharing": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "serverStopConfirm": "Stop Server",
   "serverUpToDate": "Server is up to date",
   "serverUpdateAvailable": "New API features are available",
@@ -4555,6 +4563,7 @@
   "schedProfilesDriverACP": "ACP",
   "schedProfilesDriverRemote": "Remote",
   "schedOrcCapsuleLabel": "Orchestrator",
+  "schedOrcPickerDesc": "Planner designs and reviews; Executor implements",
   "schedOrcCapsuleTooltip": "Configure two-phase Planner and Executor relay",
   "schedOrcEnableAction": "Enable Orchestrator",
   "schedOrcDisableAction": "Disable",
@@ -5082,5 +5091,45 @@
   "hostcapPairDesktopDetail": "Pair a Mac, iPad or iPhone for screen viewing and control.",
   "hostcapPairDesktopAction": "Pair",
   "hostcapAllowView": "View",
-  "hostcapAllowControl": "Control"
+  "hostcapAllowControl": "Control",
+  "hostcapPairSeparately": "Pair separately for desktop sharing",
+  "remoteDesktopOpen": "Desktop",
+  "remoteDesktopTitle": "Shared desktop",
+  "remoteDesktopClose": "Close",
+  "remoteDesktopConnecting": "Connecting to that Mac's desktop…",
+  "remoteDesktopUnsupported": "This Mac does not provide desktop sharing. Update Kong Server on that Mac.",
+  "remoteDesktopNeedsEncryptionTitle": "An encrypted route is required",
+  "remoteDesktopNeedsEncryptionDetail": "The desktop credential only travels over TLS, QUIC, P2P or SSH. Add one of those routes for this Mac, then open the desktop again.",
+  "remoteDesktopPermissionTitle": "Permission needed on that Mac",
+  "remoteDesktopPermissionDetail": "Turn on Screen Recording and Accessibility for Kong Server in System Settings on that Mac, then try again.",
+  "remoteDesktopNeedsRestart": "Kong Server on that Mac must restart before it can use the new permissions.",
+  "remoteDesktopRemoteDisabledTitle": "Desktop sharing is off for this device",
+  "remoteDesktopRemoteDisabledDetail": "On that Mac, open Settings > Devices and turn on screen viewing for this device.",
+  "remoteDesktopPairingTitle": "Pair this device for desktop sharing",
+  "remoteDesktopPairingDetail": "Enter the 6-digit desktop pairing PIN shown on that Mac, or paste the desktop pairing code.",
+  "remoteDesktopPairingPIN": "Desktop PIN",
+  "remoteDesktopPairingPINPlaceholder": "6 digits",
+  "remoteDesktopPairingCode": "Pairing code",
+  "remoteDesktopPairingCodePlaceholder": "Paste the desktop pairing code",
+  "remoteDesktopPairButton": "Pair",
+  "remoteDesktopPaired": "Paired for desktop sharing: {label}",
+  "remoteDesktopReadOnly": "A window is view only. Choose a display to control it.",
+  "remoteDesktopLeaseConflict": "Another device is controlling that Mac. Try again when it releases control.",
+  "remoteDesktopDisplays": "Displays",
+  "remoteDesktopWindows": "Windows",
+  "remoteDesktopDisplayFallback": "Screen {id}",
+  "remoteDesktopNoTargets": "No shareable displays or windows were reported.",
+  "remoteDesktopSnapshot": "Snapshot",
+  "remoteDesktopAcquire": "Take control",
+  "remoteDesktopRelease": "Release control",
+  "remoteDesktopWatching": "Viewing",
+  "remoteDesktopControlling": "In control",
+  "remoteDesktopRetry": "Try again",
+  "remoteDesktopKeyCmd": "Cmd",
+  "remoteDesktopKeyCtrl": "Ctrl",
+  "remoteDesktopKeyOpt": "Opt",
+  "remoteDesktopKeyShift": "Shift",
+  "remoteDesktopKeyEsc": "Esc",
+  "remoteDesktopKeyTab": "Tab",
+  "remoteDesktopSurfaceLabel": "Remote desktop"
 }

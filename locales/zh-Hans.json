@@ -2891,6 +2891,7 @@
   "schedProfilesDriverACP": "ACP",
   "schedProfilesDriverRemote": "远程",
   "schedOrcCapsuleLabel": "Orchestrator",
+  "schedOrcPickerDesc": "规划者出方案与复核，执行者改代码与验证",
   "schedOrcCapsuleTooltip": "配置双阶段规划与执行接力",
   "schedOrcEnableAction": "开启编排",
   "schedOrcDisableAction": "关闭",
