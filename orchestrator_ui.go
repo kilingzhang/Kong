@@ -91,9 +91,8 @@ func (a *app) selectComposerOrchestration(blk *UIBlock, pv *agentPaneView, orchI
 	}
 	pv.modelPickerQuery = ""
 	pv.modelListOpen = false
-	if closePopover {
-		pv.modelPickerOpen = false
-	}
+	pv.modelPickerOpen = false
+	_ = closePopover
 	a.invalidateAllWindows()
 }
 

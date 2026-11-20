@@ -308,30 +308,27 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected Orchestrator row in zh-Hans")
 	}
-	// Click Orchestrator row -> enables Orchestrator immediately using global profiles & switches back to Stage 1 status card.
+	// Click Orchestrator row -> enables Orchestrator immediately using global profiles & closes popover directly.
 	tt.ClickAt(orchRowR.X+orchRowR.W/2, orchRowR.Y+orchRowR.H/2)
 	tt.Frame()
 	if sv.orchestrator == nil || !sv.orchestrator.Enabled {
 		t.Fatalf("expected clicking Orchestrator row to enable session orchestrator")
 	}
-	if _, ok := tt.Find(a.msg().SchedOrcConfigureRolesAction()); !ok {
-		t.Fatalf("expected Stage 1 Orchestrator status card with Configure Roles button")
+	if pv.modelPickerOpen {
+		t.Fatalf("expected clicking Orchestrator row to close picker popover directly")
 	}
-	if _, ok := tt.Find(a.msg().SchedOrcDisableAction()); !ok {
-		t.Fatalf("expected Stage 1 Orchestrator status card with Disable button")
+	// Clicking the active Orchestrator composer pill opens Stage 2 picker directly (no intermediate status card).
+	pillR, ok := tt.Find(a.msg().SchedOrcCapsuleLabel())
+	if !ok {
+		t.Fatalf("expected active Orchestrator pill in composer")
 	}
-	saveSchedulingRenderSnapshot(t, tt, "03b-orchestrator-status-zh")
-
-	// Also verify Stage 1 Status Card in English during "execute" phase with Force Review visible cleanly.
-	if sv.orchestrator != nil {
-		sv.orchestrator.Phase = "execute"
+	tt.ClickAt(pillR.X+pillR.W/2, pillR.Y+pillR.H/2)
+	tt.Frame()
+	if !pv.modelPickerOpen || !pv.modelListOpen {
+		t.Fatalf("expected clicking active Orchestrator pill to open Stage 2 picker directly")
 	}
 	a.setLanguage("en")
 	tt.Frame()
-	if _, ok := tt.Find(a.msg().SchedOrcForceReviewAction()); !ok {
-		t.Fatalf("expected Force Review button on Stage 1 Orchestrator status card during execute phase")
-	}
-	saveSchedulingRenderSnapshot(t, tt, "03b-orchestrator-status-en")
 
 	// Switching back to a single model automatically disables Orchestrator.
 	a.selectComposerEngineAndModel(a.msg(), a.ensureLayout().Blocks[blkID], pv, localServerID, agentsvc.EngineCodex, "gpt-5.4", false)
