@@ -106,14 +106,16 @@ func WithClock(now func() time.Time) Option {
 	}
 }
 
-// ExitPlanModeArgs is the JSON argument payload for orc_exit_plan_mode({plan}).
+// ExitPlanModeArgs is the JSON argument payload for orc_exit_plan_mode({plan, handoff?}).
 type ExitPlanModeArgs struct {
-	Plan string `json:"plan"`
+	Plan    string `json:"plan"`
+	Handoff string `json:"handoff,omitempty"`
 }
 
-// EnterPlanModeArgs is the JSON argument payload for orc_enter_plan_mode({reason}).
+// EnterPlanModeArgs is the JSON argument payload for orc_enter_plan_mode({reason, handoff?}).
 type EnterPlanModeArgs struct {
-	Reason string `json:"reason"`
+	Reason  string `json:"reason"`
+	Handoff string `json:"handoff,omitempty"`
 }
 
 // ControlToolAck is the structured JSON acknowledgement returned by Orchestrator phase tools.
@@ -142,9 +144,10 @@ type sessionRuntime struct {
 	recentCommands  []agentsvc.CommandSummary
 	touchedFiles    []string
 
-	pendingSignal string
-	pendingPlan   string
-	pendingReason string
+	pendingSignal  string
+	pendingPlan    string
+	pendingReason  string
+	pendingHandoff string
 }
 
 func (st *sessionRuntime) resetForPhaseTransition() {
@@ -161,6 +164,7 @@ func (st *sessionRuntime) resetForPhaseTransition() {
 	st.pendingSignal = ""
 	st.pendingPlan = ""
 	st.pendingReason = ""
+	st.pendingHandoff = ""
 }
 
 // Module implements the built-in single-session Planner <-> Executor Orchestrator SchedulerModule.
@@ -247,21 +251,21 @@ func (m *Module) SoftGateNotice(sessionID string) (active bool, notice string) {
 	return true, st.softGateNotice
 }
 
-// ExitPlanModeDescriptor returns the MCP/Codex descriptor for orc_exit_plan_mode({plan}).
+// ExitPlanModeDescriptor returns the MCP/Codex descriptor for orc_exit_plan_mode({plan, handoff?}).
 func ExitPlanModeDescriptor() agentsvc.ToolDescriptor {
 	return agentsvc.ToolDescriptor{
 		Name:        ToolExitPlanMode,
 		Description: "Approve the finalized implementation plan and hand off execution to the executor profile.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"plan":{"type":"string","minLength":1,"description":"Concrete implementation and verification plan for the executor."}},"required":["plan"],"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"plan":{"type":"string","minLength":1,"description":"Concrete implementation and verification plan for the executor."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, key decisions/constraints, target files & symbols, verification commands, risks) when executor runs on a different agent runtime."}},"required":["plan"],"additionalProperties":false}`),
 	}
 }
 
-// EnterPlanModeDescriptor returns the MCP/Codex descriptor for orc_enter_plan_mode({reason}).
+// EnterPlanModeDescriptor returns the MCP/Codex descriptor for orc_enter_plan_mode({reason, handoff?}).
 func EnterPlanModeDescriptor() agentsvc.ToolDescriptor {
 	return agentsvc.ToolDescriptor{
 		Name:        ToolEnterPlanMode,
 		Description: "Hand execution back to planner for plan review with a concise summary of completed work, checks run, or blockers.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","minLength":1,"description":"Why execution is handing back to planner (completed, review due, user follow-up, or blocked/two-failure escalation)."}},"required":["reason"],"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","minLength":1,"description":"Why execution is handing back to planner (completed, review due, user follow-up, or blocked/two-failure escalation)."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, completed changes, modified files & functions, verification results, remaining blockers & next step) when planner runs on a different agent runtime."}},"required":["reason"],"additionalProperties":false}`),
 	}
 }
 
@@ -516,15 +520,17 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 	cp := resolved.Clone()
 	plan.ProfileOverride = &cp
 
+	crossAgent := m.isCrossAgentSlotPair(*s, orc)
+
 	switch phase {
 	case PhasePlan:
 		m.clearStaleExecutionSoftGate(s.ID)
-		plan.AppendContext = append(plan.AppendContext, formatPlannerInitialContext())
+		plan.AppendContext = append(plan.AppendContext, formatPlannerInitialContextForSession(crossAgent))
 	case PhasePlanReview:
 		m.clearStaleExecutionSoftGate(s.ID)
-		plan.AppendContext = append(plan.AppendContext, formatPlannerReviewContext())
+		plan.AppendContext = append(plan.AppendContext, formatPlannerReviewContextForSession(crossAgent))
 	case PhaseExecute:
-		plan.AppendContext = append(plan.AppendContext, formatExecutorPlanContextForSession(orc.ActivePlan, hasActiveGoal(s)))
+		plan.AppendContext = append(plan.AppendContext, formatExecutorPlanContextForSession(orc.ActivePlan, hasActiveGoal(s), crossAgent))
 
 		active, notice := m.SoftGateNotice(s.ID)
 		if active {
@@ -858,11 +864,13 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 	pendingSignal := st.pendingSignal
 	pendingPlan := st.pendingPlan
 	pendingReason := st.pendingReason
+	pendingHandoff := st.pendingHandoff
 	softGated := st.softGateActive
 	softGateNotice := st.softGateNotice
 	st.pendingSignal = ""
 	st.pendingPlan = ""
 	st.pendingReason = ""
+	st.pendingHandoff = ""
 	m.mu.Unlock()
 
 	if strings.EqualFold(strings.TrimSpace(outcome.Status), "interrupted") {
@@ -880,14 +888,16 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 		if planText == "" {
 			return agentsvc.SettledAction{}, fmt.Errorf("%w: %s requires a non-empty plan", ErrInvalidToolArgs, ToolExitPlanMode)
 		}
-		return m.transitionToExecute(s, phase, planText, outcome)
+		handoffBrief := extractHandoffText(outcome.ControlPayload, pendingHandoff)
+		return m.transitionToExecute(s, phase, planText, handoffBrief, outcome)
 
 	case signal == ToolEnterPlanMode && phase == PhaseExecute:
 		reason := extractReasonText(outcome.ControlPayload, pendingReason)
 		if reason == "" {
 			reason = "execution review requested"
 		}
-		return m.transitionToPlanReview(s, reason, outcome)
+		handoffBrief := extractHandoffText(outcome.ControlPayload, pendingHandoff)
+		return m.transitionToPlanReview(s, reason, handoffBrief, outcome)
 
 	case phase == PhaseExecute && softGated && !strings.EqualFold(strings.TrimSpace(outcome.Status), "failed"):
 		// Soft gate was active (2-failure rule, cadence, user interjection, or ForceReview) and the turn settled:
@@ -896,7 +906,7 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 		if reason == "" {
 			reason = fmt.Sprintf("%s Handing back to planner for review.", PlanReviewDueMarker)
 		}
-		return m.transitionToPlanReview(s, reason, outcome)
+		return m.transitionToPlanReview(s, reason, "", outcome)
 
 	default:
 		// If solo Orchestrator (no active Goal) finished an execute turn cleanly without orc_enter_plan_mode
@@ -965,6 +975,7 @@ func (m *Module) HandleExitPlanMode(ctx context.Context, callerSessionID string,
 	st.pendingSignal = ToolExitPlanMode
 	st.pendingPlan = planText
 	st.pendingReason = ""
+	st.pendingHandoff = strings.TrimSpace(args.Handoff)
 	m.mu.Unlock()
 
 	return json.Marshal(ControlToolAck{
@@ -1009,6 +1020,7 @@ func (m *Module) HandleEnterPlanMode(ctx context.Context, callerSessionID string
 	st.pendingSignal = ToolEnterPlanMode
 	st.pendingReason = reason
 	st.pendingPlan = ""
+	st.pendingHandoff = strings.TrimSpace(args.Handoff)
 	m.mu.Unlock()
 
 	return json.Marshal(ControlToolAck{
@@ -1019,7 +1031,7 @@ func (m *Module) HandleEnterPlanMode(ctx context.Context, callerSessionID string
 	})
 }
 
-func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, handoffBrief string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	orc := s.Schedulers.Orchestrator
 	plannerSlot := slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner)
 	execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
@@ -1064,9 +1076,14 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText st
 	cp := execProfile.Clone()
 
 	unifiedDiff, recentCmds, touchedFiles := m.collectWorkspaceContext(s.ID, outcome, nil, nil)
+	execInstruction := "Execute the approved <plan> attached below."
+	if strings.TrimSpace(handoffBrief) != "" {
+		execInstruction = strings.TrimSpace(handoffBrief)
+		recentCmds = nil
+	}
 	handoff := agentsvc.BuildHandoffBundle(
 		"plan_to_exec",
-		planText,
+		execInstruction,
 		unifiedDiff,
 		recentCmds,
 		touchedFiles,
@@ -1091,6 +1108,7 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText st
 	}
 
 	goalActive := hasActiveGoal(s)
+	crossAgent := m.isCrossAgentSlotPair(*s, orc)
 	nextPrompt := "Execute the approved plan and verify your changes. Only call orc_enter_plan_mode if blocked, if scope or architecture must change, or after two consecutive failures of the same verification command; when all steps and targeted checks pass, finish and report directly."
 	if goalActive {
 		nextPrompt = "Execute the approved plan and verify your changes. Hand back to planner via orc_enter_plan_mode when complete (so planner can verify and call goal_complete), when blocked, or after two consecutive failures of the same verification command."
@@ -1102,12 +1120,12 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText st
 		NextPrompt:      nextPrompt,
 		ProfileOverride: &cp,
 		Handoff:         &handoff,
-		AppendContext:   []string{formatExecutorPlanContextForSession(planText, goalActive)},
+		AppendContext:   []string{formatExecutorPlanContextForSession(planText, goalActive, crossAgent)},
 		TimelineEvent:   &ev,
 	}, nil
 }
 
-func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason, handoffBrief string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	orc := s.Schedulers.Orchestrator
 	plannerSlot := slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner)
 	execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
@@ -1152,9 +1170,14 @@ func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason string, outc
 	cp := plannerProfile.Clone()
 
 	unifiedDiff, recentCmds, touchedFiles := m.collectWorkspaceContext(s.ID, outcome, localCmds, localTouched)
+	reviewInstruction := reason
+	if strings.TrimSpace(handoffBrief) != "" {
+		reviewInstruction = strings.TrimSpace(reason) + "\n\n" + strings.TrimSpace(handoffBrief)
+		recentCmds = nil
+	}
 	handoff := agentsvc.BuildHandoffBundle(
 		"exec_to_review",
-		reason,
+		reviewInstruction,
 		unifiedDiff,
 		recentCmds,
 		touchedFiles,
@@ -1375,23 +1398,65 @@ func summarizeText(s string, maxBytes int) string {
 	return strings.TrimSpace(clean[:idx]) + "..."
 }
 
+func extractHandoffText(payload json.RawMessage, fallback string) string {
+	if len(payload) > 0 {
+		var args struct {
+			Handoff string `json:"handoff"`
+		}
+		if json.Unmarshal(payload, &args) == nil && strings.TrimSpace(args.Handoff) != "" {
+			return strings.TrimSpace(args.Handoff)
+		}
+	}
+	return strings.TrimSpace(fallback)
+}
+
+func (m *Module) isCrossAgentSlotPair(s agentsvc.Session, orc *agentsvc.OrchestratorState) bool {
+	if orc == nil {
+		return false
+	}
+	plannerSlot := slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner)
+	execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
+	plannerProf, err1 := m.resolveProfile(plannerSlot, s)
+	execProf, err2 := m.resolveProfile(execSlot, s)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return !agentsvc.SameProfileVendor(plannerProf, execProf)
+}
+
 func formatPlannerInitialContext() string {
-	return strings.TrimSpace(`
-<orchestrator_role phase="plan">
-You are acting as planner.
-- If the user asks a pure question or discussion that needs no workspace changes, answer directly without calling orc_exit_plan_mode.
-- For a clear, well-scoped task, write a concise plan and call orc_exit_plan_mode({plan}).
-- For a complex task, inspect read-only first, finalize the design, and call orc_exit_plan_mode({plan}) to hand off implementation to executor.
-</orchestrator_role>`)
+	return formatPlannerInitialContextForSession(false)
+}
+
+func formatPlannerInitialContextForSession(crossAgent bool) string {
+	var b strings.Builder
+	b.WriteString("<orchestrator_role phase=\"plan\">\n")
+	b.WriteString("You are acting as planner.\n")
+	b.WriteString("- If the user asks a pure question or discussion that needs no workspace changes, answer directly without calling orc_exit_plan_mode.\n")
+	b.WriteString("- For a clear, well-scoped task, write a concise plan and call orc_exit_plan_mode({plan}).\n")
+	b.WriteString("- For a complex task, inspect read-only first, finalize the design, and call orc_exit_plan_mode({plan}) to hand off implementation to executor.\n")
+	if crossAgent {
+		b.WriteString("- Cross-agent handoff is active (executor runs in a separate agent session with no shared conversation memory): populate `handoff` in orc_exit_plan_mode({plan, handoff}) with a concise 10-20 line structured brief (Goal, Key Decisions & Constraints, Target Files & Key Symbols, Verification Commands, Risks) so the executor starts immediately without re-reading the codebase.\n")
+	}
+	b.WriteString("</orchestrator_role>")
+	return b.String()
 }
 
 func formatPlannerReviewContext() string {
-	return strings.TrimSpace(`
-<orchestrator_role phase="plan_review">
-You are acting as planner reviewing executor handback.
-Inspect the attached unified diff, recent command outputs, and any queued user follow-ups.
-Either conclude and reply directly to the user (calling goal_complete if an active goal is verified), or write a revised plan and call orc_exit_plan_mode({plan}) for the next execution wave.
-</orchestrator_role>`)
+	return formatPlannerReviewContextForSession(false)
+}
+
+func formatPlannerReviewContextForSession(crossAgent bool) string {
+	var b strings.Builder
+	b.WriteString("<orchestrator_role phase=\"plan_review\">\n")
+	b.WriteString("You are acting as planner reviewing executor handback.\n")
+	b.WriteString("Inspect the attached unified diff, recent command outputs, and any queued user follow-ups.\n")
+	b.WriteString("Either conclude and reply directly to the user (calling goal_complete if an active goal is verified), or write a revised plan and call orc_exit_plan_mode({plan}) for the next execution wave.\n")
+	if crossAgent {
+		b.WriteString("If starting a next execution wave, populate `handoff` in orc_exit_plan_mode({plan, handoff}) with a concise 10-20 line working-set brief for the separate executor agent.\n")
+	}
+	b.WriteString("</orchestrator_role>")
+	return b.String()
 }
 
 func hasActiveGoal(s *agentsvc.Session) bool {
@@ -1399,10 +1464,10 @@ func hasActiveGoal(s *agentsvc.Session) bool {
 }
 
 func formatExecutorPlanContext(activePlan string) string {
-	return formatExecutorPlanContextForSession(activePlan, false)
+	return formatExecutorPlanContextForSession(activePlan, false, false)
 }
 
-func formatExecutorPlanContextForSession(activePlan string, goalActive bool) string {
+func formatExecutorPlanContextForSession(activePlan string, goalActive, crossAgent bool) string {
 	var b strings.Builder
 	b.WriteString("<plan>\n")
 	b.WriteString(strings.TrimSpace(activePlan))
@@ -1415,6 +1480,9 @@ func formatExecutorPlanContextForSession(activePlan string, goalActive bool) str
 		b.WriteString("- An outer Goal is active: when work is finished, blocked, or [plan review due] is active, report completed steps, checks run, and remaining work, then call orc_enter_plan_mode({reason}) so planner can verify and call goal_complete.")
 	} else {
 		b.WriteString("- Only call orc_enter_plan_mode({reason}) if blocked, if the plan needs architectural revision, or if [plan review due] is active. When all planned changes and targeted checks pass cleanly, conclude directly without calling orc_enter_plan_mode.")
+	}
+	if crossAgent {
+		b.WriteString("\n- Cross-agent handoff is active (planner runs in a separate agent session with no shared conversation memory): whenever calling orc_enter_plan_mode({reason, handoff}), populate `handoff` with a concise 10-20 line structured brief (Goal, Completed Changes, Modified Files & Key Functions, Verification Results, Remaining Blockers & Exact Next Step).")
 	}
 	return b.String()
 }

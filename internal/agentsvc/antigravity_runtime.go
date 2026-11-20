@@ -83,6 +83,7 @@ type agyActiveTurnState struct {
 	observedCompactionSq uint64
 	cancelPrompt         context.CancelFunc
 	doneCh               chan struct{}
+	silentCollector      func(string)
 }
 
 type agySessionApprovalMemory struct {
@@ -1846,6 +1847,19 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 	ts := s.agyActiveTurns[notif.SessionID]
 	s.agyRuntimeMu.Unlock()
 	if ts == nil {
+		return
+	}
+	if ts.silentCollector != nil {
+		if base.SessionUpdate == "agent_message_chunk" {
+			var chunk struct {
+				Content struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			}
+			if json.Unmarshal(notif.Update, &chunk) == nil && chunk.Content.Text != "" {
+				ts.silentCollector(chunk.Content.Text)
+			}
+		}
 		return
 	}
 

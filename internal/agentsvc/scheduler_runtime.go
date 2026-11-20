@@ -468,15 +468,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	handoff := opts.Handoff
 	if decision.Kind == TransitionCreateWithHandoff {
 		if handoff == nil {
-			diff, cmds, files := s.SessionDiffAndCommands(sessionID)
-			hb := BuildHandoffBundle(
-				"user_switch",
-				"Continue the conversation seamlessly on the newly selected model/provider.",
-				diff,
-				cmds,
-				files,
-				nil,
-			)
+			hb := s.buildWarmOrFallbackHandoff(ctx, sess, proj, cwd)
 			handoff = &hb
 		}
 	} else if decision.ResumeNativeThreadID != "" {
@@ -1628,12 +1620,7 @@ func classifyFaultError(errText string) (isRateLimited bool, isTransient bool) {
 func buildScheduledPrompt(prompt string, plan TurnPlan, handoff *HandoffBundle) string {
 	var parts []string
 	if handoff != nil {
-		hb := *handoff
-		// Avoid duplicating the full plan text when <plan> is already attached in AppendContext.
-		if hb.Kind == "plan_to_exec" && len(plan.AppendContext) > 0 {
-			hb.Instruction = "Execute the approved <plan> attached below."
-		}
-		parts = append(parts, FormatHandoffContext(hb))
+		parts = append(parts, FormatHandoffContext(*handoff))
 	}
 	if len(plan.AppendContext) > 0 {
 		var ctxBlocks []string

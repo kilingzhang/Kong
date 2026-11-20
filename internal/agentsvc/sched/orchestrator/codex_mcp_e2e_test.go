@@ -449,3 +449,365 @@ func TestDefaultReviewCadenceZeroAndBoundedHandoffCaps(t *testing.T) {
 		t.Fatalf("expected TouchedFiles capped at %d, got %d", agentsvc.MaxHandoffTouchedFiles, len(hb.TouchedFiles))
 	}
 }
+
+type fakeCrossAgentDriver struct {
+	name          string
+	sampleReply   string
+	mu            sync.Mutex
+	openedConfigs []agentsvc.ProviderSessionConfig
+	receivedReqs  []agentsvc.ProviderTurnRequest
+}
+
+func (d *fakeCrossAgentDriver) Name() string { return d.name }
+func (d *fakeCrossAgentDriver) ListModels(context.Context, string) ([]agentsvc.ModelOption, error) {
+	return nil, nil
+}
+func (d *fakeCrossAgentDriver) ListSkills(context.Context, string) ([]agentsvc.SkillMeta, error) {
+	return nil, nil
+}
+func (d *fakeCrossAgentDriver) Close() error { return nil }
+
+func (d *fakeCrossAgentDriver) OpenSession(_ context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
+	d.mu.Lock()
+	d.openedConfigs = append(d.openedConfigs, cfg)
+	idx := len(d.openedConfigs)
+	d.mu.Unlock()
+	tid := cfg.ResumeNativeThreadID
+	if tid == "" {
+		tid = fmt.Sprintf("%s-thread-%d", d.name, idx)
+	}
+	return &fakeCrossAgentSession{
+		drv:      d,
+		cfg:      cfg,
+		nativeID: tid,
+		alive:    true,
+	}, nil
+}
+
+type fakeCrossAgentSession struct {
+	drv      *fakeCrossAgentDriver
+	cfg      agentsvc.ProviderSessionConfig
+	nativeID string
+	alive    bool
+}
+
+func (s *fakeCrossAgentSession) Driver() string             { return s.drv.name }
+func (s *fakeCrossAgentSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
+func (s *fakeCrossAgentSession) ServerID() string           { return s.cfg.ServerID }
+func (s *fakeCrossAgentSession) NativeThreadID() string     { return s.nativeID }
+func (s *fakeCrossAgentSession) Cwd() string                { return s.cfg.Cwd }
+func (s *fakeCrossAgentSession) RuntimeMode() string        { return s.cfg.RuntimeMode }
+func (s *fakeCrossAgentSession) CurrentModel() string       { return s.cfg.Profile.Model }
+func (s *fakeCrossAgentSession) CurrentEffort() string      { return s.cfg.Profile.Effort }
+func (s *fakeCrossAgentSession) Alive() bool                { return s.alive }
+func (s *fakeCrossAgentSession) SwitchModelInSession(context.Context, string, string, string) error {
+	return nil
+}
+func (s *fakeCrossAgentSession) AttachMCP(context.Context, string, string) error { return nil }
+func (s *fakeCrossAgentSession) SteerTurn(context.Context, agentsvc.ProviderTurnRequest) (string, bool, error) {
+	return "", false, nil
+}
+func (s *fakeCrossAgentSession) InterruptTurn(context.Context, string) error { return nil }
+func (s *fakeCrossAgentSession) ForkSession(context.Context, agentsvc.ProviderForkOptions) (string, error) {
+	return s.nativeID + "-fork", nil
+}
+func (s *fakeCrossAgentSession) Close() error {
+	s.alive = false
+	return nil
+}
+
+func (s *fakeCrossAgentSession) StartTurn(_ context.Context, req agentsvc.ProviderTurnRequest) (string, error) {
+	s.drv.mu.Lock()
+	s.drv.receivedReqs = append(s.drv.receivedReqs, req)
+	turnID := fmt.Sprintf("turn-%s-%d", s.drv.name, len(s.drv.receivedReqs))
+	reply := s.drv.sampleReply
+	s.drv.mu.Unlock()
+	if reply == "" {
+		reply = "ok from " + s.drv.name
+	}
+	go func() {
+		if s.cfg.OnEvent != nil {
+			s.cfg.OnEvent(agentsvc.SessionEvent{
+				Type:      "turn_started",
+				SessionID: s.cfg.SessionID,
+				ThreadID:  s.nativeID,
+				TurnID:    turnID,
+			})
+			s.cfg.OnEvent(agentsvc.SessionEvent{
+				Type:      "item_completed",
+				SessionID: s.cfg.SessionID,
+				ThreadID:  s.nativeID,
+				TurnID:    turnID,
+				ItemID:    turnID + "-msg",
+				Item: &agentsvc.TurnItem{
+					ID:     turnID + "-msg",
+					Kind:   "assistant",
+					Text:   reply,
+					Status: "completed",
+				},
+			})
+			s.cfg.OnEvent(agentsvc.SessionEvent{
+				Type:      "turn_completed",
+				SessionID: s.cfg.SessionID,
+				ThreadID:  s.nativeID,
+				TurnID:    turnID,
+				Status:    "completed",
+				TurnItems: []agentsvc.TurnItem{
+					{ID: turnID + "-msg", Kind: "assistant", Text: reply, Status: "completed"},
+				},
+			})
+		}
+	}()
+	return turnID, nil
+}
+
+// TestOrchestratorCrossAgentPropagatesAgentAuthoredHandoff verifies Scenario A:
+// when Planner and Executor run on DIFFERENT agent runtimes (e.g. Claude -> Codex),
+// BeforeTurnStart instructs Planner to populate `handoff`, and orc_exit_plan_mode({plan, handoff})
+// delivers the Planner-authored structured handoff directly into Executor's HandoffBundle!
+func TestOrchestratorCrossAgentPropagatesAgentAuthoredHandoff(t *testing.T) {
+	tmp := t.TempDir()
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir:     filepath.Join(tmp, "state"),
+		Version:      "test",
+		PurePATHOnly: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	_, _, _ = svc.UpsertProfile(agentsvc.ExecutionProfile{
+		ID:                 agentsvc.ProfileSlotPlanner,
+		ProviderInstanceID: "claude:default",
+		Driver:             agentsvc.DriverClaude,
+		Model:              "claude-opus-4-6",
+		Effort:             "high",
+	})
+	_, _, _ = svc.UpsertProfile(agentsvc.ExecutionProfile{
+		ID:                 agentsvc.ProfileSlotExecutor,
+		ProviderInstanceID: "codex:default",
+		Driver:             agentsvc.DriverCodex,
+		Model:              "gpt-5.3-codex-spark",
+		Effort:             "medium",
+	})
+
+	mgr := orchestrator.New(svc)
+	proj, _, err := svc.AddProject("Kong", tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "CrossAgentOrc", "gpt-5.4", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+		t.Fatal(err)
+	}
+
+	var tp agentsvc.TurnPlan
+	if err := mgr.BeforeTurnStart(context.Background(), &sess, &tp); err != nil {
+		t.Fatal(err)
+	}
+	joinedCtx := strings.Join(tp.AppendContext, "\n")
+	if !strings.Contains(joinedCtx, "Cross-agent handoff is active") {
+		t.Fatalf("expected cross-agent handoff instruction in Planner context, got %s", joinedCtx)
+	}
+
+	agentHandoffBrief := "Goal: Add hostcap RPC\nDecisions: Keep types in hostcap_types.go\nFiles: internal/kongd/hostcap.go (CheckPermissions)\nNext: Implement CheckPermissions and run go test ./internal/kongd"
+	rawArgs, _ := json.Marshal(map[string]string{
+		"plan":    "1. Add CheckPermissions\n2. Add unit test",
+		"handoff": agentHandoffBrief,
+	})
+	if _, err := mgr.HandleExitPlanMode(context.Background(), sess.ID, rawArgs); err != nil {
+		t.Fatalf("HandleExitPlanMode: %v", err)
+	}
+	act, err := mgr.OnTurnSettled(context.Background(), &sess, agentsvc.TurnOutcome{
+		TurnID: "t-plan-cross",
+		Status: "completed",
+	})
+	if err != nil {
+		t.Fatalf("OnTurnSettled: %v", err)
+	}
+	if act.Handoff == nil || act.Handoff.Instruction != agentHandoffBrief {
+		t.Fatalf("expected Planner-authored handoff brief in HandoffBundle.Instruction, got %+v", act.Handoff)
+	}
+}
+
+// TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent verifies Scenario B:
+// when a user switches agents mid-session (Codex -> Claude -> ACP), Kong asks the
+// previous warm agent thread to generate a concise structured handoff summary (Codex via
+// side-effect-free thread/sample; Claude via silent read-only forked/resumed session) and
+// feeds that summary directly into the newly opened agent session without polluting UI events.
+func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	codexHandoffSummary := "Goal: Refactor auth middleware\nStage: Completed token parser in auth.go\nVerification: TestAuthParser PASS\nNext: Wire middleware into router.go"
+	claudeHandoffSummary := "Goal: Refactor auth middleware\nStage: Wired middleware in router.go\nVerification: TestRouterAuth PASS\nNext: Update API docs"
+
+	var (
+		mu          sync.Mutex
+		sampleCalls int
+		uiEvents    []agentsvc.SessionEvent
+		tr          *fakeCodexTransport
+	)
+	tr = &fakeCodexTransport{}
+	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"thread": map[string]any{
+					"id": "codex-warm-1", "projectId": "p1", "sessionId": "s1",
+					"preview": "", "ephemeral": false, "modelProvider": "openai",
+					"createdAt": 1, "updatedAt": 1, "status": map[string]any{"type": "idle"},
+					"cwd": repoDir, "cliVersion": "0.170.0", "source": "appServer", "turns": []any{},
+				},
+				"approvalPolicy": "never", "approvalsReviewer": "user", "cwd": repoDir,
+				"model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-c1", "status": "inProgress", "items": []any{}}})
+			go func() {
+				tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+					"threadId": "codex-warm-1",
+					"turn":     map[string]any{"id": "turn-c1", "status": "completed", "durationMs": 10, "items": []any{}},
+				})
+			}()
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/sample":
+			mu.Lock()
+			sampleCalls++
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{"text": codexHandoffSummary})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		default:
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		}
+	}
+
+	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		Version:  "test",
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/opt/homebrew/bin/codex", nil
+		},
+		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+			mu.Lock()
+			uiEvents = append(uiEvents, ev)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	claudeDrv := &fakeCrossAgentDriver{name: agentsvc.DriverClaude, sampleReply: claudeHandoffSummary}
+	acpDrv := &fakeCrossAgentDriver{name: agentsvc.DriverACP, sampleReply: "done on acp"}
+	svc.RegisterDriver(claudeDrv)
+	svc.RegisterDriver(acpDrv)
+
+	proj, _, err := svc.AddProject("Kong", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "SwitchTest", "gpt-5.4", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 1 on Codex.
+	if _, _, err := svc.StartTurn(context.Background(), sess.ID, "Parse auth tokens", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if latest, _, ok := svc.FindSession(sess.ID); ok && latest.Status == "idle" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Switch 1: User switches Codex -> Claude and sends Turn 2!
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Wire middleware into router", agentsvc.TurnOptions{
+		Engine: "claude",
+		Model:  "claude-sonnet-4-6",
+	}); err != nil {
+		t.Fatalf("StartTurnWithOptions Codex->Claude: %v", err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if latest, _, ok := svc.FindSession(sess.ID); ok && latest.Status == "idle" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	mu.Lock()
+	gotSamples := sampleCalls
+	mu.Unlock()
+	if gotSamples != 1 {
+		t.Fatalf("expected 1 Codex thread/sample call on Codex->Claude switch, got %d", gotSamples)
+	}
+	claudeDrv.mu.Lock()
+	if len(claudeDrv.receivedReqs) != 1 || claudeDrv.receivedReqs[0].Handoff == nil {
+		claudeDrv.mu.Unlock()
+		t.Fatalf("expected Claude turn to receive warm HandoffBundle, got %+v", claudeDrv.receivedReqs)
+	}
+	gotClaudeHandoff := *claudeDrv.receivedReqs[0].Handoff
+	claudeDrv.mu.Unlock()
+	if gotClaudeHandoff.Kind != "agent_switch_handoff" || gotClaudeHandoff.Instruction != codexHandoffSummary {
+		t.Fatalf("expected Claude to receive Codex-authored warm handoff, got %+v", gotClaudeHandoff)
+	}
+
+	// Switch 2: User switches Claude -> ACP (kimi) and sends Turn 3!
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "Update API docs", agentsvc.TurnOptions{
+		Engine: "kimi",
+		Model:  "kimi-k2",
+	}); err != nil {
+		t.Fatalf("StartTurnWithOptions Claude->ACP: %v", err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if latest, _, ok := svc.FindSession(sess.ID); ok && latest.Status == "idle" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	claudeDrv.mu.Lock()
+	// Second OpenSession on claudeDrv must be the silent read-only forked handoff sampler!
+	if len(claudeDrv.openedConfigs) < 2 || claudeDrv.openedConfigs[1].RuntimeMode != "read-only" || claudeDrv.openedConfigs[1].ForkFromNativeThreadID == "" {
+		claudeDrv.mu.Unlock()
+		t.Fatalf("expected silent read-only forked sampler on Claude, got %+v", claudeDrv.openedConfigs)
+	}
+	claudeDrv.mu.Unlock()
+
+	acpDrv.mu.Lock()
+	if len(acpDrv.receivedReqs) != 1 || acpDrv.receivedReqs[0].Handoff == nil {
+		acpDrv.mu.Unlock()
+		t.Fatalf("expected ACP turn to receive Claude-authored warm HandoffBundle, got %+v", acpDrv.receivedReqs)
+	}
+	gotACPHandoff := *acpDrv.receivedReqs[0].Handoff
+	acpDrv.mu.Unlock()
+	if gotACPHandoff.Kind != "agent_switch_handoff" || gotACPHandoff.Instruction != claudeHandoffSummary {
+		t.Fatalf("expected ACP to receive Claude-authored warm handoff, got %+v", gotACPHandoff)
+	}
+
+	// Verify silent sampler emitted ZERO handoff-sample events into UI session events!
+	mu.Lock()
+	for _, ev := range uiEvents {
+		if strings.Contains(ev.SessionID, "handoff-sample") || ev.Text == claudeHandoffSummary {
+			mu.Unlock()
+			t.Fatalf("expected silent handoff sampler not to leak into UI SessionEvents, got %+v", ev)
+		}
+	}
+	mu.Unlock()
+}

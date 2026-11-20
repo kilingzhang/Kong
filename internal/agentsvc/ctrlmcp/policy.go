@@ -184,9 +184,9 @@ func (f SwarmAuthFuncs) LookupSessionMember(sessionID string) (SwarmMemberInfo, 
 var (
 	schemaGoalComplete = json.RawMessage(`{"type":"object","properties":{"summary":{"type":"string","description":"Concise summary of what was accomplished."},"evidence":{"type":"string","description":"Concrete verification evidence (tests, commands, diffs)."}},"required":["summary","evidence"],"additionalProperties":false}`)
 
-	schemaOrcExitPlanMode = json.RawMessage(`{"type":"object","properties":{"plan":{"type":"string","description":"Approved implementation plan handed off to executor."}},"required":["plan"],"additionalProperties":false}`)
+	schemaOrcExitPlanMode = json.RawMessage(`{"type":"object","properties":{"plan":{"type":"string","description":"Approved implementation plan handed off to executor."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, key decisions/constraints, target files & symbols, verification commands, risks) when the executor runs on a different agent runtime."}},"required":["plan"],"additionalProperties":false}`)
 
-	schemaOrcEnterPlanMode = json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","description":"Why execution is returning to planner review."}},"required":["reason"],"additionalProperties":false}`)
+	schemaOrcEnterPlanMode = json.RawMessage(`{"type":"object","properties":{"reason":{"type":"string","description":"Why execution is returning to planner review."},"handoff":{"type":"string","description":"Optional concise 10-20 line cross-agent handoff brief (goal, completed work, modified files & functions, verification results, remaining blockers & next step) when the planner runs on a different agent runtime."}},"required":["reason"],"additionalProperties":false}`)
 
 	schemaSwarmManageCoordinator = json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["status","models","add","model","kill","title","plan","mode","end"]},"name":{"type":"string"},"brief":{"type":"string"},"archetype":{"type":"string","enum":["research","scoped_edit","complex_module","verify"]},"mode":{"type":"string","enum":["auto","adaptive","strict"]},"model":{"type":"string"},"title":{"type":"string"},"workspace":{"type":"string","enum":["inherit","share","branch"]},"fork":{"type":"string"},"all":{"type":"boolean"}},"required":["action"]}`)
 
