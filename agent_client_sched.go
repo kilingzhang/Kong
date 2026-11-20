@@ -118,10 +118,7 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 	// Keep live Orchestrator phase and soft-gate banner synced with backend scheduler events.
 	switch strings.ToLower(strings.TrimSpace(meta.EventKind)) {
 	case "soft_gate":
-		notice := strings.TrimSpace(meta.Detail)
-		if notice == "" {
-			notice = strings.TrimSpace(meta.Title)
-		}
+		_, notice := resolveSchedulerEventCopy(a.msg(), &meta, meta.Title, meta.Detail)
 		if notice == "" {
 			notice = a.msg().SchedOrcSoftGateBanner()
 		}

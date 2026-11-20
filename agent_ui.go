@@ -2311,6 +2311,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 	}
 
 	root.Children(func() {
+		defer a.renderResidentThreadDetailsOverlay(c, t, p, m, tx, blk, pv, paneW)
 		a.reconcilePaneProjectPicker(blk)
 		sess, ok := a.agentFindSession(blk.SessionID)
 		var sv *agentSessionView
@@ -2653,7 +2654,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 										for _, seg := range turn {
 											curIdx := segIdx
 											segIdx++
-											if seg.userItem != nil {
+											if seg.userItem != nil && !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
 												userKey := agentItemKey(seg.userItem)
 												// Sent time, worked time, copy and rollback sit on their own
 												// line under the bubble, right-aligned to its trailing edge.

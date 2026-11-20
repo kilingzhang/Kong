@@ -460,6 +460,43 @@ type ProviderThreadBinding struct {
 	CreatedAt          int64  `json:"created_at"`
 }
 
+// ProjectScript defines a user-configured shell command associated with a Project.
+type ProjectScript struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Command string `json:"command"`
+	Icon    string `json:"icon,omitempty"`
+}
+
+// NormalizeProjectScriptIcon maps raw icon identifiers to the supported 6-icon set.
+func NormalizeProjectScriptIcon(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "play", "test", "lint", "configure", "build", "debug":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "play"
+	}
+}
+
+// InferProjectScriptIcon chooses an icon from a script's name or command.
+func InferProjectScriptIcon(name, command string) string {
+	s := strings.ToLower(strings.TrimSpace(name) + " " + strings.TrimSpace(command))
+	switch {
+	case strings.Contains(s, "test") || strings.Contains(s, "vitest") || strings.Contains(s, "jest") || strings.Contains(s, "pytest"):
+		return "test"
+	case strings.Contains(s, "lint") || strings.Contains(s, "check") || strings.Contains(s, "typecheck") || strings.Contains(s, "vet") || strings.Contains(s, "fmt"):
+		return "lint"
+	case strings.Contains(s, "build") || strings.Contains(s, "compile") || strings.Contains(s, "bundle"):
+		return "build"
+	case strings.Contains(s, "debug") || strings.Contains(s, "inspect"):
+		return "debug"
+	case strings.Contains(s, "setup") || strings.Contains(s, "config") || strings.Contains(s, "install") || strings.Contains(s, "gen"):
+		return "configure"
+	default:
+		return "play"
+	}
+}
+
 // Project represents a workspace folder tracked by Kong for Agent sessions.
 type Project struct {
 	ID         string            `json:"id"`
@@ -470,6 +507,7 @@ type Project struct {
 	PinnedAt   *int64            `json:"pinned_at,omitempty"`
 	ArchivedAt *int64            `json:"archived_at,omitempty"`
 	Meta       map[string]string `json:"meta,omitempty"`
+	Scripts    []ProjectScript   `json:"scripts,omitempty"`
 }
 
 // IsCreation reports whether the project is the internal Creation Mode system workspace.
@@ -750,12 +788,16 @@ type ToolDescriptor struct {
 // SchedulerEventMeta describes a chronological 26pt scheduler_event timeline card
 // (phase handoff, 2-failure escalation, soft-gate notice, goal pause/complete, failover).
 type SchedulerEventMeta struct {
-	Module       string `json:"module"`                   // "goal" | "orchestrator" | "swarm" | "switch"
-	EventKind    string `json:"event_kind"`               // "phase_handoff" | "two_failure_escalation" | "soft_gate" | "goal_paused" | "goal_completed" | "failover"
+	Module       string `json:"module"`                  // "goal" | "orchestrator" | "swarm" | "switch"
+	EventKind    string `json:"event_kind"`              // "phase_handoff" | "two_failure_escalation" | "soft_gate" | "goal_paused" | "goal_completed" | "failover"
+	ReasonCode   string `json:"reason_code,omitempty"`   // structured fixed-flow code for localized UI rendering
 	FromPhase    string `json:"from_phase,omitempty"`
 	ToPhase      string `json:"to_phase,omitempty"`
 	FromSlot     string `json:"from_slot,omitempty"`
 	ToSlot       string `json:"to_slot,omitempty"`
+	StepCount    int    `json:"step_count,omitempty"`    // invocations since handoff when event emitted
+	StepCadence  int    `json:"step_cadence,omitempty"`  // configured review cadence threshold
+	FailureCount int    `json:"failure_count,omitempty"` // consecutive command failures
 	Title        string `json:"title"`
 	Detail       string `json:"detail,omitempty"`
 	TargetTurnID string `json:"target_turn_id,omitempty"`

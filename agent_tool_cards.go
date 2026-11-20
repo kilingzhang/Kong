@@ -4075,16 +4075,19 @@ func (a *app) renderAgentSchedulerEventCard(
 			detail = strings.TrimSpace(meta.Detail)
 		}
 		targetSeq = meta.TargetSeq
-		if meta.FromPhase != "" && meta.ToPhase != "" {
-			transition = formatSchedToken(meta.FromPhase) + " → " + formatSchedToken(meta.ToPhase)
-		} else if meta.FromSlot != "" && meta.ToSlot != "" {
-			transition = formatSchedToken(meta.FromSlot) + " → " + formatSchedToken(meta.ToSlot)
-		} else if meta.ToPhase != "" {
-			transition = formatSchedToken(meta.ToPhase)
-		} else if meta.ToSlot != "" {
-			transition = formatSchedToken(meta.ToSlot)
+		if !strings.EqualFold(eventKind, "soft_gate") {
+			if meta.FromPhase != "" && meta.ToPhase != "" {
+				transition = formatSchedToken(meta.FromPhase) + " → " + formatSchedToken(meta.ToPhase)
+			} else if meta.FromSlot != "" && meta.ToSlot != "" {
+				transition = formatSchedToken(meta.FromSlot) + " → " + formatSchedToken(meta.ToSlot)
+			} else if meta.ToPhase != "" {
+				transition = formatSchedToken(meta.ToPhase)
+			} else if meta.ToSlot != "" {
+				transition = formatSchedToken(meta.ToSlot)
+			}
 		}
 	}
+	title, detail = resolveSchedulerEventCopy(tx, meta, title, detail)
 	if title == "" {
 		title = schedulerEventKindLabel(tx, eventKind)
 	}

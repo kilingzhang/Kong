@@ -4587,13 +4587,10 @@
   "schedOrcStagePlanShort": "Plan",
   "schedOrcStageExecuteShort": "Execute",
   "schedOrcStageReviewShort": "Review",
-  "schedOrcStepsFmt": "Steps {used} / {limit}",
+  "schedOrcStepsFmt": "Steps: {used}",
   "@schedOrcStepsFmt": {
     "placeholders": {
       "used": {
-        "type": "int"
-      },
-      "limit": {
         "type": "int"
       }
     }
@@ -4610,10 +4607,53 @@
   "schedOrcRoleActiveBadge": "Active",
   "schedOrcRoleStandbyBadge": "Standby",
   "schedOrcPlanSection": "Active Plan",
-  "schedOrcPlanEmpty": "Waiting for the planner to submit an execution plan and hand off to the executor.",
-  "schedOrcEventsSection": "Phase & Handoff Log",
+  "schedOrcPlanEmpty": "Planner is analyzing the task. Once submitted, the plan will appear here and hand off to the executor.",
+  "schedOrcEventsSection": "Handoff Log",
   "schedOrcEventsEmpty": "No phase handoffs recorded yet.",
   "schedOrcInactiveNotice": "Orchestrator is not enabled for this session.",
+  "schedOrcStatusPlanDesc": "Planner is breaking down the task and drafting the implementation plan.",
+  "schedOrcStatusExecuteDescFmt": "Executor is implementing the plan ({used} steps).",
+  "@schedOrcStatusExecuteDescFmt": {
+    "placeholders": {
+      "used": {
+        "type": "int"
+      }
+    }
+  },
+  "schedOrcStatusReviewDesc": "Planner is reviewing the execution results before wrapping up or iterating.",
+  "schedOrcEventsTabCountFmt": "Handoff Log ({count})",
+  "@schedOrcEventsTabCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "schedOrcEventEnabledTitle": "Orchestrator enabled",
+  "schedOrcEventDisabledTitle": "Orchestrator disabled",
+  "schedOrcEventPlanToExecTitle": "Plan submitted · Handed off to Executor",
+  "schedOrcEventExecToReviewTitle": "Execution wrapped up · Returned to Planner",
+  "schedOrcEventCadenceTitle": "Plan review check-in reached",
+  "schedOrcEventCadenceDetailFmt": "Executor completed {steps} steps and will hand back to the planner after finishing the current step.",
+  "@schedOrcEventCadenceDetailFmt": {
+    "placeholders": {
+      "steps": {
+        "type": "int"
+      }
+    }
+  },
+  "schedOrcEventManualReviewTitle": "Planner review requested",
+  "schedOrcEventManualReviewDetail": "Waiting for the executor to finish the current step and hand back to the planner.",
+  "schedOrcEventUserFollowUpTitle": "New user message · Returning to Planner",
+  "schedOrcEventUserFollowUpDetail": "Executor will wrap up the current step and hand back to the planner with your follow-up.",
+  "schedOrcEventTwoFailuresTitleFmt": "{count} consecutive command failures · Returned to Planner",
+  "@schedOrcEventTwoFailuresTitleFmt": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "schedEventPhaseHandoff": "Phase handoff",
   "schedEventSoftGate": "Plan review requested",
   "schedEventHotPromote": "Promoted to plan review",
@@ -4796,9 +4836,9 @@
   "gitChangesTruncatedBadge": "Truncated",
   "gitChangesOpenFileTooltip": "Open file",
   "gitChangesLoadingDiff": "Loading diff…",
-  "workspaceMenuTooltip": "Workspace & Git menu",
+  "workspaceMenuTooltip": "Toggle thread details",
   "workspaceToggleTerminalTooltip": "Toggle terminal",
-  "workspaceToggleChangesTooltip": "Toggle changes panel",
+  "workspaceToggleChangesTooltip": "Toggle right panel",
   "workspaceEnvTitle": "Environment & project",
   "workspaceOpenInApp": "Open in {name}",
   "@workspaceOpenInApp": {
@@ -4873,5 +4913,174 @@
   "paletteCmdZoomPane": "Toggle Zoom Pane",
   "paletteCmdClosePane": "Close Current Pane",
   "paletteCmdNewSideChat": "New Side Chat",
-  "paletteCmdOpenSwarmBoard": "Open Swarm Board"
+  "paletteCmdOpenSwarmBoard": "Open Swarm Board",
+  "hostcapTraySharing": "Sharing This Mac",
+  "hostcapTrayControlling": "Remote Control Active",
+  "hostcapTrayStopAll": "Stop Sharing and Control Now",
+  "hostcapTrayQuitServer": "Quit Kong Server",
+  "hostcapTrayStatus": "Kong Server is sharing this Mac",
+  "hostcapConfirmAllow": "Allow",
+  "hostcapConfirmCancel": "Cancel",
+  "tdToggleTooltip": "Toggle thread details",
+  "tdShowInThreadDetails": "Show in thread details",
+  "tdChooseWhatToShow": "Choose what to show",
+  "tdResetToDefault": "Reset to default",
+  "tdItemRunContext": "Environment and worktree",
+  "tdItemOpenIn": "Open in editor",
+  "tdItemScripts": "Project scripts",
+  "tdItemBranch": "Branch and pull request",
+  "tdItemGitActions": "Git actions",
+  "tdItemDiff": "Changes",
+  "tdItemServers": "Servers",
+  "tdItemAutomations": "Automations",
+  "tdItemLineage": "Lineage",
+  "tdItemSideChats": "Side chats",
+  "tdItemUsageLimits": "Usage limits",
+  "tdItemContextWindow": "Context window",
+  "tdRunOnLabel": "Run on",
+  "tdWorkspaceLabel": "Workspace",
+  "tdCurrentCheckout": "Current checkout",
+  "tdNewWorktree": "New worktree",
+  "tdCopyFullPath": "Copy full path",
+  "tdPathCopied": "Copied workspace path",
+  "tdScriptIconLabel": "Icon",
+  "tdScriptIconPlay": "Play",
+  "tdScriptIconTest": "Test",
+  "tdScriptIconLint": "Lint",
+  "tdScriptIconConfigure": "Configure",
+  "tdScriptIconBuild": "Build",
+  "tdScriptIconDebug": "Debug",
+  "tdScriptFromSource": "From {source}",
+  "@tdScriptFromSource": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "tdScriptSave": "Save changes",
+  "tdScriptDeleteConfirm": "Delete script \"{name}\"?",
+  "@tdScriptDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "tdBranchSearchRefs": "Search refs...",
+  "tdBranchStartFromRemote": "Start from remote",
+  "tdBranchLocalSection": "Branches",
+  "tdBranchRemoteSection": "Remotes",
+  "tdCommitDialogTitle": "Commit changes",
+  "tdCommitDialogSubtitle": "Review and configure your commit before running.",
+  "tdCommitBranchLabel": "Branch",
+  "tdCommitDefaultBranchBadge": "Default branch",
+  "tdCommitFilesHeader": "Files ({selected} of {total})",
+  "@tdCommitFilesHeader": {
+    "placeholders": {
+      "selected": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "tdCommitAllFilesIncluded": "All files included",
+  "tdCommitSelectAll": "Select all",
+  "tdCommitClearSelection": "Clear",
+  "tdCommitEditFiles": "Edit",
+  "tdCommitDoneFiles": "Done",
+  "tdCommitOptionalBadge": "(optional)",
+  "tdCommitLeaveEmptyAuto": "Leave empty to auto-generate",
+  "tdCommitOnNewBranch": "Commit on new branch",
+  "tdGitActionPush": "Push",
+  "tdGitReasonClean": "Working tree is clean.",
+  "tdGitReasonNoRemote": "No Git remote configured.",
+  "tdGitReasonUpToDate": "Nothing to push.",
+  "tdGitReasonNoUpstream": "No upstream branch configured.",
+  "tdServersNone": "No running local servers",
+  "tdServerStop": "Stop server",
+  "tdAutomationActiveGoal": "Active goal",
+  "tdParentSession": "Parent thread",
+  "tdChildSubagents": "{count} subagents",
+  "@tdChildSubagents": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "tdOpenSideChat": "New side chat",
+  "tdUsageNoLimits": "No rate limit data yet",
+  "tdContextTokensFormat": "{used} / {limit}",
+  "@tdContextTokensFormat": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "rpToggleTooltip": "Toggle right panel",
+  "rpAddSurfaceTooltip": "Add panel surface",
+  "rpMaximizeTooltip": "Maximize panel",
+  "rpRestoreTooltip": "Restore panel size",
+  "rpOpenASurface": "Open a surface",
+  "rpSurfaceBrowser": "Browser",
+  "rpSurfaceTerminal": "Terminal",
+  "rpSurfaceFiles": "Files",
+  "rpSurfaceDiff": "Diff",
+  "rpSurfacePR": "Pull request",
+  "rpSurfaceLinkedPRs": "Linked pull requests",
+  "rpSurfaceDevice": "Device",
+  "rpSurfaceSideChat": "Side chat",
+  "rpDisabledNoWorkspace": "Select a project workspace first.",
+  "rpDisabledNoDiff": "Open a Git repository to inspect changes.",
+  "rpDisabledNoBranchPR": "No pull request on this branch yet.",
+  "rpDisabledNoLinkedPRs": "No linked pull requests available.",
+  "rpDisabledSideChat": "Side chats start after the first message.",
+  "rpTabClose": "Close",
+  "rpTabCloseOthers": "Close others",
+  "rpTabCloseToRight": "Close to the right",
+  "rpTabCloseAll": "Close all",
+  "rpTabCopyPath": "Copy path",
+  "rpBrowserURLPlaceholder": "Enter URL (e.g. http://localhost:3000)…",
+  "rpBrowserGo": "Go",
+  "rpBrowserOpenExternal": "Open in external browser",
+  "rpBrowserEmptyTitle": "Enter a local or web URL above to preview",
+  "rpDeviceSimulatorsTitle": "iOS Simulators",
+  "rpDeviceHostsTitle": "Connected Hosts",
+  "rpDeviceOpenSimulatorApp": "Open Simulator",
+  "rpDeviceBoot": "Boot",
+  "rpDeviceBooted": "Booted",
+  "rpDeviceShutdown": "Shut Down",
+  "rpDeviceEmptySimulators": "No available iOS Simulators detected via Xcode.",
+  "rpPROpenInGitHub": "Open on GitHub",
+  "rpPRStateOpen": "Open",
+  "rpPRStateMerged": "Merged",
+  "rpPRStateClosed": "Closed",
+  "rpPRStateDraft": "Draft",
+  "hostcapHostHeading": "This Mac's sharing",
+  "hostcapScreenRecording": "Screen recording",
+  "hostcapAccessibility": "Accessibility",
+  "hostcapGranted": "Granted",
+  "hostcapDenied": "Not allowed",
+  "hostcapNotGranted": "Not granted yet",
+  "hostcapUnsupported": "Unavailable in this build",
+  "hostcapAuthorize": "Authorize",
+  "hostcapGuide": "Open Settings",
+  "hostcapOpenSettings": "Open Settings",
+  "hostcapSharing": "Remote sharing",
+  "hostcapNotSharing": "Not sharing",
+  "hostcapSharingActive": "Sharing now",
+  "hostcapNeedsRestart": "Restart Kong Server to finish the change",
+  "hostcapStopSharing": "Stop sharing",
+  "hostcapPairDesktop": "Desktop device",
+  "hostcapPairDesktopDetail": "Pair a Mac, iPad or iPhone for screen viewing and control.",
+  "hostcapPairDesktopAction": "Pair",
+  "hostcapAllowView": "View",
+  "hostcapAllowControl": "Control"
 }

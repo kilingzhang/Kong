@@ -104,7 +104,11 @@ func (a *app) renderAgentOrchestratorSoftGateBanner(
 	if sv == nil || strings.TrimSpace(sv.orchestratorSoftGateNotice) == "" {
 		return
 	}
-	notice := strings.TrimSpace(sv.orchestratorSoftGateNotice)
+	// Avoid duplicating the same soft-gate warning when the dedicated Orchestrator split pane is open.
+	if a.findOrchestratorBlockInWindow(a.ensureLayout().activeWindow(), sess.ID) != nil {
+		return
+	}
+	notice := humanizeOrchestratorSoftGateNotice(tx, sv.orchestratorSoftGateNotice)
 	if notice == "" {
 		notice = tx.SchedOrcSoftGateBanner()
 	}

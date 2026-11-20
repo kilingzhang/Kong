@@ -347,7 +347,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
 	sv.orchestrator.Phase = "execute"
 	sv.orchestrator.InvocationsSinceHandoff = 4
-	sv.orchestrator.ActivePlan = "1. Unify Screen Recording and Accessibility checks in kongd.\n2. Expose live permission status via RPC.\n3. Verify with headless tests and cua-pool."
+	sv.orchestrator.ActivePlan = "# Implementation Plan\n\n## 1. Host Permission Probe\n- Unify **Screen Recording** and **Accessibility** checks in `internal/kongd/hostcap.go`.\n- Expose live permission status via `hostcap.status` RPC.\n\n## 2. Verification\n1. Run headless `go test`.\n2. Verify in isolated `cua-pool` macOS VM."
 	sv.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
 	sv.schedulerEvents = []agentsvc.SchedulerEventMeta{
 		{

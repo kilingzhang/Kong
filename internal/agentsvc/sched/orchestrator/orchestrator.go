@@ -354,10 +354,11 @@ func (m *Module) Enable(s *agentsvc.Session, plannerSlot, executorSlot string) e
 		m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
 			Module:      ModuleID,
 			EventKind:   EventKindEnabled,
+			ReasonCode:  "enabled",
 			ToPhase:     PhasePlan,
-			ToSlot:      planner,
+			FromSlot:    planner,
+			ToSlot:      executor,
 			Title:       "Orchestrator enabled",
-			Detail:      fmt.Sprintf("Planner slot %q <-> Executor slot %q", planner, executor),
 			CreatedAtMs: m.now().UnixMilli(),
 		})
 	}
@@ -399,9 +400,9 @@ func (m *Module) Disable(s *agentsvc.Session) error {
 		m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
 			Module:      ModuleID,
 			EventKind:   EventKindDisabled,
+			ReasonCode:  "disabled",
 			FromPhase:   prevPhase,
 			Title:       "Orchestrator disabled",
-			Detail:      "Restored single-model UserSelection without modifying session history.",
 			CreatedAtMs: m.now().UnixMilli(),
 		})
 	}
@@ -800,10 +801,12 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 			m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
 				Module:       ModuleID,
 				EventKind:    EventKindTwoFailureEscalation,
+				ReasonCode:   "two_failures",
 				FromPhase:    PhaseExecute,
 				ToPhase:      PhasePlanReview,
 				FromSlot:     slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor),
 				ToSlot:       slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner),
+				FailureCount: updatedFailures,
 				Title:        "Two consecutive command failures: planner handback required",
 				Detail:       twoFailureDetail,
 				TargetTurnID: step.TurnID,
@@ -819,12 +822,13 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 			m.host.EmitSchedulerEvent(s.ID, agentsvc.SchedulerEventMeta{
 				Module:       ModuleID,
 				EventKind:    EventKindSoftGate,
+				ReasonCode:   "review_cadence",
 				FromPhase:    PhaseExecute,
-				ToPhase:      PhasePlanReview,
 				FromSlot:     slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor),
 				ToSlot:       slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner),
-				Title:        "[plan review due] Review cadence reached",
-				Detail:       cadenceNotice,
+				StepCount:    newInvocationsCount,
+				StepCadence:  m.reviewCadence,
+				Title:        "Plan review check-in reached",
 				TargetTurnID: step.TurnID,
 				CreatedAtMs:  m.now().UnixMilli(),
 			})
@@ -1047,6 +1051,7 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText st
 	ev := agentsvc.SchedulerEventMeta{
 		Module:       ModuleID,
 		EventKind:    EventKindPhaseHandoff,
+		ReasonCode:   "plan_to_execute",
 		FromPhase:    fromPhase,
 		ToPhase:      PhaseExecute,
 		FromSlot:     plannerSlot,
@@ -1128,6 +1133,7 @@ func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason string, outc
 	ev := agentsvc.SchedulerEventMeta{
 		Module:       ModuleID,
 		EventKind:    EventKindPhaseHandoff,
+		ReasonCode:   "execute_to_review",
 		FromPhase:    PhaseExecute,
 		ToPhase:      PhasePlanReview,
 		FromSlot:     execSlot,
@@ -1174,13 +1180,21 @@ func (m *Module) engageSoftGate(sessionID string, reason SoftGateReason, notice,
 			gw.NotifyToolsChanged(sessionID)
 		}
 		if m.host != nil {
+			reasonCode := "review_cadence"
+			switch reason {
+			case SoftGateForceReview:
+				reasonCode = "manual_review"
+			case SoftGateUserInterjection:
+				reasonCode = "user_interjection"
+			case SoftGateTwoFailures:
+				reasonCode = "two_failures"
+			}
 			m.host.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
 				Module:       ModuleID,
 				EventKind:    EventKindSoftGate,
+				ReasonCode:   reasonCode,
 				FromPhase:    PhaseExecute,
-				ToPhase:      PhasePlanReview,
 				Title:        eventTitle,
-				Detail:       notice,
 				TargetTurnID: turnID,
 				CreatedAtMs:  m.now().UnixMilli(),
 			})
