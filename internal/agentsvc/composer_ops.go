@@ -521,6 +521,22 @@ func buildTurnInputs(prompt string, media []MediaInput, skills []SkillInput, men
 	return inputs
 }
 
+// orchestratorExecuteSteerDirective wraps a mid-execution user steer prompt with an immediate
+// handback instruction on the wire so the running Executor stops working on the superseded plan
+// and hands back via orc_enter_plan_mode, while keeping UI bubbles clean (opts.Prompt unchanged).
+func orchestratorExecuteSteerDirective(sess Session, userPrompt string) string {
+	orc := sess.Schedulers.Orchestrator
+	if orc == nil || !orc.Enabled || !strings.EqualFold(strings.TrimSpace(orc.Phase), "execute") {
+		return userPrompt
+	}
+	if sess.Schedulers.Swarm != nil && sess.Schedulers.Swarm.CoordinatorPassthrough {
+		return userPrompt
+	}
+	return schedulerContextOpenTag + "\n" +
+		"[plan review due] The user sent a mid-execution follow-up below. Stop making further edits or running new test batches against the old plan; summarize completed work, checks run, and call orc_enter_plan_mode immediately so planner can address the user's message.\n" +
+		schedulerContextCloseTag + "\n\n" + userPrompt
+}
+
 // SteerTurn injects a steering message into an active turn or seamlessly falls back to starting a new turn.
 func (s *Service) SteerTurn(ctx context.Context, opts StartTurnOptions) (Session, string, error) {
 	sess, turnID, _, err := s.SteerTurnDetailed(ctx, opts)
@@ -564,7 +580,8 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 
 	cleanMedia = s.prepareSessionMediaForSend(sess.ID, cleanMedia)
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
-	inputs := buildTurnInputs(opts.Prompt, cleanMedia, cleanSkills, cleanMentions)
+	wirePrompt := orchestratorExecuteSteerDirective(sess, opts.Prompt)
+	inputs := buildTurnInputs(wirePrompt, cleanMedia, cleanSkills, cleanMentions)
 	clientMsgID := newID("steer")
 
 	// Pre-register the steer marker BEFORE calling Turn.Steer so item/started notifications

@@ -1707,7 +1707,7 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 	req := ProviderTurnRequest{
 		SessionID:   sess.ID,
 		TurnIDHint:  expectedTurnID,
-		Prompt:      opts.Prompt,
+		Prompt:      orchestratorExecuteSteerDirective(sess, opts.Prompt),
 		Model:       firstNonEmptyString(opts.Model, model),
 		Effort:      firstNonEmptyString(opts.ReasoningEffort, effort),
 		ServiceTier: firstNonEmptyString(opts.ServiceTier, serviceTier),

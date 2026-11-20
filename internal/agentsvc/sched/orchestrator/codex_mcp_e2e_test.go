@@ -811,3 +811,137 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 	}
 	mu.Unlock()
 }
+
+// TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean verifies that steering
+// during Orchestrator execute phase injects an immediate [plan review due] / orc_enter_plan_mode
+// directive on the wire so the Executor stops working on the superseded plan, while keeping the
+// user-visible UI steer item clean.
+func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu             sync.Mutex
+		steeredWire    string
+		steeredUIItems []agentsvc.TurnItem
+		tr             *fakeCodexTransport
+		turnStarted    = make(chan struct{})
+		releaseTurn    = make(chan struct{})
+	)
+	tr = &fakeCodexTransport{}
+	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"thread": map[string]any{
+					"id": "codex-steer-1", "projectId": "p1", "sessionId": "s1",
+					"preview": "", "ephemeral": false, "modelProvider": "openai",
+					"createdAt": 1, "updatedAt": 1, "status": map[string]any{"type": "idle"},
+					"cwd": repoDir, "cliVersion": "0.170.0", "source": "appServer", "turns": []any{},
+				},
+				"approvalPolicy": "never", "approvalsReviewer": "user", "cwd": repoDir,
+				"model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-exec-1", "status": "inProgress", "items": []any{}}})
+			close(turnStarted)
+			go func() {
+				<-releaseTurn
+				tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+					"threadId": "codex-steer-1",
+					"turn":     map[string]any{"id": "turn-exec-1", "status": "completed", "durationMs": 10, "items": []any{}},
+				})
+			}()
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/steer":
+			rawBytes, _ := req.Params.MarshalJSON()
+			mu.Lock()
+			steeredWire = string(rawBytes)
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{"turnId": "turn-exec-1"})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		default:
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		}
+	}
+
+	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		Version:  "test",
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/opt/homebrew/bin/codex", nil
+		},
+		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Item != nil && ev.Item.Kind == "user" && ev.Item.Phase == "steer" {
+				mu.Lock()
+				steeredUIItems = append(steeredUIItems, *ev.Item)
+				mu.Unlock()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		close(releaseTurn)
+		_ = svc.Close()
+	}()
+
+	proj, _, err := svc.AddProject("Kong", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "SteerOrch", "gpt-5.4", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := orchestrator.New(svc)
+	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
+	hc.Register(mgr)
+	svc.SetHookChain(hc)
+	svc.RegisterUserInterjectionHandler(mgr.NotifyUserInterjection)
+
+	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateSession(sess.ID, func(st *agentsvc.Session) {
+		st.Schedulers.Orchestrator.Phase = orchestrator.PhaseExecute
+		st.Schedulers.Orchestrator.ActivePlan = "Keep both buttons"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := svc.StartTurn(context.Background(), sess.ID, "Execute plan", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	<-turnStarted
+
+	userFollowUp := "这里需要两个按钮吗 只要一个 授权 就够了吧"
+	if _, _, steered, err := svc.SteerTurnDetailed(context.Background(), agentsvc.StartTurnOptions{
+		SessionID: sess.ID,
+		Prompt:    userFollowUp,
+	}); err != nil || !steered {
+		t.Fatalf("expected active turn steer to succeed, steered=%v err=%v", steered, err)
+	}
+
+	mu.Lock()
+	gotWire := steeredWire
+	gotItems := append([]agentsvc.TurnItem(nil), steeredUIItems...)
+	mu.Unlock()
+
+	if !strings.Contains(gotWire, orchestrator.PlanReviewDueMarker) || !strings.Contains(gotWire, orchestrator.ToolEnterPlanMode) {
+		t.Fatalf("expected wire steer input to include [plan review due] and orc_enter_plan_mode directive, got %s", gotWire)
+	}
+	if !strings.Contains(gotWire, userFollowUp) {
+		t.Fatalf("expected wire steer input to include user's follow-up, got %s", gotWire)
+	}
+	if len(gotItems) != 1 || gotItems[0].Text != userFollowUp {
+		t.Fatalf("expected UI steer item text to remain clean user prompt %q, got %+v", userFollowUp, gotItems)
+	}
+}
