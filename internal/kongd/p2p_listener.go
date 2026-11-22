@@ -4,63 +4,28 @@ package kongd
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
-	"strconv"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/quic-go/quic-go"
-
+	"kong/internal/irohp2p"
 	"kong/internal/kongd/p2p"
 )
 
 const (
 	p2pProbeCacheTTL          = 20 * time.Second
-	p2pMaxConcurrentQUICConns = 32
-	p2pHandshakeBurst         = 12
-	p2pHandshakeRefillPerSec  = 4
+	p2pMaxConcurrentIrohConns = 32
 )
 
-// p2pRateLimiter is a lightweight token-bucket limiter that engages QUIC Retry
-// address validation under scan/flood bursts without any background goroutines.
-type p2pRateLimiter struct {
-	mu     sync.Mutex
-	tokens float64
-	last   time.Time
-}
-
-func newP2PRateLimiter() *p2pRateLimiter {
-	return &p2pRateLimiter{
-		tokens: p2pHandshakeBurst,
-		last:   time.Now(),
-	}
-}
-
-// Allow reports whether a new unvalidated QUIC handshake fits inside the burst budget.
-// When it returns false, quic.Transport.VerifySourceAddress enforces RFC 9000 Retry validation.
-func (l *p2pRateLimiter) Allow(now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !l.last.IsZero() && now.After(l.last) {
-		l.tokens += now.Sub(l.last).Seconds() * p2pHandshakeRefillPerSec
-		if l.tokens > p2pHandshakeBurst {
-			l.tokens = p2pHandshakeBurst
-		}
-	}
-	l.last = now
-	if l.tokens < 1 {
-		return false
-	}
-	l.tokens--
-	return true
-}
-
-// streamListener feeds accepted QUIC streams (and optionally relayed TLS connections)
+// streamListener feeds accepted Iroh streams (and optionally relayed TLS connections)
 // into a standard net/http.Server serving Kong's remoteServeHandler.
 type streamListener struct {
 	addr   net.Addr
@@ -110,27 +75,29 @@ func (l *streamListener) Addr() net.Addr {
 	return &net.UDPAddr{IP: net.IPv4zero, Port: 0}
 }
 
-// p2pListenerService manages Kong's UDP + QUIC P2P listener, STUN/NAT discovery,
-// router NAT-PMP/UPnP port mapping, and authenticated UDP hole punching.
+// p2pListenerService manages Kong's Iroh hybrid P2P listener and optional
+// kong-relay TLS stream termination.
 type p2pListenerService struct {
 	owner *Server
 	cert  tls.Certificate
 	fp    string
 
-	mu         sync.Mutex
-	demux      *p2p.DemuxPacketConn
-	punch      *p2p.PunchCoordinator
-	mapper     *p2p.PortMapper
-	transport  *quic.Transport
-	qListener  *quic.Listener
-	streamLn   *streamListener
-	httpServer *http.Server
-	port       int
-	lastProbe  p2p.ProbeResult
-	closed     bool
+	mu sync.Mutex
+
+	// Iroh hybrid P2P endpoint (Ed25519-authenticated QUIC + instant relay + automatic UDP hole punching).
+	irohEP               irohp2p.Endpoint
+	irohCancel           context.CancelFunc
+	irohInfo             irohp2p.EndpointInfo
+	irohCustomRelayURL   string
+	irohDisableDiscovery bool
+	irohStreamLn         *streamListener
+	irohHTTP             *http.Server
+
+	lastProbe p2p.ProbeResult
+	closed    bool
 
 	// relayStreamLn serves end-to-end TLS connections accepted over an optional kong-relay tunnel
-	// even if P2P UDP listening is toggled off.
+	// even if P2P listening is toggled off.
 	relayMu       sync.Mutex
 	relayStreamLn *streamListener
 	relayHTTP     *http.Server
@@ -138,17 +105,10 @@ type p2pListenerService struct {
 
 func newP2PListenerService(s *Server, cert tls.Certificate, fp string) *p2pListenerService {
 	return &p2pListenerService{
-		owner:  s,
-		cert:   cert,
-		fp:     fp,
-		mapper: p2p.NewPortMapper(),
+		owner: s,
+		cert:  cert,
+		fp:    fp,
 	}
-}
-
-func (p *p2pListenerService) Port() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.port
 }
 
 func (p *p2pListenerService) LastProbe() p2p.ProbeResult {
@@ -157,133 +117,194 @@ func (p *p2pListenerService) LastProbe() p2p.ProbeResult {
 	return p.lastProbe
 }
 
-// Reconcile starts or stops the UDP + QUIC P2P listener according to settings.
-func (p *p2pListenerService) Reconcile(wantP2P bool, preferredPort int) (int, error) {
+func (p *p2pListenerService) IrohInfo() irohp2p.EndpointInfo {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.closed {
-		return 0, nil
+	ep := p.irohEP
+	cached := p.irohInfo
+	p.mu.Unlock()
+	if ep != nil {
+		if live, err := ep.Info(); err == nil && live.EndpointID != "" {
+			p.mu.Lock()
+			p.irohInfo = live
+			p.mu.Unlock()
+			return live
+		}
 	}
-	if !wantP2P {
+	return cached
+}
+
+// NotifyNetworkChanged tells the running Iroh endpoint (if active) that OS network
+// interfaces changed so it immediately re-probes direct UDP and home relay paths.
+func (p *p2pListenerService) NotifyNetworkChanged() {
+	p.mu.Lock()
+	ep := p.irohEP
+	p.mu.Unlock()
+	if ep != nil {
+		_ = ep.NetworkChanged()
+	}
+}
+
+func loadOrCreateIrohSecretKey(serverDir string) (string, error) {
+	path := filepath.Join(serverDir, "iroh-secret.key")
+	if raw, err := os.ReadFile(path); err == nil {
+		trimmed := strings.ToLower(strings.TrimSpace(string(raw)))
+		if decoded, dErr := hex.DecodeString(trimmed); dErr == nil && len(decoded) == 32 {
+			return trimmed, nil
+		}
+	}
+	var key [32]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return "", err
+	}
+	encoded := hex.EncodeToString(key[:])
+	if err := os.MkdirAll(serverDir, 0700); err != nil {
+		return "", err
+	}
+	if err := writeFileAtomic(path, []byte(encoded+"\n"), 0600); err != nil {
+		return "", err
+	}
+	return encoded, nil
+}
+
+func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePublicDiscovery bool) {
+	trimmedRelay := strings.TrimSpace(customRelayURL)
+	if p.irohEP != nil {
+		if p.irohCustomRelayURL == trimmedRelay && p.irohDisableDiscovery == disablePublicDiscovery {
+			return
+		}
 		p.stopLocked()
-		return 0, nil
 	}
-	explicitAddr := strings.TrimSpace(p.owner.cfg.P2PListenAddr)
-	if isTestBinary() && explicitAddr == "" {
-		return p.port, nil
+	if isTestBinary() && !p.owner.cfg.IrohP2PEnabled {
+		return
 	}
-	if p.qListener != nil {
-		return p.port, nil
-	}
-
-	var pc net.PacketConn
-	var err error
-	if explicitAddr != "" {
-		pc, err = net.ListenPacket("udp", explicitAddr)
-	} else {
-		tryPorts := []int{}
-		if preferredPort > 0 {
-			tryPorts = append(tryPorts, preferredPort)
-		} else {
-			tryPorts = append(tryPorts, defaultDirectPort)
-		}
-		tryPorts = append(tryPorts, 0)
-		for _, port := range tryPorts {
-			pc, err = net.ListenPacket("udp", fmt.Sprintf(":%d", port))
-			if err == nil {
-				break
-			}
-		}
-	}
+	ep, err := irohp2p.NewEndpoint()
 	if err != nil {
-		return 0, err
+		if !errors.Is(err, errors.ErrUnsupported) {
+			p.owner.logger.Printf("iroh P2P unavailable: %v", err)
+		}
+		return
 	}
-
-	udpAddr, _ := pc.LocalAddr().(*net.UDPAddr)
-	port := 0
-	if udpAddr != nil {
-		port = udpAddr.Port
-	}
-
-	demux := p2p.NewDemuxPacketConn(pc)
-	punchCoord := p2p.NewPunchCoordinator(demux)
-	limiter := newP2PRateLimiter()
-	tr := &quic.Transport{
-		Conn: demux.QUICConn(),
-		VerifySourceAddress: func(_ net.Addr) bool {
-			return !limiter.Allow(time.Now())
-		},
-	}
-	tlsCfg := &tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{p.cert},
-		NextProtos:   []string{p2p.ALPN},
-	}
-	qCfg := &quic.Config{
-		KeepAlivePeriod: 15 * time.Second,
-		MaxIdleTimeout:  60 * time.Second,
-	}
-	qLn, err := tr.Listen(tlsCfg, qCfg)
+	secretHex, err := loadOrCreateIrohSecretKey(p.owner.cfg.ServerDir())
 	if err != nil {
-		_ = tr.Close()
-		_ = demux.Close()
-		return 0, err
+		_ = ep.Close()
+		p.owner.logger.Printf("iroh secret key: %v", err)
+		return
+	}
+	startCtx, cancelStart := context.WithTimeout(context.Background(), 8*time.Second)
+	info, err := ep.Start(startCtx, irohp2p.EndpointConfig{
+		SecretKeyHex:         secretHex,
+		ALPN:                 p2p.ALPN,
+		RelayURL:             trimmedRelay,
+		DisableDefaultRelays: p.owner.cfg.IrohDisableDefaultRelay,
+		DisableDiscovery:     p.owner.cfg.IrohDisableDiscovery || disablePublicDiscovery,
+	})
+	cancelStart()
+	if err != nil {
+		_ = ep.Close()
+		p.owner.logger.Printf("start iroh P2P endpoint: %v", err)
+		return
 	}
 
-	streamLn := newStreamListener(pc.LocalAddr())
+	acceptCtx, acceptCancel := context.WithCancel(context.Background())
+	streamLn := newStreamListener(&net.UDPAddr{IP: net.IPv4zero, Port: 0})
 	httpSrv := &http.Server{
 		Handler:           p.owner.remoteServeHandler(p.owner.authorizeP2PRequest),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			if sc, ok := c.(*irohStreamConn); ok && sc.hub != nil {
+				return withIrohDatagramHub(ctx, sc.hub)
+			}
+			return ctx
+		},
 	}
 
-	p.demux = demux
-	p.punch = punchCoord
-	p.transport = tr
-	p.qListener = qLn
-	p.streamLn = streamLn
-	p.httpServer = httpSrv
-	p.port = port
+	p.irohEP = ep
+	p.irohCancel = acceptCancel
+	p.irohInfo = info
+	p.irohCustomRelayURL = trimmedRelay
+	p.irohDisableDiscovery = disablePublicDiscovery
+	p.irohStreamLn = streamLn
+	p.irohHTTP = httpSrv
 
 	go func() {
 		if sErr := httpSrv.Serve(streamLn); sErr != nil && !errors.Is(sErr, http.ErrServerClosed) && !errors.Is(sErr, net.ErrClosed) {
-			p.owner.logger.Printf("p2p QUIC HTTP server error: %v", sErr)
+			p.owner.logger.Printf("iroh P2P HTTP server error: %v", sErr)
 		}
 	}()
-	go p.acceptQUICLoop(qLn, streamLn)
-	return port, nil
+	go p.acceptIrohLoop(acceptCtx, ep, info.EndpointID, streamLn)
+
+	if !p.owner.cfg.IrohDisableDefaultRelay || trimmedRelay != "" {
+		go func() {
+			onlineCtx, cancelOnline := context.WithTimeout(acceptCtx, 12*time.Second)
+			defer cancelOnline()
+			if onlineInfo, oErr := ep.WaitOnline(onlineCtx); oErr == nil && onlineInfo.EndpointID != "" {
+				p.mu.Lock()
+				same := p.irohEP == ep
+				if same {
+					p.irohInfo = onlineInfo
+				}
+				p.mu.Unlock()
+				if same {
+					p.owner.applyIrohEndpointInfo(onlineInfo)
+				}
+			}
+		}()
+	}
 }
 
-func (p *p2pListenerService) acceptQUICLoop(qLn *quic.Listener, streamLn *streamListener) {
-	sem := make(chan struct{}, p2pMaxConcurrentQUICConns)
+func (p *p2pListenerService) acceptIrohLoop(ctx context.Context, ep irohp2p.Endpoint, localID string, streamLn *streamListener) {
+	sem := make(chan struct{}, p2pMaxConcurrentIrohConns)
 	for {
-		conn, err := qLn.Accept(context.Background())
+		conn, err := ep.Accept(ctx)
 		if err != nil {
 			return
 		}
 		select {
 		case sem <- struct{}{}:
 		default:
-			_ = conn.CloseWithError(0x01, "too many concurrent P2P connections")
+			_ = conn.Close()
 			continue
 		}
-		go func(qc *quic.Conn) {
+		go func(c irohp2p.Conn) {
+			hub := newIrohDatagramHub(c)
 			defer func() {
 				<-sem
-				_ = qc.CloseWithError(0, "")
+				hub.Close()
+				_ = c.Close()
 			}()
+			ci, _ := c.Info()
+			remoteID := ci.RemoteID
 			for {
-				stream, sErr := qc.AcceptStream(qc.Context())
+				st, sErr := c.AcceptStream(ctx)
 				if sErr != nil {
 					return
 				}
-				sc := p2p.NewStreamConn(stream, qc.LocalAddr(), qc.RemoteAddr())
+				sc := &irohStreamConn{
+					Conn: irohp2p.NewStreamConn(st, localID, remoteID),
+					hub:  hub,
+				}
 				if !streamLn.Push(sc) {
 					return
 				}
 			}
 		}(conn)
 	}
+}
+
+// Reconcile starts, stops, or updates Kong's Iroh hybrid P2P listener according to settings.
+func (p *p2pListenerService) Reconcile(wantP2P bool, customRelayURL string, disablePublicDiscovery bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil
+	}
+	if !wantP2P {
+		p.stopLocked()
+		return nil
+	}
+	p.ensureIrohLocked(customRelayURL, disablePublicDiscovery)
+	return nil
 }
 
 // ServeRelayedConn terminates end-to-end TLS (using Kong's mesh-tls cert) over a raw
@@ -321,201 +342,83 @@ func (p *p2pListenerService) ServeRelayedConn(raw net.Conn) {
 	ln.Push(tlsConn)
 }
 
-// Probe performs an on-demand P2P probe (global IPv6, LAN IPv4, optional NAT-PMP/UPnP,
-// and multi-STUN NAT classification) without spawning background polling timers.
+// Probe refreshes the active Iroh endpoint's relay/direct status on demand.
 func (p *p2pListenerService) Probe(ctx context.Context, force bool) p2p.ProbeResult {
 	p.mu.Lock()
-	if p.closed || p.demux == nil || p.port <= 0 {
+	irohEP := p.irohEP
+	customRelay := p.irohCustomRelayURL
+	if p.closed || irohEP == nil {
 		p.mu.Unlock()
-		return p2p.ProbeResult{NATType: p2p.NATUnknown}
+		return p2p.ProbeResult{}
 	}
 	if !force && !p.lastProbe.ProbedAt.IsZero() && time.Since(p.lastProbe.ProbedAt) < p2pProbeCacheTTL {
 		cp := p.lastProbe
 		p.mu.Unlock()
 		return cp
 	}
-	demux := p.demux
-	port := p.port
-	mapper := p.mapper
 	p.mu.Unlock()
 
-	p.owner.mu.Lock()
-	var stunServers []string
-	if raw := strings.TrimSpace(p.owner.settings.STUNServers); raw != "" {
-		for _, part := range strings.Split(raw, ",") {
-			if s := strings.TrimSpace(part); s != "" {
-				stunServers = append(stunServers, s)
-			}
+	if force {
+		_ = irohEP.NetworkChanged()
+	}
+	info, err := irohEP.Info()
+	if err == nil && force && !info.RelayConnected && (!p.owner.cfg.IrohDisableDefaultRelay || customRelay != "") {
+		oCtx, oCancel := context.WithTimeout(ctx, 5*time.Second)
+		if onlineInfo, oErr := irohEP.WaitOnline(oCtx); oErr == nil {
+			info = onlineInfo
 		}
+		oCancel()
 	}
-	if len(stunServers) == 0 && len(p.owner.cfg.STUNServers) > 0 {
-		stunServers = append([]string(nil), p.owner.cfg.STUNServers...)
-	}
-	p.owner.mu.Unlock()
 
 	res := p2p.ProbeResult{
-		NATType:  p2p.NATUnknown,
-		ProbedAt: time.Now().UTC(),
-	}
-	seenCand := make(map[string]struct{})
-	addCand := func(kind, addr string, prio int) {
-		addr = strings.TrimSpace(addr)
-		if addr == "" {
-			return
-		}
-		key := kind + "|" + addr
-		if _, ok := seenCand[key]; ok {
-			return
-		}
-		seenCand[key] = struct{}{}
-		res.Candidates = append(res.Candidates, p2p.Candidate{Kind: kind, Addr: addr, Priority: prio})
-	}
-	seenPub := make(map[string]struct{})
-	addPub := func(ep string) {
-		if ep == "" {
-			return
-		}
-		if _, ok := seenPub[ep]; !ok {
-			seenPub[ep] = struct{}{}
-			res.PublicEndpoints = append(res.PublicEndpoints, ep)
-		}
-	}
-
-	// 1. Global IPv6 addresses (zero-NAT direct QUIC!)
-	if !isTestBinary() || strings.TrimSpace(p.owner.cfg.P2PListenAddr) == "" {
-		for _, ip6 := range p2p.EnumerateGlobalIPv6s() {
-			hp := net.JoinHostPort(ip6.String(), strconv.Itoa(port))
-			res.IPv6Addrs = append(res.IPv6Addrs, hp)
-			addCand("ipv6", hp, 120)
-			addPub("quic://" + hp)
-		}
-	}
-
-	// 2. Router NAT-PMP / UPnP IGD port mapping (strict 1.5s budget, skipped in tests)
-	if !isTestBinary() && mapper != nil {
-		if m, err := mapper.EnsureMapping(ctx, port); err == nil && m != nil {
-			if addr := m.Addr(); addr != "" {
-				res.UPnPAddr = addr
-				addCand("upnp", addr, 110)
-				addPub("quic://" + addr)
-			}
-		}
-	}
-
-	// 3. Multi-STUN NAT classification over the shared UDP socket
-	if !isTestBinary() || len(stunServers) > 0 {
-		natType, mapped, err := p2p.DiscoverNAT(ctx, demux, stunServers)
-		if err == nil && mapped != nil {
-			res.NATType = natType
-			res.PublicAddr = mapped.String()
-			addCand("srflx", mapped.String(), 80)
-			if natType == p2p.NATPublic {
-				addPub("quic://" + mapped.String())
-			}
-		}
-	}
-
-	// If UPnP succeeded and STUN failed or reported cone, treat reachability as public-capable.
-	if res.UPnPAddr != "" && (res.NATType == p2p.NATUnknown || res.NATType == p2p.NATCone) {
-		res.NATType = p2p.NATPublic
-	}
-
-	// 4. Local bound address / LAN candidates (helpful for hairpin / test loopback / multi-VLAN)
-	if localUDP, ok := demux.LocalAddr().(*net.UDPAddr); ok && localUDP.IP != nil && !localUDP.IP.IsUnspecified() {
-		addCand("lan", localUDP.String(), 60)
-	}
-	for _, ip4 := range p2p.EnumeratePrivateLANIPv4s() {
-		addCand("lan", net.JoinHostPort(ip4.String(), strconv.Itoa(port)), 50)
+		IrohEndpointID: info.EndpointID,
+		IrohRelayURL:   info.RelayURL,
+		RelayConnected: info.RelayConnected,
+		RelayError:     strings.TrimSpace(info.RelayError),
+		DirectAddrs:    append([]string(nil), info.DirectAddrs...),
+		ProbedAt:       time.Now().UTC(),
 	}
 
 	p.mu.Lock()
+	if p.irohEP == irohEP && info.EndpointID != "" {
+		p.irohInfo = info
+	}
 	p.lastProbe = res
 	p.mu.Unlock()
 
-	p.owner.applyP2PProbeResult(res)
+	if info.EndpointID != "" {
+		p.owner.applyIrohEndpointInfo(info)
+	}
 	return res
 }
 
-// AcceptOffer validates a peer's PunchOffer against an active paired bearer token,
-// fires bounded asynchronous UDP hole-punching packets toward the peer's candidates,
-// and returns a signed PunchAnswer immediately so the caller can publish it via iCloud.
-func (p *p2pListenerService) AcceptOffer(ctx context.Context, offer p2p.PunchOffer, punchToken string) (p2p.PunchAnswer, error) {
-	if strings.TrimSpace(punchToken) == "" {
-		return p2p.PunchAnswer{}, errors.New("missing punch token")
-	}
-	if p.owner.pairing == nil || p.owner.pairing.authenticate(punchToken) == "" {
-		return p2p.PunchAnswer{}, errors.New("invalid or revoked punch token")
-	}
-	key := p2p.DerivePunchKey(punchToken)
-	if !p2p.VerifyOffer(offer, key, time.Now()) {
-		return p2p.PunchAnswer{}, errors.New("punch offer HMAC invalid or expired")
-	}
-	if strings.TrimSpace(offer.TargetHostID) != "" && strings.TrimSpace(offer.TargetHostID) != p.owner.hostID {
-		return p2p.PunchAnswer{}, errors.New("punch offer target host mismatch")
-	}
-
-	p.mu.Lock()
-	pc := p.punch
-	p.mu.Unlock()
-	if pc == nil {
-		return p2p.PunchAnswer{}, errors.New("P2P listener is disabled")
-	}
-
-	probe := p.Probe(ctx, false)
-	ans := p2p.PunchAnswer{
-		SessionID:  offer.SessionID,
-		FromHostID: p.owner.hostID,
-		NATType:    probe.NATType,
-		Candidates: probe.Candidates,
-		SentAtUnix: time.Now().Unix(),
-	}
-	ans.HMAC = p2p.SignAnswer(ans, key)
-
-	// Start bounded asynchronous hole punching (max 10s) right away so our NAT opens
-	// before the peer even finishes receiving our PunchAnswer!
-	go func() {
-		punchCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, _ = pc.Punch(punchCtx, offer.SessionID, key, offer.Candidates, probe.NATType, offer.NATType)
-	}()
-
-	return ans, nil
-}
-
 func (p *p2pListenerService) stopLocked() {
-	if p.httpServer != nil {
-		_ = p.httpServer.Close()
-		p.httpServer = nil
+	if p.irohCancel != nil {
+		p.irohCancel()
+		p.irohCancel = nil
 	}
-	if p.streamLn != nil {
-		_ = p.streamLn.Close()
-		p.streamLn = nil
+	if p.irohHTTP != nil {
+		_ = p.irohHTTP.Close()
+		p.irohHTTP = nil
 	}
-	if p.qListener != nil {
-		_ = p.qListener.Close()
-		p.qListener = nil
+	if p.irohStreamLn != nil {
+		_ = p.irohStreamLn.Close()
+		p.irohStreamLn = nil
 	}
-	if p.transport != nil {
-		_ = p.transport.Close()
-		p.transport = nil
+	if p.irohEP != nil {
+		_ = p.irohEP.Close()
+		p.irohEP = nil
 	}
-	if p.demux != nil {
-		_ = p.demux.Close()
-		p.demux = nil
-	}
-	p.punch = nil
-	p.port = 0
+	p.irohInfo = irohp2p.EndpointInfo{}
+	p.irohCustomRelayURL = ""
+	p.irohDisableDiscovery = false
 }
 
 func (p *p2pListenerService) Close() {
 	p.mu.Lock()
 	p.closed = true
 	p.stopLocked()
-	mapper := p.mapper
 	p.mu.Unlock()
-	if mapper != nil {
-		mapper.Close()
-	}
 
 	p.relayMu.Lock()
 	if p.relayHTTP != nil {
@@ -551,15 +454,36 @@ func (s *Server) authorizeRelayRequest(r *http.Request) (Principal, error) {
 	}, nil
 }
 
-func (s *Server) applyP2PProbeResult(res p2p.ProbeResult) {
+func (s *Server) applyIrohEndpointInfo(info irohp2p.EndpointInfo) {
 	s.mu.Lock()
+	if !s.network.P2PEnabled {
+		s.mu.Unlock()
+		return
+	}
 	next := s.network
-	next.NATType = string(res.NATType)
-	next.PublicAddresses = append([]string(nil), res.PublicEndpoints...)
-	changed := next.NATType != s.network.NATType || strings.Join(next.PublicAddresses, ",") != strings.Join(s.network.PublicAddresses, ",")
+	if info.EndpointID != "" {
+		next.IrohEndpointID = info.EndpointID
+		if ep := FormatIrohP2PEndpoint(info.EndpointID); ep != "" {
+			next.P2PAddresses = []string{ep}
+		}
+	}
+	if info.RelayURL != "" {
+		next.IrohRelayURL = info.RelayURL
+	}
+	next.IrohRelayConnected = info.RelayConnected
+	next.IrohRelayError = strings.TrimSpace(info.RelayError)
+	changed := next.IrohEndpointID != s.network.IrohEndpointID ||
+		next.IrohRelayURL != s.network.IrohRelayURL ||
+		next.IrohRelayConnected != s.network.IrohRelayConnected ||
+		next.IrohRelayError != s.network.IrohRelayError ||
+		strings.Join(next.P2PAddresses, ",") != strings.Join(s.network.P2PAddresses, ",")
 	s.network = next
 	if changed {
 		s.broadcastAllLocked("network_changed", nil)
 	}
+	registrar := s.meshRegistrar
 	s.mu.Unlock()
+	if changed && registrar != nil {
+		registrar.wakeNow()
+	}
 }

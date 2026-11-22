@@ -168,16 +168,16 @@ func (a *app) sidebarEdgeColor(dark bool, p uiPalette) (ui.Color, float32) {
 	if a.material == 0 {
 		if dark {
 			if a.prefs.Interface.Tint {
-				return p.Text.Alpha(.13), 1
+				return p.Text.Alpha(.12), 1
 			}
-			return ui.RGBA(255, 255, 255, .13), 1
+			return ui.RGBA(255, 255, 255, .10), 1
 		}
 		if a.prefs.Interface.Tint {
-			return p.Text.Alpha(.045), 1
+			return p.Text.Alpha(.085), 1
 		}
-		return ui.RGBA(0, 0, 0, .04), 1
+		return ui.RGBA(0, 0, 0, .085), 1
 	}
-	return p.Border, .5
+	return p.Border, 1
 }
 
 // mainSurfaces picks the surface ladder for the active interface style.
@@ -478,10 +478,10 @@ func selectionCapsule(dark bool) ui.LinearGradient {
 		}}
 	}
 	return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: ui.RGBA(255, 255, 255, .72), At: 0},
-		{Color: ui.RGBA(255, 255, 255, .58), At: .20},
-		{Color: ui.RGBA(255, 255, 255, .64), At: .80},
-		{Color: ui.RGBA(255, 255, 255, .86), At: 1},
+		{Color: ui.RGBA(255, 255, 255, .86), At: 0},
+		{Color: ui.RGBA(255, 255, 255, .82), At: .25},
+		{Color: ui.RGBA(255, 255, 255, .88), At: .80},
+		{Color: ui.RGBA(255, 255, 255, .96), At: 1},
 	}}
 }
 
@@ -498,8 +498,8 @@ func selectionRim(dark bool) ui.LinearGradient {
 		}}
 	}
 	return ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: ui.Hex("#d4d4d6"), At: 0},
-		{Color: ui.Hex("#d4d4d6"), At: 1},
+		{Color: ui.RGBA(15, 18, 30, .10), At: 0},
+		{Color: ui.RGBA(15, 18, 30, .10), At: 1},
 	}}
 }
 

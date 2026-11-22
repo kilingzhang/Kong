@@ -47,6 +47,7 @@ func TestSidebarTimeUnitsRenderLatinInChinese(t *testing.T) {
 		}
 	}
 	env.a.applyAgentIndex(snap)
+	env.a.agent.olderExpanded = true
 	env.tt.Frame()
 	for _, want := range []string{"5m", "7h", "3d"} {
 		if !env.tt.HasText(want) {

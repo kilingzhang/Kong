@@ -129,17 +129,17 @@ func TestTypographySettingsUIAndSubpageFlow(t *testing.T) {
 	click(t, tt, "Search Settings")
 	tt.Type("字体")
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Interface"); !ok {
-		t.Fatal("Chinese search keyword '字体' did not match Interface in English UI")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Workspace & Layout"); !ok {
+		t.Fatal("Chinese search keyword '字体' did not match Workspace & Layout in English UI")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Themes"); ok {
-		t.Fatal("Chinese search keyword '字体' unexpectedly matched Themes")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Appearance & Themes"); ok {
+		t.Fatal("Chinese search keyword '字体' unexpectedly matched Appearance & Themes")
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("排版")
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Interface"); !ok {
-		t.Fatal("Chinese search keyword '排版' did not match Interface")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Workspace & Layout"); !ok {
+		t.Fatal("Chinese search keyword '排版' did not match Workspace & Layout")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleTab, "Terminal"); ok {
 		t.Fatal("Chinese search keyword '排版' unexpectedly matched Terminal")
@@ -147,8 +147,8 @@ func TestTypographySettingsUIAndSubpageFlow(t *testing.T) {
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("typography")
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Interface"); !ok {
-		t.Fatal("English search keyword 'typography' did not match Interface")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Workspace & Layout"); !ok {
+		t.Fatal("English search keyword 'typography' did not match Workspace & Layout")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleTab, "Terminal"); ok {
 		t.Fatal("English search keyword 'typography' unexpectedly matched Terminal")
@@ -157,27 +157,27 @@ func TestTypographySettingsUIAndSubpageFlow(t *testing.T) {
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
 
-	click(t, tt, "Interface")
+	click(t, tt, "Workspace & Layout")
 	tt.Frame()
 	if !tt.HasText("Typography") || !tt.HasText("Interface scale") || !tt.HasText("Text size") || !tt.HasText("Customize fonts & spacing") {
-		t.Fatalf("expected Typography section in Interface settings, texts=%v", tt.Texts())
-	}
-	panesBtn, ok := tt.Find("Customize panes")
-	if !ok {
-		t.Fatal("missing Customize panes")
+		t.Fatalf("expected Typography section in Workspace & Layout settings, texts=%v", tt.Texts())
 	}
 	typoBtn, ok := tt.Find("Customize fonts & spacing")
 	if !ok {
 		t.Fatal("missing Customize fonts & spacing")
 	}
+	tabsBtn, ok := tt.Find("Customize tabs")
+	if !ok {
+		t.Fatal("missing Customize tabs")
+	}
 	winHeader, ok := tt.Find("Window")
 	if !ok {
 		t.Fatal("missing Window heading")
 	}
-	if !(panesBtn.Y < typoBtn.Y && typoBtn.Y < winHeader.Y) {
-		t.Fatalf("Typography must sit between Panes and Window: panes=%.1f typo=%.1f window=%.1f", panesBtn.Y, typoBtn.Y, winHeader.Y)
+	if !(typoBtn.Y < tabsBtn.Y && tabsBtn.Y < winHeader.Y) {
+		t.Fatalf("Typography must sit above Tabs and Window: typo=%.1f tabs=%.1f window=%.1f", typoBtn.Y, tabsBtn.Y, winHeader.Y)
 	}
-	tt.Scroll(560, 400, 0, 320)
+	tt.Scroll(560, 400, 0, 640)
 	tt.Frame()
 	saveTypographyRenderArtifact(t, tt, "typography-interface-en")
 

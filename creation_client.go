@@ -19,8 +19,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
-	"kong/internal/kongd"
 	"kong/internal/creation"
+	"kong/internal/kongd"
 )
 
 func init() {
@@ -33,42 +33,43 @@ func init() {
 }
 
 type creationFrontendState struct {
-	status                 creation.StatusSnapshot
-	loaded                 bool
-	loading                bool
-	opening                bool
-	lastErr                string
-	applying               bool
-	applyErr               string
-	switchingToSlot        string
-	copiedExportID         string
-	copiedExportPath       string
-	copiedExportUntil      time.Time
-	copiedLogUntil         time.Time
-	ritualBurstAt          time.Time
+	status                  creation.StatusSnapshot
+	loaded                  bool
+	loading                 bool
+	statusReqSeq            uint64
+	opening                 bool
+	lastErr                 string
+	applying                bool
+	applyErr                string
+	switchingToSlot         string
+	copiedExportID          string
+	copiedExportPath        string
+	copiedExportUntil       time.Time
+	copiedLogUntil          time.Time
+	ritualBurstAt           time.Time
 	expandedDiffs           map[string]bool
 	expandedVersionIDs      map[string]bool
 	expandedCollectionItems map[string]bool
-	bannerLogExpanded      bool
-	pendingVersionName     string
-	pendingNameHandle      ui.Handle
-	savingCurrentOpen      bool
-	savingCurrentDraft     string
-	savingCurrentSlot      string
-	savingCurrentFocus     bool
-	savingNameHandle       ui.Handle
-	renamingVersionID      string
-	renamingDraft          string
-	renamingFocus          bool
-	renameHandle           ui.Handle
-	confirmDeleteVersionID string
-	pendingAdaptPrompt     string
-	bootFallbackReason     string
-	upgradedFromSlot       string
-	timelineScroll         ui.ScrollState
-	settingsScroll         ui.ScrollState
-	mainMu                 sync.Mutex
-	pendingMain            []func()
+	bannerLogExpanded       bool
+	pendingVersionName      string
+	pendingNameHandle       ui.Handle
+	savingCurrentOpen       bool
+	savingCurrentDraft      string
+	savingCurrentSlot       string
+	savingCurrentFocus      bool
+	savingNameHandle        ui.Handle
+	renamingVersionID       string
+	renamingDraft           string
+	renamingFocus           bool
+	renameHandle            ui.Handle
+	confirmDeleteVersionID  string
+	pendingAdaptPrompt      string
+	bootFallbackReason      string
+	upgradedFromSlot        string
+	timelineScroll          ui.ScrollState
+	settingsScroll          ui.ScrollState
+	mainMu                  sync.Mutex
+	pendingMain             []func()
 }
 
 func (a *app) runOnCreationMain(fn func()) {
@@ -372,6 +373,8 @@ func (a *app) handleCreationEvent(raw json.RawMessage) {
 		return
 	}
 	prev := a.creation.status
+	a.creation.statusReqSeq++
+	a.creation.loading = false
 	a.creation.status = snap
 	a.creation.loaded = true
 	a.creation.lastErr = ""
@@ -414,15 +417,17 @@ func (a *app) refreshCreationStatus() {
 		return
 	}
 	gen := a.server.gen
+	a.creation.statusReqSeq++
+	reqSeq := a.creation.statusReqSeq
 	payload := a.creationBundlePayload(true)
 	a.creation.loading = true
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var snap creation.StatusSnapshot
 		_, err := client.Call(ctx, "creation.status", payload, &snap)
 		a.runOnCreationMain(func() {
-			if a.server.gen != gen {
+			if a.server.gen != gen || a.creation.statusReqSeq != reqSeq {
 				return
 			}
 			a.creation.loading = false
@@ -480,9 +485,9 @@ func (a *app) openCreationSession(createNew bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		var out struct {
-			Project agentsvc.Project       `json:"project"`
-			Session agentsvc.Session       `json:"session"`
-			Index   agentsvc.IndexSnapshot `json:"index"`
+			Project agentsvc.Project        `json:"project"`
+			Session agentsvc.Session        `json:"session"`
+			Index   agentsvc.IndexSnapshot  `json:"index"`
 			Status  creation.StatusSnapshot `json:"status"`
 		}
 		_, err := client.Call(ctx, "creation.open_session", payload, &out)
@@ -532,12 +537,7 @@ func (a *app) hasCreationProject() bool {
 }
 
 func creationCategoryIndex() int {
-	for i, cat := range settingsCategories {
-		if cat.id == "creation" {
-			return i
-		}
-	}
-	return len(settingsCategories) - 1
+	return settingsCategoryIndex("advanced")
 }
 
 func (a *app) openCreativeWorkshop() {
@@ -568,7 +568,7 @@ func (a *app) callCreationSetupMethod(method string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Started bool                   `json:"started"`
+			Started bool                    `json:"started"`
 			Status  creation.StatusSnapshot `json:"status"`
 		}
 		_, err := client.Call(ctx, method, payload, &out)
@@ -611,7 +611,7 @@ func (a *app) triggerCreationBuild(featureID, title string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out struct {
-			Started bool                   `json:"started"`
+			Started bool                    `json:"started"`
 			Status  creation.StatusSnapshot `json:"status"`
 		}
 		payload := map[string]any{}
@@ -652,7 +652,7 @@ func (a *app) toggleCreationFeature(featureID string, enabled bool) {
 		defer cancel()
 		var out struct {
 			Feature     creation.FeaturePatch   `json:"feature"`
-			AllDisabled bool                   `json:"all_disabled"`
+			AllDisabled bool                    `json:"all_disabled"`
 			Status      creation.StatusSnapshot `json:"status"`
 		}
 		_, err := client.Call(ctx, "creation.feature.toggle", map[string]any{
@@ -726,7 +726,7 @@ func (a *app) adaptCreationMigration(featureID string, autoSend bool) {
 			Project agentsvc.Project       `json:"project"`
 			Session agentsvc.Session       `json:"session"`
 			Index   agentsvc.IndexSnapshot `json:"index"`
-			Feature creation.FeaturePatch   `json:"feature"`
+			Feature creation.FeaturePatch  `json:"feature"`
 			Prompt  string                 `json:"prompt"`
 		}
 		_, err := client.Call(ctx, "creation.migration.adapt", map[string]any{
@@ -1003,8 +1003,8 @@ func (a *app) developFromCreationVersion(versionID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var out struct {
-			Session agentsvc.Session       `json:"session"`
-			Index   agentsvc.IndexSnapshot `json:"index"`
+			Session agentsvc.Session        `json:"session"`
+			Index   agentsvc.IndexSnapshot  `json:"index"`
 			Status  creation.StatusSnapshot `json:"status"`
 		}
 		_, err := client.Call(ctx, "creation.version.checkout", payload, &out)
@@ -1078,9 +1078,9 @@ func (a *app) switchToSavedCreationVersion(v creation.SavedVersion) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var out struct {
-			ReadyForHotswap bool                   `json:"ready_for_hotswap"`
-			Rebuilding      bool                   `json:"rebuilding"`
-			VersionID       string                 `json:"version_id"`
+			ReadyForHotswap bool                    `json:"ready_for_hotswap"`
+			Rebuilding      bool                    `json:"rebuilding"`
+			VersionID       string                  `json:"version_id"`
 			Status          creation.StatusSnapshot `json:"status"`
 		}
 		_, err := client.Call(ctx, "creation.version.stage_activate", payload, &out)
@@ -1168,6 +1168,7 @@ func (a *app) switchCreationSlotWithVersion(targetSlot, buildID, versionID, reas
 		"--restore-snapshot=" + snapPath,
 	}
 	env := creationRespawnEnv(stateDir, targetSlot)
+	env = withMetalHUDLaunchEnv(env, false)
 
 	a.disconnectServerClient()
 	serverStopped := false
@@ -1207,6 +1208,78 @@ func (a *app) switchCreationSlotWithVersion(targetSlot, buildID, versionID, reas
 	return nil
 }
 
+// clientRelaunchPlan is the isolated client restart used by settings that
+// need a fresh process but must keep the running kongd and its sessions.
+type clientRelaunchPlan struct {
+	Reason       string
+	SnapshotPath string
+	HostBinary   string
+	Args         []string
+	Env          []string
+}
+
+var clientRelaunchHook func(plan clientRelaunchPlan) error
+
+// relaunchClientForSettings restarts only the UI client. It preserves the
+// current slot and leaves the background server and its running sessions
+// untouched so a layout change does not interrupt active work.
+func (a *app) relaunchClientForSettings(reason string) error {
+	stateDir := a.agentStateDir()
+	snapPath := creation.UISnapshotPath(stateDir)
+	if err := a.saveCreationUISnapshot(snapPath); err != nil {
+		return fmt.Errorf("save ui snapshot: %w", err)
+	}
+	meta := currentCreationBundleMeta(a)
+	args := []string{"--restore-snapshot=" + snapPath}
+	env := withMetalHUDLaunchEnv(clientRelaunchEnv(stateDir), false)
+	plan := clientRelaunchPlan{
+		Reason:       reason,
+		SnapshotPath: snapPath,
+		HostBinary:   meta.HostBinary,
+		Args:         args,
+		Env:          env,
+	}
+	if clientRelaunchHook != nil {
+		return clientRelaunchHook(plan)
+	}
+	if meta.HostBinary == "" {
+		return a.msgErrorNoBundleHost()
+	}
+	if err := spawnCreationRespawn(os.Getpid(), meta.HostBinary, args, env); err != nil {
+		return err
+	}
+	a.allowQuit = true
+	if a.runtimeReady {
+		mygo.App.Quit()
+	}
+	return nil
+}
+
+// clientRelaunchEnv preserves the current slot and state directory while
+// rebuilding the launch-only Metal HUD variables from the current preferences.
+func clientRelaunchEnv(stateDir string) []string {
+	drop := map[string]bool{
+		"KONG_BOOT_FALLBACK_REASON": true,
+		"KONG_UPGRADED_FROM_SLOT":   true,
+		"KONG_SERVER_BIN":           true,
+		"MTL_HUD_ENABLED":           true,
+		"MTL_HUD_DISABLE_MENU_BAR":  true,
+		"MTL_HUD_ELEMENTS":          true,
+	}
+	var env []string
+	for _, entry := range os.Environ() {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok || drop[k] {
+			continue
+		}
+		env = append(env, entry)
+	}
+	if strings.TrimSpace(os.Getenv("KONG_STATE_DIR")) == "" && stateDir != "" {
+		env = append(env, "KONG_STATE_DIR="+stateDir)
+	}
+	return env
+}
+
 func (a *app) msgErrorNoBundleHost() error {
 	return fmt.Errorf("%s", a.msg().CreationErrorNoBundleHost())
 }
@@ -1217,6 +1290,9 @@ func creationRespawnEnv(stateDir, targetSlot string) []string {
 		"KONG_BOOT_FALLBACK_REASON": true,
 		"KONG_UPGRADED_FROM_SLOT":   true,
 		"KONG_SERVER_BIN":           true,
+		"MTL_HUD_ENABLED":           true,
+		"MTL_HUD_DISABLE_MENU_BAR":  true,
+		"MTL_HUD_ELEMENTS":          true,
 	}
 	var env []string
 	for _, entry := range os.Environ() {
@@ -1372,6 +1448,8 @@ func (a *app) restoreCreationUISnapshot(path string) {
 			onDeleteBlock: func(blockID string) {
 				a.destroyFilePreviewPane(blockID)
 				a.destroyExplorerPane(blockID)
+				a.destroyGitChangesPane(blockID)
+				a.destroyRightPanelPane(blockID)
 				delete(a.agent.panes, blockID)
 			},
 		}

@@ -4,16 +4,32 @@ package agentsvc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 )
 
-const maxRecentCommandsPerSession = 12
+const (
+	maxRecentCommandsPerSession          = 12
+	maxPersistedSchedulerEventsPerSession = 128
+)
 
-var _ SchedulerHost = (*Service)(nil)
+type persistedSchedulerEvent struct {
+	ID     string             `json:"id"`
+	TurnID string             `json:"turn_id,omitempty"`
+	Meta   SchedulerEventMeta `json:"meta"`
+}
+
+var (
+	_ SchedulerHost     = (*Service)(nil)
+	_ InternalSteerHost = (*Service)(nil)
+)
 
 // ProfileRegistry returns the Service's ExecutionProfile registry.
 func (s *Service) ProfileRegistry() *ProfileRegistry {
@@ -341,13 +357,25 @@ func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, 
 	return unifiedDiff, recent, touchedFiles
 }
 
-// EmitSchedulerEvent broadcasts a live SchedulerEventMeta timeline update to session subscribers.
+// EmitSchedulerEvent broadcasts a live SchedulerEventMeta timeline update to session subscribers
+// and persists it per session so Goal/Orchestrator/Swarm milestone cards survive app & daemon restarts.
 func (s *Service) EmitSchedulerEvent(sessionID string, ev SchedulerEventMeta) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	cp := ev
+	if cp.CreatedAtMs <= 0 {
+		cp.CreatedAtMs = time.Now().UnixMilli()
+	}
+	if strings.TrimSpace(cp.TargetTurnID) == "" {
+		cp.TargetTurnID = s.activeTurn(sessionID)
+	}
 	itemID := newID("sched")
+	s.recordPersistedSchedulerEvent(sessionID, persistedSchedulerEvent{
+		ID:     itemID,
+		TurnID: cp.TargetTurnID,
+		Meta:   cp,
+	})
 	ti := TurnItem{
 		ID:             itemID,
 		Kind:           "scheduler_event",
@@ -355,6 +383,7 @@ func (s *Service) EmitSchedulerEvent(sessionID string, ev SchedulerEventMeta) {
 		Text:           cp.Title,
 		Output:         cp.Detail,
 		Status:         "completed",
+		StartedAtMs:    cp.CreatedAtMs,
 		CompletedAtMs:  cp.CreatedAtMs,
 		SchedulerEvent: &cp,
 	}
@@ -368,6 +397,270 @@ func (s *Service) EmitSchedulerEvent(sessionID string, ev SchedulerEventMeta) {
 		Item:           &ti,
 		SchedulerEvent: &cp,
 	})
+}
+
+func (s *Service) schedulerEventsDataPath(sessionID string) string {
+	if strings.TrimSpace(s.stateDir) == "" || strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	cleanKey := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, sessionID)
+	return filepath.Join(filepath.Clean(s.stateDir), "scheduler_events", cleanKey+".json")
+}
+
+func (s *Service) loadPersistedSchedulerEventsLocked(sessionID string) []persistedSchedulerEvent {
+	if cached, ok := s.schedEventsBySess[sessionID]; ok {
+		return cached
+	}
+	p := s.schedulerEventsDataPath(sessionID)
+	if p == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	var list []persistedSchedulerEvent
+	if json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	if s.schedEventsBySess == nil {
+		s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
+	}
+	s.schedEventsBySess[sessionID] = list
+	return list
+}
+
+func (s *Service) recordPersistedSchedulerEvent(sessionID string, rec persistedSchedulerEvent) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	s.schedEventsMu.Lock()
+	list := append([]persistedSchedulerEvent(nil), s.loadPersistedSchedulerEventsLocked(sessionID)...)
+	list = append(list, rec)
+	if len(list) > maxPersistedSchedulerEventsPerSession {
+		list = append([]persistedSchedulerEvent(nil), list[len(list)-maxPersistedSchedulerEventsPerSession:]...)
+	}
+	if s.schedEventsBySess == nil {
+		s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
+	}
+	s.schedEventsBySess[sessionID] = list
+	p := s.schedulerEventsDataPath(sessionID)
+	var raw []byte
+	if p != "" {
+		raw, _ = json.Marshal(list)
+	}
+	s.schedEventsMu.Unlock()
+	if p != "" && len(raw) > 0 {
+		_ = writeAtomicSecretFile(p, raw)
+	}
+}
+
+func (s *Service) loadPersistedSchedulerEvents(sessionID string) []persistedSchedulerEvent {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	s.schedEventsMu.Lock()
+	defer s.schedEventsMu.Unlock()
+	src := s.loadPersistedSchedulerEventsLocked(sessionID)
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]persistedSchedulerEvent, len(src))
+	copy(out, src)
+	return out
+}
+
+func (s *Service) deletePersistedSchedulerEvents(sessionID string) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	s.schedEventsMu.Lock()
+	delete(s.schedEventsBySess, sessionID)
+	p := s.schedulerEventsDataPath(sessionID)
+	s.schedEventsMu.Unlock()
+	if p != "" {
+		_ = os.Remove(p)
+	}
+}
+
+// overlayPersistedSchedulerEvents merges persisted scheduler_event timeline cards
+// (Goal lifecycle, Orchestrator handoffs, Swarm alerts) into hydrated turns in
+// chronological order, skipping any event IDs already present from live overlay.
+func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []HydrateTurn) []HydrateTurn {
+	records := s.loadPersistedSchedulerEvents(sessionID)
+	if len(records) == 0 {
+		return turns
+	}
+	seenIDs := make(map[string]bool, len(records))
+	for _, t := range turns {
+		for _, it := range t.Items {
+			if it.ID != "" {
+				seenIDs[it.ID] = true
+			}
+		}
+	}
+
+	out := turns
+	for _, rec := range records {
+		if rec.ID != "" && seenIDs[rec.ID] {
+			continue
+		}
+		metaCopy := rec.Meta
+		ti := TurnItem{
+			ID:             rec.ID,
+			Kind:           "scheduler_event",
+			Phase:          metaCopy.ToPhase,
+			Text:           metaCopy.Title,
+			Output:         metaCopy.Detail,
+			Status:         "completed",
+			StartedAtMs:    metaCopy.CreatedAtMs,
+			CompletedAtMs:  metaCopy.CreatedAtMs,
+			SchedulerEvent: &metaCopy,
+		}
+		if rec.ID != "" {
+			seenIDs[rec.ID] = true
+		}
+
+		targetIdx := findSchedulerEventTargetTurn(out, rec)
+		if targetIdx < 0 {
+			turnID := firstNonEmptyString(rec.TurnID, metaCopy.TargetTurnID, "sched-"+rec.ID)
+			out = append(out, HydrateTurn{
+				TurnID:        turnID,
+				Status:        "completed",
+				StartedAtMs:   metaCopy.CreatedAtMs,
+				CompletedAtMs: metaCopy.CreatedAtMs,
+				Items:         []TurnItem{ti},
+			})
+			continue
+		}
+		out[targetIdx].Items = insertSchedulerEventItemChronological(out[targetIdx], ti)
+	}
+	return out
+}
+
+func findSchedulerEventTargetTurn(turns []HydrateTurn, rec persistedSchedulerEvent) int {
+	if len(turns) == 0 {
+		return -1
+	}
+	wantTurnID := strings.TrimSpace(firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID))
+	if wantTurnID != "" {
+		for i := range turns {
+			if turns[i].TurnID == wantTurnID {
+				return i
+			}
+		}
+	}
+
+	evTS := rec.Meta.CreatedAtMs
+	kind := strings.ToLower(strings.TrimSpace(rec.Meta.EventKind))
+	if evTS > 0 {
+		// goal_set / goal_resumed are emitted right before the triggered turn starts;
+		// attach to the turn that starts shortly after evTS so the card sits right below /goal.
+		if kind == "goal_set" || kind == "goal_resumed" {
+			for i := range turns {
+				st := turns[i].StartedAtMs
+				if st <= 0 {
+					continue
+				}
+				if st >= evTS-2000 && st <= evTS+15000 {
+					return i
+				}
+			}
+		}
+		// Prefer a turn whose [StartedAtMs, CompletedAtMs] window contains evTS.
+		for i := range turns {
+			st := turns[i].StartedAtMs
+			ed := turns[i].CompletedAtMs
+			if st > 0 && evTS >= st-2000 && (ed == 0 || evTS <= ed+2000) {
+				return i
+			}
+		}
+		// Otherwise attach to the latest turn started before evTS.
+		best := -1
+		for i := range turns {
+			if turns[i].StartedAtMs > 0 && turns[i].StartedAtMs <= evTS {
+				best = i
+			}
+		}
+		if best >= 0 {
+			return best
+		}
+	}
+	return len(turns) - 1
+}
+
+func insertSchedulerEventItemChronological(turn HydrateTurn, ti TurnItem) []TurnItem {
+	items := append([]TurnItem(nil), turn.Items...)
+	if len(items) == 0 {
+		return []TurnItem{ti}
+	}
+	// Never insert ahead of the turn's leading user message(s).
+	insertFloor := 0
+	for insertFloor < len(items) && items[insertFloor].Kind == "user" {
+		insertFloor++
+	}
+
+	evTS := ti.CompletedAtMs
+	kind := ""
+	if ti.SchedulerEvent != nil {
+		kind = strings.ToLower(strings.TrimSpace(ti.SchedulerEvent.EventKind))
+	}
+
+	// goal_set / goal_resumed emitted at turn start belong immediately after the user prompt.
+	if (kind == "goal_set" || kind == "goal_resumed") && (turn.StartedAtMs == 0 || evTS <= turn.StartedAtMs+2000) {
+		pos := insertFloor
+		for pos < len(items) && items[pos].Kind == "scheduler_event" {
+			otherTS := items[pos].CompletedAtMs
+			if evTS > 0 && otherTS > 0 && otherTS > evTS {
+				break
+			}
+			pos++
+		}
+		return insertTurnItemAt(items, pos, ti)
+	}
+
+	// Scan after leading user prompt for chronological timestamp order.
+	if evTS > 0 {
+		for i := insertFloor; i < len(items); i++ {
+			itemTS := items[i].CompletedAtMs
+			if itemTS <= 0 {
+				itemTS = items[i].StartedAtMs
+			}
+			if itemTS > 0 && itemTS > evTS {
+				return insertTurnItemAt(items, i, ti)
+			}
+		}
+	}
+
+	// If timestamps on items are absent, place goal_completed before the terminal assistant answer.
+	if kind == "goal_completed" {
+		for i := len(items) - 1; i >= insertFloor; i-- {
+			if items[i].Kind == "assistant" && items[i].Phase != "commentary" {
+				return insertTurnItemAt(items, i, ti)
+			}
+		}
+	}
+
+	return append(items, ti)
+}
+
+func insertTurnItemAt(items []TurnItem, idx int, ti TurnItem) []TurnItem {
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(items) {
+		return append(items, ti)
+	}
+	out := make([]TurnItem, 0, len(items)+1)
+	out = append(out, items[:idx]...)
+	out = append(out, ti)
+	out = append(out, items[idx:]...)
+	return out
 }
 
 // EmitSwarmBoardDelta broadcasts a bounded cursor-paged SwarmBoardDelta frame to session subscribers.

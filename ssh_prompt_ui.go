@@ -446,6 +446,17 @@ func (a *app) renderSecretPromptBody(
 
 func (a *app) renderGlobalRemoteModals(c *ui.Context, p uiPalette, inSettingsWindow bool) {
 	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.settingsWin != nil && !a.settingsWin.IsDestroyed()
+	// Remote desktop dialogs render in whichever window launched them, even when
+	// Settings is also open on the Devices page.
+	rd := a.remoteDesktopState()
+	hasDedicatedWin := a.desktopWin != nil && !a.desktopWin.IsDestroyed()
+	renderDesktopHere := !bothOpen || (rd.openInSettings == inSettingsWindow)
+	if renderDesktopHere {
+		a.remoteDesktopHostPickerDialog(c, p)
+		if !hasDedicatedWin {
+			a.remoteDesktopDialog(c, p)
+		}
+	}
 	if bothOpen {
 		onRemoteSettings := a.settings.selected >= 0 &&
 			a.settings.selected < len(settingsCategories) &&

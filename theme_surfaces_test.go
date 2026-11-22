@@ -215,7 +215,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 		t.Fatal("unexpected legacy project subtitle in pure minimalist Draft pane")
 	}
 	draftProj, hasProj := tt.AccessByRole(ui.RolePopUpButton, proj.Name)
-	draftBranch, hasBr := tt.AccessByRole(ui.RoleGroup, "feat/warm-clay")
+	draftBranch, hasBr := tt.AccessByRole(ui.RoleButton, "feat/warm-clay")
 	draftSand, hasSand := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess())
 	draftME, hasME := tt.AccessByRole(ui.RoleButton, "Default Model · Low")
 	draftSend, hasSend := tt.AccessByRole(ui.RoleButton, a.msg().AgentSend())
@@ -311,7 +311,7 @@ func TestThemeSurfacesUnifiedComposerModelEffortPopover(t *testing.T) {
 	tt.Frame()
 
 	actProj, ok1 := tt.AccessByRole(ui.RolePopUpButton, proj.Name)
-	actBr, ok2 := tt.AccessByRole(ui.RoleGroup, "feat/warm-clay")
+	actBr, ok2 := tt.AccessByRole(ui.RoleButton, "feat/warm-clay")
 	actSand, ok3 := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess())
 	actME, ok4 := tt.AccessByRole(ui.RoleButton, "GPT-6.1-Sol · High")
 	actSend, ok5 := tt.AccessByRole(ui.RoleButton, a.msg().AgentSend())

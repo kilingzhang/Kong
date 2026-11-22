@@ -112,19 +112,25 @@ func TestSidebarMachineFilter(t *testing.T) {
 	logo, logoOK := tt.Find(engineLabel)
 	project, projectOK := tt.Find(env.proj1.Name)
 	machine, machineOK := tt.Find(host.Label)
-	if !logoOK || !projectOK || !machineOK {
-		t.Fatalf("missing session metadata: project=%t machine=%t logo=%t", projectOK, machineOK, logoOK)
+	titleRect, titleOK := tt.Find("Remote Pinned")
+	if !logoOK || !projectOK || !machineOK || !titleOK {
+		t.Fatalf("missing session metadata: title=%t project=%t machine=%t logo=%t", titleOK, projectOK, machineOK, logoOK)
 	}
 	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
-	if machine.X+machine.W > logo.X ||
-		machine.Y <= project.Y ||
-		math.Abs(float64(centerY(machine)-centerY(logo))) > 0.5 {
-		t.Fatalf("expected machine and agent logo on the T3 metadata line below the project: %v, %v, %v", project, machine, logo)
+	if project.X+project.W > machine.X ||
+		machine.X+machine.W > logo.X ||
+		project.Y <= titleRect.Y ||
+		math.Abs(float64(centerY(project)-centerY(machine))) > 1.0 ||
+		math.Abs(float64(centerY(machine)-centerY(logo))) > 1.0 {
+		t.Fatalf("expected project, machine, and agent logo aligned on the metadata line below title: title=%v project=%v machine=%v logo=%v", titleRect, project, machine, logo)
 	}
 	save("machine-filter-scope-chip.png")
 	click(t, tt, combined)
 	if a.agent.machineFilterID != "" || len(a.agent.projectFilterIDs) != 0 || !tt.HasText("Remote Recent") {
 		t.Fatal("clearing the scope chip should restore all machines and projects")
+	}
+	if _, ok := tt.Find(m.HostLocalLabel()); !ok {
+		t.Fatalf("local sessions should render %q machine tag while remote hosts are visible", m.HostLocalLabel())
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, combined); ok {
 		t.Fatal("scope chip should be hidden while unfiltered")
@@ -177,4 +183,56 @@ func TestSidebarMachineFilter(t *testing.T) {
 	if a.agent.machineFilterID != "" {
 		t.Fatal("removing all remote machines should restore an unfiltered sidebar")
 	}
+}
+
+func TestSidebarHostLabelStripsKongPrefix(t *testing.T) {
+	if got := displayHostLabel("kong-lab-pc-01"); got != "lab-pc-01" {
+		t.Fatalf("displayHostLabel(\"kong-lab-pc-01\") = %q, want %q", got, "lab-pc-01")
+	}
+	if got := displayHostLabel("Kong-Studio"); got != "Studio" {
+		t.Fatalf("displayHostLabel(\"Kong-Studio\") = %q, want %q", got, "Studio")
+	}
+	if got := displayHostLabel("Build Mac"); got != "Build Mac" {
+		t.Fatalf("displayHostLabel(\"Build Mac\") = %q, want %q", got, "Build Mac")
+	}
+	if got := displayHostLabel("kong-"); got != "kong-" {
+		t.Fatalf("displayHostLabel(\"kong-\") = %q, want %q", got, "kong-")
+	}
+
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	env := setupSidebarTestWorkspace(t, "en")
+	a, tt := env.a, env.tt
+
+	host := kongd.HostRecord{ID: "dev-kong-host", Label: "kong-lab-pc-01"}
+	a.hub.hosts = []kongd.HostRecord{host}
+	a.hub.conns[host.ID] = &serverConnState{record: host, connected: true}
+	a.recordLocalAgentIndex(a.agent.index)
+	a.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{
+			{ID: "portal", Name: "mini-app-shell", RootPath: "/srv/mini-app-shell"},
+		},
+		Sessions: []agentsvc.Session{
+			{ID: "remote-kong-prefix", ProjectID: "portal", Branch: "develop", Title: "MCP 实现会话接管"},
+		},
+	})
+	tt.Frame()
+
+	if got := a.serverLabel(host.ID); got != "lab-pc-01" {
+		t.Fatalf("a.serverLabel(%q) = %q, want %q", host.ID, got, "lab-pc-01")
+	}
+	hostRect, ok := tt.Find("lab-pc-01")
+	if !ok {
+		t.Fatalf("expected stripped host label %q in sidebar row, texts=%v", "lab-pc-01", tt.Texts())
+	}
+	if _, ok := tt.Find("kong-lab-pc-01"); ok {
+		t.Fatalf("expected %q prefix stripped in sidebar row, texts=%v", "kong-", tt.Texts())
+	}
+	if _, ok := tt.Find("develop"); !ok {
+		t.Fatalf("expected branch %q to remain visible beside full host label, texts=%v", "develop", tt.Texts())
+	}
+	if hostRect.W <= 0 || hostRect.X+hostRect.W > a.sidebarWidth {
+		t.Fatalf("host label %+v out of sidebar bounds (%.1f)", hostRect, a.sidebarWidth)
+	}
+	saveSnapshot(t, tt, "sidebar-host-full-without-kong-prefix")
 }

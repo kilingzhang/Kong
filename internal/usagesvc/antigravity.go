@@ -398,6 +398,8 @@ func decodeAntigravityMetadata(raw []byte, step bool) (antigravityMeta, error) {
 
 type antigravityCandidate struct {
 	Record           UsageRecord `json:"rec"`
+	StepIdx          int64       `json:"stepIdx,omitempty"`
+	HasStepIdx       bool        `json:"hasStepIdx,omitempty"`
 	ModelID          int64       `json:"mid,omitempty"`
 	ModelQuality     int         `json:"mq"`
 	Keys             []string    `json:"keys,omitempty"`
@@ -614,6 +616,12 @@ func buildAntigravityCandidates(
 					mq = 1
 				}
 
+				stepIdx := int64(0)
+				hasStepIdx := false
+				if src.name == "step" {
+					stepIdx = item.idx
+					hasStepIdx = true
+				}
 				records = append(records, antigravityCandidate{
 					Record: UsageRecord{
 						Provider:    ProviderAntigravity,
@@ -624,6 +632,8 @@ func buildAntigravityCandidates(
 						Speed:       SpeedStandard,
 						DedupeKey:   dk,
 					},
+					StepIdx:          stepIdx,
+					HasStepIdx:       hasStepIdx,
 					ModelID:          modelID,
 					ModelQuality:     mq,
 					Keys:             keys,
@@ -1107,3 +1117,193 @@ func (s *Service) scanAntigravity(ctx context.Context, agg *aggregator, forceRef
 }
 
 const timeMS = int64(1_000_000)
+
+// AntigravityRateModel maps an Antigravity model name (which may carry effort/tier suffixes)
+// to its corresponding pricing table key.
+func AntigravityRateModel(model string) string {
+	return antigravityRateModel(model)
+}
+
+// AntigravityStepUsage represents one deduplicated LLM generation call recorded in an Antigravity trajectory DB.
+type AntigravityStepUsage struct {
+	StepIdx     int64
+	HasStepIdx  bool
+	TimestampMs int64
+	Model       string
+	RateModel   string
+	Totals      TokenTotals
+}
+
+// LoadAntigravityConversationUsage reads deduplicated per-call token usage and model metadata
+// from one Antigravity conversation SQLite DB (including its active WAL).
+func LoadAntigravityConversationUsage(dbPath string) ([]AntigravityStepUsage, error) {
+	p := strings.TrimSpace(dbPath)
+	if p == "" {
+		return nil, nil
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	sessionID := strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+	fallbackMs := st.ModTime().UnixNano() / timeMS
+	dbRes, err := readAntigravityDB(p, sessionID, fallbackMs)
+	if err != nil {
+		return nil, err
+	}
+	if dbRes == nil || len(dbRes.Candidates) == 0 {
+		return nil, nil
+	}
+
+	type group struct {
+		parent       int
+		size         int
+		order        int
+		stepIdx      int64
+		hasStepIdx   bool
+		modelQuality int
+		tsQuality    int
+		rec          UsageRecord
+	}
+	identities := make(map[string]int, len(dbRes.Candidates))
+	groups := make([]group, 0, len(dbRes.Candidates))
+
+	var find func(int) int
+	find = func(idx int) int {
+		root := idx
+		for groups[root].parent != root {
+			root = groups[root].parent
+		}
+		for idx != root {
+			parent := groups[idx].parent
+			groups[idx].parent = root
+			idx = parent
+		}
+		return root
+	}
+	merge := func(left, right int) int {
+		a := find(left)
+		b := find(right)
+		if a == b {
+			return a
+		}
+		if groups[a].size < groups[b].size {
+			a, b = b, a
+		}
+		t := &groups[a]
+		s := &groups[b]
+		if s.modelQuality > t.modelQuality || (s.modelQuality == t.modelQuality && t.rec.Model == "" && s.rec.Model != "") {
+			t.rec.Model = s.rec.Model
+			t.modelQuality = s.modelQuality
+		}
+		if s.tsQuality > t.tsQuality || (s.tsQuality == t.tsQuality && s.rec.TimestampMs > 0 && (t.rec.TimestampMs == 0 || s.rec.TimestampMs < t.rec.TimestampMs)) {
+			t.rec.TimestampMs = s.rec.TimestampMs
+			t.tsQuality = s.tsQuality
+		}
+		if !t.hasStepIdx && s.hasStepIdx {
+			t.stepIdx = s.stepIdx
+			t.hasStepIdx = true
+		} else if t.hasStepIdx && s.hasStepIdx && s.stepIdx < t.stepIdx {
+			t.stepIdx = s.stepIdx
+		}
+		if s.order < t.order {
+			t.order = s.order
+		}
+		x := t.rec.Totals
+		y := s.rec.Totals
+		t.rec.Totals = TokenTotals{
+			UncachedInputTokens: max(x.UncachedInputTokens, y.UncachedInputTokens),
+			CachedInputTokens:   max(x.CachedInputTokens, y.CachedInputTokens),
+			CacheCreationTokens: max(x.CacheCreationTokens, y.CacheCreationTokens),
+			OutputTokens:        max(x.OutputTokens, y.OutputTokens),
+			ReasoningTokens:     max(x.ReasoningTokens, y.ReasoningTokens),
+		}
+		t.size += s.size
+		s.parent = a
+		return a
+	}
+
+	for i, cand := range dbRes.Candidates {
+		learnedPtr, hasLearned := dbRes.Models[cand.ModelID]
+		learned := ""
+		if learnedPtr != nil {
+			learned = *learnedPtr
+		}
+		fallback := ""
+		if !hasLearned || learnedPtr != nil {
+			fallback = antigravityModelIDs[cand.ModelID]
+		}
+		model := ""
+		if cand.ModelQuality == 4 {
+			model = cand.Record.Model
+		}
+		if model == "" {
+			model = learned
+		}
+		if model == "" {
+			model = fallback
+		}
+		if model == "" {
+			model = cand.Record.Model
+		}
+		if model == "" && cand.ModelID > 0 {
+			model = fmt.Sprintf("model-%d", cand.ModelID)
+		}
+		rec := cand.Record
+		rec.Model = model
+		mq := cand.ModelQuality
+		if isAntigravityConcreteModel(model) {
+			mq = 4
+		}
+
+		idx := len(groups)
+		groups = append(groups, group{
+			parent:       idx,
+			size:         1,
+			order:        i,
+			stepIdx:      cand.StepIdx,
+			hasStepIdx:   cand.HasStepIdx,
+			modelQuality: mq,
+			tsQuality:    cand.TimestampQuality,
+			rec:          rec,
+		})
+		root := idx
+		for _, key := range cand.Keys {
+			if existing, ok := identities[key]; ok {
+				root = merge(root, existing)
+			} else {
+				identities[key] = root
+			}
+		}
+	}
+
+	out := make([]AntigravityStepUsage, 0, len(groups))
+	for i := range groups {
+		if groups[i].parent != i {
+			continue
+		}
+		g := groups[i]
+		m := strings.TrimSpace(g.rec.Model)
+		if m == "" {
+			m = "unknown"
+		}
+		out = append(out, AntigravityStepUsage{
+			StepIdx:     g.stepIdx,
+			HasStepIdx:  g.hasStepIdx,
+			TimestampMs: g.rec.TimestampMs,
+			Model:       m,
+			RateModel:   antigravityRateModel(m),
+			Totals:      g.rec.Totals,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].HasStepIdx && out[j].HasStepIdx && out[i].StepIdx != out[j].StepIdx {
+			return out[i].StepIdx < out[j].StepIdx
+		}
+		if out[i].TimestampMs != out[j].TimestampMs {
+			return out[i].TimestampMs < out[j].TimestampMs
+		}
+		return out[i].StepIdx < out[j].StepIdx
+	})
+	return out, nil
+}

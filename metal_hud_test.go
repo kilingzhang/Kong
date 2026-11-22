@@ -1,0 +1,392 @@
+package main
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/creation"
+	"kong/internal/testpreview"
+)
+
+func stubMetalHUDLoaded(t *testing.T, loaded bool) {
+	t.Helper()
+	previous := metalHUDLoadedHook
+	metalHUDLoadedHook = func() bool { return loaded }
+	t.Cleanup(func() { metalHUDLoadedHook = previous })
+}
+
+func stubMetalHUDSupported(t *testing.T, supported bool) {
+	t.Helper()
+	previous := metalHUDSupportedHook
+	metalHUDSupportedHook = func() bool { return supported }
+	t.Cleanup(func() { metalHUDSupportedHook = previous })
+}
+
+func TestMetalHUDDefaultsOffAndConfigMeta(t *testing.T) {
+	if defaultPreferences().Developer.MetalHUD {
+		t.Fatal("the Metal performance HUD must default off")
+	}
+	meta, ok := ConfigDescribe("developer.metalHUD")
+	if !ok {
+		t.Fatal("developer.metalHUD has no metadata")
+	}
+	if meta.Category != "labs" {
+		t.Fatalf("developer.metalHUD category = %q, want labs", meta.Category)
+	}
+	if !meta.Explicit {
+		t.Fatal("developer.metalHUD should have explicit metadata")
+	}
+	for _, query := range []string{"fps", "frame rate", "帧率", "性能浮层"} {
+		found := false
+		for _, result := range ConfigSearch(query, 10) {
+			if result.Key == "developer.metalHUD" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("searching %q does not find developer.metalHUD", query)
+		}
+	}
+}
+
+func TestMetalHUDWantedStates(t *testing.T) {
+	stubMetalHUDSupported(t, true)
+	a := newApp()
+	stubMetalHUDLoaded(t, false)
+	if a.metalHUDWanted() {
+		t.Fatal("no window state asks for the HUD while it is off and unattached")
+	}
+	a.prefs.Developer.MetalHUD = true
+	if !a.metalHUDWanted() {
+		t.Fatal("the HUD preference should enable Kong's performance overlay")
+	}
+	a.prefs.Developer.MetalHUD = false
+	stubMetalHUDLoaded(t, true)
+	if !a.metalHUDWanted() {
+		t.Fatal("an externally attached system HUD must be suppressed on windows")
+	}
+	if !a.metalHUDActiveInProcess() {
+		t.Fatal("an attached system HUD should be detected in the process")
+	}
+}
+
+func TestMetalHUDWorksOnParavirtualGPUAndNeverInjectsSystemHUD(t *testing.T) {
+	for _, model := range []string{"VirtualMac2,1", "MacBookPro18,3", "Macmini9,1", ""} {
+		if !metalHUDSupportsModel(model) {
+			t.Fatalf("metalHUDSupportsModel(%q) = false, want true for self-rendered HUD", model)
+		}
+	}
+
+	if metalHUDLaunchEnabled(true) {
+		t.Fatal("Kong must never enable Apple's libMTLHud launch environment")
+	}
+	env := withMetalHUDLaunchEnv([]string{"MTL_HUD_ENABLED=1"}, true)
+	for _, entry := range env {
+		if entry == "MTL_HUD_ENABLED=1" {
+			t.Fatalf("launch environment enabled system Metal HUD: %v", env)
+		}
+	}
+}
+
+func TestMetalHUDLaunchEnvAlwaysDisablesSystemHUD(t *testing.T) {
+	a := newApp()
+	t.Setenv("MTL_HUD_ENABLED", "1")
+	if a.metalHUDMainWindowWanted() {
+		t.Fatal("an inherited environment must not override the off setting")
+	}
+	a.prefs.Developer.MetalHUD = true
+	if !a.metalHUDMainWindowWanted() {
+		t.Fatal("the setting should place the HUD on the main window")
+	}
+
+	for _, enabled := range []bool{false, true} {
+		env := withMetalHUDLaunchEnv(
+			[]string{
+				"A=1",
+				"MTL_HUD_ENABLED=1",
+				"MTL_HUD_DISABLE_MENU_BAR=0",
+				"MTL_HUD_ELEMENTS=fps",
+				"MTL_HUD_SCALE=0.5",
+				"MTL_HUD_OPACITY=0.5",
+				"B=2",
+			},
+			enabled,
+		)
+		hudValues := 0
+		menuValues := 0
+		for _, entry := range env {
+			if strings.HasPrefix(entry, "MTL_HUD_ENABLED=") {
+				hudValues++
+				if entry != "MTL_HUD_ENABLED=0" {
+					t.Fatalf("HUD launch value = %q, want MTL_HUD_ENABLED=0: %v", entry, env)
+				}
+			}
+			if strings.HasPrefix(entry, "MTL_HUD_DISABLE_MENU_BAR=") {
+				menuValues++
+				if entry != "MTL_HUD_DISABLE_MENU_BAR=1" {
+					t.Fatalf("HUD menu bar value = %q: %v", entry, env)
+				}
+			}
+			if strings.HasPrefix(entry, "MTL_HUD_ELEMENTS=") ||
+				strings.HasPrefix(entry, "MTL_HUD_SCALE=") ||
+				strings.HasPrefix(entry, "MTL_HUD_OPACITY=") {
+				t.Fatalf("launch environment leaked libMTLHud variables: %v", env)
+			}
+		}
+		if hudValues != 1 || menuValues != 1 {
+			t.Fatalf("HUD launch environment should contain one of each flag: %v", env)
+		}
+	}
+}
+
+func TestMetalHUDLaunchEnvironmentIsNotForcedIntoEveryBundle(t *testing.T) {
+	script, err := os.ReadFile("script/build-creation-bundle.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(script), `environment["MTL_HUD_ENABLED"]`) {
+		t.Fatal("the bundle must not enable the Metal HUD for every launch")
+	}
+	host, err := os.ReadFile("cmd/kong-host/src/main.m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(host), "applyMetalHUDLaunchEnvironment(!isCLI") {
+		t.Fatal("kong-host must not inject MTL_HUD_ENABLED=1 now that Kong draws its own overlay")
+	}
+	if !strings.Contains(string(host), "applyMetalHUDLaunchEnvironment(NO)") {
+		t.Fatal("kong-host must explicitly clear MTL_HUD_ENABLED")
+	}
+}
+
+func TestMetalHUDLayoutPreferenceAndMapping(t *testing.T) {
+	if got := defaultPreferences().Developer.MetalHUDLayout; got != metalHUDLayoutStandard {
+		t.Fatalf("default Metal HUD layout = %q, want standard", got)
+	}
+	cases := map[string]string{
+		"":         metalHUDLayoutStandard,
+		"standard": metalHUDLayoutStandard,
+		"FPS":      metalHUDLayoutFPS,
+		" fps ":    metalHUDLayoutFPS,
+		"rich":     metalHUDLayoutStandard,
+	}
+	for input, want := range cases {
+		if got := normalizeMetalHUDLayout(input); got != want {
+			t.Fatalf("normalizeMetalHUDLayout(%q) = %q, want %q", input, got, want)
+		}
+	}
+	if metalHUDLayoutSegment(metalHUDLayoutFPS) != 0 || metalHUDLayoutSegment(metalHUDLayoutStandard) != 1 {
+		t.Fatal("the settings control should list the FPS-only layout first")
+	}
+	if metalHUDLayoutFromSegment(0) != metalHUDLayoutFPS || metalHUDLayoutFromSegment(1) != metalHUDLayoutStandard {
+		t.Fatal("segment mapping does not round-trip the layout")
+	}
+
+	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
+	p := defaultPreferences()
+	p.Developer.MetalHUDLayout = "FPS"
+	p.Developer.MetalHUDScale = 42
+	if err := writePreferences(prefsPath, p); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := readPreferences(prefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Developer.MetalHUDLayout != metalHUDLayoutFPS {
+		t.Fatalf("persisted layout = %q, want fps", loaded.Developer.MetalHUDLayout)
+	}
+	if loaded.Developer.MetalHUDScale != 42 {
+		t.Fatalf("persisted scale = %d, want 42", loaded.Developer.MetalHUDScale)
+	}
+}
+
+func TestMetalHUDLabsSwitchAppliesLiveWithoutRestart(t *testing.T) {
+	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
+	stubMetalHUDSupported(t, true)
+	stubMetalHUDLoaded(t, false)
+
+	var relaunches int
+	previousRelaunch := clientRelaunchHook
+	clientRelaunchHook = func(clientRelaunchPlan) error {
+		relaunches++
+		return nil
+	}
+	t.Cleanup(func() { clientRelaunchHook = previousRelaunch })
+
+	a := newApp()
+	a.agent.stateDir = t.TempDir()
+	a.persistSettings = true
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 1
+	a.prefs.Interface.Motion = int(motionOff)
+	a.material = 1
+	a.motion = int(motionOff)
+
+	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
+	tt.SetDark(false)
+	tt.SetVibrancy(false)
+	click(t, tt, "Advanced & Developer")
+	tt.Frame()
+
+	if !tt.HasText("Metal performance HUD") {
+		t.Fatalf("the Labs page does not offer the Metal performance HUD: %q", tt.Texts())
+	}
+	sw, ok := tt.AccessByRole(ui.RoleSwitch, "Metal performance HUD")
+	if !ok || sw.Checked {
+		t.Fatalf("Metal performance HUD switch should default off, got ok=%v checked=%v", ok, sw.Checked)
+	}
+
+	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.Frame()
+	if !a.prefs.Developer.MetalHUD {
+		t.Fatal("clicking the switch did not turn the Metal HUD on")
+	}
+	if !a.metalHUDMainEnabled || a.metalHUDAppliedLayout != metalHUDLayoutStandard {
+		t.Fatalf("the HUD state did not attach the default layout: enabled=%v layout=%q", a.metalHUDMainEnabled, a.metalHUDAppliedLayout)
+	}
+	if relaunches != 0 {
+		t.Fatalf("Kong's self-rendered HUD must apply live without relaunch, got %d", relaunches)
+	}
+	loaded, err := readPreferences(prefsPath)
+	if err != nil || !loaded.Developer.MetalHUD {
+		t.Fatalf("the Metal HUD preference did not persist: err=%v metalHUD=%v", err, loaded.Developer.MetalHUD)
+	}
+	if !tt.HasText("Overlay content") || !tt.HasText("FPS only") || !tt.HasText("Full") {
+		t.Fatalf("the Labs page does not offer the HUD content choice: %q", tt.Texts())
+	}
+
+	click(t, tt, "FPS only")
+	tt.Frame()
+	if got := a.prefs.Developer.MetalHUDLayout; got != metalHUDLayoutFPS {
+		t.Fatalf("choosing FPS only left the layout at %q", got)
+	}
+	if a.metalHUDAppliedLayout != metalHUDLayoutFPS {
+		t.Fatalf("FPS only should apply immediately, got layout %q", a.metalHUDAppliedLayout)
+	}
+	if a.metalHUDLayoutRestartPending() {
+		t.Fatal("switching from Full to FPS only should not require a relaunch")
+	}
+	if tt.HasText("Restart to apply this layout") || tt.HasText("Relaunch now") {
+		t.Fatalf("unexpected relaunch prompt for live HUD: %q", tt.Texts())
+	}
+	loadedLayout, err := readPreferences(prefsPath)
+	if err != nil || loadedLayout.Developer.MetalHUDLayout != metalHUDLayoutFPS {
+		t.Fatalf("the HUD layout did not persist: err=%v layout=%q", err, loadedLayout.Developer.MetalHUDLayout)
+	}
+
+	a.prefs.Interface.Language = "zh-Hans"
+	a.preferencesChanged()
+	tt.Frame()
+	if !tt.HasText("浮层内容") || !tt.HasText("仅 FPS") || !tt.HasText("完整") {
+		t.Fatalf("the Chinese HUD content choice is missing: %q", tt.Texts())
+	}
+	if tt.HasText("切换布局需要重启客户端") || tt.HasText("立即重启") {
+		t.Fatalf("unexpected Chinese relaunch prompt for live HUD: %q", tt.Texts())
+	}
+}
+
+func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
+	stubMetalHUDSupported(t, true)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 1
+	a.prefs.Interface.Motion = int(motionOff)
+	a.material = 1
+	a.motion = int(motionOff)
+
+	tt := newTester(t, a)
+	tt.Frame()
+	if tt.HasText("GPU time") || tt.HasText("Slow / Dropped") {
+		t.Fatalf("metal-debug-hud should be hidden when disabled, got texts=%v", tt.Texts())
+	}
+
+	// Enable Full layout -> 218pt aligned card with GPU/CPU/Frames metrics.
+	a.prefs.Developer.MetalHUD = true
+	a.prefs.Developer.MetalHUDLayout = metalHUDLayoutStandard
+	tt.Frame()
+	tt.Frame()
+	for _, want := range []string{"GPU time", "CPU time", "Frame interval", "Frames", "Slow / Dropped"} {
+		if !tt.HasText(want) {
+			t.Fatalf("standard metal-debug-hud missing %q: %v", want, tt.Texts())
+		}
+	}
+	gpuLbl, ok := tt.Find("GPU time")
+	if !ok || gpuLbl.W <= 0 {
+		t.Fatalf("missing GPU time bounds: ok=%v rect=%+v", ok, gpuLbl)
+	}
+	backendLbl, ok := tt.Find("Software")
+	if !ok || backendLbl.W <= 0 {
+		t.Fatalf("missing Software backend bounds: ok=%v rect=%+v", ok, backendLbl)
+	}
+	if backendLbl.X < 850 {
+		t.Fatalf("expected HUD card anchored near right edge, got backendLbl=%+v", backendLbl)
+	}
+
+	// Switch live to zh-Hans -> localized labels update immediately.
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.Frame()
+	for _, want := range []string{"GPU 耗时", "CPU 耗时", "帧间隔", "总帧数", "慢帧 / 丢帧"} {
+		if !tt.HasText(want) {
+			t.Fatalf("zh-Hans metal-debug-hud missing %q: %v", want, tt.Texts())
+		}
+	}
+	saveHUDRender := func(name string) {
+		if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+			if err := os.MkdirAll(dir, 0o755); err == nil {
+				if f, err := os.Create(filepath.Join(dir, name)); err == nil {
+					_ = png.Encode(f, tt.Image())
+					_ = f.Close()
+				}
+			}
+		}
+	}
+	saveHUDRender("metal-hud-full-zh.png")
+
+	// Switch live to FPS only -> compact card without the detailed rows.
+	a.prefs.Developer.MetalHUDLayout = metalHUDLayoutFPS
+	tt.Frame()
+	if tt.HasText("GPU 耗时") || tt.HasText("总帧数") {
+		t.Fatalf("FPS-only card should omit detailed rows: %v", tt.Texts())
+	}
+	if !tt.HasText("软件渲染") {
+		t.Fatalf("FPS-only card missing backend label in zh-Hans: %v", tt.Texts())
+	}
+	saveHUDRender("metal-hud-fps-zh.png")
+}
+
+func TestMetalHUDSlotSwitchNeverEnablesSystemHUD(t *testing.T) {
+	stubMetalHUDLoaded(t, false)
+
+	var plan *creationSwitchPlan
+	previousHook := creationSlotSwitchHook
+	creationSlotSwitchHook = func(p creationSwitchPlan) error {
+		plan = &p
+		return nil
+	}
+	t.Cleanup(func() { creationSlotSwitchHook = previousHook })
+
+	a := newApp()
+	a.agent.stateDir = t.TempDir()
+	a.prefs.Developer.MetalHUD = true
+	if err := a.switchCreationSlot(creation.SlotA, "build-hud", "test", false); err != nil {
+		t.Fatal(err)
+	}
+	if plan == nil {
+		t.Fatal("slot switch did not produce a respawn plan")
+	}
+	for _, entry := range plan.Env {
+		if entry == "MTL_HUD_ENABLED=0" {
+			return
+		}
+	}
+	t.Fatalf("slot switch did not force MTL_HUD_ENABLED=0: %v", plan.Env)
+}

@@ -249,7 +249,8 @@ func (a *app) hasVisibleUpdateSurface() bool {
 	// window behind Settings does not count, or the pill would appear where
 	// the user cannot see it.
 	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.settingsWin {
-		return a.settings.selected == 1 && a.settings.subpage == "updates"
+		return a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) &&
+			settingsCategories[a.settings.selected].id == "general" && a.settings.subpage == "updates"
 	}
 	return a.win != nil && !a.win.IsDestroyed() && a.win.IsVisible()
 }
@@ -262,12 +263,12 @@ func (a *app) ensureUpdateSurface() {
 	}
 }
 
-// openUpdateSettings focuses Settings directly on Interface -> Updates so
+// openUpdateSettings focuses Settings directly on General -> Updates so
 // menu, tray, and shortcut update checks always have a visible surface.
 func (a *app) openUpdateSettings() {
 	a.backgrounded = false
 	a.updateDockVisibility()
-	a.settings.navigate(1)
+	a.settings.navigate(settingsCategoryIndex("general"))
 	a.settings.navigateSubpage("updates")
 	a.shortcutSettingsDidNavigate()
 	if a.runtimeReady {
@@ -576,8 +577,11 @@ func (a *app) showUpdateStatus() {
 }
 
 func (a *app) hasActiveAgentTurn() bool {
+	if a.server.status.ActiveTurns > 0 {
+		return true
+	}
 	for _, sess := range a.agent.index.Sessions {
-		if sess.Status == "running" {
+		if sess.Status == "running" || sess.BackgroundTaskCount > 0 {
 			return true
 		}
 	}

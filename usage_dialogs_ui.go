@@ -29,12 +29,22 @@ func (a *app) openUsagePriceOverridesDialog(initialModel string) {
 	a.usage.priceDialogErr = ""
 	a.usage.priceDialogSaving = false
 
-	// Default target hosts: all connected hosts that support usage settings.
+	// Default target: this device only. Prices and aliases are per-device
+	// settings; viewing several devices must not imply writing to all of them.
+	// Extra targets require an explicit user selection in the dialog.
 	targets := make(map[string]bool)
-	for _, sid := range a.usageAllHostIDs() {
-		conn, _, _ := a.usageHostReady(sid)
-		if conn && !a.usage.hostIncompatible[sid] {
-			targets[sid] = true
+	if conn, _, _ := a.usageHostReady(localServerID); conn && !a.usage.hostIncompatible[localServerID] {
+		targets[localServerID] = true
+	} else {
+		for _, sid := range a.usageAllHostIDs() {
+			if sid == localServerID {
+				continue
+			}
+			conn, _, _ := a.usageHostReady(sid)
+			if conn && !a.usage.hostIncompatible[sid] {
+				targets[sid] = true
+				break
+			}
 		}
 	}
 	if len(targets) == 0 {
@@ -448,7 +458,7 @@ func (a *app) renderPriceOverrideRow(
 	}
 
 	if compact {
-		ui.Column(c.Key("row-"+row.key)).FillWidth().Padding(8).Radius(8).Background(p.SurfaceSubtle).Gap(6).Children(func() {
+		ui.Column(c.Key("row-" + row.key)).FillWidth().Padding(8).Radius(8).Background(p.SurfaceSubtle).Gap(6).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
 				settingsTextField(c, "pm-model-"+row.key, &row.model, tx.UsagePriceColModel(), "model-id", 0).Grow(1).MinWidth(0)
 				settingsTextField(c, "pm-alias-"+row.key, &row.alias, tx.UsagePriceColAlias(), aliasPlaceholder, 0).Grow(1).MinWidth(0).OnChange(func() {
@@ -472,7 +482,7 @@ func (a *app) renderPriceOverrideRow(
 		return
 	}
 
-	ui.Row(c.Key("row-"+row.key)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+	ui.Row(c.Key("row-" + row.key)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 		settingsTextField(c, "pm-model-"+row.key, &row.model, tx.UsagePriceColModel(), "model-id", 0).Grow(2).MinWidth(0)
 		settingsTextField(c, "pm-alias-"+row.key, &row.alias, tx.UsagePriceColAlias(), aliasPlaceholder, 0).Grow(2).MinWidth(0).OnChange(func() {
 			delete(row.mixed, "alias")

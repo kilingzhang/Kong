@@ -218,6 +218,7 @@ type Server struct {
 	relay           *relayClientManager
 	mdns            *mdnsResponder
 	pairing         *pairingService
+	hostcap         *HostCapManager
 	commandResults  map[string]CommandResult
 	cfg             Config
 	hostID          string
@@ -228,21 +229,26 @@ type Server struct {
 	compat          *CompatGraph
 	hosts           *hostStore
 	tickets         *dataTicketStore
+	meshBackend          meshRegistrarBackend
+	meshRegistrar        *meshRegistrar
+	meshSecretMu         sync.Mutex
+	icloudExchangeWindow time.Time
+	icloudExchangeCount  int
 
-	mu              sync.Mutex
-	configGen       uint64
-	stateRev        uint64
-	stateData       map[string]any
-	stateUpdatedAt  time.Time
-	goMethods       map[string]goMethodEntry
-	jsPlugins       map[string]*MoeJSPlugin // pluginName -> plugin
-	pluginDiags     []ScriptDiagnostic
-	scriptDiags     []ScriptDiagnostic
-	serverScript    *scriptBundle
-	listeners       []ListenerInfo
-	clients         map[string]*clientState
-	tokens          map[string]string // reconnectToken -> clientID
-	pendingPerforms map[string]pendingPerformEntry
+	mu                sync.Mutex
+	configGen         uint64
+	stateRev          uint64
+	stateData         map[string]any
+	stateUpdatedAt    time.Time
+	goMethods         map[string]goMethodEntry
+	jsPlugins         map[string]*MoeJSPlugin // pluginName -> plugin
+	pluginDiags       []ScriptDiagnostic
+	scriptDiags       []ScriptDiagnostic
+	serverScript      *scriptBundle
+	listeners         []ListenerInfo
+	clients           map[string]*clientState
+	tokens            map[string]string // reconnectToken -> clientID
+	pendingPerforms   map[string]pendingPerformEntry
 	agent             *agentsvc.Service
 	sched             *SchedulingRuntime
 	usage             *usagesvc.Service
@@ -252,10 +258,10 @@ type Server struct {
 	connSubs          map[*controlConn]map[string]struct{}
 	swarmDeltaMu      sync.Mutex
 	swarmDeltaDigests map[string][32]byte
-	creation         creationRuntime
-	stopping        bool
-	shutdownCh      chan struct{}
-	stopOnce        sync.Once
+	creation          creationRuntime
+	stopping          bool
+	shutdownCh        chan struct{}
+	stopOnce          sync.Once
 }
 
 func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
@@ -303,9 +309,12 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	}
 	agentSvc, err := agentsvc.New(agentsvc.Options{
 		StateDir:               resolved.StateDir,
+		ServerSocketPath:       resolved.SocketPath,
+		ServerEndpoint:         resolved.Endpoint,
 		Version:                Version,
 		ProcessFactory:         resolved.CodexProcessFactory,
 		AntigravityConnFactory: resolved.AntigravityConnFactory,
+		ClaudeProbeFunc:        resolved.ClaudeProbe,
 		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
 			s.mu.Lock()
 			s.broadcastAllLocked("agent_index_changed", snap)
@@ -337,6 +346,11 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		OnAntigravityStatusChanged: func(st agentsvc.AntigravityStatus) {
 			s.mu.Lock()
 			s.broadcastAllLocked("antigravity_status_changed", st)
+			s.mu.Unlock()
+		},
+		OnClaudeStatusChanged: func(st agentsvc.ClaudeStatus) {
+			s.mu.Lock()
+			s.broadcastAllLocked("claude_status_changed", st)
 			s.mu.Unlock()
 		},
 		OnExternalCLIBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
@@ -417,6 +431,36 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	s.network.TLSFingerprint = tlsFP
 	s.tailnet = newTailnetService(s)
 	s.pairing = newPairingService(s.cfg.ServerDir())
+	hostCapEnv := HostCapEnvironment{}
+	if resolved.HostCapEnv != nil {
+		hostCapEnv = *resolved.HostCapEnv
+	}
+	if hostCapEnv.Backend == nil {
+		hostCapEnv.Backend = hostCapBackendFor(resolved)
+	}
+	if resolved.LocalUIVerifier == nil {
+		resolved.LocalUIVerifier = newHostCapLocalUIVerifier(hostCapEnv.Backend)
+	}
+	if hostCapEnv.Permissions == nil {
+		hostCapEnv.Permissions = hostCapDefaultPermissions()
+	}
+	if hostCapEnv.Indicator == nil {
+		hostCapEnv.Indicator = hostCapDefaultIndicator(resolved.ServerUI)
+	}
+	hostCapMgr, err := NewHostCapManager(HostCapManagerOptions{
+		StateDir:        resolved.StateDir,
+		ServerDir:       resolved.ServerDir(),
+		ServerUI:        resolved.ServerUI,
+		Env:             hostCapEnv,
+		Logger:          logger,
+		LocalUIVerifier: resolved.LocalUIVerifier,
+		DeviceLookup:    s.pairing.pairedCredentialByID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.hostcap = hostCapMgr
+	s.registerHostCapMethods()
 	s.commandResults = make(map[string]CommandResult)
 	s.reloadPluginsAndConfigLocked()
 	return s, nil
@@ -577,10 +621,12 @@ func (s *Server) Run(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/control", s.handleControlWS)
 	mux.HandleFunc("/api/data", s.handleDataWS)
+	mux.HandleFunc("/api/host/stream", s.handleHostStream)
 	mux.HandleFunc("/api/status", s.handleHTTPStatus)
 	mux.HandleFunc("/api/help", s.handleHTTPHelp)
 	mux.HandleFunc("/llms.txt", s.handleHTTPLLMsTxt)
 	mux.HandleFunc("/api/pair/exchange", s.handlePairExchange)
+	mux.HandleFunc("/api/icloud/exchange", s.handleICloudExchange)
 	mux.HandleFunc("/", http.NotFound)
 	s.registerManagementRoutes(mux)
 	wrappedMux := s.withBearerUpgrade(mux)
@@ -797,11 +843,17 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	s.signalReady()
+	s.startMeshRegistrar(ctx)
 	s.logger.Printf("kong server listening endpoint=%s pid=%d instance_id=%s",
 		s.cfg.Endpoint, os.Getpid(), s.instanceID)
 
 	reapTicker := time.NewTicker(10 * time.Second)
 	defer reapTicker.Stop()
+	// While something is actually being shared, re-check the lock screen and
+	// secure input once a second so a locked Mac or a password field ends the
+	// stream promptly instead of waiting for the next 10s reap.
+	securityTicker := time.NewTicker(time.Second)
+	defer securityTicker.Stop()
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -821,16 +873,26 @@ func (s *Server) Run(ctx context.Context) error {
 			done = true
 		case <-reapTicker.C:
 			s.reapExpired()
+		case <-securityTicker.C:
+			if s.hostcap != nil {
+				if streams, leases := s.hostcap.Busy(); streams > 0 || leases > 0 {
+					s.hostcap.CheckSecurity()
+				}
+			}
 		}
 	}
 
 	s.closeAllConnections()
+	s.stopMeshRegistrar()
 	s.shutdownCreation()
 	if s.terms != nil {
 		_ = s.terms.Close()
 	}
 	if s.agent != nil {
 		_ = s.agent.Close()
+	}
+	if s.hostcap != nil {
+		s.hostcap.Close()
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	for _, hs := range httpServers {
@@ -919,6 +981,12 @@ func (s *Server) withBearerUpgrade(next http.Handler) http.Handler {
 
 func (s *Server) triggerShutdown() {
 	s.stopOnce.Do(func() { close(s.shutdownCh) })
+}
+
+// Shutdown asks the server to stop and unwind. It is safe to call more than
+// once and from any goroutine.
+func (s *Server) Shutdown() {
+	s.triggerShutdown()
 }
 
 func (s *Server) closeAllConnections() {
@@ -1162,7 +1230,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 			ReconnectToken: newTok,
 			Resumed:        resumed,
 		},
-		Features:          []string{"moejs_plugins", "moejs_scripts", "compat_translator", "reverse_rpc", "permessage_deflate", "data_tickets", "hosts_overlay", "workspace_fs"},
+		Features:          s.welcomeFeatures(),
 		APIRevision:       rev,
 		APIServerRevision: s.compat.MaxRev,
 		APIMinRevision:    s.compat.MinRev,
@@ -1183,7 +1251,36 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
+	if p.PairedClientID != "" && s.pairing != nil && hello.ClientInfo != nil {
+		if obs := observedPairedDeviceLabel(hello.ClientInfo); obs != "" {
+			if updated, changed, err := s.pairing.updateLabelIfGeneric(p.PairedClientID, obs); err == nil && changed {
+				s.mu.Lock()
+				s.broadcastAllLocked("pairing_changed", map[string]any{"paired_client": updated})
+				s.mu.Unlock()
+			}
+		}
+	}
+
 	s.serveControlConn(cc)
+}
+
+// welcomeFeatures lists what this server build and host can actually do. The
+// hostcap entries appear only when the native desktop backend is present, so a
+// client can hide desktop sharing instead of failing at the first call.
+func (s *Server) welcomeFeatures() []string {
+	features := []string{
+		"moejs_plugins", "moejs_scripts", "compat_translator", "reverse_rpc",
+		"permessage_deflate", "data_tickets", "hosts_overlay", "workspace_fs",
+	}
+	if s.hostcap != nil {
+		features = append(features, FeatureHostCapV1, FeatureHostCapPermissionsV1)
+	}
+	if s.hostcap != nil && s.hostcap.NativeAvailable() {
+		features = append(features,
+			FeatureHostCapStreamV1, FeatureHostCapInputV1,
+			FeatureHostCapHEVCV1, FeatureHostCapIrohRTPV1)
+	}
+	return features
 }
 
 func (s *Server) serveControlConn(cc *controlConn) {
@@ -1347,6 +1444,10 @@ func (s *Server) removeClientLocked(cl *clientState) {
 
 func (s *Server) reapExpired() {
 	s.tickets.prune()
+	if s.hostcap != nil {
+		s.hostcap.Reap()
+		s.hostcap.CheckSecurity()
+	}
 	s.mu.Lock()
 	now := time.Now()
 	for _, cl := range s.clients {

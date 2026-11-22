@@ -1,0 +1,179 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
+)
+
+func TestAgentAutoContinueRestartedSessionsSendsLocalizedContinueOnce(t *testing.T) {
+	starts := make(chan protocol.Request, 4)
+	_, a, _, _, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+		if req.Method == "turn/start" {
+			starts <- req
+		}
+		return protocol.Response{}, false, nil
+	})
+	drainInitialAgentTurn(t, starts)
+
+	markInterrupted := func() agentsvc.IndexSnapshot {
+		snap := a.agent.index
+		for i := range snap.Sessions {
+			if snap.Sessions[i].ID == sess.ID {
+				snap.Sessions[i].Status = "interrupted"
+				snap.Sessions[i].InterruptedByRestart = true
+				snap.Sessions[i].UpdatedAt = time.Now().UnixMilli()
+			}
+		}
+		return snap
+	}
+	marked := markInterrupted()
+	a.applyAgentIndex(marked)
+	a.prefs.Interface.AutoContinueRestartedSessions = true
+	a.agentAutoContinueRestartedSessions(localServerID)
+
+	var req protocol.Request
+	select {
+	case req = <-starts:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected an automatic continuation turn")
+	}
+	if got, want := extractTurnInputText(req.Params), a.msg().AgentContinuePrompt(); got != want {
+		t.Fatalf("auto-continue prompt = %q, want localized %q", got, want)
+	}
+
+	// A repeated index/connection event for the same restart must not send again.
+	a.applyAgentIndex(marked)
+	a.agentAutoContinueRestartedSessions(localServerID)
+	select {
+	case req := <-starts:
+		t.Fatalf("duplicate auto-continue request: %q", extractTurnInputText(req.Params))
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestAgentAutoContinueRestartedSessionsHonorsSetting(t *testing.T) {
+	starts := make(chan protocol.Request, 2)
+	_, a, _, _, sess, _ := newM2AppHarness(t, func(_ *agentTestHarness, _ *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+		if req.Method == "turn/start" {
+			starts <- req
+		}
+		return protocol.Response{}, false, nil
+	})
+	drainInitialAgentTurn(t, starts)
+	snap := a.agent.index
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess.ID {
+			snap.Sessions[i].Status = "interrupted"
+			snap.Sessions[i].InterruptedByRestart = true
+			snap.Sessions[i].UpdatedAt = time.Now().UnixMilli()
+		}
+	}
+	a.applyAgentIndex(snap)
+	a.prefs.Interface.AutoContinueRestartedSessions = false
+	a.agentAutoContinueRestartedSessions(localServerID)
+	select {
+	case req := <-starts:
+		t.Fatalf("auto-continue ran while disabled: %q", extractTurnInputText(req.Params))
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestAgentRestartContinueCandidatesFiltersIneligibleSessions(t *testing.T) {
+	a := newApp()
+	startedAt := time.Now()
+	now := startedAt.Add(time.Second).UnixMilli()
+	archivedAt := now
+	validLocal := agentsvc.Session{ID: "sess-ok", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now}
+	validRemote := agentsvc.Session{ID: "@gpu-box/sess-remote", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now}
+	a.agent.index.Sessions = []agentsvc.Session{
+		validLocal,
+		validRemote,
+		{ID: "sess-manual-stop", Status: "interrupted", UpdatedAt: now},
+		{ID: "sess-error", Status: "error", InterruptedByRestart: true, UpdatedAt: now},
+		{ID: "sess-running", Status: "running", InterruptedByRestart: true, UpdatedAt: now},
+		{ID: "sess-pending", Status: "interrupted", InterruptedByRestart: true, PendingCount: 1, UpdatedAt: now},
+		{ID: "sess-approval", Status: "interrupted", InterruptedByRestart: true, PendingApprovalCount: 1, UpdatedAt: now},
+		{ID: "sess-awaiting-input", Status: "interrupted", InterruptedByRestart: true, AwaitingInput: true, UpdatedAt: now},
+		{ID: "sess-archived", Status: "interrupted", InterruptedByRestart: true, ArchivedAt: &archivedAt, UpdatedAt: now},
+		{ID: "sess-sidechat", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now, Lineage: agentsvc.SessionLineage{Kind: agentsvc.LineageKindSideChatFleeting}},
+		{ID: "sess-creation", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: now, Lineage: agentsvc.SessionLineage{Role: agentsvc.SessionRoleCreation}},
+		{ID: "sess-stale", Status: "interrupted", InterruptedByRestart: true, UpdatedAt: startedAt.Add(-10 * time.Second).UnixMilli()},
+	}
+
+	local := a.agentRestartContinueCandidates(localServerID, startedAt)
+	if len(local) != 1 || local[0].ID != validLocal.ID {
+		t.Fatalf("local candidates = %+v, want only %s", local, validLocal.ID)
+	}
+	remote := a.agentRestartContinueCandidates("gpu-box", startedAt)
+	if len(remote) != 1 || remote[0].ID != validRemote.ID {
+		t.Fatalf("remote candidates = %+v, want only %s", remote, validRemote.ID)
+	}
+}
+
+func TestInterfaceAutoContinueRestartedSessionsSetting(t *testing.T) {
+	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
+	a := newApp()
+	if err := a.loadPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.settings.navigate(settingsCategoryIndexForTest("integrations"))
+
+	tt := testpreview.NewTester(t, a.settingsView, 900, 1100)
+	tt.SetDark(false)
+	tt.Frame()
+	var sw ui.AccessInfo
+	found := false
+	for range 8 {
+		info, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().InterfaceAutoContinueRestartedSessions())
+		if ok && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 1090 {
+			sw, found = info, true
+			break
+		}
+		tt.Scroll(500, 700, 0, 600)
+		tt.Frame()
+	}
+	if !found {
+		t.Fatalf("missing %q switch, texts=%v", a.msg().InterfaceAutoContinueRestartedSessions(), tt.Texts())
+	}
+	if sw.Checked {
+		t.Fatal("auto-continue switch should default off")
+	}
+
+	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.Frame()
+	if !a.prefs.Interface.AutoContinueRestartedSessions {
+		t.Fatal("switch did not enable auto-continue")
+	}
+	loaded, err := readPreferences(prefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.Interface.AutoContinueRestartedSessions {
+		t.Fatal("auto-continue preference was not persisted")
+	}
+}
+
+func drainInitialAgentTurn(t *testing.T, starts <-chan protocol.Request) {
+	t.Helper()
+	select {
+	case <-starts:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected the harness bootstrap turn")
+	}
+	for {
+		select {
+		case <-starts:
+		default:
+			return
+		}
+	}
+}

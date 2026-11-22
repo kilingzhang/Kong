@@ -15,8 +15,26 @@ import (
 )
 
 func (a *app) startServerRuntime() {
+	a.ensureLocalServerConfig()
 	a.connectServerAsync()
 	a.superviseLocalServer()
+}
+
+// ensureLocalServerConfig pins the desktop app to its own state directory
+// before any launchd job or helper activation is derived from the environment.
+// Inherited KONG_SERVER/KONG_SERVER_SOCK values can point at an older spelling
+// of the same socket and must not create a second server identity.
+func (a *app) ensureLocalServerConfig() {
+	if strings.TrimSpace(a.server.cfg.StateDir) != "" {
+		return
+	}
+	cfg, err := kongd.ResolveLocalServerConfig("")
+	if err != nil {
+		return
+	}
+	cfg.StageBin = true
+	cfg.KeepAlive = true
+	a.server.cfg = cfg
 }
 
 func (a *app) remoteHostStore() remoteHostStore {

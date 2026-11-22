@@ -81,10 +81,16 @@ For a Beta such as `0.2.10-beta.1`, keep the iOS
 `KONG_TESTFLIGHT_GROUP` override the App Store Connect app and internal group.
 
 The script runs the full test suite, builds and verifies both packages, and
-prepares a GitHub draft. It publishes the draft after the configured iOS build
-is valid and ready in the TestFlight group. Pass `--notes-file FILE` to set GitHub
-release notes. Published GitHub releases are protected from replacement by
-this command.
+prepares a GitHub draft. The verified iOS build uploads to TestFlight while
+the macOS bundle and server archives are packaged, so its processing overlaps
+the remaining build work. It publishes the draft only after the configured
+iOS build is valid and ready in the TestFlight group. Pass `--notes-file FILE`
+to set GitHub release notes. Published GitHub releases are protected from
+replacement by this command.
+
+If the macOS build fails after the IPA is ready, the internal TestFlight build
+may already exist. Fix the macOS build, run `--upload` to finish the draft,
+then rerun with `--resume-ios`.
 
 If the iOS upload reached App Store Connect and the macOS draft is still
 pending, rerun with `--resume-ios`, keeping the same channel, version, and iOS

@@ -2110,12 +2110,18 @@ func TestSchedulingIntegration_RPCsSlashCommandsAndUserInterjection(t *testing.T
 		t.Fatal("timed out waiting for Orchestrator executor phase to start")
 	}
 
-	// Enqueue a user follow-up message while Executor is running -> NotifyUserInterjection!
-	if apiErr := callRPCJSON(t, srv, "agent.turn.enqueue", map[string]any{
+	// Steer a user follow-up message while Executor is running -> NotifyUserInterjection!
+	var steerResp struct {
+		Steered bool `json:"steered"`
+	}
+	if apiErr := callRPCJSON(t, srv, "agent.turn.steer", map[string]any{
 		"session_id": sid,
 		"prompt":     "Wait: keep backward compatibility with v1 API",
-	}, nil); apiErr != nil {
-		t.Fatalf("agent.turn.enqueue during execute: %v", apiErr)
+	}, &steerResp); apiErr != nil {
+		t.Fatalf("agent.turn.steer during execute: %v", apiErr)
+	}
+	if !steerResp.Steered {
+		t.Fatal("expected mid-execution steer to take effect")
 	}
 	close(execRelease)
 

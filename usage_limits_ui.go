@@ -137,6 +137,7 @@ func (a *app) renderUsageLimitsSection(
 	// Collect per-host error / apiKey hints.
 	var hostErrors []string
 	onlyAPIKey := false
+	antigravityAuthUnavailable := false
 	for _, sid := range targetIDs {
 		if e := a.usage.limitsErr[sid]; e != "" {
 			hostErrors = append(hostErrors, a.serverLabel(sid)+": "+e)
@@ -145,6 +146,9 @@ func (a *app) renderUsageLimitsSection(
 			for _, acct := range snap.Accounts {
 				if acct.UnavailableReason == "apiKey" {
 					onlyAPIKey = true
+				}
+				if acct.Driver == usagesvc.ProviderAntigravity && acct.UnavailableReason == "authUnavailable" {
+					antigravityAuthUnavailable = true
 				}
 			}
 			for _, se := range snap.SourceErrors {
@@ -156,10 +160,15 @@ func (a *app) renderUsageLimitsSection(
 	}
 
 	hasWindows := false
+	var poolErrors []string
 	for _, pool := range pools {
 		if len(pool.Windows) > 0 || pool.HasCredits {
 			hasWindows = true
-			break
+		}
+		for _, msg := range pool.Errors {
+			if trimmed := strings.TrimSpace(msg); trimmed != "" {
+				poolErrors = append(poolErrors, trimmed)
+			}
 		}
 	}
 
@@ -174,13 +183,19 @@ func (a *app) renderUsageLimitsSection(
 	}
 
 	if !hasWindows {
+		if antigravityAuthUnavailable && len(poolErrors) == 1 {
+			poolErrors = nil
+		}
+		hostErrors = append(hostErrors, poolErrors...)
 		card := ui.Column(c.Key("usage-limits-empty")).FillWidth().Padding(28, 24).Gap(10).Radius(13).
 			Background(p.SurfaceRaised).Border(1, p.Border).AlignItems(ui.Center)
 		card.Children(func() {
 			usageIcon.standardView(c, p.Muted)
 			ui.Text(c, tx.UsageLimitsEmptyTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Text)
 			body := tx.UsageLimitsEmptyBody()
-			if onlyAPIKey {
+			if antigravityAuthUnavailable {
+				body = tx.UsageLimitsAntigravityAuthUnavailable()
+			} else if onlyAPIKey {
 				body = tx.UsageLimitsApiKeyNote()
 			}
 			ui.Text(c, body).FontSize(12.5).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(460)
@@ -230,16 +245,16 @@ func (a *app) renderUsageLimitsSection(
 		}
 		var allErrors []string
 		allErrors = append(allErrors, hostErrors...)
+		allErrors = append(allErrors, poolErrors...)
 
 		for _, pool := range pools {
-			allErrors = append(allErrors, pool.Errors...)
 			if len(pool.Windows) == 0 && !pool.HasCredits {
 				continue
 			}
 			prov := pool.Driver
 			provColor := usageProviderSeriesColor(t, p, prov)
 
-			ui.Column(c.Key("pool-"+string(prov))).FillWidth().Gap(10).Children(func() {
+			ui.Column(c.Key("pool-" + string(prov))).FillWidth().Gap(10).Children(func() {
 				// Provider section header
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 					usageProviderIcon(prov).standardView(c, provColor)
@@ -411,7 +426,12 @@ func (a *app) renderPoolSegment(
 	}
 
 	isActive := a.usage.limitPopoverOpen && a.usage.activeSegKey == segKey
-	btn := ui.ButtonBase(c.Key("seg-"+segKey)).Grow(1).MinWidth(0).Height(32).Radius(8).Clip().
+	stackedSeg := a.viewport.IsCompact()
+	segH := float32(32)
+	if stackedSeg {
+		segH = 54
+	}
+	btn := ui.ButtonBase(c.Key("seg-" + segKey)).Grow(1).MinWidth(0).Height(segH).Radius(8).Clip().
 		Label(strings.Join(labelParts, " "))
 	trackBg := p.SurfaceSubtle
 	borderCol := p.Border
@@ -484,48 +504,61 @@ func (a *app) renderPoolSegment(
 	})
 
 	btn.Children(func() {
-		ui.Row(c).Fill().Padding(0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			nameText := seg.ServerLabel
-			if seg.Email != "" {
-				if a.usage.revealedEmails[seg.Email] {
-					nameText = seg.Email
-				} else {
-					nameText = usagesvc.MaskEmail(seg.Email)
+		nameText := seg.ServerLabel
+		if seg.Email != "" {
+			if a.usage.revealedEmails[seg.Email] {
+				nameText = seg.Email
+			} else {
+				nameText = usagesvc.MaskEmail(seg.Email)
+			}
+		}
+		renderBadges := func() {
+			if creditsBadgeTxt != "" {
+				bg, fg := usageCreditsBadgeColors(p, usagesvc.IsDepletedCredits(seg.Credits))
+				ui.Box(c).Padding(2, 6).Radius(4).Background(bg).Children(func() {
+					ui.Text(c, creditsBadgeTxt).
+						FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
+				})
+			}
+			if seg.ResetCredits != nil && seg.ResetCredits.AvailableCount > 0 {
+				ui.Box(c).Padding(2, 5).Radius(4).Background(p.AccentContainer).Children(func() {
+					ui.Text(c, fmt.Sprintf("↻%d", seg.ResetCredits.AvailableCount)).
+						FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(p.AccentOnContainer).SingleLine()
+				})
+			}
+			if seg.ResetsAt != "" {
+				if rt, err := time.Parse(time.RFC3339, seg.ResetsAt); err == nil {
+					rem := rt.Sub(now)
+					durTxt := usagesvc.FormatCompactDuration(rem)
+					if rem <= 0 {
+						durTxt = "0m"
+					}
+					ui.Box(c).Padding(2, 5).Radius(4).Background(trackBg.Alpha(0.88)).Children(func() {
+						ui.Text(c, "↻ "+durTxt).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
+					})
 				}
 			}
+		}
+		if stackedSeg {
+			ui.Column(c).Fill().Padding(6, 10).Gap(4).Justify(ui.Center).Children(func() {
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, nameText).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					if multi {
+						ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Muted).SingleLine().Shrink(0)
+					}
+				})
+				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(renderBadges)
+			})
+			return
+		}
+		ui.Row(c).Fill().Padding(0, 10).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
 				ui.Text(c, nameText).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine().Shrink(1)
 				if multi {
 					ui.Text(c, fmt.Sprintf("%d%%", seg.RemainingPercent)).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
 				}
 			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if creditsBadgeTxt != "" {
-					bg, fg := usageCreditsBadgeColors(p, usagesvc.IsDepletedCredits(seg.Credits))
-					ui.Box(c).Padding(1, 6).Radius(4).Background(bg).Children(func() {
-						ui.Text(c, creditsBadgeTxt).
-							FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(fg).SingleLine()
-					})
-				}
-				if seg.ResetCredits != nil && seg.ResetCredits.AvailableCount > 0 {
-					ui.Box(c).Padding(1, 5).Radius(4).Background(p.AccentContainer).Children(func() {
-						ui.Text(c, fmt.Sprintf("↻%d", seg.ResetCredits.AvailableCount)).
-							FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(p.AccentOnContainer).SingleLine()
-					})
-				}
-				if seg.ResetsAt != "" {
-					if rt, err := time.Parse(time.RFC3339, seg.ResetsAt); err == nil {
-						rem := rt.Sub(now)
-						durTxt := usagesvc.FormatCompactDuration(rem)
-						if rem <= 0 {
-							durTxt = "0m"
-						}
-						ui.Box(c).Padding(1, 5).Radius(4).Background(trackBg.Alpha(0.88)).Children(func() {
-							ui.Text(c, "↻ "+durTxt).FontSize(11).FontFeatures("tnum").TextColor(p.Muted).SingleLine()
-						})
-					}
-				}
-			})
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderBadges)
 		})
 	})
 

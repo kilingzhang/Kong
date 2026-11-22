@@ -22,28 +22,28 @@ type serverClientPreferences struct {
 }
 
 type serverRuntime struct {
-	statusSeq         uint64
-	scroll            ui.ScrollState
-	pollSeq           uint64
-	confirmOpen       bool
-	confirmTitle      string
-	confirmDetail     string
-	confirmLabel      string
-	confirmAction     func()
-	confirmCancel     ui.Handle
-	restartRequested  bool
-	busy              bool
-	stopping          bool
-	refreshing        bool
-	draft             kongd.ServerSettings
-	draftReady        bool
-	settingsDirty     bool
-	settingsQueued    bool
-	settingsInFlight  *kongd.ServerSettings
-	clientQueued      bool
-	clientInFlight    *serverClientPreferences
-	clientSynced      serverClientPreferences
-	clientSyncedKnown bool
+	statusSeq           uint64
+	scroll              ui.ScrollState
+	pollSeq             uint64
+	confirmOpen         bool
+	confirmTitle        string
+	confirmDetail       string
+	confirmLabel        string
+	confirmAction       func()
+	confirmCancel       ui.Handle
+	restartRequested    bool
+	busy                bool
+	stopping            bool
+	refreshing          bool
+	draft               kongd.ServerSettings
+	draftReady          bool
+	settingsDirty       bool
+	settingsQueued      bool
+	settingsInFlight    *kongd.ServerSettings
+	clientQueued        bool
+	clientInFlight      *serverClientPreferences
+	clientSynced        serverClientPreferences
+	clientSyncedKnown   bool
 	infoOpen            bool
 	pairOpen            bool
 	pairing             kongd.PairingInfo
@@ -56,24 +56,25 @@ type serverRuntime struct {
 	relayCopiedUntil    time.Time
 	p2pProbing          bool
 	advancedOpen        bool
-	sharedTSKeyInput    string
 
-	tagsInput         string
-	tagsInputErr      string
-	signInOpen        bool
-	signInHostname    string
-	signInTags        string
-	signInTagInput    string
-	signInControlURL  string
-	signInAuthKeyOpen bool
-	signInAuthKey     string
-	signInErrKind     string
-	signInCancel      context.CancelFunc
-	signingIn         bool
-	signingOut        bool
-	pendingAuthURL    string
-	browserOpenFailed bool
-	openExternalURL   func(string) error
+	tagsInput           string
+	tagsInputErr        string
+	signInOpen          bool
+	signInHostname      string
+	signInTags          string
+	signInTagInput      string
+	signInControlURL    string
+	signInAuthKeyOpen   bool
+	signInAuthKey       string
+	signInErrKind       string
+	customRelayInput    string
+	customRelayInputFor string
+	signInCancel        context.CancelFunc
+	signingIn           bool
+	signingOut          bool
+	pendingAuthURL      string
+	browserOpenFailed   bool
+	openExternalURL     func(string) error
 
 	state           kongd.StateSnapshot
 	plugins         []kongd.PluginInfo
@@ -135,6 +136,9 @@ func (a *app) invalidateAllWindows() {
 	}
 	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() {
 		a.settingsWin.Invalidate()
+	}
+	if a.desktopWin != nil && !a.desktopWin.IsDestroyed() {
+		a.desktopWin.Invalidate()
 	}
 }
 
@@ -268,12 +272,12 @@ func (a *app) connectServerAsync() {
 	cfg.StageBin = true
 	// The app's own daemon restarts itself after a crash or kill, even while
 	// the app is closed. Tests and injected state dirs keep plain processes.
-	cfg.KeepAlive = strings.TrimSpace(cfg.StateDir) == ""
+	cfg.KeepAlive = cfg.KeepAlive || strings.TrimSpace(cfg.StateDir) == ""
 	a.invalidateAllWindows()
 	a.syncTrayMenu()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 
 		client, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
@@ -347,7 +351,9 @@ func (a *app) connectServerAsync() {
 							PairedClient kongd.PairedClientSummary `json:"paired_client"`
 						}
 						if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
-							a.server.pairOpen && !strings.EqualFold(strings.TrimSpace(pEv.PairedClient.Label), "iCloud Mesh") {
+							a.server.pairOpen &&
+							strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
+							!strings.EqualFold(strings.TrimSpace(pEv.PairedClient.Label), "iCloud Mesh") {
 							lbl := strings.TrimSpace(pEv.PairedClient.Label)
 							if lbl == "" {
 								lbl = pEv.PairedClient.ID
@@ -532,9 +538,18 @@ func (a *app) reconnectLoop(gen uint64) {
 }
 
 func (a *app) stopServerAsync() {
+	a.stopServerAsyncWithForce(true)
+}
+
+// stopServerAsyncWithForce drives server.stop. Automatic restarts pass false
+// so a share or an active turn that started after the client's last status
+// poll still wins; explicit user actions pass true because the user already
+// confirmed the interruption.
+func (a *app) stopServerAsyncWithForce(force bool) {
 	if !platformDesktop {
 		return
 	}
+	autoUpdate := !force && a.server.updatePending
 	a.server.gen++
 	gen := a.server.gen
 	a.server.lastErrScope = serverErrScopeServer
@@ -558,9 +573,7 @@ func (a *app) stopServerAsync() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		// Every caller reaches this point after the user confirmed the
-		// interruption (or when nothing is running), so the stop is forced.
-		err := kongd.Stop(ctx, cfg, kongd.StopOptions{Force: true})
+		err := kongd.Stop(ctx, cfg, kongd.StopOptions{Force: force})
 		mygo.RunOnMain(func() {
 			if a.server.gen != gen {
 				return
@@ -568,6 +581,18 @@ func (a *app) stopServerAsync() {
 			a.server.stopping = false
 			if err != nil {
 				a.server.restartRequested = false
+				// The update was armed for an idle server. A conflict means
+				// work appeared between the status poll and the stop, so keep
+				// the update pending and let the idle watcher try again.
+				var apiErr *kongd.APIError
+				if autoUpdate && errors.As(err, &apiErr) && apiErr.Code == kongd.ErrCodeConflict {
+					a.server.updateRestarting = false
+					a.server.updateRestartAt = time.Time{}
+					a.server.lastErr = ""
+					a.invalidateAllWindows()
+					a.syncTrayMenu()
+					return
+				}
 			}
 			if err == nil {
 				a.server.connected = false
@@ -709,6 +734,9 @@ func (a *app) acceptServerStatus(st kongd.ServerStatus) {
 	a.server.networkObserved = true
 	changed := !a.server.draftReady || st.Settings != a.server.status.Settings
 	a.server.status = st
+	if platformDesktop && changed {
+		kongd.SetSharedIrohClientConfig(st.Settings.IrohRelayURL, st.Settings.IrohDisablePublicDiscovery)
+	}
 	if st.Network.SignedIn {
 		a.server.signingIn = false
 		a.server.signingOut = false
@@ -743,6 +771,7 @@ func (a *app) acceptServerStatus(st kongd.ServerStatus) {
 			break
 		}
 	}
+	a.syncRelaySelectionIfNeeded()
 	a.noteServerUpdateStatus(st)
 }
 func (a *app) pollServerStatus(gen uint64) {
@@ -1074,8 +1103,14 @@ func (a *app) probeP2PAsync() {
 		mygo.RunOnMain(func() {
 			a.server.p2pProbing = false
 			if err == nil {
-				a.server.status.Network.NATType = string(res.NATType)
-				a.server.status.Network.PublicAddresses = append([]string(nil), res.PublicEndpoints...)
+				if res.IrohEndpointID != "" {
+					a.server.status.Network.IrohEndpointID = res.IrohEndpointID
+				}
+				if res.IrohRelayURL != "" {
+					a.server.status.Network.IrohRelayURL = res.IrohRelayURL
+				}
+				a.server.status.Network.IrohRelayConnected = res.RelayConnected
+				a.server.status.Network.IrohRelayError = res.RelayError
 			}
 			a.invalidateAllWindows()
 		})

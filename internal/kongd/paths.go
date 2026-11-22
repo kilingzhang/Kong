@@ -12,6 +12,7 @@ import (
 	"github.com/dominicnunez/codex-sdk-go/appserver"
 
 	"kong/internal/agentsvc"
+	"kong/internal/applecloud"
 )
 
 // Config configures local Kong daemon discovery, launch, and listeners.
@@ -21,8 +22,9 @@ type Config struct {
 	Endpoint                string
 	ExtraListeners          []string
 	DirectListenAddr        string
-	P2PListenAddr           string
-	STUNServers             []string
+	IrohP2PEnabled          bool `json:"-"`
+	IrohDisableDefaultRelay bool `json:"-"`
+	IrohDisableDiscovery    bool `json:"-"`
 	MDNSListenAddr          string
 	MDNSDiscoverAddr        string
 	WebSocketOriginPatterns []string
@@ -31,8 +33,13 @@ type Config struct {
 	AllowAnonymous          bool
 	ExitEmpty               bool
 	Executable              string
-	DetachMode              string // "", "launchd", or "setsid"
-	StageBin                bool
+	// OwnerBundleID is the host application that owns the LaunchAgent. macOS
+	// uses it to attribute local-network and other privacy decisions to that
+	// app instead of the background helper process. Empty means "discover the
+	// enclosing .app"; a helper that is not nested in an app has no owner.
+	OwnerBundleID string
+	DetachMode    string // "", "launchd", or "setsid"
+	StageBin      bool
 	// KeepAlive asks launchd to restart the daemon after an abnormal exit
 	// (crash or kill), so the server self-heals even while the app is closed.
 	// A deliberate `kong server stop` exits cleanly and boots the job out, so
@@ -40,9 +47,21 @@ type Config struct {
 	KeepAlive              bool
 	CodexProcessFactory    func(ctx context.Context) (*appserver.Process, string, error) `json:"-"`
 	AntigravityConnFactory agentsvc.AntigravityConnFactory                               `json:"-"`
+	ClaudeProbe            agentsvc.ClaudeProbeFunc                                      `json:"-"`
 	AgentDrivers           map[string]agentsvc.ProviderDriver                            `json:"-"`
 	WorktreeManager        agentsvc.WorktreeManager                                      `json:"-"`
 	DisableMCPHTTP         bool                                                          `json:"-"`
+	// AppleCloudStatus supplies the current Apple Account status when the
+	// daemon runs without its native registrar, such as isolated tests.
+	AppleCloudStatus func(context.Context) (applecloud.AccountStatus, error) `json:"-"`
+	// ServerUI runs the hidden macOS event loop that owns the sharing
+	// indicator and permission guides.
+	ServerUI bool `json:"-"`
+	// HostCapFactory builds the native host-capability backend. Nil means the
+	// platform has no hostcap implementation.
+	HostCapFactory  func() (HostCapBackend, error) `json:"-"`
+	HostCapEnv      *HostCapEnvironment            `json:"-"`
+	LocalUIVerifier HostCapLocalUIVerifier         `json:"-"`
 }
 
 // RuntimeRecord is written atomically while a server instance is alive.

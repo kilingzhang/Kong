@@ -92,13 +92,13 @@ var configCategoryTitles = map[string]string{
 // Advanced, diagnostics lives under Logs, and experiments live under Labs.
 func configCategoryForKey(key string) string {
 	switch {
-	case key == "developer.promptSuggestions":
+	case key == "developer.promptSuggestions", key == "developer.minimalStream", key == "developer.layoutGuides", key == "developer.metalHUD", key == "developer.metalHUDLayout", key == "developer.metalHUDScale":
 		return "labs"
 	case strings.HasPrefix(key, "developer."):
 		return "logs"
 	case strings.HasPrefix(key, "updates."), strings.HasPrefix(key, "composer."):
 		return "advanced"
-	case strings.HasPrefix(key, "remote."), strings.HasPrefix(key, "server."):
+	case strings.HasPrefix(key, "remote."), strings.HasPrefix(key, "server."), strings.HasPrefix(key, "network."):
 		return "devices"
 	default:
 		return strings.SplitN(key, ".", 2)[0]
@@ -140,6 +140,13 @@ func buildConfigMetaExplicit() []SettingMeta {
 	// Server
 	add("server.client_label", "Server client label", "Name Kong reports to the local server and remote controller.", SettingTypeString, SettingApplyRestart, SettingRiskSensitive)
 	add("server.remote_control", "Remote control", "Allow the server to accept remote sessions from authorized devices.", SettingTypeBool, SettingApplyRestart, SettingRiskSensitive)
+	add("network.relaySource", "Relay source", "Choose whether this device uses no relay or a self-hosted Kong relay saved on this device.", SettingTypeEnum, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
+		m.Options = []string{"off", "custom"}
+		m.Keywords = []string{"relay", "custom", "中继", "自定义"}
+	})
+	add("network.relayURL", "Custom relay address", "The self-hosted Kong relay address stored for this device.", SettingTypeString, SettingApplyLive, SettingRiskSensitive, func(m *SettingMeta) {
+		m.Keywords = []string{"relay", "custom", "中继", "自定义"}
+	})
 
 	// Interface: appearance
 	add("interface.language", "Language", "Interface language and live catalog switching.", SettingTypeEnum, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
@@ -313,8 +320,6 @@ func buildConfigMetaExplicit() []SettingMeta {
 	add("shortcuts.fileBindings", "File bindings", "Shortcut bindings imported from external configuration.", SettingTypeStringList, SettingApplyLive, SettingRiskSensitive)
 
 	// Integrations
-	add("integrations.enabled", "Enable integrations", "Enable coding-agent integrations and hooks.", SettingTypeBool, SettingApplyRestart, SettingRiskSensitive)
-	add("integrations.letAgentsNameSessions", "Let agents name sessions", "Allow coding agents to rename sessions automatically.", SettingTypeBool, SettingApplyLive, SettingRiskSensitive)
 	add("integrations.autoUpdateEngines", "Auto-update engines", "Allow Kong to update installed coding-agent binaries.", SettingTypeBool, SettingApplyLive, SettingRiskSensitive)
 	add("integrations.runtimeUpdatePolicy", "CLI runtime updates", "Automatically check, auto-update when idle, or manually check installed CLI runtimes.", SettingTypeEnum, SettingApplyLive, SettingRiskSensitive, func(m *SettingMeta) {
 		m.Options = []string{"check", "auto", "manual"}
@@ -387,6 +392,16 @@ func buildConfigMetaExplicit() []SettingMeta {
 		m.Keywords = []string{"logs", "diagnostics", "debug", "日志", "诊断"}
 	})
 	add("developer.promptSuggestions", "Prompt suggestions", "Predict the next composer message after a turn completes.", SettingTypeBool, SettingApplyLive, SettingRiskSafe)
+	add("developer.metalHUD", "Metal performance HUD", "Show real-time Metal FPS, GPU time, CPU frame time, and frame drops over the main window.", SettingTypeBool, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
+		m.Keywords = []string{"fps", "frame rate", "metal", "hud", "gpu", "帧率", "掉帧", "性能浮层", "卡顿"}
+	})
+	add("developer.metalHUDLayout", "Metal HUD content", "Choose the FPS-only overlay or the full performance HUD.", SettingTypeEnum, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
+		m.Options = []string{"standard", "fps"}
+		m.Keywords = []string{"fps", "compact", "minimal", "layout", "hud", "帧率", "精简", "完整"}
+	})
+	add("developer.metalHUDScale", "Metal HUD size", "Set the HUD width from 10% to 100% of the main window.", SettingTypeNumber, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
+		m.Keywords = []string{"fps", "hud", "size", "scale", "resize", "浮层", "尺寸", "大小", "缩放"}
+	})
 
 	// Internal schema version
 	add("version", "Preferences version", "Internal preferences schema version.", SettingTypeNumber, SettingApplyRestart, SettingRiskInternal)

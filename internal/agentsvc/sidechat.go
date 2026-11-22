@@ -23,7 +23,7 @@ func sideChatDigestHeader() string {
 }
 
 func sideChatFooter(parentSessionID string) string {
-	return fmt.Sprintf("The parent session is %s. Use the main thread's history above as context.", parentSessionID)
+	return fmt.Sprintf("The parent session is %s. Use the main thread's history above as context, or call kong_thread_read({threadId:%q,view:\"activity\"}) to inspect the main thread's live state or omitted items.", parentSessionID, parentSessionID)
 }
 
 // CreateSideChat opens a hidden side chat beside opts.ParentSessionID.
@@ -305,7 +305,7 @@ func buildMergeBackDigest(turns []HydrateTurn) string {
 func summarizeSideChatItem(item TurnItem) string {
 	switch item.Kind {
 	case "user":
-		if compacted := compactSideChatText(item.Text); compacted != "" {
+		if compacted := compactSideChatText(StripHandoffContext(item.Text)); compacted != "" {
 			return "- User: " + compacted
 		}
 	case "assistant":
@@ -342,12 +342,24 @@ func compactSideChatText(text string) string {
 
 func stripConversationContextFromTurns(turns []HydrateTurn, sess Session) {
 	for turnIndex := range turns {
+		kept := turns[turnIndex].Items[:0]
 		for itemIndex := range turns[turnIndex].Items {
-			item := &turns[turnIndex].Items[itemIndex]
+			item := turns[turnIndex].Items[itemIndex]
 			if item.Kind == "user" {
+				raw := strings.TrimSpace(item.Text)
 				item.Text = StripConversationContext(item.Text, sess)
+				if strings.HasPrefix(raw, schedulerContextOpenTag) &&
+					strings.TrimSpace(item.Text) == "" &&
+					len(item.Media) == 0 &&
+					len(item.Attachments) == 0 &&
+					len(item.Skills) == 0 &&
+					len(item.Mentions) == 0 {
+					continue
+				}
 			}
+			kept = append(kept, item)
 		}
+		turns[turnIndex].Items = kept
 	}
 }
 

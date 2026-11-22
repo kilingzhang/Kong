@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
@@ -261,6 +263,7 @@ func TestParentChatListsSideChats(t *testing.T) {
 	// not to the empty new-session pane.
 	sv := a.agent.ensureSessionView(parent.ID)
 	sv.items = append(sv.items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
+	a.prefs.Interface.ThreadDetailsOpen = true
 
 	tt := testpreview.NewTester(t, a.view, 1120, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
@@ -271,11 +274,11 @@ func TestParentChatListsSideChats(t *testing.T) {
 			t.Fatalf("missing side chat row label %q", label)
 		}
 	}
-	if tt.HasText("+ " + a.msg().AgentSideChatFleeting()) {
-		t.Fatal("the add side chat button still renders its text label")
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().TdOpenSideChat()); !ok {
+		t.Fatal("missing add side chat button in ThreadDetails")
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
-		writeRender(t, dir, "parent-side-chat-row.png", tt)
+		writeRender(t, dir, "thread-details-side-chats.png", tt)
 	}
 }
 
@@ -425,7 +428,7 @@ func testSlashBtwStart(t *testing.T, reject bool) {
 	}
 }
 
-func TestParentSideChatRowAddButtonCreatesChat(t *testing.T) {
+func TestThreadDetailsSideChatAddButtonCreatesChat(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
@@ -454,6 +457,7 @@ func TestParentSideChatRowAddButtonCreatesChat(t *testing.T) {
 	pv := a.agent.ensurePaneView(parentBlock.ID)
 	pv.draft = "A draft for the main thread"
 	pv.attachments = []string{"parent-notes.md"}
+	a.prefs.Interface.ThreadDetailsOpen = true
 
 	tt := testpreview.NewTester(t, a.view, 1120, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
@@ -475,9 +479,32 @@ func TestParentSideChatRowAddButtonCreatesChat(t *testing.T) {
 	if pv.draft != "A draft for the main thread" || !slices.Equal(pv.attachments, []string{"parent-notes.md"}) {
 		t.Fatalf("creating a side chat changed the parent's composer: draft %q, attachments %v", pv.draft, pv.attachments)
 	}
-	sidePane := a.agent.ensurePaneView(win.FocusedBlockID)
-	if win.FocusedBlockID == parentBlock.ID || sidePane.draft != "" || len(sidePane.attachments) != 0 {
-		t.Fatalf("new side chat did not get its own empty composer: draft %q, attachments %v", sidePane.draft, sidePane.attachments)
+	var createdID string
+	for _, sess := range a.agent.index.Sessions {
+		if sess.IsSideChat() && sess.Lineage.ParentSessionID == parent.ID && sess.Title != "Why is it slow?" {
+			createdID = sess.ID
+		}
+	}
+	if createdID == "" {
+		t.Fatal("new side chat session was not created")
+	}
+	rpBlk := a.findOwnedRightPanelBlock(win, parentBlock)
+	if rpBlk == nil {
+		t.Fatal("new side chat did not open in the right panel")
+	}
+	rp := a.ensureRightPanelPane(rpBlk.ID)
+	var sidePane *agentPaneView
+	for _, surf := range rp.surfaces {
+		if surf.Kind != rpKindSideChat || surf.SubBlockID == "" {
+			continue
+		}
+		if blk := wl.Blocks[surf.SubBlockID]; blk != nil && blk.SessionID == createdID {
+			sidePane = a.agent.ensurePaneView(surf.SubBlockID)
+			break
+		}
+	}
+	if sidePane == nil || sidePane.draft != "" || len(sidePane.attachments) != 0 {
+		t.Fatalf("new side chat did not get its own empty composer: %+v", sidePane)
 	}
 }
 
@@ -684,6 +711,7 @@ func TestArchivedSideChatIsHidden(t *testing.T) {
 	})
 	wl := a.ensureLayout()
 	wl.Blocks[wl.activeWindow().FocusedBlockID].SessionID = "parent"
+	a.prefs.Interface.ThreadDetailsOpen = true
 	tt := newTester(t, a)
 	if !tt.HasText("Current side chat") {
 		t.Fatal("missing current side chat from rendered UI")
@@ -706,8 +734,43 @@ func TestArchivedSideChatIsHidden(t *testing.T) {
 	}
 }
 
-func TestSideChatBlockedComposerCommandPreservesDraftAndAttachments(t *testing.T) {
-	h := newAgentTestHarness(t, nil)
+func TestSideChatComposerCommandForwardsContextAndCitations(t *testing.T) {
+	var (
+		h            *agentTestHarness
+		turnRequests []protocol.TurnStartParams
+		rejectNext   bool
+	)
+	h = newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy": "on-request", "approvalsReviewer": "user",
+				"cwd": h.repoDir, "model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "workspaceWrite"},
+				"thread": map[string]any{
+					"id": fmt.Sprintf("thr-side-ctx-%d", len(turnRequests)+1), "projectId": nil, "sessionId": "sess-wire", "cliVersion": "1.0.0",
+					"createdAt": 1700000000, "cwd": h.repoDir, "modelProvider": "openai", "preview": "",
+					"source": "exec", "status": map[string]any{"type": "idle"}, "turns": []any{},
+					"updatedAt": 1700000000, "ephemeral": false,
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			var params protocol.TurnStartParams
+			if err := json.Unmarshal(req.Params, &params); err != nil {
+				t.Fatalf("unmarshal turn/start params: %v", err)
+			}
+			if rejectNext {
+				return protocol.Response{}, errors.New("rejected side chat turn")
+			}
+			turnRequests = append(turnRequests, params)
+			b, _ := json.Marshal(map[string]any{
+				"turn": map[string]any{"id": fmt.Sprintf("turn-side-ctx-%d", len(turnRequests)), "status": "inProgress", "items": []any{}},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		}
+		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	})
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.motion = int(motionOff)
@@ -727,34 +790,77 @@ func TestSideChatBlockedComposerCommandPreservesDraftAndAttachments(t *testing.T
 	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{
 		{ID: "message", TurnID: "parent-turn", Kind: "user", Text: "Review the project"},
 	}
-	tt := newTester(t, a)
-	input, ok := tt.Find(a.msg().AgentComposerPlaceholder())
-	if !ok {
-		t.Fatal("missing main thread composer")
-	}
-	tt.ClickAt(input.X+20, input.Y+input.H/2)
-	const command = "/btw why is this slow?"
-	tt.Type(command)
+
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.attachments = []string{"trace.txt"}
-	tt.Frame()
-	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
-	if pv.draft != command || !slices.Equal(pv.attachments, []string{"trace.txt"}) {
-		t.Fatalf("blocked command changed draft %q or attachments %v", pv.draft, pv.attachments)
+	tracePath := filepath.Join(h.repoDir, "trace.txt")
+	skill := agentsvc.SkillInput{Name: "debug", Path: filepath.Join(h.repoDir, "skills", "debug", "SKILL.md")}
+	mention := agentsvc.MentionInput{Name: "main.go", Path: filepath.Join(h.repoDir, "main.go")}
+	cit := assistantCitationTestValue()
+	commandWithContext := "/btw why is @main.go slow? " + serializeAssistantCitation(cit)
+
+	// When turn/start fails, keep the parent composer draft and attached context intact.
+	rejectNext = true
+	pv.draft = commandWithContext
+	pv.attachments = []string{tracePath}
+	pv.selectedSkills = []agentsvc.SkillInput{skill}
+	pv.mentions = []agentsvc.MentionInput{mention}
+	a.agentSubmitOrSteer(blk.ID, commandWithContext)
+	if pv.draft != commandWithContext || !slices.Equal(pv.attachments, []string{tracePath}) || !slices.Equal(pv.selectedSkills, []agentsvc.SkillInput{skill}) || !slices.Equal(pv.mentions, []agentsvc.MentionInput{mention}) {
+		t.Fatalf("failed side chat command altered parent composer state: draft=%q atts=%v skills=%v mentions=%v", pv.draft, pv.attachments, pv.selectedSkills, pv.mentions)
 	}
 	if chats := a.agentSideChatsFor(parent.ID); len(chats) != 0 {
-		t.Fatalf("blocked command opened a side chat: %+v", chats)
+		t.Fatalf("failed side chat command left unused side chats: %+v", chats)
 	}
-	if !tt.HasText(a.msg().AgentSideChatTextOnly()) {
-		t.Fatal("missing text-only warning after submitting the command")
+
+	// When accepted, forward attachments, skills, mentions, and expanded citations, then clear parent composer.
+	rejectNext = false
+	a.agentSubmitOrSteer(blk.ID, commandWithContext)
+	chats := a.agentSideChatsFor(parent.ID)
+	if len(chats) != 1 {
+		t.Fatalf("expected 1 side chat, got %d", len(chats))
 	}
-	pv.attachments = nil
-	commandWithCitation := command + " " + serializeAssistantCitation(assistantCitationTestValue())
-	pv.draft = commandWithCitation
-	a.agentSubmitOrSteer(blk.ID, commandWithCitation)
-	if pv.draft != commandWithCitation || len(a.agentSideChatsFor(parent.ID)) != 0 {
-		t.Fatal("side chat command with a citation lost its draft or created a side chat")
+	if pv.draft != "" || len(pv.attachments) != 0 || len(pv.media) != 0 || len(pv.selectedSkills) != 0 || len(pv.mentions) != 0 {
+		t.Fatalf("accepted side chat command did not clear parent composer: draft=%q atts=%v media=%v skills=%v mentions=%v", pv.draft, pv.attachments, pv.media, pv.selectedSkills, pv.mentions)
+	}
+	if len(turnRequests) != 1 {
+		t.Fatalf("expected 1 turn/start request, got %d", len(turnRequests))
+	}
+	var gotText string
+	var gotSkill protocol.SkillUserInput
+	var gotMentions []string
+	for _, inp := range turnRequests[0].Input {
+		switch v := inp.(type) {
+		case *protocol.TextUserInput:
+			gotText = v.Text
+		case *protocol.SkillUserInput:
+			gotSkill = *v
+		case *protocol.MentionUserInput:
+			gotMentions = append(gotMentions, v.Path)
+		}
+	}
+	wantPrompt := "why is @main.go slow? " + serializeAssistantCitation(cit)
+	if !strings.Contains(gotText, "<"+assistantCitationProviderTag+">") || !strings.Contains(gotText, "[assistant-quote-1]") {
+		t.Fatalf("side chat turn prompt missing expanded assistant citation: %q", gotText)
+	}
+	if restored := agentUserMessageText(gotText, chats[0]); restored != wantPrompt {
+		t.Fatalf("side chat turn prompt round-trip = %q, want %q", restored, wantPrompt)
+	}
+	if gotSkill.Name != skill.Name || gotSkill.Path != skill.Path {
+		t.Fatalf("side chat turn missing forwarded skill: got %+v, want %+v", gotSkill, skill)
+	}
+	if !slices.Contains(gotMentions, tracePath) || !slices.Contains(gotMentions, mention.Path) {
+		t.Fatalf("side chat turn missing forwarded file/mention inputs: %v", gotMentions)
+	}
+
+	// Bare /btw with only an attachment still starts the first side chat turn instead of opening empty.
+	pv.draft = "/btw"
+	pv.attachments = []string{tracePath}
+	a.agentSubmitOrSteer(blk.ID, "/btw")
+	if len(turnRequests) != 2 {
+		t.Fatalf("bare /btw with attachment did not start first turn (turnRequests=%d)", len(turnRequests))
+	}
+	if pv.draft != "" || len(pv.attachments) != 0 {
+		t.Fatalf("bare /btw with attachment did not clear parent composer: draft=%q atts=%v", pv.draft, pv.attachments)
 	}
 }
 

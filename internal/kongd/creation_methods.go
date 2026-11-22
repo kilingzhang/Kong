@@ -37,6 +37,7 @@ type creationBundleInfo struct {
 type creationRuntime struct {
 	mu                  sync.Mutex
 	sourceOpMu          sync.Mutex
+	dirtyOpMu           sync.Mutex
 	loaded              bool
 	bundle              creationBundleInfo
 	sourceInstalling    bool
@@ -57,6 +58,8 @@ type creationRuntime struct {
 	buildLog            string
 	buildCancel         context.CancelFunc
 	worktreeDirty       bool
+	dirtyChecking       bool
+	dirtyWaitCh         chan struct{}
 	lastBroadcastJSON   string
 	migratedKey         string
 }
@@ -336,24 +339,73 @@ func (s *Server) ensureSessionWorkspaceReady(ctx context.Context, sessionID stri
 	return err
 }
 
-func (s *Server) refreshWorktreeDirty() {
+func (s *Server) refreshWorktreeDirty() bool {
+	s.creation.dirtyOpMu.Lock()
+	defer s.creation.dirtyOpMu.Unlock()
+
 	s.creation.mu.Lock()
 	running := s.creation.buildRunning
 	s.creation.mu.Unlock()
 	if running {
-		return
+		return false
 	}
-	if _, err := os.Stat(filepath.Join(creation.RepoDir(s.cfg.StateDir), "go.mod")); err != nil {
-		s.creation.mu.Lock()
-		s.creation.worktreeDirty = false
-		s.creation.mu.Unlock()
-		return
+	dirty := false
+	if _, err := os.Stat(filepath.Join(creation.RepoDir(s.cfg.StateDir), "go.mod")); err == nil {
+		d, dErr := creation.IsWorktreeDirty(s.cfg.StateDir)
+		dirty = dErr == nil && d
 	}
-	deltas, err := creation.WorktreeDiff(s.cfg.StateDir)
-	dirty := err == nil && len(deltas) > 0
 	s.creation.mu.Lock()
+	changed := s.creation.worktreeDirty != dirty
 	s.creation.worktreeDirty = dirty
 	s.creation.mu.Unlock()
+	return changed
+}
+
+// refreshWorktreeDirtyAsync coalesces concurrent status checks and pushes
+// creation_changed if the background check finishes after the caller stops waiting.
+func (s *Server) refreshWorktreeDirtyAsync() <-chan struct{} {
+	s.creation.mu.Lock()
+	if s.creation.buildRunning {
+		s.creation.mu.Unlock()
+		return nil
+	}
+	if s.creation.dirtyChecking {
+		ch := s.creation.dirtyWaitCh
+		s.creation.mu.Unlock()
+		return ch
+	}
+	ch := make(chan struct{})
+	s.creation.dirtyChecking = true
+	s.creation.dirtyWaitCh = ch
+	s.creation.mu.Unlock()
+
+	go func() {
+		defer func() {
+			s.creation.mu.Lock()
+			s.creation.dirtyChecking = false
+			s.creation.dirtyWaitCh = nil
+			s.creation.mu.Unlock()
+			close(ch)
+		}()
+		if s.refreshWorktreeDirty() {
+			s.maybeBroadcastCreationChanged()
+		}
+	}()
+	return ch
+}
+
+func (s *Server) refreshWorktreeDirtyBounded(ctx context.Context, maxWait time.Duration) {
+	ch := s.refreshWorktreeDirtyAsync()
+	if ch == nil {
+		return
+	}
+	timer := time.NewTimer(maxWait)
+	defer timer.Stop()
+	select {
+	case <-ch:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
 }
 
 func (s *Server) buildCreationStatus() creation.StatusSnapshot {
@@ -719,7 +771,7 @@ func (s *Server) dispatchCreationMethod(ctx context.Context, p Principal, method
 		if isLocalOwner {
 			s.maybeRunUpgradeMigration()
 		}
-		s.refreshWorktreeDirty()
+		s.refreshWorktreeDirtyBounded(ctx, 300*time.Millisecond)
 		snap := s.maybeBroadcastCreationChanged()
 		return marshalResp(snap)
 

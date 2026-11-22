@@ -41,15 +41,22 @@ const (
 
 // Options configures a Codex service instance owned by kongd.
 type Options struct {
-	StateDir                        string
-	Version                         string
-	ServerVersion                   string
+	StateDir      string
+	Version       string
+	ServerVersion string
+	// ServerSocketPath and ServerEndpoint let managed children reach the
+	// server instance that spawned them, even when it was started by hand
+	// with an isolated state directory instead of inheriting KONG_SERVER*.
+	ServerSocketPath                string
+	ServerEndpoint                  string
 	OnIndexChanged                  func(IndexSnapshot)
 	OnSessionEvent                  func(SessionEvent)
 	OnTitleEvent                    func(TitleEvent)
 	OnBinaryStateChanged            func(CodexBinaryState)
 	OnAntigravityBinaryStateChanged func(CodexBinaryState)
 	OnAntigravityStatusChanged      func(AntigravityStatus)
+	OnClaudeStatusChanged           func(ClaudeStatus)
+	ClaudeProbeFunc                 ClaudeProbeFunc
 	OnExternalCLIBinaryStateChanged func(CodexBinaryState)
 	OnKongCLIStateChanged           func(KongCLICommandState)
 	OnRateLimitsUpdated             func(usagesvc.ProviderAccountLimits)
@@ -159,6 +166,12 @@ type Service struct {
 	unsubs                  []func()
 	loadedThreads           map[string]bool
 	sharedMCPBySession      map[string]sharedMCPAttachment
+	devInstrBySession       map[string]codexDevInstrAttachment
+	serverSocketPath        string
+	serverEndpoint          string
+	toolEnvMu               sync.Mutex
+	toolEnvBySession        map[string]map[string]string
+	toolConfigBySession     map[string]string
 
 	runtimeMu             sync.Mutex
 	activeTurnBySession   map[string]string
@@ -200,14 +213,16 @@ type Service struct {
 	providerMu       sync.Mutex
 	providerSessions map[string]*managedProviderSession
 
-	schedMu         sync.Mutex
-	turnTrackBySess  map[string]*activeTurnTracking
-	turnEpochBySess  map[string]uint64
-	turnActiveBySess map[string]bool
-	schedLoopCount   map[string]int
-	schedCtx         context.Context
-	schedCancel      context.CancelFunc
-	schedWG          sync.WaitGroup
+	schedMu              sync.Mutex
+	turnTrackBySess      map[string]*activeTurnTracking
+	turnEpochBySess      map[string]uint64
+	turnActiveBySess     map[string]bool
+	cycleStartedAtBySess map[string]int64
+	heldCompletionBySess map[string]heldTurnCompletion
+	schedLoopCount       map[string]int
+	schedCtx             context.Context
+	schedCancel          context.CancelFunc
+	schedWG              sync.WaitGroup
 
 	reqMu       sync.Mutex
 	reqClosed   bool
@@ -306,6 +321,8 @@ type Service struct {
 	agySpawnMu             sync.Mutex
 	agyRuntimeMu           sync.Mutex
 	agyHistMu              sync.Mutex
+	schedEventsMu          sync.Mutex
+	schedEventsBySess      map[string][]persistedSchedulerEvent
 	agyAuth                persistedAntigravityAuth
 	agyAuthState           AntigravityAuthState
 	agyAuthSignedInMem     bool
@@ -313,6 +330,9 @@ type Service struct {
 	agyClient              *agyACPClient
 	agyLoadedSessions      map[string]agyLoadedSessionMeta
 	agyActiveTurns         map[string]*agyActiveTurnState
+	agyDetachedTools       map[string]map[string]*agyDetachedToolRef
+	agyLoadingSessions     map[string]int
+	agyFinishing           map[string]chan struct{}
 	agySessionApprovals    map[string]agySessionApprovalMemory
 	agyCachedModels        []ModelOption
 	agySlashCommands       []string
@@ -323,18 +343,36 @@ type Service struct {
 	agyMCPProvider         AntigravityMCPProvider
 	agyMemHistory          map[string]persistedAntigravitySessionData
 
-	npmRegistryURL          string
-	claudeReleasesURL       string
-	extInstallCmds          map[string][]string
-	onExtCLIStateChanged    func(CodexBinaryState)
-	extCLIMu                sync.Mutex
-	extCLIRuntimes          map[string]*extCLIRuntimeEntry
-	extCLIUpdatePolicy      string
-	extCLICheckIntervalHrs  float64
-	extCLIAutoTimer         *time.Timer
-	extCLILastBroadcast     map[string]string
-	extCLIProbeMu           sync.Mutex
-	extCLIProbeCache        map[string]persistedAgyProbe
+	claudeMu              sync.Mutex
+	claudeHistMu          sync.Mutex
+	claudeCfg             ClaudeConfig
+	claudeAuthState       ClaudeAuthState
+	claudeLoginFlow       *activeClaudeLoginFlow
+	claudeCachedProbe     *ClaudeStatus
+	claudeProbedAt        time.Time
+	claudeProbedKey       string
+	claudeLastErr         string
+	claudeLastBroadcast   string
+	onClaudeStatusChanged func(ClaudeStatus)
+	claudeProbeFunc         ClaudeProbeFunc
+	claudeMemHistory        map[string]persistedClaudeSessionData
+	claudeIdleCompactTimers map[string]*time.Timer
+
+	acpHistMu     sync.Mutex
+	acpMemHistory map[string]persistedACPSessionData
+
+	npmRegistryURL         string
+	claudeReleasesURL      string
+	extInstallCmds         map[string][]string
+	onExtCLIStateChanged   func(CodexBinaryState)
+	extCLIMu               sync.Mutex
+	extCLIRuntimes         map[string]*extCLIRuntimeEntry
+	extCLIUpdatePolicy     string
+	extCLICheckIntervalHrs float64
+	extCLIAutoTimer        *time.Timer
+	extCLILastBroadcast    map[string]string
+	extCLIProbeMu          sync.Mutex
+	extCLIProbeCache       map[string]persistedAgyProbe
 
 	kongCLIMu            sync.Mutex
 	kongCLIHomeDir       string
@@ -391,6 +429,11 @@ func New(opts Options) (*Service, error) {
 		processFactory:                  opts.ProcessFactory,
 		loadedThreads:                   make(map[string]bool),
 		sharedMCPBySession:              make(map[string]sharedMCPAttachment),
+		devInstrBySession:               make(map[string]codexDevInstrAttachment),
+		serverSocketPath:                strings.TrimSpace(opts.ServerSocketPath),
+		serverEndpoint:                  strings.TrimSpace(opts.ServerEndpoint),
+		toolEnvBySession:                make(map[string]map[string]string),
+		toolConfigBySession:             make(map[string]string),
 		activeTurnBySession:             make(map[string]string),
 		startingTurnBySession:           make(map[string]*pendingTurnStart),
 		turnStartedAt:                   make(map[turnKey]time.Time),
@@ -435,6 +478,8 @@ func New(opts Options) (*Service, error) {
 		onBinaryStateChanged:            opts.OnBinaryStateChanged,
 		onAgyBinaryStateChanged:         opts.OnAntigravityBinaryStateChanged,
 		onAgyStatusChanged:              opts.OnAntigravityStatusChanged,
+		onClaudeStatusChanged:           opts.OnClaudeStatusChanged,
+		claudeProbeFunc:                 opts.ClaudeProbeFunc,
 		agyConnFactory:                  opts.AntigravityConnFactory,
 		agyMCPProvider:                  opts.AntigravityMCPProvider,
 		onExtCLIStateChanged:            opts.OnExternalCLIBinaryStateChanged,
@@ -481,7 +526,7 @@ func New(opts Options) (*Service, error) {
 		}
 	}
 	if svc.version == "" {
-		svc.version = "0.2.9"
+		svc.version = "0.2.12"
 	}
 	svc.batcher = NewDeltaBatcher(func(ev SessionEvent) {
 		svc.deliverSessionEvent(ev)
@@ -489,6 +534,7 @@ func New(opts Options) (*Service, error) {
 	svc.initBinaryManager()
 	svc.initAntigravityBinaryManager()
 	svc.initAntigravityRuntimeManager()
+	svc.initClaudeRuntime()
 	svc.initExternalCLIManager()
 	svc.initExperimentalConfig()
 	return svc, nil
@@ -522,7 +568,7 @@ func (s *Service) RemoveProject(projectID string) (IndexSnapshot, error) {
 	for _, sess := range snap.Sessions {
 		activeSessions[sess.ID] = struct{}{}
 	}
-	s.cancelPendingWhere("cancelled", func(r PendingRequest) bool {
+	s.cancelPendingWhere("cancelled", false, func(r PendingRequest) bool {
 		_, stillActive := activeSessions[r.SessionID]
 		return !stillActive
 	})
@@ -658,7 +704,7 @@ func (s *Service) RenameSession(ctx context.Context, sessionID, title string) (S
 		return Session{}, IndexSnapshot{}, err
 	}
 	threadID := sess.ActiveNativeThreadID()
-	if threadID != "" && sess.EffectiveEngine() != EngineAntigravity {
+	if threadID != "" && sess.EffectiveEngine() == EngineCodex {
 		if proc, _, ok := s.currentProc(); ok {
 			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			_, _ = proc.Client.Thread.SetName(rpcCtx, protocol.ThreadSetNameParams{
@@ -725,12 +771,14 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 				_ = curClient.SessionClose(rpcCtx, threadID)
 				cancel()
 			}
-		} else if proc, _, ok := s.currentProc(); ok {
-			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_, _ = proc.Client.Thread.Archive(rpcCtx, protocol.ThreadArchiveParams{
-				ThreadID: threadID,
-			})
-			cancel()
+		} else if sess.EffectiveEngine() == EngineCodex {
+			if proc, _, ok := s.currentProc(); ok {
+				rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				_, _ = proc.Client.Thread.Archive(rpcCtx, protocol.ThreadArchiveParams{
+					ThreadID: threadID,
+				})
+				cancel()
+			}
 		}
 	}
 	s.notifyIndexChanged(snap)
@@ -786,6 +834,14 @@ func codexResumeEffortConfig(effort string) json.RawMessage {
 }
 
 func buildCodexThreadConfig(effort, mcpEndpoint, mcpToken string) json.RawMessage {
+	return buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken, nil)
+}
+
+// buildCodexThreadConfigWithShellEnv adds the managed-tool environment for one
+// session. Codex applies shell_environment_policy.set per thread, so a scoped
+// hostcap delegation travels with the Agent thread instead of the shared
+// app-server process.
+func buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken string, shellEnv map[string]string) json.RawMessage {
 	cfg := make(map[string]any, 2)
 	if eff := strings.TrimSpace(effort); eff != "" {
 		cfg["model_reasoning_effort"] = eff
@@ -800,6 +856,13 @@ func buildCodexThreadConfig(effort, mcpEndpoint, mcpToken string) json.RawMessag
 			},
 		}
 	}
+	if len(shellEnv) > 0 {
+		set := make(map[string]string, len(shellEnv))
+		for k, v := range shellEnv {
+			set[k] = v
+		}
+		cfg["shell_environment_policy"] = map[string]any{"set": set}
+	}
 	if len(cfg) == 0 {
 		return nil
 	}
@@ -808,6 +871,119 @@ func buildCodexThreadConfig(effort, mcpEndpoint, mcpToken string) json.RawMessag
 		return nil
 	}
 	return b
+}
+
+// SetSessionToolEnv replaces the managed-tool environment injected into one
+// session's Codex threads. kongd uses it to hand an Agent session its scoped
+// hostcap delegation; an empty map clears the override.
+func (s *Service) SetSessionToolEnv(sessionID string, env map[string]string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	clean := make(map[string]string, len(env))
+	for k, v := range env {
+		if key := strings.TrimSpace(k); key != "" {
+			clean[key] = v
+		}
+	}
+	s.toolEnvMu.Lock()
+	if s.toolEnvBySession == nil {
+		s.toolEnvBySession = make(map[string]map[string]string)
+	}
+	if len(clean) == 0 {
+		delete(s.toolEnvBySession, sid)
+	} else {
+		s.toolEnvBySession[sid] = clean
+	}
+	s.toolEnvMu.Unlock()
+}
+
+// ClearSessionToolEnv drops one session's managed-tool environment.
+func (s *Service) ClearSessionToolEnv(sessionID string) {
+	s.SetSessionToolEnv(sessionID, nil)
+}
+
+// sessionToolConfig resolves the environment overrides for one session along
+// with a stable signature of the result, so a thread that is already loaded
+// gets resumed when its delegation changed.
+func (s *Service) sessionToolConfig(sessionID string) (map[string]string, string) {
+	sid := strings.TrimSpace(sessionID)
+	out := make(map[string]string, 4)
+	if sid != "" {
+		s.toolEnvMu.Lock()
+		for k, v := range s.toolEnvBySession[sid] {
+			out[k] = v
+		}
+		s.toolEnvMu.Unlock()
+	}
+	if s.stateDir != "" {
+		out["KONG_STATE_DIR"] = s.stateDir
+	}
+	if s.serverSocketPath != "" {
+		out["KONG_SERVER_SOCK"] = s.serverSocketPath
+	}
+	if s.serverEndpoint != "" {
+		out["KONG_SERVER"] = s.serverEndpoint
+	}
+	if len(out) == 0 {
+		return nil, ""
+	}
+	keys := make([]string, 0, len(out))
+	for k := range out {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(out[k])
+		b.WriteByte(0)
+	}
+	return out, b.String()
+}
+
+// recordToolConfig remembers which tool environment one thread was configured
+// with.
+func (s *Service) recordToolConfig(sessionID, threadID, sig string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	s.toolEnvMu.Lock()
+	if s.toolConfigBySession == nil {
+		s.toolConfigBySession = make(map[string]string)
+	}
+	s.toolConfigBySession[sid] = strings.TrimSpace(threadID) + "|" + sig
+	s.toolEnvMu.Unlock()
+}
+
+// toolConfigCurrent reports whether the loaded thread already carries the
+// current tool environment for this session. A thread loaded outside this
+// service (a fork) has no record; it is only treated as current when the
+// session asks for no delegation, since nothing sensitive can then be stale.
+func (s *Service) toolConfigCurrent(sessionID, threadID, sig string, shellEnv map[string]string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return true
+	}
+	s.toolEnvMu.Lock()
+	got, ok := s.toolConfigBySession[sid]
+	s.toolEnvMu.Unlock()
+	if !ok {
+		return true
+	}
+	return got == strings.TrimSpace(threadID)+"|"+sig
+}
+
+// resetThreadToolConfigs forgets which threads already carry a tool
+// environment. A recycled app-server process has no loaded threads, so every
+// session must be configured again before its next turn.
+func (s *Service) resetThreadToolConfigs() {
+	s.toolEnvMu.Lock()
+	s.toolConfigBySession = make(map[string]string)
+	s.toolEnvMu.Unlock()
 }
 
 func protocolSandboxConfig(mode string) (protocol.SandboxMode, protocol.SandboxPolicy, protocol.AskForApproval) {
@@ -833,7 +1009,26 @@ func (s *Service) StartTurnWithSandbox(ctx context.Context, sessionID, prompt, m
 
 // StartTurnWithOptions starts a turn with optional service tier, file/image/audio attachments, skills, and mentions.
 func (s *Service) StartTurnWithOptions(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
+	s.consumeRestartInterruption(sessionID)
 	return s.startTurnWithScheduling(ctx, sessionID, prompt, opts)
+}
+
+// consumeRestartInterruption clears the one-shot restart marker as soon as any
+// new turn is requested, including a manual Continue that fails before start.
+func (s *Service) consumeRestartInterruption(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	sess, _, ok := s.store.FindSession(sid)
+	if !ok || !sess.InterruptedByRestart {
+		return
+	}
+	if _, snap, err := s.store.UpdateSession(sid, func(st *Session) {
+		st.InterruptedByRestart = false
+	}); err == nil {
+		s.notifyIndexChanged(snap)
+	}
 }
 
 func (s *Service) startTurnWithOptionsRaw(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
@@ -892,7 +1087,23 @@ func (s *Service) startCodexTurn(
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	defer cancel()
 
-	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSessionWithMCP(rpcCtx, proc, sess, codexProj, effModel, effReasoning, effRuntime, mcpEndpoint, mcpToken, toolsSig)
+	devInstr, hasScheduledDevInstr := s.composeCodexDeveloperInstructions(sess, codexProj, plan, effProfile)
+	keepExistingDevInstr := !hasScheduledDevInstr && hasActiveSchedulerReusingDevInstr(sess)
+
+	threadID, resolvedModel, resolvedEffort, err := s.ensureThreadForSessionWithMCP(
+		rpcCtx,
+		proc,
+		sess,
+		codexProj,
+		effModel,
+		effReasoning,
+		effRuntime,
+		mcpEndpoint,
+		mcpToken,
+		toolsSig,
+		devInstr,
+		keepExistingDevInstr,
+	)
 	if err != nil {
 		_, snap, _ := s.store.UpdateSession(sessionID, func(st *Session) {
 			st.Status = "error"
@@ -930,11 +1141,15 @@ func (s *Service) startCodexTurn(
 		autoTitle = deriveSessionTitle(titleSeed)
 	}
 
-	turnStartedAt := time.Now().UnixMilli()
+	nowMs := time.Now().UnixMilli()
+	turnStartedAt := s.resolveTurnStartedAt(sessionID, opts.IsSchedulerTurn, nowMs)
 	persistUserModel := !isScheduledOverride
+	persistRuntimeMode := strings.TrimSpace(plan.RuntimeModeOverride) == ""
 	updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
-		st.BindProviderThread(DriverCodex, firstNonEmptyString(effProfile.ProviderInstanceID, "codex:default"), effProfile.ServerID, threadID, turnStartedAt)
+		st.BindProviderThread(DriverCodex, firstNonEmptyString(effProfile.ProviderInstanceID, "codex:default"), effProfile.ServerID, threadID, nowMs)
 		st.Status = "running"
+		st.InterruptedByRestart = false
+		st.AwaitingInput = false
 		st.HasUnread = false
 		if st.LastUnreadKey != "" {
 			st.AckedUnreadKey = st.LastUnreadKey
@@ -942,7 +1157,9 @@ func (s *Service) startCodexTurn(
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.LastError = ""
-		st.RuntimeMode = effRuntime
+		if persistRuntimeMode {
+			st.RuntimeMode = effRuntime
+		}
 		if persistUserModel {
 			st.UserSelection.Driver = DriverCodex
 			st.UserSelection.ProviderInstanceID = firstNonEmptyString(effProfile.ProviderInstanceID, "codex:default")
@@ -969,7 +1186,12 @@ func (s *Service) startCodexTurn(
 	updated.PendingCount = s.pendingCountForSession(sessionID)
 	s.notifyIndexChanged(snap)
 
-	providerPrompt := buildScheduledPrompt(prompt, plan, handoff)
+	// Scheduler context (plan.AppendContext) and effProfile.AppendPrompt were already delivered via
+	// ThreadStart/ThreadResume DeveloperInstructions (role: developer) so Codex drops stale phase
+	// instructions on compaction instead of retaining every historical handoff as role: user.
+	promptPlan := plan
+	promptPlan.AppendContext = nil
+	providerPrompt := buildScheduledPrompt(prompt, promptPlan, handoff)
 	mergeBackPrefix := ""
 	if updated.SideChat != nil && updated.SideChat.MergeBackPending && strings.TrimSpace(updated.SideChat.MergeBackDigest) != "" {
 		mergeBackPrefix = makeMergeBackPrefix(updated.SideChat.MergeBackDigest)
@@ -981,7 +1203,7 @@ func (s *Service) startCodexTurn(
 		}
 	}
 
-	_, sandboxPolicy, approvalPolicy := protocolSandboxConfig(updated.RuntimeMode)
+	_, sandboxPolicy, approvalPolicy := protocolSandboxConfig(effRuntime)
 	summaryMode := protocol.ReasoningSummaryModeAuto
 	inputs := buildTurnInputs(providerPrompt, cleanMedia, cleanSkills, cleanMentions)
 	params := protocol.TurnStartParams{
@@ -1017,6 +1239,7 @@ func (s *Service) startCodexTurn(
 	}
 
 	pending := s.beginTurnStart(sessionID)
+	s.recordCodexWireRPC(sessionID, threadID, "turn/start", turnModel, turnEffort, "turn/start", providerPrompt)
 	turnResp, err := proc.Client.Turn.Start(rpcCtx, params)
 	if err != nil {
 		s.diagOperationFailure("turn.start_failed", "turn/start", updated, err)
@@ -1166,6 +1389,12 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 	if sess.EffectiveEngine() == EngineAntigravity && !s.hasLiveProviderSession(sessionID) {
 		return s.hydrateAntigravitySession(ctx, sess)
 	}
+	if sess.EffectiveEngine() == EngineClaude {
+		return s.hydrateClaudeSession(ctx, sess)
+	}
+	if s.isGenericACPSession(sess) {
+		return s.hydrateACPSession(ctx, sess)
+	}
 	sess.PendingCount = s.pendingCountForSession(sessionID)
 	res := HydrateResult{
 		Session:         sess,
@@ -1234,6 +1463,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 			threadName = derefString(resumeResp.Thread.Name)
 			if resumeResp.Thread.Path != nil {
 				rolloutPath = *resumeResp.Thread.Path
+				recordCodexRolloutPath(threadID, rolloutPath)
 			}
 			err = nil
 		} else {
@@ -1247,6 +1477,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 		threadName = derefString(readResp.Thread.Name)
 		if readResp.Thread.Path != nil {
 			rolloutPath = *readResp.Thread.Path
+			recordCodexRolloutPath(threadID, rolloutPath)
 		}
 	}
 	if err == nil && len(rawTurns) == 0 && profile.UsePaginatedHydration {
@@ -1261,6 +1492,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 				rawTurns = fullResp.Thread.Turns
 				if fullResp.Thread.Path != nil {
 					rolloutPath = *fullResp.Thread.Path
+					recordCodexRolloutPath(threadID, rolloutPath)
 				}
 			}
 		case historyMode == protocol.ThreadHistoryModeLegacy && (strings.TrimSpace(preview) != "" || rolloutPath != ""):
@@ -1271,6 +1503,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 				rawTurns = fullResp.Thread.Turns
 				if fullResp.Thread.Path != nil {
 					rolloutPath = *fullResp.Thread.Path
+					recordCodexRolloutPath(threadID, rolloutPath)
 				}
 			}
 		}
@@ -1310,6 +1543,7 @@ func (s *Service) HydrateSession(ctx context.Context, sessionID string) (Hydrate
 	s.foldHydratedSubagentItemsWithRollout(sess, rolloutPath, rawTurns, turns)
 	hydrateCompactionItemsFromRollout(rolloutPath, turns)
 	turns, res.ActiveTurnID = s.overlayLiveStreamOnHydrate(sessionID, res.ActiveTurnID, turns)
+	turns = s.overlayPersistedSchedulerEvents(sessionID, turns)
 	if current, _, ok := s.store.FindSession(sessionID); ok && current.ActiveNativeThreadID() == threadID {
 		res.Session = current
 	}
@@ -1379,6 +1613,7 @@ func (s *Service) Close() error {
 	s.closeBinaryManager()
 	s.closeAntigravityBinaryManager()
 	s.closeAntigravityRuntime()
+	s.closeClaudeRuntime()
 	s.closeExternalCLIManager()
 	s.cancelAllPromptSuggestions()
 	s.cancelAllSessionTitleSamples()
@@ -1396,8 +1631,10 @@ func (s *Service) Close() error {
 	s.unsubs = nil
 	s.loadedThreads = make(map[string]bool)
 	s.sharedMCPBySession = make(map[string]sharedMCPAttachment)
+	s.devInstrBySession = make(map[string]codexDevInstrAttachment)
 	s.procMu.Unlock()
 	s.clearCachedCodexModels()
+	s.resetThreadToolConfigs()
 
 	s.reqMu.Lock()
 	s.reqClosed = true
@@ -1411,6 +1648,7 @@ func (s *Service) Close() error {
 	}
 	s.closeSchedulerRuntime()
 	s.batcher.Close()
+	_ = s.store.Close()
 	if proc != nil {
 		return proc.Close()
 	}
@@ -1482,9 +1720,11 @@ func (s *Service) ensureProcess(ctx context.Context) (*appserver.Process, string
 	s.unsubs = unsubs
 	s.loadedThreads = make(map[string]bool)
 	s.sharedMCPBySession = make(map[string]sharedMCPAttachment)
+	s.devInstrBySession = make(map[string]codexDevInstrAttachment)
 	finalPath := s.codexPath
 	s.procMu.Unlock()
 	s.clearCachedCodexModels()
+	s.resetThreadToolConfigs()
 
 	if s.processFactory == nil {
 		go s.watchProcess(proc)
@@ -1557,11 +1797,13 @@ func (s *Service) watchProcess(proc *appserver.Process) {
 		unsubs = s.unsubs
 		s.unsubs = nil
 		s.loadedThreads = make(map[string]bool)
-	s.sharedMCPBySession = make(map[string]sharedMCPAttachment)
+		s.sharedMCPBySession = make(map[string]sharedMCPAttachment)
+		s.devInstrBySession = make(map[string]codexDevInstrAttachment)
 	}
 	s.procMu.Unlock()
 	if wasCurrent {
 		s.clearCachedCodexModels()
+		s.resetThreadToolConfigs()
 	}
 
 	for _, unsub := range unsubs {
@@ -1620,6 +1862,81 @@ func (s *Service) watchProcess(proc *appserver.Process) {
 	}
 }
 
+type codexDevInstrAttachment struct {
+	threadID string
+	text     string
+}
+
+func hasActiveSchedulerReusingDevInstr(sess Session) bool {
+	if sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled {
+		return true
+	}
+	if sess.Schedulers.Goal != nil && strings.EqualFold(strings.TrimSpace(sess.Schedulers.Goal.Status), "active") {
+		return true
+	}
+	if sess.Schedulers.Swarm != nil && strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) != "" {
+		return true
+	}
+	return false
+}
+
+func (s *Service) composeCodexDeveloperInstructions(sess Session, proj Project, plan TurnPlan, effProfile ExecutionProfile) (string, bool) {
+	var parts []string
+	if sess.IsCreation() {
+		if base := strings.TrimSpace(BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR"))); base != "" {
+			parts = append(parts, base)
+		}
+	}
+	hasScheduled := false
+	var ctxBlocks []string
+	for _, blk := range plan.AppendContext {
+		if t := strings.TrimSpace(blk); t != "" && !slices.Contains(ctxBlocks, t) {
+			ctxBlocks = append(ctxBlocks, t)
+		}
+	}
+	if ap := strings.TrimSpace(effProfile.AppendPrompt); ap != "" && !slices.Contains(ctxBlocks, ap) {
+		ctxBlocks = append(ctxBlocks, ap)
+	}
+	if len(ctxBlocks) > 0 {
+		hasScheduled = true
+		parts = append(parts, schedulerContextOpenTag+"\n"+strings.Join(ctxBlocks, "\n\n")+"\n"+schedulerContextCloseTag)
+	}
+	return strings.Join(parts, "\n\n"), hasScheduled
+}
+
+func (s *Service) recordCodexDevInstr(sessionID, threadID, text string) {
+	sid := strings.TrimSpace(sessionID)
+	tid := strings.TrimSpace(threadID)
+	if sid == "" || tid == "" {
+		return
+	}
+	s.procMu.Lock()
+	if s.devInstrBySession == nil {
+		s.devInstrBySession = make(map[string]codexDevInstrAttachment)
+	}
+	if text == "" {
+		delete(s.devInstrBySession, sid)
+	} else {
+		s.devInstrBySession[sid] = codexDevInstrAttachment{threadID: tid, text: text}
+	}
+	s.procMu.Unlock()
+}
+
+func (s *Service) codexDevInstrFor(sessionID, threadID string) (string, bool) {
+	sid := strings.TrimSpace(sessionID)
+	tid := strings.TrimSpace(threadID)
+	if sid == "" || tid == "" {
+		return "", false
+	}
+	s.procMu.Lock()
+	att, ok := s.devInstrBySession[sid]
+	s.procMu.Unlock()
+	if !ok || att.threadID != tid {
+		return "", false
+	}
+	return att.text, true
+}
+
 func (s *Service) ensureThreadForSession(
 	ctx context.Context,
 	proc *appserver.Process,
@@ -1629,7 +1946,11 @@ func (s *Service) ensureThreadForSession(
 	effort string,
 	runtimeMode string,
 ) (threadID string, resolvedModel string, resolvedEffort string, err error) {
-	return s.ensureThreadForSessionWithMCP(ctx, proc, sess, proj, model, effort, runtimeMode, "", "", "")
+	baseDevInstr := ""
+	if sess.IsCreation() {
+		baseDevInstr = strings.TrimSpace(BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR")))
+	}
+	return s.ensureThreadForSessionWithMCP(ctx, proc, sess, proj, model, effort, runtimeMode, "", "", "", baseDevInstr, false)
 }
 
 func (s *Service) ensureThreadForSessionWithMCP(
@@ -1643,12 +1964,19 @@ func (s *Service) ensureThreadForSessionWithMCP(
 	mcpEndpoint string,
 	mcpToken string,
 	toolsSig string,
+	devInstr string,
+	keepExistingDevInstr bool,
 ) (threadID string, resolvedModel string, resolvedEffort string, err error) {
 	sandbox, _, approval := protocolSandboxConfig(runtimeMode)
+	devInstr = strings.TrimSpace(devInstr)
 	var developerInstructions *string
-	if sess.IsCreation() {
-		developerInstructions = protocol.Ptr(BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR")))
+	if devInstr != "" {
+		developerInstructions = protocol.Ptr(devInstr)
 	}
+	// The managed-tool environment (Kong server endpoint plus the scoped
+	// hostcap delegation) is applied per thread, because one codex
+	// app-server process serves every Agent session.
+	shellEnv, toolSig := s.sessionToolConfig(sess.ID)
 
 	curThreadID := sess.ActiveNativeThreadID()
 	if curThreadID == "" {
@@ -1667,9 +1995,18 @@ func (s *Service) ensureThreadForSessionWithMCP(
 				if model != "" {
 					forkParams.Model = protocol.Ptr(model)
 				}
+				if cfg := buildCodexThreadConfigWithShellEnv("", "", "", shellEnv); len(cfg) > 0 {
+					forkParams.Config = cfg
+				}
 				resp, forkErr := proc.Client.Thread.Fork(ctx, forkParams)
 				if forkErr == nil {
 					s.markThreadLoaded(resp.Thread.ID)
+					if resp.Thread.Path != nil {
+						recordCodexRolloutPath(resp.Thread.ID, *resp.Thread.Path)
+					}
+					s.recordToolConfig(sess.ID, resp.Thread.ID, toolSig)
+					s.recordCodexDevInstr(sess.ID, resp.Thread.ID, devInstr)
+					s.recordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/fork", firstNonEmptyString(resp.Model, model), effort, "thread/fork (developerInstructions)", devInstr)
 					if _, _, updateErr := s.store.UpdateSession(sess.ID, func(st *Session) {
 						st.BindProviderThread(DriverCodex, "codex:default", st.UserSelection.ServerID, resp.Thread.ID, 0)
 						sc := st.EnsureSideChatState()
@@ -1711,7 +2048,7 @@ func (s *Service) ensureThreadForSessionWithMCP(
 		if model != "" {
 			params.Model = protocol.Ptr(model)
 		}
-		if cfg := buildCodexThreadConfig("", mcpEndpoint, mcpToken); len(cfg) > 0 {
+		if cfg := buildCodexThreadConfigWithShellEnv("", mcpEndpoint, mcpToken, shellEnv); len(cfg) > 0 {
 			params.Config = cfg
 		}
 		resp, err := proc.Client.Thread.Start(ctx, params)
@@ -1720,6 +2057,12 @@ func (s *Service) ensureThreadForSessionWithMCP(
 			return "", "", "", err
 		}
 		s.markThreadLoaded(resp.Thread.ID)
+		if resp.Thread.Path != nil {
+			recordCodexRolloutPath(resp.Thread.ID, *resp.Thread.Path)
+		}
+		s.recordToolConfig(sess.ID, resp.Thread.ID, toolSig)
+		s.recordCodexDevInstr(sess.ID, resp.Thread.ID, devInstr)
+		s.recordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/start", firstNonEmptyString(resp.Model, model), effort, "thread/start (developerInstructions)", devInstr)
 		if mcpEndpoint != "" && mcpToken != "" {
 			s.recordSharedMCPAttachment(sess.ID, resp.Thread.ID, mcpEndpoint, mcpToken, toolsSig)
 		}
@@ -1732,13 +2075,57 @@ func (s *Service) ensureThreadForSessionWithMCP(
 		return resp.Thread.ID, model, effort, nil
 	}
 
-	if s.isThreadLoaded(curThreadID) && (mcpEndpoint == "" || s.isSharedMCPAttached(sess.ID, curThreadID, mcpEndpoint, mcpToken, toolsSig)) {
+	loaded := s.isThreadLoaded(curThreadID)
+	mcpCurrent := s.isSharedMCPAttached(sess.ID, curThreadID, mcpEndpoint, mcpToken, toolsSig)
+	toolCfgCurrent := s.toolConfigCurrent(sess.ID, curThreadID, toolSig, shellEnv)
+	prevDevInstr, hasPrevDevInstr := s.codexDevInstrFor(sess.ID, curThreadID)
+	effectiveDevInstr := devInstr
+	devInstrCurrent := true
+	if loaded {
+		if keepExistingDevInstr && hasPrevDevInstr && prevDevInstr != "" {
+			effectiveDevInstr = prevDevInstr
+			devInstrCurrent = true
+		} else {
+			devInstrCurrent = (hasPrevDevInstr && prevDevInstr == effectiveDevInstr) || (!hasPrevDevInstr && effectiveDevInstr == "")
+		}
+	}
+	if loaded && mcpCurrent && toolCfgCurrent && devInstrCurrent {
 		return curThreadID, model, effort, nil
+	}
+	// codex app-server caches each loaded thread's MCP tool list and developer
+	// instructions in memory and does not re-fetch tools/list when thread/resume
+	// targets an already-loaded thread. Unsubscribe first so thread/resume reloads
+	// the thread cleanly with the updated tool catalog and developer instructions.
+	if loaded && (!mcpCurrent || !toolCfgCurrent || !devInstrCurrent) {
+		var reasons []string
+		if !mcpCurrent {
+			reasons = append(reasons, "mcp_changed")
+		}
+		if !toolCfgCurrent {
+			reasons = append(reasons, "tool_cfg_changed")
+		}
+		if !devInstrCurrent {
+			reasons = append(reasons, "developer_instructions_changed")
+		}
+		s.recordCodexWireRPC(sess.ID, curThreadID, "thread/unsubscribe", model, effort, "thread/unsubscribe ("+strings.Join(reasons, ", ")+")", "Reload thread before thread/resume: "+strings.Join(reasons, ", "))
+		if _, uErr := proc.Client.Thread.Unsubscribe(ctx, protocol.ThreadUnsubscribeParams{
+			ThreadID: curThreadID,
+		}); uErr != nil {
+			s.diagOperationFailure("thread.unsubscribe_before_resume", "thread/unsubscribe", sess, uErr)
+		}
+		s.unmarkThreadLoaded(curThreadID)
+	}
+	var resumeDevInstr *string
+	if effectiveDevInstr != "" {
+		resumeDevInstr = protocol.Ptr(effectiveDevInstr)
+	} else if hasPrevDevInstr && prevDevInstr != "" {
+		empty := ""
+		resumeDevInstr = &empty
 	}
 	resumeParams := protocol.ThreadResumeParams{
 		ThreadID:              curThreadID,
 		Cwd:                   protocol.Ptr(proj.RootPath),
-		DeveloperInstructions: developerInstructions,
+		DeveloperInstructions: resumeDevInstr,
 		ApprovalPolicy:        &approval,
 		Sandbox:               &sandbox,
 	}
@@ -1748,7 +2135,7 @@ func (s *Service) ensureThreadForSessionWithMCP(
 	if model != "" {
 		resumeParams.Model = protocol.Ptr(model)
 	}
-	if cfg := buildCodexThreadConfig(effort, mcpEndpoint, mcpToken); len(cfg) > 0 {
+	if cfg := buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken, shellEnv); len(cfg) > 0 {
 		resumeParams.Config = cfg
 	}
 	resp, err := proc.Client.Thread.Resume(ctx, resumeParams)
@@ -1757,8 +2144,20 @@ func (s *Service) ensureThreadForSessionWithMCP(
 		return "", "", "", err
 	}
 	s.markThreadLoaded(resp.Thread.ID)
+	if resp.Thread.Path != nil {
+		recordCodexRolloutPath(resp.Thread.ID, *resp.Thread.Path)
+	}
+	s.recordToolConfig(sess.ID, resp.Thread.ID, toolSig)
+	s.recordCodexDevInstr(sess.ID, resp.Thread.ID, effectiveDevInstr)
+	resumeRPCBody := effectiveDevInstr
+	if resumeRPCBody == "" && resumeDevInstr != nil {
+		resumeRPCBody = "(developerInstructions cleared)"
+	}
+	s.recordCodexWireRPC(sess.ID, resp.Thread.ID, "thread/resume", firstNonEmptyString(resp.Model, model), effort, "thread/resume (developerInstructions)", resumeRPCBody)
 	if mcpEndpoint != "" && mcpToken != "" {
 		s.recordSharedMCPAttachment(sess.ID, resp.Thread.ID, mcpEndpoint, mcpToken, toolsSig)
+	} else {
+		s.clearSharedMCPAttachment(sess.ID)
 	}
 	if resp.ReasoningEffort != nil && effort == "" {
 		effort = string(*resp.ReasoningEffort)
@@ -1811,12 +2210,17 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 						}
 					}
 					st.Status = "running"
+					st.InterruptedByRestart = false
+					st.AwaitingInput = false
 					st.HasUnread = false
 					if st.LastUnreadKey != "" {
 						st.AckedUnreadKey = st.LastUnreadKey
 					}
 					if st.TurnStartedAt == nil {
 						v := time.Now().UnixMilli()
+						if cycleStart := s.currentTurnCycleStartedAt(sess.ID); cycleStart > 0 {
+							v = cycleStart
+						}
 						st.TurnStartedAt = &v
 					}
 					st.SettledAt = nil
@@ -2072,6 +2476,11 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 				s.unmarkCompactionItemRunning(sess.ID, n.TurnID, ti.ID)
 				s.noteCompactionItemCompleted(sess.ID, &ti)
 				s.noteCompactionContextRestoreNeeded(sess.ID)
+				s.observeStep(context.Background(), sess.ID, StepEvent{
+					TurnID: n.TurnID,
+					ItemID: ti.ID,
+					Kind:   StepKindCompaction,
+				})
 			}
 			s.diagEvent("agent", "item.completed", map[string]any{
 				"session_id":  sess.ID,
@@ -2188,54 +2597,10 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 				}
 			}
 			restoreItems := s.takePendingContextRestoreItems(sess.ID)
-			willDrainQueue := s.hasQueuedTurns(sess.ID) &&
+			willDrainQueue := (!sess.IsSubagent() || !sess.IsProviderNativeSubagent()) &&
+				s.hasQueuedTurns(sess.ID) &&
 				(n.Turn.Status == protocol.TurnStatusCompleted ||
 					(n.Turn.Status == protocol.TurnStatusInterrupted && s.hasQueuedPriorityTurn(sess.ID)))
-			if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-				st.Status = nextStatus
-				st.TurnStartedAt = nil
-				st.LastError = errMsg
-				turnKey := ""
-				if n.Turn.ID != "" {
-					turnKey = "turn:" + n.Turn.ID
-				}
-				if n.Turn.Status == protocol.TurnStatusInterrupted || willDrainQueue || st.IsHiddenChild() {
-					st.HasUnread = false
-					if turnKey != "" && n.Turn.Status == protocol.TurnStatusInterrupted {
-						st.LastUnreadKey = turnKey
-						st.AckedUnreadKey = turnKey
-					} else if st.LastUnreadKey != "" {
-						st.AckedUnreadKey = st.LastUnreadKey
-					}
-				} else {
-					st.HasUnread = true
-					if turnKey != "" {
-						st.LastUnreadKey = turnKey
-						if st.AckedUnreadKey == turnKey {
-							st.AckedUnreadKey = ""
-						}
-					}
-				}
-				if st.IsSideChat() && n.Turn.Status == protocol.TurnStatusCompleted && n.Turn.ID != "" {
-					st.EnsureSideChatState().CompletedTurnID = n.Turn.ID
-				}
-			}); err == nil {
-				s.notifyIndexChanged(snap)
-			}
-			s.emitEvent(SessionEvent{
-				Type:       "turn_completed",
-				SessionID:  sess.ID,
-				ThreadID:   n.ThreadID,
-				TurnID:     n.Turn.ID,
-				Status:     string(n.Turn.Status),
-				DurationMs: durMs,
-				Error:      errMsg,
-				TurnItems:  completedTurnItems,
-			})
-			s.pushOutputRate(sess.ID, n.ThreadID, nil)
-			if sess.IsSubagent() {
-				s.handleChildTurnCompleted(sess, n.Turn.Status, completedTurnItems, errMsg)
-			}
 			tr := s.takeTurnTracking(sess.ID)
 			codexOutcomeStatus := "completed"
 			switch n.Turn.Status {
@@ -2253,6 +2618,33 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 				}
 			}
 			schedHandlesPostTurn := s.HookChain() != nil && (!allSchedulersNil(&sess) || codexOutcome.IsRateLimited || codexOutcome.IsTransientFault)
+			if !schedHandlesPostTurn {
+				s.clearTurnCycleStartedAt(sess.ID)
+			}
+			holdRunning := s.beginPostTurnSettlement(turnCompletionState{
+				sessionID:      sess.ID,
+				turnID:         n.Turn.ID,
+				turnStatus:     codexOutcomeStatus,
+				terminalStatus: nextStatus,
+				errMsg:         errMsg,
+				suppressUnread: n.Turn.Status == protocol.TurnStatusInterrupted || willDrainQueue || sess.IsHiddenChild(),
+				markSideChat:   n.Turn.Status == protocol.TurnStatusCompleted,
+			}, willDrainQueue, schedHandlesPostTurn)
+			s.emitEvent(SessionEvent{
+				Type:         "turn_completed",
+				SessionID:    sess.ID,
+				ThreadID:     n.ThreadID,
+				TurnID:       n.Turn.ID,
+				Status:       string(n.Turn.Status),
+				DurationMs:   durMs,
+				Error:        errMsg,
+				WillContinue: holdRunning,
+				TurnItems:    completedTurnItems,
+			})
+			s.pushOutputRate(sess.ID, n.ThreadID, nil)
+			if sess.IsSubagent() {
+				s.handleChildTurnCompleted(sess, n.Turn.Status, completedTurnItems, errMsg)
+			}
 			if schedHandlesPostTurn {
 				retryPrompt := ""
 				if tr != nil {
@@ -2263,15 +2655,30 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 					restoreItems = nil
 				}
 				s.scheduleTurnSettled(sess.ID, codexOutcome, retryPrompt, willDrainQueue)
-			} else if s.hasPendingDaemonRecycle() {
-				if willDrainQueue || sess.IsSubagent() || n.Turn.Status != protocol.TurnStatusCompleted || n.Turn.ID == "" {
-					s.invalidatePromptSuggestion(sess.ID)
-				}
-				go s.runPostTurnWithDeferredRecycle(sess, n.ThreadID, n.Turn.ID, n.Turn.Status, willDrainQueue, restoreItems)
 			} else {
-				if !sess.IsSubagent() && n.Turn.Status == protocol.TurnStatusCompleted && n.Turn.ID != "" {
-					titleStarted := s.maybeGenerateSessionTitle(sess, n.ThreadID, n.Turn.ID)
-					if willDrainQueue {
+				if s.hasPendingDaemonRecycle() {
+					if willDrainQueue || sess.IsSubagent() || n.Turn.Status != protocol.TurnStatusCompleted || n.Turn.ID == "" {
+						s.invalidatePromptSuggestion(sess.ID)
+					}
+					go s.runPostTurnWithDeferredRecycle(sess, n.ThreadID, n.Turn.ID, n.Turn.Status, willDrainQueue, restoreItems)
+				} else {
+					if !sess.IsSubagent() && n.Turn.Status == protocol.TurnStatusCompleted && n.Turn.ID != "" {
+						titleStarted := s.maybeGenerateSessionTitle(sess, n.ThreadID, n.Turn.ID)
+						if willDrainQueue {
+							s.invalidatePromptSuggestion(sess.ID)
+							if len(restoreItems) > 0 {
+								go func(sessID, threadID string, items []json.RawMessage) {
+									s.restoreCompactedDeveloperContext(sessID, threadID, items)
+									s.drainNextQueuedTurn(sessID)
+								}(sess.ID, n.ThreadID, restoreItems)
+								restoreItems = nil
+							} else {
+								go s.drainNextQueuedTurn(sess.ID)
+							}
+						} else if !titleStarted {
+							s.maybeSamplePromptSuggestion(sess, n.ThreadID, n.Turn.ID)
+						}
+					} else if willDrainQueue {
 						s.invalidatePromptSuggestion(sess.ID)
 						if len(restoreItems) > 0 {
 							go func(sessID, threadID string, items []json.RawMessage) {
@@ -2282,16 +2689,12 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 						} else {
 							go s.drainNextQueuedTurn(sess.ID)
 						}
-					} else if !titleStarted {
-						s.maybeSamplePromptSuggestion(sess, n.ThreadID, n.Turn.ID)
+					} else {
+						s.invalidatePromptSuggestion(sess.ID)
 					}
-				} else if sess.IsSubagent() && !sess.IsProviderNativeSubagent() && n.Turn.Status == protocol.TurnStatusCompleted && willDrainQueue {
-					go s.drainNextQueuedTurn(sess.ID)
-				} else {
-					s.invalidatePromptSuggestion(sess.ID)
-				}
-				if len(restoreItems) > 0 {
-					go s.restoreCompactedDeveloperContext(sess.ID, n.ThreadID, restoreItems)
+					if len(restoreItems) > 0 {
+						go s.restoreCompactedDeveloperContext(sess.ID, n.ThreadID, restoreItems)
+					}
 				}
 			}
 		}),
@@ -2450,7 +2853,7 @@ func (s *Service) runPostTurnWithDeferredRecycle(
 		} else if !titleStarted {
 			s.maybeSamplePromptSuggestion(sess, threadID, turnID)
 		}
-	} else if sess.IsSubagent() && !sess.IsProviderNativeSubagent() && status == protocol.TurnStatusCompleted && willDrainQueue {
+	} else if willDrainQueue {
 		if len(restoreItems) > 0 {
 			s.restoreCompactedDeveloperContext(sess.ID, threadID, restoreItems)
 			restoreItems = nil
@@ -2542,7 +2945,37 @@ func (s *Service) onNotificationTurnStarted(sessionID, turnID string) bool {
 	return interrupt
 }
 
+func (s *Service) hasActiveOrStartingTurn(sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	s.runtimeMu.Lock()
+	defer s.runtimeMu.Unlock()
+	return s.activeTurnBySession[sessionID] != "" || s.startingTurnBySession[sessionID] != nil
+}
+
+func (s *Service) startOutOfTurnRuntime(sessionID, turnID string) {
+	if sessionID == "" || turnID == "" {
+		return
+	}
+	now := time.Now()
+	s.runtimeMu.Lock()
+	s.activeTurnBySession[sessionID] = turnID
+	k := turnKey{sessionID: sessionID, turnID: turnID}
+	if _, exists := s.turnStartedAt[k]; !exists {
+		s.turnStartedAt[k] = now
+	}
+	s.resetTurnInferenceLocked(sessionID, now)
+	cancelJob := s.invalidatePromptSuggestionLocked(sessionID, true)
+	s.runtimeMu.Unlock()
+	s.finishCancelPromptSample(cancelJob)
+}
+
 func (s *Service) completeTurnRuntime(sessionID, turnID string) int64 {
+	return s.completeTurnRuntimeWithEpoch(sessionID, turnID, 0)
+}
+
+func (s *Service) completeTurnRuntimeWithEpoch(sessionID, turnID string, slotEpoch uint64) int64 {
 	s.runtimeMu.Lock()
 	if p := s.startingTurnBySession[sessionID]; p != nil && turnID != "" {
 		p.completedTurnIDs[turnID] = true
@@ -2571,7 +3004,11 @@ func (s *Service) completeTurnRuntime(sessionID, turnID string) int64 {
 		}
 	}
 	s.runtimeMu.Unlock()
-	s.releaseTurnSlot(sessionID)
+	if slotEpoch > 0 {
+		s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
+	} else {
+		s.releaseTurnSlot(sessionID)
+	}
 	if !ok {
 		return 0
 	}
@@ -2759,6 +3196,38 @@ func (s *Service) closeDecodeWindowAtToolStart(sessionID string, at time.Time) {
 	}
 	if at.After(st.contentLastAt) {
 		st.contentLastAt = at
+	}
+}
+
+// resetDecodeWindowAfterTool clears any unconsumed pre-tool decode timestamps once a tool
+// finishes so multi-step turns do not include tool execution wall time in the next model
+// step's output rate window.
+func (s *Service) resetDecodeWindowAfterTool(sessionID string, now time.Time) {
+	if sessionID == "" {
+		return
+	}
+	s.runtimeMu.Lock()
+	defer s.runtimeMu.Unlock()
+	st := s.inferenceBySession[sessionID]
+	if st == nil || st.contentFirstAt.IsZero() {
+		return
+	}
+	*st = turnInferenceState{requestedAt: now}
+}
+
+// seedTokenUsageIfAbsent populates the in-memory token usage map from persisted session
+// history on hydrate so subsequent turns preserve prior context window & cumulative totals.
+func (s *Service) seedTokenUsageIfAbsent(sessionID string, usage *TokenUsageSnapshot) {
+	if sessionID == "" || usage == nil {
+		return
+	}
+	s.tokenMu.Lock()
+	defer s.tokenMu.Unlock()
+	if s.tokenUsageBySession == nil {
+		s.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+	}
+	if _, exists := s.tokenUsageBySession[sessionID]; !exists {
+		s.tokenUsageBySession[sessionID] = *cloneTokenUsage(usage)
 	}
 }
 
@@ -4201,7 +4670,7 @@ func cloneTurnForBudget(t HydrateTurn) HydrateTurn {
 
 func isPrimaryTurnProseKind(kind string) bool {
 	switch kind {
-	case "user", "assistant", "commentary", "plan", "compaction":
+	case "user", "assistant", "commentary", "plan", "compaction", "scheduler_event":
 		return true
 	default:
 		return false

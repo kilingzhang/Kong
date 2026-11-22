@@ -77,9 +77,11 @@ type FSGitInfoOutput struct {
 }
 
 type FSGitDiffInput struct {
-	Path   string `json:"path"`
-	File   string `json:"file,omitempty"`
-	Staged bool   `json:"staged,omitempty"`
+	Path             string `json:"path"`
+	File             string `json:"file,omitempty"`
+	Staged           bool   `json:"staged,omitempty"`
+	BaseRef          string `json:"base_ref,omitempty"`
+	IncludeUntracked bool   `json:"include_untracked,omitempty"`
 }
 
 type FSGitDiffOutput struct {
@@ -87,6 +89,130 @@ type FSGitDiffOutput struct {
 	Root      string `json:"root,omitempty"`
 	Diff      string `json:"diff"`
 	Truncated bool   `json:"truncated,omitempty"`
+}
+
+type FSGitFileChange struct {
+	Path      string `json:"path"`
+	OldPath   string `json:"old_path,omitempty"`
+	Status    string `json:"status"` // "M", "A", "D", "R", "U", "C"
+	Staged    bool   `json:"staged,omitempty"`
+	Unstaged  bool   `json:"unstaged,omitempty"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Binary    bool   `json:"binary,omitempty"`
+}
+
+type FSGitSummaryInput struct {
+	Path    string `json:"path"`
+	BaseRef string `json:"base_ref,omitempty"`
+}
+
+type FSFileScriptItem struct {
+	Name    string `json:"name"`
+	Command string `json:"command"`
+	Icon    string `json:"icon,omitempty"`
+	Source  string `json:"source"` // "t3.json" or "package.json"
+}
+
+type FSGitSummaryOutput struct {
+	IsRepo         bool               `json:"is_repo"`
+	Root           string             `json:"root,omitempty"`
+	Branch         string             `json:"branch,omitempty"`
+	Detached       bool               `json:"detached,omitempty"`
+	Upstream       string             `json:"upstream,omitempty"`
+	Ahead          int                `json:"ahead,omitempty"`
+	Behind         int                `json:"behind,omitempty"`
+	DefaultBranch  string             `json:"default_branch,omitempty"`
+	EffectiveBase  string             `json:"effective_base,omitempty"`
+	TotalAdditions int                `json:"total_additions"`
+	TotalDeletions int                `json:"total_deletions"`
+	ChangedFiles   int                `json:"changed_files"`
+	HasStaged      bool               `json:"has_staged,omitempty"`
+	HasRemote      bool               `json:"has_remote,omitempty"`
+	HasGH          bool               `json:"has_gh,omitempty"`
+	Files          []FSGitFileChange  `json:"files,omitempty"`
+	FileScripts    []FSFileScriptItem `json:"file_scripts,omitempty"`
+}
+
+type FSGitBranchesInput struct {
+	Path string `json:"path"`
+}
+
+type FSGitBranchItem struct {
+	Name      string `json:"name"`
+	Current   bool   `json:"current,omitempty"`
+	Remote    bool   `json:"remote,omitempty"`
+	Upstream  string `json:"upstream,omitempty"`
+	Subject   string `json:"subject,omitempty"`
+	UpdatedAt int64  `json:"updated_at,omitempty"`
+}
+
+type FSGitBranchesOutput struct {
+	IsRepo   bool              `json:"is_repo"`
+	Root     string            `json:"root,omitempty"`
+	Current  string            `json:"current,omitempty"`
+	Branches []FSGitBranchItem `json:"branches,omitempty"`
+}
+
+type FSGitCheckoutInput struct {
+	Path       string `json:"path"`
+	Branch     string `json:"branch"`
+	Create     bool   `json:"create,omitempty"`
+	StartPoint string `json:"start_point,omitempty"`
+}
+
+type FSGitCheckoutOutput struct {
+	Branch string `json:"branch"`
+	Output string `json:"output,omitempty"`
+}
+
+type FSGitActionInput struct {
+	Path          string   `json:"path"`
+	Action        string   `json:"action"` // "generate_message", "commit", "commit_push", "push", "pull", "fetch", "create_pr"
+	Message       string   `json:"message,omitempty"`
+	PRTitle       string   `json:"pr_title,omitempty"`
+	PRBody        string   `json:"pr_body,omitempty"`
+	PRBase        string   `json:"pr_base,omitempty"`
+	PRDraft       bool     `json:"pr_draft,omitempty"`
+	StageAll      bool     `json:"stage_all,omitempty"`
+	Files         []string `json:"files,omitempty"`
+	FeatureBranch bool     `json:"feature_branch,omitempty"`
+}
+
+type FSGitActionOutput struct {
+	Action           string `json:"action"`
+	Branch           string `json:"branch,omitempty"`
+	CommitSHA        string `json:"commit_sha,omitempty"`
+	Summary          string `json:"summary,omitempty"`
+	Output           string `json:"output,omitempty"`
+	PRURL            string `json:"pr_url,omitempty"`
+	GeneratedMessage string `json:"generated_message,omitempty"`
+}
+
+type FSGitPullRequestsInput struct {
+	Path string `json:"path"`
+}
+
+type FSGitPullRequestItem struct {
+	Number      int    `json:"number"`
+	Title       string `json:"title"`
+	State       string `json:"state"` // "OPEN", "CLOSED", "MERGED"
+	IsDraft     bool   `json:"is_draft,omitempty"`
+	URL         string `json:"url"`
+	HeadRefName string `json:"head_ref_name"`
+	BaseRefName string `json:"base_ref_name"`
+	Author      string `json:"author,omitempty"`
+	UpdatedAt   string `json:"updated_at,omitempty"`
+	Additions   int    `json:"additions,omitempty"`
+	Deletions   int    `json:"deletions,omitempty"`
+	Body        string `json:"body,omitempty"`
+}
+
+type FSGitPullRequestsOutput struct {
+	IsRepo       bool                   `json:"is_repo"`
+	Available    bool                   `json:"available"`
+	CurrentPR    *FSGitPullRequestItem  `json:"current_pr,omitempty"`
+	PullRequests []FSGitPullRequestItem `json:"pull_requests,omitempty"`
 }
 
 type FSUploadAttachmentInput struct {

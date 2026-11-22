@@ -199,7 +199,7 @@ func renderAgentMorphLabel(c *ui.Context, key, text string, fontSize float32, co
 			return
 		}
 		ui.Text(c, text).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Ellipsis("…").
-			Grow(1).Shrink(1).MinWidth(0)
+			Shrink(1).MinWidth(0)
 	}
 	if style.DisableMotion || c.Instant() || st.prev == "" || st.prev == text {
 		row.Children(plain)
@@ -399,7 +399,7 @@ func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color,
 	band := newAgentShimmerBand(c, text, fontSize, agentLabelStyle{Shimmer: true, Highlight: highlight})
 	if !band.active {
 		ui.Text(c, text).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Ellipsis("…").
-			Grow(1).Shrink(1).MinWidth(0)
+			Shrink(1).MinWidth(0)
 		return
 	}
 	runes := []rune(text)
@@ -410,15 +410,15 @@ func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color,
 		spans = append(spans, ui.Span{Text: string(r), Size: fontSize, Color: band.colorAt(x+w/2, color), Features: "tnum"})
 		x += w
 	}
-	ui.RichText(c, spans...).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+	ui.RichText(c, spans...).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 	c.AnimationFrame()
 }
 
 func agentShimmerHighlight(dark bool, color ui.Color) ui.Color {
 	if dark {
-		return color.Mix(ui.RGBA(255, 255, 255, 1), 0.28)
+		return color.Mix(ui.RGBA(255, 255, 255, 1), 0.34)
 	}
-	return color.Mix(ui.RGBA(0, 0, 0, 1), 0.20)
+	return color.Mix(ui.RGBA(0, 0, 0, 1), 0.24)
 }
 
 func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, p, xStart, fontSize float32, color ui.Color, shimmer agentShimmerBand) float32 {

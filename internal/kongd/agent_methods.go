@@ -21,6 +21,10 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 	if s.agent == nil {
 		return nil, NewAPIError(ErrCodeInternal, 500, "codex service unavailable")
 	}
+	var principal Principal
+	if cc != nil {
+		principal = cc.principal
+	}
 
 	switch method {
 	case "codex.status":
@@ -102,16 +106,22 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		return marshalResp(s.agent.ExperimentalStatus())
 
 	case "agent.experimental.configure":
+		if !sameUserManagement(principal) && principal.Transport != "internal" {
+			return nil, NewAPIError(ErrCodeRefused, 403, "agent.experimental.configure requires a same-user Unix peer.")
+		}
 		var in agentsvc.ExperimentalConfig
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 			}
 		}
+		prev := s.agent.ExperimentalStatus().Config
 		st := s.agent.ConfigureExperimental(in)
-		s.mu.Lock()
-		s.broadcastAllLocked("agent_experimental_changed", st)
-		s.mu.Unlock()
+		if st.Config != prev {
+			s.mu.Lock()
+			s.broadcastAllLocked("agent_experimental_changed", st)
+			s.mu.Unlock()
+		}
 		return marshalResp(st)
 
 	case "agent.memory_citations.read":
@@ -197,21 +207,38 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			"index":   snap,
 		})
 
+	case "agent.project.scripts.set":
+		var in struct {
+			ProjectID string                   `json:"project_id"`
+			Scripts   []agentsvc.ProjectScript `json:"scripts"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+		}
+		proj, snap, err := s.agent.SetProjectScripts(in.ProjectID, in.Scripts)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"project": proj,
+			"index":   snap,
+		})
+
 	case "agent.session.create":
 		var in struct {
-			ProjectID       string                      `json:"project_id"`
-			Title           string                      `json:"title"`
-			AutoTitle       bool                        `json:"auto_title"`
-			Model           string                      `json:"model"`
-			ReasoningEffort string                      `json:"reasoning_effort"`
-			ServiceTier     string                      `json:"service_tier"`
-			RuntimeMode     string                      `json:"runtime_mode"`
-			Engine          string                      `json:"engine"`
-			UserSelection   *agentsvc.ExecutionProfile  `json:"user_selection"`
-			Lineage         *agentsvc.SessionLineage    `json:"lineage"`
-			Role            string                      `json:"role"`
-			WorktreeLeaseID string                      `json:"worktree_lease_id"`
-			Attach          bool                        `json:"attach"`
+			ProjectID       string                     `json:"project_id"`
+			Title           string                     `json:"title"`
+			AutoTitle       bool                       `json:"auto_title"`
+			Model           string                     `json:"model"`
+			ReasoningEffort string                     `json:"reasoning_effort"`
+			ServiceTier     string                     `json:"service_tier"`
+			RuntimeMode     string                     `json:"runtime_mode"`
+			Engine          string                     `json:"engine"`
+			UserSelection   *agentsvc.ExecutionProfile `json:"user_selection"`
+			Lineage         *agentsvc.SessionLineage   `json:"lineage"`
+			Role            string                     `json:"role"`
+			WorktreeLeaseID string                     `json:"worktree_lease_id"`
+			Attach          bool                       `json:"attach"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
@@ -291,6 +318,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
+		s.agent.ClearSessionToolEnv(in.SessionID)
 		s.dropSessionSubscribers(in.SessionID)
 		if s.terms != nil {
 			s.terms.CloseByAgentSession(in.SessionID)
@@ -454,6 +482,35 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		}
 		return marshalResp(resp)
 
+	case "agent.session.wire_trace":
+		var in struct {
+			SessionID   string `json:"session_id"`
+			AfterOffset int64  `json:"after_offset"`
+			Limit       int    `json:"limit"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		resp, err := s.agent.LoadCodexWireTrace(ctx, in.SessionID, in.AfterOffset, in.Limit)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
+	case "agent.session.wire_trace_turn":
+		var in struct {
+			SessionID string `json:"session_id"`
+			TurnIndex int    `json:"turn_index"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		resp, err := s.agent.LoadCodexWireTraceTurn(ctx, in.SessionID, in.TurnIndex)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(resp)
+
 	case "agent.session.detach":
 		var in struct {
 			SessionID string `json:"session_id"`
@@ -474,19 +531,19 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 
 	case "agent.turn.start":
 		var in struct {
-			SessionID       string                      `json:"session_id"`
-			Prompt          string                      `json:"prompt"`
-			Engine          string                      `json:"engine"`
-			Model           string                      `json:"model"`
-			ReasoningEffort string                      `json:"reasoning_effort"`
-			RuntimeMode     string                      `json:"runtime_mode"`
-			ServiceTier     string                      `json:"service_tier"`
-			ProfileOverride *agentsvc.ExecutionProfile  `json:"profile_override"`
-			Handoff         *agentsvc.HandoffBundle     `json:"handoff"`
-			Attachments     []string                    `json:"attachments"`
-			Media           []agentsvc.MediaInput       `json:"media"`
-			Skills          []agentsvc.SkillInput       `json:"skills"`
-			Mentions        []agentsvc.MentionInput     `json:"mentions"`
+			SessionID       string                     `json:"session_id"`
+			Prompt          string                     `json:"prompt"`
+			Engine          string                     `json:"engine"`
+			Model           string                     `json:"model"`
+			ReasoningEffort string                     `json:"reasoning_effort"`
+			RuntimeMode     string                     `json:"runtime_mode"`
+			ServiceTier     string                     `json:"service_tier"`
+			ProfileOverride *agentsvc.ExecutionProfile `json:"profile_override"`
+			Handoff         *agentsvc.HandoffBundle    `json:"handoff"`
+			Attachments     []string                   `json:"attachments"`
+			Media           []agentsvc.MediaInput      `json:"media"`
+			Skills          []agentsvc.SkillInput      `json:"skills"`
+			Mentions        []agentsvc.MentionInput    `json:"mentions"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
@@ -860,6 +917,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			return nil, mapAgentError(err)
 		}
 		for _, sessionID := range append(childIDs, in.SessionID) {
+			s.agent.ClearSessionToolEnv(sessionID)
 			s.dropSessionSubscribers(sessionID)
 			if s.terms != nil {
 				s.terms.CloseByAgentSession(sessionID)
@@ -1452,11 +1510,11 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			return nil, NewAPIError(ErrCodeInternal, 500, "swarm scheduler unavailable")
 		}
 		var in struct {
-			SessionID string                    `json:"session_id"`
-			SwarmID   string                    `json:"swarm_id"`
-			Goal      string                    `json:"goal"`
-			Mode      string                    `json:"mode"`
-			Tasks     []agentsvc.SwarmTask      `json:"tasks"`
+			SessionID string                     `json:"session_id"`
+			SwarmID   string                     `json:"swarm_id"`
+			Goal      string                     `json:"goal"`
+			Mode      string                     `json:"mode"`
+			Tasks     []agentsvc.SwarmTask       `json:"tasks"`
 			Threads   []agentsvc.SwarmThreadMeta `json:"threads"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {

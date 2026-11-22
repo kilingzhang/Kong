@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -54,6 +55,7 @@ func TestAgentBackgroundRunningCommandRow(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
+	a.agent.workingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("background-row", h.repoDir)
 	if err != nil {
@@ -160,6 +162,7 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
 	a.prefs.Interface.Language = "en"
+	a.agent.workingExpanded = true
 	a.setTestAgentService(h.svc)
 	proj, _, err := h.svc.AddProject("background-summary", h.repoDir)
 	if err != nil {
@@ -218,5 +221,190 @@ func TestAgentSettledTraceKeepsBackgroundRowVisible(t *testing.T) {
 	}
 	if !tt.HasText("Worked for 4s") {
 		t.Fatalf("summary must stay after the background command exits, texts=%v", tt.Texts())
+	}
+}
+
+func TestAgentContinuationTurnPreservesEarlierBackgroundCommand(t *testing.T) {
+	a := newApp()
+	sv := a.agent.ensureSessionView("sess-bg-continuation")
+	sv.status = "idle"
+	sv.items = []*agentRenderItem{
+		{ID: "cmd-bg-1", TurnID: "t1", Kind: "command", Command: "xcodebuild", Status: "running", Background: true},
+		{ID: "cmd-bg-2", TurnID: "t1", Kind: "command", Command: "go test ./...", Status: "running", Background: true},
+		{ID: "ans-1", TurnID: "t1", Kind: "assistant", Text: "Waiting on background builds.", Status: "completed", Completed: true},
+	}
+	sv.itemByID = map[string]*agentRenderItem{
+		"cmd-bg-1": sv.items[0],
+		"cmd-bg-2": sv.items[1],
+		"ans-1":    sv.items[2],
+	}
+
+	// Background task #1 completes on its original turn, then an out-of-turn wakeup starts Turn 2
+	// while background task #2 is still running.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "item_completed",
+		SessionID: "sess-bg-continuation",
+		TurnID:    "t1",
+		ItemID:    "cmd-bg-1",
+		Status:    "command",
+		Item: &agentsvc.TurnItem{
+			ID:      "cmd-bg-1",
+			Kind:    "command",
+			Command: "xcodebuild",
+			Status:  "completed",
+			Output:  "BUILD SUCCEEDED",
+		},
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "turn_started",
+		SessionID: "sess-bg-continuation",
+		TurnID:    "t2-wakeup",
+		Status:    "inProgress",
+	})
+
+	if !sv.itemByID["cmd-bg-1"].Completed || sv.itemByID["cmd-bg-1"].Status != "completed" || sv.itemByID["cmd-bg-1"].Output != "BUILD SUCCEEDED" {
+		t.Fatalf("expected cmd-bg-1 completed with output, got %+v", sv.itemByID["cmd-bg-1"])
+	}
+	if sv.itemByID["cmd-bg-2"].Completed || sv.itemByID["cmd-bg-2"].Status != "running" {
+		t.Fatalf("starting continuation turn must not mark still-running background cmd-bg-2 interrupted, got %+v", sv.itemByID["cmd-bg-2"])
+	}
+
+	// Background task #2 later finishes while Turn 2 is active and updates in place on t1.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "item_completed",
+		SessionID: "sess-bg-continuation",
+		TurnID:    "t1",
+		ItemID:    "cmd-bg-2",
+		Status:    "command",
+		Item: &agentsvc.TurnItem{
+			ID:      "cmd-bg-2",
+			Kind:    "command",
+			Command: "go test ./...",
+			Status:  "completed",
+			Output:  "ok all",
+		},
+	})
+	if !sv.itemByID["cmd-bg-2"].Completed || sv.itemByID["cmd-bg-2"].Status != "completed" || sv.itemByID["cmd-bg-2"].Output != "ok all" {
+		t.Fatalf("expected cmd-bg-2 settled cleanly on t1, got %+v", sv.itemByID["cmd-bg-2"])
+	}
+}
+
+func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.agent.workingExpanded = true
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("bg-banner-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Release Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mark session idle with 1 active finite background task and an existing TurnStartedAt.
+	bgStartMs := time.Now().Add(-12 * time.Minute).UnixMilli()
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess.ID {
+			snap.Sessions[i].Status = "idle"
+			snap.Sessions[i].MessageCount = 1
+			snap.Sessions[i].BackgroundTaskCount = 1
+			snap.Sessions[i].TurnStartedAt = &bgStartMs
+		}
+	}
+	a.applyAgentIndex(snap)
+	// A turn_completed -> setAgentSessionStatus("idle") while BackgroundTaskCount > 0 must preserve TurnStartedAt.
+	a.setAgentSessionStatus(sess.ID, "idle", "")
+	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.TurnStartedAt == nil || *cur.TurnStartedAt != bgStartMs {
+		t.Fatalf("expected TurnStartedAt=%d preserved while BackgroundTaskCount=1, got %+v", bgStartMs, cur.TurnStartedAt)
+	}
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.status = "idle"
+	sv.items = []*agentRenderItem{
+		{ID: "u-1", TurnID: "t1", Kind: "user", Text: "publish release", Status: "completed", Completed: true},
+		{ID: "cmd-bg", TurnID: "t1", Kind: "command", Command: "./script/publish-release.sh --publish", Status: "running", Background: true},
+		{ID: "ans-1", TurnID: "t1", Kind: "assistant", Text: "Publishing in background.", Status: "completed", Completed: true},
+	}
+	a.invalidateAllWindows()
+	tt.Frame()
+
+	// Session must stay in the sidebar Working shelf with a non-pulsing Waiting badge
+	// (matching T3 Code) and show the composer background banner + Stop button.
+	working, _, _, _, anyRunning := a.agentSidebarShelfBuckets()
+	if !anyRunning || len(working) != 1 || working[0].ID != sess.ID {
+		t.Fatalf("expected idle session with BackgroundTaskCount=1 in sidebar Working shelf, got working=%+v anyRunning=%v", working, anyRunning)
+	}
+	if !tt.HasText("Waiting") {
+		t.Fatalf("expected muted Waiting label in sidebar row for background task, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("1 background task running") {
+		t.Fatalf("expected composer background task banner, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Stop"); !ok {
+		t.Fatalf("expected Stop button on background task banner, texts=%v", tt.Texts())
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "background-03-composer-banner.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+
+	// Once a finite background task goes silent past the stall threshold, the banner switches
+	// to warning copy showing the silent duration while keeping the Stop button.
+	stalledSinceMs := time.Now().Add(-10*time.Minute - 5*time.Second).UnixMilli()
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess.ID {
+			snap.Sessions[i].BackgroundTaskStalledSinceMs = stalledSinceMs
+		}
+	}
+	a.applyAgentIndex(snap)
+	a.invalidateAllWindows()
+	tt.Frame()
+	if !tt.HasText("1 background task · No output for 10m") {
+		t.Fatalf("expected stalled warning banner with silent duration, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("Waiting") {
+		t.Fatalf("expected sidebar Waiting badge to remain while stalled, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "Stop"); !ok {
+		t.Fatalf("expected Stop button on stalled warning banner, texts=%v", tt.Texts())
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "background-04-stalled-banner.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+
+	// Once BackgroundTaskCount drops to 0, both the Working shelf entry and banner clear.
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess.ID {
+			snap.Sessions[i].BackgroundTaskCount = 0
+			snap.Sessions[i].BackgroundTaskStalledSinceMs = 0
+		}
+	}
+	a.applyAgentIndex(snap)
+	a.invalidateAllWindows()
+	tt.Frame()
+	if tt.HasText("1 background task running") || tt.HasText("1 background task · No output for 10m") {
+		t.Fatalf("expected composer background task banner to disappear when BackgroundTaskCount=0")
 	}
 }

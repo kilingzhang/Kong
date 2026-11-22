@@ -243,6 +243,26 @@ func TestStageHelperPublishesCompleteVersionAndInvalidatesRuntimeChanges(t *test
 	if err != nil || !strings.Contains(string(plist), "<key>CFBundleIconFile</key>") {
 		t.Fatalf("helper plist does not declare its app icon: %v", err)
 	}
+	for _, want := range []string{
+		"<key>CFBundleDevelopmentRegion</key>",
+		"<key>CFBundleLocalizations</key>",
+		"<string>" + ServerDevBundleID + "</string>",
+		"<key>NSLocalNetworkUsageDescription</key>",
+		"<key>NSBonjourServices</key>",
+		"<string>_kong._tcp</string>",
+		"<key>NSPrincipalClass</key>",
+		"<string>NSApplication</string>",
+	} {
+		if !strings.Contains(string(plist), want) {
+			t.Fatalf("helper plist does not declare %q", want)
+		}
+	}
+	if strings.Contains(string(plist), "<string>"+ServerBundleID+"</string>") {
+		t.Fatalf("ad-hoc staged helper must not reuse production bundle id %q", ServerBundleID)
+	}
+	if out, err := exec.Command("/usr/bin/codesign", "-dv", filepath.Dir(stagedContents)).CombinedOutput(); err != nil || !strings.Contains(string(out), "Identifier="+ServerDevBundleID) {
+		t.Fatalf("ad-hoc staged helper code identifier mismatch: %v\n%s", err, out)
+	}
 	again, err := stageServerHelperBundle(cfg, exe)
 	if err != nil || again != staged {
 		t.Fatal("valid cached helper not reused", again, err)

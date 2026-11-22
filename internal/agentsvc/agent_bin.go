@@ -1874,7 +1874,7 @@ func (s *Service) resolveRuntimeEnvironment(ctx context.Context) (string, []stri
 
 func (s *Service) buildBaseEnvironment(ctx context.Context) (env []string, mergedPath string) {
 	if s.purePATHOnly {
-		mergedPath = strings.Join(dedupeStrings(splitPathList(os.Getenv("PATH"))), string(os.PathListSeparator))
+		mergedPath = s.withManagedBinPath(os.Getenv("PATH"))
 		return replaceOrSetEnv(os.Environ(), "PATH", mergedPath), mergedPath
 	}
 	s.shellProbeMu.Lock()
@@ -1898,7 +1898,43 @@ func (s *Service) buildBaseEnvironment(ctx context.Context) (env []string, merge
 	}
 
 	mergedPath, env = buildMergedPathEnv(ctx, os.Getenv, os.Environ, os.UserHomeDir, shellFn)
-	return env, mergedPath
+	mergedPath = s.withManagedBinPath(mergedPath)
+	env = replaceOrSetEnv(env, "PATH", mergedPath)
+	return s.withServerEnv(env), mergedPath
+}
+
+// withServerEnv points processes this service spawns at the Kong server that
+// owns them. The shared codex app-server is not started from a Kong-managed
+// terminal, so without this it would inherit no endpoint at all.
+func (s *Service) withServerEnv(env []string) []string {
+	if s.stateDir != "" {
+		env = replaceOrSetEnv(env, "KONG_STATE_DIR", s.stateDir)
+	}
+	if s.serverSocketPath != "" {
+		env = replaceOrSetEnv(env, "KONG_SERVER_SOCK", s.serverSocketPath)
+	}
+	if s.serverEndpoint != "" {
+		env = replaceOrSetEnv(env, "KONG_SERVER", s.serverEndpoint)
+	}
+	return env
+}
+
+// withManagedBinPath puts <StateDir>/bin first so managed children can run the
+// `kong` launcher without a user PATH install.
+func (s *Service) withManagedBinPath(raw string) string {
+	entries := dedupeStrings(splitPathList(raw))
+	if dir := strings.TrimSpace(s.stateDir); dir != "" {
+		binDir := filepath.Join(dir, "bin")
+		out := make([]string, 0, len(entries)+1)
+		out = append(out, binDir)
+		for _, e := range entries {
+			if strings.TrimRight(e, "/") != strings.TrimRight(binDir, "/") {
+				out = append(out, e)
+			}
+		}
+		entries = out
+	}
+	return strings.Join(entries, string(os.PathListSeparator))
 }
 
 func (s *Service) resolveManagedCandidate(ctx context.Context, baseEnv []string, runHelp bool) resolvedCandidate {
@@ -2431,32 +2467,20 @@ func (s *Service) httpClientOrDefault() *http.Client {
 }
 
 func (s *Service) activeTurnCount() int {
-	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
-	return len(s.activeTurnBySession) + len(s.startingTurnBySession)
+	return s.ActiveTurnCount()
 }
 
 func (s *Service) activeTurnCountForEngine(engine string) int {
 	if s == nil || s.store == nil {
 		return 0
 	}
-	s.runtimeMu.Lock()
-	sessionIDs := make([]string, 0, len(s.activeTurnBySession)+len(s.startingTurnBySession))
-	for id := range s.activeTurnBySession {
-		sessionIDs = append(sessionIDs, id)
-	}
-	for id := range s.startingTurnBySession {
-		if _, ok := s.activeTurnBySession[id]; !ok {
-			sessionIDs = append(sessionIDs, id)
-		}
-	}
-	s.runtimeMu.Unlock()
-	if len(sessionIDs) == 0 {
+	seen := s.activeSessionIDs(time.Now())
+	if len(seen) == 0 {
 		return 0
 	}
 	engine = strings.ToLower(strings.TrimSpace(engine))
 	count := 0
-	for _, id := range sessionIDs {
+	for id := range seen {
 		sess, _, ok := s.store.FindSessionAny(id)
 		if !ok {
 			continue

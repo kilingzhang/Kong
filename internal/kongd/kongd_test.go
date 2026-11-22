@@ -48,6 +48,18 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	// Every endpoint on one desktop shares the graphical-session control
+	// lock. Tests run many isolated StateDirs, so give the whole test process
+	// its own lock directory instead of contending with the daily Kong.
+	if strings.TrimSpace(os.Getenv(EnvHostCapLockDir)) == "" {
+		lockDir, err := os.MkdirTemp("", "kong-hostcap-lock-test-")
+		if err == nil {
+			_ = os.Setenv(EnvHostCapLockDir, lockDir)
+			code := m.Run()
+			_ = os.RemoveAll(lockDir)
+			os.Exit(code)
+		}
+	}
 	os.Exit(m.Run())
 }
 

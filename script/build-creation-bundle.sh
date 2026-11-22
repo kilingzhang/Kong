@@ -114,6 +114,13 @@ SERVER_DOMAIN_SHA="$(
         find "$dir" -maxdepth 1 -type f \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name '*.m' -o -name '*.mm' -o -name '*.s' -o -name '*.swift' \) -print
       done
       printf '%s\n' "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum"
+      # Native host-capability and Iroh P2P sources participate in the server binary:
+      # a change here must restart the server.
+      for pkg in internal/hostcap internal/hostcapsvc internal/irohp2p; do
+        [ -d "$REPO_ROOT/$pkg" ] || continue
+        find "$REPO_ROOT/$pkg" -type f \( -name '*.go' -o -name '*.swift' -o -name 'Package.swift' -o -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) \
+          -not -path '*/.build/*' -not -path '*/target/*' -print
+      done
     } | sed "s#^$REPO_ROOT/##" | LC_ALL=C sort -u | while IFS= read -r f; do
       [ -f "$f" ] || continue
       printf '%s  %s\n' "$(/usr/bin/shasum -a 256 "$f" | cut -d' ' -f1)" "$f"
@@ -170,6 +177,9 @@ HELPER_CONTENTS="$HELPER_APP/Contents"
 HELPER_EXE="$HELPER_CONTENTS/MacOS/kong"
 HELPER_ICON="$HELPER_CONTENTS/Resources/AppIcon.icns"
 HELPER_GHOSTTY="$HELPER_CONTENTS/Resources/libghostty-vt.dylib"
+HELPER_HOSTCAP="$HELPER_CONTENTS/Frameworks/libHostcap.dylib"
+HELPER_APPLECLOUD="$HELPER_CONTENTS/Frameworks/libApplecloud.dylib"
+HELPER_IROHP2P="$HELPER_CONTENTS/Resources/libIrohp2p.dylib"
 if [ ! -f "$OUT_ABS/Contents/Resources/libghostty-vt.dylib" ]; then
   echo "error: libghostty-vt.dylib missing before staging Kong Server.app" >&2
   exit 1
@@ -178,17 +188,64 @@ if [ ! -f "$OUT_ABS/Contents/Resources/AppIcon.icns" ]; then
   echo "error: AppIcon.icns missing before staging Kong Server.app" >&2
   exit 1
 fi
+if [ ! -f "$OUT_ABS/Contents/Frameworks/libApplecloud.dylib" ]; then
+  echo "error: libApplecloud.dylib missing before staging Kong Server.app" >&2
+  exit 1
+fi
+SRC_IROHP2P=""
+if [ -f "$OUT_ABS/Contents/Resources/libIrohp2p.dylib" ]; then
+  SRC_IROHP2P="$OUT_ABS/Contents/Resources/libIrohp2p.dylib"
+elif [ -f "$OUT_ABS/Contents/Frameworks/libIrohp2p.dylib" ]; then
+  SRC_IROHP2P="$OUT_ABS/Contents/Frameworks/libIrohp2p.dylib"
+else
+  echo "error: libIrohp2p.dylib missing before staging Kong Server.app" >&2
+  exit 1
+fi
 rm -rf "$HELPER_ROOT"
-mkdir -p "$HELPER_CONTENTS/MacOS" "$HELPER_CONTENTS/Resources"
+mkdir -p "$HELPER_CONTENTS/MacOS" "$HELPER_CONTENTS/Resources" "$HELPER_CONTENTS/Frameworks"
 install -m 755 "$OUT_ABS/Contents/Helpers/kong" "$HELPER_EXE"
 install -m 644 "$OUT_ABS/Contents/Resources/libghostty-vt.dylib" "$HELPER_GHOSTTY"
 install -m 644 "$OUT_ABS/Contents/Resources/AppIcon.icns" "$HELPER_ICON"
+install -m 755 "$OUT_ABS/Contents/Frameworks/libApplecloud.dylib" "$HELPER_APPLECLOUD"
+install -m 755 "$SRC_IROHP2P" "$HELPER_IROHP2P"
+if [ -d "$REPO_ROOT/internal/hostcap/swift" ]; then
+  echo "==> Building universal libHostcap.dylib"
+  HOSTCAP_NATIVE="$REPO_ROOT/.mygo/native"
+  rm -f "$HOSTCAP_NATIVE/darwin-arm64/libHostcap.dylib" "$HOSTCAP_NATIVE/darwin-amd64/libHostcap.dylib"
+  if ! (cd "$REPO_ROOT" && GOWORK=off go tool mygo native build \
+      -target darwin-arm64,darwin-amd64 -lang swift internal/hostcap); then
+    echo "error: failed to build libHostcap.dylib" >&2
+    exit 1
+  fi
+  HOSTCAP_ARM="$HOSTCAP_NATIVE/darwin-arm64/libHostcap.dylib"
+  HOSTCAP_AMD="$HOSTCAP_NATIVE/darwin-amd64/libHostcap.dylib"
+  if [ ! -f "$HOSTCAP_ARM" ] || [ ! -f "$HOSTCAP_AMD" ]; then
+    # mygo serves an already-published universal build when the module's
+    # sources are unchanged and does not write per-architecture slices. The
+    # app bundle carries exactly that universal library, so stage the same
+    # file into the helper rather than failing the build.
+    APP_HOSTCAP="$OUT_ABS/Contents/Frameworks/libHostcap.dylib"
+    if [ ! -f "$APP_HOSTCAP" ]; then
+      echo "error: universal libHostcap.dylib slices are missing" >&2
+      exit 1
+    fi
+    echo "==> Staging the universal libHostcap.dylib the app was built with"
+    /usr/bin/lipo -info "$APP_HOSTCAP"
+    install -m 755 "$APP_HOSTCAP" "$HELPER_HOSTCAP"
+  else
+    /usr/bin/lipo -create -output "$HELPER_HOSTCAP" "$HOSTCAP_ARM" "$HOSTCAP_AMD"
+    chmod 755 "$HELPER_HOSTCAP"
+    /usr/bin/lipo -info "$HELPER_HOSTCAP"
+  fi
+fi
 python3 - "$HELPER_CONTENTS/Info.plist" "$CFG_VERSION" <<'PY'
 import plistlib
 import sys
 
 plist_path, version = sys.argv[1:]
 info = {
+    "CFBundleDevelopmentRegion": "en",
+    "CFBundleLocalizations": ["en"],
     "CFBundleExecutable": "kong",
     "CFBundleIdentifier": "app.kong.server",
     "CFBundleName": "Kong Server",
@@ -197,16 +254,14 @@ info = {
     "CFBundlePackageType": "APPL",
     "CFBundleShortVersionString": version,
     "CFBundleVersion": "1",
+    "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
+    "NSBonjourServices": ["_kong._tcp"],
     "LSUIElement": True,
+    "NSPrincipalClass": "NSApplication",
 }
 with open(plist_path, "wb") as file:
     plistlib.dump(info, file, fmt=plistlib.FMT_XML, sort_keys=False)
 PY
-/usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_GHOSTTY"
-/usr/bin/codesign --force --options runtime --timestamp --identifier app.kong.server --sign "$SIGN_ID" "$HELPER_EXE"
-/usr/bin/codesign --force --options runtime --timestamp --identifier app.kong.server --sign "$SIGN_ID" "$HELPER_APP"
-/usr/bin/codesign --verify --deep --strict "$HELPER_APP"
-
 STAGE_SRC="$(mktemp -d "${TMPDIR:-/tmp}/kong-pack-src.XXXXXX")"
 cleanup() {
   rm -rf "$STAGE_SRC"
@@ -232,6 +287,7 @@ for sub in cmd internal locales resources script third_party; do
       --exclude='*.app' \
       --exclude='*.provisionprofile' \
       --exclude='*.mobileprovision' \
+      --exclude='rust/target' \
       "$REPO_ROOT/$sub" "$STAGE_SRC/"
   fi
 done
@@ -354,10 +410,27 @@ if source_url:
 data["KongTeamID"] = team_id
 data["KongWithE2E"] = (with_e2e == "1")
 data["KongReleaseBuild"] = (release_build == "1")
+# kong-host reads the Labs preference before loading Kong and only then sets
+# MTL_HUD_ENABLED. Do not put the HUD in LaunchServices' environment: every
+# launch would load libMTLHud, which deadlocks on Apple's Paravirt GPU.
+environment = data.get("LSEnvironment")
+if isinstance(environment, dict):
+    environment.pop("MTL_HUD_ENABLED", None)
+    environment.pop("MTL_HUD_DISABLE_MENU_BAR", None)
+    if not environment:
+        data.pop("LSEnvironment", None)
 if not data.get("NSMicrophoneUsageDescription"):
     data["NSMicrophoneUsageDescription"] = "Kong uses your microphone to record voice messages in coding sessions."
 if not data.get("NSCameraUsageDescription"):
     data["NSCameraUsageDescription"] = "Kong uses your camera to scan server pairing QR codes."
+if not data.get("NSLocalNetworkUsageDescription"):
+    data["NSLocalNetworkUsageDescription"] = "Kong finds your own Macs on the local network to share terminals, files and the desktop."
+bonjour = data.get("NSBonjourServices")
+if not isinstance(bonjour, list):
+    bonjour = []
+if "_kong._tcp" not in bonjour:
+    bonjour.append("_kong._tcp")
+data["NSBonjourServices"] = bonjour
 if bundle_name:
     data["CFBundleName"] = bundle_name
     data["CFBundleDisplayName"] = bundle_name
@@ -447,13 +520,30 @@ with open(out_path, "wb") as f:
 PY
   ENTITLEMENTS="$RESOLVED_ENTITLEMENTS"
 else
-  rm -f "$OUT_ABS/Contents/embedded.provisionprofile"
+  echo "error: Kong requires an iCloud provisioning profile for autonomous device registration" >&2
+  exit 1
+fi
+if [ -n "$PROVISION_PROFILE" ] && [ -f "$PROVISION_PROFILE" ]; then
+  cp "$PROVISION_PROFILE" "$HELPER_CONTENTS/embedded.provisionprofile"
+else
+  rm -f "$HELPER_CONTENTS/embedded.provisionprofile"
 fi
 echo "==> Signing bundle inside-out with $SIGN_ID ($ENTITLEMENTS)"
 for dylib in "$OUT_ABS"/Contents/Frameworks/*.dylib "$OUT_ABS"/Contents/Resources/*.dylib; do
   [ -e "$dylib" ] || continue
   /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$dylib"
 done
+/usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_GHOSTTY"
+if [ -f "$HELPER_HOSTCAP" ]; then
+  /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_HOSTCAP"
+fi
+/usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_APPLECLOUD"
+/usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_IROHP2P"
+/usr/bin/codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
+  --identifier app.kong.server --sign "$SIGN_ID" "$HELPER_EXE"
+/usr/bin/codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
+  --identifier app.kong.server --sign "$SIGN_ID" "$HELPER_APP"
+/usr/bin/codesign --verify --deep --strict "$HELPER_APP"
 for helper in "$OUT_ABS"/Contents/Helpers/*; do
   [ -e "$helper" ] || continue
   /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
@@ -482,12 +572,49 @@ if [ ! -f "$HELPER_EXE" ] || [ ! -f "$HELPER_ICON" ]; then
   echo "error: nested Kong Server.app is incomplete at $HELPER_APP" >&2
   exit 1
 fi
+if [ ! -f "$HELPER_APPLECLOUD" ]; then
+  echo "error: nested Kong Server.app is missing libApplecloud.dylib" >&2
+  exit 1
+fi
+if [ ! -f "$HELPER_IROHP2P" ]; then
+  echo "error: nested Kong Server.app is missing libIrohp2p.dylib" >&2
+  exit 1
+fi
 if [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$HELPER_CONTENTS/Info.plist")" != "app.kong.server" ]; then
   echo "error: nested Kong Server.app has the wrong bundle identifier" >&2
   exit 1
 fi
 if [ "$(/usr/bin/plutil -extract CFBundleIconFile raw -o - "$HELPER_CONTENTS/Info.plist")" != "AppIcon.icns" ]; then
   echo "error: nested Kong Server.app does not declare AppIcon.icns" >&2
+  exit 1
+fi
+if ! /usr/bin/plutil -extract NSLocalNetworkUsageDescription raw -o - "$HELPER_CONTENTS/Info.plist" | grep -q .; then
+  echo "error: nested Kong Server.app does not explain local network access" >&2
+  exit 1
+fi
+if ! /usr/bin/plutil -extract NSBonjourServices json -o - "$HELPER_CONTENTS/Info.plist" | grep -q '"_kong._tcp"'; then
+  echo "error: nested Kong Server.app does not declare _kong._tcp Bonjour service" >&2
+  exit 1
+fi
+if [ "$(/usr/bin/plutil -extract NSPrincipalClass raw -o - "$HELPER_CONTENTS/Info.plist")" != "NSApplication" ]; then
+  echo "error: nested Kong Server.app does not declare NSPrincipalClass=NSApplication" >&2
+  exit 1
+fi
+MAIN_PLIST="$OUT_ABS/Contents/Info.plist"
+if ! /usr/bin/plutil -extract NSLocalNetworkUsageDescription raw -o - "$MAIN_PLIST" | grep -q .; then
+  echo "error: Kong.app does not explain local network access" >&2
+  exit 1
+fi
+if ! /usr/bin/plutil -extract NSBonjourServices json -o - "$MAIN_PLIST" | grep -q '"_kong._tcp"'; then
+  echo "error: Kong.app does not declare _kong._tcp Bonjour service" >&2
+  exit 1
+fi
+if ! /usr/bin/plutil -extract NSMicrophoneUsageDescription raw -o - "$MAIN_PLIST" | grep -q .; then
+  echo "error: Kong.app does not explain microphone access" >&2
+  exit 1
+fi
+if ! /usr/bin/plutil -extract NSCameraUsageDescription raw -o - "$MAIN_PLIST" | grep -q .; then
+  echo "error: Kong.app does not explain camera access" >&2
   exit 1
 fi
 /usr/bin/codesign --verify --deep --strict "$HELPER_APP"
@@ -511,6 +638,51 @@ if printf '%s\n' "$HELPER_CODESIGN_INFO" | grep -q "Signature=adhoc"; then
   echo "error: nested Kong Server.app must not use an ad-hoc signature" >&2
   exit 1
 fi
+HELPER_ENTITLEMENTS="$(/usr/bin/codesign -d --entitlements :- "$HELPER_APP" 2>/dev/null || true)"
+for key in \
+  com.apple.application-identifier \
+  com.apple.developer.ubiquity-kvstore-identifier \
+  com.apple.developer.icloud-container-identifiers \
+  keychain-access-groups
+do
+  if ! printf '%s\n' "$HELPER_ENTITLEMENTS" | grep -q "$key"; then
+    echo "error: nested Kong Server.app is missing iCloud entitlement $key" >&2
+    exit 1
+  fi
+done
+/usr/bin/codesign -d --entitlements :- "$HELPER_APP" >"$STAGE_SRC/helper-entitlements.plist" 2>/dev/null
+/usr/bin/codesign -d --entitlements :- "$OUT_ABS" >"$STAGE_SRC/main-entitlements.plist" 2>/dev/null
+python3 - "$STAGE_SRC/helper-entitlements.plist" "$STAGE_SRC/main-entitlements.plist" "$SIGN_TEAM_ID" <<'PY'
+import plistlib
+import sys
+
+helper_path, owner_path, team_id = sys.argv[1:4]
+with open(helper_path, "rb") as handle:
+    helper = plistlib.load(handle)
+with open(owner_path, "rb") as handle:
+    owner = plistlib.load(handle)
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(f"error: {message}")
+
+app_id = owner.get("com.apple.application-identifier")
+require(isinstance(app_id, str) and app_id.startswith(team_id + "."),
+        f"Kong.app has an invalid application identifier {app_id!r}")
+require(owner.get("com.apple.developer.team-identifier") == team_id,
+        "Kong.app team entitlement does not match its signing team")
+require(helper.get("com.apple.application-identifier") == app_id,
+        "Kong Server application identifier differs from Kong.app")
+require(helper.get("com.apple.developer.team-identifier") == team_id,
+        "Kong Server team entitlement does not match its signing team")
+require(helper.get("com.apple.developer.ubiquity-kvstore-identifier") == app_id,
+        "Kong Server ubiquity identifier differs from Kong.app")
+require(app_id in helper.get("keychain-access-groups", []),
+        "Kong Server keychain access groups do not include its application identifier")
+require(helper.get("com.apple.developer.icloud-container-identifiers") ==
+        owner.get("com.apple.developer.icloud-container-identifiers"),
+        "Kong Server iCloud containers differ from Kong.app")
+PY
 /usr/bin/codesign --verify --deep --strict "$OUT_ABS"
 CODESIGN_INFO="$(/usr/bin/codesign -dv --verbose=4 "$OUT_ABS" 2>&1)"
 if ! printf '%s' "$CODESIGN_INFO" | grep -q "TeamIdentifier=$SIGN_TEAM_ID"; then

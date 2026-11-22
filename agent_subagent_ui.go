@@ -289,6 +289,22 @@ func (a *app) renderAgentSubagentTooltip(
 	})
 }
 
+func agentSubagentEffectiveEngine(meta agentsvc.SubagentStateMeta, sess *agentsvc.Session) string {
+	if sess != nil {
+		if eng := strings.TrimSpace(sess.EffectiveEngine()); eng != "" {
+			return eng
+		}
+	}
+	lowerID := strings.ToLower(strings.TrimSpace(meta.SubagentID))
+	if strings.HasPrefix(lowerID, "antigravity:") || strings.HasPrefix(lowerID, "agy:") {
+		return agentsvc.EngineAntigravity
+	}
+	if strings.HasPrefix(lowerID, "claude:") || strings.HasPrefix(lowerID, "claudecode:") {
+		return agentsvc.EngineClaude
+	}
+	return agentsvc.EngineCodex
+}
+
 func (a *app) renderAgentSubagentRow(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
 	blockID string, it *agentRenderItem, indented bool,
@@ -301,14 +317,13 @@ func (a *app) renderAgentSubagentRow(
 	title := formatAgentSubagentDisplayTitle(meta, sess)
 	model := meta.Model
 	effort := meta.ReasoningEffort
-	engine := agentsvc.EngineCodex
+	engine := agentSubagentEffectiveEngine(meta, sess)
 	branch := meta.Branch
 	worktree := meta.WorktreePath
 	envLabel := meta.RemoteEnvironmentLabel
 	if sess != nil {
 		model = firstNonEmptyString(model, sess.UserSelection.Model)
 		effort = firstNonEmptyString(effort, sess.UserSelection.Effort)
-		engine = firstNonEmptyString(sess.EffectiveEngine(), engine)
 		if sess.ProviderSubagent != nil {
 			branch = firstNonEmptyString(branch, sess.ProviderSubagent.Branch)
 			worktree = firstNonEmptyString(worktree, sess.ProviderSubagent.WorktreePath)
@@ -343,15 +358,19 @@ func (a *app) renderAgentSubagentRow(
 		targetID = sess.ID
 	}
 	rowKey := "subagent-row-" + firstNonEmptyString(it.ID, targetID, "item")
+	minHeight := workspaceControlSize(c, 32)
+	if indented {
+		minHeight = workspaceControlSize(c, 30)
+	}
 	row := ui.ButtonBase(c.Key(rowKey)).FillWidth().MinWidth(0).
-		MinHeight(workspaceControlSize(c, 30)).Radius(8).
+		MinHeight(minHeight).Radius(8).
 		Gap(8).AlignItems(ui.Center).
 		Label(title + " · " + statusLabel).
 		Description(tx.AgentSubagentOpenHint())
 	if indented {
-		row.Padding(4, 8, 4, 10)
+		row.Padding(4, 10)
 	} else {
-		row.Padding(5, 8)
+		row.Padding(5, 10)
 	}
 	if row.Pressed() {
 		row.Background(p.Pressed).Border(0.75, p.Accent.Alpha(0.32))
@@ -481,7 +500,7 @@ func (a *app) renderAgentSubagentGroup(
 	gs := sv.timelineGroupState(groupKey)
 	expanded := agentResolveGroupExpanded(gs, forceOpen)
 
-	col := ui.Column(c.Key("subagent-grp-col-" + groupKey)).FillWidth().MinWidth(0).Gap(4)
+	col := ui.Column(c.Key("subagent-grp-col-" + groupKey)).FillWidth().MinWidth(0).Gap(5)
 	prog := a.agentProgress(col, "subgrp-open-"+groupKey, expanded, c)
 	if pv != nil && ((expanded && prog < 0.999) || (!expanded && prog > 0.005)) {
 		pv.disclosureAnimating = true
@@ -489,7 +508,7 @@ func (a *app) renderAgentSubagentGroup(
 
 	col.Children(func() {
 		hdr := ui.ButtonBase(c.Key("subagent-grp-hdr-" + groupKey)).FillWidth().MinWidth(0).
-			MinHeight(workspaceControlSize(c, 32)).Padding(5, 8).Radius(8).Gap(8).
+			MinHeight(workspaceControlSize(c, 32)).Padding(5, 10).Radius(8).Gap(8).
 			AlignItems(ui.Center).
 			Label(countLabel + " · " + mixLabel)
 		if hdr.Pressed() {
@@ -507,10 +526,9 @@ func (a *app) renderAgentSubagentGroup(
 					meta, sess := agentSubagentMetaForItem(a, g.items[i])
 					status := agentSubagentEffectiveStatus(g.items[i], meta, sess)
 					model := meta.Model
-					engine := agentsvc.EngineCodex
+					engine := agentSubagentEffectiveEngine(meta, sess)
 					if sess != nil {
 						model = firstNonEmptyString(model, sess.UserSelection.Model)
-						engine = firstNonEmptyString(sess.EffectiveEngine(), engine)
 					}
 					av := renderAgentSubagentAvatar(c, p, tones, model, engine, status, 18, true)
 					if i > 0 {
@@ -556,7 +574,7 @@ func (a *app) renderAgentSubagentGroup(
 
 		if expanded || prog > 0.005 {
 			body := ui.Column(c.Key("subagent-grp-body-" + groupKey)).FillWidth().MinWidth(0).
-				Padding(0, 0, 2, 14).Gap(4).Clip().
+				Padding(0, 0, 2, 14).Gap(5).Clip().
 				Opacity(max(0, min(1, prog))).IgnoreInput(!expanded)
 			if prog < 0.999 {
 				body.MaxHeight(max(1, 560*prog))
@@ -832,7 +850,7 @@ func (a *app) renderAgentSubagentContextBanner(
 		}
 	}
 	row := ui.Row(c.Key("subagent-spawned-by-"+blk.ID)).FillWidth().Padding(4, 0, 2, 0).
-		Gap(6).AlignItems(ui.Center).MinWidth(0)
+		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
 	row.Children(func() {
 		agentSubagentProviderIcon(sess.UserSelection.Model, sess.EffectiveEngine()).drawView(c, 13, tones.Tertiary, 0, false).Shrink(0)
 		ui.Text(c, tx.AgentSubagentSpawnedBy()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)

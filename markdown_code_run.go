@@ -564,6 +564,7 @@ func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) 
 			v.pendingStale = terminalCurrentText(v.term)
 		}
 		v.pendingInput = cmd
+		v.pendingSubmit = false
 		v.surfaceSized = false
 		a.recordWorkspaceNav()
 		a.restartTerminalBlock(termBlk.ID)
@@ -574,6 +575,7 @@ func (a *app) stageCommandInWorkspaceTerminal(sourceBlockID, rawCommand string) 
 		v.term.Paste(cmd)
 	} else {
 		v.pendingInput = cmd
+		v.pendingSubmit = false
 	}
 	a.recordWorkspaceNav()
 	a.invalidateAllWindows()

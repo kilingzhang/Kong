@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"strings"
 )
 
 // ClientHostStore manages the connection records in the mobile app's private data directory.
@@ -26,18 +27,25 @@ func (s *ClientHostStore) PutHost(ctx context.Context, record HostRecord) (Hosts
 		return HostsPutOutput{}, ErrInvalidRemoteEndpoint
 	}
 	record.SSHAgent = ""
-	normalized, err := normalizeHostRecord(record, "user")
-	if err != nil {
-		return HostsPutOutput{}, err
-	}
-	for _, endpoint := range normalized.Endpoints {
-		if err := ValidateRemoteEndpoint(endpoint); err != nil {
+	for _, endpoint := range record.Endpoints {
+		trimmed := strings.TrimSpace(endpoint)
+		if trimmed == "" {
+			continue
+		}
+		if err := ValidateRemoteEndpoint(trimmed); err != nil {
 			return HostsPutOutput{}, err
 		}
 	}
 
-	saved, listing, _, err := s.store.put(normalized, true)
-	return HostsPutOutput{Host: saved, Hosts: listing.Hosts, Hash: listing.Hash}, err
+	// Pass the raw record so hostStore.put can still match by ID or HostID and
+	// preserve the existing label and source before normalizing.
+	saved, listing, changed, err := s.store.put(record, true)
+	return HostsPutOutput{Host: saved, Hosts: listing.Hosts, Hash: listing.Hash, Changed: changed}, err
+}
+
+func (s *ClientHostStore) ApplyRegistryHost(ctx context.Context, record HostRecord, supportsRelay bool) (HostsPutOutput, error) {
+	saved, listing, changed, err := s.store.applyRegistry(record, supportsRelay, true)
+	return HostsPutOutput{Host: saved, Hosts: listing.Hosts, Hash: listing.Hash, Changed: changed}, err
 }
 
 func (s *ClientHostStore) PairHost(ctx context.Context, in HostsPairInput) (HostsPutOutput, error) {
@@ -45,8 +53,8 @@ func (s *ClientHostStore) PairHost(ctx context.Context, in HostsPairInput) (Host
 	if err != nil {
 		return HostsPutOutput{}, err
 	}
-	saved, listing, _, err := s.store.put(rec, true)
-	return HostsPutOutput{Host: saved, Hosts: listing.Hosts, Hash: listing.Hash}, err
+	saved, listing, changed, err := s.store.put(rec, true)
+	return HostsPutOutput{Host: saved, Hosts: listing.Hosts, Hash: listing.Hash, Changed: changed}, err
 }
 
 func (s *ClientHostStore) RemoveHost(_ context.Context, id, label string) (HostsRemoveOutput, error) {
@@ -55,7 +63,9 @@ func (s *ClientHostStore) RemoveHost(_ context.Context, id, label string) (Hosts
 }
 
 func (s *ClientHostStore) DiscoverHosts(ctx context.Context) (HostsDiscoverOutput, error) {
-	lanList, err := DiscoverLANHosts(ctx, s.MDNSDiscoverAddr)
+	lanCtx, cancel := context.WithTimeout(ctx, defaultMDNSScan)
+	defer cancel()
+	lanList, err := DiscoverLANHosts(lanCtx, s.MDNSDiscoverAddr)
 	if err != nil {
 		return HostsDiscoverOutput{Hosts: []DiscoveredHost{}}, err
 	}

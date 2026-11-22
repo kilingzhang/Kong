@@ -311,55 +311,10 @@ func (a *app) typographySettings(c *ui.Context, p uiPalette, card ui.Color) {
 					OnChange(a.preferencesChanged)
 			})
 		}
-	})
-
-	settingsHeading(c, p, tx.TypographySizingHeading())
-	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.InterfaceScale(), tx.InterfaceScaleDesc(), func() {
-			ui.StepSlider(c.Key("typo-ui-scale"), &f.UIScale, 80, 150, 5).Width(160).Label(tx.InterfaceScale()).OnChange(a.preferencesChanged)
-			ui.Text(c, fmt.Sprintf("%.0f%%", a.resolvedUIZoom()*100)).Width(48).TextAlign(ui.End).FontSize(12.5).FontFeatures("tnum").TextColor(p.Muted)
-		})
-		settingsRule(c, p)
-		if f.ContentMaxWidth <= 0 {
-			f.ContentMaxWidth = a.contentMaxWidthSetting()
-		}
-		settingsRow(c, p, tx.InterfaceContentWidth(), tx.InterfaceContentWidthDesc(), func() {
-			ui.StepSlider(c.Key("typo-content-width"), &f.ContentMaxWidth, minContentMaxWidth, maxContentMaxWidth, stepContentMaxWidth).
-				Width(148).Label(tx.InterfaceContentWidth()).OnChange(a.preferencesChanged)
-			ui.Text(c, a.contentWidthDisplay(tx)).Width(44).TextAlign(ui.End).FontSize(12.5).FontFeatures("tnum").TextColor(p.Muted)
-			decBtn := settingsButton(c, "typo-width-dec", p, "−").
-				Label(tx.ContentWidthNarrower()).
-				Disabled(f.ContentMaxWidth <= minContentMaxWidth)
-			if f.ContentMaxWidth <= minContentMaxWidth {
-				decBtn.Opacity(0.45)
-			}
-			decBtn.OnClick(func() { a.stepContentWidth(-stepContentMaxWidth) })
-			incBtn := settingsButton(c, "typo-width-inc", p, "+").
-				Label(tx.ContentWidthWider()).
-				Disabled(f.ContentMaxWidth >= maxContentMaxWidth)
-			if f.ContentMaxWidth >= maxContentMaxWidth {
-				incBtn.Opacity(0.45)
-			}
-			incBtn.OnClick(func() { a.stepContentWidth(stepContentMaxWidth) })
-		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.InterfaceTextSize(), tx.InterfaceTextSizeDesc(), func() {
-			ui.NumberInput(c.Key("typo-font-size"), &f.FontSize, 12, 20, 1).
-				Width(104).Label(tx.InterfaceTextSize()).OnChange(a.preferencesChanged)
-		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.TypographyLineHeight(), tx.TypographyLineHeightDesc(), func() {
 			ui.NumberInput(c.Key("typo-line-height"), &f.LineHeight, 1.2, 2.0, 0.05).
 				Width(104).Label(tx.TypographyLineHeight()).OnChange(a.preferencesChanged)
-		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.InterfaceSidebarTextSize(), "", func() {
-			ui.StepSlider(c.Key("typo-sidebar-text"), &f.SidebarText, 13, 20, 1).Width(160).Label(tx.InterfaceSidebarTextSize()).OnChange(a.preferencesChanged)
-			label := tx.SidebarTextSystem()
-			if f.SidebarText > 13 {
-				label = fmt.Sprintf("%.0f", f.SidebarText)
-			}
-			ui.Text(c, label).Width(48).TextAlign(ui.End).FontSize(12.5).TextColor(p.Muted)
 		})
 	})
 }

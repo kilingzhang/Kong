@@ -27,16 +27,17 @@ func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
-	click(t, tt, "Interface")
+	click(t, tt, "Appearance & Themes")
 	click(t, tt, "Classic")
 	if a.material != 1 {
 		t.Fatal("style not applied")
 	}
-	click(t, tt, "Themes")
+	click(t, tt, "Workspace & Layout")
 	click(t, tt, "Back")
-	if a.settings.selected != 1 {
-		t.Fatal("back did not restore interface")
+	if a.settings.selected != settingsCategoryIndex("appearance") {
+		t.Fatal("back did not restore appearance")
 	}
+	click(t, tt, "Workspace & Layout")
 	a.settings.navigateSubpage("tabs")
 	tt.Frame()
 	if !tt.HasText("Tab icons") {
@@ -50,7 +51,7 @@ func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
 	if a.settings.subpage != "tabs" {
 		t.Fatal("forward lost subpage")
 	}
-	click(t, tt, "Themes")
+	click(t, tt, "General")
 	if a.settings.subpage != "" {
 		t.Fatal("category kept unrelated child")
 	}
@@ -62,7 +63,7 @@ func TestSettingsNavigationSearchAndAppearance(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.settings.selected != 3 {
+	if a.settings.selected != settingsCategoryIndex("terminal") {
 		t.Fatal("search submission failed")
 	}
 	tt.Key(ui.Super, ui.KeyA)
@@ -115,7 +116,14 @@ func TestAdvancedResetAllSettingsRestoresDefaults(t *testing.T) {
 	a.settings.query = ""
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
-	click(t, tt, "Advanced")
+	click(t, tt, a.msg().CatAdvanced())
+	for range 8 {
+		if info, ok := tt.AccessByRole(ui.RoleButton, "Reset All Settings…"); ok && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 565 {
+			break
+		}
+		tt.Scroll(500, 300, 0, 600)
+		tt.Frame()
+	}
 	if !tt.HasText("Reset All Settings") {
 		t.Fatal("missing reset action")
 	}
@@ -234,7 +242,7 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 		a.settings.navigate(i)
 		save(category.id)
 	}
-	a.settings.navigate(6)
+	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
 	prevSounds := a.prefs.Notifications.Sounds
 	a.prefs.Notifications.Sounds = false
 	save("notifications-sounds-off")
@@ -245,7 +253,7 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	save("notifications-tabs-off")
 	a.prefs.Notifications.Tabs = prevTabs
 	tt.Advance(300 * time.Millisecond)
-	a.settings.navigate(6)
+	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
 	tt.Frame()
 	tt.Scroll(500, 300, 0, 1600)
 	a.notices.permission = "not-determined"
@@ -260,20 +268,20 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	tt.Advance(300 * time.Millisecond)
 	a.notices.permission = ""
 	tt.Scroll(500, 300, 0, -1600)
-	// Interface bottom scroll (Startup, Screensaver, Updates)
-	a.settings.navigate(1)
+	// General bottom scroll (Startup, Screensaver, Updates)
+	a.settings.navigate(settingsCategoryIndexForTest("general"))
 	tt.Frame()
 	tt.Scroll(500, 300, 0, 1400)
-	save("interface-scroll-bottom")
+	save("general-scroll-bottom")
 	tt.Scroll(500, 300, 0, -1400)
 
 	// Subpages
-	a.settings.navigate(1)
+	a.settings.navigate(settingsCategoryIndexForTest("workspace"))
 	a.settings.navigateSubpage("tabs")
 	save("subpage-tabs")
 	a.settings.navigateSubpage("panes")
 	save("subpage-panes")
-	a.settings.navigate(6)
+	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
 	prevSound := a.prefs.Notifications.Working.Sound
 	a.prefs.Notifications.Working.Sound = true
 	a.settings.navigateSubpage("working")
@@ -291,21 +299,22 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	a.prefs.Notifications.Working.Enabled = prevEnabled
 	prevSystem := a.prefs.Notifications.System
 	a.prefs.Notifications.System = false
-	a.settings.navigate(6)
+	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
 	a.settings.navigateSubpage("done")
 	tt.Advance(300 * time.Millisecond)
 	save("subpage-notif-done-system-off")
 	a.prefs.Notifications.System = prevSystem
-	a.settings.navigate(8)
+	a.settings.navigate(settingsCategoryIndexForTest("advanced"))
 	a.settings.navigateSubpage("creative_workshop")
 	save("subpage-dev-timeline")
 
 	// Built-in Dark mode across key categories
 	a.prefs.Interface.Scheme = 2
 	tt.SetDark(true)
-	for _, idx := range []int{0, 1, 2, 4, 6, 8} {
+	for _, id := range []string{"devices", "general", "appearance", "workspace", "shortcuts", "notifications", "advanced"} {
+		idx := settingsCategoryIndexForTest(id)
 		a.settings.navigate(idx)
-		save("dark-" + settingsCategories[idx].id)
+		save("dark-" + id)
 	}
 	a.settings.navigate(1)
 	save("dark")
@@ -338,13 +347,14 @@ func TestSettingsRenderArtifacts(t *testing.T) {
 	a.server.draft.Serve = true
 	a.server.draft.ControlURL = "https://controlplane.tailscale.com"
 	a.server.draft.Hostname = "office-mac"
-	for _, idx := range []int{0, 1, 2, 4, 6} {
+	for _, id := range []string{"devices", "general", "appearance", "shortcuts", "notifications"} {
+		idx := settingsCategoryIndexForTest(id)
 		a.settings.navigate(idx)
-		save("purple-zh-" + settingsCategories[idx].id)
+		save("purple-zh-" + id)
 	}
 
 	// Recording shortcut state + confirmation modal + theme editor modal
-	a.settings.navigate(4)
+	a.settings.navigate(settingsCategoryIndexForTest("shortcuts"))
 	a.shortcuts.recording = a.prefs.Shortcuts.sortedIn("", "zh-Hans")[0].ID
 	save("purple-zh-shortcuts-recording")
 	a.shortcuts.recording = ""
@@ -432,5 +442,109 @@ func TestSettingsErrorFloatsBelowHeaderAndDismisses(t *testing.T) {
 	}
 	if tt.HasText(msg) {
 		t.Fatal("expected the settings error banner to disappear after dismiss")
+	}
+}
+
+func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	tx := locales.In("en")
+	tt := testpreview.NewTester(t, a.settingsView, 893, 900)
+	tt.Frame()
+
+	absDiff := func(x, y float32) float32 {
+		if x > y {
+			return x - y
+		}
+		return y - x
+	}
+	scrollUntilVisible := func(target string) ui.Rect {
+		for range 12 {
+			if r, ok := tt.Find(target); ok && r.Y >= 56 && r.Y+r.H <= 880 {
+				return r
+			}
+			tt.Scroll(500, 300, 0, -320)
+			tt.Frame()
+		}
+		r, ok := tt.Find(target)
+		if !ok {
+			t.Fatalf("expected text %q to be visible, texts=%v", target, tt.Texts())
+		}
+		return r
+	}
+
+	// 1. Integrations: built-in profile rows align with standard settings rows,
+	// redundant Execution Profiles heading/subtitle is omitted above Built-in Slots,
+	// and Import History heading has normal section top margin below Conversation card.
+	a.settings.navigate(settingsCategoryIndexForTest("integrations"))
+	tt.Frame()
+	scrollUntilVisible(tx.SchedProfilesBuiltInHeading())
+	if _, ok := tt.Find(tx.SchedProfilesHeading()); ok {
+		t.Fatalf("unexpected redundant %q heading above built-in slots", tx.SchedProfilesHeading())
+	}
+	if _, ok := tt.Find(tx.SchedProfilesDesc()); ok {
+		t.Fatalf("unexpected redundant %q subtitle above built-in slots", tx.SchedProfilesDesc())
+	}
+	inheritTitle := scrollUntilVisible(tx.SchedProfilesSlotInherit())
+	hideTierTitle := scrollUntilVisible(tx.InterfaceHideModelServiceTierWarnings())
+	if absDiff(inheritTitle.X, hideTierTitle.X) > 1.5 {
+		t.Fatalf("expected profile row title X (%.1f) to align with standard settingsRow title X (%.1f)",
+			inheritTitle.X, hideTierTitle.X)
+	}
+	autoContDesc := scrollUntilVisible(tx.InterfaceAutoContinueRestartedSessionsDesc())
+	importHead := scrollUntilVisible(tx.HistoryImportHeading())
+	if gap := importHead.Y - (autoContDesc.Y + autoContDesc.H); gap < 26 {
+		t.Fatalf("expected normal top spacing before Import History heading (>=26pt from previous card row text), got %.1f", gap)
+	}
+
+	// 2. Notifications: Sound select + preview play button are grouped with tight 6pt gap, not row 16pt gap,
+	// and Tailscale footnote renders below System notifications card.
+	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
+	a.settings.navigateSubpage("blocked")
+	tt.Frame()
+	playBtn, ok := tt.AccessByRole(ui.RoleButton, tx.NotifSoundPlay())
+	if !ok {
+		t.Fatalf("missing sound preview button %q", tx.NotifSoundPlay())
+	}
+	var soundSelectBounds ui.Rect
+	foundSelect := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RolePopUpButton && info.Name == tx.NotifSound() {
+			soundSelectBounds = info.Bounds
+			foundSelect = true
+			break
+		}
+	}
+	if !foundSelect {
+		t.Fatalf("missing sound select control labeled %q", tx.NotifSound())
+	}
+	if gap := playBtn.Bounds.X - (soundSelectBounds.X + soundSelectBounds.W); gap < 3 || gap > 9 {
+		t.Fatalf("expected tight sound select->play button gap (~6pt), got %.1f", gap)
+	}
+	a.settings.navigate(settingsCategoryIndexForTest("notifications"))
+	tt.Frame()
+	if _, ok := tt.Find(tx.NotifTailscaleUsesStatuses()); !ok {
+		scrollUntilVisible(tx.NotifTailscaleUsesStatuses())
+	}
+
+	// 3. Devices: desktop HostCap card does not emit an extra trailing card gap before Paired Devices.
+	a.settings.navigate(settingsCategoryIndexForTest("devices"))
+	tt.Frame()
+	if _, ok := tt.Find(tx.ServerThisMacHeading()); !ok {
+		t.Fatalf("expected Devices heading %q", tx.ServerThisMacHeading())
+	}
+	discoverHead := scrollUntilVisible(tx.DiscoverHeading())
+	myDevicesHead := scrollUntilVisible(tx.MyDevicesHeading())
+	if myDevicesHead.Y <= discoverHead.Y {
+		t.Fatalf("expected My Devices below Discover")
+	}
+
+	// 4. Terminal: Shell card has no stray trailing divider inflating bottom card spacing before Typography heading.
+	a.settings.navigate(settingsCategoryIndexForTest("terminal"))
+	tt.Frame()
+	exitLabel := scrollUntilVisible(tx.TerminalExitBehavior())
+	typoHead := scrollUntilVisible(tx.TerminalTypographyHeading())
+	if gap := typoHead.Y - (exitLabel.Y + exitLabel.H); gap < 28 || gap > 60 {
+		t.Fatalf("expected clean Terminal->Typography heading gap without stray divider inflation, got %.1f", gap)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
@@ -219,6 +220,11 @@ func (pv *agentPaneView) resetComposerTransientM2() {
 	pv.citationHighlightUntil = time.Time{}
 	pv.contextPopoverOpen = false
 	pv.creationPopoverOpen = false
+	pv.workspacePopoverOpen = false
+	pv.workspacePopoverView = ""
+	pv.wsGitErr = ""
+	pv.wsBranchesErr = ""
+	pv.wsScriptErr = ""
 	pv.reqSubmitting = false
 }
 
@@ -1339,7 +1345,27 @@ func (a *app) applyAgentCompacted(sv *agentSessionView, ev agentsvc.SessionEvent
 }
 
 func agentUserMessageText(text string, sess agentsvc.Session) string {
-	return restoreAssistantCitationsInPrompt(agentsvc.StripConversationContext(text, sess))
+	restored := restoreAssistantCitationsInPrompt(agentsvc.StripConversationContext(text, sess))
+	return normalizeGoalUserPromptDisplay(restored)
+}
+
+// normalizeGoalUserPromptDisplay converts the server-expanded /goal start prompt
+// back into the user's concise "/goal <objective>" form so both live reconciliation
+// and post-restart history hydration render cleanly without leaking internal prompts.
+func normalizeGoalUserPromptDisplay(text string) string {
+	trimmed := strings.TrimSpace(text)
+	for _, prefix := range []string{
+		"Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified:",
+		"This thread's goal is already set. Do not call create_goal. Start working on it now:",
+	} {
+		if strings.HasPrefix(trimmed, prefix) {
+			obj := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+			if obj != "" {
+				return "/goal " + obj
+			}
+		}
+	}
+	return text
 }
 
 func assistantCitationProviderForm(text string) bool {
@@ -1406,10 +1432,11 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 			continue
 		}
 		itTrim := strings.TrimSpace(it.Text)
-		if evTrim != "" && itTrim != "" && evTrim != itTrim {
+		goalFlagMatch := strings.HasPrefix(strings.ToLower(itTrim), "/goal ") && strings.HasPrefix(strings.ToLower(evTrim), "/goal ")
+		if evTrim != "" && itTrim != "" && evTrim != itTrim && !goalFlagMatch {
 			continue
 		}
-		if !((ev.TurnID != "" && it.TurnID == ev.TurnID) || it.TurnID == "" || (evTrim != "" && evTrim == itTrim)) {
+		if !((ev.TurnID != "" && it.TurnID == ev.TurnID) || it.TurnID == "" || (evTrim != "" && evTrim == itTrim) || goalFlagMatch) {
 			continue
 		}
 		_ = agentItemKey(it)
@@ -1425,7 +1452,7 @@ func (a *app) applyAgentUserEventItem(sv *agentSessionView, ev agentsvc.SessionE
 		if ev.Phase != "" {
 			it.Phase = ev.Phase
 		}
-		if ev.Text != "" {
+		if ev.Text != "" && !goalFlagMatch {
 			it.Text = ev.Text
 		}
 		copyTurnItemMeta(it, ev.Item)
@@ -1512,6 +1539,68 @@ func agentPruneMentions(prompt string, mentions []agentsvc.MentionInput) []agent
 		return nil
 	}
 	return out
+}
+
+// agentMergeTypedFileMentions adds @relative/path tokens that resolve to real
+// files in the project. The composer popup already records the files a user
+// picks, but typing a complete path is equally explicit and must reach the
+// provider as a mention input on submission.
+func agentMergeTypedFileMentions(prompt, projectRoot string, mentions []agentsvc.MentionInput) []agentsvc.MentionInput {
+	out := cloneAgentMentions(mentions)
+	if projectRoot == "" || !strings.ContainsRune(prompt, '@') {
+		return out
+	}
+	seen := make(map[string]struct{}, len(out))
+	for _, m := range out {
+		if m.Path != "" {
+			seen[filepath.Clean(m.Path)] = struct{}{}
+		}
+	}
+	runes := []rune(prompt)
+	for i := 0; i < len(runes); i++ {
+		if runes[i] != '@' || i > 0 && !agentTypedMentionBoundary(runes[i-1]) {
+			continue
+		}
+		end := i + 1
+		for end < len(runes) && !unicode.IsSpace(runes[end]) && !agentTypedMentionDelimiter(runes[end]) {
+			end++
+		}
+		if end == i+1 {
+			continue
+		}
+		raw := strings.TrimSpace(string(runes[i+1 : end]))
+		trimmed := strings.TrimRightFunc(raw, func(r rune) bool {
+			return strings.ContainsRune(".,;:!?，。；：、!?)]}）】》」』", r)
+		})
+		for _, candidate := range []string{raw, trimmed} {
+			if candidate == "" {
+				continue
+			}
+			target, ok := parseFilePreviewTarget(candidate, projectRoot)
+			if !ok || !fileExistsOnDisk(target.Path) {
+				continue
+			}
+			cleanPath := filepath.Clean(target.Path)
+			if _, exists := seen[cleanPath]; !exists {
+				out = append(out, agentsvc.MentionInput{
+					Name: filepath.ToSlash(candidate),
+					Path: cleanPath,
+				})
+				seen[cleanPath] = struct{}{}
+			}
+			break
+		}
+		i = end - 1
+	}
+	return out
+}
+
+func agentTypedMentionBoundary(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune("([{（【《「『\"'", r)
+}
+
+func agentTypedMentionDelimiter(r rune) bool {
+	return strings.ContainsRune("，。；：、,;!?", r)
 }
 
 func agentCleanAttachments(attachments []string) []string {
@@ -1634,6 +1723,14 @@ func agentOptimisticMediaLabel(trimmed string, media []agentsvc.MediaInput, atts
 }
 
 func (a *app) agentSubmitOrSteer(blockID, prompt string) {
+	a.agentSubmitOrSteerMode(blockID, prompt, false)
+}
+
+func (a *app) agentSubmitAndSteer(blockID, prompt string) {
+	a.agentSubmitOrSteerMode(blockID, prompt, true)
+}
+
+func (a *app) agentSubmitOrSteerMode(blockID, prompt string, steerNow bool) {
 	blk := a.ensureLayout().Blocks[blockID]
 	if blk == nil {
 		return
@@ -1666,6 +1763,9 @@ func (a *app) agentSubmitOrSteer(blockID, prompt string) {
 		}
 	}
 	pv := a.agent.ensurePaneView(blockID)
+	if proj, ok := a.agentPaneProject(blk); ok {
+		pv.mentions = agentMergeTypedFileMentions(prompt, proj.RootPath, pv.mentions)
+	}
 	if blk.SessionID != "" {
 		if sess, hasSess := a.agentFindSession(blk.SessionID); hasSess && sess.IsProviderNativeSubagent() {
 			return
@@ -1692,12 +1792,46 @@ func (a *app) agentSubmitOrSteer(blockID, prompt string) {
 			priority := agentsvc.GoalCommandStopsActiveRun(command, goalStatus)
 			if priority {
 				a.agentInterruptTurn(blk.SessionID)
+				a.agentEnqueueTurn(blockID, blk.SessionID, prompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions, priority)
+				return
+			}
+			if steerNow {
+				a.agentSteerTurnWithOptions(blockID, blk.SessionID, prompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions)
+				return
 			}
 			a.agentEnqueueTurn(blockID, blk.SessionID, prompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions, priority)
 			return
 		}
 	}
 	a.agentSubmitPrompt(blockID, prompt)
+}
+
+func (a *app) agentSteerFirstQueuedTurn(blockID string) bool {
+	blk := a.ensureLayout().Blocks[blockID]
+	if blk == nil || blk.SessionID == "" {
+		return false
+	}
+	sv := a.agent.sessions[blk.SessionID]
+	if sv == nil || len(sv.queuedTurns) == 0 {
+		return false
+	}
+	if sv.hydrating || sv.rewindInFlight > 0 || len(sv.pendingRequests) > 0 {
+		return false
+	}
+	if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsProviderNativeSubagent() {
+		return false
+	}
+	for _, item := range sv.queuedTurns {
+		if sv.queueOpInFlight != nil && sv.queueOpInFlight[item.ID] {
+			continue
+		}
+		if isOptimisticQueueID(item.ID) && sv.optQueueActions != nil && sv.optQueueActions[item.ID] != "" {
+			continue
+		}
+		a.agentSteerQueuedTurn(blockID, blk.SessionID, item.ID)
+		return true
+	}
+	return false
 }
 
 // codexSubmitGoalCommand runs a goal-row action without attaching composer
@@ -1755,6 +1889,19 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 		return
 	}
 	model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, pv)
+	if _, isSideChat := parseAgentSideChatCommand(prompt); !isSideChat {
+		effEngine := a.effectivePaneEngine(blk, pv)
+		sid := a.blockWorkspaceServerID(blk)
+		if sid == localServerID {
+			if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
+				sid, _ = splitServerEntityID(proj.ID)
+			}
+		}
+		if reason := a.agentAntigravitySendBlockReason(a.msg(), sid, effEngine, model); reason != "" {
+			a.queueToast("warning", reason, "")
+			return
+		}
+	}
 
 	pv.draft = ""
 	pv.attachments = nil
@@ -2056,10 +2203,10 @@ func (a *app) agentStartTurnM2Internal(sessionID, blockID, prompt, model, effort
 						if removeUnacceptedOptimisticAgentItem(sv, optID) && !preserveDraft {
 							a.restoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 						}
-						sv.turnError = err.Error()
+						sv.turnError = a.formatAppError(err)
 						sv.status = "error"
 						sv.contentSeq++
-						a.setAgentSessionStatus(sessionID, "error", err.Error())
+						a.setAgentSessionStatus(sessionID, "error", sv.turnError)
 					} else if turnID != "" {
 						sv.activeTurnID = turnID
 						if it := findAgentItemByOptKey(sv, optID); it != nil && it.TurnID == "" {
@@ -2126,10 +2273,14 @@ func (a *app) agentStartTurnM2Internal(sessionID, blockID, prompt, model, effort
 			if len(cleanMentions) > 0 {
 				params["mentions"] = cleanMentions
 			}
-			_, err = a.callAgentRPC(ctx, sid, "agent.turn.start", params, &out)
+			var sentGen uint64
+			_, sentGen, err = a.callAgentRPCWithGeneration(ctx, sid, "agent.turn.start", params, &out)
+			if sid != localServerID {
+				gen = sentGen
+			}
 		}
 		mygo.RunOnMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if !a.canApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
 				if onStart != nil {
 					onStart(context.Canceled)
 				}
@@ -2152,10 +2303,10 @@ func (a *app) agentStartTurnM2Internal(sessionID, blockID, prompt, model, effort
 				if removeUnacceptedOptimisticAgentItem(sv, optID) && !preserveDraft {
 					a.restoreAgentTurnDraftOnError(sessionID, blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 				}
-				sv.turnError = err.Error()
+				sv.turnError = a.formatAppError(err)
 				sv.status = "error"
 				sv.contentSeq++
-				a.setAgentSessionStatus(sessionID, "error", err.Error())
+				a.setAgentSessionStatus(sessionID, "error", sv.turnError)
 			} else if out.TurnID != "" {
 				sv.activeTurnID = out.TurnID
 				if it := findAgentItemByOptKey(sv, optID); it != nil && it.TurnID == "" {
@@ -2317,6 +2468,10 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 }
 
 func (a *app) agentSteerTurn(blockID, sessionID, prompt string, attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput) {
+	a.agentSteerTurnWithOptions(blockID, sessionID, prompt, "", "", "", "", attachments, media, skills, mentions)
+}
+
+func (a *app) agentSteerTurnWithOptions(blockID, sessionID, prompt, model, effort, sandboxMode, serviceTier string, attachments []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput) {
 	trimmed := strings.TrimSpace(prompt)
 	providerPrompt := expandAssistantCitationsForProvider(prompt)
 	cleanMedia, atts := agentNormalizeMediaAndAttachments(media, attachments)
@@ -2359,6 +2514,7 @@ func (a *app) agentSteerTurn(blockID, sessionID, prompt string, attachments []st
 
 	if pv := a.agent.panes[blockID]; pv != nil {
 		pv.draft = ""
+		pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 		pv.attachments = nil
 		pv.media = nil
 		pv.selectedSkills = nil
@@ -2371,12 +2527,16 @@ func (a *app) agentSteerTurn(blockID, sessionID, prompt string, attachments []st
 	a.invalidateAllWindows()
 
 	opts := agentsvc.StartTurnOptions{
-		SessionID:   sessionID,
-		Prompt:      providerPrompt,
-		Attachments: atts,
-		Media:       cleanMedia,
-		Skills:      cleanSkills,
-		Mentions:    cleanMentions,
+		SessionID:       sessionID,
+		Prompt:          providerPrompt,
+		Model:           model,
+		ReasoningEffort: effort,
+		RuntimeMode:     sandboxMode,
+		ServiceTier:     serviceTier,
+		Attachments:     atts,
+		Media:           cleanMedia,
+		Skills:          cleanSkills,
+		Mentions:        cleanMentions,
 	}
 
 	reconcileSteerFallback := func(turnID string, steered bool) {
@@ -2410,7 +2570,7 @@ func (a *app) agentSteerTurn(blockID, sessionID, prompt string, attachments []st
 						if removeUnacceptedOptimisticAgentItem(sv, optID) {
 							a.restoreAgentPaneDraftOnError(blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 						}
-						sv.turnError = err.Error()
+						sv.turnError = a.formatAppError(err)
 						sv.contentSeq++
 					} else {
 						reconcileSteerFallback(turnID, steered)
@@ -2448,17 +2608,21 @@ func (a *app) agentSteerTurn(blockID, sessionID, prompt string, attachments []st
 			wireOpts := opts
 			wireOpts.Attachments = wireAtts
 			wireOpts.Media = wireMedia
-			_, err = a.callAgentRPC(ctx, sid, "agent.turn.steer", wireOpts, &out)
+			var sentGen uint64
+			_, sentGen, err = a.callAgentRPCWithGeneration(ctx, sid, "agent.turn.steer", wireOpts, &out)
+			if sid != localServerID {
+				gen = sentGen
+			}
 		}
 		mygo.RunOnMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if !a.canApplyAgentRPCResult(sid, sessionID, sv, gen, err) {
 				return
 			}
 			if err != nil {
 				if removeUnacceptedOptimisticAgentItem(sv, optID) {
 					a.restoreAgentPaneDraftOnError(blockID, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
 				}
-				sv.turnError = err.Error()
+				sv.turnError = a.formatAppError(err)
 				sv.contentSeq++
 			} else {
 				steered := true

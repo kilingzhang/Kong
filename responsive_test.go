@@ -258,9 +258,9 @@ func TestTabletResponsiveSafeAreaGesturesAndTouchAffordances(t *testing.T) {
 	if !ok {
 		t.Fatal("missing Hide Sidebar button in 1180pt landscape")
 	}
-	splitBtn, ok := tt.Find(tx.LayoutSplitH())
+	splitBtn, ok := tt.Find(tx.WorkspaceMenuTooltip())
 	if !ok {
-		t.Fatal("missing Split header action in 1180pt landscape")
+		t.Fatal("missing workspace header menu action in 1180pt landscape")
 	}
 	if hideBtn.Bounds.Y < 24 {
 		t.Fatalf("sidebar toggle intruded into top safe area (y=%.1f < 24)", hideBtn.Bounds.Y)
@@ -499,7 +499,7 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	tt.Frame()
 
 	// 3. Narrow-screen settingsRow wraps wide controls onto a second line without squishing labels.
-	a.settings.selected = 1 // "interface"
+	a.settings.selected = settingsCategoryIndex("general")
 	a.settings.subpage = ""
 	a.settings.showCategories = false
 	a.settings.inWindowOpen = true
@@ -515,6 +515,16 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	ttSettings.SetInsets(59, 0, 34, 0)
 	ttSettings.Frame()
 	savePhoneSnapshotPNG(t, snapDir, "iphone-settings-wrapped-390x844", ttSettings)
+	langDesc, ok := ttSettings.Find(tx.LanguageSelectedDesc())
+	if !ok {
+		t.Fatalf("missing Language description %q in phone settings", tx.LanguageSelectedDesc())
+	}
+	if langDesc.W < 176 {
+		t.Fatalf("expected phone settings label column not squished (<176pt), got %+v", langDesc)
+	}
+
+	a.settings.selected = settingsCategoryIndex("appearance")
+	ttSettings.Frame()
 	tintLabel, ok := ttSettings.Find(tx.InterfaceTint())
 	if !ok {
 		t.Fatalf("missing Tint label %q in phone settings", tx.InterfaceTint())
@@ -526,12 +536,12 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	if math.Abs(float64((tintSw.Bounds.Y+tintSw.Bounds.H/2)-(tintLabel.Y+tintLabel.H/2))) > 14 {
 		t.Fatalf("expected compact switch row to stay inline on 390pt phone: label=%+v sw=%+v", tintLabel, tintSw.Bounds)
 	}
-	langDesc, ok := ttSettings.Find(tx.LanguageSelectedDesc())
+
+	a.settings.selected = settingsCategoryIndex("workspace")
+	ttSettings.Frame()
+	layoutLabel, ok := ttSettings.Find(tx.InterfaceToolbarLayout())
 	if !ok {
-		t.Fatalf("missing Language description %q in phone settings", tx.LanguageSelectedDesc())
-	}
-	if langDesc.W < 176 {
-		t.Fatalf("expected phone settings label column not squished (<176pt), got %+v", langDesc)
+		t.Fatalf("missing Toolbar Layout label %q in phone settings", tx.InterfaceToolbarLayout())
 	}
 	toolbarSeg, ok := ttSettings.Find(tx.LayoutAbove())
 	if !ok {
@@ -541,8 +551,8 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing Toolbar Behavior label %q in phone settings", tx.InterfaceToolbarBehavior())
 	}
-	if !(toolbarSeg.Y > langDesc.Y+langDesc.H && toolbarSeg.Y < toolbarBehLabel.Y) {
-		t.Fatalf("expected Toolbar Layout segmented control wrapped cleanly inside its own row: langDesc=%+v seg=%+v nextRow=%+v", langDesc, toolbarSeg, toolbarBehLabel)
+	if !(toolbarSeg.Y > layoutLabel.Y+layoutLabel.H && toolbarSeg.Y < toolbarBehLabel.Y) {
+		t.Fatalf("expected Toolbar Layout segmented control wrapped cleanly inside its own row: label=%+v seg=%+v nextRow=%+v", layoutLabel, toolbarSeg, toolbarBehLabel)
 	}
 	a.settings.inWindowOpen = false
 

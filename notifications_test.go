@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestNotificationPermissionDeniedIsRecognized(t *testing.T) {
@@ -516,14 +519,131 @@ func TestActivityShowsNotificationWithoutSidebarText(t *testing.T) {
 	}
 }
 
+func TestNotificationCheckShowsTestNotificationOnEveryClick(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.notices.permission = "authorized"
+	svc := &recordingNoticeService{authState: "authorized"}
+	a.notices.service = svc
+
+	var mu sync.Mutex
+	var shown []mygo.NotificationOptions
+	var showErr error
+	done := make(chan struct{}, 4)
+	a.notices.showSystemNotification = func(opts mygo.NotificationOptions) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if showErr != nil {
+			return showErr
+		}
+		shown = append(shown, opts)
+		return nil
+	}
+	a.notices.runOnMain = func(fn func()) {
+		fn()
+		done <- struct{}{}
+	}
+	waitAction := func() {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for permission check completion")
+		}
+	}
+
+	tt := testpreview.NewTester(t, func(c *ui.Context) {
+		ui.Column(c).Fill().Children(func() { a.notificationSettings(c, uiColors(false), ui.Hex("#eae6ef")) })
+	}, 680, 1800)
+	tt.Frame()
+
+	for i := 0; i < 3; i++ {
+		if err := tt.Click(a.msg().NotifCheck()); err != nil {
+			t.Fatalf("click %d failed: %v", i+1, err)
+		}
+		waitAction()
+		tt.Frame()
+	}
+	mu.Lock()
+	if len(shown) != 3 {
+		mu.Unlock()
+		t.Fatalf("expected 3 test notifications for 3 clicks, got %d", len(shown))
+	}
+	for i, opts := range shown {
+		if opts.ID != "" {
+			mu.Unlock()
+			t.Fatalf("notification %d set fixed ID %q; empty ID is required to pop each click", i, opts.ID)
+		}
+		if opts.Title != a.msg().NotifTestTitle() || opts.Body != a.msg().NotifTestBody() || !opts.Silent {
+			mu.Unlock()
+			t.Fatalf("unexpected notification %d options: %+v", i, opts)
+		}
+	}
+	mu.Unlock()
+
+	a.setLanguage("zh-Hans")
+	tt.Frame()
+	if err := tt.Click(a.msg().NotifCheck()); err != nil {
+		t.Fatalf("zh-Hans click failed: %v", err)
+	}
+	waitAction()
+	tt.Frame()
+	mu.Lock()
+	last := shown[len(shown)-1]
+	mu.Unlock()
+	if last.Title != a.msg().NotifTestTitle() || last.Body != a.msg().NotifTestBody() {
+		t.Fatalf("expected localized zh-Hans test notification, got %+v", last)
+	}
+
+	mu.Lock()
+	showErr = errors.New("notification center unavailable")
+	mu.Unlock()
+	if err := tt.Click(a.msg().NotifCheck()); err != nil {
+		t.Fatalf("error click failed: %v", err)
+	}
+	waitAction()
+	tt.Frame()
+	if !tt.HasText("notification center unavailable") {
+		t.Fatal("expected delivery problem message to render")
+	}
+
+	mu.Lock()
+	showErr = nil
+	svc.authState = "denied"
+	mu.Unlock()
+	if err := tt.Click(a.msg().NotifCheck()); err != nil {
+		t.Fatalf("denied click failed: %v", err)
+	}
+	waitAction()
+	tt.Frame()
+	if a.notices.permission != "denied" || !tt.HasText(a.msg().NotifOpenSettings()) {
+		t.Fatalf("expected permission state to update to denied/Open Settings, got %q", a.notices.permission)
+	}
+	mu.Lock()
+	if len(shown) != 4 {
+		mu.Unlock()
+		t.Fatalf("denied check must not send a test notification, count=%d", len(shown))
+	}
+	mu.Unlock()
+}
+
 type recordingNoticeService struct {
+	authState string
+	authErr   error
 	played    []string
 	volumes   []float64
 	requested int
 	opened    int
 }
 
-func (*recordingNoticeService) Authorization(context.Context) (string, error) {
+func (s *recordingNoticeService) Authorization(context.Context) (string, error) {
+	if s.authErr != nil {
+		return "", s.authErr
+	}
+	if s.authState != "" {
+		return s.authState, nil
+	}
 	return "authorized", nil
 }
 

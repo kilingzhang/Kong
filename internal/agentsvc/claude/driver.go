@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,38 +26,56 @@ var (
 
 // Options configures the persistent bidirectional Claude Code stream-json ProviderDriver.
 type Options struct {
-	ExecutablePath          string
-	DefaultConfigDir        string
-	ConfigDirs              map[string]string            // Per-providerInstanceID CLAUDE_CONFIG_DIR isolation.
-	InstanceEnv             map[string]map[string]string // Explicit per-instance env overrides (e.g. configured ANTHROPIC_*).
-	BaseEnv                 []string                     // Optional base env override for deterministic tests.
-	IdleTimeout             time.Duration                // Defaults to DefaultIdleTimeout (30m).
-	BootTimeout             time.Duration                // Defaults to DefaultBootTimeout.
-	MCPRegistrationTimeout  time.Duration                // Defaults to DefaultMCPRegistrationTimeout.
-	MCPToolTimeoutMs        int                          // Defaults to DefaultMCPToolTimeoutMs (65m).
-	InterruptGrace          time.Duration                // Defaults to DefaultInterruptGrace.
-	ProcessFactory          ProcessFactory               // Optional process factory override for deterministic NDJSON replay tests.
-	ModelCatalog            []agentsvc.ModelOption       // Optional static/discovered model list.
-	SkillCatalogProvider    func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	ExecutablePath           string
+	ResolveExecutablePath    func() string                          // Optional dynamic binary path resolver (tracks live Settings/CLI updates).
+	DefaultConfigDir         string
+	ResolveConfigDir         func(providerInstanceID string) string // Optional dynamic CLAUDE_CONFIG_DIR resolver.
+	ResolveConfig            func() agentsvc.ClaudeConfig           // Optional live ClaudeConfig resolver (AutoCompactWindow, LaunchArgs, Env).
+	ResolveConfigForInstance func(providerInstanceID string) agentsvc.ClaudeConfig // Optional per-instance ClaudeConfig resolver.
+	ResolveModelCatalog      func() ([]agentsvc.ModelOption, map[string]string) // Optional live probed models + Bedrock/Vertex wire model routes.
+	ResolvePromptSuggestions func() bool                            // Optional live prompt suggestion toggle.
+	ResolveScopedLimitName   func() string                          // Optional probed model-scoped rate-limit bucket display name.
+	ConfigDirs               map[string]string                      // Per-providerInstanceID CLAUDE_CONFIG_DIR isolation.
+	InstanceEnv              map[string]map[string]string           // Explicit per-instance env overrides (e.g. configured ANTHROPIC_*).
+	BaseEnv                  []string                               // Optional base env override for deterministic tests.
+	IdleTimeout              time.Duration                          // Defaults to DefaultIdleTimeout (30m).
+	BootTimeout              time.Duration                          // Defaults to DefaultBootTimeout.
+	MCPRegistrationTimeout   time.Duration                          // Defaults to DefaultMCPRegistrationTimeout.
+	MCPToolTimeoutMs         int                                    // Defaults to DefaultMCPToolTimeoutMs (65m).
+	InterruptGrace           time.Duration                          // Defaults to DefaultInterruptGrace.
+	ProcessFactory           ProcessFactory                         // Optional process factory override for deterministic NDJSON replay tests.
+	ModelCatalog             []agentsvc.ModelOption                 // Optional static/discovered model list.
+	SkillCatalogProvider     func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	OnRateLimitEvent         func(raw json.RawMessage)
+	OnUnreadSteer            func(sessionID string, req agentsvc.ProviderTurnRequest)
 }
 
 // Driver implements agentsvc.ProviderDriver for Claude Code using persistent bidirectional
 // `stream-json` child processes, 30m idle exit guarded by DelegatedTaskWillWake, transparent
 // `--resume`, `set_mcp_servers` control frames, `can_use_tool` in all modes, and clean env isolation.
 type Driver struct {
-	exePath       string
-	defaultCfgDir string
-	configDirs    map[string]string
-	instanceEnv   map[string]map[string]string
-	baseEnv       []string
-	idleTimeout   time.Duration
-	bootTimeout   time.Duration
-	mcpRegTimeout time.Duration
-	mcpTimeoutMs  int
-	interruptWait time.Duration
-	factory       ProcessFactory
-	modelCatalog  []agentsvc.ModelOption
-	skillCatalog  func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	exePath           string
+	resolveExePath    func() string
+	defaultCfgDir     string
+	resolveCfgDir     func(string) string
+	resolveConfig     func() agentsvc.ClaudeConfig
+	resolveConfigInst func(string) agentsvc.ClaudeConfig
+	resolveModels     func() ([]agentsvc.ModelOption, map[string]string)
+	resolvePromptSugg func() bool
+	resolveScopedLim  func() string
+	configDirs        map[string]string
+	instanceEnv       map[string]map[string]string
+	baseEnv           []string
+	idleTimeout       time.Duration
+	bootTimeout       time.Duration
+	mcpRegTimeout     time.Duration
+	mcpTimeoutMs      int
+	interruptWait     time.Duration
+	factory           ProcessFactory
+	modelCatalog      []agentsvc.ModelOption
+	skillCatalog      func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	onRateLimitEvent  func(raw json.RawMessage)
+	onUnreadSteer     func(sessionID string, req agentsvc.ProviderTurnRequest)
 
 	mu              sync.RWMutex
 	closed          bool
@@ -103,21 +122,30 @@ func NewDriver(opts Options) *Driver {
 		instEnv[k] = cp
 	}
 	return &Driver{
-		exePath:         strings.TrimSpace(opts.ExecutablePath),
-		defaultCfgDir:   strings.TrimSpace(opts.DefaultConfigDir),
-		configDirs:      cfgDirs,
-		instanceEnv:     instEnv,
-		baseEnv:         opts.BaseEnv,
-		idleTimeout:     idle,
-		bootTimeout:     boot,
-		mcpRegTimeout:   mcpReg,
-		mcpTimeoutMs:    mcpMs,
-		interruptWait:   intrGrace,
-		factory:         factory,
-		modelCatalog:    append([]agentsvc.ModelOption(nil), opts.ModelCatalog...),
-		skillCatalog:    opts.SkillCatalogProvider,
-		sessions:        make(map[*Session]struct{}),
-		discoveredModel: make(map[string][]agentsvc.ModelOption),
+		exePath:           strings.TrimSpace(opts.ExecutablePath),
+		resolveExePath:    opts.ResolveExecutablePath,
+		defaultCfgDir:     strings.TrimSpace(opts.DefaultConfigDir),
+		resolveCfgDir:     opts.ResolveConfigDir,
+		resolveConfig:     opts.ResolveConfig,
+		resolveConfigInst: opts.ResolveConfigForInstance,
+		resolveModels:     opts.ResolveModelCatalog,
+		resolvePromptSugg: opts.ResolvePromptSuggestions,
+		resolveScopedLim:  opts.ResolveScopedLimitName,
+		configDirs:        cfgDirs,
+		instanceEnv:       instEnv,
+		baseEnv:           opts.BaseEnv,
+		idleTimeout:       idle,
+		bootTimeout:       boot,
+		mcpRegTimeout:     mcpReg,
+		mcpTimeoutMs:      mcpMs,
+		interruptWait:     intrGrace,
+		factory:           factory,
+		modelCatalog:      append([]agentsvc.ModelOption(nil), opts.ModelCatalog...),
+		skillCatalog:      opts.SkillCatalogProvider,
+		onRateLimitEvent:  opts.OnRateLimitEvent,
+		onUnreadSteer:     opts.OnUnreadSteer,
+		sessions:          make(map[*Session]struct{}),
+		discoveredModel:   make(map[string][]agentsvc.ModelOption),
 	}
 }
 
@@ -126,14 +154,66 @@ func (d *Driver) Name() string {
 	return agentsvc.DriverClaude
 }
 
-func (d *Driver) envForInstance(providerInstanceID string) []string {
+func (d *Driver) executablePath() string {
+	if d.resolveExePath != nil {
+		if resolved := strings.TrimSpace(d.resolveExePath()); resolved != "" {
+			return resolved
+		}
+	}
+	return d.exePath
+}
+
+func (d *Driver) configDirForInstance(providerInstanceID string) string {
+	if d.resolveCfgDir != nil {
+		if resolved := strings.TrimSpace(d.resolveCfgDir(providerInstanceID)); resolved != "" {
+			return resolved
+		}
+	}
 	cfgDir := d.defaultCfgDir
 	if custom, ok := d.configDirs[providerInstanceID]; ok && strings.TrimSpace(custom) != "" {
 		cfgDir = strings.TrimSpace(custom)
 	}
+	return cfgDir
+}
+
+func (d *Driver) currentConfigForInstance(providerInstanceID string) agentsvc.ClaudeConfig {
+	if d.resolveConfigInst != nil {
+		return d.resolveConfigInst(providerInstanceID)
+	}
+	if d.resolveConfig != nil {
+		return d.resolveConfig()
+	}
+	return agentsvc.ClaudeConfig{}
+}
+
+func (d *Driver) routeModelID(model string) string {
+	trimmed := strings.TrimSpace(model)
+	if trimmed == "" || d.resolveModels == nil {
+		return trimmed
+	}
+	_, routes := d.resolveModels()
+	if routed := strings.TrimSpace(routes[trimmed]); routed != "" {
+		return routed
+	}
+	return trimmed
+}
+
+func (d *Driver) envForInstance(providerInstanceID string) []string {
+	cfgDir := d.configDirForInstance(providerInstanceID)
+	cfg := d.currentConfigForInstance(providerInstanceID)
+	if cfgDir == "" {
+		cfgDir = strings.TrimSpace(cfg.ConfigDir)
+	}
+	mergedEnv := make(map[string]string, len(cfg.Env)+len(d.instanceEnv[providerInstanceID]))
+	for k, v := range cfg.Env {
+		mergedEnv[k] = v
+	}
+	for k, v := range d.instanceEnv[providerInstanceID] {
+		mergedEnv[k] = v
+	}
 	return BuildCleanEnvironment(EnvOptions{
 		ConfigDir:     cfgDir,
-		ConfiguredEnv: d.instanceEnv[providerInstanceID],
+		ConfiguredEnv: mergedEnv,
 		BaseEnv:       d.baseEnv,
 	})
 }
@@ -201,6 +281,11 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 
 // ListModels returns discovered/configured Claude models, or agentsvc.ErrUnsupportedCapability if unavailable.
 func (d *Driver) ListModels(_ context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error) {
+	if d.resolveModels != nil {
+		if live, _ := d.resolveModels(); len(live) > 0 {
+			return append([]agentsvc.ModelOption(nil), live...), nil
+		}
+	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if m := d.discoveredModel[strings.TrimSpace(providerInstanceID)]; len(m) > 0 {
@@ -523,30 +608,61 @@ type Session struct {
 	onStep                func(agentsvc.StepEvent)
 	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
 
-	mu             sync.Mutex
-	proc           *liveClaudeProcess
-	closed         bool
-	idleExited     bool
-	idleTimer      *time.Timer
-	nativeThreadID string
-	resumeAtTurnID string
-	model          string
-	effort         string
-	serviceTier    string
-	mcpEndpointURL string
-	mcpBearerToken string
+	mu                   sync.Mutex
+	proc                 *liveClaudeProcess
+	closed               bool
+	idleExited           bool
+	idleTimer            *time.Timer
+	nativeThreadID       string
+	resumeAtTurnID       string
+	model                string
+	effort               string
+	serviceTier          string
+	openedPermissionMode string
+	activePermissionMode string
+	mcpEndpointURL       string
+	mcpBearerToken       string
+	procEnv              []string
 
-	turnSeq          atomic.Int64
-	activeTurnID     string
-	activeTurnDone   chan struct{}
-	itemSeq          int64
-	curStreamKind    string
-	curStreamID      string
-	curStreamText    string
-	streamedThinking bool
-	streamedText     bool
-	inFlightTools    map[string]inFlightClaudeTool
-	lastMsgUUID      string
+	turnSeq           atomic.Int64
+	activeTurnID      string
+	activeTurnDone    chan struct{}
+	itemSeq           int64
+	curStreamKind     string
+	curStreamID       string
+	curStreamText     string
+	streamedThinking  bool
+	streamedText      bool
+	inFlightTools     map[string]inFlightClaudeTool
+	taskTailCancels   map[string]context.CancelFunc
+	inFlightSubagents map[string]string // taskID -> toolUseID
+	activeBgTasks     map[string]string // taskID -> description (commands + background subagents)
+	announcedMCPAuth  map[string]bool   // external MCP serverName -> already prompted in this session
+	modelLedger       ModelLedger
+	contextWindows    map[string]int64
+	compactionItemID  string
+	lastMsgUUID       string
+	lastTurnUsage     *agentsvc.TokenUsageSnapshot
+	curMsgUsage       *claudeStreamMessageUsage
+	lastStepUsage     *agentsvc.TokenUsageSnapshot
+	turnStepCount     int
+	cumUsage          agentsvc.TokenUsageSnapshot
+	pendingSteers     []pendingClaudeSteer
+	announcedLimits   map[string]bool
+}
+
+type claudeStreamMessageUsage struct {
+	Model                    string
+	InputTokens              int64
+	CacheCreationInputTokens int64
+	CacheReadInputTokens     int64
+	OutputTokens             int64
+	ThinkingTokens           int64
+}
+
+type pendingClaudeSteer struct {
+	uuid string
+	req  agentsvc.ProviderTurnRequest
 }
 
 type inFlightClaudeTool struct {
@@ -555,6 +671,7 @@ type inFlightClaudeTool struct {
 	ToolName string
 	Command  string
 	Cwd      string
+	Changes  []agentsvc.FileChangeMeta
 }
 
 func (s *Session) Driver() string             { return agentsvc.DriverClaude }
@@ -603,17 +720,31 @@ func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, f
 	s.mu.Lock()
 	model := s.model
 	effort := s.effort
+	fastMode := strings.EqualFold(strings.TrimSpace(s.serviceTier), "fast")
 	mcpURL := s.mcpEndpointURL
 	mcpTok := s.mcpBearerToken
 	s.mu.Unlock()
 
+	env := s.driver.envForInstance(s.providerInstanceID)
+	cfgDir := ResolveConfigDir(s.driver.configDirForInstance(s.providerInstanceID), env)
+	cfg := s.driver.currentConfigForInstance(s.providerInstanceID)
+	promptSuggestions := s.driver.resolvePromptSugg != nil && s.driver.resolvePromptSugg()
+	bypassAvail := ResolveBypassAvailability(cfgDir, s.cwd)
+	openedPerm, _ := RuntimeModeToClaudePermissionModeWithPolicy(s.runtimeMode, bypassAvail)
+
 	spec := BuildLaunchSpec(LaunchParams{
-		ExecutablePath:        s.driver.exePath,
+		ExecutablePath:        s.driver.executablePath(),
 		Cwd:                   s.cwd,
-		Env:                   s.driver.envForInstance(s.providerInstanceID),
-		Model:                 model,
+		Env:                   env,
+		Model:                 s.driver.routeModelID(model),
 		Effort:                effort,
+		FastMode:              fastMode,
+		AutoCompactWindow:     cfg.AutoCompactWindow,
+		PromptSuggestions:     promptSuggestions,
+		LaunchArgs:            cfg.LaunchArgs,
+		CustomModels:          cfg.CustomModels,
 		RuntimeMode:           s.runtimeMode,
+		BypassAvailability:    bypassAvail,
 		ResumeNativeSessionID: resumeID,
 		ResumeSessionAt:       resumeAt,
 		ForkSession:           forkSession,
@@ -626,10 +757,14 @@ func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, f
 	}
 
 	// 1. Handshake `initialize` with startup boot timeout.
-	initCtx, initCancel := context.WithTimeout(ctx, s.driver.bootTimeout)
-	initResp, err := proc.sendControlRequest(initCtx, map[string]any{
+	initReq := map[string]any{
 		"subtype": ControlSubtypeInitialize,
-	})
+	}
+	if promptSuggestions {
+		initReq["promptSuggestions"] = true
+	}
+	initCtx, initCancel := context.WithTimeout(ctx, s.driver.bootTimeout)
+	initResp, err := proc.sendControlRequest(initCtx, initReq)
 	initCancel()
 	if err != nil {
 		_ = proc.Close()
@@ -648,8 +783,16 @@ func (s *Session) startProcess(ctx context.Context, resumeID, resumeAt string, f
 
 	s.mu.Lock()
 	s.proc = proc
+	s.procEnv = env
 	s.idleExited = false
+	s.openedPermissionMode = openedPerm
+	if s.activePermissionMode == "" {
+		s.activePermissionMode = openedPerm
+	}
+	s.modelLedger = nil
 	s.mu.Unlock()
+
+	go s.checkExternalMCPAuthAsync(proc)
 	return nil
 }
 
@@ -826,9 +969,15 @@ func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
 	nativeID := s.nativeThreadID
 	idleExited := s.idleExited
 	closed := s.closed
+	unreadSteers := append([]pendingClaudeSteer(nil), s.pendingSteers...)
 	s.activeTurnID = ""
 	s.activeTurnDone = nil
 	s.inFlightTools = nil
+	s.inFlightSubagents = nil
+	s.activeBgTasks = nil
+	s.pendingSteers = nil
+	s.announcedLimits = nil
+	s.stopAllTaskTailsLocked()
 	s.streamedThinking = false
 	s.streamedText = false
 	s.mu.Unlock()
@@ -856,6 +1005,29 @@ func (s *Session) handleProcessExit(proc *liveClaudeProcess, exitErr error) {
 			close(activeDone)
 		}
 	}
+	if len(unreadSteers) > 0 {
+		if closed || idleExited {
+			var texts []string
+			for _, st := range unreadSteers {
+				if p := strings.TrimSpace(st.req.Prompt); p != "" {
+					texts = append(texts, p)
+				}
+			}
+			if len(texts) > 0 {
+				s.emitEvent(agentsvc.SessionEvent{
+					Type:      "warning",
+					SessionID: s.sessionID,
+					ThreadID:  nativeID,
+					TurnID:    activeTurn,
+					Text:      "Claude stopped before reading your steered message: " + strings.Join(texts, " / "),
+				})
+			}
+		} else if s.driver.onUnreadSteer != nil {
+			for _, st := range unreadSteers {
+				s.driver.onUnreadSteer(s.sessionID, st.req)
+			}
+		}
+	}
 }
 
 // SwitchModelInSession performs a zero-restart hot switch inside the live Claude process
@@ -870,27 +1042,37 @@ func (s *Session) SwitchModelInSession(ctx context.Context, model, effort, servi
 	}
 
 	reqModel := strings.TrimSpace(model)
+	wireModel := s.driver.routeModelID(reqModel)
 	reqEffort := strings.TrimSpace(effort)
 	reqTier := strings.TrimSpace(serviceTier)
 
 	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
 	defer cancel()
 
-	if reqModel != "" {
+	if wireModel != "" {
 		if _, err := proc.sendControlRequest(ctlCtx, map[string]any{
 			"subtype": ControlSubtypeSetModel,
-			"model":   reqModel,
+			"model":   wireModel,
 		}); err != nil {
 			return fmt.Errorf("claude set_model failed: %w", err)
 		}
 	}
 
+	flagSettings := map[string]any{}
 	if reqEffort != "" {
+		flagSettings["effortLevel"] = reqEffort
+	}
+	if reqTier != "" {
+		if strings.EqualFold(reqTier, "fast") {
+			flagSettings["fastMode"] = true
+		} else {
+			flagSettings["fastMode"] = nil
+		}
+	}
+	if len(flagSettings) > 0 {
 		if _, err := proc.sendControlRequest(ctlCtx, map[string]any{
-			"subtype": ControlSubtypeApplyFlagSettings,
-			"settings": map[string]any{
-				"effortLevel": reqEffort,
-			},
+			"subtype":  ControlSubtypeApplyFlagSettings,
+			"settings": flagSettings,
 		}); err != nil {
 			return fmt.Errorf("claude apply_flag_settings failed: %w", err)
 		}
@@ -979,20 +1161,48 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		return "", err
 	}
 
-	// Apply per-turn model/effort hot-switch if requested.
+	// Apply per-turn model/effort/fastMode hot-switch if requested.
 	s.mu.Lock()
 	curModel := s.model
 	curEffort := s.effort
+	curTier := s.serviceTier
+	activePerm := s.activePermissionMode
+	openedPerm := s.openedPermissionMode
 	s.mu.Unlock()
 	wantModel := strings.TrimSpace(req.Model)
 	wantEffort := strings.TrimSpace(req.Effort)
-	if (wantModel != "" && wantModel != curModel) || (wantEffort != "" && wantEffort != curEffort) {
-		if err := s.SwitchModelInSession(ctx, wantModel, wantEffort, req.ServiceTier); err != nil {
+	wantTier := strings.TrimSpace(req.ServiceTier)
+	if (wantModel != "" && wantModel != curModel) || (wantEffort != "" && wantEffort != curEffort) || (wantTier != "" && wantTier != curTier) {
+		if err := s.SwitchModelInSession(ctx, wantModel, wantEffort, wantTier); err != nil {
 			return "", err
 		}
 		proc, err = s.ensureWarmProcess(ctx)
 		if err != nil {
 			return "", err
+		}
+	}
+
+	// Restore permission mode if a previous denied ExitPlanMode left Claude in plan mode.
+	if activePerm == "plan" && openedPerm != "" && openedPerm != "plan" {
+		ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+		_, permErr := proc.sendControlRequest(ctlCtx, map[string]any{
+			"subtype": ControlSubtypeSetPermissionMode,
+			"mode":    openedPerm,
+		})
+		if permErr != nil && openedPerm == "bypassPermissions" {
+			_, permErr = proc.sendControlRequest(ctlCtx, map[string]any{
+				"subtype": ControlSubtypeSetPermissionMode,
+				"mode":    "default",
+			})
+			if permErr == nil {
+				openedPerm = "default"
+			}
+		}
+		cancel()
+		if permErr == nil {
+			s.mu.Lock()
+			s.activePermissionMode = openedPerm
+			s.mu.Unlock()
 		}
 	}
 
@@ -1006,6 +1216,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		return "", errors.New("claude session already has an active turn")
 	}
 	s.stopIdleTimerLocked()
+	s.stopAllTaskTailsLocked()
 	turnID := strings.TrimSpace(req.TurnIDHint)
 	if turnID == "" {
 		turnID = fmt.Sprintf("claude-turn-%d", s.turnSeq.Add(1))
@@ -1019,6 +1230,8 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	s.streamedThinking = false
 	s.streamedText = false
 	s.inFlightTools = make(map[string]inFlightClaudeTool)
+	s.inFlightSubagents = make(map[string]string)
+	s.compactionItemID = ""
 	s.mu.Unlock()
 
 	s.emitEvent(agentsvc.SessionEvent{
@@ -1029,11 +1242,13 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		Status:    "running",
 	})
 
+	skillTargets := s.resolveSkillTargets(ctx)
 	userMsg := map[string]any{
 		"type": "user",
+		"uuid": GenerateUUIDv4(),
 		"message": map[string]any{
 			"role":    "user",
-			"content": buildClaudePromptText(req),
+			"content": buildClaudeUserContent(req, skillTargets),
 		},
 	}
 	if nativeID != "" {
@@ -1055,13 +1270,26 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	return turnID, nil
 }
 
-// SteerTurn injects an active steering user message into the warm bidirectional stream-json
-// process if a turn is running, or delegates to StartTurn when idle.
+// SteerTurn injects an active steering user message with priority="next" into the warm
+// bidirectional stream-json process if a turn is running, moving foreground subagents to
+// the background first (matching T3 Code ClaudeAdapterV2.steerTurn), or delegates to StartTurn when idle.
 func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnRequest) (string, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.mu.Lock()
 	activeTurn := s.activeTurnID
 	proc := s.proc
 	nativeID := s.nativeThreadID
+	curModel := s.model
+	curEffort := s.effort
+	curTier := s.serviceTier
+	fgSubagents := make([]string, 0, len(s.inFlightSubagents))
+	for _, toolUseID := range s.inFlightSubagents {
+		if toolUseID != "" {
+			fgSubagents = append(fgSubagents, toolUseID)
+		}
+	}
 	s.mu.Unlock()
 
 	if activeTurn == "" || proc == nil || !proc.Alive() {
@@ -1069,20 +1297,129 @@ func (s *Session) SteerTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		return turnID, false, err
 	}
 
+	// Move foreground subagents to background (5s cap) so the steer reaches Claude immediately.
+	if len(fgSubagents) > 0 {
+		bgCtx, bgCancel := context.WithTimeout(ctx, 5*time.Second)
+		var wg sync.WaitGroup
+		for _, toolUseID := range fgSubagents {
+			wg.Add(1)
+			go func(tid string) {
+				defer wg.Done()
+				_, _ = proc.sendControlRequest(bgCtx, map[string]any{
+					"subtype":     ControlSubtypeBackgroundTasks,
+					"tool_use_id": tid,
+				})
+			}(toolUseID)
+		}
+		wg.Wait()
+		bgCancel()
+	}
+
+	// Apply live model/effort/fastMode selection on steer if changed.
+	wantModel := strings.TrimSpace(req.Model)
+	wantEffort := strings.TrimSpace(req.Effort)
+	wantTier := strings.TrimSpace(req.ServiceTier)
+	if (wantModel != "" && wantModel != curModel) || (wantEffort != "" && wantEffort != curEffort) || (wantTier != "" && wantTier != curTier) {
+		_ = s.SwitchModelInSession(ctx, wantModel, wantEffort, wantTier)
+	}
+
+	// Re-check turn state in case the turn completed while backgrounding subagents.
+	s.mu.Lock()
+	stillActive := s.activeTurnID == activeTurn && s.proc == proc && proc.Alive()
+	s.mu.Unlock()
+	if !stillActive {
+		turnID, err := s.StartTurn(ctx, req)
+		return turnID, false, err
+	}
+
+	skillTargets := s.resolveSkillTargets(ctx)
+	steerUUID := GenerateUUIDv4()
 	userMsg := map[string]any{
-		"type": "user",
+		"type":     "user",
+		"uuid":     steerUUID,
+		"priority": "next",
 		"message": map[string]any{
 			"role":    "user",
-			"content": buildClaudePromptText(req),
+			"content": buildClaudeUserContent(req, skillTargets),
 		},
 	}
 	if nativeID != "" {
 		userMsg["session_id"] = nativeID
 	}
+	s.mu.Lock()
+	s.pendingSteers = append(s.pendingSteers, pendingClaudeSteer{uuid: steerUUID, req: req})
+	s.mu.Unlock()
 	if err := proc.writeJSONLine(userMsg); err != nil {
+		s.acknowledgeSteerUUIDs(steerUUID)
 		return "", false, err
 	}
 	return activeTurn, true, nil
+}
+
+func (s *Session) resolveSkillTargets(ctx context.Context) map[string]SkillTarget {
+	if s.driver.skillCatalog == nil || strings.TrimSpace(s.cwd) == "" {
+		return nil
+	}
+	skills, err := s.driver.skillCatalog(ctx, s.cwd)
+	if err != nil || len(skills) == 0 {
+		return nil
+	}
+	out := make(map[string]SkillTarget, len(skills))
+	for _, sk := range skills {
+		if name := strings.TrimSpace(sk.Name); name != "" {
+			out[name] = SkillTarget{
+				Path: strings.TrimSpace(sk.Path),
+			}
+		}
+	}
+	return out
+}
+
+func (s *Session) stopAllTaskTailsLocked() {
+	for id, cancel := range s.taskTailCancels {
+		if cancel != nil {
+			cancel()
+		}
+		delete(s.taskTailCancels, id)
+	}
+}
+
+func (s *Session) stopTaskTail(key string) {
+	if key == "" {
+		return
+	}
+	s.mu.Lock()
+	cancel := s.taskTailCancels[key]
+	delete(s.taskTailCancels, key)
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// RenameSession sends a `rename_session` control frame to synchronize Kong's thread title with Claude Code.
+func (s *Session) RenameSession(ctx context.Context, title string) error {
+	clean := strings.TrimSpace(title)
+	if clean == "" {
+		return nil
+	}
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	if proc == nil || !proc.Alive() {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctlCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_, err := proc.sendControlRequest(ctlCtx, map[string]any{
+		"subtype": ControlSubtypeRenameSession,
+		"title":   clean,
+		"source":  "host",
+	})
+	return err
 }
 
 // InterruptTurn sends a `control_request` interrupt frame to Claude; if the turn does not
@@ -1157,7 +1494,7 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	}
 
 	spec := BuildLaunchSpec(LaunchParams{
-		ExecutablePath:        s.driver.exePath,
+		ExecutablePath:        s.driver.executablePath(),
 		Cwd:                   cwd,
 		Env:                   s.driver.envForInstance(s.providerInstanceID),
 		Model:                 model,
@@ -1220,6 +1557,7 @@ func (s *Session) Close() error {
 	}
 	s.closed = true
 	s.stopIdleTimerLocked()
+	s.stopAllTaskTailsLocked()
 	proc := s.proc
 	s.proc = nil
 	s.mu.Unlock()
@@ -1236,10 +1574,13 @@ func (s *Session) Close() error {
 
 func (s *Session) handleStreamLine(line []byte) {
 	var head struct {
-		Type      string `json:"type"`
-		Subtype   string `json:"subtype,omitempty"`
-		SessionID string `json:"session_id,omitempty"`
-		UUID      string `json:"uuid,omitempty"`
+		Type             string   `json:"type"`
+		Subtype          string   `json:"subtype,omitempty"`
+		SessionID        string   `json:"session_id,omitempty"`
+		UUID             string   `json:"uuid,omitempty"`
+		CommandUUID      string   `json:"command_uuid,omitempty"`
+		UserMessageUUID  string   `json:"user_message_uuid,omitempty"`
+		UserMessageUUIDs []string `json:"user_message_uuids,omitempty"`
 	}
 	if json.Unmarshal(line, &head) != nil {
 		return
@@ -1257,6 +1598,17 @@ func (s *Session) handleStreamLine(line []byte) {
 		s.lastMsgUUID = head.UUID
 		s.mu.Unlock()
 	}
+	// Mark steered prompts as read when Claude echoes their UUID or emits command_lifecycle.
+	if head.UserMessageUUID != "" {
+		s.acknowledgeSteerUUIDs(head.UserMessageUUID)
+	}
+	if len(head.UserMessageUUIDs) > 0 {
+		s.acknowledgeSteerUUIDs(head.UserMessageUUIDs...)
+	}
+	if head.Type == "command_lifecycle" && strings.TrimSpace(head.CommandUUID) != "" {
+		s.acknowledgeSteerUUIDs(head.CommandUUID)
+		return
+	}
 
 	switch head.Type {
 	case "control_request":
@@ -1266,21 +1618,33 @@ func (s *Session) handleStreamLine(line []byte) {
 		}
 
 	case "system":
-		// `system:init` updates session_id and model metadata if emitted.
-		if head.Subtype == "init" {
-			var sysInit struct {
-				SessionID string `json:"session_id"`
-				Model     string `json:"model"`
+		s.handleSystemFrame(head.Subtype, line)
+
+	case "rate_limit_event":
+		s.handleRateLimitEvent(line)
+
+	case "prompt_suggestion":
+		var ps struct {
+			Suggestion string `json:"suggestion"`
+			Text       string `json:"text"`
+		}
+		if json.Unmarshal(line, &ps) == nil {
+			txt := strings.TrimSpace(ps.Suggestion)
+			if txt == "" {
+				txt = strings.TrimSpace(ps.Text)
 			}
-			if json.Unmarshal(line, &sysInit) == nil {
+			if txt != "" {
 				s.mu.Lock()
-				if strings.TrimSpace(sysInit.SessionID) != "" {
-					s.nativeThreadID = strings.TrimSpace(sysInit.SessionID)
-				}
-				if s.model == "" && strings.TrimSpace(sysInit.Model) != "" {
-					s.model = strings.TrimSpace(sysInit.Model)
-				}
+				turnID := s.activeTurnID
+				nativeID := s.nativeThreadID
 				s.mu.Unlock()
+				s.emitEvent(agentsvc.SessionEvent{
+					Type:      "prompt_suggestion",
+					SessionID: s.sessionID,
+					ThreadID:  nativeID,
+					TurnID:    turnID,
+					Text:      txt,
+				})
 			}
 		}
 
@@ -1295,6 +1659,263 @@ func (s *Session) handleStreamLine(line []byte) {
 
 	case "result":
 		s.handleResultFrame(line)
+	}
+}
+
+func (s *Session) handleSystemFrame(subtype string, line []byte) {
+	s.mu.Lock()
+	turnID := s.activeTurnID
+	nativeID := s.nativeThreadID
+	s.mu.Unlock()
+
+	switch subtype {
+	case "init":
+		var sysInit struct {
+			SessionID      string `json:"session_id"`
+			Model          string `json:"model"`
+			PermissionMode string `json:"permissionMode"`
+		}
+		if json.Unmarshal(line, &sysInit) == nil {
+			s.mu.Lock()
+			if strings.TrimSpace(sysInit.SessionID) != "" {
+				s.nativeThreadID = strings.TrimSpace(sysInit.SessionID)
+			}
+			if s.model == "" && strings.TrimSpace(sysInit.Model) != "" {
+				s.model = strings.TrimSpace(sysInit.Model)
+			}
+			if strings.TrimSpace(sysInit.PermissionMode) != "" {
+				s.activePermissionMode = strings.TrimSpace(sysInit.PermissionMode)
+			}
+			s.mu.Unlock()
+		}
+
+	case "status":
+		var st struct {
+			Status         string `json:"status"`
+			PermissionMode string `json:"permissionMode"`
+		}
+		if json.Unmarshal(line, &st) != nil {
+			return
+		}
+		if strings.TrimSpace(st.PermissionMode) != "" {
+			s.mu.Lock()
+			s.activePermissionMode = strings.TrimSpace(st.PermissionMode)
+			s.mu.Unlock()
+		}
+		if strings.EqualFold(strings.TrimSpace(st.Status), "compacting") {
+			s.mu.Lock()
+			if s.compactionItemID != "" {
+				s.mu.Unlock()
+				return
+			}
+			s.itemSeq++
+			itemID := fmt.Sprintf("%s-compaction-%d", turnID, s.itemSeq)
+			s.compactionItemID = itemID
+			s.mu.Unlock()
+			s.emitEvent(agentsvc.SessionEvent{
+				Type:      "item_started",
+				SessionID: s.sessionID,
+				ThreadID:  nativeID,
+				TurnID:    turnID,
+				ItemID:    itemID,
+				Status:    "running",
+				Item: &agentsvc.TurnItem{
+					ID:     itemID,
+					Kind:   "compaction",
+					Status: "running",
+				},
+			})
+		}
+
+	case "compact_boundary":
+		var cb struct {
+			CompactMetadata *struct {
+				PreTokens  int64 `json:"pre_tokens"`
+				PostTokens int64 `json:"post_tokens"`
+			} `json:"compact_metadata"`
+		}
+		_ = json.Unmarshal(line, &cb)
+		s.mu.Lock()
+		itemID := s.compactionItemID
+		if itemID == "" {
+			s.itemSeq++
+			itemID = fmt.Sprintf("%s-compaction-%d", turnID, s.itemSeq)
+		}
+		s.compactionItemID = ""
+		s.mu.Unlock()
+		item := &agentsvc.TurnItem{
+			ID:     itemID,
+			Kind:   "compaction",
+			Status: "completed",
+		}
+		if cb.CompactMetadata != nil {
+			item.CompactedFromTokens = cb.CompactMetadata.PreTokens
+			item.CompactedToTokens = cb.CompactMetadata.PostTokens
+		}
+		s.emitEvent(agentsvc.SessionEvent{
+			Type:      "item_completed",
+			SessionID: s.sessionID,
+			ThreadID:  nativeID,
+			TurnID:    turnID,
+			ItemID:    itemID,
+			Status:    "completed",
+			Item:      item,
+		})
+		s.emitStep(agentsvc.StepEvent{
+			TurnID: turnID,
+			ItemID: itemID,
+			Kind:   agentsvc.StepKindCompaction,
+		})
+
+	case "task_started":
+		var ts struct {
+			TaskID      string `json:"task_id"`
+			ToolUseID   string `json:"tool_use_id"`
+			TaskType    string `json:"task_type"`
+			Description string `json:"description"`
+		}
+		if json.Unmarshal(line, &ts) != nil {
+			return
+		}
+		taskID := strings.TrimSpace(ts.TaskID)
+		toolUseID := strings.TrimSpace(ts.ToolUseID)
+		taskType := strings.ToLower(strings.TrimSpace(ts.TaskType))
+		if taskID == "" {
+			return
+		}
+		s.mu.Lock()
+		if s.activeBgTasks == nil {
+			s.activeBgTasks = make(map[string]string)
+		}
+		s.activeBgTasks[taskID] = strings.TrimSpace(ts.Description)
+		s.mu.Unlock()
+		if taskType == "local_agent" || taskType == "subagent" || taskType == "agent" {
+			if toolUseID != "" {
+				s.mu.Lock()
+				if s.inFlightSubagents == nil {
+					s.inFlightSubagents = make(map[string]string)
+				}
+				s.inFlightSubagents[taskID] = toolUseID
+				s.mu.Unlock()
+			}
+			return
+		}
+		// Start live task output tailing for Bash/command tasks (matching T3 Code ClaudeTaskOutputTail).
+		if toolUseID != "" {
+			s.mu.Lock()
+			procEnv := s.procEnv
+			sessNative := s.nativeThreadID
+			if s.taskTailCancels == nil {
+				s.taskTailCancels = make(map[string]context.CancelFunc)
+			}
+			if _, exists := s.taskTailCancels[toolUseID]; exists {
+				s.mu.Unlock()
+				return
+			}
+			tailCtx, tailCancel := context.WithCancel(context.Background())
+			s.taskTailCancels[toolUseID] = tailCancel
+			s.taskTailCancels["task:"+taskID] = tailCancel
+			s.mu.Unlock()
+
+			root := TaskOutputRoot(procEnv, s.cwd)
+			if root != "" && sessNative != "" {
+				go TailTaskOutput(tailCtx, root, sessNative, taskID, func(chunk string) {
+					s.emitEvent(agentsvc.SessionEvent{
+						Type:      "command_output_delta",
+						SessionID: s.sessionID,
+						ThreadID:  sessNative,
+						TurnID:    turnID,
+						ItemID:    toolUseID,
+						Delta:     chunk,
+					})
+				})
+			}
+		}
+
+	case "task_progress":
+		var tp struct {
+			TaskID           string `json:"task_id"`
+			ToolUseID        string `json:"tool_use_id"`
+			WorkflowProgress []struct {
+				Type       string `json:"type"`
+				Title      string `json:"title"`
+				Label      string `json:"label"`
+				State      string `json:"state"`
+				PhaseTitle string `json:"phaseTitle"`
+				ToolCalls  int    `json:"toolCalls"`
+			} `json:"workflow_progress"`
+		}
+		if json.Unmarshal(line, &tp) == nil && len(tp.WorkflowProgress) > 0 {
+			var lines []string
+			for _, entry := range tp.WorkflowProgress {
+				switch entry.Type {
+				case "workflow_phase":
+					if t := strings.TrimSpace(entry.Title); t != "" {
+						lines = append(lines, "Phase: "+t)
+					}
+				case "workflow_agent":
+					if lbl := strings.TrimSpace(entry.Label); lbl != "" {
+						st := strings.TrimSpace(entry.State)
+						if st == "" {
+							st = "running"
+						}
+						lines = append(lines, fmt.Sprintf("- %s [%s]", lbl, st))
+					}
+				}
+			}
+			itemID := strings.TrimSpace(tp.ToolUseID)
+			if itemID == "" {
+				itemID = strings.TrimSpace(tp.TaskID)
+			}
+			if itemID != "" && len(lines) > 0 {
+				s.emitEvent(agentsvc.SessionEvent{
+					Type:      "command_output_delta",
+					SessionID: s.sessionID,
+					ThreadID:  nativeID,
+					TurnID:    turnID,
+					ItemID:    itemID,
+					Delta:     strings.Join(lines, "\n") + "\n",
+				})
+			}
+		}
+
+	case "task_notification":
+		var tn struct {
+			TaskID    string `json:"task_id"`
+			ToolUseID string `json:"tool_use_id"`
+		}
+		if json.Unmarshal(line, &tn) == nil {
+			s.stopTaskTail(strings.TrimSpace(tn.ToolUseID))
+			if tid := strings.TrimSpace(tn.TaskID); tid != "" {
+				s.stopTaskTail("task:" + tid)
+				s.mu.Lock()
+				delete(s.inFlightSubagents, tid)
+				delete(s.activeBgTasks, tid)
+				s.mu.Unlock()
+			}
+		}
+
+	case "api_retry":
+		var ar struct {
+			Error   string `json:"error"`
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(line, &ar) == nil {
+			msg := strings.TrimSpace(ar.Message)
+			if msg == "" {
+				msg = strings.TrimSpace(ar.Error)
+			}
+			if msg != "" {
+				s.emitEvent(agentsvc.SessionEvent{
+					Type:      "error",
+					SessionID: s.sessionID,
+					ThreadID:  nativeID,
+					TurnID:    turnID,
+					Error:     msg,
+					WillRetry: true,
+				})
+			}
+		}
 	}
 }
 
@@ -1325,9 +1946,53 @@ func (s *Session) handleInboundControlRequest(env controlRequestEnvelope) {
 		resp := s.evaluateCanUseTool(proc.reqCtx, turnID, payload)
 		_ = proc.sendControlResponse(env.RequestID, resp, "")
 
+	case ControlSubtypeMCPElicitation:
+		resp := s.evaluateMCPElicitation(proc.reqCtx, turnID, env.RequestID, env.Request)
+		_ = proc.sendControlResponse(env.RequestID, resp, "")
+
+	case ControlSubtypeUserDialog:
+		// Honor resume_return dialog by continuing without stalling the session.
+		_ = proc.sendControlResponse(env.RequestID, map[string]any{
+			"behavior": "completed",
+			"result":   "continue",
+		}, "")
+
 	default:
 		// Hook / Stop / unknown control callbacks default to continue cleanly.
 		_ = proc.sendControlResponse(env.RequestID, map[string]any{"continue": true}, "")
+	}
+}
+
+func (s *Session) evaluateMCPElicitation(ctx context.Context, turnID, requestID string, raw json.RawMessage) map[string]any {
+	var req struct {
+		ServerName string `json:"serverName"`
+		Message    string `json:"message"`
+		Mode       string `json:"mode"`
+	}
+	if json.Unmarshal(raw, &req) != nil || s.onApproval == nil {
+		return map[string]any{"action": "cancel"}
+	}
+	dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
+		RequestID: "mcp-elicitation:" + requestID,
+		TurnID:    turnID,
+		ItemID:    "mcp-elicitation:" + requestID,
+		Kind:      agentsvc.PendingRequestMcpElicitation,
+		ToolName:  req.ServerName,
+		Command:   req.Message,
+		Cwd:       s.cwd,
+		Arguments: raw,
+	})
+	if err != nil {
+		return map[string]any{"action": "cancel"}
+	}
+	action := strings.ToLower(strings.TrimSpace(dec.Action))
+	switch action {
+	case "accept", "allow", "approve", "acceptforsession":
+		return map[string]any{"action": "accept"}
+	case "decline", "deny", "reject":
+		return map[string]any{"action": "decline"}
+	default:
+		return map[string]any{"action": "cancel"}
 	}
 }
 
@@ -1341,6 +2006,64 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 	}
 	if updatedInput == nil {
 		updatedInput = map[string]any{}
+	}
+
+	// Align with T3 Code: capture proposed plan on ExitPlanMode, emit plan item, and deny so
+	// Claude stops and waits for user approval instead of silently switching out of plan mode.
+	if strings.EqualFold(toolName, "ExitPlanMode") {
+		s.mu.Lock()
+		nativeID := s.nativeThreadID
+		s.activePermissionMode = "plan"
+		s.mu.Unlock()
+		if planMD := ParseExitPlanMode(payload.Input); planMD != "" {
+			itemID := strings.TrimSpace(payload.ToolUseID)
+			if itemID == "" {
+				itemID = turnID + "-plan"
+			}
+			s.emitEvent(agentsvc.SessionEvent{
+				Type:      "item_completed",
+				SessionID: s.sessionID,
+				ThreadID:  nativeID,
+				TurnID:    turnID,
+				ItemID:    itemID,
+				Status:    "completed",
+				Item: &agentsvc.TurnItem{
+					ID:     itemID,
+					Kind:   "plan",
+					Text:   planMD,
+					Status: "completed",
+				},
+			})
+		}
+		resp := map[string]any{
+			"behavior": "deny",
+			"message":  "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.",
+		}
+		if payload.ToolUseID != "" {
+			resp["toolUseID"] = payload.ToolUseID
+		}
+		return resp
+	}
+
+	// Align with T3 Code: block Claude Code's dangerous-removal warnings in bypassPermissions mode
+	// unless an explicit user ask-rule matched.
+	s.mu.Lock()
+	activePerm := s.activePermissionMode
+	s.mu.Unlock()
+	safetyReason := payload.effectiveDecisionReason()
+	hasMatchedAsk := len(bytes.TrimSpace(payload.MatchedAskRule)) > 0 && !bytes.Equal(bytes.TrimSpace(payload.MatchedAskRule), []byte("null"))
+	if strings.EqualFold(toolName, "Bash") &&
+		activePerm == "bypassPermissions" &&
+		!hasMatchedAsk &&
+		IsDangerousRemovalDecisionReason(safetyReason) {
+		resp := map[string]any{
+			"behavior": "deny",
+			"message":  "Claude Code's removal safety check denied this command; the user did not reject it. The command did not run. Do not bypass the check by splitting the removal, putting it in a script, or using another tool or shell. If the warning below supplies a safe rewrite, use it and let the same check evaluate it. Otherwise continue the rest of the task without the removal and tell the user what you needed to delete and why. Warning: " + safetyReason,
+		}
+		if payload.ToolUseID != "" {
+			resp["toolUseID"] = payload.ToolUseID
+		}
+		return resp
 	}
 
 	kind := agentsvc.PendingRequestCommandExecution
@@ -1377,17 +2100,14 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 		}
 		dec, err := s.onApproval(ctx, req)
 		if err != nil {
-			return map[string]any{
+			resp := map[string]any{
 				"behavior": "deny",
 				"message":  err.Error(),
 			}
-		}
-		action := strings.ToLower(strings.TrimSpace(dec.Action))
-		if action == "deny" || action == "decline" || action == "reject" || action == "cancel" {
-			return map[string]any{
-				"behavior": "deny",
-				"message":  "Tool execution denied by user or scheduler gate.",
+			if payload.ToolUseID != "" {
+				resp["toolUseID"] = payload.ToolUseID
 			}
+			return resp
 		}
 		if isAskUser && len(dec.Answers) > 0 {
 			flatAnswers := make(map[string]string, len(dec.Answers))
@@ -1396,10 +2116,7 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 			}
 			updatedInput["answers"] = flatAnswers
 		}
-		return map[string]any{
-			"behavior":     "allow",
-			"updatedInput": updatedInput,
-		}
+		return BuildPermissionResponse(toolName, payload.ToolUseID, updatedInput, payload.effectiveSuggestions(), dec)
 	}
 
 	if isAskUser {
@@ -1422,8 +2139,30 @@ func (s *Session) evaluateCanUseTool(ctx context.Context, turnID string, payload
 
 func (s *Session) handleStreamEvent(line []byte) {
 	var frame struct {
-		Event struct {
-			Type  string `json:"type"`
+		ParentToolUseID string `json:"parent_tool_use_id,omitempty"`
+		Event           struct {
+			Type    string `json:"type"`
+			Message *struct {
+				Model string `json:"model"`
+				Usage *struct {
+					InputTokens              int64 `json:"input_tokens"`
+					CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+					CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+					OutputTokens             int64 `json:"output_tokens"`
+					OutputTokensDetails      *struct {
+						ThinkingTokens int64 `json:"thinking_tokens"`
+					} `json:"output_tokens_details,omitempty"`
+				} `json:"usage"`
+			} `json:"message"`
+			Usage *struct {
+				InputTokens              *int64 `json:"input_tokens,omitempty"`
+				CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens,omitempty"`
+				CacheReadInputTokens     *int64 `json:"cache_read_input_tokens,omitempty"`
+				OutputTokens             int64  `json:"output_tokens"`
+				OutputTokensDetails      *struct {
+					ThinkingTokens int64 `json:"thinking_tokens"`
+				} `json:"output_tokens_details,omitempty"`
+			} `json:"usage,omitempty"`
 			Delta struct {
 				Type     string `json:"type"`
 				Text     string `json:"text"`
@@ -1434,7 +2173,8 @@ func (s *Session) handleStreamEvent(line []byte) {
 	if json.Unmarshal(line, &frame) != nil {
 		return
 	}
-	if frame.Event.Type != "content_block_delta" {
+	// Ignore subagent stream events on the root text timeline (matching T3 Code).
+	if strings.TrimSpace(frame.ParentToolUseID) != "" {
 		return
 	}
 
@@ -1443,27 +2183,146 @@ func (s *Session) handleStreamEvent(line []byte) {
 	nativeID := s.nativeThreadID
 	s.mu.Unlock()
 
-	switch frame.Event.Delta.Type {
-	case "thinking_delta":
-		if frame.Event.Delta.Thinking != "" {
-			s.mu.Lock()
-			s.streamedThinking = true
-			s.mu.Unlock()
-			s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", frame.Event.Delta.Thinking)
+	switch frame.Event.Type {
+	case "message_start":
+		if frame.Event.Message != nil && frame.Event.Message.Usage != nil {
+			u := frame.Event.Message.Usage
+			var thinkTok int64
+			if u.OutputTokensDetails != nil && u.OutputTokensDetails.ThinkingTokens > 0 {
+				thinkTok = u.OutputTokensDetails.ThinkingTokens
+			}
+			s.recordClaudeStepUsage(nativeID, turnID, claudeStreamMessageUsage{
+				Model:                    frame.Event.Message.Model,
+				InputTokens:              u.InputTokens,
+				CacheCreationInputTokens: u.CacheCreationInputTokens,
+				CacheReadInputTokens:     u.CacheReadInputTokens,
+				OutputTokens:             u.OutputTokens,
+				ThinkingTokens:           thinkTok,
+			}, true)
 		}
-	case "text_delta":
-		if frame.Event.Delta.Text != "" {
+
+	case "message_delta":
+		if frame.Event.Usage != nil {
+			u := frame.Event.Usage
 			s.mu.Lock()
-			s.streamedText = true
-			s.mu.Unlock()
-			s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", frame.Event.Delta.Text)
+			if s.curMsgUsage != nil {
+				merged := *s.curMsgUsage
+				if u.InputTokens != nil {
+					merged.InputTokens = *u.InputTokens
+				}
+				if u.CacheCreationInputTokens != nil {
+					merged.CacheCreationInputTokens = *u.CacheCreationInputTokens
+				}
+				if u.CacheReadInputTokens != nil {
+					merged.CacheReadInputTokens = *u.CacheReadInputTokens
+				}
+				if u.OutputTokens > merged.OutputTokens {
+					merged.OutputTokens = u.OutputTokens
+				}
+				if u.OutputTokensDetails != nil && u.OutputTokensDetails.ThinkingTokens > merged.ThinkingTokens {
+					merged.ThinkingTokens = u.OutputTokensDetails.ThinkingTokens
+				}
+				s.mu.Unlock()
+				s.recordClaudeStepUsage(nativeID, turnID, merged, false)
+			} else {
+				s.mu.Unlock()
+			}
+		}
+
+	case "content_block_stop":
+		s.flushOpenStreamItem(nativeID, turnID)
+
+	case "content_block_delta":
+		switch frame.Event.Delta.Type {
+		case "thinking_delta":
+			if frame.Event.Delta.Thinking != "" {
+				s.mu.Lock()
+				s.streamedThinking = true
+				s.mu.Unlock()
+				s.streamTextChunk(nativeID, turnID, "thought", "reasoning_text_delta", frame.Event.Delta.Thinking)
+			}
+		case "text_delta":
+			if frame.Event.Delta.Text != "" {
+				s.mu.Lock()
+				s.streamedText = true
+				s.mu.Unlock()
+				s.streamTextChunk(nativeID, turnID, "assistant", "agent_delta", frame.Event.Delta.Text)
+			}
 		}
 	}
 }
 
+func (s *Session) recordClaudeStepUsage(nativeID, turnID string, u claudeStreamMessageUsage, isNewStep bool) {
+	inTok := max(u.InputTokens, 0) + max(u.CacheCreationInputTokens, 0) + max(u.CacheReadInputTokens, 0)
+	if inTok <= 0 {
+		return
+	}
+	cachedTok := min(max(u.CacheReadInputTokens, 0), inTok)
+	outTok := max(u.OutputTokens, 0)
+	reasonTok := min(max(u.ThinkingTokens, 0), outTok)
+
+	s.mu.Lock()
+	cp := u
+	s.curMsgUsage = &cp
+	if isNewStep {
+		s.turnStepCount++
+	}
+	var ctxWin *int64
+	if w := s.contextWindows[u.Model]; w > 0 {
+		v := w
+		ctxWin = &v
+	} else if s.model != "" && s.contextWindows[s.model] > 0 {
+		v := s.contextWindows[s.model]
+		ctxWin = &v
+	}
+	stepSnap := &agentsvc.TokenUsageSnapshot{
+		LastTurnTotalTokens:       inTok + outTok,
+		LastInputTokens:           inTok,
+		LastCachedInputTokens:     cachedTok,
+		LastOutputTokens:          outTok,
+		LastReasoningOutputTokens: reasonTok,
+		ModelContextWindow:        ctxWin,
+	}
+	s.lastStepUsage = stepSnap
+	cum := s.cumUsage
+	s.mu.Unlock()
+
+	emitSnap := &agentsvc.TokenUsageSnapshot{
+		TotalTokens:               max(cum.TotalTokens, cum.TotalTokens+inTok+outTok),
+		InputTokens:               cum.InputTokens + inTok,
+		CachedInputTokens:         cum.CachedInputTokens + cachedTok,
+		OutputTokens:              cum.OutputTokens + outTok,
+		ReasoningOutputTokens:     cum.ReasoningOutputTokens + reasonTok,
+		LastTurnTotalTokens:       stepSnap.LastTurnTotalTokens,
+		LastInputTokens:           stepSnap.LastInputTokens,
+		LastCachedInputTokens:     stepSnap.LastCachedInputTokens,
+		LastOutputTokens:          stepSnap.LastOutputTokens,
+		LastReasoningOutputTokens: stepSnap.LastReasoningOutputTokens,
+		ModelContextWindow:        ctxWin,
+	}
+	s.emitEvent(agentsvc.SessionEvent{
+		Type:       "token_usage_updated",
+		SessionID:  s.sessionID,
+		ThreadID:   nativeID,
+		TurnID:     turnID,
+		TokenUsage: emitSnap,
+	})
+}
+
 func (s *Session) handleAssistantFrame(line []byte) {
 	var frame struct {
-		Message struct {
+		ParentToolUseID string `json:"parent_tool_use_id,omitempty"`
+		Message         struct {
+			Model string `json:"model,omitempty"`
+			Usage *struct {
+				InputTokens              int64 `json:"input_tokens"`
+				CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+				CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+				OutputTokens             int64 `json:"output_tokens"`
+				OutputTokensDetails      *struct {
+					ThinkingTokens int64 `json:"thinking_tokens"`
+				} `json:"output_tokens_details,omitempty"`
+			} `json:"usage,omitempty"`
 			Content []struct {
 				Type      string          `json:"type"`
 				ID        string          `json:"id,omitempty"`
@@ -1476,10 +2335,17 @@ func (s *Session) handleAssistantFrame(line []byte) {
 				Thinking  string          `json:"thinking,omitempty"`
 			} `json:"content"`
 		} `json:"message"`
-		ToolUseResult json.RawMessage `json:"tool_use_result,omitempty"`
+		ToolUseResult  json.RawMessage `json:"tool_use_result,omitempty"`
+		APIErrorParams *struct {
+			RateLimitInfo json.RawMessage `json:"rate_limit_info,omitempty"`
+		} `json:"api_error_params,omitempty"`
 	}
 	if json.Unmarshal(line, &frame) != nil {
 		return
+	}
+	if frame.APIErrorParams != nil && len(frame.APIErrorParams.RateLimitInfo) > 0 {
+		wrapped, _ := json.Marshal(map[string]json.RawMessage{"rate_limit_info": frame.APIErrorParams.RateLimitInfo})
+		s.handleRateLimitEvent(wrapped)
 	}
 
 	s.mu.Lock()
@@ -1489,7 +2355,24 @@ func (s *Session) handleAssistantFrame(line []byte) {
 	hadStreamedText := s.streamedText
 	s.streamedThinking = false
 	s.streamedText = false
+	hadCurMsg := s.curMsgUsage != nil
 	s.mu.Unlock()
+
+	if strings.TrimSpace(frame.ParentToolUseID) == "" && frame.Message.Usage != nil {
+		u := frame.Message.Usage
+		var thinkTok int64
+		if u.OutputTokensDetails != nil && u.OutputTokensDetails.ThinkingTokens > 0 {
+			thinkTok = u.OutputTokensDetails.ThinkingTokens
+		}
+		s.recordClaudeStepUsage(nativeID, turnID, claudeStreamMessageUsage{
+			Model:                    frame.Message.Model,
+			InputTokens:              u.InputTokens,
+			CacheCreationInputTokens: u.CacheCreationInputTokens,
+			CacheReadInputTokens:     u.CacheReadInputTokens,
+			OutputTokens:             u.OutputTokens,
+			ThinkingTokens:           thinkTok,
+		}, !hadCurMsg)
+	}
 
 	for _, blk := range frame.Message.Content {
 		switch blk.Type {
@@ -1508,8 +2391,11 @@ func (s *Session) handleAssistantFrame(line []byte) {
 			itemKind := "mcp_tool"
 			stepKind := agentsvc.StepKindToolCall
 			cmdStr := ""
+			queryStr := ""
 			toolCwd := s.cwd
-			if strings.EqualFold(blk.Name, "Bash") {
+			var changes []agentsvc.FileChangeMeta
+			switch strings.ToLower(blk.Name) {
+			case "bash":
 				itemKind = "command"
 				stepKind = agentsvc.StepKindCommand
 				var inObj struct {
@@ -1522,10 +2408,39 @@ func (s *Session) handleAssistantFrame(line []byte) {
 						toolCwd = strings.TrimSpace(inObj.Cwd)
 					}
 				}
-			} else if strings.EqualFold(blk.Name, "Edit") || strings.EqualFold(blk.Name, "Write") ||
-				strings.EqualFold(blk.Name, "MultiEdit") || strings.EqualFold(blk.Name, "NotebookEdit") {
+			case "edit", "write", "multiedit", "notebookedit":
 				itemKind = "file_change"
 				stepKind = agentsvc.StepKindFileChange
+				changes = extractFileChangesFromClaudeTool(blk.Name, blk.Input)
+			case "websearch", "webfetch":
+				itemKind = "web_search"
+				var inObj struct {
+					Query string `json:"query"`
+					URL   string `json:"url"`
+				}
+				if json.Unmarshal(blk.Input, &inObj) == nil {
+					queryStr = strings.TrimSpace(inObj.Query)
+					if queryStr == "" {
+						queryStr = strings.TrimSpace(inObj.URL)
+					}
+				}
+			case "todowrite":
+				if md := extractTodosMarkdown(blk.Input); md != "" {
+					s.emitEvent(agentsvc.SessionEvent{
+						Type:      "item_completed",
+						SessionID: s.sessionID,
+						ThreadID:  nativeID,
+						TurnID:    turnID,
+						ItemID:    blk.ID + "-plan",
+						Status:    "completed",
+						Item: &agentsvc.TurnItem{
+							ID:     blk.ID + "-plan",
+							Kind:   "plan",
+							Text:   md,
+							Status: "completed",
+						},
+					})
+				}
 			}
 
 			if strings.TrimSpace(blk.ID) != "" {
@@ -1539,6 +2454,7 @@ func (s *Session) handleAssistantFrame(line []byte) {
 					ToolName: blk.Name,
 					Command:  cmdStr,
 					Cwd:      toolCwd,
+					Changes:  changes,
 				}
 				s.mu.Unlock()
 			}
@@ -1548,7 +2464,9 @@ func (s *Session) handleAssistantFrame(line []byte) {
 				Kind:     itemKind,
 				ToolName: blk.Name,
 				Command:  cmdStr,
+				Query:    queryStr,
 				Cwd:      toolCwd,
+				Changes:  changes,
 				Status:   "running",
 			}
 			s.emitEvent(agentsvc.SessionEvent{
@@ -1567,14 +2485,18 @@ func (s *Session) handleAssistantFrame(line []byte) {
 				ToolName: blk.Name,
 				Command:  cmdStr,
 				Cwd:      toolCwd,
+				Changes:  changes,
 			})
 
-		case "tool_result", "mcp_tool_result":
-			id := strings.TrimSpace(blk.ToolUseID)
-			if id == "" {
-				id = strings.TrimSpace(blk.ID)
+		default:
+			if isClaudeToolResultBlockType(blk.Type) {
+				id := strings.TrimSpace(blk.ToolUseID)
+				if id == "" {
+					id = strings.TrimSpace(blk.ID)
+				}
+				isErr := blk.IsError || isClaudeToolResultContentError(blk.Content)
+				s.emitToolResult(nativeID, turnID, id, blk.Content, isErr, frame.ToolUseResult)
 			}
-			s.emitToolResult(nativeID, turnID, id, blk.Content, blk.IsError, frame.ToolUseResult)
 		}
 	}
 }
@@ -1612,10 +2534,11 @@ func (s *Session) handleUserFrame(line []byte) {
 	s.mu.Unlock()
 
 	for _, blk := range blocks {
-		if blk.Type != "tool_result" && blk.Type != "mcp_tool_result" {
+		if !isClaudeToolResultBlockType(blk.Type) {
 			continue
 		}
-		s.emitToolResult(nativeID, turnID, strings.TrimSpace(blk.ToolUseID), blk.Content, blk.IsError, frame.ToolUseResult)
+		isErr := blk.IsError || isClaudeToolResultContentError(blk.Content)
+		s.emitToolResult(nativeID, turnID, strings.TrimSpace(blk.ToolUseID), blk.Content, isErr, frame.ToolUseResult)
 	}
 }
 
@@ -1623,6 +2546,7 @@ func (s *Session) emitToolResult(nativeID, turnID, toolUseID string, rawContent 
 	if toolUseID == "" {
 		return
 	}
+	s.stopTaskTail(toolUseID)
 	s.flushOpenStreamItem(nativeID, turnID)
 
 	s.mu.Lock()
@@ -1683,6 +2607,7 @@ func (s *Session) emitToolResult(nativeID, turnID, toolUseID string, rawContent 
 		ToolName: meta.ToolName,
 		Command:  meta.Command,
 		Cwd:      meta.Cwd,
+		Changes:  meta.Changes,
 		Output:   output,
 		ExitCode: exitCode,
 		Status:   status,
@@ -1703,6 +2628,7 @@ func (s *Session) emitToolResult(nativeID, turnID, toolUseID string, rawContent 
 		ToolName:   meta.ToolName,
 		Command:    meta.Command,
 		Cwd:        meta.Cwd,
+		Changes:    meta.Changes,
 		ExitCode:   exitCode,
 		StderrTail: stderrTail,
 		Output:     output,
@@ -1761,77 +2687,193 @@ func parseClaudeToolUseResult(raw json.RawMessage) (stdout, stderr string, exitC
 
 func (s *Session) handleResultFrame(line []byte) {
 	var res struct {
-		Subtype   string   `json:"subtype"` // "success" | "error_*"
-		IsError   bool     `json:"is_error"`
-		Result    string   `json:"result"`
-		Errors    []string `json:"errors"`
-		SessionID string   `json:"session_id"`
-		Usage     *struct {
+		Subtype        string          `json:"subtype"` // "success" | "error_*"
+		IsError        bool            `json:"is_error"`
+		Result         string          `json:"result"`
+		Errors         []string        `json:"errors"`
+		TerminalReason string          `json:"terminal_reason,omitempty"`
+		APIErrorStatus int             `json:"api_error_status,omitempty"`
+		SessionID      string          `json:"session_id"`
+		ModelUsage     json.RawMessage `json:"modelUsage,omitempty"`
+		Usage          *struct {
 			InputTokens              int64 `json:"input_tokens"`
 			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 			OutputTokens             int64 `json:"output_tokens"`
+			OutputTokensDetails      *struct {
+				ThinkingTokens int64 `json:"thinking_tokens"`
+			} `json:"output_tokens_details,omitempty"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal(line, &res) != nil {
 		return
 	}
 
+	curLedger, reportedWindows := ParseModelLedger(res.ModelUsage)
+
 	s.mu.Lock()
 	if sid := strings.TrimSpace(res.SessionID); sid != "" {
 		s.nativeThreadID = sid
 	}
+	if len(reportedWindows) > 0 {
+		if s.contextWindows == nil {
+			s.contextWindows = make(map[string]int64, len(reportedWindows))
+		}
+		for m, cw := range reportedWindows {
+			s.contextWindows[m] = cw
+		}
+	}
+	ledgerDelta := ComputeLedgerDelta(s.modelLedger, curLedger)
+	if ledgerDelta != nil || s.modelLedger == nil {
+		s.modelLedger = curLedger
+	} else {
+		s.modelLedger = nil
+	}
+	var ctxWindow *int64
+	if s.model != "" && s.contextWindows[s.model] > 0 {
+		w := s.contextWindows[s.model]
+		ctxWindow = &w
+	} else {
+		for _, w := range reportedWindows {
+			if w > 0 {
+				cp := w
+				ctxWindow = &cp
+				break
+			}
+		}
+	}
+
 	turnID := s.activeTurnID
 	nativeID := s.nativeThreadID
 	doneCh := s.activeTurnDone
 	s.activeTurnID = ""
 	s.activeTurnDone = nil
 	s.inFlightTools = nil
+	s.inFlightSubagents = nil
+	s.stopAllTaskTailsLocked()
 	s.streamedThinking = false
 	s.streamedText = false
 	s.mu.Unlock()
 
 	s.flushOpenStreamItem(nativeID, turnID)
 
-	if res.Usage != nil {
-		inTok := res.Usage.InputTokens + res.Usage.CacheCreationInputTokens + res.Usage.CacheReadInputTokens
-		outTok := res.Usage.OutputTokens
-		total := inTok + outTok
+	if res.Usage != nil || ledgerDelta != nil {
+		var inTok, cachedTok, outTok, reasoningTok int64
+		if res.Usage != nil {
+			inTok = res.Usage.InputTokens + res.Usage.CacheCreationInputTokens + res.Usage.CacheReadInputTokens
+			cachedTok = res.Usage.CacheReadInputTokens
+			outTok = res.Usage.OutputTokens
+			if res.Usage.OutputTokensDetails != nil && res.Usage.OutputTokensDetails.ThinkingTokens > 0 {
+				reasoningTok = min(outTok, res.Usage.OutputTokensDetails.ThinkingTokens)
+			}
+		}
+		// Include subagent + compaction work captured by process-wide modelUsage ledger delta.
+		totalIn := inTok
+		totalOut := outTok
+		if ledgerDelta != nil {
+			if ledgerDelta.InputTokens > totalIn {
+				totalIn = ledgerDelta.InputTokens
+			}
+			if ledgerDelta.OutputTokens > totalOut {
+				totalOut = ledgerDelta.OutputTokens
+			}
+		}
+		turnTotal := totalIn + totalOut
+
+		s.mu.Lock()
+		s.cumUsage.InputTokens += totalIn
+		s.cumUsage.CachedInputTokens += cachedTok
+		s.cumUsage.OutputTokens += totalOut
+		s.cumUsage.ReasoningOutputTokens += reasoningTok
+		s.cumUsage.TotalTokens += turnTotal
+		cum := s.cumUsage
+		stepSnap := s.lastStepUsage
+		stepCount := s.turnStepCount
+		s.curMsgUsage = nil
+		s.lastStepUsage = nil
+		s.turnStepCount = 0
+		s.mu.Unlock()
+
+		// Match T3 Code ClaudeAdapterV2: `result.usage` is turn-summed across all tool steps,
+		// so keep the latest single-step context window from message_start/message_delta/assistant
+		// instead of overwriting Last* with multi-step totals.
+		lastIn := inTok
+		lastCached := cachedTok
+		lastOut := outTok
+		lastReason := reasoningTok
+		lastTotal := inTok + outTok
+		if stepSnap != nil && stepSnap.LastInputTokens > 0 {
+			lastIn = stepSnap.LastInputTokens
+			lastCached = stepSnap.LastCachedInputTokens
+			lastOut = stepSnap.LastOutputTokens
+			lastReason = stepSnap.LastReasoningOutputTokens
+			if stepCount <= 1 {
+				if outTok > lastOut {
+					lastOut = outTok
+				}
+				if reasoningTok > lastReason {
+					lastReason = min(lastOut, reasoningTok)
+				}
+			}
+			lastTotal = lastIn + lastOut
+		}
+
+		snap := &agentsvc.TokenUsageSnapshot{
+			TotalTokens:               cum.TotalTokens,
+			InputTokens:               cum.InputTokens,
+			CachedInputTokens:         cum.CachedInputTokens,
+			OutputTokens:              cum.OutputTokens,
+			ReasoningOutputTokens:     cum.ReasoningOutputTokens,
+			LastTurnTotalTokens:       lastTotal,
+			LastInputTokens:           lastIn,
+			LastCachedInputTokens:     lastCached,
+			LastOutputTokens:          lastOut,
+			LastReasoningOutputTokens: lastReason,
+			ModelContextWindow:        ctxWindow,
+		}
+		s.mu.Lock()
+		s.lastTurnUsage = snap
+		s.mu.Unlock()
 		s.emitEvent(agentsvc.SessionEvent{
-			Type:      "token_usage_updated",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			TokenUsage: &agentsvc.TokenUsageSnapshot{
-				TotalTokens:       total,
-				InputTokens:       inTok,
-				CachedInputTokens: res.Usage.CacheReadInputTokens,
-				OutputTokens:      outTok,
-			},
+			Type:       "token_usage_updated",
+			SessionID:  s.sessionID,
+			ThreadID:   nativeID,
+			TurnID:     turnID,
+			TokenUsage: snap,
 		})
 		s.emitStep(agentsvc.StepEvent{
 			TurnID:      turnID,
 			Kind:        agentsvc.StepKindTokenUsage,
-			TokensDelta: total,
-			TotalTokens: total,
+			TokensDelta: turnTotal,
+			TotalTokens: cum.TotalTokens,
 		})
+	} else {
+		s.mu.Lock()
+		s.curMsgUsage = nil
+		s.lastStepUsage = nil
+		s.turnStepCount = 0
+		s.mu.Unlock()
 	}
+
+	s.mu.Lock()
+	unreadSteers := append([]pendingClaudeSteer(nil), s.pendingSteers...)
+	s.pendingSteers = nil
+	s.announcedLimits = nil
+	s.mu.Unlock()
 
 	status := "completed"
 	errMsg := ""
-	if res.IsError || (res.Subtype != "" && res.Subtype != "success") {
-		if strings.Contains(strings.ToLower(res.Subtype), "interrupt") {
-			status = "interrupted"
-		} else {
-			status = "failed"
-			if len(res.Errors) > 0 {
-				errMsg = strings.Join(res.Errors, "; ")
-			} else if strings.TrimSpace(res.Result) != "" {
-				errMsg = strings.TrimSpace(res.Result)
-			} else {
-				errMsg = "claude turn failed: " + res.Subtype
-			}
+	tr := strings.ToLower(strings.TrimSpace(res.TerminalReason))
+	needsErr := tr == "aborted_tools" || tr == "aborted_streaming" ||
+		res.IsError || res.APIErrorStatus == 429 || res.APIErrorStatus == 529 ||
+		(res.Subtype != "" && res.Subtype != "success")
+	if !needsErr && tr != "" {
+		if _, m, _ := FormatTurnErrorDetailed(res.Subtype, res.Result, res.Errors, res.TerminalReason, res.APIErrorStatus, time.Now()); m != "" && m != "claude turn failed" {
+			needsErr = true
 		}
+	}
+	if needsErr {
+		status, errMsg, _ = FormatTurnErrorDetailed(res.Subtype, res.Result, res.Errors, res.TerminalReason, res.APIErrorStatus, time.Now())
 	}
 
 	s.emitEvent(agentsvc.SessionEvent{
@@ -1842,6 +2884,29 @@ func (s *Session) handleResultFrame(line []byte) {
 		Status:    status,
 		Error:     errMsg,
 	})
+	if len(unreadSteers) > 0 {
+		if status == "interrupted" || status == "cancelled" {
+			var texts []string
+			for _, st := range unreadSteers {
+				if p := strings.TrimSpace(st.req.Prompt); p != "" {
+					texts = append(texts, p)
+				}
+			}
+			if len(texts) > 0 {
+				s.emitEvent(agentsvc.SessionEvent{
+					Type:      "warning",
+					SessionID: s.sessionID,
+					ThreadID:  nativeID,
+					TurnID:    turnID,
+					Text:      "Claude stopped before reading your steered message: " + strings.Join(texts, " / "),
+				})
+			}
+		} else if s.driver.onUnreadSteer != nil {
+			for _, st := range unreadSteers {
+				s.driver.onUnreadSteer(s.sessionID, st.req)
+			}
+		}
+	}
 	if doneCh != nil {
 		close(doneCh)
 	}
@@ -1953,12 +3018,393 @@ func buildClaudePromptText(req agentsvc.ProviderTurnRequest) string {
 		buf.WriteString(agentsvc.FormatHandoffContext(*req.Handoff))
 		buf.WriteString("\n\n")
 	}
+	var ctxBlocks []string
 	for _, extra := range req.AppendContext {
-		if trimmed := strings.TrimSpace(extra); trimmed != "" {
-			buf.WriteString(trimmed)
-			buf.WriteString("\n\n")
+		if trimmed := strings.TrimSpace(extra); trimmed != "" && !slices.Contains(ctxBlocks, trimmed) {
+			ctxBlocks = append(ctxBlocks, trimmed)
 		}
+	}
+	if len(ctxBlocks) > 0 {
+		buf.WriteString("<kong_scheduler_context>\n")
+		buf.WriteString(strings.Join(ctxBlocks, "\n\n"))
+		buf.WriteString("\n</kong_scheduler_context>\n\n")
 	}
 	buf.WriteString(req.Prompt)
 	return buf.String()
+}
+
+func (s *Session) acknowledgeSteerUUIDs(uuids ...string) {
+	if len(uuids) == 0 {
+		return
+	}
+	acked := make(map[string]bool, len(uuids))
+	for _, u := range uuids {
+		if trimmed := strings.TrimSpace(u); trimmed != "" {
+			acked[trimmed] = true
+		}
+	}
+	if len(acked) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.pendingSteers) == 0 {
+		return
+	}
+	kept := s.pendingSteers[:0]
+	for _, st := range s.pendingSteers {
+		if !acked[st.uuid] {
+			kept = append(kept, st)
+		}
+	}
+	s.pendingSteers = kept
+}
+
+func (s *Session) handleRateLimitEvent(line []byte) {
+	if s.driver.onRateLimitEvent != nil {
+		s.driver.onRateLimitEvent(append(json.RawMessage(nil), line...))
+	}
+	var ev struct {
+		RateLimitInfo *struct {
+			Status         string   `json:"status"`
+			RateLimitType  string   `json:"rateLimitType"`
+			ResetsAt       *float64 `json:"resetsAt"`
+			OverageStatus  string   `json:"overageStatus"`
+			IsUsingOverage bool     `json:"isUsingOverage"`
+			OverageInUse   bool     `json:"overageInUse"`
+		} `json:"rate_limit_info"`
+	}
+	if json.Unmarshal(line, &ev) != nil || ev.RateLimitInfo == nil {
+		return
+	}
+	info := ev.RateLimitInfo
+	overageAllowed := info.OverageStatus == "allowed" || info.OverageStatus == "allowed_warning" ||
+		info.IsUsingOverage || info.OverageInUse
+	if info.Status != "rejected" || overageAllowed {
+		return
+	}
+	limitType := strings.TrimSpace(info.RateLimitType)
+	if limitType == "" {
+		limitType = "unknown"
+	}
+	var resetsAtUnix int64
+	if info.ResetsAt != nil && *info.ResetsAt > 0 {
+		resetsAtUnix = int64(*info.ResetsAt)
+	}
+	key := fmt.Sprintf("%s:%d", limitType, resetsAtUnix)
+
+	s.mu.Lock()
+	turnID := s.activeTurnID
+	nativeID := s.nativeThreadID
+	if s.announcedLimits == nil {
+		s.announcedLimits = make(map[string]bool)
+	}
+	if s.announcedLimits[key] {
+		s.mu.Unlock()
+		return
+	}
+	s.announcedLimits[key] = true
+	s.mu.Unlock()
+
+	scopedName := ""
+	if s.driver.resolveScopedLim != nil {
+		scopedName = s.driver.resolveScopedLim()
+	}
+	notice := describeClaudeUsageLimitNotice(limitType, resetsAtUnix, scopedName, time.Now())
+	s.emitEvent(agentsvc.SessionEvent{
+		Type:      "warning",
+		SessionID: s.sessionID,
+		ThreadID:  nativeID,
+		TurnID:    turnID,
+		Text:      notice,
+	})
+}
+
+func describeClaudeUsageLimitNotice(limitType string, resetsAtUnix int64, scopedName string, now time.Time) string {
+	label := "Claude usage limit"
+	switch limitType {
+	case "five_hour":
+		label = "Claude 5-hour session limit"
+	case "seven_day":
+		label = "Claude weekly limit"
+	case "seven_day_overage_included":
+		if strings.TrimSpace(scopedName) != "" {
+			label = fmt.Sprintf("Claude weekly %s limit", strings.TrimSpace(scopedName))
+		} else {
+			label = "Claude weekly model limit"
+		}
+	}
+	if resetsAtUnix > 0 {
+		rem := time.Unix(resetsAtUnix, 0).Sub(now)
+		if rem > time.Minute {
+			hours := int(rem.Hours())
+			mins := int(rem.Minutes()) % 60
+			if hours >= 24 {
+				days := hours / 24
+				remHours := hours % 24
+				return fmt.Sprintf("%s reached · resets in %dd %dh. Waiting for window to reopen (or press Stop).", label, days, remHours)
+			}
+			if hours > 0 {
+				return fmt.Sprintf("%s reached · resets in %dh %dm. Waiting for window to reopen (or press Stop).", label, hours, mins)
+			}
+			return fmt.Sprintf("%s reached · resets in %dm. Waiting for window to reopen (or press Stop).", label, mins)
+		}
+	}
+	return fmt.Sprintf("%s reached. Waiting for window to reopen (or press Stop).", label)
+}
+
+func isClaudeToolResultBlockType(blockType string) bool {
+	switch strings.TrimSpace(blockType) {
+	case "tool_result",
+		"mcp_tool_result",
+		"web_search_tool_result",
+		"web_fetch_tool_result",
+		"code_execution_tool_result",
+		"bash_code_execution_tool_result",
+		"text_editor_code_execution_tool_result",
+		"advisor_tool_result",
+		"tool_search_tool_result":
+		return true
+	default:
+		return false
+	}
+}
+
+func isClaudeToolResultContentError(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return false
+	}
+	switch obj.Type {
+	case "advisor_tool_result_error",
+		"bash_code_execution_tool_result_error",
+		"code_execution_tool_result_error",
+		"text_editor_code_execution_tool_result_error",
+		"tool_search_tool_result_error",
+		"web_fetch_tool_result_error",
+		"web_search_tool_result_error":
+		return true
+	default:
+		return false
+	}
+}
+
+// MCPServerStatusEntry aliases agentsvc.ClaudeMCPServerStatus for backwards compatibility.
+type MCPServerStatusEntry = agentsvc.ClaudeMCPServerStatus
+
+// MCPServerStatus queries Claude Code's `mcp_server_status` control request on the active process.
+func (s *Session) MCPServerStatus(ctx context.Context) ([]agentsvc.ClaudeMCPServerStatus, error) {
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	if proc == nil || !proc.Alive() {
+		return nil, errors.New("claude session is not running")
+	}
+	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	defer cancel()
+	raw, err := proc.sendControlRequest(ctlCtx, map[string]any{
+		"subtype": ControlSubtypeMCPServerStatus,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []agentsvc.ClaudeMCPServerStatus
+	if json.Unmarshal(raw, &out) == nil {
+		return out, nil
+	}
+	var wrapped struct {
+		Servers []agentsvc.ClaudeMCPServerStatus `json:"mcpServers"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil {
+		return wrapped.Servers, nil
+	}
+	return nil, nil
+}
+
+// checkExternalMCPAuthAsync inspects external MCP servers right after session boot (matching T3 Code)
+// and emits a one-time `mcp_auth_required` event per server that reports `needs-auth`.
+func (s *Session) checkExternalMCPAuthAsync(proc *liveClaudeProcess) {
+	if proc == nil || !proc.Alive() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	raw, err := proc.sendControlRequest(ctx, map[string]any{
+		"subtype": ControlSubtypeMCPServerStatus,
+	})
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var servers []agentsvc.ClaudeMCPServerStatus
+	if json.Unmarshal(raw, &servers) != nil {
+		var wrapped struct {
+			Servers []agentsvc.ClaudeMCPServerStatus `json:"mcpServers"`
+		}
+		if json.Unmarshal(raw, &wrapped) != nil {
+			return
+		}
+		servers = wrapped.Servers
+	}
+	s.mu.Lock()
+	nativeID := s.nativeThreadID
+	if s.announcedMCPAuth == nil {
+		s.announcedMCPAuth = make(map[string]bool)
+	}
+	var toNotify []string
+	for _, srv := range servers {
+		name := strings.TrimSpace(srv.Name)
+		if name == "" || strings.EqualFold(name, "kong") {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(srv.Status), "needs-auth") && !s.announcedMCPAuth[name] {
+			s.announcedMCPAuth[name] = true
+			toNotify = append(toNotify, name)
+		}
+	}
+	s.mu.Unlock()
+	for _, name := range toNotify {
+		s.emitEvent(agentsvc.SessionEvent{
+			Type:      "mcp_auth_required",
+			SessionID: s.sessionID,
+			ThreadID:  nativeID,
+			Text:      name,
+		})
+	}
+}
+
+// HasRunningBackgroundTasks reports whether this Claude process currently has background
+// agents or shell tasks running that would be terminated by a process restart.
+func (s *Session) HasRunningBackgroundTasks() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.activeBgTasks) > 0 || len(s.inFlightSubagents) > 0
+}
+
+// StopTask sends a `stop_task` control request to cancel a single background task or subagent
+// without interrupting the rest of the Claude session.
+func (s *Session) StopTask(ctx context.Context, taskID string) error {
+	tid := strings.TrimSpace(taskID)
+	if tid == "" {
+		return errors.New("task_id is required")
+	}
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	if proc == nil || !proc.Alive() {
+		return errors.New("claude session is not running")
+	}
+	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	defer cancel()
+	_, err := proc.sendControlRequest(ctlCtx, map[string]any{
+		"subtype": ControlSubtypeStopTask,
+		"task_id": tid,
+	})
+	if err == nil {
+		s.stopTaskTail("task:" + tid)
+		s.mu.Lock()
+		delete(s.activeBgTasks, tid)
+		delete(s.inFlightSubagents, tid)
+		s.mu.Unlock()
+	}
+	return err
+}
+
+// AuthenticateMCPServer starts OAuth sign-in for an external MCP server configured in Claude Code.
+func (s *Session) AuthenticateMCPServer(ctx context.Context, serverName string) (authURL string, err error) {
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	if proc == nil || !proc.Alive() {
+		return "", errors.New("claude session is not running")
+	}
+	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	defer cancel()
+	raw, err := proc.sendControlRequest(ctlCtx, map[string]any{
+		"subtype":    ControlSubtypeMCPAuthenticate,
+		"serverName": strings.TrimSpace(serverName),
+	})
+	if err != nil {
+		return "", err
+	}
+	var reply struct {
+		AuthURL string `json:"authUrl"`
+	}
+	_ = json.Unmarshal(raw, &reply)
+	return strings.TrimSpace(reply.AuthURL), nil
+}
+
+// SubmitMCPOAuthCallback forwards a browser OAuth callback URL to Claude Code for an external MCP server.
+func (s *Session) SubmitMCPOAuthCallback(ctx context.Context, serverName, callbackURL string) error {
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	if proc == nil || !proc.Alive() {
+		return errors.New("claude session is not running")
+	}
+	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	defer cancel()
+	_, err := proc.sendControlRequest(ctlCtx, map[string]any{
+		"subtype":     ControlSubtypeMCPOAuthCallbackURL,
+		"serverName":  strings.TrimSpace(serverName),
+		"callbackUrl": strings.TrimSpace(callbackURL),
+	})
+	return err
+}
+
+// ListPermissionRules queries Claude Code's read-only `list_permission_rules` control request
+// on the active process to inspect currently effective allow/deny/ask rules.
+func (s *Session) ListPermissionRules(ctx context.Context) ([]agentsvc.ClaudePermissionRule, error) {
+	s.mu.Lock()
+	proc := s.proc
+	s.mu.Unlock()
+	if proc == nil || !proc.Alive() {
+		return nil, errors.New("claude session is not running")
+	}
+	ctlCtx, cancel := context.WithTimeout(ctx, DefaultControlTimeout)
+	defer cancel()
+	raw, err := proc.sendControlRequest(ctlCtx, map[string]any{
+		"subtype": ControlSubtypeListPermissionRules,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var direct []agentsvc.ClaudePermissionRule
+	if json.Unmarshal(raw, &direct) == nil && len(direct) > 0 {
+		return direct, nil
+	}
+	var wrapped struct {
+		Rules []struct {
+			Rule     string `json:"rule"`
+			RuleText string `json:"ruleContent"`
+			Behavior string `json:"behavior"`
+			Source   string `json:"source"`
+			ToolName string `json:"toolName"`
+		} `json:"rules"`
+	}
+	if json.Unmarshal(raw, &wrapped) == nil {
+		out := make([]agentsvc.ClaudePermissionRule, 0, len(wrapped.Rules))
+		for _, r := range wrapped.Rules {
+			ruleStr := strings.TrimSpace(r.Rule)
+			if ruleStr == "" {
+				ruleStr = strings.TrimSpace(r.RuleText)
+			}
+			if ruleStr == "" && strings.TrimSpace(r.ToolName) == "" {
+				continue
+			}
+			out = append(out, agentsvc.ClaudePermissionRule{
+				Rule:     ruleStr,
+				Behavior: strings.TrimSpace(r.Behavior),
+				Source:   strings.TrimSpace(r.Source),
+				ToolName: strings.TrimSpace(r.ToolName),
+			})
+		}
+		return out, nil
+	}
+	return nil, nil
 }

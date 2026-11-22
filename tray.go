@@ -74,7 +74,7 @@ func (a *app) canPairServer() bool {
 		return false
 	}
 	n := a.server.status.Network
-	return len(n.LANAddresses) > 0 || len(n.TailscaleAddresses) > 0 || strings.TrimSpace(n.Address) != ""
+	return len(n.LANAddresses) > 0 || len(n.TailscaleAddresses) > 0 || len(n.P2PAddresses) > 0 || strings.TrimSpace(n.Address) != ""
 }
 
 func (a *app) showDevicesSettings() {

@@ -333,7 +333,12 @@ func TestEmptyProjectFluidAnimationAndMotionModes(t *testing.T) {
 		tt.SetVibrancy(false)
 		tt.Frame()
 
-		click(t, tt, a.msg().LayoutSplitH())
+		wl := a.ensureLayout()
+		anchorID := wl.activeWindow().FocusedBlockID
+		if id := wl.splitBlockWithPercent(anchorID, "horizontal", blockKindAgentChat, 50); id == "" {
+			t.Fatal("failed to split the empty chat pane")
+		}
+		tt.Frame()
 
 		win := a.layout.activeWindow()
 		var ids []string

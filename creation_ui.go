@@ -1043,9 +1043,13 @@ func (a *app) creationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 }
 
-func (a *app) logsSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) logsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
 	tx := a.tx(c)
-	settingsHeading(c, p, tx.CatLogs(), true)
+	first := true
+	if len(firstArg) > 0 {
+		first = firstArg[0]
+	}
+	settingsHeading(c, p, tx.CatLogs(), first)
 	settingsCard(c, card, func() {
 		services := c.Services()
 		now := c.Now()
@@ -1127,9 +1131,13 @@ func (a *app) logsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	settingsFootnote(c, p, tx.LogsRetentionNote())
 }
 
-func (a *app) labsSettings(c *ui.Context, p uiPalette, card ui.Color) {
+func (a *app) labsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg ...bool) {
 	tx := a.tx(c)
-	settingsHeading(c, p, tx.ExperimentalHeading(), true)
+	first := true
+	if len(firstArg) > 0 {
+		first = firstArg[0]
+	}
+	settingsHeading(c, p, tx.ExperimentalHeading(), first)
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.ExperimentalPromptSuggestionsTitle(), tx.ExperimentalPromptSuggestionsDesc(), func() {
 			settingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &a.prefs.Developer.PromptSuggestions).
@@ -1155,6 +1163,27 @@ func (a *app) labsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					a.preferencesChanged()
 				})
 		})
+		if metalHUDSupported() && platformDesktop {
+			settingsRule(c, p)
+			settingsRow(c, p, tx.MetalHudTitle(), tx.MetalHudDesc(), func() {
+				settingsSwitchKeyed(c.Key("labs-metal-hud"), &a.prefs.Developer.MetalHUD).
+					Label(tx.MetalHudTitle()).
+					OnChange(a.metalHUDSettingChanged)
+			})
+			if a.prefs.Developer.MetalHUD {
+				settingsRule(c, p)
+				settingsRow(c, p, tx.MetalHudLayoutTitle(), "", func() {
+					a.metalHUDLayoutSeg = metalHUDLayoutSegment(a.prefs.Developer.MetalHUDLayout)
+					a.keyedSegmented(c, "labs-hud-layout", &a.metalHUDLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
+						Label(tx.MetalHudLayoutTitle()).
+						MinWidth(176).
+						OnChange(func() {
+							a.prefs.Developer.MetalHUDLayout = metalHUDLayoutFromSegment(a.metalHUDLayoutSeg)
+							a.preferencesChanged()
+						})
+				})
+			}
+		}
 	})
 	if st := a.currentCodexBinaryState(); st.Installed && strings.TrimSpace(st.InstalledVersion) != "" {
 		if sv := agentsvc.ParseCodexServerVersion("", st.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
@@ -1534,7 +1563,7 @@ func (a *app) creationWorkshopSubpage(c *ui.Context, p uiPalette, card ui.Color)
 					ui.Column(c.Key("timeline-ver-items-list-"+v.ID)).FillWidth().Gap(4).Padding(6, 8).Radius(7).
 						Background(t.Text.Alpha(0.035)).Border(0.5, p.Border.Alpha(0.5)).MinWidth(0).Children(func() {
 						for _, item := range v.Items {
-							ui.Row(c.Key("timeline-ver-item-"+v.ID+"-"+item.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Row(c.Key("timeline-ver-item-" + v.ID + "-" + item.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, "• "+item.Title).FontSize(11.5).TextColor(p.Text).SingleLine().Ellipsis("…")
 							})
 						}

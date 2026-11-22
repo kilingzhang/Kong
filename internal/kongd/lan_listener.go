@@ -176,7 +176,7 @@ func (s *Server) authorizeDirectRequest(r *http.Request) (Principal, error) {
 		if wErr == nil {
 			return p, nil
 		}
-		if r.URL.Path == "/api/pair/exchange" {
+		if r.URL.Path == "/api/pair/exchange" || r.URL.Path == "/api/icloud/exchange" {
 			return Principal{
 				Kind:       "anonymous",
 				Admission:  AdmissionAnonymous,

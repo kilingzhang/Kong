@@ -144,8 +144,8 @@ func TestSidebarDrawerHeaderAlignmentAndSymmetry(t *testing.T) {
 			if !ok {
 				t.Fatalf("missing footer appearance button")
 			}
-			// Drawer bottom padding, sidebar section gap, and footer inset.
-			const wantGap = 15.25
+			// Drawer bottom padding (1), sidebar section gap (2), and footer inset (5 + 0.25 border).
+			const wantGap = 8.0
 			settledToFooter := footerBtn.Bounds.Y - (settledHdr.Bounds.Y + settledHdr.Bounds.H)
 			t.Logf("%s spacing: settled->footer=%.2f", cfg.name, settledToFooter)
 			if math.Abs(float64(settledToFooter-wantGap)) > 0.6 {
@@ -155,47 +155,38 @@ func TestSidebarDrawerHeaderAlignmentAndSymmetry(t *testing.T) {
 			// 2. Measure every element's vertical center inside the settled header.
 			sc := float64(cfg.scale)
 			segs := measureHorizontalInkSegments(img, settledHdr.Bounds, cfg.scale)
-			if len(segs) < 4 {
-				t.Fatalf("%s settled header expected >=4 ink segments (chevron, icon, label, count), got %d: %+v", cfg.name, len(segs), segs)
+			if len(segs) < 3 {
+				t.Fatalf("%s settled header expected >=3 ink segments (label, count, chevron), got %d: %+v", cfg.name, len(segs), segs)
 			}
 			rowMid := (float64(settledHdr.Bounds.Y) + float64(settledHdr.Bounds.H)/2) * sc
-			chev := segs[0]
-			icon := segs[1]
-			count := segs[len(segs)-1]
+			count := segs[len(segs)-2]
+			chev := segs[len(segs)-1]
 			// Label may span multiple glyph clusters if characters have wide gaps (e.g. CJK).
-			lblMinY, lblMaxY := segs[2].y0, segs[2].y1
-			for _, s := range segs[2 : len(segs)-1] {
+			lblMinY, lblMaxY := segs[0].y0, segs[0].y1
+			for _, s := range segs[:len(segs)-2] {
 				lblMinY = min(lblMinY, s.y0)
 				lblMaxY = max(lblMaxY, s.y1)
 			}
 			lblCy := float64(lblMinY+lblMaxY) / 2.0
-			t.Logf("%s settled rowMid=%.1f px | chev=[%d..%d] cy=%.1f | icon=[%d..%d] cy=%.1f | lbl=[%d..%d] cy=%.1f | cnt=[%d..%d] cy=%.1f",
+			t.Logf("%s settled rowMid=%.1f px | lbl=[%d..%d] cy=%.1f | cnt=[%d..%d] cy=%.1f | chev=[%d..%d] cy=%.1f",
 				cfg.name, rowMid,
-				chev.y0, chev.y1, chev.cy,
-				icon.y0, icon.y1, icon.cy,
 				lblMinY, lblMaxY, lblCy,
 				count.y0, count.y1, count.cy,
+				chev.y0, chev.y1, chev.cy,
 			)
 			maxDrift := 1.25 * sc // within 1.25 DIP of row midline
 			for _, item := range []struct {
 				label string
 				cy    float64
 			}{
-				{"chevron", chev.cy},
-				{"icon", icon.cy},
 				{"label", lblCy},
 				{"count", count.cy},
+				{"chevron", chev.cy},
 			} {
 				if math.Abs(item.cy-rowMid) > maxDrift {
 					t.Fatalf("%s settled %s center %.1f px deviates from row midline %.1f px by %.1f px (want <= %.1f)",
 						cfg.name, item.label, item.cy, rowMid, math.Abs(item.cy-rowMid), maxDrift)
 				}
-			}
-			// Chevron must stay visually smaller than the leading section icon.
-			chevH := chev.y1 - chev.y0 + 1
-			iconH := icon.y1 - icon.y0 + 1
-			if chevH >= iconH {
-				t.Fatalf("%s settled chevron height %d px should be smaller than section icon height %d px", cfg.name, chevH, iconH)
 			}
 
 			// 3. Expanding settled drawer rotates chevron cleanly without throwing off header center.

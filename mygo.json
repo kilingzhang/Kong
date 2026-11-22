@@ -1,7 +1,7 @@
 {
   "name": "Kong",
   "identifier": "app.kong",
-  "version": "0.2.9",
+  "version": "0.2.20",
   "out": "build",
   "urlSchemes": [
     "kong"
@@ -21,19 +21,31 @@
     "icon": "script/icons/AppIcon.car",
     "infoPlist": {
       "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",
-      "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes."
+      "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes.",
+      "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
+      "NSBonjourServices": [
+        "_kong._tcp"
+      ]
     }
   },
   "ios": {
+    "minimumSystemVersion": "17.5",
     "team": "SD58V5WA54",
     "distribution": "app-store",
     "provisioningProfile": "Kong TestFlight",
-    "buildNumber": "6",
+    "buildNumber": "17",
     "infoPlist": {
-      "CFBundleShortVersionString": "0.2.9",
+      "CFBundleShortVersionString": "0.2.20",
       "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",
       "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes.",
-      "NSPhotoLibraryUsageDescription": "Kong uses your photo library to attach images to coding sessions."
+      "NSPhotoLibraryUsageDescription": "Kong uses your photo library to attach images to coding sessions.",
+      "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
+      "NSBonjourServices": [
+        "_kong._tcp"
+      ],
+      "UIBackgroundModes": [
+        "audio"
+      ]
     }
   },
   "android": {

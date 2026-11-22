@@ -49,6 +49,7 @@ type localTerminalService interface {
 
 type terminalRuntime struct {
 	mu       sync.Mutex
+	cwdMu    sync.Mutex
 	localSvc localTerminalService
 	sessions map[string]termsvc.SessionInfo
 	views    map[string]*terminalBlockView
@@ -79,6 +80,7 @@ type terminalBlockView struct {
 	surfaceSized   bool
 	surfaceSizedAt time.Time // wall-clock time when surface first sized
 	pendingInput   string
+	pendingSubmit  bool
 	pendingStale   string
 	lastStagedCmd  string
 	lastStagedAt   time.Time
@@ -92,6 +94,7 @@ type terminalBlockView struct {
 
 	appliedStruct  terminalAppliedStructuralOpts
 	attachedRemote bool
+	touchBarState  terminalTouchState
 }
 
 func newTerminalRuntime() terminalRuntime {
@@ -317,11 +320,11 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 		switch anchorBlk.Kind {
 		case blockKindTerminal:
 			if v := a.term.views[anchorBlk.ID]; v != nil {
-				if dir := strings.TrimSpace(v.liveCwd(anchorBlk)); validDir(targetSID, dir) {
+				if dir := strings.TrimSpace(a.terminalLiveCwd(v, anchorBlk)); validDir(targetSID, dir) {
 					return dir, anchorBlk.ProjectID
 				}
 			}
-			if dir := strings.TrimSpace(anchorBlk.TerminalCwd); validDir(targetSID, dir) {
+			if dir := strings.TrimSpace(a.terminalBlockCwd(anchorBlk)); validDir(targetSID, dir) {
 				return dir, anchorBlk.ProjectID
 			}
 			if anchorBlk.ProjectID != "" {
@@ -387,24 +390,45 @@ func (a *app) activeTerminalContext(anchorBlk *UIBlock) (cwd, projectID string) 
 	return home, ""
 }
 
-func (v *terminalBlockView) liveCwd(blk *UIBlock) string {
-	if v != nil {
-		if v.term != nil {
-			if dir := strings.TrimSpace(v.term.Dir()); dir != "" {
-				return dir
-			}
-		}
-		if dir := strings.TrimSpace(v.info.Cwd); dir != "" {
-			return dir
-		}
-		if dir := strings.TrimSpace(v.info.InitialCwd); dir != "" {
+func (a *app) terminalLiveCwd(v *terminalBlockView, blk *UIBlock) string {
+	var term *paneTerminal
+	var info termsvc.SessionInfo
+	if a != nil && v != nil {
+		a.term.mu.Lock()
+		term, info = v.term, v.info
+		a.term.mu.Unlock()
+	}
+	if term != nil {
+		if dir := strings.TrimSpace(term.Dir()); dir != "" {
 			return dir
 		}
 	}
-	if blk != nil {
-		return strings.TrimSpace(blk.TerminalCwd)
+	if dir := strings.TrimSpace(info.Cwd); dir != "" {
+		return dir
 	}
-	return ""
+	if dir := strings.TrimSpace(info.InitialCwd); dir != "" {
+		return dir
+	}
+	return strings.TrimSpace(a.terminalBlockCwd(blk))
+}
+
+func (a *app) terminalBlockCwd(blk *UIBlock) string {
+	if blk == nil {
+		return ""
+	}
+	a.term.cwdMu.Lock()
+	cwd := blk.TerminalCwd
+	a.term.cwdMu.Unlock()
+	return cwd
+}
+
+func (a *app) setTerminalBlockCwd(blk *UIBlock, cwd string) {
+	if blk == nil {
+		return
+	}
+	a.term.cwdMu.Lock()
+	blk.TerminalCwd = cwd
+	a.term.cwdMu.Unlock()
 }
 
 func (a *app) terminalCreateParams(cwd, projectID, agentSessionID string, command []string) termsvc.CreateParams {
@@ -446,8 +470,8 @@ func (a *app) initTerminalBlockContextDefaults(blk *UIBlock, anchorBlk *UIBlock)
 		return
 	}
 	cwd, pid := a.activeTerminalContext(anchorBlk)
-	if strings.TrimSpace(blk.TerminalCwd) == "" {
-		blk.TerminalCwd = cwd
+	if strings.TrimSpace(a.terminalBlockCwd(blk)) == "" {
+		a.setTerminalBlockCwd(blk, cwd)
 	}
 	if blk.ProjectID == "" {
 		blk.ProjectID = pid
@@ -565,7 +589,7 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 	}
 	targetSID := serverIDForBlock(blk)
 	blk.ServerID = targetSID
-	if platformDesktop && strings.TrimSpace(blk.TerminalCwd) == "" && !a.shouldUseRemoteFS(targetSID) {
+	if platformDesktop && strings.TrimSpace(a.terminalBlockCwd(blk)) == "" && !a.shouldUseRemoteFS(targetSID) {
 		a.initTerminalBlockDefaults(blk, nil)
 		targetSID = serverIDForBlock(blk)
 	}
@@ -596,7 +620,7 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 		a.term.mu.Lock()
 		v.terminalID = blk.TerminalID
 		a.term.mu.Unlock()
-		params := a.terminalCreateParamsForServer(targetSID, blk.TerminalCwd, blk.ProjectID, blk.AgentSessionID, blk.TerminalCommand)
+		params := a.terminalCreateParamsForServer(targetSID, a.terminalBlockCwd(blk), blk.ProjectID, blk.AgentSessionID, blk.TerminalCommand)
 		params.ID = existingRawID
 		blockID := blk.ID
 
@@ -668,7 +692,7 @@ func (a *app) attachTerminalClient(blk *UIBlock, v *terminalBlockView) {
 		}
 	}
 	if blk.TerminalID == "" {
-		info, err = svc.Create(a.terminalCreateParams(blk.TerminalCwd, blk.ProjectID, blk.AgentSessionID, blk.TerminalCommand))
+		info, err = svc.Create(a.terminalCreateParams(a.terminalBlockCwd(blk), blk.ProjectID, blk.AgentSessionID, blk.TerminalCommand))
 		if err != nil {
 			v.attaching = false
 			v.errMsg = err.Error()
@@ -720,7 +744,7 @@ func (a *app) bindTerminalConn(blockID string, gen uint64, conn *termsvc.StreamC
 	}
 	blk.TerminalID = info.ID
 	if strings.TrimSpace(info.Cwd) != "" {
-		blk.TerminalCwd = info.Cwd
+		a.setTerminalBlockCwd(blk, info.Cwd)
 	}
 	if info.ProjectID != "" {
 		blk.ProjectID = info.ProjectID
@@ -879,7 +903,7 @@ func (a *app) restartTerminalBlock(blockID string) {
 	v.surfaceSized = false
 
 	targetSID := serverIDForBlock(blk)
-	cwd := v.liveCwd(blk)
+	cwd := a.terminalLiveCwd(v, blk)
 	if cwd == "" {
 		cwd, _ = a.activeTerminalContext(blk)
 	}
@@ -949,10 +973,10 @@ func (a *app) openTerminalLink(blockID, link string) bool {
 	v := a.term.views[blockID]
 	baseDir := ""
 	if v != nil {
-		baseDir = v.liveCwd(blk)
+		baseDir = a.terminalLiveCwd(v, blk)
 	}
 	if baseDir == "" && blk != nil {
-		baseDir = blk.TerminalCwd
+		baseDir = a.terminalBlockCwd(blk)
 	}
 	target, ok := parseFilePreviewTarget(link, baseDir)
 	if !ok {
@@ -1003,7 +1027,7 @@ func (a *app) applyTerminalMeta(blockID string, info termsvc.SessionInfo) {
 	}
 	a.term.mu.Unlock()
 	if blk, _, _ := a.findTerminalBlock(blockID); blk != nil && strings.TrimSpace(info.Cwd) != "" {
-		blk.TerminalCwd = info.Cwd
+		a.setTerminalBlockCwd(blk, info.Cwd)
 	}
 	a.invalidateAllWindows()
 }
@@ -1042,7 +1066,7 @@ func (a *app) applyTerminalSessionIndex(list []termsvc.SessionInfo) {
 	a.term.mu.Unlock()
 	for _, item := range liveCwds {
 		if blk, _, _ := a.findTerminalBlock(item.blockID); blk != nil {
-			blk.TerminalCwd = item.cwd
+			a.setTerminalBlockCwd(blk, item.cwd)
 		}
 	}
 	a.invalidateAllWindows()
@@ -1171,7 +1195,7 @@ func (a *app) handleTerminalEvent(ev termsvc.Event) {
 	if ev.Kind == "cwd" && strings.TrimSpace(ev.Cwd) != "" {
 		for _, bid := range matchingBlocks {
 			if blk, _, _ := a.findTerminalBlock(bid); blk != nil {
-				blk.TerminalCwd = ev.Cwd
+				a.setTerminalBlockCwd(blk, ev.Cwd)
 			}
 		}
 	}
@@ -1355,27 +1379,43 @@ func (a *app) terminalBlockTitle(tx locales.Messages, blk *UIBlock) string {
 	if blk == nil {
 		return tx.TerminalPaneTitle()
 	}
+	var term *paneTerminal
+	var info termsvc.SessionInfo
+	var hasInfo bool
+	a.term.mu.Lock()
 	if v := a.term.views[blk.ID]; v != nil {
-		if v.term != nil {
-			if title := strings.TrimSpace(v.term.Title()); title != "" {
-				return title
-			}
-		}
-		if title := strings.TrimSpace(v.info.Title); title != "" {
+		term, info, hasInfo = v.term, v.info, v.hasInfo
+	}
+	sessionInfo, hasSessionInfo := a.term.sessions[blk.TerminalID]
+	a.term.mu.Unlock()
+
+	if term != nil {
+		if title := strings.TrimSpace(term.Title()); title != "" {
 			return title
 		}
-		if cwd := formatTerminalShortCwd(v.liveCwd(blk)); cwd != "" {
-			return filepath.Base(cwd)
-		}
 	}
-	if blk.TerminalID != "" {
-		if info, ok := a.term.sessions[blk.TerminalID]; ok {
-			if title := strings.TrimSpace(info.Title); title != "" {
-				return title
+	if hasInfo {
+		if title := strings.TrimSpace(info.Title); title != "" {
+			return title
+		}
+		if cwd := formatTerminalShortCwd(a.terminalLiveCwd(nil, blk)); cwd != "" {
+			if dir := strings.TrimSpace(info.Cwd); dir != "" {
+				return filepath.Base(dir)
+			}
+			if dir := strings.TrimSpace(info.InitialCwd); dir != "" {
+				return filepath.Base(dir)
+			}
+			if base := filepath.Base(cwd); base != "" {
+				return base
 			}
 		}
 	}
-	if cwd := strings.TrimSpace(blk.TerminalCwd); cwd != "" {
+	if blk.TerminalID != "" && hasSessionInfo {
+		if title := strings.TrimSpace(sessionInfo.Title); title != "" {
+			return title
+		}
+	}
+	if cwd := strings.TrimSpace(a.terminalBlockCwd(blk)); cwd != "" {
 		return filepath.Base(cwd)
 	}
 	return tx.TerminalPaneTitle()
@@ -1432,6 +1472,9 @@ func (a *app) activeTerminalBlock() (*UIBlock, *terminalBlockView) {
 func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool) {
 	tx := a.tx(c)
 	v := a.ensureTerminalViewStruct(blk.ID)
+	a.term.mu.Lock()
+	termInfo, termHasInfo := v.info, v.hasInfo
+	a.term.mu.Unlock()
 	if v.term == nil && !v.attaching && v.errMsg == "" {
 		a.attachTerminalClient(blk, v)
 	}
@@ -1481,13 +1524,18 @@ func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 					v.pendingFocus = false
 					v.viewHandle.Focus(c)
 				}
-				if v.pendingInput != "" && !(v.hasInfo && v.info.Exited) {
+				if v.pendingInput != "" && !(termHasInfo && termInfo.Exited) {
 					waited := wallNow.Sub(v.surfaceSizedAt)
-					if waited >= 25*time.Millisecond && terminalReadyForStagedInput(v.term, v.info.Shell, v.pendingStale, waited) {
+					if waited >= 25*time.Millisecond && terminalReadyForStagedInput(v.term, termInfo.Shell, v.pendingStale, waited) {
 						staged := v.pendingInput
+						submit := v.pendingSubmit
 						v.pendingInput = ""
+						v.pendingSubmit = false
 						v.pendingStale = ""
 						v.term.Paste(staged)
+						if submit {
+							v.term.Send([]byte("\r"))
+						}
 						v.viewHandle.Focus(c)
 					} else {
 						c.After(30 * time.Millisecond)
@@ -1519,8 +1567,11 @@ func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 			}
 		})
 
-		if v.hasInfo && v.info.Exited {
-			a.renderTerminalExitedStrip(c, t, p, m, tx, blk, v)
+		if termHasInfo && termInfo.Exited {
+			a.renderTerminalExitedStrip(c, t, p, m, tx, blk, termInfo)
+		}
+		if platformDesktop && (!a.isDesktopPlatform() || a.useTouchUI(c)) && v.term != nil {
+			a.renderSimulatedMobileTerminalTouchBar(c, p, v)
 		}
 	})
 }
@@ -1624,10 +1675,10 @@ func (a *app) renderTerminalFindOverlay(c *ui.Context, p uiPalette, _ UIMetrics,
 func upChevronIcon() iconRef   { return iconRef{symbol: "chevron.up"} }
 func downChevronIcon() iconRef { return iconRef{symbol: "chevron.down"} }
 
-func (a *app) renderTerminalExitedStrip(c *ui.Context, _ *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages, blk *UIBlock, v *terminalBlockView) {
+func (a *app) renderTerminalExitedStrip(c *ui.Context, _ *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages, blk *UIBlock, info termsvc.SessionInfo) {
 	statusText := tx.TerminalExitedClean()
-	if v.info.ExitCode != 0 {
-		statusText = tx.TerminalExitedWithCode(strconv.Itoa(v.info.ExitCode))
+	if info.ExitCode != 0 {
+		statusText = tx.TerminalExitedWithCode(strconv.Itoa(info.ExitCode))
 	}
 
 	bar := ui.Row(c.Key("term-exited-"+blk.ID)).
@@ -1839,7 +1890,7 @@ func (a *app) reconcileServerSessionTerminals(list []termsvc.SessionInfo) {
 					blk.ServerID = sid
 					blk.TerminalID = info.ID
 					blk.ProjectID = info.ProjectID
-					blk.TerminalCwd = info.Cwd
+					a.setTerminalBlockCwd(blk, info.Cwd)
 					a.setAuxiliaryBlockOwner(blk, info.AgentSessionID, "")
 				}
 			}
@@ -1865,7 +1916,7 @@ func (a *app) reconcileServerSessionTerminals(list []termsvc.SessionInfo) {
 		blk.ServerID = sid
 		blk.TerminalID = info.ID
 		blk.ProjectID = info.ProjectID
-		blk.TerminalCwd = info.Cwd
+		a.setTerminalBlockCwd(blk, info.Cwd)
 		a.setAuxiliaryBlockOwner(blk, info.AgentSessionID, "")
 		st.Blocks[blk.ID] = blk
 		if st.TiledTree == nil {

@@ -126,13 +126,27 @@ func (s *Service) isSessionBusyForQueue(sessionID string, sess Session) bool {
 	if sess.Status == "running" {
 		return true
 	}
+	return s.isSessionBackendBusyForQueue(sessionID)
+}
+
+func (s *Service) isSessionBusyForDrain(sessionID string, sess Session) bool {
+	if sess.Status == "running" && !s.hasHeldTurnCompletion(sessionID) {
+		return true
+	}
+	return s.isSessionBackendBusyForQueue(sessionID)
+}
+
+func (s *Service) isSessionBackendBusyForQueue(sessionID string) bool {
 	s.runtimeMu.Lock()
 	busy := s.activeTurnBySession[sessionID] != "" || s.startingTurnBySession[sessionID] != nil
 	s.runtimeMu.Unlock()
 	if busy {
 		return true
 	}
-	return s.isTurnActive(sessionID)
+	if s.isTurnActive(sessionID) {
+		return true
+	}
+	return s.hasAntigravityBackgroundWorkForSession(sessionID, time.Now())
 }
 
 // EnqueueTurn appends a follow-up turn to sessionID's queue while a turn is running (or when
@@ -214,14 +228,12 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 	snap := cloneQueuedTurnSlice(s.queuedBySession[sessionID])
 	s.queueMu.Unlock()
 
-	// Notify active schedulers (e.g. Orchestrator execute phase) of a mid-run user follow-up outside queueMu.
-	s.NotifyUserInterjection(sessionID, opts.Prompt)
-
 	s.emitEvent(SessionEvent{
 		Type:      "queue_updated",
 		SessionID: sessionID,
 		ThreadID:  sess.ActiveNativeThreadID(),
 	})
+	s.ensureAntigravityPendingWakeupQueueWatcher(sessionID)
 	qtCopy := cloneQueuedTurn(qt)
 	return EnqueueTurnResult{
 		Session:     sess,
@@ -409,12 +421,16 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	if s.drainingBySession == nil {
 		s.drainingBySession = make(map[string]bool)
 	}
-	if s.drainingBySession[sessionID] || len(s.queuedBySession[sessionID]) == 0 {
+	if s.drainingBySession[sessionID] {
 		s.queueMu.Unlock()
 		return
 	}
-	if s.isSessionBusyForQueue(sessionID, sess) {
+	if len(s.queuedBySession[sessionID]) == 0 || s.isSessionBusyForDrain(sessionID, sess) {
+		busy := s.isSessionBusyForDrain(sessionID, sess)
 		s.queueMu.Unlock()
+		if !busy {
+			s.releaseHeldTurnCompletion(sessionID, 0, false, "", "")
+		}
 		return
 	}
 	s.drainingBySession[sessionID] = true
@@ -431,13 +447,21 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	s.queueMu.Unlock()
 
 	drainAgain := false
+	var drainErr error
 	defer func() {
 		s.queueMu.Lock()
 		delete(s.drainingBySession, sessionID)
 		s.queueMu.Unlock()
 		if drainAgain {
 			go s.drainNextQueuedTurn(sessionID)
-		} else if s.activeTurnCount() == 0 {
+			return
+		}
+		if drainErr != nil {
+			s.releaseHeldTurnCompletion(sessionID, 0, false, "error", drainErr.Error())
+		} else {
+			s.releaseHeldTurnCompletion(sessionID, 0, false, "", "")
+		}
+		if s.activeTurnCount() == 0 {
 			s.maybeRecycleDeferredDaemonAsync()
 		}
 	}()
@@ -485,6 +509,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 			}
 			return
 		}
+		drainErr = err
 		s.queueMu.Lock()
 		if s.queuedBySession == nil {
 			s.queuedBySession = make(map[string][]QueuedTurn)

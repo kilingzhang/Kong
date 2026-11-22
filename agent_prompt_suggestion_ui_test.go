@@ -1,17 +1,22 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"image/png"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/internal/testpreview"
 )
 
@@ -54,16 +59,14 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 		Phase:            agentsvc.BinaryPhaseIdle,
 	}
 
-	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
+	tt := testpreview.NewTester(t, a.settingsView, 900, 1400)
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
-	click(t, tt, "Labs")
-	tt.Frame()
-	tt.Scroll(500, 320, 0, 800)
+	click(t, tt, "Advanced & Developer")
 	tt.Frame()
 
 	if !tt.HasText("Experimental") || !tt.HasText("Prompt suggestions") {
-		t.Fatal("expected Experimental section and Prompt suggestions row in Labs settings")
+		t.Fatal("expected Experimental section and Prompt suggestions row in Advanced & Developer settings")
 	}
 	if !tt.HasText("Current Codex CLI (0.164.0) is older than 0.165.0") {
 		t.Fatal("expected unsupported Codex version footnote for 0.164.0")
@@ -106,17 +109,17 @@ func TestPromptSuggestionExperimentalSettings(t *testing.T) {
 	click(t, tt, "Search Settings")
 	tt.Type("prompt suggestion")
 	tt.Frame()
-	if _, ok := tt.Find("Labs"); !ok {
-		t.Fatal("expected Labs category matched when searching prompt suggestion")
+	if _, ok := tt.Find("Advanced & Developer"); !ok {
+		t.Fatal("expected Advanced & Developer category matched when searching prompt suggestion")
 	}
-	if _, ok := tt.Find("Themes"); ok {
-		t.Fatal("expected Themes filtered out when searching prompt suggestion")
+	if _, ok := tt.Find("Appearance & Themes"); ok {
+		t.Fatal("expected Appearance & Themes filtered out when searching prompt suggestion")
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("输入预测")
 	tt.Frame()
-	if _, ok := tt.Find("Labs"); !ok {
-		t.Fatal("expected Labs category matched when searching 输入预测")
+	if _, ok := tt.Find("Advanced & Developer"); !ok {
+		t.Fatal("expected Advanced & Developer category matched when searching 输入预测")
 	}
 }
 
@@ -348,14 +351,14 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	a.motion = int(motionOff)
 	a.setTestAgentService(h.svc)
 
-	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
+	tt := testpreview.NewTester(t, a.settingsView, 900, 1400)
 	tt.SetDark(false)
 	tt.SetVibrancy(false)
-	click(t, tt, "Labs")
+	click(t, tt, "Advanced & Developer")
 	tt.Frame()
 
 	if !tt.HasText("Minimal streaming timeline") {
-		t.Fatalf("expected Minimal streaming timeline row in Labs settings, texts=%v", tt.Texts())
+		t.Fatalf("expected Minimal streaming timeline row in Advanced & Developer settings, texts=%v", tt.Texts())
 	}
 	sw, ok := tt.AccessByRole(ui.RoleSwitch, "Minimal streaming timeline")
 	if !ok || sw.Checked {
@@ -388,15 +391,15 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	click(t, tt, "Search Settings")
 	tt.Type("minimal stream")
 	tt.Frame()
-	if _, ok := tt.Find("Labs"); !ok {
-		t.Fatal("expected Labs category matched when searching 'minimal stream'")
+	if _, ok := tt.Find("Advanced & Developer"); !ok {
+		t.Fatal("expected Advanced & Developer category matched when searching 'minimal stream'")
 	}
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Type("极简流式")
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
-	if _, ok := tt.Find("实验室"); !ok {
-		t.Fatalf("expected 实验室 category matched when searching '极简流式', texts=%v", tt.Texts())
+	if _, ok := tt.Find("高级与开发者"); !ok {
+		t.Fatalf("expected 高级与开发者 category matched when searching '极简流式', texts=%v", tt.Texts())
 	}
 
 	a.resetAllSettings(tt.Now())
@@ -405,3 +408,154 @@ func TestMinimalStreamExperimentalSettings(t *testing.T) {
 	}
 }
 
+func promptSuggestionTestLocalServer(t *testing.T) (context.Context, *kongd.Client) {
+	t.Helper()
+	stateDir := t.TempDir()
+	cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "local.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := kongd.NewServer(cfg, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, statErr := os.Stat(cfg.SocketPath); statErr == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cl, _, err := kongd.Connect(ctx, kongd.ClientOptions{
+		Config:      cfg,
+		ClientLabel: "prompt-suggestion-ui-test",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("connect local server: %v", err)
+	}
+	t.Cleanup(func() { cl.Close(context.Background()) })
+	return ctx, cl
+}
+
+func withSynchronousExperimentalApply(t *testing.T) chan struct{} {
+	t.Helper()
+	done := make(chan struct{}, 1)
+	prev := agentExperimentalRunOnMain
+	agentExperimentalRunOnMain = func(fn func()) {
+		fn()
+		done <- struct{}{}
+	}
+	t.Cleanup(func() { agentExperimentalRunOnMain = prev })
+	return done
+}
+
+func TestPromptSuggestionConnectPullsServerState(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	ctx, cl := promptSuggestionTestLocalServer(t)
+	if _, err := cl.Call(ctx, "agent.experimental.configure", agentsvc.ExperimentalConfig{PromptSuggestions: true}, nil); err != nil {
+		t.Fatalf("configure server: %v", err)
+	}
+
+	a := newApp()
+	a.prefs.Developer.PromptSuggestions = false
+	a.server.client = cl
+	a.server.connected = true
+	done := withSynchronousExperimentalApply(t)
+
+	a.refreshAgentExperimentalStatusAsync()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for experimental status pull")
+	}
+
+	if !a.prefs.Developer.PromptSuggestions {
+		t.Fatal("expected connect to pull PromptSuggestions=true from the local server")
+	}
+	var st agentsvc.ExperimentalState
+	if _, err := cl.Call(ctx, "agent.experimental.status", nil, &st); err != nil {
+		t.Fatalf("agent.experimental.status: %v", err)
+	}
+	if !st.Config.PromptSuggestions {
+		t.Fatal("connect must not push the client's stale preference over the server")
+	}
+}
+
+func TestPromptSuggestionConnectDoesNotPushLocalPreferences(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, cl := promptSuggestionTestLocalServer(t)
+
+	prevFetch := agentExperimentalStatusFetch
+	agentExperimentalStatusFetch = func(context.Context, *kongd.Client) (agentsvc.ExperimentalState, error) {
+		return agentsvc.ExperimentalState{}, context.DeadlineExceeded
+	}
+	t.Cleanup(func() { agentExperimentalStatusFetch = prevFetch })
+
+	a := newApp()
+	a.prefs.Developer.PromptSuggestions = true
+	a.server.client = cl
+	a.server.connected = true
+
+	a.onAgentServerConnected(agentsvc.IndexSnapshot{}, false)
+	time.Sleep(250 * time.Millisecond)
+
+	var st agentsvc.ExperimentalState
+	if _, err := cl.Call(context.Background(), "agent.experimental.status", nil, &st); err != nil {
+		t.Fatalf("agent.experimental.status: %v", err)
+	}
+	if st.Config.PromptSuggestions {
+		t.Fatal("connect must not overwrite the server with the client's local preference")
+	}
+	if !a.prefs.Developer.PromptSuggestions {
+		t.Fatal("connect must not clear the local preference when the status pull fails")
+	}
+}
+
+func TestPromptSuggestionStaleStatusPullDoesNotRevertToggle(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, cl := promptSuggestionTestLocalServer(t)
+
+	a := newApp()
+	a.prefs.Developer.PromptSuggestions = false
+	a.server.client = cl
+	a.server.connected = true
+
+	release := make(chan struct{})
+	fetchStarted := make(chan struct{})
+	prevFetch := agentExperimentalStatusFetch
+	agentExperimentalStatusFetch = func(ctx context.Context, client *kongd.Client) (agentsvc.ExperimentalState, error) {
+		close(fetchStarted)
+		<-release
+		return agentsvc.ExperimentalState{Config: agentsvc.ExperimentalConfig{PromptSuggestions: false}}, nil
+	}
+	t.Cleanup(func() { agentExperimentalStatusFetch = prevFetch })
+	done := withSynchronousExperimentalApply(t)
+
+	a.refreshAgentExperimentalStatusAsync()
+	select {
+	case <-fetchStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for status fetch to start")
+	}
+
+	a.prefs.Developer.PromptSuggestions = true
+	a.syncAgentExperimentalSettings()
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for stale status response")
+	}
+
+	if !a.prefs.Developer.PromptSuggestions {
+		t.Fatal("stale status pull must not revert the user's toggle")
+	}
+}

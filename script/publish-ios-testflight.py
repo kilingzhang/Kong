@@ -283,6 +283,68 @@ def verify_distribution(app_id, group_id, build_id):
         )
 
 
+def upload_prepared(version, build_number, team, ipa, app_id, group_id):
+    label = f"iOS {version} ({build_number})"
+    receipt_path = ipa.with_suffix(".testflight.json")
+    target = dict(app=app_id, group=group_id, version=version, build=build_number, team=team)
+    if not receipt_path.is_file():
+        raise ReleaseError("Run prepare to build and verify the current IPA before upload.")
+    receipt = json.loads(receipt_path.read_text())
+    with tempfile.TemporaryDirectory(prefix="kong-upload-ipa-") as work:
+        # Upload the exact verified bytes even if another build replaces ios-arm64.
+        upload_ipa = Path(work) / ipa.name
+        shutil.copyfile(ipa, upload_ipa)
+        if receipt != dict(target, sha256=ipa_digest(upload_ipa)):
+            raise ReleaseError("The prepared IPA or TestFlight target changed. Run prepare again.")
+        print(f"==> Uploading {label} to App Store Connect", flush=True)
+        try:
+            upload = asc(
+                "builds", "upload", "--app", app_id, "--ipa", str(upload_ipa), "--platform", "IOS",
+                "--version", version, "--build-number", build_number, "--wait",
+            )
+        except ReleaseError as error:
+            raise ReleaseError(
+                f"{error} If App Store Connect accepted {label}, rerun with --resume-ios once it is visible."
+            ) from error
+    verify_upload(upload["uploadId"], version, build_number)
+    build = exact_build(app_id, version, build_number)
+    linked_upload = build["relationships"].get("buildUpload", {}).get("data") if build else None
+    if (
+        not build
+        or upload.get("buildId") != build["id"]
+        or not linked_upload
+        or upload.get("uploadId") != linked_upload["id"]
+    ):
+        raise ReleaseError(
+            f"The upload receipt did not match the App Store Connect build for {label}. "
+            "Check App Store Connect before retrying with --resume-ios."
+        )
+    return build
+
+
+def finish_build(app_id, group_id, group_name, version, build_number):
+    label = f"iOS {version} ({build_number})"
+    build = exact_build(app_id, version, build_number)
+    if not build:
+        raise ReleaseError(f"No App Store Connect build matches {label}.")
+    state = check_build_state(build, processing_ok=True)
+    if state == "PROCESSING":
+        print(f"==> Waiting for {label} to finish processing", flush=True)
+        asc("builds", "wait", "--build-id", build["id"], "--fail-on-invalid")
+        verified = exact_build(app_id, version, build_number)
+        if not verified or verified["id"] != build["id"]:
+            raise ReleaseError(f"The App Store Connect build for {label} changed while processing.")
+        build = verified
+
+    linked_upload = build["relationships"].get("buildUpload", {}).get("data")
+    if not linked_upload:
+        raise ReleaseError("The App Store Connect build has no build upload.")
+    verify_upload(linked_upload["id"], version, build_number)
+    check_build_state(build)
+    verify_distribution(app_id, group_id, build["id"])
+    print(f"==> TestFlight {label} is VALID and IN_BETA_TESTING in {group_name}", flush=True)
+
+
 def release(phase, resume):
     version, build_number, team, ipa = read_config()
     app_id = os.environ.get("KONG_ASC_APP_ID", "6836250287")
@@ -294,21 +356,13 @@ def release(phase, resume):
     build = exact_build(app_id, version, build_number)
     label = f"iOS {version} ({build_number})"
 
-    if resume:
-        if not build:
-            raise ReleaseError(f"No App Store Connect build matches {label} for --resume.")
-        state = check_build_state(build, processing_ok=True)
-        if phase == "prepare":
+    if phase == "prepare":
+        if resume:
+            if not build:
+                raise ReleaseError(f"No App Store Connect build matches {label} for --resume.")
+            state = check_build_state(build, processing_ok=True)
             print(f"==> Resuming {label} in TestFlight ({state})", flush=True)
             return
-        if state == "PROCESSING":
-            print(f"==> Waiting for {label} to finish processing", flush=True)
-            asc("builds", "wait", "--build-id", build["id"], "--fail-on-invalid")
-            verified = exact_build(app_id, version, build_number)
-            if not verified or verified["id"] != build["id"]:
-                raise ReleaseError(f"The resumed App Store Connect build for {label} changed.")
-            build = verified
-    else:
         if build:
             raise ReleaseError(
                 f"App Store Connect already has {label}. Use --resume-ios for that release "
@@ -316,63 +370,52 @@ def release(phase, resume):
             )
         receipt_path = ipa.with_suffix(".testflight.json")
         target = dict(app=app_id, group=group_id, version=version, build=build_number, team=team)
-        if phase == "prepare":
-            receipt_path.unlink(missing_ok=True)
-            print(f"==> Building App Store IPA for {label}", flush=True)
-            run("go", "tool", "mygo", "build", "-platform", "ios")
-            digest = ipa_digest(ipa)
-            verify_ipa(ipa, version, build_number, team)
-            if ipa_digest(ipa) != digest:
-                raise ReleaseError("The IPA changed during verification. Run prepare again.")
-            receipt_path.write_text(json.dumps(dict(target, sha256=digest)) + "\n")
-            print(f"==> Verified App Store IPA {os.path.relpath(ipa, ROOT)}", flush=True)
-            return
+        receipt_path.unlink(missing_ok=True)
+        print(f"==> Building App Store IPA for {label}", flush=True)
+        run("go", "tool", "mygo", "build", "-platform", "ios")
+        digest = ipa_digest(ipa)
+        verify_ipa(ipa, version, build_number, team)
+        if ipa_digest(ipa) != digest:
+            raise ReleaseError("The IPA changed during verification. Run prepare again.")
+        receipt_path.write_text(json.dumps(dict(target, sha256=digest)) + "\n")
+        print(f"==> Verified App Store IPA {os.path.relpath(ipa, ROOT)}", flush=True)
+        return
 
-        if not receipt_path.is_file():
-            raise ReleaseError("Run prepare to build and verify the current IPA before publish.")
-        receipt = json.loads(receipt_path.read_text())
-        with tempfile.TemporaryDirectory(prefix="kong-upload-ipa-") as work:
-            # Upload the exact verified bytes even if another build replaces ios-arm64.
-            upload_ipa = Path(work) / ipa.name
-            shutil.copyfile(ipa, upload_ipa)
-            if receipt != dict(target, sha256=ipa_digest(upload_ipa)):
-                raise ReleaseError("The prepared IPA or TestFlight target changed. Run prepare again.")
-            print(f"==> Uploading {label} to App Store Connect", flush=True)
-            try:
-                upload = asc(
-                    "builds", "upload", "--app", app_id, "--ipa", str(upload_ipa), "--platform", "IOS",
-                    "--version", version, "--build-number", build_number, "--wait",
-                )
-            except ReleaseError as error:
-                raise ReleaseError(
-                    f"{error} If App Store Connect accepted {label}, rerun with --resume-ios once it is visible."
-                ) from error
-        verify_upload(upload["uploadId"], version, build_number)
-        build = exact_build(app_id, version, build_number)
-        linked_upload = build["relationships"].get("buildUpload", {}).get("data") if build else None
-        if (
-            not build
-            or upload.get("buildId") != build["id"]
-            or not linked_upload
-            or upload.get("uploadId") != linked_upload["id"]
-        ):
+    if phase == "upload":
+        if resume:
+            raise ReleaseError("--resume applies to publish, not upload.")
+        if build:
             raise ReleaseError(
-                f"The upload receipt did not match the App Store Connect build for {label}. "
-                "Check App Store Connect before retrying with --resume-ios."
+                f"App Store Connect already has {label}. Use --resume-ios for that release "
+                "or increment ios.buildNumber for a new build."
             )
+        build = upload_prepared(version, build_number, team, ipa, app_id, group_id)
+        state = check_build_state(build, processing_ok=True)
+        print(f"==> Uploaded {label} to App Store Connect ({state})", flush=True)
+        return
 
-    linked_upload = build["relationships"].get("buildUpload", {}).get("data")
-    if not linked_upload:
-        raise ReleaseError("The App Store Connect build has no build upload.")
-    verify_upload(linked_upload["id"], version, build_number)
-    check_build_state(build)
-    verify_distribution(app_id, group_id, build["id"])
-    print(f"==> TestFlight {label} is VALID and IN_BETA_TESTING in {group_name}", flush=True)
+    if phase == "finish":
+        finish_build(app_id, group_id, group_name, version, build_number)
+        return
+
+    if resume:
+        if not build:
+            raise ReleaseError(f"No App Store Connect build matches {label} for --resume.")
+        finish_build(app_id, group_id, group_name, version, build_number)
+        return
+
+    if build:
+        raise ReleaseError(
+            f"App Store Connect already has {label}. Use --resume-ios for that release "
+            "or increment ios.buildNumber for a new build."
+        )
+    upload_prepared(version, build_number, team, ipa, app_id, group_id)
+    finish_build(app_id, group_id, group_name, version, build_number)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("prepare", "publish"))
+    parser.add_argument("phase", choices=("prepare", "upload", "finish", "publish"))
     parser.add_argument("--resume", action="store_true", help="Reuse the exact build already in App Store Connect.")
     args = parser.parse_args()
     try:

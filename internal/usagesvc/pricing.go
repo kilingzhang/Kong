@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -343,6 +344,7 @@ func ParseLiteLLMRateTable(raw []byte) (RateTable, error) {
 		rate       ModelRate
 		valid      bool
 		firstParty bool
+		thirdParty []ModelRate
 	}
 	candidates := make(map[string]aliasCandidate)
 	keys := make([]string, 0, len(table))
@@ -366,18 +368,90 @@ func ParseLiteLLMRateTable(raw []byte) (RateTable, error) {
 		firstParty := slash != -1 && firstPartyProviders[key[:slash]]
 		held, exists := candidates[alias]
 		if !exists || (firstParty && !held.firstParty) {
-			candidates[alias] = aliasCandidate{rate: rate, valid: true, firstParty: firstParty}
-		} else if held.valid && firstParty == held.firstParty {
-			merged, ok := mergeAliasRate(held.rate, rate)
-			candidates[alias] = aliasCandidate{rate: merged, valid: ok, firstParty: firstParty}
+			cand := aliasCandidate{rate: rate, valid: true, firstParty: firstParty}
+			if !firstParty {
+				cand.thirdParty = []ModelRate{rate}
+			}
+			candidates[alias] = cand
+		} else if firstParty == held.firstParty {
+			if !firstParty {
+				held.thirdParty = append(held.thirdParty, rate)
+			}
+			if held.valid {
+				merged, ok := mergeAliasRate(held.rate, rate)
+				held.rate = merged
+				held.valid = ok
+			}
+			candidates[alias] = held
 		}
 	}
 	for alias, cand := range candidates {
 		if cand.valid {
 			table[alias] = cand.rate
+		} else if !cand.firstParty && len(cand.thirdParty) > 0 {
+			if picked, ok := pickConsensusThirdPartyRate(cand.thirdParty); ok {
+				table[alias] = picked
+			}
 		}
 	}
 	return table, nil
+}
+
+// pickConsensusThirdPartyRate resolves a bare model alias when only third-party hosts
+// exist in LiteLLM and their listed prices differ (e.g. open-weight models like DeepSeek).
+// It prefers the most frequent positive (input, output) pair, breaking ties by median input rate.
+func pickConsensusThirdPartyRate(rates []ModelRate) (ModelRate, bool) {
+	positive := make([]ModelRate, 0, len(rates))
+	for _, r := range rates {
+		if r.InputCostPerToken > 0 && r.OutputCostPerToken > 0 {
+			positive = append(positive, r)
+		}
+	}
+	if len(positive) == 0 {
+		return ModelRate{}, false
+	}
+	type pairKey struct {
+		in  int64
+		out int64
+	}
+	counts := make(map[pairKey]int, len(positive))
+	bestCount := 0
+	for _, r := range positive {
+		k := pairKey{
+			in:  int64(math.Round(r.InputCostPerToken * 1e12)),
+			out: int64(math.Round(r.OutputCostPerToken * 1e12)),
+		}
+		counts[k]++
+		if counts[k] > bestCount {
+			bestCount = counts[k]
+		}
+	}
+	pool := positive
+	if bestCount > 1 {
+		modePool := make([]ModelRate, 0, bestCount)
+		for _, r := range positive {
+			k := pairKey{
+				in:  int64(math.Round(r.InputCostPerToken * 1e12)),
+				out: int64(math.Round(r.OutputCostPerToken * 1e12)),
+			}
+			if counts[k] == bestCount {
+				modePool = append(modePool, r)
+			}
+		}
+		if len(modePool) > 0 {
+			pool = modePool
+		}
+	}
+	sort.Slice(pool, func(i, j int) bool {
+		if pool[i].InputCostPerToken != pool[j].InputCostPerToken {
+			return pool[i].InputCostPerToken < pool[j].InputCostPerToken
+		}
+		if pool[i].OutputCostPerToken != pool[j].OutputCostPerToken {
+			return pool[i].OutputCostPerToken < pool[j].OutputCostPerToken
+		}
+		return pool[i].CacheReadCostPerToken < pool[j].CacheReadCostPerToken
+	})
+	return pool[len(pool)/2], true
 }
 
 func normalizeRateKey(model string) string {
@@ -587,6 +661,25 @@ func CacheSavingsUSD(table RateTable, rec UsageRecord, overrides RateTable) floa
 	return float64(rec.Totals.CachedInputTokens) * diff
 }
 
+// EstimateTokensCost evaluates USD cost and cache savings for aggregate token totals
+// at a representative per-call prompt size so long-context tiers apply accurately
+// without falsely triggering on cumulative multi-call token sums.
+func EstimateTokensCost(table RateTable, model string, totals TokenTotals, samplePromptTokens int64) (costUSD float64, cacheSavingsUSD float64, ok bool) {
+	rate, found := LookupRate(table, model)
+	if !found {
+		return 0, 0, false
+	}
+	activeRates := ratesAt(rate, SpeedStandard, TokenTotals{UncachedInputTokens: max(0, samplePromptTokens)})
+	costUSD = costByCategory(totals, 0, activeRates).Sum()
+	if totals.CachedInputTokens > 0 {
+		diff := activeRates.InputCostPerToken - activeRates.CacheReadCostPerToken
+		if diff > 0 {
+			cacheSavingsUSD = float64(totals.CachedInputTokens) * diff
+		}
+	}
+	return costUSD, cacheSavingsUSD, true
+}
+
 type diskRatesDocument struct {
 	FetchedAt string         `json:"fetchedAt"`
 	Source    string         `json:"source"`
@@ -671,6 +764,56 @@ func fetchLiteLLMRates(ctx context.Context, client *http.Client) ([]byte, error)
 		return rawBackup, nil
 	}
 	return nil, err
+}
+
+type cachedEffectiveRates struct {
+	path  string
+	size  int64
+	mtime int64
+	table RateTable
+}
+
+var (
+	effectiveRatesMu    sync.Mutex
+	effectiveRatesCache cachedEffectiveRates
+)
+
+// LoadEffectiveRateTable returns the merged built-in + on-disk LiteLLM rate table for stateDir,
+// cached by the disk file's size and mtime so callers can price live records at near-zero cost.
+func LoadEffectiveRateTable(stateDir string) RateTable {
+	base := builtinRates()
+	dir := strings.TrimSpace(stateDir)
+	if dir == "" {
+		return base
+	}
+	diskPath := filepath.Join(dir, ratesCacheFilename)
+	st, err := os.Stat(diskPath)
+	if err != nil {
+		return base
+	}
+	size := st.Size()
+	mtime := st.ModTime().UnixNano()
+	effectiveRatesMu.Lock()
+	if effectiveRatesCache.path == diskPath && effectiveRatesCache.size == size && effectiveRatesCache.mtime == mtime && len(effectiveRatesCache.table) > 0 {
+		tbl := effectiveRatesCache.table
+		effectiveRatesMu.Unlock()
+		return tbl
+	}
+	effectiveRatesMu.Unlock()
+
+	if diskTbl, _, _, lErr := loadRatesFromDisk(diskPath); lErr == nil && len(diskTbl) > 0 {
+		merged := mergeRateTables(base, diskTbl)
+		effectiveRatesMu.Lock()
+		effectiveRatesCache = cachedEffectiveRates{
+			path:  diskPath,
+			size:  size,
+			mtime: mtime,
+			table: merged,
+		}
+		effectiveRatesMu.Unlock()
+		return merged
+	}
+	return base
 }
 
 func saveRatesToDisk(stateDir string, rawLiteLLM []byte, fetchedAt time.Time) error {

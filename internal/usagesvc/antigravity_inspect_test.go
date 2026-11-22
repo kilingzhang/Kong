@@ -150,3 +150,64 @@ func TestScanAntigravityConversationSummaries(t *testing.T) {
 		t.Fatalf("unexpected SQLite summary: %+v", summaries[1])
 	}
 }
+
+func TestInspectAntigravityConversationBusy(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "conv-busy.db")
+
+	if busy, known := InspectAntigravityConversationBusy(filepath.Join(dir, "missing.db"), -1); busy || known {
+		t.Fatalf("missing db = (%v, %v), want (false, false)", busy, known)
+	}
+
+	plannerNoTools := testProtoBytesField(20, testProtoBytesField(1, []byte("done text")))
+	plannerWithTools := testProtoBytesField(20, append(
+		testProtoBytesField(1, []byte("")),
+		testProtoBytesField(7, testProtoBytesField(1, []byte("call_1")))...,
+	))
+
+	// 1. Background command running at idx=1 (status=2), followed by completed PLANNER_RESPONSE with 0 tool calls at idx=2 (status=3) -> IDLE.
+	execTestSQLite(t, dbPath,
+		"PRAGMA journal_mode=WAL;",
+		"CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, metadata blob, step_payload blob);",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (0, 14, 3, X'00');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (1, 132, 2, X'00');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (2, 15, 3, X'"+hex.EncodeToString(plannerNoTools)+"');",
+	)
+	if busy, known := InspectAntigravityConversationBusy(dbPath, 0); busy || !known {
+		t.Fatalf("post-bg interim planner = (%v, %v), want (false, true)", busy, known)
+	}
+
+	// 2. Background task finishes -> SYSTEM_MESSAGE arrives at idx=3 -> BUSY (waiting for model wakeup).
+	execTestSQLite(t, dbPath,
+		"UPDATE steps SET status = 3 WHERE idx = 1;",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (3, 101, 3, X'00');",
+	)
+	if busy, known := InspectAntigravityConversationBusy(dbPath, 2); !busy || !known {
+		t.Fatalf("after wakeup system message = (%v, %v), want (true, true)", busy, known)
+	}
+
+	// 3. Model is actively generating PLANNER_RESPONSE (status=8 GENERATING) at idx=4 -> BUSY.
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (4, 15, 8, X'"+hex.EncodeToString(plannerNoTools)+"');",
+	)
+	if busy, known := InspectAntigravityConversationBusy(dbPath, 2); !busy || !known {
+		t.Fatalf("generating planner = (%v, %v), want (true, true)", busy, known)
+	}
+
+	// 4. Planner finishes with tool_calls (status=3) and tool step at idx=5 completes (status=3) -> still BUSY until model responds to tool output.
+	execTestSQLite(t, dbPath,
+		"UPDATE steps SET status = 3, step_payload = X'"+hex.EncodeToString(plannerWithTools)+"' WHERE idx = 4;",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (5, 132, 3, X'00');",
+	)
+	if busy, known := InspectAntigravityConversationBusy(dbPath, 2); !busy || !known {
+		t.Fatalf("after tool completion awaiting final planner = (%v, %v), want (true, true)", busy, known)
+	}
+
+	// 5. Final PLANNER_RESPONSE (status=3, 0 tool_calls) at idx=6 -> IDLE.
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (6, 15, 3, X'"+hex.EncodeToString(plannerNoTools)+"');",
+	)
+	if busy, known := InspectAntigravityConversationBusy(dbPath, 2); busy || !known {
+		t.Fatalf("final planner done = (%v, %v), want (false, true)", busy, known)
+	}
+}

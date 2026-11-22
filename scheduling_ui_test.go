@@ -248,11 +248,14 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 		t.Fatalf("expected clicking Orchestrator row to auto-open blockKindOrchestrator split pane")
 	}
 	// Clicking the active Orchestrator composer pill opens Stage 2 picker directly (no intermediate status card).
-	pillR, ok := tt.Find(a.msg().SchedOrcCapsuleLabel() + " · " + a.msg().SchedOrcPhasePlan())
+	if _, ok := tt.Find(a.msg().SchedOrcCapsuleLabel() + " · " + a.msg().SchedOrcPhasePlan()); ok {
+		t.Fatalf("expected active Orchestrator composer pill not to show live phase status")
+	}
+	pillInfo, ok := tt.AccessByRole(ui.RoleButton, a.msg().SchedOrcCapsuleLabel())
 	if !ok {
 		t.Fatalf("expected active Orchestrator pill in composer")
 	}
-	tt.ClickAt(pillR.X+pillR.W/2, pillR.Y+pillR.H/2)
+	tt.ClickAt(pillInfo.Bounds.X+pillInfo.Bounds.W/2, pillInfo.Bounds.Y+pillInfo.Bounds.H/2)
 	tt.Frame()
 	if !pv.modelPickerOpen || !pv.modelListOpen {
 		t.Fatalf("expected clicking active Orchestrator pill to open Stage 2 picker directly")
@@ -370,8 +373,44 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 
 	saveSchedulingRenderSnapshot(t, tt, "03c-orchestrator-split-en")
 
+	// Verify removed Orchestrator pane action bar buttons are absent.
+	if _, ok := tt.Find(a.msg().SchedOrcConfigureRolesAction()); ok {
+		t.Fatalf("expected Configure Roles button removed from Orchestrator pane")
+	}
+	if _, ok := tt.Find(a.msg().SchedOrcDisableAction()); ok {
+		t.Fatalf("expected Disable button removed from Orchestrator pane")
+	}
+	if _, ok := tt.Find(a.msg().SchedOrcForceReviewAction()); ok {
+		t.Fatalf("expected Force Review button removed from Orchestrator pane")
+	}
+
+	// Verify active running state shows Executing, while settled idle round after completion shows Finished (not Planning).
+	sv.status = "running"
+	sv.contentSeq++
+	tt.Frame()
+	if _, ok := tt.Find(a.msg().SchedOrcPhaseExecute()); !ok {
+		t.Fatalf("expected Executing badge while Orchestrator execute turn is running")
+	}
+
+	sv.status = "idle"
+	sv.orchestrator.Phase = "plan"
+	sv.contentSeq++
+	tt.Frame()
+	if _, ok := tt.Find(a.msg().SchedOrcPhaseFinished()); !ok {
+		t.Fatalf("expected Finished badge once Orchestrator round settles to idle")
+	}
+	if _, ok := tt.Find(a.msg().SchedOrcPhasePlan()); ok {
+		t.Fatalf("expected idle completed Orchestrator round not to display Planning badge")
+	}
+
 	a.setLanguage("zh-Hans")
 	tt.Frame()
+	if _, ok := tt.Find(a.msg().SchedOrcPhaseFinished()); !ok {
+		t.Fatalf("expected zh-Hans 已结束 badge once Orchestrator round settles to idle")
+	}
+	if _, ok := tt.Find(a.msg().SchedOrcPhasePlan()); ok {
+		t.Fatalf("expected zh-Hans idle completed Orchestrator round not to display 规划中 badge")
+	}
 	if _, ok := tt.Find(a.msg().SchedOrcPlanSection()); !ok {
 		t.Fatalf("expected Orchestrator split pane Active Plan section in zh-Hans")
 	}
@@ -405,6 +444,65 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	tt.Frame()
 	if orc := a.effectiveSessionOrchestrator(sv, sess); orc != nil && orc.Enabled {
 		t.Fatalf("expected Orchestrator disabled after triggerOrchestratorDisable")
+	}
+}
+
+func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T) {
+	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+		return protocol.Response{}, false, nil
+	})
+	_ = h
+	tt.SetSize(1080, 720)
+	a.motion = int(motionOff)
+	a.prefs.Developer.MinimalStream = true
+	a.setLanguage("zh-Hans")
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.status = "running"
+	sv.activeTurnID = "t-exec"
+	sv.orchestrator = &agentsvc.OrchestratorState{
+		Enabled:      true,
+		Phase:        "execute",
+		PlannerSlot:  agentsvc.ProfileSlotPlanner,
+		ExecutorSlot: agentsvc.ProfileSlotExecutor,
+		ActivePlan:   "1. Fix discovery",
+	}
+	sv.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
+	sv.items = []*agentRenderItem{
+		{ID: "u-1", TurnID: "t-exec", Kind: "user", Completed: true, Status: "completed", Text: "Execute the approved plan and verify your changes."},
+		{ID: "cmd-1", TurnID: "t-exec", Kind: "command", Completed: true, Status: "completed", Command: "go test ./internal/kongd"},
+		{ID: "u-steer", TurnID: "t-exec", Kind: "user", Phase: "steer", Completed: true, Status: "completed", Text: "先确认服务异常退出时的注销逻辑"},
+		{
+			ID: "se-steer", TurnID: "t-exec", Kind: "scheduler_event", Completed: true, Status: "completed",
+			SchedulerEvent: &agentsvc.SchedulerEventMeta{
+				Module: "orchestrator", EventKind: "soft_gate", ReasonCode: "user_interjection",
+				FromPhase: "execute", ToPhase: "plan_review",
+			},
+		},
+		{ID: "c-after", TurnID: "t-exec", Kind: "commentary", Phase: "commentary", Completed: true, Status: "completed", Text: "收尾当前测试后交回规划者。"},
+		{ID: "cmd-2", TurnID: "t-exec", Kind: "command", Completed: false, Status: "running", Command: "go test ./internal/kongd -run TestDiscovery"},
+	}
+	sv.contentSeq++
+	tt.Frame()
+
+	steerR, ok := tt.Find("先确认服务异常退出时的注销逻辑")
+	if !ok {
+		t.Fatalf("expected steer user bubble rendered")
+	}
+	reminderR, ok := tt.Find(a.msg().SchedOrcEventUserFollowUpTitle())
+	if !ok {
+		t.Fatalf("expected inline steer reminder card rendered in MinimalStream live mode")
+	}
+	afterR, ok := tt.Find("收尾当前测试后交回规划者。")
+	if !ok {
+		t.Fatalf("expected subsequent commentary rendered")
+	}
+	if !(steerR.Y < reminderR.Y && reminderR.Y < afterR.Y) {
+		t.Fatalf("expected reminder card directly below steer bubble and above later commentary: steerY=%.1f reminderY=%.1f afterY=%.1f", steerR.Y, reminderR.Y, afterR.Y)
+	}
+	if _, ok := tt.Find(a.msg().SchedOrcSoftGateBanner()); ok {
+		t.Fatalf("expected detached bottom soft-gate banner not to render in chat pane")
 	}
 }
 
@@ -459,7 +557,134 @@ func TestGoalUICrossEngine(t *testing.T) {
 
 	saveSchedulingRenderSnapshot(t, tt, "04-goal-banner-en")
 
+	// Completed Goal + timeline lifecycle cards via real applyAgentHydrateResult (simulating
+	// post-restart session hydration in zh-Hans & light/dark mode):
+	// verify "Active goal set..." restores cleanly to "/goal 测试下 goal", Goal milestone cards
+	// survive hydration with localized titles/previews & structured Summary/Evidence expansion,
+	// and the completed Goal status card adopts success styling.
+	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+		Session: sess,
+		Goal: &agentsvc.GoalState{
+			Status:    "completed",
+			Objective: "测试下 goal",
+			UsedTurns: 1,
+		},
+		Turns: []agentsvc.HydrateTurn{
+			{
+				TurnID:        "tg-1",
+				Status:        "completed",
+				StartedAtMs:   1050,
+				CompletedAtMs: 2500,
+				Items: []agentsvc.TurnItem{
+					{
+						ID: "g-u-1", Kind: "user", Status: "completed",
+						Text: "Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified: 测试下 goal",
+					},
+					{
+						ID: "g-ev-set", Kind: "scheduler_event", Status: "completed",
+						Text: "Goal activated", Output: "Goal (Status: active | Turns: 0): 测试下 goal",
+						SchedulerEvent: &agentsvc.SchedulerEventMeta{
+							Module:      "goal",
+							EventKind:   "goal_set",
+							Title:       "Goal activated",
+							Detail:      "Goal (Status: active | Turns: 0): 测试下 goal",
+							CreatedAtMs: 1000,
+						},
+					},
+					{ID: "g-cmd-1", Kind: "command", Status: "completed", Command: "git status --short", Output: ""},
+					{
+						ID: "g-ev-done", Kind: "scheduler_event", Status: "completed",
+						Text: "Goal completed", Output: "Summary: 已完成 goal 功能验证并确认工作区干净。\nEvidence: git status --short 退出码 0，调用 goal_complete 返回 completed。",
+						SchedulerEvent: &agentsvc.SchedulerEventMeta{
+							Module:      "goal",
+							EventKind:   "goal_completed",
+							Title:       "Goal completed",
+							Detail:      "Summary: 已完成 goal 功能验证并确认工作区干净。\nEvidence: git status --short 退出码 0，调用 goal_complete 返回 completed。",
+							CreatedAtMs: 1900,
+						},
+					},
+					{ID: "g-a-1", Kind: "assistant", Status: "completed", Text: "已完成 goal 功能测试，所有检查通过。"},
+				},
+			},
+		},
+	})
+	a.setLanguage("zh-Hans")
+	sv.contentSeq++
+	tt.Frame()
+
+	zhTx := a.msg()
+	if _, ok := tt.Find("Active goal set."); ok {
+		t.Fatalf("expected internal Goal start prompt not to leak raw English in hydrated timeline")
+	}
+	if _, ok := tt.Find("/goal 测试下 goal"); !ok {
+		t.Fatalf("expected hydrated Goal start prompt normalized back to /goal 测试下 goal")
+	}
+	if len(sv.schedulerEvents) != 2 {
+		t.Fatalf("expected hydrated schedulerEvents preserved on session view, got %d", len(sv.schedulerEvents))
+	}
+	if _, ok := tt.Find(zhTx.SchedGoalEventSetTitle()); !ok {
+		t.Fatalf("expected localized zh-Hans Goal activated card title")
+	}
+	if _, ok := tt.Find("Goal activated"); ok {
+		t.Fatalf("expected no raw English Goal activated title in zh-Hans mode")
+	}
+	if _, ok := tt.Find("Goal completed"); ok {
+		t.Fatalf("expected no raw English Goal completed title in zh-Hans mode")
+	}
+	saveSchedulingRenderSnapshot(t, tt, "04b-goal-complete-zh-dark")
+
+	// Also verify Light mode (matching default light Starlight Mist theme).
+	tt.SetDark(false)
+	a.prefs.Interface.Scheme = 1
+	tt.Frame()
+	saveSchedulingRenderSnapshot(t, tt, "04b-goal-complete-zh-light")
+
+	// Goal completed summary & evidence are merged directly into the bottom Goal card:
+	// verify the merged Summary disclosure row is present and expands Evidence in place.
+	summaryRow, ok := tt.Find(zhTx.SchedGoalEventSummaryLabel())
+	if !ok {
+		t.Fatalf("expected merged Summary disclosure row inside completed Goal card")
+	}
+	if _, ok := tt.Find(zhTx.SchedGoalEventEvidenceLabel()); ok {
+		t.Fatalf("expected Evidence collapsed by default inside merged Goal card")
+	}
+	tt.ClickAt(summaryRow.X+summaryRow.W/2, summaryRow.Y+summaryRow.H/2)
+	tt.Frame()
+	if _, ok := tt.Find(zhTx.SchedGoalEventEvidenceLabel()); !ok {
+		t.Fatalf("expected localized Evidence label after expanding merged Goal card")
+	}
+	saveSchedulingRenderSnapshot(t, tt, "04c-goal-complete-expanded-zh-light")
+
+	// Active budgeted goal in light & dark mode.
+	sv.goal = &agentsvc.GoalState{
+		Status:          "active",
+		Objective:       "优化 Goal 卡片布局并补齐阶段回归验证",
+		MaxTurns:        12,
+		UsedTurns:       5,
+		MaxTokens:       200000,
+		UsedTokens:      84000,
+		TimeUsedSeconds: 420,
+	}
+	sv.status = "running"
+	sv.contentSeq++
+	tt.Frame()
+	saveSchedulingRenderSnapshot(t, tt, "04d-goal-active-light-zh")
+
+	tt.SetDark(true)
+	a.prefs.Interface.Scheme = 2
+	tt.Frame()
+	saveSchedulingRenderSnapshot(t, tt, "04d-goal-active-dark-zh")
+
+	tt.SetDark(false)
+	a.prefs.Interface.Scheme = 0
+	sv.status = "idle"
+	a.setLanguage("en")
+	tt.Frame()
+
 	// Resume -> active, then Clear -> nil.
+	sv.goal.Status = "paused"
+	sv.contentSeq++
+	tt.Frame()
 	a.triggerAgentGoalResume("", sess.ID, sv)
 	tt.Frame()
 	if sv.goal == nil || sv.goal.Status != "active" {

@@ -2502,6 +2502,7 @@ func (s *Service) maybeBroadcastAntigravityBinaryState(st CodexBinaryState) {
 
 	if !unchanged {
 		s.onAgyBinaryStateChanged(st)
+		s.maybeBroadcastAntigravityStatus(context.Background())
 	}
 }
 

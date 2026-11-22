@@ -1034,16 +1034,18 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 				})
 			}
 
-			bodyWrap := ui.Column(c.Key("onboarding-swipe-body")).Grow(1).FillWidth().MinHeight(0)
+			bodyWrap := ui.Column(c.Key("onboarding-swipe-body-" + strconv.Itoa(step))).Grow(1).FillWidth().MinHeight(0)
 			if a.useTouchUI(c) {
 				bodyWrap.Draggable(&a.onboardingSwipeOffset, ui.DraggableOptions{
 					Axis:   ui.Horizontal,
 					Bounds: &ui.Rect{X: -140, W: 280},
 					Snap: func(pt ui.Point) ui.Point {
 						if pt.X <= -56 && step < onboardStepReady {
+							a.onboardingSwipeOffset = ui.Point{}
 							a.setOnboardingStep(step+1, c.Now())
 							a.touchHapticSelection(c)
 						} else if pt.X >= 56 && step > onboardStepWelcome {
+							a.onboardingSwipeOffset = ui.Point{}
 							a.setOnboardingStep(step-1, c.Now())
 							a.touchHapticSelection(c)
 						}
@@ -1051,6 +1053,7 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 					},
 					Animation: a.gestureDragAnim(c),
 				})
+				bodyWrap.Translate(-bodyWrap.DragOffset().X*0.72, 0)
 			} else {
 				a.onboardingSwipeOffset = ui.Point{}
 			}
@@ -1141,7 +1144,9 @@ func (a *app) renderOnboardingWelcomeStep(c *ui.Context, t *ui.Theme, p uiPalett
 		// Feature capability pills
 		ui.Row(c.Key("onboard-hero-pills")).Wrap().Justify(ui.Center).AlignItems(ui.Center).Gap(8).Padding(2, 0).Children(func() {
 			a.renderOnboardingPill(c, t, p, tones, agentSparkIcon, tx.OnboardingPillParallel())
-			a.renderOnboardingPill(c, t, p, tones, layerTiled, tx.OnboardingPillSplits())
+			if a.isDesktopPlatform() {
+				a.renderOnboardingPill(c, t, p, tones, layerTiled, tx.OnboardingPillSplits())
+			}
 			a.renderOnboardingPill(c, t, p, tones, tailnetIcon, tx.OnboardingPillRemote())
 		})
 
@@ -1229,24 +1234,26 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 			})
 		})
 
-		// 2. Material Style (Classic vs Glass)
-		matRow := ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween)
-		if vp.UsableW < 460 {
-			matRow = ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Start)
-		}
-		matRow.Children(func() {
-			ui.Text(c, tx.InterfaceStyle()).FontSize(13).TextColor(p.Text)
-			matSeg := a.segmented(c.Key("onboard-material"), &a.onboarding.materialSeg, tx.MaterialClassic(), tx.MaterialGlass()).
-				Label(tx.InterfaceStyle()).OnChange(func() {
-				a.material = 1 - a.onboarding.materialSeg
-				a.preferencesChanged()
-			})
+		// 2. Material Style (Classic vs Glass — macOS vibrancy only)
+		if a.isDesktopPlatform() {
+			matRow := ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween)
 			if vp.UsableW < 460 {
-				matSeg.FillWidth()
-			} else {
-				matSeg.MinWidth(min(196, max(160, vp.UsableW-80)))
+				matRow = ui.Column(c).FillWidth().Gap(6).AlignItems(ui.Start)
 			}
-		})
+			matRow.Children(func() {
+				ui.Text(c, tx.InterfaceStyle()).FontSize(13).TextColor(p.Text)
+				matSeg := a.segmented(c.Key("onboard-material"), &a.onboarding.materialSeg, tx.MaterialClassic(), tx.MaterialGlass()).
+					Label(tx.InterfaceStyle()).OnChange(func() {
+					a.material = 1 - a.onboarding.materialSeg
+					a.preferencesChanged()
+				})
+				if vp.UsableW < 460 {
+					matSeg.FillWidth()
+				} else {
+					matSeg.MinWidth(min(196, max(160, vp.UsableW-80)))
+				}
+			})
+		}
 
 		// 3. Animation Style (Snappy / Natural / Overdrive / Off)
 		if narrowCard {

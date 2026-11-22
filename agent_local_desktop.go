@@ -59,6 +59,12 @@ func (a *app) ensureLocalAgentSvc() localAgentService {
 				a.invalidateAllWindows()
 			})
 		},
+		OnClaudeStatusChanged: func(st agentsvc.ClaudeStatus) {
+			a.runOnCodexBinaryMain(func() {
+				a.applyClaudeStatus(localServerID, st)
+				a.invalidateAllWindows()
+			})
+		},
 		OnExternalCLIBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
 			a.runOnCodexBinaryMain(func() {
 				a.applyExternalCLIBinaryState(st)

@@ -119,6 +119,7 @@ func TestParseCodexServerVersionAndProfile(t *testing.T) {
 
 func TestV2ProtocolGateMockEndToEnd(t *testing.T) {
 	tmp := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(tmp, "claude-config"))
 	repoDir := filepath.Join(tmp, "repo")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
 		t.Fatal(err)

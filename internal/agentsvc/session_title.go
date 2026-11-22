@@ -186,6 +186,38 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 	if sess.IsCreation() {
 		return Session{}, IndexSnapshot{}, errors.New("Creation Mode sessions keep their title")
 	}
+	if sess.EffectiveEngine() == EngineClaude {
+		nextTitle, genErr := s.GenerateClaudeSessionTitle(ctx, sess, origin == titleSampleManual)
+		if genErr != nil || nextTitle == "" {
+			hist := s.loadClaudeSessionData(sess.ID)
+			for _, t := range hist.Turns {
+				for _, it := range t.Items {
+					if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {
+						nextTitle = deriveSessionTitle(StripConversationContext(it.Text, sess))
+						break
+					}
+				}
+				if nextTitle != "" {
+					break
+				}
+			}
+		}
+		if nextTitle != "" {
+			updated, snap, uErr := s.store.UpdateSession(sess.ID, func(st *Session) {
+				st.Title = nextTitle
+				st.TitleAuto = false
+				st.TitlePending = false
+			})
+			if uErr == nil {
+				s.notifyIndexChanged(snap)
+				if origin == titleSampleManual {
+					s.emitTitleEvent(TitleEvent{Kind: TitleEventSingle, SessionID: sess.ID, Status: TitleStatusUpdated})
+				}
+				return updated, snap, nil
+			}
+		}
+		return sess, s.Index(), nil
+	}
 	if sess.EffectiveEngine() == EngineAntigravity {
 		hist := s.loadAntigravitySessionData(sess.ID)
 		for _, t := range hist.Turns {
@@ -258,8 +290,14 @@ func (s *Service) regenerateSessionTitle(ctx context.Context, sessionID string, 
 // completed turn. It reports whether a sample was started (or is already running), so
 // the caller can skip the prompt suggestion sample for the same turn.
 func (s *Service) maybeGenerateSessionTitle(sess Session, threadID, turnID string) bool {
-	if sess.ID == "" || threadID == "" || turnID == "" ||
+	if sess.ID == "" || turnID == "" ||
 		sess.IsCreation() || sess.ArchivedAt != nil || !sess.TitleAuto {
+		return false
+	}
+	if sess.EffectiveEngine() == EngineClaude {
+		return s.maybeGenerateClaudeSessionTitle(sess)
+	}
+	if threadID == "" {
 		return false
 	}
 	if !s.ProtocolProfile().SupportsPromptSuggestion {
@@ -296,6 +334,73 @@ func (s *Service) maybeGenerateSessionTitle(sess Session, threadID, turnID strin
 		titleSampleAuto,
 	)
 	return started
+}
+
+func (s *Service) maybeGenerateClaudeSessionTitle(sess Session) bool {
+	s.runtimeMu.Lock()
+	if s.titleSamples[sess.ID] != nil {
+		s.runtimeMu.Unlock()
+		return true
+	}
+	if s.titleAttempts[sess.ID] >= sessionTitleMaxAttempts {
+		s.runtimeMu.Unlock()
+		return false
+	}
+	s.titleAttempts[sess.ID]++
+	s.runtimeMu.Unlock()
+
+	current, _, found := s.store.FindSession(sess.ID)
+	if !found || current.ArchivedAt != nil || !current.TitleAuto {
+		return false
+	}
+
+	reqID := fmt.Sprintf("kong-claude-title-%d", s.titleSeq.Add(1))
+	sampleCtx, cancel := context.WithTimeout(context.Background(), sessionTitleSampleTimeout)
+	entry := &inFlightTitleSample{reqID: reqID, cancel: cancel, done: make(chan struct{})}
+
+	s.runtimeMu.Lock()
+	if s.titleSamples[sess.ID] != nil {
+		s.runtimeMu.Unlock()
+		cancel()
+		return false
+	}
+	s.titleSamples[sess.ID] = entry
+	s.runtimeMu.Unlock()
+
+	if _, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+		st.TitlePending = true
+	}); err == nil {
+		s.notifyIndexChanged(snap)
+	} else {
+		s.removeSessionTitleSample(sess.ID, entry)
+		cancel()
+		return false
+	}
+
+	prevTitle := current.Title
+	go func() {
+		defer cancel()
+		title, genErr := s.GenerateClaudeSessionTitle(sampleCtx, current, false)
+		if genErr != nil || title == "" {
+			hist := s.loadClaudeSessionData(current.ID)
+			for _, t := range hist.Turns {
+				for _, it := range t.Items {
+					if it.Kind == "user" && strings.TrimSpace(it.Text) != "" {
+						title = deriveSessionTitle(StripConversationContext(it.Text, current))
+						break
+					}
+				}
+				if title != "" {
+					break
+				}
+			}
+			if title != "" {
+				genErr = nil
+			}
+		}
+		s.finishSessionTitleSample(sess.ID, entry, title, prevTitle, titleSampleAuto, genErr)
+	}()
+	return true
 }
 
 func (s *Service) startSessionTitleSample(sess Session, threadID, turnID, prompt, previousTitle string, origin titleSampleOrigin) (Session, IndexSnapshot, bool) {

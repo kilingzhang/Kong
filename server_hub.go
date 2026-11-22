@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -144,39 +143,7 @@ func isLANIPAddr(ip net.IP) bool {
 }
 
 func classifyEndpointTransport(ep string) string {
-	e := strings.ToLower(strings.TrimSpace(ep))
-	switch {
-	case strings.HasPrefix(e, "unix://"):
-		return "local"
-	case strings.HasPrefix(e, "ssh://"):
-		return "ssh"
-	case strings.HasPrefix(e, "quic://"), strings.HasPrefix(e, "p2p://"):
-		return "p2p"
-	case strings.HasPrefix(e, "tailnet://"), strings.HasPrefix(e, "tailnet-serve://"):
-		return "tailscale"
-	case strings.HasPrefix(e, "https://"), strings.HasPrefix(e, "wss://"):
-		host := endpointHostname(e)
-		if host == "ts.net" || strings.HasSuffix(host, ".ts.net") {
-			return "tailscale"
-		}
-		if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
-			if isTailscaleIPAddr(ip) {
-				return "tailscale"
-			}
-			if isLANIPAddr(ip) {
-				return "lan"
-			}
-		}
-		if strings.HasSuffix(host, ".local") {
-			return "lan"
-		}
-		return "https"
-	default:
-		if strings.Contains(e, ".ts.net") {
-			return "tailscale"
-		}
-		return "tcp"
-	}
+	return kongd.TransportForEndpoint(ep)
 }
 
 func classifyEndpointTransportWithNetwork(ep string, localNet kongd.NetworkStatus) string {
@@ -256,7 +223,7 @@ func (a *app) hostTransportKind(rec kongd.HostRecord, conn serverConnState) stri
 func isInsecureRemoteEndpoint(ep string) bool {
 	e := strings.TrimSpace(ep)
 	switch {
-	case strings.HasPrefix(e, "unix://"), strings.HasPrefix(e, "ssh://"), strings.HasPrefix(e, "https://"), strings.HasPrefix(e, "wss://"), strings.HasPrefix(e, "quic://"), strings.HasPrefix(e, "p2p://"):
+	case strings.HasPrefix(e, "unix://"), strings.HasPrefix(e, "ssh://"), strings.HasPrefix(e, "https://"), strings.HasPrefix(e, "wss://"), strings.HasPrefix(e, "p2p://"), strings.HasPrefix(e, "relay://"):
 		return false
 	case strings.HasPrefix(e, "tcp://"):
 		hostPort := strings.TrimPrefix(e, "tcp://")
@@ -286,19 +253,21 @@ func isLoopbackHost(host string) bool {
 }
 
 type endpointRouteState struct {
-	Endpoint  string
-	Transport string
-	Active    bool
-	Probing   bool
-	RTTMs     int64
-	LastErr   string
-	CheckedAt time.Time
+	Endpoint     string
+	Transport    string
+	IrohPathKind string // "direct", "relay", "mixed" when connected over Iroh P2P
+	Active       bool
+	Probing      bool
+	RTTMs        int64
+	LastErr      string
+	CheckedAt    time.Time
 }
 
 type serverConnState struct {
 	record            kongd.HostRecord
 	client            *kongd.Client
 	connecting        bool
+	connectDone       chan struct{}
 	connected         bool
 	installing        bool
 	needsInstall      bool
@@ -306,6 +275,7 @@ type serverConnState struct {
 	activeRouteIdx    int
 	routes            []endpointRouteState
 	transportKind     string
+	irohPathKind      string
 	rttMs             int64
 	pinging           bool
 	pingErr           string
@@ -313,12 +283,22 @@ type serverConnState struct {
 	agentIndex        agentsvc.IndexSnapshot
 	antigravityStatus agentsvc.AntigravityStatus
 	antigravityLoaded bool
+	claudeStatus      agentsvc.ClaudeStatus
+	claudeLoaded      bool
 	terminals         []termsvc.SessionInfo
 	lastErr           string
 	gen               uint64
 	retryAttempt      int
-	retriesExhausted  bool
+	cloudRefreshTried bool
 	stopRequested     bool
+}
+
+func (st *serverConnState) finishConnect() {
+	st.connecting = false
+	if st.connectDone != nil {
+		close(st.connectDone)
+		st.connectDone = nil
+	}
 }
 
 type cachedHostSnapshot struct {
@@ -335,6 +315,8 @@ type remoteHostsCacheFile struct {
 
 type remoteHostStore interface {
 	PutHost(context.Context, kongd.HostRecord) (kongd.HostsPutOutput, error)
+	ApplyRegistryHost(context.Context, kongd.HostRecord, bool) (kongd.HostsPutOutput, error)
+	ListHosts(context.Context) (kongd.HostsListOutput, error)
 	RemoveHost(context.Context, string, string) (kongd.HostsRemoveOutput, error)
 	PairHost(context.Context, kongd.HostsPairInput) (kongd.HostsPutOutput, error)
 	DiscoverHosts(context.Context) (kongd.HostsDiscoverOutput, error)
@@ -403,6 +385,19 @@ func (a *app) remoteConnSnapshot(serverID string) (serverConnState, bool) {
 	return cp, true
 }
 
+// displayHostLabel formats a host label for UI display by stripping any
+// redundant "kong-" prefix when a non-empty suffix remains.
+func displayHostLabel(label string) string {
+	label = strings.TrimSpace(label)
+	const prefix = "kong-"
+	if len(label) > len(prefix) && strings.EqualFold(label[:len(prefix)], prefix) {
+		if trimmed := strings.TrimSpace(label[len(prefix):]); trimmed != "" {
+			return trimmed
+		}
+	}
+	return label
+}
+
 func (a *app) serverLabel(serverID string) string {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
@@ -411,14 +406,14 @@ func (a *app) serverLabel(serverID string) string {
 	a.hub.mu.RLock()
 	defer a.hub.mu.RUnlock()
 	if st, ok := a.hub.conns[sid]; ok && st != nil && strings.TrimSpace(st.record.Label) != "" {
-		return st.record.Label
+		return displayHostLabel(st.record.Label)
 	}
 	for _, h := range a.hub.hosts {
 		if h.ID == sid && strings.TrimSpace(h.Label) != "" {
-			return h.Label
+			return displayHostLabel(h.Label)
 		}
 	}
-	return sid
+	return displayHostLabel(sid)
 }
 
 func (a *app) serverClientFor(serverID string) *kongd.Client {
@@ -592,6 +587,49 @@ func (a *app) syncRemoteHostsFromLocalServer() {
 	}()
 }
 
+func waitingForICloudCredential(rec kongd.HostRecord) bool {
+	return rec.RegistryManaged &&
+		strings.EqualFold(strings.TrimSpace(rec.Source), "icloud") &&
+		strings.TrimSpace(rec.Token) == ""
+}
+
+// isTokenFreeTailscaleServeEndpoint reports whether ep is a Tailscale Serve
+// domain endpoint on :443 where Tailscale identity admission works without a
+// paired bearer token (unlike raw Tailscale IP:directPort, LAN, P2P, or Relay).
+func isTokenFreeTailscaleServeEndpoint(ep string) bool {
+	if kongd.TransportForEndpoint(ep) != "tailscale" {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(ep))
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https", "wss":
+	default:
+		return false
+	}
+	host := strings.Trim(strings.TrimSpace(u.Hostname()), "[]")
+	if host == "" || net.ParseIP(host) != nil {
+		return false
+	}
+	port := strings.TrimSpace(u.Port())
+	return port == "" || port == "443"
+}
+
+func dialableEndpointsForHost(rec kongd.HostRecord) []string {
+	if !waitingForICloudCredential(rec) {
+		return rec.Endpoints
+	}
+	var out []string
+	for _, ep := range rec.Endpoints {
+		if isTokenFreeTailscaleServeEndpoint(ep) {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
 func (a *app) applyHostsListOutput(out kongd.HostsListOutput) {
 	localNet := a.server.status.Network
 	a.hub.mu.Lock()
@@ -605,12 +643,16 @@ func (a *app) applyHostsListOutput(out kongd.HostsListOutput) {
 	}
 
 	var toClose []*kongd.Client
+	toDisconnectRemote := make(map[string]bool)
 	for id, st := range a.hub.conns {
 		rec, exists := wanted[id]
 		if !exists || rec.Disabled {
+			if st.connected {
+				toDisconnectRemote[id] = true
+			}
 			st.gen++
 			st.stopRequested = true
-			st.connecting = false
+			st.finishConnect()
 			st.connected = false
 			if st.client != nil {
 				toClose = append(toClose, st.client)
@@ -637,32 +679,52 @@ func (a *app) applyHostsListOutput(out kongd.HostsListOutput) {
 				st.transportKind = classifyEndpointTransportWithNetwork(rec.Endpoints[0], localNet)
 			}
 			a.hub.conns[rec.ID] = st
-			if !rec.Disabled {
+			if !rec.Disabled && len(dialableEndpointsForHost(rec)) > 0 {
 				toConnect = append(toConnect, rec.ID)
 			}
 			continue
 		}
 		rawEndpointsChanged := !slices.Equal(st.record.Endpoints, rec.Endpoints)
-		endpointsChanged := rawEndpointsChanged ||
-			st.record.Token != rec.Token ||
+		credentialChanged := st.record.Token != rec.Token ||
+			st.record.RelayURL != rec.RelayURL ||
 			st.record.TLSFingerprint != rec.TLSFingerprint ||
-			st.record.SSHAgent != rec.SSHAgent
+			st.record.SSHAgent != rec.SSHAgent ||
+			st.record.RegistryAccount != rec.RegistryAccount ||
+			st.record.RegistryCredentialVersion != rec.RegistryCredentialVersion
+		endpointsChanged := rawEndpointsChanged || credentialChanged
 		wasDisabled := st.record.Disabled
 		st.record = rec
-		if rawEndpointsChanged {
-			st.routes = buildInitialRouteStates(rec.Endpoints, localNet)
-			st.activeRouteIdx = -1
-			if len(rec.Endpoints) > 0 {
-				st.transportKind = classifyEndpointTransportWithNetwork(rec.Endpoints[0], localNet)
-			} else {
-				st.transportKind = ""
+		if rawEndpointsChanged || credentialChanged {
+			if st.connected {
+				toDisconnectRemote[rec.ID] = true
+			}
+			st.gen++
+			st.finishConnect()
+			st.connected = false
+			st.activeEndpoint = ""
+			st.rttMs = 0
+			st.pinging = false
+			st.pingErr = ""
+			if st.client != nil {
+				toClose = append(toClose, st.client)
+				st.client = nil
+			}
+			if rawEndpointsChanged {
+				st.routes = buildInitialRouteStates(rec.Endpoints, localNet)
+				st.activeRouteIdx = -1
+				if len(rec.Endpoints) > 0 {
+					st.transportKind = classifyEndpointTransportWithNetwork(rec.Endpoints[0], localNet)
+				} else {
+					st.transportKind = ""
+				}
 			}
 		}
 		if wasDisabled {
 			st.retryAttempt = 0
-			st.retriesExhausted = false
+			st.cloudRefreshTried = false
 		}
-		if !rec.Disabled && !st.retriesExhausted && (endpointsChanged || wasDisabled || (!st.connected && !st.connecting)) {
+		if len(dialableEndpointsForHost(rec)) > 0 && !rec.Disabled &&
+			(endpointsChanged || wasDisabled || (!st.connected && !st.connecting)) {
 			toConnect = append(toConnect, rec.ID)
 		}
 	}
@@ -677,30 +739,73 @@ func (a *app) applyHostsListOutput(out kongd.HostsListOutput) {
 	for _, cli := range toClose {
 		go cli.Close(context.Background())
 	}
+	for sid := range toDisconnectRemote {
+		a.onRemoteHostAgentDisconnected(sid)
+		a.onRemoteHostTerminalsDisconnected(sid)
+	}
 	for _, sid := range toConnect {
 		a.connectRemoteHostAsync(sid)
 	}
+	a.reconcilePendingCloudCredentialRetry()
 	a.rebuildMergedAgentIndex()
 	a.invalidateAllWindows()
 }
 
+func isGenericClientLabel(label string) bool {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "", "kong", "kong.app", "kong desktop", "kong mobile", "icloud mesh":
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *app) localDeviceName() string {
+	a.cloudMesh.mu.Lock()
+	cached := strings.TrimSpace(a.cloudMesh.localDeviceName)
+	a.cloudMesh.mu.Unlock()
+	if !isGenericClientLabel(cached) {
+		return cached
+	}
+	if a.isDesktopPlatform() {
+		if lbl := strings.TrimSpace(a.server.status.HostLabel); !isGenericClientLabel(lbl) {
+			return lbl
+		}
+		if host, err := os.Hostname(); err == nil {
+			host = strings.TrimSpace(strings.TrimSuffix(host, ".local"))
+			if !isGenericClientLabel(host) {
+				return host
+			}
+		}
+	}
+	return ""
+}
+
 func (a *app) remoteClientLabel() string {
-	if label := strings.TrimSpace(a.prefs.Server.ClientLabel); label != "" {
+	if label := strings.TrimSpace(a.prefs.Server.ClientLabel); !isGenericClientLabel(label) {
 		return label
 	}
-	if platformDesktop {
+	if name := a.localDeviceName(); name != "" {
+		return name
+	}
+	if a.isDesktopPlatform() {
 		return "Kong Desktop"
 	}
 	return "Kong Mobile"
 }
 
 const (
-	happyEyeballsStagger     = 250 * time.Millisecond
 	directDialTimeout        = 4 * time.Second
-	p2pDialTimeout           = 12 * time.Second
+	remoteHTTPSDialTimeout   = 12 * time.Second
+	p2pDialTimeout           = kongd.IrohP2PDialTimeout
+	relayDialTimeout         = 12 * time.Second
 	sshDialTimeout           = 45 * time.Second
+	tier1DialStagger         = 250 * time.Millisecond
+	tier2DialStagger         = 1500 * time.Millisecond
+	fastLANShortCircuitRTTMs = 20
 	failbackDebounce         = 800 * time.Millisecond
-	maxRemoteHostAutoRetries = 3
+	remoteHostRetryBaseDelay = 1500 * time.Millisecond
+	remoteHostRetryMaxDelay  = 60 * time.Second
 )
 
 func buildInitialRouteStates(endpoints []string, localNet kongd.NetworkStatus) []endpointRouteState {
@@ -719,12 +824,15 @@ func buildInitialRouteStates(endpoints []string, localNet kongd.NetworkStatus) [
 }
 
 func dialTimeoutForEndpoint(ep string) time.Duration {
-	lower := strings.ToLower(strings.TrimSpace(ep))
-	switch {
-	case strings.HasPrefix(lower, "ssh://"):
+	switch kongd.TransportForEndpoint(ep) {
+	case "ssh":
 		return sshDialTimeout
-	case strings.HasPrefix(lower, "p2p://"):
+	case "p2p":
 		return p2pDialTimeout
+	case "relay":
+		return relayDialTimeout
+	case "tailscale", "https":
+		return remoteHTTPSDialTimeout
 	default:
 		return directDialTimeout
 	}
@@ -741,13 +849,16 @@ func (a *app) runHubUIUpdate(fn func()) {
 func (a *app) connectSingleEndpoint(ctx context.Context, sid string, connTag *atomic.Uint64, rec kongd.HostRecord, ep string) (*kongd.Client, kongd.BootstrapOutput, int64, error) {
 	stateDir := a.server.cfg.StateDir
 	clientLabel := a.remoteClientLabel()
-	var p2pDial func(context.Context) (kongd.P2PDialResult, error)
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ep)), "p2p://") {
-		p2pDial = func(dCtx context.Context) (kongd.P2PDialResult, error) {
-			return a.dialP2PHost(dCtx, rec, ep)
+	if (rec.RegistryManaged || strings.EqualFold(strings.TrimSpace(rec.Source), "icloud")) &&
+		(strings.TrimSpace(rec.Token) != "" || strings.TrimSpace(rec.RelayURL) != "") {
+		// Iroh p2p://<64-hex> authenticates the remote peer directly via its Ed25519 public key.
+		if irohID, _, isP2P := kongd.ParseP2PTarget(ep); !isP2P || irohID == "" {
+			if fp, ok := kongd.NormalizeTLSFingerprint(rec.TLSFingerprint); !ok || fp == "" {
+				return nil, kongd.BootstrapOutput{}, 0, fmt.Errorf("iCloud credential requires a pinned TLS fingerprint")
+			}
 		}
 	}
-	start := time.Now()
+	p2pDial := a.hostTransportDialer(rec, ep)
 	c, b, err := kongd.Connect(ctx, kongd.ClientOptions{
 		Config:          kongd.Config{StateDir: stateDir},
 		Endpoint:        ep,
@@ -762,7 +873,9 @@ func (a *app) connectSingleEndpoint(ctx context.Context, sid string, connTag *at
 		ClientKind:      "app",
 		AutoStart:       false,
 		OnFailure: func(f kongd.ClientFailure) {
-			a.recordControlFailure(sid, f)
+			if connTag.Load() != 0 {
+				a.recordControlFailure(sid, f)
+			}
 		},
 		OnEvent: func(ev kongd.SequencedEvent) {
 			tag := connTag.Load()
@@ -783,12 +896,23 @@ func (a *app) connectSingleEndpoint(ctx context.Context, sid string, connTag *at
 			})
 		},
 	})
-	rtt := max(time.Since(start).Milliseconds(), 1)
-	return c, b, rtt, err
+	if err != nil {
+		return c, b, 0, err
+	}
+	if strings.TrimSpace(rec.HostID) != "" && strings.TrimSpace(b.ServerStatus.HostID) != strings.TrimSpace(rec.HostID) {
+		c.Close(context.Background())
+		return nil, kongd.BootstrapOutput{}, 0, fmt.Errorf("host identity mismatch: wanted %s, connected to %s", rec.HostID, b.ServerStatus.HostID)
+	}
+	rtt, pingErr := measureRemotePing(ctx, c)
+	if pingErr != nil {
+		c.Close(context.Background())
+		return nil, kongd.BootstrapOutput{}, 0, pingErr
+	}
+	return c, b, max(rtt, 1), nil
 }
 
-// retryRemoteHostAsync resets bounded auto-retry exhaustion on explicit user action
-// (e.g. clicking Retry in Settings) and immediately dials the host again.
+// retryRemoteHostAsync resets retry backoff on explicit user action and
+// immediately dials the host again.
 func (a *app) retryRemoteHostAsync(serverID string) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
@@ -801,9 +925,9 @@ func (a *app) retryRemoteHostAsync(serverID string) {
 	a.hub.mu.Lock()
 	if st := a.hub.conns[sid]; st != nil {
 		st.retryAttempt = 0
-		st.retriesExhausted = false
+		st.cloudRefreshTried = false
 		st.lastErr = ""
-		if st.record.Source == "icloud" && strings.TrimSpace(st.record.Token) == "" {
+		if st.record.RegistryManaged {
 			triggerCloud = true
 		}
 	}
@@ -814,7 +938,9 @@ func (a *app) retryRemoteHostAsync(serverID string) {
 	a.connectRemoteHostAsync(sid)
 }
 
-// connectRemoteHostAsync runs a 250ms staggered Happy Eyeballs race across `record.Endpoints`.
+// connectRemoteHostAsync starts every selected route in parallel, activates the
+// first usable connection, then keeps probing in the background so a later route
+// can replace it when its Kong service RTT is lower.
 func (a *app) connectRemoteHostAsync(serverID string) {
 	sid := normalizeServerID(serverID)
 	if sid == localServerID {
@@ -823,26 +949,36 @@ func (a *app) connectRemoteHostAsync(serverID string) {
 		}
 		return
 	}
+	a.startRemoteHostConnect(sid, nil)
+}
 
+func (a *app) startRemoteHostConnect(sid string, shouldConnect func(*serverConnState) bool) {
 	localNet := a.server.status.Network
 	a.hub.mu.Lock()
 	st := a.hub.conns[sid]
-	if st == nil || st.record.Disabled || len(st.record.Endpoints) == 0 {
+	if st == nil || st.record.Disabled || len(dialableEndpointsForHost(st.record)) == 0 ||
+		a.allowQuit || (shouldConnect != nil && !shouldConnect(st)) {
 		a.hub.mu.Unlock()
 		return
 	}
+	st.finishConnect()
 	st.gen++
 	gen := st.gen
 	st.stopRequested = false
 	st.connecting = true
+	st.connectDone = make(chan struct{})
 	st.needsInstall = false
 	st.lastErr = ""
 	st.pinging = false
 	st.pingErr = ""
 	st.activeRouteIdx = -1
 	st.routes = buildInitialRouteStates(st.record.Endpoints, localNet)
-	if len(st.routes) > 0 {
-		st.routes[0].Probing = true
+	waitingKey := waitingForICloudCredential(st.record)
+	for i := range st.routes {
+		if !waitingKey || isTokenFreeTailscaleServeEndpoint(st.routes[i].Endpoint) {
+			st.routes[i].Probing = true
+			break
+		}
 	}
 	rec := st.record
 	routesSnapshot := slices.Clone(st.routes)
@@ -857,11 +993,13 @@ func (a *app) connectRemoteHostAsync(serverID string) {
 	a.invalidateAllWindows()
 
 	if len(routesSnapshot) == 0 {
+		a.hub.mu.Lock()
+		if cur := a.hub.conns[sid]; cur == st && cur.gen == gen {
+			cur.finishConnect()
+		}
+		a.hub.mu.Unlock()
 		return
 	}
-
-	var connTag atomic.Uint64
-	connTag.Store(gen)
 
 	go func() {
 		raceCtx, cancelRace := context.WithCancel(context.Background())
@@ -875,164 +1013,300 @@ func (a *app) connectRemoteHostAsync(serverID string) {
 			rttMs   int64
 			err     error
 			missing bool
+			tag     *atomic.Uint64
 		}
 
 		resCh := make(chan attemptResult, len(routesSnapshot))
-		earlyNext := make(chan struct{}, len(routesSnapshot))
 		var wg sync.WaitGroup
 
+		// Group route indices into staggered tiers (Tier 0: LAN, Tier 1: P2P/Tailscale/HTTPS, Tier 2: Relay/SSH).
+		// While an iCloud-imported host is still waiting for its bearer token, only dial
+		// token-free Tailscale Serve endpoints; token-required routes activate once the grant arrives.
+		var tierIndices [3][]int
 		for i, r := range routesSnapshot {
-			if i > 0 {
-				timer := time.NewTimer(happyEyeballsStagger)
-				select {
-				case <-raceCtx.Done():
-					timer.Stop()
-					goto collect
-				case <-earlyNext:
-					timer.Stop()
-				case <-timer.C:
-				}
+			if waitingKey && !isTokenFreeTailscaleServeEndpoint(r.Endpoint) {
+				continue
 			}
-			a.hub.mu.RLock()
-			cur := a.hub.conns[sid]
-			canceled := cur == nil || cur.gen != gen || cur.stopRequested || a.allowQuit
-			a.hub.mu.RUnlock()
-			if canceled || raceCtx.Err() != nil {
-				cancelRace()
-				return
+			tier := kongd.TransportTier(r.Transport)
+			if tier < 0 {
+				tier = 0
+			} else if tier > 2 {
+				tier = 2
 			}
-
-			wg.Add(1)
-			go func(idx int, ep string) {
-				defer wg.Done()
-				dialCtx, dialCancel := context.WithTimeout(raceCtx, dialTimeoutForEndpoint(ep))
-				defer dialCancel()
-				c, b, rtt, err := a.connectSingleEndpoint(dialCtx, sid, &connTag, rec, ep)
-				resCh <- attemptResult{
-					idx:     idx,
-					ep:      ep,
-					client:  c,
-					boot:    b,
-					rttMs:   rtt,
-					err:     err,
-					missing: remoteServerMissing(err),
-				}
-				if err != nil {
-					select {
-					case earlyNext <- struct{}{}:
-					default:
-					}
-				}
-			}(i, r.Endpoint)
+			tierIndices[tier] = append(tierIndices[tier], i)
 		}
 
-	collect:
+		var tierDone [3]chan struct{}
+		for t := range tierDone {
+			tierDone[t] = make(chan struct{})
+		}
+		var tierRemaining [3]atomic.Int32
+		for t := range tierIndices {
+			tierRemaining[t].Store(int32(len(tierIndices[t])))
+			if len(tierIndices[t]) == 0 {
+				close(tierDone[t])
+			}
+		}
+
+		launchTier := func(tier int) {
+			for _, idx := range tierIndices[tier] {
+				r := routesSnapshot[idx]
+				a.hub.mu.RLock()
+				cur := a.hub.conns[sid]
+				canceled := cur == nil || cur.gen != gen || cur.stopRequested || a.allowQuit
+				a.hub.mu.RUnlock()
+				if canceled || raceCtx.Err() != nil {
+					if tierRemaining[tier].Add(-1) == 0 {
+						close(tierDone[tier])
+					}
+					continue
+				}
+				wg.Add(1)
+				go func(routeIdx int, ep string, tierIdx int) {
+					defer wg.Done()
+					defer func() {
+						if tierRemaining[tierIdx].Add(-1) == 0 {
+							close(tierDone[tierIdx])
+						}
+					}()
+					var tag atomic.Uint64
+					dialCtx, dialCancel := context.WithTimeout(raceCtx, dialTimeoutForEndpoint(ep))
+					defer dialCancel()
+					c, b, rtt, err := a.connectSingleEndpoint(dialCtx, sid, &tag, rec, ep)
+					resCh <- attemptResult{
+						idx:     routeIdx,
+						ep:      ep,
+						client:  c,
+						boot:    b,
+						rttMs:   rtt,
+						err:     err,
+						missing: remoteServerMissing(err),
+						tag:     &tag,
+					}
+				}(idx, r.Endpoint, tier)
+			}
+		}
+
+		// Launch staggered tiers in a coordinator goroutine so the collector loop
+		// immediately activates the first winner and cancels slower tiers.
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if len(tierIndices[0]) > 0 {
+				launchTier(0)
+			}
+			if len(tierIndices[1]) > 0 {
+				if len(tierIndices[0]) > 0 {
+					timer := time.NewTimer(tier1DialStagger)
+					select {
+					case <-raceCtx.Done():
+						timer.Stop()
+						return
+					case <-tierDone[0]:
+						timer.Stop()
+					case <-timer.C:
+					}
+				}
+				if raceCtx.Err() != nil {
+					return
+				}
+				launchTier(1)
+			}
+			if len(tierIndices[2]) > 0 {
+				if len(tierIndices[0]) > 0 || len(tierIndices[1]) > 0 {
+					wait := tier2DialStagger
+					if len(tierIndices[0]) > 0 && len(tierIndices[1]) > 0 {
+						wait = tier2DialStagger - tier1DialStagger
+					}
+					timer := time.NewTimer(wait)
+					waitPrev := tierDone[1]
+					if len(tierIndices[1]) == 0 {
+						waitPrev = tierDone[0]
+					}
+					select {
+					case <-raceCtx.Done():
+						timer.Stop()
+						return
+					case <-waitPrev:
+						timer.Stop()
+					case <-timer.C:
+					}
+				}
+				if raceCtx.Err() != nil {
+					return
+				}
+				launchTier(2)
+			}
+		}()
+
 		go func() {
 			wg.Wait()
 			close(resCh)
 		}()
 
-		var winner *attemptResult
 		var missingRemoteBinary bool
-		now := time.Now()
-		for res := range resCh {
+		for resCh != nil {
+			res, ok := <-resCh
+			if !ok {
+				resCh = nil
+				continue
+			}
+			now := time.Now()
 			routesSnapshot[res.idx].Probing = false
 			routesSnapshot[res.idx].CheckedAt = now
-			if res.err == nil {
-				routesSnapshot[res.idx].RTTMs = res.rttMs
-				routesSnapshot[res.idx].LastErr = ""
-				if winner == nil {
-					cp := res
-					winner = &cp
-					cancelRace()
-				} else if res.client != nil {
-					go res.client.Close(context.Background())
+			if res.err != nil {
+				if !errors.Is(res.err, context.Canceled) {
+					routesSnapshot[res.idx].LastErr = res.err.Error()
+				}
+				if res.missing {
+					missingRemoteBinary = true
 				}
 				continue
 			}
-			if !errors.Is(res.err, context.Canceled) {
-				routesSnapshot[res.idx].LastErr = res.err.Error()
+
+			routesSnapshot[res.idx].RTTMs = res.rttMs
+			routesSnapshot[res.idx].LastErr = ""
+			cancelRace()
+			for i := range routesSnapshot {
+				routesSnapshot[i].Probing = false
+				routesSnapshot[i].Active = i == res.idx
 			}
-			if res.missing {
-				missingRemoteBinary = true
+			irohPath := ""
+			if pi, ok := res.client.IrohPathInfo(); ok {
+				irohPath = pi.PathKind
+				routesSnapshot[res.idx].IrohPathKind = irohPath
 			}
+			res.tag.Store(gen)
+			activated := make(chan bool, 1)
+			var winningTransport string
+			a.runHubUIUpdate(func() {
+				a.hub.mu.Lock()
+				cur := a.hub.conns[sid]
+				if cur == nil || cur.gen != gen || cur.stopRequested || a.allowQuit {
+					a.hub.mu.Unlock()
+					res.tag.Store(0)
+					activated <- false
+					return
+				}
+				sameEpoch := sameKongdProcessEpoch(cur.status, res.boot.ServerStatus)
+				cur.finishConnect()
+				cur.client = res.client
+				cur.connected = true
+				cur.retryAttempt = 0
+				cur.cloudRefreshTried = false
+				cur.needsInstall = false
+				cur.lastErr = ""
+				cur.activeRouteIdx = res.idx
+				cur.activeEndpoint = res.ep
+				resolvedTK := classifyConnectedTransport(res.ep, res.boot.ServerStatus)
+				if rt := res.client.ResolvedTransport(); rt == "relay" || rt == "p2p" {
+					resolvedTK = rt
+				}
+				winningTransport = resolvedTK
+				cur.transportKind = resolvedTK
+				cur.irohPathKind = irohPath
+				routesSnapshot[res.idx].Transport = resolvedTK
+				cur.routes = routesSnapshot
+				cur.rttMs = res.rttMs
+				cur.status = res.boot.ServerStatus
+				cur.agentIndex = qualifyAgentIndex(sid, res.boot.AgentIndex)
+				cur.terminals = qualifyTerminalInfos(sid, res.boot.Terminals)
+				connectedRec := cur.record
+				a.hub.mu.Unlock()
+
+				a.recordDiag("server", "connected", map[string]any{
+					"server_id": sid, "client_id": res.boot.ClientID, "instance_id": res.boot.ServerStatus.InstanceID,
+					"api_revision": res.boot.ServerStatus.APIRevision, "rtt_ms": res.rttMs, "route_idx": res.idx,
+					"transport": resolvedTK, "iroh_path": irohPath,
+				})
+				a.enrichConnectedHostMetadata(connectedRec, res.boot.ServerStatus)
+				a.refreshAntigravityStatusForServerAsync(sid)
+				a.rebuildMergedAgentIndex()
+				a.onRemoteTerminalServerConnected(sid, res.boot.Terminals)
+				a.reattachDisconnectedSessionsForServer(sid, sameEpoch)
+				if !sameEpoch {
+					a.agentAutoContinueRestartedSessions(sid)
+				}
+				a.saveRemoteHostsCacheAsync()
+				a.invalidateAllWindows()
+				activated <- true
+			})
+			if <-activated {
+				go func() {
+					for late := range resCh {
+						if late.client != nil {
+							late.client.Close(context.Background())
+						}
+					}
+				}()
+				if winningTransport == "p2p" && irohPath != "direct" {
+					a.scheduleIrohPathRefresh(sid, gen, res.client)
+				}
+				// Short-circuit: a fast Tier-0 LAN win does not waste connections probing P2P/Relay/SSH.
+				if len(rec.Endpoints) > 1 && !(kongd.TransportTier(winningTransport) == 0 && res.rttMs <= fastLANShortCircuitRTTMs) {
+					go a.probeHigherRoutesForHost(sid, gen, rec, len(rec.Endpoints))
+				}
+				return
+			}
+			go res.client.Close(context.Background())
 		}
 		for i := range routesSnapshot {
 			routesSnapshot[i].Probing = false
-			routesSnapshot[i].Active = winner != nil && i == winner.idx
+			routesSnapshot[i].Active = false
 		}
 
 		a.runHubUIUpdate(func() {
+			errSummary := summarizeRouteErrors(routesSnapshot)
 			a.hub.mu.Lock()
 			cur := a.hub.conns[sid]
 			if cur == nil || cur.gen != gen || cur.stopRequested || a.allowQuit {
 				a.hub.mu.Unlock()
-				if winner != nil && winner.client != nil {
-					go winner.client.Close(context.Background())
-				}
 				return
 			}
-			cur.connecting = false
+			cur.finishConnect()
 			cur.routes = routesSnapshot
-			if winner == nil {
-				cur.connected = false
-				cur.activeRouteIdx = -1
-				cur.needsInstall = missingRemoteBinary
-				cur.lastErr = summarizeRouteErrors(routesSnapshot)
-				cur.retryAttempt++
-				attempt := cur.retryAttempt
-				exhausted := missingRemoteBinary || attempt > maxRemoteHostAutoRetries
-				cur.retriesExhausted = exhausted
-				a.hub.mu.Unlock()
-				a.recordDiag("server", "connect_failed", map[string]any{
-					"server_id": sid, "attempt": attempt, "needs_install": missingRemoteBinary, "exhausted": exhausted,
-				})
-				if !exhausted {
-					a.scheduleRemoteHostRetry(sid, gen, attempt)
-				}
-				a.invalidateAllWindows()
-				return
+			cur.connected = false
+			cur.activeRouteIdx = -1
+			cur.needsInstall = missingRemoteBinary
+			stillWaitingKey := waitingForICloudCredential(cur.record)
+			if stillWaitingKey {
+				// Keep the calm "Waiting for iCloud key" status instead of flashing a
+				// red error banner if token-free Tailscale Serve is unavailable while
+				// the encrypted KVS grant is still in flight.
+				cur.lastErr = ""
+			} else {
+				cur.lastErr = errSummary
 			}
-
-			sameEpoch := sameKongdProcessEpoch(cur.status, winner.boot.ServerStatus)
-			cur.client = winner.client
-			cur.connected = true
-			cur.retryAttempt = 0
-			cur.retriesExhausted = false
-			cur.needsInstall = false
-			cur.lastErr = ""
-			cur.activeRouteIdx = winner.idx
-			cur.activeEndpoint = winner.ep
-			resolvedTK := classifyConnectedTransport(winner.ep, winner.boot.ServerStatus)
-			if rt := winner.client.ResolvedTransport(); rt == "relay" || rt == "p2p" {
-				resolvedTK = rt
+			cur.retryAttempt++
+			attempt := cur.retryAttempt
+			shouldRetry := !stillWaitingKey || attempt <= 2
+			triggerCloud := false
+			if cur.record.RegistryManaged && !cur.cloudRefreshTried {
+				cur.cloudRefreshTried = true
+				triggerCloud = true
 			}
-			cur.transportKind = resolvedTK
-			if winner.idx >= 0 && winner.idx < len(routesSnapshot) {
-				routesSnapshot[winner.idx].Transport = resolvedTK
-			}
-			cur.rttMs = winner.rttMs
-			cur.status = winner.boot.ServerStatus
-			cur.agentIndex = qualifyAgentIndex(sid, winner.boot.AgentIndex)
-			cur.terminals = qualifyTerminalInfos(sid, winner.boot.Terminals)
 			a.hub.mu.Unlock()
-			a.recordDiag("server", "connected", map[string]any{
-				"server_id": sid, "client_id": winner.boot.ClientID, "instance_id": winner.boot.ServerStatus.InstanceID,
-				"api_revision": winner.boot.ServerStatus.APIRevision, "rtt_ms": winner.rttMs, "route_idx": winner.idx,
+			a.recordDiag("server", "connect_failed", map[string]any{
+				"server_id": sid, "attempt": attempt, "needs_install": missingRemoteBinary,
+				"routes": len(routesSnapshot), "error": truncateDiagError(errSummary, 240),
 			})
-
-			// Persist newly learned HostID / TLSFingerprint (and new LAN routes on paired hosts) when changed.
-			a.enrichConnectedHostMetadata(rec, winner.boot.ServerStatus)
-
-			a.syncAgentSettingsToClient(winner.client)
-			a.refreshAntigravityStatusForServerAsync(sid)
-			a.rebuildMergedAgentIndex()
-			a.onRemoteTerminalServerConnected(sid, winner.boot.Terminals)
-			a.reattachDisconnectedSessionsForServer(sid, sameEpoch)
-			a.saveRemoteHostsCacheAsync()
+			if shouldRetry {
+				a.scheduleRemoteHostRetry(sid, gen, attempt)
+			}
+			if triggerCloud {
+				a.triggerCloudMeshSync()
+			}
 			a.invalidateAllWindows()
 		})
 	}()
+}
+
+func truncateDiagError(s string, maxLen int) string {
+	s = strings.TrimSpace(s)
+	if maxLen <= 0 || len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
 }
 
 func summarizeRouteErrors(routes []endpointRouteState) string {
@@ -1053,14 +1327,32 @@ func summarizeRouteErrors(routes []endpointRouteState) string {
 }
 
 func (a *app) enrichConnectedHostMetadata(rec kongd.HostRecord, st kongd.ServerStatus) {
-	if rec.Source == "declarative" {
+	if rec.Source == "declarative" || rec.RegistryManaged {
 		return
 	}
 	store := a.remoteHostStore()
 	if store == nil {
 		return
 	}
+	updated, changed := mergeConnectedHostMetadata(rec, st)
+	if !changed {
+		return
+	}
+	go func() {
+		pCtx, pCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer pCancel()
+		_, _ = store.PutHost(pCtx, updated)
+	}()
+}
+
+// mergeConnectedHostMetadata derives the record update learned from a completed
+// dial. The result never carries a label or source: both belong to the user (or
+// to the record's original discovery path), and hosts.put fills them from the
+// stored record, so a stale snapshot can never rename or re-source a host.
+func mergeConnectedHostMetadata(rec kongd.HostRecord, st kongd.ServerStatus) (kongd.HostRecord, bool) {
 	updated := rec
+	updated.Label = ""
+	updated.Source = ""
 	changed := false
 	if st.HostID != "" && strings.TrimSpace(updated.HostID) == "" {
 		updated.HostID = st.HostID
@@ -1070,9 +1362,13 @@ func (a *app) enrichConnectedHostMetadata(rec kongd.HostRecord, st kongd.ServerS
 		updated.TLSFingerprint = fp
 		changed = true
 	}
-	// Only merge advertised LAN/Tailscale endpoints automatically when the host holds a bearer token,
+	// Only merge advertised LAN/Tailscale/P2P endpoints automatically when the host holds a bearer token,
 	// avoiding unsolicited 401 probes on anonymous hosts or overriding un-tokenized Tailscale records.
 	if strings.TrimSpace(updated.Token) != "" && updated.HostID != "" {
+		if relayHint := strings.TrimSpace(st.Network.IrohRelayURL); relayHint != "" && updated.IrohRelayURL != relayHint {
+			updated.IrohRelayURL = relayHint
+			changed = true
+		}
 		var additions []string
 		for _, aEP := range st.Network.LANAddresses {
 			if aEP = strings.TrimSpace(aEP); aEP != "" && !slices.Contains(updated.Endpoints, aEP) {
@@ -1080,11 +1376,6 @@ func (a *app) enrichConnectedHostMetadata(rec kongd.HostRecord, st kongd.ServerS
 			}
 		}
 		var tailAdditions []string
-		for _, aEP := range st.Network.PublicAddresses {
-			if aEP = strings.TrimSpace(aEP); aEP != "" && !slices.Contains(updated.Endpoints, aEP) && !slices.Contains(additions, aEP) {
-				tailAdditions = append(tailAdditions, aEP)
-			}
-		}
 		for _, aEP := range st.Network.P2PAddresses {
 			if aEP = strings.TrimSpace(aEP); aEP != "" && !slices.Contains(updated.Endpoints, aEP) && !slices.Contains(additions, aEP) && !slices.Contains(tailAdditions, aEP) {
 				tailAdditions = append(tailAdditions, aEP)
@@ -1097,14 +1388,7 @@ func (a *app) enrichConnectedHostMetadata(rec kongd.HostRecord, st kongd.ServerS
 			changed = true
 		}
 	}
-	if !changed {
-		return
-	}
-	go func() {
-		pCtx, pCancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer pCancel()
-		_, _ = store.PutHost(pCtx, updated)
-	}()
+	return updated, changed
 }
 
 // notifyNetworkPathChanged debounces OS/local network transitions and triggers LAN failback probes.
@@ -1112,6 +1396,7 @@ func (a *app) notifyNetworkPathChanged() {
 	if a == nil {
 		return
 	}
+	kongd.NotifyIrohClientNetworkChanged()
 	a.hub.mu.Lock()
 	if a.hub.failbackTimer != nil {
 		a.hub.failbackTimer.Stop()
@@ -1130,7 +1415,9 @@ func (a *app) notifyNetworkPathChanged() {
 	a.hub.mu.Unlock()
 }
 
-// probePreferredRoutes checks higher-priority routes only for connected hosts running on a fallback route.
+// probePreferredRoutes compares direct transports on connected hosts (switching
+// to the lowest measured Kong service RTT) and immediately wakes disconnected
+// enabled hosts out of retry backoff after a network transition or app resume.
 func (a *app) probePreferredRoutes() {
 	if a == nil || a.allowQuit {
 		return
@@ -1142,55 +1429,194 @@ func (a *app) probePreferredRoutes() {
 		maxIdx int
 	}
 	var targets []target
-	a.hub.mu.RLock()
+	var toReconnect []string
+	a.hub.mu.Lock()
 	for sid, st := range a.hub.conns {
-		if st == nil || !st.connected || st.stopRequested || st.record.Disabled || st.activeRouteIdx <= 0 {
+		if st == nil || st.stopRequested || st.record.Disabled {
 			continue
 		}
-		targets = append(targets, target{
-			sid:    sid,
-			gen:    st.gen,
-			rec:    st.record,
-			maxIdx: min(st.activeRouteIdx, len(st.record.Endpoints)),
-		})
+		if st.connected {
+			if len(st.record.Endpoints) >= 2 {
+				targets = append(targets, target{
+					sid:    sid,
+					gen:    st.gen,
+					rec:    st.record,
+					maxIdx: len(st.record.Endpoints),
+				})
+			}
+			continue
+		}
+		if !st.connecting && len(dialableEndpointsForHost(st.record)) > 0 {
+			st.retryAttempt = 0
+			toReconnect = append(toReconnect, sid)
+		}
 	}
-	a.hub.mu.RUnlock()
+	a.hub.mu.Unlock()
 
+	for _, sid := range toReconnect {
+		a.connectRemoteHostAsync(sid)
+	}
 	for _, tgt := range targets {
 		go a.probeHigherRoutesForHost(tgt.sid, tgt.gen, tgt.rec, tgt.maxIdx)
 	}
+}
+
+// scheduleIrohPathRefresh performs a bounded 3-point observation (1.5s, 4s, 8s)
+// of live Iroh path metadata after initial connect so automatic relay->direct
+// UDP hole punch upgrades are reflected in the UI promptly. Stops immediately
+// once direct UDP is achieved or the connection changes, with zero background loops.
+func (a *app) scheduleIrohPathRefresh(sid string, gen uint64, cli *kongd.Client) {
+	if a == nil || cli == nil {
+		return
+	}
+	delays := []time.Duration{
+		1500 * time.Millisecond,
+		2500 * time.Millisecond,
+		4000 * time.Millisecond,
+	}
+	var observe func(step int)
+	observe = func(step int) {
+		if step >= len(delays) || a.allowQuit {
+			return
+		}
+		time.AfterFunc(delays[step], func() {
+			if a.allowQuit {
+				return
+			}
+			a.hub.mu.RLock()
+			cur := a.hub.conns[sid]
+			alive := cur != nil && cur.connected && cur.gen == gen && cur.client == cli
+			alreadyDirect := alive && cur.irohPathKind == "direct"
+			a.hub.mu.RUnlock()
+			if !alive || alreadyDirect {
+				return
+			}
+
+			info, ok := cli.IrohPathInfo()
+			if !ok || info.PathKind == "" {
+				observe(step + 1)
+				return
+			}
+			upgradedToDirect := false
+			a.runHubUIUpdate(func() {
+				a.hub.mu.Lock()
+				cur := a.hub.conns[sid]
+				if cur == nil || !cur.connected || cur.gen != gen || cur.client != cli {
+					a.hub.mu.Unlock()
+					return
+				}
+				changed := cur.irohPathKind != info.PathKind
+				if cur.irohPathKind != "direct" && info.PathKind == "direct" {
+					upgradedToDirect = true
+				}
+				cur.irohPathKind = info.PathKind
+				if info.RTTMs > 0 && info.PathKind == "direct" && (cur.rttMs <= 0 || info.RTTMs < cur.rttMs) {
+					cur.rttMs = info.RTTMs
+					changed = true
+				}
+				if cur.activeRouteIdx >= 0 && cur.activeRouteIdx < len(cur.routes) {
+					if cur.routes[cur.activeRouteIdx].IrohPathKind != info.PathKind {
+						cur.routes[cur.activeRouteIdx].IrohPathKind = info.PathKind
+						changed = true
+					}
+					if info.RTTMs > 0 && info.PathKind == "direct" && (cur.routes[cur.activeRouteIdx].RTTMs <= 0 || info.RTTMs < cur.routes[cur.activeRouteIdx].RTTMs) {
+						cur.routes[cur.activeRouteIdx].RTTMs = info.RTTMs
+						changed = true
+					}
+				}
+				a.hub.mu.Unlock()
+				if upgradedToDirect {
+					a.recordDiag("server", "iroh_path_upgraded", map[string]any{
+						"server_id": sid,
+						"path_kind": info.PathKind,
+						"rtt_ms":    info.RTTMs,
+					})
+				}
+				if changed {
+					a.invalidateAllWindows()
+				}
+			})
+			if info.PathKind != "direct" {
+				observe(step + 1)
+			}
+		})
+	}
+	observe(0)
 }
 
 func (a *app) probeHigherRoutesForHost(sid string, startGen uint64, rec kongd.HostRecord, maxIdx int) {
 	if maxIdx <= 0 || len(rec.Endpoints) == 0 {
 		return
 	}
-	probeCtx, cancelProbe := context.WithTimeout(context.Background(), directDialTimeout)
-	defer cancelProbe()
+
+	a.hub.mu.RLock()
+	cur := a.hub.conns[sid]
+	if cur == nil || !cur.connected || cur.gen != startGen || cur.stopRequested || a.allowQuit {
+		a.hub.mu.RUnlock()
+		return
+	}
+	activeIdx := cur.activeRouteIdx
+	activeClient := cur.client
+	activeTransport := cur.transportKind
+	activeTier := kongd.TransportTier(activeTransport)
+	a.hub.mu.RUnlock()
+
+	// Measure the existing active connection directly (zero duplicate dial!)
+	var activeRTT int64
+	activeRTTOK := false
+	if activeClient != nil {
+		pCtx, pCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if rtt, pErr := measureRemotePing(pCtx, activeClient); pErr == nil && rtt > 0 {
+			activeRTT = max(rtt, 1)
+			activeRTTOK = true
+		}
+		pCancel()
+	}
 
 	type candidateResult struct {
-		idx    int
-		ep     string
-		client *kongd.Client
-		boot   kongd.BootstrapOutput
-		rttMs  int64
-		tag    *atomic.Uint64
-		err    error
+		idx      int
+		ep       string
+		client   *kongd.Client
+		boot     kongd.BootstrapOutput
+		rttMs    int64
+		irohPath string
+		tag      *atomic.Uint64
+		err      error
 	}
 	resCh := make(chan candidateResult, maxIdx)
 	var wg sync.WaitGroup
+	waitingKey := waitingForICloudCredential(rec)
 	for i := 0; i < maxIdx && i < len(rec.Endpoints); i++ {
+		if i == activeIdx {
+			continue
+		}
 		ep := strings.TrimSpace(rec.Endpoints[i])
-		lowerEP := strings.ToLower(ep)
-		if ep == "" || strings.HasPrefix(lowerEP, "ssh://") || strings.HasPrefix(lowerEP, "p2p://") {
+		if ep == "" {
+			continue
+		}
+		if waitingKey && !isTokenFreeTailscaleServeEndpoint(ep) {
+			continue
+		}
+		candTier := kongd.TransportTier(kongd.TransportForEndpoint(ep))
+		// Never waste dials on strictly lower-priority tiers (e.g. Relay/SSH) when
+		// already connected on a healthy Tier-0/Tier-1 route.
+		if activeRTTOK && candTier > activeTier && activeRTT <= 150 {
 			continue
 		}
 		wg.Add(1)
 		go func(idx int, endpoint string) {
 			defer wg.Done()
 			var tag atomic.Uint64
+			probeCtx, cancelProbe := context.WithTimeout(context.Background(), dialTimeoutForEndpoint(endpoint))
+			defer cancelProbe()
 			c, b, rtt, err := a.connectSingleEndpoint(probeCtx, sid, &tag, rec, endpoint)
-			resCh <- candidateResult{idx: idx, ep: endpoint, client: c, boot: b, rttMs: rtt, tag: &tag, err: err}
+			irohPath := ""
+			if err == nil && c != nil {
+				if pi, ok := c.IrohPathInfo(); ok {
+					irohPath = pi.PathKind
+				}
+			}
+			resCh <- candidateResult{idx: idx, ep: endpoint, client: c, boot: b, rttMs: rtt, irohPath: irohPath, tag: &tag, err: err}
 		}(i, ep)
 	}
 	go func() {
@@ -1199,52 +1625,102 @@ func (a *app) probeHigherRoutesForHost(sid string, startGen uint64, rec kongd.Ho
 	}()
 
 	var best *candidateResult
+	results := make(map[int]candidateResult, maxIdx)
 	for res := range resCh {
+		results[res.idx] = res
 		if res.err != nil {
 			continue
 		}
-		if best == nil || res.idx < best.idx {
+		if best == nil || res.rttMs < best.rttMs {
 			if best != nil && best.client != nil {
 				go best.client.Close(context.Background())
 			}
 			cp := res
 			best = &cp
-			if best.idx == 0 {
-				cancelProbe()
-			}
 		} else if res.client != nil {
 			go res.client.Close(context.Background())
 		}
 	}
-	if best == nil || best.client == nil {
-		return
-	}
+	now := time.Now()
 
 	a.runHubUIUpdate(func() {
 		a.hub.mu.Lock()
 		cur := a.hub.conns[sid]
-		if cur == nil || !cur.connected || cur.gen != startGen || cur.stopRequested || cur.activeRouteIdx <= best.idx || a.allowQuit {
+		if cur == nil || !cur.connected || cur.gen != startGen || cur.stopRequested || a.allowQuit {
+			a.hub.mu.Unlock()
+			if best != nil && best.client != nil {
+				go best.client.Close(context.Background())
+			}
+			return
+		}
+		if activeRTTOK {
+			cur.rttMs = activeRTT
+			if cur.activeRouteIdx >= 0 && cur.activeRouteIdx < len(cur.routes) {
+				cur.routes[cur.activeRouteIdx].RTTMs = activeRTT
+				cur.routes[cur.activeRouteIdx].CheckedAt = now
+			}
+		}
+		for idx, result := range results {
+			if idx < 0 || idx >= len(cur.routes) {
+				continue
+			}
+			cur.routes[idx].Probing = false
+			cur.routes[idx].CheckedAt = now
+			if result.err != nil {
+				cur.routes[idx].LastErr = result.err.Error()
+				continue
+			}
+			cur.routes[idx].RTTMs = result.rttMs
+			cur.routes[idx].IrohPathKind = result.irohPath
+			cur.routes[idx].LastErr = ""
+		}
+		if best == nil || best.client == nil {
+			a.hub.mu.Unlock()
+			if best != nil {
+				go best.client.Close(context.Background())
+			}
+			a.invalidateAllWindows()
+			return
+		}
+		if cur.activeRouteIdx == best.idx {
+			cur.rttMs = best.rttMs
 			a.hub.mu.Unlock()
 			go best.client.Close(context.Background())
+			a.invalidateAllWindows()
+			return
+		}
+		if activeRTTOK && best.rttMs >= activeRTT {
+			a.hub.mu.Unlock()
+			go best.client.Close(context.Background())
+			a.invalidateAllWindows()
 			return
 		}
 		oldClient := cur.client
+		sameEpoch := sameKongdProcessEpoch(cur.status, best.boot.ServerStatus)
 		cur.gen++
 		newGen := cur.gen
 		best.tag.Store(newGen)
 		cur.client = best.client
 		cur.activeRouteIdx = best.idx
 		cur.activeEndpoint = best.ep
-		cur.transportKind = classifyConnectedTransport(best.ep, best.boot.ServerStatus)
+		resolvedTK := classifyConnectedTransport(best.ep, best.boot.ServerStatus)
+		if rt := best.client.ResolvedTransport(); rt == "relay" || rt == "p2p" {
+			resolvedTK = rt
+		}
+		cur.transportKind = resolvedTK
+		cur.irohPathKind = best.irohPath
 		cur.rttMs = best.rttMs
 		cur.status = best.boot.ServerStatus
-		now := time.Now()
+		cur.agentIndex = qualifyAgentIndex(sid, best.boot.AgentIndex)
+		cur.terminals = qualifyTerminalInfos(sid, best.boot.Terminals)
 		for i := range cur.routes {
 			cur.routes[i].Active = i == best.idx
 			if i == best.idx {
 				cur.routes[i].RTTMs = best.rttMs
+				cur.routes[i].IrohPathKind = best.irohPath
 				cur.routes[i].LastErr = ""
 				cur.routes[i].CheckedAt = now
+				cur.routes[i].Transport = resolvedTK
 			}
 		}
 		a.hub.mu.Unlock()
@@ -1252,9 +1728,19 @@ func (a *app) probeHigherRoutesForHost(sid string, startGen uint64, rec kongd.Ho
 		if oldClient != nil {
 			go oldClient.Close(context.Background())
 		}
+		if resolvedTK == "p2p" && best.irohPath != "direct" {
+			a.scheduleIrohPathRefresh(sid, newGen, best.client)
+		}
 		a.recordDiag("server", "route_failback", map[string]any{
 			"server_id": sid, "route_idx": best.idx, "rtt_ms": best.rttMs,
 		})
+		a.rebuildMergedAgentIndex()
+		a.onRemoteTerminalServerConnected(sid, best.boot.Terminals)
+		a.reattachDisconnectedSessionsForServer(sid, sameEpoch)
+		if !sameEpoch {
+			a.agentAutoContinueRestartedSessions(sid)
+		}
+		a.saveRemoteHostsCacheAsync()
 		a.invalidateAllWindows()
 	})
 }
@@ -1281,50 +1767,11 @@ func (a *app) pingSingleEndpointAsync(serverID string, routeIdx int) {
 		timeout := dialTimeoutForEndpoint(ep)
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		start := time.Now()
-		var probeErr error
-		lowerEP := strings.ToLower(ep)
-		if strings.HasPrefix(lowerEP, "ssh://") || strings.HasPrefix(lowerEP, "quic://") || strings.HasPrefix(lowerEP, "p2p://") {
-			var tag atomic.Uint64
-			c, _, _, err := a.connectSingleEndpoint(ctx, sid, &tag, rec, ep)
-			probeErr = err
-			if c != nil {
-				go c.Close(context.Background())
-			}
-		} else {
-			hc, baseURL, err := kongd.HTTPClientForOptions(kongd.ClientOptions{
-				Config:         kongd.Config{StateDir: a.server.cfg.StateDir},
-				Endpoint:       ep,
-				HostLabel:      rec.Label,
-				TLSFingerprint: rec.TLSFingerprint,
-				BearerToken:    rec.Token,
-			}, timeout)
-			if err != nil {
-				probeErr = err
-			} else {
-				if tr, ok := hc.Transport.(*http.Transport); ok && tr != nil {
-					defer tr.CloseIdleConnections()
-				}
-				req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/api/status", nil)
-				if reqErr != nil {
-					probeErr = reqErr
-				} else {
-					if rec.Token != "" {
-						req.Header.Set("Authorization", "Bearer "+rec.Token)
-					}
-					resp, doErr := hc.Do(req)
-					if doErr != nil {
-						probeErr = doErr
-					} else {
-						_ = resp.Body.Close()
-						if resp.StatusCode >= 400 {
-							probeErr = fmt.Errorf("HTTP %d", resp.StatusCode)
-						}
-					}
-				}
-			}
+		var tag atomic.Uint64
+		c, _, rttMs, probeErr := a.connectSingleEndpoint(ctx, sid, &tag, rec, ep)
+		if c != nil {
+			c.Close(context.Background())
 		}
-		rttMs := max(time.Since(start).Milliseconds(), 1)
 		a.runHubUIUpdate(func() {
 			a.hub.mu.Lock()
 			cur := a.hub.conns[sid]
@@ -1367,8 +1814,14 @@ func (a *app) pingRemoteHost(serverID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		rttMs, err := measureRemotePing(ctx, client)
+		irohPathKind := ""
+		if err == nil {
+			if pi, ok := client.IrohPathInfo(); ok && pi.PathKind != "" {
+				irohPathKind = pi.PathKind
+			}
+		}
 		apply := func() {
-			a.applyRemoteHostPing(sid, gen, max(rttMs, 1), err)
+			a.applyRemoteHostPing(sid, gen, max(rttMs, 1), irohPathKind, err)
 		}
 		if a.runtimeReady {
 			mygo.RunOnMain(apply)
@@ -1387,7 +1840,7 @@ func measureRemotePing(ctx context.Context, client *kongd.Client) (int64, error)
 
 // applyRemoteHostPing records a latency probe result for the host connection,
 // ignoring results that belong to a superseded connection generation.
-func (a *app) applyRemoteHostPing(serverID string, gen uint64, rttMs int64, pingErr error) {
+func (a *app) applyRemoteHostPing(serverID string, gen uint64, rttMs int64, irohPathKind string, pingErr error) {
 	a.hub.mu.Lock()
 	cur := a.hub.conns[serverID]
 	if cur == nil || cur.gen != gen {
@@ -1400,24 +1853,19 @@ func (a *app) applyRemoteHostPing(serverID string, gen uint64, rttMs int64, ping
 	} else {
 		cur.pingErr = ""
 		cur.rttMs = rttMs
+		if irohPathKind != "" {
+			cur.irohPathKind = irohPathKind
+		}
+		if cur.activeRouteIdx >= 0 && cur.activeRouteIdx < len(cur.routes) {
+			cur.routes[cur.activeRouteIdx].RTTMs = rttMs
+			cur.routes[cur.activeRouteIdx].CheckedAt = time.Now()
+			if irohPathKind != "" {
+				cur.routes[cur.activeRouteIdx].IrohPathKind = irohPathKind
+			}
+		}
 	}
 	a.hub.mu.Unlock()
 	a.invalidateAllWindows()
-}
-
-func (a *app) connectedRemoteClients() []*kongd.Client {
-	if a == nil {
-		return nil
-	}
-	a.hub.mu.RLock()
-	defer a.hub.mu.RUnlock()
-	var out []*kongd.Client
-	for _, st := range a.hub.conns {
-		if st != nil && st.connected && st.client != nil {
-			out = append(out, st.client)
-		}
-	}
-	return out
 }
 
 func (a *app) disconnectRemoteHost(serverID string) {
@@ -1433,7 +1881,7 @@ func (a *app) disconnectRemoteHost(serverID string) {
 	}
 	st.gen++
 	st.stopRequested = true
-	st.connecting = false
+	st.finishConnect()
 	st.connected = false
 	st.activeRouteIdx = -1
 	for i := range st.routes {
@@ -1465,7 +1913,7 @@ func (a *app) shutdownRemoteHub() {
 		}
 		st.gen++
 		st.stopRequested = true
-		st.connecting = false
+		st.finishConnect()
 		st.connected = false
 		if st.client != nil {
 			clients = append(clients, st.client)
@@ -1478,6 +1926,7 @@ func (a *app) shutdownRemoteHub() {
 		cli.Close(ctx)
 		cancel()
 	}
+	kongd.CloseSharedIrohClientEndpoint()
 }
 
 func (a *app) handleRemoteHostEvent(serverID string, gen uint64, ev kongd.SequencedEvent) {
@@ -1562,6 +2011,11 @@ func (a *app) handleRemoteHostEvent(serverID string, gen uint64, ev kongd.Sequen
 		if json.Unmarshal(ev.Data, &st) == nil {
 			a.applyAntigravityStatus(serverID, st)
 		}
+	case "claude_status_changed":
+		var st agentsvc.ClaudeStatus
+		if json.Unmarshal(ev.Data, &st) == nil {
+			a.applyClaudeStatus(serverID, st)
+		}
 	}
 	a.invalidateAllWindows()
 }
@@ -1574,7 +2028,7 @@ func (a *app) handleRemoteHostDisconnect(serverID string, gen uint64, dErr error
 		return
 	}
 	st.connected = false
-	st.connecting = false
+	st.finishConnect()
 	st.pinging = false
 	st.pingErr = ""
 	st.activeRouteIdx = -1
@@ -1587,13 +2041,11 @@ func (a *app) handleRemoteHostDisconnect(serverID string, gen uint64, dErr error
 	}
 	st.retryAttempt++
 	attempt := st.retryAttempt
-	exhausted := attempt > maxRemoteHostAutoRetries
-	st.retriesExhausted = exhausted
-	shouldRetry := !st.stopRequested && !st.record.Disabled && !a.allowQuit && !exhausted
+	shouldRetry := !st.stopRequested && !st.record.Disabled && !a.allowQuit
 	a.hub.mu.Unlock()
 
-	if shouldRetry || exhausted {
-		a.recordDiag("server", "disconnected", map[string]any{"server_id": serverID, "attempt": attempt, "exhausted": exhausted})
+	if shouldRetry {
+		a.recordDiag("server", "disconnected", map[string]any{"server_id": serverID, "attempt": attempt})
 	}
 	a.onRemoteHostAgentDisconnected(serverID)
 	a.onRemoteHostTerminalsDisconnected(serverID)
@@ -1603,26 +2055,27 @@ func (a *app) handleRemoteHostDisconnect(serverID string, gen uint64, dErr error
 	a.invalidateAllWindows()
 }
 
+func remoteHostRetryDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := remoteHostRetryBaseDelay
+	for i := 1; i < attempt && delay < remoteHostRetryMaxDelay; i++ {
+		delay *= 2
+	}
+	return min(delay, remoteHostRetryMaxDelay)
+}
+
 func (a *app) scheduleRemoteHostRetry(serverID string, gen uint64, attempt int) {
-	if attempt <= 0 || attempt > maxRemoteHostAutoRetries {
+	if attempt <= 0 {
 		return
 	}
-	delay := 1500 * time.Millisecond
-	for i := 1; i < attempt && delay < 15*time.Second; i++ {
-		delay *= 2
-		if delay > 15*time.Second {
-			delay = 15 * time.Second
-		}
-	}
+	delay := remoteHostRetryDelay(attempt)
 	time.AfterFunc(delay, func() {
 		mygo.RunOnMain(func() {
-			a.hub.mu.RLock()
-			st := a.hub.conns[serverID]
-			ok := st != nil && st.gen == gen && !st.stopRequested && !st.record.Disabled && !st.retriesExhausted && !st.connected && !st.connecting && !a.allowQuit
-			a.hub.mu.RUnlock()
-			if ok {
-				a.connectRemoteHostAsync(serverID)
-			}
+			a.startRemoteHostConnect(serverID, func(st *serverConnState) bool {
+				return st.gen == gen && !st.stopRequested && !st.connected && !st.connecting
+			})
 		})
 	})
 }
@@ -1806,31 +2259,164 @@ func (a *app) formatAppError(err error) string {
 	return strings.TrimSpace(err.Error())
 }
 
-// callCodexRPC routes a Codex control-plane RPC to its owning ServerHub connection,
-// unwrapping qualified entity IDs on request and re-qualifying entity IDs on response.
-func (a *app) callAgentRPC(ctx context.Context, defaultServerID, method string, params any, target any) (string, error) {
-	sid, client, wireParams := a.routeAgentRPC(defaultServerID, params)
-	if client == nil && sid == localServerID {
-		waited, wErr := a.awaitLocalConnectClient(ctx)
-		if wErr != nil {
-			a.recordControlFailure(sid, kongd.ClientFailure{Method: method, Stage: "wait_for_server", Err: wErr})
-			return sid, wErr
+type remoteAgentConnection struct {
+	state  *serverConnState
+	client *kongd.Client
+	gen    uint64
+}
+
+func (a *app) awaitRemoteAgentConnection(ctx context.Context, sid string) (remoteAgentConnection, error) {
+	for ctx.Err() == nil {
+		a.hub.mu.RLock()
+		st := a.hub.conns[sid]
+		if st == nil || st.stopRequested || st.record.Disabled {
+			a.hub.mu.RUnlock()
+			return remoteAgentConnection{}, nil
 		}
-		client = waited
+		done := st.connectDone
+		conn := remoteAgentConnection{state: st, gen: st.gen}
+		if st.connected {
+			conn.client = st.client
+		}
+		a.hub.mu.RUnlock()
+		if done == nil {
+			return conn, nil
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
 	}
-	if client == nil {
-		err := hostNotConnectedError{serverID: sid}
-		a.recordControlFailure(sid, kongd.ClientFailure{Method: method, Stage: "route", Err: err})
-		return sid, err
-	}
-	if sid == localServerID || target == nil {
-		_, err := client.Call(ctx, method, wireParams, target)
-		return sid, err
-	}
-	_, err := client.CallWithDecoder(ctx, method, wireParams, func(raw json.RawMessage) error {
-		return json.Unmarshal(qualifyAgentRawPayload(sid, raw), target)
+	return remoteAgentConnection{}, ctx.Err()
+}
+
+func (a *app) reconnectRemoteAgentConnection(sid string, previous remoteAgentConnection) <-chan struct{} {
+	scheduled := make(chan struct{})
+	a.runHubUIUpdate(func() {
+		defer close(scheduled)
+		a.startRemoteHostConnect(sid, func(st *serverConnState) bool {
+			return st == previous.state && st.gen == previous.gen && !st.stopRequested &&
+				!st.connecting && (st.client == previous.client || !st.connected)
+		})
 	})
+	return scheduled
+}
+
+func remoteAgentRPCNeedsHealthCheck(method string) bool {
+	switch method {
+	case "agent.turn.start", "agent.turn.enqueue", "agent.turn.steer", "agent.turn.queue.steer":
+		return true
+	}
+	return false
+}
+
+// A healthy route can legitimately be slow on Tailscale (the current two-host
+// setup has measured up to about 1.8s), so this probe only needs to be short
+// enough to beat the server's 40s keepalive close window.
+const remoteAgentHealthTimeout = 4 * time.Second
+
+func (a *app) remoteAgentRPCConnection(ctx context.Context, sid string, healthCheck bool) (remoteAgentConnection, error) {
+	recovered := false
+	for {
+		conn, err := a.awaitRemoteAgentConnection(ctx, sid)
+		if err != nil {
+			return conn, err
+		}
+		if conn.client != nil && !healthCheck {
+			return conn, nil
+		}
+		if conn.client != nil {
+			probeCtx, cancel := context.WithTimeout(ctx, remoteAgentHealthTimeout)
+			_, err = conn.client.ServerStatus(probeCtx)
+			cancel()
+			if ctx.Err() != nil {
+				return conn, ctx.Err()
+			}
+			a.hub.mu.RLock()
+			current := a.hub.conns[sid]
+			same := current == conn.state && current.gen == conn.gen && current.connected && current.client == conn.client
+			a.hub.mu.RUnlock()
+			if err == nil {
+				if !same {
+					continue
+				}
+				return conn, nil
+			}
+		}
+		if !healthCheck || conn.state == nil || recovered {
+			return conn, hostNotConnectedError{serverID: sid}
+		}
+		select {
+		case <-a.reconnectRemoteAgentConnection(sid, conn):
+		case <-ctx.Done():
+			return conn, ctx.Err()
+		}
+		recovered = true
+	}
+}
+
+// callAgentRPC routes a control-plane RPC to the host that owns its entity IDs.
+func (a *app) callAgentRPC(ctx context.Context, defaultServerID, method string, params any, target any) (string, error) {
+	sid, _, err := a.callAgentRPCWithGeneration(ctx, defaultServerID, method, params, target)
 	return sid, err
+}
+
+func (a *app) callAgentRPCWithGeneration(ctx context.Context, defaultServerID, method string, params any, target any) (string, uint64, error) {
+	sid, client, wireParams := a.routeAgentRPC(defaultServerID, params)
+	if sid == localServerID {
+		if client == nil {
+			waited, err := a.awaitLocalConnectClient(ctx)
+			if err != nil {
+				a.recordControlFailure(sid, kongd.ClientFailure{Method: method, Stage: "wait_for_server", Err: err})
+				return sid, 0, err
+			}
+			client = waited
+		}
+		if client == nil {
+			err := hostNotConnectedError{serverID: sid}
+			a.recordControlFailure(sid, kongd.ClientFailure{Method: method, Stage: "route", Err: err})
+			return sid, 0, err
+		}
+		_, err := client.Call(ctx, method, wireParams, target)
+		return sid, 0, err
+	}
+
+	conn, err := a.remoteAgentRPCConnection(ctx, sid, remoteAgentRPCNeedsHealthCheck(method))
+	if err != nil {
+		a.recordControlFailure(sid, kongd.ClientFailure{Method: method, Stage: "wait_for_server", Err: err})
+		return sid, conn.gen, err
+	}
+	var decode func(json.RawMessage) error
+	if target != nil {
+		decode = func(raw json.RawMessage) error {
+			return json.Unmarshal(qualifyAgentRawPayload(sid, raw), target)
+		}
+	}
+	_, err = conn.client.CallWithDecoder(ctx, method, wireParams, decode)
+	if errors.Is(err, kongd.ErrNotConnected) || errors.Is(err, kongd.ErrControlClosed) {
+		a.reconnectRemoteAgentConnection(sid, conn)
+		err = hostNotConnectedError{serverID: sid}
+	}
+	return sid, conn.gen, err
+}
+
+func (a *app) canApplyAgentRPCResult(sid, sessionID string, sv *agentSessionView, gen uint64, err error) bool {
+	if a.agent.sessions[sessionID] != sv {
+		return false
+	}
+	// A successful mutation remains authoritative even if a route changes while
+	// its response is in flight. Its turn ID must still reach the optimistic item
+	// so a successful send is not rendered as an unresolved failure.
+	if err == nil {
+		return true
+	}
+	if sid == localServerID {
+		return a.serverGenFor(sid) == gen
+	}
+	// Preserve a remote send failure long enough to restore the draft and show
+	// the localized reconnect message, even if the failed generation already
+	// advanced to a replacement connection.
+	return true
 }
 
 // stageRemoteTurnAttachments uploads local file paths and file-backed media items
@@ -1840,6 +2426,13 @@ func (a *app) stageRemoteTurnAttachments(ctx context.Context, serverID string, a
 		return atts, media, nil
 	}
 	client := a.serverClientFor(serverID)
+	if client == nil && normalizeServerID(serverID) != localServerID {
+		conn, err := a.remoteAgentRPCConnection(ctx, serverID, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		client = conn.client
+	}
 	if client == nil {
 		return nil, nil, hostNotConnectedError{serverID: serverID}
 	}
@@ -2191,7 +2784,7 @@ func (a *app) applyRemoteTerminalSessionIndex(serverID string, list []termsvc.Se
 
 	for _, item := range liveCwds {
 		if blk, _, _ := a.findTerminalBlock(item.blockID); blk != nil {
-			blk.TerminalCwd = item.cwd
+			a.setTerminalBlockCwd(blk, item.cwd)
 		}
 	}
 	return qualified

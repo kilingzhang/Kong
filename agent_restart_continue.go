@@ -1,0 +1,94 @@
+package main
+
+import (
+	"time"
+
+	"kong/internal/agentsvc"
+)
+
+// agentAutoContinueRestartedSessions resumes top-level sessions that the server
+// recovered after a restart. The persistent InterruptedByRestart marker is the
+// source of truth; a reconnect to the same server process does not qualify.
+func (a *app) agentAutoContinueRestartedSessions(serverID string) {
+	if !a.prefs.Interface.AutoContinueRestartedSessions {
+		return
+	}
+	sessions := a.agentRestartContinueCandidates(serverID, a.agentServerProcessStartedAt(serverID))
+	for _, sess := range sessions {
+		if a.agent.restartContinueSent == nil {
+			a.agent.restartContinueSent = make(map[string]int64)
+		}
+		if a.agent.restartContinueSent[sess.ID] == sess.UpdatedAt {
+			continue
+		}
+		a.agent.restartContinueSent[sess.ID] = sess.UpdatedAt
+		blk := &UIBlock{SessionID: sess.ID}
+		model, effort, sandbox, serviceTier := a.agentResolvePaneTurnOptions(blk, nil)
+		a.agentStartTurnM2Internal(
+			sess.ID,
+			"",
+			a.msg().AgentContinuePrompt(),
+			model,
+			effort,
+			sandbox,
+			serviceTier,
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+			true,
+			nil,
+		)
+	}
+}
+
+func (a *app) agentRestartContinueCandidates(serverID string, serverStartedAt time.Time) []agentsvc.Session {
+	sid := normalizeServerID(serverID)
+	var out []agentsvc.Session
+	for _, sess := range a.agent.index.Sessions {
+		ownerSID, _ := splitServerEntityID(sess.ID)
+		if ownerSID != sid {
+			continue
+		}
+		if !agentSessionCanAutoContinueAfterRestart(sess, serverStartedAt) {
+			continue
+		}
+		out = append(out, sess)
+	}
+	return out
+}
+
+func agentSessionCanAutoContinueAfterRestart(sess agentsvc.Session, serverStartedAt time.Time) bool {
+	if sess.Status != "interrupted" || !sess.InterruptedByRestart {
+		return false
+	}
+	if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsCreation() {
+		return false
+	}
+	if sess.PendingCount > 0 || sess.PendingApprovalCount > 0 {
+		return false
+	}
+	if sess.AwaitingInput {
+		return false
+	}
+	// RecoverRunningSessions stamps UpdatedAt immediately after the server starts.
+	// Ignore a marker left over from an older process if one is still on disk.
+	if !serverStartedAt.IsZero() && sess.UpdatedAt > 0 && sess.UpdatedAt+5000 < serverStartedAt.UnixMilli() {
+		return false
+	}
+	return true
+}
+
+func (a *app) agentServerProcessStartedAt(serverID string) time.Time {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		return a.server.status.StartedAt
+	}
+	a.hub.mu.RLock()
+	defer a.hub.mu.RUnlock()
+	if st := a.hub.conns[sid]; st != nil {
+		return st.status.StartedAt
+	}
+	return time.Time{}
+}

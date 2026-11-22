@@ -673,3 +673,100 @@ func TestCreationVersionSaveRenameCheckoutStageAndDeleteRPCs(t *testing.T) {
 		t.Fatalf("expected version deleted cleanly, got %+v", delOut.Status)
 	}
 }
+
+func TestCreationStatusRefreshesWorktreeDirtyViaFastCheck(t *testing.T) {
+	tmp, err := os.MkdirTemp("", "kong-creation-dirty-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+
+	stateDir := filepath.Join(tmp, "state")
+	srcDir := filepath.Join(tmp, "src")
+	arcPath := filepath.Join(tmp, "v1.tar.zst")
+	writeMiniRepoFiles(t, srcDir, map[string]string{
+		"go.mod": "module kong\n\ngo 1.27.3\n",
+		"ui.go":  "package main\nconst label = \"factory\"\n",
+	})
+	sha, err := creation.PackSourceTarZst(srcDir, arcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := ResolveConfig(Config{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(cfg, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvCtx, srvCancel := context.WithCancel(context.Background())
+	srvDone := make(chan error, 1)
+	go func() {
+		srvDone <- srv.Run(srvCtx)
+	}()
+	t.Cleanup(func() {
+		srvCancel()
+		<-srvDone
+	})
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(cfg.SocketPath); err == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, _, err := Connect(ctx, ClientOptions{
+		Config:      cfg,
+		ClientLabel: "creation-dirty-test",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer c.Close(context.Background())
+
+	if _, err := c.Call(ctx, "creation.status", map[string]any{
+		"archive_path":      arcPath,
+		"bundle_version":    "1.0.0",
+		"bundle_src_sha256": sha,
+	}, nil); err != nil {
+		t.Fatalf("creation.status init: %v", err)
+	}
+	if _, err := c.Call(ctx, "creation.open_session", map[string]any{}, nil); err != nil {
+		t.Fatalf("creation.open_session: %v", err)
+	}
+
+	uiPath := filepath.Join(creation.RepoDir(stateDir), "ui.go")
+	orig, err := os.ReadFile(uiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(uiPath, []byte("package main\nconst label = \"dirty\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var st creation.StatusSnapshot
+	if _, err := c.Call(ctx, "creation.status", map[string]any{}, &st); err != nil {
+		t.Fatalf("creation.status dirty: %v", err)
+	}
+	if !st.WorktreeDirty {
+		t.Fatalf("expected WorktreeDirty=true after editing ui.go, got %+v", st)
+	}
+
+	if err := os.WriteFile(uiPath, orig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var cleanSt creation.StatusSnapshot
+	if _, err := c.Call(ctx, "creation.status", map[string]any{}, &cleanSt); err != nil {
+		t.Fatalf("creation.status clean: %v", err)
+	}
+	if cleanSt.WorktreeDirty {
+		t.Fatalf("expected WorktreeDirty=false after reverting ui.go, got %+v", cleanSt)
+	}
+}

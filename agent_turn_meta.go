@@ -126,6 +126,8 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 		sv.turnStepSumMsCache = make(map[string]int64, 32)
 		sv.turnHasSteerCache = make(map[string]bool, 8)
 		sv.turnHasFinalCache = make(map[string]bool, 32)
+		sv.turnRelayChainCache = make(map[string][]string, 32)
+		sv.turnRealUserCache = make(map[string]bool, 32)
 	} else {
 		clear(sv.turnFirstUserPtr)
 		clear(sv.turnFirstUserID)
@@ -133,9 +135,25 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 		clear(sv.turnStepSumMsCache)
 		clear(sv.turnHasSteerCache)
 		clear(sv.turnHasFinalCache)
+		clear(sv.turnRelayChainCache)
+		clear(sv.turnRealUserCache)
+	}
+	var activeRootTurnID string
+	var activeChain []string
+	var activeSeen map[string]bool
+	flushChain := func() {
+		if activeRootTurnID != "" && len(activeChain) > 0 {
+			sv.turnRelayChainCache[activeRootTurnID] = activeChain
+		}
 	}
 	for _, it := range sv.items {
 		if it == nil || it.TurnID == "" {
+			if it != nil && it.Kind == "user" && it.Phase != "steer" && !isInternalSchedulerHandoffPrompt(it.Text) {
+				flushChain()
+				activeRootTurnID = ""
+				activeChain = nil
+				activeSeen = nil
+			}
 			continue
 		}
 		tid := it.TurnID
@@ -152,13 +170,135 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 					sv.turnStartMsCache[tid] = it.SentAtMs
 				}
 			}
-		} else if it.Kind == "assistant" && it.Phase != "commentary" && strings.TrimSpace(it.Text) != "" {
-			sv.turnHasFinalCache[tid] = true
+			if isInternalSchedulerHandoffPrompt(it.Text) {
+				if activeRootTurnID != "" && !activeSeen[tid] {
+					activeSeen[tid] = true
+					activeChain = append(activeChain, tid)
+				}
+			} else {
+				sv.turnRealUserCache[tid] = true
+				if activeRootTurnID == "" || !activeSeen[tid] {
+					flushChain()
+					activeRootTurnID = tid
+					activeChain = []string{tid}
+					activeSeen = map[string]bool{tid: true}
+				}
+			}
+		} else {
+			if it.Kind == "assistant" && it.Phase != "commentary" && strings.TrimSpace(it.Text) != "" {
+				sv.turnHasFinalCache[tid] = true
+			}
+			if activeRootTurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" && !activeSeen[tid] {
+				activeSeen[tid] = true
+				activeChain = append(activeChain, tid)
+			}
 		}
 		if it.DurationMs > 0 {
 			sv.turnStepSumMsCache[tid] += it.DurationMs
 		}
 	}
+	flushChain()
+	sv.turnTrailingRootID = activeRootTurnID
+}
+
+// agentRelayTurnChainFor returns the user turn's TurnID followed by any
+// contiguous automatic scheduler handoff turns that belong to the same user
+// request, and whether this turn chain is the latest (trailing) user turn in
+// the session.
+func agentRelayTurnChainFor(sv *agentSessionView, item *agentRenderItem) ([]string, bool) {
+	if sv == nil || item == nil || item.TurnID == "" {
+		return nil, false
+	}
+	if sv.useMetaCache() {
+		sv.ensureTurnMetaCache()
+		if chain, ok := sv.turnRelayChainCache[item.TurnID]; ok && len(chain) > 0 {
+			return chain, sv.turnTrailingRootID == item.TurnID
+		}
+		return []string{item.TurnID}, false
+	}
+	startIdx := -1
+	for i, it := range sv.items {
+		if it == nil {
+			continue
+		}
+		if it == item || (item.ID != "" && it.ID == item.ID && it.Kind == "user") {
+			startIdx = i
+			break
+		}
+		if startIdx < 0 && it.TurnID == item.TurnID {
+			startIdx = i
+		}
+	}
+	if startIdx < 0 {
+		return []string{item.TurnID}, false
+	}
+	chain := []string{item.TurnID}
+	seen := map[string]bool{item.TurnID: true}
+	isTrailing := true
+	for _, it := range sv.items[startIdx+1:] {
+		if it == nil {
+			continue
+		}
+		if it.Kind == "user" {
+			if it.TurnID != "" && seen[it.TurnID] {
+				continue
+			}
+			if isInternalSchedulerHandoffPrompt(it.Text) {
+				if it.TurnID != "" && !seen[it.TurnID] {
+					seen[it.TurnID] = true
+					chain = append(chain, it.TurnID)
+				}
+				continue
+			}
+			if it.Phase == "steer" && it.TurnID == "" {
+				continue
+			}
+			isTrailing = false
+			break
+		}
+		if it.TurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" && !seen[it.TurnID] {
+			seen[it.TurnID] = true
+			chain = append(chain, it.TurnID)
+		}
+	}
+	return chain, isTrailing
+}
+
+func agentTurnHasRealUser(sv *agentSessionView, turnID string) bool {
+	if sv == nil || turnID == "" {
+		return false
+	}
+	if sv.useMetaCache() {
+		sv.ensureTurnMetaCache()
+		return sv.turnRealUserCache[turnID]
+	}
+	for _, it := range sv.items {
+		if it != nil && it.Kind == "user" && it.TurnID == turnID && !isInternalSchedulerHandoffPrompt(it.Text) {
+			return true
+		}
+	}
+	return false
+}
+
+func agentSingleTurnWorkedMs(sv *agentSessionView, turnID string) int64 {
+	if sv == nil || turnID == "" {
+		return 0
+	}
+	if d := sv.turnDurationMs[turnID]; d > 0 {
+		return d
+	}
+	if sv.useMetaCache() {
+		sv.ensureTurnMetaCache()
+		return sv.turnStepSumMsCache[turnID]
+	}
+	var sum int64
+	for _, it := range sv.items {
+		if it == nil || it.TurnID != turnID || it.DurationMs <= 0 {
+			continue
+		}
+		sum += it.DurationMs
+	}
+	return sum
 }
 
 // codexTurnStartMsFor reports when the turn began: the earliest user message
@@ -191,19 +331,33 @@ func agentTurnStartMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 	return startMs
 }
 
-// codexTurnWorkedMsFor reports the turn's working time: the recorded turn
-// duration once complete, the live elapsed time while the turn runs, or the
-// sum of its step durations when the backend omitted a turn duration.
+// codexTurnWorkedMsFor reports the turn's working time: the live elapsed time
+// while the turn (or any automatic scheduler continuation of it) runs, the
+// total elapsed time across all turns in an automatic scheduler relay once
+// complete, or the turn's recorded/summed duration for ordinary single turns.
 func agentTurnWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.Time) (int64, bool) {
 	if sv == nil || item == nil {
 		return 0, false
 	}
-	if item.TurnID != "" {
-		if d := sv.turnDurationMs[item.TurnID]; d > 0 {
-			return d, false
+	chain, isTrailing := agentRelayTurnChainFor(sv, item)
+	running := false
+	if sv.status == "running" {
+		if item.TurnID == "" {
+			running = true
+		} else if sv.activeTurnID == "" {
+			running = isTrailing
+		} else {
+			for _, tid := range chain {
+				if tid == sv.activeTurnID {
+					running = true
+					break
+				}
+			}
+			if !running && isTrailing && !agentTurnHasRealUser(sv, sv.activeTurnID) {
+				running = true
+			}
 		}
 	}
-	running := sv.status == "running" && (item.TurnID == "" || sv.activeTurnID == item.TurnID)
 	if running {
 		if startMs := agentTurnStartMsFor(sv, item); startMs > 0 {
 			if d := now.UnixMilli() - startMs; d > 0 {
@@ -211,22 +365,30 @@ func agentTurnWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.
 			}
 		}
 	}
-	if sv.useMetaCache() {
-		sv.ensureTurnMetaCache()
-		if sum := sv.turnStepSumMsCache[item.TurnID]; sum > 0 {
-			return sum, false
+	if len(chain) > 1 {
+		var sumMs int64
+		for _, tid := range chain {
+			sumMs += agentSingleTurnWorkedMs(sv, tid)
+		}
+		startMs := agentTurnStartMsFor(sv, item)
+		lastEndMs := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: chain[len(chain)-1]})
+		var wallMs int64
+		if startMs > 0 && lastEndMs > startMs {
+			wallMs = lastEndMs - startMs
+		}
+		if wallMs > 0 && wallMs >= sumMs {
+			return wallMs, false
+		}
+		if sumMs > 0 {
+			return sumMs, false
+		}
+		if wallMs > 0 {
+			return wallMs, false
 		}
 		return 0, false
 	}
-	var sum int64
-	for _, it := range sv.items {
-		if it == nil || it.TurnID != item.TurnID || it.DurationMs <= 0 {
-			continue
-		}
-		sum += it.DurationMs
-	}
-	if sum > 0 {
-		return sum, false
+	if d := agentSingleTurnWorkedMs(sv, item.TurnID); d > 0 {
+		return d, false
 	}
 	return 0, false
 }
@@ -608,14 +770,14 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 
 	allFiles := make(map[string]struct{})
 	shownFiles := make(map[string]int)
-	turnIDs := make(map[string]struct{})
+	userTurnCount := 0
 	for i := start; i < len(sv.items); i++ {
 		it := sv.items[i]
 		if it == nil {
 			continue
 		}
-		if it.TurnID != "" {
-			turnIDs[it.TurnID] = struct{}{}
+		if it.Kind == "user" && it.Phase != "steer" && !isInternalSchedulerHandoffPrompt(it.Text) {
+			userTurnCount++
 		}
 		if it.Kind != "file_change" {
 			continue
@@ -664,7 +826,7 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 		}
 	}
 	st.fileCount = len(allFiles)
-	st.turnCount = len(turnIDs)
+	st.turnCount = userTurnCount
 	if st.turnCount < 1 {
 		st.turnCount = 1
 	}

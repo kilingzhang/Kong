@@ -17,9 +17,11 @@ import (
 
 func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	if !a.isDesktopPlatform() {
+		a.mobileDeviceStatusSection(c, p, card)
 		a.discoveredHostsSection(c, p, card)
-		settingsCardGap(c)
 		a.remoteHostsSettings(c, p, card)
+		settingsCardGap(c)
+		a.mobileAdvancedNetworkSection(c, p, card)
 		ui.Box(c).Height(8)
 		return
 	}
@@ -98,6 +100,13 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				}
 			})
 		})
+		if s.lastErr != "" && s.lastErrScope == serverErrScopeServer {
+			settingsRule(c, p)
+			serverErrorRow(c, "server-error-server", p, a.msg(), s.lastErr, func() {
+				s.lastErr = ""
+				a.invalidateAllWindows()
+			})
+		}
 		available := s.connected && ((s.status.Version != "" && s.status.Version != kongd.Version) || s.status.APIRevision < kongd.APIRevision)
 		if s.updatePending {
 			settingsRule(c, p)
@@ -144,32 +153,46 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			})
 		})
 
-		// Cross-network direct P2P (QUIC + STUN/UPnP/IPv6 + iCloud hole punching)
+		// Cross-network hybrid P2P (Iroh: Ed25519 QUIC + instant relay + automatic UDP hole punching)
 		settingsRule(c, p)
 		p2pVal := s.draft.P2PEnabled
 		p2pDetail := tx.ServerP2PDetail()
 		if p2pVal && s.connected {
-			switch n.NATType {
-			case "public":
-				if len(n.PublicAddresses) > 0 {
-					p2pDetail = tx.ServerP2PNATPublic() + " · " + n.PublicAddresses[0]
-				} else {
-					p2pDetail = tx.ServerP2PNATPublic()
+			switch {
+			case n.IrohRelayError != "" && !n.IrohRelayConnected:
+				p2pDetail = tx.ServerP2PErrorFmt(n.IrohRelayError)
+			case n.IrohRelayURL != "":
+				relayHost := n.IrohRelayURL
+				if ru, rErr := url.Parse(n.IrohRelayURL); rErr == nil && ru.Hostname() != "" {
+					relayHost = strings.TrimSuffix(ru.Hostname(), ".")
 				}
-			case "cone":
-				p2pDetail = tx.ServerP2PNATCone()
-			case "symmetric":
-				p2pDetail = tx.ServerP2PNATSymmetric()
+				p2pDetail = tx.ServerP2PRelayFmt(relayHost)
+			case n.IrohEndpointID != "":
+				p2pDetail = tx.ServerP2PReady()
 			default:
-				p2pDetail = tx.ServerP2PNATUnknown()
+				p2pDetail = tx.ServerP2PStarting()
 			}
 		}
 		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if p2pVal && s.connected && len(n.P2PAddresses) > 0 {
+					copyLabel := text("Copy")
+					copyIc := copyIcon
+					if time.Now().Before(s.copiedUntil) {
+						copyLabel = text("Copied")
+						copyIc = copiedIcon
+					}
+					services := c.Services()
+					settingsIconButton(c, "server-copy-p2p-address", p, copyLabel, copyIc).Tooltip(n.P2PAddresses[0]).OnClick(func() {
+						services.WriteClipboard(n.P2PAddresses[0])
+						s.copiedUntil = time.Now().Add(2 * time.Second)
+						a.invalidateAllWindows()
+					})
+				}
 				if p2pVal && s.connected {
-					probeLbl := tx.ServerP2PProbe()
+					probeLbl := tx.ServerP2PRefresh()
 					if s.p2pProbing {
-						probeLbl = tx.ServerP2PProbing()
+						probeLbl = tx.ServerP2PRefreshing()
 					}
 					settingsButton(c, "server-p2p-probe", p, probeLbl).
 						Disabled(disabled || s.p2pProbing).
@@ -224,7 +247,7 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 		// iCloud Auto-Mesh status row
 		settingsRule(c, p)
-		cloudSt, _, cloudSyncing, _, cloudErr := a.appleCloudStatusSnapshot()
+		cloudSt, cloudSyncing, _, cloudErr := a.appleCloudStatusSnapshot()
 		cloudDetail := tx.ServerICloudUnsupported()
 		switch cloudSt.State {
 		case "available":
@@ -235,24 +258,20 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			cloudDetail = tx.ServerICloudRestricted()
 		case "not_provisioned":
 			cloudDetail = tx.ServerICloudNotProvisioned()
+		case "temporarily_unavailable":
+			cloudDetail = tx.ServerICloudTemporarilyUnavailable()
 		}
 		if cloudErr != "" {
 			cloudDetail = cloudErr
 		}
 		settingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
-			if cloudSt.State == "available" {
+			if cloudSt.State == "available" || cloudSt.State == "temporarily_unavailable" {
 				settingsButton(c, "server-icloud-sync", p, tx.ServerICloudSyncNow()).
 					Disabled(cloudSyncing).
 					OnClick(a.triggerCloudMeshSync)
 			}
 		})
 
-		if s.lastErr != "" && s.lastErrScope == serverErrScopeServer {
-			serverErrorRow(c, "server-error-server", p, a.msg(), s.lastErr, func() {
-				s.lastErr = ""
-				a.invalidateAllWindows()
-			})
-		}
 	})
 	settingsHeading(c, p, "Tailscale")
 	settingsCard(c, card, func() {
@@ -444,6 +463,7 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 	a.discoveredHostsSection(c, p, card)
 	a.remoteHostsSettings(c, p, card)
+	a.hostCapSettingsSection(c, p, card)
 
 	a.hub.mu.RLock()
 	paired := append([]kongd.PairedClientSummary(nil), a.hub.pairedClients...)
@@ -457,6 +477,9 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					settingsRule(c, p)
 				}
 				lbl := device.Label
+				if strings.EqualFold(strings.TrimSpace(lbl), "iCloud Mesh") {
+					lbl = tx.HostcapICloudDevices()
+				}
 				if strings.TrimSpace(lbl) == "" {
 					lbl = device.ID
 				}
@@ -465,24 +488,27 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					sub = device.CreatedAt.Local().Format("2006-01-02 15:04")
 				}
 				settingsRow(c, p, lbl, sub, func() {
-					settingsDangerButton(c, "server-revoke-paired-"+device.ID, p, text("Revoke")).
-						Disabled(disabled).
-						OnClick(func() {
-							a.server.lastErrScope = serverErrScopeServer
-							a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
-								remaining, err := client.RevokePairedClient(ctx, device.ID)
-								if err != nil {
-									return err
-								}
-								mygo.RunOnMain(func() {
-									a.hub.mu.Lock()
-									a.hub.pairedClients = remaining
-									a.hub.mu.Unlock()
-									a.invalidateAllWindows()
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						a.hostCapDeviceControls(c, p, device)
+						settingsDangerButton(c, "server-revoke-paired-"+device.ID, p, text("Revoke")).
+							Disabled(disabled).
+							OnClick(func() {
+								a.server.lastErrScope = serverErrScopeServer
+								a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
+									remaining, err := client.RevokePairedClient(ctx, device.ID)
+									if err != nil {
+										return err
+									}
+									mygo.RunOnMain(func() {
+										a.hub.mu.Lock()
+										a.hub.pairedClients = remaining
+										a.hub.mu.Unlock()
+										a.invalidateAllWindows()
+									})
+									return nil
 								})
-								return nil
 							})
-						})
+					})
 				})
 			}
 		})
@@ -533,39 +559,43 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				})
 			}
 
-			cloudSt, hasTSKey, _, _, _ := a.appleCloudStatusSnapshot()
-			if cloudSt.State == "available" {
-				settingsRule(c, p)
-				keyDetail := tx.ServerSharedTSKeyDetail()
-				if hasTSKey && strings.TrimSpace(s.sharedTSKeyInput) == "" {
-					keyDetail = tx.ServerSharedTSKeySaved()
-				}
-				settingsRow(c, p, tx.ServerSharedTSKeyLabel(), keyDetail, func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						settingsTextField(c, "server-shared-tskey", &s.sharedTSKeyInput, tx.ServerSharedTSKeyLabel(), tx.ServerSharedTSKeyPlaceholder(), 170).
-							Password().
-							OnSubmit(func() {
-								a.saveSharedTailscaleKeyAsync(s.sharedTSKeyInput)
-								s.sharedTSKeyInput = ""
-							})
-						settingsButton(c, "server-shared-tskey-save", p, tx.ServerSharedTSKeySave()).
-							Disabled(strings.TrimSpace(s.sharedTSKeyInput) == "").
-							OnClick(func() {
-								a.saveSharedTailscaleKeyAsync(s.sharedTSKeyInput)
-								s.sharedTSKeyInput = ""
-							})
-						if hasTSKey {
-							settingsButton(c, "server-shared-tskey-clear", p, tx.ServerSharedTSKeyClear()).
-								OnClick(func() {
-									s.sharedTSKeyInput = ""
-									a.saveSharedTailscaleKeyAsync("")
-								})
-						}
-					})
-				})
+			// Optional custom Iroh relay URL(s) and private discovery toggle for self-hosted/domestic deployments.
+			settingsRule(c, p)
+			saveIrohSettings := func() {
+				kongd.SetSharedIrohClientConfig(s.draft.IrohRelayURL, s.draft.IrohDisablePublicDiscovery)
+				a.applyServerSettings()
 			}
+			ui.Column(c.Key("server-iroh-relay-section")).FillWidth().Gap(6).Padding(10, 0).Children(func() {
+				ui.Text(c, tx.ServerIrohRelayLabel()).FontSize(13).TextColor(p.Text)
+				ui.Text(c, tx.ServerIrohRelayDetail()).FontSize(11.5).TextColor(p.Muted)
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					field := settingsTextField(c, "server-iroh-relay-url", &s.draft.IrohRelayURL, tx.ServerIrohRelayLabel(), tx.ServerIrohRelayPlaceholder(), 0).
+						Grow(1).MinWidth(0).
+						Disabled(disabled).
+						OnChange(func() { s.settingsDirty = true }).
+						OnSubmit(saveIrohSettings).
+						OnUnmount(saveIrohSettings)
+					if field.FocusLeft() && s.settingsDirty {
+						saveIrohSettings()
+					}
+					settingsButton(c, "server-iroh-relay-save", p, tx.ServerRelaySave()).
+						Disabled(disabled).
+						OnClick(saveIrohSettings)
+				})
+			})
+			settingsRule(c, p)
+			settingsRow(c, p, tx.ServerIrohPrivateDiscoveryLabel(), tx.ServerIrohPrivateDiscoveryDetail(), func() {
+				settingsSwitch(c.Key("server-iroh-private-discovery"), &s.draft.IrohDisablePublicDiscovery).
+					Label(tx.ServerIrohPrivateDiscoveryLabel()).
+					Disabled(disabled).
+					OnChange(func() {
+						s.settingsDirty = true
+						saveIrohSettings()
+					})
+			})
 
-			// Optional Self-Hosted Relay / TURN fallback (end-to-end encrypted; synced via iCloud)
+			// Relay source is a per-device choice. The shared address itself is
+			// stored in iCloud Keychain and is never written to another host.
 			settingsRule(c, p)
 			relayDetail := tx.ServerRelayDetail()
 			switch s.status.Network.RelayState {
@@ -573,17 +603,10 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				relayDetail = tx.ServerRelayConnected()
 			case "connecting":
 				relayDetail = tx.ServerRelayConnecting()
-			case "ready":
-				relayDetail = tx.ServerRelayTURNReady()
 			case "error":
 				if s.status.Network.RelayError != "" {
 					relayDetail = tx.ServerRelayErrorFmt(s.status.Network.RelayError)
 				}
-			}
-			saveRelay := func() {
-				s.draft.RelayURL = strings.TrimSpace(s.draft.RelayURL)
-				a.applyServerSettings()
-				a.saveSharedRelayURLAsync(s.draft.RelayURL)
 			}
 			copyCmdLbl := tx.ServerRelayCopyCmd()
 			if time.Now().Before(s.relayCopiedUntil) {
@@ -603,16 +626,27 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							a.invalidateAllWindows()
 						})
 				})
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-					settingsTextField(c, "server-relay-url", &s.draft.RelayURL, tx.ServerRelayLabel(), tx.ServerRelayPlaceholder(), 0).
-						Grow(1).MinWidth(0).
-						Disabled(disabled).
-						OnChange(func() { s.settingsDirty = true }).
-						OnSubmit(saveRelay)
-					settingsButton(c, "server-relay-save", p, tx.ServerRelaySave()).
-						Disabled(disabled).
-						OnClick(saveRelay)
-				})
+				sourceIdx := relaySourceIndex(a.prefs.Network.RelaySource)
+				a.segmented(c.Key("server-relay-source"), &sourceIdx,
+					tx.ServerRelaySourceOff(), tx.ServerRelaySourceCustom()).
+					Label(tx.ServerRelaySourceLabel()).
+					OnChange(func() { a.setRelaySource(relaySourceFromIndex(sourceIdx)) })
+				ui.Text(c, tx.ServerRelaySourceDetail()).FontSize(11.5).TextColor(p.Muted)
+				if a.prefs.Network.RelaySource == relaySourceCustom {
+					if a.server.customRelayInputFor != a.prefs.Network.RelayURL {
+						a.server.customRelayInput = a.prefs.Network.RelayURL
+						a.server.customRelayInputFor = a.prefs.Network.RelayURL
+					}
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						settingsTextField(c, "server-relay-url", &a.server.customRelayInput, tx.ServerRelaySourceCustom(), tx.ServerRelayPlaceholder(), 0).
+							Grow(1).MinWidth(0).
+							Disabled(disabled).
+							OnSubmit(func() { a.saveCustomRelayURL(a.server.customRelayInput) })
+						settingsButton(c, "server-relay-save", p, tx.ServerRelaySave()).
+							Disabled(disabled).
+							OnClick(func() { a.saveCustomRelayURL(a.server.customRelayInput) })
+					})
+				}
 			})
 
 			settingsRule(c, p)
@@ -751,6 +785,109 @@ func (a *app) stopPairCountdownLocked() {
 		close(a.server.pairTickStop)
 		a.server.pairTickStop = nil
 	}
+}
+
+func (a *app) mobileDeviceStatusSection(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	settingsHeading(c, p, tx.ServerThisDeviceHeading(), true)
+	settingsCard(c, card, func() {
+		// iCloud Auto-Mesh status
+		cloudSt, cloudSyncing, _, cloudErr := a.appleCloudStatusSnapshot()
+		cloudDetail := tx.ServerICloudUnsupported()
+		switch cloudSt.State {
+		case "available":
+			cloudDetail = tx.ServerICloudSynced()
+		case "signed_out":
+			cloudDetail = tx.ServerICloudSignedOut()
+		case "restricted":
+			cloudDetail = tx.ServerICloudRestricted()
+		case "not_provisioned":
+			cloudDetail = tx.ServerICloudNotProvisioned()
+		case "temporarily_unavailable":
+			cloudDetail = tx.ServerICloudTemporarilyUnavailable()
+		}
+		if cloudErr != "" {
+			cloudDetail = cloudErr
+		}
+		settingsRow(c, p, tx.ServerICloudMesh(), cloudDetail, func() {
+			if cloudSt.State == "available" || cloudSt.State == "temporarily_unavailable" {
+				settingsButton(c, "mobile-icloud-sync", p, tx.ServerICloudSyncNow()).
+					Disabled(cloudSyncing).
+					OnClick(a.triggerCloudMeshSync)
+			}
+		})
+
+		// Cross-Network P2P (Iroh) readiness
+		settingsRule(c, p)
+		p2pDetail := tx.ServerP2PDeviceReady()
+		if info, active := kongd.SharedIrohClientStatus(); active && info.RelayURL != "" {
+			relayHost := info.RelayURL
+			if ru, rErr := url.Parse(info.RelayURL); rErr == nil && ru.Hostname() != "" {
+				relayHost = strings.TrimSuffix(ru.Hostname(), ".")
+			}
+			p2pDetail = tx.ServerP2PRelayFmt(relayHost)
+		}
+		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, nil)
+	})
+}
+
+func (a *app) mobileAdvancedNetworkSection(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	t := c.Theme()
+	s := &a.server
+	advBtn := ui.ButtonBase(c.Key("mobile-advanced-toggle")).FillWidth().Padding(8, 12).Radius(10).
+		Background(card).Border(1, t.Text.Alpha(.08)).
+		Label(tx.ServerAdvancedHeading()).
+		Expanded(s.advancedOpen).
+		OnClick(func() {
+			s.advancedOpen = !s.advancedOpen
+			a.invalidateAllWindows()
+		})
+	advBtn.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, tx.ServerAdvancedHeading()).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1)
+			chev := ">"
+			if s.advancedOpen {
+				chev = "v"
+			}
+			ui.Text(c, chev).FontSize(11).Font(a.monoFontFamily()).TextColor(p.Muted)
+		})
+	})
+	if s.advancedOpen {
+		ui.Box(c).Height(10)
+		a.deviceRelaySettings(c, p, card)
+	}
+}
+
+func (a *app) deviceRelaySettings(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	settingsCard(c, card, func() {
+		ui.Column(c.Key("device-relay-section")).FillWidth().Gap(8).Padding(12, 0).Children(func() {
+			ui.Text(c, tx.ServerRelayLabel()).FontSize(13).TextColor(p.Text)
+			ui.Text(c, tx.ServerDeviceRelayDetail()).FontSize(11.5).TextColor(p.Muted)
+			sourceIdx := relaySourceIndex(a.prefs.Network.RelaySource)
+			a.segmented(c.Key("device-relay-source"), &sourceIdx,
+				tx.ServerRelaySourceOff(), tx.ServerRelaySourceCustom()).
+				Label(tx.ServerRelaySourceLabel()).
+				OnChange(func() { a.setRelaySource(relaySourceFromIndex(sourceIdx)) })
+			ui.Text(c, tx.ServerRelaySourceDetail()).FontSize(11.5).TextColor(p.Muted)
+			switch a.prefs.Network.RelaySource {
+			case relaySourceCustom:
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					settingsTextField(c, "device-relay-url", &a.deviceRelay.draft, tx.ServerRelaySourceCustom(), tx.ServerRelayPlaceholder(), 0).
+						Grow(1).MinWidth(0).
+						OnSubmit(func() { a.saveCustomRelayURL(a.deviceRelay.draft) })
+					settingsButton(c, "device-relay-save", p, tx.ServerRelaySave()).
+						OnClick(func() { a.saveCustomRelayURL(a.deviceRelay.draft) })
+				})
+			default:
+				ui.Text(c, tx.ServerRelayOffDetail()).FontSize(11.5).TextColor(p.Muted)
+			}
+			if errText := a.deviceRelayErr(); errText != "" {
+				ui.Text(c, errText).FontSize(11.5).TextColor(p.Danger)
+			}
+		})
+	})
 }
 
 func (a *app) createServerPairing() {
@@ -936,7 +1073,10 @@ func (a *app) restartServerAsync() {
 func (a *app) runningSessionCount() int {
 	n := 0
 	for _, s := range a.agent.index.Sessions {
-		if s.Status == "running" {
+		if sid, _ := splitServerEntityID(s.ID); sid != localServerID {
+			continue
+		}
+		if s.Status == "running" || s.BackgroundTaskCount > 0 {
 			n++
 		}
 	}
@@ -946,7 +1086,13 @@ func (a *app) runningSessionCount() int {
 // serverStopDetail warns how many live sessions the stop will interrupt.
 func (a *app) serverStopDetail() string {
 	tx := a.msg()
-	if n := a.runningSessionCount(); n > 0 {
+	if n := a.server.status.ScreenViewers; n > 0 {
+		return tx.ServerStopDetailSharing(n)
+	}
+	if n := a.server.status.ControlLeases; n > 0 {
+		return tx.ServerStopDetailSharing(n)
+	}
+	if n := max(a.runningSessionCount(), a.server.status.ActiveTurns); n > 0 {
 		return tx.ServerStopDetailActive(n)
 	}
 	return tx.ServerStopDetail()

@@ -38,6 +38,7 @@ type managedProviderSession struct {
 	mcpAttached    bool
 	mcpEndpoint    string
 	mcpToken       string
+	toolsSig       string
 }
 
 type activeTurnTracking struct {
@@ -322,6 +323,172 @@ func (s *Service) clearTurnSlotState(sessionID string) {
 	s.schedMu.Lock()
 	delete(s.turnActiveBySess, sessionID)
 	delete(s.turnEpochBySess, sessionID)
+	delete(s.cycleStartedAtBySess, sessionID)
+	delete(s.heldCompletionBySess, sessionID)
+	s.schedMu.Unlock()
+}
+
+type turnCompletionState struct {
+	sessionID      string
+	turnID         string
+	turnStatus     string
+	terminalStatus string
+	errMsg         string
+	suppressUnread bool
+	skipUnread     bool
+	markSideChat   bool
+}
+
+type heldTurnCompletion struct {
+	epoch uint64
+	state turnCompletionState
+}
+
+func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning bool) {
+	if s == nil || cfg.sessionID == "" {
+		return
+	}
+	nowMs := time.Now().UnixMilli()
+	if _, snap, err := s.store.UpdateSession(cfg.sessionID, func(st *Session) {
+		if holdRunning {
+			st.Status = "running"
+			if st.TurnStartedAt == nil {
+				t := nowMs
+				st.TurnStartedAt = &t
+			}
+		} else {
+			st.Status = cfg.terminalStatus
+			st.TurnStartedAt = nil
+		}
+		st.LastError = cfg.errMsg
+		if !cfg.skipUnread {
+			turnKey := ""
+			if cfg.turnID != "" {
+				turnKey = "turn:" + cfg.turnID
+			}
+			if holdRunning || cfg.suppressUnread || st.IsHiddenChild() {
+				st.HasUnread = false
+				if !holdRunning {
+					if cfg.turnStatus == "interrupted" && turnKey != "" {
+						st.LastUnreadKey = turnKey
+						st.AckedUnreadKey = turnKey
+					} else if st.LastUnreadKey != "" {
+						st.AckedUnreadKey = st.LastUnreadKey
+					}
+				}
+			} else {
+				st.HasUnread = true
+				if turnKey != "" {
+					st.LastUnreadKey = turnKey
+					if st.AckedUnreadKey == turnKey {
+						st.AckedUnreadKey = ""
+					}
+				}
+			}
+		}
+		if cfg.markSideChat && st.IsSideChat() && cfg.turnID != "" {
+			st.EnsureSideChatState().CompletedTurnID = cfg.turnID
+		}
+	}); err == nil {
+		s.notifyIndexChanged(s.withPendingCounts(snap))
+	}
+}
+
+// beginPostTurnSettlement commits turn-end store state while keeping Status="running"
+// across immediate queue drains or scheduler post-turn evaluation so the sidebar
+// never flickers to Recents before the continuation turn starts.
+func (s *Service) beginPostTurnSettlement(cfg turnCompletionState, willDrainQueue, schedHandlesPostTurn bool) bool {
+	holdRunning := willDrainQueue || schedHandlesPostTurn
+	if holdRunning {
+		s.schedMu.Lock()
+		if s.heldCompletionBySess == nil {
+			s.heldCompletionBySess = make(map[string]heldTurnCompletion)
+		}
+		s.heldCompletionBySess[cfg.sessionID] = heldTurnCompletion{
+			epoch: s.turnEpochBySess[cfg.sessionID],
+			state: cfg,
+		}
+		s.schedMu.Unlock()
+	} else {
+		s.clearHeldTurnCompletion(cfg.sessionID)
+	}
+	s.applyTurnCompletionState(cfg, holdRunning)
+	return holdRunning
+}
+
+func (s *Service) clearHeldTurnCompletion(sessionID string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	s.schedMu.Lock()
+	delete(s.heldCompletionBySess, sessionID)
+	s.schedMu.Unlock()
+}
+
+func (s *Service) hasHeldTurnCompletion(sessionID string) bool {
+	if s == nil || sessionID == "" {
+		return false
+	}
+	s.schedMu.Lock()
+	_, ok := s.heldCompletionBySess[sessionID]
+	s.schedMu.Unlock()
+	return ok
+}
+
+func (s *Service) releaseHeldTurnCompletion(sessionID string, expectedEpoch uint64, checkEpoch bool, overrideStatus, overrideErr string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	if s.hasActiveOrStartingTurn(sessionID) || s.hasAntigravityBackgroundWorkForSession(sessionID, time.Now()) {
+		return
+	}
+	s.schedMu.Lock()
+	held, ok := s.heldCompletionBySess[sessionID]
+	if !ok || (checkEpoch && held.epoch != expectedEpoch) || s.turnActiveBySess[sessionID] {
+		s.schedMu.Unlock()
+		return
+	}
+	delete(s.heldCompletionBySess, sessionID)
+	s.schedMu.Unlock()
+
+	if overrideStatus != "" {
+		held.state.terminalStatus = overrideStatus
+	}
+	if overrideErr != "" {
+		held.state.errMsg = overrideErr
+	}
+	s.applyTurnCompletionState(held.state, false)
+}
+
+// resolveTurnStartedAt returns the cycle start timestamp for sessionID.
+// A user-initiated turn starts a new cycle at nowMs; automatic scheduler
+// continuations (IsSchedulerTurn) preserve the originating user turn's start
+// time so live elapsed timers do not reset across phase handoffs.
+func (s *Service) resolveTurnStartedAt(sessionID string, isSchedulerTurn bool, nowMs int64) int64 {
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	delete(s.heldCompletionBySess, sessionID)
+	if s.cycleStartedAtBySess == nil {
+		s.cycleStartedAtBySess = make(map[string]int64)
+	}
+	if isSchedulerTurn {
+		if prev := s.cycleStartedAtBySess[sessionID]; prev > 0 {
+			return prev
+		}
+	}
+	s.cycleStartedAtBySess[sessionID] = nowMs
+	return nowMs
+}
+
+func (s *Service) currentTurnCycleStartedAt(sessionID string) int64 {
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	return s.cycleStartedAtBySess[sessionID]
+}
+
+func (s *Service) clearTurnCycleStartedAt(sessionID string) {
+	s.schedMu.Lock()
+	delete(s.cycleStartedAtBySess, sessionID)
 	s.schedMu.Unlock()
 }
 
@@ -391,7 +558,9 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	}
 
 	// Build initial TurnPlan and execute BeforeTurnStart ONLY when schedulers are active (0 hook calls in default mode).
-	plan := TurnPlan{}
+	plan := TurnPlan{
+		IsSchedulerTurn: opts.IsSchedulerTurn,
+	}
 	if opts.ProfileOverride != nil {
 		cp := opts.ProfileOverride.Clone()
 		plan.ProfileOverride = &cp
@@ -411,6 +580,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			}
 			if strings.TrimSpace(plan.AbortReason) != "" {
 				if plan.AbortAsPaused {
+					s.clearTurnCycleStartedAt(sessionID)
 					updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
 						st.Status = "idle"
 						st.TurnStartedAt = nil
@@ -431,8 +601,12 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		}
 	}
 
-	// Resolve effective profile & RuntimeMode while strictly separating UserSelection from TurnOverride.
-	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	// Resolve effective profile & RuntimeMode while strictly separating UserSelection / persisted RuntimeMode from TurnOverride.
+	persistedRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := persistedRuntime
+	if strings.TrimSpace(plan.RuntimeModeOverride) != "" {
+		effRuntime = NormalizeRuntimeMode(plan.RuntimeModeOverride)
+	}
 	isScheduledOverride := plan.ProfileOverride != nil
 
 	var effProfile ExecutionProfile
@@ -486,7 +660,7 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		mcpToken     string
 		visibleTools []ToolDescriptor
 	)
-	if !allSchedulersNil(&sess) {
+	if !allSchedulersNil(&sess) || sess.NeedsThreadReadTool() {
 		if gw := s.Gateway(); gw != nil {
 			visibleTools = gw.VisibleTools(&sess)
 			if len(visibleTools) > 0 {
@@ -526,13 +700,29 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		s.closeLiveProviderSession(sessionID)
 		s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
 		agyOpts := opts
+		if plan.ProfileOverride != nil {
+			cp := plan.ProfileOverride.Clone()
+			agyOpts.ProfileOverride = &cp
+		}
 		if strings.TrimSpace(effProfile.Model) != "" {
 			agyOpts.Model = strings.TrimSpace(effProfile.Model)
 		}
 		if strings.TrimSpace(effProfile.Effort) != "" {
 			agyOpts.ReasoningEffort = strings.TrimSpace(effProfile.Effort)
 		}
-		return s.startAntigravityTurn(ctx, sess, proj, buildScheduledPrompt(prompt, plan, handoff), agyOpts, mcpEndpoint, mcpToken, toolsSig)
+		if strings.TrimSpace(plan.RuntimeModeOverride) != "" {
+			agyOpts.runtimeModeOverride = effRuntime
+		}
+		if ap := strings.TrimSpace(effProfile.AppendPrompt); ap != "" {
+			agyOpts.appendPrompt = ap
+		}
+		agyOpts.AppendContext = slices.Clone(plan.AppendContext)
+		agyOpts.Handoff = handoff
+		agyPrompt := prompt
+		if prefix := strings.TrimSpace(plan.PromptPrefix); prefix != "" {
+			agyPrompt = prefix + "\n\n" + agyPrompt
+		}
+		return s.startAntigravityTurn(ctx, sess, proj, agyPrompt, agyOpts, mcpEndpoint, mcpToken, toolsSig)
 	}
 
 	// Use ProviderDriver path for claude, acp, remote, or any non-shared/custom codex ProviderDriver.
@@ -602,14 +792,27 @@ func (s *Service) recordSharedMCPAttachment(sessionID, threadID, endpoint, token
 	s.procMu.Unlock()
 }
 
+func (s *Service) clearSharedMCPAttachment(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	s.procMu.Lock()
+	delete(s.sharedMCPBySession, sid)
+	s.procMu.Unlock()
+}
+
 func (s *Service) isSharedMCPAttached(sessionID, threadID, endpoint, token, toolsSig string) bool {
 	sid := strings.TrimSpace(sessionID)
-	if sid == "" || strings.TrimSpace(endpoint) == "" {
+	if sid == "" {
 		return true
 	}
 	s.procMu.Lock()
 	att, ok := s.sharedMCPBySession[sid]
 	s.procMu.Unlock()
+	if strings.TrimSpace(endpoint) == "" {
+		return !ok || att.threadID != strings.TrimSpace(threadID)
+	}
 	if !ok {
 		return false
 	}
@@ -776,6 +979,7 @@ func (s *Service) startProviderDriverTurn(
 	cleanMedia = s.prepareSessionMediaForSend(sessionID, cleanMedia)
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
+	s.cancelClaudeIdleCompactionTimer(sessionID)
 	s.providerMu.Lock()
 	existing := s.providerSessions[sessionID]
 	s.providerMu.Unlock()
@@ -785,9 +989,21 @@ func (s *Service) startProviderDriverTurn(
 		err     error
 	)
 
+	toolsSig := visibleToolsSignature(visibleTools)
+
 	openFreshOrResume := func(resumeID string) (*managedProviderSession, error) {
 		if existing != nil && existing.ps != nil {
+			if existing.ps.Alive() {
+				if guard, ok := existing.ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
+					return nil, errors.New("Claude is still running background agents or commands, and this model or setting change would end them. Wait for them to finish, or press Stop, then send the message again.")
+				}
+			}
 			_ = existing.ps.Close()
+		}
+		resumeAtTurnID := ""
+		if strings.EqualFold(strings.TrimSpace(drv.Name()), DriverClaude) && resumeID != "" {
+			hist := s.loadClaudeSessionData(sessionID)
+			resumeAtTurnID = strings.TrimSpace(hist.ResumeSessionAt)
 		}
 		cfg := ProviderSessionConfig{
 			SessionID:            sessionID,
@@ -797,6 +1013,7 @@ func (s *Service) startProviderDriverTurn(
 			RuntimeMode:          effRuntime,
 			Profile:              effProfile.Clone(),
 			ResumeNativeThreadID: resumeID,
+			ResumeAtTurnID:       resumeAtTurnID,
 			MCPEndpointURL:       mcpEndpoint,
 			MCPBearerToken:       mcpToken,
 			DynamicTools:         slices.Clone(visibleTools),
@@ -833,6 +1050,7 @@ func (s *Service) startProviderDriverTurn(
 			mcpAttached:    mcpEndpoint != "" && mcpToken != "",
 			mcpEndpoint:    mcpEndpoint,
 			mcpToken:       mcpToken,
+			toolsSig:       toolsSig,
 		}, nil
 	}
 
@@ -841,7 +1059,7 @@ func (s *Service) startProviderDriverTurn(
 			return
 		}
 		s.providerMu.Lock()
-		needsAttach := !target.mcpAttached || target.mcpEndpoint != mcpEndpoint || target.mcpToken != mcpToken
+		needsAttach := !target.mcpAttached || target.mcpEndpoint != mcpEndpoint || target.mcpToken != mcpToken || target.toolsSig != toolsSig
 		ps := target.ps
 		s.providerMu.Unlock()
 		if !needsAttach || ps == nil {
@@ -852,6 +1070,7 @@ func (s *Service) startProviderDriverTurn(
 			target.mcpAttached = true
 			target.mcpEndpoint = mcpEndpoint
 			target.mcpToken = mcpToken
+			target.toolsSig = toolsSig
 			s.providerMu.Unlock()
 		}
 	}
@@ -917,13 +1136,59 @@ func (s *Service) startProviderDriverTurn(
 		autoTitle = deriveSessionTitle(titleSeed)
 	}
 
-	turnStartedAt := time.Now().UnixMilli()
+	reqPrompt := prompt
+	if prefix := strings.TrimSpace(plan.PromptPrefix); prefix != "" {
+		reqPrompt = prefix + "\n\n" + reqPrompt
+	}
+	if sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && strings.TrimSpace(sess.SideChat.ContextFraming) == "" && strings.TrimSpace(sess.SideChat.ContextDigest) == "")) {
+		framing, full := s.buildSideChatContext(ctx, sess)
+		if updatedSC, _, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
+			sc := st.EnsureSideChatState()
+			sc.ContextFraming = framing
+			sc.ContextDigest = full
+		}); uErr == nil {
+			sess = updatedSC
+		}
+	}
+	isSlashCmd := isNativeSlashCommandPrompt(reqPrompt)
+	mergeBackPrefix := ""
+	deliveredSideContext := ""
+	deliverContext := false
+	contextAlreadyDelivered := sess.SideChat != nil && sess.SideChat.ContextDelivered
+	if !isSlashCmd {
+		liveBudgetIn := HandoffBudgetInput{
+			TokenCap:           ResolveHandoffTokenCap(),
+			UserText:           reqPrompt,
+			Media:              cleanMedia,
+			Attachments:        cleanAttachments,
+			ModelContextWindow: s.resolveSessionModelContextWindow(sessionID),
+		}
+		if sess.SideChat != nil && sess.SideChat.MergeBackPending && strings.TrimSpace(sess.SideChat.MergeBackDigest) != "" {
+			mergeBackPrefix = makeMergeBackPrefix(sess.SideChat.MergeBackDigest)
+			reqPrompt = mergeBackPrefix + conversationContextSeparator + reqPrompt
+		}
+		if !contextAlreadyDelivered {
+			if sideContext := sideChatInlineContext(sess); sideContext != "" {
+				bounded := s.enforceSessionInlineContextBudget(sess, sideContext, liveBudgetIn)
+				if bounded != "" {
+					reqPrompt = bounded + conversationContextSeparator + reqPrompt
+					deliveredSideContext = bounded
+					deliverContext = true
+				}
+			}
+		}
+	}
+
+	nowMs := time.Now().UnixMilli()
+	turnStartedAt := s.resolveTurnStartedAt(sessionID, opts.IsSchedulerTurn, nowMs)
 	nativeThreadID := strings.TrimSpace(managed.ps.NativeThreadID())
 	updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
 		if nativeThreadID != "" {
-			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, nativeThreadID, turnStartedAt)
+			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, nativeThreadID, nowMs)
 		}
 		st.Status = "running"
+		st.InterruptedByRestart = false
+		st.AwaitingInput = false
 		st.HasUnread = false
 		if st.LastUnreadKey != "" {
 			st.AckedUnreadKey = st.LastUnreadKey
@@ -931,13 +1196,21 @@ func (s *Service) startProviderDriverTurn(
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.LastError = ""
-		st.RuntimeMode = effRuntime
+		if strings.TrimSpace(plan.RuntimeModeOverride) == "" {
+			st.RuntimeMode = effRuntime
+		}
 		if !isScheduledOverride {
 			st.UserSelection = effProfile.Clone()
 		}
 		if st.Title == "" && autoTitle != "" {
 			st.Title = autoTitle
 			st.TitleAuto = true
+		}
+		if deliveredSideContext != "" {
+			sc := st.EnsureSideChatState()
+			if !sc.ForkedFromParent {
+				sc.ContextDigest = deliveredSideContext
+			}
 		}
 	})
 	if uErr != nil {
@@ -948,10 +1221,6 @@ func (s *Service) startProviderDriverTurn(
 
 	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
 
-	reqPrompt := prompt
-	if prefix := strings.TrimSpace(plan.PromptPrefix); prefix != "" {
-		reqPrompt = prefix + "\n\n" + reqPrompt
-	}
 	turnReq := ProviderTurnRequest{
 		SessionID:      sessionID,
 		Prompt:         reqPrompt,
@@ -988,6 +1257,38 @@ func (s *Service) startProviderDriverTurn(
 		st.MessageCount++
 		if tid := strings.TrimSpace(managed.ps.NativeThreadID()); tid != "" {
 			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, tid, turnStartedAt)
+		}
+		if mergeBackPrefix != "" {
+			sc := st.EnsureSideChatState()
+			sc.MergeBackPending = false
+			sc.MergeBackDigest = ""
+			sc.MergeBackSourceSessionID = ""
+			if sc.MergeBackPrefix != "" && !slices.Contains(sc.MergeBackPrefixes, sc.MergeBackPrefix) {
+				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, sc.MergeBackPrefix)
+			}
+			sc.MergeBackPrefix = mergeBackPrefix
+			if !slices.Contains(sc.MergeBackPrefixes, mergeBackPrefix) {
+				sc.MergeBackPrefixes = append(sc.MergeBackPrefixes, mergeBackPrefix)
+			}
+		}
+		if st.IsSideChat() {
+			sc := st.EnsureSideChatState()
+			if turnID != "" && !slices.Contains(sc.OwnTurnIDs, turnID) {
+				sc.OwnTurnIDs = append(sc.OwnTurnIDs, turnID)
+			}
+			if !isSlashCmd {
+				if deliveredSideContext != "" && !sc.ForkedFromParent {
+					sc.ContextDigest = deliveredSideContext
+				}
+				sc.ContextDelivered = true
+			}
+			sc.ForkPending = false
+		} else if deliverContext {
+			sc := st.EnsureSideChatState()
+			if deliveredSideContext != "" && !sc.ForkedFromParent {
+				sc.ContextDigest = deliveredSideContext
+			}
+			sc.ContextDelivered = true
 		}
 	})
 	if err == nil {
@@ -1043,6 +1344,7 @@ func (s *Service) handleSynchronousStartError(
 		}
 	}
 
+	s.clearTurnCycleStartedAt(sessionID)
 	failed, failSnap, _ := s.store.UpdateSession(sessionID, func(st *Session) {
 		st.Status = "error"
 		st.TurnStartedAt = nil
@@ -1175,17 +1477,21 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		kind = PendingRequestDynamicToolCall
 	}
 	pendingReq := PendingRequest{
-		ID:            req.RequestID,
-		Kind:          kind,
-		SessionID:     sess.ID,
-		ThreadID:      sess.ActiveNativeThreadID(),
-		TurnID:        firstNonEmptyString(req.TurnID, s.activeTurn(sess.ID)),
-		ItemID:        req.ItemID,
-		ToolName:      req.ToolName,
-		ToolNamespace: req.ToolNamespace,
-		Command:       req.Command,
-		Cwd:           req.Cwd,
-		ToolArguments: string(req.Arguments),
+		ID:                req.RequestID,
+		Kind:              kind,
+		SessionID:         sess.ID,
+		ThreadID:          sess.ActiveNativeThreadID(),
+		TurnID:            firstNonEmptyString(req.TurnID, s.activeTurn(sess.ID)),
+		ItemID:            req.ItemID,
+		ToolName:          req.ToolName,
+		ToolNamespace:     req.ToolNamespace,
+		Command:           req.Command,
+		Cwd:               req.Cwd,
+		ToolArguments:     string(req.Arguments),
+		AllowSessionScope: !isUserInput,
+	}
+	if isUserInput && len(req.Arguments) > 0 {
+		pendingReq.Questions = parseApprovalUserQuestions(req.Arguments)
 	}
 	defaultResp := RequestDecision{Action: "cancel"}
 	rawResp, err := s.waitPendingRequest(ctx, pendingReq, defaultResp, func(decision RequestDecision) (any, string, error) {
@@ -1206,6 +1512,46 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		return dec, nil
 	}
 	return defaultResp, nil
+}
+
+func parseApprovalUserQuestions(raw json.RawMessage) []PendingQuestion {
+	var parsed struct {
+		Questions []struct {
+			ID          string `json:"id"`
+			Header      string `json:"header"`
+			Question    string `json:"question"`
+			MultiSelect bool   `json:"multiSelect"`
+			Options     []struct {
+				Label       string `json:"label"`
+				Description string `json:"description"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	if json.Unmarshal(raw, &parsed) != nil || len(parsed.Questions) == 0 {
+		return nil
+	}
+	out := make([]PendingQuestion, 0, len(parsed.Questions))
+	for i, q := range parsed.Questions {
+		id := strings.TrimSpace(q.ID)
+		if id == "" {
+			id = fmt.Sprintf("q-%d", i+1)
+		}
+		opts := make([]PendingQuestionOption, 0, len(q.Options))
+		for _, o := range q.Options {
+			opts = append(opts, PendingQuestionOption{
+				Label:       o.Label,
+				Description: o.Description,
+			})
+		}
+		out = append(out, PendingQuestion{
+			ID:            id,
+			Header:        q.Header,
+			Question:      q.Question,
+			IsMultiSelect: q.MultiSelect,
+			Options:       opts,
+		})
+	}
+	return out
 }
 
 // observeStep records command/file summaries for HandoffBundle and fans out StepEvents to HookChain.
@@ -1277,6 +1623,7 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 
 	case "agent_delta":
 		if ev.Delta != "" {
+			s.noteOutputDelta(sessionID, outputDeltaText, len(ev.Delta), time.Now())
 			s.schedMu.Lock()
 			if tr := s.turnTrackBySess[sessionID]; tr != nil {
 				tr.assistantText.WriteString(ev.Delta)
@@ -1286,8 +1633,25 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 		s.batcher.Add(ev)
 		return
 
-	case "reasoning_summary_delta", "reasoning_text_delta", "plan_delta", "command_output_delta", "file_change_delta":
+	case "reasoning_summary_delta", "reasoning_text_delta":
+		if ev.Delta != "" {
+			s.noteOutputDelta(sessionID, outputDeltaReasoning, len(ev.Delta), time.Now())
+		}
 		s.batcher.Add(ev)
+		return
+
+	case "plan_delta", "command_output_delta", "file_change_delta":
+		s.batcher.Add(ev)
+		return
+
+	case "item_started":
+		if ev.Item != nil {
+			switch ev.Item.Kind {
+			case "command", "file_change", "mcp_tool", "web_search", "subagent":
+				s.closeDecodeWindowAtToolStart(sessionID, time.Now())
+			}
+		}
+		s.emitEvent(ev)
 		return
 
 	case "turn_diff_updated":
@@ -1299,12 +1663,36 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 
 	case "token_usage_updated":
 		if ev.TokenUsage != nil {
+			incoming := *cloneTokenUsage(ev.TokenUsage)
+			var measuredRate float64
+			if incoming.TokensPerSecond <= 0 && incoming.LastOutputTokens > 0 {
+				if tokens, decodeDur := s.consumeOutputRateWindow(sessionID, incoming.LastOutputTokens, incoming.LastReasoningOutputTokens, time.Now()); tokens > 0 {
+					measuredRate = computeRoundedTokensPerSec(tokens, decodeDur)
+				}
+			}
 			s.tokenMu.Lock()
-			s.tokenUsageBySession[sessionID] = *cloneTokenUsage(ev.TokenUsage)
+			prev, hasPrev := s.tokenUsageBySession[sessionID]
+			if incoming.ModelContextWindow == nil && hasPrev && prev.ModelContextWindow != nil {
+				v := *prev.ModelContextWindow
+				incoming.ModelContextWindow = &v
+			}
+			if measuredRate > 0 {
+				incoming.TokensPerSecond = measuredRate
+			} else if incoming.TokensPerSecond <= 0 && hasPrev && prev.TokensPerSecond > 0 {
+				incoming.TokensPerSecond = prev.TokensPerSecond
+			}
+			nextUsed := s.notePreCompactionFromUsageLocked(sessionID, hasPrev, prev, incoming)
+			if s.tokenUsageBySession == nil {
+				s.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+			}
+			s.tokenUsageBySession[sessionID] = incoming
 			s.tokenMu.Unlock()
-			tok := ev.TokenUsage.LastTurnTotalTokens
+			s.fillPendingCompactionToTokens(sessionID, nextUsed)
+			ev.TokenUsage = cloneTokenUsage(&incoming)
+
+			tok := incoming.LastTurnTotalTokens
 			if tok <= 0 {
-				tok = ev.TokenUsage.TotalTokens
+				tok = incoming.TotalTokens
 			}
 			if tok > 0 {
 				s.observeStep(context.Background(), sessionID, StepEvent{
@@ -1337,12 +1725,42 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 
 	case "item_completed":
 		if ev.Item != nil {
+			if ev.Item.Kind == "user" {
+				raw := strings.TrimSpace(ev.Item.Text)
+				cleaned := StripHandoffContext(ev.Item.Text)
+				if sess, _, ok := s.store.FindSession(sessionID); ok {
+					cleaned = StripConversationContext(ev.Item.Text, sess)
+				}
+				if strings.HasPrefix(raw, schedulerContextOpenTag) &&
+					strings.TrimSpace(cleaned) == "" &&
+					len(ev.Item.Media) == 0 &&
+					len(ev.Item.Attachments) == 0 &&
+					len(ev.Item.Skills) == 0 &&
+					len(ev.Item.Mentions) == 0 {
+					return
+				}
+				itemCopy := cloneTurnItem(*ev.Item)
+				itemCopy.Text = cleaned
+				ev.Item = &itemCopy
+				ev.Text = cleaned
+			}
 			if (ev.Item.Kind == "assistant" || ev.Item.Kind == "commentary") && ev.Item.Text != "" {
 				s.schedMu.Lock()
 				if tr := s.turnTrackBySess[sessionID]; tr != nil && tr.assistantText.Len() == 0 {
 					tr.assistantText.WriteString(ev.Item.Text)
 				}
 				s.schedMu.Unlock()
+			}
+			if ev.Item.Kind == "compaction" && strings.EqualFold(strings.TrimSpace(ev.Item.Status), "completed") {
+				s.observeStep(context.Background(), sessionID, StepEvent{
+					TurnID: firstNonEmptyString(ev.TurnID, s.activeTurn(sessionID)),
+					ItemID: ev.Item.ID,
+					Kind:   StepKindCompaction,
+				})
+			}
+			switch ev.Item.Kind {
+			case "command", "file_change", "mcp_tool", "web_search", "subagent":
+				s.resetDecodeWindowAfterTool(sessionID, time.Now())
 			}
 		}
 		s.emitEvent(ev)
@@ -1400,45 +1818,33 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 	willDrainQueue := s.hasQueuedTurns(sessionID) &&
 		(status == "completed" || (status == "interrupted" && s.hasQueuedPriorityTurn(sessionID)))
 
-	if _, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
-		st.Status = nextStatus
-		st.TurnStartedAt = nil
-		st.LastError = errMsg
-		turnKey := ""
-		if ev.TurnID != "" {
-			turnKey = "turn:" + ev.TurnID
-		}
-		if status == "interrupted" || willDrainQueue || st.IsHiddenChild() {
-			st.HasUnread = false
-			if turnKey != "" && status == "interrupted" {
-				st.LastUnreadKey = turnKey
-				st.AckedUnreadKey = turnKey
-			} else if st.LastUnreadKey != "" {
-				st.AckedUnreadKey = st.LastUnreadKey
-			}
-		} else {
-			st.HasUnread = true
-			if turnKey != "" {
-				st.LastUnreadKey = turnKey
-				if st.AckedUnreadKey == turnKey {
-					st.AckedUnreadKey = ""
-				}
-			}
-		}
-	}); err == nil {
-		s.notifyIndexChanged(s.withPendingCounts(snap))
-	}
-
-	ev.Status = status
-	ev.DurationMs = durMs
-	ev.Error = errMsg
-	s.emitEvent(ev)
-
 	outcome := s.buildTurnOutcome(sessionID, ev.TurnID, status, errMsg, durMs, tr, sess)
 	promptToRetry := ""
 	if tr != nil {
 		promptToRetry = tr.prompt
 	}
+	schedHandlesPostTurn := s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)
+	holdRunning := s.beginPostTurnSettlement(turnCompletionState{
+		sessionID:      sessionID,
+		turnID:         ev.TurnID,
+		turnStatus:     status,
+		terminalStatus: nextStatus,
+		errMsg:         errMsg,
+		suppressUnread: status == "interrupted" || willDrainQueue || sess.IsHiddenChild(),
+		markSideChat:   status == "completed",
+	}, willDrainQueue, schedHandlesPostTurn)
+
+	ev.Status = status
+	ev.DurationMs = durMs
+	ev.Error = errMsg
+	ev.WillContinue = holdRunning
+	s.persistACPTurnSnapshot(sessionID, sess, ev, promptToRetry)
+	s.emitEvent(ev)
+	s.persistClaudeTurnSnapshot(sessionID, sess)
+	if sess.EffectiveEngine() == EngineClaude && strings.EqualFold(strings.TrimSpace(status), "completed") {
+		s.scheduleClaudeIdleCompactionTimer(sessionID)
+	}
+
 	s.scheduleTurnSettled(sessionID, outcome, promptToRetry, willDrainQueue)
 }
 
@@ -1508,6 +1914,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		ctx = context.Background()
 	}
 	if ctx.Err() != nil {
+		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 		return
 	}
 	// If a newer turn has already started on sessionID (e.g., via Swarm doorbell WakeSession
@@ -1518,6 +1925,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
+		s.clearHeldTurnCompletion(sessionID)
 		return
 	}
 
@@ -1543,6 +1951,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 				}
 				if s.incSchedulerLoopCount(sessionID) > s.maxSchedulerContinuations() {
 					s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
+					s.clearTurnCycleStartedAt(sessionID)
 					s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
 						Module:       "kernel",
 						EventKind:    "loop_guard",
@@ -1551,6 +1960,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 						TargetTurnID: outcome.TurnID,
 						CreatedAtMs:  time.Now().UnixMilli(),
 					})
+					s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 					return
 				}
 				nextPrompt := strings.TrimSpace(action.NextPrompt)
@@ -1568,24 +1978,62 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 					IsSchedulerTurn: true,
 				}
 				if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, nextPrompt, nextOpts, nextEpoch); startErr != nil {
+					s.clearTurnCycleStartedAt(sessionID)
 					s.diagEvent("agent", "scheduler.continue_failed", map[string]any{
 						"session_id": sessionID,
 						"kind":       string(action.Kind),
 						"error":      startErr.Error(),
 					})
+					s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "error", startErr.Error())
 				}
 				return
 
 			case SettledDeferredToSwarm:
 				// Coordinator sleeps cleanly at zero token cost while Swarm workers remain in flight.
+				s.clearTurnCycleStartedAt(sessionID)
+				s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 				return
 			}
 		}
 	}
 
+	if s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+		s.clearTurnCycleStartedAt(sessionID)
+		if s.hasPendingDaemonRecycle() {
+			_ = s.maybeRecycleDeferredDaemon()
+		}
+		latestSess, _, found := s.store.FindSession(sessionID)
+		if found {
+			sess = latestSess
+		}
+		threadID := sess.ActiveNativeThreadID()
+		completedOK := strings.EqualFold(strings.TrimSpace(outcome.Status), "completed")
+		if !sess.IsSubagent() && completedOK && outcome.TurnID != "" {
+			titleStarted := s.maybeGenerateSessionTitle(sess, threadID, outcome.TurnID)
+			if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+				s.invalidatePromptSuggestion(sessionID)
+				s.drainNextQueuedTurn(sessionID)
+				return
+			}
+			if !titleStarted && !willDrainQueue {
+				s.maybeSamplePromptSuggestion(sess, threadID, outcome.TurnID)
+			}
+			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+			return
+		}
+		if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+			s.drainNextQueuedTurn(sessionID)
+			return
+		}
+		s.invalidatePromptSuggestion(sessionID)
+		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+		return
+	}
 	if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
 		s.drainNextQueuedTurn(sessionID)
+		return
 	}
+	s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 }
 
 func moduleEmitsOwnSettledEvent(module string) bool {

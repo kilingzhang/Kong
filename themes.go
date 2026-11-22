@@ -607,6 +607,10 @@ func (a *app) themePaletteWithPreview(dark bool, p uiPalette, preview bool) uiPa
 }
 
 func (a *app) themesSettings(c *ui.Context, p uiPalette, card ui.Color) {
+	a.themesSections(c, p, card, true)
+}
+
+func (a *app) themesSections(c *ui.Context, p uiPalette, card ui.Color, firstLight bool) {
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
 	tx := a.tx(c)
@@ -646,7 +650,7 @@ func (a *app) themesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			}
 			ui.Box(c).Grow(1)
 			settingsButton(c, "new-"+appearance, p, tx.ThemesNew()).Label(newLabel).Height(24).Radius(6).Padding(0, 10).OnClick(onNew)
-		}, !dark)
+		}, firstLight && !dark)
 		settingsCard(c, card, func() {
 			ui.ScrollHorizontal(c.Key("themes-" + appearance)).Height(120).Children(func() {
 				ui.Row(c).Gap(10).Padding(10, 0, 10, 0).Children(func() {
@@ -826,6 +830,9 @@ func (a *app) openThemeEditor(t AppTheme) {
 	}
 	w := mygo.NewWindow(mygo.WindowOptions{Parent: a.settingsWin, Modal: true, Title: a.msg().ThemesWindowTitle(), Width: 744, Height: 460, MinWidth: 614, MinHeight: 380, TitleBarStyle: mygo.TitleBarHidden, Content: ui.View(a.themeEditorView)})
 	a.themes.editor = w
+	if a.metalHUDWanted() {
+		a.syncMetalHUDWindow(w, false)
+	}
 	w.OnClosed(func() {
 		if a.themes.editor == w {
 			a.themes.editor = nil

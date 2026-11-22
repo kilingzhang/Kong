@@ -18,23 +18,45 @@ type settingsCategory struct {
 
 var settingsCategories = []settingsCategory{
 	{"devices", false},
-	{"interface", true},
-	{"themes", false},
-	{"terminal", true},
+	{"general", true},
+	{"appearance", false},
+	{"workspace", false},
+	{"integrations", true},
+	{"terminal", false},
 	{"shortcuts", false},
-	{"integrations", false},
 	{"notifications", false},
-	{"creation", true},
-	{"labs", false},
-	{"logs", false},
-	{"advanced", true},
 	{"archive", true},
+	{"advanced", true},
+}
+
+func settingsCategoryIndex(id string) int {
+	for i, category := range settingsCategories {
+		if category.id == id {
+			return i
+		}
+	}
+	return 0
+}
+
+func settingsCategoryHasSliders(id string) bool {
+	switch id {
+	case "general", "appearance", "workspace", "advanced":
+		return true
+	default:
+		return false
+	}
 }
 
 func settingsCategoryTitle(tx locales.Messages, id string) string {
 	switch id {
 	case "devices":
 		return tx.CatDevices()
+	case "general":
+		return tx.CatGeneral()
+	case "appearance":
+		return tx.CatAppearance()
+	case "workspace":
+		return tx.CatWorkspace()
 	case "interface":
 		return tx.CatInterface()
 	case "themes":
@@ -66,6 +88,12 @@ func settingsCategoryKeywords(tx locales.Messages, id string) string {
 	switch id {
 	case "devices":
 		return tx.SearchKeywordsDevices()
+	case "general":
+		return tx.SearchKeywordsGeneral()
+	case "appearance":
+		return tx.SearchKeywordsAppearance()
+	case "workspace":
+		return tx.SearchKeywordsWorkspace()
 	case "interface":
 		return tx.SearchKeywordsInterface()
 	case "themes":
@@ -101,6 +129,7 @@ type settingsState struct {
 	history         []int
 	position        int
 	searchHandle    ui.Handle
+	detailScroll    ui.ScrollState
 	unavailable     bool
 	hostname        string
 	// resetConfirmOpen asks before every setting returns to its default, and
@@ -270,7 +299,7 @@ func (a *app) isSettingsCategoryAvailable(category settingsCategory) bool {
 		return true
 	}
 	switch category.id {
-	case "creation", "integrations", "shortcuts":
+	case "integrations", "shortcuts":
 		return false
 	default:
 		return true
@@ -300,7 +329,7 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .48))
 		var panelW, panelH float32
 		if phoneStack {
-			backdrop.Background(content).Padding(0).AlignItems(ui.Stretch).Justify(ui.Start)
+			backdrop.Background(ui.RGBA(0, 0, 0, 0)).Padding(0).AlignItems(ui.Stretch).Justify(ui.Start)
 			panel.Fill().Radius(0).Clip().Background(content)
 		} else {
 			_, _ = a.configureAdaptiveDialog(c, backdrop, panel, 900)
@@ -331,8 +360,12 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 				c.Invalidate()
 				return
 			}
-			if !phoneStack && dragX > 0.5 {
-				backdrop.Background(ui.RGBA(0, 0, 0, .48*max(0, 1-dragX/max(1, swipeW))))
+			if dragX > 0.5 {
+				scrimMax := float32(0.48)
+				if phoneStack {
+					scrimMax = 0.36
+				}
+				backdrop.Background(ui.RGBA(0, 0, 0, scrimMax*max(0, 1-dragX/max(1, swipeW))))
 			}
 		} else if !stacked || !a.useTouchUI(c) {
 			a.settingsBackOffset = ui.Point{}
@@ -349,7 +382,7 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 				}
 				hdr := ui.Row(c.Key("settings-in-window-hdr")).FillWidth().Height(headerH).Shrink(0).
 					Padding(0, 14).AlignItems(ui.Center).Gap(8)
-				if stacked && !s.showCategories && a.useTouchUI(c) && settingsCategories[s.selected].id == "interface" {
+				if stacked && !s.showCategories && a.useTouchUI(c) && settingsCategoryHasSliders(settingsCategories[s.selected].id) {
 					hdrDragSt := ui.Local(c.Root(), "settings-hdr-back-drag", func() ui.Point { return ui.Point{} })
 					swipeW := max(float32(280), vp.UsableW)
 					if !phoneStack && panelW > 0 {
@@ -410,13 +443,44 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 					if stacked && !s.showCategories {
 						titleText = s.pageTitle(tx)
 					}
-					ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(16.5).FontWeight(600).
-						TextColor(p.Text).SingleLine().Ellipsis("…")
+					if stacked && !s.showCategories {
+						titleBtn := ui.ButtonBase(c.Key("settings-stack-title-top")).Grow(1).MinWidth(0).Height(headerH).
+							Center().TabStop(false).FocusRing(false).Label(titleText)
+						titleBtn.Children(func() {
+							ui.Text(c, titleText).FontSize(16.5).FontWeight(600).
+								TextColor(p.Text).SingleLine().Ellipsis("…").TextAlign(ui.Center)
+						})
+						titleBtn.OnClick(func() {
+							var target *ui.ScrollState
+							switch settingsCategories[s.selected].id {
+							case "devices":
+								target = &a.server.scroll
+							case "integrations":
+								target = &a.agent.binarySettingsScroll
+							case "advanced", "creation":
+								target = &a.creation.settingsScroll
+							default:
+								target = &s.detailScroll
+							}
+							if target != nil && target.Y > 1 {
+								if a.agentMotionDisabled(c) {
+									target.Y = 0
+								} else {
+									target.ScrollTo(0, 0, a.agentScrollGlideAnim())
+								}
+								c.Invalidate()
+							}
+						})
+					} else {
+						ui.Text(c, titleText).Grow(1).MinWidth(0).FontSize(16.5).FontWeight(600).
+							TextColor(p.Text).SingleLine().Ellipsis("…")
+					}
 					settingsButton(c, "settings-done", p, tx.SettingsDone()).MinHeight(a.touchControlSize(c, 36)).OnClick(func() {
 						s.inWindowOpen = false
 						a.cancelShortcutRecording()
 					})
 				})
+				ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
 				ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 					a.renderSettingsContent(c, p, m, true, stacked)
 				})
@@ -533,6 +597,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 								a.shortcutSettingsDidNavigate()
 								if category.id == "devices" {
 									a.discoverRemoteHostsAsync()
+									a.ensureHostCapStatus(true)
 								} else if category.id == "integrations" {
 									a.refreshIntegrationsRuntimesAsync()
 									a.autoCheckCLIRuntimesAsync()
@@ -557,7 +622,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 			ui.Box(c).Width(1).FillHeight().Shrink(0).Background(sepColor)
 		}
 		contentCol := ui.Column(c.Key("settings-content")).Grow(1).MinWidth(0)
-		hasSliders := settingsCategories[s.selected].id == "interface"
+		hasSliders := settingsCategoryHasSliders(settingsCategories[s.selected].id)
 		doStackBack := func() {
 			if s.subpage != "" {
 				s.navigate(s.selected)
@@ -671,8 +736,10 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 				scroller.TrackScroll(&a.server.scroll)
 			} else if settingsCategories[s.selected].id == "integrations" {
 				scroller.TrackScroll(&a.agent.binarySettingsScroll)
-			} else if settingsCategories[s.selected].id == "creation" {
+			} else if settingsCategories[s.selected].id == "advanced" || settingsCategories[s.selected].id == "creation" {
 				scroller.TrackScroll(&a.creation.settingsScroll)
+			} else {
+				scroller.TrackScroll(&s.detailScroll)
 			}
 			bodyPadX := float32(24)
 			if stacked {
@@ -724,6 +791,7 @@ func (a *app) renderSettingsOverlays(c *ui.Context, p uiPalette) {
 	a.serverUpdateOverlay(c, p)
 	a.serverPairingDialog(c, p)
 	a.pinPairingDialog(c, p)
+	a.cloudImportDialog(c, p)
 	if a.isDesktopPlatform() {
 		a.remoteSSHImportDialog(c, p)
 		a.tailnetSignInDialog(c, p)
@@ -741,7 +809,7 @@ func settingsCategoryAvailable(category settingsCategory) bool {
 		return true
 	}
 	switch category.id {
-	case "creation", "integrations", "shortcuts":
+	case "integrations", "shortcuts":
 		return false
 	default:
 		return true
@@ -894,28 +962,24 @@ func (a *app) settingsBody(c *ui.Context, p uiPalette, card ui.Color) {
 	switch settingsCategories[s.selected].id {
 	case "devices":
 		a.devicesSettings(c, p, card)
-	case "interface":
-		a.interfaceSettings(c, p, card)
-	case "themes":
-		a.themesSettings(c, p, card)
-	case "shortcuts":
-		a.shortcutSettings(c, p, card)
-	case "terminal":
-		a.terminalSettings(c, p, card)
-	case "notifications":
-		a.notificationSettings(c, p, card)
+	case "general":
+		a.generalSettings(c, p, card)
+	case "appearance":
+		a.appearanceSettings(c, p, card)
+	case "workspace":
+		a.workspaceSettings(c, p, card)
 	case "integrations":
 		a.integrationSettings(c, p, card)
-	case "creation":
-		a.creationSettings(c, p, card)
-	case "labs":
-		a.labsSettings(c, p, card)
-	case "logs":
-		a.logsSettings(c, p, card)
-	case "advanced":
-		a.advancedSettings(c, p, card)
+	case "terminal":
+		a.terminalSettings(c, p, card)
+	case "shortcuts":
+		a.shortcutSettings(c, p, card)
+	case "notifications":
+		a.notificationSettings(c, p, card)
 	case "archive":
 		a.archiveSettings(c, p, card)
+	case "advanced":
+		a.advancedSettings(c, p, card)
 	}
 }
 

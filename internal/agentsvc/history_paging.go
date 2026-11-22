@@ -48,6 +48,9 @@ func (s *Service) LoadOlderTurns(ctx context.Context, sessionID, beforeTurnID st
 	if sess.EffectiveEngine() == EngineAntigravity {
 		return s.loadOlderAntigravityTurns(sess, beforeTurnID, budget)
 	}
+	if sess.EffectiveEngine() == EngineClaude {
+		return s.loadOlderClaudeTurns(sess, beforeTurnID, budget)
+	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" || strings.TrimSpace(beforeTurnID) == "" {
 		return OlderTurnsResult{}, nil
@@ -270,14 +273,45 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj
 	threadID := sess.ActiveNativeThreadID()
 	if sess.EffectiveEngine() == EngineAntigravity {
 		hist := s.loadAntigravitySessionData(sess.ID)
-		if len(hist.Turns) == 0 && threadID != "" {
-			if imported := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(imported) > 0 {
+		effThreadID := firstNonEmptyString(threadID, hist.ThreadID)
+		liveOnly, liveActive := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), nil)
+		if s.shouldHydrateExternalAntigravityTranscript(sess, hist, liveActive, liveOnly) {
+			if imported := s.hydrateExternalAntigravityTranscript(effThreadID, hist.ExternalAppDataDir); len(imported) > 0 {
 				hist.Turns = imported
 			}
 		}
 		turns := make([]HydrateTurn, len(hist.Turns))
 		for i, t := range hist.Turns {
 			turns[i] = cloneTurnForBudget(t)
+		}
+		turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", turns)
+		turns, _ = dedupeAntigravityTranscriptShadowTurns(turns, effThreadID)
+		stripConversationContextFromTurns(turns, sess)
+		for _, t := range turns {
+			if cleanTurnID != "" && t.TurnID != cleanTurnID {
+				continue
+			}
+			if cleanItemID == "" {
+				return t, true, nil
+			}
+			for _, it := range t.Items {
+				if it.ID == cleanItemID {
+					return t, true, nil
+				}
+			}
+		}
+		return HydrateTurn{}, false, nil
+	}
+	if sess.EffectiveEngine() == EngineClaude {
+		hist := s.loadClaudeSessionData(sess.ID)
+		turns := make([]HydrateTurn, len(hist.Turns))
+		for i, t := range hist.Turns {
+			turns[i] = cloneTurnForBudget(t)
+		}
+		if len(turns) == 0 && threadID != "" {
+			if nativeTurns, _ := ReadClaudeTranscriptTurns(s.ResolveClaudeConfigDir(), threadID); len(nativeTurns) > 0 {
+				turns = nativeTurns
+			}
 		}
 		turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", turns)
 		stripConversationContextFromTurns(turns, sess)

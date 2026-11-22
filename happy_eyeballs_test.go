@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,7 +38,7 @@ func startIsolatedDirectTestServer(t *testing.T, stateDir, listenAddr string) (*
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		c, b, cErr := kongd.Connect(ctx, kongd.ClientOptions{
-			Config:   kongd.Config{StateDir: stateDir},
+			Config:    kongd.Config{StateDir: stateDir},
 			AutoStart: false,
 		})
 		if cErr == nil {
@@ -51,6 +52,51 @@ func startIsolatedDirectTestServer(t *testing.T, stateDir, listenAddr string) (*
 		t.Fatalf("expected started direct LAN endpoint & TLS fingerprint, got %+v", boot.ServerStatus.Network)
 	}
 	return srv, boot.ServerStatus.Network.LANAddresses[0], boot.ServerStatus.Network.TLSFingerprint
+}
+
+type delayedReadConn struct {
+	net.Conn
+	delay time.Duration
+}
+
+func (c *delayedReadConn) Read(p []byte) (int, error) {
+	time.Sleep(c.delay)
+	return c.Conn.Read(p)
+}
+
+func startDelayedTCPProxy(t *testing.T, endpoint string, delay time.Duration) string {
+	t.Helper()
+	targetURL, err := url.Parse(endpoint)
+	if err != nil {
+		t.Fatalf("parse proxy target %q: %v", endpoint, err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen proxy: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			client, aErr := ln.Accept()
+			if aErr != nil {
+				return
+			}
+			go func() {
+				defer client.Close()
+				upstream, dErr := net.Dial("tcp", targetURL.Host)
+				if dErr != nil {
+					return
+				}
+				defer upstream.Close()
+				go func() {
+					_, _ = io.Copy(upstream, client)
+				}()
+				_, _ = io.Copy(client, &delayedReadConn{Conn: upstream, delay: delay})
+			}()
+		}
+	}()
+	return "https://" + ln.Addr().String()
 }
 
 func TestHappyEyeballsFastFallbackAndPerRouteErrors(t *testing.T) {
@@ -162,10 +208,11 @@ func TestHappyEyeballsFastFallbackAndPerRouteErrors(t *testing.T) {
 	}
 }
 
-func TestSmartFailbackRestoresPreferredRoute(t *testing.T) {
+func TestSmartFailbackChoosesLowestRTT(t *testing.T) {
 	// Route 1 is running initially; Route 0 reserves an ephemeral loopback port and stays offline during initial connect.
 	dir1 := t.TempDir()
 	_, ep1, fp := startIsolatedDirectTestServer(t, dir1, "127.0.0.1:0")
+	ep1 = startDelayedTCPProxy(t, ep1, 50*time.Millisecond)
 
 	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -245,9 +292,154 @@ func TestSmartFailbackRestoresPreferredRoute(t *testing.T) {
 	}
 }
 
-func TestRemoteHostStopsAutoRetryingAfterLimitUntilManualRetry(t *testing.T) {
+func TestAllRoutesWithdrawnDisconnectsAndRestores(t *testing.T) {
+	_, endpoint, fingerprint := startIsolatedDirectTestServer(t, t.TempDir(), "127.0.0.1:0")
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	rec := kongd.HostRecord{
+		ID:             "host:withdrawn",
+		Label:          "Registry Host",
+		Endpoints:      []string{endpoint},
+		TLSFingerprint: fingerprint,
+	}
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{rec}})
+
+	waitForConnection := func(want bool) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			snap, _ := a.remoteConnSnapshot(rec.ID)
+			if snap.connected == want {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		snap, _ := a.remoteConnSnapshot(rec.ID)
+		t.Fatalf("connection state did not become connected=%v: %+v", want, snap)
+	}
+
+	waitForConnection(true)
+	withdrawn := rec
+	withdrawn.Endpoints = nil
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{withdrawn}})
+	waitForConnection(false)
+
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{rec}})
+	waitForConnection(true)
+}
+
+func TestChangingEndpointSetClearsStaleActiveConnection(t *testing.T) {
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	oldEndpoint := "https://old-node.tail.example.ts.net"
+	newEndpoint := "https://192.168.1.20:8421"
+	rec := kongd.HostRecord{
+		ID:        "host:endpoint-change",
+		Label:     "Peer",
+		Endpoints: []string{newEndpoint},
+	}
+	a.hub.conns[rec.ID] = &serverConnState{
+		record: kongd.HostRecord{
+			ID:        rec.ID,
+			Label:     rec.Label,
+			Endpoints: []string{oldEndpoint},
+		},
+		routes:         buildInitialRouteStates([]string{oldEndpoint}, kongd.NetworkStatus{}),
+		activeRouteIdx: 0,
+		activeEndpoint: oldEndpoint,
+		transportKind:  "tailscale",
+		connected:      true,
+		rttMs:          18,
+		lastErr:        "",
+	}
+
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{rec}})
+
+	snap, ok := a.remoteConnSnapshot(rec.ID)
+	if !ok {
+		t.Fatal("expected updated connection state")
+	}
+	if snap.connected || snap.activeEndpoint != "" || snap.rttMs != 0 {
+		t.Fatalf("stale active connection survived endpoint change: %+v", snap)
+	}
+	if snap.activeRouteIdx != -1 || snap.transportKind != "lan" {
+		t.Fatalf("updated routes did not become active selection: %+v", snap)
+	}
+	if len(snap.routes) != 1 || snap.routes[0].Endpoint != newEndpoint {
+		t.Fatalf("routes = %+v, want %q", snap.routes, newEndpoint)
+	}
+}
+
+func TestRemoteConnectionRejectsWrongHostIdentity(t *testing.T) {
+	_, endpoint, fingerprint := startIsolatedDirectTestServer(t, t.TempDir(), "127.0.0.1:0")
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	var tag atomic.Uint64
+	client, _, _, err := a.connectSingleEndpoint(ctx, "host:wrong-identity", &tag, kongd.HostRecord{
+		ID:             "host:wrong-identity",
+		Label:          "Wrong Identity",
+		HostID:         "hostid:expected-other-host",
+		Endpoints:      []string{endpoint},
+		TLSFingerprint: fingerprint,
+	}, endpoint)
+	if client != nil {
+		client.Close(context.Background())
+		t.Fatal("identity mismatch returned a live client")
+	}
+	if err == nil || !strings.Contains(err.Error(), "host identity mismatch") {
+		t.Fatalf("identity mismatch error = %v", err)
+	}
+}
+
+func TestRemoteConnectionRejectsCloudCredentialWithoutPinnedIdentity(t *testing.T) {
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	for _, fingerprint := range []string{"", "not-a-fingerprint"} {
+		t.Run(fingerprint, func(t *testing.T) {
+			var tag atomic.Uint64
+			client, _, _, err := a.connectSingleEndpoint(context.Background(), "host:untrusted-cloud", &tag, kongd.HostRecord{
+				ID:             "host:untrusted-cloud",
+				Label:          "Untrusted Cloud",
+				HostID:         "hostid:peer",
+				Endpoints:      []string{"https://127.0.0.1:1"},
+				TLSFingerprint: fingerprint,
+				Source:         "icloud",
+				Token:          "must-not-be-sent",
+			}, "https://127.0.0.1:1")
+			if client != nil {
+				client.Close(context.Background())
+				t.Fatal("untrusted cloud credential returned a live client")
+			}
+			if err == nil || !strings.Contains(err.Error(), "requires a pinned TLS fingerprint") {
+				t.Fatalf("untrusted cloud credential error = %v", err)
+			}
+		})
+	}
+}
+
+func TestRemoteHostKeepsRetryingAndRecoversWithoutManualRetry(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	if got := remoteHostRetryDelay(1); got != 1500*time.Millisecond {
+		t.Fatalf("first retry delay = %v, want 1.5s", got)
+	}
+	if got := remoteHostRetryDelay(3); got != 6*time.Second {
+		t.Fatalf("third retry delay = %v, want 6s", got)
+	}
+	if got := remoteHostRetryDelay(100); got != time.Minute {
+		t.Fatalf("large retry delay = %v, want one minute cap", got)
+	}
 
 	// Grab a closed loopback port so connection fails immediately (no 4s wait).
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -268,41 +460,32 @@ func TestRemoteHostStopsAutoRetryingAfterLimitUntilManualRetry(t *testing.T) {
 		Endpoints: []string{deadEP},
 	}
 
-	// Simulate reaching the retry limit: attempt > maxRemoteHostAutoRetries stops auto-retrying.
+	// A previously offline host can have an arbitrarily high attempt count.
 	a.hub.mu.Lock()
 	a.hub.hosts = []kongd.HostRecord{rec}
 	a.hub.conns[rec.ID] = &serverConnState{
 		record:         rec,
 		activeRouteIdx: -1,
-		retryAttempt:   maxRemoteHostAutoRetries,
+		retryAttempt:   100,
 	}
 	a.hub.mu.Unlock()
 
 	a.connectRemoteHostAsync(rec.ID)
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(2 * time.Second)
 	var snap serverConnState
 	for time.Now().Before(deadline) {
 		snap, _ = a.remoteConnSnapshot(rec.ID)
-		if !snap.connecting && snap.retriesExhausted {
+		if !snap.connecting && snap.retryAttempt > 100 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !snap.retriesExhausted || snap.retryAttempt != maxRemoteHostAutoRetries+1 {
-		t.Fatalf("expected host to mark retriesExhausted=true after %d retries, got exhausted=%v attempt=%d", maxRemoteHostAutoRetries, snap.retriesExhausted, snap.retryAttempt)
-	}
-	genAfterStop := snap.gen
-
-	// Calling applyHostsListOutput while exhausted must NOT re-trigger background dialing!
-	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{rec}, Hash: "h1"})
-	time.Sleep(120 * time.Millisecond)
-	snap2, _ := a.remoteConnSnapshot(rec.ID)
-	if snap2.gen != genAfterStop || !snap2.retriesExhausted || snap2.connecting {
-		t.Fatalf("exhausted host unexpectedly restarted background dial: gen=%d->%d exhausted=%v connecting=%v", genAfterStop, snap2.gen, snap2.retriesExhausted, snap2.connecting)
+	if snap.retryAttempt != 101 {
+		t.Fatalf("expected retry attempt 101 after a prior 100 failures, got %d", snap.retryAttempt)
 	}
 
-	// Now bring a real server up and verify manual retryRemoteHostAsync resets exhaustion and connects!
+	// A new live registration wakes the same host without a manual retry.
 	dir := t.TempDir()
 	srv, liveEP, fp := startIsolatedDirectTestServer(t, dir, "127.0.0.1:0")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -322,18 +505,16 @@ func TestRemoteHostStopsAutoRetryingAfterLimitUntilManualRetry(t *testing.T) {
 	_ = srv
 
 	recLive := rec
+	status, err := cli.ServerStatus(ctx)
+	if err != nil {
+		t.Fatalf("server status: %v", err)
+	}
+	recLive.HostID = status.HostID
 	recLive.Endpoints = []string{liveEP}
 	recLive.TLSFingerprint = fp
 	recLive.Token = tok
 	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{recLive}, Hash: "h2"})
-	// Still paused even when endpoints update in background until user clicks Retry in Settings!
-	snap3, _ := a.remoteConnSnapshot(rec.ID)
-	if !snap3.retriesExhausted || snap3.connected {
-		t.Fatalf("expected host to remain paused until manual retry, got exhausted=%v connected=%v", snap3.retriesExhausted, snap3.connected)
-	}
 
-	// Manual user Retry clears exhaustion and connects immediately!
-	a.retryRemoteHostAsync(rec.ID)
 	deadline2 := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline2) {
 		snap, _ = a.remoteConnSnapshot(rec.ID)
@@ -342,12 +523,12 @@ func TestRemoteHostStopsAutoRetryingAfterLimitUntilManualRetry(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if !snap.connected || snap.retriesExhausted || snap.retryAttempt != 0 {
-		t.Fatalf("expected manual retry to connect cleanly and reset retry counters, got connected=%v exhausted=%v attempt=%d err=%q", snap.connected, snap.retriesExhausted, snap.retryAttempt, snap.lastErr)
+	if !snap.connected || snap.retryAttempt != 0 {
+		t.Fatalf("expected automatic recovery to connect and reset retries, got connected=%v attempt=%d err=%q", snap.connected, snap.retryAttempt, snap.lastErr)
 	}
 }
 
-func TestHappyEyeballsFallsBackFromDeadLANToQUICP2P(t *testing.T) {
+func TestHappyEyeballsFallsBackFromDeadLANToLiveRoute(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 
@@ -359,57 +540,21 @@ func TestHappyEyeballsFallsBackFromDeadLANToQUICP2P(t *testing.T) {
 	deadEP := "https://" + deadLn.Addr().String()
 	_ = deadLn.Close()
 
-	// Live route 1 (QUIC P2P server)
+	// Live route 1 (direct TLS host)
 	dir := t.TempDir()
-	srv, err := kongd.NewServer(kongd.Config{
-		StateDir:      dir,
-		P2PListenAddr: "127.0.0.1:0",
-	}, log.New(io.Discard, "", 0))
-	if err != nil {
-		t.Fatalf("NewServer: %v", err)
-	}
-	runCtx, cancelRun := context.WithCancel(context.Background())
-	doneCh := make(chan error, 1)
-	go func() { doneCh <- srv.Run(runCtx) }()
-	t.Cleanup(func() {
-		cancelRun()
-		<-doneCh
-	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var localCli *kongd.Client
-	var boot kongd.BootstrapOutput
-	for i := 0; i < 40; i++ {
-		c, b, cErr := kongd.Connect(ctx, kongd.ClientOptions{Config: kongd.Config{StateDir: dir}})
-		if cErr == nil {
-			localCli, boot = c, b
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if localCli == nil {
-		t.Fatal("failed to connect local server")
-	}
-	defer localCli.Close(context.Background())
-	tok, _, err := localCli.MintPairedClient(ctx, "he-quic-test")
-	if err != nil {
-		t.Fatalf("MintPairedClient: %v", err)
-	}
-	quicEP := fmt.Sprintf("quic://127.0.0.1:%d", boot.ServerStatus.Network.P2PPort)
+	_, liveEP, fp := startIsolatedDirectTestServer(t, dir, "127.0.0.1:0")
 
 	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
 	defer a.shutdownRemoteHub()
 	rec := kongd.HostRecord{
-		ID:             "host:he-quic",
-		HostID:         boot.ServerStatus.HostID,
+		ID:             "host:he-fallback",
 		Label:          "Home Mac",
-		Endpoints:      []string{deadEP, quicEP},
-		TLSFingerprint: boot.ServerStatus.Network.TLSFingerprint,
-		Token:          tok,
+		Endpoints:      []string{deadEP, liveEP},
+		TLSFingerprint: fp,
 		Source:         "icloud",
 	}
-	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{rec}, Hash: "quic-h1"})
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{rec}, Hash: "fb-h1"})
 
 	deadline := time.Now().Add(4 * time.Second)
 	var snap serverConnState
@@ -420,8 +565,8 @@ func TestHappyEyeballsFallsBackFromDeadLANToQUICP2P(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if !snap.connected || snap.activeRouteIdx != 1 || snap.activeEndpoint != quicEP || snap.transportKind != "p2p" {
-		t.Fatalf("expected Happy Eyeballs fallback to quic:// route 1 with transportKind=p2p, got connected=%v idx=%d ep=%q tk=%q err=%q",
-			snap.connected, snap.activeRouteIdx, snap.activeEndpoint, snap.transportKind, snap.lastErr)
+	if !snap.connected || snap.activeRouteIdx != 1 || snap.activeEndpoint != liveEP {
+		t.Fatalf("expected Happy Eyeballs fallback to route 1 (%s), got connected=%v idx=%d ep=%q err=%q",
+			liveEP, snap.connected, snap.activeRouteIdx, snap.activeEndpoint, snap.lastErr)
 	}
 }

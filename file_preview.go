@@ -389,6 +389,11 @@ func (a *app) openFilePreviewFromBlock(sourceBlockID, projectRoot string, target
 	if target.Path == "" {
 		return
 	}
+	if rpID := a.rightPanelOwningSubBlock(sourceBlockID); rpID != "" {
+		if a.openFileInRightPanel(rpID, projectRoot, target) {
+			return
+		}
+	}
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
 	if win == nil {
@@ -2152,8 +2157,11 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 				}
 			})
 		}
-		ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
-			Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(displayHomePath(displayPath))
+		hideDupName := compactBar && (a.phoneWorkspace || a.rightPanelOwningSubBlock(blockID) != "")
+		if !hideDupName {
+			ui.Text(c, basePart).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().
+				Ellipsis("…").MaxWidthPercent(100).MinWidth(0).Shrink(1).Tooltip(displayHomePath(displayPath))
+		}
 		if hasDiff {
 			monoFont := a.monoFontFamily()
 			badgeFont := a.scaledCardMonoFont(10.5)
@@ -3104,10 +3112,14 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 	if fp.kind == fileKindMarkdown && fp.agentContext != nil {
 		langText = tx.FilePreviewAgentContext()
 	}
+	botSafe := float32(0)
+	if a.viewport.DockedComposer && !a.viewport.KeyboardOpen && a.viewport.HWBottom > 0 {
+		botSafe = a.viewport.HWBottom
+	}
 	if fp.kind == fileKindHTML {
 		langText = "HTML"
 		if fp.htmlPreviewMode {
-			row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
+			row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24+botSafe).Shrink(0).Wrap().Padding(4, 12, 4+botSafe, 12).Gap(8).AlignItems(ui.Center)
 			row.Children(func() {
 				ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
 				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
@@ -3131,7 +3143,7 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 	if langText == "" {
 		langText = tx.FilePreviewPlainText()
 	}
-	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
+	row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24+botSafe).Shrink(0).Wrap().Padding(4, 12, 4+botSafe, 12).Gap(8).AlignItems(ui.Center)
 	row.Children(func() {
 		ui.Text(c, langText).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
 		ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
@@ -3218,20 +3230,21 @@ func (fp *filePreviewPane) markdownViewOptions(c *ui.Context, t *ui.Theme, a *ap
 	opts := *slot
 	isCompact := a.viewport.IsCompact()
 	opts.WrapCode = isCompact
+	pal := a.themePalette(t.Dark, uiColors(t.Dark))
+	tones := a.agentChatTones(t, pal)
 	mdTheme := &markdown.Theme{
 		Font:       a.uiFontFamily(),
 		CodeFont:   a.monoFontFamily(),
 		FontSize:   a.contentFontSize(),
 		LineHeight: a.proseLineHeight(),
 	}
+	applyMarkdownTableTheme(mdTheme, t.Dark, pal.Text, tones.CardBorder, isCompact, false)
 	if isCompact {
 		mdTheme.CodeSize = 0.86
 		mdTheme.CodeBlockPadding = 0.70
-		mdTheme.TableCellPadding = [2]float32{0.34, 0.30}
-		mdTheme.TableMaxColumn = 6.8
+		mdTheme.TableMaxColumn = 15.5
 	}
 	opts.Theme = mdTheme
-	pal := a.themePalette(t.Dark, uiColors(t.Dark))
 	opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){
 		"mermaid": func(mc *ui.Context, b *markdown.CodeBlockView) {
 			a.renderMermaidBlock(mc, pal, b)
@@ -3243,10 +3256,14 @@ func (fp *filePreviewPane) markdownViewOptions(c *ui.Context, t *ui.Theme, a *ap
 	if baseDir != "" {
 		rootForRel = baseDir
 	}
-	opts.LoadImage = markdown.FileImages(baseDir)
+	remoteFS := a.shouldUseRemoteFS(fp.serverID)
+	var localClient *kongd.Client
+	if normalizeServerID(fp.serverID) == localServerID && a.server.connected {
+		localClient = a.server.client
+	}
+	opts.LoadImage = a.newMarkdownImageLoader(fp.serverID, localClient, baseDir, remoteFS)
 	opts.Anchor = fp.mdAnchor
 	opts.AnchorVersion = fp.mdAnchorVer
-	remoteFS := a.shouldUseRemoteFS(fp.serverID)
 	var existsCheck func(string) bool
 	if !remoteFS {
 		existsCheck = a.agentCachedFileExists

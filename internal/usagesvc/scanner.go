@@ -82,6 +82,7 @@ type Options struct {
 	Now                     func() time.Time
 	AntigravityOAuthURL     string
 	AntigravityAPIEndpoints []string
+	AntigravityKeychainRead func(ctx context.Context) (string, error)
 }
 
 type inflightScan struct {
@@ -106,44 +107,45 @@ type Service struct {
 	now               func() time.Time
 	agyOAuthURL       string
 	agyAPIEndpoints   []string
+	agyKeychainRead   func(ctx context.Context) (string, error)
 
-	mu                 sync.Mutex
-	scanMu             sync.Mutex
-	redeemMu           sync.Mutex
-	settings           UsageSettings
-	fileCache          map[string]*cachedTranscriptFile
-	antigravityCache   map[string]*cachedAntigravityDB
-	openCodeCache      map[string]*cachedOpenCodeDB
-	openCodeRowCache   map[string]*openCodeTableRowCache
-	agyTokenCache      map[string]*antigravityCachedToken
-	agyLastLimits      []ProviderAccountLimits
-	agyLimitsAt        time.Time
-	cursorCache        map[string]*cursorAccountCacheEntry
-	cursorLastFail     map[string]time.Time
-	cursorCacheLoaded  bool
-	cursorSessions     map[string]*cursorSession
-	cursorLastLimits   []ProviderAccountLimits
-	cursorLimitsAt     time.Time
-	claudeLastLimits   []ProviderAccountLimits
-	claudeLimitsAt     time.Time
-	grokLastLimits     []ProviderAccountLimits
-	grokLimitsAt       time.Time
-	openCodeLastLimits []ProviderAccountLimits
-	openCodeLimitsAt   time.Time
-	hubLastLimits      []ProviderAccountLimits
-	hubLastErrors      []string
-	hubLimitsAt        time.Time
-	cacheLoaded        bool
-	cacheDirty         bool
+	mu                  sync.Mutex
+	scanMu              sync.Mutex
+	redeemMu            sync.Mutex
+	settings            UsageSettings
+	fileCache           map[string]*cachedTranscriptFile
+	antigravityCache    map[string]*cachedAntigravityDB
+	openCodeCache       map[string]*cachedOpenCodeDB
+	openCodeRowCache    map[string]*openCodeTableRowCache
+	agyTokenCache       map[string]*antigravityCachedToken
+	agyLastLimits       []ProviderAccountLimits
+	agyLimitsAt         time.Time
+	cursorCache         map[string]*cursorAccountCacheEntry
+	cursorLastFail      map[string]time.Time
+	cursorCacheLoaded   bool
+	cursorSessions      map[string]*cursorSession
+	cursorLastLimits    []ProviderAccountLimits
+	cursorLimitsAt      time.Time
+	claudeLastLimits    []ProviderAccountLimits
+	claudeLimitsAt      time.Time
+	grokLastLimits      []ProviderAccountLimits
+	grokLimitsAt        time.Time
+	openCodeLastLimits  []ProviderAccountLimits
+	openCodeLimitsAt    time.Time
+	hubLastLimits       []ProviderAccountLimits
+	hubLastErrors       []string
+	hubLimitsAt         time.Time
+	cacheLoaded         bool
+	cacheDirty          bool
 	cacheSaving         bool
 	cacheFlushDone      chan struct{}
 	asyncCacheThreshold int
-	coveredSinceMs     *int64
-	rates              RateTable
-	pricing            UsagePricing
-	ratesLoadedAt      time.Time
-	lastRefreshAt      time.Time
-	inflight           map[string]*inflightScan
+	coveredSinceMs      *int64
+	rates               RateTable
+	pricing             UsagePricing
+	ratesLoadedAt       time.Time
+	lastRefreshAt       time.Time
+	inflight            map[string]*inflightScan
 }
 
 // New creates a usage service rooted at opts.StateDir.
@@ -163,6 +165,10 @@ func New(opts Options) (*Service, error) {
 	if hostID == "" {
 		hostID = "local"
 	}
+	agyKeychainRead := opts.AntigravityKeychainRead
+	if agyKeychainRead == nil {
+		agyKeychainRead = readAntigravityKeychain
+	}
 	s := &Service{
 		stateDir:          strings.TrimSpace(opts.StateDir),
 		hostID:            hostID,
@@ -177,6 +183,7 @@ func New(opts Options) (*Service, error) {
 		now:               nowFn,
 		agyOAuthURL:       strings.TrimSpace(opts.AntigravityOAuthURL),
 		agyAPIEndpoints:   append([]string(nil), opts.AntigravityAPIEndpoints...),
+		agyKeychainRead:   agyKeychainRead,
 		settings:          UsageSettings{RetentionDays: DefaultRetentionDays},
 		fileCache:         make(map[string]*cachedTranscriptFile),
 		antigravityCache:  make(map[string]*cachedAntigravityDB),
@@ -1453,19 +1460,19 @@ type bucketKey struct {
 }
 
 type mutableBucket struct {
-	key               bucketKey
-	totals            TokenTotals
-	costUSD           float64
-	cacheSavingsUSD   float64
-	categoryCost      *CategoryCost
-	fastCostUSD       float64
-	ultrafastCostUSD  float64
-	speedPremiumUSD   float64
-	records           int
-	unpricedRecords   int
-	unpricedTokens    int64
-	providerReported  int
-	sessions          map[string]struct{}
+	key              bucketKey
+	totals           TokenTotals
+	costUSD          float64
+	cacheSavingsUSD  float64
+	categoryCost     *CategoryCost
+	fastCostUSD      float64
+	ultrafastCostUSD float64
+	speedPremiumUSD  float64
+	records          int
+	unpricedRecords  int
+	unpricedTokens   int64
+	providerReported int
+	sessions         map[string]struct{}
 }
 
 type seenCopy struct {

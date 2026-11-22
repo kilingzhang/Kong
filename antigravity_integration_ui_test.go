@@ -594,12 +594,42 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 		t.Fatalf("session view item kinds = %v, want %v", renderedKinds, wantRenderKinds)
 	}
 
-	// Verify engine cannot be switched once session has turns.
+	// Verify in-place engine switching is disabled on a session with turns, while switching via
+	// a new draft in the same project is enabled (leaving the existing session intact in Recents).
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	if a.canSwitchPaneEngine(blk) {
 		t.Fatal("expected canSwitchPaneEngine=false on session with turns")
 	}
+	if !a.canSwitchEngineViaNewDraft(blk) {
+		t.Fatal("expected canSwitchEngineViaNewDraft=true on normal session with turns")
+	}
+
+	// Open Stage 2 Model Picker on the active Antigravity session -> Codex tab must be clickable
+	// (NOT disabled/greyed out), display the new-chat hint, and selecting a Codex model starts
+	// a fresh Codex draft in the same project without deleting the existing Antigravity session.
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.modelPickerOpen = true
+	pv.modelListOpen = true
+	pv.modelPickerScope = agentsvc.EngineCodex
+	tt.Frame()
+	if !tt.HasText("This chat uses Antigravity · Picking a model starts a new chat") {
+		t.Fatalf("expected new-chat hint when browsing another agent in an existing session, texts=%v", tt.Texts())
+	}
+	origSessID := blk.SessionID
+	a.selectComposerEngineAndModel(a.msg(), blk, pv, localServerID, agentsvc.EngineCodex, "", false)
+	tt.Frame()
+	if blk.SessionID != "" || pv.targetProjectID != proj.ID || pv.engineOverride != agentsvc.EngineCodex {
+		t.Fatalf("expected cross-agent model pick on existing session to open fresh draft in same project, got sess=%q proj=%q eng=%q",
+			blk.SessionID, pv.targetProjectID, pv.engineOverride)
+	}
+	if _, stillExists := a.agentFindSession(origSessID); !stillExists {
+		t.Fatalf("expected original session %q to remain intact in Recents", origSessID)
+	}
+	// Restore original session for screenshot snapshot.
+	a.switchBlockSession(blk, origSessID)
+	pv.modelPickerOpen = false
+	tt.Frame()
 
 	maybeWriteRenderSnapshot(t, "agy-live-timeline-complete-dark.png", tt)
 	tt.SetDark(false)
@@ -718,23 +748,66 @@ func TestAntigravitySettingsAccountImportAndOnboarding(t *testing.T) {
 	}
 	maybeWriteRenderSnapshot(t, "agy-settings-integrations-dark-en.png", tt)
 
+	// Verify Settings -> Integrations Antigravity Account sign-in flow phases:
+	// starting -> waiting (with agy 1.5.12 http://localhost callback + Open Link / Copy Link) -> verifying -> signed-in.
+	a.agent.antigravity.AuthConfig = agentsvc.AntigravityAuthConfig{Method: agentsvc.AntigravityAuthOAuthPersonal}
+	a.agent.agySettings.inited = false
+	a.agent.antigravity.Account = agentsvc.AccountStatus{SignedIn: false}
+	a.agent.antigravity.AuthState = agentsvc.AntigravityAuthState{Phase: agentsvc.AntigravityAuthPhaseStarting, FlowID: "flow-set-1"}
+	tt.Frame()
+	if !tt.HasText("Starting Antigravity sign-in…") {
+		t.Fatalf("expected starting auth status text in Settings, texts=%v", tt.Texts())
+	}
+
+	a.agent.antigravity.AuthState = agentsvc.AntigravityAuthState{
+		Phase:            agentsvc.AntigravityAuthPhaseWaiting,
+		FlowID:           "flow-set-1",
+		AuthorizationURL: "https://accounts.google.com/o/oauth2/auth?client_id=test&redirect_uri=http%3A%2F%2Flocalhost%3A59817%2Fauth%2Fcallback&state=st2",
+	}
+	tt.Frame()
+	for _, want := range []string{"Complete sign-in in your browser to continue.", "Open Link", "Copy Link", "Complete"} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected waiting OAuth control %q in Settings, texts=%v", want, tt.Texts())
+		}
+	}
+
+	a.agent.antigravity.AuthState = agentsvc.AntigravityAuthState{Phase: agentsvc.AntigravityAuthPhaseVerifying, FlowID: "flow-set-1"}
+	tt.Frame()
+	if !tt.HasText("Verifying Antigravity sign-in…") {
+		t.Fatalf("expected verifying auth status text in Settings, texts=%v", tt.Texts())
+	}
+
+	a.agent.antigravity.AuthState = agentsvc.AntigravityAuthState{Phase: agentsvc.AntigravityAuthPhaseSucceeded, FlowID: "flow-set-1"}
+	a.agent.antigravity.Account = agentsvc.AccountStatus{SignedIn: true, AccountLabel: "Google AI Ultra"}
+	tt.Frame()
+	if !tt.HasText("Signed in · Google AI Ultra") {
+		t.Fatalf("expected signed-in tier label in Settings, texts=%v", tt.Texts())
+	}
+
 	// Verify zh-Hans + Light mode rendering on Integrations page.
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.SetDark(false)
 	tt.Frame()
-	for _, wantZH := range []string{"Antigravity 账号", "认证方式", "账号状态"} {
+	for _, wantZH := range []string{"Antigravity 账号", "认证方式", "账号状态", "已登录 · Google AI Ultra"} {
 		if !tt.HasText(wantZH) {
 			t.Fatalf("missing zh-Hans Integrations text %q, texts=%v", wantZH, tt.Texts())
 		}
 	}
 	maybeWriteRenderSnapshot(t, "agy-settings-integrations-light-zh.png", tt)
 
-	// 2. Settings -> Advanced -> Import History -> Antigravity.
+	// 2. Settings -> Integrations -> Import History -> Antigravity.
 	a.prefs.Interface.Language = "en"
 	tt.SetDark(true)
 	tt.Frame()
-	click(t, tt, "Advanced")
+	click(t, tt, "Integrations")
 	tt.Frame()
+	for range 8 {
+		if _, ok := tt.Find("Antigravity"); ok {
+			break
+		}
+		tt.Scroll(500, 300, 0, 600)
+		tt.Frame()
+	}
 
 	a.historyImport.agent = agentsvc.EngineAntigravity
 	a.historyImport.projectID = proj.ID

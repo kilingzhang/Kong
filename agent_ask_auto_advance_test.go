@@ -90,10 +90,21 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 		t.Fatalf("answer lost across auto-advance: %+v", pv.reqDraftAnswers)
 	}
 
-	// A blocking question keeps a fixed prompt above the collapsed composer, and
-	// its action brings the inline card back into view.
-	if !tt.HasText(a.msg().AgentReqWaitingAnswer()) {
-		t.Fatalf("expected the waiting prompt above the composer, texts=%v", tt.Texts())
+	// The question card docks directly above the composer without a separate
+	// waiting banner, and stays visible even when the transcript scrolls up.
+	if tt.HasText(a.msg().AgentReqWaitingAnswer()) {
+		t.Fatalf("did not expect waiting banner when question card is docked above composer, texts=%v", tt.Texts())
+	}
+	qRect, ok := tt.Find("Provide signing secret")
+	if !ok {
+		t.Fatalf("missing docked question text, texts=%v", tt.Texts())
+	}
+	inRect, ok := tt.Find(a.msg().AgentComposerPlaceholder())
+	if !ok {
+		t.Fatalf("missing composer placeholder, texts=%v", tt.Texts())
+	}
+	if qRect.Y+qRect.H > inRect.Y {
+		t.Fatalf("expected question card docked above composer: q=%+v composer=%+v", qRect, inRect)
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err == nil {
@@ -107,12 +118,8 @@ func TestAgentInlineAskAutoAdvance(t *testing.T) {
 	pv.holdScrollFrames = 0
 	pv.scroll.Y = 0
 	tt.Frame()
-	if err := tt.Click(a.msg().AgentReqShowQuestion()); err != nil {
-		t.Fatalf("expected the show-question action: %v", err)
-	}
-	tt.Frame()
-	if !pv.pinnedBottom {
-		t.Fatal("expected the show-question action to pin the timeline to the card")
+	if !tt.HasText("Provide signing secret") {
+		t.Fatalf("expected docked question card to stay visible when scrolled up, texts=%v", tt.Texts())
 	}
 }
 

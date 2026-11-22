@@ -44,6 +44,11 @@ type tailnetService struct {
 	directKick      atomic.Bool
 }
 
+const (
+	tailnetProbeAttemptTimeout = 2500 * time.Millisecond
+	tailnetProbeDialTimeout    = 2 * time.Second
+)
+
 func newTailnetService(s *Server) *tailnetService { return &tailnetService{owner: s} }
 func (t *tailnetService) publish(v NetworkStatus) {
 	t.owner.mu.Lock()
@@ -52,10 +57,11 @@ func (t *tailnetService) publish(v NetworkStatus) {
 		v.LANAddresses = t.owner.network.LANAddresses
 	}
 	v.P2PEnabled = t.owner.network.P2PEnabled
-	v.P2PPort = t.owner.network.P2PPort
-	v.NATType = t.owner.network.NATType
-	v.PublicAddresses = t.owner.network.PublicAddresses
 	v.P2PAddresses = t.owner.network.P2PAddresses
+	v.IrohEndpointID = t.owner.network.IrohEndpointID
+	v.IrohRelayURL = t.owner.network.IrohRelayURL
+	v.IrohRelayConnected = t.owner.network.IrohRelayConnected
+	v.IrohRelayError = t.owner.network.IrohRelayError
 	v.RelayState = t.owner.network.RelayState
 	v.RelayError = t.owner.network.RelayError
 	if v.Address == "" {
@@ -224,7 +230,7 @@ func (t *tailnetService) Apply(ctx context.Context, v ServerSettings) error {
 	return nil
 }
 
-func (t *tailnetService) buildTailscaleAddresses(st *ipnstate.Status) []string {
+func (t *tailnetService) buildTailscaleAddresses(st *ipnstate.Status, includeDirectPortIPs bool) []string {
 	if st == nil || !t.settings.Serve || st.BackendState != "Running" {
 		return nil
 	}
@@ -233,6 +239,9 @@ func (t *tailnetService) buildTailscaleAddresses(st *ipnstate.Status) []string {
 		if d := strings.TrimSpace(cd); d != "" {
 			addrs = appendUniqueString(addrs, "https://"+d)
 		}
+	}
+	if !includeDirectPortIPs {
+		return addrs
 	}
 	directPort := 0
 	if t.owner != nil && t.owner.direct != nil {
@@ -270,7 +279,7 @@ func (t *tailnetService) reconcileHostTailscaledLocked(st *ipnstate.Status, mode
 	if !t.settings.Serve || st.BackendState != "Running" {
 		return n
 	}
-	n.TailscaleAddresses = t.buildTailscaleAddresses(st)
+	n.TailscaleAddresses = t.buildTailscaleAddresses(st, true)
 	if len(n.TailscaleAddresses) == 0 && n.DNSName != "" && t.owner != nil {
 		t.owner.mu.Lock()
 		for _, ln := range t.owner.listeners {
@@ -455,7 +464,9 @@ func (t *tailnetService) reconcileLocked(st *ipnstate.Status, node *tsnet.Server
 		}()
 	}
 	if t.listener != nil {
-		n.TailscaleAddresses = t.buildTailscaleAddresses(st)
+		// Built-in tsnet serves TLS only on :443 in userspace netstack; do not advertise
+		// host-bound directPort on Tailscale IPs since tsnet does not listen on directPort.
+		n.TailscaleAddresses = t.buildTailscaleAddresses(st, false)
 		if len(n.TailscaleAddresses) == 0 {
 			n.TailscaleAddresses = []string{"https://" + st.CertDomains[0]}
 		}
@@ -483,6 +494,7 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]DiscoveredHost, e
 	lc := t.client
 	hc := t.probeHTTPClient
 	customPorts := append([]int(nil), t.probePorts...)
+	node := t.node
 	t.mu.Unlock()
 	if lc == nil {
 		return nil, nil
@@ -542,25 +554,21 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]DiscoveredHost, e
 
 	var ownedTr *http.Transport
 	if hc == nil {
+		dialContext := (&net.Dialer{Timeout: tailnetProbeDialTimeout}).DialContext
+		if node != nil {
+			dialContext = node.Dial
+		}
 		ownedTr = &http.Transport{
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true, // WireGuard CGNAT peer metadata discovery before SPKI is learned
 				MinVersion:         tls.VersionTLS12,
 			},
-			DialContext: (&net.Dialer{Timeout: 500 * time.Millisecond}).DialContext,
+			DialContext: dialContext,
 		}
 		hc = &http.Client{
-			Timeout:   650 * time.Millisecond,
 			Transport: ownedTr,
 		}
 		defer ownedTr.CloseIdleConnections()
-	}
-
-	probeCtx := ctx
-	if _, hasDeadline := probeCtx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		probeCtx, cancel = context.WithTimeout(probeCtx, 650*time.Millisecond)
-		defer cancel()
 	}
 
 	results := make([]*DiscoveredHost, len(targets))
@@ -570,20 +578,24 @@ func (t *tailnetService) DiscoverPeers(ctx context.Context) ([]DiscoveredHost, e
 		go func(idx int, pt peerTarget) {
 			defer wg.Done()
 			for _, u := range pt.urls {
-				if probeCtx.Err() != nil {
+				if ctx.Err() != nil {
 					return
 				}
-				req, reqErr := http.NewRequestWithContext(probeCtx, http.MethodGet, strings.TrimRight(u, "/")+"/api/status", nil)
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, tailnetProbeAttemptTimeout)
+				req, reqErr := http.NewRequestWithContext(attemptCtx, http.MethodGet, strings.TrimRight(u, "/")+"/api/status", nil)
 				if reqErr != nil {
+					cancelAttempt()
 					continue
 				}
 				resp, doErr := hc.Do(req)
 				if doErr != nil {
+					cancelAttempt()
 					continue
 				}
 				var remoteSt ServerStatus
 				decErr := json.NewDecoder(resp.Body).Decode(&remoteSt)
 				_ = resp.Body.Close()
+				cancelAttempt()
 				if resp.StatusCode != 200 || decErr != nil || !remoteSt.Running || remoteSt.HostID == "" {
 					continue
 				}

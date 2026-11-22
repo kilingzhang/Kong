@@ -337,7 +337,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	sv.contentSeq++
 	tt.Frame()
 
-	// 1. Stream turn/diff/updated -> Header Diff pill opens Split FilePreview in Diff mode.
+	// 1. Stream turn/diff/updated -> sv.turnDiff updates, regular Agent Chat header shows the 3 T3 Code buttons (without "Diff"), and turn diff opens Split FilePreview in Diff mode.
 	diffText := "--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-oldLine\n+newLine\n"
 	h.tr.emitNotify(context.Background(), "turn/diff/updated", map[string]any{
 		"threadId": "thr-m2",
@@ -346,11 +346,17 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	})
 	pumpWithAdvance(h, a, tt, 30*time.Millisecond)
 
-	diffBtnR := requireButtonByAccessOrText(t, tt, tx.AgentHeaderDiffAction())
-	tt.ClickAt(diffBtnR.X+diffBtnR.W/2, diffBtnR.Y+diffBtnR.H/2)
+	if sv.turnDiff != diffText {
+		t.Fatalf("expected sv.turnDiff=%q, got %q", diffText, sv.turnDiff)
+	}
+	_ = requireButtonByAccessOrText(t, tt, tx.WorkspaceToggleChangesTooltip())
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentHeaderDiffAction()); ok {
+		t.Fatalf("expected regular Agent Chat header not to expose %q button", tx.AgentHeaderDiffAction())
+	}
+	a.agentOpenTurnDiffPreview(blkID, sess.ID, tx)
 	tt.Frame()
 	if len(a.filePreviews) == 0 {
-		t.Fatalf("expected clicking header Diff pill to open split FilePreview")
+		t.Fatalf("expected agentOpenTurnDiffPreview to open split FilePreview")
 	}
 
 	// 2. T3-style /goal command: the slash item seeds an editable native command
@@ -1268,8 +1274,7 @@ func TestAgentRemoteRollbackNeverFlashesNewSessionPane(t *testing.T) {
 	}
 
 	resolved, err := kongd.ResolveConfig(kongd.Config{
-		StateDir:   filepath.Join(tmp, "state"),
-		SocketPath: filepath.Join(tmp, "srv.sock"),
+		StateDir: filepath.Join(tmp, "state"),
 		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
 			return proc, mockCodexBin, nil
 		},

@@ -1626,7 +1626,7 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	// Live language switch updates the open context popover, telemetry strip & hover share immediately.
 	a.setLanguage("zh-Hans")
 	tt.Frame()
-	for _, want := range []string{"已用", "/ 475K tokens", "剩余 403K 可用", "缓存命中", "未缓存", "输出", "推理", "缓存命中率", "99.8%", "输出速率", "38.5 tokens/s", "会话累计", "输入 594K · 缓存 444K · 输出 872", "压缩上下文"} {
+	for _, want := range []string{"已用", "/ 475K tokens", "剩余 403K 可用", "缓存命中", "未缓存", "输出", "推理", "本次缓存", "99.8%", "输出速率", "38.5 tokens/s", "会话累计", "输入 594K · 缓存 444K · 输出 872", "压缩上下文"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected zh-Hans open context popover text %q, texts=%v", want, tt.Texts())
 		}
@@ -1721,6 +1721,29 @@ func TestAgentM2SmartComposerPasteDropContextRingPolishAndNarrowI18n(t *testing.
 	tt.Frame()
 	if !tt.HasText("41.2 tokens/s") {
 		t.Fatalf("expected a fresh measurement to replace the retained speed, texts=%v", tt.Texts())
+	}
+
+	// Un-broken-down ACP usage_update (only LastTurnTotalTokens + ModelContextWindow, no LastInputTokens)
+	// must show occupancy and "—" for breakdown rows instead of fabricating 100% uncached / 0% cache hit.
+	win1M := int64(1048576)
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "token_usage_updated",
+		SessionID: sess.ID,
+		TokenUsage: &agentsvc.TokenUsageSnapshot{
+			TotalTokens:         318757,
+			LastTurnTotalTokens: 318757,
+			ModelContextWindow:  &win1M,
+		},
+	})
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("30%") || !tt.HasText("319K") || !tt.HasText("730K tokens free") || !tt.HasText("—") || tt.HasText("In 0 · Cached 0 · Out 0") {
+		t.Fatalf("expected un-broken-down snapshot to show 30%%, 319K, 730K tokens free, and '—' without fake zero breakdown, texts=%v", tt.Texts())
+	}
+	for _, txt := range tt.Texts() {
+		if txt == "0%" {
+			t.Fatalf("unexpected fake standalone 0%% cache hit for un-broken-down snapshot, texts=%v", tt.Texts())
+		}
 	}
 
 	// Restore 15% state so popover Compact button remains visible and clickable.

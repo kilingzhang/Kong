@@ -3,6 +3,7 @@ package usagesvc
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -119,6 +120,26 @@ func TestPricingPrecedenceOverridesContextAndSpeed(t *testing.T) {
 		t.Fatal("bare family name sonnet should remain unpriced")
 	}
 
+	// Conflicting third-party-only LiteLLM hosts (e.g. open-weight DeepSeek v4.1 Flash) resolve to consensus rate instead of unpriced.
+	tpDoc := []byte(`{
+		"aiand/deepseek-ai/deepseek-v4.1-flash": {"input_cost_per_token": 0.0000003, "output_cost_per_token": 0.0000006, "cache_read_input_token_cost": 0.00000002},
+		"azure_ai/deepseek-v4.1-flash": {"input_cost_per_token": 0.0000003, "output_cost_per_token": 0.0000012, "cache_read_input_token_cost": 0.000000006},
+		"together_ai/deepseek-ai/DeepSeek-V4.1-Flash": {"input_cost_per_token": 0.0000003, "output_cost_per_token": 0.0000012, "cache_read_input_token_cost": 0.000000006},
+		"tencent/deepseek-v4.1-flash": {"input_cost_per_token": 0.0000003, "output_cost_per_token": 0.0000012, "cache_read_input_token_cost": 0.000000006},
+		"deepinfra/deepseek-ai/DeepSeek-V4.1-Flash": {"input_cost_per_token": 0.00000014, "output_cost_per_token": 0.00000042, "cache_read_input_token_cost": 0.0000000042}
+	}`)
+	tpTbl, err := ParseLiteLLMRateTable(tpDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsRate, ok := LookupRate(tpTbl, "auto/deepseek-v4.1-flash")
+	if !ok {
+		t.Fatal("expected auto/deepseek-v4.1-flash to resolve via consensus third-party rate")
+	}
+	if math.Abs(dsRate.InputCostPerToken-3e-7) > 1e-12 || math.Abs(dsRate.OutputCostPerToken-1.2e-6) > 1e-12 || math.Abs(dsRate.CacheReadCostPerToken-6e-9) > 1e-12 {
+		t.Fatalf("unexpected consensus rate for deepseek-v4.1-flash: %+v", dsRate)
+	}
+
 	// Standard vs fast pricing & speed premium (below 272k context tier)
 	rec := UsageRecord{
 		Provider: ProviderCodex,
@@ -164,9 +185,9 @@ func TestPricingPrecedenceOverridesContextAndSpeed(t *testing.T) {
 		ReportedCostUSD: &rep,
 		Speed:           SpeedStandard,
 		Totals: TokenTotals{
-			UncachedInputTokens:   500_000, // list $1.50
-			CacheCreationTokens:   200_000, // 100k 5m ($0.375) + 100k 1h ($0.60) = $0.975
-			OutputTokens:          100_000, // list $1.50
+			UncachedInputTokens: 500_000, // list $1.50
+			CacheCreationTokens: 200_000, // 100k 5m ($0.375) + 100k 1h ($0.60) = $0.975
+			OutputTokens:        100_000, // list $1.50
 		},
 		CacheCreation1hTokens: 100_000,
 	}
@@ -903,6 +924,176 @@ func TestAntigravityLimitsProbe(t *testing.T) {
 	}
 }
 
+func TestAntigravityKeychainSignedInLimitsAndCache(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	keychainReads := 0
+	tokenCalls := 0
+	userInfoCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			tokenCalls++
+			if err := r.ParseForm(); err != nil {
+				t.Fatal(err)
+			}
+			if got := r.Form.Get("client_id"); got != agyKeychainClientID {
+				t.Fatalf("unexpected official Agy OAuth client: %q", got)
+			}
+			if got := r.Form.Get("client_secret"); got != agyKeychainClientSecret {
+				t.Fatalf("unexpected official Agy OAuth client secret")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"synthetic-fresh-access","expires_in":3599}`))
+		case "/oauth2/v2/userinfo":
+			userInfoCalls++
+			http.Error(w, "synthetic userinfo outage", http.StatusServiceUnavailable)
+		case "/v1internal:retrieveUserQuotaSummary":
+			if got := r.Header.Get("Authorization"); got != "Bearer synthetic-fresh-access" {
+				t.Fatalf("unexpected quota authorization header: %q", got)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"groups":[{"displayName":"Gemini Carbon","buckets":[{"bucketId":"carbon-5h","window":"5h","remainingFraction":0.73,"resetTime":"` + now.Add(time.Hour).Format(time.RFC3339) + `"}]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	stateDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stateDir, "antigravity_auth_config.json"), []byte(`{"method":"oauth-personal","signed_in":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keychainDoc := `{
+		"token": {
+			"access_token": "synthetic-expired-access",
+			"token_type": "Bearer",
+			"refresh_token": "synthetic-refresh-token",
+			"expiry": "2026-11-20T10:00:00Z"
+		},
+		"auth_method": "consumer",
+		"id_token_email": "keychain-user@example.com",
+		"writer_id": "synthetic-writer"
+	}`
+	keychainSecret := "go-keyring-base64:" + base64.StdEncoding.EncodeToString([]byte(keychainDoc))
+
+	svc, err := New(Options{
+		StateDir: stateDir,
+		HostID:   "hostid:agy-keychain",
+		HomeDir:  t.TempDir(),
+		Env: map[string]string{
+			"CODEX_HOME": filepath.Join(t.TempDir(), "empty-codex"),
+		},
+		HTTPClient:              srv.Client(),
+		AntigravityOAuthURL:     srv.URL,
+		AntigravityAPIEndpoints: []string{srv.URL},
+		AntigravityKeychainRead: func(context.Context) (string, error) {
+			keychainReads++
+			return keychainSecret, nil
+		},
+		Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	accounts := svc.probeAntigravityLimits(context.Background(), true)
+	if len(accounts) != 1 {
+		t.Fatalf("expected one Keychain account, got %+v", accounts)
+	}
+	acct := accounts[0]
+	wantAccountKey := sha256HexString("antigravity-writer\x00synthetic-writer")
+	if acct.AccountKey != wantAccountKey || acct.Email != "keychain-user@example.com" {
+		t.Fatalf("expected Keychain identity fallback, got %+v", acct)
+	}
+	if len(acct.Windows) != 1 || acct.Windows[0].Label != "Gemini Carbon · 5-hour" || math.Abs(acct.Windows[0].UsedPercent-27) > 1e-6 {
+		t.Fatalf("unexpected Keychain quota windows: %+v", acct.Windows)
+	}
+	if keychainReads != 1 || tokenCalls != 1 || userInfoCalls != 1 {
+		t.Fatalf("unexpected first probe calls: keychain=%d token=%d userinfo=%d", keychainReads, tokenCalls, userInfoCalls)
+	}
+
+	cached := svc.probeAntigravityLimits(context.Background(), false)
+	if len(cached) != 1 || len(cached[0].Windows) != 1 {
+		t.Fatalf("expected cached Keychain limits, got %+v", cached)
+	}
+	if keychainReads != 1 || tokenCalls != 1 || userInfoCalls != 1 {
+		t.Fatalf("warm cache must not read Keychain or OAuth endpoints: keychain=%d token=%d userinfo=%d", keychainReads, tokenCalls, userInfoCalls)
+	}
+}
+
+func TestAntigravityKeychainExplicitLogoutAndUnavailable(t *testing.T) {
+	t.Run("explicit logout blocks Keychain", func(t *testing.T) {
+		stateDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(stateDir, "antigravity_auth_config.json"), []byte(`{"method":"oauth-personal","signed_in":true,"explicit_logged_out":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		keychainReads := 0
+		svc, err := New(Options{
+			StateDir: stateDir,
+			HostID:   "hostid:agy-logged-out",
+			HomeDir:  t.TempDir(),
+			AntigravityKeychainRead: func(context.Context) (string, error) {
+				keychainReads++
+				return "", nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if accounts := svc.probeAntigravityLimits(context.Background(), true); len(accounts) != 0 {
+			t.Fatalf("expected no accounts after explicit logout, got %+v", accounts)
+		}
+		if keychainReads != 0 {
+			t.Fatalf("explicit logout must not read Keychain, reads=%d", keychainReads)
+		}
+	})
+
+	t.Run("signed in but unreadable surfaces a reason", func(t *testing.T) {
+		stateDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(stateDir, "antigravity_auth_config.json"), []byte(`{"method":"oauth-personal","signed_in":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		svc, err := New(Options{
+			StateDir: stateDir,
+			HostID:   "hostid:agy-unavailable",
+			HomeDir:  t.TempDir(),
+			AntigravityKeychainRead: func(context.Context) (string, error) {
+				return "", os.ErrPermission
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		accounts := svc.probeAntigravityLimits(context.Background(), true)
+		if len(accounts) != 1 || accounts[0].UnavailableReason != "authUnavailable" || accounts[0].Message == "" {
+			t.Fatalf("expected explicit auth unavailable account, got %+v", accounts)
+		}
+		pools := CollectLimitPools([]HostLimitAccount{{
+			ServerID:    "local",
+			ServerLabel: "Local",
+			Account:     accounts[0],
+		}}, time.Now())
+		if len(pools) != 1 || len(pools[0].Windows) != 0 || len(pools[0].Accounts) != 0 || len(pools[0].Errors) != 1 {
+			t.Fatalf("expected an error-only Antigravity pool without invented windows, got %+v", pools)
+		}
+	})
+}
+
+func TestParseAntigravityKeychainFlatCredential(t *testing.T) {
+	doc := `{"access_token":"synthetic-access","refresh_token":"synthetic-refresh","project_id":"synthetic-project","expiry_timestamp":1893456000}`
+	secret := "go-keyring-base64:" + base64.StdEncoding.EncodeToString([]byte(doc))
+	cand, err := parseAntigravityKeychainCandidate(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cand.accessToken != "synthetic-access" || cand.refreshToken != "synthetic-refresh" || cand.projectID != "synthetic-project" {
+		t.Fatalf("unexpected flat credential: %+v", cand)
+	}
+	if cand.expiryDateMs != 1_893_456_000_000 {
+		t.Fatalf("unexpected expiry conversion: %d", cand.expiryDateMs)
+	}
+}
+
 func TestAntigravityTokenDiscoveryStrictT3CodeIsolation(t *testing.T) {
 	now := time.Date(2026, 11, 19, 6, 0, 0, 0, time.UTC)
 	oauthCalls := 0
@@ -1014,6 +1205,15 @@ func TestAntigravityHostVerification(t *testing.T) {
 		t.Skip("set KONG_VERIFY_HOST_AGY=1 to inspect real local Antigravity DBs and quota read-only")
 	}
 	stateDir := t.TempDir()
+	if sourceStateDir := strings.TrimSpace(os.Getenv("KONG_VERIFY_HOST_AGY_STATE_DIR")); sourceStateDir != "" {
+		raw, err := os.ReadFile(filepath.Join(sourceStateDir, "antigravity_auth_config.json"))
+		if err != nil {
+			t.Fatalf("read host Antigravity auth state: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(stateDir, "antigravity_auth_config.json"), raw, 0o600); err != nil {
+			t.Fatalf("stage host Antigravity auth state: %v", err)
+		}
+	}
 	now := time.Now()
 	svc, err := New(Options{
 		StateDir: stateDir,
@@ -1057,12 +1257,19 @@ func TestAntigravityHostVerification(t *testing.T) {
 	limStart := time.Now()
 	snap := svc.Limits(context.Background(), true)
 	t.Logf("Limits accounts=%d durMs=%d", len(snap.Accounts), time.Since(limStart).Milliseconds())
+	hasAntigravityWindows := false
 	for _, acc := range snap.Accounts {
 		t.Logf("  driver=%s auth=%s windows=%d unavailable=%s",
 			acc.Driver, acc.AuthMode, len(acc.Windows), acc.UnavailableReason)
+		if acc.Driver == ProviderAntigravity && len(acc.Windows) > 0 {
+			hasAntigravityWindows = true
+		}
 		for _, win := range acc.Windows {
 			t.Logf("    window id=%s label=%q kind=%s used=%.1f%% resetsAt=%s",
 				win.ID, win.Label, win.Kind, win.UsedPercent, win.ResetsAt)
 		}
+	}
+	if strings.TrimSpace(os.Getenv("KONG_VERIFY_HOST_AGY_STATE_DIR")) != "" && !hasAntigravityWindows {
+		t.Fatalf("expected real Antigravity quota windows from host login")
 	}
 }

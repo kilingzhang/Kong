@@ -1020,6 +1020,16 @@ func TestCreationRenderArtifacts(t *testing.T) {
 }
 
 func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
+	triggerCreationFromPalette := func(t *testing.T, tt *testpreview.Tester) {
+		t.Helper()
+		tt.Frame()
+		tt.Key(ui.Super, ui.KeyK)
+		tt.Frame()
+		tt.Type("Enter Creation Mode")
+		tt.Frame()
+		click(t, tt, "Enter Creation Mode")
+	}
+
 	// Case A: Disconnected server (client == nil) surfaces toast + opens Settings -> Developer.
 	t.Run("disconnected_surfaces_error", func(t *testing.T) {
 		t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "Kong", "preferences.json"))
@@ -1048,7 +1058,7 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		a.bindActivePaneToSession(sess.ID)
 		tt.Frame()
 
-		click(t, tt, "Enter Creation Mode")
+		triggerCreationFromPalette(t, tt)
 		tt.Frame()
 
 		if a.creation.lastErr == "" {
@@ -1082,7 +1092,7 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		a.server.connected = true
 
 		tt := newTester(t, a)
-		click(t, tt, "Enter Creation Mode")
+		triggerCreationFromPalette(t, tt)
 
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
@@ -1139,7 +1149,7 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		a.server.connected = true
 
 		tt := newTester(t, a)
-		click(t, tt, "Enter Creation Mode")
+		triggerCreationFromPalette(t, tt)
 
 		deadline := time.Now().Add(4 * time.Second)
 		for time.Now().Before(deadline) {
@@ -1172,7 +1182,7 @@ func TestCreationSidebarButtonErrorFeedbackAndOpenSession(t *testing.T) {
 		a.server.connected = true
 
 		tt := newTester(t, a)
-		click(t, tt, "Enter Creation Mode")
+		triggerCreationFromPalette(t, tt)
 
 		deadline := time.Now().Add(4 * time.Second)
 		for time.Now().Before(deadline) {

@@ -1,0 +1,19 @@
+[package]
+name = "irohp2p"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bytes = "1"
+iroh = "1.5"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util"] }
+hex = "0.4"
+url = "2"
+
+# macOS ld_prime + strip=debuginfo strips proc-macro metadata when MACOSX_DEPLOYMENT_TARGET != 11.0.
+[profile.release]
+strip = "none"

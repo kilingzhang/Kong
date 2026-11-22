@@ -320,6 +320,11 @@ func (a *app) currentAntigravityBinaryState() agentsvc.CodexBinaryState {
 func (a *app) applyAntigravityBinaryState(st agentsvc.CodexBinaryState) {
 	a.agent.agyBinary = st
 	a.agent.agyBinaryLoaded = true
+	a.agent.antigravity.Installed = st.Installed
+	a.agent.antigravity.BinaryPath = st.ExecutablePath
+	if st.InstalledVersion != "" {
+		a.agent.antigravity.ServerVersion = st.InstalledVersion
+	}
 
 	if st.Config.Mode != "" &&
 		(a.prefs.Integrations.AntigravityMode != st.Config.Mode ||
@@ -1208,7 +1213,7 @@ func (a *app) externalCLIRowSpec(tx locales.Messages, driver string) cliRuntimeR
 }
 
 func isSecondaryOptionalCLIDriver(driver string) bool {
-	return driver == agentsvc.EngineGrok
+	return driver == agentsvc.EnginePi || driver == agentsvc.EngineOpenCode || driver == agentsvc.EngineGrok
 }
 
 func shouldAutoShowSecondaryCLI(st agentsvc.CodexBinaryState) bool {
@@ -1224,7 +1229,7 @@ func (a *app) codexBinarySettingsSection(c *ui.Context, p uiPalette, card ui.Col
 	settingsHeadingRow(c, p, tx.CliRuntimesHeading(), nil, !renderedKongCLI)
 
 	settingsCard(c, card, func() {
-		// Primary always-visible CLIs in fixed order: Codex -> Claude Code -> Antigravity -> Pi -> OpenCode
+		// Primary always-visible CLIs in fixed order: Codex -> Claude Code -> Antigravity
 		a.renderCLIRuntimeRow(c, p, cliRuntimeRowSpec{
 			keyPrefix:          "codex-bin",
 			icon:               codexBrandIcon,
@@ -1265,14 +1270,10 @@ func (a *app) codexBinarySettingsSection(c *ui.Context, p uiPalette, card ui.Col
 			onCancel:           a.cancelAntigravityBinaryInstallAsync,
 			onConfirmUninstall: a.confirmAntigravityBinaryUninstall,
 		})
-		for _, drv := range []string{agentsvc.EnginePi, agentsvc.EngineOpenCode} {
-			settingsRule(c, p)
-			a.renderCLIRuntimeRow(c, p, a.externalCLIRowSpec(tx, drv))
-		}
 
-		// Secondary optional CLI: Grok CLI (shown automatically if installed/active/errored, or when expanded)
+		// Secondary optional CLIs in fixed order: Pi -> OpenCode -> Grok CLI (shown automatically if installed/active/errored, or when expanded)
 		hiddenOptionalCount := 0
-		for _, drv := range []string{agentsvc.EngineGrok} {
+		for _, drv := range []string{agentsvc.EnginePi, agentsvc.EngineOpenCode, agentsvc.EngineGrok} {
 			st := a.currentExternalCLIBinaryState(drv)
 			if shouldAutoShowSecondaryCLI(st) {
 				settingsRule(c, p)
@@ -1329,6 +1330,7 @@ func (a *app) codexBinarySettingsSection(c *ui.Context, p uiPalette, card ui.Col
 		})
 	})
 
+	a.claudeAccountSettingsSection(c, p, card)
 	a.antigravityAccountSettingsSection(c, p, card)
 }
 

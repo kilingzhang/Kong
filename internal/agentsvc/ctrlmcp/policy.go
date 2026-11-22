@@ -21,6 +21,7 @@ const (
 	ToolSwarmPostMessage = "swarm_post_message"
 	ToolSwarmReadBoard   = "swarm_read_board"
 	ToolSwarmWait        = "swarm_wait"
+	ToolThreadRead       = "kong_thread_read"
 )
 
 // Machine-readable gateway error codes.
@@ -114,6 +115,9 @@ const (
 	TargetOwnedChildrenOrCoord
 	// TargetCoordinatorOnly restricts global Swarm actions (title, end/close) strictly to the Coordinator.
 	TargetCoordinatorOnly
+	// TargetLineageRead allows read-only access to the caller's own session or sessions within its
+	// fork/sidechat lineage (enforced by the tool handler under store lookup).
+	TargetLineageRead
 )
 
 // CallerIdentity is resolved strictly from the authenticated Bearer Token SHA-256 hash
@@ -197,6 +201,8 @@ var (
 	schemaSwarmReadBoard = json.RawMessage(`{"type":"object","properties":{"since":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1},"seqs":{"type":"array","items":{"type":"integer","minimum":1}},"status":{"type":"boolean"}}}`)
 
 	schemaSwarmWait = json.RawMessage(`{"type":"object","properties":{"since":{"type":"integer","minimum":0},"mentions_only":{"type":"boolean"}},"required":["since"]}`)
+
+	schemaThreadRead = json.RawMessage(`{"type":"object","properties":{"threadId":{"type":"string","description":"Target session ID to read (defaults to caller session)."},"itemId":{"type":"string","description":"Specific omitted item ID to read in full (supports textOffset paging)."},"textOffset":{"type":"integer","minimum":0,"description":"Unicode character offset for continuing long item text."},"view":{"type":"string","enum":["messages","activity"],"description":"messages (default) or activity (all historical items)."},"afterPosition":{"type":"integer","minimum":-1,"description":"Read forward after this position (-1 starts from the beginning)."},"beforePosition":{"type":"integer","minimum":0,"description":"Read older items before this position (newest-first)."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Max items per page (default 20, max 100)."},"maxCharsPerItem":{"type":"integer","minimum":1,"maximum":20000,"description":"Max characters per item (default 4000, max 20000)."}}}`)
 )
 
 // BuiltInToolDecls returns the canonical 7 dynamically scoped scheduling control tool declarations.
@@ -253,6 +259,13 @@ func BuiltInToolDecls() []ToolDecl {
 			ExposeToModel: exposeSwarmTool,
 			TargetCheck:   TargetCallerSelf,
 		},
+		{
+			Name:          ToolThreadRead,
+			Description:   "Read a session's history by threadId (caller or its fork/sidechat lineage). View 'messages' (default) or 'activity' (all items). Recover omitted handoff items with itemId and page long text with textOffset=nextTextOffset until null.",
+			InputSchema:   schemaThreadRead,
+			ExposeToModel: exposeThreadRead,
+			TargetCheck:   TargetLineageRead,
+		},
 	}
 }
 
@@ -267,6 +280,17 @@ func builtInDeclByName(name string) (ToolDecl, bool) {
 
 func allSchedulersNil(sess *agentsvc.Session) bool {
 	return sess == nil || (sess.Schedulers.Goal == nil && sess.Schedulers.Orchestrator == nil && sess.Schedulers.Swarm == nil)
+}
+
+func hasControlOrHistoryTools(sess *agentsvc.Session) bool {
+	if sess == nil {
+		return false
+	}
+	return !allSchedulersNil(sess) || sess.NeedsThreadReadTool()
+}
+
+func exposeThreadRead(sess *agentsvc.Session) bool {
+	return sess != nil && sess.NeedsThreadReadTool()
 }
 
 func isGoalActive(sess *agentsvc.Session) bool {
@@ -614,6 +638,12 @@ func checkTargetAccess(
 		}
 		if effectiveRole != agentsvc.SessionRoleCoordinator {
 			return capabilityDenied(toolName, "action is restricted to the swarm coordinator")
+		}
+		return nil
+
+	case TargetLineageRead:
+		if !exposeThreadRead(liveSess) {
+			return capabilityDenied(toolName, "thread history reading is not exposed for this session")
 		}
 		return nil
 

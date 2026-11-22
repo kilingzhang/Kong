@@ -53,16 +53,26 @@ type remoteHostsUIState struct {
 	importErr      string
 
 	// Multi-network auto-discovery, 6-digit PIN pairing modal, and per-route health disclosure
-	discoverLoading bool
-	discoverDone    bool
-	discovered      []kongd.DiscoveredHost
-	discoverErr     string
-	routesExpanded  map[string]bool
-	pinModalOpen    bool
-	pinModalTarget  kongd.DiscoveredHost
-	pinModalInput   string
-	pinModalSaving  bool
-	pinModalErr     string
+	discoverLoading       bool
+	discoverDone          bool
+	localDiscovered       []kongd.DiscoveredHost
+	discovered            []kongd.DiscoveredHost
+	discoverErr           string
+	routesExpanded        map[string]bool
+	pinModalOpen          bool
+	pinModalTarget        kongd.DiscoveredHost
+	pinModalInput         string
+	pinModalSaving        bool
+	pinModalErr           string
+	cloudImportOpen       bool
+	cloudImportTarget     kongd.DiscoveredHost
+	cloudImportChoices    []string
+	cloudImportSelections map[string]bool
+	cloudImportSaving     bool
+	cloudImportErr        string
+
+	// Remote shared desktop panel (Spec §16.3, §17).
+	desktop remoteDesktopState
 }
 
 func (a *app) ensureRemoteSSHProbeLoaded(force bool) {
@@ -139,9 +149,8 @@ func (a *app) handleOpenURL(rawURL string) {
 }
 
 func (a *app) pairRemoteHostFromInput(raw string) {
-	bundle, err := kongd.ParsePairingCode(raw)
-	st := &a.remoteHostsUI
-	if err != nil {
+	if _, err := kongd.ParsePairingCode(raw); err != nil {
+		st := &a.remoteHostsUI
 		msg := a.msg().RemoteClipboardNoPairing()
 		if st.editorOpen {
 			st.editorErr = msg
@@ -157,7 +166,6 @@ func (a *app) pairRemoteHostFromInput(raw string) {
 		return
 	}
 	label := a.remoteClientLabel()
-	_ = bundle
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
@@ -275,7 +283,6 @@ func (a *app) saveRemoteHostDraft() {
 				a.hub.mu.Lock()
 				if cur := a.hub.conns[out.Host.ID]; cur != nil {
 					cur.retryAttempt = 0
-					cur.retriesExhausted = false
 				}
 				a.hub.mu.Unlock()
 			}
@@ -346,6 +353,11 @@ func (a *app) removeRemoteHostAsync(rec kongd.HostRecord) {
 				a.invalidateAllWindows()
 				return
 			}
+			// Keep the same-account HPKE credential request/grant in iCloud KVS when
+			// removing a host from this device's local list: un-imported hosts are never
+			// fetched with credentials, actual access revocation happens on the host's
+			// Paired Clients list or on iCloud sign-out, and preserving the grant lets
+			// delete-and-reimport reconnect immediately without a 15-minute KVS round-trip.
 			a.applyHostsListOutput(kongd.HostsListOutput{
 				Hosts: out.Hosts,
 				Hash:  out.Hash,
@@ -563,13 +575,17 @@ func remoteStatusDot(c *ui.Context, key string, p uiPalette, color ui.Color, siz
 }
 
 func hostSourceBadgeText(tx locales.Messages, rec kongd.HostRecord) string {
-	switch strings.ToLower(strings.TrimSpace(rec.Source)) {
+	return discoverySourceBadgeText(tx, rec.Source)
+}
+
+func discoverySourceBadgeText(tx locales.Messages, source string) string {
+	switch strings.ToLower(strings.TrimSpace(source)) {
 	case "icloud":
 		return tx.RemoteSourceICloud()
 	case "tailscale":
-		return "Tailscale"
+		return tx.DiscoverBadgeTailscale()
 	case "lan":
-		return tx.RemoteSourceLAN()
+		return tx.DiscoverBadgeLAN()
 	case "declarative":
 		return "hosts.toml"
 	default:
@@ -591,17 +607,49 @@ func (a *app) discoverRemoteHostsAsync() {
 	a.invalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		out, err := store.DiscoverHosts(ctx)
+		type discoveryResult struct {
+			out kongd.HostsDiscoverOutput
+			err error
+		}
+		type cloudResult struct {
+			latest  kongd.HostsListOutput
+			changed bool
+			err     error
+		}
+		localCh := make(chan discoveryResult, 1)
+		cloudCh := make(chan cloudResult, 1)
+		go func() {
+			out, err := store.DiscoverHosts(ctx)
+			localCh <- discoveryResult{out: out, err: err}
+		}()
+		go func() {
+			latest, changed, err := a.refreshCloudRegistryForDiscovery(ctx, store)
+			cloudCh <- cloudResult{latest: latest, changed: changed, err: err}
+		}()
+		local := <-localCh
+		cloud := <-cloudCh
 		a.runHubUIUpdate(func() {
+			if cloud.changed {
+				a.applyHostsListOutput(cloud.latest)
+			}
+			st.localDiscovered = slices.Clone(local.out.Hosts)
+			hosts := kongd.MergeDiscoveredHosts(
+				strings.TrimSpace(a.server.status.HostID),
+				a.remoteHostsSnapshot(),
+				st.localDiscovered,
+				a.cloudRegistryDiscoveredHosts(),
+			)
 			st.discoverLoading = false
 			st.discoverDone = true
-			if err != nil {
-				st.discoverErr = err.Error()
+			st.discovered = hosts
+			if len(hosts) == 0 && local.err != nil {
+				st.discoverErr = local.err.Error()
+			} else if len(hosts) == 0 && cloud.err != nil {
+				st.discoverErr = cloud.err.Error()
 			} else {
 				st.discoverErr = ""
-				st.discovered = out.Hosts
 			}
 			a.invalidateAllWindows()
 		})
@@ -610,15 +658,26 @@ func (a *app) discoverRemoteHostsAsync() {
 
 func (a *app) removeDiscoveredHost(d kongd.DiscoveredHost) {
 	st := &a.remoteHostsUI
+	matches := func(item kongd.DiscoveredHost) bool {
+		return (d.HostID != "" && item.HostID == d.HostID) ||
+			(d.HostID == "" && item.HostID == "" && len(d.Endpoints) > 0 && len(item.Endpoints) > 0 && item.Endpoints[0] == d.Endpoints[0])
+	}
 	kept := st.discovered[:0]
 	for _, item := range st.discovered {
-		if (d.HostID != "" && item.HostID == d.HostID) ||
-			(len(d.Endpoints) > 0 && len(item.Endpoints) > 0 && item.Endpoints[0] == d.Endpoints[0]) {
+		if matches(item) {
 			continue
 		}
 		kept = append(kept, item)
 	}
 	st.discovered = kept
+	keptLocal := st.localDiscovered[:0]
+	for _, item := range st.localDiscovered {
+		if matches(item) {
+			continue
+		}
+		keptLocal = append(keptLocal, item)
+	}
+	st.localDiscovered = keptLocal
 }
 
 func (a *app) connectDiscoveredTailscaleHost(d kongd.DiscoveredHost) {
@@ -630,11 +689,14 @@ func (a *app) connectDiscoveredTailscaleHost(d kongd.DiscoveredHost) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		out, err := store.PutHost(ctx, kongd.HostRecord{
-			HostID:         d.HostID,
-			Label:          d.Label,
-			Endpoints:      slices.Clone(d.Endpoints),
-			TLSFingerprint: d.TLSFingerprint,
-			Source:         "tailscale",
+			HostID:              d.HostID,
+			Label:               d.Label,
+			Endpoints:           slices.Clone(d.Endpoints),
+			TLSFingerprint:      d.TLSFingerprint,
+			Source:              strings.ToLower(strings.TrimSpace(d.Source)),
+			RelayURL:            d.RelayURL,
+			RegistryManaged:     true,
+			TransportSelections: cloudImportTransportChoices(d, nil),
 		})
 		a.runHubUIUpdate(func() {
 			if err != nil {
@@ -642,6 +704,7 @@ func (a *app) connectDiscoveredTailscaleHost(d kongd.DiscoveredHost) {
 				a.invalidateAllWindows()
 				return
 			}
+			a.requestCloudCredential(d.HostID, d.TLSFingerprint)
 			a.removeDiscoveredHost(d)
 			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
@@ -673,14 +736,20 @@ func (a *app) submitPINPairing() {
 	a.invalidateAllWindows()
 	target := st.pinModalTarget
 	label := a.remoteClientLabel()
+	source := strings.ToLower(strings.TrimSpace(target.Source))
+	registryManaged := source == "lan"
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		out, err := store.PairHost(ctx, kongd.HostsPairInput{
-			Endpoint:       target.Endpoints[0],
-			TLSFingerprint: target.TLSFingerprint,
-			PIN:            digits,
-			Label:          label,
+			Endpoint:            target.Endpoints[0],
+			TLSFingerprint:      target.TLSFingerprint,
+			PIN:                 digits,
+			Label:               label,
+			HostID:              target.HostID,
+			Source:              source,
+			TransportSelections: nil, // Auto mode: adopt all advertised routes (LAN + P2P + Tailscale)
+			RegistryManaged:     registryManaged,
 		})
 		a.runHubUIUpdate(func() {
 			st.pinModalSaving = false
@@ -696,6 +765,238 @@ func (a *app) submitPINPairing() {
 			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
+}
+
+func cloudImportTransportChoices(target kongd.DiscoveredHost, selected []string) []string {
+	transports := make([]string, 0, len(target.Endpoints)+len(selected))
+	for _, endpoint := range target.Endpoints {
+		transport := kongd.TransportForEndpoint(endpoint)
+		if !slices.Contains(transports, transport) {
+			transports = append(transports, transport)
+		}
+	}
+	for _, transport := range kongd.NormalizeTransportSelections(selected) {
+		if !slices.Contains(transports, transport) {
+			transports = append(transports, transport)
+		}
+	}
+	return transports
+}
+
+func (a *app) openCloudImportDialog(target kongd.DiscoveredHost) {
+	st := &a.remoteHostsUI
+	st.cloudImportTarget = target
+	st.cloudImportChoices = cloudImportTransportChoices(target, nil)
+	st.cloudImportSelections = make(map[string]bool)
+	for _, transport := range st.cloudImportChoices {
+		st.cloudImportSelections[transport] = true
+	}
+	st.cloudImportErr = ""
+	st.cloudImportSaving = false
+	st.cloudImportOpen = true
+	a.invalidateAllWindows()
+}
+
+func (a *app) openCloudMethodEditor(rec kongd.HostRecord) {
+	target := kongd.DiscoveredHost{
+		HostID:         rec.HostID,
+		Label:          rec.Label,
+		Endpoints:      slices.Clone(rec.Endpoints),
+		TLSFingerprint: rec.TLSFingerprint,
+		IrohRelayURL:   rec.IrohRelayURL,
+		Token:          rec.Token,
+		RelayURL:       rec.RelayURL,
+		Source:         "icloud",
+		RecordID:       rec.ID,
+	}
+	for _, host := range a.cloudRegistrySnapshot() {
+		if host.HostID != rec.HostID {
+			continue
+		}
+		target.Endpoints = normalizeCloudEndpoints(append(target.Endpoints, host.Endpoints...))
+		if target.TLSFingerprint == "" {
+			target.TLSFingerprint = host.TLSFingerprint
+		}
+		if host.IrohRelayURL != "" {
+			target.IrohRelayURL = host.IrohRelayURL
+		}
+		if target.Token == "" {
+			target.Token = host.Token
+		}
+		if target.RelayURL == "" {
+			target.RelayURL = host.RelayURL
+		}
+		break
+	}
+	a.openCloudImportDialog(target)
+	a.remoteHostsUI.cloudImportSelections = make(map[string]bool)
+	selected := kongd.NormalizeTransportSelections(rec.TransportSelections)
+	a.remoteHostsUI.cloudImportChoices = cloudImportTransportChoices(target, selected)
+	if len(selected) == 0 {
+		for _, transport := range a.remoteHostsUI.cloudImportChoices {
+			a.remoteHostsUI.cloudImportSelections[transport] = true
+		}
+	} else {
+		for _, transport := range selected {
+			a.remoteHostsUI.cloudImportSelections[transport] = true
+		}
+	}
+}
+
+func (a *app) submitCloudImport() {
+	st := &a.remoteHostsUI
+	store := a.remoteHostStore()
+	if store == nil || st.cloudImportSaving {
+		return
+	}
+	selected := make([]string, 0, len(st.cloudImportSelections))
+	for transport, enabled := range st.cloudImportSelections {
+		if enabled {
+			selected = append(selected, transport)
+		}
+	}
+	slices.Sort(selected)
+	if len(selected) == 0 {
+		st.cloudImportErr = a.msg().DiscoverImportNoTransport()
+		a.invalidateAllWindows()
+		return
+	}
+	endpoints := kongd.EndpointsForTransports(st.cloudImportTarget.Endpoints, selected)
+	editing := strings.TrimSpace(st.cloudImportTarget.RecordID) != ""
+	if len(endpoints) == 0 && !editing {
+		st.cloudImportErr = a.msg().DiscoverImportNoTransport()
+		a.invalidateAllWindows()
+		return
+	}
+	rec := kongd.HostRecord{}
+	if editing {
+		for _, existing := range a.remoteHostsSnapshot() {
+			if existing.ID == st.cloudImportTarget.RecordID {
+				rec = existing
+				break
+			}
+		}
+		if rec.ID == "" {
+			st.cloudImportErr = a.msg().RemoteEmptyTitle()
+			a.invalidateAllWindows()
+			return
+		}
+	} else {
+		rec = kongd.HostRecord{
+			Label:           st.cloudImportTarget.Label,
+			HostID:          st.cloudImportTarget.HostID,
+			TLSFingerprint:  st.cloudImportTarget.TLSFingerprint,
+			IrohRelayURL:    st.cloudImportTarget.IrohRelayURL,
+			Token:           st.cloudImportTarget.Token,
+			RelayURL:        st.cloudImportTarget.RelayURL,
+			Source:          "icloud",
+			RegistryManaged: true,
+		}
+	}
+	rec.Endpoints = kongd.SortEndpointsByPreference(endpoints)
+	// When every available transport remains checked, keep TransportSelections empty
+	// (Auto mode) so future routes published by the peer are adopted automatically.
+	if len(selected) == len(st.cloudImportChoices) && len(st.cloudImportChoices) > 0 {
+		rec.TransportSelections = nil
+	} else {
+		rec.TransportSelections = selected
+	}
+	if rec.Source == "" {
+		rec.Source = "icloud"
+	}
+	st.cloudImportSaving = true
+	st.cloudImportErr = ""
+	a.invalidateAllWindows()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		out, err := store.PutHost(ctx, rec)
+		a.runHubUIUpdate(func() {
+			st.cloudImportSaving = false
+			if err != nil {
+				st.cloudImportErr = err.Error()
+				a.invalidateAllWindows()
+				return
+			}
+			if rec.RegistryManaged {
+				a.requestCloudCredential(rec.HostID, rec.TLSFingerprint)
+			}
+			st.cloudImportOpen = false
+			if !editing {
+				a.removeDiscoveredHost(st.cloudImportTarget)
+			}
+			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
+		})
+	}()
+}
+
+func (a *app) cloudImportDialog(c *ui.Context, p uiPalette) {
+	st := &a.remoteHostsUI
+	if !st.cloudImportOpen {
+		return
+	}
+	tx := a.tx(c)
+	t := c.Theme()
+	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	closeDialog := func() {
+		st.cloudImportOpen = false
+		st.cloudImportErr = ""
+		a.invalidateAllWindows()
+	}
+	ui.DialogBase(c.Key("cloud-import-modal"), &st.cloudImportOpen, func(backdrop, panel ui.Element) {
+		scrimAlpha := float32(.30)
+		shadowAlpha := float32(.26)
+		borderAlpha := float32(.13)
+		if t.Dark {
+			scrimAlpha = .58
+			shadowAlpha = .54
+			borderAlpha = .18
+		}
+		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
+		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 380)
+		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(12).Clip()
+		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 14, 18, 18, 18)
+		if a.bindAdaptiveSheetGesture(c, "cloud-import-modal", sheet, &st.cloudImportOpen, closeDialog, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+			return
+		}
+		panel.Children(func() {
+			c.OnShortcut(0, ui.KeyEscape, closeDialog)
+			if st.cloudImportTarget.RecordID != "" {
+				ui.Text(c, tx.DiscoverEditMethodsTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.DiscoverEditMethodsDetail(displayHostLabel(st.cloudImportTarget.Label))).FontSize(12).TextColor(p.Muted)
+			} else {
+				ui.Text(c, tx.DiscoverImportTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, tx.DiscoverImportDetail(displayHostLabel(st.cloudImportTarget.Label))).FontSize(12).TextColor(p.Muted)
+			}
+			for _, transport := range st.cloudImportChoices {
+				selected := st.cloudImportSelections[transport]
+				settingsRow(c, p, transportBadgeText(tx, transport), "", func() {
+					settingsSwitchKeyed(c.Key("cloud-import-"+transport), &selected).
+						Label(transportBadgeText(tx, transport)).
+						OnChange(func() {
+							st.cloudImportSelections[transport] = selected
+							a.invalidateAllWindows()
+						})
+				})
+			}
+			if st.cloudImportErr != "" {
+				serverErrorRow(c, "cloud-import-error", p, tx, st.cloudImportErr, func() {
+					st.cloudImportErr = ""
+					a.invalidateAllWindows()
+				})
+			}
+			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
+				settingsButton(c, "cloud-import-cancel", p, tx.ServerCancel()).OnClick(closeDialog)
+				actionLabel := tx.DiscoverImportAction()
+				if st.cloudImportTarget.RecordID != "" {
+					actionLabel = tx.DiscoverEditMethodsAction()
+				}
+				settingsPrimaryButton(c, "cloud-import-submit", p, actionLabel).
+					Disabled(st.cloudImportSaving).
+					OnClick(a.submitCloudImport)
+			})
+		})
+	})
 }
 
 func (a *app) moveHostEndpoint(rec kongd.HostRecord, idx, delta int) {
@@ -754,7 +1055,7 @@ func (a *app) pinPairingDialog(c *ui.Context, p uiPalette) {
 		}
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, closePIN)
-			hostLabel := st.pinModalTarget.Label
+			hostLabel := displayHostLabel(st.pinModalTarget.Label)
 			if hostLabel == "" && len(st.pinModalTarget.Endpoints) > 0 {
 				hostLabel = st.pinModalTarget.Endpoints[0]
 			}
@@ -800,7 +1101,7 @@ func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) 
 			MinHeight(workspaceControlSize(c, 28)).
 			Disabled(st.discoverLoading || a.remoteHostStore() == nil).
 			OnClick(a.discoverRemoteHostsAsync)
-	}, !a.isDesktopPlatform())
+	}, false)
 
 	settingsCard(c, card, func() {
 		if len(st.discovered) == 0 {
@@ -821,9 +1122,11 @@ func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) 
 				if len(item.Endpoints) > 0 {
 					epText = item.Endpoints[0]
 				}
-				badgeLabel := tx.DiscoverBadgeLAN()
-				if item.Source == "tailscale" {
-					badgeLabel = tx.DiscoverBadgeTailscale()
+				badgeLabel := discoverySourceBadgeText(tx, item.Source)
+				transports := cloudImportTransportChoices(item, nil)
+				methodLabels := make([]string, 0, len(transports))
+				for _, transport := range transports {
+					methodLabels = append(methodLabels, transportBadgeText(tx, transport))
 				}
 				keySuffix := item.HostID
 				if keySuffix == "" {
@@ -832,11 +1135,15 @@ func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) 
 				ui.Row(c.Key("discovered-row-"+keySuffix)).FillWidth().Padding(9, 0).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, item.Label).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+							ui.Text(c, displayHostLabel(item.Label)).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
 							ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
 								ui.Text(c, badgeLabel).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
 							})
 						})
+						if len(methodLabels) > 0 {
+							ui.Text(c, strings.Join(methodLabels, " · ")).
+								FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine().Ellipsis("…")
+						}
 						if epText != "" {
 							ui.Text(c, epText).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Muted).SingleLine().Ellipsis("…")
 						}
@@ -845,6 +1152,10 @@ func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) 
 						settingsPrimaryButton(c, "discover-pair-"+keySuffix, p, tx.DiscoverPairWithPIN()).
 							MinHeight(workspaceControlSize(c, 28)).
 							OnClick(func() { a.openPINPairModal(item) })
+					} else if item.Source == "icloud" {
+						settingsPrimaryButton(c, "discover-import-"+keySuffix, p, tx.DiscoverImportAction()).
+							MinHeight(workspaceControlSize(c, 28)).
+							OnClick(func() { a.openCloudImportDialog(item) })
 					} else {
 						settingsPrimaryButton(c, "discover-connect-"+keySuffix, p, tx.DiscoverConnectDirect()).
 							MinHeight(workspaceControlSize(c, 28)).
@@ -912,25 +1223,37 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					ui.Text(c, tx.RemoteEmptyDetail()).FontSize(12).TextColor(p.Muted)
 				}
 				services := c.Services()
-				ui.Row(c).Wrap().Gap(8).Children(func() {
-					settingsPrimaryButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
-						MinHeight(workspaceControlSize(c, 30)).
-						Disabled(a.remoteHostStore() == nil).OnClick(a.openAddRemoteHostModal)
-					settingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
-						MinHeight(workspaceControlSize(c, 30)).
-						Disabled(a.remoteHostStore() == nil).OnClick(func() {
-						a.pairRemoteHostFromInput(services.ReadClipboard())
-					})
-					if !a.isDesktopPlatform() {
-						settingsButton(c, "remote-empty-scan", p, tx.RemoteScanQR()).
-							MinHeight(workspaceControlSize(c, 30)).
+				if !a.isDesktopPlatform() {
+					btnH := a.touchControlSize(c, 40)
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
+						settingsPrimaryButton(c, "remote-empty-scan", p, tx.RemoteScanQR()).
+							FillWidth().MinHeight(btnH).
 							Disabled(a.remoteHostStore() == nil).OnClick(a.openMobileQRScanner)
-					}
-					if a.isDesktopPlatform() {
+						ui.Row(c).FillWidth().Gap(8).Children(func() {
+							settingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
+								Grow(1).MinWidth(0).MinHeight(btnH).
+								Disabled(a.remoteHostStore() == nil).OnClick(func() {
+								a.pairRemoteHostFromInput(services.ReadClipboard())
+							})
+							settingsButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
+								Grow(1).MinWidth(0).MinHeight(btnH).
+								Disabled(a.remoteHostStore() == nil).OnClick(a.openAddRemoteHostModal)
+						})
+					})
+				} else {
+					ui.Row(c).Wrap().Gap(8).Children(func() {
+						settingsPrimaryButton(c, "remote-empty-add", p, tx.RemoteAddHost()).
+							MinHeight(workspaceControlSize(c, 30)).
+							Disabled(a.remoteHostStore() == nil).OnClick(a.openAddRemoteHostModal)
+						settingsButton(c, "remote-empty-paste", p, tx.RemotePastePairing()).
+							MinHeight(workspaceControlSize(c, 30)).
+							Disabled(a.remoteHostStore() == nil).OnClick(func() {
+							a.pairRemoteHostFromInput(services.ReadClipboard())
+						})
 						settingsButton(c, "remote-empty-import", p, tx.RemoteImportConfig()).
 							Disabled(!a.server.connected).OnClick(a.openSSHConfigImportModal)
-					}
-				})
+					})
+				}
 			})
 		} else {
 			for i, rec := range hosts {
@@ -951,6 +1274,9 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 						pulsing := false
 						statusLabel := tx.RemoteStatusOffline()
 						switch {
+						case hostRec.RegistryManaged && len(hostRec.Endpoints) == 0:
+							dotColor = p.Warning
+							statusLabel = tx.RemoteStatusNoRoute()
 						case hostRec.Disabled:
 							dotColor = p.Muted.Alpha(.55)
 							statusLabel = tx.RemoteStatusDisabled()
@@ -976,12 +1302,9 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 						case conn.needsInstall:
 							dotColor = p.Warning
 							statusLabel = tx.RemoteStatusMissingServer()
-						case hostRec.Source == "icloud" && strings.TrimSpace(hostRec.Token) == "" && (conn.retriesExhausted || conn.lastErr != ""):
+						case hostRec.Source == "icloud" && strings.TrimSpace(hostRec.Token) == "":
 							dotColor = p.Warning
 							statusLabel = tx.RemoteStatusWaitingKeychain()
-						case conn.retriesExhausted:
-							dotColor = p.Danger
-							statusLabel = tx.RemoteStatusRetryStopped()
 						case conn.lastErr != "":
 							dotColor = p.Danger
 						}
@@ -992,6 +1315,9 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 						dotTip := tx.RemotePingLatency()
 						dotClick := func() { a.pingRemoteHost(hostRec.ID) }
 						switch {
+						case hostRec.RegistryManaged && len(hostRec.Endpoints) == 0:
+							dotTip = tx.RemoteStatusNoRoute()
+							dotClick = nil
 						case hostRec.Disabled:
 							dotTip = tx.RemoteConnect()
 							dotClick = func() { a.toggleRemoteHostDisabled(hostRec, false) }
@@ -1009,8 +1335,9 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							summary.FillWidth()
 						}
 						summary.Children(func() {
+							hostDisplay := displayHostLabel(hostRec.Label)
 							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, hostRec.Label).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+								ui.Text(c, hostDisplay).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
 								srcLabel := hostSourceBadgeText(tx, hostRec)
 								if srcLabel != "" {
 									ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
@@ -1019,8 +1346,12 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 								}
 								tk := a.hostTransportKind(hostRec, conn)
 								if tk != "" && !strings.EqualFold(tk, hostRec.Source) {
+									tkBadge := transportBadgeText(tx, tk)
+									if tk == "p2p" && conn.connected && conn.irohPathKind == "relay" {
+										tkBadge = tx.RemoteTransportP2PRelay()
+									}
 									ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
-										ui.Text(c, transportBadgeText(tx, tk)).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
+										ui.Text(c, tkBadge).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
 									})
 								}
 							})
@@ -1041,7 +1372,7 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							}
 							ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 								remoteStatusDot(c, "remote-status-dot-"+hostRec.ID, p, dotColor, 7,
-									pulsing, a.agentMotionDisabled(c), hostRec.Label+" · "+dotTip, dotTip, dotClick)
+									pulsing, a.agentMotionDisabled(c), displayHostLabel(hostRec.Label)+" · "+dotTip, dotTip, dotClick)
 								ui.Text(c, strings.Join(metaParts, " · ")).
 									FontSize(11.5).TextColor(p.Muted).SingleLine().Ellipsis("…")
 							})
@@ -1066,6 +1397,12 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 											a.addRemoteProjectAndOpen(sid, chosenPath)
 										})
 									})
+								settingsButton(c, "remote-desktop-"+hostRec.ID, p, tx.RemoteDesktopOpen()).
+									Tooltip(tx.RemoteDesktopOpen()).
+									OnClick(func() {
+										inSettings := a.settingsWin != nil && !a.settingsWin.IsDestroyed() && a.settingsWin.IsVisible()
+										a.openRemoteDesktopHostInWindow(hostRec, inSettings)
+									})
 							}
 							if hostRec.Disabled {
 								settingsButton(c, "remote-enable-"+hostRec.ID, p, tx.RemoteConnect()).
@@ -1073,18 +1410,20 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							} else if conn.connected || conn.connecting {
 								settingsButton(c, "remote-disconnect-"+hostRec.ID, p, tx.RemoteDisconnect()).
 									OnClick(func() { a.toggleRemoteHostDisabled(hostRec, true) })
-							} else if conn.retriesExhausted {
-								settingsPrimaryButton(c, "remote-retry-"+hostRec.ID, p, tx.RemoteRetry()).
-									OnClick(func() { a.retryRemoteHostAsync(hostRec.ID) })
 							} else {
 								settingsButton(c, "remote-retry-"+hostRec.ID, p, tx.RemoteRetry()).
 									OnClick(func() { a.retryRemoteHostAsync(hostRec.ID) })
 							}
-							settingsButton(c, "remote-edit-"+hostRec.ID, p, tx.RemoteEdit()).
-								OnClick(func() { a.openEditRemoteHostModal(hostRec) })
+							if hostRec.RegistryManaged {
+								settingsButton(c, "remote-methods-"+hostRec.ID, p, tx.RemoteConnectionMethods()).
+									OnClick(func() { a.openCloudMethodEditor(hostRec) })
+							} else {
+								settingsButton(c, "remote-edit-"+hostRec.ID, p, tx.RemoteEdit()).
+									OnClick(func() { a.openEditRemoteHostModal(hostRec) })
+							}
 							settingsDangerButton(c, "remote-remove-"+hostRec.ID, p, tx.RemoteRemove()).
 								OnClick(func() {
-									a.server.confirmTitle = tx.RemoteRemoveConfirmTitle(hostRec.Label)
+									a.server.confirmTitle = tx.RemoteRemoveConfirmTitle(displayHostLabel(hostRec.Label))
 									a.server.confirmDetail = tx.RemoteRemoveConfirmDetail()
 									a.server.confirmLabel = tx.RemoteRemove()
 									a.server.confirmAction = func() { a.removeRemoteHostAsync(hostRec) }
@@ -1134,8 +1473,12 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 									route := rState
 									ui.Row(c.Key(fmt.Sprintf("remote-route-%s-%d", hostRec.ID, idxCopy))).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 										ui.Text(c, fmt.Sprintf("#%d", idxCopy+1)).FontSize(11).Font(a.monoFontFamily()).TextColor(p.Muted).Width(20).Shrink(0)
+										routeBadge := transportBadgeText(tx, route.Transport)
+										if route.Transport == "p2p" && route.Active && route.IrohPathKind == "relay" {
+											routeBadge = tx.RemoteTransportP2PRelay()
+										}
 										ui.Box(c).Height(18).Padding(0, 5).Radius(4).Background(card).Border(1, t.Text.Alpha(.08)).Center().Shrink(0).Children(func() {
-											ui.Text(c, transportBadgeText(tx, route.Transport)).FontSize(10).FontWeight(500).TextColor(p.Text).SingleLine()
+											ui.Text(c, routeBadge).FontSize(10).FontWeight(500).TextColor(p.Text).SingleLine()
 										})
 										ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 											ui.Text(c, route.Endpoint).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…")
@@ -1150,7 +1493,7 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 												ui.Text(c, fmt.Sprintf("%d ms", route.RTTMs)).FontSize(10.5).TextColor(p.Muted).SingleLine()
 											}
 										})
-										if hostRec.Source != "declarative" && len(routeList) > 1 {
+										if hostRec.Source != "declarative" && !hostRec.RegistryManaged && len(routeList) > 1 {
 											settingsButton(c, fmt.Sprintf("remote-route-up-%s-%d", hostRec.ID, idxCopy), p, "↑").
 												Tooltip(tx.RemoteRouteMoveUp()).Height(24).Padding(0, 6).
 												Disabled(idxCopy == 0).
@@ -1241,14 +1584,14 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 			ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text).Shrink(0)
 			if !a.isDesktopPlatform() && st.editingID == "" {
 				services := c.Services()
-				ui.Row(c).FillWidth().Wrap().Gap(8).Shrink(0).Children(func() {
+				ui.Row(c).FillWidth().Gap(8).Shrink(0).Children(func() {
 					settingsButton(c, "remote-editor-scan-qr", p, tx.RemoteScanQR()).
-						MinHeight(a.touchControlSize(c, 30)).OnClick(func() {
+						Grow(1).MinWidth(0).MinHeight(a.touchControlSize(c, 38)).OnClick(func() {
 						st.editorOpen = false
 						a.openMobileQRScanner()
 					})
 					settingsButton(c, "remote-editor-paste-pair", p, tx.RemotePastePairing()).
-						MinHeight(a.touchControlSize(c, 30)).OnClick(func() {
+						Grow(1).MinWidth(0).MinHeight(a.touchControlSize(c, 38)).OnClick(func() {
 						a.pairRemoteHostFromInput(services.ReadClipboard())
 					})
 				})
@@ -1385,11 +1728,19 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 
 			_ = trackColor
 			btnH := a.touchControlSize(c, 30)
-			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Shrink(0).Children(func() {
-				settingsButton(c, "remote-editor-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeEditor)
-				settingsPrimaryButton(c, "remote-editor-save", p, tx.RemoteSaveHost()).
+			footerRow := ui.Row(c).FillWidth().Gap(8).Shrink(0)
+			if !sheet {
+				footerRow.Justify(ui.End)
+			}
+			footerRow.Children(func() {
+				cancelBtn := settingsButton(c, "remote-editor-cancel", p, tx.ServerCancel()).MinHeight(btnH).OnClick(closeEditor)
+				saveBtn := settingsPrimaryButton(c, "remote-editor-save", p, tx.RemoteSaveHost()).
 					MinHeight(btnH).Disabled(st.editorSaving || strings.TrimSpace(st.draftLabel) == "").
 					OnClick(a.saveRemoteHostDraft)
+				if sheet {
+					cancelBtn.Grow(1).MinWidth(0)
+					saveBtn.Grow(1).MinWidth(0)
+				}
 			})
 		})
 	})

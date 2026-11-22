@@ -109,7 +109,7 @@ type WSConn struct {
 	maxBytes    int
 	principal   Principal
 
-	writeMu   sync.Mutex
+	writeGate chan struct{}
 	closeOnce sync.Once
 	closedCh  chan struct{}
 	pongCh    chan struct{}
@@ -130,6 +130,7 @@ func newWSConn(conn net.Conn, br *bufio.Reader, isClient bool, subprotocol strin
 		compress:    compress,
 		maxBytes:    maxBytes,
 		principal:   principal,
+		writeGate:   make(chan struct{}, 1),
 		closedCh:    make(chan struct{}),
 		pongCh:      make(chan struct{}, 1),
 	}
@@ -607,6 +608,10 @@ func (c *WSConn) readFrame() (fin bool, rsv1 bool, op byte, payload []byte, err 
 }
 
 func (c *WSConn) WriteText(data []byte) error {
+	return c.writeText(context.Background(), data)
+}
+
+func (c *WSConn) writeText(ctx context.Context, data []byte) error {
 	if len(data) > c.maxBytes {
 		return errWSFrameTooLarge
 	}
@@ -614,7 +619,7 @@ func (c *WSConn) WriteText(data []byte) error {
 	if c.compress {
 		data, rsv1 = deflatePayload(data)
 	}
-	return c.writeFrame(wsOpText, rsv1, data)
+	return c.writeFrameContext(ctx, wsOpText, rsv1, data)
 }
 
 func (c *WSConn) WriteBinary(data []byte) error {
@@ -637,8 +642,21 @@ func (c *WSConn) PongChan() <-chan struct{} {
 }
 
 func (c *WSConn) writeFrame(op byte, rsv1 bool, payload []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	return c.writeFrameContext(context.Background(), op, rsv1, payload)
+}
+
+func (c *WSConn) writeFrameContext(ctx context.Context, op byte, rsv1 bool, payload []byte) error {
+	select {
+	case c.writeGate <- struct{}{}:
+		defer func() { <-c.writeGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.closedCh:
+		return net.ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	select {
 	case <-c.closedCh:
@@ -670,7 +688,11 @@ func (c *WSConn) writeFrame(op byte, rsv1 bool, payload []byte) error {
 			byte(uint64(n)>>24), byte(uint64(n)>>16), byte(uint64(n)>>8), byte(uint64(n)))
 	}
 
-	_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	deadline := time.Now().Add(10 * time.Second)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	_ = c.conn.SetWriteDeadline(deadline)
 	defer c.conn.SetWriteDeadline(time.Time{})
 
 	if c.isClient {

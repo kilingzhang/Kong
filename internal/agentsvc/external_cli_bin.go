@@ -1652,4 +1652,16 @@ func (s *Service) maybeBroadcastExternalCLIState(st CodexBinaryState) {
 	cb := s.onExtCLIStateChanged
 	s.extCLIMu.Unlock()
 	cb(st)
+	if st.Driver == EngineClaude && (st.Phase == "" || st.Phase == BinaryPhaseIdle) {
+		s.claudeMu.Lock()
+		changed := s.claudeCachedProbe == nil || s.claudeCachedProbe.Installed != st.Installed || strings.TrimSpace(s.claudeCachedProbe.BinaryPath) != strings.TrimSpace(st.ExecutablePath)
+		s.claudeMu.Unlock()
+		if changed {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), claudeProbeTimeout)
+				defer cancel()
+				_, _ = s.RefreshClaudeStatus(ctx, true)
+			}()
+		}
+	}
 }

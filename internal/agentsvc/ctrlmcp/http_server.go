@@ -117,6 +117,7 @@ func (g *Gateway) handleMCPPost(w http.ResponseWriter, r *http.Request, sessionI
 		if proto == "" {
 			proto = mcpProtocolVersion
 		}
+		w.Header().Set("Mcp-Session-Id", sessionID)
 		writeJSONRPCResult(w, req.ID, map[string]any{
 			"protocolVersion": proto,
 			"capabilities": map[string]any{

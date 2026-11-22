@@ -63,8 +63,8 @@ func TestTerminalLiveCommandOutputSplitFloatZoomCloseAndAutoBalance(t *testing.T
 	if tt.HasText("New Terminal") {
 		t.Fatal("sidebar New Terminal button should not be present")
 	}
-	if err := tt.Click(a.msg().LayoutSplitTerminal()); err != nil {
-		t.Fatalf("Split with Terminal click failed: %v", err)
+	if err := tt.Click(a.msg().WorkspaceToggleTerminalTooltip()); err != nil {
+		t.Fatalf("Toggle terminal click failed: %v", err)
 	}
 	wl := a.ensureLayout()
 	termBlkID := wl.activeWindow().FocusedBlockID
@@ -159,7 +159,7 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
-		if v.findStatus.Total >= 2 && !v.findStatus.Searching {
+		if v.findStatus.Total >= 2 && v.findStatus.Selected > 0 && !v.findStatus.Searching {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -399,14 +399,11 @@ func TestTerminalSettingsAndInterfaceControlsLiveUpdateAndI18n(t *testing.T) {
 		t.Fatal("expected live Simplified Chinese retranslation of Terminal settings")
 	}
 
-	// Check newly enabled Interface > Tabs & Panes controls (and verify pinch zoom stays disabled)
+	// Check newly enabled Workspace & Layout > Tabs & Panes controls
 	a.setLanguage("en")
 	txEn := a.msg()
-	a.settings.navigate(1)
+	a.settings.navigate(settingsCategoryIndex("workspace"))
 	tt.Frame()
-	if info, ok := tt.AccessByRole(ui.RoleSwitch, txEn.InterfacePinchZoom()); !ok || !info.Disabled {
-		t.Fatalf("pinch-to-zoom should stay disabled: ok=%v info=%+v", ok, info)
-	}
 	click(t, tt, txEn.InterfaceCustomizeTabs())
 	tt.Frame()
 	if info, ok := tt.AccessByRole(ui.RolePopUpButton, txEn.TabsShellIconTheme()); !ok || info.Disabled {
@@ -617,9 +614,10 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	chatBlkID := a.primaryChatBlockInWindow(win).ID
 
 	// Open horizontal split terminal in sessA -> inherits dirA and binds AgentSessionID == sessA.ID.
-	if err := tt.Click(a.msg().LayoutSplitTerminal()); err != nil {
-		t.Fatalf("click split terminal: %v", err)
+	if !a.toggleWorkspaceTerminalSplit(chatBlkID) {
+		t.Fatal("failed to open terminal split")
 	}
+	tt.Frame()
 	termAID1 := win.FocusedBlockID
 	termBlk1 := wl.Blocks[termAID1]
 	if termBlk1 == nil || termBlk1.Kind != blockKindTerminal || termBlk1.TerminalCwd != dirA || termBlk1.AgentSessionID != sessA.ID {
@@ -683,9 +681,10 @@ func TestTerminalFollowsAgentSessionSwitchAndRestoresSplitAndFloatLayout(t *test
 	}
 
 	// Open terminal in sessB ("创造模式") -> inherits dirB!
-	if err := tt.Click(a.msg().LayoutSplitTerminal()); err != nil {
-		t.Fatalf("click split terminal on sessB: %v", err)
+	if !a.toggleWorkspaceTerminalSplit(chatBlkID) {
+		t.Fatal("failed to open terminal split on sessB")
 	}
+	tt.Frame()
 	termBID := win.FocusedBlockID
 	termBlkB := wl.Blocks[termBID]
 	if termBlkB == nil || termBlkB.Kind != blockKindTerminal || termBlkB.TerminalCwd != dirB || termBlkB.AgentSessionID != sessB.ID {
@@ -789,9 +788,10 @@ func TestTerminalDraftPromotionSettleAndArchiveLifecycle(t *testing.T) {
 	}
 
 	// Open terminal inside the unsent draft.
-	if err := tt.Click(a.msg().LayoutSplitTerminal()); err != nil {
-		t.Fatalf("click split terminal on draft: %v", err)
+	if !a.toggleWorkspaceTerminalSplit(chatBlk.ID) {
+		t.Fatal("failed to open terminal split on draft")
 	}
+	tt.Frame()
 	termID := win.FocusedBlockID
 	termBlk := wl.Blocks[termID]
 	if termBlk == nil || termBlk.AgentSessionID != "" || termBlk.DraftChatBlockID != chatBlk.ID {
@@ -898,10 +898,11 @@ func TestTerminalParkedBellJumpQuickPaletteAndDaemonReconnect(t *testing.T) {
 	tt.Frame()
 
 	// Create terminal in sessA then park it by switching to sessB.
-	if err := tt.Click(a.msg().LayoutSplitTerminal()); err != nil {
-		t.Fatal(err)
-	}
 	win := a.ensureLayout().activeWindow()
+	if !a.toggleWorkspaceTerminalSplit(a.primaryChatBlockInWindow(win).ID) {
+		t.Fatal("failed to open terminal split")
+	}
+	tt.Frame()
 	termBlkID := win.FocusedBlockID
 	wl := a.ensureLayout()
 	wl.Blocks[termBlkID].TerminalCommand = []string{"/bin/sh", "-c", "printf 'PARKED_OK\\n'; sleep 10"}

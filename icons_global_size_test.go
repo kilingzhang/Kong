@@ -68,7 +68,7 @@ func TestSidebarFooterIconsKeepStandardSize(t *testing.T) {
 	tt.Frame()
 
 	img := tt.Image()
-	labels := []string{"Toggle Appearance", "Open Usage", "Enter Creation Mode", "Open Settings"}
+	labels := []string{"Toggle Appearance", "Open Usage", "Open Settings"}
 	heights := make([]int, 0, len(labels))
 	for _, label := range labels {
 		m := mustMeasureAction(t, tt.AccessAll(), img, label, 2, -1)

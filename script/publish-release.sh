@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
+START_SECONDS=$SECONDS
 
 SIGN_ID="${KONG_SIGN_IDENTITY:-}"
 DEFAULT_KEY_FILE="${MYGO_UPDATER_PRIVATE_KEY_FILE:-$HOME/Library/Application Support/mygo/update-keys/mygo-update.key}"
@@ -14,6 +15,20 @@ NOTES_FILE=""
 BETA=0
 SKIP_DMG=0
 EXTRA_ARGS=()
+IOS_PID=""
+SIGN_HELPER=""
+
+cleanup() {
+  if [ -n "$SIGN_HELPER" ]; then
+    rm -f "$SIGN_HELPER"
+  fi
+  if [ -n "$IOS_PID" ]; then
+    echo "==> Waiting for the background iOS TestFlight upload before exiting" >&2
+    wait "$IOS_PID" || true
+    IOS_PID=""
+  fi
+}
+trap cleanup EXIT
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -48,8 +63,12 @@ Usage: script/publish-release.sh --publish [--beta] [--notes-file FILE] [--sign 
        script/publish-release.sh --publish [--beta] --resume-ios [--notes-file FILE]
        script/publish-release.sh [--upload] [--beta] [--sign "Developer ID ..."] [-- extra mygo build flags]
 
---publish runs the full test suite, builds macOS and iOS, and verifies iOS
-TestFlight distribution before publishing the macOS GitHub Release.
+--publish runs the full test suite, builds macOS and iOS, and starts the
+verified iOS TestFlight upload while macOS packages. Both platforms must
+verify before the macOS GitHub Release is published.
+If the macOS build fails after the IPA is ready, the internal TestFlight
+build may already exist; fix the macOS build, run --upload to finish the
+draft, then rerun with --resume-ios.
 --beta requires a prerelease version such as 0.2.9-beta.1.
 --resume-ios continues an interrupted --publish using the same macOS draft
 and the already uploaded iOS build for the configured version and build number.
@@ -152,9 +171,8 @@ github_draft_state() {
   return 1
 }
 
-publish_pair() {
-  local assets path name url
-  local edit_args=(--draft=false "--prerelease=$PRERELEASE")
+verify_macos_draft() {
+  local assets path name
   assets=$(gh release view "$TAG" --repo "$REPO" --json isDraft,isPrerelease,assets --jq \
     "select(.isDraft and .isPrerelease == $PRERELEASE) | .assets[] | select(.state == \"uploaded\" and .size > 0) | .name")
   for path in "${UPLOAD_ASSETS[@]}" "$MANIFEST_PATH"; do
@@ -164,8 +182,33 @@ publish_pair() {
       *) echo "error: $TAG requires a macOS draft on the requested channel with uploaded asset $name" >&2; return 1 ;;
     esac
   done
+}
 
-  if ! python3 "$SCRIPT_DIR/publish-ios-testflight.py" publish ${RESUME_IOS:+--resume}; then
+wait_for_ios_upload() {
+  local pid="$IOS_PID"
+  IOS_PID=""
+  if ! wait "$pid"; then
+    echo "error: the background iOS TestFlight upload failed. The macOS release remains a draft." >&2
+    echo "If App Store Connect accepted the build, repeat with --resume-ios and the same version and build number." >&2
+    return 1
+  fi
+  python3 "$SCRIPT_DIR/publish-ios-testflight.py" finish
+}
+
+publish_pair() {
+  local url
+  local edit_args=(--draft=false "--prerelease=$PRERELEASE")
+  if ! verify_macos_draft; then
+    return 1
+  fi
+
+  if [ -n "$IOS_PID" ]; then
+    if ! wait_for_ios_upload; then
+      echo "error: TestFlight verification failed. The macOS release remains a draft." >&2
+      echo "If the configured iOS build reached App Store Connect, repeat with --resume-ios and the same version and build number." >&2
+      return 1
+    fi
+  elif ! python3 "$SCRIPT_DIR/publish-ios-testflight.py" publish ${RESUME_IOS:+--resume}; then
     echo "error: TestFlight verification failed. The macOS release remains a draft." >&2
     echo "If the configured iOS build reached App Store Connect, repeat with --resume-ios and the same version and build number." >&2
     return 1
@@ -185,7 +228,7 @@ publish_pair() {
     echo "error: could not verify that $TAG is public on the requested channel" >&2
     return 1
   fi
-  echo "==> macOS and iOS TestFlight release verified: $url"
+  echo "==> macOS and iOS TestFlight release verified: $url ($((SECONDS - START_SECONDS))s)"
 }
 
 if [ "$DO_UPLOAD" -eq 1 ]; then
@@ -240,6 +283,11 @@ if [ "$DO_PUBLISH" -eq 1 ]; then
   env -u KONG_SERVER_SOCK -u KONG_SERVER -u KONG_STATE_DIR -u KONG_PREFERENCES_PATH \
     CI=true KONG_LIVE_PREVIEW=0 "$SCRIPT_DIR/test.sh"
   python3 "$SCRIPT_DIR/publish-ios-testflight.py" prepare
+  # TestFlight processing is the longest network wait; start it before the
+  # macOS build so Apple can process the verified IPA in parallel.
+  echo "==> Starting the verified iOS TestFlight upload in parallel with the macOS build"
+  python3 "$SCRIPT_DIR/publish-ios-testflight.py" upload </dev/null &
+  IOS_PID=$!
 fi
 
 echo "==> Generating initial update metadata via mygo build"
@@ -262,7 +310,6 @@ COPYFILE_DISABLE=1 tar -C "$OUT_DIR" -czf "$OUT_DIR/$TAR_NAME" Kong.app
 
 echo "==> Resigning $MANIFEST_PATH for split bundle tarball"
 SIGN_HELPER="$(mktemp /tmp/kong-sign-manifest.XXXXXX.go)"
-trap 'rm -f "$SIGN_HELPER"' EXIT
 cat <<'GO' >"$SIGN_HELPER"
 package main
 
@@ -375,4 +422,4 @@ if [ "$DO_UPLOAD" -eq 1 ]; then
   fi
 fi
 
-echo "==> Done: release artifacts ready for Kong $CFG_VERSION in $OUT_DIR"
+echo "==> Done: release artifacts ready for Kong $CFG_VERSION in $OUT_DIR ($((SECONDS - START_SECONDS))s)"

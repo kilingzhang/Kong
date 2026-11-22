@@ -44,6 +44,36 @@ func (c *Client) FSGitDiff(ctx context.Context, in FSGitDiffInput) (FSGitDiffOut
 	return out, err
 }
 
+func (c *Client) FSGitSummary(ctx context.Context, in FSGitSummaryInput) (FSGitSummaryOutput, error) {
+	var out FSGitSummaryOutput
+	_, err := c.Call(ctx, "fs.git_summary", in, &out)
+	return out, err
+}
+
+func (c *Client) FSGitBranches(ctx context.Context, path string) (FSGitBranchesOutput, error) {
+	var out FSGitBranchesOutput
+	_, err := c.Call(ctx, "fs.git_branches", FSGitBranchesInput{Path: path}, &out)
+	return out, err
+}
+
+func (c *Client) FSGitCheckout(ctx context.Context, in FSGitCheckoutInput) (FSGitCheckoutOutput, error) {
+	var out FSGitCheckoutOutput
+	_, err := c.Call(ctx, "fs.git_checkout", in, &out)
+	return out, err
+}
+
+func (c *Client) FSGitAction(ctx context.Context, in FSGitActionInput) (FSGitActionOutput, error) {
+	var out FSGitActionOutput
+	_, err := c.Call(ctx, "fs.git_action", in, &out)
+	return out, err
+}
+
+func (c *Client) FSGitPullRequests(ctx context.Context, path string) (FSGitPullRequestsOutput, error) {
+	var out FSGitPullRequestsOutput
+	_, err := c.Call(ctx, "fs.git_prs", FSGitPullRequestsInput{Path: path}, &out)
+	return out, err
+}
+
 // UploadAttachmentBytes streams `data` in <=512 KiB chunks to `<StateDir>/uploads/` on the target server
 // and returns the remote absolute file path.
 func (c *Client) UploadAttachmentBytes(ctx context.Context, filename, mime string, data []byte) (string, error) {

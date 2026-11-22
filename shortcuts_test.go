@@ -14,8 +14,8 @@ import (
 )
 
 func TestShortcutInventoryAndResolution(t *testing.T) {
-	if len(shortcutActions) != 125 {
-		t.Fatalf("expected 125 observed actions, got %d", len(shortcutActions))
+	if len(shortcutActions) != 127 {
+		t.Fatalf("expected 127 observed actions, got %d", len(shortcutActions))
 	}
 	p := defaultShortcutPreferences()
 	p.FileBindings = []shortcutBinding{{Action: "client.settings", Key: "cmd+k"}}
@@ -50,6 +50,8 @@ func TestShortcutInventoryAndResolution(t *testing.T) {
 		"pane.minimize_floating":     true,
 		"pane.minimize_all_floating": true,
 		"pane.zoom":                  true,
+		"pane.toggle_terminal":       true,
+		"pane.toggle_changes":        true,
 		"pane.close":                 true,
 		"pane.close_others":          true,
 		"pane.balance":               true,
@@ -187,7 +189,7 @@ func TestShortcutRenderArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newApp()
-	a.settings.navigate(4)
+	a.settings.navigate(settingsCategoryIndex("shortcuts"))
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	for _, name := range []string{"shortcuts", "shortcuts-recording"} {
 		if name == "shortcuts-recording" {
@@ -346,14 +348,14 @@ func TestShortcutUnavailableActionsAreDisabled(t *testing.T) {
 func TestShortcutRecordingLifecycleRestoresNativeMenu(t *testing.T) {
 	a := newApp()
 	item := a.settingsMenuItem()
-	a.settings.navigate(4)
+	a.settings.navigate(settingsCategoryIndex("shortcuts"))
 	a.setShortcutRecording("client.sidebar.toggle")
 	a.settings.navigate(1)
 	a.shortcutSettingsDidNavigate()
 	if a.shortcuts.recording != "" || item.Accelerator != "CmdOrCtrl+," {
 		t.Fatal("leaving Shortcuts did not restore native accelerator")
 	}
-	a.settings.navigate(4)
+	a.settings.navigate(settingsCategoryIndex("shortcuts"))
 	a.setShortcutRecording("client.sidebar.toggle")
 	a.cancelShortcutRecording()
 	a.cancelShortcutRecording()
@@ -381,7 +383,7 @@ func TestShortcutDisabledLegacyBindingDoesNotMaskWorkingAction(t *testing.T) {
 
 func TestShortcutSettingsNavigationRestoresNativeMenu(t *testing.T) {
 	a := newApp()
-	a.settings.navigate(4)
+	a.settings.navigate(settingsCategoryIndex("shortcuts"))
 	a.shortcuts.query = "Toggle Sidebar"
 	item := a.settingsMenuItem()
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
@@ -392,7 +394,7 @@ func TestShortcutSettingsNavigationRestoresNativeMenu(t *testing.T) {
 	if item.Accelerator != "" {
 		t.Fatal("recording did not suspend the settings accelerator")
 	}
-	if err := tt.Click("Themes"); err != nil {
+	if err := tt.Click("Appearance & Themes"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()

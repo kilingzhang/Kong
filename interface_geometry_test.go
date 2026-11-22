@@ -13,7 +13,7 @@ func TestInterfaceAppearanceResponsiveGeometry(t *testing.T) {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			a := newApp()
 			a.prefs.Interface.Language = "en"
-			a.settings.navigate(1)
+			a.settings.navigate(settingsCategoryIndex("appearance"))
 			tt := ui.NewTester(a.settingsView, width, 1800)
 			find := func(label string) ui.Rect {
 				t.Helper()
@@ -57,6 +57,8 @@ func TestInterfaceAppearanceResponsiveGeometry(t *testing.T) {
 				t.Fatalf("expected clear inter-group gap between Dark and Classic (>=24pt), got %.2f", groupGap)
 			}
 
+			a.settings.navigate(settingsCategoryIndex("general"))
+			tt.Frame()
 			if _, ok := tt.Find("Dynamic"); !ok {
 				t.Fatal("missing Dynamic app icon label")
 			}
@@ -74,7 +76,7 @@ func TestSettingsReferenceChromeGeometry(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Themes = defaultThemePreferences()
-	a.settings.navigate(1)
+	a.settings.navigate(settingsCategoryIndex("appearance"))
 	tt := ui.NewTester(a.settingsView, 893, 572)
 	back, ok := tt.Find("Back")
 	if !ok {

@@ -18,7 +18,13 @@ type agentSidebarHoverCardRequest struct {
 	session agentsvc.Session
 }
 
-const agentSidebarHoverCardDelay = 150 * time.Millisecond
+const (
+	agentSidebarHoverCardDelay      = 150 * time.Millisecond
+	agentSidebarHoverCardSideGap    = float32(4)
+	agentSidebarHoverCardEdgeMargin = float32(8)
+	agentSidebarHoverCardMinWidth   = float32(220)
+	agentSidebarHoverCardMaxWidth   = float32(400)
+)
 
 const agentSidebarPreviewControlHeight = 26
 
@@ -41,6 +47,11 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 		c.After(agentSidebarHoverCardDelay - elapsed)
 		return
 	}
+	anchorBox := anchor.Bounds()
+	winW, _ := c.Size()
+	rightRoom := winW - (anchorBox.X + anchorBox.W + agentSidebarHoverCardSideGap) - agentSidebarHoverCardEdgeMargin
+	leftRoom := anchorBox.X - agentSidebarHoverCardSideGap - agentSidebarHoverCardEdgeMargin
+	cardMaxWidth := max(agentSidebarHoverCardMinWidth, min(agentSidebarHoverCardMaxWidth, max(rightRoom, leftRoom)))
 
 	title := agentSessionTitleText(sess.Title)
 	if title == "" {
@@ -71,11 +82,8 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 		modelLabel += " · " + agentEffortLabel(tx, effort)
 	}
 	effEngine := sess.EffectiveEngine()
-	if engineLabel := a.engineDisplayLabel(tx, effEngine); engineLabel != "" {
-		modelLabel += " · " + engineLabel
-	}
 
-	tones := a.agentChatTones(t, p)
+	sideTones := a.agentSidebarTextTones(t, p)
 	surf := a.agentSurfaces(t, p)
 	bg := surf.PopoverBg
 	bg.A = 255
@@ -83,7 +91,8 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 		panel := ui.Column(c.Key("session-hover-card-"+sess.ID)).
 			Role(ui.RolePopup).
 			Label(title).
-			Width(300).
+			MinWidth(agentSidebarHoverCardMinWidth).
+			MaxWidth(cardMaxWidth).
 			Padding(12).
 			Gap(8).
 			Radius(8).
@@ -91,38 +100,38 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 			Border(0.5, surf.PopoverBorder).
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.22)).
 			AttachTo(anchor, ui.AnchorTopRight, ui.AnchorTopLeft).
-			Margin(0, 0, 0, 4).
-			AttachEdgeMargin(8).
+			Margin(0, 0, 0, agentSidebarHoverCardSideGap).
+			AttachEdgeMargin(agentSidebarHoverCardEdgeMargin).
 			IgnoreInput(true)
 
 		panel.Children(func() {
-			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(sideTones.TitleActive).
 				SingleLine().Ellipsis("…").MinWidth(0)
 			ui.Column(c).Gap(6).MinWidth(0).Children(func() {
 				if hasProj {
 					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
 						renderProjectMonogram(c, t.Dark, p, projectBadge, 14, 4, 7.5, false)
-						ui.Text(c, projectName).FontSize(12).TextColor(tones.Secondary).
+						ui.Text(c, projectName).FontSize(12).TextColor(sideTones.TitleRecede).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 				}
 				if hostLabel != "" {
 					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-						sidebarMachineIcon.standardView(c, tones.Tertiary).Shrink(0)
-						ui.Text(c, hostLabel).FontSize(12).TextColor(tones.Secondary).
+						sidebarMachineIcon.standardView(c, sideTones.Section).Shrink(0)
+						ui.Text(c, hostLabel).FontSize(12).TextColor(sideTones.TitleRecede).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 				}
 				if branch != "" {
 					ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-						agentBranchIcon.standardView(c, tones.Tertiary).Shrink(0)
-						ui.Text(c, branch).FontSize(12).TextColor(tones.Secondary).
+						agentBranchIcon.standardView(c, sideTones.Section).Shrink(0)
+						ui.Text(c, branch).FontSize(12).TextColor(sideTones.TitleRecede).
 							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 				}
 				ui.Row(c).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-					engineBrandIcon(effEngine).standardView(c, tones.Tertiary).Shrink(0)
-					ui.Text(c, modelLabel).FontSize(12).TextColor(tones.Secondary).
+					engineBrandIcon(effEngine).standardView(c, sideTones.Section).Shrink(0)
+					ui.Text(c, modelLabel).FontSize(12).TextColor(sideTones.TitleRecede).
 						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 				})
 			})

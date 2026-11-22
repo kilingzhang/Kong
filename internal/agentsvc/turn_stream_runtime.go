@@ -82,6 +82,10 @@ func cloneTurnItem(it TurnItem) TurnItem {
 		v := *it.ExitCode
 		cp.ExitCode = &v
 	}
+	if it.SchedulerEvent != nil {
+		se := *it.SchedulerEvent
+		cp.SchedulerEvent = &se
+	}
 	return cp
 }
 
@@ -90,6 +94,10 @@ func cloneSessionEventForReplay(ev SessionEvent) SessionEvent {
 	if ev.Item != nil {
 		itemCopy := cloneTurnItem(*ev.Item)
 		cp.Item = &itemCopy
+	}
+	if ev.SchedulerEvent != nil {
+		se := *ev.SchedulerEvent
+		cp.SchedulerEvent = &se
 	}
 	if ev.Request != nil {
 		reqCopy := clonePendingRequest(*ev.Request)
@@ -219,8 +227,11 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			st.activeTurnID = ev.TurnID
 		}
 	case "item_started", "subagent_updated":
-		if ev.TurnID != "" && st.activeTurnID == "" {
+		if ev.TurnID != "" && st.activeTurnID == "" && !(ev.Type == "subagent_updated" && IsSubagentSettledStatus(ev.Status)) {
 			st.activeTurnID = ev.TurnID
+		}
+		if ev.Type == "subagent_updated" && IsSubagentSettledStatus(ev.Status) && (st.activeTurnID == "" || (ev.TurnID != "" && ev.TurnID != st.activeTurnID)) {
+			break
 		}
 		if ev.Item != nil && ev.Item.ID != "" {
 			li := st.upsertLiveItemLocked(turnID, ev.Item.ID)
@@ -283,6 +294,9 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			li.item.ThoughtText = truncateUTF8Bytes(li.item.ThoughtText+ev.Delta, maxHydrateItemTextBytes)
 		}
 	case "command_output_delta":
+		if ev.TurnID != "" && (st.activeTurnID == "" || ev.TurnID != st.activeTurnID) {
+			break
+		}
 		if li := st.upsertLiveItemLocked(turnID, ev.ItemID); li != nil {
 			if li.item.Kind == "" {
 				li.item.Kind = "command"
@@ -326,6 +340,9 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			}
 		}
 	case "item_completed":
+		if st.activeTurnID == "" || (ev.TurnID != "" && ev.TurnID != st.activeTurnID) {
+			break
+		}
 		if ev.Item != nil && ev.Item.ID != "" {
 			li := st.upsertLiveItemLocked(turnID, ev.Item.ID)
 			if li != nil {
@@ -454,19 +471,44 @@ func (s *Service) ActiveTurnID(sessionID string) string {
 	return s.activeTurn(sessionID)
 }
 
-// ActiveTurnCount counts sessions with a running or starting turn. Callers use
-// it to decide whether restarting the service would interrupt work without
-// allocating a per-poll slice.
-func (s *Service) ActiveTurnCount() int {
+func (s *Service) activeSessionIDs(now time.Time) map[string]struct{} {
 	s.runtimeMu.Lock()
-	defer s.runtimeMu.Unlock()
-	n := len(s.activeTurnBySession)
-	for id := range s.startingTurnBySession {
-		if _, ok := s.activeTurnBySession[id]; !ok {
-			n++
+	activeCount := len(s.activeTurnBySession)
+	startingCount := len(s.startingTurnBySession)
+	var seen map[string]struct{}
+	if activeCount > 0 || startingCount > 0 {
+		seen = make(map[string]struct{}, activeCount+startingCount)
+		for id := range s.activeTurnBySession {
+			seen[id] = struct{}{}
+		}
+		for id := range s.startingTurnBySession {
+			seen[id] = struct{}{}
 		}
 	}
-	return n
+	s.runtimeMu.Unlock()
+
+	s.queueMu.Lock()
+	if len(s.drainingBySession) > 0 {
+		if seen == nil {
+			seen = make(map[string]struct{}, len(s.drainingBySession))
+		}
+		for id, draining := range s.drainingBySession {
+			if draining {
+				seen[id] = struct{}{}
+			}
+		}
+	}
+	s.queueMu.Unlock()
+
+	return s.addAntigravityActiveSessions(seen, now)
+}
+
+// ActiveTurnCount counts sessions with a running, starting, or queue-draining turn,
+// plus sessions with finite detached Antigravity background tasks (or awaiting their
+// post-completion wakeup). Callers use it to decide whether restarting the service
+// would interrupt work without allocating a per-poll slice.
+func (s *Service) ActiveTurnCount() int {
+	return len(s.activeSessionIDs(time.Now()))
 }
 
 // TokenUsageForSession returns a snapshot of the session's latest token usage counters.

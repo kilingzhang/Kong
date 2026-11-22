@@ -537,6 +537,87 @@ func TestUsageModalWorkflowsAndSnapshots(t *testing.T) {
 	}
 }
 
+func TestUsageLimitsShowsPoolErrorWithoutWindows(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 1
+	a.material = 1
+	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(motionOff)
+	a.prefs.Usage.Metric = "limits"
+	a.usage.open = true
+	now := time.Now()
+	a.usage.limitsNow = now
+	a.usage.limits[localServerID] = usagesvc.LimitsSnapshot{
+		HostID: localServerID,
+		ReadAt: now.UTC().Format(time.RFC3339),
+		Accounts: []usagesvc.ProviderAccountLimits{{
+			Driver:            usagesvc.ProviderAntigravity,
+			AccountKey:        "antigravity-auth-unavailable",
+			AuthMode:          "oauth-personal",
+			PlanType:          "oauth-personal",
+			CheckedAt:         now.UTC().Format(time.RFC3339),
+			UnavailableReason: "authUnavailable",
+			Message:           "Antigravity is signed in, but Kong could not read the Agy credential.",
+		}},
+	}
+
+	tt := newTester(t, a)
+	tt.SetSize(1180, 780)
+	tt.SetScale(2)
+	tt.SetDark(false)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt.Frame()
+
+	texts := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(texts, a.msg().UsageLimitsAntigravityAuthUnavailable()) {
+		t.Fatalf("expected Antigravity auth failure in the empty limits state, texts=%v", tt.Texts())
+	}
+	if strings.Contains(texts, "Antigravity is signed in, but Kong could not read the Agy credential.") {
+		t.Fatalf("expected the localized reason instead of the raw service message, texts=%v", tt.Texts())
+	}
+	if strings.Contains(texts, "Gemini Carbon") || strings.Contains(texts, "Gemini Argon") {
+		t.Fatalf("auth failure must not invent quota windows, texts=%v", tt.Texts())
+	}
+	a.prefs.Interface.Language = "zh-Hans"
+	if msg := a.msg().UsageLimitsAntigravityAuthUnavailable(); !strings.Contains(msg, "系统钥匙串") {
+		t.Fatalf("expected a Chinese auth-unavailable explanation, got %q", msg)
+	}
+}
+
+// Price/alias edits are per-device settings. Opening the dialog while several
+// devices are connected must default to this device only; extra targets need an
+// explicit user toggle.
+func TestUsagePriceDialogDefaultsToLocalTarget(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.connected = true
+	remote := kongd.HostRecord{ID: "gpu-box", Label: "GPU Box", Endpoints: []string{"ssh://dev@gpu-box"}}
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{remote}
+	a.hub.conns[remote.ID] = &serverConnState{record: remote, connected: true, transportKind: "ssh"}
+	a.hub.mu.Unlock()
+
+	a.openUsagePriceOverridesDialog("")
+	if !a.usage.priceDialogTargets[localServerID] || len(a.usage.priceDialogTargets) != 1 {
+		t.Fatalf("expected price dialog to default to this device only, got %+v", a.usage.priceDialogTargets)
+	}
+
+	// With this device offline, fall back to the first available host rather
+	// than silently selecting every device.
+	a.server.connected = false
+	a.runtimeReady = true
+	a.agent.localSvc = nil
+	a.openUsagePriceOverridesDialog("")
+	if a.usage.priceDialogTargets[localServerID] {
+		t.Fatalf("offline device must not be a default write target: %+v", a.usage.priceDialogTargets)
+	}
+	if !a.usage.priceDialogTargets["gpu-box"] || len(a.usage.priceDialogTargets) != 1 {
+		t.Fatalf("expected fallback to a single available host, got %+v", a.usage.priceDialogTargets)
+	}
+}
+
 func TestUsageLocalFallbackAndAntigravityLabels(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"

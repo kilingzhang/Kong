@@ -28,6 +28,20 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing session row %q", sess.Title)
 		}
+		if sess.ID == env.s3.ID {
+			branch, ok := tt.Find("main")
+			if !ok {
+				t.Fatalf("session row %q is missing its branch text", sess.Title)
+			}
+			projText, projOK := tt.Find(env.proj2.Name)
+			if !projOK {
+				t.Fatalf("session row %q is missing its project text", sess.Title)
+			}
+			if branch.X <= projText.X+projText.W || math.Abs(float64((branch.Y+branch.H/2)-(projText.Y+projText.H/2))) > 1.0 {
+				t.Fatalf("session row %q should show branch inline after project without extra row: row=%+v proj=%+v branch=%+v", sess.Title, row, projText, branch)
+			}
+			saveSnapshot(t, tt, "sidebar-session-branch-text-only")
+		}
 		tt.Move(row.X+row.W/2, row.Y+row.H/2)
 		tt.Frame()
 		tt.Advance(agentSidebarHoverCardDelay + 40*time.Millisecond)
@@ -43,8 +57,8 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 		if math.Abs(float64(card.Bounds.Y-row.Y)) > 1 {
 			t.Fatalf("preview for %q should align to the row top: row=%+v card=%+v", sess.Title, row, card.Bounds)
 		}
-		if card.Bounds.W != 300 {
-			t.Fatalf("preview for %q should be 300pt wide, got %.1f", sess.Title, card.Bounds.W)
+		if card.Bounds.W < agentSidebarHoverCardMinWidth || card.Bounds.W > agentSidebarHoverCardMaxWidth {
+			t.Fatalf("preview for %q should fit its content within the width bounds, got %.1f", sess.Title, card.Bounds.W)
 		}
 		if _, ok := findInPopup(tt, ui.RoleText, sess.Title); !ok {
 			t.Fatalf("preview for %q is missing its title", sess.Title)
@@ -60,6 +74,14 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 			if _, ok := findInPopup(tt, ui.RoleText, "main"); !ok {
 				t.Fatalf("preview for %q is missing its branch", sess.Title)
 			}
+		}
+		defaultModel := a.msg().AgentModelDefault()
+		engineLabel := a.engineDisplayLabel(a.msg(), agentsvc.EngineCodex)
+		if _, ok := findInPopup(tt, ui.RoleText, defaultModel+" · "+engineLabel); ok {
+			t.Fatalf("preview for %q should show the engine mark without repeating its name", sess.Title)
+		}
+		if _, ok := findInPopup(tt, ui.RoleText, defaultModel); !ok {
+			t.Fatalf("preview for %q is missing its model label", sess.Title)
 		}
 
 		tt.Move(uiMetrics(false).SidebarWidth/2, 600)
@@ -84,6 +106,60 @@ func TestSidebarHoverCardAppearsForAnySession(t *testing.T) {
 	}
 	if _, ok := findInPopup(tt, ui.RoleText, "FIRST MESSAGE SHOULD NOT BE INLINE"); ok {
 		t.Fatal("the hover card should show thread metadata, not the first message")
+	}
+}
+
+func TestSidebarHoverCardWidthAdaptsToContent(t *testing.T) {
+	env := setupSidebarTestWorkspace(t, "en")
+	a, tt := env.a, env.tt
+
+	applySession := func(title, model string) {
+		snap := env.svc.Index()
+		for i := range snap.Sessions {
+			if snap.Sessions[i].ID != env.s1.ID {
+				continue
+			}
+			snap.Sessions[i].Title = title
+			snap.Sessions[i].UserSelection.Model = model
+		}
+		a.applyAgentIndex(snap)
+		tt.Frame()
+	}
+	hoverWidth := func(title, snapshot string) float32 {
+		row, ok := findSidebarButton(tt, title)
+		if !ok {
+			t.Fatalf("missing session row %q", title)
+		}
+		tt.Move(row.X+row.W/2, row.Y+row.H/2)
+		tt.Frame()
+		tt.Advance(agentSidebarHoverCardDelay + 40*time.Millisecond)
+		tt.Frame()
+		card, ok := tt.AccessByRole(ui.RolePopup, title)
+		if !ok || card.Offscreen {
+			t.Fatalf("hovering %q should open its preview card, got %+v", title, card)
+		}
+		saveSnapshot(t, tt, snapshot)
+		tt.Move(uiMetrics(false).SidebarWidth/2, 600)
+		tt.Frame()
+		return card.Bounds.W
+	}
+
+	applySession("Hi", "m")
+	shortWidth := hoverWidth("Hi", "sidebar-hover-card-width-short")
+
+	const longTitle = "A session title long enough to widen the hover card"
+	const longModel = "provider/models/very-long-model-name-for-width-test"
+	applySession(longTitle, longModel)
+	longWidth := hoverWidth(longTitle, "sidebar-hover-card-width-long")
+
+	if shortWidth < agentSidebarHoverCardMinWidth {
+		t.Fatalf("short content should keep the card at least %.1fpt wide, got %.1f", agentSidebarHoverCardMinWidth, shortWidth)
+	}
+	if longWidth <= shortWidth {
+		t.Fatalf("longer content should widen the card: short=%.1f long=%.1f", shortWidth, longWidth)
+	}
+	if longWidth > agentSidebarHoverCardMaxWidth {
+		t.Fatalf("long content should stop at %.1fpt, got %.1f", agentSidebarHoverCardMaxWidth, longWidth)
 	}
 }
 

@@ -133,12 +133,15 @@ func (s *Service) FirstUserMessages(ctx context.Context, sessionIDs []string) Fi
 
 func (s *Service) firstAntigravityUserMessage(sess Session) *TurnItem {
 	history := s.loadAntigravitySessionData(sess.ID)
-	turns := history.Turns
-	if tid := sess.ActiveNativeThreadID(); len(turns) == 0 && tid != "" {
-		turns = s.hydrateExternalAntigravityTranscript(tid, history.ExternalAppDataDir)
-	}
-	if len(turns) == 0 && sess.Status == "running" {
-		turns, _ = s.overlayLiveStreamOnHydrate(sess.ID, "", nil)
+	tid := firstNonEmptyString(sess.ActiveNativeThreadID(), history.ThreadID)
+	turns, _ := dedupeAntigravityTranscriptShadowTurns(history.Turns, tid)
+	if len(turns) == 0 {
+		liveTurns, liveActive := s.overlayLiveStreamOnHydrate(sess.ID, s.activeTurn(sess.ID), nil)
+		if len(liveTurns) > 0 {
+			turns = liveTurns
+		} else if s.shouldHydrateExternalAntigravityTranscript(sess, history, liveActive, liveTurns) {
+			turns = s.hydrateExternalAntigravityTranscript(tid, history.ExternalAppDataDir)
+		}
 	}
 	sideChatForked := sess.SideChat != nil && sess.SideChat.ForkedFromParent
 	for _, turn := range turns {
@@ -147,6 +150,7 @@ func (s *Service) firstAntigravityUserMessage(sess Session) *TurnItem {
 		}
 		for _, item := range turn.Items {
 			if item.Kind == "user" {
+				item.Text = unwrapAntigravityTranscriptUserText(item.Text)
 				return &item
 			}
 		}

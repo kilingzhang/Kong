@@ -550,8 +550,9 @@ func TestSSHTunnelForwardAndZeroReauthStdioAndInstall(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			stopCmd := exec.Command(remoteKongWrap, "server", "stop", "--state-dir", remoteStateDir)
+			stopCmd := exec.Command(remoteKongWrap, "server", "stop", "--force", "--state-dir", remoteStateDir)
 			_ = stopCmd.Run()
+			killServerByRuntimeRecord(remoteStateDir)
 		})
 		if err := os.WriteFile(sshCfg, []byte("Host *\n  IdentitiesOnly yes\n  StrictHostKeyChecking ask\n"), 0600); err != nil {
 			t.Fatal(err)
@@ -718,9 +719,10 @@ func testSSHInstallWithVerifiedTarball(t *testing.T, kongBin string) {
 	fakeRemoteHome := shortTempDir(t, "krhome-")
 	fakeRemoteState := shortTempDir(t, "kirst-")
 	t.Cleanup(func() {
-		cmd := exec.Command(kongBin, "server", "stop", "--state-dir", fakeRemoteState)
+		cmd := exec.Command(kongBin, "server", "stop", "--force", "--state-dir", fakeRemoteState)
 		cmd.Env = append(os.Environ(), "KONG_STATE_DIR="+fakeRemoteState, "KONG_SERVER_SOCK=", "KONG_SERVER=", "KONG_DETACH_MODE=setsid")
 		_ = cmd.Run()
+		killServerByRuntimeRecord(fakeRemoteState)
 	})
 
 	// Build a minimal valid server tarball containing a wrapper `kong` binary that uses `fakeRemoteState`.
@@ -850,4 +852,24 @@ func waitForSocket(t *testing.T, sockPath string) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("socket %s did not become ready", sockPath)
+}
+
+func killServerByRuntimeRecord(stateDir string) {
+	serversDir := filepath.Join(stateDir, "servers")
+	entries, err := os.ReadDir(serversDir)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		if !ent.IsDir() {
+			continue
+		}
+		rec, err := kongd.ReadRuntimeRecord(filepath.Join(serversDir, ent.Name(), "runtime.json"))
+		if err != nil || rec.PID <= 0 {
+			continue
+		}
+		if p, pErr := os.FindProcess(rec.PID); pErr == nil {
+			_ = p.Kill()
+		}
+	}
 }

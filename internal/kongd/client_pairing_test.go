@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -127,5 +128,35 @@ func TestParsePairingCodeAndValidateRemoteEndpointRejections(t *testing.T) {
 		if err := ValidateRemoteEndpoint(endpoint); err != nil {
 			t.Errorf("direct endpoint %s error = %v", endpoint, err)
 		}
+	}
+}
+
+func TestApplyHostsPairMetadataPinsIdentityAndFiltersEndpoints(t *testing.T) {
+	rec, err := applyHostsPairMetadata(HostRecord{
+		HostID: "hostid:target",
+		Endpoints: []string{
+			"https://192.168.1.10:8421",
+			"https://target.tail.ts.net",
+			"p2p://target",
+		},
+	}, HostsPairInput{
+		HostID:              "hostid:target",
+		Source:              "lan",
+		TransportSelections: []string{"lan"},
+		RegistryManaged:     true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rec.RegistryManaged || rec.Source != "lan" ||
+		!slices.Equal(rec.TransportSelections, []string{"lan"}) ||
+		!slices.Equal(rec.Endpoints, []string{"https://192.168.1.10:8421"}) {
+		t.Fatalf("paired metadata = %+v", rec)
+	}
+
+	if _, err := applyHostsPairMetadata(HostRecord{HostID: "hostid:other"}, HostsPairInput{
+		HostID: "hostid:target",
+	}); err == nil {
+		t.Fatal("expected mismatched paired host identity to be rejected")
 	}
 }

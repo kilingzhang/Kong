@@ -1,0 +1,440 @@
+import AppKit
+import CoreGraphics
+import CoreMedia
+import CoreVideo
+import Foundation
+import ScreenCaptureKit
+
+func shareableContent() async throws -> SCShareableContent {
+    do {
+        return try await SCShareableContent.current
+    } catch {
+        throw captureError(error)
+    }
+}
+
+private func captureError(_ error: Error) -> Error {
+    let value = error as NSError
+    if value.domain == SCStreamErrorDomain, value.code == SCStreamError.Code.userDeclined.rawValue {
+        return HostcapError.permissionDenied
+    }
+    return error
+}
+
+private struct CaptureKey: Hashable {
+    let target: CaptureTarget
+    let width: Int
+    let height: Int
+    let fps: Int
+    let showCursor: Bool
+    let excludeKong: Bool
+    let captureAudio: Bool
+    let hdr: Bool
+    let chroma444: Bool
+    let excludedPIDs: [pid_t]
+    let bounds: CGRect
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(target)
+        hasher.combine(width)
+        hasher.combine(height)
+        hasher.combine(fps)
+        hasher.combine(showCursor)
+        hasher.combine(excludeKong)
+        hasher.combine(captureAudio)
+        hasher.combine(hdr)
+        hasher.combine(chroma444)
+        hasher.combine(excludedPIDs)
+        hasher.combine(bounds.minX)
+        hasher.combine(bounds.minY)
+        hasher.combine(bounds.width)
+        hasher.combine(bounds.height)
+    }
+}
+
+private struct ResolvedCapture {
+    let key: CaptureKey
+    let filter: SCContentFilter
+
+    func configuration() -> SCStreamConfiguration {
+        let configuration = SCStreamConfiguration()
+        configuration.width = key.width
+        configuration.height = key.height
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(key.fps))
+        configuration.queueDepth = 3
+        configuration.showsCursor = key.showCursor
+        configuration.capturesAudio = key.captureAudio
+        if key.captureAudio {
+            configuration.excludesCurrentProcessAudio = true
+            configuration.sampleRate = 48_000
+            configuration.channelCount = 2
+        }
+        if key.hdr {
+            configuration.pixelFormat = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            configuration.colorSpaceName = CGColorSpace.itur_2100_PQ
+        } else if key.chroma444 {
+            configuration.pixelFormat = kCVPixelFormatType_444YpCbCr8BiPlanarFullRange
+        } else {
+            configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        }
+        if #available(macOS 14, *), key.target.kind == "window" {
+            configuration.ignoreShadowsSingleWindow = true
+        }
+        return configuration
+    }
+
+    static func resolve(_ opts: CaptureOptions) async throws -> Self {
+        try checkDesktop()
+        let content = try await shareableContent()
+        try Task.checkCancellation()
+        let bounds: CGRect
+        let scale: CGFloat
+        let filter: SCContentFilter
+        let excludedPIDs: [pid_t]
+        let target: CaptureTarget
+        switch opts.target.kind {
+        case "display":
+            guard let display = content.displays.first(where: { $0.displayID == opts.target.displayID }) else {
+                throw HostcapError.targetNotFound
+            }
+            let excluded = opts.excludeKong ? content.applications.filter(isKong) : []
+            excludedPIDs = excluded.map(\.processID).sorted()
+            filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+            bounds = display.frame
+            scale = CGFloat(CGDisplayPixelsWide(display.displayID)) / max(bounds.width, 1)
+            target = CaptureTarget(kind: "display", displayID: display.displayID, windowID: 0, pid: 0)
+        case "window":
+            guard let window = content.windows.first(where: { $0.windowID == opts.target.windowID }),
+                  let app = window.owningApplication,
+                  opts.target.pid == 0 || opts.target.pid == Int(app.processID) else {
+                throw HostcapError.targetNotFound
+            }
+            guard !isKong(app) else { throw HostcapError.targetReadOnly }
+            filter = SCContentFilter(desktopIndependentWindow: window)
+            bounds = window.frame
+            if #available(macOS 14, *) {
+                scale = CGFloat(filter.pointPixelScale)
+            } else {
+                let center = CGPoint(x: bounds.midX, y: bounds.midY)
+                if let display = content.displays.first(where: { $0.frame.contains(center) }) {
+                    scale = CGFloat(CGDisplayPixelsWide(display.displayID)) / max(display.frame.width, 1)
+                } else {
+                    scale = 1
+                }
+            }
+            excludedPIDs = []
+            target = CaptureTarget(kind: "window", displayID: 0, windowID: window.windowID, pid: Int(app.processID))
+        default:
+            throw HostcapError.targetNotFound
+        }
+        guard bounds.width.isFinite, bounds.height.isFinite, bounds.width > 0, bounds.height > 0 else {
+            throw HostcapError.targetNotFound
+        }
+
+        let width = bounds.width * max(scale, 1)
+        let height = bounds.height * max(scale, 1)
+        let limit = opts.mode == .captureSnapshot ? 2048 : 2560
+        let maxWidth = CGFloat(opts.maxWidth > 0 ? min(opts.maxWidth, limit) : limit)
+        let maxHeight = CGFloat(opts.maxHeight > 0 ? min(opts.maxHeight, limit) : limit)
+        guard maxWidth >= 2, maxHeight >= 2 else { throw HostcapError.targetNotFound }
+        let ratio = min(1, maxWidth / width, maxHeight / height)
+        let outputWidth = max(2, Int(width * ratio) / 2 * 2)
+        let outputHeight = max(2, Int(height * ratio) / 2 * 2)
+        return Self(
+            key: CaptureKey(
+                target: target, width: outputWidth, height: outputHeight,
+                fps: opts.mode == .captureSnapshot ? 1 : min(max(opts.fps, 1), 60),
+                showCursor: opts.showCursor, excludeKong: opts.excludeKong,
+                captureAudio: opts.captureAudio && opts.mode == .captureLive,
+                hdr: opts.hdr && opts.codec == .codecHEVC && opts.mode == .captureLive,
+                chroma444: opts.chroma444 && !opts.hdr && opts.codec == .codecHEVC && opts.mode == .captureLive,
+                excludedPIDs: excludedPIDs,
+                bounds: bounds
+            ),
+            filter: filter
+        )
+    }
+}
+
+private final class ScreenSource: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    typealias VideoContinuation = AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>.Continuation
+    typealias AudioHandler = @Sendable (CMSampleBuffer) -> Void
+
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "kong.hostcap.capture", qos: .userInteractive)
+    private let audioQueue = DispatchQueue(label: "kong.hostcap.audio", qos: .userInitiated)
+    private var videoSubs: [UUID: VideoContinuation] = [:]
+    private var audioSubs: [UUID: AudioHandler] = [:]
+    private var failure: Error?
+    private var stopped: CheckedContinuation<Void, Never>?
+    private var lastDesktopCheck: CFAbsoluteTime = 0
+
+    func add(_ id: UUID, video: VideoContinuation, audio: AudioHandler?) -> Bool {
+        lock.withLock {
+            guard failure == nil else { return false }
+            videoSubs[id] = video
+            if let audio {
+                audioSubs[id] = audio
+            }
+            return true
+        }
+    }
+
+    func remove(_ id: UUID) -> Bool {
+        lock.withLock {
+            videoSubs.removeValue(forKey: id)
+            audioSubs.removeValue(forKey: id)
+            return videoSubs.isEmpty
+        }
+    }
+
+    func start(_ resolved: ResolvedCapture) {
+        Task { [self] in
+            let notifications = DistributedNotificationCenter.default()
+            let observer = notifications.addObserver(
+                forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: nil
+            ) { [weak self] _ in
+                self?.finish(HostcapError.screenLocked)
+            }
+            let workspace = NSWorkspace.shared.notificationCenter
+            let inactive = workspace.addObserver(
+                forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: nil
+            ) { [weak self] _ in
+                self?.finish(HostcapError.screenLocked)
+            }
+            let launching = resolved.key.target.kind == "display" && resolved.key.excludeKong
+                ? workspace.addObserver(forName: NSWorkspace.willLaunchApplicationNotification, object: nil, queue: nil) {
+                    [weak self] notification in
+                    if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                       isKong(app) {
+                        self?.finish(HostcapError.targetNotFound)
+                    }
+                }
+                : nil
+            defer {
+                notifications.removeObserver(observer)
+                workspace.removeObserver(inactive)
+                if let launching { workspace.removeObserver(launching) }
+            }
+            let stream = SCStream(filter: resolved.filter, configuration: resolved.configuration(), delegate: self)
+            do {
+                try checkActive()
+                try checkDesktop()
+                try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+                if resolved.key.captureAudio {
+                    try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue)
+                }
+                try await stream.startCapture()
+                await untilStopped()
+                try await stream.stopCapture()
+            } catch {
+                finish(captureError(error))
+            }
+        }
+    }
+
+    private func untilStopped() async {
+        await withCheckedContinuation { continuation in
+            let ended = lock.withLock {
+                if failure != nil { return true }
+                stopped = continuation
+                return false
+            }
+            if ended { continuation.resume() }
+        }
+    }
+
+    func stop() { finish(CancellationError()) }
+
+    func checkActive() throws {
+        if let failure = lock.withLock({ failure }) { throw failure }
+    }
+
+    private func finish(_ error: Error) {
+        let ending = lock.withLock { () -> ([VideoContinuation], CheckedContinuation<Void, Never>?) in
+            guard failure == nil else { return ([], nil) }
+            failure = error
+            let ending = (Array(videoSubs.values), stopped)
+            videoSubs.removeAll()
+            audioSubs.removeAll()
+            stopped = nil
+            return ending
+        }
+        for continuation in ending.0 { continuation.finish(throwing: error) }
+        ending.1?.resume()
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) { finish(captureError(error)) }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        if type == .audio {
+            guard sample.isValid, CMSampleBufferGetNumSamples(sample) > 0 else { return }
+            let handlers = lock.withLock { Array(audioSubs.values) }
+            for handler in handlers { handler(sample) }
+            return
+        }
+        guard type == .screen else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        let shouldCheck = lock.withLock { () -> Bool in
+            if now - lastDesktopCheck >= 0.25 {
+                lastDesktopCheck = now
+                return true
+            }
+            return false
+        }
+        if shouldCheck {
+            do {
+                try checkDesktop()
+            } catch {
+                finish(error)
+                return
+            }
+        }
+        guard sample.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              attachments.first?[.status] as? Int == SCFrameStatus.complete.rawValue,
+              let pixels = sample.imageBuffer else { return }
+        let value = (pixels, sample.presentationTimeStamp)
+        let watchers = lock.withLock { Array(videoSubs.values) }
+        for watcher in watchers { watcher.yield(value) }
+    }
+}
+
+final class CaptureSources: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sources: [CaptureKey: ScreenSource] = [:]
+    private var encoders: [String: EncoderControl] = [:]
+    private var closed = false
+
+    fileprivate func samples(
+        _ resolved: ResolvedCapture,
+        onAudio: ScreenSource.AudioHandler? = nil
+    ) throws -> (AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>, ScreenSource, () -> Void) {
+        let (samples, continuation) = AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>.makeStream(bufferingPolicy: .bufferingNewest(2))
+        let key = resolved.key
+        let id = UUID()
+        let source = try lock.withLock {
+            guard !closed else { throw CancellationError() }
+            if let existing = sources[key], existing.add(id, video: continuation, audio: onAudio) { return existing }
+            let source = ScreenSource()
+            _ = source.add(id, video: continuation, audio: onAudio)
+            sources[key] = source
+            source.start(resolved)
+            return source
+        }
+        return (samples, source, { [self] in detach(key, id, source) })
+    }
+
+    private func detach(_ key: CaptureKey, _ id: UUID, _ source: ScreenSource) {
+        let empty = lock.withLock {
+            guard source.remove(id) else { return false }
+            if sources[key] === source { sources.removeValue(forKey: key) }
+            return true
+        }
+        if empty { source.stop() }
+    }
+
+    fileprivate func register(_ id: String, _ control: EncoderControl) throws {
+        try lock.withLock {
+            guard !closed else { throw CancellationError() }
+            encoders[id] = control
+        }
+    }
+
+    fileprivate func unregister(_ id: String, _ control: EncoderControl) {
+        lock.withLock {
+            if encoders[id] === control { encoders.removeValue(forKey: id) }
+        }
+    }
+
+    func requestKeyframe(_ id: String) {
+        lock.withLock { encoders[id]?.requestKeyframe() }
+    }
+
+    func setBitrate(_ id: String, bps: Int) {
+        lock.withLock { encoders[id]?.setBitrate(bps) }
+    }
+
+    func close() {
+        let stopping = lock.withLock {
+            closed = true
+            let stopping = Array(sources.values)
+            sources.removeAll()
+            encoders.removeAll()
+            return stopping
+        }
+        for source in stopping { source.stop() }
+    }
+}
+
+extension HostService {
+    func capture(encoderID: String, opts: CaptureOptions) -> AsyncThrowingStream<Frame, Error> {
+        // Generous output buffer so 47Hz AAC audio packets never collide with or
+        // evict 60fps video frames (which previously caused keyframe storms).
+        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(24)) { continuation in
+            let task = Task {
+                let control = EncoderControl()
+                do {
+                    try captures.register(encoderID, control)
+                    defer {
+                        control.attach(nil)
+                        captures.unregister(encoderID, control)
+                    }
+                    let resolved = try await ResolvedCapture.resolve(opts)
+                    let jpeg = JPEGEncoder(quality: opts.quality)
+                    if #available(macOS 14, *), opts.mode == .captureSnapshot {
+                        try checkDesktop()
+                        let image = try await SCScreenshotManager.captureImage(
+                            contentFilter: resolved.filter, configuration: resolved.configuration())
+                        try Task.checkCancellation()
+                        try checkDesktop()
+                        continuation.yield(try jpeg.encode(image, time: .invalid))
+                    } else {
+                        let audioEncoder = resolved.key.captureAudio ? AudioEncoder() : nil
+                        let onAudio: ScreenSource.AudioHandler? = audioEncoder.map { enc in
+                            { audioBuf in
+                                for audioFrame in enc.encode(audioBuf) {
+                                    _ = continuation.yield(audioFrame)
+                                }
+                            }
+                        }
+                        let (samples, source, detach) = try captures.samples(resolved, onAudio: onAudio)
+                        defer { detach() }
+                        let isVideo = (opts.codec == .codecH264 || opts.codec == .codecHEVC) && opts.mode == .captureLive
+                        let encoder = isVideo
+                            ? try VideoEncoder(codec: opts.codec, width: resolved.key.width, height: resolved.key.height,
+                                               fps: resolved.key.fps, preset: opts.preset, hdr: resolved.key.hdr,
+                                               chroma444: resolved.key.chroma444) : nil
+                        control.attach(encoder)
+                        var needsKeyframe = encoder != nil
+                        for try await (pixelBuffer, time) in samples {
+                            try Task.checkCancellation()
+                            try source.checkActive()
+                            let frame: Frame
+                            if let encoder {
+                                guard let encoded = try await encoder.encode(
+                                    pixelBuffer, time: time, forceKeyframe: control.takeKeyframe() || needsKeyframe
+                                ), !needsKeyframe || encoded.keyframe else { continue }
+                                frame = encoded
+                            } else {
+                                frame = try jpeg.encode(pixelBuffer, time: time)
+                            }
+                            try Task.checkCancellation()
+                            try source.checkActive()
+                            let result = continuation.yield(frame)
+                            if case .terminated = result { break }
+                            if encoder != nil {
+                                if case .dropped = result { needsKeyframe = true } else { needsKeyframe = false }
+                            }
+                            if opts.mode == .captureSnapshot { break }
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: captureError(error))
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}

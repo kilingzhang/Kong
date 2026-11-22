@@ -85,6 +85,19 @@ func TestServerUpdateWaitsForAgentIndexBeforeIdleRestart(t *testing.T) {
 	if n, known := a.serverUpdateTurns(); !known || n != 2 {
 		t.Fatalf("server ActiveTurns must be authoritative, got n=%d known=%v", n, known)
 	}
+
+	// A local session with an active finite background task also blocks idle restarts.
+	a.server.status.ActiveTurns = 0
+	a.agent.index.Sessions = []agentsvc.Session{{ID: "s-bg", Status: "idle", BackgroundTaskCount: 1}}
+	if n, known := a.serverUpdateTurns(); !known || n != 1 {
+		t.Fatalf("expected BackgroundTaskCount=1 to report 1 active turn, got n=%d known=%v", n, known)
+	}
+	if !a.hasActiveAgentTurn() {
+		t.Fatal("expected hasActiveAgentTurn() == true when BackgroundTaskCount > 0")
+	}
+	if got := a.serverStopDetail(); got != a.msg().ServerStopDetailActive(1) {
+		t.Fatalf("serverStopDetail() with BackgroundTaskCount=1 = %q, want %q", got, a.msg().ServerStopDetailActive(1))
+	}
 }
 
 func TestAgentIndexLoadedTracksLocalIndex(t *testing.T) {
@@ -271,5 +284,93 @@ func TestServerUpdateWhenIdleRearmsAutomaticRestart(t *testing.T) {
 	}
 	if a.server.updatePromptOpen {
 		t.Fatal("When Idle must close the prompt")
+	}
+}
+
+func TestServerUpdateAutomaticRestartDoesNotForce(t *testing.T) {
+	prev := serverUpdateStop
+	t.Cleanup(func() { serverUpdateStop = prev })
+	var forced []bool
+	serverUpdateStop = func(_ *app, force bool) { forced = append(forced, force) }
+
+	a := newApp()
+	a.server.updatePending = true
+	a.server.connected = true
+	a.applyServerUpdateAutomatically()
+	a.applyServerUpdateNow()
+
+	if len(forced) != 2 {
+		t.Fatalf("restart calls = %v, want two", forced)
+	}
+	if forced[0] {
+		t.Fatal("the idle automatic update must not force a stop")
+	}
+	if !forced[1] {
+		t.Fatal("the explicit Restart Now action must force a stop")
+	}
+}
+
+func TestServerUpdateIgnoresRemoteRunningSessions(t *testing.T) {
+	prev := serverUpdateStop
+	t.Cleanup(func() { serverUpdateStop = prev })
+	var autoCalls int
+	serverUpdateStop = func(_ *app, force bool) {
+		if !force {
+			autoCalls++
+		}
+	}
+
+	a := newApp()
+	a.server.updatePending = true
+	a.server.connected = true
+	a.server.status.ActiveTurns = 0
+	a.agent.indexLoaded = true
+	a.agent.index.Sessions = []agentsvc.Session{
+		{ID: "@kong-lab-pc-01/s-remote-1", Status: "running"},
+		{ID: "@kong-lab-pc-01/s-remote-2", Status: "idle", BackgroundTaskCount: 1},
+		{ID: "s-local-idle", Status: "idle"},
+	}
+
+	if got := a.runningSessionCount(); got != 0 {
+		t.Fatalf("runningSessionCount() with only remote active sessions = %d, want 0", got)
+	}
+	if n, known := a.serverUpdateTurns(); !known || n != 0 {
+		t.Fatalf("serverUpdateTurns() = (%d, %v), want (0, true)", n, known)
+	}
+	if got := a.serverStopDetail(); got != a.msg().ServerStopDetail() {
+		t.Fatalf("serverStopDetail() with only remote active sessions = %q, want %q", got, a.msg().ServerStopDetail())
+	}
+
+	a.maybeAdvanceServerUpdate()
+	if autoCalls != 1 || !a.server.updateRestarting {
+		t.Fatalf("expected automatic restart to fire when only remote sessions are active, got autoCalls=%d restarting=%v", autoCalls, a.server.updateRestarting)
+	}
+}
+
+func TestServerUpdatePromptMatchesLocalBusyCountAndSharing(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.server.updatePending = true
+	a.server.updatePromptOpen = true
+	a.server.status.ActiveTurns = 0
+	a.agent.indexLoaded = true
+	a.agent.index.Sessions = []agentsvc.Session{
+		{ID: "@kong-lab-pc-01/s-remote", Status: "running"},
+		{ID: "s-local-bg", Status: "idle", BackgroundTaskCount: 1},
+	}
+
+	tt := testpreview.NewTester(t, func(c *ui.Context) {
+		a.serverUpdateOverlay(c, uiColors(false))
+	}, 760, 520)
+	if !tt.HasText("现在重启会中断 1 个正在执行的会话；重启后可以从各自线程继续。") {
+		t.Fatal("expected serverUpdateOverlay to count local background task instead of showing 0")
+	}
+
+	a.server.status.ScreenViewers = 2
+	ttShare := testpreview.NewTester(t, func(c *ui.Context) {
+		a.serverUpdateOverlay(c, uiColors(false))
+	}, 760, 520)
+	if !ttShare.HasText(a.msg().ServerStopDetailSharing(2)) {
+		t.Fatalf("expected serverUpdateOverlay to show sharing warning %q", a.msg().ServerStopDetailSharing(2))
 	}
 }

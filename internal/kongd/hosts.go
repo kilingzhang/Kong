@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -16,29 +17,39 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"kong/internal/kongd/relay"
 )
 
 const maxHostsStoreBytes = 1 << 20 // 1 MiB
 
 // HostRecord describes a configured remote Kong host in the server-authoritative overlay directory.
 type HostRecord struct {
-	ID             string   `json:"id" toml:"id"`
-	Label          string   `json:"label" toml:"label"`
-	Endpoints      []string `json:"endpoints" toml:"endpoints"`
-	HostID         string   `json:"host_id,omitempty" toml:"host_id"`
-	TLSFingerprint string   `json:"tls_fingerprint,omitempty" toml:"tls_fingerprint"`
-	Icon           string   `json:"icon,omitempty" toml:"icon"`
-	SSHAgent       string   `json:"ssh_agent,omitempty" toml:"ssh_agent"`
-	Token          string   `json:"token,omitempty" toml:"token"`
-	Disabled       bool     `json:"disabled,omitempty" toml:"disabled"`
-	Source         string   `json:"source,omitempty" toml:"-"`
-	UpdatedAt      string   `json:"updated_at,omitempty" toml:"-"`
+	ID                             string   `json:"id" toml:"id"`
+	Label                          string   `json:"label" toml:"label"`
+	Endpoints                      []string `json:"endpoints" toml:"endpoints"`
+	HostID                         string   `json:"host_id,omitempty" toml:"host_id"`
+	TLSFingerprint                 string   `json:"tls_fingerprint,omitempty" toml:"tls_fingerprint"`
+	Icon                           string   `json:"icon,omitempty" toml:"icon"`
+	SSHAgent                       string   `json:"ssh_agent,omitempty" toml:"ssh_agent"`
+	Token                          string   `json:"token,omitempty" toml:"token"`
+	RelayURL                       string   `json:"relay_url,omitempty" toml:"relay_url"`
+	IrohRelayURL                   string   `json:"iroh_relay_url,omitempty" toml:"iroh_relay_url"`
+	Disabled                       bool     `json:"disabled,omitempty" toml:"disabled"`
+	Source                         string   `json:"source,omitempty" toml:"-"`
+	UpdatedAt                      string   `json:"updated_at,omitempty" toml:"-"`
+	RegistryManaged                bool     `json:"registry_managed,omitempty" toml:"-"`
+	RegistryAccount                string   `json:"registry_account,omitempty" toml:"-"`
+	RegistryCredentialVersion      string   `json:"registry_credential_version,omitempty" toml:"-"`
+	RegistryCredentialIssuedAtUnix int64    `json:"registry_credential_issued_at_unix,omitempty" toml:"-"`
+	TransportSelections            []string `json:"transport_selections,omitempty" toml:"-"`
 }
 
 type HostsListOutput struct {
-	Hosts       []HostRecord `json:"hosts"`
-	Hash        string       `json:"hash"`
-	Diagnostics []string     `json:"diagnostics,omitempty"`
+	Hosts         []HostRecord `json:"hosts"`
+	Hash          string       `json:"hash"`
+	Diagnostics   []string     `json:"diagnostics,omitempty"`
+	PublicChanged bool         `json:"-"`
 }
 
 type HostsPutInput struct {
@@ -46,9 +57,15 @@ type HostsPutInput struct {
 }
 
 type HostsPutOutput struct {
-	Host  HostRecord   `json:"host"`
-	Hosts []HostRecord `json:"hosts"`
-	Hash  string       `json:"hash"`
+	Host    HostRecord   `json:"host"`
+	Hosts   []HostRecord `json:"hosts"`
+	Hash    string       `json:"hash"`
+	Changed bool         `json:"changed,omitempty"`
+}
+
+type HostsApplyRegistryInput struct {
+	Host          HostRecord `json:"host"`
+	SupportsRelay bool       `json:"supports_relay"`
 }
 
 type HostsRemoveInput struct {
@@ -67,6 +84,8 @@ type hostsStoreFile struct {
 	Records    []HostRecord      `json:"records"`
 	Tombstones map[string]string `json:"tombstones,omitempty"`
 }
+
+const hostsStoreVersion = 1
 
 type declarativeHostsFile struct {
 	Hosts []HostRecord `toml:"hosts"`
@@ -99,19 +118,22 @@ func validateEndpointScheme(ep string) error {
 	if ep == "" {
 		return errors.New("endpoint cannot be empty")
 	}
-	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "quic://", "p2p://", "ssh://"} {
+	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "p2p://", "relay://", "ssh://"} {
 		if strings.HasPrefix(ep, prefix) {
 			rest := strings.TrimSpace(strings.TrimPrefix(ep, prefix))
 			if rest == "" {
 				return fmt.Errorf("endpoint %q is missing target address", ep)
 			}
-			if prefix == "p2p://" {
-				if _, ok := ParseP2PEndpoint(ep); !ok {
+			if prefix == "p2p://" || prefix == "relay://" {
+				if _, ok := ParseP2PEndpoint(ep); !ok && prefix == "p2p://" {
 					return fmt.Errorf("invalid P2P endpoint %q", ep)
+				}
+				if _, ok := ParseRelayEndpoint(ep); !ok && prefix == "relay://" {
+					return fmt.Errorf("invalid relay endpoint %q", ep)
 				}
 				return nil
 			}
-			if prefix == "http://" || prefix == "https://" || prefix == "ws://" || prefix == "wss://" || prefix == "quic://" {
+			if prefix == "http://" || prefix == "https://" || prefix == "ws://" || prefix == "wss://" {
 				u, err := url.Parse(ep)
 				if err != nil || u.Host == "" {
 					return fmt.Errorf("invalid URL endpoint %q", ep)
@@ -120,7 +142,7 @@ func validateEndpointScheme(ep string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("unsupported endpoint scheme in %q (expected unix://, tcp://, ws://, wss://, http://, https://, quic://, p2p://, or ssh://)", ep)
+	return fmt.Errorf("unsupported endpoint scheme in %q (expected unix://, tcp://, ws://, wss://, http://, https://, p2p://, relay://, or ssh://)", ep)
 }
 
 func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error) {
@@ -164,7 +186,7 @@ func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error
 			cleanEndpoints = append(cleanEndpoints, ep)
 		}
 	}
-	if len(cleanEndpoints) == 0 {
+	if len(cleanEndpoints) == 0 && !out.RegistryManaged {
 		return out, errors.New("at least one endpoint is required")
 	}
 	if len(cleanEndpoints) > 16 {
@@ -184,6 +206,20 @@ func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error
 	out.Icon = strings.TrimSpace(out.Icon)
 	out.SSHAgent = strings.TrimSpace(out.SSHAgent)
 	out.Token = strings.TrimSpace(out.Token)
+	out.RelayURL = strings.TrimSpace(out.RelayURL)
+	out.IrohRelayURL = strings.TrimSpace(out.IrohRelayURL)
+	out.RegistryAccount = strings.TrimSpace(out.RegistryAccount)
+	out.RegistryCredentialVersion = strings.TrimSpace(out.RegistryCredentialVersion)
+	if out.RegistryCredentialIssuedAtUnix < 0 {
+		out.RegistryCredentialIssuedAtUnix = 0
+	}
+	if out.RelayURL != "" {
+		cfg, err := relay.ParseURL(out.RelayURL)
+		if err != nil || cfg.Kind != relay.KindKongRelay {
+			return out, errors.New("relay_url must be a valid kong-relay:// URL")
+		}
+	}
+	out.TransportSelections = NormalizeTransportSelections(out.TransportSelections)
 	if out.Source == "" {
 		out.Source = defaultSource
 	}
@@ -195,7 +231,7 @@ func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error
 
 func (hs *hostStore) loadImperativeLocked() (hostsStoreFile, error) {
 	st := hostsStoreFile{
-		Version:    1,
+		Version:    hostsStoreVersion,
 		Tombstones: make(map[string]string),
 	}
 	data, err := os.ReadFile(hs.jsonPath())
@@ -218,7 +254,7 @@ func (hs *hostStore) loadImperativeLocked() (hostsStoreFile, error) {
 }
 
 func (hs *hostStore) saveImperativeLocked(st hostsStoreFile) error {
-	st.Version = 1
+	st.Version = hostsStoreVersion
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
@@ -285,6 +321,7 @@ func redactHostsForCaller(records []HostRecord, includeSecrets bool) []HostRecor
 		r.Endpoints = slices.Clone(r.Endpoints)
 		if !includeSecrets {
 			r.Token = ""
+			r.RelayURL = ""
 		}
 		out[i] = r
 	}
@@ -377,8 +414,33 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 		if strings.TrimSpace(in.Label) == "" && ex.Label != "" {
 			in.Label = ex.Label
 		}
-		if in.Token == "" && ex.Token != "" {
+		// Editing an existing host (label, endpoints, ...) must not downgrade the
+		// discovery source, e.g. "icloud" or "tailscale", to "user".
+		if strings.TrimSpace(in.Source) == "" && ex.Source != "" && ex.Source != "declarative" {
+			in.Source = ex.Source
+		}
+		incomingFP := ""
+		if fp := strings.TrimSpace(in.TLSFingerprint); fp != "" {
+			if normalized, ok := NormalizeTLSFingerprint(fp); ok {
+				incomingFP = normalized
+			}
+		}
+		existingFP := ""
+		if fp := strings.TrimSpace(ex.TLSFingerprint); fp != "" {
+			if normalized, ok := NormalizeTLSFingerprint(fp); ok {
+				existingFP = normalized
+			}
+		}
+		sameIdentity := incomingFP == "" || existingFP == "" || incomingFP == existingFP
+		if in.Token == "" && ex.Token != "" && sameIdentity {
 			in.Token = ex.Token
+		}
+		if strings.TrimSpace(in.RelayURL) == "" && ex.RelayURL != "" && sameIdentity {
+			in.RelayURL = ex.RelayURL
+		}
+		if !sameIdentity {
+			in.RegistryCredentialVersion = ""
+			in.RegistryCredentialIssuedAtUnix = 0
 		}
 		if strings.TrimSpace(in.TLSFingerprint) == "" && ex.TLSFingerprint != "" {
 			in.TLSFingerprint = ex.TLSFingerprint
@@ -389,7 +451,22 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 		if strings.TrimSpace(in.SSHAgent) == "" && ex.SSHAgent != "" {
 			in.SSHAgent = ex.SSHAgent
 		}
-		if mergeEndpoints {
+		if len(in.TransportSelections) == 0 && len(ex.TransportSelections) > 0 {
+			in.TransportSelections = slices.Clone(ex.TransportSelections)
+		}
+		if !in.RegistryManaged && ex.RegistryManaged {
+			in.RegistryManaged = true
+		}
+		if strings.TrimSpace(in.RegistryAccount) == "" && ex.RegistryAccount != "" && sameIdentity {
+			in.RegistryAccount = ex.RegistryAccount
+		}
+		if strings.TrimSpace(in.RegistryCredentialVersion) == "" &&
+			ex.RegistryCredentialVersion != "" &&
+			sameIdentity {
+			in.RegistryCredentialVersion = ex.RegistryCredentialVersion
+			in.RegistryCredentialIssuedAtUnix = ex.RegistryCredentialIssuedAtUnix
+		}
+		if mergeEndpoints && !in.RegistryManaged {
 			var combined []string
 			for _, ep := range in.Endpoints {
 				if ep = strings.TrimSpace(ep); ep != "" {
@@ -424,6 +501,14 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 		for _, ex := range existingMerged {
 			if ex.HostID == trimmedHostID && ex.Source != "declarative" {
 				mergeMatchedRecord(ex, true)
+				// An automatic upsert that only identifies the host by HostID never
+				// renames it or undoes a user-initiated disconnect.
+				if strings.TrimSpace(ex.Label) != "" {
+					in.Label = ex.Label
+				}
+				if in.Source == "icloud" && len(in.TransportSelections) == 0 {
+					in.Disabled = ex.Disabled
+				}
 				break
 			}
 		}
@@ -476,12 +561,193 @@ func (hs *hostStore) put(in HostRecord, includeSecrets bool) (HostRecord, HostsL
 	retHost := norm
 	if !includeSecrets {
 		retHost.Token = ""
+		retHost.RelayURL = ""
 	}
 	return retHost, HostsListOutput{
 		Hosts:       redactHostsForCaller(merged, includeSecrets),
 		Hash:        publicHash,
 		Diagnostics: diags,
 	}, changed, nil
+}
+
+// applyRegistry synchronizes an explicit imported host with a complete iCloud
+// registry card. It never creates a record or touches manual and declarative
+// hosts, so a concurrent local removal cannot be undone by discovery.
+func (hs *hostStore) applyRegistry(in HostRecord, supportsRelay, includeSecrets bool) (HostRecord, HostsListOutput, bool, error) {
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
+
+	imp, err := hs.loadImperativeLocked()
+	if err != nil {
+		return HostRecord{}, HostsListOutput{}, false, err
+	}
+	decl, diags := hs.loadDeclarativeLocked()
+	publicBefore := computeRegistryPublicHash(hs.mergeLocked(imp, decl))
+
+	inputID := strings.TrimSpace(in.ID)
+	if inputID != "" && !strings.HasPrefix(inputID, "host:") {
+		inputID = "host:" + inputID
+	}
+	hostID := strings.TrimSpace(in.HostID)
+	if hostID == "" {
+		return HostRecord{}, HostsListOutput{}, false, nil
+	}
+
+	recordIndex := -1
+	for i, existing := range imp.Records {
+		if !existing.RegistryManaged || existing.HostID != hostID {
+			continue
+		}
+		if inputID != "" && existing.ID != inputID {
+			continue
+		}
+		recordIndex = i
+		break
+	}
+	if recordIndex < 0 {
+		merged := hs.mergeLocked(imp, decl)
+		return HostRecord{}, HostsListOutput{
+			Hosts:       redactHostsForCaller(merged, includeSecrets),
+			Hash:        computeHostsHash(redactHostsForCaller(merged, false)),
+			Diagnostics: diags,
+		}, false, nil
+	}
+
+	existing := imp.Records[recordIndex]
+	registryAccount := strings.TrimSpace(in.RegistryAccount)
+	fingerprint := ""
+	if normalized, ok := NormalizeTLSFingerprint(in.TLSFingerprint); ok && normalized != "" {
+		fingerprint = normalized
+	}
+	selections := slices.Clone(existing.TransportSelections)
+
+	// Public registry synchronization must not start from a copy of the old
+	// record. Construct the public portion explicitly and add credentials only
+	// after account, HostID and current TLS identity all match.
+	updated := HostRecord{
+		ID:                  existing.ID,
+		Label:               existing.Label,
+		Endpoints:           SortEndpointsByPreference(in.Endpoints),
+		HostID:              existing.HostID,
+		TLSFingerprint:      fingerprint,
+		Icon:                existing.Icon,
+		SSHAgent:            strings.TrimSpace(in.SSHAgent),
+		IrohRelayURL:        strings.TrimSpace(in.IrohRelayURL),
+		Disabled:            existing.Disabled,
+		Source:              "icloud",
+		UpdatedAt:           time.Now().UTC().Format(time.RFC3339),
+		RegistryManaged:     true,
+		RegistryAccount:     registryAccount,
+		TransportSelections: selections,
+	}
+	// Empty TransportSelections means Automatic mode: follow every advertised route.
+	// Non-empty TransportSelections means the user explicitly pinned specific transports.
+	if len(updated.TransportSelections) > 0 {
+		updated.Endpoints = EndpointsForTransports(updated.Endpoints, updated.TransportSelections)
+	}
+	if updated.IrohRelayURL == "" {
+		updated.IrohRelayURL = strings.TrimSpace(existing.IrohRelayURL)
+	}
+
+	sameAccount := registryAccount != "" &&
+		existing.RegistryAccount != "" &&
+		registryAccount == existing.RegistryAccount
+	sameIdentity := fingerprint != "" &&
+		existing.TLSFingerprint == fingerprint &&
+		existing.HostID == updated.HostID
+	if sameAccount && sameIdentity {
+		updated.Token = existing.Token
+		updated.RegistryCredentialVersion = existing.RegistryCredentialVersion
+		updated.RegistryCredentialIssuedAtUnix = existing.RegistryCredentialIssuedAtUnix
+		if supportsRelay {
+			updated.RelayURL = existing.RelayURL
+		}
+	}
+
+	incomingToken := strings.TrimSpace(in.Token)
+	incomingVersion := strings.TrimSpace(in.RegistryCredentialVersion)
+	incomingIssuedAt := in.RegistryCredentialIssuedAtUnix
+	acceptIncomingCredential := registryAccount != "" &&
+		fingerprint != "" &&
+		incomingToken != "" &&
+		incomingVersion != "" &&
+		incomingIssuedAt > 0
+	if acceptIncomingCredential && sameAccount && sameIdentity && updated.Token != "" {
+		if incomingIssuedAt < updated.RegistryCredentialIssuedAtUnix {
+			acceptIncomingCredential = false
+		} else if incomingIssuedAt == updated.RegistryCredentialIssuedAtUnix &&
+			updated.RegistryCredentialIssuedAtUnix > 0 &&
+			incomingVersion != updated.RegistryCredentialVersion &&
+			updated.RegistryCredentialVersion != "" {
+			// A different credential with the same issue time has no ordering
+			// evidence and could replace a newer accepted authorization.
+			acceptIncomingCredential = false
+		}
+	}
+	if acceptIncomingCredential {
+		updated.Token = incomingToken
+		updated.RegistryCredentialVersion = incomingVersion
+		updated.RegistryCredentialIssuedAtUnix = incomingIssuedAt
+		if supportsRelay {
+			updated.RelayURL = strings.TrimSpace(in.RelayURL)
+		} else {
+			updated.RelayURL = ""
+		}
+	}
+
+	normalized, err := normalizeHostRecord(updated, "icloud")
+	if err != nil {
+		return HostRecord{}, HostsListOutput{}, false, err
+	}
+
+	comparableExisting := existing
+	comparableUpdated := normalized
+	comparableExisting.UpdatedAt = ""
+	comparableUpdated.UpdatedAt = ""
+	if reflect.DeepEqual(comparableExisting, comparableUpdated) {
+		merged := hs.mergeLocked(imp, decl)
+		retHost := existing
+		if !includeSecrets {
+			retHost.Token = ""
+			retHost.RelayURL = ""
+		}
+		return retHost, HostsListOutput{
+			Hosts:       redactHostsForCaller(merged, includeSecrets),
+			Hash:        computeHostsHash(redactHostsForCaller(merged, false)),
+			Diagnostics: diags,
+		}, false, nil
+	}
+
+	imp.Records[recordIndex] = normalized
+	if err := hs.saveImperativeLocked(imp); err != nil {
+		return HostRecord{}, HostsListOutput{}, false, err
+	}
+
+	merged := hs.mergeLocked(imp, decl)
+	publicHash := computeHostsHash(redactHostsForCaller(merged, false))
+	hs.lastHash = publicHash
+	retHost := normalized
+	if !includeSecrets {
+		retHost.Token = ""
+		retHost.RelayURL = ""
+	}
+	return retHost, HostsListOutput{
+		Hosts:         redactHostsForCaller(merged, includeSecrets),
+		Hash:          publicHash,
+		Diagnostics:   diags,
+		PublicChanged: computeRegistryPublicHash(merged) != publicBefore,
+	}, true, nil
+}
+
+func computeRegistryPublicHash(hosts []HostRecord) string {
+	public := redactHostsForCaller(hosts, false)
+	for i := range public {
+		public[i].UpdatedAt = ""
+		public[i].RegistryAccount = ""
+		public[i].RegistryCredentialVersion = ""
+		public[i].RegistryCredentialIssuedAtUnix = 0
+	}
+	return computeHostsHash(public)
 }
 
 func (hs *hostStore) remove(id, label string, includeSecrets bool) (bool, HostsListOutput, bool, error) {
@@ -569,36 +835,108 @@ func LoadEffectiveHostRecords(stateDir string, includeSecrets bool) ([]HostRecor
 	return out.Hosts, nil
 }
 
-// ResolveHostSelector resolves a CLI `-S <label|endpoint>` or `KONG_SERVER` selector
-// against `<StateDir>/hosts.json` + `hosts.toml` when it is not already an explicit scheme URL.
-func ResolveHostSelector(stateDir, selector string) (endpoint string, token string, sshAgent string, err error) {
+// LookupHostRecord finds a configured remote host by ID or case-insensitive
+// label in <StateDir>/hosts.json + hosts.toml. Explicit URL selectors and
+// "local" return found=false without error.
+func LookupHostRecord(stateDir, selector string) (HostRecord, bool, error) {
 	selector = strings.TrimSpace(selector)
 	if selector == "" || strings.EqualFold(selector, "local") {
-		return "", "", "", nil
+		return HostRecord{}, false, nil
 	}
-	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "ssh://"} {
+	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "p2p://", "relay://", "ssh://"} {
 		if strings.HasPrefix(selector, prefix) {
-			return selector, "", "", nil
+			return HostRecord{}, false, nil
 		}
 	}
 	if stateDir == "" {
+		var err error
 		stateDir, err = DefaultStateDir()
 		if err != nil {
-			return "", "", "", err
+			return HostRecord{}, false, err
 		}
 	}
 	hs := newHostStore(stateDir)
 	out, err := hs.list(true)
 	if err != nil {
-		return "", "", "", err
+		return HostRecord{}, false, err
 	}
 	for _, h := range out.Hosts {
 		if h.ID == selector || strings.EqualFold(h.Label, selector) {
-			if len(h.Endpoints) == 0 {
-				return "", "", "", fmt.Errorf("host %q has no configured endpoints", h.Label)
-			}
-			return h.Endpoints[0], h.Token, h.SSHAgent, nil
+			return h, true, nil
 		}
 	}
-	return "", "", "", fmt.Errorf("unknown host %q (use a configured host label or a unix:///https:///ssh:// endpoint)", selector)
+	return HostRecord{}, false, nil
+}
+
+// HostCandidate describes one resolved transport endpoint for a host selector.
+type HostCandidate struct {
+	Endpoint       string
+	Token          string
+	TLSFingerprint string
+	SSHAgent       string
+	HostID         string
+	RelayURL       string
+	IrohRelayURL   string
+}
+
+// ResolveHostCandidates resolves a CLI `-S <label|endpoint>` or `KONG_SERVER` selector
+// into an ordered list of candidate endpoints (preferred transport first) so CLI commands
+// can automatically fall back from unreachable LAN endpoints to P2P/Tailscale/Relay/SSH.
+func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
+	selector = strings.TrimSpace(selector)
+	if selector == "" || strings.EqualFold(selector, "local") {
+		return nil, nil
+	}
+	for _, prefix := range []string{"unix://", "tcp://", "ws://", "wss://", "http://", "https://", "p2p://", "relay://", "ssh://"} {
+		if strings.HasPrefix(selector, prefix) {
+			return []HostCandidate{{Endpoint: selector}}, nil
+		}
+	}
+	h, found, err := LookupHostRecord(stateDir, selector)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("unknown host %q (use a configured host label or a unix:///https:///p2p:///ssh:// endpoint)", selector)
+	}
+	var rawEndpoints []string
+	if len(h.TransportSelections) == 1 && h.TransportSelections[0] == "p2p" {
+		for _, candidate := range h.Endpoints {
+			if _, _, ok := ParseP2PTarget(candidate); ok {
+				rawEndpoints = append(rawEndpoints, strings.TrimSpace(candidate))
+			}
+		}
+		if len(rawEndpoints) == 0 && strings.TrimSpace(h.HostID) != "" {
+			rawEndpoints = append(rawEndpoints, FormatP2PEndpoint(h.HostID))
+		}
+	} else {
+		rawEndpoints = SortEndpointsByPreference(h.Endpoints)
+	}
+	if len(rawEndpoints) == 0 {
+		return nil, fmt.Errorf("host %q has no configured endpoints", h.Label)
+	}
+	fp, _ := NormalizeTLSFingerprint(h.TLSFingerprint)
+	out := make([]HostCandidate, 0, len(rawEndpoints))
+	for _, ep := range rawEndpoints {
+		out = append(out, HostCandidate{
+			Endpoint:       ep,
+			Token:          h.Token,
+			TLSFingerprint: fp,
+			SSHAgent:       h.SSHAgent,
+			HostID:         h.HostID,
+			RelayURL:       h.RelayURL,
+			IrohRelayURL:   h.IrohRelayURL,
+		})
+	}
+	return out, nil
+}
+
+// ResolveHostSelector resolves a CLI `-S <label|endpoint>` or `KONG_SERVER` selector
+// against `<StateDir>/hosts.json` + `hosts.toml` when it is not already an explicit scheme URL.
+func ResolveHostSelector(stateDir, selector string) (endpoint string, token string, sshAgent string, err error) {
+	candidates, err := ResolveHostCandidates(stateDir, selector)
+	if err != nil || len(candidates) == 0 {
+		return "", "", "", err
+	}
+	return candidates[0].Endpoint, candidates[0].Token, candidates[0].SSHAgent, nil
 }

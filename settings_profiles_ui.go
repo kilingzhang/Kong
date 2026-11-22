@@ -185,6 +185,11 @@ func (a *app) profileModelDisplayName(tx locales.Messages, driver, model string)
 			return "GPT-5.3 Codex Spark"
 		}
 	case agentsvc.DriverClaude:
+		for _, opt := range a.modelSelectOptionsForEngine(tx, localServerID, agentsvc.EngineClaude) {
+			if opt.Value == cur && cur != "" {
+				return opt.Label
+			}
+		}
 		switch cur {
 		case "claude-opus-4-6":
 			return "Claude Opus 4.6"
@@ -217,6 +222,9 @@ func (a *app) profileEffortOptions(tx locales.Messages, driver, model string) []
 			return opts
 		}
 	case agentsvc.DriverClaude:
+		if opts := a.effortSelectOptionsForEngine(tx, localServerID, agentsvc.EngineClaude, model); len(opts) > 0 {
+			return opts
+		}
 		return []selectOption{
 			{Value: "low", Label: agentEffortLabel(tx, "low")},
 			{Value: "medium", Label: agentEffortLabel(tx, "medium")},
@@ -244,6 +252,9 @@ func (a *app) profileRecommendedEffort(driver, model string) string {
 		}
 		return "medium"
 	case agentsvc.DriverClaude:
+		if def := a.defaultEffortForEngineModel(localServerID, agentsvc.EngineClaude, model); def != "" {
+			return def
+		}
 		return "high"
 	default:
 		return "medium"
@@ -251,10 +262,15 @@ func (a *app) profileRecommendedEffort(driver, model string) string {
 }
 
 func (a *app) profileSupportsFast(driver, model string) bool {
-	if !strings.EqualFold(strings.TrimSpace(driver), agentsvc.DriverCodex) {
+	drv := strings.ToLower(strings.TrimSpace(driver))
+	switch drv {
+	case agentsvc.DriverCodex:
+		return a.modelSupportsFastForEngine(localServerID, agentsvc.EngineCodex, model)
+	case agentsvc.DriverClaude:
+		return a.modelSupportsFastForEngine(localServerID, agentsvc.EngineClaude, model)
+	default:
 		return false
 	}
-	return a.modelSupportsFastForEngine(localServerID, agentsvc.EngineCodex, model)
 }
 
 func profileDriverProviderForEngine(engine string) (driver, providerID string) {
@@ -326,9 +342,6 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 			builtIn = append(builtIn, prof)
 		}
 	}
-
-	settingsHeading(c, p, tx.SchedProfilesHeading(), false)
-	settingsFootnote(c, p, tx.SchedProfilesDesc())
 
 	// Built-in 5 slots card.
 	settingsHeading(c, p, tx.SchedProfilesBuiltInHeading())
@@ -458,25 +471,27 @@ func (a *app) renderProfileModelEffortPopover(
 			stageChangedAt: &ps.pickerStageChangedAt,
 			effortSlider:   &ps.pickerSlider,
 		},
-		extraAgents: []composerAgentSpec{
-			{
-				ID:        agentsvc.DriverClaude,
-				Label:     tx.SchedProfilesDriverClaude(),
-				Icon:      engineBrandIcon("claude"),
-				Installed: true,
-			},
-		},
 		agentModelsFn: func(engine string) []composerModelRowItem {
 			if engine != agentsvc.DriverClaude {
 				return nil
 			}
+			if live := a.modelsForEngine(localServerID, agentsvc.EngineClaude); len(live) > 0 {
+				return nil
+			}
 			lbl := tx.SchedProfilesDriverClaude()
 			ic := engineBrandIcon("claude")
-			return []composerModelRowItem{
-				{Engine: agentsvc.DriverClaude, AgentLabel: lbl, AgentIcon: ic, Value: "claude-opus-4-6", Label: "Claude Opus 4.6"},
-				{Engine: agentsvc.DriverClaude, AgentLabel: lbl, AgentIcon: ic, Value: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6"},
-				{Engine: agentsvc.DriverClaude, AgentLabel: lbl, AgentIcon: ic, Value: "claude-haiku-4-5", Label: "Claude Haiku 4.5"},
+			builtIn := agentsvc.BuiltInClaudeModels()
+			out := make([]composerModelRowItem, 0, len(builtIn))
+			for _, m := range builtIn {
+				out = append(out, composerModelRowItem{
+					Engine:     agentsvc.DriverClaude,
+					AgentLabel: lbl,
+					AgentIcon:  ic,
+					Value:      m.Model,
+					Label:      m.DisplayName,
+				})
 			}
+			return out
 		},
 		effortOptionsFn: func(engine, model string) []selectOption {
 			drv, _ := profileDriverProviderForEngine(engine)
@@ -534,7 +549,7 @@ func (a *app) renderExecutionProfileRow(c *ui.Context, p uiPalette, tx locales.M
 	desc := executionProfileSlotDesc(tx, prof.ID)
 	isInherit := strings.EqualFold(prof.ID, agentsvc.ProfileSlotInherit)
 
-	ui.Row(c.Key("profile-row-"+prof.ID)).FillWidth().Padding(11, 14).Gap(12).AlignItems(ui.Center).MinWidth(0).Children(func() {
+	ui.Row(c.Key("profile-row-"+prof.ID)).FillWidth().Padding(11, 0).Gap(12).AlignItems(ui.Center).MinWidth(0).Children(func() {
 		// Title + compact badge + clean 1-line role description.
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).MinWidth(0).Children(func() {

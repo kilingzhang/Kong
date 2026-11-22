@@ -319,10 +319,11 @@ func TestMarkdownShellCodeBlockRunRestartsExitedTerminalPane(t *testing.T) {
 	sv.contentSeq++
 	tt.Frame()
 
-	if err := tt.Click(a.msg().LayoutSplitTerminal()); err != nil {
-		t.Fatalf("click LayoutSplitTerminal: %v", err)
-	}
 	wl := a.ensureLayout()
+	if !a.toggleWorkspaceTerminalSplit(wl.activeWindow().FocusedBlockID) {
+		t.Fatal("failed to open terminal split")
+	}
+	tt.Frame()
 	termBlkID := wl.activeWindow().FocusedBlockID
 	termBlk := wl.Blocks[termBlkID]
 	termBlk.TerminalCommand = []string{"/bin/sh", "-c", "printf 'EXITED_ONCE\\n'; exit 0"}

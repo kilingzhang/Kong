@@ -47,14 +47,15 @@ type agentComposerTrigger struct {
 }
 
 type agentComposerPopupItem struct {
-	key      string
-	kind     string
-	title    string
-	subtitle string
-	indices  []int
-	fileHit  agentsvc.FuzzyFileHit
-	skill    agentsvc.SkillMeta
-	slashID  agentSlashCmdID
+	key           string
+	kind          string
+	title         string
+	subtitle      string
+	indices       []int
+	fileHit       agentsvc.FuzzyFileHit
+	skill         agentsvc.SkillMeta
+	slashID       agentSlashCmdID
+	providerSlash string
 }
 
 type agentComposerSmartLocal struct {
@@ -89,9 +90,12 @@ type agentContextPopoverLocal struct {
 	lastTargetUsed int64
 	lastTargetFrac float32
 	lastTick       time.Time
-	donutHandle    ui.Handle
-	rowHandles     [4]ui.Handle
-	rowsColHandle  ui.Handle
+	donutHandle       ui.Handle
+	rowHandles        [4]ui.Handle
+	rowsColHandle     ui.Handle
+	selectedModel     string
+	lastSessionID     string
+	modelFilterScroll ui.ScrollState
 }
 
 func (s *agentComposerSmartLocal) isDismissed(trig agentComposerTrigger) bool {
@@ -177,13 +181,17 @@ func agentCycleSandboxMode(current string) string {
 }
 
 func (a *app) agentCycleReasoningEffort(tx locales.Messages, effModel, currentEffort string) string {
-	opts := a.agentEffortSelectOptions(tx, effModel)
+	return a.agentCycleReasoningEffortForEngine(tx, localServerID, agentsvc.EngineCodex, effModel, currentEffort)
+}
+
+func (a *app) agentCycleReasoningEffortForEngine(tx locales.Messages, serverID, engine, effModel, currentEffort string) string {
+	opts := a.effortSelectOptionsForEngine(tx, serverID, engine, effModel)
 	if len(opts) == 0 {
 		return currentEffort
 	}
 	cur := strings.TrimSpace(currentEffort)
 	if cur == "" {
-		cur = a.agentDefaultEffortForModel(effModel)
+		cur = a.defaultEffortForEngineModel(serverID, engine, effModel)
 	}
 	for i, opt := range opts {
 		if opt.Value == cur {
@@ -321,43 +329,84 @@ func (a *app) buildAgentComposerPopupItems(
 		}
 		return items
 	case "/":
+		slashSID := a.blockWorkspaceServerID(blk)
+		if slashSID == localServerID && hasProj && proj.ID != "" {
+			slashSID, _ = splitServerEntityID(proj.ID)
+		}
+		effEngine := a.effectivePaneEngine(blk, pv)
 		effortDesc := tx.AgentSlashEffortDesc()
 		if shownEffort == "" {
-			shownEffort = a.agentDefaultEffortForModel(effModel)
+			shownEffort = a.defaultEffortForEngineModel(slashSID, effEngine, effModel)
 		}
 		if lbl := agentEffortLabel(tx, shownEffort); lbl != "" {
 			effortDesc += " · " + lbl
 		}
 		btwDesc := tx.AgentSlashBtwDesc()
 		btwSubtitle := firstNonEmptyString(a.agentSideChatDisabledReason(tx, blk), btwDesc)
-		slashSID := a.blockWorkspaceServerID(blk)
-		if slashSID == localServerID && hasProj && proj.ID != "" {
-			slashSID, _ = splitServerEntityID(proj.ID)
-		}
-		effEngine := a.effectivePaneEngine(blk, pv)
 		fastDesc := tx.AgentSlashFastDesc()
 		if !a.modelSupportsFastForEngine(slashSID, effEngine, effModel) {
 			fastDesc = tx.AgentFastModeUnsupported()
 		}
-		defs := []struct {
-			id   agentSlashCmdID
-			desc string
-		}{
-			{agentSlashCompact, tx.AgentSlashCompactDesc()},
-			{agentSlashNew, tx.AgentSlashNewDesc()},
-			{agentSlashModel, tx.AgentSlashModelDesc()},
-			{agentSlashEffort, effortDesc},
-			{agentSlashSandbox, tx.AgentSlashSandboxDesc()},
-			{agentSlashFast, fastDesc},
-			{agentSlashClear, tx.AgentSlashClearDesc()},
-			{agentSlashReview, tx.AgentSlashReviewDesc()},
-			{agentSlashFork, tx.AgentSlashForkDesc()},
-			{agentSlashBtw, btwSubtitle},
-			{agentSlashRollback, tx.AgentSlashRollbackDesc()},
-			{agentSlashGoal, tx.AgentSlashGoalDesc()},
-			{agentSlashOrchestrator, tx.AgentSlashOrchestratorDesc()},
-			{agentSlashOrc, tx.AgentSlashOrchestratorDesc()},
-			{agentSlashSwarm, tx.AgentSlashSwarmDesc()},
+		type slashDef struct {
+			id            agentSlashCmdID
+			providerSlash string
+			desc          string
+			searchDesc    string
+		}
+		defs := make([]slashDef, 0, 20)
+		addBuiltIn := func(id agentSlashCmdID, desc, searchDesc string) {
+			defs = append(defs, slashDef{id: id, desc: desc, searchDesc: searchDesc})
+		}
+		if agentSupportsManualCompaction(effEngine) {
+			addBuiltIn(agentSlashCompact, tx.AgentSlashCompactDesc(), tx.AgentSlashCompactDesc())
+		}
+		addBuiltIn(agentSlashNew, tx.AgentSlashNewDesc(), tx.AgentSlashNewDesc())
+		addBuiltIn(agentSlashModel, tx.AgentSlashModelDesc(), tx.AgentSlashModelDesc())
+		addBuiltIn(agentSlashEffort, effortDesc, effortDesc)
+		addBuiltIn(agentSlashSandbox, tx.AgentSlashSandboxDesc(), tx.AgentSlashSandboxDesc())
+		if effEngine != agentsvc.EngineAntigravity {
+			addBuiltIn(agentSlashFast, fastDesc, fastDesc)
+		}
+		addBuiltIn(agentSlashClear, tx.AgentSlashClearDesc(), tx.AgentSlashClearDesc())
+		if agentSupportsNativeReview(effEngine) {
+			addBuiltIn(agentSlashReview, tx.AgentSlashReviewDesc(), tx.AgentSlashReviewDesc())
+		}
+		addBuiltIn(agentSlashFork, tx.AgentSlashForkDesc(), tx.AgentSlashForkDesc())
+		addBuiltIn(agentSlashBtw, btwSubtitle, btwDesc)
+		addBuiltIn(agentSlashRollback, tx.AgentSlashRollbackDesc(), tx.AgentSlashRollbackDesc())
+		addBuiltIn(agentSlashGoal, tx.AgentSlashGoalDesc(), tx.AgentSlashGoalDesc())
+		addBuiltIn(agentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc())
+		addBuiltIn(agentSlashOrc, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc())
+		addBuiltIn(agentSlashSwarm, tx.AgentSlashSwarmDesc(), tx.AgentSlashSwarmDesc())
+
+		if effEngine == agentsvc.EngineAntigravity || effEngine == agentsvc.EngineClaude {
+			reserved := map[string]bool{
+				"compact": true, "clear": true, "new": true, "model": true, "effort": true,
+				"sandbox": true, "fast": true, "review": true, "fork": true, "btw": true,
+				"rollback": true, "goal": true, "orchestrator": true, "orc": true, "swarm": true,
+			}
+			var rawCmds []string
+			var cmdDesc string
+			if effEngine == agentsvc.EngineClaude {
+				rawCmds = a.claudeSlashCommandsForServer(slashSID)
+				cmdDesc = tx.ClaudeSlashProviderCommandDesc()
+			} else {
+				rawCmds = a.antigravitySlashCommandsForServer(slashSID)
+				cmdDesc = tx.AgySlashProviderCommandDesc()
+			}
+			for _, rawCmd := range rawCmds {
+				cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")
+				lowerCmd := strings.ToLower(cmdName)
+				if cmdName == "" || reserved[lowerCmd] {
+					continue
+				}
+				reserved[lowerCmd] = true
+				defs = append(defs, slashDef{
+					providerSlash: cmdName,
+					desc:          cmdDesc,
+					searchDesc:    cmdDesc,
+				})
+			}
 		}
 		if blk != nil && blk.SessionID != "" {
 			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
@@ -371,39 +420,44 @@ func (a *app) buildAgentComposerPopupItems(
 				defs = kept
 			}
 		}
+		makePopupItem := func(def slashDef) agentComposerPopupItem {
+			if def.providerSlash != "" {
+				return agentComposerPopupItem{
+					key:           "provider-slash-" + def.providerSlash,
+					kind:          "/",
+					title:         "/" + def.providerSlash,
+					subtitle:      def.desc,
+					providerSlash: def.providerSlash,
+				}
+			}
+			return agentComposerPopupItem{
+				key:      "slash-" + string(def.id),
+				kind:     "/",
+				title:    "/" + string(def.id),
+				subtitle: def.desc,
+				slashID:  def.id,
+			}
+		}
 		if q == "" {
 			items := make([]agentComposerPopupItem, 0, len(defs))
 			for _, def := range defs {
-				items = append(items, agentComposerPopupItem{
-					key:      "slash-" + string(def.id),
-					kind:     "/",
-					title:    "/" + string(def.id),
-					subtitle: def.desc,
-					slashID:  def.id,
-				})
+				items = append(items, makePopupItem(def))
 			}
 			return items
 		}
 		var prefixMatches, idMatches, descMatches []agentComposerPopupItem
 		for _, def := range defs {
 			idStr := string(def.id)
-			searchDesc := def.desc
-			if def.id == agentSlashBtw {
-				searchDesc = btwDesc
+			if def.providerSlash != "" {
+				idStr = strings.ToLower(def.providerSlash)
 			}
-			item := agentComposerPopupItem{
-				key:      "slash-" + idStr,
-				kind:     "/",
-				title:    "/" + idStr,
-				subtitle: def.desc,
-				slashID:  def.id,
-			}
+			item := makePopupItem(def)
 			switch {
 			case strings.HasPrefix(idStr, q):
 				prefixMatches = append(prefixMatches, item)
 			case strings.Contains(idStr, q):
 				idMatches = append(idMatches, item)
-			case strings.Contains(strings.ToLower(searchDesc), q):
+			case strings.Contains(strings.ToLower(def.searchDesc), q):
 				descMatches = append(descMatches, item)
 			}
 		}
@@ -465,6 +519,20 @@ func (a *app) acceptAgentComposerPopupItem(
 			})
 		}
 	case "/":
+		slashSID := a.blockWorkspaceServerID(blk)
+		if slashSID == localServerID && proj.ID != "" {
+			slashSID, _ = splitServerEntityID(proj.ID)
+		}
+		effEngine := a.effectivePaneEngine(blk, pv)
+		if item.providerSlash != "" {
+			pv.pendingTextReplace = &agentPendingReplace{
+				Start: trig.start,
+				End:   trig.end,
+				Text:  "/" + item.providerSlash + " ",
+			}
+			pv.composerHandle.Focus(c)
+			break
+		}
 		switch item.slashID {
 		case agentSlashGoal:
 			pv.pendingTextReplace = &agentPendingReplace{
@@ -493,7 +561,7 @@ func (a *app) acceptAgentComposerPopupItem(
 			pv.composerHandle.Focus(c)
 		case agentSlashCompact:
 			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk.SessionID != "" {
+			if blk.SessionID != "" && agentSupportsManualCompaction(effEngine) {
 				a.agentCompactSession(blk.SessionID)
 			}
 		case agentSlashNew:
@@ -505,7 +573,7 @@ func (a *app) acceptAgentComposerPopupItem(
 			pv.modelPickerOpenedAt = c.Now()
 		case agentSlashEffort:
 			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			pv.effortOverride = a.agentCycleReasoningEffort(a.tx(c), effModel, shownEffort)
+			pv.effortOverride = a.agentCycleReasoningEffortForEngine(a.tx(c), slashSID, effEngine, effModel, shownEffort)
 			a.agentRememberComposerSelection(blk, pv)
 		case agentSlashSandbox:
 			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
@@ -513,11 +581,7 @@ func (a *app) acceptAgentComposerPopupItem(
 			a.agentRememberComposerSelection(blk, pv)
 		case agentSlashFast:
 			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			slashSID := a.blockWorkspaceServerID(blk)
-			if slashSID == localServerID && proj.ID != "" {
-				slashSID, _ = splitServerEntityID(proj.ID)
-			}
-			if a.modelSupportsFastForEngine(slashSID, a.effectivePaneEngine(blk, pv), effModel) {
+			if a.modelSupportsFastForEngine(slashSID, effEngine, effModel) {
 				a.agentSetPaneFastMode(pv, !a.agentPaneFastMode(pv))
 			}
 		case agentSlashClear:
@@ -526,7 +590,7 @@ func (a *app) acceptAgentComposerPopupItem(
 			pv.composerSelProject = ""
 		case agentSlashReview:
 			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			if blk != nil && blk.SessionID != "" {
+			if blk != nil && blk.SessionID != "" && agentSupportsNativeReview(effEngine) {
 				a.agentOpenReviewPopover(pv, c.Now())
 			}
 		case agentSlashFork:
@@ -1249,20 +1313,27 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 		})
 	}
 
-	if unsup := a.agentDraftUnsupportedModality(pv, effModel); unsup != "" {
+	modEngine := a.effectivePaneEngine(blk, pv)
+	modSID := a.blockWorkspaceServerID(blk)
+	if modSID == localServerID {
+		if proj, ok := a.agentPaneProject(blk); ok && proj.ID != "" {
+			modSID, _ = splitServerEntityID(proj.ID)
+		}
+	}
+	if unsup := a.agentDraftUnsupportedModalityForEngine(modSID, modEngine, pv, effModel); unsup != "" {
 		modWord := tx.AgentModalityImageWord()
 		warnIcon := agentVisionIcon
 		if unsup == "audio" {
 			modWord = tx.AgentModalityAudioWord()
 			warnIcon = agentAudioWaveIcon
 		}
-		modelLabel := a.agentModelDisplayLabel(tx, effModel)
+		modelLabel := a.agentModelDisplayLabelForEngine(tx, modSID, modEngine, effModel)
 		ui.Row(c.Key("modality-warn-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
 			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
 			warnIcon.standardView(c, p.WarningOnContainer).Shrink(0)
 			ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
 
-			if best, ok := a.agentFindBestModelWithModality(effModel, unsup); ok {
+			if best, ok := a.agentFindBestModelWithModalityForEngine(modSID, modEngine, effModel, unsup); ok {
 				switchBtn := ui.ButtonBase(c.Key("modality-switch-"+blk.ID)).
 					Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).
 					Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.35)).
@@ -1276,7 +1347,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 					ui.Text(c, tx.AgentModalitySwitchModel()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
 				})
 				switchBtn.OnClick(func() {
-					a.agentApplyModelOverride(tx, pv, best.Model)
+					a.agentApplyModelOverrideForEngine(tx, modSID, modEngine, pv, best.Model)
 					a.agentRememberComposerSelection(blk, pv)
 				})
 			}
@@ -1435,6 +1506,7 @@ func (a *app) renderAgentUserBubbleBox(c *ui.Context, tones agentTones, p uiPale
 func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, location agentUserMessageLocation, item *agentRenderItem, sidebarPreview bool) {
 	itemKey := agentItemKey(item)
 	media, _ := agentNormalizeMediaAndAttachments(item.Media, item.Attachments)
+	media = agentUserMediaWithoutMentionFiles(media, item.Mentions)
 	trimmedText := strings.TrimSpace(item.Text)
 	hideText := trimmedText == "" || (len(media) > 0 && trimmedText == agentOptimisticMediaLabel("", item.Media, item.Attachments))
 
@@ -1843,6 +1915,54 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 	}
 }
 
+// agentUserMediaWithoutMentionFiles keeps a file referenced by @ visible only
+// through its mention chip, rather than also rendering the derived file chip.
+func agentUserMediaWithoutMentionFiles(media []agentsvc.MediaInput, mentions []agentsvc.MentionInput) []agentsvc.MediaInput {
+	if len(media) == 0 || len(mentions) == 0 {
+		return media
+	}
+	var out []agentsvc.MediaInput
+	for i, m := range media {
+		if m.Kind == agentsvc.MediaKindFile && agentMediaMatchesMention(m, mentions) {
+			if out == nil {
+				out = make([]agentsvc.MediaInput, i, len(media))
+				copy(out, media[:i])
+			}
+			continue
+		}
+		if out != nil {
+			out = append(out, m)
+		}
+	}
+	if out == nil {
+		return media
+	}
+	return out
+}
+
+func agentMediaMatchesMention(media agentsvc.MediaInput, mentions []agentsvc.MentionInput) bool {
+	mediaPath := strings.TrimSpace(media.Path)
+	mediaName := strings.TrimSpace(media.Name)
+	for _, mention := range mentions {
+		mentionPath := strings.TrimSpace(mention.Path)
+		if mediaPath != "" && mentionPath != "" {
+			if mediaPath == mentionPath {
+				return true
+			}
+			if !strings.Contains(mediaPath, "://") && !strings.Contains(mentionPath, "://") &&
+				filepath.Clean(mediaPath) == filepath.Clean(mentionPath) {
+				return true
+			}
+			continue
+		}
+		mentionName := strings.TrimSpace(mention.Name)
+		if mediaName != "" && mediaName == mentionName {
+			return true
+		}
+	}
+	return false
+}
+
 // codexUserMessageMeasureCandidate reports whether a user message is long
 // enough to measure for the 9em clamp. Short messages skip the extra layout;
 // the threshold is low enough that narrow panes still get measured.
@@ -1900,7 +2020,7 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ui
 func (a *app) renderAgentRunningActionCluster(
 	c *ui.Context, p uiPalette, tx locales.Messages,
 	blk *UIBlock, pv *agentPaneView, local *agentComposerSmartLocal,
-	hasContent, disableMotion bool, fireSend func(string), onInterrupt func(),
+	actionSize float32, hasContent, disableMotion bool, fireSend func(string), onInterrupt func(),
 ) {
 	showSendToQueue := hasContent && !pv.creatingSession
 	now := c.Now()
@@ -1933,7 +2053,75 @@ func (a *app) renderAgentRunningActionCluster(
 		sendPressedScale = scale * 0.94
 		stopPressedScale = 0.96
 	}
-	actionSize := workspaceControlSize(c, 30)
+	if actionSize <= 0 {
+		actionSize = workspaceControlSize(c, 30)
+	}
+	if a.useTouchUI(c) {
+		clusterGap := float32(10)
+		pillPadX := float32(13)
+		if a.viewport.IsShort() && a.viewport.KeyboardOpen {
+			clusterGap = 8
+			pillPadX = 11
+		}
+		ui.Row(c.Key("composer-running-actions-" + blk.ID)).Gap(clusterGap).AlignItems(ui.Center).Shrink(0).Children(func() {
+			stopBtn := ui.ButtonBase(c.Key("composer-stop-"+blk.ID)).
+				Size(actionSize, actionSize).Radius(actionSize / 2).Center().Shrink(0).
+				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.75)).
+				Label(tx.AgentStop()).Tooltip(tx.AgentStop())
+			if stopBtn.Pressed() {
+				stopBtn.Background(p.Danger.Alpha(0.25))
+				if stopPressedScale > 0 {
+					stopBtn.Scale(stopPressedScale, stopPressedScale)
+				}
+			} else if stopBtn.Hovered() {
+				stopBtn.Background(p.Danger.Alpha(0.18))
+			}
+			stopBtn.Children(func() {
+				agentStopIcon.standardView(c, p.DangerOnContainer)
+			})
+			stopBtn.OnClick(func() {
+				if onInterrupt != nil {
+					onInterrupt()
+				}
+			})
+
+			if showSendToQueue {
+				// On touch, place the primary Queue pill at the far-right thumb slot
+				// (where Send lives when idle) and label it explicitly so users never
+				// accidentally tap Stop or wonder whether sending interrupts the turn.
+				queueBtn := ui.ButtonBase(c.Key("composer-queue-send-"+blk.ID)).
+					Height(actionSize).MinWidth(actionSize).Padding(0, pillPadX).Radius(actionSize / 2).
+					Gap(5).Center().Shrink(0).
+					Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
+					Opacity(alpha).
+					Label(tx.AgentQueueButton()).Tooltip(tx.AgentQueueTooltip())
+				if queueBtn.Pressed() {
+					queueBtn.Background(p.Accent.Alpha(0.85))
+					if sendPressedScale > 0 {
+						queueBtn.Scale(sendPressedScale, sendPressedScale)
+					}
+				} else if queueBtn.Hovered() {
+					queueBtn.Background(p.Accent.Alpha(0.92))
+				} else if scale != 1 {
+					queueBtn.Scale(scale, scale)
+				}
+				queueBtn.Children(func() {
+					agentSendIcon.standardView(c, p.AccentOnSolid).Shrink(0)
+					ui.Text(c, tx.AgentQueueButton()).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				})
+				queueBtn.OnClick(func() {
+					text := pv.draft
+					if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
+						pv.draft = ""
+						pv.composerExpanded = false
+						pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+					}
+					fireSend(text)
+				})
+			}
+		})
+		return
+	}
 	actions := workbench.ComposerActions{
 		ShowSend: showSendToQueue,
 		Running:  true,
@@ -1941,6 +2129,7 @@ func (a *app) renderAgentRunningActionCluster(
 			text := pv.draft
 			if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
 				pv.draft = ""
+				pv.composerExpanded = false
 				pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 			}
 			fireSend(text)
@@ -1980,7 +2169,7 @@ func (a *app) renderAgentRunningActionCluster(
 func formatAgentTokenCount(n int64) string {
 	if n >= 1_000_000 {
 		v := float64(n) / 1_000_000
-		if v >= 10 || math.Abs(v-math.Round(v)) < 0.05 {
+		if v >= 100 || math.Abs(v-math.Round(v)) < 0.05 {
 			return fmt.Sprintf("%.0fM", math.Round(v))
 		}
 		return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + "M"
@@ -2033,6 +2222,13 @@ type agentContextArcSeg struct {
 	active bool
 }
 
+func agentContextHasBreakdown(tu *agentsvc.TokenUsageSnapshot) bool {
+	if tu == nil {
+		return false
+	}
+	return tu.LastInputTokens > 0 || tu.LastCachedInputTokens > 0 || tu.LastOutputTokens > 0 || tu.LastReasoningOutputTokens > 0
+}
+
 func agentContextCategories(dark bool, p uiPalette, tx locales.Messages, tu *agentsvc.TokenUsageSnapshot, used int64) [4]agentContextCategory {
 	def := uiColors(dark)
 	pickCol := func(c, fallback ui.Color) ui.Color {
@@ -2042,7 +2238,7 @@ func agentContextCategories(dark bool, p uiPalette, tx locales.Messages, tu *age
 		return fallback
 	}
 	var cached, uncached, output, reasoning int64
-	if tu != nil {
+	if agentContextHasBreakdown(tu) {
 		rawIn := max(tu.LastInputTokens, 0)
 		cached = min(max(tu.LastCachedInputTokens, 0), rawIn)
 		uncached = max(rawIn-cached, 0)
@@ -2276,7 +2472,7 @@ func agentSegmentRadii(rIn, rOut, lift, w float32, hasHover bool) (float32, floa
 func drawAgentStippledDonut(
 	pt *ui.Painter, r ui.Rect, dark bool, p uiPalette, tones agentTones,
 	cats [4]agentContextCategory, animSegs [4][2]float32, weights, lifts [4]float32,
-	hoveredIdx int, sweepProgress float32,
+	hoveredIdx int, sweepProgress float32, fallbackFrac float32, fallbackCol ui.Color,
 ) {
 	cx := r.X + r.W*0.5
 	cy := r.Y + r.H*0.5
@@ -2302,6 +2498,19 @@ func drawAgentStippledDonut(
 		if s.active && s.end > maxActiveEnd {
 			maxActiveEnd = s.end
 		}
+	}
+	// When a provider reports total occupancy without category breakdown, render a single
+	// neutral occupancy arc so the donut reflects usage without mislabeling it as uncached.
+	useFallbackArc := maxActiveEnd <= 0.004 && fallbackFrac > 0.002
+	var fallbackEnd float32
+	if useFallbackArc {
+		fallbackEnd = min(fallbackFrac, 1.0) * 2 * math.Pi
+		maxActiveEnd = fallbackEnd
+		fillAlpha := float32(0.085)
+		if !dark {
+			fillAlpha = 0.125
+		}
+		pt.FillPath(buildAgentAnnularSectorPath(cx, cy, rIn, rOut, 0, fallbackEnd), fallbackCol.Alpha(fillAlpha))
 	}
 
 	// Wedge ambient tint bed and subtle outward glow behind the lifted active slice.
@@ -2387,6 +2596,15 @@ func drawAgentStippledDonut(
 				alpha := (baseDotMin + baseDotSpan*jitter) * rimBoost * (1.0 + frontierBoost) * min(max(w, 0.24), 1.38)
 				sz := float32(1.32) + 0.46*jitter + 0.22*lift + 0.24*frontierBoost
 				pt.Fill(ui.Rect{X: px - sz*0.5, Y: py - sz*0.5, W: sz, H: sz}, cats[hitIdx].color.Alpha(min(alpha, 1.0)), 0.45)
+			} else if useFallbackArc && ang >= 0.008 && ang <= fallbackEnd-0.008 && dist >= rIn+1.4 && dist <= rOut-1.4 {
+				if (h % 12) >= 10 {
+					continue
+				}
+				uRad := min(max((dist-rIn)/(rOut-rIn), 0), 1)
+				rimBoost := float32(1.0) + 0.30*(1.0-float32(math.Sin(float64(uRad)*math.Pi)))
+				alpha := (baseDotMin + baseDotSpan*jitter) * rimBoost
+				sz := float32(1.32) + 0.46*jitter
+				pt.Fill(ui.Rect{X: px - sz*0.5, Y: py - sz*0.5, W: sz, H: sz}, fallbackCol.Alpha(min(alpha, 1.0)), 0.45)
 			} else if dist >= rIn+1.6 && dist <= rOut-1.6 && ang > maxActiveEnd+0.022 {
 				if (h % 7) < 2 {
 					sz := float32(1.05)
@@ -2394,6 +2612,14 @@ func drawAgentStippledDonut(
 				}
 			}
 		}
+	}
+
+	if useFallbackArc {
+		strokeAlpha := float32(0.58)
+		if !dark {
+			strokeAlpha = 0.66
+		}
+		pt.StrokePath(buildAgentAnnularSectorPath(cx, cy, rIn, rOut, 0, fallbackEnd), 0.95, fallbackCol.Alpha(strokeAlpha))
 	}
 
 	// Crisp perimeter contours on top of the pixel lattice; lifted slice steps forward in width and opacity.
@@ -2505,13 +2731,17 @@ func (a *app) renderAgentContextRingControl(
 	cardBg.A = 255
 
 	ctxBtn := ui.ButtonBase(c.Key("composer-context-"+blk.ID)).
-		Height(workspaceControlSize(c, 26)).MinWidth(workspaceControlSize(c, 0)).Padding(0, 7).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(0).
+		Height(a.composerMetaControlHeight(c)).MinWidth(workspaceControlSize(c, 0)).Padding(0, 7).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(0).
 		Label(tx.AgentContextTitle() + " " + tooltip).Tooltip(tooltip).
 		AccessSelected(pv.contextPopoverOpen)
 
 	loc := ui.Local(ctxBtn, "ctx-popover-anim", func() agentContextPopoverLocal {
 		return agentContextPopoverLocal{hoveredIdx: -1, weights: [4]float32{1, 1, 1, 1}}
 	})
+	if loc.lastSessionID != blk.SessionID {
+		loc.lastSessionID = blk.SessionID
+		loc.selectedModel = ""
+	}
 	if !pv.contextPopoverOpen {
 		loc.openedAt = time.Time{}
 		loc.initialized = false
@@ -2522,6 +2752,8 @@ func (a *app) renderAgentContextRingControl(
 		loc.sweepStartedAt = time.Time{}
 		loc.lastTick = time.Time{}
 	}
+
+	effEngine := a.effectivePaneEngine(blk, pv)
 
 	if ctxBtn.Pressed() {
 		ctxBtn.Background(p.Pressed)
@@ -2558,6 +2790,9 @@ func (a *app) renderAgentContextRingControl(
 			loc.openedAt = c.Now()
 		} else {
 			loc.openedAt = time.Time{}
+		}
+		if pv.contextPopoverOpen && supportsWireInspector(effEngine) && blk.SessionID != "" {
+			a.fetchCodexWireTrace(blk.SessionID, false)
 		}
 	})
 
@@ -2616,6 +2851,7 @@ func (a *app) renderAgentContextRingControl(
 				}
 			}
 
+			hasBreakdown := agentContextHasBreakdown(tu)
 			cats := agentContextCategories(t.Dark, p, tx, tu, used)
 			targetSegs := computeAgentContextSegments(cats, used, frac)
 
@@ -2709,7 +2945,7 @@ func (a *app) renderAgentContextRingControl(
 			_ = panel.Hovered()
 			panelRect := panel.LayoutBounds()
 			detectedHover := -1
-			if pOver && panelRect.W > 0 {
+			if (hasBreakdown || used == 0) && pOver && panelRect.W > 0 {
 				wx := panelRect.X + px
 				wy := panelRect.Y + py
 				for i := range cats {
@@ -2859,7 +3095,7 @@ func (a *app) renderAgentContextRingControl(
 				donutBox := ui.Box(c.Key("composer-ctx-donut-"+blk.ID)).Bind(&loc.donutHandle).Size(132, 132).Shrink(0)
 				_, _, _ = donutBox.PointerPosition()
 				donutBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-					drawAgentStippledDonut(pt, r, t.Dark, p, tones, cats, loc.animSegs, loc.weights, loc.lifts, detectedHover, sweepProgress)
+					drawAgentStippledDonut(pt, r, t.Dark, p, tones, cats, loc.animSegs, loc.weights, loc.lifts, detectedHover, sweepProgress, loc.animFrac, ringCol)
 				})
 				donutBox.Center().Children(func() {
 					dispUsed := int64(math.Round(loc.animUsed))
@@ -2962,7 +3198,12 @@ func (a *app) renderAgentContextRingControl(
 										})
 									})
 								ui.Text(c, cat.label).FontSize(11.5).FontWeight(500).TextColor(labelCol).Grow(1).MinWidth(0).SingleLine()
-								ui.Text(c, formatAgentTokenCount(cat.val)).FontSize(11.5).FontFeatures("tnum").TextColor(valCol).SingleLine()
+								valText := formatAgentTokenCount(cat.val)
+								if used > 0 && !hasBreakdown {
+									valText = "—"
+									valCol = tones.Tertiary
+								}
+								ui.Text(c, valText).FontSize(11.5).FontFeatures("tnum").TextColor(valCol).SingleLine()
 							})
 						}
 					})
@@ -3021,66 +3262,297 @@ func (a *app) renderAgentContextRingControl(
 
 			// Footer bar separated by 1px hairline
 			ui.Box(c).FillWidth().Height(1).Background(tones.CardBorder)
-			footerBg := ui.RGBA(0, 0, 0, 0.16)
-			if !t.Dark {
-				footerBg = tones.CardBg
+			if supportsWireInspector(effEngine) && blk.SessionID != "" {
+				if sv.wireInspectorUI == nil || (!sv.wireInspectorUI.loadedOnce && !sv.wireInspectorUI.loading) {
+					a.fetchCodexWireTrace(blk.SessionID, false)
+				}
 			}
-			compacting := sv.isCompacting()
-			footerRow := ui.Row(c).FillWidth().Background(footerBg).Padding(10, 16).Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween)
-			if sheet {
-				footerRow.Radius(10).Padding(10, 12)
+			a.renderAgentContextFooter(c, t, p, tones, surf, tx, blk, pv, sv, loc, tu, used, cardBg, effEngine, sheet, disableMotion)
+		})
+}
+
+func formatAgentContextCachePct(rate float64) string {
+	pct := rate * 100.0
+	if pct >= 99.95 {
+		return "100%"
+	}
+	if pct > 0 && pct < 0.1 {
+		return "<0.1%"
+	}
+	return fmt.Sprintf("%.1f%%", pct)
+}
+
+func (a *app) renderAgentContextFooter(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, sv *agentSessionView, loc *agentContextPopoverLocal,
+	tu *agentsvc.TokenUsageSnapshot, used int64, cardBg ui.Color,
+	effEngine string, sheet bool, disableMotion bool,
+) {
+	footerBg := ui.RGBA(0, 0, 0, 0.16)
+	if !t.Dark {
+		footerBg = tones.CardBg
+	}
+	compacting := sv.isCompacting()
+
+	var snap agentsvc.CodexWireTraceSnapshot
+	var modelStats []agentsvc.CodexWireModelStats
+	if supportsWireInspector(effEngine) && sv != nil && sv.wireInspectorUI != nil {
+		snap = sv.wireInspectorUI.snapshot
+		modelStats = snap.ModelStats
+	}
+
+	renderCompactAction := func() {
+		if !agentSupportsManualCompaction(effEngine) {
+			ui.Text(c, tx.AgentContextAutoManaged()).FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+			return
+		}
+		compactLabel := tx.AgentCompactAction()
+		if compacting {
+			compactLabel = tx.AgentCompactingAction()
+		}
+		compactBtn := ui.ButtonBase(c.Key("composer-compact-btn-"+blk.ID)).
+			Height(28).Padding(0, 12).Radius(8).Center().Shrink(0).
+			Label(compactLabel).Disabled(compacting)
+		if compacting {
+			compactBtn.Background(tones.CardBg).Border(0.5, tones.CardBorder)
+		} else if compactBtn.Pressed() {
+			compactBtn.Background(p.Accent.Alpha(0.22)).Border(0.5, p.Accent.Alpha(0.45))
+			if !disableMotion {
+				compactBtn.Scale(0.96, 0.96)
 			}
-			footerRow.Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					if compacting {
-						ui.Text(c, tx.AgentCompactingAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-					} else if tu.TotalTokens > 0 {
-						ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tx.AgentContextSessionTotal()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-							ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(tu.TotalTokens))).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
-						})
+		} else if compactBtn.Hovered() {
+			compactBtn.Background(p.Accent.Alpha(0.16)).Border(0.5, p.Accent.Alpha(0.38))
+		} else {
+			compactBtn.Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.28))
+		}
+		compactBtn.Children(func() {
+			fg := p.Accent
+			if compacting {
+				fg = tones.Tertiary
+			}
+			ui.Text(c, compactLabel).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+		})
+		compactBtn.OnClick(func() {
+			pv.contextPopoverOpen = false
+			a.agentCompactSession(blk.SessionID)
+		})
+	}
+
+	// Preserve exact compact footer when no per-model usage/cost rollup is available.
+	if len(modelStats) == 0 {
+		footerRow := ui.Row(c).FillWidth().Background(footerBg).Padding(10, 16).Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween)
+		if sheet {
+			footerRow.Radius(10).Padding(10, 12)
+		}
+		footerRow.Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				if compacting {
+					ui.Text(c, tx.AgentCompactingAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				} else if tu.TotalTokens > 0 {
+					ui.Row(c).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tx.AgentContextSessionTotal()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+						ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(tu.TotalTokens))).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+					})
+					if tu.InputTokens > 0 || tu.CachedInputTokens > 0 || tu.OutputTokens > 0 {
 						ui.Text(c, tx.AgentContextSessionBreakdown(
 							formatAgentTokenCount(tu.InputTokens),
 							formatAgentTokenCount(tu.CachedInputTokens),
 							formatAgentTokenCount(tu.OutputTokens),
 						)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
-					} else {
-						ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 					}
-				})
-
-				compactLabel := tx.AgentCompactAction()
-				if compacting {
-					compactLabel = tx.AgentCompactingAction()
-				}
-				compactBtn := ui.ButtonBase(c.Key("composer-compact-btn-"+blk.ID)).
-					Height(28).Padding(0, 12).Radius(8).Center().Shrink(0).
-					Label(compactLabel).Disabled(compacting)
-				if compacting {
-					compactBtn.Background(tones.CardBg).Border(0.5, tones.CardBorder)
-				} else if compactBtn.Pressed() {
-					compactBtn.Background(p.Accent.Alpha(0.22)).Border(0.5, p.Accent.Alpha(0.45))
-					if !disableMotion {
-						compactBtn.Scale(0.96, 0.96)
-					}
-				} else if compactBtn.Hovered() {
-					compactBtn.Background(p.Accent.Alpha(0.16)).Border(0.5, p.Accent.Alpha(0.38))
 				} else {
-					compactBtn.Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.28))
+					ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 				}
-				compactBtn.Children(func() {
-					fg := p.Accent
-					if compacting {
-						fg = tones.Tertiary
-					}
-					ui.Text(c, compactLabel).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
-				})
-				compactBtn.OnClick(func() {
-					pv.contextPopoverOpen = false
-					a.agentCompactSession(blk.SessionID)
-				})
 			})
+			renderCompactAction()
 		})
+		return
+	}
+
+	var activeModel *agentsvc.CodexWireModelStats
+	if loc.selectedModel != "" {
+		for i := range modelStats {
+			if modelStats[i].Model == loc.selectedModel {
+				activeModel = &modelStats[i]
+				break
+			}
+		}
+		if activeModel == nil {
+			loc.selectedModel = ""
+		}
+	}
+
+	var (
+		scopeCalls      int
+		scopeInput      int64
+		scopeCached     int64
+		scopeOutput     int64
+		scopeTotal      int64
+		scopeCacheRate  float64
+		scopeHasCache   bool
+		scopeCostUSD    float64
+		scopeCostSource string
+	)
+	if activeModel != nil {
+		scopeCalls = activeModel.Calls
+		scopeInput = activeModel.InputTokens
+		scopeCached = activeModel.CachedInputTokens
+		scopeOutput = activeModel.OutputTokens
+		scopeTotal = scopeInput + scopeOutput
+		scopeCacheRate = activeModel.CacheHitRate
+		scopeHasCache = scopeInput > 0
+		scopeCostUSD = activeModel.CostUSD
+		scopeCostSource = activeModel.CostSource
+	} else {
+		scopeCostSource = "unpriced"
+		for _, ms := range modelStats {
+			scopeCalls += ms.Calls
+			scopeInput += ms.InputTokens
+			scopeCached += ms.CachedInputTokens
+			scopeOutput += ms.OutputTokens
+			if ms.CostUSD > 0 || (ms.CostSource != "" && ms.CostSource != "unpriced") {
+				scopeCostSource = "priced"
+			}
+		}
+		scopeTotal = scopeInput + scopeOutput
+		if scopeTotal <= 0 && tu.TotalTokens > 0 {
+			scopeTotal = tu.TotalTokens
+			scopeInput = tu.InputTokens
+			scopeCached = tu.CachedInputTokens
+			scopeOutput = tu.OutputTokens
+		}
+		if scopeInput > 0 {
+			scopeCacheRate = float64(scopeCached) / float64(scopeInput)
+			scopeHasCache = true
+		}
+		scopeCostUSD = snap.TotalCostUSD
+	}
+
+	footerCol := ui.Column(c.Key("composer-ctx-footer-"+blk.ID)).FillWidth().Background(footerBg).Padding(10, 16, 11, 16).Gap(8)
+	if sheet {
+		footerCol.Radius(10).Padding(10, 12)
+	}
+	footerCol.Children(func() {
+		// 1. Model filter pills (only when multiple models ran in this session).
+		if len(modelStats) > 1 {
+			ui.ScrollHorizontal(c.Key("composer-ctx-model-scroll-"+blk.ID)).FillWidth().
+				TrackScroll(&loc.modelFilterScroll).ScrollbarAxes(false, false).
+				Children(func() {
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+						type modelChip struct {
+							id      string
+							label   string
+							tooltip string
+						}
+						chips := make([]modelChip, 0, len(modelStats)+1)
+						chips = append(chips, modelChip{
+							id:      "",
+							label:   tx.AgentContextFilterAll(),
+							tooltip: tx.AgentContextFilterAll(),
+						})
+						for _, ms := range modelStats {
+							short := formatWireModelShort(ms.Model)
+							if short == "" {
+								short = ms.Model
+							}
+							chips = append(chips, modelChip{
+								id:      ms.Model,
+								label:   short,
+								tooltip: ms.Model,
+							})
+						}
+						for _, ch := range chips {
+							chip := ch
+							active := loc.selectedModel == chip.id
+							btn := ui.ButtonBase(c.Key("composer-ctx-model-"+blk.ID+"-"+chip.id)).
+								Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).
+								Label(chip.label).Tooltip(chip.tooltip).AccessSelected(active)
+							fg := tones.Secondary
+							weight := 500
+							if active {
+								fg = p.Text
+								weight = 600
+								if t.Dark {
+									btn.Background(ui.RGBA(255, 255, 255, 0.13)).Border(0.5, ui.RGBA(255, 255, 255, 0.22))
+								} else {
+									btn.Background(cardBg).Border(0.5, p.Text.Alpha(0.14)).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.05))
+								}
+							} else if btn.Pressed() {
+								btn.Background(p.Pressed)
+								fg = p.Text
+							} else if btn.Hovered() {
+								if t.Dark {
+									btn.Background(ui.RGBA(255, 255, 255, 0.055))
+								} else {
+									btn.Background(surf.RowHover)
+								}
+								fg = p.Text
+							}
+							btn.Children(func() {
+								ui.Text(c, chip.label).FontSize(10.5).FontWeight(weight).TextColor(fg).SingleLine()
+							})
+							btn.OnClick(func() {
+								if chip.id != "" && loc.selectedModel == chip.id {
+									loc.selectedModel = ""
+								} else {
+									loc.selectedModel = chip.id
+								}
+								c.Services().Invalidate()
+							})
+						}
+					})
+				})
+		}
+
+		// 2. Compact cumulative summary (tokens + USD cost + calls + inline cumulative cache rate) + compact action button.
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				if compacting {
+					ui.Text(c, tx.AgentCompactingAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				} else if scopeTotal > 0 {
+					scopeTitle := tx.AgentContextSessionTotal()
+					if activeModel != nil {
+						scopeTitle = tx.AgentContextModelTotal()
+					}
+					costStr, priced := formatWireOptionalUSD(scopeCostUSD, scopeCostSource)
+					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, scopeTitle).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine().Shrink(0)
+						ui.Text(c, formatAgentTokenCount(scopeTotal)).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+						ui.Text(c, "·").FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						if priced {
+							ui.Text(c, costStr).FontSize(11.5).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+						} else {
+							ui.Text(c, tx.AgentContextCostUnpriced()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						}
+						if scopeCalls > 0 {
+							ui.Text(c, "·").FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+							ui.Text(c, tx.AgentContextCallsFmt(strconv.Itoa(scopeCalls))).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+						}
+					})
+					if scopeHasCache {
+						cacheCol := wireInspectorCacheColor(scopeCacheRate, p)
+						ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, tx.AgentContextInCachedFmt(
+								formatAgentTokenCount(scopeInput),
+								formatAgentTokenCount(scopeCached),
+							)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
+							ui.Text(c, formatAgentContextCachePct(scopeCacheRate)).FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(cacheCol).SingleLine()
+							ui.Text(c, tx.AgentContextOutFmt(formatAgentTokenCount(scopeOutput))).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
+						})
+					} else {
+						ui.Text(c, tx.AgentContextSessionBreakdown(
+							formatAgentTokenCount(scopeInput),
+							formatAgentTokenCount(scopeCached),
+							formatAgentTokenCount(scopeOutput),
+						)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
+					}
+				} else {
+					ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+				}
+			})
+			renderCompactAction()
+		})
+	})
 }
 
 func (a *app) renderAgentDaemonErrBanner(c *ui.Context, p uiPalette, tx locales.Messages) {

@@ -7,20 +7,21 @@ import (
 const APIRevision = CurrentAPIRevision
 
 type ServerSettings struct {
-	LANEnabled          bool     `json:"lan_enabled"`
-	DirectPort          int      `json:"direct_port,omitempty"`
-	P2PEnabled          bool   `json:"p2p_enabled"`
-	RelayURL            string `json:"relay_url,omitempty"`
-	STUNServers         string `json:"stun_servers,omitempty"`
-	TailscaleEnabled    bool     `json:"tailscale_enabled"`
-	TailscaleMode       string   `json:"tailscale_mode,omitempty"` // "auto" (default), "tsnet", "tailscaled", "off"
-	Serve               bool     `json:"serve"`
-	RestrictAccount     bool     `json:"restrict_account"`
-	AllowTailnetMembers bool     `json:"allow_tailnet_members,omitempty"`
-	Hostname            string   `json:"hostname"`
-	ControlURL          string   `json:"control_url"`
-	AdvertiseTags       string   `json:"advertise_tags,omitempty"`
-	AuthKey             string   `json:"auth_key,omitempty"`
+	LANEnabled          bool   `json:"lan_enabled"`
+	DirectPort          int    `json:"direct_port,omitempty"`
+	P2PEnabled                 bool   `json:"p2p_enabled"`
+	IrohRelayURL               string `json:"iroh_relay_url,omitempty"`
+	IrohDisablePublicDiscovery bool   `json:"iroh_disable_public_discovery,omitempty"`
+	RelayURL                   string `json:"relay_url,omitempty"`
+	TailscaleEnabled    bool   `json:"tailscale_enabled"`
+	TailscaleMode       string `json:"tailscale_mode,omitempty"` // "auto" (default), "tsnet", "tailscaled", "off"
+	Serve               bool   `json:"serve"`
+	RestrictAccount     bool   `json:"restrict_account"`
+	AllowTailnetMembers bool   `json:"allow_tailnet_members,omitempty"`
+	Hostname            string `json:"hostname"`
+	ControlURL          string `json:"control_url"`
+	AdvertiseTags       string `json:"advertise_tags,omitempty"`
+	AuthKey             string `json:"auth_key,omitempty"`
 }
 
 // SmallMTUInterface names an ordinary network link whose MTU cannot carry a
@@ -44,10 +45,11 @@ type NetworkStatus struct {
 	LANAddresses        []string            `json:"lan_addresses,omitempty"`
 	TailscaleAddresses  []string            `json:"tailscale_addresses,omitempty"`
 	P2PEnabled          bool                `json:"p2p_enabled,omitempty"`
-	P2PPort             int                 `json:"p2p_port,omitempty"`
-	NATType             string              `json:"nat_type,omitempty"`
-	PublicAddresses     []string            `json:"public_addresses,omitempty"`
 	P2PAddresses        []string            `json:"p2p_addresses,omitempty"`
+	IrohEndpointID      string              `json:"iroh_endpoint_id,omitempty"`
+	IrohRelayURL        string              `json:"iroh_relay_url,omitempty"`
+	IrohRelayConnected  bool                `json:"iroh_relay_connected,omitempty"`
+	IrohRelayError      string              `json:"iroh_relay_error,omitempty"`
 	RelayState          string              `json:"relay_state,omitempty"`
 	RelayError          string              `json:"relay_error,omitempty"`
 	Address             string              `json:"address,omitempty"`

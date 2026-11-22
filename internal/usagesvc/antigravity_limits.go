@@ -39,14 +39,16 @@ type antigravityCachedToken struct {
 }
 
 type agyTokenCandidate struct {
-	canonicalPath string
-	authMethod    string // "oauth-personal" | "oauth-business"
-	clientID      string
-	clientSecret  string
-	refreshToken  string
-	accessToken   string
-	expiryDateMs  int64
-	projectID     string
+	canonicalPath  string
+	authMethod     string // "oauth-personal" | "oauth-business"
+	clientID       string
+	clientSecret   string
+	refreshToken   string
+	accessToken    string
+	expiryDateMs   int64
+	projectID      string
+	email          string
+	accountKeyHint string
 }
 
 type agyQuotaRaw struct {
@@ -334,13 +336,56 @@ func readAntigravityAuthMethod(tokenPath string) (string, bool) {
 	return "oauth-personal", true
 }
 
-func (s *Service) discoverAntigravityTokens(_ int64) []agyTokenCandidate {
+type antigravityLocalAuthConfig struct {
+	Method            string
+	SignedIn          bool
+	ExplicitLoggedOut bool
+}
+
+func readAntigravityLocalAuthConfig(stateDir string) antigravityLocalAuthConfig {
+	if strings.TrimSpace(stateDir) == "" {
+		return antigravityLocalAuthConfig{}
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Clean(stateDir), "antigravity_auth_config.json"))
+	if err != nil {
+		return antigravityLocalAuthConfig{}
+	}
+	var doc struct {
+		Method            string `json:"method"`
+		SignedIn          bool   `json:"signed_in"`
+		ExplicitLoggedOut bool   `json:"explicit_logged_out"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return antigravityLocalAuthConfig{}
+	}
+	return antigravityLocalAuthConfig{
+		Method:            strings.TrimSpace(doc.Method),
+		SignedIn:          doc.SignedIn,
+		ExplicitLoggedOut: doc.ExplicitLoggedOut,
+	}
+}
+
+func antigravityOAuthMethodSupported(method string) bool {
+	switch strings.TrimSpace(method) {
+	case "oauth-personal", "oauth-business":
+		return true
+	default:
+		return false
+	}
+}
+
+func antigravityKeychainUnavailableMessage() string {
+	return "Antigravity is signed in, but Kong could not read the Agy credential from macOS Keychain. Sign in to Agy again or allow Keychain access."
+}
+
+func (s *Service) discoverAntigravityTokens(ctx context.Context, authCfg antigravityLocalAuthConfig) ([]agyTokenCandidate, string) {
 	envVal := strings.TrimSpace(s.getenv("ANTIGRAVITY_TOKEN_FILE"))
 	if strings.EqualFold(envVal, "none") || strings.EqualFold(envVal, "off") {
-		return nil
+		return nil, ""
 	}
 
 	var rawPaths []string
+	readKeychain := false
 	if envVal != "" {
 		for _, p := range strings.Split(envVal, ",") {
 			if clean := strings.TrimSpace(p); clean != "" {
@@ -348,20 +393,54 @@ func (s *Service) discoverAntigravityTokens(_ int64) []agyTokenCandidate {
 			}
 		}
 	} else if s.stateDir != "" {
-		// Match T3 Code strictly: only read acp_token.json inside Kong's own isolated Antigravity profiles.
-		// Never touch ~/.gemini/oauth_creds.json (gemini-cli) or external IDE/CLI token files.
-		if isAntigravityExplicitlyLoggedOut(s.stateDir) {
-			return nil
+		if authCfg.ExplicitLoggedOut {
+			return nil, ""
 		}
+		// Keep compatibility with Kong's older isolated Antigravity profiles.
 		matches, err := filepath.Glob(filepath.Join(s.stateDir, "providers", "antigravity", "*", "antigravity-acp", "acp_token.json"))
 		if err == nil {
 			sort.Strings(matches)
 			rawPaths = append(rawPaths, matches...)
 		}
+		readKeychain = authCfg.SignedIn && antigravityOAuthMethodSupported(authCfg.Method)
 	}
 
-	seen := make(map[string]bool)
+	seenPaths := make(map[string]bool)
+	seenCredentials := make(map[string]bool)
 	var out []agyTokenCandidate
+	addCandidate := func(cand agyTokenCandidate) {
+		if cand.canonicalPath == "" || seenPaths[cand.canonicalPath] {
+			return
+		}
+		credentialKey := ""
+		if cand.refreshToken != "" {
+			credentialKey = "refresh:" + sha256HexString(cand.refreshToken)
+		} else if cand.accessToken != "" {
+			credentialKey = "access:" + sha256HexString(cand.accessToken)
+		}
+		if credentialKey != "" && seenCredentials[credentialKey] {
+			return
+		}
+		seenPaths[cand.canonicalPath] = true
+		if credentialKey != "" {
+			seenCredentials[credentialKey] = true
+		}
+		out = append(out, cand)
+	}
+
+	keychainIssue := ""
+	if readKeychain {
+		raw, err := s.agyKeychainRead(ctx)
+		if err != nil || strings.TrimSpace(raw) == "" {
+			keychainIssue = antigravityKeychainUnavailableMessage()
+		} else if cand, parseErr := parseAntigravityKeychainCandidate(raw); parseErr != nil {
+			keychainIssue = antigravityKeychainUnavailableMessage()
+		} else {
+			cand.authMethod = authCfg.Method
+			addCandidate(cand)
+		}
+	}
+
 	for _, p := range rawPaths {
 		abs, err := filepath.Abs(p)
 		if err != nil {
@@ -371,10 +450,9 @@ func (s *Service) discoverAntigravityTokens(_ int64) []agyTokenCandidate {
 		if real, err := filepath.EvalSymlinks(abs); err == nil {
 			canon = real
 		}
-		if seen[canon] {
+		if seenPaths[canon] {
 			continue
 		}
-		seen[canon] = true
 
 		authMethod, oauthSupported := readAntigravityAuthMethod(abs)
 		if !oauthSupported {
@@ -399,7 +477,7 @@ func (s *Service) discoverAntigravityTokens(_ int64) []agyTokenCandidate {
 			strings.TrimSpace(doc.RefreshToken) == "" {
 			continue
 		}
-		out = append(out, agyTokenCandidate{
+		addCandidate(agyTokenCandidate{
 			canonicalPath: canon,
 			authMethod:    authMethod,
 			clientID:      strings.TrimSpace(doc.ClientID),
@@ -408,7 +486,10 @@ func (s *Service) discoverAntigravityTokens(_ int64) []agyTokenCandidate {
 			projectID:     strings.TrimSpace(doc.ProjectID),
 		})
 	}
-	return out
+	if len(out) == 0 && readKeychain {
+		return nil, keychainIssue
+	}
+	return out, ""
 }
 
 func (s *Service) antigravityHTTPClient() *http.Client {
@@ -449,26 +530,11 @@ func (s *Service) doAgyJSON(ctx context.Context, method, rawURL string, headers 
 	return io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 }
 
-func isAntigravityExplicitlyLoggedOut(stateDir string) bool {
-	if strings.TrimSpace(stateDir) == "" {
-		return false
-	}
-	raw, err := os.ReadFile(filepath.Join(filepath.Clean(stateDir), "antigravity_auth_config.json"))
-	if err != nil {
-		return false
-	}
-	var doc struct {
-		ExplicitLoggedOut bool `json:"explicit_logged_out"`
-	}
-	return json.Unmarshal(raw, &doc) == nil && doc.ExplicitLoggedOut
-}
-
 func (s *Service) probeAntigravityLimits(ctx context.Context, refresh bool) []ProviderAccountLimits {
 	now := s.now().UTC()
-	nowMs := now.UnixMilli()
+	authCfg := readAntigravityLocalAuthConfig(s.stateDir)
 
-	cands := s.discoverAntigravityTokens(nowMs)
-	if len(cands) == 0 {
+	if authCfg.ExplicitLoggedOut {
 		s.mu.Lock()
 		s.agyLastLimits = nil
 		s.agyLimitsAt = time.Time{}
@@ -478,7 +544,12 @@ func (s *Service) probeAntigravityLimits(ctx context.Context, refresh bool) []Pr
 	}
 
 	s.mu.Lock()
-	if !refresh && !s.agyLimitsAt.IsZero() && now.Sub(s.agyLimitsAt) < agyLimitsCacheTTL && len(s.agyLastLimits) > 0 {
+	if !refresh &&
+		authCfg.SignedIn &&
+		antigravityOAuthMethodSupported(authCfg.Method) &&
+		!s.agyLimitsAt.IsZero() &&
+		now.Sub(s.agyLimitsAt) < agyLimitsCacheTTL &&
+		len(s.agyLastLimits) > 0 {
 		cp := append([]ProviderAccountLimits(nil), s.agyLastLimits...)
 		s.mu.Unlock()
 		return cp
@@ -486,6 +557,27 @@ func (s *Service) probeAntigravityLimits(ctx context.Context, refresh bool) []Pr
 	oauthBase := s.agyOAuthURL
 	customEndpoints := append([]string(nil), s.agyAPIEndpoints...)
 	s.mu.Unlock()
+
+	cands, authIssue := s.discoverAntigravityTokens(ctx, authCfg)
+	if len(cands) == 0 {
+		s.mu.Lock()
+		s.agyLastLimits = nil
+		s.agyLimitsAt = time.Time{}
+		clear(s.agyTokenCache)
+		s.mu.Unlock()
+		if authIssue != "" {
+			return []ProviderAccountLimits{{
+				Driver:            ProviderAntigravity,
+				AccountKey:        sha256HexString("antigravity-auth-unavailable\x00" + authCfg.Method),
+				AuthMode:          authCfg.Method,
+				PlanType:          authCfg.Method,
+				CheckedAt:         now.Format(time.RFC3339),
+				UnavailableReason: "authUnavailable",
+				Message:           authIssue,
+			}}
+		}
+		return nil
+	}
 
 	results := make([]ProviderAccountLimits, len(cands))
 	var wg sync.WaitGroup
@@ -559,6 +651,17 @@ func (s *Service) probeSingleAntigravityAccount(
 	if cand.clientID == "" {
 		fp = sha256HexString("oauth-creds\x00" + cand.refreshToken + "\x00" + cand.accessToken)
 	}
+	base := ProviderAccountLimits{
+		Driver:     ProviderAntigravity,
+		AccountKey: fp,
+		Email:      cand.email,
+		AuthMode:   cand.authMethod,
+		PlanType:   cand.authMethod,
+		CheckedAt:  checkedAt,
+	}
+	if cand.accountKeyHint != "" {
+		base.AccountKey = cand.accountKeyHint
+	}
 
 	tokenEndpoint := agyDefaultOAuthBase + "/token"
 	userInfoEndpoint := agyDefaultUserInfoURL
@@ -569,18 +672,24 @@ func (s *Service) probeSingleAntigravityAccount(
 	}
 
 	var accessToken, accountKey, email string
+	loadedFromCache := false
 	s.mu.Lock()
 	cached := s.agyTokenCache[cand.canonicalPath]
 	if cached != nil && cached.Fingerprint == fp && cached.ExpiresAtMs > nowMs+agyAccessTokenMarginMs {
 		accessToken = cached.AccessToken
 		accountKey = cached.AccountKey
 		email = cached.Email
+		loadedFromCache = true
 	}
 	s.mu.Unlock()
 
-	if accessToken == "" {
+	if !loadedFromCache {
+		if cand.accessToken != "" && (cand.expiryDateMs == 0 || cand.expiryDateMs > nowMs+agyAccessTokenMarginMs) {
+			accessToken = cand.accessToken
+		}
+
 		var expiresAtMs int64
-		if cand.clientID != "" && cand.clientSecret != "" && cand.refreshToken != "" {
+		if accessToken == "" && cand.clientID != "" && cand.clientSecret != "" && cand.refreshToken != "" {
 			form := url.Values{
 				"client_id":     {cand.clientID},
 				"client_secret": {cand.clientSecret},
@@ -591,30 +700,18 @@ func (s *Service) probeSingleAntigravityAccount(
 				"Content-Type": "application/x-www-form-urlencoded",
 			}, []byte(form.Encode()))
 			if err != nil {
-				return ProviderAccountLimits{
-					Driver:            ProviderAntigravity,
-					AccountKey:        fp,
-					AuthMode:          cand.authMethod,
-					PlanType:          cand.authMethod,
-					CheckedAt:         checkedAt,
-					UnavailableReason: "probeFailed",
-					Message:           "Could not read Antigravity limits.",
-				}
+				base.UnavailableReason = "probeFailed"
+				base.Message = "Could not refresh the Antigravity access token."
+				return base
 			}
 			var tokResp struct {
 				AccessToken string  `json:"access_token"`
 				ExpiresIn   float64 `json:"expires_in"`
 			}
 			if err := json.Unmarshal(rawTok, &tokResp); err != nil || tokResp.AccessToken == "" || tokResp.ExpiresIn <= 0 {
-				return ProviderAccountLimits{
-					Driver:            ProviderAntigravity,
-					AccountKey:        fp,
-					AuthMode:          cand.authMethod,
-					PlanType:          cand.authMethod,
-					CheckedAt:         checkedAt,
-					UnavailableReason: "probeFailed",
-					Message:           "Could not decode Antigravity access token.",
-				}
+				base.UnavailableReason = "probeFailed"
+				base.Message = "Could not decode the Antigravity access token."
+				return base
 			}
 			accessToken = tokResp.AccessToken
 			expiresAtMs = nowMs + int64(tokResp.ExpiresIn*1000.0)
@@ -622,8 +719,14 @@ func (s *Service) probeSingleAntigravityAccount(
 			accessToken = cand.accessToken
 			expiresAtMs = cand.expiryDateMs
 		}
+		if accessToken == "" {
+			base.UnavailableReason = "authUnavailable"
+			base.Message = "Antigravity is signed in, but its access token is unavailable."
+			return base
+		}
 
-		accountKey = fp
+		accountKey = firstNonEmptyTrimmed(cand.accountKeyHint, fp)
+		email = cand.email
 		if rawUI, err := s.doAgyJSON(ctx, http.MethodGet, userInfoEndpoint, map[string]string{
 			"Authorization": "Bearer " + accessToken,
 		}, nil); err == nil {
@@ -638,6 +741,8 @@ func (s *Service) probeSingleAntigravityAccount(
 				email = strings.TrimSpace(uiDoc.Email)
 			}
 		}
+		base.AccountKey = accountKey
+		base.Email = email
 
 		s.mu.Lock()
 		s.agyTokenCache[cand.canonicalPath] = &antigravityCachedToken{
@@ -648,6 +753,12 @@ func (s *Service) probeSingleAntigravityAccount(
 			ExpiresAtMs: expiresAtMs,
 		}
 		s.mu.Unlock()
+	}
+	if accountKey == "" {
+		accountKey = firstNonEmptyTrimmed(cand.accountKeyHint, fp)
+	}
+	if email == "" {
+		email = cand.email
 	}
 
 	endpoints := customEndpoints

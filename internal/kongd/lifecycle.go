@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -158,6 +160,7 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 	if err := os.MkdirAll(resolved.ServerDir(), 0700); err != nil {
 		return StartResult{}, err
 	}
+	resolved.OwnerBundleID = resolveOwnerBundleID(resolved.OwnerBundleID)
 	expectedHID := existingHostID(resolved.StateDir)
 
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 500*time.Millisecond)
@@ -204,12 +207,35 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 	if exePath == "" {
 		return StartResult{}, errors.New("server executable path is empty")
 	}
+	var activation *helperActivationPlan
 	if resolved.StageBin {
 		staged, stageErr := stageServerHelperBundle(resolved, exePath)
 		if stageErr != nil {
-			return StartResult{}, fmt.Errorf("stage server helper: %w", stageErr)
+			// A broken update must not take the endpoint down. The version
+			// this endpoint committed last keeps serving until a candidate
+			// passes staging and the trial start.
+			fallback := activatedHelperExe(resolved)
+			if fallback == "" {
+				return StartResult{}, fmt.Errorf("stage server helper: %w", stageErr)
+			}
+			fmt.Fprintf(os.Stderr, "stage server helper failed, keeping the activated version: %v\n", stageErr)
+			staged = fallback
 		}
 		exePath = staged
+		// Per-endpoint activation: the fixed real <ServerDir>/Kong Server.app
+		// bundle is what macOS Local Network Privacy and TCC anchor on, so a
+		// version change is atomically swapped in, trial-started from that
+		// fixed path, and only committed after it proves healthy.
+		if runtime.GOOS == "darwin" {
+			if tag, ok := helperTagFromExePath(staged); ok {
+				plan, aErr := prepareHelperActivation(ctx, resolved, tag)
+				if aErr != nil {
+					return StartResult{}, aErr
+				}
+				activation = plan
+				exePath = plan.StableExe
+			}
+		}
 	}
 
 	readyFIFO := resolved.ReadyFIFOPath()
@@ -242,80 +268,111 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 		EnvSocketPath: resolved.SocketPath,
 		EnvServer:     resolved.Endpoint,
 	}
-	if ghosttyVT := strings.TrimSpace(os.Getenv("MYGO_GHOSTTY_VT")); ghosttyVT != "" {
-		envVars["MYGO_GHOSTTY_VT"] = ghosttyVT
-	} else if filepath.Base(exePath) == "kong" {
-		libName := "libghostty-vt.so"
-		if runtime.GOOS == "darwin" {
-			libName = "libghostty-vt.dylib"
-		}
-		realExe := exePath
-		if r, rErr := filepath.EvalSymlinks(exePath); rErr == nil {
-			realExe = r
-		}
-		for _, base := range []string{filepath.Dir(filepath.Dir(realExe)), filepath.Dir(filepath.Dir(exePath))} {
-			for _, sub := range []string{"Resources", "lib"} {
-				cand := filepath.Join(base, sub, libName)
-				if isRegularFile(cand) {
-					envVars["MYGO_GHOSTTY_VT"] = cand
-					break
-				}
-			}
-			if envVars["MYGO_GHOSTTY_VT"] != "" {
-				break
-			}
+	if runtime.GOOS == "darwin" && strings.Contains(exePath, serverHelperAppName) && hasGraphicalConsole() {
+		// The trusted helper owns the menu-bar stop entry and the permission
+		// guides, so it always runs with the hidden UI loop.
+		args = append(args, "--ui")
+		// Permission guides must point at the per-endpoint stable app, not at
+		// the immutable version directory TCC has never seen.
+		envVars[EnvServerAppPath] = resolved.StableHelperAppPath()
+	}
+	if filepath.Base(exePath) == "kong" {
+		for name, value := range nativeServerEnv(exePath) {
+			envVars[name] = value
 		}
 	}
 
 	rotateServerLog(resolved.LogPath())
 
+	var associatedBundleIdentifiers []string
+	if runtime.GOOS == "darwin" && strings.Contains(exePath, serverHelperAppName) {
+		// macOS local-network privacy needs the bundle that owns a legacy
+		// launchd agent so it can record one authorization for the whole app.
+		associatedBundleIdentifiers = resolved.associatedBundleIdentifiers()
+	}
 	job := launchdJob{
-		Label:                launchdJobLabel(resolved.Endpoint),
-		ProgramArguments:     args,
-		WorkingDirectory:     resolved.StateDir,
-		StandardOutPath:      resolved.LogPath(),
-		StandardErrorPath:    resolved.LogPath(),
-		EnvironmentVariables: envVars,
-		KeepAlive:            resolved.KeepAlive,
+		Label:                       launchdJobLabel(resolved.Endpoint),
+		ProgramArguments:            args,
+		AssociatedBundleIdentifiers: associatedBundleIdentifiers,
+		WorkingDirectory:            resolved.StateDir,
+		StandardOutPath:             resolved.LogPath(),
+		StandardErrorPath:           resolved.LogPath(),
+		EnvironmentVariables:        envVars,
+		KeepAlive:                   resolved.KeepAlive,
 	}
 
 	useSetsid := strings.EqualFold(resolved.DetachMode, "setsid") || runtime.GOOS != "darwin"
 	if useSetsid {
 		if err := detachSpawn(job); err != nil {
-			return StartResult{}, fmt.Errorf("spawn detached server: %w", err)
+			spawnErr := fmt.Errorf("spawn detached server: %w", err)
+			if activation != nil {
+				return StartResult{}, activation.Rollback(spawnErr)
+			}
+			return StartResult{}, spawnErr
 		}
 	} else {
 		if err := launchctlBootstrap(ctx, job, resolved.ServerDir()); err != nil {
+			if activation != nil {
+				return StartResult{}, activation.Rollback(err)
+			}
 			return StartResult{}, err
 		}
 	}
 
-	waitCtx, cancelWait := context.WithTimeout(ctx, 8*time.Second)
+	// A first start on a busy machine can load a large agent store and many
+	// sessions before the socket answers. Keep this above the app's connect
+	// deadline instead of rolling a healthy candidate back early.
+	waitCtx, cancelWait := context.WithTimeout(ctx, 20*time.Second)
 	defer cancelWait()
 
 	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
 
+	var ready *ServerStatus
 	for {
+		if ready != nil {
+			break
+		}
 		select {
 		case <-waitCtx.Done():
+			if activation != nil {
+				return StartResult{}, activation.Rollback(fmt.Errorf("timed out waiting for kong server at %s: %w", resolved.SocketPath, waitCtx.Err()))
+			}
 			return StartResult{}, fmt.Errorf("timed out waiting for kong server at %s: %w", resolved.SocketPath, waitCtx.Err())
 		case <-readyCh:
 			pCtx, pCancel := context.WithTimeout(waitCtx, time.Second)
 			st, err := ProbeStatus(pCtx, resolved.SocketPath)
 			pCancel()
 			if err == nil && st.Running {
-				return StartResult{Started: true, Adopted: false, Status: st}, nil
+				ready = &st
 			}
 		case <-ticker.C:
 			pCtx, pCancel := context.WithTimeout(waitCtx, 300*time.Millisecond)
 			st, err := ProbeStatus(pCtx, resolved.SocketPath)
 			pCancel()
 			if err == nil && st.Running {
-				return StartResult{Started: true, Adopted: false, Status: st}, nil
+				ready = &st
 			}
 		}
 	}
+
+	// The candidate is only committed once the permanent KeepAlive instance —
+	// not just the trial — proves it loaded the native desktop backend. A
+	// failure here restores the previous version instead of leaving the
+	// endpoint on an unverified build.
+	if activation != nil {
+		verifyCtx, cancelVerify := context.WithTimeout(ctx, 8*time.Second)
+		verifyErr := activation.Verify(verifyCtx)
+		cancelVerify()
+		if verifyErr != nil {
+			return StartResult{}, activation.Rollback(verifyErr)
+		}
+		if err := activation.Commit(); err != nil {
+			return StartResult{}, activation.Rollback(err)
+		}
+	}
+	go sweepHelperVersions(resolved.StateDir)
+	return StartResult{Started: true, Adopted: false, Status: *ready}, nil
 }
 
 func waitReadyFIFO(path string, readyCh chan<- struct{}) {
@@ -412,14 +469,21 @@ func Stop(ctx context.Context, cfg Config, opts StopOptions) error {
 	return nil
 }
 
-const helperAppInfoPlist = `<?xml version="1.0" encoding="UTF-8"?>
+func helperAppInfoPlistFor(bundleID string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>kong</string>
 	<key>CFBundleIdentifier</key>
-	<string>` + ServerBundleID + `</string>
+	<string>` + bundleID + `</string>
 	<key>CFBundleName</key>
 	<string>Kong Server</string>
 	<key>CFBundleDisplayName</key>
@@ -432,8 +496,92 @@ const helperAppInfoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 	<string>` + Version + `</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Kong finds your own Macs on the local network to share terminals, files and the desktop.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_kong._tcp</string>
+	</array>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
 	<key>LSUIElement</key>
 	<true/>
 </dict>
 </plist>
 `
+}
+
+var helperAppInfoPlist = helperAppInfoPlistFor(ServerBundleID)
+
+// hasGraphicalConsole reports whether the current user owns the macOS console.
+// A remote or headless helper must not create an AppKit event loop.
+func hasGraphicalConsole() bool {
+	out, err := exec.Command("/usr/bin/stat", "-f", "%Su", "/dev/console").Output()
+	if err != nil {
+		return false
+	}
+	owner := strings.TrimSpace(string(out))
+	if owner == "" || owner == "root" {
+		return false
+	}
+	if u, uerr := user.Current(); uerr == nil && u.Username != "" {
+		return u.Username == owner
+	}
+	return owner == strings.TrimSpace(os.Getenv("USER"))
+}
+
+// nativeServerEnv pins the native libraries a Kong server executable must
+// load to the bundle it was started from. A trial launch and the real launch
+// share this so an upgrade is tested with the same libraries it will run with.
+func nativeServerEnv(exePath string) map[string]string {
+	env := map[string]string{}
+	realExe := exePath
+	if r, err := filepath.EvalSymlinks(exePath); err == nil {
+		realExe = r
+	}
+	for _, native := range []struct {
+		envName string
+		libName string
+		subdirs []string
+	}{
+		{envName: "MYGO_NATIVE_HOSTCAP", libName: "libHostcap.dylib", subdirs: []string{"Frameworks"}},
+		{envName: "MYGO_NATIVE_APPLECLOUD", libName: "libApplecloud.dylib", subdirs: []string{"Frameworks"}},
+		{envName: "MYGO_NATIVE_IROHP2P", libName: "libIrohp2p.dylib", subdirs: []string{"Resources", "Frameworks"}},
+	} {
+		for _, base := range []string{filepath.Dir(filepath.Dir(realExe)), filepath.Dir(filepath.Dir(exePath))} {
+			found := false
+			for _, sub := range native.subdirs {
+				cand := filepath.Join(base, sub, native.libName)
+				if isRegularFile(cand) {
+					env[native.envName] = cand
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
+		}
+	}
+	if ghosttyVT := strings.TrimSpace(os.Getenv("MYGO_GHOSTTY_VT")); ghosttyVT != "" {
+		env["MYGO_GHOSTTY_VT"] = ghosttyVT
+		return env
+	}
+	libName := "libghostty-vt.so"
+	if runtime.GOOS == "darwin" {
+		libName = "libghostty-vt.dylib"
+	}
+	for _, base := range []string{filepath.Dir(filepath.Dir(realExe)), filepath.Dir(filepath.Dir(exePath))} {
+		for _, sub := range []string{"Resources", "lib"} {
+			cand := filepath.Join(base, sub, libName)
+			if isRegularFile(cand) {
+				env["MYGO_GHOSTTY_VT"] = cand
+				break
+			}
+		}
+		if env["MYGO_GHOSTTY_VT"] != "" {
+			break
+		}
+	}
+	return env
+}

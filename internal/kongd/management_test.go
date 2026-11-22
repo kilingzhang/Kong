@@ -20,15 +20,21 @@ type fakeTailnet struct {
 	denied         bool
 	ownerPrincipal *Principal
 	applied        ServerSettings
+	discoverPeers  func(context.Context) ([]DiscoveredHost, error)
 }
 
-func (f *fakeTailnet) Apply(_ context.Context, v ServerSettings) error  { f.applied = v; return nil }
-func (*fakeTailnet) Login(context.Context) (string, error)              { return "https://login.example/auth", nil }
-func (*fakeTailnet) Logout(context.Context) error                       { return nil }
-func (*fakeTailnet) Rename(_ context.Context, _ string) error           { return nil }
-func (*fakeTailnet) Close()                                             {}
-func (*fakeTailnet) DiscoverPeers(context.Context) ([]DiscoveredHost, error) { return nil, nil }
-func (*fakeTailnet) RefreshAddresses() error                                 { return nil }
+func (f *fakeTailnet) Apply(_ context.Context, v ServerSettings) error { f.applied = v; return nil }
+func (*fakeTailnet) Login(context.Context) (string, error)             { return "https://login.example/auth", nil }
+func (*fakeTailnet) Logout(context.Context) error                      { return nil }
+func (*fakeTailnet) Rename(_ context.Context, _ string) error          { return nil }
+func (*fakeTailnet) Close()                                            {}
+func (f *fakeTailnet) DiscoverPeers(ctx context.Context) ([]DiscoveredHost, error) {
+	if f.discoverPeers != nil {
+		return f.discoverPeers(ctx)
+	}
+	return nil, nil
+}
+func (*fakeTailnet) RefreshAddresses() error { return nil }
 func (f *fakeTailnet) Authorize(context.Context, string) (Principal, error) {
 	if f.denied {
 		return Principal{}, errors.New("denied")

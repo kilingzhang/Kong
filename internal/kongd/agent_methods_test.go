@@ -274,6 +274,7 @@ func TestAgentWebSocketSubscriptionIsolationAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(stateDir, "claude-config"))
 
 	repoDir := filepath.Join(stateDir, "project")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
@@ -710,6 +711,7 @@ func TestAgentM2WebSocketRPCs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(stateDir) })
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(stateDir, "claude-config"))
 
 	repoDir := filepath.Join(stateDir, "project")
 	if err := os.MkdirAll(repoDir, 0o755); err != nil {
@@ -1749,6 +1751,127 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 	if gotExp == 0 {
 		t.Fatal("expected codex_experimental_changed broadcast")
 	}
+}
+
+func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	stateDir := t.TempDir()
+	resolved, err := ResolveConfig(Config{StateDir: stateDir, SocketPath: filepath.Join(stateDir, "exp-guard.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.agent.Close() })
+	t.Cleanup(func() { _ = server.terms.Close() })
+	runCtx, stopRun := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.Run(runCtx) }()
+	t.Cleanup(func() {
+		stopRun()
+		<-errCh
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, statErr := os.Stat(resolved.SocketPath); statErr == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	var (
+		mu     sync.Mutex
+		events int
+	)
+	cl, _, err := Connect(ctx, ClientOptions{
+		Config:      resolved,
+		ClientLabel: "exp-guard-test",
+		AutoStart:   false,
+		OnEvent: func(ev SequencedEvent) {
+			if ev.Type == "agent_experimental_changed" {
+				mu.Lock()
+				events++
+				mu.Unlock()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer cl.Close(ctx)
+
+	uid := os.Getuid()
+	local := &controlConn{principal: Principal{Kind: "peer", Transport: "unix", UID: &uid}}
+	remote := &controlConn{principal: Principal{Kind: "paired_bearer", Transport: "tsnet"}}
+	configure := func(cc *controlConn, enabled bool) (agentsvc.ExperimentalState, *APIError) {
+		t.Helper()
+		payload, err := json.Marshal(agentsvc.ExperimentalConfig{PromptSuggestions: enabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, apiErr := server.dispatchAgentMethod(ctx, cc, "agent.experimental.configure", payload)
+		if apiErr != nil {
+			return agentsvc.ExperimentalState{}, apiErr
+		}
+		var st agentsvc.ExperimentalState
+		if err := json.Unmarshal(raw, &st); err != nil {
+			t.Fatalf("decode configure response: %v", err)
+		}
+		return st, nil
+	}
+	eventCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return events
+	}
+
+	if _, apiErr := configure(remote, true); apiErr == nil || apiErr.Code != ErrCodeRefused || apiErr.Status != 403 {
+		t.Fatalf("expected remote configure to be refused with 403, got %+v", apiErr)
+	}
+	if server.agent.ExperimentalStatus().Config.PromptSuggestions {
+		t.Fatal("remote configure must not mutate local experimental config")
+	}
+	time.Sleep(150 * time.Millisecond)
+	if got := eventCount(); got != 0 {
+		t.Fatalf("remote configure must not broadcast, saw %d events", got)
+	}
+
+	st, apiErr := configure(local, true)
+	if apiErr != nil {
+		t.Fatalf("local configure: %v", apiErr)
+	}
+	if !st.Config.PromptSuggestions {
+		t.Fatal("expected local configure to enable prompt suggestions")
+	}
+	waitFor := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if eventCount() >= want {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("expected at least %d agent_experimental_changed events, saw %d", want, eventCount())
+	}
+	waitFor(1)
+
+	if _, apiErr := configure(local, true); apiErr != nil {
+		t.Fatalf("repeat local configure: %v", apiErr)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if got := eventCount(); got != 1 {
+		t.Fatalf("unchanged config must not re-broadcast, saw %d events", got)
+	}
+
+	if st, apiErr := configure(local, false); apiErr != nil || st.Config.PromptSuggestions {
+		t.Fatalf("expected local disable to succeed, st=%+v err=%+v", st, apiErr)
+	}
+	waitFor(2)
 }
 
 func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {

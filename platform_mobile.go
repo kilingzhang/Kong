@@ -150,6 +150,12 @@ func (a *app) renderPlatformSettings(c *ui.Context, p uiPalette) {
 	a.renderInWindowSettings(c, p)
 }
 
+func (*app) openRemoteDesktopWindow() bool          { return false }
+func (*app) closeRemoteDesktopWindow()              {}
+func (*app) toggleRemoteDesktopFullScreen()         {}
+func (*app) isRemoteDesktopFullScreen() bool        { return false }
+func (*app) resizeRemoteDesktopWindowToAspect(int, int) {}
+
 func (a *app) bindPlatformAttachmentPicker(btn ui.Element, blockID string) {
 	tx := a.msg()
 	btn.Menu(func(menu *ui.Menu) {

@@ -8,16 +8,21 @@ type HostCard struct {
 	Label          string   `json:"label"`
 	Endpoints      []string `json:"endpoints"`
 	TLSFingerprint string   `json:"tls_fingerprint,omitempty"`
+	IrohRelayURL   string   `json:"iroh_relay_url,omitempty"`
 }
 
 // PairingBundle is the compact JSON payload carried inside a kong://pair?b=... code.
 type PairingBundle struct {
-	Version   int      `json:"v"`
-	HostID    string   `json:"hid,omitempty"`
-	Label     string   `json:"lbl"`
-	Endpoints []string `json:"eps"`
-	TLSFP     string   `json:"fp,omitempty"`
-	Token     string   `json:"tok"`
+	Version      int      `json:"v"`
+	HostID       string   `json:"hid,omitempty"`
+	Label        string   `json:"lbl"`
+	Endpoints    []string `json:"eps"`
+	TLSFP        string   `json:"fp,omitempty"`
+	IrohRelayURL string   `json:"ir,omitempty"`
+	Token        string   `json:"tok"`
+	// Purpose marks a desktop-device invitation. Empty means a general
+	// connectivity pairing that grants no host capabilities.
+	Purpose string `json:"pur,omitempty"`
 }
 
 // PairingInfo describes an active short-lived pairing session (QR/deep-link bundle and 6-digit PIN).
@@ -26,26 +31,46 @@ type PairingInfo struct {
 	PIN       string        `json:"pin"`
 	Bundle    PairingBundle `json:"bundle"`
 	ExpiresAt time.Time     `json:"expires_at"`
+	Purpose   string        `json:"purpose,omitempty"`
 }
 
 // PairExchangeResult is returned by POST /api/pair/exchange on successful pairing.
 type PairExchangeResult struct {
 	Token string   `json:"token"`
 	Host  HostCard `json:"host"`
+	// DesktopDeviceID is set only for a desktop-purpose exchange.
+	DesktopDeviceID string `json:"desktop_device_id,omitempty"`
 }
 
 // HostsPairInput pairs with a remote Kong host using either a pairing code/bundle or an endpoint + 6-digit PIN.
 type HostsPairInput struct {
-	Code           string `json:"code,omitempty"`
-	Endpoint       string `json:"endpoint,omitempty"`
-	TLSFingerprint string `json:"tls_fingerprint,omitempty"`
-	PIN            string `json:"pin,omitempty"`
-	Label          string `json:"label,omitempty"`
+	Code                string   `json:"code,omitempty"`
+	Endpoint            string   `json:"endpoint,omitempty"`
+	TLSFingerprint      string   `json:"tls_fingerprint,omitempty"`
+	PIN                 string   `json:"pin,omitempty"`
+	Label               string   `json:"label,omitempty"`
+	HostID              string   `json:"host_id,omitempty"`
+	Source              string   `json:"source,omitempty"`
+	TransportSelections []string `json:"transport_selections,omitempty"`
+	RegistryManaged     bool     `json:"registry_managed,omitempty"`
 }
+
+// Pairing purposes. Paired devices share one unified identity and gain
+// screen view / desktop control only when enabled on the Mac host.
+const (
+	HostCapPurposeGeneral = "general"
+	HostCapPurposeICloud  = "icloud"
+)
 
 // PairedClientSummary describes a paired client credential stored on the server.
 type PairedClientSummary struct {
-	ID        string    `json:"id"`
-	Label     string    `json:"label"`
-	CreatedAt time.Time `json:"created_at"`
+	ID                 string    `json:"id"`
+	Label              string    `json:"label"`
+	CreatedAt          time.Time `json:"created_at"`
+	Purpose            string    `json:"purpose,omitempty"`
+	DesktopDeviceID    string    `json:"desktop_device_id,omitempty"`
+	ICloudPeerID       string    `json:"icloud_peer_id,omitempty"`
+	HostScreenView     bool      `json:"host_screen_view"`
+	HostDesktopControl bool      `json:"host_desktop_control"`
+	AuthzVersion       int       `json:"authz_version,omitempty"`
 }

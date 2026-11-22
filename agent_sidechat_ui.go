@@ -173,125 +173,9 @@ func (a *app) renderAgentSideChatHeader(
 	})
 }
 
-// renderCodexSideChatRow lists a parent's side chats and subagents above its
-// composer so closed companion panes stay reachable in one click.
-func (a *app) renderAgentSideChatRow(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
-	chats := a.agentSideChatsFor(sess.ID)
-	subs := a.agentSubagentsFor(sess.ID)
-	if len(chats) == 0 && len(subs) == 0 {
-		return
-	}
-	wl := a.ensureLayout()
-	row := ui.Row(c.Key("sidechat-row-"+blk.ID)).FillWidth().Shrink(0).
-		Padding(0, 12).Gap(6).GapY(4).AlignItems(ui.Center).Wrap()
-	row.Children(func() {
-		if len(chats) > 0 {
-			ui.Text(c, tx.AgentSideChatRowLabel()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-		for _, chat := range chats {
-			chat := chat
-			label := strings.TrimSpace(chat.Title)
-			if label == "" {
-				if chat.IsRetainedSideChat() {
-					label = tx.AgentSideChatBranch()
-				} else {
-					label = tx.AgentSideChatFleeting()
-				}
-			}
-			pane := wl.Blocks[a.agentSideChatBlockFor(chat.ID)]
-			active := pane != nil && pane.SessionID == chat.ID
-			chip := ui.ButtonBase(c.Key("sidechat-chip-"+blk.ID+"-"+chat.ID)).
-				Height(22).Padding(0, 8).Radius(11).Gap(5).AlignItems(ui.Center).
-				Label(label).Tooltip(label)
-			if chip.Hovered() {
-				chip.Background(p.Hover)
-			} else if active {
-				chip.Background(p.Accent.Alpha(0.10))
-			} else {
-				chip.Background(tones.CardBg)
-			}
-			if active {
-				chip.Current(ui.CurrentItem).Border(0.75, p.Accent.Alpha(0.38))
-			} else {
-				chip.Border(0.5, tones.CardBorder)
-			}
-			chip.Children(func() {
-				if need := a.agentSideChatAttentionKind(chat); need != "" {
-					dotColor := p.Info
-					if need == "approval" {
-						dotColor = p.Warning
-					}
-					ui.Box(c.Key("sidechat-dot-"+chat.ID)).Size(5, 5).Radius(2.5).
-						Background(dotColor).Shrink(0)
-				}
-				if chat.IsRetainedSideChat() {
-					agentForkIcon.standardView(c, tones.Tertiary).Shrink(0)
-				}
-				ui.Text(c, label).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-			})
-			chip.OnClick(func() {
-				a.agentOpenSideChatPane(chat.ID, blk.ID)
-				c.Services().Invalidate()
-			})
-		}
-		add := ui.ButtonBase(c.Key("sidechat-add-"+blk.ID)).
-			Size(24, 22).Radius(11).Center().Shrink(0).Label(tx.AgentSideChatNew()).
-			Tooltip(tx.AgentSideChatNewHint())
-		if add.Hovered() {
-			add.Background(p.Hover)
-		}
-		add.Children(func() {
-			newTabIcon.standardView(c, tones.Tertiary)
-		})
-			add.OnClick(func() {
-				a.agentStartSideChat(blk.ID, "")
-				c.Services().Invalidate()
-			})
-		}
-		if len(subs) > 0 {
-			ui.Text(c, tx.AgentSubagentRowLabel()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-			for _, sub := range subs {
-				sub := sub
-				subPath, subRole, subSt := "", "", ""
-				if sub.ProviderSubagent != nil {
-					subPath = sub.ProviderSubagent.AgentPath
-					subRole = sub.ProviderSubagent.Role
-					subSt = sub.ProviderSubagent.Status
-				}
-				label := agentsvc.FormatSubagentDisplayTitle(subPath, subRole, sub.Title, sub.ActiveNativeThreadID())
-				pane := wl.Blocks[a.agentSideChatBlockFor(sub.ID)]
-				active := pane != nil && pane.SessionID == sub.ID
-				subStatus := firstNonEmptyString(subSt, agentsvc.SubagentStatusCompleted)
-				chip := ui.ButtonBase(c.Key("subagent-chip-"+blk.ID+"-"+sub.ID)).
-					Height(22).Padding(0, 8).Radius(11).Gap(5).AlignItems(ui.Center).
-					Label(label).Tooltip(tx.AgentSubagentOpenHint() + " · " + agentSubagentStatusLabel(tx, subStatus))
-				if chip.Hovered() {
-					chip.Background(p.Hover)
-				} else if active {
-					chip.Background(p.Accent.Alpha(0.10))
-				} else {
-					chip.Background(tones.CardBg)
-				}
-				if active {
-					chip.Current(ui.CurrentItem).Border(0.75, p.Accent.Alpha(0.38))
-				} else {
-					chip.Border(0.5, tones.CardBorder)
-				}
-				chip.Children(func() {
-					ui.Box(c.Key("subagent-dot-"+sub.ID)).Size(5, 5).Radius(2.5).
-						Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
-					ui.Text(c, label).FontSize(10.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-				})
-				chip.OnClick(func() {
-					a.agentOpenSubagentPane(sub.ID, blk.ID)
-					c.Services().Invalidate()
-				})
-			}
-		}
-	})
-}
-
-// renderCodexSideChatContextBanner shows T3's "Context from <parent>" header at
-// the top of a side chat's timeline and navigates back to the parent on click.
+// renderCodexSideChatContextBanner shows T3's "Context from <parent>" system
+// line centered at the top of a side chat's timeline and navigates back to the
+// parent on click.
 func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, sess agentsvc.Session) {
 	if !sess.IsSideChat() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
 		return
@@ -305,7 +189,7 @@ func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones
 		}
 	}
 	row := ui.Row(c.Key("sidechat-context-from-"+blk.ID)).FillWidth().Padding(4, 0, 2, 0).
-		Gap(6).AlignItems(ui.Center).MinWidth(0)
+		Gap(6).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0)
 	row.Children(func() {
 		agentSideChatIcon.standardView(c, tones.Tertiary).Shrink(0)
 		ui.Text(c, tx.AgentSideChatContextFrom()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)

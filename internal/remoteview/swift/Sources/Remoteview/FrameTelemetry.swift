@@ -1,0 +1,121 @@
+import Foundation
+import QuartzCore
+
+/// Tracks frame decode latency, live bitrate, displayed FPS, stutter events
+/// (>= 50ms inter-frame lateness), and a rolling 40-bucket timeline matching
+/// open-screen-sharing's DebugInfoMonitor / StutterTimeline.
+final class FrameTelemetry: @unchecked Sendable {
+    static let bucketCount = 40
+    static let bucketSeconds: CFTimeInterval = 2.0
+    static let stutterThresholdMs: Double = 50.0
+    static let maxTimelineMs: Double = 200.0
+
+    private let lock = NSLock()
+    private var decoded: Int64 = 0
+    private var dropped: Int64 = 0
+    private var stutters: Int64 = 0
+    private var decodeMsAvg: Double = 0
+
+    // Rolling 1-second FPS & bitrate window
+    private var windowStart: CFTimeInterval = 0
+    private var windowFrames: Int = 0
+    private var windowBytes: Int64 = 0
+    private var shownFPS: Double = 0
+    private var bitrateBps: Double = 0
+
+    // Stutter timeline buckets (max lateness in ms per 2s bucket)
+    private var lastFrameAt: CFTimeInterval = 0
+    private var bucketStart: CFTimeInterval = 0
+    private var buckets: [Double] = Array(repeating: 0, count: bucketCount)
+
+    func recordFrame(bytes: Int, decodeDurationMs: Double) {
+        let now = CACurrentMediaTime()
+        lock.withLock {
+            decoded += 1
+            if decodeMsAvg == 0 {
+                decodeMsAvg = decodeDurationMs
+            } else {
+                decodeMsAvg = decodeMsAvg * 0.85 + decodeDurationMs * 0.15
+            }
+
+            if windowStart == 0 {
+                windowStart = now
+                bucketStart = now
+            }
+            windowFrames += 1
+            windowBytes += Int64(bytes)
+            let winElapsed = now - windowStart
+            if winElapsed >= 1.0 {
+                shownFPS = Double(windowFrames) / winElapsed
+                bitrateBps = Double(windowBytes * 8) / winElapsed
+                windowFrames = 0
+                windowBytes = 0
+                windowStart = now
+            }
+
+            advanceBucketsLocked(now: now)
+            if lastFrameAt > 0 {
+                let gapMs = (now - lastFrameAt) * 1000.0
+                // Ignore idle screen gaps (> 1.5s static desktop) so idle macOS doesn't look like stutter.
+                if gapMs < 1500.0 {
+                    let expectedMs = shownFPS > 10 ? (1000.0 / max(shownFPS, 24.0)) : 33.3
+                    let lateness = max(0, gapMs - expectedMs)
+                    if lateness >= Self.stutterThresholdMs {
+                        stutters += 1
+                    }
+                    let idx = buckets.count - 1
+                    buckets[idx] = min(Self.maxTimelineMs, max(buckets[idx], lateness))
+                }
+            }
+            lastFrameAt = now
+        }
+    }
+
+    func recordDrop() {
+        lock.withLock { dropped += 1 }
+    }
+
+    func reset() {
+        lock.withLock {
+            windowStart = 0
+            windowFrames = 0
+            windowBytes = 0
+            shownFPS = 0
+            bitrateBps = 0
+            lastFrameAt = 0
+            bucketStart = 0
+            stutters = 0
+            decodeMsAvg = 0
+            buckets = Array(repeating: 0, count: Self.bucketCount)
+        }
+    }
+
+    func snapshot() -> FrameStats {
+        let now = CACurrentMediaTime()
+        return lock.withLock {
+            advanceBucketsLocked(now: now)
+            return FrameStats(
+                decoded: decoded,
+                dropped: dropped,
+                shownFPS: shownFPS,
+                decodeMs: decodeMsAvg,
+                bitrateBps: bitrateBps,
+                stutters: stutters,
+                timeline: buckets
+            )
+        }
+    }
+
+    private func advanceBucketsLocked(now: CFTimeInterval) {
+        guard bucketStart > 0 else { return }
+        let steps = Int((now - bucketStart) / Self.bucketSeconds)
+        guard steps > 0 else { return }
+        if steps >= Self.bucketCount {
+            buckets = Array(repeating: 0, count: Self.bucketCount)
+        } else {
+            buckets.removeFirst(steps)
+            buckets.append(contentsOf: repeatElement(0, count: steps))
+        }
+        bucketStart += Double(steps) * Self.bucketSeconds
+    }
+}

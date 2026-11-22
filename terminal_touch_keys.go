@@ -151,12 +151,12 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p uiPalette, st *te
 		}},
 	}
 
-	ui.ScrollHorizontal(c.Key("term-touch-accessory")).FillWidth().Height(42).Shrink(0).
+	ui.ScrollHorizontal(c.Key("term-touch-accessory")).FillWidth().Height(46).Shrink(0).
 		Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
-		ui.Row(c).Padding(3, 6).Gap(4).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Padding(4, 6).Gap(4).AlignItems(ui.Center).Children(func() {
 			for _, it := range items {
 				item := it
-				btn := ui.ButtonBase(c.Key(item.id)).MinWidth(40).Height(36).Padding(0, 10).Radius(7).
+				btn := ui.ButtonBase(c.Key(item.id)).MinWidth(40).Height(38).Padding(0, 10).Radius(8).
 					Center().Shrink(0).KeepFocus().Label(item.label).AccessSelected(item.active)
 				fg := p.Text
 				if item.active {
@@ -173,5 +173,42 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p uiPalette, st *te
 				btn.OnClick(item.onClick)
 			}
 		})
+	})
+}
+
+func (a *app) renderSimulatedMobileTerminalTouchBar(c *ui.Context, p uiPalette, v *terminalBlockView) {
+	if v == nil || v.term == nil {
+		return
+	}
+	a.renderTerminalTouchAccessoryBar(c, p, &v.touchBarState, terminalTouchBarActions{
+		SendKey: func(code rune, mods vt.KeyMod) {
+			if mods&vt.ModCtrl != 0 && code >= 'a' && code <= 'z' {
+				v.term.Send([]byte{byte(code - 'a' + 1)})
+				return
+			}
+			switch code {
+			case vt.KeyEscape:
+				v.term.Send([]byte{0x1b})
+			case vt.KeyTab:
+				v.term.Send([]byte{'\t'})
+			case vt.KeyUp:
+				v.term.Send([]byte("\x1b[A"))
+			case vt.KeyDown:
+				v.term.Send([]byte("\x1b[B"))
+			case vt.KeyRight:
+				v.term.Send([]byte("\x1b[C"))
+			case vt.KeyLeft:
+				v.term.Send([]byte("\x1b[D"))
+			case vt.KeyEnter:
+				v.term.Send([]byte("\r"))
+			}
+		},
+		SendText: func(text string) { v.term.Send([]byte(text)) },
+		Paste:    func(text string) { v.term.Paste(text) },
+		Focus: func() {
+			v.focusBind = true
+			v.viewHandle.Focus(c)
+		},
+		Dismiss: func() { a.blurFocusedInputs(c) },
 	})
 }

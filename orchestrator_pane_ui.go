@@ -203,8 +203,14 @@ func isInternalSchedulerHandoffPrompt(text string) bool {
 	}
 	return strings.HasPrefix(trimmed, "Execute the approved plan and verify your changes.") ||
 		strings.HasPrefix(trimmed, "Executor handed back for planner review. Reason:") ||
+		strings.HasPrefix(trimmed, "[plan review]") ||
+		strings.HasPrefix(trimmed, "[plan review due]") ||
 		strings.HasPrefix(trimmed, "Review the executor's changes") ||
-		strings.HasPrefix(trimmed, "<kong_scheduler_context>")
+		strings.HasPrefix(trimmed, "<kong_scheduler_context>") ||
+		strings.HasPrefix(trimmed, "<kong_handoff_bundle>") ||
+		strings.HasPrefix(trimmed, "Continue working on the active goal (") ||
+		strings.HasPrefix(trimmed, "Goal review required (") ||
+		strings.HasPrefix(trimmed, "Resume working on the active goal and call goal_complete(")
 }
 
 func humanizeOrchestratorSoftGateNotice(tx locales.Messages, raw string) string {
@@ -284,9 +290,28 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 			}
 			return tx.SchedOrcEventTwoFailuresTitleFmt(cnt), detail
 		}
-		// Legacy persisted events (emitted before ReasonCode existed).
+		// Legacy persisted events (emitted before ReasonCode existed) and Goal lifecycle events.
 		lowerTitle := strings.ToLower(title)
 		switch strings.ToLower(strings.TrimSpace(meta.EventKind)) {
+		case "goal_set":
+			return tx.SchedGoalEventSetTitle(), localizeGoalStatusEventDetail(tx, detail)
+		case "goal_resumed":
+			return tx.SchedGoalEventResumedTitle(), localizeGoalStatusEventDetail(tx, detail)
+		case "goal_paused":
+			pausedTitle := tx.SchedGoalEventPausedTitle()
+			if strings.Contains(lowerTitle, "budget") {
+				pausedTitle = tx.SchedGoalEventPausedBudgetTitle()
+			} else if strings.Contains(lowerTitle, "failed") {
+				pausedTitle = tx.SchedGoalEventPausedFailedTitle()
+			}
+			return pausedTitle, localizeGoalPausedEventDetail(tx, detail)
+		case "goal_cleared":
+			if strings.EqualFold(detail, "goal removed from session.") || strings.EqualFold(detail, "goal cleared.") {
+				detail = ""
+			}
+			return tx.SchedGoalEventClearedTitle(), detail
+		case "goal_completed":
+			return tx.SchedGoalEventCompletedTitle(), detail
 		case "soft_gate":
 			if isInternalPromptLeak(title) || strings.Contains(lowerTitle, "review cadence") {
 				title = tx.SchedOrcEventCadenceTitle()
@@ -299,6 +324,16 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 				}
 			} else if lowerTitle == "handoff to planner" || lowerTitle == "handoff to planner review" {
 				title = tx.SchedOrcEventExecToReviewTitle()
+			} else if lowerTitle == "goal guard routed to planner review" {
+				title = tx.SchedGoalEventReviewRoutedTitle()
+				if strings.Contains(strings.ToLower(detail), "goal_complete") {
+					detail = tx.SchedGoalEventReviewDetail()
+				}
+			} else if lowerTitle == "goal guard planner review continuation" {
+				title = tx.SchedGoalEventReviewContTitle()
+				if strings.Contains(strings.ToLower(detail), "goal_complete") {
+					detail = tx.SchedGoalEventReviewDetail()
+				}
 			}
 		case "orchestrator_enabled":
 			return tx.SchedOrcEventEnabledTitle(), ""
@@ -309,6 +344,19 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 		detail = ""
 	}
 	return title, detail
+}
+
+func orchestratorSessionStatusSummary(tx locales.Messages, sv *agentSessionView, sess agentsvc.Session, orc *agentsvc.OrchestratorState) string {
+	if orc == nil || !orc.Enabled {
+		return tx.SchedOrcInactiveNotice()
+	}
+	if !isOrchestratorSessionRunning(sv, sess) {
+		if orchestratorHasCompletedRound(sv, sess, orc) {
+			return tx.SchedOrcStatusFinishedDesc()
+		}
+		return tx.SchedOrcStatusReadyDesc()
+	}
+	return orchestratorPhaseSummary(tx, orc)
 }
 
 func orchestratorPhaseSummary(tx locales.Messages, orc *agentsvc.OrchestratorState) string {
@@ -362,26 +410,43 @@ func (a *app) renderAgentOrchestratorTopStrip(
 	if orc == nil || !orc.Enabled {
 		return
 	}
+	running := isOrchestratorSessionRunning(sv, sess)
 	phase := strings.ToLower(strings.TrimSpace(orc.Phase))
 	phaseTone := orchestratorPhaseTone(p, phase)
-	phaseLabel := orchestratorPhaseLabel(tx, orc)
-
-	activeRoleLabel := tx.SchedOrcPlannerLabel()
-	activeSlot := orc.PlannerSlot
-	if phase == "execute" {
-		activeRoleLabel = tx.SchedOrcExecutorLabel()
-		activeSlot = orc.ExecutorSlot
+	stripBorder := phaseTone.Alpha(0.32)
+	badgeBg := phaseTone.Alpha(0.12)
+	iconTone := phaseTone
+	if !running {
+		phaseTone = p.Muted
+		stripBorder = p.Border
+		badgeBg = p.Text.Alpha(0.06)
+		iconTone = p.Muted
 	}
-	activeModel, activeEffort := a.orchestratorSlotProfileDetail(tx, activeSlot)
-	roleSummary := activeRoleLabel + " · " + activeModel
-	if activeEffort != "" {
-		roleSummary += " · " + activeEffort
+	phaseLabel := orchestratorSessionStatusLabel(tx, sv, sess, orc)
+
+	var roleSummary string
+	if running {
+		activeRoleLabel := tx.SchedOrcPlannerLabel()
+		activeSlot := orc.PlannerSlot
+		if phase == "execute" {
+			activeRoleLabel = tx.SchedOrcExecutorLabel()
+			activeSlot = orc.ExecutorSlot
+		}
+		activeModel, activeEffort := a.orchestratorSlotProfileDetail(tx, activeSlot)
+		roleSummary = activeRoleLabel + " · " + activeModel
+		if activeEffort != "" {
+			roleSummary += " · " + activeEffort
+		}
+	} else {
+		plannerModel, _ := a.orchestratorSlotProfileDetail(tx, orc.PlannerSlot)
+		executorModel, _ := a.orchestratorSlotProfileDetail(tx, orc.ExecutorSlot)
+		roleSummary = tx.SchedOrcRoleSummaryFmt(plannerModel, executorModel)
 	}
 
 	ui.Row(c.Key("orc-top-strip-"+blk.ID)).FillWidth().Padding(6, 10).Radius(8).Gap(8).
-		Background(p.SurfaceSubtle).Border(0.5, phaseTone.Alpha(0.32)).AlignItems(ui.Center).Children(func() {
+		Background(p.SurfaceSubtle).Border(0.5, stripBorder).AlignItems(ui.Center).Children(func() {
 		ui.Row(c.Key("orc-strip-phase-"+blk.ID)).Padding(2, 7).Radius(5).Gap(5).Shrink(0).
-			Background(phaseTone.Alpha(0.12)).AlignItems(ui.Center).Children(func() {
+			Background(badgeBg).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(phaseTone).Shrink(0)
 			ui.Text(c, phaseLabel).FontSize(11).FontWeight(600).TextColor(phaseTone).SingleLine()
 		})
@@ -389,7 +454,7 @@ func (a *app) renderAgentOrchestratorTopStrip(
 		ui.Text(c, roleSummary).FontSize(11.5).FontWeight(500).TextColor(p.Text).
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 
-		if phase == "execute" {
+		if running && phase == "execute" {
 			stepsLabel := tx.SchedOrcStepsFmt(orc.InvocationsSinceHandoff)
 			ui.Box(c.Key("orc-strip-steps-"+blk.ID)).Padding(2, 6).Radius(4).Shrink(0).
 				Background(p.Hover).Children(func() {
@@ -410,7 +475,7 @@ func (a *app) renderAgentOrchestratorTopStrip(
 		openBtn.Border(0.5, p.Border)
 		openBtn.Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				agentPlanRunIcon.standardView(c, phaseTone)
+				agentPlanRunIcon.standardView(c, iconTone)
 				ui.Text(c, tx.SchedOrcOpenPaneAction()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
 			})
 		})
@@ -480,23 +545,30 @@ func (a *app) renderOrchestratorPaneBlock(
 		return
 	}
 
+	running := isOrchestratorSessionRunning(sv, sess)
+	completedRound := !running && orchestratorHasCompletedRound(sv, sess, orc)
 	phase := strings.ToLower(strings.TrimSpace(orc.Phase))
 	phaseTone := orchestratorPhaseTone(p, phase)
+	statusBadgeBg := phaseTone.Alpha(0.14)
+	if !running {
+		phaseTone = p.Muted
+		statusBadgeBg = p.Text.Alpha(0.06)
+	}
 	stageIdx := orchestratorPhaseStageIndex(phase)
 	plannerModel, _ := a.orchestratorSlotProfileDetail(tx, orc.PlannerSlot)
 	executorModel, _ := a.orchestratorSlotProfileDetail(tx, orc.ExecutorSlot)
 
 	ui.Column(c.Key("orc-pane-root-"+blk.ID)).Fill().MinHeight(0).Children(func() {
-		// Pinned Top Header: plain-language status + unified 3-step relay (step + owner + model) + actions + tab bar
+		// Pinned Top Header: plain-language status + unified 3-step relay (step + owner + model) + tab bar
 		ui.Column(c.Key("orc-pane-header-"+blk.ID)).FillWidth().Padding(12, 14, 10, 14).Gap(10).Shrink(0).Children(func() {
-			// Status row: phase badge + one-line plain summary
+			// Status row: phase/idle badge + one-line plain summary
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Row(c).Padding(2, 8).Radius(5).Gap(5).Shrink(0).
-					Background(phaseTone.Alpha(0.14)).AlignItems(ui.Center).Children(func() {
+					Background(statusBadgeBg).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(6, 6).Radius(3).Background(phaseTone).Shrink(0)
-					ui.Text(c, orchestratorPhaseLabel(tx, orc)).FontSize(11).FontWeight(600).TextColor(phaseTone).SingleLine()
+					ui.Text(c, orchestratorSessionStatusLabel(tx, sv, sess, orc)).FontSize(11).FontWeight(600).TextColor(phaseTone).SingleLine()
 				})
-				ui.Text(c, orchestratorPhaseSummary(tx, orc)).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0)
+				ui.Text(c, orchestratorSessionStatusSummary(tx, sv, sess, orc)).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0)
 			})
 
 			// Unified 3-step relay cards: each step directly displays its stage, role, and model
@@ -512,8 +584,8 @@ func (a *app) renderOrchestratorPaneBlock(
 			}
 			ui.Row(c.Key("orc-pane-steps-rail-"+blk.ID)).FillWidth().Gap(6).AlignItems(ui.Stretch).Children(func() {
 				for i, stg := range stages {
-					isActive := i == stageIdx
-					isDone := i < stageIdx
+					isActive := running && i == stageIdx
+					isDone := (running && i < stageIdx) || (completedRound && (i == 0 || strings.TrimSpace(orc.ActivePlan) != ""))
 					chipBg := p.SurfaceSubtle
 					chipBorder := p.Border
 					badgeBg := p.Hover
@@ -549,81 +621,21 @@ func (a *app) renderOrchestratorPaneBlock(
 			})
 
 			// Optional failure counter / soft-gate warning
-			if orc.ConsecutiveCmdFailures > 0 {
+			if running && orc.ConsecutiveCmdFailures > 0 {
 				ui.Box(c).Padding(3, 8).Radius(5).Background(p.Warning.Alpha(0.14)).Children(func() {
 					ui.Text(c, tx.SchedOrcFailuresFmt(orc.ConsecutiveCmdFailures)).
 						FontSize(11).FontWeight(500).TextColor(p.Warning).SingleLine()
 				})
 			}
-			if notice := humanizeOrchestratorSoftGateNotice(tx, sv.orchestratorSoftGateNotice); notice != "" {
-				ui.Row(c.Key("orc-pane-softgate-"+blk.ID)).FillWidth().Padding(6, 8).Radius(6).Gap(6).
-					Background(p.Warning.Alpha(0.10)).Border(0.5, p.Warning.Alpha(0.32)).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
-					ui.Text(c, notice).FontSize(11).TextColor(p.Text).Grow(1).MinWidth(0)
-				})
+			if running {
+				if notice := humanizeOrchestratorSoftGateNotice(tx, sv.orchestratorSoftGateNotice); notice != "" {
+					ui.Row(c.Key("orc-pane-softgate-"+blk.ID)).FillWidth().Padding(6, 8).Radius(6).Gap(6).
+						Background(p.Warning.Alpha(0.10)).Border(0.5, p.Warning.Alpha(0.32)).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
+						ui.Text(c, notice).FontSize(11).TextColor(p.Text).Grow(1).MinWidth(0)
+					})
+				}
 			}
-
-			// Action bar: Force Review (when executing), Configure Roles, Disable
-			ui.Row(c.Key("orc-pane-actions-"+blk.ID)).FillWidth().Gap(5).AlignItems(ui.Center).Children(func() {
-				if phase == "execute" {
-					revBtn := ui.ButtonBase(c.Key("orc-pane-review-"+blk.ID)).
-						Height(26).Padding(0, 8).Radius(6).Center().Shrink(0).Label(tx.SchedOrcForceReviewAction())
-					if revBtn.Pressed() {
-						revBtn.Background(p.Accent.Alpha(0.85))
-					} else if revBtn.Hovered() {
-						revBtn.Background(p.Accent.Alpha(0.92))
-					} else {
-						revBtn.Background(p.Accent)
-					}
-					revBtn.Children(func() {
-						ui.Text(c, tx.SchedOrcForceReviewAction()).FontSize(11).FontWeight(600).TextColor(ui.RGB(255, 255, 255)).SingleLine()
-					})
-					revBtn.OnClick(func() {
-						a.triggerOrchestratorForceReview(sessID, sv)
-						c.Services().Invalidate()
-					})
-				}
-
-				cfgBtn := ui.ButtonBase(c.Key("orc-pane-config-"+blk.ID)).
-					Height(26).Padding(0, 8).Radius(6).Center().Shrink(0).Label(tx.SchedOrcConfigureRolesAction())
-				if cfgBtn.Pressed() {
-					cfgBtn.Background(p.Pressed)
-				} else if cfgBtn.Hovered() {
-					cfgBtn.Background(p.Hover)
-				} else {
-					cfgBtn.Background(p.Text.Alpha(0.04))
-				}
-				cfgBtn.Border(0.5, p.Border)
-				cfgBtn.Children(func() {
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						settingsIcon.standardView(c, p.Muted)
-						ui.Text(c, tx.SchedOrcConfigureRolesAction()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
-					})
-				})
-				cfgBtn.OnClick(func() {
-					a.openSettingsCategory("integrations")
-					c.Services().Invalidate()
-				})
-
-				ui.Spacer(c)
-
-				stopBtn := ui.ButtonBase(c.Key("orc-pane-stop-"+blk.ID)).
-					Height(26).Padding(0, 8).Radius(6).Center().Shrink(0).Label(tx.SchedOrcDisableAction())
-				if stopBtn.Pressed() {
-					stopBtn.Background(p.Danger.Alpha(0.20))
-				} else if stopBtn.Hovered() {
-					stopBtn.Background(p.Danger.Alpha(0.14))
-				} else {
-					stopBtn.Background(p.Danger.Alpha(0.08))
-				}
-				stopBtn.Children(func() {
-					ui.Text(c, tx.SchedOrcDisableAction()).FontSize(11).FontWeight(500).TextColor(p.Danger).SingleLine()
-				})
-				stopBtn.OnClick(func() {
-					a.triggerOrchestratorDisable(sessID, sv)
-					c.Services().Invalidate()
-				})
-			})
 
 			// 2-Tab Switcher: Active Plan | Handoff Log (N)
 			eventsTabLabel := tx.SchedOrcEventsSection()

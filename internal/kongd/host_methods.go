@@ -9,8 +9,17 @@ import (
 	"time"
 )
 
+const (
+	hostDiscoveryLANBudget       = 1500 * time.Millisecond
+	hostDiscoveryTailscaleBudget = 6500 * time.Millisecond
+)
+
 func canMutateHosts(p Principal) bool {
 	return sameUserManagement(p) || p.Kind == "tailscale_owner" || p.Transport == "internal"
+}
+
+func canApplyRegistryHosts(p Principal) bool {
+	return sameUserManagement(p) || p.Transport == "internal"
 }
 
 func (s *Server) broadcastHostsChanged(listOut HostsListOutput) {
@@ -55,9 +64,33 @@ func (s *Server) registerHostMethods() {
 			s.broadcastHostsChanged(listOut)
 		}
 		return HostsPutOutput{
-			Host:  saved,
-			Hosts: listOut.Hosts,
-			Hash:  listOut.Hash,
+			Host:    saved,
+			Hosts:   listOut.Hosts,
+			Hash:    listOut.Hash,
+			Changed: changed,
+		}, nil
+	})
+
+	s.RegisterMethod("hosts.apply_registry", "Apply a complete iCloud registry card to an existing imported host.", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+		if !canApplyRegistryHosts(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Applying registry updates requires a local trusted caller.")
+		}
+		var in HostsApplyRegistryInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "invalid host registry payload")
+		}
+		saved, listOut, changed, err := s.hosts.applyRegistry(in.Host, in.SupportsRelay, sameUserManagement(p))
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if listOut.PublicChanged {
+			s.broadcastHostsChanged(listOut)
+		}
+		return HostsPutOutput{
+			Host:    saved,
+			Hosts:   listOut.Hosts,
+			Hash:    listOut.Hash,
+			Changed: changed,
 		}, nil
 	})
 
@@ -107,9 +140,10 @@ func (s *Server) registerHostMethods() {
 			s.broadcastHostsChanged(listOut)
 		}
 		return HostsPutOutput{
-			Host:  saved,
-			Hosts: listOut.Hosts,
-			Hash:  listOut.Hash,
+			Host:    saved,
+			Hosts:   listOut.Hosts,
+			Hash:    listOut.Hash,
+			Changed: changed,
 		}, nil
 	})
 
@@ -117,8 +151,10 @@ func (s *Server) registerHostMethods() {
 		if !canMutateHosts(p) {
 			return nil, NewAPIError(ErrCodeRefused, 403, "Discovering hosts requires local or owner privileges.")
 		}
-		scanCtx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
-		defer cancel()
+		lanCtx, cancelLAN := context.WithTimeout(ctx, hostDiscoveryLANBudget)
+		defer cancelLAN()
+		tailscaleCtx, cancelTailscale := context.WithTimeout(ctx, hostDiscoveryTailscaleBudget)
+		defer cancelTailscale()
 
 		var (
 			wg      sync.WaitGroup
@@ -128,13 +164,13 @@ func (s *Server) registerHostMethods() {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			list, _ := DiscoverLANHosts(scanCtx, s.cfg.MDNSDiscoverAddr)
+			list, _ := DiscoverLANHosts(lanCtx, s.cfg.MDNSDiscoverAddr)
 			lanList = list
 		}()
 		go func() {
 			defer wg.Done()
 			if s.tailnet != nil {
-				list, _ := s.tailnet.DiscoverPeers(scanCtx)
+				list, _ := s.tailnet.DiscoverPeers(tailscaleCtx)
 				tsList = list
 			}
 		}()

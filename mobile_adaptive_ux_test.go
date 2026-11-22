@@ -475,28 +475,28 @@ func TestMobileAndTabletSettingsNavigation(t *testing.T) {
 	if !a.settings.showCategories {
 		t.Fatal("expected mobile Settings to start on category list")
 	}
-	for _, hidden := range []string{tx.CatShortcuts(), tx.CatCreation(), tx.CatIntegrations()} {
+	for _, hidden := range []string{tx.CatShortcuts(), tx.CatIntegrations()} {
 		if tt.HasText(hidden) {
 			t.Fatalf("desktop-only category %q leaked into mobile Settings", hidden)
 		}
 	}
-	ifaceCat, ok := tt.AccessByRole(ui.RoleTab, tx.CatInterface())
+	ifaceCat, ok := tt.AccessByRole(ui.RoleTab, tx.CatGeneral())
 	if !ok || ifaceCat.Bounds.H < 48 {
 		t.Fatalf("expected >=48pt mobile Settings category row, got ok=%v bounds=%+v", ok, ifaceCat.Bounds)
 	}
-	if err := tt.Click(tx.CatInterface()); err != nil {
+	if err := tt.Click(tx.CatGeneral()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if a.settings.showCategories {
-		t.Fatal("tapping Interface category should push detail view")
+		t.Fatal("tapping General category should push detail view")
 	}
 	if !tt.HasText(tx.LanguageLabel()) {
-		t.Fatalf("expected %q in mobile Interface settings detail", tx.LanguageLabel())
+		t.Fatalf("expected %q in mobile General settings detail", tx.LanguageLabel())
 	}
 	for _, macOnly := range []string{tx.InterfaceToolbarLayout(), tx.InterfaceShowAppIcon()} {
 		if tt.HasText(macOnly) {
-			t.Fatalf("macOS-only option %q leaked into mobile Interface settings", macOnly)
+			t.Fatalf("macOS-only option %q leaked into mobile General settings", macOnly)
 		}
 	}
 
@@ -514,7 +514,7 @@ func TestMobileAndTabletSettingsNavigation(t *testing.T) {
 	tt.SetInsets(24, 0, 20, 0)
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText(tx.CatInterface()) || !tt.HasText(tx.LanguageLabel()) {
+	if !tt.HasText(tx.CatGeneral()) || !tt.HasText(tx.LanguageLabel()) {
 		t.Fatal("expected centered split Settings dialog on 820x1180 iPad to show categories and detail simultaneously")
 	}
 }
@@ -569,16 +569,16 @@ func TestMobileExplorerIndentAndFilePreviewOverflow(t *testing.T) {
 	tt.Frame()
 
 	rDir8, okDir8 := tt.Find("d08")
-	r8, ok8 := tt.Find("file-d08.txt")
+	r9, ok9 := tt.Find("file-d09.txt")
 	r11, ok11 := tt.Find("file-d11.txt")
-	if !okDir8 || !ok8 || !ok11 {
-		t.Fatalf("expected deep explorer rows visible, okDir8=%v ok8=%v ok11=%v texts=%v", okDir8, ok8, ok11, tt.Texts())
+	if !okDir8 || !ok9 || !ok11 {
+		t.Fatalf("expected deep explorer rows visible, okDir8=%v ok9=%v ok11=%v texts=%v", okDir8, ok9, ok11, tt.Texts())
 	}
-	if math.Abs(float64(r8.X-r11.X)) > 1 {
-		t.Fatalf("expected explorer indent capped at depth 8: depth8.X=%.1f depth11.X=%.1f", r8.X, r11.X)
+	if math.Abs(float64(r9.X-r11.X)) > 1 {
+		t.Fatalf("expected explorer indent capped at depth 8: depth9.X=%.1f depth11.X=%.1f", r9.X, r11.X)
 	}
-	if r8.Y-rDir8.Y < 40 {
-		t.Fatalf("expected >=40pt touch Explorer row height stride, got d08.Y=%.1f file-d08.Y=%.1f", rDir8.Y, r8.Y)
+	if r9.Y-rDir8.Y < 44 {
+		t.Fatalf("expected >=44pt touch Explorer row height stride, got d08.Y=%.1f file-d09.Y=%.1f", rDir8.Y, r9.Y)
 	}
 
 	// Open File Preview with long filename and narrow barW (<520) -> overflow button & truncated basename.
@@ -825,8 +825,8 @@ func TestMobile16ProLandscapeAndIME(t *testing.T) {
 	ttPort.Frame()
 	ttPort.Frame()
 	pv := a.agent.ensurePaneView(blk.ID)
-	if pv.mdOptsLight == nil || !pv.mdOptsLight.WrapCode || pv.mdOptsLight.Theme == nil || pv.mdOptsLight.Theme.TableMaxColumn > 6.0 {
-		t.Fatalf("expected compact mobile Markdown wrap & table bounds, got %+v", pv.mdOptsLight)
+	if pv.mdOptsLight == nil || !pv.mdOptsLight.WrapCode || pv.mdOptsLight.Theme == nil || pv.mdOptsLight.Theme.TableMaxColumn < 12 || pv.mdOptsLight.Theme.TableMaxColumn > 16 {
+		t.Fatalf("expected compact mobile Markdown wrap & readable table column width (12-16em), got %+v", pv.mdOptsLight)
 	}
 	saveMobileRenderPNG(t, dir, "14b-chat-composer-ime336", ttPort)
 
@@ -1146,12 +1146,12 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	a.openSettings()
 	tt.Frame()
 	tt.Frame()
-	if err := tt.Click(tx.CatInterface()); err != nil {
+	if err := tt.Click(tx.CatWorkspace()); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	if a.settings.showCategories {
-		t.Fatal("expected tapping Interface category to push detail page")
+		t.Fatal("expected tapping Workspace & Layout category to push detail page")
 	}
 	scaleSlider, ok := tt.AccessByRole(ui.RoleSlider, tx.InterfaceScale())
 	if !ok {
@@ -1160,11 +1160,11 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	dragFinger(tt, scaleSlider.Bounds.X+scaleSlider.Bounds.W*0.3, scaleSlider.Bounds.Y+scaleSlider.Bounds.H/2,
 		scaleSlider.Bounds.X+scaleSlider.Bounds.W*0.8, scaleSlider.Bounds.Y+scaleSlider.Bounds.H/2, nil)
 	if a.settings.showCategories {
-		t.Fatal("dragging StepSlider inside Interface settings must not trigger swipe-back")
+		t.Fatal("dragging StepSlider inside Workspace & Layout settings must not trigger swipe-back")
 	}
 	dragFinger(tt, 12, 420, 290, 422, nil)
 	if !a.settings.showCategories {
-		t.Fatal("left-edge swipe-right inside Interface settings must pop back to category list")
+		t.Fatal("left-edge swipe-right inside Workspace & Layout settings must pop back to category list")
 	}
 	if err := tt.Click(tx.CatNotifications()); err != nil {
 		t.Fatal(err)
@@ -1247,3 +1247,295 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 	}
 }
 
+func TestMobileStreamingInputUX(t *testing.T) {
+	for _, reduceMotion := range []bool{false, true} {
+		modeName := "animated"
+		if reduceMotion {
+			modeName = "reduced-motion"
+		}
+		t.Run(modeName, func(t *testing.T) {
+			a, _, _, blk, sv, streamAns := seedLongStreamingMobileApp(t, "en")
+			if reduceMotion {
+				a.motion = int(motionOff)
+				a.prefs.Interface.Motion = int(motionOff)
+			}
+			tx := a.msg()
+			prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: reduceMotion}
+			tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+			tt.SetInsets(59, 0, 34, 0)
+			tt.Frame()
+			tt.Frame()
+
+			// 1. Focus composer & raise IME (336pt) while streaming tokens.
+			pv := a.agent.ensurePaneView(blk.ID)
+			if err := tt.Click(tx.AgentComposerPlaceholder()); err != nil {
+				t.Fatalf("focus composer: %v", err)
+			}
+			pv.composerFocused = true
+			tt.SetInsets(59, 0, 336, 0)
+			pv.draft = "Line 1: checking long streaming follow-up\nLine 2: second line\nLine 3: third line\nLine 4: fourth line\nLine 5: fifth line"
+			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
+			streamAns.Text += "Additional streaming paragraph arriving while typing.\n"
+			sv.contentSeq++
+			tt.Frame()
+			tt.Frame()
+			tallComposerH := pv.composerH
+			if pv.lastViewportH < 170 {
+				t.Fatalf("expected >=170pt streaming viewport above IME with multiline draft, got %.1f (composerH=%.1f)", pv.lastViewportH, pv.composerH)
+			}
+
+			// 2. Deleting lines shrinks composerH & scroll.MaxY; must NOT accidentally blur composer focus.
+			pv.draft = "Short line"
+			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
+			tt.Frame()
+			tt.Frame()
+			if !pv.composerFocused {
+				t.Fatal("deleting lines in composer while streaming unexpectedly blurred composer focus")
+			}
+			if pv.composerH >= tallComposerH {
+				t.Fatalf("expected composerH to shrink after deleting lines: before=%.1f after=%.1f", tallComposerH, pv.composerH)
+			}
+			if !pv.pinnedBottom {
+				t.Fatal("expected streaming timeline to remain pinnedBottom after composer shrank")
+			}
+
+			// 3. Touch running action cluster: Queue pill sits right of Stop button with clear separation.
+			stopInfo, okStop := tt.AccessByRole(ui.RoleButton, tx.AgentStop())
+			queueInfo, okQueue := tt.AccessByRole(ui.RoleButton, tx.AgentQueueButton())
+			if !okStop || !okQueue {
+				t.Fatalf("expected Stop and Queue buttons while streaming with draft, stop=%v queue=%v", okStop, okQueue)
+			}
+			if queueInfo.Bounds.X < stopInfo.Bounds.X+stopInfo.Bounds.W+6 {
+				t.Fatalf("expected Queue pill safely to the right of Stop button, stop=%+v queue=%+v", stopInfo.Bounds, queueInfo.Bounds)
+			}
+
+			// 4. With 2 queued turns + multiline draft + IME, queue auto-collapses so live stream stays readable.
+			sv.queuedTurns = []agentsvc.QueuedTurn{
+				{ID: "q-1", Prompt: "Queued follow-up #1 checking compact collapsed bar."},
+				{ID: "q-2", Prompt: "Queued follow-up #2 checking stacked card layout."},
+			}
+			pv.draft = "Line 1 follow-up\nLine 2 follow-up\nLine 3 follow-up"
+			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: 1000, Text: pv.draft}
+			sv.contentSeq++
+			for range 12 {
+				tt.Advance(30 * time.Millisecond)
+				tt.Frame()
+			}
+			if pv.lastViewportH < 180 {
+				t.Fatalf("expected >=180pt streaming viewport with collapsed queue + 3-line draft + IME, got %.1f", pv.lastViewportH)
+			}
+
+			// Tap collapsed queue bar to expand, then collapse back — focus must stay intact.
+			if err := tt.Click(tx.AgentQueueDeckTitle(2)); err != nil {
+				t.Fatalf("expand compact queue bar: %v", err)
+			}
+			tt.Frame()
+			tt.Frame()
+			if !pv.composerFocused {
+				t.Fatal("expanding queued turns bar should preserve composer focus")
+			}
+			if btn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentQueueDeckTitle(2)); !ok {
+				t.Fatal("expected collapse button in expanded mobile queue header")
+			} else {
+				tt.FingerDown(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+				tt.Frame()
+				tt.FingerUp(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+				tt.Frame()
+				tt.Frame()
+			}
+			if !pv.composerFocused {
+				t.Fatal("collapsing queued turns bar should preserve composer focus")
+			}
+
+			// 5. Expand/Collapse multiline editor toggle grows composerH cleanly and keeps focus.
+			collapsedH := pv.composerH
+			if err := tt.Click(tx.AgentComposerExpandInput()); err != nil {
+				t.Fatalf("expand multiline editor: %v", err)
+			}
+			tt.Frame()
+			tt.Frame()
+			if !pv.composerExpanded || pv.composerH <= collapsedH+30 {
+				t.Fatalf("expected expanded multiline editor to grow composerH (%.1f -> %.1f), expanded=%v", collapsedH, pv.composerH, pv.composerExpanded)
+			}
+			if !pv.composerFocused {
+				t.Fatal("expanding multiline editor should preserve composer focus")
+			}
+			if err := tt.Click(tx.AgentComposerCollapseInput()); err != nil {
+				t.Fatalf("collapse multiline editor: %v", err)
+			}
+			tt.Frame()
+			tt.Frame()
+			if pv.composerExpanded {
+				t.Fatal("expected multiline editor collapsed after toggle")
+			}
+
+			// 6. Scroll up mid-stream unpins TrackScroll, shows live-streaming Jump-to-Latest pill, and tapping re-pins without wiping draft.
+			pv.pinnedBottom = false
+			pv.scroll.Y = max(0, pv.scroll.MaxY-300)
+			for range 12 {
+				tt.Advance(30 * time.Millisecond)
+				tt.Frame()
+			}
+			if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentJumpToLatest()); !ok {
+				t.Fatal("expected live-streaming Jump-to-Latest pill when scrolled up mid-stream")
+			}
+			if err := tt.Click(tx.AgentJumpToLatest()); err != nil {
+				t.Fatalf("tap Jump-to-Latest: %v", err)
+			}
+			tt.Frame()
+			tt.Frame()
+			if !pv.pinnedBottom {
+				t.Fatal("expected tapping Jump-to-Latest to re-pin timeline to bottom")
+			}
+			if pv.draft == "" {
+				t.Fatal("expected tapping Jump-to-Latest to preserve user draft")
+			}
+
+			// 7. iPhone SE (375x667) & iPhone Landscape (852x393) height budgets with IME + queued turns.
+			tt.SetSize(375, 667)
+			tt.SetInsets(20, 0, 260, 0)
+			tt.Frame()
+			tt.Frame()
+			if pv.lastViewportH < 130 {
+				t.Fatalf("expected >=130pt streaming viewport on iPhone SE with IME + queue + multiline draft, got %.1f", pv.lastViewportH)
+			}
+
+			tt.SetSize(852, 393)
+			tt.SetInsets(0, 59, 175, 59)
+			tt.Frame()
+			tt.Frame()
+			if pv.lastViewportH < 40 {
+				t.Fatalf("expected >=40pt streaming viewport in landscape with IME + queue + multiline draft, got %.1f", pv.lastViewportH)
+			}
+
+			// Dismissing landscape IME must clamp scroll.Y <= scroll.MaxY (no empty void below last turn).
+			tt.SetInsets(0, 59, 21, 59)
+			tt.Frame()
+			tt.Frame()
+			if pv.scroll.Y > pv.scroll.MaxY+1 {
+				t.Fatalf("expected scroll.Y clamped to MaxY after IME dismiss, got Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+			}
+		})
+	}
+}
+
+func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
+	drag := func(tt *ui.Tester, x0, y0, x1, y1 float32) {
+		tt.FingerDown(x0, y0)
+		tt.Frame()
+		for i := 1; i <= 8; i++ {
+			u := float32(i) / 8
+			tt.Advance(20 * time.Millisecond)
+			tt.FingerMove(x0+(x1-x0)*u, y0+(y1-y0)*u)
+			tt.Frame()
+		}
+		tt.FingerUp(x1, y1)
+		for range 8 {
+			tt.Advance(25 * time.Millisecond)
+			tt.Frame()
+		}
+	}
+
+	a, proj, _, blk, _ := seed16ProLongContentApp(t)
+	tx := a.msg()
+	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+
+	// 1. Mid-screen horizontal drag right in long chat must NOT accidentally open sidebar drawer.
+	drag(tt, 140, 420, 320, 422)
+	if a.compactSidebarOpen {
+		t.Fatal("mid-screen horizontal drag right in chat unexpectedly opened sidebar drawer")
+	}
+
+	// 2. Left-edge swipe right opens 28-session sidebar; diagonal vertical swipes scroll list cleanly (not drag-ghosted).
+	drag(tt, 14, 420, 270, 422)
+	if !a.compactSidebarOpen {
+		t.Fatal("expected left-edge swipe right to open compact sidebar drawer")
+	}
+	drag(tt, 190, 620, 156, 260)
+	drag(tt, 190, 620, 158, 240)
+	if !a.compactSidebarOpen {
+		t.Fatal("diagonal vertical scrolling inside long sidebar unexpectedly closed drawer")
+	}
+	if a.agent.sidebarListScroll.Y <= 100 {
+		t.Fatalf("expected 28-session sidebar to scroll on touch drag, got Y=%.1f MaxY=%.1f",
+			a.agent.sidebarListScroll.Y, a.agent.sidebarListScroll.MaxY)
+	}
+
+	// Tap "Kong" brand header scrolls long sidebar smoothly back to top.
+	if err := tt.Click("Kong"); err != nil {
+		t.Fatalf("tap Kong header to scroll sidebar to top: %v", err)
+	}
+	tt.Frame()
+	if a.agent.sidebarListScroll.Y > 1 {
+		t.Fatalf("expected tapping Kong brand header to scroll sidebar back to top, got Y=%.1f", a.agent.sidebarListScroll.Y)
+	}
+	a.compactSidebarOpen = false
+	tt.Frame()
+
+	// 3. Model Picker sheet with 16 models: scroll down then back up inside model list must NOT dismiss sheet.
+	a.agent.daemon.Models = nil
+	for i := 1; i <= 16; i++ {
+		a.agent.daemon.Models = append(a.agent.daemon.Models, agentsvc.ModelOption{
+			ID:               fmt.Sprintf("gpt-5.%d-codex", i),
+			Model:            fmt.Sprintf("gpt-5.%d-codex", i),
+			DisplayName:      fmt.Sprintf("GPT-5.%d Codex", i),
+			SupportedEfforts: []string{"low", "medium", "high"},
+		})
+	}
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.modelPickerOpen = true
+	tt.Frame()
+	tt.Frame()
+	drag(tt, 196, 720, 196, 490)
+	drag(tt, 196, 720, 196, 490)
+	drag(tt, 196, 540, 196, 760)
+	if !pv.modelPickerOpen {
+		t.Fatal("scrolling back up mid-list in Model Picker sheet unexpectedly dismissed it")
+	}
+	pv.modelPickerOpen = false
+	tt.Frame()
+
+	// 4. Right Panel with wide code: mid-screen horizontal pan right must NOT pop panel; left-edge swipe MUST pop.
+	fpath := filepath.Join(proj.RootPath, "module_01_scroll_controller.go")
+	a.openRightPanelSurface(blk.ID, rpKindFile, fpath)
+	tt.Frame()
+	tt.Frame()
+	win := a.ensureLayout().activeWindow()
+	rpID := win.FocusedBlockID
+	if rpID == "" || rpID == blk.ID {
+		t.Fatalf("expected Right Panel focused, got %q", rpID)
+	}
+	drag(tt, 120, 420, 310, 422)
+	if win.FocusedBlockID != rpID {
+		t.Fatal("mid-screen horizontal pan right inside Right Panel unexpectedly popped back to primary chat")
+	}
+	drag(tt, 16, 420, 300, 422)
+	if win.FocusedBlockID != blk.ID {
+		t.Fatalf("expected left-edge swipe right on Right Panel to pop back to primary %q, got %q", blk.ID, win.FocusedBlockID)
+	}
+
+	// 5. Settings long detail page: scroll down, then tap header title to scroll back to top.
+	a.openSettings()
+	tt.Frame()
+	if err := tt.Click(tx.CatNotifications()); err != nil {
+		t.Fatalf("open Notifications settings: %v", err)
+	}
+	tt.Frame()
+	drag(tt, 196, 680, 196, 240)
+	drag(tt, 196, 680, 196, 240)
+	if a.settings.detailScroll.Y <= 100 {
+		t.Fatalf("expected Notifications settings to scroll down, got Y=%.1f", a.settings.detailScroll.Y)
+	}
+	if err := tt.Click(tx.CatNotifications()); err != nil {
+		t.Fatalf("tap Notifications title to scroll to top: %v", err)
+	}
+	tt.Frame()
+	if a.settings.detailScroll.Y > 1 {
+		t.Fatalf("expected tapping Settings detail title to scroll back to top, got Y=%.1f", a.settings.detailScroll.Y)
+	}
+	a.settings.inWindowOpen = false
+}

@@ -212,12 +212,31 @@ func (s *Service) pendingCountForSession(sessionID string) int {
 	return count
 }
 
+func (s *Service) applySessionBackgroundState(sess *Session, state agySessionBackgroundState) {
+	if sess == nil {
+		return
+	}
+	sess.BackgroundTaskCount = state.count
+	if state.count > 0 {
+		sess.BackgroundTaskStalledSinceMs = state.stalledSinceMs
+		if sess.TurnStartedAt == nil {
+			if cycleStart := s.currentTurnCycleStartedAt(sess.ID); cycleStart > 0 {
+				sess.TurnStartedAt = &cycleStart
+			}
+		}
+	} else {
+		sess.BackgroundTaskStalledSinceMs = 0
+	}
+}
+
 func (s *Service) withPendingCounts(snap IndexSnapshot) IndexSnapshot {
 	counts := s.pendingCountsBySession()
+	bgStates := s.backgroundTaskStatesBySession()
 	for i := range snap.Sessions {
 		count := counts[snap.Sessions[i].ID]
 		snap.Sessions[i].PendingCount = count.total
 		snap.Sessions[i].PendingApprovalCount = count.approvals
+		s.applySessionBackgroundState(&snap.Sessions[i], bgStates[snap.Sessions[i].ID])
 	}
 	return snap
 }
@@ -289,16 +308,27 @@ func (s *Service) waitPendingRequest(
 		resolve:  resolve,
 	}
 
+	waitingSubagentID := strings.TrimSpace(req.SubagentSessionID)
+	if waitingSubagentID != "" {
+		s.setSubagentWaitingState(waitingSubagentID, true)
+	}
+
 	s.reqMu.Lock()
 	if s.reqClosed {
 		s.reqMu.Unlock()
+		if waitingSubagentID != "" {
+			s.setSubagentWaitingState(waitingSubagentID, false)
+		}
 		return defaultResp, nil
 	}
 	s.pendingReqs[req.ID] = entry
 	s.reqMu.Unlock()
-	if entry.req.SubagentSessionID != "" {
-		s.setSubagentWaitingState(entry.req.SubagentSessionID, true)
-		defer s.setSubagentWaitingState(entry.req.SubagentSessionID, false)
+	s.setSessionAwaitingInput(req.SessionID, true)
+	if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
+		s.setSessionAwaitingInput(req.SubagentSessionID, true)
+	}
+	if waitingSubagentID != "" {
+		defer s.setSubagentWaitingState(waitingSubagentID, false)
 	}
 	openedCopy := clonePendingRequest(entry.req)
 	s.emitEvent(SessionEvent{
@@ -330,6 +360,10 @@ func (s *Service) waitPendingRequest(
 		}
 		s.reqMu.Unlock()
 		if stillPending {
+			s.refreshSessionAwaitingInput(req.SessionID)
+			if req.SubagentSessionID != "" && req.SubagentSessionID != req.SessionID {
+				s.refreshSessionAwaitingInput(req.SubagentSessionID)
+			}
 			if req.ItemID != "" && req.Kind != PendingRequestMcpElicitation {
 				s.recordItemApproval(req.SessionID, req.ItemID, "cancelled", "")
 			}
@@ -379,6 +413,10 @@ func (s *Service) RespondRequest(ctx context.Context, sessionID, requestID strin
 	attr := normalizeHandlerAttribution(decision.HandlerAttribution)
 	entry.replyCh <- requestReply{resp: wireResp, outcome: outcome}
 	s.reqMu.Unlock()
+	s.refreshSessionAwaitingInput(entry.req.SessionID)
+	if entry.req.SubagentSessionID != "" && entry.req.SubagentSessionID != entry.req.SessionID {
+		s.refreshSessionAwaitingInput(entry.req.SubagentSessionID)
+	}
 	if entry.req.Kind == PendingRequestUserInput && outcome == "answered" {
 		s.recordAnsweredInput(entry.req.SessionID, buildAnsweredInputRecord(entry.req, decision, attr))
 	}
@@ -404,7 +442,7 @@ func (s *Service) cancelPendingRequestsForSession(sessionID, outcome string) {
 	if sessionID == "" {
 		return
 	}
-	s.cancelPendingWhere(outcome, func(r PendingRequest) bool {
+	s.cancelPendingWhere(outcome, false, func(r PendingRequest) bool {
 		return r.SessionID == sessionID || r.SubagentSessionID == sessionID
 	})
 }
@@ -413,32 +451,47 @@ func (s *Service) cancelPendingRequestsForTurn(sessionID, turnID, outcome string
 	if sessionID == "" || turnID == "" {
 		return
 	}
-	s.cancelPendingWhere(outcome, func(r PendingRequest) bool {
+	s.cancelPendingWhere(outcome, false, func(r PendingRequest) bool {
 		return r.SessionID == sessionID && r.TurnID == turnID
 	})
 }
 
 func (s *Service) cancelAllPendingRequests(outcome string) {
-	s.cancelPendingWhere(outcome, func(PendingRequest) bool { return true })
+	// Service shutdown closes agent sessions without recording a user decision.
+	// Preserve AwaitingInput on disk so restart recovery does not auto-continue
+	// a session that was waiting for approval or input when the process exited.
+	s.cancelPendingWhere(outcome, true, func(PendingRequest) bool { return true })
 }
 
-func (s *Service) cancelPendingWhere(outcome string, pred func(PendingRequest) bool) {
+func (s *Service) cancelPendingWhere(outcome string, preserveAwaitingInput bool, pred func(PendingRequest) bool) {
 	if outcome == "" {
 		outcome = "cancelled"
 	}
 	s.reqMu.Lock()
 	var cancelled []*pendingRequestEntry
+	affected := make(map[string]struct{})
 	for id, entry := range s.pendingReqs {
 		if pred(entry.req) {
 			delete(s.pendingReqs, id)
 			entry.cancel()
 			cancelled = append(cancelled, entry)
+			if entry.req.SessionID != "" {
+				affected[entry.req.SessionID] = struct{}{}
+			}
+			if entry.req.SubagentSessionID != "" {
+				affected[entry.req.SubagentSessionID] = struct{}{}
+			}
 		}
 	}
 	s.reqMu.Unlock()
 
 	if len(cancelled) == 0 {
 		return
+	}
+	if !preserveAwaitingInput {
+		for sessionID := range affected {
+			s.refreshSessionAwaitingInput(sessionID)
+		}
 	}
 	for _, entry := range cancelled {
 		if entry.req.ItemID != "" && entry.req.Kind != PendingRequestMcpElicitation {
@@ -456,6 +509,24 @@ func (s *Service) cancelPendingWhere(outcome string, pred func(PendingRequest) b
 		})
 	}
 	s.notifyIndexChanged(s.store.Snapshot())
+}
+
+func (s *Service) setSessionAwaitingInput(sessionID string, awaiting bool) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	sess, _, ok := s.store.FindSession(sid)
+	if !ok || sess.AwaitingInput == awaiting {
+		return
+	}
+	_, _, _ = s.store.UpdateSession(sid, func(st *Session) {
+		st.AwaitingInput = awaiting
+	})
+}
+
+func (s *Service) refreshSessionAwaitingInput(sessionID string) {
+	s.setSessionAwaitingInput(sessionID, s.pendingCountForSession(sessionID) > 0)
 }
 
 func (s *Service) handleCommandExecutionApproval(ctx context.Context, params protocol.CommandExecutionRequestApprovalParams) (protocol.CommandExecutionRequestApprovalResponse, error) {

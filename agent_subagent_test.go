@@ -1000,3 +1000,164 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 		t.Fatalf("expected out-of-order user item inserted before assistant, got kinds=%v", turn2Kinds)
 	}
 }
+
+func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Developer.MinimalStream = true
+	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("TraceSpacingProj", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Trace Spacing", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	now := time.Now().UnixMilli()
+	sv.items = []*agentRenderItem{
+		{ID: "u-1", TurnID: "turn-1", Kind: "user", Text: "Run workers", StartedAtMs: now - 12000},
+		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Command: "echo step1", Status: "completed", Completed: true, StartedAtMs: now - 11000, CompletedAtMs: now - 10000},
+		{
+			ID: "subagent:s1", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusFailed, StartedAtMs: now - 9000, CompletedAtMs: now - 8000,
+			Subagents: []agentsvc.SubagentStateMeta{{
+				SubagentID: "codex:th-s1", ThreadID: "th-s1", AgentPath: "/root/keepalive25",
+				Title: "Keepalive25", Status: agentsvc.SubagentStatusFailed,
+				Message: "The model is not supported.", StartedAtMs: now - 9000, CompletedAtMs: now - 8000,
+			}},
+		},
+		{ID: "cmd-2", TurnID: "turn-1", Kind: "command", Command: "probe_live --check", Status: "running", Completed: false, StartedAtMs: now - 7000},
+		{
+			ID: "subagent:s2", TurnID: "turn-1", Kind: "subagent", Status: agentsvc.SubagentStatusInterrupted, StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
+			Subagents: []agentsvc.SubagentStateMeta{{
+				SubagentID: "codex:th-s2", ThreadID: "th-s2", AgentPath: "/root/keepalive25b",
+				Title: "Keepalive25b", Status: agentsvc.SubagentStatusInterrupted,
+				Message: "Stopped cleanly.", StartedAtMs: now - 6000, CompletedAtMs: now - 5000,
+			}},
+		},
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	s1Loc, ok1 := tt.Find("Keepalive25 · Failed")
+	if !ok1 {
+		t.Fatalf("expected Keepalive25 subagent card button, texts=%v", tt.Texts())
+	}
+	var s2Loc ui.Rect
+	var ok2 bool
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && strings.HasPrefix(info.Name, "Keepalive25b · ") {
+			s2Loc = info.Bounds
+			ok2 = true
+			break
+		}
+	}
+	if !ok2 {
+		t.Fatalf("expected Keepalive25b subagent card button, texts=%v", tt.Texts())
+	}
+	if s1Loc.H < 32 || s2Loc.H < 32 {
+		t.Fatalf("expected standalone subagent card min height >= 32pt, got s1.H=%.1f s2.H=%.1f", s1Loc.H, s2Loc.H)
+	}
+	if gap := s2Loc.Y - (s1Loc.Y + s1Loc.H); gap < 5 {
+		t.Fatalf("expected >= 5pt vertical gap between consecutive standalone subagent cards, got %.1f (s1=%+v s2=%+v)", gap, s1Loc, s2Loc)
+	}
+
+	var ephBounds ui.Rect
+	foundEph := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Bounds.Y < s1Loc.Y && info.Bounds.Y > 110 && info.Bounds.X == s1Loc.X {
+			ephBounds = info.Bounds
+			foundEph = true
+		}
+	}
+	if !foundEph {
+		t.Fatalf("expected running ephemeral trace header button above Keepalive25, access=%+v", tt.AccessAll())
+	}
+	if gap := s1Loc.Y - (ephBounds.Y + ephBounds.H); gap < 5 {
+		t.Fatalf("expected >= 5pt vertical gap between ephemeral trace row and subagent card, got %.1f (eph=%+v s1=%+v)", gap, ephBounds, s1Loc)
+	}
+
+	// Verify chronological mode running trace also separates every tool step and subagent card.
+	a.prefs.Developer.MinimalStream = false
+	sv.contentSeq++
+	tt.Frame()
+	cmd1Btn, okB1 := tt.Find("Ran echo step1")
+	cmd2Btn, okB2 := tt.Find("Running probe_live --check")
+	s1Chron, okS1 := tt.Find("Keepalive25 · Failed")
+	if !okB1 || !okB2 || !okS1 {
+		t.Fatalf("expected chronological steps and subagent card, okB1=%v okB2=%v okS1=%v texts=%v", okB1, okB2, okS1, tt.Texts())
+	}
+	if gap := s1Chron.Y - (cmd1Btn.Y + cmd1Btn.H); gap < 5 {
+		t.Fatalf("expected >= 5pt gap between cmd1 and Keepalive25, got %.1f", gap)
+	}
+	if gap := cmd2Btn.Y - (s1Chron.Y + s1Chron.H); gap < 5 {
+		t.Fatalf("expected >= 5pt gap between Keepalive25 and cmd2, got %.1f", gap)
+	}
+
+	// Settle turn in MinimalStream mode with a final answer and verify worked-for summary spacing and expanded body step spacing.
+	a.prefs.Developer.MinimalStream = true
+	sv.items[3].Status = "completed"
+	sv.items[3].Completed = true
+	sv.items[3].CompletedAtMs = now - 4000
+	sv.items = append(sv.items, &agentRenderItem{
+		ID: "a-1", TurnID: "turn-1", Kind: "assistant", Phase: "final_answer",
+		Text: "Done auditing workers.", Completed: true, StartedAtMs: now - 3000, CompletedAtMs: now - 2000,
+	})
+	sv.indexRenderItem(sv.items[len(sv.items)-1])
+	sv.contentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	s1Settled, ok1 := tt.Find("Keepalive25 · Failed")
+	if !ok1 {
+		t.Fatalf("expected Keepalive25 subagent card in settled turn, texts=%v", tt.Texts())
+	}
+	var workedBtn ui.Rect
+	foundWorked := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Bounds.Y < s1Settled.Y && info.Bounds.Y > 110 && info.Bounds.X == s1Settled.X {
+			workedBtn = info.Bounds
+			foundWorked = true
+		}
+	}
+	if !foundWorked {
+		t.Fatalf("expected settled worked-for disclosure button, access=%+v", tt.AccessAll())
+	}
+	if gap := s1Settled.Y - (workedBtn.Y + workedBtn.H); gap < 5 {
+		t.Fatalf("expected >= 5pt vertical gap between settled worked-for header and subagent card, got %.1f (worked=%+v s1=%+v)", gap, workedBtn, s1Settled)
+	}
+
+	tt.ClickAt(workedBtn.X+workedBtn.W/2, workedBtn.Y+workedBtn.H/2)
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
+
+	cmd1Loc, okC1 := tt.Find("Ran echo step1")
+	cmd2Loc, okC2 := tt.Find("Ran probe_live --check")
+	if !okC1 || !okC2 {
+		t.Fatalf("expected expanded worked-for steps visible, ok1=%v ok2=%v texts=%v", okC1, okC2, tt.Texts())
+	}
+	if headerGap := cmd1Loc.Y - (workedBtn.Y + workedBtn.H); headerGap < 0 || headerGap > 10 {
+		t.Fatalf("expected tight coupling between worked-for header and expanded body (0..10pt), got %.1f", headerGap)
+	}
+	if stepGap := cmd2Loc.Y - (cmd1Loc.Y + cmd1Loc.H); stepGap < 3 {
+		t.Fatalf("expected >= 3pt gap between expanded timeline steps, got %.1f", stepGap)
+	}
+}

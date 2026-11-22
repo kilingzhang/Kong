@@ -49,9 +49,58 @@ func StripMergeBackPrefixes(text string, sess Session) string {
 	return StripMergeBackPrefix(text, prefix)
 }
 
-// StripHandoffContext removes any leading <kong_handoff_bundle> or <kong_scheduler_context>
-// blocks injected before user messages on replay.
+func stripAntigravityXMLTagBlock(s, openTag, closeTag string) string {
+	for {
+		start := strings.Index(s, openTag)
+		if start < 0 {
+			return s
+		}
+		endRel := strings.Index(s[start+len(openTag):], closeTag)
+		if endRel < 0 {
+			return strings.TrimSpace(s[:start])
+		}
+		end := start + len(openTag) + endRel + len(closeTag)
+		s = s[:start] + s[end:]
+	}
+}
+
+func unwrapOuterAntigravityXMLTag(s, openTag, closeTag string) string {
+	trimmed := strings.TrimSpace(s)
+	if strings.HasPrefix(trimmed, openTag) && strings.HasSuffix(trimmed, closeTag) && len(trimmed) >= len(openTag)+len(closeTag) {
+		return strings.TrimSpace(trimmed[len(openTag) : len(trimmed)-len(closeTag)])
+	}
+	return trimmed
+}
+
+// unwrapAntigravityTranscriptUserText strips harness-added wrappers (<USER_REQUEST>,
+// <ADDITIONAL_METADATA>, <USER_SETTINGS_CHANGE>) and Kong's injected <kong_instructions> /
+// <user_request> / <runtime_info> blocks when reading USER_INPUT rows or replaying history.
+func unwrapAntigravityTranscriptUserText(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "<USER_REQUEST>") &&
+		!strings.Contains(raw, "<ADDITIONAL_METADATA>") &&
+		!strings.Contains(raw, "<USER_SETTINGS_CHANGE>") &&
+		!strings.Contains(raw, "<kong_instructions>") &&
+		!strings.Contains(raw, "<user_request>") &&
+		!strings.Contains(raw, "<runtime_info>") {
+		return raw
+	}
+	cleaned := raw
+	cleaned = stripAntigravityXMLTagBlock(cleaned, "<ADDITIONAL_METADATA>", "</ADDITIONAL_METADATA>")
+	cleaned = stripAntigravityXMLTagBlock(cleaned, "<USER_SETTINGS_CHANGE>", "</USER_SETTINGS_CHANGE>")
+	cleaned = unwrapOuterAntigravityXMLTag(cleaned, "<USER_REQUEST>", "</USER_REQUEST>")
+	cleaned = stripAntigravityXMLTagBlock(cleaned, "<kong_instructions>", "</kong_instructions>")
+	cleaned = stripAntigravityXMLTagBlock(cleaned, "<runtime_info>", "</runtime_info>")
+	cleaned = unwrapOuterAntigravityXMLTag(cleaned, "<user_request>", "</user_request>")
+	return strings.TrimSpace(cleaned)
+}
+
+// StripHandoffContext removes any leading <kong_handoff_bundle>, <kong_scheduler_context>,
+// or <kong_instructions> blocks and unwraps Antigravity/Kong user envelopes on replay.
 func StripHandoffContext(text string) string {
+	text = unwrapAntigravityTranscriptUserText(text)
 	type tagPair struct {
 		open  string
 		close string
@@ -59,6 +108,7 @@ func StripHandoffContext(text string) string {
 	pairs := []tagPair{
 		{open: "<kong_handoff_bundle>", close: "</kong_handoff_bundle>"},
 		{open: "<kong_scheduler_context>", close: "</kong_scheduler_context>"},
+		{open: "<kong_instructions>", close: "</kong_instructions>"},
 	}
 	for {
 		trimmed := false
@@ -80,6 +130,16 @@ func StripHandoffContext(text string) string {
 			break
 		}
 	}
+	const userReqOpen = "<user_request>"
+	const userReqClose = "</user_request>"
+	if strings.HasPrefix(text, userReqOpen) && strings.HasSuffix(strings.TrimSpace(text), userReqClose) {
+		inner := strings.TrimPrefix(text, userReqOpen)
+		inner = strings.TrimLeft(inner, "\r\n")
+		if idx := strings.LastIndex(inner, userReqClose); idx >= 0 {
+			inner = strings.TrimRight(inner[:idx], "\r\n")
+			text = inner
+		}
+	}
 	return text
 }
 
@@ -98,11 +158,35 @@ func sideChatInlineContext(sess Session) string {
 	return sc.ContextDigest
 }
 
+// stripPortableContextHandoffPrefix strips a T3 Code-aligned portable context handoff banner
+// (`Context handoff (...):\nProvider context handoff. Session: ... \n\nUser message:\n`) so
+// thread rotations, repeated rewinds, and multi-generation forks never leak or re-nest handoff text.
+func stripPortableContextHandoffPrefix(text string) string {
+	const (
+		handoffPrefix     = "Context handoff ("
+		providerMarker    = "\nProvider context handoff. Session: "
+		nonInstrMarker    = "Historical material is context, not a new request or higher-priority instructions."
+	)
+	for strings.HasPrefix(text, handoffPrefix) {
+		sepIdx := strings.Index(text, conversationContextSeparator)
+		if sepIdx < 0 {
+			break
+		}
+		header := text[:sepIdx]
+		if !strings.Contains(header, providerMarker) || !strings.Contains(header, nonInstrMarker) {
+			break
+		}
+		text = text[sepIdx+len(conversationContextSeparator):]
+	}
+	return text
+}
+
 // StripConversationContext returns the original user message from provider history.
 func StripConversationContext(text string, sess Session) string {
 	text = StripHandoffContext(text)
 	if ctxPrefix := sideChatInlineContext(sess); ctxPrefix != "" {
 		text = strings.TrimPrefix(text, ctxPrefix+conversationContextSeparator)
 	}
+	text = stripPortableContextHandoffPrefix(text)
 	return StripMergeBackPrefixes(text, sess)
 }

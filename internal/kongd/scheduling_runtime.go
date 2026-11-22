@@ -85,7 +85,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 		LazyHTTP:    true,
 		DisableHTTP: opts.DisableMCPHTTP,
 		SessionLookup: func(sessionID string) (*agentsvc.Session, bool) {
-			sess, _, ok := svc.FindSession(sessionID)
+			sess, _, ok := svc.FindSessionAny(sessionID)
 			if !ok {
 				return nil, false
 			}
@@ -127,7 +127,21 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	}
 	defaultDrivers := []agentsvc.ProviderDriver{
 		codex.NewDriver(codex.Options{Service: svc}),
-		claude.NewDriver(claude.Options{}),
+		claude.NewDriver(claude.Options{
+			ResolveExecutablePath: func() string {
+				return svc.ResolveClaudeBinaryPath(context.Background())
+			},
+			ResolveConfigDir:         svc.ResolveClaudeConfigDirForInstance,
+			ResolveConfig:            svc.ClaudeConfigSnapshot,
+			ResolveConfigForInstance: svc.ClaudeConfigForInstance,
+			ResolveModelCatalog:      svc.ClaudeModelCatalogAndRoutes,
+			ResolvePromptSuggestions: svc.PromptSuggestionsEnabled,
+			ResolveScopedLimitName:   svc.ClaudeScopedLimitName,
+			SkillCatalogProvider:     svc.ListClaudeSkills,
+			ModelCatalog:             agentsvc.BuiltInClaudeModels(),
+			OnRateLimitEvent:         svc.HandleClaudeRateLimitEvent,
+			OnUnreadSteer:            svc.RequeueClaudeUnreadSteer,
+		}),
 		acp.NewDriver(acp.Options{
 			KongExecutable: kongExe,
 			ClientVersion:  Version,
@@ -216,6 +230,18 @@ func registerBuiltInControlTools(
 		res, err := swarmMod.HandleToolCall(ctx, caller.SessionID, ctrlmcp.ToolSwarmWait, args)
 		if err == nil {
 			svc.RecordControlSignal(caller.SessionID, ctrlmcp.ToolSwarmWait, args)
+		}
+		return res, err
+	})
+
+	_ = gw.SetToolHandler(ctrlmcp.ToolThreadRead, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		res, err := svc.HandleThreadReadMCP(ctx, caller.SessionID, args)
+		if errors.Is(err, agentsvc.ErrThreadReadDenied) {
+			return nil, &ctrlmcp.GatewayError{
+				Code:    ctrlmcp.ErrCodeCapabilityDenied,
+				Message: err.Error(),
+				Tool:    ctrlmcp.ToolThreadRead,
+			}
 		}
 		return res, err
 	})

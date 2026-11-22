@@ -525,55 +525,94 @@ func (s *Server) registerFSMethods() {
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
-		st, err := os.Stat(targetPath)
-		if err != nil {
-			return FSGitDiffOutput{IsRepo: false}, nil
-		}
-		dir := targetPath
-		relFile := strings.TrimSpace(in.File)
-		if !st.IsDir() {
-			dir = filepath.Dir(targetPath)
-			if relFile == "" {
-				relFile = targetPath
-			}
-		}
-		topRaw, _, err := runBoundedGit(ctx, dir, "rev-parse", "--show-toplevel")
-		if err != nil {
-			return FSGitDiffOutput{IsRepo: false}, nil
-		}
-		root := strings.TrimSpace(string(topRaw))
-		args := []string{"diff", "--no-color", "--no-ext-diff"}
-		if in.Staged {
-			args = append(args, "--cached")
-		}
-		if relFile != "" {
-			if filepath.IsAbs(relFile) {
-				canonRoot := root
-				if r, e := filepath.EvalSymlinks(root); e == nil {
-					canonRoot = r
-				}
-				canonFile := relFile
-				if r, e := filepath.EvalSymlinks(relFile); e == nil {
-					canonFile = r
-				} else if rDir, eDir := filepath.EvalSymlinks(filepath.Dir(relFile)); eDir == nil {
-					canonFile = filepath.Join(rDir, filepath.Base(relFile))
-				}
-				if r, rErr := filepath.Rel(canonRoot, canonFile); rErr == nil && !strings.HasPrefix(r, "..") {
-					relFile = r
-				}
-			}
-			args = append(args, "--", relFile)
-		}
-		diffBytes, truncated, err := runBoundedGit(ctx, root, args...)
+		in.Path = targetPath
+		out, err := GitDiff(ctx, in)
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
-		return FSGitDiffOutput{
-			IsRepo:    true,
-			Root:      root,
-			Diff:      string(diffBytes),
-			Truncated: truncated,
-		}, nil
+		return out, nil
+	})
+
+	s.RegisterMethod("fs.git_summary", "Query Git branch, ahead/behind, and changed file statistics for a workspace path.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		var in FSGitSummaryInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		}
+		targetPath, _, err := resolveFSPath(in.Path)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		out, err := GitSummary(ctx, targetPath, in.BaseRef)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return out, nil
+	})
+
+	s.RegisterMethod("fs.git_branches", "List local and remote Git branches for a workspace path.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		var in FSGitBranchesInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		}
+		targetPath, _, err := resolveFSPath(in.Path)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		out, err := GitBranches(ctx, targetPath)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return out, nil
+	})
+
+	s.RegisterMethod("fs.git_checkout", "Switch or create a Git branch in a workspace repository.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		var in FSGitCheckoutInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		}
+		targetPath, _, err := resolveFSPath(in.Path)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		in.Path = targetPath
+		out, err := GitCheckout(ctx, in)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return out, nil
+	})
+
+	s.RegisterMethod("fs.git_action", "Execute Git commit, push, pull, fetch, commit message generation, or PR creation in a workspace repository.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		var in FSGitActionInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		}
+		targetPath, _, err := resolveFSPath(in.Path)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		in.Path = targetPath
+		out, err := GitAction(ctx, in, nil)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return out, nil
+	})
+
+	s.RegisterMethod("fs.git_prs", "List GitHub pull requests for a workspace repository and identify the active branch PR.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		var in FSGitPullRequestsInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "path is required")
+		}
+		targetPath, _, err := resolveFSPath(in.Path)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		out, err := GitPullRequests(ctx, targetPath)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return out, nil
 	})
 
 	s.RegisterMethod("fs.upload_attachment", "Upload a local screenshot or attachment chunk into <StateDir>/uploads/ for remote Codex sessions.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {

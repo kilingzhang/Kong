@@ -60,7 +60,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 	}
 	back.Children(func() {
 		navBackIcon.standardView(c, tones.Secondary).Shrink(0)
-		ui.Text(c, tx.SidebarMachines()).FontSize(max(12, m.FontSize-0.5)).FontWeight(600).TextColor(p.Text).SingleLine()
+		ui.Text(c, tx.SidebarMachines()).FontSize(max(12, m.FontSize-0.5)).FontWeight(500).TextColor(p.Text).SingleLine()
 	})
 	back.OnClick(returnToProjects)
 
@@ -84,7 +84,7 @@ func (a *app) renderSidebarMachineChoices(c *ui.Context, t *ui.Theme, p uiPalett
 					ui.Text(c, name).FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
 					if status != "" {
-						ui.Text(c, status).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						ui.Text(c, status).FontSize(max(11, m.FontSize-2)).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 					}
 					ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
 						if selected {

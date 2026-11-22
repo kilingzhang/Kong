@@ -112,7 +112,7 @@ func (a *app) bindAdaptiveSheetGesture(
 	dragFrac := max(float32(0), min(float32(1), shown.Y/gestureSheetDismissDist))
 	backdrop.Background(ui.RGBA(0, 0, 0, baseAlpha*(1-dragFrac)))
 	panel.Children(func() {
-		ui.Row(c.Key(key + "-sheet-grabber")).Absolute().Top(5).Left(0).Right(0).Height(6).
+		ui.Row(c.Key(key + "-sheet-grabber")).Absolute().Top(8).Left(0).Right(0).Height(6).
 			Center().IgnoreInput(true).Children(func() {
 			ui.Box(c).Size(36, 4).Radius(2).Background(borderColor.Alpha(0.85))
 		})

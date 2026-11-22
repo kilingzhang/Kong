@@ -93,6 +93,13 @@ func TestDiagnosticLoggingGateCollectionAndBundleExport(t *testing.T) {
 	ttSettings := testpreview.NewTester(t, a.settingsView, 900, 580)
 	ttMain.Frame()
 	ttSettings.Frame()
+	for range 6 {
+		if info, ok := ttSettings.AccessByRole(ui.RoleButton, "Export Bundle…"); ok && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 575 {
+			break
+		}
+		ttSettings.Scroll(500, 300, 0, 500)
+		ttSettings.Frame()
+	}
 
 	diagLogPath := filepath.Join(stateDir, "diagnostics", "client.log")
 	if _, err := os.Stat(diagLogPath); !errors.Is(err, os.ErrNotExist) {

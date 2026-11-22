@@ -55,44 +55,28 @@ func TestHeaderActionIconsShareOneOpticalSize(t *testing.T) {
 			tt.Frame()
 
 			img := tt.Image()
-			labels := []string{"Split →", "Split ↓", "Split with Terminal", "+ Float", "Swap", "Zoom", "Close"}
+			labels := []string{
+				a.msg().WorkspaceMenuTooltip(),
+				a.msg().WorkspaceToggleTerminalTooltip(),
+				a.msg().WorkspaceToggleChangesTooltip(),
+			}
 			metrics := make([]inkMetrics, 0, len(labels))
 			for _, label := range labels {
 				m := mustMeasureAction(t, tt.AccessAll(), img, label, 2, -1)
 				metrics = append(metrics, m)
-				t.Logf("%s %-19s: %dx%d px (%.2fx%.2f DIP) margins L=%d R=%d T=%d B=%d lit=%d",
+				t.Logf("%s %-24s: %dx%d px (%.2fx%.2f DIP) margins L=%d R=%d T=%d B=%d lit=%d",
 					cfg.name, label, m.inkW, m.inkH, float64(m.inkW)/2, float64(m.inkH)/2,
 					m.leftMargin, m.rightMargin, m.topMargin, m.bottomMargin, m.litPixels)
 			}
 
-			assertOpticalHeaderRow(t, labels, metrics)
+			assertCapBandAlignment(t, labels, metrics)
 			saveActionStripSnapshot(t, img, metrics, "pane-header-"+cfg.name, 2)
 
-			// Verify Zoom -> Restore state swaps cleanly with AnimationStyle=Off and keeps optical balance.
-			zoomBtn := metrics[5].bounds
-			tt.ClickAt(zoomBtn.X+zoomBtn.W/2, zoomBtn.Y+zoomBtn.H/2)
-			tt.Frame()
-
-			zoomedImg := tt.Image()
-			restoreLabels := []string{"Split →", "Split ↓", "Split with Terminal", "+ Float", "Restore", "Close"}
-			restoreMetrics := make([]inkMetrics, 0, len(restoreLabels))
-			for _, label := range restoreLabels {
-				m := mustMeasureAction(t, tt.AccessAll(), zoomedImg, label, 2, -1)
-				restoreMetrics = append(restoreMetrics, m)
-				t.Logf("%s-zoomed %-19s: %dx%d px lit=%d", cfg.name, label, m.inkW, m.inkH, m.litPixels)
+			// Open Floating layer via shortcut and check Minimize + Close on drag bar.
+			if !a.executeShortcut("pane.float") {
+				t.Fatal("expected pane.float shortcut to open floating layer")
 			}
-			// Cap-band alignment on Split →, Split ↓, Split with Terminal, + Float, Restore.
-			assertCapBandAlignment(t, restoreLabels[:5], restoreMetrics[:5])
-			assertCrossBalance(t, restoreMetrics[5], restoreMetrics[0])
-			assertMassBalance(t, []inkMetrics{restoreMetrics[0], restoreMetrics[1], restoreMetrics[3]}, []inkMetrics{restoreMetrics[2], restoreMetrics[4], restoreMetrics[5]})
-			saveActionStripSnapshot(t, zoomedImg, restoreMetrics, "pane-header-"+cfg.name+"-zoomed", 2)
-
-			// Restore back to split, then open Floating layer and check Minimize + Close on drag bar.
-			restoreBtn := restoreMetrics[4].bounds
-			tt.ClickAt(restoreBtn.X+restoreBtn.W/2, restoreBtn.Y+restoreBtn.H/2)
 			tt.Frame()
-
-			click(t, tt, "+ Float")
 			floatImg := tt.Image()
 			minM := mustMeasureAction(t, tt.AccessAll(), floatImg, "Minimize", 2, -1)
 			floatCloseM := mustMeasureAction(t, tt.AccessAll(), floatImg, "Close", 2, minM.bounds.Y)
@@ -217,19 +201,6 @@ func TestFilePreviewActionIconsOpticalSize(t *testing.T) {
 	saveActionStripSnapshot(t, img, metrics, "file-preview-actions-dark-glass", 2)
 }
 
-func assertOpticalHeaderRow(t *testing.T, labels []string, metrics []inkMetrics) {
-	t.Helper()
-	if len(labels) != 7 || len(metrics) != 7 {
-		t.Fatalf("expected 7 header actions, got %d", len(metrics))
-	}
-	// First 6 (Split →, Split ↓, Split with Terminal, + Float, Swap, Zoom) align in one cap-height band.
-	assertCapBandAlignment(t, labels[:6], metrics[:6])
-	// Close (xmark) uses optical cross balance: smaller than wide split boxes.
-	assertCrossBalance(t, metrics[6], metrics[0])
-	// Open/symbol glyphs (Split with Terminal, Swap, Zoom, Close) must not outweigh boxed Split/Float glyphs.
-	assertMassBalance(t, []inkMetrics{metrics[0], metrics[1], metrics[3]}, []inkMetrics{metrics[2], metrics[4], metrics[5], metrics[6]})
-}
-
 func assertCapBandAlignment(t *testing.T, labels []string, metrics []inkMetrics) {
 	t.Helper()
 	minH, maxH := 1<<30, 0
@@ -289,14 +260,14 @@ func mustMeasureAction(t *testing.T, all []ui.AccessInfo, img image.Image, label
 	if !ok {
 		t.Fatalf("%q drew no ink inside %+v", label, bounds)
 	}
-	if absInt(m.leftMargin-m.rightMargin) > 2 || absInt(m.topMargin-m.bottomMargin) > 2 {
+	if paneHeaderAbsInt(m.leftMargin-m.rightMargin) > 2 || paneHeaderAbsInt(m.topMargin-m.bottomMargin) > 2 {
 		t.Fatalf("%q not centered in %+v: margins L=%d R=%d T=%d B=%d",
 			label, bounds, m.leftMargin, m.rightMargin, m.topMargin, m.bottomMargin)
 	}
 	return m
 }
 
-func absInt(v int) int {
+func paneHeaderAbsInt(v int) int {
 	if v < 0 {
 		return -v
 	}

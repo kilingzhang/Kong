@@ -25,7 +25,7 @@ const (
 	maxJSONRPCLineBytes  = 16 * 1024 * 1024
 	defaultInitTimeout   = 30 * time.Second
 	defaultRPCTimeout    = 30 * time.Second
-	defaultClientVersion = "0.2.9"
+	defaultClientVersion = "0.2.12"
 )
 
 // RPCError represents a JSON-RPC 2.0 error returned by an ACP server.
@@ -170,8 +170,18 @@ type setConfigResult struct {
 	ConfigOptions []configOption `json:"configOptions,omitempty"`
 }
 
+type promptUsage struct {
+	InputTokens       int64 `json:"inputTokens,omitempty"`
+	OutputTokens      int64 `json:"outputTokens,omitempty"`
+	CachedReadTokens  int64 `json:"cachedReadTokens,omitempty"`
+	CachedWriteTokens int64 `json:"cachedWriteTokens,omitempty"`
+	ThoughtTokens     int64 `json:"thoughtTokens,omitempty"`
+	TotalTokens       int64 `json:"totalTokens,omitempty"`
+}
+
 type promptResult struct {
-	StopReason string `json:"stopReason"`
+	StopReason string       `json:"stopReason"`
+	Usage      *promptUsage `json:"usage,omitempty"`
 }
 
 type sessionNotification struct {
@@ -345,6 +355,13 @@ type rpcClient struct {
 	onPermission    func(ctx context.Context, req permissionRequest) (any, error)
 	onElicitation   func(ctx context.Context, req elicitationRequest) (any, error)
 	onDisconnected  func(err error)
+}
+
+func (c *rpcClient) SupportsFork() bool {
+	if c == nil {
+		return false
+	}
+	return c.initRes.AgentCapabilities.SessionCapabilities.Fork != nil
 }
 
 func startRPCClient(ctx context.Context, opts clientOptions) (*rpcClient, error) {

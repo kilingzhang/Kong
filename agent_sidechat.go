@@ -99,8 +99,9 @@ func (a *app) agentStartSideChat(parentBlockID, prompt string) {
 }
 
 // codexStartSideChatFromComposer opens a side chat from a /btw
-// submission in the parent composer. It enforces text-only input and preserves
-// the user's draft whenever creation is blocked or fails.
+// submission in the parent composer. It forwards any attached files, media,
+// skills, mentions, and inline citations, and preserves the user's draft and
+// composer context whenever creation is blocked or fails.
 func (a *app) agentStartSideChatFromComposer(parentBlockID, rawCommand, prompt string) {
 	a.agentStartSideChatInternal(parentBlockID, rawCommand, prompt, true, nil)
 }
@@ -136,12 +137,28 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 		restoreComposerDraft()
 		return
 	}
-	if fromComposer && (len(pv.attachments) > 0 || len(pv.media) > 0 || len(pv.selectedSkills) > 0 || len(pv.mentions) > 0 || len(collectAssistantCitations(rawCommand)) > 0) {
-		restoreComposerDraft()
-		a.queueToast("warning", tx.AgentSideChatTextOnly(), tx.AgentSideChatTextOnlyBody())
-		a.invalidateAllWindows()
-		return
+	var (
+		atts         []string
+		media        []agentsvc.MediaInput
+		skills       []agentsvc.SkillInput
+		origMentions []agentsvc.MentionInput
+		mentions     []agentsvc.MentionInput
+	)
+	if fromComposer {
+		atts = cloneAgentStrings(pv.attachments)
+		media = cloneAgentMedia(pv.media)
+		skills = cloneAgentSkills(pv.selectedSkills)
+		origMentions = cloneAgentMentions(pv.mentions)
+		mergedMentions := origMentions
+		if proj, ok := a.agentPaneProject(blk); ok {
+			mergedMentions = agentMergeTypedFileMentions(prompt, proj.RootPath, mergedMentions)
+		}
+		mentions = agentPruneMentions(prompt, mergedMentions)
+		if strings.TrimSpace(prompt) == "" && len(media) == 0 && len(atts) == 0 && len(skills) > 0 {
+			prompt = agentPrepareSubmitText(pv, "")
+		}
 	}
+	hasInput := strings.TrimSpace(prompt) != "" || len(atts) > 0 || len(media) > 0 || len(skills) > 0 || len(mentions) > 0
 	key := agentPendingOpKey(agentPendingSideChat, parent.ID)
 	if !a.beginAgentPendingOp(key, agentSideChatOpTimeout, "") {
 		restoreComposerDraft()
@@ -188,9 +205,21 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 			if fromComposer && pv.draft == rawCommand {
 				pv.draft = ""
 				pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+				if slices.Equal(pv.attachments, atts) {
+					pv.attachments = nil
+				}
+				if slices.Equal(pv.media, media) {
+					pv.media = nil
+				}
+				if slices.Equal(pv.selectedSkills, skills) {
+					pv.selectedSkills = nil
+				}
+				if slices.Equal(pv.mentions, origMentions) {
+					pv.mentions = nil
+				}
 				pv.resetComposerTransientM2()
 			}
-		} else if strings.TrimSpace(prompt) == "" {
+		} else if !hasInput {
 			recordOpenFailure("parent_view_changed", sess.ID, nil)
 			a.agentDiscardUnusedSideChat(sess.ID)
 		}
@@ -198,11 +227,11 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 	}
 	apply := func(sess agentsvc.Session, snap agentsvc.IndexSnapshot) {
 		a.recordServerAgentIndex(sid, snap)
-		if strings.TrimSpace(prompt) == "" {
+		if !hasInput {
 			startFinished(sess, nil)
 			return
 		}
-		a.agentStartTurnM2Internal(sess.ID, "", prompt, model, effort, sandbox, serviceTier, nil, nil, nil, nil, nil, false, func(err error) {
+		a.agentStartTurnM2Internal(sess.ID, "", prompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions, nil, false, func(err error) {
 			startFinished(sess, err)
 		})
 	}
@@ -327,7 +356,7 @@ func (a *app) agentResolveSubagentSession(sessionID, threadID string) (agentsvc.
 			if sess.ProviderSubagent != nil {
 				subID = sess.ProviderSubagent.SubagentID
 			}
-			if sess.IsSubagent() && sess.ArchivedAt == nil && (sess.ActiveNativeThreadID() == tid || subID == "codex:"+tid) {
+			if sess.IsSubagent() && sess.ArchivedAt == nil && (sess.ActiveNativeThreadID() == tid || subID == "codex:"+tid || subID == "antigravity:"+tid || strings.HasSuffix(subID, ":"+tid)) {
 				return sess, true
 			}
 		}

@@ -1677,8 +1677,8 @@ func TestNewServiceRecoversStaleRunningSessions(t *testing.T) {
 	defer svc.Close()
 
 	snap := svc.Index()
-	if len(snap.Sessions) != 1 || snap.Sessions[0].Status != "interrupted" || snap.Sessions[0].TurnStartedAt != nil {
-		t.Fatalf("expected stale running session recovered to interrupted with nil TurnStartedAt, got %+v", snap.Sessions)
+	if len(snap.Sessions) != 1 || snap.Sessions[0].Status != "interrupted" || snap.Sessions[0].TurnStartedAt != nil || !snap.Sessions[0].InterruptedByRestart {
+		t.Fatalf("expected stale running session recovered to restart-interrupted with nil TurnStartedAt, got %+v", snap.Sessions)
 	}
 
 	reopened, err := NewStore(storePath)
@@ -1686,8 +1686,171 @@ func TestNewServiceRecoversStaleRunningSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	rs, _, ok := reopened.FindSession(sess.ID)
-	if !ok || rs.Status != "interrupted" || rs.TurnStartedAt != nil {
-		t.Fatalf("expected recovered interrupted state persisted on disk, got %+v ok=%v", rs, ok)
+	if !ok || rs.Status != "interrupted" || rs.TurnStartedAt != nil || !rs.InterruptedByRestart {
+		t.Fatalf("expected recovered restart-interrupted state persisted on disk, got %+v ok=%v", rs, ok)
+	}
+}
+
+func TestStartTurnConsumesRestartInterruptionMarker(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(tmp, "state")
+	st, err := NewStore(filepath.Join(stateDir, "agent_store.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, _, _, err := st.AddProject("RestartRepo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := st.CreateSession(proj.ID, "Restarted Session", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.UpdateSession(sess.ID, func(s *Session) {
+		s.Status = "interrupted"
+		s.InterruptedByRestart = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	svc.consumeRestartInterruption(sess.ID)
+	got, _, ok := svc.store.FindSession(sess.ID)
+	if !ok || got.InterruptedByRestart {
+		t.Fatalf("restart marker should be consumed before the next turn, got %+v ok=%v", got, ok)
+	}
+}
+
+func TestRecoveryDoesNotMarkManualStopOrErrorAsRestart(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(tmp, "state")
+	st, err := NewStore(filepath.Join(stateDir, "agent_store.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, _, _, err := st.AddProject("ExistingEndStates", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped, _, err := st.CreateSession(proj.ID, "Stopped", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, _, err := st.CreateSession(proj.ID, "Failed", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, _, err := st.CreateSession(proj.ID, "Waiting", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.UpdateSession(stopped.ID, func(s *Session) { s.Status = "interrupted" }); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.UpdateSession(failed.ID, func(s *Session) {
+		s.Status = "error"
+		s.LastError = "ordinary failure"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.UpdateSession(waiting.ID, func(s *Session) {
+		s.Status = "running"
+		s.AwaitingInput = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	svc, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	snap := svc.Index()
+	for _, sess := range snap.Sessions {
+		if sess.ID == waiting.ID {
+			if sess.Status != "interrupted" || sess.InterruptedByRestart || sess.AwaitingInput {
+				t.Fatalf("waiting session should recover as manually resumable, got %+v", sess)
+			}
+			continue
+		}
+		if sess.InterruptedByRestart {
+			t.Fatalf("manual stop/error session %s must not be marked as restart-interrupted", sess.ID)
+		}
+	}
+}
+
+func TestAwaitingInputPersistsAcrossPendingRequestLifecycle(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st, err := NewStore(filepath.Join(tmp, "agent_store.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, _, _, err := st.AddProject("WaitingRepo", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := st.CreateSession(proj.ID, "Waiting Session", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{
+		store:       st,
+		pendingReqs: make(map[string]*pendingRequestEntry),
+	}
+	waitDone := make(chan error, 1)
+	go func() {
+		_, err := svc.waitPendingRequest(context.Background(), PendingRequest{
+			ID:        "req-waiting",
+			SessionID: sess.ID,
+			Kind:      PendingRequestUserInput,
+		}, "cancelled", func(RequestDecision) (any, string, error) {
+			return "ok", "answered", nil
+		})
+		waitDone <- err
+	}()
+
+	awaitSessionFlag := func(want bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			got, _, ok := st.FindSession(sess.ID)
+			if ok && got.AwaitingInput == want {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		got, _, ok := st.FindSession(sess.ID)
+		t.Fatalf("AwaitingInput = %v (ok=%v), want %v", got.AwaitingInput, ok, want)
+	}
+	awaitSessionFlag(true)
+	if err := svc.RespondRequest(context.Background(), sess.ID, "req-waiting", RequestDecision{}); err != nil {
+		t.Fatal(err)
+	}
+	awaitSessionFlag(false)
+	select {
+	case err := <-waitDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending request did not finish")
 	}
 }
 

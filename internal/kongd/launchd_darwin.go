@@ -18,12 +18,13 @@ import (
 )
 
 type launchdJob struct {
-	Label                string
-	ProgramArguments     []string
-	WorkingDirectory     string
-	StandardOutPath      string
-	StandardErrorPath    string
-	EnvironmentVariables map[string]string
+	Label                       string
+	ProgramArguments            []string
+	AssociatedBundleIdentifiers []string
+	WorkingDirectory            string
+	StandardOutPath             string
+	StandardErrorPath           string
+	EnvironmentVariables        map[string]string
 	// KeepAlive restarts the job after an abnormal exit (crash or signal).
 	// A clean exit, which is what a deliberate `kong server stop` produces,
 	// leaves it stopped.
@@ -58,6 +59,15 @@ func (j launchdJob) plist() ([]byte, error) {
 		writePlistString(&b, arg)
 	}
 	b.WriteString("\t</array>\n")
+	if len(j.AssociatedBundleIdentifiers) > 0 {
+		writePlistKey(&b, "AssociatedBundleIdentifiers")
+		b.WriteString("\t<array>\n")
+		for _, identifier := range j.AssociatedBundleIdentifiers {
+			b.WriteString("\t")
+			writePlistString(&b, identifier)
+		}
+		b.WriteString("\t</array>\n")
+	}
 	if j.WorkingDirectory != "" {
 		writePlistKey(&b, "WorkingDirectory")
 		writePlistString(&b, j.WorkingDirectory)
@@ -112,19 +122,71 @@ func writePlistString(b *bytes.Buffer, val string) {
 	b.WriteString("</string>\n")
 }
 
+func isTestProcess() bool {
+	return len(os.Args) > 0 && strings.HasSuffix(filepath.Base(os.Args[0]), ".test")
+}
+
+// persistentLaunchAgentPath returns ~/Library/LaunchAgents/<label>.plist for a
+// permanent, app-owned production daemon serving the default state directory.
+// Keeping the plist in ~/Library/LaunchAgents lets launchd and macOS
+// background task management honor AssociatedBundleIdentifiers and LWCR.
+// Isolated state directories, trial jobs, standalone daemons, and tests never
+// touch ~/Library/LaunchAgents.
+func persistentLaunchAgentPath(job launchdJob) (string, bool) {
+	if isTestProcess() {
+		return "", false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return "", false
+	}
+	defaultStateDir, err := DefaultStateDir()
+	if err != nil || strings.TrimSpace(defaultStateDir) == "" {
+		return "", false
+	}
+	return persistentLaunchAgentPathFor(job, home, defaultStateDir)
+}
+
+func persistentLaunchAgentPathFor(job launchdJob, homeDir, defaultStateDir string) (string, bool) {
+	if !job.KeepAlive || len(job.AssociatedBundleIdentifiers) == 0 {
+		return "", false
+	}
+	if strings.TrimSpace(job.Label) == "" || strings.HasSuffix(job.Label, helperTrialLabelSuffix) {
+		return "", false
+	}
+	if !sameStateDir(job.WorkingDirectory, defaultStateDir) {
+		return "", false
+	}
+	return filepath.Join(homeDir, "Library", "LaunchAgents", job.Label+".plist"), true
+}
+
 func launchctlBootstrap(ctx context.Context, job launchdJob, tempDir string) error {
 	plistData, err := job.plist()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(tempDir, 0700); err != nil {
-		return err
+
+	var plistPath string
+	persistent := false
+	if p, ok := persistentLaunchAgentPath(job); ok {
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			return err
+		}
+		if err := writeFileAtomic(p, plistData, 0600); err != nil {
+			return err
+		}
+		plistPath = p
+		persistent = true
+	} else {
+		if err := os.MkdirAll(tempDir, 0700); err != nil {
+			return err
+		}
+		plistPath = filepath.Join(tempDir, job.Label+".plist")
+		if err := os.WriteFile(plistPath, plistData, 0600); err != nil {
+			return err
+		}
+		defer os.Remove(plistPath)
 	}
-	plistPath := filepath.Join(tempDir, job.Label+".plist")
-	if err := os.WriteFile(plistPath, plistData, 0600); err != nil {
-		return err
-	}
-	defer os.Remove(plistPath)
 
 	domain := launchdDomain()
 	target := domain + "/" + job.Label
@@ -133,6 +195,9 @@ func launchctlBootstrap(ctx context.Context, job launchdJob, tempDir string) err
 	_ = runLaunchctl(ctx, "bootout", target)
 
 	if err := runLaunchctl(ctx, "bootstrap", domain, plistPath); err != nil {
+		if persistent {
+			_ = os.Remove(plistPath)
+		}
 		return err
 	}
 	_ = runLaunchctl(ctx, "kickstart", target)
@@ -140,8 +205,18 @@ func launchctlBootstrap(ctx context.Context, job launchdJob, tempDir string) err
 }
 
 func launchctlBootout(ctx context.Context, endpoint string) error {
-	target := launchdDomain() + "/" + launchdJobLabel(endpoint)
-	return runLaunchctl(ctx, "bootout", target)
+	return launchctlBootoutLabel(ctx, launchdJobLabel(endpoint))
+}
+
+func launchctlBootoutLabel(ctx context.Context, label string) error {
+	target := launchdDomain() + "/" + label
+	err := runLaunchctl(ctx, "bootout", target)
+	if !isTestProcess() && strings.HasPrefix(label, "app.kong.server.") && !strings.HasSuffix(label, helperTrialLabelSuffix) {
+		if home, hErr := os.UserHomeDir(); hErr == nil && strings.TrimSpace(home) != "" {
+			_ = os.Remove(filepath.Join(home, "Library", "LaunchAgents", label+".plist"))
+		}
+	}
+	return err
 }
 
 func runLaunchctl(ctx context.Context, args ...string) error {

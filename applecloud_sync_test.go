@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"iter"
@@ -10,118 +9,78 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"kong/internal/applecloud"
 	"kong/internal/kongd"
-	"kong/internal/kongd/p2p"
 	"kong/internal/kongd/relay"
 )
 
 type fakeCloudMeshBackend struct {
-	mu             sync.Mutex
-	status         applecloud.AccountStatus
-	pushedCards    []applecloud.CloudHostCard
-	pushedTokens   []string
-	peers          []applecloud.CloudPeerHost
-	savedTSKeys    []string
-	sharedTSKey    string
-	sharedRelayURL string
-	signals        map[string]applecloud.P2PSignal
-	watchCh        chan string
-	extraWatchers  []chan string
+	mu            sync.Mutex
+	status        applecloud.AccountStatus
+	peers         []applecloud.CloudPeerHost
+	watchCh       chan string
+	extraWatchers []chan string
 }
 
 func (f *fakeCloudMeshBackend) Status(context.Context) (applecloud.AccountStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.status, nil
+	status := f.status
+	if status.State == "available" && status.AccountScope == "" {
+		status.AccountScope = "test-account"
+	}
+	return status, nil
 }
 
-func (f *fakeCloudMeshBackend) PushSelfHost(_ context.Context, card applecloud.CloudHostCard, token string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.pushedCards = append(f.pushedCards, card)
-	f.pushedTokens = append(f.pushedTokens, token)
-	return nil
-}
-
-func (f *fakeCloudMeshBackend) FetchPeerHosts(context.Context) ([]applecloud.CloudPeerHost, error) {
+func (f *fakeCloudMeshBackend) FetchPeerHosts(
+	_ context.Context,
+	_ string,
+	requestedPeerIDs []string,
+) ([]applecloud.CloudPeerHost, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make([]applecloud.CloudPeerHost, len(f.peers))
 	copy(out, f.peers)
-	return out, nil
-}
-
-func (f *fakeCloudMeshBackend) SaveSharedTailscaleKey(_ context.Context, authKey string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.sharedTSKey = strings.TrimSpace(authKey)
-	f.savedTSKeys = append(f.savedTSKeys, f.sharedTSKey)
-	return nil
-}
-
-func (f *fakeCloudMeshBackend) LoadSharedTailscaleKey(context.Context) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.sharedTSKey, nil
-}
-
-func (f *fakeCloudMeshBackend) SaveSharedRelayURL(_ context.Context, relayURL string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.sharedRelayURL = strings.TrimSpace(relayURL)
-	return nil
-}
-
-func (f *fakeCloudMeshBackend) LoadSharedRelayURL(context.Context) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.sharedRelayURL, nil
-}
-
-func (f *fakeCloudMeshBackend) PublishP2PSignal(_ context.Context, key string, payload string) error {
-	f.mu.Lock()
-	if f.signals == nil {
-		f.signals = make(map[string]applecloud.P2PSignal)
+	requested := make(map[string]bool, len(requestedPeerIDs))
+	for _, id := range requestedPeerIDs {
+		requested[id] = true
 	}
-	if payload == "" {
-		delete(f.signals, key)
-	} else {
-		f.signals[key] = applecloud.P2PSignal{
-			Key:         key,
-			Payload:     payload,
-			UpdatedUnix: time.Now().Unix(),
-		}
-	}
-	watchers := append([]chan string(nil), f.extraWatchers...)
-	if f.watchCh != nil {
-		watchers = append(watchers, f.watchCh)
-	}
-	f.mu.Unlock()
-	for _, ch := range watchers {
-		select {
-		case ch <- "icloud-kvs-change":
-		default:
-		}
-	}
-	return nil
-}
-
-func (f *fakeCloudMeshBackend) FetchP2PSignals(_ context.Context, prefix string) ([]applecloud.P2PSignal, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []applecloud.P2PSignal
-	for k, v := range f.signals {
-		if strings.HasPrefix(k, prefix) {
-			out = append(out, v)
+	for i := range out {
+		if !requested[out[i].Card.HostID] {
+			out[i].Token = ""
+			out[i].RelayURL = ""
+			out[i].CredentialVersion = ""
+			out[i].CredentialIssuedAtUnix = 0
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeCloudMeshBackend) RequestPeerCredential(
+	context.Context,
+	string,
+	string,
+	string,
+	string,
+) error {
+	return nil
+}
+
+func (f *fakeCloudMeshBackend) RevokePeerCredentialRequest(
+	context.Context,
+	string,
+	string,
+) error {
+	return nil
 }
 
 func (f *fakeCloudMeshBackend) WatchNetwork(ctx context.Context) iter.Seq2[string, error] {
@@ -160,19 +119,13 @@ func TestAppleCloudSyncNotProvisionedDegradesCleanly(t *testing.T) {
 
 	a.syncAppleCloudOnce(context.Background())
 
-	st, _, _, _, lastErr := a.appleCloudStatusSnapshot()
+	st, _, _, lastErr := a.appleCloudStatusSnapshot()
 	if st.State != "not_provisioned" || lastErr != "" {
 		t.Fatalf("expected clean not_provisioned state without error, got st=%+v err=%q", st, lastErr)
 	}
-	fake.mu.Lock()
-	pushed := len(fake.pushedCards)
-	fake.mu.Unlock()
-	if pushed != 0 {
-		t.Fatalf("expected zero PushSelfHost calls when not_provisioned, got %d", pushed)
-	}
 }
 
-func TestAppleCloudMeshPushPullDedupAndTokenMintReuse(t *testing.T) {
+func TestAppleCloudDiscoverySyncFiltersSelfAndNeverCreatesCredentials(t *testing.T) {
 	dir := t.TempDir()
 	srv, err := kongd.NewServer(kongd.Config{
 		StateDir:         dir,
@@ -215,30 +168,32 @@ func TestAppleCloudMeshPushPullDedupAndTokenMintReuse(t *testing.T) {
 			{
 				// Self host must be filtered out when pulling peers!
 				Card: applecloud.CloudHostCard{
-					HostID:    boot.ServerStatus.HostID,
-					Label:     "Self Duplicate",
-					Endpoints: []string{"https://192.168.1.99:8421"},
+					SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+					HostID:             boot.ServerStatus.HostID,
+					Label:              "Self Duplicate",
+					Endpoints:          []string{"https://192.168.1.99:8421"},
+					LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
 				},
 				Token: strings.Repeat("d", 64),
 			},
 			{
 				Card: applecloud.CloudHostCard{
-					HostID:         "remote-office-mac",
-					Label:          "Studio Mac",
-					Endpoints:      []string{"https://192.168.1.50:8421", "https://studio.tailnet.ts.net"},
-					TLSFingerprint: boot.ServerStatus.Network.TLSFingerprint,
-					Platform:       "darwin",
+					SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+					HostID:             "remote-office-mac",
+					Label:              "Studio Mac",
+					Endpoints:          []string{"https://192.168.1.50:8421", "https://studio.tailnet.ts.net"},
+					TLSFingerprint:     boot.ServerStatus.Network.TLSFingerprint,
+					Platform:           "darwin",
+					LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
 				},
 				Token: strings.Repeat("e", 64),
 			},
 		},
-		sharedTSKey: "shared-key",
-		watchCh:     make(chan string, 2),
+		watchCh: make(chan string, 2),
 	}
 
 	a := newApp()
 	a.cloudMesh.backend = fake
-	a.cloudMesh.tokenCachePath = filepath.Join(dir, "icloud-token.json")
 	a.server.cfg = kongd.Config{StateDir: dir}
 	a.server.client = cli
 	a.server.connected = true
@@ -249,50 +204,39 @@ func TestAppleCloudMeshPushPullDedupAndTokenMintReuse(t *testing.T) {
 
 	a.syncAppleCloudOnce(ctx)
 
-	// 1. Self host pushed once with a freshly minted "iCloud Mesh" paired credential.
-	fake.mu.Lock()
-	pushCount := len(fake.pushedCards)
-	var firstToken string
-	if pushCount > 0 {
-		firstToken = fake.pushedTokens[0]
-	}
-	fake.mu.Unlock()
-	if pushCount != 1 || len(firstToken) != 64 {
-		t.Fatalf("expected 1 PushSelfHost with 64-hex token, got count=%d tokLen=%d", pushCount, len(firstToken))
-	}
-	if _, statErr := os.Stat(a.cloudMesh.tokenCachePath); statErr != nil {
-		t.Fatalf("expected token cache persisted: %v", statErr)
-	}
-
-	// Second sync with identical state must NOT push again (dirty check) and must NOT mint a second credential.
-	a.syncAppleCloudOnce(ctx)
-	fake.mu.Lock()
-	pushCount2 := len(fake.pushedCards)
-	fake.mu.Unlock()
-	if pushCount2 != 1 {
-		t.Fatalf("expected dirty-checked second sync not to push again, got %d pushes", pushCount2)
-	}
+	// Discovery belongs to the UI. Host registration and its credential belong
+	// to the detached kongd process.
 	pairedClients, err := cli.ListPairedClients(ctx)
-	if err != nil || len(pairedClients) != 1 || pairedClients[0].Label != "iCloud Mesh" {
-		t.Fatalf("expected exactly 1 'iCloud Mesh' paired client, got err=%v list=%+v", err, pairedClients)
+	if err != nil || len(pairedClients) != 0 {
+		t.Fatalf("UI discovery created credentials: err=%v list=%+v", err, pairedClients)
 	}
 
-	// 2. Peer host merged into host store; self host filtered out.
+	// 2. Discovery updates only the registry. Nothing is imported implicitly.
 	listed, err := cli.ListHosts(ctx)
 	if err != nil {
 		t.Fatalf("ListHosts: %v", err)
 	}
-	if len(listed.Hosts) != 1 || listed.Hosts[0].HostID != "remote-office-mac" || listed.Hosts[0].Source != "icloud" {
-		t.Fatalf("expected only remote-office-mac in hosts store, got %+v", listed.Hosts)
+	if len(listed.Hosts) != 0 {
+		t.Fatalf("expected discovery to leave the local host store empty, got %+v", listed.Hosts)
 	}
-	if listed.Hosts[0].Token != strings.Repeat("e", 64) {
-		t.Fatalf("expected peer token persisted from iCloud Keychain")
+	registry := a.cloudRegistrySnapshot()
+	if len(registry) != 1 || registry[0].HostID != "remote-office-mac" {
+		t.Fatalf("expected self to be filtered from the cloud registry, got %+v", registry)
+	}
+	if registry[0].Token != "" || registry[0].RelayURL != "" {
+		t.Fatalf("public discovery unexpectedly loaded peer credentials: %+v", registry[0])
 	}
 
-	// 3. Shared Tailscale Auth Key detected and applied state updated.
-	st, hasTSKey, _, lastSync, lastErr := a.appleCloudStatusSnapshot()
-	if st.State != "available" || !hasTSKey || lastSync.IsZero() || lastErr != "" {
-		t.Fatalf("unexpected cloud snapshot: st=%+v hasTS=%v lastSync=%v err=%q", st, hasTSKey, lastSync, lastErr)
+	// 3. The device's own network settings remain untouched.
+	st, syncing, lastSync, lastErr := a.appleCloudStatusSnapshot()
+	if st.State != "available" || syncing || lastSync.IsZero() || lastErr != "" {
+		t.Fatalf("unexpected cloud snapshot: st=%+v syncing=%v lastSync=%v err=%q", st, syncing, lastSync, lastErr)
+	}
+	if got := a.effectiveRelayURL(); got != "" {
+		t.Fatalf("iCloud sync must not inject a relay URL, got %q", got)
+	}
+	if got := a.server.status.Settings.RelayURL; got != "" {
+		t.Fatalf("local relay URL changed by iCloud sync: %q", got)
 	}
 
 	// 4. NWPathMonitor transition triggers failback timer + sync via WatchNetwork.
@@ -314,125 +258,610 @@ func TestAppleCloudMeshPushPullDedupAndTokenMintReuse(t *testing.T) {
 	t.Fatal("expected WatchNetwork path change to bump failbackGen via notifyNetworkPathChanged")
 }
 
-func TestAppleCloudP2PSignalingAndHolePunchEndToEnd(t *testing.T) {
-	// Start Server B with a real P2P QUIC listener on loopback UDP.
-	dirB := t.TempDir()
-	srvB, err := kongd.NewServer(kongd.Config{
-		StateDir:      dirB,
-		P2PListenAddr: "127.0.0.1:0",
+func TestAppleCloudSyncOnlyUpdatesExplicitRegistryImports(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := kongd.NewServer(kongd.Config{
+		StateDir:         dir,
+		DirectListenAddr: "127.0.0.1:0",
 	}, log.New(io.Discard, "", 0))
 	if err != nil {
-		t.Fatalf("NewServer B: %v", err)
+		t.Fatalf("NewServer: %v", err)
 	}
 	runCtx, cancelRun := context.WithCancel(context.Background())
-	doneB := make(chan error, 1)
-	go func() { doneB <- srvB.Run(runCtx) }()
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(runCtx) }()
 	t.Cleanup(func() {
 		cancelRun()
-		<-doneB
+		<-done
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var cliB *kongd.Client
-	var bootB kongd.BootstrapOutput
-	for i := 0; i < 40; i++ {
-		c, b, cErr := kongd.Connect(ctx, kongd.ClientOptions{Config: kongd.Config{StateDir: dirB}})
+	var cli *kongd.Client
+	var boot kongd.BootstrapOutput
+	for i := 0; i < 80; i++ {
+		c, b, cErr := kongd.Connect(ctx, kongd.ClientOptions{
+			Config:    kongd.Config{StateDir: dir},
+			AutoStart: false,
+		})
 		if cErr == nil {
-			cliB, bootB = c, b
+			cli, boot = c, b
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if cliB == nil {
-		t.Fatal("failed to connect locally to Server B")
+	if cli == nil {
+		t.Fatal("failed to connect to test local server")
 	}
-	defer cliB.Close(context.Background())
+	defer cli.Close(context.Background())
 
-	// Shared in-memory iCloud KVS signaling fabric between App A and App B!
-	sharedCloud := &fakeCloudMeshBackend{
-		status:  applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"},
-		watchCh: make(chan string, 16),
-	}
-
-	// App B owns Server B and listens on iCloud KVS for incoming P2P offers.
-	appB := newApp()
-	appB.cloudMesh.backend = sharedCloud
-	appB.cloudMesh.tokenCachePath = filepath.Join(dirB, "icloud-token.json")
-	appB.server.cfg = kongd.Config{StateDir: dirB}
-	appB.server.client = cliB
-	appB.server.connected = true
-	appB.server.status = bootB.ServerStatus
-	appB.startAppleCloudRuntime()
-	defer appB.stopAppleCloudRuntime()
-	defer appB.shutdownRemoteHub()
-
-	// Wait for App B to push its host card & mint its iCloud Mesh token.
-	var tokenB string
-	for i := 0; i < 40; i++ {
-		sharedCloud.mu.Lock()
-		if len(sharedCloud.pushedTokens) > 0 {
-			tokenB = sharedCloud.pushedTokens[0]
-		}
-		sharedCloud.mu.Unlock()
-		if tokenB != "" {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if tokenB == "" {
-		t.Fatal("App B did not publish its iCloud Mesh token")
-	}
-
-	// App A dials Server B using ONLY p2p://<hostID> through sharedCloud signaling + KPG1 punch + QUIC!
-	appA := newApp()
-	appA.cloudMesh.backend = sharedCloud
-	appA.p2pHooks = &p2pDialHooks{skipSTUN: true, forcedNAT: p2p.NATCone}
-	appA.server.status.HostID = "hostid:11111111111111111111111111111111"
-	appA.startAppleCloudRuntime()
-	defer appA.stopAppleCloudRuntime()
-	defer appA.shutdownRemoteHub()
-
-	p2pEP := kongd.FormatP2PEndpoint(bootB.ServerStatus.HostID)
-	rec := kongd.HostRecord{
-		ID:             "host:peer-b",
-		Label:          "Peer B",
-		HostID:         bootB.ServerStatus.HostID,
-		Endpoints:      []string{p2pEP},
-		TLSFingerprint: bootB.ServerStatus.Network.TLSFingerprint,
-		Token:          tokenB,
-		Source:         "icloud",
-	}
-
-	remoteCli, remoteBoot, err := kongd.Connect(ctx, kongd.ClientOptions{
-		Endpoint:       p2pEP,
-		TLSFingerprint: rec.TLSFingerprint,
-		BearerToken:    rec.Token,
-		P2PDial: func(dCtx context.Context) (kongd.P2PDialResult, error) {
-			return appA.dialP2PHost(dCtx, rec, p2pEP)
-		},
+	peerToken := strings.Repeat("e", 64)
+	lanOne := "https://10.0.0.231:8421"
+	lanTwo := "https://192.168.4.9:8421"
+	seeded, err := cli.PutHost(ctx, kongd.HostRecord{
+		HostID:    "peer-game",
+		Label:     "game",
+		Endpoints: []string{lanOne},
+		Token:     peerToken,
+		Source:    "icloud",
+		Disabled:  true,
 	})
 	if err != nil {
-		t.Fatalf("iCloud P2P hole-punch + QUIC connect failed: %v", err)
+		t.Fatalf("seed PutHost: %v", err)
 	}
-	defer remoteCli.Close(context.Background())
 
-	if remoteCli.ResolvedTransport() != "p2p" {
-		t.Fatalf("expected ResolvedTransport=p2p, got %q", remoteCli.ResolvedTransport())
+	fake := &fakeCloudMeshBackend{
+		status: applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"},
+		peers: []applecloud.CloudPeerHost{{
+			Card: applecloud.CloudHostCard{
+				SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+				HostID:             "peer-game",
+				Label:              "kong-game",
+				Endpoints:          []string{lanOne, lanTwo, "https://game.tail.ts.net"},
+				LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+			},
+			Token: peerToken,
+		}},
 	}
-	if remoteBoot.ServerStatus.HostID != bootB.ServerStatus.HostID {
-		t.Fatalf("host ID mismatch: got %q want %q", remoteBoot.ServerStatus.HostID, bootB.ServerStatus.HostID)
+
+	a := newApp()
+	a.cloudMesh.backend = fake
+	a.server.cfg = kongd.Config{StateDir: dir}
+	a.server.client = cli
+	a.server.connected = true
+	a.server.status = boot.ServerStatus
+	defer a.shutdownRemoteHub()
+
+	if snap := a.remoteHostsSnapshot(); len(snap) != 0 {
+		t.Fatalf("expected empty startup snapshot, got %+v", snap)
+	}
+
+	a.syncAppleCloudOnce(ctx)
+
+	after, err := cli.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts: %v", err)
+	}
+	if len(after.Hosts) != 1 {
+		t.Fatalf("expected a single host record, got %+v", after.Hosts)
+	}
+	got := after.Hosts[0]
+	if got.Label != "game" {
+		t.Fatalf("startup sync reverted the custom label to %q", got.Label)
+	}
+	if !got.Disabled {
+		t.Fatal("startup sync re-enabled a host the user disconnected")
+	}
+	if got.Source != "icloud" {
+		t.Fatalf("startup sync changed the source to %q", got.Source)
+	}
+	if got := strings.Join(after.Hosts[0].Endpoints, ","); got != lanOne {
+		t.Fatalf("a source label alone imported or changed the record: %s", got)
+	}
+
+	imported, err := cli.PutHost(ctx, kongd.HostRecord{
+		ID:                  seeded.Host.ID,
+		Label:               "game",
+		Endpoints:           []string{lanOne},
+		Token:               peerToken,
+		Disabled:            true,
+		RegistryManaged:     true,
+		TransportSelections: []string{"lan"},
+	})
+	if err != nil {
+		t.Fatalf("explicit registry import: %v", err)
+	}
+	if imported.Host.Label != "game" || !imported.Host.Disabled || imported.Host.Token != peerToken {
+		t.Fatalf("explicit import lost local state: %+v", imported.Host)
+	}
+	a.syncAppleCloudOnce(ctx)
+	after, err = cli.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts after import: %v", err)
+	}
+	wantEPs := strings.Join([]string{lanOne, lanTwo}, ",")
+	if got := strings.Join(after.Hosts[0].Endpoints, ","); got != wantEPs {
+		t.Fatalf("registry-managed LAN set = %s, want %s", got, wantEPs)
+	}
+	if after.Hosts[0].Label != "game" || !after.Hosts[0].Disabled || after.Hosts[0].Source != "icloud" {
+		t.Fatalf("registry update changed local fields: %+v", after.Hosts[0])
+	}
+
+	before := after.Hosts[0].UpdatedAt
+	a.syncAppleCloudOnce(ctx)
+	again, err := cli.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts 2: %v", err)
+	}
+	if len(again.Hosts) != 1 || again.Hosts[0].UpdatedAt != before {
+		t.Fatalf("expected no write on unchanged sync, before=%q after=%+v", before, again.Hosts)
+	}
+
+	fake.mu.Lock()
+	fake.peers[0].Card.Endpoints = nil
+	fake.mu.Unlock()
+	a.syncAppleCloudOnce(ctx)
+	withdrawn, err := cli.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts after route withdrawal: %v", err)
+	}
+	if len(withdrawn.Hosts) != 1 || len(withdrawn.Hosts[0].Endpoints) != 0 {
+		t.Fatalf("withdrawing every registered route must stop dialing, got %+v", withdrawn.Hosts)
+	}
+	if registry := a.cloudRegistrySnapshot(); len(registry) != 1 || len(registry[0].Endpoints) != 0 {
+		t.Fatalf("empty registry entry was dropped: %+v", registry)
+	}
+
+	fake.mu.Lock()
+	fake.peers[0].Card.Endpoints = []string{lanOne, lanTwo}
+	fake.mu.Unlock()
+	a.syncAppleCloudOnce(ctx)
+	restored, err := cli.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts after route restore: %v", err)
+	}
+	if len(restored.Hosts) != 1 || strings.Join(restored.Hosts[0].Endpoints, ",") != wantEPs {
+		t.Fatalf("registry route restore = %+v, want %s", restored.Hosts, wantEPs)
 	}
 }
 
-func TestAppleCloudP2PDualSymmetricFallsBackToKongRelay(t *testing.T) {
+type recordingRemoteHostStore struct {
+	hosts      []kongd.HostRecord
+	putCount   int
+	applyCount int
+}
+
+func (s *recordingRemoteHostStore) PutHost(_ context.Context, host kongd.HostRecord) (kongd.HostsPutOutput, error) {
+	s.putCount++
+	s.hosts = append(s.hosts, host)
+	return kongd.HostsPutOutput{Host: host, Hosts: s.hosts}, nil
+}
+
+func (s *recordingRemoteHostStore) ListHosts(context.Context) (kongd.HostsListOutput, error) {
+	return kongd.HostsListOutput{Hosts: s.hosts}, nil
+}
+
+func (s *recordingRemoteHostStore) RemoveHost(context.Context, string, string) (kongd.HostsRemoveOutput, error) {
+	return kongd.HostsRemoveOutput{}, nil
+}
+
+func (s *recordingRemoteHostStore) ApplyRegistryHost(_ context.Context, incoming kongd.HostRecord, _ bool) (kongd.HostsPutOutput, error) {
+	s.applyCount++
+	for i, existing := range s.hosts {
+		if !existing.RegistryManaged || existing.HostID != incoming.HostID {
+			continue
+		}
+		if incoming.ID != "" && existing.ID != incoming.ID {
+			continue
+		}
+		changed := !reflect.DeepEqual(existing, incoming)
+		s.hosts[i] = incoming
+		return kongd.HostsPutOutput{
+			Host:    incoming,
+			Hosts:   slices.Clone(s.hosts),
+			Changed: changed,
+		}, nil
+	}
+	return kongd.HostsPutOutput{Hosts: slices.Clone(s.hosts)}, nil
+}
+
+func (s *recordingRemoteHostStore) PairHost(context.Context, kongd.HostsPairInput) (kongd.HostsPutOutput, error) {
+	return kongd.HostsPutOutput{}, nil
+}
+
+func (s *recordingRemoteHostStore) DiscoverHosts(context.Context) (kongd.HostsDiscoverOutput, error) {
+	return kongd.HostsDiscoverOutput{}, nil
+}
+
+func TestCloudRegistryNeverCreatesLocalImports(t *testing.T) {
+	store := &recordingRemoteHostStore{}
+	a := newApp()
+	a.cloudMesh.accountScope = "account-a"
+	a.cloudMesh.registry = []cloudRegistryHost{{
+		HostID:    "hostid:peer",
+		Label:     "Peer",
+		Endpoints: []string{"https://10.0.0.8:8421"},
+	}}
+
+	latest, changed, err := a.applyCloudRegistryToImportedHosts(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed || store.applyCount != 0 || len(store.hosts) != 0 || len(latest.Hosts) != 0 {
+		t.Fatalf("registry discovery created local imports: changed=%v applies=%d hosts=%+v latest=%+v", changed, store.applyCount, store.hosts, latest.Hosts)
+	}
+}
+
+func TestCloudAccountTransitionClearsOnlyForeignAndUnknownSecrets(t *testing.T) {
+	store := &recordingRemoteHostStore{hosts: []kongd.HostRecord{
+		{
+			ID:                             "host:current",
+			HostID:                         "hostid:current",
+			Label:                          "Current",
+			RegistryManaged:                true,
+			RegistryAccount:                "account-b",
+			Token:                          "current-token",
+			RelayURL:                       "kong-relay://current@relay.example:8443",
+			RegistryCredentialVersion:      "v2",
+			RegistryCredentialIssuedAtUnix: 200,
+		},
+		{
+			ID:                             "host:foreign",
+			HostID:                         "hostid:foreign",
+			Label:                          "Foreign",
+			RegistryManaged:                true,
+			RegistryAccount:                "account-a",
+			Token:                          "foreign-token",
+			RelayURL:                       "kong-relay://foreign@relay.example:8443",
+			RegistryCredentialVersion:      "v1",
+			RegistryCredentialIssuedAtUnix: 100,
+		},
+		{
+			ID:              "host:unknown",
+			HostID:          "hostid:unknown",
+			Label:           "Unknown",
+			RegistryManaged: true,
+			Token:           "unknown-token",
+		},
+	}}
+	a := newApp()
+	latest, changed, err := a.clearStaleCloudAccountCredentials(
+		context.Background(),
+		store,
+		"account-b",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || len(latest.Hosts) != 3 || len(store.hosts) != 3 {
+		t.Fatalf("account cleanup changed=%v latest=%+v hosts=%+v", changed, latest.Hosts, store.hosts)
+	}
+	if store.hosts[0].Token != "current-token" ||
+		store.hosts[0].RelayURL == "" ||
+		store.hosts[0].RegistryAccount != "account-b" {
+		t.Fatalf("same-account credential changed: %+v", store.hosts[0])
+	}
+	for _, index := range []int{1, 2} {
+		record := store.hosts[index]
+		if record.RegistryAccount != "account-b" ||
+			record.Token != "" ||
+			record.RelayURL != "" ||
+			record.RegistryCredentialVersion != "" ||
+			record.RegistryCredentialIssuedAtUnix != 0 {
+			t.Fatalf("foreign or unknown account secret survived: %+v", record)
+		}
+	}
+}
+
+func TestNormalizeCloudRegistryStripsSecretsWithoutNonemptyFingerprint(t *testing.T) {
+	for _, fingerprint := range []string{"", "not-a-fingerprint"} {
+		t.Run(fingerprint, func(t *testing.T) {
+			got := normalizeCloudRegistry([]cloudRegistryHost{{
+				SchemaVersion:  applecloud.CurrentHostCardSchemaVersion,
+				HostID:         "hostid:peer",
+				Label:          "Peer",
+				Endpoints:      []string{"https://10.0.0.8:8421"},
+				TLSFingerprint: fingerprint,
+				Token:          "must-not-be-used",
+				RelayURL:       "kong-relay://secret@relay.example:8443",
+			}}, "")
+			if len(got) != 1 {
+				t.Fatalf("normalized registry = %+v, want one host", got)
+			}
+			if got[0].TLSFingerprint != "" || got[0].Token != "" || got[0].RelayURL != "" {
+				t.Fatalf("secrets retained without nonempty fingerprint: %+v", got[0])
+			}
+		})
+	}
+}
+
+func TestCloudRegistryExcludesThisDevice(t *testing.T) {
+	a := newApp()
+	a.server.status.HostID = "hostid:self"
+	futureLease := time.Now().Add(time.Hour).Unix()
+	a.replaceCloudRegistry([]applecloud.CloudPeerHost{
+		{Card: applecloud.CloudHostCard{SchemaVersion: applecloud.CurrentHostCardSchemaVersion, HostID: "hostid:self", Label: "This Mac", Endpoints: []string{"https://10.0.0.2:8421"}, LeaseExpiresAtUnix: futureLease}},
+		{Card: applecloud.CloudHostCard{SchemaVersion: applecloud.CurrentHostCardSchemaVersion, HostID: "hostid:peer", Label: "Peer", Endpoints: []string{"https://10.0.0.8:8421"}, LeaseExpiresAtUnix: futureLease}},
+	})
+	registry := a.cloudRegistrySnapshot()
+	if len(registry) != 1 || registry[0].HostID != "hostid:peer" {
+		t.Fatalf("registry = %+v, want only the peer", registry)
+	}
+}
+
+func TestCloudRegistryRejectsOldSchemaAndKeepsDistinctSameLabelHosts(t *testing.T) {
+	a := newApp()
+	futureLease := time.Now().Add(time.Hour).Unix()
+	a.replaceCloudRegistry([]applecloud.CloudPeerHost{
+		{Card: applecloud.CloudHostCard{HostID: "hostid:old", Label: "kong-dev-remote", Endpoints: []string{"https://10.0.0.2:8421"}}},
+		{Card: applecloud.CloudHostCard{SchemaVersion: applecloud.CurrentHostCardSchemaVersion, HostID: "hostid:a", Label: "kong-dev-remote", Endpoints: []string{"https://10.0.0.3:8421"}, LeaseExpiresAtUnix: futureLease}},
+		{Card: applecloud.CloudHostCard{SchemaVersion: applecloud.CurrentHostCardSchemaVersion, HostID: "hostid:b", Label: "kong-dev-remote", Endpoints: []string{"https://10.0.0.4:8421"}, LeaseExpiresAtUnix: futureLease}},
+	})
+	registry := a.cloudRegistrySnapshot()
+	if len(registry) != 2 || registry[0].HostID != "hostid:a" || registry[1].HostID != "hostid:b" {
+		t.Fatalf("current HostID registrations = %+v, want two same-label peers and no old schema", registry)
+	}
+}
+
+func TestCloudRelayCapabilityRefreshesImportedRouteAndSecret(t *testing.T) {
+	fingerprint := "sha256:" + strings.Repeat("a", 64)
+	store := &recordingRemoteHostStore{hosts: []kongd.HostRecord{{
+		ID:                  "host:peer",
+		HostID:              "hostid:peer",
+		Label:               "Peer",
+		TLSFingerprint:      fingerprint,
+		Source:              "icloud",
+		RegistryManaged:     true,
+		TransportSelections: []string{"relay"},
+		Endpoints:           []string{"relay://peer"},
+	}}}
+	relayURL := "kong-relay://rotated-secret@relay.example:8443?fp=sha256:" + strings.Repeat("a", 64)
+	a := newApp()
+	a.cloudMesh.accountScope = "account-a"
+	a.replaceCloudRegistry([]applecloud.CloudPeerHost{{
+		Card: applecloud.CloudHostCard{
+			SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+			HostID:             "hostid:peer",
+			Label:              "Peer",
+			Endpoints:          []string{},
+			TLSFingerprint:     fingerprint,
+			SupportsRelay:      true,
+			LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+		},
+		Token:    "relay-grant-token",
+		RelayURL: relayURL,
+	}})
+
+	latest, changed, err := a.applyCloudRegistryToImportedHosts(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || store.applyCount != 1 || len(store.hosts) != 1 {
+		t.Fatalf("relay capability did not refresh imported route: changed=%v applies=%d hosts=%+v", changed, store.applyCount, store.hosts)
+	}
+	if len(latest.Hosts) != 1 {
+		t.Fatalf("relay refresh returned incomplete host list: %+v", latest.Hosts)
+	}
+	got := store.hosts[0]
+	if !reflect.DeepEqual(got.Endpoints, []string{"relay://peer"}) || got.RelayURL != relayURL {
+		t.Fatalf("relay route/secret = endpoints %v relay_url %q", got.Endpoints, got.RelayURL)
+	}
+
+	public := a.cloudRegistryDiscoveredHosts()
+	if len(public) != 1 ||
+		!reflect.DeepEqual(public[0].Endpoints, []string{"relay://peer"}) ||
+		public[0].RelayURL != relayURL {
+		t.Fatalf("discovery relay capability = %+v", public)
+	}
+
+	revokedStore := &recordingRemoteHostStore{hosts: []kongd.HostRecord{got}}
+	a.replaceCloudRegistry([]applecloud.CloudPeerHost{{
+		Card: applecloud.CloudHostCard{
+			SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+			HostID:             "hostid:peer",
+			Label:              "Peer",
+			Endpoints:          []string{},
+			TLSFingerprint:     fingerprint,
+			LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+		},
+	}})
+	_, changed, err = a.applyCloudRegistryToImportedHosts(context.Background(), revokedStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || len(revokedStore.hosts) != 1 {
+		t.Fatalf("revoked relay did not update imported host: changed=%v hosts=%+v", changed, revokedStore.hosts)
+	}
+	revoked := revokedStore.hosts[0]
+	if len(revoked.Endpoints) != 0 || revoked.RelayURL != "" {
+		t.Fatalf("revoked relay still has route/secret: %+v", revoked)
+	}
+}
+
+func TestCloudRelayImportUpdatesWhenCredentialsArriveLater(t *testing.T) {
+	store := &recordingRemoteHostStore{hosts: []kongd.HostRecord{{
+		ID:                  "host:peer",
+		HostID:              "hostid:peer",
+		Label:               "Peer",
+		Source:              "icloud",
+		RegistryManaged:     true,
+		TransportSelections: []string{"relay"},
+	}}}
+	a := newApp()
+	a.cloudMesh.accountScope = "account-a"
+	lease := time.Now().Add(time.Hour).Unix()
+	fingerprint := "sha256:" + strings.Repeat("a", 64)
+	a.replaceCloudRegistry([]applecloud.CloudPeerHost{{
+		Card: applecloud.CloudHostCard{
+			SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+			HostID:             "hostid:peer",
+			Label:              "Peer",
+			TLSFingerprint:     fingerprint,
+			SupportsRelay:      true,
+			LeaseExpiresAtUnix: lease,
+		},
+	}})
+
+	if _, _, err := a.applyCloudRegistryToImportedHosts(context.Background(), store); err != nil {
+		t.Fatal(err)
+	}
+	imported := store.hosts[len(store.hosts)-1]
+	if !reflect.DeepEqual(imported.Endpoints, []string{"relay://peer"}) ||
+		imported.TLSFingerprint != fingerprint ||
+		imported.Token != "" || imported.RelayURL != "" {
+		t.Fatalf("relay import before credential sync = %+v", imported)
+	}
+
+	const (
+		token    = "mesh-token-from-keychain"
+		relayURL = "kong-relay://relay-secret@relay.example:8443"
+	)
+	a.replaceCloudRegistry([]applecloud.CloudPeerHost{{
+		Card: applecloud.CloudHostCard{
+			SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+			HostID:             "hostid:peer",
+			Label:              "Peer",
+			TLSFingerprint:     fingerprint,
+			SupportsRelay:      true,
+			LeaseExpiresAtUnix: lease,
+		},
+		Token:    token,
+		RelayURL: relayURL,
+	}})
+	latest, changed, err := a.applyCloudRegistryToImportedHosts(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !changed || len(latest.Hosts) != 1 || len(store.hosts) != 1 {
+		t.Fatalf("late credential did not update import: changed=%v latest=%+v", changed, latest.Hosts)
+	}
+	updated := store.hosts[0]
+	if !reflect.DeepEqual(updated.Endpoints, []string{"relay://peer"}) ||
+		updated.Token != token || updated.RelayURL != relayURL {
+		t.Fatalf("late credential update = %+v", updated)
+	}
+}
+
+func TestCloudRegistryCacheNeverStoresRelaySecret(t *testing.T) {
+	dir := t.TempDir()
+	a := newApp()
+	a.server.cfg.StateDir = dir
+	secretURL := "kong-relay://cache-secret@relay.example:8443"
+	a.persistCloudRegistry([]cloudRegistryHost{{
+		SchemaVersion: applecloud.CurrentHostCardSchemaVersion,
+		HostID:        "hostid:peer",
+		Label:         "Peer",
+		Endpoints:     []string{"relay://peer"},
+		SupportsRelay: true,
+		RelayURL:      secretURL,
+	}})
+	data, err := os.ReadFile(filepath.Join(dir, "icloud-registry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "cache-secret") || strings.Contains(string(data), secretURL) {
+		t.Fatalf("public registry cache leaked relay secret: %s", data)
+	}
+}
+
+func TestDiscoveryRefreshFetchesCurrentCloudRegistry(t *testing.T) {
+	fake := &fakeCloudMeshBackend{
+		status: applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"},
+		peers: []applecloud.CloudPeerHost{{
+			Card: applecloud.CloudHostCard{
+				SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+				HostID:             "hostid:peer",
+				Label:              "kong-dev-remote",
+				Endpoints:          []string{"https://100.64.0.3:8421"},
+				LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+			},
+		}},
+	}
+	a := newApp()
+	a.cloudMesh.backend = fake
+
+	_, changed, err := a.refreshCloudRegistryForDiscovery(context.Background(), &recordingRemoteHostStore{})
+	if err != nil || changed {
+		t.Fatalf("discovery refresh err=%v changed=%v", err, changed)
+	}
+	registry := a.cloudRegistrySnapshot()
+	if len(registry) != 1 || registry[0].HostID != "hostid:peer" {
+		t.Fatalf("scan did not fetch the latest registry: %+v", registry)
+	}
+}
+
+func TestCloudDiscoveryUsesLeaseWithoutDroppingImportedHost(t *testing.T) {
+	a := newApp()
+	a.server.cfg.StateDir = t.TempDir()
+	a.cloudMesh.accountScope = "account-a"
+	now := time.Now()
+	a.replaceCloudRegistry([]applecloud.CloudPeerHost{
+		{Card: applecloud.CloudHostCard{
+			SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+			HostID:             "hostid:live",
+			Label:              "Live",
+			Endpoints:          []string{"https://10.0.0.8:8421"},
+			LeaseExpiresAtUnix: now.Add(time.Minute).Unix(),
+		}},
+		{Card: applecloud.CloudHostCard{
+			SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+			HostID:             "hostid:expired",
+			Label:              "Offline",
+			Endpoints:          []string{"https://10.0.0.9:8421"},
+			LeaseExpiresAtUnix: now.Add(-time.Minute).Unix(),
+		}},
+	})
+	discovered := a.cloudRegistryDiscoveredHosts()
+	if len(discovered) != 1 ||
+		discovered[0].HostID != "hostid:live" ||
+		!reflect.DeepEqual(discovered[0].Endpoints, []string{"https://10.0.0.8:8421"}) {
+		t.Fatalf("lease-filtered discovery = %+v", discovered)
+	}
+
+	store := &recordingRemoteHostStore{hosts: []kongd.HostRecord{{
+		ID:                  "host:expired",
+		HostID:              "hostid:expired",
+		Label:               "Offline",
+		Source:              "icloud",
+		RegistryManaged:     true,
+		TransportSelections: []string{"lan"},
+		Endpoints:           []string{"https://10.0.0.9:8421"},
+		Token:               "saved-token",
+	}}}
+	latest, changed, err := a.applyCloudRegistryToImportedHosts(context.Background(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed || store.applyCount != 0 || len(latest.Hosts) != 1 {
+		t.Fatalf("expired cloud entry changed imported host: changed=%v applies=%d latest=%+v", changed, store.applyCount, latest.Hosts)
+	}
+	if got := latest.Hosts[0]; !reflect.DeepEqual(got.Endpoints, []string{"https://10.0.0.9:8421"}) || strings.TrimSpace(got.Token) == "" {
+		t.Fatalf("imported host did not retain its last route and credential: %+v", got)
+	}
+}
+
+func TestAppleCloudP2PRejectsLegacyNonIrohEndpoint(t *testing.T) {
+	a := newApp()
+	legacyEP := kongd.FormatP2PEndpoint("hostid:0123456789abcdef0123456789abcdef")
+	_, err := a.dialP2PHost(t.Context(), kongd.HostRecord{
+		ID:        "host:legacy",
+		HostID:    "hostid:0123456789abcdef0123456789abcdef",
+		Endpoints: []string{legacyEP},
+		Token:     "paired-token",
+	}, legacyEP)
+	if err == nil || !strings.Contains(err.Error(), "Iroh P2P endpoint") {
+		t.Fatalf("expected legacy non-Iroh endpoint rejection, got %v", err)
+	}
+}
+
+func TestAppleCloudP2PDoesNotImplicitlyUseRelay(t *testing.T) {
 	// 1. Start a self-hosted kong relay server.
-	rs := relay.NewServer("icloud-shared-relay-secret", nil)
+	rs := relay.NewServer("device-local-relay-secret", nil)
 	relayHTTP := httptest.NewServer(rs.Handler())
 	defer relayHTTP.Close()
-	relayURL := strings.Replace(relayHTTP.URL, "http://", "kong-relay://icloud-shared-relay-secret@", 1) + "?insecure=1"
+	relayURL := strings.Replace(relayHTTP.URL, "http://", "kong-relay://device-local-relay-secret@", 1) + "?insecure=1"
 
-	// 2. Start Server B (NO P2P/LAN ports reachable) and register it on the relay via shared iCloud RelayURL.
+	// 2. Start Server B without reachable P2P/LAN ports and configure its own relay.
 	dirB := t.TempDir()
 	srvB, err := kongd.NewServer(kongd.Config{StateDir: dirB}, log.New(io.Discard, "", 0))
 	if err != nil {
@@ -467,67 +896,26 @@ func TestAppleCloudP2PDualSymmetricFallsBackToKongRelay(t *testing.T) {
 		t.Fatalf("MintPairedClient: %v", err)
 	}
 
-	// Simulate dual symmetric NAT answer in shared iCloud KVS.
 	sharedCloud := &fakeCloudMeshBackend{
 		status:  applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"},
 		watchCh: make(chan string, 16),
 	}
-	// Pre-respond to any req.<hostID>.<sid> with a symmetric NAT answer (no UPnP/IPv6).
-	responderCtx, cancelResponder := context.WithCancel(ctx)
-	defer cancelResponder()
-	go func() {
-		key := p2p.DerivePunchKey(tokB)
-		for {
-			select {
-			case <-responderCtx.Done():
-				return
-			case <-time.After(30 * time.Millisecond):
-				sigs, _ := sharedCloud.FetchP2PSignals(responderCtx, "req."+bootB.ServerStatus.HostID+".")
-				for _, sig := range sigs {
-					sid := strings.TrimPrefix(sig.Key, "req."+bootB.ServerStatus.HostID+".")
-					ansKey := "ans." + sid
-					existing, _ := sharedCloud.FetchP2PSignals(responderCtx, ansKey)
-					if len(existing) > 0 {
-						continue
-					}
-					ans := p2p.PunchAnswer{
-						SessionID:  sid,
-						FromHostID: bootB.ServerStatus.HostID,
-						NATType:    p2p.NATSymmetric,
-						Candidates: []p2p.Candidate{{Kind: "srflx", Addr: "203.0.113.10:55555", Priority: 80}},
-						SentAtUnix: time.Now().Unix(),
-					}
-					ans.HMAC = p2p.SignAnswer(ans, key)
-					raw, _ := json.Marshal(ans)
-					_ = sharedCloud.PublishP2PSignal(responderCtx, ansKey, string(raw))
-				}
-			}
-		}
-	}()
 
-	p2pEP := kongd.FormatP2PEndpoint(bootB.ServerStatus.HostID)
 	rec := kongd.HostRecord{
-		ID:             "host:peer-b-sym",
-		Label:          "Peer B Symmetric",
+		ID:             "host:peer-b-relay",
+		Label:          "Peer B Relay",
 		HostID:         bootB.ServerStatus.HostID,
-		Endpoints:      []string{p2pEP},
 		TLSFingerprint: bootB.ServerStatus.Network.TLSFingerprint,
 		Token:          tokB,
+		RelayURL:       relayURL,
 		Source:         "icloud",
 	}
 
 	appA := newApp()
 	appA.cloudMesh.backend = sharedCloud
-	appA.p2pHooks = &p2pDialHooks{skipSTUN: true, forcedNAT: p2p.NATSymmetric}
 	appA.server.status.HostID = "hostid:22222222222222222222222222222222"
 
-	// A. Without relay configured -> fast-fails with ErrDualSymmetricNAT!
-	_, err = appA.dialP2PHost(ctx, rec, p2pEP)
-	if !errors.Is(err, ErrDualSymmetricNAT) {
-		t.Fatalf("expected ErrDualSymmetricNAT when no relay configured, got %v", err)
-	}
-
-	// B. Configure RelayURL on Server B + sync via iCloud -> App A automatically falls back to encrypted relay!
+	// Configure the relay on Server B.
 	settingsB := bootB.ServerStatus.Settings
 	settingsB.RelayURL = relayURL
 	if _, err := cliB.UpdateSettings(ctx, settingsB); err != nil {
@@ -541,20 +929,25 @@ func TestAppleCloudP2PDualSymmetricFallsBackToKongRelay(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 
-	// Share relay URL via iCloud and sync App A
-	_ = sharedCloud.SaveSharedRelayURL(ctx, relayURL)
+	// App A configures the relay for itself and syncs iCloud: the sync must leave
+	// its device-local relay untouched.
+	appA.prefs.Network.RelaySource = relaySourceCustom
+	appA.prefs.Network.RelayURL = relayURL
 	appA.syncAppleCloudOnce(ctx)
+	if got := appA.effectiveRelayURL(); got != relayURL {
+		t.Fatalf("iCloud sync overwrote App A's device-local relay: got %q want %q", got, relayURL)
+	}
 
+	relayEP := kongd.FormatRelayEndpoint(bootB.ServerStatus.HostID)
+	rec.Endpoints = []string{relayEP}
 	remoteCli, remoteBoot, err := kongd.Connect(ctx, kongd.ClientOptions{
-		Endpoint:       p2pEP,
+		Endpoint:       relayEP,
 		TLSFingerprint: rec.TLSFingerprint,
 		BearerToken:    rec.Token,
-		P2PDial: func(dCtx context.Context) (kongd.P2PDialResult, error) {
-			return appA.dialP2PHost(dCtx, rec, p2pEP)
-		},
+		P2PDial:        appA.hostTransportDialer(rec, relayEP),
 	})
 	if err != nil {
-		t.Fatalf("expected automatic relay fallback under dual symmetric NAT, got error: %v", err)
+		t.Fatalf("explicit relay connection failed: %v", err)
 	}
 	defer remoteCli.Close(context.Background())
 
@@ -562,6 +955,683 @@ func TestAppleCloudP2PDualSymmetricFallsBackToKongRelay(t *testing.T) {
 		t.Fatalf("expected ResolvedTransport=relay, got %q", remoteCli.ResolvedTransport())
 	}
 	if remoteBoot.ServerStatus.HostID != bootB.ServerStatus.HostID {
-		t.Fatalf("host ID mismatch over relay fallback: got %q want %q", remoteBoot.ServerStatus.HostID, bootB.ServerStatus.HostID)
+		t.Fatalf("host ID mismatch over relay: got %q want %q", remoteBoot.ServerStatus.HostID, bootB.ServerStatus.HostID)
+	}
+}
+
+type testCloudHostCapBackend struct{}
+
+func (testCloudHostCapBackend) Info(context.Context) (kongd.HostCapInfo, error) {
+	return kongd.HostCapInfo{
+		Platform: "darwin", BundleID: kongd.ServerBundleID, BundlePath: "/Applications/Kong Server.app",
+		TeamID: "SD58V5WA54", CDHash: "abc", ProcessID: 424242,
+	}, nil
+}
+func (testCloudHostCapBackend) Displays(context.Context) ([]kongd.HostCapDisplay, error) {
+	return []kongd.HostCapDisplay{{ID: 1, Width: 1280, Height: 720, IsMain: true}}, nil
+}
+func (testCloudHostCapBackend) Windows(context.Context) ([]kongd.HostCapWindow, error) {
+	return nil, nil
+}
+func (testCloudHostCapBackend) Capture(ctx context.Context, _ string, _ kongd.HostCapCaptureOptions) iter.Seq2[kongd.HostCapFrame, error] {
+	return func(yield func(kongd.HostCapFrame, error) bool) {
+		if !yield(kongd.HostCapFrame{
+			Data: []byte{0xff, 0xd8, 0xff, 0xd9}, Codec: kongd.HostCapCodecJPEG,
+			Keyframe: true, Width: 1280, Height: 720,
+		}, nil) {
+			return
+		}
+		<-ctx.Done()
+	}
+}
+func (testCloudHostCapBackend) RequestKeyframe(context.Context, string) error { return nil }
+func (testCloudHostCapBackend) SendInput(context.Context, []kongd.HostCapInputEvent) error {
+	return nil
+}
+func (testCloudHostCapBackend) Close() error { return nil }
+
+type testCloudHostCapPermissions struct{}
+
+func (testCloudHostCapPermissions) Check(kongd.HostCapPermission) (kongd.HostCapPermissionState, error) {
+	return kongd.HostCapPermissionGranted, nil
+}
+func (testCloudHostCapPermissions) Request(context.Context, kongd.HostCapPermission) (kongd.HostCapPermissionState, error) {
+	return kongd.HostCapPermissionGranted, nil
+}
+func (testCloudHostCapPermissions) Guide(context.Context, kongd.HostCapPermission) (kongd.HostCapPermissionState, error) {
+	return kongd.HostCapPermissionGranted, nil
+}
+func (testCloudHostCapPermissions) OpenSettings(kongd.HostCapPermission) error { return nil }
+
+type testCloudHostCapIndicator struct{}
+
+func (testCloudHostCapIndicator) Show(context.Context, kongd.HostCapIndicatorSummary) error {
+	return nil
+}
+func (testCloudHostCapIndicator) Update(kongd.HostCapIndicatorSummary) {}
+func (testCloudHostCapIndicator) Hide()                                {}
+
+func shortTempDir(t *testing.T, prefix string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", prefix+"*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func TestAppleCloudMeshCredentialRequiresSeparateDesktopPairing(t *testing.T) {
+	dirB := shortTempDir(t, "kic-b-")
+	srvB, err := kongd.NewServer(kongd.Config{
+		StateDir:         dirB,
+		DirectListenAddr: "127.0.0.1:0",
+		AppleCloudStatus: func(context.Context) (applecloud.AccountStatus, error) {
+			return applecloud.AccountStatus{
+				State:        "available",
+				ContainerID:  "iCloud.app.kong",
+				AccountScope: "test-account",
+			}, nil
+		},
+		HostCapEnv: &kongd.HostCapEnvironment{
+			ScreenLocked: func() bool { return false },
+			SecureInput:  func() bool { return false },
+			Backend:      testCloudHostCapBackend{},
+			Permissions:  testCloudHostCapPermissions{},
+			Indicator:    testCloudHostCapIndicator{},
+		},
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer B: %v", err)
+	}
+	srvB.SetHostCapIndicatorReady(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	doneB := make(chan error, 1)
+	go func() { doneB <- srvB.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-doneB
+	})
+
+	var cliB *kongd.Client
+	var bootB kongd.BootstrapOutput
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		c, b, cErr := kongd.Connect(ctx, kongd.ClientOptions{
+			Config:    kongd.Config{StateDir: dirB},
+			AutoStart: false,
+		})
+		if cErr == nil && len(b.ServerStatus.Network.LANAddresses) > 0 && b.ServerStatus.Network.TLSFingerprint != "" {
+			cliB = c
+			bootB = b
+			break
+		}
+		if c != nil {
+			c.Close(ctx)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if cliB == nil {
+		t.Fatal("failed to connect to host server B with active LAN listener")
+	}
+	defer cliB.Close(ctx)
+
+	fakeB := &fakeCloudMeshBackend{
+		status:  applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"},
+		watchCh: make(chan string, 1),
+	}
+	appB := newApp()
+	appB.cloudMesh.backend = fakeB
+	appB.server.cfg = kongd.Config{StateDir: dirB}
+	appB.server.client = cliB
+	appB.server.connected = true
+	appB.server.status = bootB.ServerStatus
+	defer appB.shutdownRemoteHub()
+
+	appB.syncAppleCloudOnce(ctx)
+
+	meshToken, _, err := cliB.EnsureICloudMeshClient(ctx, "")
+	if err != nil {
+		t.Fatalf("create iCloud Mesh credential: %v", err)
+	}
+
+	pairedB, err := cliB.ListPairedClients(ctx)
+	if err != nil || len(pairedB) != 1 ||
+		pairedB[0].Purpose != kongd.HostCapPurposeGeneral ||
+		pairedB[0].DesktopDeviceID != "" || pairedB[0].HostScreenView || pairedB[0].HostDesktopControl {
+		t.Fatalf("expected a connectivity-only iCloud mesh credential, got err=%v list=%+v", err, pairedB)
+	}
+
+	// The base mesh credential starts with screen viewing and desktop control
+	// disabled until the Mac user explicitly turns them on in Settings > Devices.
+	dirA := shortTempDir(t, "kic-a-")
+	appA := newApp()
+	appA.server.cfg = kongd.Config{StateDir: dirA}
+	defer appA.closeRemoteDesktop(true)
+	defer appA.shutdownRemoteHub()
+
+	lanEP := bootB.ServerStatus.Network.LANAddresses[0]
+	recICloud := kongd.HostRecord{
+		ID:             "rec-icloud-b",
+		HostID:         bootB.ServerStatus.HostID,
+		Label:          bootB.ServerStatus.HostLabel,
+		Endpoints:      []string{lanEP},
+		TLSFingerprint: bootB.ServerStatus.Network.TLSFingerprint,
+		Token:          meshToken,
+		Source:         "icloud",
+	}
+	appA.openRemoteDesktopHost(recICloud)
+
+	waitDesktop := time.Now().Add(4 * time.Second)
+	for time.Now().Before(waitDesktop) {
+		if appA.remoteDesktopState().phase == remoteDesktopRemoteDisabled {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("expected base mesh credential to start with desktop access disabled, got phase=%v detail=%q",
+		appA.remoteDesktopState().phase, appA.remoteDesktopState().detail)
+}
+
+type fakeDeviceRelaySecrets struct {
+	mu     sync.Mutex
+	values map[string]string
+	getErr error
+}
+
+func (f *fakeDeviceRelaySecrets) Get(key string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
+	v, ok := f.values[key]
+	if !ok {
+		return nil, mygo.ErrSecretNotFound
+	}
+	return []byte(v), nil
+}
+
+func (f *fakeDeviceRelaySecrets) Set(key string, value []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.values == nil {
+		f.values = make(map[string]string)
+	}
+	f.values[key] = string(value)
+	return nil
+}
+
+func (f *fakeDeviceRelaySecrets) Delete(key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.values, key)
+	return nil
+}
+
+func (f *fakeDeviceRelaySecrets) value(key string) (string, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.values[key]
+	return v, ok
+}
+
+// The relay URL is a per-device value: it is written to this device's keychain
+// only, trimmed on save, and cleared by saving an empty value.
+func TestDeviceRelaySecretIsDeviceLocalAndClearable(t *testing.T) {
+	prev := deviceRelaySecrets
+	fake := &fakeDeviceRelaySecrets{values: make(map[string]string)}
+	deviceRelaySecrets = fake
+	t.Cleanup(func() { deviceRelaySecrets = prev })
+
+	a := newApp()
+	if err := a.persistDeviceRelayURL("  kong-relay://secret@relay.example:8443  "); err != nil {
+		t.Fatalf("persistDeviceRelayURL: %v", err)
+	}
+	if got, ok := fake.value(deviceRelaySecretKey); !ok || got != "kong-relay://secret@relay.example:8443" {
+		t.Fatalf("stored relay = (%q, %v), want trimmed value", got, ok)
+	}
+	if url, errText := a.readDeviceRelayURL(); url != "kong-relay://secret@relay.example:8443" || errText != "" {
+		t.Fatalf("readDeviceRelayURL = (%q, %q)", url, errText)
+	}
+
+	a.applyDeviceRelayURL("kong-relay://secret@relay.example:8443", "")
+	if got := a.deviceRelayValue(); got != "kong-relay://secret@relay.example:8443" {
+		t.Fatalf("deviceRelayValue = %q", got)
+	}
+
+	if err := a.persistDeviceRelayURL("   "); err != nil {
+		t.Fatalf("clear persistDeviceRelayURL: %v", err)
+	}
+	if got, ok := fake.value(deviceRelaySecretKey); ok {
+		t.Fatalf("expected empty save to delete the device relay, still have %q", got)
+	}
+	if url, errText := a.readDeviceRelayURL(); url != "" || errText != "" {
+		t.Fatalf("read after clear = (%q, %q)", url, errText)
+	}
+
+	fake.getErr = errors.New("keychain locked")
+	if url, errText := a.readDeviceRelayURL(); url != "" || errText != "keychain locked" {
+		t.Fatalf("read with keychain error = (%q, %q)", url, errText)
+	}
+}
+
+// iCloud sync owns only discovery. Device networking remains local.
+func TestAppleCloudSyncLeavesDeviceNetworkSettingsUntouched(t *testing.T) {
+	fake := &fakeCloudMeshBackend{
+		status:  applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"},
+		watchCh: make(chan string, 1),
+	}
+
+	a := newApp()
+	a.cloudMesh.backend = fake
+	a.prefs.Network.RelaySource = relaySourceCustom
+	a.prefs.Network.RelayURL = "kong-relay://mine@relay.local:8443"
+	local := kongd.ServerSettings{
+		RelayURL:         "kong-relay://mine@relay.local:8443",
+		TailscaleMode:    "tsnet",
+		TailscaleEnabled: true,
+		AuthKey:          "tskey-mine",
+		Hostname:         "this-device",
+	}
+	a.server.status.Settings = local
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	a.syncAppleCloudOnce(ctx)
+
+	if got := a.server.status.Settings; got != local {
+		t.Fatalf("iCloud sync mutated device settings: got %+v want %+v", got, local)
+	}
+	if got := a.effectiveRelayURL(); got != a.prefs.Network.RelayURL {
+		t.Fatalf("effectiveRelayURL = %q, want device-local %q", got, a.prefs.Network.RelayURL)
+	}
+
+	a.server.status.Settings.RelayURL = ""
+	a.syncAppleCloudOnce(ctx)
+	if got := a.effectiveRelayURL(); got != a.prefs.Network.RelayURL {
+		t.Fatalf("iCloud sync changed the local relay: %q", got)
+	}
+}
+
+func TestRelaySourceQueuesOnlyTheLocalKongdUpdate(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := kongd.NewServer(kongd.Config{
+		StateDir:         dir,
+		DirectListenAddr: "127.0.0.1:0",
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	var cli *kongd.Client
+	var boot kongd.BootstrapOutput
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		c, b, cErr := kongd.Connect(ctx, kongd.ClientOptions{
+			Config:    kongd.Config{StateDir: dir},
+			AutoStart: false,
+		})
+		if cErr == nil {
+			cli = c
+			boot = b
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if cli == nil {
+		t.Fatal("failed to connect to test local server")
+	}
+	defer cli.Close(ctx)
+
+	const customURL = "kong-relay://custom@127.0.0.1:9"
+	a := newApp()
+	a.server.client = cli
+	a.server.connected = true
+	a.server.status = boot.ServerStatus
+	a.server.status.Settings.RelayURL = "kong-relay://stale@127.0.0.1:9"
+	a.server.draft = boot.ServerStatus.Settings
+	a.server.draft.RelayURL = a.server.status.Settings.RelayURL
+	a.server.draftReady = true
+	// Keep the local submission queued instead of running the asynchronous
+	// server operation; the assertion is that only this device's kongd is
+	// selected as the write target.
+	a.server.busy = true
+	a.prefs.Network.RelaySource = relaySourceOff
+
+	assertQueued := func(want string) {
+		t.Helper()
+		if !a.server.settingsQueued {
+			t.Fatal("expected a queued local settings update")
+		}
+		if got := strings.TrimSpace(a.server.draft.RelayURL); got != want {
+			t.Fatalf("queued local relay = %q, want %q", got, want)
+		}
+	}
+
+	a.syncRelaySelectionIfNeeded()
+	assertQueued("")
+
+	a.prefs.Network.RelayURL = customURL
+	a.setRelaySource(relaySourceCustom)
+	assertQueued(customURL)
+
+	a.setRelaySource(relaySourceOff)
+	assertQueued("")
+}
+
+func TestMobileOutgoingRelayFollowsDeviceSource(t *testing.T) {
+	const deviceURL = "kong-relay://mobile@relay.example:8443"
+	a := newApp()
+	a.applyDeviceRelayURL(deviceURL, "")
+	a.prefs.Network.RelaySource = relaySourceOff
+	if got := a.effectiveRelayURLFor(false); got != "" {
+		t.Fatalf("mobile off relay = %q", got)
+	}
+
+	a.prefs.Network.RelaySource = relaySourceCustom
+	a.prefs.Network.RelayURL = ""
+	if got := a.effectiveRelayURLFor(false); got != deviceURL {
+		t.Fatalf("mobile custom fallback = %q, want %q", got, deviceURL)
+	}
+	a.prefs.Network.RelayURL = "kong-relay://mobile-2@relay.example:8443"
+	if got := a.effectiveRelayURLFor(false); got != "kong-relay://mobile-2@relay.example:8443" {
+		t.Fatalf("mobile custom relay = %q", got)
+	}
+}
+
+func TestAppleCloudSyncPopulatesDiscoveredHostsAndPreservesLAN(t *testing.T) {
+	dir := t.TempDir()
+	fp := "sha256:" + strings.Repeat("a", 64)
+	fake := &fakeCloudMeshBackend{
+		status: applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"},
+		peers: []applecloud.CloudPeerHost{
+			{
+				Card: applecloud.CloudHostCard{
+					SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+					HostID:             "hostid:cloud-mac-1",
+					Label:              "Mac Studio",
+					Endpoints:          []string{"p2p://" + strings.Repeat("b", 64)},
+					TLSFingerprint:     fp,
+					Platform:           "macos",
+					LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+				},
+			},
+		},
+	}
+
+	a := newApp()
+	a.cloudMesh.backend = fake
+	a.server.cfg = kongd.Config{StateDir: dir}
+	a.remoteHostsUI.localDiscovered = []kongd.DiscoveredHost{
+		{
+			HostID:          "hostid:lan-mac-2",
+			Label:           "LAN Mini",
+			Endpoints:       []string{"https://192.168.1.20:8421"},
+			Source:          "lan",
+			RequiresPairing: true,
+		},
+	}
+
+	// Background / KVS-triggered sync must surface iCloud peers into
+	// remoteHostsUI.discovered without needing a manual Scan click.
+	a.syncAppleCloudOnce(context.Background())
+
+	if len(a.remoteHostsUI.discovered) != 2 {
+		t.Fatalf("expected 2 discovered hosts (1 iCloud + 1 LAN), got %+v", a.remoteHostsUI.discovered)
+	}
+	var sawCloud, sawLAN bool
+	for _, h := range a.remoteHostsUI.discovered {
+		if h.HostID == "hostid:cloud-mac-1" && h.Source == "icloud" {
+			sawCloud = true
+		}
+		if h.HostID == "hostid:lan-mac-2" && h.Source == "lan" {
+			sawLAN = true
+		}
+	}
+	if !sawCloud || !sawLAN {
+		t.Fatalf("expected both cloud and LAN hosts in discovered list, got %+v", a.remoteHostsUI.discovered)
+	}
+
+	// Signing out of iCloud clears the iCloud peer from discovered while keeping LAN.
+	fake.mu.Lock()
+	fake.status = applecloud.AccountStatus{State: "signed_out", ContainerID: "iCloud.app.kong"}
+	fake.mu.Unlock()
+	a.syncAppleCloudOnce(context.Background())
+
+	if len(a.remoteHostsUI.discovered) != 1 || a.remoteHostsUI.discovered[0].HostID != "hostid:lan-mac-2" {
+		t.Fatalf("expected only LAN host after iCloud sign-out, got %+v", a.remoteHostsUI.discovered)
+	}
+}
+
+func TestICloudImportedHostWaitsForCredentialWithoutBogusDialError(t *testing.T) {
+	a := newApp()
+	defer a.shutdownRemoteHub()
+
+	pending := kongd.HostRecord{
+		ID:              "host:pending-icloud",
+		HostID:          "hostid:cloud-mac-pending",
+		Label:           "Pending Mac",
+		Endpoints:       []string{"p2p://" + strings.Repeat("c", 64)},
+		Source:          "icloud",
+		RegistryManaged: true,
+		Token:           "",
+	}
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{pending}, Hash: "h1"})
+
+	a.hub.mu.RLock()
+	st := a.hub.conns[pending.ID]
+	a.hub.mu.RUnlock()
+	if st == nil {
+		t.Fatal("expected connection state entry for pending iCloud host")
+	}
+	if st.connecting || st.connected || st.lastErr != "" {
+		t.Fatalf("expected pending iCloud host without token to wait silently, got connecting=%v connected=%v lastErr=%q", st.connecting, st.connected, st.lastErr)
+	}
+}
+
+func TestPendingICloudCredentialRetriesUntilGrantArrivesThenStops(t *testing.T) {
+	dir := t.TempDir()
+	srv, err := kongd.NewServer(kongd.Config{
+		StateDir:         dir,
+		DirectListenAddr: "127.0.0.1:0",
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(runCtx) }()
+	t.Cleanup(func() {
+		cancelRun()
+		<-done
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var cli *kongd.Client
+	var boot kongd.BootstrapOutput
+	for i := 0; i < 80; i++ {
+		c, b, cErr := kongd.Connect(ctx, kongd.ClientOptions{
+			Config:    kongd.Config{StateDir: dir},
+			AutoStart: false,
+		})
+		if cErr == nil {
+			cli, boot = c, b
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if cli == nil {
+		t.Fatal("failed to connect to test local server")
+	}
+	defer cli.Close(context.Background())
+
+	fp := "sha256:" + strings.Repeat("d", 64)
+	hostID := "hostid:cloud-mac-retry"
+	grantToken := strings.Repeat("e", 64)
+	issuedAt := time.Now().Unix()
+
+	putOut, err := cli.PutHost(ctx, kongd.HostRecord{
+		HostID:          hostID,
+		Label:           "Retry Mac",
+		Endpoints:       []string{"p2p://" + strings.Repeat("f", 64)},
+		TLSFingerprint:  fp,
+		Source:          "icloud",
+		RegistryManaged: true,
+		Token:           "",
+	})
+	if err != nil {
+		t.Fatalf("seed PutHost: %v", err)
+	}
+
+	fake := &fakeCloudMeshBackend{
+		status: applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"},
+		peers: []applecloud.CloudPeerHost{
+			{
+				Card: applecloud.CloudHostCard{
+					SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+					HostID:             hostID,
+					Label:              "Retry Mac",
+					Endpoints:          []string{"p2p://" + strings.Repeat("f", 64)},
+					TLSFingerprint:     fp,
+					Platform:           "macos",
+					LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+				},
+			},
+		},
+		watchCh: make(chan string, 1),
+	}
+
+	a := newApp()
+	a.cloudMesh.backend = fake
+	a.cloudMesh.started = true
+	a.cloudMesh.pendingCredBackoff = func(int) time.Duration { return 15 * time.Millisecond }
+	a.server.cfg = kongd.Config{StateDir: dir}
+	a.server.client = cli
+	a.server.connected = true
+	a.server.status = boot.ServerStatus
+	defer a.stopAppleCloudRuntime()
+	defer a.shutdownRemoteHub()
+
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: putOut.Hosts, Hash: putOut.Hash})
+	a.syncAppleCloudOnce(ctx)
+
+	a.cloudMesh.mu.Lock()
+	armed := a.cloudMesh.pendingCredTimer != nil
+	a.cloudMesh.mu.Unlock()
+	if !armed {
+		t.Fatal("expected pending credential retry timer to be armed while host waits for token")
+	}
+
+	// Simulate the Mac publishing the encrypted grant later without a KVS push notification.
+	fake.mu.Lock()
+	fake.peers[0].Token = grantToken
+	fake.peers[0].CredentialVersion = "v1-grant"
+	fake.peers[0].CredentialIssuedAtUnix = issuedAt
+	fake.mu.Unlock()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		hosts := a.remoteHostsSnapshot()
+		a.cloudMesh.mu.Lock()
+		settled := a.cloudMesh.pendingCredTimer == nil && a.cloudMesh.pendingCredAttempts == 0
+		a.cloudMesh.mu.Unlock()
+		if len(hosts) == 1 && hosts[0].Token == grantToken && settled {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	hosts := a.remoteHostsSnapshot()
+	if len(hosts) != 1 || hosts[0].Token != grantToken {
+		t.Fatalf("expected pending credential retry to pick up grant token, got %+v", hosts)
+	}
+	a.cloudMesh.mu.Lock()
+	stillArmed := a.cloudMesh.pendingCredTimer != nil
+	attempts := a.cloudMesh.pendingCredAttempts
+	a.cloudMesh.mu.Unlock()
+	if stillArmed || attempts != 0 {
+		t.Fatalf("expected retry timer to stop and reset once paired, stillArmed=%v attempts=%d", stillArmed, attempts)
+	}
+}
+
+func TestDialTimeoutForEndpointGivesTailscaleAndHTTPSRemoteBudget(t *testing.T) {
+	cases := []struct {
+		ep   string
+		want time.Duration
+	}{
+		{"https://192.168.1.10:53497", directDialTimeout},
+		{"https://mac.local:53497", directDialTimeout},
+		{"https://kong-dev.ts.example.net", remoteHTTPSDialTimeout},
+		{"https://host-a.tail123.ts.net", remoteHTTPSDialTimeout},
+		{"https://100.64.0.16:53497", remoteHTTPSDialTimeout},
+		{"https://api.example.com", remoteHTTPSDialTimeout},
+		{"p2p://" + strings.Repeat("a", 64), p2pDialTimeout},
+		{"relay://hostid:abc", relayDialTimeout},
+		{"ssh://dev@example.com", sshDialTimeout},
+	}
+	for _, tc := range cases {
+		if got := dialTimeoutForEndpoint(tc.ep); got != tc.want {
+			t.Errorf("dialTimeoutForEndpoint(%q) = %s, want %s", tc.ep, got, tc.want)
+		}
+	}
+}
+
+func TestWaitingForICloudCredentialAllowsTokenFreeTailscaleServeOnly(t *testing.T) {
+	p2pEP := "p2p://" + strings.Repeat("b", 64)
+	rec := kongd.HostRecord{
+		HostID:          "hostid:ts-serve-host",
+		Label:           "kong-dev",
+		Source:          "icloud",
+		RegistryManaged: true,
+		Token:           "",
+		Endpoints: []string{
+			"https://192.168.1.20:53497",
+			"https://kong-dev.ts.example.net",
+			"https://100.64.0.16:53497",
+			"https://[fd7a:115c:a1e0::10]:53497",
+			p2pEP,
+		},
+	}
+	if !waitingForICloudCredential(rec) {
+		t.Fatal("expected waitingForICloudCredential to be true without token")
+	}
+	got := dialableEndpointsForHost(rec)
+	if !slices.Equal(got, []string{"https://kong-dev.ts.example.net"}) {
+		t.Fatalf("dialableEndpointsForHost without token = %v, want only Tailscale Serve domain", got)
+	}
+
+	// P2P-only host waiting for iCloud key still has zero dialable endpoints.
+	p2pOnly := rec
+	p2pOnly.Endpoints = []string{p2pEP}
+	if gotP2P := dialableEndpointsForHost(p2pOnly); len(gotP2P) != 0 {
+		t.Fatalf("expected no dialable endpoints for P2P-only host without token, got %v", gotP2P)
+	}
+
+	// Once token arrives, all routes become dialable.
+	rec.Token = strings.Repeat("c", 64)
+	if gotAll := dialableEndpointsForHost(rec); len(gotAll) != len(rec.Endpoints) {
+		t.Fatalf("expected all %d endpoints once token arrives, got %v", len(rec.Endpoints), gotAll)
+	}
+}
+
+func TestPendingCloudCredentialBackoffCoversLongCellularDelay(t *testing.T) {
+	var total time.Duration
+	for i := 0; i < maxPendingCloudCredentialRetries; i++ {
+		total += pendingCloudCredentialBackoff(i)
+	}
+	if total < 15*time.Minute {
+		t.Fatalf("expected bounded pending credential retry window >= 15m for cellular KVS latency, got %s", total)
+	}
+	if total > 30*time.Minute {
+		t.Fatalf("expected bounded pending credential retry window <= 30m, got %s", total)
 	}
 }

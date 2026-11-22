@@ -80,12 +80,28 @@ func validateServerSettings(v ServerSettings) error {
 	if v.RelayURL != "" {
 		ru, rErr := url.Parse(strings.TrimSpace(v.RelayURL))
 		if rErr != nil || ru.Hostname() == "" {
-			return errors.New("relay_url must be a valid kong-relay://, https://, http://, turn://, or turns:// URL")
+			return errors.New("relay_url must be a valid kong-relay://, https://, or http:// URL")
 		}
 		switch strings.ToLower(ru.Scheme) {
-		case "kong-relay", "https", "http", "turn", "turns":
+		case "kong-relay", "https", "http":
 		default:
-			return errors.New("relay_url scheme must be kong-relay, https, http, turn, or turns")
+			return errors.New("relay_url scheme must be kong-relay, https, or http")
+		}
+	}
+	if v.IrohRelayURL != "" {
+		parts := strings.FieldsFunc(v.IrohRelayURL, func(r rune) bool {
+			return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+		})
+		for _, raw := range parts {
+			iu, iErr := url.Parse(strings.TrimSpace(raw))
+			if iErr != nil || iu.Hostname() == "" || iu.Fragment != "" {
+				return errors.New("iroh_relay_url must contain valid https:// or http:// URLs")
+			}
+			switch strings.ToLower(iu.Scheme) {
+			case "https", "http":
+			default:
+				return errors.New("iroh_relay_url scheme must be https or http")
+			}
 		}
 	}
 	return nil
@@ -394,12 +410,13 @@ func (s *Server) reconcileDirectAndAddresses() {
 	s.mu.Lock()
 	wantLAN := s.settings.LANEnabled
 	wantP2P := s.settings.P2PEnabled
+	irohRelayURL := strings.TrimSpace(s.settings.IrohRelayURL)
+	irohDisableDiscovery := s.settings.IrohDisablePublicDiscovery
 	relayURL := strings.TrimSpace(s.settings.RelayURL)
 	wantTailscaled := s.network.ActiveTailscaleMode == "tailscaled" || (s.network.ActiveTailscaleMode == "tsnet" && s.settings.Serve)
 	explicitAddr := strings.TrimSpace(s.cfg.DirectListenAddr)
 	hostID := s.hostID
 	hostLabel := s.currentHostLabelLocked()
-	savedPort := s.settings.DirectPort
 	s.mu.Unlock()
 
 	port, err := s.direct.Reconcile(wantLAN, wantTailscaled)
@@ -407,19 +424,12 @@ func (s *Server) reconcileDirectAndAddresses() {
 		s.logger.Printf("reconcile direct TLS listener: %v", err)
 	}
 
-	p2pPort := 0
 	kickInitialProbe := false
 	if s.p2p != nil {
-		prefPort := port
-		if prefPort <= 0 {
-			prefPort = savedPort
+		if pErr := s.p2p.Reconcile(wantP2P, irohRelayURL, irohDisableDiscovery); pErr != nil {
+			s.logger.Printf("reconcile P2P Iroh listener: %v", pErr)
 		}
-		var pErr error
-		p2pPort, pErr = s.p2p.Reconcile(wantP2P, prefPort)
-		if pErr != nil {
-			s.logger.Printf("reconcile P2P QUIC listener: %v", pErr)
-		}
-		if wantP2P && p2pPort > 0 && !isTestBinary() && s.p2p.LastProbe().ProbedAt.IsZero() {
+		if wantP2P && strings.TrimSpace(s.p2p.IrohInfo().EndpointID) != "" && !isTestBinary() && s.p2p.LastProbe().ProbedAt.IsZero() {
 			kickInitialProbe = true
 		}
 	}
@@ -444,22 +454,33 @@ func (s *Server) reconcileDirectAndAddresses() {
 		next.LANAddresses = nil
 	}
 	next.P2PEnabled = wantP2P
-	next.P2PPort = p2pPort
-	if wantP2P && p2pPort > 0 {
-		if ep := FormatP2PEndpoint(hostID); ep != "" {
-			next.P2PAddresses = []string{ep}
-		}
+	if wantP2P {
+		var irohID, activeRelay, relayErr string
+		var relayConnected bool
 		if s.p2p != nil {
-			lp := s.p2p.LastProbe()
-			if lp.NATType != "" {
-				next.NATType = string(lp.NATType)
+			info := s.p2p.IrohInfo()
+			irohID = strings.TrimSpace(info.EndpointID)
+			activeRelay = strings.TrimSpace(info.RelayURL)
+			relayConnected = info.RelayConnected
+			relayErr = strings.TrimSpace(info.RelayError)
+		}
+		next.IrohEndpointID = irohID
+		next.IrohRelayURL = activeRelay
+		next.IrohRelayConnected = relayConnected
+		next.IrohRelayError = relayErr
+		if irohID != "" {
+			if ep := FormatIrohP2PEndpoint(irohID); ep != "" {
+				next.P2PAddresses = []string{ep}
 			}
-			next.PublicAddresses = append([]string(nil), lp.PublicEndpoints...)
+		} else {
+			next.P2PAddresses = nil
 		}
 	} else {
 		next.P2PAddresses = nil
-		next.PublicAddresses = nil
-		next.NATType = ""
+		next.IrohEndpointID = ""
+		next.IrohRelayURL = ""
+		next.IrohRelayConnected = false
+		next.IrohRelayError = ""
 	}
 	next.Address = primaryRemoteAddress(next)
 	changed := !reflect.DeepEqual(s.network, next)
@@ -468,7 +489,11 @@ func (s *Server) reconcileDirectAndAddresses() {
 		s.broadcastAllLocked("network_changed", nil)
 	}
 	mdnsCur := s.mdns
+	registrar := s.meshRegistrar
 	s.mu.Unlock()
+	if changed && registrar != nil {
+		registrar.wakeNow()
+	}
 
 	wantMDNS := wantLAN && port > 0 && (!isTestBinary() || strings.TrimSpace(s.cfg.MDNSListenAddr) != "")
 	if !wantMDNS {
@@ -521,11 +546,21 @@ func (s *Server) reconcileDirectAndAddresses() {
 	}
 	if kickInitialProbe && s.p2p != nil {
 		go func() {
-			pCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			pCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			_ = s.p2p.Probe(pCtx, false)
 		}()
 	}
+}
+
+func (s *Server) onOSNetworkChanged() {
+	if s == nil {
+		return
+	}
+	if s.p2p != nil {
+		s.p2p.NotifyNetworkChanged()
+	}
+	s.reconcileDirectAndAddresses()
 }
 
 func primaryRemoteAddress(n NetworkStatus) string {
@@ -538,11 +573,6 @@ func primaryRemoteAddress(n NetworkStatus) string {
 		return n.Address
 	}
 	for _, a := range n.LANAddresses {
-		if strings.TrimSpace(a) != "" {
-			return a
-		}
-	}
-	for _, a := range n.PublicAddresses {
 		if strings.TrimSpace(a) != "" {
 			return a
 		}

@@ -525,12 +525,7 @@ func (a *app) observeRenderDiagnostics(c *ui.Context, dark bool) {
 }
 
 func logsCategoryIndex() int {
-	for i, cat := range settingsCategories {
-		if cat.id == "logs" {
-			return i
-		}
-	}
-	return len(settingsCategories) - 1
+	return settingsCategoryIndex("advanced")
 }
 
 func (a *app) openLogsSettings() {

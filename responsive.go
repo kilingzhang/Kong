@@ -36,20 +36,20 @@ const (
 // ViewportProfile captures window dimensions, hardware vs IME bottom insets,
 // and responsive navigation flags for the current frame.
 type ViewportProfile struct {
-	WindowW, WindowH                     float32
-	SafeTop, SafeRight, SafeBottom       float32
-	SafeLeft                             float32
-	HWBottom                             float32
-	IMEHeight                            float32
-	KeyboardOpen                         bool
-	UsableW, UsableH                     float32
-	WidthClass                           viewportWidthClass
-	HeightClass                          viewportHeightClass
-	CompactShell                         bool
-	SinglePane                           bool
-	SlideOverInspector                   bool
-	UseTouchTargets                      bool
-	DockedComposer                       bool
+	WindowW, WindowH               float32
+	SafeTop, SafeRight, SafeBottom float32
+	SafeLeft                       float32
+	HWBottom                       float32
+	IMEHeight                      float32
+	KeyboardOpen                   bool
+	UsableW, UsableH               float32
+	WidthClass                     viewportWidthClass
+	HeightClass                    viewportHeightClass
+	CompactShell                   bool
+	SinglePane                     bool
+	SlideOverInspector             bool
+	UseTouchTargets                bool
+	DockedComposer                 bool
 }
 
 func (p ViewportProfile) IsCompact() bool { return p.WidthClass == viewportWidthCompact }
@@ -612,7 +612,7 @@ func (a *app) setSlideOverInspectorOpen(win *WorkspaceWindow, open bool) {
 func (a *app) renderPhonePaneBack(c *ui.Context, p uiPalette, win *WorkspaceWindow, primaryID, blockID string) {
 	tx := a.tx(c)
 	backSize := a.touchControlSize(c, 28)
-	backBtn := ui.ButtonBase(c.Key("phone-pane-back-" + blockID)).
+	backBtn := ui.ButtonBase(c.Key("phone-pane-back-"+blockID)).
 		Size(backSize, backSize).Shrink(0).Radius(6).Center().
 		Label(tx.NavBack()).Tooltip(tx.NavBack())
 	backCol := p.Muted
@@ -738,8 +738,8 @@ func (a *app) styleAdaptiveDialogPanel(
 	if !imeOpen && bottom > 0 {
 		extraBottom = bottom
 	}
-	effectiveTop := max(float32(14), topPad)
-	panel.Radius(18, 18, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(borderColor).
+	effectiveTop := max(float32(22), topPad)
+	panel.Radius(20, 20, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(borderColor).
 		Padding(effectiveTop, horizPad, bottomPad+extraBottom, horizPad)
 }
 
@@ -831,8 +831,8 @@ func phonePopoverOrSheet(
 		bg := sheetBg
 		bg.A = 255
 		panel.Column().FillWidth().MaxHeightPercent(maxPct).
-			Padding(6, 14, panelPadBottom, 14).Gap(10).
-			Radius(18, 18, 0, 0).Clip().
+			Padding(4, 14, panelPadBottom, 14).Gap(8).
+			Radius(20, 20, 0, 0).Clip().
 			Background(bg).BorderWidth(1, 0, 0, 0).BorderColor(borderCol).
 			Shadow(0, -8, 28, 0, ui.RGBA(0, 0, 0, 0.28)).
 			Label(title)
@@ -851,8 +851,15 @@ func phonePopoverOrSheet(
 		}
 		dragFrac := max(float32(0), min(float32(1), shown.Y/dismissDist))
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.44*(1-dragFrac)))
+		if shown.Y < -0.5 {
+			up := -shown.Y
+			// Keep the bottom edge glued to the keyboard/screen floor while stretching upward.
+			panel.Translate(0, up)
+			stretchedPct := min(float32(94), maxPct+(up/72)*12)
+			panel.MaxHeightPercent(stretchedPct)
+		}
 		panel.Children(func() {
-			grab := ui.ButtonBase(c.Key(key+"-grabber")).FillWidth().Height(22).
+			grab := ui.ButtonBase(c.Key(key + "-grabber")).FillWidth().Height(22).
 				Center().Shrink(0).TabStop(false).FocusRing(false).Label(title)
 			grab.OnClick(func() {
 				st.expanded = !st.expanded
@@ -970,7 +977,11 @@ func agentComposerSubmitKey(k ui.TextKey, touchControls bool) bool {
 	if touchControls {
 		return k.Mods == ui.Cmd || k.Mods == ui.Super
 	}
-	return k.Mods == 0 || k.Mods == ui.Cmd
+	return k.Mods == 0 || k.Mods == ui.Cmd || k.Mods == ui.Super
+}
+
+func agentComposerSteerKey(k ui.TextKey) bool {
+	return k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Super)
 }
 
 func agentComposerSubmitHint(c *ui.Context) string {

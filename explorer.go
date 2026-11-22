@@ -779,12 +779,14 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 					tone = p.Tertiary
 				}
 				rowH := float32(explorerRowHeight)
+				nameFontSize := float32(12)
 				if a.useTouchUI(row.Context) {
-					rowH = max(rowH, 40)
+					rowH = max(rowH, 44)
+					nameFontSize = 13.5
 				}
 				indent := 8 + float32(min(r.Depth, 8))*14
 				rowEl := ui.Row(row.Context.Key("explorer-row-"+r.Key)).FillWidth().Height(rowH).
-					Padding(0, 8, 0, indent).Gap(5).AlignItems(ui.Center).MinWidth(0)
+					Padding(0, 10, 0, indent).Gap(6).AlignItems(ui.Center).MinWidth(0)
 				if row.Selected() {
 					rowEl.Background(p.Selected)
 				} else if row.Hovered() && !r.IsLoading && !r.IsEmpty && !r.IsError {
@@ -810,7 +812,7 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 						ui.Box(row.Context).Size(uiIconSize, uiIconSize).Shrink(0)
 					}
 					nameCol := ui.Column(row.Context).Grow(1).MinWidth(0).Children(func() {
-						ui.Text(row.Context, r.Name).Font(a.uiFontFamily()).FontSize(12).TextColor(tone).SingleLine().Ellipsis("…")
+						ui.Text(row.Context, r.Name).Font(a.uiFontFamily()).FontSize(nameFontSize).TextColor(tone).SingleLine().Ellipsis("…")
 						if r.IsError && r.Message != "" {
 							ui.Text(row.Context, r.Message).FontSize(10).TextColor(p.Danger).SingleLine().Ellipsis("…")
 						}
@@ -836,7 +838,11 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 		}
 
 		ui.Box(c).Height(0.5).Shrink(0).Background(p.Border.Alpha(0.85))
-		ui.Row(c).FillWidth().Height(24).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+		botSafe := float32(0)
+		if a.viewport.DockedComposer && !a.viewport.KeyboardOpen && a.viewport.HWBottom > 0 {
+			botSafe = a.viewport.HWBottom
+		}
+		ui.Row(c).FillWidth().MinHeight(26+botSafe).Padding(4, 12, 4+botSafe, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, tx.ExplorerEntries(len(explorerVisibleEntries(rootData, blk.ExplorerShowHidden)))).
 				FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			if selected := blk.ExplorerSelectedPath; selected != "" {

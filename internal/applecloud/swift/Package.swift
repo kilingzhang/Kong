@@ -8,6 +8,7 @@ let package = Package(
     dependencies: [],
     targets: [
         .target(name: "Applecloud"),
+        .testTarget(name: "ApplecloudTests", dependencies: ["Applecloud"]),
     ],
     swiftLanguageModes: [.v5]
 )

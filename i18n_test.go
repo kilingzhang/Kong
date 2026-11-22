@@ -97,7 +97,7 @@ func TestFollowSystemLanguageRespectsSystemLocale(t *testing.T) {
 	ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 	ttSettings.SetLocale("zh-Hans")
 	ttSettings.Frame()
-	click(t, ttSettings, "界面")
+	click(t, ttSettings, "通用")
 	if !ttSettings.HasText("跟随系统语言（简体中文）。") {
 		t.Fatal("expected Follow System description to show active system language in Chinese")
 	}
@@ -132,7 +132,7 @@ func TestLanguageSwitchUpdatesAllSurfacesAndPreservesCanonicalPrefs(t *testing.T
 	ttMain := newTester(t, a)
 	ttSettings := testpreview.NewTester(t, a.settingsView, 893, 572)
 
-	click(t, ttSettings, "Interface")
+	click(t, ttSettings, "General")
 	selectLanguageOption(t, ttSettings, "Display language", "简体中文")
 	if a.prefs.Interface.Language != "zh-Hans" {
 		t.Fatalf("selecting 简体中文 did not switch language: lang=%q", a.prefs.Interface.Language)
@@ -201,27 +201,27 @@ func TestSettingsBilingualSearchAndShortcutLocalization(t *testing.T) {
 	click(t, tt, "Search Settings")
 	tt.Type("语言")
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Interface"); !ok {
-		t.Fatal("Chinese search keyword '语言' did not match Interface in English UI")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "General"); !ok {
+		t.Fatal("Chinese search keyword '语言' did not match General in English UI")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleTab, "Themes"); ok {
-		t.Fatal("Chinese search keyword '语言' unexpectedly matched Themes")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "Appearance & Themes"); ok {
+		t.Fatal("Chinese search keyword '语言' unexpectedly matched Appearance & Themes")
 	}
 
 	// Switch to Chinese and search English keyword.
 	tt.Key(ui.Super, ui.KeyA)
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	click(t, tt, "Interface")
+	click(t, tt, "General")
 	selectLanguageOption(t, tt, "Display language", "简体中文")
 	click(t, tt, "搜索设置")
 	tt.Type("language")
 	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleTab, "界面"); !ok {
-		t.Fatal("English search keyword 'language' did not match 界面 in Chinese UI")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "通用"); !ok {
+		t.Fatal("English search keyword 'language' did not match 通用 in Chinese UI")
 	}
-	if _, ok := tt.AccessByRole(ui.RoleTab, "主题"); ok {
-		t.Fatal("English search keyword 'language' unexpectedly matched 主题")
+	if _, ok := tt.AccessByRole(ui.RoleTab, "外观与主题"); ok {
+		t.Fatal("English search keyword 'language' unexpectedly matched 外观与主题")
 	}
 
 	// Clear search, open Shortcuts, and verify localized action search & catalog coverage.
@@ -317,7 +317,7 @@ func TestShortcutConflictShowsLocalizedActionTitle(t *testing.T) {
 	a.prefs.Shortcuts.set("client.sidebar.toggle", "cmd+shift+k")
 	a.shortcuts.query = "cmd+shift+k"
 
-	a.settings.navigate(4)
+	a.settings.navigate(settingsCategoryIndex("shortcuts"))
 	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
 	if !tt.HasText("Conflicts with Toggle Sidebar; the higher priority binding takes precedence. Unavailable actions do not run.") {
 		t.Fatal("expected conflict text with localized English action title 'Toggle Sidebar'")
@@ -353,11 +353,11 @@ func TestMultiLanguageNarrowWindowLayout(t *testing.T) {
 			ttMain.Frame()
 
 			ttSettings := testpreview.NewTester(t, a.settingsView, 760, 520)
-			for _, idx := range []int{0, 1, 2, 4, 6} {
-				a.settings.navigate(idx)
+			for _, id := range []string{"devices", "general", "appearance", "workspace", "shortcuts", "notifications"} {
+				a.settings.navigate(settingsCategoryIndex(id))
 				ttSettings.Frame()
 			}
-			a.settings.navigate(1)
+			a.settings.navigate(settingsCategoryIndex("general"))
 			ttSettings.Frame()
 			tx := locales.In(lang)
 			info, ok := ttSettings.AccessByRole(ui.RolePopUpButton, tx.LanguageLabel())

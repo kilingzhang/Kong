@@ -126,103 +126,106 @@ type agentPendingItemApproval struct {
 }
 
 type agentSessionView struct {
-	items                   []*agentRenderItem
-	itemByID                map[string]*agentRenderItem
-	itemByTurnAndID         map[string]*agentRenderItem
-	lastSeq                 uint64
-	pendingItemApprovals    map[string]agentPendingItemApproval
-	pendingRequests         []agentsvc.PendingRequest
-	tokenUsage              *agentsvc.TokenUsageSnapshot
-	preCompactTokens        int64
-	compacting              bool
-	compactedAt             time.Time
-	status                  string
-	contentSeq              uint64
-	hydrated                bool
-	needsHydrate            bool
-	hydrating               bool
-	hydrateAttempt          int
-	hydrateError            bool
-	attachInFlight          bool
-	attachSeq               uint64
-	truncated               bool
-	olderBusy               bool
-	olderError              bool
-	olderUnsupportedGen     uint64
-	pullUnsupportedGen      uint64
-	activeItemPulls         int
-	turnOmitted             map[string]*agentTurnOmittedState
-	oldestLoadedTurnID      string
-	activeTurnID            string
-	sideChatCompletedTurnID string
-	turnError               string
-	retryNotice             string
-	retryAttempt            int
-	retryMax                int
-	interrupted             bool
-	expandedThoughts        map[string]bool
-	timelineGroups          map[string]*agentTimelineGroupState
-	workedFor               map[string]bool
-	answeredUserInputs      map[string]agentAnsweredUserInput
-	expandedUserMsgs        map[string]bool
-	userMsgOverflow         map[string]bool
-	userMsgMeasured         map[string]bool
-	expandedTools           map[string]bool
-	expandedToolFull        map[string]bool
-	toolCompactHeights      map[string]float32
-	toolScrolls             map[string]*ui.ScrollState
-	toolNavOpen             map[string]*bool
-	toolSectionOffsets      map[string][]float32
-	disclosureExpandSeq     uint64
-	turnDurationMs          map[string]int64
-	turnCompletedAtMs       map[string]int64
-	traceWasRunning         map[string]bool
-	traceCompletedAt        map[string]time.Time
-	copiedItemID            string
-	copiedAt                time.Time
-	copiedToolKey           string
-	copiedToolAt            time.Time
-	savedDraft              string
-	savedModelOverride      string
-	savedEffortOverride     string
-	savedSandboxOverride    string
-	savedScrollY            float32
-	savedPinnedBottom       bool
-	savedAttachments        []string
-	savedMedia              []agentsvc.MediaInput
-	savedSelectedSkills     []agentsvc.SkillInput
-	savedMentions           []agentsvc.MentionInput
-	savedReqQuestionIdx     int
-	savedReqActiveID        string
-	savedReqScopeSession    bool
-	savedReqDraftAnswers    map[string][]string
-	savedReqOtherSelected   map[string]bool
-	savedReqOtherText       map[string]string
-	savedReqMultiSelect     map[string]bool
-	hasSavedPaneState       bool
+	items                      []*agentRenderItem
+	itemByID                   map[string]*agentRenderItem
+	itemByTurnAndID            map[string]*agentRenderItem
+	lastSeq                    uint64
+	pendingItemApprovals       map[string]agentPendingItemApproval
+	pendingRequests            []agentsvc.PendingRequest
+	tokenUsage                 *agentsvc.TokenUsageSnapshot
+	preCompactTokens           int64
+	compacting                 bool
+	compactedAt                time.Time
+	status                     string
+	contentSeq                 uint64
+	hydrated                   bool
+	needsHydrate               bool
+	hydrating                  bool
+	hydrateAttempt             int
+	hydrateError               bool
+	attachInFlight             bool
+	attachSeq                  uint64
+	truncated                  bool
+	olderBusy                  bool
+	olderError                 bool
+	olderUnsupportedGen        uint64
+	pullUnsupportedGen         uint64
+	activeItemPulls            int
+	turnOmitted                map[string]*agentTurnOmittedState
+	oldestLoadedTurnID         string
+	activeTurnID               string
+	sideChatCompletedTurnID    string
+	turnError                  string
+	retryNotice                string
+	retryAttempt               int
+	retryMax                   int
+	interrupted                bool
+	expandedThoughts           map[string]bool
+	timelineGroups             map[string]*agentTimelineGroupState
+	workedFor                  map[string]bool
+	answeredUserInputs         map[string]agentAnsweredUserInput
+	expandedUserMsgs           map[string]bool
+	userMsgOverflow            map[string]bool
+	userMsgMeasured            map[string]bool
+	expandedTools              map[string]bool
+	expandedToolFull           map[string]bool
+	toolCompactHeights         map[string]float32
+	toolScrolls                map[string]*ui.ScrollState
+	toolNavOpen                map[string]*bool
+	toolSectionOffsets         map[string][]float32
+	disclosureExpandSeq        uint64
+	turnDurationMs             map[string]int64
+	turnCompletedAtMs          map[string]int64
+	traceWasRunning            map[string]bool
+	traceCompletedAt           map[string]time.Time
+	traceLiveElapsedMs         map[string]int64
+	traceAutoInherited         map[string]bool
+	copiedItemID               string
+	copiedAt                   time.Time
+	copiedToolKey              string
+	copiedToolAt               time.Time
+	savedDraft                 string
+	savedModelOverride         string
+	savedEffortOverride        string
+	savedSandboxOverride       string
+	savedScrollY               float32
+	savedPinnedBottom          bool
+	savedAttachments           []string
+	savedMedia                 []agentsvc.MediaInput
+	savedSelectedSkills        []agentsvc.SkillInput
+	savedMentions              []agentsvc.MentionInput
+	savedReqQuestionIdx        int
+	savedReqActiveID           string
+	savedReqScopeSession       bool
+	savedReqDraftAnswers       map[string][]string
+	savedReqOtherSelected      map[string]bool
+	savedReqOtherText          map[string]string
+	savedReqMultiSelect        map[string]bool
+	hasSavedPaneState          bool
 	turnDiff                   string
 	goal                       *agentsvc.GoalState
 	orchestrator               *agentsvc.OrchestratorState
 	orchestratorSoftGateNotice string
 	orchestratorPaneUI         *orchestratorPaneUIState
+	wireInspectorUI            *wireInspectorUIState
 	schedulerEvents            []agentsvc.SchedulerEventMeta
 	swarmBoard                 *agentSwarmBoardView
 	swarmBoardUI               *swarmBoardUIState
 	swarmDeltaInFlight         bool
 	swarmDeltaRequestedZero    bool
 	swarmDeltaLastAfterSeq     int64
-	warnings                []string
-	modelReroute            string
-	promptSuggestion        *agentsvc.PromptSuggestion
-	latestTurnID            string
-	rewindInFlight          int
-	diagTraceSig            map[string]string
-	diagStaleTools          map[string]time.Time
-	queuedTurns             []agentsvc.QueuedTurn
-	queueEventSeq           uint64
-	queueOpInFlight         map[string]bool
-	optQueueActions         map[string]string
-	optQueueActionBlock     map[string]string
+	warnings                   []string
+	modelReroute               string
+	promptSuggestion           *agentsvc.PromptSuggestion
+	latestTurnID               string
+	rewindInFlight             int
+	diagTraceSig               map[string]string
+	diagStaleTools             map[string]time.Time
+	queuedTurns                []agentsvc.QueuedTurn
+	queueEventSeq              uint64
+	queueOpInFlight            map[string]bool
+	optQueueActions            map[string]string
+	optQueueActionBlock        map[string]string
 
 	turnMetaCacheSeq    uint64
 	turnMetaCacheLen    int
@@ -234,6 +237,9 @@ type agentSessionView struct {
 	turnStepSumMsCache  map[string]int64
 	turnHasSteerCache   map[string]bool
 	turnHasFinalCache   map[string]bool
+	turnRelayChainCache map[string][]string
+	turnRealUserCache   map[string]bool
+	turnTrailingRootID  string
 	cachedTurnsSeq      uint64
 	cachedTurnsLen      int
 	cachedTurnsFirst    *agentRenderItem
@@ -316,6 +322,7 @@ type agentPaneView struct {
 	composerHandle            ui.Handle
 	composerFocusBind         bool
 	composerFocused           bool
+	composerExpanded          bool
 	touchFocusTracked         bool
 	touchFocusAnchorY         float32
 	composerPtrOver           bool
@@ -329,10 +336,12 @@ type agentPaneView struct {
 	modelPickerFavOnly        bool
 	modelPickerScope          string
 	modelPickerStageChangedAt time.Time
-	modelPickerExpanded         bool
+	modelPickerExpanded       bool
 	modelListOpen             bool
 	pendingOrchestrationID    string
 	lastSendAt                time.Time
+	turnMinimapY              []float32
+	turnMinimapLabels         []string
 	lastRenderedEffort        string
 	prevRenderedEffort        string
 	lastRenderedEffortSess    string
@@ -394,6 +403,23 @@ type agentPaneView struct {
 	wsPRDraft                 bool
 	wsGitBusy                 bool
 	wsGitErr                  string
+	tdOpenMenu                string // "", "env", "open_in", "scripts", "branch", "git_actions", "visibility"
+	tdEnvMenuOpen             bool
+	tdOpenInMenuOpen          bool
+	tdScriptsMenuOpen         bool
+	tdBranchMenuOpen          bool
+	tdGitActionsMenuOpen      bool
+	tdVisibilityMenuOpen      bool
+	tdStartFromRemote         bool
+	tdScriptModalOpen         bool
+	tdScriptIcon              string
+	tdScriptDeleteConfirm     bool
+	tdCommitDialogOpen        bool
+	tdCommitEditFiles         bool
+	tdCommitExcluded          map[string]bool
+	tdCardScroll              ui.ScrollState
+	tdCommitFilesScroll       ui.ScrollState
+	tdBranchScroll            ui.ScrollState
 	reviewPopoverOpen         bool
 	reviewError               string
 	reviewOpenedAt            time.Time
@@ -520,6 +546,11 @@ type agentFrontendState struct {
 	antigravityCallbackIn string
 	antigravityAutoOpened string
 	agySettings           antigravitySettingsFormState
+	claude                agentsvc.ClaudeStatus
+	claudeLoaded          bool
+	claudeLoading         bool
+	claudeErr             string
+	claudeSettings        claudeSettingsFormState
 	sessions              map[string]*agentSessionView
 	panes                 map[string]*agentPaneView
 	collapsedProjects     map[string]bool
@@ -555,6 +586,7 @@ type agentFrontendState struct {
 	projectFilterShown      string
 	projectFilterShownQuery string
 	workingExpanded         bool
+	olderExpanded           bool
 	settledExpanded         bool
 	sidebarRecentSessionID  string
 	sidebarRecentPosition   int
@@ -620,6 +652,7 @@ type agentFrontendState struct {
 	binaryCopiedUntil      time.Time
 	binaryConfirmOpen      bool
 	binaryConfirmCancel    ui.Handle
+	restartContinueSent    map[string]int64
 	agyBinary              agentsvc.CodexBinaryState
 	agyBinaryLoaded        bool
 	agyBinaryLoading       bool
@@ -642,6 +675,7 @@ type agentFrontendState struct {
 	binarySettingsScroll   ui.ScrollState
 	binaryDispatchMain     func(func())
 	dismissedSuggestions   map[string]bool
+	experimentalSyncSeq    uint64
 	sidebarRefresh         ui.RefreshState
 	sidebarRefreshSeq      uint64
 	profiles               []agentsvc.ExecutionProfile
@@ -669,6 +703,7 @@ func newAgentFrontendState() agentFrontendState {
 		extBinaryLoaded:      make(map[string]bool),
 		extBinaryReqBusy:     make(map[string]bool),
 		dismissedSuggestions: make(map[string]bool),
+		restartContinueSent:  make(map[string]int64),
 	}
 }
 
@@ -975,7 +1010,9 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 				s.SettledAt = nil
 				s.HasUnread = false
 			} else {
-				s.TurnStartedAt = nil
+				if status != "idle" || s.BackgroundTaskCount <= 0 {
+					s.TurnStartedAt = nil
+				}
 				if status == "interrupted" || visibleActive {
 					s.HasUnread = false
 				} else if (wasRunning || status == "error") && !s.IsHiddenChild() {
@@ -1033,10 +1070,14 @@ func (a *app) onAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch
 		}
 	}
 	a.refreshCodexStatusAsync()
+	a.refreshClaudeStatusAsync()
 	a.refreshAntigravityStatusAsync()
 	a.refreshIntegrationsRuntimesAsync()
-	a.syncAgentExperimentalSettings()
+	a.refreshAgentExperimentalStatusAsync()
 	a.syncAgentAttachments()
+	if !sameEpoch {
+		a.agentAutoContinueRestartedSessions(localServerID)
+	}
 	a.invalidateAllWindows()
 	// The index is now available, so a server update held back during the
 	// cold-start window can be evaluated against real session state.
@@ -1130,6 +1171,12 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 		var st agentsvc.AntigravityStatus
 		if json.Unmarshal(raw, &st) == nil {
 			a.applyAntigravityStatus(localServerID, st)
+			return true
+		}
+	case "claude_status_changed":
+		var st agentsvc.ClaudeStatus
+		if json.Unmarshal(raw, &st) == nil {
+			a.applyClaudeStatus(localServerID, st)
 			return true
 		}
 	case "external_cli_changed":
@@ -3482,6 +3529,15 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	sv.items = items
 	sv.itemByID = byID
 	sv.itemByTurnAndID = byTurnAndID
+	var hydratedSchedEvents []agentsvc.SchedulerEventMeta
+	for _, ri := range items {
+		if ri != nil && ri.Kind == "scheduler_event" && ri.SchedulerEvent != nil {
+			hydratedSchedEvents = append(hydratedSchedEvents, *ri.SchedulerEvent)
+		}
+	}
+	if len(hydratedSchedEvents) > 0 {
+		sv.schedulerEvents = hydratedSchedEvents
+	}
 	sv.pendingItemApprovals = nil
 	recomputeAgentBackgroundRunningTools(sv)
 	// Persisted turns can still carry "running" items when the server died
@@ -3554,7 +3610,16 @@ func agentRenderItemFromHydrate(t agentsvc.HydrateTurn, it agentsvc.TurnItem, te
 		CompactedToTokens:   it.CompactedToTokens,
 		DetailTruncated:     it.DetailTruncated,
 		HasDetail:           it.HasDetail,
+		SchedulerEvent:      cloneSchedulerEventMeta(it.SchedulerEvent),
 	}
+}
+
+func cloneSchedulerEventMeta(ev *agentsvc.SchedulerEventMeta) *agentsvc.SchedulerEventMeta {
+	if ev == nil {
+		return nil
+	}
+	cp := *ev
+	return &cp
 }
 
 func firstAgentTurnID(turns []agentsvc.HydrateTurn) string {
@@ -3666,6 +3731,9 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 			}
 		}
 		sv.warnings = kept
+		return
+	case "mcp_auth_required":
+		a.recordClaudeMCPAuthRequired(ev.SessionID, ev.Text)
 		return
 	case "warning", "guardian_warning":
 		if msg := strings.TrimSpace(ev.Text); msg != "" {
@@ -3801,6 +3869,11 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 			if it == nil || it.Completed || it.TurnID == "" || ev.TurnID == "" || it.TurnID == ev.TurnID {
 				continue
 			}
+			// A background command or active subagent outlives its origin turn;
+			// starting a wakeup continuation or follow-up turn must not mark it interrupted.
+			if agentItemBackgroundRunning(it) {
+				continue
+			}
 			it.Completed = true
 			if it.Status == "" || it.Status == "running" {
 				it.Status = "interrupted"
@@ -3930,8 +4003,19 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		if ev.Text != "" {
 			ri.Text = ev.Text
 		}
-		ri.Completed = true
-		ri.Status = "completed"
+		planStatus := ""
+		if ev.Item != nil && ev.Item.Status != "" {
+			planStatus = ev.Item.Status
+		} else if ev.Status != "" {
+			planStatus = ev.Status
+		}
+		if planStatus == "running" || planStatus == "inProgress" || planStatus == "pending" {
+			ri.Completed = false
+			ri.Status = "running"
+		} else {
+			ri.Completed = true
+			ri.Status = "completed"
+		}
 
 	case "mcp_progress":
 		ri := findOrCreate(ev.ItemID, ev.TurnID, "mcp_tool")
@@ -4025,7 +4109,6 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		if ev.Status != "completed" {
 			sv.promptSuggestion = nil
 		}
-		sv.status = nextSessStatus
 		lastErr := ev.Error
 		if ev.Error != "" {
 			sv.turnError = ev.Error
@@ -4040,7 +4123,13 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		} else {
 			lastErr = sv.turnError
 		}
-		a.setAgentSessionStatus(ev.SessionID, nextSessStatus, lastErr)
+		if ev.WillContinue {
+			sv.status = "running"
+			a.setAgentSessionStatus(ev.SessionID, "running", "")
+		} else {
+			sv.status = nextSessStatus
+			a.setAgentSessionStatus(ev.SessionID, nextSessStatus, lastErr)
+		}
 		a.reconcileAgentTurnCompletedItems(sv, ev)
 		var lastTurnAssistant *agentRenderItem
 		for _, it := range sv.items {
@@ -4117,6 +4206,7 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 			}
 		}
 	}
+	a.maybeScheduleWireInspectorRefresh(ev.SessionID, ev.Type)
 }
 
 func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc.SessionEvent) {
@@ -4356,7 +4446,16 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 			exitCode = &v
 		}
 		status := ti.Status
-		if ti.Kind != "subagent" && (status == "" || status == "running") {
+		isBackgroundCmd := false
+		if ev.Status == "completed" && ti.Kind == "command" && status == "running" {
+			for j := i + 1; j < len(items); j++ {
+				if agentModelStepKind(items[j].Kind) {
+					isBackgroundCmd = true
+					break
+				}
+			}
+		}
+		if ti.Kind != "subagent" && !isBackgroundCmd && (status == "" || status == "running") {
 			if ev.Status == "interrupted" {
 				status = "interrupted"
 			} else if ev.Status == "failed" && ti.Kind == "compaction" {
@@ -4398,6 +4497,7 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 			ToolName:            ti.ToolName,
 			Query:               ti.Query,
 			Status:              status,
+			Background:          isBackgroundCmd,
 			StartedAtMs:         ti.StartedAtMs,
 			CompletedAtMs:       ti.CompletedAtMs,
 			DurationMs:          ti.DurationMs,
@@ -6438,6 +6538,50 @@ func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneV
 		m.Separator()
 		m.EditItems()
 	}
+	if pv != nil {
+		serverID := a.blockWorkspaceServerIDByID(blockID)
+		var localClient *kongd.Client
+		if normalizeServerID(serverID) == localServerID && a.server.connected {
+			localClient = a.server.client
+		}
+		opts.LoadImage = a.newMarkdownImageLoader(serverID, localClient, projectRoot, remoteFS)
+	}
+}
+
+func acquireAgentMarkdownOptionsSlot(slot **markdown.Options, cachedKey *agentMdOptsKey, blockID, projectRoot string, remoteFS, wrapCode bool) *markdown.Options {
+	if *slot == nil || (cachedKey.inited && (cachedKey.blockID != blockID || cachedKey.projectRoot != projectRoot || cachedKey.remoteFS != remoteFS)) {
+		*slot = &markdown.Options{
+			ShareSelection: true,
+			WrapCode:       wrapCode,
+		}
+	}
+	return *slot
+}
+
+func applyMarkdownTableTheme(th *markdown.Theme, dark bool, text, border ui.Color, compactViewport, compactExcerpt bool) {
+	if th == nil {
+		return
+	}
+	if border != (ui.Color{}) {
+		th.TableBorder = border
+	}
+	if dark {
+		th.TableHeader = text.Alpha(0.075)
+		th.TableStripe = text.Alpha(0.025)
+	} else {
+		th.TableHeader = text.Alpha(0.05)
+		th.TableStripe = text.Alpha(0.018)
+	}
+	switch {
+	case compactExcerpt:
+		th.TableCellPadding = [2]float32{0.50, 0.34}
+		th.TableMaxColumn = 13.5
+	case compactViewport:
+		th.TableCellPadding = [2]float32{0.62, 0.44}
+		th.TableMaxColumn = 14.5
+	default:
+		th.TableCellPadding = [2]float32{0.72, 0.48}
+	}
 }
 
 type agentMarkdownStyle uint8
@@ -6484,12 +6628,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 			slot = &pv.mdOptsDark
 			cachedKey = &pv.mdOptsKeyDark
 		}
-		if *slot == nil {
-			*slot = &markdown.Options{
-				ShareSelection: true,
-			}
-		}
-		opts = *slot
+		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, projectRoot, remoteFS, false)
 		pv.mdFrameServices = c.Services()
 		pv.mdFrameTx = tx
 	} else {
@@ -6546,6 +6685,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 			{Size: 0.94, Weight: 500, Color: tones.Secondary, Top: 0.42, Bottom: 0.16},
 		},
 	}
+	applyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, compact)
 	if compact {
 		opts.Theme.BlockSpacing = 0.3
 		opts.Theme.ItemSpacing = 0.14
@@ -6557,8 +6697,6 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 		if compactViewport {
 			opts.Theme.CodeSize = 0.86
 			opts.Theme.CodeBlockPadding = 0.70
-			opts.Theme.TableCellPadding = [2]float32{0.28, 0.30}
-			opts.Theme.TableMaxColumn = 5.8
 		}
 		a.configureMarkdownCodeBlock(opts, blockID)
 	}
@@ -6571,23 +6709,25 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 
 func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages) *markdown.Options {
 	remoteFS := a.shouldUseRemoteFS(a.blockWorkspaceServerIDByID(blockID))
+	compactViewport := a.viewport.IsCompact()
 	fontSize := max(12, a.scaledDocFont(12.5))
 	lineHeight := max(1.42, a.proseLineHeight()-0.06)
 	key := agentMdOptsKey{
-		inited:      true,
-		dark:        t.Dark,
-		uiFont:      a.uiFontFamily(),
-		monoFont:    a.monoFontFamily(),
-		fontSize:    fontSize,
-		lineHeight:  lineHeight,
-		blockID:     blockID,
-		projectRoot: projectRoot,
-		remoteFS:    remoteFS,
-		textColor:   p.Text,
-		mutedColor:  tones.Secondary,
-		accentColor: p.Accent,
-		cardBg:      tones.CardBg,
-		cardBorder:  tones.CardBorder,
+		inited:          true,
+		dark:            t.Dark,
+		uiFont:          a.uiFontFamily(),
+		monoFont:        a.monoFontFamily(),
+		fontSize:        fontSize,
+		lineHeight:      lineHeight,
+		blockID:         blockID,
+		projectRoot:     projectRoot,
+		remoteFS:        remoteFS,
+		compactViewport: compactViewport,
+		textColor:       p.Text,
+		mutedColor:      tones.Secondary,
+		accentColor:     p.Accent,
+		cardBg:          tones.CardBg,
+		cardBorder:      tones.CardBorder,
 	}
 	var opts *markdown.Options
 	var cachedKey *agentMdOptsKey
@@ -6598,12 +6738,7 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 			slot = &pv.traceMdOptsDark
 			cachedKey = &pv.traceMdOptsKeyDark
 		}
-		if *slot == nil {
-			*slot = &markdown.Options{
-				ShareSelection: true,
-			}
-		}
-		opts = *slot
+		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, projectRoot, remoteFS, false)
 		pv.mdFrameServices = c.Services()
 		pv.mdFrameTx = tx
 	} else {
@@ -6638,6 +6773,7 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 		QuoteBar:            tones.Rail,
 		QuoteText:           tones.Secondary,
 	}
+	applyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, false)
 	a.configureAgentMarkdownLinks(opts, pv, c, blockID, projectRoot, remoteFS, tx)
 	a.configureMarkdownCodeBlock(opts, blockID)
 	if cachedKey != nil {
@@ -6648,26 +6784,28 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 
 func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, ct agentCardPalette, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages) *markdown.Options {
 	remoteFS := a.shouldUseRemoteFS(a.blockWorkspaceServerIDByID(blockID))
+	compactViewport := a.viewport.IsCompact()
 	fontSize := a.scaledDocFont(11.5)
 	lineHeight := max(1.25, a.proseLineHeight()-0.08)
 	key := agentMdOptsKey{
-		inited:        true,
-		dark:          t.Dark,
-		uiFont:        a.uiFontFamily(),
-		monoFont:      a.monoFontFamily(),
-		fontSize:      fontSize,
-		lineHeight:    lineHeight,
-		blockID:       blockID,
-		projectRoot:   projectRoot,
-		remoteFS:      remoteFS,
-		textColor:     p.Text,
-		mutedColor:    tones.Secondary,
-		accentColor:   p.Accent,
-		cardSubHeader: ct.SubHeaderBg,
-		cardHeaderBg:  ct.HeaderBg,
-		cardFooterBg:  ct.FooterBg,
-		cardSep:       ct.Sep,
-		cardBadgeBg:   ct.BadgeBg,
+		inited:          true,
+		dark:            t.Dark,
+		uiFont:          a.uiFontFamily(),
+		monoFont:        a.monoFontFamily(),
+		fontSize:        fontSize,
+		lineHeight:      lineHeight,
+		blockID:         blockID,
+		projectRoot:     projectRoot,
+		remoteFS:        remoteFS,
+		compactViewport: compactViewport,
+		textColor:       p.Text,
+		mutedColor:      tones.Secondary,
+		accentColor:     p.Accent,
+		cardSubHeader:   ct.SubHeaderBg,
+		cardHeaderBg:    ct.HeaderBg,
+		cardFooterBg:    ct.FooterBg,
+		cardSep:         ct.Sep,
+		cardBadgeBg:     ct.BadgeBg,
 	}
 	var opts *markdown.Options
 	var cachedKey *agentMdOptsKey
@@ -6678,13 +6816,7 @@ func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, 
 			slot = &pv.cardMdOptsDark
 			cachedKey = &pv.cardMdOptsKeyDark
 		}
-		if *slot == nil {
-			*slot = &markdown.Options{
-				ShareSelection: true,
-				WrapCode:       true,
-			}
-		}
-		opts = *slot
+		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, projectRoot, remoteFS, true)
 		pv.mdFrameServices = c.Services()
 		pv.mdFrameTx = tx
 	} else {
@@ -6725,6 +6857,7 @@ func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, 
 		TableBorder:         ct.Sep,
 		TableHeader:         ct.HeaderBg,
 		TableStripe:         ct.FooterBg,
+		TableCellPadding:    [2]float32{0.62, 0.42},
 		Headings: [6]markdown.HeadingStyle{
 			{Size: 1.16, Weight: 600, Color: p.Text, Top: 0.48, Bottom: 0.20},
 			{Size: 1.10, Weight: 600, Color: p.Text, Top: 0.44, Bottom: 0.18},
@@ -6733,6 +6866,10 @@ func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, 
 			{Size: 0.97, Weight: 500, Color: p.Text, Top: 0.28, Bottom: 0.10},
 			{Size: 0.94, Weight: 500, Color: tones.Secondary, Top: 0.28, Bottom: 0.10},
 		},
+	}
+	if compactViewport {
+		opts.Theme.TableCellPadding = [2]float32{0.56, 0.38}
+		opts.Theme.TableMaxColumn = 13.5
 	}
 	a.configureAgentMarkdownLinks(opts, pv, c, blockID, projectRoot, remoteFS, tx)
 	a.configureMarkdownCodeBlock(opts, blockID)
@@ -6776,7 +6913,7 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 	if pv.draft != "" || agentHasSendableContent(pv) || len(sv.pendingRequests) > 0 || len(sv.queuedTurns) > 0 {
 		return ""
 	}
-	if pv.modelPickerOpen || pv.reviewPopoverOpen || pv.contextPopoverOpen || pv.creationPopoverOpen || pv.workspacePopoverOpen {
+	if pv.modelPickerOpen || pv.reviewPopoverOpen || pv.contextPopoverOpen || pv.creationPopoverOpen || pv.workspacePopoverOpen || pv.tdCommitDialogOpen || pv.tdScriptModalOpen {
 		return ""
 	}
 	if sv.activeTurnID != "" || sv.status == "running" || sv.interrupted || sv.status == "interrupted" || sv.status == "error" {
@@ -6814,23 +6951,11 @@ func (a *app) clearAllPromptSuggestions() {
 	}
 }
 
-func (a *app) syncAgentSettingsToClient(client *kongd.Client) {
-	if a == nil || client == nil {
-		return
-	}
-	promptSuggestions := a.prefs.Developer.PromptSuggestions
-	cfg := agentsvc.ExperimentalConfig{PromptSuggestions: promptSuggestions}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_, _ = client.Call(ctx, "agent.experimental.configure", cfg, nil)
-	}()
-}
-
 func (a *app) syncAgentExperimentalSettings() {
 	if a == nil {
 		return
 	}
+	a.agent.experimentalSyncSeq++
 	enabled := a.prefs.Developer.PromptSuggestions
 	if !enabled {
 		a.clearAllPromptSuggestions()
@@ -6838,26 +6963,62 @@ func (a *app) syncAgentExperimentalSettings() {
 	if a.agent.localSvc != nil {
 		a.agent.localSvc.SetPromptSuggestionsEnabled(enabled)
 	}
+	client := a.server.client
+	if client == nil || !a.server.connected {
+		return
+	}
 	cfg := agentsvc.ExperimentalConfig{PromptSuggestions: enabled}
-	var clients []*kongd.Client
-	if a.server.client != nil && a.server.connected {
-		clients = append(clients, a.server.client)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = client.Call(ctx, "agent.experimental.configure", cfg, nil)
+	}()
+}
+
+// agentExperimentalStatusFetch is swapped in tests to make the pull-on-connect
+// race deterministic; it always targets the local server client.
+var agentExperimentalStatusFetch = func(ctx context.Context, client *kongd.Client) (agentsvc.ExperimentalState, error) {
+	var st agentsvc.ExperimentalState
+	_, err := client.Call(ctx, "agent.experimental.status", nil, &st)
+	return st, err
+}
+
+var agentExperimentalRunOnMain = mygo.RunOnMain
+
+// refreshAgentExperimentalStatusAsync pulls the local server's experimental
+// switches. The server stays authoritative across reconnects; a stale response
+// is dropped when the user has toggled a switch in the meantime.
+func (a *app) refreshAgentExperimentalStatusAsync() {
+	if a == nil {
+		return
 	}
-	clients = append(clients, a.connectedRemoteClients()...)
-	for _, cli := range clients {
-		client := cli
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_, _ = client.Call(ctx, "agent.experimental.configure", cfg, nil)
-		}()
+	client := a.server.client
+	if client == nil || !a.server.connected {
+		return
 	}
+	seq := a.agent.experimentalSyncSeq
+	gen := a.server.gen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		st, err := agentExperimentalStatusFetch(ctx, client)
+		if err != nil {
+			return
+		}
+		agentExperimentalRunOnMain(func() {
+			if a.server.gen != gen || a.agent.experimentalSyncSeq != seq {
+				return
+			}
+			a.applyAgentExperimentalState(st)
+		})
+	}()
 }
 
 func (a *app) applyAgentExperimentalState(st agentsvc.ExperimentalState) {
 	if a == nil {
 		return
 	}
+	a.agent.experimentalSyncSeq++
 	if !st.Config.PromptSuggestions {
 		a.clearAllPromptSuggestions()
 	}

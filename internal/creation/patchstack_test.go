@@ -29,6 +29,9 @@ func TestIsForbiddenRepoPathAndServerDomain(t *testing.T) {
 		"internal/notices/notices.go",
 		"internal/applecloud/applecloud.go",
 		"internal/windowchrome/chrome.go",
+		"internal/hostcap/hostcap.go",
+		"internal/hostcap/swift/Sources/Hostcap/Hostcap.swift",
+		"internal/remoteview/remoteview.go",
 		"pkg/swift/Helper.swift",
 		"custom_native.go",
 		"go.mod",
@@ -365,5 +368,88 @@ func TestPackSourceStrictAllowlistAndSizeCap(t *testing.T) {
 	}
 	if _, err := PackSourceTarZst(src, archive); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("expected single-file size limit error, got %v", err)
+	}
+}
+
+func TestIsWorktreeDirtyMatchesWorktreeDiffSemantics(t *testing.T) {
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "src")
+	archive := filepath.Join(tmp, "v1.tar.zst")
+	stateDir := filepath.Join(tmp, "state")
+
+	writeTestRepoTree(t, src, map[string]string{
+		"go.mod": "module example.com/kongtest\n\ngo 1.24\n",
+		"ui.go":  "package main\n\nconst title = \"Kong\"\n",
+	})
+	sha, err := PackSourceTarZst(src, archive)
+	if err != nil {
+		t.Fatalf("PackSourceTarZst: %v", err)
+	}
+	if _, _, err := BootstrapBaselineFromArchive(stateDir, "1.0.0", sha, archive); err != nil {
+		t.Fatalf("BootstrapBaselineFromArchive: %v", err)
+	}
+
+	dirty, err := IsWorktreeDirty(stateDir)
+	if err != nil || dirty {
+		t.Fatalf("expected clean repo, got dirty=%v err=%v", dirty, err)
+	}
+
+	// Ignored paths do not dirty the worktree.
+	repo := RepoDir(stateDir)
+	writeTestRepoTree(t, repo, map[string]string{
+		".DS_Store":     "junk",
+		"docs/notes.md": "ignored",
+	})
+	dirty, err = IsWorktreeDirty(stateDir)
+	if err != nil || dirty {
+		t.Fatalf("expected ignored files not to dirty repo, got dirty=%v err=%v", dirty, err)
+	}
+
+	// Modifying a tracked file makes it dirty.
+	uiPath := filepath.Join(repo, "ui.go")
+	origUI, err := os.ReadFile(uiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(uiPath, []byte("package main\n\nconst title = \"Custom\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err = IsWorktreeDirty(stateDir)
+	if err != nil || !dirty {
+		t.Fatalf("expected modified file to mark dirty, got dirty=%v err=%v", dirty, err)
+	}
+	if err := os.WriteFile(uiPath, origUI, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Adding an untracked file makes it dirty.
+	extraPath := filepath.Join(repo, "extra.go")
+	if err := os.WriteFile(extraPath, []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err = IsWorktreeDirty(stateDir)
+	if err != nil || !dirty {
+		t.Fatalf("expected untracked file to mark dirty, got dirty=%v err=%v", dirty, err)
+	}
+	_ = os.Remove(extraPath)
+
+	// Deleting a tracked file makes it dirty.
+	if err := os.Remove(uiPath); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err = IsWorktreeDirty(stateDir)
+	if err != nil || !dirty {
+		t.Fatalf("expected deleted file to mark dirty, got dirty=%v err=%v", dirty, err)
+	}
+	if err := os.WriteFile(uiPath, origUI, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Modifying a forbidden file returns an error just like WorktreeDiff.
+	if err := os.WriteFile(filepath.Join(repo, "go.mod"), []byte("module hacked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if dirty, err := IsWorktreeDirty(stateDir); err == nil || dirty {
+		t.Fatalf("expected forbidden file error, got dirty=%v err=%v", dirty, err)
 	}
 }

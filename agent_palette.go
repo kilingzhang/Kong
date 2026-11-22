@@ -108,25 +108,28 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 		})
 	}
 
+	desktopPalette := a.isDesktopPlatform() && !a.phoneWorkspace
 	addCmd("cmd-new-chat", tx.PaletteCmdNewChat(), a.shortcutDisplayFor("session.new"), func() {
 		a.triggerShortcutNewSession()
 	})
-	addCmd("cmd-new-terminal", tx.PaletteCmdNewTerminal(), a.shortcutDisplayFor("client.tab.new"), func() {
-		a.openNewTerminalInWorkspace("tab", "")
-	})
-	addCmd("cmd-split-term-right", tx.PaletteCmdSplitTerminalRight(), "", func() {
-		a.openNewTerminalInWorkspace("split", "horizontal")
-	})
-	addCmd("cmd-split-term-down", tx.PaletteCmdSplitTerminalDown(), "", func() {
-		a.openNewTerminalInWorkspace("split", "vertical")
-	})
-	addCmd("cmd-new-floating-term", tx.PaletteCmdNewFloatingTerminal(), a.shortcutDisplayFor("pane.new_floating"), func() {
-		a.openNewTerminalInWorkspace("float", "")
-	})
+	if desktopPalette {
+		addCmd("cmd-new-terminal", tx.PaletteCmdNewTerminal(), a.shortcutDisplayFor("client.tab.new"), func() {
+			a.openNewTerminalInWorkspace("tab", "")
+		})
+		addCmd("cmd-split-term-right", tx.PaletteCmdSplitTerminalRight(), "", func() {
+			a.openNewTerminalInWorkspace("split", "horizontal")
+		})
+		addCmd("cmd-split-term-down", tx.PaletteCmdSplitTerminalDown(), "", func() {
+			a.openNewTerminalInWorkspace("split", "vertical")
+		})
+		addCmd("cmd-new-floating-term", tx.PaletteCmdNewFloatingTerminal(), a.shortcutDisplayFor("pane.new_floating"), func() {
+			a.openNewTerminalInWorkspace("float", "")
+		})
+	}
 	addCmd("cmd-open-explorer", tx.PaletteCmdNewExplorer(), "", func() {
 		a.openExplorerInWorkspace("", "")
 	})
-	if previewDemoRoot() != "" {
+	if a.isDesktopPlatform() && previewDemoRoot() != "" {
 		addCmd("cmd-preview-gallery", tx.PaletteCmdPreviewGallery(), "", func() {
 			a.openExplorerInWorkspace("", previewDemoRoot())
 		})
@@ -148,12 +151,14 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 	addCmd("cmd-open-usage", tx.PaletteCmdOpenUsage(), a.shortcutDisplayFor("client.usage.open"), func() {
 		a.openUsage()
 	})
-	addCmd("cmd-creation-open", tx.ShortcutActionClientCreationOpen(), a.shortcutDisplayFor("client.creation.open"), func() {
-		a.openCreationSession(false)
-	})
-	addCmd("cmd-creation-workshop", tx.ShortcutActionClientCreationWorkshop(), a.shortcutDisplayFor("client.creation.workshop"), func() {
-		a.openCreativeWorkshop()
-	})
+	if a.isDesktopPlatform() {
+		addCmd("cmd-creation-open", tx.ShortcutActionClientCreationOpen(), a.shortcutDisplayFor("client.creation.open"), func() {
+			a.openCreationSession(false)
+		})
+		addCmd("cmd-creation-workshop", tx.ShortcutActionClientCreationWorkshop(), a.shortcutDisplayFor("client.creation.workshop"), func() {
+			a.openCreativeWorkshop()
+		})
+	}
 	if hasActiveSess {
 		sessID := activeSess.ID
 		if activeSess.SettledAt != nil {
@@ -171,24 +176,74 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 	})
 	if activeBlkID != "" {
 		blkID := activeBlkID
-		addCmd("cmd-split-right", tx.PaletteCmdSplitRight(), "", func() {
-			newID := wl.splitBlock(blkID, "horizontal", blockKindAgentChat)
-			if newID != "" {
-				if win := wl.activeWindow(); win != nil {
-					win.FocusedBlockID = newID
-				}
-				a.recordWorkspaceNav()
-			}
+		addCmd("cmd-toggle-terminal", tx.PaletteCmdToggleTerminal(), a.shortcutDisplayFor("pane.toggle_terminal"), func() {
+			a.toggleWorkspaceTerminalSplit(blkID)
 		})
-		addCmd("cmd-split-down", tx.PaletteCmdSplitDown(), "", func() {
-			newID := wl.splitBlock(blkID, "vertical", blockKindAgentChat)
-			if newID != "" {
-				if win := wl.activeWindow(); win != nil {
-					win.FocusedBlockID = newID
-				}
-				a.recordWorkspaceNav()
-			}
+		addCmd("cmd-toggle-changes", tx.WorkspaceToggleChangesTooltip(), a.shortcutDisplayFor("pane.toggle_changes"), func() {
+			a.toggleWorkspaceRightPanel(blkID)
 		})
+		if chatBlk := a.resolveWorkspaceChatBlock(wl.activeWindow(), blkID); chatBlk != nil {
+			chatID := chatBlk.ID
+			desktopTitle := tx.PaletteCmdRemoteDesktop()
+			if hostRec, ok := a.sessionRemoteDesktopHost(chatBlk); ok && strings.TrimSpace(hostRec.Label) != "" {
+				desktopTitle = tx.PaletteCmdRemoteDesktopHost(displayHostLabel(hostRec.Label))
+			}
+			addCmd("cmd-remote-desktop", desktopTitle, "", func() {
+				a.openRemoteDesktopForBlock(chatBlk)
+			})
+			if _, root, _, hasProj := a.agentBlockEffectiveServerAndRoot(chatBlk); hasProj && root != "" {
+				addCmd("cmd-switch-branch", tx.PaletteCmdSwitchBranch(), "", func() {
+					a.openAgentWorkspacePopover(c, chatID, "branches")
+				})
+				addCmd("cmd-git-commit-push", tx.PaletteCmdGitCommitPush(), "", func() {
+					a.openAgentWorkspaceGitAction(c, chatID, "commit_push")
+				})
+			}
+			if chatBlk.SessionID != "" {
+				if a.agentSideChatDisabledReason(tx, chatBlk) == "" {
+					addCmd("cmd-new-sidechat", tx.PaletteCmdNewSideChat(), "", func() {
+						a.agentStartSideChat(chatID, "")
+					})
+				}
+				if sv := a.agent.sessions[chatBlk.SessionID]; sv != nil && sv.swarmBoard != nil {
+					addCmd("cmd-open-swarm-board", tx.PaletteCmdOpenSwarmBoard(), "", func() {
+						a.ensureSwarmBoardSplitOpen(chatID, chatBlk.SessionID)
+					})
+				}
+			}
+		}
+		if desktopPalette {
+			addCmd("cmd-split-right", tx.PaletteCmdSplitRight(), a.shortcutDisplayFor("pane.split.right"), func() {
+				newID := wl.splitBlock(blkID, "horizontal", blockKindAgentChat)
+				if newID != "" {
+					if win := wl.activeWindow(); win != nil {
+						win.FocusedBlockID = newID
+					}
+					a.recordWorkspaceNav()
+				}
+			})
+			addCmd("cmd-split-down", tx.PaletteCmdSplitDown(), a.shortcutDisplayFor("pane.split.down"), func() {
+				newID := wl.splitBlock(blkID, "vertical", blockKindAgentChat)
+				if newID != "" {
+					if win := wl.activeWindow(); win != nil {
+						win.FocusedBlockID = newID
+					}
+					a.recordWorkspaceNav()
+				}
+			})
+			addCmd("cmd-float-pane", tx.PaletteCmdFloatPane(), a.shortcutDisplayFor("pane.float"), func() {
+				a.executeShortcut("pane.float")
+			})
+			addCmd("cmd-swap-pane", tx.PaletteCmdSwapPane(), "", func() {
+				wl.swapWithNext(blkID)
+			})
+			addCmd("cmd-zoom-pane", tx.PaletteCmdZoomPane(), a.shortcutDisplayFor("pane.zoom"), func() {
+				a.executeShortcut("pane.zoom")
+			})
+			addCmd("cmd-close-pane", tx.PaletteCmdClosePane(), a.shortcutDisplayFor("pane.close"), func() {
+				a.executeShortcut("pane.close")
+			})
+		}
 	}
 	isDark := t.Dark
 	addCmd("cmd-appearance", tx.PaletteCmdToggleAppearance(), "", func() {
@@ -199,22 +254,24 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 		}
 		a.preferencesChanged()
 	})
-	if a.material == 1 {
-		addCmd("cmd-material", tx.PaletteCmdSwitchMaterialGlass(), "", func() {
-			a.material = 0
-			a.preferencesChanged()
-		})
-	} else {
-		addCmd("cmd-material", tx.PaletteCmdSwitchMaterialClassic(), "", func() {
-			a.material = 1
-			a.preferencesChanged()
-		})
+	if a.isDesktopPlatform() {
+		if a.material == 1 {
+			addCmd("cmd-material", tx.PaletteCmdSwitchMaterialGlass(), "", func() {
+				a.material = 0
+				a.preferencesChanged()
+			})
+		} else {
+			addCmd("cmd-material", tx.PaletteCmdSwitchMaterialClassic(), "", func() {
+				a.material = 1
+				a.preferencesChanged()
+			})
+		}
 	}
 	addCmd("cmd-settings", tx.PaletteCmdOpenSettings(), a.shortcutDisplayFor("client.settings"), func() {
 		a.openSettings()
 	})
 	addCmd("cmd-typography", tx.PaletteCmdCustomizeTypography(), "", func() {
-		a.settings.navigate(1)
+		a.settings.navigate(settingsCategoryIndex("workspace"))
 		a.settings.navigateSubpage("typography")
 		a.openSettings()
 	})
@@ -252,7 +309,7 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 			seenTerm[bid] = true
 			v := a.term.views[bid]
 			title := a.terminalBlockTitle(tx, blk)
-			cwd := formatTerminalShortCwd(v.liveCwd(blk))
+			cwd := formatTerminalShortCwd(a.terminalLiveCwd(v, blk))
 			projName := ""
 			if blk.ProjectID != "" {
 				if proj, ok := a.agentFindProject(blk.ProjectID); ok {
@@ -296,7 +353,7 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 				title:       title,
 				projectName: projName,
 				badge:       badge,
-				tooltip:     displayHomePath(v.liveCwd(blk)),
+				tooltip:     displayHomePath(a.terminalLiveCwd(v, blk)),
 				active:      win != nil && win.ID == wl.ActiveWindowID && targetBid == activeBlkID,
 				run: func() {
 					if win != nil {
@@ -385,7 +442,8 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 				title = tx.AgentUntitledSession()
 			}
 			badge := ""
-			if sess.Status == "running" {
+			activeWork := agentSessionHasActiveWork(sess)
+			if activeWork {
 				startMs := max(sess.UpdatedAt, sess.CreatedAt)
 				if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
 					startMs = *sess.TurnStartedAt
@@ -405,9 +463,9 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 				projectName:   a.projectDisplayName(tx, proj),
 				sessionCopyID: copyID,
 				badge:         badge,
-				accent:        sess.Status == "running",
+				accent:        activeWork,
 				active:        hasActiveSess && sess.ID == activeSess.ID,
-				running:       sess.Status == "running",
+				running:       activeWork,
 				danger:        sess.Status == "error" && sess.HasUnread,
 				run: func() {
 					a.bindActivePaneToSession(sessID)
@@ -428,6 +486,9 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 		}
 
 		for _, proj := range a.agentFilteredProjects(q) {
+			if !a.isDesktopPlatform() && proj.IsCreation() {
+				continue
+			}
 			projID := proj.ID
 			sub := displayHomePath(proj.RootPath)
 			if sub == "" {
@@ -728,12 +789,21 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 							flatIdx++
 							highlighted := idx == a.agent.paletteHighlight
 							rowH := float32(34)
+							titleSize := float32(13)
 							if entry.kind == paletteEntrySession {
 								rowH = 36
 							}
-							rowH = workspaceControlSize(c, rowH)
+							if touch {
+								rowH = 44
+								titleSize = 13.5
+								if entry.kind == paletteEntrySession {
+									rowH = 46
+								}
+							} else {
+								rowH = workspaceControlSize(c, rowH)
+							}
 							btn := ui.ButtonBase(c.Key("palette-item-"+entry.key)).
-								Height(rowH).Radius(8).Padding(0, 10).Gap(8).
+								Height(rowH).Radius(8).Padding(0, 12).Gap(9).
 								AlignItems(ui.Center).Justify(ui.Start).
 								Role(ui.RoleOption).Label(entry.title).AccessSelected(highlighted)
 							if entry.tooltip != "" {
@@ -773,7 +843,7 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 									agentSquarePenIcon.standardView(c, tones.Secondary).Shrink(0)
 								}
 
-								titleTxt := ui.Text(c, entry.title).FontSize(13).SingleLine().Ellipsis("…").MinWidth(0).TextColor(p.Text)
+								titleTxt := ui.Text(c, entry.title).FontSize(titleSize).SingleLine().Ellipsis("…").MinWidth(0).TextColor(p.Text)
 								if entry.subtitle == "" {
 									titleTxt.Grow(1)
 								} else {

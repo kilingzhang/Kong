@@ -119,6 +119,7 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 		mu              sync.Mutex
 		threadStarts    []map[string]any
 		threadResumes   []map[string]any
+		threadLifecycle []string
 		turnStartModels []string
 		turnStartTexts  []string
 		schedEvents     []agentsvc.SessionEvent
@@ -150,9 +151,17 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 				"reasoningEffort":   "high",
 			})
 			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/unsubscribe":
+			tid, _ := body["threadId"].(string)
+			mu.Lock()
+			threadLifecycle = append(threadLifecycle, "unsubscribe:"+tid)
+			mu.Unlock()
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"status":"unsubscribed"}`)}, nil
 		case "thread/resume":
+			tid, _ := body["threadId"].(string)
 			mu.Lock()
 			threadResumes = append(threadResumes, body)
+			threadLifecycle = append(threadLifecycle, "resume:"+tid)
 			mu.Unlock()
 			b, _ := json.Marshal(map[string]any{
 				"thread":            map[string]any{"id": body["threadId"], "preview": "", "ephemeral": false, "modelProvider": "openai", "createdAt": 1, "updatedAt": 1, "status": map[string]any{"type": "idle"}, "cwd": repoDir, "cliVersion": "0.170.0", "source": "appServer", "turns": []any{}, "projectId": "", "sessionId": body["threadId"]},
@@ -367,6 +376,18 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	if len(threadResumes) == 0 {
 		t.Fatalf("expected thread/resume on plan -> execute tools change so Codex refreshes tools/list")
 	}
+	unsubIdx, resumeIdx := -1, -1
+	for i, ev := range threadLifecycle {
+		if ev == "unsubscribe:thr-2" && unsubIdx < 0 {
+			unsubIdx = i
+		}
+		if ev == "resume:thr-2" && resumeIdx < 0 {
+			resumeIdx = i
+		}
+	}
+	if unsubIdx < 0 || resumeIdx < 0 || unsubIdx >= resumeIdx {
+		t.Fatalf("expected thread/unsubscribe before thread/resume on thr-2 tools change, got sequence %v", threadLifecycle)
+	}
 	if len(turnStartModels) < 3 {
 		t.Fatalf("expected 3 turn/start calls (plain, planner, executor), got %v", turnStartModels)
 	}
@@ -376,12 +397,25 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	if turnStartModels[2] != "auto/deepseek-v4.1-flash" {
 		t.Fatalf("expected Executor turn to use deepseek-v4.1-flash, got %q", turnStartModels[2])
 	}
-	// Same-thread model switch MUST NOT inject duplicate <kong_handoff_bundle>, and <plan> must appear EXACTLY ONCE (not duplicated by SettledAction + BeforeTurnStart).
+	// Same-thread model switch MUST NOT inject duplicate <kong_handoff_bundle>, MUST deliver
+	// <plan> via ThreadResume DeveloperInstructions (role: developer, dropped on compaction) strictly once,
+	// and MUST keep Executor turn/start Input (role: user) free of <kong_scheduler_context> / <plan>.
 	if strings.Contains(turnStartTexts[2], "kong_handoff_bundle") {
 		t.Fatalf("expected NO <kong_handoff_bundle> on same-thread Codex model switch, got %s", turnStartTexts[2])
 	}
-	if cnt := strings.Count(turnStartTexts[2], "1. Fix Codex MCP injection"); cnt != 1 {
-		t.Fatalf("expected <plan> injected exactly once in Executor turn input, got count=%d in %s", cnt, turnStartTexts[2])
+	if strings.Contains(turnStartTexts[2], "<plan>") || strings.Contains(turnStartTexts[2], "<kong_scheduler_context>") {
+		t.Fatalf("expected Executor turn/start user input to omit <plan>/<kong_scheduler_context>, got %s", turnStartTexts[2])
+	}
+	execResumeDevInstr, _ := threadResumes[0]["developerInstructions"].(string)
+	if cnt := strings.Count(execResumeDevInstr, "1. Fix Codex MCP injection"); cnt != 1 {
+		t.Fatalf("expected <plan> delivered strictly once via thread/resume developerInstructions, got count=%d in %q", cnt, execResumeDevInstr)
+	}
+	planStartDevInstr, _ := threadStarts[1]["developerInstructions"].(string)
+	if !strings.Contains(planStartDevInstr, `<orchestrator_role phase="plan">`) {
+		t.Fatalf("expected initial plan role delivered via thread/start developerInstructions, got %q", planStartDevInstr)
+	}
+	if strings.Contains(turnStartTexts[1], "<orchestrator_role") || strings.Contains(turnStartTexts[1], "<kong_scheduler_context>") {
+		t.Fatalf("expected Planner turn/start user input to omit <orchestrator_role>/<kong_scheduler_context>, got %s", turnStartTexts[1])
 	}
 	if len(schedEvents) == 0 {
 		t.Fatalf("expected scheduler_event(phase_handoff) broadcast on Planner -> Executor transition")
@@ -423,11 +457,23 @@ func TestCodexSharedPathInjectsCtrlMCPAndCompletesOrchestratorHandoff(t *testing
 	if _, _, ok := extractCtrlMCPFromConfig(threadResumes[len(threadResumes)-1]["config"]); !ok {
 		t.Fatalf("expected mid-session thread/resume to attach kong-ctrlmcp, got %+v", threadResumes[len(threadResumes)-1]["config"])
 	}
+	unsub1, resume1 := -1, -1
+	for i, ev := range threadLifecycle {
+		if ev == "unsubscribe:thr-1" && unsub1 < 0 {
+			unsub1 = i
+		}
+		if ev == "resume:thr-1" && resume1 < 0 {
+			resume1 = i
+		}
+	}
+	if unsub1 < 0 || resume1 < 0 || unsub1 >= resume1 {
+		t.Fatalf("expected thread/unsubscribe before thread/resume on mid-session enable thr-1, got sequence %v", threadLifecycle)
+	}
 }
 
-func TestDefaultReviewCadenceZeroAndBoundedHandoffCaps(t *testing.T) {
-	if orchestrator.DefaultReviewCadence != 0 {
-		t.Fatalf("expected DefaultReviewCadence == 0 to avoid periodic execute interruption, got %d", orchestrator.DefaultReviewCadence)
+func TestDefaultReviewCadence60AndBoundedHandoffCaps(t *testing.T) {
+	if orchestrator.DefaultReviewCadence != 60 {
+		t.Fatalf("expected DefaultReviewCadence == 60 tool steps (equivalent to Antigravity 30 LLM invocations), got %d", orchestrator.DefaultReviewCadence)
 	}
 	cmds := make([]agentsvc.CommandSummary, 30)
 	for i := range cmds {
@@ -870,6 +916,8 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 		}
 	}
 
+	var eventOrder []string
+	var softGateTurnIDs []string
 	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
 	svc, err := agentsvc.New(agentsvc.Options{
 		StateDir: filepath.Join(tmp, "state"),
@@ -881,6 +929,13 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 			if ev.Item != nil && ev.Item.Kind == "user" && ev.Item.Phase == "steer" {
 				mu.Lock()
 				steeredUIItems = append(steeredUIItems, *ev.Item)
+				eventOrder = append(eventOrder, "steer_user")
+				mu.Unlock()
+			}
+			if ev.Type == "scheduler_event" && ev.SchedulerEvent != nil && ev.SchedulerEvent.EventKind == orchestrator.EventKindSoftGate {
+				mu.Lock()
+				eventOrder = append(eventOrder, "soft_gate")
+				softGateTurnIDs = append(softGateTurnIDs, ev.TurnID)
 				mu.Unlock()
 			}
 		},
@@ -922,6 +977,26 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 	}
 	<-turnStarted
 
+	// 1) Merely queueing a follow-up while Executor runs MUST NOT trigger soft_gate yet.
+	qRes, err := svc.EnqueueTurn(context.Background(), agentsvc.StartTurnOptions{
+		SessionID: sess.ID,
+		Prompt:    "等这轮结束后再问个问题",
+	})
+	if err != nil || qRes.Queued == nil {
+		t.Fatalf("expected EnqueueTurn to queue follow-up while running, res=%+v err=%v", qRes, err)
+	}
+	mu.Lock()
+	afterQueueEvents := append([]string(nil), eventOrder...)
+	mu.Unlock()
+	if len(afterQueueEvents) != 0 {
+		t.Fatalf("expected zero soft_gate events while message is only queued, got %v", afterQueueEvents)
+	}
+	if _, _, _, err := svc.RemoveQueuedTurn(sess.ID, qRes.Queued.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) Explicit mid-execution steer MUST emit the steer user bubble strictly BEFORE soft_gate,
+	//    and attach soft_gate to the active turn ID so it renders directly under the steer bubble.
 	userFollowUp := "这里需要两个按钮吗 只要一个 授权 就够了吧"
 	if _, _, steered, err := svc.SteerTurnDetailed(context.Background(), agentsvc.StartTurnOptions{
 		SessionID: sess.ID,
@@ -933,6 +1008,8 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 	mu.Lock()
 	gotWire := steeredWire
 	gotItems := append([]agentsvc.TurnItem(nil), steeredUIItems...)
+	gotOrder := append([]string(nil), eventOrder...)
+	gotTurnIDs := append([]string(nil), softGateTurnIDs...)
 	mu.Unlock()
 
 	if !strings.Contains(gotWire, orchestrator.PlanReviewDueMarker) || !strings.Contains(gotWire, orchestrator.ToolEnterPlanMode) {
@@ -943,5 +1020,594 @@ func TestExecuteSteerSendsImmediateHandbackDirectiveAndKeepsUIBubbleClean(t *tes
 	}
 	if len(gotItems) != 1 || gotItems[0].Text != userFollowUp {
 		t.Fatalf("expected UI steer item text to remain clean user prompt %q, got %+v", userFollowUp, gotItems)
+	}
+	if len(gotOrder) != 2 || gotOrder[0] != "steer_user" || gotOrder[1] != "soft_gate" {
+		t.Fatalf("expected event order [steer_user soft_gate], got %v", gotOrder)
+	}
+	if len(gotTurnIDs) != 1 || gotTurnIDs[0] != "turn-exec-1" {
+		t.Fatalf("expected soft_gate TurnID=turn-exec-1, got %v", gotTurnIDs)
+	}
+}
+
+func TestOrchestratorPreservesTurnStartedAtAcrossHandoff(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tr := &fakeCodexTransport{}
+	var mu sync.Mutex
+	turnCount := 0
+	execStarted := make(chan struct{})
+	releaseExec := make(chan struct{})
+	execCompleted := make(chan struct{})
+	nextUserStarted := make(chan struct{})
+	releaseNextUser := make(chan struct{})
+
+	var svcRef *agentsvc.Service
+	var mgrRef *orchestrator.Module
+	var sessID string
+
+	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start", "thread/resume":
+			b, _ := json.Marshal(map[string]any{
+				"thread": map[string]any{
+					"id": "codex-timer-1", "projectId": "p1", "sessionId": "s1",
+					"preview": "", "ephemeral": false, "modelProvider": "openai",
+					"createdAt": 1, "updatedAt": 1, "status": map[string]any{"type": "idle"},
+					"cwd": repoDir, "cliVersion": "0.170.0", "source": "appServer", "turns": []any{},
+				},
+				"approvalPolicy": "never", "approvalsReviewer": "user", "cwd": repoDir,
+				"model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			mu.Lock()
+			turnCount++
+			n := turnCount
+			mu.Unlock()
+			turnID := fmt.Sprintf("turn-timer-%d", n)
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
+			switch n {
+			case 1:
+				go func() {
+					// Ensure wall clock advances so a reset TurnStartedAt would differ from t0.
+					time.Sleep(25 * time.Millisecond)
+					rawArgs, _ := json.Marshal(map[string]string{"plan": "1. Do step one"})
+					if _, err := mgrRef.HandleToolCall(context.Background(), sessID, orchestrator.ToolExitPlanMode, rawArgs); err != nil {
+						t.Errorf("orc_exit_plan_mode failed: %v", err)
+					}
+					tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+						"threadId": "codex-timer-1",
+						"turn":     map[string]any{"id": turnID, "status": "completed", "durationMs": 25, "items": []any{}},
+					})
+				}()
+			case 2:
+				go func() {
+					close(execStarted)
+					<-releaseExec
+					tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+						"threadId": "codex-timer-1",
+						"turn":     map[string]any{"id": turnID, "status": "completed", "durationMs": 20, "items": []any{}},
+					})
+					close(execCompleted)
+				}()
+			case 3:
+				go func() {
+					close(nextUserStarted)
+					<-releaseNextUser
+					tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+						"threadId": "codex-timer-1",
+						"turn":     map[string]any{"id": turnID, "status": "completed", "durationMs": 10, "items": []any{}},
+					})
+				}()
+			}
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		default:
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		}
+	}
+
+	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		Version:  "test",
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/opt/homebrew/bin/codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcRef = svc
+	defer func() {
+		select {
+		case <-releaseExec:
+		default:
+			close(releaseExec)
+		}
+		select {
+		case <-releaseNextUser:
+		default:
+			close(releaseNextUser)
+		}
+		_ = svc.Close()
+	}()
+
+	proj, _, err := svc.AddProject("Kong", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "TimerOrch", "gpt-5.4", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessID = sess.ID
+
+	mgr := orchestrator.New(svc)
+	mgrRef = mgr
+	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
+	hc.Register(mgr)
+	svc.SetHookChain(hc)
+	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+		t.Fatal(err)
+	}
+
+	startedSess, _, err := svc.StartTurn(context.Background(), sess.ID, "Plan and execute", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if startedSess.TurnStartedAt == nil || *startedSess.TurnStartedAt <= 0 {
+		t.Fatalf("expected non-zero TurnStartedAt on initial user turn, got %+v", startedSess.TurnStartedAt)
+	}
+	t0 := *startedSess.TurnStartedAt
+
+	select {
+	case <-execStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for automatic executor handoff turn")
+	}
+
+	// Wait briefly for store update on executor start and assert TurnStartedAt == t0.
+	deadline := time.Now().Add(2 * time.Second)
+	var execTurnStartedAt int64
+	for time.Now().Before(deadline) {
+		cur, _, ok := svcRef.FindSession(sess.ID)
+		if ok && cur.Status == "running" && cur.TurnStartedAt != nil {
+			execTurnStartedAt = *cur.TurnStartedAt
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if execTurnStartedAt != t0 {
+		t.Fatalf("expected executor handoff TurnStartedAt=%d (preserved from user turn), got %d", t0, execTurnStartedAt)
+	}
+
+	close(releaseExec)
+	<-execCompleted
+
+	// Wait for the relay to settle back to idle with TurnStartedAt cleared.
+	deadline = time.Now().Add(2 * time.Second)
+	settled := false
+	for time.Now().Before(deadline) {
+		cur, _, ok := svcRef.FindSession(sess.ID)
+		if ok && cur.Status == "idle" && cur.TurnStartedAt == nil {
+			settled = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !settled {
+		t.Fatal("expected session to settle to idle with nil TurnStartedAt")
+	}
+
+	// A new user-initiated turn must start a fresh TurnStartedAt strictly > t0.
+	time.Sleep(25 * time.Millisecond)
+	nextSess, _, err := svc.StartTurn(context.Background(), sess.ID, "Second user request", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-nextUserStarted
+	if nextSess.TurnStartedAt == nil || *nextSess.TurnStartedAt <= t0 {
+		t.Fatalf("expected fresh TurnStartedAt > %d on next user turn, got %+v", t0, nextSess.TurnStartedAt)
+	}
+	close(releaseNextUser)
+}
+
+// TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidden verifies:
+//  1. Planner turns preserve the user's chosen RuntimeMode (e.g. full-access / dangerFullAccess)
+//     so diagnostic commands like `ps` or reading logs outside repo root are never blocked or forced
+//     into approval popups (matching Antigravity's tool-level edit refusal without OS read-only sandbox).
+//  2. Execute turns receive <plan> strictly once.
+//  3. InjectInternalSteer delivers [plan review due] via turn/steer without emitting any visible
+//     user chat bubble.
+func TestPlannerPreservesUserRuntimeModeForDiagnosticsAndInternalSteerStaysHidden(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu             sync.Mutex
+		turnSandboxes  []string
+		turnPrompts    []string
+		resumeDevInstr []string
+		internalSteers []string
+		userUIItems    []agentsvc.TurnItem
+		turnSeq        int
+		tr             *fakeCodexTransport
+		mgrRef         *orchestrator.Module
+		svcRef         *agentsvc.Service
+		sessID         string
+		execStarted    = make(chan struct{})
+		steerReceived  = make(chan struct{}, 1)
+		releaseExec    = make(chan struct{})
+	)
+	tr = &fakeCodexTransport{}
+	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"thread": map[string]any{
+					"id": "codex-ro-1", "projectId": "p1", "sessionId": "s1",
+					"preview": "", "ephemeral": false, "modelProvider": "openai",
+					"createdAt": 1, "updatedAt": 1, "status": map[string]any{"type": "idle"},
+					"cwd": repoDir, "cliVersion": "0.170.0", "source": "appServer", "turns": []any{},
+				},
+				"approvalPolicy": "never", "approvalsReviewer": "user", "cwd": repoDir,
+				"model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/resume":
+			var rParams struct {
+				DeveloperInstructions string `json:"developerInstructions"`
+			}
+			if raw, err := req.Params.MarshalJSON(); err == nil {
+				_ = json.Unmarshal(raw, &rParams)
+			}
+			mu.Lock()
+			resumeDevInstr = append(resumeDevInstr, rParams.DeveloperInstructions)
+			mu.Unlock()
+			b, _ := json.Marshal(map[string]any{
+				"thread": map[string]any{
+					"id": "codex-ro-1", "projectId": "p1", "sessionId": "s1",
+					"preview": "", "ephemeral": false, "modelProvider": "openai",
+					"createdAt": 1, "updatedAt": 1, "status": map[string]any{"type": "idle"},
+					"cwd": repoDir, "cliVersion": "0.170.0", "source": "appServer", "turns": []any{},
+				},
+				"approvalPolicy": "never", "approvalsReviewer": "user", "cwd": repoDir,
+				"model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			var params struct {
+				SandboxPolicy struct {
+					Type string `json:"type"`
+				} `json:"sandboxPolicy"`
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			}
+			if raw, err := req.Params.MarshalJSON(); err == nil {
+				_ = json.Unmarshal(raw, &params)
+			}
+			var combined strings.Builder
+			for _, in := range params.Input {
+				combined.WriteString(in.Text)
+			}
+			mu.Lock()
+			turnSeq++
+			seq := turnSeq
+			turnSandboxes = append(turnSandboxes, params.SandboxPolicy.Type)
+			turnPrompts = append(turnPrompts, combined.String())
+			mu.Unlock()
+
+			turnID := fmt.Sprintf("turn-ro-%d", seq)
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress", "items": []any{}}})
+			if seq == 1 {
+				go func() {
+					_, _ = mgrRef.HandleExitPlanMode(context.Background(), sessID, json.RawMessage(`{"plan":"1. Apply edit"}`))
+					tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+						"threadId": "codex-ro-1",
+						"turn":     map[string]any{"id": turnID, "status": "completed", "durationMs": 10, "items": []any{}},
+					})
+				}()
+			} else if seq == 2 {
+				close(execStarted)
+				go func() {
+					<-releaseExec
+					tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+						"threadId": "codex-ro-1",
+						"turn":     map[string]any{"id": turnID, "status": "completed", "durationMs": 10, "items": []any{}},
+					})
+				}()
+			}
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/steer":
+			var steerParams struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			}
+			if rawBytes, err := req.Params.MarshalJSON(); err == nil {
+				_ = json.Unmarshal(rawBytes, &steerParams)
+			}
+			var combined strings.Builder
+			for _, in := range steerParams.Input {
+				combined.WriteString(in.Text)
+			}
+			mu.Lock()
+			internalSteers = append(internalSteers, combined.String())
+			mu.Unlock()
+			select {
+			case steerReceived <- struct{}{}:
+			default:
+			}
+			b, _ := json.Marshal(map[string]any{"turnId": "turn-ro-2"})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		default:
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		}
+	}
+
+	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		Version:  "test",
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/opt/homebrew/bin/codex", nil
+		},
+		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Item != nil && ev.Item.Kind == "user" {
+				mu.Lock()
+				userUIItems = append(userUIItems, *ev.Item)
+				mu.Unlock()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcRef = svc
+	defer func() {
+		select {
+		case <-releaseExec:
+		default:
+			close(releaseExec)
+		}
+		_ = svc.Close()
+	}()
+
+	proj, _, err := svc.AddProject("Kong", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithSandbox(proj.ID, "ReadOnlyOrch", "gpt-5.4", "high", agentsvc.RuntimeModeFullAccess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessID = sess.ID
+
+	mgr := orchestrator.New(svc)
+	mgrRef = mgr
+	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
+	hc.Register(mgr)
+	svc.SetHookChain(hc)
+	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := svc.StartTurn(context.Background(), sess.ID, "Implement feature", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-execStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for execute turn")
+	}
+
+	// Wait until startCodexTurn finishes finishTurnStart + MessageCount increment so activeTurn is registered.
+	readyDeadline := time.Now().Add(3 * time.Second)
+	var cur agentsvc.Session
+	var ok bool
+	for time.Now().Before(readyDeadline) {
+		cur, _, ok = svcRef.FindSession(sess.ID)
+		if ok && cur.Status == "running" && cur.MessageCount >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !ok || cur.MessageCount < 2 {
+		t.Fatalf("timed out waiting for execute turn registration (status=%q msgCount=%d)", cur.Status, cur.MessageCount)
+	}
+	// Verify persisted sess.RuntimeMode stayed full-access throughout planner read-only turn.
+	if cur.RuntimeMode != agentsvc.RuntimeModeFullAccess {
+		t.Fatalf("expected persisted sess.RuntimeMode=%q, got %q", agentsvc.RuntimeModeFullAccess, cur.RuntimeMode)
+	}
+
+	// Inject internal steer during execute and verify wire delivery + zero visible user bubble.
+	if err := svc.InjectInternalSteer(context.Background(), sess.ID, "[plan review due] 30 invocations reached."); err != nil {
+		t.Fatalf("InjectInternalSteer: %v", err)
+	}
+	select {
+	case <-steerReceived:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for internal turn/steer RPC")
+	}
+
+	close(releaseExec)
+
+	mu.Lock()
+	gotSandboxes := append([]string(nil), turnSandboxes...)
+	gotPrompts := append([]string(nil), turnPrompts...)
+	gotResumeDevInstr := append([]string(nil), resumeDevInstr...)
+	gotSteers := append([]string(nil), internalSteers...)
+	gotUIUsers := append([]agentsvc.TurnItem(nil), userUIItems...)
+	mu.Unlock()
+
+	if len(gotSandboxes) < 2 {
+		t.Fatalf("expected at least 2 turns (plan + execute), got %v", gotSandboxes)
+	}
+	if gotSandboxes[0] != "dangerFullAccess" {
+		t.Fatalf("expected plan turn to preserve user sandboxPolicy=dangerFullAccess for diagnostics, got %q (all=%v)", gotSandboxes[0], gotSandboxes)
+	}
+	if gotSandboxes[1] != "dangerFullAccess" {
+		t.Fatalf("expected execute turn sandboxPolicy=dangerFullAccess, got %q (all=%v)", gotSandboxes[1], gotSandboxes)
+	}
+	if strings.Contains(gotPrompts[1], "<plan>") || strings.Contains(gotPrompts[1], "<kong_scheduler_context>") {
+		t.Fatalf("expected execute wire user prompt to omit <plan>/<kong_scheduler_context>, got %q", gotPrompts[1])
+	}
+	if len(gotResumeDevInstr) == 0 || strings.Count(gotResumeDevInstr[len(gotResumeDevInstr)-1], "<plan>") != 1 {
+		t.Fatalf("expected execute thread/resume developerInstructions to contain <plan> strictly once, got %v", gotResumeDevInstr)
+	}
+	if len(gotSteers) != 1 || !strings.Contains(gotSteers[0], "<kong_scheduler_context>") || !strings.Contains(gotSteers[0], "[plan review due]") {
+		t.Fatalf("expected 1 hidden internal steer on wire, got %v", gotSteers)
+	}
+	for _, it := range gotUIUsers {
+		if strings.Contains(it.Text, "[plan review due]") || strings.Contains(it.Text, "<kong_scheduler_context>") {
+			t.Fatalf("internal steer leaked into visible UI user item: %+v", it)
+		}
+	}
+}
+
+// TestOrchestratorSuppressesExpectedCodexModelResumeWarning verifies that Codex's
+// "This session was recorded with model ... but is resuming with ..." advisory banner is
+// suppressed while Orchestrator is active (expected dual-slot handoff), while real warnings
+// and non-Orchestrator sessions remain unaffected.
+func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
+	tmp := t.TempDir()
+	repoDir := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu       sync.Mutex
+		warnings []string
+		tr       *fakeCodexTransport
+	)
+	tr = &fakeCodexTransport{}
+	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"thread": map[string]any{
+					"id": "codex-warn-1", "projectId": "p1", "sessionId": "s1",
+					"preview": "", "ephemeral": false, "modelProvider": "openai",
+					"createdAt": 1, "updatedAt": 1, "status": map[string]any{"type": "idle"},
+					"cwd": repoDir, "cliVersion": "0.170.0", "source": "appServer", "turns": []any{},
+				},
+				"approvalPolicy": "never", "approvalsReviewer": "user", "cwd": repoDir,
+				"model": "gpt-5.4", "modelProvider": "openai",
+				"sandbox": map[string]any{"type": "dangerFullAccess"}, "reasoningEffort": "high",
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			b, _ := json.Marshal(map[string]any{"turn": map[string]any{"id": "turn-warn-1", "status": "inProgress", "items": []any{}}})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		default:
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		}
+	}
+
+	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: filepath.Join(tmp, "state"),
+		Version:  "test",
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/opt/homebrew/bin/codex", nil
+		},
+		OnSessionEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Type == "warning" {
+				mu.Lock()
+				warnings = append(warnings, ev.Text)
+				mu.Unlock()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	proj, _, err := svc.AddProject("Kong", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "WarnOrch", "gpt-5.4", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := orchestrator.New(svc)
+	hc := agentsvc.NewHookChain(svc.ProfileRegistry())
+	hc.Register(mgr)
+	svc.SetHookChain(hc)
+	if err := mgr.Enable(&sess, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurn(context.Background(), sess.ID, "Hello", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Emit expected model-resume warning while Orchestrator is enabled -> must be suppressed.
+	tr.emitNotify(context.Background(), "warning", map[string]any{
+		"threadId": "codex-warn-1",
+		"message":  "This session was recorded with model `auto/deepseek-v4.1-flash` but is resuming with `gpt-6.2-astra`. Consider switching back to `auto/deepseek-v4.1-flash` as it may affect Codex performance.",
+	})
+	// Emit unrelated real warning -> must still surface!
+	tr.emitNotify(context.Background(), "warning", map[string]any{
+		"threadId": "codex-warn-1",
+		"message":  "approaching quota limit",
+	})
+
+	// Wait briefly for the real warning event to be delivered.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(warnings)
+		mu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	mu.Lock()
+	gotWarnings := append([]string(nil), warnings...)
+	mu.Unlock()
+	if len(gotWarnings) != 1 || gotWarnings[0] != "approaching quota limit" {
+		t.Fatalf("expected only real warning surfaced (model-resume banner suppressed), got %v", gotWarnings)
+	}
+
+	// Disable Orchestrator and emit the model-resume warning again -> must now surface normally.
+	if err := mgr.Disable(&sess); err != nil {
+		t.Fatal(err)
+	}
+	tr.emitNotify(context.Background(), "warning", map[string]any{
+		"threadId": "codex-warn-1",
+		"message":  "This session was recorded with model `auto/deepseek-v4.1-flash` but is resuming with `gpt-6.2-astra`.",
+	})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(warnings)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	gotWarnings = append([]string(nil), warnings...)
+	mu.Unlock()
+	if len(gotWarnings) != 2 || !strings.Contains(gotWarnings[1], "This session was recorded with model") {
+		t.Fatalf("expected model-resume warning to surface when Orchestrator is disabled, got %v", gotWarnings)
 	}
 }

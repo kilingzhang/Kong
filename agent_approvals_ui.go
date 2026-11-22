@@ -27,6 +27,11 @@ type agentDeckUIState struct {
 	lastH             float32
 	snap              agentsvc.PendingRequest
 	snapQueueLen      int
+	uiSeenClosed      bool
+	uiOpenPrimed      bool
+	uiAnimatingOut    bool
+	uiLastH           float32
+	uiSnap            agentsvc.PendingRequest
 	lastQReqID        string
 	lastQIdx          int
 	qSwitchAt         time.Time
@@ -509,19 +514,19 @@ func (a *app) renderAgentPendingRequestDeck(
 	}
 	disableMotion := a.agentMotionDisabled(c) || c.Instant()
 	hasPending := sv != nil && len(sv.pendingRequests) > 0
-	userInputInline := false
+	userInputDocked := false
 	if hasPending {
 		topReq := resolveAgentPendingRequestItemFallback(sv, sv.pendingRequests[0])
-		if topReq.Kind == agentsvc.PendingRequestUserInput {
-			// The user-input request is rendered inline in the timeline; keep the
-			// composer deck collapsed without wiping its draft answers.
-			userInputInline = true
+		if topReq.Kind == agentsvc.PendingRequestUserInput && len(topReq.Questions) > 0 {
+			// User-input requests render in their own docked card above the composer;
+			// keep the inner composer deck collapsed without wiping draft answers.
+			userInputDocked = true
 			hasPending = false
 		}
 	}
 
 	if !hasPending {
-		if pv.reqActiveID != "" && !userInputInline {
+		if pv.reqActiveID != "" && !userInputDocked {
 			pv.clearRequestDraft()
 		}
 		st := getAgentDeckUIState(a, blk.ID, true)
@@ -634,7 +639,7 @@ func (a *app) bindAgentPendingRequestShortcuts(
 	if submitting {
 		return
 	}
-	if a.agent.paletteOpen || pv.modelPickerOpen || pv.contextPopoverOpen || pv.creationPopoverOpen {
+	if a.agent.paletteOpen || pv.modelPickerOpen || pv.contextPopoverOpen || pv.creationPopoverOpen || pv.workspacePopoverOpen {
 		return
 	}
 	if pv.composerTriggerKind != "" || strings.TrimSpace(pv.draft) != "" {
@@ -1112,14 +1117,26 @@ func (a *app) renderAgentCommandApprovalBody(
 			})
 		}
 
-		a.renderAgentApproveDeclineFooter(c, p, tones, surf, tx, st, "cmd", sessionID, req.ID, req.AllowSessionScope, ruleAction, submitting, disableMotion)
+		if req.AllowSessionScope && strings.TrimSpace(req.SessionScopeWarning) != "" {
+			renderAgentSessionScopeWarningRow(c, p, "req-cmd-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
+		}
+
+		a.renderAgentApproveDeclineFooter(c, p, tones, surf, tx, st, "cmd", sessionID, req.ID, req.AllowSessionScope, req.SessionScopeWarning, ruleAction, submitting, disableMotion)
+	})
+}
+
+func renderAgentSessionScopeWarningRow(c *ui.Context, p uiPalette, key, warning string) {
+	ui.Row(c.Key(key)).FillWidth().Padding(6, 9).Radius(7).Gap(7).AlignItems(ui.Start).MinWidth(0).
+		Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
+		infoIcon.standardView(c, p.WarningOnContainer).Margin(1, 0, 0, 0).Shrink(0)
+		ui.Text(c, warning).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
 	})
 }
 
 func (a *app) renderAgentApproveDeclineFooter(
 	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec,
 	tx locales.Messages, st *agentDeckUIState,
-	prefix, sessionID, reqID string, allowSession bool, ruleAction string, submitting, disableMotion bool,
+	prefix, sessionID, reqID string, allowSession bool, sessionWarning, ruleAction string, submitting, disableMotion bool,
 ) {
 	dark := c.Theme().Dark
 	ui.Row(c.Key("req-" + prefix + "-actions")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -1162,6 +1179,9 @@ func (a *app) renderAgentApproveDeclineFooter(
 						HandlerAttribution: "user",
 					})
 				})
+				if w := strings.TrimSpace(sessionWarning); w != "" {
+					sessBtn.Tooltip(w)
+				}
 				sessBtn.Children(func() {
 					ui.Text(c, tx.AgentReqAllowSession()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 				})
@@ -1430,7 +1450,11 @@ func (a *app) renderAgentFileChangeApprovalBody(
 			})
 		}
 
-		a.renderAgentApproveDeclineFooter(c, p, tones, surf, tx, st, "fc", sessionID, req.ID, req.AllowSessionScope || req.GrantRoot != "", "", submitting, disableMotion)
+		allowSession := req.AllowSessionScope || req.GrantRoot != ""
+		if allowSession && strings.TrimSpace(req.SessionScopeWarning) != "" {
+			renderAgentSessionScopeWarningRow(c, p, "req-fc-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
+		}
+		a.renderAgentApproveDeclineFooter(c, p, tones, surf, tx, st, "fc", sessionID, req.ID, allowSession, req.SessionScopeWarning, "", submitting, disableMotion)
 	})
 }
 
@@ -2416,28 +2440,118 @@ func agentRecordAnsweredUserInput(sv *agentSessionView, req agentsvc.PendingRequ
 	}
 }
 
-// renderCodexInlineUserInput renders the active user-input request as a
-// timeline step instead of an approval card above the composer. The header,
-// option rows, shortcut badges and footer follow the Antigravity session
-// timeline: 32pt rows, 14pt labels, a 16pt square shortcut badge, and a single
-// write-in row for a custom answer.
-func (a *app) renderAgentInlineUserInput(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, pv *agentPaneView, sv *agentSessionView) {
-	if a == nil || blk == nil || pv == nil || sv == nil || len(sv.pendingRequests) == 0 {
+// renderAgentDockedUserInput docks the active user-input question card directly
+// above the composer so it stays anchored and interactive without scrolling
+// away in the transcript.
+func (a *app) renderAgentDockedUserInput(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, blk *UIBlock, pv *agentPaneView, sv *agentSessionView) {
+	if a == nil || blk == nil || pv == nil {
 		return
 	}
-	req := resolveAgentPendingRequestItemFallback(sv, sv.pendingRequests[0])
-	if req.Kind != agentsvc.PendingRequestUserInput || len(req.Questions) == 0 {
+	disableMotion := a.agentMotionDisabled(c) || c.Instant()
+	var activeReq agentsvc.PendingRequest
+	hasUserInput := false
+	if sv != nil && len(sv.pendingRequests) > 0 {
+		topReq := resolveAgentPendingRequestItemFallback(sv, sv.pendingRequests[0])
+		if topReq.Kind == agentsvc.PendingRequestUserInput && len(topReq.Questions) > 0 {
+			activeReq = topReq
+			hasUserInput = true
+		}
+	}
+
+	st := getAgentDeckUIState(a, blk.ID, true)
+	if st == nil {
 		return
 	}
+
+	if !hasUserInput {
+		if disableMotion || st.uiSnap.ID == "" {
+			st.uiSeenClosed = true
+			st.uiSnap = agentsvc.PendingRequest{}
+			st.uiAnimatingOut = false
+			st.uiOpenPrimed = false
+			st.uiLastH = 0
+			return
+		}
+		st.uiAnimatingOut = true
+		deck := ui.Column(c.Key("user-input-deck-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
+		prog := a.agentProgress(deck, "user-input-deck-"+blk.ID, false, c)
+		var inner ui.Element
+		deck.Children(func() {
+			inner = ui.Column(c.Key("user-input-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
+			inner.Children(func() {
+				a.renderAgentUserInputCard(c, t, p, tones, tx, blk, pv, sv, st, st.uiSnap, true, true)
+			})
+		})
+		targetH := inner.LayoutBounds().H
+		if targetH <= 0 {
+			targetH = st.uiLastH
+		}
+		if prog <= 0.005 {
+			deck.ClipY().Height(0).Opacity(0).IgnoreInput(true)
+			st.uiSeenClosed = true
+			st.uiSnap = agentsvc.PendingRequest{}
+			st.uiAnimatingOut = false
+			st.uiOpenPrimed = false
+			st.uiLastH = 0
+			c.Invalidate()
+			return
+		}
+		deck.ClipY().Height(max(0, prog) * targetH).Opacity(max(0, min(1, prog))).IgnoreInput(true)
+		return
+	}
+
+	if pv.reqActiveID != activeReq.ID {
+		pv.clearRequestDraft()
+		pv.reqActiveID = activeReq.ID
+		pv.reqSubmitting = a.agent.reqInFlight != nil && a.agent.reqInFlight[activeReq.ID]
+	}
+	st.uiAnimatingOut = false
+	st.uiSnap = cloneAgentPendingRequest(activeReq)
+
+	deck := ui.Column(c.Key("user-input-deck-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
+	var prog float32
+	if disableMotion {
+		st.uiOpenPrimed = true
+		prog = deck.Jump("user-input-deck-"+blk.ID, 1)
+	} else if st.uiSeenClosed && !st.uiOpenPrimed {
+		st.uiOpenPrimed = true
+		deck.Jump("user-input-deck-"+blk.ID, 0)
+		prog = 0
+		c.Invalidate()
+	} else {
+		st.uiOpenPrimed = true
+		prog = a.agentProgress(deck, "user-input-deck-"+blk.ID, true, c)
+	}
+
+	var inner ui.Element
+	deck.Children(func() {
+		inner = ui.Column(c.Key("user-input-deck-inner-" + blk.ID)).FillWidth().MinWidth(0).Shrink(0)
+		inner.Children(func() {
+			a.renderAgentUserInputCard(c, t, p, tones, tx, blk, pv, sv, st, activeReq, disableMotion, false)
+		})
+	})
+
+	if ih := inner.LayoutBounds().H; ih > 0 {
+		st.uiLastH = ih
+	}
+	if !disableMotion && prog < 0.999 {
+		targetH := inner.LayoutBounds().H
+		if targetH <= 0 {
+			targetH = st.uiLastH
+		}
+		deck.ClipY().Height(max(0, prog) * targetH).Opacity(max(0, min(1, prog)))
+	}
+}
+
+func (a *app) renderAgentUserInputCard(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, sv *agentSessionView, st *agentDeckUIState,
+	req agentsvc.PendingRequest, disableMotion, closing bool,
+) {
 	if pv.reqQuestionIdx < 0 {
 		pv.reqQuestionIdx = 0
 	} else if pv.reqQuestionIdx >= len(req.Questions) {
 		pv.reqQuestionIdx = len(req.Questions) - 1
-	}
-	if pv.reqActiveID != req.ID {
-		pv.clearRequestDraft()
-		pv.reqActiveID = req.ID
-		pv.reqSubmitting = a.agent.reqInFlight != nil && a.agent.reqInFlight[req.ID]
 	}
 	if pv.reqDraftAnswers == nil {
 		pv.reqDraftAnswers = make(map[string][]string)
@@ -2448,15 +2562,11 @@ func (a *app) renderAgentInlineUserInput(c *ui.Context, t *ui.Theme, p uiPalette
 	if pv.reqOtherText == nil {
 		pv.reqOtherText = make(map[string]string)
 	}
-	st := getAgentDeckUIState(a, blk.ID, true)
-	if st == nil {
-		return
-	}
-	disableMotion := a.agentMotionDisabled(c)
+	surf := a.agentSurfaces(t, p)
 	sessionID := firstNonEmpty(req.SessionID, blk.SessionID)
-	submitting := pv.reqSubmitting || (a.agent.reqInFlight != nil && a.agent.reqInFlight[req.ID])
+	submitting := closing || pv.reqSubmitting || (a.agent.reqInFlight != nil && a.agent.reqInFlight[req.ID])
 
-	if !st.qAdvanceAt.IsZero() {
+	if !closing && !st.qAdvanceAt.IsZero() {
 		if st.qAdvanceReqID != req.ID || st.qAdvanceFrom != pv.reqQuestionIdx {
 			st.qAdvanceAt = time.Time{}
 		} else if !c.Now().Before(st.qAdvanceAt) {
@@ -2540,7 +2650,11 @@ func (a *app) renderAgentInlineUserInput(c *ui.Context, t *ui.Theme, p uiPalette
 		})
 	}
 
-	card := ui.Column(c.Key("inline-user-input-" + req.ID)).FillWidth().MinWidth(0).Gap(2)
+	card := ui.Column(c.Key("inline-user-input-" + req.ID)).FillWidth().MinWidth(0).Gap(2).
+		Padding(8, 6, 10, 6).Radius(16).
+		Background(surf.PopoverBg).Border(0.75, tones.CardBorder).
+		Shadow(0, 4, 18, 0, ui.RGBA(0, 0, 0, .07)).
+		Focusable().Role(ui.RoleRegion).Label(tx.AgentAskingQuestions(len(req.Questions)))
 	card.Children(func() {
 		hdr := ui.Row(c.Key("inline-q-hdr-"+req.ID)).FillWidth().MinHeight(32).
 			Padding(4, 8, 4, 8).Gap(6).AlignItems(ui.Center).MinWidth(0)
@@ -2632,156 +2746,170 @@ func (a *app) renderAgentInlineUserInput(c *ui.Context, t *ui.Theme, p uiPalette
 			}
 		})
 
-		if question := strings.TrimSpace(q.Question); question != "" {
-			qEl := ui.Text(c, question).FontSize(14).TextColor(p.Text).FillWidth().MinWidth(0).
-				Padding(2, 8, 2, 8)
-			if qProg < 0.999 {
-				qEl.Opacity(qProg).Translate(10*(1-qProg), 0)
+		scrollMaxH := float32(240)
+		if a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
+			scrollMaxH = 160
+			if a.viewport.KeyboardOpen {
+				scrollMaxH = 120
 			}
 		}
+		sc := ui.Scroll(c.Key("docked-q-scroll-"+req.ID+"-"+q.ID)).FillWidth().MaxHeight(scrollMaxH).
+			TrackScroll(st.scrollForQuestions(req.ID+"-"+q.ID)).ScrollbarAxes(false, true).
+			ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
+		sc.Children(func() {
+			ui.Column(c.Key("docked-q-body-"+req.ID+"-"+q.ID)).FillWidth().MinWidth(0).Gap(2).Children(func() {
+				if question := strings.TrimSpace(q.Question); question != "" {
+					qEl := ui.Text(c, question).FontSize(14).TextColor(p.Text).FillWidth().MinWidth(0).
+						Padding(2, 8, 2, 8)
+					if qProg < 0.999 {
+						qEl.Opacity(qProg).Translate(10*(1-qProg), 0)
+					}
+				}
 
-		rowH := float32(28)
-		if multi {
-			rowH = 32
-		}
-		for i, opt := range q.Options {
-			idx := i
-			choice := opt
-			sel := slices.Contains(selected, choice.Label)
-			if !multi {
-				sel = sel && !otherSelected
-			}
-			row := ui.ButtonBase(c.Key("inline-q-opt-"+req.ID+"-"+q.ID+"-"+strconv.Itoa(idx))).
-				FillWidth().MinHeight(rowH).Padding(4, 8, 4, 6).Radius(8).Gap(8).
-				AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(choice.Label).Disabled(submitting)
-			if sel {
-				row.Background(p.Hover).Border(0.75, tones.CardBorder)
-			} else if row.Hovered() {
-				row.Background(p.Hover)
-			}
-			if qProg < 0.999 {
-				row.Opacity(qProg).Translate(10*(1-qProg), 0)
-			}
-			row.Children(func() {
+				rowH := float32(28)
 				if multi {
-					box := ui.Box(c).Size(16, 16).Radius(3).Center().Shrink(0)
+					rowH = 32
+				}
+				for i, opt := range q.Options {
+					idx := i
+					choice := opt
+					sel := slices.Contains(selected, choice.Label)
+					if !multi {
+						sel = sel && !otherSelected
+					}
+					row := ui.ButtonBase(c.Key("inline-q-opt-"+req.ID+"-"+q.ID+"-"+strconv.Itoa(idx))).
+						FillWidth().MinHeight(rowH).Padding(4, 8, 4, 6).Radius(8).Gap(8).
+						AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(choice.Label).Disabled(submitting)
 					if sel {
-						box.Background(p.Accent)
-						box.Children(func() {
-							checkIcon.standardView(c, p.AccentOnSolid)
+						row.Background(p.Hover).Border(0.75, tones.CardBorder)
+					} else if row.Hovered() {
+						row.Background(p.Hover)
+					}
+					if qProg < 0.999 {
+						row.Opacity(qProg).Translate(10*(1-qProg), 0)
+					}
+					row.Children(func() {
+						if multi {
+							box := ui.Box(c).Size(16, 16).Radius(3).Center().Shrink(0)
+							if sel {
+								box.Background(p.Accent)
+								box.Children(func() {
+									checkIcon.standardView(c, p.AccentOnSolid)
+								})
+							} else {
+								box.Border(1, tones.Tertiary.Alpha(0.55))
+							}
+						} else {
+							badge := ui.Box(c).Size(16, 16).Radius(3).Background(tones.CardBorder).Center().Shrink(0)
+							badge.Children(func() {
+								ui.Text(c, strconv.Itoa(idx+1)).Font(a.monoFontFamily()).FontSize(12).
+									TextColor(tones.Secondary).SingleLine()
+							})
+						}
+						labelColor := tones.Secondary
+						if sel {
+							labelColor = p.Text
+						}
+						ui.Column(c.Key("inline-q-opt-text-" + req.ID + "-" + q.ID + "-" + strconv.Itoa(idx))).
+							Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, choice.Label).FontSize(14).TextColor(labelColor).
+								FillWidth().MinWidth(0).MaxLines(3).Ellipsis("…")
+							if desc := strings.TrimSpace(choice.Description); desc != "" {
+								ui.Text(c, desc).FontSize(12).TextColor(tones.Tertiary).
+									FillWidth().MinWidth(0).MaxLines(2).Ellipsis("…")
+							}
 						})
-					} else {
-						box.Border(1, tones.Tertiary.Alpha(0.55))
-					}
-				} else {
-					badge := ui.Box(c).Size(16, 16).Radius(3).Background(tones.CardBorder).Center().Shrink(0)
-					badge.Children(func() {
-						ui.Text(c, strconv.Itoa(idx+1)).Font(a.monoFontFamily()).FontSize(12).
-							TextColor(tones.Secondary).SingleLine()
+					})
+					row.OnClick(func() {
+						mods := row.ClickModifiers()
+						multiToggle := multi || mods&ui.Cmd != 0
+						st.cancelAgentQuestionAdvance()
+						if multiToggle {
+							if pv.reqMultiSelect == nil {
+								pv.reqMultiSelect = make(map[string]bool)
+							}
+							pv.reqMultiSelect[q.ID] = true
+							cur := append([]string(nil), pv.reqDraftAnswers[q.ID]...)
+							if slices.Contains(cur, choice.Label) {
+								cur = slices.DeleteFunc(cur, func(v string) bool { return v == choice.Label })
+							} else {
+								cur = append(cur, choice.Label)
+							}
+							pv.reqDraftAnswers[q.ID] = cur
+						} else {
+							pv.reqOtherSelected[q.ID] = false
+							pv.reqDraftAnswers[q.ID] = []string{choice.Label}
+							st.scheduleAgentQuestionAdvance(c, pv, req, qIdx, disableMotion)
+						}
+						st.qFocusReqID = req.ID
+						st.qFocusIdx = idx
 					})
 				}
-				labelColor := tones.Secondary
-				if sel {
-					labelColor = p.Text
-				}
-				ui.Column(c.Key("inline-q-opt-text-" + req.ID + "-" + q.ID + "-" + strconv.Itoa(idx))).
-					Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, choice.Label).FontSize(14).TextColor(labelColor).
-						FillWidth().MinWidth(0).MaxLines(3).Ellipsis("…")
-					if desc := strings.TrimSpace(choice.Description); desc != "" {
-						ui.Text(c, desc).FontSize(12).TextColor(tones.Tertiary).
-							FillWidth().MinWidth(0).MaxLines(2).Ellipsis("…")
-					}
-				})
-			})
-			row.OnClick(func() {
-				mods := row.ClickModifiers()
-				multiToggle := multi || mods&ui.Cmd != 0
-				st.cancelAgentQuestionAdvance()
-				if multiToggle {
-					if pv.reqMultiSelect == nil {
-						pv.reqMultiSelect = make(map[string]bool)
-					}
-					pv.reqMultiSelect[q.ID] = true
-					cur := append([]string(nil), pv.reqDraftAnswers[q.ID]...)
-					if slices.Contains(cur, choice.Label) {
-						cur = slices.DeleteFunc(cur, func(v string) bool { return v == choice.Label })
-					} else {
-						cur = append(cur, choice.Label)
-					}
-					pv.reqDraftAnswers[q.ID] = cur
-				} else {
-					pv.reqOtherSelected[q.ID] = false
-					pv.reqDraftAnswers[q.ID] = []string{choice.Label}
-					st.scheduleAgentQuestionAdvance(c, pv, req, qIdx, disableMotion)
-				}
-				st.qFocusReqID = req.ID
-				st.qFocusIdx = idx
-			})
-		}
 
-		if q.IsOther || q.IsSecret || len(q.Options) == 0 {
-			otherH := float32(28)
-			if multi {
-				otherH = 32
-			}
-			otherRow := ui.Row(c.Key("inline-q-other-row-"+req.ID+"-"+q.ID)).FillWidth().MinHeight(otherH).
-				Padding(4, 8, 4, 6).Radius(8).Gap(8).AlignItems(ui.Center).MinWidth(0)
-			if otherSelected {
-				otherRow.Background(p.Hover).Border(0.75, tones.CardBorder)
-			} else if otherRow.Hovered() {
-				otherRow.Background(p.Hover)
-			}
-			if qProg < 0.999 {
-				otherRow.Opacity(qProg).Translate(10*(1-qProg), 0)
-			}
-			otherRow.Children(func() {
-				if q.IsSecret && len(q.Options) == 0 {
-					ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
-						agentShieldReadIcon.standardView(c, tones.Secondary)
-					})
-				} else {
-					ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
-						agentSquarePenIcon.standardView(c, tones.Secondary)
-					})
-				}
-				val := pv.reqOtherText[q.ID]
-				placeholder := tx.AgentOtherAnswer()
-				if q.IsSecret {
-					placeholder = tx.AgentReqSecretPlaceholder()
-				}
-				in := ui.TextInputBase(c.Key("inline-q-other-"+req.ID+"-"+q.ID), &val).
-					Bind(&st.otherInputHandle).Grow(1).MinWidth(0).FontSize(14).TextColor(p.Text).
-					Placeholder(placeholder).PlaceholderColor(tones.Tertiary).
-					Label(placeholder)
-				if q.IsSecret {
-					in.Password()
-				}
-				if st.wantFocusOther {
-					st.wantFocusOther = false
-					st.otherInputHandle.Focus(c)
-				}
-				in.OnChange(func() {
-					pv.reqOtherText[q.ID] = val
-					if strings.TrimSpace(val) != "" {
-						pv.reqOtherSelected[q.ID] = true
-						if !multi {
-							pv.reqDraftAnswers[q.ID] = nil
-						}
+				if q.IsOther || q.IsSecret || len(q.Options) == 0 {
+					otherH := float32(28)
+					if multi {
+						otherH = 32
 					}
-				})
-				in.OnSubmit(func() {
-					pv.reqOtherText[q.ID] = val
-					if strings.TrimSpace(val) != "" {
-						pv.reqOtherSelected[q.ID] = true
-						if !multi {
-							pv.reqDraftAnswers[q.ID] = nil
-						}
+					otherRow := ui.Row(c.Key("inline-q-other-row-"+req.ID+"-"+q.ID)).FillWidth().MinHeight(otherH).
+						Padding(4, 8, 4, 6).Radius(8).Gap(8).AlignItems(ui.Center).MinWidth(0)
+					if otherSelected {
+						otherRow.Background(p.Hover).Border(0.75, tones.CardBorder)
+					} else if otherRow.Hovered() {
+						otherRow.Background(p.Hover)
 					}
-					submit(false)
-				})
+					if qProg < 0.999 {
+						otherRow.Opacity(qProg).Translate(10*(1-qProg), 0)
+					}
+					otherRow.Children(func() {
+						if q.IsSecret && len(q.Options) == 0 {
+							ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
+								agentShieldReadIcon.standardView(c, tones.Secondary)
+							})
+						} else {
+							ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
+								agentSquarePenIcon.standardView(c, tones.Secondary)
+							})
+						}
+						val := pv.reqOtherText[q.ID]
+						placeholder := tx.AgentOtherAnswer()
+						if q.IsSecret {
+							placeholder = tx.AgentReqSecretPlaceholder()
+						}
+						in := ui.TextInputBase(c.Key("inline-q-other-"+req.ID+"-"+q.ID), &val).
+							Bind(&st.otherInputHandle).Grow(1).MinWidth(0).FontSize(14).TextColor(p.Text).
+							Placeholder(placeholder).PlaceholderColor(tones.Tertiary).
+							Label(placeholder)
+						if q.IsSecret {
+							in.Password()
+						}
+						if st.wantFocusOther {
+							st.wantFocusOther = false
+							st.otherInputHandle.Focus(c)
+						}
+						in.OnChange(func() {
+							pv.reqOtherText[q.ID] = val
+							if strings.TrimSpace(val) != "" {
+								pv.reqOtherSelected[q.ID] = true
+								if !multi {
+									pv.reqDraftAnswers[q.ID] = nil
+								}
+							}
+						})
+						in.OnSubmit(func() {
+							pv.reqOtherText[q.ID] = val
+							if strings.TrimSpace(val) != "" {
+								pv.reqOtherSelected[q.ID] = true
+								if !multi {
+									pv.reqDraftAnswers[q.ID] = nil
+								}
+							}
+							submit(false)
+						})
+					})
+				}
 			})
-		}
+		})
 
 		btnH := a.touchControlSize(c, 28)
 		footer := ui.Row(c.Key("inline-q-footer-"+req.ID)).FillWidth().Padding(4, 8, 0, 8).
@@ -2805,11 +2933,16 @@ func (a *app) renderAgentInlineUserInput(c *ui.Context, t *ui.Theme, p uiPalette
 				primaryLabel = tx.AgentSubmit()
 			}
 			primary := ui.ButtonBase(c.Key("inline-q-submit-"+req.ID)).MinHeight(btnH).Padding(0, 10).Radius(6).
-				Center().Label(primaryLabel).Disabled(submitting || !canSubmit)
+				Gap(5).Center().Label(primaryLabel).Disabled(submitting || !canSubmit)
 			primary.Background(p.Accent)
 			if submitting || !canSubmit {
 				primary.Opacity(0.5)
 			}
+			primary.Draw(func(_ *ui.Painter, r ui.Rect) {
+				if st != nil && !closing {
+					st.primaryBtnBounds = r
+				}
+			})
 			primary.Children(func() {
 				ui.Text(c, primaryLabel).FontSize(14).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 				agentRenderKeycap(c, t.Dark, p, tones, "↩", true)
@@ -2817,7 +2950,9 @@ func (a *app) renderAgentInlineUserInput(c *ui.Context, t *ui.Theme, p uiPalette
 			primary.OnClick(func() { submit(false) })
 		})
 	})
-	a.bindAgentPendingRequestShortcuts(c, blk, pv, st, req, card, false)
+	if !closing {
+		a.bindAgentPendingRequestShortcuts(c, blk, pv, st, req, card, false)
+	}
 }
 
 // renderCodexAnsweredUserInputs renders the completed question cards under the

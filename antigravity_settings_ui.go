@@ -73,6 +73,9 @@ func (a *app) effectivePaneEngine(blk *UIBlock, pv *agentPaneView) string {
 	sid := a.blockWorkspaceServerID(blk)
 	if sid == localServerID {
 		if a.agent.daemonLoaded && a.agent.daemon.CodexPath == "" {
+			if clSt, ok := a.claudeStatusForServer(localServerID); ok && clSt.Installed {
+				return agentsvc.EngineClaude
+			}
 			if agySt, ok := a.antigravityStatusForServer(localServerID); ok && agySt.Installed {
 				return agentsvc.EngineAntigravity
 			}
@@ -120,17 +123,22 @@ func (a *app) antigravityModelsForServer(serverID string) []agentsvc.ModelOption
 }
 
 func (a *app) modelsForEngine(serverID, engine string) []agentsvc.ModelOption {
-	if agentsvc.NormalizeEngine(engine) == agentsvc.EngineAntigravity {
+	switch agentsvc.NormalizeEngine(engine) {
+	case agentsvc.EngineAntigravity:
 		return a.antigravityModelsForServer(serverID)
+	case agentsvc.EngineClaude:
+		return a.claudeModelsForServer(serverID)
+	default:
+		return a.agent.daemon.Models
 	}
-	return a.agent.daemon.Models
 }
 
 func (a *app) modelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []selectOption {
-	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+	norm := agentsvc.NormalizeEngine(engine)
+	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
 		return a.agentModelSelectOptions(tx)
 	}
-	models := a.antigravityModelsForServer(serverID)
+	models := a.modelsForEngine(serverID, norm)
 	opts := []selectOption{{Value: "", Label: tx.AgentModelDefault()}}
 	for _, m := range models {
 		name := strings.TrimSpace(m.DisplayName)
@@ -143,10 +151,11 @@ func (a *app) modelSelectOptionsForEngine(tx locales.Messages, serverID, engine 
 }
 
 func (a *app) modelOptionForEngine(serverID, engine, modelID string) (agentsvc.ModelOption, bool) {
-	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+	norm := agentsvc.NormalizeEngine(engine)
+	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
 		return a.agentModelOption(modelID)
 	}
-	models := a.antigravityModelsForServer(serverID)
+	models := a.modelsForEngine(serverID, norm)
 	if len(models) == 0 {
 		return agentsvc.ModelOption{}, false
 	}
@@ -167,10 +176,11 @@ func (a *app) modelOptionForEngine(serverID, engine, modelID string) (agentsvc.M
 }
 
 func (a *app) defaultEffortForEngineModel(serverID, engine, modelID string) string {
-	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+	norm := agentsvc.NormalizeEngine(engine)
+	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
 		return a.agentDefaultEffortForModel(modelID)
 	}
-	if m, ok := a.modelOptionForEngine(serverID, engine, modelID); ok {
+	if m, ok := a.modelOptionForEngine(serverID, norm, modelID); ok {
 		if strings.TrimSpace(m.DefaultReasoningEffort) != "" {
 			return strings.TrimSpace(m.DefaultReasoningEffort)
 		}
@@ -183,10 +193,11 @@ func (a *app) defaultEffortForEngineModel(serverID, engine, modelID string) stri
 }
 
 func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []selectOption {
-	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+	norm := agentsvc.NormalizeEngine(engine)
+	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
 		return a.agentEffortSelectOptions(tx, modelID)
 	}
-	m, ok := a.modelOptionForEngine(serverID, engine, modelID)
+	m, ok := a.modelOptionForEngine(serverID, norm, modelID)
 	if !ok || len(m.SupportedEfforts) == 0 {
 		return nil
 	}
@@ -204,13 +215,121 @@ func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine
 }
 
 func (a *app) modelModalitiesForEngine(serverID, engine, modelID string) []string {
-	if agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity {
+	norm := agentsvc.NormalizeEngine(engine)
+	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
 		return a.agentModelModalities(modelID)
 	}
-	if m, ok := a.modelOptionForEngine(serverID, engine, modelID); ok && len(m.InputModalities) > 0 {
+	if m, ok := a.modelOptionForEngine(serverID, norm, modelID); ok && len(m.InputModalities) > 0 {
 		return m.InputModalities
 	}
 	return []string{"text", "image"}
+}
+
+func agentSupportsManualCompaction(engine string) bool {
+	return agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity
+}
+
+func agentSupportsNativeReview(engine string) bool {
+	return agentsvc.NormalizeEngine(engine) == agentsvc.EngineCodex
+}
+
+func (a *app) antigravitySlashCommandsForServer(serverID string) []string {
+	if st, ok := a.antigravityStatusForServer(serverID); ok && st.Installed && st.Account.SignedIn && len(st.SlashCommands) > 0 {
+		return st.SlashCommands
+	}
+	return nil
+}
+
+// agentAntigravitySendBlockReason checks engine readiness before sending (Antigravity and Claude Code):
+// blocks sending with a clear reason when the CLI is not installed, signed out,
+// has no loaded model catalog, or references a saved model that is no longer available.
+func (a *app) agentAntigravitySendBlockReason(tx locales.Messages, serverID, engine, modelID string) string {
+	norm := agentsvc.NormalizeEngine(engine)
+	if norm == agentsvc.EngineClaude {
+		return a.agentClaudeSendBlockReason(tx, serverID, engine, modelID)
+	}
+	if norm != agentsvc.EngineAntigravity {
+		return ""
+	}
+	st, loaded := a.antigravityStatusForServer(serverID)
+	if !loaded {
+		return ""
+	}
+	if !st.Installed {
+		return tx.AgyStatusMissingBinary()
+	}
+	switch st.AuthState.Phase {
+	case agentsvc.AntigravityAuthPhaseStarting:
+		return tx.AgyStatusStartingAuth()
+	case agentsvc.AntigravityAuthPhaseWaiting:
+		return tx.AgyStatusWaitingAuth()
+	case agentsvc.AntigravityAuthPhaseVerifying:
+		return tx.AgyStatusVerifyingAuth()
+	}
+	if !st.Account.SignedIn {
+		return tx.AgyStatusAuthRequired()
+	}
+	if len(st.Models) == 0 {
+		return tx.AgySendBlockRefreshModels()
+	}
+	trimmed := strings.TrimSpace(modelID)
+	if trimmed != "" {
+		found := false
+		for _, m := range st.Models {
+			if m.Model == trimmed || m.ID == trimmed {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return tx.AgySendBlockModelUnavailable()
+		}
+	}
+	return ""
+}
+
+func (a *app) agentModelDisplayLabelForEngine(tx locales.Messages, serverID, engine, modelID string) string {
+	norm := agentsvc.NormalizeEngine(engine)
+	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
+		return a.agentModelDisplayLabel(tx, modelID)
+	}
+	opts := a.modelSelectOptionsForEngine(tx, serverID, engine)
+	if modelID != "" {
+		for _, opt := range opts {
+			if opt.Value == modelID {
+				return opt.Label
+			}
+		}
+		return modelID
+	}
+	if defMod, ok := a.modelOptionForEngine(serverID, engine, ""); ok {
+		if name := strings.TrimSpace(defMod.DisplayName); name != "" {
+			return name
+		}
+		if strings.TrimSpace(defMod.Model) != "" {
+			return defMod.Model
+		}
+	}
+	return tx.AgentModelDefault()
+}
+
+func (a *app) agentApplyModelOverrideForEngine(tx locales.Messages, serverID, engine string, pv *agentPaneView, modelID string) {
+	if pv == nil {
+		return
+	}
+	pv.modelOverride = modelID
+	if pv.effortOverride != "" {
+		valid := false
+		for _, opt := range a.effortSelectOptionsForEngine(tx, serverID, engine, modelID) {
+			if opt.Value == pv.effortOverride {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			pv.effortOverride = ""
+		}
+	}
 }
 
 func (a *app) modelSupportsFastForEngine(serverID, engine, modelID string) bool {
@@ -445,7 +564,7 @@ func (a *app) engineDisplayLabel(tx locales.Messages, engine string) string {
 	case agentsvc.EngineAntigravity:
 		return tx.ComposerEngineAntigravity()
 	case "claudecode", "claude":
-		return "Claude Code"
+		return tx.ComposerEngineClaude()
 	case "pi":
 		return "Pi"
 	case "opencode":
@@ -467,6 +586,12 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 	if sid == localServerID && a.agent.daemonLoaded {
 		codexInstalled = strings.TrimSpace(a.agent.daemon.CodexPath) != ""
 	}
+	claudeInstalled := false
+	if clSt, ok := a.claudeStatusForServer(sid); ok {
+		claudeInstalled = clSt.Installed
+	} else if sid == localServerID {
+		claudeInstalled = a.currentExternalCLIBinaryState(agentsvc.EngineClaude).Installed
+	}
 	agyInstalled := false
 	if agySt, ok := a.antigravityStatusForServer(sid); ok {
 		agyInstalled = agySt.Installed
@@ -477,6 +602,12 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 			Label:     tx.ComposerEngineCodex(),
 			Icon:      codexBrandIcon,
 			Installed: codexInstalled,
+		},
+		{
+			ID:        agentsvc.EngineClaude,
+			Label:     tx.ComposerEngineClaude(),
+			Icon:      claudeCodeBrandIcon,
+			Installed: claudeInstalled,
 		},
 		{
 			ID:        agentsvc.EngineAntigravity,
@@ -694,7 +825,12 @@ func (a *app) renderRuntimeSetupBanners(
 	blk *UIBlock, effEngine, serverID string,
 ) {
 	sid := normalizeServerID(serverID)
-	if agentsvc.NormalizeEngine(effEngine) != agentsvc.EngineAntigravity {
+	normEngine := agentsvc.NormalizeEngine(effEngine)
+	if normEngine == agentsvc.EngineClaude {
+		a.renderClaudeComposerBanner(c, p, tones, tx, blk, sid)
+		return
+	}
+	if normEngine != agentsvc.EngineAntigravity {
 		if sid == localServerID {
 			if a.agent.daemonLoaded {
 				if a.agent.daemon.CodexPath == "" {
@@ -729,6 +865,14 @@ func (a *app) renderRuntimeSetupBanners(
 	}
 	if agySt.Error != "" {
 		a.renderAgentNoticeBanner(c, p, "warning", displayHomeText(agySt.Error))
+		return
+	}
+	if blk != nil {
+		pv := a.agent.ensurePaneView(blk.ID)
+		effModel, _, _, _ := a.agentResolvePaneTurnOptions(blk, pv)
+		if reason := a.agentAntigravitySendBlockReason(tx, sid, effEngine, effModel); reason != "" {
+			a.renderAgentNoticeBanner(c, p, "warning", reason)
+		}
 	}
 }
 

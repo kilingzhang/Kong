@@ -189,3 +189,60 @@ func TestComposerProjectSelectionPersistsAcrossRestart(t *testing.T) {
 		t.Fatal("expected cleared project selection to be dropped from preferences")
 	}
 }
+
+func TestComposerBottomContextStripCompact(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.material = 1
+	a.prefs.Interface.Material = 1
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	a.agent.daemonLoaded = true
+	a.agent.daemon = agentsvc.DaemonStatus{
+		Running:   true,
+		CodexPath: "/usr/local/bin/codex",
+		Models: []agentsvc.ModelOption{
+			{Model: "gpt-5.4", DisplayName: "DeepSeek V4.1 Flash 1017 · CodeMaker", IsDefault: true, DefaultReasoningEffort: "xhigh", SupportedEfforts: []string{"low", "medium", "high", "xhigh"}},
+		},
+	}
+
+	proj, snap, err := h.svc.AddProject("utility-x-cli", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	a.agent.gitBranchCache[qualifyServerEntityID(localServerID, filepath.Clean(proj.RootPath))] = &agentGitBranchEntry{
+		branch:    "develop",
+		isRepo:    true,
+		checkedAt: time.Now(),
+	}
+
+	tt := newTester(t, a)
+	tt.Frame()
+
+	projBtn, ok := tt.AccessByRole(ui.RolePopUpButton, proj.Name)
+	if !ok {
+		t.Fatalf("missing project selector button %q, texts=%v", proj.Name, tt.Texts())
+	}
+	branchBtn, ok := tt.AccessByRole(ui.RoleButton, "develop")
+	if !ok {
+		branch, isRepo := a.agentGitBranchForProject(proj)
+		t.Fatalf("missing branch button %q, proj=%+v branch=%q isRepo=%v cache=%+v texts=%v", "develop", proj, branch, isRepo, a.agent.gitBranchCache, tt.Texts())
+	}
+	dotR, ok := tt.Find("·")
+	if !ok {
+		t.Fatalf("missing separator dot, texts=%v", tt.Texts())
+	}
+
+	saveMMRenderSnapshot(t, tt, "composer_bottom_context_strip.png")
+
+	leftGapToDot := dotR.X - (projBtn.Bounds.X + projBtn.Bounds.W)
+	rightGapFromDot := branchBtn.Bounds.X - (dotR.X + dotR.W)
+	if leftGapToDot < -0.5 || leftGapToDot > 1 {
+		t.Fatalf("expected compact gap between project selector and dot, got %.2f (proj=%+v dot=%+v)", leftGapToDot, projBtn.Bounds, dotR)
+	}
+	if rightGapFromDot < -0.5 || rightGapFromDot > 1 {
+		t.Fatalf("expected compact gap between dot and branch selector, got %.2f (dot=%+v branch=%+v)", rightGapFromDot, dotR, branchBtn.Bounds)
+	}
+}

@@ -25,7 +25,7 @@ func (in terminalIDInput) resolvedID() string {
 }
 
 func (s *Server) registerTerminalMethods() {
-	s.RegisterMethod("terminal.create", "Create a persistent PTY terminal session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+	s.RegisterMethod("terminal.create", "Create a persistent PTY terminal session.", false, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
 		if s.terms == nil {
 			return nil, NewAPIError(ErrCodeInternal, 500, "terminal service unavailable")
 		}
@@ -34,6 +34,9 @@ func (s *Server) registerTerminalMethods() {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 			}
+		}
+		if strings.TrimSpace(in.ID) == "" {
+			in.ID = "term-" + randomHex(8)
 		}
 		info, err := s.terms.Create(in)
 		if err != nil {
@@ -139,7 +142,8 @@ func (s *Server) registerTerminalMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || in.resolvedID() == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
 		}
-		return map[string]any{"closed": s.terms.CloseSession(in.resolvedID())}, nil
+		closed := s.terms.CloseSession(in.resolvedID())
+		return map[string]any{"closed": closed}, nil
 	})
 
 	s.RegisterMethod("terminal.bind_session", "Bind a persistent terminal session to an owning Agent Session.", false, func(_ context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {

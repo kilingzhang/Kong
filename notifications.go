@@ -215,6 +215,8 @@ type ActivityEvent struct {
 type notificationRuntime struct {
 	mu                  sync.Mutex
 	service             notices.Service
+	showSystemNotification func(mygo.NotificationOptions) error
+	runOnMain           func(func())
 	events              map[string]ActivityEvent
 	eventUntil          map[string]time.Time
 	toast               *ActivityEvent
@@ -266,6 +268,24 @@ func (a *app) notificationAuthorization() (string, error) {
 		return "", err
 	}
 	return s.Authorization(context.Background())
+}
+
+func (a *app) sendSystemNotification(opts mygo.NotificationOptions) error {
+	if a.notices.showSystemNotification != nil {
+		return a.notices.showSystemNotification(opts)
+	}
+	if !mygo.App.IsReady() {
+		return nil
+	}
+	return mygo.NewNotification(opts).Show()
+}
+
+func (a *app) runNoticesOnMain(fn func()) {
+	if a.notices.runOnMain != nil {
+		a.notices.runOnMain(fn)
+		return
+	}
+	mygo.RunOnMain(fn)
 }
 
 // notificationPermissionDenied reports whether a system notification failed
@@ -831,18 +851,20 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			settingsRule(c, p)
 			soundControlsEnabled := n.soundEnabled(status)
 			settingsRow(c, p, tx.NotifSound(), tx.NotifSoundDesc(), func() {
-				settingsSelect(c.Key("notif-sound-select"), &status.SoundName, notificationSoundOptions(tx)).
-					Label(tx.NotifSound()).
-					MinWidth(130).
-					Disabled(!soundControlsEnabled).
-					OnChange(func() {
-						a.notificationPreferencesChanged()
-						a.previewNotificationSound(c, status.SoundName)
-					})
-				settingsIconButton(c, "preview-sound", p, tx.NotifSoundPlay(), playIcon).
-					Tooltip(tx.NotifSoundPlay()).
-					Disabled(!soundControlsEnabled).
-					OnClick(func() { a.previewNotificationSound(c, status.SoundName) })
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+					settingsSelect(c.Key("notif-sound-select"), &status.SoundName, notificationSoundOptions(tx)).
+						Label(tx.NotifSound()).
+						MinWidth(130).
+						Disabled(!soundControlsEnabled).
+						OnChange(func() {
+							a.notificationPreferencesChanged()
+							a.previewNotificationSound(c, status.SoundName)
+						})
+					settingsIconButton(c, "preview-sound", p, tx.NotifSoundPlay(), playIcon).
+						Tooltip(tx.NotifSoundPlay()).
+						Disabled(!soundControlsEnabled).
+						OnClick(func() { a.previewNotificationSound(c, status.SoundName) })
+				})
 			})
 		})
 		return
@@ -913,17 +935,19 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			speakerColor = p.Muted.Alpha(.45)
 		}
 		settingsRow(c, p, tx.NotifSoundVolume(), volumeDetail, func() {
-			speakerQuietIcon.standardView(c, speakerColor)
-			ui.Slider(c.Key("notif-volume"), &n.Volume, 0, 1).
-				Width(160).
-				Label(tx.NotifSoundVolume()).
-				Disabled(!n.Sounds).
-				OnChange(a.notificationPreferencesChanged)
-			speakerLoudIcon.standardView(c, speakerColor)
-			settingsIconButton(c, "preview-volume-sound", p, tx.NotifSoundVolumePlay(), playIcon).
-				Tooltip(tx.NotifSoundVolumePlay()).
-				Disabled(!n.Sounds).
-				OnClick(func() { a.previewNotificationSound(c, "Attention") })
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+				speakerQuietIcon.standardView(c, speakerColor)
+				ui.Slider(c.Key("notif-volume"), &n.Volume, 0, 1).
+					Width(160).
+					Label(tx.NotifSoundVolume()).
+					Disabled(!n.Sounds).
+					OnChange(a.notificationPreferencesChanged)
+				speakerLoudIcon.standardView(c, speakerColor)
+				settingsIconButton(c, "preview-volume-sound", p, tx.NotifSoundVolumePlay(), playIcon).
+					Tooltip(tx.NotifSoundVolumePlay()).
+					Disabled(!n.Sounds).
+					OnClick(func() { a.previewNotificationSound(c, "Attention") })
+			})
 		})
 		settingsRule(c, p)
 		libraryDetail := tx.NotifSoundLibraryDesc()
@@ -1002,7 +1026,7 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				OnClick(func() { a.runNotificationPermissionAction(c) })
 		})
 	})
-	ui.Text(c, tx.NotifTailscaleUsesStatuses()).FontSize(12).TextColor(p.Muted).Margin(2, 0, 8, 0)
+	settingsFootnote(c, p, tx.NotifTailscaleUsesStatuses())
 	if a.notices.problem != "" {
 		ui.Text(c, displayHomeText(a.notices.problem)).FontSize(11.5).TextColor(p.Danger).Padding(6, 2, 0, 2)
 	}
@@ -1027,10 +1051,14 @@ func (a *app) runNotificationPermissionAction(c *ui.Context) {
 		c.Toast(err.Error())
 		return
 	}
+	tx := a.tx(c)
+	testTitle := tx.NotifTestTitle()
+	testBody := tx.NotifTestBody()
 	state := a.notices.permission
 	go func() {
 		next := state
 		var err error
+		var notifyErr error
 		switch state {
 		case "not-determined":
 			next, err = svc.RequestAuthorization(context.Background())
@@ -1038,16 +1066,34 @@ func (a *app) runNotificationPermissionAction(c *ui.Context) {
 			err = svc.OpenSettings(context.Background())
 		default:
 			next, err = svc.Authorization(context.Background())
+			if err == nil && next == "authorized" {
+				notifyErr = a.sendSystemNotification(mygo.NotificationOptions{
+					Title:  testTitle,
+					Body:   testBody,
+					Silent: true,
+				})
+			}
 		}
-		mygo.RunOnMain(func() {
+		a.runNoticesOnMain(func() {
 			if err != nil {
 				a.notices.permission = ""
 				a.notices.permissionErr = err
+				a.notices.problem = ""
 			} else {
 				if next != "" {
 					a.notices.permission = next
 				}
 				a.notices.permissionErr = nil
+				if notifyErr != nil {
+					if notificationPermissionDenied(notifyErr) {
+						a.notices.permission = "denied"
+						a.notices.problem = ""
+					} else {
+						a.notices.problem = notifyErr.Error()
+					}
+				} else {
+					a.notices.problem = ""
+				}
 			}
 			if a.settingsWin != nil {
 				a.settingsWin.Invalidate()

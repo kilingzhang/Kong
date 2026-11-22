@@ -5,10 +5,12 @@ package agentsvc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type stubSchedulerModule struct {
@@ -758,5 +760,302 @@ func TestHookChainUnboundSwarmSkipped(t *testing.T) {
 	if swarmMod.beforeCalls.Load() != 0 || swarmMod.stepCalls.Load() != 0 || swarmMod.settledCalls.Load() != 0 || swarmMod.idleCalls.Load() != 0 {
 		t.Fatalf("unbound SwarmBinding must not invoke swarm module (before=%d step=%d settled=%d idle=%d)",
 			swarmMod.beforeCalls.Load(), swarmMod.stepCalls.Load(), swarmMod.settledCalls.Load(), swarmMod.idleCalls.Load())
+	}
+}
+
+type mockHandoffProviderDriver struct {
+	name    string
+	onStart func(turnNum int, turnID string, req ProviderTurnRequest, emit func(SessionEvent))
+}
+
+func (d *mockHandoffProviderDriver) Name() string { return d.name }
+func (d *mockHandoffProviderDriver) OpenSession(_ context.Context, cfg ProviderSessionConfig) (ProviderSession, error) {
+	return &mockHandoffProviderSession{cfg: cfg, drv: d}, nil
+}
+func (d *mockHandoffProviderDriver) ListModels(context.Context, string) ([]ModelOption, error) {
+	return nil, nil
+}
+func (d *mockHandoffProviderDriver) ListSkills(context.Context, string) ([]SkillMeta, error) {
+	return nil, nil
+}
+func (d *mockHandoffProviderDriver) Close() error { return nil }
+
+type mockHandoffProviderSession struct {
+	cfg     ProviderSessionConfig
+	drv     *mockHandoffProviderDriver
+	mu      sync.Mutex
+	turnSeq int
+}
+
+func (s *mockHandoffProviderSession) Driver() string             { return s.drv.name }
+func (s *mockHandoffProviderSession) ProviderInstanceID() string { return s.cfg.ProviderInstanceID }
+func (s *mockHandoffProviderSession) ServerID() string           { return s.cfg.ServerID }
+func (s *mockHandoffProviderSession) NativeThreadID() string     { return "thr-" + s.cfg.SessionID }
+func (s *mockHandoffProviderSession) Cwd() string                { return s.cfg.Cwd }
+func (s *mockHandoffProviderSession) RuntimeMode() string        { return s.cfg.RuntimeMode }
+func (s *mockHandoffProviderSession) CurrentModel() string       { return "mock-model" }
+func (s *mockHandoffProviderSession) CurrentEffort() string      { return "medium" }
+func (s *mockHandoffProviderSession) Alive() bool                { return true }
+func (s *mockHandoffProviderSession) SwitchModelInSession(context.Context, string, string, string) error {
+	return nil
+}
+func (s *mockHandoffProviderSession) AttachMCP(context.Context, string, string) error { return nil }
+func (s *mockHandoffProviderSession) StartTurn(_ context.Context, req ProviderTurnRequest) (string, error) {
+	s.mu.Lock()
+	s.turnSeq++
+	n := s.turnSeq
+	s.mu.Unlock()
+	turnID := fmt.Sprintf("turn-mock-%d", n)
+	go func() {
+		if s.drv.onStart != nil {
+			s.drv.onStart(n, turnID, req, s.cfg.OnEvent)
+		} else if s.cfg.OnEvent != nil {
+			s.cfg.OnEvent(SessionEvent{
+				Type:      "turn_completed",
+				SessionID: s.cfg.SessionID,
+				ThreadID:  s.NativeThreadID(),
+				TurnID:    turnID,
+				Status:    "completed",
+			})
+		}
+	}()
+	return turnID, nil
+}
+func (s *mockHandoffProviderSession) SteerTurn(context.Context, ProviderTurnRequest) (string, bool, error) {
+	return "", false, nil
+}
+func (s *mockHandoffProviderSession) InterruptTurn(context.Context, string) error { return nil }
+func (s *mockHandoffProviderSession) ForkSession(context.Context, ProviderForkOptions) (string, error) {
+	return "", nil
+}
+func (s *mockHandoffProviderSession) Close() error { return nil }
+
+func TestDriverTurnContinuationHoldsRunningStatusAcrossQueueAndScheduler(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var (
+		statusMu  sync.Mutex
+		statuses  []string
+		recording atomic.Bool
+		willCont  []bool
+	)
+	svc, err := New(Options{
+		StateDir: t.TempDir(),
+		Version:  "test",
+		OnIndexChanged: func(snap IndexSnapshot) {
+			if !recording.Load() {
+				return
+			}
+			statusMu.Lock()
+			for _, s := range snap.Sessions {
+				statuses = append(statuses, s.Status)
+			}
+			statusMu.Unlock()
+		},
+		OnSessionEvent: func(ev SessionEvent) {
+			if !recording.Load() || ev.Type != "turn_completed" {
+				return
+			}
+			statusMu.Lock()
+			willCont = append(willCont, ev.WillContinue)
+			statusMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	turn1Gate := make(chan struct{})
+	turn1Started := make(chan struct{}, 1)
+	drv := &mockHandoffProviderDriver{
+		name: DriverClaude,
+		onStart: func(turnNum int, turnID string, req ProviderTurnRequest, emit func(SessionEvent)) {
+			if turnNum == 1 {
+				select {
+				case turn1Started <- struct{}{}:
+				default:
+				}
+				<-turn1Gate
+			}
+			time.Sleep(15 * time.Millisecond)
+			emit(SessionEvent{
+				Type:      "turn_completed",
+				SessionID: req.SessionID,
+				ThreadID:  "thr-" + req.SessionID,
+				TurnID:    turnID,
+				Status:    "completed",
+			})
+		},
+	}
+	svc.RegisterDriver(drv)
+
+	proj, _, err := svc.AddProject("handoff-repo", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineClaude,
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+
+	waitSessStatus := func(want string) Session {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, ok := svc.store.FindSession(sess.ID)
+			if ok && cur.Status == want {
+				return cur
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
+		return Session{}
+	}
+	waitWillCont := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			statusMu.Lock()
+			got := len(willCont)
+			statusMu.Unlock()
+			if got >= n {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		statusMu.Lock()
+		got := len(willCont)
+		statusMu.Unlock()
+		t.Fatalf("timed out waiting for %d turn_completed events, got %d", n, got)
+	}
+	settleCallbacks := func() {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		last := -1
+		stable := 0
+		for time.Now().Before(deadline) {
+			statusMu.Lock()
+			n := len(statuses) + len(willCont)
+			statusMu.Unlock()
+			if n == last {
+				stable++
+				if stable >= 10 {
+					return
+				}
+			} else {
+				last = n
+				stable = 0
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	// 1. Queue drain continuity on ProviderSession (Claude): Turn 1 completes with Turn 2 queued -> stays running.
+	recording.Store(true)
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "turn 1", TurnOptions{Engine: EngineClaude}); err != nil {
+		t.Fatalf("StartTurn 1: %v", err)
+	}
+	<-turn1Started
+	if _, err := svc.EnqueueTurn(ctx, StartTurnOptions{SessionID: sess.ID, Prompt: "turn 2 queued", Engine: EngineClaude}); err != nil {
+		t.Fatalf("EnqueueTurn: %v", err)
+	}
+	close(turn1Gate)
+
+	final1 := waitSessStatus("idle")
+	waitWillCont(2)
+	settleCallbacks()
+	if !final1.HasUnread {
+		t.Fatal("expected settled Turn 2 to mark HasUnread")
+	}
+
+	statusMu.Lock()
+	gotStatuses := append([]string(nil), statuses...)
+	gotCont := append([]bool(nil), willCont...)
+	statuses = nil
+	willCont = nil
+	statusMu.Unlock()
+
+	if len(gotStatuses) < 2 || gotStatuses[len(gotStatuses)-1] != "idle" {
+		t.Fatalf("expected index updates ending in idle, got %v", gotStatuses)
+	}
+	sawNonRunning := false
+	for _, st := range gotStatuses {
+		if st != "running" {
+			sawNonRunning = true
+		} else if sawNonRunning {
+			t.Fatalf("expected zero non-running -> running flicker during queue drain, got %v", gotStatuses)
+		}
+	}
+	if !slices.Equal(gotCont, []bool{true, false}) {
+		t.Fatalf("expected WillContinue=[true false] across queued drain, got %v", gotCont)
+	}
+
+	// 2. Scheduler continuation continuity (SettledContinueTurn -> SettledLetRest) + SettledDeferredToSwarm settle.
+	var phase atomic.Int32
+	hc := NewHookChain(svc.ProfileRegistry())
+	hc.Register(&stubSchedulerModule{
+		id:    "goal",
+		order: OrderGoal,
+		settledFn: func(_ context.Context, _ *Session, _ TurnOutcome) (SettledAction, error) {
+			switch phase.Add(1) {
+			case 1:
+				return SettledAction{Kind: SettledContinueTurn, Tier: TierStopGuard, NextPrompt: "auto-continue"}, nil
+			case 2:
+				return SettledAction{Kind: SettledLetRest}, nil
+			default:
+				return SettledAction{Kind: SettledDeferredToSwarm}, nil
+			}
+		},
+	})
+	svc.SetHookChain(hc)
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
+		st.Schedulers.Goal = &GoalState{Status: "active", Objective: "test"}
+	}); err != nil {
+		t.Fatalf("enable goal: %v", err)
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "goal turn 1", TurnOptions{Engine: EngineClaude}); err != nil {
+		t.Fatalf("StartTurn goal: %v", err)
+	}
+	waitSessStatus("idle")
+	waitWillCont(2)
+	settleCallbacks()
+
+	statusMu.Lock()
+	gotSchedStatuses := append([]string(nil), statuses...)
+	gotSchedCont := append([]bool(nil), willCont...)
+	statuses = nil
+	willCont = nil
+	statusMu.Unlock()
+
+	if len(gotSchedStatuses) < 2 || gotSchedStatuses[len(gotSchedStatuses)-1] != "idle" {
+		t.Fatalf("expected scheduler index updates ending in idle, got %v", gotSchedStatuses)
+	}
+	sawSchedNonRunning := false
+	for _, st := range gotSchedStatuses {
+		if st != "running" {
+			sawSchedNonRunning = true
+		} else if sawSchedNonRunning {
+			t.Fatalf("expected zero non-running -> running flicker during scheduler continuation, got %v", gotSchedStatuses)
+		}
+	}
+	if !slices.Equal(gotSchedCont, []bool{true, true}) {
+		t.Fatalf("expected WillContinue=[true true] while scheduler evaluates post-turn, got %v", gotSchedCont)
+	}
+
+	// 3. SettledDeferredToSwarm must release held running status back to idle
+	//    and clear cycleStartedAtBySess so a future WakeSession starts a fresh clock.
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "goal defer turn", TurnOptions{Engine: EngineClaude}); err != nil {
+		t.Fatalf("StartTurn defer: %v", err)
+	}
+	waitSessStatus("idle")
+	if got := svc.currentTurnCycleStartedAt(sess.ID); got != 0 {
+		t.Fatalf("expected SettledDeferredToSwarm to clear cycleStartedAtBySess, got %d", got)
 	}
 }

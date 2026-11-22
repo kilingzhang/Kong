@@ -41,6 +41,7 @@ type storeDisk struct {
 type Store struct {
 	mu                sync.RWMutex
 	path              string
+	closed            bool
 	revision          uint64
 	projects          []Project
 	sessions          []Session
@@ -48,6 +49,9 @@ type Store struct {
 	dismissedWarnings []string
 	now               func() time.Time
 }
+
+// ErrStoreClosed reports a write attempted after the owning service stopped.
+var ErrStoreClosed = errors.New("agent store closed")
 
 // NewStore loads or initializes a Schema v2 Store backed by path.
 func NewStore(path string) (*Store, error) {
@@ -218,6 +222,9 @@ func (s *Store) loadLocked() error {
 }
 
 func (s *Store) saveLocked() error {
+	if s.closed {
+		return ErrStoreClosed
+	}
 	if s.path == "" {
 		return nil
 	}
@@ -263,6 +270,14 @@ func (s *Store) saveLocked() error {
 		return fmt.Errorf("replace agent store: %w", err)
 	}
 	cleanup = false
+	return nil
+}
+
+// Close prevents further persistence after its service has stopped.
+func (s *Store) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
 	return nil
 }
 
@@ -473,6 +488,66 @@ func (s *Store) SetProjectPinned(projectID string, pinned bool) (Project, IndexS
 	if !changed {
 		return cloneProject(s.projects[idx]), s.snapshotLocked(), nil
 	}
+
+	s.revision++
+	if err := s.saveLocked(); err != nil {
+		s.projects[idx] = prev
+		s.revision--
+		return Project{}, IndexSnapshot{}, err
+	}
+	return cloneProject(s.projects[idx]), s.snapshotLocked(), nil
+}
+
+// SetProjectScripts replaces a project's configured scripts after normalizing and validating entries.
+func (s *Store) SetProjectScripts(projectID string, scripts []ProjectScript) (Project, IndexSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+	for i := range s.projects {
+		if s.projects[i].ID == projectID && s.projects[i].ArchivedAt == nil {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return Project{}, IndexSnapshot{}, ErrProjectNotFound
+	}
+
+	cleaned := make([]ProjectScript, 0, len(scripts))
+	seenIDs := make(map[string]struct{}, len(scripts))
+	for _, sc := range scripts {
+		name := strings.TrimSpace(sc.Name)
+		cmd := strings.TrimSpace(sc.Command)
+		if name == "" || cmd == "" {
+			return Project{}, IndexSnapshot{}, errors.New("script name and command are required")
+		}
+		id := strings.TrimSpace(sc.ID)
+		if id == "" {
+			id = newID("scr")
+		}
+		for {
+			if _, dup := seenIDs[id]; !dup {
+				break
+			}
+			id = newID("scr")
+		}
+		seenIDs[id] = struct{}{}
+		cleaned = append(cleaned, ProjectScript{
+			ID:      id,
+			Name:    name,
+			Command: cmd,
+			Icon:    NormalizeProjectScriptIcon(sc.Icon),
+		})
+	}
+	if len(cleaned) == 0 {
+		cleaned = nil
+	}
+
+	prev := cloneProject(s.projects[idx])
+	nowMs := s.now().UnixMilli()
+	s.projects[idx].Scripts = cleaned
+	s.projects[idx].UpdatedAt = nowMs
 
 	s.revision++
 	if err := s.saveLocked(); err != nil {
@@ -1105,7 +1180,10 @@ func (s *Store) RecoverRunningSessions() ([]Session, IndexSnapshot) {
 		if s.sessions[i].ArchivedAt != nil || s.sessions[i].Status != "running" {
 			continue
 		}
+		awaitingInput := s.sessions[i].AwaitingInput
 		s.sessions[i].Status = "interrupted"
+		s.sessions[i].InterruptedByRestart = !awaitingInput
+		s.sessions[i].AwaitingInput = false
 		s.sessions[i].HasUnread = false
 		s.sessions[i].TurnStartedAt = nil
 		s.sessions[i].SettledAt = nil
@@ -1181,6 +1259,11 @@ func cloneProject(p Project) Project {
 	if p.ArchivedAt != nil {
 		v := *p.ArchivedAt
 		p.ArchivedAt = &v
+	}
+	if len(p.Scripts) == 0 {
+		p.Scripts = nil
+	} else {
+		p.Scripts = append([]ProjectScript(nil), p.Scripts...)
 	}
 	return p
 }
@@ -1815,7 +1898,7 @@ func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sessio
 		CreatedAt:       startedAt,
 		UpdatedAt:       nowMs,
 		TurnStartedAt:   turnStartedAt,
-		ArchivedAt:       slices.Clone([]*int64{parent.ArchivedAt})[0],
+		ArchivedAt:      slices.Clone([]*int64{parent.ArchivedAt})[0],
 	}
 	if sess.ArchivedAt != nil {
 		v := *sess.ArchivedAt

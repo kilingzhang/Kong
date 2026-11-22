@@ -56,12 +56,6 @@ func (m *relayClientManager) Reconcile(rawURL string) {
 		m.setRelayStatus("error", err.Error())
 		return
 	}
-	if cfg.Kind != relay.KindKongRelay {
-		// TURN relays are allocated lazily on demand by clients/peers, not via a persistent host session.
-		m.mu.Unlock()
-		m.setRelayStatus("ready", "")
-		return
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 	m.mu.Unlock()

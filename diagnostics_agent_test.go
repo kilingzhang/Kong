@@ -313,7 +313,17 @@ func TestLogsSettingsClearButtonClearsLogs(t *testing.T) {
 	a.settings.navigate(logsCategoryIndex())
 	tt := testpreview.NewTester(t, a.settingsView, 900, 580)
 	tt.Frame()
-	btn, ok := tt.AccessByRole(ui.RoleButton, "Clear Logs")
+	var btn ui.AccessInfo
+	ok := false
+	for range 6 {
+		info, found := tt.AccessByRole(ui.RoleButton, "Clear Logs")
+		if found && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 575 {
+			btn, ok = info, true
+			break
+		}
+		tt.Scroll(500, 300, 0, 500)
+		tt.Frame()
+	}
 	if !ok {
 		t.Fatalf("missing Clear Logs button in Logs & Diagnostics; texts=%v", tt.Texts())
 	}

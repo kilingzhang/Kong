@@ -217,26 +217,26 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 
-	// Bilingual Settings search + Preview button in Interface settings.
+	// Bilingual Settings search + Preview button in General settings.
 	aSettings := newEmptyFluidTestApp("en", 1, false, motionOff)
 	st := testpreview.NewTester(t, aSettings.settingsView, 900, 620)
 	st.Frame()
 	aSettings.settings.query = "屏保"
 	st.Frame()
-	if !st.HasText("Interface") {
-		t.Fatal("expected Chinese keyword 屏保 to match Interface settings in English UI")
+	if !st.HasText("General") {
+		t.Fatal("expected Chinese keyword 屏保 to match General settings in English UI")
 	}
-	click(t, st, "Interface")
+	click(t, st, "General")
 	aSettings.settings.query = ""
 	st.Frame()
 	st.Scroll(650, 300, 0, 2400)
 	st.Frame()
 	if !st.HasText("Pixel aquarium screensaver") || !st.HasText("Start when idle") || !st.HasText("Show clock and session status") {
-		t.Fatalf("missing screensaver controls in Interface settings: %v", st.Texts())
+		t.Fatalf("missing screensaver controls in General settings: %v", st.Texts())
 	}
 	click(t, st, "Preview")
 	if !aSettings.screensaver.open {
-		t.Fatal("Settings -> Interface Preview button did not start screensaver")
+		t.Fatal("Settings -> General Preview button did not start screensaver")
 	}
 	aSettings.stopScreensaver(time.Time{})
 
@@ -245,10 +245,10 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	stZh.Frame()
 	aSettingsZh.settings.query = "screensaver"
 	stZh.Frame()
-	if !stZh.HasText("界面") {
-		t.Fatal("expected English keyword screensaver to match 界面 in zh-Hans UI")
+	if !stZh.HasText("通用") {
+		t.Fatal("expected English keyword screensaver to match 通用 in zh-Hans UI")
 	}
-	click(t, stZh, "界面")
+	click(t, stZh, "通用")
 	aSettingsZh.settings.query = ""
 	stZh.Frame()
 	stZh.Scroll(650, 300, 0, 2400)

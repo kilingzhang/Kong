@@ -117,6 +117,11 @@ type ServerStatus struct {
 	// ActiveTurns counts sessions with a running or starting turn, which a
 	// server restart would interrupt.
 	ActiveTurns int `json:"active_turns"`
+	// ScreenViewers counts live remote screen subscriptions and ControlLeases
+	// counts held desktop control leases. Both keep the server from restarting
+	// mid-share without an explicit confirmation.
+	ScreenViewers int `json:"screen_viewers"`
+	ControlLeases int `json:"control_leases"`
 }
 
 type VersionInfo struct {

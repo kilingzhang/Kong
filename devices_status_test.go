@@ -120,25 +120,36 @@ func TestPingRemoteHostRefreshesLatency(t *testing.T) {
 
 func TestApplyRemoteHostPingUpdatesLatency(t *testing.T) {
 	a := newApp()
-	a.hub.conns["remote-mac"] = &serverConnState{connected: true, gen: 3, pinging: true, rttMs: 567}
+	a.hub.conns["remote-mac"] = &serverConnState{
+		connected:      true,
+		gen:            3,
+		pinging:        true,
+		rttMs:          567,
+		irohPathKind:   "relay",
+		activeRouteIdx: 0,
+		routes:         []endpointRouteState{{Endpoint: "p2p://test", Transport: "p2p", Active: true, IrohPathKind: "relay"}},
+	}
 
-	a.applyRemoteHostPing("remote-mac", 3, 42, nil)
+	a.applyRemoteHostPing("remote-mac", 3, 42, "direct", nil)
 	conn, _ := a.remoteConnSnapshot("remote-mac")
-	if conn.rttMs != 42 || conn.pinging || conn.pingErr != "" {
+	if conn.rttMs != 42 || conn.pinging || conn.pingErr != "" || conn.irohPathKind != "direct" {
 		t.Fatalf("ping result not applied: %+v", conn)
+	}
+	if len(conn.routes) != 1 || conn.routes[0].IrohPathKind != "direct" || conn.routes[0].RTTMs != 42 {
+		t.Fatalf("active route ping/iroh metadata not updated: %+v", conn.routes)
 	}
 
 	a.hub.conns["remote-mac"].pinging = true
-	a.applyRemoteHostPing("remote-mac", 3, 1, errors.New("i/o timeout"))
+	a.applyRemoteHostPing("remote-mac", 3, 1, "", errors.New("i/o timeout"))
 	conn, _ = a.remoteConnSnapshot("remote-mac")
 	if conn.pingErr != "i/o timeout" || conn.rttMs != 42 || conn.pinging {
 		t.Fatalf("ping failure not recorded: %+v", conn)
 	}
 
 	a.hub.conns["remote-mac"].pinging = true
-	a.applyRemoteHostPing("remote-mac", 4, 5, nil)
+	a.applyRemoteHostPing("remote-mac", 4, 5, "relay", nil)
 	conn, _ = a.remoteConnSnapshot("remote-mac")
-	if conn.rttMs != 42 || !conn.pinging {
+	if conn.rttMs != 42 || !conn.pinging || conn.irohPathKind != "direct" {
 		t.Fatalf("stale generation must not apply: %+v", conn)
 	}
 }

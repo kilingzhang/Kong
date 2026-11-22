@@ -29,12 +29,14 @@ const (
 
 // TurnPlan carries per-turn scheduler overrides and injected context prepared during BeforeTurnStart.
 type TurnPlan struct {
-	ProfileOverride *ExecutionProfile // nil = use UserSelection
-	AppendContext   []string          // injected hidden context blocks stripped from user replay
-	PromptPrefix    string
-	AllowedTools    []string          // optional soft-gate narrowing (e.g. ["orc_enter_plan_mode"])
-	AbortReason     string
-	AbortAsPaused   bool
+	ProfileOverride     *ExecutionProfile // nil = use UserSelection
+	RuntimeModeOverride string            // optional per-turn runtime mode override (e.g. "read-only" in planner phases) without mutating sess.RuntimeMode
+	AppendContext       []string          // injected hidden context blocks stripped from user replay
+	PromptPrefix        string
+	AllowedTools        []string          // optional soft-gate narrowing (e.g. ["orc_enter_plan_mode"])
+	IsSchedulerTurn     bool              // true for automatic scheduler continuations; false for user-initiated turns
+	AbortReason         string
+	AbortAsPaused       bool
 }
 
 // ApprovalAction indicates how a SchedulerModule intercepts an interactive tool/command request.
@@ -78,6 +80,7 @@ const (
 	StepKindTokenUsage  StepKind = "token_usage"
 	StepKindControlTool StepKind = "control_tool"
 	StepKindMessage     StepKind = "message"
+	StepKindCompaction  StepKind = "compaction"
 )
 
 // StepEvent captures one live tool, command, diff, or token update delivered to OnStepObserved.
@@ -226,4 +229,11 @@ type SchedulerHost interface {
 	EmitSwarmBoardDelta(sessionID string, delta SwarmBoardDelta)
 	Gateway() MCPGateway
 	Worktrees() WorktreeManager
+}
+
+// InternalSteerHost is an optional SchedulerHost extension allowing built-in scheduler modules
+// (such as Orchestrator) to deliver hidden scheduler directives (e.g. [plan review due]) into a
+// live running turn without creating a visible user chat bubble.
+type InternalSteerHost interface {
+	InjectInternalSteer(ctx context.Context, sessionID, text string) error
 }

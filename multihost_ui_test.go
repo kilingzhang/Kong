@@ -3,13 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"image/png"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -18,6 +24,156 @@ import (
 	"kong/internal/kongd/sshconfig"
 	"kong/internal/termsvc"
 )
+
+func TestRemoteAgentRPCConnectionRecovery(t *testing.T) {
+	for _, scenario := range []string{"wait for connection", "stale before send", "drop after send"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+			t.Setenv("KONG_STATE_DIR", t.TempDir())
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			bootstrap := make(chan struct{})
+			var connections, firstMutations, laterMutations atomic.Int32
+			var stale atomic.Bool
+			status := kongd.ServerStatus{Running: true, InstanceID: "test-remote"}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+					Subprotocols: []string{kongd.ControlProtocol},
+				})
+				if err != nil {
+					return
+				}
+				defer conn.CloseNow()
+				number := connections.Add(1)
+				if _, _, err := conn.Read(ctx); err != nil {
+					return
+				}
+				write := func(value any) error {
+					raw, err := json.Marshal(value)
+					if err != nil {
+						return err
+					}
+					return conn.Write(ctx, websocket.MessageText, raw)
+				}
+				if err := write(kongd.WelcomeMessage{
+					Type: "welcome", Protocol: kongd.ControlProtocol, APIRevision: kongd.CurrentAPIRevision,
+					Client: &kongd.WelcomeClient{ID: "test-client"},
+				}); err != nil {
+					return
+				}
+				for {
+					_, raw, err := conn.Read(ctx)
+					if err != nil {
+						return
+					}
+					var request kongd.RequestMessage
+					if json.Unmarshal(raw, &request) != nil {
+						return
+					}
+					var payload any = struct{}{}
+					switch request.Method {
+					case "server.bootstrap":
+						select {
+						case <-bootstrap:
+						case <-ctx.Done():
+							return
+						}
+						payload = kongd.BootstrapOutput{ServerStatus: status}
+					case "server.status":
+						if number == 1 && stale.Load() {
+							continue
+						}
+						payload = status
+					case "agent.turn.start":
+						if number == 1 {
+							firstMutations.Add(1)
+							if scenario == "drop after send" {
+								return
+							}
+						} else {
+							laterMutations.Add(1)
+						}
+						payload = map[string]string{"turn_id": "test-turn"}
+					}
+					body, _ := json.Marshal(payload)
+					if err := write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body}); err != nil {
+						return
+					}
+				}
+			}))
+			defer server.Close()
+
+			app := newApp()
+			app.prefs.Interface.Language = "zh-Hans"
+			app.server.cfg = kongd.Config{StateDir: t.TempDir()}
+			host := kongd.HostRecord{ID: "test-remote", Label: "Test Mac", Endpoints: []string{server.URL}}
+			app.hub.conns[host.ID] = &serverConnState{record: host}
+			defer app.shutdownRemoteHub()
+			app.connectRemoteHostAsync(host.ID)
+
+			if scenario == "wait for connection" {
+				waitCtx, stopWaiting := context.WithTimeout(ctx, 20*time.Millisecond)
+				_, err := app.callAgentRPC(waitCtx, host.ID, "server.status", nil, nil)
+				stopWaiting()
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("RPC while connecting = %v, want caller deadline", err)
+				}
+			}
+			close(bootstrap)
+			if scenario == "wait for connection" {
+				var out kongd.ServerStatus
+				if _, err := app.callAgentRPC(ctx, host.ID, "server.status", nil, &out); err != nil || out.InstanceID != status.InstanceID {
+					t.Fatalf("status after connection = %q, %v", out.InstanceID, err)
+				}
+				return
+			}
+
+			initial, err := app.awaitRemoteAgentConnection(ctx, host.ID)
+			if err != nil || initial.client == nil {
+				t.Fatalf("initial connection failed: %v", err)
+			}
+			stale.Store(scenario == "stale before send")
+			var out struct {
+				TurnID string `json:"turn_id"`
+			}
+			_, generation, err := app.callAgentRPCWithGeneration(ctx, host.ID, "agent.turn.start", nil, &out)
+			if scenario == "stale before send" {
+				if err != nil || out.TurnID != "test-turn" || generation == initial.gen {
+					t.Fatalf("turn after reconnect = %q at generation %d, %v", out.TurnID, generation, err)
+				}
+				if firstMutations.Load() != 0 || laterMutations.Load() != 1 {
+					t.Fatalf("turn sends on initial/replacement connection = %d/%d", firstMutations.Load(), laterMutations.Load())
+				}
+				// A route can change again while the successful response is in
+				// flight. The accepted turn still belongs to the existing session.
+				sv := app.agent.ensureSessionView("sess-test")
+				app.hub.mu.Lock()
+				app.hub.conns[host.ID].gen++
+				app.hub.mu.Unlock()
+				if !app.canApplyAgentRPCResult(host.ID, "sess-test", sv, generation, nil) {
+					t.Fatal("successful remote mutation was dropped after a later route change")
+				}
+				return
+			}
+
+			var offline hostNotConnectedError
+			if !errors.As(err, &offline) || offline.serverID != host.ID {
+				t.Fatalf("dropped turn error = %v, want hostNotConnectedError", err)
+			}
+			if got := app.formatAppError(err); got != "未连接到 Test Mac，正在重连…" {
+				t.Fatalf("localized disconnect = %q", got)
+			}
+			replacement, err := app.awaitRemoteAgentConnection(ctx, host.ID)
+			if err != nil || replacement.client == nil || replacement.gen == initial.gen {
+				t.Fatalf("replacement connection unavailable: %v", err)
+			}
+			if firstMutations.Load() != 1 || laterMutations.Load() != 0 {
+				t.Fatalf("turn sends on initial/replacement connection = %d/%d", firstMutations.Load(), laterMutations.Load())
+			}
+		})
+	}
+}
 
 func TestServerHubEntityQualificationAndMergedIndex(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
@@ -104,15 +260,16 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	a.prefs.Interface.Motion = int(motionOff)
 	a.motion = int(motionOff) // Animation Style: Off
 	a.server.connected = true
+	now := time.Now().UnixMilli()
 	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{{ID: "p-loc", Name: "local-repo", RootPath: "/tmp/local-repo"}},
-		Sessions: []agentsvc.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Fix local layout", UpdatedAt: 100}},
+		Sessions: []agentsvc.Session{{ID: "s-loc", ProjectID: "p-loc", Title: "Fix local layout", UpdatedAt: now - 1000}},
 	})
 
 	// A local-only sidebar needs no machine label.
 	tt := ui.NewTester(a.view, 1180, 760)
 	if !tt.HasText("Fix local layout") {
-		t.Fatal("expected local session in single-host sidebar")
+		t.Fatalf("expected local session in single-host sidebar; index=%+v texts=%v", a.agent.index, tt.Texts())
 	}
 	if tt.HasText("Local") {
 		t.Fatal("local-only sidebar should omit the Local badge")
@@ -146,11 +303,12 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 			{ID: "p-gpu", Name: "remote-ml", RootPath: "/home/example/ml"},
 			{ID: "p-idle", Name: "Idle Repo", RootPath: "/home/example/idle"},
 		},
-		Sessions: []agentsvc.Session{{ID: "s-gpu", ProjectID: "p-gpu", Title: "Train transformer", UpdatedAt: 200}},
+		Sessions: []agentsvc.Session{{ID: "s-gpu", ProjectID: "p-gpu", Title: "Train transformer", UpdatedAt: now}},
 	})
 
 	tt.Frame()
 	engineLabel := a.engineDisplayLabel(a.msg(), agentsvc.EngineCodex)
+	centerY := func(r ui.Rect) float32 { return r.Y + r.H/2 }
 	assertBadge := func(title, project, machine string) {
 		t.Helper()
 		row, rowOK := tt.AccessByRole(ui.RoleButton, title)
@@ -159,8 +317,8 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 		if !rowOK || !projOK || !badgeOK || badge.X <= proj.X ||
 			badge.X+badge.W > row.Bounds.X+row.Bounds.W ||
 			badge.Y < row.Bounds.Y || badge.Y+badge.H > row.Bounds.Y+row.Bounds.H ||
-			badge.Y <= proj.Y {
-			t.Fatalf("expected machine %q on the metadata line below project %q inside %q: row=%+v project=%+v badge=%+v", machine, project, title, row.Bounds, proj, badge)
+			math.Abs(float64(centerY(badge)-centerY(proj))) > 1 {
+			t.Fatalf("expected machine %q inline with project %q on the metadata line inside %q: row=%+v project=%+v badge=%+v", machine, project, title, row.Bounds, proj, badge)
 		}
 		if _, ok := tt.AccessByRole(ui.RoleButton, machine); ok {
 			t.Fatalf("found machine group button %q", machine)
@@ -806,12 +964,13 @@ func TestRemoteSessionSplitTerminalOpensSinglePane(t *testing.T) {
 	tt.Frame()
 
 	// Click "分屏打开终端" once on the remote chat pane.
-	if err := tt.Click(a.msg().LayoutSplitTerminal()); err != nil {
-		t.Fatalf("click LayoutSplitTerminal: %v", err)
-	}
-
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
+	if !a.toggleWorkspaceTerminalSplit(a.primaryChatBlockInWindow(win).ID) {
+		t.Fatal("failed to open terminal split")
+	}
+	tt.Frame()
+
 	termBlkID := win.FocusedBlockID
 	termBlk := wl.Blocks[termBlkID]
 	if termBlk == nil || termBlk.Kind != blockKindTerminal {
@@ -1027,7 +1186,7 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	a.hub.mu.Unlock()
 	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{{ID: "p-local", Name: "Kong", RootPath: projDir}},
-		Sessions: []agentsvc.Session{{ID: "s-local", ProjectID: "p-local", Title: "客户端与服务端日志位置确认", UpdatedAt: 100}},
+		Sessions: []agentsvc.Session{{ID: "s-local", ProjectID: "p-local", Title: "客户端与服务端日志位置确认", UpdatedAt: time.Now().UnixMilli()}},
 	})
 
 	// 1. Verify hostNotConnectedError formats localized strings in zh-Hans and EN (never raw "not connected to host").
@@ -1050,7 +1209,7 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	a.queueErrorToast(hostNotConnectedError{serverID: localServerID})
 	tt := ui.NewTester(a.view, 1180, 760)
 	if !tt.HasText("本机") || !tt.HasText("客户端与服务端日志位置确认") {
-		t.Fatal("expected cached local session with 本机 badge while disconnected")
+		t.Fatalf("expected cached local session with 本机 badge while disconnected; index=%+v texts=%v", a.agent.index, tt.Texts())
 	}
 	if !tt.HasText("Kong 服务未连接") {
 		t.Fatal("expected localized Kong 服务未连接 error toast")

@@ -63,7 +63,7 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 	}
 	version := strings.TrimPrefix(strings.TrimSpace(opts.Version), "v")
 	if version == "" {
-		version = "0.2.9"
+		version = "0.2.12"
 	}
 
 	sshBin := strings.TrimSpace(opts.SSHBinary)
@@ -385,7 +385,19 @@ fi
 # Never let an inherited KONG_SERVER_SOCK/KONG_SERVER pick the socket: the
 # stop below must only ever touch this install's own daemon.
 unset KONG_SERVER_SOCK KONG_SERVER
-"$BIN_DIR/kong" server stop >/dev/null 2>&1 || true
+if [ -x "$BIN_DIR/kong" ]; then
+  # A busy server (running turns or an active desktop share) answers with a
+  # conflict. Refuse the upgrade instead of silently cutting those sessions.
+  if ! STOP_OUT=$("$BIN_DIR/kong" server stop 2>&1); then
+    case "$STOP_OUT" in
+      *conflict*|*"requires confirmation"*|*"sharing the desktop"*)
+        echo "error: the remote Kong Server is busy; refusing to replace it" >&2
+        echo "$STOP_OUT" >&2
+        exit 3
+        ;;
+    esac
+  fi
+fi
 echo "KONG_REMOTE_BIN=$BIN_DIR/kong"
 echo "KONG_SERVICE_KIND=$SERVICE_KIND"
 "$BIN_DIR/kong" server start --json

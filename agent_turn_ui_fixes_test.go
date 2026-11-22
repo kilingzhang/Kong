@@ -144,6 +144,158 @@ func TestAgentMultiAnswerAndPostAnswerDeliverablesNeverSwallowFinalAnswer(t *tes
 	}
 }
 
+func TestAgentContinuationWakeupAndHandoffTurnsMergeIntoSingleDisplayTurn(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("cont-merge-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Continuation Turn Merge", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+
+	base := time.Date(2026, 11, 21, 23, 52, 0, 0, time.Local)
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	sv.turnDurationMs = map[string]int64{
+		"turn-1": 99_000,
+		"turn-2": 30_000,
+		"turn-3": 2_000,
+		"turn-4": 4_000,
+	}
+	sv.turnCompletedAtMs = map[string]int64{
+		"turn-1": base.Add(99 * time.Second).UnixMilli(),
+		"turn-2": base.Add(150 * time.Second).UnixMilli(),
+		"turn-3": base.Add(230 * time.Second).UnixMilli(),
+		"turn-4": base.Add(300 * time.Second).UnixMilli(),
+	}
+	sv.turnOmitted = map[string]*agentTurnOmittedState{
+		"turn-2": {Count: 3},
+	}
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "turn-1", Kind: "user", Completed: true, Status: "completed", SentAtMs: base.UnixMilli(), Text: "Filter all session warnings in UI"},
+		{ID: "cmd-1", TurnID: "turn-1", Kind: "command", Completed: true, Status: "completed", Command: "go vet .", DurationMs: 99_000},
+		{ID: "ans-1", TurnID: "turn-1", Kind: "assistant", Completed: true, Status: "completed", Text: "Running background tests now."},
+		// Out-of-turn wakeup TurnID without a user item.
+		{ID: "cmd-2", TurnID: "turn-2", Kind: "command", Completed: true, Status: "completed", Command: "go test .", DurationMs: 30_000},
+		{ID: "ans-2", TurnID: "turn-2", Kind: "assistant", Completed: true, Status: "completed", Text: "Tests passed; checking signing environment."},
+		// Internal scheduler handoff turn with hidden prompt.
+		{ID: "u-handoff", TurnID: "turn-3", Kind: "user", Completed: true, Status: "completed", SentAtMs: base.Add(220 * time.Second).UnixMilli(), Text: "Execute the approved plan and verify your changes."},
+		{ID: "th-3", TurnID: "turn-3", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "Final check", DurationMs: 2_000},
+		{ID: "ans-3", TurnID: "turn-3", Kind: "assistant", Completed: true, Status: "completed", Text: "All warnings are now filtered in the UI layer."},
+		// Next real user turn starts a separate visual turn.
+		{ID: "u2", TurnID: "turn-4", Kind: "user", Completed: true, Status: "completed", SentAtMs: base.Add(296 * time.Second).UnixMilli(), Text: "Follow up question"},
+		{ID: "ans-4", TurnID: "turn-4", Kind: "assistant", Completed: true, Status: "completed", Text: "Second turn reply."},
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.contentSeq++
+	tt.Frame()
+
+	turns := groupAgentDisplayTurns(groupAgentTurnSegments(sv.items, ""))
+	if len(turns) != 2 {
+		t.Fatalf("len(displayTurns) = %d, want 2 (merged turn-1..3 + turn-4)", len(turns))
+	}
+
+	endedCount := 0
+	for _, text := range tt.Texts() {
+		if strings.HasPrefix(text, "Ended ") {
+			endedCount++
+		}
+	}
+	if endedCount != 2 {
+		t.Fatalf("expected 2 Ended footers (one per real user turn), got %d; texts=%v", endedCount, tt.Texts())
+	}
+
+	copyBtnCount := 0
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == a.msg().AgentCopyMessage() {
+			copyBtnCount++
+		}
+	}
+	if copyBtnCount != 2 {
+		t.Fatalf("expected 2 Copy buttons (one per real user turn), got %d", copyBtnCount)
+	}
+
+	if !tt.HasText(a.msg().AgentTurnLoadEarlierSteps(3)) {
+		t.Fatalf("expected omitted items control for continuation turn-2 to remain visible; texts=%v", tt.Texts())
+	}
+
+	ans1Box, ok1 := tt.Find("Running background tests now.")
+	work2Box, okW2 := tt.Find("Ran go test .")
+	ans2Box, ok2 := tt.Find("Tests passed; checking signing environment.")
+	think3Box, okT3 := tt.Find("Thought for 2s")
+	if !ok1 || !okW2 || !ok2 || !okT3 {
+		t.Fatalf("missing expected continuation nodes: ok1=%v okW2=%v ok2=%v okT3=%v texts=%v", ok1, okW2, ok2, okT3, tt.Texts())
+	}
+	// Intra-turn spacing between merged segments must stay compact (no 22pt invisible footer + 26pt turn gap).
+	// Note turn-2 also renders the "Load 3 earlier steps" button above Ran go test ., so check ans-2 -> think-3 directly.
+	if gap1 := work2Box.Y - (ans1Box.Y + ans1Box.H); gap1 >= 60 {
+		t.Fatalf("expected compact intra-turn gap between ans-1 and work-2 (with omitted control), got %.1f", gap1)
+	}
+	if gap2 := think3Box.Y - (ans2Box.Y + ans2Box.H); gap2 >= 26 {
+		t.Fatalf("expected compact intra-turn gap between ans-2 and think-3, got %.1f", gap2)
+	}
+
+	// Rollback confirm from u1 must count real user turns (2: u1 + u2), not raw backend TurnIDs (4).
+	_, chatBlk := a.ensureChatTargetInActiveWindow()
+	if chatBlk == nil {
+		t.Fatal("missing active chat block")
+	}
+	a.agentOpenRollbackConfirm(chatBlk.ID, sv, sv.items[0])
+	if !a.agent.rollbackConfirm.open || a.agent.rollbackConfirm.turnCount != 2 {
+		t.Fatalf("expected rollback confirm turnCount=2 for 2 real user turns (turn-1..3 + turn-4), got open=%v turnCount=%d",
+			a.agent.rollbackConfirm.open, a.agent.rollbackConfirm.turnCount)
+	}
+	a.agent.rollbackConfirm.open = false
+
+	// While a trailing continuation wakeup is still active after an earlier answer,
+	// that earlier answer must not prematurely show "Ended …" above the live spinner.
+	liveTurns := groupAgentDisplayTurns(groupAgentTurnSegments([]*agentRenderItem{
+		sv.items[0],
+		sv.items[1],
+		sv.items[2],
+		{ID: "cmd-live", TurnID: "turn-2", Kind: "command", Completed: false, Status: "running", Command: "go test ."},
+	}, "turn-2"))
+	if len(liveTurns) != 1 {
+		t.Fatalf("expected active continuation to stay in 1 displayTurn, got %d", len(liveTurns))
+	}
+	if key := agentTerminalAnswerKey(liveTurns[0]); key != "" {
+		t.Fatalf("expected no terminal answer footer while trailing continuation is running, got %q", key)
+	}
+
+	// Mid-turn steer sharing TurnID stays inside the turn; a steer that fell back
+	// to starting its own TurnID begins a separate visual turn.
+	steerTurns := groupAgentDisplayTurns(groupAgentTurnSegments([]*agentRenderItem{
+		{ID: "su1", TurnID: "t1", Kind: "user", Completed: true, Text: "Start"},
+		{ID: "su2", TurnID: "t1", Kind: "user", Phase: "steer", Completed: true, Text: "Mid-turn steer"},
+		{ID: "sa1", TurnID: "t1", Kind: "assistant", Completed: true, Text: "Turn 1 done"},
+		{ID: "su3", TurnID: "t2", Kind: "user", Phase: "steer", Completed: true, Text: "Fallback fresh turn"},
+		{ID: "sa2", TurnID: "t2", Kind: "assistant", Completed: true, Text: "Turn 2 done"},
+	}, ""))
+	if len(steerTurns) != 2 {
+		t.Fatalf("expected mid-turn steer in t1 and fallback steer in t2 (2 displayTurns), got %d", len(steerTurns))
+	}
+
+	if tt.FramePending() {
+		t.Fatal("expected zero pending frames at rest")
+	}
+}
+
 func TestAgentSingleCommentarySettledTurnPromotesToAnswerWithCopyFooter(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
@@ -784,8 +936,8 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 	if !tt.HasText("Ship zero-frame New Session UX") {
 		t.Fatalf("Frame 0 missing optimistic user prompt bubble; texts=%v", tt.Texts())
 	}
-	if !tt.HasText("Thinking") {
-		t.Fatalf("Frame 0 missing immediate Thinking trace; texts=%v", tt.Texts())
+	if !tt.HasText("Working") {
+		t.Fatalf("Frame 0 missing immediate Working trace; texts=%v", tt.Texts())
 	}
 
 	// Now simulate the atomic codex.session.create(attach=true) completion and verify seamless handoff.
@@ -822,8 +974,8 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 		t.Fatalf("expected exact same optimistic user item (%q) handed off to created session, got items=%+v", optKey, sv.items)
 	}
 	tt.Frame()
-	if !tt.HasText("Ship zero-frame New Session UX") || !tt.HasText("Thinking") {
-		t.Fatalf("post-bind frame lost user prompt or Thinking trace; texts=%v", tt.Texts())
+	if !tt.HasText("Ship zero-frame New Session UX") || !tt.HasText("Working") {
+		t.Fatalf("post-bind frame lost user prompt or Working trace; texts=%v", tt.Texts())
 	}
 }
 
@@ -886,16 +1038,18 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 	}
 	a.hub.mu.Unlock()
 
-	// 1. Toggling PromptSuggestions pushes experimental config to connected remote hosts.
+	// 1. Toggling PromptSuggestions only writes the local server; connected
+	// remote hosts keep their own device-local experimental settings.
 	a.prefs.Developer.PromptSuggestions = true
 	a.syncAgentExperimentalSettings()
-	waitUntil(t, 2*time.Second, func() bool {
-		var exp agentsvc.ExperimentalState
-		if _, cErr := remoteClient.Call(ctx, "agent.experimental.status", nil, &exp); cErr != nil {
-			return false
-		}
-		return exp.Config.PromptSuggestions
-	})
+	time.Sleep(200 * time.Millisecond)
+	var remoteExp agentsvc.ExperimentalState
+	if _, err := remoteClient.Call(ctx, "agent.experimental.status", nil, &remoteExp); err != nil {
+		t.Fatalf("agent.experimental.status: %v", err)
+	}
+	if remoteExp.Config.PromptSuggestions {
+		t.Fatal("toggling local PromptSuggestions must not overwrite remote host experimental settings")
+	}
 
 	// 2. Normalizing an attached local PNG puts it in BOTH media and attachments; staging must upload once.
 	var pngBuf bytes.Buffer

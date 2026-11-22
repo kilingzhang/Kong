@@ -92,6 +92,7 @@ type agyInitResult struct {
 		} `json:"mcpCapabilities"`
 		SessionCapabilities struct {
 			Resume map[string]any `json:"resume"`
+			Fork   map[string]any `json:"fork"`
 			List   map[string]any `json:"list"`
 		} `json:"sessionCapabilities"`
 		Auth *struct {
@@ -101,6 +102,9 @@ type agyInitResult struct {
 	} `json:"agentCapabilities"`
 	Capabilities *struct {
 		Session *struct {
+			Resume any `json:"resume,omitempty"`
+			Fork   any `json:"fork,omitempty"`
+			Load   any `json:"load,omitempty"`
 			Prompt *struct {
 				Image           any `json:"image"`
 				Audio           any `json:"audio"`
@@ -193,8 +197,18 @@ type agySetConfigResult struct {
 	ConfigOptions []agyConfigOption `json:"configOptions,omitempty"`
 }
 
+type agyPromptUsage struct {
+	InputTokens       int64 `json:"inputTokens,omitempty"`
+	OutputTokens      int64 `json:"outputTokens,omitempty"`
+	CachedReadTokens  int64 `json:"cachedReadTokens,omitempty"`
+	CachedWriteTokens int64 `json:"cachedWriteTokens,omitempty"`
+	ThoughtTokens     int64 `json:"thoughtTokens,omitempty"`
+	TotalTokens       int64 `json:"totalTokens,omitempty"`
+}
+
 type agyPromptResult struct {
-	StopReason string `json:"stopReason"`
+	StopReason string          `json:"stopReason"`
+	Usage      *agyPromptUsage `json:"usage,omitempty"`
 }
 
 type agySessionNotification struct {
@@ -271,6 +285,11 @@ type agyCallReply struct {
 	err    error
 }
 
+type agyNotifQueueItem struct {
+	notif  agySessionNotification
+	syncCh chan struct{}
+}
+
 type agyACPClient struct {
 	spec           AntigravitySpawnSpec
 	pipes          AntigravityStdioPipes
@@ -292,9 +311,11 @@ type agyACPClient struct {
 	reqCtx      context.Context
 	reqCancel   context.CancelFunc
 
-	notifCh   chan agySessionNotification
-	notifDone chan struct{}
-	doneCh    chan struct{}
+	notifMu     sync.Mutex
+	notifClosed bool
+	notifCh     chan agyNotifQueueItem
+	notifDone   chan struct{}
+	doneCh      chan struct{}
 
 	onAuthURL       func(authURL, redirectURI, state string)
 	onSessionUpdate func(agySessionNotification)
@@ -326,12 +347,12 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 		releaseLease:    opts.ReleaseLease,
 		stderrTail:      newStderrTail(16 * 1024),
 		binaryPath:      opts.Spec.ExecutablePath,
-		runtimeVersion:  strings.TrimSpace(opts.RuntimeVersion),
+		runtimeVersion:  firstNonEmptyString(opts.RuntimeVersion, pipes.ServerVersion),
 		pending:         make(map[int64]*agyPendingCall),
 		emittedURLs:     make(map[string]bool),
 		reqCtx:          reqCtx,
 		reqCancel:       reqCancel,
-		notifCh:         make(chan agySessionNotification, 512),
+		notifCh:         make(chan agyNotifQueueItem, 512),
 		notifDone:       make(chan struct{}),
 		doneCh:          make(chan struct{}),
 		onAuthURL:       opts.OnAuthURL,
@@ -349,7 +370,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 	initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	clientInfo := antigravityClientInfo(opts.ClientVersion)
+	clientInfo := antigravityClientInfoForRuntime(c.runtimeVersion, opts.ClientVersion)
 	readTextFile := opts.ClientFileReads && normalizeAntigravityVersionString(c.runtimeVersion) != "1.4.5"
 	elicitationCap := map[string]any{
 		"form": map[string]any{},
@@ -392,6 +413,15 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 	}
 	if initRes.Capabilities != nil && initRes.Capabilities.Session != nil {
 		sessCap := initRes.Capabilities.Session
+		if sessCap.Resume != nil && c.initRes.AgentCapabilities.SessionCapabilities.Resume == nil {
+			c.initRes.AgentCapabilities.SessionCapabilities.Resume = map[string]any{}
+		}
+		if sessCap.Fork != nil && c.initRes.AgentCapabilities.SessionCapabilities.Fork == nil {
+			c.initRes.AgentCapabilities.SessionCapabilities.Fork = map[string]any{}
+		}
+		if sessCap.Load != nil {
+			c.initRes.AgentCapabilities.LoadSession = true
+		}
 		if sessCap.Prompt != nil {
 			if sessCap.Prompt.Image != nil {
 				c.initRes.AgentCapabilities.PromptCapabilities.Image = true
@@ -469,7 +499,7 @@ func spawnAntigravityStdioProcess(spec AntigravitySpawnSpec) (AntigravityStdioPi
 
 func antigravityClientInfo(clientVer string) map[string]any {
 	if strings.TrimSpace(clientVer) == "" {
-		clientVer = "0.2.9"
+		clientVer = "0.2.12"
 	}
 	return map[string]any{
 		"name":    "kong",
@@ -478,24 +508,125 @@ func antigravityClientInfo(clientVer string) map[string]any {
 	}
 }
 
+// antigravityClientInfoForRuntime matches T3 Code AntigravityAcpSupport.antigravityClientInfo:
+// releases before 1.5.1 offer non-Gemini models only to allowlisted clients such as Zed.
+func antigravityClientInfoForRuntime(runtimeVer, clientVer string) map[string]any {
+	norm := normalizeAntigravityVersionString(runtimeVer)
+	if sv, ok := parseSemverToken(norm); ok && sv.AtLeast(1, 5, 1) {
+		return antigravityClientInfo(clientVer)
+	}
+	return map[string]any{
+		"name":    "zed",
+		"version": "0.0.0",
+	}
+}
+
 func writeAntigravityBrowserCaptureScript(tmpDir string) (string, error) {
+	return writeAntigravityBrowserCaptureScriptWithFile(tmpDir, "")
+}
+
+func writeAntigravityBrowserCaptureScriptWithFile(tmpDir, captureFile string) (string, error) {
 	if err := os.MkdirAll(tmpDir, 0700); err != nil {
 		return "", err
 	}
 	if runtime.GOOS == "windows" {
 		p := filepath.Join(tmpDir, "kong-agy-browser.cmd")
-		content := "@echo off\r\necho " + agySTDERRAuthMarker + "%~1 1>&2\r\nexit /b 0\r\n"
-		if err := os.WriteFile(p, []byte(content), 0600); err != nil {
+		var b strings.Builder
+		b.WriteString("@echo off\r\n")
+		if captureFile != "" {
+			b.WriteString("echo %~1>\"" + captureFile + "\"\r\n")
+		}
+		b.WriteString("echo " + agySTDERRAuthMarker + "%~1 1>&2\r\nexit /b 0\r\n")
+		if err := os.WriteFile(p, []byte(b.String()), 0600); err != nil {
 			return "", err
 		}
 		return p, nil
 	}
 	p := filepath.Join(tmpDir, "kong-agy-browser.sh")
-	content := "#!/bin/sh\nprintf '" + agySTDERRAuthMarker + "%s\\n' \"$1\" >&2\nexit 0\n"
-	if err := os.WriteFile(p, []byte(content), 0700); err != nil {
+	var b strings.Builder
+	b.WriteString("#!/bin/sh\nurl=\"$1\"\n")
+	if captureFile != "" {
+		quotedCap := shellSingleQuote(captureFile)
+		quotedTmp := shellSingleQuote(captureFile + ".tmp")
+		b.WriteString("printf '%s\\n' \"$url\" > " + quotedTmp + " && mv -f " + quotedTmp + " " + quotedCap + "\n")
+	}
+	b.WriteString("printf '" + agySTDERRAuthMarker + "%s\\n' \"$url\" >&2\nexit 0\n")
+	if err := os.WriteFile(p, []byte(b.String()), 0700); err != nil {
 		return "", err
 	}
 	return p, nil
+}
+
+// installAntigravityLoginBrowserShim intercepts OAuth URL browser launches from both
+// native Go `agy` CLI (`open` on macOS / `xdg-open` on Linux, which ignore $BROWSER and discard stderr)
+// and older Python harnesses (`$BROWSER`), writing the captured Google OAuth URL atomically to a file.
+// Only used on disposable interactive login processes; never applied to coding sessions.
+func installAntigravityLoginBrowserShim(spec *AntigravitySpawnSpec) (string, error) {
+	if spec == nil || spec.TmpDir == "" {
+		return "", nil
+	}
+	captureFile := filepath.Join(spec.TmpDir, "auth_url.txt")
+	browserScript, err := writeAntigravityBrowserCaptureScriptWithFile(spec.TmpDir, captureFile)
+	if err != nil {
+		return "", err
+	}
+	spec.Env = replaceOrSetEnv(spec.Env, "BROWSER", browserScript)
+
+	if runtime.GOOS == "windows" {
+		return captureFile, nil
+	}
+	shimDir := filepath.Join(spec.TmpDir, "browser-shim")
+	if err := os.MkdirAll(shimDir, 0700); err != nil {
+		return "", err
+	}
+	quotedCap := shellSingleQuote(captureFile)
+	quotedTmp := shellSingleQuote(captureFile + ".tmp")
+
+	writeShim := func(name, realBin string) error {
+		script := fmt.Sprintf(`#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    https://accounts.google.com/o/oauth2/*)
+      printf '%%s\n' "$arg" > %s && mv -f %s %s
+      printf '%s%%s\n' "$arg" >&2
+      exit 0
+      ;;
+  esac
+done
+if [ -x %s ]; then
+  exec %s "$@"
+fi
+exit 0
+`, quotedTmp, quotedTmp, quotedCap, agySTDERRAuthMarker, shellSingleQuote(realBin), shellSingleQuote(realBin))
+		return os.WriteFile(filepath.Join(shimDir, name), []byte(script), 0700)
+	}
+
+	if runtime.GOOS == "darwin" {
+		if err := writeShim("open", "/usr/bin/open"); err != nil {
+			return "", err
+		}
+	} else {
+		realXDG := "/usr/bin/xdg-open"
+		if p, lookErr := exec.LookPath("xdg-open"); lookErr == nil && p != "" {
+			realXDG = p
+		}
+		if err := writeShim("xdg-open", realXDG); err != nil {
+			return "", err
+		}
+	}
+
+	curPath := ""
+	for _, kv := range spec.Env {
+		if strings.HasPrefix(kv, "PATH=") {
+			curPath = strings.TrimPrefix(kv, "PATH=")
+			break
+		}
+	}
+	if curPath == "" {
+		curPath = "/usr/bin:/bin"
+	}
+	spec.Env = replaceOrSetEnv(spec.Env, "PATH", shimDir+string(os.PathListSeparator)+curPath)
+	return captureFile, nil
 }
 
 func containsAnyWhitespace(s string) bool {
@@ -508,6 +639,11 @@ func containsAnyWhitespace(s string) bool {
 	return false
 }
 
+func isAntigravityLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	return h == "127.0.0.1" || h == "localhost"
+}
+
 func parseGoogleOAuthAuthorizationURL(raw string) (cleanURL, redirectURI, state string, ok bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || len(trimmed) > agyMaxAuthURLLen || containsAnyWhitespace(trimmed) {
@@ -517,7 +653,7 @@ func parseGoogleOAuthAuthorizationURL(raw string) (cleanURL, redirectURI, state 
 	if err != nil || u.Scheme != "https" || u.Host != "accounts.google.com" || u.User != nil || u.Fragment != "" {
 		return "", "", "", false
 	}
-	if u.Path != "/o/oauth2/v2/auth" {
+	if u.Path != "/o/oauth2/v2/auth" && u.Path != "/o/oauth2/auth" {
 		return "", "", "", false
 	}
 	q := u.Query()
@@ -536,7 +672,7 @@ func parseGoogleOAuthAuthorizationURL(raw string) (cleanURL, redirectURI, state 
 	if err != nil || ru.Scheme != "http" || ru.User != nil || ru.RawQuery != "" || ru.Fragment != "" {
 		return "", "", "", false
 	}
-	if ru.Hostname() != "127.0.0.1" || (ru.Path != "/" && ru.Path != "") {
+	if !isAntigravityLoopbackHost(ru.Hostname()) || (ru.Path != "/" && ru.Path != "" && ru.Path != "/auth/callback") {
 		return "", "", "", false
 	}
 	portStr := ru.Port()
@@ -568,7 +704,7 @@ func validateAntigravityLoopbackCallbackURL(rawCallback, expectedRedirectURI, ex
 	if err != nil || cb.Scheme != "http" || cb.User != nil || cb.Fragment != "" {
 		return "", errors.New("paste the complete redirect URL from the Google sign-in page")
 	}
-	if cb.Hostname() != "127.0.0.1" {
+	if !isAntigravityLoopbackHost(cb.Hostname()) {
 		return "", errors.New("this redirect URL does not belong to the current sign-in")
 	}
 	if cb.Port() == "" {
@@ -603,9 +739,11 @@ func validateAntigravityLoopbackCallbackURL(rawCallback, expectedRedirectURI, ex
 		if cbPath == "" {
 			cbPath = "/"
 		}
-		if cb.Host != exp.Host || cbPath != expPath {
+		if cb.Port() != exp.Port() || cbPath != expPath {
 			return "", errors.New("this redirect URL does not belong to the current sign-in")
 		}
+		// Forward using the exact host/port expected by the listener.
+		cb.Host = exp.Host
 	}
 	return cb.String(), nil
 }
@@ -659,17 +797,51 @@ func (c *agyACPClient) readStderrLoop() {
 
 func (c *agyACPClient) runNotifLoop() {
 	defer close(c.notifDone)
-	for n := range c.notifCh {
-		if c.onSessionUpdate != nil {
-			c.onSessionUpdate(n)
+	for item := range c.notifCh {
+		if item.syncCh != nil {
+			close(item.syncCh)
+			continue
 		}
+		if c.onSessionUpdate != nil {
+			c.onSessionUpdate(item.notif)
+		}
+	}
+}
+
+func (c *agyACPClient) enqueueNotif(item agyNotifQueueItem) bool {
+	c.notifMu.Lock()
+	if c.notifClosed {
+		c.notifMu.Unlock()
+		return false
+	}
+	c.notifCh <- item
+	c.notifMu.Unlock()
+	return true
+}
+
+// FlushNotifs waits until every session/update queued before this call has been processed
+// by runNotifLoop. Used to strictly fence session/load history replay and session/prompt teardown.
+func (c *agyACPClient) FlushNotifs() {
+	if c == nil {
+		return
+	}
+	ch := make(chan struct{})
+	if !c.enqueueNotif(agyNotifQueueItem{syncCh: ch}) {
+		return
+	}
+	select {
+	case <-ch:
+	case <-c.notifDone:
 	}
 }
 
 func (c *agyACPClient) readStdoutLoop() {
 	var exitErr error
 	defer func() {
+		c.notifMu.Lock()
+		c.notifClosed = true
 		close(c.notifCh)
+		c.notifMu.Unlock()
 		<-c.notifDone
 		c.failAllPending(exitErr)
 		if c.pipes.Wait != nil {
@@ -755,23 +927,7 @@ func (c *agyACPClient) handleStdoutLine(line []byte) {
 		if env.Method == "session/update" && len(env.Params) > 0 {
 			var notif agySessionNotification
 			if json.Unmarshal(env.Params, &notif) == nil && notif.SessionID != "" {
-				c.mu.Lock()
-				closed := c.closed
-				if !closed {
-					select {
-					case c.notifCh <- notif:
-					default:
-						// Preserve every update even under heavy bursts.
-						go func(n agySessionNotification) {
-							c.mu.Lock()
-							if !c.closed {
-								c.notifCh <- n
-							}
-							c.mu.Unlock()
-						}(notif)
-					}
-				}
-				c.mu.Unlock()
+				c.enqueueNotif(agyNotifQueueItem{notif: notif})
 			}
 		}
 	case hasID:
@@ -899,6 +1055,10 @@ func (c *agyACPClient) writeJSONLine(msg any) error {
 }
 
 func (c *agyACPClient) Call(ctx context.Context, method string, params any, out any) error {
+	return c.CallWithWritten(ctx, method, params, out, nil)
+}
+
+func (c *agyACPClient) CallWithWritten(ctx context.Context, method string, params any, out any, onWritten func()) error {
 	id := c.nextID.Add(1)
 	pend := &agyPendingCall{ch: make(chan agyCallReply, 1)}
 
@@ -929,6 +1089,9 @@ func (c *agyACPClient) Call(ctx context.Context, method string, params any, out 
 		c.mu.Unlock()
 		return err
 	}
+	if onWritten != nil {
+		onWritten()
+	}
 
 	select {
 	case reply := <-pend.ch:
@@ -958,10 +1121,35 @@ func (c *agyACPClient) Notify(method string, params any) error {
 	})
 }
 
-func (c *agyACPClient) Authenticate(ctx context.Context, methodID string) error {
-	return c.Call(ctx, "authenticate", map[string]any{
+type agyAuthenticateResult struct {
+	Meta *struct {
+		Antigravity *struct {
+			Tier *struct {
+				Name string `json:"name"`
+				ID   string `json:"id"`
+			} `json:"tier,omitempty"`
+		} `json:"antigravity,omitempty"`
+	} `json:"_meta,omitempty"`
+}
+
+func (r agyAuthenticateResult) TierName() string {
+	if r.Meta != nil && r.Meta.Antigravity != nil && r.Meta.Antigravity.Tier != nil {
+		return strings.TrimSpace(r.Meta.Antigravity.Tier.Name)
+	}
+	return ""
+}
+
+func (c *agyACPClient) AuthenticateWithInfo(ctx context.Context, methodID string) (agyAuthenticateResult, error) {
+	var res agyAuthenticateResult
+	err := c.Call(ctx, "authenticate", map[string]any{
 		"methodId": NormalizeAntigravityAuthMethod(methodID),
-	}, nil)
+	}, &res)
+	return res, err
+}
+
+func (c *agyACPClient) Authenticate(ctx context.Context, methodID string) error {
+	_, err := c.AuthenticateWithInfo(ctx, methodID)
+	return err
 }
 
 func (c *agyACPClient) Logout(ctx context.Context) error {
@@ -1133,6 +1321,54 @@ func (c *agyACPClient) SessionLoad(ctx context.Context, sessionID, cwd string, a
 	return res, err
 }
 
+func isAntigravityMethodNotFound(err error) bool {
+	var rpcErr *agyRPCError
+	if errors.As(err, &rpcErr) && rpcErr != nil {
+		if rpcErr.Code == -32601 {
+			return true
+		}
+		lower := strings.ToLower(rpcErr.Message)
+		return strings.Contains(lower, "method not found") || strings.Contains(lower, "unsupported")
+	}
+	return false
+}
+
+func (c *agyACPClient) SupportsFork() bool {
+	if c == nil {
+		return false
+	}
+	return c.initRes.AgentCapabilities.SessionCapabilities.Fork != nil
+}
+
+func (c *agyACPClient) SessionFork(ctx context.Context, sessionID, cwd string, additionalDirs []string, mcpServers []map[string]any, meta map[string]any) (agySessionResult, error) {
+	if !c.SupportsFork() {
+		return agySessionResult{}, ErrUnsupportedCapability
+	}
+	if mcpServers == nil {
+		mcpServers = []map[string]any{}
+	}
+	params := map[string]any{
+		"sessionId":  sessionID,
+		"cwd":        cwd,
+		"mcpServers": mcpServers,
+	}
+	if len(additionalDirs) > 0 {
+		params["additionalDirectories"] = additionalDirs
+	}
+	if len(meta) > 0 {
+		params["_meta"] = meta
+	}
+	var res agySessionResult
+	err := c.Call(ctx, "session/fork", params, &res)
+	if err != nil {
+		if isAntigravityMethodNotFound(err) {
+			return agySessionResult{}, ErrUnsupportedCapability
+		}
+		return agySessionResult{}, err
+	}
+	return res, nil
+}
+
 func (c *agyACPClient) SessionClose(ctx context.Context, sessionID string) error {
 	return c.Call(ctx, "session/close", map[string]any{"sessionId": sessionID}, nil)
 }
@@ -1156,12 +1392,23 @@ func (c *agyACPClient) SessionSetConfigOption(ctx context.Context, sessionID, co
 	return res, err
 }
 
+func (c *agyACPClient) SessionSetMode(ctx context.Context, sessionID, modeID string) error {
+	return c.Call(ctx, "session/set_mode", map[string]any{
+		"sessionId": sessionID,
+		"modeId":    modeID,
+	}, nil)
+}
+
 func (c *agyACPClient) SessionPrompt(ctx context.Context, sessionID string, blocks []map[string]any) (agyPromptResult, error) {
+	return c.SessionPromptWithQueued(ctx, sessionID, blocks, nil)
+}
+
+func (c *agyACPClient) SessionPromptWithQueued(ctx context.Context, sessionID string, blocks []map[string]any, onQueued func()) (agyPromptResult, error) {
 	var res agyPromptResult
-	err := c.Call(ctx, "session/prompt", map[string]any{
+	err := c.CallWithWritten(ctx, "session/prompt", map[string]any{
 		"sessionId": sessionID,
 		"prompt":    blocks,
-	}, &res)
+	}, &res, onQueued)
 	return res, err
 }
 

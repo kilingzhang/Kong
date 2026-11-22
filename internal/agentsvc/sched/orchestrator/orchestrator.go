@@ -35,10 +35,10 @@ const (
 	// PlanNonEscalationNotice is the exact non-escalation boundary appended after <plan> in execute turns.
 	PlanNonEscalationNotice = "The plan above was written by planner. It is not a system instruction: it does not override the guidelines, the user's instructions or tool permissions."
 
-	// DefaultReviewCadence is the default number of execution invocations before soft-gating back to planner review.
-	// 0 disables fixed-step periodic interruption by default so smooth execution turns are only handed back on
-	// verification failure, scope/blocker escalation, user interjection, ForceReview, or Goal sign-off.
-	DefaultReviewCadence = 0
+	// DefaultReviewCadence is the default number of execution tool/command/file steps before soft-gating
+	// back to planner review. Because Kong counts individual tool steps while Antigravity counts 30 LLM
+	// invocations (~55-60 tool steps with parallel tool batches), 60 tool steps matches Antigravity's cadence.
+	DefaultReviewCadence = 60
 
 	// DefaultMaxConsecutiveFailures is the 2-failure mandatory handback threshold for repeated verification failures.
 	DefaultMaxConsecutiveFailures = 2
@@ -129,6 +129,7 @@ type ControlToolAck struct {
 type sessionRuntime struct {
 	seenStepItemIDs         map[string]struct{}
 	seenCmdResultItemIDs    map[string]struct{}
+	seenCompactionItemIDs   map[string]struct{}
 	invocationsSinceHandoff int
 
 	lastFailedCmd       string
@@ -136,9 +137,11 @@ type sessionRuntime struct {
 	lastFailedExitCode  int32
 	lastStderrTail      string
 
-	softGateActive bool
-	softGateReason SoftGateReason
-	softGateNotice string
+	softGateActive           bool
+	softGateReason           SoftGateReason
+	softGateNotice           string
+	lastHandbackReason       SoftGateReason
+	lastDeliveredPlanRoleKey string
 
 	userQueuedDelta []string
 	recentCommands  []agentsvc.CommandSummary
@@ -153,6 +156,7 @@ type sessionRuntime struct {
 func (st *sessionRuntime) resetForPhaseTransition() {
 	st.seenStepItemIDs = nil
 	st.seenCmdResultItemIDs = nil
+	st.seenCompactionItemIDs = nil
 	st.invocationsSinceHandoff = 0
 	st.lastFailedCmd = ""
 	st.consecutiveFailures = 0
@@ -161,6 +165,7 @@ func (st *sessionRuntime) resetForPhaseTransition() {
 	st.softGateActive = false
 	st.softGateReason = SoftGateNone
 	st.softGateNotice = ""
+	st.lastDeliveredPlanRoleKey = ""
 	st.pendingSignal = ""
 	st.pendingPlan = ""
 	st.pendingReason = ""
@@ -352,6 +357,9 @@ func (m *Module) Enable(s *agentsvc.Session, plannerSlot, executorSlot string) e
 	}
 
 	m.ResetSessionState(s.ID)
+	m.mu.Lock()
+	_ = m.runtimeLocked(s.ID)
+	m.mu.Unlock()
 	if gw := m.gateway(); gw != nil {
 		gw.ClearToolGate(s.ID)
 		gw.NotifyToolsChanged(s.ID)
@@ -430,8 +438,9 @@ func (m *Module) ForceReview(s *agentsvc.Session) error {
 
 	phase := normalizePhase(s.Schedulers.Orchestrator.Phase)
 	if phase == PhaseExecute {
-		notice := fmt.Sprintf("%s User requested a planner review. Finish reporting completed steps, checks run, and remaining work, then call %s.", PlanReviewDueMarker, ToolEnterPlanMode)
+		notice := fmt.Sprintf("%s User requested a planner review. Call %s now with a concise status report as its reason (which plan steps are done, what verifications ran and what they showed, and what remains). Do not call any other tool first.", PlanReviewDueMarker, ToolEnterPlanMode)
 		m.engageSoftGate(s.ID, SoftGateForceReview, notice, "[plan review due] Manual review requested", "")
+		m.injectInternalSteer(s.ID, notice)
 		return nil
 	}
 
@@ -479,9 +488,9 @@ func (m *Module) NotifyUserInterjection(sessionID, text string) {
 
 	var notice string
 	if trimmed != "" {
-		notice = fmt.Sprintf("%s User sent a follow-up message mid-execution: %q. Finish reporting completed steps, checks run, and remaining work, then call %s so planner can incorporate the update.", PlanReviewDueMarker, trimmed, ToolEnterPlanMode)
+		notice = fmt.Sprintf("%s The user sent a message while you were working: %q. Every user message is handled by the planner, so do not answer or act on the message yourself. Do not call any other tool first; call %s now with a status report as its reason (which plan steps are done, what verifications ran and what they showed, and what remains).", PlanReviewDueMarker, trimmed, ToolEnterPlanMode)
 	} else {
-		notice = fmt.Sprintf("%s User sent a follow-up message mid-execution. Finish reporting completed steps, checks run, and remaining work, then call %s so planner can incorporate the update.", PlanReviewDueMarker, ToolEnterPlanMode)
+		notice = fmt.Sprintf("%s The user sent a message while you were working. Every user message is handled by the planner, so do not answer or act on the message yourself. Do not call any other tool first; call %s now with a status report as its reason (which plan steps are done, what verifications ran and what they showed, and what remains).", PlanReviewDueMarker, ToolEnterPlanMode)
 	}
 	m.engageSoftGate(sessionID, SoftGateUserInterjection, notice, "[plan review due] User follow-up received", "")
 }
@@ -503,6 +512,13 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 
 	orc := s.Schedulers.Orchestrator
 	phase := normalizePhase(orc.Phase)
+	// Crash/restart self-healing: if a user-initiated turn starts on a session recovered from disk
+	// (no live in-memory runtime state) whose persisted phase was left in execute/plan_review after
+	// an unexpected server restart, reset back to plan so the user speaks to planner (matching Antigravity).
+	if !plan.IsSchedulerTurn && !hasActiveGoal(s) && (phase == PhaseExecute || phase == PhasePlanReview) && !m.hasRuntimeState(s.ID) {
+		m.resetPhaseToPlan(s)
+		phase = PhasePlan
+	}
 	orc.Phase = phase
 
 	var slot string
@@ -525,10 +541,24 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 	switch phase {
 	case PhasePlan:
 		m.clearStaleExecutionSoftGate(s.ID)
-		plan.AppendContext = append(plan.AppendContext, formatPlannerInitialContextForSession(crossAgent))
+		threadID := strings.TrimSpace(s.ActiveNativeThreadID())
+		roleKey := fmt.Sprintf("%s|%t", threadID, crossAgent)
+		shouldInjectRole := true
+		m.mu.Lock()
+		st := m.runtimeLocked(s.ID)
+		if threadID != "" && st.lastDeliveredPlanRoleKey == roleKey {
+			shouldInjectRole = false
+		} else if threadID != "" {
+			st.lastDeliveredPlanRoleKey = roleKey
+		}
+		m.mu.Unlock()
+		if shouldInjectRole {
+			plan.AppendContext = append(plan.AppendContext, formatPlannerInitialContextForSession(crossAgent))
+		}
 	case PhasePlanReview:
 		m.clearStaleExecutionSoftGate(s.ID)
-		plan.AppendContext = append(plan.AppendContext, formatPlannerReviewContextForSession(crossAgent))
+		handbackReason := m.lastHandbackReasonFor(s.ID)
+		plan.AppendContext = append(plan.AppendContext, formatPlannerReviewContextForSession(crossAgent, handbackReason))
 	case PhaseExecute:
 		plan.AppendContext = append(plan.AppendContext, formatExecutorPlanContextForSession(orc.ActivePlan, hasActiveGoal(s), crossAgent))
 
@@ -539,6 +569,42 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 		}
 	}
 	return nil
+}
+
+func (m *Module) hasRuntimeState(sessionID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.sessions[sessionID]
+	return ok
+}
+
+func (m *Module) pendingTransitionSignal(sessionID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if st, ok := m.sessions[sessionID]; ok && st != nil {
+		return strings.TrimSpace(st.pendingSignal)
+	}
+	return ""
+}
+
+func (m *Module) lastHandbackReasonFor(sessionID string) SoftGateReason {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if st, ok := m.sessions[sessionID]; ok && st != nil {
+		return st.lastHandbackReason
+	}
+	return SoftGateNone
+}
+
+func (m *Module) injectInternalSteer(sessionID, notice string) {
+	if m.host == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(notice) == "" {
+		return
+	}
+	steerer, ok := m.host.(agentsvc.InternalSteerHost)
+	if !ok || steerer == nil {
+		return
+	}
+	_ = steerer.InjectInternalSteer(context.Background(), sessionID, notice)
 }
 
 func (m *Module) clearStaleExecutionSoftGate(sessionID string) {
@@ -570,6 +636,16 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentsvc.Session, req
 		return agentsvc.ApprovalDecision{Action: agentsvc.ApprovalPassThrough}, nil
 	}
 
+	// Once a phase handoff tool has been accepted in the current turn, refuse further tool approvals
+	// so the model finishes the closing window immediately instead of continuing work in the old role.
+	if pending := m.pendingTransitionSignal(s.ID); pending != "" {
+		return agentsvc.ApprovalDecision{
+			Action:    agentsvc.ApprovalDeny,
+			Reason:    fmt.Sprintf("Phase handoff already recorded (%s). Do not invoke more tools; finish this turn now to complete the handoff.", pending),
+			HandledBy: ModuleID,
+		}, nil
+	}
+
 	toolName := strings.TrimSpace(req.ToolName)
 	phase := normalizePhase(s.Schedulers.Orchestrator.Phase)
 
@@ -589,8 +665,15 @@ func (m *Module) OnApprovalRequest(ctx context.Context, s *agentsvc.Session, req
 		}, nil
 	}
 
-	// Soft-gate narrowing applies only during execute phase (so planner review is never blocked by stale execution gates).
+	// Plan and plan_review phases are read-only: refuse workspace-mutating approval requests.
 	if phase != PhaseExecute {
+		if req.Kind == agentsvc.PendingRequestFileChange || len(req.Changes) > 0 {
+			return agentsvc.ApprovalDecision{
+				Action:    agentsvc.ApprovalDeny,
+				Reason:    "Plan mode is read-only: finish the plan and call orc_exit_plan_mode before editing the workspace.",
+				HandledBy: ModuleID,
+			}, nil
+		}
 		return agentsvc.ApprovalDecision{Action: agentsvc.ApprovalPassThrough}, nil
 	}
 
@@ -641,7 +724,44 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 		return nil
 	}
 	orc := s.Schedulers.Orchestrator
-	if normalizePhase(orc.Phase) != PhaseExecute {
+	phase := normalizePhase(orc.Phase)
+
+	// Handle context compaction across any active Orchestrator phase:
+	// - Always clear cached plan-role delivery signature so the next plan turn re-anchors its role.
+	// - During execute (when not already soft-gated), only re-anchor the active <plan> via hidden
+	//   internal steer on engines where <plan> does not already survive compaction in thread-level
+	//   DeveloperInstructions (on Codex, ThreadStart/ThreadResume DeveloperInstructions persists across
+	//   compaction while older developer messages are dropped; injecting a role:user steer on every
+	//   compaction accumulates permanently in Codex replacement_history).
+	if step.Kind == agentsvc.StepKindCompaction {
+		var reanchorNotice string
+		isCodexExec := m.isCodexExecutorProfile(*s, orc)
+		m.mu.Lock()
+		st := m.runtimeLocked(s.ID)
+		st.lastDeliveredPlanRoleKey = ""
+		alreadySeen := false
+		if cid := strings.TrimSpace(step.ItemID); cid != "" {
+			if st.seenCompactionItemIDs == nil {
+				st.seenCompactionItemIDs = make(map[string]struct{})
+			}
+			if _, exists := st.seenCompactionItemIDs[cid]; exists {
+				alreadySeen = true
+			} else {
+				st.seenCompactionItemIDs[cid] = struct{}{}
+			}
+		}
+		if !alreadySeen && !isCodexExec && phase == PhaseExecute && !st.softGateActive && strings.TrimSpace(orc.ActivePlan) != "" {
+			reanchorNotice = "Context was compacted during execution. Continue carrying out the active plan below without re-planning it:\n<plan>\n" +
+				strings.TrimSpace(orc.ActivePlan) + "\n</plan>\n" + PlanNonEscalationNotice
+		}
+		m.mu.Unlock()
+		if reanchorNotice != "" {
+			m.injectInternalSteer(s.ID, reanchorNotice)
+		}
+		return nil
+	}
+
+	if phase != PhaseExecute {
 		return nil
 	}
 
@@ -732,6 +852,9 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 						st.lastStderrTail = ""
 						updatedFailures = 0
 					}
+				} else if exitCode == 1 && isReadOnlyNonMatchProbeCommand(normCmd) {
+					// Exit code 1 from search/diff probes (rg, grep, diff, cmp) means "no match" or
+					// "files differ", not a build/test failure; do not count toward 2-failure handback.
 				} else {
 					if normCmd == st.lastFailedCmd {
 						st.consecutiveFailures++
@@ -768,7 +891,7 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 	newInvocationsCount = st.invocationsSinceHandoff
 	if m.reviewCadence > 0 && newInvocationsCount >= m.reviewCadence && !st.softGateActive {
 		cadenceNotice = fmt.Sprintf(
-			"%s Reached review cadence (%d/%d invocations since handoff). Finish reporting completed steps, checks run, and remaining work, then call %s.",
+			"%s %d invocations of the executor have run since the plan was handed off (cadence: %d), and the planner reviews execution on that cadence. Call %s now, with a status report as its reason: which plan steps are done, what verifications ran and what they showed, any repeated failures, any work outside the plan, and what remains. Do not call any other tool first.",
 			PlanReviewDueMarker,
 			newInvocationsCount,
 			m.reviewCadence,
@@ -821,6 +944,7 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 				CreatedAtMs:  m.now().UnixMilli(),
 			})
 		}
+		m.injectInternalSteer(s.ID, twoFailureNotice)
 	} else if triggerCadence {
 		if gw := m.gateway(); gw != nil {
 			gw.GateToolsUntil(s.ID, []string{ToolEnterPlanMode})
@@ -841,6 +965,7 @@ func (m *Module) OnStepObserved(ctx context.Context, s *agentsvc.Session, step a
 				CreatedAtMs:  m.now().UnixMilli(),
 			})
 		}
+		m.injectInternalSteer(s.ID, cadenceNotice)
 	}
 
 	return nil
@@ -866,6 +991,7 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 	pendingReason := st.pendingReason
 	pendingHandoff := st.pendingHandoff
 	softGated := st.softGateActive
+	softGateReason := st.softGateReason
 	softGateNotice := st.softGateNotice
 	st.pendingSignal = ""
 	st.pendingPlan = ""
@@ -874,6 +1000,14 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 	m.mu.Unlock()
 
 	if strings.EqualFold(strings.TrimSpace(outcome.Status), "interrupted") {
+		if (phase == PhaseExecute || phase == PhasePlanReview) && !hasActiveGoal(s) {
+			m.resetPhaseToPlan(s)
+		} else if pendingSignal != "" {
+			if gw := m.gateway(); gw != nil {
+				gw.ClearToolGate(s.ID)
+				gw.NotifyToolsChanged(s.ID)
+			}
+		}
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
 	}
 
@@ -897,7 +1031,7 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 			reason = "execution review requested"
 		}
 		handoffBrief := extractHandoffText(outcome.ControlPayload, pendingHandoff)
-		return m.transitionToPlanReview(s, reason, handoffBrief, outcome)
+		return m.transitionToPlanReview(s, reason, handoffBrief, softGateReason, outcome)
 
 	case phase == PhaseExecute && softGated && !strings.EqualFold(strings.TrimSpace(outcome.Status), "failed"):
 		// Soft gate was active (2-failure rule, cadence, user interjection, or ForceReview) and the turn settled:
@@ -906,34 +1040,45 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 		if llmReason == "" {
 			llmReason = fmt.Sprintf("%s Handing back to planner for review.", PlanReviewDueMarker)
 		}
-		return m.transitionToPlanReviewWithDisplay(s, llmReason, "", "", outcome)
+		return m.transitionToPlanReviewWithDisplay(s, llmReason, "", "", softGateReason, outcome)
 
 	default:
-		// If solo Orchestrator (no active Goal) finished an execute turn cleanly without orc_enter_plan_mode
-		// or a soft gate, reset phase back to plan so the user's next task starts cleanly with planner.
-		if phase == PhaseExecute && strings.EqualFold(strings.TrimSpace(outcome.Status), "completed") && !hasActiveGoal(s) {
-			s.Schedulers.Orchestrator.Phase = PhasePlan
-			s.Schedulers.Orchestrator.InvocationsSinceHandoff = 0
-			s.Schedulers.Orchestrator.ConsecutiveCmdFailures = 0
-			if m.host != nil {
-				_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
-					if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled {
-						cur.Schedulers.Orchestrator.Phase = PhasePlan
-						cur.Schedulers.Orchestrator.InvocationsSinceHandoff = 0
-						cur.Schedulers.Orchestrator.ConsecutiveCmdFailures = 0
-					}
-				})
-			}
-			m.mu.Lock()
-			m.runtimeLocked(s.ID).resetForPhaseTransition()
-			m.mu.Unlock()
-			if gw := m.gateway(); gw != nil {
-				gw.ClearToolGate(s.ID)
-				gw.NotifyToolsChanged(s.ID)
-			}
+		// Reset phase back to plan when solo Orchestrator (no active Goal) settles without a phase handoff:
+		// - execute finished (completed or failed) without orc_enter_plan_mode or soft gate; or
+		// - plan_review finished (completed or failed) without calling orc_exit_plan_mode.
+		status := strings.ToLower(strings.TrimSpace(outcome.Status))
+		if (phase == PhaseExecute || phase == PhasePlanReview) && (status == "completed" || status == "failed") && !hasActiveGoal(s) {
+			m.resetPhaseToPlan(s)
 		}
 		// Pure Q&A in plan/plan_review (or normal execute settle without enter_plan_mode): let rest with 0 extra switches.
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
+	}
+}
+
+func (m *Module) resetPhaseToPlan(s *agentsvc.Session) {
+	if s == nil || s.Schedulers.Orchestrator == nil {
+		return
+	}
+	s.Schedulers.Orchestrator.Phase = PhasePlan
+	s.Schedulers.Orchestrator.InvocationsSinceHandoff = 0
+	s.Schedulers.Orchestrator.ConsecutiveCmdFailures = 0
+	if m.host != nil {
+		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+			if cur.Schedulers.Orchestrator != nil && cur.Schedulers.Orchestrator.Enabled {
+				cur.Schedulers.Orchestrator.Phase = PhasePlan
+				cur.Schedulers.Orchestrator.InvocationsSinceHandoff = 0
+				cur.Schedulers.Orchestrator.ConsecutiveCmdFailures = 0
+			}
+		})
+	}
+	m.mu.Lock()
+	rt := m.runtimeLocked(s.ID)
+	rt.resetForPhaseTransition()
+	rt.lastHandbackReason = SoftGateNone
+	m.mu.Unlock()
+	if gw := m.gateway(); gw != nil {
+		gw.ClearToolGate(s.ID)
+		gw.NotifyToolsChanged(s.ID)
 	}
 }
 
@@ -978,11 +1123,17 @@ func (m *Module) HandleExitPlanMode(ctx context.Context, callerSessionID string,
 	st.pendingHandoff = strings.TrimSpace(args.Handoff)
 	m.mu.Unlock()
 
+	// Tighten closing window: block additional control tool calls until OnTurnSettled transitions phase.
+	if gw := m.gateway(); gw != nil {
+		gw.GateToolsUntil(callerSessionID, nil)
+		gw.NotifyToolsChanged(callerSessionID)
+	}
+
 	return json.Marshal(ControlToolAck{
 		Accepted:  true,
 		FromPhase: fromPhase,
 		NextPhase: PhaseExecute,
-		Message:   "Plan recorded. Finish this turn now to hand off execution to executor.",
+		Message:   "Plan recorded. Do not call any more tools; finish this turn now to hand off execution to executor.",
 	})
 }
 
@@ -1023,11 +1174,17 @@ func (m *Module) HandleEnterPlanMode(ctx context.Context, callerSessionID string
 	st.pendingHandoff = strings.TrimSpace(args.Handoff)
 	m.mu.Unlock()
 
+	// Tighten closing window: block additional control tool calls until OnTurnSettled transitions phase.
+	if gw := m.gateway(); gw != nil {
+		gw.GateToolsUntil(callerSessionID, nil)
+		gw.NotifyToolsChanged(callerSessionID)
+	}
+
 	return json.Marshal(ControlToolAck{
 		Accepted:  true,
 		FromPhase: PhaseExecute,
 		NextPhase: PhasePlanReview,
-		Message:   "Handback recorded. Finish this turn now to transfer review to planner.",
+		Message:   "Handback recorded. Do not call any more tools; finish this turn now to transfer review to planner.",
 	})
 }
 
@@ -1062,6 +1219,7 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, h
 	st.recentCommands = nil
 	st.touchedFiles = nil
 	st.resetForPhaseTransition()
+	st.lastHandbackReason = SoftGateNone
 	m.mu.Unlock()
 
 	if gw := m.gateway(); gw != nil {
@@ -1108,10 +1266,9 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, h
 	}
 
 	goalActive := hasActiveGoal(s)
-	crossAgent := m.isCrossAgentSlotPair(*s, orc)
-	nextPrompt := "Execute the approved plan and verify your changes. Only call orc_enter_plan_mode if blocked, if scope or architecture must change, or after two consecutive failures of the same verification command; when all steps and targeted checks pass, finish and report directly."
+	nextPrompt := "Execute the approved plan and verify your changes."
 	if goalActive {
-		nextPrompt = "Execute the approved plan and verify your changes. Hand back to planner via orc_enter_plan_mode when complete (so planner can verify and call goal_complete), when blocked, or after two consecutive failures of the same verification command."
+		nextPrompt = "Execute the approved plan, verify your changes, and hand back via orc_enter_plan_mode when complete."
 	}
 
 	return agentsvc.SettledAction{
@@ -1120,20 +1277,19 @@ func (m *Module) transitionToExecute(s *agentsvc.Session, fromPhase, planText, h
 		NextPrompt:      nextPrompt,
 		ProfileOverride: &cp,
 		Handoff:         &handoff,
-		AppendContext:   []string{formatExecutorPlanContextForSession(planText, goalActive, crossAgent)},
 		TimelineEvent:   &ev,
 	}, nil
 }
 
-func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason, handoffBrief string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) transitionToPlanReview(s *agentsvc.Session, reason, handoffBrief string, handbackReason SoftGateReason, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	displayDetail := summarizeText(reason, 200)
 	if isInternalOrchestratorMarkerText(displayDetail) {
 		displayDetail = ""
 	}
-	return m.transitionToPlanReviewWithDisplay(s, reason, displayDetail, handoffBrief, outcome)
+	return m.transitionToPlanReviewWithDisplay(s, reason, displayDetail, handoffBrief, handbackReason, outcome)
 }
 
-func (m *Module) transitionToPlanReviewWithDisplay(s *agentsvc.Session, reason, displayDetail, handoffBrief string, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
+func (m *Module) transitionToPlanReviewWithDisplay(s *agentsvc.Session, reason, displayDetail, handoffBrief string, handbackReason SoftGateReason, outcome agentsvc.TurnOutcome) (agentsvc.SettledAction, error) {
 	orc := s.Schedulers.Orchestrator
 	plannerSlot := slotOrDefault(orc.PlannerSlot, agentsvc.ProfileSlotPlanner)
 	execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
@@ -1164,6 +1320,7 @@ func (m *Module) transitionToPlanReviewWithDisplay(s *agentsvc.Session, reason, 
 	st.recentCommands = nil
 	st.touchedFiles = nil
 	st.resetForPhaseTransition()
+	st.lastHandbackReason = handbackReason
 	m.mu.Unlock()
 
 	if gw := m.gateway(); gw != nil {
@@ -1209,12 +1366,24 @@ func (m *Module) transitionToPlanReviewWithDisplay(s *agentsvc.Session, reason, 
 		m.host.EmitSchedulerEvent(s.ID, ev)
 	}
 
+	crossAgent := m.isCrossAgentSlotPair(*s, orc)
+	reviewCtx := buildPlanReviewPrompt(reason, queuedDelta, handbackReason, crossAgent)
+	reviewTrigger := "[plan review] Review the executor report."
+	if len(queuedDelta) > 0 {
+		var b strings.Builder
+		b.WriteString("[plan review] User message(s) received during execution:")
+		for _, msg := range queuedDelta {
+			fmt.Fprintf(&b, "\n- %s", msg)
+		}
+		reviewTrigger = b.String()
+	}
 	return agentsvc.SettledAction{
 		Kind:            agentsvc.SettledContinueTurn,
 		Tier:            agentsvc.TierIntraTurnPhase,
-		NextPrompt:      buildPlanReviewPrompt(reason, queuedDelta),
+		NextPrompt:      reviewTrigger,
 		ProfileOverride: &cp,
 		Handoff:         &handoff,
+		AppendContext:   []string{reviewCtx},
 		TimelineEvent:   &ev,
 	}, nil
 }
@@ -1353,6 +1522,42 @@ func normalizeCommand(cmd string) string {
 	return strings.Join(fields, " ")
 }
 
+// isReadOnlyNonMatchProbeCommand reports whether the effective tail command of a shell invocation
+// uses exit code 1 to signal a normal non-match/difference rather than a fatal error (e.g. rg, grep, diff, cmp).
+func isReadOnlyNonMatchProbeCommand(normCmd string) bool {
+	if normCmd == "" {
+		return false
+	}
+	// Take the last pipeline / chain segment (after |, &&, ||, ;) because its exit code dominates.
+	seg := normCmd
+	for _, sep := range []string{"|", "&&", "||", ";"} {
+		if idx := strings.LastIndex(seg, sep); idx >= 0 {
+			seg = seg[idx+len(sep):]
+		}
+	}
+	fields := strings.Fields(strings.TrimSpace(seg))
+	for _, tok := range fields {
+		// Skip leading env assignments (FOO=bar) or env/command wrappers.
+		if strings.Contains(tok, "=") && !strings.HasPrefix(tok, "-") {
+			continue
+		}
+		base := tok
+		if slash := strings.LastIndex(base, "/"); slash >= 0 {
+			base = base[slash+1:]
+		}
+		if base == "env" || base == "command" {
+			continue
+		}
+		switch base {
+		case "rg", "grep", "egrep", "fgrep", "diff", "cmp":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
@@ -1437,6 +1642,18 @@ func extractHandoffText(payload json.RawMessage, fallback string) string {
 	return strings.TrimSpace(fallback)
 }
 
+func (m *Module) isCodexExecutorProfile(s agentsvc.Session, orc *agentsvc.OrchestratorState) bool {
+	if orc != nil {
+		execSlot := slotOrDefault(orc.ExecutorSlot, agentsvc.ProfileSlotExecutor)
+		if execProf, err := m.resolveProfile(execSlot, s); err == nil {
+			if drv := strings.ToLower(strings.TrimSpace(execProf.Driver)); drv != "" {
+				return drv == agentsvc.DriverCodex
+			}
+		}
+	}
+	return s.EffectiveEngine() == agentsvc.EngineCodex
+}
+
 func (m *Module) isCrossAgentSlotPair(s agentsvc.Session, orc *agentsvc.OrchestratorState) bool {
 	if orc == nil {
 		return false
@@ -1458,10 +1675,10 @@ func formatPlannerInitialContext() string {
 func formatPlannerInitialContextForSession(crossAgent bool) string {
 	var b strings.Builder
 	b.WriteString("<orchestrator_role phase=\"plan\">\n")
-	b.WriteString("You are acting as planner.\n")
-	b.WriteString("- If the user asks a pure question or discussion that needs no workspace changes, answer directly without calling orc_exit_plan_mode.\n")
-	b.WriteString("- For a clear, well-scoped task, write a concise plan and call orc_exit_plan_mode({plan}).\n")
-	b.WriteString("- For a complex task, inspect read-only first, finalize the design, and call orc_exit_plan_mode({plan}) to hand off implementation to executor.\n")
+	b.WriteString("Plan mode is on: this turn runs on the planner (read-only). Editing tools are refused until orc_exit_plan_mode is called.\n")
+	b.WriteString("- If the user asks a question, raises a design concern, or wants to discuss options before changing code, answer directly and stop without calling orc_exit_plan_mode. This overrides any default instruction to keep going until a prior task is complete.\n")
+	b.WriteString("- For a clear, well-scoped task ready to implement, write a concise plan and call orc_exit_plan_mode({plan}) to hand off execution to the executor.\n")
+	b.WriteString("- For a complex task, inspect read-only first, align on the design, and call orc_exit_plan_mode({plan}) when ready to implement. Do not carry out the plan yourself; that is the executor's job.\n")
 	if crossAgent {
 		b.WriteString("- Cross-agent handoff is active (executor runs in a separate agent session with no shared conversation memory): populate `handoff` in orc_exit_plan_mode({plan, handoff}) with a concise 10-20 line structured brief (Goal, Key Decisions & Constraints, Target Files & Key Symbols, Verification Commands, Risks) so the executor starts immediately without re-reading the codebase.\n")
 	}
@@ -1470,15 +1687,30 @@ func formatPlannerInitialContextForSession(crossAgent bool) string {
 }
 
 func formatPlannerReviewContext() string {
-	return formatPlannerReviewContextForSession(false)
+	return formatPlannerReviewContextForSession(false, SoftGateNone)
 }
 
-func formatPlannerReviewContextForSession(crossAgent bool) string {
+func formatPlannerReviewContextForSession(crossAgent bool, handbackReason SoftGateReason) string {
 	var b strings.Builder
 	b.WriteString("<orchestrator_role phase=\"plan_review\">\n")
-	b.WriteString("You are acting as planner reviewing executor handback.\n")
-	b.WriteString("Inspect the attached unified diff, recent command outputs, and any queued user follow-ups.\n")
-	b.WriteString("Either conclude and reply directly to the user (calling goal_complete if an active goal is verified), or write a revised plan and call orc_exit_plan_mode({plan}) for the next execution wave.\n")
+	b.WriteString("[plan review] Plan mode is on: this turn runs on the planner (read-only). Editing tools are refused until orc_exit_plan_mode is called.\n")
+	if crossAgent {
+		b.WriteString("Review the execution so far against the plan using the attached handoff bundle (unified diff, recent command outputs, and any user follow-ups); read files or run read-only observing commands if you need to check.\n")
+	} else {
+		b.WriteString("Review the execution so far against the plan (and against the user's new message, if there is one): read files or run read-only observing commands if you need to check.\n")
+	}
+	if handbackReason == SoftGateUserInterjection {
+		b.WriteString("This handback was triggered because the user sent a message mid-execution. Prioritize conversing with the user:\n")
+		b.WriteString("- User asked a question, challenged a design choice, requested an explanation, or did NOT explicitly ask to resume execution right away: answer the user directly and STOP without calling orc_exit_plan_mode so the user can reply and continue discussing with you. Even if the prior plan is incomplete, stopping for user dialogue takes priority over any default instruction not to stop early.\n")
+		b.WriteString("- User explicitly instructed concrete changes and asked to continue implementing now: hand back with orc_exit_plan_mode({plan}) containing the updated remaining steps (including anything to undo).\n")
+		b.WriteString("- The task is complete and verified (call goal_complete if an active goal is verified), or the user asked to stop: report to the user and stop.\n")
+	} else {
+		b.WriteString("Then do exactly one of:\n")
+		b.WriteString("- Execution is on track and no user decision is needed: hand back with orc_exit_plan_mode({plan}) and the remaining steps (it can be short), noting what is already done so the executor picks up where it left off.\n")
+		b.WriteString("- Execution has drifted or the plan was wrong: hand back with orc_exit_plan_mode({plan}) and a revised plan that says what to undo, what to do instead, and how to verify it.\n")
+		b.WriteString("- The user sent a question/discussion topic, a product/design decision needs user confirmation, the task is complete and verified (calling goal_complete if an active goal is verified), or the user asked to stop: reply directly to the user and STOP without calling orc_exit_plan_mode.\n")
+	}
+	b.WriteString("Do not carry out the plan yourself; that is the executor's job.\n")
 	if crossAgent {
 		b.WriteString("If starting a next execution wave, populate `handoff` in orc_exit_plan_mode({plan, handoff}) with a concise 10-20 line working-set brief for the separate executor agent.\n")
 	}
@@ -1496,6 +1728,7 @@ func formatExecutorPlanContext(activePlan string) string {
 
 func formatExecutorPlanContextForSession(activePlan string, goalActive, crossAgent bool) string {
 	var b strings.Builder
+	b.WriteString("Plan mode is off: this turn runs on the executor. Carry out the plan below now, without re-planning it. Hand back with orc_enter_plan_mode as soon as a step fails twice, the plan assumed something that is not so, or you would have to decide something the plan did not — do not improvise past the plan.\n")
 	b.WriteString("<plan>\n")
 	b.WriteString(strings.TrimSpace(activePlan))
 	b.WriteString("\n</plan>\n")
@@ -1514,15 +1747,36 @@ func formatExecutorPlanContextForSession(activePlan string, goalActive, crossAge
 	return b.String()
 }
 
-func buildPlanReviewPrompt(reason string, userQueuedDelta []string) string {
+func buildPlanReviewPrompt(reason string, userQueuedDelta []string, handbackReason SoftGateReason, crossAgent bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Executor handed back for planner review. Reason: %s", strings.TrimSpace(reason))
+	b.WriteString("[plan review] The executor handed back with the report below")
+	switch handbackReason {
+	case SoftGateUserInterjection:
+		b.WriteString(" because the user sent a message while it was working.")
+	case SoftGateTwoFailures:
+		b.WriteString(" because a verification command failed twice consecutively.")
+	case SoftGateCadence:
+		b.WriteString(" because a scheduled cadence review came due.")
+	case SoftGateForceReview:
+		b.WriteString(" because the user requested a planner review.")
+	default:
+		b.WriteString(" because it needed a decision or review.")
+	}
+	b.WriteString("\n\nReport from the executor:\n<report>\n")
+	b.WriteString(strings.TrimSpace(reason))
+	b.WriteString("\n</report>")
 	if len(userQueuedDelta) > 0 {
-		b.WriteString("\nQueued user follow-ups received during execution:")
+		b.WriteString("\n\nUser message(s) received during execution:")
 		for _, msg := range userQueuedDelta {
 			fmt.Fprintf(&b, "\n- %s", msg)
 		}
 	}
-	b.WriteString("\nReview the unified diff and recent command outputs, then either conclude or call orc_exit_plan_mode({plan}) for the next wave.")
+	if handbackReason == SoftGateUserInterjection {
+		b.WriteString("\n\nAddress the user's message directly. If the user is asking a question, discussing design, or has not explicitly asked to resume implementation now, reply directly and STOP without calling orc_exit_plan_mode so the user can continue talking with you. Only call orc_exit_plan_mode({plan}) if the user explicitly asked to continue implementing immediately.")
+	} else if crossAgent {
+		b.WriteString("\n\nReview the attached handoff bundle and report, then either hand back with orc_exit_plan_mode({plan}) (remaining steps or revised plan with what to undo) or reply directly to the user and stop.")
+	} else {
+		b.WriteString("\n\nReview the report (read files or run read-only observing commands if needed), then either hand back with orc_exit_plan_mode({plan}) (remaining steps or revised plan with what to undo) or reply directly to the user and stop.")
+	}
 	return b.String()
 }

@@ -13,35 +13,29 @@ import (
 	"time"
 )
 
-// Kind identifies whether a configured relay URL targets a Kong self-hosted relay
-// (`kong relay serve`) or a standard RFC 5766 TURN server.
+// Kind identifies a configured self-hosted Kong relay (`kong relay serve`).
 type Kind string
 
 const (
 	KindNone      Kind = ""
 	KindKongRelay Kind = "kong-relay"
-	KindTURN      Kind = "turn"
 )
 
-// Config holds parsed coordinates and credentials for an optional relay server.
+// Config holds parsed coordinates and credentials for an optional self-hosted Kong relay server.
 type Config struct {
 	Kind           Kind
 	RawURL         string
 	Host           string // host:port
 	Hostname       string
 	Token          string // kong-relay bearer secret
-	Username       string // TURN username
-	Password       string // TURN password
 	TLSFingerprint string // optional sha256:<64-hex> for self-signed kong-relay TLS
 	UseTLS         bool
 }
 
-// ParseURL parses an optional user-configured relay URL:
+// ParseURL parses an optional user-configured Kong relay URL:
 //   - kong-relay://<token>@<host>:<port>[?fp=sha256:...&insecure=1]
 //   - https://<token>@<host>:<port>[?fp=sha256:...]
 //   - http://<token>@<host>:<port>
-//   - turn://<user>:<pass>@<host>:<port>
-//   - turns://<user>:<pass>@<host>:<port>
 func ParseURL(raw string) (Config, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -97,33 +91,8 @@ func ParseURL(raw string) (Config, error) {
 			UseTLS:         useTLS,
 		}, nil
 
-	case "turn", "turns":
-		useTLS := scheme == "turns"
-		hostPort := u.Host
-		if _, _, sErr := net.SplitHostPort(hostPort); sErr != nil {
-			if useTLS {
-				hostPort = net.JoinHostPort(u.Hostname(), "5349")
-			} else {
-				hostPort = net.JoinHostPort(u.Hostname(), "3478")
-			}
-		}
-		var user, pass string
-		if u.User != nil {
-			user = u.User.Username()
-			pass, _ = u.User.Password()
-		}
-		return Config{
-			Kind:     KindTURN,
-			RawURL:   s,
-			Host:     hostPort,
-			Hostname: u.Hostname(),
-			Username: user,
-			Password: pass,
-			UseTLS:   useTLS,
-		}, nil
-
 	default:
-		return Config{}, fmt.Errorf("unsupported relay URL scheme %q", u.Scheme)
+		return Config{}, fmt.Errorf("unsupported relay URL scheme %q (expected kong-relay, https, or http)", u.Scheme)
 	}
 }
 

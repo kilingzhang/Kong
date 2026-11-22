@@ -19,12 +19,29 @@ type pendingPerformEntry struct {
 	ch     chan ClientReplyInput
 }
 
+// stopBlockedLocked reports why server.stop must be refused unless the caller
+// already confirmed the interruption. The hostcap check is re-read here, after
+// the caller's first probe, so a share that started in between still wins.
+func (s *Server) stopBlockedLocked(force bool) *APIError {
+	if force {
+		return nil
+	}
+	if turns := s.activeTurnCountLocked(); turns > 0 {
+		return NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("server has %d active turn(s); stopping requires confirmation (force)", turns))
+	}
+	if streams, leases := s.hostcap.Busy(); streams > 0 || leases > 0 {
+		return NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("server is sharing the desktop (%d screen session(s), %d control lease(s)); stopping requires confirmation (force)", streams, leases))
+	}
+	return nil
+}
+
 func (s *Server) statusLocked(caller *Principal) ServerStatus {
 	var youCopy *Principal
 	if caller != nil {
 		cp := *caller
 		youCopy = &cp
 	}
+	viewers, leases := s.hostcap.Busy()
 	return ServerStatus{
 		APIRevision:     CurrentAPIRevision,
 		HostID:          s.hostID,
@@ -54,6 +71,8 @@ func (s *Server) statusLocked(caller *Principal) ServerStatus {
 		StateRevision: s.stateRev,
 		ServerDomain:  ServerDomainID(),
 		ActiveTurns:   s.activeTurnCountLocked(),
+		ScreenViewers: viewers,
+		ControlLeases: leases,
 	}
 }
 
@@ -87,6 +106,11 @@ func (s *Server) clientSummaryLocked(cl *clientState) ClientSummary {
 }
 
 func (s *Server) broadcastAllLocked(evType string, payload any) {
+	if evType == "network_changed" || evType == "server_settings_changed" {
+		if s.meshRegistrar != nil {
+			s.meshRegistrar.wakeNow()
+		}
+	}
 	raw, _ := json.Marshal(payload)
 	for _, cl := range s.clients {
 		if cl.ActiveConn != nil {
@@ -200,9 +224,9 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 			_ = json.Unmarshal(payload, &in)
 		}
 		s.mu.Lock()
-		if turns := s.activeTurnCountLocked(); turns > 0 && !in.Force {
+		if apiErr := s.stopBlockedLocked(in.Force); apiErr != nil {
 			s.mu.Unlock()
-			return nil, NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("server has %d active turn(s); stopping requires confirmation (force)", turns))
+			return nil, apiErr
 		}
 		if in.IfIdle {
 			callerID := ""
@@ -395,6 +419,9 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 	if strings.HasPrefix(method, "antigravity.") {
 		return s.dispatchAntigravityMethod(ctx, cc, method, payload)
 	}
+	if strings.HasPrefix(method, "claude.") {
+		return s.dispatchClaudeMethod(ctx, cc, method, payload)
+	}
 	if strings.HasPrefix(method, "cli.runtime.") || strings.HasPrefix(method, "kong.cli.") {
 		return s.dispatchCLIRuntimeMethod(ctx, cc, method, payload)
 	}
@@ -574,13 +601,24 @@ func (s *Server) handleClientPerform(ctx context.Context, cc *controlConn, p Pri
 	if in.ClientID != "" {
 		target = s.clients[in.ClientID]
 	} else {
+		// Prefer a local desktop app connected over the unix control socket
+		// so local actions (such as relaunch_app during updates) never get
+		// routed to a remote/LAN/Tailscale/iOS client.
 		for _, cl := range s.clients {
-			if cl.ActiveConn != nil && cl.Info != nil && cl.Info.Kind == "app" {
+			if cl.ActiveConn != nil && cl.Info != nil && cl.Info.Kind == "app" && cl.Principal.Transport == "unix" {
 				target = cl
 				break
 			}
 		}
-		if target == nil {
+		if target == nil && in.Action != "relaunch_app" {
+			for _, cl := range s.clients {
+				if cl.ActiveConn != nil && cl.Info != nil && cl.Info.Kind == "app" {
+					target = cl
+					break
+				}
+			}
+		}
+		if target == nil && in.Action != "relaunch_app" {
 			for _, cl := range s.clients {
 				if cl.ActiveConn != nil {
 					target = cl

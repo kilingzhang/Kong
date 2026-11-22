@@ -611,7 +611,7 @@ func TestCodexBinarySettingsRenderArtifacts(t *testing.T) {
 	a := newApp()
 	a.agent.localSvc = &agentsvc.Service{}
 	a.prefs.Interface.Language = "zh-Hans"
-	a.settings.navigate(5) // integrations
+	a.settings.navigate(settingsCategoryIndex("integrations"))
 	a.applyCodexBinaryState(agentsvc.CodexBinaryState{
 		Driver:            agentsvc.EngineCodex,
 		Installed:         true,
@@ -894,20 +894,22 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	drain()
 	tt.Frame()
 
-	// 1. Primary CLIs (Codex, Claude, Antigravity, Pi, OpenCode) + Kong CLI + "Show more CLIs (1)" are shown; uninstalled Grok stays collapsed.
+	// 1. Primary CLIs (Codex, Claude, Antigravity) + Kong CLI + "Show more CLIs (3)" are shown; uninstalled Pi, OpenCode, and Grok stay collapsed.
 	for _, want := range []string{
 		"Command-Line Tool", "Kong CLI", "Install",
-		"CLI Runtimes", "Codex CLI", "Claude Code", "Antigravity CLI", "Pi", "OpenCode",
-		"Install Claude Code", "Install Pi", "Install OpenCode", "Show more CLIs (1)",
+		"CLI Runtimes", "Codex CLI", "Claude Code", "Antigravity CLI",
+		"Install Claude Code", "Show more CLIs (3)",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing expected initial text %q", want)
 		}
 	}
-	if tt.HasText("Grok CLI") || tt.HasText("Install Grok") {
-		t.Fatal("expected uninstalled secondary CLI (Grok) to stay collapsed initially")
+	for _, hidden := range []string{"Pi", "OpenCode", "Grok CLI", "Install Pi", "Install OpenCode", "Install Grok"} {
+		if tt.HasText(hidden) {
+			t.Fatalf("expected uninstalled optional CLI text %q to stay collapsed initially", hidden)
+		}
 	}
-	assertVerticalOrder("Codex CLI", "Claude Code", "Antigravity CLI", "Pi", "OpenCode")
+	assertVerticalOrder("Codex CLI", "Claude Code", "Antigravity CLI")
 
 	// 2. Install Kong CLI -> Add to PATH -> verify ~/.zshrc updated.
 	click(t, tt, "Install")
@@ -919,15 +921,11 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 		return tt.HasText("added to ~/.zshrc") && !tt.HasText("Add to PATH")
 	})
 
-	// 3. Install always-visible Pi, expand "Show more CLIs (1)" to verify Grok order & collapse, then install Grok -> stays visible.
-	click(t, tt, "Install Pi")
-	pumpUntil(5*time.Second, func() bool {
-		return tt.HasText("v0.52.0 · Ready")
-	})
-	click(t, tt, "Show more CLIs (1)")
+	// 3. Expand "Show more CLIs (3)" to verify Pi/OpenCode/Grok order & collapse; installing Pi/Grok keeps them visible when collapsed.
+	click(t, tt, "Show more CLIs (3)")
 	drain()
 	tt.Frame()
-	for _, want := range []string{"Grok CLI", "Install Grok", "Hide uninstalled optional CLIs"} {
+	for _, want := range []string{"Pi", "OpenCode", "Grok CLI", "Install Pi", "Install OpenCode", "Install Grok", "Hide uninstalled optional CLIs"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing expanded optional CLI text %q", want)
 		}
@@ -937,20 +935,46 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	click(t, tt, "Hide uninstalled optional CLIs")
 	drain()
 	tt.Frame()
-	if tt.HasText("Grok CLI") || !tt.HasText("Show more CLIs (1)") {
-		t.Fatal("expected uninstalled Grok CLI to collapse again behind Show more CLIs (1)")
+	for _, hidden := range []string{"Pi", "OpenCode", "Grok CLI", "Install Pi", "Install OpenCode", "Install Grok"} {
+		if tt.HasText(hidden) {
+			t.Fatalf("expected %q to collapse again behind Show more CLIs (3)", hidden)
+		}
+	}
+	if !tt.HasText("Show more CLIs (3)") {
+		t.Fatal("expected Show more CLIs (3) after collapsing uninstalled optional CLIs")
 	}
 
-	click(t, tt, "Show more CLIs (1)")
+	click(t, tt, "Show more CLIs (3)")
+	drain()
+	tt.Frame()
+	click(t, tt, "Install Pi")
+	pumpUntil(5*time.Second, func() bool {
+		return tt.HasText("v0.52.0 · Ready")
+	})
+	click(t, tt, "Hide uninstalled optional CLIs")
+	drain()
+	tt.Frame()
+	if !tt.HasText("Pi") || !tt.HasText("v0.52.0 · Ready") || tt.HasText("OpenCode") || tt.HasText("Grok CLI") || !tt.HasText("Show more CLIs (2)") {
+		t.Fatal("expected installed Pi to auto-show while uninstalled OpenCode and Grok collapse behind Show more CLIs (2)")
+	}
+
+	click(t, tt, "Show more CLIs (2)")
 	drain()
 	tt.Frame()
 	click(t, tt, "Install Grok")
 	pumpUntil(5*time.Second, func() bool {
 		return tt.HasText("v0.2.1 · Ready")
 	})
-	if !tt.HasText("Grok CLI") || tt.HasText("Hide uninstalled optional CLIs") || tt.HasText("Show more CLIs") {
-		t.Fatal("expected installed Grok CLI to remain visible with no optional CLI toggle left")
+	click(t, tt, "Hide uninstalled optional CLIs")
+	drain()
+	tt.Frame()
+	if !tt.HasText("Pi") || !tt.HasText("Grok CLI") || tt.HasText("OpenCode") || !tt.HasText("Show more CLIs (1)") {
+		t.Fatal("expected installed Pi and Grok CLI to auto-show while uninstalled OpenCode collapses behind Show more CLIs (1)")
 	}
+
+	click(t, tt, "Show more CLIs (1)")
+	drain()
+	tt.Frame()
 
 	// 4. Uninstall an installed external CLI through its detected native layout, then reinstall it.
 	click(t, tt, "Uninstall Pi")
@@ -1047,5 +1071,19 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("Updating Claude Code…") || tt.HasText("Updating Codex CLI…") {
 		t.Fatal("unexpected English Claude Code updating status summary")
+	}
+
+	// 8. When all optional CLIs are installed, none stay hidden and the optional CLI toggle disappears.
+	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+		Driver:           agentsvc.EngineOpenCode,
+		Installed:        true,
+		Source:           agentsvc.BinarySourceNpm,
+		InstalledVersion: "2.1.0",
+		Compatibility:    "supported",
+		Phase:            agentsvc.BinaryPhaseIdle,
+	})
+	tt.Frame()
+	if !tt.HasText("OpenCode") || tt.HasText("Hide uninstalled optional CLIs") || tt.HasText("Show more CLIs") {
+		t.Fatal("expected optional CLI toggle to disappear when Pi, OpenCode, and Grok are all installed")
 	}
 }

@@ -159,9 +159,13 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 		sv.contentSeq++
 		return
 	}
+	turnID := strings.TrimSpace(ev.TurnID)
+	if turnID == "" {
+		turnID = sv.activeTurnID
+	}
 	ri := &agentRenderItem{
 		ID:             itemID,
-		TurnID:         ev.TurnID,
+		TurnID:         turnID,
 		Kind:           "scheduler_event",
 		Phase:          meta.ToPhase,
 		Text:           meta.Title,

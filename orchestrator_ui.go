@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/locales"
 )
@@ -13,6 +12,36 @@ func (a *app) effectiveSessionOrchestrator(sv *agentSessionView, sess agentsvc.S
 		return sv.orchestrator
 	}
 	return sess.Schedulers.Orchestrator
+}
+
+func isOrchestratorSessionRunning(sv *agentSessionView, sess agentsvc.Session) bool {
+	if sv != nil && strings.TrimSpace(sv.status) != "" {
+		return strings.EqualFold(strings.TrimSpace(sv.status), "running")
+	}
+	return strings.EqualFold(strings.TrimSpace(sess.Status), "running")
+}
+
+func orchestratorHasCompletedRound(sv *agentSessionView, sess agentsvc.Session, orc *agentsvc.OrchestratorState) bool {
+	if orc != nil && strings.TrimSpace(orc.ActivePlan) != "" {
+		return true
+	}
+	if sv != nil && (len(sv.items) > 0 || len(sv.schedulerEvents) > 0) {
+		return true
+	}
+	return sess.MessageCount > 0
+}
+
+func orchestratorSessionStatusLabel(tx locales.Messages, sv *agentSessionView, sess agentsvc.Session, orc *agentsvc.OrchestratorState) string {
+	if orc == nil || !orc.Enabled {
+		return tx.SchedOrcPhaseInactive()
+	}
+	if !isOrchestratorSessionRunning(sv, sess) {
+		if orchestratorHasCompletedRound(sv, sess, orc) {
+			return tx.SchedOrcPhaseFinished()
+		}
+		return tx.SchedOrcPhaseReady()
+	}
+	return orchestratorPhaseLabel(tx, orc)
 }
 
 func orchestratorPhaseLabel(tx locales.Messages, orc *agentsvc.OrchestratorState) string {
@@ -94,28 +123,6 @@ func (a *app) selectComposerOrchestration(blk *UIBlock, pv *agentPaneView, orchI
 	pv.modelPickerOpen = false
 	_ = closePopover
 	a.invalidateAllWindows()
-}
-
-func (a *app) renderAgentOrchestratorSoftGateBanner(
-	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
-	sv *agentSessionView, sess agentsvc.Session,
-) {
-	if sv == nil || strings.TrimSpace(sv.orchestratorSoftGateNotice) == "" {
-		return
-	}
-	// Avoid duplicating the same soft-gate warning when the dedicated Orchestrator split pane is open.
-	if a.findOrchestratorBlockInWindow(a.ensureLayout().activeWindow(), sess.ID) != nil {
-		return
-	}
-	notice := humanizeOrchestratorSoftGateNotice(tx, sv.orchestratorSoftGateNotice)
-	if notice == "" {
-		notice = tx.SchedOrcSoftGateBanner()
-	}
-	ui.Row(c.Key("orc-soft-gate-"+sess.ID)).FillWidth().Padding(6, 10).Radius(6).Gap(6).
-		Background(p.Warning.Alpha(0.10)).Border(1, p.Warning.Alpha(0.30)).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
-		ui.Text(c, notice).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0)
-	})
 }
 
 func (a *app) triggerOrchestratorEnable(sessionID string, sv *agentSessionView, plannerSlot, executorSlot string) {

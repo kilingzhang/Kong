@@ -245,7 +245,8 @@ func TestAgentMultiSessionSplitPaneIsolation(t *testing.T) {
 	a.applyAgentIndex(snap)
 
 	tt := newTester(t, a)
-	click(t, tt, "Split →")
+	a.executeShortcut("pane.split.right")
+	tt.Frame()
 
 	leftPane, rightPane := splitPaneBounds(t, tt, "Content Pane")
 
@@ -1537,7 +1538,8 @@ func TestAgentRenderArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.applyAgentIndex(snap)
-	click(t, tt, "Split →")
+	a.executeShortcut("pane.split.right")
+	tt.Frame()
 	a.bindActivePaneToSession(sess2.ID)
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess2.ID, TurnID: "t3", ItemID: "u3", Status: "user", Text: "右侧分屏独立会话测试"})
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_completed", SessionID: sess2.ID, TurnID: "t3", ItemID: "a3", Status: "assistant", DurationMs: 1100, Text: "左右分屏各自持有独立的流式状态、滚动位置与输入草稿。"})
@@ -1713,8 +1715,8 @@ func TestAgentAnimationsMotionModesAndIdleTimers(t *testing.T) {
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "u1", Status: "user", Text: "Check animations"})
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "item_started", SessionID: sess.ID, TurnID: "tm1", ItemID: "r1", Status: "thought"})
 	tt.Frame()
-	if !tt.HasText("Thinking…") {
-		t.Fatal("expected live thinking indicator")
+	if !tt.HasText("Working") {
+		t.Fatal("expected live working indicator")
 	}
 	tt.Advance(190 * time.Millisecond)
 	tt.Frame()
@@ -1905,7 +1907,6 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	tt.Frame()
 
 	sidebarW := uiMetrics(false).SidebarWidth
-	rowH := uiMetrics(false).RowHeight
 
 	// 1. Verify no top duplicate session tab, no "Window 1", no "New Tab" in Left & Right sidebars.
 	for _, layout := range []int{1, 2} {
@@ -1937,9 +1938,9 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 		if sb.Y <= recentsHdr.Y {
 			t.Fatalf("layout=%d expected session below Recents shelf (sessY=%.1f <= recentsY=%.1f)", layout, sb.Y, recentsHdr.Y)
 		}
-		wantSessH := max(float32(78), rowH+48)
+		wantSessH := agentSessionCardHeight(uiMetrics(false))
 		if sb.H != wantSessH {
-			t.Fatalf("layout=%d expected T3 three-line card height %.1f, got %.1f", layout, wantSessH, sb.H)
+			t.Fatalf("layout=%d expected compact two-line card height %.1f, got %.1f", layout, wantSessH, sb.H)
 		}
 		if !sidebarSessBtns[0].Checked {
 			t.Fatalf("layout=%d expected active session button Checked=true (AccessSelected), got %+v", layout, sidebarSessBtns[0])
@@ -2079,8 +2080,12 @@ func TestAgentSidebarProjectSessionsCapsuleStyleAndNoTopDuplicate(t *testing.T) 
 	}
 
 	// 4. Split-pane click-to-focus: bind left=s1, right=s2, then click s1 in sidebar -> focuses left without overwriting right.
-	click(t, tt, a.msg().LayoutSplitH())
-	win := a.ensureLayout().activeWindow()
+	splitLayout := a.ensureLayout()
+	if id := splitLayout.splitBlockWithPercent(blkID, "horizontal", blockKindAgentChat, 50); id == "" {
+		t.Fatal("failed to split the active chat pane")
+	}
+	tt.Frame()
+	win := splitLayout.activeWindow()
 	var leafIDs []string
 	collectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
 	if len(leafIDs) != 2 {
@@ -2248,8 +2253,8 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 		"turn":     map[string]any{"id": "turn-m1", "status": "inProgress", "items": []any{}},
 	})
 	h.waitForEvent(t, a, tt, "turn_started")
-	if !tt.HasText("Thinking…") {
-		t.Fatalf("expected live Thinking… indicator right after turn/started, texts=%v", tt.Texts())
+	if !tt.HasText("Working") {
+		t.Fatalf("expected live Working indicator right after turn/started, texts=%v", tt.Texts())
 	}
 
 	// 1. Empty encrypted reasoning (common in GPT-6) contributes duration later, never renders an empty line.
@@ -2497,10 +2502,10 @@ func TestAgentTurnMicroTraceCommentaryToolsDiffAndLocaleSwitch(t *testing.T) {
 	}
 	click(t, tt, "Edited main.go")
 
-	// Expand failing command card -> short command stays only on outer step row, while bounded >32-line output shows ("…").
+	// Expand failing command card -> terminal header plus full output in a scrollable body.
 	click(t, tt, "Ran go test ./...")
-	if tt.HasText("$ go test ./...") || !tt.HasText("…") {
-		t.Fatalf("expected bounded command output card without duplicate command header, texts=%v", tt.Texts())
+	if !tt.HasText("$ go test ./...") || !tt.HasText("FAIL line 40: assertion failed") {
+		t.Fatalf("expected shell command header and full scrollable output, texts=%v", tt.Texts())
 	}
 	click(t, tt, "Ran go test ./...")
 
@@ -3213,7 +3218,8 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	origBlkID := a.ensureLayout().activeWindow().FocusedBlockID
 	tt.SetSize(900, 600)
 	tt.Frame()
-	click(t, tt, "Split →")
+	a.executeShortcut("pane.split.right")
+	tt.Frame()
 	var splitLeafIDs []string
 	if win := a.ensureLayout().activeWindow(); win != nil && len(win.Layers) > 0 {
 		collectLeafBlockIDs(win.Layers[0].Layout, &splitLeafIDs)
@@ -3221,7 +3227,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if len(splitLeafIDs) != 2 {
 		t.Fatalf("expected 2 leaf blocks after split, got %v", splitLeafIDs)
 	}
-	if brInfo, ok := tt.AccessByRole(ui.RoleGroup, "feat/hero-ui"); !ok || brInfo.Bounds.W < 60 {
+	if brInfo, ok := tt.AccessByRole(ui.RoleButton, "feat/hero-ui"); !ok || brInfo.Bounds.W < 60 {
 		t.Fatalf("expected wrapped split branch group width >= 60 (no ellipsis), ok=%v bounds=%+v", ok, brInfo.Bounds)
 	}
 	if projInfo, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || projInfo.Bounds.W < 85 {
@@ -4185,10 +4191,10 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	}
 	clickBtn("Listed .")
 
-	// 4. Shell card -> exit 2 + Copy Output 1500ms timer + Show 5 more lines.
+	// 4. Shell card -> exit 2 + direct scrollable output + ~/dir $ cmd header + Copy Output 1500ms timer.
 	clickBtn("Ran go test ./internal/codexsvc/...")
-	if !tt.HasText("exit 2") || !tt.HasText("Show 5 more lines") {
-		t.Fatalf("expected Shell card exit 2 & Show 5 more lines, texts=%v", tt.Texts())
+	if !tt.HasText("exit 2") || !tt.HasText("detail line 08: diagnostic stack frame") {
+		t.Fatalf("expected Shell card exit 2 & direct scrollable output, texts=%v", tt.Texts())
 	}
 	clickBtn("Copy Output")
 	if !strings.Contains(tt.Clipboard(), "FAIL\tkong/cmd [build failed]") {
@@ -4196,10 +4202,6 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	}
 	tt.Advance(1600 * time.Millisecond)
 	tt.Frame()
-	clickBtn("Show 5 more lines")
-	if !tt.HasText("detail line 08: diagnostic stack frame") || !tt.HasText("Show less") {
-		t.Fatalf("expected full Shell output after More, texts=%v", tt.Texts())
-	}
 	clickBtn("Ran go test ./internal/codexsvc/...")
 
 	// 5. File change diff card -> +7/-2, Show 5 more lines, More -> full diff.
@@ -4725,10 +4727,10 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 
 	findMonogramChip := func(cardRect ui.Rect) ui.Rect {
 		return ui.Rect{
-			X: cardRect.X + 10,
-			Y: cardRect.Y + 9,
-			W: 16,
-			H: 16,
+			X: cardRect.X + 8,
+			Y: cardRect.Y + 23,
+			W: 14,
+			H: 14,
 		}
 	}
 
@@ -4765,9 +4767,8 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 		return minX, minY, maxX, maxY, maxX >= minX && maxY >= minY
 	}
 
-	// 1. Default SidebarText=13: verify T3 three-line session card height, 16x16 monogram chip ink, and alignment in Left & Right layouts.
-	wantRowH := uiMetrics(false).RowHeight
-	wantSessH := max(float32(78), wantRowH+48)
+	// 1. Default SidebarText=13: verify compact two-line session card height, 14x14 monogram chip ink, and alignment in Left & Right layouts.
+	wantSessH := agentSessionCardHeight(uiMetrics(false))
 	for _, layout := range []int{1, 2} {
 		a.prefs.Interface.Layout = layout
 		tt.Move(600, 300)
@@ -4779,13 +4780,13 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 			t.Fatalf("layout=%d session card height = %.1f, want %.1f", layout, s2Rect.H, wantSessH)
 		}
 		if math.Abs(float64(s2Rect.X-s1Rect.X)) > 0.5 {
-			t.Fatalf("layout=%d expected aligned three-line session cards (s1X=%.1f s2X=%.1f)", layout, s1Rect.X, s2Rect.X)
+			t.Fatalf("layout=%d expected aligned two-line session cards (s1X=%.1f s2X=%.1f)", layout, s1Rect.X, s2Rect.X)
 		}
 
 		activeChipRect := findMonogramChip(s1Rect)
 		aMinX, aMinY, aMaxX, aMaxY, okActiveChip := inkBoundsInRect(activeChipRect, int(s1Rect.X+s1Rect.W-8), int(s1Rect.Y+2))
-		if !okActiveChip || (aMaxX-aMinX+1) < 14 || (aMaxY-aMinY+1) < 14 {
-			t.Fatalf("layout=%d active monogram chip box ink too small (%dx%d ok=%v), want >=14x14", layout, aMaxX-aMinX+1, aMaxY-aMinY+1, okActiveChip)
+		if !okActiveChip || (aMaxX-aMinX+1) < 12 || (aMaxY-aMinY+1) < 12 {
+			t.Fatalf("layout=%d active monogram chip box ink too small (%dx%d ok=%v), want >=12x12", layout, aMaxX-aMinX+1, aMaxY-aMinY+1, okActiveChip)
 		}
 		chipRect := findMonogramChip(s2Rect)
 		bgX, bgY := int(s2Rect.X+s2Rect.W-8), int(s2Rect.Y+2)
@@ -4793,18 +4794,18 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 		if !ok {
 			t.Fatalf("layout=%d failed to detect monogram glyph ink in %+v", layout, chipRect)
 		}
-		if (maxX-minX+1) < 10 || (maxY-minY+1) < 7 {
-			t.Fatalf("layout=%d monogram glyph ink too small (%dx%d), want >=10x7", layout, maxX-minX+1, maxY-minY+1)
+		if (maxX-minX+1) < 9 || (maxY-minY+1) < 6 {
+			t.Fatalf("layout=%d monogram glyph ink too small (%dx%d), want >=9x6", layout, maxX-minX+1, maxY-minY+1)
 		}
 
 		sessTitleScan := ui.Rect{
-			X: s2Rect.X + 10,
-			Y: s2Rect.Y + 29,
-			W: (s2Rect.X + s2Rect.W - 8) - (s2Rect.X + 10),
-			H: 20,
+			X: s2Rect.X + 8,
+			Y: s2Rect.Y + 4,
+			W: (s2Rect.X + s2Rect.W - 8) - (s2Rect.X + 8),
+			H: 18,
 		}
 		s1TitleScan := sessTitleScan
-		s1TitleScan.Y = s1Rect.Y + 29
+		s1TitleScan.Y = s1Rect.Y + 4
 		s1TitleX, _, _, _, ok1 := inkBoundsInRect(s1TitleScan, int(s1Rect.X+s1Rect.W-8), int(s1Rect.Y+2))
 		s2TitleX, _, _, _, ok2 := inkBoundsInRect(sessTitleScan, bgX, bgY)
 		if !ok1 || !ok2 {
@@ -4820,8 +4821,10 @@ func TestAgentSidebarProjectIconScaleAndTreeAlignment(t *testing.T) {
 	a.prefs.Interface.SidebarText = 20
 	tt.Frame()
 	s2Large := findSidebarBtn("New Thread", 1, 1100)
-	if wantLarge := max(float32(78), uiMetrics(false).RowHeight+48); s2Large.H != wantLarge {
-		t.Fatalf("SidebarText=20 expected three-line session card height %.1f, got %.1f", wantLarge, s2Large.H)
+	largeMetrics := uiMetrics(false)
+	largeMetrics.FontSize = 20
+	if wantLarge := agentSessionCardHeight(largeMetrics); s2Large.H != wantLarge {
+		t.Fatalf("SidebarText=20 expected compact two-line session card height %.1f, got %.1f", wantLarge, s2Large.H)
 	}
 	if s2Large.X+s2Large.W > a.sidebarWidth+1 {
 		t.Fatalf("SidebarText=20 card=%+v overflowed sidebar=%.1f", s2Large, a.sidebarWidth)
@@ -5044,7 +5047,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 			if projPill, ok := tt.AccessByRole(ui.RolePopUpButton, proj.Name); !ok || math.Abs(float64(projPill.Bounds.H-26)) > 0.5 {
 				st.Fatalf("bottom project pill expected ok=true H==26, got ok=%v bounds=%+v", ok, projPill.Bounds)
 			}
-			brInfo, ok := tt.AccessByRole(ui.RoleGroup, "main")
+			brInfo, ok := tt.AccessByRole(ui.RoleButton, "main")
 			if !ok || math.Abs(float64(brInfo.Bounds.H-26)) > 0.5 {
 				st.Fatalf("branch pill expected ok=true H==26, got ok=%v bounds=%+v", ok, brInfo.Bounds)
 			}
@@ -5052,10 +5055,10 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 			assertExactAll(st, m.AgentModelDefault()+" · "+m.AgentEffortMedium(), 0, 26)
 			assertExactAll(st, m.AgentSend(), 30, 30)
 
-			// Pane header 24x24 actions.
-			assertExactAll(st, m.LayoutSplitH(), 24, 24)
-			assertExactAll(st, m.LayoutSplitV(), 24, 24)
-			assertExactAll(st, m.LayoutAddFloat(), 24, 24)
+			// Pane header 24x24 actions (regular Agent Chat uses the 3 T3 Code buttons).
+			assertExactAll(st, m.WorkspaceMenuTooltip(), 24, 24)
+			assertExactAll(st, m.WorkspaceToggleTerminalTooltip(), 24, 24)
+			assertExactAll(st, m.WorkspaceToggleChangesTooltip(), 24, 24)
 
 			// Open File Preview in split pane at line 3 and verify jump pill, actions, and find bar.
 			a.openFilePreviewFromBlock(blkID, h.repoDir, filePreviewTarget{Path: mainPath, Line: 3})
@@ -6605,7 +6608,7 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 		t.Fatalf("expected unwrapped Copy Command clipboard %q, got %q", "pwd", got)
 	}
 
-	// Expand short shell commands -> zero duplicate "$ <cmd>" card header inside cards.
+	// Expand short shell commands -> each card shows its terminal header once.
 	for _, lbl := range []string{"Ran pwd", "Ran date '+%Y-%m-%d %H:%M:%S %Z'", "Ran git branch --show-current"} {
 		b := scrollToBtn(lbl)
 		tt.ClickAt(b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2)
@@ -6617,10 +6620,13 @@ func TestAgentToolCardShellUnwrapDeduplicationAndFloatingActions(t *testing.T) {
 			t.Fatalf("expected expanded shell output %q, texts=%v", wantOut, tt.Texts())
 		}
 	}
-	for _, dup := range []string{"$ pwd", "$ git branch --show-current", "/bin/zsh"} {
-		if tt.HasText(dup) {
-			t.Fatalf("did not expect duplicate/raw shell header %q inside card, texts=%v", dup, tt.Texts())
+	for _, hdr := range []string{"$ pwd", "$ git branch --show-current"} {
+		if !tt.HasText(hdr) {
+			t.Fatalf("expected terminal header %q inside card, texts=%v", hdr, tt.Texts())
 		}
+	}
+	if tt.HasText("/bin/zsh") {
+		t.Fatalf("did not expect raw /bin/zsh wrapper inside card, texts=%v", tt.Texts())
 	}
 
 	// 2. Hover the /Users/example/Kong shell card -> floating Copy Output button copies output & keeps 1500ms feedback timer.

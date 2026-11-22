@@ -17,11 +17,12 @@ import (
 )
 
 type fakeACPServer struct {
-	mu          sync.Mutex
-	spawns      []SpawnSpec
-	requests    []recordedACPReq
-	failFork    bool
-	allowModels bool
+	mu               sync.Mutex
+	spawns           []SpawnSpec
+	requests         []recordedACPReq
+	failFork         bool
+	disableForkCap   bool
+	allowModels      bool
 }
 
 type recordedACPReq struct {
@@ -83,11 +84,18 @@ func (f *fakeACPServer) serve(in io.ReadCloser, out io.WriteCloser) {
 		f.mu.Lock()
 		f.requests = append(f.requests, recordedACPReq{Method: msg.Method, Params: msg.Params})
 		failFork := f.failFork
+		disableForkCap := f.disableForkCap
 		allowModels := f.allowModels
 		f.mu.Unlock()
 
 		switch msg.Method {
 		case "initialize":
+			sessCaps := map[string]any{
+				"resume": map[string]any{},
+			}
+			if !disableForkCap {
+				sessCaps["fork"] = map[string]any{}
+			}
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      msg.ID,
@@ -95,11 +103,8 @@ func (f *fakeACPServer) serve(in io.ReadCloser, out io.WriteCloser) {
 					"protocolVersion": 1,
 					"agentInfo":       map[string]any{"name": "fake-acp", "version": "1.0.0"},
 					"agentCapabilities": map[string]any{
-						"loadSession": true,
-						"sessionCapabilities": map[string]any{
-							"resume": map[string]any{},
-							"fork":   map[string]any{},
-						},
+						"loadSession":         true,
+						"sessionCapabilities": sessCaps,
 					},
 				},
 			})
@@ -723,5 +728,201 @@ func TestACPToolCallUpdatePreservesMetadataExitCodeAndStartTurnHotSwitch(t *test
 	}
 	if !sawFailItem || !sawOkItem {
 		t.Fatalf("missing expected ACP item_completed events: fail=%v ok=%v", sawFailItem, sawOkItem)
+	}
+}
+
+func TestACPForkCapabilityNegotiationAndHeadOnlyGuard(t *testing.T) {
+	// 1. When backend omits sessionCapabilities.fork, both OpenSession(ForkFromNativeThreadID)
+	// and Session.ForkSession must immediately return ErrUnsupportedCapability without sending session/fork.
+	fakeNoFork := &fakeACPServer{disableForkCap: true}
+	drvNoFork := NewDriver(Options{
+		KongExecutable:   "/usr/local/bin/kong",
+		TransportFactory: fakeNoFork.factory,
+	})
+	defer drvNoFork.Close()
+
+	if _, err := drvNoFork.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:              "sess-open-fork",
+		ProviderInstanceID:     "acp:opencode",
+		Cwd:                    "/tmp/work",
+		RuntimeMode:            agentsvc.RuntimeModeFullAccess,
+		ForkFromNativeThreadID: "acp-sess-100",
+	}); !errors.Is(err, agentsvc.ErrUnsupportedCapability) {
+		t.Fatalf("OpenSession fork without capability = %v, want ErrUnsupportedCapability", err)
+	}
+
+	sessNoFork, err := drvNoFork.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:          "sess-no-fork",
+		ProviderInstanceID: "acp:opencode",
+		Cwd:                "/tmp/work",
+		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sessNoFork.Close()
+	if _, err := sessNoFork.ForkSession(context.Background(), agentsvc.ProviderForkOptions{}); !errors.Is(err, agentsvc.ErrUnsupportedCapability) {
+		t.Fatalf("ForkSession without capability = %v, want ErrUnsupportedCapability", err)
+	}
+	fakeNoFork.mu.Lock()
+	for _, r := range fakeNoFork.requests {
+		if r.Method == "session/fork" {
+			fakeNoFork.mu.Unlock()
+			t.Fatal("unexpected session/fork RPC sent when backend did not negotiate sessionCapabilities.fork")
+		}
+	}
+	fakeNoFork.mu.Unlock()
+
+	// 2. When backend advertises sessionCapabilities.fork, head fork succeeds while mid-history LastTurnID
+	// returns ErrUnsupportedCapability (matching T3 Code AcpAdapterV2.forkThread head-only rule).
+	fakeWithFork := &fakeACPServer{}
+	drvWithFork := NewDriver(Options{
+		KongExecutable:   "/usr/local/bin/kong",
+		TransportFactory: fakeWithFork.factory,
+	})
+	defer drvWithFork.Close()
+
+	sessWithFork, err := drvWithFork.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:          "sess-with-fork",
+		ProviderInstanceID: "acp:kimi",
+		Cwd:                "/tmp/work",
+		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+	})
+	if err != nil {
+		t.Fatalf("OpenSession with fork: %v", err)
+	}
+	defer sessWithFork.Close()
+
+	if _, err := sessWithFork.ForkSession(context.Background(), agentsvc.ProviderForkOptions{LastTurnID: "turn-earlier"}); !errors.Is(err, agentsvc.ErrUnsupportedCapability) {
+		t.Fatalf("ForkSession mid-history = %v, want ErrUnsupportedCapability", err)
+	}
+	forkedID, err := sessWithFork.ForkSession(context.Background(), agentsvc.ProviderForkOptions{})
+	if err != nil || forkedID != "acp-sess-fork-200" {
+		t.Fatalf("ForkSession head = (%q, %v), want (acp-sess-fork-200, nil)", forkedID, err)
+	}
+}
+
+func TestACPUsageUpdateAndPromptUsageNormalization(t *testing.T) {
+	factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+		go func() {
+			defer serverIn.Close()
+			defer serverOut.Close()
+			send := func(v any) {
+				b, _ := json.Marshal(v)
+				_, _ = serverOut.Write(append(b, '\n'))
+			}
+			sc := bufio.NewScanner(serverIn)
+			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+			for sc.Scan() {
+				var msg struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.Unmarshal(sc.Bytes(), &msg) != nil || msg.Method == "" {
+					continue
+				}
+				switch msg.Method {
+				case "initialize":
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      msg.ID,
+						"result":  map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}},
+					})
+				case "session/new":
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      msg.ID,
+						"result":  map[string]any{"sessionId": "acp-usage-1"},
+					})
+				case "session/prompt":
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": "acp-usage-1",
+							"update": map[string]any{
+								"sessionUpdate": "usage_update",
+								"used":          318757,
+								"size":          1048576,
+							},
+						},
+					})
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      msg.ID,
+						"result": map[string]any{
+							"stopReason": "end_turn",
+							"usage": map[string]any{
+								"inputTokens":      52354,
+								"cachedReadTokens": 956247,
+								"outputTokens":     5119,
+								"thoughtTokens":    2276,
+								"totalTokens":      1013720,
+							},
+						},
+					})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill:   func() error { _ = clientOut.Close(); _ = serverOut.Close(); return nil },
+		}, nil
+	}
+
+	drv := NewDriver(Options{TransportFactory: factory})
+	defer drv.Close()
+
+	var mu sync.Mutex
+	var snaps []*agentsvc.TokenUsageSnapshot
+	done := make(chan struct{})
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:          "sess-acp-usage",
+		ProviderInstanceID: "acp:kimi",
+		Cwd:                "/tmp",
+		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
+				cp := *ev.TokenUsage
+				mu.Lock()
+				snaps = append(snaps, &cp)
+				mu.Unlock()
+			}
+			if ev.Type == "turn_completed" {
+				close(done)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{Prompt: "Check usage"}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for ACP turn completion")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(snaps) < 2 {
+		t.Fatalf("expected >=2 token_usage_updated events (usage_update + prompt usage), got %d", len(snaps))
+	}
+	uUpdate := snaps[0]
+	if uUpdate.LastTurnTotalTokens != 318757 || uUpdate.LastInputTokens != 0 || uUpdate.ModelContextWindow == nil || *uUpdate.ModelContextWindow != 1048576 {
+		t.Fatalf("usage_update snapshot = %+v, want LastTurnTotalTokens=318757 LastInputTokens=0 ctx=1048576", uUpdate)
+	}
+	uPrompt := snaps[len(snaps)-1]
+	if uPrompt.LastTurnTotalTokens != 318757 || uPrompt.TotalTokens != 1013720 || uPrompt.InputTokens != 1008601 || uPrompt.CachedInputTokens != 956247 || uPrompt.OutputTokens != 5119 || uPrompt.ReasoningOutputTokens != 2276 {
+		t.Fatalf("promptResult usage snapshot = %+v, want LastTurnTotalTokens=318757 and cumulative 1013720/1008601/956247/5119/2276", uPrompt)
 	}
 }

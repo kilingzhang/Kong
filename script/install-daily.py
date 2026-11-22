@@ -4,6 +4,7 @@
 import argparse
 import ctypes
 import fcntl
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -43,6 +44,14 @@ def signing_info(bundle, identifier="app.kong"):
     return info
 
 
+def code_entitlements(bundle):
+    result = run("/usr/bin/codesign", "-d", "--entitlements", ":-", bundle,
+                 capture_output=True)
+    if not result.stdout.strip():
+        raise RuntimeError(f"Expected signed entitlements at {bundle}")
+    return plistlib.loads(result.stdout)
+
+
 def file_identity(path):
     stat = path.stat()
     return stat.st_dev, stat.st_ino
@@ -51,7 +60,9 @@ def file_identity(path):
 def kong_env():
     overrides = {
         "KONG_SERVER", "KONG_SERVER_SOCK", "KONG_STATE_DIR", "KONG_SERVER_READY_PATH",
-        "KONG_PREFERENCES_PATH", "KONG_USER_DATA_DIR", "KONG_ACTIVE_SLOT", "MYGO_AUTOMATION",
+        "KONG_PREFERENCES_PATH", "KONG_USER_DATA_DIR", "KONG_ACTIVE_SLOT",
+        "KONG_SERVER_APP_PATH", "MYGO_AUTOMATION", "MYGO_NATIVE_APPLECLOUD",
+        "MYGO_NATIVE_HOSTCAP", "MYGO_GHOSTTY_VT",
     }
     return {key: value for key, value in os.environ.items() if key not in overrides}
 
@@ -67,6 +78,14 @@ def verify_candidate(bundle, installed_info, needs_profile):
             or not all((bundle / name).is_file() for name in (EXECUTABLE, CORE, "Contents/Helpers/kong",
                                                                HELPER_EXE, HELPER_ICON, HELPER_PLIST))):
         raise RuntimeError("Expected a complete, non-E2E Kong bundle from build-creation-bundle.sh")
+    if not str(info.get("NSMicrophoneUsageDescription", "")).strip():
+        raise RuntimeError("The candidate Kong.app does not explain microphone access")
+    if not str(info.get("NSCameraUsageDescription", "")).strip():
+        raise RuntimeError("The candidate Kong.app does not explain camera access")
+    if not str(info.get("NSLocalNetworkUsageDescription", "")).strip():
+        raise RuntimeError("The candidate Kong.app does not explain local network access")
+    if "_kong._tcp" not in info.get("NSBonjourServices", []):
+        raise RuntimeError("The candidate Kong.app does not declare the _kong._tcp Bonjour service")
     helper_info = signing_info(bundle / HELPER_APP, "app.kong.server")
     if helper_info["TeamIdentifier"] != installed_info["TeamIdentifier"]:
         raise RuntimeError("The bundled Kong Server helper has a different signing team")
@@ -74,6 +93,35 @@ def verify_candidate(bundle, installed_info, needs_profile):
         helper_plist = plistlib.load(file)
     if helper_plist.get("CFBundleIconFile") != "AppIcon.icns":
         raise RuntimeError("The bundled Kong Server helper does not declare its app icon")
+    if helper_plist.get("CFBundleExecutable") != "kong":
+        raise RuntimeError("The bundled Kong Server helper has the wrong executable")
+    if helper_plist.get("CFBundlePackageType") != "APPL":
+        raise RuntimeError("The bundled Kong Server helper is not an application bundle")
+    if helper_plist.get("LSUIElement") is not True:
+        raise RuntimeError("The bundled Kong Server helper must stay out of the Dock")
+    if helper_plist.get("NSPrincipalClass") != "NSApplication":
+        raise RuntimeError("The bundled Kong Server helper does not declare NSPrincipalClass=NSApplication")
+    if not str(helper_plist.get("NSLocalNetworkUsageDescription", "")).strip():
+        raise RuntimeError("The bundled Kong Server helper does not explain local network access")
+    if "_kong._tcp" not in helper_plist.get("NSBonjourServices", []):
+        raise RuntimeError("The bundled Kong Server helper does not declare the _kong._tcp Bonjour service")
+    owner_entitlements = code_entitlements(bundle)
+    helper_entitlements = code_entitlements(bundle / HELPER_APP)
+    app_id = owner_entitlements.get("com.apple.application-identifier")
+    if not app_id or not app_id.startswith(installed_info["TeamIdentifier"] + "."):
+        raise RuntimeError("The candidate Kong.app has an invalid application identifier")
+    for key in (
+        "com.apple.application-identifier",
+        "com.apple.developer.team-identifier",
+        "com.apple.developer.ubiquity-kvstore-identifier",
+    ):
+        if helper_entitlements.get(key) != owner_entitlements.get(key):
+            raise RuntimeError(f"The bundled Kong Server helper has a different {key}")
+    if helper_entitlements.get("com.apple.developer.icloud-container-identifiers") != owner_entitlements.get(
+            "com.apple.developer.icloud-container-identifiers"):
+        raise RuntimeError("The bundled Kong Server helper has different iCloud containers")
+    if app_id not in helper_entitlements.get("keychain-access-groups", []):
+        raise RuntimeError("The bundled Kong Server helper cannot share Kong.app keychain access")
     if needs_profile and not (bundle / PROFILE).is_file():
         raise RuntimeError("The installed Kong has an iCloud profile. Set KONG_PROVISION_PROFILE for the new build")
     return info
@@ -208,31 +256,174 @@ def install_bundle(app, candidate, original_id, installed_info):
             shutil.rmtree(stage)
 
 
+def sync_mesh(bundle, hosts, force=False, no_relaunch=False):
+    helper = bundle / "Contents/Helpers/kong"
+    if not helper.is_file():
+        raise RuntimeError(f"Expected kong helper at {helper}")
+    cmd = [str(helper), "update", "push", "--bundle", str(bundle)]
+    for host in hosts or []:
+        cmd.extend(["--host", host])
+    if force:
+        cmd.append("--force")
+    if no_relaunch:
+        cmd.append("--no-relaunch")
+    run(*cmd, env=kong_env())
+
+
+def connected_ios_devices(explicit=None):
+    with tempfile.NamedTemporaryFile(prefix="kong-devicectl-", suffix=".json", delete=False) as tmp:
+        out_path = Path(tmp.name)
+    try:
+        run("/usr/bin/xcrun", "devicectl", "list", "devices", "--json-output", str(out_path),
+            capture_output=True)
+        payload = json.loads(out_path.read_text())
+    finally:
+        out_path.unlink(missing_ok=True)
+    devices = []
+    wanted = {item.strip().lower() for item in (explicit or []) if item.strip()}
+    for dev in payload.get("result", {}).get("devices", []):
+        hp = dev.get("hardwareProperties", {})
+        cp = dev.get("connectionProperties", {})
+        dp = dev.get("deviceProperties", {})
+        if hp.get("reality") != "physical" or hp.get("platform") != "iOS":
+            continue
+        if cp.get("pairingState") != "paired":
+            continue
+        transport = cp.get("transportType", "")
+        tunnel = cp.get("tunnelState", "")
+        if tunnel not in ("connected", "available") and transport not in ("wired", "localNetwork"):
+            continue
+        udid = hp.get("udid") or dev.get("identifier", "")
+        name = dp.get("name") or hp.get("marketingName") or udid
+        if wanted and udid.lower() not in wanted and name.lower() not in wanted:
+            continue
+        devices.append((udid, name, hp.get("marketingName") or "iOS"))
+    return devices
+
+
+def stage_workspace(workspace):
+    files = run("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                cwd=REPO, capture_output=True).stdout
+    files = [path for path in set(files.split(b"\0")) if path and os.path.lexists(REPO / os.fsdecode(path))]
+    run("rsync", "-a", "--from0", "--files-from=-", f"{REPO}/", f"{workspace}/",
+        input=b"\0".join(sorted(files)) + b"\0")
+
+
+def sync_ios(explicit_devices=None, profile_name="Kong Development"):
+    devices = connected_ios_devices(explicit_devices)
+    if not devices:
+        print("No paired physical iOS devices currently reachable via USB/local network.")
+        print("Tip: plug in an iPhone/iPad (or keep it on the same Wi-Fi with Xcode pairing), or publish via ./script/publish-ios-testflight.py for remote TestFlight updates.")
+        return
+    with tempfile.TemporaryDirectory(prefix=".kong-daily-ios-", dir=Path.home()) as directory:
+        workspace = Path(directory)
+        stage_workspace(workspace)
+        cfg_path = workspace / "mygo.json"
+        cfg = json.loads(cfg_path.read_text())
+        ios_cfg = cfg.setdefault("ios", {})
+        ios_cfg["distribution"] = "development"
+        ios_cfg["provisioningProfile"] = profile_name
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
+
+        env = kong_env()
+        env["GOWORK"] = "off"
+        print(f"==> Building iOS development bundle (profile: {profile_name})", flush=True)
+        run("go", "tool", "mygo", "build", "-platform", "ios", cwd=workspace, env=env)
+
+        out_dir = workspace / cfg.get("out", "build") / "ios-arm64"
+        app_bundle = out_dir / f"{cfg.get('name', 'Kong')}.app"
+        extracted_dir = None
+        if not app_bundle.is_dir():
+            ipas = sorted(out_dir.glob("*.ipa"))
+            if not ipas:
+                raise RuntimeError(f"Expected built iOS .app or .ipa under {out_dir}")
+            extracted_dir = workspace / "extracted-ipa"
+            run("/usr/bin/ditto", "-x", "-k", str(ipas[0]), str(extracted_dir))
+            bundles = sorted((extracted_dir / "Payload").glob("*.app"))
+            if not bundles:
+                raise RuntimeError(f"No Payload/*.app found inside {ipas[0]}")
+            app_bundle = bundles[0]
+
+        failed = []
+        for udid, name, model in devices:
+            print(f"==> Installing {app_bundle.name} to {name} ({model}, {udid})", flush=True)
+            result = subprocess.run(
+                ["/usr/bin/xcrun", "devicectl", "device", "install", "app", "--device", udid, str(app_bundle)],
+                env=env,
+            )
+            if result.returncode != 0:
+                failed.append(f"{name} ({udid})")
+        if failed:
+            raise RuntimeError("Failed to install iOS bundle to: " + ", ".join(failed))
+        print(f"Installed iOS Kong to {len(devices)} device(s): " + ", ".join(name for _, name, _ in devices))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sign", default=os.environ.get("KONG_SIGN_IDENTITY"),
                         help="Developer ID Application identity. Defaults to the installed Kong's signer")
     parser.add_argument("--test", metavar="REGEX", help="run matching Kong tests before replacing the app")
+    parser.add_argument("--candidate", metavar="APP",
+                        help="install an existing Kong.app instead of building the current workspace")
+    parser.add_argument("--sync-mesh", action="store_true",
+                        help="after installing locally, push the signed Kong.app to all enabled remote mesh Mac hosts")
+    parser.add_argument("--sync-host", action="append", metavar="HOST",
+                        help="push the signed Kong.app to specific mesh host(s) after installing locally (repeatable)")
+    parser.add_argument("--sync-only", action="store_true",
+                        help="skip building/replacing local Kong.app and push the currently installed /Applications/Kong.app to mesh hosts")
+    parser.add_argument("--sync-ios", action="store_true",
+                        help="build a signed development iOS app and install it to all connected physical iOS devices")
+    parser.add_argument("--ios-only", action="store_true",
+                        help="skip macOS build/install and only build + install iOS to connected physical iOS devices")
+    parser.add_argument("--ios-device", action="append", metavar="UDID_OR_NAME",
+                        help="target specific connected physical iOS device(s) (repeatable; implies --sync-ios)")
+    parser.add_argument("--ios-profile", default="Kong Development",
+                        help="Xcode development provisioning profile name for iOS installs (default: 'Kong Development')")
+    parser.add_argument("--sync-all", action="store_true",
+                        help="update local Mac + all enabled mesh Macs + all connected physical iOS devices")
+    parser.add_argument("--force-sync", action="store_true",
+                        help="push to mesh hosts even when their KongSourceSHA256 already matches")
     args = parser.parse_args()
-    if sys.platform != "darwin" or not APP.is_dir() or APP.is_symlink():
+    if sys.platform != "darwin":
+        parser.error("install-daily.py requires macOS")
+    if not args.ios_only and (not APP.is_dir() or APP.is_symlink()):
         parser.error(f"an existing macOS installation at {APP} is required")
+    if args.candidate and args.test:
+        parser.error("--candidate cannot be combined with --test")
+    if (args.sync_only or args.ios_only) and (args.candidate or args.test):
+        parser.error("--sync-only/--ios-only cannot be combined with --candidate or --test")
+
+    do_macos_local = not args.sync_only and not args.ios_only
+    do_mesh = args.sync_all or args.sync_only or args.sync_mesh or bool(args.sync_host)
+    do_ios = args.sync_all or args.ios_only or args.sync_ios or bool(args.ios_device)
 
     try:
-        # A stable directory lock serializes instances of this installer and leaves no lock file.
-        directory_fd = os.open(APP.parent, os.O_RDONLY)
-        try:
+        if do_macos_local:
+            # A stable directory lock serializes instances of this installer and leaves no lock file.
+            directory_fd = os.open(APP.parent, os.O_RDONLY)
             try:
-                fcntl.flock(directory_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise RuntimeError("Another Kong installation is in progress") from None
-            original_id = file_identity(APP)
-            installed_info = signing_info(APP)
-            identity = args.sign or installed_info["Authority"]
-            with tempfile.TemporaryDirectory(prefix=".kong-daily-", dir=Path.home()) as directory:
-                candidate = build_bundle(Path(directory), identity, args.test)
-                install_bundle(APP, candidate, original_id, installed_info)
-        finally:
-            os.close(directory_fd)
+                try:
+                    fcntl.flock(directory_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise RuntimeError("Another Kong installation is in progress") from None
+                original_id = file_identity(APP)
+                installed_info = signing_info(APP)
+                identity = args.sign or installed_info["Authority"]
+                if args.candidate:
+                    candidate = Path(args.candidate).expanduser().resolve()
+                    if not candidate.is_dir() or candidate.is_symlink():
+                        raise RuntimeError(f"The candidate at {candidate} is not a Kong.app directory")
+                    install_bundle(APP, candidate, original_id, installed_info)
+                else:
+                    with tempfile.TemporaryDirectory(prefix=".kong-daily-", dir=Path.home()) as directory:
+                        candidate = build_bundle(Path(directory), identity, args.test)
+                        install_bundle(APP, candidate, original_id, installed_info)
+            finally:
+                os.close(directory_fd)
+        if do_mesh:
+            sync_mesh(APP, args.sync_host, force=args.force_sync)
+        if do_ios:
+            sync_ios(explicit_devices=args.ios_device, profile_name=args.ios_profile)
     except (OSError, RuntimeError, subprocess.CalledProcessError, KeyboardInterrupt) as error:
         parser.exit(1, f"Could not install Kong: {error}\n")
 

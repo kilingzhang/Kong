@@ -16,8 +16,19 @@ import (
 	"sync/atomic"
 	"time"
 
+	"kong/internal/irohp2p"
 	"kong/internal/kongd/sshaskpass"
 )
+
+var (
+	ErrNotConnected  = errors.New("not connected to kong server")
+	ErrControlClosed = errors.New("control connection closed before response")
+)
+
+type controlWriteError struct{ error }
+
+func (e controlWriteError) Is(target error) bool { return target == ErrControlClosed }
+func (e controlWriteError) Unwrap() error        { return e.error }
 
 // SequencedEvent pairs a server ControlEvent with its monotonic gapless connection seq.
 type SequencedEvent struct {
@@ -35,22 +46,23 @@ type ClientOptions struct {
 	SSHAgent        string
 	AskpassHandler  sshaskpass.PromptHandler
 	SSHOptions      *clientSSHOptions
-	BearerToken     string
-	TLSFingerprint  string
-	Headers         http.Header
-	TLSConfig       *tls.Config
-	CustomDial      func(ctx context.Context) (net.Conn, error)
-	P2PDial         func(ctx context.Context) (P2PDialResult, error)
-	ClientLabel     string
-	ClientKind      string // "app", "cli", "agent"
-	Actions         []string
-	APIRevision     *int
-	APIMinRevision  *int
-	AutoStart       bool
-	OnEvent         func(SequencedEvent)
-	OnPerform       func(ctx context.Context, action string, args json.RawMessage) (any, error)
-	OnDisconnect    func(error)
-	OnFailure       func(ClientFailure) // May be called concurrently.
+	BearerToken    string
+	TLSFingerprint string
+	IrohRelayURL      string
+	Headers           http.Header
+	TLSConfig         *tls.Config
+	CustomDial        func(ctx context.Context) (net.Conn, error)
+	P2PDial           func(ctx context.Context) (P2PDialResult, error)
+	ClientLabel       string
+	ClientKind        string // "app", "cli", "agent"
+	Actions           []string
+	APIRevision       *int
+	APIMinRevision    *int
+	AutoStart         bool
+	OnEvent           func(SequencedEvent)
+	OnPerform         func(ctx context.Context, action string, args json.RawMessage) (any, error)
+	OnDisconnect      func(error)
+	OnFailure         func(ClientFailure) // May be called concurrently.
 }
 
 type cachedDataTicket struct {
@@ -82,6 +94,24 @@ type Client struct {
 	closed         bool
 	reqCounter     atomic.Uint64
 	pending        map[string]chan ResponseMessage
+	features       []string
+}
+
+// SupportsFeature reports whether the server advertised a capability in its
+// welcome message. A client that has not read the welcome yet supports
+// nothing, which is the safe answer for capability gating.
+func (c *Client) SupportsFeature(name string) bool {
+	if c == nil || name == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, f := range c.features {
+		if f == name {
+			return true
+		}
+	}
+	return false
 }
 
 // ConnectControl opens a `kong.control.v1` WebSocket connection without running `server.bootstrap`.
@@ -209,10 +239,7 @@ func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 		td := &tls.Dialer{NetDialer: dialer, Config: cfg}
 		return td.DialContext(ctx, "tcp", addr)
 
-	case strings.HasPrefix(ep, "quic://"):
-		return c.dialQUICEndpoint(ctx, ep, tlsCfg, tlsFP)
-
-	case strings.HasPrefix(ep, "p2p://"):
+	case strings.HasPrefix(ep, "p2p://"), strings.HasPrefix(ep, "relay://"):
 		return c.dialP2PEndpoint(ctx)
 
 	case strings.HasPrefix(ep, "ssh://"):
@@ -293,9 +320,70 @@ func HTTPClientForOptions(opts ClientOptions, timeout time.Duration) (*http.Clie
 			Timeout:   timeout,
 			Transport: &http.Transport{TLSClientConfig: tlsConfigForEndpoint(opts.TLSConfig, opts.TLSFingerprint, hostName)},
 		}, strings.TrimRight(ep, "/"), nil
+	case strings.HasPrefix(ep, "p2p://"):
+		irohID, _, ok := ParseP2PTarget(ep)
+		if !ok || irohID == "" {
+			return nil, "", fmt.Errorf("invalid Iroh P2P endpoint %q", ep)
+		}
+		p2pDial := opts.P2PDial
+		return &http.Client{
+			Timeout: timeout,
+			Transport: &http.Transport{
+				DisableKeepAlives: true,
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					var (
+						res P2PDialResult
+						err error
+					)
+					if p2pDial != nil {
+						res, err = p2pDial(ctx)
+					} else {
+						res, err = DialIrohP2P(ctx, nil, IrohDialOptions{
+							EndpointID: irohID,
+							RelayURL:   strings.TrimSpace(opts.IrohRelayURL),
+						})
+					}
+					if err != nil {
+						return nil, err
+					}
+					if res.IrohConn != nil {
+						st, sErr := res.IrohConn.OpenStream(ctx)
+						if sErr != nil {
+							_ = res.IrohConn.Close()
+							return nil, sErr
+						}
+						sc := irohp2p.NewStreamConn(st, res.IrohLocalID, res.IrohRemoteID)
+						return &ownedStreamConn{Conn: sc, onClose: func() { _ = res.IrohConn.Close() }}, nil
+					}
+					if res.RawDial != nil {
+						return res.RawDial(ctx)
+					}
+					if res.CloseFn != nil {
+						res.CloseFn()
+					}
+					return nil, errors.New("P2P dialer returned no usable transport")
+				},
+			},
+		}, "http://localhost", nil
 	default:
 		return &http.Client{Timeout: timeout}, "http://" + ep, nil
 	}
+}
+
+type ownedStreamConn struct {
+	net.Conn
+	onClose func()
+	once    sync.Once
+}
+
+func (c *ownedStreamConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() {
+		if c.onClose != nil {
+			c.onClose()
+		}
+	})
+	return err
 }
 
 func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (err error) {
@@ -379,6 +467,7 @@ func (c *Client) dialAndHandshake(ctx context.Context, reconnectToken string) (e
 	c.reconnectToken = welcome.Client.ReconnectToken
 	c.resumed = welcome.Client.Resumed
 	c.negotiatedRev = welcome.APIRevision
+	c.features = append(c.features[:0], welcome.Features...)
 	c.lastEventSeq = 0
 	c.connected = true
 	c.mu.Unlock()
@@ -593,16 +682,19 @@ func (c *Client) callRawWithSeq(ctx context.Context, method string, params any, 
 	if ws == nil || !c.connected {
 		c.mu.Unlock()
 		stage = "not_connected"
-		return nil, 0, errors.New("not connected to kong server")
+		return nil, 0, ErrNotConnected
 	}
 	c.pending[reqID] = ch
 	c.mu.Unlock()
 
 	stage = "write"
-	if err := ws.WriteText(reqBytes); err != nil {
+	if err := ws.writeText(ctx, reqBytes); err != nil {
 		c.mu.Lock()
 		delete(c.pending, reqID)
 		c.mu.Unlock()
+		if !errors.Is(err, errWSFrameTooLarge) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			err = controlWriteError{err}
+		}
 		return nil, 0, err
 	}
 
@@ -616,7 +708,7 @@ func (c *Client) callRawWithSeq(ctx context.Context, method string, params any, 
 	case resp, ok := <-ch:
 		if !ok {
 			stage = "connection_closed"
-			return nil, 0, errors.New("control connection closed before response")
+			return nil, 0, ErrControlClosed
 		}
 		if resp.Error != nil {
 			stage = "response_error"
@@ -705,6 +797,10 @@ func (c *Client) Close(_ context.Context) {
 	c.connected = false
 	ws := c.ws
 	c.ws = nil
+	for id, ch := range c.pending {
+		delete(c.pending, id)
+		close(ch)
+	}
 	c.mu.Unlock()
 	if ws != nil {
 		_ = ws.CloseWithStatus(WSCloseNormal, "")

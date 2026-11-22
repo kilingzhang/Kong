@@ -16,6 +16,12 @@ func settingsSegmented(c *ui.Context, value *int, labels ...string) ui.Element {
 }
 
 func (a *app) segmented(c *ui.Context, value *int, labels ...string) ui.Element {
+	return a.keyedSegmented(c, value, value, labels...)
+}
+
+// keyedSegmented renders a segmented control that keeps a stable element key
+// separate from the selected index.
+func (a *app) keyedSegmented(c *ui.Context, key any, value *int, labels ...string) ui.Element {
 	anim := ui.Animation{Duration: 180 * time.Millisecond, Ease: pixelEaseOut}
 	switch motionMode(a.motion) {
 	case motionNatural:
@@ -23,7 +29,7 @@ func (a *app) segmented(c *ui.Context, value *int, labels ...string) ui.Element 
 	case motionOverdrive:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.22}}
 	}
-	return settingsSegmentedAnim(c, anim, value, labels...)
+	return settingsSegmentedCustom(c, key, anim, 10, value, labels...)
 }
 
 // motionSegmented renders the 4-stop Animation style selector (Snappy, Natural,

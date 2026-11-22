@@ -130,17 +130,25 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	}
 	pv.engineOverride = engine
 	var model, effort string
-	if engine == agentsvc.EngineAntigravity {
-		if sel.Model != "" {
-			if _, ok := a.modelOptionForEngine(sid, engine, sel.Model); ok {
-				model = sel.Model
+	if engine == agentsvc.EngineAntigravity || engine == agentsvc.EngineClaude {
+		engineModels := a.modelsForEngine(sid, engine)
+		if len(engineModels) == 0 {
+			// Preserve remembered selection before catalog loads or while signed out,
+			// matching Codex behavior and T3 Code provider model preservation.
+			model = strings.TrimSpace(sel.Model)
+			effort = strings.TrimSpace(sel.Effort)
+		} else {
+			if sel.Model != "" {
+				if _, ok := a.modelOptionForEngine(sid, engine, sel.Model); ok {
+					model = sel.Model
+				}
 			}
-		}
-		if sel.Effort != "" {
-			for _, opt := range a.effortSelectOptionsForEngine(a.msg(), sid, engine, model) {
-				if opt.Value == sel.Effort {
-					effort = sel.Effort
-					break
+			if sel.Effort != "" {
+				for _, opt := range a.effortSelectOptionsForEngine(a.msg(), sid, engine, model) {
+					if opt.Value == sel.Effort {
+						effort = sel.Effort
+						break
+					}
 				}
 			}
 		}

@@ -165,6 +165,13 @@ func builtinRates() RateTable {
 
 	// DeepSeek models
 	addAliases(std(perM(0.28, 0.42, 0.028, -1, -1), 0), "deepseek-chat", "deepseek/deepseek-chat", "deepseek-reasoner", "deepseek/deepseek-reasoner")
+	addAliases(std(perM(0.30, 1.20, 0.006, -1, -1), 0),
+		"deepseek-flash", "deepseek/deepseek-flash",
+		"deepseek-v4-flash", "deepseek/deepseek-v4-flash",
+		"deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash",
+		"deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017",
+	)
+	addAliases(std(perM(1.32, 3.96, 0.044, -1, -1), 0), "deepseek-v4-pro", "deepseek/deepseek-v4-pro")
 
 	return tbl
 }

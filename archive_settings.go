@@ -300,18 +300,20 @@ func (a *app) archiveSettingsRow(
 			ui.Text(c, meta).FontSize(11.5).TextColor(p.Muted).SingleLine().
 				Ellipsis("…").Grow(1).MinWidth(0)
 		})
-		settingsIconButton(c, "archive-settings-open-"+sess.ID, p,
-			tx.ArchiveOpenThread(title), forwardIcon).
-			Tooltip(tx.ArchiveOpenAction()).
-			OnClick(func() { a.archiveOpenThread(sess.ID) })
-		settingsIconButton(c, "archive-settings-unarchive-"+sess.ID, p,
-			tx.ArchiveRestoreThread(title), agentUnarchiveIcon).
-			Tooltip(tx.AgentUnarchiveAction()).
-			OnClick(func() { a.archiveRestoreIDs([]string{sess.ID}) })
-		archiveSettingsDangerIconButton(c, "archive-settings-delete-"+sess.ID, p,
-			tx.ArchiveDeleteThread(title), agentTrashIcon).
-			Tooltip(tx.AgentDeleteSessionPermAction()).
-			OnClick(func() { a.archiveRequestDelete([]string{sess.ID}) })
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			settingsIconButton(c, "archive-settings-open-"+sess.ID, p,
+				tx.ArchiveOpenThread(title), forwardIcon).
+				Tooltip(tx.ArchiveOpenAction()).
+				OnClick(func() { a.archiveOpenThread(sess.ID) })
+			settingsIconButton(c, "archive-settings-unarchive-"+sess.ID, p,
+				tx.ArchiveRestoreThread(title), agentUnarchiveIcon).
+				Tooltip(tx.AgentUnarchiveAction()).
+				OnClick(func() { a.archiveRestoreIDs([]string{sess.ID}) })
+			archiveSettingsDangerIconButton(c, "archive-settings-delete-"+sess.ID, p,
+				tx.ArchiveDeleteThread(title), agentTrashIcon).
+				Tooltip(tx.AgentDeleteSessionPermAction()).
+				OnClick(func() { a.archiveRequestDelete([]string{sess.ID}) })
+		})
 	})
 }
 

@@ -297,7 +297,7 @@ func TestRenderArtifacts(t *testing.T) {
 		}
 	}
 	save("light-glass")
-	click(t, tt, "Split →")
+	a.executeShortcut("pane.split.right")
 	tt.Move(10, 10)
 	save("split-panes")
 	a.prefs.Interface.Scheme = 2
@@ -305,7 +305,8 @@ func TestRenderArtifacts(t *testing.T) {
 	save("dark-split-panes")
 	a.prefs.Interface.Scheme = 1
 	tt.SetDark(false)
-	click(t, tt, "Close")
+	a.executeShortcut("pane.close")
+	tt.Frame()
 	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -525,9 +526,9 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 			if !ok {
 				t.Fatalf("width=%v: missing sidebar New chat button", w)
 			}
-			splitBtn, ok := tt.Find(m.LayoutSplitH())
+			splitBtn, ok := tt.Find(m.WorkspaceMenuTooltip())
 			if !ok {
-				t.Fatalf("width=%v: missing Split header button", w)
+				t.Fatalf("width=%v: missing workspace header menu button", w)
 			}
 			toggleCY := toggle.Y + toggle.H/2
 			splitCY := splitBtn.Y + splitBtn.H/2
@@ -569,9 +570,9 @@ func TestSidebarToggleAlignmentAndMotion(t *testing.T) {
 		if _, ok := tt.Find(m.NavForward()); ok {
 			t.Fatal("unexpected collapsed NavForward button")
 		}
-		splitBtn, ok := tt.Find(m.LayoutSplitH())
+		splitBtn, ok := tt.Find(m.WorkspaceMenuTooltip())
 		if !ok {
-			t.Fatal("missing Split button when collapsed")
+			t.Fatal("missing workspace header menu button when collapsed")
 		}
 		if math.Abs(float64((toggle.Y+toggle.H/2)-(splitBtn.Y+splitBtn.H/2))) > 0.1 {
 			t.Fatalf("collapsed Y center mismatch: toggle=%.2f split=%.2f", toggle.Y+toggle.H/2, splitBtn.Y+splitBtn.H/2)

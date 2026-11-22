@@ -18,24 +18,41 @@ func (a *app) settingsDifferFromDefaults() bool {
 	p.Updates.SkippedVersion = ""
 	p.Updates.LastCheckedAt = ""
 	p.Composer.Projects = nil
+	p.Network.normalize()
+	if p.Network.RelaySource == "" {
+		// An unset source predates the explicit choice and behaves as off.
+		p.Network.RelaySource = relaySourceOff
+	}
 	want := defaultPreferences()
 	want.Themes.Custom = nil
 	want.Interface.OnboardingCompleted = false
 	want.Composer.Projects = nil
+	want.Interface.normalize()
+	want.Network.normalize()
+	want.Network.RelaySource = relaySourceOff
 	return !reflect.DeepEqual(p, want)
 }
 
-// advancedSettings holds app-level actions. Resetting every setting lives
-// here because it spans all of the pages above rather than any one of them.
+// advancedSettings holds developer tools, diagnostics, experiments, and
+// app-wide reset controls.
 func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	s := &a.settings
+	if a.isDesktopPlatform() && a.settings.subpage == "creative_workshop" {
+		a.creationWorkshopSubpage(c, p, card)
+		return
+	}
+	if a.isDesktopPlatform() {
+		a.creationSettings(c, p, card)
+	}
+	a.labsSettings(c, p, card, !a.isDesktopPlatform())
+	a.logsSettings(c, p, card, false)
+
 	now := c.Now()
 	done := !s.resetDoneUntil.IsZero() && now.Before(s.resetDoneUntil)
 	if done {
 		c.After(s.resetDoneUntil.Sub(now))
 	}
-	a.historyImportSection(c, p, card)
 	settingsHeading(c, p, tx.AdvancedResetHeading())
 	custom := a.settingsDifferFromDefaults()
 	settingsCard(c, card, func() {
@@ -68,6 +85,8 @@ func (a *app) resetAllSettings(now time.Time) {
 	integrationsChanged := a.prefs.Integrations != defaultIntegrationPreferences()
 
 	a.prefs = defaultPreferences()
+	a.prefs.Network.RelaySource = relaySourceOff
+	a.prefs.Network.RelayURL = ""
 	a.prefs.Themes.Custom = customThemes
 	a.prefs.Interface.OnboardingCompleted = onboarded
 	a.prefs.Updates.SkippedVersion = skippedVersion
@@ -104,6 +123,10 @@ func (a *app) resetAllSettings(now time.Time) {
 		a.configureExternalCLISharedPolicy(agentsvc.BinaryUpdatePolicyCheck, agentsvc.DefaultBinaryCheckIntervalHours)
 	}
 	a.syncAgentExperimentalSettings()
+	a.syncRelaySelectionIfNeeded()
+	if !platformDesktop {
+		a.saveDeviceRelayURLAsync("")
+	}
 	a.settings.resetDoneUntil = now.Add(2400 * time.Millisecond)
 	a.invalidateAllWindows()
 }

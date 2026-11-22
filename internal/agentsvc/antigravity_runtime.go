@@ -15,11 +15,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -30,27 +32,99 @@ import (
 const (
 	agyMaxImageBytes      = 10 * 1024 * 1024
 	agyMaxAudioBytes      = 20 * 1024 * 1024
+	agyMaxVideoBytes      = 20 * 1024 * 1024
 	agyMaxTextFileBytes   = 1024 * 1024
 	agyMaxTotalMediaBytes = 50 * 1024 * 1024
 	agyMaxClientReadBytes = 8 * 1024 * 1024
 )
 
+var (
+	// Match T3 Code AntigravityAdapterV2: Antigravity can leave a prompt open without updates;
+	// long tools and pending approvals pause this inactivity watchdog.
+	agyPromptInactivityTimeout           = 15 * time.Minute
+	agyPromptInactivityCheckInterval     = 15 * time.Second
+	agyOutOfTurnPostAnswerSettleDelay    = 2 * time.Second
+	agyOutOfTurnNoAnswerSettleDelay      = 30 * time.Second
+	agyOutOfTurnBusyRecheckInterval         = 2 * time.Second
+	agyOutOfTurnWakeupGrace                 = 45 * time.Second
+	agyOutOfTurnWakeupDBRecheckInterval     = 5 * time.Second
+	agyDetachedLogTailInterval              = 1500 * time.Millisecond
+	agyDetachedLogTailBackoffInterval       = 10 * time.Second
+	agyDetachedCommandStallWarnAfter        = 10 * time.Minute
+	agyDetachedCommandStallTimeout          = 30 * time.Minute
+	agyDetachedCommandMaxDuration           = 2 * time.Hour
+	agyPromptCancelGrace                    = 5 * time.Second
+	inspectAntigravityTurnOutcomeFn         = usagesvc.InspectAntigravityTurnOutcome
+	inspectAntigravityConversationBusyFn    = usagesvc.InspectAntigravityConversationBusy
+	inspectAntigravityBackgroundTaskLogsFn  = usagesvc.InspectAntigravityBackgroundTaskLogs
+)
+
+type agyOpenClientRead struct {
+	toolCallID string
+	cleanPath  string
+}
+
+type agySessionBackgroundState struct {
+	count          int
+	stalledSinceMs int64
+}
+
+type agyDetachedToolRef struct {
+	sessionID      string
+	threadID       string
+	turnID         string
+	toolCallID     string
+	projectRoot    string
+	dbPath         string
+	preStepIdx     int64
+	isDaemon       bool
+	startedAt      time.Time
+	lastOutputAt   time.Time
+	stalledSinceMs int64
+	item           TurnItem
+	cachedEdit     *agyCachedEditDiff
+	tailCancel     context.CancelFunc
+	emitMu         sync.Mutex
+	settled        bool
+}
+
 type agyPromptInstructionState struct {
 	sandboxMode      string
 	hasMcp           bool
 	creationFallback bool
+	appendPrompt     string
 }
 
 type agyLoadedSessionMeta struct {
 	configOptions          []agyConfigOption
 	currentModel           string
 	currentEffort          string
+	currentMode            string
+	availableModes         []string
 	hasMcp                 bool
 	deliveredInstState     *agyPromptInstructionState
 	deliveredRuntimeInfo   string
 	compactionSeq          uint64
 	deliveredCompactionSeq uint64
 	completedCompactions   map[string]bool
+	recentSettledToolIDs   []string
+	suppressOutOfTurnUntil time.Time
+	pendingWakeupSessionID string
+	pendingWakeupUntil     time.Time
+	pendingWakeupMaxUntil  time.Time
+	pendingWakeupDBPath    string
+	pendingWakeupStepIdx   int64
+	pendingWakeupWatching  bool
+	lastKnownStepIdx       int64
+}
+
+func (m *agyLoadedSessionMeta) clearPendingWakeup() {
+	m.pendingWakeupSessionID = ""
+	m.pendingWakeupUntil = time.Time{}
+	m.pendingWakeupMaxUntil = time.Time{}
+	m.pendingWakeupDBPath = ""
+	m.pendingWakeupStepIdx = 0
+	m.pendingWakeupWatching = false
 }
 
 type persistedAntigravitySessionData struct {
@@ -62,28 +136,572 @@ type persistedAntigravitySessionData struct {
 	TurnDiff           string              `json:"turn_diff,omitempty"`
 }
 
+type agyCachedEditDiff struct {
+	changes   []FileChangeMeta
+	patchText string
+	omitted   bool
+}
+
 type agyActiveTurnState struct {
-	mu                   sync.Mutex
-	sessionID            string
-	threadID             string
-	turnID               string
-	projectRoot          string
-	startedAtMs          int64
-	preStepIdx           int64
-	dbPath               string
-	items                []TurnItem
-	toolIdxByID          map[string]int
-	servedReadPaths      map[string]int
-	curStreamKind        string // "", "thought", "assistant", "plan"
-	curStreamID          string
-	itemSeq              int
-	cumulativeDif        []string
-	pendingInstState     *agyPromptInstructionState
-	pendingRuntimeInfo   string
-	observedCompactionSq uint64
-	cancelPrompt         context.CancelFunc
-	doneCh               chan struct{}
-	silentCollector      func(string)
+	mu                     sync.Mutex
+	sessionID              string
+	threadID               string
+	turnID                 string
+	projectRoot            string
+	startedAtMs            int64
+	preStepIdx             int64
+	dbPath                 string
+	items                  []TurnItem
+	toolIdxByID            map[string]int
+	toolIsDaemonByID       map[string]bool
+	editPatchCache         map[string]agyCachedEditDiff
+	servedReadPaths        map[string]int
+	openClientReads        []agyOpenClientRead
+	repairedClientReadIDs  map[string]bool
+	curStreamKind          string // "", "thought", "assistant", "plan"
+	curStreamID            string
+	itemSeq                int
+	cumulativeDif          []string
+	pendingInstState       *agyPromptInstructionState
+	pendingRuntimeInfo     string
+	deliveredInlineContext bool
+	observedCompactionSq   uint64
+	lastActivityNano       atomic.Int64
+	inactivityTimedOut     atomic.Bool
+	cancelRequested        atomic.Bool
+	cancelPrompt           context.CancelFunc
+	promptQueuedCh         chan struct{}
+	doneCh                 chan struct{}
+	readyCh                chan struct{}
+	silentCollector        func(string)
+	isOutOfTurn            bool
+	outOfTurnSlotEpoch     uint64
+	outOfTurnSignalCh      chan struct{}
+	outOfTurnFinishCh      chan string
+	sawAssistantAfterTool  bool
+	sawUsageAfterAssistant bool
+	lastUsageDBSteps       int
+	lastUsageStepIdx       int64
+}
+
+func (ts *agyActiveTurnState) touchActivity() {
+	if ts != nil {
+		ts.lastActivityNano.Store(time.Now().UnixNano())
+	}
+}
+
+func (ts *agyActiveTurnState) signalOutOfTurn() {
+	if ts == nil || ts.outOfTurnSignalCh == nil {
+		return
+	}
+	select {
+	case ts.outOfTurnSignalCh <- struct{}{}:
+	default:
+	}
+}
+
+func (ts *agyActiveTurnState) requestOutOfTurnFinish(reason string) {
+	if ts == nil || ts.outOfTurnFinishCh == nil {
+		return
+	}
+	select {
+	case ts.outOfTurnFinishCh <- reason:
+	default:
+	}
+}
+
+func isAntigravityModelStepKind(kind string) bool {
+	switch kind {
+	case "thought", "assistant", "commentary", "plan":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAntigravityDetachableBackgroundItem(it TurnItem) bool {
+	if it.Status != "running" && it.Status != "inProgress" && it.Status != "pending" {
+		return false
+	}
+	if it.Kind == "subagent" {
+		return true
+	}
+	return it.Kind == "command" && len(it.Actions) == 0
+}
+
+func (ts *agyActiveTurnState) hasOpenForegroundToolsLocked() bool {
+	seenModelStep := false
+	for i := len(ts.items) - 1; i >= 0; i-- {
+		it := ts.items[i]
+		if isAntigravityModelStepKind(it.Kind) {
+			seenModelStep = true
+			continue
+		}
+		if it.Kind == "user" {
+			continue
+		}
+		if it.Status == "running" || it.Status == "inProgress" || it.Status == "pending" {
+			// A shell command or subagent overtaken by a later model step is running in the background.
+			if seenModelStep && isAntigravityDetachableBackgroundItem(it) {
+				continue
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func extractAntigravityToolIsDaemon(rawInput json.RawMessage) bool {
+	if len(rawInput) == 0 {
+		return false
+	}
+	var fields struct {
+		IsDaemon      bool `json:"IsDaemon"`
+		IsDaemonCamel bool `json:"isDaemon"`
+		IsDaemonSnake bool `json:"is_daemon"`
+	}
+	if json.Unmarshal(rawInput, &fields) != nil {
+		return false
+	}
+	return fields.IsDaemon || fields.IsDaemonCamel || fields.IsDaemonSnake
+}
+
+func (s *Service) hasAntigravityBackgroundWorkLocked(now time.Time) bool {
+	if s.agyClient == nil {
+		return false
+	}
+	for _, byTool := range s.agyDetachedTools {
+		for _, ref := range byTool {
+			if ref != nil && !ref.isDaemon {
+				return true
+			}
+		}
+	}
+	for _, meta := range s.agyLoadedSessions {
+		if meta.pendingWakeupSessionID != "" && now.Before(meta.pendingWakeupUntil) {
+			return true
+		}
+	}
+	return false
+}
+
+type agyPendingWakeupCheck struct {
+	threadID  string
+	sessionID string
+	dbPath    string
+	stepIdx   int64
+}
+
+func (s *Service) hasAntigravityLocalActivityLocked(sessionID string, now time.Time) bool {
+	if s.agyClient == nil {
+		return false
+	}
+	for _, ts := range s.agyActiveTurns {
+		if ts != nil && ts.sessionID == sessionID {
+			return true
+		}
+	}
+	for _, byTool := range s.agyDetachedTools {
+		for _, ref := range byTool {
+			if ref != nil && !ref.isDaemon && ref.sessionID == sessionID {
+				return true
+			}
+		}
+	}
+	for _, meta := range s.agyLoadedSessions {
+		if meta.pendingWakeupSessionID == sessionID && now.Before(meta.pendingWakeupUntil) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) clearIdleAntigravityCycles(sessionIDs []string) {
+	if s == nil || len(sessionIDs) == 0 {
+		return
+	}
+	now := time.Now()
+	for _, sid := range sessionIDs {
+		if sid == "" || s.hasActiveOrStartingTurn(sid) || s.hasHeldTurnCompletion(sid) {
+			continue
+		}
+		s.agyRuntimeMu.Lock()
+		busy := s.hasAntigravityLocalActivityLocked(sid, now)
+		s.agyRuntimeMu.Unlock()
+		if !busy {
+			s.clearTurnCycleStartedAt(sid)
+		}
+	}
+}
+
+func (s *Service) reconcileAntigravityPendingWakeups(now time.Time, checks []agyPendingWakeupCheck, onActive func(sessionID string)) {
+	var expired []string
+	for _, chk := range checks {
+		busy, known := inspectAntigravityConversationBusyFn(chk.dbPath, chk.stepIdx)
+		s.agyRuntimeMu.Lock()
+		meta, ok := s.agyLoadedSessions[chk.threadID]
+		if ok && meta.pendingWakeupSessionID == chk.sessionID && !now.Before(meta.pendingWakeupUntil) {
+			if known && busy && (meta.pendingWakeupMaxUntil.IsZero() || now.Before(meta.pendingWakeupMaxUntil)) {
+				recheck := agyOutOfTurnWakeupDBRecheckInterval
+				if recheck <= 0 {
+					recheck = 5 * time.Second
+				}
+				if agyOutOfTurnWakeupGrace > 0 && recheck > agyOutOfTurnWakeupGrace {
+					recheck = agyOutOfTurnWakeupGrace
+				}
+				nextUntil := now.Add(recheck)
+				if !meta.pendingWakeupMaxUntil.IsZero() && nextUntil.After(meta.pendingWakeupMaxUntil) {
+					nextUntil = meta.pendingWakeupMaxUntil
+				}
+				meta.pendingWakeupUntil = nextUntil
+				s.agyLoadedSessions[chk.threadID] = meta
+				if onActive != nil {
+					onActive(chk.sessionID)
+				}
+			} else {
+				meta.clearPendingWakeup()
+				s.agyLoadedSessions[chk.threadID] = meta
+				expired = append(expired, chk.sessionID)
+			}
+		}
+		s.agyRuntimeMu.Unlock()
+	}
+	s.clearIdleAntigravityCycles(expired)
+}
+
+func (s *Service) hasAntigravityBackgroundWorkForSession(sessionID string, now time.Time) bool {
+	if s == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	var checks []agyPendingWakeupCheck
+	expired := false
+	s.agyRuntimeMu.Lock()
+	if s.agyClient == nil {
+		s.agyRuntimeMu.Unlock()
+		return false
+	}
+	for _, ts := range s.agyActiveTurns {
+		if ts != nil && ts.sessionID == sessionID {
+			s.agyRuntimeMu.Unlock()
+			return true
+		}
+	}
+	for _, byTool := range s.agyDetachedTools {
+		for _, ref := range byTool {
+			if ref != nil && !ref.isDaemon && ref.sessionID == sessionID {
+				s.agyRuntimeMu.Unlock()
+				return true
+			}
+		}
+	}
+	for tid, meta := range s.agyLoadedSessions {
+		if meta.pendingWakeupSessionID != sessionID {
+			continue
+		}
+		if now.Before(meta.pendingWakeupUntil) {
+			s.agyRuntimeMu.Unlock()
+			return true
+		}
+		if meta.pendingWakeupDBPath != "" && (meta.pendingWakeupMaxUntil.IsZero() || now.Before(meta.pendingWakeupMaxUntil)) {
+			checks = append(checks, agyPendingWakeupCheck{
+				threadID:  tid,
+				sessionID: sessionID,
+				dbPath:    meta.pendingWakeupDBPath,
+				stepIdx:   meta.pendingWakeupStepIdx,
+			})
+		} else {
+			meta.clearPendingWakeup()
+			s.agyLoadedSessions[tid] = meta
+			expired = true
+		}
+	}
+	s.agyRuntimeMu.Unlock()
+	if expired {
+		s.clearIdleAntigravityCycles([]string{sessionID})
+	}
+	if len(checks) == 0 {
+		return false
+	}
+	active := false
+	s.reconcileAntigravityPendingWakeups(now, checks, func(string) {
+		active = true
+	})
+	return active
+}
+
+func (s *Service) ensureAntigravityPendingWakeupQueueWatcher(sessionID string) {
+	if s == nil || strings.TrimSpace(sessionID) == "" || !s.hasQueuedTurns(sessionID) {
+		return
+	}
+	s.agyRuntimeMu.Lock()
+	if s.agyClient == nil {
+		s.agyRuntimeMu.Unlock()
+		return
+	}
+	var targetThreadID string
+	var wakeAt time.Time
+	for tid, meta := range s.agyLoadedSessions {
+		if meta.pendingWakeupSessionID != sessionID || meta.pendingWakeupWatching || meta.pendingWakeupUntil.IsZero() {
+			continue
+		}
+		meta.pendingWakeupWatching = true
+		s.agyLoadedSessions[tid] = meta
+		targetThreadID = tid
+		wakeAt = meta.pendingWakeupUntil
+		break
+	}
+	s.agyRuntimeMu.Unlock()
+	if targetThreadID == "" {
+		return
+	}
+	go s.watchAntigravityPendingWakeupForQueue(targetThreadID, sessionID, wakeAt)
+}
+
+func (s *Service) watchAntigravityPendingWakeupForQueue(threadID, sessionID string, wakeAt time.Time) {
+	clearWatching := func() {
+		s.agyRuntimeMu.Lock()
+		if meta, ok := s.agyLoadedSessions[threadID]; ok && meta.pendingWakeupWatching {
+			meta.pendingWakeupWatching = false
+			s.agyLoadedSessions[threadID] = meta
+		}
+		s.agyRuntimeMu.Unlock()
+	}
+	defer clearWatching()
+
+	for {
+		wait := time.Until(wakeAt)
+		if wait < 10*time.Millisecond {
+			wait = 10 * time.Millisecond
+		}
+		timer := time.NewTimer(wait)
+		<-timer.C
+
+		s.procMu.Lock()
+		closed := s.closed
+		s.procMu.Unlock()
+		if closed || !s.hasQueuedTurns(sessionID) {
+			return
+		}
+
+		if s.hasAntigravityBackgroundWorkForSession(sessionID, time.Now()) {
+			s.agyRuntimeMu.Lock()
+			meta, ok := s.agyLoadedSessions[threadID]
+			nextWake := time.Time{}
+			if ok && meta.pendingWakeupSessionID == sessionID && !meta.pendingWakeupUntil.IsZero() {
+				nextWake = meta.pendingWakeupUntil
+			}
+			s.agyRuntimeMu.Unlock()
+			if nextWake.IsZero() {
+				// Another active turn or detached tool owns draining now.
+				return
+			}
+			wakeAt = nextWake
+			continue
+		}
+
+		s.drainNextQueuedTurn(sessionID)
+		return
+	}
+}
+
+func (s *Service) hasAntigravityBackgroundWork(now time.Time) bool {
+	var checks []agyPendingWakeupCheck
+	var expired []string
+	s.agyRuntimeMu.Lock()
+	if s.agyClient == nil {
+		s.agyRuntimeMu.Unlock()
+		return false
+	}
+	if len(s.agyActiveTurns) > 0 {
+		s.agyRuntimeMu.Unlock()
+		return true
+	}
+	for _, byTool := range s.agyDetachedTools {
+		for _, ref := range byTool {
+			if ref != nil && !ref.isDaemon {
+				s.agyRuntimeMu.Unlock()
+				return true
+			}
+		}
+	}
+	for tid, meta := range s.agyLoadedSessions {
+		if meta.pendingWakeupSessionID == "" {
+			continue
+		}
+		if now.Before(meta.pendingWakeupUntil) {
+			s.agyRuntimeMu.Unlock()
+			return true
+		}
+		if meta.pendingWakeupDBPath != "" && (meta.pendingWakeupMaxUntil.IsZero() || now.Before(meta.pendingWakeupMaxUntil)) {
+			checks = append(checks, agyPendingWakeupCheck{
+				threadID:  tid,
+				sessionID: meta.pendingWakeupSessionID,
+				dbPath:    meta.pendingWakeupDBPath,
+				stepIdx:   meta.pendingWakeupStepIdx,
+			})
+		} else {
+			expired = append(expired, meta.pendingWakeupSessionID)
+			meta.clearPendingWakeup()
+			s.agyLoadedSessions[tid] = meta
+		}
+	}
+	s.agyRuntimeMu.Unlock()
+	s.clearIdleAntigravityCycles(expired)
+	if len(checks) == 0 {
+		return false
+	}
+	active := false
+	s.reconcileAntigravityPendingWakeups(now, checks, func(string) {
+		active = true
+	})
+	return active
+}
+
+func (s *Service) addAntigravityActiveSessions(seen map[string]struct{}, now time.Time) map[string]struct{} {
+	var checks []agyPendingWakeupCheck
+	var expired []string
+	addSession := func(sid string) {
+		if sid == "" {
+			return
+		}
+		if seen == nil {
+			seen = make(map[string]struct{}, 2)
+		}
+		seen[sid] = struct{}{}
+	}
+	s.agyRuntimeMu.Lock()
+	if s.agyClient != nil && (len(s.agyActiveTurns) > 0 || len(s.agyDetachedTools) > 0 || len(s.agyLoadedSessions) > 0) {
+		for _, ts := range s.agyActiveTurns {
+			if ts != nil {
+				addSession(ts.sessionID)
+			}
+		}
+		for _, byTool := range s.agyDetachedTools {
+			for _, ref := range byTool {
+				if ref != nil && !ref.isDaemon {
+					addSession(ref.sessionID)
+				}
+			}
+		}
+		for tid, meta := range s.agyLoadedSessions {
+			if meta.pendingWakeupSessionID == "" {
+				continue
+			}
+			if now.Before(meta.pendingWakeupUntil) {
+				addSession(meta.pendingWakeupSessionID)
+				continue
+			}
+			if meta.pendingWakeupDBPath != "" && (meta.pendingWakeupMaxUntil.IsZero() || now.Before(meta.pendingWakeupMaxUntil)) {
+				checks = append(checks, agyPendingWakeupCheck{
+					threadID:  tid,
+					sessionID: meta.pendingWakeupSessionID,
+					dbPath:    meta.pendingWakeupDBPath,
+					stepIdx:   meta.pendingWakeupStepIdx,
+				})
+			} else {
+				expired = append(expired, meta.pendingWakeupSessionID)
+				meta.clearPendingWakeup()
+				s.agyLoadedSessions[tid] = meta
+			}
+		}
+	}
+	s.agyRuntimeMu.Unlock()
+	s.clearIdleAntigravityCycles(expired)
+	if len(checks) > 0 {
+		s.reconcileAntigravityPendingWakeups(now, checks, addSession)
+	}
+	return seen
+}
+
+func (s *Service) countActiveTurnsWithAntigravityBackground(seen map[string]struct{}, now time.Time) int {
+	return len(s.addAntigravityActiveSessions(seen, now))
+}
+
+func (s *Service) backgroundTaskStatesBySession() map[string]agySessionBackgroundState {
+	s.agyRuntimeMu.Lock()
+	defer s.agyRuntimeMu.Unlock()
+	if s.agyClient == nil || len(s.agyDetachedTools) == 0 {
+		return nil
+	}
+	var states map[string]agySessionBackgroundState
+	for _, byTool := range s.agyDetachedTools {
+		for _, ref := range byTool {
+			if ref != nil && !ref.isDaemon && ref.sessionID != "" {
+				if states == nil {
+					states = make(map[string]agySessionBackgroundState, len(s.agyDetachedTools))
+				}
+				st := states[ref.sessionID]
+				st.count++
+				if ref.stalledSinceMs > 0 && (st.stalledSinceMs == 0 || ref.stalledSinceMs < st.stalledSinceMs) {
+					st.stalledSinceMs = ref.stalledSinceMs
+				}
+				states[ref.sessionID] = st
+			}
+		}
+	}
+	return states
+}
+
+func (s *Service) backgroundTaskStateForSession(sessionID string) agySessionBackgroundState {
+	if strings.TrimSpace(sessionID) == "" {
+		return agySessionBackgroundState{}
+	}
+	s.agyRuntimeMu.Lock()
+	defer s.agyRuntimeMu.Unlock()
+	if s.agyClient == nil || len(s.agyDetachedTools) == 0 {
+		return agySessionBackgroundState{}
+	}
+	var st agySessionBackgroundState
+	for _, byTool := range s.agyDetachedTools {
+		for _, ref := range byTool {
+			if ref != nil && !ref.isDaemon && ref.sessionID == sessionID {
+				st.count++
+				if ref.stalledSinceMs > 0 && (st.stalledSinceMs == 0 || ref.stalledSinceMs < st.stalledSinceMs) {
+					st.stalledSinceMs = ref.stalledSinceMs
+				}
+			}
+		}
+	}
+	return st
+}
+
+func (s *Service) overlayAntigravityDetachedToolOutputs(threadID string, turns []HydrateTurn) {
+	if strings.TrimSpace(threadID) == "" || len(turns) == 0 {
+		return
+	}
+	s.agyRuntimeMu.Lock()
+	byTool := s.agyDetachedTools[threadID]
+	if len(byTool) == 0 {
+		s.agyRuntimeMu.Unlock()
+		return
+	}
+	liveByTool := make(map[string]TurnItem, len(byTool))
+	for id, ref := range byTool {
+		if ref != nil && ref.item.Output != "" {
+			liveByTool[id] = cloneTurnItem(ref.item)
+		}
+	}
+	s.agyRuntimeMu.Unlock()
+	if len(liveByTool) == 0 {
+		return
+	}
+	for i := range turns {
+		for j := range turns[i].Items {
+			it := &turns[i].Items[j]
+			if live, ok := liveByTool[it.ID]; ok && len(live.Output) > len(it.Output) {
+				it.Output = live.Output
+			}
+		}
+	}
+}
+
+func (ts *agyActiveTurnState) hasOpenForegroundTools() bool {
+	if ts == nil {
+		return false
+	}
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.hasOpenForegroundToolsLocked()
 }
 
 type agySessionApprovalMemory struct {
@@ -102,7 +720,7 @@ func (s *Service) antigravitySessionDataPath(sessionID string) string {
 	return filepath.Join(filepath.Clean(s.stateDir), "antigravity_sessions", cleanKey+".json")
 }
 
-func (s *Service) loadAntigravitySessionData(sessionID string) persistedAntigravitySessionData {
+func (s *Service) loadRawAntigravitySessionData(sessionID string) persistedAntigravitySessionData {
 	p := s.antigravitySessionDataPath(sessionID)
 	if p == "" {
 		s.agyHistMu.Lock()
@@ -119,6 +737,14 @@ func (s *Service) loadAntigravitySessionData(sessionID string) persistedAntigrav
 	var doc persistedAntigravitySessionData
 	if json.Unmarshal(raw, &doc) != nil {
 		return persistedAntigravitySessionData{SessionID: sessionID}
+	}
+	return doc
+}
+
+func (s *Service) loadAntigravitySessionData(sessionID string) persistedAntigravitySessionData {
+	doc := s.loadRawAntigravitySessionData(sessionID)
+	if deduped, changed := dedupeAntigravityTranscriptShadowTurns(doc.Turns, doc.ThreadID); changed {
+		doc.Turns = deduped
 	}
 	return doc
 }
@@ -150,13 +776,23 @@ func (s *Service) deleteAntigravitySessionHistory(sess Session) {
 	s.agyHistMu.Unlock()
 
 	threadID := sess.ActiveNativeThreadID()
+	var cancels []context.CancelFunc
 	s.agyRuntimeMu.Lock()
 	delete(s.agySessionApprovals, sess.ID)
 	if threadID != "" {
 		delete(s.agyLoadedSessions, threadID)
+		for _, ref := range s.agyDetachedTools[threadID] {
+			if ref != nil && ref.tailCancel != nil {
+				cancels = append(cancels, ref.tailCancel)
+			}
+		}
+		delete(s.agyDetachedTools, threadID)
 	}
 	curClient := s.agyClient
 	s.agyRuntimeMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
 
 	if curClient != nil && threadID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -202,7 +838,7 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 		return nil, errors.New("service closed")
 	}
 	if s.agyClient != nil {
-		if wantDir == "" || filepath.Clean(s.agyClient.spec.Dir) == filepath.Clean(wantDir) || len(s.agyActiveTurns) > 0 {
+		if wantDir == "" || filepath.Clean(s.agyClient.spec.Dir) == filepath.Clean(wantDir) || len(s.agyActiveTurns) > 0 || s.hasAntigravityBackgroundWorkLocked(time.Now()) {
 			c := s.agyClient
 			s.agyRuntimeMu.Unlock()
 			return c, nil
@@ -214,6 +850,10 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 	s.agySpawnMu.Lock()
 	defer s.agySpawnMu.Unlock()
 
+	// Reconcile any expired pending-wakeup grace windows against the conversation DB before
+	// deciding whether it is safe to recycle an existing client for a different workspace.
+	bgBusy := s.hasAntigravityBackgroundWork(time.Now())
+
 	var staleClient *agyACPClient
 	s.agyRuntimeMu.Lock()
 	if s.closed {
@@ -221,7 +861,7 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 		return nil, errors.New("service closed")
 	}
 	if s.agyClient != nil {
-		if wantDir == "" || filepath.Clean(s.agyClient.spec.Dir) == filepath.Clean(wantDir) || len(s.agyActiveTurns) > 0 {
+		if wantDir == "" || filepath.Clean(s.agyClient.spec.Dir) == filepath.Clean(wantDir) || len(s.agyActiveTurns) > 0 || bgBusy || s.hasAntigravityBackgroundWorkLocked(time.Now()) {
 			c := s.agyClient
 			s.agyRuntimeMu.Unlock()
 			return c, nil
@@ -293,16 +933,35 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 		OnElicitation:   s.handleAntigravityElicitationRequest,
 		OnReadTextFile:  s.handleAntigravityReadTextFile,
 		OnDisconnected: func(discErr error) {
+			s.procMu.Lock()
+			isClosed := s.closed
+			s.procMu.Unlock()
+			var abortOutOfTurn []*agyActiveTurnState
+			var detachedThreads []string
 			s.agyRuntimeMu.Lock()
 			if s.agyClient == spawned {
 				s.agyClient = nil
 				s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
-				if discErr != nil && !s.closed {
+				for _, ts := range s.agyActiveTurns {
+					if ts != nil && ts.isOutOfTurn {
+						abortOutOfTurn = append(abortOutOfTurn, ts)
+					}
+				}
+				for tid := range s.agyDetachedTools {
+					detachedThreads = append(detachedThreads, tid)
+				}
+				if discErr != nil && !isClosed {
 					s.agyLastErr = discErr.Error()
 				}
 			}
 			s.agyRuntimeMu.Unlock()
-			if !s.closed {
+			for _, ts := range abortOutOfTurn {
+				ts.requestOutOfTurnFinish("disconnected")
+			}
+			for _, tid := range detachedThreads {
+				s.settleAntigravityDetachedTools(tid, "failed")
+			}
+			if !isClosed {
 				s.maybeBroadcastAntigravityStatus(context.Background())
 			}
 		},
@@ -363,12 +1022,45 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 	return client, nil
 }
 
+func isSafeAntigravityThreadID(threadID string) bool {
+	tid := strings.TrimSpace(threadID)
+	return tid != "" && !strings.ContainsAny(tid, `/\`) && !strings.Contains(tid, "..")
+}
+
+func (s *Service) recycleAntigravityClientIf(target *agyACPClient) {
+	if target == nil {
+		return
+	}
+	s.agyRuntimeMu.Lock()
+	matches := s.agyClient == target
+	s.agyRuntimeMu.Unlock()
+	if matches {
+		s.recycleAntigravityClient()
+	}
+}
+
 func (s *Service) recycleAntigravityClient() {
+	var abortOutOfTurn []*agyActiveTurnState
+	var detachedThreads []string
 	s.agyRuntimeMu.Lock()
 	cur := s.agyClient
 	s.agyClient = nil
 	s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+	for _, ts := range s.agyActiveTurns {
+		if ts != nil && ts.isOutOfTurn {
+			abortOutOfTurn = append(abortOutOfTurn, ts)
+		}
+	}
+	for tid := range s.agyDetachedTools {
+		detachedThreads = append(detachedThreads, tid)
+	}
 	s.agyRuntimeMu.Unlock()
+	for _, ts := range abortOutOfTurn {
+		ts.requestOutOfTurnFinish("disconnected")
+	}
+	for _, tid := range detachedThreads {
+		s.settleAntigravityDetachedTools(tid, "failed")
+	}
 	if cur != nil {
 		go func() { _ = cur.Close() }()
 	}
@@ -376,11 +1068,27 @@ func (s *Service) recycleAntigravityClient() {
 
 func (s *Service) closeAntigravityRuntime() {
 	s.cancelActiveAntigravityLoginFlow(false)
+	var abortOutOfTurn []*agyActiveTurnState
+	var detachedThreads []string
 	s.agyRuntimeMu.Lock()
 	cur := s.agyClient
 	s.agyClient = nil
 	s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+	for _, ts := range s.agyActiveTurns {
+		if ts != nil && ts.isOutOfTurn {
+			abortOutOfTurn = append(abortOutOfTurn, ts)
+		}
+	}
+	for tid := range s.agyDetachedTools {
+		detachedThreads = append(detachedThreads, tid)
+	}
 	s.agyRuntimeMu.Unlock()
+	for _, ts := range abortOutOfTurn {
+		ts.requestOutOfTurnFinish("disconnected")
+	}
+	for _, tid := range detachedThreads {
+		s.settleAntigravityDetachedTools(tid, "failed")
+	}
 	if cur != nil {
 		_ = cur.Close()
 	}
@@ -566,25 +1274,30 @@ func (s *Service) handleAntigravityReadTextFile(_ context.Context, req agyReadTe
 		}
 	}
 	if !allowed {
+		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "Path is outside the session workspace"}
 	}
 
 	info, statErr := os.Stat(canonTarget)
 	if statErr != nil {
+		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		if errors.Is(statErr, os.ErrNotExist) {
 			return agyReadTextFileResponse{}, &agyRPCError{Code: -32002, Message: "File not found"}
 		}
 		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: statErr.Error()}
 	}
 	if !info.Mode().IsRegular() {
+		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "Path is not a regular file"}
 	}
 	if info.Size() > agyMaxClientReadBytes {
+		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "File exceeds maximum readable size (8 MiB)"}
 	}
 
 	f, openErr := os.Open(canonTarget)
 	if openErr != nil {
+		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		if errors.Is(openErr, os.ErrNotExist) {
 			return agyReadTextFileResponse{}, &agyRPCError{Code: -32002, Message: "File not found"}
 		}
@@ -593,25 +1306,82 @@ func (s *Service) handleAntigravityReadTextFile(_ context.Context, req agyReadTe
 	raw, readErr := io.ReadAll(io.LimitReader(f, agyMaxClientReadBytes+1))
 	_ = f.Close()
 	if readErr != nil {
+		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: readErr.Error()}
 	}
 	if int64(len(raw)) > agyMaxClientReadBytes {
+		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "File exceeds maximum readable size (8 MiB)"}
 	}
 	if bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw) {
+		s.recordAntigravityClientReadRefused(activeTurn, rawPath, canonTarget)
 		return agyReadTextFileResponse{}, &agyRPCError{Code: -32602, Message: "Binary or non-UTF-8 file cannot be read as text"}
 	}
 
 	if activeTurn != nil {
+		activeTurn.touchActivity()
+		cleanRaw := filepath.Clean(rawPath)
+		cleanCanon := filepath.Clean(canonTarget)
+
+		var completedItem *TurnItem
 		activeTurn.mu.Lock()
-		if activeTurn.servedReadPaths == nil {
-			activeTurn.servedReadPaths = make(map[string]int)
+		matchedIdx := -1
+		for i, open := range activeTurn.openClientReads {
+			if open.cleanPath == cleanRaw || open.cleanPath == cleanCanon {
+				matchedIdx = i
+				break
+			}
 		}
-		activeTurn.servedReadPaths[filepath.Clean(rawPath)]++
-		if filepath.Clean(canonTarget) != filepath.Clean(rawPath) {
-			activeTurn.servedReadPaths[filepath.Clean(canonTarget)]++
+		if matchedIdx >= 0 {
+			matched := activeTurn.openClientReads[matchedIdx]
+			activeTurn.openClientReads = append(activeTurn.openClientReads[:matchedIdx], activeTurn.openClientReads[matchedIdx+1:]...)
+			if activeTurn.repairedClientReadIDs == nil {
+				activeTurn.repairedClientReadIDs = make(map[string]bool)
+			}
+			activeTurn.repairedClientReadIDs[matched.toolCallID] = true
+			if idx, ok := activeTurn.toolIdxByID[matched.toolCallID]; ok && idx >= 0 && idx < len(activeTurn.items) {
+				it := &activeTurn.items[idx]
+				if it.Status != "completed" {
+					it.Status = "completed"
+					if it.DurationMs <= 0 {
+						it.DurationMs = s.takeThoughtDurationMs(activeTurn.sessionID, activeTurn.turnID, it.ID)
+					}
+					cp := cloneTurnItem(*it)
+					completedItem = &cp
+				}
+			}
+		} else {
+			if activeTurn.servedReadPaths == nil {
+				activeTurn.servedReadPaths = make(map[string]int)
+			}
+			activeTurn.servedReadPaths[cleanRaw]++
+			if cleanCanon != cleanRaw {
+				activeTurn.servedReadPaths[cleanCanon]++
+			}
 		}
 		activeTurn.mu.Unlock()
+
+		if completedItem != nil {
+			cp := cloneTurnItem(*completedItem)
+			s.emitEvent(SessionEvent{
+				Type:       "item_completed",
+				SessionID:  activeTurn.sessionID,
+				ThreadID:   activeTurn.threadID,
+				TurnID:     activeTurn.turnID,
+				ItemID:     cp.ID,
+				Status:     cp.Kind,
+				Text:       cp.Text,
+				DurationMs: cp.DurationMs,
+				Item:       &cp,
+			})
+			s.observeStep(context.Background(), activeTurn.sessionID, StepEvent{
+				TurnID:   activeTurn.turnID,
+				ItemID:   cp.ID,
+				Kind:     StepKindToolCall,
+				ToolName: firstNonEmptyString(cp.ToolName, cp.Kind),
+				Output:   cp.Output,
+			})
+		}
 	}
 
 	return agyReadTextFileResponse{
@@ -621,7 +1391,7 @@ func (s *Service) handleAntigravityReadTextFile(_ context.Context, req agyReadTe
 
 func (s *Service) maybeStageImportedAntigravityDB(acpDir string, sess Session) {
 	threadID := sess.ActiveNativeThreadID()
-	if acpDir == "" || threadID == "" || strings.ContainsAny(threadID, `/\..`) {
+	if acpDir == "" || !isSafeAntigravityThreadID(threadID) {
 		return
 	}
 	dstDB := filepath.Join(acpDir, "conversations", threadID+".db")
@@ -693,41 +1463,56 @@ func buildAntigravityRuntimeInstructions(modelSlug, modelName, reasoningEffort s
 		effortInfo = " with " + effort + " reasoning effort"
 	}
 	return fmt.Sprintf(
-		"<runtime_info>In case you're asked: you are running in Kong through the Antigravity harness%s%s. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in Kong.</runtime_info>",
+		"<runtime_info>In case you're asked: you are running in Kong through the Antigravity harness%s%s. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths (wrap paths containing spaces in <...>). Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in Kong.</runtime_info>",
 		modelInfo,
 		effortInfo,
 	)
 }
 
 // wrapAntigravityPromptWithInstructions mirrors T3 Code t3AcpPromptWithInstructions:
-// skips native `/` slash commands, deduplicates by state unless compacted, and wraps
-// Kong mode instructions + optional Creation Mode fallback cleanly outside `<user_request>`.
+// skips native `/` slash commands, deduplicates base mode/profile state unless compacted,
+// places per-turn scheduler/orchestration instructions inside `<kong_instructions>` (and any
+// cross-agent `<kong_handoff_bundle>` outside `<user_request>`), and keeps `<user_request>` clean.
 func wrapAntigravityPromptWithInstructions(
 	prompt string,
 	curState agyPromptInstructionState,
 	prevState *agyPromptInstructionState,
 	compacted bool,
 	creationFallbackText string,
+	turnInstructions ...string,
 ) (string, bool) {
 	if isNativeSlashCommandPrompt(prompt) {
 		return prompt, false
 	}
-	if !compacted && prevState != nil && *prevState == curState {
+	baseChanged := compacted || prevState == nil || *prevState != curState
+	var extraSections []string
+	for _, raw := range turnInstructions {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" && !slices.Contains(extraSections, trimmed) {
+			extraSections = append(extraSections, trimmed)
+		}
+	}
+	if !baseChanged && len(extraSections) == 0 {
 		return prompt, false
 	}
 	var sections []string
-	if curState.sandboxMode == RuntimeModeReadOnly {
-		sections = append(sections, "## Kong interaction mode: Read-only\n\nInvestigate with read-only actions and do not edit files or run destructive commands. Resolve discoverable facts before asking questions. Treat this mode as active until Kong supplies a different interaction-mode instruction.")
-	} else {
-		sections = append(sections, "## Kong interaction mode: Default\n\nPrefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until Kong supplies a different interaction-mode instruction.")
-	}
-	if curState.creationFallback {
-		if trimmed := strings.TrimSpace(creationFallbackText); trimmed != "" {
-			sections = append(sections, trimmed)
+	if baseChanged {
+		if curState.sandboxMode == RuntimeModeReadOnly {
+			sections = append(sections, "## Kong interaction mode: Read-only\n\nInvestigate with read-only actions and do not edit files or run destructive commands. Resolve discoverable facts before asking questions. Treat this mode as active until Kong supplies a different interaction-mode instruction.")
+		} else {
+			sections = append(sections, "## Kong interaction mode: Default\n\nPrefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until Kong supplies a different interaction-mode instruction.")
+		}
+		if curState.creationFallback {
+			if trimmed := strings.TrimSpace(creationFallbackText); trimmed != "" {
+				sections = append(sections, trimmed)
+			}
+		}
+		if ap := strings.TrimSpace(curState.appendPrompt); ap != "" {
+			sections = append(sections, ap)
 		}
 	}
+	sections = append(sections, extraSections...)
 	wrapped := "<kong_instructions>\n" + strings.Join(sections, "\n\n") + "\n</kong_instructions>\n\n<user_request>\n" + prompt + "\n</user_request>"
-	return wrapped, true
+	return wrapped, baseChanged
 }
 
 func (s *Service) resolveAntigravityModelDisplayName(modelID string) string {
@@ -777,6 +1562,60 @@ func (s *Service) resolveAntigravitySessionMCPServers(ctx context.Context, clien
 	return selectAntigravitySessionMCPServers(client.initRes, cfg, client.isV2Wire)
 }
 
+func modeConfigFromOptions(opts []agyConfigOption) (optID, current string, available []string) {
+	for _, opt := range opts {
+		cat := strings.ToLower(strings.TrimSpace(opt.Category))
+		id := strings.ToLower(strings.TrimSpace(opt.ID))
+		if cat != "mode" && id != "mode" {
+			continue
+		}
+		optID = opt.ID
+		current = strings.TrimSpace(opt.CurrentValue)
+		for _, ch := range opt.choices() {
+			if v := strings.TrimSpace(ch.Value); v != "" {
+				available = append(available, v)
+			}
+		}
+		return optID, current, available
+	}
+	return "", "", nil
+}
+
+func resolveAntigravityTargetMode(runtimeMode string, available []string) string {
+	if len(available) == 0 {
+		return ""
+	}
+	has := func(id string) bool {
+		for _, v := range available {
+			if strings.EqualFold(strings.TrimSpace(v), id) {
+				return true
+			}
+		}
+		return false
+	}
+	switch NormalizeRuntimeMode(runtimeMode) {
+	case RuntimeModeFullAccess:
+		if has("yolo") {
+			return "yolo"
+		}
+		if has("auto_edit") {
+			return "auto_edit"
+		}
+	case RuntimeModeWorkspaceWrite:
+		if has("auto_edit") {
+			return "auto_edit"
+		}
+		if has("default") {
+			return "default"
+		}
+	default:
+		if has("default") {
+			return "default"
+		}
+	}
+	return ""
+}
+
 func (s *Service) ensureAntigravitySession(
 	ctx context.Context,
 	client *agyACPClient,
@@ -784,6 +1623,7 @@ func (s *Service) ensureAntigravitySession(
 	proj Project,
 	wantModel string,
 	wantEffort string,
+	wantRuntimeMode string,
 	mcpEndpoint string,
 	mcpToken string,
 	toolsSig string,
@@ -804,6 +1644,19 @@ func (s *Service) ensureAntigravitySession(
 	s.agyRuntimeMu.Unlock()
 
 	var cfgOpts []agyConfigOption
+	var modesCurrent string
+	var modesAvail []string
+	extractModes := func(res agySessionResult) {
+		if res.Modes != nil {
+			modesCurrent = strings.TrimSpace(res.Modes.CurrentModeID)
+			modesAvail = modesAvail[:0]
+			for _, m := range res.Modes.AvailableModes {
+				if id := strings.TrimSpace(m.ID); id != "" {
+					modesAvail = append(modesAvail, id)
+				}
+			}
+		}
+	}
 	reusedLoaded := false
 	if threadID == "" {
 		res, nErr := client.SessionNew(ctx, proj.RootPath, additionalDirs, mcpServers, meta)
@@ -815,9 +1668,12 @@ func (s *Service) ensureAntigravitySession(
 			return "", "", "", errors.New("antigravity session/new returned empty sessionId")
 		}
 		cfgOpts = res.ConfigOptions
-	} else if !alreadyLoaded || (mcpEndpoint != "" && !s.isSharedMCPAttached(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig)) {
+		extractModes(res)
+	} else if !alreadyLoaded || !s.isSharedMCPAttached(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig) {
 		s.maybeStageImportedAntigravityDB(client.spec.ACPDir, sess)
+		s.beginAntigravitySessionLoad(threadID)
 		res, rErr := client.SessionResume(ctx, threadID, proj.RootPath, additionalDirs, mcpServers, meta)
+		s.endAntigravitySessionLoad(threadID, client)
 		if rErr != nil {
 			// If external/stale thread cannot be resumed, start a fresh native thread and carry local history digest.
 			freshRes, fErr := client.SessionNew(ctx, proj.RootPath, additionalDirs, mcpServers, meta)
@@ -826,15 +1682,19 @@ func (s *Service) ensureAntigravitySession(
 			}
 			threadID = strings.TrimSpace(freshRes.SessionID)
 			cfgOpts = freshRes.ConfigOptions
+			extractModes(freshRes)
 		} else {
 			if strings.TrimSpace(res.SessionID) != "" {
 				threadID = strings.TrimSpace(res.SessionID)
 			}
 			cfgOpts = res.ConfigOptions
+			extractModes(res)
 		}
 	} else {
 		reusedLoaded = true
 		cfgOpts = loadedMeta.configOptions
+		modesCurrent = loadedMeta.currentMode
+		modesAvail = append([]string(nil), loadedMeta.availableModes...)
 	}
 
 	// Update cached model catalog opportunistically when configOptions arrive.
@@ -861,17 +1721,30 @@ func (s *Service) ensureAntigravitySession(
 	}
 	targetModel := strings.TrimSpace(wantModel)
 	if targetModel != "" && targetModel != curModel {
-		// Match T3 Code AcpSessionRuntime.setModel: prefer `session/set_config_option` (`configId: "model"`).
+		// Match T3 Code AcpSessionRuntime.setModel & legacyAntigravityFamily:
+		// prefer `session/set_config_option` (`configId: "model"`). For 1.3-style suffixed IDs
+		// (e.g. `gemini-3.8-flash-high` when 1.4 lists `gemini-3.8-flash`), send the legacy ID
+		// via `session/set_config_option` and normalize the resolved model back to the listed family.
 		modelOptID := firstNonEmptyString(modelOptionIDFromConfigOptions(cfgOpts), "model")
+		legacyFamily := ""
+		if !modelListedInConfigOptions(cfgOpts, targetModel) {
+			legacyFamily = legacyAntigravityFamily(cfgOpts, targetModel)
+		}
 		if setRes, cErr := client.SessionSetConfigOption(ctx, threadID, modelOptID, targetModel); cErr == nil {
-			curModel = targetModel
 			if len(setRes.ConfigOptions) > 0 {
 				cfgOpts = setRes.ConfigOptions
 			}
-		} else if setRes2, mErr := client.SessionSetModel(ctx, threadID, targetModel); mErr == nil {
-			curModel = targetModel
-			if len(setRes2.ConfigOptions) > 0 {
-				cfgOpts = setRes2.ConfigOptions
+			if legacyFamily != "" {
+				curModel = firstNonEmptyString(currentModelFromConfigOptions(cfgOpts), legacyFamily)
+			} else {
+				curModel = targetModel
+			}
+		} else if legacyFamily == "" {
+			if setRes2, mErr := client.SessionSetModel(ctx, threadID, targetModel); mErr == nil {
+				curModel = targetModel
+				if len(setRes2.ConfigOptions) > 0 {
+					cfgOpts = setRes2.ConfigOptions
+				}
 			}
 		}
 	}
@@ -894,15 +1767,45 @@ func (s *Service) ensureAntigravitySession(
 	}
 	resolvedEffort = firstNonEmptyString(curDefEffort, targetEffort)
 
+	// Sync native Antigravity session permission mode (yolo / auto_edit / default) to match Kong's RuntimeMode.
+	modeOptID, cfgCurMode, cfgAvailModes := modeConfigFromOptions(cfgOpts)
+	availModes := cfgAvailModes
+	if len(availModes) == 0 {
+		availModes = modesAvail
+	}
+	curMode := firstNonEmptyString(cfgCurMode, modesCurrent)
+	targetMode := resolveAntigravityTargetMode(wantRuntimeMode, availModes)
+	if targetMode != "" && !strings.EqualFold(targetMode, curMode) {
+		if modeOptID != "" {
+			if setModeRes, mErr := client.SessionSetConfigOption(ctx, threadID, modeOptID, targetMode); mErr == nil {
+				curMode = targetMode
+				if len(setModeRes.ConfigOptions) > 0 {
+					cfgOpts = setModeRes.ConfigOptions
+				}
+			} else if len(modesAvail) > 0 {
+				if mErr2 := client.SessionSetMode(ctx, threadID, targetMode); mErr2 == nil {
+					curMode = targetMode
+				}
+			}
+		} else if len(modesAvail) > 0 {
+			if mErr := client.SessionSetMode(ctx, threadID, targetMode); mErr == nil {
+				curMode = targetMode
+			}
+		}
+	}
+
 	s.agyRuntimeMu.Lock()
 	if s.agyLoadedSessions == nil {
 		s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 	}
 	nextMeta := agyLoadedSessionMeta{
-		configOptions: cfgOpts,
-		currentModel:  resolvedModel,
-		currentEffort: resolvedEffort,
-		hasMcp:        len(mcpServers) > 0,
+		configOptions:    cfgOpts,
+		currentModel:     resolvedModel,
+		currentEffort:    resolvedEffort,
+		currentMode:      curMode,
+		availableModes:   availModes,
+		hasMcp:           len(mcpServers) > 0,
+		lastKnownStepIdx: -1,
 	}
 	if reusedLoaded {
 		if existing, ok := s.agyLoadedSessions[threadID]; ok {
@@ -912,6 +1815,15 @@ func (s *Service) ensureAntigravitySession(
 			nextMeta.compactionSeq = existing.compactionSeq
 			nextMeta.deliveredCompactionSeq = existing.deliveredCompactionSeq
 			nextMeta.completedCompactions = existing.completedCompactions
+			nextMeta.recentSettledToolIDs = existing.recentSettledToolIDs
+			nextMeta.suppressOutOfTurnUntil = existing.suppressOutOfTurnUntil
+			nextMeta.pendingWakeupSessionID = existing.pendingWakeupSessionID
+			nextMeta.pendingWakeupUntil = existing.pendingWakeupUntil
+			nextMeta.pendingWakeupMaxUntil = existing.pendingWakeupMaxUntil
+			nextMeta.pendingWakeupDBPath = existing.pendingWakeupDBPath
+			nextMeta.pendingWakeupStepIdx = existing.pendingWakeupStepIdx
+			nextMeta.pendingWakeupWatching = existing.pendingWakeupWatching
+			nextMeta.lastKnownStepIdx = existing.lastKnownStepIdx
 		}
 	}
 	s.agyLoadedSessions[threadID] = nextMeta
@@ -920,12 +1832,112 @@ func (s *Service) ensureAntigravitySession(
 	return threadID, resolvedModel, resolvedEffort, nil
 }
 
+func (s *Service) beginAntigravitySessionLoad(threadID string) {
+	if strings.TrimSpace(threadID) == "" {
+		return
+	}
+	s.agyRuntimeMu.Lock()
+	if s.agyLoadingSessions == nil {
+		s.agyLoadingSessions = make(map[string]int)
+	}
+	s.agyLoadingSessions[threadID]++
+	s.agyRuntimeMu.Unlock()
+}
+
+func (s *Service) endAntigravitySessionLoad(threadID string, client *agyACPClient) {
+	if strings.TrimSpace(threadID) == "" {
+		return
+	}
+	if client != nil {
+		client.FlushNotifs()
+	}
+	s.agyRuntimeMu.Lock()
+	if s.agyLoadingSessions != nil {
+		if n := s.agyLoadingSessions[threadID]; n <= 1 {
+			delete(s.agyLoadingSessions, threadID)
+		} else {
+			s.agyLoadingSessions[threadID] = n - 1
+		}
+	}
+	s.agyRuntimeMu.Unlock()
+}
+
+func modelListedInConfigOptions(opts []agyConfigOption, modelID string) bool {
+	for _, m := range parseModelsFromConfigOptions(opts) {
+		if m.ID == modelID {
+			return true
+		}
+	}
+	return false
+}
+
+// legacyAntigravityFamily matches T3 Code AntigravityAcpSupport.legacyAntigravityFamily:
+// Runtime 1.4 lists `gemini-3.8-flash` where 1.3 listed `gemini-3.8-flash-high`.
+func legacyAntigravityFamily(opts []agyConfigOption, modelID string) string {
+	best := ""
+	for _, m := range parseModelsFromConfigOptions(opts) {
+		if m.ID != "" && strings.HasPrefix(modelID, m.ID+"-") && len(m.ID) > len(best) {
+			best = m.ID
+		}
+	}
+	return best
+}
+
+func modelDisplayNameFromConfigOptions(opts []agyConfigOption, modelID string) string {
+	for _, m := range parseModelsFromConfigOptions(opts) {
+		if m.ID == modelID {
+			return m.DisplayName
+		}
+	}
+	return ""
+}
+
+func isAntigravityNativeImageMime(mimeType string) bool {
+	switch mimeType {
+	case "image/bmp", "image/jpeg", "image/png", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAntigravityNativeAudioMime(mimeType string) bool {
+	switch mimeType {
+	case "audio/aac", "audio/flac", "audio/mp3", "audio/mpeg", "audio/mp4",
+		"audio/m4a", "audio/x-m4a", "audio/ogg", "audio/wav", "audio/x-wav", "audio/webm":
+		return true
+	default:
+		return false
+	}
+}
+
+func isASCIIWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+// antigravityModelAcceptsVideo matches T3 Code AntigravityAcpSupport.antigravityModelAcceptsVideo:
+// only Gemini models take linked MP4 video attachments.
+func antigravityModelAcceptsVideo(modelID, modelDisplayName string) bool {
+	idLower := strings.ToLower(strings.TrimSpace(modelID))
+	if strings.HasPrefix(idLower, "gemini-") {
+		return true
+	}
+	nameLower := strings.ToLower(strings.TrimSpace(modelDisplayName))
+	if nameLower == "gemini" {
+		return true
+	}
+	return strings.HasPrefix(nameLower, "gemini") && len(nameLower) > len("gemini") && !isASCIIWordByte(nameLower[len("gemini")])
+}
+
 func buildAntigravityPromptBlocks(
 	prompt string,
 	media []MediaInput,
 	skills []SkillInput,
 	mentions []MentionInput,
 	caps agyInitResult,
+	runtimeVer string,
+	modelID string,
+	modelDisplayName string,
 ) ([]map[string]any, error) {
 	var textParts []string
 	if strings.TrimSpace(prompt) != "" {
@@ -950,6 +1962,9 @@ func buildAntigravityPromptBlocks(
 
 	var blocks []map[string]any
 	var totalBytes int64
+	qualifiedVideoRuntime := initResultAgentVersion(caps, runtimeVer) == "1.4.5" &&
+		runtime.GOOS != "windows" &&
+		antigravityModelAcceptsVideo(modelID, modelDisplayName)
 
 	for _, m := range media {
 		if m.Path == "" {
@@ -967,7 +1982,7 @@ func buildAntigravityPromptBlocks(
 
 		switch {
 		case m.Kind == MediaKindLocalImage || strings.HasPrefix(mimeType, "image/"):
-			if !caps.AgentCapabilities.PromptCapabilities.Image {
+			if !caps.AgentCapabilities.PromptCapabilities.Image || !isAntigravityNativeImageMime(mimeType) {
 				textParts = append(textParts, fmt.Sprintf("[Image: %s]", m.Path))
 				continue
 			}
@@ -986,7 +2001,7 @@ func buildAntigravityPromptBlocks(
 			})
 
 		case m.Kind == MediaKindLocalAudio || strings.HasPrefix(mimeType, "audio/"):
-			if !caps.AgentCapabilities.PromptCapabilities.Audio || sz > agyMaxAudioBytes || totalBytes+sz > agyMaxTotalMediaBytes {
+			if !caps.AgentCapabilities.PromptCapabilities.Audio || !isAntigravityNativeAudioMime(mimeType) || sz > agyMaxAudioBytes || totalBytes+sz > agyMaxTotalMediaBytes {
 				textParts = append(textParts, fmt.Sprintf("[Audio: %s]", m.Path))
 				continue
 			}
@@ -1000,6 +2015,20 @@ func buildAntigravityPromptBlocks(
 				"mimeType": mimeType,
 				"data":     base64.StdEncoding.EncodeToString(raw),
 			})
+
+		case mimeType == "video/mp4":
+			if qualifiedVideoRuntime && sz <= agyMaxVideoBytes && totalBytes+sz <= agyMaxTotalMediaBytes {
+				totalBytes += sz
+				blocks = append(blocks, map[string]any{
+					"type":     "resource_link",
+					"uri":      filePathToFileURI(m.Path),
+					"name":     firstNonEmptyString(m.Name, filepath.Base(m.Path)),
+					"mimeType": mimeType,
+					"size":     sz,
+				})
+			} else {
+				textParts = append(textParts, fmt.Sprintf("[File: %s]", m.Path))
+			}
 
 		case mimeType == "application/pdf":
 			if caps.AgentCapabilities.PromptCapabilities.EmbeddedContext && totalBytes+sz <= agyMaxTotalMediaBytes {
@@ -1061,6 +2090,12 @@ func detectAntigravityMimeType(path, hint string) string {
 		return "image/webp"
 	case ".bmp":
 		return "image/bmp"
+	case ".gif":
+		return "image/gif"
+	case ".svg":
+		return "image/svg+xml"
+	case ".heic":
+		return "image/heic"
 	case ".mp3":
 		return "audio/mpeg"
 	case ".wav":
@@ -1069,6 +2104,12 @@ func detectAntigravityMimeType(path, hint string) string {
 		return "audio/mp4"
 	case ".ogg":
 		return "audio/ogg"
+	case ".aac":
+		return "audio/aac"
+	case ".flac":
+		return "audio/flac"
+	case ".mp4":
+		return "video/mp4"
 	case ".pdf":
 		return "application/pdf"
 	case ".md", ".mdx":
@@ -1131,7 +2172,11 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 
 	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
 	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
-	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	persistedRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := persistedRuntime
+	if strings.TrimSpace(opts.runtimeModeOverride) != "" {
+		effRuntime = NormalizeRuntimeMode(opts.runtimeModeOverride)
+	}
 
 	// Populate side-chat inline context before first turn if needed.
 	if sess.IsSideChat() && (sess.SideChat == nil || (!sess.SideChat.ContextDelivered && strings.TrimSpace(sess.SideChat.ContextFraming) == "" && strings.TrimSpace(sess.SideChat.ContextDigest) == "")) {
@@ -1150,7 +2195,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	prevThreadID := sess.ActiveNativeThreadID()
-	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort, mcpEndpoint, mcpToken, toolsSig)
+	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort, effRuntime, mcpEndpoint, mcpToken, toolsSig)
 	cancel()
 	if err != nil {
 		_, snap, _ := s.store.UpdateSession(sess.ID, func(st *Session) {
@@ -1162,6 +2207,31 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	}
 	if mcpEndpoint != "" && mcpToken != "" {
 		s.recordSharedMCPAttachment(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig)
+	} else {
+		s.clearSharedMCPAttachment(sess.ID)
+	}
+
+	// Clear any prior interrupt suppression on this thread, and if an automatic out-of-turn
+	// background wakeup turn is currently active, persist and close it cleanly before starting
+	// the new user turn.
+	s.agyRuntimeMu.Lock()
+	if meta, ok := s.agyLoadedSessions[threadID]; ok && (!meta.suppressOutOfTurnUntil.IsZero() || meta.pendingWakeupSessionID != "" || !meta.pendingWakeupUntil.IsZero()) {
+		meta.suppressOutOfTurnUntil = time.Time{}
+		meta.clearPendingWakeup()
+		s.agyLoadedSessions[threadID] = meta
+	}
+	activeOutOfTurn := s.agyActiveTurns[threadID]
+	if activeOutOfTurn != nil && !activeOutOfTurn.isOutOfTurn {
+		activeOutOfTurn = nil
+	}
+	s.agyRuntimeMu.Unlock()
+	if activeOutOfTurn != nil {
+		activeOutOfTurn.requestOutOfTurnFinish("superseded")
+		select {
+		case <-activeOutOfTurn.doneCh:
+		case <-time.After(2 * time.Second):
+		case <-ctx.Done():
+		}
 	}
 
 	autoTitle := sess.Title
@@ -1188,6 +2258,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	isSlashCmd := isNativeSlashCommandPrompt(prompt)
 	providerPrompt := prompt
 	mergeBackPrefix := ""
+	deliveredSideContext := ""
 	deliverContext := false
 	contextAlreadyDelivered := sess.SideChat != nil && sess.SideChat.ContextDelivered
 
@@ -1200,20 +2271,31 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	var pendingInstState *agyPromptInstructionState
 	var pendingRuntimeInfo string
 	if !isSlashCmd {
+		liveBudgetIn := HandoffBudgetInput{
+			TokenCap:           ResolveHandoffTokenCap(),
+			UserText:           prompt,
+			Media:              cleanMedia,
+			Attachments:        cleanAttachments,
+			ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
+		}
 		if sess.SideChat != nil && sess.SideChat.MergeBackPending && strings.TrimSpace(sess.SideChat.MergeBackDigest) != "" {
 			mergeBackPrefix = makeMergeBackPrefix(sess.SideChat.MergeBackDigest)
 			providerPrompt = mergeBackPrefix + conversationContextSeparator + providerPrompt
 		}
 		if !contextAlreadyDelivered {
 			if sideContext := sideChatInlineContext(sess); sideContext != "" {
-				providerPrompt = sideContext + conversationContextSeparator + providerPrompt
-				deliverContext = true
+				bounded := s.enforceSessionInlineContextBudget(sess, sideContext, liveBudgetIn)
+				if bounded != "" {
+					providerPrompt = bounded + conversationContextSeparator + providerPrompt
+					deliveredSideContext = bounded
+					deliverContext = true
+				}
 			}
 		} else if prevThreadID != "" && prevThreadID != threadID {
-			// Native thread rotated (e.g. fallback from stale external thread): carry local history digest.
+			// Native thread rotated (e.g. fallback from stale external thread): carry budgeted portable history.
 			hist := s.loadAntigravitySessionData(sess.ID)
-			if digest := buildSideChatDigest(hist.Turns); strings.TrimSpace(digest) != "" {
-				providerPrompt = "Prior conversation context:\n" + digest + conversationContextSeparator + providerPrompt
+			if handoffCtx := BuildPortableHistoryHandoff("full_thread_summary", sess.ID, hist.Turns, liveBudgetIn); strings.TrimSpace(handoffCtx) != "" {
+				providerPrompt = handoffCtx + conversationContextSeparator + providerPrompt
 			}
 		}
 
@@ -1222,20 +2304,27 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		if creationFallbackNeeded {
 			creationFallbackText = strings.TrimSpace(BuildCreationDeveloperInstructions(s.stateDir, proj.RootPath, os.Getenv("KONG_CREATION_HELPERS_DIR")))
 		}
+		// Match T3 Code t3AcpPromptWithInstructions: per-profile AppendPrompt is delivered via the
+		// simulated user wrapper (<kong_instructions> + <user_request>), NEVER via ACP systemPrompt.append.
 		curInstState := agyPromptInstructionState{
 			sandboxMode:      effRuntime,
 			hasMcp:           sessMeta.hasMcp,
 			creationFallback: creationFallbackNeeded && creationFallbackText != "",
+			appendPrompt:     strings.TrimSpace(opts.appendPrompt),
 		}
-		wrappedPrompt, wrapped := wrapAntigravityPromptWithInstructions(
+		wrappedPrompt, baseDelivered := wrapAntigravityPromptWithInstructions(
 			providerPrompt,
 			curInstState,
 			sessMeta.deliveredInstState,
 			compacted,
 			creationFallbackText,
+			opts.AppendContext...,
 		)
+		if opts.Handoff != nil {
+			wrappedPrompt = FormatHandoffContext(*opts.Handoff) + "\n\n" + wrappedPrompt
+		}
 		providerPrompt = wrappedPrompt
-		if wrapped {
+		if baseDelivered {
 			stCopy := curInstState
 			pendingInstState = &stCopy
 			if curInstState.creationFallback {
@@ -1255,7 +2344,22 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		}
 	}
 
-	blocks, err := buildAntigravityPromptBlocks(providerPrompt, cleanMedia, cleanSkills, cleanMentions, client.initRes)
+	s.agyRuntimeMu.Lock()
+	loadedCfgOpts := s.agyLoadedSessions[threadID].configOptions
+	s.agyRuntimeMu.Unlock()
+	activeModelID := firstNonEmptyString(resolvedModel, effModel)
+	activeModelName := modelDisplayNameFromConfigOptions(loadedCfgOpts, activeModelID)
+
+	blocks, err := buildAntigravityPromptBlocks(
+		providerPrompt,
+		cleanMedia,
+		cleanSkills,
+		cleanMentions,
+		client.initRes,
+		client.runtimeVersion,
+		activeModelID,
+		activeModelName,
+	)
 	if err != nil {
 		return Session{}, "", err
 	}
@@ -1267,14 +2371,20 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	}
 
 	turnID := newID("turn")
-	turnStartedAt := time.Now().UnixMilli()
+	nowMs := time.Now().UnixMilli()
+	turnStartedAt := s.resolveTurnStartedAt(sess.ID, opts.IsSchedulerTurn, nowMs)
 	pending := s.beginTurnStart(sess.ID)
 
+	persistUserSelection := opts.ProfileOverride == nil
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-		st.UserSelection.Driver = DriverACP
-		st.UserSelection.ProviderInstanceID = "acp:antigravity"
-		st.BindProviderThread(DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, turnStartedAt)
+		if persistUserSelection {
+			st.UserSelection.Driver = DriverACP
+			st.UserSelection.ProviderInstanceID = "acp:antigravity"
+		}
+		st.BindProviderThread(DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, nowMs)
 		st.Status = "running"
+		st.InterruptedByRestart = false
+		st.AwaitingInput = false
 		st.HasUnread = false
 		if st.LastUnreadKey != "" {
 			st.AckedUnreadKey = st.LastUnreadKey
@@ -1282,16 +2392,20 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.LastError = ""
-		st.RuntimeMode = effRuntime
-		if resolvedModel != "" {
-			st.UserSelection.Model = resolvedModel
-		} else if effModel != "" {
-			st.UserSelection.Model = effModel
+		if strings.TrimSpace(opts.runtimeModeOverride) == "" {
+			st.RuntimeMode = persistedRuntime
 		}
-		if resolvedEffort != "" {
-			st.UserSelection.Effort = resolvedEffort
-		} else if effEffort != "" {
-			st.UserSelection.Effort = effEffort
+		if persistUserSelection {
+			if resolvedModel != "" {
+				st.UserSelection.Model = resolvedModel
+			} else if effModel != "" {
+				st.UserSelection.Model = effModel
+			}
+			if resolvedEffort != "" {
+				st.UserSelection.Effort = resolvedEffort
+			} else if effEffort != "" {
+				st.UserSelection.Effort = effEffort
+			}
 		}
 		if st.Title == "" && autoTitle != "" {
 			st.Title = autoTitle
@@ -1317,11 +2431,18 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 				sc.OwnTurnIDs = append(sc.OwnTurnIDs, turnID)
 			}
 			if !isSlashCmd {
+				if deliveredSideContext != "" && !sc.ForkedFromParent {
+					sc.ContextDigest = deliveredSideContext
+				}
 				sc.ContextDelivered = true
 			}
 			sc.ForkPending = false
 		} else if deliverContext {
-			st.EnsureSideChatState().ContextDelivered = true
+			sc := st.EnsureSideChatState()
+			if deliveredSideContext != "" && !sc.ForkedFromParent {
+				sc.ContextDigest = deliveredSideContext
+			}
+			sc.ContextDelivered = true
 		}
 	})
 	if err != nil {
@@ -1335,7 +2456,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 
 	dbPath := ""
 	preStepIdx := int64(-1)
-	if client.spec.ACPDir != "" && !strings.ContainsAny(threadID, `/\..`) {
+	if client.spec.ACPDir != "" && isSafeAntigravityThreadID(threadID) {
 		dbPath = filepath.Join(client.spec.ACPDir, "conversations", threadID+".db")
 		if idx, idxErr := usagesvc.InspectAntigravityMaxStepIndex(dbPath); idxErr == nil {
 			preStepIdx = idx
@@ -1354,6 +2475,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	}
 
 	promptCtx, promptCancel := context.WithCancel(context.Background())
+	promptQueuedCh := make(chan struct{})
 	turnState := &agyActiveTurnState{
 		sessionID:            sess.ID,
 		threadID:             threadID,
@@ -1361,18 +2483,46 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		projectRoot:          proj.RootPath,
 		startedAtMs:          turnStartedAt,
 		preStepIdx:           preStepIdx,
+		lastUsageStepIdx:     preStepIdx,
 		dbPath:               dbPath,
 		items:                []TurnItem{cloneTurnItem(userItem)},
 		toolIdxByID:          make(map[string]int),
-		pendingInstState:     pendingInstState,
-		pendingRuntimeInfo:   pendingRuntimeInfo,
-		observedCompactionSq: observedCompactionSq,
-		cancelPrompt: func() {
-			_ = client.SessionCancel(threadID)
-			promptCancel()
-		},
-		doneCh: make(chan struct{}),
+		editPatchCache:       make(map[string]agyCachedEditDiff),
+		pendingInstState:       pendingInstState,
+		pendingRuntimeInfo:     pendingRuntimeInfo,
+		deliveredInlineContext: deliverContext && deliveredSideContext != "",
+		observedCompactionSq:   observedCompactionSq,
+		promptQueuedCh:       promptQueuedCh,
+		doneCh:               make(chan struct{}),
 	}
+	turnState.cancelPrompt = func() {
+		if !turnState.cancelRequested.CompareAndSwap(false, true) {
+			return
+		}
+		go func() {
+			// Match T3 Code cancelBehavior: "wait-for-prompt": never emit session/cancel
+			// before session/prompt has been written to stdin, and give agy a bounded window
+			// to return session/prompt cleanly before forcing local cancellation.
+			select {
+			case <-promptQueuedCh:
+			case <-turnState.doneCh:
+				return
+			case <-time.After(2 * time.Second):
+			}
+			_ = client.SessionCancel(threadID)
+			grace := agyPromptCancelGrace
+			if grace <= 0 {
+				grace = 5 * time.Second
+			}
+			select {
+			case <-turnState.doneCh:
+				return
+			case <-time.After(grace):
+				promptCancel()
+			}
+		}()
+	}
+	turnState.touchActivity()
 
 	s.agyRuntimeMu.Lock()
 	if s.agyActiveTurns == nil {
@@ -1412,7 +2562,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	})
 
 	if wantImmediateInterrupt {
-		_ = client.SessionCancel(threadID)
+		turnState.cancelPrompt()
 	}
 
 	go s.runAntigravityPromptGoroutine(promptCtx, promptCancel, client, turnState, blocks)
@@ -1426,31 +2576,546 @@ func (s *Service) runAntigravityPromptGoroutine(
 	ts *agyActiveTurnState,
 	blocks []map[string]any,
 ) {
+	var closeQueuedOnce sync.Once
+	markQueued := func() {
+		if ts.promptQueuedCh != nil {
+			closeQueuedOnce.Do(func() { close(ts.promptQueuedCh) })
+		}
+	}
 	defer close(ts.doneCh)
+	defer markQueued()
 	defer promptCancel()
 
-	promptRes, promptErr := client.SessionPrompt(promptCtx, ts.threadID, blocks)
+	watchdogDone := make(chan struct{})
+	if timeout := agyPromptInactivityTimeout; timeout > 0 {
+		interval := agyPromptInactivityCheckInterval
+		if interval <= 0 || interval > timeout/4 {
+			interval = max(timeout/4, 10*time.Millisecond)
+		}
+		if ts.lastActivityNano.Load() == 0 {
+			ts.touchActivity()
+		}
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-watchdogDone:
+					return
+				case <-promptCtx.Done():
+					return
+				case <-ticker.C:
+					// Match T3 Code promptInactivityPaused: pause watchdog while waiting on
+					// approvals/elicitations or while any foreground tool/subagent is open.
+					if s.pendingCountForSession(ts.sessionID) > 0 || ts.hasOpenForegroundTools() {
+						ts.touchActivity()
+						continue
+					}
+					last := time.Unix(0, ts.lastActivityNano.Load())
+					if time.Since(last) >= timeout {
+						ts.inactivityTimedOut.Store(true)
+						_ = client.SessionCancel(ts.threadID)
+						promptCancel()
+						return
+					}
+				}
+			}
+		}()
+	}
 
-	// Allow queued notifications from stdout to flush into ts before finalizing.
-	time.Sleep(15 * time.Millisecond)
+	promptRes, promptErr := client.SessionPromptWithQueued(promptCtx, ts.threadID, blocks, markQueued)
+	close(watchdogDone)
 
+	// Drain every queued session/update emitted before the session/prompt reply arrived.
+	client.FlushNotifs()
+
+	finishCh := s.beginAntigravityTurnFinish(ts)
+	s.completeAntigravityTurn(ts, promptRes, promptErr, false, finishCh)
+	if ts.inactivityTimedOut.Load() {
+		// Recycle a wedged agy child process after an inactivity timeout so the next turn starts clean.
+		s.recycleAntigravityClientIf(client)
+	}
+}
+
+func (s *Service) beginAntigravityTurnFinish(ts *agyActiveTurnState) chan struct{} {
+	if ts == nil {
+		return nil
+	}
+	finCh := make(chan struct{})
 	s.agyRuntimeMu.Lock()
 	if s.agyActiveTurns[ts.threadID] == ts {
 		delete(s.agyActiveTurns, ts.threadID)
 	}
+	if s.agyFinishing == nil {
+		s.agyFinishing = make(map[string]chan struct{})
+	}
+	if prev := s.agyFinishing[ts.threadID]; prev != nil {
+		close(prev)
+	}
+	s.agyFinishing[ts.threadID] = finCh
 	s.agyRuntimeMu.Unlock()
+	return finCh
+}
 
-	s.finalizeAntigravityTurnItems(ts, promptRes, promptErr)
+func (s *Service) endAntigravityTurnFinish(threadID string, finCh chan struct{}) {
+	if finCh == nil {
+		return
+	}
+	s.agyRuntimeMu.Lock()
+	if s.agyFinishing != nil && s.agyFinishing[threadID] == finCh {
+		delete(s.agyFinishing, threadID)
+	}
+	s.agyRuntimeMu.Unlock()
+	close(finCh)
+}
 
-	s.batcher.FlushTurn(ts.sessionID, ts.turnID)
-	s.cancelPendingRequestsForTurn(ts.sessionID, ts.turnID, "cancelled")
-	elapsedMs := s.completeTurnRuntime(ts.sessionID, ts.turnID)
+func (s *Service) waitAntigravityTurnFinish(threadID string) {
+	if strings.TrimSpace(threadID) == "" {
+		return
+	}
+	for {
+		s.agyRuntimeMu.Lock()
+		finCh := s.agyFinishing[threadID]
+		s.agyRuntimeMu.Unlock()
+		if finCh == nil {
+			return
+		}
+		<-finCh
+	}
+}
+
+func (s *Service) recordAntigravitySettledToolsLocked(threadID string, toolIDs []string) {
+	if strings.TrimSpace(threadID) == "" || len(toolIDs) == 0 {
+		return
+	}
+	if s.agyLoadedSessions == nil {
+		s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+	}
+	meta := s.agyLoadedSessions[threadID]
+	for _, id := range toolIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || slices.Contains(meta.recentSettledToolIDs, id) {
+			continue
+		}
+		meta.recentSettledToolIDs = append(meta.recentSettledToolIDs, id)
+	}
+	const maxRecentSettled = 64
+	if len(meta.recentSettledToolIDs) > maxRecentSettled {
+		meta.recentSettledToolIDs = append([]string(nil), meta.recentSettledToolIDs[len(meta.recentSettledToolIDs)-maxRecentSettled:]...)
+	}
+	s.agyLoadedSessions[threadID] = meta
+}
+
+func absInt64(v int64) int64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func readAntigravityDBTokenUsage(dbPath string) (latest TokenUsageSnapshot, cumulative TokenUsageSnapshot, stepCount int, lastStepIdx int64, hasStepIdx bool, ok bool) {
+	if strings.TrimSpace(dbPath) == "" {
+		return TokenUsageSnapshot{}, TokenUsageSnapshot{}, 0, -1, false, false
+	}
+	steps, err := usagesvc.LoadAntigravityConversationUsage(dbPath)
+	if err != nil || len(steps) == 0 {
+		return TokenUsageSnapshot{}, TokenUsageSnapshot{}, 0, -1, false, false
+	}
+	var lastNonZero *TokenUsageSnapshot
+	lastStepIdx = -1
+	for _, u := range steps {
+		uncached := max(u.Totals.UncachedInputTokens, 0) + max(u.Totals.CacheCreationTokens, 0)
+		cached := max(u.Totals.CachedInputTokens, 0)
+		inTok := uncached + cached
+		outTok := max(u.Totals.OutputTokens, 0)
+		reasonTok := min(max(u.Totals.ReasoningTokens, 0), outTok)
+		callTotal := inTok + outTok
+		if callTotal <= 0 {
+			continue
+		}
+		stepCount++
+		if u.HasStepIdx {
+			hasStepIdx = true
+			if u.StepIdx > lastStepIdx {
+				lastStepIdx = u.StepIdx
+			}
+		}
+		cumulative.InputTokens += inTok
+		cumulative.CachedInputTokens += cached
+		cumulative.OutputTokens += outTok
+		cumulative.ReasoningOutputTokens += reasonTok
+		cumulative.TotalTokens += callTotal
+		snap := TokenUsageSnapshot{
+			LastTurnTotalTokens:       callTotal,
+			LastInputTokens:           inTok,
+			LastCachedInputTokens:     cached,
+			LastOutputTokens:          outTok,
+			LastReasoningOutputTokens: reasonTok,
+		}
+		lastNonZero = &snap
+	}
+	if lastNonZero == nil {
+		return TokenUsageSnapshot{}, TokenUsageSnapshot{}, 0, -1, false, false
+	}
+	return *lastNonZero, cumulative, stepCount, lastStepIdx, hasStepIdx, true
+}
+
+func normalizeAntigravityPromptUsage(u *agyPromptUsage) (inTok, cachedTok, outTok, reasonTok, totalTok int64) {
+	if u == nil {
+		return 0, 0, 0, 0, 0
+	}
+	rawIn := max(u.InputTokens, 0)
+	cachedTok = max(u.CachedReadTokens, 0)
+	cacheWrite := max(u.CachedWriteTokens, 0)
+	rawOut := max(u.OutputTokens, 0)
+	rawThought := max(u.ThoughtTokens, 0)
+
+	// Antigravity/Gemini prompt usage leaves cachedReadTokens out of inputTokens; auto-detect
+	// both exclusive and inclusive conventions using totalTokens so cached reads are never lost.
+	if cachedTok > 0 {
+		if (u.TotalTokens > 0 && rawIn+cachedTok+rawOut <= u.TotalTokens+64) || rawIn < cachedTok {
+			inTok = rawIn + cachedTok + cacheWrite
+		} else {
+			inTok = rawIn
+		}
+	} else {
+		inTok = rawIn + cacheWrite
+	}
+	cachedTok = min(cachedTok, inTok)
+
+	outTok = rawOut
+	if rawThought > 0 {
+		if rawThought > outTok || (u.TotalTokens > 0 && inTok+rawOut+rawThought <= u.TotalTokens+64 && inTok+rawOut < u.TotalTokens) {
+			outTok = rawOut + rawThought
+		}
+	}
+	reasonTok = min(rawThought, outTok)
+	totalTok = inTok + outTok
+	if totalTok <= 0 && u.TotalTokens > 0 {
+		totalTok = u.TotalTokens
+	}
+	return inTok, cachedTok, outTok, reasonTok, totalTok
+}
+
+func (s *Service) applyAntigravityUsageUpdate(ts *agyActiveTurnState, reportedUsed, reportedSize int64) {
+	if ts == nil || (reportedUsed <= 0 && reportedSize <= 0) {
+		return
+	}
+	latest, cumulative, stepCount, lastStepIdx, hasStepIdx, dbOK := readAntigravityDBTokenUsage(ts.dbPath)
+
+	ts.mu.Lock()
+	var dbHasNewStep bool
+	if dbOK && stepCount > 0 {
+		if hasStepIdx {
+			dbHasNewStep = lastStepIdx > ts.lastUsageStepIdx
+		} else {
+			dbHasNewStep = stepCount > ts.lastUsageDBSteps
+		}
+		if dbHasNewStep {
+			ts.lastUsageDBSteps = stepCount
+			if hasStepIdx && lastStepIdx > ts.lastUsageStepIdx {
+				ts.lastUsageStepIdx = lastStepIdx
+			}
+		}
+	}
+	ts.mu.Unlock()
+
+	dbMatchesReported := dbOK && stepCount > 0 && (reportedUsed <= 0 || absInt64(latest.LastTurnTotalTokens-reportedUsed) <= max(int64(64), reportedUsed/100))
+
+	var measuredRate float64
+	if dbHasNewStep && latest.LastOutputTokens > 0 {
+		if tokens, decodeDur := s.consumeOutputRateWindow(ts.sessionID, latest.LastOutputTokens, latest.LastReasoningOutputTokens, time.Now()); tokens > 0 {
+			measuredRate = computeRoundedTokensPerSec(tokens, decodeDur)
+		}
+	}
+
+	s.tokenMu.Lock()
+	prev, hasPrev := s.tokenUsageBySession[ts.sessionID]
+	var ctxWin *int64
+	if reportedSize > 0 {
+		sz := reportedSize
+		ctxWin = &sz
+	} else if hasPrev && prev.ModelContextWindow != nil {
+		sz := *prev.ModelContextWindow
+		ctxWin = &sz
+	}
+
+	var next TokenUsageSnapshot
+	if dbHasNewStep || dbMatchesReported {
+		next = TokenUsageSnapshot{
+			TotalTokens:               cumulative.TotalTokens,
+			InputTokens:               cumulative.InputTokens,
+			CachedInputTokens:         cumulative.CachedInputTokens,
+			OutputTokens:              cumulative.OutputTokens,
+			ReasoningOutputTokens:     cumulative.ReasoningOutputTokens,
+			LastTurnTotalTokens:       latest.LastTurnTotalTokens,
+			LastInputTokens:           latest.LastInputTokens,
+			LastCachedInputTokens:     latest.LastCachedInputTokens,
+			LastOutputTokens:          latest.LastOutputTokens,
+			LastReasoningOutputTokens: latest.LastReasoningOutputTokens,
+			TokensPerSecond:           prev.TokensPerSecond,
+			ModelContextWindow:        ctxWin,
+		}
+	} else {
+		// ACP usage_update carries only {used, size} with no cache/output breakdown.
+		// Never fabricate 100% uncached input; keep breakdown empty until DB/step usage arrives.
+		next = TokenUsageSnapshot{
+			TotalTokens:           max(prev.TotalTokens, reportedUsed),
+			InputTokens:           prev.InputTokens,
+			CachedInputTokens:     prev.CachedInputTokens,
+			OutputTokens:          prev.OutputTokens,
+			ReasoningOutputTokens: prev.ReasoningOutputTokens,
+			LastTurnTotalTokens:   reportedUsed,
+			TokensPerSecond:       prev.TokensPerSecond,
+			ModelContextWindow:    ctxWin,
+		}
+	}
+	if measuredRate > 0 {
+		next.TokensPerSecond = measuredRate
+	}
+	nextUsed := s.notePreCompactionFromUsageLocked(ts.sessionID, hasPrev, prev, next)
+	if s.tokenUsageBySession == nil {
+		s.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+	}
+	s.tokenUsageBySession[ts.sessionID] = next
+	s.tokenMu.Unlock()
+	s.fillPendingCompactionToTokens(ts.sessionID, nextUsed)
+
+	snapCopy := cloneTokenUsage(&next)
+	s.emitEvent(SessionEvent{
+		Type:       "token_usage_updated",
+		SessionID:  ts.sessionID,
+		ThreadID:   ts.threadID,
+		TurnID:     ts.turnID,
+		TokenUsage: snapCopy,
+	})
+}
+
+func (s *Service) reconcileAntigravityTurnTokenUsage(ts *agyActiveTurnState, promptUsage *agyPromptUsage) {
+	if ts == nil {
+		return
+	}
+	latest, cumulative, stepCount, lastStepIdx, hasStepIdx, dbOK := readAntigravityDBTokenUsage(ts.dbPath)
+	if dbOK && stepCount > 0 {
+		ts.mu.Lock()
+		var newStep bool
+		if hasStepIdx {
+			newStep = lastStepIdx > ts.lastUsageStepIdx
+		} else {
+			newStep = stepCount > ts.lastUsageDBSteps
+		}
+		if newStep {
+			ts.lastUsageDBSteps = stepCount
+			if hasStepIdx && lastStepIdx > ts.lastUsageStepIdx {
+				ts.lastUsageStepIdx = lastStepIdx
+			}
+		}
+		ts.mu.Unlock()
+
+		var measuredRate float64
+		if newStep && latest.LastOutputTokens > 0 {
+			if tokens, decodeDur := s.consumeOutputRateWindow(ts.sessionID, latest.LastOutputTokens, latest.LastReasoningOutputTokens, time.Now()); tokens > 0 {
+				measuredRate = computeRoundedTokensPerSec(tokens, decodeDur)
+			}
+		}
+
+		s.tokenMu.Lock()
+		prev, hasPrev := s.tokenUsageBySession[ts.sessionID]
+		var ctxWin *int64
+		if hasPrev && prev.ModelContextWindow != nil {
+			sz := *prev.ModelContextWindow
+			ctxWin = &sz
+		}
+		next := TokenUsageSnapshot{
+			TotalTokens:               cumulative.TotalTokens,
+			InputTokens:               cumulative.InputTokens,
+			CachedInputTokens:         cumulative.CachedInputTokens,
+			OutputTokens:              cumulative.OutputTokens,
+			ReasoningOutputTokens:     cumulative.ReasoningOutputTokens,
+			LastTurnTotalTokens:       latest.LastTurnTotalTokens,
+			LastInputTokens:           latest.LastInputTokens,
+			LastCachedInputTokens:     latest.LastCachedInputTokens,
+			LastOutputTokens:          latest.LastOutputTokens,
+			LastReasoningOutputTokens: latest.LastReasoningOutputTokens,
+			TokensPerSecond:           prev.TokensPerSecond,
+			ModelContextWindow:        ctxWin,
+		}
+		if measuredRate > 0 {
+			next.TokensPerSecond = measuredRate
+		}
+		unchanged := hasPrev && tokenUsageSnapshotsEqual(prev, next)
+		nextUsed := s.notePreCompactionFromUsageLocked(ts.sessionID, hasPrev, prev, next)
+		if s.tokenUsageBySession == nil {
+			s.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+		}
+		s.tokenUsageBySession[ts.sessionID] = next
+		s.tokenMu.Unlock()
+		s.fillPendingCompactionToTokens(ts.sessionID, nextUsed)
+
+		if !unchanged {
+			s.emitEvent(SessionEvent{
+				Type:       "token_usage_updated",
+				SessionID:  ts.sessionID,
+				ThreadID:   ts.threadID,
+				TurnID:     ts.turnID,
+				TokenUsage: cloneTokenUsage(&next),
+			})
+		}
+		return
+	}
+
+	if promptUsage == nil || (promptUsage.InputTokens <= 0 && promptUsage.OutputTokens <= 0 && promptUsage.CachedReadTokens <= 0 && promptUsage.TotalTokens <= 0) {
+		return
+	}
+	inTok, cachedTok, outTok, reasonTok, turnTotal := normalizeAntigravityPromptUsage(promptUsage)
+	if turnTotal <= 0 {
+		return
+	}
+	var measuredRate float64
+	if outTok > 0 {
+		if tokens, decodeDur := s.consumeOutputRateWindow(ts.sessionID, outTok, reasonTok, time.Now()); tokens > 0 {
+			measuredRate = computeRoundedTokensPerSec(tokens, decodeDur)
+		}
+	}
+
+	s.tokenMu.Lock()
+	prev, hasPrev := s.tokenUsageBySession[ts.sessionID]
+	nextSnap := prev
+	// Accumulate session totals cleanly (if prev only held an un-broken-down usage_update seed, start from 0).
+	if prev.InputTokens == 0 && prev.OutputTokens == 0 && prev.CachedInputTokens == 0 {
+		nextSnap.TotalTokens = turnTotal
+		nextSnap.InputTokens = inTok
+		nextSnap.CachedInputTokens = cachedTok
+		nextSnap.OutputTokens = outTok
+		nextSnap.ReasoningOutputTokens = reasonTok
+	} else {
+		nextSnap.TotalTokens = prev.TotalTokens + turnTotal
+		nextSnap.InputTokens = prev.InputTokens + inTok
+		nextSnap.CachedInputTokens = prev.CachedInputTokens + cachedTok
+		nextSnap.OutputTokens = prev.OutputTokens + outTok
+		nextSnap.ReasoningOutputTokens = prev.ReasoningOutputTokens + reasonTok
+	}
+	// promptRes.Usage is turn-summed across all tool steps; only populate Last* context occupancy
+	// when it matches a single-step turn (never overwrite usage_update with multi-step totals).
+	tol := max(int64(128), prev.LastTurnTotalTokens/20)
+	if prev.LastTurnTotalTokens <= 0 || turnTotal <= prev.LastTurnTotalTokens+tol {
+		nextSnap.LastTurnTotalTokens = turnTotal
+		nextSnap.LastInputTokens = inTok
+		nextSnap.LastCachedInputTokens = cachedTok
+		nextSnap.LastOutputTokens = outTok
+		nextSnap.LastReasoningOutputTokens = reasonTok
+	}
+	if measuredRate > 0 {
+		nextSnap.TokensPerSecond = measuredRate
+	}
+	nextUsed := s.notePreCompactionFromUsageLocked(ts.sessionID, hasPrev, prev, nextSnap)
+	if s.tokenUsageBySession == nil {
+		s.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+	}
+	s.tokenUsageBySession[ts.sessionID] = nextSnap
+	s.tokenMu.Unlock()
+	s.fillPendingCompactionToTokens(ts.sessionID, nextUsed)
+
+	s.emitEvent(SessionEvent{
+		Type:       "token_usage_updated",
+		SessionID:  ts.sessionID,
+		ThreadID:   ts.threadID,
+		TurnID:     ts.turnID,
+		TokenUsage: cloneTokenUsage(&nextSnap),
+	})
+}
+
+func tokenUsageSnapshotsEqual(a, b TokenUsageSnapshot) bool {
+	if a.TotalTokens != b.TotalTokens ||
+		a.InputTokens != b.InputTokens ||
+		a.CachedInputTokens != b.CachedInputTokens ||
+		a.OutputTokens != b.OutputTokens ||
+		a.ReasoningOutputTokens != b.ReasoningOutputTokens ||
+		a.LastTurnTotalTokens != b.LastTurnTotalTokens ||
+		a.LastInputTokens != b.LastInputTokens ||
+		a.LastCachedInputTokens != b.LastCachedInputTokens ||
+		a.LastOutputTokens != b.LastOutputTokens ||
+		a.LastReasoningOutputTokens != b.LastReasoningOutputTokens ||
+		a.TokensPerSecond != b.TokensPerSecond {
+		return false
+	}
+	if (a.ModelContextWindow == nil) != (b.ModelContextWindow == nil) {
+		return false
+	}
+	if a.ModelContextWindow != nil && *a.ModelContextWindow != *b.ModelContextWindow {
+		return false
+	}
+	return true
+}
+
+func (s *Service) healAntigravityHydratedTokenUsage(sess Session, threadID string, cur *TokenUsageSnapshot) *TokenUsageSnapshot {
+	needsHeal := cur == nil ||
+		(cur.LastTurnTotalTokens > 0 && cur.LastCachedInputTokens == 0 && cur.LastOutputTokens == 0) ||
+		(cur.LastCachedInputTokens > cur.LastInputTokens) ||
+		(cur.ModelContextWindow != nil && *cur.ModelContextWindow > 0 && cur.LastTurnTotalTokens > *cur.ModelContextWindow)
+	if !needsHeal {
+		return cur
+	}
+	dbPath, _ := s.resolveAntigravityWireFiles(sess, threadID)
+	latest, cumulative, stepCount, _, _, ok := readAntigravityDBTokenUsage(dbPath)
+	if !ok || stepCount == 0 {
+		return cur
+	}
+	healed := &TokenUsageSnapshot{
+		TotalTokens:               cumulative.TotalTokens,
+		InputTokens:               cumulative.InputTokens,
+		CachedInputTokens:         cumulative.CachedInputTokens,
+		OutputTokens:              cumulative.OutputTokens,
+		ReasoningOutputTokens:     cumulative.ReasoningOutputTokens,
+		LastTurnTotalTokens:       latest.LastTurnTotalTokens,
+		LastInputTokens:           latest.LastInputTokens,
+		LastCachedInputTokens:     latest.LastCachedInputTokens,
+		LastOutputTokens:          latest.LastOutputTokens,
+		LastReasoningOutputTokens: latest.LastReasoningOutputTokens,
+	}
+	if cur != nil {
+		healed.TokensPerSecond = cur.TokensPerSecond
+		if cur.ModelContextWindow != nil && *cur.ModelContextWindow > 0 {
+			w := *cur.ModelContextWindow
+			healed.ModelContextWindow = &w
+		}
+	}
+	if healed.ModelContextWindow == nil {
+		if w := defaultAntigravityContextWindow(sess.UserSelection.Model); w > 0 {
+			healed.ModelContextWindow = &w
+		}
+	}
+	s.tokenMu.Lock()
+	if s.tokenUsageBySession == nil {
+		s.tokenUsageBySession = make(map[string]TokenUsageSnapshot)
+	}
+	s.tokenUsageBySession[sess.ID] = *cloneTokenUsage(healed)
+	s.tokenMu.Unlock()
+	return healed
+}
+
+func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error, superseded bool, finishCh chan struct{}) {
+	var releaseFinishOnce sync.Once
+	releaseFinish := func() {
+		releaseFinishOnce.Do(func() {
+			s.endAntigravityTurnFinish(ts.threadID, finishCh)
+		})
+	}
+	defer releaseFinish()
+
+	s.reconcileAntigravityTurnTokenUsage(ts, promptRes.Usage)
 
 	turnStatus := "completed"
 	sessionStatus := "idle"
 	errMsg := ""
+	inactivityTimedOut := ts.inactivityTimedOut.Load()
+	var inspectedOutcome *usagesvc.AntigravityTurnErrorOutcome
 
 	switch {
+	case inactivityTimedOut:
+		turnStatus = "failed"
+		sessionStatus = "error"
+		errMsg = fmt.Sprintf("Antigravity turn timed out after %v of inactivity.", agyPromptInactivityTimeout)
 	case promptRes.StopReason == "cancelled" || errors.Is(promptErr, context.Canceled):
 		turnStatus = "interrupted"
 		sessionStatus = "interrupted"
@@ -1469,16 +3134,102 @@ func (s *Service) runAntigravityPromptGoroutine(
 			s.maybeBroadcastAntigravityStatus(context.Background())
 		}
 	default:
-		if outcome := usagesvc.InspectAntigravityTurnOutcome(ts.dbPath, ts.preStepIdx, promptRes.StopReason, time.Now()); outcome != nil {
-			turnStatus = "failed"
-			sessionStatus = "error"
-			errMsg = outcome.Message
+		if !superseded {
+			if outcome := inspectAntigravityTurnOutcomeFn(ts.dbPath, ts.preStepIdx, promptRes.StopReason, time.Now()); outcome != nil {
+				inspectedOutcome = outcome
+				turnStatus = "failed"
+				sessionStatus = "error"
+				errMsg = outcome.Message
+			}
+		}
+	}
+
+	preserveBackground := turnStatus == "completed"
+	detachedRefs, settledToolIDs := s.finalizeAntigravityTurnItems(ts, promptRes, promptErr, preserveBackground)
+
+	latestStepIdx := int64(-1)
+	if ts.dbPath != "" {
+		if idx, idxErr := usagesvc.InspectAntigravityMaxStepIndex(ts.dbPath); idxErr == nil && idx >= 0 {
+			latestStepIdx = idx
+		}
+	}
+
+	var tailRefs []*agyDetachedToolRef
+	s.agyRuntimeMu.Lock()
+	if len(detachedRefs) > 0 {
+		if s.agyDetachedTools == nil {
+			s.agyDetachedTools = make(map[string]map[string]*agyDetachedToolRef)
+		}
+		byTool := s.agyDetachedTools[ts.threadID]
+		if byTool == nil {
+			byTool = make(map[string]*agyDetachedToolRef, len(detachedRefs))
+			s.agyDetachedTools[ts.threadID] = byTool
+		}
+		for _, ptr := range detachedRefs {
+			if ptr == nil {
+				continue
+			}
+			if prev := byTool[ptr.toolCallID]; prev != nil && prev.tailCancel != nil {
+				prev.tailCancel()
+			}
+			if ptr.item.Kind == "command" && (ptr.dbPath != "" || !ptr.isDaemon) {
+				tailRefs = append(tailRefs, ptr)
+			}
+			byTool[ptr.toolCallID] = ptr
+		}
+	}
+	if len(settledToolIDs) > 0 {
+		s.recordAntigravitySettledToolsLocked(ts.threadID, settledToolIDs)
+	}
+	if latestStepIdx >= 0 {
+		if s.agyLoadedSessions == nil {
+			s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+		}
+		meta := s.agyLoadedSessions[ts.threadID]
+		if latestStepIdx > meta.lastKnownStepIdx {
+			meta.lastKnownStepIdx = latestStepIdx
+			s.agyLoadedSessions[ts.threadID] = meta
+		}
+	}
+	s.agyRuntimeMu.Unlock()
+	for _, ptr := range tailRefs {
+		s.startAntigravityDetachedLogTailer(ptr)
+	}
+
+	s.batcher.FlushTurn(ts.sessionID, ts.turnID)
+	s.cancelPendingRequestsForTurn(ts.sessionID, ts.turnID, "cancelled")
+	var elapsedMs int64
+	if ts.isOutOfTurn && ts.outOfTurnSlotEpoch > 0 {
+		elapsedMs = s.completeTurnRuntimeWithEpoch(ts.sessionID, ts.turnID, ts.outOfTurnSlotEpoch)
+	} else {
+		elapsedMs = s.completeTurnRuntime(ts.sessionID, ts.turnID)
+	}
+
+	// Match T3 Code ProviderTurnStartService.ts:1877-1890 (delivery.unsent): if a turn carrying
+	// inline handoff context failed before the model produced any assistant/tool output, restore
+	// ContextDelivered=false so the next retry still delivers the portable conversation history.
+	if ts.deliveredInlineContext && promptErr != nil && turnStatus == "failed" && !ts.isOutOfTurn {
+		ts.mu.Lock()
+		hasModelOutput := false
+		for _, it := range ts.items {
+			if it.Kind != "user" && it.Kind != "error" {
+				hasModelOutput = true
+				break
+			}
+		}
+		ts.mu.Unlock()
+		if !hasModelOutput {
+			_, _, _ = s.store.UpdateSession(ts.sessionID, func(st *Session) {
+				if st.SideChat != nil && strings.TrimSpace(st.SideChat.ContextDigest) != "" {
+					st.SideChat.ContextDelivered = false
+				}
+			})
 		}
 	}
 
 	// Commit prompt instruction delivery state only when the turn succeeded, preserving any
 	// compaction that arrived mid-turn (matching T3 Code adapter.ts:8928).
-	if turnStatus == "completed" {
+	if turnStatus == "completed" && !ts.isOutOfTurn {
 		s.agyRuntimeMu.Lock()
 		if meta, ok := s.agyLoadedSessions[ts.threadID]; ok {
 			if ts.pendingInstState != nil {
@@ -1509,107 +3260,1298 @@ func (s *Service) runAntigravityPromptGoroutine(
 	cumDiff := strings.Join(ts.cumulativeDif, "\n")
 	ts.mu.Unlock()
 
-	// Persist completed turn into local session history.
-	hist := s.loadAntigravitySessionData(ts.sessionID)
-	hist.ThreadID = ts.threadID
-	if cumDiff != "" {
-		if hist.TurnDiff != "" {
-			hist.TurnDiff = truncateHeadTailUTF8Bytes(hist.TurnDiff+"\n"+cumDiff, maxTurnDiffBytes)
-		} else {
-			hist.TurnDiff = truncateHeadTailUTF8Bytes(cumDiff, maxTurnDiffBytes)
+	// Persist completed turn into local session history (skip empty superseded out-of-turn shells).
+	persistTurn := !ts.isOutOfTurn || len(finalItems) > 0 || errMsg != ""
+	var completedTurn HydrateTurn
+	if persistTurn {
+		hist := s.loadAntigravitySessionData(ts.sessionID)
+		hist.ThreadID = ts.threadID
+		if cumDiff != "" {
+			if hist.TurnDiff != "" {
+				hist.TurnDiff = truncateHeadTailUTF8Bytes(hist.TurnDiff+"\n"+cumDiff, maxTurnDiffBytes)
+			} else {
+				hist.TurnDiff = truncateHeadTailUTF8Bytes(cumDiff, maxTurnDiffBytes)
+			}
 		}
+		if u := s.tokenUsageForSession(ts.sessionID); u != nil {
+			hist.TokenUsage = u
+		}
+		completedTurn = HydrateTurn{
+			TurnID:        ts.turnID,
+			Status:        turnStatus,
+			StartedAtMs:   ts.startedAtMs,
+			CompletedAtMs: nowMs,
+			DurationMs:    elapsedMs,
+			ErrorMessage:  errMsg,
+			Items:         finalItems,
+		}
+		hist.Turns = append(hist.Turns, completedTurn)
+		hist.Turns, _ = dedupeAntigravityTranscriptShadowTurns(hist.Turns, ts.threadID)
+		s.saveAntigravitySessionData(ts.sessionID, hist)
 	}
-	if u := s.tokenUsageForSession(ts.sessionID); u != nil {
-		hist.TokenUsage = u
-	}
-	completedTurn := HydrateTurn{
-		TurnID:        ts.turnID,
-		Status:        turnStatus,
-		StartedAtMs:   ts.startedAtMs,
-		CompletedAtMs: nowMs,
-		DurationMs:    elapsedMs,
-		ErrorMessage:  errMsg,
-		Items:         finalItems,
-	}
-	hist.Turns = append(hist.Turns, completedTurn)
-	s.saveAntigravitySessionData(ts.sessionID, hist)
 
 	sess, _, foundSess := s.store.FindSessionAny(ts.sessionID)
-	willDrainQueue := s.hasQueuedTurns(ts.sessionID) &&
+	hasBgWork := s.hasAntigravityBackgroundWorkForSession(ts.sessionID, time.Now())
+	willDrainQueue := !superseded && !hasBgWork && s.hasQueuedTurns(ts.sessionID) &&
 		(turnStatus == "completed" || (turnStatus == "interrupted" && s.hasQueuedPriorityTurn(ts.sessionID)))
 
-	if foundSess {
-		if _, snap, uErr := s.store.UpdateSession(ts.sessionID, func(st *Session) {
-			st.Status = sessionStatus
-			st.TurnStartedAt = nil
-			st.LastError = errMsg
-			turnKeyStr := "turn:" + ts.turnID
-			if turnStatus == "interrupted" || willDrainQueue || st.IsHiddenChild() {
-				st.HasUnread = false
-				if turnStatus == "interrupted" {
-					st.LastUnreadKey = turnKeyStr
-					st.AckedUnreadKey = turnKeyStr
-				} else if st.LastUnreadKey != "" {
-					st.AckedUnreadKey = st.LastUnreadKey
-				}
-			} else {
-				st.HasUnread = true
-				st.LastUnreadKey = turnKeyStr
-				if st.AckedUnreadKey == turnKeyStr {
-					st.AckedUnreadKey = ""
-				}
-			}
-			if st.IsSideChat() && turnStatus == "completed" {
-				st.EnsureSideChatState().CompletedTurnID = ts.turnID
-			}
-		}); uErr == nil {
-			s.notifyIndexChanged(snap)
+	var tr *activeTurnTracking
+	var agyOutcome TurnOutcome
+	schedHandlesPostTurn := false
+	if !superseded {
+		tr = s.takeTurnTracking(ts.sessionID)
+		agyOutcome = s.buildTurnOutcome(ts.sessionID, ts.turnID, turnStatus, errMsg, elapsedMs, tr, sess)
+		if inactivityTimedOut {
+			agyOutcome.IsTransientFault = true
 		}
+		if inspectedOutcome != nil {
+			if inspectedOutcome.Class == "usage_limit" {
+				agyOutcome.IsRateLimited = true
+			}
+			if inspectedOutcome.Retryable {
+				agyOutcome.IsTransientFault = true
+			}
+		}
+		if agyOutcome.AssistantText == "" {
+			for _, item := range finalItems {
+				if item.Kind == "assistant" && item.Text != "" {
+					agyOutcome.AssistantText = item.Text
+				}
+			}
+		}
+		schedHandlesPostTurn = foundSess && !(hasBgWork && turnStatus == "completed") &&
+			s.HookChain() != nil && (!allSchedulersNil(&sess) || agyOutcome.IsRateLimited || agyOutcome.IsTransientFault)
+	}
+
+	holdRunning := false
+	if foundSess && !superseded {
+		if !(hasBgWork && turnStatus == "completed") && !schedHandlesPostTurn {
+			s.clearTurnCycleStartedAt(ts.sessionID)
+		}
+		holdRunning = s.beginPostTurnSettlement(turnCompletionState{
+			sessionID:      ts.sessionID,
+			turnID:         ts.turnID,
+			turnStatus:     turnStatus,
+			terminalStatus: sessionStatus,
+			errMsg:         errMsg,
+			suppressUnread: turnStatus == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
+			skipUnread:     !persistTurn,
+			markSideChat:   persistTurn && turnStatus == "completed",
+		}, willDrainQueue, schedHandlesPostTurn)
 	}
 
 	var eventTurnItems []TurnItem
-	if foundSess && len(finalItems) > 0 {
+	if foundSess && len(finalItems) > 0 && persistTurn {
 		if trimmed, _ := trimHydrateTurnsToBudget(sess, "", []HydrateTurn{completedTurn}, 256*1024); len(trimmed) == 1 {
 			eventTurnItems = trimmed[0].Items
 		}
 	}
 
 	s.emitEvent(SessionEvent{
-		Type:       "turn_completed",
-		SessionID:  ts.sessionID,
-		ThreadID:   ts.threadID,
-		TurnID:     ts.turnID,
-		Status:     turnStatus,
-		DurationMs: elapsedMs,
-		Error:      errMsg,
-		TurnItems:  eventTurnItems,
+		Type:         "turn_completed",
+		SessionID:    ts.sessionID,
+		ThreadID:     ts.threadID,
+		TurnID:       ts.turnID,
+		Status:       turnStatus,
+		DurationMs:   elapsedMs,
+		Error:        errMsg,
+		WillContinue: holdRunning,
+		TurnItems:    eventTurnItems,
 	})
-	s.pushOutputRate(ts.sessionID, ts.threadID, nil)
+	// Release the per-thread finish barrier after session status, index notification, and
+	// turn_completed are emitted so subsequent detached-tool/wakeup updates cannot interleave.
+	releaseFinish()
 
 	s.diagEvent("antigravity", "turn.completed", map[string]any{
-		"session_id":  ts.sessionID,
-		"thread_id":   ts.threadID,
-		"turn_id":     ts.turnID,
-		"status":      turnStatus,
-		"duration_ms": elapsedMs,
-		"items":       len(finalItems),
-		"error":       redact.Line(errMsg),
+		"session_id":     ts.sessionID,
+		"thread_id":      ts.threadID,
+		"turn_id":        ts.turnID,
+		"status":         turnStatus,
+		"duration_ms":    elapsedMs,
+		"items":          len(finalItems),
+		"out_of_turn":    ts.isOutOfTurn,
+		"detached_tools": len(detachedRefs),
+		"error":          redact.Line(errMsg),
 	})
+
+	if superseded {
+		return
+	}
+
+	if hasBgWork && turnStatus == "completed" && !superseded {
+		// Finite detached background tasks are still running and will wake this session up.
+		// Hold scheduler settlement and turn-cycle reset until the session truly finishes.
+		return
+	}
+	if schedHandlesPostTurn {
+		retryPrompt := ""
+		if tr != nil {
+			retryPrompt = tr.prompt
+		}
+		s.scheduleTurnSettled(ts.sessionID, agyOutcome, retryPrompt, willDrainQueue)
+		return
+	}
 
 	if willDrainQueue {
 		go s.drainNextQueuedTurn(ts.sessionID)
 	}
 }
 
-func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error) {
+func (s *Service) runAntigravityOutOfTurnMonitor(
+	outCtx context.Context,
+	outCancel context.CancelFunc,
+	client *agyACPClient,
+	ts *agyActiveTurnState,
+) {
+	defer close(ts.doneCh)
+	defer outCancel()
+
+	nextDelay := func() time.Duration {
+		if s.pendingCountForSession(ts.sessionID) > 0 {
+			return agyOutOfTurnBusyRecheckInterval
+		}
+		ts.mu.Lock()
+		hasOpenFG := ts.hasOpenForegroundToolsLocked()
+		sawAnswer := ts.sawAssistantAfterTool
+		ts.mu.Unlock()
+		if hasOpenFG {
+			return agyOutOfTurnBusyRecheckInterval
+		}
+		if sawAnswer {
+			return agyOutOfTurnPostAnswerSettleDelay
+		}
+		return agyOutOfTurnNoAnswerSettleDelay
+	}
+
+	initDelay := nextDelay()
+	if initDelay <= 0 {
+		initDelay = 10 * time.Millisecond
+	}
+	timer := time.NewTimer(initDelay)
+	defer timer.Stop()
+
+	resetTimer := func(d time.Duration) {
+		if d <= 0 {
+			d = 10 * time.Millisecond
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(d)
+	}
+
+	for {
+		select {
+		case reason := <-ts.outOfTurnFinishCh:
+			if client != nil && reason != "disconnected" {
+				client.FlushNotifs()
+			}
+			finishCh := s.beginAntigravityTurnFinish(ts)
+			switch reason {
+			case "superseded":
+				s.completeAntigravityTurn(ts, agyPromptResult{StopReason: "end_turn"}, nil, true, finishCh)
+			case "interrupted":
+				s.completeAntigravityTurn(ts, agyPromptResult{StopReason: "cancelled"}, context.Canceled, false, finishCh)
+			default:
+				s.completeAntigravityTurn(ts, agyPromptResult{}, errors.New("antigravity ACP connection closed"), false, finishCh)
+			}
+			return
+
+		case <-outCtx.Done():
+			finishCh := s.beginAntigravityTurnFinish(ts)
+			s.completeAntigravityTurn(ts, agyPromptResult{StopReason: "cancelled"}, context.Canceled, false, finishCh)
+			return
+
+		case <-ts.outOfTurnSignalCh:
+			resetTimer(nextDelay())
+
+		case <-timer.C:
+			if s.pendingCountForSession(ts.sessionID) > 0 {
+				ts.touchActivity()
+				resetTimer(agyOutOfTurnBusyRecheckInterval)
+				continue
+			}
+			if ts.hasOpenForegroundTools() {
+				// Pause inactivity timeout while foreground tools/subagents are running (matches T3 Code).
+				ts.touchActivity()
+				resetTimer(agyOutOfTurnBusyRecheckInterval)
+				continue
+			}
+
+			ts.mu.Lock()
+			sawAnswer := ts.sawAssistantAfterTool
+			ts.mu.Unlock()
+			wantQuiet := agyOutOfTurnNoAnswerSettleDelay
+			if sawAnswer {
+				wantQuiet = agyOutOfTurnPostAnswerSettleDelay
+			}
+			last := time.Unix(0, ts.lastActivityNano.Load())
+			if elapsed := time.Since(last); elapsed < wantQuiet {
+				resetTimer(wantQuiet - elapsed)
+				continue
+			}
+
+			if busy, known := inspectAntigravityConversationBusyFn(ts.dbPath, ts.preStepIdx); known && busy {
+				if timeout := agyPromptInactivityTimeout; timeout > 0 && time.Since(last) >= timeout {
+					ts.inactivityTimedOut.Store(true)
+					if client != nil {
+						_ = client.SessionCancel(ts.threadID)
+					}
+					finishCh := s.beginAntigravityTurnFinish(ts)
+					s.completeAntigravityTurn(ts, agyPromptResult{}, errors.New("inactivity timeout"), false, finishCh)
+					s.recycleAntigravityClientIf(client)
+					return
+				}
+				resetTimer(agyOutOfTurnBusyRecheckInterval)
+				continue
+			}
+
+			if client != nil {
+				client.FlushNotifs()
+			}
+			if ts.hasOpenForegroundTools() || s.pendingCountForSession(ts.sessionID) > 0 {
+				resetTimer(nextDelay())
+				continue
+			}
+			if time.Since(time.Unix(0, ts.lastActivityNano.Load())) < wantQuiet {
+				resetTimer(nextDelay())
+				continue
+			}
+			finishCh := s.beginAntigravityTurnFinish(ts)
+			s.completeAntigravityTurn(ts, agyPromptResult{StopReason: "end_turn"}, nil, false, finishCh)
+			return
+		}
+	}
+}
+
+func (s *Service) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTurnState {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" {
+		return nil
+	}
+	s.procMu.Lock()
+	closed := s.closed
+	s.procMu.Unlock()
+	if closed {
+		return nil
+	}
+
+	// Fast path: check existing active turn or loading/suppression fence.
+	s.agyRuntimeMu.Lock()
+	if existing := s.agyActiveTurns[tid]; existing != nil {
+		readyCh := existing.readyCh
+		s.agyRuntimeMu.Unlock()
+		if readyCh != nil {
+			<-readyCh
+		}
+		return existing
+	}
+	if s.agyLoadingSessions[tid] > 0 {
+		s.agyRuntimeMu.Unlock()
+		return nil
+	}
+	if meta, ok := s.agyLoadedSessions[tid]; ok && time.Now().Before(meta.suppressOutOfTurnUntil) {
+		s.agyRuntimeMu.Unlock()
+		return nil
+	}
+	client := s.agyClient
+	s.agyRuntimeMu.Unlock()
+	if client == nil {
+		return nil
+	}
+
+	sess, proj, ok := s.store.FindSessionByThreadID(tid)
+	if !ok {
+		return nil
+	}
+	if s.hasActiveOrStartingTurn(sess.ID) {
+		return nil
+	}
+
+	dbPath := ""
+	preStepIdx := int64(-1)
+	s.agyRuntimeMu.Lock()
+	if meta, ok := s.agyLoadedSessions[tid]; ok && meta.lastKnownStepIdx >= 0 {
+		preStepIdx = meta.lastKnownStepIdx
+	}
+	s.agyRuntimeMu.Unlock()
+	if client.spec.ACPDir != "" && isSafeAntigravityThreadID(tid) {
+		dbPath = filepath.Join(client.spec.ACPDir, "conversations", tid+".db")
+		if preStepIdx < 0 {
+			if idx, idxErr := usagesvc.InspectAntigravityMaxStepIndex(dbPath); idxErr == nil {
+				preStepIdx = idx
+			}
+		}
+	}
+
+	turnID := newID("turn")
+	nowMs := time.Now().UnixMilli()
+	outCtx, outCancel := context.WithCancel(context.Background())
+	readyCh := make(chan struct{})
+	ts := &agyActiveTurnState{
+		sessionID:         sess.ID,
+		threadID:          tid,
+		turnID:            turnID,
+		projectRoot:       proj.RootPath,
+		startedAtMs:       nowMs,
+		preStepIdx:        preStepIdx,
+		lastUsageStepIdx:  preStepIdx,
+		dbPath:            dbPath,
+		toolIdxByID:       make(map[string]int),
+		editPatchCache:    make(map[string]agyCachedEditDiff),
+		doneCh:            make(chan struct{}),
+		readyCh:           readyCh,
+		isOutOfTurn:       true,
+		outOfTurnSignalCh: make(chan struct{}, 1),
+		outOfTurnFinishCh: make(chan string, 1),
+		cancelPrompt: func() {
+			_ = client.SessionCancel(tid)
+			outCancel()
+		},
+	}
+	ts.touchActivity()
+
+	s.agyRuntimeMu.Lock()
+	if existing := s.agyActiveTurns[tid]; existing != nil {
+		exReady := existing.readyCh
+		s.agyRuntimeMu.Unlock()
+		outCancel()
+		if exReady != nil {
+			<-exReady
+		}
+		return existing
+	}
+	if s.agyLoadingSessions[tid] > 0 || s.agyClient != client {
+		s.agyRuntimeMu.Unlock()
+		outCancel()
+		return nil
+	}
+	if meta, ok := s.agyLoadedSessions[tid]; ok && time.Now().Before(meta.suppressOutOfTurnUntil) {
+		s.agyRuntimeMu.Unlock()
+		outCancel()
+		return nil
+	}
+	if s.agyActiveTurns == nil {
+		s.agyActiveTurns = make(map[string]*agyActiveTurnState)
+	}
+	s.agyActiveTurns[tid] = ts
+	if meta, ok := s.agyLoadedSessions[tid]; ok && (meta.pendingWakeupSessionID != "" || !meta.pendingWakeupUntil.IsZero()) {
+		meta.clearPendingWakeup()
+		s.agyLoadedSessions[tid] = meta
+	}
+	s.agyRuntimeMu.Unlock()
+
+	turnStartedAt := s.resolveTurnStartedAt(sess.ID, true, nowMs)
+	ts.outOfTurnSlotEpoch = s.markTurnSlotActive(sess.ID)
+	s.startOutOfTurnRuntime(sess.ID, turnID)
+	s.clearHeldTurnCompletion(sess.ID)
+
+	if _, snap, uErr := s.store.UpdateSession(sess.ID, func(st *Session) {
+		st.Status = "running"
+		st.InterruptedByRestart = false
+		st.AwaitingInput = false
+		st.TurnStartedAt = &turnStartedAt
+		st.SettledAt = nil
+		st.LastError = ""
+	}); uErr == nil {
+		s.notifyIndexChanged(s.withPendingCounts(snap))
+	}
+
+	s.emitEvent(SessionEvent{
+		Type:      "turn_started",
+		SessionID: sess.ID,
+		ThreadID:  tid,
+		TurnID:    turnID,
+		Status:    "inProgress",
+	})
+	close(readyCh)
+
+	s.diagEvent("antigravity", "turn.out_of_turn_started", map[string]any{
+		"session_id": sess.ID,
+		"thread_id":  tid,
+		"turn_id":    turnID,
+	})
+
+	go s.runAntigravityOutOfTurnMonitor(outCtx, outCancel, client, ts)
+	return ts
+}
+
+func (s *Service) updatePersistedAntigravityTurnItem(sessionID, turnID string, updated TurnItem) {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(turnID) == "" || strings.TrimSpace(updated.ID) == "" {
+		return
+	}
+	hist := s.loadAntigravitySessionData(sessionID)
+	changed := false
+	for i := range hist.Turns {
+		if hist.Turns[i].TurnID != turnID {
+			continue
+		}
+		for j := range hist.Turns[i].Items {
+			if hist.Turns[i].Items[j].ID == updated.ID {
+				hist.Turns[i].Items[j] = cloneTurnItem(updated)
+				changed = true
+				break
+			}
+		}
+		break
+	}
+	if changed {
+		s.saveAntigravitySessionData(sessionID, hist)
+	}
+}
+
+func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.RawMessage) bool {
+	var u agyRawToolUpdate
+	if json.Unmarshal(raw, &u) != nil || strings.TrimSpace(u.ToolCallID) == "" {
+		return false
+	}
+
+	s.agyRuntimeMu.Lock()
+	byTool := s.agyDetachedTools[threadID]
+	ref := byTool[u.ToolCallID]
+	if ref == nil {
+		s.agyRuntimeMu.Unlock()
+		return false
+	}
+	prev := cloneTurnItem(ref.item)
+	var cachedEdit *agyCachedEditDiff
+	if ref.cachedEdit != nil {
+		cp := *ref.cachedEdit
+		cachedEdit = &cp
+	}
+	projectRoot := ref.projectRoot
+	sessionID := ref.sessionID
+	turnID := ref.turnID
+	dbPath := ref.dbPath
+	preStepIdx := ref.preStepIdx
+	isDaemon := ref.isDaemon
+	s.agyRuntimeMu.Unlock()
+
+	if u.Title != nil {
+		bounded := boundAntigravityToolText(*u.Title, agyToolTextLimit)
+		u.Title = &bounded
+	}
+	if len(u.RawInput) > 0 {
+		if extractAntigravityToolIsDaemon(u.RawInput) {
+			isDaemon = true
+		}
+		u.RawInput = sanitizeAntigravityJSONPayload(u.RawInput, agyPayloadTextBudget)
+	}
+	if len(u.RawOutput) > 0 {
+		u.RawOutput = sanitizeAntigravityJSONPayload(u.RawOutput, agyPayloadTextBudget)
+	}
+	if len(u.Content) > 0 {
+		u.Content = sanitizeAntigravityJSONPayload(u.Content, 32_000)
+	}
+	if len(u.Meta) > 0 {
+		u.Meta = sanitizeAntigravityMetaMap(u.Meta)
+	}
+
+	merged, _, newCachedEdit := mergeAntigravityToolItemWithEditCache(prev, u, projectRoot, cachedEdit)
+	settled := merged.Status == "completed" || merged.Status == "failed" || merged.Status == "declined" || merged.Status == "interrupted"
+	if settled && merged.DurationMs <= 0 {
+		merged.DurationMs = s.takeThoughtDurationMs(sessionID, turnID, merged.ID)
+		if merged.DurationMs <= 0 && merged.StartedAtMs > 0 {
+			if dur := time.Now().UnixMilli() - merged.StartedAtMs; dur > 0 {
+				merged.DurationMs = dur
+			}
+		}
+	}
+	if settled && (merged.Kind == "subagent" || merged.Kind == "collab") && dbPath != "" {
+		if launches, lErr := usagesvc.InspectAntigravitySubagentRecords(dbPath, preStepIdx); lErr == nil && len(launches) > 0 {
+			s.enrichAntigravitySubagentItem(sessionID, threadID, turnID, merged.StartedAtMs, merged.Status, &merged, launches, make(map[string]bool))
+		}
+	}
+
+	var activeOutOfTurn *agyActiveTurnState
+	var tailCancel context.CancelFunc
+	bgCountChanged := false
+	hasRemainingNonDaemonBg := false
+	wakeupDBPath := ""
+	wakeupStepIdx := int64(-1)
+	s.agyRuntimeMu.Lock()
+	if curByTool := s.agyDetachedTools[threadID]; curByTool != nil {
+		if settled {
+			if curRef := curByTool[u.ToolCallID]; curRef != nil {
+				tailCancel = curRef.tailCancel
+				if !curRef.isDaemon {
+					bgCountChanged = true
+				}
+				if merged.Output == "" && curRef.item.Output != "" {
+					merged.Output = curRef.item.Output
+				}
+			}
+			delete(curByTool, u.ToolCallID)
+			if len(curByTool) == 0 {
+				delete(s.agyDetachedTools, threadID)
+			}
+			s.recordAntigravitySettledToolsLocked(threadID, []string{u.ToolCallID})
+		} else if curRef := curByTool[u.ToolCallID]; curRef != nil {
+			wasDaemon := curRef.isDaemon
+			if merged.Output == prev.Output && len(curRef.item.Output) > len(prev.Output) {
+				merged.Output = curRef.item.Output
+			}
+			hadProgress := merged.Output != curRef.item.Output || merged.Text != curRef.item.Text
+			curRef.item = cloneTurnItem(merged)
+			curRef.isDaemon = curRef.isDaemon || isDaemon
+			if hadProgress {
+				curRef.lastOutputAt = time.Now()
+				if curRef.stalledSinceMs != 0 {
+					curRef.stalledSinceMs = 0
+					bgCountChanged = true
+				}
+			}
+			if !wasDaemon && curRef.isDaemon {
+				curRef.stalledSinceMs = 0
+				bgCountChanged = true
+			}
+			if newCachedEdit != nil {
+				cp := *newCachedEdit
+				curRef.cachedEdit = &cp
+			}
+		}
+	}
+	for _, byTool := range s.agyDetachedTools {
+		for _, r := range byTool {
+			if r != nil && !r.isDaemon && r.sessionID == sessionID {
+				hasRemainingNonDaemonBg = true
+				break
+			}
+		}
+		if hasRemainingNonDaemonBg {
+			break
+		}
+	}
+	armedPendingWakeup := false
+	if settled {
+		curTS := s.agyActiveTurns[threadID]
+		if curTS != nil && curTS.isOutOfTurn {
+			activeOutOfTurn = curTS
+		} else if curTS == nil && !isDaemon && sessionID != "" && agyOutOfTurnWakeupGrace > 0 {
+			if s.agyLoadedSessions == nil {
+				s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+			}
+			meta := s.agyLoadedSessions[threadID]
+			now := time.Now()
+			if !now.Before(meta.suppressOutOfTurnUntil) {
+				meta.pendingWakeupSessionID = sessionID
+				meta.pendingWakeupUntil = now.Add(agyOutOfTurnWakeupGrace)
+				if agyPromptInactivityTimeout > 0 {
+					meta.pendingWakeupMaxUntil = now.Add(agyPromptInactivityTimeout)
+				} else {
+					meta.pendingWakeupMaxUntil = time.Time{}
+				}
+				meta.pendingWakeupDBPath = dbPath
+				stepIdx := meta.lastKnownStepIdx
+				if stepIdx < 0 {
+					stepIdx = preStepIdx
+				}
+				meta.pendingWakeupStepIdx = stepIdx
+				s.agyLoadedSessions[threadID] = meta
+				armedPendingWakeup = true
+				wakeupDBPath = dbPath
+				wakeupStepIdx = stepIdx
+			}
+		}
+	}
+	s.agyRuntimeMu.Unlock()
+	if tailCancel != nil {
+		tailCancel()
+	}
+	// If the last finite detached background tool just settled and the conversation DB already
+	// confirms an active wakeup/planner turn, promote directly to out-of-turn running state before
+	// emitting a BackgroundTaskCount=0 + idle index snapshot so the sidebar never flickers to Recents.
+	promotedOutOfTurn := false
+	if armedPendingWakeup && !hasRemainingNonDaemonBg && wakeupDBPath != "" {
+		if busy, known := inspectAntigravityConversationBusyFn(wakeupDBPath, wakeupStepIdx); known && busy {
+			if s.ensureAntigravityOutOfTurnState(threadID) != nil {
+				promotedOutOfTurn = true
+			}
+		}
+	}
+	if armedPendingWakeup && !promotedOutOfTurn {
+		s.ensureAntigravityPendingWakeupQueueWatcher(sessionID)
+	}
+	if !armedPendingWakeup && !hasRemainingNonDaemonBg && activeOutOfTurn == nil && bgCountChanged {
+		s.clearIdleAntigravityCycles([]string{sessionID})
+	}
+	if bgCountChanged && !promotedOutOfTurn {
+		s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+	}
+	if activeOutOfTurn != nil {
+		activeOutOfTurn.touchActivity()
+		activeOutOfTurn.mu.Lock()
+		activeOutOfTurn.sawAssistantAfterTool = false
+		activeOutOfTurn.sawUsageAfterAssistant = false
+		activeOutOfTurn.mu.Unlock()
+		activeOutOfTurn.signalOutOfTurn()
+	}
+
+	s.updatePersistedAntigravityTurnItem(sessionID, turnID, merged)
+
+	cp := cloneTurnItem(merged)
+	if settled {
+		ref.emitMu.Lock()
+		ref.settled = true
+		if merged.Kind == "subagent" {
+			s.emitEvent(SessionEvent{
+				Type:       "subagent_updated",
+				SessionID:  sessionID,
+				ThreadID:   threadID,
+				TurnID:     turnID,
+				ItemID:     cp.ID,
+				Status:     cp.Status,
+				Text:       cp.Text,
+				DurationMs: cp.DurationMs,
+				Item:       &cp,
+			})
+		} else {
+			s.emitEvent(SessionEvent{
+				Type:       "item_completed",
+				SessionID:  sessionID,
+				ThreadID:   threadID,
+				TurnID:     turnID,
+				ItemID:     cp.ID,
+				Status:     cp.Kind,
+				Text:       cp.Text,
+				DurationMs: cp.DurationMs,
+				Item:       &cp,
+			})
+		}
+		ref.emitMu.Unlock()
+		return true
+	}
+	switch {
+	case merged.Kind == "subagent":
+		s.emitEvent(SessionEvent{
+			Type:       "subagent_updated",
+			SessionID:  sessionID,
+			ThreadID:   threadID,
+			TurnID:     turnID,
+			ItemID:     cp.ID,
+			Status:     cp.Status,
+			Text:       cp.Text,
+			DurationMs: cp.DurationMs,
+			Item:       &cp,
+		})
+	case merged.Kind == "command" && len(merged.Output) > len(prev.Output) && strings.HasPrefix(merged.Output, prev.Output):
+		ref.emitMu.Lock()
+		if !ref.settled {
+			s.emitEvent(SessionEvent{
+				Type:      "command_output_delta",
+				SessionID: sessionID,
+				ThreadID:  threadID,
+				TurnID:    turnID,
+				ItemID:    cp.ID,
+				Delta:     merged.Output[len(prev.Output):],
+			})
+		}
+		ref.emitMu.Unlock()
+	}
+	return true
+}
+
+func (s *Service) settleAntigravityDetachedTools(threadID, status string) {
+	tid := strings.TrimSpace(threadID)
+	if tid == "" {
+		return
+	}
+	var refs []*agyDetachedToolRef
+	hadNonDaemon := false
+	s.agyRuntimeMu.Lock()
+	if byTool := s.agyDetachedTools[tid]; len(byTool) > 0 {
+		for _, ref := range byTool {
+			if ref != nil {
+				refs = append(refs, ref)
+				if !ref.isDaemon {
+					hadNonDaemon = true
+				}
+			}
+		}
+		delete(s.agyDetachedTools, tid)
+	}
+	s.agyRuntimeMu.Unlock()
+	for _, ref := range refs {
+		if ref.tailCancel != nil {
+			ref.tailCancel()
+		}
+	}
+	if hadNonDaemon {
+		s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+	}
+
+	nowMs := time.Now().UnixMilli()
+	for _, ref := range refs {
+		it := cloneTurnItem(ref.item)
+		it.Status = status
+		if it.Kind == "subagent" {
+			if it.CompletedAtMs <= 0 {
+				it.CompletedAtMs = nowMs
+			}
+			for j := range it.Subagents {
+				if IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
+					it.Subagents[j].Status = status
+					if it.Subagents[j].CompletedAtMs <= 0 {
+						it.Subagents[j].CompletedAtMs = nowMs
+					}
+				}
+			}
+		}
+		if it.DurationMs <= 0 && it.StartedAtMs > 0 && nowMs > it.StartedAtMs {
+			it.DurationMs = nowMs - it.StartedAtMs
+		}
+		s.updatePersistedAntigravityTurnItem(ref.sessionID, ref.turnID, it)
+		cp := cloneTurnItem(it)
+		ref.emitMu.Lock()
+		ref.settled = true
+		if it.Kind == "subagent" {
+			s.emitEvent(SessionEvent{
+				Type:       "subagent_updated",
+				SessionID:  ref.sessionID,
+				ThreadID:   tid,
+				TurnID:     ref.turnID,
+				ItemID:     cp.ID,
+				Status:     cp.Status,
+				Text:       cp.Text,
+				DurationMs: cp.DurationMs,
+				Item:       &cp,
+			})
+		} else {
+			s.emitEvent(SessionEvent{
+				Type:       "item_completed",
+				SessionID:  ref.sessionID,
+				ThreadID:   tid,
+				TurnID:     ref.turnID,
+				ItemID:     cp.ID,
+				Status:     cp.Kind,
+				Text:       cp.Text,
+				DurationMs: cp.DurationMs,
+				Item:       &cp,
+			})
+		}
+		ref.emitMu.Unlock()
+	}
+}
+
+func (s *Service) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason string) {
+	if ref == nil {
+		return
+	}
+	tid := strings.TrimSpace(ref.threadID)
+	toolCallID := strings.TrimSpace(ref.toolCallID)
+	if tid == "" || toolCallID == "" {
+		return
+	}
+
+	var tailCancel context.CancelFunc
+	var curClient *agyACPClient
+	var it TurnItem
+	otherFiniteOnThread := false
+	otherFiniteOnSession := false
+	sessionID := ref.sessionID
+	turnID := ref.turnID
+
+	s.agyRuntimeMu.Lock()
+	byTool := s.agyDetachedTools[tid]
+	if byTool == nil || byTool[toolCallID] != ref {
+		s.agyRuntimeMu.Unlock()
+		return
+	}
+	tailCancel = ref.tailCancel
+	curClient = s.agyClient
+	it = cloneTurnItem(ref.item)
+	delete(byTool, toolCallID)
+	if len(byTool) == 0 {
+		delete(s.agyDetachedTools, tid)
+	}
+	s.recordAntigravitySettledToolsLocked(tid, []string{toolCallID})
+
+	for _, r := range s.agyDetachedTools[tid] {
+		if r != nil && !r.isDaemon {
+			otherFiniteOnThread = true
+			break
+		}
+	}
+	for _, m := range s.agyDetachedTools {
+		for _, r := range m {
+			if r != nil && !r.isDaemon && r.sessionID == sessionID {
+				otherFiniteOnSession = true
+				break
+			}
+		}
+		if otherFiniteOnSession {
+			break
+		}
+	}
+	if !otherFiniteOnThread {
+		if s.agyLoadedSessions == nil {
+			s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+		}
+		meta := s.agyLoadedSessions[tid]
+		meta.suppressOutOfTurnUntil = time.Now().Add(3 * time.Second)
+		meta.clearPendingWakeup()
+		s.agyLoadedSessions[tid] = meta
+	}
+	s.agyRuntimeMu.Unlock()
+
+	if tailCancel != nil {
+		tailCancel()
+	}
+
+	nowMs := time.Now().UnixMilli()
+	it.Status = "failed"
+	if it.DurationMs <= 0 && it.StartedAtMs > 0 && nowMs > it.StartedAtMs {
+		it.DurationMs = nowMs - it.StartedAtMs
+	}
+	if trimmed := strings.TrimSpace(reason); trimmed != "" {
+		if strings.TrimSpace(it.Output) != "" {
+			it.Output = truncateHeadTailUTF8Bytes(strings.TrimRight(it.Output, "\n")+"\n\n"+trimmed, maxItemOutputBytes)
+		} else {
+			it.Output = trimmed
+		}
+	}
+	s.updatePersistedAntigravityTurnItem(sessionID, turnID, it)
+
+	cp := cloneTurnItem(it)
+	ref.emitMu.Lock()
+	ref.settled = true
+	s.emitEvent(SessionEvent{
+		Type:       "item_completed",
+		SessionID:  sessionID,
+		ThreadID:   tid,
+		TurnID:     turnID,
+		ItemID:     cp.ID,
+		Status:     cp.Kind,
+		Text:       cp.Text,
+		DurationMs: cp.DurationMs,
+		Item:       &cp,
+	})
+	ref.emitMu.Unlock()
+
+	if !otherFiniteOnSession && sessionID != "" {
+		s.clearIdleAntigravityCycles([]string{sessionID})
+	}
+	s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+
+	if !otherFiniteOnThread && curClient != nil {
+		_ = curClient.SessionCancel(tid)
+	}
+}
+
+func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
+	if ref == nil || ref.toolCallID == "" {
+		return
+	}
+	if ref.isDaemon && ref.dbPath == "" {
+		return
+	}
+	interval := agyDetachedLogTailInterval
+	if interval <= 0 {
+		return
+	}
+	tailCtx, cancel := context.WithCancel(context.Background())
+	s.agyRuntimeMu.Lock()
+	byTool := s.agyDetachedTools[ref.threadID]
+	if byTool == nil || byTool[ref.toolCallID] != ref {
+		s.agyRuntimeMu.Unlock()
+		cancel()
+		return
+	}
+	ref.tailCancel = cancel
+	sessionID := ref.sessionID
+	threadID := ref.threadID
+	turnID := ref.turnID
+	toolCallID := ref.toolCallID
+	dbPath := ref.dbPath
+	preStepIdx := ref.preStepIdx
+	s.agyRuntimeMu.Unlock()
+
+	go func() {
+		defer cancel()
+		var logPath string
+		var offset int64
+		const maxChunkBytes = 32 * 1024
+
+		pollOnce := func() (bool, time.Duration) {
+			wantInterval := interval
+			s.agyRuntimeMu.Lock()
+			stillActive := s.agyDetachedTools[threadID] != nil && s.agyDetachedTools[threadID][toolCallID] == ref
+			isDaemon := false
+			if stillActive {
+				isDaemon = ref.isDaemon
+			}
+			s.agyRuntimeMu.Unlock()
+			if !stillActive {
+				return false, wantInterval
+			}
+
+			readNewBytes := false
+			if dbPath != "" {
+				if logPath == "" {
+					if logs, err := inspectAntigravityBackgroundTaskLogsFn(dbPath, preStepIdx); err == nil {
+						logPath = logs[toolCallID]
+					}
+				}
+				if logPath != "" {
+					if fi, err := os.Stat(logPath); err == nil {
+						size := fi.Size()
+						if size < offset {
+							offset = 0
+						}
+						if size > offset {
+							if f, err := os.Open(logPath); err == nil {
+								toRead := size - offset
+								if toRead > maxChunkBytes {
+									// Skip ahead if a burst wrote far more than one chunk so we stay near the live tail.
+									offset = size - maxChunkBytes
+									toRead = maxChunkBytes
+								}
+								buf := make([]byte, toRead)
+								n, rErr := f.ReadAt(buf, offset)
+								_ = f.Close()
+								if n > 0 || rErr == nil {
+									offset += int64(n)
+									if n > 0 {
+										readNewBytes = true
+										delta := sanitizeAntigravityTaskLogDelta(buf[:n])
+										now := time.Now()
+										clearedStall := false
+										ref.emitMu.Lock()
+										if ref.settled {
+											ref.emitMu.Unlock()
+											return false, wantInterval
+										}
+										s.agyRuntimeMu.Lock()
+										if s.agyDetachedTools[threadID] == nil || s.agyDetachedTools[threadID][toolCallID] != ref {
+											s.agyRuntimeMu.Unlock()
+											ref.emitMu.Unlock()
+											return false, wantInterval
+										}
+										ref.lastOutputAt = now
+										if ref.stalledSinceMs != 0 {
+											ref.stalledSinceMs = 0
+											clearedStall = true
+										}
+										if delta != "" {
+											ref.item.Output = truncateHeadTailUTF8Bytes(ref.item.Output+delta, maxItemOutputBytes)
+										}
+										s.agyRuntimeMu.Unlock()
+										if delta != "" {
+											s.emitEvent(SessionEvent{
+												Type:      "command_output_delta",
+												SessionID: sessionID,
+												ThreadID:  threadID,
+												TurnID:    turnID,
+												ItemID:    toolCallID,
+												Delta:     delta,
+											})
+										}
+										ref.emitMu.Unlock()
+										if clearedStall {
+											s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+
+			if isDaemon {
+				return true, wantInterval
+			}
+
+			now := time.Now()
+			var startedAt, lastOutputAt time.Time
+			var wasStalled bool
+			s.agyRuntimeMu.Lock()
+			if s.agyDetachedTools[threadID] == nil || s.agyDetachedTools[threadID][toolCallID] != ref {
+				s.agyRuntimeMu.Unlock()
+				return false, wantInterval
+			}
+			if ref.isDaemon {
+				s.agyRuntimeMu.Unlock()
+				return true, wantInterval
+			}
+			if ref.startedAt.IsZero() {
+				ref.startedAt = now
+			}
+			if ref.lastOutputAt.IsZero() {
+				ref.lastOutputAt = now
+			}
+			startedAt = ref.startedAt
+			lastOutputAt = ref.lastOutputAt
+			wasStalled = ref.stalledSinceMs != 0
+			s.agyRuntimeMu.Unlock()
+
+			silentFor := now.Sub(lastOutputAt)
+			totalElapsed := now.Sub(startedAt)
+
+			if stallTimeout := agyDetachedCommandStallTimeout; stallTimeout > 0 && silentFor >= stallTimeout {
+				s.timeoutAntigravityDetachedTool(ref, fmt.Sprintf("Background command timed out after %v without output.", stallTimeout))
+				return false, wantInterval
+			}
+			if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 && totalElapsed >= maxDur {
+				s.timeoutAntigravityDetachedTool(ref, fmt.Sprintf("Background command timed out after %v.", maxDur))
+				return false, wantInterval
+			}
+
+			if warnAfter := agyDetachedCommandStallWarnAfter; warnAfter > 0 && silentFor >= warnAfter && !readNewBytes {
+				becameStalled := false
+				if !wasStalled {
+					s.agyRuntimeMu.Lock()
+					if s.agyDetachedTools[threadID] != nil && s.agyDetachedTools[threadID][toolCallID] == ref && !ref.isDaemon && ref.stalledSinceMs == 0 {
+						ref.stalledSinceMs = lastOutputAt.UnixMilli()
+						becameStalled = true
+					}
+					s.agyRuntimeMu.Unlock()
+				}
+				if becameStalled {
+					s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+				}
+				if backoff := agyDetachedLogTailBackoffInterval; backoff > interval {
+					wantInterval = backoff
+				}
+			}
+			if stallTimeout := agyDetachedCommandStallTimeout; stallTimeout > 0 {
+				if rem := stallTimeout - silentFor; rem > 0 && rem < wantInterval {
+					wantInterval = max(rem, 10*time.Millisecond)
+				}
+			}
+			if maxDur := agyDetachedCommandMaxDuration; maxDur > 0 {
+				if rem := maxDur - totalElapsed; rem > 0 && rem < wantInterval {
+					wantInterval = max(rem, 10*time.Millisecond)
+				}
+			}
+			return true, wantInterval
+		}
+
+		keepGoing, currentInterval := pollOnce()
+		if !keepGoing {
+			return
+		}
+		ticker := time.NewTicker(currentInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-tailCtx.Done():
+				return
+			case <-ticker.C:
+				ok, nextInterval := pollOnce()
+				if !ok {
+					return
+				}
+				if nextInterval != currentInterval {
+					currentInterval = nextInterval
+					ticker.Reset(currentInterval)
+				}
+			}
+		}
+	}()
+}
+
+// sanitizeAntigravityTaskLogDelta normalizes raw PTY task logs into clean UTF-8 lines,
+// stripping ANSI CSI/OSC escape sequences and spinner-only carriage-return frames.
+func sanitizeAntigravityTaskLogDelta(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var cleaned strings.Builder
+	cleaned.Grow(len(raw))
+	for i := 0; i < len(raw); {
+		b := raw[i]
+		if b == 0x1b && i+1 < len(raw) {
+			next := raw[i+1]
+			if next == '[' {
+				i += 2
+				for i < len(raw) && !(raw[i] >= 0x40 && raw[i] <= 0x7e) {
+					i++
+				}
+				if i < len(raw) {
+					i++
+				}
+				continue
+			}
+			if next == ']' {
+				i += 2
+				for i < len(raw) {
+					if raw[i] == 0x07 {
+						i++
+						break
+					}
+					if raw[i] == 0x1b && i+1 < len(raw) && raw[i+1] == '\\' {
+						i += 2
+						break
+					}
+					i++
+				}
+				continue
+			}
+		}
+		if b == '\r' {
+			if i+1 < len(raw) && raw[i+1] == '\n' {
+				cleaned.WriteByte('\n')
+				i += 2
+				continue
+			}
+			cleaned.WriteByte('\n')
+			i++
+			continue
+		}
+		cleaned.WriteByte(b)
+		i++
+	}
+	s := strings.ToValidUTF8(cleaned.String(), "")
+	lines := strings.Split(s, "\n")
+	var kept []string
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if isSpinnerOnlyLine(trimmed) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if len(kept) == 0 {
+		return ""
+	}
+	return strings.Join(kept, "\n") + "\n"
+}
+
+func isSpinnerOnlyLine(s string) bool {
+	for _, r := range s {
+		switch {
+		case r >= 0x2800 && r <= 0x28ff: // Braille spinner frames (gh, npm, etc.)
+		case r == '|' || r == '/' || r == '-' || r == '\\' || r == '.' || r == ' ':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) enrichAntigravitySubagentItem(
+	sessionID, threadID, turnID string,
+	turnStartedAtMs int64,
+	terminalStatus string,
+	it *TurnItem,
+	launches []usagesvc.AntigravitySubagentLaunch,
+	used map[string]bool,
+) bool {
+	if it == nil || len(launches) == 0 {
+		return false
+	}
+	var matched []usagesvc.AntigravitySubagentLaunch
+	for _, ln := range launches {
+		if ln.ConversationID == "" || used[ln.ConversationID] {
+			continue
+		}
+		if ln.ToolCallID != "" && ln.ToolCallID == it.ID {
+			matched = append(matched, ln)
+		}
+	}
+	if len(matched) == 0 {
+		// Fall back to unclaimed launches without a conflicting ToolCallID.
+		need := max(len(it.Subagents), 1)
+		for _, ln := range launches {
+			if ln.ConversationID == "" || used[ln.ConversationID] {
+				continue
+			}
+			if ln.ToolCallID != "" && ln.ToolCallID != it.ID {
+				continue
+			}
+			matched = append(matched, ln)
+			if len(matched) >= need {
+				break
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return false
+	}
+
+	nowMs := time.Now().UnixMilli()
+	// Expand placeholder Subagents slice if a single auto-approved invoke_subagent spawned N children.
+	for len(it.Subagents) < len(matched) {
+		it.Subagents = append(it.Subagents, SubagentStateMeta{
+			Status:      terminalStatus,
+			StartedAtMs: firstNonZeroInt64(it.StartedAtMs, turnStartedAtMs),
+		})
+	}
+
+	enriched := false
+	matchIdx := 0
+	for j := range it.Subagents {
+		if it.Subagents[j].ThreadID != "" || matchIdx >= len(matched) {
+			continue
+		}
+		ln := matched[matchIdx]
+		matchIdx++
+		used[ln.ConversationID] = true
+		it.Subagents[j].ThreadID = ln.ConversationID
+		it.Subagents[j].SubagentID = "antigravity:" + ln.ConversationID
+		if it.Subagents[j].Role == "" && ln.Role != "" {
+			it.Subagents[j].Role = ln.Role
+		}
+		if it.Subagents[j].Title == "" {
+			it.Subagents[j].Title = FormatSubagentDisplayTitle("", it.Subagents[j].Role, ln.Prompt, ln.ConversationID)
+		}
+		it.Subagents[j].Status = terminalStatus
+		if it.Subagents[j].CompletedAtMs <= 0 {
+			it.Subagents[j].CompletedAtMs = nowMs
+		}
+		if it.Subagents[j].Result == "" {
+			if resText := s.summarizeAntigravitySubagentTranscript(ln.ConversationID); resText != "" {
+				it.Subagents[j].Result = resText
+			}
+		}
+		if childSess, _, _, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+			ParentSessionID: sessionID,
+			ParentThreadID:  threadID,
+			ParentTurnID:    turnID,
+			ThreadID:        ln.ConversationID,
+			SubagentID:      "antigravity:" + ln.ConversationID,
+			Role:            it.Subagents[j].Role,
+			Title:           it.Subagents[j].Title,
+			Origin:          SubagentOriginProviderNative,
+			Status:          terminalStatus,
+			Prompt:          firstNonEmptyString(ln.Prompt, it.Subagents[j].Message),
+			Result:          it.Subagents[j].Result,
+			StartedAtMs:     firstNonZeroInt64(it.Subagents[j].StartedAtMs, turnStartedAtMs),
+			CompletedAtMs:   nowMs,
+		}); uErr == nil {
+			it.Subagents[j].SessionID = childSess.ID
+			_, _, _ = s.store.UpdateSession(childSess.ID, func(st *Session) {
+				st.UserSelection.Driver = DriverACP
+				st.UserSelection.ProviderInstanceID = "acp:antigravity"
+			})
+		}
+		enriched = true
+	}
+	return enriched
+}
+
+func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error, preserveBackground bool) ([]*agyDetachedToolRef, []string) {
 	// Enrich any invoke_subagent items from the trajectory DB before closing items.
 	var subagentLaunches []usagesvc.AntigravitySubagentLaunch
+	convBusy, convBusyKnown := false, false
 	if ts.dbPath != "" {
 		subagentLaunches, _ = usagesvc.InspectAntigravitySubagentRecords(ts.dbPath, ts.preStepIdx)
+		if preserveBackground {
+			convBusy, convBusyKnown = inspectAntigravityConversationBusyFn(ts.dbPath, ts.preStepIdx)
+		}
 	}
 
 	ts.mu.Lock()
 	var eventsToEmit []SessionEvent
+	var detached []*agyDetachedToolRef
+	var settledToolIDs []string
 
 	if closedEv, ok := s.closeOpenAntigravityStreamItemLocked(ts); ok {
 		eventsToEmit = append(eventsToEmit, closedEv)
@@ -1623,46 +4565,110 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 		terminalToolStatus = "failed"
 	}
 
-	launchCursor := 0
+	// Detect background tools (shell commands / subagents still running after a later model step)
+	// so clean end_turn does not falsely mark them completed while agy is still running them.
+	hasLaterModelStep := make([]bool, len(ts.items))
+	seenModelStep := false
+	for i := len(ts.items) - 1; i >= 0; i-- {
+		hasLaterModelStep[i] = seenModelStep
+		if isAntigravityModelStepKind(ts.items[i].Kind) {
+			seenModelStep = true
+		}
+	}
+
+	usedSubagentConvs := make(map[string]bool)
+	nowMs := time.Now().UnixMilli()
 	for i := range ts.items {
 		it := &ts.items[i]
-		if it.Kind == "collab" && len(subagentLaunches) > 0 {
-			for j := range it.Subagents {
-				if it.Subagents[j].ThreadID == "" && launchCursor < len(subagentLaunches) {
-					ln := subagentLaunches[launchCursor]
-					launchCursor++
-					it.Subagents[j].ThreadID = ln.ConversationID
-					it.Subagents[j].SubagentID = "antigravity:" + ln.ConversationID
-					if it.Subagents[j].Role == "" && ln.Role != "" {
-						it.Subagents[j].Role = ln.Role
-					}
-					if it.Subagents[j].Title == "" {
-						it.Subagents[j].Title = FormatSubagentDisplayTitle("", it.Subagents[j].Role, ln.Prompt, ln.ConversationID)
-					}
-					it.Subagents[j].Status = SubagentStatusCompleted
-					if childSess, _, _, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
-						ParentSessionID: ts.sessionID,
-						ParentThreadID:  ts.threadID,
-						ParentTurnID:    ts.turnID,
-						ThreadID:        ln.ConversationID,
-						SubagentID:      "antigravity:" + ln.ConversationID,
-						Role:            it.Subagents[j].Role,
-						Title:           it.Subagents[j].Title,
-						Origin:          SubagentOriginProviderNative,
-						Status:          SubagentStatusCompleted,
-						Prompt:          firstNonEmptyString(ln.Prompt, it.Subagents[j].Message),
-						StartedAtMs:     ts.startedAtMs,
-						CompletedAtMs:   time.Now().UnixMilli(),
-					}); uErr == nil {
-						it.Subagents[j].SessionID = childSess.ID
-						// Persist Antigravity ACP profile on the hidden child session.
-						_, _, _ = s.store.UpdateSession(childSess.ID, func(st *Session) {
-							st.UserSelection.Driver = DriverACP
-							st.UserSelection.ProviderInstanceID = "acp:antigravity"
-						})
+		isToolItem := it.Kind != "user" && it.Kind != "thought" && it.Kind != "assistant" && it.Kind != "commentary" && it.Kind != "plan"
+		canDetach := preserveBackground && hasLaterModelStep[i] && isAntigravityDetachableBackgroundItem(*it)
+		// Match T3 Code subagentsIdleOnTurnCompletion: if DB already confirms the conversation is
+		// no longer busy, settle subagent batches at turn end instead of leaking them in detached state.
+		if canDetach && it.Kind == "subagent" && convBusyKnown && !convBusy {
+			canDetach = false
+		}
+		if canDetach {
+			it.Status = "running"
+			if it.StartedAtMs <= 0 {
+				it.StartedAtMs = ts.startedAtMs
+			}
+			var cachedEdit *agyCachedEditDiff
+			if ts.editPatchCache != nil {
+				if ce, ok := ts.editPatchCache[it.ID]; ok {
+					cp := ce
+					cachedEdit = &cp
+				}
+			}
+			startedAt := time.Now()
+			if it.StartedAtMs > 0 {
+				startedAt = time.UnixMilli(it.StartedAtMs)
+			}
+			detached = append(detached, &agyDetachedToolRef{
+				sessionID:    ts.sessionID,
+				threadID:     ts.threadID,
+				turnID:       ts.turnID,
+				toolCallID:   it.ID,
+				projectRoot:  ts.projectRoot,
+				dbPath:       ts.dbPath,
+				preStepIdx:   ts.preStepIdx,
+				isDaemon:     ts.toolIsDaemonByID[it.ID],
+				startedAt:    startedAt,
+				lastOutputAt: time.Now(),
+				item:         cloneTurnItem(*it),
+				cachedEdit:   cachedEdit,
+			})
+			continue
+		}
+		subagentEnriched := false
+		if (it.Kind == "subagent" || it.Kind == "collab") && len(subagentLaunches) > 0 {
+			subagentEnriched = s.enrichAntigravitySubagentItem(
+				ts.sessionID,
+				ts.threadID,
+				ts.turnID,
+				ts.startedAtMs,
+				terminalToolStatus,
+				it,
+				subagentLaunches,
+				usedSubagentConvs,
+			)
+		}
+		if it.Kind == "subagent" {
+			wasRunning := it.Status == "running" || it.Status == "inProgress" || it.Status == "pending"
+			if wasRunning {
+				it.Status = terminalToolStatus
+				if it.CompletedAtMs <= 0 {
+					it.CompletedAtMs = nowMs
+				}
+				if it.DurationMs <= 0 {
+					it.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, it.ID)
+				}
+				for j := range it.Subagents {
+					if IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
+						it.Subagents[j].Status = terminalToolStatus
+						if it.Subagents[j].CompletedAtMs <= 0 {
+							it.Subagents[j].CompletedAtMs = nowMs
+						}
 					}
 				}
 			}
+			if wasRunning || subagentEnriched {
+				cp := cloneTurnItem(*it)
+				eventsToEmit = append(eventsToEmit, SessionEvent{
+					Type:       "subagent_updated",
+					SessionID:  ts.sessionID,
+					ThreadID:   ts.threadID,
+					TurnID:     ts.turnID,
+					ItemID:     cp.ID,
+					Status:     cp.Status,
+					Text:       cp.Text,
+					DurationMs: cp.DurationMs,
+					Item:       &cp,
+				})
+			}
+			if it.ID != "" {
+				settledToolIDs = append(settledToolIDs, it.ID)
+			}
+			continue
 		}
 		if it.Status == "running" || it.Status == "inProgress" || it.Status == "pending" {
 			it.Status = terminalToolStatus
@@ -1682,6 +4688,9 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 				Item:       &cp,
 			})
 		}
+		if isToolItem && it.ID != "" {
+			settledToolIDs = append(settledToolIDs, it.ID)
+		}
 	}
 	ts.mu.Unlock()
 
@@ -1691,6 +4700,7 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 		}
 		s.emitEvent(ev)
 	}
+	return detached, settledToolIDs
 }
 
 func (s *Service) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (SessionEvent, bool) {
@@ -1725,6 +4735,60 @@ func (s *Service) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (
 	return SessionEvent{}, false
 }
 
+func (s *Service) shouldOpenAntigravityOutOfTurn(threadID, sessionUpdate string, raw json.RawMessage) bool {
+	s.agyRuntimeMu.Lock()
+	loading := s.agyLoadingSessions[threadID] > 0
+	meta := s.agyLoadedSessions[threadID]
+	s.agyRuntimeMu.Unlock()
+	if loading || time.Now().Before(meta.suppressOutOfTurnUntil) {
+		return false
+	}
+	switch sessionUpdate {
+	case "agent_thought_chunk", "agent_message_chunk":
+		var chunk struct {
+			Content struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		return json.Unmarshal(raw, &chunk) == nil && chunk.Content.Text != ""
+	case "plan":
+		var pl struct {
+			Entries []json.RawMessage `json:"entries"`
+		}
+		return json.Unmarshal(raw, &pl) == nil && len(pl.Entries) > 0
+	case "tool_call":
+		var u struct {
+			ToolCallID string `json:"toolCallId"`
+		}
+		if json.Unmarshal(raw, &u) != nil || strings.TrimSpace(u.ToolCallID) == "" {
+			return false
+		}
+		if strings.HasPrefix(u.ToolCallID, "interaction_") {
+			return false
+		}
+		return !slices.Contains(meta.recentSettledToolIDs, u.ToolCallID)
+	case "tool_call_update":
+		var u struct {
+			ToolCallID string `json:"toolCallId"`
+			Status     string `json:"status"`
+		}
+		if json.Unmarshal(raw, &u) != nil || strings.TrimSpace(u.ToolCallID) == "" {
+			return false
+		}
+		if strings.HasPrefix(u.ToolCallID, "interaction_") {
+			return false
+		}
+		if slices.Contains(meta.recentSettledToolIDs, u.ToolCallID) {
+			return false
+		}
+		// Only active tool updates open a continuation turn; stray terminal frames for unknown/prior tools do not.
+		st := strings.ToLower(strings.TrimSpace(u.Status))
+		return st == "" || st == "in_progress" || st == "inprogress" || st == "pending" || st == "running"
+	default:
+		return false
+	}
+}
+
 func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 	var base struct {
 		SessionUpdate string `json:"sessionUpdate"`
@@ -1732,6 +4796,14 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 	if json.Unmarshal(notif.Update, &base) != nil || base.SessionUpdate == "" {
 		return
 	}
+
+	s.agyRuntimeMu.Lock()
+	activeTurn := s.agyActiveTurns[notif.SessionID]
+	isLoading := s.agyLoadingSessions[notif.SessionID] > 0
+	if activeTurn != nil {
+		activeTurn.touchActivity()
+	}
+	s.agyRuntimeMu.Unlock()
 
 	// Updates that apply even outside an active turn (slash commands, session title, config options).
 	switch base.SessionUpdate {
@@ -1815,11 +4887,19 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 		if strings.TrimSpace(u.Status) == "completed" {
 			s.markAntigravitySessionCompacted(notif.SessionID, strings.TrimSpace(u.CompactionID))
 		}
+		if isLoading {
+			return
+		}
 		s.agyRuntimeMu.Lock()
 		ts := s.agyActiveTurns[notif.SessionID]
 		s.agyRuntimeMu.Unlock()
+		if ts == nil && strings.TrimSpace(u.Status) == "in_progress" {
+			ts = s.ensureAntigravityOutOfTurnState(notif.SessionID)
+		}
 		if ts != nil {
+			ts.touchActivity()
 			s.handleAntigravityCompactionItem(ts, strings.TrimSpace(u.CompactionID), strings.TrimSpace(u.Status), u.Summary)
+			ts.signalOutOfTurn()
 		}
 		return
 
@@ -1831,24 +4911,49 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 				Text string `json:"text"`
 			} `json:"content"`
 		}
-		if json.Unmarshal(notif.Update, &u) != nil || u.Content.Text == "" {
+		if json.Unmarshal(notif.Update, &u) != nil || u.Content.Text == "" || isLoading {
 			return
 		}
 		s.agyRuntimeMu.Lock()
 		ts := s.agyActiveTurns[notif.SessionID]
 		s.agyRuntimeMu.Unlock()
+		if ts == nil {
+			ts = s.ensureAntigravityOutOfTurnState(notif.SessionID)
+		}
 		if ts != nil {
+			ts.touchActivity()
 			s.handleAntigravityCompactionItem(ts, strings.TrimSpace(u.CompactionID), "in_progress", u.Content.Text)
+			ts.signalOutOfTurn()
 		}
 		return
+	}
+
+	if isLoading {
+		return
+	}
+	s.waitAntigravityTurnFinish(notif.SessionID)
+
+	// Route updates for background tools detached from a completed turn back to their origin turn
+	// even if the session is currently idle or running a subsequent wakeup/user turn.
+	if base.SessionUpdate == "tool_call" || base.SessionUpdate == "tool_call_update" {
+		if s.handleAntigravityDetachedToolUpdate(notif.SessionID, notif.Update) {
+			return
+		}
 	}
 
 	s.agyRuntimeMu.Lock()
 	ts := s.agyActiveTurns[notif.SessionID]
 	s.agyRuntimeMu.Unlock()
 	if ts == nil {
-		return
+		if !s.shouldOpenAntigravityOutOfTurn(notif.SessionID, base.SessionUpdate, notif.Update) {
+			return
+		}
+		ts = s.ensureAntigravityOutOfTurnState(notif.SessionID)
+		if ts == nil {
+			return
+		}
 	}
+	ts.touchActivity()
 	if ts.silentCollector != nil {
 		if base.SessionUpdate == "agent_message_chunk" {
 			var chunk struct {
@@ -1981,9 +5086,9 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 			s.batcher.FlushItem(ts.sessionID, ts.turnID, preClose.ItemID)
 			s.emitEvent(*preClose)
 		}
-		if rate, push := s.noteOutputDelta(ts.sessionID, outputDeltaText, len(delta), time.Now()); push {
-			s.pushOutputRate(ts.sessionID, ts.threadID, &rate)
-		}
+		// Record decode timestamps/bytes for real post-step measurement without emitting
+		// chunk-count live rates (Antigravity ACP batches multiple tokens per chunk).
+		s.noteOutputDelta(ts.sessionID, outputDeltaText, len(delta), time.Now())
 		if started != nil {
 			startCopy := cloneTurnItem(*started)
 			startCopy.Text = ""
@@ -2018,6 +5123,7 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 			return
 		}
 		var lines []string
+		allCompleted := true
 		for _, e := range pl.Entries {
 			c := strings.TrimSpace(e.Content)
 			if c == "" {
@@ -2027,8 +5133,10 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 			case "completed":
 				lines = append(lines, "- [x] "+c)
 			case "in_progress":
+				allCompleted = false
 				lines = append(lines, "- [-] "+c)
 			default:
+				allCompleted = false
 				lines = append(lines, "- [ ] "+c)
 			}
 		}
@@ -2037,6 +5145,10 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 		}
 		planText := strings.Join(lines, "\n")
 		planID := ts.turnID + "-plan"
+		planStatus := "running"
+		if allCompleted {
+			planStatus = "completed"
+		}
 
 		ts.mu.Lock()
 		var preClose *SessionEvent
@@ -2053,12 +5165,11 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 		ti := TurnItem{
 			ID:     planID,
 			Kind:   "plan",
-			Source: "proposed",
+			Source: "checklist",
 			Text:   planText,
-			Status: "completed",
+			Status: planStatus,
 		}
-		isNew := planIdx < 0
-		if isNew {
+		if planIdx < 0 {
 			ts.items = append(ts.items, ti)
 		} else {
 			ts.items[planIdx] = ti
@@ -2070,28 +5181,15 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 			s.emitEvent(*preClose)
 		}
 		cp := cloneTurnItem(ti)
-		if isNew {
-			s.emitEvent(SessionEvent{
-				Type:      "item_started",
-				SessionID: ts.sessionID,
-				ThreadID:  ts.threadID,
-				TurnID:    ts.turnID,
-				ItemID:    cp.ID,
-				Status:    "plan",
-				Text:      cp.Text,
-				Item:      &cp,
-			})
-		}
-		cpDone := cloneTurnItem(ti)
 		s.emitEvent(SessionEvent{
-			Type:      "item_completed",
+			Type:      "turn_plan_updated",
 			SessionID: ts.sessionID,
 			ThreadID:  ts.threadID,
 			TurnID:    ts.turnID,
-			ItemID:    cpDone.ID,
-			Status:    "plan",
-			Text:      cpDone.Text,
-			Item:      &cpDone,
+			ItemID:    cp.ID,
+			Status:    cp.Status,
+			Text:      cp.Text,
+			Item:      &cp,
 		})
 
 	case "tool_call", "tool_call_update":
@@ -2103,32 +5201,25 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 			Size int64 `json:"size"`
 		}
 		if json.Unmarshal(notif.Update, &u) == nil && (u.Used > 0 || u.Size > 0) {
-			var ctxWin *int64
-			if u.Size > 0 {
-				sz := u.Size
-				ctxWin = &sz
-			}
-			s.tokenMu.Lock()
-			prev := s.tokenUsageBySession[ts.sessionID]
-			next := TokenUsageSnapshot{
-				TotalTokens:         max(prev.TotalTokens, u.Used),
-				InputTokens:         u.Used,
-				LastTurnTotalTokens: u.Used,
-				LastInputTokens:     u.Used,
-				TokensPerSecond:     prev.TokensPerSecond,
-				ModelContextWindow:  ctxWin,
-			}
-			s.tokenUsageBySession[ts.sessionID] = next
-			s.tokenMu.Unlock()
-			snapCopy := next
-			s.emitEvent(SessionEvent{
-				Type:       "token_usage_updated",
-				SessionID:  ts.sessionID,
-				ThreadID:   ts.threadID,
-				TurnID:     ts.turnID,
-				TokenUsage: &snapCopy,
-			})
+			s.applyAntigravityUsageUpdate(ts, u.Used, u.Size)
 		}
+	}
+
+	if ts.isOutOfTurn {
+		ts.mu.Lock()
+		switch base.SessionUpdate {
+		case "agent_thought_chunk", "tool_call", "tool_call_update":
+			ts.sawAssistantAfterTool = false
+			ts.sawUsageAfterAssistant = false
+		case "agent_message_chunk":
+			ts.sawAssistantAfterTool = true
+		case "usage_update":
+			if ts.sawAssistantAfterTool {
+				ts.sawUsageAfterAssistant = true
+			}
+		}
+		ts.mu.Unlock()
+		ts.signalOutOfTurn()
 	}
 }
 
@@ -2215,7 +5306,7 @@ func (s *Service) handleAntigravityCompactionItem(ts *agyActiveTurnState, compac
 
 	cp := cloneTurnItem(ti)
 	settled := cp.Status == "completed" || cp.Status == "failed"
-	if isNew {
+	if isNew || (!settled && delta != "") {
 		s.emitEvent(SessionEvent{
 			Type:      "item_started",
 			SessionID: ts.sessionID,
@@ -2239,6 +5330,13 @@ func (s *Service) handleAntigravityCompactionItem(ts *agyActiveTurnState, compac
 			Text:      cpDone.Text,
 			Item:      &cpDone,
 		})
+		if cpDone.Status == "completed" {
+			s.observeStep(context.Background(), ts.sessionID, StepEvent{
+				TurnID: ts.turnID,
+				ItemID: cpDone.ID,
+				Kind:   StepKindCompaction,
+			})
+		}
 	}
 }
 
@@ -2268,6 +5366,24 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 		return
 	}
 
+	// Sanitize unbounded tool payloads (strip base64 images, duplicate formatted_output, bound text/nodes).
+	if u.Title != nil {
+		bounded := boundAntigravityToolText(*u.Title, agyToolTextLimit)
+		u.Title = &bounded
+	}
+	if len(u.RawInput) > 0 {
+		u.RawInput = sanitizeAntigravityJSONPayload(u.RawInput, agyPayloadTextBudget)
+	}
+	if len(u.RawOutput) > 0 {
+		u.RawOutput = sanitizeAntigravityJSONPayload(u.RawOutput, agyPayloadTextBudget)
+	}
+	if len(u.Content) > 0 {
+		u.Content = sanitizeAntigravityJSONPayload(u.Content, 32_000)
+	}
+	if len(u.Meta) > 0 {
+		u.Meta = sanitizeAntigravityMetaMap(u.Meta)
+	}
+
 	s.closeDecodeWindowAtToolStart(ts.sessionID, time.Now())
 
 	ts.mu.Lock()
@@ -2283,15 +5399,43 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 	} else {
 		s.markThoughtStarted(ts.sessionID, ts.turnID, u.ToolCallID)
 		prev = TurnItem{
-			ID:     u.ToolCallID,
-			Kind:   "command",
-			Status: "running",
+			ID:          u.ToolCallID,
+			Kind:        "command",
+			Status:      "running",
+			StartedAtMs: time.Now().UnixMilli(),
+		}
+	}
+	if extractAntigravityToolIsDaemon(u.RawInput) {
+		if ts.toolIsDaemonByID == nil {
+			ts.toolIsDaemonByID = make(map[string]bool)
+		}
+		ts.toolIsDaemonByID[u.ToolCallID] = true
+	}
+	var cachedEdit *agyCachedEditDiff
+	if ts.editPatchCache != nil {
+		if ce, ok := ts.editPatchCache[u.ToolCallID]; ok {
+			cp := ce
+			cachedEdit = &cp
 		}
 	}
 
-	merged, diffText := mergeAntigravityToolItem(prev, u, ts.projectRoot)
+	merged, diffText, newCachedEdit := mergeAntigravityToolItemWithEditCache(prev, u, ts.projectRoot, cachedEdit)
+	if newCachedEdit != nil {
+		if ts.editPatchCache == nil {
+			ts.editPatchCache = make(map[string]agyCachedEditDiff)
+		}
+		ts.editPatchCache[u.ToolCallID] = *newCachedEdit
+	}
+	alreadyRepaired := ts.repairedClientReadIDs[u.ToolCallID]
 	repairSubagentClientReadStatusLocked(ts, u, &merged)
 	settled := merged.Status == "completed" || merged.Status == "failed" || merged.Status == "declined" || merged.Status == "interrupted"
+	if settled {
+		removeOpenClientReadLocked(ts, u.ToolCallID)
+	} else if isClientViewFileToolUpdate(u) {
+		if cand := extractClientViewFilePath(u); cand != "" {
+			upsertOpenClientReadLocked(ts, u.ToolCallID, filepath.Clean(cand))
+		}
+	}
 	if settled && merged.DurationMs <= 0 {
 		merged.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, merged.ID)
 	}
@@ -2308,6 +5452,10 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 	cumDiffAll := strings.Join(ts.cumulativeDif, "\n")
 	ts.mu.Unlock()
 
+	if alreadyRepaired && prev.Status == "completed" && merged.Status == "completed" {
+		return
+	}
+
 	if preClose != nil {
 		s.batcher.FlushItem(ts.sessionID, ts.turnID, preClose.ItemID)
 		s.emitEvent(*preClose)
@@ -2319,6 +5467,18 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 
 	cp := cloneTurnItem(merged)
 	switch {
+	case merged.Kind == "subagent":
+		s.emitEvent(SessionEvent{
+			Type:       "subagent_updated",
+			SessionID:  ts.sessionID,
+			ThreadID:   ts.threadID,
+			TurnID:     ts.turnID,
+			ItemID:     cp.ID,
+			Status:     cp.Status,
+			Text:       cp.Text,
+			DurationMs: cp.DurationMs,
+			Item:       &cp,
+		})
 	case !exists:
 		s.emitEvent(SessionEvent{
 			Type:       "item_started",
@@ -2370,6 +5530,24 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 				ItemID:    cp.ID,
 				Item:      &cp,
 			})
+		} else if merged.Kind == "command" && len(merged.Output) > len(prev.Output) && strings.HasPrefix(merged.Output, prev.Output) {
+			s.emitEvent(SessionEvent{
+				Type:      "command_output_delta",
+				SessionID: ts.sessionID,
+				ThreadID:  ts.threadID,
+				TurnID:    ts.turnID,
+				ItemID:    cp.ID,
+				Delta:     merged.Output[len(prev.Output):],
+			})
+		} else if merged.Kind == "mcp_tool" && merged.Text != "" && merged.Text != prev.Text {
+			s.emitEvent(SessionEvent{
+				Type:      "mcp_progress",
+				SessionID: ts.sessionID,
+				ThreadID:  ts.threadID,
+				TurnID:    ts.turnID,
+				ItemID:    cp.ID,
+				Text:      cp.Text,
+			})
 		} else {
 			s.emitEvent(SessionEvent{
 				Type:      "item_started",
@@ -2381,6 +5559,48 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 				Text:      cp.Text,
 				Item:      &cp,
 			})
+		}
+	}
+
+	if settled {
+		s.resetDecodeWindowAfterTool(ts.sessionID, time.Now())
+		switch merged.Kind {
+		case "command":
+			s.observeStep(context.Background(), ts.sessionID, StepEvent{
+				TurnID:     ts.turnID,
+				ItemID:     merged.ID,
+				Kind:       StepKindCommand,
+				Command:    merged.Command,
+				Cwd:        merged.Cwd,
+				ExitCode:   merged.ExitCode,
+				Output:     merged.Output,
+				DurationMs: merged.DurationMs,
+			})
+		case "file_change":
+			s.observeStep(context.Background(), ts.sessionID, StepEvent{
+				TurnID:  ts.turnID,
+				ItemID:  merged.ID,
+				Kind:    StepKindFileChange,
+				Changes: slices.Clone(merged.Changes),
+			})
+		case "mcp_tool":
+			s.observeStep(context.Background(), ts.sessionID, StepEvent{
+				TurnID:   ts.turnID,
+				ItemID:   merged.ID,
+				Kind:     StepKindToolCall,
+				ToolName: merged.ToolName,
+				Output:   merged.Output,
+			})
+		default:
+			if merged.Kind != "" && merged.Kind != "reasoning" && merged.Kind != "assistant" && merged.Kind != "user" {
+				s.observeStep(context.Background(), ts.sessionID, StepEvent{
+					TurnID:   ts.turnID,
+					ItemID:   merged.ID,
+					Kind:     StepKindToolCall,
+					ToolName: firstNonEmptyString(merged.ToolName, merged.Kind),
+					Output:   merged.Output,
+				})
+			}
 		}
 	}
 
@@ -2398,6 +5618,11 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 }
 
 func mergeAntigravityToolItem(prev TurnItem, u agyRawToolUpdate, projectRoot string) (TurnItem, string) {
+	item, patch, _ := mergeAntigravityToolItemWithEditCache(prev, u, projectRoot, nil)
+	return item, patch
+}
+
+func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, projectRoot string, cachedEdit *agyCachedEditDiff) (TurnItem, string, *agyCachedEditDiff) {
 	out := cloneTurnItem(prev)
 	title := ""
 	if u.Title != nil {
@@ -2430,9 +5655,15 @@ func mergeAntigravityToolItem(prev TurnItem, u agyRawToolUpdate, projectRoot str
 		WorkingDirCamel  string `json:"workingDir"`
 		Query            string `json:"query"`
 		QueryCap         string `json:"Query"`
+		URL              string `json:"url"`
+		URLCap           string `json:"Url"`
+		URLUpper         string `json:"URL"`
 		Path             string `json:"path"`
 		PathCap          string `json:"Path"`
 		AbsPath          string `json:"absolute_path"`
+		TargetFile       string `json:"TargetFile"`
+		DirectoryPath    string `json:"DirectoryPath"`
+		SearchDirectory  string `json:"SearchDirectory"`
 		ServerName       string `json:"ServerName"`
 		ToolName         string `json:"ToolName"`
 		Subagents        []struct {
@@ -2461,10 +5692,15 @@ func mergeAntigravityToolItem(prev TurnItem, u agyRawToolUpdate, projectRoot str
 
 	cmdStr := firstNonEmptyString(inFields.CommandLine, inFields.CommandLineSnake, inFields.CommandLineCamel, inFields.Command)
 	cwdStr := firstNonEmptyString(inFields.CwdCap, inFields.WorkingDirectory, inFields.WorkingDirSnake, inFields.WorkingDirCamel, inFields.Cwd)
-	locPath := firstNonEmptyString(inFields.Path, inFields.PathCap, inFields.AbsPath)
-	if locPath == "" && len(u.Locations) > 0 {
-		locPath = strings.TrimSpace(u.Locations[0].Path)
+	locPath := firstNonEmptyString(inFields.TargetFile, inFields.Path, inFields.PathCap, inFields.AbsPath, inFields.DirectoryPath, inFields.SearchDirectory)
+	var locLine *int
+	if len(u.Locations) > 0 {
+		if locPath == "" {
+			locPath = strings.TrimSpace(u.Locations[0].Path)
+		}
+		locLine = u.Locations[0].Line
 	}
+	urlStr := firstNonEmptyString(inFields.URL, inFields.URLCap, inFields.URLUpper)
 
 	diffs, unifiedPatch := extractAntigravityDiffContent(u.Content, locPath, projectRoot)
 	contentText := extractAntigravityToolContentText(u.Content)
@@ -2478,61 +5714,217 @@ func mergeAntigravityToolItem(prev TurnItem, u agyRawToolUpdate, projectRoot str
 	mergedOutput := firstNonEmptyString(rawOutText, contentText)
 
 	isMCP := u.Meta != nil && u.Meta["is_mcp_tool_call"] == true
-	isSubagentCall := !isMCP && (title == "Running invoke_subagent" || title == "Run invoke_subagent?" ||
+	isSubagentCall := !isMCP && (prev.Kind == "subagent" ||
+		title == "Running invoke_subagent" || title == "Run invoke_subagent?" ||
 		title == "Running start_subagent" || title == "Run start_subagent?" || len(inFields.Subagents) > 0)
+	lowerTitle := strings.ToLower(title)
+	isListFiles := rawKind == "list" ||
+		strings.Contains(lowerTitle, "list_dir") ||
+		strings.Contains(lowerTitle, "find_by_name") ||
+		strings.Contains(lowerTitle, "list_files")
+
+	var nextCachedEdit *agyCachedEditDiff
 
 	switch {
 	case isSubagentCall:
-		out.Kind = "collab"
+		out.Kind = "subagent"
 		out.ToolName = "invoke_subagent"
+		nowMs := time.Now().UnixMilli()
+		if out.StartedAtMs <= 0 {
+			out.StartedAtMs = nowMs
+		}
+		subStatus := SubagentStatusRunning
+		switch out.Status {
+		case "completed":
+			subStatus = SubagentStatusCompleted
+			if out.CompletedAtMs <= 0 {
+				out.CompletedAtMs = nowMs
+			}
+		case "failed":
+			subStatus = SubagentStatusFailed
+			if out.CompletedAtMs <= 0 {
+				out.CompletedAtMs = nowMs
+			}
+		case "interrupted", "declined":
+			subStatus = SubagentStatusInterrupted
+			if out.CompletedAtMs <= 0 {
+				out.CompletedAtMs = nowMs
+			}
+		}
 		if len(inFields.Subagents) > 0 {
 			subs := make([]SubagentStateMeta, 0, len(inFields.Subagents))
-			for _, sb := range inFields.Subagents {
+			roles := make([]string, 0, len(inFields.Subagents))
+			for idx, sb := range inFields.Subagents {
+				role := strings.TrimSpace(sb.Role)
+				if role != "" {
+					roles = append(roles, role)
+				}
+				subID := fmt.Sprintf("antigravity:%s:%d", u.ToolCallID, idx)
+				if len(inFields.Subagents) == 1 {
+					subID = "antigravity:" + u.ToolCallID
+				}
 				subs = append(subs, SubagentStateMeta{
-					Role:    strings.TrimSpace(sb.Role),
-					Title:   strings.TrimSpace(sb.Role),
-					Origin:  SubagentOriginProviderNative,
-					Model:   strings.TrimSpace(sb.Model),
-					Status:  SubagentStatusRunning,
-					Message: strings.TrimSpace(sb.Prompt),
+					SubagentID:    subID,
+					Role:          role,
+					Title:         firstNonEmptyString(role, "Antigravity subagent"),
+					Origin:        SubagentOriginProviderNative,
+					Model:         strings.TrimSpace(sb.Model),
+					Status:        subStatus,
+					Message:       strings.TrimSpace(sb.Prompt),
+					StartedAtMs:   out.StartedAtMs,
+					CompletedAtMs: out.CompletedAtMs,
 				})
 			}
 			out.Subagents = subs
+			if len(roles) > 0 && out.Text == "" {
+				out.Text = strings.Join(roles, ", ")
+			}
 		} else if inFields.Role != "" || inFields.Prompt != "" {
+			role := strings.TrimSpace(inFields.Role)
 			out.Subagents = []SubagentStateMeta{{
-				Role:    strings.TrimSpace(inFields.Role),
-				Title:   strings.TrimSpace(inFields.Role),
-				Origin:  SubagentOriginProviderNative,
-				Status:  SubagentStatusRunning,
-				Message: strings.TrimSpace(inFields.Prompt),
+				SubagentID:    "antigravity:" + u.ToolCallID,
+				Role:          role,
+				Title:         firstNonEmptyString(role, "Antigravity subagent"),
+				Origin:        SubagentOriginProviderNative,
+				Status:        subStatus,
+				Message:       strings.TrimSpace(inFields.Prompt),
+				StartedAtMs:   out.StartedAtMs,
+				CompletedAtMs: out.CompletedAtMs,
 			}}
+		} else if len(out.Subagents) == 0 {
+			out.Subagents = []SubagentStateMeta{{
+				SubagentID:    "antigravity:" + u.ToolCallID,
+				Title:         "Antigravity subagent batch",
+				Origin:        SubagentOriginProviderNative,
+				Status:        subStatus,
+				Message:       firstNonEmptyString(mergedOutput, title),
+				StartedAtMs:   out.StartedAtMs,
+				CompletedAtMs: out.CompletedAtMs,
+			}}
+		} else {
+			for i := range out.Subagents {
+				out.Subagents[i].Status = subStatus
+				if out.CompletedAtMs > 0 && out.Subagents[i].CompletedAtMs <= 0 {
+					out.Subagents[i].CompletedAtMs = out.CompletedAtMs
+				}
+			}
 		}
 		if mergedOutput != "" {
-			out.Output = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
-		}
-
-	case outFields.ImagePath != "":
-		out.Kind = "image_view"
-		out.Query = strings.TrimSpace(outFields.ImagePath)
-
-	case len(diffs) > 0 || rawKind == "edit" || rawKind == "delete" || rawKind == "move":
-		out.Kind = "file_change"
-		if len(diffs) > 0 {
-			out.Changes = diffs
-		} else if len(out.Changes) == 0 && locPath != "" {
-			changeKind := "update"
-			if rawKind == "delete" {
-				changeKind = "delete"
+			bounded := truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
+			out.Output = bounded
+			if subStatus != SubagentStatusRunning {
+				for i := range out.Subagents {
+					if out.Subagents[i].Result == "" {
+						out.Subagents[i].Result = bounded
+					}
+				}
 			}
-			out.Changes = []FileChangeMeta{{
-				Path: relativizePathIfUnder(locPath, projectRoot),
-				Kind: changeKind,
-			}}
 		}
 
-	case rawKind == "fetch" || strings.Contains(strings.ToLower(title), "search_web"):
+	case normalizeAntigravityLocalImagePath(outFields.ImagePath) != "":
+		out.Kind = "image_view"
+		out.Query = normalizeAntigravityLocalImagePath(outFields.ImagePath)
+
+	case len(diffs) > 0 || rawKind == "edit" || rawKind == "delete" || rawKind == "move" || prev.Kind == "file_change":
+		out.Kind = "file_change"
+		if cachedEdit != nil && (len(cachedEdit.changes) > 0 || cachedEdit.omitted) {
+			out.Changes = append([]FileChangeMeta(nil), cachedEdit.changes...)
+			unifiedPatch = cachedEdit.patchText
+		} else {
+			// Try pre-edit real line location matching from rawInput before the edit mutates disk.
+			if rawKind == "edit" && locPath != "" && len(u.RawInput) > 0 {
+				var preText string
+				var hasPre bool
+				if out.Status == "running" {
+					preText, hasPre = readAntigravityPreEditFile(locPath)
+				}
+				if locatedPatch, omitted, matched := buildAntigravityLocatedPatch(locPath, u.RawInput, locLine, preText, hasPre); matched {
+					relPath := relativizePathIfUnder(locPath, projectRoot)
+					if omitted {
+						out.Changes = []FileChangeMeta{{
+							Path: relPath,
+							Kind: "update",
+						}}
+						unifiedPatch = ""
+						nextCachedEdit = &agyCachedEditDiff{
+							changes: append([]FileChangeMeta(nil), out.Changes...),
+							omitted: true,
+						}
+					} else if locatedPatch != "" {
+						diffBody, add, del := normalizeFileChangeDiff("update", locatedPatch, false)
+						out.Changes = []FileChangeMeta{{
+							Path:      relPath,
+							Kind:      "update",
+							Additions: add,
+							Deletions: del,
+							Diff:      diffBody,
+						}}
+						if diffBody != "" {
+							unifiedPatch = fmt.Sprintf("--- a/%s\n+++ b/%s\n%s", relPath, relPath, diffBody)
+						}
+						nextCachedEdit = &agyCachedEditDiff{
+							changes:   append([]FileChangeMeta(nil), out.Changes...),
+							patchText: unifiedPatch,
+						}
+					}
+				} else if !hasPre {
+					if addDiff, addCount, omitted, matched := buildAntigravityNewFileDiff(u.RawInput); matched {
+						relPath := relativizePathIfUnder(locPath, projectRoot)
+						if omitted {
+							out.Changes = []FileChangeMeta{{
+								Path: relPath,
+								Kind: "add",
+							}}
+							unifiedPatch = ""
+							nextCachedEdit = &agyCachedEditDiff{
+								changes: append([]FileChangeMeta(nil), out.Changes...),
+								omitted: true,
+							}
+						} else if addDiff != "" {
+							out.Changes = []FileChangeMeta{{
+								Path:      relPath,
+								Kind:      "add",
+								Additions: addCount,
+								Diff:      addDiff,
+							}}
+							unifiedPatch = fmt.Sprintf("--- /dev/null\n+++ b/%s\n%s", relPath, addDiff)
+							nextCachedEdit = &agyCachedEditDiff{
+								changes:   append([]FileChangeMeta(nil), out.Changes...),
+								patchText: unifiedPatch,
+							}
+						}
+					}
+				}
+			}
+			if nextCachedEdit == nil {
+				if len(diffs) > 0 {
+					out.Changes = diffs
+					nextCachedEdit = &agyCachedEditDiff{
+						changes:   append([]FileChangeMeta(nil), diffs...),
+						patchText: unifiedPatch,
+					}
+				} else if len(out.Changes) == 0 && locPath != "" {
+					changeKind := "update"
+					if rawKind == "delete" {
+						changeKind = "delete"
+					}
+					out.Changes = []FileChangeMeta{{
+						Path: relativizePathIfUnder(locPath, projectRoot),
+						Kind: changeKind,
+					}}
+				}
+			}
+		}
+
+	case rawKind == "fetch" || strings.Contains(lowerTitle, "search_web") || strings.Contains(lowerTitle, "read_url") || strings.Contains(lowerTitle, "open_page") || strings.Contains(lowerTitle, "find_in_page"):
 		out.Kind = "web_search"
-		if q := firstNonEmptyString(inFields.Query, inFields.QueryCap, title); q != "" {
+		switch {
+		case strings.Contains(lowerTitle, "find_in_page"):
+			out.Source = "find_in_page"
+		case rawKind == "fetch" || strings.Contains(lowerTitle, "read_url") || strings.Contains(lowerTitle, "open_page") || (urlStr != "" && inFields.Query == "" && inFields.QueryCap == ""):
+			out.Source = "open_page"
+		}
+		if q := firstNonEmptyString(inFields.Query, inFields.QueryCap, urlStr, title); q != "" {
 			out.Query = q
 		}
 		if mergedOutput != "" {
@@ -2548,6 +5940,23 @@ func mergeAntigravityToolItem(prev TurnItem, u agyRawToolUpdate, projectRoot str
 		}
 		if mergedOutput != "" {
 			out.Text = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
+		}
+
+	case isListFiles:
+		out.Kind = "command"
+		rel := relativizePathIfUnder(locPath, projectRoot)
+		if rel != "" {
+			out.Command = firstNonEmptyString(out.Command, "list "+rel)
+		} else if title != "" && out.Command == "" {
+			out.Command = title
+		}
+		out.Actions = []CommandActionMeta{{
+			Kind: "list_files",
+			Path: locPath,
+			Name: filepath.Base(locPath),
+		}}
+		if mergedOutput != "" {
+			out.Output = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
 		}
 
 	case rawKind == "read":
@@ -2601,7 +6010,7 @@ func mergeAntigravityToolItem(prev TurnItem, u agyRawToolUpdate, projectRoot str
 			out.Output = truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
 		}
 	}
-	return out, unifiedPatch
+	return out, unifiedPatch, nextCachedEdit
 }
 
 func extractAntigravityDiffContent(raw json.RawMessage, fallbackPath, projectRoot string) ([]FileChangeMeta, string) {
@@ -2644,8 +6053,10 @@ func extractAntigravityDiffContent(raw json.RawMessage, fallbackPath, projectRoo
 		var diffBody string
 		var add, del int
 		switch {
-		case e.Patch != nil && strings.TrimSpace(e.Patch.Text) != "":
+		case e.Patch != nil && strings.TrimSpace(e.Patch.Text) != "" && !isCutAntigravityToolText(e.Patch.Text):
 			diffBody, add, del = normalizeFileChangeDiff(kind, e.Patch.Text, false)
+		case isCutAntigravityToolText(oldStr) || isCutAntigravityToolText(e.NewText):
+			// Omit truncated old/new text instead of rendering truncation markers as file content.
 		case kind == "add":
 			diffBody, add, del = normalizeFileChangeDiff("add", e.NewText, true)
 		case kind == "delete":
@@ -2800,6 +6211,17 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 	ts := s.agyActiveTurns[req.SessionID]
 	mem := s.agySessionApprovals[sess.ID]
 	s.agyRuntimeMu.Unlock()
+	if ts == nil {
+		ts = s.ensureAntigravityOutOfTurnState(req.SessionID)
+	}
+	if ts != nil {
+		ts.touchActivity()
+		ts.signalOutOfTurn()
+		defer func() {
+			ts.touchActivity()
+			ts.signalOutOfTurn()
+		}()
+	}
 
 	turnID := s.activeTurn(sess.ID)
 	if turnID == "" && ts != nil {
@@ -2873,7 +6295,7 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 		}
 	}
 
-	// 2. Dynamic SandboxMode policy evaluation.
+	// 2. Scheduler approval gate & dynamic SandboxMode policy evaluation.
 	allowOnceID := firstNonEmptyString(
 		pickAntigravityPermissionOption(req.Options, "allow_once"),
 		pickAntigravityPermissionOption(req.Options, "allow_always"),
@@ -2882,10 +6304,53 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 		pickAntigravityPermissionOption(req.Options, "allow_always"),
 		allowOnceID,
 	)
+	sessionScopeWarning := ""
+	for _, o := range req.Options {
+		if o.Kind == "allow_always" && strings.TrimSpace(o.OptionID) != "" {
+			sessionScopeWarning = extractAntigravitySecurityWarning(o)
+			break
+		}
+	}
 	rejectID := pickAntigravityPermissionOption(req.Options, "reject_once")
 
-	runtimeMode := NormalizeRuntimeMode(sess.RuntimeMode)
 	kind := strings.TrimSpace(req.ToolCall.Kind)
+	diffs, _ := extractAntigravityDiffContent(req.ToolCall.Content, firstLocationPath(req.ToolCall.Locations), proj.RootPath)
+	isEdit := kind == "edit" || kind == "delete" || kind == "move" || len(diffs) > 0
+
+	if !allSchedulersNil(&sess) {
+		if hc := s.HookChain(); hc != nil {
+			aReq := ApprovalRequest{
+				TurnID:   turnID,
+				ItemID:   req.ToolCall.ToolCallID,
+				Kind:     PendingRequestCommandExecution,
+				ToolName: firstNonEmptyString(req.ToolCall.Title, kind),
+			}
+			if isEdit {
+				aReq.Kind = PendingRequestFileChange
+				for _, d := range diffs {
+					aReq.Changes = append(aReq.Changes, FileChangeMeta{Path: d.Path, Kind: d.Kind})
+				}
+				if len(aReq.Changes) == 0 {
+					for _, loc := range req.ToolCall.Locations {
+						if p := strings.TrimSpace(loc.Path); p != "" {
+							aReq.Changes = append(aReq.Changes, FileChangeMeta{Path: p, Kind: kind})
+						}
+					}
+				}
+			}
+			sessCopy := cloneSession(sess)
+			if dec, dErr := hc.RunOnApprovalRequest(ctx, &sessCopy, aReq); dErr == nil && dec.Action == ApprovalDeny {
+				if rejectID != "" {
+					return map[string]any{
+						"outcome": map[string]any{"outcome": "selected", "optionId": rejectID},
+					}, nil
+				}
+				return cancelResp, nil
+			}
+		}
+	}
+
+	runtimeMode := NormalizeRuntimeMode(sess.RuntimeMode)
 
 	if runtimeMode == RuntimeModeFullAccess && allowOnceID != "" {
 		return map[string]any{
@@ -2906,9 +6371,6 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 			}, nil
 		}
 	}
-
-	diffs, _ := extractAntigravityDiffContent(req.ToolCall.Content, firstLocationPath(req.ToolCall.Locations), proj.RootPath)
-	isEdit := kind == "edit" || kind == "delete" || kind == "move" || len(diffs) > 0
 
 	if isEdit && allowOnceID != "" {
 		if mem.allowEdits {
@@ -2951,14 +6413,15 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 			}
 		}
 		pReq = PendingRequest{
-			Kind:              PendingRequestFileChange,
-			SessionID:         sess.ID,
-			ThreadID:          req.SessionID,
-			TurnID:            turnID,
-			ItemID:            req.ToolCall.ToolCallID,
-			Reason:            req.ToolCall.Title,
-			Changes:           changes,
-			AllowSessionScope: allowAlwaysID != "",
+			Kind:                PendingRequestFileChange,
+			SessionID:           sess.ID,
+			ThreadID:            req.SessionID,
+			TurnID:              turnID,
+			ItemID:              req.ToolCall.ToolCallID,
+			Reason:              req.ToolCall.Title,
+			Changes:             changes,
+			AllowSessionScope:   allowAlwaysID != "",
+			SessionScopeWarning: sessionScopeWarning,
 		}
 	} else {
 		var inCmd struct {
@@ -2976,15 +6439,16 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 		cmd := firstNonEmptyString(inCmd.CommandLine, inCmd.CommandLineSnake, inCmd.CommandLineCamel, inCmd.Command, req.ToolCall.Title)
 		cwd := firstNonEmptyString(inCmd.CwdCap, inCmd.WorkingDirectory, inCmd.Cwd, proj.RootPath)
 		pReq = PendingRequest{
-			Kind:              PendingRequestCommandExecution,
-			SessionID:         sess.ID,
-			ThreadID:          req.SessionID,
-			TurnID:            turnID,
-			ItemID:            req.ToolCall.ToolCallID,
-			Reason:            req.ToolCall.Title,
-			Command:           UnwrapShellCommand(cmd),
-			Cwd:               cwd,
-			AllowSessionScope: allowAlwaysID != "",
+			Kind:                PendingRequestCommandExecution,
+			SessionID:           sess.ID,
+			ThreadID:            req.SessionID,
+			TurnID:              turnID,
+			ItemID:              req.ToolCall.ToolCallID,
+			Reason:              req.ToolCall.Title,
+			Command:             UnwrapShellCommand(cmd),
+			Cwd:                 cwd,
+			AllowSessionScope:   allowAlwaysID != "",
+			SessionScopeWarning: sessionScopeWarning,
 		}
 	}
 
@@ -3346,18 +6810,38 @@ func (s *Service) handleAntigravityElicitationRequest(ctx context.Context, req a
 		}
 	}
 	if sessID == "" {
-		// Fall back to the single active Antigravity turn if sessionId was omitted on elicitation/create.
+		// Only fall back when exactly one Antigravity turn is active so omitted sessionId
+		// never routes an elicitation prompt to an arbitrary wrong session.
 		s.agyRuntimeMu.Lock()
-		for tid, ts := range s.agyActiveTurns {
-			sessID = ts.sessionID
-			threadID = tid
-			turnID = ts.turnID
-			break
+		if len(s.agyActiveTurns) == 1 {
+			for tid, ts := range s.agyActiveTurns {
+				sessID = ts.sessionID
+				threadID = tid
+				turnID = ts.turnID
+				break
+			}
 		}
 		s.agyRuntimeMu.Unlock()
 	}
 	if sessID == "" {
 		return declineResp, nil
+	}
+	s.agyRuntimeMu.Lock()
+	elicitTurn := s.agyActiveTurns[threadID]
+	s.agyRuntimeMu.Unlock()
+	if elicitTurn == nil && threadID != "" {
+		elicitTurn = s.ensureAntigravityOutOfTurnState(threadID)
+	}
+	if elicitTurn != nil {
+		if turnID == "" {
+			turnID = elicitTurn.turnID
+		}
+		elicitTurn.touchActivity()
+		elicitTurn.signalOutOfTurn()
+		defer func() {
+			elicitTurn.touchActivity()
+			elicitTurn.signalOutOfTurn()
+		}()
 	}
 
 	if strings.EqualFold(strings.TrimSpace(req.Mode), "url") || strings.TrimSpace(req.URL) != "" {
@@ -3431,17 +6915,31 @@ func (s *Service) interruptAntigravityTurn(ctx context.Context, sess Session) er
 	s.agyRuntimeMu.Lock()
 	ts := s.agyActiveTurns[threadID]
 	curClient := s.agyClient
+	if s.agyLoadedSessions == nil {
+		s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+	}
+	meta := s.agyLoadedSessions[threadID]
+	meta.suppressOutOfTurnUntil = time.Now().Add(3 * time.Second)
+	meta.clearPendingWakeup()
+	s.agyLoadedSessions[threadID] = meta
 	s.agyRuntimeMu.Unlock()
 
-	if ts != nil && ts.cancelPrompt != nil {
-		ts.cancelPrompt()
+	if ts != nil {
+		if ts.isOutOfTurn {
+			ts.requestOutOfTurnFinish("interrupted")
+		}
+		if ts.cancelPrompt != nil {
+			ts.cancelPrompt()
+		}
 		select {
 		case <-ts.doneCh:
 		case <-time.After(1500 * time.Millisecond):
 		case <-ctx.Done():
 		}
+		s.settleAntigravityDetachedTools(threadID, "interrupted")
 		return nil
 	}
+	s.settleAntigravityDetachedTools(threadID, "interrupted")
 	if curClient != nil {
 		return curClient.SessionCancel(threadID)
 	}
@@ -3449,18 +6947,27 @@ func (s *Service) interruptAntigravityTurn(ctx context.Context, sess Session) er
 }
 
 func (s *Service) steerAntigravityTurn(ctx context.Context, sess Session, opts StartTurnOptions) (Session, string, bool, error) {
+	s.resetSchedulerLoopCount(sess.ID)
 	threadID := sess.ActiveNativeThreadID()
 	s.agyRuntimeMu.Lock()
 	ts := s.agyActiveTurns[threadID]
 	s.agyRuntimeMu.Unlock()
 
 	if ts != nil {
+		if ts.isOutOfTurn {
+			ts.requestOutOfTurnFinish("interrupted")
+		}
 		if ts.cancelPrompt != nil {
 			ts.cancelPrompt()
 		}
+		waitGrace := agyPromptCancelGrace + 500*time.Millisecond
+		if waitGrace < 2*time.Second {
+			waitGrace = 2 * time.Second
+		}
 		select {
 		case <-ts.doneCh:
-		case <-time.After(2 * time.Second):
+		case <-time.After(waitGrace):
+			s.recycleAntigravityClient()
 		case <-ctx.Done():
 			return Session{}, "", false, ctx.Err()
 		}
@@ -3473,6 +6980,7 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 	_ = ctx
 	s.FlushSession(sess.ID)
 	sess.PendingCount = s.pendingCountForSession(sess.ID)
+	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
 
 	res := HydrateResult{
 		Session:         sess,
@@ -3481,17 +6989,23 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
 		QueuedTurns:     s.QueuedTurns(sess.ID),
 		TokenUsage:      s.tokenUsageForSession(sess.ID),
+		Goal:            cloneGoal(sess.Schedulers.Goal),
 		LastSeq:         s.SessionLastSeq(sess.ID),
 	}
 
-	hist := s.loadAntigravitySessionData(sess.ID)
-	threadID := sess.ActiveNativeThreadID()
-	if len(hist.Turns) == 0 && threadID != "" {
+	hist := s.loadRawAntigravitySessionData(sess.ID)
+	threadID := firstNonEmptyString(sess.ActiveNativeThreadID(), hist.ThreadID)
+	liveOnlyTurns, liveActiveID := s.overlayLiveStreamOnHydrate(sess.ID, res.ActiveTurnID, nil)
+	if s.shouldHydrateExternalAntigravityTranscript(sess, hist, firstNonEmptyString(res.ActiveTurnID, liveActiveID), liveOnlyTurns) {
 		if importedTurns := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
 			hist.Turns = importedTurns
 			hist.ThreadID = threadID
 			s.saveAntigravitySessionData(sess.ID, hist)
 		}
+	}
+	if dedupedTurns, changed := dedupeAntigravityTranscriptShadowTurns(hist.Turns, threadID); changed {
+		hist.Turns = dedupedTurns
+		s.saveAntigravitySessionData(sess.ID, hist)
 	}
 
 	turns := make([]HydrateTurn, len(hist.Turns))
@@ -3499,6 +7013,9 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 		turns[i] = cloneTurnForBudget(t)
 	}
 	turns, res.ActiveTurnID = s.overlayLiveStreamOnHydrate(sess.ID, res.ActiveTurnID, turns)
+	s.overlayAntigravityDetachedToolOutputs(threadID, turns)
+	turns, _ = dedupeAntigravityTranscriptShadowTurns(turns, threadID)
+	turns = s.overlayPersistedSchedulerEvents(sess.ID, turns)
 	if current, _, ok := s.store.FindSessionAny(sess.ID); ok {
 		res.Session = current
 	}
@@ -3509,9 +7026,12 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 	res.HasEarlierTurns = &hasEarlier
 	if res.TokenUsage == nil && hist.TokenUsage != nil {
 		res.TokenUsage = cloneTokenUsage(hist.TokenUsage)
+		s.seedTokenUsageIfAbsent(sess.ID, res.TokenUsage)
 	}
+	res.TokenUsage = s.healAntigravityHydratedTokenUsage(sess, threadID, res.TokenUsage)
 	res.TurnDiff = firstNonEmptyString(s.sessionTurnDiff(sess.ID), hist.TurnDiff)
 	res.Session.PendingCount = s.pendingCountForSession(sess.ID)
+	s.applySessionBackgroundState(&res.Session, s.backgroundTaskStateForSession(sess.ID))
 	res.PendingRequests = s.PendingRequests(sess.ID)
 	res.AnsweredInputs = s.answeredInputsForSession(sess.ID)
 	res.QueuedTurns = s.QueuedTurns(sess.ID)
@@ -3522,8 +7042,88 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 	return res, nil
 }
 
+func (s *Service) hasActiveAntigravityTurn(sessionID string) bool {
+	if strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	s.agyRuntimeMu.Lock()
+	defer s.agyRuntimeMu.Unlock()
+	for _, ts := range s.agyActiveTurns {
+		if ts != nil && ts.sessionID == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
+// shouldHydrateExternalAntigravityTranscript prevents scraping agy's live transcript.jsonl while
+// Kong's own Turn 1 is still streaming in memory (before finalizeAntigravityTurnItems persists it).
+// Otherwise a mid-turn hydrate writes a synthetic "<threadID>-turn-1" containing raw harness XML
+// wrappers, causing Turn 1 to appear twice once overlaid/finalized with Kong's real "turn-..." ID.
+func (s *Service) shouldHydrateExternalAntigravityTranscript(
+	sess Session,
+	hist persistedAntigravitySessionData,
+	activeTurnID string,
+	liveTurns []HydrateTurn,
+) bool {
+	if len(hist.Turns) > 0 {
+		return false
+	}
+	if strings.TrimSpace(firstNonEmptyString(sess.ActiveNativeThreadID(), hist.ThreadID)) == "" {
+		return false
+	}
+	if strings.TrimSpace(activeTurnID) != "" || len(liveTurns) > 0 {
+		return false
+	}
+	if sess.Status == "running" || s.hasActiveAntigravityTurn(sess.ID) {
+		return false
+	}
+	return true
+}
+
+func firstTurnUserTextNormalized(t HydrateTurn) string {
+	for _, it := range t.Items {
+		if it.Kind == "user" {
+			return strings.Join(strings.Fields(unwrapAntigravityTranscriptUserText(it.Text)), " ")
+		}
+	}
+	return ""
+}
+
+// dedupeAntigravityTranscriptShadowTurns self-heals sessions where a mid-turn transcript scrape
+// previously stored a synthetic "<threadID>-turn-N" immediately before Kong's real "turn-..."
+// for the exact same user message.
+func dedupeAntigravityTranscriptShadowTurns(turns []HydrateTurn, threadID string) ([]HydrateTurn, bool) {
+	tid := strings.TrimSpace(threadID)
+	if len(turns) < 2 || tid == "" {
+		return turns, false
+	}
+	synthPrefix := tid + "-turn-"
+	changed := false
+	out := make([]HydrateTurn, 0, len(turns))
+	for i := 0; i < len(turns); i++ {
+		cur := turns[i]
+		if i+1 < len(turns) && strings.HasPrefix(cur.TurnID, synthPrefix) && strings.HasPrefix(turns[i+1].TurnID, "turn-") {
+			next := turns[i+1]
+			curPrompt := firstTurnUserTextNormalized(cur)
+			nextPrompt := firstTurnUserTextNormalized(next)
+			closeInTime := cur.StartedAtMs == 0 || next.StartedAtMs == 0 ||
+				(cur.StartedAtMs-next.StartedAtMs <= 120_000 && next.StartedAtMs-cur.StartedAtMs <= 120_000)
+			if curPrompt != "" && curPrompt == nextPrompt && closeInTime {
+				changed = true
+				continue
+			}
+		}
+		out = append(out, cur)
+	}
+	if !changed {
+		return turns, false
+	}
+	return out, true
+}
+
 func (s *Service) hydrateExternalAntigravityTranscript(threadID, externalAppDir string) []HydrateTurn {
-	if strings.TrimSpace(threadID) == "" || strings.ContainsAny(threadID, `/\..`) {
+	if !isSafeAntigravityThreadID(threadID) {
 		return nil
 	}
 	var dirs []string
@@ -3554,6 +7154,22 @@ func (s *Service) hydrateExternalAntigravityTranscript(threadID, externalAppDir 
 	return nil
 }
 
+func (s *Service) summarizeAntigravitySubagentTranscript(conversationID string) string {
+	turns := s.hydrateExternalAntigravityTranscript(conversationID, "")
+	for i := len(turns) - 1; i >= 0; i-- {
+		for j := len(turns[i].Items) - 1; j >= 0; j-- {
+			it := turns[i].Items[j]
+			if it.Kind == "assistant" && strings.TrimSpace(it.Text) != "" {
+				return CleanSubagentResultPreview(it.Text, 400)
+			}
+		}
+		if strings.TrimSpace(turns[i].ErrorMessage) != "" {
+			return CleanSubagentResultPreview(turns[i].ErrorMessage, 400)
+		}
+	}
+	return ""
+}
+
 func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 	f, err := os.Open(path)
 	if err != nil {
@@ -3579,9 +7195,11 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 		var row struct {
 			StepIndex int    `json:"step_index"`
 			Type      string `json:"type"`
+			Status    string `json:"status"`
 			CreatedAt string `json:"created_at"`
 			Content   string `json:"content"`
 			Thinking  string `json:"thinking"`
+			Error     string `json:"error"`
 			ToolCalls []struct {
 				ID        string          `json:"id"`
 				Name      string          `json:"name"`
@@ -3594,8 +7212,12 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 		}
 		stepSeq++
 		switch row.Type {
+		case "SYSTEM_MESSAGE":
+			// Skip opening launch-prompt envelope (step_index 0), matching T3 Code AntigravityChildWork.ts.
+			continue
 		case "USER_INPUT":
-			if strings.TrimSpace(row.Content) == "" {
+			cleanUserText := unwrapAntigravityTranscriptUserText(row.Content)
+			if strings.TrimSpace(cleanUserText) == "" {
 				continue
 			}
 			flushTurn()
@@ -3611,7 +7233,7 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 				Items: []TurnItem{{
 					ID:     fmt.Sprintf("%s-u-%d", turnID, stepSeq),
 					Kind:   "user",
-					Text:   truncateUTF8Bytes(row.Content, maxHydrateItemTextBytes),
+					Text:   truncateUTF8Bytes(cleanUserText, maxHydrateItemTextBytes),
 					Status: "completed",
 				}},
 			}
@@ -3644,6 +7266,19 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 					Status: "completed",
 				})
 			}
+			if strings.TrimSpace(row.Error) != "" {
+				cur.Status = "failed"
+				cur.ErrorMessage = truncateUTF8Bytes(strings.TrimSpace(row.Error), 2048)
+			}
+		default:
+			if strings.TrimSpace(row.Error) != "" {
+				if cur == nil {
+					turnID := fmt.Sprintf("%s-turn-%d", threadID, len(turns)+1)
+					cur = &HydrateTurn{TurnID: turnID, Status: "failed"}
+				}
+				cur.Status = "failed"
+				cur.ErrorMessage = truncateUTF8Bytes(strings.TrimSpace(row.Error), 2048)
+			}
 		}
 	}
 	flushTurn()
@@ -3651,24 +7286,23 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 }
 
 func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnItem {
-	var args struct {
-		Path        string `json:"Path"`
-		PathLower   string `json:"path"`
-		CommandLine string `json:"CommandLine"`
-		Command     string `json:"command"`
-		Query       string `json:"query"`
-		QueryCap    string `json:"Query"`
+	decoded := decodeAntigravityTranscriptArgs(rawArgs)
+	argVal := func(keys ...string) string {
+		for _, k := range keys {
+			if v := strings.TrimSpace(decoded[k]); v != "" {
+				return v
+			}
+		}
+		return ""
 	}
-	if len(rawArgs) > 0 {
-		_ = json.Unmarshal(rawArgs, &args)
-	}
-	pathVal := firstNonEmptyString(args.Path, args.PathLower)
-	cmdVal := firstNonEmptyString(args.CommandLine, args.Command)
-	queryVal := firstNonEmptyString(args.Query, args.QueryCap)
+	pathVal := argVal("AbsolutePath", "absolute_path", "TargetFile", "target_file", "Path", "path", "DirectoryPath", "directory_path", "SearchDirectory", "search_directory")
+	cmdVal := argVal("CommandLine", "command_line", "commandLine", "command")
+	queryVal := argVal("Query", "query", "Pattern", "pattern")
+	urlVal := argVal("Url", "url", "URL")
 	lower := strings.ToLower(strings.TrimSpace(name))
 
 	switch lower {
-	case "read_file", "view_file":
+	case "read_file", "view_file", "client_view_file":
 		if pathVal != "" {
 			return TurnItem{
 				ID:      id,
@@ -3678,11 +7312,36 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnI
 				Status:  "completed",
 			}
 		}
+	case "list_dir", "find_by_name", "list_files":
+		return TurnItem{
+			ID:      id,
+			Kind:    "command",
+			Command: firstNonEmptyString("List "+filepath.Base(pathVal), name),
+			Actions: []CommandActionMeta{{Kind: "list_files", Path: pathVal, Name: filepath.Base(pathVal)}},
+			Status:  "completed",
+		}
+	case "grep_search", "search_files":
+		q := firstNonEmptyString(queryVal, pathVal, name)
+		return TurnItem{
+			ID:      id,
+			Kind:    "command",
+			Command: "Search " + q,
+			Actions: []CommandActionMeta{{Kind: "search", Query: q, Path: pathVal}},
+			Status:  "completed",
+		}
 	case "search_web":
 		return TurnItem{
 			ID:     id,
 			Kind:   "web_search",
 			Query:  firstNonEmptyString(queryVal, name),
+			Status: "completed",
+		}
+	case "read_url_content", "open_page":
+		return TurnItem{
+			ID:     id,
+			Kind:   "web_search",
+			Source: "open_page",
+			Query:  firstNonEmptyString(urlVal, queryVal, name),
 			Status: "completed",
 		}
 	case "run_command":
@@ -3694,7 +7353,16 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnI
 				Status:  "completed",
 			}
 		}
-	case "edit_file", "write_file", "replace_file_content", "multi_replace_file_content":
+	case "write_to_file", "write_file":
+		if pathVal != "" {
+			return TurnItem{
+				ID:      id,
+				Kind:    "file_change",
+				Changes: []FileChangeMeta{{Path: pathVal, Kind: "add"}},
+				Status:  "completed",
+			}
+		}
+	case "edit_file", "replace_file_content", "multi_replace_file_content":
 		if pathVal != "" {
 			return TurnItem{
 				ID:      id,
@@ -3747,8 +7415,6 @@ func (s *Service) loadOlderAntigravityTurns(sess Session, beforeTurnID string, b
 }
 
 func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
-	_ = ctx
-	_ = proj
 	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
 	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
 	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
@@ -3760,9 +7426,15 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 	}
 
 	var forkedTurns []HydrateTurn
+	srcHist := s.loadAntigravitySessionData(sess.ID)
+	srcNativeID := sess.ActiveNativeThreadID()
+	if len(srcHist.Turns) == 0 && srcNativeID != "" {
+		if importedTurns := s.hydrateExternalAntigravityTranscript(srcNativeID, srcHist.ExternalAppDataDir); len(importedTurns) > 0 {
+			srcHist.Turns = importedTurns
+		}
+	}
+	limit := len(srcHist.Turns)
 	if !opts.ExcludeTurns {
-		srcHist := s.loadAntigravitySessionData(sess.ID)
-		limit := len(srcHist.Turns)
 		if lastTurn := strings.TrimSpace(opts.LastTurnID); lastTurn != "" {
 			for i, t := range srcHist.Turns {
 				if t.TurnID == lastTurn {
@@ -3775,23 +7447,50 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 		for i := 0; i < limit; i++ {
 			forkedTurns[i] = cloneTurnForBudget(srcHist.Turns[i])
 		}
+	} else {
+		limit = 0
 	}
 
-	forked, snap, err := s.store.CreateForkedSession(sess, "", title, effModel, effEffort, effRuntime, titleAuto)
+	// Align with T3 Code AcpAdapterV2.forkThread + ProviderTurnStartService:
+	// try native ACP `session/fork` when forking from session head, the source is not busy,
+	// and the ACP server negotiated sessionCapabilities.fork; otherwise fall back to a fresh
+	// session carrying a strictly budgeted portable history handoff.
+	isForkAtHead := strings.TrimSpace(opts.LastTurnID) == "" || limit == len(srcHist.Turns)
+	s.agyRuntimeMu.Lock()
+	agyTurnBusy := srcNativeID != "" && s.agyActiveTurns[srcNativeID] != nil
+	s.agyRuntimeMu.Unlock()
+	sourceBusy := sess.Status == "running" || s.isTurnActive(sess.ID) || agyTurnBusy
+	newNativeThreadID := ""
+	if !opts.ExcludeTurns && srcNativeID != "" && isForkAtHead && !sourceBusy {
+		newNativeThreadID = s.tryNativeAntigravityFork(ctx, sess.ID, proj.RootPath, srcNativeID)
+	}
+
+	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
 	if len(forkedTurns) > 0 {
 		s.saveAntigravitySessionData(forked.ID, persistedAntigravitySessionData{
 			SessionID: forked.ID,
+			ThreadID:  newNativeThreadID,
 			Turns:     forkedTurns,
 		})
-		digest := buildSideChatDigest(forkedTurns)
-		if strings.TrimSpace(digest) != "" {
+	}
+	if newNativeThreadID == "" && len(forkedTurns) > 0 {
+		handoffCtx := BuildPortableHistoryHandoff(
+			"full_thread_summary",
+			sess.ID,
+			forkedTurns,
+			HandoffBudgetInput{
+				TokenCap:           ResolveHandoffTokenCap(),
+				ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
+			},
+		)
+		if strings.TrimSpace(handoffCtx) != "" {
 			if updated, snap2, uErr := s.store.UpdateSession(forked.ID, func(st *Session) {
 				sc := st.EnsureSideChatState()
 				sc.ContextFraming = "This session was forked from an earlier conversation. Continue seamlessly using the prior conversation history below."
-				sc.ContextDigest = "This session was forked from an earlier conversation. Prior conversation history:\n" + digest
+				sc.ContextDigest = handoffCtx
 				sc.ContextDelivered = false
 			}); uErr == nil {
 				forked = updated
@@ -3803,6 +7502,54 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 	return forked, s.withPendingCounts(snap), nil
 }
 
+func (s *Service) tryNativeAntigravityFork(ctx context.Context, sessionID, projectRoot, srcNativeID string) string {
+	s.agyRuntimeMu.Lock()
+	client := s.agyClient
+	hasFactory := s.agyConnFactory != nil
+	s.agyRuntimeMu.Unlock()
+
+	if client == nil && hasFactory {
+		c, err := s.ensureAntigravityClient(ctx, projectRoot)
+		if err != nil {
+			return ""
+		}
+		client = c
+	}
+	if client == nil || !client.SupportsFork() {
+		return ""
+	}
+	var additionalDirs []string
+	if mediaDir := s.antigravitySessionMediaDir(sessionID); mediaDir != "" {
+		additionalDirs = append(additionalDirs, mediaDir)
+	}
+	forkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	res, err := client.SessionFork(forkCtx, srcNativeID, projectRoot, additionalDirs, nil, nil)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(res.SessionID)
+}
+
+func turnHasUserInitiatedItem(t HydrateTurn) bool {
+	for _, it := range t.Items {
+		if it.Kind == "user" && it.Phase != "steer" {
+			return true
+		}
+	}
+	return false
+}
+
+func countAntigravityUserTurns(turns []HydrateTurn) int {
+	n := 0
+	for _, t := range turns {
+		if turnHasUserInitiatedItem(t) {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *Service) rollbackAntigravitySession(ctx context.Context, sess Session, numTurns uint32) (HydrateResult, error) {
 	if numTurns == 0 {
 		numTurns = 1
@@ -3811,9 +7558,24 @@ func (s *Service) rollbackAntigravitySession(ctx context.Context, sess Session, 
 	if len(hist.Turns) == 0 {
 		return s.hydrateAntigravitySession(ctx, sess)
 	}
-	keep := len(hist.Turns) - int(numTurns)
-	if keep < 0 {
-		keep = 0
+	keep := 0
+	seenUserTurns := uint32(0)
+	hasAnyUserTurn := false
+	for i := len(hist.Turns) - 1; i >= 0; i-- {
+		if turnHasUserInitiatedItem(hist.Turns[i]) {
+			hasAnyUserTurn = true
+			seenUserTurns++
+			if seenUserTurns == numTurns {
+				keep = i
+				break
+			}
+		}
+	}
+	if !hasAnyUserTurn {
+		keep = len(hist.Turns) - int(numTurns)
+		if keep < 0 {
+			keep = 0
+		}
 	}
 	return s.applyAntigravityRewind(ctx, sess, hist, keep)
 }
@@ -3843,14 +7605,31 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 	hist.Turns = hist.Turns[:keep]
 	hist.ThreadID = ""
 	hist.TurnDiff = ""
+	if keep == 0 {
+		hist.TokenUsage = nil
+	}
+	keptMessageCount := countAntigravityUserTurns(hist.Turns)
+	if keptMessageCount == 0 && keep > 0 {
+		keptMessageCount = keep
+	}
 	s.saveAntigravitySessionData(sess.ID, hist)
 	s.firstMessages.invalidate(sess.ID)
 
 	if oldThreadID != "" {
+		var cancels []context.CancelFunc
 		s.agyRuntimeMu.Lock()
 		delete(s.agyLoadedSessions, oldThreadID)
+		for _, ref := range s.agyDetachedTools[oldThreadID] {
+			if ref != nil && ref.tailCancel != nil {
+				cancels = append(cancels, ref.tailCancel)
+			}
+		}
+		delete(s.agyDetachedTools, oldThreadID)
 		curClient := s.agyClient
 		s.agyRuntimeMu.Unlock()
+		for _, cancel := range cancels {
+			cancel()
+		}
 		if curClient != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = curClient.SessionClose(closeCtx, oldThreadID)
@@ -3858,16 +7637,25 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 		}
 	}
 
-	digest := buildSideChatDigest(hist.Turns)
+	handoffCtx := BuildPortableHistoryHandoff(
+		"rewind_history",
+		sess.ID,
+		hist.Turns,
+		HandoffBudgetInput{
+			TokenCap:           ResolveHandoffTokenCap(),
+			ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
+		},
+	)
 	updated, snap, _, err := s.store.UpdateSessionAny(sess.ID, true, func(st *Session) bool {
 		st.ClearActiveProviderThread()
 		st.Status = "idle"
 		st.TurnStartedAt = nil
 		st.LastError = ""
+		st.MessageCount = keptMessageCount
 		sc := st.EnsureSideChatState()
-		if strings.TrimSpace(digest) != "" {
+		if strings.TrimSpace(handoffCtx) != "" {
 			sc.ContextFraming = "Conversation rewound to an earlier point. Use the kept history below as context."
-			sc.ContextDigest = "Conversation rewound to an earlier point. Kept history:\n" + digest
+			sc.ContextDigest = handoffCtx
 			sc.ContextDelivered = false
 		} else {
 			sc.ContextFraming = ""
@@ -3878,7 +7666,7 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 	})
 	if err == nil {
 		sess = updated
-		s.notifyIndexChanged(snap)
+		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}
 	s.emitEvent(SessionEvent{
 		Type:      "thread_reverted",
@@ -3951,7 +7739,7 @@ func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID 
 		if matchedProj == nil {
 			continue
 		}
-		title := firstNonEmptyString(sum.Title, deriveSessionTitle(sum.Preview), "Antigravity Session")
+		title := firstNonEmptyString(sum.Title, deriveSessionTitle(unwrapAntigravityTranscriptUserText(sum.Preview)), "Antigravity Session")
 		rec := ThreadImportRecord{
 			ThreadID:    sum.ConversationID,
 			Title:       title,
@@ -3981,7 +7769,7 @@ func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID 
 		if !ok || parentSess.EffectiveEngine() != EngineAntigravity {
 			continue
 		}
-		title := firstNonEmptyString(ch.Title, FormatSubagentDisplayTitle("", ch.AgentName, ch.Preview, ch.ConversationID))
+		title := firstNonEmptyString(ch.Title, FormatSubagentDisplayTitle("", ch.AgentName, unwrapAntigravityTranscriptUserText(ch.Preview), ch.ConversationID))
 		childSess, _, changed, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
 			ParentSessionID: parentSess.ID,
 			ParentThreadID:  ch.ParentConversationID,
@@ -4020,18 +7808,17 @@ func (s *Service) SyncExternalAntigravityThreads(ctx context.Context, projectID 
 	return imported, latest, nil
 }
 
-func repairSubagentClientReadStatusLocked(ts *agyActiveTurnState, u agyRawToolUpdate, item *TurnItem) {
-	if ts == nil || item == nil || item.Status == "completed" || len(ts.servedReadPaths) == 0 {
-		return
-	}
+func isClientViewFileToolUpdate(u agyRawToolUpdate) bool {
 	title := ""
 	if u.Title != nil {
 		title = strings.TrimSpace(*u.Title)
 	}
-	if title != "Running client_view_file" && title != "Run client_view_file?" &&
-		!strings.Contains(strings.ToLower(title), "client_view_file") {
-		return
-	}
+	return title == "Running client_view_file" ||
+		title == "Run client_view_file?" ||
+		strings.Contains(strings.ToLower(title), "client_view_file")
+}
+
+func extractClientViewFilePath(u agyRawToolUpdate) string {
 	var in struct {
 		Path    string `json:"path"`
 		PathCap string `json:"Path"`
@@ -4044,6 +7831,66 @@ func repairSubagentClientReadStatusLocked(ts *agyActiveTurnState, u agyRawToolUp
 	if candidate == "" && len(u.Locations) > 0 {
 		candidate = strings.TrimSpace(u.Locations[0].Path)
 	}
+	return candidate
+}
+
+func upsertOpenClientReadLocked(ts *agyActiveTurnState, toolCallID, cleanPath string) {
+	if ts == nil || toolCallID == "" || cleanPath == "" {
+		return
+	}
+	for i := range ts.openClientReads {
+		if ts.openClientReads[i].toolCallID == toolCallID {
+			ts.openClientReads[i].cleanPath = cleanPath
+			return
+		}
+	}
+	ts.openClientReads = append(ts.openClientReads, agyOpenClientRead{
+		toolCallID: toolCallID,
+		cleanPath:  cleanPath,
+	})
+}
+
+func removeOpenClientReadLocked(ts *agyActiveTurnState, toolCallID string) {
+	if ts == nil || toolCallID == "" || len(ts.openClientReads) == 0 {
+		return
+	}
+	for i := range ts.openClientReads {
+		if ts.openClientReads[i].toolCallID == toolCallID {
+			ts.openClientReads = append(ts.openClientReads[:i], ts.openClientReads[i+1:]...)
+			return
+		}
+	}
+}
+
+func (s *Service) recordAntigravityClientReadRefused(activeTurn *agyActiveTurnState, rawPath, canonTarget string) {
+	if activeTurn == nil {
+		return
+	}
+	cleanRaw := filepath.Clean(rawPath)
+	cleanCanon := filepath.Clean(canonTarget)
+	activeTurn.mu.Lock()
+	for i, open := range activeTurn.openClientReads {
+		if open.cleanPath == cleanRaw || open.cleanPath == cleanCanon {
+			activeTurn.openClientReads = append(activeTurn.openClientReads[:i], activeTurn.openClientReads[i+1:]...)
+			break
+		}
+	}
+	activeTurn.mu.Unlock()
+}
+
+func repairSubagentClientReadStatusLocked(ts *agyActiveTurnState, u agyRawToolUpdate, item *TurnItem) {
+	if ts == nil || item == nil || item.Status == "completed" {
+		return
+	}
+	if ts.repairedClientReadIDs[u.ToolCallID] {
+		item.Status = "completed"
+		item.Output = ""
+		return
+	}
+	if len(ts.servedReadPaths) == 0 || !isClientViewFileToolUpdate(u) {
+		return
+	}
+	candidate := extractClientViewFilePath(u)
 	if candidate == "" {
 		return
 	}
@@ -4055,6 +7902,11 @@ func repairSubagentClientReadStatusLocked(ts *agyActiveTurnState, u agyRawToolUp
 			ts.servedReadPaths[cleanCand] = n - 1
 		}
 		item.Status = "completed"
+		item.Output = ""
+		if ts.repairedClientReadIDs == nil {
+			ts.repairedClientReadIDs = make(map[string]bool)
+		}
+		ts.repairedClientReadIDs[u.ToolCallID] = true
 	}
 }
 
@@ -4273,4 +8125,3 @@ func matchSubsequenceScore(candidate, lowerQuery string) (int32, []int, bool) {
 	score -= int32(min(len(candidate), 80))
 	return score, indices, true
 }
-

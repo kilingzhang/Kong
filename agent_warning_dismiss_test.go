@@ -2,9 +2,15 @@ package main
 
 import (
 	"context"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
 )
 
 func TestAgentWarningDismissClearsServiceState(t *testing.T) {
@@ -68,5 +74,111 @@ func TestAgentWarningDismissedEventClearsOtherSessionView(t *testing.T) {
 	})
 	if len(sv.warnings) != 0 {
 		t.Fatalf("warning_dismissed should clear the same warning class in another session view, got %v", sv.warnings)
+	}
+}
+
+func TestHideSessionWarningsFiltersAllWarningsInDisplayLayer(t *testing.T) {
+	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
+	sv := a.agent.ensureSessionView(sess.ID)
+	const (
+		modelMismatch   = "This session was recorded with model `gpt-6.2-astra` but is resuming with `auto/deepseek-v4.1-flash`. Consider switching back to `gpt-6.2-astra` as it may affect Codex performance."
+		serviceTier     = "Configured service tier `priority` is not advertised as supported for model `auto/deepseek-v4.1-flash` and will be omitted from requests."
+		unstableFeature = "Under-development features enabled: chronicle. Under-development features are incomplete and may behave unpredictably."
+		quotaWarning    = "Approaching quota"
+		turnErr         = "Turn failed with authentication error"
+	)
+	sv.warnings = []string{modelMismatch, serviceTier, unstableFeature, quotaWarning}
+	sv.turnError = turnErr
+	tt.Frame()
+	for _, want := range []string{modelMismatch, serviceTier, unstableFeature, quotaWarning, turnErr} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected %q before enabling UI warning filter", want)
+		}
+	}
+
+	a.prefs.Interface.HideModelServiceTierWarnings = true
+	a.preferencesChanged()
+	tt.Frame()
+	for _, hidden := range []string{modelMismatch, serviceTier, unstableFeature, quotaWarning} {
+		if tt.HasText(hidden) {
+			t.Fatalf("warning %q remained visible after enabling UI warning filter", hidden)
+		}
+	}
+	if !tt.HasText(turnErr) {
+		t.Fatal("error banner must remain visible when filtering warnings")
+	}
+	if len(sv.warnings) != 4 {
+		t.Fatalf("display filtering should not discard warning state, got %v", sv.warnings)
+	}
+
+	a.prefs.Interface.HideModelServiceTierWarnings = false
+	a.preferencesChanged()
+	tt.Frame()
+	for _, want := range []string{modelMismatch, serviceTier, unstableFeature, quotaWarning} {
+		if !tt.HasText(want) {
+			t.Fatalf("expected warning %q to reappear when disabling UI warning filter", want)
+		}
+	}
+}
+
+func TestInterfaceHideModelServiceTierWarningsSetting(t *testing.T) {
+	prefsPath := filepath.Join(t.TempDir(), "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
+	a := newApp()
+	if err := a.loadPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.settings.navigate(settingsCategoryIndexForTest("integrations"))
+
+	tt := testpreview.NewTester(t, a.settingsView, 900, 1100)
+	tt.SetDark(false)
+	tt.Frame()
+	var sw ui.AccessInfo
+	found := false
+	for range 8 {
+		info, ok := tt.AccessByRole(ui.RoleSwitch, a.msg().InterfaceHideModelServiceTierWarnings())
+		if ok && info.Bounds.Y >= 40 && info.Bounds.Y+info.Bounds.H <= 1090 {
+			sw, found = info, true
+			break
+		}
+		tt.Scroll(500, 700, 0, 600)
+		tt.Frame()
+	}
+	if !found {
+		t.Fatalf("missing %q switch, texts=%v", a.msg().InterfaceHideModelServiceTierWarnings(), tt.Texts())
+	}
+	if sw.Checked {
+		t.Fatal("model and service tier warning switch should default off")
+	}
+
+	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.Frame()
+	if !a.prefs.Interface.HideModelServiceTierWarnings {
+		t.Fatal("switch did not enable warning suppression")
+	}
+	loaded, err := readPreferences(prefsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.Interface.HideModelServiceTierWarnings {
+		t.Fatal("warning suppression was not persisted")
+	}
+	if dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, "settings-interface-hide-model-service-tier-warnings.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -78,6 +79,14 @@ func NewDriver(opts Options) *Driver {
 // Name returns `"acp"`.
 func (d *Driver) Name() string {
 	return agentsvc.DriverACP
+}
+
+// UsesSharedAntigravityRuntime signals agentsvc.Service that production acp:antigravity
+// turns should run through Service's dedicated Antigravity ACP runtime (managed/custom agy
+// binary resolution, isolated GEMINI_HOME/settings.json, OAuth/keyring auth, and wire parity).
+// Other ACP backends and tests injecting a TransportFactory still run through Driver.
+func (d *Driver) UsesSharedAntigravityRuntime() bool {
+	return d != nil && d.factory == nil
 }
 
 func (d *Driver) resolveBackendSpec(cfg agentsvc.ProviderSessionConfig) (SpawnSpec, string, error) {
@@ -153,12 +162,13 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		model:              strings.TrimSpace(cfg.Profile.Model),
 		effort:             strings.TrimSpace(cfg.Profile.Effort),
 		serviceTier:        strings.TrimSpace(cfg.Profile.ServiceTier),
-		mcpEndpointURL:     strings.TrimSpace(cfg.MCPEndpointURL),
-		mcpBearerToken:     strings.TrimSpace(cfg.MCPBearerToken),
-		onEvent:            cfg.OnEvent,
-		onStep:             cfg.OnStep,
-		onApproval:         cfg.OnApproval,
-		alive:              true,
+		mcpEndpointURL:        strings.TrimSpace(cfg.MCPEndpointURL),
+		mcpBearerToken:        strings.TrimSpace(cfg.MCPBearerToken),
+		defaultDeveloperInstr: strings.TrimSpace(cfg.DeveloperInstructions),
+		onEvent:               cfg.OnEvent,
+		onStep:                cfg.OnStep,
+		onApproval:            cfg.OnApproval,
+		alive:                 true,
 	}
 
 	client, err := startRPCClient(ctx, clientOptions{
@@ -175,10 +185,6 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	s.client = client
 
 	mcpServers := s.currentMCPServersLocked()
-	meta := map[string]any{}
-	if instr := strings.TrimSpace(cfg.DeveloperInstructions); instr != "" {
-		meta["developerInstructions"] = instr
-	}
 
 	var res sessionResult
 	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
@@ -186,15 +192,23 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 
 	switch {
 	case strings.TrimSpace(cfg.ForkFromNativeThreadID) != "":
+		if !client.SupportsFork() {
+			_ = client.Close()
+			return nil, fmt.Errorf("ACP (%s) did not negotiate session/fork: %w", backend, agentsvc.ErrUnsupportedCapability)
+		}
+		if strings.TrimSpace(cfg.ResumeAtTurnID) != "" {
+			_ = client.Close()
+			return nil, fmt.Errorf("ACP (%s) session/fork can only fork the current session head: %w", backend, agentsvc.ErrUnsupportedCapability)
+		}
 		params := map[string]any{
 			"sessionId":  strings.TrimSpace(cfg.ForkFromNativeThreadID),
 			"cwd":        s.cwd,
 			"mcpServers": mcpServers,
 		}
-		if len(meta) > 0 {
-			params["_meta"] = meta
-		}
 		err = client.Call(rpcCtx, "session/fork", params, &res)
+		if err != nil && isMethodNotFound(err) {
+			err = fmt.Errorf("ACP (%s) session/fork unsupported: %w", backend, agentsvc.ErrUnsupportedCapability)
+		}
 
 	case strings.TrimSpace(cfg.ResumeNativeThreadID) != "":
 		method := "session/resume"
@@ -206,9 +220,6 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 			"cwd":        s.cwd,
 			"mcpServers": mcpServers,
 		}
-		if len(meta) > 0 {
-			params["_meta"] = meta
-		}
 		err = client.Call(rpcCtx, method, params, &res)
 		if err == nil && strings.TrimSpace(res.SessionID) == "" {
 			res.SessionID = strings.TrimSpace(cfg.ResumeNativeThreadID)
@@ -218,9 +229,6 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		params := map[string]any{
 			"cwd":        s.cwd,
 			"mcpServers": mcpServers,
-		}
-		if len(meta) > 0 {
-			params["_meta"] = meta
 		}
 		err = client.Call(rpcCtx, "session/new", params, &res)
 	}
@@ -353,9 +361,11 @@ type Session struct {
 	model            string
 	effort           string
 	serviceTier      string
-	mcpEndpointURL   string
-	mcpBearerToken   string
-	configOptions    []configOption
+	mcpEndpointURL          string
+	mcpBearerToken          string
+	defaultDeveloperInstr   string
+	deliveredDeveloperInstr string
+	configOptions           []configOption
 	modelConfigID    string
 	effortConfigID   string
 	tierConfigID     string
@@ -365,10 +375,13 @@ type Session struct {
 	activeTurnCancel context.CancelFunc
 	activeTurnDone   chan struct{}
 	itemSeq          int64
-	curStreamKind    string
-	curStreamID      string
-	curStreamText    string
-	inFlightTools    map[string]inFlightACPTool
+	curStreamKind     string
+	curStreamID       string
+	curStreamText     string
+	inFlightTools     map[string]inFlightACPTool
+	lastContextWindow int64
+	lastUsedTokens    int64
+	cumUsage          agentsvc.TokenUsageSnapshot
 }
 
 type inFlightACPTool struct {
@@ -622,6 +635,15 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	s.curStreamID = ""
 	s.curStreamText = ""
 	s.inFlightTools = make(map[string]inFlightACPTool)
+	devInstr := strings.TrimSpace(req.DeveloperInstr)
+	if devInstr == "" {
+		devInstr = s.defaultDeveloperInstr
+	}
+	includeDevInstr := ""
+	if devInstr != "" && !strings.HasPrefix(strings.TrimLeft(req.Prompt, " \t\r\n"), "/") && devInstr != s.deliveredDeveloperInstr {
+		includeDevInstr = devInstr
+		s.deliveredDeveloperInstr = devInstr
+	}
 	s.mu.Unlock()
 
 	s.emitEvent(agentsvc.SessionEvent{
@@ -632,7 +654,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 		Status:    "running",
 	})
 
-	blocks := buildACPPromptBlocks(req)
+	blocks := buildACPPromptBlocks(req, includeDevInstr)
 	sentCh := make(chan error, 1)
 
 	go func() {
@@ -668,6 +690,10 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 
 		// Close any open streaming thought/assistant item before emitting turn_completed.
 		s.flushOpenStreamItem(nativeID, turnID)
+
+		if res.Usage != nil && (res.Usage.InputTokens > 0 || res.Usage.OutputTokens > 0 || res.Usage.CachedReadTokens > 0 || res.Usage.TotalTokens > 0) {
+			s.recordPromptUsage(nativeID, turnID, res.Usage)
+		}
 
 		status := "completed"
 		errText := ""
@@ -746,7 +772,8 @@ func (s *Session) InterruptTurn(_ context.Context, _ string) error {
 	return notifyErr
 }
 
-// ForkSession invokes ACP `session/fork`, returning agentsvc.ErrUnsupportedCapability if unsupported.
+// ForkSession invokes ACP `session/fork`, returning agentsvc.ErrUnsupportedCapability if unsupported
+// or when the backend did not negotiate sessionCapabilities.fork.
 func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOptions) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -755,6 +782,16 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 	if !s.alive || s.client == nil {
 		s.mu.Unlock()
 		return "", errors.New("acp session closed")
+	}
+	client := s.client
+	if !client.SupportsFork() {
+		s.mu.Unlock()
+		return "", agentsvc.ErrUnsupportedCapability
+	}
+	// Match T3 Code AcpAdapterV2.forkThread: standard ACP session/fork only forks the current session head.
+	if strings.TrimSpace(opts.LastTurnID) != "" {
+		s.mu.Unlock()
+		return "", agentsvc.ErrUnsupportedCapability
 	}
 	srcID := strings.TrimSpace(opts.SourceNativeThreadID)
 	if srcID == "" {
@@ -765,7 +802,6 @@ func (s *Session) ForkSession(ctx context.Context, opts agentsvc.ProviderForkOpt
 		cwd = s.cwd
 	}
 	servers := s.currentMCPServersLocked()
-	client := s.client
 	s.mu.Unlock()
 
 	rpcCtx, cancel := context.WithTimeout(ctx, defaultRPCTimeout)
@@ -1080,38 +1116,106 @@ func (s *Session) handleSessionUpdate(notif sessionNotification) {
 
 	case "usage_update":
 		var u struct {
-			UsedTokens  int64 `json:"usedTokens"`
-			TotalTokens int64 `json:"totalTokens"`
-			InputTokens int64 `json:"inputTokens"`
-			OutTokens   int64 `json:"outputTokens"`
+			Used              int64 `json:"used"`
+			Size              int64 `json:"size"`
+			UsedTokens        int64 `json:"usedTokens"`
+			TotalTokens       int64 `json:"totalTokens"`
+			InputTokens       int64 `json:"inputTokens"`
+			OutTokens         int64 `json:"outputTokens"`
+			CachedReadTokens  int64 `json:"cachedReadTokens"`
+			CachedWriteTokens int64 `json:"cachedWriteTokens"`
+			ThoughtTokens     int64 `json:"thoughtTokens"`
 		}
 		if json.Unmarshal(notif.Update, &u) != nil {
 			return
 		}
-		total := u.TotalTokens
-		if total == 0 {
-			total = u.UsedTokens
+		used := u.Used
+		if used <= 0 {
+			used = u.UsedTokens
 		}
-		if total == 0 {
-			total = u.InputTokens + u.OutTokens
+		if used <= 0 {
+			used = u.TotalTokens
+		}
+		hasBreakdown := u.InputTokens > 0 || u.OutTokens > 0 || u.CachedReadTokens > 0 || u.CachedWriteTokens > 0 || u.ThoughtTokens > 0
+		var inTok, cachedTok, outTok, reasonTok int64
+		if hasBreakdown {
+			inTok, cachedTok, outTok, reasonTok, _ = normalizeACPPromptUsage(&promptUsage{
+				InputTokens:       u.InputTokens,
+				OutputTokens:      u.OutTokens,
+				CachedReadTokens:  u.CachedReadTokens,
+				CachedWriteTokens: u.CachedWriteTokens,
+				ThoughtTokens:     u.ThoughtTokens,
+				TotalTokens:       used,
+			})
+			if used <= 0 {
+				used = inTok + outTok
+			}
+		}
+		if used <= 0 && u.Size <= 0 {
+			return
+		}
+		s.mu.Lock()
+		if u.Size > 0 {
+			s.lastContextWindow = u.Size
+		}
+		if used > 0 {
+			s.lastUsedTokens = used
+		}
+		var ctxWin *int64
+		if s.lastContextWindow > 0 {
+			w := s.lastContextWindow
+			ctxWin = &w
+		}
+		cum := s.cumUsage
+		if cum.TotalTokens < used {
+			cum.TotalTokens = used
+		}
+		if hasBreakdown {
+			if cum.InputTokens < inTok {
+				cum.InputTokens = inTok
+			}
+			if cum.CachedInputTokens < cachedTok {
+				cum.CachedInputTokens = cachedTok
+			}
+			if cum.OutputTokens < outTok {
+				cum.OutputTokens = outTok
+			}
+			if cum.ReasoningOutputTokens < reasonTok {
+				cum.ReasoningOutputTokens = reasonTok
+			}
+		}
+		s.mu.Unlock()
+
+		snap := &agentsvc.TokenUsageSnapshot{
+			TotalTokens:           cum.TotalTokens,
+			InputTokens:           cum.InputTokens,
+			CachedInputTokens:     cum.CachedInputTokens,
+			OutputTokens:          cum.OutputTokens,
+			ReasoningOutputTokens: cum.ReasoningOutputTokens,
+			LastTurnTotalTokens:   used,
+			ModelContextWindow:    ctxWin,
+		}
+		if hasBreakdown {
+			snap.LastInputTokens = inTok
+			snap.LastCachedInputTokens = cachedTok
+			snap.LastOutputTokens = outTok
+			snap.LastReasoningOutputTokens = reasonTok
 		}
 		s.emitEvent(agentsvc.SessionEvent{
-			Type:      "token_usage_updated",
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			TokenUsage: &agentsvc.TokenUsageSnapshot{
-				TotalTokens:  total,
-				InputTokens:  u.InputTokens,
-				OutputTokens: u.OutTokens,
-			},
+			Type:       "token_usage_updated",
+			SessionID:  s.sessionID,
+			ThreadID:   nativeID,
+			TurnID:     turnID,
+			TokenUsage: snap,
 		})
-		s.emitStep(agentsvc.StepEvent{
-			TurnID:      turnID,
-			Kind:        agentsvc.StepKindTokenUsage,
-			TokensDelta: total,
-			TotalTokens: total,
-		})
+		if used > 0 {
+			s.emitStep(agentsvc.StepEvent{
+				TurnID:      turnID,
+				Kind:        agentsvc.StepKindTokenUsage,
+				TokensDelta: used,
+				TotalTokens: cum.TotalTokens,
+			})
+		}
 
 	case "config_option_update":
 		var upd struct {
@@ -1123,6 +1227,95 @@ func (s *Session) handleSessionUpdate(notif sessionNotification) {
 			s.mu.Unlock()
 		}
 	}
+}
+
+func normalizeACPPromptUsage(u *promptUsage) (inTok, cachedTok, outTok, reasonTok, totalTok int64) {
+	if u == nil {
+		return 0, 0, 0, 0, 0
+	}
+	rawIn := max(u.InputTokens, 0)
+	cachedTok = max(u.CachedReadTokens, 0)
+	cacheWrite := max(u.CachedWriteTokens, 0)
+	rawOut := max(u.OutputTokens, 0)
+	rawThought := max(u.ThoughtTokens, 0)
+
+	if cachedTok > 0 {
+		if (u.TotalTokens > 0 && rawIn+cachedTok+rawOut <= u.TotalTokens+64) || rawIn < cachedTok {
+			inTok = rawIn + cachedTok + cacheWrite
+		} else {
+			inTok = rawIn
+		}
+	} else {
+		inTok = rawIn + cacheWrite
+	}
+	cachedTok = min(cachedTok, inTok)
+
+	outTok = rawOut
+	if rawThought > 0 {
+		if rawThought > outTok || (u.TotalTokens > 0 && inTok+rawOut+rawThought <= u.TotalTokens+64 && inTok+rawOut < u.TotalTokens) {
+			outTok = rawOut + rawThought
+		}
+	}
+	reasonTok = min(rawThought, outTok)
+	totalTok = inTok + outTok
+	if totalTok <= 0 && u.TotalTokens > 0 {
+		totalTok = u.TotalTokens
+	}
+	return inTok, cachedTok, outTok, reasonTok, totalTok
+}
+
+func (s *Session) recordPromptUsage(nativeID, turnID string, u *promptUsage) {
+	inTok, cachedTok, outTok, reasonTok, turnTotal := normalizeACPPromptUsage(u)
+	if turnTotal <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.cumUsage.InputTokens += inTok
+	s.cumUsage.CachedInputTokens += cachedTok
+	s.cumUsage.OutputTokens += outTok
+	s.cumUsage.ReasoningOutputTokens += reasonTok
+	s.cumUsage.TotalTokens += turnTotal
+	cum := s.cumUsage
+	lastUsed := s.lastUsedTokens
+	var ctxWin *int64
+	if s.lastContextWindow > 0 {
+		w := s.lastContextWindow
+		ctxWin = &w
+	}
+	s.mu.Unlock()
+
+	snap := &agentsvc.TokenUsageSnapshot{
+		TotalTokens:           cum.TotalTokens,
+		InputTokens:           cum.InputTokens,
+		CachedInputTokens:     cum.CachedInputTokens,
+		OutputTokens:          cum.OutputTokens,
+		ReasoningOutputTokens: cum.ReasoningOutputTokens,
+		ModelContextWindow:    ctxWin,
+	}
+	// Only copy turn-level breakdown into Last* when it reflects a single step (not a multi-step sum exceeding usage_update).
+	tol := max(int64(128), lastUsed/20)
+	if lastUsed <= 0 || turnTotal <= lastUsed+tol {
+		snap.LastTurnTotalTokens = turnTotal
+		snap.LastInputTokens = inTok
+		snap.LastCachedInputTokens = cachedTok
+		snap.LastOutputTokens = outTok
+		snap.LastReasoningOutputTokens = reasonTok
+	} else {
+		snap.LastTurnTotalTokens = lastUsed
+	}
+	s.emitEvent(agentsvc.SessionEvent{
+		Type:       "token_usage_updated",
+		SessionID:  s.sessionID,
+		ThreadID:   nativeID,
+		TurnID:     turnID,
+		TokenUsage: snap,
+	})
+	s.emitStep(agentsvc.StepEvent{
+		TurnID:      turnID,
+		Kind:        agentsvc.StepKindTokenUsage,
+		TokensDelta: turnTotal,
+		TotalTokens: cum.TotalTokens,
+	})
 }
 
 func (s *Session) streamTextChunk(nativeID, turnID, itemKind, deltaType, delta string) {
@@ -1224,19 +1417,32 @@ func (s *Session) emitStep(step agentsvc.StepEvent) {
 	}
 }
 
-func buildACPPromptBlocks(req agentsvc.ProviderTurnRequest) []map[string]any {
+func buildACPPromptBlocks(req agentsvc.ProviderTurnRequest, devInstr string) []map[string]any {
+	var sections []string
+	if trimmed := strings.TrimSpace(devInstr); trimmed != "" {
+		sections = append(sections, trimmed)
+	}
+	for _, extra := range req.AppendContext {
+		if trimmed := strings.TrimSpace(extra); trimmed != "" && !slices.Contains(sections, trimmed) {
+			sections = append(sections, trimmed)
+		}
+	}
+
 	var buf bytes.Buffer
 	if req.Handoff != nil {
 		buf.WriteString(agentsvc.FormatHandoffContext(*req.Handoff))
 		buf.WriteString("\n\n")
 	}
-	for _, extra := range req.AppendContext {
-		if trimmed := strings.TrimSpace(extra); trimmed != "" {
-			buf.WriteString(trimmed)
-			buf.WriteString("\n\n")
-		}
+	isSlash := strings.HasPrefix(strings.TrimLeft(req.Prompt, " \t\r\n"), "/")
+	if len(sections) > 0 && !isSlash {
+		buf.WriteString("<kong_instructions>\n")
+		buf.WriteString(strings.Join(sections, "\n\n"))
+		buf.WriteString("\n</kong_instructions>\n\n<user_request>\n")
+		buf.WriteString(req.Prompt)
+		buf.WriteString("\n</user_request>")
+	} else {
+		buf.WriteString(req.Prompt)
 	}
-	buf.WriteString(req.Prompt)
 	blocks := []map[string]any{
 		{
 			"type": "text",

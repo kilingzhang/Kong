@@ -185,7 +185,8 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 		t.Fatalf("expected #1 ('Queued message beta') to remain queued for next turn, texts=%v", tt.Texts())
 	}
 
-	// 5. Complete Turn 1 normally -> daemon automatically drains #1 ("Queued message beta") as Turn 2!
+	// 5. Complete Turn 1 normally -> daemon automatically drains #1 ("Queued message beta") as Turn 2
+	//    without ever dropping the session status out of running in the UI!
 	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
 		"threadId": "thr-m2",
 		"turn":     map[string]any{"id": "turn-q-1", "status": "completed", "items": []any{}},
@@ -193,6 +194,12 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpWithAdvance(h, a, tt, 30*time.Millisecond)
+		if sv := a.agent.sessions[sess.ID]; sv != nil && sv.status != "running" {
+			t.Fatalf("expected session status to remain running across queued turn drain, got %q", sv.status)
+		}
+		if cur, _, ok := h.svc.FindSession(sess.ID); ok && cur.Status != "running" {
+			t.Fatalf("expected store session status to remain running across queued turn drain, got %q", cur.Status)
+		}
 		mu.Lock()
 		nStarts := len(turnStarts)
 		mu.Unlock()
@@ -302,10 +309,13 @@ func TestAgentQueueRendersRichMessageContent(t *testing.T) {
 	h.pump(a, tt)
 
 	tx := a.msg()
-	for _, label := range []string{"queue-image.png", "queue-audio.wav", "queue-notes.txt", "@queue-notes.txt", tx.AgentAudioPlay()} {
+	for _, label := range []string{"queue-image.png", "queue-audio.wav", "@queue-notes.txt", tx.AgentAudioPlay()} {
 		if control, ok := tt.AccessByRole(ui.RoleButton, label); !ok || control.Disabled || control.Offscreen {
 			t.Fatalf("expected usable queued content control %q, got %+v", label, control)
 		}
+	}
+	if control, ok := tt.AccessByRole(ui.RoleButton, "queue-notes.txt"); ok {
+		t.Fatalf("queued file mention rendered a duplicate attachment chip: %+v", control)
 	}
 	for _, label := range []string{prompt, "$review", "0:02", agentImageDetailShortLabel(tx, agentsvc.ImageDetailHigh)} {
 		if !tt.HasText(label) {
@@ -846,5 +856,115 @@ func TestAgentComposerContinueErrorPreservesEmptyDraft(t *testing.T) {
 	}
 	if !tt.HasText(tx.AgentContinue()) {
 		t.Fatalf("expected Continue button to remain available for retry after RPC failure, texts=%v", tt.Texts())
+	}
+}
+
+func TestAgentQueueCmdEnterSteersWithoutSplittingPane(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		steerCalls []string
+		turnSeq    int
+	)
+	h, a, tt, _, _, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+		switch req.Method {
+		case "turn/start":
+			mu.Lock()
+			turnSeq++
+			tid := fmt.Sprintf("turn-cmd-enter-%d", turnSeq)
+			mu.Unlock()
+			turnObj := map[string]any{"id": tid, "status": "inProgress", "items": []any{}}
+			b, _ := json.Marshal(map[string]any{"turn": turnObj})
+			go func() {
+				time.Sleep(5 * time.Millisecond)
+				tr.emitNotify(context.Background(), "turn/started", map[string]any{
+					"threadId": "thr-m2",
+					"turn":     turnObj,
+				})
+			}()
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		case "turn/steer":
+			mu.Lock()
+			steerCalls = append(steerCalls, extractTurnInputText(req.Params))
+			mu.Unlock()
+			var p protocol.TurnSteerParams
+			_ = json.Unmarshal(req.Params, &p)
+			b, _ := json.Marshal(map[string]any{"turnId": p.ExpectedTurnID})
+			return protocol.Response{ID: req.ID, Result: b}, true, nil
+		}
+		return protocol.Response{}, false, nil
+	})
+	tx := a.msg()
+	pv := a.agent.ensurePaneView(blkID)
+	initialBlocks := len(a.ensureLayout().Blocks)
+
+	if got := a.prefs.Shortcuts.key("pane.split.auto"); got != "" {
+		t.Fatalf("expected pane.split.auto default shortcut to be empty, got %q", got)
+	}
+
+	// 1. Queue #1 with Enter, then press Cmd+Enter with an empty composer -> steers #1 without splitting.
+	click(t, tt, tx.AgentComposerPlaceholder())
+	tt.Type("Queued first")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
+	if !tt.HasText(tx.AgentQueueDeckTitle(1)) {
+		t.Fatalf("expected 1 queued item after Enter, texts=%v", tt.Texts())
+	}
+
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	pumpWithAdvance(h, a, tt, 150*time.Millisecond)
+	if len(a.ensureLayout().Blocks) != initialBlocks {
+		t.Fatalf("Cmd+Enter must not split the pane: blocks=%d want=%d", len(a.ensureLayout().Blocks), initialBlocks)
+	}
+	mu.Lock()
+	gotSteers := append([]string(nil), steerCalls...)
+	mu.Unlock()
+	if len(gotSteers) != 1 || gotSteers[0] != "Queued first" {
+		t.Fatalf("expected Cmd+Enter after queuing to steer #1, got %v", gotSteers)
+	}
+	if tt.HasText(tx.AgentQueueDeckTitle(1)) {
+		t.Fatalf("expected queue to be empty after steering #1, texts=%v", tt.Texts())
+	}
+
+	// 2. Queue another item, then type a fresh message and press Cmd+Enter -> steers directly while keeping the queue.
+	click(t, tt, tx.AgentComposerPlaceholder())
+	tt.Type("Queued keep")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
+
+	tt.Type("Direct steer")
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	pumpWithAdvance(h, a, tt, 150*time.Millisecond)
+	if len(a.ensureLayout().Blocks) != initialBlocks {
+		t.Fatalf("Cmd+Enter with draft must not split the pane: blocks=%d want=%d", len(a.ensureLayout().Blocks), initialBlocks)
+	}
+	if pv.draft != "" {
+		t.Fatalf("expected composer draft cleared after direct Cmd+Enter steer, got %q", pv.draft)
+	}
+	mu.Lock()
+	gotSteers = append([]string(nil), steerCalls...)
+	mu.Unlock()
+	if len(gotSteers) != 2 || gotSteers[1] != "Direct steer" {
+		t.Fatalf("expected Cmd+Enter with text to steer directly, got %v", gotSteers)
+	}
+	if !tt.HasText(tx.AgentQueueDeckTitle(1)) || !tt.HasText("Queued keep") {
+		t.Fatalf("expected previously queued item to stay queued, texts=%v", tt.Texts())
+	}
+
+	// 3. Unfocus composer (click outside input), then press Cmd+Enter -> steers the remaining queued item without splitting.
+	tt.ClickAt(20, 20)
+	tt.Frame()
+	tt.Key(ui.Cmd, ui.KeyEnter)
+	pumpWithAdvance(h, a, tt, 150*time.Millisecond)
+	if len(a.ensureLayout().Blocks) != initialBlocks {
+		t.Fatalf("Cmd+Enter while unfocused must not split the pane: blocks=%d want=%d", len(a.ensureLayout().Blocks), initialBlocks)
+	}
+	mu.Lock()
+	gotSteers = append([]string(nil), steerCalls...)
+	mu.Unlock()
+	if len(gotSteers) != 3 || gotSteers[2] != "Queued keep" {
+		t.Fatalf("expected unfocused Cmd+Enter to steer remaining queued item, got %v", gotSteers)
 	}
 }

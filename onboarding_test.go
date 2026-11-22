@@ -283,14 +283,13 @@ func TestOnboardingStepFlowLiveControlsAndI18n(t *testing.T) {
 		t.Fatal("Escape should close replay onboarding")
 	}
 
-	// Entry point 2: Settings -> Interface -> Open Welcome guide.
+	// Entry point 2: Settings -> General -> Open Welcome guide.
 	st := testpreview.NewTester(t, a.settingsView, 893, 572)
-	click(t, st, "Interface")
-	st.Scroll(750, 300, 0, 1600)
+	click(t, st, "General")
 	st.Frame()
 	click(t, st, "Open")
 	if !a.onboarding.open || !a.onboarding.replay {
-		t.Fatal("Settings -> Interface -> Open did not reopen onboarding")
+		t.Fatal("Settings -> General -> Open did not reopen onboarding")
 	}
 
 	// KONG_ONBOARDING_STEP env override.

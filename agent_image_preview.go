@@ -3,13 +3,18 @@ package main
 import (
 	"context"
 	"math"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 )
 
 // openImagePreview shows an already loaded image over the workspace.
@@ -353,5 +358,130 @@ func (a *app) agentImagePreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) 
 	})
 	if dialog.Dismissed() {
 		a.closeImagePreview()
+	}
+}
+
+func resolveMarkdownImageCandidates(rawURL, baseDir string) []string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil
+	}
+	resolveOne := func(rawPath string) string {
+		p := expandHomePath(filepath.FromSlash(strings.TrimSpace(rawPath)))
+		if p == "" {
+			return ""
+		}
+		if filepath.IsAbs(p) {
+			return filepath.Clean(p)
+		}
+		if strings.TrimSpace(baseDir) != "" {
+			return filepath.Clean(filepath.Join(baseDir, p))
+		}
+		return ""
+	}
+
+	var rawCandidates []string
+	if len(trimmed) >= 5 && strings.EqualFold(trimmed[:5], "file:") {
+		u, err := url.Parse(trimmed)
+		if err != nil {
+			return nil
+		}
+		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+			return nil
+		}
+		p := u.Path
+		if p == "" {
+			p = u.Opaque
+		}
+		if p != "" {
+			rawCandidates = append(rawCandidates, p)
+		}
+	} else {
+		if hasNonFileURLScheme(trimmed) || strings.HasPrefix(trimmed, "//") {
+			return nil
+		}
+		rawCandidates = append(rawCandidates, trimmed)
+		if strings.Contains(trimmed, "%") {
+			if unescaped, err := url.PathUnescape(trimmed); err == nil && unescaped != trimmed {
+				rawCandidates = append(rawCandidates, unescaped)
+			}
+		}
+	}
+
+	out := make([]string, 0, len(rawCandidates))
+	for _, rc := range rawCandidates {
+		resolved := resolveOne(rc)
+		if resolved == "" || !isImageFileExt(resolved) {
+			continue
+		}
+		dup := false
+		for _, prev := range out {
+			if prev == resolved {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, resolved)
+		}
+	}
+	return out
+}
+
+func decodeMarkdownImageBytes(ext string, data []byte) (ui.ImageSource, error) {
+	if strings.EqualFold(ext, ".svg") {
+		return ui.ParseSVG(data)
+	}
+	return ui.DecodeBitmap(data)
+}
+
+func (a *app) newMarkdownImageLoader(serverID string, localClient *kongd.Client, baseDir string, remoteFS bool) func(string) (ui.ImageSource, error) {
+	sid := normalizeServerID(serverID)
+	return func(rawURL string) (ui.ImageSource, error) {
+		trimmed := strings.TrimSpace(rawURL)
+		if trimmed == "" {
+			return nil, os.ErrNotExist
+		}
+		if len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/") {
+			_, ext, isImg, _, data, ok := decodeAgentDataURI(trimmed)
+			if !ok || !isImg || len(data) == 0 || int64(len(data)) > filePreviewMaxImageSize {
+				return nil, os.ErrNotExist
+			}
+			return decodeMarkdownImageBytes(ext, data)
+		}
+		candidates := resolveMarkdownImageCandidates(trimmed, baseDir)
+		if len(candidates) == 0 {
+			return nil, os.ErrNotExist
+		}
+		if remoteFS {
+			client := localClient
+			if sid != localServerID {
+				client = a.serverClientFor(sid)
+			}
+			if client == nil {
+				return nil, os.ErrNotExist
+			}
+			for _, pth := range candidates {
+				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				data, totalSize, truncated, err := readRemoteFileBytes(ctx, client, pth, filePreviewMaxImageSize)
+				cancel()
+				if err == nil && !truncated && totalSize <= filePreviewMaxImageSize && len(data) > 0 {
+					return decodeMarkdownImageBytes(filepath.Ext(pth), data)
+				}
+			}
+			return nil, os.ErrNotExist
+		}
+		for _, pth := range candidates {
+			info, err := os.Stat(pth)
+			if err != nil || info.IsDir() || info.Size() > filePreviewMaxImageSize {
+				continue
+			}
+			data, err := os.ReadFile(pth)
+			if err != nil {
+				continue
+			}
+			return decodeMarkdownImageBytes(filepath.Ext(pth), data)
+		}
+		return nil, os.ErrNotExist
 	}
 }

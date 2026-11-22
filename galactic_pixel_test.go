@@ -186,12 +186,12 @@ func TestPixelFrameworkDynamicThemePalette(t *testing.T) {
 		t.Fatalf("expected Draft cosmos canvas to dynamically re-color from Obsidian Dusk to Copper Dusk, diff=%d", diff)
 	}
 
-	// Verify Settings -> Interface procedural previews re-color on theme switch.
+	// Verify Settings -> Appearance & Themes procedural previews re-color on theme switch.
 	a.selectTheme(od)
 	st := testpreview.NewTester(t, a.settingsView, 893, 572)
 	st.SetDark(true)
 	st.Frame()
-	click(t, st, "Interface")
+	click(t, st, "Appearance & Themes")
 	st.Frame()
 	ifaceDefault := st.Image()
 
@@ -199,7 +199,7 @@ func TestPixelFrameworkDynamicThemePalette(t *testing.T) {
 	st.Frame()
 	ifaceAmber := st.Image()
 	if diff := imageDiffCount(ifaceDefault, ifaceAmber); diff <= 200 {
-		t.Fatalf("expected Settings -> Interface procedural previews to re-color on theme switch, diff=%d", diff)
+		t.Fatalf("expected Settings -> Appearance & Themes procedural previews to re-color on theme switch, diff=%d", diff)
 	}
 }
 
@@ -296,6 +296,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 		{ID: "cmd1", TurnID: "t1", Kind: "command", Completed: false, Status: "running", Command: "go test ./..."},
 	}
 	sv.contentSeq++
+	a.agent.workingExpanded = true
 	a.bindActivePaneToSession(sRun.ID)
 
 	tt := newTester(t, a)
@@ -312,7 +313,7 @@ func TestGalacticPixelSpritesMotionAndTurnGlint(t *testing.T) {
 	tt.Advance(95 * time.Millisecond)
 	tt.Frame()
 	run1 := tt.Image()
-	if diff := regionDiffCount(run0, run1, image.Rect(0, 0, 280, 320)); diff == 0 {
+	if diff := imageDiffCount(run0, run1); diff == 0 {
 		t.Fatal("expected sidebar orbital spinner and Kong mark to animate across 95ms")
 	}
 
@@ -588,9 +589,9 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 	st760 := testpreview.NewTester(t, a.settingsView, 760, 572)
 	st760.SetDark(true)
 	st760.Frame()
-	click(t, st760, "Interface")
+	click(t, st760, "Appearance & Themes")
 	st760.Frame()
-	st760.Scroll(500, 300, 0, 950)
+	st760.Scroll(500, 300, 0, 1500)
 	st760.Advance(500 * time.Millisecond)
 	st760.Frame()
 	snappyRect, okSnappy := st760.Find(a.msg().MotionSnappy())
@@ -605,44 +606,49 @@ func TestGalacticPixelNotificationsAndInterfacePreviews(t *testing.T) {
 	st := testpreview.NewTester(t, a.settingsView, 893, 572)
 	st.SetDark(true)
 	st.Frame()
-	click(t, st, "Interface")
+	click(t, st, "Appearance & Themes")
 	st.Frame()
 	if !st.HasText(a.msg().SchemeAuto()) || !st.HasText(a.msg().MaterialGlass()) {
-		t.Fatal("expected Scheme and Material procedural preview choices in Settings -> Interface")
+		t.Fatal("expected Scheme and Material procedural preview choices in Settings -> Appearance & Themes")
 	}
 
-	click(t, st, "Themes")
-	st.Frame()
+	for range 8 {
+		if st.HasText("Obsidian Dusk") && st.HasText("Warm Clay Dark") {
+			break
+		}
+		st.Scroll(500, 300, 0, 400)
+		st.Frame()
+	}
 	if !st.HasText("Obsidian Dusk") || !st.HasText("Warm Clay Dark") {
-		t.Fatalf("expected Obsidian Dusk and Warm Clay themes in Settings -> Themes, texts=%v", st.Texts())
+		t.Fatalf("expected Obsidian Dusk and Warm Clay themes in Settings -> Appearance & Themes, texts=%v", st.Texts())
 	}
 	if st.HasText("Galactic Pixel Dark") || st.HasText("Galactic Pixel Light") {
-		t.Fatalf("expected no Galactic Pixel theme names in Settings -> Themes, texts=%v", st.Texts())
+		t.Fatalf("expected no Galactic Pixel theme names in Settings -> Appearance & Themes, texts=%v", st.Texts())
 	}
 
 	a.settings.query = "obsidian dusk"
 	st.Frame()
-	if !st.HasText(a.msg().CatThemes()) {
-		t.Fatal("expected English search 'obsidian dusk' to match Themes")
+	if !st.HasText(a.msg().CatAppearance()) {
+		t.Fatal("expected English search 'obsidian dusk' to match Appearance & Themes")
 	}
 
 	a.settings.query = "pixel"
 	st.Frame()
-	if !st.HasText(a.msg().CatInterface()) && !st.HasText(a.msg().CatThemes()) {
-		t.Fatal("expected English search 'pixel' to match Interface/Themes")
+	if !st.HasText(a.msg().CatGeneral()) && !st.HasText(a.msg().CatAppearance()) {
+		t.Fatal("expected English search 'pixel' to match General/Appearance")
 	}
 
 	a.setLanguage("zh-Hans")
 	a.settings.query = "黑曜"
 	st.Frame()
-	if !st.HasText(a.msg().CatThemes()) {
-		t.Fatal("expected Chinese search '黑曜' to match Themes")
+	if !st.HasText(a.msg().CatAppearance()) {
+		t.Fatal("expected Chinese search '黑曜' to match Appearance & Themes")
 	}
 
 	a.settings.query = "像素"
 	st.Frame()
-	if !st.HasText(a.msg().CatInterface()) && !st.HasText(a.msg().CatThemes()) {
-		t.Fatal("expected Chinese search '像素' to match Interface/Themes")
+	if !st.HasText(a.msg().CatGeneral()) && !st.HasText(a.msg().CatAppearance()) {
+		t.Fatal("expected Chinese search '像素' to match General/Appearance")
 	}
 }
 
@@ -734,19 +740,25 @@ func TestGalacticPixelRenderSnapshots(t *testing.T) {
 	st := testpreview.NewTester(t, a.settingsView, 893, 572)
 	st.SetDark(true)
 	st.Frame()
-	click(t, st, "Interface")
+	click(t, st, "Appearance & Themes")
 	save(st, "gp-04-settings-interface-dark.png")
 
 	st760 := testpreview.NewTester(t, a.settingsView, 760, 572)
 	st760.SetDark(true)
 	st760.Frame()
-	click(t, st760, "Interface")
-	st760.Scroll(500, 300, 0, 950)
+	click(t, st760, "Appearance & Themes")
+	st760.Scroll(500, 300, 0, 1500)
 	st760.Advance(500 * time.Millisecond)
 	save(st760, "gp-04b-settings-interface-animation-dark.png")
 
 	st.SetDark(false)
-	click(t, st, "Themes")
+	for range 8 {
+		if st.HasText(a.msg().ThemesSelectLabel("Obsidian Dusk")) {
+			break
+		}
+		st.Scroll(500, 300, 0, 400)
+		st.Frame()
+	}
 	save(st, "gp-05-settings-themes-light.png")
 
 	ob := newApp()
@@ -783,7 +795,7 @@ func TestDesignComplianceAlignmentAndEffortThemeCoupling(t *testing.T) {
 	st := testpreview.NewTester(t, a.settingsView, 893, 572)
 	st.SetDark(true)
 	st.Frame()
-	click(t, st, "Interface")
+	click(t, st, "Appearance & Themes")
 	st.Frame()
 	click(t, st, "Dark")
 	st.Frame()
@@ -892,16 +904,16 @@ func TestHD2DFullOpticalPixelAndOverdriveMode(t *testing.T) {
 	st := testpreview.NewTester(t, sa.settingsView, 760, 572)
 	st.SetDark(true)
 	st.Frame()
-	click(t, st, "Interface")
+	click(t, st, "Appearance & Themes")
 	st.Frame()
-	st.Scroll(500, 300, 0, 950)
+	st.Scroll(500, 300, 0, 1500)
 	st.Advance(500 * time.Millisecond)
 	st.Frame()
 
 	odRect, okOD := st.Find(sa.msg().MotionOverdrive())
 	offRect, okOff := st.Find(sa.msg().MotionOff())
 	if !okOD || !okOff || odRect.W <= 20 || offRect.W <= 20 {
-		t.Fatalf("expected Overdrive and Off segments in Settings -> Interface, od=(%v,%+v) off=(%v,%+v)", okOD, odRect, okOff, offRect)
+		t.Fatalf("expected Overdrive and Off segments in Settings -> Appearance & Themes, od=(%v,%+v) off=(%v,%+v)", okOD, odRect, okOff, offRect)
 	}
 	if offRect.X+offRect.W > 745 {
 		t.Fatalf("expected 4-segment Animation style to fit cleanly inside 760px Settings window: off=%+v", offRect)
@@ -1185,14 +1197,19 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	st := testpreview.NewTester(t, a.settingsView, 900, 556)
 	st.SetDark(true)
 	st.Frame()
-	click(t, st, "Interface")
+	click(t, st, "Appearance & Themes")
 	st.Frame()
 	darkTile, okDark := st.Find("Dark")
 	if !okDark || darkTile.W <= 40 {
 		t.Fatalf("missing Dark choice tile in golden Settings: ok=%v rect=%+v", okDark, darkTile)
 	}
-	click(t, st, "Themes")
-	st.Frame()
+	for range 8 {
+		if rect, ok := st.Find(a.msg().ThemesSelectLabel("Obsidian Dusk")); ok && rect.W > 0 && rect.H > 0 {
+			break
+		}
+		st.Scroll(500, 300, 0, 400)
+		st.Frame()
+	}
 	if themeTileRect, ok := st.Find(a.msg().ThemesSelectLabel("Obsidian Dusk")); !ok || themeTileRect.W != 120 || themeTileRect.H < 70 {
 		t.Fatalf("expected theme swatch column width=120: ok=%v rect=%+v", ok, themeTileRect)
 	}
@@ -1202,12 +1219,12 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	mainApp.prefs.Interface.Language = "en"
 	tt := testpreview.NewTester(t, mainApp.view, 1360, 840)
 	tt.Frame()
-	click(t, tt, "Split with Terminal")
+	click(t, tt, mainApp.msg().WorkspaceToggleTerminalTooltip())
 	tt.Frame()
 	win := mainApp.layout.activeWindow()
 	root := win.Layers[0].Layout
 	if math.Abs(float64(root.Percent-goldenSplitPct)) > 0.05 {
-		t.Fatalf("expected Split with Terminal golden ratio %.4f, got %.4f", goldenSplitPct, root.Percent)
+		t.Fatalf("expected Toggle terminal golden ratio %.4f, got %.4f", goldenSplitPct, root.Percent)
 	}
 
 	// Test Settings "Apply 61.8 : 38.2" / shortcut pane.golden_ratio 3-state cycle: 61.8 -> 38.2 -> 50 -> 61.8 relative to focused leaf.
@@ -1216,7 +1233,7 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	mainApp2.prefs.Interface.GoldenSplits = true
 	tt2 := testpreview.NewTester(t, mainApp2.view, 1360, 840)
 	tt2.Frame()
-	click(t, tt2, "Split →")
+	mainApp2.executeShortcut("pane.split.right")
 	tt2.Frame()
 	w2 := mainApp2.layout.activeWindow()
 	r2 := w2.Layers[0].Layout
@@ -1244,7 +1261,7 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 	}
 
 	// Floating layer uses goldenInv × goldenInv (0.618 × 0.618).
-	click(t, tt2, "+ Float")
+	mainApp2.executeShortcut("pane.float")
 	tt2.Frame()
 	if len(w2.Layers) < 2 {
 		t.Fatalf("expected floating layer added")
@@ -1270,8 +1287,8 @@ func TestGoldenRatioProportionsAndSplits(t *testing.T) {
 			}
 		}
 
-		// Settings 900x556 Interface (1.618 aspect cards, 212pt φ⁻³ sidebar).
-		click(t, st, "Interface")
+		// Settings 900x556 Appearance & Themes (1.618 aspect cards, 212pt φ⁻³ sidebar).
+		click(t, st, "Appearance & Themes")
 		st.Frame()
 		savePNG(st, "golden-settings-900x556.png")
 

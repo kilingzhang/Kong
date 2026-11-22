@@ -12,26 +12,34 @@ import (
 
 func TestLaunchdPlistKeepsDaemonAliveOnlyWhenRequested(t *testing.T) {
 	job := launchdJob{
-		Label:            "app.kong.server.test",
-		ProgramArguments: []string{"/bin/true"},
-		KeepAlive:        true,
+		Label:                       "app.kong.server.test",
+		ProgramArguments:            []string{"/bin/true"},
+		AssociatedBundleIdentifiers: []string{kongAppBundleID},
+		KeepAlive:                   true,
 	}
 	data, err := job.plist()
 	if err != nil {
 		t.Fatal(err)
 	}
 	plist := string(data)
+	if !strings.Contains(plist, "<key>AssociatedBundleIdentifiers</key>") || !strings.Contains(plist, "<string>"+kongAppBundleID+"</string>") {
+		t.Fatalf("expected the launchd agent to identify its owning bundle, got:\n%s", plist)
+	}
 	if !strings.Contains(plist, "<key>KeepAlive</key>") {
 		t.Fatal("expected KeepAlive in the plist for a self-healing daemon")
 	}
 	if !strings.Contains(plist, "<key>SuccessfulExit</key>") || !strings.Contains(plist, "<false/>") {
 		t.Fatal("expected KeepAlive to restart only after abnormal exits")
 	}
+	job.AssociatedBundleIdentifiers = nil
 
 	job.KeepAlive = false
 	data, err = job.plist()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "AssociatedBundleIdentifiers") {
+		t.Fatal("did not expect AssociatedBundleIdentifiers without an owning bundle")
 	}
 	if strings.Contains(string(data), "KeepAlive") {
 		t.Fatal("did not expect KeepAlive for an isolated daemon")
@@ -42,5 +50,71 @@ func TestLaunchdPlistKeepsDaemonAliveOnlyWhenRequested(t *testing.T) {
 	}
 	if strings.Contains(string(data), "<key>HardResourceLimits</key>") {
 		t.Fatalf("expected HardResourceLimits to stay unset (unlimited), got:\n%s", string(data))
+	}
+}
+
+func TestHelperInfoPlistDeclaresLocalNetworkAccess(t *testing.T) {
+	for _, want := range []string{
+		"<key>CFBundleDevelopmentRegion</key>",
+		"<key>CFBundleLocalizations</key>",
+		"<key>NSLocalNetworkUsageDescription</key>",
+		"<key>NSBonjourServices</key>",
+		"<string>_kong._tcp</string>",
+		"<key>NSPrincipalClass</key>",
+		"<string>NSApplication</string>",
+	} {
+		if !strings.Contains(helperAppInfoPlist, want) {
+			t.Fatalf("Kong Server Info.plist does not declare %q", want)
+		}
+	}
+}
+
+func TestPersistentLaunchAgentPathGuardrails(t *testing.T) {
+	home := t.TempDir()
+	defState := home + "/Library/Application Support/Kong"
+
+	prodJob := launchdJob{
+		Label:                       "app.kong.server.abc123",
+		AssociatedBundleIdentifiers: []string{kongAppBundleID},
+		WorkingDirectory:            defState,
+		KeepAlive:                   true,
+	}
+	got, ok := persistentLaunchAgentPathFor(prodJob, home, defState)
+	want := home + "/Library/LaunchAgents/app.kong.server.abc123.plist"
+	if !ok || got != want {
+		t.Fatalf("production job path = (%q, %v), want (%q, true)", got, ok, want)
+	}
+
+	// Trial job must stay temporary.
+	trialJob := prodJob
+	trialJob.Label += helperTrialLabelSuffix
+	if p, ok := persistentLaunchAgentPathFor(trialJob, home, defState); ok {
+		t.Fatalf("trial job must not persist to LaunchAgents, got %q", p)
+	}
+
+	// Isolated state directory must stay temporary.
+	isolatedJob := prodJob
+	isolatedJob.WorkingDirectory = t.TempDir()
+	if p, ok := persistentLaunchAgentPathFor(isolatedJob, home, defState); ok {
+		t.Fatalf("isolated state dir must not persist to LaunchAgents, got %q", p)
+	}
+
+	// Non-KeepAlive job must stay temporary.
+	noKeepAlive := prodJob
+	noKeepAlive.KeepAlive = false
+	if p, ok := persistentLaunchAgentPathFor(noKeepAlive, home, defState); ok {
+		t.Fatalf("non-KeepAlive job must not persist to LaunchAgents, got %q", p)
+	}
+
+	// Standalone daemon without owning app must stay temporary.
+	noOwner := prodJob
+	noOwner.AssociatedBundleIdentifiers = nil
+	if p, ok := persistentLaunchAgentPathFor(noOwner, home, defState); ok {
+		t.Fatalf("unowned job must not persist to LaunchAgents, got %q", p)
+	}
+
+	// Test process itself must never return a persistent LaunchAgents path.
+	if p, ok := persistentLaunchAgentPath(prodJob); ok {
+		t.Fatalf("test process must never touch real ~/Library/LaunchAgents, got %q", p)
 	}
 }

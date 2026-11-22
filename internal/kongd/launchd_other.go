@@ -5,12 +5,13 @@ package kongd
 import "context"
 
 type launchdJob struct {
-	Label                string
-	ProgramArguments     []string
-	WorkingDirectory     string
-	StandardOutPath      string
-	StandardErrorPath    string
-	EnvironmentVariables map[string]string
+	Label                       string
+	ProgramArguments            []string
+	AssociatedBundleIdentifiers []string
+	WorkingDirectory            string
+	StandardOutPath             string
+	StandardErrorPath           string
+	EnvironmentVariables        map[string]string
 	// KeepAlive is only consumed by the launchd plist on darwin. It stays in
 	// the shared job literal so lifecycle.go builds on every server platform.
 	KeepAlive bool
@@ -25,5 +26,9 @@ func launchctlBootstrap(ctx context.Context, job launchdJob, tempDir string) err
 }
 
 func launchctlBootout(context.Context, string) error {
+	return nil
+}
+
+func launchctlBootoutLabel(context.Context, string) error {
 	return nil
 }

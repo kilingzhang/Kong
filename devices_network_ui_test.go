@@ -5,6 +5,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,7 +84,6 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	a.server.draft = a.server.status.Settings
 	a.cloudMesh.mu.Lock()
 	a.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
-	a.cloudMesh.sharedTSKeyPresent = true
 	a.cloudMesh.mu.Unlock()
 	a.server.advancedOpen = true
 
@@ -103,8 +104,10 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 		"Paste Pairing Token",
 		"Pair New Device…",
 		"Advanced Network & SSH",
-		"iCloud Shared Tailscale Auth Key",
-		"Saved in iCloud Keychain",
+		"Custom Iroh Relay (Optional)",
+		"Private Discovery Only",
+		"Self-Hosted Relay (Optional)",
+		"Relay Source",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing desktop en text %q in %v", want, tt.Texts())
@@ -112,10 +115,9 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	}
 	saveDevicesTestPNG(t, tt.Image(), "devices-network-en.png")
 
-	// Switch to unprovisioned iCloud state -> graceful fallback copy, no shared TS key field.
+	// Switch to unprovisioned iCloud state -> graceful fallback copy.
 	a.cloudMesh.mu.Lock()
 	a.cloudMesh.status = applecloud.AccountStatus{State: "not_provisioned"}
-	a.cloudMesh.sharedTSKeyPresent = false
 	a.cloudMesh.mu.Unlock()
 	tt.Frame()
 	if !tt.HasText("Unavailable in unprovisioned build (LAN & Tailscale pairing active)") {
@@ -123,6 +125,9 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	}
 
 	// Switch to zh-Hans on desktop
+	a.cloudMesh.mu.Lock()
+	a.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
+	a.cloudMesh.mu.Unlock()
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.Frame()
 	for _, want := range []string{
@@ -136,6 +141,8 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 		"粘贴配对口令",
 		"配对新设备…",
 		"高级网络与 SSH",
+		"仅使用私有发现",
+		"中继来源",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing desktop zh-Hans text %q in %v", want, tt.Texts())
@@ -149,18 +156,19 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 		t.Fatal("expected zero pending frames when idle under Animation Style: Off")
 	}
 
-	// Mobile Devices & Network view (390x844): omits local macOS daemon controls, keeps Discovery + My Devices.
+	// Mobile Devices & Network view (390x844): omits local macOS daemon controls, shows iCloud/P2P + Discovery + My Devices + collapsible Advanced Network.
 	mobile := false
 	a.platformDesktopOverride = &mobile
 	defer func() { a.platformDesktopOverride = nil }()
 	a.prefs.Interface.Language = "en"
+	a.server.advancedOpen = true
 	ttMobile := ui.NewTester(func(c *ui.Context) {
 		p := uiColors(false)
 		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
 			a.devicesSettings(c, p, ui.Hex("#ffffff"))
 		})
-	}, 390, 844)
-	for _, want := range []string{"Nearby & Same-Account Devices", "My Devices", "Paste Pairing Token"} {
+	}, 390, 960)
+	for _, want := range []string{"This Device", "iCloud Auto-Mesh", "Cross-Network Direct (P2P)", "Nearby & Same-Account Devices", "My Devices", "Paste Pairing Token", "Advanced Network & SSH", "Self-Hosted Relay (Optional)"} {
 		if !ttMobile.HasText(want) {
 			t.Fatalf("missing mobile Devices & Network text %q in %v", want, ttMobile.Texts())
 		}
@@ -202,11 +210,13 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 	}
 
 	rec := kongd.HostRecord{
-		ID:        "h-icloud-1",
-		HostID:    "host-icloud-1",
-		Label:     "Studio Mac",
-		Endpoints: []string{"https://192.168.1.20:8421", "https://office-mac.tail123.ts.net"},
-		Source:    "icloud",
+		ID:                  "h-icloud-1",
+		HostID:              "host-icloud-1",
+		Label:               "Studio Mac",
+		Endpoints:           []string{"https://192.168.1.20:8421", "https://office-mac.tail123.ts.net"},
+		Source:              "icloud",
+		RegistryManaged:     true,
+		TransportSelections: []string{"lan", "tailscale"},
 	}
 	a.hub.mu.Lock()
 	a.hub.hosts = []kongd.HostRecord{rec}
@@ -251,6 +261,24 @@ func TestDevicesNetworkDiscoveryPINModalAndRoutesDisclosure(t *testing.T) {
 		}
 	}
 	saveDevicesTestPNG(t, tt.Image(), "routes-expanded-zh.png")
+
+	if err := tt.Click("连接方式"); err != nil {
+		t.Fatalf("click connection methods: %v", err)
+	}
+	if !a.remoteHostsUI.cloudImportOpen || a.remoteHostsUI.cloudImportTarget.RecordID != rec.ID {
+		t.Fatalf("connection-method editor did not open for %s: %+v", rec.ID, a.remoteHostsUI.cloudImportTarget)
+	}
+	if !a.remoteHostsUI.cloudImportSelections["lan"] || !a.remoteHostsUI.cloudImportSelections["tailscale"] {
+		t.Fatalf("connection-method editor lost selections: %+v", a.remoteHostsUI.cloudImportSelections)
+	}
+	for _, want := range []string{"选择这台设备允许通过哪些已注册线路连接 Studio Mac。", "局域网", "Tailscale"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing connection-method editor text %q in %v", want, tt.Texts())
+		}
+	}
+	saveDevicesTestPNG(t, tt.Image(), "connection-methods-zh.png")
+	a.remoteHostsUI.cloudImportOpen = false
+	tt.Frame()
 
 	// Open 6-digit PIN modal via discovered LAN host button.
 	if err := tt.Click("输入配对码…"); err != nil {
@@ -355,7 +383,7 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	}
 }
 
-func TestDevicesNetworkRetryStoppedShowsManualRetryCTA(t *testing.T) {
+func TestDevicesNetworkOfflineHostKeepsManualRetryCTA(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 
@@ -376,34 +404,33 @@ func TestDevicesNetworkRetryStoppedShowsManualRetryCTA(t *testing.T) {
 	a.hub.mu.Lock()
 	a.hub.hosts = []kongd.HostRecord{rec}
 	a.hub.conns[rec.ID] = &serverConnState{
-		record:           rec,
-		connected:        false,
-		connecting:       false,
-		retriesExhausted: true,
-		retryAttempt:     maxRemoteHostAutoRetries + 1,
-		activeRouteIdx:   -1,
-		lastErr:          "dial tcp 10.0.0.231:8421: i/o timeout",
+		record:         rec,
+		connected:      false,
+		connecting:     false,
+		retryAttempt:   100,
+		activeRouteIdx: -1,
+		lastErr:        "dial tcp 10.0.0.231:8421: i/o timeout",
 	}
 	a.hub.mu.Unlock()
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
-	if !tt.HasText("连接失败（已停止自动重试） · https://10.0.0.231:8421") {
-		t.Fatalf("missing zh-Hans retry-stopped status text in %v", tt.Texts())
+	if !tt.HasText("https://10.0.0.231:8421") {
+		t.Fatalf("missing zh-Hans offline route in %v", tt.Texts())
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "重试"); !ok {
 		t.Fatalf("missing zh-Hans Retry button in %v", tt.Texts())
 	}
-	saveDevicesTestPNG(t, tt.Image(), "retry-stopped-zh.png")
+	saveDevicesTestPNG(t, tt.Image(), "retry-continues-zh.png")
 
 	a.prefs.Interface.Language = "en"
 	tt.Frame()
-	if !tt.HasText("Connection failed (auto-retry paused) · https://10.0.0.231:8421") {
-		t.Fatalf("missing en retry-stopped status text in %v", tt.Texts())
+	if !tt.HasText("https://10.0.0.231:8421") {
+		t.Fatalf("missing en offline route in %v", tt.Texts())
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Retry"); !ok {
 		t.Fatalf("missing en Retry button in %v", tt.Texts())
 	}
-	saveDevicesTestPNG(t, tt.Image(), "retry-stopped-en.png")
+	saveDevicesTestPNG(t, tt.Image(), "retry-continues-en.png")
 }
 
 func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
@@ -428,13 +455,13 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 		HostLabel: "MacBook Pro",
 		Settings:  a.server.draft,
 		Network: kongd.NetworkStatus{
-			LANAddresses:    []string{"https://192.168.1.20:8421"},
-			P2PEnabled:      true,
-			P2PPort:         8421,
-			NATType:         "cone",
-			PublicAddresses: []string{"quic://[240e:390::1]:8421"},
-			P2PAddresses:    []string{"p2p://localmac"},
-			RelayState:      "connected",
+			LANAddresses:       []string{"https://192.168.1.20:8421"},
+			P2PEnabled:         true,
+			IrohEndpointID:     strings.Repeat("ab", 32),
+			IrohRelayURL:       "https://usw1-1.relay.n0.iroh.link.",
+			IrohRelayConnected: true,
+			P2PAddresses:       []string{"p2p://" + strings.Repeat("ab", 32)},
+			RelayState:         "connected",
 		},
 	}
 
@@ -442,44 +469,63 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 		ID:        "host:home-mac",
 		HostID:    "hostid:homemac",
 		Label:     "Home Studio",
-		Endpoints: []string{"https://192.168.1.50:8421", "p2p://homemac"},
+		Endpoints: []string{"https://192.168.1.50:8421", "p2p://" + strings.Repeat("cd", 32)},
+		Source:    "icloud",
+	}
+	recP2PRelay := kongd.HostRecord{
+		ID:        "host:travel-mac",
+		HostID:    "hostid:travelmac",
+		Label:     "Travel Air",
+		Endpoints: []string{"p2p://" + strings.Repeat("ef", 32)},
 		Source:    "icloud",
 	}
 	recRelay := kongd.HostRecord{
 		ID:        "host:office-mac",
 		HostID:    "hostid:officemac",
 		Label:     "Office Mini",
-		Endpoints: []string{"p2p://officemac"},
+		Endpoints: []string{"relay://officemac"},
 		Source:    "icloud",
 	}
 	a.hub.mu.Lock()
-	a.hub.hosts = []kongd.HostRecord{recP2P, recRelay}
+	a.hub.hosts = []kongd.HostRecord{recP2P, recP2PRelay, recRelay}
 	a.hub.conns[recP2P.ID] = &serverConnState{
 		record:         recP2P,
 		connected:      true,
 		activeRouteIdx: 1,
-		activeEndpoint: "p2p://homemac",
+		activeEndpoint: recP2P.Endpoints[1],
 		transportKind:  "p2p",
+		irohPathKind:   "direct",
 		rttMs:          24,
+	}
+	a.hub.conns[recP2PRelay.ID] = &serverConnState{
+		record:         recP2PRelay,
+		connected:      true,
+		activeRouteIdx: 0,
+		activeEndpoint: recP2PRelay.Endpoints[0],
+		transportKind:  "p2p",
+		irohPathKind:   "relay",
+		rttMs:          52,
 	}
 	a.hub.conns[recRelay.ID] = &serverConnState{
 		record:         recRelay,
 		connected:      true,
 		activeRouteIdx: 0,
-		activeEndpoint: "p2p://officemac",
+		activeEndpoint: "relay://officemac",
 		transportKind:  "relay",
 		rttMs:          68,
 	}
 	a.hub.mu.Unlock()
 
-	tt := testpreview.NewTester(t, a.settingsView, 893, 1340)
+	tt := testpreview.NewTester(t, a.settingsView, 893, 1460)
 	for _, want := range []string{
 		"跨网直连 (P2P)",
-		"支持跨网打洞（锥形 NAT）",
+		"Iroh 已就绪 · usw1-1.relay.n0.iroh.link",
 		"P2P 直连",
+		"P2P 中继",
 		"中继",
-		"自建中继 / TURN（可选）",
-		"已连接自建中继（已通过 iCloud 钥匙串同步）",
+		"自定义 Iroh 中继（可选）",
+		"自建中继（可选）",
+		"已连接自建中继",
 		"复制部署命令",
 	} {
 		if !tt.HasText(want) {
@@ -492,11 +538,13 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 	tt.Frame()
 	for _, want := range []string{
 		"Cross-Network Direct (P2P)",
-		"Hole-punch ready (Cone NAT)",
+		"Iroh ready · usw1-1.relay.n0.iroh.link",
 		"P2P Direct",
+		"P2P Relay",
 		"Relay",
-		"Self-Hosted Relay / TURN (Optional)",
-		"Connected to self-hosted relay (synced via iCloud Keychain)",
+		"Custom Iroh Relay (Optional)",
+		"Self-Hosted Relay (Optional)",
+		"Connected to self-hosted relay",
 		"Copy VPS Cmd",
 	} {
 		if !tt.HasText(want) {
@@ -527,24 +575,250 @@ func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
 	a.hub.mu.Lock()
 	a.hub.hosts = []kongd.HostRecord{rec}
 	a.hub.conns[rec.ID] = &serverConnState{
-		record:           rec,
-		connected:        false,
-		retriesExhausted: true,
-		activeRouteIdx:   -1,
-		lastErr:          "p2p connection requires a paired host token",
+		record:         rec,
+		connected:      false,
+		activeRouteIdx: -1,
+		lastErr:        "p2p connection requires a paired host token",
 	}
 	a.hub.mu.Unlock()
 
 	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
-	if !tt.HasText("等待 iCloud 钥匙串同步密钥（请在系统设置开启「密码与钥匙串」） · p2p://macmini") {
+	if !tt.HasText("等待 Kong 配对密钥 · p2p://macmini") {
 		t.Fatalf("missing zh-Hans waiting-keychain status in %v", tt.Texts())
 	}
 	saveDevicesTestPNG(t, tt.Image(), "waiting-keychain-zh.png")
 
 	a.prefs.Interface.Language = "en"
 	tt.Frame()
-	if !tt.HasText("Waiting for iCloud Keychain secret (enable iCloud Passwords & Keychain) · p2p://macmini") {
+	if !tt.HasText("Waiting for Kong pairing credential · p2p://macmini") {
 		t.Fatalf("missing en waiting-keychain status in %v", tt.Texts())
 	}
 	saveDevicesTestPNG(t, tt.Image(), "waiting-keychain-en.png")
+}
+
+func TestDevicesNetworkRegistryNoRouteStatus(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+
+	rec := kongd.HostRecord{
+		ID:                  "host:no-route",
+		HostID:              "hostid:no-route",
+		Label:               "无线路设备",
+		Source:              "icloud",
+		RegistryManaged:     true,
+		TransportSelections: []string{"tailscale"},
+	}
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{rec}
+	a.hub.conns[rec.ID] = &serverConnState{
+		record:         rec,
+		activeRouteIdx: -1,
+	}
+	a.hub.mu.Unlock()
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 960)
+	if !tt.HasText("没有可用注册线路") {
+		t.Fatalf("missing registry no-route status in %v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "连接方式"); !ok {
+		t.Fatalf("missing connection-method editor action in %v", tt.Texts())
+	}
+	saveDevicesTestPNG(t, tt.Image(), "registry-no-route-zh.png")
+}
+
+func TestCloudImportEditorKeepsRevokedSelectedTransport(t *testing.T) {
+	target := kongd.DiscoveredHost{
+		Endpoints: []string{
+			"https://10.0.0.8:8421",
+			"https://100.64.0.8:8421",
+			"p2p://peer",
+			"relay://peer",
+		},
+	}
+	choices := cloudImportTransportChoices(target, []string{"tailscale", "lan", "tailscale", "relay"})
+	if !reflect.DeepEqual(choices, []string{"lan", "tailscale", "p2p", "relay"}) {
+		t.Fatalf("connection method choices = %v, want [lan tailscale p2p relay]", choices)
+	}
+}
+
+func TestDevicesNetworkDiscoveryShowsSourceAndEveryRegisteredMethod(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.remoteHostsUI.discoverDone = true
+	a.remoteHostsUI.discovered = []kongd.DiscoveredHost{
+		{
+			HostID:    "hostid:remote-a",
+			Label:     "kong-dev-remote",
+			Endpoints: []string{"https://192.168.32.28:8421", "https://dev-remote.ts.example.net", "https://100.64.0.3:8421", "p2p://remote-a", "relay://remote-a"},
+			Source:    "icloud",
+			Token:     "token-a",
+			RelayURL:  "kong-relay://relay-secret@relay.example:8443",
+		},
+		{
+			HostID:    "hostid:remote-b",
+			Label:     "kong-dev-remote",
+			Endpoints: []string{"https://192.168.32.28:63274"},
+			Source:    "icloud",
+		},
+		{
+			HostID:    "hostid:game",
+			Label:     "kong-game",
+			Endpoints: []string{"https://10.0.0.231:8421"},
+			Source:    "lan",
+		},
+	}
+
+	for i, host := range a.remoteHostsUI.discovered {
+		got := cloudImportTransportChoices(host, nil)
+		if i == 0 && !reflect.DeepEqual(got, []string{"lan", "tailscale", "p2p", "relay"}) {
+			t.Fatalf("multi-address methods = %v", got)
+		}
+		if i == 1 && !reflect.DeepEqual(got, []string{"lan"}) {
+			t.Fatalf("same-name second HostID methods = %v", got)
+		}
+	}
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 1000)
+	for _, want := range []string{
+		"dev-remote",
+		"iCloud",
+		"局域网 · Tailscale · P2P 直连 · 中继",
+		"game",
+		"局域网",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing discovery source/method text %q in %v", want, tt.Texts())
+		}
+	}
+	iCloudCount := 0
+	remoteNameCount := 0
+	for _, text := range tt.Texts() {
+		switch text {
+		case "iCloud":
+			iCloudCount++
+		case "dev-remote":
+			remoteNameCount++
+		}
+	}
+	if iCloudCount < 2 || remoteNameCount < 2 {
+		t.Fatalf("same-name HostIDs or iCloud source label were collapsed: iCloud=%d name=%d texts=%v", iCloudCount, remoteNameCount, tt.Texts())
+	}
+	saveDevicesTestPNG(t, tt.Image(), "discovery-methods-list-zh.png")
+
+	a.openCloudImportDialog(a.remoteHostsUI.discovered[0])
+	tt.Frame()
+	for _, want := range []string{"局域网", "Tailscale", "P2P 直连", "中继"} {
+		if !tt.HasText(want) {
+			t.Fatalf("import dialog did not reuse discovery methods, missing %q in %v", want, tt.Texts())
+		}
+	}
+	saveDevicesTestPNG(t, tt.Image(), "discovery-methods-zh.png")
+}
+
+func TestDevicesNetworkDiscoveryMergesLANIntoCloudIdentity(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	lan := []kongd.DiscoveredHost{{
+		HostID:          "hostid:remote-a",
+		Label:           "kong-dev-remote",
+		Endpoints:       []string{"https://192.168.32.28:8421"},
+		Source:          "lan",
+		RequiresPairing: true,
+	}}
+	cloud := []kongd.DiscoveredHost{{
+		HostID:    "hostid:remote-a",
+		Label:     "kong-dev-remote",
+		Endpoints: []string{"https://dev-remote.ts.example.net", "p2p://remote-a", "relay://remote-a"},
+		Source:    "icloud",
+		Token:     "registry-access-token",
+		RecordID:  "/registry/remote-a",
+		RelayURL:  "kong-relay://relay-secret@relay.example:8443",
+	}}
+
+	merged := kongd.MergeDiscoveredHosts("", nil, lan, cloud)
+	if len(merged) != 1 {
+		t.Fatalf("merged discovery = %+v, want one host", merged)
+	}
+	if merged[0].Source != "icloud" || merged[0].RequiresPairing {
+		t.Fatalf("merged discovery = %+v, want iCloud metadata without pairing", merged[0])
+	}
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.remoteHostsUI.discoverDone = true
+	a.remoteHostsUI.discovered = merged
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 700)
+	for _, want := range []string{"dev-remote", "iCloud", "引入"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing merged discovery text %q in %v", want, tt.Texts())
+		}
+	}
+	for _, unwanted := range []string{"局域网发现", "输入配对码…"} {
+		if tt.HasText(unwanted) {
+			t.Fatalf("merged cloud identity rendered stale LAN action %q in %v", unwanted, tt.Texts())
+		}
+	}
+}
+
+func TestDevicesSettingsPairedClientsShowDeviceNames(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.hub.mu.Lock()
+	a.hub.pairedClients = []kongd.PairedClientSummary{
+		{
+			ID:                 "pc-1",
+			Label:              "MacBook Pro",
+			ICloudPeerID:       "client:1111",
+			CreatedAt:          time.Date(2026, 11, 20, 23, 42, 0, 0, time.Local),
+			HostScreenView:     true,
+			HostDesktopControl: true,
+		},
+		{
+			ID:                 "pc-2",
+			Label:              "iPhone",
+			ICloudPeerID:       "client:2222",
+			CreatedAt:          time.Date(2026, 11, 19, 10, 47, 0, 0, time.Local),
+			HostScreenView:     true,
+			HostDesktopControl: false,
+		},
+	}
+	a.hub.mu.Unlock()
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(false)
+		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
+			a.devicesSettings(c, p, ui.Hex("#ffffff"))
+		})
+	}, 893, 1400)
+	for _, want := range []string{"已配对的网页与移动设备", "MacBook Pro", "iPhone"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing paired device text %q in %v", want, tt.Texts())
+		}
+	}
+	if tt.HasText("同一 iCloud 设备") {
+		t.Fatalf("expected real device names instead of generic iCloud label; texts=%v", tt.Texts())
+	}
 }

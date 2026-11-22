@@ -533,8 +533,110 @@ func orchestratorExecuteSteerDirective(sess Session, userPrompt string) string {
 		return userPrompt
 	}
 	return schedulerContextOpenTag + "\n" +
-		"[plan review due] The user sent a mid-execution follow-up below. Stop making further edits or running new test batches against the old plan; summarize completed work, checks run, and call orc_enter_plan_mode immediately so planner can address the user's message.\n" +
+		"[plan review due] The user sent the message below while you were working. Every user message is handled by the planner, so do not answer or act on the message yourself. Do not call any other tool first; call orc_enter_plan_mode now with a concise status report as its reason (which plan steps are done, what verifications ran and showed, and what remains).\n" +
 		schedulerContextCloseTag + "\n\n" + userPrompt
+}
+
+// InjectInternalSteer delivers a hidden scheduler directive (such as [plan review due] on
+// 2-failure escalation or 30-step cadence) into a currently running turn without emitting a
+// visible user chat bubble. The underlying RPC is dispatched asynchronously on schedWG so
+// calling this from notification/step observers never blocks or deadlocks the provider reader.
+func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text string) error {
+	_ = ctx
+	trimmed := strings.TrimSpace(text)
+	if sessionID == "" || trimmed == "" {
+		return nil
+	}
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok || sess.Status != "running" {
+		return nil
+	}
+	expectedTurnID := s.activeTurn(sessionID)
+	if expectedTurnID == "" {
+		return nil
+	}
+
+	wireText := schedulerContextOpenTag + "\n" + trimmed + "\n" + schedulerContextCloseTag
+
+	// 1. Live ProviderSession path: ONLY inject mid-turn internal steer into drivers that
+	//    support non-destructive in-turn steering (Claude bidirectional stream-json). Never call
+	//    SteerTurn on ACP sessions, because ACP SteerTurn sends session/cancel and kills the turn.
+	s.providerMu.Lock()
+	managed := s.providerSessions[sessionID]
+	var (
+		ps          ProviderSession
+		model       string
+		effort      string
+		serviceTier string
+	)
+	if managed != nil {
+		ps = managed.ps
+		model = managed.model
+		effort = managed.effort
+		serviceTier = managed.serviceTier
+	}
+	s.providerMu.Unlock()
+	if ps != nil && ps.Alive() {
+		if !strings.EqualFold(strings.TrimSpace(ps.Driver()), DriverClaude) {
+			return nil
+		}
+		runCtx := s.serviceRunCtx()
+		runtimeMode := NormalizeRuntimeMode(sess.RuntimeMode)
+		s.schedWG.Add(1)
+		go func() {
+			defer s.schedWG.Done()
+			rpcCtx, cancel := context.WithTimeout(runCtx, turnRPCWaitTimeout)
+			defer cancel()
+			_, _, _ = ps.SteerTurn(rpcCtx, ProviderTurnRequest{
+				SessionID:   sessionID,
+				TurnIDHint:  expectedTurnID,
+				Prompt:      wireText,
+				Model:       model,
+				Effort:      effort,
+				ServiceTier: serviceTier,
+				RuntimeMode: runtimeMode,
+			})
+		}()
+		return nil
+	}
+
+	// 2. Shared Codex app-server path.
+	if sess.EffectiveEngine() == EngineAntigravity {
+		return nil
+	}
+	threadID := sess.ActiveNativeThreadID()
+	proc, _, hasProc := s.currentProc()
+	if threadID == "" || !hasProc || proc == nil {
+		return nil
+	}
+
+	clientMsgID := newID("internal-steer")
+	s.recordSteeredTurnItem(sessionID, steeredTurnMarker{
+		turnID:   expectedTurnID,
+		clientID: clientMsgID,
+	})
+	runCtx := s.serviceRunCtx()
+	s.schedWG.Add(1)
+	go func() {
+		defer s.schedWG.Done()
+		rpcCtx, cancel := context.WithTimeout(runCtx, turnRPCWaitTimeout)
+		s.recordCodexWireRPC(sessionID, threadID, "turn/steer", sess.UserSelection.Model, sess.UserSelection.Effort, "turn/steer (internal)", wireText)
+		resp, err := proc.Client.Turn.Steer(rpcCtx, protocol.TurnSteerParams{
+			ThreadID:            threadID,
+			ExpectedTurnID:      expectedTurnID,
+			Input:               buildTurnInputs(wireText, nil, nil, nil),
+			ClientUserMessageID: protocol.Ptr(clientMsgID),
+		})
+		cancel()
+		if err != nil {
+			s.removeSteeredTurnItem(sessionID, clientMsgID)
+			return
+		}
+		if resp.TurnID != "" && resp.TurnID != expectedTurnID {
+			s.updateSteeredTurnItemTurnID(sessionID, clientMsgID, resp.TurnID)
+		}
+	}()
+	return nil
 }
 
 // SteerTurn injects a steering message into an active turn or seamlessly falls back to starting a new turn.
@@ -557,12 +659,13 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 	if !ok {
 		return Session{}, "", false, ErrSessionNotFound
 	}
-	if sess.Status == "running" {
-		s.NotifyUserInterjection(sess.ID, opts.Prompt)
-	}
 	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, opts); handled {
 		if psErr != nil {
 			return Session{}, "", false, psErr
+		}
+		if psSteered {
+			s.resetSchedulerLoopCount(sess.ID)
+			s.NotifyUserInterjection(sess.ID, opts.Prompt)
 		}
 		return psSess, psTurnID, psSteered, nil
 	}
@@ -597,6 +700,7 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 	})
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
+	s.recordCodexWireRPC(sess.ID, threadID, "turn/steer", sess.UserSelection.Model, sess.UserSelection.Effort, "turn/steer", wirePrompt)
 	resp, err := proc.Client.Turn.Steer(rpcCtx, protocol.TurnSteerParams{
 		ThreadID:            threadID,
 		ExpectedTurnID:      expectedTurnID,
@@ -654,6 +758,10 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 		Status:    "user",
 		Item:      &itemCopy,
 	})
+	// Emit scheduler interjection notice AFTER the user steer bubble so the
+	// reminder card renders directly underneath the sent message.
+	s.resetSchedulerLoopCount(sess.ID)
+	s.NotifyUserInterjection(sess.ID, opts.Prompt)
 
 	if latest, _, ok := s.store.FindSession(sess.ID); ok {
 		sess = latest
@@ -881,6 +989,17 @@ func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload 
 			return nil, ctx.Err()
 		}
 		localSkills := s.listLocalAndAntigravitySkills(proj.RootPath)
+		claudeSkills := DiscoverClaudeSkills(s.ResolveClaudeConfigDir(), proj.RootPath)
+		seenLocal := make(map[string]bool, len(localSkills))
+		for _, lsk := range localSkills {
+			seenLocal[strings.ToLower(lsk.Name)] = true
+		}
+		for _, csk := range claudeSkills {
+			if !seenLocal[strings.ToLower(csk.Name)] {
+				seenLocal[strings.ToLower(csk.Name)] = true
+				localSkills = append(localSkills, csk)
+			}
+		}
 		s.skillsMu.Lock()
 		cached := make([]SkillMeta, len(localSkills))
 		copy(cached, localSkills)
@@ -931,6 +1050,12 @@ func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload 
 			out = append(out, lsk)
 		}
 	}
+	for _, csk := range DiscoverClaudeSkills(s.ResolveClaudeConfigDir(), proj.RootPath) {
+		if !seenNames[csk.Name] {
+			seenNames[csk.Name] = true
+			out = append(out, csk)
+		}
+	}
 
 	s.skillsMu.Lock()
 	cached := make([]SkillMeta, len(out))
@@ -955,6 +1080,9 @@ func (s *Service) CompactSession(ctx context.Context, sessionID string) error {
 	}
 	if sess.EffectiveEngine() == EngineAntigravity {
 		return errors.New("Antigravity manages conversation context automatically")
+	}
+	if sess.EffectiveEngine() == EngineClaude {
+		return s.compactClaudeSession(ctx, sess)
 	}
 	proc, _, err := s.ensureProcess(ctx)
 	if err != nil {

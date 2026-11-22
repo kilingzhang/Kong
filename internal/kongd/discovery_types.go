@@ -6,19 +6,66 @@ import (
 	"strings"
 )
 
-// DiscoveredHost describes a reachable Kong server discovered via Tailscale or LAN mDNS.
+// DiscoveredHost describes a reachable Kong server discovered via iCloud,
+// Tailscale, or LAN mDNS.
 type DiscoveredHost struct {
 	HostID          string   `json:"host_id,omitempty"`
 	Label           string   `json:"label"`
 	Endpoints       []string `json:"endpoints"`
 	TLSFingerprint  string   `json:"tls_fingerprint,omitempty"`
-	Source          string   `json:"source"` // "tailscale" | "lan"
+	IrohRelayURL    string   `json:"iroh_relay_url,omitempty"`
+	Source          string   `json:"source"` // "icloud" | "tailscale" | "lan"
 	RequiresPairing bool     `json:"requires_pairing"`
+	Token           string   `json:"-"`
+	RecordID        string   `json:"-"`
+	RelayURL        string   `json:"-"`
 }
 
 // HostsDiscoverOutput returns discovered hosts not yet saved on this client.
 type HostsDiscoverOutput struct {
 	Hosts []DiscoveredHost `json:"hosts"`
+}
+
+func discoverySourcePriority(source string) int {
+	switch normalizeDiscoverySource(source) {
+	case "icloud":
+		return 3
+	case "tailscale":
+		return 2
+	case "lan":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func normalizeDiscoverySource(source string) string {
+	return strings.ToLower(strings.TrimSpace(source))
+}
+
+func normalizeDiscoveredHost(host DiscoveredHost) DiscoveredHost {
+	host.Source = normalizeDiscoverySource(host.Source)
+	host.Endpoints = slices.Clone(host.Endpoints)
+	host.IrohRelayURL = strings.TrimSpace(host.IrohRelayURL)
+	token := strings.TrimSpace(host.Token)
+	recordID := strings.TrimSpace(host.RecordID)
+	relayURL := strings.TrimSpace(host.RelayURL)
+	host.Token = ""
+	host.RecordID = ""
+	host.RelayURL = ""
+	if host.Source != "icloud" || strings.TrimSpace(host.HostID) == "" {
+		return host
+	}
+	if fp, ok := NormalizeTLSFingerprint(host.TLSFingerprint); !ok || fp == "" {
+		host.TLSFingerprint = ""
+		return host
+	} else {
+		host.TLSFingerprint = fp
+	}
+	host.Token = token
+	host.RecordID = recordID
+	host.RelayURL = relayURL
+	return host
 }
 
 func mergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists ...[]DiscoveredHost) []DiscoveredHost {
@@ -41,22 +88,28 @@ func mergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 
 	byKey := make(map[string]*DiscoveredHost)
 	for _, list := range lists {
-		for _, d := range list {
+		for _, raw := range list {
+			d := normalizeDiscoveredHost(raw)
+			if d.HostID == "" && len(d.Endpoints) == 0 {
+				continue
+			}
 			if d.HostID != "" {
 				if _, skip := savedIDs[d.HostID]; skip {
 					continue
 				}
 			}
-			alreadySaved := false
-			for _, ep := range d.Endpoints {
-				norm := strings.ToLower(strings.TrimRight(strings.TrimSpace(ep), "/"))
-				if _, ok := savedEPs[norm]; ok {
-					alreadySaved = true
-					break
+			if d.HostID == "" {
+				alreadySaved := false
+				for _, ep := range d.Endpoints {
+					norm := strings.ToLower(strings.TrimRight(strings.TrimSpace(ep), "/"))
+					if _, ok := savedEPs[norm]; ok {
+						alreadySaved = true
+						break
+					}
 				}
-			}
-			if alreadySaved || len(d.Endpoints) == 0 {
-				continue
+				if alreadySaved {
+					continue
+				}
 			}
 
 			key := d.HostID
@@ -65,21 +118,40 @@ func mergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 			}
 			existing, ok := byKey[key]
 			if !ok {
-				cp := d
-				cp.Endpoints = slices.Clone(d.Endpoints)
-				byKey[key] = &cp
+				byKey[key] = &d
 				continue
 			}
-			// Prefer Tailscale no-pairing metadata while combining LAN endpoints ahead of Tailscale.
-			if existing.Source != "tailscale" && d.Source == "tailscale" {
-				existing.Source = "tailscale"
+			// Keep the strongest identity metadata while combining LAN endpoints
+			// ahead of network transports in the displayed endpoint list.
+			existingPriority := discoverySourcePriority(existing.Source)
+			incomingPriority := discoverySourcePriority(d.Source)
+			if incomingPriority > existingPriority ||
+				(incomingPriority == existingPriority && existing.RequiresPairing && !d.RequiresPairing) {
+				existing.Source = d.Source
 				existing.RequiresPairing = d.RequiresPairing
 			}
-			if existing.Label == "" && d.Label != "" {
-				existing.Label = d.Label
-			}
-			if existing.TLSFingerprint == "" && d.TLSFingerprint != "" {
+			if incomingPriority > existingPriority ||
+				(incomingPriority == existingPriority && d.Source == "icloud") {
+				if strings.TrimSpace(d.Label) != "" {
+					existing.Label = d.Label
+				}
 				existing.TLSFingerprint = d.TLSFingerprint
+				if d.IrohRelayURL != "" {
+					existing.IrohRelayURL = d.IrohRelayURL
+				}
+			} else if existing.IrohRelayURL == "" && d.IrohRelayURL != "" {
+				existing.IrohRelayURL = d.IrohRelayURL
+			}
+			if d.Source == "icloud" && incomingPriority >= existingPriority {
+				existing.Token = d.Token
+				existing.RelayURL = d.RelayURL
+				if d.RecordID != "" {
+					existing.RecordID = d.RecordID
+				}
+			} else if incomingPriority > existingPriority {
+				existing.Token = ""
+				existing.RelayURL = ""
+				existing.RecordID = ""
 			}
 			var combined []string
 			if d.Source == "lan" {
@@ -111,4 +183,10 @@ func mergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 		return out[i].HostID < out[j].HostID
 	})
 	return out
+}
+
+// MergeDiscoveredHosts combines discovery sources while excluding this device
+// and every host already imported into the local host store.
+func MergeDiscoveredHosts(selfHostID string, saved []HostRecord, lists ...[]DiscoveredHost) []DiscoveredHost {
+	return mergeAndFilterDiscoveredHosts(selfHostID, saved, lists...)
 }

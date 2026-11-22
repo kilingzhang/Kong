@@ -458,7 +458,7 @@ func (m *Module) ResumeGoal(ctx context.Context, sessionID string, overrides Bud
 		Session:     updated,
 		Goal:        updated.Schedulers.Goal.Clone(),
 		Summary:     FormatStatus(updated.Schedulers.Goal, now),
-		StartPrompt: buildGoalStartPrompt(updated.Schedulers.Goal.Objective),
+		StartPrompt: buildGoalResumePrompt(updated.Schedulers.Goal.Objective),
 	}, nil
 }
 
@@ -1106,6 +1106,10 @@ func formatRemainingBudget(g *agentsvc.GoalState, now time.Time) string {
 
 func buildGoalStartPrompt(objective string) string {
 	return "Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified: " + objective
+}
+
+func buildGoalResumePrompt(objective string) string {
+	return "Resume working on the active goal and call goal_complete({summary, evidence}) once verified: " + objective
 }
 
 func buildGoalContinuePrompt(g *agentsvc.GoalState, now time.Time) string {

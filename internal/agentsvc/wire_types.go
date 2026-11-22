@@ -19,8 +19,10 @@ type TurnOptions struct {
 	Attachments     []string
 	Media           []MediaInput
 	Skills          []SkillInput
-	Mentions        []MentionInput
-	titleSeed       string
+	Mentions            []MentionInput
+	titleSeed           string
+	runtimeModeOverride string
+	appendPrompt        string
 }
 
 // OlderTurnsResult is one page of history older than the caller's oldest

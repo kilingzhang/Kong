@@ -46,7 +46,10 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 
 			img := tt.Image()
 			all := tt.AccessAll()
-			labels := []string{"Toggle Appearance", "Open Usage", "Enter Creation Mode", "Open Settings"}
+			if _, ok := tt.AccessByRole(ui.RoleButton, "Enter Creation Mode"); ok {
+				t.Fatal("sidebar footer Creation Mode button should be hidden")
+			}
+			labels := []string{"Toggle Appearance", "Open Usage", "Open Settings"}
 			metrics := make([]inkMetrics, 0, len(labels))
 			for _, label := range labels {
 				m := mustMeasureAction(t, all, img, label, 2, -1)
@@ -59,7 +62,7 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 			saveActionStripSnapshot(t, img, metrics, "sidebar-footer-"+cfg.name, 2)
 			saveFooterFullFrame(t, img, "sidebar-footer-full-"+cfg.name+".png")
 
-			toggle, usage, edit, settings := metrics[0], metrics[1], metrics[2], metrics[3]
+			toggle, usage, settings := metrics[0], metrics[1], metrics[2]
 			for i, m := range metrics {
 				if m.bounds.W != 32 || m.bounds.H != 32 {
 					t.Fatalf("%q pill=%.0fx%.0f, want 32x32", labels[i], m.bounds.W, m.bounds.H)
@@ -69,10 +72,7 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 				}
 			}
 			// One aligned action cluster on the right with a 4pt gap.
-			if pitch := edit.bounds.X - usage.bounds.X; math.Abs(float64(pitch-36)) > 0.01 {
-				t.Fatalf("usage/edit pitch=%.2f, want 36", pitch)
-			}
-			if pitch := settings.bounds.X - edit.bounds.X; math.Abs(float64(pitch-36)) > 0.01 {
+			if pitch := settings.bounds.X - usage.bounds.X; math.Abs(float64(pitch-36)) > 0.01 {
 				t.Fatalf("right cluster pitch=%.2f, want 36", pitch)
 			}
 			// Symmetric 8pt inner inset inside the sidebar body, and 11pt of
@@ -86,31 +86,31 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 			if got := float32(760) - (toggle.bounds.Y + toggle.bounds.H); math.Abs(float64(got-11)) > 1 {
 				t.Fatalf("row bottom air=%.2f, want 11", got)
 			}
-			// Optical glyph sizes: the theme, usage, Creation Mode wand, and settings
-			// glyphs all sit in the same square optical band (~11-13 DIP).
-			for i, m := range []inkMetrics{toggle, usage, edit, settings} {
+			// Optical glyph sizes: the theme, usage, and settings glyphs all
+			// sit in the same square optical band (~11-13 DIP).
+			for i, m := range []inkMetrics{toggle, usage, settings} {
 				if m.inkH < 22 || m.inkH > 28 || m.inkW < 22 || m.inkW > 28 {
-					t.Fatalf("%q ink=%dx%d px, want [22..28] square", []string{"toggle", "usage", "edit", "settings"}[i], m.inkW, m.inkH)
+					t.Fatalf("%q ink=%dx%d px, want [22..28] square", []string{"toggle", "usage", "settings"}[i], m.inkW, m.inkH)
 				}
 			}
-			for _, m := range []inkMetrics{toggle, usage, edit, settings} {
+			for _, m := range []inkMetrics{toggle, usage, settings} {
 				if diff := absInt(toggle.inkH - m.inkH); diff > 3 {
 					t.Fatalf("footer glyph ink heights differ by %d px (want <= 3)", diff)
 				}
 			}
 
 			// Hovering paints the 32pt pill without moving or resizing the row.
-			cx, cy := edit.bounds.X+edit.bounds.W/2, edit.bounds.Y+edit.bounds.H/2
+			cx, cy := usage.bounds.X+usage.bounds.W/2, usage.bounds.Y+usage.bounds.H/2
 			tt.Move(cx, cy)
 			tt.Frame()
 			hoverImg := tt.Image()
 			hoverAll := tt.AccessAll()
-			hoverEdit := mustMeasureAction(t, hoverAll, hoverImg, "Enter Creation Mode", 2, -1)
-			if hoverEdit.bounds != edit.bounds {
-				t.Fatalf("hover moved the button: %+v -> %+v", edit.bounds, hoverEdit.bounds)
+			hoverUsage := mustMeasureAction(t, hoverAll, hoverImg, "Open Usage", 2, -1)
+			if hoverUsage.bounds != usage.bounds {
+				t.Fatalf("hover moved the button: %+v -> %+v", usage.bounds, hoverUsage.bounds)
 			}
-			pill := rgbaAt(hoverImg, int(edit.bounds.X*2)+2, int(cy*2))
-			rowBg := rgbaAt(hoverImg, int(edit.bounds.X*2)-6, int(cy*2))
+			pill := rgbaAt(hoverImg, int(usage.bounds.X*2)+2, int(cy*2))
+			rowBg := rgbaAt(hoverImg, int(usage.bounds.X*2)-6, int(cy*2))
 			if pill == rowBg {
 				t.Fatalf("hover pill background is unchanged: %v", pill)
 			}
@@ -127,8 +127,8 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 				t.Fatal("missing sidebar update pill")
 			}
 			upd := inkMetrics{bounds: updBtn.Bounds}
-			if upd.bounds.W != 32 || upd.bounds.H != 32 || upd.bounds.Y != edit.bounds.Y {
-				t.Fatalf("update pill=%+v, want 32x32 aligned at y=%.0f", upd.bounds, edit.bounds.Y)
+			if upd.bounds.W != 32 || upd.bounds.H != 32 || upd.bounds.Y != usage.bounds.Y {
+				t.Fatalf("update pill=%+v, want 32x32 aligned at y=%.0f", upd.bounds, usage.bounds.Y)
 			}
 			if pitch := usage.bounds.X - upd.bounds.X; math.Abs(float64(pitch-36)) > 0.01 {
 				t.Fatalf("update/usage pitch=%.2f, want 36", pitch)
@@ -138,7 +138,7 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 			if upd.inkW < 22 || upd.inkW > 32 || upd.inkH < 22 || upd.inkH > 32 {
 				t.Fatalf("update glyph ink=%dx%d px, want [22..32] square", upd.inkW, upd.inkH)
 			}
-			saveActionStripSnapshot(t, updImg, []inkMetrics{upd, usage, edit, settings}, "sidebar-footer-update-"+cfg.name, 2)
+			saveActionStripSnapshot(t, updImg, []inkMetrics{upd, usage, settings}, "sidebar-footer-update-"+cfg.name, 2)
 		})
 	}
 }

@@ -51,7 +51,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color) {
 	st := &a.historyImport
 	a.historyImportEnsureSelection()
 
-	settingsHeading(c, p, tx.HistoryImportHeading(), true)
+	settingsHeading(c, p, tx.HistoryImportHeading())
 	ready := a.historyImportReady(st.projectID)
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.HistoryImportAgentTitle(), tx.HistoryImportAgentDesc(), func() {

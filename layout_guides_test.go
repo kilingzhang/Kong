@@ -109,10 +109,10 @@ func TestLayoutGuidesShortcutToggles(t *testing.T) {
 func TestLayoutGuidesLabsSwitch(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
-	tt := testpreview.NewTester(t, a.settingsView, 893, 572)
+	tt := testpreview.NewTester(t, a.settingsView, 893, 1200)
 	tt.Frame()
-	click(t, tt, "Labs")
+	click(t, tt, "Advanced & Developer")
 	if !tt.HasText("Layout Guides") {
-		t.Fatalf("the Labs page does not offer layout guides: %q", tt.Texts())
+		t.Fatalf("the Advanced & Developer page does not offer layout guides: %q", tt.Texts())
 	}
 }

@@ -263,7 +263,7 @@ func (g *Gateway) AttachSession(sess *agentsvc.Session) (string, string, error) 
 	if sess == nil || strings.TrimSpace(sess.ID) == "" {
 		return "", "", errors.New("valid session with non-empty ID is required")
 	}
-	if allSchedulersNil(sess) {
+	if !hasControlOrHistoryTools(sess) {
 		return "", "", nil
 	}
 
@@ -338,7 +338,7 @@ func (g *Gateway) RevokeSession(sessionID string) {
 // role-narrowed schemas, and any active GateToolsUntil soft gate.
 // Returns nil/empty for default single-model sessions (all three SessionSchedulers pointers nil).
 func (g *Gateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor {
-	if sess == nil || allSchedulersNil(sess) {
+	if sess == nil || !hasControlOrHistoryTools(sess) {
 		return nil
 	}
 	sid := strings.TrimSpace(sess.ID)
@@ -603,7 +603,7 @@ func (g *Gateway) executeToolCall(
 
 		// 1. Check policy exposure first so unauthorized role/phase calls always return capability_denied.
 		if exists {
-			if allSchedulersNil(liveSess) {
+			if !hasControlOrHistoryTools(liveSess) {
 				return capabilityDenied(name, "control tools are unavailable in default single-model mode")
 			}
 			if decl.ExposeToModel != nil && !decl.ExposeToModel(liveSess) {

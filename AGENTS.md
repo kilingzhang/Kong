@@ -19,7 +19,7 @@ work.
 Verification is scoped to the change. Run the smallest check that would fail if the change were wrong, and reuse a passing result while the code, configuration, and conditions are unchanged.
 
 - **Go change**: `go tool mygo vet .` plus the affected packages, for example `./script/test.sh ./internal/kongd`. Root-package changes use `./script/test.sh .`.
-- **UI change**: the affected `ui.Tester` snapshot or regression test, plus the Stage 2 check for the touched surface.
+- **UI change**: run only the affected `ui.Tester` test (`-run '<FocusedTestRegex>'`, never `go test ./...`); generate `KONG_RENDER_DIR` PNG snapshots only when visual layout, styling, icons, or theme rendering changed. Run Stage 2 `cua-pool` (diff-only, never re-running already-verified flows) only when the change touches native/WindowServer/scroll-physics/animation/WebView/PTY behavior not covered by headless tests. Skip Stage 2 for small UI tweaks already covered by Stage 1.
 - **Localization or user-facing copy change**: `go tool mygo i18n check .` and `go tool mygo generate .` in addition to the above.
 - **Release**: `./script/publish-release.sh --publish` runs the full suite before building a paired release. For manual release steps or tagging, run `./script/test.sh` first. Release is the only point where the full suite is mandatory.
 

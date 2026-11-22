@@ -300,11 +300,13 @@ type agentToolCardAction struct {
 }
 
 type agentToolCardPrep struct {
-	hasMore     bool
-	hiddenLines int
-	stickyTop   bool
-	actions     []agentToolCardAction
-	renderBody  func(expandedView bool)
+	hasMore      bool
+	hiddenLines  int
+	stickyTop    bool
+	scrollAlways bool
+	actions      []agentToolCardAction
+	renderHeader func()
+	renderBody   func(expandedView bool)
 }
 
 func agentToolCopyAction(key, tooltip, payload string) (agentToolCardAction, bool) {
@@ -392,7 +394,7 @@ func (a *app) renderAgentToolCard(
 	itemKey := agentItemKey(item)
 	full := sv.isToolFullExpanded(item)
 
-	card := ui.Column(c.Key("tool-card-"+itemKey)).Radius(8).MinHeight(30).FillWidth().
+	card := ui.Column(c.Key("tool-card-"+itemKey)).Radius(10).MinHeight(30).FillWidth().
 		Background(tones.CardBg).Border(0.5, tones.CardBorder).MinWidth(0).Shrink(0).Clip()
 	cardHovered := card.Hovered()
 
@@ -433,7 +435,7 @@ func (a *app) renderAgentToolCard(
 				case "list_files":
 					prep = a.prepareAgentListFilesCard(c, p, tones, ct, tx, blockID, projectRoot, item, primaryAct, showFullBody)
 				default:
-					prep = a.prepareAgentShellCard(c, p, tones, ct, tx, item, failed, showFullBody)
+					prep = a.prepareAgentShellCard(c, p, tones, ct, tx, sv, projectRoot, item, failed, cardHovered, showFullBody)
 				}
 			case "file_change":
 				prep = a.prepareAgentFileChangeCard(c, t, p, tones, ct, tx, blockID, sv, projectRoot, item, showFullBody)
@@ -456,16 +458,21 @@ func (a *app) renderAgentToolCard(
 			}
 		}
 
+		if prep.renderHeader != nil {
+			prep.renderHeader()
+		}
+
 		renderBodyArea := func() {
 			if prep.renderBody == nil {
 				return
 			}
 			bodyClip := ui.Column(c.Key("tool-body-clip-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
-			if !prep.hasMore && strings.TrimSpace(item.ApprovalOutcome) == "" {
+			if !prep.hasMore && prep.renderHeader == nil && strings.TrimSpace(item.ApprovalOutcome) == "" {
 				bodyClip.MinHeight(30).Justify(ui.Center)
 			}
 			var bodyInner ui.Element
-			if !showFullBody {
+			useScrollViewport := showFullBody || prep.scrollAlways
+			if !useScrollViewport {
 				if st := sv.toolScrolls[itemKey]; st != nil {
 					st.X, st.Y = 0, 0
 				}
@@ -494,7 +501,7 @@ func (a *app) renderAgentToolCard(
 							Hover:      tones.Secondary.Alpha(0.72),
 							Active:     tones.Secondary.Alpha(0.92),
 						})
-					if moreProg >= 0.999 && st.MaxY > 2 {
+					if (prep.scrollAlways || moreProg >= 0.999) && st.MaxY > 2 {
 						opaque := ui.RGB(0, 0, 0)
 						fadeTop := st.Y > 2 && !prep.stickyTop
 						fadeBottom := st.Y < st.MaxY-2
@@ -531,7 +538,7 @@ func (a *app) renderAgentToolCard(
 						})
 					})
 				})
-				if moreProg < 0.999 {
+				if !prep.scrollAlways && moreProg < 0.999 {
 					startH := sv.toolCompactHeights[itemKey]
 					targetH := sc.LayoutBounds().H
 					if startH > 0 && targetH > startH {
@@ -550,7 +557,7 @@ func (a *app) renderAgentToolCard(
 		if floatInBodyHost {
 			ui.Column(c.Key("tool-body-host-" + itemKey)).FillWidth().MinWidth(0).Shrink(0).Children(func() {
 				renderBodyArea()
-				hasScrollbar := showFullBody && sv.toolScrollState(itemKey).MaxY > 2
+				hasScrollbar := (showFullBody || prep.scrollAlways) && sv.toolScrollState(itemKey).MaxY > 2
 				renderToolCardFloatingActions(c, p, tones, ct, sv, itemKey, hasScrollbar, cardHovered, prep.actions)
 			})
 		} else if prep.renderBody != nil {
@@ -2144,89 +2151,130 @@ func isShellErrorLine(line string) bool {
 		strings.HasPrefix(lower, "panic:")
 }
 
+func formatAgentShellPromptDir(projectRoot, itemCwd string) string {
+	dir := strings.TrimSpace(itemCwd)
+	if dir == "" {
+		dir = strings.TrimSpace(projectRoot)
+	}
+	if dir == "" {
+		return ""
+	}
+	dir = filepath.Clean(dir)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		home = filepath.Clean(home)
+		if dir == home {
+			return "~"
+		}
+		if strings.HasPrefix(dir, home+string(filepath.Separator)) {
+			dir = "~" + dir[len(home):]
+		}
+	}
+	dir = filepath.ToSlash(dir)
+	if utf8.RuneCountInString(dir) > 32 {
+		parts := strings.Split(strings.TrimPrefix(dir, "~/"), "/")
+		if len(parts) >= 2 {
+			base := parts[len(parts)-1]
+			if strings.HasPrefix(dir, "~/") {
+				return "~/…/" + base
+			}
+			return "…/" + base
+		}
+	}
+	return dir
+}
+
 func (a *app) prepareAgentShellCard(
 	c *ui.Context, p uiPalette, tones agentTones, ct agentCardPalette, tx locales.Messages,
-	item *agentRenderItem, failed, _ bool,
+	sv *agentSessionView, projectRoot string, item *agentRenderItem, failed, cardHovered, _ bool,
 ) agentToolCardPrep {
 	cmd := strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command))
 	lines := agentSplitLines(item.Output)
-	win := computeAgentLineWindow(len(lines), 5, 2, 1)
-	cmdClamped := agentCommandClamped(cmd)
-	needsPrompt := agentShellCommandNeedsPrompt(cmd) || (len(lines) == 0 && cmd != "")
-	hasMore := win.hiddenCount > 0 || (cmd != "" && cmdClamped)
+	promptDir := formatAgentShellPromptDir(projectRoot, item.Cwd)
 
+	copyKey := "sh-" + item.ID
 	copyPayload := firstNonEmpty(strings.TrimRight(item.Output, "\r\n"), cmd)
 	copyTip := tx.AgentCopyOutput()
 	if strings.TrimSpace(item.Output) == "" {
 		copyTip = tx.AgentCopyCommand()
 	}
-	var actions []agentToolCardAction
-	if copyAct, ok := agentToolCopyAction("sh-"+item.ID, copyTip, copyPayload); ok {
-		actions = append(actions, copyAct)
-	}
 
-	if len(lines) == 0 && (!needsPrompt || cmd == "") {
-		return agentToolCardPrep{actions: actions}
-	}
-
-	renderBody := func(fullView bool) {
-		monoFont := a.monoFontFamily()
-		codeFont := a.scaledCardMonoFont(11)
-		rPad := float32(10)
-		if fullView {
-			rPad = 12
+	var fallbackActions []agentToolCardAction
+	if cmd == "" {
+		if copyAct, ok := agentToolCopyAction(copyKey, copyTip, copyPayload); ok {
+			fallbackActions = append(fallbackActions, copyAct)
 		}
-		ui.Column(c).FillWidth().Gap(0).MinWidth(0).Children(func() {
-			if cmd != "" && needsPrompt {
-				ui.Box(c.Key("sh-cmd-"+item.ID)).Padding(6, rPad, 6, 9).FillWidth().
-					Background(ct.SubHeaderBg).MinWidth(0).Children(func() {
-					rt := ui.RichText(c,
-						ui.Span{Text: "$ ", Color: tones.Tertiary, Weight: 600},
-						ui.Span{Text: cmd, Color: p.Text.Alpha(0.9)},
-					).Font(monoFont).FontSize(codeFont).MinWidth(0)
-					if !fullView && cmdClamped {
-						rt.MaxLines(2).Ellipsis("…")
+	}
+
+	if len(lines) == 0 && cmd == "" {
+		return agentToolCardPrep{actions: fallbackActions}
+	}
+
+	monoFont := a.monoFontFamily()
+	codeFont := a.scaledCardMonoFont(11.5)
+
+	var renderHeader func()
+	if cmd != "" {
+		renderHeader = func() {
+			prefix := "$ "
+			if promptDir != "" {
+				prefix = promptDir + " $ "
+			}
+			hdr := ui.Row(c.Key("sh-cmd-"+item.ID)).Padding(7, 8, 7, 12).FillWidth().
+				MinWidth(0).Gap(8).AlignItems(ui.Center)
+			hdr.Children(func() {
+				ui.RichText(c,
+					ui.Span{Text: prefix, Color: tones.Tertiary},
+					ui.Span{Text: cmd, Color: p.Text.Alpha(0.88)},
+				).Font(monoFont).FontSize(codeFont).Grow(1).Shrink(1).MinWidth(0)
+
+				if strings.TrimSpace(copyPayload) != "" {
+					copied := agentToolCopyActive(c, sv, copyKey)
+					copyWrap := ui.Box(c.Key("sh-copy-wrap-" + item.ID)).Shrink(0)
+					if usesTouchControls(c) || cardHovered || hdr.Hovered() || copyWrap.Hovered() || copied {
+						copyWrap.Opacity(1)
+					} else {
+						copyWrap.Opacity(0)
 					}
-				})
-				if len(lines) > 0 {
-					ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
+					copyWrap.Children(func() {
+						renderToolCardCopyButton(c, p, tones, sv, copyKey, copyTip, copyPayload)
+					})
 				}
+			})
+			if len(lines) > 0 {
+				ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
 			}
-			if len(lines) == 0 {
-				return
-			}
-			w := win
-			if fullView {
-				w = computeAgentLineWindow(len(lines), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
-			}
+		}
+	}
+
+	var renderBody func(bool)
+	if len(lines) > 0 {
+		renderBody = func(_ bool) {
+			w := computeAgentLineWindow(len(lines), agentToolFullMaxHeadLines, agentToolFullMaxTailLines, 0)
 			renderSlice := func(start, end int) {
 				for i := start; i < end; i++ {
 					line := lines[i]
-					col := p.Text.Alpha(0.88)
+					col := p.Text.Alpha(0.86)
 					if failed && isShellErrorLine(line) {
 						col = p.Danger
 					}
-					txt := ui.Text(c, line).Font(monoFont).FontSize(codeFont).TextColor(col).FillWidth().MinWidth(0)
-					if !fullView {
-						txt.SingleLine().Ellipsis("…")
-					}
+					ui.Text(c, line).Font(monoFont).FontSize(codeFont).TextColor(col).FillWidth().MinWidth(0)
 				}
 			}
-			ui.Column(c).Padding(7, rPad, 7, 9).Gap(1.5).FillWidth().MinWidth(0).Children(func() {
+			ui.Column(c).Padding(9, 12, 10, 12).Gap(2).FillWidth().MinWidth(0).Children(func() {
 				renderSlice(0, w.headEnd)
 				if w.tailStart > w.headEnd {
 					ui.Text(c, "…").Font(monoFont).FontSize(codeFont).TextColor(tones.Tertiary).SingleLine()
 					renderSlice(w.tailStart, len(lines))
 				}
 			})
-		})
+		}
 	}
 
 	return agentToolCardPrep{
-		hasMore:     hasMore,
-		hiddenLines: win.hiddenCount,
-		actions:     actions,
-		renderBody:  renderBody,
+		scrollAlways: len(lines) > 0,
+		actions:      fallbackActions,
+		renderHeader: renderHeader,
+		renderBody:   renderBody,
 	}
 }
 
@@ -4027,7 +4075,17 @@ func schedulerEventKindLabel(tx locales.Messages, kind string) string {
 		return tx.SchedEventHotPromote()
 	case "failover":
 		return tx.SchedEventFailover()
-	case "goal_paused", "goal_completed", "budget":
+	case "goal_set":
+		return tx.SchedGoalEventSetTitle()
+	case "goal_resumed":
+		return tx.SchedGoalEventResumedTitle()
+	case "goal_paused":
+		return tx.SchedGoalEventPausedTitle()
+	case "goal_cleared":
+		return tx.SchedGoalEventClearedTitle()
+	case "goal_completed":
+		return tx.SchedGoalEventCompletedTitle()
+	case "budget":
 		return tx.SchedEventBudget()
 	default:
 		return tx.SchedEventGeneric()
@@ -4036,14 +4094,26 @@ func schedulerEventKindLabel(tx locales.Messages, kind string) string {
 
 // renderAgentSchedulerEventCard renders a chronological 26pt collapsible card
 // for phase handoffs, soft-gate escalations, scoped_edit hot promotions,
-// failover switches, and goal budget events. Zero animation timers are armed
-// when Animation Style is Off.
+// failover switches, and goal lifecycle milestones. Zero animation timers are
+// armed when Animation Style is Off.
 func (a *app) renderAgentSchedulerEventCard(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
 	sv *agentSessionView, blockID string, item *agentRenderItem,
 ) {
 	if item == nil {
 		return
+	}
+	// When the latest goal_completed event is already merged into the bottom Goal
+	// status card, skip rendering a second redundant "Goal completed" card in the trace.
+	if item.SchedulerEvent != nil && strings.EqualFold(strings.TrimSpace(item.SchedulerEvent.EventKind), "goal_completed") {
+		var sess agentsvc.Session
+		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+			sess, _ = a.agentFindSession(blk.SessionID)
+		}
+		if mergedItem, _ := agentMergedGoalCompletedEvent(sv, a.effectiveSessionGoal(sv, sess)); mergedItem != nil &&
+			(mergedItem == item || (mergedItem.ID != "" && mergedItem.ID == item.ID)) {
+			return
+		}
 	}
 	itemKey := agentItemKey(item)
 	meta := item.SchedulerEvent
@@ -4092,83 +4162,169 @@ func (a *app) renderAgentSchedulerEventCard(
 		title = schedulerEventKindLabel(tx, eventKind)
 	}
 
+	kindLower := strings.ToLower(strings.TrimSpace(eventKind))
+	isGoalEvent := false
+	goalIcon := agentGoalIcon
 	accentColor := p.Accent
-	switch strings.ToLower(strings.TrimSpace(eventKind)) {
-	case "soft_gate", "two_failure_escalation", "scoped_edit_promote", "hot_promote", "goal_paused":
+	cardBg := p.Text.Alpha(mapBoolFloat(t.Dark, 0.04, 0.03))
+	cardBorder := tones.CardBorder
+	titleColor := p.Text
+
+	switch kindLower {
+	case "goal_set", "goal_resumed":
+		isGoalEvent = true
+		accentColor = p.Accent
+		cardBg = p.Accent.Alpha(mapBoolFloat(t.Dark, 0.075, 0.045))
+		cardBorder = p.Accent.Alpha(mapBoolFloat(t.Dark, 0.25, 0.18))
+	case "goal_completed":
+		isGoalEvent = true
+		goalIcon = statusDoneIcon
+		accentColor = p.Success
+		cardBg = p.Success.Alpha(mapBoolFloat(t.Dark, 0.085, 0.055))
+		cardBorder = p.Success.Alpha(mapBoolFloat(t.Dark, 0.28, 0.22))
+	case "goal_paused":
+		isGoalEvent = true
+		accentColor = p.Warning
+		cardBg = p.Warning.Alpha(mapBoolFloat(t.Dark, 0.085, 0.055))
+		cardBorder = p.Warning.Alpha(mapBoolFloat(t.Dark, 0.30, 0.22))
+	case "goal_cleared":
+		isGoalEvent = true
+		accentColor = tones.Tertiary
+		titleColor = tones.Secondary
+	case "soft_gate", "two_failure_escalation", "scoped_edit_promote", "hot_promote":
 		accentColor = p.Warning
 	case "failover":
 		accentColor = p.Danger
 	}
 
+	compSummary, compEvidence, hasStructuredComplete := "", "", false
+	if kindLower == "goal_completed" {
+		compSummary, compEvidence, hasStructuredComplete = parseGoalCompletedDetail(detail)
+	}
+
+	preview := ""
+	if isGoalEvent {
+		if hasStructuredComplete && compSummary != "" {
+			preview = compSummary
+		} else if detail != "" {
+			if first, _, _ := strings.Cut(detail, "\n"); strings.TrimSpace(first) != "" {
+				preview = strings.TrimSpace(first)
+			}
+		}
+	}
+
 	expanded := sv != nil && sv.isToolExpanded(item)
+	// goal_set / goal_resumed carry only compact single-line budget constraints inline
+	// (no redundant objective repeat), so they don't need an expandable drawer.
 	hasDetails := detail != "" || targetSeq > 0
+	if (kindLower == "goal_set" || kindLower == "goal_resumed") && targetSeq == 0 && !strings.Contains(detail, "\n") {
+		hasDetails = false
+	}
 
-	wrap := ui.Column(c.Key("sched-event-card-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Gap(0).Padding(2, 0)
-	wrap.Children(func() {
-		// Exact 26pt collapsible header row matching Kong's restrained timeline rhythm.
-		hdr := ui.ButtonBase(c.Key("sched-event-hdr-"+itemKey)).
-			FillWidth().MinWidth(0).Height(26).Padding(0, 9).Radius(7).
-			Background(p.Text.Alpha(0.035)).Border(1, p.Border).
-			Label(title)
-		if hdr.Pressed() {
-			hdr.Background(p.Text.Alpha(0.08))
-		} else if hdr.Hovered() {
-			hdr.Background(p.Text.Alpha(0.06))
-		}
-		hdr.Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(accentColor).Shrink(0)
-				ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(p.Text).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				if transition != "" {
-					ui.Box(c).Padding(1.5, 6.5).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(0).Children(func() {
-						ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(accentColor).SingleLine()
-					})
+	ui.Box(c.Key("sched-event-wrap-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Padding(2, 0).Children(func() {
+		card := ui.Column(c.Key("sched-event-card-"+itemKey)).FillWidth().MinWidth(0).Shrink(0).Gap(0).
+			Radius(8).Clip().Background(cardBg).Border(0.5, cardBorder)
+		card.Children(func() {
+			// Exact 26pt collapsible header row matching Kong's restrained timeline rhythm.
+			hdr := ui.ButtonBase(c.Key("sched-event-hdr-"+itemKey)).
+				FillWidth().MinWidth(0).Height(26).Padding(0, 10).
+				Label(title)
+			if hasDetails {
+				if hdr.Pressed() {
+					hdr.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.08, 0.06)))
+				} else if hdr.Hovered() {
+					hdr.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.045, 0.032)))
 				}
-				if hasDetails {
-					if expanded {
-						profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+			}
+			hdr.Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+					if isGoalEvent {
+						goalIcon.standardView(c, accentColor).Shrink(0)
 					} else {
-						profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
+						ui.Box(c).Size(6, 6).Radius(3).Background(accentColor).Shrink(0)
 					}
-				}
-			})
-		})
-		if hasDetails {
-			hdr.OnClick(func() {
-				if sv != nil {
-					sv.setToolExpanded(item, !expanded)
-					a.invalidateAllWindows()
-				}
-			})
-		}
-
-		if expanded && hasDetails {
-			ui.Row(c.Key("sched-event-body-"+itemKey)).FillWidth().MinWidth(0).Padding(6, 8, 6, 10).Gap(8).Children(func() {
-				// 1pt detail rail.
-				ui.Box(c).Width(1).FillHeight().Background(accentColor.Alpha(0.45)).Shrink(0)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					if detail != "" {
-						ui.Text(c, detail).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+					if preview != "" && !expanded {
+						ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(titleColor).
+							SingleLine().Shrink(0)
+						ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						ui.Text(c, preview).FontSize(11.5).TextColor(tones.Secondary).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					} else {
+						ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(titleColor).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					}
-					if targetSeq > 0 {
-						jumpLabel := fmt.Sprintf("#%d", targetSeq)
-						jumpBtn := ui.ButtonBase(c.Key("sched-event-jump-"+itemKey)).
-							Height(20).Padding(0, 6).Radius(4).Background(p.Accent.Alpha(0.12)).
-							Center().Label(jumpLabel)
-						jumpBtn.Children(func() {
-							ui.Text(c, jumpLabel).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+					if transition != "" {
+						ui.Box(c).Padding(1.5, 6.5).Radius(4).Background(accentColor.Alpha(0.14)).Shrink(0).Children(func() {
+							ui.Text(c, transition).FontSize(10.5).FontWeight(500).TextColor(accentColor).SingleLine()
 						})
-						seq := targetSeq
-						jumpBtn.OnClick(func() {
-							if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
-								a.ensureSwarmBoardSplitOpen(blockID, blk.SessionID)
-								a.swarmBoardJumpToSeq(blk.SessionID, seq)
-							}
-						})
+					}
+					if hasDetails {
+						if expanded {
+							profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+						} else {
+							profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
+						}
 					}
 				})
 			})
-		}
+			if hasDetails {
+				hdr.OnClick(func() {
+					if sv != nil {
+						sv.setToolExpanded(item, !expanded)
+						a.invalidateAllWindows()
+					}
+				})
+			}
+
+			if expanded && hasDetails {
+				ui.Box(c).Height(0.5).FillWidth().Background(cardBorder)
+				if hasStructuredComplete {
+					ui.Column(c.Key("sched-event-body-"+itemKey)).FillWidth().MinWidth(0).
+						Padding(8, 12, 9, 12).Gap(7).Children(func() {
+						if compSummary != "" {
+							ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
+								ui.Text(c, tx.SchedGoalEventSummaryLabel()).FontSize(10.5).FontWeight(600).
+									TextColor(tones.Tertiary).SingleLine()
+								ui.Text(c, compSummary).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
+							})
+						}
+						if compEvidence != "" {
+							ui.Column(c).FillWidth().MinWidth(0).Gap(2).Children(func() {
+								ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(10.5).FontWeight(600).
+									TextColor(tones.Tertiary).SingleLine()
+								ui.Text(c, compEvidence).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+							})
+						}
+					})
+				} else {
+					ui.Row(c.Key("sched-event-body-"+itemKey)).FillWidth().MinWidth(0).
+						Padding(7, 10, 8, 11).Gap(8).Children(func() {
+						// 1.5pt accent detail rail.
+						ui.Box(c).Width(1.5).FillHeight().Radius(0.75).Background(accentColor.Alpha(0.45)).Shrink(0)
+						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+							if detail != "" {
+								ui.Text(c, detail).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+							}
+							if targetSeq > 0 {
+								jumpLabel := fmt.Sprintf("#%d", targetSeq)
+								jumpBtn := ui.ButtonBase(c.Key("sched-event-jump-"+itemKey)).
+									Height(20).Padding(0, 6).Radius(4).Background(p.Accent.Alpha(0.12)).
+									Center().Label(jumpLabel)
+								jumpBtn.Children(func() {
+									ui.Text(c, jumpLabel).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
+								})
+								seq := targetSeq
+								jumpBtn.OnClick(func() {
+									if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+										a.ensureSwarmBoardSplitOpen(blockID, blk.SessionID)
+										a.swarmBoardJumpToSeq(blk.SessionID, seq)
+									}
+								})
+							}
+						})
+					})
+				}
+			}
+		})
 	})
 }

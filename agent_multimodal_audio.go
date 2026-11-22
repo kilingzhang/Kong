@@ -843,10 +843,14 @@ func agentSliceHasModality(modalities []string, target string) bool {
 }
 
 func (a *app) agentDraftUnsupportedModality(pv *agentPaneView, modelID string) string {
+	return a.agentDraftUnsupportedModalityForEngine(localServerID, agentsvc.EngineCodex, pv, modelID)
+}
+
+func (a *app) agentDraftUnsupportedModalityForEngine(serverID, engine string, pv *agentPaneView, modelID string) string {
 	if a == nil || pv == nil {
 		return ""
 	}
-	modalities := a.agentModelModalities(modelID)
+	modalities := a.modelModalitiesForEngine(serverID, engine, modelID)
 	if len(modalities) == 0 {
 		return ""
 	}
@@ -881,8 +885,16 @@ func (a *app) agentDraftUnsupportedModality(pv *agentPaneView, modelID string) s
 }
 
 func (a *app) agentFindBestModelWithModality(currentModelID, modality string) (agentsvc.ModelOption, bool) {
+	return a.agentFindBestModelWithModalityForEngine(localServerID, agentsvc.EngineCodex, currentModelID, modality)
+}
+
+func (a *app) agentFindBestModelWithModalityForEngine(serverID, engine, currentModelID, modality string) (agentsvc.ModelOption, bool) {
 	_ = currentModelID
-	if a == nil || len(a.agent.daemon.Models) == 0 {
+	if a == nil {
+		return agentsvc.ModelOption{}, false
+	}
+	models := a.modelsForEngine(serverID, engine)
+	if len(models) == 0 {
 		return agentsvc.ModelOption{}, false
 	}
 	target := strings.ToLower(strings.TrimSpace(modality))
@@ -890,14 +902,14 @@ func (a *app) agentFindBestModelWithModality(currentModelID, modality string) (a
 		return agentsvc.ModelOption{}, false
 	}
 
-	for _, m := range a.agent.daemon.Models {
+	for _, m := range models {
 		if m.IsDefault && agentSliceHasModality(m.InputModalities, target) {
 			return m, true
 		}
 	}
 
 	hasAnyExplicit := false
-	for _, m := range a.agent.daemon.Models {
+	for _, m := range models {
 		if len(m.InputModalities) > 0 {
 			hasAnyExplicit = true
 			if agentSliceHasModality(m.InputModalities, target) {
@@ -907,12 +919,12 @@ func (a *app) agentFindBestModelWithModality(currentModelID, modality string) (a
 	}
 
 	if !hasAnyExplicit {
-		for _, m := range a.agent.daemon.Models {
+		for _, m := range models {
 			if m.IsDefault {
 				return m, true
 			}
 		}
-		return a.agent.daemon.Models[0], true
+		return models[0], true
 	}
 	return agentsvc.ModelOption{}, false
 }

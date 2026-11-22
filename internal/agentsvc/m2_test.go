@@ -963,6 +963,7 @@ func TestM2SteerTurnAndFlushAndFallback(t *testing.T) {
 
 func TestM2SearchFilesListSkillsCompactAndTokenUsage(t *testing.T) {
 	tmp := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(tmp, "claude-config"))
 	repoDir := filepath.Join(tmp, "repo")
 	_ = os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755)
 	_ = os.MkdirAll(filepath.Join(repoDir, "node_modules"), 0o755)

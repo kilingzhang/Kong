@@ -40,16 +40,20 @@ type agentSidebarTones struct {
 }
 
 func (a *app) agentSidebarTextTones(t *ui.Theme, p uiPalette) agentSidebarTones {
-	sectionAlpha := float32(0.60)
+	sectionAlpha := float32(0.50)
+	recedeAlpha := float32(0.66)
+	metaAlpha := float32(0.48)
 	if t.Dark {
-		sectionAlpha = 0.64
+		sectionAlpha = 0.54
+		recedeAlpha = 0.73
+		metaAlpha = 0.50
 	}
 	return agentSidebarTones{
 		TitleActive: p.Text,
 		TitleFailed: p.Text.Alpha(0.95),
-		TitleRecede: p.Text.Alpha(0.75),
+		TitleRecede: p.Text.Alpha(recedeAlpha),
 		Section:     p.Text.Alpha(sectionAlpha),
-		Meta:        p.Text.Alpha(0.56),
+		Meta:        p.Text.Alpha(metaAlpha),
 	}
 }
 
@@ -209,12 +213,10 @@ var (
 		)),
 	}
 	agentPinIcon = iconRef{
-		symbol: "pin",
-		weight: sfsymbols.Medium,
 		svg: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M6.2 2.4h3.6l-.55 3.6 1.95 2v1H4.8v-1l1.95-2L6.2 2.4z"/>` +
-				`<path d="M8 9v4.6"/>` +
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M5.75 2.75h4.5l-.6 3.55 1.85 1.85v1.1H4.5v-1.1l1.85-1.85-.6-3.55z"/>` +
+				`<path d="M8 9.25v4"/>` +
 				`</svg>`,
 		)),
 	}
@@ -229,12 +231,10 @@ var (
 		)),
 	}
 	agentPinSlashIcon = iconRef{
-		symbol: "pin.slash",
-		weight: sfsymbols.Medium,
 		svg: ui.MustParseSVG([]byte(
-			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
-				`<path d="M6.2 2.4h3.6l-.55 3.6 1.7 1.75"/>` +
-				`<path d="M4.8 9h4.6M8 9v4.6M2.4 2.4l11.2 11.2"/>` +
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M5.75 2.75h4.5l-.6 3.55 1.6 1.6"/>` +
+				`<path d="M4.5 9.25h4.6M8 9.25v4M2.75 2.75l10.5 10.5"/>` +
 				`</svg>`,
 		)),
 	}
@@ -273,6 +273,16 @@ var (
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
 				`<circle cx="8" cy="8" r="5.6"/>` +
 				`<path d="M5.6 8.2l1.6 1.7 3.3-3.5"/>` +
+				`</svg>`,
+		)),
+	}
+	agentOlderClockIcon = iconRef{
+		symbol: "clock",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<circle cx="8" cy="8" r="5.6"/>` +
+				`<path d="M8 4.8v3.3l2.2 1.4"/>` +
 				`</svg>`,
 		)),
 	}
@@ -453,7 +463,7 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 	a.agent.hoveredSessionID = ""
 	a.agent.hoveredProjectID = ""
 
-	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Padding(topPadding, 8, 6, 8).Gap(6).Children(func() {
+	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Padding(topPadding, 8, 6, 8).Gap(2).Children(func() {
 		a.renderAgentSidebarHeader(c, t, p, m, tx)
 
 		if !a.hasRemoteHosts() && len(a.agentUserProjects()) == 0 {
@@ -471,6 +481,7 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 		}
 
 		working, pinned, recents, settled, _ := a.agentSidebarShelfBuckets()
+		recents, older := a.splitSidebarRecentsByAge(c.Now(), recents)
 		recents = a.keepActiveSidebarRecent(activeSessionID, recents)
 		list := agentSidebarScroll(c, "sidebar-projects-scroll", &a.agent.sidebarListScroll)
 		previews := agentSidebarPreviewRequests{}
@@ -478,18 +489,27 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 			a.triggerSidebarPullRefresh()
 		}
 		viewportH := list.LayoutBounds().H
+		listPadBottom := float32(0)
+		if usesTouchControls(c) {
+			listPadBottom = 8
+		}
 		list.Children(func() {
-			ui.Column(c.Key("sidebar-session-lists")).MinHeight(viewportH).MinWidth(0).Gap(6).Shrink(0).Children(func() {
+			ui.Column(c.Key("sidebar-session-lists")).MinHeight(viewportH).MinWidth(0).Padding(0, 0, listPadBottom, 0).Gap(1).Shrink(0).Children(func() {
 				if len(pinned) > 0 {
-						a.renderAgentPinnedShelf(c, t, p, sideTones, m, tx, pinned, activeSessionID, &previews)
+					a.renderAgentPinnedShelf(c, t, p, sideTones, m, tx, pinned, activeSessionID, &previews)
 				}
-					a.renderAgentRecentsShelf(c, t, p, sideTones, m, tx, activeSessionID, recents, len(pinned)+len(working)+len(settled) == 0, &previews)
+				a.renderAgentRecentsShelf(c, t, p, sideTones, m, tx, activeSessionID, recents, len(pinned)+len(working)+len(older)+len(settled) == 0, &previews)
 				ui.Spacer(c)
 				if len(working) > 0 {
-						a.renderAgentWorkingDrawer(c, t, p, sideTones, m, tx, working, activeSessionID, &previews)
+					a.renderAgentWorkingDrawer(c, t, p, sideTones, m, tx, working, activeSessionID, &previews)
+				}
+				if len(older) > 0 {
+					a.renderAgentOlderDrawer(c, t, p, sideTones, m, tx, older, activeSessionID, &previews)
+				} else {
+					a.agent.olderExpanded = false
 				}
 				if len(settled) > 0 || a.agent.settledExpanded {
-						a.renderAgentSettledDrawer(c, t, p, sideTones, m, tx, settled, activeSessionID, &previews)
+					a.renderAgentSettledDrawer(c, t, p, sideTones, m, tx, settled, activeSessionID, &previews)
 				}
 			})
 		})
@@ -499,7 +519,12 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 }
 
 func agentSidebarScroll(c *ui.Context, key string, scroll *ui.ScrollState) ui.Element {
-	list := ui.Scroll(c.Key(key)).Grow(1).MinHeight(0).MinWidth(0).Scrollbars(false).TrackScroll(scroll)
+	list := ui.Scroll(c.Key(key)).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(scroll)
+	if usesTouchControls(c) {
+		list.ScrollbarAxes(false, true)
+	} else {
+		list.Scrollbars(false)
+	}
 	if h := list.LayoutBounds().H; h > 0 && scroll.MaxY-scroll.Y > 1 {
 		fadeHeight := min(12, h/3, scroll.MaxY-scroll.Y)
 		opaque := ui.RGB(0, 0, 0)
@@ -536,7 +561,7 @@ func (a *app) renderAgentPinnedShelf(
 	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
 	pinned []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
 ) {
-	ui.Column(c.Key("sidebar-pinned-section")).Gap(3).MinWidth(0).Shrink(0).Children(func() {
+	ui.Column(c.Key("sidebar-pinned-section")).Gap(2).MinWidth(0).Shrink(0).Children(func() {
 		a.renderAgentShelfHeader(c, sideTones, m, "sidebar-pinned-hdr", tx.SidebarPinnedShelf())
 		for _, sess := range pinned {
 			a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "pin-sess-", false, -1, previews)
@@ -549,7 +574,7 @@ func (a *app) renderAgentRecentsShelf(
 	activeSessionID string, recents []agentsvc.Session, showEmptyHint bool, previews *agentSidebarPreviewRequests,
 ) {
 	if len(recents) > 0 {
-		ui.Column(c.Key("sidebar-recents-section")).Gap(3).MinWidth(0).Shrink(0).Children(func() {
+		ui.Column(c.Key("sidebar-recents-section")).Gap(2).MinWidth(0).Shrink(0).Children(func() {
 			a.renderAgentShelfHeader(c, sideTones, m, "sidebar-recents-hdr", tx.SidebarRecentsShelf())
 			for i, sess := range recents {
 				a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "sess-", false, i, previews)
@@ -562,15 +587,57 @@ func (a *app) renderAgentRecentsShelf(
 	}
 }
 
+func (a *app) splitSidebarRecentsByAge(now time.Time, recents []agentsvc.Session) (recent, older []agentsvc.Session) {
+	for _, sess := range recents {
+		tsMs := max(sess.UpdatedAt, sess.CreatedAt)
+		if tsMs > 0 && a.sidebarSessionPendingCount(sess) == 0 && now.Sub(time.UnixMilli(tsMs)) >= 24*time.Hour {
+			older = append(older, sess)
+			continue
+		}
+		recent = append(recent, sess)
+	}
+	return recent, older
+}
+
+func (a *app) renderAgentOlderDrawer(
+	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
+	older []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
+) {
+	const rowGap = 2
+	group := a.agentSidebarDrawer(c, p, "sidebar-older-drawer")
+	prog := a.agentProgress(group, "older-open", a.agent.olderExpanded, c)
+	group.Children(func() {
+		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-older-hdr", tx.SidebarOlderShelf(), len(older), prog, func() {
+			a.agent.olderExpanded = !a.agent.olderExpanded
+		})
+		if a.agent.olderExpanded || prog > 0.005 {
+			clip := ui.Column(c.Key("sidebar-older-rows")).MinWidth(0).Shrink(0)
+			var content ui.Element
+			clip.Children(func() {
+				content = ui.Column(c.Key("sidebar-older-content")).FillWidth().MinWidth(0).Gap(rowGap).Shrink(0)
+				content.Children(func() {
+					for _, sess := range older {
+						a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "older-sess-", false, -1, previews)
+					}
+				})
+			})
+			if prog < 0.999 {
+				contentH := max(content.LayoutBounds().H, float32(len(older))*(agentSessionCardHeight(m)+rowGap)-rowGap)
+				clip.Height(max(0, contentH*prog)).ClipY().Opacity(max(0, prog)).IgnoreInput(!a.agent.olderExpanded)
+			}
+		}
+	})
+}
+
 func (a *app) renderAgentWorkingDrawer(
 	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages,
 	working []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests,
 ) {
-	const rowGap = 3
+	const rowGap = 2
 	group := a.agentSidebarDrawer(c, p, "sidebar-working-section")
 	prog := a.agentProgress(group, "work-open", a.agent.workingExpanded, c)
 	group.Children(func() {
-		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-working-hdr", tx.SidebarWorkingShelf(), len(working), agentBoltOutlineIcon, prog, func() {
+		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-working-hdr", tx.SidebarWorkingShelf(), len(working), prog, func() {
 			a.agent.workingExpanded = !a.agent.workingExpanded
 		})
 		if a.agent.workingExpanded || prog > 0.005 {
@@ -621,6 +688,10 @@ func sidebarPriority(sess agentsvc.Session, pending int) sidebarSessionPriority 
 	}
 }
 
+func agentSessionHasActiveWork(sess agentsvc.Session) bool {
+	return sess.Status == "running" || sess.BackgroundTaskCount > 0
+}
+
 func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []agentsvc.Session, anyRunning bool) {
 	for _, sess := range a.agent.index.Sessions {
 		if sess.IsHiddenChild() {
@@ -632,7 +703,7 @@ func (a *app) agentSidebarShelfBuckets() (working, pinned, recents, settled []ag
 		if !a.agentIsSessionInScope(sess) {
 			continue
 		}
-		running := sess.Status == "running"
+		running := agentSessionHasActiveWork(sess)
 		anyRunning = anyRunning || running
 		switch {
 		case sess.PinnedAt != nil:
@@ -732,21 +803,22 @@ func renderAgentDisclosureChevron(c *ui.Context, width, scale, degrees float32, 
 
 func (a *app) renderAgentDrawerHeader(
 	c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics,
-	key, label string, count int, icon iconRef, prog float32, onToggle func(),
+	key, label string, count int, prog float32, onToggle func(),
 ) {
-	surf := a.agentSurfaces(t, p)
-	hdr := ui.ButtonBase(c.Key(key)).FillWidth().Height(agentSidebarRowHeight).Radius(7).Padding(0, 10, 0, 8).Gap(6).
+	hdr := ui.ButtonBase(c.Key(key)).FillWidth().Height(agentSidebarRowHeight).Radius(6).Padding(0, 8, 0, 8).Gap(4).
 		AlignItems(ui.Center).Justify(ui.Start).Label(label)
-	if hdr.Pressed() {
-		hdr.Background(p.Pressed)
-	} else if hdr.Hovered() {
-		hdr.Background(surf.RowHover)
+	tone := sideTones.Section
+	countTone := sideTones.Meta
+	chevronTone := sideTones.Meta
+	if hdr.Hovered() || hdr.Pressed() {
+		tone = p.Text
+		countTone = sideTones.Section
+		chevronTone = sideTones.Section
 	}
 	hdr.Children(func() {
-		renderAgentDisclosureChevron(c, 10, 0.75, prog*90, sideTones.Meta)
-		icon.standardView(c, sideTones.Section).Shrink(0)
-		ui.Text(c, label).FontSize(max(12, m.FontSize-1)).FontWeight(500).TextColor(sideTones.Section).Grow(1).MinWidth(0).SingleLine()
-		ui.Text(c, strconv.Itoa(count)).FontSize(max(12, m.FontSize-1)).FontWeight(400).FontFeatures("tnum").TextColor(sideTones.Section).SingleLine().Shrink(0)
+		ui.Text(c, label).FontSize(max(11, m.FontSize-1.5)).FontWeight(500).TextColor(tone).Grow(1).MinWidth(0).SingleLine()
+		ui.Text(c, strconv.Itoa(count)).FontSize(max(11, m.FontSize-1.5)).FontWeight(400).FontFeatures("tnum").TextColor(countTone).SingleLine().Shrink(0)
+		renderAgentDisclosureChevron(c, 16, 0.78, prog*90, chevronTone)
 	})
 	if onToggle != nil {
 		hdr.OnClick(onToggle)
@@ -754,29 +826,25 @@ func (a *app) renderAgentDrawerHeader(
 }
 
 func (a *app) renderAgentShelfHeader(c *ui.Context, sideTones agentSidebarTones, m UIMetrics, key, label string) {
-	ui.Row(c.Key(key)).Height(agentSidebarRowHeight).Padding(0, 8).Gap(5).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(max(12, m.FontSize-1)).FontWeight(500).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
+	ui.Row(c.Key(key)).Height(20).Padding(0, 8).Gap(5).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).FontSize(max(11, m.FontSize-2)).FontWeight(500).TextColor(sideTones.Section).SingleLine().Grow(1).MinWidth(0)
 	})
 }
 
 func (a *app) agentSidebarDrawer(c *ui.Context, p uiPalette, key string) ui.Element {
-	border := p.Border
-	if a.material == 0 {
-		border = p.Text.Alpha(0.12)
-	}
-	return ui.Column(c.Key(key)).MinWidth(0).Shrink(0).Padding(4, 0, 4, 0).BorderWidth(0.5, 0, 0, 0).BorderColor(border).Gap(3)
+	return ui.Column(c.Key(key)).MinWidth(0).Shrink(0).Padding(3, 0, 1, 0).Gap(1)
 }
 
 func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, sideTones agentSidebarTones, m UIMetrics, tx locales.Messages, settled []agentsvc.Session, activeSessionID string, previews *agentSidebarPreviewRequests) {
 	group := a.agentSidebarDrawer(c, p, "sidebar-settled-drawer")
 	prog := a.agentProgress(group, "settled-open", a.agent.settledExpanded, c)
 	group.Children(func() {
-		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-settled-hdr", tx.SidebarSettledShelf(), len(settled), agentSettleCheckIcon, prog, func() {
+		a.renderAgentDrawerHeader(c, t, p, sideTones, m, "sidebar-settled-hdr", tx.SidebarSettledShelf(), len(settled), prog, func() {
 			a.agent.settledExpanded = !a.agent.settledExpanded
 		})
 
 		if a.agent.settledExpanded || prog > 0.005 {
-			const rowGap = 2
+			const rowGap = 1
 			clip := ui.Column(c.Key("sidebar-settled-rows")).MinWidth(0).Shrink(0)
 			var content ui.Element
 			clip.Children(func() {
@@ -801,13 +869,9 @@ func (a *app) renderAgentSettledDrawer(c *ui.Context, t *ui.Theme, p uiPalette, 
 }
 
 func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages) {
-	border := p.Border
 	buttonSize := workspaceControlSize(c, 32)
-	if a.material == 0 {
-		border = p.Text.Alpha(0.12)
-	}
 	ui.Row(c.Key("sidebar-footer")).Height(buttonSize+10).Shrink(0).Padding(5, 0, 5, 0).
-		BorderWidth(0.5, 0, 0, 0).BorderColor(border).AlignItems(ui.Center).Children(func() {
+		AlignItems(ui.Center).Children(func() {
 		leftRow := ui.Row(c.Key("sidebar-footer-left")).Grow(1).AlignItems(ui.Center)
 		leftRow.Children(func() {
 			appBtn := ui.ButtonBase(c.Key("sidebar-theme-toggle")).Size(buttonSize, buttonSize).Radius(8).Center().
@@ -853,27 +917,6 @@ func (a *app) renderAgentSidebarFooter(c *ui.Context, t *ui.Theme, p uiPalette, 
 			})
 			if a.isDesktopPlatform() {
 				a.drainCreationMain()
-				selfBtn := ui.ButtonBase(c.Key("sidebar-creation-btn")).Size(buttonSize, buttonSize).Radius(8).Center().
-					Label(tx.CreationSidebarAction()).Tooltip(tx.CreationSidebarTooltip())
-				if selfBtn.Pressed() || a.creation.opening {
-					selfBtn.Background(p.Pressed)
-				} else if selfBtn.Hovered() {
-					selfBtn.Background(p.Hover)
-				}
-				selfBtn.Children(func() {
-					creationIcon.standardView(c, a.sidebarChromeIconTone(t, p, selfBtn.Hovered() || selfBtn.Pressed() || a.creation.opening))
-				})
-				selfBtn.OnClick(func() {
-					a.openCreationSession(false)
-				})
-				selfBtn.ContextMenu(func(menu *ui.Menu) {
-					if menu.Item(tx.SidebarNewChat()).Chosen() {
-						a.openCreationSession(true)
-					}
-					if menu.Item(tx.CreationSubpageWorkshop()).Chosen() {
-						a.openCreativeWorkshop()
-					}
-				})
 			}
 
 			cfgBtn := ui.ButtonBase(c.Key("sidebar-settings-btn")).Size(buttonSize, buttonSize).Radius(8).Center().
@@ -982,11 +1025,11 @@ func projectBadgeColors(dark bool, p uiPalette, name string) (bg, fg ui.Color) {
 	}
 	seed := seeds[int(h%uint32(len(seeds)))]
 	if dark {
-		bg = p.Canvas.Mix(seed, 0.22)
-		fg = seed.Mix(ui.Hex("#ffffff"), 0.24)
+		bg = p.Canvas.Mix(seed, 0.20)
+		fg = seed.Mix(ui.Hex("#ffffff"), 0.28)
 	} else {
-		bg = p.Canvas.Mix(seed, 0.15)
-		fg = seed.Mix(pick(p.Text, def.Text), 0.30)
+		bg = p.Canvas.Mix(seed, 0.14)
+		fg = seed.Mix(pick(p.Text, def.Text), 0.14)
 	}
 	bg.A = 255
 	fg.A = 255
@@ -1004,9 +1047,43 @@ func renderProjectMonogram(c *ui.Context, dark bool, p uiPalette, name string, s
 	})
 }
 
+func renderMutedProjectMonogram(c *ui.Context, p uiPalette, name string, size, radius, fontSize float32) {
+	bg := p.Text.Alpha(0.06)
+	fg := p.Text.Alpha(0.42)
+	ui.Box(c).Size(size, size).Radius(radius).Center().Shrink(0).Background(bg).Children(func() {
+		ui.Text(c, projectMonogram(name)).FontSize(fontSize).FontWeight(600).TextColor(fg).SingleLine()
+	})
+}
+
+func sidebarEngineBrandColor(engine string, dark bool, fallback ui.Color, emphasized, compactRest bool) ui.Color {
+	if compactRest {
+		return fallback
+	}
+	alpha := float32(0.72)
+	if dark {
+		alpha = 0.80
+	}
+	if emphasized {
+		alpha = 0.92
+	}
+	switch normalizeFavoriteAgentID(engine) {
+	case "claudecode", "claude":
+		return ui.Hex("#d97757").Alpha(alpha)
+	case agentsvc.EngineAntigravity:
+		return ui.Hex("#5b87bf").Alpha(alpha)
+	case "gemini", "geminicli":
+		return ui.Hex("#4c8bf5").Alpha(alpha)
+	default:
+		if emphasized {
+			return fallback.Alpha(0.88)
+		}
+		return fallback
+	}
+}
+
 func (a *app) agentAnySessionRunning() bool {
 	for _, s := range a.agent.index.Sessions {
-		if s.Status == "running" {
+		if agentSessionHasActiveWork(s) {
 			return true
 		}
 	}
@@ -1015,12 +1092,11 @@ func (a *app) agentAnySessionRunning() bool {
 
 // codexSidebarHeaderHeight is the height of the single-row sidebar toolbar
 // (search field and right-hand action icon buttons).
-const agentSidebarHeaderHeight float32 = 32
+const agentSidebarHeaderHeight float32 = 30
 
-// codexSidebarRowHeight is the shared height for single-line sidebar rows:
-// host group headers, idle project rows, shelf headers, and drawer headers.
-// Two-line session cards size themselves from their content instead.
-const agentSidebarRowHeight float32 = 36
+// codexSidebarRowHeight is the shared height for single-line sidebar drawer headers.
+// Two-line session cards size themselves via agentSessionCardHeight.
+const agentSidebarRowHeight float32 = 26
 
 func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages) {
 	searchH := workspaceControlSize(c, agentSidebarHeaderHeight)
@@ -1045,13 +1121,13 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 
 	headerRow := ui.Row(c.Key("sidebar-header")).
 		Bind(&a.agent.sidebarHeaderHandle).
-		FillWidth().Shrink(0).Padding(4, 2, 2, 2).Gap(4).
+		FillWidth().Shrink(0).Padding(0, 2, 0, 2).Gap(4).
 		AlignItems(ui.Center).MinWidth(0)
 	headerRow.Children(func() {
 		searchFocused := a.agent.searchHandle.Focused(c)
 		searchBox := ui.Row(c.Key("sidebar-search-box")).
-			Grow(1).MinWidth(0).Height(searchH).Radius(7).
-			Padding(0, 8).Gap(6).AlignItems(ui.Center)
+			Grow(1).MinWidth(0).Height(searchH).Radius(6).
+			Padding(0, 7).Gap(6).AlignItems(ui.Center)
 		searchHovered := searchBox.Hovered()
 		if searchFocused {
 			focusBg := surf.RowHover
@@ -1062,18 +1138,21 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 					focusBg = p.SurfaceRaised
 				}
 			}
-			searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.75))
+			searchBox.Background(focusBg).Border(1, p.Accent.Alpha(0.55))
 		} else if searchHovered || usesTouchControls(c) {
 			searchBox.Background(surf.RowHover)
 		}
 		searchBox.Children(func() {
-			iconTone := a.sidebarChromeIconTone(t, p, searchFocused || searchHovered)
+			iconTone := sideTones.Meta
+			if searchFocused || searchHovered {
+				iconTone = p.Text
+			}
 			agentSearchIcon.standardView(c, iconTone).Shrink(0)
 			in := ui.TextInputBase(c.Key("sidebar-search-in"), &a.agent.searchQuery).
 				Bind(&a.agent.searchHandle).
 				Grow(1).FillHeight().MinWidth(0).
 				FontSize(m.FontSize+1).FontWeight(500).
-				TextColor(p.Text).PlaceholderColor(sideTones.Section).
+				TextColor(p.Text).PlaceholderColor(sideTones.Meta).
 				Placeholder(tx.SidebarSearchPlaceholder()).
 				Label(tx.SidebarSearchLabel())
 			if a.agent.searchPendingFocus {
@@ -1247,7 +1326,7 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 							if !ok || !conn.connected {
 								continue
 							}
-							if menu.Item(tx.RemoteOpenFolderOnHost(hostRec.Label)).Chosen() {
+							if menu.Item(tx.RemoteOpenFolderOnHost(displayHostLabel(hostRec.Label))).Chosen() {
 								a.agent.projectFilterOpen = false
 								a.openRemoteProjectPicker(hostRec.ID, "")
 							}
@@ -1256,26 +1335,28 @@ func (a *app) renderAgentSidebarHeader(c *ui.Context, t *ui.Theme, p uiPalette, 
 				}
 			}
 
-			newTip := tx.AgentNewSession()
-			sc := a.shortcutDisplayFor("session.new")
-			if usesTouchControls(c) {
-				sc = ""
+			if !a.useTouchUI(c) {
+				newTip := tx.AgentNewSession()
+				sc := a.shortcutDisplayFor("session.new")
+				if usesTouchControls(c) {
+					sc = ""
+				}
+				if sc != "" {
+					newTip += "  " + sc
+				}
+				newBtn := ui.ButtonBase(c.Key("sidebar-new-session")).
+					Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
+					Label(tx.SidebarNewChat()).Tooltip(newTip)
+				newTone := styleIconBtn(newBtn, false)
+				newBtn.Children(func() {
+					agentSquarePenIcon.standardView(c, newTone)
+				})
+				newBtn.OnClick(func() {
+					a.compactSidebarOpen = false
+					a.agent.projectFilterOpen = false
+					a.triggerShortcutNewSession()
+				})
 			}
-			if sc != "" {
-				newTip += "  " + sc
-			}
-			newBtn := ui.ButtonBase(c.Key("sidebar-new-session")).
-				Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
-				Label(tx.SidebarNewChat()).Tooltip(newTip)
-			newTone := styleIconBtn(newBtn, false)
-			newBtn.Children(func() {
-				agentSquarePenIcon.standardView(c, newTone)
-			})
-			newBtn.OnClick(func() {
-				a.compactSidebarOpen = false
-				a.agent.projectFilterOpen = false
-				a.triggerShortcutNewSession()
-			})
 		})
 	})
 }
@@ -1742,7 +1823,7 @@ func (a *app) renderAgentSidebarSearchResults(c *ui.Context, t *ui.Theme, p uiPa
 	list := agentSidebarScroll(c, "sidebar-search-scroll", &a.agent.sidebarSearchScroll)
 	previews := agentSidebarPreviewRequests{}
 	list.Children(func() {
-		ui.Column(c).Gap(3).MinWidth(0).Children(func() {
+		ui.Column(c).Gap(2).MinWidth(0).Children(func() {
 			for i, sess := range matches {
 				a.renderAgentSessionRow(c, t, p, m, tx, sess, sess.ID == activeSessionID, "search-sess-", i == hlIdx, -1, &previews)
 			}
@@ -1781,18 +1862,18 @@ func sidebarStatusSpritePalette(color ui.Color) uiPalette {
 }
 
 func agentSessionCardHeight(m UIMetrics) float32 {
-	return max(78, m.RowHeight+48)
+	return max(42, m.FontSize*2+16)
 }
 
 func agentSettledRowHeight(c *ui.Context, m UIMetrics) float32 {
-	return workspaceControlSize(c, max(28, m.FontSize+9))
+	return workspaceControlSize(c, max(24, m.FontSize+11))
 }
 
 func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages, sess agentsvc.Session, active bool, keyPrefix string, searchHighlighted bool, recentPosition int, previews *agentSidebarPreviewRequests) {
-	sessRowH, monogramSize, monogramRadius := agentSessionCardHeight(m), float32(16), float32(4)
+	sessRowH, monogramSize, monogramRadius := agentSessionCardHeight(m), float32(14), float32(3.5)
 	compact := keyPrefix == "settled-sess-"
 	if compact {
-		sessRowH, monogramSize, monogramRadius = agentSettledRowHeight(c, m), 16, 4
+		sessRowH, monogramSize, monogramRadius = agentSettledRowHeight(c, m), 14, 3.5
 	}
 	renameSource := a.agent.renamingSessionSource
 	showRename := a.agent.renamingSessionID == sess.ID && (renameSource == "" && keyPrefix == "sess-" || renameSource == keyPrefix)
@@ -1813,9 +1894,9 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			}
 		}
 		ui.Row(c.Key(keyPrefix+"rename-"+sess.ID)).Height(sessRowH).Shrink(0).
-			Padding(0, 4, 0, 10).AlignItems(ui.Center).MinWidth(0).Children(func() {
+			Padding(0, 4, 0, 8).AlignItems(ui.Center).MinWidth(0).Children(func() {
 			in := ui.TextInput(c.Key("rename-in-"+sess.ID), &a.agent.renameDraft).
-				Grow(1).MinWidth(0).Height(sessRowH).FontSize(m.FontSize+1).FontWeight(500).
+				Grow(1).MinWidth(0).Height(sessRowH).FontSize(m.FontSize).FontWeight(500).
 				AutoFocus().
 				Placeholder(tx.AgentRenamePlaceholder()).
 				Label(tx.AgentRenamePlaceholder())
@@ -1844,7 +1925,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 
 	title := agentSessionTitleText(sess.Title)
 	glass := a.material == 0
-	sessRadius := float32(9)
+	sessRadius := float32(6)
 	sideTones := a.agentSidebarTextTones(t, p)
 	statusColors := sidebarSessionStatusColors(t.Dark)
 	pendingCount := a.sidebarSessionPendingCount(sess)
@@ -1907,10 +1988,12 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		a.agent.sidebarHoverCardSince = time.Time{}
 	}
 	singleProjFiltered := hasProj && len(a.agent.projectFilterIDs) == 1 && a.agent.projectFilterIDs[proj.ID]
-	// A running turn keeps its session out of every settle/archive affordance:
-	// those only make sense once the turn has stopped.
-	turnRunning := sess.Status == "running"
-	if turnRunning {
+	// A running turn or finite background task keeps its session out of every
+	// settle/archive affordance: those only make sense once work has stopped.
+	activelyRunning := sess.Status == "running"
+	waitingBackground := !activelyRunning && sess.BackgroundTaskCount > 0
+	turnRunning := activelyRunning || waitingBackground
+	if activelyRunning {
 		c.After(time.Second)
 	}
 	showAction := rowHovered && !turnRunning
@@ -1996,9 +2079,12 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 	})
 
 	hasPin := sess.PinnedAt != nil
-	pinH := min(workspaceControlSize(c, 18), 20)
+	hasFork := sess.Lineage.ForkedFromID != ""
+	titleLineH := max(float32(18), m.FontSize+5)
+	metaLineH := max(float32(15), m.FontSize+2)
+	pinH := min(workspaceControlSize(c, 16), titleLineH)
 	pinW := pinH
-	reopenSize := min(sessRowH, workspaceControlSize(c, 22))
+	reopenSize := min(sessRowH, workspaceControlSize(c, 20))
 	actionLabel := tx.AgentSettleSession()
 	actionIcon := agentSettleCheckIcon
 	if sess.SettledAt != nil {
@@ -2009,9 +2095,10 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		if hostLabel == "" {
 			return
 		}
+		displayHost := displayHostLabel(hostLabel)
 		ui.Row(c).MaxWidthPercent(maxWidthPercent).MinWidth(0).Shrink(0).
 			AlignItems(ui.Center).Tooltip(tx.SidebarMachineScope(hostLabel)).Children(func() {
-			ui.Text(c, hostLabel).FontSize(max(12, m.FontSize-1)).FontWeight(400).
+			ui.Text(c, displayHost).FontSize(max(11, m.FontSize-2)).FontWeight(400).
 				TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0)
 		})
 	}
@@ -2067,42 +2154,91 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			renderProjectMonogram(c, t.Dark, p, projLabel, size, radius, fontSize, false)
 		}
 
+		styleSidebarRowSurface := func(el ui.Element, pressed bool) {
+			if active {
+				if glass {
+					el.LinearGradient(selectionCapsule(t.Dark)).BorderLinearGradient(selectionRim(t.Dark))
+				} else {
+					cardBg := surf.RowSelected
+					cardBorder := p.BorderStrong.Alpha(0.75)
+					if !t.Dark {
+						cardBg = p.SurfaceRaised
+						if cardBg.A == 0 || p.Canvas != ui.Hex("#f6f7fb") {
+							cardBg = p.Canvas.Mix(ui.Hex("#ffffff"), 0.90)
+							cardBg.A = 255
+						}
+						cardBorder = p.Text.Alpha(0.06)
+					} else {
+						cardBg = p.Text.Alpha(0.11)
+						if p.Canvas == ui.Hex("#10131e") {
+							cardBg = ui.Hex("#23293e")
+						}
+						cardBorder = p.Text.Alpha(0.07)
+					}
+					el.Background(cardBg)
+					ui.Box(c).Absolute().Fill().Radius(sessRadius).Border(1, cardBorder).IgnoreInput(true)
+				}
+			} else if pressed {
+				el.Background(p.Pressed)
+			} else if searchHighlighted {
+				el.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.45))
+			} else if rowHovered {
+				hoverBg := surf.RowHover
+				if !t.Dark {
+					if glass {
+						hoverBg = ui.RGBA(255, 255, 255, 0.62)
+					} else {
+						hoverBg = p.SurfaceRaised.Alpha(0.68)
+					}
+				} else if glass {
+					hoverBg = ui.RGBA(255, 255, 255, 0.08)
+				} else {
+					hoverBg = p.Text.Alpha(0.08)
+				}
+				el.Background(hoverBg)
+			}
+		}
+
 		if compact {
-			btn = sessionButton().Height(sessRowH).Radius(sessRadius).Drag(ref)
+			btn = sessionButton().Height(sessRowH).Radius(sessRadius)
+			if !a.useTouchUI(c) {
+				btn.Drag(ref)
+			}
 			content = btn
-			content.FillWidth().Shrink(0).MinWidth(0).Padding(0, reopenSize+7, 0, 9).
-				Gap(8).AlignItems(ui.Center).Justify(ui.Start).Tooltip(projText)
+			content.FillWidth().Shrink(0).MinWidth(0).Padding(0, max(reopenSize+5, 28), 0, 8).
+				Gap(6).AlignItems(ui.Center).Justify(ui.Start).Tooltip(projText)
+			showReopen := rowHovered || btn.Focused() || a.useTouchUI(c)
 			content.Children(func() {
-				monogram(monogramSize, monogramRadius, 8)
-				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
+				if active || rowHovered {
+					monogram(monogramSize, monogramRadius, 7.5)
+				} else {
+					renderMutedProjectMonogram(c, p, projLabel, monogramSize, monogramRadius, 7.5)
+				}
+				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
 					if statusTip != "" {
 						ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5, 5).Radius(1.5).
 							Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
 					}
-					if sess.Lineage.ForkedFromID != "" {
-					agentForkIcon.standardView(c, sideTones.Meta).Shrink(0)
+					ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, title).FontSize(max(12, m.FontSize-0.5)).FontWeight(titleWeight).
+							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(labelColor)
+					})
+					if hasFork {
+						forkTone := sideTones.Section
+						if active || rowHovered {
+							forkTone = sideTones.TitleRecede
+						}
+						ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
+							agentForkIcon.standardView(c, forkTone)
+						})
 					}
-				ui.Text(c, title).FontSize(m.FontSize+1).FontWeight(titleWeight).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(labelColor)
 					renderHostMeta(30)
 				})
 			})
 			if glass {
 				row.Border(selectionRimWidth(t.Dark), ui.Color{})
 			}
-			if active {
-				if glass {
-					row.LinearGradient(selectionCapsule(t.Dark)).BorderLinearGradient(selectionRim(t.Dark))
-				} else {
-					row.Background(surf.RowSelected)
-				}
-			} else if btn.Pressed() {
-				row.Background(p.Pressed)
-			} else if searchHighlighted {
-				row.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.45))
-			} else if rowHovered {
-				row.Background(surf.RowHover)
-			}
+			styleSidebarRowSurface(row, btn.Pressed())
 			reopen := ui.ButtonBase(c.Key(keyPrefix+"reopen-"+sess.ID)).
 				Absolute().Right(4).Top((sessRowH-reopenSize)/2).Size(reopenSize, reopenSize).
 				Radius(5).Center().Label(tx.AgentReopenSession()).Tooltip(tx.AgentReopenSession())
@@ -2111,163 +2247,195 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			} else if reopen.Hovered() {
 				reopen.Background(p.Hover)
 			}
-			if !rowHovered && !btn.Focused() && !reopen.Focused() && !a.useTouchUI(c) {
+			if !showReopen && !reopen.Focused() {
 				reopen.Opacity(0)
+				tsMs := max(sess.UpdatedAt, sess.CreatedAt)
+				if age := formatSidebarRelativeAge(tx, c.Now(), tsMs); age != "" {
+					ui.Row(c).Absolute().Right(8).Top(0).Height(sessRowH).AlignItems(ui.Center).IgnoreInput(true).Children(func() {
+						ui.Text(c, age).FontSize(max(11, m.FontSize-2)).FontWeight(400).FontFeatures("tnum").
+							TextColor(sideTones.Meta).SingleLine()
+					})
+				}
 			}
 			reopen.Children(func() { agentResetIcon.standardView(c, sideTones.Section) })
 			reopen.OnClick(func() { a.agentSetSessionSettled(sess.ID, false) })
 			return
 		}
 
-		btn = sessionButton().Height(sessRowH).Radius(sessRadius).Drag(ref)
+		const rowPadV, rowPadH = float32(4), float32(8)
+		btn = sessionButton().Height(sessRowH).Radius(sessRadius)
+		if !a.useTouchUI(c) {
+			btn.Drag(ref)
+		}
 		content = btn
-		content.Column().FillWidth().Shrink(0).MinWidth(0).Padding(7, 10, 7, 9).
+		content.Column().FillWidth().Shrink(0).MinWidth(0).Padding(rowPadV, rowPadH, rowPadV, rowPadH).
 			Gap(0).AlignItems(ui.Start).Justify(ui.Start)
 		content.Children(func() {
-			topRow := ui.Row(c.Key(keyPrefix + "top-" + sess.ID)).FillWidth().Height(20).
-				AlignItems(ui.Center).Gap(6).MinWidth(0)
-			if showAction {
-				topRow.Padding(0, 70, 0, 0)
-			}
-			topRow.Children(func() {
-				monogram(monogramSize, monogramRadius, 8)
-				if hasPin {
-					ui.Box(c).Size(pinW, pinH).Shrink(0)
-				}
-				ui.Text(c, projText).FontSize(max(12, m.FontSize-1)).FontWeight(400).
-					TextColor(sideTones.Meta).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-
-				renderStatus := func() {
-					if turnRunning {
-						startMs := max(sess.UpdatedAt, sess.CreatedAt)
-						if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
-							startMs = *sess.TurnStartedAt
-						}
-						var elapsed time.Duration
-						if startMs > 0 {
-							elapsed = max(0, c.Now().Sub(time.UnixMilli(startMs)))
-						}
-						goal := sess.Schedulers.Goal
-						if sv := a.agent.sessions[sess.ID]; sv != nil && sv.goal != nil {
-							goal = sv.goal
-						}
-						if goal != nil && agentsvc.NormalizeThreadGoalStatus(goal.Status) == "active" {
-							agentGoalIcon.standardView(c, statusColors.running)
-							ui.Text(c, tx.AgentGoalTitle()).
-								FontSize(max(12, m.FontSize-1)).FontWeight(500).
-								TextColor(statusColors.running).SingleLine().Shrink(0)
-						} else {
-							ui.Text(c, formatSidebarDuration(tx, elapsed)).
-								FontSize(max(12, m.FontSize-1)).FontWeight(500).FontFeatures("tnum").
-								TextColor(statusColors.running).SingleLine().Shrink(0)
-						}
-					} else if statusLabel != "" {
-						age := formatSidebarRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
-						ui.Text(c, statusLabel).
-							FontSize(max(12, m.FontSize-1)).FontWeight(500).TextColor(statusTone).
-							SingleLine().Shrink(0).Tooltip(age)
-					} else {
-						tsMs := max(sess.UpdatedAt, sess.CreatedAt)
-						if age := formatSidebarRelativeAge(tx, c.Now(), tsMs); age != "" {
-							ui.Text(c, age).
-								FontSize(max(12, m.FontSize-1)).FontWeight(400).FontFeatures("tnum").
-								TextColor(sideTones.Meta).SingleLine().Shrink(0)
-						}
+			renderStatus := func() {
+				if activelyRunning {
+					startMs := max(sess.UpdatedAt, sess.CreatedAt)
+					if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
+						startMs = *sess.TurnStartedAt
+					}
+					var elapsed time.Duration
+					if startMs > 0 {
+						elapsed = max(0, c.Now().Sub(time.UnixMilli(startMs)))
+					}
+					goal := sess.Schedulers.Goal
+					if sv := a.agent.sessions[sess.ID]; sv != nil && sv.goal != nil {
+						goal = sv.goal
+					}
+					ui.Text(c, formatSidebarDuration(tx, elapsed)).
+						FontSize(max(11, m.FontSize-2)).FontWeight(500).FontFeatures("tnum").
+						TextColor(statusColors.running).SingleLine().Shrink(0)
+					if goal != nil && agentsvc.NormalizeThreadGoalStatus(goal.Status) == "active" {
+						agentGoalIcon.standardView(c, statusColors.running).
+							Label(tx.AgentGoalTitle()).Tooltip(tx.AgentGoalTitle()).Shrink(0)
+					}
+					ui.Box(c).Size(pinW, pinH).Center().Shrink(0).Children(func() {
+						renderPixelOrbitSpinner(c, 11, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
+					})
+				} else if waitingBackground {
+					// Match T3 Code Sidebar.logic.ts: background work awaiting completion renders
+					// a non-pulsing muted Waiting badge (amber when output has stalled).
+					waitColor := sideTones.Meta
+					waitTip := tx.AgentBackgroundTasksRunning(sess.BackgroundTaskCount)
+					if sess.BackgroundTaskStalledSinceMs > 0 {
+						silentFor := max(time.Minute, c.Now().Sub(time.UnixMilli(sess.BackgroundTaskStalledSinceMs)))
+						waitColor = statusColors.pending
+						waitTip = tx.AgentBackgroundTaskStalledTooltip(formatSidebarDuration(tx, silentFor))
+					}
+					ui.Row(c.Key(keyPrefix+"bg-wait-"+sess.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Tooltip(waitTip).Children(func() {
+						ui.Box(c).Size(5, 5).Radius(2.5).Background(waitColor).Shrink(0)
+						ui.Text(c, tx.SidebarWaiting()).
+							FontSize(max(11, m.FontSize-2)).FontWeight(500).
+							TextColor(waitColor).SingleLine().Shrink(0)
+					})
+				} else if statusLabel != "" {
+					age := formatSidebarRelativeAge(tx, c.Now(), max(sess.UpdatedAt, sess.CreatedAt))
+					ui.Text(c, statusLabel).
+						FontSize(max(11, m.FontSize-2)).FontWeight(500).TextColor(statusTone).
+						SingleLine().Shrink(0).Tooltip(age)
+				} else {
+					tsMs := max(sess.UpdatedAt, sess.CreatedAt)
+					if age := formatSidebarRelativeAge(tx, c.Now(), tsMs); age != "" {
+						ui.Text(c, age).
+							FontSize(max(11, m.FontSize-2)).FontWeight(400).FontFeatures("tnum").
+							TextColor(sideTones.Meta).SingleLine().Shrink(0)
 					}
 				}
-				statusSlot := ui.Row(c.Key(keyPrefix + "status-slot-" + sess.ID)).Height(20).
+			}
+
+			titleRow := ui.Row(c.Key(keyPrefix+"title-"+sess.ID)).FillWidth().Height(titleLineH).
+				AlignItems(ui.Center).Gap(5).MinWidth(0)
+			if showAction {
+				rightPad := float32(68)
+				if hasPin {
+					rightPad += pinW + 4
+				}
+				titleRow.Padding(0, rightPad, 0, 0)
+			}
+			titleRow.Children(func() {
+				if statusTip != "" {
+					ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5, 5).Radius(1.5).
+						Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
+				}
+				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
+					lbl := ui.Text(c, title).FontSize(m.FontSize).FontWeight(titleWeight).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0).TextColor(labelColor)
+					if sess.TitlePending {
+						lbl.Opacity(0.55)
+					}
+				})
+				statusSlot := ui.Row(c.Key(keyPrefix + "status-slot-" + sess.ID)).Height(titleLineH).
 					Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(4)
 				statusSlot.Children(func() {
 					if showAction {
 						return
 					}
 					status := ui.Row(c.Key(keyPrefix + "status-" + sess.ID)).Shrink(0).
-						AlignItems(ui.Center).Gap(3).Justify(ui.End)
+						AlignItems(ui.Center).Gap(4).Justify(ui.End)
 					status.Children(renderStatus)
+					if hasFork {
+						forkTone := sideTones.Section
+						if active || rowHovered {
+							forkTone = sideTones.TitleRecede
+						}
+						ui.Box(c.Key(keyPrefix+"fork-"+sess.ID)).Size(pinW, pinH).Center().Shrink(0).Children(func() {
+							agentForkIcon.standardView(c, forkTone)
+						})
+					}
+					if hasPin {
+						ui.Box(c).Size(pinW, pinH).Shrink(0)
+					}
 				})
 			})
 
-			titleRow := ui.Row(c.Key(keyPrefix+"title-"+sess.ID)).FillWidth().Height(20).
-				Margin(2, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
-			titleRow.Children(func() {
-				if statusTip != "" {
-					ui.Box(c.Key(keyPrefix+"unread-"+sess.ID)).Size(5, 5).Radius(1.5).
-						Background(statusTone).Label(statusTip).Tooltip(statusTip).Shrink(0)
-				}
-				if sess.Lineage.ForkedFromID != "" {
-					agentForkIcon.standardView(c, sideTones.Meta).Shrink(0)
-				}
-				lbl := ui.Text(c, title).FontSize(m.FontSize+1).FontWeight(titleWeight).
-					SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(labelColor)
-				if sess.TitlePending {
-					lbl.Opacity(0.55)
-				}
-			})
-
-			meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(16).
-				Margin(2, 0, 0, 0).AlignItems(ui.Center).Gap(5).MinWidth(0)
+			meta := ui.Row(c.Key(keyPrefix+"meta-"+sess.ID)).FillWidth().Height(metaLineH).
+				Margin(1, 0, 0, 0).AlignItems(ui.Center).Gap(4).MinWidth(0)
 			meta.Children(func() {
-				if branch != "" {
-					ui.Text(c, branch).FontSize(max(12, m.FontSize-1)).FontWeight(400).TextColor(sideTones.Meta).
-						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-				} else {
-					ui.Box(c).Grow(1).Height(1)
-				}
+				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(4).Children(func() {
+					monogram(monogramSize, monogramRadius, 7.5)
+					ui.Text(c, projText).FontSize(max(11, m.FontSize-2)).FontWeight(400).
+						TextColor(sideTones.Meta).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					if branch != "" {
+						ui.Text(c, "·").FontSize(max(11, m.FontSize-2)).FontWeight(400).
+							TextColor(sideTones.Meta.Alpha(0.7)).SingleLine().Shrink(0)
+						ui.Text(c, branch).FontSize(max(11, m.FontSize-2)).FontWeight(400).TextColor(sideTones.Meta).
+							SingleLine().Ellipsis("…").Shrink(2).MinWidth(0)
+					}
+				})
 				if pendingCount > 0 {
 					badge := tx.AgentSidebarPendingBadge(pendingCount)
 					ui.Row(c.Key(keyPrefix+"pending-"+sess.ID)).
-						Padding(2, 6.5).Radius(99).Gap(4).AlignItems(ui.Center).Shrink(0).
+						Padding(1, 5).Radius(99).Gap(3).AlignItems(ui.Center).Shrink(0).
 						Background(statusColors.pendingBackground).Border(0.5, statusColors.pending.Alpha(0.26)).
 						Tooltip(badge).Children(func() {
-						renderPixelPendingBeacon(c, 10, t.Dark, sidebarStatusSpritePalette(statusColors.pending))
-						ui.Text(c, badge).FontSize(max(10.5, m.FontSize-2.5)).FontWeight(500).FontFeatures("tnum").
+						renderPixelPendingBeacon(c, 9, t.Dark, sidebarStatusSpritePalette(statusColors.pending))
+						ui.Text(c, badge).FontSize(max(10, m.FontSize-3)).FontWeight(500).FontFeatures("tnum").
 							TextColor(statusColors.pending).SingleLine()
 					})
 				}
 				if hostLabel != "" {
-					ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2).
+					displayHost := displayHostLabel(hostLabel)
+					hostMaxW := float32(128)
+					if pendingCount > 0 {
+						hostMaxW = 76
+					}
+					ui.Row(c).Shrink(0).MaxWidth(hostMaxW).AlignItems(ui.Center).Gap(2).
 						Tooltip(tx.SidebarMachineScope(hostLabel)).Children(func() {
 						sidebarMachineIcon.standardView(c, sideTones.Meta).Shrink(0).
 							Label(tx.SidebarMachineScope(hostLabel))
-						ui.Text(c, hostLabel).FontSize(max(12, m.FontSize-1)).FontWeight(400).
-							TextColor(sideTones.Meta).SingleLine().Shrink(0)
+						ui.Text(c, displayHost).FontSize(max(11, m.FontSize-2)).FontWeight(400).
+							TextColor(sideTones.Meta).SingleLine().Ellipsis("…").MinWidth(0)
 					})
 				}
-				engineBrandIcon(effEngine).standardView(c, sideTones.Meta).Shrink(0).
-					Label(engineLabel).Tooltip(engineLabel)
-				if sess.Status == "running" {
-					renderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
-				}
+				brandCol := sidebarEngineBrandColor(effEngine, t.Dark, sideTones.Meta, active || rowHovered, false)
+				ui.Box(c).Size(pinW, metaLineH).Center().Shrink(0).Children(func() {
+					engineBrandIcon(effEngine).drawView(c, 13.5, brandCol, 0, false).
+						Label(engineLabel).Tooltip(engineLabel)
+				})
 			})
 		})
 		if glass {
 			row.Border(selectionRimWidth(t.Dark), ui.Color{})
 		}
-		if active {
-			if glass {
-				row.LinearGradient(selectionCapsule(t.Dark)).BorderLinearGradient(selectionRim(t.Dark))
-			} else {
-				row.Background(surf.RowSelected)
-			}
-		} else if btn.Pressed() {
-			row.Background(p.Pressed)
-		} else if searchHighlighted {
-			row.Background(surf.RowSelected).Border(1, p.Accent.Alpha(0.45))
-		} else if rowHovered {
-			row.Background(surf.RowHover)
-		}
+		styleSidebarRowSurface(row, btn.Pressed())
 
 		if hasPin {
 			pb := ui.ButtonBase(c.Key(keyPrefix+"pin-"+sess.ID)).
-				Absolute().Left(9+monogramSize+6).Top(7+(20-pinH)/2).Size(pinW, pinH).Radius(4).Center().
+				Absolute().Right(rowPadH).Top(rowPadV+(titleLineH-pinH)/2).Size(pinW, pinH).Radius(4).Center().
 				Label(tx.AgentUnpinSession()).Tooltip(tx.AgentUnpinSession())
 			if pb.Pressed() {
 				pb.Background(p.Pressed)
 			} else if pb.Hovered() {
 				pb.Background(p.Hover)
 			}
-			pinIcon := agentPinFillIcon
-			pinTone := p.Accent
+			pinIcon := agentPinIcon
+			pinTone := sideTones.Section
+			if active || rowHovered {
+				pinTone = sideTones.TitleRecede
+			}
 			if pb.Hovered() || pb.Pressed() {
 				pinIcon = agentPinSlashIcon
 				pinTone = p.Text
@@ -2277,8 +2445,12 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		}
 
 		if showAction {
+			actionRight := rowPadH
+			if hasPin {
+				actionRight += pinW + 4
+			}
 			action := ui.ButtonBase(c.Key(keyPrefix+"settle-"+sess.ID)).
-				Absolute().Right(10).Top(7).Height(20).Padding(0, 4).Radius(5).Gap(4).
+				Absolute().Right(actionRight).Top(rowPadV).Height(titleLineH).Padding(0, 5).Radius(5).Gap(3).
 				AlignItems(ui.Center).Justify(ui.Center).Label(actionLabel)
 			if action.Pressed() {
 				action.Background(p.Pressed)
@@ -2291,7 +2463,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			}
 			action.Children(func() {
 				actionIcon.standardView(c, tone).Shrink(0)
-				ui.Text(c, actionLabel).FontSize(max(12, m.FontSize-1)).FontWeight(400).
+				ui.Text(c, actionLabel).FontSize(max(11, m.FontSize-2)).FontWeight(400).
 					TextColor(tone).SingleLine().Shrink(0)
 			})
 			action.OnClick(func() { a.agentToggleSessionSettled(sess.ID) })
@@ -2486,6 +2658,11 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 						pv.touchFocusTracked = true
 					} else if pv.scroll.Scrolling() {
 						pv.touchFocusAnchorY = pv.scroll.Y
+					} else if pv.pinnedBottom || pv.scroll.MaxY < prevMaxY-0.5 {
+						// Shrinking the composer (e.g. deleting draft lines or collapsing
+						// the queue deck) reduces scroll.MaxY and clamps scroll.Y downward.
+						// Re-anchor instead of treating that layout clamp as a scroll-up blur.
+						pv.touchFocusAnchorY = pv.scroll.Y
 					} else if pv.scroll.Y > pv.touchFocusAnchorY {
 						pv.touchFocusAnchorY = pv.scroll.Y
 					} else if pv.scroll.Y < pv.touchFocusAnchorY-24 {
@@ -2523,12 +2700,24 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					sc.Y = sc.MaxY
 					pv.lastMaxY = sc.MaxY
 					cc.Invalidate()
+				} else if !sc.Active() && sc.Y > sc.MaxY+0.5 {
+					// When the keyboard dismisses or composer shrinks, viewport height grows
+					// and sc.MaxY drops; clamp sc.Y so no empty void lingers below the last turn.
+					sc.Y = max(0, sc.MaxY)
+					pv.lastMaxY = sc.MaxY
+					cc.Invalidate()
 				}
 			})
 			scroll.Children(func() {
 				bottomPad := 24 + pv.composerH
 				if a.viewport.DockedComposer {
-					bottomPad = 20
+					if a.viewport.IsShort() && a.viewport.KeyboardOpen {
+						bottomPad = 6
+					} else if a.viewport.KeyboardOpen {
+						bottomPad = 12
+					} else {
+						bottomPad = 16
+					}
 				}
 				ui.Row(c).FillWidth().Justify(ui.Center).Padding(18, sidePad, bottomPad, sidePad).Children(func() {
 					chatCol := ui.Column(c.Key("chat-col-" + blk.ID)).Grow(1).MaxWidth(colMaxW).MinWidth(0).Gap(14).Selectable()
@@ -2625,6 +2814,10 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 								!sessionChanged
 							estY := float32(18)
 							estYValid := true
+							if pv != nil {
+								pv.turnMinimapY = pv.turnMinimapY[:0]
+								pv.turnMinimapLabels = pv.turnMinimapLabels[:0]
+							}
 							ui.Column(c.Key("chat-turns-" + blk.ID)).FillWidth().MinWidth(0).Gap(26).Children(func() {
 								for turnIdx, turn := range displayTurns {
 									turnGroupKey := agentDisplayTurnKey(turn, turnIdx)
@@ -2633,6 +2826,14 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 										turnGroupKey = turnGroupKey + "-" + strconv.Itoa(count)
 									} else {
 										seenTurnKeys[turnGroupKey] = 1
+									}
+									if pv != nil {
+										turnY := estY
+										if !estYValid {
+											turnY = float32(turnIdx) * 180
+										}
+										pv.turnMinimapY = append(pv.turnMinimapY, turnY)
+										pv.turnMinimapLabels = append(pv.turnMinimapLabels, agentDisplayTurnPreviewLabel(turn))
 									}
 									isLatestTurn := turnIdx == len(displayTurns)-1
 									if canCollapseOffscreen && estYValid && turnIdx >= 2 && turnIdx < len(displayTurns)-2 {
@@ -2650,26 +2851,39 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 									turnCol := ui.Column(c.Key("turn-grp-" + turnGroupKey)).FillWidth().MinWidth(0).Gap(10)
 									turnHovered := !pv.scrollMoving && turnCol.Hovered()
 									turnCol.Children(func() {
-										renderedTurnOmitted := false
+										var seenOmittedTurns map[string]bool
 										for _, seg := range turn {
 											curIdx := segIdx
 											segIdx++
-											if seg.userItem != nil && !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
-												userKey := agentItemKey(seg.userItem)
-												// Sent time, worked time, copy and rollback sit on their own
-												// line under the bubble, right-aligned to its trailing edge.
-												ui.Column(c.Key("user-turn-" + userKey)).FillWidth().MinWidth(0).
-													AlignItems(ui.End).Gap(2).ZIndex(2).PassThrough().Children(func() {
-													a.renderAgentUserBubbleBox(c, tones, p, tx, sv, blk.ID, proj.RootPath, seg.userItem, paneW)
-													if seg.userItem.DetailTruncated {
-														a.renderAgentItemPullStatus(c, t, p, tones, tx, sess.ID, sv, seg.userItem, "user-pull-"+userKey)
+											if seg.userItem != nil {
+												if !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
+													userKey := agentItemKey(seg.userItem)
+													// Sent time, worked time, copy and rollback sit on their own
+													// line under the bubble, right-aligned to its trailing edge.
+													ui.Column(c.Key("user-turn-" + userKey)).FillWidth().MinWidth(0).
+														AlignItems(ui.End).Gap(2).ZIndex(2).PassThrough().Children(func() {
+														a.renderAgentUserBubbleBox(c, tones, p, tx, sv, blk.ID, proj.RootPath, seg.userItem, paneW)
+														if seg.userItem.DetailTruncated {
+															a.renderAgentItemPullStatus(c, t, p, tones, tx, sess.ID, sv, seg.userItem, "user-pull-"+userKey)
+														}
+														a.renderAgentUserMetaRow(c, tones, p, tx, blk.ID, seg.userItem, sv, turnHovered)
+													})
+												} else if seg.turnID != "" && len(sv.turnOmitted) > 0 && !seenOmittedTurns[seg.turnID] {
+													if seenOmittedTurns == nil {
+														seenOmittedTurns = make(map[string]bool, 4)
 													}
-													a.renderAgentUserMetaRow(c, tones, p, tx, blk.ID, seg.userItem, sv, turnHovered)
-												})
+													seenOmittedTurns[seg.turnID] = true
+													if om := sv.turnOmitted[seg.turnID]; om != nil && om.Count > 0 {
+														a.renderAgentTurnOmittedControl(c, sess.ID, seg.turnID, om, sv, tones, p, tx)
+													}
+												}
 												continue
 											}
-											if !renderedTurnOmitted && seg.turnID != "" {
-												renderedTurnOmitted = true
+											if seg.turnID != "" && len(sv.turnOmitted) > 0 && !seenOmittedTurns[seg.turnID] {
+												if seenOmittedTurns == nil {
+													seenOmittedTurns = make(map[string]bool, 4)
+												}
+												seenOmittedTurns[seg.turnID] = true
 												if om := sv.turnOmitted[seg.turnID]; om != nil && om.Count > 0 {
 													a.renderAgentTurnOmittedControl(c, sess.ID, seg.turnID, om, sv, tones, p, tx)
 												}
@@ -2710,7 +2924,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 												a.renderAgentAnsweredUserInputs(c, p, tones, tx, sv, seg.turnID, seenAnswered)
 											})
 										}
-										if !renderedTurnOmitted && len(turn) > 0 && turn[0].turnID != "" {
+										if len(turn) > 0 && turn[0].turnID != "" && len(sv.turnOmitted) > 0 && !seenOmittedTurns[turn[0].turnID] {
 											if om := sv.turnOmitted[turn[0].turnID]; om != nil && om.Count > 0 {
 												a.renderAgentTurnOmittedControl(c, sess.ID, turn[0].turnID, om, sv, tones, p, tx)
 											}
@@ -2734,15 +2948,13 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 						}
 
 						a.renderAgentAnsweredUserInputs(c, p, tones, tx, sv, "", seenAnswered)
-						a.renderAgentInlineUserInput(c, t, p, tones, tx, blk, pv, sv)
 
 						// Session notices belong to the latest turn, so they sit at the
 						// end of the transcript, next to the turn error banner, instead
 						// of at the top where an active reader never sees them.
 						a.renderAgentSessionNoticesBar(c, p, tones, surf, tx, sv, sess)
 						a.renderAgentSideChatWaitingBanner(c, p, tx, blk, sess)
-						a.renderAgentOrchestratorSoftGateBanner(c, p, tones, tx, sv, sess)
-						a.renderAgentSessionGoalLine(c, p, tones, tx, blk.ID, sv, sess)
+						a.renderAgentSessionGoalLine(c, t, p, tones, tx, blk.ID, sv, sess)
 
 						if sv.interrupted && !lastAssistantInterrupted {
 							renderAgentSystemNotice(c, "turn-interrupted-"+sess.ID, tx.AgentTurnInterrupted(), tones)
@@ -2784,15 +2996,33 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 				disableMotion := a.pillMotionDisabled(c)
 				jumpBottom := pv.composerH + 16
 				if a.viewport.DockedComposer {
-					jumpBottom = 14
+					if a.viewport.KeyboardOpen {
+						jumpBottom = 10
+					} else {
+						jumpBottom = 16
+					}
+				}
+				liveStreamPill := pv.streamingActive
+				pillH := jumpSize
+				if liveStreamPill && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
+					pillH = 36
 				}
 				jp := ui.ButtonBase(c.Key("jump-latest-"+blk.ID)).
 					Absolute().LeftPercent(50).Bottom(jumpBottom).ZIndex(10).
-					Size(jumpSize, jumpSize).Radius(jumpSize/2).Center().
+					Center().
 					TranslatePercent(-50, 0).Translate(0, (1-jumpProg)*16).
 					Opacity(jumpProg).IgnoreInput(!showJump).
 					Label(tx.AgentJumpToLatest())
-				a.applyPillSurfaceSolid(jp, c, p, jumpSize/2, jp.Hovered(), jp.Pressed())
+				jp.KeepFocus()
+				if liveStreamPill {
+					jp.Height(pillH).MinWidth(pillH).Padding(0, 13).Radius(pillH / 2).Gap(7)
+				} else {
+					jp.Size(jumpSize, jumpSize).Radius(jumpSize / 2)
+				}
+				a.applyPillSurfaceSolid(jp, c, p, pillH/2, jp.Hovered(), jp.Pressed())
+				if liveStreamPill {
+					jp.Border(0.75, p.Accent.Alpha(mapBoolFloat(t.Dark, 0.45, 0.35)))
+				}
 				var pressScale float32 = 1
 				pressTarget := float32(1)
 				if jp.Pressed() {
@@ -2811,7 +3041,11 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					jp.Scale(scale, scale)
 				}
 				jp.Children(func() {
-					ui.Box(c).Size(16, 16).Center().Rotate(90).Children(func() {
+					if liveStreamPill {
+						renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
+						ui.Text(c, tx.AgentStreamingLivePill()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
+					}
+					ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
 						agentChevronRight.standardView(c, p.Text)
 					})
 				})
@@ -2885,6 +3119,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 			}
 
 			if pv != nil {
+				a.renderAgentTurnMinimap(c, p, tones, tx, blk.ID, pv, colMaxW)
 				if pv.citationPendingReveal != nil {
 					cit := *pv.citationPendingReveal
 					if rect, ok := pv.itemBounds[cit.MessageID]; ok && rect.H > 0 {
@@ -2898,6 +3133,115 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		})
 
 		a.renderAgentComposer(c, t, p, tones, tx, blk, pv, sess, paneW)
+	})
+}
+
+func agentDisplayTurnPreviewLabel(turn []agentTurnSegment) string {
+	for _, seg := range turn {
+		if seg.userItem != nil && !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
+			line := firstSingleLine(seg.userItem.Text)
+			if line == "" {
+				continue
+			}
+			runes := []rune(line)
+			if len(runes) > 42 {
+				return string(runes[:42]) + "…"
+			}
+			return line
+		}
+	}
+	return ""
+}
+
+func (a *app) renderAgentTurnMinimap(c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages, blockID string, pv *agentPaneView, colMaxW float32) {
+	if pv == nil || a.useTouchUI(c) {
+		return
+	}
+	n := len(pv.turnMinimapY)
+	if n < 2 {
+		return
+	}
+	viewW := pv.chatViewportBounds.W
+	if viewW <= 0 || viewW < colMaxW+72 {
+		return
+	}
+	gutterLeft := max(float32(10), (viewW-colMaxW)*0.25-7)
+	viewH := pv.chatViewportBounds.H
+	if viewH <= 0 {
+		viewH = 720
+	}
+
+	probeY := pv.scroll.Y + viewH*0.26
+	activeIdx := 0
+	for i, ty := range pv.turnMinimapY {
+		if ty <= probeY+8 {
+			activeIdx = i
+		} else {
+			break
+		}
+	}
+	if pv.pinnedBottom || (pv.scroll.MaxY > 0 && pv.scroll.Y >= pv.scroll.MaxY-2) {
+		activeIdx = n - 1
+	}
+
+	// Sample evenly if there are many turns so the left-edge dot rail stays calm.
+	const maxDots = 20
+	indices := make([]int, 0, min(n, maxDots))
+	if n <= maxDots {
+		for i := 0; i < n; i++ {
+			indices = append(indices, i)
+		}
+	} else {
+		for k := 0; k < maxDots; k++ {
+			idx := int(math.Round(float64(k) * float64(n-1) / float64(maxDots-1)))
+			if len(indices) == 0 || indices[len(indices)-1] != idx {
+				indices = append(indices, idx)
+			}
+		}
+	}
+
+	disableMotion := a.agentMotionDisabled(c)
+	glideAnim := a.agentScrollGlideAnim()
+	ui.Column(c.Key("turn-minimap-"+blockID)).
+		Absolute().Left(gutterLeft).TopPercent(48).TranslatePercent(0, -50).ZIndex(6).
+		Gap(5).AlignItems(ui.Center).Children(func() {
+		for slot, idx := range indices {
+			isActive := idx == activeIdx
+			if n > maxDots && !isActive && slot < len(indices)-1 {
+				isActive = activeIdx >= idx && activeIdx < indices[slot+1]
+			}
+			tip := ""
+			if idx < len(pv.turnMinimapLabels) {
+				tip = pv.turnMinimapLabels[idx]
+			}
+			if tip == "" {
+				tip = tx.AgentTurnJumpTooltip(idx + 1)
+			}
+			dotBtn := ui.ButtonBase(c.Key("turn-dot-"+blockID+"-"+strconv.Itoa(idx))).
+				Size(14, 10).Center().Radius(5).Label(tip).Tooltip(tip)
+			dotCol := p.Text.Alpha(0.18)
+			dotSize := float32(4.5)
+			if isActive {
+				dotCol = p.Text.Alpha(0.76)
+				dotSize = 5
+			} else if dotBtn.Hovered() || dotBtn.Pressed() {
+				dotCol = p.Text.Alpha(0.48)
+				dotSize = 5
+			}
+			dotBtn.Children(func() {
+				ui.Box(c).Size(dotSize, dotSize).Radius(dotSize / 2).Background(dotCol)
+			})
+			targetY := max(float32(0), pv.turnMinimapY[idx]-18)
+			dotBtn.OnClick(func() {
+				pv.pinnedBottom = false
+				pv.holdScrollFrames = 0
+				if disableMotion {
+					pv.scroll.Y = targetY
+				} else {
+					pv.scroll.ScrollTo(0, targetY, glideAnim)
+				}
+			})
+		}
 	})
 }
 
@@ -2998,6 +3342,13 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 	})
 }
 
+func (a *app) composerMetaControlHeight(c *ui.Context) float32 {
+	if a.viewport.DockedComposer && a.viewport.IsCompact() && a.viewport.KeyboardOpen {
+		return 34
+	}
+	return workspaceControlSize(c, 26)
+}
+
 func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, selected *string, proj agentsvc.Project) ui.Element {
 	projSID, _ := splitServerEntityID(proj.ID)
 	projRemoteFS := proj.ID != "" && !proj.IsCreation() && a.shouldUseRemoteFS(projSID)
@@ -3008,8 +3359,8 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, 
 	}
 	shownText := projLabel
 	maxLabelW := float32(210)
-	metaPadX := float32(7)
-	metaGap := float32(5)
+	metaPadX := float32(4)
+	metaGap := float32(3)
 	if a.viewport.DockedComposer && a.viewport.IsCompact() {
 		shownText = projDisplay
 		maxLabelW = 92
@@ -3019,7 +3370,7 @@ func (a *app) agentBottomProjectSelect(c *ui.Context, t *ui.Theme, p uiPalette, 
 
 	sel := ui.SelectBase(c, selected)
 	b := sel.Trigger
-	b.Height(workspaceControlSize(c, 26)).Padding(0, metaPadX).Radius(6).Gap(metaGap).AlignItems(ui.Center).Shrink(1).MinWidth(workspaceControlSize(c, 0)).
+	b.Height(a.composerMetaControlHeight(c)).Padding(0, metaPadX).Radius(6).Gap(metaGap).AlignItems(ui.Center).Shrink(1).MinWidth(workspaceControlSize(c, 0)).
 		Label(projLabel).Tooltip(displayHomePath(proj.RootPath))
 	if b.Pressed() {
 		b.Background(p.Pressed)
@@ -3115,7 +3466,7 @@ func (a *app) populateAgentProjectPopup(c *ui.Context, sel ui.SelectParts[string
 			if !ok || !conn.connected {
 				continue
 			}
-			rLbl := tx.RemoteOpenFolderOnHost(hostRec.Label)
+			rLbl := tx.RemoteOpenFolderOnHost(displayHostLabel(hostRec.Label))
 			rItem := sel.Item("__add_remote_project__:"+hostRec.ID).Row().AlignItems(ui.Center).Gap(8).
 				Height(26).Padding(0, 10).Radius(5).Label(rLbl)
 			if rItem.Highlighted() {
@@ -3165,7 +3516,7 @@ func (a *app) agentSandboxSelect(c *ui.Context, t *ui.Theme, p uiPalette, tones 
 		sandPadX = 5
 		sandGap = 3
 	}
-	b.Height(workspaceControlSize(c, 26)).Padding(0, sandPadX).Radius(6).Gap(sandGap).AlignItems(ui.Center).Shrink(0).Label(shownLabel)
+	b.Height(a.composerMetaControlHeight(c)).Padding(0, sandPadX).Radius(6).Gap(sandGap).AlignItems(ui.Center).Shrink(0).Label(shownLabel)
 	if b.Pressed() {
 		b.Background(p.Pressed)
 	} else if b.Hovered() {
@@ -3394,9 +3745,9 @@ func (a *app) renderAgentEmptyPane(c *ui.Context, t *ui.Theme, tones agentTones,
 // 1x scale when its edges round to the same pixel.
 func renderAgentSystemNotice(c *ui.Context, key, text string, tones agentTones) {
 	ui.Row(c.Key(key)).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Box(c).Grow(1).Height(1).Shrink(0).Background(tones.CardBorder)
-		ui.Text(c, text).FontSize(11).TextColor(tones.Secondary).SingleLine()
-		ui.Box(c).Grow(1).Height(1).Shrink(0).Background(tones.CardBorder)
+		ui.Box(c).Grow(1).MinWidth(12).Shrink(1).Height(1).Background(tones.CardBorder)
+		ui.Text(c, text).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+		ui.Box(c).Grow(1).MinWidth(12).Shrink(1).Height(1).Background(tones.CardBorder)
 	})
 }
 
@@ -4437,23 +4788,32 @@ func agentLiveTraceSubtitle(tx locales.Messages, projectRoot string, items []*ag
 	return tx.AgentThinkingLive()
 }
 
-// groupCodexDisplayTurns merges segments belonging to one conversation turn
-// (user prompt, trace/tool segments, any mid-turn steer prompt, and answer)
-// into a single visual turn group.
+// groupAgentDisplayTurns merges segments belonging to one user turn (including
+// trace/tool segments, mid-turn steers, out-of-turn wakeup continuations, and
+// internal scheduler handoffs) into a single visual turn group, matching
+// agentRelayTurnChainFor and agentIsMidTurnSteer.
 func groupAgentDisplayTurns(segs []agentTurnSegment) [][]agentTurnSegment {
 	var turns [][]agentTurnSegment
-	curTurnID := ""
+	var seenUserTurnIDs map[string]bool
 	for _, seg := range segs {
-		startsNewTurn := len(turns) == 0 ||
-			(seg.userItem != nil && seg.userItem.Phase != "steer") ||
-			(seg.userItem == nil && seg.compactionItem == nil && curTurnID != "" && seg.turnID != "" && seg.turnID != curTurnID)
+		startsNewTurn := len(turns) == 0
+		if !startsNewTurn && seg.userItem != nil && !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
+			if seg.userItem.Phase != "steer" {
+				startsNewTurn = true
+			} else if seg.turnID != "" && !seenUserTurnIDs[seg.turnID] {
+				// A steer that fell back to starting its own TurnID owns a new turn.
+				startsNewTurn = true
+			}
+		}
+		if seg.userItem != nil && seg.turnID != "" && !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
+			if seenUserTurnIDs == nil {
+				seenUserTurnIDs = make(map[string]bool, 8)
+			}
+			seenUserTurnIDs[seg.turnID] = true
+		}
 		if startsNewTurn {
 			turns = append(turns, []agentTurnSegment{seg})
-			curTurnID = seg.turnID
 			continue
-		}
-		if curTurnID == "" && seg.turnID != "" {
-			curTurnID = seg.turnID
 		}
 		last := len(turns) - 1
 		turns[last] = append(turns[last], seg)
@@ -4461,13 +4821,24 @@ func groupAgentDisplayTurns(segs []agentTurnSegment) [][]agentTurnSegment {
 	return turns
 }
 
-// codexTerminalAnswerKey returns the last assistant answer in a visual turn.
+// agentTerminalAnswerKey returns the last assistant answer in a visual turn.
 // A turn may contain several final-answer items when the agent continues after
-// a milestone; only that terminal item owns the turn-level footer.
+// a milestone; only that terminal item owns the turn-level footer. While a
+// trailing continuation or post-answer trace segment is still actively running,
+// suppress the earlier answer's footer so "Ended …" does not flash mid-turn.
 func agentTerminalAnswerKey(turn []agentTurnSegment) string {
 	for i := len(turn) - 1; i >= 0; i-- {
-		if turn[i].answerItem != nil {
-			return agentItemKey(turn[i].answerItem)
+		seg := turn[i]
+		if seg.answerItem != nil {
+			return agentItemKey(seg.answerItem)
+		}
+		if seg.isActive {
+			return ""
+		}
+		for _, it := range seg.traceItems {
+			if it != nil && (!it.Completed || it.Status == "running") && !agentItemBackgroundRunning(it) {
+				return ""
+			}
 		}
 	}
 	return ""
@@ -5223,21 +5594,22 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 	running := sum.anyTraceRunning
 	forceGroupsOpen := sv.expandedThoughts[traceKey]
 	workedExpanded := sv.workedFor[traceKey] || forceGroupsOpen
-	traceFont := a.scaledDocFont(12.5)
+	traceFont := a.scaledDocFont(13)
 	a.recordAgentTraceRenderDiag(sessionID, sv, traceKey, seg, groups, workedExpanded, running, sum)
 	if len(groups) == 0 {
 		if running {
+			if sv.traceWasRunning == nil {
+				sv.traceWasRunning = make(map[string]bool)
+			}
+			sv.traceWasRunning[traceKey] = true
 			disableMotion := a.agentMotionDisabled(c)
-			ui.Row(c.Key("trace-live-"+traceKey)).FillWidth().MinWidth(0).
-				MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).Padding(3, 6, 3, 2).Gap(5).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-					renderPixelOrbitSpinner(c, 12, t.Dark, p, disableMotion)
-				})
-				renderAgentMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentThinkingLive(), traceFont, tones.Secondary, agentLabelStyle{
+			ui.Row(c.Key("trace-live-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
+				MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).Padding(3, 8, 3, 2).Gap(4).AlignItems(ui.Center).Children(func() {
+				renderAgentMorphLabel(c, "trace-live-label-"+traceKey, tx.AgentWorkingLive(), traceFont, tones.Secondary, agentLabelStyle{
 					DisableMotion: disableMotion,
 					Shimmer:       true,
 					Highlight:     agentShimmerHighlight(t.Dark, tones.Secondary),
-				}).Grow(1).Shrink(1)
+				}).Shrink(1)
 			})
 		}
 		return
@@ -5255,6 +5627,43 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 	} else {
 		if sv.traceWasRunning[traceKey] {
 			sv.traceWasRunning[traceKey] = false
+			// Preserve the user's manual expand choice across the live -> settled
+			// transition so finishing a turn never slams shut a trace being read.
+			if !sv.traceAutoInherited[traceKey] && !sv.workedFor[traceKey] {
+				userExpandedLive := false
+				if sv.timelineGroups != nil {
+					if eph := sv.timelineGroups[traceKey+":ephemeral"]; eph != nil && eph.override > 0 {
+						userExpandedLive = true
+					}
+					if !userExpandedLive {
+						for _, g := range groups {
+							if gs := sv.timelineGroups[traceKey+":think:"+g.key]; gs != nil && gs.override > 0 {
+								userExpandedLive = true
+								break
+							}
+						}
+					}
+				}
+				if !userExpandedLive {
+					for _, it := range seg.traceItems {
+						if it != nil && sv.isToolExpanded(it) {
+							userExpandedLive = true
+							break
+						}
+					}
+				}
+				if userExpandedLive {
+					if sv.workedFor == nil {
+						sv.workedFor = make(map[string]bool)
+					}
+					if sv.traceAutoInherited == nil {
+						sv.traceAutoInherited = make(map[string]bool)
+					}
+					sv.workedFor[traceKey] = true
+					sv.traceAutoInherited[traceKey] = true
+					workedExpanded = true
+				}
+			}
 			if !disableMotion {
 				if sv.traceCompletedAt == nil {
 					sv.traceCompletedAt = make(map[string]time.Time)
@@ -5276,7 +5685,7 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 			delete(sv.traceCompletedAt, traceKey)
 		}
 	}
-	col := ui.Column(c.Key("turn-trace-" + traceKey)).Gap(0).MinWidth(0)
+	col := ui.Column(c.Key("turn-trace-" + traceKey)).Gap(5).MinWidth(0)
 
 	if running {
 		if a.prefs.Developer.MinimalStream && !forceGroupsOpen {
@@ -5398,6 +5807,9 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 			duration += g.durationMs
 		}
 	}
+	if liveMs := sv.traceLiveElapsedMs[traceKey]; liveMs > duration {
+		duration = liveMs
+	}
 	label := agentToolGroupSummary(tx, projectRoot, seg.traceItems)
 	if duration > 0 {
 		label = tx.AgentWorkedFor(formatAgentWorkDuration(duration))
@@ -5407,65 +5819,65 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 		pv.disclosureAnimating = true
 	}
 	col.Children(func() {
-		accessLabel := agentTraceSummaryLabel(tx, seg.traceItems)
-		if accessLabel == "" {
-			accessLabel = label
-		}
-		row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).FillWidth().MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
-			Padding(3, 6, 3, 2).Radius(7).Gap(5).AlignItems(ui.Center).Justify(ui.Start).
-			MinWidth(0).Label(accessLabel)
-		if row.Pressed() {
-			row.Background(p.Pressed)
-		} else if row.Hovered() {
-			row.Background(p.Hover)
-		}
-		row.Children(func() {
-			if glintProg > 0 {
-				ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-					renderPixelTurnGlint(c, 12.5, glintProg, t.Dark, p)
+		ui.Column(c.Key("worked-disclosure-" + traceKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
+			accessLabel := agentTraceSummaryLabel(tx, seg.traceItems)
+			if accessLabel == "" {
+				accessLabel = label
+			}
+			ui.Row(c.Key("worked-for-wrap-" + traceKey)).FillWidth().MinWidth(0).Children(func() {
+				row := ui.ButtonBase(c.Key("worked-for-"+traceKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
+					Padding(3, 8, 3, 2).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
+					MinWidth(0).Shrink(1).Label(accessLabel)
+				if row.Pressed() {
+					row.Background(p.Pressed)
+				} else if row.Hovered() {
+					row.Background(p.Hover)
+				}
+				row.Children(func() {
+					labelCol := tones.Secondary
+					chevCol := tones.Tertiary
+					if workedExpanded || row.Hovered() || row.Pressed() {
+						labelCol = p.Text.Alpha(0.86)
+						chevCol = tones.Secondary
+					}
+					renderAgentMorphLabel(c, "worked-label-"+traceKey, label, traceFont, labelCol,
+						agentLabelStyle{DisableMotion: disableMotion}).Shrink(1)
+					renderAgentDisclosureChevron(c, 12, 0.86, bodyProg*90, chevCol)
 				})
-			}
-			labelCol := tones.Secondary
-			if workedExpanded {
-				labelCol = p.Text.Alpha(0.88)
-			}
-			renderAgentMorphLabel(c, "worked-label-"+traceKey, label, traceFont, labelCol,
-				agentLabelStyle{DisableMotion: disableMotion}).Grow(1).Shrink(1)
-			renderAgentDisclosureChevron(c, 13, 1, bodyProg*90, tones.Tertiary)
-		})
-		row.OnClick(func() {
-			next := !workedExpanded
-			if pv != nil {
-				pv.pinnedBottom = false
-			}
-			if sv.workedFor == nil {
-				sv.workedFor = make(map[string]bool)
-			}
-			sv.workedFor[traceKey] = next
-			if next {
-				sv.disclosureExpandSeq++
-			} else if pv != nil && pv.holdScrollFrames < 2 {
-				pv.holdScrollFrames = 2
-			}
-		})
-
-		if workedExpanded || bodyProg > 0.005 {
-			clip := ui.Column(c.Key("worked-clip-" + traceKey)).FillWidth().MinWidth(0).Shrink(0)
-			var inner ui.Element
-			clip.Children(func() {
-				inner = ui.Column(c.Key("worked-body-"+traceKey)).FillWidth().MinWidth(0).Shrink(0).
-					Padding(2, 0, 4, 14).Gap(1)
-				inner.Translate(0, (1-bodyProg)*-4)
-				inner.Opacity(max(0, min(1, bodyProg)))
-				inner.Children(func() {
-					renderAgentDisclosureRail(c, tones)
-					a.renderAgentTimelineGroups(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, workedGroups, forceGroupsOpen, true, 0)
+				row.OnClick(func() {
+					next := !workedExpanded
+					if pv != nil {
+						pv.pinnedBottom = false
+					}
+					if sv.workedFor == nil {
+						sv.workedFor = make(map[string]bool)
+					}
+					sv.workedFor[traceKey] = next
+					if next {
+						sv.disclosureExpandSeq++
+					} else if pv != nil && pv.holdScrollFrames < 2 {
+						pv.holdScrollFrames = 2
+					}
 				})
 			})
-			if bodyProg < 0.999 && (inner.LayoutBounds().H > 0 || !workedExpanded) {
-				clip.ClipY().Height(max(0, bodyProg) * inner.LayoutBounds().H).IgnoreInput(!workedExpanded)
+
+			if workedExpanded || bodyProg > 0.005 {
+				clip := ui.Column(c.Key("worked-clip-" + traceKey)).FillWidth().MinWidth(0).Shrink(0)
+				var inner ui.Element
+				clip.Children(func() {
+					inner = ui.Column(c.Key("worked-body-"+traceKey)).FillWidth().MinWidth(0).Shrink(0).
+						Padding(3, 0, 5, 14).Gap(4)
+					inner.Translate(0, (1-bodyProg)*-4)
+					inner.Opacity(max(0, min(1, bodyProg)))
+					inner.Children(func() {
+						a.renderAgentTimelineGroups(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, workedGroups, forceGroupsOpen, true, 0)
+					})
+				})
+				if bodyProg < 0.999 && (inner.LayoutBounds().H > 0 || !workedExpanded) {
+					clip.ClipY().Height(max(0, bodyProg) * inner.LayoutBounds().H).IgnoreInput(!workedExpanded)
+				}
 			}
-		}
+		})
 
 		// Background commands and standalone deliverable items (generated images,
 		// review exit summaries, user /! shell commands, and proposed plans in
@@ -5674,7 +6086,7 @@ func (a *app) renderAgentMinimalRunningTrace(
 	groups []agentTimelineGroup,
 ) {
 	disableMotion := a.agentMotionDisabled(c)
-	traceFont := a.scaledDocFont(12.5)
+	traceFont := a.scaledDocFont(13)
 	mdOpts := a.agentTraceMarkdownOptions(c, t, p, tones, pv, blockID, projectRoot, tx)
 
 	lastTextIdx := -1
@@ -5686,9 +6098,21 @@ func (a *app) renderAgentMinimalRunningTrace(
 	var foldedTextGroups []agentTimelineGroup
 	var inlineTextGroups []agentTimelineGroup
 	var liveSubagentGroups []agentTimelineGroup
+	var leadingSchedulerEvents []agentTimelineGroup
+	var trailingSchedulerEvents []agentTimelineGroup
 	var allWorkItems []*agentRenderItem
+	seenNonScheduler := false
 	for i, g := range groups {
+		if g.kind == agentTimelineSchedulerEvent {
+			if !seenNonScheduler {
+				leadingSchedulerEvents = append(leadingSchedulerEvents, g)
+			} else {
+				trailingSchedulerEvents = append(trailingSchedulerEvents, g)
+			}
+			continue
+		}
 		if g.kind == agentTimelineSubagents {
+			seenNonScheduler = true
 			liveSubagentGroups = append(liveSubagentGroups, g)
 			continue
 		}
@@ -5696,6 +6120,7 @@ func (a *app) renderAgentMinimalRunningTrace(
 			if len(g.items) == 0 || strings.TrimSpace(g.items[0].Text) == "" {
 				continue
 			}
+			seenNonScheduler = true
 			if i == lastTextIdx || agentIsRichCommentary(g.items[0].Text) {
 				inlineTextGroups = append(inlineTextGroups, g)
 			} else {
@@ -5703,64 +6128,96 @@ func (a *app) renderAgentMinimalRunningTrace(
 			}
 			continue
 		}
+		seenNonScheduler = true
 		allWorkItems = append(allWorkItems, g.items...)
 	}
 
+	for _, sg := range leadingSchedulerEvents {
+		a.renderAgentTimelineGroup(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, sg, false, false, 0)
+	}
+
 	clockGs := sv.timelineGroupState(traceKey + ":turn-clock")
-	elapsedMs := agentMinimalTurnElapsedMs(c, clockGs, traceKey, seg, sum, len(foldedTextGroups) > 0)
+	var activeTool *agentRenderItem
+	for i := len(allWorkItems) - 1; i >= 0; i-- {
+		it := allWorkItems[i]
+		if it != nil && it.Kind != "thought" && (!it.Completed || it.Status == "running") && !agentItemBackgroundRunning(it) {
+			activeTool = it
+			break
+		}
+	}
+	tickClock := len(foldedTextGroups) > 0 || activeTool != nil
+	elapsedMs := agentMinimalTurnElapsedMs(c, clockGs, traceKey, seg, sum, tickClock)
+	if elapsedMs > 0 {
+		if sv.traceLiveElapsedMs == nil {
+			sv.traceLiveElapsedMs = make(map[string]int64)
+		}
+		if elapsedMs > sv.traceLiveElapsedMs[traceKey] {
+			sv.traceLiveElapsedMs[traceKey] = elapsedMs
+		}
+	}
 
 	if len(foldedTextGroups) > 0 {
 		updatesKey := traceKey + ":updates"
 		updatesGs := sv.timelineGroupState(updatesKey)
 		updatesExpanded := agentResolveGroupExpanded(updatesGs, false)
 		updatesLabel := tx.AgentWorkedForUpdates(formatAgentWorkDuration(max(int64(1000), elapsedMs)), len(foldedTextGroups))
-		row := ui.ButtonBase(c.Key("timeline-row-"+updatesKey)).FillWidth().MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
-			Padding(3, 6, 3, 2).Radius(7).Gap(5).AlignItems(ui.Center).Justify(ui.Start).
-			MinWidth(0).Label(updatesLabel)
-		updatesProg := a.agentProgress(row, "timeline-expand-"+updatesKey, updatesExpanded, c)
-		if pv != nil && ((updatesExpanded && updatesProg < 0.999) || (!updatesExpanded && updatesProg > 0.005)) {
-			pv.disclosureAnimating = true
-		}
-		if row.Pressed() {
-			row.Background(p.Pressed)
-		} else if row.Hovered() {
-			row.Background(p.Hover)
-		}
-		row.Children(func() {
-			color := tones.Secondary
-			if updatesExpanded {
-				color = p.Text.Alpha(0.88)
-			}
-			renderAgentMorphLabel(c, "work-label-"+updatesKey, updatesLabel, traceFont, color,
-				agentLabelStyle{DisableMotion: disableMotion}).Grow(1).Shrink(1)
-			renderAgentDisclosureChevron(c, 13, 1, updatesProg*90, tones.Tertiary)
-		})
-		row.OnClick(func() {
-			next := !updatesExpanded
-			if pv != nil {
-				pv.pinnedBottom = false
-			}
-			if next {
-				updatesGs.override = 1
-				sv.disclosureExpandSeq++
-			} else {
-				updatesGs.override = -1
-				if pv != nil && pv.holdScrollFrames < 2 {
-					pv.holdScrollFrames = 2
+		ui.Column(c.Key("timeline-group-" + updatesKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
+			var updatesProg float32
+			ui.Row(c.Key("timeline-row-wrap-" + updatesKey)).FillWidth().MinWidth(0).Children(func() {
+				row := ui.ButtonBase(c.Key("timeline-row-"+updatesKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
+					Padding(3, 8, 3, 2).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
+					MinWidth(0).Shrink(1).Label(updatesLabel)
+				updatesProg = a.agentProgress(row, "timeline-expand-"+updatesKey, updatesExpanded, c)
+				if pv != nil && ((updatesExpanded && updatesProg < 0.999) || (!updatesExpanded && updatesProg > 0.005)) {
+					pv.disclosureAnimating = true
 				}
-			}
-		})
-		if updatesExpanded || updatesProg > 0.005 {
-			a.renderAgentTimelineBody(c, t, p, tones, tx, pv, blockID, sv, projectRoot, updatesKey, updatesProg, updatesExpanded, 0, false, func() {
-				for _, fg := range foldedTextGroups {
-					a.renderAgentTimelineGroup(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, fg, false, false, 0)
+				if row.Pressed() {
+					row.Background(p.Pressed)
+				} else if row.Hovered() {
+					row.Background(p.Hover)
 				}
+				row.Children(func() {
+					color := tones.Secondary
+					chevCol := tones.Tertiary
+					if updatesExpanded || row.Hovered() || row.Pressed() {
+						color = p.Text.Alpha(0.86)
+						chevCol = tones.Secondary
+					}
+					renderAgentMorphLabel(c, "work-label-"+updatesKey, updatesLabel, traceFont, color,
+						agentLabelStyle{DisableMotion: disableMotion}).Shrink(1)
+					renderAgentDisclosureChevron(c, 12, 0.86, updatesProg*90, chevCol)
+				})
+				row.OnClick(func() {
+					next := !updatesExpanded
+					if pv != nil {
+						pv.pinnedBottom = false
+					}
+					if next {
+						updatesGs.override = 1
+						sv.disclosureExpandSeq++
+					} else {
+						updatesGs.override = -1
+						if pv != nil && pv.holdScrollFrames < 2 {
+							pv.holdScrollFrames = 2
+						}
+					}
+				})
 			})
-		}
+			if updatesExpanded || updatesProg > 0.005 {
+				a.renderAgentTimelineBody(c, t, p, tones, tx, pv, blockID, sv, projectRoot, updatesKey, updatesProg, updatesExpanded, 0, false, func() {
+					for _, fg := range foldedTextGroups {
+						a.renderAgentTimelineGroup(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, fg, false, false, 0)
+					}
+				})
+			}
+		})
 	}
 
 	for _, ig := range inlineTextGroups {
 		a.renderAgentTimelineGroup(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, ig, false, false, 0)
+	}
+	for _, sg := range trailingSchedulerEvents {
+		a.renderAgentTimelineGroup(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, sg, false, false, 0)
 	}
 
 	ephemeralKey := traceKey + ":ephemeral"
@@ -5776,14 +6233,6 @@ func (a *app) renderAgentMinimalRunningTrace(
 	ephExpanded := hasWorkItems && agentResolveGroupExpanded(ephGs, anyChildExpanded)
 	workStats := inspectAgentWorkGroup(allWorkItems)
 
-	var activeTool *agentRenderItem
-	for i := len(allWorkItems) - 1; i >= 0; i-- {
-		it := allWorkItems[i]
-		if it != nil && it.Kind != "thought" && (!it.Completed || it.Status == "running") && !agentItemBackgroundRunning(it) {
-			activeTool = it
-			break
-		}
-	}
 	var liveThoughtItems []*agentRenderItem
 	if activeTool == nil && len(groups) > 0 {
 		lastG := groups[len(groups)-1]
@@ -5800,20 +6249,35 @@ func (a *app) renderAgentMinimalRunningTrace(
 		}
 	}
 
-	ephLabel := tx.AgentThinkingLive()
+	ephLabel := tx.AgentWorkingLive()
+	ephShimmer := true
+	showLiveTimer := false
+	showPostWorkWorking := false
 	livePreview := ""
 	switch {
 	case activeTool != nil:
 		if current := agentToolStepLabel(tx, projectRoot, activeTool); strings.TrimSpace(current) != "" {
 			ephLabel = current
 		}
+		showLiveTimer = true
 	case len(liveThoughtItems) > 0:
 		activeID := agentItemKey(liveThoughtItems[len(liveThoughtItems)-1])
-		thinkElapsed := agentLiveThinkingElapsedMs(c, ephGs, activeID, liveThoughtItems)
-		ephLabel = tx.AgentThinkingFor(formatAgentWorkDuration(thinkElapsed))
+		thinkRawMs := agentLiveThinkingRawElapsedMs(c, ephGs, activeID, liveThoughtItems)
+		if thinkRawMs < 1000 {
+			ephLabel = tx.AgentThinkingBare()
+		} else {
+			ephLabel = tx.AgentThinkingFor(formatAgentWorkDuration(thinkRawMs))
+		}
 		if !ephExpanded {
 			livePreview = agentThoughtLivePreview(liveThoughtItems)
 		}
+	case workStats.toolCount > 0:
+		// All tool steps finished while waiting for the model's answer:
+		// switch the group header immediately to past tense instead of
+		// leaving a stale "Running ..." header fighting completed children.
+		ephLabel = agentToolGroupSummary(tx, projectRoot, allWorkItems)
+		ephShimmer = false
+		showPostWorkWorking = true
 	}
 
 	stepsSuffix := ""
@@ -5824,78 +6288,96 @@ func (a *app) renderAgentMinimalRunningTrace(
 	if stepsSuffix != "" {
 		accessLabel = ephLabel + " " + stepsSuffix
 	}
-	ephRow := ui.ButtonBase(c.Key("timeline-row-"+ephemeralKey)).FillWidth().MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
-		Padding(3, 6, 3, 2).Radius(7).Gap(5).AlignItems(ui.Center).Justify(ui.Start).
-		MinWidth(0).Label(accessLabel)
-	ephProg := a.agentProgress(ephRow, "timeline-expand-"+ephemeralKey, ephExpanded, c)
-	if pv != nil && ((ephExpanded && ephProg < 0.999) || (!ephExpanded && ephProg > 0.005)) {
-		pv.disclosureAnimating = true
-	}
-	if hasWorkItems {
-		if ephRow.Pressed() {
-			ephRow.Background(p.Pressed)
-		} else if ephRow.Hovered() {
-			ephRow.Background(p.Hover)
-		}
-	}
-	ephRow.Children(func() {
-		ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-			renderPixelOrbitSpinner(c, 12, t.Dark, p, disableMotion)
-		})
-		color := tones.Secondary
-		if ephExpanded {
-			color = p.Text.Alpha(0.88)
-		}
-		lblEl := renderAgentMorphLabel(c, "work-label-"+ephemeralKey, ephLabel, traceFont, color, agentLabelStyle{
-			DisableMotion: disableMotion,
-			Shimmer:       true,
-			Highlight:     agentShimmerHighlight(t.Dark, color),
-		})
-		if livePreview != "" {
-			lblEl.Shrink(0)
-			ui.Text(c, "· "+livePreview).FontSize(traceFont).TextColor(tones.Tertiary).
-				SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		} else {
-			lblEl.Grow(1).Shrink(1)
-		}
-		if !ephExpanded && workStats.hasFailed {
-			failBadge := tx.AgentToolFailed()
-			if workStats.failedCount == 1 && workStats.failedExitCode != nil {
-				failBadge = tx.AgentToolExitCode(strconv.Itoa(int(*workStats.failedExitCode)))
+	var ephProg float32
+	ui.Column(c.Key("timeline-group-" + ephemeralKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
+		ui.Row(c.Key("timeline-row-wrap-" + ephemeralKey)).FillWidth().MinWidth(0).Children(func() {
+			ephRow := ui.ButtonBase(c.Key("timeline-row-"+ephemeralKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
+				Padding(3, 8, 3, 2).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
+				MinWidth(0).Shrink(1).Label(accessLabel)
+			ephProg = a.agentProgress(ephRow, "timeline-expand-"+ephemeralKey, ephExpanded, c)
+			if pv != nil && ((ephExpanded && ephProg < 0.999) || (!ephExpanded && ephProg > 0.005)) {
+				pv.disclosureAnimating = true
 			}
-			ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
-				ui.Text(c, failBadge).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
-			})
-		}
-		if !ephExpanded && stepsSuffix != "" {
-			ui.Text(c, stepsSuffix).FontSize(11.5).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-		}
-		if hasWorkItems {
-			renderAgentDisclosureChevron(c, 13, 1, ephProg*90, tones.Tertiary)
-		}
-	})
-	if hasWorkItems {
-		ephRow.OnClick(func() {
-			next := !ephExpanded
-			if pv != nil {
-				pv.pinnedBottom = false
-			}
-			if next {
-				ephGs.override = 1
-				sv.disclosureExpandSeq++
-			} else {
-				ephGs.override = -1
-				if pv != nil && pv.holdScrollFrames < 2 {
-					pv.holdScrollFrames = 2
+			if hasWorkItems {
+				if ephRow.Pressed() {
+					ephRow.Background(p.Pressed)
+				} else if ephRow.Hovered() {
+					ephRow.Background(p.Hover)
 				}
 			}
+			ephRow.Children(func() {
+				color := tones.Secondary
+				chevCol := tones.Tertiary
+				if ephExpanded || (hasWorkItems && (ephRow.Hovered() || ephRow.Pressed())) {
+					color = p.Text.Alpha(0.86)
+					chevCol = tones.Secondary
+				}
+				lblEl := renderAgentMorphLabel(c, "work-label-"+ephemeralKey, ephLabel, traceFont, color, agentLabelStyle{
+					DisableMotion: disableMotion,
+					Shimmer:       ephShimmer,
+					Highlight:     agentShimmerHighlight(t.Dark, color),
+				})
+				if livePreview != "" {
+					lblEl.Shrink(0)
+					ui.Text(c, "· "+livePreview).FontSize(traceFont).TextColor(tones.Tertiary).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				} else {
+					lblEl.Shrink(1)
+				}
+				if showLiveTimer && elapsedMs >= 1000 {
+					ui.Text(c, formatAgentWorkDuration(elapsedMs)).FontSize(traceFont - 0.5).
+						TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 1, 0, 3)
+				}
+				if !ephExpanded && workStats.hasFailed {
+					failBadge := tx.AgentToolFailed()
+					if workStats.failedCount == 1 && workStats.failedExitCode != nil {
+						failBadge = tx.AgentToolExitCode(strconv.Itoa(int(*workStats.failedExitCode)))
+					}
+					ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
+						ui.Text(c, failBadge).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
+					})
+				}
+				if !ephExpanded && stepsSuffix != "" {
+					ui.Text(c, stepsSuffix).FontSize(11.5).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
+				}
+				if hasWorkItems {
+					renderAgentDisclosureChevron(c, 12, 0.86, ephProg*90, chevCol)
+				}
+			})
+			if hasWorkItems {
+				ephRow.OnClick(func() {
+					next := !ephExpanded
+					if pv != nil {
+						pv.pinnedBottom = false
+					}
+					if next {
+						ephGs.override = 1
+						sv.disclosureExpandSeq++
+					} else {
+						ephGs.override = -1
+						if pv != nil && pv.holdScrollFrames < 2 {
+							pv.holdScrollFrames = 2
+						}
+					}
+				})
+			}
 		})
-	}
-	if hasWorkItems && (ephExpanded || ephProg > 0.005) {
-		a.renderAgentTimelineBody(c, t, p, tones, tx, pv, blockID, sv, projectRoot, ephemeralKey, ephProg, ephExpanded, 0, false, func() {
-			a.renderAgentWorkItemsChronological(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, traceKey, allWorkItems, false, 0)
-		})
-	}
+		if hasWorkItems && (ephExpanded || ephProg > 0.005) {
+			a.renderAgentTimelineBody(c, t, p, tones, tx, pv, blockID, sv, projectRoot, ephemeralKey, ephProg, ephExpanded, 0, false, func() {
+				a.renderAgentWorkItemsChronological(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, traceKey, allWorkItems, false, 0)
+			})
+		}
+		if showPostWorkWorking {
+			ui.Row(c.Key("trace-post-work-"+traceKey)).MinWidth(0).MaxWidthPercent(100).
+				MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).Padding(3, 8, 3, 2).AlignItems(ui.Center).Children(func() {
+				renderAgentMorphLabel(c, "trace-post-work-label-"+traceKey, tx.AgentWorkingLive(), traceFont, tones.Secondary, agentLabelStyle{
+					DisableMotion: disableMotion,
+					Shimmer:       true,
+					Highlight:     agentShimmerHighlight(t.Dark, tones.Secondary),
+				}).Shrink(1)
+			})
+		}
+	})
 	if !ephExpanded && ephProg <= 0.005 {
 		if bg := agentBackgroundRunningItems(seg.traceItems); len(bg) > 0 {
 			for _, it := range bg {
@@ -5960,7 +6442,7 @@ func inspectAgentWorkGroup(items []*agentRenderItem) agentWorkGroupStats {
 	return st
 }
 
-func agentLiveThinkingElapsedMs(c *ui.Context, gs *agentTimelineGroupState, activeID string, items []*agentRenderItem) int64 {
+func agentLiveThinkingRawElapsedMs(c *ui.Context, gs *agentTimelineGroupState, activeID string, items []*agentRenderItem) int64 {
 	if gs.activeItemID != activeID || gs.started.IsZero() {
 		start := c.Now()
 		for i := len(items) - 1; i >= 0; i-- {
@@ -5981,7 +6463,61 @@ func agentLiveThinkingElapsedMs(c *ui.Context, gs *agentTimelineGroupState, acti
 		gs.nextTick = now.Add(time.Second)
 		c.After(time.Second)
 	}
-	return max(int64(1000), elapsedMs)
+	return elapsedMs
+}
+
+func agentLiveThinkingElapsedMs(c *ui.Context, gs *agentTimelineGroupState, activeID string, items []*agentRenderItem) int64 {
+	return max(int64(1000), agentLiveThinkingRawElapsedMs(c, gs, activeID, items))
+}
+
+func agentLiveGroupElapsedMs(c *ui.Context, gs *agentTimelineGroupState, groupID string, items []*agentRenderItem) int64 {
+	if gs.activeItemID != groupID || gs.started.IsZero() {
+		start := c.Now()
+		var sumMs int64
+		for _, it := range items {
+			if it == nil {
+				continue
+			}
+			if it.DurationMs > 0 {
+				sumMs += it.DurationMs
+			}
+			if it.SentAtMs > 0 {
+				t := time.UnixMilli(it.SentAtMs)
+				if t.Before(start) {
+					start = t
+				}
+			} else if it.StartedAtMs > 0 {
+				t := time.UnixMilli(it.StartedAtMs)
+				if t.Before(start) {
+					start = t
+				}
+			}
+		}
+		if sumMs > 0 && c.Now().Sub(start).Milliseconds() < sumMs {
+			start = c.Now().Add(-time.Duration(sumMs) * time.Millisecond)
+		}
+		gs.activeItemID = groupID
+		gs.started = start
+	}
+	elapsedMs := c.Now().Sub(gs.started).Milliseconds()
+	if elapsedMs < 0 {
+		elapsedMs = 0
+	}
+	var sumMs int64
+	for _, it := range items {
+		if it != nil && it.DurationMs > 0 {
+			sumMs += it.DurationMs
+		}
+	}
+	if sumMs > elapsedMs {
+		elapsedMs = sumMs
+	}
+	now := c.Now()
+	if gs.nextTick.IsZero() || !now.Before(gs.nextTick) {
+		gs.nextTick = now.Add(time.Second)
+		c.After(time.Second)
+	}
+	return elapsedMs
 }
 
 func agentAnyItemDetailTruncated(items []*agentRenderItem) *agentRenderItem {
@@ -6000,7 +6536,7 @@ func (a *app) renderAgentThoughtDisclosure(
 	forceOpen bool, glintProg float32,
 ) {
 	disableMotion := a.agentMotionDisabled(c)
-	traceFont := a.scaledDocFont(12.5)
+	traceFont := a.scaledDocFont(13)
 	body := agentThoughtGroupBody(items)
 	truncItem := agentAnyItemDetailTruncated(items)
 	hasBody := body != "" || truncItem != nil
@@ -6023,8 +6559,12 @@ func (a *app) renderAgentThoughtDisclosure(
 		if len(items) > 0 && items[len(items)-1] != nil {
 			activeID = agentItemKey(items[len(items)-1])
 		}
-		elapsedMs := agentLiveThinkingElapsedMs(c, gs, activeID, items)
-		label = tx.AgentThinkingFor(formatAgentWorkDuration(elapsedMs))
+		rawMs := agentLiveThinkingRawElapsedMs(c, gs, activeID, items)
+		if rawMs < 1000 {
+			label = tx.AgentThinkingBare()
+		} else {
+			label = tx.AgentThinkingFor(formatAgentWorkDuration(rawMs))
+		}
 	} else if durationMs > 0 {
 		label = tx.AgentThoughtFor(formatAgentWorkDuration(durationMs))
 	}
@@ -6032,95 +6572,98 @@ func (a *app) renderAgentThoughtDisclosure(
 	if running && !expanded {
 		livePreview = agentThoughtLivePreview(items)
 	}
-	row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).FillWidth().MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
-		Padding(3, 6, 3, 2).Radius(7).Gap(5).AlignItems(ui.Center).Justify(ui.Start).
-		MinWidth(0).Label(label)
-	rowProg := a.agentProgress(row, "timeline-expand-"+stateKey, expanded, c)
-	if pv != nil && ((expanded && rowProg < 0.999) || (!expanded && rowProg > 0.005)) {
-		pv.disclosureAnimating = true
-	}
-	if hasBody {
-		if row.Pressed() {
-			row.Background(p.Pressed)
-		} else if row.Hovered() {
-			row.Background(p.Hover)
-		}
-	}
-	row.Children(func() {
-		if running {
-			ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-				renderPixelOrbitSpinner(c, 12, t.Dark, p, disableMotion)
+	ui.Column(c.Key("timeline-group-" + stateKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
+		var rowProg float32
+		ui.Row(c.Key("timeline-row-wrap-" + stateKey)).FillWidth().MinWidth(0).Children(func() {
+			row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
+				Padding(3, 8, 3, 2).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
+				MinWidth(0).Shrink(1).Label(label)
+			rowProg = a.agentProgress(row, "timeline-expand-"+stateKey, expanded, c)
+			if pv != nil && ((expanded && rowProg < 0.999) || (!expanded && rowProg > 0.005)) {
+				pv.disclosureAnimating = true
+			}
+			if hasBody {
+				if row.Pressed() {
+					row.Background(p.Pressed)
+				} else if row.Hovered() {
+					row.Background(p.Hover)
+				}
+			}
+			row.Children(func() {
+				if glintProg > 0 {
+					ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
+						renderPixelTurnGlint(c, 12.5, glintProg, t.Dark, p)
+					})
+				}
+				color := tones.Secondary
+				chevCol := tones.Tertiary
+				if expanded || (hasBody && (row.Hovered() || row.Pressed())) {
+					color = p.Text.Alpha(0.86)
+					chevCol = tones.Secondary
+				}
+				lblEl := renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color, agentLabelStyle{
+					DisableMotion: disableMotion,
+					Shimmer:       running,
+					Highlight:     agentShimmerHighlight(t.Dark, color),
+				})
+				if livePreview != "" {
+					lblEl.Shrink(0)
+					ui.Text(c, "· "+livePreview).FontSize(traceFont).TextColor(tones.Tertiary).
+						SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+				} else {
+					lblEl.Shrink(1)
+				}
+				if hasBody {
+					renderAgentDisclosureChevron(c, 12, 0.86, rowProg*90, chevCol)
+				}
 			})
-		} else if glintProg > 0 {
-			ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-				renderPixelTurnGlint(c, 12.5, glintProg, t.Dark, p)
-			})
-		}
-		color := tones.Secondary
-		if expanded {
-			color = p.Text.Alpha(0.88)
-		}
-		lblEl := renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color, agentLabelStyle{
-			DisableMotion: disableMotion,
-			Shimmer:       running,
-			Highlight:     agentShimmerHighlight(t.Dark, color),
-		})
-		if livePreview != "" {
-			lblEl.Shrink(0)
-			ui.Text(c, "· "+livePreview).FontSize(traceFont).TextColor(tones.Tertiary).
-				SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		} else {
-			lblEl.Grow(1).Shrink(1)
-		}
-		if hasBody {
-			renderAgentDisclosureChevron(c, 13, 1, rowProg*90, tones.Tertiary)
-		}
-	})
-	if hasBody {
-		row.OnClick(func() {
-			next := !expanded
-			if next {
-				gs.override = 1
-				sv.disclosureExpandSeq++
-				if truncItem != nil && sessID != "" {
-					for _, it := range items {
-						if it != nil && it.DetailTruncated {
-							it.DetailError = false
-							a.agentPullItemDetail(sessID, it.TurnID, it.ID)
+			if hasBody {
+				row.OnClick(func() {
+					next := !expanded
+					if next {
+						gs.override = 1
+						sv.disclosureExpandSeq++
+						if truncItem != nil && sessID != "" {
+							for _, it := range items {
+								if it != nil && it.DetailTruncated {
+									it.DetailError = false
+									a.agentPullItemDetail(sessID, it.TurnID, it.ID)
+								}
+							}
+						}
+					} else {
+						gs.override = -1
+						if pv != nil && pv.holdScrollFrames < 2 {
+							pv.holdScrollFrames = 2
 						}
 					}
-				}
-			} else {
-				gs.override = -1
-				if pv != nil && pv.holdScrollFrames < 2 {
-					pv.holdScrollFrames = 2
-				}
+				})
 			}
 		})
-	}
-	if hasBody && (expanded || rowProg > 0.005) {
-		a.renderAgentTimelineBody(c, t, p, tones, tx, pv, blockID, sv, projectRoot, stateKey, rowProg, expanded, 200, running, func() {
-			if body != "" {
-				if running {
-					reveal := mdOpts.Reveal
-					mdOpts.Reveal = agentStreamReveal
-					if disableMotion {
-						mdOpts.Reveal = agentInstantReveal
+		if hasBody && (expanded || rowProg > 0.005) {
+			a.renderAgentTimelineBody(c, t, p, tones, tx, pv, blockID, sv, projectRoot, stateKey, rowProg, expanded, 200, running, func() {
+				if body != "" {
+					if running {
+						reveal := mdOpts.Reveal
+						mdOpts.Reveal = agentStreamReveal
+						if disableMotion {
+							mdOpts.Reveal = agentInstantReveal
+						}
+						thMd := workbench.RenderMarkdown(c, body, mdOpts, true)
+						if pv != nil && !markdown.Revealed(thMd) {
+							pv.streamingActive = true
+						}
+						mdOpts.Reveal = reveal
+					} else {
+						workbench.RenderMarkdown(c, body, mdOpts, false)
 					}
-					thMd := workbench.RenderMarkdown(c, body, mdOpts, true)
-					if pv != nil && !markdown.Revealed(thMd) {
-						pv.streamingActive = true
-					}
-					mdOpts.Reveal = reveal
-				} else {
-					workbench.RenderMarkdown(c, body, mdOpts, false)
 				}
-			}
-			if truncItem != nil {
-				a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, truncItem, "thought-pull-"+stateKey)
-			}
-		})
-	}
+				if truncItem != nil {
+					a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, truncItem, "thought-pull-"+stateKey)
+				}
+			})
+		}
+	})
 }
 
 func (a *app) renderAgentWorkItemsChronological(
@@ -6175,7 +6718,7 @@ func (a *app) renderAgentWorkItemsChronological(
 func (a *app) renderAgentTimelineGroup(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, pv *agentPaneView, blockID string, sv *agentSessionView, projectRoot, traceKey string, g agentTimelineGroup, forceOpen, flattenTools bool, glintProg float32) {
 	mdOpts := a.agentTraceMarkdownOptions(c, t, p, tones, pv, blockID, projectRoot, tx)
 	disableMotion := a.agentMotionDisabled(c)
-	traceFont := a.scaledDocFont(12.5)
+	traceFont := a.scaledDocFont(13)
 
 	switch g.kind {
 	case agentTimelineText:
@@ -6234,21 +6777,34 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, t *ui.Theme, p uiPalette, 
 		expanded := agentResolveGroupExpanded(gs, forceOpen || anyChildExpanded)
 		label := agentToolGroupSummary(tx, projectRoot, g.items)
 		livePreview := ""
+		groupShimmer := false
+		var groupLiveMs int64
 		if g.running {
 			switch {
 			case st.activeTool != nil:
 				if current := agentToolStepLabel(tx, projectRoot, st.activeTool); strings.TrimSpace(current) != "" {
 					label = current
 				}
+				groupShimmer = true
+				groupLiveMs = agentLiveGroupElapsedMs(c, gs, stateKey, g.items)
+				if groupLiveMs > 0 {
+					if sv.traceLiveElapsedMs == nil {
+						sv.traceLiveElapsedMs = make(map[string]int64)
+					}
+					if groupLiveMs > sv.traceLiveElapsedMs[traceKey] {
+						sv.traceLiveElapsedMs[traceKey] = groupLiveMs
+					}
+				}
 			case st.runningTailThought != nil:
-				elapsedMs := agentLiveThinkingElapsedMs(c, gs, agentItemKey(st.runningTailThought), []*agentRenderItem{st.runningTailThought})
-				label = tx.AgentThinkingFor(formatAgentWorkDuration(elapsedMs))
+				rawMs := agentLiveThinkingRawElapsedMs(c, gs, agentItemKey(st.runningTailThought), []*agentRenderItem{st.runningTailThought})
+				if rawMs < 1000 {
+					label = tx.AgentThinkingBare()
+				} else {
+					label = tx.AgentThinkingFor(formatAgentWorkDuration(rawMs))
+				}
+				groupShimmer = true
 				if !expanded {
 					livePreview = agentThoughtLivePreview([]*agentRenderItem{st.runningTailThought})
-				}
-			case st.lastTool != nil:
-				if current := agentToolStepLabel(tx, projectRoot, st.lastTool); strings.TrimSpace(current) != "" {
-					label = current
 				}
 			}
 		}
@@ -6260,80 +6816,87 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, t *ui.Theme, p uiPalette, 
 		if stepsSuffix != "" {
 			accessLabel = label + " " + stepsSuffix
 		}
-		row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).FillWidth().MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
-			Padding(3, 6, 3, 2).Radius(7).Gap(5).AlignItems(ui.Center).Justify(ui.Start).
-			MinWidth(0).Label(accessLabel)
-		rowProg := a.agentProgress(row, "timeline-expand-"+stateKey, expanded, c)
-		if pv != nil && ((expanded && rowProg < 0.999) || (!expanded && rowProg > 0.005)) {
-			pv.disclosureAnimating = true
-		}
-		if row.Pressed() {
-			row.Background(p.Pressed)
-		} else if row.Hovered() {
-			row.Background(p.Hover)
-		}
-		row.Children(func() {
-			if g.running {
-				ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-					renderPixelOrbitSpinner(c, 12, t.Dark, p, disableMotion)
-				})
-			} else if glintProg > 0 {
-				ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-					renderPixelTurnGlint(c, 12.5, glintProg, t.Dark, p)
-				})
-			} else if !expanded && st.hasFailed {
-				ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(p.Danger).Shrink(0)
-			}
-			color := tones.Secondary
-			if expanded {
-				color = p.Text.Alpha(0.88)
-			}
-			lblEl := renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color, agentLabelStyle{
-				DisableMotion: disableMotion,
-				Shimmer:       g.running,
-				Highlight:     agentShimmerHighlight(t.Dark, color),
-			})
-			if livePreview != "" {
-				lblEl.Shrink(0)
-				ui.Text(c, "· "+livePreview).FontSize(traceFont).TextColor(tones.Tertiary).
-					SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-			} else {
-				lblEl.Grow(1).Shrink(1)
-			}
-			if !expanded && st.hasFailed {
-				failBadge := tx.AgentToolFailed()
-				if st.failedCount == 1 && st.failedExitCode != nil {
-					failBadge = tx.AgentToolExitCode(strconv.Itoa(int(*st.failedExitCode)))
+		ui.Column(c.Key("timeline-group-" + stateKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
+			var rowProg float32
+			ui.Row(c.Key("timeline-row-wrap-" + stateKey)).FillWidth().MinWidth(0).Children(func() {
+				row := ui.ButtonBase(c.Key("timeline-row-"+stateKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).
+					Padding(3, 8, 3, 2).Radius(7).Gap(4).AlignItems(ui.Center).Justify(ui.Start).
+					MinWidth(0).Shrink(1).Label(accessLabel)
+				rowProg = a.agentProgress(row, "timeline-expand-"+stateKey, expanded, c)
+				if pv != nil && ((expanded && rowProg < 0.999) || (!expanded && rowProg > 0.005)) {
+					pv.disclosureAnimating = true
 				}
-				ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
-					ui.Text(c, failBadge).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
+				if row.Pressed() {
+					row.Background(p.Pressed)
+				} else if row.Hovered() {
+					row.Background(p.Hover)
+				}
+				row.Children(func() {
+					if glintProg > 0 {
+						ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
+							renderPixelTurnGlint(c, 12.5, glintProg, t.Dark, p)
+						})
+					} else if !expanded && st.hasFailed {
+						ui.Box(c).Size(4.5, 4.5).Radius(2.25).Background(p.Danger).Shrink(0)
+					}
+					color := tones.Secondary
+					chevCol := tones.Tertiary
+					if expanded || row.Hovered() || row.Pressed() {
+						color = p.Text.Alpha(0.86)
+						chevCol = tones.Secondary
+					}
+					lblEl := renderAgentMorphLabel(c, "work-label-"+stateKey, label, traceFont, color, agentLabelStyle{
+						DisableMotion: disableMotion,
+						Shimmer:       groupShimmer,
+						Highlight:     agentShimmerHighlight(t.Dark, color),
+					})
+					if livePreview != "" {
+						lblEl.Shrink(0)
+						ui.Text(c, "· "+livePreview).FontSize(traceFont).TextColor(tones.Tertiary).
+							SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+					} else {
+						lblEl.Shrink(1)
+					}
+					if groupLiveMs >= 1000 {
+						ui.Text(c, formatAgentWorkDuration(groupLiveMs)).FontSize(traceFont - 0.5).
+							TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0).Padding(0, 1, 0, 3)
+					}
+					if !expanded && st.hasFailed {
+						failBadge := tx.AgentToolFailed()
+						if st.failedCount == 1 && st.failedExitCode != nil {
+							failBadge = tx.AgentToolExitCode(strconv.Itoa(int(*st.failedExitCode)))
+						}
+						ui.Box(c).Padding(1, 5).Radius(4).Background(p.DangerContainer).Shrink(0).Children(func() {
+							ui.Text(c, failBadge).FontSize(10).TextColor(p.DangerOnContainer).FontFeatures("tnum").SingleLine()
+						})
+					}
+					if g.running && !expanded && stepsSuffix != "" {
+						ui.Text(c, stepsSuffix).FontSize(11.5).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
+					}
+					renderAgentDisclosureChevron(c, 12, 0.86, rowProg*90, chevCol)
+				})
+				row.OnClick(func() {
+					next := !expanded
+					if pv != nil {
+						pv.pinnedBottom = false
+					}
+					if next {
+						gs.override = 1
+						sv.disclosureExpandSeq++
+					} else {
+						gs.override = -1
+						if pv != nil && pv.holdScrollFrames < 2 {
+							pv.holdScrollFrames = 2
+						}
+					}
+				})
+			})
+			if expanded || rowProg > 0.005 {
+				a.renderAgentTimelineBody(c, t, p, tones, tx, pv, blockID, sv, projectRoot, stateKey, rowProg, expanded, 0, false, func() {
+					a.renderAgentWorkItemsChronological(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, traceKey, g.items, forceOpen, 0)
 				})
 			}
-			if g.running && !expanded && stepsSuffix != "" {
-				ui.Text(c, stepsSuffix).FontSize(11.5).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine().Shrink(0)
-			}
-			renderAgentDisclosureChevron(c, 13, 1, rowProg*90, tones.Tertiary)
 		})
-		row.OnClick(func() {
-			next := !expanded
-			if pv != nil {
-				pv.pinnedBottom = false
-			}
-			if next {
-				gs.override = 1
-				sv.disclosureExpandSeq++
-			} else {
-				gs.override = -1
-				if pv != nil && pv.holdScrollFrames < 2 {
-					pv.holdScrollFrames = 2
-				}
-			}
-		})
-		if expanded || rowProg > 0.005 {
-			a.renderAgentTimelineBody(c, t, p, tones, tx, pv, blockID, sv, projectRoot, stateKey, rowProg, expanded, 0, false, func() {
-				a.renderAgentWorkItemsChronological(c, t, p, tones, tx, mdOpts, pv, blockID, sv, projectRoot, traceKey, g.items, forceOpen, 0)
-			})
-		}
 		return
 	}
 }
@@ -6343,13 +6906,12 @@ func (a *app) renderAgentTimelineBody(c *ui.Context, t *ui.Theme, p uiPalette, t
 	var inner ui.Element
 	clip.Children(func() {
 		inner = ui.Column(c.Key("timeline-body-"+stateKey)).FillWidth().MinWidth(0).Shrink(0).
-			Padding(2, 0, 4, 14).Gap(1)
+			Padding(3, 0, 5, 14).Gap(1)
 		inner.Translate(0, (1-prog)*-4)
 		inner.Opacity(max(0, min(1, prog)))
 		inner.Children(func() {
-			renderAgentDisclosureRail(c, tones)
 			if maxHeight <= 0 {
-				ui.Column(c).FillWidth().MinWidth(0).Children(body)
+				ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(body)
 				return
 			}
 			gs := sv.timelineGroupState(stateKey)
@@ -6383,7 +6945,7 @@ func (a *app) renderAgentTimelineBody(c *ui.Context, t *ui.Theme, p uiPalette, t
 				}
 			})
 			sc.Children(func() {
-				ui.Column(c).FillWidth().MinWidth(0).Children(body)
+				ui.Column(c).FillWidth().MinWidth(0).Gap(3).Children(body)
 			})
 		})
 	})
@@ -6407,11 +6969,7 @@ func agentToolStepHasDetail(item *agentRenderItem) bool {
 		if strings.TrimSpace(item.Output) != "" {
 			return true
 		}
-		unwrapped := agentsvc.UnwrapShellCommand(item.Command)
-		if cmdKind, _ := classifyAgentCommandCard(item); cmdKind != "command" {
-			return strings.TrimSpace(unwrapped) != ""
-		}
-		return agentShellCommandNeedsPrompt(unwrapped)
+		return strings.TrimSpace(agentsvc.UnwrapShellCommand(item.Command)) != ""
 	case "file_change":
 		if len(item.Changes) > 1 {
 			return true
@@ -6575,12 +7133,12 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 	a.attachAgentStepContextMenu(stepCol, c, tx, blockID, projectRoot, item)
 
 	stepCol.Children(func() {
-		stepFont := a.scaledDocFont(12.5)
+		stepFont := a.scaledDocFont(13)
 		monoSize := a.scaledCardMonoFont(11.5)
 		monoFont := a.monoFontFamily()
 		ui.Row(c.Key("trace-step-hdr-" + itemKey)).FillWidth().MinWidth(0).Children(func() {
-			btn := ui.ButtonBase(c.Key("trace-step-toggle-"+itemKey)).FillWidth().MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).Padding(3, 6, 3, 2).Radius(7).
-				Gap(5).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(label)
+			btn := ui.ButtonBase(c.Key("trace-step-toggle-"+itemKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, a.agentChatRowMinHeight())).Padding(3, 8, 3, 2).Radius(7).
+				Gap(4).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).Label(label)
 			if hasDetail {
 				if btn.Pressed() {
 					btn.Background(p.Pressed)
@@ -6589,19 +7147,15 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 				}
 			}
 			btn.Children(func() {
-				if background {
-					ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent)
-					})
-				} else if running {
-					ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
-						renderPixelOrbitSpinner(c, 12, t.Dark, p, a.agentMotionDisabled(c))
-					})
-				} else if glintProg > 0 {
+				if glintProg > 0 {
 					ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
 						renderPixelTurnGlint(c, 12.5, glintProg, t.Dark, p)
 					})
-				} else if failed || declined {
+				} else if background {
+					ui.Box(c).Size(12, 12).Center().Shrink(0).Children(func() {
+						ui.Box(c).Size(5, 5).Radius(2.5).Background(p.Accent)
+					})
+				} else if !running && (failed || declined) {
 					dotColor := tones.Tertiary
 					if failed {
 						dotColor = p.Danger
@@ -6614,9 +7168,9 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 				labelColor := tones.Secondary
 				targetColor := p.Text.Alpha(0.84)
 				if running && !background {
-					targetColor = p.Text.Alpha(0.92)
-				} else if stepExpanded && hasDetail {
-					labelColor = p.Text.Alpha(0.84)
+					targetColor = p.Text.Alpha(0.90)
+				} else if (stepExpanded || btn.Hovered() || btn.Pressed()) && hasDetail {
+					labelColor = p.Text.Alpha(0.86)
 					targetColor = p.Text
 				}
 				if monoTarget != "" {
@@ -6631,20 +7185,20 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 						if suffix != "" {
 							spans = append(spans, ui.Span{Text: suffix, Size: stepFont, Color: labelColor})
 						}
-						ui.RichText(c, spans...).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
+						ui.RichText(c, spans...).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					} else {
 						renderAgentMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor, agentLabelStyle{
 							DisableMotion: disableMotion,
 							Shimmer:       running && !background,
 							Highlight:     agentShimmerHighlight(t.Dark, labelColor),
-						}).MinWidth(0).Grow(1).Shrink(1)
+						}).MinWidth(0).Shrink(1)
 					}
 				} else {
 					renderAgentMorphLabel(c, "step-label-"+itemKey, label, stepFont, labelColor, agentLabelStyle{
 						DisableMotion: disableMotion,
 						Shimmer:       running && !background,
 						Highlight:     agentShimmerHighlight(t.Dark, labelColor),
-					}).MinWidth(0).Grow(1).Shrink(1)
+					}).MinWidth(0).Shrink(1)
 				}
 
 				if totalAdd > 0 {
@@ -6676,8 +7230,10 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 						chevColor = p.Danger
 					} else if declined {
 						chevColor = p.Warning
+					} else if stepExpanded || btn.Hovered() || btn.Pressed() {
+						chevColor = tones.Secondary
 					}
-					renderAgentDisclosureChevron(c, 13, 1, stepProg*90, chevColor)
+					renderAgentDisclosureChevron(c, 12, 0.86, stepProg*90, chevColor)
 				}
 			})
 			if hasDetail {
@@ -6718,7 +7274,7 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 			clip := ui.Column(c.Key("tool-clip-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
 			var inner ui.Element
 			clip.Children(func() {
-				inner = ui.Column(c.Key("tool-inner-"+itemKey)).Padding(2, 0, 6, 6).FillWidth().MinWidth(0).Shrink(0)
+				inner = ui.Column(c.Key("tool-inner-"+itemKey)).Padding(4, 0, 6, 0).FillWidth().MinWidth(0).Shrink(0)
 				inner.Children(func() {
 					a.renderAgentToolCard(c, t, p, tones, tx, traceMdOpts, pv, blockID, sv, projectRoot, item, image)
 				})
@@ -6781,6 +7337,12 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, t *ui.Theme, p uiPalette, 
 		// streaming messages expose no Copy/Fork controls prematurely.
 		disableMotion := a.pillMotionDisabled(c)
 		footReady := item.Completed && revealed
+		if !footReady && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
+			// On compact/short mobile viewports, skip the invisible 44pt touch footer
+			// placeholder while streaming so live output stays visible right above the
+			// composer (especially with the keyboard open or in landscape).
+			return
+		}
 		actionSize := workspaceControlSize(c, 22)
 		footRow := ui.Row(c.Key("msg-foot-" + itemKey)).Gap(6).AlignItems(ui.Center).Wrap()
 		if usesTouchControls(c) && footReady {
@@ -6922,9 +7484,28 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 
 	colMaxW := a.agentChatColumnMaxWidth(paneW)
 	sidePad := float32(16)
-	wrap := ui.Row(c.Key("composer-wrap-"+blk.ID)).Justify(ui.Center).Padding(4, sidePad, 12, sidePad).MinWidth(0)
+	padTop := float32(4)
+	padBot := float32(12)
+	if a.viewport.DockedComposer {
+		padTop = 6
+		padBot = 8
+		if a.viewport.IsCompact() {
+			sidePad = 12
+		}
+		if a.viewport.KeyboardOpen {
+			padTop = 4
+			padBot = 4
+			if a.viewport.IsCompact() {
+				sidePad = 10
+			}
+		}
+	}
+	wrap := ui.Row(c.Key("composer-wrap-"+blk.ID)).Justify(ui.Center).Padding(padTop, sidePad, padBot, sidePad).MinWidth(0)
 	if a.viewport.DockedComposer {
 		wrap.FillWidth().Shrink(0).PassThrough()
+		wrap.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 0.5}, tones.CardBorder.Alpha(0.55), 0)
+		})
 	} else {
 		wrap.Absolute().Left(0).Right(0).Bottom(0).ZIndex(20).PassThrough()
 	}
@@ -6933,16 +7514,11 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 	})
 	wrap.Children(func() {
 		ui.Column(c).Grow(1).MaxWidth(colMaxW).MinWidth(0).Gap(8).Children(func() {
-			// The question itself renders inline at the end of the transcript and
-			// collapses the composer deck. If the reader scrolled away, this fixed
-			// prompt keeps the blocking request visible and jumps back to it.
+			var sv *agentSessionView
 			if sess.ID != "" {
-				if sv := a.agent.ensureSessionView(sess.ID); len(sv.pendingRequests) > 0 {
-					if top := resolveAgentPendingRequestItemFallback(sv, sv.pendingRequests[0]); top.Kind == agentsvc.PendingRequestUserInput {
-						a.renderAgentUserInputPrompt(c, p, tx, blk.ID, pv)
-					}
-				}
+				sv = a.agent.ensureSessionView(sess.ID)
 			}
+			a.renderAgentDockedUserInput(c, t, p, tones, tx, blk, pv, sv)
 			// Setup banners block the next send, so they sit just above the input
 			// where the user reads and acts, instead of at the top of a long
 			// transcript that scrolls out of view while the session is active.
@@ -6958,8 +7534,8 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 					a.renderAgentNoticeBanner(c, p, "warning", tx.RemoteHostNotConnected(a.serverLabel(sessSID)))
 				}
 			}
-			if !sess.IsHiddenChild() {
-				a.renderAgentSideChatRow(c, p, tones, tx, blk, sess)
+			if sess.ID != "" && sess.Status != "running" && sess.BackgroundTaskCount > 0 {
+				a.renderAgentBackgroundTasksBanner(c, t, p, tx, blk.ID, sess)
 			}
 			a.renderAgentMergeBackNotice(c, p, tones, tx, blk, sess)
 			a.renderAgentUnifiedComposer(
@@ -6976,31 +7552,44 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 	})
 }
 
-// renderCodexUserInputPrompt keeps a blocking question discoverable while its
-// card is out of view, and offers a one-click jump back to it.
-func (a *app) renderAgentUserInputPrompt(c *ui.Context, p uiPalette, tx locales.Messages, blkID string, pv *agentPaneView) {
-	row := ui.Row(c.Key("user-input-prompt-"+blkID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
+// renderAgentBackgroundTasksBanner keeps finite background commands running
+// after a turn settled visible above the composer with a one-click stop action.
+func (a *app) renderAgentBackgroundTasksBanner(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blkID string, sess agentsvc.Session) {
+	statusColors := sidebarSessionStatusColors(t.Dark)
+	stalled := sess.BackgroundTaskStalledSinceMs > 0
+	bgColor := p.InfoContainer.Alpha(0.72)
+	borderColor := p.Info.Alpha(0.30)
+	textColor := p.InfoOnContainer
+	bannerText := tx.AgentBackgroundTasksRunning(sess.BackgroundTaskCount)
+	if stalled {
+		c.After(time.Minute)
+		silentFor := max(time.Minute, c.Now().Sub(time.UnixMilli(sess.BackgroundTaskStalledSinceMs)))
+		bgColor = p.WarningContainer.Alpha(0.82)
+		borderColor = p.Warning.Alpha(0.35)
+		textColor = p.WarningOnContainer
+		bannerText = tx.AgentBackgroundTasksNoOutput(sess.BackgroundTaskCount, formatSidebarDuration(tx, silentFor))
+	}
+	row := ui.Row(c.Key("bg-tasks-banner-"+blkID)).FillWidth().MinHeight(36).Padding(6, 10).Gap(8).
 		AlignItems(ui.Center).Radius(10).
-		Background(p.InfoContainer.Alpha(0.72)).Border(0.5, p.Info.Alpha(0.30))
+		Background(bgColor).Border(0.5, borderColor)
 	row.Children(func() {
-		infoIcon.standardView(c, p.Info).Shrink(0)
-		ui.Text(c, tx.AgentReqWaitingAnswer()).FontSize(12).FontWeight(500).TextColor(p.InfoOnContainer).Grow(1).MinWidth(0)
-		btn := ui.ButtonBase(c.Key("user-input-show-"+blkID)).Height(workspaceControlSize(c, 24)).Padding(0, 10).Radius(12).Center().Shrink(0).
-			Label(tx.AgentReqShowQuestion())
+		if stalled {
+			ui.Box(c).Size(7, 7).Radius(3.5).Background(statusColors.pending).Shrink(0)
+		} else {
+			renderPixelOrbitSpinner(c, 12, t.Dark, sidebarStatusSpritePalette(statusColors.running), a.agentMotionDisabled(c))
+		}
+		ui.Text(c, bannerText).FontSize(12).FontWeight(500).TextColor(textColor).Grow(1).MinWidth(0)
+		btn := ui.ButtonBase(c.Key("bg-tasks-stop-"+blkID)).Height(workspaceControlSize(c, 24)).Padding(0, 10).Radius(12).Center().Shrink(0).
+			Label(tx.AgentStop())
 		if btn.Hovered() {
 			btn.Background(p.Hover)
 		}
 		btn.Children(func() {
-			ui.Text(c, tx.AgentReqShowQuestion()).FontSize(11.5).FontWeight(500).TextColor(p.InfoOnContainer).SingleLine()
+			ui.Text(c, tx.AgentStop()).FontSize(11.5).FontWeight(500).TextColor(textColor).SingleLine()
 		})
-		btn.OnClick(func() {
-			if pv == nil {
-				return
-			}
-			pv.pinnedBottom = true
-			pv.holdScrollFrames = 0
-			pv.scroll.Y = math.MaxFloat32
-		})
+		if btn.Clicked() {
+			a.agentInterruptTurn(sess.ID)
+		}
 	})
 }
 
@@ -7245,8 +7834,22 @@ func (a *app) renderAgentUnifiedComposer(
 ) {
 	disableMotion := a.agentMotionDisabled(c)
 	touchTargets := usesTouchControls(c)
+	shortKB := a.viewport.DockedComposer && a.viewport.IsShort() && a.viewport.KeyboardOpen
+	compactKB := a.viewport.DockedComposer && a.viewport.IsCompact() && a.viewport.KeyboardOpen
 	barHeight := workspaceControlSize(c, 30)
 	iconTarget := workspaceControlSize(c, 28)
+	if shortKB {
+		barHeight = 36
+		iconTarget = 36
+	} else if compactKB {
+		barHeight = 40
+		iconTarget = 40
+	}
+	if !pv.composerFocused && strings.TrimSpace(pv.draft) == "" {
+		pv.composerExpanded = false
+	}
+	_, winH := c.Size()
+	availAboveKB := max(float32(0), winH-a.viewport.SafeTop-a.viewport.SafeBottom-44)
 	surf := a.agentSurfaces(t, p)
 	var sv *agentSessionView
 	if blk != nil && blk.SessionID != "" {
@@ -7260,7 +7863,32 @@ func (a *app) renderAgentUnifiedComposer(
 		}
 		onSubmit(text)
 	}
-	group := ui.Column(c.Key("composer-group-" + blk.ID)).FillWidth().Gap(7).MinWidth(0)
+	fireSteer := func(text string) {
+		if !disableMotion {
+			pv.lastSendAt = c.Now()
+		} else {
+			pv.lastSendAt = time.Time{}
+		}
+		a.agentSubmitAndSteer(blk.ID, agentPrepareSubmitText(pv, text))
+	}
+	hasPendingReq := sv != nil && len(sv.pendingRequests) > 0
+	if !isDraft && !hasPendingReq && !a.agent.paletteOpen && !c.FocusTakesText() &&
+		blk != nil && sv != nil && len(sv.queuedTurns) > 0 {
+		if win := a.ensureLayout().activeWindow(); win != nil && win.FocusedBlockID == blk.ID {
+			steerFirst := func() {
+				a.agentSteerFirstQueuedTurn(blk.ID)
+			}
+			c.OnWindowShortcut(ui.Cmd, ui.KeyEnter, steerFirst)
+			if ui.Cmd != ui.Super {
+				c.OnWindowShortcut(ui.Super, ui.KeyEnter, steerFirst)
+			}
+		}
+	}
+	groupGap := float32(7)
+	if a.viewport.DockedComposer && a.viewport.KeyboardOpen {
+		groupGap = 4
+	}
+	group := ui.Column(c.Key("composer-group-" + blk.ID)).FillWidth().Gap(groupGap).MinWidth(0)
 	if sv != nil && len(sv.pendingRequests) > 0 {
 		group.Draw(func(_ *ui.Painter, r ui.Rect) {
 			if st := getAgentDeckUIState(a, blk.ID, false); st != nil {
@@ -7334,8 +7962,12 @@ func (a *app) renderAgentUnifiedComposer(
 
 			inputBody := ui.Column(c.Key("composer-body-"+blk.ID)).FillWidth().MinWidth(0).
 				Padding(26, 14, 22, 14).Gap(10).Role(ui.RoleNone)
-			if touchTargets {
-				inputBody.Padding(12, 10, 10, 10).Gap(6)
+			if shortKB {
+				inputBody.Padding(6, 10, 4, 10).Gap(2)
+			} else if compactKB {
+				inputBody.Padding(8, 12, 6, 12).Gap(3)
+			} else if touchTargets {
+				inputBody.Padding(10, 12, 8, 12).Gap(4)
 			}
 			inputBody.ObserveInput(func(ev ui.InputEvent) {
 				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
@@ -7393,8 +8025,38 @@ func (a *app) renderAgentUnifiedComposer(
 				citationDraft := pv.draft
 				in.OnPaste(a.handleAgentComposerPaste(c, blk))
 				if isDraft {
-					in.Lines(2, 7).MinHeight(workspaceControlSize(c, 46))
+					if shortKB {
+						in.Lines(1, 3).MinHeight(26)
+					} else {
+						in.Lines(2, 7).MinHeight(workspaceControlSize(c, 46))
+					}
 					pv.cosmos.observeDraft(c.Now(), len(pv.draft), disableMotion)
+				} else if a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {
+					if pv.composerExpanded {
+						switch {
+						case shortKB:
+							in.Lines(3, 5).MinHeight(52)
+						case a.viewport.KeyboardOpen && availAboveKB < 370:
+							in.Lines(5, 7).MinHeight(96)
+						case a.viewport.KeyboardOpen:
+							in.Lines(6, 9).MinHeight(118)
+						default:
+							in.Lines(6, 12).MinHeight(120)
+						}
+					} else {
+						switch {
+						case shortKB || (a.viewport.KeyboardOpen && availAboveKB < 220):
+							in.Lines(1, 2).MinHeight(24)
+						case a.viewport.IsShort():
+							in.Lines(1, 3).MinHeight(26)
+						case a.viewport.KeyboardOpen && availAboveKB < 370:
+							in.Lines(1, 3).MinHeight(26)
+						case a.viewport.KeyboardOpen:
+							in.Lines(1, 4).MinHeight(26)
+						default:
+							in.Lines(1, 5).MinHeight(28)
+						}
+					}
 				} else {
 					in.Lines(1, 8).MinHeight(workspaceControlSize(c, 34))
 				}
@@ -7520,7 +8182,7 @@ func (a *app) renderAgentUnifiedComposer(
 							}
 							if len(trigItems) > 0 {
 								chosen := trigItems[pv.composerTriggerIdx]
-								if chosen.kind == "/" && chosen.slashID != agentSlashBtw && chosen.slashID != agentSlashGoal && chosen.slashID != agentSlashOrchestrator && chosen.slashID != agentSlashOrc && chosen.slashID != agentSlashSwarm {
+								if chosen.kind == "/" && chosen.providerSlash == "" && chosen.slashID != agentSlashBtw && chosen.slashID != agentSlashGoal && chosen.slashID != agentSlashOrchestrator && chosen.slashID != agentSlashOrc && chosen.slashID != agentSlashSwarm {
 									k.SetText("")
 									pv.draft = ""
 								}
@@ -7535,13 +8197,53 @@ func (a *app) renderAgentUnifiedComposer(
 						pv.draft = offeredSuggestion
 						return true
 					}
+					composerEngine := a.effectivePaneEngine(blk, pv)
+					composerSID := a.blockWorkspaceServerID(blk)
+					if composerSID == localServerID && hasProj && proj.ID != "" {
+						composerSID, _ = splitServerEntityID(proj.ID)
+					}
+					composerSendBlockReason := a.agentAntigravitySendBlockReason(tx, composerSID, composerEngine, effModel)
+					if agentComposerSteerKey(k) {
+						if hasPendingReq {
+							return false
+						}
+						text := k.Text()
+						hasContent := strings.TrimSpace(text) != "" || len(pv.media) > 0 || len(pv.attachments) > 0 || len(pv.selectedSkills) > 0 || len(pv.mentions) > 0
+						if pv.creatingSession {
+							return true
+						}
+						_, sideChat := parseAgentSideChatCommand(text)
+						if composerSendBlockReason != "" && !sideChat {
+							return true
+						}
+						if !hasContent {
+							if !isDraft && sv != nil && len(sv.queuedTurns) > 0 {
+								a.agentSteerFirstQueuedTurn(blk.ID)
+							}
+							return true
+						}
+						if !sideChat {
+							k.SetText("")
+							pv.draft = ""
+						}
+						if running && !touchTargets && !isDraft {
+							fireSteer(text)
+						} else {
+							fireSend(text)
+						}
+						return true
+					}
 					if agentComposerSubmitKey(k, touchTargets) {
 						text := k.Text()
 						hasContent := strings.TrimSpace(text) != "" || len(pv.media) > 0 || len(pv.attachments) > 0 || len(pv.selectedSkills) > 0 || len(pv.mentions) > 0
 						if !hasContent || pv.creatingSession {
 							return true
 						}
-						if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
+						_, sideChat := parseAgentSideChatCommand(text)
+						if composerSendBlockReason != "" && !sideChat {
+							return true
+						}
+						if !sideChat {
 							k.SetText("")
 							pv.draft = ""
 						}
@@ -7621,6 +8323,45 @@ func (a *app) renderAgentUnifiedComposer(
 					})
 					a.bindPlatformAttachmentPicker(attachBtn, blk.ID)
 
+					showExpandToggle := !isDraft && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() &&
+						(pv.composerExpanded || strings.Count(pv.draft, "\n") >= 2 || utf8.RuneCountInString(pv.draft) >= 72)
+					if showExpandToggle {
+						expLabel := tx.AgentComposerExpandInput()
+						if pv.composerExpanded {
+							expLabel = tx.AgentComposerCollapseInput()
+						}
+						expBtn := ui.ButtonBase(c.Key("composer-expand-"+blk.ID)).
+							Size(iconTarget, iconTarget).Radius(7).Center().Shrink(0).
+							Label(expLabel).Tooltip(expLabel)
+						expBtn.KeepFocus()
+						if expBtn.Pressed() {
+							expBtn.Background(p.Pressed)
+						} else if pv.composerExpanded {
+							expBtn.Background(p.Accent.Alpha(0.14))
+						} else if expBtn.Hovered() {
+							expBtn.Background(surf.RowHover)
+						}
+						expCol := tones.Secondary
+						if pv.composerExpanded {
+							expCol = p.Accent
+						}
+						expBtn.Children(func() {
+							if pv.composerExpanded {
+								unzoomIcon.standardView(c, expCol)
+							} else {
+								zoomIcon.standardView(c, expCol)
+							}
+						})
+						expBtn.OnClick(func() {
+							pv.composerExpanded = !pv.composerExpanded
+							if pv.composerExpanded {
+								if qst := a.getAgentQueueDeckState(blk.ID, false); qst != nil {
+									qst.mobileExpanded = false
+								}
+							}
+						})
+					}
+
 					if a.isDesktopPlatform() && agentVoiceSupported() {
 						voiceBtn := ui.ButtonBase(c.Key("voice-btn-"+blk.ID)).
 							Size(iconTarget, iconTarget).Radius(7).Center().Shrink(0).
@@ -7643,9 +8384,25 @@ func (a *app) renderAgentUnifiedComposer(
 
 					ui.Box(c).Grow(1).MinWidth(4)
 
+					if shortKB {
+						hideKB := ui.ButtonBase(c.Key("composer-dismiss-kb-"+blk.ID)).
+							Size(iconTarget, iconTarget).Radius(8).Center().Shrink(0).
+							Background(p.SurfaceSubtle).
+							Label(tx.AgentHideKeyboard()).Tooltip(tx.AgentHideKeyboard())
+						if hideKB.Pressed() {
+							hideKB.Background(p.Pressed)
+						}
+						hideKB.Children(func() {
+							renderAgentDisclosureChevron(c, 12, 1, 90, tones.Secondary)
+						})
+						hideKB.OnClick(func() {
+							a.blurFocusedInputs(c)
+						})
+					}
+
 					hasContent := agentHasSendableContent(pv)
 					if running {
-						a.renderAgentRunningActionCluster(c, p, tx, blk, pv, local, hasContent, disableMotion, fireSend, onInterrupt)
+						a.renderAgentRunningActionCluster(c, p, tx, blk, pv, local, barHeight, hasContent, disableMotion, fireSend, onInterrupt)
 					} else {
 						if offeredSuggestion != "" && !popupOpen {
 							acceptBtn := ui.ButtonBase(c.Key("composer-accept-suggestion-"+blk.ID)).
@@ -7694,20 +8451,34 @@ func (a *app) renderAgentUnifiedComposer(
 						if !isDraft {
 							canResume, resumeTurn, _ = a.agentSessionResumeState(blk, sv)
 						}
+						composerEngine := a.effectivePaneEngine(blk, pv)
+						composerSID := a.blockWorkspaceServerID(blk)
+						if composerSID == localServerID && hasProj && proj.ID != "" {
+							composerSID, _ = splitServerEntityID(proj.ID)
+						}
+						sendBlockReason := a.agentAntigravitySendBlockReason(tx, composerSID, composerEngine, effModel)
+						_, isSideChatDraft := parseAgentSideChatCommand(pv.draft)
+						blockedByProvider := sendBlockReason != "" && !isSideChatDraft
+
 						showContinue := canResume && !hasContent
 						var btnEnabled bool
 						btnLabel := tx.AgentSend()
 						btnTooltip := tx.AgentSend() + agentComposerSubmitHint(c)
 						if showContinue {
-							btnEnabled = !pv.creatingSession && (sv == nil || (!sv.hydrating && sv.rewindInFlight == 0 && len(sv.queueOpInFlight) == 0))
+							btnEnabled = !blockedByProvider && !pv.creatingSession && (sv == nil || (!sv.hydrating && sv.rewindInFlight == 0 && len(sv.queueOpInFlight) == 0))
 							btnLabel = tx.AgentContinue()
-							if resumeTurn {
+							if blockedByProvider {
+								btnTooltip = sendBlockReason
+							} else if resumeTurn {
 								btnTooltip = tx.AgentContinueTooltip()
 							} else {
 								btnTooltip = tx.AgentResumeQueueTooltip()
 							}
 						} else {
-							btnEnabled = hasContent && !pv.creatingSession
+							btnEnabled = hasContent && !pv.creatingSession && !blockedByProvider
+							if blockedByProvider {
+								btnTooltip = sendBlockReason
+							}
 						}
 						bg := surf.SendDisabledBg
 						fg := surf.SendDisabledFg
@@ -7783,12 +8554,14 @@ func (a *app) renderAgentUnifiedComposer(
 
 		a.renderAgentComposerTriggerPopup(c, t, p, tones, tx, blk, pv, proj, effModel, shownEffort, effSandbox, card, local, trig, trigItems)
 		if !isDraft && blk != nil && blk.SessionID != "" {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && agentSupportsNativeReview(sess.EffectiveEngine()) {
 				m := uiMetrics(a.density == 1)
 				a.renderAgentReviewPopover(c, t, p, tones, m, tx, pv, sess, card)
 			}
 		}
-		a.renderAgentBottomContextStrip(c, t, p, tones, tx, blk, pv, sv, proj, hasProj, effModel, shownEffort, effSandbox)
+		if !shortKB {
+			a.renderAgentBottomContextStrip(c, t, p, tones, tx, blk, pv, sv, proj, hasProj, effModel, shownEffort, effSandbox)
+		}
 		a.renderAgentCitationCommentEditor(c, t, p, tones, tx, blk, pv, group, fireSend)
 	})
 }
@@ -7812,7 +8585,8 @@ func (a *app) renderAgentBottomContextStrip(
 
 	metaChildren := func() {
 		compactDocked := a.viewport.DockedComposer && a.viewport.IsCompact()
-		leftGap := float32(4)
+		metaCtrlH := a.composerMetaControlHeight(c)
+		leftGap := float32(0)
 		if compactDocked {
 			leftGap = 2
 		}
@@ -7830,12 +8604,12 @@ func (a *app) renderAgentBottomContextStrip(
 					ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}
 				branchMaxW := float32(150)
-				branchPadX := float32(6)
-				branchGap := float32(4)
+				branchPadX := float32(4)
+				branchGap := float32(3)
 				canSwitchBranch := !isSideChat && !proj.IsCreation()
 				var branchEl ui.Element
 				if canSwitchBranch {
-					btn := ui.ButtonBase(c.Key("composer-branch-" + blk.ID)).Height(workspaceControlSize(c, 26)).AlignItems(ui.Center).MinWidth(0).
+					btn := ui.ButtonBase(c.Key("composer-branch-" + blk.ID)).Height(metaCtrlH).AlignItems(ui.Center).MinWidth(0).
 						Label(branch).Tooltip(tx.AgentGitBranchTooltip(branch))
 					if btn.Pressed() {
 						btn.Background(p.Pressed)
@@ -7847,7 +8621,7 @@ func (a *app) renderAgentBottomContextStrip(
 					})
 					branchEl = btn
 				} else {
-					branchEl = ui.Row(c.Key("composer-branch-" + blk.ID)).Height(workspaceControlSize(c, 26)).AlignItems(ui.Center).MinWidth(0).
+					branchEl = ui.Row(c.Key("composer-branch-" + blk.ID)).Height(metaCtrlH).AlignItems(ui.Center).MinWidth(0).
 						Label(branch).Tooltip(tx.AgentGitBranchTooltip(branch))
 				}
 				if compactDocked {
@@ -7893,7 +8667,7 @@ func (a *app) renderAgentBottomContextStrip(
 						break
 					}
 				}
-			} else if effEngine == agentsvc.EngineAntigravity {
+			} else if effEngine == agentsvc.EngineAntigravity || effEngine == agentsvc.EngineClaude {
 				if defMod, ok := a.modelOptionForEngine(metaSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
 					modelLabel = strings.TrimSpace(defMod.DisplayName)
 				}
@@ -7936,16 +8710,12 @@ func (a *app) renderAgentBottomContextStrip(
 					meMaxW = 112
 				}
 			}
-			activeOrchID, activeOrc := a.activePaneOrchestration(blk, pv, sv)
+			activeOrchID, _ := a.activePaneOrchestration(blk, pv, sv)
 			orchActive := activeOrchID != ""
 			meBtn := ui.ButtonBase(c.Key("composer-model-effort-"+blk.ID)).
-				Height(workspaceControlSize(c, 26)).Padding(0, mePadX).Radius(6).Gap(meGap).MinWidth(workspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center)
+				Height(metaCtrlH).Padding(0, mePadX).Radius(6).Gap(meGap).MinWidth(workspaceControlSize(c, 0)).Shrink(1).AlignItems(ui.Center)
 			if orchActive {
-				orchPhase := orchestratorPhaseLabel(tx, activeOrc)
-				if activeOrc == nil {
-					orchPhase = tx.SchedOrcPhasePlan()
-				}
-				combinedLabel = tx.SchedOrcCapsuleLabel() + " · " + orchPhase
+				combinedLabel = tx.SchedOrcCapsuleLabel()
 			}
 			meBtn.Label(combinedLabel).AccessSelected(pv.modelPickerOpen || orchActive)
 			if meBtn.Pressed() {
@@ -7962,16 +8732,8 @@ func (a *app) renderAgentBottomContextStrip(
 			}
 			meBtn.Children(func() {
 				if orchActive {
-					orchPhase := orchestratorPhaseLabel(tx, activeOrc)
-					if activeOrc == nil {
-						orchPhase = tx.SchedOrcPhasePlan()
-					}
 					agentPlanRunIcon.standardView(c, p.Accent).Shrink(0)
 					ui.Text(c, tx.SchedOrcCapsuleLabel()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(meMaxW).Shrink(1).MinWidth(0)
-					if orchPhase != "" {
-						ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-						ui.Text(c, orchPhase).FontSize(12).FontWeight(500).TextColor(p.Accent).SingleLine().Shrink(0)
-					}
 					chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
 					return
 				}
@@ -8000,6 +8762,9 @@ func (a *app) renderAgentBottomContextStrip(
 					if agySt, ok := a.antigravityStatusForServer(metaSID); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
 						a.refreshAntigravityStatusForServerAsync(metaSID)
 					}
+					if clSt, ok := a.claudeStatusForServer(metaSID); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+						a.refreshClaudeStatusForServerAsync(metaSID, false)
+					}
 				} else {
 					pv.modelPickerOpenedAt = time.Time{}
 				}
@@ -8020,18 +8785,20 @@ func (a *app) renderAgentBottomContextStrip(
 			}).Shrink(1)
 			a.renderAgentContextRingControl(c, t, p, tones, tx, blk, pv, sv, disableMotion)
 			if a.viewport.KeyboardOpen || (!a.isDesktopPlatform() && pv.composerFocused) {
-				kbH := workspaceControlSize(c, 26)
+				kbH := metaCtrlH
 				kbW := kbH
 				if a.viewport.DockedComposer && a.viewport.IsCompact() {
-					kbW = 24
+					kbW = max(float32(36), kbH)
 				}
 				hideKB := ui.ButtonBase(c.Key("composer-dismiss-kb-"+blk.ID)).
-					Size(kbW, kbH).Radius(6).Center().Shrink(0).
+					Size(kbW, kbH).Radius(8).Center().Shrink(0).
 					Label(tx.AgentHideKeyboard()).Tooltip(tx.AgentHideKeyboard())
 				if hideKB.Pressed() {
 					hideKB.Background(p.Pressed)
 				} else if hideKB.Hovered() {
 					hideKB.Background(surf.RowHover)
+				} else if a.viewport.DockedComposer && a.viewport.IsCompact() {
+					hideKB.Background(p.SurfaceSubtle)
 				}
 				hideKB.Children(func() {
 					renderAgentDisclosureChevron(c, 12, 1, 90, tones.Secondary)
@@ -8041,6 +8808,13 @@ func (a *app) renderAgentBottomContextStrip(
 				})
 			}
 		})
+	}
+	if a.viewport.DockedComposer && a.viewport.IsCompact() {
+		ui.ScrollHorizontal(c.Key("composer-meta-scroll-" + blk.ID)).FillWidth().ScrollbarAxes(false, false).Children(func() {
+			ui.Row(c.Key("composer-meta-"+blk.ID)).MinWidthPercent(100).Padding(0, 2).Gap(6).
+				Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(metaChildren)
+		})
+		return
 	}
 	metaRow := ui.Row(c.Key("composer-meta-"+blk.ID)).FillWidth().Padding(0, 2).GapX(6).GapY(2).
 		Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0)
@@ -8305,13 +9079,13 @@ func (a *app) renderModelEffortPopoverCore(
 			if shownModelName == "" {
 				activeEngineModels := a.modelSelectOptionsForEngine(tx, popSID, effEngine)
 				shownModelName = tx.AgentModelDefault()
-				if effModel == "" && effEngine == agentsvc.EngineAntigravity {
+				if effModel == "" && (effEngine == agentsvc.EngineAntigravity || effEngine == agentsvc.EngineClaude) {
 					if defMod, ok := a.modelOptionForEngine(popSID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
 						shownModelName = strings.TrimSpace(defMod.DisplayName)
 					}
 				}
 				for _, opt := range activeEngineModels {
-					if opt.Value == effModel && (effModel != "" || effEngine != agentsvc.EngineAntigravity) {
+					if opt.Value == effModel && (effModel != "" || (effEngine != agentsvc.EngineAntigravity && effEngine != agentsvc.EngineClaude)) {
 						shownModelName = opt.Label
 						break
 					}
@@ -8364,7 +9138,7 @@ func (a *app) renderModelEffortPopoverCore(
 				}
 			}
 
-			canCollapse := (sheet || *st.listOpen) && q == "" && scope != composerScopeFavorites && scope != composerScopeOrchestration && len(candidateRows) > 4
+			canCollapse := !sheet && *st.listOpen && q == "" && scope != composerScopeFavorites && scope != composerScopeOrchestration && len(candidateRows) > 4
 			visibleRows := candidateRows
 			if canCollapse && !*st.expanded {
 				visibleRows = candidateRows[:4]
@@ -8707,6 +9481,53 @@ func (a *app) renderModelEffortPopoverCore(
 						})
 						return
 					}
+					if scope == agentsvc.EngineClaude && q == "" {
+						clSt, _ := a.claudeStatusForServer(popSID)
+						ui.Column(c.Key("model-claude-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
+							AlignItems(ui.Start).Children(func() {
+							msg := tx.ClaudeStatusAuthRequired()
+							if !clSt.Installed {
+								msg = tx.ClaudeStatusMissingBinary()
+							}
+							ui.Text(c, msg).FontSize(12).TextColor(tones.Secondary)
+							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+								if !clSt.Installed && popSID == localServerID {
+									instBtn := ui.ButtonBase(c.Key("model-claude-install-"+keyID)).
+										Height(26).Padding(0, 10).Radius(6).Center().
+										Background(p.Accent).Label(tx.ClaudeBannerInstallAction())
+									instBtn.Children(func() {
+										ui.Text(c, tx.ClaudeBannerInstallAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+									})
+									instBtn.OnClick(func() {
+										a.installExternalCLIBinaryAsync(agentsvc.EngineClaude)
+									})
+								} else if clSt.Installed && clSt.AuthStatus == agentsvc.ClaudeAuthStatusUnauthenticated {
+									signBtn := ui.ButtonBase(c.Key("model-claude-signin-"+keyID)).
+										Height(26).Padding(0, 10).Radius(6).Center().
+										Background(p.Accent).Label(tx.ClaudeBannerSignInAction())
+									signBtn.Children(func() {
+										ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+									})
+									signBtn.OnClick(func() {
+										a.runClaudeRPCForServer(popSID, "claude.auth.login", nil, 20*time.Second)
+									})
+								}
+								setBtn := ui.ButtonBase(c.Key("model-claude-settings-"+keyID)).
+									Height(26).Padding(0, 10).Radius(6).Center().
+									Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).
+									Label(tx.AgyBannerSettingsAction())
+								setBtn.Children(func() {
+									ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+								})
+								setBtn.OnClick(func() {
+									*st.open = false
+									*st.listOpen = false
+									a.openSettingsCategory("integrations")
+								})
+							})
+						})
+						return
+					}
 					if scope == agentsvc.EngineAntigravity && q == "" {
 						agySt, _ := a.antigravityStatusForServer(popSID)
 						ui.Column(c.Key("model-agy-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
@@ -8940,66 +9761,105 @@ func (a *app) renderModelEffortPopoverCore(
 			}
 
 			if sheet {
-				// On narrow mobile sheets, render Effort Slider + single horizontal scrollable
-				// Scope Pill Strip ([★ Favorites] [Codex] [Antigravity] ...) + Search + touch rows.
-				ui.Scroll(c.Key("model-effort-sheet-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					ui.Column(c).FillWidth().Gap(12).Children(func() {
-						renderEffortSection(false)
-						ui.Box(c).Height(1).FillWidth().Background(surf.PopoverBorder)
-
-						ui.ScrollHorizontal(c.Key("model-sheet-scope-scroll-" + keyID)).FillWidth().Children(func() {
-							ui.Row(c).Gap(6).Padding(2, 0).AlignItems(ui.Center).Children(func() {
-								renderSheetPill := func(pillKey, scopeID, label string, icon iconRef, isStar bool, badge int, locked bool) {
-									active := scope == scopeID && q == ""
-									pill := ui.ButtonBase(c.Key(pillKey)).Height(34).Padding(0, 12).Radius(17).Gap(6).
-										Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
-										Label(label).AccessSelected(active).Disabled(locked)
-									iconCol := tones.Tertiary
-									txtCol := tones.Secondary
-									if locked {
-										pill.Opacity(0.42)
-									} else if active {
-										pill.Background(surf.SegmentActiveBg).Border(1, p.Accent.Alpha(0.35))
-										iconCol = p.Accent
-										txtCol = p.Text
+				renderSheetScopePills := func() {
+					ui.ScrollHorizontal(c.Key("model-sheet-scope-scroll-" + keyID)).FillWidth().ScrollbarAxes(false, false).Children(func() {
+						ui.Row(c).Gap(6).Padding(2, 2).AlignItems(ui.Center).Children(func() {
+							renderSheetPill := func(pillKey, scopeID, label string, icon iconRef, isStar bool, badge int, locked bool) {
+								active := scope == scopeID && q == ""
+								pill := ui.ButtonBase(c.Key(pillKey)).Height(34).Padding(0, 12).Radius(17).Gap(6).
+									Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
+									Label(label).AccessSelected(active).Disabled(locked)
+								iconCol := tones.Tertiary
+								txtCol := tones.Secondary
+								if locked {
+									pill.Opacity(0.42)
+								} else if active {
+									pill.Background(surf.SegmentActiveBg).Border(1, p.Accent.Alpha(0.35))
+									iconCol = p.Accent
+									txtCol = p.Text
+								} else {
+									pill.Background(surf.SegmentTrackBg)
+								}
+								pill.Children(func() {
+									if isStar {
+										icon.standardView(c, iconCol).Shrink(0)
 									} else {
-										pill.Background(surf.SegmentTrackBg)
+										icon.drawView(c, 13.5, iconCol, 0, false).Shrink(0)
 									}
-									pill.Children(func() {
-										if isStar {
-											icon.standardView(c, iconCol).Shrink(0)
-										} else {
-											icon.drawView(c, 13.5, iconCol, 0, false).Shrink(0)
-										}
-										lbl := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(txtCol)
-										if active {
-											lbl.FontWeight(600)
-										}
-										if badge > 0 {
-											ui.Text(c, strconv.Itoa(badge)).FontSize(11).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
-										}
-									})
-									pill.OnClick(func() {
-										*st.query = ""
-										setScope(scopeID, true)
-									})
-								}
+									lbl := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(txtCol)
+									if active {
+										lbl.FontWeight(600)
+									}
+									if badge > 0 {
+										ui.Text(c, strconv.Itoa(badge)).FontSize(11).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
+									}
+								})
+								pill.OnClick(func() {
+									*st.query = ""
+									setScope(scopeID, true)
+								})
+							}
 
-								favStar := agentStarOutlineIcon
-								if usableFavCount > 0 || scope == composerScopeFavorites {
-									favStar = agentStarFilledIcon
-								}
-								renderSheetPill("model-sheet-fav-"+keyID, composerScopeFavorites, tx.AgentModelFavorites(), favStar, true, len(favRows), false)
-								if hasOrchestrations {
-									renderSheetPill("model-sheet-orch-"+keyID, composerScopeOrchestration, tx.ComposerPickerOrchestration(), agentPlanRunIcon, true, len(props.orchestrations), false)
-								}
-								for _, ag := range agents {
-									locked := !canSwitchEngine && ag.ID != effEngine
-									renderSheetPill("model-sheet-ag-"+keyID+"-"+ag.ID, ag.ID, ag.Label, ag.Icon, false, 0, locked)
-								}
+							favStar := agentStarOutlineIcon
+							if usableFavCount > 0 || scope == composerScopeFavorites {
+								favStar = agentStarFilledIcon
+							}
+							renderSheetPill("model-sheet-fav-"+keyID, composerScopeFavorites, tx.AgentModelFavorites(), favStar, true, len(favRows), false)
+							if hasOrchestrations {
+								renderSheetPill("model-sheet-orch-"+keyID, composerScopeOrchestration, tx.ComposerPickerOrchestration(), agentPlanRunIcon, true, len(props.orchestrations), false)
+							}
+							for _, ag := range agents {
+								locked := !canSwitchEngine && ag.ID != effEngine
+								renderSheetPill("model-sheet-ag-"+keyID+"-"+ag.ID, ag.ID, ag.Label, ag.Icon, false, 0, locked)
+							}
+						})
+					})
+				}
+
+				// In short landscape viewports (e.g. 852x393), use a side-by-side 2-column layout
+				// so the effort slider and searchable model list are both immediately visible.
+				if a.viewport.IsShort() && a.viewport.UsableW >= 540 {
+					ui.Row(c.Key("model-effort-sheet-landscape-"+keyID)).FillWidth().Grow(1).MinHeight(0).Gap(14).Children(func() {
+						ui.Scroll(c.Key("model-effort-land-left-" + keyID)).WidthPercent(44).FillHeight().MinHeight(0).Children(func() {
+							ui.Column(c).FillWidth().Gap(8).Padding(0, 0, 8, 0).Children(func() {
+								renderEffortSection(false)
 							})
 						})
+						ui.Box(c).Width(0.5).FillHeight().Shrink(0).Background(surf.PopoverBorder)
+						ui.Column(c.Key("model-effort-land-right-" + keyID)).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Gap(8).Children(func() {
+							renderSheetScopePills()
+							renderSearchBar()
+							ui.Scroll(c.Key("model-effort-land-rows-" + keyID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+								ui.Column(c).FillWidth().Gap(3).Padding(0, 0, 8, 0).Children(renderRows)
+							})
+						})
+					})
+					return
+				}
 
+				// On tall portrait mobile sheets (e.g. iPhone 16 Pro without keyboard), keep Effort,
+				// Scope pills, and Search pinned cleanly at the top while the full model list scrolls
+				// independently below so users can scroll 15+ models smoothly without losing Search.
+				_, curWinH := c.Size()
+				if !a.viewport.KeyboardOpen && curWinH >= 740 {
+					ui.Column(c.Key("model-effort-sheet-fixed-"+keyID)).FillWidth().Shrink(0).Gap(10).Children(func() {
+						renderEffortSection(false)
+						ui.Box(c).Height(1).FillWidth().Background(surf.PopoverBorder)
+						renderSheetScopePills()
+						renderSearchBar()
+					})
+					ui.Scroll(c.Key("model-effort-sheet-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
+						ui.Column(c).FillWidth().Gap(4).Padding(2, 0, 14, 0).Children(renderRows)
+					})
+					return
+				}
+
+				// On shorter portrait screens or when the keyboard is open, scroll the full sheet body.
+				ui.Scroll(c.Key("model-effort-sheet-scroll-" + keyID)).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
+					ui.Column(c).FillWidth().Gap(10).Padding(0, 0, 14, 0).Children(func() {
+						renderEffortSection(false)
+						ui.Box(c).Height(1).FillWidth().Background(surf.PopoverBorder)
+						renderSheetScopePills()
 						renderSearchBar()
 						ui.Column(c).FillWidth().Gap(4).Children(renderRows)
 					})

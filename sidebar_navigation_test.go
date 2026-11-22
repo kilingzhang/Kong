@@ -1506,11 +1506,13 @@ func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 	a.setAgentSessionStatus(s4.ID, "idle", "")
 	a.setAgentSessionStatus(s5.ID, "running", "")
 	a.setAgentSessionStatus(s5.ID, "interrupted", "")
+	goalStartMs := tt.Now().Add(-45 * time.Second).UnixMilli()
 	for i := range a.agent.index.Sessions {
 		sess := &a.agent.index.Sessions[i]
 		switch sess.ID {
 		case env.s1.ID:
 			sess.Schedulers.Goal = &agentsvc.GoalState{Status: "active"}
+			sess.TurnStartedAt = &goalStartMs
 		case env.s2.ID:
 			sess.PendingCount = 1
 		}
@@ -1598,30 +1600,68 @@ func TestSidebarSessionStatusColorsAcrossThemes(t *testing.T) {
 				return row.Bounds
 			}
 			topLine := func(r ui.Rect) ui.Rect {
-				r.Y += 7
-				r.H = 20
+				r.Y += 4
+				r.H = 18
 				return r
 			}
 			titleLine := func(r ui.Rect) ui.Rect {
-				r.Y += 29
-				r.H = 20
+				r.Y += 4
+				r.H = 18
 				return r
 			}
 			metaLine := func(r ui.Rect) ui.Rect {
-				r.Y += 51
-				r.H = 16
+				r.Y += 23
+				r.H = 15
 				return r
 			}
 
-			assertRegionColor("running goal", topLine(sessionBounds(env.s1.Title)), colors.running)
+			goalTop := topLine(sessionBounds(env.s1.Title))
+			assertRegionColor("running goal", goalTop, colors.running)
+			goalIconRect, okGoalIcon := tt.Find(a.msg().AgentGoalTitle())
+			if !okGoalIcon {
+				t.Fatalf("missing running goal icon %q", a.msg().AgentGoalTitle())
+			}
+			goalTimerRect, okGoalTimer := tt.Find(a.msg().SidebarDurationSeconds("45"))
+			if !okGoalTimer {
+				t.Fatalf("missing running goal elapsed duration %q", a.msg().SidebarDurationSeconds("45"))
+			}
+			if !(goalTimerRect.X+goalTimerRect.W <= goalIconRect.X+0.5) {
+				t.Fatalf("expected elapsed duration left of goal icon: timer=%+v icon=%+v", goalTimerRect, goalIconRect)
+			}
+			afterGoalIcon := ui.Rect{
+				X: goalIconRect.X + goalIconRect.W,
+				Y: goalTop.Y,
+				W: (goalTop.X + goalTop.W) - (goalIconRect.X + goalIconRect.W),
+				H: goalTop.H,
+			}
+			assertRegionColor("running spinner after goal icon", afterGoalIcon, colors.running)
 
 			running := sessionBounds(env.s2.Title)
-			assertRegionColor("running timer", topLine(running), colors.running)
-			indicators := metaLine(running)
-			trailing := indicators
+			runningTop := topLine(running)
+			assertRegionColor("running timer", runningTop, colors.running)
+			trailing := runningTop
 			trailing.X += trailing.W * 0.75
 			trailing.W *= 0.25
-			assertRegionColor("running spinner at row end", trailing, colors.running)
+			assertRegionColor("running spinner after timer", trailing, colors.running)
+			if timerRect, ok := tt.Find(a.msg().SidebarDurationSeconds("0")); !ok {
+				t.Fatalf("missing running timer text %q", a.msg().SidebarDurationSeconds("0"))
+			} else {
+				beforeTimer := ui.Rect{
+					X: runningTop.X,
+					Y: runningTop.Y,
+					W: max(float32(0), timerRect.X-runningTop.X-1),
+					H: runningTop.H,
+				}
+				assertNoRegionColor("no spinner before timer", beforeTimer, colors.running)
+				afterTimer := ui.Rect{
+					X: timerRect.X + timerRect.W,
+					Y: runningTop.Y,
+					W: (runningTop.X + runningTop.W) - (timerRect.X + timerRect.W),
+					H: runningTop.H,
+				}
+				assertRegionColor("running spinner strictly to the right of timer", afterTimer, colors.running)
+			}
+			indicators := metaLine(running)
 			assertRegionColor("pending indicator", indicators, colors.pending)
 			assertRegionColor("pending background", indicators, colors.pendingBackground)
 			assertNoRegionColor("running row completed dot", topLine(running), colors.completed)
@@ -1783,4 +1823,223 @@ func TestSidebarNavigationRenderSnapshots(t *testing.T) {
 
 	// Verify none of the renders collapsed titlebar geometry or misaligned header buttons.
 	_ = math.Abs(0)
+}
+
+func TestSidebarOlderThan24hDrawerBetweenWorkingAndSettled(t *testing.T) {
+	env := setupSidebarTestWorkspace(t, "zh-Hans")
+	a, tt := env.a, env.tt
+	m := a.msg()
+
+	nowMs := tt.Now().UnixMilli()
+	oldMs := tt.Now().Add(-36 * time.Hour).UnixMilli()
+	olderSession, snap, err := env.svc.CreateSession(env.proj1.ID, "两天前的会话", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderPending, snap, err := env.svc.CreateSession(env.proj1.ID, "待审批的旧会话", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settledSession, snap, err := env.svc.CreateSession(env.proj2.ID, "已完结会话", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range snap.Sessions {
+		s := &snap.Sessions[i]
+		switch s.ID {
+		case env.s1.ID:
+			s.UpdatedAt = nowMs
+			s.CreatedAt = nowMs
+		case env.s2.ID:
+			s.Status = "running"
+			s.UpdatedAt = oldMs
+		case env.s3.ID:
+			s.PinnedAt = &oldMs
+			s.UpdatedAt = oldMs
+		case olderSession.ID:
+			s.UpdatedAt = oldMs
+			s.CreatedAt = oldMs
+		case olderPending.ID:
+			s.UpdatedAt = oldMs
+			s.CreatedAt = oldMs
+			s.PendingCount = 1
+		case settledSession.ID:
+			s.SettledAt = &nowMs
+		}
+	}
+	a.applyAgentIndex(snap)
+	tt.Frame()
+
+	// Collapsed by default: "两天前的会话" is hidden inside the >24h drawer,
+	// while pinned, running, recent (<24h), and pending sessions remain in their places.
+	if btn, ok := findSidebarButton(tt, olderSession.Title); ok && btn.H > 0 {
+		t.Fatalf("expected >24h session %q collapsed by default, got %+v", olderSession.Title, btn)
+	}
+	if _, ok := findSidebarButton(tt, env.s1.Title); !ok {
+		t.Fatalf("expected <24h session %q visible in Recents", env.s1.Title)
+	}
+	if _, ok := findSidebarButton(tt, env.s3.Title); !ok {
+		t.Fatalf("expected pinned >24h session %q visible in Pinned", env.s3.Title)
+	}
+	if _, ok := findSidebarButton(tt, olderPending.Title); !ok {
+		t.Fatalf("expected pending >24h session %q visible in Recents", olderPending.Title)
+	}
+
+	workHdr, okW := findSidebarButton(tt, m.SidebarWorkingShelf())
+	olderHdr, okO := findSidebarButton(tt, m.SidebarOlderShelf())
+	settledHdr, okS := findSidebarButton(tt, m.SidebarSettledShelf())
+	if !okW || !okO || !okS {
+		t.Fatalf("missing drawer headers: working=%v older=%v settled=%v", okW, okO, okS)
+	}
+	if !(workHdr.Y < olderHdr.Y && olderHdr.Y < settledHdr.Y) {
+		t.Fatalf("expected Older drawer strictly between Working and Settled: working=%+v older=%+v settled=%+v", workHdr, olderHdr, settledHdr)
+	}
+	if math.Abs(float64(olderHdr.H-agentSidebarRowHeight)) > 0.5 {
+		t.Fatalf("expected Older drawer header height %.2f, got %.2f", agentSidebarRowHeight, olderHdr.H)
+	}
+
+	saveSnapshot(t, tt, "sidebar-three-drawers-zh")
+
+	// Expanding the >24h drawer reveals the >24h session and lets the user open it.
+	click(t, tt, m.SidebarOlderShelf())
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	olderBtn, ok := findSidebarButton(tt, olderSession.Title)
+	if !ok || olderBtn.H == 0 {
+		t.Fatalf("expected >24h session %q visible after expanding drawer", olderSession.Title)
+	}
+	tt.ClickAt(olderBtn.X+olderBtn.W/2, olderBtn.Y+olderBtn.H/2)
+	tt.Frame()
+	if got := a.activeSidebarSessionID(a.ensureLayout()); got != olderSession.ID {
+		t.Fatalf("expected clicking >24h session to activate %q, got %q", olderSession.ID, got)
+	}
+}
+
+func TestSidebarForkIconTrailingAfterTitle(t *testing.T) {
+	env := setupSidebarTestWorkspace(t, "zh-Hans")
+	a, tt := env.a, env.tt
+	nowMs := tt.Now().UnixMilli()
+
+	shortFork, snap, err := env.svc.CreateSession(env.proj1.ID, "分支短标题", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	longFork, snap, err := env.svc.CreateSession(env.proj1.ID, "ICloud Device Discovery Troubleshooting", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range snap.Sessions {
+		s := &snap.Sessions[i]
+		s.UpdatedAt = nowMs
+		s.CreatedAt = nowMs
+		if s.ID == shortFork.ID || s.ID == longFork.ID {
+			s.Lineage.ForkedFromID = env.s1.ID
+		}
+	}
+	a.applyAgentIndex(snap)
+	tt.Frame()
+
+	plainTitle, okPlain := tt.Find(env.s1.Title)
+	shortTitle, okShort := tt.Find(shortFork.Title)
+	longTitle, okLong := tt.Find(longFork.Title)
+	if !okPlain || !okShort || !okLong {
+		t.Fatalf("missing session titles: plain=%v short=%v long=%v", okPlain, okShort, okLong)
+	}
+	if math.Abs(float64(plainTitle.X-shortTitle.X)) > 0.5 || math.Abs(float64(plainTitle.X-longTitle.X)) > 0.5 {
+		t.Fatalf("forked session titles must align on the left with plain titles: plain=%.1f short=%.1f long=%.1f", plainTitle.X, shortTitle.X, longTitle.X)
+	}
+	saveSnapshot(t, tt, "sidebar-fork-icon-trailing")
+}
+
+func TestSidebarPinAndForkIconsRightAligned(t *testing.T) {
+	env := setupSidebarTestWorkspace(t, "zh-Hans")
+	a, tt := env.a, env.tt
+	m := a.msg()
+	nowMs := tt.Now().UnixMilli()
+
+	pinnedSess, _, err := env.svc.CreateSession(env.proj1.ID, "双端发版", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	forkSess, snap, err := env.svc.CreateSession(env.proj1.ID, "双端发版 (Fork)", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinnedMarker := nowMs
+	for i := range snap.Sessions {
+		s := &snap.Sessions[i]
+		s.UpdatedAt = nowMs - 2*60*1000
+		s.CreatedAt = nowMs - 2*60*1000
+		if s.ID == pinnedSess.ID {
+			s.PinnedAt = &pinnedMarker
+		}
+		if s.ID == forkSess.ID {
+			s.Lineage.ForkedFromID = pinnedSess.ID
+		}
+	}
+	a.applyAgentIndex(snap)
+	a.bindActivePaneToSession(forkSess.ID)
+	tt.Frame()
+	saveSnapshot(t, tt, "sidebar-pin-fork-aligned")
+
+	pinnedTitle, okPinned := tt.Find(pinnedSess.Title)
+	forkTitle, okFork := tt.Find(forkSess.Title)
+	plainTitle, okPlain := tt.Find(env.s1.Title)
+	if !okPinned || !okFork || !okPlain {
+		t.Fatalf("missing titles: pinned=%v fork=%v plain=%v", okPinned, okFork, okPlain)
+	}
+	if math.Abs(float64(pinnedTitle.X-forkTitle.X)) > 0.5 || math.Abs(float64(plainTitle.X-forkTitle.X)) > 0.5 {
+		t.Fatalf("pinned, forked, and plain titles must left-align: pinned=%.1f fork=%.1f plain=%.1f", pinnedTitle.X, forkTitle.X, plainTitle.X)
+	}
+
+	var unpinBtn ui.AccessInfo
+	var foundPin bool
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == m.AgentUnpinSession() {
+			unpinBtn = info
+			foundPin = true
+			break
+		}
+	}
+	if !foundPin {
+		t.Fatal("missing inline Unpin button on pinned row")
+	}
+
+	forkRow, okForkRow := findSidebarButton(tt, forkSess.Title)
+	pinnedRow, okPinnedRow := findSidebarButton(tt, pinnedSess.Title)
+	if !okForkRow || !okPinnedRow {
+		t.Fatalf("missing rows: fork=%v pinned=%v", okForkRow, okPinnedRow)
+	}
+	if math.Abs(float64((unpinBtn.Bounds.X+unpinBtn.Bounds.W)-(pinnedRow.X+pinnedRow.W-8))) > 1.5 {
+		t.Fatalf("pin button should align flush with right padding: pin=%+v row=%+v", unpinBtn.Bounds, pinnedRow)
+	}
+	// Verify non-background ink appears inside the right-aligned fork icon slot at the exact same X column as the pin button.
+	img := tt.Image()
+	bg := img.RGBAAt(int(forkRow.X+forkRow.W/2), int(forkRow.Y+6))
+	forkInk := false
+	for py := int(forkRow.Y + 4); py < int(forkRow.Y+22); py++ {
+		for px := int(unpinBtn.Bounds.X); px < int(unpinBtn.Bounds.X+unpinBtn.Bounds.W); px++ {
+			if img.RGBAAt(px, py) != bg {
+				forkInk = true
+				break
+			}
+		}
+		if forkInk {
+			break
+		}
+	}
+	if !forkInk {
+		t.Fatalf("expected fork icon ink inside right-aligned slot X=[%.0f, %.0f] of fork row %+v", unpinBtn.Bounds.X, unpinBtn.Bounds.X+unpinBtn.Bounds.W, forkRow)
+	}
+
+	// Hovering the pinned row shows Settle to the left of the Unpin button without overlapping or moving Unpin.
+	tt.Move(pinnedRow.X+pinnedRow.W/2, pinnedRow.Y+pinnedRow.H/2)
+	tt.Frame()
+	settleBtn, okSettle := tt.AccessByRole(ui.RoleButton, m.AgentSettleSession())
+	if !okSettle {
+		t.Fatal("expected Settle button on hovered pinned row")
+	}
+	if settleBtn.Bounds.X+settleBtn.Bounds.W > unpinBtn.Bounds.X {
+		t.Fatalf("hovered Settle button overlaps Unpin button: settle=%+v pin=%+v", settleBtn.Bounds, unpinBtn.Bounds)
+	}
 }

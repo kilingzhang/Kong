@@ -762,7 +762,7 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 					}
 				}
 
-				// Check -> Available: appears to the left of Enter Creation Mode on the footer row.
+				// Check -> Available: appears to the left of Open Usage on the footer row.
 				a.checkForUpdatesInteractive(nil)
 				pumpMainQueueUntil(t, q, func() bool { return a.updater.phase == updatePhaseAvailable })
 				tt.Frame()
@@ -773,12 +773,12 @@ func TestUpdaterSettingsUIAndPillAnimations(t *testing.T) {
 				if !ok {
 					t.Fatalf("missing sidebar available button")
 				}
-				modifyBtn, ok := tt.AccessByRole(ui.RoleButton, "Enter Creation Mode")
+				usageBtn, ok := tt.AccessByRole(ui.RoleButton, "Open Usage")
 				if !ok {
-					t.Fatalf("missing Enter Creation Mode footer button")
+					t.Fatalf("missing Open Usage footer button")
 				}
-				if updBtn.Bounds.X >= modifyBtn.Bounds.X || updBtn.Bounds.Y != modifyBtn.Bounds.Y {
-					t.Fatalf("sidebar update button should sit immediately left of Enter Creation Mode: upd=%+v modify=%+v", updBtn.Bounds, modifyBtn.Bounds)
+				if updBtn.Bounds.X >= usageBtn.Bounds.X || updBtn.Bounds.Y != usageBtn.Bounds.Y {
+					t.Fatalf("sidebar update button should sit immediately left of Open Usage: upd=%+v usage=%+v", updBtn.Bounds, usageBtn.Bounds)
 				}
 
 				// Skip hides button until re-checked.

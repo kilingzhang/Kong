@@ -222,6 +222,10 @@ func (t *paneTerminal) Paste(text string) {
 	})
 }
 
+func (t *paneTerminal) Send(data []byte) {
+	t.sendText(string(data))
+}
+
 func (t *paneTerminal) sendText(text string) {
 	if text == "" {
 		return

@@ -206,17 +206,17 @@ func RuntimeModeToCodexPolicies(mode string) (sandboxMode, approvalPolicy string
 // ExecutionProfile binds a logical slot to a concrete provider account, host, model, effort,
 // service tier, skills, and quota failover list. RuntimeMode always inherits from the parent session.
 type ExecutionProfile struct {
-	ID                 string   `json:"id"`                               // "inherit" | "planner" | "executor" | "verifier" | "researcher" | custom ID
-	ProviderInstanceID string   `json:"provider_instance_id"`             // e.g. "codex:default" | "claude:work" | "acp:kimi"
-	Driver             string   `json:"driver"`                           // "codex" | "claude" | "acp" | "remote"
-	ServerID           string   `json:"server_id,omitempty"`              // ""/"local" or remote host ID e.g. "host:linux-gpu"
-	Model              string   `json:"model"`                            // e.g. "claude-opus-4-6" | "gpt-5.3-codex-spark"
-	Effort             string   `json:"effort,omitempty"`                 // "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-	ServiceTier        string   `json:"service_tier,omitempty"`           // "standard" | "fast"
+	ID                 string   `json:"id"`                     // "inherit" | "planner" | "executor" | "verifier" | "researcher" | custom ID
+	ProviderInstanceID string   `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
+	Driver             string   `json:"driver"`                 // "codex" | "claude" | "acp" | "remote"
+	ServerID           string   `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
+	Model              string   `json:"model"`                  // e.g. "claude-opus-4-6" | "gpt-5.3-codex-spark"
+	Effort             string   `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+	ServiceTier        string   `json:"service_tier,omitempty"` // "standard" | "fast"
 	DefaultSkills      []string `json:"default_skills,omitempty"`
 	AppendPrompt       string   `json:"append_prompt,omitempty"`
-	PreferHeteroAuthor bool     `json:"prefer_hetero_author,omitempty"`   // verifier prefers a different vendor than the author under review
-	FailoverChain      []string `json:"failover_chain,omitempty"`         // fallback profile IDs on 429 limits or transient outages
+	PreferHeteroAuthor bool     `json:"prefer_hetero_author,omitempty"` // verifier prefers a different vendor than the author under review
+	FailoverChain      []string `json:"failover_chain,omitempty"`       // fallback profile IDs on 429 limits or transient outages
 }
 
 // Clone returns a deep copy of ExecutionProfile.
@@ -295,9 +295,9 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 type SessionLineage struct {
 	ParentSessionID string `json:"parent_session_id,omitempty"`
 	ForkedFromID    string `json:"forked_from_id,omitempty"`
-	Kind            string `json:"kind"`              // "root" | "sidechat_fleeting" | "sidechat_retained" | "swarm_child" | "subagent"
+	Kind            string `json:"kind"` // "root" | "sidechat_fleeting" | "sidechat_retained" | "swarm_child" | "subagent"
 	SwarmID         string `json:"swarm_id,omitempty"`
-	Role            string `json:"role,omitempty"`    // "coordinator" | "worker" | "verifier" | "creation"
+	Role            string `json:"role,omitempty"` // "coordinator" | "worker" | "verifier" | "creation"
 }
 
 // SideChatState consolidates side-chat branching and parent merge-back fields on a Session.
@@ -533,13 +533,17 @@ type Session struct {
 	ActiveThreadRef      string                  `json:"active_thread_ref"`
 	Schedulers           SessionSchedulers       `json:"schedulers,omitempty"`
 	Status               string                  `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
+	InterruptedByRestart bool                    `json:"interrupted_by_restart,omitempty"`
+	AwaitingInput        bool                    `json:"awaiting_input,omitempty"`
 	HasUnread            bool                    `json:"has_unread,omitempty"`
 	LastUnreadKey        string                  `json:"last_unread_key,omitempty"`
 	AckedUnreadKey       string                  `json:"acked_unread_key,omitempty"`
 	MessageCount         int                     `json:"message_count,omitempty"`
-	PendingCount         int                     `json:"pendingCount,omitempty"`
-	PendingApprovalCount int                     `json:"pendingApprovalCount,omitempty"`
-	PinnedAt             *int64                  `json:"pinned_at,omitempty"`
+	PendingCount                 int                     `json:"pendingCount,omitempty"`
+	PendingApprovalCount         int                     `json:"pendingApprovalCount,omitempty"`
+	BackgroundTaskCount          int                     `json:"background_task_count,omitempty"`
+	BackgroundTaskStalledSinceMs int64                   `json:"background_task_stalled_since_ms,omitempty"`
+	PinnedAt                     *int64                  `json:"pinned_at,omitempty"`
 	PinOrderKey          string                  `json:"pin_order_key,omitempty"`
 	TurnStartedAt        *int64                  `json:"turn_started_at,omitempty"`
 	SettledAt            *int64                  `json:"settled_at,omitempty"`
@@ -723,6 +727,22 @@ func (s Session) IsSwarmChild() bool {
 	return s.Lineage.Kind == LineageKindSwarmChild
 }
 
+// NeedsThreadReadTool reports whether the session benefits from the lazy `kong_thread_read`
+// MCP tool (forked sessions, side chats, or sessions with portable history handoff context).
+// Ordinary single-model root sessions return false so zero extra MCP sockets are opened.
+func (s Session) NeedsThreadReadTool() bool {
+	if s.IsSideChat() {
+		return true
+	}
+	if strings.TrimSpace(s.Lineage.ForkedFromID) != "" {
+		return true
+	}
+	if s.SideChat != nil && strings.TrimSpace(s.SideChat.ContextDigest) != "" {
+		return true
+	}
+	return false
+}
+
 // IsSubagent reports whether the session is a provider-native or app-owned subagent child.
 func (s Session) IsSubagent() bool {
 	return s.ProviderSubagent != nil || s.Lineage.Kind == LineageKindSubagent
@@ -788,9 +808,9 @@ type ToolDescriptor struct {
 // SchedulerEventMeta describes a chronological 26pt scheduler_event timeline card
 // (phase handoff, 2-failure escalation, soft-gate notice, goal pause/complete, failover).
 type SchedulerEventMeta struct {
-	Module       string `json:"module"`                  // "goal" | "orchestrator" | "swarm" | "switch"
-	EventKind    string `json:"event_kind"`              // "phase_handoff" | "two_failure_escalation" | "soft_gate" | "goal_paused" | "goal_completed" | "failover"
-	ReasonCode   string `json:"reason_code,omitempty"`   // structured fixed-flow code for localized UI rendering
+	Module       string `json:"module"`                // "goal" | "orchestrator" | "swarm" | "switch"
+	EventKind    string `json:"event_kind"`            // "phase_handoff" | "two_failure_escalation" | "soft_gate" | "goal_paused" | "goal_completed" | "failover"
+	ReasonCode   string `json:"reason_code,omitempty"` // structured fixed-flow code for localized UI rendering
 	FromPhase    string `json:"from_phase,omitempty"`
 	ToPhase      string `json:"to_phase,omitempty"`
 	FromSlot     string `json:"from_slot,omitempty"`
@@ -1209,6 +1229,7 @@ type PendingRequest struct {
 	Cwd                    string              `json:"cwd,omitempty"`
 	GrantRoot              string              `json:"grantRoot,omitempty"`
 	AllowSessionScope      bool                `json:"allowSessionScope,omitempty"`
+	SessionScopeWarning    string              `json:"sessionScopeWarning,omitempty"`
 	ExecpolicyAmendment    []string            `json:"execpolicyAmendment,omitempty"`
 	NetworkPolicyAmendment *NetworkPolicyRule  `json:"networkPolicyAmendment,omitempty"`
 	NetworkHost            string              `json:"networkHost,omitempty"`
@@ -1523,6 +1544,7 @@ type SessionEvent struct {
 	Title              string              `json:"title,omitempty"`
 	Error              string              `json:"error,omitempty"`
 	WillRetry          bool                `json:"will_retry,omitempty"`
+	WillContinue       bool                `json:"will_continue,omitempty"`
 	Item               *TurnItem           `json:"item,omitempty"`
 	TurnItems          []TurnItem          `json:"turn_items,omitempty"`
 	QueuedTurns        []QueuedTurn        `json:"queued_turns,omitempty"`

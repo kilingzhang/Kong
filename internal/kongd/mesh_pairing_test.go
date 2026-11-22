@@ -18,7 +18,9 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,7 +44,9 @@ func TestMeshTLSFingerprintPinningAcceptsValidAndRejectsMITM(t *testing.T) {
 		t.Fatalf("reload mismatch: fp2=%q err=%v", fp2, err)
 	}
 
+	var requests atomic.Int64
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
 		_, _ = w.Write([]byte("ok"))
 	}))
 	ts.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
@@ -58,6 +62,9 @@ func TestMeshTLSFingerprintPinningAcceptsValidAndRejectsMITM(t *testing.T) {
 		t.Fatalf("pinned TLS request failed: %v", err)
 	}
 	resp.Body.Close()
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("matching TLS request count = %d, want 1", got)
+	}
 
 	// Mismatched fingerprint (MITM) is rejected!
 	rogueKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -76,6 +83,9 @@ func TestMeshTLSFingerprintPinningAcceptsValidAndRejectsMITM(t *testing.T) {
 	}
 	if _, err := badClient.Get(ts.URL); err == nil {
 		t.Fatal("expected mismatched SPKI fingerprint to be rejected")
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("mismatched TLS request reached application handler: count=%d", got)
 	}
 }
 
@@ -290,6 +300,22 @@ func TestMDNSDiscoverLoopback(t *testing.T) {
 	}
 }
 
+func TestDiscoverLANHostsCapsLongContextDeadline(t *testing.T) {
+	// Even when callers pass an 8s outer discovery context (like mobile UI),
+	// DiscoverLANHosts must cap the UDP listen window to defaultMDNSScan.
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := DiscoverLANHosts(ctx, "127.0.0.1:1")
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("DiscoverLANHosts: %v", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("DiscoverLANHosts blocked for %v with 8s parent deadline; expected <= ~%v", elapsed, defaultMDNSScan)
+	}
+}
+
 func waitConnectLocal(t *testing.T, ctx context.Context, stateDir, endpoint string) (*Client, BootstrapOutput) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -327,9 +353,22 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("peer ServerStatus: %v", err)
 	}
-	peerPort := peerSrv.direct.Port()
-	if peerPort <= 0 {
-		t.Fatalf("expected peer direct listener port > 0, got %d", peerPort)
+	delayedPeer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/status" {
+			http.NotFound(w, r)
+			return
+		}
+		select {
+		case <-time.After(900 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		_ = json.NewEncoder(w).Encode(peerStatus)
+	}))
+	defer delayedPeer.Close()
+	peerPort, ok := delayedPeer.Listener.Addr().(*net.TCPAddr)
+	if !ok || peerPort.Port <= 0 {
+		t.Fatalf("expected delayed peer listener port > 0, got %v", delayedPeer.Listener.Addr())
 	}
 
 	// 2. Spin up a loopback mDNS responder for a LAN host (different HostID) AND a saved host that must be filtered out.
@@ -427,7 +466,8 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServer local: %v", err)
 	}
-	srv.tailnet.(*tailnetService).probePorts = []int{peerPort}
+	tailnet := srv.tailnet.(*tailnetService)
+	tailnet.probePorts = []int{peerPort.Port}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
@@ -455,9 +495,14 @@ func TestTailscaleAutoAdoptAndDiscoverHosts(t *testing.T) {
 	}
 
 	// Discover both Tailscale same-account peer AND LAN mDNS host!
+	discoverStarted := time.Now()
 	disc, err := localCli.DiscoverHosts(ctx)
+	discoverElapsed := time.Since(discoverStarted)
 	if err != nil {
 		t.Fatalf("DiscoverHosts: %v", err)
+	}
+	if discoverElapsed < 900*time.Millisecond {
+		t.Fatalf("expected discovery to wait for the delayed peer response, took %s", discoverElapsed)
 	}
 	if len(disc.Hosts) != 2 {
 		t.Fatalf("expected 2 discovered hosts (1 tailscale + 1 lan), got %+v", disc.Hosts)
@@ -520,6 +565,31 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 	cliB, _ := waitConnectLocal(t, ctxB, dirB, srvB.cfg.Endpoint)
 	defer cliB.Close(ctxB)
 
+	lanEP := bootA.ServerStatus.Network.LANAddresses[0]
+	fp := bootA.ServerStatus.Network.TLSFingerprint
+
+	rejectedCode, err := EncodePairingCode(PairingBundle{
+		Version:   2,
+		HostID:    bootA.ServerStatus.HostID,
+		Label:     bootA.ServerStatus.HostLabel,
+		Endpoints: []string{lanEP},
+		TLSFP:     fp,
+		Token:     strings.Repeat("0", 64),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliB.PairHost(ctxB, HostsPairInput{Code: rejectedCode, Label: "Client B"}); err == nil {
+		t.Fatal("expected a validly encoded but rejected pairing code to return an error")
+	}
+	beforePairing, err := cliB.ListHosts(ctxB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(beforePairing.Hosts) != 0 {
+		t.Fatalf("rejected pairing code wrote a host record: %+v", beforePairing.Hosts)
+	}
+
 	pair1, err := cliA.CreatePairing(ctxA)
 	if err != nil {
 		t.Fatalf("CreatePairing 1: %v", err)
@@ -527,8 +597,6 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 	if len(pair1.PIN) != 6 || !validPairingPIN(pair1.PIN) {
 		t.Fatalf("expected 6-digit PIN, got %q", pair1.PIN)
 	}
-	lanEP := bootA.ServerStatus.Network.LANAddresses[0]
-	fp := bootA.ServerStatus.Network.TLSFingerprint
 
 	// 4 wrong PIN attempts must not lock out the 5th correct PIN!
 	wrongPIN := "000000"
@@ -542,15 +610,24 @@ func TestPairingV2PINFiveStrikeLockoutAndHostsPairDedup(t *testing.T) {
 	}
 	// Correct PIN via hosts.pair RPC succeeds on attempt #5 and stores full HostRecord!
 	put1, err := cliB.PairHost(ctxB, HostsPairInput{
-		Endpoint:       lanEP,
-		TLSFingerprint: fp,
-		PIN:            pair1.PIN,
-		Label:          "Client B",
+		Endpoint:            lanEP,
+		TLSFingerprint:      fp,
+		PIN:                 pair1.PIN,
+		Label:               "Client B",
+		HostID:              bootA.ServerStatus.HostID,
+		Source:              "lan",
+		TransportSelections: []string{"lan"},
+		RegistryManaged:     true,
 	})
 	if err != nil {
 		t.Fatalf("PairHost PIN failed after 4 misses: %v", err)
 	}
-	if put1.Host.HostID != bootA.ServerStatus.HostID || put1.Host.TLSFingerprint != fp || len(put1.Host.Endpoints) == 0 {
+	if put1.Host.HostID != bootA.ServerStatus.HostID ||
+		put1.Host.TLSFingerprint != fp ||
+		len(put1.Host.Endpoints) == 0 ||
+		put1.Host.Source != "lan" ||
+		!put1.Host.RegistryManaged ||
+		!slices.Equal(put1.Host.TransportSelections, []string{"lan"}) {
 		t.Fatalf("unexpected paired host from hosts.pair PIN: %+v", put1.Host)
 	}
 

@@ -118,6 +118,7 @@ type mockHost struct {
 	cmds           map[string][]agentsvc.CommandSummary
 	touched        map[string][]string
 	interruptCalls map[string]int
+	internalSteers map[string][]string
 }
 
 func newMockHost() *mockHost {
@@ -130,6 +131,7 @@ func newMockHost() *mockHost {
 		cmds:           make(map[string][]agentsvc.CommandSummary),
 		touched:        make(map[string][]string),
 		interruptCalls: make(map[string]int),
+		internalSteers: make(map[string][]string),
 	}
 }
 
@@ -165,6 +167,20 @@ func (h *mockHost) interruptsFor(id string) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.interruptCalls[id]
+}
+
+func (h *mockHost) InjectInternalSteer(ctx context.Context, sessionID, text string) error {
+	_ = ctx
+	h.mu.Lock()
+	h.internalSteers[sessionID] = append(h.internalSteers[sessionID], text)
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *mockHost) internalSteersFor(id string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.internalSteers[id])
 }
 
 func (h *mockHost) StateDir() string { return "/tmp/mock-orc-state" }
@@ -924,6 +940,332 @@ func TestOrchestratorAuditRegressionsCmdItemDedupAndPreserveTwoFailureGate(t *te
 		}
 		if escCount != 1 {
 			t.Fatalf("expected exactly 1 two_failure_escalation event (no downgrade/duplicate), got %d", escCount)
+		}
+	})
+}
+
+func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("plan_review settles without orc_exit_plan_mode resets cleanly to plan", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host)
+		sess := newRootSession("s-review-reset")
+		host.putSession(sess)
+		_ = mod.Enable(&sess, "", "")
+
+		// Enter execute, receive user interjection, hand back to plan_review.
+		actExec, err := mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+			TurnID:         "t0",
+			Status:         "completed",
+			ControlSignal:  ToolExitPlanMode,
+			ControlPayload: json.RawMessage(`{"plan":"1. Refactor discovery"}`),
+		})
+		if err != nil {
+			t.Fatalf("plan->execute: %v", err)
+		}
+		// Plan -> execute must NOT duplicate <plan> in SettledAction.AppendContext (BeforeTurnStart injects it once).
+		if len(actExec.AppendContext) != 0 {
+			t.Fatalf("expected SettledAction.AppendContext empty so BeforeTurnStart injects <plan> once, got %v", actExec.AppendContext)
+		}
+
+		cur := host.getSession(sess.ID)
+		execPlan := &agentsvc.TurnPlan{}
+		if err := mod.BeforeTurnStart(ctx, &cur, execPlan); err != nil {
+			t.Fatalf("BeforeTurnStart execute: %v", err)
+		}
+		if execPlan.RuntimeModeOverride != "" {
+			t.Fatalf("expected no RuntimeModeOverride in execute phase, got %q", execPlan.RuntimeModeOverride)
+		}
+		if strings.Count(strings.Join(execPlan.AppendContext, "\n"), "<plan>") != 1 {
+			t.Fatalf("expected <plan> exactly once in execute context, got: %v", execPlan.AppendContext)
+		}
+
+		// Mid-execution user question triggers user_interjection handback.
+		mod.NotifyUserInterjection(sess.ID, "见证是啥意思")
+		actRev, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
+			TurnID:         "t1",
+			Status:         "completed",
+			ControlSignal:  ToolEnterPlanMode,
+			ControlPayload: json.RawMessage(`{"reason":"Completed step 1, paused for user question"}`),
+		})
+		if err != nil {
+			t.Fatalf("execute->plan_review: %v", err)
+		}
+		if !strings.Contains(actRev.NextPrompt, "见证是啥意思") {
+			t.Fatalf("expected user-interjection plan_review trigger to preserve user message, got:\n%s", actRev.NextPrompt)
+		}
+		if strings.Contains(actRev.NextPrompt, "<report>") {
+			t.Fatalf("expected <report> in AppendContext (so Codex delivers via developerInstructions, not permanent role:user), got NextPrompt:\n%s", actRev.NextPrompt)
+		}
+		revActionCtx := strings.Join(actRev.AppendContext, "\n")
+		if !strings.Contains(revActionCtx, "<report>") ||
+			!strings.Contains(revActionCtx, "STOP without calling orc_exit_plan_mode") {
+			t.Fatalf("expected user-interjection plan_review AppendContext with <report> and explicit dialogue stop rule, got:\n%s", revActionCtx)
+		}
+		if strings.Contains(revActionCtx, "attached unified diff") {
+			t.Fatalf("same-thread plan_review context must not claim attached unified diff:\n%s", revActionCtx)
+		}
+
+		// Planner review turn preserves user runtime mode for diagnostics + user-dialogue priority context.
+		cur = host.getSession(sess.ID)
+		revPlan := &agentsvc.TurnPlan{}
+		if err := mod.BeforeTurnStart(ctx, &cur, revPlan); err != nil {
+			t.Fatalf("BeforeTurnStart plan_review: %v", err)
+		}
+		if revPlan.RuntimeModeOverride != "" {
+			t.Fatalf("expected no OS sandbox RuntimeModeOverride in plan_review so diagnostic commands stay unblocked, got %q", revPlan.RuntimeModeOverride)
+		}
+		revCtx := strings.Join(revPlan.AppendContext, "\n")
+		if !strings.Contains(revCtx, "Prioritize conversing with the user") ||
+			!strings.Contains(revCtx, "STOP without calling orc_exit_plan_mode") {
+			t.Fatalf("expected user-dialogue priority guidance in plan_review context, got:\n%s", revCtx)
+		}
+
+		// Planner answers directly and stops without calling orc_exit_plan_mode -> must reset back to PhasePlan!
+		restAct, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
+			TurnID: "t2",
+			Status: "completed",
+		})
+		if err != nil {
+			t.Fatalf("plan_review settle: %v", err)
+		}
+		if restAct.Kind != agentsvc.SettledLetRest {
+			t.Fatalf("expected SettledLetRest, got %+v", restAct)
+		}
+		after := host.getSession(sess.ID)
+		if after.Schedulers.Orchestrator.Phase != PhasePlan {
+			t.Fatalf("expected phase reset from plan_review back to plan, got %q", after.Schedulers.Orchestrator.Phase)
+		}
+
+		// Next follow-up user turn runs in normal PhasePlan with plan context, not stale plan_review.
+		nextPlan := &agentsvc.TurnPlan{}
+		if err := mod.BeforeTurnStart(ctx, &after, nextPlan); err != nil {
+			t.Fatalf("BeforeTurnStart next plan: %v", err)
+		}
+		if nextPlan.RuntimeModeOverride != "" {
+			t.Fatalf("expected no OS sandbox RuntimeModeOverride in plan phase, got %q", nextPlan.RuntimeModeOverride)
+		}
+		nextCtx := strings.Join(nextPlan.AppendContext, "\n")
+		if !strings.Contains(nextCtx, `phase="plan"`) || strings.Contains(nextCtx, `phase="plan_review"`) {
+			t.Fatalf("expected normal plan context after reset, got:\n%s", nextCtx)
+		}
+	})
+
+	t.Run("planner phases deny file_change approvals, allow diagnostic commands, and cadence/2-fail deliver internal steer", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithReviewCadence(3))
+		sess := newRootSession("s-ro-steer")
+		host.putSession(sess)
+		_ = mod.Enable(&sess, "", "")
+
+		// In PhasePlan, file_change approval must be denied as read-only while diagnostic command passes through.
+		dec, err := mod.OnApprovalRequest(ctx, &sess, agentsvc.ApprovalRequest{
+			Kind:    agentsvc.PendingRequestFileChange,
+			Changes: []agentsvc.FileChangeMeta{{Path: "main.go", Kind: "edit"}},
+		})
+		if err != nil || dec.Action != agentsvc.ApprovalDeny || !strings.Contains(dec.Reason, "read-only") {
+			t.Fatalf("expected read-only denial for file_change in plan phase, got dec=%+v err=%v", dec, err)
+		}
+		cmdDec, err := mod.OnApprovalRequest(ctx, &sess, agentsvc.ApprovalRequest{
+			Kind:    agentsvc.PendingRequestCommandExecution,
+			Command: "ps -axo pid=,comm=",
+		})
+		if err != nil || cmdDec.Action != agentsvc.ApprovalPassThrough {
+			t.Fatalf("expected pass-through for diagnostic command in plan phase, got dec=%+v err=%v", cmdDec, err)
+		}
+
+		// Transition to execute and hit 3-step cadence -> delivers hidden internal steer.
+		_, _ = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+			TurnID:         "t0",
+			Status:         "completed",
+			ControlSignal:  ToolExitPlanMode,
+			ControlPayload: json.RawMessage(`{"plan":"1. Edit"}`),
+		})
+		cur := host.getSession(sess.ID)
+		for i := 1; i <= 3; i++ {
+			_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{
+				ItemID: fmt.Sprintf("step-%d", i),
+				Kind:   agentsvc.StepKindFileChange,
+			})
+		}
+		steers := host.internalSteersFor(sess.ID)
+		if len(steers) != 1 || !strings.Contains(steers[0], PlanReviewDueMarker) || !strings.Contains(steers[0], ToolEnterPlanMode) {
+			t.Fatalf("expected 1 internal steer with [plan review due] at cadence, got %v", steers)
+		}
+
+		// Trigger 2 consecutive failures -> also delivers internal steer for 2-failure escalation.
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "cmd-1", Kind: agentsvc.StepKindCommand, Command: "go test ./...", ExitCode: int32Ptr(1)})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "cmd-2", Kind: agentsvc.StepKindCommand, Command: "go test ./...", ExitCode: int32Ptr(1)})
+		steers = host.internalSteersFor(sess.ID)
+		if len(steers) != 2 || !strings.Contains(steers[1], "failed 2 consecutive times") {
+			t.Fatalf("expected 2nd internal steer for 2-failure escalation, got %v", steers)
+		}
+	})
+
+	t.Run("interrupted and failed execute turns reset to plan and read-only exit-1 probes do not false-trigger 2-failure", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host, WithReviewCadence(60))
+		sess := newRootSession("s-int-fail-probe")
+		host.putSession(sess)
+		_ = mod.Enable(&sess, "", "")
+
+		// Enter execute phase.
+		_, _ = mod.OnTurnSettled(ctx, &sess, agentsvc.TurnOutcome{
+			TurnID:         "t0",
+			Status:         "completed",
+			ControlSignal:  ToolExitPlanMode,
+			ControlPayload: json.RawMessage(`{"plan":"1. Check"}`),
+		})
+		cur := host.getSession(sess.ID)
+
+		// Two consecutive rg / grep / diff exit-1 (no match) must NOT trigger 2-failure handback.
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "rg-1", Kind: agentsvc.StepKindCommand, Command: "rg 'missing' internal/", ExitCode: int32Ptr(1)})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "rg-2", Kind: agentsvc.StepKindCommand, Command: "rg 'missing' internal/", ExitCode: int32Ptr(1)})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "pipe-1", Kind: agentsvc.StepKindCommand, Command: "git status | grep foo", ExitCode: int32Ptr(1)})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "pipe-2", Kind: agentsvc.StepKindCommand, Command: "git status | grep foo", ExitCode: int32Ptr(1)})
+		if gated, notice := mod.SoftGateNotice(sess.ID); gated {
+			t.Fatalf("expected read-only exit-1 probes not to trigger soft gate, got %q", notice)
+		}
+
+		// Exit code 2 from rg IS a real error and twice in a row MUST trigger 2-failure handback.
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "rg-err-1", Kind: agentsvc.StepKindCommand, Command: "rg '[bad' internal/", ExitCode: int32Ptr(2)})
+		_ = mod.OnStepObserved(ctx, &cur, agentsvc.StepEvent{ItemID: "rg-err-2", Kind: agentsvc.StepKindCommand, Command: "rg '[bad' internal/", ExitCode: int32Ptr(2)})
+		if gated, _ := mod.SoftGateNotice(sess.ID); !gated {
+			t.Fatal("expected exit-2 rg error twice to trigger 2-failure soft gate")
+		}
+
+		// User clicks Stop (interrupted) during execute -> resets cleanly to PhasePlan and clears soft gate.
+		actInt, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{TurnID: "t1", Status: "interrupted"})
+		if err != nil || actInt.Kind != agentsvc.SettledLetRest {
+			t.Fatalf("expected SettledLetRest on interrupt, got %+v err=%v", actInt, err)
+		}
+		afterInt := host.getSession(sess.ID)
+		if afterInt.Schedulers.Orchestrator.Phase != PhasePlan {
+			t.Fatalf("expected interrupted execute turn to reset phase to plan, got %q", afterInt.Schedulers.Orchestrator.Phase)
+		}
+		if gated, _ := mod.SoftGateNotice(sess.ID); gated {
+			t.Fatal("expected soft gate cleared after interrupted reset to plan")
+		}
+
+		// Enter execute again, then fail -> resets cleanly to PhasePlan so planner handles recovery.
+		_, _ = mod.OnTurnSettled(ctx, &afterInt, agentsvc.TurnOutcome{
+			TurnID:         "t2",
+			Status:         "completed",
+			ControlSignal:  ToolExitPlanMode,
+			ControlPayload: json.RawMessage(`{"plan":"1. Retry"}`),
+		})
+		cur2 := host.getSession(sess.ID)
+		actFail, err := mod.OnTurnSettled(ctx, &cur2, agentsvc.TurnOutcome{TurnID: "t3", Status: "failed"})
+		if err != nil || actFail.Kind != agentsvc.SettledLetRest {
+			t.Fatalf("expected SettledLetRest on failed execute, got %+v err=%v", actFail, err)
+		}
+		afterFail := host.getSession(sess.ID)
+		if afterFail.Schedulers.Orchestrator.Phase != PhasePlan {
+			t.Fatalf("expected failed execute turn to reset phase to plan, got %q", afterFail.Schedulers.Orchestrator.Phase)
+		}
+	})
+
+	t.Run("crash-recovery self-heal, plan role dedup, closing window lock, and compaction re-anchor", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host)
+
+		// 1) Simulate crash-recovered session on disk stuck in PhaseExecute with no in-memory runtime.
+		crashed := newRootSession("s-crashed")
+		crashed.Schedulers.Orchestrator = &agentsvc.OrchestratorState{
+			Enabled:    true,
+			Phase:      PhaseExecute,
+			ActivePlan: "Old interrupted plan",
+		}
+		crashed.BindProviderThread(agentsvc.DriverCodex, "codex:default", "", "thr-1", 1)
+		host.putSession(crashed)
+
+		// User-initiated turn (!IsSchedulerTurn) must auto-heal back to PhasePlan + planner profile.
+		tp1 := &agentsvc.TurnPlan{IsSchedulerTurn: false}
+		if err := mod.BeforeTurnStart(ctx, &crashed, tp1); err != nil {
+			t.Fatalf("BeforeTurnStart crashed: %v", err)
+		}
+		if tp1.ProfileOverride == nil || tp1.ProfileOverride.ID != agentsvc.ProfileSlotPlanner {
+			t.Fatalf("expected auto-healed planner profile, got %+v", tp1.ProfileOverride)
+		}
+		healed := host.getSession(crashed.ID)
+		if healed.Schedulers.Orchestrator.Phase != PhasePlan {
+			t.Fatalf("expected persisted phase healed to plan, got %q", healed.Schedulers.Orchestrator.Phase)
+		}
+		if len(tp1.AppendContext) != 1 || !strings.Contains(tp1.AppendContext[0], `phase="plan"`) {
+			t.Fatalf("expected initial plan role block injected on turn 1, got %v", tp1.AppendContext)
+		}
+
+		// 2) Second consecutive user turn in PhasePlan on the same thread skips duplicate role block.
+		tp2 := &agentsvc.TurnPlan{IsSchedulerTurn: false}
+		if err := mod.BeforeTurnStart(ctx, &healed, tp2); err != nil {
+			t.Fatalf("BeforeTurnStart plan turn 2: %v", err)
+		}
+		if len(tp2.AppendContext) != 0 {
+			t.Fatalf("expected repeated <orchestrator_role phase=\"plan\"> deduplicated on same thread, got %v", tp2.AppendContext)
+		}
+
+		// Compaction clears the cached plan-role signature so the next plan turn re-anchors cleanly.
+		_ = mod.OnStepObserved(ctx, &healed, agentsvc.StepEvent{ItemID: "cmp-plan-1", Kind: agentsvc.StepKindCompaction})
+		tp3 := &agentsvc.TurnPlan{IsSchedulerTurn: false}
+		if err := mod.BeforeTurnStart(ctx, &healed, tp3); err != nil {
+			t.Fatalf("BeforeTurnStart after compaction: %v", err)
+		}
+		if len(tp3.AppendContext) != 1 || !strings.Contains(tp3.AppendContext[0], `phase="plan"`) {
+			t.Fatalf("expected plan role block re-injected after compaction, got %v", tp3.AppendContext)
+		}
+
+		// 3) Closing window tightening: after orc_exit_plan_mode is recorded, further approvals are denied
+		//    and control tools are gated until OnTurnSettled transitions phase.
+		if _, err := mod.HandleExitPlanMode(ctx, healed.ID, json.RawMessage(`{"plan":"1. Edit core\n2. Run tests"}`)); err != nil {
+			t.Fatalf("HandleExitPlanMode: %v", err)
+		}
+		dec, err := mod.OnApprovalRequest(ctx, &healed, agentsvc.ApprovalRequest{
+			Kind:    agentsvc.PendingRequestCommandExecution,
+			Command: "go test ./...",
+		})
+		if err != nil || dec.Action != agentsvc.ApprovalDeny || !strings.Contains(dec.Reason, "Phase handoff already recorded") {
+			t.Fatalf("expected closing-window denial after HandleExitPlanMode, got dec=%+v err=%v", dec, err)
+		}
+		if allowed, gated := host.gw.allowedTools(healed.ID); !gated || len(allowed) != 0 {
+			t.Fatalf("expected all control tools gated during closing window, got gated=%v allowed=%v", gated, allowed)
+		}
+
+		// Complete transition to execute.
+		if _, err := mod.OnTurnSettled(ctx, &healed, agentsvc.TurnOutcome{TurnID: "t-plan", Status: "completed"}); err != nil {
+			t.Fatalf("OnTurnSettled plan->execute: %v", err)
+		}
+		execSess := host.getSession(healed.ID)
+
+		// 4) Compaction during execute:
+		//    - On Codex, <plan> already persists in ThreadStart/ThreadResume DeveloperInstructions across
+		//      compaction, so StepKindCompaction must NOT accumulate redundant role:user internal steers.
+		_ = mod.OnStepObserved(ctx, &execSess, agentsvc.StepEvent{ItemID: "cmp-exec-codex-1", Kind: agentsvc.StepKindCompaction})
+		if steers := host.internalSteersFor(healed.ID); len(steers) != 0 {
+			t.Fatalf("expected 0 compaction role:user steers on Codex (plan persists in DeveloperInstructions), got %v", steers)
+		}
+
+		//    - On Claude (where CLI --append-system-prompt is static at launch), StepKindCompaction
+		//      re-anchors ActivePlan once (deduplicated by ItemID).
+		claudeExecSess := cloneSession(execSess)
+		claudeExecSess.ID = "sess-claude-compact"
+		claudeExecSess.UserSelection.Driver = agentsvc.DriverClaude
+		claudeExecSess.ProviderThreads = nil
+		claudeExecSess.ActiveThreadRef = ""
+		claudeExecSess.BindProviderThread(agentsvc.DriverClaude, "claude:default", "", "claude-thr-1", 1)
+		claudeHost := newMockHost()
+		claudeHost.putSession(claudeExecSess)
+		_, _ = claudeHost.profiles.Upsert(agentsvc.ExecutionProfile{
+			ID:     agentsvc.ProfileSlotExecutor,
+			Driver: agentsvc.DriverClaude,
+			Model:  "claude-sonnet-4-6",
+		})
+		claudeMod := New(claudeHost)
+		_ = claudeMod.OnStepObserved(ctx, &claudeExecSess, agentsvc.StepEvent{ItemID: "cmp-exec-1", Kind: agentsvc.StepKindCompaction})
+		_ = claudeMod.OnStepObserved(ctx, &claudeExecSess, agentsvc.StepEvent{ItemID: "cmp-exec-1", Kind: agentsvc.StepKindCompaction})
+		steers := claudeHost.internalSteersFor(claudeExecSess.ID)
+		if len(steers) != 1 || !strings.Contains(steers[0], "<plan>\n1. Edit core\n2. Run tests\n</plan>") {
+			t.Fatalf("expected 1 compaction plan re-anchor internal steer on Claude, got %v", steers)
 		}
 	})
 }

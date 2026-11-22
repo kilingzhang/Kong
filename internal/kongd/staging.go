@@ -114,16 +114,23 @@ func prebuiltServerHelperApp(exePath string) string {
 	if err != nil {
 		return ""
 	}
-	if filepath.Base(resolved) != "kong" || filepath.Base(filepath.Dir(resolved)) != "Helpers" {
+	if filepath.Base(resolved) != "kong" {
 		return ""
 	}
-	app := filepath.Join(
-		filepath.Dir(filepath.Dir(resolved)),
-		filepath.FromSlash(serverHelperAppResourceDir),
-		serverHelperAppName,
-	)
-	if info, err := os.Stat(app); err == nil && info.IsDir() {
-		return app
+	root := filepath.Dir(filepath.Dir(resolved))
+	var candidates []string
+	switch filepath.Base(filepath.Dir(resolved)) {
+	case "Helpers":
+		candidates = append(candidates, filepath.Join(root, filepath.FromSlash(serverHelperAppResourceDir), serverHelperAppName))
+	case "bin":
+		// Standalone install layout: <root>/bin/kong ships beside the signed
+		// helper app from the Darwin release archive.
+		candidates = append(candidates, filepath.Join(root, serverHelperAppName))
+	}
+	for _, app := range candidates {
+		if info, err := os.Stat(app); err == nil && info.IsDir() {
+			return app
+		}
 	}
 	return ""
 }
@@ -309,9 +316,13 @@ func helperInputs(exePath string) ([]helperFile, string, error) {
 	}
 	var files []helperFile
 	if runtime.GOOS == "darwin" {
+		// Non-prebuilt executables (bare CLI builds or Creation server-domain
+		// slots) are ad-hoc signed. Keep them under ServerDevBundleID so they
+		// never overwrite or collide with the Developer ID app.kong.server TCC
+		// and Local Network Privacy identity.
 		files = []helperFile{
 			{path: filepath.Join("MacOS", "kong"), data: data, mode: 0755},
-			{path: "Info.plist", data: []byte(helperAppInfoPlist), mode: 0644},
+			{path: "Info.plist", data: []byte(helperAppInfoPlistFor(ServerDevBundleID)), mode: 0644},
 		}
 		deps, err := helperRuntimeFiles(exePath)
 		if err != nil {
@@ -466,7 +477,9 @@ func stageServerHelperBundle(cfg Config, exePath string) (string, error) {
 			}
 		}
 		// Signing is part of staging, rather than an optional best-effort action.
-		if out, err := exec.Command("/usr/bin/codesign", "--force", "--deep", "--sign", "-", stageApp).CombinedOutput(); err != nil {
+		// Pin the ad-hoc code identifier to ServerDevBundleID to stay isolated
+		// from the production Developer ID app.kong.server identity.
+		if out, err := exec.Command("/usr/bin/codesign", "--force", "--deep", "--identifier", ServerDevBundleID, "--sign", "-", stageApp).CombinedOutput(); err != nil {
 			return "", fmt.Errorf("sign helper bundle: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		// Record post-signing hashes outside the app because signing rewrites
@@ -490,6 +503,27 @@ func stageServerHelperBundle(cfg Config, exePath string) (string, error) {
 func stagePrebuiltServerHelperBundle(cfg Config, prebuiltApp string) (string, error) {
 	if out, err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", prebuiltApp).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("verify prebuilt helper bundle: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	if err := validateHelperAppInfo(prebuiltApp); err != nil {
+		return "", fmt.Errorf("prebuilt helper has an invalid Info.plist: %w", err)
+	}
+	// A bundle that claims the product identifier must also carry the full
+	// production identity: Developer ID team, hardened runtime and timestamp.
+	if ident, err := describeHostCapHelper(prebuiltApp); err != nil {
+		return "", err
+	} else if !hostCapHelperIsAdHoc(ident) {
+		// Release and daily builds carry a Developer ID; those must also show
+		// the hardened runtime, timestamp and designated requirement. Ad-hoc
+		// development fixtures are accepted as-is.
+		if err := checkHostCapHelperIdentity(ident, HostCapHelperRequirements{
+			BundleID: ServerBundleID,
+			TeamID:   expectedKongTeamID(),
+		}); err != nil {
+			return "", fmt.Errorf("prebuilt helper is not a trusted production build: %w", err)
+		}
+		if err := validateReleaseHelperEntitlements(prebuiltApp, expectedKongTeamID()); err != nil {
+			return "", fmt.Errorf("prebuilt helper entitlements are inconsistent with its owning app: %w", err)
+		}
 	}
 	files, tag, err := helperBundleFiles(prebuiltApp)
 	if err != nil {
@@ -517,6 +551,9 @@ func stagePrebuiltServerHelperBundle(cfg Config, prebuiltApp string) (string, er
 		stageApp := filepath.Join(temp, serverHelperAppName)
 		if out, err := exec.Command("/usr/bin/ditto", prebuiltApp, stageApp).CombinedOutput(); err != nil {
 			return "", fmt.Errorf("copy prebuilt helper bundle: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		if out, err := exec.Command("/usr/bin/codesign", "--verify", "--deep", "--strict", stageApp).CombinedOutput(); err != nil {
+			return "", fmt.Errorf("verify copied prebuilt helper bundle: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 		if err := writeHelperManifest(temp, tag, files); err != nil {
 			return "", err

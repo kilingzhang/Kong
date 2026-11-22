@@ -41,7 +41,10 @@ func TestWindowLayerSplitNodeAndDemoBlocks(t *testing.T) {
 	}
 
 	// 2. Split Window 1 horizontally into 2 tiled Agent Session panes.
-	click(t, tt, "Split →")
+	if !a.executeShortcut("pane.split.right") {
+		t.Fatal("pane.split.right failed")
+	}
+	tt.Frame()
 
 	// Verify SplitNode tree structure (2 tiled leaves).
 	win := a.layout.activeWindow()
@@ -53,24 +56,28 @@ func TestWindowLayerSplitNodeAndDemoBlocks(t *testing.T) {
 
 	// 3. Test Swap and Zoom on the tiled SplitNode tree.
 	firstBeforeSwap := ids[0]
-	click(t, tt, "Swap")
+	a.layout.swapWithNext(win.FocusedBlockID)
+	tt.Frame()
 	ids = nil
 	collectLeafBlockIDs(win.Layers[0].Layout, &ids)
 	if ids[0] == firstBeforeSwap {
 		t.Fatal("Swap did not swap tiled split leaves")
 	}
 
-	click(t, tt, "Zoom")
+	a.executeShortcut("pane.zoom")
+	tt.Frame()
 	if win.ZoomedBlockID == "" {
 		t.Fatal("Zoom did not set ZoomedBlockID")
 	}
-	click(t, tt, "Restore")
+	a.executeShortcut("pane.zoom")
+	tt.Frame()
 	if win.ZoomedBlockID != "" {
 		t.Fatal("Restore did not clear ZoomedBlockID")
 	}
 
 	// 4. Add a Floating Layer and test Minimize + Restore.
-	click(t, tt, "+ Float")
+	a.executeShortcut("pane.float")
+	tt.Frame()
 	if len(win.Layers) != 2 || win.Layers[1].Kind != layerKindFloating {
 		t.Fatalf("expected floating layer added, got %+v", win.Layers)
 	}
@@ -111,7 +118,8 @@ func TestSplitDividerDragChangesPercent(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	tt := newTester(t, a)
-	click(t, tt, "Split →")
+	a.executeShortcut("pane.split.right")
+	tt.Frame()
 
 	win := a.layout.activeWindow()
 	root := win.Layers[0].Layout
@@ -149,7 +157,8 @@ func TestSplitPaneFocusAndInactiveDistinction(t *testing.T) {
 			tt := newTester(t, a)
 			tt.SetDark(dark)
 			tt.Frame()
-			click(t, tt, "Split →")
+			a.executeShortcut("pane.split.right")
+			tt.Frame()
 
 			win := a.layout.activeWindow()
 			var ids []string
@@ -236,41 +245,42 @@ func TestSplitPaneHeaderActionsVisibleOnlyWhenActiveOrHovered(t *testing.T) {
 	a := newApp()
 	a.prefs.Interface.Language = "en"
 	tt := newTester(t, a)
-	click(t, tt, "Split →")
+	a.executeShortcut("pane.split.right")
 	tt.Move(10, 10)
 	tt.Frame()
 
 	leftPane, rightPane := splitPaneBounds(t, tt, "Content Pane")
+	menuLabel := a.msg().WorkspaceMenuTooltip()
 
-	// Only the active right pane shows Split →; inactive unhovered left pane does not.
-	rSplit, ok := tt.Find("Split →")
+	// Only the active right pane shows Workspace & Git menu; inactive unhovered left pane does not.
+	rSplit, ok := tt.Find(menuLabel)
 	if !ok {
 		t.Fatal("expected active pane header toolbar to be visible")
 	}
 	if rSplit.X < rightPane.X {
-		t.Fatalf("expected Split → button on active right pane (x>=%v), got x=%v", rightPane.X, rSplit.X)
+		t.Fatalf("expected %s button on active right pane (x>=%v), got x=%v", menuLabel, rightPane.X, rSplit.X)
 	}
 
 	// Hover over the inactive left pane: its header toolbar must appear.
 	tt.Move(leftPane.X+20, leftPane.Y+260)
 	tt.Frame()
-	rLeftSplit, ok := tt.Find("Split →")
+	rLeftSplit, ok := tt.Find(menuLabel)
 	if !ok || rLeftSplit.X >= rightPane.X {
-		t.Fatalf("expected hovered left pane to reveal Split → (x<%v), got ok=%v rect=%+v", rightPane.X, ok, rLeftSplit)
+		t.Fatalf("expected hovered left pane to reveal %s (x<%v), got ok=%v rect=%+v", menuLabel, rightPane.X, ok, rLeftSplit)
 	}
 
 	// Move pointer away and click left pane to activate it: left stays visible, right hides.
 	tt.ClickAt(leftPane.X+20, leftPane.Y+260)
 	tt.Move(10, 10)
 	tt.Frame()
-	rActiveLeft, ok := tt.Find("Split →")
+	rActiveLeft, ok := tt.Find(menuLabel)
 	if !ok || rActiveLeft.X >= rightPane.X {
-		t.Fatalf("expected newly active left pane to keep Split →, got ok=%v rect=%+v", ok, rActiveLeft)
+		t.Fatalf("expected newly active left pane to keep %s, got ok=%v rect=%+v", menuLabel, ok, rActiveLeft)
 	}
 	// When window becomes inactive and pointer is away, no header toolbar is shown.
 	tt.SetWindowActive(false)
 	tt.Frame()
-	if _, ok := tt.Find("Split →"); ok {
+	if _, ok := tt.Find(menuLabel); ok {
 		t.Fatal("expected inactive window with no hover to hide header toolbars")
 	}
 }
@@ -404,7 +414,8 @@ func TestGlassSplitDividerAndThemeTinting(t *testing.T) {
 	tt := newTester(t, a)
 	tt.SetDark(false)
 	tt.Frame()
-	click(t, tt, "Split →")
+	a.executeShortcut("pane.split.right")
+	tt.Frame()
 
 	leftPane, rightPane := splitPaneBounds(t, tt, "Content Pane")
 
@@ -463,6 +474,7 @@ func TestGlassSplitDividerAndThemeTinting(t *testing.T) {
 
 func TestSplitFloatingLayerCloseControls(t *testing.T) {
 	a := newApp()
+	defer a.shutdownTerminals()
 	a.prefs.Interface.Language = "en"
 	a.prefs.Interface.HeaderBehavior = "Always show"
 	tt := newTester(t, a)
@@ -477,18 +489,25 @@ func TestSplitFloatingLayerCloseControls(t *testing.T) {
 		}
 	}
 
-	click(t, tt, "+ Float")
+	floatTermID := a.openNewTerminalInWorkspace("float", "")
+	if floatTermID != "" {
+		if blk := a.ensureLayout().Blocks[floatTermID]; blk != nil {
+			blk.TerminalCommand = []string{"/bin/sh", "-c", "sleep 2"}
+		}
+	}
+	tt.Frame()
 	win := a.layout.activeWindow()
 	if len(win.Layers) != 2 || win.Layers[1].Kind != layerKindFloating {
 		t.Fatalf("expected floating layer created, got %+v", win.Layers)
 	}
 
-	// Split inside the floating layer via Command Palette -> 2 split floating leaves must expose visible, in-bounds close controls.
-	a.toggleQuickPalette(true)
-	// The palette list scrolls; filter to the command so the row is on screen.
-	a.agent.paletteQuery = a.msg().PaletteCmdSplitRight()
-	tt.Frame()
-	click(t, tt, a.msg().PaletteCmdSplitRight())
+	// Split inside the floating terminal layer -> 2 split floating leaves must expose visible, in-bounds close controls.
+	if !a.executeShortcut("pane.split.right") {
+		t.Fatal("expected pane.split.right inside floating layer to succeed")
+	}
+	if blk := a.ensureLayout().Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == blockKindTerminal {
+		blk.TerminalCommand = []string{"/bin/sh", "-c", "sleep 2"}
+	}
 	tt.Move(10, 10)
 	tt.Frame()
 

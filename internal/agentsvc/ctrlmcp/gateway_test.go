@@ -797,8 +797,16 @@ func TestUnboundSwarmAndNonRootGoalCompleteRestrictions(t *testing.T) {
 		},
 	}
 	for _, child := range nonRootCases {
-		if got := toolNames(gw.VisibleTools(child)); len(got) != 0 {
+		got := toolNames(gw.VisibleTools(child))
+		if slices.Contains(got, ToolGoalComplete) {
 			t.Fatalf("non-root session %s must not expose goal_complete, got %v", child.ID, got)
+		}
+		if child.IsSideChat() {
+			if !slices.Equal(got, []string{ToolThreadRead}) {
+				t.Fatalf("sidechat session %s expected [%s], got %v", child.ID, ToolThreadRead, got)
+			}
+		} else if len(got) != 0 {
+			t.Fatalf("non-root session %s expected 0 tools, got %v", child.ID, got)
 		}
 		_, _, _ = gw.AttachSession(child)
 		if _, err := gw.CallTool(context.Background(), child.ID, ToolGoalComplete, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !IsCapabilityDenied(err) {

@@ -44,6 +44,9 @@ func TestConfigCategoriesFollowSettingsIA(t *testing.T) {
 	}{
 		{"developer.enabled", "logs"},
 		{"developer.promptSuggestions", "labs"},
+		{"developer.metalHUD", "labs"},
+		{"developer.metalHUDLayout", "labs"},
+		{"developer.metalHUDScale", "labs"},
 		{"updates.automation", "advanced"},
 		{"composer.projects", "advanced"},
 		{"interface.language", "interface"},

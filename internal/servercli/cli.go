@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"kong/internal/agentinspect"
+	"kong/internal/creation"
+	"kong/internal/hostcapsvc"
 	"kong/internal/kongd"
 	"kong/internal/kongd/sshaskpass"
 	"kong/internal/kongd/sshtunnel"
-	"kong/internal/creation"
+	"kong/internal/serverui"
 )
 
 type stringSliceFlag []string
@@ -106,7 +108,7 @@ func Run(args []string) (bool, int) {
 	case "relay":
 		return true, dispatchRelayGroup(rest[1:])
 	case "update":
-		return true, dispatchUpdateGroup(rest[1:])
+		return true, dispatchUpdateGroup(target, rest[1:])
 	case "state":
 		return true, dispatchStateGroup(rest[1:])
 	case "inspect":
@@ -148,25 +150,8 @@ func effectiveServerSelector(stateDir, explicitSelector string) string {
 	return envSrv
 }
 
-func resolveClientOptions(stateDir, serverSelector string) (kongd.ClientOptions, error) {
-	resolvedLocal, err := kongd.ResolveConfig(kongd.Config{StateDir: stateDir, StageBin: true})
-	if err != nil {
-		return kongd.ClientOptions{}, err
-	}
-	selector := effectiveServerSelector(stateDir, serverSelector)
-	if selector == "" || strings.EqualFold(selector, "local") {
-		return kongd.ClientOptions{
-			Config:      resolvedLocal,
-			Endpoint:    resolvedLocal.Endpoint,
-			ClientLabel: "kong-cli",
-			ClientKind:  "cli",
-			AutoStart:   true,
-		}, nil
-	}
-	endpoint, token, sshAgent, resolveErr := kongd.ResolveHostSelector(resolvedLocal.StateDir, selector)
-	if resolveErr != nil {
-		return kongd.ClientOptions{}, resolveErr
-	}
+func buildClientOptionsForCandidate(resolvedLocal kongd.Config, selector string, cand kongd.HostCandidate) (kongd.ClientOptions, error) {
+	endpoint := strings.TrimSpace(cand.Endpoint)
 	if endpoint == "" {
 		endpoint = selector
 	}
@@ -185,17 +170,104 @@ func resolveClientOptions(stateDir, serverSelector string) (kongd.ClientOptions,
 	if strings.HasPrefix(endpoint, "ssh://") {
 		askpass = cliTTYAskpassHandler()
 	}
-	return kongd.ClientOptions{
+	opts := kongd.ClientOptions{
 		Config:         cfg,
 		Endpoint:       endpoint,
 		HostLabel:      selector,
-		SSHAgent:       sshAgent,
+		TLSFingerprint: cand.TLSFingerprint,
+		SSHAgent:       cand.SSHAgent,
 		AskpassHandler: askpass,
 		ClientLabel:    "kong-cli",
 		ClientKind:     "cli",
-		BearerToken:    token,
+		BearerToken:    cand.Token,
 		AutoStart:      isLocalUnix && endpoint == resolvedLocal.Endpoint,
-	}, nil
+	}
+	return configureP2PClientOptions(opts, resolvedLocal, selector, defaultP2PClientDependencies())
+}
+
+func resolveClientCandidates(stateDir, serverSelector string) ([]kongd.ClientOptions, error) {
+	resolvedLocal, err := kongd.ResolveConfig(kongd.Config{StateDir: stateDir, StageBin: true})
+	if err != nil {
+		return nil, err
+	}
+	selector := effectiveServerSelector(stateDir, serverSelector)
+	if selector == "" || strings.EqualFold(selector, "local") {
+		return []kongd.ClientOptions{{
+			Config:      resolvedLocal,
+			Endpoint:    resolvedLocal.Endpoint,
+			ClientLabel: "kong-cli",
+			ClientKind:  "cli",
+			AutoStart:   true,
+		}}, nil
+	}
+	candidates, resolveErr := kongd.ResolveHostCandidates(resolvedLocal.StateDir, selector)
+	if resolveErr != nil {
+		return nil, resolveErr
+	}
+	if len(candidates) == 0 {
+		candidates = []kongd.HostCandidate{{Endpoint: selector}}
+	}
+	out := make([]kongd.ClientOptions, 0, len(candidates))
+	var firstErr error
+	for _, cand := range candidates {
+		opts, cErr := buildClientOptionsForCandidate(resolvedLocal, selector, cand)
+		if cErr != nil {
+			if firstErr == nil {
+				firstErr = cErr
+			}
+			continue
+		}
+		out = append(out, opts)
+	}
+	if len(out) == 0 {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, fmt.Errorf("no usable endpoints for %q", selector)
+	}
+	return out, nil
+}
+
+func resolveClientOptions(stateDir, serverSelector string) (kongd.ClientOptions, error) {
+	candidates, err := resolveClientCandidates(stateDir, serverSelector)
+	if err != nil {
+		return kongd.ClientOptions{}, err
+	}
+	return candidates[0], nil
+}
+
+// connectControlCandidates dials each resolved candidate in preference order
+// (LAN -> Tailscale -> Iroh P2P -> Relay -> SSH) and returns the first live control client.
+func connectControlCandidates(ctx context.Context, candidates []kongd.ClientOptions) (*kongd.Client, kongd.ClientOptions, error) {
+	if len(candidates) == 0 {
+		return nil, kongd.ClientOptions{}, fmt.Errorf("no target endpoints configured")
+	}
+	var lastErr error
+	for i, opts := range candidates {
+		attCtx := ctx
+		var cancel context.CancelFunc
+		if len(candidates) > 1 && i < len(candidates)-1 {
+			perTimeout := 3 * time.Second
+			if strings.HasPrefix(opts.Endpoint, "p2p://") {
+				perTimeout = 8 * time.Second
+			} else if strings.HasPrefix(opts.Endpoint, "relay://") {
+				perTimeout = 6 * time.Second
+			}
+			attCtx, cancel = context.WithTimeout(ctx, perTimeout)
+		}
+		c, err := kongd.ConnectControl(attCtx, opts)
+		if cancel != nil {
+			cancel()
+		}
+		if err == nil {
+			return c, opts, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, candidates[0], lastErr
 }
 
 func dispatchServerGroup(target cliTarget, args []string) int {
@@ -248,6 +320,7 @@ func runServerCommand(args []string) int {
 	tailscaledSock := fs.String("tailscaled-socket", "", "override host tailscaled Unix socket path")
 	loginSecret := fs.String("login-server-secret", "", "shared HMAC secret for login-server:// listeners")
 	loginSecretFile := fs.String("login-server-secret-file", "", "path to file containing shared HMAC secret for login-server:// listeners")
+	ui := fs.Bool("ui", false, "run the hidden menu-bar UI that owns screen sharing and permission guides")
 	var extra stringSliceFlag
 	var originPatterns stringSliceFlag
 	fs.Var(&extra, "extra-listen", "additional listener (tcp://, tailnet://, tailnet-serve://unix/..., login-server://...)")
@@ -274,6 +347,7 @@ func runServerCommand(args []string) int {
 		ExitEmpty:               *exitEmpty,
 		TailscaledSocket:        *tailscaledSock,
 		LoginServerSecret:       resolvedSecret,
+		HostCapFactory:          hostcapsvc.New,
 	}
 	if *listen != "" {
 		sockPath, err := kongd.ParseUnixEndpoint(*listen)
@@ -285,10 +359,79 @@ func runServerCommand(args []string) int {
 		cfg.Endpoint = *listen
 	}
 
+	var srv *kongd.Server
+	uiOptions := serverui.Options{
+		OnStopAll: func() {
+			if srv != nil {
+				srv.HostCapStopAll()
+			}
+		},
+		OnQuit: func() {
+			if srv != nil {
+				srv.Shutdown()
+			}
+			serverui.Quit()
+		},
+		OnReady: func() {
+			if srv != nil {
+				srv.SetHostCapIndicatorReady(true)
+			}
+		},
+	}
+	if *ui {
+		cfg.ServerUI = true
+		cfg.HostCapEnv = &kongd.HostCapEnvironment{
+			Indicator: serverui.NewIndicator(uiOptions),
+			Confirmer: serverui.Confirmer{},
+			ScreenLocked: func() bool {
+				locked, _ := hostcapsvc.Security()
+				return locked
+			},
+			SecureInput: func() bool {
+				_, secure := hostcapsvc.Security()
+				return secure
+			},
+		}
+	}
+
 	srv, err := kongd.NewServer(cfg, log.New(os.Stderr, "", log.LstdFlags))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "init server: %v\n", err)
 		return 1
+	}
+	if *ui {
+		// The event loop may already be live when a second endpoint starts, so
+		// report readiness synchronously as well as from OnReady.
+		if serverui.Ready() {
+			srv.SetHostCapIndicatorReady(true)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		runErr := make(chan error, 1)
+		go func() {
+			runErr <- srv.Run(ctx)
+			cancel()
+			serverui.Quit()
+		}()
+		if err := serverui.Run(ctx, uiOptions); err != nil {
+			// No usable GUI session: keep serving terminals and agents
+			// headless. Desktop sharing stays unavailable until the helper can
+			// show its local indicator.
+			fmt.Fprintf(os.Stderr, "server ui unavailable, continuing headless: %v\n", err)
+			srv.SetHostCapIndicatorReady(false)
+			if err := <-runErr; err != nil {
+				fmt.Fprintf(os.Stderr, "server error: %v\n", err)
+				return 1
+			}
+			return 0
+		}
+		srv.Shutdown()
+		cancel()
+		if err := <-runErr; err != nil {
+			fmt.Fprintf(os.Stderr, "server error: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	if err := srv.Run(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
@@ -344,12 +487,12 @@ func statusServerCommand(target cliTarget, args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if sel := effectiveServerSelector(*stateDir, *serverFlag); sel != "" && !strings.EqualFold(sel, "local") && !strings.HasPrefix(sel, "unix://") {
-		opts, err := resolveClientOptions(*stateDir, sel)
+		candidates, err := resolveClientCandidates(*stateDir, sel)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "resolve target: %v\n", err)
 			return 1
 		}
-		c, err := kongd.ConnectControl(ctx, opts)
+		c, opts, err := connectControlCandidates(ctx, candidates)
 		if err != nil {
 			if *jsonOut {
 				_ = json.NewEncoder(os.Stdout).Encode(kongd.ServerStatus{Running: false, Endpoint: opts.Endpoint})
@@ -480,14 +623,14 @@ func hostsListCommand(target cliTarget, args []string) int {
 		return 2
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	opts, err := resolveClientOptions(*stateDir, *serverFlag)
+	candidates, err := resolveClientCandidates(*stateDir, *serverFlag)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resolve target: %v\n", err)
 		return 1
 	}
-	c, err := kongd.ConnectControl(ctx, opts)
+	c, _, err := connectControlCandidates(ctx, candidates)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "connect failed: %v\n", err)
 		return 1
@@ -877,15 +1020,15 @@ func callControlJSON(target cliTarget, method string, payload any, args []string
 }
 
 func callControlWithTarget(stateDir, serverSelector, method string, payload any) int {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	opts, err := resolveClientOptions(stateDir, serverSelector)
+	candidates, err := resolveClientCandidates(stateDir, serverSelector)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "resolve target: %v\n", err)
 		return 1
 	}
-	c, err := kongd.ConnectControl(ctx, opts)
+	c, _, err := connectControlCandidates(ctx, candidates)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "connect failed: %v\n", err)
 		return 1

@@ -31,6 +31,7 @@ func EncodePairingCode(b PairingBundle) (string, error) {
 	b.HostID = strings.TrimSpace(b.HostID)
 	b.Label = strings.TrimSpace(b.Label)
 	b.Token = strings.TrimSpace(b.Token)
+	b.IrohRelayURL = strings.TrimSpace(b.IrohRelayURL)
 	if !validPairingSecret(b.Token) {
 		return "", ErrInvalidPairing
 	}
@@ -99,6 +100,7 @@ func ParsePairingCode(raw string) (PairingBundle, error) {
 	b.HostID = strings.TrimSpace(b.HostID)
 	b.Label = strings.TrimSpace(b.Label)
 	b.Token = strings.TrimSpace(b.Token)
+	b.IrohRelayURL = strings.TrimSpace(b.IrohRelayURL)
 	if b.TLSFP != "" {
 		normFP, ok := NormalizeTLSFingerprint(b.TLSFP)
 		if !ok {
@@ -174,7 +176,7 @@ func postPairExchange(ctx context.Context, client *http.Client, endpoint string,
 	return out, resp.StatusCode, nil
 }
 
-func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel string, fallbackEPs []string, fallbackFP string) HostRecord {
+func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel string, fallbackEPs []string, fallbackFP, fallbackIrohRelay string) HostRecord {
 	hid := strings.TrimSpace(ex.Host.HostID)
 	if hid == "" {
 		hid = strings.TrimSpace(fallbackHostID)
@@ -190,6 +192,10 @@ func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel 
 	if fp == "" {
 		fp, _ = NormalizeTLSFingerprint(fallbackFP)
 	}
+	irohRelay := strings.TrimSpace(ex.Host.IrohRelayURL)
+	if irohRelay == "" {
+		irohRelay = strings.TrimSpace(fallbackIrohRelay)
+	}
 	var eps []string
 	for _, rawEP := range append(append([]string(nil), ex.Host.Endpoints...), fallbackEPs...) {
 		ep := strings.TrimSpace(rawEP)
@@ -204,8 +210,9 @@ func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel 
 	return HostRecord{
 		HostID:         hid,
 		Label:          lbl,
-		Endpoints:      eps,
+		Endpoints:      SortEndpointsByPreference(eps),
 		TLSFingerprint: fp,
+		IrohRelayURL:   irohRelay,
 		Token:          ex.Token,
 		Source:         "user",
 	}
@@ -237,11 +244,12 @@ func exchangePairingBundleWithClient(ctx context.Context, b PairingBundle, clien
 		status int
 		err    error
 	}
-	ch := make(chan attemptOutcome, len(b.Endpoints))
-	earlyNext := make(chan struct{}, len(b.Endpoints))
+	orderedEndpoints := SortEndpointsByPreference(b.Endpoints)
+	ch := make(chan attemptOutcome, len(orderedEndpoints))
+	earlyNext := make(chan struct{}, len(orderedEndpoints))
 	var wg sync.WaitGroup
 
-	for i, ep := range b.Endpoints {
+	for i, ep := range orderedEndpoints {
 		if i > 0 {
 			timer := time.NewTimer(pairExchangeStagger)
 			select {
@@ -259,7 +267,11 @@ func exchangePairingBundleWithClient(ctx context.Context, b PairingBundle, clien
 		wg.Add(1)
 		go func(targetEP string) {
 			defer wg.Done()
-			attCtx, cancelAtt := context.WithTimeout(raceCtx, pairExchangeSingleTimeout)
+			timeout := pairExchangeSingleTimeout
+			if strings.HasPrefix(targetEP, "p2p://") {
+				timeout = IrohP2PDialTimeout
+			}
+			attCtx, cancelAtt := context.WithTimeout(raceCtx, timeout)
 			defer cancelAtt()
 			hc := customClient
 			baseURL := targetEP
@@ -267,7 +279,8 @@ func exchangePairingBundleWithClient(ctx context.Context, b PairingBundle, clien
 				c, resolvedURL, cErr := HTTPClientForOptions(ClientOptions{
 					Endpoint:       targetEP,
 					TLSFingerprint: b.TLSFP,
-				}, pairExchangeSingleTimeout)
+					IrohRelayURL:   b.IrohRelayURL,
+				}, timeout)
 				if cErr != nil {
 					ch <- attemptOutcome{err: cErr}
 					select {
@@ -303,7 +316,7 @@ collect:
 	for out := range ch {
 		if out.err == nil {
 			cancelRace()
-			return buildPairedHostRecord(out.res, b.HostID, b.Label, b.Endpoints, b.TLSFP), nil
+			return buildPairedHostRecord(out.res, b.HostID, b.Label, b.Endpoints, b.TLSFP, b.IrohRelayURL), nil
 		}
 		lastErr = out.err
 		if out.status == http.StatusForbidden || errors.Is(out.err, ErrPairingRejected) {
@@ -363,7 +376,7 @@ func exchangePairingPINWithClient(ctx context.Context, endpoint, tlsFingerprint,
 	if err != nil {
 		return HostRecord{}, err
 	}
-	return buildPairedHostRecord(res, "", "", []string{ep}, normFP), nil
+	return buildPairedHostRecord(res, "", "", []string{ep}, normFP, ""), nil
 }
 
 func executeHostsPairInput(ctx context.Context, in HostsPairInput, defaultLabel string) (HostRecord, error) {
@@ -374,12 +387,41 @@ func executeHostsPairInput(ctx context.Context, in HostsPairInput, defaultLabel 
 	if clientLabel == "" {
 		clientLabel = "Kong"
 	}
+	var (
+		rec HostRecord
+		err error
+	)
 	if strings.TrimSpace(in.Code) != "" {
-		bundle, err := ParsePairingCode(in.Code)
-		if err != nil {
-			return HostRecord{}, err
+		bundle, parseErr := ParsePairingCode(in.Code)
+		if parseErr != nil {
+			return HostRecord{}, parseErr
 		}
-		return ExchangePairingBundle(ctx, bundle, clientLabel)
+		rec, err = ExchangePairingBundle(ctx, bundle, clientLabel)
+	} else {
+		rec, err = ExchangePairingPIN(ctx, in.Endpoint, in.TLSFingerprint, in.PIN, clientLabel)
 	}
-	return ExchangePairingPIN(ctx, in.Endpoint, in.TLSFingerprint, in.PIN, clientLabel)
+	if err != nil {
+		return HostRecord{}, err
+	}
+	return applyHostsPairMetadata(rec, in)
+}
+
+func applyHostsPairMetadata(rec HostRecord, in HostsPairInput) (HostRecord, error) {
+	targetHostID := strings.TrimSpace(in.HostID)
+	returnedHostID := strings.TrimSpace(rec.HostID)
+	if targetHostID != "" {
+		if returnedHostID != "" && returnedHostID != targetHostID {
+			return HostRecord{}, errors.New("paired host identity does not match the discovered device")
+		}
+		rec.HostID = targetHostID
+	}
+	if in.RegistryManaged {
+		rec.RegistryManaged = true
+		rec.Source = normalizeDiscoverySource(in.Source)
+		rec.TransportSelections = NormalizeTransportSelections(in.TransportSelections)
+		if len(rec.TransportSelections) > 0 {
+			rec.Endpoints = EndpointsForTransports(rec.Endpoints, rec.TransportSelections)
+		}
+	}
+	return rec, nil
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	agentlegacy "kong/internal/agentsvc/legacy"
 	"kong/internal/kongd"
 )
 
@@ -115,85 +116,12 @@ type storeHeaderProbe struct {
 	Version       int `json:"version"`
 }
 
-type v1GoalSnapshot struct {
-	Objective       string `json:"objective"`
-	Status          string `json:"status"`
-	TokensUsed      int64  `json:"tokensUsed"`
-	TokenBudget     *int64 `json:"tokenBudget,omitempty"`
-	TimeUsedSeconds int64  `json:"timeUsedSeconds"`
-	CreatedAt       int64  `json:"createdAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
-}
-
-type v1SessionDisk struct {
-	ID                       string          `json:"id"`
-	ProjectID                string          `json:"project_id"`
-	ThreadID                 string          `json:"thread_id,omitempty"`
-	ForkedFromID             string          `json:"forked_from_id,omitempty"`
-	ParentSessionID          string          `json:"parent_session_id,omitempty"`
-	SideChat                 bool            `json:"side_chat,omitempty"`
-	Subagent                 bool            `json:"subagent,omitempty"`
-	SubagentOrigin           string          `json:"subagent_origin,omitempty"`
-	SubagentStatus           string          `json:"subagent_status,omitempty"`
-	SubagentID               string          `json:"subagent_id,omitempty"`
-	SubagentPath             string          `json:"subagent_path,omitempty"`
-	SubagentRole             string          `json:"subagent_role,omitempty"`
-	ParentThreadID           string          `json:"parent_thread_id,omitempty"`
-	ParentTurnID             string          `json:"parent_turn_id,omitempty"`
-	SubagentPrompt           string          `json:"subagent_prompt,omitempty"`
-	SubagentResult           string          `json:"subagent_result,omitempty"`
-	WorktreePath             string          `json:"worktree_path,omitempty"`
-	Branch                   string          `json:"branch,omitempty"`
-	RemoteEnvironmentID      string          `json:"remote_environment_id,omitempty"`
-	RemoteEnvironmentLabel   string          `json:"remote_environment_label,omitempty"`
-	RemoteThreadID           string          `json:"remote_thread_id,omitempty"`
-	SideChatRetained         bool            `json:"side_chat_retained,omitempty"`
-	ForkPending              bool            `json:"fork_pending,omitempty"`
-	SideChatForked           bool            `json:"side_chat_forked,omitempty"`
-	SideChatOwnTurnIDs       []string        `json:"side_chat_own_turn_ids,omitempty"`
-	SideChatCompletedTurnID  string          `json:"side_chat_completed_turn_id,omitempty"`
-	ContextFraming           string          `json:"context_framing,omitempty"`
-	ContextDigest            string          `json:"context_digest,omitempty"`
-	ContextDelivered         bool            `json:"context_delivered,omitempty"`
-	MessageCount             int             `json:"message_count,omitempty"`
-	MergeBackPending         bool            `json:"merge_back_pending,omitempty"`
-	MergeBackDigest          string          `json:"merge_back_digest,omitempty"`
-	MergeBackSourceSessionID string          `json:"merge_back_source_session_id,omitempty"`
-	MergeBackPrefix          string          `json:"merge_back_prefix,omitempty"`
-	MergeBackPrefixes        []string        `json:"merge_back_prefixes,omitempty"`
-	MergedBackAt             *int64          `json:"merged_back_at,omitempty"`
-	Title                    string          `json:"title,omitempty"`
-	TitleAuto                bool            `json:"title_auto,omitempty"`
-	Model                    string          `json:"model,omitempty"`
-	ReasoningEffort          string          `json:"reasoning_effort,omitempty"`
-	SandboxMode              string          `json:"sandbox_mode,omitempty"`
-	Engine                   string          `json:"engine,omitempty"`
-	Role                     string          `json:"role,omitempty"`
-	Status                   string          `json:"status"`
-	HasUnread                bool            `json:"has_unread,omitempty"`
-	LastUnreadKey            string          `json:"last_unread_key,omitempty"`
-	AckedUnreadKey           string          `json:"acked_unread_key,omitempty"`
-	Goal                     *v1GoalSnapshot `json:"goal,omitempty"`
-	CreatedAt                int64           `json:"created_at"`
-	UpdatedAt                int64           `json:"updated_at"`
-	TurnStartedAt            *int64          `json:"turn_started_at,omitempty"`
-	SubagentStartedAt        *int64          `json:"subagent_started_at,omitempty"`
-	SubagentCompletedAt      *int64          `json:"subagent_completed_at,omitempty"`
-	PinnedAt                 *int64          `json:"pinned_at,omitempty"`
-	PinOrderKey              string          `json:"pin_order_key,omitempty"`
-	SettledAt                *int64          `json:"settled_at,omitempty"`
-	ArchivedAt               *int64          `json:"archived_at,omitempty"`
-	LastError                string          `json:"last_error,omitempty"`
-	PendingCount             int             `json:"pendingCount,omitempty"`
-	PendingApprovalCount     int             `json:"pendingApprovalCount,omitempty"`
-}
-
 type v1StoreDisk struct {
-	Version           int                 `json:"version"`
-	Revision          uint64              `json:"revision"`
-	Projects          []agentsvc.Project  `json:"projects"`
-	Sessions          []v1SessionDisk     `json:"sessions"`
-	DismissedWarnings []string            `json:"dismissed_warnings,omitempty"`
+	Version           int                   `json:"version"`
+	Revision          uint64                `json:"revision"`
+	Projects          []agentsvc.Project    `json:"projects"`
+	Sessions          []agentlegacy.Session `json:"sessions"`
+	DismissedWarnings []string              `json:"dismissed_warnings,omitempty"`
 }
 
 type v2StoreDisk struct {
@@ -313,7 +241,7 @@ func MigrateStateDir(stateDir string, nowFn func() time.Time) (StateMigrateResul
 	}
 	sessions := make([]agentsvc.Session, 0, len(v1.Sessions))
 	for _, old := range v1.Sessions {
-		sessions = append(sessions, convertV1SessionToV2(old))
+		sessions = append(sessions, agentsvc.ConvertLegacyV1Session(old))
 	}
 
 	v2 := v2StoreDisk{
@@ -351,187 +279,6 @@ func MigrateStateDir(stateDir string, nowFn func() time.Time) (StateMigrateResul
 		MigratedProjects: len(projects),
 		MigratedSessions: len(sessions),
 	}, nil
-}
-
-func convertV1SessionToV2(old v1SessionDisk) agentsvc.Session {
-	runtimeMode := migrateLegacySandboxMode(old.SandboxMode)
-	sel := migrateLegacyProfile(old.Engine, old.Model, old.ReasoningEffort)
-
-	kind := agentsvc.LineageKindRoot
-	switch {
-	case old.SideChat && old.SideChatRetained:
-		kind = agentsvc.LineageKindSideChatRetained
-	case old.SideChat:
-		kind = agentsvc.LineageKindSideChatFleeting
-	case old.Subagent:
-		kind = agentsvc.LineageKindSubagent
-	}
-
-	lineage := agentsvc.SessionLineage{
-		ParentSessionID: strings.TrimSpace(old.ParentSessionID),
-		ForkedFromID:    strings.TrimSpace(old.ForkedFromID),
-		Kind:            kind,
-		Role:            strings.TrimSpace(old.Role),
-	}
-
-	var sideChat *agentsvc.SideChatState
-	if old.SideChat ||
-		old.ForkPending ||
-		old.SideChatForked ||
-		len(old.SideChatOwnTurnIDs) > 0 ||
-		old.SideChatCompletedTurnID != "" ||
-		old.ContextFraming != "" ||
-		old.ContextDigest != "" ||
-		old.ContextDelivered ||
-		old.MergeBackPending ||
-		old.MergeBackDigest != "" ||
-		old.MergeBackSourceSessionID != "" ||
-		old.MergeBackPrefix != "" ||
-		len(old.MergeBackPrefixes) > 0 ||
-		old.MergedBackAt != nil {
-		sideChat = &agentsvc.SideChatState{
-			ForkPending:              old.ForkPending,
-			ForkedFromParent:         old.SideChatForked,
-			OwnTurnIDs:               slices.Clone(old.SideChatOwnTurnIDs),
-			CompletedTurnID:          old.SideChatCompletedTurnID,
-			ContextFraming:           old.ContextFraming,
-			ContextDigest:            old.ContextDigest,
-			ContextDelivered:         old.ContextDelivered,
-			MergeBackPending:         old.MergeBackPending,
-			MergeBackDigest:          old.MergeBackDigest,
-			MergeBackSourceSessionID: old.MergeBackSourceSessionID,
-			MergeBackPrefix:          old.MergeBackPrefix,
-			MergeBackPrefixes:        slices.Clone(old.MergeBackPrefixes),
-			MergedBackAt:             old.MergedBackAt,
-		}
-	}
-
-	var subagent *agentsvc.ProviderSubagentMeta
-	if old.Subagent {
-		origin := strings.TrimSpace(old.SubagentOrigin)
-		if origin == "" {
-			origin = agentsvc.SubagentOriginProviderNative
-		}
-		subagent = &agentsvc.ProviderSubagentMeta{
-			Origin:                 origin,
-			Status:                 strings.TrimSpace(old.SubagentStatus),
-			SubagentID:             strings.TrimSpace(old.SubagentID),
-			AgentPath:              strings.TrimSpace(old.SubagentPath),
-			Role:                   strings.TrimSpace(old.SubagentRole),
-			ParentThreadID:         strings.TrimSpace(old.ParentThreadID),
-			ParentTurn:             strings.TrimSpace(old.ParentTurnID),
-			Prompt:                 old.SubagentPrompt,
-			Result:                 old.SubagentResult,
-			StartedAt:              old.SubagentStartedAt,
-			CompletedAt:            old.SubagentCompletedAt,
-			WorktreePath:           strings.TrimSpace(old.WorktreePath),
-			Branch:                 strings.TrimSpace(old.Branch),
-			RemoteEnvironmentID:    strings.TrimSpace(old.RemoteEnvironmentID),
-			RemoteEnvironmentLabel: strings.TrimSpace(old.RemoteEnvironmentLabel),
-			RemoteThreadID:         strings.TrimSpace(old.RemoteThreadID),
-		}
-	}
-
-	var schedulers agentsvc.SessionSchedulers
-	if old.Goal != nil && (strings.TrimSpace(old.Goal.Objective) != "" || strings.TrimSpace(old.Goal.Status) != "") {
-		var maxTokens int64
-		if old.Goal.TokenBudget != nil && *old.Goal.TokenBudget > 0 {
-			maxTokens = *old.Goal.TokenBudget
-		}
-		status := strings.TrimSpace(old.Goal.Status)
-		if status == "" {
-			status = "active"
-		}
-		schedulers.Goal = &agentsvc.GoalState{
-			Status:          status,
-			Objective:       old.Goal.Objective,
-			MaxTokens:       maxTokens,
-			UsedTokens:      old.Goal.TokensUsed,
-			TimeUsedSeconds: old.Goal.TimeUsedSeconds,
-			CreatedAt:       old.Goal.CreatedAt,
-			UpdatedAt:       old.Goal.UpdatedAt,
-		}
-	}
-
-	sessStatus := strings.TrimSpace(old.Status)
-	if sessStatus == "" {
-		sessStatus = "idle"
-	}
-
-	sess := agentsvc.Session{
-		ID:                   old.ID,
-		ProjectID:            old.ProjectID,
-		Title:                old.Title,
-		TitleAuto:            old.TitleAuto,
-		Lineage:              lineage,
-		SideChat:             sideChat,
-		ProviderSubagent:     subagent,
-		UserSelection:        sel,
-		RuntimeMode:          runtimeMode,
-		ProviderThreads:      []agentsvc.ProviderThreadBinding{},
-		Schedulers:           schedulers,
-		Status:               sessStatus,
-		HasUnread:            old.HasUnread,
-		LastUnreadKey:        old.LastUnreadKey,
-		AckedUnreadKey:       old.AckedUnreadKey,
-		MessageCount:         old.MessageCount,
-		PendingCount:         old.PendingCount,
-		PendingApprovalCount: old.PendingApprovalCount,
-		PinnedAt:             old.PinnedAt,
-		PinOrderKey:          old.PinOrderKey,
-		TurnStartedAt:        old.TurnStartedAt,
-		SettledAt:            old.SettledAt,
-		CreatedAt:            old.CreatedAt,
-		UpdatedAt:            old.UpdatedAt,
-		ArchivedAt:           old.ArchivedAt,
-		LastError:            old.LastError,
-	}
-	if tid := strings.TrimSpace(old.ThreadID); tid != "" {
-		sess.BindProviderThread(sel.Driver, sel.ProviderInstanceID, sel.ServerID, tid, old.CreatedAt)
-	}
-	return sess
-}
-
-func migrateLegacySandboxMode(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case agentsvc.RuntimeModeWorkspaceWrite:
-		return agentsvc.RuntimeModeWorkspaceWrite
-	case agentsvc.RuntimeModeReadOnly:
-		return agentsvc.RuntimeModeReadOnly
-	case "danger-full-access", agentsvc.RuntimeModeFullAccess, "":
-		return agentsvc.RuntimeModeFullAccess
-	default:
-		return agentsvc.NormalizeRuntimeMode(raw)
-	}
-}
-
-func migrateLegacyProfile(engine, model, effort string) agentsvc.ExecutionProfile {
-	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case agentsvc.EngineAntigravity:
-		return agentsvc.NormalizeExecutionProfile(agentsvc.ExecutionProfile{
-			ID:                 agentsvc.ProfileSlotInherit,
-			ProviderInstanceID: "acp:antigravity",
-			Driver:             agentsvc.DriverACP,
-			Model:              strings.TrimSpace(model),
-			Effort:             strings.TrimSpace(effort),
-		})
-	case agentsvc.DriverClaude:
-		return agentsvc.NormalizeExecutionProfile(agentsvc.ExecutionProfile{
-			ID:                 agentsvc.ProfileSlotInherit,
-			ProviderInstanceID: "claude:default",
-			Driver:             agentsvc.DriverClaude,
-			Model:              strings.TrimSpace(model),
-			Effort:             strings.TrimSpace(effort),
-		})
-	default:
-		return agentsvc.NormalizeExecutionProfile(agentsvc.ExecutionProfile{
-			ID:                 agentsvc.ProfileSlotInherit,
-			ProviderInstanceID: "codex:default",
-			Driver:             agentsvc.DriverCodex,
-			Model:              strings.TrimSpace(model),
-			Effort:             strings.TrimSpace(effort),
-		})
-	}
 }
 
 func writeFileAtomic(path string, data []byte) error {

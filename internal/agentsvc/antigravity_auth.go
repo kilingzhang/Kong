@@ -26,6 +26,7 @@ type persistedAntigravityAuth struct {
 	GCPProject        string `json:"gcp_project,omitempty"`
 	GCPLocation       string `json:"gcp_location,omitempty"`
 	AccountLabel      string `json:"account_label,omitempty"`
+	SignedIn          bool   `json:"signed_in,omitempty"`
 	ExplicitLoggedOut bool   `json:"explicit_logged_out,omitempty"`
 }
 
@@ -116,9 +117,14 @@ func (s *Service) initAntigravityRuntimeManager() {
 }
 
 // clearAntigravityAccountMetadataLocked mirrors T3 Code AntigravityProvider.clearAccountMetadata:
-// drops cached models, slash commands, and in-memory signed-in state on sign-out or auth-required.
+// drops cached models, slash commands, and signed-in state on sign-out or auth-required.
 func (s *Service) clearAntigravityAccountMetadataLocked() string {
 	s.agyAuthSignedInMem = false
+	if s.agyAuth.SignedIn || s.agyAuth.AccountLabel != "" {
+		s.agyAuth.SignedIn = false
+		s.agyAuth.AccountLabel = ""
+		_ = s.saveAntigravityAuthLocked()
+	}
 	s.agyCachedModels = nil
 	s.agySlashCommands = nil
 	return s.antigravityModelsCachePath()
@@ -479,32 +485,28 @@ func (s *Service) computeAntigravityAccountLocked() AccountStatus {
 			}
 		}
 		acpDir := s.antigravityACPDataDir()
+		tokenLabel := ""
+		hasOwnTokenFile := false
 		if acpDir != "" && !s.agyAuth.ExplicitLoggedOut {
 			// Match T3 Code strictly: read only Kong's own profile acp_token.json; never copy external tokens.
 			tokenPath := filepath.Join(acpDir, "acp_token.json")
-			if ok, tokenLabel := hasValidAntigravityTokenFile(tokenPath); ok {
-				label := firstNonEmptyString(tokenLabel, s.agyAuth.AccountLabel)
-				if label == "" {
-					if method == AntigravityAuthOAuthBusiness {
-						label = firstNonEmptyString(s.agyAuth.GCPProject, "Gemini Enterprise")
-					} else {
-						label = "Google Account"
-					}
-				}
-				return AccountStatus{
-					SignedIn:           true,
-					AuthMode:           method,
-					AccountLabel:       label,
-					RequiresOpenaiAuth: false,
+			hasOwnTokenFile, tokenLabel = hasValidAntigravityTokenFile(tokenPath)
+		}
+		// Native Go `agy` CLI (1.5.12+) stores OAuth credentials in OS keyring instead of acp_token.json,
+		// so also honor confirmed sign-in state recorded after `authenticate` succeeded.
+		if !s.agyAuth.ExplicitLoggedOut && (hasOwnTokenFile || s.agyAuth.SignedIn || s.agyAuthSignedInMem) {
+			label := firstNonEmptyString(tokenLabel, s.agyAuth.AccountLabel)
+			if label == "" {
+				if method == AntigravityAuthOAuthBusiness {
+					label = firstNonEmptyString(s.agyAuth.GCPProject, "Gemini Enterprise")
+				} else {
+					label = "Google Account"
 				}
 			}
-		}
-		// In deterministic test mode with a custom ConnFactory and no stateDir token requirement, honor explicit signed-in marker.
-		if s.agyConnFactory != nil && s.agyAuthSignedInMem && !s.agyAuth.ExplicitLoggedOut {
 			return AccountStatus{
 				SignedIn:           true,
 				AuthMode:           method,
-				AccountLabel:       firstNonEmptyString(s.agyAuth.AccountLabel, "Google Account"),
+				AccountLabel:       label,
 				RequiresOpenaiAuth: false,
 			}
 		}
@@ -613,6 +615,12 @@ func (s *Service) ConfigureAntigravityAuth(ctx context.Context, cfg AntigravityA
 	}
 	s.agyAuth.GCPProject = strings.TrimSpace(cfg.GCPProject)
 	s.agyAuth.GCPLocation = strings.TrimSpace(cfg.GCPLocation)
+	if prev.Method != nextMethod {
+		s.agyAuth.SignedIn = false
+		s.agyAuthSignedInMem = false
+		s.agyAuth.AccountLabel = ""
+		s.agyAuthState = AntigravityAuthState{Phase: AntigravityAuthPhaseIdle}
+	}
 	if nextMethod == AntigravityAuthGeminiAPIKey || nextMethod == AntigravityAuthAgentPlatform {
 		if strings.TrimSpace(s.agyAuth.APIKey) != "" {
 			s.agyAuth.ExplicitLoggedOut = false
@@ -706,6 +714,15 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, prepErr.Error())
 			return
 		}
+		captureFile, shimErr := installAntigravityLoginBrowserShim(&spec)
+		if shimErr != nil {
+			release()
+			if cleanupTmp != nil {
+				cleanupTmp()
+			}
+			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, shimErr.Error())
+			return
+		}
 		releaseAll := func() {
 			release()
 			if cleanupTmp != nil {
@@ -748,7 +765,30 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 			return
 		}
 
-		authErr := client.Authenticate(loginCtx, method)
+		watchCtx, watchCancel := context.WithCancel(loginCtx)
+		defer watchCancel()
+		if captureFile != "" {
+			go func() {
+				ticker := time.NewTicker(50 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-watchCtx.Done():
+						return
+					case <-ticker.C:
+						if rawBytes, rErr := os.ReadFile(captureFile); rErr == nil {
+							if line := strings.TrimSpace(string(rawBytes)); line != "" {
+								client.maybeEmitAuthURL(line)
+								return
+							}
+						}
+					}
+				}
+			}()
+		}
+
+		authRes, authErr := client.AuthenticateWithInfo(loginCtx, method)
+		watchCancel()
 		if authErr != nil {
 			_ = client.Close()
 			if errors.Is(loginCtx.Err(), context.Canceled) {
@@ -758,6 +798,16 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 			}
 			return
 		}
+
+		s.agyRuntimeMu.Lock()
+		if s.agyLoginFlow == flow {
+			s.agyAuthState = AntigravityAuthState{
+				Phase:  AntigravityAuthPhaseVerifying,
+				FlowID: flow.flowID,
+			}
+		}
+		s.agyRuntimeMu.Unlock()
+		s.maybeBroadcastAntigravityStatus(context.Background())
 
 		// Discover live models immediately on the authenticated disposable client, then close before deleting temp session files.
 		models, slash, probeSessID := s.discoverModelsOnDisposableClient(loginCtx, client, setupCwd)
@@ -770,6 +820,10 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 			s.agyLoginFlow = nil
 		}
 		s.agyAuth.ExplicitLoggedOut = false
+		s.agyAuth.SignedIn = true
+		if tierName := authRes.TierName(); tierName != "" && strings.TrimSpace(s.agyAuth.AccountLabel) == "" {
+			s.agyAuth.AccountLabel = tierName
+		}
 		s.agyAuthSignedInMem = true
 		s.agyLastErr = ""
 		if len(models) > 0 {
@@ -790,9 +844,9 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 		s.maybeBroadcastAntigravityStatus(context.Background())
 	}()
 
-	// Wait briefly (up to 2.5s) so OAuth flows immediately return with AuthorizationURL populated,
-	// and API-key flows finish synchronously in a single RPC round-trip.
-	waitTimer := time.NewTimer(2500 * time.Millisecond)
+	// Wait briefly (up to 6s, safely under CLI 8s RPC timeout) so cached keyring/API-key sign-in + model
+	// discovery complete in one RPC when fast, while interactive browser OAuth returns immediately on urlReadyCh.
+	waitTimer := time.NewTimer(6 * time.Second)
 	defer waitTimer.Stop()
 	select {
 	case <-urlReadyCh:
@@ -890,7 +944,7 @@ func (s *Service) SubmitAntigravityAuthCallback(ctx context.Context, rawCallback
 		return s.AntigravityStatus(ctx), err
 	}
 
-	waitTimer := time.NewTimer(8 * time.Second)
+	waitTimer := time.NewTimer(6 * time.Second)
 	defer waitTimer.Stop()
 	select {
 	case <-flow.done:
@@ -907,12 +961,23 @@ func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, err
 	}
 	s.cancelActiveAntigravityLoginFlow(false)
 
+	var abortOutOfTurn []*agyActiveTurnState
+	var detachedThreads []string
 	s.agyRuntimeMu.Lock()
 	curClient := s.agyClient
 	authSnapshot := s.agyAuth
 	s.agyClient = nil
 	s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+	for _, ts := range s.agyActiveTurns {
+		if ts != nil && ts.isOutOfTurn {
+			abortOutOfTurn = append(abortOutOfTurn, ts)
+		}
+	}
+	for tid := range s.agyDetachedTools {
+		detachedThreads = append(detachedThreads, tid)
+	}
 	s.agyAuth.ExplicitLoggedOut = true
+	s.agyAuth.SignedIn = false
 	s.agyAuth.AccountLabel = ""
 	if s.agyAuth.Method == AntigravityAuthGeminiAPIKey || s.agyAuth.Method == AntigravityAuthAgentPlatform {
 		s.agyAuth.APIKey = ""
@@ -924,6 +989,13 @@ func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, err
 	s.agyLastErr = ""
 	_ = s.saveAntigravityAuthLocked()
 	s.agyRuntimeMu.Unlock()
+
+	for _, ts := range abortOutOfTurn {
+		ts.requestOutOfTurnFinish("disconnected")
+	}
+	for _, tid := range detachedThreads {
+		s.settleAntigravityDetachedTools(tid, "failed")
+	}
 
 	if cachePath := s.antigravityModelsCachePath(); cachePath != "" {
 		_ = os.Remove(cachePath)
@@ -1072,7 +1144,8 @@ func (s *Service) RefreshAntigravityModels(ctx context.Context) (AntigravityStat
 		return s.AntigravityStatus(ctx), err
 	}
 
-	if authErr := client.Authenticate(refreshCtx, authCfg.Method); authErr != nil {
+	authRes, authErr := client.AuthenticateWithInfo(refreshCtx, authCfg.Method)
+	if authErr != nil {
 		_ = client.Close()
 		var cacheToRemove string
 		if isAntigravityAuthRequiredError(authErr) {
@@ -1093,15 +1166,29 @@ func (s *Service) RefreshAntigravityModels(ctx context.Context) (AntigravityStat
 	_ = client.Close()
 	removeAntigravityTempSessionFiles(spec.ACPDir, probeSessID, probeCwd)
 
+	s.agyRuntimeMu.Lock()
+	s.agyAuthSignedInMem = true
+	authChanged := false
+	if !s.agyAuth.SignedIn || s.agyAuth.ExplicitLoggedOut {
+		s.agyAuth.SignedIn = true
+		s.agyAuth.ExplicitLoggedOut = false
+		authChanged = true
+	}
+	if tierName := authRes.TierName(); tierName != "" && strings.TrimSpace(s.agyAuth.AccountLabel) == "" {
+		s.agyAuth.AccountLabel = tierName
+		authChanged = true
+	}
+	if authChanged {
+		_ = s.saveAntigravityAuthLocked()
+	}
 	if len(models) > 0 {
-		s.agyRuntimeMu.Lock()
 		s.agyCachedModels = models
 		if len(slash) > 0 {
 			s.agySlashCommands = slash
 		}
 		s.saveAntigravityModelsCacheLocked(runtimeVer)
-		s.agyRuntimeMu.Unlock()
 	}
+	s.agyRuntimeMu.Unlock()
 	return s.maybeBroadcastAntigravityStatus(ctx), nil
 }
 

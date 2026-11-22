@@ -557,7 +557,7 @@ func shortcutSupported(id string) bool {
 		"pane.split.left", "pane.split.right", "pane.split.up", "pane.split.down", "pane.split.auto",
 		"pane.focus.left", "pane.focus.right", "pane.focus.up", "pane.focus.down",
 		"pane.float", "pane.new_floating", "pane.minimize_floating", "pane.minimize_all_floating",
-		"pane.zoom", "pane.close", "pane.close_others", "pane.balance", "pane.golden_ratio",
+		"pane.zoom", "pane.toggle_terminal", "pane.toggle_changes", "pane.close", "pane.close_others", "pane.balance", "pane.golden_ratio",
 		"pane.copy_id", "pane.paste", "pane.copy", "pane.select_all",
 		"client.find.open", "client.find.next", "client.find.previous",
 		"client.font.increase", "client.font.decrease", "client.font.reset",
@@ -580,7 +580,7 @@ func (a *app) executeShortcut(id string) bool {
 	case "client.diagnostics":
 		a.openLogsSettings()
 	case "client.shortcuts.edit":
-		a.settings.navigate(4)
+		a.settings.navigate(settingsCategoryIndex("shortcuts"))
 		a.openSettings()
 	case "client.sidebar.toggle":
 		a.toggleSidebar()
@@ -749,6 +749,21 @@ func (a *app) executeShortcut(id string) bool {
 			return false
 		}
 		wl.toggleZoom(win.FocusedBlockID)
+	case "pane.toggle_terminal":
+		wl := a.ensureLayout()
+		win := wl.activeWindow()
+		if win == nil {
+			return false
+		}
+		return a.toggleWorkspaceTerminalSplit(win.FocusedBlockID)
+	case "pane.toggle_changes":
+		wl := a.ensureLayout()
+		win := wl.activeWindow()
+		if win == nil {
+			return false
+		}
+		a.toggleWorkspaceRightPanel(win.FocusedBlockID)
+		return true
 	case "pane.close":
 		return a.closeFocusedPane()
 	case "pane.close_others":

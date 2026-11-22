@@ -30,7 +30,7 @@ type updateInstallResult struct {
 	Note                 string `json:"note,omitempty"`
 }
 
-func dispatchUpdateGroup(args []string) int {
+func dispatchUpdateGroup(target cliTarget, args []string) int {
 	if len(args) == 0 {
 		printUpdateUsage(os.Stderr)
 		return 2
@@ -38,6 +38,8 @@ func dispatchUpdateGroup(args []string) int {
 	switch args[0] {
 	case "install":
 		return updateInstallCommand(args[1:])
+	case "push":
+		return updatePushCommand(target, args[1:])
 	case "-h", "--help", "help":
 		printUpdateUsage(os.Stdout)
 		return 0
@@ -49,10 +51,11 @@ func dispatchUpdateGroup(args []string) int {
 }
 
 func printUpdateUsage(w io.Writer) {
-	fmt.Fprintln(w, "Install a new Kong.app without interrupting a UI-only update")
+	fmt.Fprintln(w, "Install a new Kong.app locally or push it across mesh hosts")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  Kong update install --bundle <Kong.app> [--target /Applications/Kong.app] [--state-dir DIR] [--no-relaunch] [--json]")
+	fmt.Fprintln(w, "  Kong [-S <host>] update push [--bundle /Applications/Kong.app] [--host <label>]... [--force] [--no-relaunch] [--state-dir DIR] [--json]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "The running server is never stopped here. After the app relaunches, it")
 	fmt.Fprintln(w, "compares its server build with the running one: an unchanged server keeps")

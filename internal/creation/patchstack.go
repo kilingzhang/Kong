@@ -1,10 +1,14 @@
 package creation
 
 import (
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -28,6 +32,10 @@ func IsForbiddenRepoPath(rel string) bool {
 		return true
 	case s == "internal/windowchrome" || strings.HasPrefix(s, "internal/windowchrome/"):
 		return true
+	case s == "internal/hostcap" || strings.HasPrefix(s, "internal/hostcap/"):
+		return true
+	case s == "internal/remoteview" || strings.HasPrefix(s, "internal/remoteview/"):
+		return true
 	case strings.Contains(s, "/swift/") || strings.HasSuffix(s, "_native.go"):
 		return true
 	case s == "mygo.json" || s == "go.mod" || s == "go.sum" || s == "script/build-creation-bundle.sh":
@@ -49,6 +57,9 @@ func MatchesServerDomain(rel string) bool {
 		strings.HasPrefix(s, "internal/agentsvc/") ||
 		strings.HasPrefix(s, "internal/termsvc/") ||
 		strings.HasPrefix(s, "internal/servercli/") ||
+		strings.HasPrefix(s, "internal/hostcap/") ||
+		strings.HasPrefix(s, "internal/hostcapsvc/") ||
+		strings.HasPrefix(s, "internal/serverui/") ||
 		strings.HasPrefix(s, "internal/agentinspect/") ||
 		strings.HasPrefix(s, "internal/creation/") ||
 		strings.HasPrefix(s, "cmd/kong/") ||
@@ -423,6 +434,132 @@ func WorktreeDiff(stateDir string) ([]FileDelta, error) {
 		return nil, err
 	}
 	return diffTreeAgainstRepo(stateDir, expected)
+}
+
+var errWorktreeDirtyFound = errors.New("worktree dirty")
+
+func fileMatchesExpected(stateDir, path string, exp stackEntry, h hash.Hash, copyBuf []byte) (bool, error) {
+	if exp.data != nil {
+		actBytes, err := os.ReadFile(path)
+		if err != nil {
+			return false, err
+		}
+		return bytes.Equal(exp.data, actBytes), nil
+	}
+	if exp.sha != "" {
+		f, err := os.Open(path)
+		if err != nil {
+			return false, err
+		}
+		h.Reset()
+		_, copyErr := io.CopyBuffer(h, f, copyBuf)
+		closeErr := f.Close()
+		if copyErr != nil {
+			return false, copyErr
+		}
+		if closeErr != nil {
+			return false, closeErr
+		}
+		var sum [sha256.Size]byte
+		return strings.EqualFold(hex.EncodeToString(h.Sum(sum[:0])), exp.sha), nil
+	}
+	expBytes, err := readObject(stateDir, exp.sha)
+	if err != nil {
+		return false, err
+	}
+	actBytes, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(expBytes, actBytes), nil
+}
+
+// IsWorktreeDirty reports whether repo/ differs from the active stacked tree without
+// reading objects/ or computing full unified diffs, returning on the first difference.
+func IsWorktreeDirty(stateDir string) (bool, error) {
+	base, err := LoadActiveBaseline(stateDir)
+	if err != nil {
+		return false, err
+	}
+	features, err := ListFeatures(stateDir)
+	if err != nil {
+		return false, err
+	}
+	expected, err := computeStackedTree(stateDir, base, features, "")
+	if err != nil {
+		return false, err
+	}
+
+	repo := RepoDir(stateDir)
+	h := sha256.New()
+	copyBuf := make([]byte, 32*1024)
+	seen := 0
+	walkErr := filepath.WalkDir(repo, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(repo, path)
+		if err != nil || rel == "." {
+			return nil
+		}
+		slash := filepath.ToSlash(rel)
+		if shouldSkipSourcePath(slash, d.IsDir()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("symlinks not allowed in creation repo: %s", slash)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+
+		exp, hadExp := expected[slash]
+		if !hadExp {
+			if IsForbiddenRepoPath(slash) {
+				return fmt.Errorf("protected file cannot be modified by creation: %s", slash)
+			}
+			return errWorktreeDirtyFound
+		}
+		seen++
+		same, err := fileMatchesExpected(stateDir, path, exp, h, copyBuf)
+		if err != nil {
+			return err
+		}
+		if !same {
+			if IsForbiddenRepoPath(slash) {
+				return fmt.Errorf("protected file cannot be modified by creation: %s", slash)
+			}
+			return errWorktreeDirtyFound
+		}
+		return nil
+	})
+	if errors.Is(walkErr, errWorktreeDirtyFound) {
+		return true, nil
+	}
+	if walkErr != nil {
+		return false, walkErr
+	}
+	if seen != len(expected) {
+		for rel := range expected {
+			if IsForbiddenRepoPath(rel) {
+				if _, err := os.Stat(filepath.Join(repo, filepath.FromSlash(rel))); err != nil {
+					return false, fmt.Errorf("protected file cannot be modified by creation: %s", rel)
+				}
+			}
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 type RecordFeatureRequest struct {

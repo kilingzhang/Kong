@@ -347,3 +347,90 @@ func TestAgentSteerBubbleRunsSingleTurnTimer(t *testing.T) {
 		f.Close()
 	}
 }
+
+func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
+	base := time.Date(2026, 11, 20, 10, 0, 0, 0, time.Local)
+	u1 := &agentRenderItem{ID: "u1", Kind: "user", TurnID: "t1", Text: "Refactor auth", SentAtMs: base.UnixMilli()}
+	a1 := &agentRenderItem{ID: "a1", Kind: "assistant", TurnID: "t1", Text: "Plan ready", Completed: true}
+	u2 := &agentRenderItem{ID: "u2", Kind: "user", TurnID: "t2", Text: "Execute the approved plan and verify your changes.", SentAtMs: base.Add(62 * time.Second).UnixMilli()}
+	uSteer := &agentRenderItem{ID: "u2s", Kind: "user", TurnID: "t2", Phase: "steer", Text: "Keep one button", SentAtMs: base.Add(120 * time.Second).UnixMilli()}
+	a2 := &agentRenderItem{ID: "a2", Kind: "assistant", TurnID: "t2", Text: "Executor done", Completed: true}
+	u3 := &agentRenderItem{ID: "u3", Kind: "user", TurnID: "t3", Text: "Executor handed back for planner review. Reason: steer", SentAtMs: base.Add(245 * time.Second).UnixMilli()}
+	a3 := &agentRenderItem{ID: "a3", Kind: "assistant", TurnID: "t3", Text: "All checks passed", Completed: true}
+
+	// 1) Immediately after t1 finishes and t2 starts (even before u2 enters sv.items),
+	//    u1's live timer keeps counting from u1.SentAtMs without resetting.
+	sv := &agentSessionView{
+		status:            "running",
+		activeTurnID:      "t2",
+		turnDurationMs:    map[string]int64{"t1": 60_000},
+		turnCompletedAtMs: map[string]int64{"t1": base.Add(60 * time.Second).UnixMilli()},
+		items:             []*agentRenderItem{u1, a1},
+	}
+	nowDuringT2 := base.Add(95 * time.Second)
+	if got, live := agentUserMetaWorkedMsFor(sv, u1, nowDuringT2); got != 95_000 || !live {
+		t.Fatalf("live before handoff user item = (%d, %t), want (95000, true)", got, live)
+	}
+
+	// 2) Once u2 + mid-turn steer are in sv.items and t2 is still running,
+	//    u1 continues counting from base, and the mid-turn steer has no second clock.
+	sv.items = []*agentRenderItem{u1, a1, u2, uSteer}
+	nowDuringSteer := base.Add(150 * time.Second)
+	if got, live := agentUserMetaWorkedMsFor(sv, u1, nowDuringSteer); got != 150_000 || !live {
+		t.Fatalf("live during executor turn = (%d, %t), want (150000, true)", got, live)
+	}
+	if got, live := agentUserMetaWorkedMsFor(sv, uSteer, nowDuringSteer); got != 0 || live {
+		t.Fatalf("mid-turn steer inside executor turn = (%d, %t), want (0, false)", got, live)
+	}
+
+	// 3) After t2 -> t3 completes and settles to idle, u1 reports the full wall-clock
+	//    duration from user submission to final relay completion (305s).
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	sv.items = []*agentRenderItem{u1, a1, u2, uSteer, a2, u3, a3}
+	sv.turnDurationMs["t2"] = 180_000
+	sv.turnCompletedAtMs["t2"] = base.Add(242 * time.Second).UnixMilli()
+	sv.turnDurationMs["t3"] = 60_000
+	sv.turnCompletedAtMs["t3"] = base.Add(305 * time.Second).UnixMilli()
+
+	// Verify both uncached (contentSeq == 0, len <= 8) and cached (contentSeq > 0) paths.
+	for _, seq := range []uint64{0, 1} {
+		sv.contentSeq = seq
+		if got, live := agentUserMetaWorkedMsFor(sv, u1, base.Add(400*time.Second)); got != 305_000 || live {
+			t.Fatalf("settled relay (seq=%d) = (%d, %t), want (305000, false)", seq, got, live)
+		}
+	}
+
+	// 4) A subsequent real user message t4 starts its own independent turn clock and
+	//    does not inflate u1's settled duration.
+	u4 := &agentRenderItem{ID: "u4", Kind: "user", TurnID: "t4", Text: "Next question", SentAtMs: base.Add(500 * time.Second).UnixMilli()}
+	sv.status = "running"
+	sv.activeTurnID = "t4"
+	sv.items = append(sv.items, u4)
+	sv.contentSeq++
+	nowDuringT4 := base.Add(512 * time.Second)
+	if got, live := agentUserMetaWorkedMsFor(sv, u1, nowDuringT4); got != 305_000 || live {
+		t.Fatalf("u1 after next user message = (%d, %t), want (305000, false)", got, live)
+	}
+	if got, live := agentUserMetaWorkedMsFor(sv, u4, nowDuringT4); got != 12_000 || !live {
+		t.Fatalf("u4 live timer = (%d, %t), want (12000, true)", got, live)
+	}
+
+	// 5) When timestamps are missing (legacy history), fall back to summing all turn durations in the relay.
+	svNoTs := &agentSessionView{
+		status: "idle",
+		turnDurationMs: map[string]int64{
+			"t1": 60_000,
+			"t2": 180_000,
+			"t3": 45_000,
+		},
+		items: []*agentRenderItem{
+			{ID: "u1", Kind: "user", TurnID: "t1", Text: "Refactor auth"},
+			{ID: "u2", Kind: "user", TurnID: "t2", Text: "Execute the approved plan and verify your changes."},
+			{ID: "u3", Kind: "user", TurnID: "t3", Text: "Executor handed back for planner review. Reason: done"},
+		},
+	}
+	if got, live := agentUserMetaWorkedMsFor(svNoTs, svNoTs.items[0], base); got != 285_000 || live {
+		t.Fatalf("relay sum without timestamps = (%d, %t), want (285000, false)", got, live)
+	}
+}

@@ -18,7 +18,17 @@ import (
 )
 
 var (
-	agentForkIcon     = iconRef{symbol: "arrow.triangle.branch", weight: sfsymbols.Medium}
+	agentForkIcon = iconRef{
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">` +
+				`<circle cx="4.5" cy="4.25" r="1.5"/>` +
+				`<circle cx="11.5" cy="4.25" r="1.5"/>` +
+				`<circle cx="8" cy="11.75" r="1.5"/>` +
+				`<path d="M4.5 5.75v1a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-1"/>` +
+				`<path d="M8 8.75v1.5"/>` +
+				`</svg>`,
+		)),
+	}
 	agentRollbackIcon = iconRef{symbol: "arrow.uturn.backward", weight: sfsymbols.Medium}
 	agentGoalIcon     = iconRef{symbol: "target", weight: sfsymbols.Medium}
 	agentReviewIcon   = iconRef{symbol: "checkmark.rectangle.stack", weight: sfsymbols.Medium}
@@ -997,7 +1007,8 @@ func (a *app) renderAgentSessionNoticesBar(
 	if sv == nil {
 		return
 	}
-	if strings.TrimSpace(sv.modelReroute) == "" && len(sv.warnings) == 0 {
+	warnings := a.visibleAgentSessionWarnings(sv.warnings)
+	if strings.TrimSpace(sv.modelReroute) == "" && len(warnings) == 0 {
 		return
 	}
 	ui.Column(c.Key("session-notices-" + sess.ID)).FillWidth().Gap(6).MinWidth(0).Children(func() {
@@ -1023,7 +1034,7 @@ func (a *app) renderAgentSessionNoticesBar(
 				})
 			})
 		}
-		for i, warn := range sv.warnings {
+		for i, warn := range warnings {
 			msg := strings.TrimSpace(warn)
 			if msg == "" {
 				continue
@@ -1052,6 +1063,13 @@ func (a *app) renderAgentSessionNoticesBar(
 	})
 	_ = surf
 	_ = tones
+}
+
+func (a *app) visibleAgentSessionWarnings(warnings []string) []string {
+	if !a.prefs.Interface.HideModelServiceTierWarnings {
+		return warnings
+	}
+	return nil
 }
 
 func buildAgentDynamicToolAnswers(pv *agentPaneView) map[string][]string {

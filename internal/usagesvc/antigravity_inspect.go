@@ -16,13 +16,17 @@ import (
 )
 
 const (
-	agyErrorStepType          = 17
-	agyInvokeSubagentStepType = 127
-	agyMaxErrorPayloadBytes   = 16384
-	agyMaxInvokeStepBytes     = 1024 * 1024
+	agyPlannerResponseStepType = 15
+	agyErrorStepType           = 17
+	agySystemMessageStepType   = 101
+	agyInvokeSubagentStepType  = 127
+	agyMaxErrorPayloadBytes    = 16384
+	agyMaxInvokeStepBytes      = 1024 * 1024
 
 	agyProtoStepMetadata      = 5
 	agyProtoMetaToolCall      = 4
+	agyProtoPlannerResponse   = 20
+	agyProtoPlannerToolCalls  = 7
 	agyProtoInvokeSubagent    = 143
 	agyProtoInvokeSpecs       = 9
 	agyProtoInvokeResults     = 10
@@ -109,6 +113,284 @@ func InspectAntigravityMaxStepIndex(dbPath string) (int64, error) {
 	return maxIdx, nil
 }
 
+func isAntigravityActiveStepStatus(status int64) bool {
+	// CortexStepStatus active values observed in Antigravity trajectory DBs:
+	// PENDING(1), RUNNING(2), GENERATING(8), WAITING(9), QUEUED(10).
+	switch status {
+	case 1, 2, 8, 9, 10:
+		return true
+	default:
+		return false
+	}
+}
+
+func antigravityPlannerPayloadHasToolCalls(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	top, err := parseProtoFields(raw)
+	if err != nil {
+		return false
+	}
+	plannerMsg, err := protoNested(top, agyProtoPlannerResponse)
+	if err != nil || len(plannerMsg) == 0 {
+		return false
+	}
+	return len(plannerMsg[agyProtoPlannerToolCalls]) > 0
+}
+
+// InspectAntigravityConversationBusy inspects steps added after afterStepIdx in an Antigravity
+// trajectory DB to determine whether the conversation is still actively generating or waiting to
+// respond to completed tool results / wakeup system messages. Earlier detached background steps
+// (idx < latest completed PLANNER_RESPONSE) do not mark the foreground run busy.
+// Returns (busy, known); known is false when dbPath is missing, unreadable, or has no steps > afterStepIdx.
+func InspectAntigravityConversationBusy(dbPath string, afterStepIdx int64) (bool, bool) {
+	if strings.TrimSpace(dbPath) == "" {
+		return false, false
+	}
+	db, err := openSQLiteRO(dbPath)
+	if err != nil {
+		return false, false
+	}
+	defer db.Close()
+
+	tbl, ok := db.table("steps")
+	if !ok {
+		return false, false
+	}
+	idxCol, hasIdx := tbl.colIndex["idx"]
+	typeCol, hasType := tbl.colIndex["step_type"]
+	statusCol, hasStatus := tbl.colIndex["status"]
+	payloadCol, hasPayload := tbl.colIndex["step_payload"]
+	if !hasIdx || !hasType || !hasStatus {
+		return false, false
+	}
+
+	prefixMax := max(idxCol, max(typeCol, statusCol))
+	fullMax := prefixMax
+	if hasPayload {
+		fullMax = max(prefixMax, payloadCol)
+	}
+
+	sawAnyAfter := false
+	anyActivePlanner := false
+	maxPlannerIdx := int64(-1)
+	maxPlannerHasTools := false
+	maxSystemIdx := int64(-1)
+	maxActiveStepIdx := int64(-1)
+	maxErrorIdx := int64(-1)
+
+	err = db.scanTableFiltered(
+		tbl.rootPage,
+		prefixMax,
+		fullMax,
+		tbl.rowidAliasCol,
+		func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
+			var idx int64
+			var valid bool
+			if idxCol < len(prefix) && !prefix[idxCol].isNull() {
+				idx, valid = prefix[idxCol].int64Val()
+			} else if idxCol == tbl.rowidAliasCol {
+				idx, valid = rowID, true
+			}
+			if !valid || idx <= afterStepIdx {
+				return false
+			}
+			if typeCol >= len(prefix) || statusCol >= len(prefix) {
+				return false
+			}
+			st, stOK := prefix[typeCol].int64Val()
+			status, statusOK := prefix[statusCol].int64Val()
+			if !stOK || !statusOK {
+				return false
+			}
+			sawAnyAfter = true
+			if isAntigravityActiveStepStatus(status) && idx > maxActiveStepIdx {
+				maxActiveStepIdx = idx
+			}
+			switch st {
+			case agySystemMessageStepType:
+				if idx > maxSystemIdx {
+					maxSystemIdx = idx
+				}
+				return false
+			case agyErrorStepType:
+				if idx > maxErrorIdx {
+					maxErrorIdx = idx
+				}
+				return false
+			case agyPlannerResponseStepType:
+				if isAntigravityActiveStepStatus(status) {
+					anyActivePlanner = true
+				}
+				if idx >= maxPlannerIdx {
+					maxPlannerIdx = idx
+					maxPlannerHasTools = false
+					if hasPayload && payloadCol < len(serialSizes) && serialSizes[payloadCol] <= agyMaxInvokeStepBytes {
+						return true
+					}
+				}
+				return false
+			default:
+				return false
+			}
+		},
+		func(rowID int64, cols []sqliteValue) error {
+			var idx int64
+			if idxCol < len(cols) && !cols[idxCol].isNull() {
+				idx, _ = cols[idxCol].int64Val()
+			} else if idxCol == tbl.rowidAliasCol {
+				idx = rowID
+			}
+			if idx < maxPlannerIdx || !hasPayload || payloadCol >= len(cols) {
+				return nil
+			}
+			if raw, ok := cols[payloadCol].blobVal(); ok {
+				maxPlannerHasTools = antigravityPlannerPayloadHasToolCalls(raw)
+			}
+			return nil
+		},
+	)
+	if err != nil || !sawAnyAfter {
+		return false, false
+	}
+	if maxErrorIdx > maxPlannerIdx && maxErrorIdx >= maxActiveStepIdx {
+		return false, true
+	}
+	if anyActivePlanner || maxPlannerIdx < 0 {
+		return true, true
+	}
+	if maxSystemIdx > maxPlannerIdx || maxActiveStepIdx > maxPlannerIdx {
+		return true, true
+	}
+	if maxPlannerHasTools {
+		return true, true
+	}
+	return false, true
+}
+
+// InspectAntigravityBackgroundTaskLogs scans steps after afterStepIdx in dbPath and returns a map
+// of toolCallID -> local background task log path for steps that have a task_details log URI.
+func InspectAntigravityBackgroundTaskLogs(dbPath string, afterStepIdx int64) (map[string]string, error) {
+	if strings.TrimSpace(dbPath) == "" {
+		return nil, nil
+	}
+	db, err := openSQLiteRO(dbPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer db.Close()
+
+	tbl, ok := db.table("steps")
+	if !ok {
+		return nil, nil
+	}
+	idxCol, hasIdx := tbl.colIndex["idx"]
+	metaCol, hasMeta := tbl.colIndex["metadata"]
+	taskCol, hasTask := tbl.colIndex["task_details"]
+	if !hasIdx || !hasMeta || !hasTask {
+		return nil, nil
+	}
+
+	fullMax := max(idxCol, max(metaCol, taskCol))
+	var out map[string]string
+
+	err = db.scanTableFiltered(
+		tbl.rootPage,
+		idxCol,
+		fullMax,
+		tbl.rowidAliasCol,
+		func(rowID int64, prefix []sqliteValue, serialSizes []int) bool {
+			var idx int64
+			var valid bool
+			if idxCol < len(prefix) && !prefix[idxCol].isNull() {
+				idx, valid = prefix[idxCol].int64Val()
+			} else if idxCol == tbl.rowidAliasCol {
+				idx, valid = rowID, true
+			}
+			if !valid || idx <= afterStepIdx {
+				return false
+			}
+			if taskCol >= len(serialSizes) || serialSizes[taskCol] <= 0 || serialSizes[taskCol] > agyMaxInvokeStepBytes {
+				return false
+			}
+			if metaCol >= len(serialSizes) || serialSizes[metaCol] <= 0 || serialSizes[metaCol] > agyMaxInvokeStepBytes {
+				return false
+			}
+			return true
+		},
+		func(_ int64, cols []sqliteValue) error {
+			if metaCol >= len(cols) || taskCol >= len(cols) {
+				return nil
+			}
+			metaRaw, okMeta := cols[metaCol].blobVal()
+			taskRaw, okTask := cols[taskCol].blobVal()
+			if !okMeta || !okTask || len(metaRaw) == 0 || len(taskRaw) == 0 {
+				return nil
+			}
+			metaFields, mErr := parseProtoFields(metaRaw)
+			if mErr != nil {
+				return nil
+			}
+			tcMsg, tcErr := protoNested(metaFields, agyProtoMetaToolCall)
+			if tcErr != nil || len(tcMsg) == 0 {
+				return nil
+			}
+			toolCallID, _ := protoTextAt(tcMsg, 1)
+			toolCallID = strings.TrimSpace(toolCallID)
+			if toolCallID == "" {
+				return nil
+			}
+			taskFields, tErr := parseProtoFields(taskRaw)
+			if tErr != nil {
+				return nil
+			}
+			logURI, _ := protoTextAt(taskFields, 2)
+			logPath := antigravityFileURIToPath(logURI)
+			if logPath == "" {
+				return nil
+			}
+			if out == nil {
+				out = make(map[string]string, 2)
+			}
+			out[toolCallID] = logPath
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func antigravityFileURIToPath(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "file://") {
+		u, err := url.Parse(s)
+		if err != nil {
+			return ""
+		}
+		p := u.Path
+		if u.Host != "" && u.Host != "localhost" {
+			p = "//" + u.Host + p
+		}
+		if p == "" {
+			return ""
+		}
+		return filepath.Clean(p)
+	}
+	if filepath.IsAbs(s) {
+		return filepath.Clean(s)
+	}
+	return ""
+}
+
 // InspectAntigravityTurnOutcome inspects steps added after afterStepIdx in dbPath to detect hidden API/quota errors.
 func InspectAntigravityTurnOutcome(dbPath string, afterStepIdx int64, stopReason string, now time.Time) *AntigravityTurnErrorOutcome {
 	var lastStepType int64 = -1
@@ -156,7 +438,7 @@ func InspectAntigravityTurnOutcome(dbPath string, afterStepIdx int64, stopReason
 								}
 								return false
 							}
-							if payloadCol < len(serialSizes) && serialSizes[payloadCol] > agyMaxInvokeStepBytes {
+							if payloadCol < len(serialSizes) && serialSizes[payloadCol] > 64*1024*1024 {
 								return false
 							}
 							return true

@@ -14,9 +14,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	"kong/internal/creation"
 	_ "kong/internal/fdlimit"
 	"kong/internal/kongd"
-	"kong/internal/creation"
 	"kong/internal/windowchrome"
 	"kong/locales"
 )
@@ -71,6 +71,7 @@ const (
 	errSetDockIcon       settingsErrKind = "set-dock-icon"
 	errImportTheme       settingsErrKind = "import-theme"
 	errExportDiagnostics settingsErrKind = "export-diagnostics"
+	errRelaunchClient    settingsErrKind = "relaunch-client"
 )
 
 // app stores persistent model state only. UI elements are scoped to each build.
@@ -92,7 +93,7 @@ type app struct {
 	remotePicker              remoteFolderPickerState
 	remoteHostsUI             remoteHostsUIState
 	cloudMesh                 appleCloudState
-	p2pHooks                  *p2pDialHooks
+	deviceRelay               deviceRelayState
 	qrScanner                 mobileQRScannerState
 	pendingOpenURL            string
 	layout                    *workspaceLayout
@@ -111,12 +112,17 @@ type app struct {
 	win                       *mygo.Window
 	appliedVibrancy           mygo.Vibrancy
 	settingsWin               *mygo.Window
+	desktopWin                *mygo.Window
 	settings                  settingsState
 	section                   string
 	material                  int // 0 = Glass, 1 = Classic.
 	density                   int // 0 = Compact, 1 = Comfortable.
 	motion                    int
 	motionSeg                 int
+	metalHUDLayoutSeg         int
+	metalHUDScale             float64
+	metalHUDMainEnabled       bool
+	metalHUDAppliedLayout     string
 	collapsed                 bool
 	phoneWorkspace            bool
 	compactWorkspace          bool
@@ -158,6 +164,11 @@ type app struct {
 	term                      terminalRuntime
 	filePreviews              map[string]*filePreviewPane
 	explorers                 map[string]*explorerPane
+	gitChanges                map[string]*gitChangesPane
+	rightPanels               map[string]*rightPanelPane
+	rpSubBlockParents         map[string]string
+	localServersCache         localServersCacheState
+	openInAppHook             func(appID, dirPath string) error
 	onboarding                onboardingState
 	screensaver               screensaverState
 	creation                  creationFrontendState
@@ -167,25 +178,29 @@ type app struct {
 	diag                      diagnosticsRuntime
 	launchOpts                LaunchOptions
 	layoutGuides              layoutGuidesState
+	hostcap                   hostcapUIState
 }
 
 func newApp() *app {
 	a := &app{
-		material:     1,
-		paneStyle:    1,
-		prefs:        defaultPreferences(),
-		section:      sectionWorkspace,
-		layout:       newWorkspaceLayout(),
-		sidebarWidth: uiMetrics(false).SidebarWidth,
-		settings:     newSettingsState(),
-		notices:      notificationRuntime{previewPos: -1},
-		hub:          newServerHub(),
-		agent:        newAgentFrontendState(),
-		term:         newTerminalRuntime(),
-		creation:     newCreationFrontendState(),
-		usage:        newUsageState(),
-		filePreviews: make(map[string]*filePreviewPane),
-		explorers:    make(map[string]*explorerPane),
+		material:          1,
+		paneStyle:         1,
+		prefs:             defaultPreferences(),
+		section:           sectionWorkspace,
+		layout:            newWorkspaceLayout(),
+		sidebarWidth:      uiMetrics(false).SidebarWidth,
+		settings:          newSettingsState(),
+		notices:           notificationRuntime{previewPos: -1},
+		hub:               newServerHub(),
+		agent:             newAgentFrontendState(),
+		term:              newTerminalRuntime(),
+		creation:          newCreationFrontendState(),
+		usage:             newUsageState(),
+		filePreviews:      make(map[string]*filePreviewPane),
+		explorers:         make(map[string]*explorerPane),
+		gitChanges:        make(map[string]*gitChangesPane),
+		rightPanels:       make(map[string]*rightPanelPane),
+		rpSubBlockParents: make(map[string]string),
 	}
 	a.sshPrompts = newSSHPromptCenter(a)
 	a.layout.onCloseBlock = a.parkSideChatPanesForClosingBlock
@@ -209,6 +224,8 @@ func (a *app) deletePaneBlock(blockID string) {
 	}
 	a.destroyFilePreviewPane(blockID)
 	a.destroyExplorerPane(blockID)
+	a.destroyGitChangesPane(blockID)
+	a.destroyRightPanelPane(blockID)
 	delete(a.agent.panes, blockID)
 	a.deleteTerminalBlock(blockID)
 }
@@ -309,6 +326,8 @@ func (a *app) settingsErrorText(tx locales.Messages) string {
 			return tx.ErrImportTheme(detail)
 		case errExportDiagnostics:
 			return tx.ErrExportDiagnostics(detail)
+		case errRelaunchClient:
+			return tx.ErrRelaunchClient(detail)
 		}
 	}
 	return a.settingsError
@@ -389,6 +408,7 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
 
 func (a *app) view(c *ui.Context) {
 	c.SetZoom(a.resolvedUIZoom())
+	a.syncMetalPerfMonitor(c)
 	a.beginLayoutGuides()
 	t, p, m := a.applyTheme(c)
 	a.observeRenderDiagnostics(c, t.Dark)
@@ -588,33 +608,7 @@ func (a *app) view(c *ui.Context) {
 			})
 		}
 		a.handleCompactSidebarTouchOpen(c, shell.Touches(), windowW)
-		if a.useTouchUI(c) && !a.canPopCompactPane() && !a.onboarding.open && !a.screensaver.open && !a.usage.open && !a.settings.inWindowOpen {
-			drawerW := max(1, a.compactDrawerWidth(c, windowW))
-			dragOpts := ui.DraggableOptions{
-				Axis:      ui.Horizontal,
-				Bounds:    &ui.Rect{W: drawerW},
-				Rigid:     true,
-				Snap:      ui.Nearest(ui.Point{}, ui.Point{X: drawerW}),
-				Animation: a.gestureDragAnim(c),
-			}
-			shell.Draggable(&a.compactDrawerOpenOffset, dragOpts)
-			dragX := shell.DragOffset().X
-			shell.Translate(-dragX, 0)
-			if !shell.Dragging() && a.compactDrawerOpenOffset.X >= drawerW*0.5 &&
-				(!shell.Transitioning() || dragX >= drawerW*0.78) {
-				a.compactSidebarOpen = true
-				a.compactDrawerOpenOffset = ui.Point{}
-				a.compactDrawerDragMode = compactDrawerDragIdle
-				a.compactDrawerDragProgress = 0
-				a.touchHapticSelection(c)
-				c.Invalidate()
-			} else if shell.Dragging() || dragX > 0.5 {
-				a.compactDrawerDragMode = compactDrawerDragOpen
-				a.compactDrawerDragProgress = max(0, min(1, dragX/drawerW))
-			} else if a.compactDrawerOpenOffset.X == 0 && len(shell.Touches()) == 0 && a.compactDrawerDragMode == compactDrawerDragOpen {
-				a.compactDrawerDragMode = compactDrawerDragIdle
-			}
-		} else {
+		if !a.useTouchUI(c) || a.canPopCompactPane() || a.onboarding.open || a.screensaver.open || a.usage.open || a.settings.inWindowOpen {
 			a.compactDrawerOpenOffset = ui.Point{}
 		}
 	} else {
@@ -628,6 +622,35 @@ func (a *app) view(c *ui.Context) {
 	if a.compactWorkspace {
 		a.compactTogglePane = a.compactSidebarTogglePane()
 		shell.Children(func() {
+			if !a.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.onboarding.open && !a.screensaver.open && !a.usage.open && !a.settings.inWindowOpen {
+				drawerW := max(1, a.compactDrawerWidth(c, windowW))
+				drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
+					Left(0).Top(h).Bottom(0).Width(36).ZIndex(25)
+				dragOpts := ui.DraggableOptions{
+					Axis:      ui.Horizontal,
+					Bounds:    &ui.Rect{W: drawerW},
+					Rigid:     true,
+					Snap:      ui.Nearest(ui.Point{}, ui.Point{X: drawerW}),
+					Animation: a.gestureDragAnim(c),
+				}
+				drawerEdge.Draggable(&a.compactDrawerOpenOffset, dragOpts)
+				dragX := drawerEdge.DragOffset().X
+				drawerEdge.Translate(-dragX, 0)
+				if !drawerEdge.Dragging() && a.compactDrawerOpenOffset.X >= drawerW*0.5 &&
+					(!drawerEdge.Transitioning() || dragX >= drawerW*0.78) {
+					a.compactSidebarOpen = true
+					a.compactDrawerOpenOffset = ui.Point{}
+					a.compactDrawerDragMode = compactDrawerDragIdle
+					a.compactDrawerDragProgress = 0
+					a.touchHapticSelection(c)
+					c.Invalidate()
+				} else if drawerEdge.Dragging() || dragX > 0.5 {
+					a.compactDrawerDragMode = compactDrawerDragOpen
+					a.compactDrawerDragProgress = max(0, min(1, dragX/drawerW))
+				} else if a.compactDrawerOpenOffset.X == 0 && len(shell.Touches()) == 0 && a.compactDrawerDragMode == compactDrawerDragOpen {
+					a.compactDrawerDragMode = compactDrawerDragIdle
+				}
+			}
 			if a.compactTogglePane == "" {
 				chrome := ui.Row(c.Key("compact-chrome")).FillWidth().Height(h).Shrink(0).
 					Padding(0, 8, 0, max(8, float32(bar.Left)+8)).AlignItems(ui.Center)
@@ -663,6 +686,11 @@ func (a *app) view(c *ui.Context) {
 	a.serverUpdateOverlay(c, p)
 	a.renderWindowPillToasts(c, p)
 	a.notificationOverlay(c, p)
+	hudTop := h + 8
+	if !a.compactWorkspace && f.Layout == 0 && !a.collapsed {
+		hudTop = h + 44 + 8
+	}
+	a.renderMetalDebugHUD(c, a.tx(c), hudTop)
 	a.renderLayoutGuides(c, p)
 }
 
@@ -750,14 +778,14 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 	m.FontSize = float32(a.prefs.Interface.SidebarText)
 	wl := a.ensureLayout()
 	sidebarSurface, _, _, _ := a.mainSurfaces(t, p)
-	side := ui.Column(c).FillHeight()
+	side := ui.Column(c).FillWidth().FillHeight().MinHeight(0)
 	if sidebarSurface.A > 0 {
 		// Over the native material the sidebar is a translucent step, not a
 		// fill, so the desktop keeps showing through it.
 		side.Background(sidebarSurface)
 	}
 	side.Children(func() {
-		titleBarBox := ui.Box(c.Key("sidebar-titlebar")).Height(barHeight).Shrink(0)
+		titleBarBox := ui.Box(c.Key("sidebar-titlebar")).FillWidth().Height(barHeight).Shrink(0)
 		if a.isDesktopPlatform() {
 			titleBarBox.DragWindow()
 		}
@@ -769,15 +797,66 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 			if a.isDesktopPlatform() && (a.compactWorkspace || a.prefs.Interface.Layout == 1) && bar.Left > 0 {
 				brandLeft = bar.Left + 8
 			}
-			brand := ui.Row(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top((barHeight - 22) / 2).
-				Height(22).Gap(6).AlignItems(ui.Center)
+			brand := ui.ButtonBase(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top((barHeight - 28) / 2).
+				Height(28).Gap(6).AlignItems(ui.Center).TabStop(false).FocusRing(false).Label("Kong")
 			brand.Children(func() {
 				renderPixelKongMark(c, 14, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
-				ui.Text(c, "Kong").FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine()
+				ui.Text(c, "Kong").FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+			brand.OnClick(func() {
+				if a.agent.sidebarListScroll.Y > 1 {
+					if a.agentMotionDisabled(c) {
+						a.agent.sidebarListScroll.Y = 0
+					} else {
+						a.agent.sidebarListScroll.ScrollTo(0, 0, a.agentScrollGlideAnim())
+					}
+					c.Invalidate()
+				}
 			})
 			if a.compactWorkspace {
 				size := a.touchControlSize(c, 28)
-				a.compactSidebarToggle(c, p, true).Absolute().Top((barHeight - size) / 2).Right(8)
+				if a.useTouchUI(c) {
+					tx := a.tx(c)
+					ui.Row(c.Key("compact-sidebar-top-actions")).Absolute().Top((barHeight - size) / 2).Right(8).Gap(2).AlignItems(ui.Center).Children(func() {
+						newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Size(size, size).Radius(6).Center().Shrink(0).
+							Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
+						col := p.Muted
+						if newBtn.Pressed() {
+							newBtn.Background(p.Pressed)
+							col = p.Text
+						} else if newBtn.Hovered() {
+							newBtn.Background(p.Hover)
+							col = p.Text
+						}
+						newBtn.Children(func() { agentSquarePenIcon.standardView(c, col) })
+						newBtn.OnClick(func() {
+							a.compactSidebarOpen = false
+							a.triggerShortcutNewSession()
+						})
+						a.compactSidebarToggle(c, p, true)
+					})
+				} else {
+					a.compactSidebarToggle(c, p, true).Absolute().Top((barHeight - size) / 2).Right(8)
+				}
+			} else if a.useTouchUI(c) {
+				size := a.touchControlSize(c, 28)
+				tx := a.tx(c)
+				rightOffset := size + 12
+				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top((barHeight - size) / 2).Right(rightOffset).
+					Size(size, size).Radius(6).Center().Shrink(0).
+					Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
+				col := p.Muted
+				if newBtn.Pressed() {
+					newBtn.Background(p.Pressed)
+					col = p.Text
+				} else if newBtn.Hovered() {
+					newBtn.Background(p.Hover)
+					col = p.Text
+				}
+				newBtn.Children(func() { agentSquarePenIcon.standardView(c, col) })
+				newBtn.OnClick(func() {
+					a.triggerShortcutNewSession()
+				})
 			}
 		})
 		topPadding := float32(2)
@@ -1164,21 +1243,16 @@ func (a *app) ensureMainWindow() *mygo.Window {
 	a.win = w
 	a.appliedVibrancy = ""
 	a.syncMainWindowMaterial()
-	if a.windowChrome == nil {
-		chrome, err := windowchrome.NewService()
-		if err != nil {
-			log.Printf("Initialize native window chrome: %v", err)
-		} else {
-			a.windowChrome = chrome
-		}
-	}
-	if a.windowChrome != nil {
-		if err := a.windowChrome.Configure(w, func() {
+	if chrome := a.ensureWindowChrome(); chrome != nil {
+		if err := chrome.Configure(w, func() {
 			a.fullScreen = false
 			w.Invalidate()
 		}); err != nil {
 			log.Printf("Configure native window chrome: %v", err)
 		}
+	}
+	if a.metalHUDWanted() {
+		a.syncMetalHUDMainWindow(w)
 	}
 	a.fullScreen = w.IsFullScreen()
 	a.windowMinimized = w.IsMinimized()
@@ -1225,6 +1299,7 @@ func (a *app) openMainWindow() {
 	w.Focus()
 	a.markVisibleActiveSessionRead()
 }
+
 // trackpadSwipeDX maps horizontal trackpad InputScroll travel into Kong's
 // physical-gesture convention (negative = fingers moved right, positive =
 // fingers moved left), regardless of whether macOS Natural Scrolling is on or off.
@@ -1656,7 +1731,7 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 			a.startUpdaterRuntime()
 		}
 		if os.Getenv("KONG_OPEN_SETTINGS") == "1" {
-			a.settings.navigate(1)
+			a.settings.navigate(settingsCategoryIndex("general"))
 			a.openSettings()
 		}
 		if os.Getenv("KONG_DEMO_PILL_WORKFLOW") == "1" {

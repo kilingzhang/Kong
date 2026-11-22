@@ -191,9 +191,10 @@ func DiscoverLANHosts(ctx context.Context, customAddr string) ([]DiscoveredHost,
 	if err != nil {
 		return nil, err
 	}
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+	maxDeadline := time.Now().Add(defaultMDNSScan)
+	if dl, hasDeadline := ctx.Deadline(); !hasDeadline || dl.After(maxDeadline) {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, defaultMDNSScan)
+		ctx, cancel = context.WithDeadline(ctx, maxDeadline)
 		defer cancel()
 	}
 

@@ -76,8 +76,14 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 	if _, err := os.Stat(proj.RootPath); err != nil {
 		return Session{}, IndexSnapshot{}, fmt.Errorf("project directory unavailable: %w", err)
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
+	if s.usesSharedAntigravityRuntime(sess) {
 		return s.forkAntigravitySession(ctx, sess, proj, opts)
+	}
+	if sess.EffectiveEngine() == EngineClaude {
+		return s.forkClaudeSession(ctx, sess, proj, opts)
+	}
+	if s.isGenericACPSession(sess) {
+		return s.forkACPSession(ctx, sess, proj, opts)
 	}
 
 	effModel := strings.TrimSpace(opts.Model)
@@ -111,6 +117,14 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 		}
 		if effModel != "" {
 			params.Model = protocol.Ptr(effModel)
+		}
+		// A forked thread keeps working for the caller that asked for it, so it
+		// carries the same managed-tool environment (Kong endpoint plus the
+		// scoped hostcap delegation) as the session it was forked from.
+		if shellEnv, _ := s.sessionToolConfig(sess.ID); len(shellEnv) > 0 {
+			if cfg := buildCodexThreadConfigWithShellEnv("", "", "", shellEnv); len(cfg) > 0 {
+				params.Config = cfg
+			}
 		}
 		if lastTurn := strings.TrimSpace(opts.LastTurnID); lastTurn != "" {
 			params.LastTurnID = protocol.Ptr(lastTurn)
@@ -252,8 +266,14 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	if !ok {
 		return HydrateResult{}, ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
+	if s.usesSharedAntigravityRuntime(sess) {
 		return s.rollbackAntigravitySession(ctx, sess, numTurns)
+	}
+	if sess.EffectiveEngine() == EngineClaude {
+		return s.rollbackClaudeSession(ctx, sess, numTurns)
+	}
+	if s.isGenericACPSession(sess) {
+		return s.rollbackACPSession(ctx, sess, numTurns)
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" {
@@ -313,8 +333,14 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	if !ok {
 		return HydrateResult{}, ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
+	if s.usesSharedAntigravityRuntime(sess) {
 		return s.revertAntigravitySession(ctx, sess, cleanTurn)
+	}
+	if sess.EffectiveEngine() == EngineClaude {
+		return s.revertClaudeSession(ctx, sess, cleanTurn)
+	}
+	if s.isGenericACPSession(sess) {
+		return s.revertACPSession(ctx, sess, cleanTurn)
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" {
@@ -406,7 +432,7 @@ func (s *Service) UnarchiveSession(ctx context.Context, sessionID string) (Sessi
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
-	if tid := sess.ActiveNativeThreadID(); tid != "" && sess.EffectiveEngine() != EngineAntigravity {
+	if tid := sess.ActiveNativeThreadID(); tid != "" && sess.EffectiveEngine() == EngineCodex {
 		if proc, _, ok := s.currentProc(); ok {
 			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			if _, uErr := proc.Client.Thread.Unarchive(rpcCtx, protocol.ThreadUnarchiveParams{ThreadID: tid}); uErr == nil {
@@ -446,6 +472,7 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	s.clearSessionTurnDiff(sessionID)
 	s.clearSessionWarnings(sessionID)
 	s.clearSessionStreamState(sessionID)
+	s.deletePersistedSchedulerEvents(sessionID)
 	s.cleanupSessionMediaDir(sessionID)
 
 	_, snap, err := s.store.DeleteSession(sessionID)
@@ -453,9 +480,13 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 		return IndexSnapshot{}, err
 	}
 	s.firstMessages.invalidate(sessionID)
-	if sess.EffectiveEngine() == EngineAntigravity {
+	if s.usesSharedAntigravityRuntime(sess) {
 		s.deleteAntigravitySessionHistory(sess)
-	} else if tid := sess.ActiveNativeThreadID(); tid != "" {
+	} else if sess.EffectiveEngine() == EngineClaude {
+		s.deleteClaudeSessionHistory(sess)
+	} else if s.isGenericACPSession(sess) {
+		s.deleteACPSessionHistory(sess)
+	} else if tid := sess.ActiveNativeThreadID(); tid != "" && sess.EffectiveEngine() == EngineCodex {
 		s.unmarkThreadLoaded(tid)
 		if proc, _, ok := s.currentProc(); ok {
 			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1218,6 +1249,9 @@ func (s *Service) StartReview(ctx context.Context, opts ReviewStartOptions) (Ses
 	if !ok {
 		return Session{}, "", ErrSessionNotFound
 	}
+	if sess.EffectiveEngine() != EngineCodex {
+		return Session{}, "", errors.New("inline code review is only supported on Codex sessions")
+	}
 	if _, err := os.Stat(proj.RootPath); err != nil {
 		return Session{}, "", fmt.Errorf("project directory unavailable: %w", err)
 	}
@@ -1237,10 +1271,14 @@ func (s *Service) StartReview(ctx context.Context, opts ReviewStartOptions) (Ses
 	if err != nil {
 		return Session{}, "", err
 	}
-	turnStartedAt := time.Now().UnixMilli()
+	nowMs := time.Now().UnixMilli()
+	turnStartedAt := s.resolveTurnStartedAt(sess.ID, false, nowMs)
+	s.clearHeldTurnCompletion(sess.ID)
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
-		st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, turnStartedAt)
+		st.BindProviderThread(st.UserSelection.Driver, st.UserSelection.ProviderInstanceID, st.UserSelection.ServerID, threadID, nowMs)
 		st.Status = "running"
+		st.InterruptedByRestart = false
+		st.AwaitingInput = false
 		st.TurnStartedAt = &turnStartedAt
 		st.SettledAt = nil
 		st.LastError = ""
@@ -1264,6 +1302,7 @@ func (s *Service) StartReview(ctx context.Context, opts ReviewStartOptions) (Ses
 	})
 	if err != nil {
 		s.abortTurnStart(sess.ID, pending)
+		s.clearTurnCycleStartedAt(sess.ID)
 		failed, failSnap, _ := s.store.UpdateSession(sess.ID, func(st *Session) {
 			st.Status = "error"
 			st.TurnStartedAt = nil

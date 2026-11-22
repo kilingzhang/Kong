@@ -19,6 +19,7 @@ import (
 type Preferences struct {
 	Server        serverClientPreferences `json:"server"`
 	Version       int                     `json:"version"`
+	Network       networkPreferences      `json:"network,omitempty"`
 	Interface     interfacePreferences    `json:"interface"`
 	Themes        themePreferences        `json:"themes"`
 	Shortcuts     shortcutPreferences     `json:"shortcuts"`
@@ -27,8 +28,173 @@ type Preferences struct {
 	Updates       updatePreferences       `json:"updates"`
 	Terminal      terminalPreferences     `json:"terminal"`
 	Composer      composerPreferences     `json:"composer"`
-	Developer     developerPreferences    `json:"developer"`
-	Usage         usagePreferences        `json:"usage,omitempty"`
+	Developer     developerPreferences     `json:"developer"`
+	Usage         usagePreferences         `json:"usage,omitempty"`
+	RemoteDesktop remoteDesktopPreferences `json:"remoteDesktop,omitempty"`
+}
+
+type RDQuickInput struct {
+	ID    string `json:"id"`
+	Label string `json:"label,omitempty"`
+	Text  string `json:"text"`
+}
+
+type remoteDesktopPreferences struct {
+	QuickInputs   []RDQuickInput `json:"quickInputs,omitempty"`
+	HiddenToolbar []string       `json:"hiddenToolbar,omitempty"`
+}
+
+func (p *remoteDesktopPreferences) normalize() {
+	if p == nil {
+		return
+	}
+	if len(p.QuickInputs) > 0 {
+		clean := make([]RDQuickInput, 0, len(p.QuickInputs))
+		seen := make(map[string]bool, len(p.QuickInputs))
+		for _, item := range p.QuickInputs {
+			item.ID = strings.TrimSpace(item.ID)
+			item.Label = strings.TrimSpace(item.Label)
+			if item.Text == "" {
+				continue
+			}
+			if item.ID == "" {
+				item.ID = fmt.Sprintf("qi-%d", len(clean)+1)
+			}
+			if seen[item.ID] {
+				continue
+			}
+			seen[item.ID] = true
+			clean = append(clean, item)
+		}
+		p.QuickInputs = clean
+	}
+	if len(p.HiddenToolbar) > 0 {
+		clean := make([]string, 0, len(p.HiddenToolbar))
+		seen := make(map[string]bool, len(p.HiddenToolbar))
+		for _, raw := range p.HiddenToolbar {
+			id := strings.TrimSpace(raw)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			clean = append(clean, id)
+		}
+		p.HiddenToolbar = clean
+	}
+}
+
+func (a *app) isRDToolbarItemHidden(id string) bool {
+	for _, hidden := range a.prefs.RemoteDesktop.HiddenToolbar {
+		if hidden == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) toggleRDToolbarItemHidden(id string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	next := make([]string, 0, len(a.prefs.RemoteDesktop.HiddenToolbar)+1)
+	found := false
+	for _, h := range a.prefs.RemoteDesktop.HiddenToolbar {
+		if h == id {
+			found = true
+			continue
+		}
+		next = append(next, h)
+	}
+	if !found {
+		next = append(next, id)
+	}
+	a.prefs.RemoteDesktop.HiddenToolbar = next
+	a.preferencesChanged()
+}
+
+func (a *app) addRDQuickInput(label, text string) {
+	if text == "" {
+		return
+	}
+	label = strings.TrimSpace(label)
+	id := fmt.Sprintf("qi-%d", len(a.prefs.RemoteDesktop.QuickInputs)+1)
+	for {
+		dup := false
+		for _, it := range a.prefs.RemoteDesktop.QuickInputs {
+			if it.ID == id {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			break
+		}
+		id += "x"
+	}
+	a.prefs.RemoteDesktop.QuickInputs = append(a.prefs.RemoteDesktop.QuickInputs, RDQuickInput{
+		ID:    id,
+		Label: label,
+		Text:  text,
+	})
+	a.preferencesChanged()
+}
+
+func (a *app) removeRDQuickInput(id string) {
+	next := make([]RDQuickInput, 0, len(a.prefs.RemoteDesktop.QuickInputs))
+	for _, it := range a.prefs.RemoteDesktop.QuickInputs {
+		if it.ID != id {
+			next = append(next, it)
+		}
+	}
+	a.prefs.RemoteDesktop.QuickInputs = next
+	a.preferencesChanged()
+}
+
+const (
+	relaySourceOff    = "off"
+	relaySourceCustom = "custom"
+)
+
+// networkPreferences records only this device's relay choice and address.
+type networkPreferences struct {
+	RelaySource string `json:"relaySource,omitempty"`
+	RelayURL    string `json:"relayURL,omitempty"`
+}
+
+func (p *networkPreferences) normalize() {
+	if p == nil {
+		return
+	}
+	p.RelayURL = strings.TrimSpace(p.RelayURL)
+	switch strings.ToLower(strings.TrimSpace(p.RelaySource)) {
+	case relaySourceOff:
+		p.RelaySource = relaySourceOff
+	case relaySourceCustom:
+		p.RelaySource = relaySourceCustom
+	default:
+		p.RelaySource = relaySourceOff
+	}
+}
+
+func relaySourceIndex(source string) int {
+	switch source {
+	case relaySourceOff:
+		return 0
+	case relaySourceCustom:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func relaySourceFromIndex(index int) string {
+	switch index {
+	case 1:
+		return relaySourceCustom
+	default:
+		return relaySourceOff
+	}
 }
 
 type usagePreferences struct {
@@ -86,10 +252,21 @@ func (p *usagePreferences) normalize() {
 }
 
 type developerPreferences struct {
-	Enabled           bool `json:"enabled"`
-	PromptSuggestions bool `json:"promptSuggestions,omitempty"`
-	MinimalStream     bool `json:"minimalStream,omitempty"`
-	LayoutGuides      bool `json:"layoutGuides,omitempty"`
+	Enabled           bool   `json:"enabled"`
+	PromptSuggestions bool   `json:"promptSuggestions,omitempty"`
+	MinimalStream     bool   `json:"minimalStream,omitempty"`
+	LayoutGuides      bool   `json:"layoutGuides,omitempty"`
+	MetalHUD          bool   `json:"metalHUD,omitempty"`
+	MetalHUDLayout    string `json:"metalHUDLayout,omitempty"`
+	MetalHUDScale     int    `json:"metalHUDScale,omitempty"`
+}
+
+func (p *developerPreferences) normalize() {
+	if p == nil {
+		return
+	}
+	p.MetalHUDLayout = normalizeMetalHUDLayout(p.MetalHUDLayout)
+	p.MetalHUDScale = normalizeMetalHUDScale(p.MetalHUDScale)
 }
 
 // composerProjectSelection holds the engine, model, and reasoning effort last
@@ -318,47 +495,54 @@ func (p *updatePreferences) normalize() {
 }
 
 type interfacePreferences struct {
-	Language            string   `json:"language"`
-	Scheme              int      `json:"scheme"`
-	Material            int      `json:"material"`
-	Density             int      `json:"density"`
-	Motion              int      `json:"motion"`
-	Tint                bool     `json:"tint"`
-	GlassPanes          bool     `json:"glassPanes"`
-	Layout              int      `json:"layout"`
-	ToolbarBehavior     string   `json:"toolbarBehavior"`
-	HeaderBehavior      string   `json:"headerBehavior"`
-	FontFamily          string   `json:"fontFamily,omitempty"`
-	MonoFontFamily      string   `json:"monoFontFamily,omitempty"`
-	FontSize            float64  `json:"fontSize"`
-	LineHeight          float64  `json:"lineHeight"`
-	UIScale             float64  `json:"uiScale"`
-	ContentMaxWidth     float64  `json:"contentMaxWidth,omitempty"`
-	ContentWidth        string   `json:"contentWidth,omitempty"`
-	SidebarText         float64  `json:"sidebarText"`
-	SidebarWidth        float32  `json:"sidebarWidth"`
-	PreserveWidth       bool     `json:"preserveWidth"`
-	Gesture             string   `json:"gesture"`
-	Trackpad            bool     `json:"trackpad"`
-	IconLocation        string   `json:"iconLocation"`
-	ShowOnLaunch        bool     `json:"showOnLaunch"`
-	TabIcons            float64  `json:"tabIcons"`
-	TabColor            string   `json:"tabColor"`
-	ShellTheme          string   `json:"shellTheme"`
-	PaddingX            float64  `json:"paddingX"`
-	PaddingY            float64  `json:"paddingY"`
-	FillProgram         string   `json:"fillProgram"`
-	IncludeHeader       bool     `json:"includeHeader"`
-	HighlightActive     bool     `json:"highlightActive"`
-	FadeInactive        string   `json:"fadeInactive"`
-	AutoBalance         bool     `json:"autoBalance"`
-	GoldenSplits        bool     `json:"goldenSplits,omitempty"`
-	FocusMouse          bool     `json:"focusMouse"`
-	FavoriteModels      []string `json:"favoriteModels,omitempty"`
-	FastMode            bool     `json:"fastMode,omitempty"`
-	OnboardingCompleted bool     `json:"onboardingCompleted,omitempty"`
-	ScreensaverIdle     string   `json:"screensaverIdle"`
-	ScreensaverShowHUD  bool     `json:"screensaverShowHUD"`
+	Language                      string            `json:"language"`
+	Scheme                        int               `json:"scheme"`
+	Material                      int               `json:"material"`
+	Density                       int               `json:"density"`
+	Motion                        int               `json:"motion"`
+	Tint                          bool              `json:"tint"`
+	GlassPanes                    bool              `json:"glassPanes"`
+	Layout                        int               `json:"layout"`
+	ToolbarBehavior               string            `json:"toolbarBehavior"`
+	HeaderBehavior                string            `json:"headerBehavior"`
+	FontFamily                    string            `json:"fontFamily,omitempty"`
+	MonoFontFamily                string            `json:"monoFontFamily,omitempty"`
+	FontSize                      float64           `json:"fontSize"`
+	LineHeight                    float64           `json:"lineHeight"`
+	UIScale                       float64           `json:"uiScale"`
+	ContentMaxWidth               float64           `json:"contentMaxWidth,omitempty"`
+	ContentWidth                  string            `json:"contentWidth,omitempty"`
+	SidebarText                   float64           `json:"sidebarText"`
+	SidebarWidth                  float32           `json:"sidebarWidth"`
+	PreserveWidth                 bool              `json:"preserveWidth"`
+	Gesture                       string            `json:"gesture"`
+	Trackpad                      bool              `json:"trackpad"`
+	IconLocation                  string            `json:"iconLocation"`
+	ShowOnLaunch                  bool              `json:"showOnLaunch"`
+	TabIcons                      float64           `json:"tabIcons"`
+	TabColor                      string            `json:"tabColor"`
+	ShellTheme                    string            `json:"shellTheme"`
+	PaddingX                      float64           `json:"paddingX"`
+	PaddingY                      float64           `json:"paddingY"`
+	FillProgram                   string            `json:"fillProgram"`
+	IncludeHeader                 bool              `json:"includeHeader"`
+	HighlightActive               bool              `json:"highlightActive"`
+	FadeInactive                  string            `json:"fadeInactive"`
+	AutoBalance                   bool              `json:"autoBalance"`
+	GoldenSplits                  bool              `json:"goldenSplits,omitempty"`
+	FocusMouse                    bool              `json:"focusMouse"`
+	FavoriteModels                []string          `json:"favoriteModels,omitempty"`
+	FastMode                      bool              `json:"fastMode,omitempty"`
+	OnboardingCompleted           bool              `json:"onboardingCompleted,omitempty"`
+	ScreensaverIdle               string            `json:"screensaverIdle"`
+	ScreensaverShowHUD            bool              `json:"screensaverShowHUD"`
+	HideModelServiceTierWarnings  bool              `json:"hideModelServiceTierWarnings,omitempty"`
+	AutoContinueRestartedSessions bool              `json:"autoContinueRestartedSessions,omitempty"`
+	DefaultOpenInApp              string            `json:"defaultOpenInApp,omitempty"`
+	DefaultGitAction              string            `json:"defaultGitAction,omitempty"`
+	ThreadDetailsOpen             bool              `json:"threadDetailsOpen,omitempty"`
+	ThreadDetailsItems            map[string]bool   `json:"threadDetailsItems,omitempty"`
+	PreferredScriptByProject      map[string]string `json:"preferredScriptByProject,omitempty"`
 }
 
 const favoriteDefaultModelToken = "__default__"
@@ -452,7 +636,7 @@ func defaultPreferences() Preferences {
 	if !platformDesktop {
 		clientLabel = "Kong Mobile"
 	}
-	return Preferences{Version: 1, Server: serverClientPreferences{ClientLabel: clientLabel}, Interface: defaultInterfacePreferences(), Themes: defaultThemePreferences(), Shortcuts: defaultShortcutPreferences(), Notifications: defaultNotificationPreferences(), Integrations: defaultIntegrationPreferences(), Updates: defaultUpdatePreferences(), Terminal: defaultTerminalPreferences(), Developer: developerPreferences{Enabled: true}, Usage: defaultUsagePreferences()}
+	return Preferences{Version: 1, Server: serverClientPreferences{ClientLabel: clientLabel}, Interface: defaultInterfacePreferences(), Themes: defaultThemePreferences(), Shortcuts: defaultShortcutPreferences(), Notifications: defaultNotificationPreferences(), Integrations: defaultIntegrationPreferences(), Updates: defaultUpdatePreferences(), Terminal: defaultTerminalPreferences(), Developer: developerPreferences{Enabled: true, MetalHUDLayout: metalHUDLayoutStandard}, Usage: defaultUsagePreferences()}
 }
 func preferencesPath() string {
 	if path := os.Getenv("KONG_PREFERENCES_PATH"); path != "" {
@@ -490,11 +674,13 @@ func readPreferences(path string) (Preferences, error) {
 		p.Integrations.RuntimeUpdatePolicy = "auto"
 	}
 	p.Interface.normalize()
+	p.Network.normalize()
 	p.Integrations.normalize()
 	p.Updates.normalize()
 	p.Terminal.normalize()
 	p.Composer.normalize()
 	p.Usage.normalize()
+	p.Developer.normalize()
 	return p, nil
 }
 func (p *interfacePreferences) normalize() {
@@ -549,6 +735,141 @@ func (p *interfacePreferences) normalize() {
 	}
 	p.Language = normalizeLanguagePreference(p.Language)
 	p.ScreensaverIdle = normalizeScreensaverIdle(p.ScreensaverIdle)
+	p.DefaultOpenInApp = normalizeDefaultOpenInApp(p.DefaultOpenInApp)
+	p.DefaultGitAction = normalizeDefaultGitAction(p.DefaultGitAction)
+}
+
+func normalizeDefaultOpenInApp(v string) string {
+	clean := strings.TrimSpace(strings.ToLower(v))
+	if clean == "" {
+		return "finder"
+	}
+	return clean
+}
+
+func normalizeDefaultGitAction(v string) string {
+	switch strings.TrimSpace(strings.ToLower(v)) {
+	case "commit":
+		return "commit"
+	case "create_pr":
+		return "create_pr"
+	default:
+		return "commit_push"
+	}
+}
+
+type threadDetailsItemSpec struct {
+	ID             string
+	DefaultVisible bool
+}
+
+var allThreadDetailsItemSpecs = []threadDetailsItemSpec{
+	{ID: "runContext", DefaultVisible: true},
+	{ID: "openIn", DefaultVisible: true},
+	{ID: "scripts", DefaultVisible: true},
+	{ID: "branch", DefaultVisible: true},
+	{ID: "gitActions", DefaultVisible: true},
+	{ID: "diff", DefaultVisible: true},
+	{ID: "servers", DefaultVisible: true},
+	{ID: "automations", DefaultVisible: true},
+	{ID: "lineage", DefaultVisible: true},
+	{ID: "sideChats", DefaultVisible: true},
+	{ID: "usageLimits", DefaultVisible: false},
+	{ID: "contextWindow", DefaultVisible: false},
+}
+
+func (a *app) isThreadDetailsItemVisible(id string) bool {
+	if a.prefs.Interface.ThreadDetailsItems != nil {
+		if v, ok := a.prefs.Interface.ThreadDetailsItems[id]; ok {
+			return v
+		}
+	}
+	for _, spec := range allThreadDetailsItemSpecs {
+		if spec.ID == id {
+			return spec.DefaultVisible
+		}
+	}
+	return true
+}
+
+func (a *app) isDefaultThreadDetailsVisibility() bool {
+	for _, spec := range allThreadDetailsItemSpecs {
+		if a.isThreadDetailsItemVisible(spec.ID) != spec.DefaultVisible {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *app) setThreadDetailsItemVisible(id string, visible bool) {
+	if a.prefs.Interface.ThreadDetailsItems == nil {
+		a.prefs.Interface.ThreadDetailsItems = make(map[string]bool)
+	}
+	defVal := true
+	known := false
+	for _, spec := range allThreadDetailsItemSpecs {
+		if spec.ID == id {
+			defVal = spec.DefaultVisible
+			known = true
+			break
+		}
+	}
+	if !known {
+		return
+	}
+	if visible == defVal {
+		delete(a.prefs.Interface.ThreadDetailsItems, id)
+		if len(a.prefs.Interface.ThreadDetailsItems) == 0 {
+			a.prefs.Interface.ThreadDetailsItems = nil
+		}
+	} else {
+		a.prefs.Interface.ThreadDetailsItems[id] = visible
+	}
+	a.preferencesChanged()
+}
+
+func (a *app) resetThreadDetailsVisibility() {
+	if len(a.prefs.Interface.ThreadDetailsItems) == 0 {
+		return
+	}
+	a.prefs.Interface.ThreadDetailsItems = nil
+	a.preferencesChanged()
+}
+
+func (a *app) preferredProjectScriptID(projectID string) string {
+	pid := strings.TrimSpace(projectID)
+	if pid == "" || len(a.prefs.Interface.PreferredScriptByProject) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(a.prefs.Interface.PreferredScriptByProject[pid])
+}
+
+func (a *app) setPreferredProjectScriptID(projectID, scriptID string) {
+	pid := strings.TrimSpace(projectID)
+	sid := strings.TrimSpace(scriptID)
+	if pid == "" {
+		return
+	}
+	if sid == "" {
+		if len(a.prefs.Interface.PreferredScriptByProject) == 0 {
+			return
+		}
+		delete(a.prefs.Interface.PreferredScriptByProject, pid)
+		if len(a.prefs.Interface.PreferredScriptByProject) == 0 {
+			a.prefs.Interface.PreferredScriptByProject = nil
+		}
+	} else {
+		if a.prefs.Interface.PreferredScriptByProject != nil && a.prefs.Interface.PreferredScriptByProject[pid] == sid {
+			return
+		}
+		if a.prefs.Interface.PreferredScriptByProject == nil {
+			a.prefs.Interface.PreferredScriptByProject = make(map[string]string)
+		}
+		a.prefs.Interface.PreferredScriptByProject[pid] = sid
+	}
+	if a.persistSettings {
+		_ = writePreferences(preferencesPath(), a.prefs)
+	}
 }
 
 type languageOption struct {
@@ -682,10 +1003,13 @@ func (a *app) preferencesChanged() {
 	a.prefs.Interface.Motion = a.motion
 	a.prefs.Interface.SidebarWidth = a.sidebarWidth
 	a.prefs.Interface.normalize()
+	a.prefs.Network.normalize()
 	a.prefs.Integrations.normalize()
 	a.prefs.Terminal.normalize()
 	a.prefs.Composer.normalize()
 	a.prefs.Usage.normalize()
+	a.prefs.Developer.normalize()
+	a.prefs.RemoteDesktop.normalize()
 	if a.runtimeReady && platformDesktop {
 		wantTray := a.prefs.Interface.IconLocation != "Dock only"
 		if a.appIcon == nil || a.appIcon.palette != a.activeAppIconPalette() || wantTray != (a.tray != nil) {
@@ -696,6 +1020,7 @@ func (a *app) preferencesChanged() {
 	}
 	a.applyTerminalSettingsLive()
 	a.syncDiagnosticsCollection()
+	a.syncMetalHUDWindows()
 	if a.persistSettings {
 		if err := writePreferences(preferencesPath(), a.prefs); err != nil {
 			a.setSettingsError(errSavePreferences, err)

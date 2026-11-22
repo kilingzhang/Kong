@@ -1,0 +1,191 @@
+package kongd
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"net"
+	"sync"
+
+	"kong/internal/irohp2p"
+)
+
+// Datagram envelope carried over an authenticated Iroh QUIC connection (RFC 9221):
+//
+//	byte 0    : version/magic ('K' = 0x4b)
+//	byte 1    : packet kind (1 = RTP, 2 = RTCP)
+//	bytes 2..5: big-endian uint32 session tag negotiated over the control stream
+//	bytes 6.. : raw RTP or RTCP packet bytes
+const (
+	irohDgramMagic      = byte('K')
+	irohDgramKindRTP    = byte(1)
+	irohDgramKindRTCP   = byte(2)
+	irohDgramHeaderSize = 6
+)
+
+type irohDgramConn interface {
+	SendDatagram(data []byte) error
+	ReadDatagram(ctx context.Context) ([]byte, error)
+	MaxDatagramSize() (int, error)
+}
+
+// irohDatagramHub multiplexes unreliable QUIC datagrams for one or more media
+// sessions sharing a single Ed25519-authenticated Iroh QUIC connection.
+// When no media session is registered, zero background goroutines run.
+type irohDatagramHub struct {
+	conn irohDgramConn
+
+	mu         sync.Mutex
+	handlers   map[uint32]func(kind byte, payload []byte)
+	readCancel context.CancelFunc
+	closed     bool
+}
+
+func newIrohDatagramHub(conn irohDgramConn) *irohDatagramHub {
+	if conn == nil {
+		return nil
+	}
+	return &irohDatagramHub{
+		conn:     conn,
+		handlers: make(map[uint32]func(kind byte, payload []byte)),
+	}
+}
+
+// MaxPayloadSize returns the usable RTP/RTCP payload budget per datagram after
+// subtracting Kong's 6-byte demux header, or 0 if datagrams are unavailable.
+func (h *irohDatagramHub) MaxPayloadSize() int {
+	if h == nil || h.conn == nil {
+		return 0
+	}
+	maxSize, err := h.conn.MaxDatagramSize()
+	if err != nil || maxSize <= irohDgramHeaderSize {
+		return 0
+	}
+	return maxSize - irohDgramHeaderSize
+}
+
+// Register subscribes a media session tag to incoming datagrams and lazily
+// starts the connection's single datagram reader loop. Calling the returned
+// unregister function removes the tag and stops the reader loop once idle.
+func (h *irohDatagramHub) Register(tag uint32, fn func(kind byte, payload []byte)) func() {
+	if h == nil || fn == nil {
+		return func() {}
+	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return func() {}
+	}
+	h.handlers[tag] = fn
+	if h.readCancel == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		h.readCancel = cancel
+		go h.readLoop(ctx, cancel)
+	}
+	h.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			h.mu.Lock()
+			delete(h.handlers, tag)
+			var cancel context.CancelFunc
+			if len(h.handlers) == 0 && h.readCancel != nil {
+				cancel = h.readCancel
+				h.readCancel = nil
+			}
+			h.mu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+		})
+	}
+}
+
+// Send frames one RTP or RTCP packet and transmits it as a single unreliable
+// QUIC datagram with zero head-of-line blocking.
+func (h *irohDatagramHub) Send(tag uint32, kind byte, payload []byte) error {
+	if h == nil || h.conn == nil {
+		return errors.New("iroh datagram hub unavailable")
+	}
+	buf := make([]byte, irohDgramHeaderSize+len(payload))
+	buf[0] = irohDgramMagic
+	buf[1] = kind
+	binary.BigEndian.PutUint32(buf[2:6], tag)
+	copy(buf[irohDgramHeaderSize:], payload)
+	return h.conn.SendDatagram(buf)
+}
+
+// Close tears down the datagram reader loop and rejects further registrations.
+func (h *irohDatagramHub) Close() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.closed = true
+	cancel := h.readCancel
+	h.readCancel = nil
+	clear(h.handlers)
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (h *irohDatagramHub) readLoop(ctx context.Context, myCancel context.CancelFunc) {
+	defer func() {
+		myCancel()
+		h.mu.Lock()
+		// Only clear if we are still the active reader.
+		if len(h.handlers) == 0 {
+			h.readCancel = nil
+		}
+		h.mu.Unlock()
+	}()
+	for {
+		raw, err := h.conn.ReadDatagram(ctx)
+		if err != nil {
+			return
+		}
+		if len(raw) <= irohDgramHeaderSize || raw[0] != irohDgramMagic {
+			continue
+		}
+		kind := raw[1]
+		tag := binary.BigEndian.Uint32(raw[2:6])
+		payload := raw[irohDgramHeaderSize:]
+
+		h.mu.Lock()
+		fn := h.handlers[tag]
+		h.mu.Unlock()
+		if fn != nil {
+			fn(kind, payload)
+		}
+	}
+}
+
+type irohDatagramHubCtxKey struct{}
+
+func withIrohDatagramHub(ctx context.Context, hub *irohDatagramHub) context.Context {
+	if hub == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, irohDatagramHubCtxKey{}, hub)
+}
+
+func irohDatagramHubFromContext(ctx context.Context) *irohDatagramHub {
+	if ctx == nil {
+		return nil
+	}
+	hub, _ := ctx.Value(irohDatagramHubCtxKey{}).(*irohDatagramHub)
+	return hub
+}
+
+// irohStreamConn binds an accepted Iroh BiStream net.Conn to its parent
+// connection's datagram hub so http.Server.ConnContext can expose the exact
+// Ed25519-authenticated QUIC connection to /api/host/stream.
+type irohStreamConn struct {
+	net.Conn
+	hub *irohDatagramHub
+}
+
+var _ irohDgramConn = (irohp2p.Conn)(nil)

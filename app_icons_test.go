@@ -237,16 +237,21 @@ func TestAppIconSettingsAndTrayHeadlessSnapshots(t *testing.T) {
 			a.prefs.Interface.IconLocation = tc.iconLocation
 		}
 		a.motion = tc.motion
-		a.settings.navigate(1)
+		a.settings.navigate(settingsCategoryIndex("general"))
 		tt := testpreview.NewTester(t, a.settingsView, tc.width, 572)
 		tt.SetDark(tc.dark)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: tc.reduce})
 		tt.Frame()
-		tt.Scroll(float32(tc.width-120), 300, 0, 1080)
-		tt.Frame()
 		wantLabel := "动态"
 		if tc.lang == "en" {
 			wantLabel = "Dynamic"
+		}
+		for range 4 {
+			if r, ok := tt.Find(wantLabel); ok && r.Y >= 50 && r.Y+r.H <= 572 {
+				break
+			}
+			tt.Scroll(float32(tc.width-120), 300, 0, 300)
+			tt.Frame()
 		}
 		if r, ok := tt.Find(wantLabel); !ok || r.Y < 50 || r.Y+r.H > 572 {
 			t.Fatalf("%s: App Icon section not visible in scrolled viewport (ok=%v bounds=%+v)", tc.name, ok, r)

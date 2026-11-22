@@ -137,6 +137,54 @@ static NSDictionary *readJSONDictNoFollow(NSString *path, size_t maxBytes) {
     return [obj isKindOfClass:[NSDictionary class]] ? (NSDictionary *)obj : nil;
 }
 
+static NSString *resolvePreferencesPath(void) {
+    const char *override = getenv("KONG_PREFERENCES_PATH");
+    if (override != NULL && override[0] != '\0') {
+        return [NSString stringWithUTF8String:override];
+    }
+    NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+    NSString *base = paths.firstObject ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support"];
+    return [[base stringByAppendingPathComponent:@"Kong"] stringByAppendingPathComponent:@"preferences.json"];
+}
+
+static BOOL metalHUDEnabledInPreferences(void) {
+    NSDictionary *preferences = readJSONDictNoFollow(resolvePreferencesPath(), 4 * 1024 * 1024);
+    NSDictionary *developer = preferences[@"developer"];
+    if (![developer isKindOfClass:[NSDictionary class]]) {
+        return NO;
+    }
+    NSNumber *enabled = developer[@"metalHUD"];
+    return [enabled isKindOfClass:[NSNumber class]] && enabled.boolValue;
+}
+
+// libMTLHud is not reliable on Apple's paravirtual GPU. Its encoder counter
+// sampling path crashes the process while Metal initializes. The VM still
+// reports the Metal performance HUD classes, so the hardware model is the
+// distinction available before Kong and Metal are loaded.
+static BOOL metalHUDGPUIsSupported(void) {
+    char model[128] = {0};
+    size_t size = sizeof(model) - 1;
+    if (sysctlbyname("hw.model", model, &size, NULL, 0) != 0) {
+        return YES;
+    }
+    model[sizeof(model) - 1] = '\0';
+    return strncmp(model, "VirtualMac", strlen("VirtualMac")) != 0;
+}
+
+// libMTLHud is loaded when Metal initializes, so decide before dlopen loads
+// Kong. Keeping the default launch free of MTL_HUD_ENABLED avoids the system
+// library's Apple Paravirt GPU deadlock; enabling the Labs setting opts into
+// it on the next client launch.
+static void applyMetalHUDLaunchEnvironment(BOOL enabled) {
+    if (!enabled) {
+        unsetenv("MTL_HUD_ENABLED");
+        unsetenv("MTL_HUD_DISABLE_MENU_BAR");
+        return;
+    }
+    setenv("MTL_HUD_ENABLED", "1", 1);
+    setenv("MTL_HUD_DISABLE_MENU_BAR", "1", 1);
+}
+
 static BOOL writeJSONAtomic(NSString *path, NSDictionary *dict) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:dict options:NSJSONWritingPrettyPrinted error:nil];
     if (data == nil) {
@@ -451,6 +499,9 @@ int main(int argc, char *argv[]) {
                 cliSlot = [NSString stringWithUTF8String:argv[++i]];
             }
         }
+        // Kong draws its own Metal performance overlay from in-process metrics,
+        // so never load Apple's libMTLHud (which deadlocks on Paravirt GPUs).
+        applyMetalHUDLaunchEnvironment(NO);
 
         NSString *targetSlot = cliSlot;
         if (targetSlot == nil || targetSlot.length == 0) {

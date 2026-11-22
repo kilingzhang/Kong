@@ -126,7 +126,7 @@ func (a *app) maybeAdvanceServerUpdate() {
 	switch s.updateAction(active) {
 	case serverUpdateRestart:
 		s.updatePromptOpen = false
-		a.applyServerUpdateNow()
+		a.applyServerUpdateAutomatically()
 	case serverUpdateAsk:
 		s.updatePrompted = true
 		s.updatePromptOpen = true
@@ -142,13 +142,21 @@ const (
 	serverUpdateAsk
 )
 
-// serverUpdateTurns returns the number of turns a restart would interrupt.
-// The server's ActiveTurns is authoritative; the client session list is only
-// trusted once the index has arrived, because before that it is empty.
+// serverUpdateTurns returns how much a restart would interrupt: running turns
+// plus an active desktop share. The server's ActiveTurns is authoritative; the
+// client session list is only trusted once the index has arrived, because
+// before that it is empty. A live screen share counts as one busy unit so the
+// update asks instead of silently cutting it.
 func (a *app) serverUpdateTurns() (int, bool) {
 	active := a.server.status.ActiveTurns
 	if active == 0 && !a.agent.indexLoaded {
 		return 0, false
+	}
+	if running := a.runningSessionCount(); running > active {
+		active = running
+	}
+	if a.server.status.ScreenViewers > 0 || a.server.status.ControlLeases > 0 {
+		active++
 	}
 	return active, true
 }
@@ -181,8 +189,41 @@ func (a *app) applyServerUpdateNow() {
 	s.updateManual = false
 	s.updateRestarting = true
 	s.updateRestartAt = time.Now()
-	a.restartServerAsync()
+	serverUpdateStop(a, true)
 	a.invalidateAllWindows()
+}
+
+// applyServerUpdateAutomatically restarts only while the server is still idle.
+// It deliberately does not force: a screen share or a turn that starts after
+// the status poll makes server.stop answer 409, and the idle watcher retries
+// instead of cutting the work.
+func (a *app) applyServerUpdateAutomatically() {
+	s := &a.server
+	if !s.updatePending || !s.connected || s.stopping {
+		return
+	}
+	s.updatePromptOpen = false
+	s.updatePrompted = true
+	s.updateManual = false
+	s.updateRestarting = true
+	s.updateRestartAt = time.Now()
+	s.restartRequested = true
+	serverUpdateStop(a, false)
+	a.invalidateAllWindows()
+}
+
+// serverUpdateStop is a seam so tests can observe whether a restart was
+// allowed to interrupt live work. An automatic update never forces.
+var serverUpdateStop func(a *app, force bool)
+
+func init() {
+	serverUpdateStop = func(a *app, force bool) {
+		if force {
+			a.restartServerAsync()
+			return
+		}
+		a.stopServerAsyncWithForce(false)
+	}
 }
 
 // applyServerUpdateWhenIdle keeps the automatic policy armed so the restart
@@ -243,7 +284,12 @@ func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
 	tx := a.tx(c)
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
-	active := s.status.ActiveTurns
+	detail := tx.ServerUpdateDetailFmt(max(s.status.ActiveTurns, a.runningSessionCount()))
+	if n := s.status.ScreenViewers; n > 0 {
+		detail = tx.ServerStopDetailSharing(n)
+	} else if n := s.status.ControlLeases; n > 0 {
+		detail = tx.ServerStopDetailSharing(n)
+	}
 	ui.DialogBase(c.Key("server-update-prompt"), &s.updatePromptOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
@@ -264,7 +310,7 @@ func (a *app) serverUpdateOverlay(c *ui.Context, p uiPalette) {
 		panel.Children(func() {
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Text(c, tx.ServerUpdateTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
-				ui.Text(c, tx.ServerUpdateDetailFmt(active)).FontSize(12.5).TextColor(p.Muted)
+				ui.Text(c, detail).FontSize(12.5).TextColor(p.Muted)
 			})
 			ui.Row(c).Gap(8).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
 				settingsButton(c, "server-update-later", p, tx.ServerUpdateLater()).
