@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "threads": [
+    {
+      "id": "T9-mITWt7B",
+      "anchor": {
+        "blockId": "dqz1iNSr",
+        "quote": "",
+        "ask": "plugin-architecture",
+        "choice": "ext-platform-plus-builtin",
+        "answer": null
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T04:23:54.785Z",
+      "statusBy": "human",
+      "messages": [
+        {
+          "id": "bfjr8g-YFf",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "ext-platform-plus-builtin",
+          "at": "2026-11-24T04:23:54.785Z"
+        }
+      ]
+    },
+    {
+      "id": "7uSOdmnpBO",
+      "anchor": {
+        "blockId": "obZCBLqU",
+        "quote": "",
+        "ask": "learning-mode",
+        "choice": "translate-with-optional-learn",
+        "answer": null
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T04:24:07.557Z",
+      "statusBy": "human",
+      "messages": [
+        {
+          "id": "cMiHcSVaVo",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "translate-with-optional-learn",
+          "at": "2026-11-24T04:24:07.557Z"
+        }
+      ]
+    },
+    {
+      "id": "P4Gfm0A6J4",
+      "anchor": {
+        "blockId": "zoHWPb48",
+        "quote": "",
+        "ask": "translator-backend",
+        "choice": "openai-compat-first",
+        "answer": null
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T04:24:33.974Z",
+      "statusBy": "human",
+      "messages": [
+        {
+          "id": "OWG5mHFJHs",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "openai-compat-first",
+          "at": "2026-11-24T04:24:33.974Z"
+        }
+      ]
+    },
+    {
+      "id": "E1khZG_8Sp",
+      "anchor": {
+        "blockId": "-rGImHEH",
+        "quote": "",
+        "ask": "turn-scope",
+        "choice": "assistant-and-commentary",
+        "answer": null
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T04:24:49.489Z",
+      "statusBy": "human",
+      "messages": [
+        {
+          "id": "Em2NJVaXHv",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "assistant-and-commentary",
+          "at": "2026-11-24T04:24:49.489Z"
+        }
+      ]
+    },
+    {
+      "id": "z5opehEVXs",
+      "anchor": {
+        "blockId": "2Y81lh_V",
+        "quote": "按单个 Session 独立开关"
+      },
+      "status": "resolved",
+      "statusAt": "2026-11-24T04:26:31.488Z",
+      "statusBy": "agent",
+      "messages": [
+        {
+          "id": "34TYIOmJh6",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "需要支持按照单个 session 、按照 agent 维度开启",
+          "at": "2026-11-24T04:25:55.491Z"
+        },
+        {
+          "id": "1u_G9Al2Cf",
+          "author": "agent",
+          "name": "Antigravity",
+          "text": "已记入「已确定的前提」：支持按单个 Session 和按 Agent（引擎）维度独立开启/关闭，生效优先级按 Session 覆盖 > Agent 维度配置 > 全局默认；并已同步更新第 7 题说明（不再重复询问）。如果你说的「agent 维度」除了引擎（Claude/Codex/Antigravity 等）之外还包含自定义 Agent Profile / 子 Agent，可以直接补充说明。",
+          "at": "2026-11-24T04:26:31.280Z"
+        }
+      ]
+    },
+    {
+      "id": "K332NAyarq",
+      "anchor": {
+        "blockId": "*",
+        "quote": "",
+        "submit": true,
+        "asks": [
+          "plugin-architecture",
+          "learning-mode",
+          "translator-backend",
+          "turn-scope",
+          "input-failure-policy",
+          "translation-storage",
+          "extra-requirements"
+        ]
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T04:29:19.428Z",
+      "statusBy": "human",
+      "messages": [
+        {
+          "id": "vC_-rI-DhP",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "Submitted the answers",
+          "at": "2026-11-24T04:29:19.428Z"
+        }
+      ]
+    },
+    {
+      "id": "ilHcajI4JM",
+      "anchor": {
+        "blockId": "*",
+        "quote": "",
+        "submit": false,
+        "of": "K332NAyarq"
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T04:29:28.901Z",
+      "statusBy": "human",
+      "messages": [
+        {
+          "id": "HqwltcwYOK",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "Withdrew the submit",
+          "at": "2026-11-24T04:29:28.901Z"
+        }
+      ]
+    },
+    {
+      "id": "ueQRfOcdlF",
+      "anchor": {
+        "blockId": "*",
+        "quote": "",
+        "submit": true,
+        "asks": [
+          "plugin-architecture",
+          "learning-mode",
+          "translator-backend",
+          "turn-scope",
+          "input-failure-policy",
+          "translation-storage",
+          "extra-requirements"
+        ]
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T04:30:07.876Z",
+      "statusBy": "human",
+      "messages": [
+        {
+          "id": "f9HvjOs_7E",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "Submitted the answers",
+          "at": "2026-11-24T04:30:07.876Z"
+        }
+      ]
+    },
+    {
+      "id": "Bbcpgzhs26",
+      "anchor": {
+        "blockId": "mqjGmC98",
+        "quote": "auto/deepseek-v4.1-flash"
+      },
+      "status": "resolved",
+      "statusAt": "2026-11-24T06:57:13.465Z",
+      "statusBy": "agent",
+      "messages": [
+        {
+          "id": "v-uiqW1sI3",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "这个不要硬编码吧 自动加载 model list 第一个就好",
+          "at": "2026-11-24T06:55:36.080Z"
+        },
+        {
+          "id": "KSgBghHeZL",
+          "author": "agent",
+          "name": "Antigravity",
+          "text": "已更新第 2、5.2、6.4、7.3 节：移除 auto/deepseek-v4.1-flash 硬编码默认值，改为默认留空并自动调用 GET /models 拉取模型列表、自动选中第一个模型，同时支持在 Settings 中刷新列表、下拉切换或手动输入自定义模型 ID。",
+          "at": "2026-11-24T06:57:13.233Z"
+        }
+      ]
+    },
+    {
+      "id": "ythG_4NsAS",
+      "anchor": {
+        "blockId": "0ldWIIrr",
+        "quote": "",
+        "ask": "approve",
+        "choice": "approve",
+        "answer": null
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T06:57:04.149Z",
+      "statusBy": "human",
+      "messages": [
+        {
+          "id": "H0FEmIRYRA",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "approve",
+          "at": "2026-11-24T06:57:04.149Z"
+        }
+      ]
+    },
+    {
+      "id": "tWhCdmW_L1",
+      "anchor": {
+        "blockId": "*",
+        "quote": "",
+        "submit": true,
+        "asks": [
+          "approve"
+        ]
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T06:57:05.269Z",
+      "statusBy": "human",
+      "messages": [
+        {
+          "id": "HDZfW1mIrV",
+          "author": "human",
+          "name": "Kong Developer",
+          "avatar": "/api/avatar/gravatar/caab6af5e78dba28f79082239f4cc035105b5186fee6ed48b9dc0eb31f165778",
+          "text": "Submitted the answers",
+          "at": "2026-11-24T06:57:05.269Z"
+        }
+      ]
+    },
+    {
+      "id": "99TrcK19tT",
+      "anchor": {
+        "blockId": "0ldWIIrr",
+        "quote": "",
+        "ask": "approve",
+        "note": true
+      },
+      "status": "open",
+      "statusAt": "2026-11-24T06:57:37.918Z",
+      "statusBy": "agent",
+      "messages": [
+        {
+          "id": "QAAgLuj7r3",
+          "author": "agent",
+          "name": "Antigravity",
+          "text": "设计已获批准，写入规范指针 docs/ryugi/specs/2026-11-24-translation-plugin-design.md 并进入 executing-specs 实现阶段。",
+          "at": "2026-11-24T06:57:37.918Z"
+        }
+      ]
+    }
+  ]
+}

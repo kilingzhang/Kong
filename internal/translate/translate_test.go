@@ -1,0 +1,286 @@
+package translate
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestMaskProtectedPreservesCodePathsURLsRefsAndQuotedChinese(t *testing.T) {
+	src := strings.Join([]string{
+		"请修改 @internal/kongd/ext_overlays.go 和 `/Users/dev/Kong/main.go` 里的逻辑，",
+		"调用 $brainstorming 并把按钮文案改成「重试翻译」或\"设置\"，参考 https://example.com/docs/a?b=1。",
+		"```go",
+		"func hello() string { return \"你好世界\" }",
+		"```",
+		"另外检查 pkg/file.go:42 和 $KONG_STATE_DIR。",
+	}, "\n")
+
+	m := MaskProtected(src)
+	if strings.Contains(m.Text, "func hello()") {
+		t.Fatalf("expected fenced code block to be masked, got %q", m.Text)
+	}
+	if strings.Contains(m.Text, "/Users/dev/Kong/main.go") {
+		t.Fatalf("expected inline code/path to be masked, got %q", m.Text)
+	}
+	if strings.Contains(m.Text, "https://example.com/docs/a?b=1") {
+		t.Fatalf("expected URL to be masked, got %q", m.Text)
+	}
+	if strings.Contains(m.Text, "「重试翻译」") || strings.Contains(m.Text, "\"设置\"") {
+		t.Fatalf("expected quoted Chinese literals to be masked, got %q", m.Text)
+	}
+	if strings.Contains(m.Text, "@internal/kongd/ext_overlays.go") || strings.Contains(m.Text, "$brainstorming") {
+		t.Fatalf("expected @mention and $skill to be masked, got %q", m.Text)
+	}
+	if strings.Contains(m.Text, "pkg/file.go:42") || strings.Contains(m.Text, "$KONG_STATE_DIR") {
+		t.Fatalf("expected path:line and env var to be masked, got %q", m.Text)
+	}
+
+	restored, err := m.Restore(m.Text)
+	if err != nil {
+		t.Fatalf("Restore failed: %v", err)
+	}
+	if restored != src {
+		t.Fatalf("Restore mismatch:\ngot:  %q\nwant: %q", restored, src)
+	}
+}
+
+func TestMaskProtectedFailClosedOnCorruption(t *testing.T) {
+	m := MaskProtected("修改 `foo.go` 和 https://example.com")
+	if len(m.Values) < 2 {
+		t.Fatalf("expected at least 2 masked spans, got %d", len(m.Values))
+	}
+
+	// Dropped marker
+	dropped := strings.Replace(m.Text, m.Values[0].Marker, "", 1)
+	if _, err := m.Restore(dropped); err == nil {
+		t.Fatal("expected error when marker is dropped")
+	}
+
+	// Duplicated marker
+	duped := m.Text + " " + m.Values[0].Marker
+	if _, err := m.Restore(duped); err == nil {
+		t.Fatal("expected error when marker is duplicated")
+	}
+
+	// Forged marker prefix
+	forged := m.Text + " " + m.Prefix + "999_END"
+	if _, err := m.Restore(forged); err == nil {
+		t.Fatal("expected error when forged marker prefix remains")
+	}
+}
+
+func TestValidateBaseURL(t *testing.T) {
+	valid := []string{
+		"http://127.0.0.1:3425/v1",
+		"https://api.openai.com/v1/",
+		"http://localhost:11434/v1",
+	}
+	for _, raw := range valid {
+		if _, err := ValidateBaseURL(raw); err != nil {
+			t.Fatalf("ValidateBaseURL(%q) unexpected error: %v", raw, err)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"ftp://example.com/v1",
+		"http://user:pass@127.0.0.1:3425/v1",
+		"https://api.example.com/v1?key=abc",
+		"https://api.example.com/v1#frag",
+		"not-a-url",
+	}
+	for _, raw := range invalid {
+		if _, err := ValidateBaseURL(raw); err == nil {
+			t.Fatalf("ValidateBaseURL(%q) expected error, got nil", raw)
+		}
+	}
+}
+
+func TestShouldTranslateInputAndReply(t *testing.T) {
+	if ShouldTranslateInput("") {
+		t.Fatal("empty input should not translate")
+	}
+	if ShouldTranslateInput("/compact now") || ShouldTranslateInput("  !git status") {
+		t.Fatal("slash or shell commands must pass through")
+	}
+	if ShouldTranslateInput("Fix the bug in main.go please") {
+		t.Fatal("pure English input should not trigger zh->en translation")
+	}
+	if !ShouldTranslateInput("帮我修复 main.go 里的空指针问题") {
+		t.Fatal("Chinese prompt must trigger translation")
+	}
+
+	if ShouldTranslateReply("```go\nfmt.Println(\"hello\")\n```") {
+		t.Fatal("code-only reply should not trigger translation")
+	}
+	if ShouldTranslateReply("这里已经全部修复完成，没有任何剩余问题。") {
+		t.Fatal("already-Chinese reply should not trigger en->zh translation")
+	}
+	if !ShouldTranslateReply("I fixed the nil pointer dereference in `main.go` by guarding the receiver.") {
+		t.Fatal("English prose reply should trigger translation")
+	}
+}
+
+func TestReadingTranslationDeduplicatesIdenticalCodeBlocks(t *testing.T) {
+	orig := "Here is the fix:\n\n```go\nfunc ok() bool { return true }\n```\n\nDone."
+	tr := "这是修复方案：\n\n```go\nfunc ok() bool { return true }\n```\n\n完成。"
+	got := ReadingTranslation(orig, tr)
+	if strings.Contains(got, "func ok()") {
+		t.Fatalf("expected identical code block to be stripped in bilingual reading text, got %q", got)
+	}
+	if !strings.Contains(got, "这是修复方案") || !strings.Contains(got, "完成。") {
+		t.Fatalf("expected translated prose to remain, got %q", got)
+	}
+}
+
+func TestHighlightExpressionsProtectsCodeAndLinks(t *testing.T) {
+	text := "Take a look at `take a look` and [take a look](https://example.com) before you take a look at the **take a look** diff."
+	got := HighlightExpressions(text, []Phrase{{Expression: "take a look", Meaning: "看一看", Example: "Take a look."}})
+	want := "**Take a look** at `take a look` and [take a look](https://example.com) before you **take a look** at the **take a look** diff."
+	if got != want {
+		t.Fatalf("HighlightExpressions mismatch:\ngot:  %q\nwant: %q", got, want)
+	}
+}
+
+func TestClientAutoModelListTranslateAnalyzeAndRedactedLogs(t *testing.T) {
+	var seenThinking bool
+	var seenModel string
+	var seenAuth string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenAuth = r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{"id": "deepseek-v4.1-flash"},
+					{"id": "gpt-4o-mini"},
+				},
+			})
+		case "/v1/chat/completions":
+			var req struct {
+				Model    string         `json:"model"`
+				Thinking map[string]any `json:"thinking"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			seenModel = req.Model
+			if req.Thinking != nil && req.Thinking["type"] == "disabled" {
+				seenThinking = true
+			}
+			sys := req.Messages[0].Content
+			user := req.Messages[1].Content
+			if strings.Contains(sys, "natural English") {
+				// Echo markers intact inside an English translation.
+				out := strings.Replace(user, "帮我检查", "Please check", 1)
+				out = strings.Replace(out, "的逻辑", "logic", 1)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []map[string]any{
+						{"message": map[string]any{"content": mustJSON(map[string]string{"text": out})}},
+					},
+				})
+				return
+			}
+			// Analyze with learning enabled: include 1 valid expression + 1 invalid hallucinated expression.
+			resp := map[string]any{
+				"translation": "我通过提前返回解决了这个问题。",
+				"phrases": []map[string]string{
+					{"expression": "short-circuit", "meaning": "短路提前返回", "example": "We can short-circuit the loop."},
+					{"expression": "not in original text", "meaning": "幻觉词组", "example": "Nope."},
+				},
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": "```json\n" + mustJSON(resp) + "\n```"}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	logFile := filepath.Join(t.TempDir(), "translation-plugin.log")
+	cl := NewClient(Config{
+		BaseURL: srv.URL + "/v1",
+		Model:   "", // Must auto-resolve first model from GET /models
+		APIKey:  "sk-super-secret-12345",
+		LogFile: logFile,
+	}, srv.Client())
+
+	models, err := cl.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(models) != 2 || models[0] != "deepseek-v4.1-flash" {
+		t.Fatalf("unexpected models: %v", models)
+	}
+
+	en, err := cl.TranslateToEnglish(context.Background(), "帮我检查 `main.go` 的逻辑")
+	if err != nil {
+		t.Fatalf("TranslateToEnglish: %v", err)
+	}
+	if en != "Please check `main.go` logic" {
+		t.Fatalf("unexpected English translation: %q", en)
+	}
+	if seenModel != "deepseek-v4.1-flash" {
+		t.Fatalf("expected auto-picked first model, got %q", seenModel)
+	}
+	if !seenThinking {
+		t.Fatal("expected DeepSeek model to pass thinking:{type:disabled}")
+	}
+	if seenAuth != "Bearer sk-super-secret-12345" {
+		t.Fatalf("unexpected Authorization header: %q", seenAuth)
+	}
+
+	an, err := cl.AnalyzeToChinese(context.Background(), "We can short-circuit the check early.", true)
+	if err != nil {
+		t.Fatalf("AnalyzeToChinese: %v", err)
+	}
+	if an.Translation != "我通过提前返回解决了这个问题。" {
+		t.Fatalf("unexpected translation: %q", an.Translation)
+	}
+	if len(an.Phrases) != 1 || an.Phrases[0].Expression != "short-circuit" {
+		t.Fatalf("expected only exact substring expression, got %+v", an.Phrases)
+	}
+
+	// Trigger a failure whose provider response echoes the API key and prompt text; verify redacted log.
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "bad key sk-super-secret-12345 for prompt 机密中文原文", http.StatusUnauthorized)
+	}))
+	defer errSrv.Close()
+	errCl := NewClient(Config{
+		BaseURL: errSrv.URL + "/v1",
+		Model:   "test-model",
+		APIKey:  "sk-super-secret-12345",
+		LogFile: logFile,
+	}, errSrv.Client())
+	if _, err := errCl.TranslateToEnglish(context.Background(), "机密中文原文"); err == nil {
+		t.Fatal("expected error from 401 server")
+	}
+	rawLog, rErr := os.ReadFile(logFile)
+	if rErr != nil {
+		t.Fatalf("expected diagnostic log file to be created: %v", rErr)
+	}
+	logStr := string(rawLog)
+	if strings.Contains(logStr, "sk-super-secret-12345") || strings.Contains(logStr, "机密中文原文") {
+		t.Fatalf("diagnostic log leaked secret or source text: %s", logStr)
+	}
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

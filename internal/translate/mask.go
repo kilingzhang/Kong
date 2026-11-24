@@ -1,0 +1,393 @@
+package translate
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	// MaxTextChars caps single translation payloads to match Phrase's safety bound.
+	MaxTextChars = 100_000
+)
+
+// MaskedSpan records one opaque placeholder and its original literal text.
+type MaskedSpan struct {
+	Marker string
+	Value  string
+}
+
+// MaskedText holds text with protected fragments replaced by unique opaque markers.
+type MaskedText struct {
+	Prefix string
+	Text   string
+	Values []MaskedSpan
+}
+
+type byteSpan struct {
+	start int
+	end   int
+}
+
+var (
+	reURL          = regexp.MustCompile(`https?://[^\s<>"'\)\]]+`)
+	reAtMention    = regexp.MustCompile(`(?:^|[\s(\[（【])(@[A-Za-z0-9._/~:-]+(?:/[A-Za-z0-9._:~-]+)*)`)
+	reDollarRef    = regexp.MustCompile(`(?:^|[\s(\[（【])(\$[A-Za-z_][A-Za-z0-9_.-]*)`)
+	reAbsRelPath   = regexp.MustCompile(`(?:^|[\s(\[（【])((?:~/|\./|\.\./|/)[A-Za-z0-9._@%+-]+(?:/[A-Za-z0-9._@%+-]+)*(?::\d+(?:-\d+)?)?)`)
+	reRepoFilePath = regexp.MustCompile(`(?:^|[\s(\[（【])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10}(?::\d+(?:-\d+)?)?)`)
+	reQuotedLit    = regexp.MustCompile(`"[^"\n]{1,200}"|「[^」\n]{1,200}」|『[^』\n]{1,200}』|“[^”\n]{1,200}”`)
+)
+
+// MaskProtected replaces fenced/indented code, inline code, URLs, Markdown link
+// destinations, file paths, @mentions, $skills/$ENV, and explicitly quoted Chinese
+// literals with unique opaque KONG_TR_<nonce>_<index>_END markers.
+func MaskProtected(text string) MaskedText {
+	prefix := newMarkerPrefix()
+	spans := collectProtectedSpans(text, true)
+	if len(spans) == 0 {
+		return MaskedText{Prefix: prefix, Text: text}
+	}
+	merged := mergeSpans(spans)
+	var b strings.Builder
+	b.Grow(len(text))
+	values := make([]MaskedSpan, 0, len(merged))
+	cursor := 0
+	for _, sp := range merged {
+		b.WriteString(text[cursor:sp.start])
+		marker := fmt.Sprintf("%s%d_END", prefix, len(values))
+		values = append(values, MaskedSpan{
+			Marker: marker,
+			Value:  text[sp.start:sp.end],
+		})
+		b.WriteString(marker)
+		cursor = sp.end
+	}
+	b.WriteString(text[cursor:])
+	return MaskedText{
+		Prefix: prefix,
+		Text:   b.String(),
+		Values: values,
+	}
+}
+
+// Restore replaces every marker with its exact original value, failing closed if
+// any marker was removed, duplicated, or forged.
+func (m MaskedText) Restore(output string) (string, error) {
+	restored := output
+	for _, item := range m.Values {
+		parts := strings.Split(restored, item.Marker)
+		if len(parts) != 2 {
+			return "", errors.New("translation altered protected content markers")
+		}
+		restored = parts[0] + item.Value + parts[1]
+	}
+	if m.Prefix != "" && strings.Contains(restored, m.Prefix) {
+		return "", errors.New("translation contains invalid protected content marker")
+	}
+	return restored, nil
+}
+
+func newMarkerPrefix() string {
+	var buf [4]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "KONG_TR_00000000_"
+	}
+	return "KONG_TR_" + strings.ToUpper(hex.EncodeToString(buf[:])) + "_"
+}
+
+func collectProtectedSpans(text string, includePathsAndQuotes bool) []byteSpan {
+	var spans []byteSpan
+	fenced := findFencedCodeBlocks(text)
+	spans = append(spans, fenced...)
+	spans = append(spans, findIndentedCodeBlocks(text, fenced)...)
+	spans = append(spans, findInlineCodeSpans(text, fenced)...)
+	spans = append(spans, findMarkdownLinkURLSpans(text)...)
+	for _, loc := range reURL.FindAllStringIndex(text, -1) {
+		spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
+	}
+	if includePathsAndQuotes {
+		for _, re := range []*regexp.Regexp{reAtMention, reDollarRef, reAbsRelPath, reRepoFilePath} {
+			for _, sub := range re.FindAllStringSubmatchIndex(text, -1) {
+				if len(sub) >= 4 && sub[2] >= 0 && sub[3] > sub[2] {
+					spans = append(spans, byteSpan{start: sub[2], end: sub[3]})
+				}
+			}
+		}
+		for _, loc := range reQuotedLit.FindAllStringIndex(text, -1) {
+			if HasHan(text[loc[0]:loc[1]]) {
+				spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
+			}
+		}
+	}
+	return spans
+}
+
+func findFencedCodeBlocks(text string) []byteSpan {
+	var spans []byteSpan
+	i := 0
+	n := len(text)
+	inFence := false
+	fenceChar := byte(0)
+	fenceLen := 0
+	fenceStart := 0
+
+	for i < n {
+		lineStart := i
+		nl := strings.IndexByte(text[i:], '\n')
+		var lineEnd, nextStart int
+		if nl < 0 {
+			lineEnd = n
+			nextStart = n
+		} else {
+			lineEnd = i + nl
+			nextStart = lineEnd + 1
+		}
+		line := strings.TrimRight(text[lineStart:lineEnd], "\r")
+		trimmed := strings.TrimLeft(line, " \t")
+
+		if !inFence {
+			if len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+				ch := trimmed[0]
+				count := 0
+				for count < len(trimmed) && trimmed[count] == ch {
+					count++
+				}
+				if count >= 3 {
+					rest := trimmed[count:]
+					// Backtick info strings cannot contain backticks.
+					if ch != '`' || !strings.ContainsRune(rest, '`') {
+						inFence = true
+						fenceChar = ch
+						fenceLen = count
+						fenceStart = lineStart
+					}
+				}
+			}
+		} else {
+			if len(trimmed) >= fenceLen && trimmed[0] == fenceChar {
+				count := 0
+				for count < len(trimmed) && trimmed[count] == fenceChar {
+					count++
+				}
+				if count >= fenceLen && strings.TrimSpace(trimmed[count:]) == "" {
+					spans = append(spans, byteSpan{start: fenceStart, end: lineEnd})
+					inFence = false
+				}
+			}
+		}
+		i = nextStart
+	}
+	if inFence {
+		spans = append(spans, byteSpan{start: fenceStart, end: n})
+	}
+	return spans
+}
+
+func findIndentedCodeBlocks(text string, fenced []byteSpan) []byteSpan {
+	var spans []byteSpan
+	i := 0
+	n := len(text)
+	blockStart := -1
+	blockEnd := -1
+
+	for i < n {
+		lineStart := i
+		nl := strings.IndexByte(text[i:], '\n')
+		var lineEnd, nextStart int
+		if nl < 0 {
+			lineEnd = n
+			nextStart = n
+		} else {
+			lineEnd = i + nl
+			nextStart = lineEnd + 1
+		}
+		line := text[lineStart:lineEnd]
+		isIndented := (strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t")) &&
+			strings.TrimSpace(line) != "" && !offsetInsideSpans(lineStart, fenced)
+		if isIndented {
+			if blockStart < 0 {
+				blockStart = lineStart
+			}
+			blockEnd = lineEnd
+		} else if blockStart >= 0 {
+			spans = append(spans, byteSpan{start: blockStart, end: blockEnd})
+			blockStart = -1
+			blockEnd = -1
+		}
+		i = nextStart
+	}
+	if blockStart >= 0 {
+		spans = append(spans, byteSpan{start: blockStart, end: blockEnd})
+	}
+	return spans
+}
+
+func findInlineCodeSpans(text string, fenced []byteSpan) []byteSpan {
+	var spans []byteSpan
+	n := len(text)
+	for i := 0; i < n; {
+		if text[i] != '`' || offsetInsideSpans(i, fenced) {
+			i++
+			continue
+		}
+		run := 0
+		for i+run < n && text[i+run] == '`' {
+			run++
+		}
+		closeIdx := findClosingBackticks(text, i+run, run)
+		if closeIdx >= 0 {
+			spans = append(spans, byteSpan{start: i, end: closeIdx + run})
+			i = closeIdx + run
+		} else {
+			i += run
+		}
+	}
+	return spans
+}
+
+func findClosingBackticks(text string, from, run int) int {
+	n := len(text)
+	for i := from; i < n; {
+		if text[i] != '`' {
+			i++
+			continue
+		}
+		c := 0
+		for i+c < n && text[i+c] == '`' {
+			c++
+		}
+		if c == run {
+			return i
+		}
+		i += c
+	}
+	return -1
+}
+
+// findMarkdownLinkURLSpans finds destination ranges `(url)` in `[label](url)` and `![alt](url)`.
+func findMarkdownLinkURLSpans(text string) []byteSpan {
+	var spans []byteSpan
+	n := len(text)
+	for i := 0; i < n; i++ {
+		if text[i] != '[' {
+			continue
+		}
+		closeBracket := strings.IndexByte(text[i+1:], ']')
+		if closeBracket < 0 {
+			continue
+		}
+		cb := i + 1 + closeBracket
+		if strings.ContainsRune(text[i+1:cb], '\n') {
+			continue
+		}
+		if cb+1 >= n || text[cb+1] != '(' {
+			continue
+		}
+		closeParen := strings.IndexByte(text[cb+2:], ')')
+		if closeParen < 0 {
+			continue
+		}
+		cp := cb + 2 + closeParen
+		if strings.ContainsRune(text[cb+2:cp], '\n') {
+			continue
+		}
+		spans = append(spans, byteSpan{start: cb + 1, end: cp + 1})
+		i = cp
+	}
+	return spans
+}
+
+func offsetInsideSpans(pos int, spans []byteSpan) bool {
+	for _, sp := range spans {
+		if pos >= sp.start && pos < sp.end {
+			return true
+		}
+	}
+	return false
+}
+
+func mergeSpans(spans []byteSpan) []byteSpan {
+	if len(spans) <= 1 {
+		return spans
+	}
+	sorted := make([]byteSpan, len(spans))
+	copy(sorted, spans)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].start != sorted[j].start {
+			return sorted[i].start < sorted[j].start
+		}
+		return sorted[i].end > sorted[j].end
+	})
+	merged := make([]byteSpan, 0, len(sorted))
+	for _, sp := range sorted {
+		if sp.end <= sp.start {
+			continue
+		}
+		if len(merged) > 0 && sp.start <= merged[len(merged)-1].end {
+			if sp.end > merged[len(merged)-1].end {
+				merged[len(merged)-1].end = sp.end
+			}
+		} else {
+			merged = append(merged, sp)
+		}
+	}
+	return merged
+}
+
+// HasHan reports whether s contains at least one CJK Han ideograph.
+func HasHan(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasLatinWord reports whether s contains at least 2 consecutive ASCII letters.
+func HasLatinWord(s string) bool {
+	run := 0
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			run++
+			if run >= 2 {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
+
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}
+
+func lastRuneBefore(s string, idx int) (rune, bool) {
+	if idx <= 0 {
+		return 0, false
+	}
+	r, size := utf8.DecodeLastRuneInString(s[:idx])
+	if size == 0 {
+		return 0, false
+	}
+	return r, true
+}
+
+func firstRuneAt(s string, idx int) (rune, bool) {
+	if idx >= len(s) {
+		return 0, false
+	}
+	r, size := utf8.DecodeRuneInString(s[idx:])
+	if size == 0 {
+		return 0, false
+	}
+	return r, true
+}

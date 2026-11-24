@@ -1,0 +1,441 @@
+<doc>
+  <h1 id="bs0kVnN-">Kong 通用会话翻译插件设计规范（参考 Phrase）</h1>
+  <p id="TrSzByY-">本规范定义了 Kong 的<b>通用对话拦截与展示覆盖层插件能力</b>，以及基于该能力实现的<b>官方内置会话翻译插件（<code>translation</code>）</b>。核心目标是让用户在 Kong 的任意 Coding Agent 会话中，以中文自然输入、由 Agent 保持英文高质量思考和回复，并在时间线上以无侵入方式阅读双语或中文译文（可选开启 Phrase 风格的英语地道表达学习）。</p>
+  <h2 id="7maMWcAB">1. 意图与背景</h2>
+  <p id="iW-2Zryx">日常使用 Coding Agent（Claude Code、Codex、Antigravity 等）时，中文提示词往往不如英文精确，而纯英文长回复的阅读心智负担较重。<code>kilingzhang/phrase</code> 验证了一种很顺手的工作流：发送前自动将中文转英文、强制 Agent 英文回复、后台异步把回复翻译成中文并提取 0–3 个地道表达，同时<b>展示译文绝不进入 Agent 的真实对话历史</b>。</p>
+  <p id="NXPQUCig">但 <code>phrase</code> 依赖 Claude Code 私有 JS mod 钩子，无法跨引擎工作，也无法在 Kong 的桌面端、移动端与远程 <code>kongd</code> 宿主间共享。Kong 已经具备 <code>internal/kongd</code> Extension 体系与 <code>Settings → 插件</code> 面板，因此本次设计分两层推进：先补齐 Kong 插件平台的<b>发送前改写</b>、<b>消息展示覆盖层</b>与<b>多维度启用控制</b>，再落地官方内置翻译插件，一次覆盖全部引擎与客户端。</p>
+  <h2 id="UeHTVS8Q">2. 已确认的核心决策</h2>
+  <table id="mqjGmC98">
+    <tr>
+      <th>
+        <p>决策项</p>
+      </th>
+      <th>
+        <p>结论</p>
+      </th>
+      <th>
+        <p>来源</p>
+      </th>
+    </tr>
+    <tr>
+      <td>
+        <p><b>落地架构</b></p>
+      </td>
+      <td>
+        <p><b>通用插件能力 + 官方内置翻译插件</b>：在 Kong 扩展平台补齐输入改写与 Turn 译文覆盖层能力，并在 <code>Settings → 插件</code> 提供一键启用的官方翻译插件（无需外部下载 Node/npm）。</p>
+      </td>
+      <td>
+        <p>用户已确认（Round 1 #1）</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>启用粒度</b></p>
+      </td>
+      <td>
+        <p>支持按<b>单个 Session</b> 与按<b>Agent（引擎）维度</b>独立开启/关闭，优先级：<code>Session 覆盖 &gt; Agent 维度配置 &gt; Project 覆盖 &gt; 全局默认</code>（全局总开关关闭时零开销停用）。</p>
+      </td>
+      <td>
+        <p>用户已确认（批注 z5opehEVXs）</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>功能定位</b></p>
+      </td>
+      <td>
+        <p><b>双向翻译为主 + 可选「表达学习」模块</b>：默认专注高效中英双语翻译；表达提取、原文高亮与例句面板作为独立可开关/折叠的增强模块。</p>
+      </td>
+      <td>
+        <p>用户已确认（Round 1 #2）</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>翻译后端</b></p>
+      </td>
+      <td>
+        <p><b>OpenAI 兼容接口优先</b>：支持自定义 Base URL / Model / API Key，默认预填本地 Magpie（<code>http://127.0.0.1:3425/v1</code>），<b>不硬编码默认模型</b>，自动拉取 <code>GET /models</code> 列表并默认选中第一个模型（同时支持在设置中下拉切换或手动输入），兼容 Ollama、DeepSeek、OpenRouter 等任意兼容网关。</p>
+      </td>
+      <td>
+        <p>用户已确认（Round 1 #3）</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>Turn 翻译范围</b></p>
+      </td>
+      <td>
+        <p><b>仅翻译 Agent 文字回复（<code>assistant</code> + <code>commentary</code>）</b>，自动保护代码块，不翻译思考过程（<code>thought</code>）、命令输出、文件 Diff 与工具日志。</p>
+      </td>
+      <td>
+        <p>用户已确认（Round 1 #4）</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>输入翻译失败策略</b></p>
+      </td>
+      <td>
+        <p><b>拦截发送、保留草稿并内联报错</b>：绝不静默把中文原文发进英文会话；输入框保留原草稿，提供「重试翻译」与「跳过翻译直接发送」两个明确操作。</p>
+      </td>
+      <td>
+        <p>用户已确认（Round 1 #5）</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>配置与密钥归属</b></p>
+      </td>
+      <td>
+        <p><b>主客户端统一管理（Option A）</b>：非敏感插件配置存入主客户端 <code>Preferences</code>（<code>preferences.json</code>，支持多设备同步），API Key 存入系统 Keychain（<code>mygo.Secrets</code>）；由客户端直连配置的翻译网关（连接任意远程 <code>kongd</code> 宿主时亦可直接使用本机 Magpie）。</p>
+      </td>
+      <td>
+        <p>用户已确认</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>钩子边界</b></p>
+      </td>
+      <td>
+        <p><b>纯 Kong 层拦截与旁路观察</b>：钩子位于 Kong 自身的客户端会话发送管线与事件流/Sidecar 覆盖层，<b>完全不侵入</b> Claude / Codex / ACP 原生 Hook、Provider Driver 或 <code>agentsvc</code> 调度器 Hook 链。</p>
+      </td>
+      <td>
+        <p>用户已确认</p>
+      </td>
+    </tr>
+    <tr>
+      <td>
+        <p><b>译文存储与同步</b></p>
+      </td>
+      <td>
+        <p><b>由目标宿主 <code>kongd</code> 提供通用 Sidecar 覆盖层缓存</b>：客户端翻译完成后写入 <code>kongd</code> 的 Sidecar 缓存并广播给同会话多端；永不污染 Agent 原生线程历史，重开会话或移动端切换秒级还原。</p>
+      </td>
+      <td>
+        <p>用户已确认（Round 1 #6）</p>
+      </td>
+    </tr>
+  </table>
+  <h2 id="_a5CbfN7">3. 目标、非目标与反目标</h2>
+  <h3 id="14c98n2n">目标（Goals）</h3>
+  <ul id="3OHVHZ7c">
+    <li><b>多引擎一致体验</b>：对 Kong 全部会话引擎（<code>codex</code>、<code>claude</code>、<code>antigravity</code>、<code>opencode</code>、<code>pi</code>、<code>grok</code>、<code>kimi</code>、<code>cursor</code>）提供完全一致的双向翻译与阅读切换体验。</li>
+    <li><b>细粒度开关控制</b>：在全局插件启用后，支持按 Agent 引擎维度设置默认开关，并在每个 Session 聊天框上方随时单独开关当前 Session，不互相干扰。</li>
+    <li><b>严格上下文零污染</b>：Agent 侧只看到翻译后的英文 Prompt、英文回复指令与自己的英文输出；所有中文译文与表达学习卡片仅存在于覆盖层，不会进入上下文或原生会话记录。</li>
+    <li><b>防呆与高保真</b>：完整保护代码块、行内代码、文件路径、URL、斜杠/Shell 命令、<code>@</code> 文件引用、<code>$</code> 技能引用以及带引号的中文业务字面量；翻译模型破坏保护标记时自动 fail-closed。</li>
+    <li><b>多端与远程同步</b>：桌面端（macOS）与移动端（iOS/iPadOS）连接本地或远程 <code>kongd</code> 时，历史会话的译文覆盖层均可秒级还原，无需重复调用翻译网关。</li>
+  </ul>
+  <h3 id="PqHJU5xJ">非目标（Non-Goals）</h3>
+  <ul id="FX3BWfFL">
+    <li><b>不做流式逐 Token 实时翻译</b>：仅在 <code>assistant</code> / <code>commentary</code> 条目文本完成后异步翻译，避免流式重排抖动、破坏 Markdown 结构及重复消耗 Token。</li>
+    <li><b>一期不自动翻译 <code>thought</code>（思考过程）、工具输出、Diff、子 Agent 内部对话</b>：保持低延迟与阅读清爽。</li>
+    <li><b>不做自动多网关容灾切换</b>：当配置的网关不可用时直接展示可读错误，不私自路由到其他第三方服务（对齐 Phrase 透明原则）。</li>
+    <li><b>一期不做自定义多语种编辑器 UI 矩阵</b>：底层协议预留 <code>source_lang</code> / <code>target_lang</code> 配置字段（默认 <code>zh-CN</code> ↔ <code>en</code>），Settings 面板默认围绕中英互译设计并保留语言代码配置项（建议默认值）。</li>
+  </ul>
+  <h3 id="80H2Aulv">反目标（Anti-Goals）</h3>
+  <ul id="Z-L51lyE">
+    <li><b>未启用时零资源占用</b>：插件关闭时，会话热路径仅做单次原子布尔判断（<code>HasActiveExtensions()</code>），0 额外 goroutine、0 HTTP 请求、0 输入框 UI 噪音。</li>
+    <li><b>禁止打断 <code>TrackScroll</code> 滚动物理</b>：异步译文回填导致消息高度变化时，必须遵守 Kong <code>TrackScroll</code> 规范，用户向上滚动浏览历史时绝不强制拉回底部。</li>
+    <li><b>禁止凭据与隐私明文外泄</b>：API Key 仅存系统 Keychain（<code>mygo.Secrets</code>），绝不写入 <code>preferences.json</code>、不同步到远程设备、不回传给 <code>kongd</code>；诊断日志严禁记录用户原文、译文内容或未脱敏的密钥。</li>
+  </ul>
+  <h2 id="TFoB85a3">4. 系统架构与数据流</h2>
+  <mermaid id="tBxPfPFB">flowchart TB
+    subgraph Client[&quot;Kong 主客户端（Desktop / iOS / iPadOS · MyGo）&quot;]
+      Prefs[&quot;Preferences &amp;amp; Keychain&lt;br/&gt;preferences.json（同步）· mygo.Secrets（本地密钥）&quot;]
+      SettingsUI[&quot;Settings → 插件（会话翻译）&lt;br/&gt;总开关 · 网关/模型/密钥 · Agent 引擎开关矩阵&quot;]
+      ComposerBar[&quot;输入框上方翻译快捷条&lt;br/&gt;Session/Agent 开关 · 双语/中/英 · 学习 · 重试/直发&quot;]
+      KongPlugin[&quot;Kong 层会话插件管线（不侵入 Agent Hook）&lt;br/&gt;BeforeSend 发送前拦截 · OnItemCompleted 旁路翻译&quot;]
+      TimelineUI[&quot;Session 时间线渲染器&lt;br/&gt;User 原文+译文 · Assistant 覆盖层 · 表达折叠卡&quot;]
+    end
+
+    subgraph Gateway[&quot;OpenAI 兼容翻译网关（客户端直连）&quot;]
+      API[&quot;POST /chat/completions&lt;br/&gt;默认 http://127.0.0.1:3425/v1（Magpie）&lt;br/&gt;连接远程宿主时同样可用本机网关&quot;]
+    end
+
+    subgraph Daemon[&quot;目标宿主 kongd（本地或远程）&quot;]
+      OverlayStore[&quot;通用 Sidecar Overlay Store&lt;br/&gt;plugin.overlay.put · 历史水合 · 多端事件广播&quot;]
+      AgentSvc[&quot;agentsvc &amp;amp; Coding Agent 引擎（零翻译侵入）&lt;br/&gt;仅接收英文 Prompt 与产出英文 TurnItem&quot;]
+    end
+
+    SettingsUI &lt;--&gt; Prefs
+    ComposerBar &lt;--&gt; KongPlugin
+    KongPlugin &lt;--&gt; Prefs
+    KongPlugin &lt;--&gt;|&quot;translate / analyze（带 Keychain 密钥）&quot;| API
+    KongPlugin --&gt;|&quot;SentPrompt + 轻量英文回复上下文&quot;| AgentSvc
+    KongPlugin &lt;--&gt;|&quot;plugin.overlay.put / extension_overlay_updated&quot;| OverlayStore
+    AgentSvc --&gt;|&quot;统一 TurnItem 事件流&quot;| KongPlugin
+    OverlayStore --&gt;|&quot;历史加载自动合并 TurnItem.ExtensionOverlays&quot;| TimelineUI</mermaid>
+  <h3 id="Mwek8sSr">端到端一次对话时序</h3>
+  <mermaid id="kY0wMTgS">sequenceDiagram
+    participant U as 用户（Composer）
+    participant P as Kong 层翻译插件（客户端）
+    participant G as 翻译网关（本机 Magpie / OpenAI）
+    participant K as 目标宿主 kongd（本地/远程）
+    participant E as Coding Agent 引擎（无感）
+
+    U-&gt;&gt;P: 点击发送（中文 Prompt）
+    alt 对当前 Session/Agent 未启用 或 为 / ! 命令 或 纯英文
+      P-&gt;&gt;K: 原样发送 agent.turn.start / enqueue
+    else 需要翻译
+      P-&gt;&gt;G: POST /chat/completions（掩码保护代码/路径/引号）
+      alt 网关失败或掩码被破坏
+        P--&gt;&gt;U: 当场拦截并保留草稿（展示重试 / 跳过翻译直接发送）
+      else 翻译成功
+        P-&gt;&gt;K: 发送英文 SentPrompt（+ 轻量英文回复上下文，零 Agent Hook）
+        P-&gt;&gt;K: plugin.overlay.put（写入 UserOverlay 原文，供多端同步）
+        P--&gt;&gt;U: 立即渲染 User 气泡（中文原文 + 淡色英文）
+        K-&gt;&gt;E: 正常驱动引擎执行轮次
+        E--&gt;&gt;K: 流式产出 assistant / commentary 英文内容
+        K--&gt;&gt;U: 实时渲染英文原文
+        E--&gt;&gt;K: 条目完成 / Turn 结束
+        K--&gt;&gt;P: 统一 SessionEvent（条目完成，无已缓存译文）
+        P--&gt;&gt;U: 标记该条目状态为 translating
+        P-&gt;&gt;G: POST /chat/completions（翻译 + 可选提取 0-3 表达）
+        P-&gt;&gt;K: plugin.overlay.put（持久化至 Sidecar 缓存并广播其他客户端）
+        P--&gt;&gt;U: 增量渲染双语/中文译文与地道表达
+      end
+    end</mermaid>
+  <h2 id="hjj1JZl6">5. Kong 层通用插件平台扩展设计（不侵入 Agent Hook）</h2>
+  <p id="LnvG8v3w">所有插件拦截与展示能力均严格构建在 <b>Kong 自身的客户端会话层与 <code>kongd</code> 通用 Sidecar 覆盖层</b>，<b>完全不侵入</b>各 Coding Agent 原生 Hook（如 <code>.claude/settings.json</code> / Codex Hook）、Provider Driver（<code>claude</code> / <code>codex</code> / <code>acp</code> / <code>pi</code>）或 <code>agentsvc</code> 内部的调度钩子链（<code>HookChainRunner</code>）。底层 Agent 运行时对翻译插件完全无感：</p>
+  <h3 id="XHPxRxzy">5.1 客户端托管的内置官方插件（<code>runtime: &quot;builtin&quot;</code>）</h3>
+  <ul id="g4ViPMy3">
+    <li>在 <code>ExtensionManifest.Validate()</code> 与 <code>BuiltInExtensionCatalog()</code> 中新增官方内置条目 <code>id: &quot;translation&quot;</code>（显示名 <b>Phrase Translate</b> / 中文 <b>会话翻译</b>，署名致敬参考项目 <code>kilingzhang/phrase</code>，无 Node.js 运行时依赖），统一呈现在 <code>Settings → 插件</code> 目录中（与 <code>Ryugi</code> 并列）。</li>
+    <li>
+      <b>配置与密钥归属（用户已确认 Option A）</b>：
+      <ul>
+        <li>非敏感配置存入主客户端 <code>Preferences</code>（<code>preferences.json</code>），自动复用 Kong 现有的 <code>device.preferences.set/get</code> 与 <code>mergeSharedPreferences</code> 跨设备同步机制。</li>
+        <li>API Key 存入本机系统 <b>Keychain</b>（<code>mygo.Secrets.Service(&quot;app.kong.plugin.translation&quot;)</code>，与 <code>deviceRelaySecrets</code> / <code>creation.HostKeyService</code> 完全同源），绝不写入 <code>preferences.json</code>，也绝不传给远程 <code>kongd</code> 宿主。</li>
+        <li>连接任意本地或远程 <code>kongd</code> 宿主时，均由当前主客户端直连你配置的网关（如 Mac 本机 Magpie <code>http://127.0.0.1:3425/v1</code>）完成翻译，并将脱敏后的译文覆盖层写回目标宿主的 Sidecar 缓存供多端共享。</li>
+      </ul>
+    </li>
+    <li><b>一期扩展边界</b>：<code>BeforeSend</code> 与 <code>OnItemCompleted</code> 在一期作为 Kong 客户端层的通用 Go 插件接口落地，同时在 <code>TurnItemOverlay</code> 与 <code>kongd</code> 侧 <code>plugin.overlay.*</code> 保持完全插件无关的通用信封结构，后续其他 Kong 会话层插件可直接复用。</li>
+  </ul>
+  <h3 id="cR9FBYBI">5.2 三级启用作用域解析（Session &gt; Agent &gt; Global）</h3>
+  <p id="o-YAV5X7">在主客户端 <code>Preferences</code> 中新增 <code>TranslationPluginPreferences</code>（同步至 <code>preferences.json</code>）：</p>
+  <codeblock id="dRWf71pc" lang="go">type TranslationPluginPreferences struct {
+    Enabled          bool            `json:&quot;enabled&quot;`
+    DefaultEnabled   bool            `json:&quot;default_enabled&quot;`            // 总开关开启时各 Agent 的默认值（默认 true）
+    BaseURL          string          `json:&quot;base_url,omitempty&quot;`         // 默认 http://127.0.0.1:3425/v1
+    Model            string          `json:&quot;model,omitempty&quot;`            // 留空不硬编码；自动加载 GET /models 列表第一个模型，支持用户覆盖
+    SourceLang       string          `json:&quot;source_lang,omitempty&quot;`      // 默认 zh-CN
+    TargetLang       string          `json:&quot;target_lang,omitempty&quot;`      // 默认 en
+    ReadingMode      string          `json:&quot;reading_mode,omitempty&quot;`     // bilingual | chinese | english
+    LearningEnabled  bool            `json:&quot;learning_enabled,omitempty&quot;` // 默认 false
+    LearningExpanded bool            `json:&quot;learning_expanded,omitempty&quot;`
+    AgentOverrides   map[string]bool `json:&quot;agent_overrides,omitempty&quot;`  // key: NormalizeEngine(engine), 如 &quot;claude&quot;, &quot;codex&quot;, &quot;antigravity&quot;
+    SessionOverrides map[string]bool `json:&quot;session_overrides,omitempty&quot;`// key: &quot;&lt;serverID&gt;/&lt;sessionID&gt;&quot;（按单会话独立覆盖）
+}</codeblock>
+  <p id="DavJKajn"><b>解析规则（严格优先级）</b>：</p>
+  <ol id="NiNBu0T4">
+    <li>若插件总开关 <code>Enabled == false</code>，直接返回 <code>false</code>（总闸门，保证关闭时热路径仅一次布尔判断、零开销）。</li>
+    <li>若 <code>SessionOverrides[scopedSessionKey]</code> 存在，采用该值。</li>
+    <li>否则若 <code>AgentOverrides[NormalizeEngine(engine)]</code> 存在，采用该值。</li>
+    <li>否则回退到 <code>DefaultEnabled</code>（默认 <code>true</code>，用户可在 Settings 的 Agent 矩阵里关闭不需要的引擎；某引擎关闭后，仍可在单个 Session 快捷条里单独开启）。</li>
+  </ol>
+  <p id="DZTqNKo_">当会话被删除或归档清理时，自动修剪 <code>SessionOverrides</code> 中的陈旧键（同时受限于最大保留条数避免偏好文件膨胀）。</p>
+  <h3 id="FnHLRjcL">5.3 Kong 会话发送前拦截（Client Chat Pipeline）</h3>
+  <p id="BySLG2tZ">拦截点严格位于 <b>Kong 客户端聊天发送管线</b>（发出 <code>agent.turn.start</code>、<code>agent.turn.steer</code>、<code>agent.turn.enqueue</code> 以及新会话首轮发送之前），完全不进入底层 Agent Hook 或 Provider Driver：</p>
+  <codeblock id="bnxkpjp3" lang="go">type KongChatBeforeSendInput struct {
+    ServerID      string
+    SessionID     string
+    Engine        string
+    Prompt        string
+    IsSteer       bool
+    IsEnqueue     bool
+    SkipTransform bool // 用户手动点「跳过翻译直接发送」时为 true
+}
+
+type KongChatBeforeSendResult struct {
+    Transformed  bool
+    SentPrompt   string           // 实际发送给 kongd / Agent 的英文文本
+    UserOverlay  *TurnItemOverlay // 含用户原始输入（OriginalText），立即本地展示并写入 Sidecar
+    ExtraContext string           // 仅在有效启用时随请求附带的轻量英文回复说明（不走 Agent Hook）
+}</codeblock>
+  <ul id="KO1PxbkR">
+    <li><b>零侵入边界</b>：发送前翻译、失败拦截、草稿保留全部在客户端发包前完成；失败时根本不发送 RPC 给 <code>kongd</code>，不触碰 <code>agentsvc</code> turn slot、调度器 Hook 链或底层引擎进程。</li>
+    <li>
+      <b>排队与移动端离线队列语义</b>：
+      <ul>
+        <li>会话忙碌时发送追问（<code>agent.turn.enqueue</code>）：在客户端提交入队前立即同步翻译，失败当场拦截并保留输入框草稿；成功后发送翻译后的英文 <code>SentPrompt</code> 入队并写入 <code>UserOverlay</code>，队列卡片显示中文原文 + 淡色英文，出队执行时不再二次触发翻译。</li>
+        <li>移动端离线发件箱（<code>mobile_outbox.go</code>）：离线时保留原始草稿；重连冲刷前经过同一 <code>BeforeSend</code> 管线，若网关不可达则标记条目失败并提供「重试翻译」与「跳过翻译直接发送」。</li>
+      </ul>
+    </li>
+    <li><b>英文回复说明的轻量传递</b>：在 <code>agent.turn.start</code> / <code>steer</code> / <code>enqueue</code> 请求中增加一个通用的可选字段 <code>extra_context</code>（纯 Kong 层传入当轮上下文，不注册任何 Agent Hook），仅在当前会话启用了翻译插件时由 Kong 层附带一段简短的英文回复说明；关闭插件后该字段为空，彻底零残留。</li>
+    <li><b>零污染保证</b>：底层引擎（Claude / Codex / ACP / Pi）仅收到英文 <code>SentPrompt</code>；原生线程历史保持纯英文；用户原始中文输入仅存于展示覆盖层。</li>
+  </ul>
+  <h3 id="X4eLjVfi">5.4 Kong 事件流旁路观察与通用 Sidecar 覆盖层（<code>TurnItemOverlay</code>）</h3>
+  <p id="otd8Ssz1">结果翻译同样完全留在 <b>Kong 层</b>：客户端旁路观察从 <code>kongd</code> 收到的统一 <code>SessionEvent</code> / <code>TurnItem</code> 流，在 <code>assistant</code> 或 <code>commentary</code> 条目完成后异步调用本机/配置的翻译网关，并把结果写入目标宿主 <code>kongd</code> 的<b>插件无关 Sidecar Overlay Store</b>，由 <code>kongd</code> 负责持久化、历史水合与同会话多端广播——<b>不修改 <code>agentsvc</code> 原始消息存储，也不侵入任何 Agent Hook 或引擎回调</b>：</p>
+  <codeblock id="SIyAStok" lang="go">type TurnItemOverlay struct {
+    PluginID     string              `json:&quot;plugin_id&quot;`
+    Kind         string              `json:&quot;kind&quot;` // &quot;user_translation&quot; | &quot;assistant_translation&quot;
+    Status       string              `json:&quot;status&quot;` // &quot;translating&quot; | &quot;ready&quot; | &quot;error&quot;
+    SourceLang   string              `json:&quot;source_lang,omitempty&quot;`
+    TargetLang   string              `json:&quot;target_lang,omitempty&quot;`
+    OriginalText string              `json:&quot;original_text,omitempty&quot;` // 用于 user 气泡保留用户输入原文
+    Translated   string              `json:&quot;translated_text,omitempty&quot;`
+    ReadingText  string              `json:&quot;reading_text,omitempty&quot;`  // 双语模式下已去重相同代码块的译文
+    Phrases      []TranslationPhrase `json:&quot;phrases,omitempty&quot;`
+    Error        string              `json:&quot;error,omitempty&quot;`
+    ProviderKey  string              `json:&quot;provider_key,omitempty&quot;`  // hash(base_url + model + learning)
+    UpdatedAtMs  int64               `json:&quot;updated_at_ms,omitempty&quot;`
+}
+
+type TranslationPhrase struct {
+    Expression string `json:&quot;expression&quot;`
+    Meaning    string `json:&quot;meaning&quot;`
+    Example    string `json:&quot;example&quot;`
+}</codeblock>
+  <ul id="JspIVzYt">
+    <li><b>写入与多端广播 RPC（<code>plugin.overlay.put</code>）</b>：客户端完成翻译后调用目标宿主的 <code>plugin.overlay.put</code>（参数 <code>plugin_id</code>、<code>session_id</code>、<code>item_id</code>、<code>content_hash</code>、<code>overlay</code>），<code>kongd</code> 落盘至 Sidecar 缓存并向同会话其他在线客户端广播 <code>extension_overlay_updated</code> 事件（单客户端就地合并刷新，不重拉历史）。</li>
+    <li><b>历史加载自动水合</b>：<code>kongd</code> 在返回会话历史（<code>agent.session.history</code> / <code>agent.session.get</code>）时，从 Sidecar 缓存按 <code>(session_id, item_id)</code> 与 <code>content_hash</code> 批量水合 <code>TurnItem.ExtensionOverlays</code>，桌面端、iOS/iPadOS 与远程宿主重开会话秒级还原，无需重复调用翻译网关。</li>
+    <li><b>按需单条翻译与重试</b>：失败条目的「重试翻译」、切换模型/开启学习后的单条重译，以及对<b>中途开启翻译前的历史未译消息</b>点击 hover 栏「翻译」按钮，均直接触发客户端单条翻译并在完成后调用 <code>plugin.overlay.put</code> 写回缓存（不自动批量回译旧历史，避免打开长会话突发消耗大量 Token）。</li>
+  </ul>
+  <h2 id="1gOpc73E">6. 官方翻译插件（<code>translation</code>）详细设计</h2>
+  <h3 id="bV4DQSt_">6.1 文本保护与掩码还原（借鉴 <code>phrase/mcp/translator.mjs</code>）</h3>
+  <p id="p1o2hPxR">在向翻译模型发送任何文本前，先用确定性扫描器将不可翻译片段替换为不透明占位符 <code>KONG_TR_0_END</code>、<code>KONG_TR_1_END</code>…，合并重叠区间后再发给模型：</p>
+  <ul id="txqpHFO_">
+    <li>围栏代码块（<code>```…```</code> / <code>~~~…~~~</code>）与缩进代码块</li>
+    <li>行内代码（<code>`…`</code>）</li>
+    <li>URL（<code>http(s)://…</code>）与 Markdown 链接/图片目标地址 <code>(…)</code></li>
+    <li>常见路径与环境变量（<code>/abs/path</code>、<code>./rel/path</code>、<code>~/path</code>、<code>pkg/file.go:42</code>、<code>$VAR</code>）</li>
+    <li>Kong 专属引用标记（<code>@path/to/file</code>、<code>$skill-name</code>、文件路径锚点）</li>
+    <li>显式加引号的中文业务字面量（如 <code>&quot;设置&quot;</code>、<code>「重试翻译」</code>、<code>『提交』</code>，防止用户要求修改中文 UI 文案时被误翻成英文）</li>
+  </ul>
+  <p id="884lP2Vv">模型返回后执行<b>严格 1:1 校验还原</b>：每个占位符必须恰好出现一次，且输出中不得残留伪造的 <code>KONG_TR_</code> 前缀；一旦校验不通过，直接判定为翻译校验失败（触发 fail-closed 或错误重试），绝不把损坏的代码或路径发给 Agent。</p>
+  <h3 id="HYOvYjBq">6.2 发送前输入翻译与会话语言指令</h3>
+  <ul id="tQOrK-IP">
+    <li><b>放行条件（不触发翻译）</b>：空文本；以 <code>/</code> 或 <code>!</code> 开头的命令；调度器/内部交接消息（<code>IsSchedulerTurn == true</code>）；<code>SkipTransform == true</code>；或当前方向为中译英但输入不含汉字（<code>unicode.Han</code>），直接放行。</li>
+    <li><b>输出校验</b>：中译英结果必须非空、包含拉丁字母且不能原封不动返回中文原文（防止模型拒绝翻译或复读）。</li>
+    <li><b>英文回复引导（Kong 层轻量附带）</b>：只要当前 Session 有效启用了翻译插件，客户端在发送该轮请求时通过 <code>extra_context</code> 附带轻量的英文回复引导（参考 Phrase 提示词）：要求 Agent 用英文进行推理说明、提问、规划和回复，同时严格保留用户明确要求的交付物语言（如中文文档、中文 UI 文案、引号内文本与代码内容），且不要自己附加中文翻译或词汇表；关闭插件后零附带，不碰任何 Agent 原生 Hook。</li>
+    <li><b>超时控制</b>：输入翻译请求超时 <code>25s</code>（支持用户取消上下文）；单条最大字符数上限 <code>100,000</code> 字符。</li>
+  </ul>
+  <h3 id="ndKejKFR">6.3 Turn 结果后台翻译与可选「表达学习」</h3>
+  <ul id="6Vb0DztA">
+    <li><b>触发时机</b>：仅对主会话（非 subagent 内部进程）中已完成的 <code>assistant</code> 与 <code>commentary</code> 条目触发，按 <code>session_id</code> 串行或小并发（默认并发度 <code>2</code>，建议默认值）异步执行，避免瞬间打爆本地网关。</li>
+    <li><b>跳过条件</b>：纯代码块、空白文本、或内容本身已是目标阅读语言（例如英译中模式下文本主体已是中文且不含足够英文散文时跳过，避免重复翻译）。</li>
+    <li><b>双语代码块去重</b>：在 <code>bilingual</code> 模式下生成 <code>ReadingText</code> 时，比对原文与译文中的围栏代码块，自动剔除译文中与原文完全一致的代码块，使代码只展示一次、中文散文紧邻其下；<code>chinese</code> 模式下展示完整 <code>Translated</code>（保留代码块）。</li>
+    <li>
+      <b>可选「表达学习」模式</b>：
+      <ul>
+        <li>默认关闭（<code>learning_enabled = false</code>，专注极速纯翻译；建议默认值）。</li>
+        <li>开启后，同一次分析请求返回 JSON：<code>{&quot;translation&quot;:&quot;…&quot;,&quot;phrases&quot;:[{&quot;expression&quot;:&quot;…&quot;,&quot;meaning&quot;:&quot;…&quot;,&quot;example&quot;:&quot;…&quot;}]}</code>。</li>
+        <li>严格过滤提取结果：最多保留 3 条；<code>expression</code> 长度 ≤ 100、不含 Markdown 特殊符号或占位符、去重，且<b>必须是原文非代码散文中的精确连续子串</b>（校验不通过则丢弃该条，不影响译文展示）。</li>
+        <li>渲染英文原文时（非 <code>chinese</code> 模式），仅在非代码/非链接/非已有加粗的散文区间中将命中的表达高亮加粗。</li>
+      </ul>
+    </li>
+    <li>
+      <b>特殊会话类型与调度轮次边界（建议默认值）</b>：
+      <ul>
+        <li><b>Fork 会话（<code>agent.session.fork</code>）</b>：继承父会话的 <code>SessionOverride</code>，并复制父会话的 Sidecar <code>(session_id, item_id)</code> 覆盖层索引（同时共享内容哈希缓存），确保 Fork 后历史双语状态不断裂。</li>
+        <li><b>Sidechat（<code>sidechat_fleeting</code> / <code>sidechat_retained</code>）</b>：新建时继承父会话的显式 <code>SessionOverride</code>（若无则沿用 <code>AgentOverrides</code>），并支持在 Sidechat 内独立切换。</li>
+        <li><b>Creation Mode（<code>IsCreation()</code>）</b>：按普通用户会话处理（遵循 Agent / Session 开关），方便用户在 Creation Mode 中用中文交互。</li>
+        <li><b>子 Agent 与 Swarm Worker（<code>ProviderSubagent != nil</code> / <code>IsSwarmChild()</code>）</b>：排除在自动翻译之外，不自动改写或批量翻译内部协同消息。</li>
+        <li><b>调度器触发轮次（<code>IsSchedulerTurn == true</code>，如 Goal / Orchestrator / 定时任务 / Ryugi 评审唤醒）</b>：跳过输入 <code>TransformPrompt</code>（绝不篡改系统生成的调度指令），但若会话已启用翻译，仍保持英文回复引导并自动翻译 Agent 产出的 <code>assistant</code> / <code>commentary</code> 结果，方便用户双语阅读执行汇报。</li>
+      </ul>
+    </li>
+    <li><b>超时控制</b>：回复翻译/分析超时 <code>60s</code>；对 DeepSeek 系列模型自动附带 <code>thinking: {&quot;type&quot;: &quot;disabled&quot;}</code> 以降低延迟（与 Phrase 一致）。</li>
+  </ul>
+  <h3 id="9Frj7-kh">6.4 网关配置、Keychain 密钥安全与诊断日志</h3>
+  <ul id="7tENsPAS">
+    <li><b>默认配置（存客户端 <code>Preferences</code>）</b>：<code>base_url = &quot;http://127.0.0.1:3425/v1&quot;</code>，<code>model = &quot;&quot;</code>（不硬编码；自动请求 <code>GET /models</code> 并默认选中返回列表的第一个模型，找不到或未配置时给出明确提示），<code>source_lang = &quot;zh-CN&quot;</code>，<code>target_lang = &quot;en&quot;</code>。</li>
+    <li><b>URL 安全校验</b>：仅允许 <code>http</code> / <code>https</code>，拒绝 URL 中夹带 <code>user:pass@</code>、query 或 fragment，自动拼接 <code>/chat/completions</code>。</li>
+    <li><b>密钥隔离存储（系统 Keychain）</b>：API Key 严格存储在系统 Keychain（<code>mygo.Secrets.Service(&quot;app.kong.plugin.translation&quot;)</code>，键名 <code>api_key</code>），绝不写入 <code>preferences.json</code>，绝不经 <code>device.preferences</code> 或任何 RPC 传出本机；UI 仅展示「已配置密钥」状态与「清除密钥」操作。</li>
+    <li><b>诊断日志</b>：翻译失败时自动追加 JSONL 到客户端数据目录下的 <code>logs/translation-plugin.log</code>（2 × 5 MiB 滚动），仅记录时间戳、操作类型（<code>translate</code> / <code>analyze</code>）、模型、脱敏后的 endpoint、HTTP 状态码与截断后的错误摘要，严禁记录原文/译文与凭据。</li>
+    <li><b>连通测试（Settings 测试连接）</b>：由客户端直接对当前配置的 <code>base_url</code> / <code>model</code> / Keychain 密钥发起轻量探测（如最小短句或 <code>/models</code> 检查），即时反馈可达性与错误信息。</li>
+  </ul>
+  <h3 id="kcFNqKM4">6.5 Sidecar 译文缓存设计</h3>
+  <ul id="aFawXj3P">
+    <li>存储位置：每个目标宿主 <code>kongd</code> 在 <code>&lt;StateDir&gt;/extensions-data/overlays/translation.json</code> 维护通用 Sidecar 缓存（<code>0600</code> 权限，原子临时文件 rename 落盘，异步防抖合并写入，避免频繁 fsync）。</li>
+    <li>
+      两层索引：
+      <ol>
+        <li><b>内容缓存（LRU，上限 2000 条 / 16 MiB）</b>：键为 <code>sha256(provider_key | dir | text)</code>，相同内容跨会话复用零额外请求。</li>
+        <li><b>会话条目映射（<code>session_id → item_id → overlay_ref</code>）</b>：支持历史加载 O(1) 水合与 User 气泡原文恢复；随会话删除自动回收，Fork 会话自动复制映射，缓存总占用有硬上限。</li>
+      </ol>
+    </li>
+    <li><b>切换阅读模式零重译</b>：<code>bilingual</code> / <code>english</code> / <code>chinese</code> 切换纯粹在客户端视图层即时切换，不重新请求后端；仅当切换为「开启学习模式」且该条目旧缓存未含 <code>phrases</code> 时，允许用户点击单条重译或对新消息生效（不自动批量重刷历史会话，防止 Token 激增）。</li>
+  </ul>
+  <h2 id="3jAb6KkE">7. 界面与交互规范（遵循 <code>DESIGN.md</code>）</h2>
+  <p id="LswOCJEJ">Kong 的高频率阅读与输入区采用克制、高清晰度矢量排版与 0.5pt 细分隔线，不加装饰性噪音。以下 UI 融入现有组件体系，自动跟随全套主题色板与亮/暗模式：</p>
+  <h3 id="-gn0LUFF">7.1 输入框上方轻量翻译快捷条（Composer Translation Strip）</h3>
+  <ul id="vm7nFodp">
+    <li><b>可见性</b>：仅当官方翻译插件在 <code>Settings → 插件</code> 中处于<b>启用</b>状态时展示；全局关闭时完全隐藏，零空间占用。</li>
+    <li>
+      <b>位置与结构</b>：紧贴聊天输入框上方（与现有 setup banner 同层，单行紧凑 <code>24–28pt</code> 高度，窄屏/移动端自动换行且触控目标 ≥ <code>44pt</code>）：
+      <ul>
+        <li><b>状态与作用域切换按钮</b>：显示 <code>翻译：开</code> / <code>翻译：关</code>（若为当前 Session 单独覆盖可附轻量标记如 <code>本会话</code>；若继承自 Agent 显示如 <code>Claude</code>）。点击直接切换当前 Session 开关；右键或点击下拉箭头可展开菜单选择「仅当前会话开启/关闭」「恢复跟随 &lt;Agent&gt; 默认」「为 &lt;Agent&gt; 默认开启/关闭」。</li>
+        <li><b>阅读模式切换</b>：一键循环 <code>双语</code> → <code>仅中文</code> → <code>仅英文</code>（全局客户端偏好或按会话记住，建议默认作为插件全局阅读视图偏好，切换即时刷新当前视口）。</li>
+        <li><b>表达学习开关</b>：紧凑切换 <code>学习 ▸ / ▾</code>（开启学习模块时控制例句默认折叠/展开；未开启学习模块时点击可直接开启或提示）。</li>
+        <li><b>设置入口图标</b>：点击直达 <code>Settings → 插件 → 会话翻译</code>。</li>
+      </ul>
+    </li>
+    <li>
+      <b>发送前翻译态与失败条</b>：
+      <ul>
+        <li>点击发送且需要翻译时，发送按钮/输入框上方展示轻量 <code>翻译中…</code> 指示（遵守 <code>Animation Style: Off</code> / <code>Reduce Motion</code> 降级为静态文本）。</li>
+        <li>翻译失败时，输入框草稿<b>原样保留且可编辑</b>，紧邻输入框上方展示语义化危险色内联条（<code>p.Danger.Alpha(.10)</code> 底色 + <code>0.5pt</code> 边框），显示简明错误原因，并提供 <b>重试翻译</b> 与 <b>跳过翻译直接发送</b> 两个按钮。</li>
+      </ul>
+    </li>
+  </ul>
+  <h3 id="P43FOAvo">7.2 时间线渲染规则</h3>
+  <ul id="ySMqme5i">
+    <li>
+      <b>User 气泡</b>：
+      <ul>
+        <li><code>双语</code> / <code>仅中文</code> 模式：主气泡显示用户原始中文输入；气泡下方以次级弱化色（<code>tones.Tertiary</code>）单行/多行展示 <code>EN · &lt;发给 Agent 的英文 Prompt&gt;</code>（超长可折叠）。</li>
+        <li><code>仅英文</code> 模式：主气泡直接显示发给 Agent 的英文 Prompt，保持纯英文阅读沉浸感。</li>
+      </ul>
+    </li>
+    <li>
+      <b>Assistant / Commentary 条目</b>：
+      <ul>
+        <li><code>双语</code> 模式：上方渲染英文 Markdown（若学习开启且有命中表达，仅对非代码散文加粗高亮）；下方以 <code>0.5pt</code> 细分隔线 + <code>11pt</code> 弱化标签 <code>译文</code> 引出中文 Markdown（已去除与原文重复的代码块）。</li>
+        <li><code>仅中文</code> 模式：译文就绪后直接展示完整中文 Markdown（含代码块）；译文加载中或失败时自动回退展示英文原文，确保回复永不空白。</li>
+        <li><code>仅英文</code> 模式：仅展示英文 Markdown（学习开启时保留表达高亮）。</li>
+        <li><b>加载、未译与失败态</b>：后台翻译中在英文正文下方显示一行弱化 <code>翻译中…</code>；失败时显示内联错误摘要与 <code>重试翻译</code> 幽灵按钮；在已启用翻译的会话中，若某条早期历史 <code>assistant</code> / <code>commentary</code> 尚未翻译，在消息 hover 操作栏提供轻量的 <code>翻译</code> 幽灵按钮按需触发（<code>仅中文</code> 模式下未译历史回退展示英文原文）。</li>
+        <li><b>表达学习折叠块</b>：当 <code>phrases</code> 非空时，在条目底部展示 <code>地道表达 · N ▸ / ▾</code>；折叠态单行展示词组列表（使用主题强调色），展开态展示每条表达的中文释义与英文例句。单条展开状态独立记忆，不影响其他消息。</li>
+      </ul>
+    </li>
+    <li><b><code>TrackScroll</code> 保护</b>：收到 <code>extension_overlay_updated</code> 导致条目高度增减时，沿用现有流式自动跟随规则（仅当已在底部且未主动滚动时保持贴底，绝不打断用户的滚轮/触控板惯性或历史阅读位置）。</li>
+  </ul>
+  <h3 id="xqNZXIxq">7.3 <code>Settings → 插件 → 会话翻译</code></h3>
+  <ul id="81kHYu1Y">
+    <li>
+      <b>Settings 插件卡片</b>：复用 <code>ext_plugins_ui.go</code> 卡片框架，展开展示：
+      <ul>
+        <li>总开关、连通测试（Diagnostics / 测试连接）</li>
+        <li>网关配置表单：<code>Base URL</code>、<code>Model</code>（自动拉取 <code>GET /models</code> 列表并默认选中第一项，支持刷新列表、下拉切换及手动填写自定义模型 ID）、<code>API Key</code>（密码框，留空不覆盖已存密钥，提供「清除密钥」操作）</li>
+        <li><b>按 Agent（引擎）默认开启矩阵</b>：列出 Kong 各引擎（<code>Codex</code>、<code>Claude</code>、<code>Antigravity</code>、<code>OpenCode</code>、<code>Pi</code>、<code>Grok</code>、<code>Kimi</code>、<code>Cursor</code>）的独立开关芯片/行，直观控制哪些 Agent 默认启用翻译</li>
+        <li>阅读与学习默认值：默认阅读模式（<code>双语 / 仅中文 / 仅英文</code>）、开启地道表达学习（默认关）、表达默认展开状态（默认折叠）</li>
+      </ul>
+    </li>
+    <li><b>不新增斜杠命令</b>：不拦截 <code>/translate</code> 或 <code>/phrase</code>，所有快捷操作统一通过输入框上方翻译条与 Settings 面板完成（用户已确认）。</li>
+  </ul>
+  <h2 id="rtQYnWDF">8. 约束与验证计划</h2>
+  <ul id="vnc1aaSE">
+    <li><b>国际化（i18n）合规</b>：所有新增用户可见文案（设置项、快捷条按钮、错误提示）全部写入 <code>locales/en.json</code> 与全部目标语言目录，并运行 <code>go tool mygo i18n check .</code> 与 <code>go tool mygo generate .</code>。</li>
+    <li>
+      <b>分层测试覆盖</b>：
+      <ol>
+        <li><b>Go 单元测试（<code>internal/translate</code> + <code>internal/kongd</code> + 客户端）</b>：掩码保护与严格还原（代码块/路径/URL/引号中文/篡改占位符 fail-closed）、三级作用域优先级（Session &gt; Agent &gt; Global）、输入翻译成功/拦截/跳过、<code>assistant+commentary</code> 过滤与 <code>thought</code> 排除、<code>kongd</code> 通用 Sidecar 缓存持久化/历史水合/Fork 复制/删除回收、Keychain 读写与脱敏、关闭时热路径零调用。</li>
+        <li><b>Headless UI 测试（<code>ui.Tester</code>）</b>：插件开关与快捷条可见性、输入翻译失败保留草稿 + 重试/直发交互、<code>双语/仅中文/仅英文</code> 切换、表达折叠块独立状态、异步译文更新下 <code>TrackScroll</code> 贴底/取消跟随回归测试，并按需产出 <code>KONG_RENDER_DIR</code> PNG 快照核对视觉效果。</li>
+        <li><b>Stage 2 <code>cua-pool</code> 实机验证</b>：仅验证涉及 <code>TrackScroll</code> 异步高度变化下的滚轮/触控板/滚动条行为与实机渲染。</li>
+      </ol>
+    </li>
+  </ul>
+  <h2 id="2ks-NWAS">9. 留给实现阶段自主决定的事项（What&apos;s Left to the Builder）</h2>
+  <ul id="FZfyoiWp">
+    <li><b>具体代码文件拆分</b>：例如新增纯 Go 翻译内核包 <code>internal/translate/</code>（掩码、OpenAI 客户端、表达式提取与去重），<code>internal/kongd/ext_overlays.go</code>（通用 Sidecar 存储与 RPC/水合），以及客户端 <code>chat_plugin_translation.go</code> / <code>agent_translation_ui.go</code>。</li>
+    <li><b>JSON 宽松解析细节</b>：兼容翻译模型偶尔包裹 <code>```json … ```</code> 代码围栏的情况，以及 HTTP 客户端连接池复用与重试退避策略。</li>
+    <li><b>Sidecar 缓存文件格式</b>：选用原子 JSON 快照或轻量 JSONL 追加+定期压缩，只要满足 2000 条 / 16 MiB 上限、0600 权限、快速加载与并发安全即可。</li>
+    <li><b>Agent 开关矩阵在窄屏/移动端的排布</b>：桌面端可用 2 列紧凑网格或换行药丸开关，移动端自动流式单列/换行，保持 <code>DESIGN.md</code> 间距与触控尺寸规范。</li>
+  </ul>
+  <h2 id="dSLdCzE_">10. 本次讨论使用的 Artifact 记录</h2>
+  <ul id="N7ftK5DG">
+    <li><b>设计文档</b>：<code>document/translation-plugin</code>（<code>.ryugi/artifacts/document/translation-plugin/doc.xml</code>）— 完成了 Round 1 的 7 项核心架构与体验决策，通过批注确认了按单个 Session 与按 Agent（引擎）维度独立开启的需求，并已通过独立实现前评审（Builder Check）补齐多宿主归属、排队/离线发件箱、历史按需翻译、Fork/Sidechat/Swarm/调度轮次边界与一期内置钩子范围。</li>
+  </ul>
+  <hr id="jlrxpGlC" />
+  <p id="0ldWIIrr"><b>设计审批</b>：请审阅上述完整设计规范（如有需要调整的默认项可直接批注或选「需要修改」）：<ask id="approve"><option value="approve">批准设计，开始按规范实现</option><option value="revise">需要修改（请在文档中批注或回复说明）</option></ask></p>
+</doc>
+
