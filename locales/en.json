@@ -6931,5 +6931,18 @@
         "type": "String"
       }
     }
-  }
+  },
+  "wtReposLabelFmt": "{count} repos",
+  "@wtReposLabelFmt": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "wtReposAllSelected": "All repos",
+  "wtReposMenuTitle": "Repositories",
+  "wtReposSearchPlaceholder": "Filter repositories…",
+  "wtReposBaseInputPlaceholder": "Base branch (e.g. main)",
+  "wtRepoSwitcherLabel": "Active repo"
 }

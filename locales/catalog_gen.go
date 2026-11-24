@@ -39745,3 +39745,63 @@ func WtSetCleanReportFmt(removed string, kept string) string {
 func (msgs Messages) WtSetCleanReportFmt(removed string, kept string) string {
 	return Catalog.Format(msgs.locale, "wtSetCleanReportFmt", map[string]any{"removed": removed, "kept": kept})
 }
+
+// WtReposLabelFmt says "{count} repos"
+// in the language the app shows.
+func WtReposLabelFmt(count string) string { return In(i18n.Locale()).WtReposLabelFmt(count) }
+
+// WtReposLabelFmt says "{count} repos"
+// in the language of msgs.
+func (msgs Messages) WtReposLabelFmt(count string) string {
+	return Catalog.Format(msgs.locale, "wtReposLabelFmt", map[string]any{"count": count})
+}
+
+// WtReposAllSelected says "All repos"
+// in the language the app shows.
+func WtReposAllSelected() string { return In(i18n.Locale()).WtReposAllSelected() }
+
+// WtReposAllSelected says "All repos"
+// in the language of msgs.
+func (msgs Messages) WtReposAllSelected() string {
+	return Catalog.Format(msgs.locale, "wtReposAllSelected", nil)
+}
+
+// WtReposMenuTitle says "Repositories"
+// in the language the app shows.
+func WtReposMenuTitle() string { return In(i18n.Locale()).WtReposMenuTitle() }
+
+// WtReposMenuTitle says "Repositories"
+// in the language of msgs.
+func (msgs Messages) WtReposMenuTitle() string {
+	return Catalog.Format(msgs.locale, "wtReposMenuTitle", nil)
+}
+
+// WtReposSearchPlaceholder says "Filter repositories…"
+// in the language the app shows.
+func WtReposSearchPlaceholder() string { return In(i18n.Locale()).WtReposSearchPlaceholder() }
+
+// WtReposSearchPlaceholder says "Filter repositories…"
+// in the language of msgs.
+func (msgs Messages) WtReposSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "wtReposSearchPlaceholder", nil)
+}
+
+// WtReposBaseInputPlaceholder says "Base branch (e.g. main)"
+// in the language the app shows.
+func WtReposBaseInputPlaceholder() string { return In(i18n.Locale()).WtReposBaseInputPlaceholder() }
+
+// WtReposBaseInputPlaceholder says "Base branch (e.g. main)"
+// in the language of msgs.
+func (msgs Messages) WtReposBaseInputPlaceholder() string {
+	return Catalog.Format(msgs.locale, "wtReposBaseInputPlaceholder", nil)
+}
+
+// WtRepoSwitcherLabel says "Active repo"
+// in the language the app shows.
+func WtRepoSwitcherLabel() string { return In(i18n.Locale()).WtRepoSwitcherLabel() }
+
+// WtRepoSwitcherLabel says "Active repo"
+// in the language of msgs.
+func (msgs Messages) WtRepoSwitcherLabel() string {
+	return Catalog.Format(msgs.locale, "wtRepoSwitcherLabel", nil)
+}

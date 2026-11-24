@@ -512,6 +512,8 @@ type agentPaneView struct {
 	wtExistingPath              string
 	wtExistingBranch            string
 	wtSelectedRepos             []string
+	wtReposQuery                string
+	wtActiveRepoPath            string
 	wtModeMenuOpen              bool
 	wtBaseMenuOpen              bool
 	wtReposMenuOpen             bool
@@ -815,6 +817,7 @@ type agentFrontendState struct {
 	wtSettingsDirDraft       string
 	wtCleanupBusy            bool
 	wtLastCleanupReport      *agentsvc.WorktreeCleanupReport
+	selectedReposByProject   map[string][]string
 	reqInFlight            map[string]bool
 	queueDecks             map[string]*agentQueueDeckUIState
 	pendingOps             map[string]agentPendingOp

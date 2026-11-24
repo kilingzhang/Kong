@@ -191,6 +191,24 @@ func (s *Service) WorktreeSetupSnapshot(sessionID string) *WorktreeSetupSnapshot
 	return s.worktreeSetupTracker.Get(strings.TrimSpace(sessionID))
 }
 
+// FindProject looks up an active project by ID.
+func (s *Service) FindProject(projectID string) (Project, bool) {
+	if s == nil || s.store == nil {
+		return Project{}, false
+	}
+	return s.store.FindProject(projectID)
+}
+
+// SetProjectWorktreeConfig persists multi-repo tracked repositories and custom layout command on projectID.
+func (s *Service) SetProjectWorktreeConfig(projectID string, trackedRepos []string, layoutCmd string) (Project, IndexSnapshot, error) {
+	proj, snap, err := s.store.SetProjectWorktreeConfig(projectID, trackedRepos, layoutCmd)
+	if err != nil {
+		return Project{}, IndexSnapshot{}, err
+	}
+	s.notifyIndexChanged(snap)
+	return proj, snap, nil
+}
+
 // UpdateSessionWorkspace atomically updates a session's workspace/branch fields and broadcasts the index snapshot.
 func (s *Service) UpdateSessionWorkspace(sessionID string, patch SessionWorkspacePatch) (Session, IndexSnapshot, error) {
 	sess, snap, err := s.store.UpdateSessionWorkspace(sessionID, patch)

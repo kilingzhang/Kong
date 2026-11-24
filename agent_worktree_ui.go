@@ -572,17 +572,20 @@ func (a *app) renderComposerWorktreeControls(
 				ui.Text(c, baseLabel).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(160).MinWidth(0)
 				chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
 			})
-			baseBtn.OnClick(func() {
-				pv.wtBaseMenuOpen = !pv.wtBaseMenuOpen
-				if pv.wtBaseMenuOpen {
-					pv.wtModeMenuOpen = false
-					if len(pv.wsBranches) == 0 && proj.RootPath != "" {
-						a.loadWorkspacePopoverBranches(blk.ID, pv, a.blockWorkspaceServerID(blk), proj.RootPath)
+				baseBtn.OnClick(func() {
+					pv.wtBaseMenuOpen = !pv.wtBaseMenuOpen
+					if pv.wtBaseMenuOpen {
+						pv.wtModeMenuOpen = false
+						if len(pv.wsBranches) == 0 && proj.RootPath != "" {
+							a.loadWorkspacePopoverBranches(blk.ID, pv, a.blockWorkspaceServerID(blk), proj.RootPath)
+						}
 					}
-				}
-			})
-		}
-	})
+				})
+			}
+			if strat.Type == agentsvc.WorkspaceStrategyWorktree && len(proj.TrackedRepos) >= 2 {
+				a.renderComposerWorktreeReposControl(c, t, p, tones, surf, tx, blk, pv, proj, true, metaCtrlH)
+			}
+		})
 
 	// Workspace mode menu popover
 	if pv.wtModeMenuOpen {
@@ -713,6 +716,175 @@ func (a *app) renderComposerWorktreeControls(
 				}
 			})
 	}
+}
+
+func (a *app) renderComposerWorktreeReposControl(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, proj agentsvc.Project, isGitContainer bool, metaCtrlH float32,
+) {
+	if pv == nil || blk == nil || len(proj.TrackedRepos) < 2 {
+		return
+	}
+	if pv.wtMode != agentsvc.WorkspaceStrategyWorktree {
+		return
+	}
+
+	// Initialize selection from remembered per-project choice, defaulting to all tracked repos.
+	if len(pv.wtSelectedRepos) == 0 {
+		if a.agent.selectedReposByProject != nil && len(a.agent.selectedReposByProject[proj.ID]) > 0 {
+			pv.wtSelectedRepos = append([]string(nil), a.agent.selectedReposByProject[proj.ID]...)
+		} else {
+			pv.wtSelectedRepos = append([]string(nil), proj.TrackedRepos...)
+		}
+	}
+
+	selSet := make(map[string]bool, len(pv.wtSelectedRepos))
+	for _, r := range pv.wtSelectedRepos {
+		selSet[r] = true
+	}
+
+	chipLabel := tx.WtReposAllSelected()
+	if len(pv.wtSelectedRepos) < len(proj.TrackedRepos) {
+		chipLabel = tx.WtReposLabelFmt(strconv.Itoa(len(pv.wtSelectedRepos)))
+	}
+
+	ui.Column(c.Key("composer-wt-repos-wrap-"+blk.ID)).Gap(6).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			btn := ui.ButtonBase(c.Key("composer-wt-repos-btn-"+blk.ID)).
+				Height(metaCtrlH).Padding(0, 8).Radius(6).Gap(4).AlignItems(ui.Center).
+				Label(chipLabel).AccessSelected(pv.wtReposMenuOpen)
+			if pv.wtReposMenuOpen {
+				btn.Background(surf.RowSelected)
+			} else if btn.Hovered() {
+				btn.Background(surf.RowHover)
+			} else {
+				btn.Background(surf.SegmentTrackBg)
+			}
+			btn.Children(func() {
+				ui.Text(c, chipLabel).FontSize(12).TextColor(p.Text).SingleLine()
+				chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+			})
+			btn.OnClick(func() {
+				pv.wtReposMenuOpen = !pv.wtReposMenuOpen
+			})
+
+			// Plain container project (not itself a Git repo) gets a freeform base branch input.
+			if !isGitContainer {
+				baseBox := ui.Row(c.Key("composer-wt-container-base-"+blk.ID)).
+					Height(metaCtrlH).Width(150).Padding(0, 8).Radius(6).AlignItems(ui.Center).
+					Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+				baseBox.Children(func() {
+					ui.TextInputBase(c.Key("composer-wt-container-base-in-"+blk.ID), &pv.wtBaseBranch).
+						FillWidth().FontSize(12).TextColor(p.Text).
+						Placeholder(tx.WtReposBaseInputPlaceholder()).PlaceholderColor(tones.Tertiary).
+						Label(tx.WtReposBaseInputPlaceholder())
+				})
+			}
+		})
+
+		if pv.wtReposMenuOpen {
+			ui.Column(c.Key("composer-wt-repos-menu-"+blk.ID)).
+				Width(280).Padding(8).Gap(4).Radius(10).
+				Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).
+				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.22)).
+				Children(func() {
+					ui.Text(c, tx.WtReposMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 6)
+					if len(proj.TrackedRepos) > 8 {
+						sBox := ui.Row(c).FillWidth().Padding(4, 8).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+						sBox.Children(func() {
+							ui.TextInputBase(c.Key("wt-repos-search-"+blk.ID), &pv.wtReposQuery).
+								FillWidth().FontSize(12).TextColor(p.Text).
+								Placeholder(tx.WtReposSearchPlaceholder()).PlaceholderColor(tones.Tertiary).
+								Label(tx.WtReposSearchPlaceholder())
+						})
+					}
+					ql := strings.ToLower(strings.TrimSpace(pv.wtReposQuery))
+					for _, repoPath := range proj.TrackedRepos {
+						rp := repoPath
+						name := filepath.Base(rp)
+						if ql != "" && !strings.Contains(strings.ToLower(name), ql) && !strings.Contains(strings.ToLower(rp), ql) {
+							continue
+						}
+						checked := selSet[rp]
+						row := ui.ButtonBase(c.Key("wt-repo-opt-"+blk.ID+"-"+name)).
+							FillWidth().Padding(5, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+							Label(name).AccessSelected(checked)
+						if row.Hovered() {
+							row.Background(surf.RowHover)
+						}
+						row.Children(func() {
+							chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
+							if checked {
+								chk.Background(p.Accent).Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+							} else {
+								chk.Border(1, surf.PopoverBorder)
+							}
+							ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
+						})
+						row.OnClick(func() {
+							next := make([]string, 0, len(proj.TrackedRepos))
+							for _, cand := range proj.TrackedRepos {
+								if cand == rp {
+									if !checked {
+										next = append(next, cand)
+									}
+								} else if selSet[cand] {
+									next = append(next, cand)
+								}
+							}
+							if len(next) == 0 {
+								return // keep at least 1 repository selected
+							}
+							pv.wtSelectedRepos = next
+							if a.agent.selectedReposByProject == nil {
+								a.agent.selectedReposByProject = make(map[string][]string)
+							}
+							a.agent.selectedReposByProject[proj.ID] = append([]string(nil), next...)
+						})
+					}
+				})
+		}
+	})
+}
+
+func (a *app) renderWorktreeRepoSwitcher(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, repoPaths []string,
+) {
+	if pv == nil || blk == nil || len(repoPaths) < 2 {
+		return
+	}
+	if pv.wtActiveRepoPath == "" {
+		pv.wtActiveRepoPath = repoPaths[0]
+	}
+	ui.Row(c.Key("wt-repo-switcher-"+blk.ID)).Gap(4).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Text(c, tx.WtRepoSwitcherLabel()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(0, 4, 0, 0)
+		for _, rp := range repoPaths {
+			target := rp
+			name := filepath.Base(target)
+			sel := pv.wtActiveRepoPath == target
+			btn := ui.ButtonBase(c.Key("wt-repo-sw-"+blk.ID+"-"+name)).
+				Height(24).Padding(0, 8).Radius(6).AlignItems(ui.Center).
+				Label(name).AccessSelected(sel)
+			if sel {
+				btn.Background(p.AccentContainer).Border(1, p.Accent)
+			} else if btn.Hovered() {
+				btn.Background(surf.RowHover)
+			} else {
+				btn.Background(surf.SegmentTrackBg)
+			}
+			fg := tones.Secondary
+			if sel {
+				fg = p.Accent
+			}
+			btn.Children(func() {
+				ui.Text(c, name).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+			})
+			btn.OnClick(func() {
+				pv.wtActiveRepoPath = target
+			})
+		}
+	})
 }
 
 func formatWorktreeElapsed(startedAtMs, finishedAtMs int64, now time.Time) string {

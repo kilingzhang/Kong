@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"kong/internal/agentsvc"
+	"kong/internal/agentsvc/worktree"
 	"kong/internal/termsvc"
 )
 
@@ -207,6 +208,46 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 			"worktree_path": strings.TrimSpace(in.WorktreePath),
 			"session_ids":   ids,
 			"count":         len(ids),
+		})
+
+	case "agent.worktree.repos.discover":
+		var in struct {
+			ProjectID string `json:"project_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+		}
+		proj, ok := s.agent.FindProject(in.ProjectID)
+		if !ok {
+			return nil, NewAPIError(ErrCodeNotFound, 404, agentsvc.ErrProjectNotFound.Error())
+		}
+		discovered, err := worktree.DiscoverNonSubmoduleRepos(proj.RootPath)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return marshalResp(map[string]any{
+			"project_id":              proj.ID,
+			"discovered":              discovered,
+			"tracked_repos":           proj.TrackedRepos,
+			"worktree_layout_command": proj.WorktreeLayoutCommand,
+		})
+
+	case "agent.worktree.project_config.set":
+		var in struct {
+			ProjectID             string   `json:"project_id"`
+			TrackedRepos          []string `json:"tracked_repos"`
+			WorktreeLayoutCommand string   `json:"worktree_layout_command"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
+		}
+		proj, snap, err := s.agent.SetProjectWorktreeConfig(in.ProjectID, in.TrackedRepos, in.WorktreeLayoutCommand)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"project": proj,
+			"index":   snap,
 		})
 
 	default:
