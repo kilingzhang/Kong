@@ -67,6 +67,31 @@ func TestParseFilePreviewTargetPercentEncodedPaths(t *testing.T) {
 	}
 }
 
+func TestVideoPreviewScrubberPaintsDuringExit(t *testing.T) {
+	a := newApp()
+	a.motion = int(motionSnappy)
+	player, err := ui.NewVideoPlayer(&richTestVideoDecoder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(player.Close)
+	player.Pause()
+	a.agent.videoPreview = agentVideoPreview{open: true, title: "Video", player: player}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.agentVideoPreviewOverlay(c, nil, uiPalette{})
+	}, 960, 640)
+	tt.Advance(300 * time.Millisecond)
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().FilePreviewVideoSeek()); !ok {
+		t.Fatal("video preview scrubber did not render")
+	}
+
+	a.closeVideoPreview()
+	tt.Frame()
+	tt.Advance(50 * time.Millisecond)
+	tt.Advance(150 * time.Millisecond)
+}
+
 func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	h := newAgentTestHarness(t, nil)
 	a := newApp()
