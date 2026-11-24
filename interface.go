@@ -42,6 +42,9 @@ func (a *app) languageDescription(c *ui.Context, tx locales.Messages) string {
 	if a.prefs.Interface.Language != "" {
 		return tx.LanguageSelectedDesc()
 	}
+	if a.settings.editingRemotePrefsID != "" {
+		return tx.LanguageFollowSystem()
+	}
 	sys := a.effectiveLocale(c)
 	if strings.HasPrefix(sys, "zh") {
 		return tx.LanguageFollowSystemDesc(tx.LanguageAutonymZhHans())
@@ -70,18 +73,24 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			})
 		})
 	})
-	settingsHeading(c, p, tx.InterfaceStartupHeading())
-	settingsCard(c, card, func() {
-		if a.isDesktopPlatform() {
-			a.switchSetting(c, p, "interface-show-on-launch", tx.InterfaceShowOnLaunch(), "", &f.ShowOnLaunch)
-			settingsRule(c, p)
-		}
-		settingsRow(c, p, tx.OnboardingSettingsTitle(), tx.OnboardingSettingsDesc(), func() {
-			settingsButton(c, "interface-open-onboarding", p, tx.OnboardingSettingsOpen()).OnClick(func() {
-				a.reopenOnboarding()
-			})
+	if a.isDesktopPlatform() || target == localServerID {
+		settingsHeading(c, p, tx.InterfaceStartupHeading())
+		settingsCard(c, card, func() {
+			if a.isDesktopPlatform() {
+				a.switchSetting(c, p, "interface-show-on-launch", tx.InterfaceShowOnLaunch(), "", &f.ShowOnLaunch)
+			}
+			if target == localServerID {
+				if a.isDesktopPlatform() {
+					settingsRule(c, p)
+				}
+				settingsRow(c, p, tx.OnboardingSettingsTitle(), tx.OnboardingSettingsDesc(), func() {
+					settingsButton(c, "interface-open-onboarding", p, tx.OnboardingSettingsOpen()).OnClick(func() {
+						a.reopenOnboarding()
+					})
+				})
+			}
 		})
-	})
+	}
 	if a.isDesktopPlatform() && runtime.GOOS == "darwin" {
 		settingsHeading(c, p, tx.InterfaceAppIconHeading())
 		settingsCard(c, card, func() {
@@ -112,10 +121,12 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	a.renderUpdatesSettingsCard(c, p, card)
 	settingsHeading(c, p, tx.ScreensaverHeading())
 	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.ScreensaverSettingsTitle(), tx.ScreensaverSettingsDesc(), func() {
-			settingsButton(c, "interface-open-screensaver", p, tx.ScreensaverSettingsStart()).OnClick(a.startScreensaver)
-		})
-		settingsRule(c, p)
+		if target == localServerID {
+			settingsRow(c, p, tx.ScreensaverSettingsTitle(), tx.ScreensaverSettingsDesc(), func() {
+				settingsButton(c, "interface-open-screensaver", p, tx.ScreensaverSettingsStart()).OnClick(a.startScreensaver)
+			})
+			settingsRule(c, p)
+		}
 		a.selectSetting(c, p, "interface-screensaver-idle", tx.ScreensaverIdleLabel(), &f.ScreensaverIdle, []selectOption{
 			{Value: "Off", Label: tx.MotionOff()},
 			{Value: "5m", Label: tx.ScreensaverIdle5m()},
@@ -467,6 +478,17 @@ func (a *app) previewPalette(dark bool) uiPalette {
 	return a.themePalette(dark, uiColors(dark))
 }
 
+func (a *app) targetPreviewDark(c *ui.Context) bool {
+	switch a.prefs.Interface.Scheme {
+	case 1:
+		return false
+	case 2:
+		return true
+	default:
+		return c.Theme().Dark
+	}
+}
+
 func (a *app) appearancePreview(c *ui.Context, scheme int, glass bool) {
 	lp := a.previewPalette(false)
 	dp := a.previewPalette(true)
@@ -479,7 +501,7 @@ func (a *app) appearancePreview(c *ui.Context, scheme int, glass bool) {
 				renderPixelChoiceBackdrop(c, true, dp)
 			})
 		} else {
-			dark := scheme == 2 || (glass && c.Theme().Dark)
+			dark := scheme == 2 || (glass && a.targetPreviewDark(c))
 			p := lp
 			if dark {
 				p = dp
@@ -487,7 +509,7 @@ func (a *app) appearancePreview(c *ui.Context, scheme int, glass bool) {
 			renderPixelChoiceBackdrop(c, dark, p)
 		}
 		if glass {
-			dark := c.Theme().Dark
+			dark := a.targetPreviewDark(c)
 			p := lp
 			if dark {
 				p = dp
@@ -595,7 +617,7 @@ func (a *app) tabsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 }
 func (a *app) panesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	_, prefs := a.targetSettingsPrefs()
+	target, prefs := a.targetSettingsPrefs()
 	f := &prefs.Interface
 	onChange := a.settingsPrefsOnChange()
 	settingsHeading(c, p, tx.PanesPaddingHeading(), true)
@@ -633,14 +655,16 @@ func (a *app) panesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		a.switchSetting(c, p, "panes-autobalance", tx.PanesAutobalance(), tx.PanesAutobalanceDesc(), &f.AutoBalance)
 		settingsRule(c, p)
 		a.switchSetting(c, p, "panes-golden-splits", tx.PanesGoldenSplits(), tx.PanesGoldenSplitsDesc(), &f.GoldenSplits)
-		settingsRule(c, p)
-		settingsRow(c, p, tx.PanesApplyGoldenTitle(), tx.PanesApplyGoldenDesc(), func() {
-			settingsButton(c, "panes-apply-golden", p, tx.PanesApplyGoldenBtn()).OnClick(func() {
-				if a.ensureLayout().applyGoldenRatioActive() {
-					a.refreshMain()
-				}
+		if target == localServerID {
+			settingsRule(c, p)
+			settingsRow(c, p, tx.PanesApplyGoldenTitle(), tx.PanesApplyGoldenDesc(), func() {
+				settingsButton(c, "panes-apply-golden", p, tx.PanesApplyGoldenBtn()).OnClick(func() {
+					if a.ensureLayout().applyGoldenRatioActive() {
+						a.refreshMain()
+					}
+				})
 			})
-		})
+		}
 		settingsRule(c, p)
 		a.switchSetting(c, p, "panes-focus-mouse", tx.PanesFocusMouse(), tx.PanesFocusMouseDesc(), &f.FocusMouse)
 	})
@@ -805,7 +829,7 @@ func (a *app) interfaceStylePreviewOrb(c *ui.Context, glass, dark bool, p uiPale
 
 func (a *app) interfaceStylePreview(c *ui.Context, glass bool) {
 	ui.Box(c).Fill().Radius(8).Clip().Children(func() {
-		dark := c.Theme().Dark
+		dark := a.targetPreviewDark(c)
 		p := a.previewPalette(dark)
 		renderPixelChoiceBackdrop(c, dark, p)
 		a.interfaceStylePreviewOrb(c, glass, dark, p)

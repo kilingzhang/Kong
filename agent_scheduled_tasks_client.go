@@ -36,7 +36,10 @@ func (a *app) scheduledTasksStateForServer(serverID string) *scheduledTasksServe
 }
 
 func (a *app) scheduledTasksServerIDs() []string {
-	ids := []string{localServerID}
+	ids := make([]string, 0, 4)
+	if a.isDesktopPlatform() && (a.server.connected || a.agent.localSvc != nil || len(a.hub.hosts) == 0) {
+		ids = append(ids, localServerID)
+	}
 	if a.hub.conns != nil {
 		a.hub.mu.RLock()
 		for sid, conn := range a.hub.conns {
@@ -436,6 +439,7 @@ func (a *app) openScheduledTasksSettings(serverID, editTaskID string) {
 		return
 	}
 	sid := normalizeServerID(serverID)
+	a.selectSettingsTargetDevice(sid)
 	a.settings.navigate(settingsCategoryIndex("scheduled_tasks"))
 	a.settings.showCategories = false
 	a.refreshScheduledTasksForServerAsync(sid)

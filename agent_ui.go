@@ -10749,11 +10749,22 @@ func (a *app) renderAgentBottomContextStrip(
 						pv.modelPickerFavOnly = false
 					}
 					pv.modelPickerOpenedAt = c.Now()
-					if agySt, ok := a.antigravityStatusForServer(metaSID); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
-						a.refreshAntigravityStatusForServerAsync(metaSID)
-					}
-					if clSt, ok := a.claudeStatusForServer(metaSID); !ok || !clSt.Probed || len(clSt.Models) == 0 {
-						a.refreshClaudeStatusForServerAsync(metaSID, false)
+					if a.serverClientFor(metaSID) != nil {
+						if cxSt, ok := a.codexStatusForServer(metaSID); !ok || len(cxSt.Models) == 0 || a.codexStatusStaleForServer(metaSID, 60*time.Second) {
+							a.refreshCodexStatusForServerAsync(metaSID)
+						}
+						if agySt, ok := a.antigravityStatusForServer(metaSID); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 || a.antigravityStatusStaleForServer(metaSID, 60*time.Second) {
+							a.refreshAntigravityStatusForServerAsync(metaSID)
+						}
+						if clSt, ok := a.claudeStatusForServer(metaSID); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+							a.refreshClaudeStatusForServerAsync(metaSID, false)
+						}
+						if metaSID != localServerID {
+							a.ensureExtCLIMaps()
+							if !a.agent.extBinariesServerLoaded[metaSID] {
+								a.refreshExternalCLIBinariesForServerAsync(metaSID)
+							}
+						}
 					}
 				} else {
 					pv.modelPickerOpenedAt = time.Time{}
@@ -10920,7 +10931,7 @@ func (a *app) renderAgentModelEffortPopover(
 		orchestrations:        a.availableComposerOrchestrations(tx),
 		activeOrchestrationID: activeOrchID,
 		onConfigureOrchestration: func() {
-			a.openSettingsCategory("integrations")
+			a.openDeviceSettingsForHost(popSID, "integrations")
 		},
 		state: modelEffortPickerState{
 			open:           &pv.modelPickerOpen,
@@ -11579,7 +11590,14 @@ func (a *app) renderModelEffortPopoverCore(
 			}
 
 			renderRows := func() {
+				scopeLoading := q == "" && scope != composerScopeFavorites && scope != composerScopeOrchestration && a.modelCatalogLoadingForEngine(popSID, scope)
 				if len(visibleRows) == 0 {
+					if scopeLoading {
+						ui.Row(c.Key("model-loading-"+keyID)).FillWidth().Padding(14, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, tx.ExplorerLoading()).FontSize(12).TextColor(tones.Tertiary)
+						})
+						return
+					}
 					if scope == composerScopeFavorites && q == "" {
 						ui.Column(c.Key("model-fav-empty-"+keyID)).FillWidth().Padding(14, 10).Gap(8).
 							AlignItems(ui.Start).Children(func() {
@@ -11657,7 +11675,7 @@ func (a *app) renderModelEffortPopoverCore(
 									a.touchHapticSelection(c)
 									*st.open = false
 									*st.listOpen = false
-									a.openSettingsCategory("integrations")
+									a.openDeviceSettingsForHost(popSID, "integrations")
 								})
 							})
 						})
@@ -11699,7 +11717,7 @@ func (a *app) renderModelEffortPopoverCore(
 									a.touchHapticSelection(c)
 									*st.open = false
 									*st.listOpen = false
-									a.openSettingsCategory("integrations")
+									a.openDeviceSettingsForHost(popSID, "integrations")
 								})
 							})
 						})
@@ -11870,10 +11888,23 @@ func (a *app) renderModelEffortPopoverCore(
 						starBtn.Children(func() {
 							starIcon.standardView(c, starCol)
 						})
+						favTargetSID := a.settings.editingRemotePrefsID
 						starBtn.OnClick(func() {
 							a.touchHapticLight(c)
+							if favTargetSID != "" {
+								a.withTargetSettingsAction(favTargetSID, func() {
+									a.toggleFavoriteEngineModel(rEng, rVal)
+								})
+								return
+							}
 							a.toggleFavoriteEngineModel(rEng, rVal)
 						})
+					})
+				}
+
+				if scopeLoading && len(visibleRows) == 1 && visibleRows[0].Value == "" {
+					ui.Row(c.Key("model-loading-footer-"+keyID+"-"+scope)).FillWidth().Padding(6, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tx.ExplorerLoading()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
 					})
 				}
 

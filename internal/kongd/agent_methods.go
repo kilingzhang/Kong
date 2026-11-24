@@ -36,6 +36,15 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 
 	switch method {
 	case "codex.status":
+		var in struct {
+			Cached bool `json:"cached"`
+		}
+		if len(payload) > 0 {
+			_ = json.Unmarshal(payload, &in)
+		}
+		if in.Cached {
+			return marshalResp(s.agent.CachedStatus(ctx))
+		}
 		return marshalResp(s.agent.Status(ctx))
 
 	case "codex.binary.status":

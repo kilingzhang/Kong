@@ -1268,14 +1268,13 @@ func (a *app) preferencesChanged() {
 	normalizeAllPreferences(&a.prefs)
 
 	if sid := a.settings.editingRemotePrefsID; sid != "" {
+		a.invalidateThemeCache()
 		if r := a.remoteDeviceSettings(sid); r != nil {
 			r.prefs = a.prefs
-			r.prefsLoaded = true
+			syncSettingsMirrorsFromPrefs(&r.mirrors, &r.prefs)
 		}
 		a.pushRemoteDevicePrefsAsync(sid, a.prefs, false)
-		if a.settingsWin != nil {
-			a.settingsWin.Invalidate()
-		}
+		a.invalidateSettingsViews()
 		return
 	}
 

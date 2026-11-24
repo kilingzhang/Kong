@@ -19,12 +19,20 @@ func (a *app) personalIrohRelaysSnapshot() ([]kongd.CustomIrohRelay, bool) {
 	if len(a.prefs.Network.IrohRelays) > 0 || a.prefs.Network.IrohRelaysUpdatedAtUnix > 0 {
 		return append([]kongd.CustomIrohRelay(nil), a.prefs.Network.IrohRelays...), a.prefs.Network.IrohDisableDefaultRelays
 	}
-	if len(a.server.draft.IrohRelays) > 0 {
-		return append([]kongd.CustomIrohRelay(nil), a.server.draft.IrohRelays...), a.server.draft.IrohDisableDefaultRelays
+	draft := a.server.draft
+	if sid := a.settings.editingRemotePrefsID; sid != "" {
+		if r := a.remoteDeviceSettings(sid); r != nil {
+			draft = r.draft
+		} else {
+			draft = kongd.ServerSettings{}
+		}
 	}
-	if strings.TrimSpace(a.server.draft.IrohRelayURL) != "" {
-		if parsed, err := kongd.ParseLegacyIrohRelayCSV(a.server.draft.IrohRelayURL); err == nil {
-			return parsed, a.server.draft.IrohDisableDefaultRelays
+	if len(draft.IrohRelays) > 0 {
+		return append([]kongd.CustomIrohRelay(nil), draft.IrohRelays...), draft.IrohDisableDefaultRelays
+	}
+	if strings.TrimSpace(draft.IrohRelayURL) != "" {
+		if parsed, err := kongd.ParseLegacyIrohRelayCSV(draft.IrohRelayURL); err == nil {
+			return parsed, draft.IrohDisableDefaultRelays
 		}
 	}
 	return nil, a.prefs.Network.IrohDisableDefaultRelays

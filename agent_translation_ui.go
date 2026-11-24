@@ -52,15 +52,40 @@ func (a *app) ensureTranslationSettingsDrafts(target string, prefs *Preferences)
 	if prefs == nil {
 		prefs = &a.prefs
 	}
+	prefsLoaded := target == localServerID
+	if target != localServerID {
+		if r := a.remoteDeviceSettings(target); r != nil {
+			prefsLoaded = r.prefsLoaded
+		}
+	}
+	wantBase := prefs.Translation.BaseURL
+	if wantBase == "" {
+		wantBase = translate.DefaultBaseURL
+	}
+	wantModel := prefs.Translation.Model
+
 	a.translation.mu.Lock()
-	if !a.translation.draftsInitialized || a.translation.draftsTargetID != target {
+	targetChanged := !a.translation.draftsInitialized || a.translation.draftsTargetID != target
+	becameLoaded := prefsLoaded && !a.translation.draftsPrefsLoaded
+	baseSyncedExternally := wantBase != a.translation.draftsSyncedBaseURL && a.translation.baseURLDraft == a.translation.draftsSyncedBaseURL
+	modelSyncedExternally := wantModel != a.translation.draftsSyncedModel && a.translation.modelDraft == a.translation.draftsSyncedModel
+	if targetChanged || becameLoaded {
 		a.translation.draftsInitialized = true
 		a.translation.draftsTargetID = target
-		a.translation.baseURLDraft = prefs.Translation.BaseURL
-		if a.translation.baseURLDraft == "" {
-			a.translation.baseURLDraft = translate.DefaultBaseURL
+		a.translation.draftsPrefsLoaded = prefsLoaded
+		a.translation.baseURLDraft = wantBase
+		a.translation.modelDraft = wantModel
+		a.translation.draftsSyncedBaseURL = wantBase
+		a.translation.draftsSyncedModel = wantModel
+	} else {
+		if baseSyncedExternally {
+			a.translation.baseURLDraft = wantBase
+			a.translation.draftsSyncedBaseURL = wantBase
 		}
-		a.translation.modelDraft = prefs.Translation.Model
+		if modelSyncedExternally {
+			a.translation.modelDraft = wantModel
+			a.translation.draftsSyncedModel = wantModel
+		}
 	}
 	shouldLoadModels := target == localServerID && prefs.Translation.Enabled && len(a.translation.models) == 0 && !a.translation.modelsLoading && a.translation.modelsErr == "" && a.runtimeReady
 	a.translation.mu.Unlock()

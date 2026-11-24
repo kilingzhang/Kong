@@ -42,7 +42,8 @@ func (a *app) settingsDifferFromDefaults() bool {
 func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	s := &a.settings
-	creationSupported := a.isDesktopPlatform() && runtime.GOOS == "darwin"
+	target := a.effectiveSettingsTarget()
+	creationSupported := target == localServerID && a.isDesktopPlatform() && runtime.GOOS == "darwin"
 	if creationSupported && a.settings.subpage == "creative_workshop" {
 		a.creationWorkshopSubpage(c, p, card)
 		return
@@ -54,7 +55,7 @@ func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	a.logsSettings(c, p, card, false)
 
 	now := c.Now()
-	done := !s.resetDoneUntil.IsZero() && now.Before(s.resetDoneUntil)
+	done := !s.resetDoneUntil.IsZero() && now.Before(s.resetDoneUntil) && (s.resetDoneTarget == "" || s.resetDoneTarget == target)
 	if done {
 		c.After(s.resetDoneUntil.Sub(now))
 	}
@@ -64,7 +65,10 @@ func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsRow(c, p, tx.AdvancedResetTitle(), tx.AdvancedResetDesc(), func() {
 			btn := settingsDangerButton(c, "advanced-reset-all", p, tx.AdvancedResetAction()).
 				Disabled(!custom).
-				OnClick(func() { s.resetConfirmOpen = true })
+				OnClick(func() {
+					s.resetConfirmTarget = target
+					s.resetConfirmOpen = true
+				})
 			if !custom {
 				btn.Opacity(0.45)
 			}
@@ -110,11 +114,22 @@ func (a *app) resetAllSettings(now time.Time) {
 	a.motion = a.prefs.Interface.Motion
 	a.sidebarWidth = a.prefs.Interface.SidebarWidth
 
-	a.cancelShortcutRecording()
 	a.setLanguage(a.prefs.Interface.Language)
 	if a.settings.editingRemotePrefsID == "" {
+		a.cancelShortcutRecording()
 		a.updateAppIcon()
 		a.syncShortcutMenu()
+	}
+	if remoteSID := a.settings.editingRemotePrefsID; remoteSID != "" {
+		if integrationsChanged {
+			a.resetRemoteRuntimePolicies(remoteSID)
+		}
+		a.configureExperimentalPromptSuggestionsForTarget(remoteSID, a.prefs.Developer.PromptSuggestions)
+		a.configureArchivePolicyForTarget(remoteSID, a.prefs.Archive.AutoArchiveSettledAfter)
+		a.settings.resetDoneTarget = remoteSID
+		a.settings.resetDoneUntil = now.Add(2400 * time.Millisecond)
+		a.invalidateAllWindows()
+		return
 	}
 	// The running service keeps its own copy of the Codex binary config, and
 	// syncs it back into preferences, so a reset has to reach it as well.
@@ -139,6 +154,7 @@ func (a *app) resetAllSettings(now time.Time) {
 	if !platformDesktop {
 		a.saveDeviceRelayURLAsync("")
 	}
+	a.settings.resetDoneTarget = localServerID
 	a.settings.resetDoneUntil = now.Add(2400 * time.Millisecond)
 	a.invalidateAllWindows()
 }
@@ -148,7 +164,10 @@ func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
 	t := c.Theme()
 	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
 	s := &a.settings
-	cancel := func() { s.resetConfirmOpen = false }
+	cancel := func() {
+		s.resetConfirmOpen = false
+		s.resetConfirmTarget = ""
+	}
 	ui.DialogBase(c.Key("settings-reset-confirmation"), &s.resetConfirmOpen, func(backdrop, panel ui.Element) {
 		scrimAlpha := float32(.28)
 		shadowAlpha := float32(.24)
@@ -177,9 +196,13 @@ func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
 					Bind(&s.resetConfirmCancel).Grow(1).MinHeight(btnH).OnClick(cancel)
 				settingsDangerButton(c, "settings-reset-confirm", p, tx.AdvancedResetConfirmAction()).
 					Grow(1).MinHeight(btnH).OnClick(func() {
-					target := a.effectiveSettingsTarget()
+					target := s.resetConfirmTarget
+					if target == "" {
+						target = a.effectiveSettingsTarget()
+					}
 					now := c.Now()
 					cancel()
+					a.cancelShortcutRecording()
 					a.withTargetSettingsAction(target, func() {
 						a.resetAllSettings(now)
 					})

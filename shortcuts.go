@@ -856,32 +856,46 @@ func (a *app) executeShortcut(id string) bool {
 	case "client.find.previous":
 		return a.executeFindShortcut("prev")
 	case "client.font.increase":
-		if a.fontShortcutTargetsTerminal() {
-			a.prefs.Terminal.FontSize = min(32, a.prefs.Terminal.FontSize+1)
-		} else {
-			a.prefs.Interface.FontSize = min(20, a.contentFontSizeFloat()+1)
-		}
-		a.preferencesChanged()
+		a.runFontShortcutAction(func() {
+			if a.fontShortcutTargetsTerminal() {
+				a.prefs.Terminal.FontSize = min(32, a.prefs.Terminal.FontSize+1)
+			} else {
+				a.prefs.Interface.FontSize = min(20, a.contentFontSizeFloat()+1)
+			}
+			a.preferencesChanged()
+		})
 	case "client.font.decrease":
-		if a.fontShortcutTargetsTerminal() {
-			a.prefs.Terminal.FontSize = max(9, a.prefs.Terminal.FontSize-1)
-		} else {
-			a.prefs.Interface.FontSize = max(12, a.contentFontSizeFloat()-1)
-		}
-		a.preferencesChanged()
+		a.runFontShortcutAction(func() {
+			if a.fontShortcutTargetsTerminal() {
+				a.prefs.Terminal.FontSize = max(9, a.prefs.Terminal.FontSize-1)
+			} else {
+				a.prefs.Interface.FontSize = max(12, a.contentFontSizeFloat()-1)
+			}
+			a.preferencesChanged()
+		})
 	case "client.font.reset":
-		if a.fontShortcutTargetsTerminal() {
-			a.prefs.Terminal.FontSize = 13
-		} else {
-			a.prefs.Interface.FontSize = 14
-			a.prefs.Interface.UIScale = 100
-		}
-		a.preferencesChanged()
+		a.runFontShortcutAction(func() {
+			if a.fontShortcutTargetsTerminal() {
+				a.prefs.Terminal.FontSize = 13
+			} else {
+				a.prefs.Interface.FontSize = 14
+				a.prefs.Interface.UIScale = 100
+			}
+			a.preferencesChanged()
+		})
 
 	default:
 		return false
 	}
 	return true
+}
+
+func (a *app) runFontShortcutAction(fn func()) {
+	if (a.settingsWin != nil && !a.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.settingsWin) || a.settings.inWindowOpen {
+		a.withTargetSettingsAction(a.effectiveSettingsTarget(), fn)
+		return
+	}
+	fn()
 }
 
 func (a *app) fontShortcutTargetsTerminal() bool {
@@ -1201,24 +1215,31 @@ func (a *app) shortcutConfigurationMenu(c *ui.Context) {
 		Tooltip(tx.ShortcutsConfigButton())
 	copyIc := copyIcon
 	resetIc := agentResetIcon
-	items := []phoneActionSheetItem{
-		{
+	items := make([]phoneActionSheetItem, 0, 4)
+	if a.effectiveSettingsTarget() == localServerID {
+		items = append(items, phoneActionSheetItem{
 			label: tx.ShortcutsCopyConfigPath(),
 			icon:  &copyIc,
 			run:   func() { services.WriteClipboard(preferencesPath()) },
-		},
-		{
+		})
+	}
+	items = append(items,
+		phoneActionSheetItem{
 			label: tx.ShortcutsCopyLua(),
 			icon:  &copyIc,
-			run:   func() { services.WriteClipboard(a.prefs.Shortcuts.lua()) },
+			run: func() {
+				_, prefs := a.targetSettingsPrefs()
+				services.WriteClipboard(prefs.Shortcuts.lua())
+			},
 		},
-		{separator: true},
-		{
+		phoneActionSheetItem{separator: true},
+		phoneActionSheetItem{
 			label:       tx.ShortcutsResetRecorded(),
 			icon:        &resetIc,
 			destructive: true,
 			run: func() {
 				target := a.effectiveSettingsTarget()
+				a.setShortcutRecording("")
 				a.withTargetSettingsAction(target, func() {
 					if len(a.prefs.Shortcuts.Recorded) == 0 {
 						a.actionBlockedToast(tx.ShortcutsResetRecorded(), tx.ShortcutsResetBlocked())
@@ -1226,13 +1247,12 @@ func (a *app) shortcutConfigurationMenu(c *ui.Context) {
 					}
 					a.prefs.Shortcuts.Recorded = map[string]string{}
 					a.prefs.Shortcuts.Order = nil
-					a.setShortcutRecording("")
 					a.preferencesChanged()
 					a.syncShortcutMenu()
 				})
 			},
 		},
-	}
+	)
 	if isPhoneWorkspace(c) && a.useTouchUI(c) {
 		a.attachAdaptiveMenuButton(c, p, btn, "shortcuts-configuration-sheet", tx.ShortcutsConfigButton(), items)
 		return
@@ -1542,7 +1562,7 @@ func (a *app) cancelShortcutRecording() {
 
 // shortcutSettingsDidNavigate must run after settings navigation or history.
 func (a *app) shortcutSettingsDidNavigate() {
-	if a.settings.selected != 4 {
+	if a.settings.selected != settingsCategoryIndex("shortcuts") {
 		a.cancelShortcutRecording()
 	}
 }

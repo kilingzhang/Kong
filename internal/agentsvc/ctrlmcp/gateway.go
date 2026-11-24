@@ -41,6 +41,8 @@ type Options struct {
 	WithAuthLock func(sessionID string, fn func() error) error
 	// OnToolsChanged is invoked whenever NotifyToolsChanged fires for a session.
 	OnToolsChanged func(sessionID string)
+	// WorktreeEligible reports whether a session should expose kong_worktree_status / kong_worktree_handoff.
+	WorktreeEligible func(sess *agentsvc.Session) bool
 	// DisableHTTP skips binding the loopback HTTP /mcp server (useful for in-process-only tests).
 	DisableHTTP bool
 	// LazyHTTP defers binding the loopback HTTP /mcp listener until the first non-default AttachSession call,
@@ -74,11 +76,12 @@ func (s *notificationSub) close() {
 // (Bearer SHA-256 token auth + SSE notifications/tools/list_changed) and an in-process fast path
 // (VisibleTools / CallTool) for Codex RegisterDynamicTool.
 type Gateway struct {
-	tokens         *TokenRegistry
-	sessionLookup  func(sessionID string) (*agentsvc.Session, bool)
-	swarmAuth      SwarmAuthLookup
-	withAuthLock   func(sessionID string, fn func() error) error
-	onToolsChanged func(sessionID string)
+	tokens           *TokenRegistry
+	sessionLookup    func(sessionID string) (*agentsvc.Session, bool)
+	swarmAuth        SwarmAuthLookup
+	withAuthLock     func(sessionID string, fn func() error) error
+	onToolsChanged   func(sessionID string)
+	worktreeEligible func(sess *agentsvc.Session) bool
 
 	mu          sync.RWMutex
 	tools       map[string]*registeredTool
@@ -105,12 +108,13 @@ func NewGateway(opts Options) (*Gateway, error) {
 		listenAddr = "127.0.0.1:0"
 	}
 	g := &Gateway{
-		tokens:         NewTokenRegistry(opts.TokenTTL, opts.WallNowMs, opts.MonotonicNowMs),
-		sessionLookup:  opts.SessionLookup,
-		swarmAuth:      opts.SwarmAuth,
-		withAuthLock:   opts.WithAuthLock,
-		onToolsChanged: opts.OnToolsChanged,
-		tools:          make(map[string]*registeredTool),
+		tokens:           NewTokenRegistry(opts.TokenTTL, opts.WallNowMs, opts.MonotonicNowMs),
+		sessionLookup:    opts.SessionLookup,
+		swarmAuth:        opts.SwarmAuth,
+		withAuthLock:     opts.WithAuthLock,
+		onToolsChanged:   opts.OnToolsChanged,
+		worktreeEligible: opts.WorktreeEligible,
+		tools:            make(map[string]*registeredTool),
 		sessions:       make(map[string]*agentsvc.Session),
 		gates:          make(map[string]*toolGateState),
 		subscribers:    make(map[string]map[*notificationSub]struct{}),
@@ -120,6 +124,10 @@ func NewGateway(opts Options) (*Gateway, error) {
 	}
 
 	for _, decl := range BuiltInToolDecls() {
+		if (decl.Name == ToolWorktreeStatus || decl.Name == ToolWorktreeHandoff) && opts.WorktreeEligible != nil {
+			eligibleFn := opts.WorktreeEligible
+			decl.ExposeToModel = eligibleFn
+		}
 		g.tools[decl.Name] = &registeredTool{decl: decl}
 		g.toolOrder = append(g.toolOrder, decl.Name)
 	}
@@ -259,11 +267,22 @@ func (g *Gateway) SetToolHandler(name string, handler ToolHandler) error {
 // AttachSession binds sess to the gateway and returns (endpointURL, bearerToken, nil).
 // For default single-model sessions (all three SessionSchedulers pointers nil), AttachSession
 // returns ("", "", nil) with zero token minted so no MCP server is attached.
+func (g *Gateway) isWorktreeEligible(sess *agentsvc.Session) bool {
+	if g == nil || sess == nil || g.worktreeEligible == nil {
+		return false
+	}
+	return g.worktreeEligible(sess)
+}
+
+func (g *Gateway) hasAnyToolsForSession(sess *agentsvc.Session) bool {
+	return hasControlOrHistoryTools(sess) || g.isWorktreeEligible(sess)
+}
+
 func (g *Gateway) AttachSession(sess *agentsvc.Session) (string, string, error) {
 	if sess == nil || strings.TrimSpace(sess.ID) == "" {
 		return "", "", errors.New("valid session with non-empty ID is required")
 	}
-	if !hasControlOrHistoryTools(sess) {
+	if !g.hasAnyToolsForSession(sess) {
 		return "", "", nil
 	}
 
@@ -359,7 +378,7 @@ func (g *Gateway) RevokeSession(sessionID string) {
 // role-narrowed schemas, and any active GateToolsUntil soft gate.
 // Returns nil/empty for default single-model sessions (all three SessionSchedulers pointers nil).
 func (g *Gateway) VisibleTools(sess *agentsvc.Session) []agentsvc.ToolDescriptor {
-	if sess == nil || !hasControlOrHistoryTools(sess) {
+	if sess == nil || !g.hasAnyToolsForSession(sess) {
 		return nil
 	}
 	sid := strings.TrimSpace(sess.ID)

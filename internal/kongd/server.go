@@ -495,6 +495,11 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 			s.broadcastAllLocked("codex_binary_changed", st)
 			s.mu.Unlock()
 		},
+		OnCodexStatusChanged: func(st agentsvc.DaemonStatus) {
+			s.mu.Lock()
+			s.broadcastAllLocked("codex_status_changed", st)
+			s.mu.Unlock()
+		},
 		OnAntigravityBinaryStateChanged: func(st agentsvc.CodexBinaryState) {
 			s.mu.Lock()
 			s.broadcastAllLocked("antigravity_binary_changed", st)

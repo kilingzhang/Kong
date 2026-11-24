@@ -46,11 +46,23 @@ func historyImportAgentOptions(tx locales.Messages) []selectOption {
 	return opts
 }
 
-// historyImportSection renders the import panel on the Advanced settings page.
+func (a *app) historyImportStateFor(serverID string) *historyImportState {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		return &a.historyImport
+	}
+	if r := a.remoteDeviceSettings(sid); r != nil {
+		return &r.historyImport
+	}
+	return &a.historyImport
+}
+
+// historyImportSection renders the import panel on the Integrations settings page.
 func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	st := &a.historyImport
-	a.historyImportEnsureSelection()
+	target := a.effectiveSettingsTarget()
+	st := a.historyImportStateFor(target)
+	a.historyImportEnsureSelectionFor(target)
 
 	settingsHeading(c, p, tx.HistoryImportHeading())
 	ready := a.historyImportReady(st.projectID)
@@ -58,7 +70,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsRow(c, p, tx.HistoryImportAgentTitle(), tx.HistoryImportAgentDesc(), func() {
 			sel := settingsSelect(c, &st.agent, historyImportAgentOptions(tx))
 			sel.Disabled(st.pending)
-			sel.OnChange(a.historyImportResetResult)
+			sel.OnChange(func() { a.historyImportResetResultFor(target) })
 		})
 		settingsRule(c, p)
 		projectOptions := a.historyImportProjectOptions(tx)
@@ -69,7 +81,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color) {
 			}
 			sel := settingsSelect(c, &st.projectID, projectOptions)
 			sel.Disabled(st.pending)
-			sel.OnChange(a.historyImportResetResult)
+			sel.OnChange(func() { a.historyImportResetResultFor(target) })
 		})
 		settingsRule(c, p)
 		label := tx.HistoryImportAction()
@@ -82,7 +94,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color) {
 				btn.Disabled(true).Opacity(0.5)
 				return
 			}
-			btn.OnClick(a.historyImportRun)
+			btn.OnClick(func() { a.historyImportRunFor(target) })
 		})
 	})
 
@@ -101,7 +113,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color) {
 		c.After(st.doneUntil.Sub(now))
 		settingsFootnote(c, p, tx.HistoryImportDone(st.imported))
 	case st.projectID != "" && !ready:
-		settingsFootnote(c, p, a.historyImportUnavailableText(tx))
+		settingsFootnote(c, p, a.historyImportUnavailableTextFor(tx, st.projectID))
 	default:
 		settingsFootnote(c, p, tx.HistoryImportFootnote())
 	}
@@ -114,43 +126,49 @@ func historyImportImportable(proj agentsvc.Project) bool {
 }
 
 func (a *app) historyImportProjectOptions(tx locales.Messages) []selectOption {
-	projects := a.agentUserProjects()
+	target := a.effectiveSettingsTarget()
+	projects := a.projectsOnServer(target)
 	opts := make([]selectOption, 0, len(projects))
-	showHost := a.hasRemoteHosts()
 	for _, proj := range projects {
 		if !historyImportImportable(proj) {
 			continue
 		}
-		label := a.projectDisplayName(tx, proj)
-		if showHost {
-			sid, _ := splitServerEntityID(proj.ID)
-			label = a.serverLabel(sid) + " · " + label
-		}
-		opts = append(opts, selectOption{Value: proj.ID, Label: label})
+		opts = append(opts, selectOption{Value: proj.ID, Label: a.projectDisplayName(tx, proj)})
 	}
 	return opts
 }
 
-// historyImportEnsureSelection keeps a valid project selected without
-// overriding a choice the user already made.
+// historyImportEnsureSelection keeps a valid project on the selected Settings
+// target device without overriding a valid choice the user already made.
 func (a *app) historyImportEnsureSelection() {
-	st := &a.historyImport
+	a.historyImportEnsureSelectionFor(a.effectiveSettingsTarget())
+}
+
+func (a *app) historyImportEnsureSelectionFor(target string) {
+	target = normalizeServerID(target)
+	st := a.historyImportStateFor(target)
 	if st.agent == "" && len(historyImportAgents) > 0 {
 		st.agent = historyImportAgents[0].id
 	}
+	onTarget := func(projectID string) bool {
+		owner, _ := splitServerEntityID(projectID)
+		return normalizeServerID(owner) == target
+	}
 	if st.projectID != "" {
-		if proj, ok := a.agentFindProject(st.projectID); ok && historyImportImportable(proj) {
-			return
+		if onTarget(st.projectID) {
+			if proj, ok := a.agentFindProject(st.projectID); ok && historyImportImportable(proj) {
+				return
+			}
 		}
 		st.projectID = ""
 	}
-	if a.agent.selectedProjectID != "" {
+	if a.agent.selectedProjectID != "" && onTarget(a.agent.selectedProjectID) {
 		if proj, ok := a.agentFindProject(a.agent.selectedProjectID); ok && historyImportImportable(proj) {
 			st.projectID = a.agent.selectedProjectID
 			return
 		}
 	}
-	for _, proj := range a.agentUserProjects() {
+	for _, proj := range a.projectsOnServer(target) {
 		if !historyImportImportable(proj) {
 			continue
 		}
@@ -173,7 +191,11 @@ func (a *app) historyImportReady(projectID string) bool {
 }
 
 func (a *app) historyImportUnavailableText(tx locales.Messages) string {
-	sid, _ := splitServerEntityID(a.historyImport.projectID)
+	return a.historyImportUnavailableTextFor(tx, a.historyImportStateFor(a.effectiveSettingsTarget()).projectID)
+}
+
+func (a *app) historyImportUnavailableTextFor(tx locales.Messages, projectID string) string {
+	sid, _ := splitServerEntityID(projectID)
 	if normalizeServerID(sid) != localServerID && a.serverClientFor(sid) == nil {
 		return tx.HistoryImportHostOffline()
 	}
@@ -181,7 +203,11 @@ func (a *app) historyImportUnavailableText(tx locales.Messages) string {
 }
 
 func (a *app) historyImportResetResult() {
-	st := &a.historyImport
+	a.historyImportResetResultFor(a.effectiveSettingsTarget())
+}
+
+func (a *app) historyImportResetResultFor(serverID string) {
+	st := a.historyImportStateFor(serverID)
 	if st.pending {
 		return
 	}
@@ -195,12 +221,16 @@ func (a *app) historyImportResetResult() {
 // shared pending-op record keeps the sidebar header's spinner in sync, and the
 // result stays on the page instead of raising a window-level toast.
 func (a *app) historyImportRun() {
-	st := &a.historyImport
+	a.historyImportRunFor(a.effectiveSettingsTarget())
+}
+
+func (a *app) historyImportRunFor(serverID string) {
+	st := a.historyImportStateFor(serverID)
 	if st.pending || st.projectID == "" || (st.agent != "codex" && st.agent != "claude" && st.agent != "antigravity") {
 		return
 	}
 	if !a.historyImportReady(st.projectID) {
-		st.errText = a.historyImportUnavailableText(a.msg())
+		st.errText = a.historyImportUnavailableTextFor(a.msg(), st.projectID)
 		a.invalidateAllWindows()
 		return
 	}

@@ -382,6 +382,8 @@ func (a *app) extensionBundlesSettingsSection(c *ui.Context, p uiPalette, card u
 	var catalog []kongd.OfficialCatalogEntry
 	var installedList []kongd.ExtensionStatusInfo
 	var busyID, busyAction, errPluginID, errText string
+	var doctorPluginID string
+	var doctorChecks []kongd.PluginDoctorCheck
 	if previewSID == localServerID {
 		catalog = a.extUI.catalog
 		installedList = a.extUI.extensions
@@ -389,6 +391,8 @@ func (a *app) extensionBundlesSettingsSection(c *ui.Context, p uiPalette, card u
 		busyAction = a.extUI.busyAction
 		errPluginID = a.extUI.errPluginID
 		errText = a.extUI.errText
+		doctorPluginID = a.extUI.doctorPluginID
+		doctorChecks = a.extUI.doctorChecks
 	} else if r := a.remoteDeviceSettings(previewSID); r != nil {
 		catalog = r.extCatalog
 		installedList = r.extensions
@@ -396,6 +400,8 @@ func (a *app) extensionBundlesSettingsSection(c *ui.Context, p uiPalette, card u
 		busyAction = r.extBusyAction
 		errPluginID = r.extErrID
 		errText = r.extErrText
+		doctorPluginID = r.extDoctorPluginID
+		doctorChecks = r.extDoctorChecks
 	}
 	if len(catalog) == 0 {
 		catalog = kongd.BuiltInExtensionCatalog()
@@ -565,6 +571,7 @@ func (a *app) extensionBundlesSettingsSection(c *ui.Context, p uiPalette, card u
 						docBtn := settingsButton(c, "ext-doctor-btn-"+entry.ID, p, tx.ExtRunDiagnostics())
 						docBtn.OnClick(func() {
 							id := entry.ID
+							targetSID := previewSID
 							a.runTargetExtensionRPC(id, "doctor", 10*time.Second, func(ctx context.Context, cli *kongd.Client) (func(), error) {
 								var out kongd.PluginDoctorOutput
 								_, err := cli.Call(ctx, "plugin.doctor", kongd.PluginDoctorInput{ID: id}, &out)
@@ -572,9 +579,15 @@ func (a *app) extensionBundlesSettingsSection(c *ui.Context, p uiPalette, card u
 									return nil, err
 								}
 								return func() {
-									a.extUI.doctorPluginID = id
-									a.extUI.doctorHealthy = out.Healthy
-									a.extUI.doctorChecks = out.Checks
+									if targetSID == localServerID {
+										a.extUI.doctorPluginID = id
+										a.extUI.doctorHealthy = out.Healthy
+										a.extUI.doctorChecks = out.Checks
+									} else if r := a.remoteDeviceSettings(targetSID); r != nil {
+										r.extDoctorPluginID = id
+										r.extDoctorHealthy = out.Healthy
+										r.extDoctorChecks = out.Checks
+									}
 								}, nil
 							})
 						})
@@ -639,10 +652,10 @@ func (a *app) extensionBundlesSettingsSection(c *ui.Context, p uiPalette, card u
 						}
 					})
 
-					if a.extUI.doctorPluginID == entry.ID && len(a.extUI.doctorChecks) > 0 {
+					if doctorPluginID == entry.ID && len(doctorChecks) > 0 {
 						ui.Column(c.Key("ext-doc-results-"+entry.ID)).FillWidth().Padding(8, 10).Radius(8).
 							Background(p.SurfaceSubtle).Border(0.5, t.Text.Alpha(.09)).Gap(4).Children(func() {
-							for _, chk := range a.extUI.doctorChecks {
+							for _, chk := range doctorChecks {
 								mark := "✓ "
 								col := p.Success
 								if !chk.OK {

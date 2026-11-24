@@ -1059,12 +1059,15 @@ func (a *app) logsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 	if len(firstArg) > 0 {
 		first = firstArg[0]
 	}
+	target, prefs := a.targetSettingsPrefs()
+	isLocal := target == localServerID
 	settingsHeading(c, p, tx.CatLogs(), first)
-	a.renderPendingCrashBanner(c, p)
+	if isLocal {
+		a.renderPendingCrashBanner(c, p)
+	}
 	settingsCard(c, card, func() {
 		services := c.Services()
 		now := c.Now()
-		target, prefs := a.targetSettingsPrefs()
 		onChange := a.settingsPrefsOnChange()
 		settingsRow(c, p, tx.DeveloperModeTitle(), tx.DeveloperModeDesc(), func() {
 			settingsSwitchKeyed(c.Key("logs-collection-switch"), &prefs.Developer.Enabled).
@@ -1076,6 +1079,9 @@ func (a *app) logsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 					}
 				})
 		})
+		if !isLocal {
+			return
+		}
 		settingsRule(c, p)
 
 		usageBytes, usageFiles := diagnosticsUsage(a.diagnosticsStateDir())
@@ -1177,11 +1183,20 @@ func (a *app) labsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 	onChange := a.settingsPrefsOnChange()
 	settingsCard(c, card, func() {
 		promptSugVal := prefs.Developer.PromptSuggestions
+		remoteOffline := false
+		if target != localServerID {
+			a.refreshRemoteDeviceExperimentalAsync(target, false)
+			if r := a.remoteDeviceSettings(target); r != nil && r.experimentalLoaded {
+				promptSugVal = r.experimental.Config.PromptSuggestions
+			}
+			remoteOffline = a.serverClientFor(target) == nil
+		}
 		settingsRow(c, p, tx.ExperimentalPromptSuggestionsTitle(), tx.ExperimentalPromptSuggestionsDesc(), func() {
 			settingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &promptSugVal).
 				Label(tx.ExperimentalPromptSuggestionsTitle()).
+				Disabled(remoteOffline).
 				OnChange(func() {
-					a.configureExperimentalPromptSuggestionsForTargets(promptSugVal)
+					a.configureExperimentalPromptSuggestionsForTarget(target, promptSugVal)
 				})
 		})
 		settingsRule(c, p)
@@ -1220,9 +1235,15 @@ func (a *app) labsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 			}
 		}
 	})
-	if st := a.currentCodexBinaryState(); st.Installed && strings.TrimSpace(st.InstalledVersion) != "" {
-		if sv := agentsvc.ParseCodexServerVersion("", st.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
-			settingsFootnote(c, p, tx.ExperimentalPromptSuggestionsUnsupportedFmt(st.InstalledVersion))
+	var codexSt agentsvc.CodexBinaryState
+	if target == localServerID {
+		codexSt = a.currentCodexBinaryState()
+	} else if r := a.remoteDeviceSettings(target); r != nil && r.codexBinaryLoaded {
+		codexSt = r.codexBinary
+	}
+	if codexSt.Installed && strings.TrimSpace(codexSt.InstalledVersion) != "" {
+		if sv := agentsvc.ParseCodexServerVersion("", codexSt.InstalledVersion); sv.Known && !sv.AtLeast(0, 165, 0) {
+			settingsFootnote(c, p, tx.ExperimentalPromptSuggestionsUnsupportedFmt(codexSt.InstalledVersion))
 		}
 	}
 }

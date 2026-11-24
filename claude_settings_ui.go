@@ -526,6 +526,19 @@ func (q *claudeStatusQuery) matches(generation uint64, fallback bool) bool {
 	return q != nil && q.generation == generation && q.fallback == fallback
 }
 
+func (a *app) claudeLoadingForServer(serverID string) bool {
+	sid := normalizeServerID(serverID)
+	form := a.claudeFormForServer(sid)
+	if form == nil {
+		return false
+	}
+	if form.busy {
+		return true
+	}
+	q := form.statusQuery
+	return q != nil && q.err == nil && q.generation == a.serverGenFor(sid)
+}
+
 func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 	sid := normalizeServerID(serverID)
 	client := a.serverClientFor(sid)
@@ -542,8 +555,10 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 
 	form := a.claudeFormForServer(sid)
 	gen := a.serverGenFor(sid)
-	if q := form.statusQuery; q.matches(gen, client == nil) && q.err == nil {
-		return
+	if !force {
+		if q := form.statusQuery; q.matches(gen, client == nil) && q.err == nil {
+			return
+		}
 	}
 	query := &claudeStatusQuery{generation: gen, fallback: client == nil}
 	form.statusQuery = query
@@ -559,13 +574,48 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 				err = nil
 			}
 		} else {
+			// Two-stage SWR: fetch zero-subprocess cached snapshot immediately (~1ms)
+			// so the model picker populates right away, then run live claude.refresh
+			// only when forced or when the cached snapshot is not yet probed / missing models.
+			var cached agentsvc.ClaudeStatus
+			haveCached := false
+			if !force {
+				fastCtx, fastCancel := context.WithTimeout(context.Background(), 4*time.Second)
+				_, cacheErr := client.Call(fastCtx, "claude.status", nil, &cached)
+				fastCancel()
+				if cacheErr == nil {
+					haveCached = true
+					snap := cached
+					a.runOnCodexBinaryMain(func() {
+						if a.serverGenFor(sid) != gen || a.serverClientFor(sid) != client {
+							return
+						}
+						a.applyClaudeStatus(sid, snap)
+						a.invalidateAllWindows()
+					})
+					if !cached.Installed || (cached.Probed && len(cached.Models) > 0) {
+						st = cached
+						a.runOnCodexBinaryMain(func() {
+							if form.statusQuery == query {
+								form.statusQuery = nil
+								a.invalidateAllWindows()
+							}
+						})
+						return
+					}
+				}
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
 			_, err = client.Call(ctx, "claude.refresh", map[string]any{"force": force}, &st)
 			if err != nil {
-				var cached agentsvc.ClaudeStatus
-				if _, cacheErr := client.Call(ctx, "claude.status", nil, &cached); cacheErr == nil {
+				if haveCached {
 					st, err = cached, nil
+				} else {
+					var fallbackCached agentsvc.ClaudeStatus
+					if _, cacheErr := client.Call(ctx, "claude.status", nil, &fallbackCached); cacheErr == nil {
+						st, err = fallbackCached, nil
+					}
 				}
 			}
 		}
@@ -590,19 +640,16 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 
 func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeout time.Duration) {
 	sid := normalizeServerID(serverID)
-	if sid == localServerID {
-		a.agent.claudeSettings.busy = true
-		a.agent.claudeSettings.feedbackErr = ""
-		a.agent.claudeSettings.feedbackMsg = ""
-		a.invalidateAllWindows()
-	}
+	form := a.claudeFormForServer(sid)
+	form.busy = true
+	form.feedbackErr = ""
+	form.feedbackMsg = ""
+	a.invalidateAllWindows()
 	if a.agentUseLocalFallback(sid) {
 		svc := a.ensureLocalAgentSvc()
 		if svc == nil {
-			if sid == localServerID {
-				a.agent.claudeSettings.busy = false
-				a.invalidateAllWindows()
-			}
+			form.busy = false
+			a.invalidateAllWindows()
 			return
 		}
 		go func() {
@@ -650,11 +697,9 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 				st = svc.ClaudeStatus(ctx)
 			}
 			apply := func() {
-				if sid == localServerID {
-					a.agent.claudeSettings.busy = false
-					if err != nil {
-						a.agent.claudeSettings.feedbackErr = err.Error()
-					}
+				form.busy = false
+				if err != nil {
+					form.feedbackErr = err.Error()
 				}
 				if err == nil || st.Installed {
 					a.applyClaudeStatus(sid, st)
@@ -667,10 +712,8 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 	}
 	client := a.serverClientFor(sid)
 	if client == nil {
-		if sid == localServerID {
-			a.agent.claudeSettings.busy = false
-			a.invalidateAllWindows()
-		}
+		form.busy = false
+		a.invalidateAllWindows()
 		return
 	}
 	go func() {
@@ -696,11 +739,9 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 			_, err = client.Call(ctx, method, payload, &st)
 		}
 		apply := func() {
-			if sid == localServerID {
-				a.agent.claudeSettings.busy = false
-				if err != nil {
-					a.agent.claudeSettings.feedbackErr = err.Error()
-				}
+			form.busy = false
+			if err != nil {
+				form.feedbackErr = err.Error()
 			}
 			if err == nil {
 				a.applyClaudeStatus(sid, st)

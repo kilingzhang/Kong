@@ -268,6 +268,7 @@ type endpointRouteState struct {
 type serverConnState struct {
 	record            kongd.HostRecord
 	client            *kongd.Client
+	clientID          string
 	connecting        bool
 	connectDone       chan struct{}
 	connected         bool
@@ -282,12 +283,20 @@ type serverConnState struct {
 	rttMs             int64
 	pinging           bool
 	pingErr           string
-	status            kongd.ServerStatus
-	agentIndex        agentsvc.IndexSnapshot
-	antigravityStatus agentsvc.AntigravityStatus
-	antigravityLoaded bool
-	claudeStatus      agentsvc.ClaudeStatus
-	claudeLoaded      bool
+	status             kongd.ServerStatus
+	agentIndex         agentsvc.IndexSnapshot
+	daemonStatus             agentsvc.DaemonStatus
+	daemonLoaded             bool
+	daemonLoading            bool
+	daemonUpdatedAt          time.Time
+	antigravityStatus        agentsvc.AntigravityStatus
+	antigravityLoaded        bool
+	antigravityLoading       bool
+	antigravityUpdatedAt     time.Time
+	antigravityAutoRefreshed bool
+	claudeStatus             agentsvc.ClaudeStatus
+	claudeLoaded             bool
+	claudeUpdatedAt          time.Time
 	terminals         []termsvc.SessionInfo
 	lastErr              string
 	disconnectCount      int
@@ -666,6 +675,9 @@ func (a *app) applyHostsListOutput(out kongd.HostsListOutput) {
 			}
 			if !exists {
 				delete(a.hub.conns, id)
+				if a.settings.remoteDevices != nil {
+					delete(a.settings.remoteDevices, id)
+				}
 			} else {
 				st.record = rec
 			}
@@ -780,8 +792,10 @@ func (a *app) applyHostsListOutput(out kongd.HostsListOutput) {
 		a.connectRemoteHostAsync(sid)
 	}
 	a.reconcilePendingCloudCredentialRetry()
+	a.syncDiscoveredHostsWithCloudRegistry()
 	a.rebuildMergedAgentIndex()
 	a.syncMobileKeepAlive()
+	a.syncLiveActivityTokensToAllServers()
 	a.invalidateAllWindows()
 }
 
@@ -1285,6 +1299,7 @@ func (a *app) startRemoteHostConnect(sid string, shouldConnect func(*serverConnS
 				sameEpoch := sameKongdProcessEpoch(cur.status, res.boot.ServerStatus)
 				cur.finishConnect()
 				cur.client = res.client
+				cur.clientID = strings.TrimSpace(res.boot.ClientID)
 				cur.connected = true
 				cur.retryAttempt = 0
 				cur.cloudRefreshTried = false
@@ -1315,7 +1330,14 @@ func (a *app) startRemoteHostConnect(sid string, shouldConnect func(*serverConnS
 					"transport": resolvedTK, "iroh_path": irohPath,
 				})
 				a.enrichConnectedHostMetadata(connectedRec, res.boot.ServerStatus)
+				a.invalidateRemoteDeviceSettingsCache(sid)
+				a.refreshCodexStatusForServerAsync(sid)
 				a.refreshAntigravityStatusForServerAsync(sid)
+				a.refreshClaudeStatusForServerAsync(sid, false)
+				a.refreshExternalCLIBinariesForServerAsync(sid)
+				if a.effectiveSettingsTarget() == sid {
+					a.refreshActiveSettingsTargetData(true)
+				}
 				a.rebuildMergedAgentIndex()
 				a.onRemoteTerminalServerConnected(sid, res.boot.Terminals)
 				a.reattachDisconnectedSessionsForServer(sid, sameEpoch)
@@ -1326,7 +1348,7 @@ func (a *app) startRemoteHostConnect(sid string, shouldConnect func(*serverConnS
 				a.saveRemoteHostsCacheAsync()
 				a.syncMobileKeepAlive()
 				a.drainMobileOutboxForServer(sid)
-				a.syncLiveActivityTokensToServer(sid)
+				a.syncLiveActivityTokensToAllServers()
 				a.invalidateAllWindows()
 				activated <- true
 			})
@@ -1858,6 +1880,9 @@ func (a *app) probeHigherRoutesForHost(sid string, startGen uint64, rec kongd.Ho
 		newGen := cur.gen
 		best.tag.Store(newGen)
 		cur.client = best.client
+		if cid := strings.TrimSpace(best.boot.ClientID); cid != "" {
+			cur.clientID = cid
+		}
 		cur.activeRouteIdx = best.idx
 		cur.lastRouteIdx = best.idx
 		cur.activeEndpoint = best.ep
@@ -1896,7 +1921,11 @@ func (a *app) probeHigherRoutesForHost(sid string, startGen uint64, rec kongd.Ho
 		a.onRemoteTerminalServerConnected(sid, best.boot.Terminals)
 		a.reattachDisconnectedSessionsForServer(sid, sameEpoch)
 		if !sameEpoch {
+			a.invalidateRemoteDeviceSettingsCache(sid)
 			a.agentAutoContinueRestartedSessions(sid)
+			if a.effectiveSettingsTarget() == sid {
+				a.refreshActiveSettingsTargetData(true)
+			}
 		}
 		a.saveRemoteHostsCacheAsync()
 		a.invalidateAllWindows()
@@ -2111,6 +2140,10 @@ func (a *app) handleRemoteHostEvent(serverID string, gen uint64, ev kongd.Sequen
 				cur.agentIndex = qualifyAgentIndex(serverID, snap)
 			}
 			a.hub.mu.Unlock()
+			if st := a.settings.remoteDevices[serverID]; st != nil && len(snap.Profiles) > 0 {
+				st.profiles = snap.Profiles
+				st.profilesLoaded = true
+			}
 			a.rebuildMergedAgentIndex()
 			a.saveRemoteHostsCacheAsync()
 			a.scheduleRemoteSessionPrefetch(serverID)
@@ -2205,6 +2238,11 @@ func (a *app) handleRemoteHostEvent(serverID string, gen uint64, ev kongd.Sequen
 		if json.Unmarshal(ev.Data, &lim) == nil {
 			a.applyUsageRateLimitsEvent(serverID, lim)
 		}
+	case "codex_status_changed":
+		var st agentsvc.DaemonStatus
+		if json.Unmarshal(ev.Data, &st) == nil {
+			a.applyCodexStatus(serverID, st)
+		}
 	case "antigravity_status_changed":
 		var st agentsvc.AntigravityStatus
 		if json.Unmarshal(ev.Data, &st) == nil {
@@ -2215,17 +2253,19 @@ func (a *app) handleRemoteHostEvent(serverID string, gen uint64, ev kongd.Sequen
 		if json.Unmarshal(ev.Data, &st) == nil {
 			a.applyClaudeStatus(serverID, st)
 		}
+	case "external_cli_changed":
+		var bin agentsvc.CodexBinaryState
+		if json.Unmarshal(ev.Data, &bin) == nil && bin.Driver != "" {
+			a.mirrorRemoteExternalCLIBinary(serverID, bin)
+		}
+		needRedraw = a.handleRemoteDeviceSettingsEvent(serverID, ev) || bin.Driver != ""
 	case "extensions_changed":
-		if serverID == localServerID || a.server.client == nil {
+		if serverID == localServerID {
 			a.handleExtensionsChangedEvent(ev.Data)
 		}
-		if a.handleRemoteDeviceSettingsEvent(serverID, ev) {
-			needRedraw = true
-		}
+		needRedraw = a.handleRemoteDeviceSettingsEvent(serverID, ev) || serverID == localServerID
 	default:
-		if a.handleRemoteDeviceSettingsEvent(serverID, ev) {
-			needRedraw = true
-		}
+		needRedraw = a.handleRemoteDeviceSettingsEvent(serverID, ev)
 	}
 	if needRedraw {
 		a.invalidateAllWindows()
@@ -2244,6 +2284,15 @@ func (a *app) handleRemoteHostDisconnect(serverID string, gen uint64, dErr error
 	}
 	st.connected = false
 	st.finishConnect()
+	st.daemonLoaded = false
+	st.daemonLoading = false
+	st.daemonUpdatedAt = time.Time{}
+	st.antigravityLoaded = false
+	st.antigravityLoading = false
+	st.antigravityUpdatedAt = time.Time{}
+	st.antigravityAutoRefreshed = false
+	st.claudeLoaded = false
+	st.claudeUpdatedAt = time.Time{}
 	st.pinging = false
 	st.pingErr = ""
 	st.activeRouteIdx = -1
@@ -2268,6 +2317,9 @@ func (a *app) handleRemoteHostDisconnect(serverID string, gen uint64, dErr error
 		}
 	}
 	a.hub.mu.Unlock()
+
+	a.invalidateRemoteDeviceSettingsCache(serverID)
+	a.clearExternalEngineModelsCacheForServer(serverID)
 
 	if shouldRetry {
 		a.recordDiag("server", "disconnected", map[string]any{"server_id": serverID, "attempt": attempt})
@@ -2306,6 +2358,15 @@ func (a *app) recoverStaleRemoteHost(serverID string, gen uint64, staleClient *k
 	}
 	st.connected = false
 	st.finishConnect()
+	st.daemonLoaded = false
+	st.daemonLoading = false
+	st.daemonUpdatedAt = time.Time{}
+	st.antigravityLoaded = false
+	st.antigravityLoading = false
+	st.antigravityUpdatedAt = time.Time{}
+	st.antigravityAutoRefreshed = false
+	st.claudeLoaded = false
+	st.claudeUpdatedAt = time.Time{}
 	st.pinging = false
 	st.pingErr = ""
 	st.activeRouteIdx = -1
@@ -2437,7 +2498,10 @@ func (a *app) tryFastResumeRemoteHost(serverID string, gen uint64, client *kongd
 				"transport":   resolvedTK,
 				"rtt_ms":      rttMs,
 			})
+			a.refreshCodexStatusForServerAsync(serverID)
 			a.refreshAntigravityStatusForServerAsync(serverID)
+			a.refreshClaudeStatusForServerAsync(serverID, false)
+			a.refreshExternalCLIBinariesForServerAsync(serverID)
 			a.rebuildMergedAgentIndex()
 			a.onRemoteTerminalServerConnected(serverID, boot.Terminals)
 			a.reattachDisconnectedSessionsForServer(serverID, sameEpoch)
@@ -2448,7 +2512,7 @@ func (a *app) tryFastResumeRemoteHost(serverID string, gen uint64, client *kongd
 			a.saveRemoteHostsCacheAsync()
 			a.syncMobileKeepAlive()
 			a.drainMobileOutboxForServer(serverID)
-			a.syncLiveActivityTokensToServer(serverID)
+			a.syncLiveActivityTokensToAllServers()
 			a.invalidateAllWindows()
 		})
 	}()

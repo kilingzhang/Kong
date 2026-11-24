@@ -400,10 +400,11 @@ type paletteCacheKey struct {
 }
 
 type themeState struct {
-	builtin      []AppTheme
-	editor       *mygo.Window
-	inWindowOpen bool
-	draft        AppTheme
+	builtin        []AppTheme
+	editor         *mygo.Window
+	inWindowOpen   bool
+	targetServerID string
+	draft          AppTheme
 	original     AppTheme
 	defaultName  bool
 	preview      bool
@@ -440,7 +441,8 @@ func (a *app) sortedThemesForAppearance(dark bool) []AppTheme {
 	if a.themes.builtin == nil {
 		a.themes.builtin, _ = bundledThemes()
 	}
-	if a.themes.sortedCacheGen == a.themes.cacheGen && a.themes.sortedCustomCount == len(a.prefs.Themes.Custom) {
+	remoteEditing := a.settings.editingRemotePrefsID != ""
+	if !remoteEditing && a.themes.sortedCacheGen == a.themes.cacheGen && a.themes.sortedCustomCount == len(a.prefs.Themes.Custom) {
 		if dark && a.themes.sortedDarkCache != nil {
 			return a.themes.sortedDarkCache
 		}
@@ -474,12 +476,14 @@ func (a *app) sortedThemesForAppearance(dark bool) []AppTheme {
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
-	a.themes.sortedCacheGen = a.themes.cacheGen
-	a.themes.sortedCustomCount = len(a.prefs.Themes.Custom)
-	if dark {
-		a.themes.sortedDarkCache = themes
-	} else {
-		a.themes.sortedLightCache = themes
+	if !remoteEditing {
+		a.themes.sortedCacheGen = a.themes.cacheGen
+		a.themes.sortedCustomCount = len(a.prefs.Themes.Custom)
+		if dark {
+			a.themes.sortedDarkCache = themes
+		} else {
+			a.themes.sortedLightCache = themes
+		}
 	}
 	return themes
 }
@@ -628,8 +632,15 @@ func (a *app) themePaletteWithPreview(dark bool, p uiPalette, preview bool) uiPa
 	if dark {
 		extended = a.prefs.Themes.DarkExtended
 	}
-	livePreview := preview && a.themeEditorOpen() && a.themes.preview && (a.themes.draft.Appearance == "dark") == dark
+	editorTarget := normalizeServerID(a.themes.targetServerID)
+	activeTarget := normalizeServerID(a.settings.editingRemotePrefsID)
+	livePreview := preview && a.themeEditorOpen() && a.themes.preview &&
+		editorTarget == activeTarget &&
+		(a.themes.draft.Appearance == "dark") == dark
 	if !livePreview {
+		if a.settings.editingRemotePrefsID != "" {
+			return a.computeThemePalette(dark, p, themeID, extended, false)
+		}
 		key := paletteCacheKey{
 			valid:       true,
 			cacheGen:    a.themes.cacheGen,
@@ -772,7 +783,18 @@ func (a *app) themesSections(c *ui.Context, p uiPalette, card ui.Color, firstLig
 			a.themes.defaultName = true
 		}
 		settingsHeadingRow(c, p, title, func() {
-			if t.Dark == dark {
+			showActive := false
+			switch a.prefs.Interface.Scheme {
+			case 1:
+				showActive = !dark
+			case 2:
+				showActive = dark
+			default:
+				if a.settings.editingRemotePrefsID == "" {
+					showActive = t.Dark == dark
+				}
+			}
+			if showActive {
 				ui.Box(c).Height(22).Radius(6).Padding(0, 8).Background(p.Accent.Alpha(.14)).Border(1, p.Accent.Alpha(.28)).Center().Children(func() {
 					ui.Text(c, tx.ThemesActiveBadge()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
 				})
@@ -942,20 +964,27 @@ func (s *themeState) syncColors() {
 	}
 }
 func (a *app) openThemeEditor(t AppTheme) {
-	if a.themes.inWindowOpen {
+	target := a.effectiveSettingsTarget()
+	if a.themes.inWindowOpen && a.themes.targetServerID == target {
 		a.invalidateAllWindows()
 		return
 	}
-	if a.themes.editor != nil && !a.themes.editor.IsDestroyed() {
+	if a.themes.editor != nil && !a.themes.editor.IsDestroyed() && a.themes.targetServerID == target {
 		a.themes.editor.Focus()
 		return
 	}
+	a.themes.targetServerID = target
 	a.themes.draft = cloneTheme(t)
 	a.themes.original = cloneTheme(t)
 	a.themes.defaultName = false
 	a.themes.preview = false
 	a.themes.showPalette = false
 	a.themes.syncColors()
+	if a.themes.editor != nil && !a.themes.editor.IsDestroyed() {
+		a.themes.editor.Focus()
+		a.themes.editor.Invalidate()
+		return
+	}
 	if !a.isDesktopPlatform() || a.settings.inWindowOpen {
 		a.themes.inWindowOpen = true
 		a.invalidateAllWindows()
@@ -1069,16 +1098,19 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inW
 		ui.Box(c).Height(1).FillWidth().Background(t.Text.Alpha(.08))
 		ui.Scroll(c.Key("theme-editor-scroll")).Grow(1).MinHeight(0).Clip().Children(func() {
 			ui.Column(c).Padding(18, 24, 24, 24).Gap(0).Children(func() {
+				editorLocal := s.targetServerID == "" || s.targetServerID == localServerID
 				settingsHeadingRow(c, p, tx.ThemeEditorColors(), func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, tx.ThemeEditorPreview()).FontSize(12.5).TextColor(p.Text)
-						settingsSwitch(c.Key("theme-preview"), &s.preview).Label(tx.ThemeEditorPreview()).OnChange(func() {
-							a.refreshMain()
-							if a.settingsWin != nil {
-								a.settingsWin.Invalidate()
-							}
+					if editorLocal {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, tx.ThemeEditorPreview()).FontSize(12.5).TextColor(p.Text)
+							settingsSwitch(c.Key("theme-preview"), &s.preview).Label(tx.ThemeEditorPreview()).OnChange(func() {
+								a.refreshMain()
+								if a.settingsWin != nil {
+									a.settingsWin.Invalidate()
+								}
+							})
 						})
-					})
+					}
 				}, true)
 				settingsCard(c, card, func() {
 					ui.Column(c).Padding(14, 0).Gap(14).Children(func() {
@@ -1133,22 +1165,34 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inW
 		})
 		ui.Box(c).Height(1).FillWidth().Background(t.Text.Alpha(.08))
 		ui.Row(c).MinHeight(54).Shrink(0).Padding(6, 20).Gap(8).Wrap().AlignItems(ui.Center).Background(sidebarBg).Children(func() {
-			settingsButton(c, "theme-revert", p, tx.ThemeEditorRevert()).MinHeight(btnMinH).OnClick(func() { s.draft = cloneTheme(s.original); s.syncColors(); a.refreshMain() })
+			settingsButton(c, "theme-revert", p, tx.ThemeEditorRevert()).MinHeight(btnMinH).OnClick(func() {
+				s.draft = cloneTheme(s.original)
+				s.syncColors()
+				if s.targetServerID == "" || s.targetServerID == localServerID {
+					a.refreshMain()
+				}
+			})
 			ui.Box(c).Grow(1)
 			settingsButton(c, "theme-cancel", p, tx.ThemeEditorCancel()).MinHeight(btnMinH).OnClick(a.closeThemeEditor)
 			settingsPrimaryButton(c, "theme-save-apply", p, tx.ThemeEditorSaveApply()).MinHeight(btnMinH).Disabled(!s.validDraft()).OnClick(func() {
+				target := s.targetServerID
+				if target == "" {
+					target = a.effectiveSettingsTarget()
+				}
 				saved := cloneTheme(s.draft)
 				saved.Name = strings.TrimSpace(saved.Name)
 				if saved.ID == "" || !isCustomTheme(saved) {
 					saved.ID = newThemeID()
 				}
-				index := slices.IndexFunc(a.prefs.Themes.Custom, func(t AppTheme) bool { return t.ID == saved.ID })
-				if index < 0 {
-					a.prefs.Themes.Custom = append(a.prefs.Themes.Custom, saved)
-				} else {
-					a.prefs.Themes.Custom[index] = saved
-				}
-				a.selectTheme(saved)
+				a.withTargetSettingsAction(target, func() {
+					index := slices.IndexFunc(a.prefs.Themes.Custom, func(t AppTheme) bool { return t.ID == saved.ID })
+					if index < 0 {
+						a.prefs.Themes.Custom = append(a.prefs.Themes.Custom, saved)
+					} else {
+						a.prefs.Themes.Custom[index] = saved
+					}
+					a.selectTheme(saved)
+				})
 				a.closeThemeEditor()
 			})
 		})
@@ -1189,7 +1233,7 @@ func (a *app) themeColorChanged(index int) {
 		c := ui.Hex(hex)
 		s.draft.Palette[index-6] = ThemeColor{ColorSpace: "srgb", Red: float64(c.R) / 255, Green: float64(c.G) / 255, Blue: float64(c.B) / 255, Alpha: 1}
 	}
-	if s.preview {
+	if s.preview && (s.targetServerID == "" || s.targetServerID == localServerID) {
 		a.refreshMain()
 		if a.settingsWin != nil {
 			a.settingsWin.Invalidate()

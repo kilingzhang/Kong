@@ -699,14 +699,17 @@ type agentFrontendState struct {
 	lookupProjLastID      string
 	sessionIdxByID        map[string]int
 	projectIdxByID        map[string]int
-	daemon                agentsvc.DaemonStatus
-	daemonLoaded          bool
-	daemonLoading         bool
-	daemonErr             string
-	antigravity           agentsvc.AntigravityStatus
-	antigravityLoaded     bool
-	antigravityLoading    bool
-	antigravityErr        string
+	daemon                   agentsvc.DaemonStatus
+	daemonLoaded             bool
+	daemonLoading            bool
+	daemonUpdatedAt          time.Time
+	daemonErr                string
+	antigravity              agentsvc.AntigravityStatus
+	antigravityLoaded        bool
+	antigravityLoading       bool
+	antigravityUpdatedAt     time.Time
+	antigravityAutoRefreshed bool
+	antigravityErr           string
 	antigravityCallbackIn string
 	antigravityAutoOpened string
 	agySettings           antigravitySettingsFormState
@@ -859,8 +862,9 @@ type agentFrontendState struct {
 	extBinariesServerLoaded  map[string]bool
 	extBinariesServerLoading map[string]bool
 	extModels                map[string][]agentsvc.ModelOption
-	extModelsLoaded        map[string]bool
-	extModelsLoading       map[string]bool
+	extModelsLoaded          map[string]bool
+	extModelsLoading         map[string]bool
+	extModelsFailedAt        map[string]time.Time
 	extConfirmOpen         bool
 	extConfirmCancel       ui.Handle
 	extConfirmDriver       string
@@ -908,8 +912,9 @@ func newAgentFrontendState() agentFrontendState {
 		extBinariesServerLoaded:  make(map[string]bool),
 		extBinariesServerLoading: make(map[string]bool),
 		extModels:                make(map[string][]agentsvc.ModelOption),
-		extModelsLoaded:      make(map[string]bool),
-		extModelsLoading:     make(map[string]bool),
+		extModelsLoaded:          make(map[string]bool),
+		extModelsLoading:         make(map[string]bool),
+		extModelsFailedAt:        make(map[string]time.Time),
 		dismissedSuggestions: make(map[string]bool),
 		restartContinueSent:  make(map[string]int64),
 		prefetchActive:       make(map[string]bool),
@@ -1520,6 +1525,12 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			a.applyCodexBinaryState(st)
 			return true
 		}
+	case "codex_status_changed":
+		var st agentsvc.DaemonStatus
+		if json.Unmarshal(raw, &st) == nil {
+			a.applyCodexStatus(localServerID, st)
+			return true
+		}
 	case "antigravity_binary_changed":
 		var st agentsvc.CodexBinaryState
 		if json.Unmarshal(raw, &st) == nil {
@@ -1570,6 +1581,7 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 
 func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 	a.agent.index = snap
+	a.settings.archiveCache.valid = false
 	if len(snap.Profiles) > 0 {
 		a.agent.profiles = snap.Profiles
 	}
@@ -2492,41 +2504,192 @@ findVisible:
 	return blk
 }
 
-func (a *app) refreshCodexStatusAsync() {
-	client := a.server.client
-	if client == nil || !a.server.connected {
+func (a *app) applyCodexStatus(serverID string, st agentsvc.DaemonStatus) {
+	sid := normalizeServerID(serverID)
+	now := time.Now()
+	if sid == localServerID {
+		a.agent.daemonErr = ""
+		a.agent.daemon = st
+		a.agent.daemonLoaded = true
+		a.agent.daemonLoading = false
+		a.agent.daemonUpdatedAt = now
 		return
 	}
-	a.agent.daemonLoading = true
-	gen := a.server.gen
+	a.hub.mu.Lock()
+	if cur := a.hub.conns[sid]; cur != nil {
+		cur.daemonStatus = st
+		cur.daemonLoaded = true
+		cur.daemonLoading = false
+		cur.daemonUpdatedAt = now
+	}
+	a.hub.mu.Unlock()
+}
+
+func (a *app) codexStatusForServer(serverID string) (agentsvc.DaemonStatus, bool) {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		return a.agent.daemon, a.agent.daemonLoaded || len(a.agent.daemon.Models) > 0
+	}
+	a.hub.mu.RLock()
+	defer a.hub.mu.RUnlock()
+	if cur := a.hub.conns[sid]; cur != nil {
+		return cur.daemonStatus, cur.daemonLoaded || len(cur.daemonStatus.Models) > 0
+	}
+	return agentsvc.DaemonStatus{}, false
+}
+
+func (a *app) codexLoadingForServer(serverID string) bool {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		return a.agent.daemonLoading
+	}
+	a.hub.mu.RLock()
+	defer a.hub.mu.RUnlock()
+	if cur := a.hub.conns[sid]; cur != nil {
+		return cur.daemonLoading
+	}
+	return false
+}
+
+func (a *app) codexStatusStaleForServer(serverID string, maxAge time.Duration) bool {
+	sid := normalizeServerID(serverID)
+	var updatedAt time.Time
+	if sid == localServerID {
+		updatedAt = a.agent.daemonUpdatedAt
+	} else {
+		a.hub.mu.RLock()
+		if cur := a.hub.conns[sid]; cur != nil {
+			updatedAt = cur.daemonUpdatedAt
+		}
+		a.hub.mu.RUnlock()
+	}
+	return updatedAt.IsZero() || time.Since(updatedAt) >= maxAge
+}
+
+func (a *app) refreshCodexStatusAsync() {
+	a.refreshCodexStatusForServerAsync(localServerID)
+}
+
+func (a *app) refreshCodexStatusForServerAsync(serverID string) {
+	sid := normalizeServerID(serverID)
+	if a.agentUseLocalFallback(sid) {
+		if svc := a.ensureLocalAgentSvc(); svc != nil {
+			a.applyCodexStatus(sid, svc.Status(context.Background()))
+			a.invalidateAllWindows()
+		}
+		return
+	}
+	client := a.serverClientFor(sid)
+	if client == nil {
+		return
+	}
+	alreadyHasModels := false
+	if sid == localServerID {
+		if a.agent.daemonLoading {
+			return
+		}
+		alreadyHasModels = len(a.agent.daemon.Models) > 0
+		a.agent.daemonLoading = true
+	} else {
+		a.hub.mu.Lock()
+		cur := a.hub.conns[sid]
+		if cur == nil || cur.daemonLoading {
+			a.hub.mu.Unlock()
+			return
+		}
+		alreadyHasModels = len(cur.daemonStatus.Models) > 0
+		cur.daemonLoading = true
+		a.hub.mu.Unlock()
+	}
+	gen := a.serverGenFor(sid)
 	go func() {
+		// Stage 1 (SWR fast path): fetch disk/memory cached Codex models immediately
+		// without waiting for codex app-server cold startup when client has no models yet.
+		if !alreadyHasModels {
+			fastCtx, fastCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			var cached agentsvc.DaemonStatus
+			_, cacheErr := client.Call(fastCtx, "codex.status", map[string]any{"cached": true}, &cached)
+			fastCancel()
+			if cacheErr == nil && len(cached.Models) > 0 {
+				snap := cached
+				applyCached := func() {
+					if a.serverGenFor(sid) != gen {
+						return
+					}
+					if sid == localServerID {
+						if len(a.agent.daemon.Models) == 0 {
+							a.agent.daemon = snap
+							a.agent.daemonLoaded = true
+						}
+					} else {
+						a.hub.mu.Lock()
+						if cur := a.hub.conns[sid]; cur != nil && len(cur.daemonStatus.Models) == 0 {
+							cur.daemonStatus = snap
+							cur.daemonLoaded = true
+						}
+						a.hub.mu.Unlock()
+					}
+					a.invalidateAllWindows()
+				}
+				if a.runtimeReady {
+					mygo.RunOnMain(applyCached)
+				} else {
+					applyCached()
+				}
+			}
+		}
+
+		// Stage 2: live codex.status refresh.
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var st agentsvc.DaemonStatus
 		_, err := client.Call(ctx, "codex.status", nil, &st)
-		mygo.RunOnMain(func() {
-			if a.server.gen != gen {
+		apply := func() {
+			if a.serverGenFor(sid) != gen {
+				if sid != localServerID {
+					a.hub.mu.Lock()
+					if cur := a.hub.conns[sid]; cur != nil {
+						cur.daemonLoading = false
+					}
+					a.hub.mu.Unlock()
+				}
 				return
 			}
-			a.agent.daemonLoading = false
-			if err != nil {
-				a.agent.daemonErr = err.Error()
+			if sid == localServerID {
+				a.agent.daemonLoading = false
+				if err != nil {
+					a.agent.daemonErr = err.Error()
+				} else {
+					a.applyCodexStatus(sid, st)
+				}
 			} else {
-				a.agent.daemonErr = ""
-				a.agent.daemon = st
-				a.agent.daemonLoaded = true
+				a.hub.mu.Lock()
+				if cur := a.hub.conns[sid]; cur != nil {
+					cur.daemonLoading = false
+				}
+				a.hub.mu.Unlock()
+				if err == nil {
+					a.applyCodexStatus(sid, st)
+				}
 			}
 			a.invalidateAllWindows()
-		})
+		}
+		if a.runtimeReady {
+			mygo.RunOnMain(apply)
+		} else {
+			apply()
+		}
 	}()
 }
 
 func (a *app) applyAntigravityStatus(serverID string, st agentsvc.AntigravityStatus) {
 	sid := normalizeServerID(serverID)
+	now := time.Now()
 	if sid == localServerID {
 		a.agent.antigravity = st
 		a.agent.antigravityLoaded = true
 		a.agent.antigravityLoading = false
+		a.agent.antigravityUpdatedAt = now
 		a.agent.antigravityErr = ""
 		if st.AuthState.Phase != agentsvc.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentsvc.AntigravityAuthPhaseVerifying {
 			a.agent.antigravityCallbackIn = ""
@@ -2539,8 +2702,15 @@ func (a *app) applyAntigravityStatus(serverID string, st agentsvc.AntigravitySta
 	if cur := a.hub.conns[sid]; cur != nil {
 		cur.antigravityStatus = st
 		cur.antigravityLoaded = true
+		cur.antigravityLoading = false
+		cur.antigravityUpdatedAt = now
 	}
 	a.hub.mu.Unlock()
+	if st.AuthState.Phase != agentsvc.AntigravityAuthPhaseWaiting && st.AuthState.Phase != agentsvc.AntigravityAuthPhaseVerifying {
+		if r := a.remoteDeviceSettings(sid); r != nil {
+			r.agyForm.callbackURL = ""
+		}
+	}
 }
 
 func (a *app) antigravityStatusForServer(serverID string) (agentsvc.AntigravityStatus, bool) {
@@ -2554,6 +2724,34 @@ func (a *app) antigravityStatusForServer(serverID string) (agentsvc.AntigravityS
 		return cur.antigravityStatus, cur.antigravityLoaded
 	}
 	return agentsvc.AntigravityStatus{}, false
+}
+
+func (a *app) antigravityLoadingForServer(serverID string) bool {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		return a.agent.antigravityLoading
+	}
+	a.hub.mu.RLock()
+	defer a.hub.mu.RUnlock()
+	if cur := a.hub.conns[sid]; cur != nil {
+		return cur.antigravityLoading
+	}
+	return false
+}
+
+func (a *app) antigravityStatusStaleForServer(serverID string, maxAge time.Duration) bool {
+	sid := normalizeServerID(serverID)
+	var updatedAt time.Time
+	if sid == localServerID {
+		updatedAt = a.agent.antigravityUpdatedAt
+	} else {
+		a.hub.mu.RLock()
+		if cur := a.hub.conns[sid]; cur != nil {
+			updatedAt = cur.antigravityUpdatedAt
+		}
+		a.hub.mu.RUnlock()
+	}
+	return updatedAt.IsZero() || time.Since(updatedAt) >= maxAge
 }
 
 func (a *app) refreshAntigravityStatusAsync() {
@@ -2574,16 +2772,68 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 		return
 	}
 	if sid == localServerID {
+		if a.agent.antigravityLoading {
+			return
+		}
 		a.agent.antigravityLoading = true
+	} else {
+		a.hub.mu.Lock()
+		cur := a.hub.conns[sid]
+		if cur == nil || cur.antigravityLoading {
+			a.hub.mu.Unlock()
+			return
+		}
+		cur.antigravityLoading = true
+		a.hub.mu.Unlock()
 	}
-	gen := a.server.gen
+	gen := a.serverGenFor(sid)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		var st agentsvc.AntigravityStatus
 		_, err := client.Call(ctx, "antigravity.status", nil, &st)
+		// If Antigravity is installed and signed in on this server, but its cold-start
+		// in-memory/disk model cache is empty, self-heal once per connection epoch via
+		// antigravity.models.refresh instead of leaving the picker permanently empty.
+		shouldAutoDiscover := err == nil && st.Installed && st.Account.SignedIn && len(st.Models) == 0
+		if shouldAutoDiscover {
+			alreadyTried := false
+			if sid == localServerID {
+				alreadyTried = a.agent.antigravityAutoRefreshed
+				if !alreadyTried {
+					a.agent.antigravityAutoRefreshed = true
+				}
+			} else {
+				a.hub.mu.Lock()
+				if cur := a.hub.conns[sid]; cur != nil && cur.gen == gen {
+					alreadyTried = cur.antigravityAutoRefreshed
+					if !alreadyTried {
+						cur.antigravityAutoRefreshed = true
+					}
+				} else {
+					alreadyTried = true
+				}
+				a.hub.mu.Unlock()
+			}
+			if !alreadyTried {
+				refCtx, refCancel := context.WithTimeout(context.Background(), 30*time.Second)
+				var refreshed agentsvc.AntigravityStatus
+				_, refErr := client.Call(refCtx, "antigravity.models.refresh", nil, &refreshed)
+				refCancel()
+				if refErr == nil && (len(refreshed.Models) > 0 || refreshed.Installed) {
+					st = refreshed
+				}
+			}
+		}
 		apply := func() {
-			if sid == localServerID && a.server.gen != gen {
+			if a.serverGenFor(sid) != gen {
+				if sid != localServerID {
+					a.hub.mu.Lock()
+					if cur := a.hub.conns[sid]; cur != nil {
+						cur.antigravityLoading = false
+					}
+					a.hub.mu.Unlock()
+				}
 				return
 			}
 			if sid == localServerID {
@@ -2593,8 +2843,15 @@ func (a *app) refreshAntigravityStatusForServerAsync(serverID string) {
 				} else {
 					a.applyAntigravityStatus(sid, st)
 				}
-			} else if err == nil {
-				a.applyAntigravityStatus(sid, st)
+			} else {
+				a.hub.mu.Lock()
+				if cur := a.hub.conns[sid]; cur != nil {
+					cur.antigravityLoading = false
+				}
+				a.hub.mu.Unlock()
+				if err == nil {
+					a.applyAntigravityStatus(sid, st)
+				}
 			}
 			a.invalidateAllWindows()
 		}

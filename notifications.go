@@ -317,12 +317,19 @@ func notificationPermissionMissing(state string) bool {
 }
 
 func (a *app) previewNotificationSound(c *ui.Context, name string) {
-	if !a.prefs.Notifications.Sounds {
+	a.previewNotificationSoundWith(c, &a.prefs.Notifications, name)
+}
+
+func (a *app) previewNotificationSoundWith(c *ui.Context, n *notificationPreferences, name string) {
+	if n == nil {
+		n = &a.prefs.Notifications
+	}
+	if !n.Sounds {
 		return
 	}
 	s, err := a.notificationService()
 	if err == nil {
-		err = s.Play(name, a.prefs.Notifications.Volume)
+		err = s.Play(name, n.Volume)
 	}
 	if err != nil {
 		c.Toast(err.Error())
@@ -843,7 +850,7 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			switch {
 			case !n.System:
 				systemDetail = tx.NotifChannelNeedsSystem()
-			case notificationPermissionMissing(a.notices.permission):
+			case target == localServerID && notificationPermissionMissing(a.notices.permission):
 				systemDetail = tx.NotifSystemNeedsPermission()
 			}
 			toggle("status-system", tx.NotifShowSystem(), systemDetail, &status.System, !status.Enabled || !n.System)
@@ -873,7 +880,7 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 						OnChange(func() {
 							commitNotif()
 							if status.Enabled && n.Sounds && status.Sound {
-								a.previewNotificationSound(c, status.SoundName)
+								a.previewNotificationSoundWith(c, n, status.SoundName)
 							}
 						})
 				})
@@ -887,12 +894,12 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							Disabled(!soundControlsEnabled).
 							OnChange(func() {
 								commitNotif()
-								a.previewNotificationSound(c, status.SoundName)
+								a.previewNotificationSoundWith(c, n, status.SoundName)
 							})
 						settingsIconButton(c, "preview-sound", p, tx.NotifSoundPlay(), playIcon).
 							Tooltip(tx.NotifSoundPlay()).
 							Disabled(!soundControlsEnabled).
-							OnClick(func() { a.previewNotificationSound(c, status.SoundName) })
+							OnClick(func() { a.previewNotificationSoundWith(c, n, status.SoundName) })
 					})
 				})
 			})
@@ -959,7 +966,7 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		toggle("notif-tabs", tx.NotifShowInTabs(), "", &n.Tabs, false)
 		settingsRule(c, p)
 		systemDetail := ""
-		if notificationPermissionMissing(a.notices.permission) {
+		if target == localServerID && notificationPermissionMissing(a.notices.permission) {
 			systemDetail = tx.NotifSystemNeedsPermission()
 		}
 		toggle("notif-system", tx.NotifShowSystem(), systemDetail, &n.System, false)
@@ -987,7 +994,7 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					settingsIconButton(c, "preview-volume-sound", p, tx.NotifSoundVolumePlay(), playIcon).
 						Tooltip(tx.NotifSoundVolumePlay()).
 						Disabled(!n.Sounds).
-						OnClick(func() { a.previewNotificationSound(c, "Attention") })
+						OnClick(func() { a.previewNotificationSoundWith(c, n, "Attention") })
 				})
 			})
 			settingsRule(c, p)
@@ -1011,7 +1018,7 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 								tx.NotifSoundPreviewName(option.Label),
 								!n.Sounds,
 							)
-							preview.OnClick(func() { a.previewNotificationSound(c, option.Value) })
+							preview.OnClick(func() { a.previewNotificationSoundWith(c, n, option.Value) })
 						}
 					})
 				}
@@ -1062,7 +1069,7 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		toggle("notif-ts-approval", tx.NotifTailscaleApproval(), blockedDetail, &n.TailscaleApproval, !n.Blocked.Enabled)
 		settingsRule(c, p)
 		toggle("notif-ts-failures", tx.NotifTailscaleFailures(), errorDetail, &n.TailscaleFailures, !n.Error.Enabled)
-		if runtime.GOOS == "darwin" {
+		if target == localServerID && runtime.GOOS == "darwin" {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.NotifSystemPermission(), notifPermissionText(tx, a.notices.permission, a.notices.permissionErr), func() {
 				settingsButton(c, "notif-permission", p, notificationPermissionActionLabel(tx, a.notices.permission)).
@@ -1071,7 +1078,7 @@ func (a *app) notificationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		}
 	})
 	settingsFootnote(c, p, tx.NotifTailscaleUsesStatuses())
-	if a.notices.problem != "" {
+	if target == localServerID && a.notices.problem != "" {
 		ui.Text(c, displayHomeText(a.notices.problem)).FontSize(11.5).TextColor(p.Danger).Padding(6, 2, 0, 2).Selectable()
 	}
 }
@@ -1176,6 +1183,9 @@ func (a *app) refreshNotificationPermission() {
 
 func (a *app) notificationPreferencesChanged() {
 	a.preferencesChanged()
+	if a.settings.editingRemotePrefsID != "" {
+		return
+	}
 	p := a.prefs.Notifications
 	a.notices.mu.Lock()
 	for id, e := range a.notices.events {

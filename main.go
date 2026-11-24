@@ -82,6 +82,7 @@ type app struct {
 	settingsError             string
 	settingsErrKind           settingsErrKind
 	settingsErr               error
+	settingsErrServerID       string
 	pendingToasts             []ui.Toast
 	pendingToastCloses        []string
 	themes                    themeState
@@ -247,6 +248,9 @@ func (a *app) deletePaneBlock(blockID string) {
 }
 
 func (a *app) currentLocale() string {
+	if a.settings.editingRemotePrefsID != "" && a.settings.localLocaleOverride != "" {
+		return a.settings.localLocaleOverride
+	}
 	if a.prefs.Interface.Language != "" {
 		return a.prefs.Interface.Language
 	}
@@ -308,8 +312,26 @@ func (a *app) setSettingsError(kind settingsErrKind, err error) {
 	a.settingsErr = err
 	if err != nil {
 		a.settingsError = err.Error()
+		switch kind {
+		case errLoadPreferences, errSavePreferences, errCreateTrayIcon, errSetTrayIcon, errSetDockIcon, errExportDiagnostics, errRelaunchClient:
+			a.settingsErrServerID = localServerID
+		default:
+			a.settingsErrServerID = a.effectiveSettingsTarget()
+		}
 	} else {
 		a.settingsError = ""
+		a.settingsErrServerID = ""
+	}
+}
+
+func (a *app) setSettingsErrorForServer(serverID, msg string) {
+	a.settingsErrKind = errNone
+	a.settingsErr = nil
+	a.settingsError = strings.TrimSpace(msg)
+	if a.settingsError != "" {
+		a.settingsErrServerID = normalizeServerID(serverID)
+	} else {
+		a.settingsErrServerID = ""
 	}
 }
 
@@ -318,6 +340,7 @@ func (a *app) clearSettingsError(kinds ...settingsErrKind) {
 		a.settingsErrKind = errNone
 		a.settingsErr = nil
 		a.settingsError = ""
+		a.settingsErrServerID = ""
 		return
 	}
 	for _, k := range kinds {
@@ -325,12 +348,16 @@ func (a *app) clearSettingsError(kinds ...settingsErrKind) {
 			a.settingsErrKind = errNone
 			a.settingsErr = nil
 			a.settingsError = ""
+			a.settingsErrServerID = ""
 			return
 		}
 	}
 }
 
 func (a *app) settingsErrorText(tx locales.Messages) string {
+	if a.settingsErrServerID != "" && a.settingsErrServerID != a.effectiveSettingsTarget() {
+		return ""
+	}
 	if a.settingsErrKind != errNone && a.settingsErr != nil {
 		detail := a.settingsErr.Error()
 		switch a.settingsErrKind {
@@ -400,7 +427,9 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
 		extended = a.prefs.Themes.DarkExtended
 	}
 	uiFont := a.uiFontFamily()
-	livePreview := a.themeEditorOpen() && a.themes.preview && (a.themes.draft.Appearance == "dark") == dark
+	livePreview := a.themeEditorOpen() && a.themes.preview &&
+		(a.themes.targetServerID == "" || a.themes.targetServerID == localServerID) &&
+		(a.themes.draft.Appearance == "dark") == dark
 	key := appliedThemeCacheKey{
 		valid:        true,
 		cacheGen:     a.themes.cacheGen,

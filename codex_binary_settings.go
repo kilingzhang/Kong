@@ -278,7 +278,14 @@ func (a *app) updateCodexBinaryAsync() {
 }
 
 func (a *app) confirmCodexBinaryUninstall() {
-	st := a.currentCodexBinaryState()
+	var st agentsvc.CodexBinaryState
+	if previewSID := a.settingsPreviewServerID(); previewSID != localServerID {
+		if r := a.remoteDeviceSettings(previewSID); r != nil {
+			st = r.codexBinary
+		}
+	} else {
+		st = a.currentCodexBinaryState()
+	}
 	if st.CanRemove && st.Source != agentsvc.BinarySourceManaged {
 		a.confirmExternalCLIUninstall(agentsvc.EngineCodex)
 		return
@@ -637,6 +644,9 @@ func (a *app) ensureExtCLIMaps() {
 	if a.agent.extModelsLoading == nil {
 		a.agent.extModelsLoading = make(map[string]bool)
 	}
+	if a.agent.extModelsFailedAt == nil {
+		a.agent.extModelsFailedAt = make(map[string]time.Time)
+	}
 }
 
 func (a *app) customPathPrefForExtDriver(driver string) string {
@@ -811,21 +821,50 @@ func (a *app) externalEngineModelsKey(serverID, engine string) string {
 	return normalizeServerID(serverID) + "::" + agentsvc.NormalizeEngine(engine)
 }
 
+const extModelsRetryCooldown = 15 * time.Second
+
+func (a *app) clearExternalEngineModelsCacheForServer(serverID string) {
+	sid := normalizeServerID(serverID)
+	prefix := sid + "::"
+	a.ensureExtCLIMaps()
+	for k := range a.agent.extModelsLoaded {
+		if strings.HasPrefix(k, prefix) {
+			delete(a.agent.extModelsLoaded, k)
+		}
+	}
+	for k := range a.agent.extModelsFailedAt {
+		if strings.HasPrefix(k, prefix) {
+			delete(a.agent.extModelsFailedAt, k)
+		}
+	}
+}
+
+func (a *app) externalEngineModelsLoadingForServer(serverID, engine string) bool {
+	a.ensureExtCLIMaps()
+	sid := normalizeServerID(serverID)
+	eng := agentsvc.NormalizeEngine(engine)
+	return a.agent.extModelsLoading[a.externalEngineModelsKey(sid, eng)]
+}
+
 func (a *app) externalEngineModelsForServer(serverID, engine string) []agentsvc.ModelOption {
 	a.ensureExtCLIMaps()
 	sid := normalizeServerID(serverID)
 	eng := agentsvc.NormalizeEngine(engine)
 	key := a.externalEngineModelsKey(sid, eng)
-	if models, ok := a.agent.extModels[key]; ok {
+	if models, ok := a.agent.extModels[key]; ok && len(models) > 0 {
 		return models
 	}
-	if !a.agent.extModelsLoaded[key] && !a.agent.extModelsLoading[key] {
+	failedRecently := false
+	if failedAt, ok := a.agent.extModelsFailedAt[key]; ok && time.Since(failedAt) < extModelsRetryCooldown {
+		failedRecently = true
+	}
+	if !a.agent.extModelsLoaded[key] && !a.agent.extModelsLoading[key] && !failedRecently {
 		st, _ := a.externalCLIBinaryStateForServer(sid, eng)
 		if st.Installed {
 			a.refreshExternalEngineModelsAsync(sid, eng, false)
 		}
 	}
-	return nil
+	return a.agent.extModels[key]
 }
 
 func (a *app) refreshExternalEngineModelsAsync(serverID, engine string, refresh bool) {
@@ -840,10 +879,7 @@ func (a *app) refreshExternalEngineModelsAsync(serverID, engine string, refresh 
 		return
 	}
 	client := a.serverClientFor(sid)
-	var gen uint64
-	if sid == localServerID {
-		gen = a.server.gen
-	}
+	gen := a.serverGenFor(sid)
 	if client != nil {
 		a.agent.extModelsLoading[key] = true
 		go func() {
@@ -858,14 +894,18 @@ func (a *app) refreshExternalEngineModelsAsync(serverID, engine string, refresh 
 				"refresh": refresh,
 			}, &resp)
 			a.runOnCodexBinaryMain(func() {
-				if sid == localServerID && a.server.gen != gen {
-					return
-				}
 				a.ensureExtCLIMaps()
 				a.agent.extModelsLoading[key] = false
-				a.agent.extModelsLoaded[key] = true
+				if a.serverGenFor(sid) != gen {
+					return
+				}
 				if err == nil {
+					a.agent.extModelsLoaded[key] = true
+					delete(a.agent.extModelsFailedAt, key)
 					a.agent.extModels[key] = resp.Models
+					a.invalidateAllWindows()
+				} else {
+					a.agent.extModelsFailedAt[key] = time.Now()
 					a.invalidateAllWindows()
 				}
 			})
@@ -882,9 +922,13 @@ func (a *app) refreshExternalEngineModelsAsync(serverID, engine string, refresh 
 			a.runOnCodexBinaryMain(func() {
 				a.ensureExtCLIMaps()
 				a.agent.extModelsLoading[key] = false
-				a.agent.extModelsLoaded[key] = true
 				if err == nil {
+					a.agent.extModelsLoaded[key] = true
+					delete(a.agent.extModelsFailedAt, key)
 					a.agent.extModels[key] = models
+					a.invalidateAllWindows()
+				} else {
+					a.agent.extModelsFailedAt[key] = time.Now()
 					a.invalidateAllWindows()
 				}
 			})
@@ -1208,7 +1252,14 @@ func (a *app) updateAntigravityBinaryAsync() {
 }
 
 func (a *app) confirmAntigravityBinaryUninstall() {
-	st := a.currentAntigravityBinaryState()
+	var st agentsvc.CodexBinaryState
+	if previewSID := a.settingsPreviewServerID(); previewSID != localServerID {
+		if r := a.remoteDeviceSettings(previewSID); r != nil {
+			st = r.agyBinary
+		}
+	} else {
+		st = a.currentAntigravityBinaryState()
+	}
 	if st.CanRemove && st.Source != agentsvc.BinarySourceManaged {
 		a.confirmExternalCLIUninstall(agentsvc.EngineAntigravity)
 		return
@@ -1725,8 +1776,9 @@ func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p uiPalette) {
 	}
 	tx := a.tx(c)
 	driver := a.agent.extConfirmDriver
+	previewSID := a.settingsPreviewServerID()
 	st := a.externalCLIRowSpec(tx, driver).state
-	if a.settingsPreviewServerID() == localServerID {
+	if previewSID == localServerID {
 		switch driver {
 		case agentsvc.EngineCodex:
 			if local := a.currentCodexBinaryState(); local.Installed || local.RemoveCommand != "" || st.RemoveCommand == "" {
@@ -1735,6 +1787,17 @@ func (a *app) externalCLIUninstallConfirmation(c *ui.Context, p uiPalette) {
 		case agentsvc.EngineAntigravity:
 			if local := a.currentAntigravityBinaryState(); local.Installed || local.RemoveCommand != "" || st.RemoveCommand == "" {
 				st = local
+			}
+		}
+	} else if r := a.remoteDeviceSettings(previewSID); r != nil {
+		switch driver {
+		case agentsvc.EngineCodex:
+			if r.codexBinary.Installed || r.codexBinary.RemoveCommand != "" || st.RemoveCommand == "" {
+				st = r.codexBinary
+			}
+		case agentsvc.EngineAntigravity:
+			if r.agyBinary.Installed || r.agyBinary.RemoveCommand != "" || st.RemoveCommand == "" {
+				st = r.agyBinary
 			}
 		}
 	}

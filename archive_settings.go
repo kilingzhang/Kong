@@ -258,11 +258,13 @@ func (a *app) archiveSettingsCachedLists(c *ui.Context, tx locales.Messages, que
 func (a *app) archiveAutoSettledRow(c *ui.Context, p uiPalette, tx locales.Messages) {
 	previewSID := a.settingsPreviewServerID()
 	curVal := agentsvc.NormalizeAutoArchiveSettledAfter(a.prefs.Archive.AutoArchiveSettledAfter)
+	remoteOffline := false
 	if previewSID != localServerID {
 		a.refreshRemoteDeviceArchivePolicyAsync(previewSID, false)
 		if r := a.remoteDeviceSettings(previewSID); r != nil && r.archiveLoaded {
 			curVal = agentsvc.NormalizeAutoArchiveSettledAfter(r.archivePolicy.SettledAfter)
 		}
+		remoteOffline = a.serverClientFor(previewSID) == nil
 	} else {
 		a.prefs.Archive.AutoArchiveSettledAfter = curVal
 	}
@@ -274,8 +276,8 @@ func (a *app) archiveAutoSettledRow(c *ui.Context, p uiPalette, tx locales.Messa
 	}
 	settingsRow(c, p, tx.ArchiveAutoSettledLabel(), tx.ArchiveAutoSettledDesc(), func() {
 		settingsSelect(c.Key("archive-auto-settled-after"), &curVal, options).
-			MinWidth(140).Label(tx.ArchiveAutoSettledLabel()).OnChange(func() {
-			a.configureArchivePolicyForTargets(curVal)
+			MinWidth(140).Label(tx.ArchiveAutoSettledLabel()).Disabled(remoteOffline).OnChange(func() {
+			a.configureArchivePolicyForTarget(previewSID, curVal)
 		})
 	})
 }

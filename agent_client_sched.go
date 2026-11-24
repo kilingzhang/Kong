@@ -410,7 +410,12 @@ func (a *app) agentListProfiles(serverID string, onDone func([]agentsvc.Executio
 				return
 			}
 			if err == nil {
-				a.agent.profiles = out.Profiles
+				if sid == localServerID {
+					a.agent.profiles = out.Profiles
+				} else if r := a.remoteDeviceSettings(sid); r != nil {
+					r.profiles = out.Profiles
+					r.profilesLoaded = true
+				}
 				a.invalidateAllWindows()
 			}
 			if onDone != nil {
@@ -456,7 +461,12 @@ func (a *app) agentUpsertProfile(serverID string, profile agentsvc.ExecutionProf
 				return
 			}
 			if err == nil {
-				a.agent.profiles = out.Index.Profiles
+				if sid == localServerID {
+					a.agent.profiles = out.Index.Profiles
+				} else if r := a.remoteDeviceSettings(sid); r != nil {
+					r.profiles = out.Index.Profiles
+					r.profilesLoaded = true
+				}
 				a.recordServerAgentIndex(sid, out.Index)
 				a.invalidateAllWindows()
 			}
@@ -500,7 +510,12 @@ func (a *app) agentDeleteProfile(serverID, profileID string, onDone func(error))
 				return
 			}
 			if err == nil {
-				a.agent.profiles = out.Index.Profiles
+				if sid == localServerID {
+					a.agent.profiles = out.Index.Profiles
+				} else if r := a.remoteDeviceSettings(sid); r != nil {
+					r.profiles = out.Index.Profiles
+					r.profilesLoaded = true
+				}
 				a.recordServerAgentIndex(sid, out.Index)
 				a.invalidateAllWindows()
 			}

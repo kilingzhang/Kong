@@ -78,8 +78,9 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 
 	// 2. Dynamically scoped control MCP gateway with lazy HTTP startup (zero sockets for default chat).
 	gw, err := ctrlmcp.NewGateway(ctrlmcp.Options{
-		LazyHTTP:    true,
-		DisableHTTP: opts.DisableMCPHTTP,
+		LazyHTTP:         true,
+		DisableHTTP:      opts.DisableMCPHTTP,
+		WorktreeEligible: svc.IsSessionEligibleForWorktreeMCP,
 		SessionLookup: func(sessionID string) (*agentsvc.Session, bool) {
 			sess, _, ok := svc.FindSessionAny(sessionID)
 			if !ok {
@@ -258,6 +259,14 @@ func registerBuiltInControlTools(
 			}
 		}
 		return res, err
+	})
+
+	_ = gw.SetToolHandler(ctrlmcp.ToolWorktreeStatus, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleWorktreeStatusMCP(ctx, caller.SessionID, args)
+	})
+
+	_ = gw.SetToolHandler(ctrlmcp.ToolWorktreeHandoff, func(ctx context.Context, caller ctrlmcp.CallerIdentity, args json.RawMessage) (json.RawMessage, error) {
+		return svc.HandleWorktreeHandoffMCP(ctx, caller.SessionID, args)
 	})
 
 	exposeScheduledTaskTools := func(sess *agentsvc.Session) bool {

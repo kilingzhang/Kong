@@ -249,7 +249,8 @@ func (a *app) hasVisibleUpdateSurface() bool {
 	// window behind Settings does not count, or the pill would appear where
 	// the user cannot see it.
 	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() && mygo.FocusedWindow() == a.settingsWin {
-		return a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) &&
+		return a.effectiveSettingsTarget() == localServerID &&
+			a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) &&
 			settingsCategories[a.settings.selected].id == "general" && a.settings.subpage == "updates"
 	}
 	return a.win != nil && !a.win.IsDestroyed() && a.win.IsVisible()
@@ -268,6 +269,7 @@ func (a *app) ensureUpdateSurface() {
 func (a *app) openUpdateSettings() {
 	a.backgrounded = false
 	a.updateDockVisibility()
+	a.selectSettingsTargetDevice(localServerID)
 	a.settings.navigate(settingsCategoryIndex("general"))
 	a.settings.navigateSubpage("updates")
 	a.shortcutSettingsDidNavigate()
@@ -609,14 +611,21 @@ func (a *app) maybeApplyUpdateWhenIdle() {
 func (a *app) updatePreferencesChanged() {
 	a.prefs.Updates.normalize()
 	a.preferencesChanged()
+	if a.settings.editingRemotePrefsID != "" {
+		return
+	}
 	a.rescheduleAutoUpdateTimer()
 	a.refreshUpdaterChrome()
 }
 
 func (a *app) updateChannelChanged() {
 	a.prefs.Updates.normalize()
-	a.updateBackend().SetPrereleases(a.prefs.Updates.Channel == "beta")
 	a.prefs.Updates.SkippedVersion = ""
+	if a.settings.editingRemotePrefsID != "" {
+		a.preferencesChanged()
+		return
+	}
+	a.updateBackend().SetPrereleases(a.prefs.Updates.Channel == "beta")
 	if a.updater.phase == updatePhaseAvailable || a.updater.phase == updatePhaseUpToDate || a.updater.phase == updatePhaseError {
 		a.updater.phase = updatePhaseIdle
 		a.updater.errKind = updateErrNone
@@ -625,6 +634,9 @@ func (a *app) updateChannelChanged() {
 	a.preferencesChanged()
 	a.rescheduleAutoUpdateTimer()
 	a.refreshUpdaterChrome()
+	if a.runtimeReady {
+		a.checkForUpdatesInteractive(a.settingsWin)
+	}
 }
 
 func (a *app) refreshUpdaterChrome() {
@@ -913,75 +925,99 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 		a.withTargetSettingsAction(target, a.updatePreferencesChanged)
 	}
 	settingsCard(c, card, func() {
-		settingsRow(c, p, tx.UpdatesCurrentVersion(a.appVersion()), a.updateStatusDetail(tx), func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				switch a.updater.phase {
-				case updatePhaseChecking:
-					settingsButton(c, "updates-primary-action", p, tx.UpdatesActionChecking()).Disabled(true)
-				case updatePhaseDownloading:
-					settingsButton(c, "updates-primary-action", p, tx.UpdatesActionDownloading()).Disabled(true)
-				case updatePhaseAvailable:
-					if a.prefs.Updates.SkippedVersion != a.updater.availableVersion && a.updater.availableVersion != "" {
-						settingsButton(c, "updates-skip-version", p, tx.UpdatesActionSkip()).OnClick(a.skipAvailableUpdate)
-					}
-					settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionDownload()).OnClick(a.downloadAndStageUpdate)
-				case updatePhaseReady:
-					settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
-				case updatePhaseError:
-					switch a.updater.errKind {
-					case updateErrInstall:
-						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(a.downloadAndStageUpdate)
-					case updateErrCheck:
-						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(func() { a.checkForUpdatesInteractive(a.settingsWin) })
+		if target != localServerID {
+			a.refreshRemoteDeviceStatusAsync(target, false)
+			devLabel := a.serverLabel(target)
+			remoteVer := ""
+			if r := a.remoteDeviceSettings(target); r != nil && strings.TrimSpace(r.status.Version) != "" {
+				remoteVer = strings.TrimSpace(r.status.Version)
+			}
+			title := devLabel
+			if remoteVer != "" {
+				title = tx.UpdatesCurrentVersion(remoteVer)
+			}
+			settingsRow(c, p, title, tx.SettingsTargetLocalMacOnly(devLabel), nil)
+		} else {
+			settingsRow(c, p, tx.UpdatesCurrentVersion(a.appVersion()), a.updateStatusDetail(tx), func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+					switch a.updater.phase {
+					case updatePhaseChecking:
+						renderPixelOrbitSpinner(c, 13, c.Theme().Dark, p, a.agentMotionDisabled(c))
+						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionChecking()).Disabled(true)
+					case updatePhaseDownloading:
+						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionDownloading()).Disabled(true)
+					case updatePhaseAvailable:
+						if a.prefs.Updates.SkippedVersion != a.updater.availableVersion && a.updater.availableVersion != "" {
+							settingsButton(c, "updates-skip-version", p, tx.UpdatesActionSkip()).OnClick(a.skipAvailableUpdate)
+						}
+						settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionDownload()).OnClick(a.downloadAndStageUpdate)
+					case updatePhaseReady:
+						if a.hasActiveAgentTurn() && !a.updater.applyWhenIdle {
+							settingsButton(c, "updates-relaunch-now", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
+							settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionWhenIdle()).OnClick(func() {
+								a.acceptUpdateWhenIdle(a.settingsWin)
+							})
+						} else {
+							settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
+						}
+					case updatePhaseError:
+						switch a.updater.errKind {
+						case updateErrInstall:
+							settingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(a.downloadAndStageUpdate)
+						case updateErrCheck:
+							settingsButton(c, "updates-primary-action", p, tx.UpdatesActionRetry()).OnClick(func() { a.checkForUpdatesInteractive(a.settingsWin) })
+						default:
+							settingsButton(c, "updates-primary-action", p, tx.UpdatesActionCheck()).OnClick(func() { a.checkForUpdatesInteractive(a.settingsWin) })
+						}
 					default:
 						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionCheck()).OnClick(func() { a.checkForUpdatesInteractive(a.settingsWin) })
 					}
-				default:
-					settingsButton(c, "updates-primary-action", p, tx.UpdatesActionCheck()).OnClick(func() { a.checkForUpdatesInteractive(a.settingsWin) })
-				}
-			})
-		})
-		if a.updater.phase == updatePhaseDownloading {
-			ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Children(func() {
-				pct := float32(max(2, min(100, a.updater.progressPct))) / 100.0
-				renderHD2DDitherProgressBar(c, "updates-download-bar", 7, pct, c.Theme().Dark, p, ui.Color{}, a.agentMotionDisabled(c))
-			})
-		}
-		if (a.updater.phase == updatePhaseAvailable || a.updater.phase == updatePhaseReady) && strings.TrimSpace(a.updater.releaseNotes) != "" {
-			notesVer := a.updater.availableVersion
-			if notesVer == "" {
-				notesVer = a.updater.stagedVersion
-			}
-			_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(c.Theme())
-			settingsRule(c, p)
-			ui.Column(c.Key("updates-release-notes")).Padding(10, 0).Gap(6).Children(func() {
-				ui.Text(c, tx.UpdatesReleaseNotesHeading(notesVer)).FontSize(12).FontWeight(600).TextColor(p.Text)
-				ui.Box(c).FillWidth().MaxHeight(160).Radius(8).Padding(8, 10).Background(trackColor).Border(1, c.Theme().Text.Alpha(.08)).Children(func() {
-					ui.Scroll(c.Key("updates-release-notes-scroll")).FillWidth().MaxHeight(144).Children(func() {
-						workbench.RenderMarkdown(c, strings.TrimSpace(a.updater.releaseNotes), a.updaterMarkdownOptions(c, p), false)
-					})
 				})
 			})
+			if a.updater.phase == updatePhaseDownloading {
+				applyCollapseTransition(c, ui.Box(c.Key("updates-download-bar-wrap")).FillWidth().Padding(0, 0, 10, 0)).Children(func() {
+					pct := float32(max(2, min(100, a.updater.progressPct))) / 100.0
+					renderHD2DDitherProgressBar(c, "updates-download-bar", 7, pct, c.Theme().Dark, p, ui.Color{}, a.agentMotionDisabled(c))
+				})
+			}
+			if (a.updater.phase == updatePhaseAvailable || a.updater.phase == updatePhaseReady) && strings.TrimSpace(a.updater.releaseNotes) != "" {
+				notesVer := a.updater.availableVersion
+				if notesVer == "" {
+					notesVer = a.updater.stagedVersion
+				}
+				_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(c.Theme())
+				settingsRule(c, p)
+				applyCollapseTransition(c, ui.Column(c.Key("updates-release-notes")).Padding(10, 0).Gap(6)).Children(func() {
+					ui.Text(c, tx.UpdatesReleaseNotesHeading(notesVer)).FontSize(12).FontWeight(600).TextColor(p.Text)
+					ui.Box(c).FillWidth().MaxHeight(160).Radius(8).Padding(8, 10).Background(trackColor).Border(1, c.Theme().Text.Alpha(.08)).Children(func() {
+						ui.Scroll(c.Key("updates-release-notes-scroll")).FillWidth().MaxHeight(144).Children(func() {
+							workbench.RenderMarkdown(c, strings.TrimSpace(a.updater.releaseNotes), a.updaterMarkdownOptions(c, p), false)
+						})
+					})
+				})
+			}
 		}
 		settingsRule(c, p)
 		settingsRow(c, p, tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), func() {
 			settingsSelect(c.Key("updates-automation"), &u.Automation, updateAutomationOptions(tx)).
 				MinWidth(190).Label(tx.UpdatesAutoLabel()).OnChange(commitUpdates)
 		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.UpdatesIntervalLabel(), tx.UpdatesIntervalDesc(), func() {
-			numW := float32(104)
-			numH := workspaceControlSize(c, 28)
-			if usesTouchControls(c) {
-				numW = 136
-				numH = max(numH, 40)
-			}
-			ui.NumberInput(c.Key("updates-interval-hours"), &u.IntervalHours, 1, 24, 1).
-				Width(numW).Height(numH).Label(tx.UpdatesIntervalLabel()).OnChange(func() {
-				a.touchHapticSelection(c)
-				commitUpdates()
+		if u.Automation != "manual" {
+			settingsRule(c, p)
+			settingsRow(c, p, tx.UpdatesIntervalLabel(), tx.UpdatesIntervalDesc(), func() {
+				numW := float32(104)
+				numH := workspaceControlSize(c, 28)
+				if usesTouchControls(c) {
+					numW = 136
+					numH = max(numH, 40)
+				}
+				ui.NumberInput(c.Key("updates-interval-hours"), &u.IntervalHours, 1, 24, 1).
+					Width(numW).Height(numH).Label(tx.UpdatesIntervalLabel()).OnChange(func() {
+					a.touchHapticSelection(c)
+					commitUpdates()
+				})
 			})
-		})
+		}
 		settingsRule(c, p)
 		settingsRow(c, p, tx.UpdatesChannelLabel(), tx.UpdatesChannelDesc(), func() {
 			settingsSelect(c.Key("updates-channel"), &u.Channel, updateChannelOptions(tx)).

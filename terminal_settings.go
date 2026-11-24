@@ -21,7 +21,7 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	cursorSeg := a.targetSettingsTermCursor(target)
 	onChange := a.settingsPrefsOnChange()
 
-	a.terminalSettingsPreviewCard(c, p, card, tx)
+	a.terminalSettingsPreviewCard(c, p, card, tx, tp)
 
 	settingsHeading(c, p, tx.TerminalShellHeading())
 	settingsCard(c, card, func() {
@@ -59,7 +59,7 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 	settingsHeading(c, p, tx.TerminalTypographyHeading())
 	settingsCard(c, card, func() {
-		fontChoice := a.terminalFontChoiceValue()
+		fontChoice := terminalFontChoiceValueFor(tp.FontFamily)
 		fontOpts := []selectOption{
 			{Value: "", Label: tx.TerminalFontMonospace()},
 			{Value: "SF Mono", Label: "SF Mono"},
@@ -166,8 +166,8 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	})
 }
 
-func (a *app) terminalFontChoiceValue() string {
-	switch strings.TrimSpace(a.prefs.Terminal.FontFamily) {
+func terminalFontChoiceValueFor(fontFamily string) string {
+	switch strings.TrimSpace(fontFamily) {
 	case "":
 		return ""
 	case "SF Mono":
@@ -197,14 +197,21 @@ func (a *app) terminalFontChoiceValue() string {
 	}
 }
 
-func (a *app) terminalSettingsPreviewCard(c *ui.Context, p uiPalette, _ ui.Color, tx locales.Messages) {
+func (a *app) terminalFontChoiceValue() string {
+	return terminalFontChoiceValueFor(a.prefs.Terminal.FontFamily)
+}
+
+func (a *app) terminalSettingsPreviewCard(c *ui.Context, p uiPalette, _ ui.Color, tx locales.Messages, tp *terminalPreferences) {
 	light, dark := a.resolvedTerminalThemes()
+	shellDark := a.resolvedShellDark(a.targetPreviewDark(c))
 	th := light
-	if a.resolvedShellDark(c.Theme().Dark) {
+	if shellDark {
 		th = dark
 	}
-	tp := &a.prefs.Terminal
-	f := a.terminalFontFromPrefs()
+	if tp == nil {
+		tp = &a.prefs.Terminal
+	}
+	f := terminalFontFromConfig(*tp)
 	family := f.Family
 	if family == "" {
 		family = "monospace"
@@ -229,7 +236,7 @@ func (a *app) terminalSettingsPreviewCard(c *ui.Context, p uiPalette, _ ui.Color
 			terminalIcon.standardView(c, th.Foreground.Alpha(0.7)).Shrink(0)
 			ui.Text(c, tx.TerminalPreviewTitle()).FontSize(11.5).FontWeight(500).TextColor(th.Foreground.Alpha(0.7)).Grow(1).SingleLine()
 			themeMode := tx.SchemeLight()
-			if a.resolvedShellDark(c.Theme().Dark) {
+			if shellDark {
 				themeMode = tx.SchemeDark()
 			}
 			ui.Text(c, themeMode).FontSize(11).TextColor(th.Foreground.Alpha(0.55)).SingleLine().Shrink(0)

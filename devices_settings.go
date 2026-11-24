@@ -1110,6 +1110,13 @@ func (a *app) serverPairingDialog(c *ui.Context, p uiPalette) {
 
 			rem := time.Until(s.pairing.ExpiresAt)
 			valid := s.qr != nil && rem > 0
+			regenerate := func() {
+				if targetID := normalizeServerID(s.pairTargetServerID); targetID != localServerID {
+					a.remoteServerCreatePairing(targetID)
+					return
+				}
+				a.createServerPairing()
+			}
 			if valid {
 				ui.Column(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Padding(10).Radius(12).Background(ui.Hex("#ffffff")).Border(1, t.Text.Alpha(.08)).Children(func() {
@@ -1152,13 +1159,13 @@ func (a *app) serverPairingDialog(c *ui.Context, p uiPalette) {
 			} else {
 				ui.Column(c).FillWidth().Padding(18, 12).Radius(10).Background(trackColor).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx.PairModalExpired()).FontSize(13).TextColor(p.Muted).TextAlign(ui.Center)
-					settingsPrimaryButton(c, "pair-modal-regen", p, tx.PairModalRegenerate()).Height(32).OnClick(a.createServerPairing)
+					settingsPrimaryButton(c, "pair-modal-regen", p, tx.PairModalRegenerate()).Height(32).OnClick(regenerate)
 				})
 			}
 
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).Children(func() {
 				if valid {
-					settingsButton(c, "pair-modal-regen", p, tx.PairModalRegenerate()).Height(30).OnClick(a.createServerPairing)
+					settingsButton(c, "pair-modal-regen", p, tx.PairModalRegenerate()).Height(30).OnClick(regenerate)
 				}
 				settingsButton(c, "server-pair-cancel", p, tx.ServerCancel()).Height(30).OnClick(dismiss)
 			})

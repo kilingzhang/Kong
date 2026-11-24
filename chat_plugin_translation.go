@@ -49,11 +49,14 @@ type translationPluginRuntime struct {
 	hasAPIKey          bool
 	apiKeyDraft        string
 	apiKeyErr          string
-	baseURLDraft       string
-	modelDraft         string
-	draftsTargetID     string
-	draftsInitialized  bool
-	models             []string
+	baseURLDraft        string
+	modelDraft          string
+	draftsTargetID      string
+	draftsInitialized   bool
+	draftsPrefsLoaded   bool
+	draftsSyncedBaseURL string
+	draftsSyncedModel   string
+	models              []string
 	modelsLoading      bool
 	modelsErr          string
 	testBusy           bool

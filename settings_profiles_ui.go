@@ -1,8 +1,6 @@
 package main
 
 import (
-	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -13,8 +11,8 @@ import (
 )
 
 type executionProfilesSettingsState struct {
-	requestedInitial bool
-	statusError      string
+	requestedInitial    bool
+	statusErrorByServer map[string]string
 
 	// Shared Model·Effort·Fast·Agent popover state (one open at a time across rows).
 	pickerOpenID         string
@@ -175,7 +173,7 @@ func (a *app) profileModelDisplayName(tx locales.Messages, driver, providerInsta
 	sid := a.settingsPreviewServerID()
 	switch eng {
 	case agentsvc.EngineCodex:
-		for _, opt := range a.agentModelSelectOptions(tx) {
+		for _, opt := range a.modelSelectOptionsForEngine(tx, sid, agentsvc.EngineCodex) {
 			if opt.Value == cur && cur != "" {
 				return opt.Label
 			}
@@ -263,77 +261,61 @@ func profileDriverProviderForEngine(engine string) (driver, providerID string) {
 	return agentsvc.DriverAndInstanceForEngine(engine)
 }
 
+func (a *app) setProfileStatusError(serverID, msg string) {
+	sid := normalizeServerID(serverID)
+	if a.settings.profiles.statusErrorByServer == nil {
+		a.settings.profiles.statusErrorByServer = make(map[string]string)
+	}
+	if msg == "" {
+		delete(a.settings.profiles.statusErrorByServer, sid)
+	} else {
+		a.settings.profiles.statusErrorByServer[sid] = msg
+	}
+}
+
+func (a *app) profileStatusErrorFor(serverID string) string {
+	if a.settings.profiles.statusErrorByServer == nil {
+		return ""
+	}
+	return a.settings.profiles.statusErrorByServer[normalizeServerID(serverID)]
+}
+
 func (a *app) upsertProfileImmediate(prof agentsvc.ExecutionProfile) {
+	a.upsertProfileImmediateFor(a.effectiveSettingsTarget(), prof)
+}
+
+func (a *app) upsertProfileImmediateFor(serverID string, prof agentsvc.ExecutionProfile) {
 	if prof.ProviderInstanceID == "" && prof.Driver != "" {
 		prof.ProviderInstanceID = prof.Driver + ":default"
 	}
-	a.settings.profiles.statusError = ""
-	sids := a.settingsMutationServerIDs()
-	if len(sids) == 1 {
-		sid := sids[0]
-		a.agentUpsertProfile(sid, prof, func(_ agentsvc.ExecutionProfile, err error) {
-			if err != nil {
-				a.settings.profiles.statusError = err.Error()
-				a.invalidateAllWindows()
-				return
-			}
-			if sid != localServerID {
-				a.agentListProfiles(sid, func(list []agentsvc.ExecutionProfile, lErr error) {
-					if lErr == nil {
-						if r := a.remoteDeviceSettings(sid); r != nil {
-							r.profiles = list
-							r.profilesLoaded = true
-						}
-						a.invalidateAllWindows()
+	sid := normalizeServerID(serverID)
+	a.setProfileStatusError(sid, "")
+	a.agentUpsertProfile(sid, prof, func(_ agentsvc.ExecutionProfile, err error) {
+		if err != nil {
+			a.setProfileStatusError(sid, err.Error())
+			a.invalidateAllWindows()
+			return
+		}
+		if sid != localServerID {
+			a.agentListProfiles(sid, func(list []agentsvc.ExecutionProfile, lErr error) {
+				if lErr == nil {
+					if r := a.remoteDeviceSettings(sid); r != nil {
+						r.profiles = list
+						r.profilesLoaded = true
 					}
-				})
-			}
-		})
-		return
-	}
-	a.fanOutDeviceMutation(sids, func(ctx context.Context, sid string) error {
-		if sid == localServerID {
-			if a.agentUseLocalFallback(localServerID) {
-				if svc := a.ensureLocalAgentSvc(); svc != nil {
-					_, snap, err := svc.UpsertProfile(prof)
-					if err == nil {
-						a.runServerMain(func() {
-							a.agent.profiles = snap.Profiles
-							a.recordLocalAgentIndex(snap)
-						})
-					}
-					return err
+					a.invalidateAllWindows()
 				}
-			}
+			})
 		}
-		cli := a.serverClientFor(sid)
-		if cli == nil {
-			return fmt.Errorf("offline")
-		}
-		var out struct {
-			Profile agentsvc.ExecutionProfile `json:"profile"`
-			Index   agentsvc.IndexSnapshot    `json:"index"`
-		}
-		if _, err := cli.Call(ctx, "agent.profile.upsert", map[string]any{"profile": prof}, &out); err != nil {
-			return err
-		}
-		a.runServerMain(func() {
-			if sid == localServerID {
-				a.agent.profiles = out.Index.Profiles
-				a.recordServerAgentIndex(localServerID, out.Index)
-			} else {
-				if r := a.remoteDeviceSettings(sid); r != nil {
-					r.profiles = out.Index.Profiles
-					r.profilesLoaded = true
-				}
-				a.recordServerAgentIndex(sid, out.Index)
-			}
-		})
-		return nil
 	})
 }
 
 func (a *app) applyProfileModelSelection(tx locales.Messages, prof agentsvc.ExecutionProfile, driver, providerID, model string) {
+	a.applyProfileModelSelectionFor(tx, a.settingsPreviewServerID(), prof, driver, providerID, model)
+}
+
+func (a *app) applyProfileModelSelectionFor(tx locales.Messages, serverID string, prof agentsvc.ExecutionProfile, driver, providerID, model string) {
+	sid := normalizeServerID(serverID)
 	next := prof.Clone()
 	next.Driver = driver
 	if providerID != "" {
@@ -364,7 +346,6 @@ func (a *app) applyProfileModelSelection(tx locales.Messages, prof agentsvc.Exec
 		next.AlwaysThinking = nil
 		next.Ultracode = false
 	} else {
-		sid := a.settingsPreviewServerID()
 		if modOpt, ok := a.modelOptionForEngine(sid, agentsvc.EngineClaude, next.Model); ok {
 			if next.ContextWindow != "" && !slices.Contains(modOpt.ContextWindows, "1m") {
 				next.ContextWindow = ""
@@ -378,13 +359,14 @@ func (a *app) applyProfileModelSelection(tx locales.Messages, prof agentsvc.Exec
 		}
 	}
 
-	a.upsertProfileImmediate(next)
+	a.upsertProfileImmediateFor(sid, next)
 }
 
 func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	ps := &a.settings.profiles
-	if !ps.requestedInitial && len(a.agent.profiles) == 0 && len(a.agent.index.Profiles) == 0 {
+	previewSID := a.settingsPreviewServerID()
+	if previewSID == localServerID && !ps.requestedInitial && len(a.agent.profiles) == 0 && len(a.agent.index.Profiles) == 0 {
 		ps.requestedInitial = true
 		a.agentListProfiles(localServerID, nil)
 	}
@@ -409,8 +391,8 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 	})
 	settingsFootnote(c, p, tx.SchedProfilesPermissionNote())
 
-	if ps.statusError != "" {
-		ui.Text(c, ps.statusError).FontSize(12).TextColor(p.Danger).Padding(6, 4, 0, 4).Selectable()
+	if errText := a.profileStatusErrorFor(previewSID); errText != "" {
+		ui.Text(c, errText).FontSize(12).TextColor(p.Danger).Padding(6, 4, 0, 4).Selectable()
 	}
 }
 
@@ -455,6 +437,7 @@ func (a *app) renderProfileModelEffortPill(
 			ps.pickerListOpen = false
 			ps.pickerQuery = ""
 			ps.pickerScope = profileScopeForDriver(prof.Driver, prof.ProviderInstanceID)
+			a.ensureScheduledTaskModelCatalogsAsync(a.settingsPreviewServerID())
 		}
 	})
 
@@ -551,7 +534,7 @@ func (a *app) renderProfileModelEffortPopover(
 		},
 		onSelectModel: func(engine, model string, closePopover bool) {
 			drv, provID := profileDriverProviderForEngine(engine)
-			a.applyProfileModelSelection(tx, prof, drv, provID, model)
+			a.applyProfileModelSelectionFor(tx, previewSID, prof, drv, provID, model)
 			ps.pickerListOpen = false
 			ps.pickerQuery = ""
 			if closePopover {
@@ -561,7 +544,7 @@ func (a *app) renderProfileModelEffortPopover(
 		onSelectEffort: func(val string) {
 			next := prof.Clone()
 			next.Effort = val
-			a.upsertProfileImmediate(next)
+			a.upsertProfileImmediateFor(previewSID, next)
 		},
 		onToggleFast: func(nextFast bool) {
 			nextTier := "standard"
@@ -570,27 +553,27 @@ func (a *app) renderProfileModelEffortPopover(
 			}
 			next := prof.Clone()
 			next.ServiceTier = nextTier
-			a.upsertProfileImmediate(next)
+			a.upsertProfileImmediateFor(previewSID, next)
 		},
 		onToggleContextWindow: func(nextWin string) {
 			next := prof.Clone()
 			next.ContextWindow = strings.TrimSpace(nextWin)
-			a.upsertProfileImmediate(next)
+			a.upsertProfileImmediateFor(previewSID, next)
 		},
 		onToggleAlwaysThinking: func(nextThink *bool) {
 			next := prof.Clone()
 			next.AlwaysThinking = cloneBoolPtr(nextThink)
-			a.upsertProfileImmediate(next)
+			a.upsertProfileImmediateFor(previewSID, next)
 		},
 		onToggleUltracode: func(nextUltra bool) {
 			next := prof.Clone()
 			next.Ultracode = nextUltra
-			a.upsertProfileImmediate(next)
+			a.upsertProfileImmediateFor(previewSID, next)
 		},
 		onSelectProviderInstance: func(instID string) {
 			next := prof.Clone()
 			next.ProviderInstanceID = strings.TrimSpace(instID)
-			a.upsertProfileImmediate(next)
+			a.upsertProfileImmediateFor(previewSID, next)
 		},
 		onReset: func() {
 			next := prof.Clone()
@@ -598,7 +581,7 @@ func (a *app) renderProfileModelEffortPopover(
 			next.ContextWindow = ""
 			next.AlwaysThinking = nil
 			next.Ultracode = false
-			a.upsertProfileImmediate(next)
+			a.upsertProfileImmediateFor(previewSID, next)
 		},
 	})
 	if !open {

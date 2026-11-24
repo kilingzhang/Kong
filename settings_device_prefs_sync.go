@@ -191,6 +191,34 @@ func (a *app) targetSettingsMetalHUDLayoutSeg(target string) *int {
 	return &a.metalHUDLayoutSeg
 }
 
+func (a *app) invalidateSettingsViews() {
+	if a.settingsWin != nil && !a.settingsWin.IsDestroyed() {
+		a.settingsWin.Invalidate()
+	}
+	if a.settings.inWindowOpen && a.win != nil && !a.win.IsDestroyed() {
+		a.win.Invalidate()
+	}
+}
+
+// withLocalSettingsPrefs temporarily restores local a.prefs while inside a
+// withTargetSettingsPrefs render block (for mobile-local sections displayed
+// alongside remote device controls).
+func (a *app) withLocalSettingsPrefs(fn func()) {
+	if a.settings.editingRemotePrefsID == "" || a.settings.savedLocalPrefs == nil {
+		fn()
+		return
+	}
+	savedRemote := a.prefs
+	savedEditID := a.settings.editingRemotePrefsID
+	a.prefs = *a.settings.savedLocalPrefs
+	a.settings.editingRemotePrefsID = ""
+	defer func() {
+		a.prefs = savedRemote
+		a.settings.editingRemotePrefsID = savedEditID
+	}()
+	fn()
+}
+
 // commitSettingsPrefsForTarget persists and broadcasts a Settings edit for the
 // target device captured when the control was rendered.
 func (a *app) commitSettingsPrefsForTarget(target string) {
@@ -204,11 +232,9 @@ func (a *app) commitSettingsPrefsForTarget(target string) {
 	}
 	applySettingsMirrorsToPrefs(&r.prefs, &r.mirrors)
 	normalizeAllPreferences(&r.prefs)
-	r.prefsLoaded = true
+	a.invalidateThemeCache()
 	a.pushRemoteDevicePrefsAsync(target, r.prefs, false)
-	if a.settingsWin != nil {
-		a.settingsWin.Invalidate()
-	}
+	a.invalidateSettingsViews()
 }
 
 // settingsPrefsOnChange captures the active Settings target at render time and
@@ -234,6 +260,7 @@ func (a *app) withTargetSettingsAction(target string, fn func()) {
 		return
 	}
 	a.ensureRemoteSettingsPrefsInitialized(r)
+	syncSettingsMirrorsFromPrefs(&r.mirrors, &r.prefs)
 
 	savedPrefs := a.prefs
 	savedMaterial := a.material
@@ -243,9 +270,11 @@ func (a *app) withTargetSettingsAction(target string, fn func()) {
 	savedSidebarW := a.sidebarWidth
 	savedEditID := a.settings.editingRemotePrefsID
 	savedLocale := a.settings.localLocaleOverride
+	savedLocalPtr := a.settings.savedLocalPrefs
 
 	a.settings.localLocaleOverride = a.currentLocale()
 	a.settings.editingRemotePrefsID = target
+	a.settings.savedLocalPrefs = &savedPrefs
 	a.prefs = r.prefs
 	a.material = r.mirrors.material
 	a.density = r.mirrors.density
@@ -261,6 +290,7 @@ func (a *app) withTargetSettingsAction(target string, fn func()) {
 		normalizeAllPreferences(&a.prefs)
 		r.prefs = a.prefs
 		syncSettingsMirrorsFromPrefs(&r.mirrors, &r.prefs)
+		a.invalidateThemeCache()
 
 		a.prefs = savedPrefs
 		a.material = savedMaterial
@@ -270,6 +300,7 @@ func (a *app) withTargetSettingsAction(target string, fn func()) {
 		a.sidebarWidth = savedSidebarW
 		a.settings.editingRemotePrefsID = savedEditID
 		a.settings.localLocaleOverride = savedLocale
+		a.settings.savedLocalPrefs = savedLocalPtr
 	}()
 
 	fn()
@@ -280,7 +311,11 @@ func (a *app) withTargetSettingsAction(target string, fn func()) {
 // synchronous rendering so read-only helper methods see the remote device's
 // values while keeping the controlling app's own chrome intact.
 func (a *app) withTargetSettingsPrefs(fn func()) {
-	target := a.effectiveSettingsTarget()
+	a.withTargetSettingsPrefsFor(a.effectiveSettingsTarget(), fn)
+}
+
+func (a *app) withTargetSettingsPrefsFor(target string, fn func()) {
+	target = normalizeServerID(target)
 	if target == localServerID {
 		fn()
 		return
@@ -301,18 +336,18 @@ func (a *app) withTargetSettingsPrefs(fn func()) {
 	savedMaterial := a.material
 	savedDensity := a.density
 	savedPaneStyle := a.paneStyle
-	savedMotion := a.motion
 	savedSidebarW := a.sidebarWidth
 	savedEditID := a.settings.editingRemotePrefsID
 	savedLocale := a.settings.localLocaleOverride
+	savedLocalPtr := a.settings.savedLocalPrefs
 
 	a.settings.localLocaleOverride = a.currentLocale()
 	a.settings.editingRemotePrefsID = target
+	a.settings.savedLocalPrefs = &savedPrefs
 	a.prefs = r.prefs
 	a.material = r.mirrors.material
 	a.density = r.mirrors.density
 	a.paneStyle = r.mirrors.paneStyle
-	a.motion = r.mirrors.motion
 	a.sidebarWidth = r.mirrors.sidebarWidth
 
 	defer func() {
@@ -320,10 +355,10 @@ func (a *app) withTargetSettingsPrefs(fn func()) {
 		a.material = savedMaterial
 		a.density = savedDensity
 		a.paneStyle = savedPaneStyle
-		a.motion = savedMotion
 		a.sidebarWidth = savedSidebarW
 		a.settings.editingRemotePrefsID = savedEditID
 		a.settings.localLocaleOverride = savedLocale
+		a.settings.savedLocalPrefs = savedLocalPtr
 	}()
 
 	fn()
@@ -363,6 +398,8 @@ func (a *app) refreshRemoteDevicePrefsAsync(serverID string, force bool) {
 				} else if r.prefs.Version == 0 {
 					r.prefs = defaultPreferences()
 				}
+				syncSettingsMirrorsFromPrefs(&r.mirrors, &r.prefs)
+				a.invalidateThemeCache()
 			}
 			a.invalidateAllWindows()
 		})
@@ -378,8 +415,19 @@ func (a *app) pushRemoteDevicePrefsAsync(serverID string, prefs Preferences, mer
 	if client == nil {
 		return
 	}
-	sourceID := a.server.clientID
+	sourceID := strings.TrimSpace(a.server.clientID)
+	if sourceID == "" {
+		if conn, ok := a.remoteConnSnapshot(serverID); ok && strings.TrimSpace(conn.clientID) != "" {
+			sourceID = strings.TrimSpace(conn.clientID)
+		}
+	}
 	gen := a.serverGenFor(serverID)
+	var pushSeq uint64
+	if r := a.remoteDeviceSettings(serverID); r != nil {
+		r.prefsPushSeq++
+		pushSeq = r.prefsPushSeq
+		r.prefsPushInFlight++
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
@@ -389,17 +437,27 @@ func (a *app) pushRemoteDevicePrefsAsync(serverID string, prefs Preferences, mer
 			MergeShared:    mergeShared,
 			SourceClientID: sourceID,
 		}, &doc)
-		if err == nil {
-			a.runServerMain(func() {
-				if a.serverGenFor(serverID) != gen {
-					return
-				}
-				if r := a.remoteDeviceSettings(serverID); r != nil {
+		a.runServerMain(func() {
+			if r := a.remoteDeviceSettings(serverID); r != nil && r.prefsPushInFlight > 0 {
+				r.prefsPushInFlight--
+			}
+			if a.serverGenFor(serverID) != gen {
+				return
+			}
+			if err != nil {
+				a.setSettingsErrorForServer(serverID, err.Error())
+				a.invalidateSettingsViews()
+				return
+			}
+			if r := a.remoteDeviceSettings(serverID); r != nil {
+				if doc.Revision >= r.prefsRevision {
 					r.prefsRevision = doc.Revision
+				}
+				if pushSeq == r.prefsPushSeq {
 					r.prefsLoaded = true
 				}
-			})
-		}
+			}
+		})
 	}()
 }
 
@@ -502,7 +560,17 @@ func (a *app) applyIncomingDevicePrefsDocument(doc kongd.DevicePreferencesDocume
 	a.density = merged.Interface.Density
 	a.paneStyle = 1 - a.density
 	a.motion = merged.Interface.Motion
+	a.motionSeg = motionToSegmentIndex(motionMode(merged.Interface.Motion))
 	a.sidebarWidth = merged.Interface.SidebarWidth
+	a.metalHUDLayoutSeg = metalHUDLayoutSegment(merged.Developer.MetalHUDLayout)
+	switch merged.Terminal.CursorStyle {
+	case "bar":
+		a.term.settingsCursor = 1
+	case "underline":
+		a.term.settingsCursor = 2
+	default:
+		a.term.settingsCursor = 0
+	}
 	if raw, err := marshalPreferencesJSON(a.prefs); err == nil {
 		a.settings.lastMirroredLocalPrefs = raw
 	}

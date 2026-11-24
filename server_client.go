@@ -365,7 +365,7 @@ func (a *app) connectServerAsync() {
 						if json.Unmarshal(ev.Data, &snap) == nil {
 							a.applyServerState(snap)
 						}
-					case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "codex_binary_changed", "antigravity_binary_changed", "antigravity_status_changed", "claude_status_changed", "external_cli_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
+					case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "codex_binary_changed", "codex_status_changed", "antigravity_binary_changed", "antigravity_status_changed", "claude_status_changed", "external_cli_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed", "agent/swarmBoardDelta", "worktree_setup_changed", "worktree_settings_changed":
 						needRedraw = a.handleAgentServerEvent(ev.Type, ev.Data)
 					case "terminal_index_changed", "terminal_event":
 						a.handleTerminalServerEvent(ev.Type, ev.Data)
@@ -383,6 +383,7 @@ func (a *app) connectServerAsync() {
 						}
 						if json.Unmarshal(ev.Data, &pEv) == nil && pEv.PairedClient.ID != "" &&
 							a.server.pairOpen &&
+							(a.server.pairTargetServerID == "" || a.server.pairTargetServerID == localServerID) &&
 							strings.TrimSpace(pEv.PairedClient.ICloudPeerID) == "" &&
 							!strings.EqualFold(strings.TrimSpace(pEv.PairedClient.Label), "iCloud Mesh") {
 							lbl := strings.TrimSpace(pEv.PairedClient.Label)

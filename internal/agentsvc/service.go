@@ -56,6 +56,7 @@ type Options struct {
 	OnSessionEvent                  func(SessionEvent)
 	OnTitleEvent                    func(TitleEvent)
 	OnBinaryStateChanged            func(CodexBinaryState)
+	OnCodexStatusChanged            func(DaemonStatus)
 	OnAntigravityBinaryStateChanged func(CodexBinaryState)
 	OnAntigravityStatusChanged      func(AntigravityStatus)
 	OnClaudeStatusChanged           func(ClaudeStatus)
@@ -291,9 +292,14 @@ type Service struct {
 	skillsCache map[string][]SkillMeta
 	extInbox    *extensionSessionInbox
 
-	agentModelsMu     sync.RWMutex
-	agentModelsLoaded bool
-	agentCachedModels []ModelOption
+	agentModelsMu       sync.RWMutex
+	agentModelsLoaded   bool
+	agentCachedModels   []ModelOption
+	codexCachedAccount  AccountStatus
+	codexCachedBinPath  string
+	codexCachedVersion  string
+	codexLastBroadcast  string
+	onCodexStatusChange func(DaemonStatus)
 
 	searchMu       sync.Mutex
 	searchInFlight map[string]*inFlightFileSearch
@@ -459,6 +465,7 @@ type Service struct {
 	worktreeSetupTracker    *WorktreeSetupTracker
 	worktreeLaunchMu        sync.Mutex
 	worktreeLaunches        map[string]*worktreeLaunchState
+	worktreeHandoffInFlight map[string]bool
 	worktreeSetupPTY        SetupScriptPTY
 	onWorktreeSetupChanged  func(sessionID string, snap *WorktreeSetupSnapshot)
 	worktreeTurnDispatcher  func(ctx context.Context, sessionID, prompt string, opts TurnOptions) error
@@ -552,6 +559,7 @@ func New(opts Options) (*Service, error) {
 		binaryAutoCheckIntervalOverride: opts.BinaryAutoCheckIntervalOverride,
 		purePATHOnly:                    opts.PurePATHOnly || os.Getenv("KONG_CODEX_PURE_PATH") == "1",
 		onBinaryStateChanged:            opts.OnBinaryStateChanged,
+		onCodexStatusChange:             opts.OnCodexStatusChanged,
 		onAgyBinaryStateChanged:         opts.OnAntigravityBinaryStateChanged,
 		onAgyStatusChanged:              opts.OnAntigravityStatusChanged,
 		onClaudeStatusChanged:           opts.OnClaudeStatusChanged,
@@ -620,6 +628,7 @@ func New(opts Options) (*Service, error) {
 		svc.deliverSessionEvent(ev)
 	})
 	svc.initBinaryManager()
+	svc.initCodexModelsCache()
 	svc.initAntigravityBinaryManager()
 	svc.initAntigravityRuntimeManager()
 	svc.initClaudeRuntime()
@@ -919,13 +928,54 @@ func (s *Service) ProtocolProfile() CodexProtocolProfile {
 	return s.serverProfile
 }
 
+// CachedStatus returns a zero-subprocess Codex status snapshot from in-memory
+// or disk-persisted model/account caches so UI model pickers populate immediately
+// without waiting for codex app-server cold startup.
+func (s *Service) CachedStatus(ctx context.Context) DaemonStatus {
+	_ = ctx
+	s.procMu.Lock()
+	running := s.proc != nil
+	binPath := s.codexPath
+	profile := s.serverProfile
+	s.procMu.Unlock()
+
+	s.agentModelsMu.RLock()
+	models := cloneModelOptions(s.agentCachedModels)
+	acct := s.codexCachedAccount
+	cachedPath := s.codexCachedBinPath
+	cachedVer := s.codexCachedVersion
+	s.agentModelsMu.RUnlock()
+
+	if binPath == "" {
+		binPath = cachedPath
+	}
+	ver := profile.Version.Raw
+	if ver == "" {
+		ver = cachedVer
+	}
+	return DaemonStatus{
+		Running:       running,
+		CodexPath:     binPath,
+		ServerVersion: ver,
+		ProtocolMode:  profile.Mode,
+		Account:       acct,
+		Models:        models,
+	}
+}
+
 // Status reports shared Codex app-server health, account info, and available models.
 func (s *Service) Status(ctx context.Context) DaemonStatus {
 	proc, binPath, err := s.ensureProcess(ctx)
 	if err != nil {
+		s.agentModelsMu.RLock()
+		cachedModels := cloneModelOptions(s.agentCachedModels)
+		cachedAcct := s.codexCachedAccount
+		s.agentModelsMu.RUnlock()
 		return DaemonStatus{
 			Running:   false,
 			CodexPath: binPath,
+			Account:   cachedAcct,
+			Models:    cachedModels,
 			Error:     err.Error(),
 		}
 	}
@@ -942,14 +992,22 @@ func (s *Service) Status(ctx context.Context) DaemonStatus {
 
 	if acctResp, err := proc.Client.Account.Get(rpcCtx, protocol.GetAccountParams{}); err == nil {
 		status.Account = summarizeAccount(acctResp)
+	} else {
+		s.agentModelsMu.RLock()
+		status.Account = s.codexCachedAccount
+		s.agentModelsMu.RUnlock()
 	}
 	models, err := listAllModels(rpcCtx, proc.Client)
 	if err != nil && status.Error == "" {
 		status.Error = err.Error()
+		s.agentModelsMu.RLock()
+		models = cloneModelOptions(s.agentCachedModels)
+		s.agentModelsMu.RUnlock()
 	} else if err == nil {
-		s.setCachedCodexModels(models)
+		s.recordCodexStatusCache(status.CodexPath, status.ServerVersion, status.Account, models)
 	}
 	status.Models = models
+	s.maybeBroadcastCodexStatus(status)
 	return status
 }
 
@@ -3981,10 +4039,110 @@ func summarizeAccount(resp protocol.GetAccountResponse) AccountStatus {
 	return out
 }
 
+const codexModelsCacheFile = "codex_models_cache.json"
+
+type persistedCodexModelsCache struct {
+	CodexPath     string        `json:"codex_path,omitempty"`
+	ServerVersion string        `json:"server_version,omitempty"`
+	Account       AccountStatus `json:"account,omitempty"`
+	Models        []ModelOption `json:"models,omitempty"`
+	UpdatedAt     int64         `json:"updated_at,omitempty"`
+}
+
+func (s *Service) codexModelsCachePath() string {
+	if strings.TrimSpace(s.stateDir) == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Clean(s.stateDir), codexModelsCacheFile)
+}
+
+func (s *Service) initCodexModelsCache() {
+	p := s.codexModelsCachePath()
+	if p == "" {
+		return
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	var cached persistedCodexModelsCache
+	if json.Unmarshal(raw, &cached) != nil {
+		return
+	}
+	s.agentModelsMu.Lock()
+	if len(cached.Models) > 0 {
+		s.agentCachedModels = cloneModelOptions(cached.Models)
+		s.agentModelsLoaded = true
+	}
+	s.codexCachedAccount = cached.Account
+	s.codexCachedBinPath = strings.TrimSpace(cached.CodexPath)
+	s.codexCachedVersion = strings.TrimSpace(cached.ServerVersion)
+	s.agentModelsMu.Unlock()
+}
+
+func (s *Service) saveCodexModelsCacheLocked() {
+	p := s.codexModelsCachePath()
+	if p == "" || len(s.agentCachedModels) == 0 {
+		return
+	}
+	doc := persistedCodexModelsCache{
+		CodexPath:     s.codexCachedBinPath,
+		ServerVersion: s.codexCachedVersion,
+		Account:       s.codexCachedAccount,
+		Models:        cloneModelOptions(s.agentCachedModels),
+		UpdatedAt:     time.Now().UnixMilli(),
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	tmp := p + ".tmp"
+	if os.WriteFile(tmp, raw, 0o600) == nil {
+		_ = os.Rename(tmp, p)
+	}
+}
+
+func (s *Service) recordCodexStatusCache(binPath, serverVer string, acct AccountStatus, models []ModelOption) {
+	s.agentModelsMu.Lock()
+	s.agentCachedModels = cloneModelOptions(models)
+	s.agentModelsLoaded = true
+	if strings.TrimSpace(binPath) != "" {
+		s.codexCachedBinPath = strings.TrimSpace(binPath)
+	}
+	if strings.TrimSpace(serverVer) != "" {
+		s.codexCachedVersion = strings.TrimSpace(serverVer)
+	}
+	s.codexCachedAccount = acct
+	s.saveCodexModelsCacheLocked()
+	s.agentModelsMu.Unlock()
+}
+
+func (s *Service) maybeBroadcastCodexStatus(status DaemonStatus) {
+	cb := s.onCodexStatusChange
+	if cb == nil {
+		return
+	}
+	fpBytes, err := json.Marshal(status)
+	if err != nil {
+		return
+	}
+	fp := string(fpBytes)
+	s.agentModelsMu.Lock()
+	if s.codexLastBroadcast == fp {
+		s.agentModelsMu.Unlock()
+		return
+	}
+	s.codexLastBroadcast = fp
+	s.agentModelsMu.Unlock()
+	cb(status)
+}
+
 func (s *Service) setCachedCodexModels(models []ModelOption) {
 	s.agentModelsMu.Lock()
 	s.agentCachedModels = cloneModelOptions(models)
 	s.agentModelsLoaded = true
+	s.saveCodexModelsCacheLocked()
 	s.agentModelsMu.Unlock()
 }
 

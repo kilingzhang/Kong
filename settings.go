@@ -146,8 +146,10 @@ type settingsState struct {
 	// resetConfirmOpen asks before every setting returns to its default, and
 	// resetDoneUntil keeps the "back to defaults" note up for a moment.
 	resetConfirmOpen   bool
+	resetConfirmTarget string
 	resetConfirmCancel ui.Handle
 	resetDoneUntil     time.Time
+	resetDoneTarget    string
 	// archiveQuery filters archived threads by title, project, or ID. The
 	// selection only holds threads visible under that query, so batch actions
 	// always match what the page shows.
@@ -174,6 +176,7 @@ type settingsState struct {
 	remoteDevices           map[string]*remoteDeviceSettingsState
 	editingRemotePrefsID    string
 	localLocaleOverride     string
+	savedLocalPrefs         *Preferences
 	applyingRemotePrefsPush bool
 	lastMirroredLocalPrefs  []byte
 }
@@ -561,8 +564,8 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 	if !inWindow {
 		a.registerShortcuts(c)
 	}
-	c.OnShortcut(ui.Alt, ui.KeyLeft, func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate() })
-	c.OnShortcut(ui.Alt, ui.KeyRight, func() { s.moveHistory(1); a.shortcutSettingsDidNavigate() })
+	c.OnShortcut(ui.Alt, ui.KeyLeft, func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) })
+	c.OnShortcut(ui.Alt, ui.KeyRight, func() { s.moveHistory(1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) })
 
 	disableMotion := a.agentMotionDisabled(c) || c.Instant()
 	availBackW := max(float32(280), a.viewport.UsableW)
@@ -673,8 +676,8 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 								s.navigate(i)
 								s.showCategories = false
 								a.shortcutSettingsDidNavigate()
-								if category.id == "integrations" {
-									a.refreshIntegrationsRuntimesAsync()
+								a.refreshActiveSettingsTargetData(false)
+								if category.id == "integrations" && a.effectiveSettingsTarget() == localServerID && a.isDesktopPlatform() {
 									a.autoCheckCLIRuntimesAsync()
 								}
 								break
@@ -788,8 +791,6 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 								a.refreshActiveSettingsTargetData(false)
 								if catID == "integrations" && a.effectiveSettingsTarget() == localServerID && a.isDesktopPlatform() {
 									a.autoCheckCLIRuntimesAsync()
-								} else if catID == "scheduled_tasks" {
-									a.refreshAllScheduledTasksAsync()
 								}
 							})
 						}
@@ -925,9 +926,9 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 							Background(card).Border(1, p.Text.Alpha(.10)).Shrink(0)
 						history.Children(func() {
 							disableMotion := a.pillMotionDisabled(c)
-							settingsHistoryButton(c, "history-back", tx.SettingsBack(), backIcon, s.position == 0, func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate() }, p, disableMotion)
+							settingsHistoryButton(c, "history-back", tx.SettingsBack(), backIcon, s.position == 0, func() { s.moveHistory(-1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p, disableMotion)
 							ui.Box(c).Width(1).Height(12).AlignSelf(ui.Center).Background(p.Text.Alpha(.10))
-							settingsHistoryButton(c, "history-forward", tx.SettingsForward(), forwardIcon, s.position+1 >= len(s.history), func() { s.moveHistory(1); a.shortcutSettingsDidNavigate() }, p, disableMotion)
+							settingsHistoryButton(c, "history-forward", tx.SettingsForward(), forwardIcon, s.position+1 >= len(s.history), func() { s.moveHistory(1); a.shortcutSettingsDidNavigate(); a.refreshActiveSettingsTargetData(false) }, p, disableMotion)
 						})
 					}
 					if s.subpage != "" {
@@ -968,7 +969,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 				})
 				ui.Box(c).Height(0.5).FillWidth().Shrink(0).Background(p.Border)
 			}
-			scroller := ui.Scroll(c.Key(settingsCategories[s.selected].id + "/" + s.subpage)).Grow(1).MinHeight(0)
+			scroller := ui.Scroll(c.Key(a.effectiveSettingsTarget() + "/" + settingsCategories[s.selected].id + "/" + s.subpage)).Grow(1).MinHeight(0)
 			if settingsCategories[s.selected].id == "devices" && s.subpage == "" {
 				scroller.TrackScroll(&a.server.scroll)
 			} else if settingsCategories[s.selected].id == "integrations" {
@@ -1069,8 +1070,8 @@ func (a *app) renderSettingsOverlays(c *ui.Context, p uiPalette) {
 	a.externalCLIUninstallConfirmation(c, p)
 	a.withTargetSettingsPrefs(func() {
 		a.settingsResetConfirmation(c, p)
-		a.renderThemeEditorDialog(c)
 	})
+	a.renderThemeEditorDialog(c)
 	a.archiveDeleteConfirmation(c, p)
 	a.scheduledTasksOverlays(c, p)
 }

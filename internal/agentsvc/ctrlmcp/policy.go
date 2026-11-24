@@ -22,6 +22,8 @@ const (
 	ToolSwarmReadBoard   = "swarm_read_board"
 	ToolSwarmWait        = "swarm_wait"
 	ToolThreadRead       = "kong_thread_read"
+	ToolWorktreeStatus   = "kong_worktree_status"
+	ToolWorktreeHandoff  = "kong_worktree_handoff"
 )
 
 // Machine-readable gateway error codes.
@@ -203,6 +205,10 @@ var (
 	schemaSwarmWait = json.RawMessage(`{"type":"object","properties":{"since":{"type":"integer","minimum":0},"mentions_only":{"type":"boolean"}},"required":["since"]}`)
 
 	schemaThreadRead = json.RawMessage(`{"type":"object","properties":{"threadId":{"type":"string","description":"Target session ID to read (defaults to caller session)."},"itemId":{"type":"string","description":"Specific omitted item ID to read in full (supports textOffset paging)."},"textOffset":{"type":"integer","minimum":0,"description":"Unicode character offset for continuing long item text."},"view":{"type":"string","enum":["messages","activity"],"description":"messages (default) or activity (all historical items)."},"afterPosition":{"type":"integer","minimum":-1,"description":"Read forward after this position (-1 starts from the beginning)."},"beforePosition":{"type":"integer","minimum":0,"description":"Read older items before this position (newest-first)."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Max items per page (default 20, max 100)."},"maxCharsPerItem":{"type":"integer","minimum":1,"maximum":20000,"description":"Max characters per item (default 4000, max 20000)."}}}`)
+
+	schemaWorktreeStatus = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
+
+	schemaWorktreeHandoff = json.RawMessage(`{"type":"object","properties":{"branch":{"type":"string","description":"Optional target branch name for the new worktree."},"base_ref":{"type":"string","description":"Optional base branch or ref to branch from."},"start_from_origin":{"type":"boolean","description":"Fetch and base on origin before creating the worktree."},"continuation_prompt":{"type":"string","description":"Follow-up prompt to automatically continue work inside the newly created worktree."},"repositories":{"type":"array","items":{"type":"string"},"description":"Optional subset of tracked repository relative paths for multi-repo task folders."}},"additionalProperties":false}`)
 )
 
 // BuiltInToolDecls returns the canonical 7 dynamically scoped scheduling control tool declarations.
@@ -265,6 +271,20 @@ func BuiltInToolDecls() []ToolDecl {
 			InputSchema:   schemaThreadRead,
 			ExposeToModel: exposeThreadRead,
 			TargetCheck:   TargetLineageRead,
+		},
+		{
+			Name:          ToolWorktreeStatus,
+			Description:   "Inspect whether the current session is in a local Git checkout or an isolated worktree, its branch, dirty files, and whether it can hand off into a worktree.",
+			InputSchema:   schemaWorktreeStatus,
+			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			TargetCheck:   TargetCallerSelf,
+		},
+		{
+			Name:          ToolWorktreeHandoff,
+			Description:   "Move the current local Git session into a newly created isolated Git worktree and optionally continue with a follow-up prompt in the new worktree.",
+			InputSchema:   schemaWorktreeHandoff,
+			ExposeToModel: func(*agentsvc.Session) bool { return false },
+			TargetCheck:   TargetCallerSelf,
 		},
 	}
 }

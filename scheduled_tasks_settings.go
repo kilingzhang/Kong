@@ -69,6 +69,7 @@ type scheduledTasksSettingsState struct {
 	// Editor dialog
 	editorOpen           bool
 	editorSaving         bool
+	editorSaveSeq        uint64
 	editorErr            string
 	editorScroll         ui.ScrollState
 	draft                scheduledTaskDraft
@@ -99,6 +100,7 @@ type scheduledTasksSettingsState struct {
 	deliveriesTaskID       string
 	deliveriesTaskTitle    string
 	deliveriesLoading      bool
+	deliveriesReqSeq       uint64
 	deliveriesErr          string
 	deliveries             []agentsvc.ScheduledTaskWebhookDeliverySummary
 	selectedDeliveryID     string
@@ -419,9 +421,33 @@ func (st *scheduledTasksSettingsState) closePicker() {
 	st.pickerOpenedAt = time.Time{}
 }
 
+func (a *app) ensureScheduledTaskModelCatalogsAsync(serverID string) {
+	sid := normalizeServerID(serverID)
+	// Only trigger lazy RPC refreshes when connected to that server's kongd.
+	// Headless tests without a server client seed daemon/model state directly
+	// and must not spawn host CLI probes via localSvc fallback.
+	if a.serverClientFor(sid) == nil {
+		return
+	}
+	if cxSt, ok := a.codexStatusForServer(sid); !ok || len(cxSt.Models) == 0 {
+		a.refreshCodexStatusForServerAsync(sid)
+	}
+	if agySt, ok := a.antigravityStatusForServer(sid); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
+		a.refreshAntigravityStatusForServerAsync(sid)
+	}
+	if clSt, ok := a.claudeStatusForServer(sid); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+		a.refreshClaudeStatusForServerAsync(sid, false)
+	}
+	if sid != localServerID {
+		a.refreshExternalCLIBinariesForServerAsync(sid)
+		a.refreshRemoteDevicePrefsAsync(sid, false)
+	}
+}
+
 func (a *app) openNewScheduledTaskEditor(serverID string) {
+	sid := normalizeServerID(serverID)
 	st := &a.settings.schedTasks
-	st.draft = newDefaultScheduledTaskDraft(a, serverID)
+	st.draft = newDefaultScheduledTaskDraft(a, sid)
 	st.closePicker()
 	st.pickerScope = st.draft.engine
 	st.pickerFavOnly = false
@@ -430,12 +456,14 @@ func (a *app) openNewScheduledTaskEditor(serverID string) {
 	st.editorSaving = false
 	st.editorScroll = ui.ScrollState{}
 	st.editorOpen = true
+	a.ensureScheduledTaskModelCatalogsAsync(sid)
 	a.invalidateAllWindows()
 }
 
 func (a *app) openEditScheduledTaskEditor(serverID string, task agentsvc.ScheduledTask) {
+	sid := normalizeServerID(serverID)
 	st := &a.settings.schedTasks
-	st.draft = scheduledTaskToDraft(serverID, task)
+	st.draft = scheduledTaskToDraft(sid, task)
 	st.closePicker()
 	st.pickerScope = st.draft.engine
 	st.pickerFavOnly = false
@@ -444,6 +472,7 @@ func (a *app) openEditScheduledTaskEditor(serverID string, task agentsvc.Schedul
 	st.editorSaving = false
 	st.editorScroll = ui.ScrollState{}
 	st.editorOpen = true
+	a.ensureScheduledTaskModelCatalogsAsync(sid)
 	a.invalidateAllWindows()
 }
 
@@ -461,8 +490,11 @@ func (a *app) openScheduledTaskDeliveries(serverID string, task agentsvc.Schedul
 	st.selectedDeliveryErr = ""
 	st.selectedDeliveryLoad = false
 	st.deliveriesScroll = ui.ScrollState{}
+	st.deliveriesReqSeq++
+	reqSeq := st.deliveriesReqSeq
+	reqSID := st.deliveriesServerID
 	a.listScheduledTaskWebhookDeliveriesAsync(serverID, task.ID, func(res agentsvc.ScheduledTaskListWebhookDeliveriesResult, err error) {
-		if st.deliveriesTaskID != task.ID {
+		if !st.deliveriesOpen || st.deliveriesReqSeq != reqSeq || st.deliveriesServerID != reqSID || st.deliveriesTaskID != task.ID {
 			return
 		}
 		st.deliveriesLoading = false
@@ -477,26 +509,30 @@ func (a *app) openScheduledTaskDeliveries(serverID string, task agentsvc.Schedul
 
 func (a *app) scheduledTasksSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
+	target := a.effectiveSettingsTarget()
 	st := &a.settings.schedTasks
 	if st.busyTaskKeys == nil {
 		st.busyTaskKeys = make(map[string]bool)
 	}
-	if !st.requestedInitialRefresh {
-		st.requestedInitialRefresh = true
-		a.refreshAllScheduledTasksAsync()
+	targetState := a.scheduledTasksStateForServer(target)
+	if !targetState.loaded && !targetState.loading {
+		a.refreshScheduledTasksForServerAsync(target)
+	}
+	if st.filterProjectID != "" {
+		fOwner, _ := splitServerEntityID(st.filterProjectID)
+		if normalizeServerID(fOwner) != target {
+			st.filterProjectID = ""
+		}
 	}
 
 	// Top description & toolbar row.
 	ui.Row(c.Key("sched-tasks-toolbar")).FillWidth().Gap(10).AlignItems(ui.Center).
 		Margin(0, 0, 14, 0).Children(func() {
 		ui.Text(c, tx.SchedTaskPageSubtitle()).FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0)
-		// Optional project filter when user has >= 2 projects.
+		// Optional project filter when the target device has >= 2 projects.
 		var projOptions []selectOption
 		projOptions = append(projOptions, selectOption{Value: "", Label: tx.SchedTaskAllProjects()})
-		for _, proj := range a.agent.index.Projects {
-			if proj.IsCreation() || proj.ArchivedAt != nil {
-				continue
-			}
+		for _, proj := range a.projectsOnServer(target) {
 			projOptions = append(projOptions, selectOption{
 				Value: proj.ID,
 				Label: a.projectDisplayName(tx, proj),
@@ -508,22 +544,18 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p uiPalette, card ui.Color) 
 		}
 		settingsIconButton(c, "sched-tasks-refresh", p, tx.SchedTaskRefreshAction(), refreshIcon).
 			Tooltip(tx.SchedTaskRefreshAction()).OnClick(func() {
-			a.refreshAllScheduledTasksAsync()
+			a.refreshScheduledTasksForServerAsync(target)
 		})
 		settingsPrimaryButton(c, "sched-tasks-new", p, tx.SchedTaskNewAction()).OnClick(func() {
-			a.openNewScheduledTaskEditor(localServerID)
+			a.openNewScheduledTaskEditor(target)
 		})
 	})
 
-	serverIDs := a.scheduledTasksServerIDs()
-	totalAll := 0
+	serverIDs := []string{target}
+	totalAll := len(targetState.tasks)
 	totalShown := 0
-	for _, sid := range serverIDs {
-		sState := a.scheduledTasksStateForServer(sid)
-		totalAll += len(sState.tasks)
-	}
 
-	if totalAll == 0 {
+	if totalAll == 0 && targetState.err == "" {
 		settingsCard(c, card, func() {
 			ui.Column(c).FillWidth().Padding(22, 8).Gap(8).AlignItems(ui.Center).Children(func() {
 				tdAutomateIcon.standardView(c, p.Muted)
@@ -531,7 +563,7 @@ func (a *app) scheduledTasksSettings(c *ui.Context, p uiPalette, card ui.Color) 
 				ui.Text(c, tx.SchedTaskEmptyHint()).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center).MaxWidth(440)
 				ui.Box(c).Height(4)
 				settingsPrimaryButton(c, "sched-tasks-empty-new", p, tx.SchedTaskNewAction()).OnClick(func() {
-					a.openNewScheduledTaskEditor(localServerID)
+					a.openNewScheduledTaskEditor(target)
 				})
 			})
 		})
@@ -696,7 +728,7 @@ func (a *app) renderScheduledTaskRow(
 				a.setScheduledTaskEnabledAsync(serverID, task.ID, next, func(_ agentsvc.ScheduledTask, err error) {
 					delete(st.busyTaskKeys, taskKey)
 					if err != nil {
-						a.settingsError = err.Error()
+						a.scheduledTasksStateForServer(serverID).err = err.Error()
 					}
 				})
 			})
@@ -723,7 +755,7 @@ func (a *app) renderScheduledTaskRow(
 					a.runScheduledTaskNowAsync(serverID, task.ID, func(_ agentsvc.ScheduledTaskRunNowResult, err error) {
 						delete(st.busyTaskKeys, taskKey)
 						if err != nil {
-							a.settingsError = err.Error()
+							a.scheduledTasksStateForServer(serverID).err = err.Error()
 						} else {
 							a.queueToast("info", tx.SchedTaskRunNowStartedFmt(task.Title), "")
 						}
@@ -819,6 +851,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 		}
 
 		panel.Children(func() {
+			a.withTargetSettingsPrefsFor(d.serverID, func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
 
 			// Header
@@ -844,6 +877,9 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 
 					// Server selector when multiple servers are connected.
 					serverIDs := a.scheduledTasksServerIDs()
+					if curSID := normalizeServerID(d.serverID); curSID != "" && !slices.Contains(serverIDs, curSID) {
+						serverIDs = append(serverIDs, curSID)
+					}
 					if len(serverIDs) > 1 {
 						var srvOpts []selectOption
 						for _, sid := range serverIDs {
@@ -870,6 +906,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 								d.effort = ""
 								d.serviceTier = ""
 								st.closePicker()
+								a.ensureScheduledTaskModelCatalogsAsync(d.serverID)
 							})
 						})
 					}
@@ -1048,12 +1085,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 										st.pickerQuery = ""
 										st.pickerScope = effEngine
 										st.pickerOpenedAt = c.Now()
-										if agySt, ok := a.antigravityStatusForServer(d.serverID); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
-											a.refreshAntigravityStatusForServerAsync(d.serverID)
-										}
-										if clSt, ok := a.claudeStatusForServer(d.serverID); !ok || !clSt.Probed || len(clSt.Models) == 0 {
-											a.refreshClaudeStatusForServerAsync(d.serverID, false)
-										}
+										a.ensureScheduledTaskModelCatalogsAsync(d.serverID)
 									}
 								})
 								if st.pickerOpen && !controlsDisabled {
@@ -1209,6 +1241,7 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 					Disabled(st.editorSaving).OnClick(func() {
 					a.submitScheduledTaskEditor(tx)
 				})
+			})
 			})
 		})
 	})
@@ -1451,7 +1484,7 @@ func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.M
 					}
 					a.schedEditorField(c, p, tx.SchedTaskWebhookSigSecret(), func() {
 						settingsTextField(c, "sched-ed-wh-sig-sec", &d.sigSecret, tx.SchedTaskWebhookSigSecret(), secPlaceholder, 0).
-							FillWidth().Disabled(disabled)
+							Password().FillWidth().Disabled(disabled)
 					})
 				})
 			})
@@ -1644,10 +1677,18 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 	}
 
 	st.editorSaving = true
+	st.editorSaveSeq++
+	saveSeq := st.editorSaveSeq
+	saveSID := normalizeServerID(d.serverID)
 	a.upsertScheduledTaskAsync(d.serverID, input, func(saved agentsvc.ScheduledTask, err error) {
+		if st.editorSaveSeq != saveSeq {
+			return
+		}
 		st.editorSaving = false
 		if err != nil {
-			st.editorErr = err.Error()
+			if st.editorOpen && normalizeServerID(st.draft.serverID) == saveSID {
+				st.editorErr = err.Error()
+			}
 			return
 		}
 		st.editorOpen = false
@@ -1872,7 +1913,14 @@ func (a *app) scheduledTaskDeliveriesDialog(c *ui.Context, p uiPalette) {
 						Disabled(st.deliveriesLoading).OnClick(func() {
 						st.deliveriesLoading = true
 						st.deliveriesErr = ""
-						a.listScheduledTaskWebhookDeliveriesAsync(st.deliveriesServerID, st.deliveriesTaskID, func(res agentsvc.ScheduledTaskListWebhookDeliveriesResult, err error) {
+						st.deliveriesReqSeq++
+						reqSeq := st.deliveriesReqSeq
+						reqSID := st.deliveriesServerID
+						reqTID := st.deliveriesTaskID
+						a.listScheduledTaskWebhookDeliveriesAsync(reqSID, reqTID, func(res agentsvc.ScheduledTaskListWebhookDeliveriesResult, err error) {
+							if !st.deliveriesOpen || st.deliveriesReqSeq != reqSeq || st.deliveriesServerID != reqSID || st.deliveriesTaskID != reqTID {
+								return
+							}
 							st.deliveriesLoading = false
 							if err != nil {
 								st.deliveriesErr = err.Error()
@@ -1934,7 +1982,7 @@ func (a *app) scheduledTaskDeleteConfirmDialog(c *ui.Context, p uiPalette) {
 					cancel()
 					a.deleteScheduledTaskAsync(sid, tid, func(err error) {
 						if err != nil {
-							a.settingsError = err.Error()
+							a.scheduledTasksStateForServer(sid).err = err.Error()
 						}
 					})
 				})
@@ -1979,10 +2027,12 @@ func (a *app) scheduledTaskRotateConfirmDialog(c *ui.Context, p uiPalette) {
 					cancel()
 					a.rotateScheduledTaskWebhookTokenAsync(sid, tid, func(task agentsvc.ScheduledTask, err error) {
 						if err != nil {
-							st.editorErr = err.Error()
+							if st.editorOpen && normalizeServerID(st.draft.serverID) == normalizeServerID(sid) && st.draft.editingID == tid {
+								st.editorErr = err.Error()
+							}
 							return
 						}
-						if st.editorOpen && st.draft.editingID == task.ID && task.Webhook != nil {
+						if st.editorOpen && normalizeServerID(st.draft.serverID) == normalizeServerID(sid) && st.draft.editingID == task.ID && task.Webhook != nil {
 							st.draft.webhookPath = task.Webhook.Path
 							st.draft.webhookURL = task.Webhook.URL
 						}

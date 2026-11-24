@@ -80,12 +80,23 @@ func (s *Server) registerDevicePrefsMethods() {
 			s.devicePrefsMu.Unlock()
 			return cur, nil
 		}
+		sourceClientID := strings.TrimSpace(in.SourceClientID)
+		if sourceClientID == "" {
+			switch {
+			case strings.TrimSpace(p.PairedClientID) != "":
+				sourceClientID = strings.TrimSpace(p.PairedClientID)
+			case strings.TrimSpace(p.TailnetNode) != "":
+				sourceClientID = "tailnet:" + strings.TrimSpace(p.TailnetNode)
+			case p.Kind != "peer" && p.Kind != "internal":
+				sourceClientID = "remote"
+			}
+		}
 		next := DevicePreferencesDocument{
 			Preferences:     json.RawMessage(compact),
 			MergeShared:     in.MergeShared,
 			UpdatedAtUnixMs: time.Now().UnixMilli(),
 			Revision:        cur.Revision + 1,
-			SourceClientID:  strings.TrimSpace(in.SourceClientID),
+			SourceClientID:  sourceClientID,
 		}
 		encoded, err := json.MarshalIndent(next, "", "  ")
 		if err != nil {

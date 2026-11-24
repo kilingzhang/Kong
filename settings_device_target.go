@@ -87,14 +87,17 @@ type remoteDeviceSettingsState struct {
 	profilesLoading bool
 	profiles        []agentsvc.ExecutionProfile
 
-	extLoaded     bool
-	extLoading    bool
-	extBusyID     string
-	extBusyAction string
-	extErrText    string
-	extErrID      string
-	extensions    []kongd.ExtensionStatusInfo
-	extCatalog    []kongd.OfficialCatalogEntry
+	extLoaded         bool
+	extLoading        bool
+	extBusyID         string
+	extBusyAction     string
+	extErrText        string
+	extErrID          string
+	extensions        []kongd.ExtensionStatusInfo
+	extCatalog        []kongd.OfficialCatalogEntry
+	extDoctorPluginID string
+	extDoctorHealthy  bool
+	extDoctorChecks   []kongd.PluginDoctorCheck
 
 	archiveLoaded  bool
 	archiveLoading bool
@@ -104,14 +107,17 @@ type remoteDeviceSettingsState struct {
 	experimentalLoading bool
 	experimental        agentsvc.ExperimentalState
 
-	prefsLoaded   bool
-	prefsLoading  bool
-	prefsRevision uint64
-	prefs         Preferences
-	mirrors       settingsUIMirrors
+	prefsLoaded       bool
+	prefsLoading      bool
+	prefsRevision     uint64
+	prefsPushSeq      uint64
+	prefsPushInFlight int
+	prefs             Preferences
+	mirrors           settingsUIMirrors
 
-	claudeForm claudeSettingsFormState
-	agyForm    antigravitySettingsFormState
+	claudeForm    claudeSettingsFormState
+	agyForm       antigravitySettingsFormState
+	historyImport historyImportState
 }
 
 func isDeviceScopedSettingsCategory(id string) bool {
@@ -287,19 +293,87 @@ func (a *app) settingsTargetLabel(tx locales.Messages, targetID string) string {
 	}
 }
 
+func (a *app) invalidateRemoteDeviceSettingsCache(serverID string) {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		return
+	}
+	if a.agent.extBinariesServerLoaded != nil {
+		a.agent.extBinariesServerLoaded[sid] = false
+	}
+	if a.settings.remoteDevices != nil {
+		if st := a.settings.remoteDevices[sid]; st != nil {
+			st.statusLoaded = false
+			st.pairedLoaded = false
+			st.remoteHostLoaded = false
+			st.codexBinaryLoaded = false
+			st.agyBinaryLoaded = false
+			st.extCLILoaded = false
+			st.profilesLoaded = false
+			st.extLoaded = false
+			st.archiveLoaded = false
+			st.experimentalLoaded = false
+			st.prefsLoaded = false
+		}
+	}
+	a.invalidateThemeCache()
+}
+
+func (a *app) mirrorRemoteExternalCLIBinary(serverID string, bin agentsvc.CodexBinaryState) {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID || bin.Driver == "" {
+		return
+	}
+	a.ensureExtCLIMaps()
+	if a.agent.extBinariesByServer[sid] == nil {
+		a.agent.extBinariesByServer[sid] = make(map[string]agentsvc.CodexBinaryState)
+	}
+	a.agent.extBinariesByServer[sid][bin.Driver] = bin
+	a.agent.extBinariesServerLoaded[sid] = true
+}
+
 func (a *app) selectSettingsTargetDevice(targetID string) {
 	if targetID == "" {
 		targetID = localServerID
 	}
 	if a.settings.targetServerID == targetID {
 		a.settings.targetMenuOpen = false
+		a.settings.headerTargetMenuOpen = false
 		return
 	}
 	a.settings.targetServerID = targetID
 	a.settings.targetMenuOpen = false
+	a.settings.headerTargetMenuOpen = false
 	a.settings.profiles.closePicker()
+	a.settings.schedTasks.filterProjectID = ""
+	a.settings.schedTasks.closePicker()
+	a.settings.schedTasks.editorOpen = false
+	a.settings.schedTasks.editorSaving = false
+	a.settings.schedTasks.editorSaveSeq++
+	a.settings.schedTasks.deliveriesOpen = false
+	a.settings.schedTasks.deliveriesLoading = false
+	a.settings.schedTasks.deliveriesReqSeq++
+	a.settings.schedTasks.deleteOpen = false
+	a.settings.schedTasks.rotateOpen = false
+	a.settings.archiveQuery = ""
 	a.settings.archiveSelected = map[string]bool{}
+	a.settings.archiveDeleteOpen = false
+	a.settings.archiveDeleteIDs = nil
 	a.settings.archiveCache.valid = false
+	a.settings.resetConfirmOpen = false
+	a.settings.resetConfirmTarget = ""
+	a.agent.binaryConfirmOpen = false
+	a.agent.agyConfirmOpen = false
+	a.agent.extConfirmOpen = false
+	a.agent.extConfirmDriver = ""
+	a.extUI.confirmUninstallID = ""
+	a.cancelShortcutRecording()
+	if a.themeEditorOpen() && normalizeServerID(a.themes.targetServerID) != normalizeServerID(targetID) {
+		a.closeThemeEditor()
+	}
+	if targetID != localServerID && a.settings.subpage == "creative_workshop" {
+		a.settings.subpage = ""
+	}
 	a.refreshActiveSettingsTargetData(false)
 	a.invalidateAllWindows()
 }
@@ -332,6 +406,8 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 			case "integrations":
 				a.refreshIntegrationsRuntimesAsync()
 				a.refreshExtensionCatalogAsync()
+			case "scheduled_tasks":
+				a.refreshScheduledTasksForServerAsync(localServerID)
 			case "archive":
 				a.refreshAgentArchivePolicyAsync()
 			case "advanced":
@@ -345,8 +421,16 @@ func (a *app) refreshActiveSettingsTargetData(force bool) {
 		a.refreshRemoteDeviceStatusAsync(sid, force)
 		a.refreshRemoteDevicePairedClientsAsync(sid, force)
 		a.refreshRemoteDeviceHostStatusAsync(sid, force)
+	case "general":
+		a.refreshRemoteDevicePrefsAsync(sid, force)
+		a.refreshRemoteDeviceStatusAsync(sid, force)
 	case "integrations":
 		a.refreshRemoteDeviceIntegrationsAsync(sid, force)
+		a.refreshRemoteDevicePrefsAsync(sid, force)
+	case "scheduled_tasks":
+		a.refreshScheduledTasksForServerAsync(sid)
+		a.refreshRemoteDevicePrefsAsync(sid, force)
+		a.ensureScheduledTaskModelCatalogsAsync(sid)
 	case "archive":
 		a.refreshRemoteDeviceArchivePolicyAsync(sid, force)
 	case "advanced":
@@ -607,7 +691,10 @@ func (a *app) refreshRemoteDeviceIntegrationsAsync(serverID string, force bool) 
 		}()
 	}
 
-	// Ensure Claude & Antigravity account statuses are fetched for this remote host.
+	// Ensure Codex, Claude & Antigravity account/model statuses are fetched for this remote host.
+	if cxSt, loaded := a.codexStatusForServer(serverID); force || !loaded || len(cxSt.Models) == 0 {
+		a.refreshCodexStatusForServerAsync(serverID)
+	}
 	if _, loaded := a.claudeStatusForServer(serverID); force || (!loaded && !st.claudeForm.statusQuery.matches(gen, false)) {
 		a.refreshClaudeStatusForServerAsync(serverID, force)
 	}
@@ -637,8 +724,10 @@ func (a *app) refreshRemoteDeviceArchivePolicyAsync(serverID string, force bool)
 			}
 			st.archiveLoading = false
 			if err == nil {
-				st.archivePolicy = agentsvc.NormalizeArchivePolicyConfig(cfg)
+				normCfg := agentsvc.NormalizeArchivePolicyConfig(cfg)
+				st.archivePolicy = normCfg
 				st.archiveLoaded = true
+				st.prefs.Archive.AutoArchiveSettledAfter = normCfg.SettledAfter
 			}
 			a.invalidateAllWindows()
 		})
@@ -670,6 +759,7 @@ func (a *app) refreshRemoteDeviceExperimentalAsync(serverID string, force bool) 
 			if err == nil {
 				st.experimental = exp
 				st.experimentalLoaded = true
+				st.prefs.Developer.PromptSuggestions = exp.Config.PromptSuggestions
 			}
 			a.invalidateAllWindows()
 		})
@@ -732,13 +822,16 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 			}
 			st.extCLIs[bin.Driver] = bin
 			st.extCLILoaded = true
+			a.mirrorRemoteExternalCLIBinary(serverID, bin)
 			return true
 		}
 	case "agent_archive_policy_changed":
 		var cfg agentsvc.ArchivePolicyConfig
 		if json.Unmarshal(ev.Data, &cfg) == nil {
-			st.archivePolicy = agentsvc.NormalizeArchivePolicyConfig(cfg)
+			normCfg := agentsvc.NormalizeArchivePolicyConfig(cfg)
+			st.archivePolicy = normCfg
 			st.archiveLoaded = true
+			st.prefs.Archive.AutoArchiveSettledAfter = normCfg.SettledAfter
 			return true
 		}
 	case "agent_experimental_changed":
@@ -746,6 +839,7 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 		if json.Unmarshal(ev.Data, &exp) == nil {
 			st.experimental = exp
 			st.experimentalLoaded = true
+			st.prefs.Developer.PromptSuggestions = exp.Config.PromptSuggestions
 			return true
 		}
 	case "extensions_changed":
@@ -756,17 +850,36 @@ func (a *app) handleRemoteDeviceSettingsEvent(serverID string, ev kongd.Sequence
 				st.extCatalog = snap.Catalog
 			}
 			st.extLoaded = true
+			if st.extDoctorPluginID != "" {
+				stillInstalled := false
+				for _, ext := range st.extensions {
+					if ext.Record.ID == st.extDoctorPluginID {
+						stillInstalled = true
+						break
+					}
+				}
+				if !stillInstalled {
+					st.extDoctorPluginID = ""
+					st.extDoctorHealthy = false
+					st.extDoctorChecks = nil
+				}
+			}
 			return true
 		}
 	case "device_preferences_changed":
 		var doc kongd.DevicePreferencesDocument
 		if json.Unmarshal(ev.Data, &doc) == nil && len(doc.Preferences) > 0 {
+			if st.prefsPushInFlight > 0 || (doc.Revision > 0 && doc.Revision < st.prefsRevision) {
+				return false
+			}
 			p := defaultPreferences()
 			if json.Unmarshal(doc.Preferences, &p) == nil {
 				normalizeAllPreferences(&p)
 				st.prefs = p
 				st.prefsLoaded = true
 				st.prefsRevision = doc.Revision
+				syncSettingsMirrorsFromPrefs(&st.mirrors, &st.prefs)
+				a.invalidateThemeCache()
 				return true
 			}
 		}
@@ -1194,8 +1307,15 @@ func (a *app) remoteServerProbeP2P(serverID string) {
 // --- Remote Device Mutation Runner ---
 
 func (a *app) fanOutDeviceMutation(serverIDs []string, work func(ctx context.Context, serverID string) error) {
+	a.fanOutDeviceMutationTimeout(serverIDs, 20*time.Second, work)
+}
+
+func (a *app) fanOutDeviceMutationTimeout(serverIDs []string, timeout time.Duration, work func(ctx context.Context, serverID string) error) {
 	if len(serverIDs) == 0 {
 		return
+	}
+	if timeout <= 0 {
+		timeout = 20 * time.Second
 	}
 	ids := append([]string(nil), serverIDs...)
 	go func() {
@@ -1205,7 +1325,7 @@ func (a *app) fanOutDeviceMutation(serverIDs []string, work func(ctx context.Con
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), timeout)
 				defer cancel()
 				_ = work(ctx, sid)
 			}()
@@ -1215,77 +1335,102 @@ func (a *app) fanOutDeviceMutation(serverIDs []string, work func(ctx context.Con
 }
 
 func (a *app) configureArchivePolicyForTargets(after string) {
+	a.configureArchivePolicyForTarget(a.effectiveSettingsTarget(), after)
+}
+
+func (a *app) configureArchivePolicyForTarget(target, after string) {
 	norm := agentsvc.NormalizeAutoArchiveSettledAfter(after)
 	cfg := agentsvc.NormalizeArchivePolicyConfig(agentsvc.ArchivePolicyConfig{SettledAfter: norm})
-	sid := a.effectiveSettingsTarget()
+	sid := normalizeServerID(target)
 	if sid == localServerID {
 		a.prefs.Archive.AutoArchiveSettledAfter = norm
 		a.preferencesChanged()
 		a.syncAgentArchivePolicySettings()
 		return
 	}
-	if st := a.remoteDeviceSettings(sid); st != nil {
-		st.archivePolicy = cfg
-		st.archiveLoaded = true
-	}
 	client := a.serverClientFor(sid)
 	if client == nil {
 		return
+	}
+	gen := a.serverGenFor(sid)
+	var prevPolicy agentsvc.ArchivePolicyConfig
+	var hadPrev bool
+	if st := a.remoteDeviceSettings(sid); st != nil {
+		prevPolicy = st.archivePolicy
+		hadPrev = st.archiveLoaded
+		st.archivePolicy = cfg
+		st.archiveLoaded = true
+		st.prefs.Archive.AutoArchiveSettledAfter = cfg.SettledAfter
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out agentsvc.ArchivePolicyConfig
-		if _, err := client.Call(ctx, "agent.archive_policy.configure", cfg, &out); err == nil {
-			a.runServerMain(func() {
-				if st := a.remoteDeviceSettings(sid); st != nil {
-					st.archivePolicy = agentsvc.NormalizeArchivePolicyConfig(out)
+		_, err := client.Call(ctx, "agent.archive_policy.configure", cfg, &out)
+		a.runServerMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if st := a.remoteDeviceSettings(sid); st != nil {
+				if err == nil {
+					normOut := agentsvc.NormalizeArchivePolicyConfig(out)
+					st.archivePolicy = normOut
 					st.archiveLoaded = true
+					st.prefs.Archive.AutoArchiveSettledAfter = normOut.SettledAfter
+				} else if hadPrev {
+					st.archivePolicy = prevPolicy
+					st.prefs.Archive.AutoArchiveSettledAfter = prevPolicy.SettledAfter
+					a.setSettingsErrorForServer(sid, err.Error())
+				} else {
+					st.archiveLoaded = false
+					a.setSettingsErrorForServer(sid, err.Error())
 				}
-				a.invalidateAllWindows()
-			})
-		}
+			}
+			a.invalidateAllWindows()
+		})
 	}()
 }
 
 func (a *app) configureExperimentalPromptSuggestionsForTargets(enabled bool) {
-	sids := a.settingsMutationServerIDs()
-	if slices.Contains(sids, localServerID) {
+	a.configureExperimentalPromptSuggestionsForTarget(a.effectiveSettingsTarget(), enabled)
+}
+
+func (a *app) configureExperimentalPromptSuggestionsForTarget(target string, enabled bool) {
+	sid := normalizeServerID(target)
+	if sid == localServerID {
 		a.prefs.Developer.PromptSuggestions = enabled
 		a.preferencesChanged()
 		a.syncAgentExperimentalSettings()
-	}
-	remoteIDs := make([]string, 0, len(sids))
-	for _, sid := range sids {
-		if sid != localServerID {
-			remoteIDs = append(remoteIDs, sid)
-		}
-	}
-	if len(remoteIDs) == 0 {
 		return
 	}
+	client := a.serverClientFor(sid)
+	if client == nil {
+		return
+	}
+	gen := a.serverGenFor(sid)
 	cfg := agentsvc.ExperimentalConfig{PromptSuggestions: enabled}
-	a.fanOutDeviceMutation(sids, func(ctx context.Context, sid string) error {
-		if sid == localServerID {
-			return nil
-		}
-		client := a.serverClientFor(sid)
-		if client == nil {
-			return fmt.Errorf("offline")
-		}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
 		var out agentsvc.ExperimentalState
-		if _, err := client.Call(ctx, "agent.experimental.configure", cfg, &out); err != nil {
-			return err
-		}
+		_, err := client.Call(ctx, "agent.experimental.configure", cfg, &out)
 		a.runServerMain(func() {
+			if a.serverGenFor(sid) != gen {
+				return
+			}
+			if err != nil {
+				a.setSettingsErrorForServer(sid, err.Error())
+				a.invalidateAllWindows()
+				return
+			}
 			if st := a.remoteDeviceSettings(sid); st != nil {
 				st.experimental = out
 				st.experimentalLoaded = true
+				st.prefs.Developer.PromptSuggestions = out.Config.PromptSuggestions
 			}
 			a.invalidateAllWindows()
 		})
-		return nil
-	})
+	}()
 }
 
 func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout time.Duration) {
@@ -1308,6 +1453,20 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 		runLocal()
 		return
 	}
+	clearBusy := func(sid string) {
+		if st := a.remoteDeviceSettings(sid); st != nil {
+			switch driver {
+			case agentsvc.EngineCodex:
+				st.codexBinaryBusy = false
+			case agentsvc.EngineAntigravity:
+				st.agyBinaryBusy = false
+			default:
+				if st.extCLIBusy != nil {
+					st.extCLIBusy[driver] = false
+				}
+			}
+		}
+	}
 	// Mark busy on targeted remote devices
 	for _, sid := range sids {
 		if sid == localServerID {
@@ -1320,43 +1479,52 @@ func (a *app) runTargetBinaryRPC(driver, method string, payload any, timeout tim
 			case agentsvc.EngineAntigravity:
 				st.agyBinaryBusy = true
 			default:
+				if st.extCLIBusy == nil {
+					st.extCLIBusy = make(map[string]bool)
+				}
 				st.extCLIBusy[driver] = true
 			}
 		}
 	}
 	a.invalidateAllWindows()
 
-	a.fanOutDeviceMutation(sids, func(ctx context.Context, sid string) error {
+	a.fanOutDeviceMutationTimeout(sids, timeout, func(ctx context.Context, sid string) error {
 		if sid == localServerID {
 			a.runServerMain(runLocal)
 			return nil
 		}
 		client := a.serverClientFor(sid)
 		if client == nil {
+			a.runServerMain(func() {
+				clearBusy(sid)
+				a.invalidateAllWindows()
+			})
 			return fmt.Errorf("offline")
 		}
 		var out agentsvc.CodexBinaryState
 		_, err := client.Call(ctx, method, payload, &out)
 		a.runServerMain(func() {
+			clearBusy(sid)
 			if st := a.remoteDeviceSettings(sid); st != nil {
 				switch driver {
 				case agentsvc.EngineCodex:
-					st.codexBinaryBusy = false
 					if err == nil && out.Driver != "" {
 						st.codexBinary = out
 						st.codexBinaryLoaded = true
 					}
 				case agentsvc.EngineAntigravity:
-					st.agyBinaryBusy = false
 					if err == nil && out.Driver != "" {
 						st.agyBinary = out
 						st.agyBinaryLoaded = true
 					}
 				default:
-					st.extCLIBusy[driver] = false
 					if err == nil && out.Driver != "" {
+						if st.extCLIs == nil {
+							st.extCLIs = make(map[string]agentsvc.CodexBinaryState)
+						}
 						st.extCLIs[driver] = out
 						st.extCLILoaded = true
+						a.mirrorRemoteExternalCLIBinary(sid, out)
 					}
 				}
 			}
@@ -1384,15 +1552,25 @@ func (a *app) configureRuntimeUpdatePolicyForTargets(policy string, intervalHour
 	if len(remoteIDs) == 0 {
 		return
 	}
-	a.fanOutDeviceMutation(sids, func(ctx context.Context, sid string) error {
-		if sid == localServerID {
-			return nil
-		}
-		client := a.serverClientFor(sid)
-		if client == nil {
-			return fmt.Errorf("offline")
-		}
-		st := a.remoteDeviceSettings(sid)
+	a.configureRemoteRuntimePolicies(remoteIDs, policy, intervalHours, false)
+}
+
+func (a *app) resetRemoteRuntimePolicies(serverID string) {
+	sid := normalizeServerID(serverID)
+	if sid == localServerID {
+		return
+	}
+	a.configureRemoteRuntimePolicies([]string{sid}, agentsvc.BinaryUpdatePolicyCheck, agentsvc.DefaultBinaryCheckIntervalHours, true)
+}
+
+func (a *app) configureRemoteRuntimePolicies(remoteIDs []string, policy string, intervalHours float64, resetBinaryMode bool) {
+	autoUpdate := policy == agentsvc.BinaryUpdatePolicyAuto
+	type binCfgSnapshot struct {
+		codex agentsvc.CodexBinaryConfig
+		agy   agentsvc.CodexBinaryConfig
+	}
+	snaps := make(map[string]binCfgSnapshot, len(remoteIDs))
+	for _, sid := range remoteIDs {
 		codexCfg := agentsvc.CodexBinaryConfig{
 			Mode:               agentsvc.BinaryModeAuto,
 			Channel:            agentsvc.BinaryChannelStable,
@@ -1400,33 +1578,40 @@ func (a *app) configureRuntimeUpdatePolicyForTargets(policy string, intervalHour
 			UpdatePolicy:       policy,
 			CheckIntervalHours: intervalHours,
 		}
-		if st != nil && st.codexBinary.Config.Mode != "" {
-			codexCfg.Mode = st.codexBinary.Config.Mode
-			codexCfg.CustomBinaryPath = st.codexBinary.Config.CustomBinaryPath
-			if st.codexBinary.Config.Channel != "" {
-				codexCfg.Channel = st.codexBinary.Config.Channel
+		agyCfg := codexCfg
+		if !resetBinaryMode {
+			if st := a.remoteDeviceSettings(sid); st != nil {
+				if st.codexBinary.Config.Mode != "" {
+					codexCfg.Mode = st.codexBinary.Config.Mode
+					codexCfg.CustomBinaryPath = st.codexBinary.Config.CustomBinaryPath
+					if st.codexBinary.Config.Channel != "" {
+						codexCfg.Channel = st.codexBinary.Config.Channel
+					}
+				}
+				if st.agyBinary.Config.Mode != "" {
+					agyCfg.Mode = st.agyBinary.Config.Mode
+					agyCfg.CustomBinaryPath = st.agyBinary.Config.CustomBinaryPath
+					if st.agyBinary.Config.Channel != "" {
+						agyCfg.Channel = st.agyBinary.Config.Channel
+					}
+				}
 			}
 		}
+		snaps[sid] = binCfgSnapshot{codex: codexCfg, agy: agyCfg}
+	}
+
+	a.fanOutDeviceMutationTimeout(remoteIDs, 20*time.Second, func(ctx context.Context, sid string) error {
+		client := a.serverClientFor(sid)
+		if client == nil {
+			return fmt.Errorf("offline")
+		}
+		snap := snaps[sid]
 		var cOut agentsvc.CodexBinaryState
-		if _, err := client.Call(ctx, "codex.binary.configure", codexCfg, &cOut); err != nil {
+		if _, err := client.Call(ctx, "codex.binary.configure", snap.codex, &cOut); err != nil {
 			return err
 		}
-		agyCfg := agentsvc.CodexBinaryConfig{
-			Mode:               agentsvc.BinaryModeAuto,
-			Channel:            agentsvc.BinaryChannelStable,
-			AutoUpdateEngines:  autoUpdate,
-			UpdatePolicy:       policy,
-			CheckIntervalHours: intervalHours,
-		}
-		if st != nil && st.agyBinary.Config.Mode != "" {
-			agyCfg.Mode = st.agyBinary.Config.Mode
-			agyCfg.CustomBinaryPath = st.agyBinary.Config.CustomBinaryPath
-			if st.agyBinary.Config.Channel != "" {
-				agyCfg.Channel = st.agyBinary.Config.Channel
-			}
-		}
 		var aOut agentsvc.CodexBinaryState
-		_, _ = client.Call(ctx, "antigravity.binary.configure", agyCfg, &aOut)
+		_, _ = client.Call(ctx, "antigravity.binary.configure", snap.agy, &aOut)
 		var extMap map[string]agentsvc.CodexBinaryState
 		_, _ = client.Call(ctx, "cli.runtime.configure", map[string]any{
 			"driver":               "*",
@@ -1446,6 +1631,15 @@ func (a *app) configureRuntimeUpdatePolicyForTargets(policy string, intervalHour
 				if len(extMap) > 0 {
 					r.extCLIs = extMap
 					r.extCLILoaded = true
+					for _, b := range extMap {
+						a.mirrorRemoteExternalCLIBinary(sid, b)
+					}
+				}
+				r.prefs.Integrations.RuntimeUpdatePolicy = policy
+				r.prefs.Integrations.RuntimeCheckIntervalHours = intervalHours
+				r.prefs.Integrations.AutoUpdateEngines = autoUpdate
+				if r.prefsLoaded {
+					a.pushRemoteDevicePrefsAsync(sid, r.prefs, false)
 				}
 			}
 			a.invalidateAllWindows()
@@ -1460,20 +1654,29 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 		a.runExtensionRPC(pluginID, action, timeout, fn)
 		return
 	}
+	activeIDs := make([]string, 0, len(sids))
 	for _, sid := range sids {
 		if sid == localServerID {
+			activeIDs = append(activeIDs, sid)
 			continue
 		}
 		if st := a.remoteDeviceSettings(sid); st != nil {
+			if st.extBusyID != "" {
+				continue
+			}
 			st.extBusyID = pluginID
 			st.extBusyAction = action
 			st.extErrID = ""
 			st.extErrText = ""
+			activeIDs = append(activeIDs, sid)
 		}
+	}
+	if len(activeIDs) == 0 {
+		return
 	}
 	a.invalidateAllWindows()
 
-	a.fanOutDeviceMutation(sids, func(ctx context.Context, sid string) error {
+	a.fanOutDeviceMutationTimeout(activeIDs, timeout, func(ctx context.Context, sid string) error {
 		if sid == localServerID {
 			cli := a.serverClientFor(localServerID)
 			if cli == nil {
@@ -1519,6 +1722,20 @@ func (a *app) runTargetExtensionRPC(pluginID, action string, timeout time.Durati
 						st.extCatalog = snap.Catalog
 					}
 					st.extLoaded = true
+					if st.extDoctorPluginID != "" {
+						stillInstalled := false
+						for _, ext := range st.extensions {
+							if ext.Record.ID == st.extDoctorPluginID {
+								stillInstalled = true
+								break
+							}
+						}
+						if !stillInstalled {
+							st.extDoctorPluginID = ""
+							st.extDoctorHealthy = false
+							st.extDoctorChecks = nil
+						}
+					}
 				}
 				if err == nil && applyUI != nil {
 					applyUI()
@@ -2159,10 +2376,12 @@ func (a *app) remoteDeviceDevicesSettings(c *ui.Context, p uiPalette, card ui.Co
 	}
 
 	if !a.isDesktopPlatform() {
-		a.discoveredHostsSection(c, p, card)
-		a.remoteHostsSettings(c, p, card)
-		settingsCardGap(c)
-		a.mobileAdvancedNetworkSection(c, p, card)
+		a.withLocalSettingsPrefs(func() {
+			a.discoveredHostsSection(c, p, card)
+			a.remoteHostsSettings(c, p, card)
+			settingsCardGap(c)
+			a.mobileAdvancedNetworkSection(c, p, card)
+		})
 	}
 	ui.Box(c).Height(8)
 }
