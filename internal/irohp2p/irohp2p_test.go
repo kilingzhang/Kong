@@ -10,11 +10,32 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/native"
 )
+
+// localTestDirectAddrs prepends 127.0.0.1:<port> for in-process test endpoints
+// so same-host QUIC tests succeed even when macOS Firewall/SSH drops self-LAN UDP.
+func localTestDirectAddrs(addrs []string) []string {
+	out := make([]string, 0, len(addrs)+2)
+	for _, raw := range addrs {
+		if _, port, err := net.SplitHostPort(raw); err == nil && port != "" {
+			lo := net.JoinHostPort("127.0.0.1", port)
+			if !slices.Contains(out, lo) {
+				out = append(out, lo)
+			}
+		}
+	}
+	for _, raw := range addrs {
+		if !slices.Contains(out, raw) {
+			out = append(out, raw)
+		}
+	}
+	return out
+}
 
 func TestIrohEndpointLocalMultiplexedHTTPAndDeadlines(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -114,7 +135,7 @@ func TestIrohEndpointLocalMultiplexedHTTPAndDeadlines(t *testing.T) {
 
 	conn, err := cliEP.Connect(ctx, PeerAddr{
 		EndpointID:  srvInfo.EndpointID,
-		DirectAddrs: srvInfo.DirectAddrs,
+		DirectAddrs: localTestDirectAddrs(srvInfo.DirectAddrs),
 	}, "kong-p2p/1")
 	if err != nil {
 		t.Fatalf("client Connect: %v", err)
@@ -383,7 +404,7 @@ func TestIrohAcceptSurvivesFailedHandshakesAndClosesCleanly(t *testing.T) {
 		badCtx, badCancel := context.WithTimeout(ctx, 2*time.Second)
 		c, bErr := cliEP.Connect(badCtx, PeerAddr{
 			EndpointID:  srvInfo.EndpointID,
-			DirectAddrs: srvInfo.DirectAddrs,
+			DirectAddrs: localTestDirectAddrs(srvInfo.DirectAddrs),
 		}, "wrong-alpn")
 		badCancel()
 		if bErr == nil {
@@ -403,7 +424,7 @@ func TestIrohAcceptSurvivesFailedHandshakesAndClosesCleanly(t *testing.T) {
 	goodCtx, goodCancel := context.WithTimeout(ctx, 4*time.Second)
 	conn, err := cliEP.Connect(goodCtx, PeerAddr{
 		EndpointID:  srvInfo.EndpointID,
-		DirectAddrs: srvInfo.DirectAddrs,
+		DirectAddrs: localTestDirectAddrs(srvInfo.DirectAddrs),
 	}, "kong-p2p/1")
 	goodCancel()
 	if err != nil {
@@ -504,7 +525,7 @@ func TestIrohPriorityResetStopStatsAndMemoryLookup(t *testing.T) {
 	// MemoryLookup resolution works offline without Pkarr/DNS/Relay!
 	if err := cliEP.AddPeerAddr(PeerAddr{
 		EndpointID:  srvInfo.EndpointID,
-		DirectAddrs: srvInfo.DirectAddrs,
+		DirectAddrs: localTestDirectAddrs(srvInfo.DirectAddrs),
 	}); err != nil {
 		t.Fatalf("AddPeerAddr: %v", err)
 	}

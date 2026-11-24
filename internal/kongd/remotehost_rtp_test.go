@@ -447,7 +447,7 @@ func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
 		P2PDial: func(dCtx context.Context) (P2PDialResult, error) {
 			return DialIrohP2P(dCtx, cliEP, IrohDialOptions{
 				EndpointID:  irohInfo.EndpointID,
-				DirectAddrs: irohInfo.DirectAddrs,
+				DirectAddrs: localTestIrohDirectAddrs(irohInfo.DirectAddrs),
 			})
 		},
 	})

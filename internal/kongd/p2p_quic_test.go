@@ -299,6 +299,7 @@ func TestIrohP2PEndToEndServerAndClientMultiplexedAndFullRoutePairing(t *testing
 	if len(directAddrs) == 0 {
 		t.Fatalf("expected server iroh endpoint direct addrs")
 	}
+	directAddrs = localTestIrohDirectAddrs(directAddrs)
 
 	// 1. CreatePairing MUST succeed with Iroh P2P alone and include p2p://<64-hex> in the bundle!
 	pairInfo, err := localCli.CreatePairing(ctx)
@@ -565,4 +566,27 @@ func TestAcceptIrohLoopSurvivesTransientAcceptErrors(t *testing.T) {
 	if calls := fakeEP.calls.Load(); calls < 4 {
 		t.Fatalf("expected acceptIrohLoop to retry past transient errors until ErrClosed, got %d calls", calls)
 	}
+}
+
+// localTestIrohDirectAddrs prepends 127.0.0.1:<port> for in-process Iroh P2P
+// tests so same-host QUIC dials succeed when macOS Firewall/SSH drops self-LAN UDP.
+func localTestIrohDirectAddrs(addrs []string) []string {
+	out := make([]string, 0, len(addrs)+2)
+	seen := make(map[string]struct{}, len(addrs)+2)
+	for _, raw := range addrs {
+		if _, port, err := net.SplitHostPort(raw); err == nil && port != "" {
+			lo := net.JoinHostPort("127.0.0.1", port)
+			if _, ok := seen[lo]; !ok {
+				seen[lo] = struct{}{}
+				out = append(out, lo)
+			}
+		}
+	}
+	for _, raw := range addrs {
+		if _, ok := seen[raw]; !ok {
+			seen[raw] = struct{}{}
+			out = append(out, raw)
+		}
+	}
+	return out
 }
