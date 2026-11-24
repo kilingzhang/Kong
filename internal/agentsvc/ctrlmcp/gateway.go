@@ -643,7 +643,7 @@ func (g *Gateway) executeToolCall(
 
 		// 1. Check policy exposure first so unauthorized role/phase calls always return capability_denied.
 		if exists {
-			if !hasControlOrHistoryTools(liveSess) {
+			if !g.hasAnyToolsForSession(liveSess) {
 				return capabilityDenied(name, "control tools are unavailable in default single-model mode")
 			}
 			if decl.ExposeToModel != nil && !decl.ExposeToModel(liveSess) {

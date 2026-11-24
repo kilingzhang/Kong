@@ -80,10 +80,18 @@ func (a *app) requestDeleteSessionWithWorktreeCheck(sessionID string) {
 		deleteDirectly()
 		return
 	}
-	// Check if any OTHER non-sidechat session occupies the same worktree path.
+	// Check if any OTHER non-sidechat session (active OR archived) occupies the same worktree path.
 	wtClean := filepath.Clean(strings.TrimSpace(sess.WorktreePath))
 	otherOccupants := 0
 	for _, s := range a.agent.index.Sessions {
+		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
+			continue
+		}
+		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
+			otherOccupants++
+		}
+	}
+	for _, s := range a.agent.index.ArchivedSessions {
 		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
 			continue
 		}
@@ -254,6 +262,27 @@ func (a *app) agentRebindSessionToWorktree(blockID, serverID, sessionID, wtPath,
 		pv.wsBranchHoldUntil = time.Now().Add(4 * time.Second)
 		pv.closeAllTDMenus()
 	}
+	if sid := strings.TrimSpace(sessionID); sid != "" {
+		srvID, rawSID := splitServerEntityID(sid)
+		if serverID != "" {
+			srvID = serverID
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, _, err := a.callAgentRPCWithGeneration(ctx, srvID, "agent.worktree.rebind", map[string]any{
+				"session_id":    rawSID,
+				"worktree_path": wtPath,
+				"branch":        branch,
+			}, nil)
+			if err != nil {
+				mygo.RunOnMain(func() {
+					a.queueErrorToast(err)
+					a.invalidateAllWindows()
+				})
+			}
+		}()
+	}
 	a.invalidateAllWindows()
 }
 
@@ -354,6 +383,16 @@ func (a *app) resolvedWorktreeSettingsForProject(projectID string) agentsvc.Reso
 		}
 		if ov.BranchNameInstructions != nil {
 			res.BranchNameInstructions = *ov.BranchNameInstructions
+		}
+		switch ov.CleanupMode {
+		case agentsvc.WorktreeCleanupModeOff:
+			res.Cleanup = agentsvc.WorktreeCleanupRules{
+				WorktreeKeepWhen: res.Cleanup.WorktreeKeepWhen,
+			}
+		case agentsvc.WorktreeCleanupModeCustom:
+			if ov.Cleanup != nil {
+				res.Cleanup = *ov.Cleanup
+			}
 		}
 	}
 	return res
@@ -583,7 +622,8 @@ func (a *app) renderComposerWorktreeControls(
 				})
 			}
 			if strat.Type == agentsvc.WorkspaceStrategyWorktree && len(proj.TrackedRepos) >= 2 {
-				a.renderComposerWorktreeReposControl(c, t, p, tones, surf, tx, blk, pv, proj, true, metaCtrlH)
+				isGitContainer := strings.TrimSpace(currentBranch) != ""
+				a.renderComposerWorktreeReposControl(c, t, p, tones, surf, tx, blk, pv, proj, isGitContainer, metaCtrlH)
 			}
 		})
 
@@ -1251,15 +1291,27 @@ func (a *app) agentContinueWorktreeSetup(sessionID string) {
 }
 
 func (a *app) agentFetchWorktreeSettings(onDone func(agentsvc.WorktreeSettings, error)) {
+	if a.agent.wtSettingsLoading {
+		return
+	}
+	a.agent.wtSettingsLoading = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out agentsvc.WorktreeSettings
 		_, _, err := a.callAgentRPCWithGeneration(ctx, localServerID, "worktree.settings.get", nil, &out)
 		mygo.RunOnMain(func() {
+			a.agent.wtSettingsLoading = false
 			if err == nil {
 				cp := out
 				a.agent.worktreeSettings = &cp
+				a.agent.wtSettingsHydrated = true
+				a.agent.wtSettingsDirDraft = cp.WorktreesDirectory
+				a.agent.wtSettingsDirInited = true
+				a.agent.wtSettingsPrefixDraft = cp.BranchNamePrefix
+				a.agent.wtSettingsPrefixInited = true
+				a.agent.wtSettingsInstrDraft = cp.BranchNameInstructions
+				a.agent.wtSettingsInstrInited = true
 			}
 			if onDone != nil {
 				onDone(out, err)

@@ -106,13 +106,13 @@ func DiscoverNonSubmoduleRepos(projectRoot string) ([]string, error) {
 				}
 				return nil
 			}
-			// .git is a file: exclude Git submodules (gitdir pointing to .../modules/...).
+			// .git is a file: exclude Git submodules (gitdir pointing inside .git/modules/).
 			raw, rErr := os.ReadFile(gitMarker)
 			if rErr == nil {
 				line := strings.TrimSpace(string(raw))
 				if strings.HasPrefix(line, "gitdir:") {
 					target := filepath.ToSlash(strings.TrimSpace(strings.TrimPrefix(line, "gitdir:")))
-					if strings.Contains(target, "/.git/modules/") || strings.Contains(target, "/modules/") {
+					if strings.Contains(target, "/.git/modules/") || strings.HasPrefix(target, ".git/modules/") {
 						return filepath.SkipDir
 					}
 					repos = append(repos, p)
@@ -159,10 +159,6 @@ func (m *TaskFolderManager) Plan(opts TaskFolderPlanOptions) (TaskFolderPlan, er
 		return TaskFolderPlan{}, errors.New("cannot compute common ancestor across repositories")
 	}
 
-	projName := strings.TrimSpace(opts.ProjectName)
-	if projName == "" {
-		projName = filepath.Base(projectRoot)
-	}
 	branch := strings.TrimSpace(opts.Branch)
 	if branch == "" {
 		branch = "worktree"
@@ -299,6 +295,7 @@ func (m *TaskFolderManager) createWithCustomLayout(ctx context.Context, plan Tas
 	} else {
 		cmd = exec.CommandContext(runCtx, "/bin/sh", "-c", cmdText)
 	}
+	cmd.Dir = plan.AnchorRoot
 	cmd.Env = append(os.Environ(),
 		"GIT_TERMINAL_PROMPT=0",
 		"KONG_WORKTREE_ROOT="+plan.TaskFolderRoot,
@@ -311,15 +308,26 @@ func (m *TaskFolderManager) createWithCustomLayout(ctx context.Context, plan Tas
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
 	if err := cmd.Run(); err != nil {
-		_ = os.RemoveAll(plan.TaskFolderRoot)
+		_ = m.Remove(context.Background(), plan.TaskFolderRoot, true)
 		return TaskFolderResult{}, fmt.Errorf("custom worktree layout command failed: %w\n%s", err, strings.TrimSpace(outBuf.String()))
 	}
 
-	// Adoption validation: every planned repository target MUST be a real linked Git worktree.
+	// Adoption validation: every planned repository target MUST be a real linked Git worktree
+	// belonging to its corresponding SourceRepo and checked out on the requested branch.
 	for _, rp := range plan.Repositories {
 		if !IsLinkedWorktree(rp.TargetWorktree) {
 			_ = m.Remove(context.Background(), plan.TaskFolderRoot, true)
 			return TaskFolderResult{}, fmt.Errorf("custom layout adoption check failed: %s is not a linked git worktree", rp.TargetWorktree)
+		}
+		srcCommon := resolveGitCommonDir(ctx, rp.SourceRepo)
+		wtCommon := resolveGitCommonDir(ctx, rp.TargetWorktree)
+		if srcCommon == "" || wtCommon == "" || srcCommon != wtCommon {
+			_ = m.Remove(context.Background(), plan.TaskFolderRoot, true)
+			return TaskFolderResult{}, fmt.Errorf("custom layout adoption check failed: %s does not belong to %s", rp.TargetWorktree, rp.SourceRepo)
+		}
+		if wtBr := readWorktreeHeadBranch(rp.TargetWorktree); wtBr != branch {
+			_ = m.Remove(context.Background(), plan.TaskFolderRoot, true)
+			return TaskFolderResult{}, fmt.Errorf("custom layout adoption check failed: %s is on branch %q, want %q", rp.TargetWorktree, wtBr, branch)
 		}
 	}
 
@@ -462,14 +470,41 @@ func (m *TaskFolderManager) Remove(ctx context.Context, taskFolderRoot string, f
 	return os.RemoveAll(taskFolderRoot)
 }
 
+func resolveGitCommonDir(ctx context.Context, dir string) string {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--git-common-dir")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	p := strings.TrimSpace(string(out))
+	if p == "" {
+		return ""
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	return canonicalPath(p)
+}
+
 func createSingleTaskWorktree(ctx context.Context, sourceRepo, targetPath, branch, baseRef string) error {
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
 		return err
 	}
-	if baseRef == "" {
-		baseRef = "HEAD"
+	effectiveBase := strings.TrimSpace(baseRef)
+	if effectiveBase == "" {
+		effectiveBase = "HEAD"
+	} else {
+		verify := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--quiet", effectiveBase+"^{commit}")
+		verify.Dir = sourceRepo
+		verify.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		if verify.Run() != nil {
+			// Fallback to this repo's default branch / HEAD when baseRef doesn't exist in this sub-repo.
+			effectiveBase = "HEAD"
+		}
 	}
-	args := []string{"worktree", "add", "-b", branch, targetPath, baseRef}
+	args := []string{"worktree", "add", "-b", branch, targetPath, effectiveBase}
 	// If local branch already exists, check it out directly.
 	check := exec.CommandContext(ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
 	check.Dir = sourceRepo

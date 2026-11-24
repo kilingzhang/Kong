@@ -3,6 +3,8 @@
 package ctrlmcp
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 
 	"kong/internal/agentsvc"
@@ -53,5 +55,21 @@ func TestControlMCPWorktreeExposurePolicy(t *testing.T) {
 	}
 	if !names[ToolWorktreeStatus] || !names[ToolWorktreeHandoff] || len(tools) != 2 {
 		t.Fatalf("expected exactly kong_worktree_status and kong_worktree_handoff, got %+v", tools)
+	}
+
+	// 4. Verify CallTool succeeds for ordinary local Git session (does NOT return capability_denied!).
+	_ = gw.SetToolHandler(ToolWorktreeStatus, func(_ context.Context, caller CallerIdentity, _ json.RawMessage) (json.RawMessage, error) {
+		return json.Marshal(map[string]any{"session_id": caller.SessionID, "ok": true})
+	})
+	rawResp, err := gw.CallTool(context.Background(), localGit.ID, ToolWorktreeStatus, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("CallTool(%s) failed for ordinary local Git session: %v", ToolWorktreeStatus, err)
+	}
+	if len(rawResp) == 0 {
+		t.Fatalf("expected non-empty CallTool response")
+	}
+	// Calling from non-Git session must fail with capability_denied.
+	if _, err := gw.CallTool(context.Background(), nonGit.ID, ToolWorktreeStatus, json.RawMessage(`{}`)); !IsCapabilityDenied(err) {
+		t.Fatalf("expected capability_denied for non-Git session, got %v", err)
 	}
 }

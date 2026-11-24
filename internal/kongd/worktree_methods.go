@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/worktree"
@@ -75,6 +76,9 @@ func (a *termsvcSetupPTYAdapter) CreateAndBind(terminalID, sessionID, cwd, title
 				onOutput(chunk)
 			}
 			if readErr != nil {
+				if onOutput != nil {
+					onOutput(nil)
+				}
 				break
 			}
 		}
@@ -208,6 +212,37 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 			"worktree_path": strings.TrimSpace(in.WorktreePath),
 			"session_ids":   ids,
 			"count":         len(ids),
+		})
+
+	case "agent.worktree.rebind":
+		var in struct {
+			SessionID    string `json:"session_id"`
+			WorktreePath string `json:"worktree_path"`
+			Branch       string `json:"branch"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.WorktreePath) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id and worktree_path are required")
+		}
+		if sess, _, ok := s.agent.FindSession(in.SessionID); ok && sess.HasActiveWork() {
+			return nil, NewAPIError(ErrCodeConflict, 409, "cannot switch worktree while a turn is running")
+		}
+		wt := strings.TrimSpace(in.WorktreePath)
+		br := strings.TrimSpace(in.Branch)
+		if br == "" {
+			if out, _, err := runGitWithTimeout(ctx, 2*time.Second, wt, "", "branch", "--show-current"); err == nil {
+				br = strings.TrimSpace(out)
+			}
+		}
+		updated, snap, err := s.agent.UpdateSessionWorkspace(in.SessionID, agentsvc.SessionWorkspacePatch{
+			WorktreePath: &wt,
+			Branch:       &br,
+		})
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{
+			"session": updated,
+			"index":   snap,
 		})
 
 	case "agent.worktree.repos.discover":

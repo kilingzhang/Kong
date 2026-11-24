@@ -713,8 +713,8 @@ func GitCheckoutPR(ctx context.Context, in FSGitCheckoutPRInput, wtMgr agentsvc.
 	return FSGitCheckoutPROutput{}, errors.New("worktree manager is unavailable")
 }
 
-// safeRefreshWorktreeToRef tries fast-forward merge first; if diverged, saves a backup ref
-// refs/kong/pre-refresh/<branch>-<ts> and applies git reset --merge so uncommitted files are preserved.
+// safeRefreshWorktreeToRef tries fast-forward merge first; if diverged, verifies the worktree
+// has no staged/dirty changes, saves a backup ref refs/kong/pre-refresh/<branch>-<ts>, and applies git reset --merge.
 func safeRefreshWorktreeToRef(ctx context.Context, wtPath, branch, targetRef string) (bool, error) {
 	headBefore, _, _ := runGitWithTimeout(ctx, 2*time.Second, wtPath, "", "rev-parse", "HEAD")
 	targetSHA, _, err := runGitWithTimeout(ctx, 2*time.Second, wtPath, "", "rev-parse", targetRef)
@@ -726,6 +726,10 @@ func safeRefreshWorktreeToRef(ctx context.Context, wtPath, branch, targetRef str
 	}
 	if _, _, err := runGitWithTimeout(ctx, 10*time.Second, wtPath, "", "merge", "--ff-only", targetRef); err == nil {
 		return true, nil
+	}
+	// Refuse non-FF reset --merge if the worktree has uncommitted or staged edits so work is never discarded.
+	if stOut, _, stErr := runGitWithTimeout(ctx, 3*time.Second, wtPath, "", "status", "--porcelain", "--untracked-files=no"); stErr == nil && strings.TrimSpace(stOut) != "" {
+		return false, fmt.Errorf("cannot refresh diverged PR worktree %s with uncommitted tracked/staged changes", wtPath)
 	}
 	backupRef := fmt.Sprintf("refs/kong/pre-refresh/%s-%d", strings.ReplaceAll(branch, "/", "-"), time.Now().Unix())
 	_, _, _ = runGitWithTimeout(ctx, 2*time.Second, wtPath, "", "update-ref", backupRef, "HEAD")

@@ -3038,7 +3038,7 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 			if out.Session.WorktreePath != "" {
 				a.recordLastWorktreeForProject(projectID, out.Session.WorktreePath, out.Session.Branch)
 			}
-			turnStarted := out.TurnStarted || (launchStrategy != nil && launchStrategy.Type == agentsvc.WorkspaceStrategyWorktree)
+			turnStarted := out.TurnStarted || (atomicInitialTurn && launchStrategy != nil && launchStrategy.Type == agentsvc.WorkspaceStrategyWorktree)
 			a.bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier, atts, cleanMedia, cleanSkills, cleanMentions, out.Session, out.Index, out.Attached, out.LastSeq, handedOpt, turnStarted, out.TurnID)
 		})
 	}()

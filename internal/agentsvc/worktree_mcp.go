@@ -32,6 +32,7 @@ type WorktreeMCPHandoffArgs struct {
 	Branch             string   `json:"branch,omitempty"`
 	BaseRef            string   `json:"base_ref,omitempty"`
 	StartFromOrigin    bool     `json:"start_from_origin,omitempty"`
+	RunSetupScript     *bool    `json:"run_setup_script,omitempty"`
 	ContinuationPrompt string   `json:"continuation_prompt,omitempty"`
 	Repositories       []string `json:"repositories,omitempty"`
 }
@@ -199,12 +200,18 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	branch := strings.TrimSpace(args.Branch)
 	if branch == "" {
 		if strings.TrimSpace(args.ContinuationPrompt) != "" {
-			branch = DeterministicBranchSlug(resolved.BranchNamePrefix, args.ContinuationPrompt)
+			slug := DeterministicBranchSlug(args.ContinuationPrompt, "handoff")
+			prefix := strings.TrimSpace(resolved.BranchNamePrefix)
+			if prefix != "" && !strings.HasSuffix(prefix, "/") {
+				prefix += "/"
+			}
+			branch = prefix + slug
 		} else {
 			branch = BuildTemporaryWorktreeBranchName(resolved.BranchNamingMode, resolved.BranchNamePrefix)
 		}
 	}
 
+	branchExistedBefore := gitBranchExistsLocal(proj.RootPath, branch)
 	lease, err := wtMgr.Acquire(ctx, WorktreeAcquireOptions{
 		ProjectID:         proj.ID,
 		ProjectRoot:       proj.RootPath,
@@ -231,8 +238,36 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	})
 	if err != nil {
 		_ = wtMgr.Release(context.Background(), lease.ID, true)
-		s.deleteBranchBestEffort(proj.RootPath, lease.Branch)
+		if !branchExistedBefore {
+			s.deleteBranchBestEffort(proj.RootPath, lease.Branch)
+		}
 		return nil, fmt.Errorf("rebind session workspace (rolled back): %w", err)
+	}
+
+	// Run optional RunOnWorktreeCreate setup script when requested (default true) and PTY is available.
+	shouldRunSetup := args.RunSetupScript == nil || *args.RunSetupScript
+	if shouldRunSetup {
+		if script, hasScript := FindWorktreeSetupScript(proj.Scripts); hasScript {
+			s.worktreeLaunchMu.Lock()
+			pty := s.worktreeSetupPTY
+			s.worktreeLaunchMu.Unlock()
+			if pty != nil {
+				runner := NewWorktreeSetupScriptRunner(pty)
+				if run, runErr := runner.Start(ctx, WorktreeSetupScriptInput{
+					SessionID:    sid,
+					ProjectRoot:  proj.RootPath,
+					WorktreePath: wtPath,
+					Branch:       wtBranch,
+					BaseRef:      strings.TrimSpace(args.BaseRef),
+					Script:       script,
+				}); runErr == nil && !script.Async {
+					select {
+					case <-run.Done:
+					case <-ctx.Done():
+					}
+				}
+			}
+		}
 	}
 
 	// Update MCP gateway snapshot so kong_worktree_* tools hide in the new worktree session.
@@ -246,8 +281,16 @@ func (s *Service) HandleWorktreeHandoffMCP(ctx context.Context, sessionID string
 	contScheduled := contPrompt != ""
 	if contScheduled {
 		go func(targetSID, prompt string) {
-			// Give the tool result a moment to flush cleanly to the active turn before transitioning.
+			// Give the tool result a moment to flush cleanly to the active turn, then interrupt
+			// any still-running old-cwd turn before dispatching the continuation turn in the new worktree.
 			time.Sleep(50 * time.Millisecond)
+			if s.hasActiveOrStartingTurn(targetSID) {
+				_ = s.InterruptTurn(context.Background(), targetSID)
+				deadline := time.Now().Add(3 * time.Second)
+				for time.Now().Before(deadline) && s.hasActiveOrStartingTurn(targetSID) {
+					time.Sleep(25 * time.Millisecond)
+				}
+			}
 			_ = s.dispatchWorktreeInitialTurn(context.Background(), targetSID, prompt, TurnOptions{})
 		}(sid, contPrompt)
 	}

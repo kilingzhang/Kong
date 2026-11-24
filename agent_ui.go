@@ -10578,7 +10578,7 @@ func (a *app) renderAgentBottomContextStrip(
 			if showFolderSelect {
 				a.agentBottomProjectSelect(c.Key("composer-folder-"+blk.ID), t, p, tones, tx, &pv.projectPickerVal, proj)
 			}
-			if isRepo && branch != "" {
+			if (isRepo && branch != "") || len(proj.TrackedRepos) >= 2 {
 				if showFolderSelect && !compactDocked {
 					ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}

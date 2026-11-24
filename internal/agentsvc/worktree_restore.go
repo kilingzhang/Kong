@@ -11,7 +11,27 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 )
+
+var worktreeRestoreLocks sync.Map
+
+func lockWorktreeRestorePath(p string) func() {
+	key := normalizeWorktreePathKey(p)
+	muIface, _ := worktreeRestoreLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := muIface.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+func isDisposableBuildResidueDir(name string) bool {
+	switch name {
+	case "node_modules", ".next", ".turbo", ".cache", ".DS_Store":
+		return true
+	default:
+		return false
+	}
+}
 
 // WorktreeRestoreResult describes the outcome of RestoreMissingWorktree.
 type WorktreeRestoreResult struct {
@@ -37,20 +57,26 @@ func (s *Service) RestoreMissingWorktree(ctx context.Context, sessionID string) 
 		return WorktreeRestoreResult{}, nil
 	}
 
+	unlock := lockWorktreeRestorePath(wtPath)
+	defer unlock()
+
 	// Fast path: worktree directory and its .git pointer both exist.
 	if st, err := os.Stat(wtPath); err == nil && st.IsDir() {
 		if _, gitErr := os.Stat(filepath.Join(wtPath, ".git")); gitErr == nil {
 			return WorktreeRestoreResult{Restored: false, Path: wtPath, Branch: sess.Branch}, nil
 		}
-		// Directory exists without .git: only clear if empty leftover; refuse to wipe user files.
+		// Directory exists without .git: allow clearing empty dirs or disposable build caches
+		// (node_modules/.next/.turbo/.cache), while still refusing to wipe real user source files.
 		entries, readErr := os.ReadDir(wtPath)
 		if readErr != nil {
 			return WorktreeRestoreResult{}, readErr
 		}
-		if len(entries) > 0 {
-			return WorktreeRestoreResult{}, fmt.Errorf("worktree path %q exists without .git and is non-empty", wtPath)
+		for _, e := range entries {
+			if !isDisposableBuildResidueDir(e.Name()) {
+				return WorktreeRestoreResult{}, fmt.Errorf("worktree path %q exists without .git and contains %q", wtPath, e.Name())
+			}
 		}
-		if err := os.Remove(wtPath); err != nil {
+		if err := os.RemoveAll(wtPath); err != nil {
 			return WorktreeRestoreResult{}, err
 		}
 	} else if err != nil && !os.IsNotExist(err) {

@@ -72,11 +72,15 @@ func RemoveLinkedWorktree(ctx context.Context, repoDir, worktreePath string, for
 	gitFile := filepath.Join(worktreePath, ".git")
 
 	if adminDir, ok := annexedAdminDir(worktreePath); ok {
+		origLinkTarget, linkErr := os.Readlink(gitFile)
+		if linkErr != nil || strings.TrimSpace(origLinkTarget) == "" {
+			origLinkTarget = adminDir
+		}
 		gitFileContent := fmt.Sprintf("gitdir: %s\n", adminDir)
 		defer func() {
 			if _, statErr := os.Stat(worktreePath); statErr == nil {
 				_ = os.Remove(gitFile)
-				if symErr := os.Symlink(adminDir, gitFile); symErr != nil {
+				if symErr := os.Symlink(origLinkTarget, gitFile); symErr != nil {
 					_ = os.WriteFile(gitFile, []byte(gitFileContent), 0o644)
 				}
 			}

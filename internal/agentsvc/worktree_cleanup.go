@@ -93,7 +93,7 @@ func ShouldKeepWorktreeForDirtyRule(ctx context.Context, wtPath, keepWhen string
 	var args []string
 	switch tier {
 	case WorktreeKeepAnyLocalFiles:
-		args = []string{"status", "--porcelain", "--untracked-files=normal", "--ignored"}
+		args = []string{"status", "--porcelain", "--untracked-files=normal", "--ignored", "--", ".", ":(exclude)node_modules", ":(exclude)**/node_modules"}
 	case WorktreeKeepTrackedChanges:
 		args = []string{"status", "--porcelain", "--untracked-files=no"}
 	default:
@@ -146,7 +146,7 @@ func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted S
 	if proj, ok := w.svc.store.FindProject(deleted.ProjectID); ok {
 		projRoot = proj.RootPath
 	}
-	if err := w.RemoveWorktree(ctx, deleted.WorktreePath, projRoot, false); err != nil {
+	if err := w.RemoveWorktree(ctx, deleted.WorktreePath, projRoot, true); err != nil {
 		report.Errors = append(report.Errors, err.Error())
 		return report
 	}
@@ -198,10 +198,11 @@ func (w *WorktreeCleanupService) OnPRMerged(ctx context.Context, projectID, bran
 			report.Kept = append(report.Kept, WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: "dirty:" + reason})
 			continue
 		}
-		if err := w.RemoveWorktree(ctx, wtPath, proj.RootPath, false); err != nil {
+		if err := w.RemoveWorktree(ctx, wtPath, proj.RootPath, true); err != nil {
 			report.Errors = append(report.Errors, err.Error())
 			continue
 		}
+		w.clearSessionsBoundToWorktree(wtPath)
 		report.Removed = append(report.Removed, WorktreeCleanupEntry{Path: wtPath, ProjectID: projectID, Branch: branch, Reason: "on_merge"})
 	}
 	return report
@@ -263,8 +264,14 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts Worktree
 		if _, err := os.Stat(g.path); err != nil {
 			continue
 		}
-		if len(opts.AllowRoots) > 0 && !isUnderAnyRoot(g.path, opts.AllowRoots) {
-			continue
+		if len(opts.AllowRoots) > 0 {
+			if !isUnderAnyRoot(g.path, opts.AllowRoots) {
+				continue
+			}
+		} else if w.svc != nil && w.svc.Worktrees() != nil {
+			if checker, ok := w.svc.Worktrees().(worktreeManagedPathChecker); ok && !checker.IsManagedPath(g.path) {
+				continue
+			}
 		}
 		rules := w.svc.ResolveWorktreeSettings(g.projectID).Cleanup
 		if opts.OverrideRules != nil {
@@ -284,10 +291,13 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts Worktree
 			continue
 		}
 		if !opts.DryRun {
-			if err := w.RemoveWorktree(ctx, g.path, g.projRoot, false); err != nil {
+			// Dirty check already passed for the configured worktreeKeepWhen tier, so force=true
+			// safely removes permitted untracked/ignored files and submodules without failing git worktree remove.
+			if err := w.RemoveWorktree(ctx, g.path, g.projRoot, true); err != nil {
 				report.Errors = append(report.Errors, err.Error())
 				continue
 			}
+			w.clearSessionsBoundToWorktree(g.path)
 		}
 		report.Removed = append(report.Removed, WorktreeCleanupEntry{
 			Path:      g.path,
@@ -300,9 +310,23 @@ func (w *WorktreeCleanupService) RunWithRules(ctx context.Context, opts Worktree
 	return report
 }
 
+func (w *WorktreeCleanupService) clearSessionsBoundToWorktree(wtPath string) {
+	if w == nil || w.svc == nil {
+		return
+	}
+	empty := ""
+	for _, sess := range w.svc.store.ListSessionsByWorktreePath(wtPath, true) {
+		_, _, _ = w.svc.UpdateSessionWorkspace(sess.ID, SessionWorkspacePatch{
+			WorktreePath:    &empty,
+			WorktreeLeaseID: &empty,
+			TaskFolderRoot:  &empty,
+		})
+	}
+}
+
 func evaluateCleanupTriggers(ctx context.Context, now time.Time, wtPath, projRoot, branch string, sessions []Session, rules WorktreeCleanupRules) string {
-	// 1. worktreeSettledAfterDays (honors LastSettledAt across auto-archived sessions!)
-	if rules.WorktreeSettledAfterDays != nil && *rules.WorktreeSettledAfterDays > 0 && len(sessions) > 0 {
+	// 1. worktreeSettledAfterDays (0 days allowed; honors LastSettledAt across auto-archived sessions!)
+	if rules.WorktreeSettledAfterDays != nil && *rules.WorktreeSettledAfterDays >= 0 && len(sessions) > 0 {
 		allSettled := true
 		var latestSettledMs int64
 		for _, sess := range sessions {

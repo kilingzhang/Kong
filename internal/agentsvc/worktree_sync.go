@@ -171,10 +171,13 @@ func readGitHeadBranchDirect(dir string) (string, bool) {
 	return "", true
 }
 
-// HasActiveTurnInCheckout reports whether any session (active or archived) bound to
-// checkoutRoot or a subdirectory inside checkoutRoot currently has an active turn or work.
+// HasActiveTurnInCheckout reports whether any session (active or archived) whose effective
+// Git checkout toplevel matches checkoutRoot's Git toplevel currently has an active turn or work.
 func (s *Service) HasActiveTurnInCheckout(checkoutRoot string) (Session, bool) {
-	want := normalizeWorktreePathKey(checkoutRoot)
+	want := gitTopLevelFast(checkoutRoot)
+	if want == "" {
+		want = normalizeWorktreePathKey(checkoutRoot)
+	}
 	if want == "" {
 		return Session{}, false
 	}
@@ -197,15 +200,36 @@ func (s *Service) HasActiveTurnInCheckout(checkoutRoot string) (Session, bool) {
 		if cwd == "" {
 			cwd = strings.TrimSpace(projects[sess.ProjectID])
 		}
-		normCwd := normalizeWorktreePathKey(cwd)
-		if normCwd == "" {
+		if cwd == "" {
 			continue
 		}
-		if normCwd == want || isPathWithinDir(want, normCwd) || isPathWithinDir(normCwd, want) {
+		sessTop := gitTopLevelFast(cwd)
+		if sessTop == "" {
+			sessTop = normalizeWorktreePathKey(cwd)
+		}
+		if sessTop == want {
 			return sess, true
 		}
 	}
 	return Session{}, false
+}
+
+func gitTopLevelFast(dir string) string {
+	cur := normalizeWorktreePathKey(dir)
+	if cur == "" {
+		return ""
+	}
+	for i := 0; i < 32; i++ {
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	return ""
 }
 
 func isPathWithinDir(parent, child string) bool {

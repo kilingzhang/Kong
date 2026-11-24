@@ -61,12 +61,21 @@ type worktreeLaunchState struct {
 	switchingLocal bool
 	cancelled      bool
 
-	createdLeaseID string
-	createdPath    string
-	createdBranch  string
-	setupTermID    string
-	turnDispatched bool
-	failedSetup    bool
+	createdLeaseID   string
+	createdPath      string
+	createdBranch    string
+	createdNewBranch bool
+	setupTermID      string
+	turnDispatched   bool
+	failedSetup      bool
+}
+
+type worktreeLeaseBranchUpdater interface {
+	UpdateLeaseBranch(leaseID, newBranch string)
+}
+
+type worktreeManagedPathChecker interface {
+	IsManagedPath(targetPath string) bool
 }
 
 type worktreeSettingsHolder interface {
@@ -398,9 +407,10 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 		s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageFetch, WorktreeSetupStatusSkipped, "")
 	}
 
-	// Stage 2: Checkout (+ Stage 3 Submodules via progress callbacks when supported)
+	// Stage 2: Checkout (+ Stage 3 Submodules)
 	s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageCheckout, WorktreeSetupStatusRunning, "")
 	wtMgr := s.Worktrees()
+	branchExistedBefore := gitBranchExistsLocal(proj.RootPath, branch)
 	lease, err := wtMgr.Acquire(ctx, WorktreeAcquireOptions{
 		ProjectID:         proj.ID,
 		ProjectRoot:       proj.RootPath,
@@ -418,6 +428,7 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 		}
 		s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageCheckout, WorktreeSetupStatusFailed, err.Error())
 		s.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseFailed, err.Error())
+		s.deleteLaunchState(st.sessionID, st)
 		return
 	}
 
@@ -425,17 +436,21 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 		s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageFetch, WorktreeSetupStatusDone, "")
 	}
 	s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageCheckout, WorktreeSetupStatusDone, "")
-	s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSubmodules, WorktreeSetupStatusSkipped, "none")
+	if resolved.WorktreeSubmodules == WorktreeSubmodulesNone {
+		s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSubmodules, WorktreeSetupStatusSkipped, "none")
+	} else {
+		s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageSubmodules, WorktreeSetupStatusDone, resolved.WorktreeSubmodules)
+	}
 
 	st.mu.Lock()
 	st.createdLeaseID = lease.ID
 	st.createdPath = lease.Path
 	st.createdBranch = lease.Branch
+	st.createdNewBranch = !branchExistedBefore
 	aborted := st.cancelled || st.switchingLocal || ctx.Err() != nil
 	st.mu.Unlock()
 	if aborted {
-		_ = wtMgr.Release(context.Background(), lease.ID, true)
-		s.deleteBranchBestEffort(proj.RootPath, lease.Branch)
+		s.cleanupSetupWorktree(st)
 		s.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseCancelled, "")
 		return
 	}
@@ -468,6 +483,9 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 					st.mu.Lock()
 					st.createdBranch = renamed
 					st.mu.Unlock()
+					if updater, ok := wtMgr.(worktreeLeaseBranchUpdater); ok {
+						updater.UpdateLeaseBranch(lease.ID, renamed)
+					}
 					s.worktreeSetupTracker.Update(st.sessionID, func(snap *WorktreeSetupSnapshot) {
 						snap.Branch = renamed
 					})
@@ -481,27 +499,34 @@ func (s *Service) runAsyncWorktreeSetup(ctx context.Context, st *worktreeLaunchS
 		}
 	}
 
-	// Stage 5: MarkUncancellable & release Agent turn.
-	if ctx.Err() != nil {
+	// Stage 5: Atomically claim turnDispatched under st.mu BEFORE MarkUncancellable/dispatch
+	// so Cancel/WorkLocally can never delete the worktree or double-dispatch the initial turn.
+	st.mu.Lock()
+	if st.cancelled || st.switchingLocal || st.turnDispatched || ctx.Err() != nil {
+		st.mu.Unlock()
 		s.cleanupSetupWorktree(st)
 		s.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseCancelled, "")
 		return
 	}
+	st.turnDispatched = true
+	st.mu.Unlock()
+
 	s.worktreeSetupTracker.MarkUncancellable(st.sessionID)
 	s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageAgent, WorktreeSetupStatusRunning, "")
 
 	if strings.TrimSpace(st.initialPrompt) != "" {
 		if err := s.dispatchWorktreeInitialTurn(context.Background(), st.sessionID, st.initialPrompt, st.initialTurnOpts); err != nil {
+			st.mu.Lock()
+			st.turnDispatched = false
+			st.mu.Unlock()
 			s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageAgent, WorktreeSetupStatusFailed, err.Error())
 			s.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseFailed, err.Error())
 			return
 		}
 	}
-	st.mu.Lock()
-	st.turnDispatched = true
-	st.mu.Unlock()
 	s.worktreeSetupTracker.SetStageStatus(st.sessionID, WorktreeSetupStageAgent, WorktreeSetupStatusDone, "")
 	s.worktreeSetupTracker.Finish(st.sessionID, WorktreeSetupPhaseDone, "")
+	s.deleteLaunchState(st.sessionID, st)
 }
 
 func (s *Service) runWorktreeSetupScriptStage(ctx context.Context, st *worktreeLaunchState, proj Project, wtPath, wtBranch string) bool {
@@ -606,13 +631,13 @@ func (s *Service) CancelWorktreeSetup(ctx context.Context, sessionID string) (Ca
 	}
 
 	st.mu.Lock()
-	if st.turnDispatched {
+	if st.turnDispatched || st.cancelled || st.switchingLocal {
 		st.mu.Unlock()
 		return CancelWorktreeSetupResult{Cancelled: false}, nil
 	}
 	st.cancelled = true
 	cancelFn := st.cancelFn
-	termID := st.setupTermID
+	doneCh := st.doneCh
 	prompt := st.initialPrompt
 	attachments := append([]string(nil), st.initialTurnOpts.Attachments...)
 	st.mu.Unlock()
@@ -620,8 +645,14 @@ func (s *Service) CancelWorktreeSetup(ctx context.Context, sessionID string) (Ca
 	if cancelFn != nil {
 		cancelFn()
 	}
-	<-st.doneCh
+	if doneCh != nil {
+		<-doneCh
+	}
 
+	st.mu.Lock()
+	termID := st.setupTermID
+	st.setupTermID = ""
+	st.mu.Unlock()
 	if termID != "" {
 		s.worktreeLaunchMu.Lock()
 		pty := s.worktreeSetupPTY
@@ -640,9 +671,7 @@ func (s *Service) CancelWorktreeSetup(ctx context.Context, sessionID string) (Ca
 		}
 	}
 
-	s.worktreeLaunchMu.Lock()
-	delete(s.worktreeLaunches, sid)
-	s.worktreeLaunchMu.Unlock()
+	s.deleteLaunchState(sid, st)
 
 	return CancelWorktreeSetupResult{
 		Cancelled:           true,
@@ -668,9 +697,13 @@ func (s *Service) SwitchSetupToLocal(ctx context.Context, sessionID string) erro
 		st.mu.Unlock()
 		return errors.New("agent turn has already started")
 	}
+	if st.switchingLocal || st.cancelled {
+		st.mu.Unlock()
+		return errors.New("worktree setup is already cancelling or switching")
+	}
 	st.switchingLocal = true
 	cancelFn := st.cancelFn
-	termID := st.setupTermID
+	doneCh := st.doneCh
 	projectRoot := st.projectRoot
 	prompt := st.initialPrompt
 	turnOpts := st.initialTurnOpts
@@ -679,8 +712,14 @@ func (s *Service) SwitchSetupToLocal(ctx context.Context, sessionID string) erro
 	if cancelFn != nil {
 		cancelFn()
 	}
-	<-st.doneCh
+	if doneCh != nil {
+		<-doneCh
+	}
 
+	st.mu.Lock()
+	termID := st.setupTermID
+	st.setupTermID = ""
+	st.mu.Unlock()
 	if termID != "" {
 		s.worktreeLaunchMu.Lock()
 		pty := s.worktreeSetupPTY
@@ -707,9 +746,7 @@ func (s *Service) SwitchSetupToLocal(ctx context.Context, sessionID string) erro
 	st.turnDispatched = true
 	st.mu.Unlock()
 
-	s.worktreeLaunchMu.Lock()
-	delete(s.worktreeLaunches, sid)
-	s.worktreeLaunchMu.Unlock()
+	s.deleteLaunchState(sid, st)
 
 	if strings.TrimSpace(prompt) != "" {
 		return s.dispatchWorktreeInitialTurn(ctx, sid, prompt, turnOpts)
@@ -727,7 +764,7 @@ func (s *Service) RetryWorktreeSetup(ctx context.Context, sessionID string) erro
 		return errors.New("no worktree setup state for session")
 	}
 	st.mu.Lock()
-	if st.turnDispatched || st.createdPath == "" {
+	if st.turnDispatched || st.cancelled || st.switchingLocal || !st.failedSetup || st.createdPath == "" {
 		st.mu.Unlock()
 		return errors.New("worktree setup cannot be retried")
 	}
@@ -811,22 +848,43 @@ func (s *Service) ContinueAfterSetupFailure(ctx context.Context, sessionID strin
 	}
 	s.worktreeSetupTracker.SetStageStatus(sid, WorktreeSetupStageAgent, WorktreeSetupStatusDone, "")
 	s.worktreeSetupTracker.Finish(sid, WorktreeSetupPhaseDone, "")
+	s.deleteLaunchState(sid, st)
 	return nil
+}
+
+func (s *Service) deleteLaunchState(sid string, st *worktreeLaunchState) {
+	s.worktreeLaunchMu.Lock()
+	if cur, ok := s.worktreeLaunches[sid]; ok && cur == st {
+		delete(s.worktreeLaunches, sid)
+	}
+	s.worktreeLaunchMu.Unlock()
+}
+
+func gitBranchExistsLocal(repoRoot, branch string) bool {
+	if strings.TrimSpace(repoRoot) == "" || strings.TrimSpace(branch) == "" {
+		return false
+	}
+	cmd := exec.Command("git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd.Dir = repoRoot
+	return cmd.Run() == nil
 }
 
 func (s *Service) cleanupSetupWorktree(st *worktreeLaunchState) {
 	st.mu.Lock()
 	leaseID := st.createdLeaseID
 	branch := st.createdBranch
+	createdNewBranch := st.createdNewBranch
 	projectRoot := st.projectRoot
 	st.createdLeaseID = ""
 	st.createdPath = ""
+	st.createdNewBranch = false
 	st.mu.Unlock()
 
 	if leaseID != "" && s.Worktrees() != nil {
 		_ = s.Worktrees().Release(context.Background(), leaseID, true)
 	}
-	if branch != "" && projectRoot != "" {
+	// Only delete the branch if this setup actually created it; NEVER delete pre-existing user branches!
+	if createdNewBranch && branch != "" && projectRoot != "" {
 		s.deleteBranchBestEffort(projectRoot, branch)
 	}
 }

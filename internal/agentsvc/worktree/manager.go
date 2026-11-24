@@ -1035,11 +1035,11 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 	var candidates []candidate
 
 	// 1. Tracked leases not in activeLeaseIDs.
-	// NEVER reclaim user session worktrees (Origin == "session") during startup orphan sweep;
+	// NEVER reclaim user session worktrees (Origin == "session") or Creation Mode worktrees during startup orphan sweep;
 	// user worktrees are governed exclusively by explicit deletion or WorktreeCleanupService rules.
 	m.mu.RLock()
 	for id, lease := range m.leases {
-		if activeLeaseIDs[id] || lease.Origin == agentsvc.WorktreeOriginSession {
+		if activeLeaseIDs[id] || lease.Origin == agentsvc.WorktreeOriginSession || lease.Origin == agentsvc.WorktreeOriginCreation {
 			seen[canonicalPath(lease.Path)] = true
 			continue
 		}
@@ -1054,7 +1054,10 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 	}
 	m.mu.RUnlock()
 
-	// 2. Untracked real directories under <StateDir>/worktrees/<projectID>/<entry> (skipping symlinks!).
+	// 2. Untracked real directories under <StateDir>/worktrees/<projectID>/<entry>:
+	// ONLY consider directories that are either crashed `kong-create-*` locked linked worktrees
+	// or unreferenced legacy Swarm/scheduled single-repo linked worktrees. NEVER touch unknown
+	// container directories (such as multi-repo Task Folders).
 	projEntries, err := os.ReadDir(m.rootDir)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -1083,10 +1086,18 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 				continue
 			}
 			seen[canonicalPath(fullPath)] = true
+			if !IsLinkedWorktree(fullPath) {
+				// Skip multi-repo Task Folders and non-worktree directories; NEVER os.RemoveAll unknown containers!
+				continue
+			}
+			mainRoot := inferMainRepoRootFromWorktree(fullPath)
+			if mainRoot == "" {
+				continue
+			}
 			candidates = append(candidates, candidate{
 				leaseID:     leaseID,
 				projectID:   projectID,
-				projectRoot: inferMainRepoRootFromWorktree(fullPath),
+				projectRoot: mainRoot,
 				path:        fullPath,
 				tracked:     false,
 			})
@@ -1107,28 +1118,24 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 		}
 		_, statErr := os.Stat(c.path)
 		if statErr == nil {
-			dirty, dErr := m.isWorktreeDirty(ctx, c.path)
-			if dErr == nil && dirty {
-				// Preserve dirty orphan worktrees so uncommitted edits are never lost.
+			if c.projectRoot == "" || !IsLinkedWorktree(c.path) {
 				continue
 			}
-			if c.projectRoot != "" {
-				if _, rErr := m.runCmd(ctx, c.projectRoot, "git", "worktree", "remove", c.path); rErr != nil {
-					// If git no longer tracks this directory as a worktree, remove only if clean/non-repo.
-					if dErr != nil {
-						if rmErr := os.RemoveAll(c.path); rmErr != nil {
-							continue
-						}
-					} else {
-						continue
-					}
-				}
-				prunedRoots[c.projectRoot] = true
-			} else {
-				if rmErr := os.RemoveAll(c.path); rmErr != nil {
+			crashedCreateLock := hasKongCreateLock(c.path)
+			if !crashedCreateLock {
+				dirty, dErr := m.isWorktreeDirty(ctx, c.path)
+				if dErr != nil || dirty {
+					// Preserve dirty or unreadable orphan worktrees so uncommitted edits are never lost.
 					continue
 				}
+			} else {
+				// Unlock crashed `kong-create-*` worktrees before safe removal.
+				_, _ = m.runCmd(ctx, c.projectRoot, "git", "worktree", "unlock", c.path)
 			}
+			if rErr := RemoveLinkedWorktree(ctx, c.projectRoot, c.path, crashedCreateLock, m.runCmd); rErr != nil {
+				continue
+			}
+			prunedRoots[c.projectRoot] = true
 		} else if c.projectRoot != "" {
 			prunedRoots[c.projectRoot] = true
 		}
@@ -1489,6 +1496,42 @@ func canonicalPath(p string) string {
 		return filepath.Clean(abs)
 	}
 	return filepath.Clean(p)
+}
+
+func hasKongCreateLock(wtPath string) bool {
+	raw, err := os.ReadFile(filepath.Join(wtPath, ".git"))
+	if err != nil {
+		return false
+	}
+	line := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(line, "gitdir:") {
+		return false
+	}
+	gitDir := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(wtPath, gitDir)
+	}
+	lockRaw, err := os.ReadFile(filepath.Join(gitDir, "locked"))
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(string(lockRaw)), "kong-create-")
+}
+
+// UpdateLeaseBranch updates the persisted branch name on an active lease after parallel branch rename.
+func (m *Manager) UpdateLeaseBranch(leaseID, newBranch string) {
+	id := strings.TrimSpace(leaseID)
+	br := strings.TrimSpace(newBranch)
+	if m == nil || id == "" || br == "" {
+		return
+	}
+	m.mu.Lock()
+	if lease, ok := m.leases[id]; ok && lease.Branch != br {
+		lease.Branch = br
+		m.leases[id] = lease
+		_ = m.saveStoreLocked()
+	}
+	m.mu.Unlock()
 }
 
 func cloneStatusMap(in map[string]agentsvc.WorktreeStatus) map[string]agentsvc.WorktreeStatus {

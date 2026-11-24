@@ -593,6 +593,9 @@ func (s *Server) registerFSMethods() {
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
+		if s.agent != nil {
+			agentsvc.NewWorktreeBranchSync(s.agent).SyncWorktree(targetPath)
+		}
 		return out, nil
 	})
 
@@ -605,9 +608,22 @@ func (s *Server) registerFSMethods() {
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
+		if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil {
+			if sess, _, ok := s.agent.FindSession(sid); ok && sess.HasActiveWork() {
+				return nil, NewAPIError(ErrCodeConflict, 409, "cannot switch session to PR worktree while a turn is running")
+			}
+		}
 		if !in.CreateWorktree {
 			if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
 				return nil, apiErr
+			}
+		} else if prNum, ok := ParsePRReference(in.PRRef); ok {
+			if root, _, isRepo := findGitRepoRoot(ctx, targetPath); isRepo {
+				if existingWT := mapWorktreesByBranch(ctx, root)[fmt.Sprintf("pr/%d", prNum)]; existingWT != "" {
+					if apiErr := s.assertCheckoutIdle(ctx, existingWT); apiErr != nil {
+						return nil, apiErr
+					}
+				}
 			}
 		}
 		in.Path = targetPath
@@ -659,6 +675,18 @@ func (s *Server) registerFSMethods() {
 		out, err := GitPullRequests(ctx, targetPath)
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		// Opportunistically trigger worktreeOnMerge cleanup when a MERGED PR is observed.
+		if s.agent != nil && out.CurrentPR != nil && strings.EqualFold(out.CurrentPR.State, "MERGED") && strings.TrimSpace(out.CurrentPR.HeadRefName) != "" {
+			go func(headBranch, dir string) {
+				snap := s.agent.Index()
+				for _, p := range snap.Projects {
+					if strings.TrimSpace(p.RootPath) != "" && (filepath.Clean(p.RootPath) == filepath.Clean(dir) || strings.HasPrefix(filepath.Clean(dir), filepath.Clean(p.RootPath)+string(filepath.Separator))) {
+						agentsvc.NewWorktreeCleanupService(s.agent).OnPRMerged(context.Background(), p.ID, headBranch)
+						break
+					}
+				}
+			}(out.CurrentPR.HeadRefName, targetPath)
 		}
 		return out, nil
 	})

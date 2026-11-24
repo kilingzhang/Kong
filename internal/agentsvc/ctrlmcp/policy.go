@@ -208,7 +208,7 @@ var (
 
 	schemaWorktreeStatus = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)
 
-	schemaWorktreeHandoff = json.RawMessage(`{"type":"object","properties":{"branch":{"type":"string","description":"Optional target branch name for the new worktree."},"base_ref":{"type":"string","description":"Optional base branch or ref to branch from."},"start_from_origin":{"type":"boolean","description":"Fetch and base on origin before creating the worktree."},"continuation_prompt":{"type":"string","description":"Follow-up prompt to automatically continue work inside the newly created worktree."},"repositories":{"type":"array","items":{"type":"string"},"description":"Optional subset of tracked repository relative paths for multi-repo task folders."}},"additionalProperties":false}`)
+	schemaWorktreeHandoff = json.RawMessage(`{"type":"object","properties":{"branch":{"type":"string","description":"Optional target branch name for the new worktree."},"base_ref":{"type":"string","description":"Optional base branch or ref to branch from."},"start_from_origin":{"type":"boolean","description":"Fetch and base on origin before creating the worktree."},"run_setup_script":{"type":"boolean","description":"Run the project's configured worktree setup script after creating the worktree (default true)."},"continuation_prompt":{"type":"string","description":"Follow-up prompt to automatically continue work inside the newly created worktree."},"repositories":{"type":"array","items":{"type":"string"},"description":"Optional subset of tracked repository relative paths for multi-repo task folders."}},"additionalProperties":false}`)
 )
 
 // BuiltInToolDecls returns the canonical 7 dynamically scoped scheduling control tool declarations.

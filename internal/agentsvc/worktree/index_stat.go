@@ -88,6 +88,10 @@ func ParseIndex(raw []byte) *ParsedIndex {
 	}
 
 	count := int(binary.BigEndian.Uint32(raw[8:12]))
+	maxPossible := (payloadEnd - 12) / indexEntryFixedBytes
+	if count < 0 || count > maxPossible {
+		return nil
+	}
 	entries := make([]ParsedIndexEntry, 0, count)
 	offset := 12
 	for i := 0; i < count; i++ {

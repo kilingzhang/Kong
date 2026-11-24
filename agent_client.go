@@ -815,6 +815,15 @@ type agentFrontendState struct {
 	worktreeActionHooks      *worktreeUIActionHooks
 	wtSettingsScopeProjectID string
 	wtSettingsDirDraft       string
+	wtSettingsDirInited      bool
+	wtSettingsPrefixDraft    string
+	wtSettingsPrefixInited   bool
+	wtSettingsInstrDraft     string
+	wtSettingsInstrInited    bool
+	wtSettingsAfterDaysDraft string
+	wtSettingsSettledDraft   string
+	wtSettingsHydrated       bool
+	wtSettingsLoading        bool
 	wtCleanupBusy            bool
 	wtLastCleanupReport      *agentsvc.WorktreeCleanupReport
 	selectedReposByProject   map[string][]string

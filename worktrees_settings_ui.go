@@ -79,6 +79,10 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 	surf := a.agentSurfaces(t, p)
 	disableMotion := a.agentMotionDisabled(c)
 
+	// Hydrate persisted WorktreeSettings from daemon on first open so restarts never overwrite saved settings with defaults.
+	if a.agent.worktreeSettings == nil && !a.agent.wtSettingsHydrated && !a.agent.wtSettingsLoading && a.agent.worktreeActionHooks == nil {
+		a.agentFetchWorktreeSettings(nil)
+	}
 	cur := a.currentWorktreeSettings()
 	scopePID := strings.TrimSpace(a.agent.wtSettingsScopeProjectID)
 	isProjectScope := scopePID != ""
@@ -185,9 +189,10 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 			ui.Text(c, tx.WtSetSectionCreation()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
 
 			if !isProjectScope {
-				// Directory input
-				if a.agent.wtSettingsDirDraft == "" && cur.WorktreesDirectory != "" {
+				// Directory input (initialized once so clearing back to default never snaps back).
+				if !a.agent.wtSettingsDirInited {
 					a.agent.wtSettingsDirDraft = cur.WorktreesDirectory
+					a.agent.wtSettingsDirInited = true
 				}
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					ui.Text(c, tx.WtSetDirLabel()).FontSize(12).TextColor(tones.Secondary)
@@ -268,6 +273,53 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 					}
 				})
 			})
+			if !a.agent.wtSettingsPrefixInited {
+				a.agent.wtSettingsPrefixDraft = resolved.BranchNamePrefix
+				a.agent.wtSettingsPrefixInited = true
+			}
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				ui.Text(c, tx.WtSetBranchPrefixLabel()).FontSize(12).TextColor(tones.Secondary)
+				pBox := ui.Row(c).FillWidth().Padding(6, 10).Radius(8).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+				pBox.Children(func() {
+					in := ui.TextInputBase(c.Key("wt-set-prefix-in"), &a.agent.wtSettingsPrefixDraft).
+						FillWidth().Font(a.monoFontFamily()).FontSize(12.5).TextColor(p.Text).
+						Placeholder("kong/").PlaceholderColor(tones.Tertiary).Label(tx.WtSetBranchPrefixLabel())
+					in.OnSubmit(func() {
+						v := strings.TrimSpace(a.agent.wtSettingsPrefixDraft)
+						if isProjectScope {
+							mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNamePrefix = &v })
+						} else {
+							next := a.currentWorktreeSettings()
+							next.BranchNamePrefix = v
+							a.saveWorktreeSettingsChange(next)
+						}
+					})
+				})
+			})
+			if agentsvc.NormalizeBranchNamingMode(resolved.BranchNamingMode) == agentsvc.BranchNamingCustom {
+				if !a.agent.wtSettingsInstrInited {
+					a.agent.wtSettingsInstrDraft = resolved.BranchNameInstructions
+					a.agent.wtSettingsInstrInited = true
+				}
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Text(c, tx.WtSetBranchInstrLabel()).FontSize(12).TextColor(tones.Secondary)
+					iBox := ui.Row(c).FillWidth().Padding(6, 10).Radius(8).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+					iBox.Children(func() {
+						in := ui.TextInputBase(c.Key("wt-set-instr-in"), &a.agent.wtSettingsInstrDraft).
+							FillWidth().FontSize(12.5).TextColor(p.Text).Label(tx.WtSetBranchInstrLabel())
+						in.OnSubmit(func() {
+							v := strings.TrimSpace(a.agent.wtSettingsInstrDraft)
+							if isProjectScope {
+								mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNameInstructions = &v })
+							} else {
+								next := a.currentWorktreeSettings()
+								next.BranchNameInstructions = v
+								a.saveWorktreeSettingsChange(next)
+							}
+						})
+					})
+				})
+			}
 		})
 
 		// 3. Storage Cleanup Card

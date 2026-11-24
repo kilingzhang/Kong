@@ -159,6 +159,10 @@ func (r *WorktreeSetupScriptRunner) Start(ctx context.Context, input WorktreeSet
 	}
 
 	onOutput := func(chunk []byte) {
+		if chunk == nil {
+			finishOnce(nil)
+			return
+		}
 		mu.Lock()
 		if finished {
 			mu.Unlock()
@@ -219,9 +223,9 @@ func (r *WorktreeSetupScriptRunner) Start(ctx context.Context, input WorktreeSet
 func buildSetupScriptShellCommand(cmdText, token string) string {
 	marker := setupCompletionSentinelPrefix + "_" + token
 	if runtime.GOOS == "windows" {
-		return fmt.Sprintf("(%s); $ec = $LASTEXITCODE; if ($null -eq $ec) { $ec = 0 }; Write-Output \"%s:$ec\"\r\n", cmdText, marker)
+		return fmt.Sprintf("(& {\r\n%s\r\n}); $ec = $LASTEXITCODE; if ($null -eq $ec) { $ec = 0 }; Write-Output \"%s:$ec\"\r\n", cmdText, marker)
 	}
-	return fmt.Sprintf("(%s); __kong_ec=$?; printf '\\n%s:%%d\\n' \"$__kong_ec\"\n", cmdText, marker)
+	return fmt.Sprintf("(\n%s\n); __kong_ec=$?; printf '\\n%s:%%d\\n' \"$__kong_ec\"\n", cmdText, marker)
 }
 
 // StripTerminalControl strips ANSI CSI/OSC escape sequences and ASCII control bytes.
