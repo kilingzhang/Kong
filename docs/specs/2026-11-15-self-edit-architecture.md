@@ -162,7 +162,7 @@ exports:
   4. **No confused-deputy signing authority**: `kong-selfdev` never reads the Keychain `K_host`. Only the active, authenticated `Kong.app` main process reads `K_host` to sign `manifest.json` for a target slot after the user confirms the change.
 - **Invariant**: on a clean macOS without Xcode, `/Library/Developer`, or `/usr/bin/git`, the system can complete source extraction, patch-stack composition, modification verification, `.dylib` build, canary launch, per-patch official-upgrade migration, and standard `.patch` export entirely offline, with zero `xcrun` prompts.
 
-### Group 4: `[Agent Sandbox & Continuity]` Isolated `self_edit` Sessions, Architecture Injection, and About-1-Second Seamless Switching
+### Group 4: `[Agent Sandbox & Continuity]` Isolated `self_edit` Sessions, Architecture Injection, and About-1-Second Live Switching
 
 - **Scope**:
   1. Add the `"self_edit"` role to `Session.Role` in [types.go](../../internal/codexsvc/types.go#L51). In the frontend, [codex_ui.go](../../codex_ui.go#L481) `codexSidebarShelfBuckets` and the normal project picker hide this role and keep it inside the dedicated Self-Edit surface.

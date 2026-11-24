@@ -25,6 +25,7 @@ Verification is scoped to the change. Run the smallest check that would fail if 
 
 - **Scrub leaked agent environment variables when needed**: agent shells may export `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, or `CLAUDE_CODE_MODEL_CATALOG`. When running model discovery, provider probing, or live E2E/RPC tests, run under `env -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_BASE_URL -u CLAUDE_CODE_MODEL_CATALOG` if inherited values pollute runtime selection; never misdiagnose an agent env leak as a code regression.
 - **Isolate Kong server discovery in every test run**: Kong-spawned agent and terminal processes inherit `KONG_SERVER_SOCK`, `KONG_SERVER`, and `KONG_STATE_DIR` pointing at the running daily instance. Clear these variables, pass an explicit isolated `StateDir`, and never create projects, sessions, or Codex threads in the user's real store.
+- **Keep real Claude Code out of tests**: Use Codex for live provider tests. Use temporary fake executables or injected responses for Claude-specific tests, including version, capability, and usage probes. Plugin tests that need a server must call `startIsolatedTestKongd` before constructing the UI so both use the restricted executable path. Keep the isolation effective under direct `go test` and `script/test.sh`. If a test starts a host provider unexpectedly, stop and fix the fixture before retrying.
 
 Do not run the full suite on every change or repeat it for reassurance.
 

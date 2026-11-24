@@ -92,7 +92,7 @@ Non-negotiable constraints:
 - Full metadata is returned only on demand through `config.describe(key)`, `config.search(query)`, and `config.related(key)`, with pagination and result limits.
 - Settings loads metadata by category, never all at once.
 - Unknown keys return an explicit error. The agent cannot guess configuration.
-- Metadata is the single source of truth. UI descriptions, search, validation, agent context, and documentation no longer duplicate it by hand.
+- Metadata is the primary record. UI descriptions, search, validation, agent context, and documentation no longer duplicate it by hand.
 
 **Likely files**
 
