@@ -542,10 +542,12 @@ func (s *Store) SetProjectScripts(projectID string, scripts []ProjectScript) (Pr
 		}
 		seenIDs[id] = struct{}{}
 		cleaned = append(cleaned, ProjectScript{
-			ID:      id,
-			Name:    name,
-			Command: cmd,
-			Icon:    NormalizeProjectScriptIcon(sc.Icon),
+			ID:                  id,
+			Name:                name,
+			Command:             cmd,
+			Icon:                NormalizeProjectScriptIcon(sc.Icon),
+			RunOnWorktreeCreate: sc.RunOnWorktreeCreate,
+			Async:               sc.Async,
 		})
 	}
 	if len(cleaned) == 0 {

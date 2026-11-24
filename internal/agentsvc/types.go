@@ -488,10 +488,12 @@ type ProviderThreadBinding struct {
 
 // ProjectScript defines a user-configured shell command associated with a Project.
 type ProjectScript struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Command string `json:"command"`
-	Icon    string `json:"icon,omitempty"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Command             string `json:"command"`
+	Icon                string `json:"icon,omitempty"`
+	RunOnWorktreeCreate bool   `json:"run_on_worktree_create,omitempty"`
+	Async               bool   `json:"async,omitempty"`
 }
 
 // NormalizeProjectScriptIcon maps raw icon identifiers to the supported 6-icon set.
@@ -532,8 +534,10 @@ type Project struct {
 	UpdatedAt  int64             `json:"updated_at"`
 	PinnedAt   *int64            `json:"pinned_at,omitempty"`
 	ArchivedAt *int64            `json:"archived_at,omitempty"`
-	Meta       map[string]string `json:"meta,omitempty"`
-	Scripts    []ProjectScript   `json:"scripts,omitempty"`
+	Meta                  map[string]string `json:"meta,omitempty"`
+	Scripts               []ProjectScript   `json:"scripts,omitempty"`
+	TrackedRepos          []string          `json:"tracked_repos,omitempty"`
+	WorktreeLayoutCommand string            `json:"worktree_layout_command,omitempty"`
 }
 
 // IsCreation reports whether the project is the internal Creation Mode system workspace.
@@ -556,6 +560,7 @@ type Session struct {
 	RuntimeMode          string                  `json:"runtime_mode"` // NormalizeRuntimeMode("") == "full-access"; child sessions inherit it
 	WorktreeLeaseID      string                  `json:"worktree_lease_id,omitempty"`
 	WorktreePath         string                  `json:"worktree_path,omitempty"`
+	TaskFolderRoot       string                  `json:"task_folder_root,omitempty"`
 	ScheduledTaskID      string                  `json:"scheduled_task_id,omitempty"`
 	ProviderThreads       []ProviderThreadBinding `json:"provider_threads"`
 	ActiveThreadRef       string                  `json:"active_thread_ref"`
@@ -579,6 +584,7 @@ type Session struct {
 	PinOrderKey          string                  `json:"pin_order_key,omitempty"`
 	TurnStartedAt        *int64                  `json:"turn_started_at,omitempty"`
 	SettledAt            *int64                  `json:"settled_at,omitempty"`
+	LastSettledAt        *int64                  `json:"last_settled_at,omitempty"`
 	CreatedAt            int64                   `json:"created_at"`
 	UpdatedAt            int64                   `json:"updated_at"`
 	ArchivedAt           *int64                  `json:"archived_at,omitempty"`
