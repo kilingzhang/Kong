@@ -822,11 +822,13 @@ type agentFrontendState struct {
 	wtSettingsPrefixInited   bool
 	wtSettingsInstrDraft     string
 	wtSettingsInstrInited    bool
-	wtSettingsAfterDaysDraft  string
-	wtSettingsAfterDaysInited bool
-	wtSettingsSettledDraft    string
-	wtSettingsSettledInited   bool
-	wtSettingsHydrated       bool
+	wtSettingsAfterDaysDraft   string
+	wtSettingsAfterDaysInited  bool
+	wtSettingsSettledDraft     string
+	wtSettingsSettledInited    bool
+	wtSettingsCreationAdvOpen  bool
+	wtSettingsCleanupAdvOpen   bool
+	wtSettingsHydrated         bool
 	wtSettingsLoading        bool
 	wtCleanupBusy            bool
 	wtLastCleanupReport      *agentsvc.WorktreeCleanupReport

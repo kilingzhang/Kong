@@ -6927,6 +6927,11 @@
   "wtSetKeepUncommitted": "Uncommitted changes",
   "wtSetKeepTracked": "Tracked changes only",
   "wtSetCleanNow": "Clean up now",
+  "wtSetAdvanced": "Advanced",
+  "wtSetupDetailBranch": "Branch",
+  "wtSetupDetailBase": "Base",
+  "wtSetupDetailPath": "Path",
+  "wtSetupDetailScript": "Setup",
   "wtSetCleanReportFmt": "Removed {removed} · Kept {kept}",
   "@wtSetCleanReportFmt": {
     "placeholders": {

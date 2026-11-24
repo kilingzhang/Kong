@@ -39794,6 +39794,56 @@ func (msgs Messages) WtSetCleanNow() string {
 	return Catalog.Format(msgs.locale, "wtSetCleanNow", nil)
 }
 
+// WtSetAdvanced says "Advanced"
+// in the language the app shows.
+func WtSetAdvanced() string { return In(i18n.Locale()).WtSetAdvanced() }
+
+// WtSetAdvanced says "Advanced"
+// in the language of msgs.
+func (msgs Messages) WtSetAdvanced() string {
+	return Catalog.Format(msgs.locale, "wtSetAdvanced", nil)
+}
+
+// WtSetupDetailBranch says "Branch"
+// in the language the app shows.
+func WtSetupDetailBranch() string { return In(i18n.Locale()).WtSetupDetailBranch() }
+
+// WtSetupDetailBranch says "Branch"
+// in the language of msgs.
+func (msgs Messages) WtSetupDetailBranch() string {
+	return Catalog.Format(msgs.locale, "wtSetupDetailBranch", nil)
+}
+
+// WtSetupDetailBase says "Base"
+// in the language the app shows.
+func WtSetupDetailBase() string { return In(i18n.Locale()).WtSetupDetailBase() }
+
+// WtSetupDetailBase says "Base"
+// in the language of msgs.
+func (msgs Messages) WtSetupDetailBase() string {
+	return Catalog.Format(msgs.locale, "wtSetupDetailBase", nil)
+}
+
+// WtSetupDetailPath says "Path"
+// in the language the app shows.
+func WtSetupDetailPath() string { return In(i18n.Locale()).WtSetupDetailPath() }
+
+// WtSetupDetailPath says "Path"
+// in the language of msgs.
+func (msgs Messages) WtSetupDetailPath() string {
+	return Catalog.Format(msgs.locale, "wtSetupDetailPath", nil)
+}
+
+// WtSetupDetailScript says "Setup"
+// in the language the app shows.
+func WtSetupDetailScript() string { return In(i18n.Locale()).WtSetupDetailScript() }
+
+// WtSetupDetailScript says "Setup"
+// in the language of msgs.
+func (msgs Messages) WtSetupDetailScript() string {
+	return Catalog.Format(msgs.locale, "wtSetupDetailScript", nil)
+}
+
 // WtSetCleanReportFmt says "Removed {removed} · Kept {kept}"
 // in the language the app shows.
 func WtSetCleanReportFmt(removed string, kept string) string {

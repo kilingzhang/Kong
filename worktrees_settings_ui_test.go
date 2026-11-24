@@ -45,37 +45,50 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 	}, 760, 820)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
 
-	// 1. Verify global scope renders Creation, Branches, Cleanup sections.
+	// 1. Verify global scope renders calm T3-aligned Creation, Branches, Cleanup sections
+	//    (Advanced controls and static Branch prefix are hidden by default!).
 	for _, want := range []string{
 		tx.WtSetScopeGlobal(),
 		tx.WtSetSectionCreation(),
-		tx.WtSetFastCheckoutLabel(),
+		tx.WtSetStartRemoteLabel(),
 		tx.WtSetSectionBranches(),
 		tx.WtSetSectionCleanup(),
 		tx.WtSetCleanNow(),
+		tx.WtSetAdvanced(),
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected %q in Settings -> Worktrees (texts=%v)", want, tt.Texts())
 		}
+	}
+	if tt.HasText(tx.WtSetFastCheckoutLabel()) || tt.HasText(tx.WtSetBranchPrefixLabel()) || tt.HasText(tx.WtSetKeepAnyLocal()) {
+		t.Fatalf("expected Advanced/static-only controls collapsed by default (texts=%v)", tt.Texts())
 	}
 
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		writeRender(t, dir, "settings-worktrees-global.png", tt)
 	}
 
-	// 2. Toggle Fast Checkout off -> persists FastCheckout=false.
+	// 2. Open Creation Advanced disclosure -> toggle Fast Checkout off.
+	a.agent.wtSettingsCreationAdvOpen = true
+	tt.Frame()
 	clickButtonLabel(t, tt, tx.WtSetFastCheckoutLabel())
 	if len(savedSettings) == 0 || savedSettings[len(savedSettings)-1].FastCheckout {
 		t.Fatalf("expected FastCheckout toggled off and saved, got %+v", savedSettings)
 	}
 
-	// 3. Switch Branch Naming mode to Static prefix.
+	// 3. Switch Branch Naming mode to Static prefix -> Branch prefix input appears.
 	clickButtonLabel(t, tt, tx.WtSetBranchModeStatic())
 	if savedSettings[len(savedSettings)-1].BranchNamingMode != agentsvc.BranchNamingStatic {
 		t.Fatalf("expected BranchNamingMode=static, got %q", savedSettings[len(savedSettings)-1].BranchNamingMode)
 	}
+	if !tt.HasText(tx.WtSetBranchPrefixLabel()) {
+		t.Fatalf("expected Branch prefix input visible in static mode")
+	}
 
-	// 4. Switch Keep When tier to Any local files.
+	// 4. Collapse Creation Advanced, open Cleanup Advanced disclosure -> switch Keep When tier to Any local files.
+	a.agent.wtSettingsCreationAdvOpen = false
+	a.agent.wtSettingsCleanupAdvOpen = true
+	tt.Frame()
 	clickButtonLabel(t, tt, tx.WtSetKeepAnyLocal())
 	if savedSettings[len(savedSettings)-1].Cleanup.WorktreeKeepWhen != agentsvc.WorktreeKeepAnyLocalFiles {
 		t.Fatalf("expected WorktreeKeepWhen=any-local-files, got %q", savedSettings[len(savedSettings)-1].Cleanup.WorktreeKeepWhen)

@@ -236,14 +236,16 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 		t.Fatalf("expected continueCalled=%q, got %q", sess.ID, continueCalled)
 	}
 
-	// Done state: auto-collapsed compact summary bar
+	// Done state: auto-collapsed quiet WorkLog summary row; clicking Details expands Branch/Base/Path metadata
 	nowMs := time.Now().UnixMilli()
 	activeSnap = &agentsvc.WorktreeSetupSnapshot{
-		SessionID:   sess.ID,
-		Phase:       agentsvc.WorktreeSetupPhaseDone,
-		Branch:      "feat/setup-ui",
-		StartedAtMs: nowMs - 2400,
-		EndedAtMs:   nowMs,
+		SessionID:    sess.ID,
+		Phase:        agentsvc.WorktreeSetupPhaseDone,
+		Branch:       "feat/setup-ui",
+		BaseRef:      "main",
+		WorktreePath: "/tmp/wt/demo/feat-setup-ui",
+		StartedAtMs:  nowMs - 2400,
+		EndedAtMs:    nowMs,
 		Stages: []agentsvc.WorktreeSetupStage{
 			{ID: agentsvc.WorktreeSetupStageCheckout, Status: agentsvc.WorktreeSetupStatusDone},
 			{ID: agentsvc.WorktreeSetupStageAgent, Status: agentsvc.WorktreeSetupStatusDone},
@@ -253,5 +255,12 @@ func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(tx.WtSetupActionDetails()) {
 		t.Fatalf("expected collapsed done bar with Details toggle")
+	}
+	clickButtonLabel(t, tt, tx.WtSetupActionDetails())
+	if !pv.wtSetupDetailsOpen || !tt.HasText(tx.WtSetupDetailBranch()) || !tt.HasText("/tmp/wt/demo/feat-setup-ui") {
+		t.Fatalf("expected expanded metadata details (texts=%v)", tt.Texts())
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "worktree-setup-done-details.png", tt)
 	}
 }

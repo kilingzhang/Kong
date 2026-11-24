@@ -152,25 +152,51 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 		a.saveWorktreeSettingsChange(next)
 	}
 
-	ui.Column(c.Key("settings-worktrees-root")).FillWidth().Gap(16).Children(func() {
-		// Scope bar: Global defaults + per-project tabs
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.WtSetScopeLabel()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
-			scopeOpts := []struct{ val, label string }{
-				{"", tx.WtSetScopeGlobal()},
+	renderDisclosure := func(key, label string, open *bool, content func()) {
+		btn := ui.ButtonBase(c.Key(key)).FillWidth().Padding(4, 10).Radius(6).Gap(6).
+			AlignItems(ui.Center).Label(label)
+		if btn.Hovered() {
+			btn.Background(surf.RowHover)
+		}
+		btn.Children(func() {
+			glyph := "▸"
+			if *open {
+				glyph = "▾"
 			}
-			for _, proj := range a.agentUserProjects() {
-				scopeOpts = append(scopeOpts, struct{ val, label string }{proj.ID, a.projectDisplayName(tx, proj)})
-			}
-			renderSegPicker("wt-set-scope", scopePID, scopeOpts, func(val string) {
-				a.agent.wtSettingsScopeProjectID = val
-				a.agent.wtLastCleanupReport = nil
-				a.agent.wtSettingsPrefixInited = false
-				a.agent.wtSettingsInstrInited = false
-				a.agent.wtSettingsAfterDaysInited = false
-				a.agent.wtSettingsSettledInited = false
-			})
+			ui.Text(c, glyph).FontSize(11).TextColor(tones.Tertiary).Shrink(0)
+			ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(tones.Secondary).Grow(1).SingleLine()
 		})
+		btn.OnClick(func() { *open = !*open })
+		if *open {
+			ui.Row(c.Key(key + "-body")).FillWidth().Padding(4, 0, 2, 6).Gap(10).Children(func() {
+				ui.Box(c).Width(1).FillHeight().Background(surf.PopoverBorder.Alpha(0.7)).Shrink(0)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(content)
+			})
+		}
+	}
+
+	ui.Column(c.Key("settings-worktrees-root")).FillWidth().Gap(16).Children(func() {
+		// Scope bar: only shown when the user has projects (keeps empty/global setup ultra-clean).
+		userProjs := a.agentUserProjects()
+		if len(userProjs) > 0 {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, tx.WtSetScopeLabel()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
+				scopeOpts := []struct{ val, label string }{
+					{"", tx.WtSetScopeGlobal()},
+				}
+				for _, proj := range userProjs {
+					scopeOpts = append(scopeOpts, struct{ val, label string }{proj.ID, a.projectDisplayName(tx, proj)})
+				}
+				renderSegPicker("wt-set-scope", scopePID, scopeOpts, func(val string) {
+					a.agent.wtSettingsScopeProjectID = val
+					a.agent.wtLastCleanupReport = nil
+					a.agent.wtSettingsPrefixInited = false
+					a.agent.wtSettingsInstrInited = false
+					a.agent.wtSettingsAfterDaysInited = false
+					a.agent.wtSettingsSettledInited = false
+				})
+			})
+		}
 
 		// Effective values for display
 		resolved := a.resolvedWorktreeSettingsForProject(scopePID)
@@ -187,13 +213,12 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 			}
 		}
 
-		// 1. Creation Card
+		// 1. Creation Card (matches T3 Code WorktreesSettings: directory + start-from-remote; submodules & APFS CoW under Advanced)
 		ui.Column(c.Key("wt-set-creation")).FillWidth().Padding(14).Radius(12).Gap(10).
 			Background(card).Border(0.5, surf.PopoverBorder).Children(func() {
 			ui.Text(c, tx.WtSetSectionCreation()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
 
 			if !isProjectScope {
-				// Directory input (initialized once so clearing back to default never snaps back).
 				if !a.agent.wtSettingsDirInited {
 					a.agent.wtSettingsDirDraft = cur.WorktreesDirectory
 					a.agent.wtSettingsDirInited = true
@@ -212,12 +237,6 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 						})
 					})
 				})
-
-				renderToggle("wt-set-fast-cow", tx.WtSetFastCheckoutLabel(), tx.WtSetFastCheckoutDesc(), cur.FastCheckout, func() {
-					next := a.currentWorktreeSettings()
-					next.FastCheckout = !next.FastCheckout
-					a.saveWorktreeSettingsChange(next)
-				})
 			}
 
 			renderToggle("wt-set-start-remote", tx.WtSetStartRemoteLabel(), "", resolved.NewWorktreesStartFromOrigin, func() {
@@ -233,34 +252,44 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 				}
 			})
 
-			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.WtSetSubmodulesLabel()).FontSize(12).TextColor(tones.Secondary)
-				renderSegPicker("wt-set-submod", agentsvc.NormalizeWorktreeSubmodules(resolved.WorktreeSubmodules), []struct{ val, label string }{
-					{agentsvc.WorktreeSubmodulesRecursive, tx.WtSetSubmodulesRecursive()},
-					{agentsvc.WorktreeSubmodulesTopLevel, tx.WtSetSubmodulesTopLevel()},
-					{agentsvc.WorktreeSubmodulesNone, tx.WtSetSubmodulesNone()},
-				}, func(val string) {
-					if isProjectScope {
-						v := val
-						mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) {
-							ov.WorktreeSubmodules = &v
-						})
-					} else {
-						next := a.currentWorktreeSettings()
-						next.WorktreeSubmodules = val
-						a.saveWorktreeSettingsChange(next)
-					}
+			renderDisclosure("wt-set-creation-adv", tx.WtSetAdvanced(), &a.agent.wtSettingsCreationAdvOpen, func() {
+				ui.Column(c).FillWidth().Gap(5).Children(func() {
+					ui.Text(c, tx.WtSetSubmodulesLabel()).FontSize(12).TextColor(tones.Secondary)
+					renderSegPicker("wt-set-submod", agentsvc.NormalizeWorktreeSubmodules(resolved.WorktreeSubmodules), []struct{ val, label string }{
+						{agentsvc.WorktreeSubmodulesRecursive, tx.WtSetSubmodulesRecursive()},
+						{agentsvc.WorktreeSubmodulesTopLevel, tx.WtSetSubmodulesTopLevel()},
+						{agentsvc.WorktreeSubmodulesNone, tx.WtSetSubmodulesNone()},
+					}, func(val string) {
+						if isProjectScope {
+							v := val
+							mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) {
+								ov.WorktreeSubmodules = &v
+							})
+						} else {
+							next := a.currentWorktreeSettings()
+							next.WorktreeSubmodules = val
+							a.saveWorktreeSettingsChange(next)
+						}
+					})
 				})
+				if !isProjectScope {
+					renderToggle("wt-set-fast-cow", tx.WtSetFastCheckoutLabel(), tx.WtSetFastCheckoutDesc(), cur.FastCheckout, func() {
+						next := a.currentWorktreeSettings()
+						next.FastCheckout = !next.FastCheckout
+						a.saveWorktreeSettingsChange(next)
+					})
+				}
 			})
 		})
 
-		// 2. Branches Card
+		// 2. Branches Card (matches T3 Code BranchNamingSettings: prefix only in static mode, instructions only in custom mode)
 		ui.Column(c.Key("wt-set-branches")).FillWidth().Padding(14).Radius(12).Gap(10).
 			Background(card).Border(0.5, surf.PopoverBorder).Children(func() {
 			ui.Text(c, tx.WtSetSectionBranches()).FontSize(13.5).FontWeight(600).TextColor(p.Text)
+			brMode := agentsvc.NormalizeBranchNamingMode(resolved.BranchNamingMode)
 			ui.Column(c).FillWidth().Gap(5).Children(func() {
 				ui.Text(c, tx.WtSetBranchModeLabel()).FontSize(12).TextColor(tones.Secondary)
-				renderSegPicker("wt-set-brmode", agentsvc.NormalizeBranchNamingMode(resolved.BranchNamingMode), []struct{ val, label string }{
+				renderSegPicker("wt-set-brmode", brMode, []struct{ val, label string }{
 					{agentsvc.BranchNamingSemantic, tx.WtSetBranchModeSemantic()},
 					{agentsvc.BranchNamingStatic, tx.WtSetBranchModeStatic()},
 					{agentsvc.BranchNamingCustom, tx.WtSetBranchModeCustom()},
@@ -277,30 +306,32 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 					}
 				})
 			})
-			if !a.agent.wtSettingsPrefixInited {
-				a.agent.wtSettingsPrefixDraft = resolved.BranchNamePrefix
-				a.agent.wtSettingsPrefixInited = true
-			}
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				ui.Text(c, tx.WtSetBranchPrefixLabel()).FontSize(12).TextColor(tones.Secondary)
-				pBox := ui.Row(c).FillWidth().Padding(6, 10).Radius(8).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
-				pBox.Children(func() {
-					in := ui.TextInputBase(c.Key("wt-set-prefix-in"), &a.agent.wtSettingsPrefixDraft).
-						FillWidth().Font(a.monoFontFamily()).FontSize(12.5).TextColor(p.Text).
-						Placeholder("kong/").PlaceholderColor(tones.Tertiary).Label(tx.WtSetBranchPrefixLabel())
-					in.OnSubmit(func() {
-						v := strings.TrimSpace(a.agent.wtSettingsPrefixDraft)
-						if isProjectScope {
-							mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNamePrefix = &v })
-						} else {
-							next := a.currentWorktreeSettings()
-							next.BranchNamePrefix = v
-							a.saveWorktreeSettingsChange(next)
-						}
+			if brMode == agentsvc.BranchNamingStatic {
+				if !a.agent.wtSettingsPrefixInited {
+					a.agent.wtSettingsPrefixDraft = resolved.BranchNamePrefix
+					a.agent.wtSettingsPrefixInited = true
+				}
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Text(c, tx.WtSetBranchPrefixLabel()).FontSize(12).TextColor(tones.Secondary)
+					pBox := ui.Row(c).FillWidth().Padding(6, 10).Radius(8).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+					pBox.Children(func() {
+						in := ui.TextInputBase(c.Key("wt-set-prefix-in"), &a.agent.wtSettingsPrefixDraft).
+							FillWidth().Font(a.monoFontFamily()).FontSize(12.5).TextColor(p.Text).
+							Placeholder("kong/").PlaceholderColor(tones.Tertiary).Label(tx.WtSetBranchPrefixLabel())
+						in.OnSubmit(func() {
+							v := strings.TrimSpace(a.agent.wtSettingsPrefixDraft)
+							if isProjectScope {
+								mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNamePrefix = &v })
+							} else {
+								next := a.currentWorktreeSettings()
+								next.BranchNamePrefix = v
+								a.saveWorktreeSettingsChange(next)
+							}
+						})
 					})
 				})
-			})
-			if agentsvc.NormalizeBranchNamingMode(resolved.BranchNamingMode) == agentsvc.BranchNamingCustom {
+			}
+			if brMode == agentsvc.BranchNamingCustom {
 				if !a.agent.wtSettingsInstrInited {
 					a.agent.wtSettingsInstrDraft = resolved.BranchNameInstructions
 					a.agent.wtSettingsInstrInited = true
@@ -326,7 +357,7 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 			}
 		})
 
-		// 3. Storage Cleanup Card
+		// 3. Storage Cleanup Card (matches T3 Code StorageSettings: 3 primary rules + Advanced disclosure for settled/unchanged/keep-when)
 		ui.Column(c.Key("wt-set-cleanup")).FillWidth().Padding(14).Radius(12).Gap(10).
 			Background(card).Border(0.5, surf.PopoverBorder).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -394,11 +425,7 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 				renderToggle("wt-set-on-merge", tx.WtSetRuleOnMerge(), "", effectiveRules.WorktreeOnMerge, func() {
 					saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeOnMerge = !r.WorktreeOnMerge })
 				})
-				renderToggle("wt-set-unchanged", tx.WtSetRuleUnchanged(), "", effectiveRules.WorktreeUnchanged, func() {
-					saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeUnchanged = !r.WorktreeUnchanged })
-				})
 
-				// Numeric retention windows: worktreeAfterDays & worktreeSettledAfterDays (blank = off)
 				if !a.agent.wtSettingsAfterDaysInited {
 					if effectiveRules.WorktreeAfterDays != nil {
 						a.agent.wtSettingsAfterDaysDraft = strconv.Itoa(*effectiveRules.WorktreeAfterDays)
@@ -407,38 +434,39 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 					}
 					a.agent.wtSettingsAfterDaysInited = true
 				}
-				if !a.agent.wtSettingsSettledInited {
-					if effectiveRules.WorktreeSettledAfterDays != nil {
-						a.agent.wtSettingsSettledDraft = strconv.Itoa(*effectiveRules.WorktreeSettledAfterDays)
-					} else {
-						a.agent.wtSettingsSettledDraft = ""
-					}
-					a.agent.wtSettingsSettledInited = true
-				}
-				ui.Row(c).FillWidth().Gap(10).Children(func() {
-					ui.Column(c).Grow(1).Gap(4).Children(func() {
-						ui.Text(c, tx.WtSetRuleAfterDays()).FontSize(12).TextColor(tones.Secondary)
-						aBox := ui.Row(c).FillWidth().Padding(5, 9).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
-						aBox.Children(func() {
-							in := ui.TextInputBase(c.Key("wt-set-after-days-in"), &a.agent.wtSettingsAfterDaysDraft).
-								FillWidth().Font(a.monoFontFamily()).FontSize(12).TextColor(p.Text).
-								Placeholder("Off").PlaceholderColor(tones.Tertiary).Label(tx.WtSetRuleAfterDays())
-							in.OnSubmit(func() {
-								raw := strings.TrimSpace(a.agent.wtSettingsAfterDaysDraft)
-								if raw == "" {
-									saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeAfterDays = nil })
-									return
-								}
-								if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-									v := n
-									saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeAfterDays = &v })
-								}
-							})
+				ui.Row(c).FillWidth().Padding(4, 10).AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Text(c, tx.WtSetRuleAfterDays()).FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1)
+					aBox := ui.Row(c).Width(84).Padding(5, 9).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+					aBox.Children(func() {
+						in := ui.TextInputBase(c.Key("wt-set-after-days-in"), &a.agent.wtSettingsAfterDaysDraft).
+							FillWidth().Font(a.monoFontFamily()).FontSize(12).TextColor(p.Text).
+							Placeholder("Off").PlaceholderColor(tones.Tertiary).Label(tx.WtSetRuleAfterDays())
+						in.OnSubmit(func() {
+							raw := strings.TrimSpace(a.agent.wtSettingsAfterDaysDraft)
+							if raw == "" {
+								saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeAfterDays = nil })
+								return
+							}
+							if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+								v := n
+								saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeAfterDays = &v })
+							}
 						})
 					})
-					ui.Column(c).Grow(1).Gap(4).Children(func() {
-						ui.Text(c, tx.WtSetRuleSettledAfterDays()).FontSize(12).TextColor(tones.Secondary)
-						sBox := ui.Row(c).FillWidth().Padding(5, 9).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+				})
+
+				renderDisclosure("wt-set-cleanup-adv", tx.WtSetAdvanced(), &a.agent.wtSettingsCleanupAdvOpen, func() {
+					if !a.agent.wtSettingsSettledInited {
+						if effectiveRules.WorktreeSettledAfterDays != nil {
+							a.agent.wtSettingsSettledDraft = strconv.Itoa(*effectiveRules.WorktreeSettledAfterDays)
+						} else {
+							a.agent.wtSettingsSettledDraft = ""
+						}
+						a.agent.wtSettingsSettledInited = true
+					}
+					ui.Row(c).FillWidth().Padding(4, 10).AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.Text(c, tx.WtSetRuleSettledAfterDays()).FontSize(12.5).FontWeight(500).TextColor(p.Text).Grow(1)
+						sBox := ui.Row(c).Width(84).Padding(5, 9).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
 						sBox.Children(func() {
 							in := ui.TextInputBase(c.Key("wt-set-settled-days-in"), &a.agent.wtSettingsSettledDraft).
 								FillWidth().Font(a.monoFontFamily()).FontSize(12).TextColor(p.Text).
@@ -456,16 +484,18 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 							})
 						})
 					})
-				})
-
-				ui.Column(c).FillWidth().Gap(5).Children(func() {
-					ui.Text(c, tx.WtSetKeepWhenLabel()).FontSize(12).TextColor(tones.Secondary)
-					renderSegPicker("wt-set-keep", agentsvc.NormalizeWorktreeKeepWhen(effectiveRules.WorktreeKeepWhen), []struct{ val, label string }{
-						{agentsvc.WorktreeKeepAnyLocalFiles, tx.WtSetKeepAnyLocal()},
-						{agentsvc.WorktreeKeepUncommittedChanges, tx.WtSetKeepUncommitted()},
-						{agentsvc.WorktreeKeepTrackedChanges, tx.WtSetKeepTracked()},
-					}, func(val string) {
-						saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeKeepWhen = val })
+					renderToggle("wt-set-unchanged", tx.WtSetRuleUnchanged(), "", effectiveRules.WorktreeUnchanged, func() {
+						saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeUnchanged = !r.WorktreeUnchanged })
+					})
+					ui.Column(c).FillWidth().Gap(5).Children(func() {
+						ui.Text(c, tx.WtSetKeepWhenLabel()).FontSize(12).TextColor(tones.Secondary)
+						renderSegPicker("wt-set-keep", agentsvc.NormalizeWorktreeKeepWhen(effectiveRules.WorktreeKeepWhen), []struct{ val, label string }{
+							{agentsvc.WorktreeKeepAnyLocalFiles, tx.WtSetKeepAnyLocal()},
+							{agentsvc.WorktreeKeepUncommittedChanges, tx.WtSetKeepUncommitted()},
+							{agentsvc.WorktreeKeepTrackedChanges, tx.WtSetKeepTracked()},
+						}, func(val string) {
+							saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeKeepWhen = val })
+						})
 					})
 				})
 			}
