@@ -69,23 +69,41 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	a.motion = int(motionOff)
 	tx := a.msg()
 
-	// Disabled by default: strip must not render.
+	// Disabled by default: floating side orb must not render.
 	a.prefs.Translation.Enabled = false
 	tt.Frame()
-	if _, ok := tt.Find(tx.ChatTransLabel()); ok {
-		t.Fatalf("expected composer translation strip hidden when plugin disabled, texts=%v", tt.Texts())
+	for _, txt := range tt.Texts() {
+		if strings.HasPrefix(txt, tx.ChatTransLabel()+":") {
+			t.Fatalf("expected floating translation side orb hidden when plugin disabled, texts=%v", tt.Texts())
+		}
 	}
 
-	// Enable plugin: strip renders above composer with On/Off, reading mode, Learn, Settings.
+	// Enable plugin: floating side orb renders cleanly (zero horizontal strip above composer),
+	// and clicking/opening the orb popover reveals reading modes, scope controls, Learn, and Settings.
 	a.prefs.Translation.Enabled = true
 	a.prefs.Translation.ReadingMode = translationModeBilingual
 	tt.Frame()
+	foundOrb := false
+	for _, txt := range tt.Texts() {
+		if strings.HasPrefix(txt, tx.ChatTransLabel()+":") {
+			foundOrb = true
+			break
+		}
+	}
+	if !foundOrb {
+		t.Fatalf("expected floating translation side orb with prefix %q, texts=%v", tx.ChatTransLabel()+":", tt.Texts())
+	}
+	if _, ok := tt.Find(tx.ExtTransModeBilingual()); ok {
+		t.Fatalf("expected no resting horizontal translation strip before orb is opened, texts=%v", tt.Texts())
+	}
+	pv := a.agent.ensurePaneView(blkID)
+	pv.transScopeMenuOpen = true
+	tt.Frame()
 	if _, ok := tt.Find(tx.ExtTransModeBilingual()); !ok {
-		t.Fatalf("expected Bilingual pill in composer strip, texts=%v", tt.Texts())
+		t.Fatalf("expected Bilingual segment in side orb popover, texts=%v", tt.Texts())
 	}
 
 	// Simulate fail-closed input error: draft remains intact and Retry + Send Original render.
-	pv := a.agent.ensurePaneView(blkID)
 	pv.draft = "帮我检查一下超时逻辑"
 	pv.transErr = "connection refused"
 	pv.transFailedDraft = pv.draft
@@ -99,7 +117,11 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	if pv.draft != "帮我检查一下超时逻辑" {
 		t.Fatalf("expected draft preserved on input failure, got %q", pv.draft)
 	}
-	saveTranslationPreviewPNG(t, tt, "01-composer-strip-and-error")
+	saveTranslationPreviewPNG(t, tt, "01-side-orb-popover-and-error")
+	pv.transScopeMenuOpen = false
+	pv.transErr = ""
+	tt.Frame()
+	saveTranslationPreviewPNG(t, tt, "01b-side-orb-resting")
 
 	// Toggle session override off via helper and confirm strip updates.
 	a.setTranslationSessionOverride(sessID, false)

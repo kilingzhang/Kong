@@ -4134,6 +4134,13 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		})
 
 		a.renderAgentComposer(c, t, p, tones, tx, blk, pv, sess, paneW)
+		if pv != nil {
+			orbBottom := float32(16)
+			if !a.viewport.DockedComposer {
+				orbBottom = max(float32(158), pv.composerH+14)
+			}
+			a.renderTranslationSideOrb(c, t, p, tones, tx, blk, pv, a.effectivePaneEngine(blk, pv), orbBottom)
+		}
 	})
 }
 
@@ -4345,11 +4352,12 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 			}
 
 			// Composer Card + Bottom Context Metadata Strip (unified with active chat)
-			a.renderComposerTranslationStrip(c, t, p, tones, tx, blk, pv, a.effectivePaneEngine(blk, pv))
+			a.renderComposerTranslationErrorBar(c, p, tones, tx, blk, pv)
 			a.renderAgentUnifiedComposer(c, t, p, tones, tx, blk, pv, proj, true, effModel, shownEffort, effSandbox, false, true, 0, submitPrompt, nil)
 		})
 
 		ui.Box(c).Grow(goldenInv).MinHeight(8)
+		a.renderTranslationSideOrb(c, t, p, tones, tx, blk, pv, effEngine, 22)
 	})
 }
 
@@ -9158,7 +9166,7 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 			// where the user reads and acts, instead of at the top of a long
 			// transcript that scrolls out of view while the session is active.
 			a.renderRuntimeSetupBanners(c, p, tones, tx, blk, effEngine, sessSID)
-			a.renderComposerTranslationStrip(c, t, p, tones, tx, blk, pv, effEngine)
+			a.renderComposerTranslationErrorBar(c, p, tones, tx, blk, pv)
 			if sessSID == localServerID {
 				if a.serverConnectionLost() {
 					a.renderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())
