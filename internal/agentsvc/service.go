@@ -455,6 +455,14 @@ type Service struct {
 	onScheduledTasksChanged func(ScheduledTaskListResult)
 	webhookBaseURLFn        func() string
 	schedTasks              *scheduledTaskManager
+
+	worktreeSetupTracker    *WorktreeSetupTracker
+	worktreeLaunchMu        sync.Mutex
+	worktreeLaunches        map[string]*worktreeLaunchState
+	worktreeSetupPTY        SetupScriptPTY
+	onWorktreeSetupChanged  func(sessionID string, snap *WorktreeSetupSnapshot)
+	worktreeTurnDispatcher  func(ctx context.Context, sessionID, prompt string, opts TurnOptions) error
+	worktreeBranchGenerator WorktreeBranchTextGenFunc
 }
 
 // New constructs a Service backed by persistent metadata under opts.StateDir.
@@ -581,7 +589,16 @@ func New(opts Options) (*Service, error) {
 		providerSessions:                make(map[string]*managedProviderSession),
 		turnTrackBySess:                 make(map[string]*activeTurnTracking),
 		schedLoopCount:                  make(map[string]int),
+		worktreeLaunches:                make(map[string]*worktreeLaunchState),
 	}
+	svc.worktreeSetupTracker = NewWorktreeSetupTracker(func(sessionID string, snap *WorktreeSetupSnapshot) {
+		svc.worktreeLaunchMu.Lock()
+		cb := svc.onWorktreeSetupChanged
+		svc.worktreeLaunchMu.Unlock()
+		if cb != nil {
+			cb(sessionID, snap)
+		}
+	})
 	svc.schedCtx, svc.schedCancel = context.WithCancel(context.Background())
 	svc.restoreProtectedQueues()
 	for name, drv := range opts.Drivers {

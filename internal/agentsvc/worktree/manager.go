@@ -180,6 +180,40 @@ func (m *Manager) Settings() *SettingsStore {
 	return m.settings
 }
 
+// WorktreeSettingsSnapshot implements agentsvc's settings provider bridge.
+func (m *Manager) WorktreeSettingsSnapshot() agentsvc.WorktreeSettings {
+	if m.settings == nil {
+		return agentsvc.DefaultWorktreeSettings()
+	}
+	return m.settings.Get()
+}
+
+// UpdateWorktreeSettingsSnapshot replaces and persists host-wide WorktreeSettings.
+func (m *Manager) UpdateWorktreeSettingsSnapshot(next agentsvc.WorktreeSettings) (agentsvc.WorktreeSettings, error) {
+	if m.settings == nil {
+		return next, errors.New("settings store unavailable")
+	}
+	return m.settings.Update(func(cur *agentsvc.WorktreeSettings) {
+		*cur = next
+	})
+}
+
+// ResolveWorktreeSettingsForProject resolves effective flat settings for projectID.
+func (m *Manager) ResolveWorktreeSettingsForProject(projectID string) agentsvc.ResolvedWorktreeSettings {
+	if m.settings == nil {
+		def := agentsvc.DefaultWorktreeSettings()
+		return agentsvc.ResolvedWorktreeSettings{
+			FastCheckout:                def.FastCheckout,
+			NewWorktreesStartFromOrigin: def.NewWorktreesStartFromOrigin,
+			WorktreeSubmodules:          def.WorktreeSubmodules,
+			BranchNamingMode:            def.BranchNamingMode,
+			BranchNamePrefix:            def.BranchNamePrefix,
+			Cleanup:                     def.Cleanup,
+		}
+	}
+	return m.settings.ResolveForProject(projectID)
+}
+
 // IsManagedPath reports whether worktreePath is either a tracked lease path or a valid
 // 2-level child under any managed worktree directory.
 func (m *Manager) IsManagedPath(worktreePath string) bool {

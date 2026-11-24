@@ -596,6 +596,8 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	}
 	s.registerResourceProtectionMethods()
 	s.registerTerminalMethods()
+	s.wireWorktreeRuntime()
+	s.registerWorktreeMethods()
 	s.registerHostMethods()
 	s.registerFSMethods()
 	s.registerSSHMethods()

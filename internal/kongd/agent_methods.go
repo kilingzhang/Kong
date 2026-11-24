@@ -30,6 +30,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 	if strings.HasPrefix(method, "agent.scheduled_tasks.") {
 		return s.dispatchScheduledTaskMethod(ctx, method, payload)
 	}
+	if strings.HasPrefix(method, "agent.worktree.") {
+		return s.dispatchWorktreeAgentMethod(ctx, method, payload)
+	}
 
 	switch method {
 	case "codex.status":
@@ -263,9 +266,10 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Engine          string                     `json:"engine"`
 			UserSelection   *agentsvc.ExecutionProfile `json:"user_selection"`
 			Lineage         *agentsvc.SessionLineage   `json:"lineage"`
-			Role            string                     `json:"role"`
-			WorktreeLeaseID string                     `json:"worktree_lease_id"`
-			Attach          bool                       `json:"attach"`
+			Role              string                      `json:"role"`
+			WorktreeLeaseID   string                      `json:"worktree_lease_id"`
+			WorkspaceStrategy *agentsvc.WorkspaceStrategy `json:"workspace_strategy"`
+			Attach            bool                        `json:"attach"`
 			InitialTurn     *struct {
 				Prompt          string                     `json:"prompt"`
 				Engine          string                     `json:"engine"`
@@ -288,7 +292,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
 		}
-		sess, snap, err := s.agent.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		createOpts := agentsvc.CreateSessionOptions{
 			ProjectID:       in.ProjectID,
 			Title:           in.Title,
 			TitleAuto:       in.AutoTitle,
@@ -304,7 +308,60 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Lineage:         in.Lineage,
 			Role:            in.Role,
 			WorktreeLeaseID: in.WorktreeLeaseID,
-		})
+		}
+		if in.WorkspaceStrategy != nil && strings.TrimSpace(in.WorkspaceStrategy.Type) != "" {
+			launchOpts := agentsvc.LaunchSessionWithWorkspaceOptions{
+				Create:   createOpts,
+				Strategy: *in.WorkspaceStrategy,
+			}
+			if in.InitialTurn != nil {
+				launchOpts.InitialPrompt = in.InitialTurn.Prompt
+				launchOpts.InitialTurnOpts = agentsvc.TurnOptions{
+					Engine:          in.InitialTurn.Engine,
+					Model:           in.InitialTurn.Model,
+					ReasoningEffort: in.InitialTurn.ReasoningEffort,
+					RuntimeMode:     strings.TrimSpace(in.InitialTurn.RuntimeMode),
+					ServiceTier:     in.InitialTurn.ServiceTier,
+					ContextWindow:   in.InitialTurn.ContextWindow,
+					AlwaysThinking:  in.InitialTurn.AlwaysThinking,
+					Ultracode:       in.InitialTurn.Ultracode,
+					ProfileOverride: in.InitialTurn.ProfileOverride,
+					Handoff:         in.InitialTurn.Handoff,
+					Attachments:     in.InitialTurn.Attachments,
+					Media:           in.InitialTurn.Media,
+					Skills:          in.InitialTurn.Skills,
+					Mentions:        in.InitialTurn.Mentions,
+				}
+				if extra := strings.TrimSpace(in.InitialTurn.ExtraContext); extra != "" {
+					launchOpts.InitialTurnOpts.AppendContext = append(launchOpts.InitialTurnOpts.AppendContext, extra)
+				}
+			}
+			sess, snap, err := s.agent.LaunchSessionWithWorkspace(ctx, launchOpts)
+			if err != nil {
+				return nil, mapAgentError(err)
+			}
+			attached := false
+			var lastSeq uint64
+			if cc != nil && in.Attach {
+				s.attachAgentSession(cc, sess.ID)
+				attached = true
+				lastSeq = s.agent.SessionLastSeq(sess.ID)
+			}
+			resp := map[string]any{
+				"session":  sess,
+				"index":    snap,
+				"attached": attached,
+				"last_seq": lastSeq,
+			}
+			if setupSnap := s.agent.WorktreeSetupSnapshot(sess.ID); setupSnap != nil {
+				resp["setup_snapshot"] = setupSnap
+			}
+			if in.InitialTurn != nil && in.WorkspaceStrategy.Type != agentsvc.WorkspaceStrategyWorktree {
+				resp["turn_started"] = true
+			}
+			return marshalResp(resp)
+		}
+		sess, snap, err := s.agent.CreateSessionWithOptions(createOpts)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
