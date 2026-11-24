@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Phrase is one reusable English expression extracted from an assistant reply.
@@ -26,6 +27,8 @@ type AnalyzeResult struct {
 
 var (
 	reBoldSpan     = regexp.MustCompile(`\*\*[^\n*]+\*\*|__[^\n_]+__`)
+	reItalicSpan   = regexp.MustCompile(`\*[^\n*]+\*|_[^\n_]+_`)
+	reHeadingLine  = regexp.MustCompile(`(?m)^#{1,6}[ \t]+[^\n]*$`)
 	reMarkdownLink = regexp.MustCompile(`!?\[[^\]\n]*\]\([^\n)]*\)`)
 )
 
@@ -167,6 +170,12 @@ func HighlightExpressions(text string, phrases []Phrase) string {
 	for _, loc := range reBoldSpan.FindAllStringIndex(text, -1) {
 		protected = append(protected, byteSpan{start: loc[0], end: loc[1]})
 	}
+	for _, loc := range reItalicSpan.FindAllStringIndex(text, -1) {
+		protected = append(protected, byteSpan{start: loc[0], end: loc[1]})
+	}
+	for _, loc := range reHeadingLine.FindAllStringIndex(text, -1) {
+		protected = append(protected, byteSpan{start: loc[0], end: loc[1]})
+	}
 	merged := mergeSpans(protected)
 
 	var b strings.Builder
@@ -181,14 +190,31 @@ func HighlightExpressions(text string, phrases []Phrase) string {
 	return b.String()
 }
 
+func matchExprFoldAt(seg string, start int, exprRunes []rune) (int, bool) {
+	pos := start
+	for _, er := range exprRunes {
+		if pos >= len(seg) {
+			return 0, false
+		}
+		sr, sz := utf8.DecodeRuneInString(seg[pos:])
+		if sz == 0 {
+			return 0, false
+		}
+		if sr != er && unicode.ToLower(sr) != unicode.ToLower(er) {
+			return 0, false
+		}
+		pos += sz
+	}
+	return pos - start, true
+}
+
 func highlightProseSegment(seg string, exprs []string) string {
 	if seg == "" {
 		return seg
 	}
-	lowerSeg := strings.ToLower(seg)
-	lowerExprs := make([]string, len(exprs))
+	exprRunes := make([][]rune, len(exprs))
 	for i, e := range exprs {
-		lowerExprs[i] = strings.ToLower(e)
+		exprRunes[i] = []rune(e)
 	}
 
 	var b strings.Builder
@@ -196,21 +222,21 @@ func highlightProseSegment(seg string, exprs []string) string {
 	i := 0
 	for i < len(seg) {
 		matchedLen := 0
-		for _, le := range lowerExprs {
-			if len(le) == 0 || i+len(le) > len(lowerSeg) {
-				continue
+		if prev, ok := lastRuneBefore(seg, i); !ok || !isWordRune(prev) {
+			for _, er := range exprRunes {
+				if len(er) == 0 {
+					continue
+				}
+				ml, ok := matchExprFoldAt(seg, i, er)
+				if !ok {
+					continue
+				}
+				if next, hasNext := firstRuneAt(seg, i+ml); hasNext && isWordRune(next) {
+					continue
+				}
+				matchedLen = ml
+				break
 			}
-			if lowerSeg[i:i+len(le)] != le {
-				continue
-			}
-			if prev, ok := lastRuneBefore(seg, i); ok && isWordRune(prev) {
-				continue
-			}
-			if next, ok := firstRuneAt(seg, i+len(le)); ok && isWordRune(next) {
-				continue
-			}
-			matchedLen = len(le)
-			break
 		}
 		if matchedLen > 0 {
 			b.WriteString("**")
@@ -218,8 +244,12 @@ func highlightProseSegment(seg string, exprs []string) string {
 			b.WriteString("**")
 			i += matchedLen
 		} else {
-			b.WriteByte(seg[i])
-			i++
+			_, sz := utf8.DecodeRuneInString(seg[i:])
+			if sz <= 0 {
+				sz = 1
+			}
+			b.WriteString(seg[i : i+sz])
+			i += sz
 		}
 	}
 	return b.String()

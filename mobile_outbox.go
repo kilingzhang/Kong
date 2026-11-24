@@ -397,7 +397,7 @@ func (a *app) dispatchMobileOutboxEntry(entry mobileOutboxEntry) {
 				if a.agent.outbox.entries[i].ID != entry.ID {
 					continue
 				}
-				if isMobileOutboxRetryableNetErr(err) {
+				if !isTranslationSendError(err) && isMobileOutboxRetryableNetErr(err) {
 					a.agent.outbox.entries[i].State = mobileOutboxStateQueued
 					a.agent.outbox.entries[i].LastError = ""
 				} else {
@@ -441,7 +441,7 @@ func (a *app) dispatchMobileOutboxEntry(entry mobileOutboxEntry) {
 			onResult,
 		)
 	}
-	if !entry.SkipTranslation && a.translationEnabledFor(entry.SessionID, entry.Engine) && translate.ShouldTranslateInput(entry.Prompt) {
+	if !entry.SkipTranslation && a.translationEnabledFor(entry.SessionID, entry.Engine) {
 		run := func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -569,6 +569,24 @@ func (a *app) renderMobileOutboxItems(
 						a.touchHapticLight(c)
 						a.retryMobileOutboxEntry(item.ID)
 					})
+					if !item.SkipTranslation && a.translationEnabledFor(item.SessionID, item.Engine) && translate.ShouldTranslateInput(item.Prompt) {
+						skipBtn := ui.ButtonBase(c.Key("outbox-skip-tr-"+item.ID)).MinHeight(a.touchControlSize(c, 24)).
+							Padding(0, 8).Radius(6).Center().Label(tx.ChatTransSkipAndSend())
+						applyTouchPressScale(c, skipBtn, 0.94, disableMotion)
+						skipBtn.Children(func() {
+							ui.Text(c, tx.ChatTransSkipAndSend()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+						})
+						skipBtn.OnClick(func() {
+							a.touchHapticLight(c)
+							for idx := range a.agent.outbox.entries {
+								if a.agent.outbox.entries[idx].ID == item.ID {
+									a.agent.outbox.entries[idx].SkipTranslation = true
+									break
+								}
+							}
+							a.retryMobileOutboxEntry(item.ID)
+						})
+					}
 				default:
 					ui.Box(c).Size(6, 6).Radius(3).Background(p.Warning).Shrink(0)
 					ui.Text(c, tx.MobileOutboxWaiting()).FontSize(11.5).TextColor(tones.Secondary).SingleLine()

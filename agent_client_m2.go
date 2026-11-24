@@ -227,6 +227,11 @@ func (pv *agentPaneView) resetComposerTransientM2() {
 	pv.wsBranchesErr = ""
 	pv.wsScriptErr = ""
 	pv.reqSubmitting = false
+	pv.transReqSeq++
+	pv.transBusy = false
+	pv.transErr = ""
+	pv.transFailedDraft = ""
+	pv.transFailedSteer = false
 }
 
 func (pv *agentPaneView) clearRequestDraft() {
@@ -2019,6 +2024,8 @@ func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, s
 			IsSteer:   steerNow,
 		}
 		if translate.ShouldTranslateInput(prompt) {
+			pv.transReqSeq++
+			reqSeq := pv.transReqSeq
 			pv.transBusy = true
 			a.invalidateAllWindows()
 			run := func() {
@@ -2026,11 +2033,19 @@ func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, s
 				defer cancel()
 				res, err := a.runChatBeforeSendTranslation(ctx, in)
 				a.postTranslationUIUpdate(func() {
+					liveBlk := a.ensureLayout().Blocks[blockID]
+					if liveBlk == nil || pv.transReqSeq != reqSeq || liveBlk.SessionID != sessionID {
+						return
+					}
 					pv.transBusy = false
 					if err != nil {
 						pv.transErr = err.Error()
 						pv.transFailedDraft = prompt
 						pv.transFailedSteer = steerNow
+						if strings.TrimSpace(pv.draft) == "" {
+							pv.draft = prompt
+							pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: prompt}
+						}
 						a.invalidateAllWindows()
 						return
 					}
@@ -2059,6 +2074,9 @@ func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bo
 		return
 	}
 	pv := a.agent.ensurePaneView(blockID)
+	pv.draft = ""
+	pv.composerExpanded = false
+	pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 	if proj, ok := a.agentPaneProject(blk); ok {
 		pv.mentions = agentMergeTypedFileMentions(prompt, proj.RootPath, pv.mentions)
 	}
@@ -2494,12 +2512,11 @@ func (a *app) agentStartTurnM2InternalWithEngine(sessionID, blockID, prompt, eng
 	if optItem == nil {
 		optItem = a.newOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
 	}
-	if uOv := a.consumePendingUserOverlay(sessionID, blockID, prompt); uOv != nil {
-		if optItem.ExtensionOverlays == nil {
-			optItem.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
-		}
-		optItem.ExtensionOverlays[translationPluginID] = uOv
-		a.persistTranslationOverlayAsync(sessionID, "", "", *uOv)
+	if optItem.ExtensionOverlays != nil && optItem.ExtensionOverlays[translationPluginID] != nil {
+		ov := optItem.ExtensionOverlays[translationPluginID]
+		a.persistTranslationOverlayAsync(sessionID, "", a.userOverlayContentHash(ov, prompt), *ov)
+	} else {
+		a.attachAndPersistPendingUserOverlay(sessionID, blockID, prompt, optItem)
 	}
 	extraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	optID := optItem.uiKey
@@ -2828,6 +2845,9 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 	var prebuiltOpt *agentRenderItem
 	if pv != nil {
 		prebuiltOpt = a.newOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
+		if uOv := a.consumePendingUserOverlay("", blockID, prompt); uOv != nil {
+			prebuiltOpt.ExtensionOverlays = map[string]*agentsvc.TurnItemOverlay{translationPluginID: uOv}
+		}
 		creatingSV := newAgentSessionView()
 		creatingSV.hydrated = true
 		creatingSV.status = "running"
@@ -3033,10 +3053,7 @@ func (a *app) agentSteerTurnWithOptions(blockID, sessionID, prompt, model, effor
 		Mentions:    cloneAgentMentions(cleanMentions),
 		optimistic:  true,
 	}
-	if uOv := a.consumePendingUserOverlay(sessionID, blockID, prompt); uOv != nil {
-		optItem.ExtensionOverlays = map[string]*agentsvc.TurnItemOverlay{translationPluginID: uOv}
-		a.persistTranslationOverlayAsync(sessionID, "", "", *uOv)
-	}
+	a.attachAndPersistPendingUserOverlay(sessionID, blockID, prompt, optItem)
 	steerExtraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	sv.items = append(sv.items, optItem)
 	sv.indexRenderItem(optItem)

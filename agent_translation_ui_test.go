@@ -122,6 +122,12 @@ func TestTranslationUITimelineBilingualChineseEnglishAndExpressions(t *testing.T
 	tx := a.msg()
 
 	sv := a.agent.ensureSessionView(sessID)
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	if cur, ok := a.agentFindSession(sessID); ok {
+		cur.Status = "idle"
+		a.setAgentSessionStatus(sessID, "idle", "")
+	}
 	uItem := &agentRenderItem{
 		ID:        "u-tr-1",
 		uiKey:     "u-tr-1",
@@ -359,5 +365,106 @@ func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {
 	}
 	if pv.scroll.Y > savedY+50 {
 		t.Fatalf("expected TrackScroll not to yank user back to bottom: before=%.1f after=%.1f maxY=%.1f", savedY, pv.scroll.Y, pv.scroll.MaxY)
+	}
+}
+
+func TestTranslationUIComposerSubmitPreservesDraftOnFailClosed(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.BaseURL = "http://127.0.0.1:1/v1" // immediate connection refused
+	a.prefs.Translation.Model = "m1"
+
+	// 1. Running session -> Queue button click preserves draft on fail-closed error.
+	pv := a.agent.ensurePaneView(blkID)
+	pv.draft = "这段运行中草稿在翻译失败时绝不能被清空"
+	tt.Frame()
+	if err := tt.Click(a.msg().AgentQueueButton()); err != nil {
+		t.Fatalf("click Queue button: %v (texts=%v)", err, tt.Texts())
+	}
+	tt.Frame()
+	if pv.transErr == "" {
+		t.Fatal("expected translation error after Queue submit to unreachable gateway")
+	}
+	if pv.draft != "这段运行中草稿在翻译失败时绝不能被清空" {
+		t.Fatalf("expected pv.draft preserved after Queue fail-closed submit, got %q", pv.draft)
+	}
+
+	// 2. Idle session -> Send button click preserves draft on fail-closed error.
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.status = "idle"
+	a.setAgentSessionStatus(sess.ID, "idle", "")
+	pv.transErr = ""
+	pv.draft = "这段空闲草稿在翻译失败时绝不能被清空"
+	tt.Frame()
+	if err := tt.Click(a.msg().AgentSend()); err != nil {
+		t.Fatalf("click Send button: %v (texts=%v)", err, tt.Texts())
+	}
+	tt.Frame()
+	if pv.transErr == "" {
+		t.Fatal("expected translation error after Send submit to unreachable gateway")
+	}
+	if pv.draft != "这段空闲草稿在翻译失败时绝不能被清空" {
+		t.Fatalf("expected pv.draft preserved after Send fail-closed submit, got %q", pv.draft)
+	}
+}
+
+func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, tt, _, sess, _ := newM2AppHarness(t, nil)
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.ReadingMode = translationModeBilingual
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	uCited := &agentRenderItem{
+		ID:        "u-cit-1",
+		uiKey:     "u-cit-1",
+		TurnID:    "t-cit-1",
+		Kind:      "user",
+		Text:      "Check @main.go for the bug",
+		Completed: true,
+		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			translationPluginID: {
+				PluginID:     translationPluginID,
+				Kind:         "user_translation",
+				Status:       "ready",
+				OriginalText: "检查 @main.go 里的缺陷",
+				Translated:   "Check @main.go for the bug",
+			},
+		},
+	}
+	comm := &agentRenderItem{
+		ID:        "c-tr-1",
+		uiKey:     "c-tr-1",
+		TurnID:    "t-cit-1",
+		Kind:      "commentary",
+		Text:      "Let me inspect the entry point first before changing the handler.",
+		Completed: true,
+		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			translationPluginID: {
+				PluginID:    translationPluginID,
+				Kind:        "assistant_translation",
+				Status:      "ready",
+				Translated:  "在修改处理函数之前，我先检查入口文件。",
+				ReadingText: "在修改处理函数之前，我先检查入口文件。",
+			},
+		},
+	}
+	sv.items = []*agentRenderItem{uCited, comm}
+	sv.indexRenderItem(uCited)
+	sv.indexRenderItem(comm)
+	sv.contentSeq++
+	tt.Frame()
+
+	allText := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(allText, "检查") {
+		t.Fatalf("expected user bubble with @main.go citation to display Chinese original, texts=%v", tt.Texts())
+	}
+	if !strings.Contains(allText, "在修改处理函数之前，我先检查入口文件。") {
+		t.Fatalf("expected commentary item to render Chinese translation overlay, texts=%v", tt.Texts())
 	}
 }

@@ -112,6 +112,11 @@ func (a *app) integrationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					})
 			})
 		})
+		// Built-in client-owned plugins (such as Phrase Translate) remain configurable locally on mobile.
+		settingsHeading(c, p, tx.ExtPluginsHeading())
+		settingsCard(c, card, func() {
+			a.renderTranslationSettingsCard(c, p, card)
+		})
 		return
 	}
 	if previewSID != localServerID {

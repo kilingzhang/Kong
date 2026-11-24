@@ -1510,16 +1510,6 @@ func (a *app) prepareAgentBatch1Card(
 			}
 			ui.Column(c.Key("imggen-body-"+itemKey)).Padding(8, rPad, 8, 9).Gap(6).FillWidth().MinWidth(0).Children(func() {
 				if hasThumb {
-					iw, ih := ui.ImageSize(thumb.src)
-					dispW, dispH := fitMediaBoxSize(iw, ih, 288, 160)
-					renderThumbImg := func() {
-						img := ui.Image(c, thumb.src).Radius(5).Fit(ui.Contain)
-						if dispW > 0 && dispH > 0 {
-							img.Width(dispW).MaxWidthPercent(100).MaxHeight(dispH).AspectRatio(iw / ih)
-						} else {
-							img.MaxWidthPercent(100).MaxHeight(160)
-						}
-					}
 					if canOpen {
 						picBtn := ui.ButtonBase(c.Key("imggen-thumb-" + itemKey)).Radius(6).Center().MinWidth(0).
 							Label(tx.FilePreviewOpenSplit()).Tooltip(tx.FilePreviewOpenSplit())
@@ -1528,13 +1518,17 @@ func (a *app) prepareAgentBatch1Card(
 						} else {
 							picBtn.Border(0.5, ct.Sep)
 						}
-						picBtn.Children(renderThumbImg)
+						picBtn.Children(func() {
+							ui.Image(c, thumb.src).Radius(5).MaxWidthPercent(100).MaxHeight(160)
+						})
 						picBtn.OnClick(func() {
 							a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
 							c.Services().Invalidate()
 						})
 					} else {
-						ui.Box(c).Radius(6).Border(0.5, ct.Sep).Center().Children(renderThumbImg)
+						ui.Box(c).Radius(6).Border(0.5, ct.Sep).Center().Children(func() {
+							ui.Image(c, thumb.src).Radius(5).MaxWidthPercent(100).MaxHeight(160)
+						})
 					}
 				} else if canOpen {
 					btn := ui.ButtonBase(c.Key("imggen-open-"+itemKey)).Height(22).Padding(0, 6).Radius(5).

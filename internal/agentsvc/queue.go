@@ -30,7 +30,7 @@ func cloneQueuedTurnSlice(list []QueuedTurn) []QueuedTurn {
 }
 
 func (qt QueuedTurn) toTurnOptions() TurnOptions {
-	return TurnOptions{
+	opts := TurnOptions{
 		Engine:          qt.Engine,
 		Model:           qt.Model,
 		ReasoningEffort: qt.ReasoningEffort,
@@ -43,6 +43,10 @@ func (qt QueuedTurn) toTurnOptions() TurnOptions {
 		ScheduledTaskID: qt.ScheduledTaskID,
 		FreshContext:    qt.FreshContext,
 	}
+	if extra := strings.TrimSpace(qt.ExtraContext); extra != "" {
+		opts.AppendContext = append(opts.AppendContext, extra)
+	}
+	return opts
 }
 
 func (qt QueuedTurn) toStartTurnOptions(sessionID string) StartTurnOptions {
@@ -61,6 +65,7 @@ func (qt QueuedTurn) toStartTurnOptions(sessionID string) StartTurnOptions {
 		Priority:        qt.Priority,
 		ScheduledTaskID: qt.ScheduledTaskID,
 		FreshContext:    qt.FreshContext,
+		ExtraContext:    qt.ExtraContext,
 	}
 }
 
@@ -187,7 +192,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 	hasExistingQueue := len(s.queuedBySession[sessionID]) > 0 || s.drainingBySession[sessionID]
 	if !hasExistingQueue && !s.isSessionBusyForQueue(sessionID, sess) {
 		s.queueMu.Unlock()
-		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, opts.Prompt, TurnOptions{
+		turnOpts := TurnOptions{
 			Engine:          opts.Engine,
 			Model:           opts.Model,
 			ReasoningEffort: opts.ReasoningEffort,
@@ -199,7 +204,11 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 			Mentions:        cleanMentions,
 			ScheduledTaskID: opts.ScheduledTaskID,
 			FreshContext:    opts.FreshContext,
-		})
+		}
+		if extra := strings.TrimSpace(opts.ExtraContext); extra != "" {
+			turnOpts.AppendContext = append(turnOpts.AppendContext, extra)
+		}
+		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, opts.Prompt, turnOpts)
 		if err != nil {
 			return EnqueueTurnResult{}, err
 		}
@@ -227,6 +236,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 		Priority:        opts.Priority,
 		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
 		FreshContext:    opts.FreshContext,
+		ExtraContext:    strings.TrimSpace(opts.ExtraContext),
 	}
 	if qt.Priority {
 		s.queuedBySession[sessionID] = append([]QueuedTurn{qt}, s.queuedBySession[sessionID]...)

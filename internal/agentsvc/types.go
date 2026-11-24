@@ -1627,7 +1627,7 @@ type TurnItem struct {
 	ArtifactCard        *ArtifactCardMeta           `json:"artifact_card,omitempty"`
 	ExtensionEvent      *ExtensionEventMeta         `json:"extension_event,omitempty"`
 	ExtensionOverlays   map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
-	ApprovalOutcome     string              `json:"approvalOutcome,omitempty"`
+	ApprovalOutcome     string                      `json:"approvalOutcome,omitempty"`
 	HandlerAttribution  string              `json:"handlerAttribution,omitempty"`
 	CompactedFromTokens int64               `json:"compacted_from_tokens,omitempty"`
 	CompactedToTokens   int64               `json:"compacted_to_tokens,omitempty"`

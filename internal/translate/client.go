@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -96,19 +97,21 @@ func (c *Client) ListModels(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "kong-translation/1.0")
-	if key := strings.TrimSpace(c.cfg.APIKey); key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
+	keySecret := strings.TrimSpace(c.cfg.APIKey)
+	if keySecret != "" {
+		req.Header.Set("Authorization", "Bearer "+keySecret)
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		c.logFailure("models", "", endpoint, err.Error(), nil)
-		return nil, fmt.Errorf("connect to translation gateway: %w", err)
+		msg := safeDetail(err.Error(), []string{keySecret}, 400)
+		c.logFailure("models", "", endpoint, msg, []string{keySecret})
+		return nil, fmt.Errorf("connect to translation gateway: %s", msg)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := fmt.Sprintf("HTTP %d: %s", resp.StatusCode, safeDetail(string(body), []string{c.cfg.APIKey}, 300))
-		c.logFailure("models", "", endpoint, msg, nil)
+		msg := fmt.Sprintf("HTTP %d: %s", resp.StatusCode, safeDetail(string(body), []string{keySecret}, 300))
+		c.logFailure("models", "", endpoint, msg, []string{keySecret})
 		return nil, errors.New(msg)
 	}
 
@@ -170,7 +173,10 @@ func (c *Client) TestConnection(ctx context.Context) ([]string, string, error) {
 		return nil, "", err
 	}
 	chosen := strings.TrimSpace(c.cfg.Model)
-	if chosen == "" && len(models) > 0 {
+	if chosen == "" {
+		if len(models) == 0 {
+			return models, "", errors.New("gateway /models returned no models; specify a model ID in Settings")
+		}
 		chosen = models[0]
 	}
 	return models, chosen, nil
@@ -340,7 +346,7 @@ func (c *Client) chatJSON(ctx context.Context, op, system, user string, timeout 
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 
-	allSecrets := append([]string{c.cfg.APIKey}, secrets...)
+	allSecrets := append([]string{strings.TrimSpace(c.cfg.APIKey)}, secrets...)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		msg := safeDetail(err.Error(), allSecrets, 400)
@@ -396,7 +402,7 @@ func extractProviderError(body []byte) string {
 	return strings.TrimSpace(string(body))
 }
 
-var reJSONFence = regexp.MustCompile("(?is)^```(?:json)?\\s*\\n([\\s\\S]*?)\\n```$")
+var reJSONFence = regexp.MustCompile("(?is)^```(?:json)?\\s+([\\s\\S]*?)\\s*```$")
 
 func parseJSONObject(content string, dst any) error {
 	raw := strings.TrimSpace(content)
@@ -433,7 +439,11 @@ func safeDetail(raw string, secrets []string, limit int) string {
 		return u.String()
 	})
 	if limit > 0 && len(s) > limit {
-		s = s[:limit] + "…"
+		cut := limit
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut] + "…"
 	}
 	return s
 }

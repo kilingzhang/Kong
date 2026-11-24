@@ -400,6 +400,7 @@ type agentPaneView struct {
 	composerHandle            ui.Handle
 	composerFocusBind         bool
 	transBusy                 bool
+	transReqSeq               uint64
 	transErr                  string
 	transFailedDraft          string
 	transFailedSteer          bool
@@ -1786,6 +1787,7 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		}
 		a.saveComposerSelectionIfChanged(pv)
 		pv.composerSelProject = ""
+		pv.resetComposerTransientM2()
 		pv.clearDraftAll()
 		pv.pinnedBottom = true
 		pv.holdScrollFrames = 0
@@ -3226,14 +3228,13 @@ func (a *app) agentRetryTurnError(blockID, sessionID string) {
 	}
 	if a.agentPaneHasComposerContent(blockID) {
 		pv := a.agent.ensurePaneView(blockID)
-		text := pv.draft
-		if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
-			pv.draft = ""
-			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+		if pv.transBusy {
+			return
 		}
+		text := pv.draft
 		sv.turnError = ""
 		sv.contentSeq++
-		a.agentSubmitPrompt(blockID, text)
+		a.agentSubmitOrSteerMode(blockID, text, false)
 		a.invalidateAllWindows()
 		return
 	}
@@ -4402,6 +4403,16 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 				if ri.HandlerAttribution == "" && prev.HandlerAttribution != "" {
 					ri.HandlerAttribution = prev.HandlerAttribution
 				}
+				if len(prev.ExtensionOverlays) > 0 {
+					if ri.ExtensionOverlays == nil {
+						ri.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, len(prev.ExtensionOverlays))
+					}
+					for k, ov := range prev.ExtensionOverlays {
+						if ov != nil && ri.ExtensionOverlays[k] == nil {
+							ri.ExtensionOverlays[k] = ov.Clone()
+						}
+					}
+				}
 				if ri.Kind == "compaction" {
 					if ri.CompactedFromTokens <= 0 && prev.CompactedFromTokens > 0 {
 						ri.CompactedFromTokens = prev.CompactedFromTokens
@@ -5568,7 +5579,20 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 			if len(ti.Subagents) > 0 {
 				existing.Subagents = cloneAgentSubagents(ti.Subagents)
 			}
+			if len(ti.ExtensionOverlays) > 0 {
+				if existing.ExtensionOverlays == nil {
+					existing.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, len(ti.ExtensionOverlays))
+				}
+				for k, ov := range ti.ExtensionOverlays {
+					if ov != nil {
+						existing.ExtensionOverlays[k] = ov.Clone()
+					}
+				}
+			}
 			applyPendingItemApproval(sv, existing)
+			if (existing.Kind == "assistant" || existing.Kind == "commentary") && existing.Completed {
+				a.observeCompletedTurnItemForTranslation(ev.SessionID, "", sv, existing)
+			}
 			if idx+1 > minInsertIdx {
 				minInsertIdx = idx + 1
 			}
@@ -5682,6 +5706,7 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 			ScheduledTaskID:     ti.ScheduledTaskID,
 			ScheduledTaskTitle:  ti.ScheduledTaskTitle,
 			FreshContext:        ti.FreshContext,
+			ExtensionOverlays:   agentsvc.CloneOverlayMap(ti.ExtensionOverlays),
 		}
 		if ri.Kind == "compaction" && ri.Completed {
 			noteAgentClientCompactionCompleted(sv, ri)
@@ -5689,6 +5714,9 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 		applyPendingItemApproval(sv, ri)
 		sv.items = slices.Insert(sv.items, insIdx, ri)
 		sv.indexRenderItem(ri)
+		if (ri.Kind == "assistant" || ri.Kind == "commentary") && ri.Completed {
+			a.observeCompletedTurnItemForTranslation(ev.SessionID, "", sv, ri)
+		}
 		minInsertIdx = insIdx + 1
 	}
 }
@@ -7695,10 +7723,18 @@ func (a *app) bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(projectID
 					cleanMentions := agentPruneMentions(prompt, mentions)
 					optItem = a.newOptimisticAgentUserItem(prompt, strings.TrimSpace(prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
 				}
+				if optItem.ExtensionOverlays != nil && optItem.ExtensionOverlays[translationPluginID] != nil {
+					ov := optItem.ExtensionOverlays[translationPluginID]
+					a.persistTranslationOverlayAsync(sess.ID, "", a.userOverlayContentHash(ov, prompt), *ov)
+				} else {
+					a.attachAndPersistPendingUserOverlay(sess.ID, blockID, prompt, optItem)
+				}
 				optItem.TurnID = startedTurnID
 				sv.items = append(sv.items, optItem)
 				sv.indexRenderItem(optItem)
 				sv.contentSeq++
+			} else if uOv := a.consumePendingUserOverlay(sess.ID, blockID, prompt); uOv != nil {
+				a.persistTranslationOverlayAsync(sess.ID, "", a.userOverlayContentHash(uOv, prompt), *uOv)
 			}
 			if sv.activeTurnID == "" && (sv.status == "" || sv.status == "running") {
 				sv.activeTurnID = startedTurnID

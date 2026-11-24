@@ -176,10 +176,9 @@ type ExtensionInboxItem struct {
 	DeliveryMode string            `json:"delivery_mode,omitempty"` // "queue" | "steer" | "notify_only"
 	ReceiptToken string            `json:"receipt_token,omitempty"`
 	Artifact     *ArtifactCardMeta `json:"artifact,omitempty"`
-	RawPayload       json.RawMessage   `json:"raw_payload,omitempty"`
-	CreatedAtMs      int64             `json:"created_at_ms"`
-	ConsumedAtMs     *int64            `json:"consumed_at_ms,omitempty"`
-	DeferUntilSubmit bool              `json:"defer_until_submit,omitempty"`
+	RawPayload   json.RawMessage   `json:"raw_payload,omitempty"`
+	CreatedAtMs  int64             `json:"created_at_ms"`
+	ConsumedAtMs *int64            `json:"consumed_at_ms,omitempty"`
 }
 
 // DeliverExtensionEventInput accepts both Kong's canonical extension event fields and

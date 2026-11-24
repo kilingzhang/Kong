@@ -1963,36 +1963,14 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 			}
 
 			if !hideText {
-				if fb, ok := parseKongExtensionEventMessage(trimmedText); ok {
-					badge, heading, summary := formatExtensionFeedbackBubble(fb, tx)
-					fontSize := a.contentFontSize()
-					lineHeight := a.proseLineHeight()
-					if sidebarPreview {
-						previewText := heading
-						if summary != "" {
-							previewText = heading + " · " + strings.Join(strings.Fields(summary), " ")
-						}
-						ui.Text(c, previewText).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text).SingleLine().Ellipsis("…")
-						return
-					}
-					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Box(c).Padding(2, 6).Radius(5).Background(p.Accent.Alpha(0.14)).Shrink(0).Children(func() {
-							ui.Text(c, badge).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
-						})
-						ui.Text(c, heading).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					})
-					if summary != "" {
-						ui.Text(c, summary).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
-					}
-					return
-				}
-				if refs := collectAgentPromptReferences(item.Text); len(refs) > 0 {
-					a.renderAgentUserCitationBody(c, p, tones, tx, location.blockID, itemKey, item.Text, refs, sidebarPreview)
+				displayText := a.userBubbleDisplayText(item)
+				if refs := collectAgentPromptReferences(displayText); len(refs) > 0 {
+					a.renderAgentUserCitationBody(c, p, tones, tx, location.blockID, itemKey, displayText, refs, sidebarPreview)
+					a.renderUserTranslationSubtext(c, tones, tx, item, sidebarPreview)
 					return
 				}
 				fontSize := a.contentFontSize()
 				lineHeight := a.proseLineHeight()
-				displayText := a.userBubbleDisplayText(item)
 				if sv == nil {
 					text := displayText
 					if sidebarPreview {
@@ -2206,12 +2184,10 @@ func (a *app) renderAgentRunningActionCluster(
 	showSendToQueue := hasContent && !pv.creatingSession
 	defaultSteer := a.defaultFollowUpSteer()
 	sendDraftWithMode := func(steerNow bool) {
-		text := pv.draft
-		if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
-			pv.draft = ""
-			pv.composerExpanded = false
-			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+		if pv.transBusy {
+			return
 		}
+		text := pv.draft
 		fireWithMode(text, steerNow)
 	}
 	primaryLabel := tx.AgentQueueButton()

@@ -282,7 +282,8 @@ func (a *app) agentEnqueueTurnWithEngine(
 	a.invalidateAllWindows()
 
 	if uOv := a.consumePendingUserOverlay(sessionID, blockID, prompt); uOv != nil {
-		a.persistTranslationOverlayAsync(sessionID, "", "", *uOv)
+		a.recordQueuedUserOverlay(sessionID, prompt, uOv)
+		a.persistTranslationOverlayAsync(sessionID, "", a.userOverlayContentHash(uOv, prompt), *uOv)
 	}
 	queueExtraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	opts := agentsvc.StartTurnOptions{
@@ -438,6 +439,9 @@ func (a *app) agentInsertDispatchedQueueOptimisticItem(sv *agentSessionView, ses
 		Skills:      cloneAgentSkills(qt.Skills),
 		Mentions:    cloneAgentMentions(qt.Mentions),
 		optimistic:  true,
+	}
+	if uOv := a.lookupQueuedUserOverlay(sessionID, optText); uOv != nil {
+		optItem.ExtensionOverlays = map[string]*agentsvc.TurnItemOverlay{translationPluginID: uOv}
 	}
 	sv.items = append(sv.items, optItem)
 	sv.indexRenderItem(optItem)
@@ -713,6 +717,9 @@ func (a *app) agentSteerQueuedTurn(blockID, sessionID, queueID string) {
 		Skills:      cloneAgentSkills(qt.Skills),
 		Mentions:    cloneAgentMentions(qt.Mentions),
 		optimistic:  true,
+	}
+	if uOv := a.lookupQueuedUserOverlay(sessionID, optText); uOv != nil {
+		optItem.ExtensionOverlays = map[string]*agentsvc.TurnItemOverlay{translationPluginID: uOv}
 	}
 	sv.items = append(sv.items, optItem)
 	sv.indexRenderItem(optItem)
@@ -1106,7 +1113,12 @@ func (a *app) renderAgentQueuedTurnsDeckBody(
 						item := qt
 						rowIdx := idx
 						if compactMobile {
-							preview := strings.Join(strings.Fields(item.Prompt), " ")
+							qOv := a.lookupQueuedUserOverlay(sessionID, item.Prompt)
+							qDisplay := item.Prompt
+							if qOv != nil && qOv.OriginalText != "" && a.prefs.Translation.Enabled && a.prefs.Translation.ReadingMode != translationModeEnglish {
+								qDisplay = qOv.OriginalText
+							}
+							preview := strings.Join(strings.Fields(qDisplay), " ")
 							if preview == "" {
 								preview = a.agentQueuedTurnLabel(tx, item)
 							}
@@ -1337,10 +1349,14 @@ func (a *app) renderAgentQueuedTurnsDeckBody(
 										})
 									}
 									body := ui.Box(c.Key("queued-message-body")).FillWidth().MinWidth(0)
-									a.renderAgentUserMessageBody(c, body, tones, p, tx, nil, a.agentMessageLocation(blk.ID, projectRoot), &agentRenderItem{
+									qItem := &agentRenderItem{
 										uiKey: messageKey, Text: item.Prompt, Attachments: item.Attachments,
 										Media: item.Media, Skills: item.Skills, Mentions: item.Mentions,
-									}, false)
+									}
+									if qOv := a.lookupQueuedUserOverlay(sessionID, item.Prompt); qOv != nil {
+										qItem.ExtensionOverlays = map[string]*agentsvc.TurnItemOverlay{translationPluginID: qOv}
+									}
+									a.renderAgentUserMessageBody(c, body, tones, p, tx, nil, a.agentMessageLocation(blk.ID, projectRoot), qItem, false)
 								})
 							})
 

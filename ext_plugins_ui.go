@@ -201,58 +201,6 @@ func (p *extensionArtifactPreview) sameArtifact(other *extensionArtifactPreview)
 		p.card.Kind == other.card.Kind && p.card.Slug == other.card.Slug
 }
 
-func (a *app) extensionEffectiveLocale() string {
-	if a.settings.editingRemotePrefsID != "" && a.settings.localLocaleOverride != "" {
-		return a.settings.localLocaleOverride
-	}
-	return a.currentLocale()
-}
-
-func (a *app) refreshExtensionPreviewLocales() {
-	locale := a.extensionEffectiveLocale()
-	a.extUI.bridge.SetLocale(locale)
-	localeTag, _, _ := extensionBrowserLocale(locale)
-
-	seen := make(map[*rightPanelSurface]struct{})
-	refresh := func(s *rightPanelSurface) {
-		if s == nil || s.ExtensionPreview == nil {
-			return
-		}
-		if _, dup := seen[s]; dup {
-			return
-		}
-		seen[s] = struct{}{}
-		if s.BrowserURL == "" || s.ExtensionLocale == localeTag {
-			return
-		}
-		targetURL := s.BrowserURL
-		if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
-			if pageURL := strings.TrimSpace(s.BrowserView.Page().URL()); pageURL != "" &&
-				extensionViewOrigin(pageURL) == extensionViewOrigin(s.BrowserURL) {
-				targetURL = pageURL
-			}
-			s.BrowserView.Destroy()
-			s.BrowserView = nil
-		}
-		a.navigateRightPanelBrowser(s, targetURL)
-	}
-
-	refresh(a.extUI.mobilePreview)
-	for _, page := range a.extUI.inlineRyugi.previews {
-		if page != nil {
-			refresh(page.surface)
-		}
-	}
-	for _, rp := range a.rightPanels {
-		if rp == nil {
-			continue
-		}
-		for _, s := range rp.surfaces {
-			refresh(s)
-		}
-	}
-}
-
 func (a *app) releaseExtensionViewOrigin(rawURL string) {
 	origin := extensionViewOrigin(rawURL)
 	if origin == "" {
@@ -401,15 +349,13 @@ func (a *app) loadExtensionArtifactPreview(preview *extensionArtifactPreview, ta
 			}
 			var bridgeURL string
 			if err == nil {
-				a.extUI.bridge.SetLocale(a.extensionEffectiveLocale())
 				bridgeURL, err = a.extUI.bridge.ensureOriginURL(a.serverClientFor, serverID, request, ticketOut)
 			}
 			if tab != nil {
-				wantLocale, _, _ := extensionBrowserLocale(a.extensionEffectiveLocale())
 				if err != nil {
 					tab.BrowserErr = err.Error()
 					tab.ExtensionTicketErr = true
-				} else if resumeLoadedPage && tab.BrowserURL == bridgeURL && tab.ExtensionLocale == wantLocale {
+				} else if resumeLoadedPage && tab.BrowserURL == bridgeURL {
 					tab.ExtensionTicketErr = false
 				} else {
 					a.navigateRightPanelBrowser(tab, bridgeURL)
@@ -862,7 +808,7 @@ func (a *app) renderAgentExtensionEventCard(
 				})
 			}
 		})
-		if body := sanitizeExtensionEventBody(ev.EventType, ev.Body); body != "" {
+		if body := strings.TrimSpace(ev.Body); body != "" {
 			ui.Text(c, body).FontSize(12).TextColor(tones.Secondary)
 		}
 	})

@@ -6126,15 +6126,9 @@
   "extConfirmFullUninstall": "Confirm Full Uninstall",
   "extArtifactCollapsePreview": "Collapse Preview",
   "extArtifactOpenLargerPreview": "Open Larger Preview",
-  "extArtifactResizePreview": "Resize Preview",
   "extArtifactLoadingPreview": "Loading preview…",
   "extArtifactSubmitted": "Submitted",
   "extArtifactSubmittedSummary": "Submitted · {summary}",
-  "extFeedbackDocSubmitted": "Submitted document feedback",
-  "extFeedbackArtboardSubmitted": "Submitted artboard choices",
-  "extFeedbackComment": "Review comment",
-  "extFeedbackSubmitted": "Submitted review feedback",
-  "extFeedbackWithdrawn": "Withdrew review submission",
   "extArtifactKindDocument": "Document",
   "extArtifactKindArtboard": "Artboard",
   "extArtifactOpenPreview": "Open Preview",
@@ -6684,13 +6678,6 @@
   "extTransModelDesc": "Leave empty to automatically pick the first model returned by /models.",
   "extTransModelAutoOption": "Auto (first from /models)",
   "extTransModelAutoResolvedFmt": "Auto ({model})",
-  "@extTransModelAutoResolvedFmt": {
-    "placeholders": {
-      "model": {
-        "type": "String"
-      }
-    }
-  },
   "extTransModelRefresh": "Refresh Models",
   "extTransAPIKeyLabel": "API Key (Keychain)",
   "extTransAPIKeyDesc": "Stored locally in the OS Keychain; never written to preferences.json or synced to remote hosts.",
@@ -6700,13 +6687,6 @@
   "extTransTestConnection": "Test Connection",
   "extTransTesting": "Testing…",
   "extTransTestOKFmt": "Connected ({model})",
-  "@extTransTestOKFmt": {
-    "placeholders": {
-      "model": {
-        "type": "String"
-      }
-    }
-  },
   "extTransAgentsLabel": "Default Enabled Agents",
   "extTransAgentsDesc": "Choose which coding agents enable translation by default; individual sessions can still override.",
   "extTransReadingModeLabel": "Reading Mode",
@@ -6722,62 +6702,20 @@
   "chatTransOff": "Off",
   "chatTransScopeSession": "Session",
   "chatTransScopeFollowAgentFmt": "Follow {agent}",
-  "@chatTransScopeFollowAgentFmt": {
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
   "chatTransScopeEnableSession": "Enable for this session",
   "chatTransScopeDisableSession": "Disable for this session",
   "chatTransScopeResetSessionFmt": "Reset to {agent} default",
-  "@chatTransScopeResetSessionFmt": {
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
   "chatTransScopeToggleAgentOnFmt": "Enable default for {agent}",
-  "@chatTransScopeToggleAgentOnFmt": {
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
   "chatTransScopeToggleAgentOffFmt": "Disable default for {agent}",
-  "@chatTransScopeToggleAgentOffFmt": {
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
   "chatTransLearn": "Learn",
   "chatTransSettings": "Settings",
   "chatTransTranslating": "Translating…",
   "chatTransInputFailedFmt": "Translation failed · {err}",
-  "@chatTransInputFailedFmt": {
-    "placeholders": {
-      "err": {
-        "type": "String"
-      }
-    }
-  },
   "chatTransRetry": "Retry Translation",
   "chatTransSkipAndSend": "Send Original",
   "chatTransTranslationHeading": "Translation",
   "chatTransEnglishPrefix": "EN",
   "chatTransExpressionsFmt": "Expressions · {count}",
-  "@chatTransExpressionsFmt": {
-    "placeholders": {
-      "count": {
-        "type": "String"
-      }
-    }
-  },
   "chatTransActionTranslate": "Translate",
   "extTransReferenceRepo": "GitHub (kilingzhang/phrase)"
 }

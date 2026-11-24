@@ -688,6 +688,12 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 	cleanMedia = s.prepareSessionMediaForSend(sess.ID, cleanMedia)
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 	wirePrompt := orchestratorExecuteSteerDirective(sess, opts.Prompt)
+	if extra := strings.TrimSpace(opts.ExtraContext); extra != "" {
+		if !strings.Contains(extra, "<kong_scheduler_context>") {
+			extra = "<kong_scheduler_context>\n" + extra + "\n</kong_scheduler_context>"
+		}
+		wirePrompt = extra + "\n\n" + wirePrompt
+	}
 	inputs := buildTurnInputs(wirePrompt, cleanMedia, cleanSkills, cleanMentions)
 	clientMsgID := newID("steer")
 

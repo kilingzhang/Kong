@@ -51,6 +51,7 @@ type translationPluginRuntime struct {
 	apiKeyErr          string
 	baseURLDraft       string
 	modelDraft         string
+	draftsTargetID     string
 	draftsInitialized  bool
 	models             []string
 	modelsLoading      bool
@@ -58,14 +59,45 @@ type translationPluginRuntime struct {
 	testBusy           bool
 	testOK             bool
 	testMsg            string
+	autoResolvedBase   string
 	autoResolvedModel  string
 	inFlightItems      map[string]bool // sessionID + "\x00" + itemID
 	pendingUserOverlay map[string]*agentsvc.TurnItemOverlay
-	pendingExtraCtx    map[string]string // blockID or sessionID -> extra_context for the next turn send
+	queuedUserOverlay  map[string]*agentsvc.TurnItemOverlay // sessionID + "\x00" + trimmedPrompt
+	pendingExtraCtx    map[string]string                    // blockID or sessionID -> extra_context for the next turn send
+	highlightCache     map[string]translationHighlightCacheEntry
 	sem                chan struct{}
 	httpClient         *http.Client
 	dispatchMain       func(func())
 	persistOverlayFn   func(ctx context.Context, serverID, sessionID, itemID, contentHash string, ov agentsvc.TurnItemOverlay)
+	lookupOverlayFn    func(ctx context.Context, serverID, contentHash string) (*agentsvc.TurnItemOverlay, bool)
+}
+
+type translationHighlightCacheEntry struct {
+	textLen     int
+	updatedAtMs int64
+	phraseCount int
+	highlighted string
+}
+
+// translationSendError wraps input-translation errors so callers (such as mobile outbox)
+// never misclassify gateway network failures as retryable kongd transport drops.
+type translationSendError struct {
+	err error
+}
+
+func (e translationSendError) Error() string {
+	if e.err == nil {
+		return "translation failed"
+	}
+	return e.err.Error()
+}
+
+func (e translationSendError) Unwrap() error { return e.err }
+
+func isTranslationSendError(err error) bool {
+	var te translationSendError
+	return errors.As(err, &te)
 }
 
 type chatBeforeSendInput struct {
@@ -381,6 +413,7 @@ func (a *app) newTranslateClient(overrideBaseURL, overrideModel string) *transla
 	if base == "" {
 		base = translate.DefaultBaseURL
 	}
+	normBase := strings.TrimRight(base, "/")
 	model := strings.TrimSpace(overrideModel)
 	if model == "" {
 		model = strings.TrimSpace(a.prefs.Translation.Model)
@@ -388,6 +421,9 @@ func (a *app) newTranslateClient(overrideBaseURL, overrideModel string) *transla
 	apiKey := a.ensureTranslationAPIKeyLoadedSync()
 	a.translation.mu.Lock()
 	hc := a.translation.httpClient
+	if model == "" && a.translation.autoResolvedModel != "" && a.translation.autoResolvedBase == normBase {
+		model = a.translation.autoResolvedModel
+	}
 	a.translation.mu.Unlock()
 	return translate.NewClient(translate.Config{
 		BaseURL: base,
@@ -411,7 +447,11 @@ func (a *app) refreshTranslationModelsAsync() {
 	a.translation.mu.Unlock()
 	a.invalidateAllWindows()
 
-	cl := a.newTranslateClient("", "")
+	baseSnap := strings.TrimRight(strings.TrimSpace(a.prefs.Translation.BaseURL), "/")
+	if baseSnap == "" {
+		baseSnap = translate.DefaultBaseURL
+	}
+	cl := a.newTranslateClient(baseSnap, "")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -425,6 +465,7 @@ func (a *app) refreshTranslationModelsAsync() {
 				a.translation.models = models
 				a.translation.modelsErr = ""
 				if len(models) > 0 {
+					a.translation.autoResolvedBase = baseSnap
 					a.translation.autoResolvedModel = models[0]
 				}
 			}
@@ -449,7 +490,22 @@ func (a *app) testTranslationConnectionAsync() {
 	a.translation.mu.Unlock()
 	a.invalidateAllWindows()
 
-	cl := a.newTranslateClient("", "")
+	baseSnap := strings.TrimRight(strings.TrimSpace(a.prefs.Translation.BaseURL), "/")
+	if baseSnap == "" {
+		baseSnap = translate.DefaultBaseURL
+	}
+	// Pass explicit model directly (do not mask empty model with cached autoResolvedModel during TestConnection).
+	explicitModel := strings.TrimSpace(a.prefs.Translation.Model)
+	apiKey := a.ensureTranslationAPIKeyLoadedSync()
+	a.translation.mu.Lock()
+	hc := a.translation.httpClient
+	a.translation.mu.Unlock()
+	cl := translate.NewClient(translate.Config{
+		BaseURL: baseSnap,
+		Model:   explicitModel,
+		APIKey:  apiKey,
+		LogFile: a.translationLogPath(),
+	}, hc)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -464,9 +520,8 @@ func (a *app) testTranslationConnectionAsync() {
 				a.translation.testOK = true
 				if len(models) > 0 {
 					a.translation.models = models
-					if a.translation.autoResolvedModel == "" {
-						a.translation.autoResolvedModel = models[0]
-					}
+					a.translation.autoResolvedBase = baseSnap
+					a.translation.autoResolvedModel = models[0]
 				}
 				if chosen != "" {
 					a.translation.testMsg = chosen
@@ -499,30 +554,37 @@ func (a *app) runChatBeforeSendTranslation(ctx context.Context, in chatBeforeSen
 		}, nil
 	}
 
-	cl := a.newTranslateClient("", "")
+	// Snapshot config before running network calls so UI edits cannot race this goroutine.
+	trCfg := a.prefs.Translation
+	normBase := strings.TrimRight(strings.TrimSpace(trCfg.BaseURL), "/")
+	if normBase == "" {
+		normBase = translate.DefaultBaseURL
+	}
+	cl := a.newTranslateClient(normBase, trCfg.Model)
 	resolvedModel, err := cl.ResolveModel(ctx)
 	if err != nil {
-		return chatBeforeSendResult{}, err
+		return chatBeforeSendResult{}, translationSendError{err: err}
 	}
 	a.translation.mu.Lock()
-	if a.prefs.Translation.Model == "" && resolvedModel != "" {
+	if strings.TrimSpace(trCfg.Model) == "" && resolvedModel != "" {
+		a.translation.autoResolvedBase = normBase
 		a.translation.autoResolvedModel = resolvedModel
 	}
 	a.translation.mu.Unlock()
 
 	sentEN, err := cl.TranslateToEnglish(ctx, in.Prompt)
 	if err != nil {
-		return chatBeforeSendResult{}, err
+		return chatBeforeSendResult{}, translationSendError{err: err}
 	}
 	ov := &agentsvc.TurnItemOverlay{
 		PluginID:     translationPluginID,
 		Kind:         "user_translation",
 		Status:       "ready",
-		SourceLang:   a.prefs.Translation.SourceLang,
-		TargetLang:   a.prefs.Translation.TargetLang,
+		SourceLang:   trCfg.SourceLang,
+		TargetLang:   trCfg.TargetLang,
 		OriginalText: in.Prompt,
 		Translated:   sentEN,
-		ProviderKey:  translate.ProviderKey(a.prefs.Translation.BaseURL, resolvedModel, a.prefs.Translation.LearningEnabled),
+		ProviderKey:  translate.ProviderKey(normBase, resolvedModel, trCfg.LearningEnabled),
 		UpdatedAtMs:  time.Now().UnixMilli(),
 	}
 	return chatBeforeSendResult{
@@ -613,9 +675,95 @@ func (a *app) consumePendingUserOverlay(sessionID, blockID, sentPrompt string) *
 	return nil
 }
 
+func (a *app) userOverlayContentHash(ov *agentsvc.TurnItemOverlay, sentPrompt string) string {
+	provKey := ""
+	if ov != nil {
+		provKey = ov.ProviderKey
+	}
+	base := strings.TrimSpace(sentPrompt)
+	if base == "" && ov != nil {
+		base = strings.TrimSpace(ov.Translated)
+	}
+	return translate.ContentHash(provKey, "zh->en", base)
+}
+
+func (a *app) attachAndPersistPendingUserOverlay(sessionID, blockID, sentPrompt string, item *agentRenderItem) *agentsvc.TurnItemOverlay {
+	uOv := a.consumePendingUserOverlay(sessionID, blockID, sentPrompt)
+	if uOv == nil {
+		return nil
+	}
+	if item != nil {
+		if item.ExtensionOverlays == nil {
+			item.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+		}
+		item.ExtensionOverlays[translationPluginID] = uOv.Clone()
+	}
+	if strings.TrimSpace(sessionID) != "" {
+		a.persistTranslationOverlayAsync(sessionID, "", a.userOverlayContentHash(uOv, sentPrompt), *uOv)
+	}
+	return uOv
+}
+
+func (a *app) recordQueuedUserOverlay(sessionID, sentPrompt string, ov *agentsvc.TurnItemOverlay) {
+	if a == nil || ov == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(sentPrompt) == "" {
+		return
+	}
+	a.translation.mu.Lock()
+	defer a.translation.mu.Unlock()
+	if a.translation.queuedUserOverlay == nil {
+		a.translation.queuedUserOverlay = make(map[string]*agentsvc.TurnItemOverlay)
+	}
+	if len(a.translation.queuedUserOverlay) > 128 {
+		a.translation.queuedUserOverlay = make(map[string]*agentsvc.TurnItemOverlay)
+	}
+	a.translation.queuedUserOverlay[strings.TrimSpace(sessionID)+"\x00"+strings.TrimSpace(sentPrompt)] = ov.Clone()
+}
+
+func (a *app) lookupQueuedUserOverlay(sessionID, sentPrompt string) *agentsvc.TurnItemOverlay {
+	if a == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(sentPrompt) == "" {
+		return nil
+	}
+	a.translation.mu.Lock()
+	defer a.translation.mu.Unlock()
+	if ov := a.translation.queuedUserOverlay[strings.TrimSpace(sessionID)+"\x00"+strings.TrimSpace(sentPrompt)]; ov != nil {
+		return ov.Clone()
+	}
+	return nil
+}
+
+func (a *app) lookupCachedTranslationOverlay(ctx context.Context, sessionID, contentHash string) (*agentsvc.TurnItemOverlay, bool) {
+	if a == nil || strings.TrimSpace(contentHash) == "" {
+		return nil, false
+	}
+	sid, _ := splitServerEntityID(sessionID)
+	a.translation.mu.Lock()
+	customFn := a.translation.lookupOverlayFn
+	a.translation.mu.Unlock()
+	if customFn != nil {
+		return customFn(ctx, sid, contentHash)
+	}
+	if !a.runtimeReady {
+		return nil, false
+	}
+	qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var out kongd.PluginOverlayGetOutput
+	_, _, err := a.callAgentRPCWithGeneration(qCtx, sid, "plugin.overlay.get", kongd.PluginOverlayGetInput{
+		PluginID:    translationPluginID,
+		ContentHash: strings.TrimSpace(contentHash),
+	}, &out)
+	if err != nil || !out.Found || out.Overlay == nil {
+		return nil, false
+	}
+	return out.Overlay.Clone(), true
+}
+
 func (a *app) persistTranslationOverlayAsync(sessionID, itemID, contentHash string, ov agentsvc.TurnItemOverlay) {
 	if a == nil || strings.TrimSpace(sessionID) == "" {
 		return
+	}
+	if strings.TrimSpace(itemID) == "" && strings.TrimSpace(contentHash) == "" {
+		contentHash = a.userOverlayContentHash(&ov, ov.Translated)
 	}
 	sid, rawSessID := splitServerEntityID(sessionID)
 	a.translation.mu.Lock()
@@ -677,8 +825,15 @@ func (a *app) requestItemTranslation(sessionID, engine string, sv *agentSessionV
 	if ri.Kind != "assistant" && ri.Kind != "commentary" {
 		return
 	}
-	learning := a.prefs.Translation.LearningEnabled
-	baseURL := a.prefs.Translation.BaseURL
+	trSnap := a.prefs.Translation
+	learning := trSnap.LearningEnabled
+	baseURL := strings.TrimRight(strings.TrimSpace(trSnap.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = translate.DefaultBaseURL
+	}
+	explicitModel := strings.TrimSpace(trSnap.Model)
+	srcLang := trSnap.SourceLang
+	dstLang := trSnap.TargetLang
 	model := a.effectiveTranslationModel()
 	provKey := translate.ProviderKey(baseURL, model, learning)
 
@@ -712,8 +867,8 @@ func (a *app) requestItemTranslation(sessionID, engine string, sv *agentSessionV
 		PluginID:    translationPluginID,
 		Kind:        "assistant_translation",
 		Status:      "translating",
-		SourceLang:  a.prefs.Translation.TargetLang,
-		TargetLang:  a.prefs.Translation.SourceLang,
+		SourceLang:  dstLang,
+		TargetLang:  srcLang,
 		ProviderKey: provKey,
 		UpdatedAtMs: time.Now().UnixMilli(),
 	}
@@ -722,8 +877,30 @@ func (a *app) requestItemTranslation(sessionID, engine string, sv *agentSessionV
 
 	sourceText := ri.Text
 	itemID := ri.ID
-	cl := a.newTranslateClient("", "")
+	cl := a.newTranslateClient(baseURL, explicitModel)
 	sem := a.translationWorkerSem()
+
+	resolveLiveItem := func() (*agentSessionView, *agentRenderItem) {
+		liveSV := a.agent.sessions[sessionID]
+		if liveSV == nil {
+			liveSV = sv
+		}
+		if liveSV == nil {
+			return nil, nil
+		}
+		if itemID != "" {
+			if found := liveSV.lookupRenderItem("", itemID); found != nil {
+				return liveSV, found
+			}
+		}
+		for i := len(liveSV.items) - 1; i >= 0; i-- {
+			it := liveSV.items[i]
+			if it != nil && (it.Kind == "assistant" || it.Kind == "commentary") && it.Text == sourceText {
+				return liveSV, it
+			}
+		}
+		return liveSV, ri
+	}
 
 	go func() {
 		sem <- struct{}{}
@@ -739,13 +916,42 @@ func (a *app) requestItemTranslation(sessionID, engine string, sv *agentSessionV
 
 		resolvedModel, rErr := cl.ResolveModel(ctx)
 		if rErr != nil {
-			a.finishItemTranslationError(sv, ri, provKey, rErr)
+			a.finishItemTranslationError(resolveLiveItem, provKey, rErr)
 			return
 		}
 		actualProvKey := translate.ProviderKey(baseURL, resolvedModel, learning)
+		contentHash := translate.ContentHash(actualProvKey, "en->zh", sourceText)
+
+		if !force {
+			if cached, ok := a.lookupCachedTranslationOverlay(ctx, sessionID, contentHash); ok && cached != nil && cached.Status == "ready" {
+				ov := *cached.Clone()
+				ov.UpdatedAtMs = time.Now().UnixMilli()
+				a.postTranslationUIUpdate(func() {
+					a.translation.mu.Lock()
+					if explicitModel == "" && resolvedModel != "" {
+						a.translation.autoResolvedBase = baseURL
+						a.translation.autoResolvedModel = resolvedModel
+					}
+					a.translation.mu.Unlock()
+					liveSV, liveRI := resolveLiveItem()
+					if liveSV == nil || liveRI == nil {
+						return
+					}
+					if liveRI.ExtensionOverlays == nil {
+						liveRI.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+					}
+					liveRI.ExtensionOverlays[translationPluginID] = ov.Clone()
+					liveSV.contentSeq++
+					a.invalidateAllWindows()
+				})
+				a.persistTranslationOverlayAsync(sessionID, itemID, contentHash, ov)
+				return
+			}
+		}
+
 		res, err := cl.AnalyzeToChinese(ctx, sourceText, learning)
 		if err != nil {
-			a.finishItemTranslationError(sv, ri, actualProvKey, err)
+			a.finishItemTranslationError(resolveLiveItem, actualProvKey, err)
 			return
 		}
 
@@ -761,42 +967,50 @@ func (a *app) requestItemTranslation(sessionID, engine string, sv *agentSessionV
 			PluginID:    translationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "ready",
-			SourceLang:  a.prefs.Translation.TargetLang,
-			TargetLang:  a.prefs.Translation.SourceLang,
+			SourceLang:  dstLang,
+			TargetLang:  srcLang,
 			Translated:  res.Translation,
 			ReadingText: res.ReadingText,
 			Phrases:     phrases,
 			ProviderKey: actualProvKey,
 			UpdatedAtMs: time.Now().UnixMilli(),
 		}
-		contentHash := translate.ContentHash(actualProvKey, "en->zh", sourceText)
 		a.postTranslationUIUpdate(func() {
 			a.translation.mu.Lock()
-			if a.prefs.Translation.Model == "" && resolvedModel != "" {
+			if explicitModel == "" && resolvedModel != "" {
+				a.translation.autoResolvedBase = baseURL
 				a.translation.autoResolvedModel = resolvedModel
 			}
 			a.translation.mu.Unlock()
-			if ri.ExtensionOverlays == nil {
-				ri.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+			liveSV, liveRI := resolveLiveItem()
+			if liveSV == nil || liveRI == nil {
+				return
 			}
-			ri.ExtensionOverlays[translationPluginID] = ov.Clone()
-			sv.contentSeq++
+			if liveRI.ExtensionOverlays == nil {
+				liveRI.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+			}
+			liveRI.ExtensionOverlays[translationPluginID] = ov.Clone()
+			liveSV.contentSeq++
 			a.invalidateAllWindows()
 		})
 		a.persistTranslationOverlayAsync(sessionID, itemID, contentHash, ov)
 	}()
 }
 
-func (a *app) finishItemTranslationError(sv *agentSessionView, ri *agentRenderItem, provKey string, err error) {
+func (a *app) finishItemTranslationError(resolveLiveItem func() (*agentSessionView, *agentRenderItem), provKey string, err error) {
 	if err == nil {
 		return
 	}
 	errMsg := strings.TrimSpace(err.Error())
 	a.postTranslationUIUpdate(func() {
-		if ri.ExtensionOverlays == nil {
-			ri.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+		liveSV, liveRI := resolveLiveItem()
+		if liveSV == nil || liveRI == nil {
+			return
 		}
-		ri.ExtensionOverlays[translationPluginID] = &agentsvc.TurnItemOverlay{
+		if liveRI.ExtensionOverlays == nil {
+			liveRI.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+		}
+		liveRI.ExtensionOverlays[translationPluginID] = &agentsvc.TurnItemOverlay{
 			PluginID:    translationPluginID,
 			Kind:        "assistant_translation",
 			Status:      "error",
@@ -804,7 +1018,7 @@ func (a *app) finishItemTranslationError(sv *agentSessionView, ri *agentRenderIt
 			ProviderKey: provKey,
 			UpdatedAtMs: time.Now().UnixMilli(),
 		}
-		sv.contentSeq++
+		liveSV.contentSeq++
 		a.invalidateAllWindows()
 	})
 }

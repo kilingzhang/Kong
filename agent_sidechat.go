@@ -238,9 +238,39 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 			startFinished(sess, nil)
 			return
 		}
-		a.agentStartTurnM2Internal(sess.ID, "", prompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions, nil, false, func(err error) {
-			startFinished(sess, err)
-		})
+		startTurn := func(sendPrompt string) {
+			a.agentStartTurnM2Internal(sess.ID, "", sendPrompt, model, effort, sandbox, serviceTier, atts, media, skills, mentions, nil, false, func(err error) {
+				startFinished(sess, err)
+			})
+		}
+		if sess.ID != "" && a.translationEnabledFor(sess.ID, sess.EffectiveEngine()) {
+			in := chatBeforeSendInput{
+				ServerID:  sid,
+				SessionID: sess.ID,
+				Engine:    sess.EffectiveEngine(),
+				Prompt:    prompt,
+			}
+			run := func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				res, err := a.runChatBeforeSendTranslation(ctx, in)
+				a.postTranslationUIUpdate(func() {
+					if err != nil {
+						startFinished(sess, err)
+						return
+					}
+					a.recordPendingUserTranslation(sess.ID, "", res.SentPrompt, res.UserOverlay, res.ExtraContext)
+					startTurn(res.SentPrompt)
+				})
+			}
+			if a.runtimeReady {
+				go run()
+			} else {
+				run()
+			}
+			return
+		}
+		startTurn(prompt)
 	}
 	if a.agentUseLocalFallback(sid) {
 		svc := a.ensureLocalAgentSvc()

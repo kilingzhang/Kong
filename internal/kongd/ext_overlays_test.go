@@ -207,3 +207,46 @@ func newTestOverlayRPCServer(t *testing.T) *Server {
 	s.registerExtensionMethods()
 	return s
 }
+
+func TestOverlayStoreLRUTouchOnReadAndContentHashLookup(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewOverlayStore(filepath.Join(dir, "overlays"), 2)
+	if err != nil {
+		t.Fatalf("NewOverlayStore: %v", err)
+	}
+	defer store.Close()
+
+	_ = store.Put("translation", "sess-1", "item-1", "hash-1", agentsvc.TurnItemOverlay{
+		PluginID: "translation", Kind: "assistant_translation", Status: "ready", Translated: "第一条",
+	})
+	// Advance clock slightly by directly setting older LastUsedMs on hash-1 and newer on hash-2.
+	store.mu.Lock()
+	e1 := store.byPlugin["translation"].Contents["hash-1"]
+	e1.LastUsedMs = 100
+	store.byPlugin["translation"].Contents["hash-1"] = e1
+	store.mu.Unlock()
+
+	_ = store.Put("translation", "sess-1", "item-2", "hash-2", agentsvc.TurnItemOverlay{
+		PluginID: "translation", Kind: "assistant_translation", Status: "ready", Translated: "第二条",
+	})
+	store.mu.Lock()
+	e2 := store.byPlugin["translation"].Contents["hash-2"]
+	e2.LastUsedMs = 200
+	store.byPlugin["translation"].Contents["hash-2"] = e2
+	store.mu.Unlock()
+
+	// Touch hash-1 via HydrateTurnItems so hash-1 becomes MRU and hash-2 becomes LRU.
+	items := []agentsvc.TurnItem{{ID: "item-1", Kind: "assistant", Text: "First"}}
+	store.HydrateTurnItems("sess-1", items)
+
+	// Insert hash-3 -> should evict hash-2 (LRU), keeping hash-1!
+	_ = store.Put("translation", "sess-1", "item-3", "hash-3", agentsvc.TurnItemOverlay{
+		PluginID: "translation", Kind: "assistant_translation", Status: "ready", Translated: "第三条",
+	})
+	if ov, ok := store.LookupByContentHash("translation", "hash-1"); !ok || ov.Translated != "第一条" {
+		t.Fatalf("expected touched hash-1 to survive LRU eviction, ok=%v ov=%+v", ok, ov)
+	}
+	if _, ok := store.LookupByContentHash("translation", "hash-2"); ok {
+		t.Fatal("expected untouched hash-2 to be evicted as LRU")
+	}
+}

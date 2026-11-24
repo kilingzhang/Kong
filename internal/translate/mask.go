@@ -102,11 +102,14 @@ func newMarkerPrefix() string {
 }
 
 func collectProtectedSpans(text string, includePathsAndQuotes bool) []byteSpan {
-	var spans []byteSpan
+	var codeSpans []byteSpan
 	fenced := findFencedCodeBlocks(text)
-	spans = append(spans, fenced...)
-	spans = append(spans, findIndentedCodeBlocks(text, fenced)...)
-	spans = append(spans, findInlineCodeSpans(text, fenced)...)
+	codeSpans = append(codeSpans, fenced...)
+	codeSpans = append(codeSpans, findIndentedCodeBlocks(text, fenced)...)
+	codeSpans = append(codeSpans, findInlineCodeSpans(text, fenced)...)
+	mergedCode := mergeSpans(codeSpans)
+
+	spans := append([]byteSpan(nil), mergedCode...)
 	spans = append(spans, findMarkdownLinkURLSpans(text)...)
 	for _, loc := range reURL.FindAllStringIndex(text, -1) {
 		spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
@@ -119,11 +122,25 @@ func collectProtectedSpans(text string, includePathsAndQuotes bool) []byteSpan {
 				}
 			}
 		}
-		for _, loc := range reQuotedLit.FindAllStringIndex(text, -1) {
-			if HasHan(text[loc[0]:loc[1]]) {
-				spans = append(spans, byteSpan{start: loc[0], end: loc[1]})
+		// Match quoted Chinese literals strictly within prose gaps outside fenced/indented/inline code spans,
+		// so an unmatched quote inside a code span can never absorb prose across code boundaries.
+		cursor := 0
+		scanQuotes := func(segStart, segEnd int) {
+			if segEnd <= segStart {
+				return
+			}
+			seg := text[segStart:segEnd]
+			for _, loc := range reQuotedLit.FindAllStringIndex(seg, -1) {
+				if HasHan(seg[loc[0]:loc[1]]) {
+					spans = append(spans, byteSpan{start: segStart + loc[0], end: segStart + loc[1]})
+				}
 			}
 		}
+		for _, cs := range mergedCode {
+			scanQuotes(cursor, cs.start)
+			cursor = cs.end
+		}
+		scanQuotes(cursor, len(text))
 	}
 	return spans
 }

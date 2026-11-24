@@ -607,6 +607,9 @@ func (s *Session) composePromptMessage(req agentsvc.ProviderTurnRequest) string 
 	}
 	for _, extra := range req.AppendContext {
 		if t := strings.TrimSpace(extra); t != "" {
+			if !strings.Contains(t, "<kong_scheduler_context>") {
+				t = "<kong_scheduler_context>\n" + t + "\n</kong_scheduler_context>"
+			}
 			parts = append(parts, t)
 		}
 	}

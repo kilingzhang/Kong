@@ -793,8 +793,14 @@ func buildRemotePrompt(req agentsvc.ProviderTurnRequest) string {
 	}
 	for _, extra := range req.AppendContext {
 		if trimmed := strings.TrimSpace(extra); trimmed != "" {
-			buf.WriteString(trimmed)
-			buf.WriteString("\n\n")
+			if !strings.Contains(trimmed, "<kong_scheduler_context>") {
+				buf.WriteString("<kong_scheduler_context>\n")
+				buf.WriteString(trimmed)
+				buf.WriteString("\n</kong_scheduler_context>\n\n")
+			} else {
+				buf.WriteString(trimmed)
+				buf.WriteString("\n\n")
+			}
 		}
 	}
 	buf.WriteString(req.Prompt)

@@ -265,6 +265,9 @@ func renderItemToTurnItem(ri *agentRenderItem) agentsvc.TurnItem {
 		ee := *ri.ExtensionEvent
 		it.ExtensionEvent = &ee
 	}
+	if len(ri.ExtensionOverlays) > 0 {
+		it.ExtensionOverlays = agentsvc.CloneOverlayMap(ri.ExtensionOverlays)
+	}
 	return it
 }
 

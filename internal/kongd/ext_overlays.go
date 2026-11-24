@@ -41,6 +41,18 @@ type PluginOverlayPutOutput struct {
 	Overlay   agentsvc.TurnItemOverlay `json:"overlay"`
 }
 
+// PluginOverlayGetInput is the RPC payload for `plugin.overlay.get`.
+type PluginOverlayGetInput struct {
+	PluginID    string `json:"plugin_id"`
+	ContentHash string `json:"content_hash"`
+}
+
+// PluginOverlayGetOutput returns a cached content-hash overlay if present.
+type PluginOverlayGetOutput struct {
+	Found   bool                      `json:"found"`
+	Overlay *agentsvc.TurnItemOverlay `json:"overlay,omitempty"`
+}
+
 type overlayContentEntry struct {
 	Overlay    agentsvc.TurnItemOverlay `json:"overlay"`
 	LastUsedMs int64                    `json:"last_used_ms"`
@@ -60,7 +72,18 @@ type OverlayStore struct {
 	dir        string
 	maxEntries int
 	mu         sync.RWMutex
+	ioMu       sync.Mutex
 	byPlugin   map[string]*pluginOverlayDiskState
+}
+
+// Close ensures any in-flight atomic disk write has completed.
+func (s *OverlayStore) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.ioMu.Lock()
+	s.ioMu.Unlock()
+	return nil
 }
 
 // NewOverlayStore initializes an OverlayStore rooted at dir and loads any existing plugin files.
@@ -145,7 +168,6 @@ func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov a
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	ps := s.byPlugin[pid]
 	if ps == nil {
@@ -175,7 +197,12 @@ func (s *OverlayStore) Put(pluginID, sessionID, itemID, contentHash string, ov a
 	}
 	ps.UpdatedAtMs = nowMs
 	s.evictLocked(ps)
-	return s.persistLocked(pid, ps)
+	raw, err := s.marshalTrimmedLocked(ps)
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.writePluginFile(pid, raw)
 }
 
 func (s *OverlayStore) evictLocked(ps *pluginOverlayDiskState) {
@@ -221,10 +248,10 @@ func (s *OverlayStore) evictLocked(ps *pluginOverlayDiskState) {
 	}
 }
 
-func (s *OverlayStore) persistLocked(pid string, ps *pluginOverlayDiskState) error {
+func (s *OverlayStore) marshalTrimmedLocked(ps *pluginOverlayDiskState) ([]byte, error) {
 	raw, err := json.Marshal(ps)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Soft-cap file size by trimming oldest content entries if needed.
 	for len(raw) > defaultOverlayMaxBytes && len(ps.Contents) > 1 {
@@ -234,15 +261,47 @@ func (s *OverlayStore) persistLocked(pid string, ps *pluginOverlayDiskState) err
 		s.maxEntries = oldMax
 		raw, err = json.Marshal(ps)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return append(raw, '\n'), nil
+}
+
+func (s *OverlayStore) writePluginFile(pid string, raw []byte) error {
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
 	path := filepath.Join(s.dir, pid+".json")
-	return atomicWriteFile(path, append(raw, '\n'), 0600)
+	return atomicWriteFile(path, raw, 0600)
+}
+
+// LookupByContentHash looks up a cached overlay across sessions by (pluginID, contentHash)
+// and updates its LRU LastUsedMs timestamp on hit.
+func (s *OverlayStore) LookupByContentHash(pluginID, contentHash string) (agentsvc.TurnItemOverlay, bool) {
+	if s == nil {
+		return agentsvc.TurnItemOverlay{}, false
+	}
+	pid := strings.TrimSpace(pluginID)
+	hk := strings.TrimSpace(contentHash)
+	if pid == "" || hk == "" {
+		return agentsvc.TurnItemOverlay{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ps := s.byPlugin[pid]
+	if ps == nil {
+		return agentsvc.TurnItemOverlay{}, false
+	}
+	ent, ok := ps.Contents[hk]
+	if !ok {
+		return agentsvc.TurnItemOverlay{}, false
+	}
+	ent.LastUsedMs = time.Now().UnixMilli()
+	ps.Contents[hk] = ent
+	return *ent.Overlay.Clone(), true
 }
 
 // HydrateTurnItems attaches stored display overlays onto TurnItems in place without
-// mutating item text or native provider history.
+// mutating item text or native provider history, updating LRU timestamps on hits.
 func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentsvc.TurnItem) {
 	if s == nil || len(items) == 0 {
 		return
@@ -251,12 +310,17 @@ func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentsvc.TurnI
 	if sid == "" {
 		return
 	}
+	type touchedKey struct {
+		pid  string
+		hash string
+	}
+	var touched []touchedKey
+
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 	if len(s.byPlugin) == 0 {
+		s.mu.RUnlock()
 		return
 	}
-
 	for pid, ps := range s.byPlugin {
 		sessMap := ps.Sessions[sid]
 		userTextMap := ps.UserTexts[sid]
@@ -283,7 +347,23 @@ func (s *OverlayStore) HydrateTurnItems(sessionID string, items []agentsvc.TurnI
 				it.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
 			}
 			it.ExtensionOverlays[pid] = ent.Overlay.Clone()
+			touched = append(touched, touchedKey{pid: pid, hash: hashKey})
 		}
+	}
+	s.mu.RUnlock()
+
+	if len(touched) > 0 {
+		nowMs := time.Now().UnixMilli()
+		s.mu.Lock()
+		for _, tk := range touched {
+			if ps := s.byPlugin[tk.pid]; ps != nil {
+				if ent, ok := ps.Contents[tk.hash]; ok && nowMs > ent.LastUsedMs {
+					ent.LastUsedMs = nowMs
+					ps.Contents[tk.hash] = ent
+				}
+			}
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -307,10 +387,13 @@ func (s *OverlayStore) CopySession(fromSessionID, toSessionID string) error {
 	if from == "" || to == "" || from == to {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	type pendingWrite struct {
+		pid string
+		raw []byte
+	}
+	var writes []pendingWrite
 	var firstErr error
+	s.mu.Lock()
 	for pid, ps := range s.byPlugin {
 		changed := false
 		if src := ps.Sessions[from]; len(src) > 0 {
@@ -331,9 +414,19 @@ func (s *OverlayStore) CopySession(fromSessionID, toSessionID string) error {
 		}
 		if changed {
 			ps.UpdatedAtMs = time.Now().UnixMilli()
-			if err := s.persistLocked(pid, ps); err != nil && firstErr == nil {
-				firstErr = err
+			if raw, err := s.marshalTrimmedLocked(ps); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				writes = append(writes, pendingWrite{pid: pid, raw: raw})
 			}
+		}
+	}
+	s.mu.Unlock()
+	for _, w := range writes {
+		if err := s.writePluginFile(w.pid, w.raw); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
 	return firstErr
@@ -348,10 +441,13 @@ func (s *OverlayStore) DeleteSession(sessionID string) error {
 	if sid == "" {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	type pendingWrite struct {
+		pid string
+		raw []byte
+	}
+	var writes []pendingWrite
 	var firstErr error
+	s.mu.Lock()
 	for pid, ps := range s.byPlugin {
 		changed := false
 		if _, ok := ps.Sessions[sid]; ok {
@@ -364,9 +460,19 @@ func (s *OverlayStore) DeleteSession(sessionID string) error {
 		}
 		if changed {
 			ps.UpdatedAtMs = time.Now().UnixMilli()
-			if err := s.persistLocked(pid, ps); err != nil && firstErr == nil {
-				firstErr = err
+			if raw, err := s.marshalTrimmedLocked(ps); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				writes = append(writes, pendingWrite{pid: pid, raw: raw})
 			}
+		}
+	}
+	s.mu.Unlock()
+	for _, w := range writes {
+		if err := s.writePluginFile(w.pid, w.raw); err != nil && firstErr == nil {
+			firstErr = err
 		}
 	}
 	return firstErr

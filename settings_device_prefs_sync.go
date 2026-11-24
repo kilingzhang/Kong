@@ -28,8 +28,8 @@ func normalizeAllPreferences(p *Preferences) {
 	p.Usage.normalize()
 	p.Developer.normalize()
 	p.RemoteDesktop.normalize()
-	p.Archive.normalize()
 	p.Translation.normalize()
+	p.Archive.normalize()
 }
 
 // mergeSharedPreferences overlays cross-device syncable preference fields from

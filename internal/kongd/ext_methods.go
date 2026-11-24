@@ -344,11 +344,22 @@ func (s *Server) registerExtensionMethods() {
 		if s.overlays == nil {
 			return nil, NewAPIError(ErrCodeNotSupported, 501, "overlay store unavailable")
 		}
-		if err := s.overlays.Put(pid, in.SessionID, in.ItemID, in.ContentHash, in.Overlay); err != nil {
+		sid := strings.TrimSpace(in.SessionID)
+		if s.agent != nil && sid != "" {
+			if _, _, ok := s.agent.FindSession(sid); !ok {
+				return PluginOverlayPutOutput{
+					Stored:    false,
+					PluginID:  pid,
+					SessionID: sid,
+					ItemID:    strings.TrimSpace(in.ItemID),
+				}, nil
+			}
+		}
+		if err := s.overlays.Put(pid, sid, in.ItemID, in.ContentHash, in.Overlay); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
 		s.emitAgentSessionEvent(agentsvc.SessionEvent{
-			SessionID: strings.TrimSpace(in.SessionID),
+			SessionID: sid,
 			ItemID:    strings.TrimSpace(in.ItemID),
 			Type:      agentsvc.SessionEventExtensionOverlay,
 			Overlay:   in.Overlay.Clone(),
@@ -356,9 +367,30 @@ func (s *Server) registerExtensionMethods() {
 		return PluginOverlayPutOutput{
 			Stored:    true,
 			PluginID:  pid,
-			SessionID: strings.TrimSpace(in.SessionID),
+			SessionID: sid,
 			ItemID:    strings.TrimSpace(in.ItemID),
 			Overlay:   in.Overlay,
+		}, nil
+	})
+
+	s.RegisterMethod("plugin.overlay.get", "Look up a cached plugin overlay by content hash across sessions", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+		if !canManageExtensions(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Reading plugin overlays requires an owner or paired client session.")
+		}
+		var in PluginOverlayGetInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if s.overlays == nil {
+			return PluginOverlayGetOutput{Found: false}, nil
+		}
+		ov, ok := s.overlays.LookupByContentHash(in.PluginID, in.ContentHash)
+		if !ok {
+			return PluginOverlayGetOutput{Found: false}, nil
+		}
+		return PluginOverlayGetOutput{
+			Found:   true,
+			Overlay: ov.Clone(),
 		}, nil
 	})
 }

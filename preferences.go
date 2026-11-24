@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -109,13 +110,15 @@ func (p *TranslationPluginPreferences) normalize() {
 		p.AgentOverrides = clean
 	}
 	if len(p.SessionOverrides) > 256 {
-		// Cap session override map size to keep preferences.json lean.
+		// Cap session override map size deterministically to keep preferences.json lean.
+		keys := make([]string, 0, len(p.SessionOverrides))
+		for k := range p.SessionOverrides {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
 		clean := make(map[string]bool, 256)
-		for k, v := range p.SessionOverrides {
-			if len(clean) >= 256 {
-				break
-			}
-			clean[k] = v
+		for _, k := range keys[len(keys)-256:] {
+			clean[k] = p.SessionOverrides[k]
 		}
 		p.SessionOverrides = clean
 	}

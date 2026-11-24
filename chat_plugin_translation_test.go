@@ -284,3 +284,209 @@ func TestTranslationPluginObserveReplySkipsThoughtAndPersistsOverlay(t *testing.
 		t.Fatalf("expected overlay event merge, got %+v", asst.ExtensionOverlays["translation"])
 	}
 }
+
+func TestTranslationAutoModelCachedAcrossCalls(t *testing.T) {
+	var modelsHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			modelsHits++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": "cached-model-1"}},
+			})
+		case "/v1/chat/completions":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": `{"text":"Hello world"}`}},
+				},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	a := &app{prefs: defaultPreferences()}
+	a.agent.sessions = make(map[string]*agentSessionView)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.BaseURL = srv.URL + "/v1"
+	a.prefs.Translation.Model = ""
+	a.translation.httpClient = srv.Client()
+
+	for i := 0; i < 2; i++ {
+		if _, err := a.runChatBeforeSendTranslation(context.Background(), chatBeforeSendInput{
+			SessionID: "sess-cache",
+			Engine:    agentsvc.EngineClaude,
+			Prompt:    "你好世界",
+		}); err != nil {
+			t.Fatalf("call %d failed: %v", i, err)
+		}
+	}
+	if modelsHits != 1 {
+		t.Fatalf("expected /models to be fetched once and cached, got %d hits", modelsHits)
+	}
+}
+
+func TestTranslationUserOverlayPersistsNonEmptyHashAndSurvivesHydrateAndCache(t *testing.T) {
+	a := &app{prefs: defaultPreferences()}
+	a.agent.sessions = make(map[string]*agentSessionView)
+	a.prefs.Translation.Enabled = true
+
+	var gotHash string
+	done := make(chan struct{}, 1)
+	a.translation.persistOverlayFn = func(_ context.Context, _ string, _, _, contentHash string, _ agentsvc.TurnItemOverlay) {
+		gotHash = contentHash
+		select {
+		case done <- struct{}{}:
+		default:
+		}
+	}
+
+	uOv := &agentsvc.TurnItemOverlay{
+		PluginID:     translationPluginID,
+		Kind:         "user_translation",
+		Status:       "ready",
+		OriginalText: "检查构建脚本",
+		Translated:   "Check the build script",
+		ProviderKey:  "pk-1",
+	}
+	a.recordPendingUserTranslation("sess-u1", "blk-1", "Check the build script", uOv, "")
+
+	// Simulate optimistic user item creation + persistence helper.
+	a.attachAndPersistPendingUserOverlay("sess-u1", "blk-1", "Check the build script", &agentRenderItem{
+		ID: "opt-1", Kind: "user", Text: "Check the build script", optimistic: true,
+	})
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for persistOverlayFn")
+	}
+	if strings.TrimSpace(gotHash) == "" {
+		t.Fatal("expected non-empty contentHash when persisting user_translation overlay without itemID")
+	}
+
+	// Verify renderItemToTurnItem preserves ExtensionOverlays for client disk cache.
+	ri := &agentRenderItem{
+		ID:   "u-1",
+		Kind: "user",
+		Text: "Check the build script",
+		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			translationPluginID: uOv.Clone(),
+		},
+	}
+	ti := renderItemToTurnItem(ri)
+	if ti.ExtensionOverlays == nil || ti.ExtensionOverlays[translationPluginID] == nil || ti.ExtensionOverlays[translationPluginID].OriginalText != "检查构建脚本" {
+		t.Fatalf("expected renderItemToTurnItem to preserve ExtensionOverlays, got %+v", ti.ExtensionOverlays)
+	}
+
+	// Verify reconcileAgentTurnCompletedItems preserves existing ExtensionOverlays when incoming item lacks them.
+	sv := a.agent.ensureSessionView("sess-u1")
+	sv.items = []*agentRenderItem{ri}
+	sv.indexRenderItem(ri)
+	a.reconcileAgentTurnCompletedItems(sv, agentsvc.SessionEvent{
+		SessionID: "sess-u1",
+		TurnID:    "t-1",
+		Type:      "turn_completed",
+		Status:    "completed",
+		TurnItems: []agentsvc.TurnItem{
+			{ID: "u-1", Kind: "user", Text: "Check the build script", Status: "completed"},
+			{
+				ID: "a-1", Kind: "assistant", Text: "Checked.", Status: "completed",
+				ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+					translationPluginID: {PluginID: translationPluginID, Kind: "assistant_translation", Status: "ready", Translated: "已检查。"},
+				},
+			},
+		},
+	})
+	if ri.ExtensionOverlays == nil || ri.ExtensionOverlays[translationPluginID] == nil {
+		t.Fatal("expected existing ExtensionOverlays to survive reconcileAgentTurnCompletedItems")
+	}
+	a1 := sv.lookupRenderItem("", "a-1")
+	if a1 == nil || a1.ExtensionOverlays == nil || a1.ExtensionOverlays[translationPluginID] == nil || a1.ExtensionOverlays[translationPluginID].Translated != "已检查。" {
+		t.Fatalf("expected new TurnItem ExtensionOverlays to be copied on reconcile, got %+v", a1)
+	}
+}
+
+func TestTranslationBeforeSendSessionSwitchDiscardsStaleCompletion(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		http.Error(w, "gateway failed", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	_, a, _, _, sessA, blkID := newM2AppHarness(t, nil)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.BaseURL = srv.URL + "/v1"
+	a.prefs.Translation.Model = "m1"
+	a.translation.httpClient = srv.Client()
+	a.runtimeReady = true
+
+	doneCh := make(chan struct{}, 1)
+	a.translation.dispatchMain = func(fn func()) {
+		fn()
+		select {
+		case doneCh <- struct{}{}:
+		default:
+		}
+	}
+
+	blk := a.ensureLayout().Blocks[blkID]
+	pv := a.agent.ensurePaneView(blkID)
+	pv.draft = "会话A的中文消息"
+	a.agentSubmitOrSteerMode(blkID, pv.draft, false)
+	if !pv.transBusy {
+		t.Fatal("expected transBusy=true while async translation is in flight")
+	}
+
+	// Switch pane to Session B before translation completes.
+	a.switchBlockSessionWithDraftProject(blk, "sess-B-other", "")
+	if pv.transBusy {
+		t.Fatal("expected switchBlockSessionWithDraftProject to clear transBusy")
+	}
+
+	close(release)
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for stale translation callback")
+	}
+	if pv.transErr != "" || pv.transFailedDraft != "" {
+		t.Fatalf("expected stale session A failure to be discarded after switch to session B, err=%q draft=%q", pv.transErr, pv.transFailedDraft)
+	}
+	_ = sessA
+}
+
+func TestTranslationMobileOutboxEnglishExtraContextAndFailClosed(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := &app{prefs: defaultPreferences()}
+	a.agent.sessions = make(map[string]*agentSessionView)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.BaseURL = "http://127.0.0.1:1/v1"
+	a.prefs.Translation.Model = "m1"
+
+	// 1. English prompt still produces ExtraContext (EnglishReplyGuidance) without hitting gateway.
+	res, err := a.runChatBeforeSendTranslation(context.Background(), chatBeforeSendInput{
+		SessionID: "sess-mob-1",
+		Engine:    agentsvc.EngineClaude,
+		Prompt:    "Please check the logs",
+	})
+	if err != nil {
+		t.Fatalf("expected English prompt to pass through without error, got %v", err)
+	}
+	if !strings.Contains(res.ExtraContext, "Use English") {
+		t.Fatalf("expected EnglishReplyGuidance ExtraContext for English prompt, got %q", res.ExtraContext)
+	}
+
+	// 2. Chinese prompt against unreachable gateway returns translationSendError (NOT retryable net err).
+	_, trErr := a.runChatBeforeSendTranslation(context.Background(), chatBeforeSendInput{
+		SessionID: "sess-mob-1",
+		Engine:    agentsvc.EngineClaude,
+		Prompt:    "帮我检查日志",
+	})
+	if trErr == nil {
+		t.Fatal("expected translation error on unreachable gateway")
+	}
+	if !isTranslationSendError(trErr) {
+		t.Fatalf("expected translationSendError wrapper so mobile outbox marks Failed, got %T (%v)", trErr, trErr)
+	}
+}

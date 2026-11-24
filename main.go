@@ -376,7 +376,6 @@ func (a *app) refreshLocalizedChrome() {
 			a.themes.editor.SetTitle(m.ThemesWindowTitle())
 		}
 	}
-	a.refreshExtensionPreviewLocales()
 	a.invalidateAllWindows()
 	if a.themes.editor != nil && !a.themes.editor.IsDestroyed() {
 		a.themes.editor.Invalidate()

@@ -8226,21 +8226,31 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, t *ui.Theme, p uiPalette, 
 		body := ""
 		if len(g.items) > 0 && g.items[0] != nil {
 			first = g.items[0]
-			body = strings.TrimSpace(first.Text)
+			body = strings.TrimSpace(a.assistantDisplayTextForRender(first))
 		}
 		if body == "" && (first == nil || !first.DetailTruncated) {
 			return
 		}
 		sessID := ""
+		engine := ""
 		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
 			sessID = blk.SessionID
+			engine = a.effectivePaneEngine(blk, pv)
 		}
-		ui.Column(c.Key("timeline-text-"+g.key)).FillWidth().MinWidth(0).Padding(3, 6, 3, 2).Gap(4).Children(func() {
+		commCol := ui.Column(c.Key("timeline-text-"+g.key)).FillWidth().MinWidth(0).Padding(3, 6, 3, 2).Gap(4)
+		commHovered := commCol.Hovered() || usesTouchControls(c)
+		commCol.Children(func() {
 			if body != "" {
 				workbench.RenderMarkdown(c, body, mdOpts, false)
 			}
 			if first != nil && first.DetailTruncated {
 				a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, first, "commentary-pull-"+g.key)
+			}
+			if first != nil {
+				a.renderAssistantTranslationOverlay(c, t, p, tones, tx, pv, blockID, sv, first, mdOpts)
+				if commHovered {
+					a.renderHoverTranslateActionButton(c, tones, p, tx, sessID, engine, sv, first, disableMotion)
+				}
 			}
 		})
 		return
@@ -8984,8 +8994,10 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, t *ui.Theme, p uiPalette, 
 				)
 
 				sessID := ""
+				engine := ""
 				if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
 					sessID = blk.SessionID
+					engine = a.effectivePaneEngine(blk, pv)
 				}
 				if sessID != "" && agentTurnCanFork(sv, item) {
 					forkKey := agentPendingOpKey(agentPendingFork, sessID)
@@ -9018,6 +9030,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, t *ui.Theme, p uiPalette, 
 						})
 					}
 				}
+				a.renderHoverTranslateActionButton(c, tones, p, tx, sessID, engine, sv, item, disableMotion)
 			})
 
 			if endMs := agentTurnEndMsFor(sv, item); endMs > 0 {
@@ -9995,11 +10008,10 @@ func (a *app) renderAgentUnifiedComposer(
 							a.agentResumeSession(blk.ID, continuePrompt)
 							return
 						}
-						text := pv.draft
-						if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
-							pv.draft = ""
-							pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+						if pv.transBusy {
+							return
 						}
+						text := pv.draft
 						fireSend(text)
 					})
 				}
@@ -10298,7 +10310,7 @@ func (a *app) renderAgentUnifiedComposer(
 								}
 								text := k.Text()
 								hasContent := strings.TrimSpace(text) != "" || len(pv.media) > 0 || len(pv.attachments) > 0 || len(pv.selectedSkills) > 0 || len(pv.mentions) > 0
-								if pv.creatingSession {
+								if pv.creatingSession || pv.transBusy {
 									return true
 								}
 								_, sideChat := parseAgentSideChatCommand(text)
@@ -10311,10 +10323,6 @@ func (a *app) renderAgentUnifiedComposer(
 									}
 									return true
 								}
-								if !sideChat {
-									k.SetText("")
-									pv.draft = ""
-								}
 								if running && !isDraft {
 									fireAlternate(text)
 								} else {
@@ -10325,16 +10333,12 @@ func (a *app) renderAgentUnifiedComposer(
 							if agentComposerSubmitKey(k, touchTargets) {
 								text := k.Text()
 								hasContent := strings.TrimSpace(text) != "" || len(pv.media) > 0 || len(pv.attachments) > 0 || len(pv.selectedSkills) > 0 || len(pv.mentions) > 0
-								if !hasContent || pv.creatingSession {
+								if !hasContent || pv.creatingSession || pv.transBusy {
 									return true
 								}
 								_, sideChat := parseAgentSideChatCommand(text)
 								if composerSendBlockReason != "" && !sideChat {
 									return true
-								}
-								if !sideChat {
-									k.SetText("")
-									pv.draft = ""
 								}
 								fireSend(text)
 								return true

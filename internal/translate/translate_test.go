@@ -284,3 +284,59 @@ func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestHighlightExpressionsUnicodeCaseExpansionNoPanic(t *testing.T) {
+	// U+0130 'İ' (2 bytes) lowercases to "i\u0307" (3 bytes); indexing seg with lowerSeg offsets panics.
+	got := HighlightExpressions("İ ab", []Phrase{{Expression: "ab", Meaning: "test", Example: "ab"}})
+	if got != "İ **ab**" {
+		t.Fatalf("expected 'İ **ab**', got %q", got)
+	}
+	got2 := HighlightExpressions("İstanbul: Take a look at İSTANBUL.", []Phrase{{Expression: "take a look", Meaning: "看一看", Example: "Take a look."}})
+	want2 := "İstanbul: **Take a look** at İSTANBUL."
+	if got2 != want2 {
+		t.Fatalf("mismatch:\ngot:  %q\nwant: %q", got2, want2)
+	}
+}
+
+func TestMaskProtectedQuotedLiteralDoesNotCrossCodeSpan(t *testing.T) {
+	src := "请看 `x = \"a` 中文解释 \"` 后再修改"
+	m := MaskProtected(src)
+	if !strings.Contains(m.Text, "中文解释") {
+		t.Fatalf("expected Chinese prose outside inline code span to remain translatable, got masked %q", m.Text)
+	}
+	restored, err := m.Restore(m.Text)
+	if err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if restored != src {
+		t.Fatalf("Restore mismatch: got %q want %q", restored, src)
+	}
+}
+
+func TestTestConnectionFailsOnEmptyModelsWhenAuto(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
+	}))
+	defer srv.Close()
+
+	cl := NewClient(Config{BaseURL: srv.URL + "/v1", Model: ""}, srv.Client())
+	if _, _, err := cl.TestConnection(context.Background()); err == nil {
+		t.Fatal("expected TestConnection to fail when auto-model mode receives empty /models list")
+	}
+}
+
+func TestParseJSONObjectSingleLineFenceAndUTF8SafeDetail(t *testing.T) {
+	var out struct {
+		Text string `json:"text"`
+	}
+	if err := parseJSONObject("```json {\"text\":\"hello\"}```", &out); err != nil {
+		t.Fatalf("expected single-line JSON fence to parse, got %v", err)
+	}
+	if out.Text != "hello" {
+		t.Fatalf("expected hello, got %q", out.Text)
+	}
+	trunc := safeDetail("你好世界这是一个很长的中文错误消息", nil, 5)
+	if strings.ContainsRune(trunc, '\uFFFD') {
+		t.Fatalf("safeDetail produced invalid UTF-8: %q", trunc)
+	}
+}
