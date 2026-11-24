@@ -226,10 +226,11 @@ func TestComposerBottomContextStripCompact(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing project selector button %q, texts=%v", proj.Name, tt.Texts())
 	}
-	branchBtn, ok := tt.AccessByRole(ui.RoleButton, "develop")
+	wtModeLabel := a.msg().WtModeLocal()
+	branchBtn, ok := tt.AccessByRole(ui.RoleButton, wtModeLabel)
 	if !ok {
 		branch, isRepo := a.agentGitBranchForProject(proj)
-		t.Fatalf("missing branch button %q, proj=%+v branch=%q isRepo=%v cache=%+v texts=%v", "develop", proj, branch, isRepo, a.agent.gitBranchCache, tt.Texts())
+		t.Fatalf("missing workspace mode button %q, proj=%+v branch=%q isRepo=%v cache=%+v texts=%v", wtModeLabel, proj, branch, isRepo, a.agent.gitBranchCache, tt.Texts())
 	}
 	dotR, ok := tt.Find("·")
 	if !ok {

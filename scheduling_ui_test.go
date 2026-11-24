@@ -186,17 +186,28 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	sv.status = "idle"
 	pv := a.agent.ensurePaneView(blkID)
 
-	// 1. Slash command autocomplete includes /goal, /orchestrator, /orc, /swarm.
+	// 1. Slash command autocomplete includes /goal, /orchestrator (searchable via "orc"), /swarm.
 	tx := a.msg()
 	items := a.buildAgentComposerPopupItems(a.ensureLayout().Blocks[blkID], pv, agentsvc.Project{}, false, "gpt-5.4", "medium", tx, agentComposerTrigger{kind: "/", query: ""})
 	seenSlash := map[agentSlashCmdID]bool{}
 	for _, it := range items {
 		seenSlash[it.slashID] = true
 	}
-	for _, want := range []agentSlashCmdID{agentSlashGoal, agentSlashOrchestrator, agentSlashOrc, agentSlashSwarm} {
+	for _, want := range []agentSlashCmdID{agentSlashGoal, agentSlashOrchestrator, agentSlashSwarm} {
 		if !seenSlash[want] {
 			t.Fatalf("expected slash command %q in autocomplete", want)
 		}
+	}
+	orcItems := a.buildAgentComposerPopupItems(a.ensureLayout().Blocks[blkID], pv, agentsvc.Project{}, false, "gpt-5.4", "medium", tx, agentComposerTrigger{kind: "/", query: "orc"})
+	foundOrc := false
+	for _, it := range orcItems {
+		if it.slashID == agentSlashOrchestrator {
+			foundOrc = true
+			break
+		}
+	}
+	if !foundOrc {
+		t.Fatalf("expected /orc query to match /orchestrator in autocomplete, got %+v", orcItems)
 	}
 
 	// 2. Verify Orchestration lives inside the shared composer Model·Effort picker (no standalone capsule).

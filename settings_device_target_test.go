@@ -506,8 +506,11 @@ func TestMobileSettingsAllowsIntegrationsForConnectedMac(t *testing.T) {
 		a.renderInWindowSettings(c, p)
 	}, 393, 852)
 	tt.Frame()
-	if !tt.HasText("This Device") || !tt.HasText("Integrations") {
-		t.Fatalf("missing mobile top device switcher or Integrations in %v", tt.Texts())
+	if !tt.HasText("Integrations") {
+		t.Fatalf("missing Integrations in %v", tt.Texts())
+	}
+	if tt.HasText("This Device") {
+		t.Fatalf("expected single-device top switcher to stay hidden when no remote Mac is paired, got %v", tt.Texts())
 	}
 	click(t, tt, "Integrations")
 	tt.Frame()

@@ -505,6 +505,7 @@ func TestCodexBinarySettingsLifecycleLocalizationAndScroll(t *testing.T) {
 	a.motion = int(motionOff)
 	a.preferencesChanged()
 	drain()
+	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
 	if tt.FramePending() {

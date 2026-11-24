@@ -126,7 +126,10 @@ func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
 		theme, palette, _ := a.applyTheme(c)
 		tones := a.agentChatTones(theme, palette)
 		a.renderAgentUnifiedComposer(c, theme, palette, tones, tx, blk, pv, agentsvc.Project{}, false, "", "", "", false, true, 0,
-			func(text string) { submissions = append(submissions, text) }, nil)
+			func(text string) {
+				submissions = append(submissions, text)
+				pv.draft = ""
+			}, nil)
 	}, 390, 350, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
 	})

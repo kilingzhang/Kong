@@ -3386,11 +3386,11 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if !tt.HasText(a.msg().AgentEmptySessionReady()) || tt.HasText("or switch or add project") {
 		t.Fatal("expected clean New Session hero title without legacy project switcher subtitle")
 	}
-	if _, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || !tt.HasText("feat/hero-ui") || !tt.HasText("Full access") {
-		t.Fatal("expected Kong-Repo bottom project selector, feat/hero-ui branch badge, and Full access selector")
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || !tt.HasText(a.msg().WtModeLocal()) || !tt.HasText("Full access") {
+		t.Fatal("expected Kong-Repo bottom project selector, Current checkout workspace selector, and Full access selector")
 	}
 
-	// 2b. Narrow split (900x600): metadata wraps cleanly without ellipsizing branch or project name,
+	// 2b. Narrow split (900x600): metadata wraps cleanly without ellipsizing workspace or project name,
 	// and switching one unbound split pane preserves the other unbound pane's project.
 	origBlkID := a.ensureLayout().activeWindow().FocusedBlockID
 	tt.SetSize(900, 600)
@@ -3404,8 +3404,8 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	if len(splitLeafIDs) != 2 {
 		t.Fatalf("expected 2 leaf blocks after split, got %v", splitLeafIDs)
 	}
-	if brInfo, ok := tt.AccessByRole(ui.RoleButton, "feat/hero-ui"); !ok || brInfo.Bounds.W < 60 {
-		t.Fatalf("expected wrapped split branch group width >= 60 (no ellipsis), ok=%v bounds=%+v", ok, brInfo.Bounds)
+	if brInfo, ok := tt.AccessByRole(ui.RoleButton, a.msg().WtModeLocal()); !ok || brInfo.Bounds.W < 60 {
+		t.Fatalf("expected wrapped split workspace button width >= 60 (no ellipsis), ok=%v bounds=%+v", ok, brInfo.Bounds)
 	}
 	if projInfo, ok := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !ok || projInfo.Bounds.W < 85 {
 		t.Fatalf("expected wrapped split Kong-Repo popup selector width >= 85, ok=%v bounds=%+v", ok, projInfo.Bounds)
@@ -3467,7 +3467,7 @@ func TestAgentNewSessionHeroLayoutGitBranchSandboxAndAutoCreate(t *testing.T) {
 	tt.ClickAt(plainTrigger.Bounds.X+plainTrigger.Bounds.W/2, plainTrigger.Bounds.Y+plainTrigger.Bounds.H/2)
 	tt.Frame()
 	chooseOption("Kong-Repo")
-	if _, hasKR := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !hasKR || pv.draft != "keep my draft" || !tt.HasText("feat/hero-ui") {
+	if _, hasKR := tt.AccessByRole(ui.RolePopUpButton, "Kong-Repo"); !hasKR || pv.draft != "keep my draft" || !tt.HasText(a.msg().WtModeLocal()) {
 		t.Fatal("expected project switch to preserve draft and restore Kong-Repo selector & git metadata")
 	}
 
@@ -5221,9 +5221,9 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 			if projPill, ok := tt.AccessByRole(ui.RolePopUpButton, proj.Name); !ok || math.Abs(float64(projPill.Bounds.H-26)) > 0.5 {
 				st.Fatalf("bottom project pill expected ok=true H==26, got ok=%v bounds=%+v", ok, projPill.Bounds)
 			}
-			brInfo, ok := tt.AccessByRole(ui.RoleButton, "main")
+			brInfo, ok := tt.AccessByRole(ui.RoleButton, m.WtModeLocal())
 			if !ok || math.Abs(float64(brInfo.Bounds.H-26)) > 0.5 {
-				st.Fatalf("branch pill expected ok=true H==26, got ok=%v bounds=%+v", ok, brInfo.Bounds)
+				st.Fatalf("workspace mode pill expected ok=true H==26, got ok=%v bounds=%+v", ok, brInfo.Bounds)
 			}
 			assertExactAll(st, m.AgentSandboxFullAccess(), 0, 26)
 			assertExactAll(st, m.AgentModelDefault()+" · "+m.AgentEffortMedium(), 0, 26)
@@ -5250,8 +5250,8 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 			assertExactAll(st, m.LayoutClosePane(), 24, 24)
 
 			click(st, tt, m.FilePreviewFind())
-			assertExactAll(st, "↑", 24, 24)
-			assertExactAll(st, "↓", 24, 24)
+			assertExactAll(st, m.FilePreviewFindPrev(), 24, 24)
+			assertExactAll(st, m.FilePreviewFindNext(), 24, 24)
 
 			// Close only the split preview pane (top-right pane header Close button has highest X and lowest Y).
 			var paneClose *ui.AccessInfo

@@ -476,8 +476,8 @@ func TestCreationSessionBannerStatesAndBilingualMigration(t *testing.T) {
 	// Verify serverChanged updates header CTA label.
 	a.creation.status.PendingServerChanged = true
 	tt.Frame()
-	if !tt.HasText("Restart Daemon & Load (~2s)") {
-		t.Fatal("expected Restart Daemon & Load (~2s) CTA when PendingServerChanged is true")
+	if !tt.HasText("Restart Kong Server & Load (~2s)") {
+		t.Fatal("expected Restart Kong Server & Load (~2s) CTA when PendingServerChanged is true")
 	}
 
 	// Live switch to zh-Hans verifies full bilingual catalog across header & open popover.

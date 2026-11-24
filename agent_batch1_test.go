@@ -730,6 +730,11 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
+	if _, ok := tt.Find(tx.AgentRollbackConfirmAction()); ok {
+		slashConfirmR := requireButtonByAccessOrText(t, tt, tx.AgentRollbackConfirmAction())
+		tt.ClickAt(slashConfirmR.X+slashConfirmR.W/2, slashConfirmR.Y+slashConfirmR.H/2)
+		tt.Frame()
+	}
 	mu.Lock()
 	revs = append([]protocol.ThreadRevertParams(nil), revertCalls...)
 	mu.Unlock()

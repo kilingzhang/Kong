@@ -326,37 +326,11 @@ func TestAgentM2MultimodalAttachDetailAndPreview(t *testing.T) {
 		}
 	}
 
-	// Cycle detail on sample.png (chip 0): auto -> low -> high -> original -> auto.
-	steps := []struct {
-		wantDetail string
-		wantLabel  string
-	}{
-		{agentsvc.ImageDetailLow, tx.AgentImageDetailLow()},
-		{agentsvc.ImageDetailHigh, tx.AgentImageDetailHigh()},
-		{agentsvc.ImageDetailOriginal, tx.AgentImageDetailOriginal()},
-		{agentsvc.ImageDetailAuto, tx.AgentImageDetailAuto()},
-	}
-	curLabel := tx.AgentImageDetailAuto()
 	if pv.media[0].Detail != agentsvc.ImageDetailAuto {
 		t.Fatalf("expected initial image detail auto, got %q", pv.media[0].Detail)
 	}
-	for idx, st := range steps {
-		btns := accessButtonsByName(tt, curLabel)
-		if len(btns) == 0 {
-			t.Fatalf("step %d: missing chip-detail button %q", idx, curLabel)
-		}
-		// Pick the first detail button (belongs to sample.png at index 0).
-		r := btns[0].Bounds
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-		tt.Frame()
-		if pv.media[0].Detail != st.wantDetail {
-			t.Fatalf("step %d: pv.media[0].Detail = %q, want %q", idx, pv.media[0].Detail, st.wantDetail)
-		}
-		nextBtns := accessButtonsByName(tt, st.wantLabel)
-		if len(nextBtns) == 0 {
-			t.Fatalf("step %d: expected visible badge text %q after cycle", idx, st.wantLabel)
-		}
-		curLabel = st.wantLabel
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentImageEdit()+" sample.png"); !ok {
+		t.Fatalf("expected edit button %q on attached PNG chip", tx.AgentImageEdit()+" sample.png")
 	}
 
 	// Open .png chip -> the image shows over the chat, decoded, not in the split pane.
@@ -1158,8 +1132,8 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		a.setLanguage("zh-Hans")
 		tt.Frame()
 		txZh := a.msg()
-		if !tt.HasText(txZh.AgentImageDetailHigh()) || !tt.HasText(txZh.AgentModalitySwitchModel()) {
-			t.Fatalf("expected zh-Hans chip detail %q & switch button %q after live switch, texts=%v", txZh.AgentImageDetailHigh(), txZh.AgentModalitySwitchModel(), tt.Texts())
+		if !tt.HasText(txZh.AgentModalitySwitchModel()) {
+			t.Fatalf("expected zh-Hans switch button %q after live switch, texts=%v", txZh.AgentModalitySwitchModel(), tt.Texts())
 		}
 		if _, hasPlayZh := tt.AccessByRole(ui.RoleButton, txZh.AgentAudioPlay()); !hasPlayZh {
 			t.Fatalf("expected zh-Hans chip play label %q immediately after live switch", txZh.AgentAudioPlay())
@@ -1168,8 +1142,8 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 		a.setLanguage("en")
 		tt.Frame()
 		txEn := a.msg()
-		if !tt.HasText(txEn.AgentImageDetailHigh()) || !tt.HasText(txEn.AgentModalitySwitchModel()) {
-			t.Fatalf("expected en chip detail & switch button after live switch back, texts=%v", tt.Texts())
+		if !tt.HasText(txEn.AgentModalitySwitchModel()) {
+			t.Fatalf("expected en switch button after live switch back, texts=%v", tt.Texts())
 		}
 	}
 
@@ -1281,8 +1255,8 @@ func TestAgentM2MultimodalRenderMatrixAndMotionOff(t *testing.T) {
 
 		winRect := ui.Rect{X: 0, Y: 0, W: 720, H: 480}
 		txZh := a.msg()
-		if !tt.HasText(txZh.AgentImageDetailOriginal()) || !tt.HasText(txZh.AgentModalitySwitchModel()) {
-			t.Fatalf("expected narrow zh-Hans detail & switch labels rendered, texts=%v", tt.Texts())
+		if !tt.HasText(txZh.AgentModalitySwitchModel()) {
+			t.Fatalf("expected narrow zh-Hans switch label rendered, texts=%v", tt.Texts())
 		}
 
 		var composerControls []ui.AccessInfo
