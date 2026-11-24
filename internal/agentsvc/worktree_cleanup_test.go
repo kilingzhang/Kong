@@ -7,9 +7,36 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
+
+type testArchiveCleanupMgr struct {
+	*fakeLaunchWorktreeMgr
+	cfg WorktreeSettings
+}
+
+func (m *testArchiveCleanupMgr) WorktreeSettingsSnapshot() WorktreeSettings { return m.cfg }
+func (m *testArchiveCleanupMgr) UpdateWorktreeSettingsSnapshot(next WorktreeSettings) (WorktreeSettings, error) {
+	m.cfg = next
+	return m.cfg, nil
+}
+func (m *testArchiveCleanupMgr) ResolveWorktreeSettingsForProject(string) ResolvedWorktreeSettings {
+	return ResolvedWorktreeSettings{
+		WorktreesDirectory:          m.cfg.WorktreesDirectory,
+		FastCheckout:                m.cfg.FastCheckout,
+		NewWorktreesStartFromOrigin: m.cfg.NewWorktreesStartFromOrigin,
+		WorktreeSubmodules:          m.cfg.WorktreeSubmodules,
+		BranchNamingMode:            m.cfg.BranchNamingMode,
+		BranchNamePrefix:            m.cfg.BranchNamePrefix,
+		BranchNameInstructions:      m.cfg.BranchNameInstructions,
+		Cleanup:                     m.cfg.Cleanup,
+	}
+}
+func (m *testArchiveCleanupMgr) IsManagedWorktreePath(p string) bool {
+	return m.cfg.WorktreesDirectory != "" && strings.HasPrefix(filepath.Clean(p), filepath.Clean(m.cfg.WorktreesDirectory)+string(filepath.Separator))
+}
 
 func initTempRepoForCleanup(t *testing.T) string {
 	t.Helper()
@@ -181,5 +208,75 @@ func TestAutoArchivePreservesLastSettledAtAndArchiveNeverDeletesWorktree(t *test
 	}
 	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
 		t.Fatalf("expected worktree directory removed after settled_after_days cleanup")
+	}
+}
+
+func TestWorktreeOnArchiveCleanupRespectsSettingAndDirtyProtection(t *testing.T) {
+	ctx := context.Background()
+	stateDir := t.TempDir()
+	repo := initTempRepoForCleanup(t)
+
+	mgr := &testArchiveCleanupMgr{
+		fakeLaunchWorktreeMgr: newFakeLaunchWorktreeMgr(),
+		cfg:                   DefaultWorktreeSettings(),
+	}
+	svc, err := New(Options{StateDir: stateDir, Worktrees: mgr})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer svc.Close()
+
+	// Enable WorktreeOnDelete (archive/delete auto-cleanup)
+	cfg := DefaultWorktreeSettings()
+	cfg.WorktreesDirectory = filepath.Join(stateDir, "worktrees")
+	cfg.Cleanup.WorktreeOnDelete = true
+	if _, err := svc.UpdateWorktreeSettings(cfg); err != nil {
+		t.Fatalf("UpdateWorktreeSettings: %v", err)
+	}
+
+	proj, _, err := svc.AddProject("demo", repo)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+
+	// 1. Clean worktree with 2 active sessions: archiving 1st keeps worktree; archiving 2nd removes it!
+	wtClean := filepath.Join(stateDir, "worktrees", "demo", "feat-clean-arch")
+	createTempWorktreeForCleanup(t, repo, wtClean, "feat/clean-arch")
+	s1, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "S1", WorktreePath: wtClean})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "S2", WorktreePath: wtClean})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ArchiveSession(ctx, s1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wtClean); err != nil {
+		t.Fatalf("worktree must stay while another active session still uses it: %v", err)
+	}
+	if _, err := svc.ArchiveSession(ctx, s2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wtClean); !os.IsNotExist(err) {
+		t.Fatalf("expected clean worktree removed once last active session was archived")
+	}
+
+	// 2. Dirty worktree with untracked file: archiving last session MUST keep it under uncommitted-changes!
+	wtDirty := filepath.Join(stateDir, "worktrees", "demo", "feat-dirty-arch")
+	createTempWorktreeForCleanup(t, repo, wtDirty, "feat/dirty-arch")
+	if err := os.WriteFile(filepath.Join(wtDirty, "wip.txt"), []byte("unsaved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s3, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{ProjectID: proj.ID, Title: "S3", WorktreePath: wtDirty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ArchiveSession(ctx, s3.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wtDirty); err != nil {
+		t.Fatalf("dirty worktree must NOT be deleted on archive: %v", err)
 	}
 }

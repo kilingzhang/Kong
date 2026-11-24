@@ -36,6 +36,7 @@ type worktreeUIActionHooks struct {
 
 type agentOrphanWorktreeConfirm struct {
 	open         bool
+	action       string // "archive" or "delete"
 	sessionID    string
 	projectID    string
 	projectRoot  string
@@ -90,6 +91,57 @@ func (a *app) sessionNeedsOrphanWorktreeConfirm(sessionID string) bool {
 	return true
 }
 
+func (a *app) sessionNeedsOrphanWorktreeConfirmForArchive(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false
+	}
+	sess, ok := a.agentFindSession(sid)
+	if !ok || strings.TrimSpace(sess.WorktreePath) == "" || sess.IsHiddenChild() {
+		return false
+	}
+	resolved := a.resolvedWorktreeSettingsForProject(sess.ProjectID)
+	if resolved.Cleanup.WorktreeOnDelete {
+		return false
+	}
+	wtClean := filepath.Clean(strings.TrimSpace(sess.WorktreePath))
+	for _, s := range a.agent.index.Sessions {
+		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
+			continue
+		}
+		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *app) requestArchiveSessionWithWorktreeCheck(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	if !a.sessionNeedsOrphanWorktreeConfirmForArchive(sid) {
+		a.agentArchiveSession(sid)
+		return
+	}
+	sess, _ := a.agentFindSession(sid)
+	projRoot := ""
+	if proj, ok := a.agentFindProject(sess.ProjectID); ok {
+		projRoot = proj.RootPath
+	}
+	a.agent.orphanWTConfirm = agentOrphanWorktreeConfirm{
+		open:         true,
+		action:       "archive",
+		sessionID:    sid,
+		projectID:    sess.ProjectID,
+		projectRoot:  projRoot,
+		worktreePath: sess.WorktreePath,
+		branch:       sess.Branch,
+	}
+	a.invalidateAllWindows()
+}
+
 func (a *app) requestDeleteSessionWithWorktreeCheck(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
@@ -114,6 +166,7 @@ func (a *app) requestDeleteSessionWithWorktreeCheck(sessionID string) {
 	}
 	a.agent.orphanWTConfirm = agentOrphanWorktreeConfirm{
 		open:         true,
+		action:       "delete",
 		sessionID:    sid,
 		projectID:    sess.ProjectID,
 		projectRoot:  projRoot,
@@ -166,25 +219,30 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-cancel", tx.AgentReqCancel(), false, false, st.busy, disableMotion, func() {
 					st.open = false
 				})
-				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-keep", tx.WtOrphanDeleteKeep(), false, false, st.busy, disableMotion, func() {
-					targetSID := st.sessionID
-					st.open = false
+				runSessionAction := func(targetSID, act string) {
+					if act == "archive" {
+						a.agentArchiveSession(targetSID)
+						return
+					}
 					if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onDeleteSession != nil {
 						a.agent.worktreeActionHooks.onDeleteSession(targetSID)
 					} else {
 						a.agentDeleteSessionWithResult(targetSID, nil)
 					}
+				}
+				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-keep", tx.WtOrphanDeleteKeep(), false, false, st.busy, disableMotion, func() {
+					targetSID := st.sessionID
+					act := st.action
+					st.open = false
+					runSessionAction(targetSID, act)
 				})
 				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-delete", tx.WtOrphanDeleteConfirm(), false, true, st.busy, disableMotion, func() {
 					targetSID := st.sessionID
 					targetWT := st.worktreePath
 					targetRoot := st.projectRoot
+					act := st.action
 					st.open = false
-					if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onDeleteSession != nil {
-						a.agent.worktreeActionHooks.onDeleteSession(targetSID)
-					} else {
-						a.agentDeleteSessionWithResult(targetSID, nil)
-					}
+					runSessionAction(targetSID, act)
 					a.agentRemoveWorktree(targetWT, targetRoot, true)
 				})
 			})

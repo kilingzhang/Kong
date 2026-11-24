@@ -912,6 +912,9 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 	if s.resourceMarkers != nil {
 		s.resourceMarkers.ForgetSession(sessionID)
 	}
+	if strings.TrimSpace(sess.WorktreePath) != "" && !sess.IsHiddenChild() {
+		NewWorktreeCleanupService(s).OnSessionArchived(ctx, sess)
+	}
 	s.rescheduleAutoArchive()
 	snap = s.withPendingCounts(s.store.Snapshot())
 	s.notifyIndexChanged(snap)

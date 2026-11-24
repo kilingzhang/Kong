@@ -177,8 +177,75 @@ func ShouldKeepWorktreeForDirtyRule(ctx context.Context, wtPath, keepWhen string
 	return false, ""
 }
 
+// ActiveOccupantSessionIDs returns active (non-archived) session IDs bound to worktreePath,
+// optionally excluding sidechats.
+func (w *WorktreeCleanupService) ActiveOccupantSessionIDs(worktreePath string, excludeSidechats bool) []string {
+	if w == nil || w.svc == nil {
+		return nil
+	}
+	sessions := w.svc.store.ListSessionsByWorktreePath(worktreePath, false)
+	out := make([]string, 0, len(sessions))
+	for _, sess := range sessions {
+		if excludeSidechats && sess.IsHiddenChild() {
+			continue
+		}
+		out = append(out, sess.ID)
+	}
+	return out
+}
+
+// OnSessionArchived runs the worktreeOnDelete (last-thread-archived) cleanup rule after a session
+// is archived when no other active session occupies the same worktree.
+func (w *WorktreeCleanupService) OnSessionArchived(ctx context.Context, archived Session) WorktreeCleanupReport {
+	var report WorktreeCleanupReport
+	wtPath := strings.TrimSpace(archived.WorktreePath)
+	if w == nil || w.svc == nil || wtPath == "" || archived.IsHiddenChild() {
+		return report
+	}
+	resolved := w.svc.ResolveWorktreeSettings(archived.ProjectID)
+	if !resolved.Cleanup.WorktreeOnDelete {
+		return report
+	}
+	if _, err := os.Stat(wtPath); err != nil {
+		return report
+	}
+	if len(w.ActiveOccupantSessionIDs(wtPath, true)) > 0 {
+		report.Kept = append(report.Kept, WorktreeCleanupEntry{
+			Path:      wtPath,
+			ProjectID: archived.ProjectID,
+			Branch:    archived.Branch,
+			Reason:    "shared_with_active_sessions",
+		})
+		return report
+	}
+	if keep, reason := ShouldKeepWorktreeForDirtyRule(ctx, wtPath, resolved.Cleanup.WorktreeKeepWhen); keep {
+		report.Kept = append(report.Kept, WorktreeCleanupEntry{
+			Path:      wtPath,
+			ProjectID: archived.ProjectID,
+			Branch:    archived.Branch,
+			Reason:    "dirty:" + reason,
+		})
+		return report
+	}
+	projRoot := ""
+	if proj, ok := w.svc.store.FindProject(archived.ProjectID); ok {
+		projRoot = proj.RootPath
+	}
+	if err := w.RemoveWorktree(ctx, wtPath, projRoot, true); err != nil {
+		report.Errors = append(report.Errors, err.Error())
+		return report
+	}
+	report.Removed = append(report.Removed, WorktreeCleanupEntry{
+		Path:      wtPath,
+		ProjectID: archived.ProjectID,
+		Branch:    archived.Branch,
+		Reason:    "on_archive",
+	})
+	return report
+}
+
 // OnSessionDeleted runs the worktreeOnDelete rule after a session is permanently deleted
-// (NEVER called by ArchiveSession).
+// (fallback if the worktree was kept on archive or not yet removed).
 func (w *WorktreeCleanupService) OnSessionDeleted(ctx context.Context, deleted Session) WorktreeCleanupReport {
 	var report WorktreeCleanupReport
 	if w == nil || w.svc == nil || strings.TrimSpace(deleted.WorktreePath) == "" {

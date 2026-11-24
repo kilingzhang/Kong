@@ -39850,11 +39850,11 @@ func (msgs Messages) WtSetCleanupModeCustom() string {
 	return Catalog.Format(msgs.locale, "wtSetCleanupModeCustom", nil)
 }
 
-// WtSetRuleOnDelete says "Delete worktree when last thread is deleted"
+// WtSetRuleOnDelete says "Delete worktree when last thread is archived"
 // in the language the app shows.
 func WtSetRuleOnDelete() string { return In(i18n.Locale()).WtSetRuleOnDelete() }
 
-// WtSetRuleOnDelete says "Delete worktree when last thread is deleted"
+// WtSetRuleOnDelete says "Delete worktree when last thread is archived"
 // in the language of msgs.
 func (msgs Messages) WtSetRuleOnDelete() string {
 	return Catalog.Format(msgs.locale, "wtSetRuleOnDelete", nil)
@@ -39890,11 +39890,11 @@ func (msgs Messages) WtSetRuleAfterDays() string {
 	return Catalog.Format(msgs.locale, "wtSetRuleAfterDays", nil)
 }
 
-// WtSetRuleSettledAfterDays says "Delete after settled days"
+// WtSetRuleSettledAfterDays says "Delete settled worktrees"
 // in the language the app shows.
 func WtSetRuleSettledAfterDays() string { return In(i18n.Locale()).WtSetRuleSettledAfterDays() }
 
-// WtSetRuleSettledAfterDays says "Delete after settled days"
+// WtSetRuleSettledAfterDays says "Delete settled worktrees"
 // in the language of msgs.
 func (msgs Messages) WtSetRuleSettledAfterDays() string {
 	return Catalog.Format(msgs.locale, "wtSetRuleSettledAfterDays", nil)
@@ -40080,11 +40080,11 @@ func (msgs Messages) WtSetCleanupModeCustomDesc() string {
 	return Catalog.Format(msgs.locale, "wtSetCleanupModeCustomDesc", nil)
 }
 
-// WtSetRuleOnDeleteDesc says "Remove unused worktrees when active or archived threads are deleted. Local changes are kept."
+// WtSetRuleOnDeleteDesc says "Remove unused worktrees when the last active thread is archived or deleted. Local changes are kept."
 // in the language the app shows.
 func WtSetRuleOnDeleteDesc() string { return In(i18n.Locale()).WtSetRuleOnDeleteDesc() }
 
-// WtSetRuleOnDeleteDesc says "Remove unused worktrees when active or archived threads are deleted. Local changes are kept."
+// WtSetRuleOnDeleteDesc says "Remove unused worktrees when the last active thread is archived or deleted. Local changes are kept."
 // in the language of msgs.
 func (msgs Messages) WtSetRuleOnDeleteDesc() string {
 	return Catalog.Format(msgs.locale, "wtSetRuleOnDeleteDesc", nil)

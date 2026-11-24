@@ -2872,7 +2872,7 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						icon:        &archiveIc,
 						destructive: true,
 						run: func() {
-							a.agentArchiveSession(sess.ID)
+							a.requestArchiveSessionWithWorktreeCheck(sess.ID)
 						},
 					},
 				)

@@ -613,7 +613,7 @@ func (a *app) executeMobileSwipeRowCommit(c *ui.Context, sessionID, action strin
 	}
 	switch action {
 	case "archive":
-		a.agentArchiveSession(sessionID)
+		a.requestArchiveSessionWithWorktreeCheck(sessionID)
 	case "settle":
 		a.agentToggleSessionSettled(sessionID)
 	}
