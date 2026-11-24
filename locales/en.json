@@ -6126,9 +6126,15 @@
   "extConfirmFullUninstall": "Confirm Full Uninstall",
   "extArtifactCollapsePreview": "Collapse Preview",
   "extArtifactOpenLargerPreview": "Open Larger Preview",
+  "extArtifactResizePreview": "Resize Preview",
   "extArtifactLoadingPreview": "Loading preview…",
   "extArtifactSubmitted": "Submitted",
   "extArtifactSubmittedSummary": "Submitted · {summary}",
+  "extFeedbackDocSubmitted": "Submitted document feedback",
+  "extFeedbackArtboardSubmitted": "Submitted artboard choices",
+  "extFeedbackComment": "Review comment",
+  "extFeedbackSubmitted": "Submitted review feedback",
+  "extFeedbackWithdrawn": "Withdrew review submission",
   "extArtifactKindDocument": "Document",
   "extArtifactKindArtboard": "Artboard",
   "extArtifactOpenPreview": "Open Preview",
@@ -6668,5 +6674,109 @@
       }
     }
   },
-  "historyImportAgentClaude": "Claude Code"
+  "historyImportAgentClaude": "Claude Code",
+  "extTransName": "Phrase Translate",
+  "extTransSummary": "Automatically translate prompts before sending and assistant replies in the background without polluting agent history, with optional English expression learning.",
+  "extTransBuiltinBadge": "Built-in",
+  "extTransBaseURLLabel": "Gateway Base URL",
+  "extTransBaseURLDesc": "OpenAI-compatible endpoint (defaults to local Magpie at http://127.0.0.1:3425/v1).",
+  "extTransModelLabel": "Model",
+  "extTransModelDesc": "Leave empty to automatically pick the first model returned by /models.",
+  "extTransModelAutoOption": "Auto (first from /models)",
+  "extTransModelAutoResolvedFmt": "Auto ({model})",
+  "@extTransModelAutoResolvedFmt": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "extTransModelRefresh": "Refresh Models",
+  "extTransAPIKeyLabel": "API Key (Keychain)",
+  "extTransAPIKeyDesc": "Stored locally in the OS Keychain; never written to preferences.json or synced to remote hosts.",
+  "extTransAPIKeySaved": "Saved in Keychain",
+  "extTransAPIKeySave": "Save Key",
+  "extTransAPIKeyClear": "Clear Key",
+  "extTransTestConnection": "Test Connection",
+  "extTransTesting": "Testing…",
+  "extTransTestOKFmt": "Connected ({model})",
+  "@extTransTestOKFmt": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
+  "extTransAgentsLabel": "Default Enabled Agents",
+  "extTransAgentsDesc": "Choose which coding agents enable translation by default; individual sessions can still override.",
+  "extTransReadingModeLabel": "Reading Mode",
+  "extTransReadingModeDesc": "Controls how translated prompts and replies appear in the timeline.",
+  "extTransModeBilingual": "Bilingual",
+  "extTransModeChinese": "Chinese",
+  "extTransModeEnglish": "English",
+  "extTransLearningLabel": "English Expression Learning",
+  "extTransLearningDesc": "Highlight up to 3 reusable English expressions from replies with meanings and examples.",
+  "extTransLearningExpandedLabel": "Expand Expressions by Default",
+  "chatTransLabel": "Translate",
+  "chatTransOn": "On",
+  "chatTransOff": "Off",
+  "chatTransScopeSession": "Session",
+  "chatTransScopeFollowAgentFmt": "Follow {agent}",
+  "@chatTransScopeFollowAgentFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTransScopeEnableSession": "Enable for this session",
+  "chatTransScopeDisableSession": "Disable for this session",
+  "chatTransScopeResetSessionFmt": "Reset to {agent} default",
+  "@chatTransScopeResetSessionFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTransScopeToggleAgentOnFmt": "Enable default for {agent}",
+  "@chatTransScopeToggleAgentOnFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTransScopeToggleAgentOffFmt": "Disable default for {agent}",
+  "@chatTransScopeToggleAgentOffFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTransLearn": "Learn",
+  "chatTransSettings": "Settings",
+  "chatTransTranslating": "Translating…",
+  "chatTransInputFailedFmt": "Translation failed · {err}",
+  "@chatTransInputFailedFmt": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTransRetry": "Retry Translation",
+  "chatTransSkipAndSend": "Send Original",
+  "chatTransTranslationHeading": "Translation",
+  "chatTransEnglishPrefix": "EN",
+  "chatTransExpressionsFmt": "Expressions · {count}",
+  "@chatTransExpressionsFmt": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTransActionTranslate": "Translate"
 }

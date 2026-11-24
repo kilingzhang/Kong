@@ -35160,6 +35160,16 @@ func (msgs Messages) ExtArtifactOpenLargerPreview() string {
 	return Catalog.Format(msgs.locale, "extArtifactOpenLargerPreview", nil)
 }
 
+// ExtArtifactResizePreview says "Resize Preview"
+// in the language the app shows.
+func ExtArtifactResizePreview() string { return In(i18n.Locale()).ExtArtifactResizePreview() }
+
+// ExtArtifactResizePreview says "Resize Preview"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactResizePreview() string {
+	return Catalog.Format(msgs.locale, "extArtifactResizePreview", nil)
+}
+
 // ExtArtifactLoadingPreview says "Loading preview…"
 // in the language the app shows.
 func ExtArtifactLoadingPreview() string { return In(i18n.Locale()).ExtArtifactLoadingPreview() }
@@ -35190,6 +35200,56 @@ func ExtArtifactSubmittedSummary(summary string) string {
 // in the language of msgs.
 func (msgs Messages) ExtArtifactSubmittedSummary(summary string) string {
 	return Catalog.Format(msgs.locale, "extArtifactSubmittedSummary", map[string]any{"summary": summary})
+}
+
+// ExtFeedbackDocSubmitted says "Submitted document feedback"
+// in the language the app shows.
+func ExtFeedbackDocSubmitted() string { return In(i18n.Locale()).ExtFeedbackDocSubmitted() }
+
+// ExtFeedbackDocSubmitted says "Submitted document feedback"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackDocSubmitted() string {
+	return Catalog.Format(msgs.locale, "extFeedbackDocSubmitted", nil)
+}
+
+// ExtFeedbackArtboardSubmitted says "Submitted artboard choices"
+// in the language the app shows.
+func ExtFeedbackArtboardSubmitted() string { return In(i18n.Locale()).ExtFeedbackArtboardSubmitted() }
+
+// ExtFeedbackArtboardSubmitted says "Submitted artboard choices"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackArtboardSubmitted() string {
+	return Catalog.Format(msgs.locale, "extFeedbackArtboardSubmitted", nil)
+}
+
+// ExtFeedbackComment says "Review comment"
+// in the language the app shows.
+func ExtFeedbackComment() string { return In(i18n.Locale()).ExtFeedbackComment() }
+
+// ExtFeedbackComment says "Review comment"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackComment() string {
+	return Catalog.Format(msgs.locale, "extFeedbackComment", nil)
+}
+
+// ExtFeedbackSubmitted says "Submitted review feedback"
+// in the language the app shows.
+func ExtFeedbackSubmitted() string { return In(i18n.Locale()).ExtFeedbackSubmitted() }
+
+// ExtFeedbackSubmitted says "Submitted review feedback"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackSubmitted() string {
+	return Catalog.Format(msgs.locale, "extFeedbackSubmitted", nil)
+}
+
+// ExtFeedbackWithdrawn says "Withdrew review submission"
+// in the language the app shows.
+func ExtFeedbackWithdrawn() string { return In(i18n.Locale()).ExtFeedbackWithdrawn() }
+
+// ExtFeedbackWithdrawn says "Withdrew review submission"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackWithdrawn() string {
+	return Catalog.Format(msgs.locale, "extFeedbackWithdrawn", nil)
 }
 
 // ExtArtifactKindDocument says "Document"
@@ -38070,4 +38130,498 @@ func HistoryImportAgentClaude() string { return In(i18n.Locale()).HistoryImportA
 // in the language of msgs.
 func (msgs Messages) HistoryImportAgentClaude() string {
 	return Catalog.Format(msgs.locale, "historyImportAgentClaude", nil)
+}
+
+// ExtTransName says "Phrase Translate"
+// in the language the app shows.
+func ExtTransName() string { return In(i18n.Locale()).ExtTransName() }
+
+// ExtTransName says "Phrase Translate"
+// in the language of msgs.
+func (msgs Messages) ExtTransName() string {
+	return Catalog.Format(msgs.locale, "extTransName", nil)
+}
+
+// ExtTransSummary says "Automatically translate prompts before sending and assistant replies in the background without polluting agent histor…"
+// in the language the app shows.
+func ExtTransSummary() string { return In(i18n.Locale()).ExtTransSummary() }
+
+// ExtTransSummary says "Automatically translate prompts before sending and assistant replies in the background without polluting agent histor…"
+// in the language of msgs.
+func (msgs Messages) ExtTransSummary() string {
+	return Catalog.Format(msgs.locale, "extTransSummary", nil)
+}
+
+// ExtTransBuiltinBadge says "Built-in"
+// in the language the app shows.
+func ExtTransBuiltinBadge() string { return In(i18n.Locale()).ExtTransBuiltinBadge() }
+
+// ExtTransBuiltinBadge says "Built-in"
+// in the language of msgs.
+func (msgs Messages) ExtTransBuiltinBadge() string {
+	return Catalog.Format(msgs.locale, "extTransBuiltinBadge", nil)
+}
+
+// ExtTransBaseURLLabel says "Gateway Base URL"
+// in the language the app shows.
+func ExtTransBaseURLLabel() string { return In(i18n.Locale()).ExtTransBaseURLLabel() }
+
+// ExtTransBaseURLLabel says "Gateway Base URL"
+// in the language of msgs.
+func (msgs Messages) ExtTransBaseURLLabel() string {
+	return Catalog.Format(msgs.locale, "extTransBaseURLLabel", nil)
+}
+
+// ExtTransBaseURLDesc says "OpenAI-compatible endpoint (defaults to local Magpie at http://127.0.0.1:3425/v1)."
+// in the language the app shows.
+func ExtTransBaseURLDesc() string { return In(i18n.Locale()).ExtTransBaseURLDesc() }
+
+// ExtTransBaseURLDesc says "OpenAI-compatible endpoint (defaults to local Magpie at http://127.0.0.1:3425/v1)."
+// in the language of msgs.
+func (msgs Messages) ExtTransBaseURLDesc() string {
+	return Catalog.Format(msgs.locale, "extTransBaseURLDesc", nil)
+}
+
+// ExtTransModelLabel says "Model"
+// in the language the app shows.
+func ExtTransModelLabel() string { return In(i18n.Locale()).ExtTransModelLabel() }
+
+// ExtTransModelLabel says "Model"
+// in the language of msgs.
+func (msgs Messages) ExtTransModelLabel() string {
+	return Catalog.Format(msgs.locale, "extTransModelLabel", nil)
+}
+
+// ExtTransModelDesc says "Leave empty to automatically pick the first model returned by /models."
+// in the language the app shows.
+func ExtTransModelDesc() string { return In(i18n.Locale()).ExtTransModelDesc() }
+
+// ExtTransModelDesc says "Leave empty to automatically pick the first model returned by /models."
+// in the language of msgs.
+func (msgs Messages) ExtTransModelDesc() string {
+	return Catalog.Format(msgs.locale, "extTransModelDesc", nil)
+}
+
+// ExtTransModelAutoOption says "Auto (first from /models)"
+// in the language the app shows.
+func ExtTransModelAutoOption() string { return In(i18n.Locale()).ExtTransModelAutoOption() }
+
+// ExtTransModelAutoOption says "Auto (first from /models)"
+// in the language of msgs.
+func (msgs Messages) ExtTransModelAutoOption() string {
+	return Catalog.Format(msgs.locale, "extTransModelAutoOption", nil)
+}
+
+// ExtTransModelAutoResolvedFmt says "Auto ({model})"
+// in the language the app shows.
+func ExtTransModelAutoResolvedFmt(model string) string {
+	return In(i18n.Locale()).ExtTransModelAutoResolvedFmt(model)
+}
+
+// ExtTransModelAutoResolvedFmt says "Auto ({model})"
+// in the language of msgs.
+func (msgs Messages) ExtTransModelAutoResolvedFmt(model string) string {
+	return Catalog.Format(msgs.locale, "extTransModelAutoResolvedFmt", map[string]any{"model": model})
+}
+
+// ExtTransModelRefresh says "Refresh Models"
+// in the language the app shows.
+func ExtTransModelRefresh() string { return In(i18n.Locale()).ExtTransModelRefresh() }
+
+// ExtTransModelRefresh says "Refresh Models"
+// in the language of msgs.
+func (msgs Messages) ExtTransModelRefresh() string {
+	return Catalog.Format(msgs.locale, "extTransModelRefresh", nil)
+}
+
+// ExtTransAPIKeyLabel says "API Key (Keychain)"
+// in the language the app shows.
+func ExtTransAPIKeyLabel() string { return In(i18n.Locale()).ExtTransAPIKeyLabel() }
+
+// ExtTransAPIKeyLabel says "API Key (Keychain)"
+// in the language of msgs.
+func (msgs Messages) ExtTransAPIKeyLabel() string {
+	return Catalog.Format(msgs.locale, "extTransAPIKeyLabel", nil)
+}
+
+// ExtTransAPIKeyDesc says "Stored locally in the OS Keychain; never written to preferences.json or synced to remote hosts."
+// in the language the app shows.
+func ExtTransAPIKeyDesc() string { return In(i18n.Locale()).ExtTransAPIKeyDesc() }
+
+// ExtTransAPIKeyDesc says "Stored locally in the OS Keychain; never written to preferences.json or synced to remote hosts."
+// in the language of msgs.
+func (msgs Messages) ExtTransAPIKeyDesc() string {
+	return Catalog.Format(msgs.locale, "extTransAPIKeyDesc", nil)
+}
+
+// ExtTransAPIKeySaved says "Saved in Keychain"
+// in the language the app shows.
+func ExtTransAPIKeySaved() string { return In(i18n.Locale()).ExtTransAPIKeySaved() }
+
+// ExtTransAPIKeySaved says "Saved in Keychain"
+// in the language of msgs.
+func (msgs Messages) ExtTransAPIKeySaved() string {
+	return Catalog.Format(msgs.locale, "extTransAPIKeySaved", nil)
+}
+
+// ExtTransAPIKeySave says "Save Key"
+// in the language the app shows.
+func ExtTransAPIKeySave() string { return In(i18n.Locale()).ExtTransAPIKeySave() }
+
+// ExtTransAPIKeySave says "Save Key"
+// in the language of msgs.
+func (msgs Messages) ExtTransAPIKeySave() string {
+	return Catalog.Format(msgs.locale, "extTransAPIKeySave", nil)
+}
+
+// ExtTransAPIKeyClear says "Clear Key"
+// in the language the app shows.
+func ExtTransAPIKeyClear() string { return In(i18n.Locale()).ExtTransAPIKeyClear() }
+
+// ExtTransAPIKeyClear says "Clear Key"
+// in the language of msgs.
+func (msgs Messages) ExtTransAPIKeyClear() string {
+	return Catalog.Format(msgs.locale, "extTransAPIKeyClear", nil)
+}
+
+// ExtTransTestConnection says "Test Connection"
+// in the language the app shows.
+func ExtTransTestConnection() string { return In(i18n.Locale()).ExtTransTestConnection() }
+
+// ExtTransTestConnection says "Test Connection"
+// in the language of msgs.
+func (msgs Messages) ExtTransTestConnection() string {
+	return Catalog.Format(msgs.locale, "extTransTestConnection", nil)
+}
+
+// ExtTransTesting says "Testing…"
+// in the language the app shows.
+func ExtTransTesting() string { return In(i18n.Locale()).ExtTransTesting() }
+
+// ExtTransTesting says "Testing…"
+// in the language of msgs.
+func (msgs Messages) ExtTransTesting() string {
+	return Catalog.Format(msgs.locale, "extTransTesting", nil)
+}
+
+// ExtTransTestOKFmt says "Connected ({model})"
+// in the language the app shows.
+func ExtTransTestOKFmt(model string) string { return In(i18n.Locale()).ExtTransTestOKFmt(model) }
+
+// ExtTransTestOKFmt says "Connected ({model})"
+// in the language of msgs.
+func (msgs Messages) ExtTransTestOKFmt(model string) string {
+	return Catalog.Format(msgs.locale, "extTransTestOKFmt", map[string]any{"model": model})
+}
+
+// ExtTransAgentsLabel says "Default Enabled Agents"
+// in the language the app shows.
+func ExtTransAgentsLabel() string { return In(i18n.Locale()).ExtTransAgentsLabel() }
+
+// ExtTransAgentsLabel says "Default Enabled Agents"
+// in the language of msgs.
+func (msgs Messages) ExtTransAgentsLabel() string {
+	return Catalog.Format(msgs.locale, "extTransAgentsLabel", nil)
+}
+
+// ExtTransAgentsDesc says "Choose which coding agents enable translation by default; individual sessions can still override."
+// in the language the app shows.
+func ExtTransAgentsDesc() string { return In(i18n.Locale()).ExtTransAgentsDesc() }
+
+// ExtTransAgentsDesc says "Choose which coding agents enable translation by default; individual sessions can still override."
+// in the language of msgs.
+func (msgs Messages) ExtTransAgentsDesc() string {
+	return Catalog.Format(msgs.locale, "extTransAgentsDesc", nil)
+}
+
+// ExtTransReadingModeLabel says "Reading Mode"
+// in the language the app shows.
+func ExtTransReadingModeLabel() string { return In(i18n.Locale()).ExtTransReadingModeLabel() }
+
+// ExtTransReadingModeLabel says "Reading Mode"
+// in the language of msgs.
+func (msgs Messages) ExtTransReadingModeLabel() string {
+	return Catalog.Format(msgs.locale, "extTransReadingModeLabel", nil)
+}
+
+// ExtTransReadingModeDesc says "Controls how translated prompts and replies appear in the timeline."
+// in the language the app shows.
+func ExtTransReadingModeDesc() string { return In(i18n.Locale()).ExtTransReadingModeDesc() }
+
+// ExtTransReadingModeDesc says "Controls how translated prompts and replies appear in the timeline."
+// in the language of msgs.
+func (msgs Messages) ExtTransReadingModeDesc() string {
+	return Catalog.Format(msgs.locale, "extTransReadingModeDesc", nil)
+}
+
+// ExtTransModeBilingual says "Bilingual"
+// in the language the app shows.
+func ExtTransModeBilingual() string { return In(i18n.Locale()).ExtTransModeBilingual() }
+
+// ExtTransModeBilingual says "Bilingual"
+// in the language of msgs.
+func (msgs Messages) ExtTransModeBilingual() string {
+	return Catalog.Format(msgs.locale, "extTransModeBilingual", nil)
+}
+
+// ExtTransModeChinese says "Chinese"
+// in the language the app shows.
+func ExtTransModeChinese() string { return In(i18n.Locale()).ExtTransModeChinese() }
+
+// ExtTransModeChinese says "Chinese"
+// in the language of msgs.
+func (msgs Messages) ExtTransModeChinese() string {
+	return Catalog.Format(msgs.locale, "extTransModeChinese", nil)
+}
+
+// ExtTransModeEnglish says "English"
+// in the language the app shows.
+func ExtTransModeEnglish() string { return In(i18n.Locale()).ExtTransModeEnglish() }
+
+// ExtTransModeEnglish says "English"
+// in the language of msgs.
+func (msgs Messages) ExtTransModeEnglish() string {
+	return Catalog.Format(msgs.locale, "extTransModeEnglish", nil)
+}
+
+// ExtTransLearningLabel says "English Expression Learning"
+// in the language the app shows.
+func ExtTransLearningLabel() string { return In(i18n.Locale()).ExtTransLearningLabel() }
+
+// ExtTransLearningLabel says "English Expression Learning"
+// in the language of msgs.
+func (msgs Messages) ExtTransLearningLabel() string {
+	return Catalog.Format(msgs.locale, "extTransLearningLabel", nil)
+}
+
+// ExtTransLearningDesc says "Highlight up to 3 reusable English expressions from replies with meanings and examples."
+// in the language the app shows.
+func ExtTransLearningDesc() string { return In(i18n.Locale()).ExtTransLearningDesc() }
+
+// ExtTransLearningDesc says "Highlight up to 3 reusable English expressions from replies with meanings and examples."
+// in the language of msgs.
+func (msgs Messages) ExtTransLearningDesc() string {
+	return Catalog.Format(msgs.locale, "extTransLearningDesc", nil)
+}
+
+// ExtTransLearningExpandedLabel says "Expand Expressions by Default"
+// in the language the app shows.
+func ExtTransLearningExpandedLabel() string { return In(i18n.Locale()).ExtTransLearningExpandedLabel() }
+
+// ExtTransLearningExpandedLabel says "Expand Expressions by Default"
+// in the language of msgs.
+func (msgs Messages) ExtTransLearningExpandedLabel() string {
+	return Catalog.Format(msgs.locale, "extTransLearningExpandedLabel", nil)
+}
+
+// ChatTransLabel says "Translate"
+// in the language the app shows.
+func ChatTransLabel() string { return In(i18n.Locale()).ChatTransLabel() }
+
+// ChatTransLabel says "Translate"
+// in the language of msgs.
+func (msgs Messages) ChatTransLabel() string {
+	return Catalog.Format(msgs.locale, "chatTransLabel", nil)
+}
+
+// ChatTransOn says "On"
+// in the language the app shows.
+func ChatTransOn() string { return In(i18n.Locale()).ChatTransOn() }
+
+// ChatTransOn says "On"
+// in the language of msgs.
+func (msgs Messages) ChatTransOn() string {
+	return Catalog.Format(msgs.locale, "chatTransOn", nil)
+}
+
+// ChatTransOff says "Off"
+// in the language the app shows.
+func ChatTransOff() string { return In(i18n.Locale()).ChatTransOff() }
+
+// ChatTransOff says "Off"
+// in the language of msgs.
+func (msgs Messages) ChatTransOff() string {
+	return Catalog.Format(msgs.locale, "chatTransOff", nil)
+}
+
+// ChatTransScopeSession says "Session"
+// in the language the app shows.
+func ChatTransScopeSession() string { return In(i18n.Locale()).ChatTransScopeSession() }
+
+// ChatTransScopeSession says "Session"
+// in the language of msgs.
+func (msgs Messages) ChatTransScopeSession() string {
+	return Catalog.Format(msgs.locale, "chatTransScopeSession", nil)
+}
+
+// ChatTransScopeFollowAgentFmt says "Follow {agent}"
+// in the language the app shows.
+func ChatTransScopeFollowAgentFmt(agent string) string {
+	return In(i18n.Locale()).ChatTransScopeFollowAgentFmt(agent)
+}
+
+// ChatTransScopeFollowAgentFmt says "Follow {agent}"
+// in the language of msgs.
+func (msgs Messages) ChatTransScopeFollowAgentFmt(agent string) string {
+	return Catalog.Format(msgs.locale, "chatTransScopeFollowAgentFmt", map[string]any{"agent": agent})
+}
+
+// ChatTransScopeEnableSession says "Enable for this session"
+// in the language the app shows.
+func ChatTransScopeEnableSession() string { return In(i18n.Locale()).ChatTransScopeEnableSession() }
+
+// ChatTransScopeEnableSession says "Enable for this session"
+// in the language of msgs.
+func (msgs Messages) ChatTransScopeEnableSession() string {
+	return Catalog.Format(msgs.locale, "chatTransScopeEnableSession", nil)
+}
+
+// ChatTransScopeDisableSession says "Disable for this session"
+// in the language the app shows.
+func ChatTransScopeDisableSession() string { return In(i18n.Locale()).ChatTransScopeDisableSession() }
+
+// ChatTransScopeDisableSession says "Disable for this session"
+// in the language of msgs.
+func (msgs Messages) ChatTransScopeDisableSession() string {
+	return Catalog.Format(msgs.locale, "chatTransScopeDisableSession", nil)
+}
+
+// ChatTransScopeResetSessionFmt says "Reset to {agent} default"
+// in the language the app shows.
+func ChatTransScopeResetSessionFmt(agent string) string {
+	return In(i18n.Locale()).ChatTransScopeResetSessionFmt(agent)
+}
+
+// ChatTransScopeResetSessionFmt says "Reset to {agent} default"
+// in the language of msgs.
+func (msgs Messages) ChatTransScopeResetSessionFmt(agent string) string {
+	return Catalog.Format(msgs.locale, "chatTransScopeResetSessionFmt", map[string]any{"agent": agent})
+}
+
+// ChatTransScopeToggleAgentOnFmt says "Enable default for {agent}"
+// in the language the app shows.
+func ChatTransScopeToggleAgentOnFmt(agent string) string {
+	return In(i18n.Locale()).ChatTransScopeToggleAgentOnFmt(agent)
+}
+
+// ChatTransScopeToggleAgentOnFmt says "Enable default for {agent}"
+// in the language of msgs.
+func (msgs Messages) ChatTransScopeToggleAgentOnFmt(agent string) string {
+	return Catalog.Format(msgs.locale, "chatTransScopeToggleAgentOnFmt", map[string]any{"agent": agent})
+}
+
+// ChatTransScopeToggleAgentOffFmt says "Disable default for {agent}"
+// in the language the app shows.
+func ChatTransScopeToggleAgentOffFmt(agent string) string {
+	return In(i18n.Locale()).ChatTransScopeToggleAgentOffFmt(agent)
+}
+
+// ChatTransScopeToggleAgentOffFmt says "Disable default for {agent}"
+// in the language of msgs.
+func (msgs Messages) ChatTransScopeToggleAgentOffFmt(agent string) string {
+	return Catalog.Format(msgs.locale, "chatTransScopeToggleAgentOffFmt", map[string]any{"agent": agent})
+}
+
+// ChatTransLearn says "Learn"
+// in the language the app shows.
+func ChatTransLearn() string { return In(i18n.Locale()).ChatTransLearn() }
+
+// ChatTransLearn says "Learn"
+// in the language of msgs.
+func (msgs Messages) ChatTransLearn() string {
+	return Catalog.Format(msgs.locale, "chatTransLearn", nil)
+}
+
+// ChatTransSettings says "Settings"
+// in the language the app shows.
+func ChatTransSettings() string { return In(i18n.Locale()).ChatTransSettings() }
+
+// ChatTransSettings says "Settings"
+// in the language of msgs.
+func (msgs Messages) ChatTransSettings() string {
+	return Catalog.Format(msgs.locale, "chatTransSettings", nil)
+}
+
+// ChatTransTranslating says "Translating…"
+// in the language the app shows.
+func ChatTransTranslating() string { return In(i18n.Locale()).ChatTransTranslating() }
+
+// ChatTransTranslating says "Translating…"
+// in the language of msgs.
+func (msgs Messages) ChatTransTranslating() string {
+	return Catalog.Format(msgs.locale, "chatTransTranslating", nil)
+}
+
+// ChatTransInputFailedFmt says "Translation failed · {err}"
+// in the language the app shows.
+func ChatTransInputFailedFmt(err string) string {
+	return In(i18n.Locale()).ChatTransInputFailedFmt(err)
+}
+
+// ChatTransInputFailedFmt says "Translation failed · {err}"
+// in the language of msgs.
+func (msgs Messages) ChatTransInputFailedFmt(err string) string {
+	return Catalog.Format(msgs.locale, "chatTransInputFailedFmt", map[string]any{"err": err})
+}
+
+// ChatTransRetry says "Retry Translation"
+// in the language the app shows.
+func ChatTransRetry() string { return In(i18n.Locale()).ChatTransRetry() }
+
+// ChatTransRetry says "Retry Translation"
+// in the language of msgs.
+func (msgs Messages) ChatTransRetry() string {
+	return Catalog.Format(msgs.locale, "chatTransRetry", nil)
+}
+
+// ChatTransSkipAndSend says "Send Original"
+// in the language the app shows.
+func ChatTransSkipAndSend() string { return In(i18n.Locale()).ChatTransSkipAndSend() }
+
+// ChatTransSkipAndSend says "Send Original"
+// in the language of msgs.
+func (msgs Messages) ChatTransSkipAndSend() string {
+	return Catalog.Format(msgs.locale, "chatTransSkipAndSend", nil)
+}
+
+// ChatTransTranslationHeading says "Translation"
+// in the language the app shows.
+func ChatTransTranslationHeading() string { return In(i18n.Locale()).ChatTransTranslationHeading() }
+
+// ChatTransTranslationHeading says "Translation"
+// in the language of msgs.
+func (msgs Messages) ChatTransTranslationHeading() string {
+	return Catalog.Format(msgs.locale, "chatTransTranslationHeading", nil)
+}
+
+// ChatTransEnglishPrefix says "EN"
+// in the language the app shows.
+func ChatTransEnglishPrefix() string { return In(i18n.Locale()).ChatTransEnglishPrefix() }
+
+// ChatTransEnglishPrefix says "EN"
+// in the language of msgs.
+func (msgs Messages) ChatTransEnglishPrefix() string {
+	return Catalog.Format(msgs.locale, "chatTransEnglishPrefix", nil)
+}
+
+// ChatTransExpressionsFmt says "Expressions · {count}"
+// in the language the app shows.
+func ChatTransExpressionsFmt(count string) string {
+	return In(i18n.Locale()).ChatTransExpressionsFmt(count)
+}
+
+// ChatTransExpressionsFmt says "Expressions · {count}"
+// in the language of msgs.
+func (msgs Messages) ChatTransExpressionsFmt(count string) string {
+	return Catalog.Format(msgs.locale, "chatTransExpressionsFmt", map[string]any{"count": count})
+}
+
+// ChatTransActionTranslate says "Translate"
+// in the language the app shows.
+func ChatTransActionTranslate() string { return In(i18n.Locale()).ChatTransActionTranslate() }
+
+// ChatTransActionTranslate says "Translate"
+// in the language of msgs.
+func (msgs Messages) ChatTransActionTranslate() string {
+	return Catalog.Format(msgs.locale, "chatTransActionTranslate", nil)
 }
