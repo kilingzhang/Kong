@@ -499,9 +499,22 @@ type agentPaneView struct {
 	tdGitActionsMenuOpen      bool
 	tdVisibilityMenuOpen      bool
 	tdStartFromRemote         bool
-	tdScriptModalOpen         bool
-	tdScriptIcon              string
-	tdScriptDeleteConfirm     bool
+	tdScriptModalOpen           bool
+	tdScriptIcon                string
+	tdScriptDeleteConfirm       bool
+	tdScriptRunOnWorktreeCreate bool
+	tdScriptAsync               bool
+	wtMode                      string
+	wtBaseBranch                string
+	wtStartFromRemote           *bool
+	wtExistingPath              string
+	wtExistingBranch            string
+	wtSelectedRepos             []string
+	wtModeMenuOpen              bool
+	wtBaseMenuOpen              bool
+	wtReposMenuOpen             bool
+	wtCompactNarrow             bool
+	wtSetupDetailsOpen          bool
 	tdCommitDialogOpen        bool
 	tdCommitEditFiles         bool
 	tdCommitExcluded          map[string]bool
@@ -788,6 +801,10 @@ type agentFrontendState struct {
 	imageThumbCache        map[string]*agentThumbEntry
 	skillsByProject        map[string][]agentsvc.SkillMeta
 	skillsLoading          map[string]bool
+	worktreeSetupBySession map[string]*agentsvc.WorktreeSetupSnapshot
+	worktreeSettings       *agentsvc.WorktreeSettings
+	lastWorktreeByProject  map[string]lastWorktreeChoice
+	worktreeActionHooks    *worktreeUIActionHooks
 	reqInFlight            map[string]bool
 	queueDecks             map[string]*agentQueueDeckUIState
 	pendingOps             map[string]agentPendingOp
@@ -1472,6 +1489,22 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 		var notif AgentSwarmBoardDeltaNotification
 		if json.Unmarshal(raw, &notif) == nil && notif.SessionID != "" {
 			a.applyAgentSwarmBoardDelta(notif.SessionID, notif.Delta)
+			return true
+		}
+	case "worktree_setup_changed":
+		var ev struct {
+			SessionID string                          `json:"session_id"`
+			Snapshot  *agentsvc.WorktreeSetupSnapshot `json:"snapshot"`
+		}
+		if json.Unmarshal(raw, &ev) == nil && strings.TrimSpace(ev.SessionID) != "" {
+			a.setAgentWorktreeSetupSnapshot(ev.SessionID, ev.Snapshot)
+			return true
+		}
+	case "worktree_settings_changed":
+		var settings agentsvc.WorktreeSettings
+		if json.Unmarshal(raw, &settings) == nil {
+			cp := settings
+			a.agent.worktreeSettings = &cp
 			return true
 		}
 	case "codex_binary_changed":

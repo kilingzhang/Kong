@@ -38935,3 +38935,339 @@ func ExtTransReferenceRepo() string { return In(i18n.Locale()).ExtTransReference
 func (msgs Messages) ExtTransReferenceRepo() string {
 	return Catalog.Format(msgs.locale, "extTransReferenceRepo", nil)
 }
+
+// WtModeLocal says "Current checkout"
+// in the language the app shows.
+func WtModeLocal() string { return In(i18n.Locale()).WtModeLocal() }
+
+// WtModeLocal says "Current checkout"
+// in the language of msgs.
+func (msgs Messages) WtModeLocal() string {
+	return Catalog.Format(msgs.locale, "wtModeLocal", nil)
+}
+
+// WtModeNew says "New worktree"
+// in the language the app shows.
+func WtModeNew() string { return In(i18n.Locale()).WtModeNew() }
+
+// WtModeNew says "New worktree"
+// in the language of msgs.
+func (msgs Messages) WtModeNew() string {
+	return Catalog.Format(msgs.locale, "wtModeNew", nil)
+}
+
+// WtModeExisting says "Existing worktree"
+// in the language the app shows.
+func WtModeExisting() string { return In(i18n.Locale()).WtModeExisting() }
+
+// WtModeExisting says "Existing worktree"
+// in the language of msgs.
+func (msgs Messages) WtModeExisting() string {
+	return Catalog.Format(msgs.locale, "wtModeExisting", nil)
+}
+
+// WtModeExistingFmt says "Worktree ({branch})"
+// in the language the app shows.
+func WtModeExistingFmt(branch string) string { return In(i18n.Locale()).WtModeExistingFmt(branch) }
+
+// WtModeExistingFmt says "Worktree ({branch})"
+// in the language of msgs.
+func (msgs Messages) WtModeExistingFmt(branch string) string {
+	return Catalog.Format(msgs.locale, "wtModeExistingFmt", map[string]any{"branch": branch})
+}
+
+// WtModePreviousFmt says "Previous worktree ({branch})"
+// in the language the app shows.
+func WtModePreviousFmt(branch string) string { return In(i18n.Locale()).WtModePreviousFmt(branch) }
+
+// WtModePreviousFmt says "Previous worktree ({branch})"
+// in the language of msgs.
+func (msgs Messages) WtModePreviousFmt(branch string) string {
+	return Catalog.Format(msgs.locale, "wtModePreviousFmt", map[string]any{"branch": branch})
+}
+
+// WtModeLockedTooltipFmt says "Worktree locked: {path}"
+// in the language the app shows.
+func WtModeLockedTooltipFmt(path string) string {
+	return In(i18n.Locale()).WtModeLockedTooltipFmt(path)
+}
+
+// WtModeLockedTooltipFmt says "Worktree locked: {path}"
+// in the language of msgs.
+func (msgs Messages) WtModeLockedTooltipFmt(path string) string {
+	return Catalog.Format(msgs.locale, "wtModeLockedTooltipFmt", map[string]any{"path": path})
+}
+
+// WtCopyPath says "Copy worktree path"
+// in the language the app shows.
+func WtCopyPath() string { return In(i18n.Locale()).WtCopyPath() }
+
+// WtCopyPath says "Copy worktree path"
+// in the language of msgs.
+func (msgs Messages) WtCopyPath() string {
+	return Catalog.Format(msgs.locale, "wtCopyPath", nil)
+}
+
+// WtBaseFromFmt says "From {branch}"
+// in the language the app shows.
+func WtBaseFromFmt(branch string) string { return In(i18n.Locale()).WtBaseFromFmt(branch) }
+
+// WtBaseFromFmt says "From {branch}"
+// in the language of msgs.
+func (msgs Messages) WtBaseFromFmt(branch string) string {
+	return Catalog.Format(msgs.locale, "wtBaseFromFmt", map[string]any{"branch": branch})
+}
+
+// WtBaseFromRemoteFmt says "From {branch} (remote)"
+// in the language the app shows.
+func WtBaseFromRemoteFmt(branch string) string { return In(i18n.Locale()).WtBaseFromRemoteFmt(branch) }
+
+// WtBaseFromRemoteFmt says "From {branch} (remote)"
+// in the language of msgs.
+func (msgs Messages) WtBaseFromRemoteFmt(branch string) string {
+	return Catalog.Format(msgs.locale, "wtBaseFromRemoteFmt", map[string]any{"branch": branch})
+}
+
+// WtStartFromRemote says "Start from remote"
+// in the language the app shows.
+func WtStartFromRemote() string { return In(i18n.Locale()).WtStartFromRemote() }
+
+// WtStartFromRemote says "Start from remote"
+// in the language of msgs.
+func (msgs Messages) WtStartFromRemote() string {
+	return Catalog.Format(msgs.locale, "wtStartFromRemote", nil)
+}
+
+// WtStartFromRemoteDesc says "Fetch origin before creating worktree"
+// in the language the app shows.
+func WtStartFromRemoteDesc() string { return In(i18n.Locale()).WtStartFromRemoteDesc() }
+
+// WtStartFromRemoteDesc says "Fetch origin before creating worktree"
+// in the language of msgs.
+func (msgs Messages) WtStartFromRemoteDesc() string {
+	return Catalog.Format(msgs.locale, "wtStartFromRemoteDesc", nil)
+}
+
+// WtNewWorktreeSummaryFmt says "New worktree · {base}"
+// in the language the app shows.
+func WtNewWorktreeSummaryFmt(base string) string {
+	return In(i18n.Locale()).WtNewWorktreeSummaryFmt(base)
+}
+
+// WtNewWorktreeSummaryFmt says "New worktree · {base}"
+// in the language of msgs.
+func (msgs Messages) WtNewWorktreeSummaryFmt(base string) string {
+	return Catalog.Format(msgs.locale, "wtNewWorktreeSummaryFmt", map[string]any{"base": base})
+}
+
+// WtModeMenuTitle says "Workspace"
+// in the language the app shows.
+func WtModeMenuTitle() string { return In(i18n.Locale()).WtModeMenuTitle() }
+
+// WtModeMenuTitle says "Workspace"
+// in the language of msgs.
+func (msgs Messages) WtModeMenuTitle() string {
+	return Catalog.Format(msgs.locale, "wtModeMenuTitle", nil)
+}
+
+// WtScriptRunOnCreate says "Run on worktree create"
+// in the language the app shows.
+func WtScriptRunOnCreate() string { return In(i18n.Locale()).WtScriptRunOnCreate() }
+
+// WtScriptRunOnCreate says "Run on worktree create"
+// in the language of msgs.
+func (msgs Messages) WtScriptRunOnCreate() string {
+	return Catalog.Format(msgs.locale, "wtScriptRunOnCreate", nil)
+}
+
+// WtScriptRunAsync says "Run asynchronously"
+// in the language the app shows.
+func WtScriptRunAsync() string { return In(i18n.Locale()).WtScriptRunAsync() }
+
+// WtScriptRunAsync says "Run asynchronously"
+// in the language of msgs.
+func (msgs Messages) WtScriptRunAsync() string {
+	return Catalog.Format(msgs.locale, "wtScriptRunAsync", nil)
+}
+
+// WtSetupTitlePreparing says "Preparing worktree…"
+// in the language the app shows.
+func WtSetupTitlePreparing() string { return In(i18n.Locale()).WtSetupTitlePreparing() }
+
+// WtSetupTitlePreparing says "Preparing worktree…"
+// in the language of msgs.
+func (msgs Messages) WtSetupTitlePreparing() string {
+	return Catalog.Format(msgs.locale, "wtSetupTitlePreparing", nil)
+}
+
+// WtSetupTitleFailed says "Worktree setup failed"
+// in the language the app shows.
+func WtSetupTitleFailed() string { return In(i18n.Locale()).WtSetupTitleFailed() }
+
+// WtSetupTitleFailed says "Worktree setup failed"
+// in the language of msgs.
+func (msgs Messages) WtSetupTitleFailed() string {
+	return Catalog.Format(msgs.locale, "wtSetupTitleFailed", nil)
+}
+
+// WtSetupTitleCancelled says "Worktree setup cancelled"
+// in the language the app shows.
+func WtSetupTitleCancelled() string { return In(i18n.Locale()).WtSetupTitleCancelled() }
+
+// WtSetupTitleCancelled says "Worktree setup cancelled"
+// in the language of msgs.
+func (msgs Messages) WtSetupTitleCancelled() string {
+	return Catalog.Format(msgs.locale, "wtSetupTitleCancelled", nil)
+}
+
+// WtSetupTitleDone says "Worktree ready"
+// in the language the app shows.
+func WtSetupTitleDone() string { return In(i18n.Locale()).WtSetupTitleDone() }
+
+// WtSetupTitleDone says "Worktree ready"
+// in the language of msgs.
+func (msgs Messages) WtSetupTitleDone() string {
+	return Catalog.Format(msgs.locale, "wtSetupTitleDone", nil)
+}
+
+// WtSetupStageFetch says "Fetch remote"
+// in the language the app shows.
+func WtSetupStageFetch() string { return In(i18n.Locale()).WtSetupStageFetch() }
+
+// WtSetupStageFetch says "Fetch remote"
+// in the language of msgs.
+func (msgs Messages) WtSetupStageFetch() string {
+	return Catalog.Format(msgs.locale, "wtSetupStageFetch", nil)
+}
+
+// WtSetupStageCheckout says "Create worktree"
+// in the language the app shows.
+func WtSetupStageCheckout() string { return In(i18n.Locale()).WtSetupStageCheckout() }
+
+// WtSetupStageCheckout says "Create worktree"
+// in the language of msgs.
+func (msgs Messages) WtSetupStageCheckout() string {
+	return Catalog.Format(msgs.locale, "wtSetupStageCheckout", nil)
+}
+
+// WtSetupStageSubmodules says "Submodules"
+// in the language the app shows.
+func WtSetupStageSubmodules() string { return In(i18n.Locale()).WtSetupStageSubmodules() }
+
+// WtSetupStageSubmodules says "Submodules"
+// in the language of msgs.
+func (msgs Messages) WtSetupStageSubmodules() string {
+	return Catalog.Format(msgs.locale, "wtSetupStageSubmodules", nil)
+}
+
+// WtSetupStageScript says "Setup script"
+// in the language the app shows.
+func WtSetupStageScript() string { return In(i18n.Locale()).WtSetupStageScript() }
+
+// WtSetupStageScript says "Setup script"
+// in the language of msgs.
+func (msgs Messages) WtSetupStageScript() string {
+	return Catalog.Format(msgs.locale, "wtSetupStageScript", nil)
+}
+
+// WtSetupStageAgent says "Start agent"
+// in the language the app shows.
+func WtSetupStageAgent() string { return In(i18n.Locale()).WtSetupStageAgent() }
+
+// WtSetupStageAgent says "Start agent"
+// in the language of msgs.
+func (msgs Messages) WtSetupStageAgent() string {
+	return Catalog.Format(msgs.locale, "wtSetupStageAgent", nil)
+}
+
+// WtSetupActionDetails says "Details"
+// in the language the app shows.
+func WtSetupActionDetails() string { return In(i18n.Locale()).WtSetupActionDetails() }
+
+// WtSetupActionDetails says "Details"
+// in the language of msgs.
+func (msgs Messages) WtSetupActionDetails() string {
+	return Catalog.Format(msgs.locale, "wtSetupActionDetails", nil)
+}
+
+// WtSetupActionHideDetails says "Hide details"
+// in the language the app shows.
+func WtSetupActionHideDetails() string { return In(i18n.Locale()).WtSetupActionHideDetails() }
+
+// WtSetupActionHideDetails says "Hide details"
+// in the language of msgs.
+func (msgs Messages) WtSetupActionHideDetails() string {
+	return Catalog.Format(msgs.locale, "wtSetupActionHideDetails", nil)
+}
+
+// WtSetupActionOpenTerminal says "Open terminal"
+// in the language the app shows.
+func WtSetupActionOpenTerminal() string { return In(i18n.Locale()).WtSetupActionOpenTerminal() }
+
+// WtSetupActionOpenTerminal says "Open terminal"
+// in the language of msgs.
+func (msgs Messages) WtSetupActionOpenTerminal() string {
+	return Catalog.Format(msgs.locale, "wtSetupActionOpenTerminal", nil)
+}
+
+// WtSetupActionCancel says "Cancel"
+// in the language the app shows.
+func WtSetupActionCancel() string { return In(i18n.Locale()).WtSetupActionCancel() }
+
+// WtSetupActionCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) WtSetupActionCancel() string {
+	return Catalog.Format(msgs.locale, "wtSetupActionCancel", nil)
+}
+
+// WtSetupActionWorkLocally says "Work locally"
+// in the language the app shows.
+func WtSetupActionWorkLocally() string { return In(i18n.Locale()).WtSetupActionWorkLocally() }
+
+// WtSetupActionWorkLocally says "Work locally"
+// in the language of msgs.
+func (msgs Messages) WtSetupActionWorkLocally() string {
+	return Catalog.Format(msgs.locale, "wtSetupActionWorkLocally", nil)
+}
+
+// WtSetupActionRetry says "Retry setup"
+// in the language the app shows.
+func WtSetupActionRetry() string { return In(i18n.Locale()).WtSetupActionRetry() }
+
+// WtSetupActionRetry says "Retry setup"
+// in the language of msgs.
+func (msgs Messages) WtSetupActionRetry() string {
+	return Catalog.Format(msgs.locale, "wtSetupActionRetry", nil)
+}
+
+// WtSetupActionStartAnyway says "Start agent anyway"
+// in the language the app shows.
+func WtSetupActionStartAnyway() string { return In(i18n.Locale()).WtSetupActionStartAnyway() }
+
+// WtSetupActionStartAnyway says "Start agent anyway"
+// in the language of msgs.
+func (msgs Messages) WtSetupActionStartAnyway() string {
+	return Catalog.Format(msgs.locale, "wtSetupActionStartAnyway", nil)
+}
+
+// WtSetupDoneSummaryFmt says "Worktree ready ({branch}) · {elapsed}"
+// in the language the app shows.
+func WtSetupDoneSummaryFmt(branch string, elapsed string) string {
+	return In(i18n.Locale()).WtSetupDoneSummaryFmt(branch, elapsed)
+}
+
+// WtSetupDoneSummaryFmt says "Worktree ready ({branch}) · {elapsed}"
+// in the language of msgs.
+func (msgs Messages) WtSetupDoneSummaryFmt(branch string, elapsed string) string {
+	return Catalog.Format(msgs.locale, "wtSetupDoneSummaryFmt", map[string]any{"branch": branch, "elapsed": elapsed})
+}
+
+// WtSetupPercentFmt says "{percent}%"
+// in the language the app shows.
+func WtSetupPercentFmt(percent string) string { return In(i18n.Locale()).WtSetupPercentFmt(percent) }
+
+// WtSetupPercentFmt says "{percent}%"
+// in the language of msgs.
+func (msgs Messages) WtSetupPercentFmt(percent string) string {
+	return Catalog.Format(msgs.locale, "wtSetupPercentFmt", map[string]any{"percent": percent})
+}

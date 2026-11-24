@@ -1,0 +1,890 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/locales"
+)
+
+type lastWorktreeChoice struct {
+	Path   string
+	Branch string
+}
+
+type worktreeUIActionHooks struct {
+	onCancel       func(sessionID string)
+	onWorkLocally  func(sessionID string)
+	onRetry        func(sessionID string)
+	onContinue     func(sessionID string)
+	onOpenTerminal func(terminalID string)
+}
+
+func (a *app) recordLastWorktreeForProject(projectID, wtPath, branch string) {
+	pid := strings.TrimSpace(projectID)
+	p := strings.TrimSpace(wtPath)
+	if pid == "" || p == "" {
+		return
+	}
+	if a.agent.lastWorktreeByProject == nil {
+		a.agent.lastWorktreeByProject = make(map[string]lastWorktreeChoice)
+	}
+	a.agent.lastWorktreeByProject[pid] = lastWorktreeChoice{
+		Path:   p,
+		Branch: strings.TrimSpace(branch),
+	}
+}
+
+func (a *app) lastWorktreeForProject(projectID string) (lastWorktreeChoice, bool) {
+	if a == nil || a.agent.lastWorktreeByProject == nil {
+		return lastWorktreeChoice{}, false
+	}
+	ch, ok := a.agent.lastWorktreeByProject[strings.TrimSpace(projectID)]
+	if !ok || strings.TrimSpace(ch.Path) == "" {
+		return lastWorktreeChoice{}, false
+	}
+	return ch, true
+}
+
+func (a *app) setAgentWorktreeSetupSnapshot(sessionID string, snap *agentsvc.WorktreeSetupSnapshot) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	if a.agent.worktreeSetupBySession == nil {
+		a.agent.worktreeSetupBySession = make(map[string]*agentsvc.WorktreeSetupSnapshot)
+	}
+	if snap == nil {
+		delete(a.agent.worktreeSetupBySession, sid)
+		return
+	}
+	cp := *snap
+	cp.Stages = make([]agentsvc.WorktreeSetupStage, len(snap.Stages))
+	for i, st := range snap.Stages {
+		st.Tail = append([]string(nil), st.Tail...)
+		if st.Percent != nil {
+			v := *st.Percent
+			st.Percent = &v
+		}
+		cp.Stages[i] = st
+	}
+	if snap.SetupScript != nil {
+		sc := *snap.SetupScript
+		cp.SetupScript = &sc
+	}
+	a.agent.worktreeSetupBySession[sid] = &cp
+	if cp.WorktreePath != "" {
+		if sess, ok := a.agentFindSession(sid); ok {
+			a.recordLastWorktreeForProject(sess.ProjectID, cp.WorktreePath, cp.Branch)
+		}
+	}
+}
+
+func (a *app) agentWorktreeSetupSnapshot(sessionID string) *agentsvc.WorktreeSetupSnapshot {
+	if a == nil || a.agent.worktreeSetupBySession == nil {
+		return nil
+	}
+	return a.agent.worktreeSetupBySession[strings.TrimSpace(sessionID)]
+}
+
+func (a *app) resolvedWorktreeSettingsForProject(projectID string) agentsvc.ResolvedWorktreeSettings {
+	base := agentsvc.DefaultWorktreeSettings()
+	if a != nil && a.agent.worktreeSettings != nil {
+		base = *a.agent.worktreeSettings
+	}
+	res := agentsvc.ResolvedWorktreeSettings{
+		WorktreesDirectory:          base.WorktreesDirectory,
+		FastCheckout:                base.FastCheckout,
+		NewWorktreesStartFromOrigin: base.NewWorktreesStartFromOrigin,
+		WorktreeSubmodules:          base.WorktreeSubmodules,
+		BranchNamingMode:            base.BranchNamingMode,
+		BranchNamePrefix:            base.BranchNamePrefix,
+		BranchNameInstructions:      base.BranchNameInstructions,
+		Cleanup:                     base.Cleanup,
+	}
+	if ov, ok := base.ProjectOverrides[strings.TrimSpace(projectID)]; ok {
+		if ov.NewWorktreesStartFromOrigin != nil {
+			res.NewWorktreesStartFromOrigin = *ov.NewWorktreesStartFromOrigin
+		}
+		if ov.WorktreeSubmodules != nil && *ov.WorktreeSubmodules != "" {
+			res.WorktreeSubmodules = *ov.WorktreeSubmodules
+		}
+		if ov.BranchNamingMode != nil && *ov.BranchNamingMode != "" {
+			res.BranchNamingMode = *ov.BranchNamingMode
+		}
+		if ov.BranchNamePrefix != nil {
+			res.BranchNamePrefix = *ov.BranchNamePrefix
+		}
+		if ov.BranchNameInstructions != nil {
+			res.BranchNameInstructions = *ov.BranchNameInstructions
+		}
+	}
+	return res
+}
+
+func (pv *agentPaneView) effectiveWorktreeStrategy(resolved agentsvc.ResolvedWorktreeSettings) agentsvc.WorkspaceStrategy {
+	if pv == nil {
+		return agentsvc.WorkspaceStrategy{Type: agentsvc.WorkspaceStrategyLocal}
+	}
+	mode := strings.TrimSpace(pv.wtMode)
+	if mode == "" {
+		mode = agentsvc.WorkspaceStrategyLocal
+	}
+	switch mode {
+	case agentsvc.WorkspaceStrategyWorktree:
+		startRemote := resolved.NewWorktreesStartFromOrigin
+		if pv.wtStartFromRemote != nil {
+			startRemote = *pv.wtStartFromRemote
+		}
+		return agentsvc.WorkspaceStrategy{
+			Type:            agentsvc.WorkspaceStrategyWorktree,
+			BaseRef:         strings.TrimSpace(pv.wtBaseBranch),
+			StartFromOrigin: startRemote,
+			Repositories:    append([]string(nil), pv.wtSelectedRepos...),
+		}
+	case agentsvc.WorkspaceStrategyExistingWorktree:
+		return agentsvc.WorkspaceStrategy{
+			Type:         agentsvc.WorkspaceStrategyExistingWorktree,
+			WorktreePath: strings.TrimSpace(pv.wtExistingPath),
+			Branch:       strings.TrimSpace(pv.wtExistingBranch),
+		}
+	default:
+		return agentsvc.WorkspaceStrategy{Type: agentsvc.WorkspaceStrategyLocal}
+	}
+}
+
+func (a *app) renderComposerWorktreeControls(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, proj agentsvc.Project, currentBranch string,
+	metaCtrlH float32, compactDocked, sideChatRow, iconOnlyBranch bool, availableWidth float32,
+) {
+	if pv == nil || blk == nil {
+		return
+	}
+	// Check if bound to an already-launched session.
+	var boundSess agentsvc.Session
+	hasBound := false
+	isLocked := false
+	if blk.SessionID != "" {
+		if sess, ok := a.agentFindSession(blk.SessionID); ok {
+			boundSess = sess
+			hasBound = true
+			if sess.MessageCount > 0 || strings.TrimSpace(sess.ActiveNativeThreadID()) != "" ||
+				sess.Status == "running" || strings.TrimSpace(sess.WorktreePath) != "" ||
+				a.agentWorktreeSetupSnapshot(sess.ID) != nil {
+				isLocked = true
+			}
+		}
+	}
+
+	// Already-started session bound to a worktree: render locked worktree pill with path tooltip + copy action.
+	if isLocked && hasBound && strings.TrimSpace(boundSess.WorktreePath) != "" {
+		wtBranch := strings.TrimSpace(boundSess.Branch)
+		if wtBranch == "" {
+			wtBranch = currentBranch
+		}
+		if wtBranch == "" {
+			wtBranch = filepath.Base(boundSess.WorktreePath)
+		}
+		pillLabel := tx.WtModeExistingFmt(wtBranch)
+		lockedBtn := ui.ButtonBase(c.Key("composer-wt-locked-"+blk.ID)).
+			Height(metaCtrlH).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).
+			Label(pillLabel).Tooltip(tx.WtModeLockedTooltipFmt(boundSess.WorktreePath))
+		if lockedBtn.Pressed() {
+			lockedBtn.Background(p.Pressed)
+		} else if lockedBtn.Hovered() {
+			lockedBtn.Background(p.Hover)
+		}
+		lockedBtn.Children(func() {
+			agentBranchIcon.standardView(c, p.Accent).Shrink(0)
+			if !iconOnlyBranch {
+				ui.Text(c, pillLabel).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").MaxWidth(170).MinWidth(0)
+			}
+		})
+		lockedBtn.OnClick(func() {
+			c.Services().WriteClipboard(boundSess.WorktreePath)
+			a.queueToast("info", tx.WtCopyPath(), "")
+		})
+		return
+	}
+
+	// Already-started local session: keep classic branch chip (upgraded in M3 Smart Branch Picker).
+	if isLocked {
+		branchMaxW := float32(150)
+		branchPadX := float32(4)
+		branchGap := float32(3)
+		if compactDocked || sideChatRow {
+			branchMaxW = 62
+			branchPadX = 3
+			branchGap = 2
+		}
+		btn := ui.ButtonBase(c.Key("composer-branch-" + blk.ID)).Height(metaCtrlH).AlignItems(ui.Center).MinWidth(0).
+			Label(currentBranch).Tooltip(tx.AgentGitBranchTooltip(currentBranch))
+		if btn.Pressed() {
+			btn.Background(p.Pressed)
+		} else if btn.Hovered() {
+			btn.Background(p.Hover)
+		}
+		btn.OnClick(func() {
+			a.touchHapticSelection(c)
+			a.openAgentWorkspacePopover(c, blk.ID, "branches")
+		})
+		if compactDocked || sideChatRow {
+			btn.Shrink(0)
+		} else {
+			btn.Shrink(1)
+		}
+		btn.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
+			agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+			if !iconOnlyBranch {
+				ui.Text(c, currentBranch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
+			}
+		})
+		return
+	}
+
+	// Narrow-width hysteresis collapse (< 600 collapse, > 660 expand) for New worktree + Base branch pair.
+	if availableWidth > 0 {
+		if availableWidth < 600 {
+			pv.wtCompactNarrow = true
+		} else if availableWidth > 660 {
+			pv.wtCompactNarrow = false
+		}
+	}
+
+	resolved := a.resolvedWorktreeSettingsForProject(proj.ID)
+	strat := pv.effectiveWorktreeStrategy(resolved)
+	baseBranch := strat.BaseRef
+	if baseBranch == "" {
+		baseBranch = strings.TrimSpace(currentBranch)
+	}
+	if baseBranch == "" {
+		baseBranch = "main"
+	}
+
+	modeLabel := tx.WtModeLocal()
+	modeAccent := false
+	switch strat.Type {
+	case agentsvc.WorkspaceStrategyWorktree:
+		modeAccent = true
+		if pv.wtCompactNarrow || compactDocked {
+			modeLabel = tx.WtNewWorktreeSummaryFmt(baseBranch)
+		} else {
+			modeLabel = tx.WtModeNew()
+		}
+	case agentsvc.WorkspaceStrategyExistingWorktree:
+		modeAccent = true
+		br := strat.Branch
+		if br == "" {
+			br = filepath.Base(strat.WorktreePath)
+		}
+		modeLabel = tx.WtModeExistingFmt(br)
+	}
+
+	ui.Row(c.Key("composer-wt-strip-"+blk.ID)).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
+		// Workspace mode button
+		modeBtn := ui.ButtonBase(c.Key("composer-wt-mode-"+blk.ID)).
+			Height(metaCtrlH).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).
+			Label(modeLabel).AccessSelected(pv.wtModeMenuOpen || modeAccent)
+		if modeBtn.Pressed() {
+			modeBtn.Background(p.Pressed)
+		} else if pv.wtModeMenuOpen {
+			modeBtn.Background(surf.RowSelected)
+		} else if modeBtn.Hovered() {
+			modeBtn.Background(surf.RowHover)
+		} else if modeAccent {
+			modeBtn.Background(p.Accent.Alpha(0.10))
+		}
+		iconColor := tones.Secondary
+		textColor := tones.Secondary
+		if modeAccent {
+			iconColor = p.Accent
+			textColor = p.Text
+		}
+		modeBtn.Children(func() {
+			agentBranchIcon.standardView(c, iconColor).Shrink(0)
+			if !iconOnlyBranch {
+				ui.Text(c, modeLabel).FontSize(12).TextColor(textColor).SingleLine().Ellipsis("…").MaxWidth(180).MinWidth(0)
+				chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+			}
+		})
+		modeBtn.OnClick(func() {
+			pv.wtModeMenuOpen = !pv.wtModeMenuOpen
+			if pv.wtModeMenuOpen {
+				pv.wtBaseMenuOpen = false
+			}
+		})
+
+		// Base branch chip (shown beside mode button when in New worktree mode and not collapsed narrow)
+		if strat.Type == agentsvc.WorkspaceStrategyWorktree && !pv.wtCompactNarrow && !compactDocked {
+			baseLabel := tx.WtBaseFromFmt(baseBranch)
+			if strat.StartFromOrigin {
+				baseLabel = tx.WtBaseFromRemoteFmt(baseBranch)
+			}
+			baseBtn := ui.ButtonBase(c.Key("composer-wt-base-"+blk.ID)).
+				Height(metaCtrlH).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).
+				Label(baseLabel).AccessSelected(pv.wtBaseMenuOpen)
+			if baseBtn.Pressed() {
+				baseBtn.Background(p.Pressed)
+			} else if pv.wtBaseMenuOpen {
+				baseBtn.Background(surf.RowSelected)
+			} else if baseBtn.Hovered() {
+				baseBtn.Background(surf.RowHover)
+			}
+			baseBtn.Children(func() {
+				ui.Text(c, baseLabel).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(160).MinWidth(0)
+				chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+			})
+			baseBtn.OnClick(func() {
+				pv.wtBaseMenuOpen = !pv.wtBaseMenuOpen
+				if pv.wtBaseMenuOpen {
+					pv.wtModeMenuOpen = false
+					if len(pv.wsBranches) == 0 && proj.RootPath != "" {
+						a.loadWorkspacePopoverBranches(blk.ID, pv, a.blockWorkspaceServerID(blk), proj.RootPath)
+					}
+				}
+			})
+		}
+	})
+
+	// Workspace mode menu popover
+	if pv.wtModeMenuOpen {
+		prevWT, hasPrev := a.lastWorktreeForProject(proj.ID)
+		ui.Column(c.Key("composer-wt-mode-menu-"+blk.ID)).
+			Width(260).Padding(6).Gap(2).Radius(10).
+			Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).
+			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.22)).
+			Children(func() {
+				ui.Text(c, tx.WtModeMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 8, 4, 8)
+				renderOpt := func(key, label string, selected bool, onPick func()) {
+					row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(6, 8).Radius(7).Gap(6).
+						AlignItems(ui.Center).Label(label).AccessSelected(selected)
+					if row.Pressed() {
+						row.Background(p.Pressed)
+					} else if selected {
+						row.Background(surf.RowSelected)
+					} else if row.Hovered() {
+						row.Background(surf.RowHover)
+					}
+					row.Children(func() {
+						ui.Text(c, label).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
+						if selected {
+							checkIcon.standardView(c, p.Accent).Shrink(0)
+						}
+					})
+					row.OnClick(onPick)
+				}
+				renderOpt("wt-opt-local-"+blk.ID, tx.WtModeLocal(), strat.Type == agentsvc.WorkspaceStrategyLocal, func() {
+					pv.wtMode = agentsvc.WorkspaceStrategyLocal
+					pv.wtModeMenuOpen = false
+				})
+				renderOpt("wt-opt-new-"+blk.ID, tx.WtModeNew(), strat.Type == agentsvc.WorkspaceStrategyWorktree, func() {
+					pv.wtMode = agentsvc.WorkspaceStrategyWorktree
+					if pv.wtBaseBranch == "" && currentBranch != "" {
+						pv.wtBaseBranch = currentBranch
+					}
+					pv.wtModeMenuOpen = false
+				})
+				if hasPrev {
+					br := prevWT.Branch
+					if br == "" {
+						br = filepath.Base(prevWT.Path)
+					}
+					renderOpt("wt-opt-prev-"+blk.ID, tx.WtModePreviousFmt(br), strat.Type == agentsvc.WorkspaceStrategyExistingWorktree && strat.WorktreePath == prevWT.Path, func() {
+						pv.wtMode = agentsvc.WorkspaceStrategyExistingWorktree
+						pv.wtExistingPath = prevWT.Path
+						pv.wtExistingBranch = prevWT.Branch
+						pv.wtModeMenuOpen = false
+					})
+				}
+			})
+	}
+
+	// Base branch + Start from remote popover
+	if pv.wtBaseMenuOpen {
+		ui.Column(c.Key("composer-wt-base-menu-"+blk.ID)).
+			Width(270).Padding(8).Gap(6).Radius(10).
+			Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).
+			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.22)).
+			Children(func() {
+				// Inline Start from remote toggle
+				remoteRow := ui.ButtonBase(c.Key("wt-base-remote-toggle-"+blk.ID)).
+					FillWidth().Padding(6, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+					Label(tx.WtStartFromRemote()).AccessSelected(strat.StartFromOrigin)
+				if remoteRow.Hovered() {
+					remoteRow.Background(surf.RowHover)
+				}
+				remoteRow.Children(func() {
+					ui.Column(c).Grow(1).Gap(1).Children(func() {
+						ui.Text(c, tx.WtStartFromRemote()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+						ui.Text(c, tx.WtStartFromRemoteDesc()).FontSize(11).TextColor(tones.Tertiary).SingleLine()
+					})
+					toggleColor := surf.SegmentTrackBg
+					if strat.StartFromOrigin {
+						toggleColor = p.Accent
+					}
+					ui.Box(c).Size(28, 16).Radius(8).Background(toggleColor).Padding(2).AlignItems(ui.Center).Children(func() {
+						knob := ui.Box(c).Size(12, 12).Radius(6).Background(ui.RGB(255, 255, 255))
+						if strat.StartFromOrigin {
+							knob.Margin(0, 0, 0, 12)
+						}
+					})
+				})
+				remoteRow.OnClick(func() {
+					next := !strat.StartFromOrigin
+					pv.wtStartFromRemote = &next
+				})
+
+				ui.Box(c).FillWidth().Height(1).Background(surf.PopoverBorder.Alpha(0.6))
+
+				// Local branch candidates
+				branches := make([]string, 0, len(pv.wsBranches)+1)
+				seen := map[string]bool{}
+				if currentBranch != "" {
+					branches = append(branches, currentBranch)
+					seen[currentBranch] = true
+				}
+				for _, b := range pv.wsBranches {
+					if b.Remote || strings.TrimSpace(b.Name) == "" || seen[b.Name] {
+						continue
+					}
+					seen[b.Name] = true
+					branches = append(branches, b.Name)
+				}
+				for _, br := range branches {
+					name := br
+					sel := name == baseBranch
+					row := ui.ButtonBase(c.Key("wt-base-opt-"+blk.ID+"-"+name)).
+						FillWidth().Padding(5, 8).Radius(6).Gap(6).AlignItems(ui.Center).
+						Label(name).AccessSelected(sel)
+					if sel {
+						row.Background(surf.RowSelected)
+					} else if row.Hovered() {
+						row.Background(surf.RowHover)
+					}
+					row.Children(func() {
+						agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+						ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
+						if sel {
+							checkIcon.standardView(c, p.Accent).Shrink(0)
+						}
+					})
+					row.OnClick(func() {
+						pv.wtBaseBranch = name
+						pv.wtBaseMenuOpen = false
+					})
+				}
+			})
+	}
+}
+
+func formatWorktreeElapsed(startedAtMs, finishedAtMs int64, now time.Time) string {
+	if startedAtMs <= 0 {
+		return "0s"
+	}
+	endMs := finishedAtMs
+	if endMs <= 0 {
+		endMs = now.UnixMilli()
+	}
+	d := time.Duration(max(int64(0), endMs-startedAtMs)) * time.Millisecond
+	if d < time.Second {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	if d < time.Minute {
+		return fmt.Sprintf("%.1fs", d.Seconds())
+	}
+	mins := int(d / time.Minute)
+	secs := int((d % time.Minute) / time.Second)
+	return fmt.Sprintf("%dm%ds", mins, secs)
+}
+
+func worktreeSetupStageLabel(tx locales.Messages, stageID string) string {
+	switch stageID {
+	case agentsvc.WorktreeSetupStageFetch:
+		return tx.WtSetupStageFetch()
+	case agentsvc.WorktreeSetupStageCheckout:
+		return tx.WtSetupStageCheckout()
+	case agentsvc.WorktreeSetupStageSubmodules:
+		return tx.WtSetupStageSubmodules()
+	case agentsvc.WorktreeSetupStageSetupScript:
+		return tx.WtSetupStageScript()
+	case agentsvc.WorktreeSetupStageAgent:
+		return tx.WtSetupStageAgent()
+	default:
+		return stageID
+	}
+}
+
+func (a *app) renderWorktreeSetupCard(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+	blk *UIBlock, pv *agentPaneView, sess agentsvc.Session, snap *agentsvc.WorktreeSetupSnapshot,
+) {
+	if snap == nil {
+		return
+	}
+	disableMotion := a.agentMotionDisabled(c)
+	elapsed := formatWorktreeElapsed(snap.StartedAtMs, snap.EndedAtMs, c.Now())
+	setupTermID := ""
+	if snap.SetupScript != nil {
+		setupTermID = strings.TrimSpace(snap.SetupScript.TerminalID)
+	}
+
+	// Auto-collapsed compact summary bar when phase == done and user hasn't expanded details.
+	if snap.Phase == agentsvc.WorktreeSetupPhaseDone && (pv == nil || !pv.wtSetupDetailsOpen) {
+		br := snap.Branch
+		if br == "" {
+			br = sess.Branch
+		}
+		summary := tx.WtSetupDoneSummaryFmt(br, elapsed)
+		ui.Row(c.Key("wt-setup-done-bar-"+sess.ID)).FillWidth().Padding(8, 12).Radius(10).Gap(8).
+			AlignItems(ui.Center).Background(tones.CardBg).Border(0.5, tones.CardBorder).
+			Children(func() {
+				checkIcon.standardView(c, p.Success).Shrink(0)
+				ui.Text(c, summary).FontSize(12.5).TextColor(tones.Secondary).Grow(1).SingleLine().Ellipsis("…")
+				if setupTermID != "" {
+					agentReqActionButton(c, p, tones, surf, "wt-setup-done-term-"+sess.ID, tx.WtSetupActionOpenTerminal(), false, false, false, disableMotion, func() {
+						a.agentOpenSetupTerminal(setupTermID)
+					})
+				}
+				detBtn := ui.ButtonBase(c.Key("wt-setup-done-det-"+sess.ID)).Padding(4, 8).Radius(6).
+					Label(tx.WtSetupActionDetails())
+				if detBtn.Hovered() {
+					detBtn.Background(surf.RowHover)
+				}
+				detBtn.Children(func() {
+					ui.Text(c, tx.WtSetupActionDetails()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+				})
+				detBtn.OnClick(func() {
+					if pv != nil {
+						pv.wtSetupDetailsOpen = true
+					}
+				})
+			})
+		return
+	}
+
+	headerTitle := tx.WtSetupTitlePreparing()
+	headerColor := p.Text
+	switch snap.Phase {
+	case agentsvc.WorktreeSetupPhaseFailed:
+		headerTitle = tx.WtSetupTitleFailed()
+		headerColor = p.Danger
+	case agentsvc.WorktreeSetupPhaseCancelled:
+		headerTitle = tx.WtSetupTitleCancelled()
+		headerColor = tones.Secondary
+	case agentsvc.WorktreeSetupPhaseDone:
+		headerTitle = tx.WtSetupTitleDone()
+		headerColor = p.Success
+	}
+
+	ui.Column(c.Key("wt-setup-card-"+sess.ID)).FillWidth().Padding(12, 14).Radius(12).Gap(10).
+		Background(tones.CardBg).Border(0.5, tones.CardBorder).
+		Children(func() {
+			// Header row
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				agentBranchIcon.standardView(c, p.Accent).Shrink(0)
+				ui.Text(c, headerTitle).FontSize(13.5).FontWeight(600).TextColor(headerColor).Grow(1).SingleLine()
+				if snap.Branch != "" {
+					ui.Box(c).Padding(2, 6).Radius(5).Background(surf.SegmentTrackBg).Children(func() {
+						ui.Text(c, snap.Branch).Font(a.monoFontFamily()).FontSize(11).TextColor(tones.Secondary).SingleLine()
+					})
+				}
+				ui.Text(c, elapsed).Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+				if snap.Phase == agentsvc.WorktreeSetupPhaseDone && pv != nil {
+					hideBtn := ui.ButtonBase(c.Key("wt-setup-hide-"+sess.ID)).Padding(3, 6).Radius(5).Label(tx.WtSetupActionHideDetails())
+					if hideBtn.Hovered() {
+						hideBtn.Background(surf.RowHover)
+					}
+					hideBtn.Children(func() {
+						ui.Text(c, tx.WtSetupActionHideDetails()).FontSize(11.5).TextColor(tones.Secondary).SingleLine()
+					})
+					hideBtn.OnClick(func() { pv.wtSetupDetailsOpen = false })
+				}
+			})
+
+			// 5-stage progress list
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				for _, st := range snap.Stages {
+					stage := st
+					ui.Row(c.Key("wt-stage-"+sess.ID+"-"+stage.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+						dotColor := tones.Tertiary
+						switch stage.Status {
+						case agentsvc.WorktreeSetupStatusDone:
+							dotColor = p.Success
+						case agentsvc.WorktreeSetupStatusRunning:
+							dotColor = p.Accent
+						case agentsvc.WorktreeSetupStatusFailed:
+							dotColor = p.Danger
+						}
+						ui.Box(c).Size(7, 7).Radius(4).Background(dotColor).Shrink(0)
+						label := worktreeSetupStageLabel(tx, stage.ID)
+						ui.Text(c, label).FontSize(12.5).TextColor(p.Text).SingleLine()
+						if stage.ID == agentsvc.WorktreeSetupStageCheckout && stage.Status == agentsvc.WorktreeSetupStatusRunning && stage.Percent != nil && *stage.Percent > 0 {
+							ui.Text(c, tx.WtSetupPercentFmt(strconv.Itoa(*stage.Percent))).
+								Font(a.monoFontFamily()).FontSize(11.5).TextColor(p.Accent).SingleLine()
+						}
+						if stage.Detail != "" {
+							ui.Text(c, stage.Detail).FontSize(11.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…").Grow(1)
+						}
+					})
+				}
+			})
+
+			// Live 4-line ANSI-stripped setup script output tail
+			var setupTail []string
+			for _, st := range snap.Stages {
+				if st.ID == agentsvc.WorktreeSetupStageSetupScript && len(st.Tail) > 0 {
+					setupTail = st.Tail
+					break
+				}
+			}
+			if len(setupTail) > 0 {
+				ui.Column(c.Key("wt-setup-tail-"+sess.ID)).FillWidth().Padding(8, 10).Radius(8).Gap(2).
+					Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
+					Children(func() {
+						for i, line := range setupTail {
+							ui.Text(c.Key(fmt.Sprintf("wt-tail-%s-%d", sess.ID, i)), line).
+								Font(a.monoFontFamily()).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+						}
+					})
+			}
+
+			// Error banner
+			if snap.Error != "" {
+				ui.Row(c).FillWidth().Padding(6, 8).Radius(8).Gap(6).AlignItems(ui.Center).
+					Background(p.DangerContainer.Alpha(0.75)).Children(func() {
+					statusErrorIcon.standardView(c, p.Danger).Shrink(0)
+					ui.Text(c, displayHomeText(snap.Error)).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).Selectable()
+				})
+			}
+
+			// Action bar
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				if setupTermID != "" {
+					agentReqActionButton(c, p, tones, surf, "wt-setup-term-"+sess.ID, tx.WtSetupActionOpenTerminal(), false, false, false, disableMotion, func() {
+						a.agentOpenSetupTerminal(setupTermID)
+					})
+				}
+				if snap.Phase == agentsvc.WorktreeSetupPhaseFailed {
+					agentReqActionButton(c, p, tones, surf, "wt-setup-retry-"+sess.ID, tx.WtSetupActionRetry(), true, false, false, disableMotion, func() {
+						a.agentRetryWorktreeSetup(sess.ID)
+					})
+					agentReqActionButton(c, p, tones, surf, "wt-setup-continue-"+sess.ID, tx.WtSetupActionStartAnyway(), false, false, false, disableMotion, func() {
+						a.agentContinueWorktreeSetup(sess.ID)
+					})
+				}
+				if snap.Phase == agentsvc.WorktreeSetupPhaseRunning || snap.Phase == agentsvc.WorktreeSetupPhaseFailed {
+					agentReqActionButton(c, p, tones, surf, "wt-setup-local-"+sess.ID, tx.WtSetupActionWorkLocally(), false, false, false, disableMotion, func() {
+						a.agentWorkLocallyFromSetup(sess.ID)
+					})
+					if snap.Cancellable || snap.Phase == agentsvc.WorktreeSetupPhaseFailed {
+						agentReqActionButton(c, p, tones, surf, "wt-setup-cancel-"+sess.ID, tx.WtSetupActionCancel(), false, true, false, disableMotion, func() {
+							a.agentCancelWorktreeSetup(blk.ID, sess.ID)
+						})
+					}
+				}
+			})
+		})
+}
+
+func (a *app) agentOpenSetupTerminal(terminalID string) {
+	tid := strings.TrimSpace(terminalID)
+	if tid == "" {
+		return
+	}
+	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onOpenTerminal != nil {
+		a.agent.worktreeActionHooks.onOpenTerminal(tid)
+		return
+	}
+	a.activateOrOpenTerminalByID(tid)
+}
+
+func (a *app) activateOrOpenTerminalByID(terminalID string) {
+	wl := a.ensureLayout()
+	for _, b := range wl.Blocks {
+		if b != nil && b.Kind == blockKindTerminal && b.TerminalID == terminalID {
+			if win := wl.windowContainingBlock(b.ID); win != nil {
+				wl.ActiveWindowID = win.ID
+				win.FocusedBlockID = b.ID
+			}
+			a.invalidateAllWindows()
+			return
+		}
+	}
+	win := wl.activeWindow()
+	if win == nil {
+		return
+	}
+	anchorID := win.FocusedBlockID
+	if anchorID == "" {
+		return
+	}
+	newID := wl.splitBlockSideWithPercent(anchorID, "down", blockKindTerminal, goldenSplitPct)
+	if newID == "" {
+		return
+	}
+	if termBlk := wl.Blocks[newID]; termBlk != nil {
+		termBlk.TerminalID = terminalID
+		win.FocusedBlockID = termBlk.ID
+		v := a.ensureTerminalViewStruct(termBlk.ID)
+		v.pendingFocus = true
+		a.invalidateAllWindows()
+	}
+}
+
+func (a *app) agentCancelWorktreeSetup(blockID, sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onCancel != nil {
+		a.agent.worktreeActionHooks.onCancel(sid)
+		return
+	}
+	serverID, rawSID := splitServerEntityID(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var res agentsvc.CancelWorktreeSetupResult
+		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.cancel", map[string]any{
+			"session_id": rawSID,
+		}, &res)
+		mygo.RunOnMain(func() {
+			if err != nil {
+				a.queueErrorToast(err)
+				return
+			}
+			a.setAgentWorktreeSetupSnapshot(sid, nil)
+			if pv := a.agent.panes[blockID]; pv != nil && strings.TrimSpace(res.RestoredPrompt) != "" {
+				pv.draft = res.RestoredPrompt
+				pv.attachments = append([]string(nil), res.RestoredAttachments...)
+			}
+			a.invalidateAllWindows()
+		})
+	}()
+}
+
+func (a *app) agentWorkLocallyFromSetup(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onWorkLocally != nil {
+		a.agent.worktreeActionHooks.onWorkLocally(sid)
+		return
+	}
+	serverID, rawSID := splitServerEntityID(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.work_locally", map[string]any{
+			"session_id": rawSID,
+		}, nil)
+		mygo.RunOnMain(func() {
+			if err != nil {
+				a.queueErrorToast(err)
+				return
+			}
+			a.setAgentWorktreeSetupSnapshot(sid, nil)
+			a.invalidateAllWindows()
+		})
+	}()
+}
+
+func (a *app) agentRetryWorktreeSetup(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onRetry != nil {
+		a.agent.worktreeActionHooks.onRetry(sid)
+		return
+	}
+	serverID, rawSID := splitServerEntityID(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.retry", map[string]any{
+			"session_id": rawSID,
+		}, nil)
+		mygo.RunOnMain(func() {
+			if err != nil {
+				a.queueErrorToast(err)
+			}
+			a.invalidateAllWindows()
+		})
+	}()
+}
+
+func (a *app) agentContinueWorktreeSetup(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onContinue != nil {
+		a.agent.worktreeActionHooks.onContinue(sid)
+		return
+	}
+	serverID, rawSID := splitServerEntityID(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "agent.worktree.setup.continue", map[string]any{
+			"session_id": rawSID,
+		}, nil)
+		mygo.RunOnMain(func() {
+			if err != nil {
+				a.queueErrorToast(err)
+			}
+			a.invalidateAllWindows()
+		})
+	}()
+}
+
+func (a *app) agentFetchWorktreeSettings(onDone func(agentsvc.WorktreeSettings, error)) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		var out agentsvc.WorktreeSettings
+		_, _, err := a.callAgentRPCWithGeneration(ctx, localServerID, "worktree.settings.get", nil, &out)
+		mygo.RunOnMain(func() {
+			if err == nil {
+				cp := out
+				a.agent.worktreeSettings = &cp
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+			a.invalidateAllWindows()
+		})
+	}()
+}
+
+func (a *app) agentUpdateWorktreeSettings(next agentsvc.WorktreeSettings, onDone func(agentsvc.WorktreeSettings, error)) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var out agentsvc.WorktreeSettings
+		_, _, err := a.callAgentRPCWithGeneration(ctx, localServerID, "worktree.settings.update", map[string]any{
+			"settings": next,
+		}, &out)
+		mygo.RunOnMain(func() {
+			if err == nil {
+				cp := out
+				a.agent.worktreeSettings = &cp
+			}
+			if onDone != nil {
+				onDone(out, err)
+			}
+			a.invalidateAllWindows()
+		})
+	}()
+}

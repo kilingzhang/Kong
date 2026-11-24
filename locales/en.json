@@ -6768,5 +6768,97 @@
   "chatTransEnglishPrefix": "EN",
   "chatTransExpressionsFmt": "Expressions · {count}",
   "chatTransActionTranslate": "Translate",
-  "extTransReferenceRepo": "GitHub (kilingzhang/phrase)"
+  "extTransReferenceRepo": "GitHub (kilingzhang/phrase)",
+  "wtModeLocal": "Current checkout",
+  "wtModeNew": "New worktree",
+  "wtModeExisting": "Existing worktree",
+  "wtModeExistingFmt": "Worktree ({branch})",
+  "@wtModeExistingFmt": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "wtModePreviousFmt": "Previous worktree ({branch})",
+  "@wtModePreviousFmt": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "wtModeLockedTooltipFmt": "Worktree locked: {path}",
+  "@wtModeLockedTooltipFmt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "wtCopyPath": "Copy worktree path",
+  "wtBaseFromFmt": "From {branch}",
+  "@wtBaseFromFmt": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "wtBaseFromRemoteFmt": "From {branch} (remote)",
+  "@wtBaseFromRemoteFmt": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      }
+    }
+  },
+  "wtStartFromRemote": "Start from remote",
+  "wtStartFromRemoteDesc": "Fetch origin before creating worktree",
+  "wtNewWorktreeSummaryFmt": "New worktree · {base}",
+  "@wtNewWorktreeSummaryFmt": {
+    "placeholders": {
+      "base": {
+        "type": "String"
+      }
+    }
+  },
+  "wtModeMenuTitle": "Workspace",
+  "wtScriptRunOnCreate": "Run on worktree create",
+  "wtScriptRunAsync": "Run asynchronously",
+  "wtSetupTitlePreparing": "Preparing worktree…",
+  "wtSetupTitleFailed": "Worktree setup failed",
+  "wtSetupTitleCancelled": "Worktree setup cancelled",
+  "wtSetupTitleDone": "Worktree ready",
+  "wtSetupStageFetch": "Fetch remote",
+  "wtSetupStageCheckout": "Create worktree",
+  "wtSetupStageSubmodules": "Submodules",
+  "wtSetupStageScript": "Setup script",
+  "wtSetupStageAgent": "Start agent",
+  "wtSetupActionDetails": "Details",
+  "wtSetupActionHideDetails": "Hide details",
+  "wtSetupActionOpenTerminal": "Open terminal",
+  "wtSetupActionCancel": "Cancel",
+  "wtSetupActionWorkLocally": "Work locally",
+  "wtSetupActionRetry": "Retry setup",
+  "wtSetupActionStartAnyway": "Start agent anyway",
+  "wtSetupDoneSummaryFmt": "Worktree ready ({branch}) · {elapsed}",
+  "@wtSetupDoneSummaryFmt": {
+    "placeholders": {
+      "branch": {
+        "type": "String"
+      },
+      "elapsed": {
+        "type": "String"
+      }
+    }
+  },
+  "wtSetupPercentFmt": "{percent}%",
+  "@wtSetupPercentFmt": {
+    "placeholders": {
+      "percent": {
+        "type": "String"
+      }
+    }
+  }
 }

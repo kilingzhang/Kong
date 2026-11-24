@@ -231,11 +231,15 @@ func (a *app) openThreadDetailsScriptModal(pv *agentPaneView, editScript *agents
 		pv.wsScriptName = editScript.Name
 		pv.wsScriptCmd = editScript.Command
 		pv.tdScriptIcon = agentsvc.NormalizeProjectScriptIcon(editScript.Icon)
+		pv.tdScriptRunOnWorktreeCreate = editScript.RunOnWorktreeCreate
+		pv.tdScriptAsync = editScript.Async
 	} else {
 		pv.wsScriptEditID = ""
 		pv.wsScriptName = ""
 		pv.wsScriptCmd = ""
 		pv.tdScriptIcon = "play"
+		pv.tdScriptRunOnWorktreeCreate = false
+		pv.tdScriptAsync = false
 	}
 	pv.tdScriptModalOpen = true
 	a.invalidateAllWindows()
@@ -308,15 +312,30 @@ func (a *app) renderThreadDetailsScriptModal(
 					next[i].Name = name
 					next[i].Command = cmd
 					next[i].Icon = icon
+					next[i].RunOnWorktreeCreate = pv.tdScriptRunOnWorktreeCreate
+					next[i].Async = pv.tdScriptRunOnWorktreeCreate && pv.tdScriptAsync
 					replaced = true
 					break
 				}
 			}
 			if !replaced {
-				next = append(next, agentsvc.ProjectScript{ID: pv.wsScriptEditID, Name: name, Command: cmd, Icon: icon})
+				next = append(next, agentsvc.ProjectScript{
+					ID:                  pv.wsScriptEditID,
+					Name:                name,
+					Command:             cmd,
+					Icon:                icon,
+					RunOnWorktreeCreate: pv.tdScriptRunOnWorktreeCreate,
+					Async:               pv.tdScriptRunOnWorktreeCreate && pv.tdScriptAsync,
+				})
 			}
 		} else {
-			next = append(next, agentsvc.ProjectScript{Name: name, Command: cmd, Icon: icon})
+			next = append(next, agentsvc.ProjectScript{
+				Name:                name,
+				Command:             cmd,
+				Icon:                icon,
+				RunOnWorktreeCreate: pv.tdScriptRunOnWorktreeCreate,
+				Async:               pv.tdScriptRunOnWorktreeCreate && pv.tdScriptAsync,
+			})
 		}
 		pv.wsScriptBusy = true
 		pv.wsScriptErr = ""
@@ -446,6 +465,42 @@ func (a *app) renderThreadDetailsScriptModal(
 							}
 							in.OnSubmit(saveScript)
 						})
+					})
+
+					// Worktree lifecycle script toggles
+					ui.Column(c).FillWidth().Gap(6).Children(func() {
+						renderToggleRow := func(key, label string, checked bool, onToggle func()) {
+							row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(5, 8).Radius(7).Gap(8).
+								AlignItems(ui.Center).Label(label).AccessSelected(checked)
+							if row.Hovered() {
+								row.Background(surf.RowHover)
+							}
+							row.Children(func() {
+								ui.Text(c, label).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine()
+								trackCol := surf.SegmentTrackBg
+								if checked {
+									trackCol = p.Accent
+								}
+								ui.Box(c).Size(28, 16).Radius(8).Background(trackCol).Padding(2).AlignItems(ui.Center).Children(func() {
+									knob := ui.Box(c).Size(12, 12).Radius(6).Background(ui.RGB(255, 255, 255))
+									if checked {
+										knob.Margin(0, 0, 0, 12)
+									}
+								})
+							})
+							row.OnClick(onToggle)
+						}
+						renderToggleRow("ws-script-wt-create-"+blk.ID, tx.WtScriptRunOnCreate(), pv.tdScriptRunOnWorktreeCreate, func() {
+							pv.tdScriptRunOnWorktreeCreate = !pv.tdScriptRunOnWorktreeCreate
+							if !pv.tdScriptRunOnWorktreeCreate {
+								pv.tdScriptAsync = false
+							}
+						})
+						if pv.tdScriptRunOnWorktreeCreate {
+							renderToggleRow("ws-script-wt-async-"+blk.ID, tx.WtScriptRunAsync(), pv.tdScriptAsync, func() {
+								pv.tdScriptAsync = !pv.tdScriptAsync
+							})
+						}
 					})
 
 					if pv.wsScriptErr != "" {

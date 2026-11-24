@@ -3427,7 +3427,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		}
 		proj, _ := a.agentFindProject(sess.ProjectID)
 		hasMobileOutbox := len(a.mobileOutboxEntriesForSession(sess.ID)) > 0
-		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.items) == 0 && len(sv.queuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.turnError == "" && sv.retryNotice == "" && !sv.truncated && sess.Status != "running" {
+		if !sess.IsHiddenChild() && strings.TrimSpace(sess.ActiveNativeThreadID()) == "" && len(sv.items) == 0 && len(sv.queuedTurns) == 0 && !hasMobileOutbox && sess.MessageCount == 0 && sv.turnError == "" && sv.retryNotice == "" && !sv.truncated && sess.Status != "running" && a.agentWorktreeSetupSnapshot(sess.ID) == nil {
 			pv.lastSessionID = sess.ID
 			pv.lastContentSeq = sv.contentSeq
 			a.renderAgentNewSessionPane(c, t, p, tones, m, tx, blk, pv, proj, sess, true, paneW)
@@ -3654,7 +3654,11 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 						if sv.truncated {
 							a.renderAgentHistoryEarlierControl(c, sess.ID, sv, tones, p, tx)
 						}
-						if len(sv.items) == 0 && sv.turnError == "" && sv.retryNotice == "" && !sv.truncated && !hasMobileOutbox {
+						wtSetupSnap := a.agentWorktreeSetupSnapshot(sess.ID)
+						if wtSetupSnap != nil {
+							a.renderWorktreeSetupCard(c, t, p, tones, surf, tx, blk, pv, sess, wtSetupSnap)
+						}
+						if wtSetupSnap == nil && len(sv.items) == 0 && sv.turnError == "" && sv.retryNotice == "" && !sv.truncated && !hasMobileOutbox {
 							if sv.hydrating && !sv.hydrated {
 								a.renderAgentSessionLoading(c, p, tones, tx, sess.ID, sv)
 							} else {
@@ -10576,42 +10580,34 @@ func (a *app) renderAgentBottomContextStrip(
 				if showFolderSelect && !compactDocked {
 					ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 				}
-				branchMaxW := float32(150)
-				branchPadX := float32(4)
-				branchGap := float32(3)
 				canSwitchBranch := !isSideChat && !proj.IsCreation()
-				var branchEl ui.Element
 				if canSwitchBranch {
-					btn := ui.ButtonBase(c.Key("composer-branch-" + blk.ID)).Height(metaCtrlH).AlignItems(ui.Center).MinWidth(0).
-						Label(branch).Tooltip(tx.AgentGitBranchTooltip(branch))
-					if btn.Pressed() {
-						btn.Background(p.Pressed)
-					} else if btn.Hovered() {
-						btn.Background(p.Hover)
+					availW := pv.chatPaneBounds.W
+					if sideChatWidth > 0 {
+						availW = sideChatWidth
 					}
-					btn.OnClick(func() {
-						a.touchHapticSelection(c)
-						a.openAgentWorkspacePopover(c, blk.ID, "branches")
+					a.renderComposerWorktreeControls(c, t, p, tones, surf, tx, blk, pv, proj, branch, metaCtrlH, compactDocked, sideChatRow, iconOnlyBranch, availW)
+				} else {
+					branchMaxW := float32(150)
+					branchPadX := float32(4)
+					branchGap := float32(3)
+					branchEl := ui.Row(c.Key("composer-branch-" + blk.ID)).Height(metaCtrlH).AlignItems(ui.Center).MinWidth(0).
+						Label(branch).Tooltip(tx.AgentGitBranchTooltip(branch))
+					if compactDocked || sideChatRow {
+						branchMaxW = 62
+						branchPadX = 3
+						branchGap = 2
+						branchEl.Shrink(0)
+					} else {
+						branchEl.Shrink(1)
+					}
+					branchEl.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
+						agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+						if !iconOnlyBranch {
+							ui.Text(c, branch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
+						}
 					})
-					branchEl = btn
-				} else {
-					branchEl = ui.Row(c.Key("composer-branch-" + blk.ID)).Height(metaCtrlH).AlignItems(ui.Center).MinWidth(0).
-						Label(branch).Tooltip(tx.AgentGitBranchTooltip(branch))
 				}
-				if compactDocked || sideChatRow {
-					branchMaxW = 62
-					branchPadX = 3
-					branchGap = 2
-					branchEl.Shrink(0)
-				} else {
-					branchEl.Shrink(1)
-				}
-				branchEl.Padding(0, branchPadX).Radius(6).Gap(branchGap).Children(func() {
-					agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
-					if !iconOnlyBranch {
-						ui.Text(c, branch).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(branchMaxW).MinWidth(0)
-					}
-				})
 			}
 		})
 

@@ -2898,8 +2898,13 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 		return handed
 	}
 	pendingOrch := ""
+	var launchStrategy *agentsvc.WorkspaceStrategy
 	if pv != nil {
 		pendingOrch = pv.pendingOrchestrationID
+		st := pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(projectID))
+		if st.Type != "" && st.Type != agentsvc.WorkspaceStrategyLocal {
+			launchStrategy = &st
+		}
 	}
 	atomicInitialTurn := pendingOrch != orchestrationIDOrchestrator
 	providerPrompt := expandAssistantCitationsForProvider(prompt)
@@ -2921,18 +2926,22 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 		ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
 		defer cancel()
 		var out struct {
-			Session     agentsvc.Session       `json:"session"`
-			Index       agentsvc.IndexSnapshot `json:"index"`
-			Attached    bool                   `json:"attached"`
-			LastSeq     uint64                 `json:"last_seq"`
-			TurnStarted bool                   `json:"turn_started"`
-			TurnID      string                 `json:"turn_id"`
+			Session       agentsvc.Session                `json:"session"`
+			Index         agentsvc.IndexSnapshot          `json:"index"`
+			Attached      bool                            `json:"attached"`
+			LastSeq       uint64                          `json:"last_seq"`
+			TurnStarted   bool                            `json:"turn_started"`
+			TurnID        string                          `json:"turn_id"`
+			SetupSnapshot *agentsvc.WorktreeSetupSnapshot `json:"setup_snapshot"`
 		}
 		err := stageErr
 		if err == nil {
 			params := map[string]any{
 				"project_id": projectID,
 				"attach":     true,
+			}
+			if launchStrategy != nil {
+				params["workspace_strategy"] = launchStrategy
 			}
 			if effEngine != "" && effEngine != agentsvc.EngineCodex {
 				params["engine"] = effEngine
@@ -3023,7 +3032,14 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 				return
 			}
 			a.agent.daemonErr = ""
-			a.bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier, atts, cleanMedia, cleanSkills, cleanMentions, out.Session, out.Index, out.Attached, out.LastSeq, handedOpt, out.TurnStarted, out.TurnID)
+			if out.SetupSnapshot != nil && out.Session.ID != "" {
+				a.setAgentWorktreeSetupSnapshot(out.Session.ID, out.SetupSnapshot)
+			}
+			if out.Session.WorktreePath != "" {
+				a.recordLastWorktreeForProject(projectID, out.Session.WorktreePath, out.Session.Branch)
+			}
+			turnStarted := out.TurnStarted || (launchStrategy != nil && launchStrategy.Type == agentsvc.WorkspaceStrategyWorktree)
+			a.bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier, atts, cleanMedia, cleanSkills, cleanMentions, out.Session, out.Index, out.Attached, out.LastSeq, handedOpt, turnStarted, out.TurnID)
 		})
 	}()
 }

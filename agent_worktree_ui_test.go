@@ -1,0 +1,257 @@
+package main
+
+import (
+	"os"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+	"kong/locales"
+)
+
+func clickButtonLabel(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	info, ok := tt.AccessByRole(ui.RoleButton, label)
+	if !ok {
+		t.Fatalf("missing button with label %q (texts=%v)", label, tt.Texts())
+	}
+	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
+	tt.Frame()
+}
+
+func TestComposerWorktreeModeAndBasePickerUI(t *testing.T) {
+	a := newApp()
+	a.motion = int(motionOff)
+	tx := locales.In("en")
+
+	proj := agentsvc.Project{
+		ID:       "proj-1",
+		Name:     "Kong",
+		RootPath: "/tmp/kong-repo",
+	}
+	a.agent.index.Projects = []agentsvc.Project{proj}
+	a.recordLastWorktreeForProject(proj.ID, "/tmp/wt/kong/feat-prev", "feat/prev")
+
+	blk := &UIBlock{ID: "blk-wt-1", ProjectID: proj.ID}
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.wsBranches = []kongd.FSGitBranchItem{
+		{Name: "main", Current: true},
+		{Name: "develop"},
+		{Name: "origin/main", Remote: true},
+	}
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		theme := c.Theme()
+		p := a.previewPalette(theme.Dark)
+		tones := a.agentChatTones(theme, p)
+		surf := a.agentSurfaces(theme, p)
+		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Gap(12).Children(func() {
+			a.renderComposerWorktreeControls(c, theme, p, tones, surf, tx, blk, pv, proj, "main", 26, false, false, false, 900)
+		})
+	}, 900, 340)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+
+	// 1. Default mode is Current checkout ("local")
+	if pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(proj.ID)).Type != agentsvc.WorkspaceStrategyLocal {
+		t.Fatalf("expected default strategy local, got %+v", pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(proj.ID)))
+	}
+	if !tt.HasText(tx.WtModeLocal()) {
+		t.Fatalf("expected default mode chip text %q", tx.WtModeLocal())
+	}
+
+	// 2. Open workspace mode menu and pick "New worktree"
+	clickButtonLabel(t, tt, tx.WtModeLocal())
+	if !pv.wtModeMenuOpen {
+		t.Fatalf("expected wtModeMenuOpen after clicking mode chip")
+	}
+	if !tt.HasText(tx.WtModeNew()) {
+		t.Fatalf("expected %q option in mode menu", tx.WtModeNew())
+	}
+	if !tt.HasText(tx.WtModePreviousFmt("feat/prev")) {
+		t.Fatalf("expected previous worktree option %q in mode menu", tx.WtModePreviousFmt("feat/prev"))
+	}
+	clickButtonLabel(t, tt, tx.WtModeNew())
+	if pv.wtMode != agentsvc.WorkspaceStrategyWorktree {
+		t.Fatalf("expected wtMode=%q, got %q", agentsvc.WorkspaceStrategyWorktree, pv.wtMode)
+	}
+
+	// 3. Base branch chip appears with "From main"; opening base picker shows "Start from remote"
+	if !tt.HasText(tx.WtBaseFromFmt("main")) {
+		t.Fatalf("expected base chip %q", tx.WtBaseFromFmt("main"))
+	}
+	clickButtonLabel(t, tt, tx.WtBaseFromFmt("main"))
+	if !pv.wtBaseMenuOpen {
+		t.Fatalf("expected wtBaseMenuOpen after clicking base chip")
+	}
+	clickButtonLabel(t, tt, tx.WtStartFromRemote())
+	if pv.wtStartFromRemote == nil || !*pv.wtStartFromRemote {
+		t.Fatalf("expected wtStartFromRemote toggled to true")
+	}
+	pv.wtBaseMenuOpen = false
+	tt.Frame()
+	if !tt.HasText(tx.WtBaseFromRemoteFmt("main")) {
+		t.Fatalf("expected remote base chip %q", tx.WtBaseFromRemoteFmt("main"))
+	}
+
+	// 4. Switch to Previous worktree option and verify strategy fields
+	clickButtonLabel(t, tt, tx.WtModeNew())
+	clickButtonLabel(t, tt, tx.WtModePreviousFmt("feat/prev"))
+	strat := pv.effectiveWorktreeStrategy(a.resolvedWorktreeSettingsForProject(proj.ID))
+	if strat.Type != agentsvc.WorkspaceStrategyExistingWorktree || strat.WorktreePath != "/tmp/wt/kong/feat-prev" || strat.Branch != "feat/prev" {
+		t.Fatalf("unexpected existing worktree strategy: %+v", strat)
+	}
+
+	// 5. Narrow width collapses New worktree + Base into single summary chip
+	pv.wtMode = agentsvc.WorkspaceStrategyWorktree
+	pv.wtBaseBranch = "develop"
+	ttNarrow := ui.NewTester(func(c *ui.Context) {
+		theme := c.Theme()
+		p := a.previewPalette(theme.Dark)
+		tones := a.agentChatTones(theme, p)
+		surf := a.agentSurfaces(theme, p)
+		ui.Column(c).Fill().Background(p.Canvas).Padding(12).Children(func() {
+			a.renderComposerWorktreeControls(c, theme, p, tones, surf, tx, blk, pv, proj, "main", 26, false, false, false, 520)
+		})
+	}, 520, 120)
+	ttNarrow.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	if !ttNarrow.HasText(tx.WtNewWorktreeSummaryFmt("develop")) {
+		t.Fatalf("expected collapsed narrow summary chip %q (texts=%v)", tx.WtNewWorktreeSummaryFmt("develop"), ttNarrow.Texts())
+	}
+}
+
+func TestWorktreeSetupCardStatesAndActionsUI(t *testing.T) {
+	a := newApp()
+	a.motion = int(motionOff)
+	tx := locales.In("en")
+
+	var (
+		cancelCalled      string
+		workLocallyCalled string
+		retryCalled       string
+		continueCalled    string
+		openTermCalled    string
+	)
+	a.agent.worktreeActionHooks = &worktreeUIActionHooks{
+		onCancel:       func(sid string) { cancelCalled = sid },
+		onWorkLocally:  func(sid string) { workLocallyCalled = sid },
+		onRetry:        func(sid string) { retryCalled = sid },
+		onContinue:     func(sid string) { continueCalled = sid },
+		onOpenTerminal: func(termID string) { openTermCalled = termID },
+	}
+
+	sess := agentsvc.Session{
+		ID:        "sess-wt-card",
+		ProjectID: "proj-1",
+		Branch:    "feat/setup-ui",
+	}
+	blk := &UIBlock{ID: "blk-wt-card", SessionID: sess.ID, ProjectID: sess.ProjectID}
+	pv := a.agent.ensurePaneView(blk.ID)
+
+	pct64 := 64
+	runningSnap := &agentsvc.WorktreeSetupSnapshot{
+		SessionID:   sess.ID,
+		Phase:       agentsvc.WorktreeSetupPhaseRunning,
+		Branch:      "feat/setup-ui",
+		BaseRef:     "main",
+		StartedAtMs: time.Now().Add(-3 * time.Second).UnixMilli(),
+		Cancellable: true,
+		SetupScript: &agentsvc.WorktreeSetupScriptMeta{
+			Name:       "Install deps",
+			Command:    "npm install",
+			TerminalID: "wt-setup-abc",
+		},
+		Stages: []agentsvc.WorktreeSetupStage{
+			{ID: agentsvc.WorktreeSetupStageFetch, Status: agentsvc.WorktreeSetupStatusDone},
+			{ID: agentsvc.WorktreeSetupStageCheckout, Status: agentsvc.WorktreeSetupStatusDone, Percent: &pct64},
+			{ID: agentsvc.WorktreeSetupStageSubmodules, Status: agentsvc.WorktreeSetupStatusSkipped},
+			{ID: agentsvc.WorktreeSetupStageSetupScript, Status: agentsvc.WorktreeSetupStatusRunning, Tail: []string{"installing packages...", "linked 142 modules"}},
+			{ID: agentsvc.WorktreeSetupStageAgent, Status: agentsvc.WorktreeSetupStatusPending},
+		},
+	}
+
+	activeSnap := runningSnap
+	tt := ui.NewTester(func(c *ui.Context) {
+		theme := c.Theme()
+		p := a.previewPalette(theme.Dark)
+		tones := a.agentChatTones(theme, p)
+		surf := a.agentSurfaces(theme, p)
+		ui.Column(c).Fill().Background(p.Canvas).Padding(16).Children(func() {
+			a.renderWorktreeSetupCard(c, theme, p, tones, surf, tx, blk, pv, sess, activeSnap)
+		})
+	}, 640, 420)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+
+	if !tt.HasText(tx.WtSetupTitlePreparing()) {
+		t.Fatalf("expected preparing header %q", tx.WtSetupTitlePreparing())
+	}
+	if !tt.HasText("linked 142 modules") {
+		t.Fatalf("expected setup output tail line visible")
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "worktree-setup-running.png", tt)
+	}
+
+	clickButtonLabel(t, tt, tx.WtSetupActionOpenTerminal())
+	if openTermCalled != "wt-setup-abc" {
+		t.Fatalf("expected openTermCalled=wt-setup-abc, got %q", openTermCalled)
+	}
+	clickButtonLabel(t, tt, tx.WtSetupActionWorkLocally())
+	if workLocallyCalled != sess.ID {
+		t.Fatalf("expected workLocallyCalled=%q, got %q", sess.ID, workLocallyCalled)
+	}
+	clickButtonLabel(t, tt, tx.WtSetupActionCancel())
+	if cancelCalled != sess.ID {
+		t.Fatalf("expected cancelCalled=%q, got %q", sess.ID, cancelCalled)
+	}
+
+	// Failed state: shows Retry setup + Start agent anyway
+	activeSnap = &agentsvc.WorktreeSetupSnapshot{
+		SessionID: sess.ID,
+		Phase:     agentsvc.WorktreeSetupPhaseFailed,
+		Branch:    "feat/setup-ui",
+		Error:     "setup script exited with code 1",
+		SetupScript: &agentsvc.WorktreeSetupScriptMeta{
+			Name:       "Install deps",
+			Command:    "npm install",
+			TerminalID: "wt-setup-abc",
+		},
+		Stages: []agentsvc.WorktreeSetupStage{
+			{ID: agentsvc.WorktreeSetupStageCheckout, Status: agentsvc.WorktreeSetupStatusDone},
+			{ID: agentsvc.WorktreeSetupStageSetupScript, Status: agentsvc.WorktreeSetupStatusFailed, Detail: "exit 1", Tail: []string{"ERR! missing env var"}},
+		},
+	}
+	tt.Frame()
+	if !tt.HasText(tx.WtSetupTitleFailed()) {
+		t.Fatalf("expected failed header %q", tx.WtSetupTitleFailed())
+	}
+	clickButtonLabel(t, tt, tx.WtSetupActionRetry())
+	if retryCalled != sess.ID {
+		t.Fatalf("expected retryCalled=%q, got %q", sess.ID, retryCalled)
+	}
+	clickButtonLabel(t, tt, tx.WtSetupActionStartAnyway())
+	if continueCalled != sess.ID {
+		t.Fatalf("expected continueCalled=%q, got %q", sess.ID, continueCalled)
+	}
+
+	// Done state: auto-collapsed compact summary bar
+	nowMs := time.Now().UnixMilli()
+	activeSnap = &agentsvc.WorktreeSetupSnapshot{
+		SessionID:   sess.ID,
+		Phase:       agentsvc.WorktreeSetupPhaseDone,
+		Branch:      "feat/setup-ui",
+		StartedAtMs: nowMs - 2400,
+		EndedAtMs:   nowMs,
+		Stages: []agentsvc.WorktreeSetupStage{
+			{ID: agentsvc.WorktreeSetupStageCheckout, Status: agentsvc.WorktreeSetupStatusDone},
+			{ID: agentsvc.WorktreeSetupStageAgent, Status: agentsvc.WorktreeSetupStatusDone},
+		},
+	}
+	pv.wtSetupDetailsOpen = false
+	tt.Frame()
+	if !tt.HasText(tx.WtSetupActionDetails()) {
+		t.Fatalf("expected collapsed done bar with Details toggle")
+	}
+}
