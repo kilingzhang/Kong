@@ -97,6 +97,6 @@ require (
 	gvisor.dev/gvisor v0.0.0-20260915211658-a6f909f08a72 // indirect
 )
 
-replace github.com/egoist/mygo => /Users/dev/mygo-kong
+replace github.com/egoist/mygo => github.com/kilingzhang/mygo v0.10.1-0.20261124150331-0e38b195ed7a
 
 replace github.com/dominicnunez/codex-sdk-go => ./third_party/codex-sdk-go
