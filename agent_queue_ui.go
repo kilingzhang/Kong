@@ -595,9 +595,10 @@ func (a *app) agentEditQueuedTurn(c *ui.Context, blockID, sessionID, queueID str
 	}
 
 	pv := a.agent.ensurePaneView(blockID)
-	nextDraft := target.Prompt
-	if strings.TrimSpace(pv.draft) != "" && strings.TrimSpace(target.Prompt) != "" {
-		nextDraft = strings.TrimRight(pv.draft, "\n") + "\n" + target.Prompt
+	editPrompt := a.userOriginalPromptForSent(sessionID, blockID, target.Prompt)
+	nextDraft := editPrompt
+	if strings.TrimSpace(pv.draft) != "" && strings.TrimSpace(editPrompt) != "" {
+		nextDraft = strings.TrimRight(pv.draft, "\n") + "\n" + editPrompt
 	} else if strings.TrimSpace(pv.draft) != "" {
 		nextDraft = pv.draft
 	}

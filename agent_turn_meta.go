@@ -745,7 +745,7 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, tones agentTones, p uiPalett
 					renderTurnCopyButton(
 						c, tones, p,
 						"user-copy-"+itemKey, "user-copy-swap-"+itemKey,
-						tx.AgentCopyUserMessage(), tx.AgentCopiedUserMessage(), item.Text,
+						tx.AgentCopyUserMessage(), tx.AgentCopiedUserMessage(), a.userBubbleDisplayText(item),
 						copied, disableMotion, sv, itemKey,
 					)
 				}
@@ -828,7 +828,7 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 		projectRoot: projectRoot,
 		restore: agentRestoreDraft{
 			blockID:     blockID,
-			text:        item.Text,
+			text:        a.userOriginalPromptForItem(sessID, item),
 			attachments: cloneAgentStrings(item.Attachments),
 			media:       cloneAgentMedia(item.Media),
 			skills:      cloneAgentSkills(item.Skills),

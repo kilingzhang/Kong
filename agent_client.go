@@ -5905,6 +5905,9 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 				}
 			}
 			applyPendingItemApproval(sv, existing)
+			if existing.Kind == "user" {
+				a.bindRealUserItemOverlay(ev.SessionID, existing)
+			}
 			if (existing.Kind == "assistant" || existing.Kind == "commentary") && existing.Completed {
 				a.observeCompletedTurnItemForTranslation(ev.SessionID, "", sv, existing)
 			}
@@ -6029,6 +6032,9 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 		applyPendingItemApproval(sv, ri)
 		sv.items = slices.Insert(sv.items, insIdx, ri)
 		sv.indexRenderItem(ri)
+		if ri.Kind == "user" {
+			a.bindRealUserItemOverlay(ev.SessionID, ri)
+		}
 		if (ri.Kind == "assistant" || ri.Kind == "commentary") && ri.Completed {
 			a.observeCompletedTurnItemForTranslation(ev.SessionID, "", sv, ri)
 		}
@@ -8049,7 +8055,19 @@ func (a *app) bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(projectID
 				sv.indexRenderItem(optItem)
 				sv.contentSeq++
 			} else if uOv := a.consumePendingUserOverlay(sess.ID, blockID, prompt); uOv != nil {
-				a.persistTranslationOverlayAsync(sess.ID, "", a.userOverlayContentHash(uOv, prompt), *uOv)
+				boundID := ""
+				for _, it := range sv.items {
+					if it != nil && it.Kind == "user" && !it.optimistic && strings.TrimSpace(it.Text) == strings.TrimSpace(prompt) {
+						if it.ExtensionOverlays == nil {
+							it.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+						}
+						it.ExtensionOverlays[translationPluginID] = uOv.Clone()
+						boundID = it.ID
+						sv.contentSeq++
+						break
+					}
+				}
+				a.persistTranslationOverlayAsync(sess.ID, boundID, a.userOverlayContentHash(uOv, prompt), *uOv)
 			}
 			if sv.activeTurnID == "" && (sv.status == "" || sv.status == "running") {
 				sv.activeTurnID = startedTurnID

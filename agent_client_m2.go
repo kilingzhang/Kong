@@ -2266,7 +2266,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 			}
 			if strings.TrimSpace(gCmd.Objective) == "" {
 				a.queueToast("info", a.msg().AgentGoalNone(), "")
-				restoreAgentFailedDraft(pv, prompt, atts, media, skills, mentions)
+				restoreAgentFailedDraft(pv, a.userOriginalPromptForSent(blk.SessionID, blockID, prompt), atts, media, skills, mentions)
 				return
 			}
 		}
@@ -2274,7 +2274,7 @@ func (a *app) agentSubmitPrompt(blockID, prompt string) {
 
 	proj, hasProj := a.agentPaneProject(blk)
 	if !hasProj || proj.ID == "" {
-		pv.draft = prompt
+		pv.draft = a.userOriginalPromptForSent(blk.SessionID, blockID, prompt)
 		pv.attachments = atts
 		pv.media = media
 		pv.selectedSkills = skills
@@ -2318,7 +2318,11 @@ func findAgentItemByOptKey(sv *agentSessionView, optID string) *agentRenderItem 
 
 func (a *app) restoreAgentPaneDraftOnError(blockID, prompt string, atts []string, cleanMedia []agentsvc.MediaInput, cleanSkills []agentsvc.SkillInput, cleanMentions []agentsvc.MentionInput) {
 	pv := a.agent.panes[blockID]
-	restoreAgentFailedDraft(pv, prompt, atts, cleanMedia, cleanSkills, cleanMentions)
+	sessID := ""
+	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+		sessID = blk.SessionID
+	}
+	restoreAgentFailedDraft(pv, a.userOriginalPromptForSent(sessID, blockID, prompt), atts, cleanMedia, cleanSkills, cleanMentions)
 	if blk := a.ensureLayout().Blocks[blockID]; blk != nil && pv != nil {
 		a.savePersistedPaneDraft(blk, pv, "")
 	}
@@ -2362,6 +2366,7 @@ func (a *app) restoreAgentFailedDraftToSessionView(sessionID string, prompt stri
 }
 
 func (a *app) restoreAgentTurnDraftOnError(sessionID, blockID, prompt string, atts []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput) {
+	prompt = a.userOriginalPromptForSent(sessionID, blockID, prompt)
 	if blockID == "" {
 		a.restoreAgentFailedDraftToSessionView(sessionID, prompt, atts, media, skills, mentions)
 		return

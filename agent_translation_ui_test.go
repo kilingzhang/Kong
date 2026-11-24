@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"image/png"
@@ -769,5 +770,143 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 	if pv.transSelectionPopup == nil || pv.transSelectionPopup.direction != "zh_to_en" ||
 		!strings.Contains(pv.transSelectionPopup.translation, "Fix the nil pointer check") {
 		t.Fatalf("expected zh_to_en translation result, got %+v", pv.transSelectionPopup)
+	}
+}
+
+func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
+	sessID := sess.ID
+	a.prefs.Interface.Language = "zh-Hans"
+	a.motion = int(motionOff)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.ReadingMode = translationModeBilingual
+
+	// 1. Rollback / Re-edit a sent translated message restores OriginalText
+	// even when ReadingMode is English OR Translation is later turned off.
+	sv := a.agent.ensureSessionView(sessID)
+	sv.status = "idle"
+	a.setAgentSessionStatus(sessID, "idle", "")
+	origPrompt := "帮我排查一下 main.go 的超时重试逻辑"
+	sentPrompt := "Help me debug the timeout retry logic in main.go"
+	userItem := &agentRenderItem{
+		ID:        "u-reedit-1",
+		uiKey:     "u-reedit-1",
+		TurnID:    "turn-reedit-1",
+		Kind:      "user",
+		Text:      sentPrompt,
+		Completed: true,
+		Status:    "completed",
+		ExtensionOverlays: map[string]*agentsvc.TurnItemOverlay{
+			translationPluginID: {
+				PluginID:     translationPluginID,
+				Kind:         "user_translation",
+				Status:       "ready",
+				OriginalText: origPrompt,
+				Translated:   sentPrompt,
+			},
+		},
+	}
+	sv.items = []*agentRenderItem{userItem}
+	sv.indexRenderItem(userItem)
+	sv.contentSeq++
+	tt.Frame()
+
+	// Switch to English-only reading mode AND disable translation plugin:
+	// rollback/re-edit must STILL restore the user's original Chinese prompt.
+	a.prefs.Translation.ReadingMode = translationModeEnglish
+	a.prefs.Translation.Enabled = false
+	a.agentOpenRollbackConfirm(blkID, sv, userItem)
+	st := &a.agent.rollbackConfirm
+	if !st.open {
+		t.Fatal("expected rollback confirm dialog to open")
+	}
+	if st.restore.text != origPrompt {
+		t.Fatalf("expected rollback restore text to be original prompt %q, got %q", origPrompt, st.restore.text)
+	}
+	a.agentRestoreDraft(sessID, &st.restore)
+	pv := a.agent.ensurePaneView(blkID)
+	if pv.draft != origPrompt {
+		t.Fatalf("expected composer draft populated with original prompt %q on re-edit, got %q", origPrompt, pv.draft)
+	}
+	st.open = false
+	pv.draft = ""
+
+	// 2. Edit a queued follow-up message restores OriginalText instead of translated English.
+	a.prefs.Translation.Enabled = true
+	queuedOrig := "顺便给这部分补一下单元测试"
+	queuedSent := "Also add unit tests for this part"
+	a.recordPendingUserTranslation(sessID, blkID, queuedSent, &agentsvc.TurnItemOverlay{
+		PluginID:     translationPluginID,
+		Kind:         "user_translation",
+		Status:       "ready",
+		OriginalText: queuedOrig,
+		Translated:   queuedSent,
+	}, "")
+	sv.queuedTurns = []agentsvc.QueuedTurn{{
+		ID:     "opt-queue-reedit-1",
+		Prompt: queuedSent,
+	}}
+	a.agentEditQueuedTurn(nil, blkID, sessID, "opt-queue-reedit-1")
+	if pv.pendingTextReplace == nil || pv.pendingTextReplace.Text != queuedOrig {
+		t.Fatalf("expected queued turn re-edit to populate original prompt %q, got %+v", queuedOrig, pv.pendingTextReplace)
+	}
+	pv.draft = ""
+	pv.pendingTextReplace = nil
+
+	// 3. Send/RPC failure after translation restores OriginalText to composer.
+	failOrig := "检查连接池是否有泄漏"
+	failSent := "Check if the connection pool has a leak"
+	a.recordPendingUserTranslation(sessID, blkID, failSent, &agentsvc.TurnItemOverlay{
+		PluginID:     translationPluginID,
+		Kind:         "user_translation",
+		Status:       "ready",
+		OriginalText: failOrig,
+		Translated:   failSent,
+	}, "")
+	a.restoreAgentTurnDraftOnError(sessID, blkID, failSent, nil, nil, nil, nil)
+	if pv.draft != failOrig {
+		t.Fatalf("expected RPC failure restore to populate original prompt %q, got %q", failOrig, pv.draft)
+	}
+
+	// 4. Real server-echoed user item inherits OriginalText and binds real item.ID once in OverlayStore.
+	persistedCh := make(chan struct {
+		itemID string
+		hash   string
+		orig   string
+	}, 4)
+	a.translation.persistOverlayFn = func(_ context.Context, _, _, itemID, contentHash string, ov agentsvc.TurnItemOverlay) {
+		persistedCh <- struct {
+			itemID string
+			hash   string
+			orig   string
+		}{itemID: itemID, hash: contentHash, orig: ov.OriginalText}
+	}
+	serverUser := &agentRenderItem{
+		ID:        "msg-server-42",
+		TurnID:    "turn-42",
+		Kind:      "user",
+		Text:      failSent,
+		Completed: true,
+	}
+	a.bindRealUserItemOverlay(sessID, serverUser)
+	// Second call for the same (sessID, item.ID) must be a no-op (no duplicate RPC).
+	a.bindRealUserItemOverlay(sessID, serverUser)
+	if serverUser.ExtensionOverlays == nil || serverUser.ExtensionOverlays[translationPluginID] == nil ||
+		serverUser.ExtensionOverlays[translationPluginID].OriginalText != failOrig {
+		t.Fatalf("expected server user item to inherit OriginalText %q, got %+v", failOrig, serverUser.ExtensionOverlays)
+	}
+	select {
+	case got := <-persistedCh:
+		if got.itemID != "msg-server-42" || got.hash == "" || got.orig != failOrig {
+			t.Fatalf("unexpected persisted real item binding: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for real user item overlay persistence")
+	}
+	select {
+	case extra := <-persistedCh:
+		t.Fatalf("expected single deduped persistence RPC for real item.ID, got duplicate %+v", extra)
+	case <-time.After(80 * time.Millisecond):
 	}
 }

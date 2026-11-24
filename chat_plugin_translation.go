@@ -68,9 +68,10 @@ type translationPluginRuntime struct {
 	autoResolvedModel  string
 	agentsMenuOpen     bool
 	inFlightItems      map[string]bool // sessionID + "\x00" + itemID
-	pendingUserOverlay map[string]*agentsvc.TurnItemOverlay
-	queuedUserOverlay  map[string]*agentsvc.TurnItemOverlay // sessionID + "\x00" + trimmedPrompt
-	pendingExtraCtx    map[string]string                    // blockID or sessionID -> extra_context for the next turn send
+	pendingUserOverlay  map[string]*agentsvc.TurnItemOverlay
+	queuedUserOverlay   map[string]*agentsvc.TurnItemOverlay // sessionID + "\x00" + trimmedPrompt
+	boundUserOverlayIDs map[string]bool                      // sessionID + "\x00" + itemID already persisted
+	pendingExtraCtx     map[string]string                    // blockID or sessionID -> extra_context for the next turn send
 	highlightCache     map[string]translationHighlightCacheEntry
 	sem                chan struct{}
 	httpClient         *http.Client
@@ -619,13 +620,29 @@ func (a *app) recordPendingUserTranslation(sessionID, blockID, sentPrompt string
 	a.translation.mu.Lock()
 	defer a.translation.mu.Unlock()
 	if ov != nil && strings.TrimSpace(sentPrompt) != "" {
+		trimmed := strings.TrimSpace(sentPrompt)
 		if a.translation.pendingUserOverlay == nil {
 			a.translation.pendingUserOverlay = make(map[string]*agentsvc.TurnItemOverlay)
 		}
-		key := strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(sentPrompt)
+		key := strings.TrimSpace(sessionID) + "\x00" + trimmed
 		a.translation.pendingUserOverlay[key] = ov.Clone()
 		if blockID != "" {
-			a.translation.pendingUserOverlay["blk:"+blockID+"\x00"+strings.TrimSpace(sentPrompt)] = ov.Clone()
+			a.translation.pendingUserOverlay["blk:"+blockID+"\x00"+trimmed] = ov.Clone()
+		}
+		// Keep a bounded recent mapping of sentPrompt -> UserOverlay so queued-turn edit,
+		// send/RPC error recovery, and late server-echoed user items always recover the
+		// user's original prompt even after pendingUserOverlay is consumed.
+		if a.translation.queuedUserOverlay == nil {
+			a.translation.queuedUserOverlay = make(map[string]*agentsvc.TurnItemOverlay)
+		}
+		if len(a.translation.queuedUserOverlay) > 256 {
+			a.translation.queuedUserOverlay = make(map[string]*agentsvc.TurnItemOverlay)
+		}
+		if strings.TrimSpace(sessionID) != "" {
+			a.translation.queuedUserOverlay[key] = ov.Clone()
+		}
+		if blockID != "" {
+			a.translation.queuedUserOverlay["blk:"+blockID+"\x00"+trimmed] = ov.Clone()
 		}
 	}
 	if strings.TrimSpace(extraCtx) != "" {
@@ -740,15 +757,112 @@ func (a *app) recordQueuedUserOverlay(sessionID, sentPrompt string, ov *agentsvc
 }
 
 func (a *app) lookupQueuedUserOverlay(sessionID, sentPrompt string) *agentsvc.TurnItemOverlay {
-	if a == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(sentPrompt) == "" {
+	if a == nil || strings.TrimSpace(sentPrompt) == "" {
 		return nil
 	}
+	trimmed := strings.TrimSpace(sentPrompt)
 	a.translation.mu.Lock()
 	defer a.translation.mu.Unlock()
-	if ov := a.translation.queuedUserOverlay[strings.TrimSpace(sessionID)+"\x00"+strings.TrimSpace(sentPrompt)]; ov != nil {
-		return ov.Clone()
+	if strings.TrimSpace(sessionID) != "" {
+		if ov := a.translation.queuedUserOverlay[strings.TrimSpace(sessionID)+"\x00"+trimmed]; ov != nil {
+			return ov.Clone()
+		}
 	}
 	return nil
+}
+
+// userOriginalPromptForSent returns the user's original (pre-translation) prompt
+// for a translated sent prompt if recorded in this session/pane, falling back to sentPrompt.
+// It intentionally does not gate on Translation.Enabled or ReadingMode so re-editing
+// or recovering a failed send always restores what the user originally typed.
+func (a *app) userOriginalPromptForSent(sessionID, blockID, sentPrompt string) string {
+	if a == nil || strings.TrimSpace(sentPrompt) == "" {
+		return sentPrompt
+	}
+	trimmed := strings.TrimSpace(sentPrompt)
+	a.translation.mu.Lock()
+	defer a.translation.mu.Unlock()
+	lookup := func(m map[string]*agentsvc.TurnItemOverlay) string {
+		if len(m) == 0 {
+			return ""
+		}
+		if sid := strings.TrimSpace(sessionID); sid != "" {
+			if ov := m[sid+"\x00"+trimmed]; ov != nil && strings.TrimSpace(ov.OriginalText) != "" {
+				return ov.OriginalText
+			}
+		}
+		if blockID != "" {
+			if ov := m["blk:"+blockID+"\x00"+trimmed]; ov != nil && strings.TrimSpace(ov.OriginalText) != "" {
+				return ov.OriginalText
+			}
+		}
+		return ""
+	}
+	if orig := lookup(a.translation.queuedUserOverlay); orig != "" {
+		return orig
+	}
+	if orig := lookup(a.translation.pendingUserOverlay); orig != "" {
+		return orig
+	}
+	return sentPrompt
+}
+
+// userOriginalPromptForItem returns the user's original (pre-translation) prompt
+// for a timeline user item (from its persisted user_translation overlay or session
+// cache), falling back to item.Text. Used for rollback/re-edit so the composer is
+// always repopulated with what the user originally typed.
+func (a *app) userOriginalPromptForItem(sessionID string, item *agentRenderItem) string {
+	if item == nil {
+		return ""
+	}
+	if item.ExtensionOverlays != nil {
+		if ov := item.ExtensionOverlays[translationPluginID]; ov != nil && ov.Kind == "user_translation" {
+			if strings.TrimSpace(ov.OriginalText) != "" {
+				return ov.OriginalText
+			}
+		}
+	}
+	return a.userOriginalPromptForSent(sessionID, "", item.Text)
+}
+
+// bindRealUserItemOverlay ensures a live server-echoed user item inherits any
+// recorded user_translation overlay (preserving OriginalText) and binds the real
+// server item.ID in kongd's persistent OverlayStore.
+func (a *app) bindRealUserItemOverlay(sessionID string, item *agentRenderItem) {
+	if a == nil || item == nil || item.Kind != "user" || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	var ov *agentsvc.TurnItemOverlay
+	if item.ExtensionOverlays != nil {
+		ov = item.ExtensionOverlays[translationPluginID]
+	}
+	if ov == nil {
+		ov = a.consumePendingUserOverlay(sessionID, "", item.Text)
+		if ov == nil {
+			ov = a.lookupQueuedUserOverlay(sessionID, item.Text)
+		}
+		if ov != nil {
+			if item.ExtensionOverlays == nil {
+				item.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+			}
+			item.ExtensionOverlays[translationPluginID] = ov.Clone()
+		}
+	}
+	if ov != nil && ov.Kind == "user_translation" && strings.TrimSpace(item.ID) != "" && !item.optimistic {
+		bindKey := strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(item.ID)
+		a.translation.mu.Lock()
+		already := a.translation.boundUserOverlayIDs[bindKey]
+		if !already {
+			if a.translation.boundUserOverlayIDs == nil || len(a.translation.boundUserOverlayIDs) > 512 {
+				a.translation.boundUserOverlayIDs = make(map[string]bool)
+			}
+			a.translation.boundUserOverlayIDs[bindKey] = true
+		}
+		a.translation.mu.Unlock()
+		if !already {
+			a.persistTranslationOverlayAsync(sessionID, item.ID, a.userOverlayContentHash(ov, item.Text), *ov)
+		}
+	}
 }
 
 func (a *app) lookupCachedTranslationOverlay(ctx context.Context, sessionID, contentHash string) (*agentsvc.TurnItemOverlay, bool) {
