@@ -2146,7 +2146,7 @@
   "creationStageStatic": "Checking locales & types",
   "creationStageTests": "Running related tests",
   "creationStageCoreBuild": "Compiling core library",
-  "creationStageServerBuild": "Compiling background daemon",
+  "creationStageServerBuild": "Compiling Kong Server",
   "creationBuildPendingReady": "Version {build} verified and ready to load",
   "@creationBuildPendingReady": {
     "placeholders": {
@@ -2156,7 +2156,7 @@
     }
   },
   "creationApplyHotSwap": "Load This Version (~1s)",
-  "creationApplyWithServerRestart": "Restart Daemon & Load (~2s)",
+  "creationApplyWithServerRestart": "Restart Kong Server & Load (~2s)",
   "creationApplying": "Verifying and loading this version…",
   "creationOpenWorkshop": "Open Creative Workshop",
   "creationRevertFactory": "Back to Vanilla",
@@ -2666,6 +2666,7 @@
   "updatesActionDownload": "Download Update",
   "updatesActionDownloading": "Downloading…",
   "updatesActionRelaunch": "Relaunch Now",
+  "updatesActionWhenIdle": "Update When Idle",
   "updatesActionRetry": "Retry",
   "updatesActionSkip": "Skip This Version",
   "updatesVersionSkippedFmt": "Version {version} skipped",
@@ -3454,7 +3455,7 @@
   "developerExportDialogButton": "Export",
   "developerExportFilterName": "ZIP archive",
   "developerDebugSummaryTitle": "Debug summary",
-  "developerDebugSummaryDesc": "Copy version, active slot, appearance, and server status to the clipboard.",
+  "developerDebugSummaryDesc": "Copy version, active build, appearance, and server status to the clipboard.",
   "logsStorageTitle": "Storage",
   "logsUsageFmt": "{size} · {count} files",
   "@logsUsageFmt": {
@@ -3967,6 +3968,31 @@
   "agentAttachChooseFiles": "Choose Files",
   "serverPairedDevices": "Paired Web & Mobile Clients",
   "serverRevoke": "Revoke",
+  "serverRevokeConfirmDetail": "Revoke access for {device}? It will need to pair again to reconnect.",
+  "@serverRevokeConfirmDetail": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "filePreviewCopiedContext": "Copied context",
+  "filePreviewFindCase": "Match case",
+  "filePreviewFindWord": "Whole word",
+  "filePreviewFindRegex": "Regular expression",
+  "filePreviewFindPrev": "Previous match",
+  "filePreviewFindNext": "Next match",
+  "creationVersionFilesCount": "v{version} · {count, plural, one {1 file} other {{count} files}}",
+  "@creationVersionFilesCount": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "remoteScanQR": "Scan QR Code",
   "remoteScanQRHint": "Point the camera at the pairing QR code in Kong desktop Settings → Devices & Network.",
   "remotePastePairing": "Paste Pairing Token",
@@ -4176,7 +4202,7 @@
   },
   "usagePriceSave": "Save",
   "usagePriceCancel": "Cancel",
-  "usagePriceReset": "Reset",
+  "usagePriceReset": "Remove",
   "usagePriceErrSelfAlias": "A model cannot map to itself.",
   "usagePriceErrAliasCycle": "Alias mapping contains a cycle.",
   "usagePriceErrNumber": "Prices must be non-negative numbers.",
@@ -4184,7 +4210,7 @@
   "usageLimitsEmptyTitle": "No rate limits available",
   "usageLimitsEmptyBody": "Sign in with a ChatGPT account in Codex or a Google account in Antigravity to see live quota windows.",
   "usageLimitsApiKeyNote": "Using API key authentication — switch to Cost or Tokens to inspect spend.",
-  "usageLimitsAntigravityAuthUnavailable": "Antigravity shows that you are signed in, but Kong could not read the Agy credential from the system Keychain. Sign in to Agy again or allow Kong to access Keychain.",
+  "usageLimitsAntigravityAuthUnavailable": "Antigravity shows that you are signed in, but Kong could not read its credential from the system Keychain. Sign in to Antigravity again or allow Kong to access Keychain.",
   "usageLimitsSwitchToCost": "View Cost",
   "usageLimitsRemaining": "{pct}% left",
   "@usageLimitsRemaining": {
@@ -5602,10 +5628,11 @@
   "remoteDesktopPullClipboard": "Pull clipboard",
   "paletteCmdRemoteDesktop": "Open Remote Desktop",
   "paletteCmdRemoteDesktopHost": "Open Remote Desktop ({label})",
-  "remoteDesktopQualityHigh": "HD 60fps",
+  "remoteDesktopQualityHigh": "HD",
   "remoteDesktopQualityBalanced": "Balanced",
   "remoteDesktopQualityLow": "Data saver",
   "remoteDesktopQualityLabel": "Video quality",
+  "remoteDesktopFrameRateLabel": "Frame rate",
   "remoteDesktopConnectionInfo": "Connection",
   "remoteDesktopCommands": "Mac commands",
   "remoteDesktopCmdSpotlight": "Spotlight",
@@ -6735,6 +6762,13 @@
   "extTransModelDesc": "Leave empty to automatically pick the first model returned by /models.",
   "extTransModelAutoOption": "Auto (first from /models)",
   "extTransModelAutoResolvedFmt": "Auto ({model})",
+  "@extTransModelAutoResolvedFmt": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
   "extTransModelRefresh": "Refresh Models",
   "extTransAPIKeyLabel": "API Key (Keychain)",
   "extTransAPIKeyDesc": "Stored locally in the OS Keychain; never written to preferences.json or synced to remote hosts.",
@@ -6744,6 +6778,13 @@
   "extTransTestConnection": "Test Connection",
   "extTransTesting": "Testing…",
   "extTransTestOKFmt": "Connected ({model})",
+  "@extTransTestOKFmt": {
+    "placeholders": {
+      "model": {
+        "type": "String"
+      }
+    }
+  },
   "extTransAgentsLabel": "Default Enabled Agents",
   "extTransAgentsDesc": "Choose which coding agents enable translation by default; individual sessions can still override.",
   "extTransReadingModeLabel": "Reading Mode",
@@ -6759,20 +6800,62 @@
   "chatTransOff": "Off",
   "chatTransScopeSession": "Session",
   "chatTransScopeFollowAgentFmt": "Follow {agent}",
+  "@chatTransScopeFollowAgentFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "chatTransScopeEnableSession": "Enable for this session",
   "chatTransScopeDisableSession": "Disable for this session",
   "chatTransScopeResetSessionFmt": "Reset to {agent} default",
+  "@chatTransScopeResetSessionFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "chatTransScopeToggleAgentOnFmt": "Enable default for {agent}",
+  "@chatTransScopeToggleAgentOnFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "chatTransScopeToggleAgentOffFmt": "Disable default for {agent}",
+  "@chatTransScopeToggleAgentOffFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "chatTransLearn": "Learn",
   "chatTransSettings": "Settings",
   "chatTransTranslating": "Translating…",
   "chatTransInputFailedFmt": "Translation failed · {err}",
+  "@chatTransInputFailedFmt": {
+    "placeholders": {
+      "err": {
+        "type": "String"
+      }
+    }
+  },
   "chatTransRetry": "Retry Translation",
   "chatTransSkipAndSend": "Send Original",
   "chatTransTranslationHeading": "Translation",
   "chatTransEnglishPrefix": "EN",
   "chatTransExpressionsFmt": "Expressions · {count}",
+  "@chatTransExpressionsFmt": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "chatTransActionTranslate": "Translate",
   "extTransReferenceRepo": "GitHub (kilingzhang/phrase)",
   "wtModeLocal": "Current checkout",

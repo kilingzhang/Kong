@@ -12928,11 +12928,11 @@ func (msgs Messages) CreationStageCoreBuild() string {
 	return Catalog.Format(msgs.locale, "creationStageCoreBuild", nil)
 }
 
-// CreationStageServerBuild says "Compiling background daemon"
+// CreationStageServerBuild says "Compiling Kong Server"
 // in the language the app shows.
 func CreationStageServerBuild() string { return In(i18n.Locale()).CreationStageServerBuild() }
 
-// CreationStageServerBuild says "Compiling background daemon"
+// CreationStageServerBuild says "Compiling Kong Server"
 // in the language of msgs.
 func (msgs Messages) CreationStageServerBuild() string {
 	return Catalog.Format(msgs.locale, "creationStageServerBuild", nil)
@@ -12960,13 +12960,13 @@ func (msgs Messages) CreationApplyHotSwap() string {
 	return Catalog.Format(msgs.locale, "creationApplyHotSwap", nil)
 }
 
-// CreationApplyWithServerRestart says "Restart Daemon & Load (~2s)"
+// CreationApplyWithServerRestart says "Restart Kong Server & Load (~2s)"
 // in the language the app shows.
 func CreationApplyWithServerRestart() string {
 	return In(i18n.Locale()).CreationApplyWithServerRestart()
 }
 
-// CreationApplyWithServerRestart says "Restart Daemon & Load (~2s)"
+// CreationApplyWithServerRestart says "Restart Kong Server & Load (~2s)"
 // in the language of msgs.
 func (msgs Messages) CreationApplyWithServerRestart() string {
 	return Catalog.Format(msgs.locale, "creationApplyWithServerRestart", nil)
@@ -15070,6 +15070,16 @@ func UpdatesActionRelaunch() string { return In(i18n.Locale()).UpdatesActionRela
 // in the language of msgs.
 func (msgs Messages) UpdatesActionRelaunch() string {
 	return Catalog.Format(msgs.locale, "updatesActionRelaunch", nil)
+}
+
+// UpdatesActionWhenIdle says "Update When Idle"
+// in the language the app shows.
+func UpdatesActionWhenIdle() string { return In(i18n.Locale()).UpdatesActionWhenIdle() }
+
+// UpdatesActionWhenIdle says "Update When Idle"
+// in the language of msgs.
+func (msgs Messages) UpdatesActionWhenIdle() string {
+	return Catalog.Format(msgs.locale, "updatesActionWhenIdle", nil)
 }
 
 // UpdatesActionRetry says "Retry"
@@ -18886,11 +18896,11 @@ func (msgs Messages) DeveloperDebugSummaryTitle() string {
 	return Catalog.Format(msgs.locale, "developerDebugSummaryTitle", nil)
 }
 
-// DeveloperDebugSummaryDesc says "Copy version, active slot, appearance, and server status to the clipboard."
+// DeveloperDebugSummaryDesc says "Copy version, active build, appearance, and server status to the clipboard."
 // in the language the app shows.
 func DeveloperDebugSummaryDesc() string { return In(i18n.Locale()).DeveloperDebugSummaryDesc() }
 
-// DeveloperDebugSummaryDesc says "Copy version, active slot, appearance, and server status to the clipboard."
+// DeveloperDebugSummaryDesc says "Copy version, active build, appearance, and server status to the clipboard."
 // in the language of msgs.
 func (msgs Messages) DeveloperDebugSummaryDesc() string {
 	return Catalog.Format(msgs.locale, "developerDebugSummaryDesc", nil)
@@ -21154,6 +21164,90 @@ func (msgs Messages) ServerRevoke() string {
 	return Catalog.Format(msgs.locale, "serverRevoke", nil)
 }
 
+// ServerRevokeConfirmDetail says "Revoke access for {device}? It will need to pair again to reconnect."
+// in the language the app shows.
+func ServerRevokeConfirmDetail(device string) string {
+	return In(i18n.Locale()).ServerRevokeConfirmDetail(device)
+}
+
+// ServerRevokeConfirmDetail says "Revoke access for {device}? It will need to pair again to reconnect."
+// in the language of msgs.
+func (msgs Messages) ServerRevokeConfirmDetail(device string) string {
+	return Catalog.Format(msgs.locale, "serverRevokeConfirmDetail", map[string]any{"device": device})
+}
+
+// FilePreviewCopiedContext says "Copied context"
+// in the language the app shows.
+func FilePreviewCopiedContext() string { return In(i18n.Locale()).FilePreviewCopiedContext() }
+
+// FilePreviewCopiedContext says "Copied context"
+// in the language of msgs.
+func (msgs Messages) FilePreviewCopiedContext() string {
+	return Catalog.Format(msgs.locale, "filePreviewCopiedContext", nil)
+}
+
+// FilePreviewFindCase says "Match case"
+// in the language the app shows.
+func FilePreviewFindCase() string { return In(i18n.Locale()).FilePreviewFindCase() }
+
+// FilePreviewFindCase says "Match case"
+// in the language of msgs.
+func (msgs Messages) FilePreviewFindCase() string {
+	return Catalog.Format(msgs.locale, "filePreviewFindCase", nil)
+}
+
+// FilePreviewFindWord says "Whole word"
+// in the language the app shows.
+func FilePreviewFindWord() string { return In(i18n.Locale()).FilePreviewFindWord() }
+
+// FilePreviewFindWord says "Whole word"
+// in the language of msgs.
+func (msgs Messages) FilePreviewFindWord() string {
+	return Catalog.Format(msgs.locale, "filePreviewFindWord", nil)
+}
+
+// FilePreviewFindRegex says "Regular expression"
+// in the language the app shows.
+func FilePreviewFindRegex() string { return In(i18n.Locale()).FilePreviewFindRegex() }
+
+// FilePreviewFindRegex says "Regular expression"
+// in the language of msgs.
+func (msgs Messages) FilePreviewFindRegex() string {
+	return Catalog.Format(msgs.locale, "filePreviewFindRegex", nil)
+}
+
+// FilePreviewFindPrev says "Previous match"
+// in the language the app shows.
+func FilePreviewFindPrev() string { return In(i18n.Locale()).FilePreviewFindPrev() }
+
+// FilePreviewFindPrev says "Previous match"
+// in the language of msgs.
+func (msgs Messages) FilePreviewFindPrev() string {
+	return Catalog.Format(msgs.locale, "filePreviewFindPrev", nil)
+}
+
+// FilePreviewFindNext says "Next match"
+// in the language the app shows.
+func FilePreviewFindNext() string { return In(i18n.Locale()).FilePreviewFindNext() }
+
+// FilePreviewFindNext says "Next match"
+// in the language of msgs.
+func (msgs Messages) FilePreviewFindNext() string {
+	return Catalog.Format(msgs.locale, "filePreviewFindNext", nil)
+}
+
+// CreationVersionFilesCount says "v{version} · {count, plural, one {1 file} other {{count} files}}"
+// in the language the app shows.
+func CreationVersionFilesCount(version string, count int) string {
+	return In(i18n.Locale()).CreationVersionFilesCount(version, count)
+}
+
+// CreationVersionFilesCount says "v{version} · {count, plural, one {1 file} other {{count} files}}"
+// in the language of msgs.
+func (msgs Messages) CreationVersionFilesCount(version string, count int) string {
+	return Catalog.Format(msgs.locale, "creationVersionFilesCount", map[string]any{"version": version, "count": count})
+}
+
 // RemoteScanQR says "Scan QR Code"
 // in the language the app shows.
 func RemoteScanQR() string { return In(i18n.Locale()).RemoteScanQR() }
@@ -22114,11 +22208,11 @@ func (msgs Messages) UsagePriceCancel() string {
 	return Catalog.Format(msgs.locale, "usagePriceCancel", nil)
 }
 
-// UsagePriceReset says "Reset"
+// UsagePriceReset says "Remove"
 // in the language the app shows.
 func UsagePriceReset() string { return In(i18n.Locale()).UsagePriceReset() }
 
-// UsagePriceReset says "Reset"
+// UsagePriceReset says "Remove"
 // in the language of msgs.
 func (msgs Messages) UsagePriceReset() string {
 	return Catalog.Format(msgs.locale, "usagePriceReset", nil)
@@ -22194,13 +22288,13 @@ func (msgs Messages) UsageLimitsApiKeyNote() string {
 	return Catalog.Format(msgs.locale, "usageLimitsApiKeyNote", nil)
 }
 
-// UsageLimitsAntigravityAuthUnavailable says "Antigravity shows that you are signed in, but Kong could not read the Agy credential from the system Keychain. Sign i…"
+// UsageLimitsAntigravityAuthUnavailable says "Antigravity shows that you are signed in, but Kong could not read its credential from the system Keychain. Sign in to…"
 // in the language the app shows.
 func UsageLimitsAntigravityAuthUnavailable() string {
 	return In(i18n.Locale()).UsageLimitsAntigravityAuthUnavailable()
 }
 
-// UsageLimitsAntigravityAuthUnavailable says "Antigravity shows that you are signed in, but Kong could not read the Agy credential from the system Keychain. Sign i…"
+// UsageLimitsAntigravityAuthUnavailable says "Antigravity shows that you are signed in, but Kong could not read its credential from the system Keychain. Sign in to…"
 // in the language of msgs.
 func (msgs Messages) UsageLimitsAntigravityAuthUnavailable() string {
 	return Catalog.Format(msgs.locale, "usageLimitsAntigravityAuthUnavailable", nil)
@@ -30950,11 +31044,11 @@ func (msgs Messages) PaletteCmdRemoteDesktopHost(label string) string {
 	return Catalog.Format(msgs.locale, "paletteCmdRemoteDesktopHost", map[string]any{"label": label})
 }
 
-// RemoteDesktopQualityHigh says "HD 60fps"
+// RemoteDesktopQualityHigh says "HD"
 // in the language the app shows.
 func RemoteDesktopQualityHigh() string { return In(i18n.Locale()).RemoteDesktopQualityHigh() }
 
-// RemoteDesktopQualityHigh says "HD 60fps"
+// RemoteDesktopQualityHigh says "HD"
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopQualityHigh() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopQualityHigh", nil)
@@ -30988,6 +31082,16 @@ func RemoteDesktopQualityLabel() string { return In(i18n.Locale()).RemoteDesktop
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopQualityLabel() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopQualityLabel", nil)
+}
+
+// RemoteDesktopFrameRateLabel says "Frame rate"
+// in the language the app shows.
+func RemoteDesktopFrameRateLabel() string { return In(i18n.Locale()).RemoteDesktopFrameRateLabel() }
+
+// RemoteDesktopFrameRateLabel says "Frame rate"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopFrameRateLabel() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopFrameRateLabel", nil)
 }
 
 // RemoteDesktopConnectionInfo says "Connection"
