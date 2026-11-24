@@ -39271,3 +39271,105 @@ func WtSetupPercentFmt(percent string) string { return In(i18n.Locale()).WtSetup
 func (msgs Messages) WtSetupPercentFmt(percent string) string {
 	return Catalog.Format(msgs.locale, "wtSetupPercentFmt", map[string]any{"percent": percent})
 }
+
+// WtBadgeCurrent says "current"
+// in the language the app shows.
+func WtBadgeCurrent() string { return In(i18n.Locale()).WtBadgeCurrent() }
+
+// WtBadgeCurrent says "current"
+// in the language of msgs.
+func (msgs Messages) WtBadgeCurrent() string {
+	return Catalog.Format(msgs.locale, "wtBadgeCurrent", nil)
+}
+
+// WtBadgeWorktree says "worktree"
+// in the language the app shows.
+func WtBadgeWorktree() string { return In(i18n.Locale()).WtBadgeWorktree() }
+
+// WtBadgeWorktree says "worktree"
+// in the language of msgs.
+func (msgs Messages) WtBadgeWorktree() string {
+	return Catalog.Format(msgs.locale, "wtBadgeWorktree", nil)
+}
+
+// WtBadgeRemote says "remote"
+// in the language the app shows.
+func WtBadgeRemote() string { return In(i18n.Locale()).WtBadgeRemote() }
+
+// WtBadgeRemote says "remote"
+// in the language of msgs.
+func (msgs Messages) WtBadgeRemote() string {
+	return Catalog.Format(msgs.locale, "wtBadgeRemote", nil)
+}
+
+// WtBadgeDefault says "default"
+// in the language the app shows.
+func WtBadgeDefault() string { return In(i18n.Locale()).WtBadgeDefault() }
+
+// WtBadgeDefault says "default"
+// in the language of msgs.
+func (msgs Messages) WtBadgeDefault() string {
+	return Catalog.Format(msgs.locale, "wtBadgeDefault", nil)
+}
+
+// WtBranchReuseBusyToast says "Cannot switch worktree while a turn is running"
+// in the language the app shows.
+func WtBranchReuseBusyToast() string { return In(i18n.Locale()).WtBranchReuseBusyToast() }
+
+// WtBranchReuseBusyToast says "Cannot switch worktree while a turn is running"
+// in the language of msgs.
+func (msgs Messages) WtBranchReuseBusyToast() string {
+	return Catalog.Format(msgs.locale, "wtBranchReuseBusyToast", nil)
+}
+
+// WtBranchCheckoutPRFmt says "Checkout PR #{number} in worktree"
+// in the language the app shows.
+func WtBranchCheckoutPRFmt(number string) string {
+	return In(i18n.Locale()).WtBranchCheckoutPRFmt(number)
+}
+
+// WtBranchCheckoutPRFmt says "Checkout PR #{number} in worktree"
+// in the language of msgs.
+func (msgs Messages) WtBranchCheckoutPRFmt(number string) string {
+	return Catalog.Format(msgs.locale, "wtBranchCheckoutPRFmt", map[string]any{"number": number})
+}
+
+// WtOrphanDeleteTitle says "Delete orphaned worktree?"
+// in the language the app shows.
+func WtOrphanDeleteTitle() string { return In(i18n.Locale()).WtOrphanDeleteTitle() }
+
+// WtOrphanDeleteTitle says "Delete orphaned worktree?"
+// in the language of msgs.
+func (msgs Messages) WtOrphanDeleteTitle() string {
+	return Catalog.Format(msgs.locale, "wtOrphanDeleteTitle", nil)
+}
+
+// WtOrphanDeleteBodyFmt says "No other threads use {path}. Delete this worktree from disk as well?"
+// in the language the app shows.
+func WtOrphanDeleteBodyFmt(path string) string { return In(i18n.Locale()).WtOrphanDeleteBodyFmt(path) }
+
+// WtOrphanDeleteBodyFmt says "No other threads use {path}. Delete this worktree from disk as well?"
+// in the language of msgs.
+func (msgs Messages) WtOrphanDeleteBodyFmt(path string) string {
+	return Catalog.Format(msgs.locale, "wtOrphanDeleteBodyFmt", map[string]any{"path": path})
+}
+
+// WtOrphanDeleteConfirm says "Delete worktree"
+// in the language the app shows.
+func WtOrphanDeleteConfirm() string { return In(i18n.Locale()).WtOrphanDeleteConfirm() }
+
+// WtOrphanDeleteConfirm says "Delete worktree"
+// in the language of msgs.
+func (msgs Messages) WtOrphanDeleteConfirm() string {
+	return Catalog.Format(msgs.locale, "wtOrphanDeleteConfirm", nil)
+}
+
+// WtOrphanDeleteKeep says "Keep worktree"
+// in the language the app shows.
+func WtOrphanDeleteKeep() string { return In(i18n.Locale()).WtOrphanDeleteKeep() }
+
+// WtOrphanDeleteKeep says "Keep worktree"
+// in the language of msgs.
+func (msgs Messages) WtOrphanDeleteKeep() string {
+	return Catalog.Format(msgs.locale, "wtOrphanDeleteKeep", nil)
+}

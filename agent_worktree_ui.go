@@ -21,11 +21,217 @@ type lastWorktreeChoice struct {
 }
 
 type worktreeUIActionHooks struct {
-	onCancel       func(sessionID string)
-	onWorkLocally  func(sessionID string)
-	onRetry        func(sessionID string)
-	onContinue     func(sessionID string)
-	onOpenTerminal func(terminalID string)
+	onCancel         func(sessionID string)
+	onWorkLocally    func(sessionID string)
+	onRetry          func(sessionID string)
+	onContinue       func(sessionID string)
+	onOpenTerminal   func(terminalID string)
+	onCheckoutPR     func(ref string)
+	onReuseWorktree  func(wtPath, branch string)
+	onDeleteSession  func(sessionID string)
+	onRemoveWorktree func(wtPath string, force bool)
+}
+
+type agentOrphanWorktreeConfirm struct {
+	open         bool
+	sessionID    string
+	projectID    string
+	projectRoot  string
+	worktreePath string
+	branch       string
+	busy         bool
+}
+
+func sidebarSessionWorktreeLabel(sess agentsvc.Session) string {
+	wt := strings.TrimSpace(sess.WorktreePath)
+	if wt == "" {
+		return ""
+	}
+	base := filepath.Base(wt)
+	br := strings.TrimSpace(sess.Branch)
+	if br != "" {
+		return base + " · " + br
+	}
+	return base
+}
+
+func (a *app) requestDeleteSessionWithWorktreeCheck(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	deleteDirectly := func() {
+		if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onDeleteSession != nil {
+			a.agent.worktreeActionHooks.onDeleteSession(sid)
+			return
+		}
+		a.agentDeleteSessionWithResult(sid, nil)
+	}
+
+	sess, ok := a.agentFindSession(sid)
+	if !ok || strings.TrimSpace(sess.WorktreePath) == "" || sess.IsHiddenChild() {
+		deleteDirectly()
+		return
+	}
+	resolved := a.resolvedWorktreeSettingsForProject(sess.ProjectID)
+	if resolved.Cleanup.WorktreeOnDelete {
+		deleteDirectly()
+		return
+	}
+	// Check if any OTHER non-sidechat session occupies the same worktree path.
+	wtClean := filepath.Clean(strings.TrimSpace(sess.WorktreePath))
+	otherOccupants := 0
+	for _, s := range a.agent.index.Sessions {
+		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
+			continue
+		}
+		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
+			otherOccupants++
+		}
+	}
+	if otherOccupants > 0 {
+		deleteDirectly()
+		return
+	}
+	projRoot := ""
+	if proj, ok := a.agentFindProject(sess.ProjectID); ok {
+		projRoot = proj.RootPath
+	}
+	a.agent.orphanWTConfirm = agentOrphanWorktreeConfirm{
+		open:         true,
+		sessionID:    sid,
+		projectID:    sess.ProjectID,
+		projectRoot:  projRoot,
+		worktreePath: sess.WorktreePath,
+		branch:       sess.Branch,
+	}
+	a.invalidateAllWindows()
+}
+
+func (a *app) renderOrphanWorktreeDeleteModal(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
+) {
+	st := &a.agent.orphanWTConfirm
+	if !st.open {
+		return
+	}
+	disableMotion := a.agentMotionDisabled(c)
+	ui.DialogBase(c.Key("orphan-wt-del-modal"), &st.open, func(backdrop, panel ui.Element) {
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
+		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 420)
+		panel.Column().Gap(12).Background(surf.PopoverBg).
+			Shadow(0, 18, 48, 0, ui.RGBA(0, 0, 0, 0.32)).Clip().Label(tx.WtOrphanDeleteTitle())
+		a.styleAdaptiveDialogPanel(c, panel, sheet, surf.PopoverBorder, 16, 18, 18, 18)
+		panel.Children(func() {
+			ui.Text(c, tx.WtOrphanDeleteTitle()).FontSize(15).FontWeight(600).TextColor(p.Text)
+			ui.Text(c, tx.WtOrphanDeleteBodyFmt(displayHomeText(st.worktreePath))).
+				FontSize(12.5).TextColor(tones.Secondary)
+			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+				agentReqActionButton(c, p, tones, surf, "orphan-wt-cancel", tx.AgentReqCancel(), false, false, st.busy, disableMotion, func() {
+					st.open = false
+				})
+				agentReqActionButton(c, p, tones, surf, "orphan-wt-keep", tx.WtOrphanDeleteKeep(), false, false, st.busy, disableMotion, func() {
+					targetSID := st.sessionID
+					st.open = false
+					if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onDeleteSession != nil {
+						a.agent.worktreeActionHooks.onDeleteSession(targetSID)
+					} else {
+						a.agentDeleteSessionWithResult(targetSID, nil)
+					}
+				})
+				agentReqActionButton(c, p, tones, surf, "orphan-wt-delete", tx.WtOrphanDeleteConfirm(), false, true, st.busy, disableMotion, func() {
+					targetSID := st.sessionID
+					targetWT := st.worktreePath
+					targetRoot := st.projectRoot
+					st.open = false
+					if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onDeleteSession != nil {
+						a.agent.worktreeActionHooks.onDeleteSession(targetSID)
+					} else {
+						a.agentDeleteSessionWithResult(targetSID, nil)
+					}
+					a.agentRemoveWorktree(targetWT, targetRoot, true)
+				})
+			})
+		})
+	})
+}
+
+func (a *app) agentRemoveWorktree(wtPath, projectRoot string, force bool) {
+	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onRemoveWorktree != nil {
+		a.agent.worktreeActionHooks.onRemoveWorktree(wtPath, force)
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, _, err := a.callAgentRPCWithGeneration(ctx, localServerID, "worktree.remove", map[string]any{
+			"worktree_path": wtPath,
+			"project_root":  projectRoot,
+			"force":         force,
+		}, nil)
+		if err != nil {
+			mygo.RunOnMain(func() {
+				a.queueErrorToast(err)
+				a.invalidateAllWindows()
+			})
+		}
+	}()
+}
+
+func (a *app) agentCheckoutPRInWorktree(blockID, serverID, repoRoot, projectID, sessionID, prRef string) {
+	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onCheckoutPR != nil {
+		a.agent.worktreeActionHooks.onCheckoutPR(prRef)
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var out struct {
+			PRNumber     int    `json:"pr_number"`
+			Branch       string `json:"branch"`
+			WorktreePath string `json:"worktree_path"`
+		}
+		_, _, err := a.callAgentRPCWithGeneration(ctx, serverID, "fs.git.checkout_pr", map[string]any{
+			"path":            repoRoot,
+			"pr_ref":          prRef,
+			"create_worktree": true,
+			"project_id":      projectID,
+			"session_id":      sessionID,
+		}, &out)
+		mygo.RunOnMain(func() {
+			if cur := a.agent.panes[blockID]; cur != nil {
+				cur.wsCheckoutBusy = false
+				if err != nil {
+					cur.wsBranchesErr = err.Error()
+				} else {
+					cur.wsBranchesErr = ""
+					cur.wsBranchQuery = ""
+					cur.closeAllTDMenus()
+					if out.WorktreePath != "" {
+						a.recordLastWorktreeForProject(projectID, out.WorktreePath, out.Branch)
+					}
+					a.queueToast("success", a.msg().WorkspaceBranchSwitchedTitle(), out.Branch)
+				}
+			}
+			a.invalidateAllWindows()
+		})
+	}()
+}
+
+func (a *app) agentRebindSessionToWorktree(blockID, serverID, sessionID, wtPath, branch string) {
+	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onReuseWorktree != nil {
+		a.agent.worktreeActionHooks.onReuseWorktree(wtPath, branch)
+		return
+	}
+	if pv := a.agent.panes[blockID]; pv != nil {
+		pv.wtMode = agentsvc.WorkspaceStrategyExistingWorktree
+		pv.wtExistingPath = wtPath
+		pv.wtExistingBranch = branch
+		pv.wsBranchHold = branch
+		pv.wsBranchHoldUntil = time.Now().Add(4 * time.Second)
+		pv.closeAllTDMenus()
+	}
+	a.invalidateAllWindows()
 }
 
 func (a *app) recordLastWorktreeForProject(projectID, wtPath, branch string) {

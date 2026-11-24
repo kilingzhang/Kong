@@ -769,6 +769,7 @@ func (a *app) view(c *ui.Context) {
 	a.quickPaletteOverlay(c, t, p, m)
 	a.agentRollbackOverlay(c, t, p)
 	a.agentSideChatDeleteOverlay(c, t, p)
+	a.renderOrphanWorktreeDeleteModal(c, t, p, a.agentChatTones(t, p), a.agentSurfaces(t, p), a.tx(c))
 	a.agentVideoPreviewOverlay(c, t, p)
 	if onboardProg > 0.005 {
 		a.onboardingTransitionLayer(c, t, p, m, h, bar, onboardProg)

@@ -2879,7 +2879,9 @@ func (a *app) renderAgentSessionRow(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			effEngine := sess.EffectiveEngine()
 			engineLabel := a.engineDisplayLabel(tx, effEngine)
 			branch := strings.TrimSpace(sess.Branch)
-			if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
+			if wtLbl := sidebarSessionWorktreeLabel(sess); wtLbl != "" {
+				branch = wtLbl
+			} else if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
 				branch, _ = a.agentCachedGitBranchForProject(proj)
 			}
 			openSession := func() {

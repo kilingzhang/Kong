@@ -4591,5 +4591,15 @@
   "wtSetupActionRetry": "重试脚本",
   "wtSetupActionStartAnyway": "忽略失败并启动",
   "wtSetupDoneSummaryFmt": "Worktree 已就绪（{branch}）· {elapsed}",
-  "wtSetupPercentFmt": "{percent}%"
+  "wtSetupPercentFmt": "{percent}%",
+  "wtBadgeCurrent": "当前",
+  "wtBadgeWorktree": "Worktree",
+  "wtBadgeRemote": "远程",
+  "wtBadgeDefault": "默认",
+  "wtBranchReuseBusyToast": "对话运行期间无法切换 Worktree",
+  "wtBranchCheckoutPRFmt": "在 Worktree 中检出 PR #{number}",
+  "wtOrphanDeleteTitle": "同时删除未使用的 Worktree？",
+  "wtOrphanDeleteBodyFmt": "没有其他会话使用 {path}，是否一并从磁盘删除此 Worktree？",
+  "wtOrphanDeleteConfirm": "删除 Worktree",
+  "wtOrphanDeleteKeep": "保留 Worktree"
 }

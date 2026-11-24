@@ -6860,5 +6860,29 @@
         "type": "String"
       }
     }
-  }
+  },
+  "wtBadgeCurrent": "current",
+  "wtBadgeWorktree": "worktree",
+  "wtBadgeRemote": "remote",
+  "wtBadgeDefault": "default",
+  "wtBranchReuseBusyToast": "Cannot switch worktree while a turn is running",
+  "wtBranchCheckoutPRFmt": "Checkout PR #{number} in worktree",
+  "@wtBranchCheckoutPRFmt": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  },
+  "wtOrphanDeleteTitle": "Delete orphaned worktree?",
+  "wtOrphanDeleteBodyFmt": "No other threads use {path}. Delete this worktree from disk as well?",
+  "@wtOrphanDeleteBodyFmt": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "wtOrphanDeleteConfirm": "Delete worktree",
+  "wtOrphanDeleteKeep": "Keep worktree"
 }

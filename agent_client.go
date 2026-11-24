@@ -475,6 +475,8 @@ type agentPaneView struct {
 	wsBranchesErr             string
 	wsBranchesRoot            string
 	wsCheckoutBusy            bool
+	wsBranchHold              string
+	wsBranchHoldUntil         time.Time
 	wsScriptEditID            string
 	wsScriptName              string
 	wsScriptCmd               string
@@ -759,6 +761,7 @@ type agentFrontendState struct {
 	paletteCache            quickPaletteCacheState
 	rollbackConfirm         agentRollbackConfirm
 	sideChatDeleteConfirm   agentSideChatDeleteConfirm
+	orphanWTConfirm         agentOrphanWorktreeConfirm
 	stopTaskConfirmKey      string
 	stopTaskConfirmAt       time.Time
 	imagePreview            agentImagePreview

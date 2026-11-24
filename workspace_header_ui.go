@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -2011,23 +2012,23 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 					})
 				}
 
-				exactLocal := false
-				var localList, remoteList []kongd.FSGitBranchItem
-				hasAnyRemote := false
-				for _, br := range pv.wsBranches {
-					if br.Remote {
-						hasAnyRemote = true
-					}
-					if !br.Remote && strings.EqualFold(br.Name, qTrim) {
-						exactLocal = true
-					}
-					if ql != "" && !strings.Contains(strings.ToLower(br.Name), ql) {
-						continue
-					}
-					if br.Remote {
-						remoteList = append(remoteList, br)
-					} else {
-						localList = append(localList, br)
+				if qTrim != "" {
+					if prNum, ok := kongd.ParsePRReference(qTrim); ok {
+						prLbl := tx.WtBranchCheckoutPRFmt(strconv.Itoa(prNum))
+						prBtn := ui.ButtonBase(c.Key("ws-branch-pr-"+blk.ID)).
+							FillWidth().Height(30).Padding(0, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+							Label(prLbl).Disabled(pv.wsCheckoutBusy)
+						if prBtn.Hovered() {
+							prBtn.Background(surf.RowHover)
+						}
+						prBtn.Children(func() {
+							agentBranchIcon.standardView(c, p.Accent).Shrink(0)
+							ui.Text(c, prLbl).FontSize(12.5).FontWeight(500).TextColor(p.Accent).SingleLine().Ellipsis("…").Grow(1)
+						})
+						prBtn.OnClick(func() {
+							pv.closeAllTDMenus()
+							a.agentCheckoutPRInWorktree(blk.ID, sid, root, blk.ProjectID, blk.SessionID, qTrim)
+						})
 					}
 				}
 
@@ -2100,6 +2101,21 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 									agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
 									ui.Text(c, item.Name).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 									if isCur {
+										ui.Box(c).Padding(1, 5).Radius(4).Background(p.Accent.Alpha(0.14)).Children(func() {
+											ui.Text(c, tx.WtBadgeCurrent()).FontSize(10).TextColor(p.Accent).SingleLine()
+										})
+									}
+									if hasOtherWT {
+										ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
+											ui.Text(c, tx.WtBadgeWorktree()).FontSize(10).TextColor(tones.Secondary).SingleLine()
+										})
+									}
+									if item.IsDefault {
+										ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
+											ui.Text(c, tx.WtBadgeDefault()).FontSize(10).TextColor(tones.Tertiary).SingleLine()
+										})
+									}
+									if isCur {
 										checkIcon.standardView(c, p.Accent).Shrink(0)
 									}
 								})
@@ -2134,6 +2150,9 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 								row.Children(func() {
 									agentBranchIcon.standardView(c, tones.Tertiary).Shrink(0)
 									ui.Text(c, item.Name).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+									ui.Box(c).Padding(1, 5).Radius(4).Background(surf.SegmentTrackBg).Children(func() {
+										ui.Text(c, tx.WtBadgeRemote()).FontSize(10).TextColor(tones.Tertiary).SingleLine()
+									})
 								})
 								row.OnClick(func() {
 									localTarget := item.Name
