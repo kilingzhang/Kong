@@ -1,0 +1,209 @@
+package kongd
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"kong/internal/agentsvc"
+)
+
+func TestOverlayStorePersistHydrateForkDeleteAndLRU(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewOverlayStore(filepath.Join(dir, "extensions-data", "overlays"), 3)
+	if err != nil {
+		t.Fatalf("NewOverlayStore: %v", err)
+	}
+
+	ov1 := agentsvc.TurnItemOverlay{
+		PluginID:     "translation",
+		Kind:         "user_translation",
+		Status:       "ready",
+		OriginalText: "帮我检查日志",
+		Translated:   "Please check the logs",
+		ProviderKey:  "pk-1",
+		UpdatedAtMs:  1000,
+	}
+	if err := store.Put("translation", "sess-1", "item-u1", "hash-u1", ov1); err != nil {
+		t.Fatalf("Put ov1: %v", err)
+	}
+	ov2 := agentsvc.TurnItemOverlay{
+		PluginID:    "translation",
+		Kind:        "assistant_translation",
+		Status:      "ready",
+		Translated:  "我已检查完日志。",
+		ReadingText: "我已检查完日志。",
+		Phrases: []agentsvc.TranslationPhrase{
+			{Expression: "look into", Meaning: "调查", Example: "I'll look into it."},
+		},
+		ProviderKey: "pk-1",
+		UpdatedAtMs: 1001,
+	}
+	if err := store.Put("translation", "sess-1", "item-a1", "hash-a1", ov2); err != nil {
+		t.Fatalf("Put ov2: %v", err)
+	}
+
+	// Verify 0600 file on disk and reload from fresh store instance.
+	diskPath := filepath.Join(dir, "extensions-data", "overlays", "translation.json")
+	st, err := os.Stat(diskPath)
+	if err != nil {
+		t.Fatalf("expected persisted overlay file: %v", err)
+	}
+	if st.Mode().Perm() != 0600 {
+		t.Fatalf("expected 0600 file mode, got %o", st.Mode().Perm())
+	}
+
+	reloaded, err := NewOverlayStore(filepath.Join(dir, "extensions-data", "overlays"), 3)
+	if err != nil {
+		t.Fatalf("reload OverlayStore: %v", err)
+	}
+
+	items := []agentsvc.TurnItem{
+		{ID: "item-u1", Kind: "user", Text: "Please check the logs"},
+		{ID: "item-a1", Kind: "assistant", Text: "I checked the logs."},
+	}
+	reloaded.HydrateTurnItems("sess-1", items)
+	if items[0].ExtensionOverlays["translation"] == nil || items[0].ExtensionOverlays["translation"].OriginalText != "帮我检查日志" {
+		t.Fatalf("expected user overlay hydrated, got %+v", items[0].ExtensionOverlays)
+	}
+	if items[1].ExtensionOverlays["translation"] == nil || items[1].ExtensionOverlays["translation"].Translated != "我已检查完日志。" {
+		t.Fatalf("expected assistant overlay hydrated, got %+v", items[1].ExtensionOverlays)
+	}
+
+	// Fork copies session item mappings cleanly.
+	if err := reloaded.CopySession("sess-1", "sess-fork"); err != nil {
+		t.Fatalf("CopySession: %v", err)
+	}
+	forkItems := []agentsvc.TurnItem{{ID: "item-a1", Kind: "assistant", Text: "I checked the logs."}}
+	reloaded.HydrateTurnItems("sess-fork", forkItems)
+	if forkItems[0].ExtensionOverlays["translation"] == nil || forkItems[0].ExtensionOverlays["translation"].Translated != "我已检查完日志。" {
+		t.Fatalf("expected forked session overlay hydrated, got %+v", forkItems[0].ExtensionOverlays)
+	}
+
+	// Delete removes session index without breaking forked copy.
+	if err := reloaded.DeleteSession("sess-1"); err != nil {
+		t.Fatalf("DeleteSession: %v", err)
+	}
+	deletedItems := []agentsvc.TurnItem{{ID: "item-u1", Kind: "user", Text: "Please check the logs"}}
+	reloaded.HydrateTurnItems("sess-1", deletedItems)
+	if deletedItems[0].ExtensionOverlays["translation"] != nil {
+		t.Fatalf("expected deleted session index to clear item mapping, got %+v", deletedItems[0].ExtensionOverlays)
+	}
+	forkItemsAfter := []agentsvc.TurnItem{{ID: "item-a1", Kind: "assistant", Text: "I checked the logs."}}
+	reloaded.HydrateTurnItems("sess-fork", forkItemsAfter)
+	if forkItemsAfter[0].ExtensionOverlays["translation"] == nil {
+		t.Fatal("expected forked session overlay to survive parent deletion")
+	}
+
+	// LRU cap (maxEntries = 3): inserting 2 more distinct hashes evicts oldest content entry.
+	for _, id := range []string{"item-3", "item-4"} {
+		_ = reloaded.Put("translation", "sess-2", id, "hash-"+id, agentsvc.TurnItemOverlay{
+			PluginID:   "translation",
+			Kind:       "assistant_translation",
+			Status:     "ready",
+			Translated: "译文 " + id,
+		})
+	}
+	if got := reloaded.ContentCount("translation"); got > 3 {
+		t.Fatalf("expected LRU cap <= 3, got %d", got)
+	}
+}
+
+func TestBuiltInTranslationCatalogAndManifestValidation(t *testing.T) {
+	cat := BuiltInExtensionCatalog()
+	var found bool
+	for _, entry := range cat {
+		if entry.ID == "translation" {
+			found = true
+			if entry.Runtime != "builtin" {
+				t.Fatalf("expected builtin runtime for translation catalog entry, got %q", entry.Runtime)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("expected translation entry in BuiltInExtensionCatalog, got %+v", cat)
+	}
+
+	mf := ExtensionManifest{
+		SchemaVersion: ExtensionSchemaVersion,
+		Mechanism:     "plugin",
+		Runtime:       "builtin",
+		ID:            "translation",
+		Name:          "Phrase Translate",
+		Version:       "1.0.0",
+		Publisher:     ExtensionPublisher{Name: "Kong", TrustTier: ExtTrustOfficial},
+		Permissions:   []string{ExtPermChatBeforeSend, ExtPermChatItemOverlay},
+	}
+	if err := mf.Validate(); err != nil {
+		t.Fatalf("expected builtin manifest to validate, got %v", err)
+	}
+}
+
+func TestTurnExtraContextAndOverlayPutRPC(t *testing.T) {
+	opts := agentsvc.StartTurnOptions{
+		SessionID:    "sess-1",
+		Prompt:       "Check the logs",
+		ExtraContext: "Reply in English.",
+	}
+	raw, err := json.Marshal(opts)
+	if err != nil {
+		t.Fatalf("marshal StartTurnOptions: %v", err)
+	}
+	var decoded agentsvc.StartTurnOptions
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal StartTurnOptions: %v", err)
+	}
+	if decoded.ExtraContext != "Reply in English." {
+		t.Fatalf("expected ExtraContext round-trip, got %q", decoded.ExtraContext)
+	}
+
+	srv := newTestOverlayRPCServer(t)
+
+	// Exercise plugin.overlay.put over server dispatch.
+	in := PluginOverlayPutInput{
+		PluginID:    "translation",
+		SessionID:   "sess-rpc",
+		ItemID:      "item-1",
+		ContentHash: "hash-1",
+		Overlay: agentsvc.TurnItemOverlay{
+			PluginID:   "translation",
+			Kind:       "assistant_translation",
+			Status:     "ready",
+			Translated: "你好",
+		},
+	}
+	payload, _ := json.Marshal(in)
+	entry, ok := srv.goMethods["plugin.overlay.put"]
+	if !ok {
+		t.Fatal("expected plugin.overlay.put to be registered")
+	}
+	res, apiErr := entry.handler(context.Background(), Principal{Transport: "internal"}, payload)
+	if apiErr != nil {
+		t.Fatalf("plugin.overlay.put failed: %v", apiErr)
+	}
+	if res == nil {
+		t.Fatal("expected non-nil response")
+	}
+	items := []agentsvc.TurnItem{{ID: "item-1", Kind: "assistant", Text: "Hello"}}
+	srv.overlays.HydrateTurnItems("sess-rpc", items)
+	if items[0].ExtensionOverlays["translation"] == nil || items[0].ExtensionOverlays["translation"].Translated != "你好" {
+		t.Fatalf("expected hydrated overlay after RPC put, got %+v", items[0].ExtensionOverlays)
+	}
+}
+
+func newTestOverlayRPCServer(t *testing.T) *Server {
+	t.Helper()
+	store, err := NewOverlayStore(filepath.Join(t.TempDir(), "overlays"), 16)
+	if err != nil {
+		t.Fatalf("NewOverlayStore: %v", err)
+	}
+	s := &Server{
+		goMethods: make(map[string]goMethodEntry),
+		agentSubs: make(map[string]map[*controlConn]struct{}),
+		overlays:  store,
+	}
+	s.registerExtensionMethods()
+	return s
+}

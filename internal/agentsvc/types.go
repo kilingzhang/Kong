@@ -1491,6 +1491,7 @@ type StartTurnOptions struct {
 	Priority        bool           `json:"priority,omitempty"`
 	ScheduledTaskID string         `json:"scheduled_task_id,omitempty"`
 	FreshContext    bool           `json:"fresh_context,omitempty"`
+	ExtraContext    string         `json:"extra_context,omitempty"`
 }
 
 // SkillMeta describes an installed workspace skill.
@@ -1623,8 +1624,9 @@ type TurnItem struct {
 	Citations           *MemoryCitationMeta `json:"citations,omitempty"`
 	Subagents           []SubagentStateMeta `json:"subagents,omitempty"`
 	SchedulerEvent      *SchedulerEventMeta `json:"scheduler_event,omitempty"`
-	ArtifactCard        *ArtifactCardMeta   `json:"artifact_card,omitempty"`
-	ExtensionEvent      *ExtensionEventMeta `json:"extension_event,omitempty"`
+	ArtifactCard        *ArtifactCardMeta           `json:"artifact_card,omitempty"`
+	ExtensionEvent      *ExtensionEventMeta         `json:"extension_event,omitempty"`
+	ExtensionOverlays   map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
 	ApprovalOutcome     string              `json:"approvalOutcome,omitempty"`
 	HandlerAttribution  string              `json:"handlerAttribution,omitempty"`
 	CompactedFromTokens int64               `json:"compacted_from_tokens,omitempty"`
@@ -1737,6 +1739,7 @@ type QueuedTurn struct {
 	Priority        bool           `json:"priority,omitempty"`
 	ScheduledTaskID string         `json:"scheduled_task_id,omitempty"`
 	FreshContext    bool           `json:"fresh_context,omitempty"`
+	ExtraContext    string         `json:"extra_context,omitempty"`
 }
 
 // EnqueueTurnResult reports the outcome of queueing a follow-up turn.
@@ -1840,6 +1843,7 @@ type SessionEvent struct {
 	SchedulerEvent     *SchedulerEventMeta `json:"scheduler_event,omitempty"`
 	ArtifactCard       *ArtifactCardMeta   `json:"artifact_card,omitempty"`
 	ExtensionEvent     *ExtensionEventMeta `json:"extension_event,omitempty"`
+	Overlay            *TurnItemOverlay    `json:"overlay,omitempty"`
 	SwarmDelta         *SwarmBoardDelta    `json:"swarm_delta,omitempty"`
 	RawEvent           json.RawMessage     `json:"rawEvent,omitempty"`
 }

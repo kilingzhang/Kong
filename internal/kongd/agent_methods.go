@@ -282,6 +282,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 				Media           []agentsvc.MediaInput      `json:"media"`
 				Skills          []agentsvc.SkillInput      `json:"skills"`
 				Mentions        []agentsvc.MentionInput    `json:"mentions"`
+				ExtraContext    string                     `json:"extra_context"`
 			} `json:"initial_turn"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
@@ -339,7 +340,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 				rollbackEmptySession()
 				return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
 			}
-			startedSess, turnID, err := s.agent.StartTurnWithOptions(ctx, sess.ID, in.InitialTurn.Prompt, agentsvc.TurnOptions{
+			initTurnOpts := agentsvc.TurnOptions{
 				Engine:          in.InitialTurn.Engine,
 				Model:           in.InitialTurn.Model,
 				ReasoningEffort: in.InitialTurn.ReasoningEffort,
@@ -354,7 +355,11 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 				Media:           in.InitialTurn.Media,
 				Skills:          in.InitialTurn.Skills,
 				Mentions:        in.InitialTurn.Mentions,
-			})
+			}
+			if extra := strings.TrimSpace(in.InitialTurn.ExtraContext); extra != "" {
+				initTurnOpts.AppendContext = append(initTurnOpts.AppendContext, extra)
+			}
+			startedSess, turnID, err := s.agent.StartTurnWithOptions(ctx, sess.ID, in.InitialTurn.Prompt, initTurnOpts)
 			if err != nil {
 				rollbackEmptySession()
 				return nil, mapAgentError(err)
@@ -526,6 +531,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
+		if s.overlays != nil {
+			s.overlays.HydrateTurns(in.SessionID, hyd.Turns)
+		}
 		return marshalResp(hyd)
 
 	case "agent.session.refresh":
@@ -545,6 +553,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
+		if s.overlays != nil {
+			s.overlays.HydrateTurns(in.SessionID, hyd.Turns)
+		}
 		return marshalResp(hyd)
 
 	case "agent.session.older_turns":
@@ -559,6 +570,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		resp, err := s.agent.LoadOlderTurns(ctx, in.SessionID, in.BeforeTurnID, in.BudgetBytes)
 		if err != nil {
 			return nil, mapAgentError(err)
+		}
+		if s.overlays != nil {
+			s.overlays.HydrateTurns(in.SessionID, resp.Turns)
 		}
 		return marshalResp(resp)
 
@@ -575,6 +589,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		resp, err := s.agent.LoadTurnItems(ctx, in.SessionID, in.TurnID, in.BeforeItemID, in.BudgetBytes)
 		if err != nil {
 			return nil, mapAgentError(err)
+		}
+		if s.overlays != nil {
+			s.overlays.HydrateTurnItems(in.SessionID, resp.Items)
 		}
 		return marshalResp(resp)
 
@@ -660,6 +677,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Media           []agentsvc.MediaInput      `json:"media"`
 			Skills          []agentsvc.SkillInput      `json:"skills"`
 			Mentions        []agentsvc.MentionInput    `json:"mentions"`
+			ExtraContext    string                     `json:"extra_context"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
@@ -667,7 +685,7 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err := s.ensureSessionWorkspaceReady(ctx, in.SessionID); err != nil {
 			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
 		}
-		sess, turnID, err := s.agent.StartTurnWithOptions(ctx, in.SessionID, in.Prompt, agentsvc.TurnOptions{
+		turnOpts := agentsvc.TurnOptions{
 			Engine:          in.Engine,
 			Model:           in.Model,
 			ReasoningEffort: in.ReasoningEffort,
@@ -682,7 +700,11 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Media:           in.Media,
 			Skills:          in.Skills,
 			Mentions:        in.Mentions,
-		})
+		}
+		if extra := strings.TrimSpace(in.ExtraContext); extra != "" {
+			turnOpts.AppendContext = append(turnOpts.AppendContext, extra)
+		}
+		sess, turnID, err := s.agent.StartTurnWithOptions(ctx, in.SessionID, in.Prompt, turnOpts)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
@@ -906,6 +928,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
+		if s.overlays != nil {
+			_ = s.overlays.CopySession(in.SessionID, sess.ID)
+		}
 		return marshalResp(map[string]any{
 			"session": sess,
 			"index":   snap,
@@ -973,6 +998,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			if s.terms != nil {
 				s.terms.CloseByAgentSession(in.SessionID)
 			}
+			if s.overlays != nil {
+				_ = s.overlays.DeleteSession(in.SessionID)
+			}
 		}
 		return marshalResp(map[string]any{
 			"index":   snap,
@@ -1039,6 +1067,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			s.dropSessionSubscribers(sessionID)
 			if s.terms != nil {
 				s.terms.CloseByAgentSession(sessionID)
+			}
+			if s.overlays != nil {
+				_ = s.overlays.DeleteSession(sessionID)
 			}
 		}
 		return marshalResp(map[string]any{"index": snap})

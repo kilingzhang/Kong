@@ -327,4 +327,38 @@ func (s *Server) registerExtensionMethods() {
 		}
 		return map[string]any{"captured": true}, nil
 	})
+
+	s.RegisterMethod("plugin.overlay.put", "Store a non-polluting display overlay for a session TurnItem and broadcast to attached clients", true, func(_ context.Context, p Principal, payload json.RawMessage) (any, *APIError) {
+		if !canManageExtensions(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Storing plugin overlays requires an owner or paired client session.")
+		}
+		var in PluginOverlayPutInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		pid := strings.TrimSpace(in.PluginID)
+		if pid == "" {
+			pid = strings.TrimSpace(in.Overlay.PluginID)
+		}
+		in.Overlay.PluginID = pid
+		if s.overlays == nil {
+			return nil, NewAPIError(ErrCodeNotSupported, 501, "overlay store unavailable")
+		}
+		if err := s.overlays.Put(pid, in.SessionID, in.ItemID, in.ContentHash, in.Overlay); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		s.emitAgentSessionEvent(agentsvc.SessionEvent{
+			SessionID: strings.TrimSpace(in.SessionID),
+			ItemID:    strings.TrimSpace(in.ItemID),
+			Type:      agentsvc.SessionEventExtensionOverlay,
+			Overlay:   in.Overlay.Clone(),
+		})
+		return PluginOverlayPutOutput{
+			Stored:    true,
+			PluginID:  pid,
+			SessionID: strings.TrimSpace(in.SessionID),
+			ItemID:    strings.TrimSpace(in.ItemID),
+			Overlay:   in.Overlay,
+		}, nil
+	})
 }

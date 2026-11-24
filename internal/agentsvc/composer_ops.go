@@ -41,7 +41,7 @@ type inFlightFileSearch struct {
 var searchSeq atomic.Uint64
 
 func (o StartTurnOptions) toTurnOptions() TurnOptions {
-	return TurnOptions{
+	opts := TurnOptions{
 		Engine:          o.Engine,
 		Model:           o.Model,
 		ReasoningEffort: o.ReasoningEffort,
@@ -52,6 +52,10 @@ func (o StartTurnOptions) toTurnOptions() TurnOptions {
 		Skills:          o.Skills,
 		Mentions:        o.Mentions,
 	}
+	if extra := strings.TrimSpace(o.ExtraContext); extra != "" {
+		opts.AppendContext = append(opts.AppendContext, extra)
+	}
+	return opts
 }
 
 func isRemoteAudioHint(rawURL, mimeType string) bool {

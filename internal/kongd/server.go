@@ -325,6 +325,7 @@ type Server struct {
 	pairing              *pairingService
 	remoteHost           *RemoteHostManager
 	extMgr               *ExtensionManager
+	overlays             *OverlayStore
 	commandResults       map[string]CommandResult
 	cfg                  Config
 	hostID               string
@@ -655,6 +656,11 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		return nil, err
 	}
 	s.extMgr = extMgr
+	if overlayStore, oErr := NewOverlayStore(filepath.Join(resolved.ExtensionsDataDir(), "overlays"), defaultOverlayMaxEntries); oErr == nil {
+		s.overlays = overlayStore
+	} else {
+		logger.Printf("warning: failed to initialize overlay store: %v", oErr)
+	}
 	s.ryugiUpdateRequests = make(chan struct{}, 1)
 	s.ryugiUpdateContext, s.ryugiUpdateCancel = context.WithCancel(context.Background())
 	agentSvc.SetExtensionBridge(extMgr)

@@ -55,6 +55,8 @@ const (
 	ExtPermServiceLocalHTTP    = "service.local_http"
 	ExtPermNetworkNPMRegistry  = "network.npm_registry"
 	ExtPermNetworkOutbound     = "network.outbound"
+	ExtPermChatBeforeSend      = "kong.chat.before_send"
+	ExtPermChatItemOverlay     = "kong.chat.item_overlay"
 	ExtPermFSProjectDotDirPfx  = "fs.project_dotdir:"
 )
 
@@ -98,7 +100,9 @@ func IsValidExtensionPermission(perm string) bool {
 		ExtPermSessionReviewWake,
 		ExtPermServiceLocalHTTP,
 		ExtPermNetworkNPMRegistry,
-		ExtPermNetworkOutbound:
+		ExtPermNetworkOutbound,
+		ExtPermChatBeforeSend,
+		ExtPermChatItemOverlay:
 		return true
 	}
 	if strings.HasPrefix(p, ExtPermFSProjectDotDirPfx) {
@@ -270,8 +274,8 @@ func (m ExtensionManifest) Validate() error {
 	if m.Mechanism != "" && m.Mechanism != "plugin" {
 		return fmt.Errorf("invalid mechanism %q (expected \"plugin\")", m.Mechanism)
 	}
-	if m.Runtime != "bundle" {
-		return fmt.Errorf("invalid runtime %q (expected \"bundle\")", m.Runtime)
+	if m.Runtime != "bundle" && m.Runtime != "builtin" {
+		return fmt.Errorf("invalid runtime %q (expected \"bundle\" or \"builtin\")", m.Runtime)
 	}
 	id := strings.TrimSpace(m.ID)
 	if !extIDPattern.MatchString(id) || strings.Contains(id, "..") {
@@ -717,6 +721,7 @@ type ExtensionsIndex struct {
 // OfficialCatalogEntry describes a first-class curated integration available for one-click install.
 type OfficialCatalogEntry struct {
 	ID                   string                  `json:"id"`
+	Runtime              string                  `json:"runtime,omitempty"` // "" / "bundle" | "builtin"
 	Name                 string                  `json:"name"`
 	Summary              string                  `json:"summary"`
 	UpstreamAuthor       string                  `json:"upstream_author"`
@@ -785,6 +790,21 @@ func BuiltInExtensionCatalog() []OfficialCatalogEntry {
 					Default:            "queue",
 					ProjectOverridable: false,
 				},
+			},
+		},
+		{
+			ID:               "translation",
+			Runtime:          "builtin",
+			Name:             "Phrase Translate",
+			Summary:          "Bidirectional session chat translation (auto-translate prompts and assistant replies without polluting agent history, with optional English expression learning).",
+			UpstreamAuthor:   "Kong (inspired by kilingzhang/phrase)",
+			UpstreamHomepage: "https://github.com/kilingzhang/phrase",
+			UpstreamRepo:     "https://github.com/kilingzhang/phrase",
+			License:          "MIT",
+			RequestedPermissions: []string{
+				ExtPermChatBeforeSend,
+				ExtPermChatItemOverlay,
+				ExtPermNetworkOutbound,
 			},
 		},
 	}
