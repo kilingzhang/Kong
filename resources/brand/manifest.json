@@ -107,6 +107,12 @@
       "variant": "monochrome",
       "sha256": "4763287e7ba4d4949384dc4aff3cf6a59d2a3ed758b87257531ad08958ada23b"
     },
+    "kimi.svg": {
+      "brand": "Kimi",
+      "sourcePath": "packages/static-svg/icons/kimi.svg",
+      "variant": "monochrome",
+      "sha256": "ef0dcb2a6d08b035167b4b70e074e634f4d804edcc9be7f9a6d8f5d71eb8a762"
+    },
     "lovable.svg": {
       "brand": "Lovable",
       "sourcePath": "packages/static-svg/icons/lovable.svg",

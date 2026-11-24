@@ -570,11 +570,11 @@ func (msgs Messages) MenuWelcomeGuide() string {
 	return Catalog.Format(msgs.locale, "menuWelcomeGuide", nil)
 }
 
-// MenuScreensaver says "Screensaver"
+// MenuScreensaver says "ScreenSaver"
 // in the language the app shows.
 func MenuScreensaver() string { return In(i18n.Locale()).MenuScreensaver() }
 
-// MenuScreensaver says "Screensaver"
+// MenuScreensaver says "ScreenSaver"
 // in the language of msgs.
 func (msgs Messages) MenuScreensaver() string {
 	return Catalog.Format(msgs.locale, "menuScreensaver", nil)
@@ -918,6 +918,16 @@ func CatAdvanced() string { return In(i18n.Locale()).CatAdvanced() }
 // in the language of msgs.
 func (msgs Messages) CatAdvanced() string {
 	return Catalog.Format(msgs.locale, "catAdvanced", nil)
+}
+
+// CatScheduledTasks says "Scheduled tasks"
+// in the language the app shows.
+func CatScheduledTasks() string { return In(i18n.Locale()).CatScheduledTasks() }
+
+// CatScheduledTasks says "Scheduled tasks"
+// in the language of msgs.
+func (msgs Messages) CatScheduledTasks() string {
+	return Catalog.Format(msgs.locale, "catScheduledTasks", nil)
 }
 
 // CatArchive says "Archive"
@@ -2540,6 +2550,16 @@ func (msgs Messages) InterfaceGestureNote() string {
 	return Catalog.Format(msgs.locale, "interfaceGestureNote", nil)
 }
 
+// InterfaceGestureNoteAlt says "Hold the Alt key to scroll content sideways, such as long lines in a terminal."
+// in the language the app shows.
+func InterfaceGestureNoteAlt() string { return In(i18n.Locale()).InterfaceGestureNoteAlt() }
+
+// InterfaceGestureNoteAlt says "Hold the Alt key to scroll content sideways, such as long lines in a terminal."
+// in the language of msgs.
+func (msgs Messages) InterfaceGestureNoteAlt() string {
+	return Catalog.Format(msgs.locale, "interfaceGestureNoteAlt", nil)
+}
+
 // InterfaceGesturesHeading says "Gestures"
 // in the language the app shows.
 func InterfaceGesturesHeading() string { return In(i18n.Locale()).InterfaceGesturesHeading() }
@@ -3762,6 +3782,16 @@ func (msgs Messages) ShortcutsIntro() string {
 	return Catalog.Format(msgs.locale, "shortcutsIntro", nil)
 }
 
+// ShortcutsIntroCtrl says "Recorded shortcuts take priority over default bindings. Search for a key, such as ctrl+k, to inspect conflicts. Lua c…"
+// in the language the app shows.
+func ShortcutsIntroCtrl() string { return In(i18n.Locale()).ShortcutsIntroCtrl() }
+
+// ShortcutsIntroCtrl says "Recorded shortcuts take priority over default bindings. Search for a key, such as ctrl+k, to inspect conflicts. Lua c…"
+// in the language of msgs.
+func (msgs Messages) ShortcutsIntroCtrl() string {
+	return Catalog.Format(msgs.locale, "shortcutsIntroCtrl", nil)
+}
+
 // ShortcutsNoMatches says "No matching shortcuts"
 // in the language the app shows.
 func ShortcutsNoMatches() string { return In(i18n.Locale()).ShortcutsNoMatches() }
@@ -4104,13 +4134,13 @@ func (msgs Messages) ShortcutActionClientOnboarding() string {
 	return Catalog.Format(msgs.locale, "shortcutAction_client_onboarding", nil)
 }
 
-// ShortcutActionClientScreensaver says "Start Screensaver"
+// ShortcutActionClientScreensaver says "Start ScreenSaver"
 // in the language the app shows.
 func ShortcutActionClientScreensaver() string {
 	return In(i18n.Locale()).ShortcutActionClientScreensaver()
 }
 
-// ShortcutActionClientScreensaver says "Start Screensaver"
+// ShortcutActionClientScreensaver says "Start ScreenSaver"
 // in the language of msgs.
 func (msgs Messages) ShortcutActionClientScreensaver() string {
 	return Catalog.Format(msgs.locale, "shortcutAction_client_screensaver", nil)
@@ -6936,11 +6966,11 @@ func (msgs Messages) ErrImportTheme(error string) string {
 	return Catalog.Format(msgs.locale, "errImportTheme", map[string]any{"error": error})
 }
 
-// SearchKeywordsDevices says "devices network server tailscale lan wifi mdns icloud remote hosts pairing qr pin routes ssh agent askpass known_hosts"
+// SearchKeywordsDevices says "devices network server tailscale lan wifi mdns icloud remote hosts pairing qr pin routes ssh agent askpass known_host…"
 // in the language the app shows.
 func SearchKeywordsDevices() string { return In(i18n.Locale()).SearchKeywordsDevices() }
 
-// SearchKeywordsDevices says "devices network server tailscale lan wifi mdns icloud remote hosts pairing qr pin routes ssh agent askpass known_hosts"
+// SearchKeywordsDevices says "devices network server tailscale lan wifi mdns icloud remote hosts pairing qr pin routes ssh agent askpass known_host…"
 // in the language of msgs.
 func (msgs Messages) SearchKeywordsDevices() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsDevices", nil)
@@ -7016,11 +7046,11 @@ func (msgs Messages) SearchKeywordsShortcuts() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsShortcuts", nil)
 }
 
-// SearchKeywordsIntegrations says "integrations coding agents tools apps codex antigravity agy claude opencode grok pi kong cli runtime path binary inst…"
+// SearchKeywordsIntegrations says "integrations coding agents tools apps codex antigravity agy claude cursor opencode grok pi kimi ryugi plugin extensio…"
 // in the language the app shows.
 func SearchKeywordsIntegrations() string { return In(i18n.Locale()).SearchKeywordsIntegrations() }
 
-// SearchKeywordsIntegrations says "integrations coding agents tools apps codex antigravity agy claude opencode grok pi kong cli runtime path binary inst…"
+// SearchKeywordsIntegrations says "integrations coding agents tools apps codex antigravity agy claude cursor opencode grok pi kimi ryugi plugin extensio…"
 // in the language of msgs.
 func (msgs Messages) SearchKeywordsIntegrations() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsIntegrations", nil)
@@ -7056,11 +7086,11 @@ func (msgs Messages) SearchKeywordsLabs() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsLabs", nil)
 }
 
-// SearchKeywordsLogs says "logs diagnostics diagnostic bundle export debug copy clear version slot appearance server status troubleshooting"
+// SearchKeywordsLogs says "logs diagnostics diagnostic bundle export debug copy clear version slot appearance server status troubleshooting feed…"
 // in the language the app shows.
 func SearchKeywordsLogs() string { return In(i18n.Locale()).SearchKeywordsLogs() }
 
-// SearchKeywordsLogs says "logs diagnostics diagnostic bundle export debug copy clear version slot appearance server status troubleshooting"
+// SearchKeywordsLogs says "logs diagnostics diagnostic bundle export debug copy clear version slot appearance server status troubleshooting feed…"
 // in the language of msgs.
 func (msgs Messages) SearchKeywordsLogs() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsLogs", nil)
@@ -7076,14 +7106,24 @@ func (msgs Messages) SearchKeywordsAdvanced() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsAdvanced", nil)
 }
 
-// SearchKeywordsArchive says "archive archived threads history restore unarchive reopen delete project cleanup"
+// SearchKeywordsArchive says "archive archived threads history restore unarchive reopen delete project cleanup auto-archive auto archive settled 3d…"
 // in the language the app shows.
 func SearchKeywordsArchive() string { return In(i18n.Locale()).SearchKeywordsArchive() }
 
-// SearchKeywordsArchive says "archive archived threads history restore unarchive reopen delete project cleanup"
+// SearchKeywordsArchive says "archive archived threads history restore unarchive reopen delete project cleanup auto-archive auto archive settled 3d…"
 // in the language of msgs.
 func (msgs Messages) SearchKeywordsArchive() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsArchive", nil)
+}
+
+// SearchKeywordsScheduledTasks says "scheduled tasks schedule automation cron interval fixed time daily weekdays once webhook trigger prompt recurring run…"
+// in the language the app shows.
+func SearchKeywordsScheduledTasks() string { return In(i18n.Locale()).SearchKeywordsScheduledTasks() }
+
+// SearchKeywordsScheduledTasks says "scheduled tasks schedule automation cron interval fixed time daily weekdays once webhook trigger prompt recurring run…"
+// in the language of msgs.
+func (msgs Messages) SearchKeywordsScheduledTasks() string {
+	return Catalog.Format(msgs.locale, "searchKeywordsScheduledTasks", nil)
 }
 
 // SearchKeywordsDeveloper says "developer developer mode experimental labs prompt suggestion prediction next message debug diagnostics diagnostic bun…"
@@ -10252,6 +10292,16 @@ func SidebarRecentsShelf() string { return In(i18n.Locale()).SidebarRecentsShelf
 // in the language of msgs.
 func (msgs Messages) SidebarRecentsShelf() string {
 	return Catalog.Format(msgs.locale, "sidebarRecentsShelf", nil)
+}
+
+// SidebarScheduledShelf says "Scheduled"
+// in the language the app shows.
+func SidebarScheduledShelf() string { return In(i18n.Locale()).SidebarScheduledShelf() }
+
+// SidebarScheduledShelf says "Scheduled"
+// in the language of msgs.
+func (msgs Messages) SidebarScheduledShelf() string {
+	return Catalog.Format(msgs.locale, "sidebarScheduledShelf", nil)
 }
 
 // SidebarOlderShelf says "Older than 24h"
@@ -13602,6 +13652,444 @@ func (msgs Messages) AgentImagePreviewSize(width string, height string) string {
 	return Catalog.Format(msgs.locale, "agentImagePreviewSize", map[string]any{"width": width, "height": height})
 }
 
+// AgentImageEdit says "Edit Image"
+// in the language the app shows.
+func AgentImageEdit() string { return In(i18n.Locale()).AgentImageEdit() }
+
+// AgentImageEdit says "Edit Image"
+// in the language of msgs.
+func (msgs Messages) AgentImageEdit() string {
+	return Catalog.Format(msgs.locale, "agentImageEdit", nil)
+}
+
+// AgentImageEditAction says "Edit"
+// in the language the app shows.
+func AgentImageEditAction() string { return In(i18n.Locale()).AgentImageEditAction() }
+
+// AgentImageEditAction says "Edit"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditAction() string {
+	return Catalog.Format(msgs.locale, "agentImageEditAction", nil)
+}
+
+// AgentImageEditorTitle says "Edit Image"
+// in the language the app shows.
+func AgentImageEditorTitle() string { return In(i18n.Locale()).AgentImageEditorTitle() }
+
+// AgentImageEditorTitle says "Edit Image"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorTitle() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorTitle", nil)
+}
+
+// AgentImageEditorCancel says "Cancel"
+// in the language the app shows.
+func AgentImageEditorCancel() string { return In(i18n.Locale()).AgentImageEditorCancel() }
+
+// AgentImageEditorCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorCancel() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorCancel", nil)
+}
+
+// AgentImageEditorDone says "Done"
+// in the language the app shows.
+func AgentImageEditorDone() string { return In(i18n.Locale()).AgentImageEditorDone() }
+
+// AgentImageEditorDone says "Done"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorDone() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorDone", nil)
+}
+
+// AgentImageEditorSaving says "Saving…"
+// in the language the app shows.
+func AgentImageEditorSaving() string { return In(i18n.Locale()).AgentImageEditorSaving() }
+
+// AgentImageEditorSaving says "Saving…"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorSaving() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorSaving", nil)
+}
+
+// AgentImageEditorLoading says "Loading image…"
+// in the language the app shows.
+func AgentImageEditorLoading() string { return In(i18n.Locale()).AgentImageEditorLoading() }
+
+// AgentImageEditorLoading says "Loading image…"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorLoading() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorLoading", nil)
+}
+
+// AgentImageEditorLoadFailed says "Unable to load this image for editing."
+// in the language the app shows.
+func AgentImageEditorLoadFailed() string { return In(i18n.Locale()).AgentImageEditorLoadFailed() }
+
+// AgentImageEditorLoadFailed says "Unable to load this image for editing."
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorLoadFailed() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorLoadFailed", nil)
+}
+
+// AgentImageEditorSaveFailed says "Unable to save the edited image."
+// in the language the app shows.
+func AgentImageEditorSaveFailed() string { return In(i18n.Locale()).AgentImageEditorSaveFailed() }
+
+// AgentImageEditorSaveFailed says "Unable to save the edited image."
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorSaveFailed() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorSaveFailed", nil)
+}
+
+// AgentImageEditorToolBrush says "Brush"
+// in the language the app shows.
+func AgentImageEditorToolBrush() string { return In(i18n.Locale()).AgentImageEditorToolBrush() }
+
+// AgentImageEditorToolBrush says "Brush"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolBrush() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolBrush", nil)
+}
+
+// AgentImageEditorToolRect says "Rectangle"
+// in the language the app shows.
+func AgentImageEditorToolRect() string { return In(i18n.Locale()).AgentImageEditorToolRect() }
+
+// AgentImageEditorToolRect says "Rectangle"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolRect() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolRect", nil)
+}
+
+// AgentImageEditorToolRectShort says "Box"
+// in the language the app shows.
+func AgentImageEditorToolRectShort() string { return In(i18n.Locale()).AgentImageEditorToolRectShort() }
+
+// AgentImageEditorToolRectShort says "Box"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolRectShort() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolRectShort", nil)
+}
+
+// AgentImageEditorToolArrow says "Arrow"
+// in the language the app shows.
+func AgentImageEditorToolArrow() string { return In(i18n.Locale()).AgentImageEditorToolArrow() }
+
+// AgentImageEditorToolArrow says "Arrow"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolArrow() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolArrow", nil)
+}
+
+// AgentImageEditorToolStep says "Numbered Pin"
+// in the language the app shows.
+func AgentImageEditorToolStep() string { return In(i18n.Locale()).AgentImageEditorToolStep() }
+
+// AgentImageEditorToolStep says "Numbered Pin"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolStep() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolStep", nil)
+}
+
+// AgentImageEditorToolStepShort says "Pin"
+// in the language the app shows.
+func AgentImageEditorToolStepShort() string { return In(i18n.Locale()).AgentImageEditorToolStepShort() }
+
+// AgentImageEditorToolStepShort says "Pin"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolStepShort() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolStepShort", nil)
+}
+
+// AgentImageEditorToolCallout says "Callout"
+// in the language the app shows.
+func AgentImageEditorToolCallout() string { return In(i18n.Locale()).AgentImageEditorToolCallout() }
+
+// AgentImageEditorToolCallout says "Callout"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolCallout() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolCallout", nil)
+}
+
+// AgentImageEditorToolCalloutShort says "Note"
+// in the language the app shows.
+func AgentImageEditorToolCalloutShort() string {
+	return In(i18n.Locale()).AgentImageEditorToolCalloutShort()
+}
+
+// AgentImageEditorToolCalloutShort says "Note"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolCalloutShort() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolCalloutShort", nil)
+}
+
+// AgentImageEditorToolText says "Text"
+// in the language the app shows.
+func AgentImageEditorToolText() string { return In(i18n.Locale()).AgentImageEditorToolText() }
+
+// AgentImageEditorToolText says "Text"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolText() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolText", nil)
+}
+
+// AgentImageEditorToolMosaic says "Mosaic"
+// in the language the app shows.
+func AgentImageEditorToolMosaic() string { return In(i18n.Locale()).AgentImageEditorToolMosaic() }
+
+// AgentImageEditorToolMosaic says "Mosaic"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolMosaic() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolMosaic", nil)
+}
+
+// AgentImageEditorToolCrop says "Crop"
+// in the language the app shows.
+func AgentImageEditorToolCrop() string { return In(i18n.Locale()).AgentImageEditorToolCrop() }
+
+// AgentImageEditorToolCrop says "Crop"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorToolCrop() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorToolCrop", nil)
+}
+
+// AgentImageEditorRotate says "Rotate 90°"
+// in the language the app shows.
+func AgentImageEditorRotate() string { return In(i18n.Locale()).AgentImageEditorRotate() }
+
+// AgentImageEditorRotate says "Rotate 90°"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorRotate() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorRotate", nil)
+}
+
+// AgentImageEditorRotateShort says "Rotate"
+// in the language the app shows.
+func AgentImageEditorRotateShort() string { return In(i18n.Locale()).AgentImageEditorRotateShort() }
+
+// AgentImageEditorRotateShort says "Rotate"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorRotateShort() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorRotateShort", nil)
+}
+
+// AgentImageEditorUndo says "Undo"
+// in the language the app shows.
+func AgentImageEditorUndo() string { return In(i18n.Locale()).AgentImageEditorUndo() }
+
+// AgentImageEditorUndo says "Undo"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorUndo() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorUndo", nil)
+}
+
+// AgentImageEditorRedo says "Redo"
+// in the language the app shows.
+func AgentImageEditorRedo() string { return In(i18n.Locale()).AgentImageEditorRedo() }
+
+// AgentImageEditorRedo says "Redo"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorRedo() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorRedo", nil)
+}
+
+// AgentImageEditorReset says "Reset"
+// in the language the app shows.
+func AgentImageEditorReset() string { return In(i18n.Locale()).AgentImageEditorReset() }
+
+// AgentImageEditorReset says "Reset"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorReset() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorReset", nil)
+}
+
+// AgentImageEditorSizeSmall says "Small"
+// in the language the app shows.
+func AgentImageEditorSizeSmall() string { return In(i18n.Locale()).AgentImageEditorSizeSmall() }
+
+// AgentImageEditorSizeSmall says "Small"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorSizeSmall() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorSizeSmall", nil)
+}
+
+// AgentImageEditorSizeMedium says "Medium"
+// in the language the app shows.
+func AgentImageEditorSizeMedium() string { return In(i18n.Locale()).AgentImageEditorSizeMedium() }
+
+// AgentImageEditorSizeMedium says "Medium"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorSizeMedium() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorSizeMedium", nil)
+}
+
+// AgentImageEditorSizeLarge says "Large"
+// in the language the app shows.
+func AgentImageEditorSizeLarge() string { return In(i18n.Locale()).AgentImageEditorSizeLarge() }
+
+// AgentImageEditorSizeLarge says "Large"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorSizeLarge() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorSizeLarge", nil)
+}
+
+// AgentImageEditorTextPlaceholder says "Type text…"
+// in the language the app shows.
+func AgentImageEditorTextPlaceholder() string {
+	return In(i18n.Locale()).AgentImageEditorTextPlaceholder()
+}
+
+// AgentImageEditorTextPlaceholder says "Type text…"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorTextPlaceholder() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorTextPlaceholder", nil)
+}
+
+// AgentImageEditorCalloutPlaceholder says "Add callout note…"
+// in the language the app shows.
+func AgentImageEditorCalloutPlaceholder() string {
+	return In(i18n.Locale()).AgentImageEditorCalloutPlaceholder()
+}
+
+// AgentImageEditorCalloutPlaceholder says "Add callout note…"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorCalloutPlaceholder() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorCalloutPlaceholder", nil)
+}
+
+// AgentImageEditorTextConfirm says "Confirm Text"
+// in the language the app shows.
+func AgentImageEditorTextConfirm() string { return In(i18n.Locale()).AgentImageEditorTextConfirm() }
+
+// AgentImageEditorTextConfirm says "Confirm Text"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorTextConfirm() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorTextConfirm", nil)
+}
+
+// AgentImageEditorTextBgToggle says "Text Background"
+// in the language the app shows.
+func AgentImageEditorTextBgToggle() string { return In(i18n.Locale()).AgentImageEditorTextBgToggle() }
+
+// AgentImageEditorTextBgToggle says "Text Background"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorTextBgToggle() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorTextBgToggle", nil)
+}
+
+// AgentImageEditorTextDelete says "Delete Selected"
+// in the language the app shows.
+func AgentImageEditorTextDelete() string { return In(i18n.Locale()).AgentImageEditorTextDelete() }
+
+// AgentImageEditorTextDelete says "Delete Selected"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorTextDelete() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorTextDelete", nil)
+}
+
+// AgentImageEditorStepNext says "Next #{num}"
+// in the language the app shows.
+func AgentImageEditorStepNext(num string) string {
+	return In(i18n.Locale()).AgentImageEditorStepNext(num)
+}
+
+// AgentImageEditorStepNext says "Next #{num}"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorStepNext(num string) string {
+	return Catalog.Format(msgs.locale, "agentImageEditorStepNext", map[string]any{"num": num})
+}
+
+// AgentImageEditorCropFree says "Free"
+// in the language the app shows.
+func AgentImageEditorCropFree() string { return In(i18n.Locale()).AgentImageEditorCropFree() }
+
+// AgentImageEditorCropFree says "Free"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorCropFree() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorCropFree", nil)
+}
+
+// AgentImageEditorCropReset says "Reset Crop"
+// in the language the app shows.
+func AgentImageEditorCropReset() string { return In(i18n.Locale()).AgentImageEditorCropReset() }
+
+// AgentImageEditorCropReset says "Reset Crop"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorCropReset() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorCropReset", nil)
+}
+
+// AgentImageEditorColorRed says "Red"
+// in the language the app shows.
+func AgentImageEditorColorRed() string { return In(i18n.Locale()).AgentImageEditorColorRed() }
+
+// AgentImageEditorColorRed says "Red"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorColorRed() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorColorRed", nil)
+}
+
+// AgentImageEditorColorYellow says "Yellow"
+// in the language the app shows.
+func AgentImageEditorColorYellow() string { return In(i18n.Locale()).AgentImageEditorColorYellow() }
+
+// AgentImageEditorColorYellow says "Yellow"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorColorYellow() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorColorYellow", nil)
+}
+
+// AgentImageEditorColorGreen says "Green"
+// in the language the app shows.
+func AgentImageEditorColorGreen() string { return In(i18n.Locale()).AgentImageEditorColorGreen() }
+
+// AgentImageEditorColorGreen says "Green"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorColorGreen() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorColorGreen", nil)
+}
+
+// AgentImageEditorColorBlue says "Blue"
+// in the language the app shows.
+func AgentImageEditorColorBlue() string { return In(i18n.Locale()).AgentImageEditorColorBlue() }
+
+// AgentImageEditorColorBlue says "Blue"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorColorBlue() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorColorBlue", nil)
+}
+
+// AgentImageEditorColorPurple says "Purple"
+// in the language the app shows.
+func AgentImageEditorColorPurple() string { return In(i18n.Locale()).AgentImageEditorColorPurple() }
+
+// AgentImageEditorColorPurple says "Purple"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorColorPurple() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorColorPurple", nil)
+}
+
+// AgentImageEditorColorWhite says "White"
+// in the language the app shows.
+func AgentImageEditorColorWhite() string { return In(i18n.Locale()).AgentImageEditorColorWhite() }
+
+// AgentImageEditorColorWhite says "White"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorColorWhite() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorColorWhite", nil)
+}
+
+// AgentImageEditorColorBlack says "Black"
+// in the language the app shows.
+func AgentImageEditorColorBlack() string { return In(i18n.Locale()).AgentImageEditorColorBlack() }
+
+// AgentImageEditorColorBlack says "Black"
+// in the language of msgs.
+func (msgs Messages) AgentImageEditorColorBlack() string {
+	return Catalog.Format(msgs.locale, "agentImageEditorColorBlack", nil)
+}
+
 // AgentFilterAllSupported says "All Supported Files"
 // in the language the app shows.
 func AgentFilterAllSupported() string { return In(i18n.Locale()).AgentFilterAllSupported() }
@@ -13714,31 +14202,31 @@ func (msgs Messages) AgentAudioPreviewSubtitle() string {
 	return Catalog.Format(msgs.locale, "agentAudioPreviewSubtitle", nil)
 }
 
-// PaletteCmdScreensaver says "Start Screensaver"
+// PaletteCmdScreensaver says "Start ScreenSaver"
 // in the language the app shows.
 func PaletteCmdScreensaver() string { return In(i18n.Locale()).PaletteCmdScreensaver() }
 
-// PaletteCmdScreensaver says "Start Screensaver"
+// PaletteCmdScreensaver says "Start ScreenSaver"
 // in the language of msgs.
 func (msgs Messages) PaletteCmdScreensaver() string {
 	return Catalog.Format(msgs.locale, "paletteCmdScreensaver", nil)
 }
 
-// ScreensaverHeading says "Screensaver"
+// ScreensaverHeading says "ScreenSaver"
 // in the language the app shows.
 func ScreensaverHeading() string { return In(i18n.Locale()).ScreensaverHeading() }
 
-// ScreensaverHeading says "Screensaver"
+// ScreensaverHeading says "ScreenSaver"
 // in the language of msgs.
 func (msgs Messages) ScreensaverHeading() string {
 	return Catalog.Format(msgs.locale, "screensaverHeading", nil)
 }
 
-// ScreensaverSettingsTitle says "Pixel aquarium screensaver"
+// ScreensaverSettingsTitle says "Pixel aquarium ScreenSaver"
 // in the language the app shows.
 func ScreensaverSettingsTitle() string { return In(i18n.Locale()).ScreensaverSettingsTitle() }
 
-// ScreensaverSettingsTitle says "Pixel aquarium screensaver"
+// ScreensaverSettingsTitle says "Pixel aquarium ScreenSaver"
 // in the language of msgs.
 func (msgs Messages) ScreensaverSettingsTitle() string {
 	return Catalog.Format(msgs.locale, "screensaverSettingsTitle", nil)
@@ -13888,11 +14376,11 @@ func (msgs Messages) ScreensaverTasksCompleted() string {
 	return Catalog.Format(msgs.locale, "screensaverTasksCompleted", nil)
 }
 
-// TrayExitScreensaver says "Exit Screensaver"
+// TrayExitScreensaver says "Exit ScreenSaver"
 // in the language the app shows.
 func TrayExitScreensaver() string { return In(i18n.Locale()).TrayExitScreensaver() }
 
-// TrayExitScreensaver says "Exit Screensaver"
+// TrayExitScreensaver says "Exit ScreenSaver"
 // in the language of msgs.
 func (msgs Messages) TrayExitScreensaver() string {
 	return Catalog.Format(msgs.locale, "trayExitScreensaver", nil)
@@ -16492,6 +16980,76 @@ func AgentDeleteSessionPermAction() string { return In(i18n.Locale()).AgentDelet
 // in the language of msgs.
 func (msgs Messages) AgentDeleteSessionPermAction() string {
 	return Catalog.Format(msgs.locale, "agentDeleteSessionPermAction", nil)
+}
+
+// ArchiveAutoHeading says "Auto-archive"
+// in the language the app shows.
+func ArchiveAutoHeading() string { return In(i18n.Locale()).ArchiveAutoHeading() }
+
+// ArchiveAutoHeading says "Auto-archive"
+// in the language of msgs.
+func (msgs Messages) ArchiveAutoHeading() string {
+	return Catalog.Format(msgs.locale, "archiveAutoHeading", nil)
+}
+
+// ArchiveAutoSettledLabel says "Auto-archive settled threads"
+// in the language the app shows.
+func ArchiveAutoSettledLabel() string { return In(i18n.Locale()).ArchiveAutoSettledLabel() }
+
+// ArchiveAutoSettledLabel says "Auto-archive settled threads"
+// in the language of msgs.
+func (msgs Messages) ArchiveAutoSettledLabel() string {
+	return Catalog.Format(msgs.locale, "archiveAutoSettledLabel", nil)
+}
+
+// ArchiveAutoSettledDesc says "Automatically archive settled threads after this period."
+// in the language the app shows.
+func ArchiveAutoSettledDesc() string { return In(i18n.Locale()).ArchiveAutoSettledDesc() }
+
+// ArchiveAutoSettledDesc says "Automatically archive settled threads after this period."
+// in the language of msgs.
+func (msgs Messages) ArchiveAutoSettledDesc() string {
+	return Catalog.Format(msgs.locale, "archiveAutoSettledDesc", nil)
+}
+
+// ArchiveAutoSettled3d says "3 days"
+// in the language the app shows.
+func ArchiveAutoSettled3d() string { return In(i18n.Locale()).ArchiveAutoSettled3d() }
+
+// ArchiveAutoSettled3d says "3 days"
+// in the language of msgs.
+func (msgs Messages) ArchiveAutoSettled3d() string {
+	return Catalog.Format(msgs.locale, "archiveAutoSettled3d", nil)
+}
+
+// ArchiveAutoSettled7d says "7 days"
+// in the language the app shows.
+func ArchiveAutoSettled7d() string { return In(i18n.Locale()).ArchiveAutoSettled7d() }
+
+// ArchiveAutoSettled7d says "7 days"
+// in the language of msgs.
+func (msgs Messages) ArchiveAutoSettled7d() string {
+	return Catalog.Format(msgs.locale, "archiveAutoSettled7d", nil)
+}
+
+// ArchiveAutoSettled30d says "30 days"
+// in the language the app shows.
+func ArchiveAutoSettled30d() string { return In(i18n.Locale()).ArchiveAutoSettled30d() }
+
+// ArchiveAutoSettled30d says "30 days"
+// in the language of msgs.
+func (msgs Messages) ArchiveAutoSettled30d() string {
+	return Catalog.Format(msgs.locale, "archiveAutoSettled30d", nil)
+}
+
+// ArchiveAutoSettledOff says "Never"
+// in the language the app shows.
+func ArchiveAutoSettledOff() string { return In(i18n.Locale()).ArchiveAutoSettledOff() }
+
+// ArchiveAutoSettledOff says "Never"
+// in the language of msgs.
+func (msgs Messages) ArchiveAutoSettledOff() string {
+	return Catalog.Format(msgs.locale, "archiveAutoSettledOff", nil)
 }
 
 // ArchiveHeading says "Archived threads"
@@ -22512,6 +23070,16 @@ func (msgs Messages) DiscoverEmpty() string {
 	return Catalog.Format(msgs.locale, "discoverEmpty", nil)
 }
 
+// DiscoverTimedOut says "Device scan timed out. Try scanning again."
+// in the language the app shows.
+func DiscoverTimedOut() string { return In(i18n.Locale()).DiscoverTimedOut() }
+
+// DiscoverTimedOut says "Device scan timed out. Try scanning again."
+// in the language of msgs.
+func (msgs Messages) DiscoverTimedOut() string {
+	return Catalog.Format(msgs.locale, "discoverTimedOut", nil)
+}
+
 // DiscoverConnectDirect says "Connect"
 // in the language the app shows.
 func DiscoverConnectDirect() string { return In(i18n.Locale()).DiscoverConnectDirect() }
@@ -23264,6 +23832,46 @@ func PiBinInstallAction() string { return In(i18n.Locale()).PiBinInstallAction()
 // in the language of msgs.
 func (msgs Messages) PiBinInstallAction() string {
 	return Catalog.Format(msgs.locale, "piBinInstallAction", nil)
+}
+
+// CursorBinTitle says "Cursor CLI"
+// in the language the app shows.
+func CursorBinTitle() string { return In(i18n.Locale()).CursorBinTitle() }
+
+// CursorBinTitle says "Cursor CLI"
+// in the language of msgs.
+func (msgs Messages) CursorBinTitle() string {
+	return Catalog.Format(msgs.locale, "cursorBinTitle", nil)
+}
+
+// CursorBinInstallAction says "Install Cursor"
+// in the language the app shows.
+func CursorBinInstallAction() string { return In(i18n.Locale()).CursorBinInstallAction() }
+
+// CursorBinInstallAction says "Install Cursor"
+// in the language of msgs.
+func (msgs Messages) CursorBinInstallAction() string {
+	return Catalog.Format(msgs.locale, "cursorBinInstallAction", nil)
+}
+
+// KimiBinTitle says "Kimi CLI"
+// in the language the app shows.
+func KimiBinTitle() string { return In(i18n.Locale()).KimiBinTitle() }
+
+// KimiBinTitle says "Kimi CLI"
+// in the language of msgs.
+func (msgs Messages) KimiBinTitle() string {
+	return Catalog.Format(msgs.locale, "kimiBinTitle", nil)
+}
+
+// KimiBinInstallAction says "Install Kimi"
+// in the language the app shows.
+func KimiBinInstallAction() string { return In(i18n.Locale()).KimiBinInstallAction() }
+
+// KimiBinInstallAction says "Install Kimi"
+// in the language of msgs.
+func (msgs Messages) KimiBinInstallAction() string {
+	return Catalog.Format(msgs.locale, "kimiBinInstallAction", nil)
 }
 
 // CliRuntimesMoreShowFmt says "Show more CLIs ({count})"
@@ -25916,6 +26524,348 @@ func (msgs Messages) ServerP2PRefreshing() string {
 	return Catalog.Format(msgs.locale, "serverP2PRefreshing", nil)
 }
 
+// ServerP2PDiagnose says "Diagnose"
+// in the language the app shows.
+func ServerP2PDiagnose() string { return In(i18n.Locale()).ServerP2PDiagnose() }
+
+// ServerP2PDiagnose says "Diagnose"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagnose() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagnose", nil)
+}
+
+// ServerP2PDiagTitle says "P2P Connection Diagnostics"
+// in the language the app shows.
+func ServerP2PDiagTitle() string { return In(i18n.Locale()).ServerP2PDiagTitle() }
+
+// ServerP2PDiagTitle says "P2P Connection Diagnostics"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagTitle() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagTitle", nil)
+}
+
+// ServerP2PDiagSubtitle says "Inspect UDP hole-punch readiness, relay latency, DNS Fake-IP, and remote P2P links."
+// in the language the app shows.
+func ServerP2PDiagSubtitle() string { return In(i18n.Locale()).ServerP2PDiagSubtitle() }
+
+// ServerP2PDiagSubtitle says "Inspect UDP hole-punch readiness, relay latency, DNS Fake-IP, and remote P2P links."
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagSubtitle() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagSubtitle", nil)
+}
+
+// ServerP2PDiagLocalSection says "This Device"
+// in the language the app shows.
+func ServerP2PDiagLocalSection() string { return In(i18n.Locale()).ServerP2PDiagLocalSection() }
+
+// ServerP2PDiagLocalSection says "This Device"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagLocalSection() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagLocalSection", nil)
+}
+
+// ServerP2PDiagRelaysSection says "Relay Latency & DNS"
+// in the language the app shows.
+func ServerP2PDiagRelaysSection() string { return In(i18n.Locale()).ServerP2PDiagRelaysSection() }
+
+// ServerP2PDiagRelaysSection says "Relay Latency & DNS"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagRelaysSection() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagRelaysSection", nil)
+}
+
+// ServerP2PDiagPeersSection says "Remote P2P Hosts"
+// in the language the app shows.
+func ServerP2PDiagPeersSection() string { return In(i18n.Locale()).ServerP2PDiagPeersSection() }
+
+// ServerP2PDiagPeersSection says "Remote P2P Hosts"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagPeersSection() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagPeersSection", nil)
+}
+
+// ServerP2PDiagHomeRelay says "Home Relay"
+// in the language the app shows.
+func ServerP2PDiagHomeRelay() string { return In(i18n.Locale()).ServerP2PDiagHomeRelay() }
+
+// ServerP2PDiagHomeRelay says "Home Relay"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagHomeRelay() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagHomeRelay", nil)
+}
+
+// ServerP2PDiagProxyRoute says "Relay Route"
+// in the language the app shows.
+func ServerP2PDiagProxyRoute() string { return In(i18n.Locale()).ServerP2PDiagProxyRoute() }
+
+// ServerP2PDiagProxyRoute says "Relay Route"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagProxyRoute() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagProxyRoute", nil)
+}
+
+// ServerP2PDiagPublicUDP says "Public UDP"
+// in the language the app shows.
+func ServerP2PDiagPublicUDP() string { return In(i18n.Locale()).ServerP2PDiagPublicUDP() }
+
+// ServerP2PDiagPublicUDP says "Public UDP"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagPublicUDP() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagPublicUDP", nil)
+}
+
+// ServerP2PDiagDirectAddrs says "Observed Addrs"
+// in the language the app shows.
+func ServerP2PDiagDirectAddrs() string { return In(i18n.Locale()).ServerP2PDiagDirectAddrs() }
+
+// ServerP2PDiagDirectAddrs says "Observed Addrs"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagDirectAddrs() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagDirectAddrs", nil)
+}
+
+// ServerP2PDiagRouteDirect says "Direct (OS route)"
+// in the language the app shows.
+func ServerP2PDiagRouteDirect() string { return In(i18n.Locale()).ServerP2PDiagRouteDirect() }
+
+// ServerP2PDiagRouteDirect says "Direct (OS route)"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagRouteDirect() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagRouteDirect", nil)
+}
+
+// ServerP2PDiagPublicMissing says "Not discovered (relay only)"
+// in the language the app shows.
+func ServerP2PDiagPublicMissing() string { return In(i18n.Locale()).ServerP2PDiagPublicMissing() }
+
+// ServerP2PDiagPublicMissing says "Not discovered (relay only)"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagPublicMissing() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagPublicMissing", nil)
+}
+
+// ServerP2PDiagNone says "None"
+// in the language the app shows.
+func ServerP2PDiagNone() string { return In(i18n.Locale()).ServerP2PDiagNone() }
+
+// ServerP2PDiagNone says "None"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagNone() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagNone", nil)
+}
+
+// ServerP2PDiagActiveTag says "Active"
+// in the language the app shows.
+func ServerP2PDiagActiveTag() string { return In(i18n.Locale()).ServerP2PDiagActiveTag() }
+
+// ServerP2PDiagActiveTag says "Active"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagActiveTag() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagActiveTag", nil)
+}
+
+// ServerP2PDiagProbing says "Probing relays and DNS…"
+// in the language the app shows.
+func ServerP2PDiagProbing() string { return In(i18n.Locale()).ServerP2PDiagProbing() }
+
+// ServerP2PDiagProbing says "Probing relays and DNS…"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagProbing() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagProbing", nil)
+}
+
+// ServerP2PDiagNoProbes says "Click Run Again to measure relay latency and DNS resolution."
+// in the language the app shows.
+func ServerP2PDiagNoProbes() string { return In(i18n.Locale()).ServerP2PDiagNoProbes() }
+
+// ServerP2PDiagNoProbes says "Click Run Again to measure relay latency and DNS resolution."
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagNoProbes() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagNoProbes", nil)
+}
+
+// ServerP2PDiagRunAgain says "Run Again"
+// in the language the app shows.
+func ServerP2PDiagRunAgain() string { return In(i18n.Locale()).ServerP2PDiagRunAgain() }
+
+// ServerP2PDiagRunAgain says "Run Again"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagRunAgain() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagRunAgain", nil)
+}
+
+// ServerP2PDiagCopyReport says "Copy Report"
+// in the language the app shows.
+func ServerP2PDiagCopyReport() string { return In(i18n.Locale()).ServerP2PDiagCopyReport() }
+
+// ServerP2PDiagCopyReport says "Copy Report"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagCopyReport() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagCopyReport", nil)
+}
+
+// ServerP2PDiagCopyBypass says "Copy Proxy Bypass Rules"
+// in the language the app shows.
+func ServerP2PDiagCopyBypass() string { return In(i18n.Locale()).ServerP2PDiagCopyBypass() }
+
+// ServerP2PDiagCopyBypass says "Copy Proxy Bypass Rules"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagCopyBypass() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagCopyBypass", nil)
+}
+
+// ServerP2PDiagPeerFakeIP says "Peer also has Fake-IP TUN (no public UDP)"
+// in the language the app shows.
+func ServerP2PDiagPeerFakeIP() string { return In(i18n.Locale()).ServerP2PDiagPeerFakeIP() }
+
+// ServerP2PDiagPeerFakeIP says "Peer also has Fake-IP TUN (no public UDP)"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagPeerFakeIP() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagPeerFakeIP", nil)
+}
+
+// ServerP2PDiagPeerNoPublic says "Peer has no public UDP address"
+// in the language the app shows.
+func ServerP2PDiagPeerNoPublic() string { return In(i18n.Locale()).ServerP2PDiagPeerNoPublic() }
+
+// ServerP2PDiagPeerNoPublic says "Peer has no public UDP address"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagPeerNoPublic() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagPeerNoPublic", nil)
+}
+
+// ServerP2PDiagPeerDisconnectsFmt says "{count} disconnects · last: {reason}"
+// in the language the app shows.
+func ServerP2PDiagPeerDisconnectsFmt(count string, reason string) string {
+	return In(i18n.Locale()).ServerP2PDiagPeerDisconnectsFmt(count, reason)
+}
+
+// ServerP2PDiagPeerDisconnectsFmt says "{count} disconnects · last: {reason}"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagPeerDisconnectsFmt(count string, reason string) string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagPeerDisconnectsFmt", map[string]any{"count": count, "reason": reason})
+}
+
+// ServerP2PDiagVerdictHealthyTitle says "P2P healthy and ready for direct hole punching"
+// in the language the app shows.
+func ServerP2PDiagVerdictHealthyTitle() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictHealthyTitle()
+}
+
+// ServerP2PDiagVerdictHealthyTitle says "P2P healthy and ready for direct hole punching"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictHealthyTitle() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictHealthyTitle", nil)
+}
+
+// ServerP2PDiagVerdictHealthyDetail says "Relay is connected with a discovered public UDP address. Peers can upgrade from relay to direct UDP automatically."
+// in the language the app shows.
+func ServerP2PDiagVerdictHealthyDetail() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictHealthyDetail()
+}
+
+// ServerP2PDiagVerdictHealthyDetail says "Relay is connected with a discovered public UDP address. Peers can upgrade from relay to direct UDP automatically."
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictHealthyDetail() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictHealthyDetail", nil)
+}
+
+// ServerP2PDiagVerdictFakeIPTitle says "Fake-IP TUN (198.18.x.x) is blocking direct UDP hole punching"
+// in the language the app shows.
+func ServerP2PDiagVerdictFakeIPTitle() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictFakeIPTitle()
+}
+
+// ServerP2PDiagVerdictFakeIPTitle says "Fake-IP TUN (198.18.x.x) is blocking direct UDP hole punching"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictFakeIPTitle() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictFakeIPTitle", nil)
+}
+
+// ServerP2PDiagVerdictFakeIPDetail says "Proxy TUN intercepted relay DNS/UDP, so no public UDP address was discovered and all P2P traffic stays on relay. Bypa…"
+// in the language the app shows.
+func ServerP2PDiagVerdictFakeIPDetail() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictFakeIPDetail()
+}
+
+// ServerP2PDiagVerdictFakeIPDetail says "Proxy TUN intercepted relay DNS/UDP, so no public UDP address was discovered and all P2P traffic stays on relay. Bypa…"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictFakeIPDetail() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictFakeIPDetail", nil)
+}
+
+// ServerP2PDiagVerdictNoPublicTitle says "No public UDP address discovered (relay only)"
+// in the language the app shows.
+func ServerP2PDiagVerdictNoPublicTitle() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictNoPublicTitle()
+}
+
+// ServerP2PDiagVerdictNoPublicTitle says "No public UDP address discovered (relay only)"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictNoPublicTitle() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictNoPublicTitle", nil)
+}
+
+// ServerP2PDiagVerdictNoPublicDetail says "UDP address discovery (QAD) did not return a public address. Enable IPv6, allow outbound UDP 7842, or configure a nea…"
+// in the language the app shows.
+func ServerP2PDiagVerdictNoPublicDetail() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictNoPublicDetail()
+}
+
+// ServerP2PDiagVerdictNoPublicDetail says "UDP address discovery (QAD) did not return a public address. Enable IPv6, allow outbound UDP 7842, or configure a nea…"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictNoPublicDetail() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictNoPublicDetail", nil)
+}
+
+// ServerP2PDiagVerdictHighRTTTitle says "Active relay has high latency"
+// in the language the app shows.
+func ServerP2PDiagVerdictHighRTTTitle() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictHighRTTTitle()
+}
+
+// ServerP2PDiagVerdictHighRTTTitle says "Active relay has high latency"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictHighRTTTitle() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictHighRTTTitle", nil)
+}
+
+// ServerP2PDiagVerdictHighRTTDetail says "Your current home relay RTT is high. Add a nearby or domestic iroh-relay URL in Advanced settings so Kong automatical…"
+// in the language the app shows.
+func ServerP2PDiagVerdictHighRTTDetail() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictHighRTTDetail()
+}
+
+// ServerP2PDiagVerdictHighRTTDetail says "Your current home relay RTT is high. Add a nearby or domestic iroh-relay URL in Advanced settings so Kong automatical…"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictHighRTTDetail() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictHighRTTDetail", nil)
+}
+
+// ServerP2PDiagVerdictDisconnectedTitle says "Iroh relay is disconnected"
+// in the language the app shows.
+func ServerP2PDiagVerdictDisconnectedTitle() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictDisconnectedTitle()
+}
+
+// ServerP2PDiagVerdictDisconnectedTitle says "Iroh relay is disconnected"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictDisconnectedTitle() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictDisconnectedTitle", nil)
+}
+
+// ServerP2PDiagVerdictDisconnectedDetail says "Unable to reach any Iroh relay. Check network connectivity, proxy settings, or custom relay URLs."
+// in the language the app shows.
+func ServerP2PDiagVerdictDisconnectedDetail() string {
+	return In(i18n.Locale()).ServerP2PDiagVerdictDisconnectedDetail()
+}
+
+// ServerP2PDiagVerdictDisconnectedDetail says "Unable to reach any Iroh relay. Check network connectivity, proxy settings, or custom relay URLs."
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagVerdictDisconnectedDetail() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagVerdictDisconnectedDetail", nil)
+}
+
 // ServerP2PDeviceReady says "Ready (Iroh automatic relay + direct UDP)"
 // in the language the app shows.
 func ServerP2PDeviceReady() string { return In(i18n.Locale()).ServerP2PDeviceReady() }
@@ -25924,6 +26874,92 @@ func ServerP2PDeviceReady() string { return In(i18n.Locale()).ServerP2PDeviceRea
 // in the language of msgs.
 func (msgs Messages) ServerP2PDeviceReady() string {
 	return Catalog.Format(msgs.locale, "serverP2PDeviceReady", nil)
+}
+
+// ServerP2PWarningFakeIPTUN says "Fake-IP TUN (198.18.x.x) detected with no public UDP address — direct hole punching is blocked. Bypass relay domain…"
+// in the language the app shows.
+func ServerP2PWarningFakeIPTUN() string { return In(i18n.Locale()).ServerP2PWarningFakeIPTUN() }
+
+// ServerP2PWarningFakeIPTUN says "Fake-IP TUN (198.18.x.x) detected with no public UDP address — direct hole punching is blocked. Bypass relay domain…"
+// in the language of msgs.
+func (msgs Messages) ServerP2PWarningFakeIPTUN() string {
+	return Catalog.Format(msgs.locale, "serverP2PWarningFakeIPTUN", nil)
+}
+
+// ServerP2PWarningNoPublicUDP says "No public UDP address discovered — connections stay on relay (UDP/QAD may be blocked by firewall or NAT)."
+// in the language the app shows.
+func ServerP2PWarningNoPublicUDP() string { return In(i18n.Locale()).ServerP2PWarningNoPublicUDP() }
+
+// ServerP2PWarningNoPublicUDP says "No public UDP address discovered — connections stay on relay (UDP/QAD may be blocked by firewall or NAT)."
+// in the language of msgs.
+func (msgs Messages) ServerP2PWarningNoPublicUDP() string {
+	return Catalog.Format(msgs.locale, "serverP2PWarningNoPublicUDP", nil)
+}
+
+// ServerP2PProbeSummaryDirect says "UDP hole-punch ready"
+// in the language the app shows.
+func ServerP2PProbeSummaryDirect() string { return In(i18n.Locale()).ServerP2PProbeSummaryDirect() }
+
+// ServerP2PProbeSummaryDirect says "UDP hole-punch ready"
+// in the language of msgs.
+func (msgs Messages) ServerP2PProbeSummaryDirect() string {
+	return Catalog.Format(msgs.locale, "serverP2PProbeSummaryDirect", nil)
+}
+
+// ServerP2PProbeSummaryRelayOnly says "Relay only"
+// in the language the app shows.
+func ServerP2PProbeSummaryRelayOnly() string {
+	return In(i18n.Locale()).ServerP2PProbeSummaryRelayOnly()
+}
+
+// ServerP2PProbeSummaryRelayOnly says "Relay only"
+// in the language of msgs.
+func (msgs Messages) ServerP2PProbeSummaryRelayOnly() string {
+	return Catalog.Format(msgs.locale, "serverP2PProbeSummaryRelayOnly", nil)
+}
+
+// ServerP2PProbeRelayUnreachable says "unreachable"
+// in the language the app shows.
+func ServerP2PProbeRelayUnreachable() string {
+	return In(i18n.Locale()).ServerP2PProbeRelayUnreachable()
+}
+
+// ServerP2PProbeRelayUnreachable says "unreachable"
+// in the language of msgs.
+func (msgs Messages) ServerP2PProbeRelayUnreachable() string {
+	return Catalog.Format(msgs.locale, "serverP2PProbeRelayUnreachable", nil)
+}
+
+// ServerP2PProbeFakeIPTag says "Fake-IP"
+// in the language the app shows.
+func ServerP2PProbeFakeIPTag() string { return In(i18n.Locale()).ServerP2PProbeFakeIPTag() }
+
+// ServerP2PProbeFakeIPTag says "Fake-IP"
+// in the language of msgs.
+func (msgs Messages) ServerP2PProbeFakeIPTag() string {
+	return Catalog.Format(msgs.locale, "serverP2PProbeFakeIPTag", nil)
+}
+
+// ServerBackgroundKeepAlive says "Background Keep-Alive"
+// in the language the app shows.
+func ServerBackgroundKeepAlive() string { return In(i18n.Locale()).ServerBackgroundKeepAlive() }
+
+// ServerBackgroundKeepAlive says "Background Keep-Alive"
+// in the language of msgs.
+func (msgs Messages) ServerBackgroundKeepAlive() string {
+	return Catalog.Format(msgs.locale, "serverBackgroundKeepAlive", nil)
+}
+
+// ServerBackgroundKeepAliveDetail says "Keep remote connections alive with heartbeats while Kong is in the background or the screen is locked."
+// in the language the app shows.
+func ServerBackgroundKeepAliveDetail() string {
+	return In(i18n.Locale()).ServerBackgroundKeepAliveDetail()
+}
+
+// ServerBackgroundKeepAliveDetail says "Keep remote connections alive with heartbeats while Kong is in the background or the screen is locked."
+// in the language of msgs.
+func (msgs Messages) ServerBackgroundKeepAliveDetail() string {
+	return Catalog.Format(msgs.locale, "serverBackgroundKeepAliveDetail", nil)
 }
 
 // ServerIrohRelayLabel says "Custom Iroh Relay (Optional)"
@@ -25936,11 +26972,11 @@ func (msgs Messages) ServerIrohRelayLabel() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayLabel", nil)
 }
 
-// ServerIrohRelayDetail says "Leave empty for default global relays, or enter one or more comma-separated iroh-relay HTTPS URLs (connects directly,…"
+// ServerIrohRelayDetail says "Personal self-hosted iroh-relay nodes (not an official service). Merged with global relays by default so domestic tra…"
 // in the language the app shows.
 func ServerIrohRelayDetail() string { return In(i18n.Locale()).ServerIrohRelayDetail() }
 
-// ServerIrohRelayDetail says "Leave empty for default global relays, or enter one or more comma-separated iroh-relay HTTPS URLs (connects directly,…"
+// ServerIrohRelayDetail says "Personal self-hosted iroh-relay nodes (not an official service). Merged with global relays by default so domestic tra…"
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayDetail() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayDetail", nil)
@@ -25954,6 +26990,278 @@ func ServerIrohRelayPlaceholder() string { return In(i18n.Locale()).ServerIrohRe
 // in the language of msgs.
 func (msgs Messages) ServerIrohRelayPlaceholder() string {
 	return Catalog.Format(msgs.locale, "serverIrohRelayPlaceholder", nil)
+}
+
+// ServerIrohRelayManage says "Manage Relays"
+// in the language the app shows.
+func ServerIrohRelayManage() string { return In(i18n.Locale()).ServerIrohRelayManage() }
+
+// ServerIrohRelayManage says "Manage Relays"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayManage() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayManage", nil)
+}
+
+// ServerIrohRelayAdd says "Add Relay"
+// in the language the app shows.
+func ServerIrohRelayAdd() string { return In(i18n.Locale()).ServerIrohRelayAdd() }
+
+// ServerIrohRelayAdd says "Add Relay"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayAdd() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayAdd", nil)
+}
+
+// ServerIrohRelayEdit says "Edit"
+// in the language the app shows.
+func ServerIrohRelayEdit() string { return In(i18n.Locale()).ServerIrohRelayEdit() }
+
+// ServerIrohRelayEdit says "Edit"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayEdit() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayEdit", nil)
+}
+
+// ServerIrohRelayDelete says "Delete"
+// in the language the app shows.
+func ServerIrohRelayDelete() string { return In(i18n.Locale()).ServerIrohRelayDelete() }
+
+// ServerIrohRelayDelete says "Delete"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayDelete() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayDelete", nil)
+}
+
+// ServerIrohRelayCancel says "Cancel"
+// in the language the app shows.
+func ServerIrohRelayCancel() string { return In(i18n.Locale()).ServerIrohRelayCancel() }
+
+// ServerIrohRelayCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayCancel() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayCancel", nil)
+}
+
+// ServerIrohRelayNameLabel says "Name"
+// in the language the app shows.
+func ServerIrohRelayNameLabel() string { return In(i18n.Locale()).ServerIrohRelayNameLabel() }
+
+// ServerIrohRelayNameLabel says "Name"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayNameLabel() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayNameLabel", nil)
+}
+
+// ServerIrohRelayNamePlaceholder says "e.g. Aliyun Shenzhen"
+// in the language the app shows.
+func ServerIrohRelayNamePlaceholder() string {
+	return In(i18n.Locale()).ServerIrohRelayNamePlaceholder()
+}
+
+// ServerIrohRelayNamePlaceholder says "e.g. Aliyun Shenzhen"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayNamePlaceholder", nil)
+}
+
+// ServerIrohRelayURLLabel says "Relay URL"
+// in the language the app shows.
+func ServerIrohRelayURLLabel() string { return In(i18n.Locale()).ServerIrohRelayURLLabel() }
+
+// ServerIrohRelayURLLabel says "Relay URL"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayURLLabel() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayURLLabel", nil)
+}
+
+// ServerIrohRelayURLPlaceholder says "https://203.0.113.10:7842/"
+// in the language the app shows.
+func ServerIrohRelayURLPlaceholder() string { return In(i18n.Locale()).ServerIrohRelayURLPlaceholder() }
+
+// ServerIrohRelayURLPlaceholder says "https://203.0.113.10:7842/"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayURLPlaceholder() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayURLPlaceholder", nil)
+}
+
+// ServerIrohRelayTokenLabel says "Token"
+// in the language the app shows.
+func ServerIrohRelayTokenLabel() string { return In(i18n.Locale()).ServerIrohRelayTokenLabel() }
+
+// ServerIrohRelayTokenLabel says "Token"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayTokenLabel() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayTokenLabel", nil)
+}
+
+// ServerIrohRelayTokenPlaceholder says "Optional shared_token (leave empty if open)"
+// in the language the app shows.
+func ServerIrohRelayTokenPlaceholder() string {
+	return In(i18n.Locale()).ServerIrohRelayTokenPlaceholder()
+}
+
+// ServerIrohRelayTokenPlaceholder says "Optional shared_token (leave empty if open)"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayTokenPlaceholder() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayTokenPlaceholder", nil)
+}
+
+// ServerIrohRelayTokenTag says "Token"
+// in the language the app shows.
+func ServerIrohRelayTokenTag() string { return In(i18n.Locale()).ServerIrohRelayTokenTag() }
+
+// ServerIrohRelayTokenTag says "Token"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayTokenTag() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayTokenTag", nil)
+}
+
+// ServerP2PDiagProbePeer says "Probe"
+// in the language the app shows.
+func ServerP2PDiagProbePeer() string { return In(i18n.Locale()).ServerP2PDiagProbePeer() }
+
+// ServerP2PDiagProbePeer says "Probe"
+// in the language of msgs.
+func (msgs Messages) ServerP2PDiagProbePeer() string {
+	return Catalog.Format(msgs.locale, "serverP2PDiagProbePeer", nil)
+}
+
+// ServerLegacyRelayToggle says "Legacy Kong Relay (kong-relay://)"
+// in the language the app shows.
+func ServerLegacyRelayToggle() string { return In(i18n.Locale()).ServerLegacyRelayToggle() }
+
+// ServerLegacyRelayToggle says "Legacy Kong Relay (kong-relay://)"
+// in the language of msgs.
+func (msgs Messages) ServerLegacyRelayToggle() string {
+	return Catalog.Format(msgs.locale, "serverLegacyRelayToggle", nil)
+}
+
+// ServerIrohRelayTest says "Test"
+// in the language the app shows.
+func ServerIrohRelayTest() string { return In(i18n.Locale()).ServerIrohRelayTest() }
+
+// ServerIrohRelayTest says "Test"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayTest() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayTest", nil)
+}
+
+// ServerIrohRelayTesting says "Testing…"
+// in the language the app shows.
+func ServerIrohRelayTesting() string { return In(i18n.Locale()).ServerIrohRelayTesting() }
+
+// ServerIrohRelayTesting says "Testing…"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayTesting() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayTesting", nil)
+}
+
+// ServerIrohRelayTestOKFmt says "Reachable · {ms} ms"
+// in the language the app shows.
+func ServerIrohRelayTestOKFmt(ms string) string {
+	return In(i18n.Locale()).ServerIrohRelayTestOKFmt(ms)
+}
+
+// ServerIrohRelayTestOKFmt says "Reachable · {ms} ms"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayTestOKFmt(ms string) string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayTestOKFmt", map[string]any{"ms": ms})
+}
+
+// ServerIrohRelayTestFailFmt says "Unreachable: {reason}"
+// in the language the app shows.
+func ServerIrohRelayTestFailFmt(reason string) string {
+	return In(i18n.Locale()).ServerIrohRelayTestFailFmt(reason)
+}
+
+// ServerIrohRelayTestFailFmt says "Unreachable: {reason}"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayTestFailFmt(reason string) string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayTestFailFmt", map[string]any{"reason": reason})
+}
+
+// ServerIrohRelayEmpty says "No personal relays added yet. Kong uses public global relays by default."
+// in the language the app shows.
+func ServerIrohRelayEmpty() string { return In(i18n.Locale()).ServerIrohRelayEmpty() }
+
+// ServerIrohRelayEmpty says "No personal relays added yet. Kong uses public global relays by default."
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayEmpty() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayEmpty", nil)
+}
+
+// ServerIrohRelayCustomTag says "Personal"
+// in the language the app shows.
+func ServerIrohRelayCustomTag() string { return In(i18n.Locale()).ServerIrohRelayCustomTag() }
+
+// ServerIrohRelayCustomTag says "Personal"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayCustomTag() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayCustomTag", nil)
+}
+
+// ServerIrohRelayDisabledTag says "Off"
+// in the language the app shows.
+func ServerIrohRelayDisabledTag() string { return In(i18n.Locale()).ServerIrohRelayDisabledTag() }
+
+// ServerIrohRelayDisabledTag says "Off"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayDisabledTag() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayDisabledTag", nil)
+}
+
+// ServerIrohRelayMergeGlobalLabel says "Merge with Default Global Relays"
+// in the language the app shows.
+func ServerIrohRelayMergeGlobalLabel() string {
+	return In(i18n.Locale()).ServerIrohRelayMergeGlobalLabel()
+}
+
+// ServerIrohRelayMergeGlobalLabel says "Merge with Default Global Relays"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayMergeGlobalLabel() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayMergeGlobalLabel", nil)
+}
+
+// ServerIrohRelayMergeGlobalDetail says "Automatically pick your fastest domestic relay in China and global relays overseas. Turn off to use only your persona…"
+// in the language the app shows.
+func ServerIrohRelayMergeGlobalDetail() string {
+	return In(i18n.Locale()).ServerIrohRelayMergeGlobalDetail()
+}
+
+// ServerIrohRelayMergeGlobalDetail says "Automatically pick your fastest domestic relay in China and global relays overseas. Turn off to use only your persona…"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayMergeGlobalDetail() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayMergeGlobalDetail", nil)
+}
+
+// ServerIrohRelaySyncICloud says "Synced privately across your devices via iCloud"
+// in the language the app shows.
+func ServerIrohRelaySyncICloud() string { return In(i18n.Locale()).ServerIrohRelaySyncICloud() }
+
+// ServerIrohRelaySyncICloud says "Synced privately across your devices via iCloud"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelaySyncICloud() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelaySyncICloud", nil)
+}
+
+// ServerIrohRelaySyncLocal says "Saved locally on this device"
+// in the language the app shows.
+func ServerIrohRelaySyncLocal() string { return In(i18n.Locale()).ServerIrohRelaySyncLocal() }
+
+// ServerIrohRelaySyncLocal says "Saved locally on this device"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelaySyncLocal() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelaySyncLocal", nil)
+}
+
+// ServerIrohRelayCopyAll says "Copy URLs"
+// in the language the app shows.
+func ServerIrohRelayCopyAll() string { return In(i18n.Locale()).ServerIrohRelayCopyAll() }
+
+// ServerIrohRelayCopyAll says "Copy URLs"
+// in the language of msgs.
+func (msgs Messages) ServerIrohRelayCopyAll() string {
+	return Catalog.Format(msgs.locale, "serverIrohRelayCopyAll", nil)
 }
 
 // ServerIrohPrivateDiscoveryLabel says "Private Discovery Only"
@@ -26268,6 +27576,26 @@ func GitChangesLoadingDiff() string { return In(i18n.Locale()).GitChangesLoading
 // in the language of msgs.
 func (msgs Messages) GitChangesLoadingDiff() string {
 	return Catalog.Format(msgs.locale, "gitChangesLoadingDiff", nil)
+}
+
+// GitChangesResizeFileList says "Resize file list"
+// in the language the app shows.
+func GitChangesResizeFileList() string { return In(i18n.Locale()).GitChangesResizeFileList() }
+
+// GitChangesResizeFileList says "Resize file list"
+// in the language of msgs.
+func (msgs Messages) GitChangesResizeFileList() string {
+	return Catalog.Format(msgs.locale, "gitChangesResizeFileList", nil)
+}
+
+// WorkspaceForceRefreshTooltip says "Force refresh messages"
+// in the language the app shows.
+func WorkspaceForceRefreshTooltip() string { return In(i18n.Locale()).WorkspaceForceRefreshTooltip() }
+
+// WorkspaceForceRefreshTooltip says "Force refresh messages"
+// in the language of msgs.
+func (msgs Messages) WorkspaceForceRefreshTooltip() string {
+	return Catalog.Format(msgs.locale, "workspaceForceRefreshTooltip", nil)
 }
 
 // WorkspaceMenuTooltip says "Toggle thread details"
@@ -26856,74 +28184,74 @@ func (msgs Messages) PaletteCmdOpenSwarmBoard() string {
 	return Catalog.Format(msgs.locale, "paletteCmdOpenSwarmBoard", nil)
 }
 
-// HostcapTraySharing says "Sharing This Mac"
+// RemoteHostTraySharing says "Sharing This Mac"
 // in the language the app shows.
-func HostcapTraySharing() string { return In(i18n.Locale()).HostcapTraySharing() }
+func RemoteHostTraySharing() string { return In(i18n.Locale()).RemoteHostTraySharing() }
 
-// HostcapTraySharing says "Sharing This Mac"
+// RemoteHostTraySharing says "Sharing This Mac"
 // in the language of msgs.
-func (msgs Messages) HostcapTraySharing() string {
-	return Catalog.Format(msgs.locale, "hostcapTraySharing", nil)
+func (msgs Messages) RemoteHostTraySharing() string {
+	return Catalog.Format(msgs.locale, "remoteHostTraySharing", nil)
 }
 
-// HostcapTrayControlling says "Remote Control Active"
+// RemoteHostTrayControlling says "Remote Control Active"
 // in the language the app shows.
-func HostcapTrayControlling() string { return In(i18n.Locale()).HostcapTrayControlling() }
+func RemoteHostTrayControlling() string { return In(i18n.Locale()).RemoteHostTrayControlling() }
 
-// HostcapTrayControlling says "Remote Control Active"
+// RemoteHostTrayControlling says "Remote Control Active"
 // in the language of msgs.
-func (msgs Messages) HostcapTrayControlling() string {
-	return Catalog.Format(msgs.locale, "hostcapTrayControlling", nil)
+func (msgs Messages) RemoteHostTrayControlling() string {
+	return Catalog.Format(msgs.locale, "remoteHostTrayControlling", nil)
 }
 
-// HostcapTrayStopAll says "Stop Sharing and Control Now"
+// RemoteHostTrayStopAll says "Stop Sharing and Control Now"
 // in the language the app shows.
-func HostcapTrayStopAll() string { return In(i18n.Locale()).HostcapTrayStopAll() }
+func RemoteHostTrayStopAll() string { return In(i18n.Locale()).RemoteHostTrayStopAll() }
 
-// HostcapTrayStopAll says "Stop Sharing and Control Now"
+// RemoteHostTrayStopAll says "Stop Sharing and Control Now"
 // in the language of msgs.
-func (msgs Messages) HostcapTrayStopAll() string {
-	return Catalog.Format(msgs.locale, "hostcapTrayStopAll", nil)
+func (msgs Messages) RemoteHostTrayStopAll() string {
+	return Catalog.Format(msgs.locale, "remoteHostTrayStopAll", nil)
 }
 
-// HostcapTrayQuitServer says "Quit Kong Server"
+// RemoteHostTrayQuitServer says "Quit Kong Server"
 // in the language the app shows.
-func HostcapTrayQuitServer() string { return In(i18n.Locale()).HostcapTrayQuitServer() }
+func RemoteHostTrayQuitServer() string { return In(i18n.Locale()).RemoteHostTrayQuitServer() }
 
-// HostcapTrayQuitServer says "Quit Kong Server"
+// RemoteHostTrayQuitServer says "Quit Kong Server"
 // in the language of msgs.
-func (msgs Messages) HostcapTrayQuitServer() string {
-	return Catalog.Format(msgs.locale, "hostcapTrayQuitServer", nil)
+func (msgs Messages) RemoteHostTrayQuitServer() string {
+	return Catalog.Format(msgs.locale, "remoteHostTrayQuitServer", nil)
 }
 
-// HostcapTrayStatus says "Kong Server is sharing this Mac"
+// RemoteHostTrayStatus says "Kong Server is sharing this Mac"
 // in the language the app shows.
-func HostcapTrayStatus() string { return In(i18n.Locale()).HostcapTrayStatus() }
+func RemoteHostTrayStatus() string { return In(i18n.Locale()).RemoteHostTrayStatus() }
 
-// HostcapTrayStatus says "Kong Server is sharing this Mac"
+// RemoteHostTrayStatus says "Kong Server is sharing this Mac"
 // in the language of msgs.
-func (msgs Messages) HostcapTrayStatus() string {
-	return Catalog.Format(msgs.locale, "hostcapTrayStatus", nil)
+func (msgs Messages) RemoteHostTrayStatus() string {
+	return Catalog.Format(msgs.locale, "remoteHostTrayStatus", nil)
 }
 
-// HostcapConfirmAllow says "Allow"
+// RemoteHostConfirmAllow says "Allow"
 // in the language the app shows.
-func HostcapConfirmAllow() string { return In(i18n.Locale()).HostcapConfirmAllow() }
+func RemoteHostConfirmAllow() string { return In(i18n.Locale()).RemoteHostConfirmAllow() }
 
-// HostcapConfirmAllow says "Allow"
+// RemoteHostConfirmAllow says "Allow"
 // in the language of msgs.
-func (msgs Messages) HostcapConfirmAllow() string {
-	return Catalog.Format(msgs.locale, "hostcapConfirmAllow", nil)
+func (msgs Messages) RemoteHostConfirmAllow() string {
+	return Catalog.Format(msgs.locale, "remoteHostConfirmAllow", nil)
 }
 
-// HostcapConfirmCancel says "Cancel"
+// RemoteHostConfirmCancel says "Cancel"
 // in the language the app shows.
-func HostcapConfirmCancel() string { return In(i18n.Locale()).HostcapConfirmCancel() }
+func RemoteHostConfirmCancel() string { return In(i18n.Locale()).RemoteHostConfirmCancel() }
 
-// HostcapConfirmCancel says "Cancel"
+// RemoteHostConfirmCancel says "Cancel"
 // in the language of msgs.
-func (msgs Messages) HostcapConfirmCancel() string {
-	return Catalog.Format(msgs.locale, "hostcapConfirmCancel", nil)
+func (msgs Messages) RemoteHostConfirmCancel() string {
+	return Catalog.Format(msgs.locale, "remoteHostConfirmCancel", nil)
 }
 
 // TdToggleTooltip says "Toggle thread details"
@@ -26934,6 +28262,16 @@ func TdToggleTooltip() string { return In(i18n.Locale()).TdToggleTooltip() }
 // in the language of msgs.
 func (msgs Messages) TdToggleTooltip() string {
 	return Catalog.Format(msgs.locale, "tdToggleTooltip", nil)
+}
+
+// TdTitle says "Thread details"
+// in the language the app shows.
+func TdTitle() string { return In(i18n.Locale()).TdTitle() }
+
+// TdTitle says "Thread details"
+// in the language of msgs.
+func (msgs Messages) TdTitle() string {
+	return Catalog.Format(msgs.locale, "tdTitle", nil)
 }
 
 // TdShowInThreadDetails says "Show in thread details"
@@ -27518,6 +28856,56 @@ func (msgs Messages) TdChildSubagents(count int) string {
 	return Catalog.Format(msgs.locale, "tdChildSubagents", map[string]any{"count": count})
 }
 
+// TdLineageRunning says "Lineage · {count} running"
+// in the language the app shows.
+func TdLineageRunning(count int) string { return In(i18n.Locale()).TdLineageRunning(count) }
+
+// TdLineageRunning says "Lineage · {count} running"
+// in the language of msgs.
+func (msgs Messages) TdLineageRunning(count int) string {
+	return Catalog.Format(msgs.locale, "tdLineageRunning", map[string]any{"count": count})
+}
+
+// TdLineagePreviousAgents says "Previous agents"
+// in the language the app shows.
+func TdLineagePreviousAgents() string { return In(i18n.Locale()).TdLineagePreviousAgents() }
+
+// TdLineagePreviousAgents says "Previous agents"
+// in the language of msgs.
+func (msgs Messages) TdLineagePreviousAgents() string {
+	return Catalog.Format(msgs.locale, "tdLineagePreviousAgents", nil)
+}
+
+// TdLineageFailedCount says "{count} failed"
+// in the language the app shows.
+func TdLineageFailedCount(count int) string { return In(i18n.Locale()).TdLineageFailedCount(count) }
+
+// TdLineageFailedCount says "{count} failed"
+// in the language of msgs.
+func (msgs Messages) TdLineageFailedCount(count int) string {
+	return Catalog.Format(msgs.locale, "tdLineageFailedCount", map[string]any{"count": count})
+}
+
+// TdLineageShowMore says "Show {count} more"
+// in the language the app shows.
+func TdLineageShowMore(count int) string { return In(i18n.Locale()).TdLineageShowMore(count) }
+
+// TdLineageShowMore says "Show {count} more"
+// in the language of msgs.
+func (msgs Messages) TdLineageShowMore(count int) string {
+	return Catalog.Format(msgs.locale, "tdLineageShowMore", map[string]any{"count": count})
+}
+
+// TdSideChatsRunning says "Side chats · {count} running"
+// in the language the app shows.
+func TdSideChatsRunning(count int) string { return In(i18n.Locale()).TdSideChatsRunning(count) }
+
+// TdSideChatsRunning says "Side chats · {count} running"
+// in the language of msgs.
+func (msgs Messages) TdSideChatsRunning(count int) string {
+	return Catalog.Format(msgs.locale, "tdSideChatsRunning", map[string]any{"count": count})
+}
+
 // TdOpenSideChat says "New side chat"
 // in the language the app shows.
 func TdOpenSideChat() string { return In(i18n.Locale()).TdOpenSideChat() }
@@ -27830,6 +29218,28 @@ func (msgs Messages) RpBrowserGo() string {
 	return Catalog.Format(msgs.locale, "rpBrowserGo", nil)
 }
 
+// RpBrowserReload says "Reload Preview"
+// in the language the app shows.
+func RpBrowserReload() string { return In(i18n.Locale()).RpBrowserReload() }
+
+// RpBrowserReload says "Reload Preview"
+// in the language of msgs.
+func (msgs Messages) RpBrowserReload() string {
+	return Catalog.Format(msgs.locale, "rpBrowserReload", nil)
+}
+
+// RpBrowserConnectionUnavailable says "The server is disconnected. Reconnect and reload the preview."
+// in the language the app shows.
+func RpBrowserConnectionUnavailable() string {
+	return In(i18n.Locale()).RpBrowserConnectionUnavailable()
+}
+
+// RpBrowserConnectionUnavailable says "The server is disconnected. Reconnect and reload the preview."
+// in the language of msgs.
+func (msgs Messages) RpBrowserConnectionUnavailable() string {
+	return Catalog.Format(msgs.locale, "rpBrowserConnectionUnavailable", nil)
+}
+
 // RpBrowserOpenExternal says "Open in external browser"
 // in the language the app shows.
 func RpBrowserOpenExternal() string { return In(i18n.Locale()).RpBrowserOpenExternal() }
@@ -27970,184 +29380,592 @@ func (msgs Messages) RpPRStateDraft() string {
 	return Catalog.Format(msgs.locale, "rpPRStateDraft", nil)
 }
 
-// HostcapHostHeading says "This Mac's sharing"
+// RemoteHostHostHeading says "This Mac's sharing"
 // in the language the app shows.
-func HostcapHostHeading() string { return In(i18n.Locale()).HostcapHostHeading() }
+func RemoteHostHostHeading() string { return In(i18n.Locale()).RemoteHostHostHeading() }
 
-// HostcapHostHeading says "This Mac's sharing"
+// RemoteHostHostHeading says "This Mac's sharing"
 // in the language of msgs.
-func (msgs Messages) HostcapHostHeading() string {
-	return Catalog.Format(msgs.locale, "hostcapHostHeading", nil)
+func (msgs Messages) RemoteHostHostHeading() string {
+	return Catalog.Format(msgs.locale, "remoteHostHostHeading", nil)
 }
 
-// HostcapScreenRecording says "Screen recording"
+// RemoteHostScreenRecording says "Screen recording"
 // in the language the app shows.
-func HostcapScreenRecording() string { return In(i18n.Locale()).HostcapScreenRecording() }
+func RemoteHostScreenRecording() string { return In(i18n.Locale()).RemoteHostScreenRecording() }
 
-// HostcapScreenRecording says "Screen recording"
+// RemoteHostScreenRecording says "Screen recording"
 // in the language of msgs.
-func (msgs Messages) HostcapScreenRecording() string {
-	return Catalog.Format(msgs.locale, "hostcapScreenRecording", nil)
+func (msgs Messages) RemoteHostScreenRecording() string {
+	return Catalog.Format(msgs.locale, "remoteHostScreenRecording", nil)
 }
 
-// HostcapAccessibility says "Accessibility"
+// RemoteHostAccessibility says "Accessibility"
 // in the language the app shows.
-func HostcapAccessibility() string { return In(i18n.Locale()).HostcapAccessibility() }
+func RemoteHostAccessibility() string { return In(i18n.Locale()).RemoteHostAccessibility() }
 
-// HostcapAccessibility says "Accessibility"
+// RemoteHostAccessibility says "Accessibility"
 // in the language of msgs.
-func (msgs Messages) HostcapAccessibility() string {
-	return Catalog.Format(msgs.locale, "hostcapAccessibility", nil)
+func (msgs Messages) RemoteHostAccessibility() string {
+	return Catalog.Format(msgs.locale, "remoteHostAccessibility", nil)
 }
 
-// HostcapGranted says "Granted"
+// RemoteHostGranted says "Granted"
 // in the language the app shows.
-func HostcapGranted() string { return In(i18n.Locale()).HostcapGranted() }
+func RemoteHostGranted() string { return In(i18n.Locale()).RemoteHostGranted() }
 
-// HostcapGranted says "Granted"
+// RemoteHostGranted says "Granted"
 // in the language of msgs.
-func (msgs Messages) HostcapGranted() string {
-	return Catalog.Format(msgs.locale, "hostcapGranted", nil)
+func (msgs Messages) RemoteHostGranted() string {
+	return Catalog.Format(msgs.locale, "remoteHostGranted", nil)
 }
 
-// HostcapDenied says "Not allowed"
+// RemoteHostDenied says "Not allowed"
 // in the language the app shows.
-func HostcapDenied() string { return In(i18n.Locale()).HostcapDenied() }
+func RemoteHostDenied() string { return In(i18n.Locale()).RemoteHostDenied() }
 
-// HostcapDenied says "Not allowed"
+// RemoteHostDenied says "Not allowed"
 // in the language of msgs.
-func (msgs Messages) HostcapDenied() string {
-	return Catalog.Format(msgs.locale, "hostcapDenied", nil)
+func (msgs Messages) RemoteHostDenied() string {
+	return Catalog.Format(msgs.locale, "remoteHostDenied", nil)
 }
 
-// HostcapNotGranted says "Not granted yet"
+// RemoteHostNotGranted says "Not granted yet"
 // in the language the app shows.
-func HostcapNotGranted() string { return In(i18n.Locale()).HostcapNotGranted() }
+func RemoteHostNotGranted() string { return In(i18n.Locale()).RemoteHostNotGranted() }
 
-// HostcapNotGranted says "Not granted yet"
+// RemoteHostNotGranted says "Not granted yet"
 // in the language of msgs.
-func (msgs Messages) HostcapNotGranted() string {
-	return Catalog.Format(msgs.locale, "hostcapNotGranted", nil)
+func (msgs Messages) RemoteHostNotGranted() string {
+	return Catalog.Format(msgs.locale, "remoteHostNotGranted", nil)
 }
 
-// HostcapUnsupported says "Unavailable in this build"
+// RemoteHostUnsupported says "Unavailable in this build"
 // in the language the app shows.
-func HostcapUnsupported() string { return In(i18n.Locale()).HostcapUnsupported() }
+func RemoteHostUnsupported() string { return In(i18n.Locale()).RemoteHostUnsupported() }
 
-// HostcapUnsupported says "Unavailable in this build"
+// RemoteHostUnsupported says "Unavailable in this build"
 // in the language of msgs.
-func (msgs Messages) HostcapUnsupported() string {
-	return Catalog.Format(msgs.locale, "hostcapUnsupported", nil)
+func (msgs Messages) RemoteHostUnsupported() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnsupported", nil)
 }
 
-// HostcapAuthorize says "Authorize"
+// RemoteHostAuthorize says "Authorize"
 // in the language the app shows.
-func HostcapAuthorize() string { return In(i18n.Locale()).HostcapAuthorize() }
+func RemoteHostAuthorize() string { return In(i18n.Locale()).RemoteHostAuthorize() }
 
-// HostcapAuthorize says "Authorize"
+// RemoteHostAuthorize says "Authorize"
 // in the language of msgs.
-func (msgs Messages) HostcapAuthorize() string {
-	return Catalog.Format(msgs.locale, "hostcapAuthorize", nil)
+func (msgs Messages) RemoteHostAuthorize() string {
+	return Catalog.Format(msgs.locale, "remoteHostAuthorize", nil)
 }
 
-// HostcapGuide says "Open Settings"
+// RemoteHostGuide says "Open Settings"
 // in the language the app shows.
-func HostcapGuide() string { return In(i18n.Locale()).HostcapGuide() }
+func RemoteHostGuide() string { return In(i18n.Locale()).RemoteHostGuide() }
 
-// HostcapGuide says "Open Settings"
+// RemoteHostGuide says "Open Settings"
 // in the language of msgs.
-func (msgs Messages) HostcapGuide() string {
-	return Catalog.Format(msgs.locale, "hostcapGuide", nil)
+func (msgs Messages) RemoteHostGuide() string {
+	return Catalog.Format(msgs.locale, "remoteHostGuide", nil)
 }
 
-// HostcapOpenSettings says "Open Settings"
+// RemoteHostOpenSettings says "Open Settings"
 // in the language the app shows.
-func HostcapOpenSettings() string { return In(i18n.Locale()).HostcapOpenSettings() }
+func RemoteHostOpenSettings() string { return In(i18n.Locale()).RemoteHostOpenSettings() }
 
-// HostcapOpenSettings says "Open Settings"
+// RemoteHostOpenSettings says "Open Settings"
 // in the language of msgs.
-func (msgs Messages) HostcapOpenSettings() string {
-	return Catalog.Format(msgs.locale, "hostcapOpenSettings", nil)
+func (msgs Messages) RemoteHostOpenSettings() string {
+	return Catalog.Format(msgs.locale, "remoteHostOpenSettings", nil)
 }
 
-// HostcapSharing says "Remote sharing"
+// RemoteHostSharing says "Remote sharing"
 // in the language the app shows.
-func HostcapSharing() string { return In(i18n.Locale()).HostcapSharing() }
+func RemoteHostSharing() string { return In(i18n.Locale()).RemoteHostSharing() }
 
-// HostcapSharing says "Remote sharing"
+// RemoteHostSharing says "Remote sharing"
 // in the language of msgs.
-func (msgs Messages) HostcapSharing() string {
-	return Catalog.Format(msgs.locale, "hostcapSharing", nil)
+func (msgs Messages) RemoteHostSharing() string {
+	return Catalog.Format(msgs.locale, "remoteHostSharing", nil)
 }
 
-// HostcapNotSharing says "Not sharing"
+// RemoteHostNotSharing says "Not sharing"
 // in the language the app shows.
-func HostcapNotSharing() string { return In(i18n.Locale()).HostcapNotSharing() }
+func RemoteHostNotSharing() string { return In(i18n.Locale()).RemoteHostNotSharing() }
 
-// HostcapNotSharing says "Not sharing"
+// RemoteHostNotSharing says "Not sharing"
 // in the language of msgs.
-func (msgs Messages) HostcapNotSharing() string {
-	return Catalog.Format(msgs.locale, "hostcapNotSharing", nil)
+func (msgs Messages) RemoteHostNotSharing() string {
+	return Catalog.Format(msgs.locale, "remoteHostNotSharing", nil)
 }
 
-// HostcapSharingActive says "Sharing now"
+// RemoteHostSharingActive says "Sharing now"
 // in the language the app shows.
-func HostcapSharingActive() string { return In(i18n.Locale()).HostcapSharingActive() }
+func RemoteHostSharingActive() string { return In(i18n.Locale()).RemoteHostSharingActive() }
 
-// HostcapSharingActive says "Sharing now"
+// RemoteHostSharingActive says "Sharing now"
 // in the language of msgs.
-func (msgs Messages) HostcapSharingActive() string {
-	return Catalog.Format(msgs.locale, "hostcapSharingActive", nil)
+func (msgs Messages) RemoteHostSharingActive() string {
+	return Catalog.Format(msgs.locale, "remoteHostSharingActive", nil)
 }
 
-// HostcapNeedsRestart says "Restart Kong Server to finish the change"
+// RemoteHostNeedsRestart says "Restart Kong Server to finish the change"
 // in the language the app shows.
-func HostcapNeedsRestart() string { return In(i18n.Locale()).HostcapNeedsRestart() }
+func RemoteHostNeedsRestart() string { return In(i18n.Locale()).RemoteHostNeedsRestart() }
 
-// HostcapNeedsRestart says "Restart Kong Server to finish the change"
+// RemoteHostNeedsRestart says "Restart Kong Server to finish the change"
 // in the language of msgs.
-func (msgs Messages) HostcapNeedsRestart() string {
-	return Catalog.Format(msgs.locale, "hostcapNeedsRestart", nil)
+func (msgs Messages) RemoteHostNeedsRestart() string {
+	return Catalog.Format(msgs.locale, "remoteHostNeedsRestart", nil)
 }
 
-// HostcapStopSharing says "Stop sharing"
+// RemoteHostStopSharing says "Stop sharing"
 // in the language the app shows.
-func HostcapStopSharing() string { return In(i18n.Locale()).HostcapStopSharing() }
+func RemoteHostStopSharing() string { return In(i18n.Locale()).RemoteHostStopSharing() }
 
-// HostcapStopSharing says "Stop sharing"
+// RemoteHostStopSharing says "Stop sharing"
 // in the language of msgs.
-func (msgs Messages) HostcapStopSharing() string {
-	return Catalog.Format(msgs.locale, "hostcapStopSharing", nil)
+func (msgs Messages) RemoteHostStopSharing() string {
+	return Catalog.Format(msgs.locale, "remoteHostStopSharing", nil)
 }
 
-// HostcapICloudDevices says "Your iCloud devices"
+// RemoteHostICloudDevices says "Your iCloud devices"
 // in the language the app shows.
-func HostcapICloudDevices() string { return In(i18n.Locale()).HostcapICloudDevices() }
+func RemoteHostICloudDevices() string { return In(i18n.Locale()).RemoteHostICloudDevices() }
 
-// HostcapICloudDevices says "Your iCloud devices"
+// RemoteHostICloudDevices says "Your iCloud devices"
 // in the language of msgs.
-func (msgs Messages) HostcapICloudDevices() string {
-	return Catalog.Format(msgs.locale, "hostcapICloudDevices", nil)
+func (msgs Messages) RemoteHostICloudDevices() string {
+	return Catalog.Format(msgs.locale, "remoteHostICloudDevices", nil)
 }
 
-// HostcapAllowView says "View"
+// RemoteHostAllowView says "View"
 // in the language the app shows.
-func HostcapAllowView() string { return In(i18n.Locale()).HostcapAllowView() }
+func RemoteHostAllowView() string { return In(i18n.Locale()).RemoteHostAllowView() }
 
-// HostcapAllowView says "View"
+// RemoteHostAllowView says "View"
 // in the language of msgs.
-func (msgs Messages) HostcapAllowView() string {
-	return Catalog.Format(msgs.locale, "hostcapAllowView", nil)
+func (msgs Messages) RemoteHostAllowView() string {
+	return Catalog.Format(msgs.locale, "remoteHostAllowView", nil)
 }
 
-// HostcapAllowControl says "Control"
+// RemoteHostAllowControl says "Control"
 // in the language the app shows.
-func HostcapAllowControl() string { return In(i18n.Locale()).HostcapAllowControl() }
+func RemoteHostAllowControl() string { return In(i18n.Locale()).RemoteHostAllowControl() }
 
-// HostcapAllowControl says "Control"
+// RemoteHostAllowControl says "Control"
 // in the language of msgs.
-func (msgs Messages) HostcapAllowControl() string {
-	return Catalog.Format(msgs.locale, "hostcapAllowControl", nil)
+func (msgs Messages) RemoteHostAllowControl() string {
+	return Catalog.Format(msgs.locale, "remoteHostAllowControl", nil)
+}
+
+// RemoteHostKeepAwake says "Keep Mac awake"
+// in the language the app shows.
+func RemoteHostKeepAwake() string { return In(i18n.Locale()).RemoteHostKeepAwake() }
+
+// RemoteHostKeepAwake says "Keep Mac awake"
+// in the language of msgs.
+func (msgs Messages) RemoteHostKeepAwake() string {
+	return Catalog.Format(msgs.locale, "remoteHostKeepAwake", nil)
+}
+
+// RemoteHostKeepAwakeDetail says "Prevent idle display sleep and auto-lock while Kong Server is running."
+// in the language the app shows.
+func RemoteHostKeepAwakeDetail() string { return In(i18n.Locale()).RemoteHostKeepAwakeDetail() }
+
+// RemoteHostKeepAwakeDetail says "Prevent idle display sleep and auto-lock while Kong Server is running."
+// in the language of msgs.
+func (msgs Messages) RemoteHostKeepAwakeDetail() string {
+	return Catalog.Format(msgs.locale, "remoteHostKeepAwakeDetail", nil)
+}
+
+// RemoteHostAutoUnlock says "Auto-unlock when locked"
+// in the language the app shows.
+func RemoteHostAutoUnlock() string { return In(i18n.Locale()).RemoteHostAutoUnlock() }
+
+// RemoteHostAutoUnlock says "Auto-unlock when locked"
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlock() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlock", nil)
+}
+
+// RemoteHostAutoUnlockDetail says "Automatically unlock this Mac when a paired device opens Shared Desktop."
+// in the language the app shows.
+func RemoteHostAutoUnlockDetail() string { return In(i18n.Locale()).RemoteHostAutoUnlockDetail() }
+
+// RemoteHostAutoUnlockDetail says "Automatically unlock this Mac when a paired device opens Shared Desktop."
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlockDetail() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockDetail", nil)
+}
+
+// RemoteHostAutoUnlockEnable says "Enable"
+// in the language the app shows.
+func RemoteHostAutoUnlockEnable() string { return In(i18n.Locale()).RemoteHostAutoUnlockEnable() }
+
+// RemoteHostAutoUnlockEnable says "Enable"
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlockEnable() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockEnable", nil)
+}
+
+// RemoteHostAutoUnlockDisable says "Disable"
+// in the language the app shows.
+func RemoteHostAutoUnlockDisable() string { return In(i18n.Locale()).RemoteHostAutoUnlockDisable() }
+
+// RemoteHostAutoUnlockDisable says "Disable"
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlockDisable() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockDisable", nil)
+}
+
+// RemoteHostAutoUnlockDialogTitle says "Enable auto-unlock"
+// in the language the app shows.
+func RemoteHostAutoUnlockDialogTitle() string {
+	return In(i18n.Locale()).RemoteHostAutoUnlockDialogTitle()
+}
+
+// RemoteHostAutoUnlockDialogTitle says "Enable auto-unlock"
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlockDialogTitle() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockDialogTitle", nil)
+}
+
+// RemoteHostAutoUnlockDialogDesc says "Enter this Mac's login password. It is stored encrypted in this Mac's Keychain and never synced."
+// in the language the app shows.
+func RemoteHostAutoUnlockDialogDesc() string {
+	return In(i18n.Locale()).RemoteHostAutoUnlockDialogDesc()
+}
+
+// RemoteHostAutoUnlockDialogDesc says "Enter this Mac's login password. It is stored encrypted in this Mac's Keychain and never synced."
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlockDialogDesc() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockDialogDesc", nil)
+}
+
+// RemoteHostAutoUnlockConfirm says "Enable"
+// in the language the app shows.
+func RemoteHostAutoUnlockConfirm() string { return In(i18n.Locale()).RemoteHostAutoUnlockConfirm() }
+
+// RemoteHostAutoUnlockConfirm says "Enable"
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlockConfirm() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockConfirm", nil)
+}
+
+// RemoteHostAutoUnlockReady says "Enabled · password saved in this Mac's Keychain"
+// in the language the app shows.
+func RemoteHostAutoUnlockReady() string { return In(i18n.Locale()).RemoteHostAutoUnlockReady() }
+
+// RemoteHostAutoUnlockReady says "Enabled · password saved in this Mac's Keychain"
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlockReady() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockReady", nil)
+}
+
+// RemoteHostAutoUnlockNeedSharing says "Turn on Screen Sharing in macOS Settings to enable lock-screen unlock."
+// in the language the app shows.
+func RemoteHostAutoUnlockNeedSharing() string {
+	return In(i18n.Locale()).RemoteHostAutoUnlockNeedSharing()
+}
+
+// RemoteHostAutoUnlockNeedSharing says "Turn on Screen Sharing in macOS Settings to enable lock-screen unlock."
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlockNeedSharing() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockNeedSharing", nil)
+}
+
+// RemoteHostAutoLockOnDisconnect says "Auto-lock after disconnect"
+// in the language the app shows.
+func RemoteHostAutoLockOnDisconnect() string {
+	return In(i18n.Locale()).RemoteHostAutoLockOnDisconnect()
+}
+
+// RemoteHostAutoLockOnDisconnect says "Auto-lock after disconnect"
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoLockOnDisconnect() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoLockOnDisconnect", nil)
+}
+
+// RemoteHostAutoLockOnDisconnectDetail says "Automatically lock this Mac when the remote session ends."
+// in the language the app shows.
+func RemoteHostAutoLockOnDisconnectDetail() string {
+	return In(i18n.Locale()).RemoteHostAutoLockOnDisconnectDetail()
+}
+
+// RemoteHostAutoLockOnDisconnectDetail says "Automatically lock this Mac when the remote session ends."
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoLockOnDisconnectDetail() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoLockOnDisconnectDetail", nil)
+}
+
+// RemoteHostSecuritySection says "Security"
+// in the language the app shows.
+func RemoteHostSecuritySection() string { return In(i18n.Locale()).RemoteHostSecuritySection() }
+
+// RemoteHostSecuritySection says "Security"
+// in the language of msgs.
+func (msgs Messages) RemoteHostSecuritySection() string {
+	return Catalog.Format(msgs.locale, "remoteHostSecuritySection", nil)
+}
+
+// RemoteHostScreenLockedBanner says "Mac is locked"
+// in the language the app shows.
+func RemoteHostScreenLockedBanner() string { return In(i18n.Locale()).RemoteHostScreenLockedBanner() }
+
+// RemoteHostScreenLockedBanner says "Mac is locked"
+// in the language of msgs.
+func (msgs Messages) RemoteHostScreenLockedBanner() string {
+	return Catalog.Format(msgs.locale, "remoteHostScreenLockedBanner", nil)
+}
+
+// RemoteHostAutoUnlockingBanner says "Unlocking Mac automatically…"
+// in the language the app shows.
+func RemoteHostAutoUnlockingBanner() string { return In(i18n.Locale()).RemoteHostAutoUnlockingBanner() }
+
+// RemoteHostAutoUnlockingBanner says "Unlocking Mac automatically…"
+// in the language of msgs.
+func (msgs Messages) RemoteHostAutoUnlockingBanner() string {
+	return Catalog.Format(msgs.locale, "remoteHostAutoUnlockingBanner", nil)
+}
+
+// RemoteHostUnlockNow says "Unlock"
+// in the language the app shows.
+func RemoteHostUnlockNow() string { return In(i18n.Locale()).RemoteHostUnlockNow() }
+
+// RemoteHostUnlockNow says "Unlock"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockNow() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockNow", nil)
+}
+
+// RemoteHostUnlockModalTitle says "Unlock this Mac"
+// in the language the app shows.
+func RemoteHostUnlockModalTitle() string { return In(i18n.Locale()).RemoteHostUnlockModalTitle() }
+
+// RemoteHostUnlockModalTitle says "Unlock this Mac"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockModalTitle() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockModalTitle", nil)
+}
+
+// RemoteHostUnlockModalDesc says "Enter this Mac's login password to unlock the screen."
+// in the language the app shows.
+func RemoteHostUnlockModalDesc() string { return In(i18n.Locale()).RemoteHostUnlockModalDesc() }
+
+// RemoteHostUnlockModalDesc says "Enter this Mac's login password to unlock the screen."
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockModalDesc() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockModalDesc", nil)
+}
+
+// RemoteHostUnlockRemember says "Remember password and auto-unlock next time"
+// in the language the app shows.
+func RemoteHostUnlockRemember() string { return In(i18n.Locale()).RemoteHostUnlockRemember() }
+
+// RemoteHostUnlockRemember says "Remember password and auto-unlock next time"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockRemember() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockRemember", nil)
+}
+
+// RemoteHostUnlockFailedHint says "Unable to unlock. Check or update the Mac login password."
+// in the language the app shows.
+func RemoteHostUnlockFailedHint() string { return In(i18n.Locale()).RemoteHostUnlockFailedHint() }
+
+// RemoteHostUnlockFailedHint says "Unable to unlock. Check or update the Mac login password."
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockFailedHint() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockFailedHint", nil)
+}
+
+// RemoteHostUnlockPassword says "Mac login password"
+// in the language the app shows.
+func RemoteHostUnlockPassword() string { return In(i18n.Locale()).RemoteHostUnlockPassword() }
+
+// RemoteHostUnlockPassword says "Mac login password"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockPassword() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockPassword", nil)
+}
+
+// RemoteHostUnlockPasswordSaved says "Saved in this Mac's Keychain"
+// in the language the app shows.
+func RemoteHostUnlockPasswordSaved() string { return In(i18n.Locale()).RemoteHostUnlockPasswordSaved() }
+
+// RemoteHostUnlockPasswordSaved says "Saved in this Mac's Keychain"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockPasswordSaved() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockPasswordSaved", nil)
+}
+
+// RemoteHostUnlockPasswordUnset says "Stored only in this Mac's Keychain, never synced"
+// in the language the app shows.
+func RemoteHostUnlockPasswordUnset() string { return In(i18n.Locale()).RemoteHostUnlockPasswordUnset() }
+
+// RemoteHostUnlockPasswordUnset says "Stored only in this Mac's Keychain, never synced"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockPasswordUnset() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockPasswordUnset", nil)
+}
+
+// RemoteHostUnlockPasswordPlaceholder says "Enter login password"
+// in the language the app shows.
+func RemoteHostUnlockPasswordPlaceholder() string {
+	return In(i18n.Locale()).RemoteHostUnlockPasswordPlaceholder()
+}
+
+// RemoteHostUnlockPasswordPlaceholder says "Enter login password"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockPasswordPlaceholder() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockPasswordPlaceholder", nil)
+}
+
+// RemoteHostUnlockPasswordSave says "Save"
+// in the language the app shows.
+func RemoteHostUnlockPasswordSave() string { return In(i18n.Locale()).RemoteHostUnlockPasswordSave() }
+
+// RemoteHostUnlockPasswordSave says "Save"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockPasswordSave() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockPasswordSave", nil)
+}
+
+// RemoteHostUnlockPasswordClear says "Clear"
+// in the language the app shows.
+func RemoteHostUnlockPasswordClear() string { return In(i18n.Locale()).RemoteHostUnlockPasswordClear() }
+
+// RemoteHostUnlockPasswordClear says "Clear"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockPasswordClear() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockPasswordClear", nil)
+}
+
+// RemoteHostUnlockPasswordEdit says "Password"
+// in the language the app shows.
+func RemoteHostUnlockPasswordEdit() string { return In(i18n.Locale()).RemoteHostUnlockPasswordEdit() }
+
+// RemoteHostUnlockPasswordEdit says "Password"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockPasswordEdit() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockPasswordEdit", nil)
+}
+
+// RemoteHostUnlockPasswordCancel says "Cancel"
+// in the language the app shows.
+func RemoteHostUnlockPasswordCancel() string {
+	return In(i18n.Locale()).RemoteHostUnlockPasswordCancel()
+}
+
+// RemoteHostUnlockPasswordCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) RemoteHostUnlockPasswordCancel() string {
+	return Catalog.Format(msgs.locale, "remoteHostUnlockPasswordCancel", nil)
+}
+
+// RemoteHostEnableSharing says "Enable"
+// in the language the app shows.
+func RemoteHostEnableSharing() string { return In(i18n.Locale()).RemoteHostEnableSharing() }
+
+// RemoteHostEnableSharing says "Enable"
+// in the language of msgs.
+func (msgs Messages) RemoteHostEnableSharing() string {
+	return Catalog.Format(msgs.locale, "remoteHostEnableSharing", nil)
+}
+
+// RemoteHostScreenSharingChannel says "macOS Screen Sharing"
+// in the language the app shows.
+func RemoteHostScreenSharingChannel() string {
+	return In(i18n.Locale()).RemoteHostScreenSharingChannel()
+}
+
+// RemoteHostScreenSharingChannel says "macOS Screen Sharing"
+// in the language of msgs.
+func (msgs Messages) RemoteHostScreenSharingChannel() string {
+	return Catalog.Format(msgs.locale, "remoteHostScreenSharingChannel", nil)
+}
+
+// RemoteHostScreenSharingOn says "Enabled (local unlock channel ready)"
+// in the language the app shows.
+func RemoteHostScreenSharingOn() string { return In(i18n.Locale()).RemoteHostScreenSharingOn() }
+
+// RemoteHostScreenSharingOn says "Enabled (local unlock channel ready)"
+// in the language of msgs.
+func (msgs Messages) RemoteHostScreenSharingOn() string {
+	return Catalog.Format(msgs.locale, "remoteHostScreenSharingOn", nil)
+}
+
+// RemoteHostScreenSharingOff says "Off — turn on Screen Sharing in macOS Sharing settings for lock-screen unlock"
+// in the language the app shows.
+func RemoteHostScreenSharingOff() string { return In(i18n.Locale()).RemoteHostScreenSharingOff() }
+
+// RemoteHostScreenSharingOff says "Off — turn on Screen Sharing in macOS Sharing settings for lock-screen unlock"
+// in the language of msgs.
+func (msgs Messages) RemoteHostScreenSharingOff() string {
+	return Catalog.Format(msgs.locale, "remoteHostScreenSharingOff", nil)
+}
+
+// RemoteHostOpenSharing says "Open Sharing"
+// in the language the app shows.
+func RemoteHostOpenSharing() string { return In(i18n.Locale()).RemoteHostOpenSharing() }
+
+// RemoteHostOpenSharing says "Open Sharing"
+// in the language of msgs.
+func (msgs Messages) RemoteHostOpenSharing() string {
+	return Catalog.Format(msgs.locale, "remoteHostOpenSharing", nil)
+}
+
+// RemoteHostPreLoginService says "LoginWindow service"
+// in the language the app shows.
+func RemoteHostPreLoginService() string { return In(i18n.Locale()).RemoteHostPreLoginService() }
+
+// RemoteHostPreLoginService says "LoginWindow service"
+// in the language of msgs.
+func (msgs Messages) RemoteHostPreLoginService() string {
+	return Catalog.Format(msgs.locale, "remoteHostPreLoginService", nil)
+}
+
+// RemoteHostPreLoginInstalled says "Installed (pre-login session enabled)"
+// in the language the app shows.
+func RemoteHostPreLoginInstalled() string { return In(i18n.Locale()).RemoteHostPreLoginInstalled() }
+
+// RemoteHostPreLoginInstalled says "Installed (pre-login session enabled)"
+// in the language of msgs.
+func (msgs Messages) RemoteHostPreLoginInstalled() string {
+	return Catalog.Format(msgs.locale, "remoteHostPreLoginInstalled", nil)
+}
+
+// RemoteHostPreLoginNotInstalled says "Not installed — install to keep Kong reachable at the login screen"
+// in the language the app shows.
+func RemoteHostPreLoginNotInstalled() string {
+	return In(i18n.Locale()).RemoteHostPreLoginNotInstalled()
+}
+
+// RemoteHostPreLoginNotInstalled says "Not installed — install to keep Kong reachable at the login screen"
+// in the language of msgs.
+func (msgs Messages) RemoteHostPreLoginNotInstalled() string {
+	return Catalog.Format(msgs.locale, "remoteHostPreLoginNotInstalled", nil)
+}
+
+// RemoteHostPreLoginInstall says "Install"
+// in the language the app shows.
+func RemoteHostPreLoginInstall() string { return In(i18n.Locale()).RemoteHostPreLoginInstall() }
+
+// RemoteHostPreLoginInstall says "Install"
+// in the language of msgs.
+func (msgs Messages) RemoteHostPreLoginInstall() string {
+	return Catalog.Format(msgs.locale, "remoteHostPreLoginInstall", nil)
+}
+
+// RemoteHostPreLoginUninstall says "Uninstall"
+// in the language the app shows.
+func RemoteHostPreLoginUninstall() string { return In(i18n.Locale()).RemoteHostPreLoginUninstall() }
+
+// RemoteHostPreLoginUninstall says "Uninstall"
+// in the language of msgs.
+func (msgs Messages) RemoteHostPreLoginUninstall() string {
+	return Catalog.Format(msgs.locale, "remoteHostPreLoginUninstall", nil)
 }
 
 // RemoteDesktopOpen says "Desktop"
@@ -28882,6 +30700,26 @@ func (msgs Messages) RemoteDesktopExitFullScreen() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopExitFullScreen", nil)
 }
 
+// RemoteDesktopPopOutWindow says "Open in separate window"
+// in the language the app shows.
+func RemoteDesktopPopOutWindow() string { return In(i18n.Locale()).RemoteDesktopPopOutWindow() }
+
+// RemoteDesktopPopOutWindow says "Open in separate window"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPopOutWindow() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPopOutWindow", nil)
+}
+
+// RemoteDesktopDockInSidebar says "Move to right panel"
+// in the language the app shows.
+func RemoteDesktopDockInSidebar() string { return In(i18n.Locale()).RemoteDesktopDockInSidebar() }
+
+// RemoteDesktopDockInSidebar says "Move to right panel"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopDockInSidebar() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopDockInSidebar", nil)
+}
+
 // RemoteDesktopFitWindow says "Fit to window"
 // in the language the app shows.
 func RemoteDesktopFitWindow() string { return In(i18n.Locale()).RemoteDesktopFitWindow() }
@@ -29248,6 +31086,18 @@ func RemoteDesktopPointerLockHint() string { return In(i18n.Locale()).RemoteDesk
 // in the language of msgs.
 func (msgs Messages) RemoteDesktopPointerLockHint() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopPointerLockHint", nil)
+}
+
+// RemoteDesktopPointerLockHintCtrlAlt says "Press Ctrl+Alt to release the pointer"
+// in the language the app shows.
+func RemoteDesktopPointerLockHintCtrlAlt() string {
+	return In(i18n.Locale()).RemoteDesktopPointerLockHintCtrlAlt()
+}
+
+// RemoteDesktopPointerLockHintCtrlAlt says "Press Ctrl+Alt to release the pointer"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopPointerLockHintCtrlAlt() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopPointerLockHintCtrlAlt", nil)
 }
 
 // RemoteDesktopDebugFrames says "Frames"
@@ -29668,6 +31518,750 @@ func (msgs Messages) RemoteDesktopDebugStutters() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopDebugStutters", nil)
 }
 
+// RemoteDesktopViewMode says "View mode"
+// in the language the app shows.
+func RemoteDesktopViewMode() string { return In(i18n.Locale()).RemoteDesktopViewMode() }
+
+// RemoteDesktopViewMode says "View mode"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopViewMode() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopViewMode", nil)
+}
+
+// RemoteDesktopViewModeDesktop says "Desktop"
+// in the language the app shows.
+func RemoteDesktopViewModeDesktop() string { return In(i18n.Locale()).RemoteDesktopViewModeDesktop() }
+
+// RemoteDesktopViewModeDesktop says "Desktop"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopViewModeDesktop() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopViewModeDesktop", nil)
+}
+
+// RemoteDesktopViewModeApp says "Apps"
+// in the language the app shows.
+func RemoteDesktopViewModeApp() string { return In(i18n.Locale()).RemoteDesktopViewModeApp() }
+
+// RemoteDesktopViewModeApp says "Apps"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopViewModeApp() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopViewModeApp", nil)
+}
+
+// RemoteDesktopAppLibraryTitle says "App Library"
+// in the language the app shows.
+func RemoteDesktopAppLibraryTitle() string { return In(i18n.Locale()).RemoteDesktopAppLibraryTitle() }
+
+// RemoteDesktopAppLibraryTitle says "App Library"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppLibraryTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppLibraryTitle", nil)
+}
+
+// RemoteDesktopAppSearchPlaceholder says "Search apps or windows…"
+// in the language the app shows.
+func RemoteDesktopAppSearchPlaceholder() string {
+	return In(i18n.Locale()).RemoteDesktopAppSearchPlaceholder()
+}
+
+// RemoteDesktopAppSearchPlaceholder says "Search apps or windows…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSearchPlaceholder", nil)
+}
+
+// RemoteDesktopAppTabRunning says "Running"
+// in the language the app shows.
+func RemoteDesktopAppTabRunning() string { return In(i18n.Locale()).RemoteDesktopAppTabRunning() }
+
+// RemoteDesktopAppTabRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppTabRunning() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppTabRunning", nil)
+}
+
+// RemoteDesktopAppTabAll says "All Apps"
+// in the language the app shows.
+func RemoteDesktopAppTabAll() string { return In(i18n.Locale()).RemoteDesktopAppTabAll() }
+
+// RemoteDesktopAppTabAll says "All Apps"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppTabAll() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppTabAll", nil)
+}
+
+// RemoteDesktopAppEmptyRunning says "No open windows found on this Mac."
+// in the language the app shows.
+func RemoteDesktopAppEmptyRunning() string { return In(i18n.Locale()).RemoteDesktopAppEmptyRunning() }
+
+// RemoteDesktopAppEmptyRunning says "No open windows found on this Mac."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppEmptyRunning() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppEmptyRunning", nil)
+}
+
+// RemoteDesktopAppEmptyAll says "No applications found."
+// in the language the app shows.
+func RemoteDesktopAppEmptyAll() string { return In(i18n.Locale()).RemoteDesktopAppEmptyAll() }
+
+// RemoteDesktopAppEmptyAll says "No applications found."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppEmptyAll() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppEmptyAll", nil)
+}
+
+// RemoteDesktopAppOpen says "Open"
+// in the language the app shows.
+func RemoteDesktopAppOpen() string { return In(i18n.Locale()).RemoteDesktopAppOpen() }
+
+// RemoteDesktopAppOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppOpen() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppOpen", nil)
+}
+
+// RemoteDesktopAppNewWindow says "New window"
+// in the language the app shows.
+func RemoteDesktopAppNewWindow() string { return In(i18n.Locale()).RemoteDesktopAppNewWindow() }
+
+// RemoteDesktopAppNewWindow says "New window"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNewWindow() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNewWindow", nil)
+}
+
+// RemoteDesktopAppQuit says "Quit"
+// in the language the app shows.
+func RemoteDesktopAppQuit() string { return In(i18n.Locale()).RemoteDesktopAppQuit() }
+
+// RemoteDesktopAppQuit says "Quit"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppQuit() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppQuit", nil)
+}
+
+// RemoteDesktopAppCloseWindow says "Close window"
+// in the language the app shows.
+func RemoteDesktopAppCloseWindow() string { return In(i18n.Locale()).RemoteDesktopAppCloseWindow() }
+
+// RemoteDesktopAppCloseWindow says "Close window"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppCloseWindow() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppCloseWindow", nil)
+}
+
+// RemoteDesktopAppBackToLibrary says "Apps"
+// in the language the app shows.
+func RemoteDesktopAppBackToLibrary() string { return In(i18n.Locale()).RemoteDesktopAppBackToLibrary() }
+
+// RemoteDesktopAppBackToLibrary says "Apps"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppBackToLibrary() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppBackToLibrary", nil)
+}
+
+// RemoteDesktopAppRestoreWindows says "Restore windows"
+// in the language the app shows.
+func RemoteDesktopAppRestoreWindows() string {
+	return In(i18n.Locale()).RemoteDesktopAppRestoreWindows()
+}
+
+// RemoteDesktopAppRestoreWindows says "Restore windows"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppRestoreWindows() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppRestoreWindows", nil)
+}
+
+// RemoteDesktopAppToastRestored says "Restored windows to original positions"
+// in the language the app shows.
+func RemoteDesktopAppToastRestored() string { return In(i18n.Locale()).RemoteDesktopAppToastRestored() }
+
+// RemoteDesktopAppToastRestored says "Restored windows to original positions"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppToastRestored() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppToastRestored", nil)
+}
+
+// RemoteDesktopAppToastMinWidthFit says "Adjusted virtual display width to fit window"
+// in the language the app shows.
+func RemoteDesktopAppToastMinWidthFit() string {
+	return In(i18n.Locale()).RemoteDesktopAppToastMinWidthFit()
+}
+
+// RemoteDesktopAppToastMinWidthFit says "Adjusted virtual display width to fit window"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppToastMinWidthFit() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppToastMinWidthFit", nil)
+}
+
+// RemoteDesktopAppRefresh says "Refresh"
+// in the language the app shows.
+func RemoteDesktopAppRefresh() string { return In(i18n.Locale()).RemoteDesktopAppRefresh() }
+
+// RemoteDesktopAppRefresh says "Refresh"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppRefresh() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppRefresh", nil)
+}
+
+// RemoteDesktopAppSectionCurrent says "Current App"
+// in the language the app shows.
+func RemoteDesktopAppSectionCurrent() string {
+	return In(i18n.Locale()).RemoteDesktopAppSectionCurrent()
+}
+
+// RemoteDesktopAppSectionCurrent says "Current App"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSectionCurrent() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSectionCurrent", nil)
+}
+
+// RemoteDesktopAppSectionOther says "Other Apps"
+// in the language the app shows.
+func RemoteDesktopAppSectionOther() string { return In(i18n.Locale()).RemoteDesktopAppSectionOther() }
+
+// RemoteDesktopAppSectionOther says "Other Apps"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSectionOther() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSectionOther", nil)
+}
+
+// RemoteDesktopAppOnScreenTag says "On Screen"
+// in the language the app shows.
+func RemoteDesktopAppOnScreenTag() string { return In(i18n.Locale()).RemoteDesktopAppOnScreenTag() }
+
+// RemoteDesktopAppOnScreenTag says "On Screen"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppOnScreenTag() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppOnScreenTag", nil)
+}
+
+// RemoteDesktopAppPutBack says "Put Back"
+// in the language the app shows.
+func RemoteDesktopAppPutBack() string { return In(i18n.Locale()).RemoteDesktopAppPutBack() }
+
+// RemoteDesktopAppPutBack says "Put Back"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppPutBack() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppPutBack", nil)
+}
+
+// RemoteDesktopAppConfirmCloseTitle says "Close this window?"
+// in the language the app shows.
+func RemoteDesktopAppConfirmCloseTitle() string {
+	return In(i18n.Locale()).RemoteDesktopAppConfirmCloseTitle()
+}
+
+// RemoteDesktopAppConfirmCloseTitle says "Close this window?"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppConfirmCloseTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppConfirmCloseTitle", nil)
+}
+
+// RemoteDesktopAppConfirmCloseBtn says "Close"
+// in the language the app shows.
+func RemoteDesktopAppConfirmCloseBtn() string {
+	return In(i18n.Locale()).RemoteDesktopAppConfirmCloseBtn()
+}
+
+// RemoteDesktopAppConfirmCloseBtn says "Close"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppConfirmCloseBtn() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppConfirmCloseBtn", nil)
+}
+
+// RemoteDesktopAppConfirmQuitTitle says "Quit this app?"
+// in the language the app shows.
+func RemoteDesktopAppConfirmQuitTitle() string {
+	return In(i18n.Locale()).RemoteDesktopAppConfirmQuitTitle()
+}
+
+// RemoteDesktopAppConfirmQuitTitle says "Quit this app?"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppConfirmQuitTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppConfirmQuitTitle", nil)
+}
+
+// RemoteDesktopAppConfirmCancel says "Cancel"
+// in the language the app shows.
+func RemoteDesktopAppConfirmCancel() string { return In(i18n.Locale()).RemoteDesktopAppConfirmCancel() }
+
+// RemoteDesktopAppConfirmCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppConfirmCancel() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppConfirmCancel", nil)
+}
+
+// RemoteDesktopAppZoomSmaller says "Smaller text"
+// in the language the app shows.
+func RemoteDesktopAppZoomSmaller() string { return In(i18n.Locale()).RemoteDesktopAppZoomSmaller() }
+
+// RemoteDesktopAppZoomSmaller says "Smaller text"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppZoomSmaller() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppZoomSmaller", nil)
+}
+
+// RemoteDesktopAppZoomLarger says "Larger text"
+// in the language the app shows.
+func RemoteDesktopAppZoomLarger() string { return In(i18n.Locale()).RemoteDesktopAppZoomLarger() }
+
+// RemoteDesktopAppZoomLarger says "Larger text"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppZoomLarger() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppZoomLarger", nil)
+}
+
+// RemoteDesktopAppLandscapeHint says "Tap a window to fill this screen and adjust text size."
+// in the language the app shows.
+func RemoteDesktopAppLandscapeHint() string { return In(i18n.Locale()).RemoteDesktopAppLandscapeHint() }
+
+// RemoteDesktopAppLandscapeHint says "Tap a window to fill this screen and adjust text size."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppLandscapeHint() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppLandscapeHint", nil)
+}
+
+// RemoteDesktopAppSnapshotCopied says "Original screenshot copied to clipboard"
+// in the language the app shows.
+func RemoteDesktopAppSnapshotCopied() string {
+	return In(i18n.Locale()).RemoteDesktopAppSnapshotCopied()
+}
+
+// RemoteDesktopAppSnapshotCopied says "Original screenshot copied to clipboard"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSnapshotCopied() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSnapshotCopied", nil)
+}
+
+// RemoteDesktopAppSnapshot says "Screenshot"
+// in the language the app shows.
+func RemoteDesktopAppSnapshot() string { return In(i18n.Locale()).RemoteDesktopAppSnapshot() }
+
+// RemoteDesktopAppSnapshot says "Screenshot"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSnapshot() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSnapshot", nil)
+}
+
+// RemoteDesktopAppMinimizedTag says "Minimized"
+// in the language the app shows.
+func RemoteDesktopAppMinimizedTag() string { return In(i18n.Locale()).RemoteDesktopAppMinimizedTag() }
+
+// RemoteDesktopAppMinimizedTag says "Minimized"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppMinimizedTag() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppMinimizedTag", nil)
+}
+
+// RemoteDesktopAppOpening says "Opening…"
+// in the language the app shows.
+func RemoteDesktopAppOpening() string { return In(i18n.Locale()).RemoteDesktopAppOpening() }
+
+// RemoteDesktopAppOpening says "Opening…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppOpening() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppOpening", nil)
+}
+
+// RemoteDesktopAppClosing says "Closing…"
+// in the language the app shows.
+func RemoteDesktopAppClosing() string { return In(i18n.Locale()).RemoteDesktopAppClosing() }
+
+// RemoteDesktopAppClosing says "Closing…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppClosing() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppClosing", nil)
+}
+
+// RemoteDesktopAppQuitting says "Quitting…"
+// in the language the app shows.
+func RemoteDesktopAppQuitting() string { return In(i18n.Locale()).RemoteDesktopAppQuitting() }
+
+// RemoteDesktopAppQuitting says "Quitting…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppQuitting() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppQuitting", nil)
+}
+
+// RemoteDesktopAppForceQuit says "Force Quit"
+// in the language the app shows.
+func RemoteDesktopAppForceQuit() string { return In(i18n.Locale()).RemoteDesktopAppForceQuit() }
+
+// RemoteDesktopAppForceQuit says "Force Quit"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppForceQuit() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppForceQuit", nil)
+}
+
+// RemoteDesktopAppSectionApps says "Apps"
+// in the language the app shows.
+func RemoteDesktopAppSectionApps() string { return In(i18n.Locale()).RemoteDesktopAppSectionApps() }
+
+// RemoteDesktopAppSectionApps says "Apps"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSectionApps() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSectionApps", nil)
+}
+
+// RemoteDesktopAppSectionWindows says "Windows"
+// in the language the app shows.
+func RemoteDesktopAppSectionWindows() string {
+	return In(i18n.Locale()).RemoteDesktopAppSectionWindows()
+}
+
+// RemoteDesktopAppSectionWindows says "Windows"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSectionWindows() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSectionWindows", nil)
+}
+
+// RemoteDesktopAppZoomDefault says "Default"
+// in the language the app shows.
+func RemoteDesktopAppZoomDefault() string { return In(i18n.Locale()).RemoteDesktopAppZoomDefault() }
+
+// RemoteDesktopAppZoomDefault says "Default"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppZoomDefault() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppZoomDefault", nil)
+}
+
+// RemoteDesktopAppZoomLevel says "Text %s"
+// in the language the app shows.
+func RemoteDesktopAppZoomLevel() string { return In(i18n.Locale()).RemoteDesktopAppZoomLevel() }
+
+// RemoteDesktopAppZoomLevel says "Text %s"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppZoomLevel() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppZoomLevel", nil)
+}
+
+// RemoteDesktopAppAdjustingScreen says "Adjusting screen…"
+// in the language the app shows.
+func RemoteDesktopAppAdjustingScreen() string {
+	return In(i18n.Locale()).RemoteDesktopAppAdjustingScreen()
+}
+
+// RemoteDesktopAppAdjustingScreen says "Adjusting screen…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppAdjustingScreen() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppAdjustingScreen", nil)
+}
+
+// RemoteDesktopAppRestoring says "Restoring…"
+// in the language the app shows.
+func RemoteDesktopAppRestoring() string { return In(i18n.Locale()).RemoteDesktopAppRestoring() }
+
+// RemoteDesktopAppRestoring says "Restoring…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppRestoring() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppRestoring", nil)
+}
+
+// RemoteDesktopAppLater says "Later"
+// in the language the app shows.
+func RemoteDesktopAppLater() string { return In(i18n.Locale()).RemoteDesktopAppLater() }
+
+// RemoteDesktopAppLater says "Later"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppLater() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppLater", nil)
+}
+
+// RemoteDesktopAppWindowCount says "%d windows"
+// in the language the app shows.
+func RemoteDesktopAppWindowCount() string { return In(i18n.Locale()).RemoteDesktopAppWindowCount() }
+
+// RemoteDesktopAppWindowCount says "%d windows"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppWindowCount() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppWindowCount", nil)
+}
+
+// RemoteDesktopAppOneWindow says "1 window"
+// in the language the app shows.
+func RemoteDesktopAppOneWindow() string { return In(i18n.Locale()).RemoteDesktopAppOneWindow() }
+
+// RemoteDesktopAppOneWindow says "1 window"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppOneWindow() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppOneWindow", nil)
+}
+
+// RemoteDesktopAppNoWindows says "No open windows"
+// in the language the app shows.
+func RemoteDesktopAppNoWindows() string { return In(i18n.Locale()).RemoteDesktopAppNoWindows() }
+
+// RemoteDesktopAppNoWindows says "No open windows"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoWindows() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoWindows", nil)
+}
+
+// RemoteDesktopAppNoticeOpenFailed says "Couldn't open %s"
+// in the language the app shows.
+func RemoteDesktopAppNoticeOpenFailed() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeOpenFailed()
+}
+
+// RemoteDesktopAppNoticeOpenFailed says "Couldn't open %s"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeOpenFailed() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeOpenFailed", nil)
+}
+
+// RemoteDesktopAppNoticeNoWindow says "%s opened without a window"
+// in the language the app shows.
+func RemoteDesktopAppNoticeNoWindow() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeNoWindow()
+}
+
+// RemoteDesktopAppNoticeNoWindow says "%s opened without a window"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeNoWindow() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeNoWindow", nil)
+}
+
+// RemoteDesktopAppNoticeNoNewWindow says "%s has no New Window command"
+// in the language the app shows.
+func RemoteDesktopAppNoticeNoNewWindow() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeNoNewWindow()
+}
+
+// RemoteDesktopAppNoticeNoNewWindow says "%s has no New Window command"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeNoNewWindow() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeNoNewWindow", nil)
+}
+
+// RemoteDesktopAppNoticeWindowUnresponsive says "%s is not responding"
+// in the language the app shows.
+func RemoteDesktopAppNoticeWindowUnresponsive() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeWindowUnresponsive()
+}
+
+// RemoteDesktopAppNoticeWindowUnresponsive says "%s is not responding"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeWindowUnresponsive() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeWindowUnresponsive", nil)
+}
+
+// RemoteDesktopAppNoticeQuitStalled says "%s hasn't quit yet"
+// in the language the app shows.
+func RemoteDesktopAppNoticeQuitStalled() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeQuitStalled()
+}
+
+// RemoteDesktopAppNoticeQuitStalled says "%s hasn't quit yet"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeQuitStalled() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeQuitStalled", nil)
+}
+
+// RemoteDesktopAppNoticeQuitStalledDetail says "Wait a bit or force quit. Unsaved changes may be lost."
+// in the language the app shows.
+func RemoteDesktopAppNoticeQuitStalledDetail() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeQuitStalledDetail()
+}
+
+// RemoteDesktopAppNoticeQuitStalledDetail says "Wait a bit or force quit. Unsaved changes may be lost."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeQuitStalledDetail() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeQuitStalledDetail", nil)
+}
+
+// RemoteDesktopAppNoticeVirtualDisplayFailed says "Couldn't start mobile display"
+// in the language the app shows.
+func RemoteDesktopAppNoticeVirtualDisplayFailed() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeVirtualDisplayFailed()
+}
+
+// RemoteDesktopAppNoticeVirtualDisplayFailed says "Couldn't start mobile display"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeVirtualDisplayFailed() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeVirtualDisplayFailed", nil)
+}
+
+// RemoteDesktopAppNoticeAccessibility says "Enable Accessibility for Kong Server on this Mac to place and control windows."
+// in the language the app shows.
+func RemoteDesktopAppNoticeAccessibility() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeAccessibility()
+}
+
+// RemoteDesktopAppNoticeAccessibility says "Enable Accessibility for Kong Server on this Mac to place and control windows."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeAccessibility() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeAccessibility", nil)
+}
+
+// RemoteDesktopAppLoading says "Loading…"
+// in the language the app shows.
+func RemoteDesktopAppLoading() string { return In(i18n.Locale()).RemoteDesktopAppLoading() }
+
+// RemoteDesktopAppLoading says "Loading…"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppLoading() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppLoading", nil)
+}
+
+// RemoteDesktopAppNotOpen says "Not open"
+// in the language the app shows.
+func RemoteDesktopAppNotOpen() string { return In(i18n.Locale()).RemoteDesktopAppNotOpen() }
+
+// RemoteDesktopAppNotOpen says "Not open"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNotOpen() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNotOpen", nil)
+}
+
+// RemoteDesktopAppRunningSummary says "Running · %s"
+// in the language the app shows.
+func RemoteDesktopAppRunningSummary() string {
+	return In(i18n.Locale()).RemoteDesktopAppRunningSummary()
+}
+
+// RemoteDesktopAppRunningSummary says "Running · %s"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppRunningSummary() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppRunningSummary", nil)
+}
+
+// RemoteDesktopAppSearchCancel says "Cancel"
+// in the language the app shows.
+func RemoteDesktopAppSearchCancel() string { return In(i18n.Locale()).RemoteDesktopAppSearchCancel() }
+
+// RemoteDesktopAppSearchCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSearchCancel() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSearchCancel", nil)
+}
+
+// RemoteDesktopAppSearchNoResults says "No matching apps or windows"
+// in the language the app shows.
+func RemoteDesktopAppSearchNoResults() string {
+	return In(i18n.Locale()).RemoteDesktopAppSearchNoResults()
+}
+
+// RemoteDesktopAppSearchNoResults says "No matching apps or windows"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSearchNoResults() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSearchNoResults", nil)
+}
+
+// RemoteDesktopAppSnapshotTapToCrop says "Tap to crop"
+// in the language the app shows.
+func RemoteDesktopAppSnapshotTapToCrop() string {
+	return In(i18n.Locale()).RemoteDesktopAppSnapshotTapToCrop()
+}
+
+// RemoteDesktopAppSnapshotTapToCrop says "Tap to crop"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSnapshotTapToCrop() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSnapshotTapToCrop", nil)
+}
+
+// RemoteDesktopAppSnapshotCropDone says "Done"
+// in the language the app shows.
+func RemoteDesktopAppSnapshotCropDone() string {
+	return In(i18n.Locale()).RemoteDesktopAppSnapshotCropDone()
+}
+
+// RemoteDesktopAppSnapshotCropDone says "Done"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSnapshotCropDone() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSnapshotCropDone", nil)
+}
+
+// RemoteDesktopAppSnapshotCropped says "Selection copied"
+// in the language the app shows.
+func RemoteDesktopAppSnapshotCropped() string {
+	return In(i18n.Locale()).RemoteDesktopAppSnapshotCropped()
+}
+
+// RemoteDesktopAppSnapshotCropped says "Selection copied"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSnapshotCropped() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSnapshotCropped", nil)
+}
+
+// RemoteDesktopAppSnapshotFailed says "Couldn't take screenshot"
+// in the language the app shows.
+func RemoteDesktopAppSnapshotFailed() string {
+	return In(i18n.Locale()).RemoteDesktopAppSnapshotFailed()
+}
+
+// RemoteDesktopAppSnapshotFailed says "Couldn't take screenshot"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppSnapshotFailed() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppSnapshotFailed", nil)
+}
+
+// RemoteDesktopAppNoticeZoomLeftBehindTitle says "%s window closed"
+// in the language the app shows.
+func RemoteDesktopAppNoticeZoomLeftBehindTitle() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeZoomLeftBehindTitle()
+}
+
+// RemoteDesktopAppNoticeZoomLeftBehindTitle says "%s window closed"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeZoomLeftBehindTitle() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeZoomLeftBehindTitle", nil)
+}
+
+// RemoteDesktopAppNoticeZoomLeftBehindDetail says "If text looks large when reopened, press ⌘- %d times to reset."
+// in the language the app shows.
+func RemoteDesktopAppNoticeZoomLeftBehindDetail() string {
+	return In(i18n.Locale()).RemoteDesktopAppNoticeZoomLeftBehindDetail()
+}
+
+// RemoteDesktopAppNoticeZoomLeftBehindDetail says "If text looks large when reopened, press ⌘- %d times to reset."
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppNoticeZoomLeftBehindDetail() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppNoticeZoomLeftBehindDetail", nil)
+}
+
+// RemoteDesktopAppDefaultTextSize says "Default App Text Size"
+// in the language the app shows.
+func RemoteDesktopAppDefaultTextSize() string {
+	return In(i18n.Locale()).RemoteDesktopAppDefaultTextSize()
+}
+
+// RemoteDesktopAppDefaultTextSize says "Default App Text Size"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppDefaultTextSize() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppDefaultTextSize", nil)
+}
+
+// RemoteDesktopAppDialogToast says "%s needs your confirmation"
+// in the language the app shows.
+func RemoteDesktopAppDialogToast() string { return In(i18n.Locale()).RemoteDesktopAppDialogToast() }
+
+// RemoteDesktopAppDialogToast says "%s needs your confirmation"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppDialogToast() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppDialogToast", nil)
+}
+
+// RemoteDesktopAppListAZ says "A–Z"
+// in the language the app shows.
+func RemoteDesktopAppListAZ() string { return In(i18n.Locale()).RemoteDesktopAppListAZ() }
+
+// RemoteDesktopAppListAZ says "A–Z"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppListAZ() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppListAZ", nil)
+}
+
+// RemoteDesktopAppListGrid says "Grid"
+// in the language the app shows.
+func RemoteDesktopAppListGrid() string { return In(i18n.Locale()).RemoteDesktopAppListGrid() }
+
+// RemoteDesktopAppListGrid says "Grid"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopAppListGrid() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopAppListGrid", nil)
+}
+
 // AgySendBlockRefreshModels says "Refresh Antigravity models in Settings before sending."
 // in the language the app shows.
 func AgySendBlockRefreshModels() string { return In(i18n.Locale()).AgySendBlockRefreshModels() }
@@ -29696,16 +32290,6 @@ func AgySlashProviderCommandDesc() string { return In(i18n.Locale()).AgySlashPro
 // in the language of msgs.
 func (msgs Messages) AgySlashProviderCommandDesc() string {
 	return Catalog.Format(msgs.locale, "agySlashProviderCommandDesc", nil)
-}
-
-// AgentContextAutoManaged says "Context is managed automatically"
-// in the language the app shows.
-func AgentContextAutoManaged() string { return In(i18n.Locale()).AgentContextAutoManaged() }
-
-// AgentContextAutoManaged says "Context is managed automatically"
-// in the language of msgs.
-func (msgs Messages) AgentContextAutoManaged() string {
-	return Catalog.Format(msgs.locale, "agentContextAutoManaged", nil)
 }
 
 // WireInspectorPaneTitle says "Wire Inspector"
@@ -30550,6 +33134,78 @@ func (msgs Messages) ComposerEngineClaude() string {
 	return Catalog.Format(msgs.locale, "composerEngineClaude", nil)
 }
 
+// ComposerEngineCursor says "Cursor"
+// in the language the app shows.
+func ComposerEngineCursor() string { return In(i18n.Locale()).ComposerEngineCursor() }
+
+// ComposerEngineCursor says "Cursor"
+// in the language of msgs.
+func (msgs Messages) ComposerEngineCursor() string {
+	return Catalog.Format(msgs.locale, "composerEngineCursor", nil)
+}
+
+// ComposerEnginePi says "Pi"
+// in the language the app shows.
+func ComposerEnginePi() string { return In(i18n.Locale()).ComposerEnginePi() }
+
+// ComposerEnginePi says "Pi"
+// in the language of msgs.
+func (msgs Messages) ComposerEnginePi() string {
+	return Catalog.Format(msgs.locale, "composerEnginePi", nil)
+}
+
+// ComposerEngineOpenCode says "OpenCode"
+// in the language the app shows.
+func ComposerEngineOpenCode() string { return In(i18n.Locale()).ComposerEngineOpenCode() }
+
+// ComposerEngineOpenCode says "OpenCode"
+// in the language of msgs.
+func (msgs Messages) ComposerEngineOpenCode() string {
+	return Catalog.Format(msgs.locale, "composerEngineOpenCode", nil)
+}
+
+// ComposerEngineGrok says "Grok"
+// in the language the app shows.
+func ComposerEngineGrok() string { return In(i18n.Locale()).ComposerEngineGrok() }
+
+// ComposerEngineGrok says "Grok"
+// in the language of msgs.
+func (msgs Messages) ComposerEngineGrok() string {
+	return Catalog.Format(msgs.locale, "composerEngineGrok", nil)
+}
+
+// ComposerEngineKimi says "Kimi"
+// in the language the app shows.
+func ComposerEngineKimi() string { return In(i18n.Locale()).ComposerEngineKimi() }
+
+// ComposerEngineKimi says "Kimi"
+// in the language of msgs.
+func (msgs Messages) ComposerEngineKimi() string {
+	return Catalog.Format(msgs.locale, "composerEngineKimi", nil)
+}
+
+// ExtCliAuthRequiredBannerFmt says "{name} is not signed in. Run `{cmd}` in a terminal or configure an API key."
+// in the language the app shows.
+func ExtCliAuthRequiredBannerFmt(name string, cmd string) string {
+	return In(i18n.Locale()).ExtCliAuthRequiredBannerFmt(name, cmd)
+}
+
+// ExtCliAuthRequiredBannerFmt says "{name} is not signed in. Run `{cmd}` in a terminal or configure an API key."
+// in the language of msgs.
+func (msgs Messages) ExtCliAuthRequiredBannerFmt(name string, cmd string) string {
+	return Catalog.Format(msgs.locale, "extCliAuthRequiredBannerFmt", map[string]any{"name": name, "cmd": cmd})
+}
+
+// ExtCliRefreshModelsAction says "Refresh models"
+// in the language the app shows.
+func ExtCliRefreshModelsAction() string { return In(i18n.Locale()).ExtCliRefreshModelsAction() }
+
+// ExtCliRefreshModelsAction says "Refresh models"
+// in the language of msgs.
+func (msgs Messages) ExtCliRefreshModelsAction() string {
+	return Catalog.Format(msgs.locale, "extCliRefreshModelsAction", nil)
+}
+
 // ClaudeStatusMissingBinary says "Claude Code CLI (claude) is not installed."
 // in the language the app shows.
 func ClaudeStatusMissingBinary() string { return In(i18n.Locale()).ClaudeStatusMissingBinary() }
@@ -31166,4 +33822,4076 @@ func ClaudeAccountProfileDefaultName() string {
 // in the language of msgs.
 func (msgs Messages) ClaudeAccountProfileDefaultName() string {
 	return Catalog.Format(msgs.locale, "claudeAccountProfileDefaultName", nil)
+}
+
+// InterfaceStreamHaptics says "Streaming haptics"
+// in the language the app shows.
+func InterfaceStreamHaptics() string { return In(i18n.Locale()).InterfaceStreamHaptics() }
+
+// InterfaceStreamHaptics says "Streaming haptics"
+// in the language of msgs.
+func (msgs Messages) InterfaceStreamHaptics() string {
+	return Catalog.Format(msgs.locale, "interfaceStreamHaptics", nil)
+}
+
+// InterfaceStreamHapticsDesc says "Gently pulse haptic feedback while the agent streams replies."
+// in the language the app shows.
+func InterfaceStreamHapticsDesc() string { return In(i18n.Locale()).InterfaceStreamHapticsDesc() }
+
+// InterfaceStreamHapticsDesc says "Gently pulse haptic feedback while the agent streams replies."
+// in the language of msgs.
+func (msgs Messages) InterfaceStreamHapticsDesc() string {
+	return Catalog.Format(msgs.locale, "interfaceStreamHapticsDesc", nil)
+}
+
+// MobileOutboxWaiting says "Waiting for connection"
+// in the language the app shows.
+func MobileOutboxWaiting() string { return In(i18n.Locale()).MobileOutboxWaiting() }
+
+// MobileOutboxWaiting says "Waiting for connection"
+// in the language of msgs.
+func (msgs Messages) MobileOutboxWaiting() string {
+	return Catalog.Format(msgs.locale, "mobileOutboxWaiting", nil)
+}
+
+// MobileOutboxSending says "Sending…"
+// in the language the app shows.
+func MobileOutboxSending() string { return In(i18n.Locale()).MobileOutboxSending() }
+
+// MobileOutboxSending says "Sending…"
+// in the language of msgs.
+func (msgs Messages) MobileOutboxSending() string {
+	return Catalog.Format(msgs.locale, "mobileOutboxSending", nil)
+}
+
+// MobileOutboxFailed says "Failed to send"
+// in the language the app shows.
+func MobileOutboxFailed() string { return In(i18n.Locale()).MobileOutboxFailed() }
+
+// MobileOutboxFailed says "Failed to send"
+// in the language of msgs.
+func (msgs Messages) MobileOutboxFailed() string {
+	return Catalog.Format(msgs.locale, "mobileOutboxFailed", nil)
+}
+
+// MobileOutboxEdit says "Edit"
+// in the language the app shows.
+func MobileOutboxEdit() string { return In(i18n.Locale()).MobileOutboxEdit() }
+
+// MobileOutboxEdit says "Edit"
+// in the language of msgs.
+func (msgs Messages) MobileOutboxEdit() string {
+	return Catalog.Format(msgs.locale, "mobileOutboxEdit", nil)
+}
+
+// MobileOutboxCancel says "Remove"
+// in the language the app shows.
+func MobileOutboxCancel() string { return In(i18n.Locale()).MobileOutboxCancel() }
+
+// MobileOutboxCancel says "Remove"
+// in the language of msgs.
+func (msgs Messages) MobileOutboxCancel() string {
+	return Catalog.Format(msgs.locale, "mobileOutboxCancel", nil)
+}
+
+// GitReviewAddCommentTitle says "Add review comment"
+// in the language the app shows.
+func GitReviewAddCommentTitle() string { return In(i18n.Locale()).GitReviewAddCommentTitle() }
+
+// GitReviewAddCommentTitle says "Add review comment"
+// in the language of msgs.
+func (msgs Messages) GitReviewAddCommentTitle() string {
+	return Catalog.Format(msgs.locale, "gitReviewAddCommentTitle", nil)
+}
+
+// GitReviewAnnotateLine says "Comment on line {line}"
+// in the language the app shows.
+func GitReviewAnnotateLine(line string) string { return In(i18n.Locale()).GitReviewAnnotateLine(line) }
+
+// GitReviewAnnotateLine says "Comment on line {line}"
+// in the language of msgs.
+func (msgs Messages) GitReviewAnnotateLine(line string) string {
+	return Catalog.Format(msgs.locale, "gitReviewAnnotateLine", map[string]any{"line": line})
+}
+
+// GitReviewRangeEndLabel says "End line"
+// in the language the app shows.
+func GitReviewRangeEndLabel() string { return In(i18n.Locale()).GitReviewRangeEndLabel() }
+
+// GitReviewRangeEndLabel says "End line"
+// in the language of msgs.
+func (msgs Messages) GitReviewRangeEndLabel() string {
+	return Catalog.Format(msgs.locale, "gitReviewRangeEndLabel", nil)
+}
+
+// GitReviewCommentPlaceholder says "Write feedback for the agent…"
+// in the language the app shows.
+func GitReviewCommentPlaceholder() string { return In(i18n.Locale()).GitReviewCommentPlaceholder() }
+
+// GitReviewCommentPlaceholder says "Write feedback for the agent…"
+// in the language of msgs.
+func (msgs Messages) GitReviewCommentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "gitReviewCommentPlaceholder", nil)
+}
+
+// GitReviewSaveComment says "Save"
+// in the language the app shows.
+func GitReviewSaveComment() string { return In(i18n.Locale()).GitReviewSaveComment() }
+
+// GitReviewSaveComment says "Save"
+// in the language of msgs.
+func (msgs Messages) GitReviewSaveComment() string {
+	return Catalog.Format(msgs.locale, "gitReviewSaveComment", nil)
+}
+
+// GitReviewCommentCount says "{count, plural, one {# comment} other {# comments}}"
+// in the language the app shows.
+func GitReviewCommentCount(count int) string { return In(i18n.Locale()).GitReviewCommentCount(count) }
+
+// GitReviewCommentCount says "{count, plural, one {# comment} other {# comments}}"
+// in the language of msgs.
+func (msgs Messages) GitReviewCommentCount(count int) string {
+	return Catalog.Format(msgs.locale, "gitReviewCommentCount", map[string]any{"count": count})
+}
+
+// GitReviewClearComments says "Clear"
+// in the language the app shows.
+func GitReviewClearComments() string { return In(i18n.Locale()).GitReviewClearComments() }
+
+// GitReviewClearComments says "Clear"
+// in the language of msgs.
+func (msgs Messages) GitReviewClearComments() string {
+	return Catalog.Format(msgs.locale, "gitReviewClearComments", nil)
+}
+
+// GitReviewSendToAgent says "Send to agent"
+// in the language the app shows.
+func GitReviewSendToAgent() string { return In(i18n.Locale()).GitReviewSendToAgent() }
+
+// GitReviewSendToAgent says "Send to agent"
+// in the language of msgs.
+func (msgs Messages) GitReviewSendToAgent() string {
+	return Catalog.Format(msgs.locale, "gitReviewSendToAgent", nil)
+}
+
+// GitReviewPromptHeader says "Please address these code review comments:"
+// in the language the app shows.
+func GitReviewPromptHeader() string { return In(i18n.Locale()).GitReviewPromptHeader() }
+
+// GitReviewPromptHeader says "Please address these code review comments:"
+// in the language of msgs.
+func (msgs Messages) GitReviewPromptHeader() string {
+	return Catalog.Format(msgs.locale, "gitReviewPromptHeader", nil)
+}
+
+// AgentVoiceDictate says "Dictate"
+// in the language the app shows.
+func AgentVoiceDictate() string { return In(i18n.Locale()).AgentVoiceDictate() }
+
+// AgentVoiceDictate says "Dictate"
+// in the language of msgs.
+func (msgs Messages) AgentVoiceDictate() string {
+	return Catalog.Format(msgs.locale, "agentVoiceDictate", nil)
+}
+
+// AgentVoiceDictating says "Listening…"
+// in the language the app shows.
+func AgentVoiceDictating() string { return In(i18n.Locale()).AgentVoiceDictating() }
+
+// AgentVoiceDictating says "Listening…"
+// in the language of msgs.
+func (msgs Messages) AgentVoiceDictating() string {
+	return Catalog.Format(msgs.locale, "agentVoiceDictating", nil)
+}
+
+// AgentVoiceAudioNote says "Voice note"
+// in the language the app shows.
+func AgentVoiceAudioNote() string { return In(i18n.Locale()).AgentVoiceAudioNote() }
+
+// AgentVoiceAudioNote says "Voice note"
+// in the language of msgs.
+func (msgs Messages) AgentVoiceAudioNote() string {
+	return Catalog.Format(msgs.locale, "agentVoiceAudioNote", nil)
+}
+
+// AgentVoiceSpeechDenied says "Speech recognition permission is required for voice dictation."
+// in the language the app shows.
+func AgentVoiceSpeechDenied() string { return In(i18n.Locale()).AgentVoiceSpeechDenied() }
+
+// AgentVoiceSpeechDenied says "Speech recognition permission is required for voice dictation."
+// in the language of msgs.
+func (msgs Messages) AgentVoiceSpeechDenied() string {
+	return Catalog.Format(msgs.locale, "agentVoiceSpeechDenied", nil)
+}
+
+// MobileLiveActivityApprovalNeeded says "Approval needed"
+// in the language the app shows.
+func MobileLiveActivityApprovalNeeded() string {
+	return In(i18n.Locale()).MobileLiveActivityApprovalNeeded()
+}
+
+// MobileLiveActivityApprovalNeeded says "Approval needed"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityApprovalNeeded() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityApprovalNeeded", nil)
+}
+
+// MobileLiveActivityInputNeeded says "Waiting for reply"
+// in the language the app shows.
+func MobileLiveActivityInputNeeded() string { return In(i18n.Locale()).MobileLiveActivityInputNeeded() }
+
+// MobileLiveActivityInputNeeded says "Waiting for reply"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityInputNeeded() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityInputNeeded", nil)
+}
+
+// MobileLiveActivityTurnFailed says "Turn failed"
+// in the language the app shows.
+func MobileLiveActivityTurnFailed() string { return In(i18n.Locale()).MobileLiveActivityTurnFailed() }
+
+// MobileLiveActivityTurnFailed says "Turn failed"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityTurnFailed() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityTurnFailed", nil)
+}
+
+// MobileLiveActivityRunning says "Working"
+// in the language the app shows.
+func MobileLiveActivityRunning() string { return In(i18n.Locale()).MobileLiveActivityRunning() }
+
+// MobileLiveActivityRunning says "Working"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityRunning() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityRunning", nil)
+}
+
+// MobileLiveActivityCompleted says "Finished"
+// in the language the app shows.
+func MobileLiveActivityCompleted() string { return In(i18n.Locale()).MobileLiveActivityCompleted() }
+
+// MobileLiveActivityCompleted says "Finished"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityCompleted() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityCompleted", nil)
+}
+
+// MobileLiveActivityOthersSuffix says "+{count} more"
+// in the language the app shows.
+func MobileLiveActivityOthersSuffix(count string) string {
+	return In(i18n.Locale()).MobileLiveActivityOthersSuffix(count)
+}
+
+// MobileLiveActivityOthersSuffix says "+{count} more"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityOthersSuffix(count string) string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityOthersSuffix", map[string]any{"count": count})
+}
+
+// MobileFloatingQueuedCount says "{count} queued"
+// in the language the app shows.
+func MobileFloatingQueuedCount(count string) string {
+	return In(i18n.Locale()).MobileFloatingQueuedCount(count)
+}
+
+// MobileFloatingQueuedCount says "{count} queued"
+// in the language of msgs.
+func (msgs Messages) MobileFloatingQueuedCount(count string) string {
+	return Catalog.Format(msgs.locale, "mobileFloatingQueuedCount", map[string]any{"count": count})
+}
+
+// MobileLiveActivityActiveCount says "{count, plural, one {# active agent} other {# active agents}}"
+// in the language the app shows.
+func MobileLiveActivityActiveCount(count int) string {
+	return In(i18n.Locale()).MobileLiveActivityActiveCount(count)
+}
+
+// MobileLiveActivityActiveCount says "{count, plural, one {# active agent} other {# active agents}}"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityActiveCount(count int) string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityActiveCount", map[string]any{"count": count})
+}
+
+// MobileLiveActivityNeedAttention says "{count, plural, one {# needs attention} other {# need attention}}"
+// in the language the app shows.
+func MobileLiveActivityNeedAttention(count int) string {
+	return In(i18n.Locale()).MobileLiveActivityNeedAttention(count)
+}
+
+// MobileLiveActivityNeedAttention says "{count, plural, one {# needs attention} other {# need attention}}"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityNeedAttention(count int) string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityNeedAttention", map[string]any{"count": count})
+}
+
+// MobileLiveActivityOutOfDate says "Out of date"
+// in the language the app shows.
+func MobileLiveActivityOutOfDate() string { return In(i18n.Locale()).MobileLiveActivityOutOfDate() }
+
+// MobileLiveActivityOutOfDate says "Out of date"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityOutOfDate() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityOutOfDate", nil)
+}
+
+// MobileLiveActivityApprovalShort says "Approval"
+// in the language the app shows.
+func MobileLiveActivityApprovalShort() string {
+	return In(i18n.Locale()).MobileLiveActivityApprovalShort()
+}
+
+// MobileLiveActivityApprovalShort says "Approval"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityApprovalShort() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityApprovalShort", nil)
+}
+
+// MobileLiveActivityInputShort says "Reply"
+// in the language the app shows.
+func MobileLiveActivityInputShort() string { return In(i18n.Locale()).MobileLiveActivityInputShort() }
+
+// MobileLiveActivityInputShort says "Reply"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityInputShort() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityInputShort", nil)
+}
+
+// MobileLiveActivityFailedShort says "Failed"
+// in the language the app shows.
+func MobileLiveActivityFailedShort() string { return In(i18n.Locale()).MobileLiveActivityFailedShort() }
+
+// MobileLiveActivityFailedShort says "Failed"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityFailedShort() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityFailedShort", nil)
+}
+
+// MobileLiveActivityDoneShort says "Done"
+// in the language the app shows.
+func MobileLiveActivityDoneShort() string { return In(i18n.Locale()).MobileLiveActivityDoneShort() }
+
+// MobileLiveActivityDoneShort says "Done"
+// in the language of msgs.
+func (msgs Messages) MobileLiveActivityDoneShort() string {
+	return Catalog.Format(msgs.locale, "mobileLiveActivityDoneShort", nil)
+}
+
+// MobileVoiceReturnToThread says "Return to active voice input"
+// in the language the app shows.
+func MobileVoiceReturnToThread() string { return In(i18n.Locale()).MobileVoiceReturnToThread() }
+
+// MobileVoiceReturnToThread says "Return to active voice input"
+// in the language of msgs.
+func (msgs Messages) MobileVoiceReturnToThread() string {
+	return Catalog.Format(msgs.locale, "mobileVoiceReturnToThread", nil)
+}
+
+// AgentFollowUpHeading says "While the agent is running"
+// in the language the app shows.
+func AgentFollowUpHeading() string { return In(i18n.Locale()).AgentFollowUpHeading() }
+
+// AgentFollowUpHeading says "While the agent is running"
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpHeading() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpHeading", nil)
+}
+
+// AgentFollowUpQueueDesc says "Your message waits and runs after the current turn finishes."
+// in the language the app shows.
+func AgentFollowUpQueueDesc() string { return In(i18n.Locale()).AgentFollowUpQueueDesc() }
+
+// AgentFollowUpQueueDesc says "Your message waits and runs after the current turn finishes."
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpQueueDesc() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpQueueDesc", nil)
+}
+
+// AgentFollowUpSteerDesc says "Your message reaches the agent right away, changing what it is working on."
+// in the language the app shows.
+func AgentFollowUpSteerDesc() string { return In(i18n.Locale()).AgentFollowUpSteerDesc() }
+
+// AgentFollowUpSteerDesc says "Your message reaches the agent right away, changing what it is working on."
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpSteerDesc() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpSteerDesc", nil)
+}
+
+// AgentFollowUpQueueShortDesc says "Run after the current turn"
+// in the language the app shows.
+func AgentFollowUpQueueShortDesc() string { return In(i18n.Locale()).AgentFollowUpQueueShortDesc() }
+
+// AgentFollowUpQueueShortDesc says "Run after the current turn"
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpQueueShortDesc() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpQueueShortDesc", nil)
+}
+
+// AgentFollowUpSteerNowAction says "Steer now"
+// in the language the app shows.
+func AgentFollowUpSteerNowAction() string { return In(i18n.Locale()).AgentFollowUpSteerNowAction() }
+
+// AgentFollowUpSteerNowAction says "Steer now"
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpSteerNowAction() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpSteerNowAction", nil)
+}
+
+// AgentFollowUpSteerShortDesc says "Interrupt what the agent is doing"
+// in the language the app shows.
+func AgentFollowUpSteerShortDesc() string { return In(i18n.Locale()).AgentFollowUpSteerShortDesc() }
+
+// AgentFollowUpSteerShortDesc says "Interrupt what the agent is doing"
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpSteerShortDesc() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpSteerShortDesc", nil)
+}
+
+// AgentFollowUpMenuTitle says "Choose how to send"
+// in the language the app shows.
+func AgentFollowUpMenuTitle() string { return In(i18n.Locale()).AgentFollowUpMenuTitle() }
+
+// AgentFollowUpMenuTitle says "Choose how to send"
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpMenuTitle() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpMenuTitle", nil)
+}
+
+// AgentFollowUpTouchFootnote says "Long-press the send button to use the other option for a single message. With a hardware keyboard, press ⌘⇧↩."
+// in the language the app shows.
+func AgentFollowUpTouchFootnote() string { return In(i18n.Locale()).AgentFollowUpTouchFootnote() }
+
+// AgentFollowUpTouchFootnote says "Long-press the send button to use the other option for a single message. With a hardware keyboard, press ⌘⇧↩."
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpTouchFootnote() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpTouchFootnote", nil)
+}
+
+// AgentFollowUpDesktopFootnote says "Press ⌘↩ to use the other option for a single message."
+// in the language the app shows.
+func AgentFollowUpDesktopFootnote() string { return In(i18n.Locale()).AgentFollowUpDesktopFootnote() }
+
+// AgentFollowUpDesktopFootnote says "Press ⌘↩ to use the other option for a single message."
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpDesktopFootnote() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpDesktopFootnote", nil)
+}
+
+// AgentFollowUpDesktopFootnoteCtrl says "Press Ctrl+Enter to use the other option for a single message."
+// in the language the app shows.
+func AgentFollowUpDesktopFootnoteCtrl() string {
+	return In(i18n.Locale()).AgentFollowUpDesktopFootnoteCtrl()
+}
+
+// AgentFollowUpDesktopFootnoteCtrl says "Press Ctrl+Enter to use the other option for a single message."
+// in the language of msgs.
+func (msgs Messages) AgentFollowUpDesktopFootnoteCtrl() string {
+	return Catalog.Format(msgs.locale, "agentFollowUpDesktopFootnoteCtrl", nil)
+}
+
+// AgentVoicePreparing says "Preparing…"
+// in the language the app shows.
+func AgentVoicePreparing() string { return In(i18n.Locale()).AgentVoicePreparing() }
+
+// AgentVoicePreparing says "Preparing…"
+// in the language of msgs.
+func (msgs Messages) AgentVoicePreparing() string {
+	return Catalog.Format(msgs.locale, "agentVoicePreparing", nil)
+}
+
+// AgentVoiceTranscribing says "Transcribing…"
+// in the language the app shows.
+func AgentVoiceTranscribing() string { return In(i18n.Locale()).AgentVoiceTranscribing() }
+
+// AgentVoiceTranscribing says "Transcribing…"
+// in the language of msgs.
+func (msgs Messages) AgentVoiceTranscribing() string {
+	return Catalog.Format(msgs.locale, "agentVoiceTranscribing", nil)
+}
+
+// AgentVoiceCancelDictation says "Cancel voice input"
+// in the language the app shows.
+func AgentVoiceCancelDictation() string { return In(i18n.Locale()).AgentVoiceCancelDictation() }
+
+// AgentVoiceCancelDictation says "Cancel voice input"
+// in the language of msgs.
+func (msgs Messages) AgentVoiceCancelDictation() string {
+	return Catalog.Format(msgs.locale, "agentVoiceCancelDictation", nil)
+}
+
+// AgentVoiceConfirmDictation says "Finish voice input"
+// in the language the app shows.
+func AgentVoiceConfirmDictation() string { return In(i18n.Locale()).AgentVoiceConfirmDictation() }
+
+// AgentVoiceConfirmDictation says "Finish voice input"
+// in the language of msgs.
+func (msgs Messages) AgentVoiceConfirmDictation() string {
+	return Catalog.Format(msgs.locale, "agentVoiceConfirmDictation", nil)
+}
+
+// AgentVoiceErrUnavailable says "Voice transcription is not available on this device."
+// in the language the app shows.
+func AgentVoiceErrUnavailable() string { return In(i18n.Locale()).AgentVoiceErrUnavailable() }
+
+// AgentVoiceErrUnavailable says "Voice transcription is not available on this device."
+// in the language of msgs.
+func (msgs Messages) AgentVoiceErrUnavailable() string {
+	return Catalog.Format(msgs.locale, "agentVoiceErrUnavailable", nil)
+}
+
+// AgentVoiceErrUnsupportedLocale says "Voice transcription is not available for this language."
+// in the language the app shows.
+func AgentVoiceErrUnsupportedLocale() string {
+	return In(i18n.Locale()).AgentVoiceErrUnsupportedLocale()
+}
+
+// AgentVoiceErrUnsupportedLocale says "Voice transcription is not available for this language."
+// in the language of msgs.
+func (msgs Messages) AgentVoiceErrUnsupportedLocale() string {
+	return Catalog.Format(msgs.locale, "agentVoiceErrUnsupportedLocale", nil)
+}
+
+// AgentVoiceErrStartFailed says "Could not start voice recording. Try again."
+// in the language the app shows.
+func AgentVoiceErrStartFailed() string { return In(i18n.Locale()).AgentVoiceErrStartFailed() }
+
+// AgentVoiceErrStartFailed says "Could not start voice recording. Try again."
+// in the language of msgs.
+func (msgs Messages) AgentVoiceErrStartFailed() string {
+	return Catalog.Format(msgs.locale, "agentVoiceErrStartFailed", nil)
+}
+
+// AgentVoiceErrInterrupted says "Voice recording was interrupted."
+// in the language the app shows.
+func AgentVoiceErrInterrupted() string { return In(i18n.Locale()).AgentVoiceErrInterrupted() }
+
+// AgentVoiceErrInterrupted says "Voice recording was interrupted."
+// in the language of msgs.
+func (msgs Messages) AgentVoiceErrInterrupted() string {
+	return Catalog.Format(msgs.locale, "agentVoiceErrInterrupted", nil)
+}
+
+// AgentVoiceErrBackground says "Voice input stopped when Kong moved to the background."
+// in the language the app shows.
+func AgentVoiceErrBackground() string { return In(i18n.Locale()).AgentVoiceErrBackground() }
+
+// AgentVoiceErrBackground says "Voice input stopped when Kong moved to the background."
+// in the language of msgs.
+func (msgs Messages) AgentVoiceErrBackground() string {
+	return Catalog.Format(msgs.locale, "agentVoiceErrBackground", nil)
+}
+
+// AgentVoiceErrTranscriptionFailed says "Could not transcribe this recording. Tap Retry to try again."
+// in the language the app shows.
+func AgentVoiceErrTranscriptionFailed() string {
+	return In(i18n.Locale()).AgentVoiceErrTranscriptionFailed()
+}
+
+// AgentVoiceErrTranscriptionFailed says "Could not transcribe this recording. Tap Retry to try again."
+// in the language of msgs.
+func (msgs Messages) AgentVoiceErrTranscriptionFailed() string {
+	return Catalog.Format(msgs.locale, "agentVoiceErrTranscriptionFailed", nil)
+}
+
+// AgentVoiceErrNoSpeech says "No speech was detected."
+// in the language the app shows.
+func AgentVoiceErrNoSpeech() string { return In(i18n.Locale()).AgentVoiceErrNoSpeech() }
+
+// AgentVoiceErrNoSpeech says "No speech was detected."
+// in the language of msgs.
+func (msgs Messages) AgentVoiceErrNoSpeech() string {
+	return Catalog.Format(msgs.locale, "agentVoiceErrNoSpeech", nil)
+}
+
+// AgentVoiceErrDraftChanged says "The draft changed while voice input was running."
+// in the language the app shows.
+func AgentVoiceErrDraftChanged() string { return In(i18n.Locale()).AgentVoiceErrDraftChanged() }
+
+// AgentVoiceErrDraftChanged says "The draft changed while voice input was running."
+// in the language of msgs.
+func (msgs Messages) AgentVoiceErrDraftChanged() string {
+	return Catalog.Format(msgs.locale, "agentVoiceErrDraftChanged", nil)
+}
+
+// MobileVoiceExpandPill says "Expand voice controls"
+// in the language the app shows.
+func MobileVoiceExpandPill() string { return In(i18n.Locale()).MobileVoiceExpandPill() }
+
+// MobileVoiceExpandPill says "Expand voice controls"
+// in the language of msgs.
+func (msgs Messages) MobileVoiceExpandPill() string {
+	return Catalog.Format(msgs.locale, "mobileVoiceExpandPill", nil)
+}
+
+// MobileVoiceCollapsePill says "Collapse voice controls"
+// in the language the app shows.
+func MobileVoiceCollapsePill() string { return In(i18n.Locale()).MobileVoiceCollapsePill() }
+
+// MobileVoiceCollapsePill says "Collapse voice controls"
+// in the language of msgs.
+func (msgs Messages) MobileVoiceCollapsePill() string {
+	return Catalog.Format(msgs.locale, "mobileVoiceCollapsePill", nil)
+}
+
+// InterfaceVoiceHeading says "Voice input"
+// in the language the app shows.
+func InterfaceVoiceHeading() string { return In(i18n.Locale()).InterfaceVoiceHeading() }
+
+// InterfaceVoiceHeading says "Voice input"
+// in the language of msgs.
+func (msgs Messages) InterfaceVoiceHeading() string {
+	return Catalog.Format(msgs.locale, "interfaceVoiceHeading", nil)
+}
+
+// InterfaceVoicePreferBuiltInMic says "Prefer built-in microphone"
+// in the language the app shows.
+func InterfaceVoicePreferBuiltInMic() string {
+	return In(i18n.Locale()).InterfaceVoicePreferBuiltInMic()
+}
+
+// InterfaceVoicePreferBuiltInMic says "Prefer built-in microphone"
+// in the language of msgs.
+func (msgs Messages) InterfaceVoicePreferBuiltInMic() string {
+	return Catalog.Format(msgs.locale, "interfaceVoicePreferBuiltInMic", nil)
+}
+
+// InterfaceVoicePreferBuiltInMicDesc says "Keep AirPods and Bluetooth headphones in stereo playback and start dictating without Bluetooth switching delay."
+// in the language the app shows.
+func InterfaceVoicePreferBuiltInMicDesc() string {
+	return In(i18n.Locale()).InterfaceVoicePreferBuiltInMicDesc()
+}
+
+// InterfaceVoicePreferBuiltInMicDesc says "Keep AirPods and Bluetooth headphones in stereo playback and start dictating without Bluetooth switching delay."
+// in the language of msgs.
+func (msgs Messages) InterfaceVoicePreferBuiltInMicDesc() string {
+	return Catalog.Format(msgs.locale, "interfaceVoicePreferBuiltInMicDesc", nil)
+}
+
+// MdTokenCopied says "Copied {value}"
+// in the language the app shows.
+func MdTokenCopied(value string) string { return In(i18n.Locale()).MdTokenCopied(value) }
+
+// MdTokenCopied says "Copied {value}"
+// in the language of msgs.
+func (msgs Messages) MdTokenCopied(value string) string {
+	return Catalog.Format(msgs.locale, "mdTokenCopied", map[string]any{"value": value})
+}
+
+// MdTokenClickToCopy says "Click to copy"
+// in the language the app shows.
+func MdTokenClickToCopy() string { return In(i18n.Locale()).MdTokenClickToCopy() }
+
+// MdTokenClickToCopy says "Click to copy"
+// in the language of msgs.
+func (msgs Messages) MdTokenClickToCopy() string {
+	return Catalog.Format(msgs.locale, "mdTokenClickToCopy", nil)
+}
+
+// MdTokenCopyRaw says "Copy {value}"
+// in the language the app shows.
+func MdTokenCopyRaw(value string) string { return In(i18n.Locale()).MdTokenCopyRaw(value) }
+
+// MdTokenCopyRaw says "Copy {value}"
+// in the language of msgs.
+func (msgs Messages) MdTokenCopyRaw(value string) string {
+	return Catalog.Format(msgs.locale, "mdTokenCopyRaw", map[string]any{"value": value})
+}
+
+// MdTokenCopyAsHex says "Copy HEX ({value})"
+// in the language the app shows.
+func MdTokenCopyAsHex(value string) string { return In(i18n.Locale()).MdTokenCopyAsHex(value) }
+
+// MdTokenCopyAsHex says "Copy HEX ({value})"
+// in the language of msgs.
+func (msgs Messages) MdTokenCopyAsHex(value string) string {
+	return Catalog.Format(msgs.locale, "mdTokenCopyAsHex", map[string]any{"value": value})
+}
+
+// MdTokenCopyAsRGB says "Copy RGB ({value})"
+// in the language the app shows.
+func MdTokenCopyAsRGB(value string) string { return In(i18n.Locale()).MdTokenCopyAsRGB(value) }
+
+// MdTokenCopyAsRGB says "Copy RGB ({value})"
+// in the language of msgs.
+func (msgs Messages) MdTokenCopyAsRGB(value string) string {
+	return Catalog.Format(msgs.locale, "mdTokenCopyAsRGB", map[string]any{"value": value})
+}
+
+// MdTokenCopyAsHSL says "Copy HSL ({value})"
+// in the language the app shows.
+func MdTokenCopyAsHSL(value string) string { return In(i18n.Locale()).MdTokenCopyAsHSL(value) }
+
+// MdTokenCopyAsHSL says "Copy HSL ({value})"
+// in the language of msgs.
+func (msgs Messages) MdTokenCopyAsHSL(value string) string {
+	return Catalog.Format(msgs.locale, "mdTokenCopyAsHSL", map[string]any{"value": value})
+}
+
+// MdTokenCopyAsOKLCH says "Copy OKLCH ({value})"
+// in the language the app shows.
+func MdTokenCopyAsOKLCH(value string) string { return In(i18n.Locale()).MdTokenCopyAsOKLCH(value) }
+
+// MdTokenCopyAsOKLCH says "Copy OKLCH ({value})"
+// in the language of msgs.
+func (msgs Messages) MdTokenCopyAsOKLCH(value string) string {
+	return Catalog.Format(msgs.locale, "mdTokenCopyAsOKLCH", map[string]any{"value": value})
+}
+
+// MdTokenCopyGradient says "Copy CSS Gradient"
+// in the language the app shows.
+func MdTokenCopyGradient() string { return In(i18n.Locale()).MdTokenCopyGradient() }
+
+// MdTokenCopyGradient says "Copy CSS Gradient"
+// in the language of msgs.
+func (msgs Messages) MdTokenCopyGradient() string {
+	return Catalog.Format(msgs.locale, "mdTokenCopyGradient", nil)
+}
+
+// MdTokenContrastLabel says "Contrast"
+// in the language the app shows.
+func MdTokenContrastLabel() string { return In(i18n.Locale()).MdTokenContrastLabel() }
+
+// MdTokenContrastLabel says "Contrast"
+// in the language of msgs.
+func (msgs Messages) MdTokenContrastLabel() string {
+	return Catalog.Format(msgs.locale, "mdTokenContrastLabel", nil)
+}
+
+// MdTokenLocalTime says "Local"
+// in the language the app shows.
+func MdTokenLocalTime() string { return In(i18n.Locale()).MdTokenLocalTime() }
+
+// MdTokenLocalTime says "Local"
+// in the language of msgs.
+func (msgs Messages) MdTokenLocalTime() string {
+	return Catalog.Format(msgs.locale, "mdTokenLocalTime", nil)
+}
+
+// MdTokenUTCTime says "UTC"
+// in the language the app shows.
+func MdTokenUTCTime() string { return In(i18n.Locale()).MdTokenUTCTime() }
+
+// MdTokenUTCTime says "UTC"
+// in the language of msgs.
+func (msgs Messages) MdTokenUTCTime() string {
+	return Catalog.Format(msgs.locale, "mdTokenUTCTime", nil)
+}
+
+// MdTokenRelativeTime says "Relative"
+// in the language the app shows.
+func MdTokenRelativeTime() string { return In(i18n.Locale()).MdTokenRelativeTime() }
+
+// MdTokenRelativeTime says "Relative"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeTime() string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeTime", nil)
+}
+
+// MdTokenUnixTime says "Unix"
+// in the language the app shows.
+func MdTokenUnixTime() string { return In(i18n.Locale()).MdTokenUnixTime() }
+
+// MdTokenUnixTime says "Unix"
+// in the language of msgs.
+func (msgs Messages) MdTokenUnixTime() string {
+	return Catalog.Format(msgs.locale, "mdTokenUnixTime", nil)
+}
+
+// MdTokenCopyLocalTime says "Copy Local Time"
+// in the language the app shows.
+func MdTokenCopyLocalTime() string { return In(i18n.Locale()).MdTokenCopyLocalTime() }
+
+// MdTokenCopyLocalTime says "Copy Local Time"
+// in the language of msgs.
+func (msgs Messages) MdTokenCopyLocalTime() string {
+	return Catalog.Format(msgs.locale, "mdTokenCopyLocalTime", nil)
+}
+
+// MdTokenCopyUTCTime says "Copy UTC Time"
+// in the language the app shows.
+func MdTokenCopyUTCTime() string { return In(i18n.Locale()).MdTokenCopyUTCTime() }
+
+// MdTokenCopyUTCTime says "Copy UTC Time"
+// in the language of msgs.
+func (msgs Messages) MdTokenCopyUTCTime() string {
+	return Catalog.Format(msgs.locale, "mdTokenCopyUTCTime", nil)
+}
+
+// MdTokenCronNextRuns says "Next runs"
+// in the language the app shows.
+func MdTokenCronNextRuns() string { return In(i18n.Locale()).MdTokenCronNextRuns() }
+
+// MdTokenCronNextRuns says "Next runs"
+// in the language of msgs.
+func (msgs Messages) MdTokenCronNextRuns() string {
+	return Catalog.Format(msgs.locale, "mdTokenCronNextRuns", nil)
+}
+
+// MdTokenCronCopyDesc says "Copy Description"
+// in the language the app shows.
+func MdTokenCronCopyDesc() string { return In(i18n.Locale()).MdTokenCronCopyDesc() }
+
+// MdTokenCronCopyDesc says "Copy Description"
+// in the language of msgs.
+func (msgs Messages) MdTokenCronCopyDesc() string {
+	return Catalog.Format(msgs.locale, "mdTokenCronCopyDesc", nil)
+}
+
+// MdTokenRelativeNow says "just now"
+// in the language the app shows.
+func MdTokenRelativeNow() string { return In(i18n.Locale()).MdTokenRelativeNow() }
+
+// MdTokenRelativeNow says "just now"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeNow() string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeNow", nil)
+}
+
+// MdTokenRelativeSecondsAgo says "{count}s ago"
+// in the language the app shows.
+func MdTokenRelativeSecondsAgo(count string) string {
+	return In(i18n.Locale()).MdTokenRelativeSecondsAgo(count)
+}
+
+// MdTokenRelativeSecondsAgo says "{count}s ago"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeSecondsAgo(count string) string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeSecondsAgo", map[string]any{"count": count})
+}
+
+// MdTokenRelativeInSeconds says "in {count}s"
+// in the language the app shows.
+func MdTokenRelativeInSeconds(count string) string {
+	return In(i18n.Locale()).MdTokenRelativeInSeconds(count)
+}
+
+// MdTokenRelativeInSeconds says "in {count}s"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeInSeconds(count string) string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeInSeconds", map[string]any{"count": count})
+}
+
+// MdTokenRelativeMinutesAgo says "{count}m ago"
+// in the language the app shows.
+func MdTokenRelativeMinutesAgo(count string) string {
+	return In(i18n.Locale()).MdTokenRelativeMinutesAgo(count)
+}
+
+// MdTokenRelativeMinutesAgo says "{count}m ago"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeMinutesAgo(count string) string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeMinutesAgo", map[string]any{"count": count})
+}
+
+// MdTokenRelativeInMinutes says "in {count}m"
+// in the language the app shows.
+func MdTokenRelativeInMinutes(count string) string {
+	return In(i18n.Locale()).MdTokenRelativeInMinutes(count)
+}
+
+// MdTokenRelativeInMinutes says "in {count}m"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeInMinutes(count string) string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeInMinutes", map[string]any{"count": count})
+}
+
+// MdTokenRelativeHoursAgo says "{count}h ago"
+// in the language the app shows.
+func MdTokenRelativeHoursAgo(count string) string {
+	return In(i18n.Locale()).MdTokenRelativeHoursAgo(count)
+}
+
+// MdTokenRelativeHoursAgo says "{count}h ago"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeHoursAgo(count string) string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeHoursAgo", map[string]any{"count": count})
+}
+
+// MdTokenRelativeInHours says "in {count}h"
+// in the language the app shows.
+func MdTokenRelativeInHours(count string) string {
+	return In(i18n.Locale()).MdTokenRelativeInHours(count)
+}
+
+// MdTokenRelativeInHours says "in {count}h"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeInHours(count string) string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeInHours", map[string]any{"count": count})
+}
+
+// MdTokenRelativeDaysAgo says "{count}d ago"
+// in the language the app shows.
+func MdTokenRelativeDaysAgo(count string) string {
+	return In(i18n.Locale()).MdTokenRelativeDaysAgo(count)
+}
+
+// MdTokenRelativeDaysAgo says "{count}d ago"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeDaysAgo(count string) string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeDaysAgo", map[string]any{"count": count})
+}
+
+// MdTokenRelativeInDays says "in {count}d"
+// in the language the app shows.
+func MdTokenRelativeInDays(count string) string {
+	return In(i18n.Locale()).MdTokenRelativeInDays(count)
+}
+
+// MdTokenRelativeInDays says "in {count}d"
+// in the language of msgs.
+func (msgs Messages) MdTokenRelativeInDays(count string) string {
+	return Catalog.Format(msgs.locale, "mdTokenRelativeInDays", map[string]any{"count": count})
+}
+
+// MdVideoPreviewOpen says "Preview / Full Screen"
+// in the language the app shows.
+func MdVideoPreviewOpen() string { return In(i18n.Locale()).MdVideoPreviewOpen() }
+
+// MdVideoPreviewOpen says "Preview / Full Screen"
+// in the language of msgs.
+func (msgs Messages) MdVideoPreviewOpen() string {
+	return Catalog.Format(msgs.locale, "mdVideoPreviewOpen", nil)
+}
+
+// MdVideoPreviewTitle says "Video Preview"
+// in the language the app shows.
+func MdVideoPreviewTitle() string { return In(i18n.Locale()).MdVideoPreviewTitle() }
+
+// MdVideoPreviewTitle says "Video Preview"
+// in the language of msgs.
+func (msgs Messages) MdVideoPreviewTitle() string {
+	return Catalog.Format(msgs.locale, "mdVideoPreviewTitle", nil)
+}
+
+// ExtPluginsHeading says "Extension Plugins"
+// in the language the app shows.
+func ExtPluginsHeading() string { return In(i18n.Locale()).ExtPluginsHeading() }
+
+// ExtPluginsHeading says "Extension Plugins"
+// in the language of msgs.
+func (msgs Messages) ExtPluginsHeading() string {
+	return Catalog.Format(msgs.locale, "extPluginsHeading", nil)
+}
+
+// ExtPluginByAuthor says "by {author}"
+// in the language the app shows.
+func ExtPluginByAuthor(author string) string { return In(i18n.Locale()).ExtPluginByAuthor(author) }
+
+// ExtPluginByAuthor says "by {author}"
+// in the language of msgs.
+func (msgs Messages) ExtPluginByAuthor(author string) string {
+	return Catalog.Format(msgs.locale, "extPluginByAuthor", map[string]any{"author": author})
+}
+
+// ExtRyugiSummary says "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and 10 engineering workflow …"
+// in the language the app shows.
+func ExtRyugiSummary() string { return In(i18n.Locale()).ExtRyugiSummary() }
+
+// ExtRyugiSummary says "Interactive artifacts (Artboard, Document, Whiteboard, HTML, Slides, Verify, Storyboard) and 10 engineering workflow …"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiSummary() string {
+	return Catalog.Format(msgs.locale, "extRyugiSummary", nil)
+}
+
+// ExtPluginWorking says "Working…"
+// in the language the app shows.
+func ExtPluginWorking() string { return In(i18n.Locale()).ExtPluginWorking() }
+
+// ExtPluginWorking says "Working…"
+// in the language of msgs.
+func (msgs Messages) ExtPluginWorking() string {
+	return Catalog.Format(msgs.locale, "extPluginWorking", nil)
+}
+
+// ExtPluginInstall says "Install"
+// in the language the app shows.
+func ExtPluginInstall() string { return In(i18n.Locale()).ExtPluginInstall() }
+
+// ExtPluginInstall says "Install"
+// in the language of msgs.
+func (msgs Messages) ExtPluginInstall() string {
+	return Catalog.Format(msgs.locale, "extPluginInstall", nil)
+}
+
+// ExtPluginEnable says "Enable plugin"
+// in the language the app shows.
+func ExtPluginEnable() string { return In(i18n.Locale()).ExtPluginEnable() }
+
+// ExtPluginEnable says "Enable plugin"
+// in the language of msgs.
+func (msgs Messages) ExtPluginEnable() string {
+	return Catalog.Format(msgs.locale, "extPluginEnable", nil)
+}
+
+// ExtRyugiRuntimeVersion says "Bundled runtime v{version}"
+// in the language the app shows.
+func ExtRyugiRuntimeVersion(version string) string {
+	return In(i18n.Locale()).ExtRyugiRuntimeVersion(version)
+}
+
+// ExtRyugiRuntimeVersion says "Bundled runtime v{version}"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiRuntimeVersion(version string) string {
+	return Catalog.Format(msgs.locale, "extRyugiRuntimeVersion", map[string]any{"version": version})
+}
+
+// ExtRyugiUpdateIdle says "Automatic updates run when Ryugi is idle"
+// in the language the app shows.
+func ExtRyugiUpdateIdle() string { return In(i18n.Locale()).ExtRyugiUpdateIdle() }
+
+// ExtRyugiUpdateIdle says "Automatic updates run when Ryugi is idle"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiUpdateIdle() string {
+	return Catalog.Format(msgs.locale, "extRyugiUpdateIdle", nil)
+}
+
+// ExtRyugiUpdateDisabled says "Enable Ryugi to check for updates"
+// in the language the app shows.
+func ExtRyugiUpdateDisabled() string { return In(i18n.Locale()).ExtRyugiUpdateDisabled() }
+
+// ExtRyugiUpdateDisabled says "Enable Ryugi to check for updates"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiUpdateDisabled() string {
+	return Catalog.Format(msgs.locale, "extRyugiUpdateDisabled", nil)
+}
+
+// ExtRyugiUpdateWaiting says "Waiting for Ryugi activity to finish before updating"
+// in the language the app shows.
+func ExtRyugiUpdateWaiting() string { return In(i18n.Locale()).ExtRyugiUpdateWaiting() }
+
+// ExtRyugiUpdateWaiting says "Waiting for Ryugi activity to finish before updating"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiUpdateWaiting() string {
+	return Catalog.Format(msgs.locale, "extRyugiUpdateWaiting", nil)
+}
+
+// ExtRyugiUpdateApplying says "Installing update…"
+// in the language the app shows.
+func ExtRyugiUpdateApplying() string { return In(i18n.Locale()).ExtRyugiUpdateApplying() }
+
+// ExtRyugiUpdateApplying says "Installing update…"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiUpdateApplying() string {
+	return Catalog.Format(msgs.locale, "extRyugiUpdateApplying", nil)
+}
+
+// ExtRyugiUpdateInstalled says "Update installed"
+// in the language the app shows.
+func ExtRyugiUpdateInstalled() string { return In(i18n.Locale()).ExtRyugiUpdateInstalled() }
+
+// ExtRyugiUpdateInstalled says "Update installed"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiUpdateInstalled() string {
+	return Catalog.Format(msgs.locale, "extRyugiUpdateInstalled", nil)
+}
+
+// ExtRyugiUpdateFailed says "Update failed"
+// in the language the app shows.
+func ExtRyugiUpdateFailed() string { return In(i18n.Locale()).ExtRyugiUpdateFailed() }
+
+// ExtRyugiUpdateFailed says "Update failed"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiUpdateFailed() string {
+	return Catalog.Format(msgs.locale, "extRyugiUpdateFailed", nil)
+}
+
+// ExtRyugiRestorePair says "Restore Previous Plugin and Runtime"
+// in the language the app shows.
+func ExtRyugiRestorePair() string { return In(i18n.Locale()).ExtRyugiRestorePair() }
+
+// ExtRyugiRestorePair says "Restore Previous Plugin and Runtime"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiRestorePair() string {
+	return Catalog.Format(msgs.locale, "extRyugiRestorePair", nil)
+}
+
+// ExtRyugiRestorePairVersions says "Restore plugin v{pluginVersion} and runtime v{runtimeVersion}"
+// in the language the app shows.
+func ExtRyugiRestorePairVersions(pluginVersion string, runtimeVersion string) string {
+	return In(i18n.Locale()).ExtRyugiRestorePairVersions(pluginVersion, runtimeVersion)
+}
+
+// ExtRyugiRestorePairVersions says "Restore plugin v{pluginVersion} and runtime v{runtimeVersion}"
+// in the language of msgs.
+func (msgs Messages) ExtRyugiRestorePairVersions(pluginVersion string, runtimeVersion string) string {
+	return Catalog.Format(msgs.locale, "extRyugiRestorePairVersions", map[string]any{"pluginVersion": pluginVersion, "runtimeVersion": runtimeVersion})
+}
+
+// ExtWorkflowModeLabel says "Workflow Mode"
+// in the language the app shows.
+func ExtWorkflowModeLabel() string { return In(i18n.Locale()).ExtWorkflowModeLabel() }
+
+// ExtWorkflowModeLabel says "Workflow Mode"
+// in the language of msgs.
+func (msgs Messages) ExtWorkflowModeLabel() string {
+	return Catalog.Format(msgs.locale, "extWorkflowModeLabel", nil)
+}
+
+// ExtWorkflowModeDesc says "Choose whether to enable all 10 engineering workflow skills or interactive artifacts only."
+// in the language the app shows.
+func ExtWorkflowModeDesc() string { return In(i18n.Locale()).ExtWorkflowModeDesc() }
+
+// ExtWorkflowModeDesc says "Choose whether to enable all 10 engineering workflow skills or interactive artifacts only."
+// in the language of msgs.
+func (msgs Messages) ExtWorkflowModeDesc() string {
+	return Catalog.Format(msgs.locale, "extWorkflowModeDesc", nil)
+}
+
+// ExtWorkflowFull says "Full Workflow (All 10 Skills)"
+// in the language the app shows.
+func ExtWorkflowFull() string { return In(i18n.Locale()).ExtWorkflowFull() }
+
+// ExtWorkflowFull says "Full Workflow (All 10 Skills)"
+// in the language of msgs.
+func (msgs Messages) ExtWorkflowFull() string {
+	return Catalog.Format(msgs.locale, "extWorkflowFull", nil)
+}
+
+// ExtWorkflowArtifactsOnly says "Artifacts Only"
+// in the language the app shows.
+func ExtWorkflowArtifactsOnly() string { return In(i18n.Locale()).ExtWorkflowArtifactsOnly() }
+
+// ExtWorkflowArtifactsOnly says "Artifacts Only"
+// in the language of msgs.
+func (msgs Messages) ExtWorkflowArtifactsOnly() string {
+	return Catalog.Format(msgs.locale, "extWorkflowArtifactsOnly", nil)
+}
+
+// ExtOpenModeLabel says "New Artifact Display"
+// in the language the app shows.
+func ExtOpenModeLabel() string { return In(i18n.Locale()).ExtOpenModeLabel() }
+
+// ExtOpenModeLabel says "New Artifact Display"
+// in the language of msgs.
+func (msgs Messages) ExtOpenModeLabel() string {
+	return Catalog.Format(msgs.locale, "extOpenModeLabel", nil)
+}
+
+// ExtOpenModeDesc says "How Kong presents newly created or updated interactive artifacts."
+// in the language the app shows.
+func ExtOpenModeDesc() string { return In(i18n.Locale()).ExtOpenModeDesc() }
+
+// ExtOpenModeDesc says "How Kong presents newly created or updated interactive artifacts."
+// in the language of msgs.
+func (msgs Messages) ExtOpenModeDesc() string {
+	return Catalog.Format(msgs.locale, "extOpenModeDesc", nil)
+}
+
+// ExtOpenModeCardOnly says "Timeline Card Only (Click to Open)"
+// in the language the app shows.
+func ExtOpenModeCardOnly() string { return In(i18n.Locale()).ExtOpenModeCardOnly() }
+
+// ExtOpenModeCardOnly says "Timeline Card Only (Click to Open)"
+// in the language of msgs.
+func (msgs Messages) ExtOpenModeCardOnly() string {
+	return Catalog.Format(msgs.locale, "extOpenModeCardOnly", nil)
+}
+
+// ExtOpenModeRightPanel says "Open Automatically in Right Panel"
+// in the language the app shows.
+func ExtOpenModeRightPanel() string { return In(i18n.Locale()).ExtOpenModeRightPanel() }
+
+// ExtOpenModeRightPanel says "Open Automatically in Right Panel"
+// in the language of msgs.
+func (msgs Messages) ExtOpenModeRightPanel() string {
+	return Catalog.Format(msgs.locale, "extOpenModeRightPanel", nil)
+}
+
+// ExtOpenModeExternalBrowser says "Open in External Browser"
+// in the language the app shows.
+func ExtOpenModeExternalBrowser() string { return In(i18n.Locale()).ExtOpenModeExternalBrowser() }
+
+// ExtOpenModeExternalBrowser says "Open in External Browser"
+// in the language of msgs.
+func (msgs Messages) ExtOpenModeExternalBrowser() string {
+	return Catalog.Format(msgs.locale, "extOpenModeExternalBrowser", nil)
+}
+
+// ExtOpenUpstreamRepo says "GitHub (Innei/ryugi)"
+// in the language the app shows.
+func ExtOpenUpstreamRepo() string { return In(i18n.Locale()).ExtOpenUpstreamRepo() }
+
+// ExtOpenUpstreamRepo says "GitHub (Innei/ryugi)"
+// in the language of msgs.
+func (msgs Messages) ExtOpenUpstreamRepo() string {
+	return Catalog.Format(msgs.locale, "extOpenUpstreamRepo", nil)
+}
+
+// ExtRunDiagnostics says "Diagnostics"
+// in the language the app shows.
+func ExtRunDiagnostics() string { return In(i18n.Locale()).ExtRunDiagnostics() }
+
+// ExtRunDiagnostics says "Diagnostics"
+// in the language of msgs.
+func (msgs Messages) ExtRunDiagnostics() string {
+	return Catalog.Format(msgs.locale, "extRunDiagnostics", nil)
+}
+
+// ExtRollbackPrev says "Roll Back to v{version}"
+// in the language the app shows.
+func ExtRollbackPrev(version string) string { return In(i18n.Locale()).ExtRollbackPrev(version) }
+
+// ExtRollbackPrev says "Roll Back to v{version}"
+// in the language of msgs.
+func (msgs Messages) ExtRollbackPrev(version string) string {
+	return Catalog.Format(msgs.locale, "extRollbackPrev", map[string]any{"version": version})
+}
+
+// ExtUninstall says "Uninstall"
+// in the language the app shows.
+func ExtUninstall() string { return In(i18n.Locale()).ExtUninstall() }
+
+// ExtUninstall says "Uninstall"
+// in the language of msgs.
+func (msgs Messages) ExtUninstall() string {
+	return Catalog.Format(msgs.locale, "extUninstall", nil)
+}
+
+// ExtConfirmFullUninstall says "Confirm Full Uninstall"
+// in the language the app shows.
+func ExtConfirmFullUninstall() string { return In(i18n.Locale()).ExtConfirmFullUninstall() }
+
+// ExtConfirmFullUninstall says "Confirm Full Uninstall"
+// in the language of msgs.
+func (msgs Messages) ExtConfirmFullUninstall() string {
+	return Catalog.Format(msgs.locale, "extConfirmFullUninstall", nil)
+}
+
+// ExtArtifactOpenPreview says "Open Preview"
+// in the language the app shows.
+func ExtArtifactOpenPreview() string { return In(i18n.Locale()).ExtArtifactOpenPreview() }
+
+// ExtArtifactOpenPreview says "Open Preview"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactOpenPreview() string {
+	return Catalog.Format(msgs.locale, "extArtifactOpenPreview", nil)
+}
+
+// MenuSendFeedback says "Send Feedback…"
+// in the language the app shows.
+func MenuSendFeedback() string { return In(i18n.Locale()).MenuSendFeedback() }
+
+// MenuSendFeedback says "Send Feedback…"
+// in the language of msgs.
+func (msgs Messages) MenuSendFeedback() string {
+	return Catalog.Format(msgs.locale, "menuSendFeedback", nil)
+}
+
+// FeedbackDialogTitle says "Send Feedback"
+// in the language the app shows.
+func FeedbackDialogTitle() string { return In(i18n.Locale()).FeedbackDialogTitle() }
+
+// FeedbackDialogTitle says "Send Feedback"
+// in the language of msgs.
+func (msgs Messages) FeedbackDialogTitle() string {
+	return Catalog.Format(msgs.locale, "feedbackDialogTitle", nil)
+}
+
+// FeedbackDialogCrashTitle says "Report a Crash"
+// in the language the app shows.
+func FeedbackDialogCrashTitle() string { return In(i18n.Locale()).FeedbackDialogCrashTitle() }
+
+// FeedbackDialogCrashTitle says "Report a Crash"
+// in the language of msgs.
+func (msgs Messages) FeedbackDialogCrashTitle() string {
+	return Catalog.Format(msgs.locale, "feedbackDialogCrashTitle", nil)
+}
+
+// FeedbackKindFeedback says "Feedback"
+// in the language the app shows.
+func FeedbackKindFeedback() string { return In(i18n.Locale()).FeedbackKindFeedback() }
+
+// FeedbackKindFeedback says "Feedback"
+// in the language of msgs.
+func (msgs Messages) FeedbackKindFeedback() string {
+	return Catalog.Format(msgs.locale, "feedbackKindFeedback", nil)
+}
+
+// FeedbackKindBug says "Bug"
+// in the language the app shows.
+func FeedbackKindBug() string { return In(i18n.Locale()).FeedbackKindBug() }
+
+// FeedbackKindBug says "Bug"
+// in the language of msgs.
+func (msgs Messages) FeedbackKindBug() string {
+	return Catalog.Format(msgs.locale, "feedbackKindBug", nil)
+}
+
+// FeedbackKindCrash says "Crash"
+// in the language the app shows.
+func FeedbackKindCrash() string { return In(i18n.Locale()).FeedbackKindCrash() }
+
+// FeedbackKindCrash says "Crash"
+// in the language of msgs.
+func (msgs Messages) FeedbackKindCrash() string {
+	return Catalog.Format(msgs.locale, "feedbackKindCrash", nil)
+}
+
+// FeedbackMessageLabel says "Details"
+// in the language the app shows.
+func FeedbackMessageLabel() string { return In(i18n.Locale()).FeedbackMessageLabel() }
+
+// FeedbackMessageLabel says "Details"
+// in the language of msgs.
+func (msgs Messages) FeedbackMessageLabel() string {
+	return Catalog.Format(msgs.locale, "feedbackMessageLabel", nil)
+}
+
+// FeedbackMessagePlaceholder says "Describe what happened or what could be better…"
+// in the language the app shows.
+func FeedbackMessagePlaceholder() string { return In(i18n.Locale()).FeedbackMessagePlaceholder() }
+
+// FeedbackMessagePlaceholder says "Describe what happened or what could be better…"
+// in the language of msgs.
+func (msgs Messages) FeedbackMessagePlaceholder() string {
+	return Catalog.Format(msgs.locale, "feedbackMessagePlaceholder", nil)
+}
+
+// FeedbackCrashPlaceholder says "Optional: what were you doing right before the crash?"
+// in the language the app shows.
+func FeedbackCrashPlaceholder() string { return In(i18n.Locale()).FeedbackCrashPlaceholder() }
+
+// FeedbackCrashPlaceholder says "Optional: what were you doing right before the crash?"
+// in the language of msgs.
+func (msgs Messages) FeedbackCrashPlaceholder() string {
+	return Catalog.Format(msgs.locale, "feedbackCrashPlaceholder", nil)
+}
+
+// FeedbackContactLabel says "Contact (optional)"
+// in the language the app shows.
+func FeedbackContactLabel() string { return In(i18n.Locale()).FeedbackContactLabel() }
+
+// FeedbackContactLabel says "Contact (optional)"
+// in the language of msgs.
+func (msgs Messages) FeedbackContactLabel() string {
+	return Catalog.Format(msgs.locale, "feedbackContactLabel", nil)
+}
+
+// FeedbackContactPlaceholder says "Email or handle for follow-up"
+// in the language the app shows.
+func FeedbackContactPlaceholder() string { return In(i18n.Locale()).FeedbackContactPlaceholder() }
+
+// FeedbackContactPlaceholder says "Email or handle for follow-up"
+// in the language of msgs.
+func (msgs Messages) FeedbackContactPlaceholder() string {
+	return Catalog.Format(msgs.locale, "feedbackContactPlaceholder", nil)
+}
+
+// FeedbackIncludeDiagnostics says "Include redacted diagnostics"
+// in the language the app shows.
+func FeedbackIncludeDiagnostics() string { return In(i18n.Locale()).FeedbackIncludeDiagnostics() }
+
+// FeedbackIncludeDiagnostics says "Include redacted diagnostics"
+// in the language of msgs.
+func (msgs Messages) FeedbackIncludeDiagnostics() string {
+	return Catalog.Format(msgs.locale, "feedbackIncludeDiagnostics", nil)
+}
+
+// FeedbackIncludeDiagnosticsDesc says "App version, OS, device info, and recent sanitized logs."
+// in the language the app shows.
+func FeedbackIncludeDiagnosticsDesc() string {
+	return In(i18n.Locale()).FeedbackIncludeDiagnosticsDesc()
+}
+
+// FeedbackIncludeDiagnosticsDesc says "App version, OS, device info, and recent sanitized logs."
+// in the language of msgs.
+func (msgs Messages) FeedbackIncludeDiagnosticsDesc() string {
+	return Catalog.Format(msgs.locale, "feedbackIncludeDiagnosticsDesc", nil)
+}
+
+// FeedbackIncludeCrashTrace says "Include crash trace"
+// in the language the app shows.
+func FeedbackIncludeCrashTrace() string { return In(i18n.Locale()).FeedbackIncludeCrashTrace() }
+
+// FeedbackIncludeCrashTrace says "Include crash trace"
+// in the language of msgs.
+func (msgs Messages) FeedbackIncludeCrashTrace() string {
+	return Catalog.Format(msgs.locale, "feedbackIncludeCrashTrace", nil)
+}
+
+// FeedbackIncludeCrashTraceFmt says "{source} ({size})"
+// in the language the app shows.
+func FeedbackIncludeCrashTraceFmt(source string, size string) string {
+	return In(i18n.Locale()).FeedbackIncludeCrashTraceFmt(source, size)
+}
+
+// FeedbackIncludeCrashTraceFmt says "{source} ({size})"
+// in the language of msgs.
+func (msgs Messages) FeedbackIncludeCrashTraceFmt(source string, size string) string {
+	return Catalog.Format(msgs.locale, "feedbackIncludeCrashTraceFmt", map[string]any{"source": source, "size": size})
+}
+
+// FeedbackPrivacyNote says "Home paths, project directories, and credentials are automatically redacted before sending."
+// in the language the app shows.
+func FeedbackPrivacyNote() string { return In(i18n.Locale()).FeedbackPrivacyNote() }
+
+// FeedbackPrivacyNote says "Home paths, project directories, and credentials are automatically redacted before sending."
+// in the language of msgs.
+func (msgs Messages) FeedbackPrivacyNote() string {
+	return Catalog.Format(msgs.locale, "feedbackPrivacyNote", nil)
+}
+
+// FeedbackSendAction says "Send Report"
+// in the language the app shows.
+func FeedbackSendAction() string { return In(i18n.Locale()).FeedbackSendAction() }
+
+// FeedbackSendAction says "Send Report"
+// in the language of msgs.
+func (msgs Messages) FeedbackSendAction() string {
+	return Catalog.Format(msgs.locale, "feedbackSendAction", nil)
+}
+
+// FeedbackSendingAction says "Sending…"
+// in the language the app shows.
+func FeedbackSendingAction() string { return In(i18n.Locale()).FeedbackSendingAction() }
+
+// FeedbackSendingAction says "Sending…"
+// in the language of msgs.
+func (msgs Messages) FeedbackSendingAction() string {
+	return Catalog.Format(msgs.locale, "feedbackSendingAction", nil)
+}
+
+// FeedbackCopyAction says "Copy Report"
+// in the language the app shows.
+func FeedbackCopyAction() string { return In(i18n.Locale()).FeedbackCopyAction() }
+
+// FeedbackCopyAction says "Copy Report"
+// in the language of msgs.
+func (msgs Messages) FeedbackCopyAction() string {
+	return Catalog.Format(msgs.locale, "feedbackCopyAction", nil)
+}
+
+// FeedbackCopiedToast says "Feedback report copied to clipboard."
+// in the language the app shows.
+func FeedbackCopiedToast() string { return In(i18n.Locale()).FeedbackCopiedToast() }
+
+// FeedbackCopiedToast says "Feedback report copied to clipboard."
+// in the language of msgs.
+func (msgs Messages) FeedbackCopiedToast() string {
+	return Catalog.Format(msgs.locale, "feedbackCopiedToast", nil)
+}
+
+// FeedbackSentToastFmt says "Report sent ({id}). Thank you!"
+// in the language the app shows.
+func FeedbackSentToastFmt(id string) string { return In(i18n.Locale()).FeedbackSentToastFmt(id) }
+
+// FeedbackSentToastFmt says "Report sent ({id}). Thank you!"
+// in the language of msgs.
+func (msgs Messages) FeedbackSentToastFmt(id string) string {
+	return Catalog.Format(msgs.locale, "feedbackSentToastFmt", map[string]any{"id": id})
+}
+
+// FeedbackErrMessageRequired says "Enter a short description before sending."
+// in the language the app shows.
+func FeedbackErrMessageRequired() string { return In(i18n.Locale()).FeedbackErrMessageRequired() }
+
+// FeedbackErrMessageRequired says "Enter a short description before sending."
+// in the language of msgs.
+func (msgs Messages) FeedbackErrMessageRequired() string {
+	return Catalog.Format(msgs.locale, "feedbackErrMessageRequired", nil)
+}
+
+// FeedbackErrNotConfigured says "Feedback endpoint is not configured in this build. Copy the report instead."
+// in the language the app shows.
+func FeedbackErrNotConfigured() string { return In(i18n.Locale()).FeedbackErrNotConfigured() }
+
+// FeedbackErrNotConfigured says "Feedback endpoint is not configured in this build. Copy the report instead."
+// in the language of msgs.
+func (msgs Messages) FeedbackErrNotConfigured() string {
+	return Catalog.Format(msgs.locale, "feedbackErrNotConfigured", nil)
+}
+
+// FeedbackErrSendFailedFmt says "Could not send report: {detail}"
+// in the language the app shows.
+func FeedbackErrSendFailedFmt(detail string) string {
+	return In(i18n.Locale()).FeedbackErrSendFailedFmt(detail)
+}
+
+// FeedbackErrSendFailedFmt says "Could not send report: {detail}"
+// in the language of msgs.
+func (msgs Messages) FeedbackErrSendFailedFmt(detail string) string {
+	return Catalog.Format(msgs.locale, "feedbackErrSendFailedFmt", map[string]any{"detail": detail})
+}
+
+// FeedbackSettingsTitle says "Feedback & crash reports"
+// in the language the app shows.
+func FeedbackSettingsTitle() string { return In(i18n.Locale()).FeedbackSettingsTitle() }
+
+// FeedbackSettingsTitle says "Feedback & crash reports"
+// in the language of msgs.
+func (msgs Messages) FeedbackSettingsTitle() string {
+	return Catalog.Format(msgs.locale, "feedbackSettingsTitle", nil)
+}
+
+// FeedbackSettingsDesc says "Send redacted feedback or crash logs directly to the Kong team."
+// in the language the app shows.
+func FeedbackSettingsDesc() string { return In(i18n.Locale()).FeedbackSettingsDesc() }
+
+// FeedbackSettingsDesc says "Send redacted feedback or crash logs directly to the Kong team."
+// in the language of msgs.
+func (msgs Messages) FeedbackSettingsDesc() string {
+	return Catalog.Format(msgs.locale, "feedbackSettingsDesc", nil)
+}
+
+// FeedbackSettingsCrashReadyDesc says "A recent crash report is ready to send."
+// in the language the app shows.
+func FeedbackSettingsCrashReadyDesc() string {
+	return In(i18n.Locale()).FeedbackSettingsCrashReadyDesc()
+}
+
+// FeedbackSettingsCrashReadyDesc says "A recent crash report is ready to send."
+// in the language of msgs.
+func (msgs Messages) FeedbackSettingsCrashReadyDesc() string {
+	return Catalog.Format(msgs.locale, "feedbackSettingsCrashReadyDesc", nil)
+}
+
+// FeedbackSettingsSendAction says "Send Feedback…"
+// in the language the app shows.
+func FeedbackSettingsSendAction() string { return In(i18n.Locale()).FeedbackSettingsSendAction() }
+
+// FeedbackSettingsSendAction says "Send Feedback…"
+// in the language of msgs.
+func (msgs Messages) FeedbackSettingsSendAction() string {
+	return Catalog.Format(msgs.locale, "feedbackSettingsSendAction", nil)
+}
+
+// FeedbackSettingsReportCrashAction says "Report Crash…"
+// in the language the app shows.
+func FeedbackSettingsReportCrashAction() string {
+	return In(i18n.Locale()).FeedbackSettingsReportCrashAction()
+}
+
+// FeedbackSettingsReportCrashAction says "Report Crash…"
+// in the language of msgs.
+func (msgs Messages) FeedbackSettingsReportCrashAction() string {
+	return Catalog.Format(msgs.locale, "feedbackSettingsReportCrashAction", nil)
+}
+
+// FeedbackCrashDetectedTitle says "Kong closed unexpectedly last time"
+// in the language the app shows.
+func FeedbackCrashDetectedTitle() string { return In(i18n.Locale()).FeedbackCrashDetectedTitle() }
+
+// FeedbackCrashDetectedTitle says "Kong closed unexpectedly last time"
+// in the language of msgs.
+func (msgs Messages) FeedbackCrashDetectedTitle() string {
+	return Catalog.Format(msgs.locale, "feedbackCrashDetectedTitle", nil)
+}
+
+// FeedbackCrashDetectedDetail says "Review and send the redacted crash trace to help fix it."
+// in the language the app shows.
+func FeedbackCrashDetectedDetail() string { return In(i18n.Locale()).FeedbackCrashDetectedDetail() }
+
+// FeedbackCrashDetectedDetail says "Review and send the redacted crash trace to help fix it."
+// in the language of msgs.
+func (msgs Messages) FeedbackCrashDetectedDetail() string {
+	return Catalog.Format(msgs.locale, "feedbackCrashDetectedDetail", nil)
+}
+
+// FeedbackCrashBannerDismiss says "Dismiss"
+// in the language the app shows.
+func FeedbackCrashBannerDismiss() string { return In(i18n.Locale()).FeedbackCrashBannerDismiss() }
+
+// FeedbackCrashBannerDismiss says "Dismiss"
+// in the language of msgs.
+func (msgs Messages) FeedbackCrashBannerDismiss() string {
+	return Catalog.Format(msgs.locale, "feedbackCrashBannerDismiss", nil)
+}
+
+// FeedbackCrashBannerReport says "Review & Send"
+// in the language the app shows.
+func FeedbackCrashBannerReport() string { return In(i18n.Locale()).FeedbackCrashBannerReport() }
+
+// FeedbackCrashBannerReport says "Review & Send"
+// in the language of msgs.
+func (msgs Messages) FeedbackCrashBannerReport() string {
+	return Catalog.Format(msgs.locale, "feedbackCrashBannerReport", nil)
+}
+
+// SidebarSendFeedback says "Send Feedback"
+// in the language the app shows.
+func SidebarSendFeedback() string { return In(i18n.Locale()).SidebarSendFeedback() }
+
+// SidebarSendFeedback says "Send Feedback"
+// in the language of msgs.
+func (msgs Messages) SidebarSendFeedback() string {
+	return Catalog.Format(msgs.locale, "sidebarSendFeedback", nil)
+}
+
+// FeedbackSidebarCrashTooltip says "Report Last Crash"
+// in the language the app shows.
+func FeedbackSidebarCrashTooltip() string { return In(i18n.Locale()).FeedbackSidebarCrashTooltip() }
+
+// FeedbackSidebarCrashTooltip says "Report Last Crash"
+// in the language of msgs.
+func (msgs Messages) FeedbackSidebarCrashTooltip() string {
+	return Catalog.Format(msgs.locale, "feedbackSidebarCrashTooltip", nil)
+}
+
+// FeedbackCaptureScreenshotTitle says "Took a screenshot — run into an issue?"
+// in the language the app shows.
+func FeedbackCaptureScreenshotTitle() string {
+	return In(i18n.Locale()).FeedbackCaptureScreenshotTitle()
+}
+
+// FeedbackCaptureScreenshotTitle says "Took a screenshot — run into an issue?"
+// in the language of msgs.
+func (msgs Messages) FeedbackCaptureScreenshotTitle() string {
+	return Catalog.Format(msgs.locale, "feedbackCaptureScreenshotTitle", nil)
+}
+
+// FeedbackCaptureRecordingTitle says "Finished recording — run into an issue?"
+// in the language the app shows.
+func FeedbackCaptureRecordingTitle() string { return In(i18n.Locale()).FeedbackCaptureRecordingTitle() }
+
+// FeedbackCaptureRecordingTitle says "Finished recording — run into an issue?"
+// in the language of msgs.
+func (msgs Messages) FeedbackCaptureRecordingTitle() string {
+	return Catalog.Format(msgs.locale, "feedbackCaptureRecordingTitle", nil)
+}
+
+// FeedbackCapturePromptDesc says "Send a quick report with redacted diagnostics."
+// in the language the app shows.
+func FeedbackCapturePromptDesc() string { return In(i18n.Locale()).FeedbackCapturePromptDesc() }
+
+// FeedbackCapturePromptDesc says "Send a quick report with redacted diagnostics."
+// in the language of msgs.
+func (msgs Messages) FeedbackCapturePromptDesc() string {
+	return Catalog.Format(msgs.locale, "feedbackCapturePromptDesc", nil)
+}
+
+// FeedbackCaptureReportAction says "Report Issue"
+// in the language the app shows.
+func FeedbackCaptureReportAction() string { return In(i18n.Locale()).FeedbackCaptureReportAction() }
+
+// FeedbackCaptureReportAction says "Report Issue"
+// in the language of msgs.
+func (msgs Messages) FeedbackCaptureReportAction() string {
+	return Catalog.Format(msgs.locale, "feedbackCaptureReportAction", nil)
+}
+
+// FeedbackAttachmentsLabel says "Images & attachments"
+// in the language the app shows.
+func FeedbackAttachmentsLabel() string { return In(i18n.Locale()).FeedbackAttachmentsLabel() }
+
+// FeedbackAttachmentsLabel says "Images & attachments"
+// in the language of msgs.
+func (msgs Messages) FeedbackAttachmentsLabel() string {
+	return Catalog.Format(msgs.locale, "feedbackAttachmentsLabel", nil)
+}
+
+// FeedbackAttachmentsHint says "Add images, recordings, logs, or any files. Paste or drop supported."
+// in the language the app shows.
+func FeedbackAttachmentsHint() string { return In(i18n.Locale()).FeedbackAttachmentsHint() }
+
+// FeedbackAttachmentsHint says "Add images, recordings, logs, or any files. Paste or drop supported."
+// in the language of msgs.
+func (msgs Messages) FeedbackAttachmentsHint() string {
+	return Catalog.Format(msgs.locale, "feedbackAttachmentsHint", nil)
+}
+
+// FeedbackAddAttachmentsAction says "Add images / files"
+// in the language the app shows.
+func FeedbackAddAttachmentsAction() string { return In(i18n.Locale()).FeedbackAddAttachmentsAction() }
+
+// FeedbackAddAttachmentsAction says "Add images / files"
+// in the language of msgs.
+func (msgs Messages) FeedbackAddAttachmentsAction() string {
+	return Catalog.Format(msgs.locale, "feedbackAddAttachmentsAction", nil)
+}
+
+// FeedbackCaptureAttachingHint says "Importing recent screenshot or recording…"
+// in the language the app shows.
+func FeedbackCaptureAttachingHint() string { return In(i18n.Locale()).FeedbackCaptureAttachingHint() }
+
+// FeedbackCaptureAttachingHint says "Importing recent screenshot or recording…"
+// in the language of msgs.
+func (msgs Messages) FeedbackCaptureAttachingHint() string {
+	return Catalog.Format(msgs.locale, "feedbackCaptureAttachingHint", nil)
+}
+
+// FeedbackUploadingActionFmt says "Uploading {current}/{total}…"
+// in the language the app shows.
+func FeedbackUploadingActionFmt(current string, total string) string {
+	return In(i18n.Locale()).FeedbackUploadingActionFmt(current, total)
+}
+
+// FeedbackUploadingActionFmt says "Uploading {current}/{total}…"
+// in the language of msgs.
+func (msgs Messages) FeedbackUploadingActionFmt(current string, total string) string {
+	return Catalog.Format(msgs.locale, "feedbackUploadingActionFmt", map[string]any{"current": current, "total": total})
+}
+
+// FeedbackRemoveAttachmentLabelFmt says "Remove {name}"
+// in the language the app shows.
+func FeedbackRemoveAttachmentLabelFmt(name string) string {
+	return In(i18n.Locale()).FeedbackRemoveAttachmentLabelFmt(name)
+}
+
+// FeedbackRemoveAttachmentLabelFmt says "Remove {name}"
+// in the language of msgs.
+func (msgs Messages) FeedbackRemoveAttachmentLabelFmt(name string) string {
+	return Catalog.Format(msgs.locale, "feedbackRemoveAttachmentLabelFmt", map[string]any{"name": name})
+}
+
+// FeedbackErrTooManyAttachmentsFmt says "Up to {max} attachments can be added per report."
+// in the language the app shows.
+func FeedbackErrTooManyAttachmentsFmt(max string) string {
+	return In(i18n.Locale()).FeedbackErrTooManyAttachmentsFmt(max)
+}
+
+// FeedbackErrTooManyAttachmentsFmt says "Up to {max} attachments can be added per report."
+// in the language of msgs.
+func (msgs Messages) FeedbackErrTooManyAttachmentsFmt(max string) string {
+	return Catalog.Format(msgs.locale, "feedbackErrTooManyAttachmentsFmt", map[string]any{"max": max})
+}
+
+// FeedbackErrAttachmentTooLargeFmt says "{name} exceeds the 4 MB single-file limit."
+// in the language the app shows.
+func FeedbackErrAttachmentTooLargeFmt(name string) string {
+	return In(i18n.Locale()).FeedbackErrAttachmentTooLargeFmt(name)
+}
+
+// FeedbackErrAttachmentTooLargeFmt says "{name} exceeds the 4 MB single-file limit."
+// in the language of msgs.
+func (msgs Messages) FeedbackErrAttachmentTooLargeFmt(name string) string {
+	return Catalog.Format(msgs.locale, "feedbackErrAttachmentTooLargeFmt", map[string]any{"name": name})
+}
+
+// FeedbackErrAttachmentsTotalTooLarge says "Total attachment size exceeds the 10 MB limit."
+// in the language the app shows.
+func FeedbackErrAttachmentsTotalTooLarge() string {
+	return In(i18n.Locale()).FeedbackErrAttachmentsTotalTooLarge()
+}
+
+// FeedbackErrAttachmentsTotalTooLarge says "Total attachment size exceeds the 10 MB limit."
+// in the language of msgs.
+func (msgs Messages) FeedbackErrAttachmentsTotalTooLarge() string {
+	return Catalog.Format(msgs.locale, "feedbackErrAttachmentsTotalTooLarge", nil)
+}
+
+// FeedbackErrAttachmentReadFailedFmt says "Could not read {name}."
+// in the language the app shows.
+func FeedbackErrAttachmentReadFailedFmt(name string) string {
+	return In(i18n.Locale()).FeedbackErrAttachmentReadFailedFmt(name)
+}
+
+// FeedbackErrAttachmentReadFailedFmt says "Could not read {name}."
+// in the language of msgs.
+func (msgs Messages) FeedbackErrAttachmentReadFailedFmt(name string) string {
+	return Catalog.Format(msgs.locale, "feedbackErrAttachmentReadFailedFmt", map[string]any{"name": name})
+}
+
+// SchedTaskPageSubtitle says "Run prompts automatically on a schedule, once at a set time, or when a webhook is called."
+// in the language the app shows.
+func SchedTaskPageSubtitle() string { return In(i18n.Locale()).SchedTaskPageSubtitle() }
+
+// SchedTaskPageSubtitle says "Run prompts automatically on a schedule, once at a set time, or when a webhook is called."
+// in the language of msgs.
+func (msgs Messages) SchedTaskPageSubtitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskPageSubtitle", nil)
+}
+
+// SchedTaskNewAction says "New task"
+// in the language the app shows.
+func SchedTaskNewAction() string { return In(i18n.Locale()).SchedTaskNewAction() }
+
+// SchedTaskNewAction says "New task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskNewAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskNewAction", nil)
+}
+
+// SchedTaskRefreshAction says "Refresh"
+// in the language the app shows.
+func SchedTaskRefreshAction() string { return In(i18n.Locale()).SchedTaskRefreshAction() }
+
+// SchedTaskRefreshAction says "Refresh"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRefreshAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskRefreshAction", nil)
+}
+
+// SchedTaskAllProjects says "All projects"
+// in the language the app shows.
+func SchedTaskAllProjects() string { return In(i18n.Locale()).SchedTaskAllProjects() }
+
+// SchedTaskAllProjects says "All projects"
+// in the language of msgs.
+func (msgs Messages) SchedTaskAllProjects() string {
+	return Catalog.Format(msgs.locale, "schedTaskAllProjects", nil)
+}
+
+// SchedTaskEmptyTitle says "No scheduled tasks"
+// in the language the app shows.
+func SchedTaskEmptyTitle() string { return In(i18n.Locale()).SchedTaskEmptyTitle() }
+
+// SchedTaskEmptyTitle says "No scheduled tasks"
+// in the language of msgs.
+func (msgs Messages) SchedTaskEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskEmptyTitle", nil)
+}
+
+// SchedTaskEmptyHint says "Create a task to run prompts automatically on a fixed time, recurring interval, one-time schedule, or webhook."
+// in the language the app shows.
+func SchedTaskEmptyHint() string { return In(i18n.Locale()).SchedTaskEmptyHint() }
+
+// SchedTaskEmptyHint says "Create a task to run prompts automatically on a fixed time, recurring interval, one-time schedule, or webhook."
+// in the language of msgs.
+func (msgs Messages) SchedTaskEmptyHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskEmptyHint", nil)
+}
+
+// SchedTaskNoMatchesTitle says "No matching tasks"
+// in the language the app shows.
+func SchedTaskNoMatchesTitle() string { return In(i18n.Locale()).SchedTaskNoMatchesTitle() }
+
+// SchedTaskNoMatchesTitle says "No matching tasks"
+// in the language of msgs.
+func (msgs Messages) SchedTaskNoMatchesTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskNoMatchesTitle", nil)
+}
+
+// SchedTaskNoMatchesHint says "No scheduled tasks match the current project filter."
+// in the language the app shows.
+func SchedTaskNoMatchesHint() string { return In(i18n.Locale()).SchedTaskNoMatchesHint() }
+
+// SchedTaskNoMatchesHint says "No scheduled tasks match the current project filter."
+// in the language of msgs.
+func (msgs Messages) SchedTaskNoMatchesHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskNoMatchesHint", nil)
+}
+
+// SchedTaskServerLocal says "This Mac"
+// in the language the app shows.
+func SchedTaskServerLocal() string { return In(i18n.Locale()).SchedTaskServerLocal() }
+
+// SchedTaskServerLocal says "This Mac"
+// in the language of msgs.
+func (msgs Messages) SchedTaskServerLocal() string {
+	return Catalog.Format(msgs.locale, "schedTaskServerLocal", nil)
+}
+
+// SchedTaskStatusPaused says "Paused"
+// in the language the app shows.
+func SchedTaskStatusPaused() string { return In(i18n.Locale()).SchedTaskStatusPaused() }
+
+// SchedTaskStatusPaused says "Paused"
+// in the language of msgs.
+func (msgs Messages) SchedTaskStatusPaused() string {
+	return Catalog.Format(msgs.locale, "schedTaskStatusPaused", nil)
+}
+
+// SchedTaskStatusListening says "Listening"
+// in the language the app shows.
+func SchedTaskStatusListening() string { return In(i18n.Locale()).SchedTaskStatusListening() }
+
+// SchedTaskStatusListening says "Listening"
+// in the language of msgs.
+func (msgs Messages) SchedTaskStatusListening() string {
+	return Catalog.Format(msgs.locale, "schedTaskStatusListening", nil)
+}
+
+// SchedTaskStatusNotScheduled says "Not scheduled"
+// in the language the app shows.
+func SchedTaskStatusNotScheduled() string { return In(i18n.Locale()).SchedTaskStatusNotScheduled() }
+
+// SchedTaskStatusNotScheduled says "Not scheduled"
+// in the language of msgs.
+func (msgs Messages) SchedTaskStatusNotScheduled() string {
+	return Catalog.Format(msgs.locale, "schedTaskStatusNotScheduled", nil)
+}
+
+// SchedTaskNextRunFmt says "Next run {when}"
+// in the language the app shows.
+func SchedTaskNextRunFmt(when string) string { return In(i18n.Locale()).SchedTaskNextRunFmt(when) }
+
+// SchedTaskNextRunFmt says "Next run {when}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskNextRunFmt(when string) string {
+	return Catalog.Format(msgs.locale, "schedTaskNextRunFmt", map[string]any{"when": when})
+}
+
+// SchedTaskRunStatusRunning says "Running"
+// in the language the app shows.
+func SchedTaskRunStatusRunning() string { return In(i18n.Locale()).SchedTaskRunStatusRunning() }
+
+// SchedTaskRunStatusRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRunStatusRunning() string {
+	return Catalog.Format(msgs.locale, "schedTaskRunStatusRunning", nil)
+}
+
+// SchedTaskRunStatusSucceeded says "Succeeded"
+// in the language the app shows.
+func SchedTaskRunStatusSucceeded() string { return In(i18n.Locale()).SchedTaskRunStatusSucceeded() }
+
+// SchedTaskRunStatusSucceeded says "Succeeded"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRunStatusSucceeded() string {
+	return Catalog.Format(msgs.locale, "schedTaskRunStatusSucceeded", nil)
+}
+
+// SchedTaskRunStatusFailed says "Failed"
+// in the language the app shows.
+func SchedTaskRunStatusFailed() string { return In(i18n.Locale()).SchedTaskRunStatusFailed() }
+
+// SchedTaskRunStatusFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRunStatusFailed() string {
+	return Catalog.Format(msgs.locale, "schedTaskRunStatusFailed", nil)
+}
+
+// SchedTaskOpenThread says "Open thread"
+// in the language the app shows.
+func SchedTaskOpenThread() string { return In(i18n.Locale()).SchedTaskOpenThread() }
+
+// SchedTaskOpenThread says "Open thread"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOpenThread() string {
+	return Catalog.Format(msgs.locale, "schedTaskOpenThread", nil)
+}
+
+// SchedTaskEnableLabelFmt says "Enable {title}"
+// in the language the app shows.
+func SchedTaskEnableLabelFmt(title string) string {
+	return In(i18n.Locale()).SchedTaskEnableLabelFmt(title)
+}
+
+// SchedTaskEnableLabelFmt says "Enable {title}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskEnableLabelFmt(title string) string {
+	return Catalog.Format(msgs.locale, "schedTaskEnableLabelFmt", map[string]any{"title": title})
+}
+
+// SchedTaskEditAction says "Edit"
+// in the language the app shows.
+func SchedTaskEditAction() string { return In(i18n.Locale()).SchedTaskEditAction() }
+
+// SchedTaskEditAction says "Edit"
+// in the language of msgs.
+func (msgs Messages) SchedTaskEditAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskEditAction", nil)
+}
+
+// SchedTaskRunNowAction says "Run now"
+// in the language the app shows.
+func SchedTaskRunNowAction() string { return In(i18n.Locale()).SchedTaskRunNowAction() }
+
+// SchedTaskRunNowAction says "Run now"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRunNowAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskRunNowAction", nil)
+}
+
+// SchedTaskDeliveriesAction says "Deliveries"
+// in the language the app shows.
+func SchedTaskDeliveriesAction() string { return In(i18n.Locale()).SchedTaskDeliveriesAction() }
+
+// SchedTaskDeliveriesAction says "Deliveries"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveriesAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveriesAction", nil)
+}
+
+// SchedTaskDeleteAction says "Delete"
+// in the language the app shows.
+func SchedTaskDeleteAction() string { return In(i18n.Locale()).SchedTaskDeleteAction() }
+
+// SchedTaskDeleteAction says "Delete"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeleteAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeleteAction", nil)
+}
+
+// SchedTaskLabelOnWebhook says "On webhook"
+// in the language the app shows.
+func SchedTaskLabelOnWebhook() string { return In(i18n.Locale()).SchedTaskLabelOnWebhook() }
+
+// SchedTaskLabelOnWebhook says "On webhook"
+// in the language of msgs.
+func (msgs Messages) SchedTaskLabelOnWebhook() string {
+	return Catalog.Format(msgs.locale, "schedTaskLabelOnWebhook", nil)
+}
+
+// SchedTaskLabelOnceFmt says "Once, {time}"
+// in the language the app shows.
+func SchedTaskLabelOnceFmt(time_ string) string {
+	return In(i18n.Locale()).SchedTaskLabelOnceFmt(time_)
+}
+
+// SchedTaskLabelOnceFmt says "Once, {time}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskLabelOnceFmt(time_ string) string {
+	return Catalog.Format(msgs.locale, "schedTaskLabelOnceFmt", map[string]any{"time": time_})
+}
+
+// SchedTaskLabelEveryMinFmt says "Every {minutes} min"
+// in the language the app shows.
+func SchedTaskLabelEveryMinFmt(minutes string) string {
+	return In(i18n.Locale()).SchedTaskLabelEveryMinFmt(minutes)
+}
+
+// SchedTaskLabelEveryMinFmt says "Every {minutes} min"
+// in the language of msgs.
+func (msgs Messages) SchedTaskLabelEveryMinFmt(minutes string) string {
+	return Catalog.Format(msgs.locale, "schedTaskLabelEveryMinFmt", map[string]any{"minutes": minutes})
+}
+
+// SchedTaskLabelDailyAtFmt says "Daily at {time}"
+// in the language the app shows.
+func SchedTaskLabelDailyAtFmt(time_ string) string {
+	return In(i18n.Locale()).SchedTaskLabelDailyAtFmt(time_)
+}
+
+// SchedTaskLabelDailyAtFmt says "Daily at {time}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskLabelDailyAtFmt(time_ string) string {
+	return Catalog.Format(msgs.locale, "schedTaskLabelDailyAtFmt", map[string]any{"time": time_})
+}
+
+// SchedTaskLabelWeekdaysAtFmt says "Weekdays at {time}"
+// in the language the app shows.
+func SchedTaskLabelWeekdaysAtFmt(time_ string) string {
+	return In(i18n.Locale()).SchedTaskLabelWeekdaysAtFmt(time_)
+}
+
+// SchedTaskLabelWeekdaysAtFmt says "Weekdays at {time}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskLabelWeekdaysAtFmt(time_ string) string {
+	return Catalog.Format(msgs.locale, "schedTaskLabelWeekdaysAtFmt", map[string]any{"time": time_})
+}
+
+// SchedTaskLabelDaysAtFmt says "{days} at {time}"
+// in the language the app shows.
+func SchedTaskLabelDaysAtFmt(days string, time_ string) string {
+	return In(i18n.Locale()).SchedTaskLabelDaysAtFmt(days, time_)
+}
+
+// SchedTaskLabelDaysAtFmt says "{days} at {time}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskLabelDaysAtFmt(days string, time_ string) string {
+	return Catalog.Format(msgs.locale, "schedTaskLabelDaysAtFmt", map[string]any{"days": days, "time": time_})
+}
+
+// SchedTaskWeekdayMo says "Mo"
+// in the language the app shows.
+func SchedTaskWeekdayMo() string { return In(i18n.Locale()).SchedTaskWeekdayMo() }
+
+// SchedTaskWeekdayMo says "Mo"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWeekdayMo() string {
+	return Catalog.Format(msgs.locale, "schedTaskWeekdayMo", nil)
+}
+
+// SchedTaskWeekdayTu says "Tu"
+// in the language the app shows.
+func SchedTaskWeekdayTu() string { return In(i18n.Locale()).SchedTaskWeekdayTu() }
+
+// SchedTaskWeekdayTu says "Tu"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWeekdayTu() string {
+	return Catalog.Format(msgs.locale, "schedTaskWeekdayTu", nil)
+}
+
+// SchedTaskWeekdayWe says "We"
+// in the language the app shows.
+func SchedTaskWeekdayWe() string { return In(i18n.Locale()).SchedTaskWeekdayWe() }
+
+// SchedTaskWeekdayWe says "We"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWeekdayWe() string {
+	return Catalog.Format(msgs.locale, "schedTaskWeekdayWe", nil)
+}
+
+// SchedTaskWeekdayTh says "Th"
+// in the language the app shows.
+func SchedTaskWeekdayTh() string { return In(i18n.Locale()).SchedTaskWeekdayTh() }
+
+// SchedTaskWeekdayTh says "Th"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWeekdayTh() string {
+	return Catalog.Format(msgs.locale, "schedTaskWeekdayTh", nil)
+}
+
+// SchedTaskWeekdayFr says "Fr"
+// in the language the app shows.
+func SchedTaskWeekdayFr() string { return In(i18n.Locale()).SchedTaskWeekdayFr() }
+
+// SchedTaskWeekdayFr says "Fr"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWeekdayFr() string {
+	return Catalog.Format(msgs.locale, "schedTaskWeekdayFr", nil)
+}
+
+// SchedTaskWeekdaySa says "Sa"
+// in the language the app shows.
+func SchedTaskWeekdaySa() string { return In(i18n.Locale()).SchedTaskWeekdaySa() }
+
+// SchedTaskWeekdaySa says "Sa"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWeekdaySa() string {
+	return Catalog.Format(msgs.locale, "schedTaskWeekdaySa", nil)
+}
+
+// SchedTaskWeekdaySu says "Su"
+// in the language the app shows.
+func SchedTaskWeekdaySu() string { return In(i18n.Locale()).SchedTaskWeekdaySu() }
+
+// SchedTaskWeekdaySu says "Su"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWeekdaySu() string {
+	return Catalog.Format(msgs.locale, "schedTaskWeekdaySu", nil)
+}
+
+// SchedTaskEditorNewTitle says "New task"
+// in the language the app shows.
+func SchedTaskEditorNewTitle() string { return In(i18n.Locale()).SchedTaskEditorNewTitle() }
+
+// SchedTaskEditorNewTitle says "New task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskEditorNewTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskEditorNewTitle", nil)
+}
+
+// SchedTaskEditorEditTitle says "Edit task"
+// in the language the app shows.
+func SchedTaskEditorEditTitle() string { return In(i18n.Locale()).SchedTaskEditorEditTitle() }
+
+// SchedTaskEditorEditTitle says "Edit task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskEditorEditTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskEditorEditTitle", nil)
+}
+
+// SchedTaskEditorDesc says "Run a prompt automatically on an interval, at a fixed time, once at a set date, or when a webhook is called."
+// in the language the app shows.
+func SchedTaskEditorDesc() string { return In(i18n.Locale()).SchedTaskEditorDesc() }
+
+// SchedTaskEditorDesc says "Run a prompt automatically on an interval, at a fixed time, once at a set date, or when a webhook is called."
+// in the language of msgs.
+func (msgs Messages) SchedTaskEditorDesc() string {
+	return Catalog.Format(msgs.locale, "schedTaskEditorDesc", nil)
+}
+
+// SchedTaskFieldServer says "Runs on"
+// in the language the app shows.
+func SchedTaskFieldServer() string { return In(i18n.Locale()).SchedTaskFieldServer() }
+
+// SchedTaskFieldServer says "Runs on"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldServer() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldServer", nil)
+}
+
+// SchedTaskFieldName says "Name"
+// in the language the app shows.
+func SchedTaskFieldName() string { return In(i18n.Locale()).SchedTaskFieldName() }
+
+// SchedTaskFieldName says "Name"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldName() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldName", nil)
+}
+
+// SchedTaskFieldNamePlaceholder says "e.g. Check for Sentry issues"
+// in the language the app shows.
+func SchedTaskFieldNamePlaceholder() string { return In(i18n.Locale()).SchedTaskFieldNamePlaceholder() }
+
+// SchedTaskFieldNamePlaceholder says "e.g. Check for Sentry issues"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldNamePlaceholder", nil)
+}
+
+// SchedTaskFieldDestination says "Destination"
+// in the language the app shows.
+func SchedTaskFieldDestination() string { return In(i18n.Locale()).SchedTaskFieldDestination() }
+
+// SchedTaskFieldDestination says "Destination"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldDestination() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldDestination", nil)
+}
+
+// SchedTaskThreadModeNew says "New thread each run"
+// in the language the app shows.
+func SchedTaskThreadModeNew() string { return In(i18n.Locale()).SchedTaskThreadModeNew() }
+
+// SchedTaskThreadModeNew says "New thread each run"
+// in the language of msgs.
+func (msgs Messages) SchedTaskThreadModeNew() string {
+	return Catalog.Format(msgs.locale, "schedTaskThreadModeNew", nil)
+}
+
+// SchedTaskThreadModeContinue says "One thread, continuing the conversation"
+// in the language the app shows.
+func SchedTaskThreadModeContinue() string { return In(i18n.Locale()).SchedTaskThreadModeContinue() }
+
+// SchedTaskThreadModeContinue says "One thread, continuing the conversation"
+// in the language of msgs.
+func (msgs Messages) SchedTaskThreadModeContinue() string {
+	return Catalog.Format(msgs.locale, "schedTaskThreadModeContinue", nil)
+}
+
+// SchedTaskThreadModeFresh says "One thread, fresh session each run"
+// in the language the app shows.
+func SchedTaskThreadModeFresh() string { return In(i18n.Locale()).SchedTaskThreadModeFresh() }
+
+// SchedTaskThreadModeFresh says "One thread, fresh session each run"
+// in the language of msgs.
+func (msgs Messages) SchedTaskThreadModeFresh() string {
+	return Catalog.Format(msgs.locale, "schedTaskThreadModeFresh", nil)
+}
+
+// SchedTaskFieldThread says "Destination thread"
+// in the language the app shows.
+func SchedTaskFieldThread() string { return In(i18n.Locale()).SchedTaskFieldThread() }
+
+// SchedTaskFieldThread says "Destination thread"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldThread() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldThread", nil)
+}
+
+// SchedTaskThreadCreateOnFirstRun says "Create on first run"
+// in the language the app shows.
+func SchedTaskThreadCreateOnFirstRun() string {
+	return In(i18n.Locale()).SchedTaskThreadCreateOnFirstRun()
+}
+
+// SchedTaskThreadCreateOnFirstRun says "Create on first run"
+// in the language of msgs.
+func (msgs Messages) SchedTaskThreadCreateOnFirstRun() string {
+	return Catalog.Format(msgs.locale, "schedTaskThreadCreateOnFirstRun", nil)
+}
+
+// SchedTaskFieldProject says "Project"
+// in the language the app shows.
+func SchedTaskFieldProject() string { return In(i18n.Locale()).SchedTaskFieldProject() }
+
+// SchedTaskFieldProject says "Project"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldProject() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldProject", nil)
+}
+
+// SchedTaskFieldWorkspace says "Workspace"
+// in the language the app shows.
+func SchedTaskFieldWorkspace() string { return In(i18n.Locale()).SchedTaskFieldWorkspace() }
+
+// SchedTaskFieldWorkspace says "Workspace"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldWorkspace() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldWorkspace", nil)
+}
+
+// SchedTaskWorkspaceWorktree says "Create a new worktree"
+// in the language the app shows.
+func SchedTaskWorkspaceWorktree() string { return In(i18n.Locale()).SchedTaskWorkspaceWorktree() }
+
+// SchedTaskWorkspaceWorktree says "Create a new worktree"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWorkspaceWorktree() string {
+	return Catalog.Format(msgs.locale, "schedTaskWorkspaceWorktree", nil)
+}
+
+// SchedTaskWorkspaceRoot says "Use the project checkout"
+// in the language the app shows.
+func SchedTaskWorkspaceRoot() string { return In(i18n.Locale()).SchedTaskWorkspaceRoot() }
+
+// SchedTaskWorkspaceRoot says "Use the project checkout"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWorkspaceRoot() string {
+	return Catalog.Format(msgs.locale, "schedTaskWorkspaceRoot", nil)
+}
+
+// SchedTaskWorkspaceExisting says "Use a specific checkout"
+// in the language the app shows.
+func SchedTaskWorkspaceExisting() string { return In(i18n.Locale()).SchedTaskWorkspaceExisting() }
+
+// SchedTaskWorkspaceExisting says "Use a specific checkout"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWorkspaceExisting() string {
+	return Catalog.Format(msgs.locale, "schedTaskWorkspaceExisting", nil)
+}
+
+// SchedTaskFieldBaseBranch says "Base branch"
+// in the language the app shows.
+func SchedTaskFieldBaseBranch() string { return In(i18n.Locale()).SchedTaskFieldBaseBranch() }
+
+// SchedTaskFieldBaseBranch says "Base branch"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldBaseBranch() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldBaseBranch", nil)
+}
+
+// SchedTaskFieldBaseBranchPlaceholder says "Automatic (default branch)"
+// in the language the app shows.
+func SchedTaskFieldBaseBranchPlaceholder() string {
+	return In(i18n.Locale()).SchedTaskFieldBaseBranchPlaceholder()
+}
+
+// SchedTaskFieldBaseBranchPlaceholder says "Automatic (default branch)"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldBaseBranchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldBaseBranchPlaceholder", nil)
+}
+
+// SchedTaskFieldStartFromOrigin says "Start from origin"
+// in the language the app shows.
+func SchedTaskFieldStartFromOrigin() string { return In(i18n.Locale()).SchedTaskFieldStartFromOrigin() }
+
+// SchedTaskFieldStartFromOrigin says "Start from origin"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldStartFromOrigin() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldStartFromOrigin", nil)
+}
+
+// SchedTaskFieldCheckoutPath says "Checkout path"
+// in the language the app shows.
+func SchedTaskFieldCheckoutPath() string { return In(i18n.Locale()).SchedTaskFieldCheckoutPath() }
+
+// SchedTaskFieldCheckoutPath says "Checkout path"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldCheckoutPath() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldCheckoutPath", nil)
+}
+
+// SchedTaskFieldCheckoutPathPlaceholder says "/path/to/checkout"
+// in the language the app shows.
+func SchedTaskFieldCheckoutPathPlaceholder() string {
+	return In(i18n.Locale()).SchedTaskFieldCheckoutPathPlaceholder()
+}
+
+// SchedTaskFieldCheckoutPathPlaceholder says "/path/to/checkout"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldCheckoutPathPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldCheckoutPathPlaceholder", nil)
+}
+
+// SchedTaskFieldPrompt says "Prompt"
+// in the language the app shows.
+func SchedTaskFieldPrompt() string { return In(i18n.Locale()).SchedTaskFieldPrompt() }
+
+// SchedTaskFieldPrompt says "Prompt"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldPrompt() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldPrompt", nil)
+}
+
+// SchedTaskFieldPromptPlaceholder says "What should the agent do each time this runs?"
+// in the language the app shows.
+func SchedTaskFieldPromptPlaceholder() string {
+	return In(i18n.Locale()).SchedTaskFieldPromptPlaceholder()
+}
+
+// SchedTaskFieldPromptPlaceholder says "What should the agent do each time this runs?"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldPromptPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldPromptPlaceholder", nil)
+}
+
+// SchedTaskFieldEngine says "Engine"
+// in the language the app shows.
+func SchedTaskFieldEngine() string { return In(i18n.Locale()).SchedTaskFieldEngine() }
+
+// SchedTaskFieldEngine says "Engine"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldEngine() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldEngine", nil)
+}
+
+// SchedTaskFieldModel says "Model"
+// in the language the app shows.
+func SchedTaskFieldModel() string { return In(i18n.Locale()).SchedTaskFieldModel() }
+
+// SchedTaskFieldModel says "Model"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldModel() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldModel", nil)
+}
+
+// SchedTaskFieldRuntimeMode says "Permissions"
+// in the language the app shows.
+func SchedTaskFieldRuntimeMode() string { return In(i18n.Locale()).SchedTaskFieldRuntimeMode() }
+
+// SchedTaskFieldRuntimeMode says "Permissions"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldRuntimeMode() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldRuntimeMode", nil)
+}
+
+// SchedTaskRuntimeFullAccess says "Full access"
+// in the language the app shows.
+func SchedTaskRuntimeFullAccess() string { return In(i18n.Locale()).SchedTaskRuntimeFullAccess() }
+
+// SchedTaskRuntimeFullAccess says "Full access"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRuntimeFullAccess() string {
+	return Catalog.Format(msgs.locale, "schedTaskRuntimeFullAccess", nil)
+}
+
+// SchedTaskRuntimeWorkspaceWrite says "Workspace write"
+// in the language the app shows.
+func SchedTaskRuntimeWorkspaceWrite() string {
+	return In(i18n.Locale()).SchedTaskRuntimeWorkspaceWrite()
+}
+
+// SchedTaskRuntimeWorkspaceWrite says "Workspace write"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRuntimeWorkspaceWrite() string {
+	return Catalog.Format(msgs.locale, "schedTaskRuntimeWorkspaceWrite", nil)
+}
+
+// SchedTaskRuntimeReadOnly says "Read only"
+// in the language the app shows.
+func SchedTaskRuntimeReadOnly() string { return In(i18n.Locale()).SchedTaskRuntimeReadOnly() }
+
+// SchedTaskRuntimeReadOnly says "Read only"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRuntimeReadOnly() string {
+	return Catalog.Format(msgs.locale, "schedTaskRuntimeReadOnly", nil)
+}
+
+// SchedTaskBoundModelHint says "Bound tasks follow their destination thread's engine and model."
+// in the language the app shows.
+func SchedTaskBoundModelHint() string { return In(i18n.Locale()).SchedTaskBoundModelHint() }
+
+// SchedTaskBoundModelHint says "Bound tasks follow their destination thread's engine and model."
+// in the language of msgs.
+func (msgs Messages) SchedTaskBoundModelHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskBoundModelHint", nil)
+}
+
+// SchedTaskFieldSchedule says "Schedule"
+// in the language the app shows.
+func SchedTaskFieldSchedule() string { return In(i18n.Locale()).SchedTaskFieldSchedule() }
+
+// SchedTaskFieldSchedule says "Schedule"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldSchedule() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldSchedule", nil)
+}
+
+// SchedTaskModeFixed says "At a time"
+// in the language the app shows.
+func SchedTaskModeFixed() string { return In(i18n.Locale()).SchedTaskModeFixed() }
+
+// SchedTaskModeFixed says "At a time"
+// in the language of msgs.
+func (msgs Messages) SchedTaskModeFixed() string {
+	return Catalog.Format(msgs.locale, "schedTaskModeFixed", nil)
+}
+
+// SchedTaskModeOnce says "Once"
+// in the language the app shows.
+func SchedTaskModeOnce() string { return In(i18n.Locale()).SchedTaskModeOnce() }
+
+// SchedTaskModeOnce says "Once"
+// in the language of msgs.
+func (msgs Messages) SchedTaskModeOnce() string {
+	return Catalog.Format(msgs.locale, "schedTaskModeOnce", nil)
+}
+
+// SchedTaskModeInterval says "Every interval"
+// in the language the app shows.
+func SchedTaskModeInterval() string { return In(i18n.Locale()).SchedTaskModeInterval() }
+
+// SchedTaskModeInterval says "Every interval"
+// in the language of msgs.
+func (msgs Messages) SchedTaskModeInterval() string {
+	return Catalog.Format(msgs.locale, "schedTaskModeInterval", nil)
+}
+
+// SchedTaskModeWebhook says "On webhook"
+// in the language the app shows.
+func SchedTaskModeWebhook() string { return In(i18n.Locale()).SchedTaskModeWebhook() }
+
+// SchedTaskModeWebhook says "On webhook"
+// in the language of msgs.
+func (msgs Messages) SchedTaskModeWebhook() string {
+	return Catalog.Format(msgs.locale, "schedTaskModeWebhook", nil)
+}
+
+// SchedTaskFieldRunAt says "Run at"
+// in the language the app shows.
+func SchedTaskFieldRunAt() string { return In(i18n.Locale()).SchedTaskFieldRunAt() }
+
+// SchedTaskFieldRunAt says "Run at"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldRunAt() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldRunAt", nil)
+}
+
+// SchedTaskFieldDays says "Days to run"
+// in the language the app shows.
+func SchedTaskFieldDays() string { return In(i18n.Locale()).SchedTaskFieldDays() }
+
+// SchedTaskFieldDays says "Days to run"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldDays() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldDays", nil)
+}
+
+// SchedTaskFieldRunOn says "Run on"
+// in the language the app shows.
+func SchedTaskFieldRunOn() string { return In(i18n.Locale()).SchedTaskFieldRunOn() }
+
+// SchedTaskFieldRunOn says "Run on"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldRunOn() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldRunOn", nil)
+}
+
+// SchedTaskFieldRunOnPlaceholder says "YYYY-MM-DD HH:MM"
+// in the language the app shows.
+func SchedTaskFieldRunOnPlaceholder() string {
+	return In(i18n.Locale()).SchedTaskFieldRunOnPlaceholder()
+}
+
+// SchedTaskFieldRunOnPlaceholder says "YYYY-MM-DD HH:MM"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldRunOnPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldRunOnPlaceholder", nil)
+}
+
+// SchedTaskFieldRunEvery says "Run every"
+// in the language the app shows.
+func SchedTaskFieldRunEvery() string { return In(i18n.Locale()).SchedTaskFieldRunEvery() }
+
+// SchedTaskFieldRunEvery says "Run every"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldRunEvery() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldRunEvery", nil)
+}
+
+// SchedTaskMinutesUnit says "minutes"
+// in the language the app shows.
+func SchedTaskMinutesUnit() string { return In(i18n.Locale()).SchedTaskMinutesUnit() }
+
+// SchedTaskMinutesUnit says "minutes"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMinutesUnit() string {
+	return Catalog.Format(msgs.locale, "schedTaskMinutesUnit", nil)
+}
+
+// SchedTaskFieldEnabled says "Enabled"
+// in the language the app shows.
+func SchedTaskFieldEnabled() string { return In(i18n.Locale()).SchedTaskFieldEnabled() }
+
+// SchedTaskFieldEnabled says "Enabled"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldEnabled() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldEnabled", nil)
+}
+
+// SchedTaskFieldEnabledDesc says "Disabled tasks stay saved but do not run."
+// in the language the app shows.
+func SchedTaskFieldEnabledDesc() string { return In(i18n.Locale()).SchedTaskFieldEnabledDesc() }
+
+// SchedTaskFieldEnabledDesc says "Disabled tasks stay saved but do not run."
+// in the language of msgs.
+func (msgs Messages) SchedTaskFieldEnabledDesc() string {
+	return Catalog.Format(msgs.locale, "schedTaskFieldEnabledDesc", nil)
+}
+
+// SchedTaskSaveAction says "Save task"
+// in the language the app shows.
+func SchedTaskSaveAction() string { return In(i18n.Locale()).SchedTaskSaveAction() }
+
+// SchedTaskSaveAction says "Save task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskSaveAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskSaveAction", nil)
+}
+
+// SchedTaskCreateAction says "Create task"
+// in the language the app shows.
+func SchedTaskCreateAction() string { return In(i18n.Locale()).SchedTaskCreateAction() }
+
+// SchedTaskCreateAction says "Create task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskCreateAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskCreateAction", nil)
+}
+
+// SchedTaskCancelAction says "Cancel"
+// in the language the app shows.
+func SchedTaskCancelAction() string { return In(i18n.Locale()).SchedTaskCancelAction() }
+
+// SchedTaskCancelAction says "Cancel"
+// in the language of msgs.
+func (msgs Messages) SchedTaskCancelAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskCancelAction", nil)
+}
+
+// SchedTaskSavingAction says "Saving…"
+// in the language the app shows.
+func SchedTaskSavingAction() string { return In(i18n.Locale()).SchedTaskSavingAction() }
+
+// SchedTaskSavingAction says "Saving…"
+// in the language of msgs.
+func (msgs Messages) SchedTaskSavingAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskSavingAction", nil)
+}
+
+// SchedTaskWebhookURL says "Webhook URL"
+// in the language the app shows.
+func SchedTaskWebhookURL() string { return In(i18n.Locale()).SchedTaskWebhookURL() }
+
+// SchedTaskWebhookURL says "Webhook URL"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookURL() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookURL", nil)
+}
+
+// SchedTaskWebhookURLAfterSave says "The URL appears after you save."
+// in the language the app shows.
+func SchedTaskWebhookURLAfterSave() string { return In(i18n.Locale()).SchedTaskWebhookURLAfterSave() }
+
+// SchedTaskWebhookURLAfterSave says "The URL appears after you save."
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookURLAfterSave() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookURLAfterSave", nil)
+}
+
+// SchedTaskWebhookPlaceholderHint says "Each request runs the prompt. Use '{{body.path}}', '{{headers.name}}', '{{query.name}}', '{{body}}' or '{{request}}' …"
+// in the language the app shows.
+func SchedTaskWebhookPlaceholderHint() string {
+	return In(i18n.Locale()).SchedTaskWebhookPlaceholderHint()
+}
+
+// SchedTaskWebhookPlaceholderHint says "Each request runs the prompt. Use '{{body.path}}', '{{headers.name}}', '{{query.name}}', '{{body}}' or '{{request}}' …"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookPlaceholderHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookPlaceholderHint", nil)
+}
+
+// SchedTaskWebhookCopyAction says "Copy"
+// in the language the app shows.
+func SchedTaskWebhookCopyAction() string { return In(i18n.Locale()).SchedTaskWebhookCopyAction() }
+
+// SchedTaskWebhookCopyAction says "Copy"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookCopyAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookCopyAction", nil)
+}
+
+// SchedTaskWebhookCopiedAction says "Copied"
+// in the language the app shows.
+func SchedTaskWebhookCopiedAction() string { return In(i18n.Locale()).SchedTaskWebhookCopiedAction() }
+
+// SchedTaskWebhookCopiedAction says "Copied"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookCopiedAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookCopiedAction", nil)
+}
+
+// SchedTaskWebhookRotateAction says "Rotate"
+// in the language the app shows.
+func SchedTaskWebhookRotateAction() string { return In(i18n.Locale()).SchedTaskWebhookRotateAction() }
+
+// SchedTaskWebhookRotateAction says "Rotate"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookRotateAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookRotateAction", nil)
+}
+
+// SchedTaskWebhookMaxAge says "Skip requests older than (minutes, optional)"
+// in the language the app shows.
+func SchedTaskWebhookMaxAge() string { return In(i18n.Locale()).SchedTaskWebhookMaxAge() }
+
+// SchedTaskWebhookMaxAge says "Skip requests older than (minutes, optional)"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookMaxAge() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookMaxAge", nil)
+}
+
+// SchedTaskWebhookMaxAgePlaceholder says "Run every request"
+// in the language the app shows.
+func SchedTaskWebhookMaxAgePlaceholder() string {
+	return In(i18n.Locale()).SchedTaskWebhookMaxAgePlaceholder()
+}
+
+// SchedTaskWebhookMaxAgePlaceholder says "Run every request"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookMaxAgePlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookMaxAgePlaceholder", nil)
+}
+
+// SchedTaskWebhookFilters says "Filters"
+// in the language the app shows.
+func SchedTaskWebhookFilters() string { return In(i18n.Locale()).SchedTaskWebhookFilters() }
+
+// SchedTaskWebhookFilters says "Filters"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilters() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilters", nil)
+}
+
+// SchedTaskWebhookFiltersHint says "Run only when every filter matches. Separate 'in' values with commas."
+// in the language the app shows.
+func SchedTaskWebhookFiltersHint() string { return In(i18n.Locale()).SchedTaskWebhookFiltersHint() }
+
+// SchedTaskWebhookFiltersHint says "Run only when every filter matches. Separate 'in' values with commas."
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFiltersHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFiltersHint", nil)
+}
+
+// SchedTaskWebhookAddFilter says "Add filter"
+// in the language the app shows.
+func SchedTaskWebhookAddFilter() string { return In(i18n.Locale()).SchedTaskWebhookAddFilter() }
+
+// SchedTaskWebhookAddFilter says "Add filter"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookAddFilter() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookAddFilter", nil)
+}
+
+// SchedTaskWebhookRemoveFilter says "Remove"
+// in the language the app shows.
+func SchedTaskWebhookRemoveFilter() string { return In(i18n.Locale()).SchedTaskWebhookRemoveFilter() }
+
+// SchedTaskWebhookRemoveFilter says "Remove"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookRemoveFilter() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookRemoveFilter", nil)
+}
+
+// SchedTaskWebhookFilterPathPlaceholder says "body.action"
+// in the language the app shows.
+func SchedTaskWebhookFilterPathPlaceholder() string {
+	return In(i18n.Locale()).SchedTaskWebhookFilterPathPlaceholder()
+}
+
+// SchedTaskWebhookFilterPathPlaceholder says "body.action"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilterPathPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterPathPlaceholder", nil)
+}
+
+// SchedTaskWebhookFilterValuePlaceholder says "Value"
+// in the language the app shows.
+func SchedTaskWebhookFilterValuePlaceholder() string {
+	return In(i18n.Locale()).SchedTaskWebhookFilterValuePlaceholder()
+}
+
+// SchedTaskWebhookFilterValuePlaceholder says "Value"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilterValuePlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterValuePlaceholder", nil)
+}
+
+// SchedTaskWebhookFilterOpEquals says "equals"
+// in the language the app shows.
+func SchedTaskWebhookFilterOpEquals() string {
+	return In(i18n.Locale()).SchedTaskWebhookFilterOpEquals()
+}
+
+// SchedTaskWebhookFilterOpEquals says "equals"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilterOpEquals() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterOpEquals", nil)
+}
+
+// SchedTaskWebhookFilterOpNotEquals says "does not equal"
+// in the language the app shows.
+func SchedTaskWebhookFilterOpNotEquals() string {
+	return In(i18n.Locale()).SchedTaskWebhookFilterOpNotEquals()
+}
+
+// SchedTaskWebhookFilterOpNotEquals says "does not equal"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilterOpNotEquals() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterOpNotEquals", nil)
+}
+
+// SchedTaskWebhookFilterOpStartsWith says "starts with"
+// in the language the app shows.
+func SchedTaskWebhookFilterOpStartsWith() string {
+	return In(i18n.Locale()).SchedTaskWebhookFilterOpStartsWith()
+}
+
+// SchedTaskWebhookFilterOpStartsWith says "starts with"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilterOpStartsWith() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterOpStartsWith", nil)
+}
+
+// SchedTaskWebhookFilterOpIn says "is one of"
+// in the language the app shows.
+func SchedTaskWebhookFilterOpIn() string { return In(i18n.Locale()).SchedTaskWebhookFilterOpIn() }
+
+// SchedTaskWebhookFilterOpIn says "is one of"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilterOpIn() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterOpIn", nil)
+}
+
+// SchedTaskWebhookFilterOpExists says "exists"
+// in the language the app shows.
+func SchedTaskWebhookFilterOpExists() string {
+	return In(i18n.Locale()).SchedTaskWebhookFilterOpExists()
+}
+
+// SchedTaskWebhookFilterOpExists says "exists"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookFilterOpExists() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookFilterOpExists", nil)
+}
+
+// SchedTaskWebhookReplayKey says "Duplicate request key (optional)"
+// in the language the app shows.
+func SchedTaskWebhookReplayKey() string { return In(i18n.Locale()).SchedTaskWebhookReplayKey() }
+
+// SchedTaskWebhookReplayKey says "Duplicate request key (optional)"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookReplayKey() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookReplayKey", nil)
+}
+
+// SchedTaskWebhookReplayKeyHint says "Requests with the same key run only once within 7 days."
+// in the language the app shows.
+func SchedTaskWebhookReplayKeyHint() string { return In(i18n.Locale()).SchedTaskWebhookReplayKeyHint() }
+
+// SchedTaskWebhookReplayKeyHint says "Requests with the same key run only once within 7 days."
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookReplayKeyHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookReplayKeyHint", nil)
+}
+
+// SchedTaskWebhookCoalesceKey says "Coalesce key (optional)"
+// in the language the app shows.
+func SchedTaskWebhookCoalesceKey() string { return In(i18n.Locale()).SchedTaskWebhookCoalesceKey() }
+
+// SchedTaskWebhookCoalesceKey says "Coalesce key (optional)"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookCoalesceKey() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookCoalesceKey", nil)
+}
+
+// SchedTaskWebhookCoalesceWindow says "Coalesce window (seconds, 10–3600)"
+// in the language the app shows.
+func SchedTaskWebhookCoalesceWindow() string {
+	return In(i18n.Locale()).SchedTaskWebhookCoalesceWindow()
+}
+
+// SchedTaskWebhookCoalesceWindow says "Coalesce window (seconds, 10–3600)"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookCoalesceWindow() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookCoalesceWindow", nil)
+}
+
+// SchedTaskWebhookCoalesceHint says "Runs the latest payload once when the window from the first delivery closes."
+// in the language the app shows.
+func SchedTaskWebhookCoalesceHint() string { return In(i18n.Locale()).SchedTaskWebhookCoalesceHint() }
+
+// SchedTaskWebhookCoalesceHint says "Runs the latest payload once when the window from the first delivery closes."
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookCoalesceHint() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookCoalesceHint", nil)
+}
+
+// SchedTaskWebhookRequireSig says "Require HMAC-SHA256 signature"
+// in the language the app shows.
+func SchedTaskWebhookRequireSig() string { return In(i18n.Locale()).SchedTaskWebhookRequireSig() }
+
+// SchedTaskWebhookRequireSig says "Require HMAC-SHA256 signature"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookRequireSig() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookRequireSig", nil)
+}
+
+// SchedTaskWebhookRequireSigDesc says "Reject requests without a valid HMAC-SHA256 signature of the raw body."
+// in the language the app shows.
+func SchedTaskWebhookRequireSigDesc() string {
+	return In(i18n.Locale()).SchedTaskWebhookRequireSigDesc()
+}
+
+// SchedTaskWebhookRequireSigDesc says "Reject requests without a valid HMAC-SHA256 signature of the raw body."
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookRequireSigDesc() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookRequireSigDesc", nil)
+}
+
+// SchedTaskWebhookSigHeader says "Header"
+// in the language the app shows.
+func SchedTaskWebhookSigHeader() string { return In(i18n.Locale()).SchedTaskWebhookSigHeader() }
+
+// SchedTaskWebhookSigHeader says "Header"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookSigHeader() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookSigHeader", nil)
+}
+
+// SchedTaskWebhookSigPrefix says "Prefix"
+// in the language the app shows.
+func SchedTaskWebhookSigPrefix() string { return In(i18n.Locale()).SchedTaskWebhookSigPrefix() }
+
+// SchedTaskWebhookSigPrefix says "Prefix"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookSigPrefix() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookSigPrefix", nil)
+}
+
+// SchedTaskWebhookSigEncoding says "Encoding"
+// in the language the app shows.
+func SchedTaskWebhookSigEncoding() string { return In(i18n.Locale()).SchedTaskWebhookSigEncoding() }
+
+// SchedTaskWebhookSigEncoding says "Encoding"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookSigEncoding() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookSigEncoding", nil)
+}
+
+// SchedTaskWebhookSigSecret says "Secret"
+// in the language the app shows.
+func SchedTaskWebhookSigSecret() string { return In(i18n.Locale()).SchedTaskWebhookSigSecret() }
+
+// SchedTaskWebhookSigSecret says "Secret"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookSigSecret() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookSigSecret", nil)
+}
+
+// SchedTaskWebhookSigSecretUnchanged says "Unchanged"
+// in the language the app shows.
+func SchedTaskWebhookSigSecretUnchanged() string {
+	return In(i18n.Locale()).SchedTaskWebhookSigSecretUnchanged()
+}
+
+// SchedTaskWebhookSigSecretUnchanged says "Unchanged"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookSigSecretUnchanged() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookSigSecretUnchanged", nil)
+}
+
+// SchedTaskWebhookSigSecretPlaceholder says "Shared secret"
+// in the language the app shows.
+func SchedTaskWebhookSigSecretPlaceholder() string {
+	return In(i18n.Locale()).SchedTaskWebhookSigSecretPlaceholder()
+}
+
+// SchedTaskWebhookSigSecretPlaceholder says "Shared secret"
+// in the language of msgs.
+func (msgs Messages) SchedTaskWebhookSigSecretPlaceholder() string {
+	return Catalog.Format(msgs.locale, "schedTaskWebhookSigSecretPlaceholder", nil)
+}
+
+// SchedTaskDeleteConfirmTitleFmt says "Delete \"{title}\"?"
+// in the language the app shows.
+func SchedTaskDeleteConfirmTitleFmt(title string) string {
+	return In(i18n.Locale()).SchedTaskDeleteConfirmTitleFmt(title)
+}
+
+// SchedTaskDeleteConfirmTitleFmt says "Delete \"{title}\"?"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeleteConfirmTitleFmt(title string) string {
+	return Catalog.Format(msgs.locale, "schedTaskDeleteConfirmTitleFmt", map[string]any{"title": title})
+}
+
+// SchedTaskDeleteConfirmDesc says "This task and its delivery history will be permanently removed."
+// in the language the app shows.
+func SchedTaskDeleteConfirmDesc() string { return In(i18n.Locale()).SchedTaskDeleteConfirmDesc() }
+
+// SchedTaskDeleteConfirmDesc says "This task and its delivery history will be permanently removed."
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeleteConfirmDesc() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeleteConfirmDesc", nil)
+}
+
+// SchedTaskRotateConfirmTitle says "Rotate this webhook URL?"
+// in the language the app shows.
+func SchedTaskRotateConfirmTitle() string { return In(i18n.Locale()).SchedTaskRotateConfirmTitle() }
+
+// SchedTaskRotateConfirmTitle says "Rotate this webhook URL?"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRotateConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskRotateConfirmTitle", nil)
+}
+
+// SchedTaskRotateConfirmDesc says "The current URL stops working immediately."
+// in the language the app shows.
+func SchedTaskRotateConfirmDesc() string { return In(i18n.Locale()).SchedTaskRotateConfirmDesc() }
+
+// SchedTaskRotateConfirmDesc says "The current URL stops working immediately."
+// in the language of msgs.
+func (msgs Messages) SchedTaskRotateConfirmDesc() string {
+	return Catalog.Format(msgs.locale, "schedTaskRotateConfirmDesc", nil)
+}
+
+// SchedTaskDeliveriesTitleFmt says "Deliveries · {title}"
+// in the language the app shows.
+func SchedTaskDeliveriesTitleFmt(title string) string {
+	return In(i18n.Locale()).SchedTaskDeliveriesTitleFmt(title)
+}
+
+// SchedTaskDeliveriesTitleFmt says "Deliveries · {title}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveriesTitleFmt(title string) string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveriesTitleFmt", map[string]any{"title": title})
+}
+
+// SchedTaskDeliveriesDesc says "Recent requests received by this task's webhook URL."
+// in the language the app shows.
+func SchedTaskDeliveriesDesc() string { return In(i18n.Locale()).SchedTaskDeliveriesDesc() }
+
+// SchedTaskDeliveriesDesc says "Recent requests received by this task's webhook URL."
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveriesDesc() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveriesDesc", nil)
+}
+
+// SchedTaskDeliveriesLoading says "Loading deliveries…"
+// in the language the app shows.
+func SchedTaskDeliveriesLoading() string { return In(i18n.Locale()).SchedTaskDeliveriesLoading() }
+
+// SchedTaskDeliveriesLoading says "Loading deliveries…"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveriesLoading() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveriesLoading", nil)
+}
+
+// SchedTaskDeliveriesEmpty says "No requests yet."
+// in the language the app shows.
+func SchedTaskDeliveriesEmpty() string { return In(i18n.Locale()).SchedTaskDeliveriesEmpty() }
+
+// SchedTaskDeliveriesEmpty says "No requests yet."
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveriesEmpty() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveriesEmpty", nil)
+}
+
+// SchedTaskDeliveryLoading says "Loading delivery…"
+// in the language the app shows.
+func SchedTaskDeliveryLoading() string { return In(i18n.Locale()).SchedTaskDeliveryLoading() }
+
+// SchedTaskDeliveryLoading says "Loading delivery…"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryLoading() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryLoading", nil)
+}
+
+// SchedTaskDeliveryBack says "Back"
+// in the language the app shows.
+func SchedTaskDeliveryBack() string { return In(i18n.Locale()).SchedTaskDeliveryBack() }
+
+// SchedTaskDeliveryBack says "Back"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryBack() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryBack", nil)
+}
+
+// SchedTaskDeliveryDone says "Done"
+// in the language the app shows.
+func SchedTaskDeliveryDone() string { return In(i18n.Locale()).SchedTaskDeliveryDone() }
+
+// SchedTaskDeliveryDone says "Done"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryDone() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryDone", nil)
+}
+
+// SchedTaskDeliverySigVerified says "Signature verified"
+// in the language the app shows.
+func SchedTaskDeliverySigVerified() string { return In(i18n.Locale()).SchedTaskDeliverySigVerified() }
+
+// SchedTaskDeliverySigVerified says "Signature verified"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliverySigVerified() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliverySigVerified", nil)
+}
+
+// SchedTaskDeliveryPromptTitle says "Prompt sent to the agent"
+// in the language the app shows.
+func SchedTaskDeliveryPromptTitle() string { return In(i18n.Locale()).SchedTaskDeliveryPromptTitle() }
+
+// SchedTaskDeliveryPromptTitle says "Prompt sent to the agent"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryPromptTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryPromptTitle", nil)
+}
+
+// SchedTaskDeliveryPendingWindowTitle says "Scheduled run"
+// in the language the app shows.
+func SchedTaskDeliveryPendingWindowTitle() string {
+	return In(i18n.Locale()).SchedTaskDeliveryPendingWindowTitle()
+}
+
+// SchedTaskDeliveryPendingWindowTitle says "Scheduled run"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryPendingWindowTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryPendingWindowTitle", nil)
+}
+
+// SchedTaskDeliveryPendingWindowNote says "Run scheduled when the coalescing window closes; no run started yet."
+// in the language the app shows.
+func SchedTaskDeliveryPendingWindowNote() string {
+	return In(i18n.Locale()).SchedTaskDeliveryPendingWindowNote()
+}
+
+// SchedTaskDeliveryPendingWindowNote says "Run scheduled when the coalescing window closes; no run started yet."
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryPendingWindowNote() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryPendingWindowNote", nil)
+}
+
+// SchedTaskDeliveryNoRunNote says "No run was started for this request."
+// in the language the app shows.
+func SchedTaskDeliveryNoRunNote() string { return In(i18n.Locale()).SchedTaskDeliveryNoRunNote() }
+
+// SchedTaskDeliveryNoRunNote says "No run was started for this request."
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryNoRunNote() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryNoRunNote", nil)
+}
+
+// SchedTaskDeliveryMissingFieldsFmt says "Empty placeholders: {fields}"
+// in the language the app shows.
+func SchedTaskDeliveryMissingFieldsFmt(fields string) string {
+	return In(i18n.Locale()).SchedTaskDeliveryMissingFieldsFmt(fields)
+}
+
+// SchedTaskDeliveryMissingFieldsFmt says "Empty placeholders: {fields}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryMissingFieldsFmt(fields string) string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryMissingFieldsFmt", map[string]any{"fields": fields})
+}
+
+// SchedTaskDeliveryHeadersTitle says "Headers"
+// in the language the app shows.
+func SchedTaskDeliveryHeadersTitle() string { return In(i18n.Locale()).SchedTaskDeliveryHeadersTitle() }
+
+// SchedTaskDeliveryHeadersTitle says "Headers"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryHeadersTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryHeadersTitle", nil)
+}
+
+// SchedTaskDeliveryQueryTitle says "Query"
+// in the language the app shows.
+func SchedTaskDeliveryQueryTitle() string { return In(i18n.Locale()).SchedTaskDeliveryQueryTitle() }
+
+// SchedTaskDeliveryQueryTitle says "Query"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryQueryTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryQueryTitle", nil)
+}
+
+// SchedTaskDeliveryBodyTitle says "Body"
+// in the language the app shows.
+func SchedTaskDeliveryBodyTitle() string { return In(i18n.Locale()).SchedTaskDeliveryBodyTitle() }
+
+// SchedTaskDeliveryBodyTitle says "Body"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryBodyTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryBodyTitle", nil)
+}
+
+// SchedTaskDeliveryBodyTruncatedTitle says "Body (truncated)"
+// in the language the app shows.
+func SchedTaskDeliveryBodyTruncatedTitle() string {
+	return In(i18n.Locale()).SchedTaskDeliveryBodyTruncatedTitle()
+}
+
+// SchedTaskDeliveryBodyTruncatedTitle says "Body (truncated)"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryBodyTruncatedTitle() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryBodyTruncatedTitle", nil)
+}
+
+// SchedTaskDeliveryEmptyBody says "(empty)"
+// in the language the app shows.
+func SchedTaskDeliveryEmptyBody() string { return In(i18n.Locale()).SchedTaskDeliveryEmptyBody() }
+
+// SchedTaskDeliveryEmptyBody says "(empty)"
+// in the language of msgs.
+func (msgs Messages) SchedTaskDeliveryEmptyBody() string {
+	return Catalog.Format(msgs.locale, "schedTaskDeliveryEmptyBody", nil)
+}
+
+// SchedTaskOutcomeAccepted says "Accepted"
+// in the language the app shows.
+func SchedTaskOutcomeAccepted() string { return In(i18n.Locale()).SchedTaskOutcomeAccepted() }
+
+// SchedTaskOutcomeAccepted says "Accepted"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeAccepted() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeAccepted", nil)
+}
+
+// SchedTaskOutcomePendingWindow says "Coalescing"
+// in the language the app shows.
+func SchedTaskOutcomePendingWindow() string { return In(i18n.Locale()).SchedTaskOutcomePendingWindow() }
+
+// SchedTaskOutcomePendingWindow says "Coalescing"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomePendingWindow() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomePendingWindow", nil)
+}
+
+// SchedTaskOutcomeDispatchFailed says "Failed"
+// in the language the app shows.
+func SchedTaskOutcomeDispatchFailed() string {
+	return In(i18n.Locale()).SchedTaskOutcomeDispatchFailed()
+}
+
+// SchedTaskOutcomeDispatchFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeDispatchFailed() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeDispatchFailed", nil)
+}
+
+// SchedTaskOutcomeDuplicate says "Duplicate"
+// in the language the app shows.
+func SchedTaskOutcomeDuplicate() string { return In(i18n.Locale()).SchedTaskOutcomeDuplicate() }
+
+// SchedTaskOutcomeDuplicate says "Duplicate"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeDuplicate() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeDuplicate", nil)
+}
+
+// SchedTaskOutcomeCoalesced says "Coalesced"
+// in the language the app shows.
+func SchedTaskOutcomeCoalesced() string { return In(i18n.Locale()).SchedTaskOutcomeCoalesced() }
+
+// SchedTaskOutcomeCoalesced says "Coalesced"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeCoalesced() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeCoalesced", nil)
+}
+
+// SchedTaskOutcomeRejectedSig says "Invalid signature"
+// in the language the app shows.
+func SchedTaskOutcomeRejectedSig() string { return In(i18n.Locale()).SchedTaskOutcomeRejectedSig() }
+
+// SchedTaskOutcomeRejectedSig says "Invalid signature"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeRejectedSig() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeRejectedSig", nil)
+}
+
+// SchedTaskOutcomeDisabled says "Paused"
+// in the language the app shows.
+func SchedTaskOutcomeDisabled() string { return In(i18n.Locale()).SchedTaskOutcomeDisabled() }
+
+// SchedTaskOutcomeDisabled says "Paused"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeDisabled() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeDisabled", nil)
+}
+
+// SchedTaskOutcomeRateLimited says "Rate limited"
+// in the language the app shows.
+func SchedTaskOutcomeRateLimited() string { return In(i18n.Locale()).SchedTaskOutcomeRateLimited() }
+
+// SchedTaskOutcomeRateLimited says "Rate limited"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeRateLimited() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeRateLimited", nil)
+}
+
+// SchedTaskOutcomeExpired says "Expired"
+// in the language the app shows.
+func SchedTaskOutcomeExpired() string { return In(i18n.Locale()).SchedTaskOutcomeExpired() }
+
+// SchedTaskOutcomeExpired says "Expired"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeExpired() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeExpired", nil)
+}
+
+// SchedTaskOutcomeFiltered says "Filtered"
+// in the language the app shows.
+func SchedTaskOutcomeFiltered() string { return In(i18n.Locale()).SchedTaskOutcomeFiltered() }
+
+// SchedTaskOutcomeFiltered says "Filtered"
+// in the language of msgs.
+func (msgs Messages) SchedTaskOutcomeFiltered() string {
+	return Catalog.Format(msgs.locale, "schedTaskOutcomeFiltered", nil)
+}
+
+// SchedTaskErrTitleRequired says "Enter a task name."
+// in the language the app shows.
+func SchedTaskErrTitleRequired() string { return In(i18n.Locale()).SchedTaskErrTitleRequired() }
+
+// SchedTaskErrTitleRequired says "Enter a task name."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrTitleRequired() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrTitleRequired", nil)
+}
+
+// SchedTaskErrPromptRequired says "Enter a prompt."
+// in the language the app shows.
+func SchedTaskErrPromptRequired() string { return In(i18n.Locale()).SchedTaskErrPromptRequired() }
+
+// SchedTaskErrPromptRequired says "Enter a prompt."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrPromptRequired() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrPromptRequired", nil)
+}
+
+// SchedTaskErrProjectRequired says "Select a project."
+// in the language the app shows.
+func SchedTaskErrProjectRequired() string { return In(i18n.Locale()).SchedTaskErrProjectRequired() }
+
+// SchedTaskErrProjectRequired says "Select a project."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrProjectRequired() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrProjectRequired", nil)
+}
+
+// SchedTaskErrTimeInvalid says "Enter time as HH:MM (for example 09:30)."
+// in the language the app shows.
+func SchedTaskErrTimeInvalid() string { return In(i18n.Locale()).SchedTaskErrTimeInvalid() }
+
+// SchedTaskErrTimeInvalid says "Enter time as HH:MM (for example 09:30)."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrTimeInvalid() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrTimeInvalid", nil)
+}
+
+// SchedTaskErrOnceInvalid says "Enter a future date and time as YYYY-MM-DD HH:MM."
+// in the language the app shows.
+func SchedTaskErrOnceInvalid() string { return In(i18n.Locale()).SchedTaskErrOnceInvalid() }
+
+// SchedTaskErrOnceInvalid says "Enter a future date and time as YYYY-MM-DD HH:MM."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrOnceInvalid() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrOnceInvalid", nil)
+}
+
+// SchedTaskErrIntervalInvalid says "Enter an interval of at least 1 minute."
+// in the language the app shows.
+func SchedTaskErrIntervalInvalid() string { return In(i18n.Locale()).SchedTaskErrIntervalInvalid() }
+
+// SchedTaskErrIntervalInvalid says "Enter an interval of at least 1 minute."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrIntervalInvalid() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrIntervalInvalid", nil)
+}
+
+// SchedTaskErrCheckoutRequired says "Enter a checkout path."
+// in the language the app shows.
+func SchedTaskErrCheckoutRequired() string { return In(i18n.Locale()).SchedTaskErrCheckoutRequired() }
+
+// SchedTaskErrCheckoutRequired says "Enter a checkout path."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrCheckoutRequired() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrCheckoutRequired", nil)
+}
+
+// SchedTaskErrMaxAgeInvalid says "Enter whole minutes from 1 to 1440, or leave blank."
+// in the language the app shows.
+func SchedTaskErrMaxAgeInvalid() string { return In(i18n.Locale()).SchedTaskErrMaxAgeInvalid() }
+
+// SchedTaskErrMaxAgeInvalid says "Enter whole minutes from 1 to 1440, or leave blank."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrMaxAgeInvalid() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrMaxAgeInvalid", nil)
+}
+
+// SchedTaskErrCoalesceWinInvalid says "Enter coalescing seconds from 10 to 3600, or leave blank."
+// in the language the app shows.
+func SchedTaskErrCoalesceWinInvalid() string {
+	return In(i18n.Locale()).SchedTaskErrCoalesceWinInvalid()
+}
+
+// SchedTaskErrCoalesceWinInvalid says "Enter coalescing seconds from 10 to 3600, or leave blank."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrCoalesceWinInvalid() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrCoalesceWinInvalid", nil)
+}
+
+// SchedTaskErrNoProjects says "Add a project in Kong before creating a scheduled task."
+// in the language the app shows.
+func SchedTaskErrNoProjects() string { return In(i18n.Locale()).SchedTaskErrNoProjects() }
+
+// SchedTaskErrNoProjects says "Add a project in Kong before creating a scheduled task."
+// in the language of msgs.
+func (msgs Messages) SchedTaskErrNoProjects() string {
+	return Catalog.Format(msgs.locale, "schedTaskErrNoProjects", nil)
+}
+
+// SchedTaskRunNowStartedFmt says "Started \"{title}\""
+// in the language the app shows.
+func SchedTaskRunNowStartedFmt(title string) string {
+	return In(i18n.Locale()).SchedTaskRunNowStartedFmt(title)
+}
+
+// SchedTaskRunNowStartedFmt says "Started \"{title}\""
+// in the language of msgs.
+func (msgs Messages) SchedTaskRunNowStartedFmt(title string) string {
+	return Catalog.Format(msgs.locale, "schedTaskRunNowStartedFmt", map[string]any{"title": title})
+}
+
+// PaletteCmdScheduledTasks says "Open Scheduled Tasks"
+// in the language the app shows.
+func PaletteCmdScheduledTasks() string { return In(i18n.Locale()).PaletteCmdScheduledTasks() }
+
+// PaletteCmdScheduledTasks says "Open Scheduled Tasks"
+// in the language of msgs.
+func (msgs Messages) PaletteCmdScheduledTasks() string {
+	return Catalog.Format(msgs.locale, "paletteCmdScheduledTasks", nil)
+}
+
+// SchedTaskManageAction says "Manage scheduled tasks"
+// in the language the app shows.
+func SchedTaskManageAction() string { return In(i18n.Locale()).SchedTaskManageAction() }
+
+// SchedTaskManageAction says "Manage scheduled tasks"
+// in the language of msgs.
+func (msgs Messages) SchedTaskManageAction() string {
+	return Catalog.Format(msgs.locale, "schedTaskManageAction", nil)
+}
+
+// SchedTaskThreadFreshDivider says "New session context"
+// in the language the app shows.
+func SchedTaskThreadFreshDivider() string { return In(i18n.Locale()).SchedTaskThreadFreshDivider() }
+
+// SchedTaskThreadFreshDivider says "New session context"
+// in the language of msgs.
+func (msgs Messages) SchedTaskThreadFreshDivider() string {
+	return Catalog.Format(msgs.locale, "schedTaskThreadFreshDivider", nil)
+}
+
+// SchedTaskPromptBadge says "Scheduled"
+// in the language the app shows.
+func SchedTaskPromptBadge() string { return In(i18n.Locale()).SchedTaskPromptBadge() }
+
+// SchedTaskPromptBadge says "Scheduled"
+// in the language of msgs.
+func (msgs Messages) SchedTaskPromptBadge() string {
+	return Catalog.Format(msgs.locale, "schedTaskPromptBadge", nil)
+}
+
+// SchedTaskFreshContextBadge says "Fresh session"
+// in the language the app shows.
+func SchedTaskFreshContextBadge() string { return In(i18n.Locale()).SchedTaskFreshContextBadge() }
+
+// SchedTaskFreshContextBadge says "Fresh session"
+// in the language of msgs.
+func (msgs Messages) SchedTaskFreshContextBadge() string {
+	return Catalog.Format(msgs.locale, "schedTaskFreshContextBadge", nil)
+}
+
+// SchedTaskFreshSteerDisabledTooltip says "Fresh-session runs start a new turn after the active turn finishes."
+// in the language the app shows.
+func SchedTaskFreshSteerDisabledTooltip() string {
+	return In(i18n.Locale()).SchedTaskFreshSteerDisabledTooltip()
+}
+
+// SchedTaskFreshSteerDisabledTooltip says "Fresh-session runs start a new turn after the active turn finishes."
+// in the language of msgs.
+func (msgs Messages) SchedTaskFreshSteerDisabledTooltip() string {
+	return Catalog.Format(msgs.locale, "schedTaskFreshSteerDisabledTooltip", nil)
+}
+
+// SchedTaskRelativeIn says "in {duration}"
+// in the language the app shows.
+func SchedTaskRelativeIn(duration string) string {
+	return In(i18n.Locale()).SchedTaskRelativeIn(duration)
+}
+
+// SchedTaskRelativeIn says "in {duration}"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRelativeIn(duration string) string {
+	return Catalog.Format(msgs.locale, "schedTaskRelativeIn", map[string]any{"duration": duration})
+}
+
+// SchedTaskRelativeAgo says "{duration} ago"
+// in the language the app shows.
+func SchedTaskRelativeAgo(duration string) string {
+	return In(i18n.Locale()).SchedTaskRelativeAgo(duration)
+}
+
+// SchedTaskRelativeAgo says "{duration} ago"
+// in the language of msgs.
+func (msgs Messages) SchedTaskRelativeAgo(duration string) string {
+	return Catalog.Format(msgs.locale, "schedTaskRelativeAgo", map[string]any{"duration": duration})
+}
+
+// SchedTaskMcpScheduleRunning says "Scheduling a task"
+// in the language the app shows.
+func SchedTaskMcpScheduleRunning() string { return In(i18n.Locale()).SchedTaskMcpScheduleRunning() }
+
+// SchedTaskMcpScheduleRunning says "Scheduling a task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpScheduleRunning() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpScheduleRunning", nil)
+}
+
+// SchedTaskMcpScheduleDone says "Scheduled a task"
+// in the language the app shows.
+func SchedTaskMcpScheduleDone() string { return In(i18n.Locale()).SchedTaskMcpScheduleDone() }
+
+// SchedTaskMcpScheduleDone says "Scheduled a task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpScheduleDone() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpScheduleDone", nil)
+}
+
+// SchedTaskMcpUpdateRunning says "Updating scheduled task"
+// in the language the app shows.
+func SchedTaskMcpUpdateRunning() string { return In(i18n.Locale()).SchedTaskMcpUpdateRunning() }
+
+// SchedTaskMcpUpdateRunning says "Updating scheduled task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpUpdateRunning() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpUpdateRunning", nil)
+}
+
+// SchedTaskMcpUpdateDone says "Updated scheduled task"
+// in the language the app shows.
+func SchedTaskMcpUpdateDone() string { return In(i18n.Locale()).SchedTaskMcpUpdateDone() }
+
+// SchedTaskMcpUpdateDone says "Updated scheduled task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpUpdateDone() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpUpdateDone", nil)
+}
+
+// SchedTaskMcpListRunning says "Listing scheduled tasks"
+// in the language the app shows.
+func SchedTaskMcpListRunning() string { return In(i18n.Locale()).SchedTaskMcpListRunning() }
+
+// SchedTaskMcpListRunning says "Listing scheduled tasks"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpListRunning() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpListRunning", nil)
+}
+
+// SchedTaskMcpListDone says "Listed scheduled tasks"
+// in the language the app shows.
+func SchedTaskMcpListDone() string { return In(i18n.Locale()).SchedTaskMcpListDone() }
+
+// SchedTaskMcpListDone says "Listed scheduled tasks"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpListDone() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpListDone", nil)
+}
+
+// SchedTaskMcpDeleteRunning says "Deleting scheduled task"
+// in the language the app shows.
+func SchedTaskMcpDeleteRunning() string { return In(i18n.Locale()).SchedTaskMcpDeleteRunning() }
+
+// SchedTaskMcpDeleteRunning says "Deleting scheduled task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpDeleteRunning() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpDeleteRunning", nil)
+}
+
+// SchedTaskMcpDeleteDone says "Deleted scheduled task"
+// in the language the app shows.
+func SchedTaskMcpDeleteDone() string { return In(i18n.Locale()).SchedTaskMcpDeleteDone() }
+
+// SchedTaskMcpDeleteDone says "Deleted scheduled task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpDeleteDone() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpDeleteDone", nil)
+}
+
+// SchedTaskMcpRunRunning says "Running scheduled task"
+// in the language the app shows.
+func SchedTaskMcpRunRunning() string { return In(i18n.Locale()).SchedTaskMcpRunRunning() }
+
+// SchedTaskMcpRunRunning says "Running scheduled task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpRunRunning() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpRunRunning", nil)
+}
+
+// SchedTaskMcpRunDone says "Triggered scheduled task"
+// in the language the app shows.
+func SchedTaskMcpRunDone() string { return In(i18n.Locale()).SchedTaskMcpRunDone() }
+
+// SchedTaskMcpRunDone says "Triggered scheduled task"
+// in the language of msgs.
+func (msgs Messages) SchedTaskMcpRunDone() string {
+	return Catalog.Format(msgs.locale, "schedTaskMcpRunDone", nil)
+}
+
+// SettingsTargetDeviceLabel says "Target Device"
+// in the language the app shows.
+func SettingsTargetDeviceLabel() string { return In(i18n.Locale()).SettingsTargetDeviceLabel() }
+
+// SettingsTargetDeviceLabel says "Target Device"
+// in the language of msgs.
+func (msgs Messages) SettingsTargetDeviceLabel() string {
+	return Catalog.Format(msgs.locale, "settingsTargetDeviceLabel", nil)
+}
+
+// SettingsTargetThisMac says "This Mac"
+// in the language the app shows.
+func SettingsTargetThisMac() string { return In(i18n.Locale()).SettingsTargetThisMac() }
+
+// SettingsTargetThisMac says "This Mac"
+// in the language of msgs.
+func (msgs Messages) SettingsTargetThisMac() string {
+	return Catalog.Format(msgs.locale, "settingsTargetThisMac", nil)
+}
+
+// SettingsTargetOfflineBadge says "Offline"
+// in the language the app shows.
+func SettingsTargetOfflineBadge() string { return In(i18n.Locale()).SettingsTargetOfflineBadge() }
+
+// SettingsTargetOfflineBadge says "Offline"
+// in the language of msgs.
+func (msgs Messages) SettingsTargetOfflineBadge() string {
+	return Catalog.Format(msgs.locale, "settingsTargetOfflineBadge", nil)
+}
+
+// SettingsTargetOnlineBadge says "Online"
+// in the language the app shows.
+func SettingsTargetOnlineBadge() string { return In(i18n.Locale()).SettingsTargetOnlineBadge() }
+
+// SettingsTargetOnlineBadge says "Online"
+// in the language of msgs.
+func (msgs Messages) SettingsTargetOnlineBadge() string {
+	return Catalog.Format(msgs.locale, "settingsTargetOnlineBadge", nil)
+}
+
+// SettingsTargetNoRemoteConnected says "Connect a Mac under Devices & Network to configure it here."
+// in the language the app shows.
+func SettingsTargetNoRemoteConnected() string {
+	return In(i18n.Locale()).SettingsTargetNoRemoteConnected()
+}
+
+// SettingsTargetNoRemoteConnected says "Connect a Mac under Devices & Network to configure it here."
+// in the language of msgs.
+func (msgs Messages) SettingsTargetNoRemoteConnected() string {
+	return Catalog.Format(msgs.locale, "settingsTargetNoRemoteConnected", nil)
+}
+
+// SettingsTargetOfflineBanner says "{device} is offline. Reconnect to view or change its settings."
+// in the language the app shows.
+func SettingsTargetOfflineBanner(device string) string {
+	return In(i18n.Locale()).SettingsTargetOfflineBanner(device)
+}
+
+// SettingsTargetOfflineBanner says "{device} is offline. Reconnect to view or change its settings."
+// in the language of msgs.
+func (msgs Messages) SettingsTargetOfflineBanner(device string) string {
+	return Catalog.Format(msgs.locale, "settingsTargetOfflineBanner", map[string]any{"device": device})
+}
+
+// SettingsTargetLocalMacOnly says "Requires operating on {device} directly"
+// in the language the app shows.
+func SettingsTargetLocalMacOnly(device string) string {
+	return In(i18n.Locale()).SettingsTargetLocalMacOnly(device)
+}
+
+// SettingsTargetLocalMacOnly says "Requires operating on {device} directly"
+// in the language of msgs.
+func (msgs Messages) SettingsTargetLocalMacOnly(device string) string {
+	return Catalog.Format(msgs.locale, "settingsTargetLocalMacOnly", map[string]any{"device": device})
+}
+
+// SettingsTargetLocalMacOnlyHint says "macOS system permissions and login keychain must be confirmed on that Mac."
+// in the language the app shows.
+func SettingsTargetLocalMacOnlyHint() string {
+	return In(i18n.Locale()).SettingsTargetLocalMacOnlyHint()
+}
+
+// SettingsTargetLocalMacOnlyHint says "macOS system permissions and login keychain must be confirmed on that Mac."
+// in the language of msgs.
+func (msgs Messages) SettingsTargetLocalMacOnlyHint() string {
+	return Catalog.Format(msgs.locale, "settingsTargetLocalMacOnlyHint", nil)
+}
+
+// SettingsRemoteConfigureAction says "Configure"
+// in the language the app shows.
+func SettingsRemoteConfigureAction() string { return In(i18n.Locale()).SettingsRemoteConfigureAction() }
+
+// SettingsRemoteConfigureAction says "Configure"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteConfigureAction() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteConfigureAction", nil)
+}
+
+// SettingsRemoteBackToLocal says "Back to This Mac"
+// in the language the app shows.
+func SettingsRemoteBackToLocal() string { return In(i18n.Locale()).SettingsRemoteBackToLocal() }
+
+// SettingsRemoteBackToLocal says "Back to This Mac"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteBackToLocal() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteBackToLocal", nil)
+}
+
+// SettingsRemoteBackToLocalDevice says "Back to This Device"
+// in the language the app shows.
+func SettingsRemoteBackToLocalDevice() string {
+	return In(i18n.Locale()).SettingsRemoteBackToLocalDevice()
+}
+
+// SettingsRemoteBackToLocalDevice says "Back to This Device"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteBackToLocalDevice() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteBackToLocalDevice", nil)
+}
+
+// SettingsRemoteThisDeviceBadge says "This device"
+// in the language the app shows.
+func SettingsRemoteThisDeviceBadge() string { return In(i18n.Locale()).SettingsRemoteThisDeviceBadge() }
+
+// SettingsRemoteThisDeviceBadge says "This device"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteThisDeviceBadge() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteThisDeviceBadge", nil)
+}
+
+// SettingsRemoteDisconnectGuardTitle says "This may disconnect {device}"
+// in the language the app shows.
+func SettingsRemoteDisconnectGuardTitle(device string) string {
+	return In(i18n.Locale()).SettingsRemoteDisconnectGuardTitle(device)
+}
+
+// SettingsRemoteDisconnectGuardTitle says "This may disconnect {device}"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteDisconnectGuardTitle(device string) string {
+	return Catalog.Format(msgs.locale, "settingsRemoteDisconnectGuardTitle", map[string]any{"device": device})
+}
+
+// SettingsRemoteDisconnectGuardDetail says "You are currently connected to {device} over {transport}. Changing this setting may interrupt your active remote sess…"
+// in the language the app shows.
+func SettingsRemoteDisconnectGuardDetail(device string, transport string) string {
+	return In(i18n.Locale()).SettingsRemoteDisconnectGuardDetail(device, transport)
+}
+
+// SettingsRemoteDisconnectGuardDetail says "You are currently connected to {device} over {transport}. Changing this setting may interrupt your active remote sess…"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteDisconnectGuardDetail(device string, transport string) string {
+	return Catalog.Format(msgs.locale, "settingsRemoteDisconnectGuardDetail", map[string]any{"device": device, "transport": transport})
+}
+
+// SettingsRemoteDisconnectGuardConfirm says "Apply Anyway"
+// in the language the app shows.
+func SettingsRemoteDisconnectGuardConfirm() string {
+	return In(i18n.Locale()).SettingsRemoteDisconnectGuardConfirm()
+}
+
+// SettingsRemoteDisconnectGuardConfirm says "Apply Anyway"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteDisconnectGuardConfirm() string {
+	return Catalog.Format(msgs.locale, "settingsRemoteDisconnectGuardConfirm", nil)
+}
+
+// SettingsRemoteRevokeSelfDetail says "This credential is used by your current session to manage {device}. Revoking it will disconnect you immediately."
+// in the language the app shows.
+func SettingsRemoteRevokeSelfDetail(device string) string {
+	return In(i18n.Locale()).SettingsRemoteRevokeSelfDetail(device)
+}
+
+// SettingsRemoteRevokeSelfDetail says "This credential is used by your current session to manage {device}. Revoking it will disconnect you immediately."
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteRevokeSelfDetail(device string) string {
+	return Catalog.Format(msgs.locale, "settingsRemoteRevokeSelfDetail", map[string]any{"device": device})
+}
+
+// SettingsRemoteServerLifecycleHint says "Starting and stopping Kong Server must be done on {device} directly."
+// in the language the app shows.
+func SettingsRemoteServerLifecycleHint(device string) string {
+	return In(i18n.Locale()).SettingsRemoteServerLifecycleHint(device)
+}
+
+// SettingsRemoteServerLifecycleHint says "Starting and stopping Kong Server must be done on {device} directly."
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteServerLifecycleHint(device string) string {
+	return Catalog.Format(msgs.locale, "settingsRemoteServerLifecycleHint", map[string]any{"device": device})
+}
+
+// SettingsRemoteSharingHeading says "{device} Remote Sharing"
+// in the language the app shows.
+func SettingsRemoteSharingHeading(device string) string {
+	return In(i18n.Locale()).SettingsRemoteSharingHeading(device)
+}
+
+// SettingsRemoteSharingHeading says "{device} Remote Sharing"
+// in the language of msgs.
+func (msgs Messages) SettingsRemoteSharingHeading(device string) string {
+	return Catalog.Format(msgs.locale, "settingsRemoteSharingHeading", map[string]any{"device": device})
+}
+
+// AgentProviderSwitchedFmt says "Switched to {to}"
+// in the language the app shows.
+func AgentProviderSwitchedFmt(to string) string {
+	return In(i18n.Locale()).AgentProviderSwitchedFmt(to)
+}
+
+// AgentProviderSwitchedFmt says "Switched to {to}"
+// in the language of msgs.
+func (msgs Messages) AgentProviderSwitchedFmt(to string) string {
+	return Catalog.Format(msgs.locale, "agentProviderSwitchedFmt", map[string]any{"to": to})
+}
+
+// AgentProviderSwitchedFromToFmt says "Switched from {from} to {to}"
+// in the language the app shows.
+func AgentProviderSwitchedFromToFmt(from string, to string) string {
+	return In(i18n.Locale()).AgentProviderSwitchedFromToFmt(from, to)
+}
+
+// AgentProviderSwitchedFromToFmt says "Switched from {from} to {to}"
+// in the language of msgs.
+func (msgs Messages) AgentProviderSwitchedFromToFmt(from string, to string) string {
+	return Catalog.Format(msgs.locale, "agentProviderSwitchedFromToFmt", map[string]any{"from": from, "to": to})
+}
+
+// AgentProviderSwitchHandoffFull says "Carried conversation context"
+// in the language the app shows.
+func AgentProviderSwitchHandoffFull() string {
+	return In(i18n.Locale()).AgentProviderSwitchHandoffFull()
+}
+
+// AgentProviderSwitchHandoffFull says "Carried conversation context"
+// in the language of msgs.
+func (msgs Messages) AgentProviderSwitchHandoffFull() string {
+	return Catalog.Format(msgs.locale, "agentProviderSwitchHandoffFull", nil)
+}
+
+// AgentProviderSwitchHandoffDelta says "Resumed thread with recent updates"
+// in the language the app shows.
+func AgentProviderSwitchHandoffDelta() string {
+	return In(i18n.Locale()).AgentProviderSwitchHandoffDelta()
+}
+
+// AgentProviderSwitchHandoffDelta says "Resumed thread with recent updates"
+// in the language of msgs.
+func (msgs Messages) AgentProviderSwitchHandoffDelta() string {
+	return Catalog.Format(msgs.locale, "agentProviderSwitchHandoffDelta", nil)
+}
+
+// AgentProviderSwitchHandoffDeferred says "Context handoff deferred past slash command"
+// in the language the app shows.
+func AgentProviderSwitchHandoffDeferred() string {
+	return In(i18n.Locale()).AgentProviderSwitchHandoffDeferred()
+}
+
+// AgentProviderSwitchHandoffDeferred says "Context handoff deferred past slash command"
+// in the language of msgs.
+func (msgs Messages) AgentProviderSwitchHandoffDeferred() string {
+	return Catalog.Format(msgs.locale, "agentProviderSwitchHandoffDeferred", nil)
+}
+
+// AgentEffortUltrathink says "Ultrathink"
+// in the language the app shows.
+func AgentEffortUltrathink() string { return In(i18n.Locale()).AgentEffortUltrathink() }
+
+// AgentEffortUltrathink says "Ultrathink"
+// in the language of msgs.
+func (msgs Messages) AgentEffortUltrathink() string {
+	return Catalog.Format(msgs.locale, "agentEffortUltrathink", nil)
+}
+
+// AgentEffortUltracode says "Ultracode"
+// in the language the app shows.
+func AgentEffortUltracode() string { return In(i18n.Locale()).AgentEffortUltracode() }
+
+// AgentEffortUltracode says "Ultracode"
+// in the language of msgs.
+func (msgs Messages) AgentEffortUltracode() string {
+	return Catalog.Format(msgs.locale, "agentEffortUltracode", nil)
+}
+
+// AgentToolInterrupted says "Interrupted"
+// in the language the app shows.
+func AgentToolInterrupted() string { return In(i18n.Locale()).AgentToolInterrupted() }
+
+// AgentToolInterrupted says "Interrupted"
+// in the language of msgs.
+func (msgs Messages) AgentToolInterrupted() string {
+	return Catalog.Format(msgs.locale, "agentToolInterrupted", nil)
+}
+
+// AgentStopTaskAction says "Stop"
+// in the language the app shows.
+func AgentStopTaskAction() string { return In(i18n.Locale()).AgentStopTaskAction() }
+
+// AgentStopTaskAction says "Stop"
+// in the language of msgs.
+func (msgs Messages) AgentStopTaskAction() string {
+	return Catalog.Format(msgs.locale, "agentStopTaskAction", nil)
+}
+
+// AgentFastModeCooldown says "Fast mode cooling down"
+// in the language the app shows.
+func AgentFastModeCooldown() string { return In(i18n.Locale()).AgentFastModeCooldown() }
+
+// AgentFastModeCooldown says "Fast mode cooling down"
+// in the language of msgs.
+func (msgs Messages) AgentFastModeCooldown() string {
+	return Catalog.Format(msgs.locale, "agentFastModeCooldown", nil)
+}
+
+// ClaudeOption1MContext says "1M Context"
+// in the language the app shows.
+func ClaudeOption1MContext() string { return In(i18n.Locale()).ClaudeOption1MContext() }
+
+// ClaudeOption1MContext says "1M Context"
+// in the language of msgs.
+func (msgs Messages) ClaudeOption1MContext() string {
+	return Catalog.Format(msgs.locale, "claudeOption1MContext", nil)
+}
+
+// ClaudeOptionThinking says "Thinking"
+// in the language the app shows.
+func ClaudeOptionThinking() string { return In(i18n.Locale()).ClaudeOptionThinking() }
+
+// ClaudeOptionThinking says "Thinking"
+// in the language of msgs.
+func (msgs Messages) ClaudeOptionThinking() string {
+	return Catalog.Format(msgs.locale, "claudeOptionThinking", nil)
+}
+
+// ClaudeOptionUltracode says "Ultracode"
+// in the language the app shows.
+func ClaudeOptionUltracode() string { return In(i18n.Locale()).ClaudeOptionUltracode() }
+
+// ClaudeOptionUltracode says "Ultracode"
+// in the language of msgs.
+func (msgs Messages) ClaudeOptionUltracode() string {
+	return Catalog.Format(msgs.locale, "claudeOptionUltracode", nil)
+}
+
+// ClaudeAccountDefaultEffortTitle says "Default effort"
+// in the language the app shows.
+func ClaudeAccountDefaultEffortTitle() string {
+	return In(i18n.Locale()).ClaudeAccountDefaultEffortTitle()
+}
+
+// ClaudeAccountDefaultEffortTitle says "Default effort"
+// in the language of msgs.
+func (msgs Messages) ClaudeAccountDefaultEffortTitle() string {
+	return Catalog.Format(msgs.locale, "claudeAccountDefaultEffortTitle", nil)
+}
+
+// ClaudeAccountDefaultEffortDesc says "Initial reasoning effort for new Claude Code sessions."
+// in the language the app shows.
+func ClaudeAccountDefaultEffortDesc() string {
+	return In(i18n.Locale()).ClaudeAccountDefaultEffortDesc()
+}
+
+// ClaudeAccountDefaultEffortDesc says "Initial reasoning effort for new Claude Code sessions."
+// in the language of msgs.
+func (msgs Messages) ClaudeAccountDefaultEffortDesc() string {
+	return Catalog.Format(msgs.locale, "claudeAccountDefaultEffortDesc", nil)
+}
+
+// ClaudeAccountDefaultEffortAuto says "Model default"
+// in the language the app shows.
+func ClaudeAccountDefaultEffortAuto() string {
+	return In(i18n.Locale()).ClaudeAccountDefaultEffortAuto()
+}
+
+// ClaudeAccountDefaultEffortAuto says "Model default"
+// in the language of msgs.
+func (msgs Messages) ClaudeAccountDefaultEffortAuto() string {
+	return Catalog.Format(msgs.locale, "claudeAccountDefaultEffortAuto", nil)
+}
+
+// ClaudeAccountIdleCompactAfterIdle says "Compact after idle (5m)"
+// in the language the app shows.
+func ClaudeAccountIdleCompactAfterIdle() string {
+	return In(i18n.Locale()).ClaudeAccountIdleCompactAfterIdle()
+}
+
+// ClaudeAccountIdleCompactAfterIdle says "Compact after idle (5m)"
+// in the language of msgs.
+func (msgs Messages) ClaudeAccountIdleCompactAfterIdle() string {
+	return Catalog.Format(msgs.locale, "claudeAccountIdleCompactAfterIdle", nil)
+}
+
+// ClaudeAccountUpdateRequiredFmt says "Upgrade Claude Code to unlock: {models}"
+// in the language the app shows.
+func ClaudeAccountUpdateRequiredFmt(models string) string {
+	return In(i18n.Locale()).ClaudeAccountUpdateRequiredFmt(models)
+}
+
+// ClaudeAccountUpdateRequiredFmt says "Upgrade Claude Code to unlock: {models}"
+// in the language of msgs.
+func (msgs Messages) ClaudeAccountUpdateRequiredFmt(models string) string {
+	return Catalog.Format(msgs.locale, "claudeAccountUpdateRequiredFmt", map[string]any{"models": models})
+}
+
+// ClaudeAccountEndpointMetaFmt says "Endpoint: {endpoint}"
+// in the language the app shows.
+func ClaudeAccountEndpointMetaFmt(endpoint string) string {
+	return In(i18n.Locale()).ClaudeAccountEndpointMetaFmt(endpoint)
+}
+
+// ClaudeAccountEndpointMetaFmt says "Endpoint: {endpoint}"
+// in the language of msgs.
+func (msgs Messages) ClaudeAccountEndpointMetaFmt(endpoint string) string {
+	return Catalog.Format(msgs.locale, "claudeAccountEndpointMetaFmt", map[string]any{"endpoint": endpoint})
+}
+
+// ClaudeAccountProviderMetaFmt says "Provider: {provider}"
+// in the language the app shows.
+func ClaudeAccountProviderMetaFmt(provider string) string {
+	return In(i18n.Locale()).ClaudeAccountProviderMetaFmt(provider)
+}
+
+// ClaudeAccountProviderMetaFmt says "Provider: {provider}"
+// in the language of msgs.
+func (msgs Messages) ClaudeAccountProviderMetaFmt(provider string) string {
+	return Catalog.Format(msgs.locale, "claudeAccountProviderMetaFmt", map[string]any{"provider": provider})
+}
+
+// ClaudeAccountTokenSourceMetaFmt says "Auth: {source}"
+// in the language the app shows.
+func ClaudeAccountTokenSourceMetaFmt(source string) string {
+	return In(i18n.Locale()).ClaudeAccountTokenSourceMetaFmt(source)
+}
+
+// ClaudeAccountTokenSourceMetaFmt says "Auth: {source}"
+// in the language of msgs.
+func (msgs Messages) ClaudeAccountTokenSourceMetaFmt(source string) string {
+	return Catalog.Format(msgs.locale, "claudeAccountTokenSourceMetaFmt", map[string]any{"source": source})
+}
+
+// ClaudeBannerMCPReconnectAction says "Reconnect"
+// in the language the app shows.
+func ClaudeBannerMCPReconnectAction() string {
+	return In(i18n.Locale()).ClaudeBannerMCPReconnectAction()
+}
+
+// ClaudeBannerMCPReconnectAction says "Reconnect"
+// in the language of msgs.
+func (msgs Messages) ClaudeBannerMCPReconnectAction() string {
+	return Catalog.Format(msgs.locale, "claudeBannerMCPReconnectAction", nil)
+}
+
+// ClaudeRateLimitResetsInFmt says "Resets in {duration}"
+// in the language the app shows.
+func ClaudeRateLimitResetsInFmt(duration string) string {
+	return In(i18n.Locale()).ClaudeRateLimitResetsInFmt(duration)
+}
+
+// ClaudeRateLimitResetsInFmt says "Resets in {duration}"
+// in the language of msgs.
+func (msgs Messages) ClaudeRateLimitResetsInFmt(duration string) string {
+	return Catalog.Format(msgs.locale, "claudeRateLimitResetsInFmt", map[string]any{"duration": duration})
+}
+
+// ClaudePoolCooldownFmt says "All Claude accounts are cooling down · Resets in {duration}"
+// in the language the app shows.
+func ClaudePoolCooldownFmt(duration string) string {
+	return In(i18n.Locale()).ClaudePoolCooldownFmt(duration)
+}
+
+// ClaudePoolCooldownFmt says "All Claude accounts are cooling down · Resets in {duration}"
+// in the language of msgs.
+func (msgs Messages) ClaudePoolCooldownFmt(duration string) string {
+	return Catalog.Format(msgs.locale, "claudePoolCooldownFmt", map[string]any{"duration": duration})
+}
+
+// HistoryImportAgentClaude says "Claude Code"
+// in the language the app shows.
+func HistoryImportAgentClaude() string { return In(i18n.Locale()).HistoryImportAgentClaude() }
+
+// HistoryImportAgentClaude says "Claude Code"
+// in the language of msgs.
+func (msgs Messages) HistoryImportAgentClaude() string {
+	return Catalog.Format(msgs.locale, "historyImportAgentClaude", nil)
 }
