@@ -14,7 +14,7 @@ require (
 	github.com/dominicnunez/codex-sdk-go v0.0.0-20261115153820-0f80ca55be55
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.10.0
-	github.com/klauspost/compress v1.20.0
+	github.com/klauspost/compress v1.20.5
 	github.com/pion/interceptor v0.1.51
 	github.com/pion/rtcp v1.2.20
 	github.com/pion/rtp v1.10.6
