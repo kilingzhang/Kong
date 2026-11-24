@@ -265,13 +265,13 @@ func TestTranslationUISettingsCard(t *testing.T) {
 	defer func() { translationPluginSecrets = origStore }()
 
 	a := newApp()
-	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Language = "zh-Hans"
 	a.motion = int(motionOff)
 	a.prefs.Translation.Enabled = true
 	a.translation.apiKeyLoaded = true
 	a.translation.hasAPIKey = true
-	a.translation.models = []string{"magpie-flash-1", "gpt-4o-mini"}
-	a.translation.autoResolvedModel = "magpie-flash-1"
+	a.translation.models = []string{"auto/deepseek-v4.1-flash", "gpt-4o-mini"}
+	a.translation.autoResolvedModel = "auto/deepseek-v4.1-flash"
 	a.extUI.catalog = kongd.BuiltInExtensionCatalog()
 	tx := a.msg()
 
@@ -292,15 +292,75 @@ func TestTranslationUISettingsCard(t *testing.T) {
 		tx.ExtTransModelLabel(),
 		tx.ExtTransAPIKeySaved(),
 		tx.ExtTransAgentsLabel(),
+		tx.ExtTransAgentsAllFmt("8"),
 		tx.ExtTransTestConnection(),
-		"Claude",
-		"Codex",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected settings card to render %q, texts=%v", want, tt.Texts())
 		}
 	}
+	// Redundant custom model text field must be gone (only the model dropdown remains),
+	// and individual agent chips must not clutter the card when the multi-select is closed.
+	if strings.Contains(joined, tx.ExtTransModelAutoOption()) {
+		t.Fatalf("expected redundant custom model input removed, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.Find("Antigravity"); ok {
+		t.Fatalf("expected agent list collapsed inside multi-select dropdown by default, texts=%v", tt.Texts())
+	}
 	saveTranslationTestPNG(t, tt, "04-settings-translation-card")
+
+	// Open the Agents multi-select dropdown and toggle individual agents while keeping the menu open.
+	if err := tt.Click(tx.ExtTransAgentsAllFmt("8")); err != nil {
+		t.Fatalf("failed to click Agents multi-select trigger %q: %v", tx.ExtTransAgentsAllFmt("8"), err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if !a.translation.agentsMenuOpen {
+		t.Fatal("expected clicking Agents multi-select trigger to open popover")
+	}
+	for _, eng := range []string{"Codex", "Claude", "Antigravity", "Cursor"} {
+		if _, ok := tt.Find(eng); !ok {
+			t.Fatalf("expected agent option %q in open multi-select dropdown, texts=%v", eng, tt.Texts())
+		}
+	}
+	saveTranslationTestPNG(t, tt, "04b-settings-agents-multiselect-open")
+
+	// Uncheck Claude -> stays open and summary updates to "7 selected".
+	if err := tt.Click("Claude"); err != nil {
+		t.Fatalf("failed to click Claude in Agents multi-select: %v", err)
+	}
+	tt.Frame()
+	if !a.translation.agentsMenuOpen {
+		t.Fatal("expected multi-select dropdown to remain open after toggling an item")
+	}
+	if a.translationAgentEnabled(agentsvc.EngineClaude) {
+		t.Fatal("expected Claude disabled after toggling off")
+	}
+	if _, ok := tt.Find(tx.ExtTransAgentsCountFmt("7")); !ok {
+		t.Fatalf("expected trigger summary %q, texts=%v", tx.ExtTransAgentsCountFmt("7"), tt.Texts())
+	}
+
+	// Clear All -> None; then check Codex -> summary displays "Codex".
+	if err := tt.Click(tx.ExtTransAgentsClearAll()); err != nil {
+		t.Fatalf("failed to click %q: %v", tx.ExtTransAgentsClearAll(), err)
+	}
+	tt.Frame()
+	if _, ok := tt.Find(tx.ExtTransAgentsNone()); !ok {
+		t.Fatalf("expected %q after Clear All, texts=%v", tx.ExtTransAgentsNone(), tt.Texts())
+	}
+	if err := tt.Click("Codex"); err != nil {
+		t.Fatalf("failed to click Codex in Agents multi-select: %v", err)
+	}
+	tt.Frame()
+	if !a.translationAgentEnabled(agentsvc.EngineCodex) || a.translationAgentEnabled(agentsvc.EngineCursor) {
+		t.Fatal("expected only Codex enabled after Clear + Codex")
+	}
+	// Escape closes the dropdown.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.translation.agentsMenuOpen {
+		t.Fatal("expected Escape to close Agents multi-select dropdown")
+	}
 }
 
 func TestTranslationTrackScrollPinAndUnpinOnAsyncOverlay(t *testing.T) {

@@ -38656,11 +38656,11 @@ func (msgs Messages) ExtTransModelLabel() string {
 	return Catalog.Format(msgs.locale, "extTransModelLabel", nil)
 }
 
-// ExtTransModelDesc says "Leave empty to automatically pick the first model returned by /models."
+// ExtTransModelDesc says "Select Auto to use the first model returned by /models, or choose one from the list."
 // in the language the app shows.
 func ExtTransModelDesc() string { return In(i18n.Locale()).ExtTransModelDesc() }
 
-// ExtTransModelDesc says "Leave empty to automatically pick the first model returned by /models."
+// ExtTransModelDesc says "Select Auto to use the first model returned by /models, or choose one from the list."
 // in the language of msgs.
 func (msgs Messages) ExtTransModelDesc() string {
 	return Catalog.Format(msgs.locale, "extTransModelDesc", nil)
@@ -38796,6 +38796,58 @@ func ExtTransAgentsDesc() string { return In(i18n.Locale()).ExtTransAgentsDesc()
 // in the language of msgs.
 func (msgs Messages) ExtTransAgentsDesc() string {
 	return Catalog.Format(msgs.locale, "extTransAgentsDesc", nil)
+}
+
+// ExtTransAgentsAllFmt says "All ({count})"
+// in the language the app shows.
+func ExtTransAgentsAllFmt(count string) string { return In(i18n.Locale()).ExtTransAgentsAllFmt(count) }
+
+// ExtTransAgentsAllFmt says "All ({count})"
+// in the language of msgs.
+func (msgs Messages) ExtTransAgentsAllFmt(count string) string {
+	return Catalog.Format(msgs.locale, "extTransAgentsAllFmt", map[string]any{"count": count})
+}
+
+// ExtTransAgentsCountFmt says "{count} selected"
+// in the language the app shows.
+func ExtTransAgentsCountFmt(count string) string {
+	return In(i18n.Locale()).ExtTransAgentsCountFmt(count)
+}
+
+// ExtTransAgentsCountFmt says "{count} selected"
+// in the language of msgs.
+func (msgs Messages) ExtTransAgentsCountFmt(count string) string {
+	return Catalog.Format(msgs.locale, "extTransAgentsCountFmt", map[string]any{"count": count})
+}
+
+// ExtTransAgentsNone says "None"
+// in the language the app shows.
+func ExtTransAgentsNone() string { return In(i18n.Locale()).ExtTransAgentsNone() }
+
+// ExtTransAgentsNone says "None"
+// in the language of msgs.
+func (msgs Messages) ExtTransAgentsNone() string {
+	return Catalog.Format(msgs.locale, "extTransAgentsNone", nil)
+}
+
+// ExtTransAgentsSelectAll says "Select All"
+// in the language the app shows.
+func ExtTransAgentsSelectAll() string { return In(i18n.Locale()).ExtTransAgentsSelectAll() }
+
+// ExtTransAgentsSelectAll says "Select All"
+// in the language of msgs.
+func (msgs Messages) ExtTransAgentsSelectAll() string {
+	return Catalog.Format(msgs.locale, "extTransAgentsSelectAll", nil)
+}
+
+// ExtTransAgentsClearAll says "Clear"
+// in the language the app shows.
+func ExtTransAgentsClearAll() string { return In(i18n.Locale()).ExtTransAgentsClearAll() }
+
+// ExtTransAgentsClearAll says "Clear"
+// in the language of msgs.
+func (msgs Messages) ExtTransAgentsClearAll() string {
+	return Catalog.Format(msgs.locale, "extTransAgentsClearAll", nil)
 }
 
 // ExtTransReadingModeLabel says "Reading Mode"

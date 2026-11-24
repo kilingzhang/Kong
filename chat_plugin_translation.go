@@ -66,6 +66,7 @@ type translationPluginRuntime struct {
 	testMsg            string
 	autoResolvedBase   string
 	autoResolvedModel  string
+	agentsMenuOpen     bool
 	inFlightItems      map[string]bool // sessionID + "\x00" + itemID
 	pendingUserOverlay map[string]*agentsvc.TurnItemOverlay
 	queuedUserOverlay  map[string]*agentsvc.TurnItemOverlay // sessionID + "\x00" + trimmedPrompt
@@ -252,6 +253,20 @@ func (a *app) setTranslationAgentOverride(engine string, enabled bool) {
 		a.prefs.Translation.AgentOverrides = make(map[string]bool)
 	}
 	a.prefs.Translation.AgentOverrides[eng] = enabled
+	a.preferencesChanged()
+	a.invalidateAllWindows()
+}
+
+func (a *app) setTranslationAllAgentOverrides(enabled bool) {
+	if a == nil {
+		return
+	}
+	if a.prefs.Translation.AgentOverrides == nil {
+		a.prefs.Translation.AgentOverrides = make(map[string]bool, len(translationAgentEngines))
+	}
+	for _, eng := range translationAgentEngines {
+		a.prefs.Translation.AgentOverrides[eng] = enabled
+	}
 	a.preferencesChanged()
 	a.invalidateAllWindows()
 }

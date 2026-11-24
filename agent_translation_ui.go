@@ -188,7 +188,7 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, _ ui.Col
 			})
 		})
 
-		// Model selector (auto-loaded from GET /models, first model picked automatically when empty) + custom override
+		// Model selector (auto-loaded from GET /models, first model picked automatically when Auto)
 		ui.Column(c.Key("ext-trans-model-sec")).FillWidth().Gap(6).Children(func() {
 			ui.Row(c).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
 				ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
@@ -225,16 +225,6 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, _ ui.Col
 						refBtn.OnClick(func() {
 							a.refreshTranslationModelsAsync()
 						})
-					}
-				})
-			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-				customField := settingsTextField(c, "ext-trans-model-custom", &a.translation.modelDraft, tx.ExtTransModelLabel(), tx.ExtTransModelAutoOption(), 260)
-				customField.OnChange(func() {
-					next := strings.TrimSpace(a.translation.modelDraft)
-					if next != tp.Model {
-						tp.Model = next
-						commitTrans()
 					}
 				})
 			})
@@ -283,41 +273,13 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, _ ui.Col
 			})
 		}
 
-		// Per-Agent (engine) default enablement matrix
-		ui.Column(c.Key("ext-trans-agents-sec")).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, tx.ExtTransAgentsLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-			ui.Text(c, tx.ExtTransAgentsDesc()).FontSize(11.5).TextColor(p.Muted)
-			ui.Row(c.Key("ext-trans-agents-grid")).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-				for _, eng := range translationAgentEngines {
-					engineID := eng
-					active := tp.DefaultEnabled
-					if len(tp.AgentOverrides) > 0 {
-						if v, ok := tp.AgentOverrides[engineID]; ok {
-							active = v
-						}
-					}
-					label := translationEngineDisplayLabel(engineID)
-					bg := p.SurfaceSubtle
-					border := t.Text.Alpha(.10)
-					fg := p.Muted
-					if active {
-						bg = p.Accent.Alpha(.14)
-						border = p.Accent.Alpha(.36)
-						fg = p.Accent
-					}
-					chip := ui.ButtonBase(c.Key("ext-trans-agent-"+engineID)).
-						Height(26).Padding(0, 10).Radius(8).Center().
-						Background(bg).Border(0.5, border).Label(label)
-					chip.Children(func() {
-						ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
-					})
-					chip.OnClick(func() {
-						a.withTargetSettingsAction(target, func() {
-							a.setTranslationAgentOverride(engineID, !active)
-						})
-					})
-				}
+		// Per-Agent (engine) default enablement multi-select dropdown
+		ui.Row(c.Key("ext-trans-agents-row")).FillWidth().MinHeight(34).Gap(12).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+			ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
+				ui.Text(c, tx.ExtTransAgentsLabel()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+				ui.Text(c, tx.ExtTransAgentsDesc()).FontSize(11.5).TextColor(p.Muted)
 			})
+			a.renderTranslationAgentsMultiSelect(c, t, p, tx, target, tp)
 		})
 
 		// Reading Mode & Expression Learning toggles
@@ -393,6 +355,202 @@ func (a *app) renderTranslationSettingsCard(c *ui.Context, p uiPalette, _ ui.Col
 				}
 			})
 		})
+	})
+}
+
+func translationAgentActiveInPrefs(tp *TranslationPluginPreferences, engineID string) bool {
+	if tp == nil {
+		return true
+	}
+	active := tp.DefaultEnabled
+	if len(tp.AgentOverrides) > 0 {
+		if v, ok := tp.AgentOverrides[engineID]; ok {
+			active = v
+		}
+	}
+	return active
+}
+
+func translationAgentsSummaryLabel(tx locales.Messages, tp *TranslationPluginPreferences) (string, int) {
+	enabledNames := make([]string, 0, len(translationAgentEngines))
+	for _, eng := range translationAgentEngines {
+		if translationAgentActiveInPrefs(tp, eng) {
+			enabledNames = append(enabledNames, translationEngineDisplayLabel(eng))
+		}
+	}
+	n := len(enabledNames)
+	switch {
+	case n == 0:
+		return tx.ExtTransAgentsNone(), 0
+	case n == len(translationAgentEngines):
+		return tx.ExtTransAgentsAllFmt(strconv.Itoa(n)), n
+	case n <= 2:
+		return strings.Join(enabledNames, ", "), n
+	default:
+		return tx.ExtTransAgentsCountFmt(strconv.Itoa(n)), n
+	}
+}
+
+func (a *app) renderTranslationAgentsMultiSelect(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, target string, tp *TranslationPluginPreferences) {
+	_, _, _, _, selectedColor, _, segmentColor, popupColor := settingsSurfacesFor(t)
+	summary, enabledCount := translationAgentsSummaryLabel(tx, tp)
+
+	ctrlH := workspaceControlSize(c, 26)
+	radius := float32(7)
+	fontSize := float32(12.5)
+	if usesTouchControls(c) {
+		ctrlH = max(ctrlH, 40)
+		radius = 9
+		fontSize = 13.5
+	}
+
+	trigger := ui.ButtonBase(c.Key("ext-trans-agents-sel")).
+		Role(ui.RolePopUpButton).Label(summary).Tooltip(tx.ExtTransAgentsLabel()).
+		Height(ctrlH).Padding(0, 8, 0, 11).Gap(8).Radius(radius).
+		Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(156)
+	fill := settingsButtonFill(t, segmentColor, touchHover(c, trigger), trigger.Pressed())
+	trigger.Background(fill).Border(1, t.Text.Alpha(.12))
+	applyTouchPressScale(c, trigger, 0.97, c.Preferences().ReduceMotion)
+	trigger.Children(func() {
+		ui.Text(c, summary).FontSize(fontSize).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1)
+		ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
+			chevronUpDown.standardView(c, t.TextMuted)
+		})
+	})
+	trigger.OnClick(func() {
+		playTouchHapticSelection(c)
+		a.translation.agentsMenuOpen = !a.translation.agentsMenuOpen
+		a.invalidateAllWindows()
+	})
+
+	renderItems := func(touch bool) {
+		rowH := workspaceControlSize(c, 26)
+		rowPadV := float32(0)
+		rowPadH := float32(8)
+		itemFont := float32(12.5)
+		if touch {
+			rowH = 44
+			rowPadV = 6
+			rowPadH = 12
+			itemFont = 14
+		}
+		for _, eng := range translationAgentEngines {
+			engineID := eng
+			active := translationAgentActiveInPrefs(tp, engineID)
+			label := translationEngineDisplayLabel(engineID)
+			row := ui.ButtonBase(c.Key("ext-trans-agent-"+engineID)).
+				FillWidth().MinHeight(rowH).Padding(rowPadV, rowPadH).Gap(8).Radius(6).
+				AlignItems(ui.Center).Justify(ui.Start).Label(label)
+			switch {
+			case row.Pressed():
+				row.Background(t.Text.Alpha(.10))
+			case touchHover(c, row):
+				row.Background(selectedColor)
+			}
+			row.Children(func() {
+				box := ui.Box(c).Size(15, 15).Radius(4).Shrink(0).Center()
+				if active {
+					box.Background(p.Accent).Border(0.5, p.Accent)
+					box.Children(func() {
+						checkIcon.standardView(c, ui.RGB(255, 255, 255))
+					})
+				} else {
+					box.Background(t.Text.Alpha(.04)).Border(1, t.Text.Alpha(.24))
+				}
+				txt := ui.Text(c, label).FontSize(itemFont).SingleLine().Ellipsis("…").Grow(1).MinWidth(0).TextColor(t.Text)
+				if active {
+					txt.FontWeight(500)
+				}
+			})
+			row.OnClick(func() {
+				playTouchHapticSelection(c)
+				a.withTargetSettingsAction(target, func() {
+					a.setTranslationAgentOverride(engineID, !active)
+				})
+			})
+		}
+		ui.Box(c).FillWidth().Height(0.5).Margin(3, 4).Background(t.Text.Alpha(.10))
+		ui.Row(c.Key("ext-trans-agents-bulk")).FillWidth().Gap(4).Padding(2, 4, 2, 4).Children(func() {
+			allDisabled := enabledCount == len(translationAgentEngines)
+			selAll := ui.ButtonBase(c.Key("ext-trans-agents-all")).
+				Grow(1).Height(workspaceControlSize(c, 24)).Radius(6).Center().
+				Label(tx.ExtTransAgentsSelectAll()).Disabled(allDisabled)
+			if !allDisabled {
+				if selAll.Pressed() {
+					selAll.Background(t.Text.Alpha(.10))
+				} else if touchHover(c, selAll) {
+					selAll.Background(selectedColor)
+				}
+			}
+			selAll.Children(func() {
+				col := p.Accent
+				if allDisabled {
+					col = p.Muted.Alpha(.55)
+				}
+				ui.Text(c, tx.ExtTransAgentsSelectAll()).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
+			})
+			selAll.OnClick(func() {
+				a.withTargetSettingsAction(target, func() {
+					a.setTranslationAllAgentOverrides(true)
+				})
+			})
+
+			noneDisabled := enabledCount == 0
+			clrAll := ui.ButtonBase(c.Key("ext-trans-agents-clear")).
+				Grow(1).Height(workspaceControlSize(c, 24)).Radius(6).Center().
+				Label(tx.ExtTransAgentsClearAll()).Disabled(noneDisabled)
+			if !noneDisabled {
+				if clrAll.Pressed() {
+					clrAll.Background(t.Text.Alpha(.10))
+				} else if touchHover(c, clrAll) {
+					clrAll.Background(selectedColor)
+				}
+			}
+			clrAll.Children(func() {
+				col := p.Muted
+				if noneDisabled {
+					col = p.Muted.Alpha(.45)
+				}
+				ui.Text(c, tx.ExtTransAgentsClearAll()).FontSize(11.5).FontWeight(500).TextColor(col).SingleLine()
+			})
+			clrAll.OnClick(func() {
+				a.withTargetSettingsAction(target, func() {
+					a.setTranslationAllAgentOverrides(false)
+				})
+			})
+		})
+	}
+
+	if isPhoneWorkspace(c) {
+		phonePopoverOrSheet(c, "ext-trans-agents-sheet", trigger, &a.translation.agentsMenuOpen, tx.ExtTransAgentsLabel(), popupColor, t.Text.Alpha(.14), nil, func(_ ui.Element, _ bool) {
+			ui.Scroll(c.Key("ext-trans-agents-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(2).Children(func() {
+					renderItems(true)
+				})
+			})
+		})
+		return
+	}
+
+	if !a.translation.agentsMenuOpen {
+		return
+	}
+
+	ui.Overlay(c, func() {
+		panel := ui.Column(c.Key("ext-trans-agents-popover")).
+			Role(ui.RolePopup).Label(tx.ExtTransAgentsLabel()).
+			MinWidth(210).Padding(4).Radius(9).Gap(1).
+			Background(popupColor).Border(1, t.Text.Alpha(.12)).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .22)).
+			AttachTo(trigger, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0).AttachEdgeMargin(8)
+		applyAttachedPopoverMotion(c, panel)
+		panel.Children(func() {
+			renderItems(false)
+		})
+		if panel.OverlayShortcut(0, ui.KeyEscape) || (panel.PressedOutside() && !trigger.Hovered() && !trigger.Pressed()) {
+			a.translation.agentsMenuOpen = false
+			a.invalidateAllWindows()
+		}
 	})
 }
 

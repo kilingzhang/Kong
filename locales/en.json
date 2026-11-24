@@ -6759,7 +6759,7 @@
   "extTransBaseURLLabel": "Gateway Base URL",
   "extTransBaseURLDesc": "OpenAI-compatible endpoint (defaults to local Magpie at http://127.0.0.1:3425/v1).",
   "extTransModelLabel": "Model",
-  "extTransModelDesc": "Leave empty to automatically pick the first model returned by /models.",
+  "extTransModelDesc": "Select Auto to use the first model returned by /models, or choose one from the list.",
   "extTransModelAutoOption": "Auto (first from /models)",
   "extTransModelAutoResolvedFmt": "Auto ({model})",
   "@extTransModelAutoResolvedFmt": {
@@ -6787,6 +6787,25 @@
   },
   "extTransAgentsLabel": "Default Enabled Agents",
   "extTransAgentsDesc": "Choose which coding agents enable translation by default; individual sessions can still override.",
+  "extTransAgentsAllFmt": "All ({count})",
+  "@extTransAgentsAllFmt": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "extTransAgentsCountFmt": "{count} selected",
+  "@extTransAgentsCountFmt": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "extTransAgentsNone": "None",
+  "extTransAgentsSelectAll": "Select All",
+  "extTransAgentsClearAll": "Clear",
   "extTransReadingModeLabel": "Reading Mode",
   "extTransReadingModeDesc": "Controls how translated prompts and replies appear in the timeline.",
   "extTransModeBilingual": "Bilingual",
