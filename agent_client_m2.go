@@ -2412,6 +2412,9 @@ func (a *app) agentSessionResumeState(blk *UIBlock, sv *agentSessionView) (canRe
 		return false, false, false
 	}
 	sess, _ := a.agentFindSession(blk.SessionID)
+	if sess.ResourcePaused() {
+		return sess.ResourceProtection.Phase == agentsvc.ResourceProtectionPaused, false, false
+	}
 	if sess.HasActiveWork() || (sv != nil && (sv.status == "running" || sv.activeTurnID != "")) {
 		return false, false, false
 	}
@@ -2449,6 +2452,19 @@ func (a *app) agentResumeSession(blockID, continuePrompt string) {
 	}
 	if sv != nil {
 		sv.promptSuggestion = nil
+	}
+	if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.ResourcePaused() {
+		sessionID := sess.ID
+		sid, _ := splitServerEntityID(sessionID)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err := a.callAgentRPC(ctx, sid, "resource.protection.resume", map[string]any{"session_id": sessionID}, nil)
+			if err != nil {
+				mygo.RunOnMain(func() { a.showAgentActionFailure(sessionID, a.formatAppError(err)); a.invalidateAllWindows() })
+			}
+		}()
+		return
 	}
 	if resumeTurn {
 		prompt := strings.TrimSpace(continuePrompt)

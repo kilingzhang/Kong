@@ -34,17 +34,6 @@ type startupInfoEx struct {
 	attributes uintptr
 }
 
-type ptyOptions struct {
-	Path   string
-	Args   []string
-	Dir    string
-	Env    []string
-	Cols   int
-	Rows   int
-	Width  int
-	Height int
-}
-
 var errPTYClosed = errors.New("pty: closed")
 
 type ptyProc struct {
@@ -60,6 +49,9 @@ type ptyProc struct {
 }
 
 func startPTY(o ptyOptions) (*ptyProc, error) {
+	if o.limitReport != nil {
+		return nil, errors.ErrUnsupported
+	}
 	if err := procCreatePseudoConsole.Find(); err != nil {
 		return nil, errors.New("pty: ConPTY needs Windows 10 1809 or later")
 	}
@@ -184,6 +176,8 @@ func (p *ptyProc) Wait() (int, error) {
 	<-p.exited
 	return p.code, p.waitErr
 }
+
+func (p *ptyProc) Signal() int { return 0 }
 
 func (p *ptyProc) Exited() <-chan struct{} { return p.exited }
 

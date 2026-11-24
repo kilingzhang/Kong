@@ -87,6 +87,8 @@ type Service struct {
 	onIndex       func([]SessionInfo)
 	onEvent       func(Event)
 	resourceEvent func(resourcediag.Event)
+	toolLaunch    func(sessionID, path string, argv []string) (string, []string, bool, error)
+	toolLimitExit func(resourcediag.ToolLimitExit)
 
 	mu       sync.Mutex
 	closed   bool
@@ -105,6 +107,15 @@ func NewServiceWithResourceEvents(onIndex func([]SessionInfo), onEvent func(Even
 		resourceEvent: resourceEvent,
 		sessions:      make(map[string]*session),
 	}
+}
+
+// ConfigureToolLaunch installs the execution host policy before serving terminals.
+func (s *Service) ConfigureToolLaunch(
+	launch func(sessionID, path string, argv []string) (string, []string, bool, error),
+	onLimitExit func(resourcediag.ToolLimitExit),
+) {
+	s.toolLaunch = launch
+	s.toolLimitExit = onLimitExit
 }
 
 func (s *Service) Create(p CreateParams) (SessionInfo, error) {
@@ -262,6 +273,14 @@ func (s *Service) BindAgentSession(terminalID, agentSessionID string) (SessionIn
 	}
 	changed := sess.agentSessionID != agentSessionID
 	if changed {
+		if err := sess.forgetResourceTerminalLocked(); err != nil {
+			sess.mu.Unlock()
+			return SessionInfo{}, err
+		}
+		if sess.resourceProcess.PID > 0 {
+			sess.resourceProcess.SessionID = agentSessionID
+			s.resourceEvent(sess.resourceProcess)
+		}
 		sess.agentSessionID = agentSessionID
 		sess.updatedAt = time.Now().UTC()
 	}
@@ -535,11 +554,13 @@ type session struct {
 	closed         bool
 	gen            uint64
 
-	term     *terminal.Terminal
-	proc     *ptyProc
-	bridge   *ptyBridge
-	readDone chan struct{}
-	subs     map[*mirrorSub]struct{}
+	resourceProcess       resourcediag.Event
+	resourceOwnershipFile string
+	term                  *terminal.Terminal
+	proc                  *ptyProc
+	bridge                *ptyBridge
+	readDone              chan struct{}
+	subs                  map[*mirrorSub]struct{}
 }
 
 func (s *session) snapshotInfo() SessionInfo {
@@ -575,11 +596,30 @@ func (s *session) subsLocked() []*mirrorSub {
 	return out
 }
 
+type ptyOptions struct {
+	Path   string
+	Args   []string
+	Dir    string
+	Env    []string
+	Cols   int
+	Rows   int
+	Width  int
+	Height int
+
+	limitReport *os.File
+}
+
+type toolLimitReceipt struct {
+	file      *os.File
+	sessionID string
+}
+
 func (s *session) startProcess(cwd string, cmdArgs []string, initTitle bool) error {
 	path, args, err := resolveCommand(cmdArgs)
 	if err != nil {
 		return err
 	}
+	targetPath := path
 	env := buildEnvironment(s.origEnv)
 	var shellDir string
 	useShellIntegration := filepath.Base(path) == "zsh"
@@ -594,19 +634,46 @@ func (s *session) startProcess(cwd string, cmdArgs []string, initTitle bool) err
 	cols, rows, cellW, cellH := s.cols, s.rows, s.cellW, s.cellH
 	scrollback, cursor, noBlink := s.scrollback, s.cursor, s.noBlink
 	theme := s.theme
+	sessionID := s.agentSessionID
 	s.mu.Unlock()
 
+	var receipt *toolLimitReceipt
+	var sender *os.File
+	if s.svc.toolLaunch != nil && sessionID != "" && len(cmdArgs) > 0 && filepath.IsAbs(path) {
+		var wrapped bool
+		path, args, wrapped, err = s.svc.toolLaunch(sessionID, path, args)
+		if err == nil && wrapped {
+			var reader *os.File
+			reader, sender, err = os.Pipe()
+			if err == nil {
+				receipt = &toolLimitReceipt{file: reader, sessionID: sessionID}
+			}
+		}
+		if err != nil {
+			if shellDir != "" {
+				_ = os.RemoveAll(shellDir)
+			}
+			return err
+		}
+	}
 	proc, err := startPTY(ptyOptions{
-		Path:   path,
-		Args:   args,
-		Dir:    cwd,
-		Env:    env,
-		Cols:   cols,
-		Rows:   rows,
-		Width:  cols * cellW,
-		Height: rows * cellH,
+		Path:        path,
+		Args:        args,
+		Dir:         cwd,
+		Env:         env,
+		Cols:        cols,
+		Rows:        rows,
+		Width:       cols * cellW,
+		Height:      rows * cellH,
+		limitReport: sender,
 	})
+	if sender != nil {
+		_ = sender.Close()
+	}
 	if err != nil {
+		if receipt != nil {
+			_ = receipt.file.Close()
+		}
 		if shellDir != "" {
 			_ = os.RemoveAll(shellDir)
 		}
@@ -629,6 +696,9 @@ func (s *session) startProcess(cwd string, cmdArgs []string, initTitle bool) err
 	if err != nil {
 		_ = bridge.Close()
 		_ = proc.Kill()
+		if receipt != nil {
+			_ = receipt.file.Close()
+		}
 		if shellDir != "" {
 			_ = os.RemoveAll(shellDir)
 		}
@@ -637,12 +707,21 @@ func (s *session) startProcess(cwd string, cmdArgs []string, initTitle bool) err
 	term.ResizePixels(cols, rows, cellW, cellH)
 
 	readDone := make(chan struct{})
+	var resourceProcess resourcediag.Event
+	if s.svc.resourceEvent != nil {
+		if pid := proc.Pid(); pid > 0 {
+			identity, _ := resourcediag.ProcessIdentity(pid)
+			resourceProcess = resourcediag.Event{
+				Kind: "root_start", Group: "terminal", PID: pid, Started: identity.Started,
+			}
+		}
+	}
 	s.mu.Lock()
 	s.gen++
 	gen := s.gen
-	s.shell = path
+	s.shell = targetPath
 	if initTitle || s.title == "" {
-		s.title = filepath.Base(path)
+		s.title = filepath.Base(targetPath)
 	}
 	s.exited = false
 	s.exitCode = 0
@@ -650,14 +729,18 @@ func (s *session) startProcess(cwd string, cmdArgs []string, initTitle bool) err
 	s.proc = proc
 	s.bridge = bridge
 	s.readDone = readDone
+	resourceProcess.SessionID = s.agentSessionID
+	s.resourceProcess = resourceProcess
+	if resourceProcess.PID > 0 {
+		s.svc.resourceEvent(resourceProcess)
+	}
 	s.mu.Unlock()
 
-	s.recordResourceProcess("root_start", proc.Pid())
-	go s.readPTY(gen, proc, bridge, term, shellDir, readDone)
+	go s.readPTY(gen, proc, bridge, term, shellDir, readDone, resourceProcess, receipt)
 	return nil
 }
 
-func (s *session) readPTY(gen uint64, proc *ptyProc, bridge *ptyBridge, term *terminal.Terminal, shellDir string, readDone chan struct{}) {
+func (s *session) readPTY(gen uint64, proc *ptyProc, bridge *ptyBridge, term *terminal.Terminal, shellDir string, readDone chan struct{}, resourceProcess resourcediag.Event, receipt *toolLimitReceipt) {
 	defer close(readDone)
 	defer func() {
 		if shellDir != "" {
@@ -667,8 +750,21 @@ func (s *session) readPTY(gen uint64, proc *ptyProc, bridge *ptyBridge, term *te
 
 	waitDone := make(chan int, 1)
 	go func() {
-		code, _ := proc.Wait()
-		s.recordResourceProcess("root_exit", proc.Pid())
+		code, err := proc.Wait()
+		if receipt != nil {
+			s.recordToolLimitExit(proc, receipt, code, err)
+		}
+		if resourceProcess.PID > 0 {
+			s.mu.Lock()
+			if s.gen == gen {
+				resourceProcess = s.resourceProcess
+				_ = s.forgetResourceTerminalLocked()
+				s.resourceProcess = resourcediag.Event{}
+			}
+			resourceProcess.Kind = "root_exit"
+			s.svc.resourceEvent(resourceProcess)
+			s.mu.Unlock()
+		}
 		waitDone <- code
 		// Drain buffered output written right before exit, then hang up any background
 		// descendants still holding the slave fd open.
@@ -725,12 +821,22 @@ func (s *session) readPTY(gen uint64, proc *ptyProc, bridge *ptyBridge, term *te
 	s.svc.emitIndex()
 }
 
-func (s *session) recordResourceProcess(kind string, pid int) {
-	if s.svc.resourceEvent != nil && pid > 0 {
-		s.svc.resourceEvent(resourcediag.Event{
-			Kind: kind, Group: "terminal", SessionID: s.agentSessionID, PID: pid,
-		})
+func (s *session) recordToolLimitExit(proc *ptyProc, receipt *toolLimitReceipt, code int, waitErr error) {
+	defer receipt.file.Close()
+	if waitErr != nil || s.svc.toolLimitExit == nil {
+		return
 	}
+	limits, confirmed := resourcediag.ReadInstalledToolLimits(receipt.file)
+	if !confirmed {
+		return
+	}
+	outcome := resourcediag.ToolLimitExit{
+		SessionID: receipt.sessionID, PID: proc.Pid(), Limits: limits, Signal: proc.Signal(),
+	}
+	if outcome.Signal == 0 {
+		outcome.ExitCode = &code
+	}
+	s.svc.toolLimitExit(outcome)
 }
 
 func (s *session) handleTitle(title string) {
@@ -968,6 +1074,7 @@ func (s *session) restart(newCwd string, newCmd []string) (SessionInfo, error) {
 	s.term = nil
 	s.proc = nil
 	s.bridge = nil
+	s.resourceProcess = resourcediag.Event{}
 	s.initialCwd = cwd
 	s.cwd = cwd
 	s.updatedAt = time.Now().UTC()
@@ -1011,6 +1118,7 @@ func (s *session) close() {
 	s.term = nil
 	s.proc = nil
 	s.bridge = nil
+	s.resourceProcess = resourcediag.Event{}
 	subs := s.subsLocked()
 	s.subs = make(map[*mirrorSub]struct{})
 	s.mu.Unlock()

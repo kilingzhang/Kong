@@ -53,6 +53,7 @@ type activeTurnTracking struct {
 	prompt           string
 	activeProfile    ExecutionProfile
 	isSchedulerTurn  bool
+	resourceDiagnosticID string
 	assistantText    strings.Builder
 	tokensUsed       int64
 	startedAt        time.Time
@@ -547,6 +548,9 @@ func (s *Service) sessionTurnEpoch(sessionID string) uint64 {
 }
 
 func (s *Service) executeScheduledOrDirectTurn(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
+	if !s.resourceTurnAllowed(sessionID, opts.resourceDiagnosticID) {
+		return Session{}, "", ErrResourcePaused
+	}
 	epoch := s.markTurnSlotActive(sessionID)
 	return s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, prompt, opts, epoch)
 }
@@ -586,6 +590,12 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	if !ok {
 		s.diagOperationFailure("turn.start_failed", "find_session", Session{}, ErrSessionNotFound)
 		return Session{}, "", ErrSessionNotFound
+	}
+	if !s.resourceTurnAllowed(sessionID, opts.resourceDiagnosticID) {
+		return sess, "", ErrResourcePaused
+	}
+	if opts.resourceDiagnosticID != "" {
+		return s.launchResourceDiagnostic(ctx, sess, proj, prompt, opts)
 	}
 	if sess.IsProviderNativeSubagent() {
 		err := errors.New("provider-native subagents run on their own")
@@ -1622,6 +1632,9 @@ func (s *Service) startProviderDriverTurn(
 	}
 
 	pending := s.beginTurnStart(sessionID)
+	if pending == nil {
+		return Session{}, "", ErrResourcePaused
+	}
 	turnID, startErr := managed.ps.StartTurn(ctx, turnReq)
 	if startErr != nil {
 		s.abortTurnStart(sessionID, pending)
@@ -1745,7 +1758,7 @@ func (s *Service) handleSynchronousStartError(
 	return failed, "", startErr
 }
 
-func (s *Service) beginTurnTracking(sessionID, prompt string, profile ExecutionProfile, isSchedulerTurn bool) {
+func (s *Service) beginTurnTracking(sessionID, prompt string, profile ExecutionProfile, isSchedulerTurn bool, diagnosisIDs ...string) {
 	s.schedMu.Lock()
 	if s.turnTrackBySess == nil {
 		s.turnTrackBySess = make(map[string]*activeTurnTracking)
@@ -1755,6 +1768,9 @@ func (s *Service) beginTurnTracking(sessionID, prompt string, profile ExecutionP
 		activeProfile:   profile.Clone(),
 		isSchedulerTurn: isSchedulerTurn,
 		startedAt:       time.Now(),
+	}
+	if len(diagnosisIDs) > 0 {
+		s.turnTrackBySess[sessionID].resourceDiagnosticID = diagnosisIDs[0]
 	}
 	s.schedMu.Unlock()
 }
@@ -1776,6 +1792,28 @@ func (s *Service) takeTurnTracking(sessionID string) *activeTurnTracking {
 	delete(s.turnTrackBySess, sessionID)
 	s.schedMu.Unlock()
 	return tr
+}
+
+func (s *Service) takeTurnTrackingForCompletion(sessionID, turnID string) *activeTurnTracking {
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	tr := s.turnTrackBySess[sessionID]
+	if tr != nil && tr.resourceDiagnosticID != "" && tr.turnID != turnID {
+		return nil
+	}
+	delete(s.turnTrackBySess, sessionID)
+	return tr
+}
+
+func (s *Service) setResourceDiagnosticTrackingID(sessionID, diagnosisID, turnID string) {
+	if turnID == "" {
+		return
+	}
+	s.schedMu.Lock()
+	defer s.schedMu.Unlock()
+	if tr := s.turnTrackBySess[sessionID]; tr != nil && tr.resourceDiagnosticID == diagnosisID && tr.turnID == "" {
+		tr.turnID = turnID
+	}
 }
 
 func (s *Service) resetSchedulerLoopCount(sessionID string) {
@@ -2440,6 +2478,10 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
 		s.clearHeldTurnCompletion(sessionID)
+		return
+	}
+	if sess.ResourcePaused() {
+		s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 		return
 	}
 	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {

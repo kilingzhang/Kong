@@ -118,10 +118,9 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 		if effModel != "" {
 			params.Model = protocol.Ptr(effModel)
 		}
-		// A forked thread keeps working for the caller that asked for it, so it
-		// carries the same session/server environment as the session it was
-		// forked from.
-		if shellEnv, _ := s.sessionToolConfig(sess.ID); len(shellEnv) > 0 {
+		// The new Kong session is allocated after the native fork returns.
+		// Its first turn attaches its own marker, never the source marker.
+		if shellEnv := s.sessionToolEnvironment(sess.ID); len(shellEnv) > 0 {
 			if cfg := buildCodexThreadConfigWithShellEnv("", "", "", shellEnv); len(cfg) > 0 {
 				params.Config = cfg
 			}
@@ -485,6 +484,9 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	_, snap, err := s.store.DeleteSession(sessionID)
 	if err != nil {
 		return IndexSnapshot{}, err
+	}
+	if s.resourceMarkers != nil {
+		s.resourceMarkers.ForgetSession(sessionID)
 	}
 	s.firstMessages.invalidate(sessionID)
 	engines := sess.DistinctProviderEngines()

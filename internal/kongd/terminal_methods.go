@@ -38,6 +38,9 @@ func (s *Server) registerTerminalMethods() {
 		if strings.TrimSpace(in.ID) == "" {
 			in.ID = "term-" + randomHex(8)
 		}
+		if paused := s.resourceTerminalAdmission(in.AgentSessionID); paused != nil {
+			return nil, paused
+		}
 		info, err := s.terms.Create(in)
 		if err != nil {
 			return nil, mapTerminalError(err)
@@ -127,6 +130,11 @@ func (s *Server) registerTerminalMethods() {
 		if in.TerminalID == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
 		}
+		if term, ok := s.terms.Get(in.TerminalID); ok {
+			if paused := s.resourceTerminalAdmission(term.AgentSessionID); paused != nil {
+				return nil, paused
+			}
+		}
 		info, err := s.terms.Restart(in.RestartParams)
 		if err != nil {
 			return nil, mapTerminalError(err)
@@ -166,6 +174,9 @@ func (s *Server) registerTerminalMethods() {
 		}
 		if in.TerminalID == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "terminal_id is required")
+		}
+		if paused := s.resourceTerminalAdmission(in.AgentSessionID); paused != nil {
+			return nil, paused
 		}
 		info, err := s.terms.BindAgentSession(in.TerminalID, in.AgentSessionID)
 		if err != nil {

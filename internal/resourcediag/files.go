@@ -1,6 +1,7 @@
 package resourcediag
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,14 +11,15 @@ import (
 )
 
 const (
-	serverLogLimit = 4 << 20
-	uiLogLimit     = 512 << 10
-	maxLogAge      = 7 * 24 * time.Hour
+	serverLogLimit     = 4 << 20
+	uiLogLimit         = 512 << 10
+	protectionLogLimit = 512 << 10
+	maxLogAge          = 7 * 24 * time.Hour
 )
 
 var fileMu sync.Mutex
 
-var resourceLogNames = [...]string{"server.previous.jsonl", "server.jsonl", "ui.previous.jsonl", "ui.jsonl"}
+var resourceLogNames = [...]string{"server.previous.jsonl", "server.jsonl", "ui.previous.jsonl", "ui.jsonl", "protection.previous.jsonl", "protection.jsonl"}
 
 // Files returns only the bounded resource logs eligible for diagnostic export.
 func Files(stateDir string) []string {
@@ -135,4 +137,18 @@ func appendBatch(stateDir, name string, data []byte, limit int64) error {
 	}
 	_, err = f.Write(data)
 	return errors.Join(err, f.Close())
+}
+
+func appendProtectionLog(stateDir string, records []byte) error {
+	for len(records) > protectionLogLimit {
+		end := bytes.LastIndexByte(records[:protectionLogLimit], '\n') + 1
+		if end == 0 {
+			return errors.New("oversize resource protection record")
+		}
+		if err := appendBatch(stateDir, "protection", records[:end], protectionLogLimit); err != nil {
+			return err
+		}
+		records = records[end:]
+	}
+	return appendBatch(stateDir, "protection", records, protectionLogLimit)
 }

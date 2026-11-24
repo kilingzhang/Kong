@@ -15,9 +15,15 @@ const (
 type Process struct {
 	PID, PPID int
 	// Started and RootStarted are Unix microseconds. Pair each with its PID.
-	Started, RootStarted int64
-	RootPID              int
-	Name, Group          string
+	Started, RootStarted      int64
+	RootPID                   int
+	Name, Group               string
+	SessionID, TurnID, ToolID string
+	CPUNanos                  uint64
+	CPUAvailable              bool
+	OwnershipConflict         bool
+	Unverified                bool
+	recoveredMarker           bool
 	// Footprint is the physical memory footprint in bytes.
 	Footprint          uint64
 	FootprintAvailable bool
@@ -39,6 +45,9 @@ type SampleData struct {
 	// Swap counters are pages transferred since boot, expressed in bytes.
 	SwapInBytes, SwapOutBytes uint64
 	SwapAvailable             bool
+	// Live records process identities independently of metric availability.
+	// A nil table means the batch did not inspect process identities.
+	Live map[int]int64
 }
 
 // Sample collects current pressure and metrics for the given roots and their descendants.
@@ -51,6 +60,21 @@ func Sample(roots map[int]string) (SampleData, error) {
 // ancestry takes precedence over retained attribution.
 func SampleTracked(roots map[int]string, retained map[int]Process) (SampleData, error) {
 	return sampleTracked(roots, retained)
+}
+
+type MarkerOwnership struct {
+	SessionID string
+	Conflict  bool
+	// recoveredGroup identifies a marker revalidated for this sample only.
+	recoveredGroup string
+}
+
+type samplingRequest struct {
+	roots      map[int]Event
+	retained   map[int]Process
+	discover   func([]Process, map[int]Event) map[int]MarkerOwnership
+	withTable  bool
+	diagnostic bool
 }
 
 func attributeProcesses(processes []Process, roots map[int]string, retained map[int]Process) []Process {

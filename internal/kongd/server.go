@@ -313,6 +313,7 @@ func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp Response
 // Server is the persistent, business-agnostic Kong control & extension daemon.
 type Server struct {
 	resources            *resourcediag.Recorder
+	protection           *hostResourceProtection
 	managementMu         sync.Mutex
 	settings             ServerSettings
 	network              NetworkStatus
@@ -436,12 +437,21 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	s.resources = resourcediag.New(resolved.StateDir, s.localResourceUIPIDs, func(err error) {
 		logger.Printf("resource diagnostics: %v", err)
 	})
+	if err := s.configureResourceProtection(); err != nil {
+		return nil, fmt.Errorf("resource protection configuration: %w", err)
+	}
+	var markers *resourcediag.SessionMarkers
+	if s.protection != nil {
+		markers = s.protection.markers
+	}
 	var recordResource func(resourcediag.Event)
 	if s.resources != nil {
 		recordResource = s.resources.Record
 	}
 	agentSvc, err := agentsvc.New(agentsvc.Options{
 		ResourceEvent:          recordResource,
+		ResourceMarkers:        markers,
+		ResourceToolHelper:     exePath,
 		StateDir:               resolved.StateDir,
 		ServerSocketPath:       resolved.SocketPath,
 		ServerEndpoint:         resolved.Endpoint,
@@ -581,6 +591,10 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		},
 		recordResource,
 	)
+	if s.protection != nil {
+		s.terms.ConfigureToolLaunch(s.resourceTerminalCommand, s.resources.RecordToolLimitExit)
+	}
+	s.registerResourceProtectionMethods()
 	s.registerTerminalMethods()
 	s.registerHostMethods()
 	s.registerFSMethods()
@@ -1040,6 +1054,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	serveErr := make(chan error, len(bound)+2)
+	stopResourceProtection := s.startResourceProtection(ctx)
 	var httpServers []*http.Server
 	for _, b := range bound {
 		connKind := b.connKind
@@ -1058,8 +1073,6 @@ func (s *Server) Run(ctx context.Context) error {
 		}(srv, b.ln)
 	}
 
-	stopResourceDiagnostics := s.resources.Start()
-	defer stopResourceDiagnostics()
 	s.signalReady()
 	s.startMeshRegistrar(ctx)
 	ryugiUpdateDone := make(chan struct{})
@@ -1109,8 +1122,12 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.terms != nil {
 		_ = s.terms.Close()
 	}
+	stopResourceProtection()
 	if s.agent != nil {
 		_ = s.agent.Close()
+	}
+	if s.protection != nil {
+		s.protection.markers.Close()
 	}
 	if s.remoteHost != nil {
 		s.remoteHost.Close()

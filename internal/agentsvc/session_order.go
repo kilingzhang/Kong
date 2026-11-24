@@ -55,6 +55,7 @@ func cloneSession(s Session) Session {
 	s.ProviderSubagent = s.ProviderSubagent.Clone()
 	s.ProviderThreads = slices.Clone(s.ProviderThreads)
 	s.Schedulers = s.Schedulers.Clone()
+	s.ResourceProtection = s.ResourceProtection.clone()
 	if s.PendingHandoff != nil {
 		cp := *s.PendingHandoff
 		s.PendingHandoff = &cp

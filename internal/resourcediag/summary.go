@@ -44,6 +44,7 @@ type summary struct {
 	Groups               map[string]groupTotals `json:"groups"`
 	HostAgentFamilies    []HostAgentFamily      `json:"host_agent_families,omitempty"`
 	ActiveTurnCount      int                    `json:"active_turn_count"`
+	SessionReadings      []sessionUsage         `json:"session_readings,omitempty"`
 	ActiveTurns          []activeTurn           `json:"active_turns,omitempty"`
 	Largest              []processRow           `json:"largest,omitempty"`
 	Growing              []processRow           `json:"growing,omitempty"`
@@ -115,13 +116,15 @@ func (h *sampleHistory) summarize(now time.Time, data SampleData, roots map[int]
 	for _, p := range data.Processes {
 		prev, seen := h.processes[p.PID]
 		same := seen && prev.Started == p.Started
-		var e Event
-		known := false
-		if root, present := next[p.RootPID]; present && root.Started == p.RootStarted {
-			e, known = roots[p.RootPID]
-		}
-		if !known && same && p.RootPID == prev.RootPID && p.RootStarted == prev.RootStarted {
-			e = h.owners[p.PID]
+		e := Event{SessionID: p.SessionID, TurnID: p.TurnID, ToolID: p.ToolID}
+		if p.SessionID == "" && !p.OwnershipConflict {
+			var known bool
+			if root, present := next[p.RootPID]; present && root.Started == p.RootStarted {
+				e, known = roots[p.RootPID]
+			}
+			if !known && same && p.RootPID == prev.RootPID && p.RootStarted == prev.RootStarted {
+				e = h.owners[p.PID]
+			}
 		}
 		if e.SessionID != "" {
 			owners[p.PID] = e
@@ -195,4 +198,29 @@ func top(rows []processRow, growth bool) []processRow {
 		return a > b
 	})
 	return rows[:min(8, len(rows))]
+}
+
+type sessionUsage struct {
+	SessionID        string   `json:"session_id"`
+	CPUPercent       *float64 `json:"cpu_percent,omitempty"`
+	MemoryBytes      *uint64  `json:"memory_bytes,omitempty"`
+	CPUIncomplete    bool     `json:"cpu_incomplete,omitempty"`
+	MemoryIncomplete bool     `json:"memory_incomplete,omitempty"`
+}
+
+func (s *summary) setSessionReadings(readings map[string]sessionReading) {
+	for id, reading := range readings {
+		row := sessionUsage{SessionID: id, CPUIncomplete: !reading.cpuComplete, MemoryIncomplete: !reading.memoryComplete}
+		if reading.cpuKnown {
+			row.CPUPercent = &reading.cpu
+		}
+		if reading.memoryKnown {
+			row.MemoryBytes = &reading.memory
+		}
+		s.SessionReadings = append(s.SessionReadings, row)
+	}
+	sort.Slice(s.SessionReadings, func(i, j int) bool {
+		return s.SessionReadings[i].SessionID < s.SessionReadings[j].SessionID
+	})
+	s.SessionReadings = s.SessionReadings[:min(64, len(s.SessionReadings))]
 }

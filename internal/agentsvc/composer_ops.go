@@ -546,6 +546,9 @@ func orchestratorExecuteSteerDirective(sess Session, userPrompt string) string {
 // visible user chat bubble. The underlying RPC is dispatched asynchronously on schedWG so
 // calling this from notification/step observers never blocks or deadlocks the provider reader.
 func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text string) error {
+	if !s.resourceTurnAllowed(sessionID, "") {
+		return ErrResourcePaused
+	}
 	_ = ctx
 	trimmed := strings.TrimSpace(text)
 	if sessionID == "" || trimmed == "" {
@@ -662,6 +665,9 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 	sess, _, ok := s.store.FindSession(opts.SessionID)
 	if !ok {
 		return Session{}, "", false, ErrSessionNotFound
+	}
+	if sess.ResourcePaused() {
+		return sess, "", false, ErrResourcePaused
 	}
 	if psSess, psTurnID, psSteered, handled, psErr := s.steerLiveProviderSession(ctx, sess, opts); handled {
 		if psErr != nil {

@@ -4,6 +4,7 @@ package resourcediag
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -25,10 +26,12 @@ const (
 
 // These layouts match RUSAGE_INFO_V0 and HOST_VM_INFO64_REV1_COUNT on macOS.
 type processRusage struct {
-	_         [16]byte  // UUID
-	_         [7]uint64 // CPU, wakeups, page-ins, wired and resident size
-	footprint uint64
-	_         [2]uint64 // Start and exit absolute times
+	_          [16]byte // UUID
+	userTime   uint64   // CPU time in nanoseconds
+	systemTime uint64
+	_          [5]uint64 // Wakeups, page-ins, wired and resident size
+	footprint  uint64
+	_          [2]uint64 // Start and exit absolute times
 }
 
 type hostVMStatistics struct {
@@ -38,11 +41,22 @@ type hostVMStatistics struct {
 	_       [3]uint64 // Compressor, throttled, external, internal and uncompressed totals
 }
 
+type machTimebase struct {
+	numer uint32
+	denom uint32
+}
+
+func (t machTimebase) nanoseconds(ticks uint64) uint64 {
+	numer, denom := uint64(t.numer), uint64(t.denom)
+	return (ticks/denom)*numer + (ticks%denom)*numer/denom
+}
+
 type samplerSymbols struct {
 	processName  func(int32, *byte, uint32) int32
 	processUsage func(int32, int32, *processRusage) int32
 	hostStats    func(uint32, int32, *hostVMStatistics, *uint32) int32
 	hostPort     uint32
+	timebase     machTimebase
 }
 
 var libSystem = sync.OnceValues(func() (uintptr, error) {
@@ -67,20 +81,34 @@ func loadDarwinFunctions(functions map[string]any) error {
 var loadSampler = sync.OnceValues(func() (samplerSymbols, error) {
 	var symbols samplerSymbols
 	var hostSelf func() uint32
+	var timebaseInfo func(*machTimebase) int32
 	err := loadDarwinFunctions(map[string]any{
-		"proc_name":         &symbols.processName,
-		"proc_pid_rusage":   &symbols.processUsage,
-		"host_statistics64": &symbols.hostStats,
-		"mach_host_self":    &hostSelf,
+		"proc_name":          &symbols.processName,
+		"proc_pid_rusage":    &symbols.processUsage,
+		"host_statistics64":  &symbols.hostStats,
+		"mach_host_self":     &hostSelf,
+		"mach_timebase_info": &timebaseInfo,
 	})
-	if err == nil {
-		// Share one host send right for the lifetime of the sampler.
-		symbols.hostPort = hostSelf()
+	if err != nil {
+		return symbols, err
 	}
-	return symbols, err
+	if code := timebaseInfo(&symbols.timebase); code != 0 || symbols.timebase.denom == 0 || symbols.timebase.numer == 0 {
+		return symbols, fmt.Errorf("read Mach timebase: code %d", code)
+	}
+	// Share one host send right for the lifetime of the sampler.
+	symbols.hostPort = hostSelf()
+	return symbols, nil
 })
 
 func sampleTracked(roots map[int]string, retained map[int]Process) (SampleData, error) {
+	return readSample(roots, samplingRequest{retained: retained, withTable: len(roots) > 0 || len(retained) > 0, diagnostic: true})
+}
+
+func sampleOwned(request samplingRequest) (SampleData, error) {
+	return readSample(nil, request)
+}
+
+func readSample(legacyRoots map[int]string, request samplingRequest) (SampleData, error) {
 	data := SampleData{Pressure: currentPressure()}
 	symbols, err := loadSampler()
 	if err != nil {
@@ -94,7 +122,7 @@ func sampleTracked(roots map[int]string, retained map[int]Process) (SampleData, 
 		data.SwapOutBytes = stats.swapOut * pageSize
 		data.SwapAvailable = true
 	}
-	if len(roots) == 0 && len(retained) == 0 {
+	if !request.withTable {
 		return data, nil
 	}
 
@@ -102,10 +130,16 @@ func sampleTracked(roots map[int]string, retained map[int]Process) (SampleData, 
 	if err != nil {
 		return data, fmt.Errorf("read the process table: %w", err)
 	}
-	data.HostAgentFamilies = hostAgentFamilies(table, uint32(os.Getuid()))
+	if request.diagnostic {
+		data.HostAgentFamilies = hostAgentFamilies(table, uint32(os.Getuid()))
+	}
+	data.Live = make(map[int]int64, len(table))
 	processes := make([]Process, 0, len(table))
 	for _, item := range table {
 		pid, started := int(item.Proc.P_pid), processStart(item)
+		if pid > 0 {
+			data.Live[pid] = started
+		}
 		if pid > 0 && started > 0 {
 			processes = append(processes, Process{
 				PID: pid, PPID: int(item.Eproc.Ppid), Started: started,
@@ -113,22 +147,38 @@ func sampleTracked(roots map[int]string, retained map[int]Process) (SampleData, 
 			})
 		}
 	}
-	attributed := attributeProcesses(processes, roots, retained)
+	var attributed []Process
+	if legacyRoots != nil {
+		attributed = attributeProcesses(processes, legacyRoots, request.retained)
+	} else {
+		attributed = attributeOwnedProcesses(processes, request.roots, request.retained, request.discover)
+	}
 	data.Processes = attributed[:0]
 	for _, process := range attributed {
+		if !request.diagnostic && process.SessionID == "" {
+			continue
+		}
 		var name [256]byte
-		if symbols.processName(int32(process.PID), &name[0], uint32(len(name))) > 0 {
+		if request.diagnostic && symbols.processName(int32(process.PID), &name[0], uint32(len(name))) > 0 {
 			process.Name = path.Base(unix.ByteSliceToString(name[:]))
 		}
 		var usage processRusage
 		if symbols.processUsage(int32(process.PID), rusageInfoV0, &usage) == 0 {
 			process.Footprint = usage.footprint
 			process.FootprintAvailable = true
+			process.CPUNanos = symbols.timebase.nanoseconds(usage.userTime + usage.systemTime)
+			process.CPUAvailable = true
 		}
 		// Ignore processes that exited or whose PID changed owners between the
 		// table read and the per-process queries.
 		current, err := unix.SysctlKinfoProc("kern.proc.pid", process.PID)
 		if err == nil && processStart(*current) == process.Started {
+			data.Processes = append(data.Processes, process)
+		} else if process.SessionID != "" {
+			// Retain the table identity as unknown for this reading, so a
+			// racing exit or failed query cannot prove a healthy total.
+			process.FootprintAvailable, process.CPUAvailable = false, false
+			process.Unverified = true
 			data.Processes = append(data.Processes, process)
 		}
 	}
@@ -181,6 +231,25 @@ func hostAgentFamilies(table []unix.KinfoProc, realUID uint32) []HostAgentFamily
 		families[i].ParentName = parents[families[i].ParentPID]
 	}
 	return families
+}
+
+// ProcessIdentity checks a specific PID independently of the sampler.
+// A zero identity with no error means the PID was absent.
+func ProcessIdentity(pid int) (Identity, error) {
+	if pid <= 0 || pid > 1<<31-1 {
+		return Identity{}, fmt.Errorf("invalid process ID %d", pid)
+	}
+	rows, err := unix.SysctlKinfoProcSlice("kern.proc.pid", pid)
+	if errors.Is(err, unix.ESRCH) || (err == nil && len(rows) == 0) {
+		return Identity{}, nil
+	}
+	if err != nil {
+		return Identity{}, err
+	}
+	if len(rows) != 1 || int(rows[0].Proc.P_pid) != pid || processStart(rows[0]) <= 0 {
+		return Identity{}, fmt.Errorf("unavailable identity for process %d", pid)
+	}
+	return Identity{PID: pid, Started: processStart(rows[0])}, nil
 }
 
 func processStart(info unix.KinfoProc) int64 {

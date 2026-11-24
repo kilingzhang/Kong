@@ -191,6 +191,8 @@ type agyActiveTurnState struct {
 	silentCollector        func(string)
 	isOutOfTurn            bool
 	outOfTurnSlotEpoch     uint64
+	resourceDiagnosticID   string
+	resourceCancelForced   atomic.Bool
 	outOfTurnSignalCh      chan struct{}
 	outOfTurnFinishCh      chan string
 	sawAssistantAfterTool  bool
@@ -1353,6 +1355,7 @@ func (s *Service) ensureAntigravityClientForMode(ctx context.Context, projectRoo
 			release()
 			return nil, err
 		}
+		s.configureAntigravityResourceHook(&spec)
 		var releaseOnce sync.Once
 		releaseAll := func() {
 			releaseOnce.Do(func() {
@@ -2410,9 +2413,13 @@ func (s *Service) ensureAntigravitySession(
 	mcpEndpoint string,
 	mcpToken string,
 	toolsSig string,
+	requireOriginal bool,
 ) (threadID, resolvedModel, resolvedEffort string, err error) {
 	meta := buildAntigravitySessionMeta(client.initRes, client.runtimeVersion, sess, s.stateDir, proj.RootPath)
 	threadID = sess.NativeThreadIDForEngine(EngineAntigravity)
+	if requireOriginal && threadID == "" {
+		return "", "", "", errors.New("original Antigravity session is unavailable")
+	}
 
 	var additionalDirs []string
 	if mediaDir := s.antigravitySessionMediaDir(sess.ID); mediaDir != "" {
@@ -2463,10 +2470,14 @@ func (s *Service) ensureAntigravitySession(
 		extractModes(res)
 	} else if !loadedOnTarget || !s.isSharedMCPAttached(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig) {
 		s.maybeStageImportedAntigravityDB(client.spec.ACPDir, sess)
+		s.bindAntigravityResourceMarker(sess.ID, threadID)
 		s.beginAntigravitySessionLoad(threadID)
 		res, rErr := client.SessionResume(ctx, threadID, proj.RootPath, additionalDirs, mcpServers, meta)
 		s.endAntigravitySessionLoad(threadID, client)
 		if rErr != nil {
+			if requireOriginal {
+				return "", "", "", rErr
+			}
 			// If external/stale thread cannot be resumed, start a fresh native thread and carry local history digest.
 			freshRes, fErr := client.SessionNew(ctx, proj.RootPath, additionalDirs, mcpServers, meta)
 			if fErr != nil {
@@ -2476,6 +2487,9 @@ func (s *Service) ensureAntigravitySession(
 			cfgOpts = freshRes.ConfigOptions
 			extractModes(freshRes)
 		} else {
+			if requireOriginal && strings.TrimSpace(res.SessionID) != threadID {
+				return "", "", "", errors.New("Antigravity resumed a different native session")
+			}
 			if strings.TrimSpace(res.SessionID) != "" {
 				threadID = strings.TrimSpace(res.SessionID)
 			}
@@ -2488,6 +2502,7 @@ func (s *Service) ensureAntigravitySession(
 		modesCurrent = loadedMeta.currentMode
 		modesAvail = append([]string(nil), loadedMeta.availableModes...)
 	}
+	s.bindAntigravityResourceMarker(sess.ID, threadID)
 
 	// Update cached model catalog opportunistically when configOptions arrive.
 	if discovered := parseModelsFromConfigOptions(cfgOpts); len(discovered) > 0 {
@@ -2998,7 +3013,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
 	prevThreadID := sess.NativeThreadIDForEngine(EngineAntigravity)
-	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort, effRuntime, mcpEndpoint, mcpToken, toolsSig)
+	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort, effRuntime, mcpEndpoint, mcpToken, toolsSig, opts.resourceDiagnosticID != "")
 	cancel()
 	if err != nil {
 		_, snap, _ := s.store.UpdateSession(sess.ID, func(st *Session) {
@@ -3191,7 +3206,10 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	turnID := newID("turn")
 	nowMs := time.Now().UnixMilli()
 	turnStartedAt := s.resolveTurnStartedAt(sess.ID, opts.IsSchedulerTurn, nowMs)
-	pending := s.beginTurnStart(sess.ID)
+	pending := s.beginTurnStart(sess.ID, opts.resourceDiagnosticID)
+	if pending == nil {
+		return Session{}, "", ErrResourcePaused
+	}
 
 	persistUserSelection := opts.ProfileOverride == nil
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
@@ -3322,6 +3340,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		promptQueuedCh:       promptQueuedCh,
 		doneCh:               make(chan struct{}),
 	}
+	turnState.resourceDiagnosticID = opts.resourceDiagnosticID
 	turnState.cancelPrompt = func() {
 		if !turnState.cancelRequested.CompareAndSwap(false, true) {
 			return
@@ -3345,6 +3364,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 			case <-turnState.doneCh:
 				return
 			case <-time.After(grace):
+				turnState.resourceCancelForced.Store(true)
 				promptCancel()
 			}
 		}()
@@ -3473,7 +3493,7 @@ func (s *Service) runAntigravityPromptGoroutine(
 
 	finishCh := s.beginAntigravityTurnFinish(ts)
 	s.completeAntigravityTurn(ts, promptRes, promptErr, false, finishCh)
-	if ts.inactivityTimedOut.Load() {
+	if ts.inactivityTimedOut.Load() && s.resourceTurnAllowed(ts.sessionID, "") {
 		// Recycle a wedged agy child process after an inactivity timeout so the next turn starts clean.
 		s.recycleAntigravityClientIf(client)
 	}
@@ -3499,6 +3519,9 @@ func (s *Service) prepareAntigravityAutoResume(ctx context.Context, ts *agyActiv
 	if ts == nil || ts.autoResumed || ts.cancelRequested.Load() || ts.inactivityTimedOut.Load() || ctx.Err() != nil {
 		return "", false
 	}
+	if !s.resourceTurnAllowed(ts.sessionID, "") {
+		return "", false
+	}
 	outcome := inspectAntigravityTurnOutcomeFn(ts.dbPath, ts.preStepIdx, stopReason, time.Now())
 	resumePrompt := antigravityAutoResumePrompt(outcome, ts.isOutOfTurn)
 	if resumePrompt == "" {
@@ -3519,7 +3542,7 @@ func (s *Service) prepareAntigravityAutoResume(ctx context.Context, ts *agyActiv
 	s.agyRuntimeMu.Lock()
 	stillActive := s.agyActiveTurns[ts.threadID] == ts
 	s.agyRuntimeMu.Unlock()
-	if !stillActive {
+	if !stillActive || !s.resourceTurnAllowed(ts.sessionID, "") {
 		return "", false
 	}
 
@@ -4071,6 +4094,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	defer releaseFinish()
 
 	s.reconcileAntigravityTurnTokenUsage(ts, promptRes.Usage)
+	resourcePaused := !s.resourceTurnAllowed(ts.sessionID, "")
 
 	turnStatus := "completed"
 	sessionStatus := "idle"
@@ -4176,7 +4200,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		// If a turn returned end_turn right as a background tool already settled and
 		// queued a wakeup turn in the trajectory DB, arm pendingWakeup so the session never
 		// drops to Recents before the out-of-turn wakeup begins (including back-to-back out-of-turn wakeups).
-		if !superseded && turnStatus == "completed" && len(detachedRefs) == 0 && convBusy && ts.dbPath != "" && agyOutOfTurnWakeupGrace > 0 {
+		if !resourcePaused && !superseded && turnStatus == "completed" && len(detachedRefs) == 0 && convBusy && ts.dbPath != "" && agyOutOfTurnWakeupGrace > 0 {
 			now := time.Now()
 			if !now.Before(meta.suppressOutOfTurnUntil) {
 				meta.pendingWakeupSessionID = ts.sessionID
@@ -4293,17 +4317,17 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		hist.Turns = append(hist.Turns, completedTurn)
 		hist.Turns, _ = dedupeAntigravityTranscriptShadowTurns(hist.Turns, ts.threadID)
 		s.saveAntigravitySessionData(ts.sessionID, hist)
-		if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded {
+		if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded && !resourcePaused {
 			s.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
 		}
-	} else if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded {
+	} else if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded && !resourcePaused {
 		hist := s.loadAntigravitySessionData(ts.sessionID)
 		s.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
 	}
 
 	sess, _, foundSess := s.store.FindSessionAny(ts.sessionID)
 	hasBgWork := s.hasAntigravityBackgroundWorkForSession(ts.sessionID, time.Now())
-	willDrainQueue := !superseded && !hasBgWork && s.hasQueuedTurns(ts.sessionID) &&
+	willDrainQueue := !resourcePaused && !superseded && !hasBgWork && s.hasQueuedTurns(ts.sessionID) &&
 		(turnStatus == "completed" || (turnStatus == "interrupted" && s.hasQueuedPriorityTurn(ts.sessionID)))
 
 	var tr *activeTurnTracking
@@ -4330,7 +4354,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 				}
 			}
 		}
-		schedHandlesPostTurn = foundSess && !(hasBgWork && turnStatus == "completed") &&
+		schedHandlesPostTurn = !resourcePaused && foundSess && !(hasBgWork && turnStatus == "completed") &&
 			s.HookChain() != nil && (!allSchedulersNil(&sess) || agyOutcome.IsRateLimited || agyOutcome.IsTransientFault)
 	}
 
@@ -4394,6 +4418,16 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	})
 
 	if superseded {
+		return
+	}
+	if resourcePaused || !s.resourceTurnAllowed(ts.sessionID, "") {
+		if ts.resourceDiagnosticID != "" {
+			if promptRes.StopReason != "end_turn" {
+				agyOutcome.Status = "failed"
+			}
+			agyOutcome.AssistantText = resourceDiagnosticAnswer(finalItems)
+			go s.completeResourceDiagnostic(ts.sessionID, ts.threadID, ts.resourceDiagnosticID, agyOutcome)
+		}
 		return
 	}
 
@@ -4521,7 +4555,9 @@ func (s *Service) runAntigravityOutOfTurnMonitor(
 					}
 					finishCh := s.beginAntigravityTurnFinish(ts)
 					s.completeAntigravityTurn(ts, agyPromptResult{}, errors.New("inactivity timeout"), false, finishCh)
+					if s.resourceTurnAllowed(ts.sessionID, "") {
 					s.recycleAntigravityClientIf(client)
+					}
 					return
 				}
 				resetTimer(agyOutOfTurnBusyRecheckInterval)
@@ -4591,7 +4627,7 @@ func (s *Service) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTur
 	}
 
 	sess, proj, ok := s.store.FindSessionByThreadID(tid)
-	if !ok {
+	if !ok || sess.ResourcePaused() {
 		return nil
 	}
 	if s.hasActiveOrStartingTurn(sess.ID) {
@@ -9689,6 +9725,9 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 	forked, snap, err := s.store.CreateForkedSession(sess, newNativeThreadID, title, effModel, effEffort, effRuntime, titleAuto)
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
+	}
+	if newNativeThreadID != "" {
+		s.bindAntigravityResourceMarker(forked.ID, newNativeThreadID)
 	}
 	if len(forkedTurns) > 0 {
 		s.saveAntigravitySessionData(forked.ID, persistedAntigravitySessionData{

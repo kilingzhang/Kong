@@ -21,6 +21,7 @@ import (
 	"kong/internal/creation"
 	"kong/internal/remotehost"
 	"kong/internal/remotehostsvc"
+	"kong/internal/resourcediag"
 	"kong/internal/kongd"
 	"kong/internal/kongd/sshaskpass"
 	"kong/internal/kongd/sshtunnel"
@@ -1397,6 +1398,16 @@ func dispatchInternalGroup(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "resource-exec":
+		return resourcediag.RunLimitedTool(args[1:], os.Stderr)
+	case "resource-mark-antigravity":
+		if len(args) != 2 {
+			return 2
+		}
+		if err := resourcediag.RunAntigravityMarkerHook(args[1], os.Stdin, os.Stdout); err != nil {
+			return 1
+		}
+		return 0
 	case "askpass":
 		return sshaskpass.RunHelperClient(args[1:], os.Stdout, os.Stderr)
 	case "mcp-bridge":

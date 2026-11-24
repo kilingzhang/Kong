@@ -60,7 +60,7 @@ func (a *app) agentRestartContinueCandidates(serverID string, serverStartedAt ti
 }
 
 func agentSessionCanAutoContinueAfterRestart(sess agentsvc.Session, serverStartedAt time.Time) bool {
-	if sess.Status != "interrupted" || !sess.InterruptedByRestart {
+	if sess.ResourcePaused() || sess.Status != "interrupted" || !sess.InterruptedByRestart {
 		return false
 	}
 	if sess.ArchivedAt != nil || sess.IsHiddenChild() || sess.IsCreation() {

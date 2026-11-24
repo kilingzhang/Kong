@@ -217,6 +217,12 @@ func marshalResp(v any) (json.RawMessage, *APIError) {
 			clean := agentsvc.StripInternalSessionFields(*tv)
 			v = &clean
 		}
+	case agentsvc.EnqueueTurnResult:
+		tv.Session = agentsvc.StripInternalSessionFields(tv.Session)
+		v = tv
+	case agentsvc.SteerQueuedTurnResult:
+		tv.Session = agentsvc.StripInternalSessionFields(tv.Session)
+		v = tv
 	case agentsvc.HydrateResult:
 		tv.Session = agentsvc.StripInternalSessionFields(tv.Session)
 		v = tv

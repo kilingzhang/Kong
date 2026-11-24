@@ -84,8 +84,7 @@ func cloneTurnItem(it TurnItem) TurnItem {
 		cp.ExitCode = &v
 	}
 	if it.SchedulerEvent != nil {
-		se := *it.SchedulerEvent
-		cp.SchedulerEvent = &se
+		cp.SchedulerEvent = cloneSchedulerEventMeta(it.SchedulerEvent)
 	}
 	cp.ArtifactCard = it.ArtifactCard.Clone()
 	cp.ExtensionEvent = it.ExtensionEvent.Clone()
@@ -99,8 +98,7 @@ func cloneSessionEventForReplay(ev SessionEvent) SessionEvent {
 		cp.Item = &itemCopy
 	}
 	if ev.SchedulerEvent != nil {
-		se := *ev.SchedulerEvent
-		cp.SchedulerEvent = &se
+		cp.SchedulerEvent = cloneSchedulerEventMeta(ev.SchedulerEvent)
 	}
 	if ev.Request != nil {
 		reqCopy := clonePendingRequest(*ev.Request)

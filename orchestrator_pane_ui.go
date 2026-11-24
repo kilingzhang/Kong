@@ -249,6 +249,20 @@ func extractOneLineHeadline(raw string) string {
 	return ""
 }
 
+func resourceMemoryLabel(n uint64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	value := float64(n)
+	for _, unit := range []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"} {
+		value /= 1024
+		if value < 1024 {
+			return fmt.Sprintf("%.1f %s", value, unit)
+		}
+	}
+	return fmt.Sprintf("%d B", n)
+}
+
 // resolveSchedulerEventCopy maps structured fixed-flow scheduler events (EventKind + ReasonCode +
 // counters) to localized UI strings, keeping concise business summaries (e.g. plan headline or
 // failure detail) while stripping internal LLM prompts and repetitive boilerplate.
@@ -261,6 +275,26 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 		}
 		if strings.TrimSpace(meta.Detail) != "" {
 			detail = strings.TrimSpace(meta.Detail)
+		}
+		if meta.Module == "resource_protection" {
+			title = tx.ResourceLimitExceeded()
+			switch meta.EventKind {
+			case "resource_paused":
+				title = tx.ResourceLimitManual()
+			case "resource_released":
+				title = tx.ResourceLimitReleased()
+			}
+			if e := meta.ResourceUsage; e != nil {
+				var readings []string
+				if e.CPUExceeded {
+					readings = append(readings, tx.ResourceCPUUsedFmt(fmt.Sprintf("%.1f", e.CPUPercent), fmt.Sprintf("%.1f", e.Limits.CPUPercent)))
+				}
+				if e.MemoryExceeded {
+					readings = append(readings, tx.ResourceMemoryUsedFmt(resourceMemoryLabel(e.MemoryBytes), resourceMemoryLabel(e.Limits.MemoryBytes)))
+				}
+				detail = strings.Join(readings, " · ")
+			}
+			return title, detail
 		}
 		if isInternalPromptLeak(detail) {
 			detail = ""

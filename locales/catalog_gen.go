@@ -6976,6 +6976,302 @@ func (msgs Messages) SearchKeywordsDevices() string {
 	return Catalog.Format(msgs.locale, "searchKeywordsDevices", nil)
 }
 
+// ResourceProtectionSettingsTitle says "Session Resource Protection"
+// in the language the app shows.
+func ResourceProtectionSettingsTitle() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsTitle()
+}
+
+// ResourceProtectionSettingsTitle says "Session Resource Protection"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsTitle() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsTitle", nil)
+}
+
+// ResourceProtectionSettingsSummary says "Set CPU and memory budgets for sessions running on this device."
+// in the language the app shows.
+func ResourceProtectionSettingsSummary() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsSummary()
+}
+
+// ResourceProtectionSettingsSummary says "Set CPU and memory budgets for sessions running on this device."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsSummary() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsSummary", nil)
+}
+
+// ResourceProtectionSettingsOffline says "Connect to this device to view resource protection settings."
+// in the language the app shows.
+func ResourceProtectionSettingsOffline() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsOffline()
+}
+
+// ResourceProtectionSettingsOffline says "Connect to this device to view resource protection settings."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsOffline() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsOffline", nil)
+}
+
+// ResourceProtectionSettingsRefresh says "Reload resource protection settings"
+// in the language the app shows.
+func ResourceProtectionSettingsRefresh() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsRefresh()
+}
+
+// ResourceProtectionSettingsRefresh says "Reload resource protection settings"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsRefresh() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsRefresh", nil)
+}
+
+// ResourceProtectionSettingsFailed says "Could not load or save the settings. Check the device connection and try again."
+// in the language the app shows.
+func ResourceProtectionSettingsFailed() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsFailed()
+}
+
+// ResourceProtectionSettingsFailed says "Could not load or save the settings. Check the device connection and try again."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsFailed() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsFailed", nil)
+}
+
+// ResourceProtectionSettingsLoading says "Contacting the device…"
+// in the language the app shows.
+func ResourceProtectionSettingsLoading() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsLoading()
+}
+
+// ResourceProtectionSettingsLoading says "Contacting the device…"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsLoading() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsLoading", nil)
+}
+
+// ResourceProtectionSettingsScope says "Apply to"
+// in the language the app shows.
+func ResourceProtectionSettingsScope() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsScope()
+}
+
+// ResourceProtectionSettingsScope says "Apply to"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsScope() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsScope", nil)
+}
+
+// ResourceProtectionSettingsDefault says "Device default"
+// in the language the app shows.
+func ResourceProtectionSettingsDefault() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsDefault()
+}
+
+// ResourceProtectionSettingsDefault says "Device default"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsDefault() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsDefault", nil)
+}
+
+// ResourceProtectionSettingsDefaultDetail says "Each session without an override uses this budget."
+// in the language the app shows.
+func ResourceProtectionSettingsDefaultDetail() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsDefaultDetail()
+}
+
+// ResourceProtectionSettingsDefaultDetail says "Each session without an override uses this budget."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsDefaultDetail() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsDefaultDetail", nil)
+}
+
+// ResourceProtectionSettingsInherited says "Using the device default."
+// in the language the app shows.
+func ResourceProtectionSettingsInherited() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsInherited()
+}
+
+// ResourceProtectionSettingsInherited says "Using the device default."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsInherited() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsInherited", nil)
+}
+
+// ResourceProtectionSettingsOverridden says "Using a budget saved for this session."
+// in the language the app shows.
+func ResourceProtectionSettingsOverridden() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsOverridden()
+}
+
+// ResourceProtectionSettingsOverridden says "Using a budget saved for this session."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsOverridden() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsOverridden", nil)
+}
+
+// ResourceProtectionSettingsMode says "Protection mode"
+// in the language the app shows.
+func ResourceProtectionSettingsMode() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsMode()
+}
+
+// ResourceProtectionSettingsMode says "Protection mode"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsMode() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsMode", nil)
+}
+
+// ResourceProtectionSettingsModeDetail says "Observe logs budget breaches. Enforce also pauses the session."
+// in the language the app shows.
+func ResourceProtectionSettingsModeDetail() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsModeDetail()
+}
+
+// ResourceProtectionSettingsModeDetail says "Observe logs budget breaches. Enforce also pauses the session."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsModeDetail() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsModeDetail", nil)
+}
+
+// ResourceProtectionSettingsOff says "Off"
+// in the language the app shows.
+func ResourceProtectionSettingsOff() string { return In(i18n.Locale()).ResourceProtectionSettingsOff() }
+
+// ResourceProtectionSettingsOff says "Off"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsOff() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsOff", nil)
+}
+
+// ResourceProtectionSettingsObserve says "Observe"
+// in the language the app shows.
+func ResourceProtectionSettingsObserve() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsObserve()
+}
+
+// ResourceProtectionSettingsObserve says "Observe"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsObserve() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsObserve", nil)
+}
+
+// ResourceProtectionSettingsEnforce says "Enforce"
+// in the language the app shows.
+func ResourceProtectionSettingsEnforce() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsEnforce()
+}
+
+// ResourceProtectionSettingsEnforce says "Enforce"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsEnforce() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsEnforce", nil)
+}
+
+// ResourceProtectionSettingsCPU says "CPU limit (%)"
+// in the language the app shows.
+func ResourceProtectionSettingsCPU() string { return In(i18n.Locale()).ResourceProtectionSettingsCPU() }
+
+// ResourceProtectionSettingsCPU says "CPU limit (%)"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsCPU() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsCPU", nil)
+}
+
+// ResourceProtectionSettingsCPUDetail says "100% equals one logical core. Set both CPU fields to zero to turn off CPU monitoring."
+// in the language the app shows.
+func ResourceProtectionSettingsCPUDetail() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsCPUDetail()
+}
+
+// ResourceProtectionSettingsCPUDetail says "100% equals one logical core. Set both CPU fields to zero to turn off CPU monitoring."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsCPUDetail() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsCPUDetail", nil)
+}
+
+// ResourceProtectionSettingsWindow says "CPU time window (seconds)"
+// in the language the app shows.
+func ResourceProtectionSettingsWindow() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsWindow()
+}
+
+// ResourceProtectionSettingsWindow says "CPU time window (seconds)"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsWindow() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsWindow", nil)
+}
+
+// ResourceProtectionSettingsMemory says "Memory limit (GiB)"
+// in the language the app shows.
+func ResourceProtectionSettingsMemory() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsMemory()
+}
+
+// ResourceProtectionSettingsMemory says "Memory limit (GiB)"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsMemory() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsMemory", nil)
+}
+
+// ResourceProtectionSettingsMemoryDetail says "Set to zero to turn off memory monitoring."
+// in the language the app shows.
+func ResourceProtectionSettingsMemoryDetail() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsMemoryDetail()
+}
+
+// ResourceProtectionSettingsMemoryDetail says "Set to zero to turn off memory monitoring."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsMemoryDetail() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsMemoryDetail", nil)
+}
+
+// ResourceProtectionSettingsInvalid says "Enter valid budgets. Observe and Enforce need at least one active limit."
+// in the language the app shows.
+func ResourceProtectionSettingsInvalid() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsInvalid()
+}
+
+// ResourceProtectionSettingsInvalid says "Enter valid budgets. Observe and Enforce need at least one active limit."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsInvalid() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsInvalid", nil)
+}
+
+// ResourceProtectionSettingsRestore says "Use device default"
+// in the language the app shows.
+func ResourceProtectionSettingsRestore() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsRestore()
+}
+
+// ResourceProtectionSettingsRestore says "Use device default"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsRestore() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsRestore", nil)
+}
+
+// ResourceProtectionSettingsSave says "Save budget"
+// in the language the app shows.
+func ResourceProtectionSettingsSave() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsSave()
+}
+
+// ResourceProtectionSettingsSave says "Save budget"
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsSave() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsSave", nil)
+}
+
+// ResourceProtectionSettingsSaved says "Budget saved."
+// in the language the app shows.
+func ResourceProtectionSettingsSaved() string {
+	return In(i18n.Locale()).ResourceProtectionSettingsSaved()
+}
+
+// ResourceProtectionSettingsSaved says "Budget saved."
+// in the language of msgs.
+func (msgs Messages) ResourceProtectionSettingsSaved() string {
+	return Catalog.Format(msgs.locale, "resourceProtectionSettingsSaved", nil)
+}
+
 // SearchKeywordsGeneral says "general language display english chinese follow system app icon dock menu bar launch startup onboarding welcome guide…"
 // in the language the app shows.
 func SearchKeywordsGeneral() string { return In(i18n.Locale()).SearchKeywordsGeneral() }
@@ -8272,6 +8568,70 @@ func AgentMessageShowLess() string { return In(i18n.Locale()).AgentMessageShowLe
 // in the language of msgs.
 func (msgs Messages) AgentMessageShowLess() string {
 	return Catalog.Format(msgs.locale, "agentMessageShowLess", nil)
+}
+
+// ResourceLimitExceeded says "Session paused after exceeding its resource limit"
+// in the language the app shows.
+func ResourceLimitExceeded() string { return In(i18n.Locale()).ResourceLimitExceeded() }
+
+// ResourceLimitExceeded says "Session paused after exceeding its resource limit"
+// in the language of msgs.
+func (msgs Messages) ResourceLimitExceeded() string {
+	return Catalog.Format(msgs.locale, "resourceLimitExceeded", nil)
+}
+
+// ResourceLimitManual says "Review this session before continuing"
+// in the language the app shows.
+func ResourceLimitManual() string { return In(i18n.Locale()).ResourceLimitManual() }
+
+// ResourceLimitManual says "Review this session before continuing"
+// in the language of msgs.
+func (msgs Messages) ResourceLimitManual() string {
+	return Catalog.Format(msgs.locale, "resourceLimitManual", nil)
+}
+
+// ResourceLimitReleased says "Session resource check passed"
+// in the language the app shows.
+func ResourceLimitReleased() string { return In(i18n.Locale()).ResourceLimitReleased() }
+
+// ResourceLimitReleased says "Session resource check passed"
+// in the language of msgs.
+func (msgs Messages) ResourceLimitReleased() string {
+	return Catalog.Format(msgs.locale, "resourceLimitReleased", nil)
+}
+
+// ResourceLimitResume says "Recheck usage and resume this session"
+// in the language the app shows.
+func ResourceLimitResume() string { return In(i18n.Locale()).ResourceLimitResume() }
+
+// ResourceLimitResume says "Recheck usage and resume this session"
+// in the language of msgs.
+func (msgs Messages) ResourceLimitResume() string {
+	return Catalog.Format(msgs.locale, "resourceLimitResume", nil)
+}
+
+// ResourceCPUUsedFmt says "CPU {used}% (limit {limit}%)"
+// in the language the app shows.
+func ResourceCPUUsedFmt(used string, limit string) string {
+	return In(i18n.Locale()).ResourceCPUUsedFmt(used, limit)
+}
+
+// ResourceCPUUsedFmt says "CPU {used}% (limit {limit}%)"
+// in the language of msgs.
+func (msgs Messages) ResourceCPUUsedFmt(used string, limit string) string {
+	return Catalog.Format(msgs.locale, "resourceCPUUsedFmt", map[string]any{"used": used, "limit": limit})
+}
+
+// ResourceMemoryUsedFmt says "Memory {used} (limit {limit})"
+// in the language the app shows.
+func ResourceMemoryUsedFmt(used string, limit string) string {
+	return In(i18n.Locale()).ResourceMemoryUsedFmt(used, limit)
+}
+
+// ResourceMemoryUsedFmt says "Memory {used} (limit {limit})"
+// in the language of msgs.
+func (msgs Messages) ResourceMemoryUsedFmt(used string, limit string) string {
+	return Catalog.Format(msgs.locale, "resourceMemoryUsedFmt", map[string]any{"used": used, "limit": limit})
 }
 
 // AgentContinue says "Continue"

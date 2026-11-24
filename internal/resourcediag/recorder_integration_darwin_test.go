@@ -76,8 +76,8 @@ func TestRecorderCapturesLiveProcessGrowthAndExit(t *testing.T) {
 	dir := t.TempDir()
 	r := New(dir, nil, func(err error) { t.Error(err) })
 	var warn atomic.Bool
-	r.sample = func(roots map[int]string, retained map[int]Process) (SampleData, error) {
-		data, err := SampleTracked(roots, retained)
+	r.sampleOwned = func(request samplingRequest) (SampleData, error) {
+		data, err := sampleOwned(request)
 		data.Pressure = PressureNormal
 		if warn.Load() {
 			data.Pressure = PressureWarning
@@ -152,7 +152,7 @@ func TestRecorderDoesNotSampleContinuouslyWhileIdle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := New(dir, nil, func(err error) { t.Error(err) })
 		var calls atomic.Int32
-		r.sample = func(_ map[int]string, _ map[int]Process) (SampleData, error) {
+		r.sampleOwned = func(_ samplingRequest) (SampleData, error) {
 			calls.Add(1)
 			return SampleData{Pressure: PressureNormal}, nil
 		}
@@ -174,7 +174,7 @@ func TestRecorderAdaptsSamplingToPressureAndRecovery(t *testing.T) {
 		r := New(dir, nil, func(err error) { t.Error(err) })
 		var calls atomic.Int32
 		var critical atomic.Bool
-		r.sample = func(_ map[int]string, _ map[int]Process) (SampleData, error) {
+		r.sampleOwned = func(_ samplingRequest) (SampleData, error) {
 			calls.Add(1)
 			level := PressureNormal
 			if critical.Load() {
@@ -310,4 +310,243 @@ func resourceRowForPID(rows []processRow, pid int) processRow {
 		}
 	}
 	return processRow{}
+}
+
+func TestProtectionRecordsHostNotificationsAndIsolatesSessionsWithDetailsOff(t *testing.T) {
+	dir := t.TempDir()
+	prefs := filepath.Join(dir, "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefs)
+	if err := os.WriteFile(prefs, []byte(`{"developer":{"enabled":false}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		r := New(dir, nil, func(err error) { t.Error(err) })
+		var calls, scans int
+		level := PressureCritical
+		hits := make(chan Exceedance, 8)
+		r.ConfigureProtection(ProtectionOptions{HostID: "test-host",
+			Limits: func(id string) Limits {
+				return Limits{Mode: ModeEnforce, MemoryBytes: 100}
+			},
+			OnExceeded: func(e Exceedance) { hits <- e },
+		})
+		r.sampleOwned = func(req samplingRequest) (SampleData, error) {
+			calls++
+			result := SampleData{Pressure: level}
+			if req.withTable {
+				scans++
+				result.Live = map[int]int64{7: 70, 8: 80}
+				for pid, root := range req.roots {
+					footprint := uint64(30)
+					if pid == 7 && level == PressureCritical {
+						footprint = 101
+					}
+					result.Processes = append(result.Processes, Process{PID: pid, Started: root.Started,
+						SessionID: root.SessionID, Footprint: footprint, FootprintAvailable: true})
+				}
+			}
+			return result, nil
+		}
+		done := make(chan struct{})
+		defer close(done)
+		go r.run(done)
+		advance := func(d time.Duration) { time.Sleep(d); synctest.Wait() }
+		advance(20 * time.Second)
+		if calls != 1 || scans != 0 {
+			t.Fatalf("idle critical scans = %d, sample calls = %d", scans, calls)
+		}
+		r.notePressure(PressureEvent{At: time.Now(), Flags: PressureFlagCritical})
+		r.notePressure(PressureEvent{At: time.Now(), Flags: PressureFlagWarning | PressureFlagNormal})
+		advance(eventBatchDelay)
+		if calls != 2 || scans != 0 || len(hits) != 0 {
+			t.Fatalf("host-only pressure scans = %d, calls = %d, exceedances = %d", scans, calls, len(hits))
+		}
+		r.Record(Event{Kind: "root_start", Group: "terminal", SessionID: "a", PID: 7, Started: 70})
+		r.Record(Event{Kind: "root_start", Group: "terminal", SessionID: "b", PID: 8, Started: 80})
+		advance(pressureInterval)
+		if len(hits) != 1 {
+			t.Fatalf("expected a single directed exceedance, got %d", len(hits))
+		}
+		if event := <-hits; event.SessionID != "a" || event.MemoryBytes != 101 {
+			t.Fatalf("wrong exceedance: %+v", event)
+		}
+		advance(pressureInterval)
+		if len(hits) != 0 {
+			t.Fatal("repeated exceedance while the same work was still over quota")
+		}
+
+		if _, err := os.Stat(filepath.Join(dir, "resource-diagnostics", "server.jsonl")); !os.IsNotExist(err) {
+			t.Fatalf("detailed diagnostics still enabled: %v", err)
+		}
+		var content []byte
+		for _, name := range []string{"protection.previous.jsonl", "protection.jsonl"} {
+			log, err := os.ReadFile(filepath.Join(dir, "resource-diagnostics", name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			content = append(content, log...)
+		}
+		for _, fragment := range [][]byte{
+			[]byte(`"host_id":"test-host"`), []byte(`"notification_flags":7`),
+			[]byte(`"highest_notified_pressure":"critical"`), []byte(`"normal_notified":true`),
+			[]byte(`"kind":"session_resource_exceeded"`),
+		} {
+			if !bytes.Contains(content, fragment) {
+				t.Errorf("protection log lacks %s: %s", fragment, content)
+			}
+		}
+	})
+}
+
+func TestProtectionTimerFindsContinuousCPUWithoutHostPressure(t *testing.T) {
+	dir := t.TempDir()
+	prefs := filepath.Join(dir, "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefs)
+	if err := os.WriteFile(prefs, []byte(`{"developer":{"enabled":false}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		r := New(dir, nil, func(err error) { t.Error(err) })
+		var scans int
+		hits := make(chan Exceedance, 8)
+		r.ConfigureProtection(ProtectionOptions{Limits: func(string) Limits {
+			return Limits{Mode: ModeEnforce, CPUPercent: 35, CPUWindow: 4 * time.Second}
+		}, OnExceeded: func(e Exceedance) { hits <- e }})
+		now := time.Now()
+		r.sampleOwned = func(req samplingRequest) (SampleData, error) {
+			data := SampleData{Pressure: PressureNormal}
+			if req.withTable {
+				scans++
+				if scans <= 3 {
+					data.Live = map[int]int64{7: 70}
+					data.Processes = []Process{{PID: 7, Started: 70, RootPID: 7, RootStarted: 70,
+						SessionID: "a", CPUAvailable: true, CPUNanos: uint64(time.Since(now))}}
+				} else {
+					data.Live = map[int]int64{}
+				}
+			}
+			return data, nil
+		}
+		r.Record(Event{Kind: "root_start", Group: "terminal", SessionID: "a", PID: 7, Started: 70})
+		done := make(chan struct{})
+		defer close(done)
+		go r.run(done)
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		if len(hits) != 1 {
+			t.Fatalf("no periodic CPU protection event after %d scans", scans)
+		}
+		event := <-hits
+		if !event.CPUExceeded || event.CPUPercent != 100 || event.SessionID != "a" {
+			t.Fatalf("unexpected CPU exceedance: %+v", event)
+		}
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		if scans != 4 {
+			t.Fatalf("expected a final scan then idle, saw %d scans", scans)
+		}
+	})
+}
+
+func TestProtectionSignalRequiresCurrentSessionBinding(t *testing.T) {
+	r := New(t.TempDir(), nil, nil)
+	id, err := ProcessIdentity(os.Getpid())
+	if err != nil || id.Started <= 0 {
+		t.Fatalf("identity = %+v, %v", id, err)
+	}
+	registration := Event{Kind: "root_start", Group: "terminal", SessionID: "a", PID: id.PID, Started: id.Started}
+	r.Record(registration)
+	r.ownership = newOwnershipSnapshot(time.Now().Add(-time.Millisecond), []Process{
+		{PID: id.PID, Started: id.Started, RootPID: id.PID, RootStarted: id.Started, SessionID: "a"},
+	})
+
+	var calls int
+	signal := func() error { calls++; return nil }
+	if err := r.WithOwnedIdentity("a", id, signal); err != nil || calls != 1 {
+		t.Fatalf("verified operation: calls=%d, err=%v", calls, err)
+	}
+	registration.SessionID = "b"
+	r.Record(registration)
+	if err := r.WithOwnedIdentity("a", id, signal); err != nil || calls != 1 {
+		t.Fatalf("stale operation after rebind: calls=%d, err=%v", calls, err)
+	}
+}
+
+func TestProtectionTransitionIsRecordedWithoutDiagnosticLogging(t *testing.T) {
+	dir := t.TempDir()
+	prefs := filepath.Join(dir, "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefs)
+	if err := os.WriteFile(prefs, []byte(`{"developer":{"enabled":false}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := New(dir, nil, func(err error) { t.Error(err) })
+	r.ConfigureProtection(ProtectionOptions{HostID: "execution-host"})
+	r.sampleOwned = func(req samplingRequest) (SampleData, error) {
+		if req.withTable {
+			t.Error("recording a phase should not scan processes")
+		}
+		return SampleData{Pressure: PressureNormal}, nil
+	}
+	r.RecordProtectionTransition(Exceedance{SessionID: "session-a", TurnID: "turn-a", At: time.Now()}, "paused", "stop_unconfirmed")
+	stop := r.Start()
+	stop()
+	log, err := os.ReadFile(filepath.Join(dir, "resource-diagnostics", "protection.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(log, []byte(`"kind":"session_resource_transition"`)) ||
+		!bytes.Contains(log, []byte(`"phase":"paused","reason":"stop_unconfirmed"`)) {
+		t.Fatalf("missing transition in log: %s", log)
+	}
+}
+
+func TestProtectionDiscoversBackgroundCommandAfterTurnEnded(t *testing.T) {
+	dir := t.TempDir()
+	prefs := filepath.Join(dir, "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefs)
+	if err := os.WriteFile(prefs, []byte(`{"developer":{"enabled":false}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		r := New(dir, nil, func(err error) { t.Error(err) })
+		hits := make(chan Exceedance, 4)
+		r.ConfigureProtection(ProtectionOptions{Limits: func(string) Limits { return Limits{Mode: ModeEnforce, MemoryBytes: 1} }, OnExceeded: func(e Exceedance) { hits <- e }})
+		r.SetDiscovery(func([]Process, map[int]Event) map[int]MarkerOwnership { return nil })
+		scans := 0
+		var exited bool
+		r.sampleOwned = func(req samplingRequest) (SampleData, error) {
+			data := SampleData{Pressure: PressureNormal}
+			if req.withTable && req.discover != nil {
+				scans++
+				data.Live = map[int]int64{7: 70}
+				if scans >= 2 && !exited {
+					data.Live[8] = 80
+					data.Processes = []Process{{PID: 8, Started: 80, RootPID: 8, RootStarted: 80, SessionID: "a", Footprint: 16, FootprintAvailable: true}}
+				}
+			}
+			return data, nil
+		}
+		done := make(chan struct{})
+		defer close(done)
+		go r.run(done)
+		synctest.Wait()
+		r.Record(Event{Kind: "root_start", Group: "codex", PID: 7, Started: 70})
+		for _, kind := range []string{"turn_start", "tool_start", "turn_end"} {
+			r.Record(Event{Kind: kind, Group: "codex", SessionID: "a", TurnID: "short"})
+		}
+		time.Sleep(9 * time.Second)
+		synctest.Wait()
+		if len(hits) != 1 || (<-hits).SessionID != "a" {
+			t.Fatalf("missed background job after turn ended; scans %d", scans)
+		}
+		exited = true
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		settled := scans
+		time.Sleep(20 * time.Second)
+		synctest.Wait()
+		if scans != settled {
+			t.Fatalf("idle after exit scanned %d more times", scans-settled)
+		}
+	})
 }

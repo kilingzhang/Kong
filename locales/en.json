@@ -798,7 +798,32 @@
       }
     }
   },
-  "searchKeywordsDevices": "devices network server tailscale lan wifi mdns icloud remote hosts pairing qr pin routes ssh agent askpass known_hosts background keepalive heartbeat",
+  "searchKeywordsDevices": "devices network server tailscale lan wifi mdns icloud remote hosts pairing qr pin routes ssh agent askpass known_hosts background keepalive heartbeat resource protection session budget cpu memory",
+  "resourceProtectionSettingsTitle": "Session Resource Protection",
+  "resourceProtectionSettingsSummary": "Set CPU and memory budgets for sessions running on this device.",
+  "resourceProtectionSettingsOffline": "Connect to this device to view resource protection settings.",
+  "resourceProtectionSettingsRefresh": "Reload resource protection settings",
+  "resourceProtectionSettingsFailed": "Could not load or save the settings. Check the device connection and try again.",
+  "resourceProtectionSettingsLoading": "Contacting the device…",
+  "resourceProtectionSettingsScope": "Apply to",
+  "resourceProtectionSettingsDefault": "Device default",
+  "resourceProtectionSettingsDefaultDetail": "Each session without an override uses this budget.",
+  "resourceProtectionSettingsInherited": "Using the device default.",
+  "resourceProtectionSettingsOverridden": "Using a budget saved for this session.",
+  "resourceProtectionSettingsMode": "Protection mode",
+  "resourceProtectionSettingsModeDetail": "Observe logs budget breaches. Enforce also pauses the session.",
+  "resourceProtectionSettingsOff": "Off",
+  "resourceProtectionSettingsObserve": "Observe",
+  "resourceProtectionSettingsEnforce": "Enforce",
+  "resourceProtectionSettingsCPU": "CPU limit (%)",
+  "resourceProtectionSettingsCPUDetail": "100% equals one logical core. Set both CPU fields to zero to turn off CPU monitoring.",
+  "resourceProtectionSettingsWindow": "CPU time window (seconds)",
+  "resourceProtectionSettingsMemory": "Memory limit (GiB)",
+  "resourceProtectionSettingsMemoryDetail": "Set to zero to turn off memory monitoring.",
+  "resourceProtectionSettingsInvalid": "Enter valid budgets. Observe and Enforce need at least one active limit.",
+  "resourceProtectionSettingsRestore": "Use device default",
+  "resourceProtectionSettingsSave": "Save budget",
+  "resourceProtectionSettingsSaved": "Budget saved.",
   "searchKeywordsGeneral": "general language display english chinese follow system app icon dock menu bar launch startup onboarding welcome guide setup screensaver aquarium fish feed tank ambient idle update updates auto-update automatic check beta prerelease release version changelog check interval frequency hours",
   "searchKeywordsAppearance": "appearance themes color scheme light dark auto tint glass classic material starlight mist obsidian dusk pixel cosmos nebula warm clay terracotta import extended palette animation snappy natural overdrive off bloom hd2d arcade",
   "searchKeywordsWorkspace": "workspace layout typography font family monospace code font scale zoom text size line height content width column adaptive wide golden ratio phi 61.8 黄金分割 黄金比例 toolbar behavior above left side right side tabs panes comfortable compact window sidebar text size preserve width gesture trackpad swipe scroll follow-up queue steer running send chat composer voice microphone built-in airpods bluetooth",
@@ -1069,6 +1094,32 @@
   "agentMultiSelect": "Multi-select",
   "agentMessageShowMore": "Show more",
   "agentMessageShowLess": "Show less",
+  "resourceLimitExceeded": "Session paused after exceeding its resource limit",
+  "resourceLimitManual": "Review this session before continuing",
+  "resourceLimitReleased": "Session resource check passed",
+  "resourceLimitResume": "Recheck usage and resume this session",
+  "resourceCPUUsedFmt": "CPU {used}% (limit {limit}%)",
+  "@resourceCPUUsedFmt": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "resourceMemoryUsedFmt": "Memory {used} (limit {limit})",
+  "@resourceMemoryUsedFmt": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
   "agentContinue": "Continue",
   "agentContinuePrompt": "Continue",
   "agentContinueTooltip": "Continue where you left off",

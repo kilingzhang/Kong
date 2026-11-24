@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ type Event struct {
 	Tool      string `json:"tool,omitempty"`
 	ToolID    string `json:"tool_id,omitempty"`
 	PID       int    `json:"pid,omitempty"`
+	Started   int64  `json:"start_unix_us,omitempty"`
 }
 
 type timedEvent struct {
@@ -44,28 +46,38 @@ const (
 // Recorder keeps launch callbacks free of disk I/O. One worker batches
 // lifecycle records and owns all process sampling for a server instance.
 type Recorder struct {
-	dir         string
-	uiPIDs      func() []int
-	onError     func(error)
-	sample      func(map[int]string, map[int]Process) (SampleData, error)
-	wake        chan struct{}
-	pressure    chan struct{}
-	mu          sync.Mutex
-	closed      bool
-	roots       map[int]Event
-	turns       map[turnKey]bool
-	ended       map[turnKey]bool
-	pending     []timedEvent
-	dropped     int
-	settleUntil time.Time
-	wantSample  bool
+	dir             string
+	uiPIDs          func() []int
+	onError         func(error)
+	sampleOwned     func(samplingRequest) (SampleData, error)
+	protection      ProtectionOptions
+	discover        func([]Process, map[int]Event) map[int]MarkerOwnership
+	requests        chan recheckRequest
+	stopped         chan struct{}
+	wake            chan struct{}
+	pressure        chan struct{}
+	pressureEvents  pressureBatch
+	mu              sync.Mutex
+	closed          bool
+	roots           map[int]Event
+	rebindings      map[Identity]bool
+	ownership       ownershipSnapshot
+	turns           map[turnKey]bool
+	ended           map[turnKey]bool
+	pending         []timedEvent
+	dropped         int
+	protectionLog   []any
+	lostProtection  int
+	settleUntil     time.Time
+	wantSample      bool
+	discoveryPasses int // bounded follow-up after shared tools detach from a turn
 }
 
 func New(dir string, uiPIDs func() []int, onError func(error)) *Recorder {
 	if runtime.GOOS != "darwin" || dir == "" {
 		return nil
 	}
-	return &Recorder{dir: dir, uiPIDs: uiPIDs, onError: onError, sample: SampleTracked,
+	return &Recorder{dir: dir, uiPIDs: uiPIDs, onError: onError, sampleOwned: sampleOwned, requests: make(chan recheckRequest, 16), stopped: make(chan struct{}),
 		roots: map[int]Event{}, turns: map[turnKey]bool{}, ended: map[turnKey]bool{},
 		wake: make(chan struct{}, 1), pressure: make(chan struct{}, 1)}
 }
@@ -91,18 +103,42 @@ func (r *Recorder) Record(e Event) {
 		if e.PID <= 0 {
 			return
 		}
-		r.roots[e.PID] = e
+		if e.Started == 0 {
+			if identity, err := ProcessIdentity(e.PID); err == nil {
+				e.Started = identity.Started
+			}
+		}
+		if e.Started > 0 {
+			previous, registered := r.roots[e.PID]
+			if registered && previous.Started == e.Started &&
+				(previous.SessionID != e.SessionID || previous.Group != e.Group) {
+				if r.rebindings == nil {
+					r.rebindings = make(map[Identity]bool)
+				}
+				r.rebindings[Identity{PID: e.PID, Started: e.Started}] = true
+				r.ownership = ownershipSnapshot{}
+			}
+			r.roots[e.PID] = e
+		}
 		r.wantSample = true
 	case "root_exit":
 		if e.PID <= 0 {
 			return
 		}
-		if root, ok := r.roots[e.PID]; ok && root.Group == e.Group && root.SessionID == e.SessionID {
-			delete(r.roots, e.PID)
+		if root, ok := r.roots[e.PID]; ok && root.Group == e.Group {
+			if e.Started > 0 && e.Started == root.Started {
+				delete(r.roots, e.PID)
+			} else if e.Started == 0 && root.SessionID == e.SessionID {
+				// An unversioned exit notification must not delete a
+				// live replacement that reused this numeric PID.
+				if identity, err := ProcessIdentity(e.PID); err == nil && identity.Started != root.Started {
+					delete(r.roots, e.PID)
+				}
+			}
 		}
 		r.wantSample = true
 	case "turn_start":
-		if len(r.turns) == 0 {
+		if len(r.turns) == 0 || r.protection.Limits != nil {
 			r.wantSample = true
 		}
 		r.turns[key] = true
@@ -112,14 +148,77 @@ func (r *Recorder) Record(e Event) {
 		r.settleUntil = now.Add(settlePeriod)
 		r.wantSample = true
 	case "tool_start", "tool_end":
+		r.wantSample = r.wantSample || r.protection.Limits != nil
 	default:
 		return
+	}
+	if (e.Kind == "turn_end" || e.Kind == "tool_end") && (e.Group == "codex" || e.Group == "antigravity") &&
+		e.SessionID != "" && r.discover != nil && r.protection.Limits != nil && r.protection.Limits(e.SessionID).enabled() {
+		// A short turn can finish between samples, before its background shell opens its marker.
+		r.discoveryPasses = 2
 	}
 	if len(r.pending) < eventLimit {
 		r.pending = append(r.pending, timedEvent{now.UTC(), e})
 	} else {
 		r.dropped++
 	}
+	r.signalWake()
+}
+
+// RecordProtectionTransition queues the new phase of a persisted incident.
+func (r *Recorder) RecordProtectionTransition(event Exceedance, phase, reason string) {
+	if r == nil {
+		return
+	}
+	r.recordProtection(protectionTransition{
+		At: time.Now().UTC(), Kind: "session_resource_transition", HostID: r.protection.HostID,
+		SessionID: boundedID(event.SessionID), TurnID: boundedID(event.TurnID),
+		TriggeredAt: event.At, Phase: boundedID(phase), Reason: boundedID(reason),
+	})
+}
+
+// RecordToolLimitExit uses the protection log even with detailed diagnostics off.
+func (r *Recorder) RecordToolLimitExit(outcome ToolLimitExit) {
+	if r == nil {
+		return
+	}
+	outcome.SessionID = boundedID(outcome.SessionID)
+	r.recordProtection(struct {
+		At     time.Time `json:"ts"`
+		Kind   string    `json:"kind"`
+		HostID string    `json:"host_id,omitempty"`
+		ToolLimitExit
+	}{At: time.Now().UTC(), Kind: "tool_limit_exit", HostID: r.protection.HostID, ToolLimitExit: outcome})
+}
+
+func (r *Recorder) recordProtection(record any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
+	if len(r.protectionLog) < eventLimit {
+		r.protectionLog = append(r.protectionLog, record)
+	} else {
+		r.lostProtection++
+	}
+	r.signalWake()
+}
+
+// RefreshProtection re-evaluates existing work after a settings change.
+func (r *Recorder) RefreshProtection() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.closed && (len(r.roots) > 0 || len(r.turns) > 0) {
+		r.wantSample = true
+		r.signalWake()
+	}
+}
+
+func (r *Recorder) signalWake() {
 	select {
 	case r.wake <- struct{}{}:
 	default:
@@ -136,24 +235,45 @@ func boundedID(id string) string {
 	return "sha256-" + hex.EncodeToString(sum[:])
 }
 
+// ConfigureProtection installs the execution host's policy before Start.
+func (r *Recorder) ConfigureProtection(opts ProtectionOptions) {
+	if r != nil {
+		r.protection = opts
+	}
+}
+
+// SetDiscovery installs the shared-provider ownership lookup before Start.
+func (r *Recorder) SetDiscovery(discover func([]Process, map[int]Event) map[int]MarkerOwnership) {
+	if r != nil {
+		r.discover = discover
+	}
+}
+
+func (r *Recorder) notePressure(event PressureEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
+	r.pressureEvents.add(event)
+	select {
+	case r.pressure <- struct{}{}:
+	default:
+	}
+}
+
 // Start subscribes once. Its stop function joins the worker and flushes
 // pending records before the server tears down its state directory.
 func (r *Recorder) Start() func() {
 	if r == nil {
 		return func() {}
 	}
-	unwatch, err := WatchPressure(func() {
-		select {
-		case r.pressure <- struct{}{}:
-		default:
-		}
-	})
+	unwatch, err := WatchPressureEvents(r.notePressure)
 	if err != nil {
 		r.report(err)
 	}
 	done := make(chan struct{})
-	stopped := make(chan struct{})
-	go func() { defer close(stopped); r.run(done) }()
+	go func() { defer close(r.stopped); r.run(done) }()
 	return sync.OnceFunc(func() {
 		if unwatch != nil {
 			unwatch()
@@ -162,7 +282,7 @@ func (r *Recorder) Start() func() {
 		r.closed = true
 		r.mu.Unlock()
 		close(done)
-		<-stopped
+		<-r.stopped
 	})
 }
 
@@ -174,8 +294,11 @@ func (r *Recorder) report(err error) {
 
 func (r *Recorder) run(done <-chan struct{}) {
 	var history sampleHistory
-	var lastAttempt time.Time
-	var nextSample time.Time
+	var monitor protectionMonitor
+	var swap hostSwapHistory
+	var lastAttempt, nextSample, lastError time.Time
+	var retained map[int]Process
+	var requests []recheckRequest
 	prefsPath := os.Getenv("KONG_PREFERENCES_PATH")
 	if prefsPath == "" {
 		prefsPath = filepath.Join(r.dir, "preferences.json")
@@ -201,12 +324,13 @@ func (r *Recorder) run(done <-chan struct{}) {
 			timer.Stop()
 		}
 	}()
-	// One baseline also detects a server launched during an existing incident.
+	// Capture the host level once, even if it was already critical when
+	// kongd started. A host with no work has no periodic process scan.
 	arm(time.Now())
-	pressured := false
+	pressured, baseline := false, true
 	notices := r.pressure
 	var nextPressureScan time.Time
-	var lastError time.Time
+	getLimits := r.protection.Limits
 	for {
 		stop := false
 		select {
@@ -216,10 +340,18 @@ func (r *Recorder) run(done <-chan struct{}) {
 			arm(time.Now().Add(eventBatchDelay))
 			continue
 		case <-notices:
-			// Keep one pending notification until its scan. Additional
-			// callbacks coalesce in the buffered channel without waking us.
 			notices = nil
 			arm(nextPressureScan)
+			continue
+		case request := <-r.requests:
+			if request.ctx.Err() == nil {
+				if len(requests) == cap(r.requests) {
+					request.result <- recheckResult{err: errors.New("resource sampler is busy")}
+				} else {
+					requests = append(requests, request)
+					arm(lastAttempt.Add(eventBatchDelay))
+				}
+			}
 			continue
 		case <-tick:
 		}
@@ -229,32 +361,27 @@ func (r *Recorder) run(done <-chan struct{}) {
 		tick = nil
 		now := time.Now()
 		enabled := prefs.enabled()
+
 		r.mu.Lock()
 		events, lost := r.pending, r.dropped
 		r.pending, r.dropped = nil, 0
+		protectionLog, lostProtection := r.protectionLog, r.lostProtection
+		r.protectionLog, r.lostProtection = nil, 0
 		active := len(r.turns) > 0
 		settling := now.Before(r.settleUntil)
-		// Do not turn a burst of child launches into a burst of whole-machine scans.
 		early := r.wantSample && (lastAttempt.IsZero() || now.Sub(lastAttempt) >= pressureInterval)
 		noticePending := notices == nil
 		noticeDue := noticePending && !now.Before(nextPressureScan)
-		sampleNow := !stop && enabled && (noticeDue || early || nextSample.IsZero() || !now.Before(nextSample))
+		periodic := !nextSample.IsZero() && !now.Before(nextSample)
+		recheck := len(requests) > 0 && !now.Before(lastAttempt.Add(eventBatchDelay))
+		sampleNow := !stop && (baseline || noticeDue || early || periodic || recheck)
 		var roots map[int]Event
-		var ended map[turnKey]bool
-		var turns map[turnKey]bool
-		if sampleNow {
-			roots = maps.Clone(r.roots)
-			turns = maps.Clone(r.turns)
-			ended, r.ended = r.ended, make(map[turnKey]bool)
-			r.wantSample = false
-		}
-		if !enabled {
-			clear(r.ended)
-			r.wantSample = false
-		}
-		deferredSample := r.wantSample
-		r.mu.Unlock()
-		if noticePending && (sampleNow || !enabled) {
+		var ended, turns map[turnKey]bool
+		var rebindings map[Identity]bool
+		var pressureEvents pressureBatch
+		finishDiscovery := false
+		if (sampleNow && noticeDue) || stop {
+			pressureEvents, r.pressureEvents = r.pressureEvents, pressureBatch{}
 			select {
 			case <-r.pressure:
 			default:
@@ -262,64 +389,182 @@ func (r *Recorder) run(done <-chan struct{}) {
 			notices = r.pressure
 			nextPressureScan = now.Add(pressureInterval)
 		}
-		if !enabled {
-			if stop {
-				return
+		if sampleNow {
+			finishDiscovery = r.discoveryPasses > 0
+			if finishDiscovery {
+				r.discoveryPasses--
 			}
-			history = sampleHistory{}
-			nextSample = time.Time{}
-			pressured = false
-			continue
+			roots = maps.Clone(r.roots)
+			turns = maps.Clone(r.turns)
+			ended, r.ended = r.ended, make(map[turnKey]bool)
+			rebindings, r.rebindings = r.rebindings, nil
+			r.wantSample = false
 		}
+		if !enabled {
+			clear(r.ended)
+		}
+		deferredSample := r.wantSample
+		r.mu.Unlock()
 
-		var batch bytes.Buffer
-		enc := json.NewEncoder(&batch)
-		for _, ev := range events {
-			_ = enc.Encode(ev)
+		var details, essentials bytes.Buffer
+		essential := json.NewEncoder(&essentials)
+		for _, record := range protectionLog {
+			_ = essential.Encode(record)
 		}
-		if lost > 0 {
-			_ = enc.Encode(map[string]any{"ts": now.UTC(), "kind": "events_dropped", "count": lost})
+		if lostProtection > 0 {
+			_ = essential.Encode(map[string]any{
+				"ts": now.UTC(), "kind": "protection_records_dropped", "count": lostProtection,
+			})
+		}
+		if enabled {
+			enc := json.NewEncoder(&details)
+			for _, ev := range events {
+				_ = enc.Encode(ev)
+			}
+			if lost > 0 {
+				_ = enc.Encode(map[string]any{"ts": now.UTC(), "kind": "events_dropped", "count": lost})
+			}
+		} else {
+			history = sampleHistory{}
 		}
 		if sampleNow {
-			pids := make(map[int]string, len(roots)+1)
-			for pid, e := range roots {
-				pids[pid] = e.Group
-			}
-			if r.uiPIDs != nil {
-				for _, pid := range r.uiPIDs() {
-					pids[pid] = "ui"
+			// Measure from the actual sample, not the time its timer fired.
+			now = time.Now()
+			lastAttempt = now
+			nextSample = time.Time{}
+			for pid, process := range retained {
+				if rebindings[Identity{PID: process.RootPID, Started: process.RootStarted}] {
+					delete(retained, pid)
 				}
 			}
-			pids[os.Getpid()] = "server"
-			lastAttempt = now
-			data, err := r.sample(pids, history.processes)
+			protected := finishDiscovery || (getLimits != nil && protectionActive(roots, turns, retained, getLimits))
+			diagnostic := enabled && (baseline || active || settling || early || protected || noticeDue)
+			request := samplingRequest{
+				roots: roots, retained: retained, diagnostic: diagnostic,
+				withTable: diagnostic || recheck || (protected && (len(roots) > 0 || len(retained) > 0)),
+			}
+			if protected || recheck {
+				request.discover = r.discover
+			}
+			if recheck {
+				request.discover = newRecoveryDiscovery(request.discover, requests)
+			}
+			if diagnostic {
+				if r.uiPIDs != nil {
+					for _, pid := range r.uiPIDs() {
+						addDiagnosticRoot(roots, pid, "ui")
+					}
+				}
+				addDiagnosticRoot(roots, os.Getpid(), "server")
+			}
+			data, err := r.sampleOwned(request)
+			r.mu.Lock()
+			liveRoots := maps.Clone(r.roots)
+			moreDiscovery := r.discoveryPasses > 0
+			if err != nil {
+				r.ownership = ownershipSnapshot{}
+			} else if request.withTable && getLimits != nil {
+				discardChangedOwnership(data.Processes, roots, liveRoots, r.rebindings)
+				r.ownership = newOwnershipSnapshot(now, data.Processes)
+			}
+			r.mu.Unlock()
 			pressured = data.Pressure == PressureWarning || data.Pressure == PressureCritical
+			swapIn, swapOut := swap.update(now, data)
+			if noticeDue || (baseline && pressured) {
+				_ = essential.Encode(pressureRecord{
+					At: now.UTC(), Kind: "host_pressure", HostID: r.protection.HostID, Pressure: data.Pressure,
+					Highest: pressureEvents.highest(), Recovery: pressureEvents.Flags&PressureFlagNormal != 0,
+					SwapInPerSecond: swapIn, SwapOutPerSecond: swapOut, pressureBatch: pressureEvents,
+				})
+			}
+			baseline = false
 			if err == nil {
-				row := history.summarize(now, data, roots, ended)
-				row.PressureNotification = noticePending
-				row.setActiveTurns(turns)
-				_ = enc.Encode(row)
+				if request.withTable {
+					retained = retainProcesses(data, enabled)
+					r.forgetExitedRoots(liveRoots, data.Live, roots)
+				}
+				var readings map[string]sessionReading
+				if getLimits != nil && request.withTable {
+					var exceeded []Exceedance
+					readings, exceeded = monitor.evaluate(now, data, turns, getLimits)
+					for _, e := range exceeded {
+						record := e
+						record.Processes = record.Processes[:min(32, len(record.Processes))]
+						_ = essential.Encode(struct {
+							Kind   string `json:"kind"`
+							HostID string `json:"host_id,omitempty"`
+							Exceedance
+						}{"session_resource_exceeded", r.protection.HostID, record})
+						if e.Mode == ModeEnforce && r.protection.OnExceeded != nil {
+							r.protection.OnExceeded(e)
+						}
+					}
+				}
+				if enabled {
+					row := history.summarize(now, data, roots, ended)
+					row.PressureNotification = noticeDue
+					row.SwapInPerSecond, row.SwapOutPerSecond = swapIn, swapOut
+					row.setActiveTurns(turns)
+					row.setSessionReadings(readings)
+					_ = json.NewEncoder(&details).Encode(row)
+				}
+				if recheck {
+					for _, request := range requests {
+						event := request.event
+						limits := getLimits(event.SessionID)
+						if limits.cpuEnabled() || limits.MemoryBytes > 0 {
+							event.Limits = limits
+						}
+						request.result <- checkReading(event, data.Live, readings[event.SessionID])
+					}
+				}
 			} else {
-				// A failed process-table read cannot establish that a child exited.
-				// Retain identities and ended turns until the next successful read.
-				r.mu.Lock()
-				maps.Copy(r.ended, ended)
-				r.mu.Unlock()
-				_ = enc.Encode(map[string]any{"ts": now.UTC(), "kind": "sample_unavailable", "pressure": data.Pressure})
+				monitor.invalidate()
+				swap = hostSwapHistory{}
+				if enabled {
+					// A failed table read cannot show that a child exited.
+					r.mu.Lock()
+					maps.Copy(r.ended, ended)
+					r.mu.Unlock()
+					_ = json.NewEncoder(&details).Encode(map[string]any{"ts": now.UTC(), "kind": "sample_unavailable", "pressure": data.Pressure})
+				}
+				if lastError.IsZero() || now.Sub(lastError) >= time.Minute {
+					r.report(err)
+					lastError = now
+				}
+				if recheck {
+					for _, request := range requests {
+						request.result <- recheckResult{err: err}
+					}
+				}
 			}
-			if err != nil && (lastError.IsZero() || now.Sub(lastError) >= time.Minute) {
-				r.report(err)
-				lastError = now
+			if recheck {
+				requests = nil
 			}
-			interval := activeInterval
-			if pressured {
-				interval = pressureInterval
-				nextPressureScan = now.Add(pressureInterval)
+			// Check the post-sample set so the protection timer stops as
+			// soon as the last confirmed background or terminal job exits.
+			stillProtected := getLimits != nil && protectionActive(liveRoots, turns, retained, getLimits)
+			switch {
+			case monitor.needsMemoryConfirmation() && stillProtected:
+				nextSample = now.Add(memoryConfirmInterval)
+			case stillProtected || moreDiscovery, enabled && pressured && (active || settling):
+				nextSample = now.Add(pressureInterval)
+			case enabled && (active || settling):
+				nextSample = now.Add(activeInterval)
 			}
-			nextSample = now.Add(interval)
 		}
-		if batch.Len() > 0 {
-			r.report(appendBatch(r.dir, "server", batch.Bytes(), serverLogLimit))
+		if stop && pressureEvents.Count > 0 {
+			_ = essential.Encode(pressureRecord{
+				At: now.UTC(), Kind: "host_pressure", HostID: r.protection.HostID, Pressure: PressureUnknown,
+				Highest: pressureEvents.highest(), Recovery: pressureEvents.Flags&PressureFlagNormal != 0,
+				pressureBatch: pressureEvents,
+			})
+		}
+		if details.Len() > 0 {
+			r.report(appendBatch(r.dir, "server", details.Bytes(), serverLogLimit))
+		}
+		if essentials.Len() > 0 {
+			r.report(appendProtectionLog(r.dir, essentials.Bytes()))
 		}
 		if stop {
 			return
@@ -327,11 +572,79 @@ func (r *Recorder) run(done <-chan struct{}) {
 		if deferredSample {
 			arm(lastAttempt.Add(pressureInterval))
 		}
-		if active || settling || pressured {
+		if !nextSample.IsZero() {
 			arm(nextSample)
 		}
 		if notices == nil {
 			arm(nextPressureScan)
+		}
+		if len(requests) > 0 {
+			arm(lastAttempt.Add(eventBatchDelay))
+		}
+	}
+}
+
+func addDiagnosticRoot(roots map[int]Event, pid int, group string) {
+	if _, ok := roots[pid]; !ok {
+		if identity, err := ProcessIdentity(pid); err == nil && identity.Started > 0 {
+			roots[pid] = Event{PID: pid, Started: identity.Started, Group: group}
+		}
+	}
+}
+
+func protectionActive(roots map[int]Event, turns map[turnKey]bool, retained map[int]Process, limits func(string) Limits) bool {
+	for key := range turns {
+		if key.session != "" && limits(key.session).enabled() {
+			return true
+		}
+	}
+	for _, root := range roots {
+		if root.SessionID != "" && root.Started > 0 && limits(root.SessionID).enabled() {
+			return true
+		}
+	}
+	for _, process := range retained {
+		if process.SessionID != "" && limits(process.SessionID).enabled() {
+			return true
+		}
+	}
+	return false
+}
+
+func retainProcesses(data SampleData, diagnostic bool) map[int]Process {
+	retained := make(map[int]Process)
+	for _, p := range data.Processes {
+		if !p.recoveredMarker && (p.SessionID != "" || diagnostic) {
+			retained[p.PID] = p
+		}
+	}
+	return retained
+}
+
+func discardChangedOwnership(processes []Process, sampled, current map[int]Event, rebindings map[Identity]bool) {
+	for i := range processes {
+		process := &processes[i]
+		root, live := current[process.RootPID]
+		if rebindings[Identity{PID: process.RootPID, Started: process.RootStarted}] ||
+			(live && root != sampled[process.RootPID]) {
+			// A newer registration may belong to a different session.
+			// Exclude this reading from both decisions and work handles.
+			process.Unverified = true
+			process.CPUAvailable, process.FootprintAvailable = false, false
+		}
+	}
+}
+
+func (r *Recorder) forgetExitedRoots(current map[int]Event, live map[int]int64, roots map[int]Event) {
+	if live == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for pid, root := range roots {
+		if started, present := live[pid]; (!present || (started > 0 && started != root.Started)) && r.roots[pid] == root {
+			delete(r.roots, pid)
+			delete(current, pid)
 		}
 	}
 }

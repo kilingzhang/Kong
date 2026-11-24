@@ -32,6 +32,7 @@ type TurnOptions struct {
 	appendPrompt        string
 
 	extensionInboxPrompt bool
+	resourceDiagnosticID string
 }
 
 // OlderTurnsResult is one page of history older than the caller's oldest

@@ -15,17 +15,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type ptyOptions struct {
-	Path   string
-	Args   []string
-	Dir    string
-	Env    []string
-	Cols   int
-	Rows   int
-	Width  int
-	Height int
-}
-
 var errPTYClosed = errors.New("pty: closed")
 
 type ptyProc struct {
@@ -68,6 +57,9 @@ func startPTY(o ptyOptions) (*ptyProc, error) {
 		Stdout: slave,
 		Stderr: slave,
 	}
+	if o.limitReport != nil {
+		cmd.ExtraFiles = []*os.File{o.limitReport}
+	}
 	// Own session with the PTY slave as controlling terminal so job control and
 	// signals reach the foreground process group.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
@@ -105,6 +97,17 @@ func (p *ptyProc) wait() (int, error) {
 func (p *ptyProc) Wait() (int, error) {
 	<-p.exited
 	return p.code, p.waitErr
+}
+
+// Signal is available after Wait and comes from the kernel status, independent
+// of the terminal's conventional 128+signal exit code.
+func (p *ptyProc) Signal() int {
+	if p.cmd.ProcessState != nil {
+		if status, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return int(status.Signal())
+		}
+	}
+	return 0
 }
 
 func (p *ptyProc) Exited() <-chan struct{} { return p.exited }

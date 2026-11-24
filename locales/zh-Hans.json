@@ -677,7 +677,32 @@
   "errLoadPreferences": "加载设置失败：{error}",
   "errSavePreferences": "保存设置失败：{error}",
   "errImportTheme": "导入主题失败：{error}",
-  "searchKeywordsDevices": "设备 网络 服务 远程地址 配对 二维码 局域网 wifi mdns icloud 主机 ssh tailscale 密钥 代理 导入 线路 后台 保活 心跳 断连",
+  "searchKeywordsDevices": "设备 网络 服务 远程地址 配对 二维码 局域网 wifi mdns icloud 主机 ssh tailscale 密钥 代理 导入 线路 后台 保活 心跳 断连 资源保护 会话预算 CPU 内存",
+  "resourceProtectionSettingsTitle": "会话资源保护",
+  "resourceProtectionSettingsSummary": "为在此设备上运行的会话设置 CPU 和内存预算。",
+  "resourceProtectionSettingsOffline": "连接此设备后即可查看资源保护设置。",
+  "resourceProtectionSettingsRefresh": "重新加载资源保护设置",
+  "resourceProtectionSettingsFailed": "无法读取或保存设置。请检查设备连接后重试。",
+  "resourceProtectionSettingsLoading": "正在连接设备…",
+  "resourceProtectionSettingsScope": "应用范围",
+  "resourceProtectionSettingsDefault": "设备默认",
+  "resourceProtectionSettingsDefaultDetail": "没有单独设置的会话各自使用这份预算。",
+  "resourceProtectionSettingsInherited": "正在使用设备默认值。",
+  "resourceProtectionSettingsOverridden": "正在使用此会话单独保存的预算。",
+  "resourceProtectionSettingsMode": "保护模式",
+  "resourceProtectionSettingsModeDetail": "观察模式记录超限。执行模式还会暂停会话。",
+  "resourceProtectionSettingsOff": "关闭",
+  "resourceProtectionSettingsObserve": "观察",
+  "resourceProtectionSettingsEnforce": "执行",
+  "resourceProtectionSettingsCPU": "CPU 上限（%）",
+  "resourceProtectionSettingsCPUDetail": "100% 相当于一个逻辑核心。将两项 CPU 设置都设为 0 可关闭 CPU 监测。",
+  "resourceProtectionSettingsWindow": "CPU 时间窗（秒）",
+  "resourceProtectionSettingsMemory": "内存上限（GiB）",
+  "resourceProtectionSettingsMemoryDetail": "设为 0 可关闭内存监测。",
+  "resourceProtectionSettingsInvalid": "请输入有效预算。观察和执行模式至少需要启用一项上限。",
+  "resourceProtectionSettingsRestore": "恢复设备默认",
+  "resourceProtectionSettingsSave": "保存预算",
+  "resourceProtectionSettingsSaved": "预算已保存。",
   "searchKeywordsGeneral": "通用 语言 显示语言 英语 英文 中文 简体中文 跟随系统 图标 程序坞 菜单栏 启动 引导 欢迎 新手引导 屏保 屏幕保护 水族箱 鱼缸 游鱼 投喂 待机 闲置 更新 自动更新 检查更新 版本 测试版 稳定版 更新日志 自动检查间隔 检查间隔 检查频率 间隔 小时 每次启动 启动时检查",
   "searchKeywordsAppearance": "外观 主题 颜色 配色 导入 浅色 深色 跟随系统 材质 玻璃 经典实色 着色 调色板 星雾 黑曜 像素 星云 深空 星光 暖陶土 动画 动效 超载 辉光 街机 干脆 自然 关闭",
   "searchKeywordsWorkspace": "工作区 排版 字体 字号 等宽 代码字体 缩放 比例 行高 文字大小 内容宽度 内容区宽度 列宽 自适应 宽松 铺满 golden ratio phi 61.8 黄金分割 黄金比例 工具栏 标签页 面板 分屏 密度 紧凑 舒适 窗口 侧栏 手势 触控板 轻扫 滚动 发送 排队 引导 跟进 运行中 对话 输入框 语音 麦克风 内置 蓝牙 airpods",
@@ -815,6 +840,32 @@
   "agentMultiSelect": "多选",
   "agentMessageShowMore": "展开",
   "agentMessageShowLess": "收起",
+  "resourceLimitExceeded": "此会话用量超限，已暂停",
+  "resourceLimitManual": "请先排查此会话，再继续",
+  "resourceLimitReleased": "会话资源复查通过",
+  "resourceLimitResume": "复查用量后恢复此会话",
+  "resourceCPUUsedFmt": "CPU {used}%（额度 {limit}%）",
+  "@resourceCPUUsedFmt": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
+  "resourceMemoryUsedFmt": "内存 {used}（额度 {limit}）",
+  "@resourceMemoryUsedFmt": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
   "agentContinue": "继续",
   "agentContinuePrompt": "继续",
   "agentContinueTooltip": "接着中断处继续",

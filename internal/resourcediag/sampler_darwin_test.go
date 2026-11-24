@@ -6,6 +6,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestSampleCurrentProcess(t *testing.T) {
@@ -22,6 +25,12 @@ func TestSampleCurrentProcess(t *testing.T) {
 			if process.RootPID != pid || process.RootStarted != process.Started || process.Group != "self" || process.Started <= 0 || process.Name == "" || strings.Contains(process.Name, "/") || !process.FootprintAvailable || process.Footprint == 0 {
 				t.Errorf("unexpected process sample: %+v", process)
 			}
+			if !process.CPUAvailable || process.CPUNanos == 0 {
+				t.Errorf("current CPU time is unavailable: %+v", process)
+			}
+			if identity, err := ProcessIdentity(pid); err != nil || identity != (Identity{PID: pid, Started: process.Started}) {
+				t.Errorf("PID lookup = %+v, %v, sampled %+v", identity, err, process)
+			}
 			return
 		}
 	}
@@ -35,4 +44,35 @@ func TestWatchPressureCanStopRepeatedly(t *testing.T) {
 	}
 	stop()
 	stop()
+}
+
+func TestDarwinProcessCPUCounterUsesNanoseconds(t *testing.T) {
+	symbols, err := loadSampler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpuTime := func() (uint64, time.Duration) {
+		t.Helper()
+		var native processRusage
+		var unixUsage unix.Rusage
+		if symbols.processUsage(int32(os.Getpid()), rusageInfoV0, &native) != 0 {
+			t.Fatal("proc_pid_rusage failed")
+		}
+		if err := unix.Getrusage(unix.RUSAGE_SELF, &unixUsage); err != nil {
+			t.Fatal(err)
+		}
+		return symbols.timebase.nanoseconds(native.userTime + native.systemTime), time.Duration(unixUsage.Utime.Nano() + unixUsage.Stime.Nano())
+	}
+	firstNative, firstUnix := cpuTime()
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+	}
+	secondNative, secondUnix := cpuTime()
+	want := secondUnix - firstUnix
+	got := time.Duration(secondNative - firstNative)
+	t.Logf("Mach timebase %d/%d, normalized proc_pid_rusage delta %v, getrusage delta %v",
+		symbols.timebase.numer, symbols.timebase.denom, got, want)
+	if want < time.Millisecond || (got-want).Abs() > max(2*time.Millisecond, want/10) {
+		t.Fatalf("proc_pid_rusage CPU delta %v, getrusage CPU delta %v", got, want)
+	}
 }

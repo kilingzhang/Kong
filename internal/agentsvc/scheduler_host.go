@@ -201,6 +201,9 @@ func (s *Service) WakeSession(ctx context.Context, sessionID, prompt string, ove
 	if !ok {
 		return ErrSessionNotFound
 	}
+	if sess.ResourcePaused() {
+		return ErrResourcePaused
+	}
 	// Detach woken turn lifetime from transient caller contexts (e.g. HTTP /mcp tool requests)
 	// and bind it to the Service lifecycle instead.
 	wakeCtx := s.serviceRunCtx()
@@ -369,6 +372,10 @@ func (s *Service) SessionDiffAndCommands(sessionID string) (unifiedDiff string, 
 // EmitSchedulerEvent broadcasts a live SchedulerEventMeta timeline update to session subscribers
 // and persists it per session so Goal/Orchestrator/Swarm milestone cards survive app & daemon restarts.
 func (s *Service) EmitSchedulerEvent(sessionID string, ev SchedulerEventMeta) {
+	s.emitSchedulerEvent(sessionID, newID("sched"), ev)
+}
+
+func (s *Service) emitSchedulerEvent(sessionID, itemID string, ev SchedulerEventMeta) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
@@ -376,25 +383,16 @@ func (s *Service) EmitSchedulerEvent(sessionID string, ev SchedulerEventMeta) {
 	if cp.CreatedAtMs <= 0 {
 		cp.CreatedAtMs = time.Now().UnixMilli()
 	}
-	if strings.TrimSpace(cp.TargetTurnID) == "" {
+	if cp.Module != "resource_protection" && strings.TrimSpace(cp.TargetTurnID) == "" {
 		cp.TargetTurnID = s.activeTurn(sessionID)
 	}
-	itemID := newID("sched")
-	s.recordPersistedSchedulerEvent(sessionID, persistedSchedulerEvent{
-		ID:     itemID,
-		TurnID: cp.TargetTurnID,
-		Meta:   cp,
-	})
-	ti := TurnItem{
-		ID:             itemID,
-		Kind:           "scheduler_event",
-		Phase:          cp.ToPhase,
-		Text:           cp.Title,
-		Output:         cp.Detail,
-		Status:         "completed",
-		StartedAtMs:    cp.CreatedAtMs,
-		CompletedAtMs:  cp.CreatedAtMs,
-		SchedulerEvent: &cp,
+	rec := persistedSchedulerEvent{ID: itemID, TurnID: cp.TargetTurnID, Meta: cp}
+	ti := schedulerTimelineItem(rec)
+	if cp.Module == "resource_protection" {
+		rec.Item = &ti
+	}
+	if !s.recordPersistedSchedulerEvent(sessionID, rec) {
+		return
 	}
 	s.emitEvent(SessionEvent{
 		SessionID:      sessionID,
@@ -406,6 +404,21 @@ func (s *Service) EmitSchedulerEvent(sessionID string, ev SchedulerEventMeta) {
 		Item:           &ti,
 		SchedulerEvent: &cp,
 	})
+}
+
+func schedulerTimelineItem(rec persistedSchedulerEvent) TurnItem {
+	cp := rec.Meta
+	return TurnItem{
+		ID:             rec.ID,
+		Kind:           "scheduler_event",
+		Phase:          cp.ToPhase,
+		Text:           cp.Title,
+		Output:         cp.Detail,
+		Status:         "completed",
+		StartedAtMs:    cp.CreatedAtMs,
+		CompletedAtMs:  cp.CreatedAtMs,
+		SchedulerEvent: &cp,
+	}
 }
 
 func (s *Service) schedulerEventsDataPath(sessionID string) string {
@@ -450,15 +463,20 @@ func (s *Service) loadPersistedSchedulerEventsLocked(sessionID string) []persist
 	return list
 }
 
-func (s *Service) recordPersistedSchedulerEvent(sessionID string, rec persistedSchedulerEvent) {
+func (s *Service) recordPersistedSchedulerEvent(sessionID string, rec persistedSchedulerEvent) bool {
 	if strings.TrimSpace(sessionID) == "" {
-		return
+		return false
 	}
 	s.schedEventsMu.Lock()
 	defer s.schedEventsMu.Unlock()
-	list := append([]persistedSchedulerEvent(nil), s.loadPersistedSchedulerEventsLocked(sessionID)...)
+	prev := s.loadPersistedSchedulerEventsLocked(sessionID)
+	if rec.Meta.Module == "resource_protection" && slices.ContainsFunc(prev, func(item persistedSchedulerEvent) bool { return item.ID == rec.ID }) {
+		return false
+	}
+	list := append([]persistedSchedulerEvent(nil), prev...)
 	list = append(list, rec)
 	_ = s.savePersistedSchedulerEventsLocked(sessionID, boundSchedulerEventHistory(list))
+	return true
 }
 
 func boundSchedulerEventHistory(records []persistedSchedulerEvent) []persistedSchedulerEvent {
@@ -626,24 +644,9 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []Hydr
 		if latest := latestArtifacts[rec.ID]; latest != nil && latest != rec.Item {
 			continue
 		}
-		var ti TurnItem
+		ti := schedulerTimelineItem(rec)
 		if rec.Item != nil {
-			ti = *rec.Item
-			ti.ArtifactCard = rec.Item.ArtifactCard.Clone()
-			ti.ExtensionEvent = rec.Item.ExtensionEvent.Clone()
-		} else {
-			metaCopy := rec.Meta
-			ti = TurnItem{
-				ID:             rec.ID,
-				Kind:           "scheduler_event",
-				Phase:          metaCopy.ToPhase,
-				Text:           metaCopy.Title,
-				Output:         metaCopy.Detail,
-				Status:         "completed",
-				StartedAtMs:    metaCopy.CreatedAtMs,
-				CompletedAtMs:  metaCopy.CreatedAtMs,
-				SchedulerEvent: &metaCopy,
-			}
+			ti = cloneTurnItem(*rec.Item)
 		}
 		if rec.ID != "" {
 			seenIDs[rec.ID] = true

@@ -117,7 +117,7 @@ func isAutoArchiveSettledCandidate(sess Session) bool {
 	if sess.PinnedAt != nil {
 		return false
 	}
-	if sess.HasActiveWork() || sess.AwaitingInput {
+	if sess.HasActiveWork() || sess.AwaitingInput || sess.ResourcePaused() {
 		return false
 	}
 	if sess.PendingCount > 0 || sess.PendingApprovalCount > 0 {

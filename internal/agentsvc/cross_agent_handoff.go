@@ -340,7 +340,7 @@ func (s *Service) sampleAntigravityThreadHandoff(
 			return "", fmt.Errorf("antigravity client unavailable: %w", err)
 		}
 	}
-	if _, _, _, err := s.ensureAntigravitySession(ctx, client, sess, proj, "", "", "", "", "", ""); err != nil {
+	if _, _, _, err := s.ensureAntigravitySession(ctx, client, sess, proj, "", "", "", "", "", "", false); err != nil {
 		return "", err
 	}
 	var (

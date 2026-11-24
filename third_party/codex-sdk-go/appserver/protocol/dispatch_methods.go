@@ -154,6 +154,7 @@ const (
 	methodThreadList                             = "thread/list"
 	methodThreadLoadedList                       = "thread/loaded/list"
 	methodThreadResume                           = "thread/resume"
+	methodThreadBackgroundTerminalsClean         = "thread/backgroundTerminals/clean"
 	methodThreadFork                             = "thread/fork"
 	methodThreadRollback                         = "thread/rollback"
 	methodThreadShellCommand                     = "thread/shellCommand"

@@ -1,0 +1,619 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+
+	"kong/internal/redact"
+	"kong/internal/resourcediag"
+)
+
+type ResourceProtectionActions struct {
+	Cleanup          func(context.Context, resourcediag.Exceedance) error
+	Recheck          func(context.Context, resourcediag.Exceedance) (bool, error)
+	RecordTransition func(resourcediag.Exceedance, string, string)
+}
+
+// ProtectSessionResources persists the admission fence before attempting any scoped cancellation.
+func (s *Service) ProtectSessionResources(ctx context.Context, event resourcediag.Exceedance, actions ResourceProtectionActions) error {
+	if event.SessionID == "" || (!event.CPUExceeded && !event.MemoryExceeded) {
+		return errors.New("invalid resource protection event")
+	}
+	s.setResourceActions(actions)
+	incident := &ResourceProtection{ID: newID("resource"), Phase: ResourceProtectionPending, Event: event}
+	if event.At.IsZero() {
+		incident.Event.At = time.Now()
+	}
+	incident.UpdatedAtMs = incident.Event.At.UnixMilli()
+	s.queueMu.Lock()
+	_, snap, changed, err := s.store.UpdateSessionAny(event.SessionID, true, func(st *Session) bool {
+		if st.ArchivedAt != nil {
+			return false
+		}
+		if prior := st.ResourceProtection; prior != nil {
+			if incident.Event.At.Equal(prior.Event.At) || (st.ResourcePaused() && prior.Phase != ResourceProtectionDiagnosing) {
+				return false
+			}
+			if prior.Phase == ResourceProtectionDiagnosing || (event.TurnID != "" && event.TurnID == prior.DiagnosticTurnID) {
+				if event.TurnID != "" && event.TurnID == prior.Event.TurnID {
+					return false
+				}
+				incident.Reason = "diagnosis_exceeded"
+			}
+		}
+		incident.Engine = st.EffectiveEngine()
+		incident.ThreadID = st.ActiveNativeThreadID()
+		incident.Queue, incident.QueueOpts = s.resourceQueueSnapshotLocked(s.queuedBySession[event.SessionID])
+		st.ResourceProtection = incident.clone()
+		return true
+	})
+	s.queueMu.Unlock()
+	if err != nil || !changed {
+		return err
+	}
+	s.notifyIndexChanged(s.withPendingCounts(snap))
+	s.recordResourceProtectionTransition(incident)
+	s.emitResourceProtectionTimeline(event.SessionID, incident)
+	return s.advanceResourceProtection(ctx, incident, actions)
+}
+
+func (s *Service) setResourceActions(actions ResourceProtectionActions) {
+	s.resourceActionsMu.Lock()
+	s.resourceActions = actions
+	s.resourceActionsMu.Unlock()
+}
+
+func (s *Service) resourceProtectionActions() ResourceProtectionActions {
+	s.resourceActionsMu.RLock()
+	defer s.resourceActionsMu.RUnlock()
+	return s.resourceActions
+}
+
+// RestoreSessionResourceProtection installs process callbacks and reconciles unfinished incidents.
+// The caller runs this after the host sampler becomes available.
+func (s *Service) RestoreSessionResourceProtection(ctx context.Context, actions ResourceProtectionActions) {
+	s.setResourceActions(actions)
+	for _, sess := range s.store.Snapshot().Sessions {
+		r := sess.ResourceProtection
+		if r == nil {
+			continue
+		}
+		initial := *r
+		initial.Phase = ResourceProtectionPending
+		s.emitResourceProtectionTimeline(sess.ID, &initial)
+		s.emitResourceProtectionTimeline(sess.ID, r)
+		switch r.Phase {
+		case ResourceProtectionPending, ResourceProtectionRechecking:
+			_ = s.advanceResourceProtection(ctx, r, actions)
+		case ResourceProtectionInterrupting, ResourceProtectionDiagnosing:
+			reason, err := s.reconcileResourceStop(ctx, r, actions, true)
+			if reason == "" {
+				reason = "restart_during_protection"
+			}
+			_ = s.failResourceProtection(r, reason, err)
+		case ResourceProtectionPaused:
+			_, _ = s.reconcileResourceStop(ctx, r, actions, false)
+		case ResourceProtectionReleased:
+			if len(r.Queue) > 0 {
+				go s.drainNextQueuedTurn(sess.ID)
+			}
+		}
+	}
+}
+
+func (s *Service) restoreProtectedQueues() {
+	for _, sess := range s.store.Snapshot().Sessions {
+		if r := sess.ResourceProtection; r != nil && len(r.Queue) > 0 {
+			s.queuedBySession[sess.ID] = cloneQueuedTurnSlice(r.Queue)
+			for id, opts := range r.QueueOpts {
+				if s.queuedMetaByID == nil {
+					s.queuedMetaByID = make(map[string]TurnOptions)
+				}
+				s.queuedMetaByID[id] = opts
+			}
+		}
+	}
+}
+
+func (s *Service) advanceResourceProtection(ctx context.Context, r *ResourceProtection, actions ResourceProtectionActions) error {
+	sessionID := r.Event.SessionID
+	if r.Phase == ResourceProtectionPending {
+		if changed, err := s.transitionResourceProtection(r, ResourceProtectionInterrupting, r.Reason); err != nil || !changed {
+			return err
+		}
+		if err := s.stopResourceWork(ctx, r, actions); err != nil {
+			return s.failResourceProtection(r, "stop_unconfirmed", err)
+		}
+		if changed, err := s.transitionResourceProtection(r, ResourceProtectionRechecking, r.Reason); err != nil || !changed {
+			return err
+		}
+	}
+	if err := s.verifyResourceRecovery(ctx, r, actions, true); err != nil {
+		return s.failResourceProtection(r, "recheck_unconfirmed", err)
+	}
+	if r.Reason == "diagnosis_exceeded" {
+		return s.failResourceProtection(r, r.Reason, nil)
+	}
+	if sess, _, ok := s.store.FindSession(sessionID); ok && sess.ResourceProtection != nil && sess.ResourceProtection.ID == r.ID && sess.ResourceProtection.TurnStartUnconfirmed {
+		return s.failResourceProtection(r, "turn_start_unconfirmed", errResourceTurnStartUnconfirmed)
+	}
+	if r.ThreadID == "" {
+		return s.failResourceProtection(r, "thread_unavailable", nil)
+	}
+	if changed, err := s.transitionResourceProtection(r, ResourceProtectionDiagnosing, ""); err != nil || !changed {
+		return err
+	}
+	_, turnID, err := s.executeScheduledOrDirectTurn(ctx, sessionID, resourceDiagnosticPrompt(r), TurnOptions{
+		IsSchedulerTurn: true, resourceDiagnosticID: r.ID,
+	})
+	if err != nil || turnID == "" {
+		return s.failResourceProtection(r, "diagnosis_start_failed", err)
+	}
+	if _, _, _, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+		cur := st.ResourceProtection
+		if cur == nil || cur.ID != r.ID || cur.Phase != ResourceProtectionDiagnosing || cur.DiagnosticTurnID != "" {
+			return false
+		}
+		cur.DiagnosticTurnID = turnID
+		return true
+	}); err != nil {
+		return s.failResourceProtection(r, "diagnosis_start_failed", err)
+	}
+	return nil
+}
+
+func (s *Service) stopResourceWork(ctx context.Context, r *ResourceProtection, actions ResourceProtectionActions) error {
+	stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	providerDone := make(chan error, 1)
+	incident := *r
+	go func() { providerDone <- s.interruptResourceSession(stopCtx, &incident) }()
+	cleanupErr := errors.New("session process cleanup unavailable")
+	if actions.Cleanup != nil {
+		cleanupErr = actions.Cleanup(stopCtx, r.Event)
+	}
+	select {
+	case err := <-providerDone:
+		return errors.Join(err, cleanupErr)
+	case <-stopCtx.Done():
+		return errors.Join(stopCtx.Err(), cleanupErr)
+	}
+}
+
+func (s *Service) transitionResourceProtection(r *ResourceProtection, to, reason string) (bool, error) {
+	nowMs := time.Now().UnixMilli()
+	_, snap, changed, err := s.store.UpdateSessionAny(r.Event.SessionID, true, func(st *Session) bool {
+		cur := st.ResourceProtection
+		if cur == nil || cur.ID != r.ID || cur.Phase != r.Phase || st.ArchivedAt != nil {
+			return false
+		}
+		cur.Phase, cur.Reason = to, reason
+		if r.DiagnosticTurnID != "" {
+			cur.DiagnosticTurnID = r.DiagnosticTurnID
+		}
+		cur.UpdatedAtMs = nowMs
+		if to == ResourceProtectionPaused || to == ResourceProtectionReleased {
+			st.Status = "interrupted"
+			if to == ResourceProtectionReleased {
+				st.Status = "idle"
+			}
+			st.InterruptedByRestart = false
+			st.TurnStartedAt = nil
+			st.AwaitingInput = false
+		}
+		return true
+	})
+	if err == nil && changed {
+		r.Phase, r.Reason = to, reason
+		r.UpdatedAtMs = nowMs
+		s.notifyIndexChanged(s.withPendingCounts(snap))
+		s.recordResourceProtectionTransition(r)
+	}
+	return changed, err
+}
+
+func (s *Service) recordResourceProtectionTransition(r *ResourceProtection) {
+	if record := s.resourceProtectionActions().RecordTransition; record != nil {
+		record(r.Event, r.Phase, r.Reason)
+	}
+}
+
+func (s *Service) failResourceProtection(r *ResourceProtection, reason string, cause error) error {
+	changed, err := s.transitionResourceProtection(r, ResourceProtectionPaused, reason)
+	if changed {
+		s.emitResourceProtectionTimeline(r.Event.SessionID, r)
+		if cause != nil {
+			s.diagEvent("agent", "resource_protection.paused", map[string]any{
+				"session_id": r.Event.SessionID, "reason": reason, "error": redact.Line(cause.Error()),
+			})
+		}
+	}
+	return errors.Join(err, cause)
+}
+
+// ResumeResourcePausedSession retries unresolved, scoped cleanup and releases the
+// queue only after a fresh under-limit reading and an original-thread check.
+func (s *Service) ResumeResourcePausedSession(ctx context.Context, sessionID string) error {
+	sess, proj, ok := s.store.FindSession(sessionID)
+	if !ok {
+		return ErrSessionNotFound
+	}
+	if !sess.ResourcePaused() {
+		return nil
+	}
+	r := sess.ResourceProtection
+	if r.Phase != ResourceProtectionPaused {
+		return errors.New("resource protection is still in progress")
+	}
+	if _, err := s.reconcileResourceStop(ctx, r, s.resourceProtectionActions(), true); err != nil {
+		return err
+	}
+	if err := s.verifyResourceThreadResumable(ctx, sess, proj, r); err != nil {
+		return err
+	}
+	return s.releaseResourceProtection(r)
+}
+
+func (s *Service) verifyResourceThreadResumable(ctx context.Context, sess Session, proj Project, r *ResourceProtection) error {
+	if r.ThreadID == "" {
+		return nil
+	}
+	if sess.ActiveNativeThreadID() != r.ThreadID || sess.EffectiveEngine() != r.Engine {
+		return errors.New("the original resource-protected thread is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
+	defer cancel()
+	switch r.Engine {
+	case EngineCodex:
+		proc, _, err := s.ensureProcess(ctx)
+		if err != nil {
+			return err
+		}
+		proj.RootPath = s.resolveSessionCwd(sess, proj)
+		_, _, _, err = s.ensureThreadForSessionWithMCP(ctx, proc, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, sess.RuntimeMode, "", "", "", "", true)
+		return err
+	case EngineAntigravity:
+		mode := NormalizeRuntimeMode(sess.RuntimeMode)
+		client, err := s.ensureAntigravityClientForMode(ctx, proj.RootPath, mode == RuntimeModeFullAccess && allSchedulersNil(&sess))
+		if err != nil {
+			return err
+		}
+		_, _, _, err = s.ensureAntigravitySession(ctx, client, sess, proj, sess.UserSelection.Model, sess.UserSelection.Effort, mode, "", "", "", true)
+		return err
+	default:
+		return nil
+	}
+}
+
+func (s *Service) releaseResourceProtection(r *ResourceProtection) error {
+	changed, err := s.transitionResourceProtection(r, ResourceProtectionReleased, "")
+	if changed {
+		s.emitResourceProtectionTimeline(r.Event.SessionID, r)
+		go s.drainNextQueuedTurn(r.Event.SessionID)
+	}
+	return err
+}
+
+// Only the process owner can confirm fresh attribution and signal a process.
+// A surviving original identity asks the owner to retry this verification.
+func (s *Service) reconcileResourceStop(ctx context.Context, r *ResourceProtection, actions ResourceProtectionActions, recheckIfStopped bool) (string, error) {
+	live, err := liveResourceOriginal(r.Event.Processes)
+	if err != nil {
+		return "recheck_unconfirmed", err
+	}
+	sessionID := r.Event.SessionID
+	if live != 0 || s.hasActiveOrStartingTurn(sessionID) || s.isTurnActive(sessionID) {
+		if err := s.stopResourceWork(ctx, r, actions); err != nil {
+			return "stop_unconfirmed", err
+		}
+	} else if !recheckIfStopped {
+		return "", nil
+	}
+	if err := s.verifyResourceRecovery(ctx, r, actions, true); err != nil {
+		return "recheck_unconfirmed", err
+	}
+	return "", nil
+}
+
+func liveResourceOriginal(processes []resourcediag.Identity) (int, error) {
+	for _, expected := range processes {
+		identity, err := resourcediag.ProcessIdentity(expected.PID)
+		if err != nil {
+			return 0, err
+		}
+		if identity == expected {
+			return identity.PID, nil
+		}
+	}
+	return 0, nil
+}
+
+func (s *Service) verifyResourceRecovery(ctx context.Context, r *ResourceProtection, actions ResourceProtectionActions, originalsMustExit bool) error {
+	if actions.Recheck == nil {
+		return errors.New("resource recheck unavailable")
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if originalsMustExit {
+		pid, err := liveResourceOriginal(r.Event.Processes)
+		if err != nil {
+			return err
+		}
+		if pid != 0 {
+			return fmt.Errorf("resource process %d is still running; scoped cleanup has not been confirmed", pid)
+		}
+	}
+	if err := s.waitForResourceTurnStop(checkCtx, r.Event.SessionID); err != nil {
+		return err
+	}
+	for {
+		within, err := actions.Recheck(checkCtx, r.Event)
+		if err != nil || within {
+			return err
+		}
+		if !waitResourceCheck(checkCtx, time.Second) {
+			return errors.New("session resource usage is above its limit or unknown")
+		}
+	}
+}
+
+func (s *Service) waitForResourceTurnStop(ctx context.Context, sessionID string) error {
+	for s.hasActiveOrStartingTurn(sessionID) || s.isTurnActive(sessionID) {
+		if !waitResourceCheck(ctx, 100*time.Millisecond) {
+			return errors.New("active session turn did not stop")
+		}
+	}
+	return nil
+}
+
+func waitResourceCheck(ctx context.Context, delay time.Duration) bool {
+	t := time.NewTimer(delay)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (s *Service) interruptResourceSession(ctx context.Context, r *ResourceProtection) error {
+	sessionID, threadID := r.Event.SessionID, r.ThreadID
+	s.cancelPendingRequestsForSession(sessionID, "cancelled")
+	if threadID == "" && !s.hasActiveOrStartingTurn(sessionID) {
+		return nil
+	}
+	if r.Engine == EngineAntigravity {
+		return s.interruptAntigravityResourceSession(ctx, sessionID, threadID, r.Event.TurnID)
+	}
+	if r.Engine != EngineCodex || s.hasLiveProviderSession(sessionID) {
+		return errors.New("session-scoped resource interruption unavailable for this provider")
+	}
+	turnID, starting := s.activeOrRequestInterrupt(sessionID)
+	if threadID == "" || (r.Event.TurnID != "" && turnID != "" && r.Event.TurnID != turnID) {
+		return errors.New("resource event does not identify the active thread and turn")
+	}
+	proc, _, live := s.currentProc()
+	if !live {
+		if turnID != "" || starting {
+			return errors.New("active Codex turn has no live connection")
+		}
+		return nil
+	}
+	if turnID != "" {
+		s.markAncestorTurnInterrupted(threadID, turnID)
+		if _, err := proc.Client.Turn.Interrupt(ctx, protocol.TurnInterruptParams{ThreadID: threadID, TurnID: turnID}); err != nil {
+			return err
+		}
+	}
+	if err := s.waitForResourceTurnStop(ctx, sessionID); err != nil {
+		return err
+	}
+	if !s.isThreadLoaded(threadID) {
+		return nil
+	}
+	return proc.Client.Thread.CleanBackgroundTerminals(ctx, protocol.ThreadBackgroundTerminalsCleanParams{ThreadID: threadID})
+}
+
+func (s *Service) interruptAntigravityResourceSession(ctx context.Context, sessionID, threadID, exceededTurnID string) error {
+	if threadID == "" {
+		return errors.New("Antigravity session identity unavailable")
+	}
+	turnID, starting := s.activeOrRequestInterrupt(sessionID)
+	if exceededTurnID != "" && turnID != "" && exceededTurnID != turnID {
+		return errors.New("resource event does not identify the active Antigravity turn")
+	}
+	s.agyRuntimeMu.Lock()
+	ts := s.agyActiveTurns[threadID]
+	client := s.antigravityClientForThreadLocked(threadID)
+	if meta, ok := s.agyLoadedSessions[threadID]; ok {
+		meta.clearPendingWakeup()
+		s.agyLoadedSessions[threadID] = meta
+	}
+	s.agyRuntimeMu.Unlock()
+	if ts != nil {
+		if ts.isOutOfTurn {
+			ts.requestOutOfTurnFinish("interrupted")
+		}
+		if ts.cancelPrompt != nil {
+			ts.cancelPrompt()
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ts.doneCh:
+		}
+	} else if client != nil && !starting {
+		if err := client.SessionCancel(threadID); err != nil {
+			return err
+		}
+	}
+	if err := s.waitForResourceTurnStop(ctx, sessionID); err != nil {
+		return err
+	}
+	if client != nil {
+		err := client.SessionClose(ctx, threadID)
+		if err == nil {
+			s.agyRuntimeMu.Lock()
+			if s.agyLoadedSessions[threadID].client == client {
+				delete(s.agyLoadedSessions, threadID)
+			}
+			s.agyRuntimeMu.Unlock()
+		} else if !isAntigravityMethodNotFound(err) || (ts != nil && ts.resourceCancelForced.Load()) {
+			return err
+		}
+	}
+	s.settleAntigravityDetachedTools(threadID, "interrupted")
+	s.notifyBackgroundWorkChanged()
+	return nil
+}
+
+func (s *Service) resourceTurnAllowed(sessionID, diagnosisID string) bool {
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok || !sess.ResourcePaused() {
+		return diagnosisID == ""
+	}
+	r := sess.ResourceProtection
+	return diagnosisID != "" && r.ID == diagnosisID && r.Phase == ResourceProtectionDiagnosing
+}
+
+func (s *Service) markResourceTurnStartUnconfirmed(sessionID string) error {
+	_, _, _, err := s.store.UpdateSessionAny(sessionID, true, func(st *Session) bool {
+		if !st.ResourcePaused() || st.ResourceProtection.TurnStartUnconfirmed {
+			return false
+		}
+		st.ResourceProtection.TurnStartUnconfirmed = true
+		return true
+	})
+	return err
+}
+
+func (s *Service) launchResourceDiagnostic(ctx context.Context, sess Session, proj Project, prompt string, opts TurnOptions) (Session, string, error) {
+	r := sess.ResourceProtection
+	if r == nil || r.ThreadID == "" || sess.ActiveNativeThreadID() != r.ThreadID || sess.EffectiveEngine() != r.Engine || sess.IsProviderNativeSubagent() {
+		return sess, "", errors.New("the original resource-protected thread is unavailable")
+	}
+	profile := sess.UserSelection.Clone()
+	if profile.ServerID != "" && profile.ServerID != "local" {
+		return sess, "", errors.New("diagnosis must run on the original execution host")
+	}
+	profile.AppendPrompt = ""
+	s.beginTurnTracking(sess.ID, prompt, profile, true, r.ID)
+	switch r.Engine {
+	case EngineCodex:
+		plan := TurnPlan{IsSchedulerTurn: true, RuntimeModeOverride: RuntimeModeReadOnly}
+		return s.startCodexTurn(ctx, sess, proj, s.resolveSessionCwd(sess, proj), prompt, opts, plan, profile, RuntimeModeReadOnly, nil, true, "", "", "")
+	case EngineAntigravity:
+		opts.runtimeModeOverride = RuntimeModeReadOnly
+		return s.startAntigravityTurn(ctx, sess, proj, prompt, opts, "", "", "")
+	default:
+		return sess, "", ErrUnsupportedCapability
+	}
+}
+
+func resourceReading(r *ResourceProtection) string {
+	var parts []string
+	e := r.Event
+	if e.CPUExceeded {
+		parts = append(parts, fmt.Sprintf("CPU %.1f%% (limit %.1f%%; 100%% = one logical core)", e.CPUPercent, e.Limits.CPUPercent))
+	}
+	if e.MemoryExceeded {
+		parts = append(parts, fmt.Sprintf("physical memory %d bytes (limit %d bytes)", e.MemoryBytes, e.Limits.MemoryBytes))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func resourceDiagnosticPrompt(r *ResourceProtection) string {
+	return fmt.Sprintf("Kong paused the previous work at %s because this session exceeded its resource limit: %s. The original conversation has been reopened for diagnosis only. Do not repeat the interrupted command, make changes, or resume ordinary work. Inspect existing history and evidence to identify the resource use, what operations and side effects already happened, and a corrected next step. If evidence is incomplete or any side effect is uncertain, request human review. Explain your findings, then end with exactly one verdict line:\nKONG_RESOURCE_DIAGNOSIS %s safe_to_continue\nKONG_RESOURCE_DIAGNOSIS %s needs_review", r.Event.At.Format(time.RFC3339), resourceReading(r), r.ID, r.ID)
+}
+
+func resourceDiagnosticApproved(id, answer string) bool {
+	findings, verdict, ok := strings.Cut(strings.TrimSpace(answer), "\nKONG_RESOURCE_DIAGNOSIS ")
+	return ok && strings.TrimSpace(findings) != "" && verdict == id+" safe_to_continue"
+}
+
+func resourceDiagnosticAnswer(items []TurnItem) string {
+	for _, item := range slices.Backward(items) {
+		if item.Kind == "assistant" && (item.Phase == "" || item.Phase == string(protocol.MessagePhaseFinalAnswer)) {
+			return item.Text
+		}
+	}
+	return ""
+}
+
+func (s *Service) liveResourceDiagnosticAnswer(sessionID, turnID string) string {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	if state := s.streamBySession[sessionID]; state != nil {
+		for _, key := range slices.Backward(state.liveOrder) {
+			item := state.liveItems[key]
+			if item != nil && item.turnID == turnID && item.item.Kind == "assistant" && item.item.Status == "completed" && item.item.Phase == string(protocol.MessagePhaseFinalAnswer) {
+				return item.item.Text
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Service) completeResourceDiagnostic(sessionID, threadID, id string, outcome TurnOutcome) {
+	if id == "" {
+		return
+	}
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok || !sess.ResourcePaused() || sess.ResourceProtection.ID != id || sess.ResourceProtection.Phase != ResourceProtectionDiagnosing {
+		return
+	}
+	r := sess.ResourceProtection
+	if r.DiagnosticTurnID != "" && r.DiagnosticTurnID != outcome.TurnID {
+		return
+	}
+	r.DiagnosticTurnID = outcome.TurnID
+	if threadID != r.ThreadID || outcome.Status != "completed" || !resourceDiagnosticApproved(id, outcome.AssistantText) {
+		_ = s.failResourceProtection(r, "diagnosis_needs_review", nil)
+		return
+	}
+	if err := s.verifyResourceRecovery(s.serviceRunCtx(), r, s.resourceProtectionActions(), false); err != nil {
+		_ = s.failResourceProtection(r, "recheck_unconfirmed", err)
+		return
+	}
+	_ = s.releaseResourceProtection(r)
+}
+
+func (s *Service) emitResourceProtectionTimeline(sessionID string, r *ResourceProtection) {
+	phase := r.Phase
+	if phase != ResourceProtectionReleased && phase != ResourceProtectionPaused {
+		phase = ResourceProtectionPending
+	}
+	key := r.ID + "-" + phase
+	meta := SchedulerEventMeta{
+		Module: "resource_protection", EventKind: "resource_" + phase,
+		TargetTurnID: r.Event.TurnID, CreatedAtMs: r.Event.At.UnixMilli(),
+		Title: "Session resource limit exceeded", Detail: resourceReading(r),
+	}
+	usage := r.Event
+	usage.Processes = nil
+	usage.MarkerProofs = nil
+	meta.ResourceUsage = &usage
+	switch phase {
+	case ResourceProtectionPaused:
+		meta.Title = "Session remains paused for resource review"
+		meta.ReasonCode = r.Reason
+		meta.CreatedAtMs = r.UpdatedAtMs
+	case ResourceProtectionReleased:
+		meta.Title = "Session resource pause ended"
+		meta.CreatedAtMs = r.UpdatedAtMs
+	}
+	if phase != ResourceProtectionPending && r.DiagnosticTurnID != "" {
+		meta.TargetTurnID = r.DiagnosticTurnID
+	}
+	s.emitSchedulerEvent(sessionID, key, meta)
+}

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"kong/internal/resourcediag"
 )
 
 // StoreSchemaVersion is the persisted agent_store.json schema version (Schema v2 clean slate).
@@ -560,6 +562,7 @@ type Session struct {
 	PendingHandoff        *PendingHandoffState    `json:"pending_handoff,omitempty"`
 	OpeningThreadReadTool *bool                   `json:"-"`
 	Schedulers           SessionSchedulers       `json:"schedulers,omitempty"`
+	ResourceProtection           *ResourceProtection     `json:"resource_protection,omitempty"`
 	Status               string                  `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
 	InterruptedByRestart bool                    `json:"interrupted_by_restart,omitempty"`
 	AwaitingInput        bool                    `json:"awaiting_input,omitempty"`
@@ -942,6 +945,7 @@ type SchedulerEventMeta struct {
 	TargetTurnID string `json:"target_turn_id,omitempty"`
 	TargetSeq    int64  `json:"target_seq,omitempty"`
 	CreatedAtMs  int64  `json:"created_at_ms,omitempty"`
+	ResourceUsage *resourcediag.Exceedance `json:"resource_usage,omitempty"`
 }
 
 // SwarmTask describes one task entry inside a narrator-free Swarm plan.json.
@@ -1627,7 +1631,7 @@ type TurnItem struct {
 	ArtifactCard        *ArtifactCardMeta           `json:"artifact_card,omitempty"`
 	ExtensionEvent      *ExtensionEventMeta         `json:"extension_event,omitempty"`
 	ExtensionOverlays   map[string]*TurnItemOverlay `json:"extension_overlays,omitempty"`
-	ApprovalOutcome     string                      `json:"approvalOutcome,omitempty"`
+	ApprovalOutcome     string              `json:"approvalOutcome,omitempty"`
 	HandlerAttribution  string              `json:"handlerAttribution,omitempty"`
 	CompactedFromTokens int64               `json:"compacted_from_tokens,omitempty"`
 	CompactedToTokens   int64               `json:"compacted_to_tokens,omitempty"`

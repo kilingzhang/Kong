@@ -159,6 +159,9 @@ type settingsState struct {
 	wasStacked        bool
 	profiles          executionProfilesSettingsState
 	schedTasks        scheduledTasksSettingsState
+
+	resourceProtection resourceProtectionSettingsState
+
 	// Target device scope for Settings ("local" or "<hostID>").
 	targetServerID          string
 	targetMenuOpen          bool
@@ -961,7 +964,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 				ui.Box(c).Height(0.5).FillWidth().Shrink(0).Background(p.Border)
 			}
 			scroller := ui.Scroll(c.Key(settingsCategories[s.selected].id + "/" + s.subpage)).Grow(1).MinHeight(0)
-			if settingsCategories[s.selected].id == "devices" {
+			if settingsCategories[s.selected].id == "devices" && s.subpage == "" {
 				scroller.TrackScroll(&a.server.scroll)
 			} else if settingsCategories[s.selected].id == "integrations" {
 				scroller.TrackScroll(&a.agent.binarySettingsScroll)
@@ -1247,9 +1250,17 @@ func (a *app) settingsBody(c *ui.Context, p uiPalette, card ui.Color) {
 	s := &a.settings
 	catID := settingsCategories[s.selected].id
 	a.renderSettingsTargetBanner(c, p, card, a.tx(c))
+	resourceProtection := catID == "devices" && a.isDesktopPlatform() && runtime.GOOS == "darwin"
+	if resourceProtection && s.subpage == resourceProtectionSettingsPage {
+		a.renderResourceProtectionSettings(c, p, card)
+		return
+	}
 	a.withTargetSettingsPrefs(func() {
 		switch catID {
 		case "devices":
+			if resourceProtection {
+				a.renderResourceProtectionSettingsEntry(c, p, card)
+			}
 			a.devicesSettings(c, p, card)
 		case "general":
 			a.generalSettings(c, p, card)
@@ -1306,6 +1317,8 @@ func (s *settingsState) pageTitle(tx locales.Messages) string {
 		return tx.CreationSubpageWorkshop()
 	case "updates":
 		return tx.UpdatesHeading()
+	case resourceProtectionSettingsPage:
+		return tx.ResourceProtectionSettingsTitle()
 	default:
 		return strings.ToUpper(s.subpage[:1]) + s.subpage[1:]
 	}

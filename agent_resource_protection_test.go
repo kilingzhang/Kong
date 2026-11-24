@@ -1,0 +1,118 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+	"kong/internal/resourcediag"
+	"kong/internal/testpreview"
+)
+
+func TestSessionResourceComposerAndTimeline(t *testing.T) {
+	a := &app{}
+	s := agentsvc.Session{ID: "A", Status: "interrupted", InterruptedByRestart: true, ResourceProtection: &agentsvc.ResourceProtection{Phase: agentsvc.ResourceProtectionDiagnosing}}
+	a.agent.index.Sessions = []agentsvc.Session{s}
+	blk := &UIBlock{SessionID: s.ID}
+	if can, _, _ := a.agentSessionResumeState(blk, nil); can {
+		t.Fatal("continue enabled during diagnosis")
+	}
+	if agentSessionCanAutoContinueAfterRestart(s, time.Time{}) {
+		t.Fatal("restart would dispatch a normal continuation")
+	}
+	a.agent.index.Sessions[0].ResourceProtection.Phase = agentsvc.ResourceProtectionPaused
+	if can, repeat, queue := a.agentSessionResumeState(blk, nil); !can || repeat || queue {
+		t.Fatalf("manual release path = %t/%t/%t", can, repeat, queue)
+	}
+	meta := agentsvc.SchedulerEventMeta{Module: "resource_protection", EventKind: "resource_paused", ResourceUsage: &resourcediag.Exceedance{CPUExceeded: true, CPUPercent: 110.5, MemoryExceeded: true, MemoryBytes: 8 << 20, Limits: resourcediag.Limits{CPUPercent: 75, MemoryBytes: 5 << 20}}}
+	title, detail := resolveSchedulerEventCopy(a.msg(), &meta, "", "")
+	if title != a.msg().ResourceLimitManual() || !strings.Contains(detail, "110.5") || !strings.Contains(detail, "75.0") || !strings.Contains(detail, "8.0 MiB") || !strings.Contains(detail, "5.0 MiB") {
+		t.Fatalf("missing measured values: %q %q", title, detail)
+	}
+}
+
+func TestResourceProtectionContinueTargetsSessionOwnerWithoutReplay(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	local, localClient, _, stopLocal := startIsolatedTestKongd(t)
+	t.Cleanup(stopLocal)
+	owner, ownerClient, _, stopOwner := startIsolatedTestKongd(t)
+	t.Cleanup(stopOwner)
+
+	type callRecord struct {
+		host, method, sessionID string
+	}
+	calls := make(chan callRecord, 12)
+	observe := func(srv *kongd.Server, host string) {
+		for _, method := range []string{"resource.protection.resume", "agent.turn.start", "agent.turn.enqueue", "agent.turn.steer", "agent.turn.queue.steer"} {
+			srv.RegisterMethod(method, "Record composer RPC in tests", true, func(_ context.Context, _ kongd.Principal, raw json.RawMessage) (any, *kongd.APIError) {
+				var params struct {
+					SessionID string `json:"session_id"`
+				}
+				if err := json.Unmarshal(raw, &params); err != nil {
+					return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, 400, err.Error())
+				}
+				calls <- callRecord{host, method, params.SessionID}
+				return map[string]bool{"resumed": true}, nil
+			})
+		}
+	}
+	const host, rawID = "execution-mac", "raw-paused"
+	observe(local, localServerID)
+	observe(owner, host)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.server.client, a.server.connected = localClient, true
+	record := kongd.HostRecord{ID: host, Label: "Execution Mac"}
+	a.hub.hosts = []kongd.HostRecord{record}
+	a.hub.conns[host] = &serverConnState{record: record, client: ownerClient, connected: true, gen: 1}
+
+	sess := agentsvc.Session{
+		ID: qualifyServerEntityID(host, rawID), Status: "interrupted", InterruptedByRestart: true,
+		ResourceProtection: &agentsvc.ResourceProtection{Phase: agentsvc.ResourceProtectionPaused},
+	}
+	a.agent.index.Sessions = []agentsvc.Session{sess}
+	layout := a.ensureLayout()
+	blk := layout.Blocks[layout.activeWindow().FocusedBlockID]
+	blk.SessionID = sess.ID
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.draft = "unsent draft"
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.interrupted = true
+	sv.queuedTurns = []agentsvc.QueuedTurn{{ID: "held", Prompt: "held follow-up"}}
+
+	tt := testpreview.NewTester(t, func(c *ui.Context) {
+		theme, palette, _ := a.applyTheme(c)
+		width, _ := c.Size()
+		a.renderAgentComposer(c, theme, palette, a.agentChatTones(theme, palette), a.tx(c), blk, pv, sess, width)
+	}, 960, 430)
+	label := a.msg().AgentContinue()
+	if button, ok := tt.AccessByRole(ui.RoleButton, label); !ok || button.Disabled {
+		t.Fatalf("expected an enabled Continue button for a paused session with a draft; visible text: %v", tt.Texts())
+	}
+	click(t, tt, label)
+	want := callRecord{host, "resource.protection.resume", rawID}
+	select {
+	case call := <-calls:
+		if call != want {
+			t.Fatalf("first composer RPC was %+v, want %+v", call, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Continue did not reach the session owner's resume RPC")
+	}
+	select {
+	case extra := <-calls:
+		t.Fatalf("Continue emitted an extra RPC: %+v", extra)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if pv.draft != "unsent draft" || len(sv.queuedTurns) != 1 || sv.queuedTurns[0].ID != "held" || a.agent.localOptimistic != 0 {
+		t.Fatalf("Continue changed the draft, held queue, or optimistic turn state: draft=%q queue=%+v optimistic=%d", pv.draft, sv.queuedTurns, a.agent.localOptimistic)
+	}
+	t.Logf("clicked Continue: %s received %s for raw session %q; local host received no resume and neither host received a turn RPC; draft and held queue unchanged", want.host, want.method, want.sessionID)
+}

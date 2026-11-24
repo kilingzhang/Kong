@@ -378,6 +378,17 @@ func (s *ThreadService) ShellCommand(ctx context.Context, params ThreadShellComm
 	return ThreadShellCommandResponse{}, nil
 }
 
+// ThreadBackgroundTerminalsCleanParams selects the single thread to clean up.
+type ThreadBackgroundTerminalsCleanParams struct {
+	ThreadID string `json:"threadId"`
+}
+
+// CleanBackgroundTerminals requests cleanup of background terminals for the thread.
+// It requires the experimentalApi initialization capability.
+func (s *ThreadService) CleanBackgroundTerminals(ctx context.Context, params ThreadBackgroundTerminalsCleanParams) error {
+	return s.client.sendEmptyObjectRequest(ctx, methodThreadBackgroundTerminalsClean, params)
+}
+
 // ThreadApproveGuardianDeniedActionParams approves a guardian-denied action.
 type ThreadApproveGuardianDeniedActionParams struct {
 	Event    json.RawMessage `json:"event"`

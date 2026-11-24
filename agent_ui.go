@@ -9879,14 +9879,21 @@ func (a *app) renderAgentUnifiedComposer(
 					_, isSideChatDraft := parseAgentSideChatCommand(pv.draft)
 					blockedByProvider := sendBlockReason != "" && !isSideChatDraft
 
-					showContinue := canResume && !hasContent
+					resourcePaused := false
+					if blk != nil && blk.SessionID != "" {
+						resourceSession, _ := a.agentFindSession(blk.SessionID)
+						resourcePaused = resourceSession.ResourcePaused()
+					}
+					showContinue := canResume && (!hasContent || resourcePaused)
 					var btnEnabled bool
 					btnLabel := tx.AgentSend()
 					btnTooltip := tx.AgentSend() + agentComposerSubmitHint(c)
 					if showContinue {
-						btnEnabled = !blockedByProvider && !pv.creatingSession && (sv == nil || (!sv.hydrating && sv.rewindInFlight == 0 && len(sv.queueOpInFlight) == 0))
+						btnEnabled = (resourcePaused || !blockedByProvider) && !pv.creatingSession && (sv == nil || (!sv.hydrating && sv.rewindInFlight == 0 && len(sv.queueOpInFlight) == 0))
 						btnLabel = tx.AgentContinue()
-						if blockedByProvider {
+						if resourcePaused {
+							btnTooltip = tx.ResourceLimitResume()
+						} else if blockedByProvider {
 							btnTooltip = sendBlockReason
 						} else if resumeTurn {
 							btnTooltip = tx.AgentContinueTooltip()
@@ -9894,7 +9901,7 @@ func (a *app) renderAgentUnifiedComposer(
 							btnTooltip = tx.AgentResumeQueueTooltip()
 						}
 					} else {
-						btnEnabled = hasContent && !pv.creatingSession && !blockedByProvider
+						btnEnabled = hasContent && !pv.creatingSession && !blockedByProvider && !resourcePaused
 						if blockedByProvider {
 							btnTooltip = sendBlockReason
 						}

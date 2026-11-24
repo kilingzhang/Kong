@@ -68,6 +68,9 @@ type Options struct {
 	// ResourceEvent observes provider process and work lifecycle transitions.
 	// The callback should return promptly.
 	ResourceEvent func(resourcediag.Event)
+	ResourceMarkers *resourcediag.SessionMarkers
+	// ResourceToolHelper points to the Kong CLI for short-lived native helpers.
+	ResourceToolHelper string
 
 	// Diag receives low-noise records about hydration and turn outcomes so a
 	// field report can explain sessions that render empty. Fields must never
@@ -113,6 +116,7 @@ type itemKey struct {
 type pendingTurnStart struct {
 	interruptRequested bool
 	completedTurnIDs   map[string]bool
+	diagnosisID        string
 }
 
 // outputDeltaKind tells model-generated stream content apart for decode timing:
@@ -165,6 +169,10 @@ type Service struct {
 	onTitleEvent      func(TitleEvent)
 	diag              func(category, event string, fields map[string]any)
 	resourceEvent     func(resourcediag.Event)
+	resourceMarkers    *resourcediag.SessionMarkers
+	resourceToolHelper string
+	resourceActionsMu  sync.RWMutex
+	resourceActions    ResourceProtectionActions
 	processFactory    func(ctx context.Context) (*appserver.Process, string, error)
 	firstMessages     firstUserMessageCache
 
@@ -483,6 +491,8 @@ func New(opts Options) (*Service, error) {
 		onTitleEvent:                    opts.OnTitleEvent,
 		diag:                            opts.Diag,
 		resourceEvent:                   opts.ResourceEvent,
+		resourceMarkers:                 opts.ResourceMarkers,
+		resourceToolHelper:              opts.ResourceToolHelper,
 		processFactory:                  opts.ProcessFactory,
 		loadedThreads:                   make(map[string]bool),
 		sharedMCPBySession:              make(map[sharedMCPThreadKey]sharedMCPAttachment),
@@ -573,6 +583,7 @@ func New(opts Options) (*Service, error) {
 		schedLoopCount:                  make(map[string]int),
 	}
 	svc.schedCtx, svc.schedCancel = context.WithCancel(context.Background())
+	svc.restoreProtectedQueues()
 	for name, drv := range opts.Drivers {
 		if drv == nil {
 			continue
@@ -868,6 +879,9 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 			cancel()
 		}
 	}
+	if s.resourceMarkers != nil {
+		s.resourceMarkers.ForgetSession(sessionID)
+	}
 	s.rescheduleAutoArchive()
 	snap = s.withPendingCounts(s.store.Snapshot())
 	s.notifyIndexChanged(snap)
@@ -965,7 +979,7 @@ func buildCodexThreadConfigWithShellEnv(effort, mcpEndpoint, mcpToken string, sh
 // sessionToolConfig resolves the environment overrides for one session along
 // with a stable signature of the result, so a thread that is already loaded
 // gets resumed when its environment changed.
-func (s *Service) sessionToolConfig(sessionID string) (map[string]string, string) {
+func (s *Service) sessionToolEnvironment(sessionID string) map[string]string {
 	sid := strings.TrimSpace(sessionID)
 	out := make(map[string]string, 6)
 	if sid != "" {
@@ -984,6 +998,12 @@ func (s *Service) sessionToolConfig(sessionID string) (map[string]string, string
 	if s.serverEndpoint != "" {
 		out["KONG_SERVER"] = s.serverEndpoint
 	}
+	return out
+}
+
+func (s *Service) sessionToolConfig(sessionID string) (map[string]string, string) {
+	out := s.sessionToolEnvironment(sessionID)
+	s.addCodexResourceMarker(out, strings.TrimSpace(sessionID))
 	if len(out) == 0 {
 		return nil, ""
 	}
@@ -1028,7 +1048,7 @@ func (s *Service) toolConfigCurrent(sessionID, threadID, sig string, shellEnv ma
 	got, ok := s.toolConfigBySession[sid]
 	s.toolEnvMu.Unlock()
 	if !ok {
-		return true
+		return shellEnv["KONG_ZSH_RESOURCE_MARKER"] == ""
 	}
 	return got == strings.TrimSpace(threadID)+"|"+sig
 }
@@ -1065,6 +1085,9 @@ func (s *Service) StartTurnWithSandbox(ctx context.Context, sessionID, prompt, m
 
 // StartTurnWithOptions starts a turn with optional service tier, file/image/audio attachments, skills, and mentions.
 func (s *Service) StartTurnWithOptions(ctx context.Context, sessionID, prompt string, opts TurnOptions) (Session, string, error) {
+	if !s.resourceTurnAllowed(sessionID, opts.resourceDiagnosticID) {
+		return Session{}, "", ErrResourcePaused
+	}
 	s.consumeRestartInterruption(sessionID)
 	return s.startTurnWithScheduling(ctx, sessionID, prompt, opts)
 }
@@ -1167,6 +1190,9 @@ func (s *Service) startCodexTurn(
 		})
 		s.notifyIndexChanged(snap)
 		return Session{}, "", err
+	}
+	if opts.resourceDiagnosticID != "" && threadID != sess.ActiveNativeThreadID() {
+		return Session{}, "", errors.New("Codex resumed a different native thread")
 	}
 	// Reload sess if ensureThreadForSession updated side-chat state (e.g. ForkedFromParent / ContextDigest).
 	if latestSess, _, ok := s.store.FindSession(sessionID); ok {
@@ -1303,12 +1329,21 @@ func (s *Service) startCodexTurn(
 		params.ServiceTier = protocol.OptionalNullable[protocol.ServiceTier]{Present: true}
 	}
 
-	pending := s.beginTurnStart(sessionID)
+	pending := s.beginTurnStart(sessionID, opts.resourceDiagnosticID)
+	if pending == nil {
+		return Session{}, "", ErrResourcePaused
+	}
 	s.recordCodexWireRPC(sessionID, threadID, "turn/start", turnModel, turnEffort, "turn/start", providerPrompt)
 	turnResp, err := proc.Client.Turn.Start(rpcCtx, params)
 	if err != nil {
 		s.diagOperationFailure("turn.start_failed", "turn/start", updated, err)
+		if opts.resourceDiagnosticID == "" && !s.resourceTurnAllowed(sessionID, "") {
+			err = errors.Join(err, errResourceTurnStartUnconfirmed, s.markResourceTurnStartUnconfirmed(sessionID))
+		}
 		s.abortTurnStart(sessionID, pending)
+		if opts.resourceDiagnosticID != "" || errors.Is(err, errResourceTurnStartUnconfirmed) || !s.resourceTurnAllowed(sessionID, "") {
+			return Session{}, "", err
+		}
 		return s.handleSynchronousStartError(ctx, sessionID, prompt, effProfile, opts.IsSchedulerTurn, err)
 	}
 	s.setTurnTrackingID(sessionID, turnResp.Turn.ID)
@@ -1369,6 +1404,9 @@ func (s *Service) interruptTurn(ctx context.Context, sessionID string, pauseGoal
 	sess, _, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return ErrSessionNotFound
+	}
+	if sess.ResourcePaused() {
+		return ErrResourcePaused
 	}
 	if sess.IsSubagent() {
 		return s.interruptSubagentChild(ctx, sess)
@@ -1611,7 +1649,7 @@ func (s *Service) hydrateWithoutProviderHistory(res HydrateResult) HydrateResult
 	remaining := hydrateBudgetBytes - baseSize
 	for i := len(records) - 1; i >= 0; i-- {
 		rec := records[i]
-		if rec.Item == nil || (rec.Item.ArtifactCard == nil && rec.Item.ExtensionEvent == nil) {
+		if rec.Item == nil || (rec.Item.ArtifactCard == nil && rec.Item.ExtensionEvent == nil && rec.Meta.Module != "resource_protection") {
 			continue
 		}
 		entry := SupplementalHistoryItem{TurnID: rec.TurnID, Item: *rec.Item}
@@ -1893,6 +1931,13 @@ func (s *Service) Close() error {
 	s.sessionMCPTokenBySess = make(map[string]sharedMCPToken)
 	s.devInstrBySession = make(map[string]codexDevInstrAttachment)
 	s.procMu.Unlock()
+	if s.resourceMarkers != nil {
+		s.agySpawnMu.Lock()
+		if profileDir := s.antigravityProfileRootDir(); profileDir != "" {
+			_ = updateAntigravityResourceHook(profileDir, false)
+		}
+		s.agySpawnMu.Unlock()
+	}
 	s.closeAutoArchiveManager()
 	s.closeScheduledTasksManager()
 	s.clearCachedCodexModels()
@@ -2129,6 +2174,11 @@ func (s *Service) watchProcess(proc *appserver.Process) {
 	s.resetAllRuntimeMaps()
 	if len(failed) > 0 {
 		s.notifyIndexChanged(snap)
+	}
+	for _, sess := range failed {
+		if r := sess.ResourceProtection; r != nil && r.Engine == EngineCodex && r.Phase == ResourceProtectionDiagnosing {
+			_ = s.failResourceProtection(r, "diagnosis_connection_closed", nil)
+		}
 	}
 }
 
@@ -2412,6 +2462,9 @@ func (s *Service) ensureThreadForSessionWithMCP(
 	if err != nil {
 		s.diagOperationFailure("thread.prepare_failed", "thread/resume", sess, err)
 		return "", "", "", err
+	}
+	if resp.Thread.ID != curThreadID {
+		return "", "", "", errors.New("Codex resumed a different native thread")
 	}
 	s.markThreadLoaded(resp.Thread.ID)
 	if resp.Thread.Path != nil {
@@ -2883,7 +2936,7 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 				s.hasQueuedTurns(sess.ID) &&
 				(n.Turn.Status == protocol.TurnStatusCompleted ||
 					(n.Turn.Status == protocol.TurnStatusInterrupted && s.hasQueuedPriorityTurn(sess.ID)))
-			tr := s.takeTurnTracking(sess.ID)
+			tr := s.takeTurnTrackingForCompletion(sess.ID, n.Turn.ID)
 			codexOutcomeStatus := "completed"
 			switch n.Turn.Status {
 			case protocol.TurnStatusFailed:
@@ -2899,7 +2952,9 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 					}
 				}
 			}
-			schedHandlesPostTurn := s.HookChain() != nil && (!allSchedulersNil(&sess) || codexOutcome.IsRateLimited || codexOutcome.IsTransientFault)
+			resourcePaused := !s.resourceTurnAllowed(sess.ID, "")
+			willDrainQueue = willDrainQueue && !resourcePaused
+			schedHandlesPostTurn := !resourcePaused && s.HookChain() != nil && (!allSchedulersNil(&sess) || codexOutcome.IsRateLimited || codexOutcome.IsTransientFault)
 			if !schedHandlesPostTurn {
 				s.clearTurnCycleStartedAt(sess.ID)
 			}
@@ -2912,6 +2967,13 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 				suppressUnread: n.Turn.Status == protocol.TurnStatusInterrupted || willDrainQueue || sess.IsHiddenChild(),
 				markSideChat:   n.Turn.Status == protocol.TurnStatusCompleted,
 			}, willDrainQueue, schedHandlesPostTurn)
+			var resourceAnswer string
+			if tr != nil && tr.resourceDiagnosticID != "" {
+				resourceAnswer = resourceDiagnosticAnswer(completedTurnItems)
+				if resourceAnswer == "" {
+					resourceAnswer = s.liveResourceDiagnosticAnswer(sess.ID, n.Turn.ID)
+				}
+			}
 			s.emitEvent(SessionEvent{
 				Type:         "turn_completed",
 				SessionID:    sess.ID,
@@ -2924,6 +2986,14 @@ func (s *Service) registerListeners(client *protocol.Client, profile CodexProtoc
 				TurnItems:    completedTurnItems,
 			})
 			s.pushOutputRate(sess.ID, n.ThreadID, nil)
+			if resourcePaused || !s.resourceTurnAllowed(sess.ID, "") {
+				if tr != nil && tr.resourceDiagnosticID != "" {
+					codexOutcome.Status = string(n.Turn.Status)
+					codexOutcome.AssistantText = resourceAnswer
+					go s.completeResourceDiagnostic(sess.ID, n.ThreadID, tr.resourceDiagnosticID, codexOutcome)
+				}
+				return
+			}
 			if sess.IsSubagent() {
 				s.handleChildTurnCompleted(sess, n.Turn.Status, completedTurnItems, errMsg)
 			}
@@ -3105,9 +3175,18 @@ func (s *Service) setActiveTurn(sessionID, turnID string) {
 	s.runtimeMu.Unlock()
 }
 
-func (s *Service) beginTurnStart(sessionID string) *pendingTurnStart {
+func (s *Service) beginTurnStart(sessionID string, diagnosisIDs ...string) *pendingTurnStart {
 	p := &pendingTurnStart{completedTurnIDs: make(map[string]bool)}
+	diagnosisID := ""
+	if len(diagnosisIDs) > 0 {
+		diagnosisID = diagnosisIDs[0]
+	}
+	p.diagnosisID = diagnosisID
 	s.runtimeMu.Lock()
+	if !s.resourceTurnAllowed(sessionID, diagnosisID) {
+		s.runtimeMu.Unlock()
+		return nil
+	}
 	s.startingTurnBySession[sessionID] = p
 	s.resetTurnInferenceLocked(sessionID, time.Now())
 	cancelJob := s.invalidatePromptSuggestionLocked(sessionID, true)
@@ -3123,6 +3202,9 @@ func (s *Service) runPostTurnWithDeferredRecycle(
 	willDrainQueue bool,
 	restoreItems []json.RawMessage,
 ) {
+	if !s.resourceTurnAllowed(sess.ID, "") {
+		return
+	}
 	_ = s.maybeRecycleDeferredDaemon()
 	if !sess.IsSubagent() && status == protocol.TurnStatusCompleted && turnID != "" {
 		titleStarted := s.maybeGenerateSessionTitle(sess, threadID, turnID)
@@ -3158,7 +3240,7 @@ func (s *Service) abortTurnStart(sessionID string, p *pendingTurnStart) {
 	idle := len(s.activeTurnBySession) == 0 && len(s.startingTurnBySession) == 0
 	s.runtimeMu.Unlock()
 	s.recordClearedResourceTurn(sessionID, turnID)
-	if idle {
+	if idle && s.resourceTurnAllowed(sessionID, "") {
 		s.maybeRecycleDeferredDaemonAsync()
 	}
 }
@@ -3171,7 +3253,7 @@ func (s *Service) finishTurnStart(sessionID string, p *pendingTurnStart, turnID 
 	if p != nil && turnID != "" && p.completedTurnIDs[turnID] {
 		idle := len(s.activeTurnBySession) == 0 && len(s.startingTurnBySession) == 0
 		s.runtimeMu.Unlock()
-		if idle {
+		if idle && s.resourceTurnAllowed(sessionID, "") {
 			s.maybeRecycleDeferredDaemonAsync()
 		}
 		return false
@@ -3187,7 +3269,7 @@ func (s *Service) finishTurnStart(sessionID string, p *pendingTurnStart, turnID 
 	idle := len(s.activeTurnBySession) == 0 && len(s.startingTurnBySession) == 0
 	interrupt := p != nil && p.interruptRequested && turnID != ""
 	s.runtimeMu.Unlock()
-	if idle {
+	if idle && s.resourceTurnAllowed(sessionID, "") {
 		s.maybeRecycleDeferredDaemonAsync()
 	}
 	return interrupt
@@ -3209,6 +3291,10 @@ func (s *Service) activeOrRequestInterrupt(sessionID string) (turnID string, que
 func (s *Service) onNotificationTurnStarted(sessionID, turnID string) bool {
 	s.runtimeMu.Lock()
 	p := s.startingTurnBySession[sessionID]
+	diagnosisID := ""
+	if p != nil {
+		diagnosisID = p.diagnosisID
+	}
 	alreadyDone := p != nil && turnID != "" && p.completedTurnIDs[turnID]
 	if turnID != "" && !alreadyDone {
 		s.activeTurnBySession[sessionID] = turnID
@@ -3225,6 +3311,9 @@ func (s *Service) onNotificationTurnStarted(sessionID, turnID string) bool {
 		interrupt = true
 	}
 	s.runtimeMu.Unlock()
+	if diagnosisID != "" && !alreadyDone {
+		s.setResourceDiagnosticTrackingID(sessionID, diagnosisID, turnID)
+	}
 	s.finishCancelPromptSample(cancelJob)
 	return interrupt
 }

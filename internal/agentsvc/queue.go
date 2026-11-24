@@ -10,25 +10,6 @@ import (
 	"time"
 )
 
-func cloneQueuedTurn(qt QueuedTurn) QueuedTurn {
-	qt.Attachments = slices.Clone(qt.Attachments)
-	qt.Media = slices.Clone(qt.Media)
-	qt.Skills = slices.Clone(qt.Skills)
-	qt.Mentions = slices.Clone(qt.Mentions)
-	return qt
-}
-
-func cloneQueuedTurnSlice(list []QueuedTurn) []QueuedTurn {
-	if len(list) == 0 {
-		return nil
-	}
-	out := make([]QueuedTurn, len(list))
-	for i, qt := range list {
-		out[i] = cloneQueuedTurn(qt)
-	}
-	return out
-}
-
 func (qt QueuedTurn) toTurnOptions() TurnOptions {
 	opts := TurnOptions{
 		Engine:          qt.Engine,
@@ -88,6 +69,44 @@ func (s *Service) hasQueuedTurns(sessionID string) bool {
 	return len(s.queuedBySession[sessionID]) > 0
 }
 
+func (s *Service) resourceQueueSnapshotLocked(turns []QueuedTurn) ([]QueuedTurn, map[string]TurnOptions) {
+	var opts map[string]TurnOptions
+	for _, turn := range turns {
+		if meta, ok := s.queuedMetaByID[turn.ID]; ok {
+			if opts == nil {
+				opts = make(map[string]TurnOptions)
+			}
+			opts[turn.ID] = meta
+		}
+	}
+	return cloneQueuedTurnSlice(turns), opts
+}
+
+// replaceQueuedTurnsLocked commits protected queues before changing their in-memory copy.
+func (s *Service) replaceQueuedTurnsLocked(sessionID string, turns []QueuedTurn) error {
+	if sess, _, ok := s.store.FindSession(sessionID); ok && sess.ResourceProtection != nil {
+		queue, opts := s.resourceQueueSnapshotLocked(turns)
+		if _, _, _, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+			if st.ResourceProtection == nil {
+				return false
+			}
+			st.ResourceProtection.Queue, st.ResourceProtection.QueueOpts = queue, opts
+			return true
+		}); err != nil {
+			return err
+		}
+	}
+	if len(turns) == 0 {
+		delete(s.queuedBySession, sessionID)
+	} else {
+		if s.queuedBySession == nil {
+			s.queuedBySession = make(map[string][]QueuedTurn)
+		}
+		s.queuedBySession[sessionID] = turns
+	}
+	return nil
+}
+
 func (s *Service) clearSessionQueue(sessionID string) {
 	if s == nil || sessionID == "" {
 		return
@@ -114,6 +133,10 @@ func (s *Service) enqueueSchedulerWakeTurn(sessionID, prompt string, opts TurnOp
 		Priority:    true,
 	}
 	s.queueMu.Lock()
+	if !s.resourceTurnAllowed(sessionID, "") {
+		s.queueMu.Unlock()
+		return ErrResourcePaused
+	}
 	if s.queuedBySession == nil {
 		s.queuedBySession = make(map[string][]QueuedTurn)
 	}
@@ -121,7 +144,11 @@ func (s *Service) enqueueSchedulerWakeTurn(sessionID, prompt string, opts TurnOp
 		s.queuedMetaByID = make(map[string]TurnOptions)
 	}
 	s.queuedMetaByID[qt.ID] = opts
-	s.queuedBySession[sessionID] = append([]QueuedTurn{qt}, s.queuedBySession[sessionID]...)
+	if err := s.replaceQueuedTurnsLocked(sessionID, append([]QueuedTurn{qt}, s.queuedBySession[sessionID]...)); err != nil {
+		delete(s.queuedMetaByID, qt.ID)
+		s.queueMu.Unlock()
+		return err
+	}
 	s.queueMu.Unlock()
 	s.emitEvent(SessionEvent{
 		Type:      "queue_updated",
@@ -190,7 +217,7 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 		s.queuedBySession = make(map[string][]QueuedTurn)
 	}
 	hasExistingQueue := len(s.queuedBySession[sessionID]) > 0 || s.drainingBySession[sessionID]
-	if !hasExistingQueue && !s.isSessionBusyForQueue(sessionID, sess) {
+	if !hasExistingQueue && !s.isSessionBusyForQueue(sessionID, sess) && s.resourceTurnAllowed(sessionID, "") {
 		s.queueMu.Unlock()
 		turnOpts := TurnOptions{
 			Engine:          opts.Engine,
@@ -209,15 +236,18 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 			turnOpts.AppendContext = append(turnOpts.AppendContext, extra)
 		}
 		startedSess, turnID, err := s.StartTurnWithOptions(ctx, sessionID, opts.Prompt, turnOpts)
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrResourcePaused) {
 			return EnqueueTurnResult{}, err
 		}
+		if err == nil {
 		return EnqueueTurnResult{
 			Session:     startedSess,
 			QueuedTurns: s.QueuedTurns(sessionID),
 			Dispatched:  true,
 			TurnID:      turnID,
 		}, nil
+		}
+		s.queueMu.Lock()
 	}
 
 	qt := QueuedTurn{
@@ -238,12 +268,15 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 		FreshContext:    opts.FreshContext,
 		ExtraContext:    strings.TrimSpace(opts.ExtraContext),
 	}
+	next := append(slices.Clone(s.queuedBySession[sessionID]), qt)
 	if qt.Priority {
-		s.queuedBySession[sessionID] = append([]QueuedTurn{qt}, s.queuedBySession[sessionID]...)
-	} else {
-		s.queuedBySession[sessionID] = append(s.queuedBySession[sessionID], qt)
+		next = append([]QueuedTurn{qt}, next[:len(next)-1]...)
 	}
-	snap := cloneQueuedTurnSlice(s.queuedBySession[sessionID])
+	if err := s.replaceQueuedTurnsLocked(sessionID, next); err != nil {
+		s.queueMu.Unlock()
+		return EnqueueTurnResult{}, err
+	}
+	snap := cloneQueuedTurnSlice(next)
 	s.queueMu.Unlock()
 
 	s.emitEvent(SessionEvent{
@@ -290,13 +323,12 @@ func (s *Service) RemoveQueuedTurn(sessionID, queueID string) (QueuedTurn, []Que
 		return QueuedTurn{}, snap, false, nil
 	}
 	removed := cloneQueuedTurn(cur[idx])
-	delete(s.queuedMetaByID, removed.ID)
 	next := slices.Delete(slices.Clone(cur), idx, idx+1)
-	if len(next) == 0 {
-		delete(s.queuedBySession, sessionID)
-	} else {
-		s.queuedBySession[sessionID] = next
+	if err := s.replaceQueuedTurnsLocked(sessionID, next); err != nil {
+		s.queueMu.Unlock()
+		return QueuedTurn{}, nil, false, err
 	}
+	delete(s.queuedMetaByID, removed.ID)
 	snap := cloneQueuedTurnSlice(next)
 	s.queueMu.Unlock()
 
@@ -338,7 +370,11 @@ func (s *Service) MoveQueuedTurn(sessionID, queueID, targetID string, before boo
 		return nil
 	}
 	item := queue[from]
-	s.queuedBySession[sessionID] = slices.Insert(slices.Delete(queue, from, from+1), to, item)
+	next := slices.Insert(slices.Delete(slices.Clone(queue), from, from+1), to, item)
+	if err := s.replaceQueuedTurnsLocked(sessionID, next); err != nil {
+		s.queueMu.Unlock()
+		return err
+	}
 	s.queueMu.Unlock()
 
 	s.emitEvent(SessionEvent{
@@ -367,6 +403,10 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 	}
 
 	s.queueMu.Lock()
+	if !s.resourceTurnAllowed(sessionID, "") {
+		s.queueMu.Unlock()
+		return SteerQueuedTurnResult{}, ErrResourcePaused
+	}
 	cur := s.queuedBySession[sessionID]
 	origIdx := -1
 	for i, item := range cur {
@@ -401,10 +441,9 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 		}, errors.New("cross-engine turns cannot be steered into an active turn")
 	}
 	next := slices.Delete(slices.Clone(cur), origIdx, origIdx+1)
-	if len(next) == 0 {
-		delete(s.queuedBySession, sessionID)
-	} else {
-		s.queuedBySession[sessionID] = next
+	if err := s.replaceQueuedTurnsLocked(sessionID, next); err != nil {
+		s.queueMu.Unlock()
+		return SteerQueuedTurnResult{}, err
 	}
 	s.queueMu.Unlock()
 
@@ -423,7 +462,7 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 		curAfter := s.queuedBySession[sessionID]
 		insertAt := min(origIdx, len(curAfter))
 		restored := slices.Insert(slices.Clone(curAfter), insertAt, qt)
-		s.queuedBySession[sessionID] = restored
+		err = errors.Join(err, s.replaceQueuedTurnsLocked(sessionID, restored))
 		s.queueMu.Unlock()
 
 		s.emitEvent(SessionEvent{
@@ -452,6 +491,11 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	}
 
 	s.queueMu.Lock()
+	if !s.resourceTurnAllowed(sessionID, "") {
+		s.queueMu.Unlock()
+		s.clearHeldTurnCompletion(sessionID)
+		return
+	}
 	if s.drainingBySession == nil {
 		s.drainingBySession = make(map[string]bool)
 	}
@@ -471,13 +515,14 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 	cur := s.queuedBySession[sessionID]
 	qt := cloneQueuedTurn(cur[0])
 	metaOpts, hasMeta := s.queuedMetaByID[qt.ID]
-	delete(s.queuedMetaByID, qt.ID)
 	next := slices.Clone(cur[1:])
-	if len(next) == 0 {
-		delete(s.queuedBySession, sessionID)
-	} else {
-		s.queuedBySession[sessionID] = next
+	if err := s.replaceQueuedTurnsLocked(sessionID, next); err != nil {
+		delete(s.drainingBySession, sessionID)
+		s.queueMu.Unlock()
+		s.releaseHeldTurnCompletion(sessionID, 0, false, "error", err.Error())
+		return
 	}
+	delete(s.queuedMetaByID, qt.ID)
 	s.queueMu.Unlock()
 
 	drainAgain := false
@@ -545,13 +590,18 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 			return
 		}
 		drainErr = err
-		s.queueMu.Lock()
-		if s.queuedBySession == nil {
-			s.queuedBySession = make(map[string][]QueuedTurn)
+		if !errors.Is(err, errResourceTurnStartUnconfirmed) {
+			s.queueMu.Lock()
+			if s.queuedBySession == nil {
+				s.queuedBySession = make(map[string][]QueuedTurn)
+			}
+			restored := append([]QueuedTurn{qt}, s.queuedBySession[sessionID]...)
+			if hasMeta {
+				s.queuedMetaByID[qt.ID] = metaOpts
+			}
+			drainErr = errors.Join(drainErr, s.replaceQueuedTurnsLocked(sessionID, restored))
+			s.queueMu.Unlock()
 		}
-		restored := append([]QueuedTurn{qt}, s.queuedBySession[sessionID]...)
-		s.queuedBySession[sessionID] = restored
-		s.queueMu.Unlock()
 
 		s.emitEvent(SessionEvent{
 			Type:      "queued_turn_failed",

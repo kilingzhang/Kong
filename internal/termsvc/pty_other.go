@@ -4,17 +4,6 @@ package termsvc
 
 import "errors"
 
-type ptyOptions struct {
-	Path   string
-	Args   []string
-	Dir    string
-	Env    []string
-	Cols   int
-	Rows   int
-	Width  int
-	Height int
-}
-
 var errPTYClosed = errors.New("pty: closed")
 
 type ptyProc struct {
@@ -26,6 +15,7 @@ func startPTY(ptyOptions) (*ptyProc, error) {
 }
 
 func (p *ptyProc) Wait() (int, error)                { return 0, errors.ErrUnsupported }
+func (p *ptyProc) Signal() int                       { return 0 }
 func (p *ptyProc) Exited() <-chan struct{}           { return p.exited }
 func (p *ptyProc) Read([]byte) (int, error)          { return 0, errors.ErrUnsupported }
 func (p *ptyProc) Write([]byte) (int, error)         { return 0, errors.ErrUnsupported }
