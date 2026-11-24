@@ -5,11 +5,33 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
+	"slices"
 	"testing"
 	"time"
 
 	"kong/internal/irohp2p"
 )
+
+// localLoopbackDirectAddrs prepends 127.0.0.1:<port> for in-process Iroh QUIC
+// tests so same-host dials succeed when macOS Firewall/SSH drops self-LAN UDP.
+func localLoopbackDirectAddrs(addrs []string) []string {
+	out := make([]string, 0, len(addrs)+2)
+	for _, raw := range addrs {
+		if _, port, err := net.SplitHostPort(raw); err == nil && port != "" {
+			lo := net.JoinHostPort("127.0.0.1", port)
+			if !slices.Contains(out, lo) {
+				out = append(out, lo)
+			}
+		}
+	}
+	for _, raw := range addrs {
+		if !slices.Contains(out, raw) {
+			out = append(out, raw)
+		}
+	}
+	return out
+}
 
 func TestSessionOverLiveIrohQUIC(t *testing.T) {
 	srvEP, err := irohp2p.NewEndpoint()
@@ -63,7 +85,7 @@ func TestSessionOverLiveIrohQUIC(t *testing.T) {
 
 	cliConn, err := cliEP.Connect(ctx, irohp2p.PeerAddr{
 		EndpointID:  srvInfo.EndpointID,
-		DirectAddrs: srvInfo.DirectAddrs,
+		DirectAddrs: localLoopbackDirectAddrs(srvInfo.DirectAddrs),
 	}, ALPN)
 	if err != nil {
 		t.Fatalf("cliEP.Connect: %v", err)

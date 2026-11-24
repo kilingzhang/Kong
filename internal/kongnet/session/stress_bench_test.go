@@ -65,7 +65,7 @@ func setupLiveIrohSessionPair(t testing.TB, opts Options) (*Session, *Session, f
 
 	cliConn, err := cliEP.Connect(ctx, irohp2p.PeerAddr{
 		EndpointID:  srvInfo.EndpointID,
-		DirectAddrs: srvInfo.DirectAddrs,
+		DirectAddrs: localLoopbackDirectAddrs(srvInfo.DirectAddrs),
 	}, ALPN)
 	if err != nil {
 		_ = srvEP.Close()
