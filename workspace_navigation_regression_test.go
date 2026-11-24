@@ -138,7 +138,8 @@ func TestWorkspaceHistoryRestoresSideChatUnderParent(t *testing.T) {
 	}
 	tt.Key(ui.Super, ui.KeyBracketLeft)
 	tt.Frame()
-	if main.SessionID != env.s1.ID || wl.Blocks[sideID] == nil || win.FocusedBlockID != sideID {
+	rpBlk := a.findOwnedRightPanelBlock(win, main)
+	if main.SessionID != env.s1.ID || rpBlk == nil || wl.Blocks[sideID] == nil || win.FocusedBlockID != rpBlk.ID || a.activeRightPanelSideChatBlock(rpBlk) != wl.Blocks[sideID] {
 		t.Fatalf("Back to side chat: side chat replaced main=%t, original side pane still parked=%t",
 			main.SessionID == side.ID, wl.Blocks[sideID] == nil)
 	}
@@ -224,7 +225,9 @@ func TestWorkspaceClosingExistingOrphanSideChatReturnsToDraft(t *testing.T) {
 	layer.Layout, _ = removeTreeLeaf(layer.Layout, main.ID)
 	delete(wl.Blocks, main.ID)
 	tt.Frame()
-	click(t, tt, a.msg().MenuClosePane())
+	if !a.closeFocusedPane() {
+		t.Fatal("closing the orphaned side chat Right Panel failed")
+	}
 	tt.Frame()
 	if wl.Blocks[sideID] != nil {
 		t.Fatal("the orphaned side chat remained visible after closing")
@@ -243,10 +246,11 @@ func TestWorkspaceClosingOtherPanesKeepsFocusedSideChatAndParent(t *testing.T) {
 	wl := a.ensureLayout()
 	win, parent, peer := setupWorkspaceSplitChats(t, env)
 	_, sideID := openWorkspaceTestSideChat(t, env, parent)
+	rpBlk := a.findOwnedRightPanelBlock(win, parent)
 	if !a.executeShortcut("pane.close_others") {
 		t.Fatal("close other panes did not close the independent split")
 	}
-	if wl.Blocks[peer.ID] != nil || wl.Blocks[parent.ID] != parent || wl.Blocks[sideID] == nil || win.FocusedBlockID != sideID {
+	if wl.Blocks[peer.ID] != nil || wl.Blocks[parent.ID] != parent || rpBlk == nil || wl.Blocks[rpBlk.ID] != rpBlk || wl.Blocks[sideID] == nil || win.FocusedBlockID != rpBlk.ID {
 		t.Fatal("close other panes did not leave the focused side chat beside its parent")
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"kong/internal/agentsvc"
@@ -30,6 +31,24 @@ func (a *app) syncEmptySessionComposerSelection(blk *UIBlock, pv *agentPaneView,
 	a.syncComposerSelectionForProject(blk, pv, projectID, true)
 }
 
+func paneComposerProjectSelection(pv *agentPaneView) composerProjectSelection {
+	if pv == nil {
+		return composerProjectSelection{}
+	}
+	sel := composerProjectSelection{
+		Engine:             pv.engineOverride,
+		Model:              pv.modelOverride,
+		Effort:             pv.effortOverride,
+		ContextWindow:      pv.contextWindowOverride,
+		AlwaysThinking:     cloneBoolPtr(pv.alwaysThinkingOverride),
+		ProviderInstanceID: pv.providerInstanceOverride,
+	}
+	if pv.ultracodeOverride != nil {
+		sel.Ultracode = *pv.ultracodeOverride
+	}
+	return sel.normalized()
+}
+
 func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, projectID string, allowSession bool) {
 	if a == nil || pv == nil {
 		return
@@ -42,11 +61,13 @@ func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, p
 		return
 	}
 	if allowSession && pv.composerSelProject == "" &&
-		(pv.engineOverride != "" || pv.modelOverride != "" || pv.effortOverride != "") {
+		(pv.engineOverride != "" || pv.modelOverride != "" || pv.effortOverride != "" ||
+			pv.contextWindowOverride != "" || pv.alwaysThinkingOverride != nil ||
+			pv.ultracodeOverride != nil || pv.providerInstanceOverride != "") {
 		// An empty session that already carries an explicit selection keeps it;
 		// the project memory only fills a fresh New Session surface.
 		pv.composerSelProject = projectID
-		pv.composerSelApplied = composerProjectSelection{Engine: pv.engineOverride, Model: pv.modelOverride, Effort: pv.effortOverride}
+		pv.composerSelApplied = paneComposerProjectSelection(pv)
 		return
 	}
 	if pv.composerSelProject == projectID {
@@ -56,7 +77,7 @@ func (a *app) syncComposerSelectionForProject(blk *UIBlock, pv *agentPaneView, p
 		// stored selection minus the dropped values is safe to re-apply;
 		// anything else is a newer user choice and stays untouched.
 		if sel, ok := a.composerSelectionForProject(projectID); ok {
-			cur := composerProjectSelection{Engine: pv.engineOverride, Model: pv.modelOverride, Effort: pv.effortOverride}
+			cur := paneComposerProjectSelection(pv)
 			if composerSelectionSubsetOf(cur, sel) {
 				a.applyComposerSelectionFromProject(pv, projectID)
 			}
@@ -75,11 +96,11 @@ func (a *app) saveComposerSelectionIfChanged(pv *agentPaneView) {
 	if a == nil || pv == nil || pv.composerSelProject == "" {
 		return
 	}
-	cur := composerProjectSelection{Engine: pv.engineOverride, Model: pv.modelOverride, Effort: pv.effortOverride}
-	if cur == pv.composerSelApplied {
+	cur := paneComposerProjectSelection(pv)
+	if cur.equal(pv.composerSelApplied) {
 		return
 	}
-	a.setComposerSelectionForProject(pv.composerSelProject, cur.Engine, cur.Model, cur.Effort)
+	a.setComposerSelectionForProjectFull(pv.composerSelProject, cur)
 }
 
 // composerSelectionSubsetOf reports whether the pane shows the stored
@@ -103,7 +124,22 @@ func composerSelectionSubsetOf(pane, stored composerProjectSelection) bool {
 		return agentsvc.NormalizeEngine(e)
 	}
 	if !matches(normEngine(pane.Engine), normEngine(stored.Engine)) ||
-		!matches(pane.Model, stored.Model) || !matches(pane.Effort, stored.Effort) {
+		!matches(pane.Model, stored.Model) ||
+		!matches(pane.Effort, stored.Effort) ||
+		!matches(pane.ContextWindow, stored.ContextWindow) ||
+		!matches(pane.ProviderInstanceID, stored.ProviderInstanceID) {
+		return false
+	}
+	if pane.AlwaysThinking == nil {
+		if stored.AlwaysThinking != nil {
+			differs = true
+		}
+	} else if !boolPtrEqual(pane.AlwaysThinking, stored.AlwaysThinking) {
+		return false
+	}
+	if !pane.Ultracode && stored.Ultracode {
+		differs = true
+	} else if pane.Ultracode && !stored.Ultracode {
 		return false
 	}
 	return differs
@@ -117,6 +153,10 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 		pv.engineOverride = ""
 		pv.modelOverride = ""
 		pv.effortOverride = ""
+		pv.contextWindowOverride = ""
+		pv.alwaysThinkingOverride = nil
+		pv.ultracodeOverride = nil
+		pv.providerInstanceOverride = ""
 		pv.composerSelApplied = composerProjectSelection{}
 		return
 	}
@@ -130,17 +170,33 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	}
 	pv.engineOverride = engine
 	var model, effort string
-	if engine == agentsvc.EngineAntigravity || engine == agentsvc.EngineClaude {
+	var ctxWindow, providerInstanceID string
+	var alwaysThinking *bool
+	var ultracode *bool
+	if engine != "" && engine != agentsvc.EngineCodex {
 		engineModels := a.modelsForEngine(sid, engine)
 		if len(engineModels) == 0 {
 			// Preserve remembered selection before catalog loads or while signed out,
 			// matching Codex behavior and T3 Code provider model preservation.
 			model = strings.TrimSpace(sel.Model)
 			effort = strings.TrimSpace(sel.Effort)
+			if engine == agentsvc.EngineClaude {
+				ctxWindow = strings.TrimSpace(sel.ContextWindow)
+				alwaysThinking = cloneBoolPtr(sel.AlwaysThinking)
+				if sel.Ultracode {
+					u := true
+					ultracode = &u
+				}
+				providerInstanceID = strings.TrimSpace(sel.ProviderInstanceID)
+			}
 		} else {
+			var modOpt agentsvc.ModelOption
+			hasMod := false
 			if sel.Model != "" {
-				if _, ok := a.modelOptionForEngine(sid, engine, sel.Model); ok {
+				if opt, ok := a.modelOptionForEngine(sid, engine, sel.Model); ok {
 					model = sel.Model
+					modOpt = opt
+					hasMod = true
 				}
 			}
 			if sel.Effort != "" {
@@ -151,6 +207,19 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 					}
 				}
 			}
+			if engine == agentsvc.EngineClaude {
+				providerInstanceID = strings.TrimSpace(sel.ProviderInstanceID)
+				if sel.ContextWindow != "" && (!hasMod || slices.Contains(modOpt.ContextWindows, "1m")) {
+					ctxWindow = strings.TrimSpace(sel.ContextWindow)
+				}
+				if sel.AlwaysThinking != nil && (!hasMod || modOpt.SupportsThinkingToggle) {
+					alwaysThinking = cloneBoolPtr(sel.AlwaysThinking)
+				}
+				if sel.Ultracode && (!hasMod || modOpt.SupportsUltracodeMode()) {
+					u := true
+					ultracode = &u
+				}
+			}
 		}
 	} else {
 		model = a.agentValidComposerModel(sel.Model)
@@ -158,11 +227,26 @@ func (a *app) applyComposerSelectionFromProject(pv *agentPaneView, projectID str
 	}
 	pv.modelOverride = model
 	pv.effortOverride = effort
-	pv.composerSelApplied = composerProjectSelection{Engine: engine, Model: model, Effort: effort}
+	pv.contextWindowOverride = ctxWindow
+	pv.alwaysThinkingOverride = alwaysThinking
+	pv.ultracodeOverride = ultracode
+	pv.providerInstanceOverride = providerInstanceID
+	applied := composerProjectSelection{
+		Engine:             engine,
+		Model:              model,
+		Effort:             effort,
+		ContextWindow:      ctxWindow,
+		AlwaysThinking:     cloneBoolPtr(alwaysThinking),
+		ProviderInstanceID: providerInstanceID,
+	}
+	if ultracode != nil {
+		applied.Ultracode = *ultracode
+	}
+	pv.composerSelApplied = applied.normalized()
 }
 
-// agentRememberComposerSelection stores the pane's engine, model, and effort
-// under the project it composes for, using session values for unset overrides.
+// agentRememberComposerSelection stores the pane's engine, model, effort, and
+// Claude options under the project it composes for, using session values for unset overrides.
 func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 	if a == nil || pv == nil || blk == nil {
 		return
@@ -174,20 +258,41 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 	engine := pv.engineOverride
 	model := pv.modelOverride
 	effort := pv.effortOverride
+	ctxWindow := pv.contextWindowOverride
+	alwaysThinking := cloneBoolPtr(pv.alwaysThinkingOverride)
+	ultracode := pv.ultracodeOverride != nil && *pv.ultracodeOverride
+	providerInstanceID := pv.providerInstanceOverride
 	if blk.SessionID != "" {
 		sess, ok := a.agentFindSession(blk.SessionID)
 		if !ok {
 			return
 		}
 		projectID = sess.ProjectID
+		sessEngine := sess.EffectiveEngine()
 		if engine == "" {
-			engine = sess.EffectiveEngine()
+			engine = sessEngine
 		}
-		if model == "" {
-			model = sess.UserSelection.Model
-		}
-		if effort == "" {
-			effort = sess.UserSelection.Effort
+		if agentsvc.NormalizeEngine(engine) == sessEngine {
+			if model == "" {
+				model = sess.UserSelection.Model
+			}
+			if effort == "" {
+				effort = sess.UserSelection.Effort
+			}
+			if sessEngine == agentsvc.EngineClaude {
+				if ctxWindow == "" {
+					ctxWindow = sess.UserSelection.ContextWindow
+				}
+				if alwaysThinking == nil && sess.UserSelection.AlwaysThinking != nil {
+					alwaysThinking = cloneBoolPtr(sess.UserSelection.AlwaysThinking)
+				}
+				if pv.ultracodeOverride == nil {
+					ultracode = sess.UserSelection.Ultracode
+				}
+				if providerInstanceID == "" {
+					providerInstanceID = sess.UserSelection.ProviderInstanceID
+				}
+			}
 		}
 	} else {
 		projectID = pv.composerSelProject
@@ -198,19 +303,24 @@ func (a *app) agentRememberComposerSelection(blk *UIBlock, pv *agentPaneView) {
 	if projectID == "" {
 		return
 	}
-	normStoredEngine := ""
-	if strings.TrimSpace(engine) != "" && agentsvc.NormalizeEngine(engine) != agentsvc.EngineCodex {
-		normStoredEngine = agentsvc.NormalizeEngine(engine)
-	}
+	fullSel := composerProjectSelection{
+		Engine:             engine,
+		Model:              model,
+		Effort:             effort,
+		ContextWindow:      ctxWindow,
+		AlwaysThinking:     alwaysThinking,
+		Ultracode:          ultracode,
+		ProviderInstanceID: providerInstanceID,
+	}.normalized()
 	if blk.SessionID == "" {
 		pv.composerSelProject = projectID
-		pv.composerSelApplied = composerProjectSelection{Engine: normStoredEngine, Model: model, Effort: effort}
+		pv.composerSelApplied = fullSel.clone()
 	} else if pv.composerSelProject == projectID {
 		// Keep the switch-time diff honest for an empty session that already
 		// carries this project's selection.
-		pv.composerSelApplied = composerProjectSelection{Engine: normStoredEngine, Model: pv.modelOverride, Effort: pv.effortOverride}
+		pv.composerSelApplied = paneComposerProjectSelection(pv)
 	}
-	a.setComposerSelectionForProject(projectID, normStoredEngine, model, effort)
+	a.setComposerSelectionForProjectFull(projectID, fullSel)
 }
 
 // codexValidComposerModel keeps a remembered model only while the daemon still

@@ -129,8 +129,14 @@ func TestSidebarMachineFilter(t *testing.T) {
 	if a.agent.machineFilterID != "" || len(a.agent.projectFilterIDs) != 0 || !tt.HasText("Remote Recent") {
 		t.Fatal("clearing the scope chip should restore all machines and projects")
 	}
-	if _, ok := tt.Find(m.HostLocalLabel()); !ok {
-		t.Fatalf("local sessions should render %q machine tag while remote hosts are visible", m.HostLocalLabel())
+	if _, ok := tt.Find(host.Label); !ok {
+		t.Fatalf("remote sessions should render %q machine tag while remote hosts are visible", host.Label)
+	}
+	if localRow, ok := findSidebarButton(tt, env.s1.Title); !ok {
+		t.Fatalf("missing local session row %q", env.s1.Title)
+	} else if localBadge, ok := tt.Find(m.HostLocalLabel()); ok &&
+		localBadge.Y >= localRow.Y-1 && localBadge.Y+localBadge.H <= localRow.Y+localRow.H+1 {
+		t.Fatalf("local sessions should omit %q machine tag in sidebar rows: row=%+v badge=%+v", m.HostLocalLabel(), localRow, localBadge)
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, combined); ok {
 		t.Fatal("scope chip should be hidden while unfiltered")

@@ -161,7 +161,7 @@ func (a *app) orchestratorSlotProfileDetail(tx locales.Messages, slotID string) 
 	}
 	for _, prof := range a.executionProfilesList() {
 		if strings.ToLower(strings.TrimSpace(prof.ID)) == want {
-			modelLabel = a.profileModelDisplayName(tx, prof.Driver, prof.Model)
+			modelLabel = a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
 			if eff := strings.TrimSpace(prof.Effort); eff != "" {
 				effortLabel = agentEffortLabel(tx, eff)
 			}
@@ -293,6 +293,25 @@ func resolveSchedulerEventCopy(tx locales.Messages, meta *agentsvc.SchedulerEven
 		// Legacy persisted events (emitted before ReasonCode existed) and Goal lifecycle events.
 		lowerTitle := strings.ToLower(title)
 		switch strings.ToLower(strings.TrimSpace(meta.EventKind)) {
+		case agentsvc.EventKindProviderSwitch:
+			fromLabel := providerSwitchEngineDisplayLabel(tx, meta.FromPhase)
+			toLabel := providerSwitchEngineDisplayLabel(tx, meta.ToPhase)
+			swTitle := title
+			if fromLabel != "" && toLabel != "" {
+				swTitle = tx.AgentProviderSwitchedFromToFmt(fromLabel, toLabel)
+			} else if toLabel != "" {
+				swTitle = tx.AgentProviderSwitchedFmt(toLabel)
+			}
+			swDetail := detail
+			switch strings.ToLower(strings.TrimSpace(meta.ReasonCode)) {
+			case "delta_since_target_last_seen":
+				swDetail = tx.AgentProviderSwitchHandoffDelta()
+			case "deferred_slash":
+				swDetail = tx.AgentProviderSwitchHandoffDeferred()
+			case "full_thread_summary", "agent_switch_handoff", "user_switch":
+				swDetail = tx.AgentProviderSwitchHandoffFull()
+			}
+			return swTitle, swDetail
 		case "goal_set":
 			return tx.SchedGoalEventSetTitle(), localizeGoalStatusEventDetail(tx, detail)
 		case "goal_resumed":

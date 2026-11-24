@@ -105,7 +105,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	if appItem == nil {
 		t.Fatal("missing screensaver item in applicationMenu")
 	}
-	if appItem.Label != "Screensaver" {
+	if appItem.Label != "ScreenSaver" {
 		t.Fatalf("unexpected en app menu label %q", appItem.Label)
 	}
 	if appItem.Accelerator != "Ctrl+CmdOrCtrl+S" {
@@ -129,7 +129,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	}
 
 	trayItem := findMenuItemByID(a.trayMenu().Items(), "tray-screensaver")
-	if trayItem == nil || trayItem.Label != "Screensaver" {
+	if trayItem == nil || trayItem.Label != "ScreenSaver" {
 		t.Fatalf("unexpected en tray screensaver item: %+v", trayItem)
 	}
 	if trayItem.Accelerator != "Ctrl+CmdOrCtrl+S" {
@@ -149,14 +149,14 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 		t.Fatalf("unexpected zh-Hans tray menu item: %+v", item)
 	}
 
-	// Custom macOS tray flyout panel (en & zh-Hans) exposes Screensaver / 屏幕保护, click & shortcut.
+	// Custom macOS tray flyout panel (en & zh-Hans) exposes ScreenSaver / 屏幕保护, click & shortcut.
 	trayEnTT := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
-	if !trayEnTT.HasText("Screensaver") || !trayEnTT.HasText("⌃⌘S") {
-		t.Fatalf("missing Screensaver entry or shortcut in en trayPanelView: %v", trayEnTT.Texts())
+	if !trayEnTT.HasText("ScreenSaver") || !trayEnTT.HasText("⌃⌘S") {
+		t.Fatalf("missing ScreenSaver entry or shortcut in en trayPanelView: %v", trayEnTT.Texts())
 	}
-	click(t, trayEnTT, "Screensaver")
+	click(t, trayEnTT, "ScreenSaver")
 	if !a.screensaver.open {
-		t.Fatal("clicking Screensaver in trayPanelView did not start screensaver")
+		t.Fatal("clicking ScreenSaver in trayPanelView did not start screensaver")
 	}
 	a.stopScreensaver(time.Time{})
 	trayEnTT.Key(ui.Ctrl|ui.Super, ui.KeyS)
@@ -207,7 +207,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 
 	tt.Key(ui.Super, ui.KeyK)
 	tt.Frame()
-	tt.Type("Start Screensaver")
+	tt.Type("Start ScreenSaver")
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -231,7 +231,7 @@ func TestScreensaverEntryPointsAndPreferences(t *testing.T) {
 	st.Frame()
 	st.Scroll(650, 300, 0, 2400)
 	st.Frame()
-	if !st.HasText("Pixel aquarium screensaver") || !st.HasText("Start when idle") || !st.HasText("Show clock and session status") {
+	if !st.HasText("Pixel aquarium ScreenSaver") || !st.HasText("Start when idle") || !st.HasText("Show clock and session status") {
 		t.Fatalf("missing screensaver controls in General settings: %v", st.Texts())
 	}
 	click(t, st, "Preview")
@@ -812,12 +812,12 @@ func TestScreensaverApprovalCompletionAndDynamicMenus(t *testing.T) {
 	}
 
 	// App & tray menus reflect active screensaver state dynamically in en & zh-Hans.
-	if item := findMenuItemByID(a.trayMenu().Items(), "tray-screensaver"); item == nil || !item.Checked || item.Label != "Exit Screensaver" {
-		t.Fatalf("expected active en trayMenu item checked with Exit Screensaver, got: %+v", item)
+	if item := findMenuItemByID(a.trayMenu().Items(), "tray-screensaver"); item == nil || !item.Checked || item.Label != "Exit ScreenSaver" {
+		t.Fatalf("expected active en trayMenu item checked with Exit ScreenSaver, got: %+v", item)
 	}
 	trayEnTT := testpreview.NewTester(t, a.trayPanelView, trayPanelWidth, trayPanelRootHeight)
-	if !trayEnTT.HasText("Exit Screensaver") {
-		t.Fatalf("expected Exit Screensaver in active trayPanelView: %v", trayEnTT.Texts())
+	if !trayEnTT.HasText("Exit ScreenSaver") {
+		t.Fatalf("expected Exit ScreenSaver in active trayPanelView: %v", trayEnTT.Texts())
 	}
 
 	a.setLanguage("zh-Hans")

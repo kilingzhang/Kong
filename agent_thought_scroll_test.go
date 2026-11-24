@@ -47,8 +47,8 @@ func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 	sv.contentSeq++
 	tt.Frame()
 
-	// By default, running thoughts stay a compact single-line row with an inline
-	// live preview rather than auto-opening a 200pt drawer.
+	// By default, running thoughts stay a compact single-line header row rather
+	// than auto-opening a 200pt drawer.
 	var gs *agentTimelineGroupState
 	for k, v := range sv.timelineGroups {
 		if strings.Contains(k, ":think:") {
@@ -58,8 +58,11 @@ func TestAgentThoughtBodyFollowsStreamingBottom(t *testing.T) {
 	if gs != nil && gs.scroll != nil {
 		t.Fatalf("expected live thought body collapsed by default until clicked, got scroll=%+v", gs.scroll)
 	}
-	if !tt.HasText("· Thought line 59 with enough words to wrap and overflow the 200pt body.") {
-		t.Fatalf("expected inline single-line thought preview while collapsed, texts=%v", tt.Texts())
+	if !tt.HasText("Thinking for 1s") {
+		t.Fatalf("expected compact live thought header while collapsed, texts=%v", tt.Texts())
+	}
+	if tt.HasText("Thought line 59") {
+		t.Fatalf("expected thought body hidden while collapsed, texts=%v", tt.Texts())
 	}
 
 	// Clicking the live thought header opens the 200pt scroll body and follows the bottom.
@@ -577,8 +580,18 @@ func TestAgentMinimalStreamingMode(t *testing.T) {
 	if tt.HasText("已思考 3s") || tt.HasText("web/src/api/client.ts") || tt.HasText("keel-browser probe") {
 		t.Fatalf("expected completed thoughts and tools hidden in minimal stream mode, texts=%v", tt.Texts())
 	}
-	if !tt.HasText("正在执行 keel-browser top-pages") || !tt.HasText("退出码 1") || !tt.HasText("· 3 步") {
-		t.Fatalf("expected single live status row with failure badge and 3 steps, texts=%v", tt.Texts())
+	if !tt.HasText("正在执行 keel-browser top-pages") || !tt.HasText("退出码 1") {
+		t.Fatalf("expected single live status row with failure badge, texts=%v", tt.Texts())
+	}
+	foundStepsAccess := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && strings.Contains(info.Name, "· 3 步") {
+			foundStepsAccess = true
+			break
+		}
+	}
+	if !foundStepsAccess {
+		t.Fatalf("expected accessibility label on live status row to carry 3 steps, access=%v", tt.AccessAll())
 	}
 
 	// Stage 2: Second short note + rich Markdown table report + third short note + more tools.

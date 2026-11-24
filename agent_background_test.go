@@ -332,14 +332,14 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	a.invalidateAllWindows()
 	tt.Frame()
 
-	// Session must stay in the sidebar Working shelf with a non-pulsing Waiting badge
-	// (matching T3 Code) and show the composer background banner + Stop button.
+	// Session must stay in the sidebar Working shelf with active running styling
+	// (live timer + spinner, not muted Waiting) and show the composer background banner + Stop button.
 	working, _, _, _, anyRunning := a.agentSidebarShelfBuckets()
 	if !anyRunning || len(working) != 1 || working[0].ID != sess.ID {
-		t.Fatalf("expected idle session with BackgroundTaskCount=1 in sidebar Working shelf, got working=%+v anyRunning=%v", working, anyRunning)
+		t.Fatalf("expected session with BackgroundTaskCount=1 in sidebar Working shelf, got working=%+v anyRunning=%v", working, anyRunning)
 	}
-	if !tt.HasText("Waiting") {
-		t.Fatalf("expected muted Waiting label in sidebar row for background task, texts=%v", tt.Texts())
+	if tt.HasText("Waiting") {
+		t.Fatalf("expected healthy background task to render active running status rather than muted Waiting, texts=%v", tt.Texts())
 	}
 	if !tt.HasText("1 background task running") {
 		t.Fatalf("expected composer background task banner, texts=%v", tt.Texts())
@@ -394,17 +394,111 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 		f.Close()
 	}
 
-	// Once BackgroundTaskCount drops to 0, both the Working shelf entry and banner clear.
+	// While BackgroundWakeupPending is true (between detached tool exit and wakeup turn start),
+	// the session stays in the Working shelf without the composer background task banner.
 	for i := range snap.Sessions {
 		if snap.Sessions[i].ID == sess.ID {
 			snap.Sessions[i].BackgroundTaskCount = 0
 			snap.Sessions[i].BackgroundTaskStalledSinceMs = 0
+			snap.Sessions[i].BackgroundWakeupPending = true
+			snap.Sessions[i].TurnStartedAt = &bgStartMs
 		}
 	}
 	a.applyAgentIndex(snap)
+	a.setAgentSessionStatus(sess.ID, "idle", "")
+	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.TurnStartedAt == nil || *cur.TurnStartedAt != bgStartMs || cur.HasUnread {
+		t.Fatalf("expected TurnStartedAt preserved and HasUnread=false during BackgroundWakeupPending, got %+v", cur)
+	}
 	a.invalidateAllWindows()
 	tt.Frame()
+	working, _, recents, _, anyRunning := a.agentSidebarShelfBuckets()
+	if !anyRunning || len(working) != 1 || working[0].ID != sess.ID || len(recents) != 0 {
+		t.Fatalf("expected idle session with BackgroundWakeupPending=true to stay in Working shelf, got working=%+v recents=%+v anyRunning=%v", working, recents, anyRunning)
+	}
+	if !a.hasActiveAgentTurn() || a.runningSessionCount() != 1 {
+		t.Fatalf("expected active turn & running count == 1 during BackgroundWakeupPending, got active=%v count=%d", a.hasActiveAgentTurn(), a.runningSessionCount())
+	}
+	if got := a.screensaverRunningSessionCount(); got != 1 {
+		t.Fatalf("expected screensaverRunningSessionCount() == 1 during BackgroundWakeupPending, got %d", got)
+	}
 	if tt.HasText("1 background task running") || tt.HasText("1 background task · No output for 10m") {
 		t.Fatalf("expected composer background task banner to disappear when BackgroundTaskCount=0")
+	}
+
+	// A turn_completed event carrying BackgroundTaskCount / BackgroundWakeupPending must
+	// keep the session running even if it arrives before the matching agent_index_changed,
+	// survive a concurrent multi-host rebuildMergedAgentIndex, keep the working OS activity
+	// assertion alive, and suppress prompt suggestions.
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess.ID {
+			snap.Sessions[i].Status = "running"
+			snap.Sessions[i].BackgroundTaskCount = 0
+			snap.Sessions[i].BackgroundWakeupPending = false
+			snap.Sessions[i].TurnStartedAt = &bgStartMs
+		}
+	}
+	a.recordLocalAgentIndex(snap)
+	a.notifyAgentTurnStarted(sess.ID)
+	actID := agentWorkingActivityID(sess.ID)
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:                    "turn_completed",
+		SessionID:               sess.ID,
+		TurnID:                  "t-bg-race",
+		Status:                  "completed",
+		CompletedAtMs:           bgStartMs + 133_000,
+		WillContinue:            true,
+		BackgroundTaskCount:     1,
+		BackgroundWakeupPending: false,
+	})
+	if sv := a.agent.sessions[sess.ID]; sv == nil || sv.turnCompletedAtMs["t-bg-race"] != bgStartMs+133_000 {
+		t.Fatalf("expected turn_completed to preserve server CompletedAtMs=%d, got %v", bgStartMs+133_000, sv.turnCompletedAtMs["t-bg-race"])
+	}
+	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.Status != "running" || !cur.HasActiveWork() || cur.BackgroundTaskCount != 1 || cur.HasUnread || cur.TurnStartedAt == nil {
+		t.Fatalf("expected turn_completed with BackgroundTaskCount=1 to keep running without flicker, got %+v", cur)
+	}
+	// Simulating another host's agent_index_changed rebuild must not wipe BackgroundTaskCount.
+	a.rebuildMergedAgentIndex()
+	if cur, ok := a.agentFindSession(sess.ID); !ok || cur.Status != "running" || cur.BackgroundTaskCount != 1 {
+		t.Fatalf("expected rebuildMergedAgentIndex to preserve BackgroundTaskCount=1 & Status=running, got %+v", cur)
+	}
+	a.notices.mu.Lock()
+	_, actActive := a.notices.events[actID]
+	a.notices.mu.Unlock()
+	if !actActive {
+		t.Fatal("expected working activity to remain active while BackgroundTaskCount=1")
+	}
+	a.prefs.Developer.PromptSuggestions = true
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "prompt_suggestion",
+		SessionID: sess.ID,
+		TurnID:    "t-bg-race",
+		Text:      "Run follow-up?",
+	})
+	if sv := a.agent.sessions[sess.ID]; sv != nil && sv.promptSuggestion != nil {
+		t.Fatalf("expected prompt_suggestion suppressed while BackgroundTaskCount=1, got %+v", sv.promptSuggestion)
+	}
+
+	// Once BackgroundWakeupPending clears too, the session moves cleanly back to Recents
+	// and releases its working activity.
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess.ID {
+			snap.Sessions[i].Status = "idle"
+			snap.Sessions[i].BackgroundTaskCount = 0
+			snap.Sessions[i].BackgroundWakeupPending = false
+			snap.Sessions[i].TurnStartedAt = nil
+		}
+	}
+	a.applyAgentIndex(snap)
+	a.notices.mu.Lock()
+	_, actStillPresent := a.notices.events[actID]
+	a.notices.mu.Unlock()
+	if actStillPresent {
+		t.Fatal("expected working activity to clear once background work settled")
+	}
+	a.invalidateAllWindows()
+	tt.Frame()
+	working, _, recents, _, anyRunning = a.agentSidebarShelfBuckets()
+	if anyRunning || len(working) != 0 || len(recents) != 1 || recents[0].ID != sess.ID {
+		t.Fatalf("expected idle session to move to Recents once BackgroundWakeupPending clears, got working=%+v recents=%+v anyRunning=%v", working, recents, anyRunning)
 	}
 }

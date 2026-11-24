@@ -49,7 +49,7 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 			if _, ok := tt.AccessByRole(ui.RoleButton, "Enter Creation Mode"); ok {
 				t.Fatal("sidebar footer Creation Mode button should be hidden")
 			}
-			labels := []string{"Toggle Appearance", "Open Usage", "Open Settings"}
+			labels := []string{"Toggle Appearance", "Send Feedback", "Open Usage", "Open Settings"}
 			metrics := make([]inkMetrics, 0, len(labels))
 			for _, label := range labels {
 				m := mustMeasureAction(t, all, img, label, 2, -1)
@@ -62,7 +62,7 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 			saveActionStripSnapshot(t, img, metrics, "sidebar-footer-"+cfg.name, 2)
 			saveFooterFullFrame(t, img, "sidebar-footer-full-"+cfg.name+".png")
 
-			toggle, usage, settings := metrics[0], metrics[1], metrics[2]
+			toggle, feedback, usage, settings := metrics[0], metrics[1], metrics[2], metrics[3]
 			for i, m := range metrics {
 				if m.bounds.W != 32 || m.bounds.H != 32 {
 					t.Fatalf("%q pill=%.0fx%.0f, want 32x32", labels[i], m.bounds.W, m.bounds.H)
@@ -71,9 +71,12 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 					t.Fatalf("%q is not aligned with the row: y=%.2f vs %.2f", labels[i], m.bounds.Y, toggle.bounds.Y)
 				}
 			}
-			// One aligned action cluster on the right with a 4pt gap.
+			// One aligned action cluster on the right with a 4pt gap (36pt pitch).
+			if pitch := usage.bounds.X - feedback.bounds.X; math.Abs(float64(pitch-36)) > 0.01 {
+				t.Fatalf("right cluster feedback->usage pitch=%.2f, want 36", pitch)
+			}
 			if pitch := settings.bounds.X - usage.bounds.X; math.Abs(float64(pitch-36)) > 0.01 {
-				t.Fatalf("right cluster pitch=%.2f, want 36", pitch)
+				t.Fatalf("right cluster usage->settings pitch=%.2f, want 36", pitch)
 			}
 			// Symmetric 8pt inner inset inside the sidebar body, and 11pt of
 			// air below the pills (5pt row padding + 6pt body padding).
@@ -86,14 +89,14 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 			if got := float32(760) - (toggle.bounds.Y + toggle.bounds.H); math.Abs(float64(got-11)) > 1 {
 				t.Fatalf("row bottom air=%.2f, want 11", got)
 			}
-			// Optical glyph sizes: the theme, usage, and settings glyphs all
+			// Optical glyph sizes: the theme, usage, feedback, and settings glyphs all
 			// sit in the same square optical band (~11-13 DIP).
-			for i, m := range []inkMetrics{toggle, usage, settings} {
+			for i, m := range metrics {
 				if m.inkH < 22 || m.inkH > 28 || m.inkW < 22 || m.inkW > 28 {
-					t.Fatalf("%q ink=%dx%d px, want [22..28] square", []string{"toggle", "usage", "settings"}[i], m.inkW, m.inkH)
+					t.Fatalf("%q ink=%dx%d px, want [22..28] square", labels[i], m.inkW, m.inkH)
 				}
 			}
-			for _, m := range []inkMetrics{toggle, usage, settings} {
+			for _, m := range metrics {
 				if diff := absInt(toggle.inkH - m.inkH); diff > 3 {
 					t.Fatalf("footer glyph ink heights differ by %d px (want <= 3)", diff)
 				}
@@ -130,15 +133,15 @@ func TestSidebarFooterIconRhythm(t *testing.T) {
 			if upd.bounds.W != 32 || upd.bounds.H != 32 || upd.bounds.Y != usage.bounds.Y {
 				t.Fatalf("update pill=%+v, want 32x32 aligned at y=%.0f", upd.bounds, usage.bounds.Y)
 			}
-			if pitch := usage.bounds.X - upd.bounds.X; math.Abs(float64(pitch-36)) > 0.01 {
-				t.Fatalf("update/usage pitch=%.2f, want 36", pitch)
+			if pitch := feedback.bounds.X - upd.bounds.X; math.Abs(float64(pitch-36)) > 0.01 {
+				t.Fatalf("update/feedback pitch=%.2f, want 36", pitch)
 			}
 			saveFooterFullFrame(t, updImg, "sidebar-footer-update-full-"+cfg.name+".png")
 			upd.inkW, upd.inkH = measureTintedInk(upd.bounds, updImg, 2)
 			if upd.inkW < 22 || upd.inkW > 32 || upd.inkH < 22 || upd.inkH > 32 {
 				t.Fatalf("update glyph ink=%dx%d px, want [22..32] square", upd.inkW, upd.inkH)
 			}
-			saveActionStripSnapshot(t, updImg, []inkMetrics{upd, usage, settings}, "sidebar-footer-update-"+cfg.name, 2)
+			saveActionStripSnapshot(t, updImg, []inkMetrics{upd, feedback, usage, settings}, "sidebar-footer-update-"+cfg.name, 2)
 		})
 	}
 }
@@ -193,5 +196,68 @@ func saveFooterFullFrame(t *testing.T, img image.Image, name string) {
 	defer f.Close()
 	if err := png.Encode(f, img); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSettingsFallbackSVGIsContinuousGear guards the non-macOS fallback SVG
+// for settingsIcon (used on Windows/Linux where SF Symbols are unavailable):
+// it must draw a continuous 8-tooth outlined gear at the same optical size as
+// macOS gearshape, rather than a disconnected sunburst/starburst.
+func TestSettingsFallbackSVGIsContinuousGear(t *testing.T) {
+	if settingsIcon.svg == nil {
+		t.Fatal("settingsIcon.svg fallback is nil")
+	}
+	view := func(c *ui.Context) {
+		ui.Box(c).Size(32, 32).Center().Background(ui.RGB(255, 255, 255)).Children(func() {
+			ui.Image(c, settingsIcon.svg).Size(uiIconSize, uiIconSize).TextColor(ui.RGB(0, 0, 0))
+		})
+	}
+	tt := ui.NewTester(view, 32, 32)
+	tt.SetScale(2)
+	tt.Frame()
+	img := tt.Image()
+	saveFooterFullFrame(t, img, "settings-fallback-svg.png")
+
+	minX, minY, maxX, maxY := 64, 64, -1, -1
+	isLit := func(x, y int) bool {
+		r, g, b, _ := img.At(x, y).RGBA()
+		lum := (0.2126*float64(r>>8) + 0.7152*float64(g>>8) + 0.0722*float64(b>>8))
+		return lum < 220
+	}
+	for y := 0; y < 64; y++ {
+		for x := 0; x < 64; x++ {
+			if isLit(x, y) {
+				minX, minY = min(minX, x), min(minY, y)
+				maxX, maxY = max(maxX, x), max(maxY, y)
+			}
+		}
+	}
+	if maxX < 0 {
+		t.Fatal("settingsIcon.svg rendered no pixels")
+	}
+	inkW, inkH := maxX-minX+1, maxY-minY+1
+	t.Logf("settings fallback ink=%dx%d px (%.1fx%.1f DIP)", inkW, inkH, float64(inkW)/2, float64(inkH)/2)
+	if inkW < 24 || inkW > 28 || inkH < 24 || inkH > 28 {
+		t.Fatalf("settings fallback ink=%dx%d px, want [24..28] square matching macOS gearshape", inkW, inkH)
+	}
+	if isLit(32, 32) {
+		t.Fatal("settings fallback center (32,32) is lit; want hollow center ring")
+	}
+	// Every valley bisector between teeth (22.5deg + k*45deg) must cross the
+	// continuous outer gear perimeter in [7..12] px from center.
+	for k := range 8 {
+		rad := (22.5 + float64(k)*45.0) * math.Pi / 180.0
+		hit := false
+		for r := 7.0; r <= 12.0; r += 0.5 {
+			x := int(math.Round(32.0 + r*math.Cos(rad)))
+			y := int(math.Round(32.0 + r*math.Sin(rad)))
+			if isLit(x, y) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			t.Fatalf("missing continuous gear valley at angle %.1f deg (fallback looks disconnected like a starburst)", 22.5+float64(k)*45.0)
+		}
 	}
 }

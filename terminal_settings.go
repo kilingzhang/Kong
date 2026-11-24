@@ -1,6 +1,7 @@
 package main
 
 import (
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -15,23 +16,37 @@ type terminalFontPreset struct {
 
 func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	tp := &a.prefs.Terminal
+	target, prefs := a.targetSettingsPrefs()
+	tp := &prefs.Terminal
+	cursorSeg := a.targetSettingsTermCursor(target)
+	onChange := a.settingsPrefsOnChange()
 
 	a.terminalSettingsPreviewCard(c, p, card, tx)
 
 	settingsHeading(c, p, tx.TerminalShellHeading())
 	settingsCard(c, card, func() {
-		a.selectSetting(c, p, "term-shell-mode", tx.TerminalDefaultShell(), &tp.ShellMode, []selectOption{
+		shellOpts := []selectOption{
 			{Value: "system", Label: tx.FollowSystem()},
 			{Value: "zsh", Label: tx.TerminalShellZsh()},
 			{Value: "bash", Label: tx.TerminalShellBash()},
 			{Value: "custom", Label: tx.TerminalShellCustom()},
-		})
+		}
+		customPlaceholder := "/opt/homebrew/bin/fish -l"
+		if runtime.GOOS == "windows" {
+			shellOpts = []selectOption{
+				{Value: "system", Label: tx.FollowSystem()},
+				{Value: "powershell", Label: "PowerShell"},
+				{Value: "cmd", Label: "Command Prompt"},
+				{Value: "custom", Label: tx.TerminalShellCustom()},
+			}
+			customPlaceholder = "pwsh.exe"
+		}
+		a.selectSetting(c, p, "term-shell-mode", tx.TerminalDefaultShell(), &tp.ShellMode, shellOpts)
 		if tp.ShellMode == "custom" {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.TerminalCustomShell(), tx.TerminalCustomShellDesc(), func() {
-				settingsTextField(c, "term-custom-shell", &tp.CustomShell, tx.TerminalCustomShell(), "/opt/homebrew/bin/fish -l", 220).
-					OnChange(a.preferencesChanged)
+				settingsTextField(c, "term-custom-shell", &tp.CustomShell, tx.TerminalCustomShell(), customPlaceholder, 220).
+					OnChange(onChange)
 			})
 		}
 		settingsRule(c, p)
@@ -52,52 +67,65 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			{Value: "JetBrains Mono", Label: "JetBrains Mono"},
 			{Value: "__custom__", Label: tx.TerminalFontCustom()},
 		}
+		if runtime.GOOS == "windows" {
+			fontOpts = []selectOption{
+				{Value: "", Label: tx.TerminalFontMonospace()},
+				{Value: "Cascadia Mono", Label: "Cascadia Mono"},
+				{Value: "Consolas", Label: "Consolas"},
+				{Value: "JetBrains Mono", Label: "JetBrains Mono"},
+				{Value: "__custom__", Label: tx.TerminalFontCustom()},
+			}
+		}
 		settingsRow(c, p, tx.TerminalFontFamily(), tx.TerminalFontDesc(), func() {
 			settingsSelect(c.Key("term-font-family"), &fontChoice, fontOpts).
 				Label(tx.TerminalFontFamily()).Width(180).OnChange(func() {
 				if fontChoice == "__custom__" {
-					if a.terminalFontChoiceValue() != "__custom__" {
-						tp.FontFamily = "Monaco"
+					if strings.TrimSpace(tp.FontFamily) == "" || tp.FontFamily == "SF Mono" || tp.FontFamily == "Menlo" || tp.FontFamily == "JetBrains Mono" || tp.FontFamily == "Cascadia Mono" || tp.FontFamily == "Consolas" {
+						if runtime.GOOS == "windows" {
+							tp.FontFamily = "Consolas"
+						} else {
+							tp.FontFamily = "Monaco"
+						}
 					}
 				} else {
 					tp.FontFamily = fontChoice
 				}
-				a.preferencesChanged()
+				onChange()
 			})
 		})
 		if fontChoice == "__custom__" {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.TerminalCustomFontFamily(), tx.TerminalCustomFontFamilyDesc(), func() {
 				settingsTextField(c, "term-custom-font", &tp.FontFamily, tx.TerminalCustomFontFamily(), "Fira Code, monospace", 200).
-					OnChange(a.preferencesChanged)
+					OnChange(onChange)
 			})
 		}
 		settingsRule(c, p)
 		settingsRow(c, p, tx.TerminalFontSize(), tx.TerminalFontSizeDesc(), func() {
 			ui.NumberInput(c.Key("term-font-size"), &tp.FontSize, 9, 32, 1).
-				Width(104).Label(tx.TerminalFontSize()).OnChange(a.preferencesChanged)
+				Width(104).Label(tx.TerminalFontSize()).OnChange(onChange)
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.TerminalLineHeight(), tx.TerminalLineHeightDesc(), func() {
 			ui.NumberInput(c.Key("term-line-height"), &tp.LineHeight, 0.9, 2.0, 0.05).
-				Width(104).Label(tx.TerminalLineHeight()).OnChange(a.preferencesChanged)
+				Width(104).Label(tx.TerminalLineHeight()).OnChange(onChange)
 		})
 		settingsRule(c, p)
 		a.switchSetting(c, p, "term-font-thicken", tx.TerminalFontThicken(), tx.TerminalFontThickenDesc(), &tp.FontThicken)
 		settingsRule(c, p)
-		a.term.settingsCursor = 0
+		*cursorSeg = 0
 		switch tp.CursorStyle {
 		case "bar":
-			a.term.settingsCursor = 1
+			*cursorSeg = 1
 		case "underline":
-			a.term.settingsCursor = 2
+			*cursorSeg = 2
 		}
 		settingsRow(c, p, tx.TerminalCursor(), tx.TerminalCursorDesc(), func() {
-			a.segmented(c.Key("term-cursor-style"), &a.term.settingsCursor,
+			a.segmented(c.Key("term-cursor-style"), cursorSeg,
 				tx.TerminalCursorBlock(), tx.TerminalCursorBar(), tx.TerminalCursorUnderline()).
 				Label(tx.TerminalCursor()).MinWidth(270).
 				OnChange(func() {
-					switch a.term.settingsCursor {
+					switch *cursorSeg {
 					case 1:
 						tp.CursorStyle = "bar"
 					case 2:
@@ -105,7 +133,7 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					default:
 						tp.CursorStyle = "block"
 					}
-					a.preferencesChanged()
+					onChange()
 				})
 		})
 		settingsRule(c, p)
@@ -114,8 +142,10 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 	settingsHeading(c, p, tx.TerminalInteractionHeading())
 	settingsCard(c, card, func() {
-		a.switchSetting(c, p, "term-option-alt", tx.TerminalOptionAsAlt(), tx.TerminalOptionAsAltDesc(), &tp.OptionAsAlt)
-		settingsRule(c, p)
+		if runtime.GOOS == "darwin" {
+			a.switchSetting(c, p, "term-option-alt", tx.TerminalOptionAsAlt(), tx.TerminalOptionAsAltDesc(), &tp.OptionAsAlt)
+			settingsRule(c, p)
+		}
 		a.switchSetting(c, p, "term-copy-select", tx.TerminalCopyOnSelect(), tx.TerminalCopyOnSelectDesc(), &tp.CopyOnSelect)
 		settingsRule(c, p)
 		a.selectSetting(c, p, "term-right-click", tx.TerminalRightClick(), &tp.RightClick, []selectOption{
@@ -126,12 +156,12 @@ func (a *app) terminalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsRule(c, p)
 		settingsRow(c, p, tx.TerminalScrollbackMB(), tx.TerminalScrollbackDesc(), func() {
 			ui.NumberInput(c.Key("term-scrollback-mb"), &tp.ScrollbackMB, 1, 256, 5).
-				Width(104).Label(tx.TerminalScrollbackMB()).OnChange(a.preferencesChanged)
+				Width(104).Label(tx.TerminalScrollbackMB()).OnChange(onChange)
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.TerminalMinContrast(), tx.TerminalMinContrastDesc(), func() {
 			ui.NumberInput(c.Key("term-min-contrast"), &tp.MinContrast, 1.0, 21.0, 0.5).
-				Width(104).Label(tx.TerminalMinContrast()).OnChange(a.preferencesChanged)
+				Width(104).Label(tx.TerminalMinContrast()).OnChange(onChange)
 		})
 	})
 }
@@ -141,9 +171,25 @@ func (a *app) terminalFontChoiceValue() string {
 	case "":
 		return ""
 	case "SF Mono":
+		if runtime.GOOS == "windows" {
+			return "__custom__"
+		}
 		return "SF Mono"
 	case "Menlo":
+		if runtime.GOOS == "windows" {
+			return "__custom__"
+		}
 		return "Menlo"
+	case "Cascadia Mono":
+		if runtime.GOOS == "windows" {
+			return "Cascadia Mono"
+		}
+		return "__custom__"
+	case "Consolas":
+		if runtime.GOOS == "windows" {
+			return "Consolas"
+		}
+		return "__custom__"
 	case "JetBrains Mono":
 		return "JetBrains Mono"
 	default:

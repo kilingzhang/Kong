@@ -1,11 +1,10 @@
 package main
 
 import (
-	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"kong/internal/agentsvc"
 	"kong/locales"
@@ -18,8 +17,6 @@ type agentGoalPresentation struct {
 	title           string
 	objective       string
 	usage           string
-	progress        float32
-	hasBudget       bool
 	canPause        bool
 	canResume       bool
 	pausedForBudget bool
@@ -44,49 +41,12 @@ func agentGoalStatusTitle(tx locales.Messages, status string) string {
 	}
 }
 
-func agentGoalBudgetProgress(goal *agentsvc.GoalState, now time.Time) (float32, bool) {
-	if goal == nil {
-		return 0, false
-	}
-	var frac float32
-	hasBudget := false
-	if goal.MaxTurns > 0 {
-		hasBudget = true
-		if f := float32(goal.UsedTurns) / float32(goal.MaxTurns); f > frac {
-			frac = f
-		}
-	}
-	if goal.MaxTokens > 0 {
-		hasBudget = true
-		if f := float32(goal.UsedTokens) / float32(goal.MaxTokens); f > frac {
-			frac = f
-		}
-	}
-	if goal.DeadlineUnix > 0 && goal.CreatedAt > 0 && goal.DeadlineUnix > goal.CreatedAt {
-		hasBudget = true
-		total := float64(goal.DeadlineUnix - goal.CreatedAt)
-		elapsed := float64(now.Unix() - goal.CreatedAt)
-		if elapsed < 0 {
-			elapsed = 0
-		}
-		if f := float32(elapsed / total); f > frac {
-			frac = f
-		}
-	}
-	if frac < 0 {
-		frac = 0
-	}
-	if frac > 1 {
-		frac = 1
-	}
-	return frac, hasBudget
-}
-
 func (a *app) agentGoalPresentation(tx locales.Messages, goal *agentsvc.GoalState, working bool) agentGoalPresentation {
 	return a.agentGoalPresentationAt(tx, goal, working, time.Now())
 }
 
 func (a *app) agentGoalPresentationAt(tx locales.Messages, goal *agentsvc.GoalState, working bool, now time.Time) agentGoalPresentation {
+	_ = now
 	if goal == nil {
 		return agentGoalPresentation{}
 	}
@@ -95,38 +55,22 @@ func (a *app) agentGoalPresentationAt(tx locales.Messages, goal *agentsvc.GoalSt
 	if status == "active" && !working {
 		title = tx.AgentGoalStatusSet()
 	}
-	usage := make([]string, 0, 3)
-	if goal.MaxTurns > 0 {
-		usage = append(usage, tx.AgentGoalTurnsBudgetFmt(goal.UsedTurns, goal.MaxTurns))
-	} else if goal.UsedTurns > 0 {
+	usage := make([]string, 0, 2)
+	if goal.UsedTurns > 0 {
 		usage = append(usage, tx.AgentGoalTurnsUsedFmt(goal.UsedTurns))
 	}
-	if goal.UsedTokens > 0 || goal.MaxTokens > 0 {
-		if goal.MaxTokens > 0 {
-			usage = append(usage, tx.AgentGoalUsageBudgetFmt(
-				formatAgentTokenCount(goal.UsedTokens),
-				formatAgentTokenCount(goal.MaxTokens),
-			))
-		} else {
-			usage = append(usage, tx.AgentGoalUsageTokensFmt(formatAgentTokenCount(goal.UsedTokens)))
-		}
-	}
-	if goal.TimeUsedSeconds >= 60 {
+	if goal.TimeUsedSeconds > 0 {
 		usage = append(usage, formatAgentWorkDuration(goal.TimeUsedSeconds*1000))
 	}
-	progress, hasBudget := agentGoalBudgetProgress(goal, now)
-	pausedForBudget := status == "budget_limited" || status == "usage_limited" ||
-		(status == "paused" && hasBudget && progress >= 1.0)
+	pausedForBudget := status == "budget_limited" || status == "usage_limited"
 	isComplete := status == "complete" || status == "completed"
 	return agentGoalPresentation{
 		status:          status,
 		title:           title,
 		objective:       strings.TrimSpace(goal.Objective),
 		usage:           strings.Join(usage, " · "),
-		progress:        progress,
-		hasBudget:       hasBudget,
 		canPause:        status == "active",
-		canResume:       status != "active" && !isComplete,
+		canResume:       !isComplete && (status != "active" || !working),
 		pausedForBudget: pausedForBudget,
 	}
 }
@@ -139,97 +83,62 @@ func (a *app) effectiveSessionGoal(sv *agentSessionView, sess agentsvc.Session) 
 }
 
 type agentGoalCardVisuals struct {
-	tone            ui.Color
-	cardBg          ui.Color
-	cardBorder      ui.Color
-	medallionBg     ui.Color
-	medallionBorder ui.Color
-	chipBg          ui.Color
-	barTone         ui.Color
-	icon            iconRef
-	isActive        bool
-	isComplete      bool
+	tone       ui.Color
+	cardBg     ui.Color
+	tintedRim  ui.Color
+	icon       iconRef
+	isActive   bool
+	isComplete bool
 }
 
-func agentGoalCardStyle(dark bool, p uiPalette, tones agentTones, pres agentGoalPresentation) agentGoalCardVisuals {
+func agentGoalCardStyle(dark bool, p uiPalette, tones agentTones, surf agentSurfaceSpec, pres agentGoalPresentation) agentGoalCardVisuals {
 	isComplete := pres.status == "complete" || pres.status == "completed"
 	isBlocked := pres.status == "blocked"
 	isActive := pres.status == "active"
 
+	// Match the opaque floating composer surface so the sticky-bottom Goal card
+	// stays crisp over scrolled transcript lines in both Glass and Classic modes.
+	cardBg := surf.PopoverBg
+	cardBg.A = 255
+
 	switch {
 	case isComplete:
-		tone := p.Success
-		cardBg := tone.Alpha(0.06)
-		if dark {
-			cardBg = tones.CardBg.Mix(tone, 0.08)
-		}
 		return agentGoalCardVisuals{
-			tone:            tone,
-			cardBg:          cardBg,
-			cardBorder:      tone.Alpha(mapBoolFloat(dark, 0.30, 0.24)),
-			medallionBg:     tone.Alpha(mapBoolFloat(dark, 0.16, 0.12)),
-			medallionBorder: tone.Alpha(mapBoolFloat(dark, 0.28, 0.22)),
-			chipBg:          tone.Alpha(mapBoolFloat(dark, 0.16, 0.12)),
-			barTone:         tone,
-			icon:            statusDoneIcon,
-			isComplete:      true,
+			tone:       p.Success,
+			cardBg:     cardBg,
+			icon:       statusDoneIcon,
+			isComplete: true,
 		}
 	case pres.pausedForBudget:
-		tone := p.Warning
+		tintBg := cardBg.Mix(p.Warning, mapBoolFloat(dark, 0.10, 0.055))
+		tintBg.A = 255
 		return agentGoalCardVisuals{
-			tone:            tone,
-			cardBg:          p.WarningContainer.Alpha(mapBoolFloat(dark, 0.42, 0.58)),
-			cardBorder:      tone.Alpha(mapBoolFloat(dark, 0.38, 0.30)),
-			medallionBg:     tone.Alpha(mapBoolFloat(dark, 0.18, 0.13)),
-			medallionBorder: tone.Alpha(mapBoolFloat(dark, 0.32, 0.24)),
-			chipBg:          tone.Alpha(mapBoolFloat(dark, 0.18, 0.13)),
-			barTone:         tone,
-			icon:            agentGoalIcon,
+			tone:      p.Warning,
+			cardBg:    tintBg,
+			tintedRim: p.Warning.Alpha(mapBoolFloat(dark, 0.36, 0.30)),
+			icon:      agentGoalIcon,
 		}
 	case isBlocked:
-		tone := p.Danger
+		tintBg := cardBg.Mix(p.Danger, mapBoolFloat(dark, 0.10, 0.055))
+		tintBg.A = 255
 		return agentGoalCardVisuals{
-			tone:            tone,
-			cardBg:          p.DangerContainer.Alpha(mapBoolFloat(dark, 0.36, 0.50)),
-			cardBorder:      tone.Alpha(mapBoolFloat(dark, 0.34, 0.26)),
-			medallionBg:     tone.Alpha(mapBoolFloat(dark, 0.16, 0.12)),
-			medallionBorder: tone.Alpha(mapBoolFloat(dark, 0.30, 0.22)),
-			chipBg:          tone.Alpha(mapBoolFloat(dark, 0.16, 0.12)),
-			barTone:         tone,
-			icon:            statusErrorIcon,
+			tone:      p.Danger,
+			cardBg:    tintBg,
+			tintedRim: p.Danger.Alpha(mapBoolFloat(dark, 0.34, 0.28)),
+			icon:      statusErrorIcon,
 		}
 	case pres.status == "paused":
-		tone := tones.Secondary
 		return agentGoalCardVisuals{
-			tone:            tone,
-			cardBg:          tones.CardBg,
-			cardBorder:      tones.CardBorder,
-			medallionBg:     p.Text.Alpha(mapBoolFloat(dark, 0.08, 0.055)),
-			medallionBorder: tones.CardBorder,
-			chipBg:          p.Text.Alpha(mapBoolFloat(dark, 0.08, 0.055)),
-			barTone:         tone,
-			icon:            agentGoalIcon,
+			tone:   tones.Secondary,
+			cardBg: cardBg,
+			icon:   agentGoalIcon,
 		}
 	default:
-		tone := p.Accent
-		var barTone ui.Color
-		if pres.progress >= 0.9 {
-			barTone = p.Warning
-		}
-		cardBg := tone.Alpha(0.045)
-		if dark {
-			cardBg = tones.CardBg.Mix(tone, 0.065)
-		}
 		return agentGoalCardVisuals{
-			tone:            tone,
-			cardBg:          cardBg,
-			cardBorder:      tone.Alpha(mapBoolFloat(dark, 0.28, 0.21)),
-			medallionBg:     tone.Alpha(mapBoolFloat(dark, 0.16, 0.11)),
-			medallionBorder: tone.Alpha(mapBoolFloat(dark, 0.28, 0.20)),
-			chipBg:          tone.Alpha(mapBoolFloat(dark, 0.16, 0.11)),
-			barTone:         barTone,
-			icon:            agentGoalIcon,
-			isActive:        isActive,
+			tone:     p.Accent,
+			cardBg:   cardBg,
+			icon:     agentGoalIcon,
+			isActive: isActive,
 		}
 	}
 }
@@ -245,15 +154,24 @@ func agentMergedGoalCompletedEvent(sv *agentSessionView, goal *agentsvc.GoalStat
 	if status != "complete" && status != "completed" {
 		return nil, nil
 	}
+	matchesGoalWindow := func(ev *agentsvc.SchedulerEventMeta) bool {
+		if ev == nil || goal.CreatedAt <= 0 || ev.CreatedAtMs <= 0 {
+			return true
+		}
+		// Allow a small clock/ordering skew while rejecting completion events from older Goals.
+		return ev.CreatedAtMs >= goal.CreatedAt*1000-5000
+	}
 	for i := len(sv.items) - 1; i >= 0; i-- {
 		it := sv.items[i]
 		if it != nil && it.Kind == "scheduler_event" && it.SchedulerEvent != nil &&
-			strings.EqualFold(strings.TrimSpace(it.SchedulerEvent.EventKind), "goal_completed") {
+			strings.EqualFold(strings.TrimSpace(it.SchedulerEvent.EventKind), "goal_completed") &&
+			matchesGoalWindow(it.SchedulerEvent) {
 			return it, it.SchedulerEvent
 		}
 	}
 	for i := len(sv.schedulerEvents) - 1; i >= 0; i-- {
-		if strings.EqualFold(strings.TrimSpace(sv.schedulerEvents[i].EventKind), "goal_completed") {
+		if strings.EqualFold(strings.TrimSpace(sv.schedulerEvents[i].EventKind), "goal_completed") &&
+			matchesGoalWindow(&sv.schedulerEvents[i]) {
 			ev := sv.schedulerEvents[i]
 			return nil, &ev
 		}
@@ -269,14 +187,17 @@ func (a *app) renderAgentSessionGoalLine(
 	if goal == nil || strings.TrimSpace(goal.Objective) == "" {
 		return
 	}
-	working := sess.Status == "running" || (sv != nil && (sv.status == "running" || sv.activeTurnID != ""))
+	working := sess.HasActiveWork() || (sv != nil && (sv.status == "running" || sv.activeTurnID != ""))
 	presentation := a.agentGoalPresentationAt(tx, goal, working, c.Now())
 	if presentation.objective == "" {
 		return
 	}
 
-	vis := agentGoalCardStyle(t.Dark, p, tones, presentation)
+	surf := a.agentSurfaces(t, p)
+	vis := agentGoalCardStyle(t.Dark, p, tones, surf, presentation)
 	disableMotion := a.agentMotionDisabled(c)
+	compactKB := a.viewport.DockedComposer && a.viewport.KeyboardOpen
+	shortKB := compactKB && a.viewport.IsShort()
 
 	var compSummary, compEvidence, compRawDetail string
 	var hasCompletionDetail bool
@@ -292,184 +213,238 @@ func (a *app) renderAgentSessionGoalLine(
 		}
 	}
 	compExpandKey := "session-goal-completion-" + sess.ID
-	compExpanded := sv != nil && sv.expandedTools != nil && sv.expandedTools[compExpandKey]
+	compExpanded := !shortKB && sv != nil && sv.expandedTools != nil && sv.expandedTools[compExpandKey]
 
-	goalPillBtn := func(key, label string, primary bool, onClick func()) {
-		btn := ui.ButtonBase(c.Key(key)).Height(24).Padding(0, 10).Radius(7).Center().Shrink(0).Label(label)
-		if primary {
-			bg := p.Accent.Alpha(0.15)
-			if btn.Pressed() {
-				bg = p.Accent.Alpha(0.28)
-			} else if btn.Hovered() {
-				bg = p.Accent.Alpha(0.22)
-			}
-			btn.Background(bg).Border(0.5, p.Accent.Alpha(0.36))
-		} else {
-			bg := p.SurfaceSubtle.Alpha(0.72)
-			if t.Dark {
-				bg = p.Text.Alpha(0.065)
-			}
-			if btn.Pressed() {
-				bg = p.Text.Alpha(mapBoolFloat(t.Dark, 0.15, 0.12))
-			} else if btn.Hovered() {
-				bg = p.Text.Alpha(mapBoolFloat(t.Dark, 0.11, 0.08))
-			}
-			btn.Background(bg).Border(0.5, tones.CardBorder)
-		}
-		fg := tones.Secondary
-		if primary {
+	btnHeight := float32(22)
+	if usesTouchControls(c) {
+		btnHeight = 28
+	}
+	goalActionBtn := func(key, label string, variant string, onClick func()) {
+		btn := ui.ButtonBase(c.Key(key)).Height(btnHeight).Padding(0, 8).Radius(6).Center().Shrink(0).Label(label)
+		var fg ui.Color
+		weight := 500
+		switch variant {
+		case "primary":
+			btn.Padding(0, 9)
+			weight = 600
 			fg = p.Accent
-		} else if btn.Hovered() || btn.Pressed() {
-			fg = p.Text
+			bg := p.Accent.Alpha(mapBoolFloat(t.Dark, 0.16, 0.11))
+			if btn.Pressed() {
+				bg = p.Accent.Alpha(mapBoolFloat(t.Dark, 0.28, 0.22))
+			} else if btn.Hovered() {
+				bg = p.Accent.Alpha(mapBoolFloat(t.Dark, 0.22, 0.16))
+			}
+			btn.Background(bg).Border(0.5, p.Accent.Alpha(mapBoolFloat(t.Dark, 0.34, 0.26)))
+		case "secondary":
+			fg = tones.Secondary
+			if btn.Pressed() {
+				btn.Background(p.Pressed)
+				fg = p.Text
+			} else if btn.Hovered() {
+				btn.Background(p.Hover)
+				fg = p.Text
+			}
+		default: // quiet ghost
+			fg = tones.Tertiary
+			if btn.Pressed() {
+				btn.Background(p.Pressed)
+				fg = p.Text
+			} else if btn.Hovered() {
+				btn.Background(p.Hover)
+				fg = p.Text
+			}
 		}
 		btn.Children(func() {
-			ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+			ui.Text(c, label).FontSize(11.5).FontWeight(weight).TextColor(fg).SingleLine()
 		}).OnClick(onClick)
 	}
 
-	card := ui.Column(c.Key("session-goal-now-"+sess.ID)).FillWidth().MinWidth(0).
-		Gap(0).Radius(13).Clip().
-		Background(vis.cardBg).Border(0.5, vis.cardBorder)
+	card := ui.Column(c.Key("session-goal-now-"+sess.ID)).FillWidth().MinWidth(0).Shrink(0).
+		Gap(0).Radius(13).Clip().Background(vis.cardBg)
+	if vis.tintedRim.A > 0 {
+		card.Border(0.75, vis.tintedRim)
+	} else {
+		applyHD2DCrystalRim(card, t.Dark, c.Preferences().HighContrast, p, 13, 0)
+	}
+	if t.Dark {
+		card.Shadow(0, 4, 16, -2, ui.RGBA(0, 0, 0, 0.28))
+	} else {
+		card.Shadow(0, 3, 14, -2, ui.RGBA(15, 18, 30, 0.065))
+	}
+
+	padTop, padX, padBot, bodyGap := float32(10), float32(14), float32(11), float32(5)
+	if compactKB {
+		padTop, padX, padBot, bodyGap = 8, 12, 8, 3
+	}
+
 	card.Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Padding(11, 14).Gap(9).Children(func() {
-			// Main row: status medallion | objective + status pill & metrics | crisp 24pt actions.
-			ui.Row(c.Key("session-goal-hdr-"+sess.ID)).FillWidth().MinWidth(0).Gap(11).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(32, 32).Radius(8).Center().Shrink(0).
-					Background(vis.medallionBg).Border(0.5, vis.medallionBorder).Children(func() {
-					vis.icon.standardView(c, vis.tone)
+		ui.Column(c).FillWidth().MinWidth(0).Padding(padTop, padX, padBot, padX).Gap(bodyGap).Children(func() {
+			// Eyebrow row: crisp unboxed semantic icon + status + tabular metrics | quiet ghost actions.
+			ui.Row(c.Key("session-goal-hdr-"+sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Row(c.Key("session-goal-meta-"+sess.ID)).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+					if vis.isActive && working {
+						renderPixelOrbitSpinner(c, 11, t.Dark, sidebarStatusSpritePalette(vis.tone), disableMotion)
+					} else {
+						vis.icon.standardView(c, vis.tone).Shrink(0)
+					}
+					ui.Text(c, presentation.title).FontSize(11.5).FontWeight(600).
+						TextColor(vis.tone).SingleLine().Shrink(0)
+					if presentation.usage != "" {
+						ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary.Alpha(0.65)).SingleLine().Shrink(0)
+						ui.Text(c, presentation.usage).FontSize(11.5).FontFeatures("tnum").
+							TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+					}
 				})
 
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					ui.Text(c, presentation.objective).
-						FontSize(max(13, a.contentFontSize()-0.5)).FontWeight(600).
-						TextColor(p.Text).FillWidth().MinWidth(0)
-
-					ui.Row(c.Key("session-goal-meta-"+sess.ID)).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Wrap().Children(func() {
-						ui.Row(c.Key("session-goal-chip-"+sess.ID)).Padding(2, 7).Radius(5).Gap(5).
-							AlignItems(ui.Center).Shrink(0).Background(vis.chipBg).Children(func() {
-							if vis.isActive && working {
-								renderPixelOrbitSpinner(c, 9, t.Dark, sidebarStatusSpritePalette(vis.tone), disableMotion)
-							} else {
-								ui.Box(c).Size(5, 5).Radius(2.5).Background(vis.tone).Shrink(0)
-							}
-							ui.Text(c, presentation.title).FontSize(11).FontWeight(500).
-								TextColor(vis.tone).SingleLine()
-						})
-
-						if presentation.usage != "" {
-							ui.Text(c, presentation.usage).FontSize(11.5).FontFeatures("tnum").
-								TextColor(tones.Secondary).SingleLine().Ellipsis("…").MinWidth(0)
-						}
-					})
-				})
-
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 					if presentation.canPause {
-						goalPillBtn("goal-pause-"+sess.ID, tx.AgentGoalPauseAction(), false, func() {
+						goalActionBtn("goal-pause-"+sess.ID, tx.AgentGoalPauseAction(), "secondary", func() {
 							a.triggerAgentGoalPause(sess.ID, sv)
 						})
 					}
 					if presentation.canResume && (!working || presentation.status == "paused" || presentation.pausedForBudget) {
-						goalPillBtn("goal-resume-"+sess.ID, tx.AgentGoalResumeAction(), true, func() {
+						goalActionBtn("goal-resume-"+sess.ID, tx.AgentGoalResumeAction(), "primary", func() {
 							a.triggerAgentGoalResume(blockID, sess.ID, sv)
 						})
 					}
-					goalPillBtn("goal-clear-now-"+sess.ID, tx.AgentGoalClearAction(), false, func() {
+					goalActionBtn("goal-clear-now-"+sess.ID, tx.AgentGoalClearAction(), "ghost", func() {
 						a.triggerAgentGoalClear(blockID, sess.ID, sv)
 					})
 				})
 			})
 
-			// Budget progress row with Kong HD-2D dither bar + tabular percentage.
-			if presentation.hasBudget {
-				pct := int(math.Round(float64(presentation.progress * 100)))
-				pctColor := tones.Tertiary
-				if presentation.pausedForBudget || presentation.progress >= 0.9 {
-					pctColor = p.Warning
+			// Hero objective line with clean left alignment and strong hierarchy.
+			// Keep long or multi-line objectives collapsed to one line by default so a
+			// pasted spec never crowds the viewport while sticky at the bottom.
+			longObjective := strings.ContainsAny(presentation.objective, "\r\n") || utf8.RuneCountInString(presentation.objective) > 96
+			objExpandKey := "session-goal-objective-" + sess.ID
+			objExpanded := !shortKB && longObjective && sv != nil && sv.expandedTools != nil && sv.expandedTools[objExpandKey]
+			objFontSize := max(13.5, a.contentFontSize())
+			if !longObjective {
+				ui.Text(c, presentation.objective).
+					FontSize(objFontSize).FontWeight(600).
+					TextColor(p.Text).FillWidth().MinWidth(0)
+			} else {
+				previewLine := firstSingleLine(presentation.objective)
+				objToggle := ui.ButtonBase(c.Key("session-goal-obj-toggle-"+sess.ID)).
+					FillWidth().MinWidth(0).Radius(6).Padding(2, 0).Label(previewLine)
+				if objToggle.Hovered() || objToggle.Pressed() {
+					objToggle.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.04, 0.028)))
 				}
-				ui.Row(c.Key("session-goal-bar-row-"+sess.ID)).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-						renderHD2DDitherProgressBar(c, "session-goal-bar-"+sess.ID, 6, presentation.progress, t.Dark, p, vis.barTone, disableMotion)
+				objToggle.Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, previewLine).
+							FontSize(objFontSize).FontWeight(600).
+							TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						if objExpanded {
+							profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+						} else {
+							profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
+						}
 					})
-					ui.Text(c, fmt.Sprintf("%d%%", pct)).FontSize(10.5).FontWeight(500).FontFeatures("tnum").
-						TextColor(pctColor).SingleLine().Shrink(0)
+				}).OnClick(func() {
+					if sv == nil {
+						return
+					}
+					if sv.expandedTools == nil {
+						sv.expandedTools = make(map[string]bool)
+					}
+					sv.expandedTools[objExpandKey] = !objExpanded
+					a.invalidateAllWindows()
 				})
+				if objExpanded {
+					ui.Scroll(c.Key("session-goal-obj-scroll-"+sess.ID)).FillWidth().MaxHeight(120).
+						ScrollbarAxes(false, true).MinWidth(0).Children(func() {
+						ui.Text(c, presentation.objective).
+							FontSize(max(12.5, a.contentFontSize()-0.5)).
+							TextColor(tones.Secondary).FillWidth().MinWidth(0).Padding(2, 0, 2, 0)
+					})
+				}
 			}
 
-			// Calm secondary notice when paused by budget exhaustion.
+			// Calm secondary notice when paused by provider limit.
 			if presentation.pausedForBudget {
 				ui.Text(c, tx.AgentGoalPausedForBudget()).FontSize(11.5).
 					TextColor(p.Warning).FillWidth().MinWidth(0)
 			}
 		})
 
-		// Merged completion report section (Summary + Evidence from goal_complete).
-		if hasCompletionDetail {
-			ui.Box(c).Height(0.5).FillWidth().Background(vis.cardBorder)
-			previewText := compSummary
-			if previewText == "" {
-				previewText = compRawDetail
-			}
-			toggleLabel := tx.SchedGoalEventSummaryLabel()
-			toggleRow := ui.ButtonBase(c.Key("session-goal-comp-toggle-"+sess.ID)).
-				FillWidth().MinWidth(0).Padding(7, 14).
-				Label(toggleLabel)
-			if toggleRow.Pressed() {
-				toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.08, 0.055)))
-			} else if toggleRow.Hovered() {
-				toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.045, 0.03)))
-			}
-			toggleRow.Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, toggleLabel).FontSize(11).FontWeight(600).
-						TextColor(tones.Tertiary).SingleLine().Shrink(0)
-					if !compExpanded && previewText != "" {
-						ui.Text(c, previewText).FontSize(11.5).TextColor(tones.Secondary).
-							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					} else {
-						ui.Box(c).Grow(1).MinWidth(0)
-					}
-					if compExpanded {
-						profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
-					} else {
-						profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
-					}
+		// Subtle recessed footer tray for merged goal_complete Summary + Evidence.
+		if hasCompletionDetail && !shortKB {
+			dividerCol := tones.CardBorder.Alpha(mapBoolFloat(t.Dark, 0.75, 0.65))
+			footerBg := p.Text.Alpha(mapBoolFloat(t.Dark, 0.032, 0.022))
+			ui.Box(c).Height(0.5).FillWidth().Background(dividerCol)
+			ui.Column(c).FillWidth().MinWidth(0).Background(footerBg).Children(func() {
+				previewText := compSummary
+				if previewText == "" {
+					previewText = compRawDetail
+				}
+				toggleLabel := tx.SchedGoalEventSummaryLabel()
+				toggleRow := ui.ButtonBase(c.Key("session-goal-comp-toggle-"+sess.ID)).
+					FillWidth().MinWidth(0).Padding(8, padX).
+					Label(toggleLabel)
+				if toggleRow.Pressed() {
+					toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.06, 0.04)))
+				} else if toggleRow.Hovered() {
+					toggleRow.Background(p.Text.Alpha(mapBoolFloat(t.Dark, 0.035, 0.022)))
+				}
+				toggleRow.Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, toggleLabel).FontSize(11).FontWeight(600).
+							TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						if !compExpanded && previewText != "" {
+							ui.Text(c, previewText).FontSize(12).TextColor(tones.Secondary).
+								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						} else {
+							ui.Box(c).Grow(1).MinWidth(0)
+						}
+						if compExpanded {
+							profileDisclosureOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
+						} else {
+							profileDisclosureClosedIcon.standardView(c, tones.Tertiary).Shrink(0)
+						}
+					})
 				})
-			})
-			toggleRow.OnClick(func() {
-				if sv == nil {
-					return
-				}
-				if sv.expandedTools == nil {
-					sv.expandedTools = make(map[string]bool)
-				}
-				sv.expandedTools[compExpandKey] = !compExpanded
-				a.invalidateAllWindows()
-			})
+				toggleRow.OnClick(func() {
+					if sv == nil {
+						return
+					}
+					if sv.expandedTools == nil {
+						sv.expandedTools = make(map[string]bool)
+					}
+					sv.expandedTools[compExpandKey] = !compExpanded
+					a.invalidateAllWindows()
+				})
 
-			if compExpanded {
-				ui.Column(c.Key("session-goal-comp-body-"+sess.ID)).FillWidth().MinWidth(0).
-					Padding(2, 14, 11, 14).Gap(8).Children(func() {
-					if compSummary != "" {
-						ui.Text(c, compSummary).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
-					} else if compRawDetail != "" {
-						ui.Text(c, compRawDetail).FontSize(12).TextColor(p.Text).FillWidth().MinWidth(0)
-					}
-					if compEvidence != "" {
-						ui.Column(c).FillWidth().MinWidth(0).Gap(3).Children(func() {
-							ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(10.5).FontWeight(600).
-								TextColor(tones.Tertiary).SingleLine()
-							ui.Text(c, compEvidence).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+				if compExpanded {
+					ui.Scroll(c.Key("session-goal-comp-scroll-"+sess.ID)).FillWidth().MaxHeight(168).
+						ScrollbarAxes(false, true).MinWidth(0).Children(func() {
+						ui.Column(c.Key("session-goal-comp-body-"+sess.ID)).FillWidth().MinWidth(0).
+							Padding(0, padX, 11, padX).Gap(9).Children(func() {
+							if compSummary != "" {
+								ui.Text(c, compSummary).FontSize(12.5).TextColor(p.Text).FillWidth().MinWidth(0)
+							} else if compRawDetail != "" {
+								ui.Text(c, compRawDetail).FontSize(12.5).TextColor(p.Text).FillWidth().MinWidth(0)
+							}
+							if compEvidence != "" {
+								ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+									ui.Text(c, tx.SchedGoalEventEvidenceLabel()).FontSize(11).FontWeight(600).
+										TextColor(tones.Tertiary).SingleLine()
+									ui.Text(c, compEvidence).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+								})
+							}
 						})
-					}
-				})
-			}
+					})
+				}
+			})
 		}
 	})
 }
 
 func (a *app) triggerAgentGoalPause(sessionID string, sv *agentSessionView) {
+	var prev *agentsvc.GoalState
 	if sv != nil && sv.goal != nil {
+		prev = sv.goal.Clone()
 		cp := sv.goal.Clone()
 		cp.Status = "paused"
 		sv.goal = cp
@@ -477,12 +452,23 @@ func (a *app) triggerAgentGoalPause(sessionID string, sv *agentSessionView) {
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
-		a.agentGoalPause(sessionID, "user_paused", nil)
+		a.agentGoalPause(sessionID, "user_paused", func(_ AgentGoalActionResult, err error) {
+			if err != nil {
+				if sv != nil {
+					sv.goal = prev
+					sv.contentSeq++
+					a.invalidateAllWindows()
+				}
+				a.queueToast("error", err.Error(), "")
+			}
+		})
 	}
 }
 
 func (a *app) triggerAgentGoalResume(blockID, sessionID string, sv *agentSessionView) {
+	var prev *agentsvc.GoalState
 	if sv != nil && sv.goal != nil {
+		prev = sv.goal.Clone()
 		cp := sv.goal.Clone()
 		cp.Status = "active"
 		sv.goal = cp
@@ -490,7 +476,16 @@ func (a *app) triggerAgentGoalResume(blockID, sessionID string, sv *agentSession
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
-		a.agentGoalResume(sessionID, 0, 0, 0, true, nil)
+		a.agentGoalResume(sessionID, 0, 0, 0, true, func(_ AgentGoalActionResult, err error) {
+			if err != nil {
+				if sv != nil {
+					sv.goal = prev
+					sv.contentSeq++
+					a.invalidateAllWindows()
+				}
+				a.queueToast("error", err.Error(), "")
+			}
+		})
 		return
 	}
 	if blockID != "" {
@@ -499,13 +494,24 @@ func (a *app) triggerAgentGoalResume(blockID, sessionID string, sv *agentSession
 }
 
 func (a *app) triggerAgentGoalClear(blockID, sessionID string, sv *agentSessionView) {
+	var prev *agentsvc.GoalState
 	if sv != nil {
+		prev = sv.goal.Clone()
 		sv.goal = nil
 		sv.contentSeq++
 		a.invalidateAllWindows()
 	}
 	if a.hasAttachedServerForSession(sessionID) {
-		a.agentGoalClear(sessionID, nil)
+		a.agentGoalClear(sessionID, func(_ AgentGoalActionResult, err error) {
+			if err != nil {
+				if sv != nil {
+					sv.goal = prev
+					sv.contentSeq++
+					a.invalidateAllWindows()
+				}
+				a.queueToast("error", err.Error(), "")
+			}
+		})
 		return
 	}
 	if blockID != "" {

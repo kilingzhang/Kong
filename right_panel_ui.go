@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -37,17 +38,19 @@ const (
 )
 
 type rightPanelSurface struct {
-	ID           string
-	Kind         string
-	Title        string
-	SubBlockID   string
-	FilePath     string
-	RelPath      string
-	PRNumber     int
-	BrowserURL   string
-	BrowserDraft string
-	BrowserErr   string
-	BrowserView  *mygo.WebView
+	ID                string
+	Kind              string
+	Title             string
+	SubBlockID        string
+	FilePath          string
+	RelPath           string
+	PRNumber          int
+	BrowserURL        string
+	BrowserDraft      string
+	BrowserErr        string
+	BrowserView       *mygo.WebView
+	BrowserRefreshing bool
+	ExtensionPreview  *extensionArtifactPreview
 }
 
 type simDeviceItem struct {
@@ -60,6 +63,7 @@ type simDeviceItem struct {
 type rightPanelPane struct {
 	surfaces        []*rightPanelSurface
 	activeSurfaceID string
+	revealSurfaceID string
 	addMenuOpen     bool
 	browserMenuOpen bool
 	highlightIdx    int
@@ -103,10 +107,19 @@ func (a *app) destroyRightPanelSurfaceResources(rpBlockID string, s *rightPanelS
 	if a == nil || s == nil {
 		return
 	}
+	if s.Kind == rpKindRemoteDesktop {
+		st := a.remoteDesktopState()
+		if st.open && st.embeddedRPBlockID == rpBlockID && st.embeddedSurfaceID == s.ID {
+			st.embeddedRPBlockID = ""
+			st.embeddedSurfaceID = ""
+			a.closeRemoteDesktop(true)
+		}
+	}
 	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
 		s.BrowserView.Destroy()
 	}
 	s.BrowserView = nil
+	s.ExtensionPreview = nil
 	if s.SubBlockID != "" {
 		delete(a.rpSubBlockParents, s.SubBlockID)
 		if wl := a.layout; wl != nil {
@@ -156,6 +169,120 @@ func (a *app) registerRightPanelSubBlock(rpBlockID string, kind string, ownerCha
 	}
 	a.rpSubBlockParents[subBlk.ID] = rpBlockID
 	return subBlk
+}
+
+func (a *app) activeRightPanelSideChatBlock(rpBlk *UIBlock) *UIBlock {
+	if a == nil || rpBlk == nil || rpBlk.Kind != blockKindRightPanel || a.layout == nil {
+		return nil
+	}
+	rp := a.rightPanels[rpBlk.ID]
+	if rp == nil || rp.activeSurfaceID == "" {
+		return nil
+	}
+	for _, s := range rp.surfaces {
+		if s.ID == rp.activeSurfaceID && s.Kind == rpKindSideChat && s.SubBlockID != "" {
+			if sub := a.layout.Blocks[s.SubBlockID]; sub != nil && sub.Kind == blockKindAgentChat {
+				return sub
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+func (a *app) rightPanelHasSideChat(rpBlockID string) bool {
+	if a == nil || rpBlockID == "" {
+		return false
+	}
+	rp := a.rightPanels[rpBlockID]
+	if rp == nil {
+		return false
+	}
+	for _, s := range rp.surfaces {
+		if s.Kind == rpKindSideChat {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) findRightPanelSideChat(sideChatID string) (*WorkspaceWindow, *UIBlock, *rightPanelPane, *rightPanelSurface, *UIBlock) {
+	if a == nil || sideChatID == "" || a.layout == nil {
+		return nil, nil, nil, nil, nil
+	}
+	wl := a.layout
+	for _, win := range wl.Windows {
+		for _, id := range leafBlockIDsInWindow(win) {
+			rpBlk := wl.Blocks[id]
+			if rpBlk == nil || rpBlk.Kind != blockKindRightPanel {
+				continue
+			}
+			rp := a.rightPanels[rpBlk.ID]
+			if rp == nil {
+				continue
+			}
+			for _, s := range rp.surfaces {
+				if s.Kind != rpKindSideChat || s.SubBlockID == "" {
+					continue
+				}
+				if sub := wl.Blocks[s.SubBlockID]; sub != nil && sub.SessionID == sideChatID {
+					return win, rpBlk, rp, s, sub
+				}
+			}
+		}
+	}
+	return nil, nil, nil, nil, nil
+}
+
+func (a *app) pruneStaleRightPanelSideChats() {
+	if a == nil || a.layout == nil || len(a.rightPanels) == 0 {
+		return
+	}
+	wl := a.layout
+	for _, win := range wl.Windows {
+		for _, id := range leafBlockIDsInWindow(win) {
+			rpBlk := wl.Blocks[id]
+			if rpBlk == nil || rpBlk.Kind != blockKindRightPanel {
+				continue
+			}
+			rp := a.rightPanels[rpBlk.ID]
+			if rp == nil || len(rp.surfaces) == 0 {
+				continue
+			}
+			var stale []string
+			for _, s := range rp.surfaces {
+				if s.Kind != rpKindSideChat || s.SubBlockID == "" {
+					continue
+				}
+				sub := wl.Blocks[s.SubBlockID]
+				if sub == nil || sub.SessionID == "" {
+					continue
+				}
+				sess, ok := a.agentFindSession(sub.SessionID)
+				if !ok || sess.ArchivedAt != nil {
+					stale = append(stale, s.ID)
+				}
+			}
+			if len(stale) == 0 {
+				continue
+			}
+			for _, surfID := range stale {
+				a.closeRightPanelSurface(rpBlk.ID, rp, surfID)
+			}
+			if len(rp.surfaces) == 0 {
+				owner := a.owningChatBlockInWindow(win, rpBlk)
+				prevWin := wl.ActiveWindowID
+				wl.ActiveWindowID = win.ID
+				wl.closeBlockWithReplacement(rpBlk.ID, true)
+				if prevWin != win.ID {
+					wl.ActiveWindowID = prevWin
+				}
+				if owner != nil && wl.Blocks[owner.ID] != nil {
+					win.FocusedBlockID = owner.ID
+				}
+			}
+		}
+	}
 }
 
 func (a *app) findOwnedRightPanelBlock(win *WorkspaceWindow, chatBlk *UIBlock) *UIBlock {
@@ -250,7 +377,9 @@ func (a *app) ensureWorkspaceRightPanelOpen(blockID string) string {
 	if anchorBlk == nil {
 		return ""
 	}
+	a.enterPhoneThreadView()
 	if existing := a.findOwnedRightPanelBlock(win, anchorBlk); existing != nil {
+		wl.ActiveWindowID = win.ID
 		for _, l := range win.Layers {
 			if l == nil {
 				continue
@@ -278,6 +407,7 @@ func (a *app) ensureWorkspaceRightPanelOpen(blockID string) string {
 	}
 
 	// Place right panel at the right of the window's chat split.
+	wl.ActiveWindowID = win.ID
 	newID := wl.splitBlockSideWithPercent(anchorBlk.ID, "right", blockKindRightPanel, goldenSplitPct)
 	if newID == "" {
 		return ""
@@ -312,6 +442,10 @@ func (a *app) resolveRightPanelOwnerChat(wl *workspaceLayout, rpBlk *UIBlock) *U
 }
 
 func (a *app) openRightPanelSurface(anchorBlockID string, kind string, arg string) string {
+	return a.openRightPanelSurfaceWithPreview(anchorBlockID, kind, arg, nil)
+}
+
+func (a *app) openRightPanelSurfaceWithPreview(anchorBlockID string, kind string, arg string, preview *extensionArtifactPreview) string {
 	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
 	if rpID == "" {
 		return ""
@@ -326,10 +460,33 @@ func (a *app) openRightPanelSurface(anchorBlockID string, kind string, arg strin
 	tx := a.msg()
 
 	if kind == rpKindRemoteDesktop {
-		if ownerChat != nil {
-			a.openRemoteDesktopForBlock(ownerChat)
+		if hostID := strings.TrimSpace(arg); hostID != "" {
+			for _, rec := range a.enabledRemoteHosts() {
+				if rec.ID == hostID || rec.HostID == hostID {
+					return a.openRemoteDesktopHostEmbedded(rec, anchorBlockID)
+				}
+			}
 		}
-		return ""
+		if ownerChat != nil {
+			if rec, ok := a.sessionRemoteDesktopHost(ownerChat); ok {
+				return a.openRemoteDesktopHostEmbedded(rec, anchorBlockID)
+			}
+		}
+		hosts := a.enabledRemoteHosts()
+		switch len(hosts) {
+		case 0:
+			a.openSettingsCategory("devices")
+			return ""
+		case 1:
+			return a.openRemoteDesktopHostEmbedded(hosts[0], anchorBlockID)
+		default:
+			st := a.remoteDesktopState()
+			st.openInSettings = false
+			st.pickerTargetBlockID = anchorBlockID
+			st.pickerOpen = true
+			a.invalidateAllWindows()
+			return ""
+		}
 	}
 
 	if kind == rpKindFile {
@@ -346,10 +503,25 @@ func (a *app) openRightPanelSurface(anchorBlockID string, kind string, arg strin
 
 	// Singleton surfaces reuse an existing tab unless kind allows multiple (terminal, browser, side-chat, file).
 	switch kind {
+	case rpKindBrowser:
+		for _, existing := range rp.surfaces {
+			if existing.Kind != rpKindBrowser || !existing.ExtensionPreview.sameArtifact(preview) {
+				continue
+			}
+			rp.activeSurfaceID = existing.ID
+			rp.revealSurfaceID = existing.ID
+			if !existing.BrowserRefreshing {
+				existing.ExtensionPreview = preview
+				a.navigateRightPanelBrowser(existing, arg)
+			}
+			a.invalidateAllWindows()
+			return existing.ID
+		}
 	case rpKindFiles, rpKindDiff, rpKindPRs, rpKindDevice, rpKindWire:
 		for _, existing := range rp.surfaces {
 			if existing.Kind == kind {
 				rp.activeSurfaceID = existing.ID
+				rp.revealSurfaceID = existing.ID
 				if kind == rpKindDiff && existing.SubBlockID != "" {
 					if subBlk := wl.Blocks[existing.SubBlockID]; subBlk != nil {
 						if strings.TrimSpace(arg) != "" {
@@ -382,6 +554,7 @@ func (a *app) openRightPanelSurface(anchorBlockID string, kind string, arg strin
 		for _, existing := range rp.surfaces {
 			if existing.Kind == rpKindPR && (wantNum == 0 || existing.PRNumber == wantNum) {
 				rp.activeSurfaceID = existing.ID
+				rp.revealSurfaceID = existing.ID
 				a.invalidateAllWindows()
 				return existing.ID
 			}
@@ -392,6 +565,9 @@ func (a *app) openRightPanelSurface(anchorBlockID string, kind string, arg strin
 				if existing.Kind == rpKindSideChat && existing.SubBlockID != "" {
 					if subBlk := wl.Blocks[existing.SubBlockID]; subBlk != nil && subBlk.SessionID == arg {
 						rp.activeSurfaceID = existing.ID
+						rp.revealSurfaceID = existing.ID
+						a.agent.ensurePaneView(subBlk.ID).composerHandle.Focus()
+						a.recordWorkspaceNav()
 						a.invalidateAllWindows()
 						return existing.ID
 					}
@@ -410,9 +586,16 @@ func (a *app) openRightPanelSurface(anchorBlockID string, kind string, arg strin
 	switch kind {
 	case rpKindBrowser:
 		surf.Title = tx.RpSurfaceBrowser()
+		surf.ExtensionPreview = preview
+		if preview != nil {
+			surf.RelPath = "ext:" + preview.card.PluginID
+		}
 		initURL := strings.TrimSpace(arg)
 		surf.BrowserURL = initURL
 		surf.BrowserDraft = initURL
+		if initURL != "" {
+			a.navigateRightPanelBrowser(surf, initURL)
+		}
 	case rpKindTerminal:
 		surf.Title = tx.RpSurfaceTerminal()
 		subBlk := a.registerRightPanelSubBlock(rpID, blockKindTerminal, ownerChat)
@@ -501,7 +684,11 @@ func (a *app) openRightPanelSurface(anchorBlockID string, kind string, arg strin
 
 	rp.surfaces = append(rp.surfaces, surf)
 	rp.activeSurfaceID = surf.ID
-	rp.tabScroll.X = 1e6
+	rp.revealSurfaceID = surf.ID
+	if kind == rpKindSideChat && surf.SubBlockID != "" {
+		a.agent.ensurePaneView(surf.SubBlockID).composerHandle.Focus()
+		a.recordWorkspaceNav()
+	}
 	a.invalidateAllWindows()
 	return surf.ID
 }
@@ -526,6 +713,7 @@ func (a *app) openFileInRightPanel(rpID string, projectRoot string, target fileP
 	for _, existing := range rp.surfaces {
 		if existing.Kind == rpKindFile && existing.FilePath == cleanPath && existing.SubBlockID != "" {
 			rp.activeSurfaceID = existing.ID
+			rp.revealSurfaceID = existing.ID
 			fp := a.ensureFilePreviewPane(existing.SubBlockID)
 			a.openPreviewTargetFromPane(existing.SubBlockID, fp, target, projectRoot)
 			a.invalidateAllWindows()
@@ -552,7 +740,7 @@ func (a *app) openFileInRightPanel(rpID string, projectRoot string, target fileP
 	}
 	rp.surfaces = append(rp.surfaces, surf)
 	rp.activeSurfaceID = surf.ID
-	rp.tabScroll.X = 1e6
+	rp.revealSurfaceID = surf.ID
 	a.invalidateAllWindows()
 	return true
 }
@@ -585,6 +773,8 @@ func (a *app) createSideChatIntoSubBlock(ownerChat *UIBlock, subBlk *UIBlock, su
 		if strings.TrimSpace(sess.Title) != "" {
 			surf.Title = strings.TrimSpace(sess.Title)
 		}
+		a.agent.ensurePaneView(subBlk.ID).composerHandle.Focus()
+		a.recordWorkspaceNav()
 		a.syncAgentAttachments()
 		a.invalidateAllWindows()
 	}
@@ -812,7 +1002,7 @@ func (a *app) ensureRightPanelPRs(rpID string, rp *rightPanelPane, serverID, roo
 }
 
 func (a *app) refreshRightPanelSimulators(rpID string, rp *rightPanelPane, force bool) {
-	if rp == nil || (!force && (rp.simLoaded || rp.simLoading)) {
+	if runtime.GOOS != "darwin" || rp == nil || (!force && (rp.simLoaded || rp.simLoading)) {
 		return
 	}
 	rp.simLoading = true
@@ -1011,11 +1201,7 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 			icon:           wsRemoteDesktopIcon,
 			available:      rdAvail,
 			disabledReason: tx.RpDisabledNoRemoteHosts(),
-			run: func() {
-				if ownerChat != nil {
-					a.openRemoteDesktopForBlock(ownerChat)
-				}
-			},
+			run:            func() { a.openRightPanelSurface(anchorID, rpKindRemoteDesktop, "") },
 		},
 		{
 			kind:           rpKindSideChat,
@@ -1052,7 +1238,7 @@ func renderRightPanelKbdBadge(c *ui.Context, surf agentSurfaceSpec, tones agentT
 	})
 }
 
-func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, contentPaneW float32) {
+func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, blk *UIBlock, fadeContent bool, contentPaneW float32, reserveTitleBarRight bool) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
 	surf := a.agentSurfaces(t, p)
@@ -1181,8 +1367,14 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		if showBackBtn {
 			barPadL = 4
 		}
+		barPadR := float32(7)
+		if reserveTitleBarRight && a.isDesktopPlatform() {
+			if barR := float32(c.TitleBar().Right); barR > 0 {
+				barPadR = max(barPadR, barR+8)
+			}
+		}
 		topBar := ui.Row(c.Key("rp-topbar-"+blk.ID)).FillWidth().Height(hdrHeight).Shrink(0).
-			Padding(0, 7, 0, barPadL).Gap(4).AlignItems(ui.Center)
+			Padding(0, barPadR, 0, barPadL).Gap(4).AlignItems(ui.Center)
 		if a.isDesktopPlatform() {
 			topBar.DragWindow()
 		}
@@ -1195,120 +1387,206 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			tabSelH := float32(24)
 			tabCloseSz := float32(16)
 			if touch {
-				tabH = 34
-				tabSelH = 32
-				tabCloseSz = 26
+				tabH = 38
+				tabSelH = 36
+				tabCloseSz = 30
 			}
-			ui.Row(c.Key("rp-tabbar-left-" + blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("rp-tabbar-left-" + blk.ID)).FillHeight().Grow(1).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 				if len(rp.surfaces) > 0 {
-					ui.ScrollHorizontal(c.Key("rp-tabs-scroll-" + blk.ID)).Shrink(1).MinWidth(0).TrackScroll(&rp.tabScroll).ScrollbarAxes(false, false).Children(func() {
-						ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-							for i, s := range rp.surfaces {
-								surfItem := s
-								idx := i
-								isActive := surfItem.ID == rp.activeSurfaceID
-								tabTitle := surfItem.Title
-								if surfItem.Kind == rpKindSideChat && surfItem.SubBlockID != "" {
-									if subBlk := wl.Blocks[surfItem.SubBlockID]; subBlk != nil && subBlk.SessionID != "" {
-										if sess, ok := a.agentFindSession(subBlk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
-											tabTitle = strings.TrimSpace(sess.Title)
-										}
+					tabsScroll := ui.ScrollHorizontal(c.Key("rp-tabs-scroll-" + blk.ID)).
+						FillHeight().Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).
+						TrackScroll(&rp.tabScroll).
+						ScrollbarAxes(true, false).
+						ScrollbarStyle(ui.ScrollbarStyle{TrackWidth: 4, ThumbWidth: 2, MinLength: 20})
+					applyHorizontalScrollFadeMask(tabsScroll, &rp.tabScroll)
+					tabScrollSvcs := c.Services()
+					tabsScroll.HandleInput(func(ev ui.InputEvent) bool {
+						if ev.Kind != ui.InputScroll || ev.Mods&ui.Shift != 0 || rp.tabScroll.MaxX <= 0.5 {
+							return false
+						}
+						ax, ay := absF(ev.DX), absF(ev.DY)
+						if ay > ax && ev.DY != 0 {
+							next := rp.tabScroll.X + ev.DY
+							if next < 0 {
+								next = 0
+							} else if next > rp.tabScroll.MaxX {
+								next = rp.tabScroll.MaxX
+							}
+							if next != rp.tabScroll.X {
+								rp.tabScroll.X = next
+								tabScrollSvcs.Invalidate()
+								return true
+							}
+						}
+						return false
+					})
+					tabsScroll.Children(func() {
+						for i, s := range rp.surfaces {
+							surfItem := s
+							idx := i
+							isActive := surfItem.ID == rp.activeSurfaceID
+							tabTitle := surfItem.Title
+							if surfItem.Kind == rpKindSideChat && surfItem.SubBlockID != "" {
+								if subBlk := wl.Blocks[surfItem.SubBlockID]; subBlk != nil && subBlk.SessionID != "" {
+									if sess, ok := a.agentFindSession(subBlk.SessionID); ok && strings.TrimSpace(sess.Title) != "" {
+										tabTitle = strings.TrimSpace(sess.Title)
 									}
-								} else if surfItem.Kind == rpKindWire {
-									tabTitle = tx.RpSurfaceWireInspector()
 								}
-								tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(tabH).Padding(0, 6, 0, 10).Radius(8).Gap(5).
-									AlignItems(ui.Center).Shrink(0)
-								if isActive {
-									tabRow.Background(surf.RowSelected)
-								} else if tabRow.Hovered() {
-									tabRow.Background(p.Hover)
+							} else if surfItem.Kind == rpKindWire {
+								tabTitle = tx.RpSurfaceWireInspector()
+							} else if surfItem.Kind == rpKindRemoteDesktop {
+								if st := a.remoteDesktopState(); st.open && st.embeddedRPBlockID == blk.ID && st.embeddedSurfaceID == surfItem.ID && strings.TrimSpace(st.label) != "" {
+									tabTitle = strings.TrimSpace(st.label)
+								} else if strings.TrimSpace(tabTitle) == "" {
+									tabTitle = tx.RpSurfaceRemoteDesktop()
 								}
-								tabIcon := rightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
-								tabFg := tones.Secondary
-								if isActive {
-									tabFg = p.Text
+							}
+							tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(tabH).Padding(0, 6, 0, 10).Radius(8).Gap(5).
+								AlignItems(ui.Center).Shrink(0)
+							if rp.revealSurfaceID == surfItem.ID {
+								tabRow.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollNearest})
+								rp.revealSurfaceID = ""
+							}
+							if isActive {
+								tabRow.Background(surf.RowSelected)
+							} else if tabRow.Hovered() {
+								tabRow.Background(p.Hover)
+							}
+							tabIcon := rightPanelSurfaceIcon(surfItem.Kind, surfItem.FilePath)
+							tabFg := tones.Secondary
+							if isActive {
+								tabFg = p.Text
+							}
+							disableTabMotion := a.agentMotionDisabled(c)
+							tabRow.Children(func() {
+								selBtn := ui.ButtonBase(c.Key("rp-tab-sel-"+surfItem.ID)).Height(tabSelH).Gap(5).
+									AlignItems(ui.Center).Label(tabTitle).AccessSelected(isActive)
+								if selBtn.Pressed() && !isActive {
+									tabRow.Background(p.Pressed)
 								}
-								tabRow.Children(func() {
-									selBtn := ui.ButtonBase(c.Key("rp-tab-sel-"+surfItem.ID)).Height(tabSelH).Gap(5).
-										AlignItems(ui.Center).Label(tabTitle).AccessSelected(isActive)
-									selBtn.Children(func() {
-										tabIcon.standardView(c, tabFg).Shrink(0)
-										tabMaxW := float32(140)
-										if touch && contentPaneW > 0 && contentPaneW < 420 {
-											tabMaxW = 104
-										}
-										ui.Text(c, tabTitle).FontSize(12.5).FontWeight(func() int {
-											if isActive {
-												return 600
-											}
-											return 500
-										}()).TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
-									})
-									selBtn.OnClick(func() {
-										rp.activeSurfaceID = surfItem.ID
-										if win != nil {
-											win.FocusedBlockID = blk.ID
-										}
-										if surfItem.Kind == rpKindWire && surfItem.SubBlockID != "" {
-											if subBlk := wl.Blocks[surfItem.SubBlockID]; subBlk != nil {
-												sessID := firstNonEmptyString(subBlk.OwnerSessionID, subBlk.SessionID)
-												if sessID != "" {
-													a.fetchCodexWireTrace(sessID, false)
-												}
-											}
-										}
-										c.Services().Invalidate()
-									})
-
-									closeBtn := ui.ButtonBase(c.Key("rp-tab-close-"+surfItem.ID)).Size(tabCloseSz, tabCloseSz).Radius(5).Center().Shrink(0).
-										Label(tx.RpTabClose() + " " + tabTitle).Tooltip(tx.RpTabClose())
-									if closeBtn.Pressed() {
-										closeBtn.Background(p.Pressed)
-									} else if closeBtn.Hovered() {
-										closeBtn.Background(p.Hover)
+								applyTouchPressScale(c, tabRow, 0.96, disableTabMotion)
+								selBtn.Children(func() {
+									tabIcon.standardView(c, tabFg).Shrink(0)
+									tabMaxW := float32(140)
+									if touch && contentPaneW > 0 && contentPaneW < 420 {
+										tabMaxW = 104
 									}
-									showCloseGlyph := isActive || tabRow.Hovered() || closeBtn.Hovered() || touch
-									closeTone := tones.Tertiary
-									if !showCloseGlyph {
-										closeTone = closeTone.Alpha(0.35)
-									}
-									closeBtn.Children(func() {
-										closeIcon.standardView(c, closeTone)
-									})
-									closeBtn.OnClick(func() {
-										a.closeRightPanelSurface(blk.ID, rp, surfItem.ID)
-									})
+									ui.Text(c, tabTitle).FontSize(12.5).FontWeight(func() int {
+										if isActive {
+											return 600
+										}
+										return 500
+									}()).TextColor(tabFg).SingleLine().MaxWidth(tabMaxW).Ellipsis("…")
 								})
-								tabRow.ContextMenu(func(menu *ui.Menu) {
-									if surfItem.Kind == rpKindFile && surfItem.FilePath != "" {
-										if menu.Item(tx.RpTabCopyPath()).Chosen() {
-											c.Services().WriteClipboard(surfItem.FilePath)
-										}
-										menu.Separator()
+								selBtn.OnClick(func() {
+									a.touchHapticSelection(c)
+									prevActive := rp.activeSurfaceID
+									rp.activeSurfaceID = surfItem.ID
+									rp.revealSurfaceID = surfItem.ID
+									if win != nil {
+										win.FocusedBlockID = blk.ID
 									}
-									if menu.Item(tx.RpTabClose()).Chosen() {
-										a.closeRightPanelSurface(blk.ID, rp, surfItem.ID)
-									}
-									if len(rp.surfaces) > 1 {
-										if menu.Item(tx.RpTabCloseOthers()).Chosen() {
-											a.closeOtherRightPanelSurfaces(blk.ID, rp, surfItem.ID)
-										}
-									}
-									if idx+1 < len(rp.surfaces) {
-										if menu.Item(tx.RpTabCloseToRight()).Chosen() {
-											a.closeRightOfRightPanelSurface(blk.ID, rp, surfItem.ID)
+									if prevActive != surfItem.ID {
+										st := a.remoteDesktopState()
+										if st.open && st.embeddedRPBlockID == blk.ID && st.embeddedSurfaceID == prevActive {
+											if st.leaseID != "" && len(st.modifiers) > 0 {
+												releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.modifiers, st.target.DisplayID)
+											}
+											a.syncRemoteDesktopNativeInteraction()
 										}
 									}
-									if len(rp.surfaces) > 1 {
-										menu.Separator()
-										if menu.Item(tx.RpTabCloseAll()).Chosen() {
-											a.closeAllRightPanelSurfaces(blk.ID, rp)
+									if surfItem.Kind == rpKindSideChat && surfItem.SubBlockID != "" {
+										a.agent.ensurePaneView(surfItem.SubBlockID).composerHandle.Focus()
+									} else if surfItem.Kind == rpKindWire && surfItem.SubBlockID != "" {
+										if subBlk := wl.Blocks[surfItem.SubBlockID]; subBlk != nil {
+											sessID := firstNonEmptyString(subBlk.OwnerSessionID, subBlk.SessionID)
+											if sessID != "" {
+												a.fetchCodexWireTrace(sessID, false)
+											}
 										}
+									} else if surfItem.Kind == rpKindRemoteDesktop {
+										a.syncRemoteDesktopNativeInteraction()
 									}
+									a.recordWorkspaceNav()
+									c.Services().Invalidate()
+								})
+
+								closeBtn := ui.ButtonBase(c.Key("rp-tab-close-"+surfItem.ID)).Size(tabCloseSz, tabCloseSz).Radius(6).Center().Shrink(0).
+									Label(tx.RpTabClose() + " " + tabTitle).Tooltip(tx.RpTabClose())
+								if closeBtn.Pressed() {
+									closeBtn.Background(p.Pressed)
+								} else if touchHover(c, closeBtn) {
+									closeBtn.Background(p.Hover)
+								}
+								applyTouchPressScale(c, closeBtn, 0.90, disableTabMotion)
+								showCloseGlyph := isActive || touchHover(c, tabRow) || touchHover(c, closeBtn) || touch
+								closeTone := tones.Tertiary
+								if !showCloseGlyph {
+									closeTone = closeTone.Alpha(0.35)
+								}
+								closeBtn.Children(func() {
+									closeIcon.standardView(c, closeTone)
+								})
+								closeBtn.OnClick(func() {
+									a.touchHapticLight(c)
+									a.closeRightPanelSurface(blk.ID, rp, surfItem.ID)
+								})
+							})
+							var tabItems []phoneActionSheetItem
+							if surfItem.Kind == rpKindRemoteDesktop {
+								if st := a.remoteDesktopState(); st.open && st.embeddedRPBlockID == blk.ID && st.embeddedSurfaceID == surfItem.ID {
+									tabItems = append(tabItems,
+										phoneActionSheetItem{
+											label: tx.RemoteDesktopPopOutWindow(),
+											run:   func() { a.popOutRemoteDesktopToWindow() },
+										},
+										phoneActionSheetItem{separator: true},
+									)
+								}
+							}
+							if surfItem.Kind == rpKindFile && surfItem.FilePath != "" {
+								filePath := surfItem.FilePath
+								copyIc := copyIcon
+								tabItems = append(tabItems,
+									phoneActionSheetItem{
+										label: tx.RpTabCopyPath(),
+										icon:  &copyIc,
+										run:   func() { c.Services().WriteClipboard(filePath) },
+									},
+									phoneActionSheetItem{separator: true},
+								)
+							}
+							surfID := surfItem.ID
+							closeIc := closeIcon
+							tabItems = append(tabItems, phoneActionSheetItem{
+								label: tx.RpTabClose(),
+								icon:  &closeIc,
+								run:   func() { a.closeRightPanelSurface(blk.ID, rp, surfID) },
+							})
+							if len(rp.surfaces) > 1 {
+								tabItems = append(tabItems, phoneActionSheetItem{
+									label: tx.RpTabCloseOthers(),
+									run:   func() { a.closeOtherRightPanelSurfaces(blk.ID, rp, surfID) },
 								})
 							}
-						})
+							if idx+1 < len(rp.surfaces) {
+								tabItems = append(tabItems, phoneActionSheetItem{
+									label: tx.RpTabCloseToRight(),
+									run:   func() { a.closeRightOfRightPanelSurface(blk.ID, rp, surfID) },
+								})
+							}
+							if len(rp.surfaces) > 1 {
+								tabItems = append(tabItems,
+									phoneActionSheetItem{separator: true},
+									phoneActionSheetItem{
+										label:       tx.RpTabCloseAll(),
+										destructive: true,
+										run:         func() { a.closeAllRightPanelSurfaces(blk.ID, rp) },
+									},
+								)
+							}
+							a.attachAdaptiveContextMenu(c, p, tabRow, "rp-tab-actions-"+blk.ID+"-"+surfItem.ID, tabTitle, tabItems)
+						}
 					})
 				}
 
@@ -1409,29 +1687,36 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			hdrBtnSize := a.touchControlSize(c, 24)
 			if touch && (a.viewport.SlideOverInspector || (contentPaneW > 0 && contentPaneW < 460)) {
 				rightGap = 2
-				hdrBtnSize = 34
+				hdrBtnSize = 38
 			}
+			disableMotion := a.agentMotionDisabled(c)
 			ui.Row(c.Key("rp-topbar-right-" + blk.ID)).Shrink(0).Gap(rightGap).AlignItems(ui.Center).Children(func() {
 				renderHdrBtn := func(key string, icon iconRef, label string, active bool, run func()) {
-					btn := ui.ButtonBase(c.Key(key)).Size(hdrBtnSize, hdrBtnSize).Radius(6).Center().Shrink(0).
+					btn := ui.ButtonBase(c.Key(key)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
 						Label(label).Tooltip(label)
 					if active {
 						btn.Background(p.AccentContainer)
 					} else if btn.Pressed() {
 						btn.Background(p.Pressed)
-					} else if btn.Hovered() {
+					} else if touchHover(c, btn) {
 						btn.Background(p.Hover)
 					}
+					applyTouchPressScale(c, btn, 0.92, disableMotion)
 					fg := headerActionTone
 					if active {
 						fg = p.Accent
-					} else if btn.Hovered() || btn.Pressed() {
+					} else if touchHover(c, btn) || btn.Pressed() {
 						fg = p.Text
 					}
 					btn.Children(func() {
 						icon.actionView(c, fg)
 					})
-					btn.OnClick(run)
+					btn.OnClick(func() {
+						a.touchHapticSelection(c)
+						if run != nil {
+							run()
+						}
+					})
 				}
 
 				if !a.phoneWorkspace {
@@ -1472,69 +1757,77 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			launchRowH := float32(32)
 			launchGap := float32(2)
 			if touch {
-				launchRowH = 46
-				launchGap = 6
+				launchRowH = 48
+				launchGap = 7
 			}
-			ui.Column(c.Key("rp-empty-launcher-"+blk.ID)).Grow(1).FillWidth().MinHeight(0).
-				Padding(0, 24, hdrHeight, 24).Center().Children(func() {
-				ui.Column(c).Width(min(float32(312), max(float32(220), contentPaneW-48))).Gap(launchGap).Children(func() {
-					ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Center().Children(func() {
-						ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
-					})
-
-					availRank := 0
-					for _, opt := range options {
-						item := opt
-						myRank := -1
-						if item.available {
-							myRank = availRank
-							availRank++
-						}
-						isHighlighted := item.available && rp.highlightIdx == myRank
-						ui.Row(c.Key("rp-launch-wrap-" + blk.ID + "-" + item.kind)).FillWidth().AlignItems(ui.Center).Children(func() {
-							btn := ui.ButtonBase(c.Key("rp-launch-"+blk.ID+"-"+item.kind)).
-								Grow(1).MinWidth(0).Height(launchRowH).Padding(0, 12).Radius(10).Gap(10).AlignItems(ui.Center).
-								Label(item.label).Disabled(!item.available)
-							if touch && item.available {
-								btn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
-							}
-							if !item.available && item.disabledReason != "" {
-								btn.Tooltip(item.disabledReason)
-							} else if item.tooltip != "" {
-								btn.Tooltip(item.tooltip)
-							}
-							if item.available {
-								if btn.Pressed() {
-									btn.Background(p.Pressed)
-								} else if btn.Hovered() || isHighlighted {
-									btn.Background(surf.RowHover)
-								}
-							}
-							fg := p.Text
-							icTone := tones.Secondary
-							if !item.available {
-								fg = tones.Tertiary.Alpha(0.52)
-								icTone = tones.Tertiary.Alpha(0.45)
-							}
-							btn.Children(func() {
-								item.icon.standardView(c, icTone).Shrink(0)
-								ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-								if item.kind == rpKindBrowser && item.available {
-									ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
-										wsChevronDownIcon.standardView(c, tones.Tertiary)
-									})
-								}
-								if !touch {
-									renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
-								}
-							})
-							btn.OnClick(func() {
-								if item.available {
-									item.run()
-								}
-							})
+			launcherBotPad := hdrHeight
+			if touch && !a.viewport.KeyboardOpen && a.viewport.HWBottom > 0 {
+				launcherBotPad = max(launcherBotPad, a.viewport.HWBottom+16)
+			}
+			disableLauncherMotion := a.agentMotionDisabled(c)
+			ui.Scroll(c.Key("rp-empty-launcher-"+blk.ID)).Grow(1).FillWidth().MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(16, 20, launcherBotPad, 20).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Width(min(float32(336), max(float32(220), contentPaneW-40))).Gap(launchGap).Children(func() {
+						ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Center().Children(func() {
+							ui.Text(c, tx.RpOpenASurface()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 						})
-					}
+
+						availRank := 0
+						for _, opt := range options {
+							item := opt
+							myRank := -1
+							if item.available {
+								myRank = availRank
+								availRank++
+							}
+							isHighlighted := item.available && rp.highlightIdx == myRank
+							ui.Row(c.Key("rp-launch-wrap-" + blk.ID + "-" + item.kind)).FillWidth().AlignItems(ui.Center).Children(func() {
+								btn := ui.ButtonBase(c.Key("rp-launch-"+blk.ID+"-"+item.kind)).
+									Grow(1).MinWidth(0).Height(launchRowH).Padding(0, 14).Radius(12).Gap(10).AlignItems(ui.Center).
+									Label(item.label).Disabled(!item.available)
+								if touch && item.available {
+									btn.Background(p.SurfaceSubtle).Border(0.5, p.Border)
+								}
+								if !item.available && item.disabledReason != "" {
+									btn.Tooltip(item.disabledReason)
+								} else if item.tooltip != "" {
+									btn.Tooltip(item.tooltip)
+								}
+								if item.available {
+									if btn.Pressed() {
+										btn.Background(p.Pressed)
+									} else if touchHover(c, btn) || isHighlighted {
+										btn.Background(surf.RowHover)
+									}
+									applyTouchPressScale(c, btn, 0.97, disableLauncherMotion)
+								}
+								fg := p.Text
+								icTone := tones.Secondary
+								if !item.available {
+									fg = tones.Tertiary.Alpha(0.52)
+									icTone = tones.Tertiary.Alpha(0.45)
+								}
+								btn.Children(func() {
+									item.icon.standardView(c, icTone).Shrink(0)
+									ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+									if item.kind == rpKindBrowser && item.available {
+										ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
+											wsChevronDownIcon.standardView(c, tones.Tertiary)
+										})
+									}
+									if !touch {
+										renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
+									}
+								})
+								btn.OnClick(func() {
+									if item.available {
+										a.touchHapticSelection(c)
+										item.run()
+									}
+								})
+							})
+						}
+					})
 				})
 			})
 			return
@@ -1577,9 +1870,11 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 				a.renderRightPanelLinkedPRsSurface(c, t, p, tones, surf, tx, blk.ID, rp, ownerChat, sid, root)
 			case rpKindDevice:
 				a.renderRightPanelDeviceSurface(c, t, p, tones, surf, tx, blk.ID, rp)
+			case rpKindRemoteDesktop:
+				a.renderRightPanelRemoteDesktopSurface(c, p, tones, tx, blk.ID, rp, activeSurf, ownerChat, contentPaneW)
 			case rpKindSideChat:
 				if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
-					a.renderAgentChatBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
+					a.renderRightPanelSideChatSurface(c, t, p, tones, surf, tx, m, wl, subBlk, headerActionTone, fadeContent, contentPaneW)
 				}
 			case rpKindWire:
 				if subBlk := wl.Blocks[activeSurf.SubBlockID]; subBlk != nil {
@@ -1591,6 +1886,31 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 				}
 			}
 		})
+	})
+}
+
+func (a *app) renderRightPanelSideChatSurface(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
+	tx locales.Messages, m UIMetrics, wl *workspaceLayout, subBlk *UIBlock,
+	headerActionTone ui.Color, fadeContent bool, contentPaneW float32,
+) {
+	if subBlk == nil {
+		return
+	}
+	if subBlk.SessionID != "" {
+		if sess, ok := a.agentFindSession(subBlk.SessionID); ok && sess.IsSideChat() {
+			barH := a.touchControlSize(c, 32)
+			ui.Row(c.Key("rp-sidechat-bar-"+subBlk.ID)).FillWidth().Height(barH).Shrink(0).
+				Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
+				a.renderAgentSideChatHeader(c, p, tones, tx, wl, subBlk, sess, contentPaneW, headerActionTone, false, false)
+			})
+			if surf.HeaderHairline.A > 0 {
+				ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
+			}
+		}
+	}
+	ui.Column(c.Key("rp-sidechat-body-" + subBlk.ID)).Grow(1).FillWidth().MinWidth(0).MinHeight(0).Children(func() {
+		a.renderAgentChatBlock(c, t, p, m, subBlk, fadeContent, contentPaneW)
 	})
 }
 
@@ -1630,42 +1950,79 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 				return
 			}
 			s.BrowserView = wv
+			wv.Page().OnDidFailLoad(func(err *mygo.LoadError) {
+				if s.BrowserView == wv && err.URL == s.BrowserURL && err.Code != -999 {
+					s.BrowserErr = err.Description
+					a.invalidateAllWindows()
+				}
+			})
 		}
 		if lErr := s.BrowserView.Page().LoadURL(norm); lErr != nil {
 			s.BrowserErr = lErr.Error()
-		} else if u.Host != "" {
-			s.Title = u.Host
+			return
 		}
+	}
+	if s.ExtensionPreview != nil && strings.TrimSpace(s.ExtensionPreview.card.Title) != "" {
+		s.Title = s.ExtensionPreview.card.Title
 	} else if u.Host != "" {
 		s.Title = u.Host
 	}
+}
+
+func (a *app) reloadRightPanelBrowser(s *rightPanelSurface) {
+	if s.ExtensionPreview != nil {
+		a.loadExtensionArtifactPreview(s.ExtensionPreview, s)
+		return
+	}
+	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
+		s.BrowserErr = ""
+		s.BrowserView.Page().ReloadIgnoringCache()
+		return
+	}
+	a.navigateRightPanelBrowser(s, s.BrowserURL)
 }
 
 func (a *app) renderRightPanelBrowserSurface(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
 	tx locales.Messages, rpID string, s *rightPanelSurface, ownerChat *UIBlock,
 ) {
+	submitAddress := func() {
+		if s.BrowserURL != "" && normalizeRightPanelBrowserURL(s.BrowserDraft) == s.BrowserURL {
+			a.reloadRightPanelBrowser(s)
+		} else {
+			s.ExtensionPreview = nil
+			s.BrowserRefreshing = false
+			s.RelPath = ""
+			a.navigateRightPanelBrowser(s, s.BrowserDraft)
+		}
+		c.Services().Invalidate()
+	}
 	ui.Row(c.Key("rp-browser-bar-"+s.ID)).FillWidth().Height(36).Shrink(0).Padding(0, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 		inp := ui.TextInputBase(c.Key("rp-browser-url-"+s.ID), &s.BrowserDraft).
 			Placeholder(tx.RpBrowserURLPlaceholder()).PlaceholderColor(tones.Tertiary).
 			Grow(1).MinWidth(0).Height(26).Padding(0, 8).Radius(6).
 			FontSize(12).TextColor(p.Text).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
-		inp.OnSubmit(func() {
-			a.navigateRightPanelBrowser(s, s.BrowserDraft)
-			c.Services().Invalidate()
-		})
+		inp.OnSubmit(submitAddress)
 
 		goBtn := ui.ButtonBase(c.Key("rp-browser-go-"+s.ID)).Height(26).Padding(0, 10).Radius(6).Center().Shrink(0).
 			Label(tx.RpBrowserGo()).Background(p.AccentContainer)
 		goBtn.Children(func() {
 			ui.Text(c, tx.RpBrowserGo()).FontSize(11.5).FontWeight(600).TextColor(p.AccentOnContainer).SingleLine()
 		})
-		goBtn.OnClick(func() {
-			a.navigateRightPanelBrowser(s, s.BrowserDraft)
-			c.Services().Invalidate()
-		})
+		goBtn.OnClick(submitAddress)
 
 		if s.BrowserURL != "" {
+			reloadBtn := ui.ButtonBase(c.Key("rp-browser-reload-"+s.ID)).Size(26, 26).Radius(6).Center().Shrink(0).
+				Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(s.BrowserRefreshing)
+			if reloadBtn.Hovered() {
+				reloadBtn.Background(p.Hover)
+			}
+			reloadBtn.Children(func() { refreshIcon.actionView(c, tones.Secondary) })
+			reloadBtn.OnClick(func() {
+				a.reloadRightPanelBrowser(s)
+				c.Services().Invalidate()
+			})
+
 			extBtn := ui.ButtonBase(c.Key("rp-browser-ext-"+s.ID)).Size(26, 26).Radius(6).Center().Shrink(0).
 				Label(tx.RpBrowserOpenExternal()).Tooltip(tx.RpBrowserOpenExternal())
 			if extBtn.Hovered() {
@@ -1687,9 +2044,9 @@ func (a *app) renderRightPanelBrowserSurface(
 	}
 
 	if s.BrowserView != nil && !s.BrowserView.IsDestroyed() && s.BrowserURL != "" {
-		ui.Column(c.Key("rp-browser-wv-"+s.ID)).Grow(1).FillWidth().MinHeight(0).Padding(8).Gap(6).Children(func() {
+		ui.Column(c.Key("rp-browser-wv-" + s.ID)).Grow(1).FillWidth().MinHeight(0).Padding(8).Gap(6).Children(func() {
 			if s.BrowserErr != "" {
-				ui.Text(c, s.BrowserErr).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…")
+				ui.Text(c, s.BrowserErr).FontSize(11.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Selectable()
 			}
 			ui.WebView(c, s.BrowserView).Grow(1).MinHeight(0).Radius(8).Clip()
 		})
@@ -1704,7 +2061,7 @@ func (a *app) renderRightPanelBrowserSurface(
 			ui.Text(c, tx.RpBrowserEmptyTitle()).FontSize(12.5).TextColor(tones.Secondary).TextAlign(ui.Center)
 		}
 		if s.BrowserErr != "" {
-			ui.Text(c, s.BrowserErr).FontSize(11.5).TextColor(p.Danger).TextAlign(ui.Center)
+			ui.Text(c, s.BrowserErr).FontSize(11.5).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
 		}
 		servers := a.cachedLocalDevServers(ownerChat)
 		if len(servers) > 0 {
@@ -1912,31 +2269,40 @@ func (a *app) renderRightPanelDeviceSurface(
 	c *ui.Context, _ *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
 	tx locales.Messages, rpID string, rp *rightPanelPane,
 ) {
-	a.refreshRightPanelSimulators(rpID, rp, false)
+	showSimulators := runtime.GOOS == "darwin"
+	if showSimulators {
+		a.refreshRightPanelSimulators(rpID, rp, false)
+	}
+	headerTitle := tx.RpDeviceHostsTitle()
+	if showSimulators {
+		headerTitle = tx.RpDeviceSimulatorsTitle()
+	}
 	ui.Row(c.Key("rp-dev-bar-"+rpID)).FillWidth().Height(34).Shrink(0).Padding(0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
 		rpDeviceIcon.standardView(c, p.Accent).Shrink(0)
-		ui.Text(c, tx.RpDeviceSimulatorsTitle()).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
+		ui.Text(c, headerTitle).FontSize(12).FontWeight(600).TextColor(p.Text).Grow(1).SingleLine()
 
-		simAppBtn := ui.ButtonBase(c.Key("rp-dev-open-sim-"+rpID)).Height(24).Padding(0, 8).Radius(6).Center().
-			Label(tx.RpDeviceOpenSimulatorApp()).Background(surf.SegmentTrackBg)
-		simAppBtn.Children(func() {
-			ui.Text(c, tx.RpDeviceOpenSimulatorApp()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
-		})
-		simAppBtn.OnClick(func() {
-			if a.runtimeReady {
-				go func() {
-					_ = exec.Command("open", "-a", "Simulator").Run()
-				}()
+		if showSimulators {
+			simAppBtn := ui.ButtonBase(c.Key("rp-dev-open-sim-"+rpID)).Height(24).Padding(0, 8).Radius(6).Center().
+				Label(tx.RpDeviceOpenSimulatorApp()).Background(surf.SegmentTrackBg)
+			simAppBtn.Children(func() {
+				ui.Text(c, tx.RpDeviceOpenSimulatorApp()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+			})
+			simAppBtn.OnClick(func() {
+				if a.runtimeReady {
+					go func() {
+						_ = exec.Command("open", "-a", "Simulator").Run()
+					}()
+				}
+			})
+
+			refBtn := ui.ButtonBase(c.Key("rp-dev-ref-"+rpID)).Size(24, 24).Radius(5).Center().
+				Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
+			if refBtn.Hovered() {
+				refBtn.Background(p.Hover)
 			}
-		})
-
-		refBtn := ui.ButtonBase(c.Key("rp-dev-ref-"+rpID)).Size(24, 24).Radius(5).Center().
-			Label(tx.ExplorerRefresh()).Tooltip(tx.ExplorerRefresh())
-		if refBtn.Hovered() {
-			refBtn.Background(p.Hover)
+			refBtn.Children(func() { refreshIcon.actionView(c, tones.Secondary) })
+			refBtn.OnClick(func() { a.refreshRightPanelSimulators(rpID, rp, true) })
 		}
-		refBtn.Children(func() { refreshIcon.actionView(c, tones.Secondary) })
-		refBtn.OnClick(func() { a.refreshRightPanelSimulators(rpID, rp, true) })
 	})
 	if surf.HeaderHairline.A > 0 {
 		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(surf.HeaderHairline)
@@ -1944,67 +2310,69 @@ func (a *app) renderRightPanelDeviceSurface(
 
 	ui.Scroll(c.Key("rp-dev-scroll-" + rpID)).Grow(1).FillWidth().MinHeight(0).TrackScroll(&rp.devScroll).ScrollbarAxes(false, true).Children(func() {
 		ui.Column(c).FillWidth().Padding(12).Gap(6).Children(func() {
-			if len(rp.simDevices) == 0 {
-				ui.Text(c, tx.RpDeviceEmptySimulators()).FontSize(12).TextColor(tones.Secondary).Padding(8, 2)
-			}
-			for _, dev := range rp.simDevices {
-				item := dev
-				booted := item.State == "Booted"
-				ui.Row(c.Key("rp-sim-"+item.UDID)).FillWidth().Height(38).Padding(0, 10).Radius(8).Gap(8).
-					AlignItems(ui.Center).Background(surf.SegmentTrackBg.Alpha(0.55)).Children(func() {
-					rpDeviceIcon.standardView(c, func() ui.Color {
-						if booted {
-							return p.Success
-						}
-						return tones.Secondary
-					}()).Shrink(0)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-						ui.Text(c, item.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
-						ui.Text(c, item.Runtime).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
-					})
-					actLabel := tx.RpDeviceBoot()
-					if booted {
-						actLabel = tx.RpDeviceShutdown()
-					}
-					actBtn := ui.ButtonBase(c.Key("rp-sim-act-"+item.UDID)).Height(24).Padding(0, 8).Radius(6).Center().
-						Label(actLabel + " " + item.Name).Background(func() ui.Color {
-						if booted {
-							return p.SuccessContainer
-						}
-						return surf.SegmentTrackBg
-					}())
-					actBtn.Children(func() {
-						fg := p.Text
-						if booted {
-							fg = p.SuccessOnContainer
-						}
-						ui.Text(c, actLabel).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
-					})
-					actBtn.OnClick(func() {
-						if !a.runtimeReady {
-							return
-						}
-						udid := item.UDID
-						verb := "boot"
-						if booted {
-							verb = "shutdown"
-						}
-						go func() {
-							_ = exec.Command("xcrun", "simctl", verb, udid).Run()
-							if verb == "boot" {
-								_ = exec.Command("open", "-a", "Simulator").Run()
+			if showSimulators {
+				if len(rp.simDevices) == 0 {
+					ui.Text(c, tx.RpDeviceEmptySimulators()).FontSize(12).TextColor(tones.Secondary).Padding(8, 2)
+				}
+				for _, dev := range rp.simDevices {
+					item := dev
+					booted := item.State == "Booted"
+					ui.Row(c.Key("rp-sim-"+item.UDID)).FillWidth().Height(38).Padding(0, 10).Radius(8).Gap(8).
+						AlignItems(ui.Center).Background(surf.SegmentTrackBg.Alpha(0.55)).Children(func() {
+						rpDeviceIcon.standardView(c, func() ui.Color {
+							if booted {
+								return p.Success
 							}
-							mygo.RunOnMain(func() {
-								a.refreshRightPanelSimulators(rpID, rp, true)
-							})
-						}()
+							return tones.Secondary
+						}()).Shrink(0)
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, item.Name).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+							ui.Text(c, item.Runtime).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+						})
+						actLabel := tx.RpDeviceBoot()
+						if booted {
+							actLabel = tx.RpDeviceShutdown()
+						}
+						actBtn := ui.ButtonBase(c.Key("rp-sim-act-"+item.UDID)).Height(24).Padding(0, 8).Radius(6).Center().
+							Label(actLabel + " " + item.Name).Background(func() ui.Color {
+							if booted {
+								return p.SuccessContainer
+							}
+							return surf.SegmentTrackBg
+						}())
+						actBtn.Children(func() {
+							fg := p.Text
+							if booted {
+								fg = p.SuccessOnContainer
+							}
+							ui.Text(c, actLabel).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+						})
+						actBtn.OnClick(func() {
+							if !a.runtimeReady {
+								return
+							}
+							udid := item.UDID
+							verb := "boot"
+							if booted {
+								verb = "shutdown"
+							}
+							go func() {
+								_ = exec.Command("xcrun", "simctl", verb, udid).Run()
+								if verb == "boot" {
+									_ = exec.Command("open", "-a", "Simulator").Run()
+								}
+								mygo.RunOnMain(func() {
+									a.refreshRightPanelSimulators(rpID, rp, true)
+								})
+							}()
+						})
 					})
-				})
-			}
+				}
 
-			// Connected hosts section
-			ui.Box(c).Height(6)
-			ui.Text(c, tx.RpDeviceHostsTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary)
+				// Connected hosts section
+				ui.Box(c).Height(6)
+				ui.Text(c, tx.RpDeviceHostsTitle()).FontSize(11.5).FontWeight(600).TextColor(tones.Secondary)
+			}
 			for _, opt := range a.workspaceEnvironmentOptions(tx) {
 				ui.Row(c.Key("rp-host-"+opt.ServerID)).FillWidth().Height(32).Padding(0, 10).Radius(8).Gap(8).
 					AlignItems(ui.Center).Background(surf.SegmentTrackBg.Alpha(0.45)).Children(func() {
@@ -2013,5 +2381,39 @@ func (a *app) renderRightPanelDeviceSurface(
 				})
 			}
 		})
+	})
+}
+
+func (a *app) renderRightPanelRemoteDesktopSurface(
+	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
+	rpID string, rp *rightPanelPane, s *rightPanelSurface, ownerChat *UIBlock, contentPaneW float32,
+) {
+	st := a.remoteDesktopState()
+	services := c.Services()
+	st.readClipboard = services.ReadClipboard
+	st.writeClipboard = services.WriteClipboard
+
+	if st.open && st.embeddedRPBlockID == rpID && st.embeddedSurfaceID == s.ID {
+		if strings.TrimSpace(st.label) != "" {
+			s.Title = strings.TrimSpace(st.label)
+		}
+		if !st.pausedAt.IsZero() && st.pausedForBackground {
+			a.resumeRemoteDesktop()
+		}
+		a.remoteDesktopEmbeddedStage(c, p, tx, contentPaneW, func() {
+			a.closeRightPanelSurface(rpID, rp, s.ID)
+		}, func() {
+			a.popOutRemoteDesktopToWindow()
+		})
+		return
+	}
+
+	// Fallback if the embedded session was disconnected or moved elsewhere.
+	anchorID := rpID
+	if ownerChat != nil {
+		anchorID = ownerChat.ID
+	}
+	a.renderFilePreviewEmptyCard(c, p, tx, wsRemoteDesktopIcon, tx.RpSurfaceRemoteDesktop(), tx.RemoteDesktopSessionTooltip(), func() {
+		a.openRightPanelSurface(anchorID, rpKindRemoteDesktop, "")
 	})
 }

@@ -124,6 +124,8 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 		}
 		pv.draft = rawCommand
 		pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: rawCommand}
+		a.syncComposerDraftForPane(wl.Blocks[parentBlockID], pv)
+		a.flushComposerDraftsNow()
 	}
 	tx := a.msg()
 	if reason := a.agentSideChatDisabledReason(tx, blk); reason != "" {
@@ -218,6 +220,8 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 					pv.mentions = nil
 				}
 				pv.resetComposerTransientM2()
+				a.syncComposerDraftForPane(wl.Blocks[parentBlockID], pv)
+				a.flushComposerDraftsNow()
 			}
 		} else if !hasInput {
 			recordOpenFailure("parent_view_changed", sess.ID, nil)
@@ -416,18 +420,26 @@ func (a *app) openCompanionChatSplit(parentWin *WorkspaceWindow, rootBlockID, ro
 	return a.activateSideChatTab(parentWin, newBlk, childSessionID)
 }
 
-// codexOpenSideChatPane activates a tab in the parent's right split.
+// agentOpenSideChatPane opens or focuses a side chat inside the parent's Right Panel tab strip.
 func (a *app) agentOpenSideChatPane(sideChatID, parentBlockID string) string {
 	if sideChatID == "" {
 		return ""
 	}
 	wl := a.ensureLayout()
-	for _, win := range wl.Windows {
-		for _, id := range leafBlockIDsInWindow(win) {
-			if blk := wl.Blocks[id]; blk != nil && (blk.SessionID == sideChatID || slices.Contains(blk.SideChatTabs, sideChatID)) {
-				return a.activateSideChatTab(win, blk, sideChatID)
-			}
+	if win, rpBlk, rp, surf, subBlk := a.findRightPanelSideChat(sideChatID); win != nil && rpBlk != nil && rp != nil && surf != nil && subBlk != nil {
+		wl.ActiveWindowID = win.ID
+		if !wl.focusWorkspaceBlock(win, rpBlk.ID) {
+			return ""
 		}
+		rp.activeSurfaceID = surf.ID
+		if win.ZoomedBlockID != "" && win.ZoomedBlockID != rpBlk.ID {
+			win.ZoomedBlockID = ""
+		}
+		a.agent.ensurePaneView(subBlk.ID).composerHandle.Focus()
+		a.recordWorkspaceNav()
+		a.syncAgentAttachments()
+		a.invalidateAllWindows()
+		return subBlk.ID
 	}
 	parentWin := wl.windowContainingBlock(parentBlockID)
 	if parentWin == nil {
@@ -440,17 +452,14 @@ func (a *app) agentOpenSideChatPane(sideChatID, parentBlockID string) string {
 	if side, found := a.agentFindSession(sideChatID); found && (!side.IsSideChat() || side.Lineage.ParentSessionID != parent.SessionID || side.ArchivedAt != nil) {
 		return ""
 	}
-	rootID := a.agentRootCompanionParentID(parent.SessionID)
-	if blk := a.findCompanionSplitInWindow(parentWin, parentBlockID, rootID); blk != nil {
-		blk.Companion = true
-		a.setAuxiliaryBlockOwner(blk, rootID, parentBlockID)
-		if len(blk.SideChatTabs) == 0 {
-			blk.SideChatTabs = []string{blk.SessionID}
-		}
-		blk.SideChatTabs = append(blk.SideChatTabs, sideChatID)
-		return a.activateSideChatTab(parentWin, blk, sideChatID)
+	wl.ActiveWindowID = parentWin.ID
+	if surfID := a.openRightPanelSurface(parentBlockID, rpKindSideChat, sideChatID); surfID == "" {
+		return ""
 	}
-	return a.openCompanionChatSplit(parentWin, parentBlockID, rootID, sideChatID)
+	if _, _, _, _, subBlk := a.findRightPanelSideChat(sideChatID); subBlk != nil {
+		return subBlk.ID
+	}
+	return ""
 }
 
 // codexOpenSubagentPane opens or focuses a subagent thread in the root parent's
@@ -724,10 +733,13 @@ func (a *app) agentMergeBackSideChat(sessionID string) {
 	}()
 }
 
-// codexSideChatBlockFor returns the pane with the session open, even in an inactive tab.
+// agentSideChatBlockFor returns the pane with the session open, including Right Panel side chat tabs.
 func (a *app) agentSideChatBlockFor(sessionID string) string {
 	if sessionID == "" {
 		return ""
+	}
+	if _, _, _, _, subBlk := a.findRightPanelSideChat(sessionID); subBlk != nil {
+		return subBlk.ID
 	}
 	wl := a.ensureLayout()
 	for id, blk := range wl.Blocks {

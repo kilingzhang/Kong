@@ -1003,26 +1003,29 @@ func TestAgentM2MidTurnSteerTimelineAndTrackScroll(t *testing.T) {
 	}
 	pumpWithAdvance(h, a, tt, 200*time.Millisecond)
 
-	// Empty composer while running: Stop is shown, Send/Steer are NOT shown.
+	// Empty composer while running: Stop is shown, Send/Queue/Steer are NOT shown.
 	if !tt.HasText(tx.AgentStop()) {
 		t.Fatalf("expected Stop button during running turn, texts=%v", tt.Texts())
 	}
 	if _, hasSend := tt.AccessByRole(ui.RoleButton, tx.AgentSend()); hasSend {
 		t.Fatal("did not expect Send button while composer draft is empty during running turn")
 	}
+	if _, hasQueue := tt.AccessByRole(ui.RoleButton, tx.AgentQueueButton()); hasQueue {
+		t.Fatal("did not expect Queue button while composer draft is empty during running turn")
+	}
 	if _, hasSteer := tt.AccessByRole(ui.RoleButton, tx.AgentSteerButton()); hasSteer {
 		t.Fatal("did not expect Steer button while queue is empty")
 	}
 
-	// Typing text reveals Send (queue) + Stop; submitting queues the message, and clicking Steer in the queue deck invokes turn/steer & inserts Steered user bubble.
+	// Typing text reveals Queue + Stop; submitting queues the message, and clicking Steer in the queue deck invokes turn/steer & inserts Steered user bubble.
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("Switch focus to error handling")
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if !tt.HasText(tx.AgentSend()) || !tt.HasText(tx.AgentStop()) {
-		t.Fatalf("expected both Send (queue) and Stop when draft non-empty while running, texts=%v", tt.Texts())
+	if !tt.HasText(tx.AgentQueueButton()) || !tt.HasText(tx.AgentStop()) {
+		t.Fatalf("expected both Queue and Stop when draft non-empty while running, texts=%v", tt.Texts())
 	}
-	click(t, tt, tx.AgentSend())
+	click(t, tt, tx.AgentQueueButton())
 	pumpWithAdvance(h, a, tt, 200*time.Millisecond)
 	if !tt.HasText(tx.AgentSteerButton()) {
 		t.Fatalf("expected Steer button in queued messages deck after submitting while running, texts=%v", tt.Texts())

@@ -51,6 +51,9 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	blk.ProjectID = proj.ID
 	a.switchBlockSession(blk, sess.ID)
+	// Thread-focused mobile tests start inside the seeded session; fresh app
+	// startup defaults to phoneOnSessionList=true (verified separately).
+	a.phoneOnSessionList = false
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydrated = true
 	sv.items = []*agentRenderItem{
@@ -475,7 +478,7 @@ func TestMobileAndTabletSettingsNavigation(t *testing.T) {
 	if !a.settings.showCategories {
 		t.Fatal("expected mobile Settings to start on category list")
 	}
-	for _, hidden := range []string{tx.CatShortcuts(), tx.CatIntegrations()} {
+	for _, hidden := range []string{tx.CatShortcuts()} {
 		if tt.HasText(hidden) {
 			t.Fatalf("desktop-only category %q leaked into mobile Settings", hidden)
 		}
@@ -666,7 +669,7 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 	tt.Move(200, 24)
 	tt.Scroll(200, 24, 240, 0)
 	tt.Frame()
-	for _, label := range []string{"←", "→", "/", "-", "|", "~"} {
+	for _, label := range []string{"←", "→", "/", "-", "|"} {
 		if err := tt.Click(label); err != nil {
 			t.Fatalf("click scrolled key %q: %v", label, err)
 		}
@@ -674,7 +677,7 @@ func TestTerminalTouchAccessoryBar(t *testing.T) {
 	tt.Move(200, 24)
 	tt.Scroll(200, 24, 260, 0)
 	tt.Frame()
-	for _, label := range []string{tx.TerminalKeyPaste(), tx.TerminalKeyDismissKB()} {
+	for _, label := range []string{"~", tx.TerminalKeyPaste(), tx.TerminalKeyDismissKB()} {
 		if err := tt.Click(label); err != nil {
 			t.Fatalf("click trailing key %q: %v", label, err)
 		}
@@ -915,26 +918,25 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 			tt.Frame()
 			tt.Frame()
 
-			// Compact drawer 1:1 finger open (including slightly inward at x=24, not strictly edge).
-			dragFinger(tt, 24, 420, 240, 422, func() {
-				if a.compactDrawerDragMode != compactDrawerDragOpen || a.compactDrawerDragProgress <= 0.25 {
-					t.Fatalf("[%s] expected live 1:1 drawer open tracking, mode=%d progress=%.2f", modeName, a.compactDrawerDragMode, a.compactDrawerDragProgress)
+			// Left-edge 1:1 finger swipe right from Thread peeks Session List and pops back to root (no side drawer on phones).
+			dragFinger(tt, 20, 420, 290, 422, func() {
+				if a.phoneRootPopOffset.X <= 80 {
+					t.Fatalf("[%s] expected live 1:1 thread swipe-back tracking, offset=%+v", modeName, a.phoneRootPopOffset)
 				}
 			})
 			settleFrames(tt)
-			if !a.compactSidebarOpen {
-				t.Fatalf("[%s] expected compact sidebar drawer open after finger drag right", modeName)
+			if !a.phoneOnSessionList || a.compactSidebarOpen {
+				t.Fatalf("[%s] expected phone thread swipe-back to land on standalone Session List (no drawer), onList=%v drawer=%v",
+					modeName, a.phoneOnSessionList, a.compactSidebarOpen)
 			}
 
-			// Swipe-left anywhere across open drawer closes it 1:1.
-			dragFinger(tt, 220, 420, 36, 422, func() {
-				if a.compactDrawerDragMode != compactDrawerDragClose || a.compactDrawerDragProgress >= 0.85 {
-					t.Fatalf("[%s] expected live 1:1 drawer close tracking, mode=%d progress=%.2f", modeName, a.compactDrawerDragMode, a.compactDrawerDragProgress)
-				}
-			})
+			// Tapping a session card on the standalone Session List pushes into the Thread view.
+			if err := tt.Click("Adaptive Layout Thread"); err != nil {
+				t.Fatalf("[%s] tap session row on standalone Session List: %v", modeName, err)
+			}
 			settleFrames(tt)
-			if a.compactSidebarOpen {
-				t.Fatalf("[%s] expected compact sidebar drawer closed after finger swipe left", modeName)
+			if a.phoneOnSessionList {
+				t.Fatalf("[%s] expected tapping session row to enter Thread view", modeName)
 			}
 		})
 	}
@@ -1091,21 +1093,21 @@ func TestMobileRealIOSFingerGestures(t *testing.T) {
 		t.Fatal("expected downward drag on Model & Effort sheet to dismiss it")
 	}
 
-	// 4. Sidebar Pull-to-Refresh (overscroll bounce only active on ios/android builds; verify refresh hook settles cleanly on darwin too).
-	a.compactSidebarOpen = true
+	// 4. Standalone Session List Pull-to-Refresh (overscroll bounce only active on ios/android builds; verify refresh hook settles cleanly on darwin too).
+	a.phoneOnSessionList = true
 	tt.Frame()
 	tt.Frame()
 	sbBefore := a.agent.sidebarRefreshSeq
 	dragFinger(tt, 140, 260, 140, 480, nil)
 	if (runtime.GOOS == "ios" || runtime.GOOS == "android") && a.agent.sidebarRefreshSeq <= sbBefore {
-		t.Fatalf("expected sidebar PullToRefresh triggered, seq %d->%d", sbBefore, a.agent.sidebarRefreshSeq)
+		t.Fatalf("expected session list PullToRefresh triggered, seq %d->%d", sbBefore, a.agent.sidebarRefreshSeq)
 	}
 	a.agent.sidebarRefresh.Refreshing = true
 	a.triggerSidebarPullRefresh()
 	if a.agent.sidebarRefreshSeq <= sbBefore || a.agent.sidebarRefresh.Refreshing {
-		t.Fatalf("expected sidebar refresh hook to increment & settle cleanly, seq %d->%d refreshing=%v", sbBefore, a.agent.sidebarRefreshSeq, a.agent.sidebarRefresh.Refreshing)
+		t.Fatalf("expected session list refresh hook to increment & settle cleanly, seq %d->%d refreshing=%v", sbBefore, a.agent.sidebarRefreshSeq, a.agent.sidebarRefresh.Refreshing)
 	}
-	a.compactSidebarOpen = false
+	a.phoneOnSessionList = false
 	tt.Frame()
 
 	// 5. Chat timeline downward pan blurs focused composer.
@@ -1444,36 +1446,36 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	// 1. Mid-screen horizontal drag right in long chat must NOT accidentally open sidebar drawer.
+	// 1. Mid-screen horizontal drag right in long chat must NOT accidentally pop to Session List or open any drawer.
 	drag(tt, 140, 420, 320, 422)
-	if a.compactSidebarOpen {
-		t.Fatal("mid-screen horizontal drag right in chat unexpectedly opened sidebar drawer")
+	if a.phoneOnSessionList || a.compactSidebarOpen {
+		t.Fatalf("mid-screen horizontal drag right in chat unexpectedly left Thread, onList=%v drawer=%v", a.phoneOnSessionList, a.compactSidebarOpen)
 	}
 
-	// 2. Left-edge swipe right opens 28-session sidebar; diagonal vertical swipes scroll list cleanly (not drag-ghosted).
-	drag(tt, 14, 420, 270, 422)
-	if !a.compactSidebarOpen {
-		t.Fatal("expected left-edge swipe right to open compact sidebar drawer")
+	// 2. Left-edge swipe right pops to standalone 28-session list; diagonal vertical swipes scroll list cleanly.
+	drag(tt, 14, 420, 310, 422)
+	if !a.phoneOnSessionList || a.compactSidebarOpen {
+		t.Fatalf("expected left-edge swipe right to pop to standalone Session List (no drawer), onList=%v drawer=%v", a.phoneOnSessionList, a.compactSidebarOpen)
 	}
 	drag(tt, 190, 620, 156, 260)
 	drag(tt, 190, 620, 158, 240)
-	if !a.compactSidebarOpen {
-		t.Fatal("diagonal vertical scrolling inside long sidebar unexpectedly closed drawer")
+	if !a.phoneOnSessionList {
+		t.Fatal("diagonal vertical scrolling inside standalone Session List unexpectedly left list")
 	}
 	if a.agent.sidebarListScroll.Y <= 100 {
-		t.Fatalf("expected 28-session sidebar to scroll on touch drag, got Y=%.1f MaxY=%.1f",
+		t.Fatalf("expected 28-session list to scroll on touch drag, got Y=%.1f MaxY=%.1f",
 			a.agent.sidebarListScroll.Y, a.agent.sidebarListScroll.MaxY)
 	}
 
-	// Tap "Kong" brand header scrolls long sidebar smoothly back to top.
+	// Tap "Kong" brand header scrolls long Session List smoothly back to top.
 	if err := tt.Click("Kong"); err != nil {
-		t.Fatalf("tap Kong header to scroll sidebar to top: %v", err)
+		t.Fatalf("tap Kong header to scroll session list to top: %v", err)
 	}
 	tt.Frame()
 	if a.agent.sidebarListScroll.Y > 1 {
-		t.Fatalf("expected tapping Kong brand header to scroll sidebar back to top, got Y=%.1f", a.agent.sidebarListScroll.Y)
+		t.Fatalf("expected tapping Kong brand header to scroll session list back to top, got Y=%.1f", a.agent.sidebarListScroll.Y)
 	}
-	a.compactSidebarOpen = false
+	a.phoneOnSessionList = false
 	tt.Frame()
 
 	// 3. Model Picker sheet with 16 models: scroll down then back up inside model list must NOT dismiss sheet.
@@ -1538,4 +1540,102 @@ func TestMobile16ProLongScrollSwipeDrag(t *testing.T) {
 		t.Fatalf("expected tapping Settings detail title to scroll back to top, got Y=%.1f", a.settings.detailScroll.Y)
 	}
 	a.settings.inWindowOpen = false
+}
+
+func TestMobileHeaderButtonProportionsAndMargins(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+
+	// Exact iPhone Pro Max dimensions from TestFlight feedback (440x956pt, SafeTop=62, SafeBottom=34, zh-Hans Dark).
+	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	a.prefs.Interface.Language = "zh-Hans"
+	a.openSettings()
+	tx := a.msg()
+	tt := ui.NewTesterWith(a.view, 440, 956, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
+	tt.SetScale(2)
+	tt.SetInsets(62, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+
+	doneBtn, ok := tt.AccessByRole(ui.RoleButton, tx.SettingsDone())
+	if !ok {
+		t.Fatalf("expected Settings Done button %q", tx.SettingsDone())
+	}
+	if doneBtn.Bounds.H < minTouchTarget {
+		t.Fatalf("expected Settings Done hit height >= %dpt, got %.1fpt", minTouchTarget, doneBtn.Bounds.H)
+	}
+	// Header is 54pt tall starting at SafeTop=62, so a 44pt centered hit button
+	// starts at 62+5=67 and leaves 5pt clear above the 0.5pt hairline at y=116
+	// (while its visible 32pt capsule leaves 11pt top and 11pt bottom).
+	const safeTop = float32(62)
+	const expectedHeaderH = float32(54)
+	if topGap := doneBtn.Bounds.Y - safeTop; topGap < 4 || topGap > 7 {
+		t.Fatalf("expected balanced top inset for Done button inside 54pt header, got Y=%.1f (topGap=%.1f)", doneBtn.Bounds.Y, topGap)
+	}
+	if botGap := (safeTop + expectedHeaderH) - (doneBtn.Bounds.Y + doneBtn.Bounds.H); botGap < 4 || botGap > 7 {
+		t.Fatalf("expected balanced bottom clearance above hairline for Done button, got bottomGap=%.1f", botGap)
+	}
+	if rightMargin := 440 - (doneBtn.Bounds.X + doneBtn.Bounds.W); rightMargin < 15 || rightMargin > 17 {
+		t.Fatalf("expected Done button aligned to 16pt right rail, got rightMargin=%.1f (bounds=%+v)", rightMargin, doneBtn.Bounds)
+	}
+	saveMobileRenderPNG(t, dir, "mobile_settings_categories_zh_dark", tt)
+
+	// Navigate into General detail subpage and verify both Back and Done buttons.
+	if err := tt.Click(tx.CatGeneral()); err != nil {
+		t.Fatalf("open General settings: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	backBtn, ok := tt.AccessByRole(ui.RoleButton, tx.NavBack())
+	if !ok || backBtn.Bounds.H < minTouchTarget {
+		t.Fatalf("expected >=44pt Settings detail back button, got ok=%v bounds=%+v", ok, backBtn.Bounds)
+	}
+	doneDetail, ok := tt.AccessByRole(ui.RoleButton, tx.SettingsDone())
+	if !ok || doneDetail.Bounds.H < minTouchTarget {
+		t.Fatalf("expected >=44pt Settings detail Done button, got ok=%v bounds=%+v", ok, doneDetail.Bounds)
+	}
+	if backBtn.Bounds.X+backBtn.Bounds.W >= doneDetail.Bounds.X {
+		t.Fatalf("Settings detail Back and Done buttons overlap: back=%+v done=%+v", backBtn.Bounds, doneDetail.Bounds)
+	}
+	saveMobileRenderPNG(t, dir, "mobile_settings_detail_zh_dark", tt)
+
+	// Verify English light mode at 390x844 as well.
+	aLight, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	aLight.prefs.Interface.Language = "en"
+	aLight.prefs.Interface.Scheme = 1
+	aLight.openSettings()
+	ttLight := ui.NewTesterWith(aLight.view, 390, 844, ui.TesterOptions{Preferences: coarsePrefs, Dark: false})
+	ttLight.SetScale(2)
+	ttLight.SetInsets(59, 0, 34, 0)
+	ttLight.Frame()
+	ttLight.Frame()
+	saveMobileRenderPNG(t, dir, "mobile_settings_categories_en_light", ttLight)
+
+	// Verify Usage mobile topbar controls & margins.
+	a.settings.inWindowOpen = false
+	a.usage.open = true
+	tt.Frame()
+	tt.Frame()
+	for _, label := range []string{tx.UsageClose(), tx.UsageRefresh()} {
+		btn, found := tt.AccessByRole(ui.RoleButton, label)
+		if !found || btn.Bounds.H < minTouchTarget {
+			t.Fatalf("expected >=44pt Usage topbar button %q, got found=%v bounds=%+v", label, found, btn.Bounds)
+		}
+	}
+	saveMobileRenderPNG(t, dir, "mobile_usage_zh_dark", tt)
+
+	// Verify Onboarding mobile topbar controls & margins.
+	a.usage.open = false
+	a.reopenOnboarding()
+	tt.Frame()
+	tt.Frame()
+	skipLabel := tx.OnboardingSkip()
+	if a.onboarding.replay {
+		skipLabel = tx.OnboardingClose()
+	}
+	skipBtn, ok := tt.AccessByRole(ui.RoleButton, skipLabel)
+	if !ok || skipBtn.Bounds.H < minTouchTarget {
+		t.Fatalf("expected >=44pt Onboarding topbar button %q, got ok=%v bounds=%+v", skipLabel, ok, skipBtn.Bounds)
+	}
+	saveMobileRenderPNG(t, dir, "mobile_onboarding_zh_dark", tt)
 }

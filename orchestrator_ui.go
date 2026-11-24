@@ -64,9 +64,9 @@ func (a *app) orchestratorGlobalSlotModels(tx locales.Messages) (plannerName, ex
 	for _, prof := range a.executionProfilesList() {
 		switch strings.ToLower(strings.TrimSpace(prof.ID)) {
 		case agentsvc.ProfileSlotPlanner:
-			plannerName = a.profileModelDisplayName(tx, prof.Driver, prof.Model)
+			plannerName = a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
 		case agentsvc.ProfileSlotExecutor:
-			executorName = a.profileModelDisplayName(tx, prof.Driver, prof.Model)
+			executorName = a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
 		}
 	}
 	return plannerName, executorName

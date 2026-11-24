@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 	"time"
@@ -55,9 +54,11 @@ type remoteHostsUIState struct {
 	// Multi-network auto-discovery, 6-digit PIN pairing modal, and per-route health disclosure
 	discoverLoading       bool
 	discoverDone          bool
+	discoverGen           uint64
 	localDiscovered       []kongd.DiscoveredHost
 	discovered            []kongd.DiscoveredHost
 	discoverErr           string
+	discoverTimedOut      bool
 	routesExpanded        map[string]bool
 	pinModalOpen          bool
 	pinModalTarget        kongd.DiscoveredHost
@@ -138,6 +139,9 @@ func (a *app) openAddRemoteHostModal() {
 }
 
 func (a *app) handleOpenURL(rawURL string) {
+	if a.handleSessionDeepLink(rawURL) {
+		return
+	}
 	if _, err := kongd.ParsePairingCode(rawURL); err != nil {
 		return
 	}
@@ -593,8 +597,32 @@ func discoverySourceBadgeText(tx locales.Messages, source string) string {
 	}
 }
 
+var (
+	localDiscoveryTimeout     = 10 * time.Second
+	discoverCloudGraceTimeout = 3 * time.Second
+)
+
+func (a *app) setDiscoverError(err error) {
+	st := &a.remoteHostsUI
+	if err == nil {
+		st.discoverTimedOut = false
+		st.discoverErr = ""
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		st.discoverTimedOut = true
+		st.discoverErr = ""
+		return
+	}
+	st.discoverTimedOut = false
+	st.discoverErr = a.formatAppError(err)
+}
+
 func (a *app) discoverRemoteHostsAsync() {
-	store := a.remoteHostStore()
+	a.discoverRemoteHostsWithStore(a.remoteHostStore())
+}
+
+func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 	if store == nil {
 		return
 	}
@@ -602,13 +630,14 @@ func (a *app) discoverRemoteHostsAsync() {
 	if st.discoverLoading {
 		return
 	}
+	st.discoverGen++
+	gen := st.discoverGen
 	st.discoverLoading = true
 	st.discoverErr = ""
+	st.discoverTimedOut = false
 	a.invalidateAllWindows()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
 		type discoveryResult struct {
 			out kongd.HostsDiscoverOutput
 			err error
@@ -621,38 +650,118 @@ func (a *app) discoverRemoteHostsAsync() {
 		localCh := make(chan discoveryResult, 1)
 		cloudCh := make(chan cloudResult, 1)
 		go func() {
-			out, err := store.DiscoverHosts(ctx)
+			localCtx, cancel := context.WithTimeout(context.Background(), localDiscoveryTimeout)
+			defer cancel()
+			out, err := store.DiscoverHosts(localCtx)
 			localCh <- discoveryResult{out: out, err: err}
 		}()
 		go func() {
-			latest, changed, err := a.refreshCloudRegistryForDiscovery(ctx, store)
+			cloudCtx, cancel := context.WithTimeout(context.Background(), cloudSyncTimeout)
+			defer cancel()
+			latest, changed, err := a.refreshCloudRegistryForDiscovery(cloudCtx, store)
 			cloudCh <- cloudResult{latest: latest, changed: changed, err: err}
 		}()
-		local := <-localCh
-		cloud := <-cloudCh
-		a.runHubUIUpdate(func() {
-			if cloud.changed {
-				a.applyHostsListOutput(cloud.latest)
+
+		applyMerged := func(finishLoading bool) {
+			if st.discoverGen != gen {
+				return
 			}
-			st.localDiscovered = slices.Clone(local.out.Hosts)
 			hosts := kongd.MergeDiscoveredHosts(
 				strings.TrimSpace(a.server.status.HostID),
 				a.remoteHostsSnapshot(),
 				st.localDiscovered,
 				a.cloudRegistryDiscoveredHosts(),
 			)
-			st.discoverLoading = false
-			st.discoverDone = true
 			st.discovered = hosts
-			if len(hosts) == 0 && local.err != nil {
-				st.discoverErr = local.err.Error()
-			} else if len(hosts) == 0 && cloud.err != nil {
-				st.discoverErr = cloud.err.Error()
-			} else {
-				st.discoverErr = ""
+			st.discoverDone = true
+			if finishLoading {
+				st.discoverLoading = false
 			}
-			a.invalidateAllWindows()
-		})
+		}
+
+		graceTimer := time.NewTimer(discoverCloudGraceTimeout)
+		defer graceTimer.Stop()
+
+		var (
+			localDone    bool
+			cloudDone    bool
+			graceExpired bool
+		)
+
+		for !localDone || (!cloudDone && !graceExpired) {
+			select {
+			case local := <-localCh:
+				localDone = true
+				finishLoading := cloudDone || graceExpired
+				a.runHubUIUpdate(func() {
+					if st.discoverGen != gen {
+						return
+					}
+					st.localDiscovered = slices.Clone(local.out.Hosts)
+					applyMerged(finishLoading)
+					if len(st.discovered) == 0 && local.err != nil {
+						a.setDiscoverError(local.err)
+					} else {
+						a.setDiscoverError(nil)
+					}
+					a.invalidateAllWindows()
+				})
+			case cloud := <-cloudCh:
+				cloudDone = true
+				if !graceTimer.Stop() {
+					select {
+					case <-graceTimer.C:
+					default:
+					}
+				}
+				graceExpired = true
+				finishLoading := localDone
+				a.runHubUIUpdate(func() {
+					if cloud.changed {
+						a.applyHostsListOutput(cloud.latest)
+					}
+					if st.discoverGen != gen {
+						return
+					}
+					applyMerged(finishLoading)
+					if len(st.discovered) > 0 {
+						st.discoverTimedOut = false
+						st.discoverErr = ""
+					}
+					a.invalidateAllWindows()
+				})
+			case <-graceTimer.C:
+				graceExpired = true
+				if localDone {
+					a.runHubUIUpdate(func() {
+						if st.discoverGen != gen {
+							return
+						}
+						st.discoverLoading = false
+						a.invalidateAllWindows()
+					})
+				}
+			}
+		}
+
+		// Keep waiting on a slow CloudKit refresh in the background up to
+		// cloudSyncTimeout so newly fetched iCloud devices still appear once ready.
+		if !cloudDone {
+			cloud := <-cloudCh
+			a.runHubUIUpdate(func() {
+				if cloud.changed {
+					a.applyHostsListOutput(cloud.latest)
+				}
+				if st.discoverGen == gen {
+					applyMerged(false)
+					if len(st.discovered) > 0 {
+						st.discoverTimedOut = false
+						st.discoverErr = ""
+					}
+				}
+				a.invalidateAllWindows()
+			})
+		}
 	}()
 }
 
@@ -700,7 +809,7 @@ func (a *app) connectDiscoveredTailscaleHost(d kongd.DiscoveredHost) {
 		})
 		a.runHubUIUpdate(func() {
 			if err != nil {
-				a.remoteHostsUI.discoverErr = err.Error()
+				a.setDiscoverError(err)
 				a.invalidateAllWindows()
 				return
 			}
@@ -894,13 +1003,7 @@ func (a *app) submitCloudImport() {
 		}
 	}
 	rec.Endpoints = kongd.SortEndpointsByPreference(endpoints)
-	// When every available transport remains checked, keep TransportSelections empty
-	// (Auto mode) so future routes published by the peer are adopted automatically.
-	if len(selected) == len(st.cloudImportChoices) && len(st.cloudImportChoices) > 0 {
-		rec.TransportSelections = nil
-	} else {
-		rec.TransportSelections = selected
-	}
+	rec.TransportSelections = selected
 	if rec.Source == "" {
 		rec.Source = "icloud"
 	}
@@ -1164,9 +1267,15 @@ func (a *app) discoveredHostsSection(c *ui.Context, p uiPalette, card ui.Color) 
 				})
 			}
 		}
-		if st.discoverErr != "" {
-			serverErrorRow(c, "discover-err-row", p, tx, st.discoverErr, func() {
+		if errMsg := func() string {
+			if st.discoverTimedOut {
+				return tx.DiscoverTimedOut()
+			}
+			return st.discoverErr
+		}(); errMsg != "" {
+			serverErrorRow(c, "discover-err-row", p, tx, errMsg, func() {
 				st.discoverErr = ""
+				st.discoverTimedOut = false
 				a.invalidateAllWindows()
 			})
 		}
@@ -1350,9 +1459,24 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 									if tk == "p2p" && conn.connected && conn.irohPathKind == "relay" {
 										tkBadge = tx.RemoteTransportP2PRelay()
 									}
-									ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
-										ui.Text(c, tkBadge).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
-									})
+									if tk == "p2p" {
+										btn := ui.ButtonBase(c.Key("remote-p2p-diag-"+hostRec.ID)).
+											Height(18).Padding(0, 6).Radius(5).
+											Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().
+											Label(tkBadge + " · " + tx.ServerP2PDiagnose()).
+											Tooltip(tx.ServerP2PDiagTitle()).
+											OnClick(a.openP2PDiagnostics)
+										if btn.Hovered() {
+											btn.Background(t.Text.Alpha(.10))
+										}
+										btn.Children(func() {
+											ui.Text(c, tkBadge).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
+										})
+									} else {
+										ui.Box(c).Height(18).Padding(0, 6).Radius(5).Background(trackColor).Border(1, t.Text.Alpha(.09)).Center().Children(func() {
+											ui.Text(c, tkBadge).FontSize(10.5).FontWeight(500).TextColor(p.Muted).SingleLine()
+										})
+									}
 								}
 							})
 
@@ -1390,6 +1514,11 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 									OnClick(func() { a.installRemoteServerOverSSH(hostRec.ID, nil) })
 							}
 							if conn.connected {
+								settingsButton(c, "remote-configure-"+hostRec.ID, p, tx.SettingsRemoteConfigureAction()).
+									Tooltip(tx.SettingsRemoteConfigureAction()).
+									OnClick(func() {
+										a.openDeviceSettingsForHost(hostRec.ID, "devices")
+									})
 								settingsIconButton(c, "remote-open-folder-"+hostRec.ID, p, tx.RemoteOpenFolder(), folderIcon).
 									Tooltip(tx.RemoteOpenFolder()).
 									OnClick(func() {
@@ -1400,8 +1529,7 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 								settingsButton(c, "remote-desktop-"+hostRec.ID, p, tx.RemoteDesktopOpen()).
 									Tooltip(tx.RemoteDesktopOpen()).
 									OnClick(func() {
-										inSettings := a.settingsWin != nil && !a.settingsWin.IsDestroyed() && a.settingsWin.IsVisible()
-										a.openRemoteDesktopHostInWindow(hostRec, inSettings)
+										a.openRemoteDesktopHost(hostRec)
 									})
 							}
 							if hostRec.Disabled {
@@ -1484,7 +1612,7 @@ func (a *app) remoteHostsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 											ui.Text(c, route.Endpoint).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Text).SingleLine().Ellipsis("…")
 											switch {
 											case route.LastErr != "":
-												ui.Text(c, route.LastErr).FontSize(10.5).TextColor(p.Danger).SingleLine().Ellipsis("…")
+												ui.Text(c, route.LastErr).FontSize(10.5).TextColor(p.Danger).SingleLine().Ellipsis("…").Selectable()
 											case route.Active && route.RTTMs > 0:
 												ui.Text(c, fmt.Sprintf("%s · %d ms", tx.RemoteRouteActive(), route.RTTMs)).FontSize(10.5).TextColor(p.Success).SingleLine()
 											case route.Active:
@@ -1678,7 +1806,7 @@ func (a *app) remoteHostEditorDialog(c *ui.Context, p uiPalette) {
 								if !a.isDesktopPlatform() {
 									warning = tx.RemoteMobileInsecureEndpointWarning()
 								}
-								ui.Text(c, warning).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0)
+								ui.Text(c, warning).FontSize(11.5).TextColor(p.Text).Grow(1).MinWidth(0).Selectable()
 							})
 						}
 					})
@@ -1925,7 +2053,7 @@ func (a *app) addRemoteProjectForBlock(serverID, remotePath, bindBlockID string)
 	if client == nil {
 		return
 	}
-	baseName := path.Base(strings.TrimRight(cleanPath, "/"))
+	baseName := remotePathBase(cleanPath)
 	if baseName == "" || baseName == "." || baseName == "/" {
 		baseName = cleanPath
 	}

@@ -180,6 +180,69 @@ func (a *app) applyAgentSchedulerEvent(sv *agentSessionView, ev agentsvc.Session
 	sv.contentSeq++
 }
 
+func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentsvc.SessionEvent) {
+	if sv == nil || ev.Item == nil {
+		return
+	}
+	it := ev.Item
+	itemID := strings.TrimSpace(it.ID)
+	if itemID == "" {
+		itemID = strings.TrimSpace(ev.ItemID)
+	}
+	turnID := strings.TrimSpace(ev.TurnID)
+	if turnID == "" {
+		turnID = sv.activeTurnID
+	}
+	if existing := sv.lookupRenderItem(turnID, itemID); existing != nil {
+		existing.Text = it.Text
+		existing.Status = it.Status
+		existing.ArtifactCard = it.ArtifactCard.Clone()
+		existing.ExtensionEvent = it.ExtensionEvent.Clone()
+		existing.Completed = true
+		sv.contentSeq++
+		return
+	}
+	ri := &agentRenderItem{
+		ID:             itemID,
+		TurnID:         turnID,
+		Kind:           it.Kind,
+		Source:         it.Source,
+		Text:           it.Text,
+		Status:         "completed",
+		StartedAtMs:    it.StartedAtMs,
+		CompletedAtMs:  it.CompletedAtMs,
+		Completed:      true,
+		ArtifactCard:   it.ArtifactCard.Clone(),
+		ExtensionEvent: it.ExtensionEvent.Clone(),
+	}
+	sv.items = append(sv.items, ri)
+	sv.indexRenderItem(ri)
+	sv.contentSeq++
+
+	// If user explicitly configured open_mode == "right_panel", auto-open newly created artifacts in foreground chat.
+	if it.Kind == agentsvc.TurnItemKindExtensionArtifact && it.ArtifactCard != nil {
+		if ext, ok := a.installedExtensionByID(it.ArtifactCard.PluginID); ok {
+			if ext.Record.EffectiveSetting(it.ArtifactCard.ProjectID, "open_mode", "timeline_card_only") == "right_panel" {
+				if blk := a.findChatBlockForSession(ev.SessionID); blk != nil {
+					a.openExtensionArtifactPreview(blk.ID, blk.ServerID, *it.ArtifactCard)
+				}
+			}
+		}
+	}
+}
+
+func (a *app) findChatBlockForSession(sessionID string) *UIBlock {
+	if a == nil || a.layout == nil || sessionID == "" {
+		return nil
+	}
+	for _, blk := range a.layout.Blocks {
+		if blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID == sessionID && !blk.Companion {
+			return blk
+		}
+	}
+	return nil
+}
+
 func (a *app) applyAgentSwarmBoardDelta(sessionID string, delta agentsvc.SwarmBoardDelta) {
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(delta.SwarmID) == "" {
 		return
@@ -587,7 +650,7 @@ func (a *app) agentOrchestratorEnable(sessionID, plannerSlot, executorSlot strin
 			"executor_slot": executorSlot,
 		}, &out)
 		a.agentRunMain(func() {
-			if a.serverGenFor(sid) != gen {
+			if sid == localServerID && a.serverGenFor(sid) != gen {
 				return
 			}
 			if err == nil {

@@ -13,6 +13,7 @@ import (
 
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
+	"kong/internal/usagesvc"
 )
 
 func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
@@ -255,18 +256,56 @@ func TestClaudeComposerPickerFastModeSelectionAndBanners(t *testing.T) {
 	}
 	maybeWriteRenderSnapshot(t, "claude-banner-stale-compact-dark.png", tt)
 
-	// State E: External MCP server OAuth banner (Sign in -> Open Link + Callback input + Finish sign-in).
+	// State E: External MCP server OAuth banner (concurrent servers keyed by session+server, plus Reconnect).
 	a.recordClaudeMCPAuthRequired(sess.ID, "linear")
+	a.recordClaudeMCPAuthRequired(sess.ID, "notion")
 	tt.Frame()
-	if !tt.HasText(tx.ClaudeBannerMCPAuthFmt("linear")) || !tt.HasText(tx.ClaudeBannerMCPAuthSignIn()) {
-		t.Fatalf("expected Claude external MCP sign-in banner, texts=%v", tt.Texts())
+	if !tt.HasText(tx.ClaudeBannerMCPAuthFmt("linear")) || !tt.HasText(tx.ClaudeBannerMCPAuthFmt("notion")) || !tt.HasText(tx.ClaudeBannerMCPAuthSignIn()) || !tt.HasText(tx.ClaudeBannerMCPReconnectAction()) {
+		t.Fatalf("expected concurrent Claude external MCP sign-in + reconnect banners, texts=%v", tt.Texts())
 	}
-	a.agent.claudeSettings.mcpAuthPrompts[sess.ID].authURL = "https://linear.app/oauth/authorize"
+	a.agent.claudeSettings.mcpAuthPrompts[claudeMCPAuthPromptKey(sess.ID, "linear")].authURL = "https://linear.app/oauth/authorize"
 	tt.Frame()
 	if !tt.HasText(tx.ClaudeBannerMCPAuthFinish()) {
 		t.Fatalf("expected Claude external MCP callback finish banner, texts=%v", tt.Texts())
 	}
 	maybeWriteRenderSnapshot(t, "claude-banner-mcp-oauth-dark.png", tt)
+
+	// Verify history import includes Claude Code and effortSelectOptionsForEngine honors EffortLabels.
+	hasClaudeImporter := false
+	for _, ag := range historyImportAgents {
+		if ag.id == "claude" {
+			hasClaudeImporter = true
+			break
+		}
+	}
+	if !hasClaudeImporter {
+		t.Fatal("expected Claude Code to be registered in historyImportAgents")
+	}
+	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+		Installed:  true,
+		Probed:     true,
+		AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
+		Models: []agentsvc.ModelOption{{
+			ID:               "claude-opus-4-6",
+			Model:            "claude-opus-4-6",
+			DisplayName:      "Claude Opus 4.6",
+			SupportedEfforts: []string{"low", "medium", "high", "max"},
+			EffortLabels:     map[string]string{"max": "Max (capped to High)"},
+			ServiceTiers:     []string{"standard", "fast"},
+			ContextWindows:   []string{"200k", "1m"},
+		}},
+	})
+	effOpts := a.effortSelectOptionsForEngine(tx, localServerID, agentsvc.EngineClaude, "claude-opus-4-6")
+	foundCapped := false
+	for _, opt := range effOpts {
+		if opt.Value == "max" && opt.Label == "Max (capped to High)" {
+			foundCapped = true
+			break
+		}
+	}
+	if !foundCapped {
+		t.Fatalf("expected capped effort label from EffortLabels, got %+v", effOpts)
+	}
 }
 
 func TestClaudeIntegrationsSettingsCard(t *testing.T) {
@@ -422,4 +461,272 @@ func TestClaudeRealLocalCLIProbeSmoke(t *testing.T) {
 	}
 	t.Logf("real local claude probe ok: version=%s auth=%s plan=%q endpoint=%q models=%d commands=%d",
 		st.Version, st.AuthStatus, st.PlanLabel, st.CustomEndpoint, len(st.Models), len(st.SlashCommands))
+}
+
+func TestClaudeExecutionProfilesPopoverExtras(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	a.applyClaudeStatus(localServerID, agentsvc.ClaudeStatus{
+		Installed:  true,
+		Probed:     true,
+		AuthStatus: agentsvc.ClaudeAuthStatusAuthenticated,
+		Models: []agentsvc.ModelOption{{
+			ID:                     "claude-opus-4-6",
+			Model:                  "claude-opus-4-6",
+			DisplayName:            "Claude Opus 4.6",
+			IsDefault:              true,
+			DefaultReasoningEffort: "high",
+			SupportedEfforts:       []string{"low", "high", "max"},
+			ContextWindows:         []string{"200k", "1m"},
+			SupportsThinkingToggle: true,
+			SupportsUltracode:      true,
+		}},
+		Config: agentsvc.ClaudeConfig{
+			ActiveInstanceID: "default",
+			Instances: []agentsvc.ClaudeAccountInstance{
+				{ID: "default", Name: "Personal"},
+				{ID: "work", Name: "Work"},
+			},
+		},
+	})
+
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(c.Theme().Dark)
+		tTheme := c.Theme()
+		_, card, _, _, _, _, _, _ := settingsSurfacesFor(tTheme)
+		a.executionProfilesSettingsSection(c, p, card)
+	}, 960, 720)
+	tt.Frame()
+
+	// Open the Planner profile popover (defaults to claude-opus-4-6).
+	var plannerPill ui.AccessInfo
+	foundPill := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && strings.Contains(info.Name, "Claude Opus 4.6") {
+			plannerPill = info
+			foundPill = true
+			break
+		}
+	}
+	if !foundPill {
+		t.Fatalf("expected planner profile pill, access=%v", tt.AccessAll())
+	}
+	tt.ClickAt(plannerPill.Bounds.X+plannerPill.Bounds.W/2, plannerPill.Bounds.Y+plannerPill.Bounds.H/2)
+	tt.Frame()
+
+	clickBtn := func(name string) {
+		t.Helper()
+		btn, ok := tt.AccessByRole(ui.RoleButton, name)
+		if !ok {
+			t.Fatalf("expected button %q in execution profile popover, texts=%v", name, tt.Texts())
+		}
+		tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+		tt.Frame()
+	}
+
+	clickBtn("1M Context")
+	clickBtn("Thinking")
+	clickBtn("Ultracode")
+	clickBtn("Work")
+
+	var planner *agentsvc.ExecutionProfile
+	for i := range a.agent.profiles {
+		if a.agent.profiles[i].ID == agentsvc.ProfileSlotPlanner {
+			planner = &a.agent.profiles[i]
+			break
+		}
+	}
+	if planner == nil {
+		t.Fatalf("expected planner profile to be persisted, profiles=%+v", a.agent.profiles)
+	}
+	if planner.ContextWindow != "1m" {
+		t.Fatalf("expected ContextWindow=1m, got %q", planner.ContextWindow)
+	}
+	if planner.AlwaysThinking == nil || *planner.AlwaysThinking {
+		t.Fatalf("expected AlwaysThinking=false after toggling off, got %v", planner.AlwaysThinking)
+	}
+	if !planner.Ultracode {
+		t.Fatalf("expected Ultracode=true")
+	}
+	if planner.ProviderInstanceID != "claude:work" {
+		t.Fatalf("expected ProviderInstanceID=claude:work, got %q", planner.ProviderInstanceID)
+	}
+	if !tt.HasText("1M") || !tt.HasText("Ultracode") {
+		t.Fatalf("expected planner pill to reflect 1M and Ultracode badges, texts=%v", tt.Texts())
+	}
+}
+
+func TestClaudeProjectMemoryAndSessionDraftOverrides(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	prefsFile := filepath.Join(t.TempDir(), "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefsFile)
+
+	a := newApp()
+	a.persistSettings = true
+	claudeSt := agentsvc.ClaudeStatus{
+		Installed: true,
+		Probed:    true,
+		Models: []agentsvc.ModelOption{{
+			ID:                     "claude-opus-4-6",
+			Model:                  "claude-opus-4-6",
+			DisplayName:            "Claude Opus 4.6",
+			ContextWindows:         []string{"200k", "1m"},
+			SupportsThinkingToggle: true,
+			SupportsUltracode:      true,
+		}},
+	}
+	a.applyClaudeStatus(localServerID, claudeSt)
+
+	thinkOff := false
+	ultraOn := true
+	a.setComposerSelectionForProjectFull("proj-claude", composerProjectSelection{
+		Engine:             agentsvc.EngineClaude,
+		Model:              "claude-opus-4-6",
+		Effort:             "high",
+		ContextWindow:      "1m",
+		AlwaysThinking:     &thinkOff,
+		Ultracode:          ultraOn,
+		ProviderInstanceID: "claude:work",
+	})
+
+	// Reload preferences from disk into a fresh app to verify JSON round-trip.
+	b := newApp()
+	b.applyClaudeStatus(localServerID, claudeSt)
+	b.prefs, _ = readPreferences(prefsFile)
+	sel, ok := b.composerSelectionForProject("proj-claude")
+	if !ok || sel.ContextWindow != "1m" || sel.AlwaysThinking == nil || *sel.AlwaysThinking || !sel.Ultracode || sel.ProviderInstanceID != "claude:work" {
+		t.Fatalf("reloaded composerProjectSelection mismatch: ok=%v sel=%+v", ok, sel)
+	}
+
+	pv := &agentPaneView{}
+	b.applyComposerSelectionFromProject(pv, "proj-claude")
+	if pv.contextWindowOverride != "1m" || pv.alwaysThinkingOverride == nil || *pv.alwaysThinkingOverride ||
+		pv.ultracodeOverride == nil || !*pv.ultracodeOverride || pv.providerInstanceOverride != "claude:work" {
+		t.Fatalf("applyComposerSelectionFromProject did not restore Claude extras: ctx=%q think=%v ultra=%v inst=%q",
+			pv.contextWindowOverride, pv.alwaysThinkingOverride, pv.ultracodeOverride, pv.providerInstanceOverride)
+	}
+
+	// Verify agentSessionView saved* + persistedComposerDraft round-trip.
+	pv.draft = "hello claude"
+	sv := &agentSessionView{}
+	applyAgentPaneDraftToSession(sv, pv)
+	if sv.savedContextWindowOverride != "1m" || sv.savedAlwaysThinkingOverride == nil || *sv.savedAlwaysThinkingOverride ||
+		sv.savedUltracodeOverride == nil || !*sv.savedUltracodeOverride || sv.savedProviderInstanceOverride != "claude:work" {
+		t.Fatalf("applyAgentPaneDraftToSession did not save Claude extras")
+	}
+
+	pd, ok := buildPersistedComposerDraftFromSessionView("sess-c1", sv, 12345)
+	if !ok || pd.ContextWindowOverride != "1m" || pd.AlwaysThinkingOverride == nil || *pd.AlwaysThinkingOverride ||
+		pd.UltracodeOverride == nil || !*pd.UltracodeOverride || pd.ProviderInstanceOverride != "claude:work" {
+		t.Fatalf("buildPersistedComposerDraftFromSessionView mismatch: ok=%v pd=%+v", ok, pd)
+	}
+
+	pv2 := &agentPaneView{}
+	applyPersistedDraftToPane(pd, pv2)
+	if pv2.contextWindowOverride != "1m" || pv2.alwaysThinkingOverride == nil || *pv2.alwaysThinkingOverride ||
+		pv2.ultracodeOverride == nil || !*pv2.ultracodeOverride || pv2.providerInstanceOverride != "claude:work" {
+		t.Fatalf("applyPersistedDraftToPane did not restore Claude extras")
+	}
+}
+
+func TestClaudePoolCooldownBannerAndSubagentStopButton(t *testing.T) {
+	for _, k := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	resetStr := now.Add(15 * time.Minute).Format(time.RFC3339)
+
+	// Pool has Opus 100% exhausted on seven_day_opus, Sonnet unaffected.
+	a.usage.limits[localServerID] = usagesvc.LimitsSnapshot{
+		ReadAt: now.Format(time.RFC3339),
+		Accounts: []usagesvc.ProviderAccountLimits{{
+			Driver:     usagesvc.ProviderClaude,
+			AccountKey: "default",
+			Windows: []usagesvc.LimitWindow{
+				{ID: "seven_day_opus", UsedPercent: 100, ResetsAt: resetStr},
+			},
+		}},
+	}
+
+	blk := &UIBlock{ID: "blk-claude-cd", Kind: blockKindAgentChat}
+	pv := &agentPaneView{
+		engineOverride: agentsvc.EngineClaude,
+		modelOverride:  "claude-opus-4-6",
+	}
+	sv := &agentSessionView{}
+
+	// 1. Pool cooldown banner renders for claude-opus-4-6.
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(c.Theme().Dark)
+		tones := a.agentChatTones(c.Theme(), p)
+		tx := a.tx(c)
+		a.renderAgentClaudePoolCooldownBanner(c, tones, p, tx, blk, pv, sv)
+	}, 720, 200)
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "All Claude accounts are cooling down") {
+		t.Fatalf("expected pool cooldown text for exhausted claude-opus-4-6, got %v", tt.Texts())
+	}
+	// Switch to Sonnet -> seven_day_opus does NOT limit Sonnet, so banner disappears.
+	pv.modelOverride = "claude-sonnet-4-6"
+	tt.Frame()
+	if strings.Contains(strings.Join(tt.Texts(), "\n"), "All Claude accounts are cooling down") {
+		t.Fatalf("expected no pool cooldown banner for non-limited claude-sonnet-4-6, got %v", tt.Texts())
+	}
+
+	// 2. Running Claude subagent row exposes Stop button; completed row does not.
+	activeItem := &agentRenderItem{
+		ID:     "toolu_sub_9",
+		Kind:   "subagent",
+		Status: agentsvc.SubagentStatusRunning,
+		Subagents: []agentsvc.SubagentStateMeta{{
+			SubagentID: "claude:task-sub-9",
+			Title:      "Explorer",
+			Status:     agentsvc.SubagentStatusRunning,
+		}},
+	}
+	doneItem := &agentRenderItem{
+		ID:     "toolu_sub_done",
+		Kind:   "subagent",
+		Status: agentsvc.SubagentStatusCompleted,
+		Subagents: []agentsvc.SubagentStateMeta{{
+			SubagentID: "claude:task-sub-done",
+			Title:      "DoneWorker",
+			Status:     agentsvc.SubagentStatusCompleted,
+		}},
+	}
+	ttSubActive := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(c.Theme().Dark)
+		tones := a.agentChatTones(c.Theme(), p)
+		tx := a.tx(c)
+		a.renderAgentSubagentRow(c, c.Theme(), p, tones, tx, blk.ID, activeItem, false)
+	}, 720, 200)
+	ttSubActive.Frame()
+	if _, ok := ttSubActive.AccessByRole(ui.RoleButton, "Stop"); !ok {
+		t.Fatalf("expected Stop button on running Claude subagent row, access=%v", ttSubActive.AccessAll())
+	}
+
+	ttSubDone := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(c.Theme().Dark)
+		tones := a.agentChatTones(c.Theme(), p)
+		tx := a.tx(c)
+		a.renderAgentSubagentRow(c, c.Theme(), p, tones, tx, blk.ID, doneItem, false)
+	}, 720, 200)
+	ttSubDone.Frame()
+	if _, ok := ttSubDone.AccessByRole(ui.RoleButton, "Stop"); ok {
+		t.Fatalf("did not expect Stop button on completed Claude subagent row")
+	}
 }

@@ -161,11 +161,11 @@ func (a *app) terminalCustomKeybinds() []terminal.Keybind {
 		}
 		out = append(out, terminal.Keybind{Mods: mods, Key: k, Action: act, Performable: performable})
 	}
-	rebind("pane.copy", terminal.ActionCopy, ui.Super, ui.KeyC, false)
-	rebind("pane.paste", terminal.ActionPaste, ui.Super, ui.KeyV, false)
-	rebind("pane.select_all", terminal.ActionSelectAll, ui.Super, ui.KeyA, false)
-	rebind("client.font.increase", terminal.ActionIncreaseFontSize, ui.Super|ui.Shift, ui.KeyEqual, false)
-	rebind("client.font.decrease", terminal.ActionDecreaseFontSize, ui.Super, ui.KeyMinus, false)
-	rebind("client.font.reset", terminal.ActionResetFontSize, ui.Super, ui.Key0, false)
+	rebind("pane.copy", terminal.ActionCopy, ui.Cmd, ui.KeyC, false)
+	rebind("pane.paste", terminal.ActionPaste, ui.Cmd, ui.KeyV, false)
+	rebind("pane.select_all", terminal.ActionSelectAll, ui.Cmd, ui.KeyA, false)
+	rebind("client.font.increase", terminal.ActionIncreaseFontSize, ui.Cmd|ui.Shift, ui.KeyEqual, false)
+	rebind("client.font.decrease", terminal.ActionDecreaseFontSize, ui.Cmd, ui.KeyMinus, false)
+	rebind("client.font.reset", terminal.ActionResetFontSize, ui.Cmd, ui.Key0, false)
 	return out
 }

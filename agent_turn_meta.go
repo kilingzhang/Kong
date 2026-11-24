@@ -188,7 +188,8 @@ func (sv *agentSessionView) ensureTurnMetaCache() {
 			if it.Kind == "assistant" && it.Phase != "commentary" && strings.TrimSpace(it.Text) != "" {
 				sv.turnHasFinalCache[tid] = true
 			}
-			if activeRootTurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" && !activeSeen[tid] {
+			if activeRootTurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" &&
+				it.Kind != agentsvc.TurnItemKindExtensionArtifact && it.Kind != agentsvc.TurnItemKindExtensionEvent && !activeSeen[tid] {
 				activeSeen[tid] = true
 				activeChain = append(activeChain, tid)
 			}
@@ -256,7 +257,8 @@ func agentRelayTurnChainFor(sv *agentSessionView, item *agentRenderItem) ([]stri
 			isTrailing = false
 			break
 		}
-		if it.TurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" && !seen[it.TurnID] {
+		if it.TurnID != "" && it.Kind != "compaction" && it.Kind != "scheduler_event" &&
+			it.Kind != agentsvc.TurnItemKindExtensionArtifact && it.Kind != agentsvc.TurnItemKindExtensionEvent && !seen[it.TurnID] {
 			seen[it.TurnID] = true
 			chain = append(chain, it.TurnID)
 		}
@@ -284,21 +286,24 @@ func agentSingleTurnWorkedMs(sv *agentSessionView, turnID string) int64 {
 	if sv == nil || turnID == "" {
 		return 0
 	}
-	if d := sv.turnDurationMs[turnID]; d > 0 {
-		return d
-	}
-	if sv.useMetaCache() {
-		sv.ensureTurnMetaCache()
-		return sv.turnStepSumMsCache[turnID]
-	}
-	var sum int64
-	for _, it := range sv.items {
-		if it == nil || it.TurnID != turnID || it.DurationMs <= 0 {
-			continue
+	best := sv.turnDurationMs[turnID]
+	if best <= 0 {
+		if sv.useMetaCache() {
+			sv.ensureTurnMetaCache()
+			best = sv.turnStepSumMsCache[turnID]
+		} else {
+			for _, it := range sv.items {
+				if it == nil || it.TurnID != turnID || it.DurationMs <= 0 {
+					continue
+				}
+				best += it.DurationMs
+			}
 		}
-		sum += it.DurationMs
 	}
-	return sum
+	if liveMs := sv.traceLiveElapsedMs[turnID]; liveMs > best {
+		best = liveMs
+	}
+	return best
 }
 
 // codexTurnStartMsFor reports when the turn began: the earliest user message
@@ -336,12 +341,16 @@ func agentTurnStartMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 // total elapsed time across all turns in an automatic scheduler relay once
 // complete, or the turn's recorded/summed duration for ordinary single turns.
 func agentTurnWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.Time) (int64, bool) {
+	return agentTurnWorkedMsWithSession(sv, agentsvc.Session{}, false, item, now)
+}
+
+func agentTurnWorkedMsWithSession(sv *agentSessionView, sess agentsvc.Session, hasSess bool, item *agentRenderItem, now time.Time) (int64, bool) {
 	if sv == nil || item == nil {
 		return 0, false
 	}
 	chain, isTrailing := agentRelayTurnChainFor(sv, item)
 	running := false
-	if sv.status == "running" {
+	if sv.status == "running" || (isTrailing && hasSess && sess.HasActiveWork()) {
 		if item.TurnID == "" {
 			running = true
 		} else if sv.activeTurnID == "" {
@@ -359,10 +368,16 @@ func agentTurnWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.
 		}
 	}
 	if running {
-		if startMs := agentTurnStartMsFor(sv, item); startMs > 0 {
-			if d := now.UnixMilli() - startMs; d > 0 {
-				return d, true
+		startMs := agentTurnStartMsFor(sv, item)
+		if startMs <= 0 && isTrailing && hasSess && sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
+			startMs = *sess.TurnStartedAt
+		}
+		if startMs > 0 {
+			d := now.UnixMilli() - startMs
+			if d < 1000 {
+				d = 1000
 			}
+			return d, true
 		}
 	}
 	if len(chain) > 1 {
@@ -469,10 +484,14 @@ func agentTurnHasMidTurnSteer(sv *agentSessionView, turnID string) bool {
 // Mid-turn guidance belongs to a turn that already has its timer on the message
 // that started it, so guidance bubbles never run a second clock.
 func agentUserMetaWorkedMsFor(sv *agentSessionView, item *agentRenderItem, now time.Time) (int64, bool) {
+	return agentUserMetaWorkedMsWithSession(sv, agentsvc.Session{}, false, item, now)
+}
+
+func agentUserMetaWorkedMsWithSession(sv *agentSessionView, sess agentsvc.Session, hasSess bool, item *agentRenderItem, now time.Time) (int64, bool) {
 	if sv == nil || item == nil || agentIsMidTurnSteer(sv, item) {
 		return 0, false
 	}
-	return agentTurnWorkedMsFor(sv, item, now)
+	return agentTurnWorkedMsWithSession(sv, sess, hasSess, item, now)
 }
 
 // codexTurnEndMsFor reports when a turn finished: the recorded completion time,
@@ -486,14 +505,38 @@ func agentTurnEndMsFor(sv *agentSessionView, item *agentRenderItem) int64 {
 			return ms
 		}
 	}
-	startMs := item.SentAtMs
+	if item.CompletedAtMs > 0 {
+		return item.CompletedAtMs
+	}
 	if item.TurnID != "" {
+		var maxItemEnd int64
 		for _, it := range sv.items {
-			if it != nil && it.Kind == "user" && it.TurnID == item.TurnID && it.SentAtMs > 0 {
-				startMs = it.SentAtMs
-				break
+			if it != nil && it.TurnID == item.TurnID && it.CompletedAtMs > maxItemEnd {
+				maxItemEnd = it.CompletedAtMs
 			}
 		}
+		if maxItemEnd > 0 {
+			return maxItemEnd
+		}
+	}
+	startMs := item.SentAtMs
+	if item.TurnID != "" {
+		if sv.turnStartedAtMs != nil {
+			if ts := sv.turnStartedAtMs[item.TurnID]; ts > 0 {
+				startMs = ts
+			}
+		}
+		if startMs <= 0 {
+			for _, it := range sv.items {
+				if it != nil && it.Kind == "user" && it.TurnID == item.TurnID && it.SentAtMs > 0 {
+					startMs = it.SentAtMs
+					break
+				}
+			}
+		}
+	}
+	if startMs <= 0 {
+		startMs = item.StartedAtMs
 	}
 	if startMs <= 0 {
 		return 0
@@ -523,7 +566,6 @@ func turnActionVisibility(el ui.Element, key string, target float32, disableMoti
 }
 
 func styleTurnGhostAction(c *ui.Context, btn ui.Element, p uiPalette, activeAccent, disableMotion bool) ui.Element {
-	_ = c
 	switch {
 	case btn.Pressed():
 		if activeAccent {
@@ -531,7 +573,7 @@ func styleTurnGhostAction(c *ui.Context, btn ui.Element, p uiPalette, activeAcce
 		} else {
 			btn.Background(p.Pressed)
 		}
-	case btn.Hovered():
+	case touchHover(c, btn):
 		if activeAccent {
 			btn.Background(p.Accent.Alpha(0.16))
 		} else {
@@ -544,6 +586,9 @@ func styleTurnGhostAction(c *ui.Context, btn ui.Element, p uiPalette, activeAcce
 	pressTarget := float32(1)
 	if btn.Pressed() {
 		pressTarget = 0.94
+		if usesTouchControls(c) {
+			pressTarget = 0.90
+		}
 	}
 	var pressScale float32
 	if disableMotion {
@@ -574,6 +619,13 @@ func agentItemCopyState(c *ui.Context, sv *agentSessionView, itemID string) bool
 	return false
 }
 
+func turnFooterActionSize(c *ui.Context) (w, h float32) {
+	if usesTouchControls(c) {
+		return 22, 30
+	}
+	return 22, 22
+}
+
 func renderTurnCopyButton(
 	c *ui.Context,
 	tones agentTones,
@@ -591,11 +643,11 @@ func renderTurnCopyButton(
 		icon = copiedIcon
 		iconColor = p.Accent
 	}
-	actionSize := workspaceControlSize(c, 22)
-	cb := ui.ButtonBase(c.Key(btnKey)).Size(actionSize, actionSize).Radius(actionSize / 2).Center().
+	btnW, btnH := turnFooterActionSize(c)
+	cb := ui.ButtonBase(c.Key(btnKey)).Size(btnW, btnH).Radius(min(btnW, btnH) / 2).Center().
 		Label(label).Tooltip(label)
 	styleTurnGhostAction(c, cb, p, copied, disableMotion)
-	if !copied && (cb.Hovered() || cb.Pressed()) {
+	if !copied && (touchHover(c, cb) || cb.Pressed()) {
 		iconColor = p.Text
 	}
 	cb.Children(func() {
@@ -605,6 +657,7 @@ func renderTurnCopyButton(
 	})
 	services := c.Services()
 	cb.OnClick(func() {
+		playTouchHapticSuccess(c)
 		services.WriteClipboard(textToCopy)
 		if sv != nil {
 			sv.copiedItemID = itemID
@@ -618,25 +671,27 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, tones agentTones, p uiPalett
 		return
 	}
 	now := c.Now()
-	sentAt := formatAgentSentTime(item.SentAtMs, now)
-	workMs, live := agentUserMetaWorkedMsFor(sv, item, now)
-	if live {
-		// The elapsed time ticks once a second while the turn is still running.
-		c.After(time.Second)
-	}
-	showWork := workMs > 0
-	canCopy := strings.TrimSpace(item.Text) != ""
 	sessID := ""
 	if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
 		sessID = blk.SessionID
 	}
+	sess, hasSess := a.agentFindSession(sessID)
+	workMs, live := agentUserMetaWorkedMsWithSession(sv, sess, hasSess, item, now)
+	if live && !c.WindowHidden() {
+		// The elapsed time ticks once a second while the turn is still running.
+		c.After(time.Second)
+	}
+	sentAtMs := item.SentAtMs
+	if sentAtMs <= 0 && live && hasSess && sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
+		sentAtMs = *sess.TurnStartedAt
+	}
+	sentAt := formatAgentSentTime(sentAtMs, now)
+	showWork := workMs > 0
+	canCopy := strings.TrimSpace(item.Text) != ""
 	// Rolling back is turn-level: it rewinds to before the message that started
 	// the turn. Mid-turn guidance and read-only subagent prompts show no rollback.
-	isSubagentSess := false
-	if sess, ok := a.agentFindSession(sessID); ok && sess.IsSubagent() {
-		isSubagentSess = true
-	}
-	canRollback := !isSubagentSess && sessID != "" && sv != nil && sv.status != "running" && strings.TrimSpace(item.TurnID) != "" &&
+	isSubagentSess := hasSess && sess.IsSubagent()
+	canRollback := !isSubagentSess && sessID != "" && sv != nil && sv.status != "running" && !(hasSess && sess.HasActiveWork()) && strings.TrimSpace(item.TurnID) != "" &&
 		!agentIsMidTurnSteer(sv, item)
 	if sentAt == "" && !showWork && !canCopy && !canRollback {
 		return
@@ -646,16 +701,23 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, tones agentTones, p uiPalett
 	copied := canCopy && agentItemCopyState(c, sv, itemKey)
 	disableMotion := a.pillMotionDisabled(c)
 
-	actionSize := workspaceControlSize(c, 22)
-	userMetaRow := ui.Row(c.Key("user-meta-" + itemKey)).Shrink(0).MinWidth(0).Gap(6).
+	touchControls := usesTouchControls(c)
+	btnW, btnH := turnFooterActionSize(c)
+	metaGap := float32(4)
+	actionGap := float32(1)
+	if touchControls {
+		metaGap = 2
+		actionGap = 0
+	}
+	userMetaRow := ui.Row(c.Key("user-meta-" + itemKey)).Shrink(0).MinWidth(0).Gap(metaGap).
 		AlignItems(ui.Center)
-	if usesTouchControls(c) {
-		userMetaRow.MinHeight(actionSize).Wrap()
+	if touchControls {
+		userMetaRow.MinHeight(btnH).Wrap()
 	} else {
-		userMetaRow.Height(actionSize)
+		userMetaRow.Height(btnH)
 	}
 	metaTarget := float32(0)
-	if usesTouchControls(c) || turnHovered || copied || live || userMetaRow.Hovered() {
+	if touchControls || turnHovered || copied || userMetaRow.Hovered() {
 		metaTarget = 1
 	}
 	if vis := turnActionVisibility(userMetaRow, "umeta-vis", metaTarget, disableMotion); vis < 0.999 {
@@ -663,7 +725,7 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, tones agentTones, p uiPalett
 	}
 	userMetaRow.Children(func() {
 		if sentAt != "" {
-			full := time.UnixMilli(item.SentAtMs).Local().Format("2006-01-02 15:04:05")
+			full := time.UnixMilli(sentAtMs).Local().Format("2006-01-02 15:04:05")
 			ui.Text(c, sentAt).FontSize(11).FontFeatures("tnum").TextColor(tones.Secondary).
 				SingleLine().Tooltip(tx.AgentTurnSentAt(full))
 		}
@@ -677,43 +739,47 @@ func (a *app) renderAgentUserMetaRow(c *ui.Context, tones agentTones, p uiPalett
 			}
 		}
 
-		if canCopy {
-			renderTurnCopyButton(
-				c, tones, p,
-				"user-copy-"+itemKey, "user-copy-swap-"+itemKey,
-				tx.AgentCopyUserMessage(), tx.AgentCopiedUserMessage(), item.Text,
-				copied, disableMotion, sv, itemKey,
-			)
-		}
-
-		if canRollback {
-			rewindKey := agentPendingOpKey(agentPendingRewind, sessID)
-			rewindActive := a.agentPendingOpActive(c, rewindKey)
-			rewindTarget := a.agentPendingOpDetail(rewindKey)
-			rewindThis := rewindActive && rewindTarget != "" && rewindTarget == item.TurnID
-			rollbackLabel := tx.AgentTurnRollbackAction()
-			if rewindThis {
-				rollbackLabel = tx.AgentRollingBackAction()
-			}
-			rb := ui.ButtonBase(c.Key("user-rollback-"+itemKey)).Size(actionSize, actionSize).Radius(actionSize / 2).Center().
-				Label(rollbackLabel).Tooltip(tx.AgentTurnRollbackTooltip()).Disabled(rewindThis)
-			styleTurnGhostAction(c, rb, p, false, disableMotion)
-			rbColor := tones.Secondary
-			if rb.Hovered() || rb.Pressed() {
-				rbColor = p.Text
-			}
-			rb.Children(func() {
-				if rewindThis {
-					renderPixelOrbitSpinner(c, 12.5, c.Theme().Dark, p, disableMotion)
-					return
+		if canCopy || canRollback {
+			ui.Row(c).Gap(actionGap).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if canCopy {
+					renderTurnCopyButton(
+						c, tones, p,
+						"user-copy-"+itemKey, "user-copy-swap-"+itemKey,
+						tx.AgentCopyUserMessage(), tx.AgentCopiedUserMessage(), item.Text,
+						copied, disableMotion, sv, itemKey,
+					)
 				}
-				agentRollbackIcon.standardView(c, rbColor)
+
+				if canRollback {
+					rewindKey := agentPendingOpKey(agentPendingRewind, sessID)
+					rewindActive := a.agentPendingOpActive(c, rewindKey)
+					rewindTarget := a.agentPendingOpDetail(rewindKey)
+					rewindThis := rewindActive && rewindTarget != "" && rewindTarget == item.TurnID
+					rollbackLabel := tx.AgentTurnRollbackAction()
+					if rewindThis {
+						rollbackLabel = tx.AgentRollingBackAction()
+					}
+					rb := ui.ButtonBase(c.Key("user-rollback-"+itemKey)).Size(btnW, btnH).Radius(min(btnW, btnH) / 2).Center().
+						Label(rollbackLabel).Tooltip(tx.AgentTurnRollbackTooltip()).Disabled(rewindThis)
+					styleTurnGhostAction(c, rb, p, false, disableMotion)
+					rbColor := tones.Secondary
+					if rb.Hovered() || rb.Pressed() {
+						rbColor = p.Text
+					}
+					rb.Children(func() {
+						if rewindThis {
+							renderPixelOrbitSpinner(c, 12.5, c.Theme().Dark, p, disableMotion)
+							return
+						}
+						agentRollbackIcon.standardView(c, rbColor)
+					})
+					if !rewindThis {
+						rb.OnClick(func() {
+							a.agentOpenRollbackConfirm(blockID, sv, item)
+						})
+					}
+				}
 			})
-			if !rewindThis {
-				rb.OnClick(func() {
-					a.agentOpenRollbackConfirm(blockID, sv, item)
-				})
-			}
 		}
 	})
 }
@@ -727,6 +793,9 @@ func (a *app) agentOpenRollbackConfirm(blockID string, sv *agentSessionView, ite
 		sessID = blk.SessionID
 	}
 	if sessID == "" {
+		return
+	}
+	if sess, ok := a.agentFindSession(sessID); ok && sess.HasActiveWork() {
 		return
 	}
 	start := -1
@@ -846,16 +915,22 @@ func (a *app) agentRestoreDraft(sessionID string, restore *agentRestoreDraft) {
 		pv.selectedSkills = cloneAgentSkills(restore.skills)
 		pv.mentions = cloneAgentMentions(restore.mentions)
 		pv.composerHandle.Focus()
+		a.savePersistedPaneDraft(blk, pv, "")
 	}
 	if blk := a.ensureLayout().Blocks[restore.blockID]; blk != nil && blk.SessionID == sessionID {
 		apply(blk)
 		a.invalidateAllWindows()
 		return
 	}
+	applied := false
 	for _, blk := range a.ensureLayout().Blocks {
 		if blk != nil && blk.SessionID == sessionID {
 			apply(blk)
+			applied = true
 		}
+	}
+	if !applied {
+		a.restoreAgentFailedDraftToSessionView(sessionID, restore.text, restore.attachments, restore.media, restore.skills, restore.mentions)
 	}
 	a.invalidateAllWindows()
 }
@@ -1087,7 +1162,7 @@ func (a *app) agentRollbackOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
 				ui.Row(c.Key("codex-rollback-error")).FillWidth().Padding(7, 10).Radius(8).Gap(8).AlignItems(ui.Center).
 					Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
 					statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-					ui.Text(c, displayHomeText(st.err)).FontSize(12).FontWeight(500).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0)
+					ui.Text(c, displayHomeText(st.err)).FontSize(12).FontWeight(500).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 				})
 			}
 

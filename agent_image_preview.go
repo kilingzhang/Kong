@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -19,17 +18,105 @@ import (
 
 // openImagePreview shows an already loaded image over the workspace.
 func (a *app) openImagePreview(label string, src ui.ImageSource, width, height int, size int64, gifData []byte) {
+	a.openImagePreviewWithEditTarget(label, src, width, height, size, gifData, nil)
+}
+
+// openImagePreviewFromThumb opens the workspace lightbox immediately with the
+// cached image and, if thumb is a downscaled remote preview, progressively
+// upgrades to the full-resolution original in the background.
+func (a *app) openImagePreviewFromThumb(label string, thumb *agentThumbEntry, editTarget *agentImageEditTarget) {
+	if thumb == nil || !thumb.ok || thumb.src == nil {
+		return
+	}
+	w, h := thumb.w, thumb.h
+	if thumb.origW > 0 && thumb.origH > 0 {
+		w, h = thumb.origW, thumb.origH
+	}
+	if w <= 0 || h <= 0 {
+		iw, ih := ui.ImageSize(thumb.src)
+		w, h = int(iw+0.5), int(ih+0.5)
+	}
+	a.openImagePreviewWithEditTarget(label, thumb.src, w, h, thumb.size, thumb.gifData, editTarget)
+	if !thumb.isPreview || !a.runtimeReady || thumb.remoteSID == "" || thumb.remotePath == "" {
+		return
+	}
+	client := a.serverClientFor(thumb.remoteSID)
+	if client == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	previewSrc := thumb.src
+	a.agent.imagePreview.cancelFullRes = cancel
+	a.agent.imagePreview.upgradingFullRes = true
+	sid, remotePath := thumb.remoteSID, thumb.remotePath
+	go func() {
+		res, err := readRemoteImagePreviewBytes(client, remotePath, filePreviewMaxImageSize, false)
+		if err != nil || ctx.Err() != nil || len(res.data) == 0 || res.truncated {
+			mygo.RunOnMain(func() {
+				if a.agent.imagePreview.src == previewSrc {
+					a.agent.imagePreview.upgradingFullRes = false
+					a.invalidateAllWindows()
+				}
+			})
+			return
+		}
+		fullSrc, decErr := decodeMarkdownImageBytes(filepath.Ext(remotePath), res.data)
+		if decErr != nil || fullSrc == nil || ctx.Err() != nil {
+			mygo.RunOnMain(func() {
+				if a.agent.imagePreview.src == previewSrc {
+					a.agent.imagePreview.upgradingFullRes = false
+					a.invalidateAllWindows()
+				}
+			})
+			return
+		}
+		fw, fh := ui.ImageSize(fullSrc)
+		fullGIF := imagePreviewGIFData(res.data)
+		mygo.RunOnMain(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			// Cache the full-res bitmap on the thumb entry too so subsequent zooms are instant.
+			if thumb.remoteSID == sid && thumb.remotePath == remotePath {
+				thumb.src = fullSrc
+				thumb.isPreview = false
+				thumb.w = int(fw + 0.5)
+				thumb.h = int(fh + 0.5)
+				thumb.origW = thumb.w
+				thumb.origH = thumb.h
+				thumb.size = res.totalSize
+				thumb.gifData = fullGIF
+			}
+			if a.agent.imagePreview.open && a.agent.imagePreview.src == previewSrc {
+				a.agent.imagePreview.src = fullSrc
+				a.agent.imagePreview.width = int(fw + 0.5)
+				a.agent.imagePreview.height = int(fh + 0.5)
+				if res.totalSize > 0 {
+					a.agent.imagePreview.size = res.totalSize
+				}
+				a.agent.imagePreview.upgradingFullRes = false
+				if len(fullGIF) > 0 && a.agent.imagePreview.gifPlayer == nil {
+					a.loadImagePreviewGIF(fullGIF)
+				}
+				a.invalidateAllWindows()
+			}
+		})
+	}()
+}
+
+func (a *app) openImagePreviewWithEditTarget(label string, src ui.ImageSource, width, height int, size int64, gifData []byte, editTarget *agentImageEditTarget) {
 	if a.agent.imagePreview.src != nil {
 		a.closeImagePreview()
 	}
 	a.agent.imagePreview = agentImagePreview{
-		open:   true,
-		src:    src,
-		label:  label,
-		width:  width,
-		height: height,
-		size:   size,
-		zoom:   1,
+		open:       true,
+		src:        src,
+		label:      label,
+		width:      width,
+		height:     height,
+		size:       size,
+		zoom:       1,
+		editTarget: editTarget,
 	}
 	if len(gifData) != 0 {
 		a.loadImagePreviewGIF(gifData)
@@ -120,8 +207,29 @@ func (a *app) agentPreviewMediaAt(location agentUserMessageLocation, m agentsvc.
 	a.agentOpenMediaSource(location, m)
 }
 
+func (a *app) agentPreviewComposerMedia(blockID, projectRoot string, mediaIdx int, m agentsvc.MediaInput, label string) {
+	location := a.agentMessageLocation(blockID, projectRoot)
+	switch m.Kind {
+	case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
+		if thumb := a.agentLoadImageThumbForServer(location.serverID, agentMediaItemSource(m)); thumb != nil && thumb.ok && thumb.src != nil {
+			target := &agentImageEditTarget{
+				blockID:  blockID,
+				mediaIdx: mediaIdx,
+				serverID: location.serverID,
+				media:    m,
+			}
+			a.openImagePreviewWithEditTarget(label, thumb.src, thumb.w, thumb.h, thumb.size, thumb.gifData, target)
+			return
+		}
+	}
+	a.agentPreviewMediaAt(location, m, label)
+}
+
 func (a *app) closeImagePreview() {
 	st := &a.agent.imagePreview
+	if st.cancelFullRes != nil {
+		st.cancelFullRes()
+	}
 	if st.cancelGIF != nil {
 		st.cancelGIF()
 	}
@@ -149,19 +257,38 @@ func sizeImagePreview(width, height, maxW, maxH, fit, zoom float32) imagePreview
 }
 
 func imagePreviewControl(c *ui.Context, key, label string, width, height float32, enabled bool, action func()) ui.Element {
-	btn := ui.ButtonBase(c.Key(key)).Size(width, height).Radius(6).Center().
-		Label(label).Tooltip(label).Disabled(!enabled).OnClick(action)
+	btn := ui.ButtonBase(c.Key(key)).Size(width, height).Radius(8).Center().
+		Label(label).Tooltip(label).Disabled(!enabled).OnClick(func() {
+		playTouchHapticSelection(c)
+		if action != nil {
+			action()
+		}
+	})
 	if btn.Pressed() {
-		btn.Background(ui.RGBA(255, 255, 255, 0.16))
-	} else if btn.Hovered() {
+		btn.Background(ui.RGBA(255, 255, 255, 0.20))
+	} else if touchHover(c, btn) {
 		btn.Background(ui.RGBA(255, 255, 255, 0.11))
+	}
+	if enabled {
+		applyTouchPressScale(c, btn, 0.92, c.Preferences().ReduceMotion)
 	}
 	return btn
 }
 
 func (a *app) agentImagePreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) {
+	a.agentImagePreviewOverlayForWindow(c, t, p, false)
+}
+
+func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p uiPalette, inSettingsWindow bool) {
 	st := &a.agent.imagePreview
 	if !st.open || st.src == nil {
+		return
+	}
+	bothOpen := a.win != nil && !a.win.IsDestroyed() && a.settingsWin != nil && !a.settingsWin.IsDestroyed()
+	if bothOpen && st.inSettingsWindow != inSettingsWindow {
+		return
+	}
+	if !bothOpen && inSettingsWindow && !st.inSettingsWindow {
 		return
 	}
 	tx := a.tx(c)
@@ -224,56 +351,127 @@ func (a *app) agentImagePreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) 
 	whiteMuted := ui.RGBA(255, 255, 255, 0.62)
 	btnSize := a.touchControlSize(c, 24)
 	fitBtnW := max(float32(48), btnSize)
-	type imgDragState struct{ offset ui.Point }
+	type imgDragState struct {
+		offset      ui.Point
+		prevOpen    bool
+		enterPrimed bool
+	}
 	dragSt := ui.Local(c.Root(), "codex-img-drag", func() imgDragState { return imgDragState{} })
+	disableMotion := a.agentMotionDisabled(c) || c.Instant()
 
 	dialog := ui.DialogBase(c.Key("codex-image-preview"), &st.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.78)).Center().
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.80)).Center().
 			Padding(max(16, safeTop+8), max(16, safeRight+8), max(16, hwBottom+8), max(16, safeLeft+8))
 		panel.Column().Width(panelW).MaxWidthPercent(96).Gap(10).AlignItems(ui.Center).
 			Label(tx.AgentImagePreviewTitle())
 		if !st.open {
 			dragSt.offset = ui.Point{}
+			dragSt.prevOpen = false
+			dragSt.enterPrimed = false
 			return
 		}
+		if !dragSt.prevOpen {
+			dragSt.prevOpen = true
+			dragSt.offset = ui.Point{}
+			dragSt.enterPrimed = disableMotion
+			if !disableMotion {
+				panel.Jump("img-enter", 0)
+				c.AnimationFrame()
+			} else {
+				panel.Jump("img-enter", 1)
+			}
+		}
+		var enterProg float32 = 1
+		if disableMotion {
+			enterProg = panel.Jump("img-enter", 1)
+			dragSt.enterPrimed = true
+		} else if !dragSt.enterPrimed {
+			enterProg = 0
+			dragSt.enterPrimed = true
+			c.AnimationFrame()
+		} else {
+			enterProg = panel.AnimateTo("img-enter", 1, a.gestureSheetAnim(c))
+		}
+		enterProg = max(0, min(1, enterProg))
+
 		const dismissDist = float32(120)
+		dismissTarget := max(float32(180), min(float32(340), winH*0.38))
 		var dragFrac float32
 		if zoom <= 1.02 {
 			dragOpts := ui.DraggableOptions{
 				Axis:   ui.Vertical,
-				Bounds: &ui.Rect{Y: -dismissDist * 1.6, H: dismissDist * 3.2},
+				Bounds: &ui.Rect{Y: -dismissTarget * 1.2, H: dismissTarget * 2.4},
 				Snap: func(pt ui.Point) ui.Point {
 					if pt.Y <= -dismissDist*0.5 {
-						return ui.Point{Y: -dismissDist}
+						return ui.Point{Y: -dismissTarget}
 					}
 					if pt.Y >= dismissDist*0.5 {
-						return ui.Point{Y: dismissDist}
+						return ui.Point{Y: dismissTarget}
 					}
 					return ui.Point{}
 				},
-				Animation: a.gestureDragAnim(c),
+				Animation: a.gestureSheetAnim(c),
 			}
 			panel.Draggable(&dragSt.offset, dragOpts)
 			shownY := panel.DragOffset().Y
 			absShownY := max(shownY, -shownY)
 			absOffY := max(dragSt.offset.Y, -dragSt.offset.Y)
-			if !panel.Dragging() && absOffY >= dismissDist*0.82 &&
-				(!panel.Transitioning() || absShownY >= dismissDist*0.78) {
+			if !panel.Dragging() && absOffY >= dismissTarget*0.5 &&
+				(disableMotion || !panel.Transitioning() || absShownY >= dismissTarget*0.86) {
 				dragSt.offset = ui.Point{}
+				dragSt.prevOpen = false
+				dragSt.enterPrimed = false
 				a.touchHapticLight(c)
 				a.closeImagePreview()
 				return
 			}
-			dragFrac = max(float32(0), min(float32(1), absShownY/dismissDist))
+			dragFrac = max(float32(0), min(float32(1), absShownY/dismissTarget))
 		} else {
 			dragSt.offset = ui.Point{}
 		}
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.78*(1-dragFrac*0.7)))
+		backdrop.Background(ui.RGBA(0, 0, 0, 0.80*enterProg*(1-dragFrac*0.85)))
+		if !disableMotion {
+			enterScale := 0.92 + 0.08*enterProg
+			dragScale := 1 - 0.14*dragFrac
+			totalScale := enterScale * dragScale
+			if totalScale < 0.999 {
+				panel.Scale(totalScale, totalScale)
+			}
+			if enterProg < 0.999 {
+				panel.Opacity(enterProg)
+			}
+		}
 
 		panel.Children(func() {
 			ui.Row(c.Key("codex-image-preview-head")).Width(panelW).Justify(ui.End).Children(func() {
 				ui.Row(c).Padding(3).Radius(10).Gap(2).AlignItems(ui.Center).
 					Background(ui.RGBA(18, 18, 22, 0.72)).Border(0.5, ui.RGBA(255, 255, 255, 0.14)).Children(func() {
+					if st.editTarget != nil {
+						tgt := *st.editTarget
+						lbl := st.label
+						editBtn := ui.ButtonBase(c.Key("codex-image-preview-edit")).
+							Height(btnSize).Padding(0, 8).Radius(8).Gap(5).AlignItems(ui.Center).
+							Label(tx.AgentImageEdit()).Tooltip(tx.AgentImageEdit()).OnClick(func() {
+							playTouchHapticSelection(c)
+							a.closeImagePreview()
+							if tgt.feedbackAttID != "" {
+								a.openImageEditorForFeedbackAttachment(tgt.feedbackAttID)
+							} else {
+								a.openImageEditorForComposer(tgt.blockID, tgt.mediaIdx, tgt.media, lbl)
+							}
+						})
+						if editBtn.Pressed() {
+							editBtn.Background(ui.RGBA(255, 255, 255, 0.22))
+						} else if touchHover(c, editBtn) {
+							editBtn.Background(ui.RGBA(255, 255, 255, 0.12))
+						}
+						applyTouchPressScale(c, editBtn, 0.94, c.Preferences().ReduceMotion)
+						editBtn.Children(func() {
+							wsEditIcon.standardView(c, white)
+							ui.Text(c, tx.AgentImageEditAction()).FontSize(11.5).FontWeight(500).TextColor(white).SingleLine()
+						})
+						ui.Box(c).Size(1, max(12, btnSize-10)).Background(ui.RGBA(255, 255, 255, 0.14)).Shrink(0)
+					}
 					imagePreviewControl(c, "codex-image-preview-zoom-out", tx.AgentImagePreviewZoomOut(), btnSize, btnSize, zoom > minZoom,
 						func() { setZoom(zoom / step) }).Children(func() { minimizeIcon.standardView(c, white) })
 					imagePreviewControl(c, "codex-image-preview-fit", tx.AgentImagePreviewFit(), fitBtnW, btnSize, zoom != 1,
@@ -362,12 +560,31 @@ func (a *app) agentImagePreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) 
 }
 
 func resolveMarkdownImageCandidates(rawURL, baseDir string) []string {
+	return resolveMarkdownImageCandidatesForFS(rawURL, baseDir, false)
+}
+
+func resolveMarkdownImageCandidatesForFS(rawURL, baseDir string, remoteFS bool) []string {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
 		return nil
 	}
 	resolveOne := func(rawPath string) string {
-		p := expandHomePath(filepath.FromSlash(strings.TrimSpace(rawPath)))
+		p := filepath.FromSlash(strings.TrimSpace(rawPath))
+		if p == "" {
+			return ""
+		}
+		if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+			if remoteFS {
+				suffix := strings.TrimLeft(p[2:], `/\`)
+				if suffix == "" {
+					return ""
+				}
+				return "~/" + filepath.ToSlash(filepath.Clean(suffix))
+			}
+			p = expandHomePath(p)
+		} else if !remoteFS {
+			p = expandHomePath(p)
+		}
 		if p == "" {
 			return ""
 		}
@@ -392,6 +609,11 @@ func resolveMarkdownImageCandidates(rawURL, baseDir string) []string {
 		p := u.Path
 		if p == "" {
 			p = u.Opaque
+			if strings.Contains(p, "%") {
+				if unescaped, uerr := url.PathUnescape(p); uerr == nil && unescaped != "" {
+					p = unescaped
+				}
+			}
 		}
 		if p != "" {
 			rawCandidates = append(rawCandidates, p)
@@ -449,22 +671,20 @@ func (a *app) newMarkdownImageLoader(serverID string, localClient *kongd.Client,
 			}
 			return decodeMarkdownImageBytes(ext, data)
 		}
-		candidates := resolveMarkdownImageCandidates(trimmed, baseDir)
+		candidates := resolveMarkdownImageCandidatesForFS(trimmed, baseDir, remoteFS)
 		if len(candidates) == 0 {
 			return nil, os.ErrNotExist
 		}
 		if remoteFS {
-			client := localClient
-			if sid != localServerID {
-				client = a.serverClientFor(sid)
+			client := a.serverClientFor(sid)
+			if client == nil && sid == localServerID {
+				client = localClient
 			}
 			if client == nil {
 				return nil, os.ErrNotExist
 			}
 			for _, pth := range candidates {
-				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-				data, totalSize, truncated, err := readRemoteFileBytes(ctx, client, pth, filePreviewMaxImageSize)
-				cancel()
+				data, totalSize, truncated, _, err := readRemoteImageBytes(client, pth, filePreviewMaxImageSize)
 				if err == nil && !truncated && totalSize <= filePreviewMaxImageSize && len(data) > 0 {
 					return decodeMarkdownImageBytes(filepath.Ext(pth), data)
 				}

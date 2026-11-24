@@ -297,13 +297,21 @@ func agentReqActionButton(
 	onClick func(),
 ) ui.Element {
 	dark := c.Theme().Dark
+	touch := usesTouchControls(c)
 	hPad := float32(10)
 	if primary {
 		hPad = 11
 	} else if danger {
 		hPad = 7
 	}
-	btn := ui.ButtonBase(c.Key(key)).Height(26).Padding(0, hPad).Radius(7).
+	btnH := float32(26)
+	rad := float32(7)
+	if touch {
+		btnH = 40
+		rad = 9
+		hPad += 4
+	}
+	btn := ui.ButtonBase(c.Key(key)).Height(btnH).Padding(0, hPad).Radius(rad).
 		Gap(5).Center().Shrink(0).Label(label).Disabled(disabled)
 	switch {
 	case disabled:
@@ -320,7 +328,7 @@ func agentReqActionButton(
 		btn.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28))
 		if btn.Pressed() {
 			btn.Background(p.Accent.Alpha(0.84))
-		} else if btn.Hovered() {
+		} else if touchHover(c, btn) {
 			btn.Background(p.Accent.Alpha(0.92))
 		} else {
 			btn.Background(p.Accent)
@@ -328,17 +336,29 @@ func agentReqActionButton(
 	case danger:
 		if btn.Pressed() {
 			btn.Background(p.DangerContainer)
-		} else if btn.Hovered() {
+		} else if touchHover(c, btn) {
 			btn.Background(p.DangerContainer.Alpha(0.68))
 		}
 	default:
-		agentTrayFieldSurface(btn, dark, p, tones, btn.Hovered(), btn.Pressed())
+		agentTrayFieldSurface(btn, dark, p, tones, touchHover(c, btn), btn.Pressed())
 	}
-	if !disabled && btn.Pressed() && !disableMotion {
-		btn.Scale(0.96, 0.96)
+	if !disabled {
+		if touch {
+			applyTouchPressScale(c, btn, 0.95, disableMotion)
+		} else if btn.Pressed() && !disableMotion {
+			btn.Scale(0.96, 0.96)
+		}
 	}
 	btn.OnClick(func() {
 		if !disabled && onClick != nil {
+			switch {
+			case primary:
+				playTouchHapticSuccess(c)
+			case danger:
+				playTouchHapticWarning(c)
+			default:
+				playTouchHapticSelection(c)
+			}
 			onClick()
 		}
 	})
@@ -350,20 +370,32 @@ func agentReqGhostButton(
 	key, label string, disabled, disableMotion bool,
 	onClick func(),
 ) ui.Element {
-	btn := ui.ButtonBase(c.Key(key)).Height(26).Padding(0, 7).Radius(7).
+	touch := usesTouchControls(c)
+	btnH := float32(26)
+	hPad := float32(7)
+	rad := float32(7)
+	if touch {
+		btnH = 40
+		hPad = 12
+		rad = 9
+	}
+	btn := ui.ButtonBase(c.Key(key)).Height(btnH).Padding(0, hPad).Radius(rad).
 		Gap(5).Center().Shrink(0).Label(label).Disabled(disabled)
 	if !disabled {
 		if btn.Pressed() {
 			btn.Background(p.Pressed)
-		} else if btn.Hovered() {
+		} else if touchHover(c, btn) {
 			btn.Background(surf.RowHover)
 		}
-		if btn.Pressed() && !disableMotion {
+		if touch {
+			applyTouchPressScale(c, btn, 0.95, disableMotion)
+		} else if btn.Pressed() && !disableMotion {
 			btn.Scale(0.96, 0.96)
 		}
 	}
 	btn.OnClick(func() {
 		if !disabled && onClick != nil {
+			playTouchHapticLight(c)
 			onClick()
 		}
 	})
@@ -731,8 +763,8 @@ func (a *app) bindAgentPendingRequestShortcuts(
 	// Deck-focused Esc declines/cancels without fighting M1 Esc Turn-Stop in composer-in.
 	deck.OnShortcut(0, ui.KeyEscape, declineAction)
 
-	// Cmd+Enter confirms the primary action cleanly even while empty composer or custom input has focus.
-	c.OnWindowShortcut(ui.Super, ui.KeyEnter, primaryAction)
+	// Cmd/Ctrl+Enter confirms the primary action cleanly even while empty composer or custom input has focus.
+	c.OnWindowShortcut(ui.Cmd, ui.KeyEnter, primaryAction)
 
 	if c.FocusTakesText() {
 		return
@@ -1129,7 +1161,7 @@ func renderAgentSessionScopeWarningRow(c *ui.Context, p uiPalette, key, warning 
 	ui.Row(c.Key(key)).FillWidth().Padding(6, 9).Radius(7).Gap(7).AlignItems(ui.Start).MinWidth(0).
 		Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
 		infoIcon.standardView(c, p.WarningOnContainer).Margin(1, 0, 0, 0).Shrink(0)
-		ui.Text(c, warning).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
+		ui.Text(c, warning).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 	})
 }
 
@@ -1272,17 +1304,19 @@ func (a *app) renderAgentFileChangeApprovalBody(
 						row := ui.Row(c.Key("req-fc-row-"+strconv.Itoa(idx))).FillWidth().Padding(2, 0).Gap(6).
 							Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0)
 						row.Children(func() {
-							openBtn := ui.ButtonBase(c.Key("fc-file-"+strconv.Itoa(idx))).Height(24).Padding(0, 6).Margin(0, 0, 0, -6).Radius(6).
+							openBtn := ui.ButtonBase(c.Key("fc-file-"+strconv.Itoa(idx))).Height(a.touchControlSize(c, 24)).Padding(0, 6).Margin(0, 0, 0, -6).Radius(6).
 								Gap(6).AlignItems(ui.Center).Justify(ui.Start).MinWidth(130).Grow(1).Shrink(1).
 								Label(rel)
 							if canOpen {
 								if openBtn.Pressed() {
 									openBtn.Background(p.Pressed)
-								} else if openBtn.Hovered() {
+								} else if touchHover(c, openBtn) {
 									openBtn.Background(surf.RowHover)
 								}
+								applyTouchPressScale(c, openBtn, 0.98, disableMotion)
 							}
 							openBtn.OnClick(func() {
+								a.touchHapticSelection(c)
 								if canOpen {
 									a.openFilePreviewFromBlock(blk.ID, targetRoot, tgt)
 								} else {
@@ -1316,21 +1350,20 @@ func (a *app) renderAgentFileChangeApprovalBody(
 							})
 
 							if canOpen {
-								diffBtn := ui.ButtonBase(c.Key("fc-view-diff-"+strconv.Itoa(idx))).Height(22).Padding(0, 7).Margin(0, -7, 0, 0).Radius(5).
+								diffBtn := ui.ButtonBase(c.Key("fc-view-diff-"+strconv.Itoa(idx))).Height(a.touchControlSize(c, 22)).Padding(0, 9).Margin(0, -7, 0, 0).Radius(7).
 									Gap(4).Center().Shrink(0).Label(tx.AgentReqViewDiff())
 								if diffBtn.Pressed() {
 									diffBtn.Background(p.Pressed)
-									if !disableMotion {
-										diffBtn.Scale(0.96, 0.96)
-									}
-								} else if diffBtn.Hovered() {
+								} else if touchHover(c, diffBtn) {
 									diffBtn.Background(surf.RowHover)
 								}
+								applyTouchPressScale(c, diffBtn, 0.95, disableMotion)
 								diffBtn.Children(func() {
 									ui.Text(c, tx.AgentReqViewDiff()).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 									externalOpenIcon.standardView(c, tones.Tertiary).Shrink(0)
 								})
 								diffBtn.OnClick(func() {
+									a.touchHapticSelection(c)
 									a.openFilePreviewFromBlock(blk.ID, targetRoot, tgt)
 								})
 							}
@@ -1450,7 +1483,7 @@ func (a *app) renderAgentFileChangeApprovalBody(
 			})
 		}
 
-		allowSession := req.AllowSessionScope || req.GrantRoot != ""
+		allowSession := req.AllowSessionScope
 		if allowSession && strings.TrimSpace(req.SessionScopeWarning) != "" {
 			renderAgentSessionScopeWarningRow(c, p, "req-fc-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
 		}
@@ -1523,56 +1556,69 @@ func (a *app) renderAgentPermissionsApprovalBody(
 			ui.Box(c).Grow(1).MinWidth(4)
 
 			ui.Row(c.Key("req-perm-allow-group")).Wrap().Gap(6).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).Children(func() {
-				scopeGroup := ui.Row(c.Key("perm-scope-group")).Height(26).Padding(2).Radius(7).Gap(2).AlignItems(ui.Center).Shrink(0)
-				agentTrayFieldSurface(scopeGroup, dark, p, tones, false, false)
-				scopeGroup.Children(func() {
-					scopes := []struct {
-						key      string
-						label    string
-						selected bool
-						session  bool
-					}{
-						{key: "perm-scope-turn", label: tx.AgentReqScopeTurn(), selected: !pv.reqScopeSession, session: false},
-						{key: "perm-scope-session", label: tx.AgentReqScopeSession(), selected: pv.reqScopeSession, session: true},
+				canSessionScope := req.AllowSessionScope
+				if !canSessionScope {
+					pv.reqScopeSession = false
+				}
+				if canSessionScope {
+					scopeGroupH := float32(26)
+					scopeBtnH := float32(22)
+					if a.useTouchUI(c) {
+						scopeGroupH = 40
+						scopeBtnH = 36
 					}
-					for _, sc := range scopes {
-						item := sc
-						btn := ui.ButtonBase(c.Key(item.key)).Height(22).Padding(0, 8).Radius(5).Center().
-							Label(item.label).AccessSelected(item.selected).Disabled(submitting)
-						if item.selected {
-							if dark {
-								btn.Background(ui.RGB(255, 255, 255).Alpha(0.14)).Border(0.5, ui.RGB(255, 255, 255).Alpha(0.16))
-							} else {
-								btn.Background(surf.SegmentActiveBg)
-							}
-						} else if btn.Pressed() {
-							btn.Background(p.Pressed)
-						} else if btn.Hovered() {
-							btn.Background(surf.RowHover)
+					scopeGroup := ui.Row(c.Key("perm-scope-group")).Height(scopeGroupH).Padding(2).Radius(9).Gap(2).AlignItems(ui.Center).Shrink(0)
+					agentTrayFieldSurface(scopeGroup, dark, p, tones, false, false)
+					scopeGroup.Children(func() {
+						scopes := []struct {
+							key      string
+							label    string
+							selected bool
+							session  bool
+						}{
+							{key: "perm-scope-turn", label: tx.AgentReqScopeTurn(), selected: !pv.reqScopeSession, session: false},
+							{key: "perm-scope-session", label: tx.AgentReqScopeSession(), selected: pv.reqScopeSession, session: true},
 						}
-						if !submitting && btn.Pressed() && !disableMotion {
-							btn.Scale(0.96, 0.96)
-						}
-						btn.Children(func() {
-							fg := tones.Secondary
+						for _, sc := range scopes {
+							item := sc
+							btn := ui.ButtonBase(c.Key(item.key)).Height(scopeBtnH).Padding(0, 10).Radius(7).Center().
+								Label(item.label).AccessSelected(item.selected).Disabled(submitting)
 							if item.selected {
-								fg = surf.SegmentActiveFg
+								if dark {
+									btn.Background(ui.RGB(255, 255, 255).Alpha(0.14)).Border(0.5, ui.RGB(255, 255, 255).Alpha(0.16))
+								} else {
+									btn.Background(surf.SegmentActiveBg)
+								}
+							} else if btn.Pressed() {
+								btn.Background(p.Pressed)
+							} else if touchHover(c, btn) {
+								btn.Background(surf.RowHover)
 							}
-							ui.Text(c, item.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
-						})
-						btn.OnClick(func() {
-							pv.reqScopeSession = item.session
-						})
-					}
-				})
+							if !submitting {
+								applyTouchPressScale(c, btn, 0.95, disableMotion)
+							}
+							btn.Children(func() {
+								fg := tones.Secondary
+								if item.selected {
+									fg = surf.SegmentActiveFg
+								}
+								ui.Text(c, item.label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+							})
+							btn.OnClick(func() {
+								a.touchHapticSelection(c)
+								pv.reqScopeSession = item.session
+							})
+						}
+					})
+				}
 
 				allowLabel := tx.AgentReqAllowOnce()
-				if pv.reqScopeSession {
+				if canSessionScope && pv.reqScopeSession {
 					allowLabel = tx.AgentReqAllowSession()
 				}
 				allowBtn := agentReqActionButton(c, p, tones, surf, "perm-allow", allowLabel, true, false, submitting, disableMotion, func() {
 					scope := "turn"
-					if pv.reqScopeSession {
+					if canSessionScope && pv.reqScopeSession {
 						scope = "session"
 					}
 					st.triggerBurst(c, disableMotion)
@@ -1704,7 +1750,15 @@ func (a *app) renderAgentUserInputBody(
 								idx := i
 								choice := opt
 								isSel := !otherSelected && len(selectedAns) > 0 && selectedAns[0] == choice.Label
-								renderOptionRow("q-opt-"+strconv.Itoa(idx), idx+1, choice.Label, choice.Description, isSel, func() {
+								descText := strings.TrimSpace(choice.Description)
+								if prev := strings.TrimSpace(choice.Preview); prev != "" {
+									if descText != "" {
+										descText += "\n" + prev
+									} else {
+										descText = prev
+									}
+								}
+								renderOptionRow("q-opt-"+strconv.Itoa(idx), idx+1, choice.Label, descText, isSel, func() {
 									pv.reqOtherSelected[q.ID] = false
 									pv.reqDraftAnswers[q.ID] = []string{choice.Label}
 								})
@@ -2346,7 +2400,7 @@ func (a *app) renderAgentMcpElicitationBody(
 									})
 								})
 								if !valid && errMsg != "" {
-									ui.Text(c, errMsg).FontSize(11).TextColor(p.Danger).FillWidth().MinWidth(0)
+									ui.Text(c, errMsg).FontSize(11).TextColor(p.Danger).FillWidth().MinWidth(0).Selectable()
 								}
 							}
 						})
@@ -2388,6 +2442,19 @@ func (a *app) renderAgentMcpElicitationBody(
 			})
 
 			ui.Box(c).Grow(1).MinWidth(4)
+
+			if !isForm && req.AllowSessionScope {
+				sessBtn := agentReqGhostButton(c, p, surf, "mcp-allow-session", tx.AgentReqAllowSession(), submitting, disableMotion, func() {
+					st.triggerBurst(c, disableMotion)
+					a.agentRespondRequest(sessionID, req.ID, agentsvc.RequestDecision{
+						Action:             "acceptForSession",
+						HandlerAttribution: "user",
+					})
+				})
+				sessBtn.Children(func() {
+					ui.Text(c, tx.AgentReqAllowSession()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
+				})
+			}
 
 			allowBtn := agentReqActionButton(c, p, tones, surf, "mcp-allow", primaryLabel, true, false, submitting || !formValid, disableMotion, func() {
 				var answers map[string][]string
@@ -2684,21 +2751,29 @@ func (a *app) renderAgentUserInputCard(
 				}
 			}
 			if len(q.Options) > 1 {
-				pill := ui.ButtonBase(c.Key("inline-q-multi-"+req.ID+"-"+q.ID)).Height(20).Padding(0, 7).
-					Radius(99).Center().Label(tx.AgentMultiSelect()).Disabled(submitting)
+				pillH := float32(20)
+				if a.useTouchUI(c) {
+					pillH = 34
+				}
+				pill := ui.ButtonBase(c.Key("inline-q-multi-"+req.ID+"-"+q.ID)).Height(pillH).Padding(0, 10).
+					Radius(pillH / 2).Center().Label(tx.AgentMultiSelect()).Disabled(submitting)
 				if multi {
 					pill.Background(p.Accent.Alpha(0.16)).Border(0.5, p.Accent.Alpha(0.42))
-				} else if pill.Hovered() {
+				} else if pill.Pressed() {
+					pill.Background(p.Pressed)
+				} else if touchHover(c, pill) {
 					pill.Background(p.Hover)
 				}
+				applyTouchPressScale(c, pill, 0.95, disableMotion)
 				pill.Children(func() {
 					color := tones.Secondary
 					if multi {
 						color = p.Accent
 					}
-					ui.Text(c, tx.AgentMultiSelect()).FontSize(11).FontWeight(500).TextColor(color).SingleLine()
+					ui.Text(c, tx.AgentMultiSelect()).FontSize(11.5).FontWeight(500).TextColor(color).SingleLine()
 				})
 				pill.OnClick(func() {
+					a.touchHapticSelection(c)
 					next := !multi
 					if pv.reqMultiSelect == nil {
 						pv.reqMultiSelect = make(map[string]bool)
@@ -2713,15 +2788,23 @@ func (a *app) renderAgentUserInputCard(
 				})
 			}
 			if len(req.Questions) > 1 {
-				prev := ui.ButtonBase(c.Key("inline-q-prev-"+req.ID)).Size(20, 20).Radius(5).Center().
+				navSz := float32(20)
+				if a.useTouchUI(c) {
+					navSz = 36
+				}
+				prev := ui.ButtonBase(c.Key("inline-q-prev-"+req.ID)).Size(navSz, navSz).Radius(7).Center().
 					Label(tx.AgentReqPrev()).Disabled(submitting || qIdx == 0)
-				if prev.Hovered() {
+				if prev.Pressed() {
+					prev.Background(p.Pressed)
+				} else if touchHover(c, prev) {
 					prev.Background(p.Hover)
 				}
+				applyTouchPressScale(c, prev, 0.92, disableMotion)
 				prev.Children(func() {
 					renderAgentDisclosureChevron(c, 12, 1, 180, tones.Secondary)
 				})
 				prev.OnClick(func() {
+					a.touchHapticSelection(c)
 					st.cancelAgentQuestionAdvance()
 					if pv.reqQuestionIdx > 0 {
 						pv.reqQuestionIdx--
@@ -2729,15 +2812,19 @@ func (a *app) renderAgentUserInputCard(
 				})
 				ui.Text(c, tx.AgentReqQueueBadge(qIdx+1, len(req.Questions))).FontSize(12).
 					TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
-				next := ui.ButtonBase(c.Key("inline-q-next-"+req.ID)).Size(20, 20).Radius(5).Center().
+				next := ui.ButtonBase(c.Key("inline-q-next-"+req.ID)).Size(navSz, navSz).Radius(7).Center().
 					Label(tx.AgentReqNext()).Disabled(submitting || lastQuestion)
-				if next.Hovered() {
+				if next.Pressed() {
+					next.Background(p.Pressed)
+				} else if touchHover(c, next) {
 					next.Background(p.Hover)
 				}
+				applyTouchPressScale(c, next, 0.92, disableMotion)
 				next.Children(func() {
 					renderAgentDisclosureChevron(c, 12, 1, 0, tones.Secondary)
 				})
 				next.OnClick(func() {
+					a.touchHapticSelection(c)
 					st.cancelAgentQuestionAdvance()
 					if pv.reqQuestionIdx < len(req.Questions)-1 {
 						pv.reqQuestionIdx++
@@ -2757,7 +2844,7 @@ func (a *app) renderAgentUserInputCard(
 			TrackScroll(st.scrollForQuestions(req.ID+"-"+q.ID)).ScrollbarAxes(false, true).
 			ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
 		sc.Children(func() {
-			ui.Column(c.Key("docked-q-body-"+req.ID+"-"+q.ID)).FillWidth().MinWidth(0).Gap(2).Children(func() {
+			ui.Column(c.Key("docked-q-body-"+req.ID+"-"+q.ID)).FillWidth().MinWidth(0).Gap(3).Children(func() {
 				if question := strings.TrimSpace(q.Question); question != "" {
 					qEl := ui.Text(c, question).FontSize(14).TextColor(p.Text).FillWidth().MinWidth(0).
 						Padding(2, 8, 2, 8)
@@ -2766,8 +2853,8 @@ func (a *app) renderAgentUserInputCard(
 					}
 				}
 
-				rowH := float32(28)
-				if multi {
+				rowH := a.touchControlSize(c, 28)
+				if multi && rowH < 32 {
 					rowH = 32
 				}
 				for i, opt := range q.Options {
@@ -2778,13 +2865,16 @@ func (a *app) renderAgentUserInputCard(
 						sel = sel && !otherSelected
 					}
 					row := ui.ButtonBase(c.Key("inline-q-opt-"+req.ID+"-"+q.ID+"-"+strconv.Itoa(idx))).
-						FillWidth().MinHeight(rowH).Padding(4, 8, 4, 6).Radius(8).Gap(8).
+						FillWidth().MinHeight(rowH).Padding(6, 10, 6, 8).Radius(10).Gap(8).
 						AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Label(choice.Label).Disabled(submitting)
-					if sel {
+					if row.Pressed() {
+						row.Background(p.Pressed)
+					} else if sel {
 						row.Background(p.Hover).Border(0.75, tones.CardBorder)
-					} else if row.Hovered() {
+					} else if touchHover(c, row) {
 						row.Background(p.Hover)
 					}
+					applyTouchPressScale(c, row, 0.98, disableMotion)
 					if qProg < 0.999 {
 						row.Opacity(qProg).Translate(10*(1-qProg), 0)
 					}
@@ -2800,9 +2890,9 @@ func (a *app) renderAgentUserInputCard(
 								box.Border(1, tones.Tertiary.Alpha(0.55))
 							}
 						} else {
-							badge := ui.Box(c).Size(16, 16).Radius(3).Background(tones.CardBorder).Center().Shrink(0)
+							badge := ui.Box(c).Size(18, 18).Radius(4).Background(tones.CardBorder).Center().Shrink(0)
 							badge.Children(func() {
-								ui.Text(c, strconv.Itoa(idx+1)).Font(a.monoFontFamily()).FontSize(12).
+								ui.Text(c, strconv.Itoa(idx+1)).Font(a.monoFontFamily()).FontSize(11.5).
 									TextColor(tones.Secondary).SingleLine()
 							})
 						}
@@ -2818,9 +2908,17 @@ func (a *app) renderAgentUserInputCard(
 								ui.Text(c, desc).FontSize(12).TextColor(tones.Tertiary).
 									FillWidth().MinWidth(0).MaxLines(2).Ellipsis("…")
 							}
+							if prev := strings.TrimSpace(choice.Preview); prev != "" {
+								ui.Box(c).FillWidth().Padding(4, 7).Margin(2, 0, 0, 0).Radius(6).
+									Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Children(func() {
+									ui.Text(c, prev).Font(a.monoFontFamily()).FontSize(11).TextColor(tones.Secondary).
+										FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
+								})
+							}
 						})
 					})
 					row.OnClick(func() {
+						a.touchHapticSelection(c)
 						mods := row.ClickModifiers()
 						multiToggle := multi || mods&ui.Cmd != 0
 						st.cancelAgentQuestionAdvance()
@@ -2915,28 +3013,40 @@ func (a *app) renderAgentUserInputCard(
 		footer := ui.Row(c.Key("inline-q-footer-"+req.ID)).FillWidth().Padding(4, 8, 0, 8).
 			Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().MinWidth(0)
 		footer.Children(func() {
-			skip := ui.ButtonBase(c.Key("inline-q-skip-"+req.ID)).MinHeight(btnH).Padding(0, 10).Radius(6).
+			skip := ui.ButtonBase(c.Key("inline-q-skip-"+req.ID)).MinHeight(btnH).Padding(0, 12).Radius(8).
 				Center().Label(tx.AgentSkip()).Disabled(submitting)
 			if submitting {
 				skip.Opacity(0.5)
 			}
-			if skip.Hovered() {
+			if skip.Pressed() {
+				skip.Background(p.Pressed)
+			} else if touchHover(c, skip) {
 				skip.Background(p.Hover)
 			}
+			applyTouchPressScale(c, skip, 0.95, disableMotion)
 			skip.Children(func() {
 				ui.Text(c, tx.AgentSkip()).FontSize(14).TextColor(tones.Secondary).SingleLine()
 			})
-			skip.OnClick(func() { submit(true) })
+			skip.OnClick(func() {
+				a.touchHapticLight(c)
+				submit(true)
+			})
 
 			primaryLabel := tx.AgentContinue()
 			if lastQuestion {
 				primaryLabel = tx.AgentSubmit()
 			}
-			primary := ui.ButtonBase(c.Key("inline-q-submit-"+req.ID)).MinHeight(btnH).Padding(0, 10).Radius(6).
+			primary := ui.ButtonBase(c.Key("inline-q-submit-"+req.ID)).MinHeight(btnH).Padding(0, 14).Radius(8).
 				Gap(5).Center().Label(primaryLabel).Disabled(submitting || !canSubmit)
-			primary.Background(p.Accent)
+			if primary.Pressed() && !submitting && canSubmit {
+				primary.Background(p.Accent.Alpha(0.84))
+			} else {
+				primary.Background(p.Accent)
+			}
 			if submitting || !canSubmit {
 				primary.Opacity(0.5)
+			} else {
+				applyTouchPressScale(c, primary, 0.95, disableMotion)
 			}
 			primary.Draw(func(_ *ui.Painter, r ui.Rect) {
 				if st != nil && !closing {
@@ -2947,7 +3057,10 @@ func (a *app) renderAgentUserInputCard(
 				ui.Text(c, primaryLabel).FontSize(14).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 				agentRenderKeycap(c, t.Dark, p, tones, "↩", true)
 			})
-			primary.OnClick(func() { submit(false) })
+			primary.OnClick(func() {
+				a.touchHapticSuccess(c)
+				submit(false)
+			})
 		})
 	})
 	if !closing {
@@ -3016,6 +3129,18 @@ func (a *app) renderAgentAnsweredUserInputs(c *ui.Context, p uiPalette, tones ag
 						default:
 							ui.Text(c, strings.Join(answers, ", ")).FontSize(14).TextColor(p.Text).
 								FillWidth().MinWidth(0).MaxLines(3).Ellipsis("…")
+							for _, ans := range answers {
+								for _, opt := range q.Options {
+									if opt.Label == ans && strings.TrimSpace(opt.Preview) != "" {
+										ui.Box(c).FillWidth().Padding(4, 7).Margin(2, 0, 0, 0).Radius(6).
+											Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Children(func() {
+											ui.Text(c, strings.TrimSpace(opt.Preview)).Font(a.monoFontFamily()).FontSize(11).TextColor(tones.Secondary).
+												FillWidth().MinWidth(0).MaxLines(4).Ellipsis("…")
+										})
+										break
+									}
+								}
+							}
 						}
 					})
 				}

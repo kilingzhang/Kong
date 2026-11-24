@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -17,7 +18,9 @@ func (a *app) settingsDifferFromDefaults() bool {
 	p.Interface.OnboardingCompleted = false
 	p.Updates.SkippedVersion = ""
 	p.Updates.LastCheckedAt = ""
+	p.Composer.LastProjectID = ""
 	p.Composer.Projects = nil
+	p.Developer.LastReportedCrashKey = ""
 	p.Network.normalize()
 	if p.Network.RelaySource == "" {
 		// An unset source predates the explicit choice and behaves as off.
@@ -26,6 +29,7 @@ func (a *app) settingsDifferFromDefaults() bool {
 	want := defaultPreferences()
 	want.Themes.Custom = nil
 	want.Interface.OnboardingCompleted = false
+	want.Composer.LastProjectID = ""
 	want.Composer.Projects = nil
 	want.Interface.normalize()
 	want.Network.normalize()
@@ -38,14 +42,15 @@ func (a *app) settingsDifferFromDefaults() bool {
 func (a *app) advancedSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	s := &a.settings
-	if a.isDesktopPlatform() && a.settings.subpage == "creative_workshop" {
+	creationSupported := a.isDesktopPlatform() && runtime.GOOS == "darwin"
+	if creationSupported && a.settings.subpage == "creative_workshop" {
 		a.creationWorkshopSubpage(c, p, card)
 		return
 	}
-	if a.isDesktopPlatform() {
+	if creationSupported {
 		a.creationSettings(c, p, card)
 	}
-	a.labsSettings(c, p, card, !a.isDesktopPlatform())
+	a.labsSettings(c, p, card, !creationSupported)
 	a.logsSettings(c, p, card, false)
 
 	now := c.Now()
@@ -81,7 +86,9 @@ func (a *app) resetAllSettings(now time.Time) {
 	onboarded := a.prefs.Interface.OnboardingCompleted
 	skippedVersion := a.prefs.Updates.SkippedVersion
 	lastCheckedAt := a.prefs.Updates.LastCheckedAt
+	lastProjectID := a.prefs.Composer.LastProjectID
 	projectSelections := a.prefs.Composer.Projects
+	lastReportedCrashKey := a.prefs.Developer.LastReportedCrashKey
 	integrationsChanged := a.prefs.Integrations != defaultIntegrationPreferences()
 
 	a.prefs = defaultPreferences()
@@ -91,7 +98,9 @@ func (a *app) resetAllSettings(now time.Time) {
 	a.prefs.Interface.OnboardingCompleted = onboarded
 	a.prefs.Updates.SkippedVersion = skippedVersion
 	a.prefs.Updates.LastCheckedAt = lastCheckedAt
+	a.prefs.Composer.LastProjectID = lastProjectID
 	a.prefs.Composer.Projects = projectSelections
+	a.prefs.Developer.LastReportedCrashKey = lastReportedCrashKey
 
 	// preferencesChanged writes these mirrors back into the preferences, so
 	// they have to carry the new defaults before it runs.
@@ -103,8 +112,10 @@ func (a *app) resetAllSettings(now time.Time) {
 
 	a.cancelShortcutRecording()
 	a.setLanguage(a.prefs.Interface.Language)
-	a.updateAppIcon()
-	a.syncShortcutMenu()
+	if a.settings.editingRemotePrefsID == "" {
+		a.updateAppIcon()
+		a.syncShortcutMenu()
+	}
 	// The running service keeps its own copy of the Codex binary config, and
 	// syncs it back into preferences, so a reset has to reach it as well.
 	if integrationsChanged && (a.server.connected && a.server.client != nil || a.agent.localSvc != nil) {
@@ -123,6 +134,7 @@ func (a *app) resetAllSettings(now time.Time) {
 		a.configureExternalCLISharedPolicy(agentsvc.BinaryUpdatePolicyCheck, agentsvc.DefaultBinaryCheckIntervalHours)
 	}
 	a.syncAgentExperimentalSettings()
+	a.syncAgentArchivePolicySettings()
 	a.syncRelaySelectionIfNeeded()
 	if !platformDesktop {
 		a.saveDeviceRelayURLAsync("")
@@ -165,8 +177,12 @@ func (a *app) settingsResetConfirmation(c *ui.Context, p uiPalette) {
 					Bind(&s.resetConfirmCancel).Grow(1).MinHeight(btnH).OnClick(cancel)
 				settingsDangerButton(c, "settings-reset-confirm", p, tx.AdvancedResetConfirmAction()).
 					Grow(1).MinHeight(btnH).OnClick(func() {
+					target := a.effectiveSettingsTarget()
+					now := c.Now()
 					cancel()
-					a.resetAllSettings(c.Now())
+					a.withTargetSettingsAction(target, func() {
+						a.resetAllSettings(now)
+					})
 				})
 			})
 		})

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,10 @@ type antigravitySettingsFormState struct {
 	feedbackErr string
 }
 
+// canSwitchPaneEngine reports whether the pane can switch agents/engines in place.
+// Drafts and all normal sessions (including started sessions with existing turns) support
+// in-session engine switching via ProviderSwitchService + context handoff (matching T3 Code).
+// Hidden child sessions, Creation Mode sessions, and provider-native subagents stay pinned.
 func (a *app) canSwitchPaneEngine(blk *UIBlock) bool {
 	if blk == nil || blk.SessionID == "" {
 		return true
@@ -32,27 +37,7 @@ func (a *app) canSwitchPaneEngine(blk *UIBlock) bool {
 	if !ok {
 		return true
 	}
-	if sess.IsHiddenChild() || sess.IsCreation() || sess.Status == "running" {
-		return false
-	}
-	return sess.MessageCount == 0 && strings.TrimSpace(sess.ActiveNativeThreadID()) == ""
-}
-
-// canSwitchEngineViaNewDraft reports whether picking a model from another agent can switch
-// in place (draft / empty session) or open a fresh draft in the same project while leaving
-// the current normal session untouched in Recents.
-func (a *app) canSwitchEngineViaNewDraft(blk *UIBlock) bool {
-	if a.canSwitchPaneEngine(blk) {
-		return true
-	}
-	if blk == nil || blk.SessionID == "" {
-		return false
-	}
-	sess, ok := a.agentFindSession(blk.SessionID)
-	if !ok {
-		return true
-	}
-	return !sess.IsHiddenChild() && !sess.IsCreation()
+	return !sess.IsHiddenChild() && !sess.IsCreation() && !sess.IsProviderNativeSubagent()
 }
 
 func (a *app) effectivePaneEngine(blk *UIBlock, pv *agentPaneView) string {
@@ -93,24 +78,23 @@ func (a *app) switchPaneEngine(blk *UIBlock, pv *agentPaneView, targetEngine str
 	if norm == cur && strings.TrimSpace(pv.engineOverride) == norm {
 		return
 	}
-	pv.engineOverride = norm
+	if blk != nil && blk.SessionID != "" {
+		if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == norm {
+			pv.engineOverride = ""
+		} else {
+			pv.engineOverride = norm
+		}
+	} else {
+		pv.engineOverride = norm
+	}
 	pv.modelOverride = ""
 	pv.effortOverride = ""
 	pv.modelPickerQuery = ""
 	if norm == agentsvc.EngineAntigravity && pv.fastMode {
 		a.agentSetPaneFastMode(pv, false)
 	}
-	if blk != nil && blk.SessionID != "" {
-		if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() != norm {
-			oldID := blk.SessionID
-			if sess.ProjectID != "" {
-				pv.targetProjectID = sess.ProjectID
-			}
-			blk.SessionID = ""
-			a.agentDeleteSession(oldID)
-		}
-	}
 	a.agentRememberComposerSelection(blk, pv)
+	a.agentSyncSessionSelectionIfEligible(blk, pv)
 	a.invalidateAllWindows()
 }
 
@@ -123,19 +107,21 @@ func (a *app) antigravityModelsForServer(serverID string) []agentsvc.ModelOption
 }
 
 func (a *app) modelsForEngine(serverID, engine string) []agentsvc.ModelOption {
-	switch agentsvc.NormalizeEngine(engine) {
+	switch norm := agentsvc.NormalizeEngine(engine); norm {
 	case agentsvc.EngineAntigravity:
 		return a.antigravityModelsForServer(serverID)
 	case agentsvc.EngineClaude:
 		return a.claudeModelsForServer(serverID)
-	default:
+	case agentsvc.EngineCodex:
 		return a.agent.daemon.Models
+	default:
+		return a.externalEngineModelsForServer(serverID, norm)
 	}
 }
 
 func (a *app) modelSelectOptionsForEngine(tx locales.Messages, serverID, engine string) []selectOption {
 	norm := agentsvc.NormalizeEngine(engine)
-	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
+	if norm == agentsvc.EngineCodex {
 		return a.agentModelSelectOptions(tx)
 	}
 	models := a.modelsForEngine(serverID, norm)
@@ -152,7 +138,7 @@ func (a *app) modelSelectOptionsForEngine(tx locales.Messages, serverID, engine 
 
 func (a *app) modelOptionForEngine(serverID, engine, modelID string) (agentsvc.ModelOption, bool) {
 	norm := agentsvc.NormalizeEngine(engine)
-	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
+	if norm == agentsvc.EngineCodex {
 		return a.agentModelOption(modelID)
 	}
 	models := a.modelsForEngine(serverID, norm)
@@ -177,7 +163,7 @@ func (a *app) modelOptionForEngine(serverID, engine, modelID string) (agentsvc.M
 
 func (a *app) defaultEffortForEngineModel(serverID, engine, modelID string) string {
 	norm := agentsvc.NormalizeEngine(engine)
-	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
+	if norm == agentsvc.EngineCodex {
 		return a.agentDefaultEffortForModel(modelID)
 	}
 	if m, ok := a.modelOptionForEngine(serverID, norm, modelID); ok {
@@ -194,7 +180,7 @@ func (a *app) defaultEffortForEngineModel(serverID, engine, modelID string) stri
 
 func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine, modelID string) []selectOption {
 	norm := agentsvc.NormalizeEngine(engine)
-	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
+	if norm == agentsvc.EngineCodex {
 		return a.agentEffortSelectOptions(tx, modelID)
 	}
 	m, ok := a.modelOptionForEngine(serverID, norm, modelID)
@@ -209,14 +195,20 @@ func (a *app) effortSelectOptionsForEngine(tx locales.Messages, serverID, engine
 			continue
 		}
 		seen[e] = true
-		out = append(out, selectOption{Value: e, Label: agentEffortLabel(tx, e)})
+		lbl := agentEffortLabel(tx, e)
+		if m.EffortLabels != nil {
+			if cl := strings.TrimSpace(m.EffortLabels[e]); cl != "" {
+				lbl = cl
+			}
+		}
+		out = append(out, selectOption{Value: e, Label: lbl})
 	}
 	return out
 }
 
 func (a *app) modelModalitiesForEngine(serverID, engine, modelID string) []string {
 	norm := agentsvc.NormalizeEngine(engine)
-	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
+	if norm == agentsvc.EngineCodex {
 		return a.agentModelModalities(modelID)
 	}
 	if m, ok := a.modelOptionForEngine(serverID, norm, modelID); ok && len(m.InputModalities) > 0 {
@@ -226,7 +218,12 @@ func (a *app) modelModalitiesForEngine(serverID, engine, modelID string) []strin
 }
 
 func agentSupportsManualCompaction(engine string) bool {
-	return agentsvc.NormalizeEngine(engine) != agentsvc.EngineAntigravity
+	switch agentsvc.NormalizeEngine(engine) {
+	case agentsvc.EngineCodex, agentsvc.EngineClaude, agentsvc.EnginePi:
+		return true
+	default:
+		return false
+	}
 }
 
 func agentSupportsNativeReview(engine string) bool {
@@ -290,7 +287,7 @@ func (a *app) agentAntigravitySendBlockReason(tx locales.Messages, serverID, eng
 
 func (a *app) agentModelDisplayLabelForEngine(tx locales.Messages, serverID, engine, modelID string) string {
 	norm := agentsvc.NormalizeEngine(engine)
-	if norm != agentsvc.EngineAntigravity && norm != agentsvc.EngineClaude {
+	if norm == agentsvc.EngineCodex {
 		return a.agentModelDisplayLabel(tx, modelID)
 	}
 	opts := a.modelSelectOptionsForEngine(tx, serverID, engine)
@@ -333,10 +330,11 @@ func (a *app) agentApplyModelOverrideForEngine(tx locales.Messages, serverID, en
 }
 
 func (a *app) modelSupportsFastForEngine(serverID, engine, modelID string) bool {
-	if agentsvc.NormalizeEngine(engine) == agentsvc.EngineAntigravity {
+	norm := agentsvc.NormalizeEngine(engine)
+	if norm == agentsvc.EngineAntigravity || isSecondaryOptionalCLIDriver(norm) {
 		return false
 	}
-	if m, ok := a.modelOptionForEngine(serverID, engine, modelID); ok {
+	if m, ok := a.modelOptionForEngine(serverID, norm, modelID); ok {
 		return m.SupportsFast()
 	}
 	return true
@@ -554,6 +552,8 @@ func engineBrandIcon(engine string) iconRef {
 		return cursorBrandIcon
 	case "grok":
 		return grokBrandIcon
+	case "kimi":
+		return kimiBrandIcon
 	default:
 		return codexBrandIcon
 	}
@@ -566,20 +566,23 @@ func (a *app) engineDisplayLabel(tx locales.Messages, engine string) string {
 	case "claudecode", "claude":
 		return tx.ComposerEngineClaude()
 	case "pi":
-		return "Pi"
+		return tx.ComposerEnginePi()
 	case "opencode":
-		return "OpenCode"
+		return tx.ComposerEngineOpenCode()
 	case "cursor":
-		return "Cursor"
+		return tx.ComposerEngineCursor()
 	case "grok":
-		return "Grok"
+		return tx.ComposerEngineGrok()
+	case "kimi":
+		return tx.ComposerEngineKimi()
 	default:
 		return tx.ComposerEngineCodex()
 	}
 }
 
 // availableComposerAgents returns the ordered catalog of interactive coding agents
-// integrated into the Composer picker. Adding future agents only appends to this list.
+// integrated into the Composer picker. Primary engines are always shown; installed
+// optional CLI engines (Cursor, Pi, OpenCode, Grok, Kimi) appear automatically.
 func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []composerAgentSpec {
 	sid := normalizeServerID(serverID)
 	codexInstalled := true
@@ -596,7 +599,7 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 	if agySt, ok := a.antigravityStatusForServer(sid); ok {
 		agyInstalled = agySt.Installed
 	}
-	return []composerAgentSpec{
+	out := []composerAgentSpec{
 		{
 			ID:        agentsvc.EngineCodex,
 			Label:     tx.ComposerEngineCodex(),
@@ -616,6 +619,31 @@ func (a *app) availableComposerAgents(tx locales.Messages, serverID string) []co
 			Installed: agyInstalled,
 		},
 	}
+	for _, drv := range []string{
+		agentsvc.EngineCursor,
+		agentsvc.EnginePi,
+		agentsvc.EngineOpenCode,
+		agentsvc.EngineGrok,
+		agentsvc.EngineKimi,
+	} {
+		st, _ := a.externalCLIBinaryStateForServer(sid, drv)
+		installed := st.Installed
+		if !installed && sid != localServerID {
+			a.ensureExtCLIMaps()
+			if len(a.agent.extModels[a.externalEngineModelsKey(sid, drv)]) > 0 {
+				installed = true
+			}
+		}
+		if installed {
+			out = append(out, composerAgentSpec{
+				ID:        drv,
+				Label:     a.engineDisplayLabel(tx, drv),
+				Icon:      engineBrandIcon(drv),
+				Installed: true,
+			})
+		}
+	}
+	return out
 }
 
 func (a *app) selectComposerEngineAndModel(
@@ -639,41 +667,50 @@ func (a *app) selectComposerEngineAndModel(
 	normEngine := agentsvc.NormalizeEngine(targetEngine)
 	curEngine := a.effectivePaneEngine(blk, pv)
 	if normEngine != curEngine {
-		if a.canSwitchPaneEngine(blk) {
-			pv.engineOverride = normEngine
-			if normEngine == agentsvc.EngineAntigravity && pv.fastMode {
-				a.agentSetPaneFastMode(pv, false)
-			}
-			if blk != nil && blk.SessionID != "" {
-				if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() != normEngine {
-					oldID := blk.SessionID
-					if sess.ProjectID != "" {
-						pv.targetProjectID = sess.ProjectID
-					}
-					blk.SessionID = ""
-					a.agentDeleteSession(oldID)
-				}
-			}
-		} else if a.canSwitchEngineViaNewDraft(blk) {
-			projID := ""
-			if blk != nil && blk.SessionID != "" {
-				if sess, ok := a.agentFindSession(blk.SessionID); ok {
-					projID = sess.ProjectID
-				}
-			}
-			a.switchChatBlockToDraft(blk, projID)
-			pv.engineOverride = normEngine
-			if normEngine == agentsvc.EngineAntigravity && pv.fastMode {
-				a.agentSetPaneFastMode(pv, false)
-			}
-		} else {
+		if !a.canSwitchPaneEngine(blk) {
 			return
 		}
+		if blk != nil && blk.SessionID != "" {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == normEngine {
+				pv.engineOverride = ""
+			} else {
+				pv.engineOverride = normEngine
+			}
+		} else {
+			pv.engineOverride = normEngine
+		}
+		if normEngine == agentsvc.EngineAntigravity && pv.fastMode {
+			a.agentSetPaneFastMode(pv, false)
+		}
 	} else if a.canSwitchPaneEngine(blk) {
-		pv.engineOverride = normEngine
+		if blk != nil && blk.SessionID != "" {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == normEngine {
+				pv.engineOverride = ""
+			} else {
+				pv.engineOverride = normEngine
+			}
+		} else {
+			pv.engineOverride = normEngine
+		}
 	}
 
 	pv.modelOverride = modelVal
+	if normEngine != agentsvc.EngineClaude {
+		pv.contextWindowOverride = ""
+		pv.alwaysThinkingOverride = nil
+		pv.ultracodeOverride = nil
+		pv.providerInstanceOverride = ""
+	} else if modOpt, ok := a.modelOptionForEngine(serverID, normEngine, modelVal); ok {
+		if pv.contextWindowOverride != "" && !slices.Contains(modOpt.ContextWindows, "1m") {
+			pv.contextWindowOverride = ""
+		}
+		if pv.alwaysThinkingOverride != nil && !modOpt.SupportsThinkingToggle {
+			pv.alwaysThinkingOverride = nil
+		}
+		if pv.ultracodeOverride != nil && !modOpt.SupportsUltracodeMode() {
+			pv.ultracodeOverride = nil
+		}
+	}
 	if pv.effortOverride != "" {
 		valid := false
 		for _, opt := range a.effortSelectOptionsForEngine(tx, serverID, normEngine, modelVal) {
@@ -687,6 +724,7 @@ func (a *app) selectComposerEngineAndModel(
 		}
 	}
 	a.agentRememberComposerSelection(blk, pv)
+	a.agentSyncSessionSelectionIfEligible(blk, pv)
 	pv.modelPickerQuery = ""
 	pv.modelListOpen = false
 	if closePopover {
@@ -830,6 +868,13 @@ func (a *app) renderRuntimeSetupBanners(
 		a.renderClaudeComposerBanner(c, p, tones, tx, blk, sid)
 		return
 	}
+	if isSecondaryOptionalCLIDriver(normEngine) {
+		st, loaded := a.externalCLIBinaryStateForServer(sid, normEngine)
+		if loaded && st.Installed && st.AuthStatus == agentsvc.ExternalCLIAuthUnauthenticated {
+			a.renderSecondaryCLIAuthBanner(c, p, tx, sid, normEngine)
+		}
+		return
+	}
 	if normEngine != agentsvc.EngineAntigravity {
 		if sid == localServerID {
 			if a.agent.daemonLoaded {
@@ -874,6 +919,55 @@ func (a *app) renderRuntimeSetupBanners(
 			a.renderAgentNoticeBanner(c, p, "warning", reason)
 		}
 	}
+}
+
+func secondaryCLILoginCommand(engine string) string {
+	switch agentsvc.NormalizeEngine(engine) {
+	case agentsvc.EngineCursor:
+		return "cursor-agent login"
+	case agentsvc.EngineGrok:
+		return "grok login"
+	case agentsvc.EngineOpenCode:
+		return "opencode auth login"
+	case agentsvc.EnginePi:
+		return "pi (/login)"
+	case agentsvc.EngineKimi:
+		return "kimi login"
+	default:
+		return ""
+	}
+}
+
+func (a *app) renderSecondaryCLIAuthBanner(c *ui.Context, p uiPalette, tx locales.Messages, serverID, engine string) {
+	tone := resolvePillTone("warning", p)
+	label := a.engineDisplayLabel(tx, engine)
+	cmd := secondaryCLILoginCommand(engine)
+	msg := tx.ExtCliAuthRequiredBannerFmt(label, cmd)
+	banner := ui.Row(c.Key("ext-cli-auth-banner-" + serverID + "-" + engine)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
+	a.applyPillSurface(banner, c, p, 18, false)
+	banner.Children(func() {
+		renderPillStatusGlyph(c, "ext-cli-auth-glyph-"+engine, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+		ui.Text(c, displayHomeText(msg)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+
+		refreshBtn := ui.ButtonBase(c.Key("ext-cli-auth-refresh-"+serverID+"-"+engine)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+			Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerRefreshAction())
+		refreshBtn.Children(func() {
+			ui.Text(c, tx.ClaudeBannerRefreshAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+		})
+		refreshBtn.OnClick(func() {
+			a.refreshExternalCLIBinariesForServerAsync(serverID)
+			a.refreshExternalEngineModelsAsync(serverID, engine, true)
+		})
+
+		settingsBtn := ui.ButtonBase(c.Key("ext-cli-auth-settings-"+serverID+"-"+engine)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+			Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerSettingsAction())
+		settingsBtn.Children(func() {
+			ui.Text(c, tx.AgyBannerSettingsAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+		})
+		settingsBtn.OnClick(func() {
+			a.openSettingsCategory("integrations")
+		})
+	})
 }
 
 func (a *app) renderAntigravityMissingBinaryBanner(c *ui.Context, p uiPalette, tx locales.Messages) {
@@ -1050,7 +1144,7 @@ func (a *app) renderAntigravityWaitingAuthBanner(
 			})
 		}
 		if a.agent.agySettings.feedbackErr != "" {
-			ui.Text(c, displayHomeText(a.agent.agySettings.feedbackErr)).FontSize(11.5).TextColor(p.Danger)
+			ui.Text(c, displayHomeText(a.agent.agySettings.feedbackErr)).FontSize(11.5).TextColor(p.Danger).Selectable()
 		}
 	})
 }
@@ -1059,8 +1153,17 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 	tx := a.tx(c)
 	services := c.Services()
 	disableMotion := a.agentMotionDisabled(c)
-	st := a.agent.antigravity
+	previewSID := a.settingsPreviewServerID()
+	st, loaded := a.antigravityStatusForServer(previewSID)
 	form := &a.agent.agySettings
+	if previewSID != localServerID {
+		if r := a.remoteDeviceSettings(previewSID); r != nil {
+			form = &r.agyForm
+		}
+	}
+	runTargetAgy := func(method string, payload any, timeout time.Duration, _ bool) {
+		a.runAntigravityAuthRPCForServer(previewSID, method, payload, timeout)
+	}
 
 	if !form.inited || form.lastSynced != st.AuthConfig {
 		form.inited = true
@@ -1080,11 +1183,11 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 		{Value: agentsvc.AntigravityAuthAgentPlatform, Label: tx.AgyAccountMethodVertex()},
 	}
 
-	hasControlBackend := (a.server.client != nil && a.server.connected) || a.agent.localSvc != nil
-	if hasControlBackend && !a.agent.antigravityLoaded && !a.agent.antigravityLoading {
-		a.refreshAntigravityStatusAsync()
+	hasControlBackend := a.serverClientFor(previewSID) != nil || (previewSID == localServerID && a.agent.localSvc != nil)
+	if hasControlBackend && !loaded && !a.agent.antigravityLoading {
+		a.refreshAntigravityStatusForServerAsync(previewSID)
 	}
-	busy := form.busy || a.agent.antigravityLoading
+	busy := form.busy || (previewSID == localServerID && a.agent.antigravityLoading)
 
 	settingsHeading(c, p, tx.AgyAccountHeading())
 	settingsCard(c, card, func() {
@@ -1092,11 +1195,11 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 			sel := settingsSelect(c.Key("agy-account-method"), &form.authMethod, methodOpts).
 				MinWidth(210).Label(tx.AgyAccountMethodTitle()).Disabled(busy || !hasControlBackend)
 			sel.OnChange(func() {
-				a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+				runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
 					Method:      form.authMethod,
 					GCPProject:  form.gcpProject,
 					GCPLocation: form.gcpLocation,
-				}, 10*time.Second)
+				}, 10*time.Second, true)
 			})
 		})
 
@@ -1118,24 +1221,24 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					saveKeyBtn.OnClick(func() {
 						key := strings.TrimSpace(form.apiKeyDraft)
 						form.apiKeyDraft = ""
-						a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+						runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
 							Method:      form.authMethod,
 							APIKey:      key,
 							GCPProject:  form.gcpProject,
 							GCPLocation: form.gcpLocation,
-						}, 10*time.Second)
+						}, 10*time.Second, true)
 					})
 					if st.AuthConfig.HasAPIKey {
 						clearBtn := settingsButton(c, "agy-account-clear-key", p, tx.AgyAccountClearKeyAction()).
 							Disabled(busy || !hasControlBackend)
 						clearBtn.OnClick(func() {
 							form.apiKeyDraft = ""
-							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+							runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
 								Method:      form.authMethod,
 								ClearAPIKey: true,
 								GCPProject:  form.gcpProject,
 								GCPLocation: form.gcpLocation,
-							}, 10*time.Second)
+							}, 10*time.Second, true)
 						})
 					}
 				})
@@ -1151,11 +1254,11 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 						saveGCP := settingsButton(c, "agy-account-save-gcp", p, tx.AgyAccountSaveAction()).
 							Disabled(busy || !hasControlBackend)
 						saveGCP.OnClick(func() {
-							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+							runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
 								Method:      form.authMethod,
 								GCPProject:  strings.TrimSpace(form.gcpProject),
 								GCPLocation: strings.TrimSpace(form.gcpLocation),
-							}, 10*time.Second)
+							}, 10*time.Second, true)
 						})
 					}
 				})
@@ -1170,11 +1273,11 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					saveLoc := settingsButton(c, "agy-account-save-loc", p, tx.AgyAccountSaveAction()).
 						Disabled(busy || !hasControlBackend)
 					saveLoc.OnClick(func() {
-						a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
+						runTargetAgy("antigravity.auth.configure", agentsvc.AntigravityAuthConfig{
 							Method:      form.authMethod,
 							GCPProject:  strings.TrimSpace(form.gcpProject),
 							GCPLocation: strings.TrimSpace(form.gcpLocation),
-						}, 10*time.Second)
+						}, 10*time.Second, true)
 					})
 				})
 			})
@@ -1236,7 +1339,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					}
 					settingsButton(c, "agy-acct-cancel-login", p, tx.CodexBinCancelAction()).
 						OnClick(func() {
-							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.cancel", nil, 10*time.Second)
+							runTargetAgy("antigravity.auth.cancel", nil, 10*time.Second, false)
 						})
 					return
 				}
@@ -1245,12 +1348,12 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					settingsButton(c, "agy-acct-refresh-models", p, tx.AgyAccountRefreshModelsAction()).
 						Disabled(busy || !hasControlBackend || !st.Installed).
 						OnClick(func() {
-							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.models.refresh", nil, 30*time.Second)
+							runTargetAgy("antigravity.models.refresh", nil, 30*time.Second, true)
 						})
 					settingsButton(c, "agy-acct-signout", p, tx.AgyAccountSignOutAction()).
 						Disabled(busy || !hasControlBackend).
 						OnClick(func() {
-							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.logout", nil, 10*time.Second)
+							runTargetAgy("antigravity.auth.logout", nil, 10*time.Second, false)
 						})
 				} else {
 					signInLbl := tx.AgyAccountSignInAction()
@@ -1260,7 +1363,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 					settingsPrimaryButton(c, "agy-acct-signin", p, signInLbl).
 						Disabled(busy || !hasControlBackend || !st.Installed).
 						OnClick(func() {
-							a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.login", nil, 20*time.Second)
+							runTargetAgy("antigravity.auth.login", nil, 20*time.Second, false)
 						})
 				}
 			})
@@ -1276,7 +1379,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 						if cb == "" {
 							return
 						}
-						a.runAntigravityAuthRPCForServer(localServerID, "antigravity.auth.callback", map[string]any{"callback_url": cb}, 15*time.Second)
+						runTargetAgy("antigravity.auth.callback", map[string]any{"callback_url": cb}, 15*time.Second, false)
 					}
 					in.OnSubmit(submitCB)
 					settingsPrimaryButton(c, "agy-acct-submit-cb", p, tx.AgyBannerSubmitCallbackAction()).
@@ -1289,7 +1392,7 @@ func (a *app) antigravityAccountSettingsSection(c *ui.Context, p uiPalette, card
 		errText := firstNonEmptyUIString(form.feedbackErr, st.AuthState.Message, st.Error)
 		if errText != "" && (form.feedbackErr != "" || st.AuthState.Phase == agentsvc.AntigravityAuthPhaseFailed || st.Error != "") {
 			ui.Column(c.Key("agy-account-err")).FillWidth().Padding(0, 0, 8, 0).Children(func() {
-				ui.Text(c, displayHomeText(errText)).FontSize(11.5).TextColor(p.Danger)
+				ui.Text(c, displayHomeText(errText)).FontSize(11.5).TextColor(p.Danger).Selectable()
 			})
 		}
 	})

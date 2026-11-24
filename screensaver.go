@@ -55,7 +55,7 @@ func screensaverIdleDuration(raw string) time.Duration {
 func (a *app) screensaverSessionSummary() (runningCount int, pendingTotal int, firstPendingSessionID string) {
 	var fallbackPendingID string
 	for _, sess := range a.agent.index.Sessions {
-		if sess.Status == "running" {
+		if sess.HasActiveWork() {
 			runningCount++
 		}
 		pc := sess.PendingCount
@@ -64,7 +64,7 @@ func (a *app) screensaverSessionSummary() (runningCount int, pendingTotal int, f
 		}
 		if pc > 0 {
 			pendingTotal += pc
-			if firstPendingSessionID == "" && sess.Status == "running" {
+			if firstPendingSessionID == "" && sess.HasActiveWork() {
 				firstPendingSessionID = sess.ID
 			}
 			if fallbackPendingID == "" {
@@ -403,34 +403,42 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 		if a.useTouchUI(c) {
 			root.Draggable(&a.screensaverDragOffset, ui.DraggableOptions{
 				Axis:      ui.Vertical,
-				Bounds:    &ui.Rect{Y: -240, H: 240},
+				Bounds:    &ui.Rect{Y: -260, H: 260},
 				Rigid:     true,
-				Snap:      ui.Nearest(ui.Point{}, ui.Point{Y: -160}),
-				Animation: a.gestureDragAnim(c),
+				Snap:      ui.Nearest(ui.Point{}, ui.Point{Y: -220}),
+				Animation: a.gestureSheetAnim(c),
 			})
 			dragY := root.DragOffset().Y
 			if !root.Dragging() && a.screensaverDragOffset.Y <= -80 &&
-				(!root.Transitioning() || dragY <= -120) {
+				(!root.Transitioning() || dragY <= -165) {
 				a.screensaverDragOffset = ui.Point{}
 				a.touchHapticLight(c)
 				a.stopScreensaver(now)
 				return
 			}
 			if dragY < -0.5 {
-				layer.Opacity(max(float32(0.15), 1-max(float32(0), -dragY)/180))
+				frac := min(float32(1), max(float32(0), -dragY)/220)
+				layer.Opacity(max(float32(0.12), 1-frac*0.88))
+				if !disableMotion {
+					sc := 1 - frac*0.05
+					layer.Scale(sc, sc)
+				}
 			}
 		} else {
 			a.screensaverDragOffset = ui.Point{}
 		}
 
-		for _, touch := range root.Touches() {
-			if touch.Phase == ui.TouchEnded {
-				dx := touch.X - touch.StartX
-				dy := touch.Y - touch.StartY
-				absDX := max(dx, -dx)
-				if -dy >= 48 && -dy > 1.5*absDX {
-					a.stopScreensaver(now)
-					break
+		if touches := root.Touches(); len(touches) > 0 {
+			for _, touch := range touches {
+				if touch.Phase == ui.TouchEnded {
+					dx := touch.X - touch.StartX
+					dy := touch.Y - touch.StartY
+					absDX := max(dx, -dx)
+					if -dy >= 48 && -dy > 1.5*absDX {
+						a.touchHapticLight(c)
+						a.stopScreensaver(now)
+						break
+					}
 				}
 			}
 		}
@@ -495,10 +503,12 @@ func (a *app) renderScreensaverHUD(c *ui.Context, p uiPalette, tones agentTones,
 			Padding(13, 21).Radius(13).Gap(5).
 			Cursor(ui.CursorPointer).
 			Label(statusLabel)
-		a.applyPillSurface(card, c, p, 13, card.Hovered() || card.Pressed())
+		a.applyPillSurface(card, c, p, 13, touchHover(c, card) || card.Pressed())
+		applyTouchPressScale(c, card, 0.96, a.agentMotionDisabled(c))
 		card.Border(1, p.Warning.Alpha(0.52))
 		card.Children(renderCardContent)
 		card.OnClick(func() {
+			a.touchHapticMedium(c)
 			a.openSessionFromScreensaver(c.Now(), firstPendingSessionID)
 		})
 	} else {
@@ -517,7 +527,8 @@ func (a *app) renderScreensaverHUD(c *ui.Context, p uiPalette, tones agentTones,
 			Absolute().Top(topPad).Right(rightPad).
 			MinHeight(a.touchControlSize(c, 36)).Padding(0, 14).Radius(18).
 			Center().Label(tx.ScreensaverExitButton()).Tooltip(tx.ScreensaverExitButton())
-		a.applyPillSurface(exitBtn, c, p, 18, exitBtn.Hovered() || exitBtn.Pressed())
+		a.applyPillSurface(exitBtn, c, p, 18, touchHover(c, exitBtn) || exitBtn.Pressed())
+		applyTouchPressScale(c, exitBtn, 0.94, a.agentMotionDisabled(c))
 		exitBtn.Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				closeIcon.standardView(c, p.Text)
@@ -525,6 +536,7 @@ func (a *app) renderScreensaverHUD(c *ui.Context, p uiPalette, tones agentTones,
 			})
 		})
 		exitBtn.OnClick(func() {
+			a.touchHapticLight(c)
 			a.stopScreensaver(c.Now())
 		})
 	}

@@ -371,7 +371,7 @@ func (a *app) renderUsagePriceOverridesDialog(
 				if a.usage.priceDialogErr != "" {
 					ui.Box(c).FillWidth().Padding(8, 10).Radius(8).Shrink(0).
 						Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).Children(func() {
-						ui.Text(c, a.usage.priceDialogErr).FontSize(12).TextColor(p.DangerOnContainer)
+						ui.Text(c, a.usage.priceDialogErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable()
 					})
 				}
 
@@ -972,7 +972,7 @@ func (a *app) renderUsageLimitSourcesDialog(
 						if a.usage.hubsErr != "" {
 							ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
 								Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).Children(func() {
-								ui.Text(c, a.usage.hubsErr).FontSize(12).TextColor(p.DangerOnContainer)
+								ui.Text(c, a.usage.hubsErr).FontSize(12).TextColor(p.DangerOnContainer).Selectable()
 							})
 						}
 

@@ -88,8 +88,9 @@ type UIBlock struct {
 	ExplorerExpanded     map[string]bool `json:"explorer_expanded,omitempty"`
 	ExplorerShowHidden   bool            `json:"explorer_show_hidden,omitempty"`
 	ExplorerSelectedPath string          `json:"explorer_selected_path,omitempty"`
-	GitChangesBaseRef    string          `json:"git_changes_base_ref,omitempty"`
-	TerminalCommand      []string        `json:"-"`
+	GitChangesBaseRef        string  `json:"git_changes_base_ref,omitempty"`
+	GitChangesFileListHeight float32 `json:"git_changes_file_list_height,omitempty"`
+	TerminalCommand          []string `json:"-"`
 
 	leafHandle ui.Handle
 	lastBounds ui.Rect
@@ -327,6 +328,7 @@ func copyBlockContentIdentity(dst, src *UIBlock) {
 		dst.SessionID = src.SessionID
 		dst.ProjectID = src.ProjectID
 		dst.GitChangesBaseRef = src.GitChangesBaseRef
+		dst.GitChangesFileListHeight = src.GitChangesFileListHeight
 	} else if src.Kind == blockKindRightPanel {
 		dst.SessionID = src.SessionID
 		dst.ProjectID = src.ProjectID
@@ -1294,17 +1296,25 @@ func (a *app) windowTabMeta(tx locales.Messages, w *WorkspaceWindow) (string, ic
 // quiet until hover, so the header reads as a title rather than a toolbar.
 func leafAction(c *ui.Context, p uiPalette, tone ui.Color, key string, icon iconRef, label string, action func()) {
 	size := float32(24)
+	radius := float32(6)
 	if usesTouchControls(c) {
-		size = 36
+		size = 40
+		radius = 8
 	}
-	b := ui.ButtonBase(c.Key(key)).Size(size, size).Shrink(0).Radius(6).Center().Label(label).Tooltip(label)
+	b := ui.ButtonBase(c.Key(key)).Size(size, size).Shrink(0).Radius(radius).Center().Label(label).Tooltip(label)
 	if b.Pressed() {
 		b.Background(p.Pressed)
-	} else if b.Hovered() {
+	} else if touchHover(c, b) {
 		b.Background(p.Hover)
 	}
+	applyTouchPressScale(c, b, 0.92, c.Preferences().ReduceMotion)
 	b.Children(func() { icon.actionView(c, tone) })
-	b.OnClick(action)
+	b.OnClick(func() {
+		playTouchHapticSelection(c)
+		if action != nil {
+			action()
+		}
+	})
 }
 
 func (a *app) ensureSecondaryInspectorVisible(win *WorkspaceWindow, tiledIDs []string, primaryID string) {
@@ -1370,79 +1380,181 @@ func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 				a.ensureSecondaryInspectorVisible(win, tiledIDs, primaryID)
 				singleVisibleID = primaryID
 			}
+			type phoneNavStackState struct {
+				lastVisibleID string
+				leavingID     string
+				dir           int
+				animating     bool
+				primed        bool
+			}
+			nav := ui.Local(canvasEl, "phone-nav-stack-"+win.ID, func() phoneNavStackState {
+				return phoneNavStackState{}
+			})
 			if singleVisibleID != "" {
+				disableNavAnim := a.agentMotionDisabled(c) || c.Instant()
+				paneW := max(1, tiledW)
+				if a.phoneWorkspace && len(tiledIDs) > 1 && primaryID != "" {
+					if nav.lastVisibleID != "" && nav.lastVisibleID != singleVisibleID {
+						if !disableNavAnim && wl.Blocks[nav.lastVisibleID] != nil {
+							nav.leavingID = nav.lastVisibleID
+							if singleVisibleID == primaryID {
+								nav.dir = -1
+							} else {
+								nav.dir = 1
+								if a.useTouchUI(c) && a.viewport.KeyboardOpen {
+									a.blurFocusedInputs(c)
+								}
+							}
+							nav.animating = true
+							nav.primed = false
+							canvasEl.Jump("phone-nav-t-"+win.ID, 0)
+						} else {
+							if singleVisibleID != primaryID && a.useTouchUI(c) && a.viewport.KeyboardOpen {
+								a.blurFocusedInputs(c)
+							}
+							nav.animating = false
+							nav.leavingID = ""
+						}
+					}
+					nav.lastVisibleID = singleVisibleID
+				} else {
+					nav.lastVisibleID = singleVisibleID
+					nav.animating = false
+					nav.leavingID = ""
+				}
+
+				if nav.animating && (disableNavAnim || wl.Blocks[nav.leavingID] == nil || nav.leavingID == singleVisibleID) {
+					nav.animating = false
+					nav.leavingID = ""
+				}
+
 				canSwipePopPane := a.useTouchUI(c) && a.phoneWorkspace && len(tiledIDs) > 1 && primaryID != "" && singleVisibleID != primaryID
 				if blk := wl.Blocks[singleVisibleID]; blk != nil {
+					if nav.animating {
+						var navT float32
+						if !nav.primed {
+							nav.primed = true
+							navT = canvasEl.Jump("phone-nav-t-"+win.ID, 0)
+							c.AnimationFrame()
+						} else {
+							navT = canvasEl.AnimateTo("phone-nav-t-"+win.ID, 1, a.gestureNavAnim(c))
+						}
+						if navT >= 0.996 {
+							nav.animating = false
+							nav.leavingID = ""
+						} else {
+							leavingBlk := wl.Blocks[nav.leavingID]
+							var underBlk, overBlk *UIBlock
+							var underX, overX, scrimAlpha, shadowAlpha float32
+							var overIgnore bool
+							if nav.dir > 0 {
+								// Pushing new secondary pane from right over primary.
+								underBlk = leavingBlk
+								overBlk = blk
+								underX = -0.22 * paneW * navT
+								overX = (1 - navT) * paneW
+								scrimAlpha = 0.16 * navT
+								shadowAlpha = 0.22 * (1 - 0.35*navT)
+							} else {
+								// Popping secondary pane off to right, revealing primary.
+								underBlk = blk
+								overBlk = leavingBlk
+								underX = -0.22 * paneW * (1 - navT)
+								overX = navT * paneW
+								scrimAlpha = 0.16 * (1 - navT)
+								shadowAlpha = 0.22 * (1 - navT)
+								overIgnore = true
+							}
+							ui.Box(c.Key("phone-nav-under-"+underBlk.ID)).Absolute().Top(0).Left(0).Bottom(0).Width(paneW).
+								ZIndex(0).Translate(underX, 0).IgnoreInput(nav.dir > 0).Children(func() {
+								a.renderLeafBlock(c, t, p, m, wl, win, tiled, underBlk, h, shown, tiledW, true, true, true, len(tiledIDs) <= 1)
+							})
+							if scrimAlpha > 0.004 {
+								ui.Box(c).Absolute().Fill().ZIndex(1).Background(ui.RGBA(0, 0, 0, scrimAlpha)).IgnoreInput(true)
+							}
+							ui.Box(c.Key("phone-nav-over-"+overBlk.ID)).Absolute().Top(0).Left(0).Bottom(0).Width(paneW).
+								ZIndex(2).Translate(overX, 0).Background(p.Canvas).
+								Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, shadowAlpha)).
+								IgnoreInput(overIgnore).Children(func() {
+								a.renderLeafBlock(c, t, p, m, wl, win, tiled, overBlk, h, shown, tiledW, true, true, true, len(tiledIDs) <= 1)
+							})
+							a.compactPanePopOffset = ui.Point{}
+							goto afterTiledSinglePane
+						}
+					}
 					if canSwipePopPane && !a.isMediaScrubberPreview(blk) {
-						paneW := max(1, tiledW)
 						paneHost := ui.Box(c.Key("compact-pane-pop-" + singleVisibleID)).Fill().ZIndex(2).Background(p.Canvas)
 						dragOpts := ui.DraggableOptions{
 							Axis:      ui.Horizontal,
 							Bounds:    &ui.Rect{W: paneW},
 							Rigid:     true,
 							Snap:      ui.Nearest(ui.Point{}, ui.Point{X: paneW}),
-							Animation: a.gestureDragAnim(c),
+							Animation: a.gestureNavAnim(c),
 						}
 						// Panes with wide horizontal content (code, diffs, tabs, terminal) restrict
-						// swipe-right-to-pop to a 36pt left-edge strip so mid-screen horizontal
-						// panning never accidentally pops the pane back to chat.
+						// swipe-right-to-pop to a 28pt left-edge start zone on paneHost itself so
+						// mid-screen horizontal panning never pops the pane, while taps, vertical
+						// scrolling, and long-press text selection on the left margin pass through.
 						edgeOnlyPop := blk.Kind != blockKindExplorer
-						var dragX float32
-						var draggingPop, transitioningPop bool
-						if !edgeOnlyPop {
-							paneHost.Draggable(&a.compactPanePopOffset, dragOpts)
-							dragX = paneHost.DragOffset().X
-							draggingPop = paneHost.Dragging()
-							transitioningPop = paneHost.Transitioning()
-						} else {
+						if edgeOnlyPop {
 							edgeTop := max(float32(44), h)
 							if blk.Kind == blockKindRightPanel {
 								edgeTop = max(float32(88), h+44)
 							}
-							edgePop := ui.Box(c.Key("compact-pane-edge-pop-" + singleVisibleID)).Absolute().
-								Left(0).Top(edgeTop).Bottom(0).Width(36).ZIndex(25)
-							edgePop.Draggable(&a.compactPanePopOffset, dragOpts)
-							dragX = edgePop.DragOffset().X
-							draggingPop = edgePop.Dragging()
-							transitioningPop = edgePop.Transitioning()
-							if dragX > 0 {
-								paneHost.Translate(dragX, 0)
-								edgePop.Translate(-dragX, 0)
-							}
+							dragOpts.StartBounds = &ui.Rect{X: 0, Y: edgeTop, W: 28, H: 100000}
 						}
+						paneHost.Draggable(&a.compactPanePopOffset, dragOpts)
+						dragX := paneHost.DragOffset().X
+						draggingPop := paneHost.Dragging()
+						transitioningPop := paneHost.Transitioning()
 						if !draggingPop && a.compactPanePopOffset.X >= paneW*0.5 &&
-							(!transitioningPop || dragX >= paneW*0.78) {
+							(disableNavAnim || !transitioningPop || dragX >= paneW*0.92) {
 							a.compactPanePopOffset = ui.Point{}
+							nav.lastVisibleID = primaryID
+							nav.animating = false
+							nav.leavingID = ""
 							a.touchHapticLight(c)
 							a.popToPrimaryPane()
 							c.Invalidate()
 							if primaryBlk := wl.Blocks[primaryID]; primaryBlk != nil {
-								a.renderLeafBlock(c, t, p, m, wl, win, tiled, primaryBlk, h, shown, tiledW, true, true, len(tiledIDs) <= 1)
+								a.renderLeafBlock(c, t, p, m, wl, win, tiled, primaryBlk, h, shown, tiledW, true, true, true, len(tiledIDs) <= 1)
 							}
 						} else {
 							if dragX > 0.5 {
+								frac := max(float32(0), min(float32(1), dragX/paneW))
+								paneHost.Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.22*(1-frac)))
 								if primaryBlk := wl.Blocks[primaryID]; primaryBlk != nil {
 									parallaxX := -0.22 * max(float32(0), paneW-dragX)
 									ui.Box(c.Key("compact-pane-underlay-"+primaryID)).Absolute().Top(0).Left(0).Bottom(0).Width(paneW).
 										ZIndex(0).Translate(parallaxX, 0).IgnoreInput(true).Children(func() {
-										a.renderLeafBlock(c, t, p, m, wl, win, tiled, primaryBlk, h, shown, tiledW, true, true, len(tiledIDs) <= 1)
+										a.renderLeafBlock(c, t, p, m, wl, win, tiled, primaryBlk, h, shown, tiledW, true, true, true, len(tiledIDs) <= 1)
 									})
-									scrimAlpha := 0.14 * max(float32(0), 1-dragX/paneW)
+									scrimAlpha := 0.16 * (1 - frac)
 									ui.Box(c).Absolute().Fill().ZIndex(1).Background(ui.RGBA(0, 0, 0, scrimAlpha)).IgnoreInput(true)
 								}
 							}
 							paneHost.Children(func() {
-								a.renderLeafBlock(c, t, p, m, wl, win, tiled, blk, h, shown, tiledW, true, true, len(tiledIDs) <= 1)
+								a.renderLeafBlock(c, t, p, m, wl, win, tiled, blk, h, shown, tiledW, true, true, true, len(tiledIDs) <= 1)
 							})
 						}
 					} else {
 						a.compactPanePopOffset = ui.Point{}
-						a.renderLeafBlock(c, t, p, m, wl, win, tiled, blk, h, shown, tiledW, true, true, len(tiledIDs) <= 1)
+						topRightEdge := a.prefs.Interface.Layout != 2 || shown <= 0.01
+						a.renderLeafBlock(c, t, p, m, wl, win, tiled, blk, h, shown, tiledW, true, topRightEdge, true, len(tiledIDs) <= 1)
 					}
 				}
+			afterTiledSinglePane:
 			} else {
+				if a.phoneWorkspace && len(tiledIDs) == 1 {
+					nav.lastVisibleID = tiledIDs[0]
+				} else {
+					nav.lastVisibleID = ""
+				}
+				nav.animating = false
+				nav.leavingID = ""
 				a.compactPanePopOffset = ui.Point{}
-				a.renderSplitNode(c, t, p, m, wl, win, tiled, tiled.Layout, h, shown, tiledW, true, true, len(tiledIDs) <= 1)
+				topRightEdge := a.prefs.Interface.Layout != 2 || shown <= 0.01
+				a.renderSplitNode(c, t, p, m, wl, win, tiled, tiled.Layout, h, shown, tiledW, true, topRightEdge, true, len(tiledIDs) <= 1)
 			}
 
 			if a.viewport.SlideOverInspector && len(tiledIDs) > 1 && win.ZoomedBlockID == "" && primaryID != "" {
@@ -1493,8 +1605,9 @@ func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 							}
 							inspCol := ui.Column(c.Key("slideover-inspector-"+win.ID)).Absolute().Top(0).Right(0).Bottom(0).
 								Width(inspW).ZIndex(19).Translate((1-inspProg)*inspW, 0).
-								Background(inspSurf).BorderWidth(0, 0, 0, 1).BorderColor(p.Border).
+								BorderWidth(0, 0, 0, 1).BorderColor(p.Border).
 								Shadow(-10, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Clip().IgnoreInput(!inspOpen)
+							a.applyMobileOverlayPaneGlass(c, inspCol, inspSurf)
 							dismissedBySwipe := false
 							if inspOpen && a.useTouchUI(c) {
 								inspCol.Draggable(&a.compactSlideOverOffset, ui.DraggableOptions{
@@ -1502,7 +1615,7 @@ func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 									Bounds:    &ui.Rect{W: inspW},
 									Rigid:     true,
 									Snap:      ui.Nearest(ui.Point{}, ui.Point{X: inspW}),
-									Animation: a.gestureDragAnim(c),
+									Animation: a.gestureNavAnim(c),
 								})
 								inspDragX := inspCol.DragOffset().X
 								if !inspCol.Dragging() && a.compactSlideOverOffset.X >= inspW*0.5 &&
@@ -1520,7 +1633,7 @@ func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 							}
 							if !dismissedBySwipe {
 								inspCol.Children(func() {
-									a.renderLeafBlock(c, t, p, m, wl, win, tiled, secBlk, h, shown, inspW, false, true, false)
+									a.renderLeafBlock(c, t, p, m, wl, win, tiled, secBlk, h, shown, inspW, false, true, true, false)
 								})
 							}
 						}
@@ -1559,13 +1672,13 @@ func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 	})
 }
 
-func (a *app) renderSplitNode(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, wl *workspaceLayout, win *WorkspaceWindow, layer *WindowLayer, node *SplitNode, h, shown, availW float32, isTopLeft, isTopRow, isOnlyTiled bool) {
+func (a *app) renderSplitNode(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, wl *workspaceLayout, win *WorkspaceWindow, layer *WindowLayer, node *SplitNode, h, shown, availW float32, isTopLeft, isTopRight, isTopRow, isOnlyTiled bool) {
 	if node == nil {
 		return
 	}
 	if node.BlockID != "" {
 		if blk := wl.Blocks[node.BlockID]; blk != nil {
-			a.renderLeafBlock(c, t, p, m, wl, win, layer, blk, h, shown, availW, isTopLeft, isTopRow, isOnlyTiled)
+			a.renderLeafBlock(c, t, p, m, wl, win, layer, blk, h, shown, availW, isTopLeft, isTopRight, isTopRow, isOnlyTiled)
 		}
 		return
 	}
@@ -1590,12 +1703,14 @@ func (a *app) renderSplitNode(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 	ui.Themed(c, &splitTheme).Fill().Background(ui.Color{}).Children(func() {
 		firstFn := func() {
 			ui.Themed(c, t).Fill().Background(ui.Color{}).Children(func() {
-				a.renderSplitNode(c, t, p, m, wl, win, layer, node.First, h, shown, firstW, isTopLeft, isTopRow, false)
+				firstTopRight := isTopRight && node.Direction == "vertical"
+				a.renderSplitNode(c, t, p, m, wl, win, layer, node.First, h, shown, firstW, isTopLeft, firstTopRight, isTopRow, false)
 			})
 		}
 		secondFn := func() {
 			ui.Themed(c, t).Fill().Background(ui.Color{}).Children(func() {
-				a.renderSplitNode(c, t, p, m, wl, win, layer, node.Second, h, shown, secondW, false, isTopRow && node.Direction != "vertical", false)
+				secondTopRight := isTopRight && node.Direction != "vertical"
+				a.renderSplitNode(c, t, p, m, wl, win, layer, node.Second, h, shown, secondW, false, secondTopRight, isTopRow && node.Direction != "vertical", false)
 			})
 		}
 		resetPct := float32(50)
@@ -1699,10 +1814,10 @@ func (a *app) renderFloatingLayer(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 		ui.Box(c.Key("float-body-" + fl.ID)).Grow(1).MinHeight(0).Children(func() {
 			if win.ZoomedBlockID != "" && slices.Contains(floatIDs, win.ZoomedBlockID) {
 				if blk := wl.Blocks[win.ZoomedBlockID]; blk != nil {
-					a.renderLeafBlock(c, t, p, m, wl, win, fl, blk, 0, 1, floatW, false, false, len(floatIDs) <= 1)
+					a.renderLeafBlock(c, t, p, m, wl, win, fl, blk, 0, 1, floatW, false, false, false, len(floatIDs) <= 1)
 				}
 			} else {
-				a.renderSplitNode(c, t, p, m, wl, win, fl, fl.Layout, 0, 1, floatW, false, false, len(floatIDs) <= 1)
+				a.renderSplitNode(c, t, p, m, wl, win, fl, fl.Layout, 0, 1, floatW, false, false, false, len(floatIDs) <= 1)
 			}
 		})
 	})
@@ -1883,7 +1998,7 @@ func (a *app) paneSurfaceStyle(t *ui.Theme, p uiPalette, isSingleInLayer, active
 	return active, fadeContent
 }
 
-func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, wl *workspaceLayout, win *WorkspaceWindow, layer *WindowLayer, blk *UIBlock, h, shown, availW float32, isTopLeft, isTopRow, isSingleInLayer bool) {
+func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, wl *workspaceLayout, win *WorkspaceWindow, layer *WindowLayer, blk *UIBlock, h, shown, availW float32, isTopLeft, isTopRight, isTopRow, isSingleInLayer bool) {
 	tx := a.tx(c)
 	isTiled := layer.Kind == layerKindTiled
 
@@ -1925,7 +2040,7 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 	}
 
 	hovered := leaf.Hovered()
-	noHover := c.Preferences().NoHover
+	noHover := effectiveNoHover(c)
 	if a.prefs.Interface.FocusMouse && hovered && c.WindowActive() && isTiled && win.FocusedBlockID != blk.ID {
 		win.FocusedBlockID = blk.ID
 		focused = true
@@ -1969,13 +2084,18 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 		}
 		if isTiled || !isSingleInLayer || isSideChatPane {
 			includesSidebarToggle := blk.ID == a.compactTogglePane
+			bar := c.TitleBar()
 			controlInset := float32(116)
 			if !a.isDesktopPlatform() {
 				controlInset = a.touchControlSize(c, 28) + 8
 			} else if a.fullScreen {
 				controlInset = 40
-			} else if bar := c.TitleBar(); bar.Left > 0 {
+			} else if bar.Left > 0 {
 				controlInset = max(controlInset, max(float32(bar.Left)+8, 84)+36)
+			} else if bar.Right > 0 {
+				// Windows/Linux caption buttons sit on the top-right; top-left only needs
+				// room for the sidebar toggle and back/forward buttons.
+				controlInset = 88
 			}
 			left := float32(14)
 			if !isTiled {
@@ -1986,14 +2106,17 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 			}
 			if includesSidebarToggle {
 				left = 4
-				if a.isDesktopPlatform() && c.TitleBar().Left > 0 {
-					left = float32(c.TitleBar().Left) + 8
+				if a.isDesktopPlatform() && bar.Left > 0 {
+					left = float32(bar.Left) + 8
 				}
 			}
 			right := float32(7)
 			if leafW > 0 && leafW < 180 {
 				left = min(left, 8)
 				right = 5
+			}
+			if isTiled && isTopRow && isTopRight && a.isDesktopPlatform() && bar.Right > 0 {
+				right = max(right, float32(bar.Right)+8)
 			}
 			hdrHeight := m.PaneHeaderHeight
 			if isTiled && isTopRow && (a.compactWorkspace || a.prefs.Interface.Layout != 0) {
@@ -2045,7 +2168,7 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 				surf := a.agentSurfaces(t, p)
 				hdr := ui.Row(c.Key("leaf-hdr-"+blk.ID)).Height(hdrHeight).Shrink(0).Padding(0, right, 0, left).Gap(6).AlignItems(ui.Center).Clip()
 				if isRegularAgentChat {
-					a.attachAgentHeaderContextMenu(hdr, tx, wl, win, layer, blk, isTiled, isSingleInLayer)
+					a.attachAgentHeaderContextMenu(c, p, hdr, tx, wl, win, layer, blk, isTiled, isSingleInLayer)
 				}
 				if isTiled && a.isDesktopPlatform() {
 					hdr.DragWindow()
@@ -2098,6 +2221,8 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 					if includesSidebarToggle {
 						if a.phoneWorkspace && phonePrimaryID != "" && phonePrimaryID != blk.ID {
 							a.renderPhonePaneBack(c, p, win, phonePrimaryID, blk.ID)
+						} else if a.usesPhoneSessionRoot() {
+							a.renderPhoneSessionListBack(c, p, blk.ID)
 						} else {
 							a.compactSidebarToggle(c, p, false)
 						}
@@ -2184,28 +2309,33 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 									}
 								}
 								if isCreationPane {
-									crumb := ui.ButtonBase(c.Key("hdr-mode-crumb-"+blk.ID)).Height(22).Padding(0, 4).Radius(5).Gap(5).
+									crumb := ui.ButtonBase(c.Key("hdr-mode-crumb-"+blk.ID)).Height(workspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(5).
 										AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(tx.CreationSessionTitle()).
 										Tooltip(tx.CreationOpenWorkshop())
 									if crumb.Pressed() {
 										crumb.Background(p.Pressed)
-									} else if crumb.Hovered() {
+									} else if touchHover(c, crumb) {
 										crumb.Background(p.Hover)
 									}
+									applyTouchPressScale(c, crumb, 0.96, a.agentMotionDisabled(c))
 									crumb.Children(crumbChildren)
-									crumb.OnClick(func() { a.openCreativeWorkshop() })
+									crumb.OnClick(func() {
+										a.touchHapticSelection(c)
+										a.openCreativeWorkshop()
+									})
 								} else {
 									pv := a.agent.ensurePaneView(blk.ID)
 									sel := ui.SelectBase(c, &pv.projectPickerVal)
 									crumb := sel.Trigger
-									crumb.Height(workspaceControlSize(c, 22)).Padding(0, 4).Radius(5).Gap(5).AlignItems(ui.Center).Shrink(1).MinWidth(0).
+									crumb.Height(workspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(5).AlignItems(ui.Center).Shrink(1).MinWidth(0).
 										Label(tx.AgentHeaderProjectCrumb(a.projectDisplayName(tx, proj))).
 										Tooltip(displayHomePath(proj.RootPath))
 									if crumb.Pressed() {
 										crumb.Background(p.Pressed)
-									} else if crumb.Hovered() {
+									} else if touchHover(c, crumb) {
 										crumb.Background(p.Hover)
 									}
+									applyTouchPressScale(c, crumb, 0.96, a.agentMotionDisabled(c))
 									crumb.Children(crumbChildren)
 									a.populateAgentProjectPopup(c, sel, t, p, a.agentChatTones(t, p), tx, proj.ID)
 								}
@@ -2219,17 +2349,19 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 									sessTitle = strings.TrimSpace(sess.Title)
 								}
 							}
-							sessBtn := ui.ButtonBase(c.Key("hdr-sess-crumb-"+blk.ID)).Height(workspaceControlSize(c, 22)).Padding(0, 4).Radius(5).Gap(4).
+							sessBtn := ui.ButtonBase(c.Key("hdr-sess-crumb-"+blk.ID)).Height(workspaceControlSize(c, 22)).Padding(0, 4).Radius(6).Gap(4).
 								AlignItems(ui.Center).Shrink(1).MinWidth(0).Label(sessTitle)
 							if sessBtn.Pressed() {
 								sessBtn.Background(p.Pressed)
-							} else if sessBtn.Hovered() {
+							} else if touchHover(c, sessBtn) {
 								sessBtn.Background(p.Hover)
 							}
+							applyTouchPressScale(c, sessBtn, 0.96, a.agentMotionDisabled(c))
 							sessBtn.Children(func() {
 								ui.Text(c, sessTitle).FontSize(m.FontSize).FontWeight(500).TextColor(hdrTextColor).SingleLine().Ellipsis("…")
 							})
 							sessBtn.OnClick(func() {
+								a.touchHapticSelection(c)
 								a.openQuickPalette(false)
 								c.Services().Invalidate()
 							})
@@ -2298,7 +2430,17 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 						}
 						if isRegularAgentChat && !a.compactWorkspace {
 							canClosePane := !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1)
-							a.renderAgentWorkspaceHeaderActions(c, t, p, m, tx, wl, win, blk, headerActionTone, actionGap, canClosePane)
+							hdrPaneW := leafW
+							if isTiled {
+								if cw := win.canvasHandle.Bounds(c).W; cw > 0 && availW > 0 {
+									hdrPaneW = availW
+								} else if availW > 0 {
+									hdrPaneW = a.estimatedCanvasWidth(c) * (availW / 900)
+								} else {
+									hdrPaneW = a.estimatedCanvasWidth(c)
+								}
+							}
+							a.renderAgentWorkspaceHeaderActions(c, t, p, m, tx, wl, win, blk, headerActionTone, actionGap, canClosePane, hdrPaneW)
 							return
 						}
 						type paneAction struct {
@@ -2346,6 +2488,12 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 										overflow = append(overflow, paneAction{
 											label: a.remoteDesktopTooltipForBlock(tx, blk),
 											run:   func() { a.openRemoteDesktopForBlock(blk) },
+										})
+									}
+									if blk.SessionID != "" {
+										overflow = append(overflow, paneAction{
+											label: tx.WorkspaceForceRefreshTooltip(),
+											run:   func() { a.agentForceRefreshSession(blk.SessionID) },
 										})
 									}
 									overflow = append(overflow,
@@ -2569,23 +2717,28 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 									}
 								}
 								if firstSecondary != "" {
-									pillH := min(float32(32), max(float32(26), hdrHeight-12))
+									pillH := min(float32(36), max(float32(28), hdrHeight-8))
+									if a.useTouchUI(c) {
+										pillH = min(float32(40), max(float32(36), hdrHeight-6))
+									}
 									pillLabel := tx.AgentInspectorCountLabel(len(tiledPaneIDs) - 1)
 									pill := ui.ButtonBase(c.Key("pane-switch-"+firstSecondary)).
-										Height(pillH).Padding(0, 9).Radius(pillH/2).Center().Shrink(0).
+										Height(pillH).Padding(0, 11).Radius(pillH/2).Center().Shrink(0).
 										Background(p.SurfaceSubtle).Border(0.5, p.Border).
 										Label(pillLabel)
 									fg := p.Text
 									if pill.Pressed() {
 										pill.Background(p.Pressed)
-									} else if pill.Hovered() {
+									} else if touchHover(c, pill) {
 										pill.Background(p.Hover)
 									}
+									applyTouchPressScale(c, pill, 0.94, a.agentMotionDisabled(c))
 									pill.Children(func() {
-										ui.Text(c, pillLabel).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+										ui.Text(c, pillLabel).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
 									})
 									targetID := firstSecondary
 									pill.OnClick(func() {
+										a.touchHapticSelection(c)
 										win.FocusedBlockID = targetID
 										if win.ZoomedBlockID != "" && win.ZoomedBlockID != targetID {
 											win.ZoomedBlockID = ""
@@ -2597,10 +2750,13 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 							}
 							if a.viewport.SlideOverInspector && isTiled && len(tiledPaneIDs) > 1 && win.ZoomedBlockID == "" && blk.ID == phonePrimaryID {
 								inspOpen := a.isSlideOverInspectorOpen(win)
-								inspH := min(float32(32), max(float32(24), hdrHeight-8))
+								inspH := min(float32(36), max(float32(28), hdrHeight-8))
+								if a.useTouchUI(c) {
+									inspH = min(float32(40), max(float32(36), hdrHeight-6))
+								}
 								inspLabel := tx.AgentInspectorCountLabel(len(tiledPaneIDs) - 1)
 								inspBtn := ui.ButtonBase(c.Key("inspector-toggle-"+win.ID)).
-									Height(inspH).Padding(0, 8).Radius(6).Center().Shrink(0).
+									Height(inspH).Padding(0, 10).Radius(8).Center().Shrink(0).
 									Label(inspLabel).Tooltip(tx.AgentInspectorOpenLabel())
 								fg := p.Muted
 								if inspOpen {
@@ -2609,14 +2765,16 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 								} else if inspBtn.Pressed() {
 									inspBtn.Background(p.Pressed)
 									fg = p.Text
-								} else if inspBtn.Hovered() {
+								} else if touchHover(c, inspBtn) {
 									inspBtn.Background(p.Hover)
 									fg = p.Text
 								}
+								applyTouchPressScale(c, inspBtn, 0.94, a.agentMotionDisabled(c))
 								inspBtn.Children(func() {
-									ui.Text(c, inspLabel).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+									ui.Text(c, inspLabel).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
 								})
 								inspBtn.OnClick(func() {
+									a.touchHapticSelection(c)
 									a.setSlideOverInspectorOpen(win, !a.isSlideOverInspectorOpen(win))
 									c.Services().Invalidate()
 								})
@@ -2635,10 +2793,11 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 								} else if dBtn.Pressed() {
 									dBtn.Background(p.Pressed)
 									dTone = p.Text
-								} else if dBtn.Hovered() {
+								} else if touchHover(c, dBtn) {
 									dBtn.Background(p.Hover)
 									dTone = p.Text
 								}
+								applyTouchPressScale(c, dBtn, 0.92, a.agentMotionDisabled(c))
 								dBtn.Children(func() { wsRemoteDesktopIcon.standardView(c, dTone) })
 								dBtn.OnClick(func() {
 									playTouchHapticLight(c)
@@ -2649,20 +2808,26 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 								size := a.touchControlSize(c, 28)
 								label := tx.LayoutPaneActions()
 								btn := ui.ButtonBase(c.Key("pane-overflow-"+blk.ID)).Size(size, size).
-									Center().Shrink(0).Radius(6).Label(label).Tooltip(label)
+									Center().Shrink(0).Radius(8).Label(label).Tooltip(label)
 								if btn.Pressed() {
 									btn.Background(p.Pressed)
-								} else if btn.Hovered() {
+								} else if touchHover(c, btn) {
 									btn.Background(p.Hover)
 								}
+								applyTouchPressScale(c, btn, 0.92, a.agentMotionDisabled(c))
 								btn.Children(func() { (iconRef{symbol: "ellipsis"}).standardView(c, headerActionTone) })
-								btn.Menu(func(menu *ui.Menu) {
-									for _, action := range overflow {
-										if menu.Item(action.label).Chosen() {
-											action.run()
-										}
-									}
-								})
+								overflowItems := make([]phoneActionSheetItem, 0, len(overflow))
+								for _, action := range overflow {
+									act := action
+									overflowItems = append(overflowItems, phoneActionSheetItem{
+										label: act.label,
+										run: func() {
+											a.touchHapticSelection(c)
+											act.run()
+										},
+									})
+								}
+								a.attachAdaptiveMenuButton(c, p, btn, "pane-overflow-sheet-"+blk.ID, label, overflowItems)
 								if isRegularAgentChat {
 									a.renderAgentWorkspacePopoverSheet(c, t, p, m, tx, blk, btn)
 								}
@@ -2706,7 +2871,7 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 		case blockKindGitChanges:
 			a.renderGitChangesBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		case blockKindRightPanel:
-			a.renderRightPanelBlock(c, t, p, m, blk, fadeContent, contentPaneW)
+			a.renderRightPanelBlock(c, t, p, m, blk, fadeContent, contentPaneW, isTiled && isTopRow && isTopRight)
 		default:
 			a.renderAgentChatBlock(c, t, p, m, blk, fadeContent, contentPaneW)
 		}

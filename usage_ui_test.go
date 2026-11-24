@@ -972,3 +972,109 @@ func TestUsageAllProvidersCursorHubsAndRedeemDialog(t *testing.T) {
 		t.Fatalf("expected removed hub to be deleted leaving 1 hub, got %+v", a.usage.settingsByHost[localServerID].LimitSources)
 	}
 }
+
+func TestUsageLimitsMultiHostDedupPopoverAndOrphanEventGuard(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 1
+	a.material = 1
+	a.motion = int(motionOff)
+	a.prefs.Interface.Motion = int(motionOff)
+	a.usage.open = true
+	a.prefs.Usage.Metric = "limits"
+	now := time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC)
+	a.usage.limitsNow = now
+	resetAt := now.Add(4*24*time.Hour + 23*time.Hour).Format(time.RFC3339)
+
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{{ID: "lab-host", Label: "lab-pc-01"}}
+	a.hub.mu.Unlock()
+
+	// Orphan unprobed anonymous codex-default event on remote host must be ignored instead of creating a ghost bar.
+	a.applyUsageRateLimitsEvent("lab-host", usagesvc.ProviderAccountLimits{
+		Driver:     usagesvc.ProviderCodex,
+		AccountKey: "codex-default",
+		CheckedAt:  now.Add(-time.Minute).Format(time.RFC3339),
+		Credits:    &usagesvc.AccountCredits{HasCredits: true, Balance: "9442.79"},
+		Windows: []usagesvc.LimitWindow{{
+			ID:                 "secondary",
+			Kind:               usagesvc.LimitWindowWeekly,
+			Label:              "Weekly",
+			UsedPercent:        21,
+			WindowDurationMins: 7 * 24 * 60,
+			ResetsAt:           resetAt,
+		}},
+	})
+	if len(a.usage.limits["lab-host"].Accounts) != 0 {
+		t.Fatalf("expected orphan unprobed codex-default event to be ignored, got %+v", a.usage.limits["lab-host"].Accounts)
+	}
+
+	// Same Codex account reported on both local and remote hosts (remote without workspaceId/resetCredits)
+	// must merge into 1 segment without doubling credits and list both hosts in the popover.
+	a.usage.limits[localServerID] = usagesvc.LimitsSnapshot{
+		HostID: localServerID,
+		ReadAt: now.Format(time.RFC3339),
+		Accounts: []usagesvc.ProviderAccountLimits{{
+			Driver:       usagesvc.ProviderCodex,
+			AccountKey:   "or@icloud.com",
+			Email:        "or@icloud.com",
+			WorkspaceID:  "acct-ws-1",
+			PlanType:     "pro",
+			CheckedAt:    now.Add(-time.Minute).Format(time.RFC3339),
+			Credits:      &usagesvc.AccountCredits{HasCredits: true, Balance: "9442.79"},
+			ResetCredits: &usagesvc.ResetCredits{AvailableCount: 2},
+			Redeemable:   true,
+			Windows: []usagesvc.LimitWindow{{
+				ID:                 "secondary",
+				Kind:               usagesvc.LimitWindowWeekly,
+				Label:              "Weekly",
+				UsedPercent:        21,
+				WindowDurationMins: 7 * 24 * 60,
+				ResetsAt:           resetAt,
+			}},
+		}},
+	}
+	a.usage.limits["lab-host"] = usagesvc.LimitsSnapshot{
+		HostID: "lab-host",
+		ReadAt: now.Format(time.RFC3339),
+		Accounts: []usagesvc.ProviderAccountLimits{{
+			Driver:     usagesvc.ProviderCodex,
+			AccountKey: "or@icloud.com",
+			Email:      "or@icloud.com",
+			CheckedAt:  now.Format(time.RFC3339),
+			Credits:    &usagesvc.AccountCredits{HasCredits: true, Balance: "9442.79"},
+			Windows: []usagesvc.LimitWindow{{
+				ID:                 "secondary",
+				Kind:               usagesvc.LimitWindowWeekly,
+				Label:              "Weekly",
+				UsedPercent:        21,
+				WindowDurationMins: 7 * 24 * 60,
+				ResetsAt:           resetAt,
+			}},
+		}},
+	}
+
+	tt := newTester(t, a)
+	tt.SetSize(1180, 780)
+	tt.SetScale(2)
+	tt.SetDark(true)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt.Frame()
+
+	joined := strings.Join(tt.Texts(), "\n")
+	if strings.Contains(joined, "18,885.58") {
+		t.Fatalf("credits were double-counted across hosts: %v", tt.Texts())
+	}
+	if !strings.Contains(joined, "9,442.79 credits") {
+		t.Fatalf("expected single-account credits badge 9,442.79 credits, texts=%v", tt.Texts())
+	}
+
+	click(t, tt, "or@icloud.com 79% 9,442.79 credits")
+	tt.Frame()
+	popJoined := strings.Join(tt.Texts(), "\n")
+	wantHosts := a.serverLabel(localServerID) + ", lab-pc-01"
+	if !strings.Contains(popJoined, wantHosts) {
+		t.Fatalf("expected merged host list %q in popover, texts=%v", wantHosts, tt.Texts())
+	}
+}

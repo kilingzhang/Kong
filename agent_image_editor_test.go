@@ -1,0 +1,945 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+)
+
+func makeImageEditorStripedTestPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			if x < w/3 {
+				// Alternating 2px black & white vertical stripes to verify mosaic averaging.
+				if (x/2)%2 == 0 {
+					img.SetRGBA(x, y, color.RGBA{R: 20, G: 20, B: 20, A: 255})
+				} else {
+					img.SetRGBA(x, y, color.RGBA{R: 240, G: 240, B: 240, A: 255})
+				}
+			} else {
+				// Clean slate-gray canvas on the right 2/3 for annotation color checks.
+				img.SetRGBA(x, y, color.RGBA{R: 48, G: 52, B: 64, A: 255})
+			}
+		}
+	}
+	// Mark top-left corner in bright cyan so rotation can be verified pixel-accurately.
+	for y := range 24 {
+		for x := range 24 {
+			img.SetRGBA(x, y, color.RGBA{R: 0, G: 220, B: 255, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func decodeTestPNG(t *testing.T, path string) *image.RGBA {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %q: %v", path, err)
+	}
+	decoded, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("decode %q: %v", path, err)
+	}
+	return imageEditorToRGBA(decoded)
+}
+
+func countMatchingPixels(img *image.RGBA, area image.Rectangle, pred func(color.RGBA) bool) int {
+	b := area.Intersect(img.Bounds())
+	n := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if pred(img.RGBAAt(x, y)) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestAgentImageEditorEntryPoints(t *testing.T) {
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
+	defer a.agentStopAllAudioAndRecording()
+	defer a.closeImagePreview()
+	defer a.closeImageEditor()
+	a.material = 1
+	a.prefs.Interface.Material = 1
+	tt.SetDark(true)
+	a.motion = int(motionOff)
+
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "ui-bug.png")
+	rawPNG := makeImageEditorStripedTestPNG(t, 420, 260)
+	if err := os.WriteFile(imgPath, rawPNG, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Sent chat-history image opens read-only preview (no Edit button).
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.items = append(sv.items, &agentRenderItem{
+		ID:     "u-sent-img",
+		TurnID: "turn-sent-img",
+		Kind:   "user",
+		Media: []agentsvc.MediaInput{
+			{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "history.png"},
+		},
+		Status:    "completed",
+		Completed: true,
+	})
+	a.invalidateAllWindows()
+
+	var histRect ui.Rect
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if info, ok := tt.AccessByRole(ui.RoleButton, "history.png"); ok && info.Bounds.W > 0 {
+			histRect = info.Bounds
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if histRect.W == 0 {
+		t.Fatal("expected sent history image button")
+	}
+	tt.ClickAt(histRect.X+histRect.W/2, histRect.Y+histRect.H/2)
+	tt.Frame()
+	if !a.agent.imagePreview.open {
+		t.Fatal("expected history image preview to open")
+	}
+	if _, hasEdit := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEdit()); hasEdit {
+		t.Fatal("sent chat-history image preview must not show Edit button")
+	}
+	a.closeImagePreview()
+	tt.Frame()
+
+	// 2. Composer image chip has direct Edit button AND opens preview with Edit button.
+	pv := a.agent.ensurePaneView(blkID)
+	pv.media = []agentsvc.MediaInput{
+		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "ui-bug.png", Detail: agentsvc.ImageDetailHigh},
+	}
+	pv.attachments = []string{imgPath}
+	tt.Frame()
+
+	// Entry A: Composer chip -> Preview lightbox -> Edit button -> Editor.
+	chipRect := requireButtonByAccessOrText(t, tt, "ui-bug.png")
+	tt.ClickAt(chipRect.X+chipRect.W/2, chipRect.Y+chipRect.H/2)
+	tt.Frame()
+	if !a.agent.imagePreview.open {
+		t.Fatal("expected composer image chip click to open preview")
+	}
+	editInPreview, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEdit())
+	if !ok {
+		t.Fatalf("expected Edit button in composer image preview, texts=%v", tt.Texts())
+	}
+	tt.ClickAt(editInPreview.Bounds.X+editInPreview.Bounds.W/2, editInPreview.Bounds.Y+editInPreview.Bounds.H/2)
+	tt.Frame()
+	if a.agent.imagePreview.open {
+		t.Fatal("preview should close when entering image editor")
+	}
+	if !a.agent.imageEditor.open {
+		t.Fatal("expected image editor to open from preview Edit button")
+	}
+	click(t, tt, a.msg().AgentImageEditorCancel())
+	tt.Frame()
+	if a.agent.imageEditor.open {
+		t.Fatal("Cancel should close image editor")
+	}
+
+	// Entry B: Direct Edit button on composer chip.
+	directEditLabel := a.msg().AgentImageEdit() + " ui-bug.png"
+	directEdit, ok := tt.AccessByRole(ui.RoleButton, directEditLabel)
+	if !ok {
+		t.Fatalf("expected direct Edit button %q on composer chip", directEditLabel)
+	}
+	tt.ClickAt(directEdit.Bounds.X+directEdit.Bounds.W/2, directEdit.Bounds.Y+directEdit.Bounds.H/2)
+	tt.Frame()
+	if !a.agent.imageEditor.open {
+		t.Fatal("expected direct Edit button on composer chip to open image editor")
+	}
+}
+
+func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) {
+	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	defer a.agentStopAllAudioAndRecording()
+	defer a.closeImageEditor()
+	a.material = 1
+	a.prefs.Interface.Material = 1
+	tt.SetDark(true)
+	tt.SetSize(1120, 760)
+	a.motion = int(motionOff)
+
+	dir := t.TempDir()
+	origPath := filepath.Join(dir, "screenshot.png")
+	origBytes := makeImageEditorStripedTestPNG(t, 480, 300)
+	if err := os.WriteFile(origPath, origBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pv := a.agent.ensurePaneView(blkID)
+	pv.media = []agentsvc.MediaInput{
+		{Kind: agentsvc.MediaKindLocalImage, Path: origPath, Name: "screenshot.png", Detail: agentsvc.ImageDetailHigh},
+	}
+	pv.attachments = []string{origPath}
+	tt.Frame()
+
+	// Open editor from composer chip.
+	a.openImageEditorForComposer(blkID, 0, pv.media[0], "screenshot.png")
+	tt.Frame()
+	if !a.agent.imageEditor.open || a.agent.imageEditor.workingRGBA == nil {
+		t.Fatal("expected image editor to load working image synchronously in test mode")
+	}
+
+	// 1. Brush stroke (Red, Large).
+	st := &a.agent.imageEditor
+	st.tool = imgToolBrush
+	st.colorIdx = 0 // Red
+	st.sizeIdx = 2  // Large
+	st.pushUndo()
+	st.annotations = append(st.annotations, imageEditorAnnotation{
+		kind:     imgToolBrush,
+		colorIdx: 0,
+		sizeIdx:  2,
+		points:   [][2]float32{{0.42, 0.20}, {0.65, 0.25}, {0.82, 0.22}},
+	})
+
+	// 2. Rectangle (Blue, Medium).
+	st.pushUndo()
+	st.annotations = append(st.annotations, imageEditorAnnotation{
+		kind:     imgToolRect,
+		colorIdx: 3, // Blue
+		sizeIdx:  1,
+		start:    [2]float32{0.45, 0.35},
+		end:      [2]float32{0.85, 0.65},
+	})
+
+	// 3. Arrow (Green, Medium).
+	st.pushUndo()
+	st.annotations = append(st.annotations, imageEditorAnnotation{
+		kind:     imgToolArrow,
+		colorIdx: 2, // Green
+		sizeIdx:  1,
+		start:    [2]float32{0.40, 0.85},
+		end:      [2]float32{0.62, 0.72},
+	})
+
+	// 4. Mosaic over striped left third.
+	mosaicPts := [][2]float32{{0.16, 0.25}, {0.16, 0.75}}
+	st.pushUndo()
+	st.annotations = append(st.annotations, imageEditorAnnotation{
+		kind:        imgToolMosaic,
+		sizeIdx:     2,
+		points:      mosaicPts,
+		mosaicCells: collectMosaicCells(st.mosaicGrid, mosaicPts, imageEditorMosaicRadiusNorm(2)),
+	})
+
+	// 5. Text annotation (Chinese + pill background).
+	st.tool = imgToolText
+	st.colorIdx = 1 // Yellow
+	st.sizeIdx = 1
+	st.textFillBg = true
+	st.editingText = true
+	st.editingTextIdx = -1
+	st.textPos = [2]float32{0.68, 0.84}
+	st.textDraft = "把这里改成蓝色"
+	st.commitInlineText()
+	if len(st.annotations) != 5 {
+		t.Fatalf("expected 5 annotations, got %d", len(st.annotations))
+	}
+
+	// Render visual snapshots in EN and zh-Hans while annotations are visible.
+	tt.Frame()
+	saveMMRenderSnapshot(t, tt, "image_editor_annotations_en.png")
+	a.setLanguage("zh-Hans")
+	tt.Frame()
+	saveMMRenderSnapshot(t, tt, "image_editor_annotations_zh.png")
+
+	// Check Undo & Redo via UI buttons.
+	click(t, tt, a.msg().AgentImageEditorUndo())
+	tt.Frame()
+	if len(st.annotations) != 4 {
+		t.Fatalf("expected Undo to drop text annotation (4 left), got %d", len(st.annotations))
+	}
+	click(t, tt, a.msg().AgentImageEditorRedo())
+	tt.Frame()
+	if len(st.annotations) != 5 {
+		t.Fatalf("expected Redo to restore text annotation (5), got %d", len(st.annotations))
+	}
+
+	// Switch to Crop tool and snapshot crop handles UI.
+	click(t, tt, a.msg().AgentImageEditorToolCrop())
+	tt.Frame()
+	saveMMRenderSnapshot(t, tt, "image_editor_crop_zh.png")
+	a.setLanguage("en")
+	tt.Frame()
+
+	// Click Done and inspect the exported PNG!
+	click(t, tt, a.msg().AgentImageEditorDone())
+	tt.Frame()
+	if a.agent.imageEditor.open {
+		t.Fatal("expected Done to save and close image editor")
+	}
+
+	// Original file on disk must be untouched.
+	afterOrigBytes, err := os.ReadFile(origPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(origBytes, afterOrigBytes) {
+		t.Fatal("original image file must never be overwritten")
+	}
+
+	// Composer attachment must point to new edited PNG while keeping Name & Detail.
+	if len(pv.media) != 1 {
+		t.Fatalf("expected 1 composer media item, got %d", len(pv.media))
+	}
+	edited := pv.media[0]
+	if edited.Path == origPath || !strings.Contains(filepath.Base(edited.Path), "edited-") {
+		t.Fatalf("expected new edited-*.png path, got %q", edited.Path)
+	}
+	if edited.Name != "screenshot.png" {
+		t.Fatalf("expected original display name screenshot.png to be preserved, got %q", edited.Name)
+	}
+	if edited.Detail != agentsvc.ImageDetailHigh {
+		t.Fatalf("expected image detail High to be preserved, got %q", edited.Detail)
+	}
+	if len(pv.attachments) != 1 || pv.attachments[0] != edited.Path {
+		t.Fatalf("expected pv.attachments synced to [%q], got %v", edited.Path, pv.attachments)
+	}
+
+	exported := decodeTestPNG(t, edited.Path)
+	if exported.Bounds().Dx() != 480 || exported.Bounds().Dy() != 300 {
+		t.Fatalf("expected 480x300 exported PNG, got %v", exported.Bounds())
+	}
+
+	// Verify Red brush pixels rendered in top-right band.
+	redPx := countMatchingPixels(exported, image.Rect(190, 45, 410, 95), func(c color.RGBA) bool {
+		return c.R > 210 && c.G < 90 && c.B < 90
+	})
+	if redPx < 30 {
+		t.Fatalf("expected red brush stroke pixels, got %d", redPx)
+	}
+
+	// Verify Blue rectangle pixels rendered.
+	bluePx := countMatchingPixels(exported, image.Rect(205, 95, 420, 210), func(c color.RGBA) bool {
+		return c.B > 210 && c.R < 60
+	})
+	if bluePx < 40 {
+		t.Fatalf("expected blue rectangle border pixels, got %d", bluePx)
+	}
+
+	// Verify Green arrow pixels rendered.
+	greenPx := countMatchingPixels(exported, image.Rect(180, 200, 320, 270), func(c color.RGBA) bool {
+		return c.G > 170 && c.R < 100 && c.B < 130
+	})
+	if greenPx < 30 {
+		t.Fatalf("expected green arrow pixels, got %d", greenPx)
+	}
+
+	// Verify Mosaic blurred the black/white vertical stripes around x=75, y=150 into mid-gray.
+	midGrayPx := countMatchingPixels(exported, image.Rect(68, 120, 88, 180), func(c color.RGBA) bool {
+		return c.R >= 100 && c.R <= 165 && c.G >= 100 && c.G <= 165 && c.B >= 100 && c.B <= 165
+	})
+	if midGrayPx < 100 {
+		t.Fatalf("expected mosaic mid-gray averaged pixels over stripes, got %d", midGrayPx)
+	}
+
+	// Verify Yellow text pill annotation rendered around bottom-right.
+	yellowPx := countMatchingPixels(exported, image.Rect(220, 225, 470, 290), func(c color.RGBA) bool {
+		return c.R > 210 && c.G > 170 && c.B < 60
+	})
+	if yellowPx < 80 {
+		t.Fatalf("expected yellow text badge pixels, got %d", yellowPx)
+	}
+}
+
+func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
+	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	defer a.agentStopAllAudioAndRecording()
+	defer a.closeImageEditor()
+	a.motion = int(motionOff)
+
+	origBytes := makeImageEditorStripedTestPNG(t, 400, 240)
+	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(origBytes)
+	pv := a.agent.ensurePaneView(blkID)
+	pv.media = []agentsvc.MediaInput{
+		{Kind: agentsvc.MediaKindImage, URL: dataURL, Name: "clipboard.png"},
+	}
+	tt.Frame()
+
+	a.openImageEditorForComposer(blkID, 0, pv.media[0], "clipboard.png")
+	tt.Frame()
+	st := &a.agent.imageEditor
+	if st.workingRGBA == nil || st.workingRGBA.Bounds().Dx() != 400 || st.workingRGBA.Bounds().Dy() != 240 {
+		t.Fatalf("expected 400x240 image loaded from data URI, got %v", st.workingRGBA)
+	}
+
+	// Rotate 90 deg CW -> 240x400, cyan corner moves from top-left to top-right.
+	click(t, tt, a.msg().AgentImageEditorRotate())
+	tt.Frame()
+	if st.rotation != 90 {
+		t.Fatalf("expected rotation 90, got %d", st.rotation)
+	}
+	if st.workingRGBA.Bounds().Dx() != 240 || st.workingRGBA.Bounds().Dy() != 400 {
+		t.Fatalf("expected 240x400 after 90 CW rotation, got %v", st.workingRGBA.Bounds())
+	}
+	topRight := st.workingRGBA.RGBAAt(230, 10)
+	if topRight.G < 180 || topRight.B < 200 || topRight.R > 40 {
+		t.Fatalf("expected cyan corner to rotate to top-right, got %v", topRight)
+	}
+
+	// Apply 1:1 square crop (should crop 240x400 -> 240x240).
+	click(t, tt, a.msg().AgentImageEditorToolCrop())
+	tt.Frame()
+	click(t, tt, "1:1")
+	tt.Frame()
+	cropPx := st.crop.pixelBounds(240, 400)
+	if cropPx.Dx() != 240 || cropPx.Dy() != 240 {
+		t.Fatalf("expected 240x240 1:1 crop, got %dx%d", cropPx.Dx(), cropPx.Dy())
+	}
+
+	// Test Reset restores full 400x240 unrotated state, then Undo brings crop+rotation back.
+	click(t, tt, a.msg().AgentImageEditorReset())
+	tt.Frame()
+	if st.rotation != 0 || !st.crop.isFull() {
+		t.Fatalf("expected Reset to restore rotation=0 and full crop, got rot=%d crop=%+v", st.rotation, st.crop)
+	}
+	click(t, tt, a.msg().AgentImageEditorUndo())
+	tt.Frame()
+	if st.rotation != 90 || st.crop.isFull() {
+		t.Fatalf("expected Undo after Reset to restore rotation=90 and 1:1 crop, got rot=%d crop=%+v", st.rotation, st.crop)
+	}
+
+	// Save and verify exported file is 240x240 local PNG replacing the data URI.
+	click(t, tt, a.msg().AgentImageEditorDone())
+	tt.Frame()
+	if a.agent.imageEditor.open {
+		t.Fatal("expected editor closed after Done")
+	}
+	if len(pv.media) != 1 || pv.media[0].Kind != agentsvc.MediaKindLocalImage || pv.media[0].Path == "" || pv.media[0].URL != "" {
+		t.Fatalf("expected data URI replaced by local edited PNG, got %+v", pv.media)
+	}
+	exported := decodeTestPNG(t, pv.media[0].Path)
+	if exported.Bounds().Dx() != 240 || exported.Bounds().Dy() != 240 {
+		t.Fatalf("expected 240x240 exported PNG, got %v", exported.Bounds())
+	}
+}
+
+func TestAgentImageEditorPointerDragAndInlineText(t *testing.T) {
+	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	defer a.agentStopAllAudioAndRecording()
+	defer a.closeImageEditor()
+	a.material = 1
+	a.prefs.Interface.Material = 1
+	tt.SetDark(true)
+	tt.SetSize(1120, 760)
+	a.motion = int(motionOff)
+
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "drag-test.png")
+	if err := os.WriteFile(imgPath, makeImageEditorStripedTestPNG(t, 440, 280), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pv := a.agent.ensurePaneView(blkID)
+	pv.media = []agentsvc.MediaInput{
+		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "drag-test.png"},
+	}
+	pv.attachments = []string{imgPath}
+	tt.Frame()
+
+	a.openImageEditorForComposer(blkID, 0, pv.media[0], "drag-test.png")
+	tt.Frame()
+
+	// Locate center of editor dialog (where the canvas stage sits).
+	dlg, ok := tt.AccessByRole(ui.RoleDialog, a.msg().AgentImageEditorTitle())
+	if !ok {
+		t.Fatal("expected image editor dialog")
+	}
+	cx := dlg.Bounds.X + dlg.Bounds.W*0.5
+	cy := dlg.Bounds.Y + dlg.Bounds.H*0.44
+
+	drag := func(x0, y0, x1, y1 float32) {
+		tt.Move(x0, y0)
+		tt.Press(x0, y0)
+		tt.Move((x0+x1)*0.5, (y0+y1)*0.5)
+		tt.Move(x1, y1)
+		tt.Release(x1, y1)
+	}
+
+	// 1. Real pointer drag with Brush tool.
+	drag(cx-80, cy-40, cx+80, cy-20)
+	tt.Frame()
+	if got := len(a.agent.imageEditor.annotations); got != 1 || a.agent.imageEditor.annotations[0].kind != imgToolBrush || len(a.agent.imageEditor.annotations[0].points) < 2 {
+		t.Fatalf("expected 1 multi-point brush annotation from real pointer drag, got %d (%+v)", got, a.agent.imageEditor.annotations)
+	}
+
+	// 2. Real pointer drag with Arrow tool.
+	click(t, tt, a.msg().AgentImageEditorToolArrow())
+	tt.Frame()
+	if a.agent.imageEditor.tool != imgToolArrow {
+		t.Fatalf("expected tool to switch to arrow, got %v", a.agent.imageEditor.tool)
+	}
+	drag(cx-60, cy+40, cx+70, cy+10)
+	tt.Frame()
+	if got := len(a.agent.imageEditor.annotations); got != 2 || a.agent.imageEditor.annotations[1].kind != imgToolArrow {
+		t.Fatalf("expected arrow annotation from real pointer drag, got %d", got)
+	}
+
+	// 3. Real click + keyboard typing + Enter with Text tool.
+	click(t, tt, a.msg().AgentImageEditorToolText())
+	tt.Frame()
+	tt.ClickAt(cx, cy+50)
+	tt.Frame()
+	if !a.agent.imageEditor.editingText {
+		t.Fatal("expected clicking canvas in Text mode to open inline text input")
+	}
+	tt.Type("Hello Kong")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if a.agent.imageEditor.editingText {
+		t.Fatal("expected Enter to commit inline text input")
+	}
+	if got := len(a.agent.imageEditor.annotations); got != 3 || a.agent.imageEditor.annotations[2].text != "Hello Kong" {
+		t.Fatalf("expected committed text annotation 'Hello Kong', got %+v", a.agent.imageEditor.annotations)
+	}
+
+	// 4. Keyboard shortcut Cmd+Z undoes the text annotation.
+	tt.Key(ui.Super, ui.KeyZ)
+	tt.Frame()
+	if got := len(a.agent.imageEditor.annotations); got != 2 {
+		t.Fatalf("expected Cmd+Z to undo text annotation, got %d", got)
+	}
+	// Shift+Cmd+Z redoes it.
+	tt.Key(ui.Super|ui.Shift, ui.KeyZ)
+	tt.Frame()
+	if got := len(a.agent.imageEditor.annotations); got != 3 {
+		t.Fatalf("expected Shift+Cmd+Z to redo text annotation, got %d", got)
+	}
+}
+
+func TestAgentImageEditorContinuousBrushDragMouseAndTouch(t *testing.T) {
+	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	defer a.agentStopAllAudioAndRecording()
+	defer a.closeImageEditor()
+	a.material = 1
+	a.prefs.Interface.Material = 1
+	tt.SetDark(true)
+	tt.SetSize(1120, 760)
+	tt.SetScale(2)
+	a.motion = int(motionOff)
+
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "brush-drag.png")
+	if err := os.WriteFile(imgPath, makeImageEditorStripedTestPNG(t, 480, 300), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pv := a.agent.ensurePaneView(blkID)
+	pv.media = []agentsvc.MediaInput{
+		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "brush-drag.png"},
+	}
+	pv.attachments = []string{imgPath}
+	tt.Frame()
+
+	a.openImageEditorForComposer(blkID, 0, pv.media[0], "brush-drag.png")
+	tt.Frame()
+
+	dlg, ok := tt.AccessByRole(ui.RoleDialog, a.msg().AgentImageEditorTitle())
+	if !ok {
+		t.Fatal("expected image editor dialog")
+	}
+	cx := dlg.Bounds.X + dlg.Bounds.W*0.5
+	cy := dlg.Bounds.Y + dlg.Bounds.H*0.44
+
+	// 1. Multi-step mouse drag at 2x Retina scale across 160 DIPs -> must form continuous red stroke.
+	x0, y0 := cx-40, cy-30
+	x1, y1 := cx+120, cy-10
+	tt.Move(x0, y0)
+	tt.Press(x0, y0)
+	const steps = 16
+	for i := 1; i <= steps; i++ {
+		f := float32(i) / float32(steps)
+		tt.Move(x0+(x1-x0)*f, y0+(y1-y0)*f)
+	}
+	tt.Release(x1, y1)
+	tt.Frame()
+
+	if got := len(a.agent.imageEditor.annotations); got != 1 {
+		t.Fatalf("expected 1 brush annotation from continuous mouse drag, got %d", got)
+	}
+	pts := a.agent.imageEditor.annotations[0].points
+	if len(pts) < 10 {
+		t.Fatalf("expected >=10 sampled points along continuous mouse drag, got %d", len(pts))
+	}
+	// Verify continuous red pixels on screen at 25%, 50%, 75% along the stroke (not just dots at endpoints).
+	screenImg := tt.Image()
+	for _, frac := range []float32{0.25, 0.50, 0.75} {
+		sx := int((x0 + (x1-x0)*frac) * 2)
+		sy := int((y0 + (y1-y0)*frac) * 2)
+		redPx := countMatchingPixels(screenImg, image.Rect(sx-12, sy-12, sx+12, sy+12), func(c color.RGBA) bool {
+			return c.R > 200 && c.G < 90 && c.B < 90
+		})
+		if redPx == 0 {
+			t.Fatalf("expected continuous red brush pixels at frac=%.2f (%d,%d)", frac, sx, sy)
+		}
+	}
+
+	// 2. Touch finger drag across > touchSlop (120 DIPs) must NOT cancel into panning!
+	tx0, ty0 := cx-20, cy+20
+	tx1, ty1 := cx+100, cy+55
+	tt.FingerDown(tx0, ty0)
+	for i := 1; i <= 12; i++ {
+		f := float32(i) / 12
+		tt.FingerMove(tx0+(tx1-tx0)*f, ty0+(ty1-ty0)*f)
+	}
+	tt.FingerUp(tx1, ty1)
+	tt.Frame()
+
+	if got := len(a.agent.imageEditor.annotations); got != 2 {
+		t.Fatalf("expected touch finger drag to commit 2nd brush stroke, got %d", got)
+	}
+	if gotPts := len(a.agent.imageEditor.annotations[1].points); gotPts < 8 {
+		t.Fatalf("expected >=8 points along continuous touch brush drag, got %d", gotPts)
+	}
+
+	// 3. Touch finger drag with Arrow tool must also drag continuously instead of canceling.
+	click(t, tt, a.msg().AgentImageEditorToolArrow())
+	tt.Frame()
+	tt.FingerDown(cx-30, cy-5)
+	for i := 1; i <= 10; i++ {
+		f := float32(i) / 10
+		tt.FingerMove(cx-30+110*f, cy-5+25*f)
+	}
+	tt.FingerUp(cx+80, cy+20)
+	tt.Frame()
+	if got := len(a.agent.imageEditor.annotations); got != 3 || a.agent.imageEditor.annotations[2].kind != imgToolArrow {
+		t.Fatalf("expected touch finger drag to commit arrow annotation, got %d", got)
+	}
+}
+
+func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
+	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	defer a.agentStopAllAudioAndRecording()
+	defer a.closeImageEditor()
+	a.material = 1
+	a.prefs.Interface.Material = 1
+	tt.SetDark(true)
+	tt.SetSize(1120, 760)
+	a.motion = int(motionOff)
+
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "callout-demo.png")
+	if err := os.WriteFile(imgPath, makeImageEditorStripedTestPNG(t, 520, 320), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pv := a.agent.ensurePaneView(blkID)
+	pv.media = []agentsvc.MediaInput{
+		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "callout-demo.png"},
+	}
+	pv.attachments = []string{imgPath}
+	tt.Frame()
+
+	a.setLanguage("zh-Hans")
+	a.openImageEditorForComposer(blkID, 0, pv.media[0], "callout-demo.png")
+	tt.Frame()
+
+	dlg, ok := tt.AccessByRole(ui.RoleDialog, a.msg().AgentImageEditorTitle())
+	if !ok {
+		t.Fatal("expected image editor dialog")
+	}
+	cx := dlg.Bounds.X + dlg.Bounds.W*0.5
+	cy := dlg.Bounds.Y + dlg.Bounds.H*0.44
+
+	// 1. Numbered pin tool: click twice -> auto-increments #1 and #2.
+	click(t, tt, a.msg().AgentImageEditorToolStep())
+	tt.Frame()
+	tt.ClickAt(cx-110, cy-60)
+	tt.Frame()
+	tt.ClickAt(cx+40, cy-40)
+	tt.Frame()
+	st := &a.agent.imageEditor
+	if len(st.annotations) != 2 || st.annotations[0].kind != imgToolStep || st.annotations[0].stepNum != 1 || st.annotations[1].stepNum != 2 {
+		t.Fatalf("expected step pins #1 and #2, got %+v", st.annotations)
+	}
+
+	// Undo removes #2; next click places #2 again!
+	tt.Key(ui.Super, ui.KeyZ)
+	tt.Frame()
+	if st.nextStepNumber() != 2 {
+		t.Fatalf("expected next step number 2 after undo, got %d", st.nextStepNumber())
+	}
+	tt.ClickAt(cx+30, cy-55)
+	tt.Frame()
+	if len(st.annotations) != 2 || st.annotations[1].stepNum != 2 {
+		t.Fatalf("expected re-placed step pin #2, got %+v", st.annotations)
+	}
+
+	// 2. Callout tool: drag from target point to bubble position, type Chinese note, press Enter.
+	click(t, tt, a.msg().AgentImageEditorToolCallout())
+	tt.Frame()
+	click(t, tt, a.msg().AgentImageEditorColorBlue())
+	tt.Frame()
+
+	tipX, tipY := cx-50, cy+45
+	bubX, bubY := cx+95, cy+10
+	tt.Move(tipX, tipY)
+	tt.Press(tipX, tipY)
+	tt.Move((tipX+bubX)*0.5, (tipY+bubY)*0.5)
+	tt.Move(bubX, bubY)
+	tt.Release(bubX, bubY)
+	tt.Frame()
+	if !st.editingText || st.editingTextKind != imgToolCallout {
+		t.Fatalf("expected callout drag to open inline callout input, editing=%v kind=%v", st.editingText, st.editingTextKind)
+	}
+	tt.Type("这里对齐按钮")
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if st.editingText {
+		t.Fatal("expected Enter to commit callout annotation")
+	}
+	if len(st.annotations) != 3 || st.annotations[2].kind != imgToolCallout || st.annotations[2].text != "这里对齐按钮" {
+		t.Fatalf("expected committed callout annotation, got %+v", st.annotations)
+	}
+
+	// Render visual snapshot of numbered pins + callout annotation in zh-Hans!
+	saveMMRenderSnapshot(t, tt, "image_editor_step_callout_zh.png")
+
+	// 3. Export PNG and verify both red step pin pixels and blue callout bubble pixels rendered!
+	click(t, tt, a.msg().AgentImageEditorDone())
+	tt.Frame()
+	if a.agent.imageEditor.open {
+		t.Fatal("expected Done to save and close editor")
+	}
+	exported := decodeTestPNG(t, pv.media[0].Path)
+	redPx := countMatchingPixels(exported, exported.Bounds(), func(c color.RGBA) bool {
+		return c.R > 210 && c.G < 90 && c.B < 90
+	})
+	if redPx < 200 {
+		t.Fatalf("expected red numbered pin badge pixels in exported PNG, got %d", redPx)
+	}
+	bluePx := countMatchingPixels(exported, exported.Bounds(), func(c color.RGBA) bool {
+		return c.B > 210 && c.R < 60
+	})
+	if bluePx < 400 {
+		t.Fatalf("expected blue callout bubble + pointer pixels in exported PNG, got %d", bluePx)
+	}
+}
+
+func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
+	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	defer a.agentStopAllAudioAndRecording()
+	defer a.closeImageEditor()
+	mobile := false
+	a.platformDesktopOverride = &mobile
+	defer func() { a.platformDesktopOverride = nil }()
+	a.phoneOnSessionList = false
+	a.material = 1
+	a.prefs.Interface.Material = 1
+	a.motion = int(motionOff)
+
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt.SetPreferences(coarsePrefs)
+	tt.SetDark(true)
+	tt.SetSize(393, 852)
+	tt.SetInsets(59, 0, 34, 0)
+	a.setLanguage("zh-Hans")
+
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "mobile-shot.png")
+	if err := os.WriteFile(imgPath, makeImageEditorStripedTestPNG(t, 480, 640), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pv := a.agent.ensurePaneView(blkID)
+	pv.media = []agentsvc.MediaInput{
+		{Kind: agentsvc.MediaKindLocalImage, Path: imgPath, Name: "mobile-shot.png"},
+	}
+	pv.attachments = []string{imgPath}
+	tt.Frame()
+	tt.Frame()
+
+	// Open image editor on iPhone 16 Pro portrait viewport.
+	a.openImageEditorForComposer(blkID, 0, pv.media[0], "mobile-shot.png")
+	tt.Frame()
+	tt.Frame()
+
+	st := &a.agent.imageEditor
+	if !st.open || st.workingRGBA == nil {
+		t.Fatal("expected image editor open on mobile")
+	}
+
+	// 1. Verify mobile top bar controls fit within 393pt width, respect 59pt SafeTop, and do not overlap.
+	topLabels := []string{
+		a.msg().AgentImageEditorCancel(),
+		a.msg().AgentImageEditorUndo(),
+		a.msg().AgentImageEditorRedo(),
+		a.msg().AgentImageEditorReset(),
+		a.msg().AgentImageEditorDone(),
+	}
+	var topRects []ui.Rect
+	for _, lbl := range topLabels {
+		info, ok := tt.AccessByRole(ui.RoleButton, lbl)
+		if !ok || info.Bounds.W <= 0 {
+			t.Fatalf("missing mobile top bar button %q", lbl)
+		}
+		if info.Bounds.X < 0 || info.Bounds.X+info.Bounds.W > 393.5 {
+			t.Fatalf("top bar button %q overflows 393pt width: %+v", lbl, info.Bounds)
+		}
+		if info.Bounds.Y < 59 {
+			t.Fatalf("top bar button %q invades SafeTop(59): %+v", lbl, info.Bounds)
+		}
+		for i, prev := range topRects {
+			if mobileRectsOverlap(prev, info.Bounds) {
+				t.Fatalf("top bar buttons %q and %q overlap: %+v vs %+v", topLabels[i], lbl, prev, info.Bounds)
+			}
+		}
+		topRects = append(topRects, info.Bounds)
+	}
+
+	// 2. Verify bottom tool tiles stay on a single horizontal row (never multi-row wrap) with >=48pt touch height.
+	brushBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEditorToolBrush())
+	if !ok {
+		t.Fatal("missing brush button on mobile toolbar")
+	}
+	stepBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEditorToolStep())
+	if !ok {
+		t.Fatal("missing step pin button on mobile toolbar")
+	}
+	calloutBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEditorToolCallout())
+	if !ok {
+		t.Fatal("missing callout button on mobile toolbar")
+	}
+	if brushBtn.Bounds.H < 48 || stepBtn.Bounds.H < 48 || calloutBtn.Bounds.H < 48 {
+		t.Fatalf("expected >=48pt touch height on mobile tool tiles, got brush=%.1f step=%.1f callout=%.1f",
+			brushBtn.Bounds.H, stepBtn.Bounds.H, calloutBtn.Bounds.H)
+	}
+	if brushBtn.Bounds.Y != stepBtn.Bounds.Y || brushBtn.Bounds.Y != calloutBtn.Bounds.Y {
+		t.Fatalf("expected single-row horizontal tool strip, got Ys brush=%.1f step=%.1f callout=%.1f",
+			brushBtn.Bounds.Y, stepBtn.Bounds.Y, calloutBtn.Bounds.Y)
+	}
+	if brushBtn.Bounds.Y+brushBtn.Bounds.H > 852-34+1 {
+		t.Fatalf("mobile tool strip invades home indicator SafeBottom(34): %+v", brushBtn.Bounds)
+	}
+
+	// 3. Finger-draw a continuous brush stroke + place numbered pin #1 on the mobile canvas.
+	stageCenterX := float32(196)
+	stageCenterY := float32(410)
+	tt.FingerDown(stageCenterX-70, stageCenterY-90)
+	for i := 1; i <= 12; i++ {
+		f := float32(i) / 12
+		tt.FingerMove(stageCenterX-70+140*f, stageCenterY-90+35*f)
+	}
+	tt.FingerUp(stageCenterX+70, stageCenterY-55)
+	tt.Frame()
+	if len(st.annotations) != 1 || st.annotations[0].kind != imgToolBrush || len(st.annotations[0].points) < 8 {
+		t.Fatalf("expected continuous finger brush stroke on mobile, got %+v", st.annotations)
+	}
+
+	click(t, tt, a.msg().AgentImageEditorToolStep())
+	tt.Frame()
+	tt.FingerDown(stageCenterX-55, stageCenterY+10)
+	tt.FingerUp(stageCenterX-55, stageCenterY+10)
+	tt.Frame()
+	if len(st.annotations) != 2 || st.annotations[1].kind != imgToolStep || st.annotations[1].stepNum != 1 {
+		t.Fatalf("expected numbered pin #1 on mobile tap, got %+v", st.annotations)
+	}
+
+	// Save visual snapshot of iPhone portrait image editor.
+	saveMMRenderSnapshot(t, tt, "image_editor_mobile_iphone_zh.png")
+
+	// 4. Open Callout tool with iOS software keyboard active (SafeBottom=336 -> IMEHeight=302).
+	click(t, tt, a.msg().AgentImageEditorToolCallout())
+	tt.Frame()
+	tt.SetInsets(59, 0, 336, 0)
+	tt.Frame()
+	if !a.viewport.KeyboardOpen {
+		t.Fatalf("expected KeyboardOpen=true when SafeBottom=336, vp=%+v", a.viewport)
+	}
+	// Tap canvas area above keyboard to start callout.
+	tt.FingerDown(stageCenterX-20, 260)
+	tt.FingerUp(stageCenterX-20, 260)
+	tt.Frame()
+	if !st.editingText || st.editingTextKind != imgToolCallout {
+		t.Fatalf("expected callout docked input open, editing=%v kind=%v", st.editingText, st.editingTextKind)
+	}
+
+	// Verify keyboard-docked confirm button sits cleanly above the 336pt iOS keyboard.
+	okBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentImageEditorTextConfirm())
+	if !ok {
+		t.Fatal("missing confirm button in mobile keyboard-docked bar")
+	}
+	if okBtn.Bounds.Y+okBtn.Bounds.H > 852-336+2 {
+		t.Fatalf("keyboard-docked input bar overlaps iOS keyboard: %+v (limit %.1f)", okBtn.Bounds, float32(852-336))
+	}
+
+	// Type Chinese text, then tap Blue color swatch (.KeepFocus must NOT dismiss text editing!).
+	tt.Type("这里对齐")
+	tt.Frame()
+	click(t, tt, a.msg().AgentImageEditorColorBlue())
+	tt.Frame()
+	if !st.editingText {
+		t.Fatal("tapping color swatch with KeepFocus must not dismiss mobile text input")
+	}
+	if st.colorIdx != 3 {
+		t.Fatalf("expected blue color index 3, got %d", st.colorIdx)
+	}
+
+	// Save visual snapshot of iPhone portrait with iOS keyboard-docked callout bar & live canvas preview!
+	saveMMRenderSnapshot(t, tt, "image_editor_mobile_iphone_keyboard_zh.png")
+
+	// Commit callout via confirm button and dismiss keyboard.
+	click(t, tt, a.msg().AgentImageEditorTextConfirm())
+	tt.SetInsets(59, 0, 34, 0)
+	tt.Frame()
+	if st.editingText {
+		t.Fatal("expected confirm button to commit callout")
+	}
+	if len(st.annotations) != 3 || st.annotations[2].kind != imgToolCallout || st.annotations[2].text != "这里对齐" || st.annotations[2].colorIdx != 3 {
+		t.Fatalf("expected committed blue callout, got %+v", st.annotations)
+	}
+
+	// 5. Verify compact iPhone SE (375x667) top bar fits with zero overlap and crop saves cleanly.
+	tt.SetSize(375, 667)
+	tt.SetInsets(20, 0, 0, 0)
+	tt.Frame()
+	tt.Frame()
+	var seRects []ui.Rect
+	for _, lbl := range topLabels {
+		info, ok := tt.AccessByRole(ui.RoleButton, lbl)
+		if !ok || info.Bounds.X < 0 || info.Bounds.X+info.Bounds.W > 375.5 {
+			t.Fatalf("iPhone SE 375pt top bar button %q out of bounds: ok=%v bounds=%+v", lbl, ok, info.Bounds)
+		}
+		for i, prev := range seRects {
+			if mobileRectsOverlap(prev, info.Bounds) {
+				t.Fatalf("iPhone SE top bar buttons %q and %q overlap: %+v vs %+v", topLabels[i], lbl, prev, info.Bounds)
+			}
+		}
+		seRects = append(seRects, info.Bounds)
+	}
+
+	// Tap Done and verify non-destructive PNG export succeeds.
+	click(t, tt, a.msg().AgentImageEditorDone())
+	tt.Frame()
+	if st.open {
+		t.Fatal("expected Done to save and close mobile image editor")
+	}
+	if pv.media[0].Path == imgPath {
+		t.Fatal("expected non-destructive save to new edited PNG path")
+	}
+}

@@ -91,3 +91,29 @@ func TestInterfaceChoicesHaveVisibleEffects(t *testing.T) {
 	tt.Frame()
 
 }
+
+func TestTerminalPreferencesPreserveWindowsShellModesAndRemotePathHelpers(t *testing.T) {
+	for _, mode := range []string{"system", "zsh", "bash", "powershell", "cmd", "custom"} {
+		tp := defaultTerminalPreferences()
+		tp.ShellMode = mode
+		tp.normalize()
+		if tp.ShellMode != mode {
+			t.Fatalf("ShellMode %q reset to %q", mode, tp.ShellMode)
+		}
+	}
+	if rel, ok := remoteRelativeSlashPath("/Users/dev/Kong", "/Users/dev/Kong/internal/kongd/git_ops.go"); !ok || rel != "internal/kongd/git_ops.go" {
+		t.Fatalf("posix remote rel failed: ok=%v rel=%q", ok, rel)
+	}
+	if rel, ok := remoteRelativeSlashPath(`F:\AI\Apps\ComfyUI-aki`, `f:\AI\Apps\ComfyUI-aki\web\app.ts`); !ok || rel != "web/app.ts" {
+		t.Fatalf("windows remote rel failed: ok=%v rel=%q", ok, rel)
+	}
+	if got := joinRemotePath(`C:\Users\dev`, "work"); got != `C:\Users\dev\work` {
+		t.Fatalf("joinRemotePath windows = %q", got)
+	}
+	if got := joinRemotePath("/Users/dev", "Kong"); got != "/Users/dev/Kong" {
+		t.Fatalf("joinRemotePath posix = %q", got)
+	}
+	if got := remotePathBase(`C:\Users\dev\Kong\`); got != "Kong" {
+		t.Fatalf("remotePathBase windows = %q", got)
+	}
+}

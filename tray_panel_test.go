@@ -29,7 +29,7 @@ func TestTrayPanelRootZoningAndGeometry(t *testing.T) {
 		{"Kong Server", trayHeroRowHeight, true, 0},
 		{"Copy Version Info", 26, false, 220},
 		{"Open Kong", trayActionRowHeight, true, 0},
-		{"Screensaver", trayActionRowHeight, true, 0},
+		{"ScreenSaver", trayActionRowHeight, true, 0},
 		{"Check for Updates…", trayActionRowHeight, true, 0},
 		{"Settings…", trayActionRowHeight, true, 0},
 		{"Quit Kong", trayActionRowHeight, true, 0},
@@ -286,10 +286,10 @@ func TestTrayPanelKeyboardHighlightAndGlidingSelection(t *testing.T) {
 
 	selection := uiColors(false).Selection
 	openRow, _ := tt.AccessByRole(ui.RoleButton, "Open Kong")
-	saverRow, _ := tt.AccessByRole(ui.RoleButton, "Screensaver")
+	saverRow, _ := tt.AccessByRole(ui.RoleButton, "ScreenSaver")
 
-	// Open Kong -> Screensaver shares Zone 3a: verify smooth glide at ~30ms and settle at 200ms.
-	tt.Key(0, ui.KeyDown) // 3 Screensaver
+	// Open Kong -> ScreenSaver shares Zone 3a: verify smooth glide at ~30ms and settle at 200ms.
+	tt.Key(0, ui.KeyDown) // 3 ScreenSaver
 	tt.Advance(30 * time.Millisecond)
 	openSaverBoundary := tt.Image().RGBAAt(20, int(openRow.Bounds.Y+openRow.Bounds.H))
 	if openSaverBoundary.R != selection.R || openSaverBoundary.G != selection.G || openSaverBoundary.B != selection.B {

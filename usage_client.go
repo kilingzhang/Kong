@@ -146,8 +146,22 @@ func (a *app) ensureLocalUsageSvc() *usagesvc.Service {
 	}); ok {
 		opts.StateDir = svc.StateDir()
 		opts.ServiceTierResolver = svc.ResolveTurnSpeed
+		var claudeSnaps func() []usagesvc.ProviderAccountLimits
+		if cs, okC := a.agent.localSvc.(interface {
+			ResolveClaudeBinaryPath(context.Context) string
+			ClaudeConfigDirs() []string
+			ClaudeUsageLimitsSnapshots() []usagesvc.ProviderAccountLimits
+		}); okC {
+			opts.ClaudeBinaryResolver = cs.ResolveClaudeBinaryPath
+			opts.ClaudeConfigDirs = cs.ClaudeConfigDirs
+			claudeSnaps = cs.ClaudeUsageLimitsSnapshots
+		}
 		opts.LimitsProvider = func(ctx context.Context, refresh bool) []usagesvc.ProviderAccountLimits {
-			return []usagesvc.ProviderAccountLimits{svc.UsageLimits(ctx, refresh)}
+			list := []usagesvc.ProviderAccountLimits{svc.UsageLimits(ctx, refresh)}
+			if claudeSnaps != nil {
+				list = append(list, claudeSnaps()...)
+			}
+			return list
 		}
 		opts.CodexRedeemFunc = svc.ConsumeResetCredit
 	} else if svc, ok := a.agent.localSvc.(interface {
@@ -642,8 +656,14 @@ func (a *app) applyUsageRateLimitsEvent(serverID string, acct usagesvc.ProviderA
 		if next.ResetCredits == nil {
 			next.ResetCredits = prev.ResetCredits
 		}
+		if next.Credits == nil {
+			next.Credits = prev.Credits
+		}
 		if next.Email == "" && prev.Email != "" {
 			next.Email = prev.Email
+		}
+		if next.WorkspaceID == "" && prev.WorkspaceID != "" {
+			next.WorkspaceID = prev.WorkspaceID
 		}
 		if next.WorkspaceName == "" && prev.WorkspaceName != "" {
 			next.WorkspaceName = prev.WorkspaceName
@@ -654,13 +674,23 @@ func (a *app) applyUsageRateLimitsEvent(serverID string, acct usagesvc.ProviderA
 		if next.AccountKey == "" || (next.AccountKey == "codex-default" && prev.AccountKey != "") {
 			next.AccountKey = prev.AccountKey
 		}
+		next.Redeemable = next.Redeemable || prev.Redeemable
 		next.SubscriptionSharing = next.SubscriptionSharing || prev.SubscriptionSharing
 		return next
 	}
+	wsCompatible := func(aWS, bWS string) bool {
+		aWS = strings.TrimSpace(aWS)
+		bWS = strings.TrimSpace(bWS)
+		return aWS == "" || bWS == "" || strings.EqualFold(aWS, bWS)
+	}
 	replaced := false
 	for i := range snap.Accounts {
-		if snap.Accounts[i].Driver == acct.Driver && (snap.Accounts[i].AccountKey == acct.AccountKey || (acct.Email != "" && strings.EqualFold(snap.Accounts[i].Email, acct.Email))) {
-			snap.Accounts[i] = mergePreservingMeta(snap.Accounts[i], acct)
+		cur := snap.Accounts[i]
+		if cur.Driver != acct.Driver || !wsCompatible(cur.WorkspaceID, acct.WorkspaceID) {
+			continue
+		}
+		if cur.AccountKey == acct.AccountKey || (acct.Email != "" && strings.EqualFold(cur.Email, acct.Email)) {
+			snap.Accounts[i] = mergePreservingMeta(cur, acct)
 			replaced = true
 			break
 		}
@@ -677,6 +707,9 @@ func (a *app) applyUsageRateLimitsEvent(serverID string, acct usagesvc.ProviderA
 		if codexCount == 1 {
 			snap.Accounts[agentIdx] = mergePreservingMeta(snap.Accounts[agentIdx], acct)
 			replaced = true
+		} else if codexCount == 0 && acct.WorkspaceID == "" {
+			// Ignore orphan unprobed anonymous Codex events (e.g. from older remote daemons before account/read).
+			return
 		}
 	}
 	if !replaced {

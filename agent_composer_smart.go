@@ -374,10 +374,18 @@ func (a *app) buildAgentComposerPopupItems(
 		addBuiltIn(agentSlashFork, tx.AgentSlashForkDesc(), tx.AgentSlashForkDesc())
 		addBuiltIn(agentSlashBtw, btwSubtitle, btwDesc)
 		addBuiltIn(agentSlashRollback, tx.AgentSlashRollbackDesc(), tx.AgentSlashRollbackDesc())
-		addBuiltIn(agentSlashGoal, tx.AgentSlashGoalDesc(), tx.AgentSlashGoalDesc())
-		addBuiltIn(agentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc())
-		addBuiltIn(agentSlashOrc, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc())
-		addBuiltIn(agentSlashSwarm, tx.AgentSlashSwarmDesc(), tx.AgentSlashSwarmDesc())
+		isRootPane := true
+		if blk != nil && blk.SessionID != "" {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && (sess.IsSideChat() || sess.IsSubagent()) {
+				isRootPane = false
+			}
+		}
+		if isRootPane {
+			addBuiltIn(agentSlashGoal, tx.AgentSlashGoalDesc(), tx.AgentSlashGoalDesc())
+			addBuiltIn(agentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc())
+			addBuiltIn(agentSlashOrc, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc())
+			addBuiltIn(agentSlashSwarm, tx.AgentSlashSwarmDesc(), tx.AgentSlashSwarmDesc())
+		}
 
 		if effEngine == agentsvc.EngineAntigravity || effEngine == agentsvc.EngineClaude {
 			reserved := map[string]bool{
@@ -388,24 +396,59 @@ func (a *app) buildAgentComposerPopupItems(
 			var rawCmds []string
 			var cmdDesc string
 			if effEngine == agentsvc.EngineClaude {
+				detailByCmd := make(map[string]agentsvc.ClaudeSlashCommand)
+				if clSt, ok := a.claudeStatusForServer(slashSID); ok {
+					for _, d := range clSt.SlashCommandDetails {
+						n := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d.Name), "/"))
+						if n != "" {
+							detailByCmd[n] = d
+						}
+					}
+				}
 				rawCmds = a.claudeSlashCommandsForServer(slashSID)
 				cmdDesc = tx.ClaudeSlashProviderCommandDesc()
+				for _, rawCmd := range rawCmds {
+					cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")
+					lowerCmd := strings.ToLower(cmdName)
+					if cmdName == "" || reserved[lowerCmd] {
+						continue
+					}
+					reserved[lowerCmd] = true
+					dDesc := cmdDesc
+					if det, ok := detailByCmd[lowerCmd]; ok {
+						parts := make([]string, 0, 2)
+						if h := strings.TrimSpace(det.ArgumentHint); h != "" {
+							parts = append(parts, h)
+						}
+						if ds := strings.TrimSpace(det.Description); ds != "" {
+							parts = append(parts, ds)
+						}
+						if len(parts) > 0 {
+							dDesc = strings.Join(parts, " — ")
+						}
+					}
+					defs = append(defs, slashDef{
+						providerSlash: cmdName,
+						desc:          dDesc,
+						searchDesc:    dDesc,
+					})
+				}
 			} else {
 				rawCmds = a.antigravitySlashCommandsForServer(slashSID)
 				cmdDesc = tx.AgySlashProviderCommandDesc()
-			}
-			for _, rawCmd := range rawCmds {
-				cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")
-				lowerCmd := strings.ToLower(cmdName)
-				if cmdName == "" || reserved[lowerCmd] {
-					continue
+				for _, rawCmd := range rawCmds {
+					cmdName := strings.TrimPrefix(strings.TrimSpace(rawCmd), "/")
+					lowerCmd := strings.ToLower(cmdName)
+					if cmdName == "" || reserved[lowerCmd] {
+						continue
+					}
+					reserved[lowerCmd] = true
+					defs = append(defs, slashDef{
+						providerSlash: cmdName,
+						desc:          cmdDesc,
+						searchDesc:    cmdDesc,
+					})
 				}
-				reserved[lowerCmd] = true
-				defs = append(defs, slashDef{
-					providerSlash: cmdName,
-					desc:          cmdDesc,
-					searchDesc:    cmdDesc,
-				})
 			}
 		}
 		if blk != nil && blk.SessionID != "" {
@@ -588,6 +631,7 @@ func (a *app) acceptAgentComposerPopupItem(
 			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 			pv.clearDraftAll()
 			pv.composerSelProject = ""
+			a.clearPersistedComposerDraftForPane(blk, pv)
 		case agentSlashReview:
 			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 			if blk != nil && blk.SessionID != "" && agentSupportsNativeReview(effEngine) {
@@ -659,15 +703,15 @@ func (a *app) renderAgentComposerTriggerPopup(
 			ui.Text(c, header).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
 			if usesTouchControls(c) {
 				closeBtn := ui.ButtonBase(c.Key("composer-trigger-close-"+blk.ID)).
-					Size(32, 32).Radius(6).Center().Shrink(0).
+					Size(38, 38).Radius(8).Center().Shrink(0).
 					KeepFocus().Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
 				if closeBtn.Pressed() {
 					closeBtn.Background(p.Pressed)
-				} else if closeBtn.Hovered() {
-					closeBtn.Background(surf.RowHover)
 				}
+				applyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
 				closeBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
 				closeBtn.OnClick(func() {
+					a.touchHapticLight(c)
 					local.dismiss(trig)
 					pv.composerTriggerKind = ""
 					pv.composerTriggerIdx = 0
@@ -710,10 +754,10 @@ func (a *app) renderAgentComposerTriggerPopup(
 					selected := i == pv.composerTriggerIdx
 					minRowH := float32(30)
 					if touch {
-						minRowH = 40
+						minRowH = 44
 					}
 					row := ui.ButtonBase(c.Key("composer-trigger-row-"+it.key+"-"+strconv.Itoa(i))).
-						FillWidth().MinHeight(minRowH).Padding(5, 8).Radius(7).Gap(8).
+						FillWidth().MinHeight(minRowH).Padding(5, 10).Radius(8).Gap(8).
 						AlignItems(ui.Center).MinWidth(0).
 						Label(it.title).AccessSelected(selected)
 					if row.Pressed() {
@@ -725,9 +769,10 @@ func (a *app) renderAgentComposerTriggerPopup(
 							drawHD2DGlow(pt, r.X+4, r.Y+r.H*0.5, 16, tertiary.Mix(primary, 0.4), mapBoolFloat(t.Dark, 0.24, 0.14))
 							pt.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 6, W: 2, H: max(4, r.H-12)}, primary, 0)
 						})
-					} else if row.Hovered() {
+					} else if touchHover(c, row) {
 						row.Background(surf.RowHover)
 					}
+					applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 					if selected {
 						shownKey := trig.kind + ":" + strconv.Itoa(i) + ":" + it.key
 						if pv.composerTriggerShown != shownKey {
@@ -763,6 +808,7 @@ func (a *app) renderAgentComposerTriggerPopup(
 						}
 					})
 					row.OnClick(func() {
+						a.touchHapticSelection(c)
 						a.acceptAgentComposerPopupItem(c, blk, pv, proj, effModel, shownEffort, effSandbox, trig, it, false)
 					})
 				}
@@ -1115,11 +1161,22 @@ func (a *app) renderAgentComposerChips(
 			case agentsvc.MediaKindLocalImage, agentsvc.MediaKindImage:
 				thumb := a.agentLoadImageThumbForBlock(blk.ID, src)
 				imageOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || (thumb != nil && thumb.ok && thumb.src != nil)
+				touchChip := a.useTouchUI(c)
+				chipH := float32(34)
+				thumbSize := float32(24)
+				editBtnSize := float32(20)
+				detailBtnH := float32(20)
+				if touchChip {
+					chipH = 42
+					thumbSize = 28
+					editBtnSize = 30
+					detailBtnH = 26
+				}
 				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
-					Height(34).Padding(0, 5, 0, 4).Radius(8).Gap(6).AlignItems(ui.Center).
+					Height(chipH).Padding(0, 5, 0, 4).Radius(8).Gap(6).AlignItems(ui.Center).
 					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
 					openBtn := ui.ButtonBase(c.Key("chip-open-"+blk.ID+"-"+strconv.Itoa(i))).
-						Height(26).Padding(0, 4, 0, 0).Radius(6).Gap(6).AlignItems(ui.Center).
+						Height(chipH-8).Padding(0, 4, 0, 0).Radius(6).Gap(6).AlignItems(ui.Center).
 						Grow(1).MinWidth(0).Label(displayName).Disabled(!imageOpen)
 					if imageOpen {
 						openBtn.Tooltip(tx.AgentPreviewFileTooltip(displayName))
@@ -1129,14 +1186,14 @@ func (a *app) renderAgentComposerChips(
 							openBtn.Background(surf.RowHover)
 						}
 						openBtn.OnClick(func() {
-							a.agentPreviewMedia(blk.ID, projectRoot, m, displayName)
+							a.agentPreviewComposerMedia(blk.ID, projectRoot, i, m, displayName)
 						})
 					}
 					openBtn.Children(func() {
 						if thumb != nil && thumb.src != nil {
-							ui.Image(c, thumb.src).Size(24, 24).Radius(5).Fit(ui.Cover).Shrink(0)
+							ui.Image(c, thumb.src).Size(thumbSize, thumbSize).Radius(5).Fit(ui.Cover).Shrink(0)
 						} else {
-							ui.Box(c).Size(24, 24).Radius(5).Center().Shrink(0).
+							ui.Box(c).Size(thumbSize, thumbSize).Radius(5).Center().Shrink(0).
 								Background(tones.CardBg).Border(0.5, tones.CardBorder).Children(func() {
 								agentVisionIcon.standardView(c, tones.Secondary)
 							})
@@ -1144,10 +1201,27 @@ func (a *app) renderAgentComposerChips(
 						ui.Text(c, displayName).FontSize(11.5).TextColor(p.Text).MaxWidth(150).SingleLine().Ellipsis("…")
 					})
 
+					if imageOpen {
+						editBtn := ui.ButtonBase(c.Key("chip-edit-"+blk.ID+"-"+strconv.Itoa(i))).
+							Size(editBtnSize, editBtnSize).Radius(6).Center().Shrink(0).
+							Label(tx.AgentImageEdit() + " " + displayName).Tooltip(tx.AgentImageEdit())
+						if editBtn.Pressed() {
+							editBtn.Background(p.Pressed)
+						} else if editBtn.Hovered() {
+							editBtn.Background(surf.RowHover)
+						}
+						editBtn.Children(func() {
+							wsEditIcon.standardView(c, tones.Secondary)
+						})
+						editBtn.OnClick(func() {
+							a.openImageEditorForComposer(blk.ID, i, m, displayName)
+						})
+					}
+
 					detailLabel := agentImageDetailShortLabel(tx, m.Detail)
 					detailTip := tx.AgentImageDetailTooltip(detailLabel)
 					detailBtn := ui.ButtonBase(c.Key("chip-detail-"+blk.ID+"-"+strconv.Itoa(i))).
-						Height(20).Padding(0, 6).Radius(5).Center().Shrink(0).
+						Height(detailBtnH).Padding(0, 7).Radius(6).Center().Shrink(0).
 						Background(tones.CardBg).Border(0.5, tones.CardBorder).
 						Label(detailLabel).Tooltip(detailTip)
 					if detailBtn.Pressed() {
@@ -1171,17 +1245,23 @@ func (a *app) renderAgentComposerChips(
 				})
 
 			case agentsvc.MediaKindLocalAudio, agentsvc.MediaKindAudio:
-				active, playing, pos, dur, _ := a.agentAudioPlaybackState(src)
+				sid := a.blockWorkspaceServerIDByID(blk.ID)
+				resolvedSrc := a.agentResolvedAudioSource(sid, src)
+				loadingRemote := a.agentRemoteAudioLoading(sid, src)
+				active, playing, pos, dur, _ := a.agentAudioPlaybackState(resolvedSrc)
 				if dur <= 0 {
 					dur = a.agentMediaDuration(m)
 				}
-				canPlay := src != ""
+				canPlay := src != "" && !loadingRemote
 				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
 					Height(30).Padding(0, 5, 0, 5).Radius(8).Gap(6).AlignItems(ui.Center).
 					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
 					playIcon := agentPlayIcon
 					playLbl := tx.AgentAudioPlay()
-					if playing {
+					if loadingRemote {
+						playIcon = statusWorkingIcon
+						playLbl = tx.FilePreviewLoading()
+					} else if playing {
 						playIcon = agentPauseIcon
 						playLbl = tx.AgentAudioStop()
 					}
@@ -1195,7 +1275,7 @@ func (a *app) renderAgentComposerChips(
 							playBtn.Background(p.Accent.Alpha(0.22))
 						}
 						playBtn.OnClick(func() {
-							a.agentToggleAudioPlayback(src)
+							a.agentToggleAudioPlaybackForServer(sid, src)
 						})
 					}
 					playBtn.Children(func() {
@@ -1267,6 +1347,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 	c *ui.Context, p uiPalette, surf agentSurfaceSpec,
 	tx locales.Messages, blk *UIBlock, pv *agentPaneView, effModel string,
 ) {
+	a.renderAgentComposerDictationError(c, p, surf, tx, blk)
 	if pv.micDenied || pv.micDeniedMsg != "" {
 		msg := pv.micDeniedMsg
 		if pv.micDenied {
@@ -1279,7 +1360,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 		ui.Row(c.Key("voice-denied-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
 			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
 			agentMicIcon.standardView(c, p.WarningOnContainer).Shrink(0)
-			ui.Text(c, msg).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
+			ui.Text(c, msg).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 
 			settingsBtn := ui.ButtonBase(c.Key("voice-open-settings-"+blk.ID)).
 				Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).
@@ -1331,7 +1412,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 		ui.Row(c.Key("modality-warn-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
 			Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.32)).Children(func() {
 			warnIcon.standardView(c, p.WarningOnContainer).Shrink(0)
-			ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
+			ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 
 			if best, ok := a.agentFindBestModelWithModalityForEngine(modSID, modEngine, effModel, unsup); ok {
 				switchBtn := ui.ButtonBase(c.Key("modality-switch-"+blk.ID)).
@@ -1349,6 +1430,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 				switchBtn.OnClick(func() {
 					a.agentApplyModelOverrideForEngine(tx, modSID, modEngine, pv, best.Model)
 					a.agentRememberComposerSelection(blk, pv)
+					a.agentSyncSessionSelectionIfEligible(blk, pv)
 				})
 			}
 		})
@@ -1362,7 +1444,7 @@ func (a *app) renderAgentVoiceRecordingBar(
 	if disableMotion {
 		c.After(250 * time.Millisecond)
 	} else {
-		c.After(70 * time.Millisecond)
+		c.After(agentVoiceSampleInterval)
 	}
 	dark := c.Theme().Dark
 	primary, _, tertiary := pixelAccents(dark, p)
@@ -1376,27 +1458,29 @@ func (a *app) renderAgentVoiceRecordingBar(
 	ui.Text(c, agentFormatAudioClock(elapsed)).FontSize(12).FontWeight(500).
 		FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
 
+	waveTip := tx.AgentVoiceRecording()
 	waveBox := ui.Box(c.Key("voice-wave-" + blk.ID)).Grow(1).MinWidth(24).Height(20).
-		Label(tx.AgentVoiceRecording()).Tooltip(tx.AgentVoiceRecording())
+		Label(waveTip).Tooltip(waveTip)
 	waveBox.Draw(func(pt *ui.Painter, r ui.Rect) {
-		n := len(levels)
-		if n == 0 || r.W <= 2 || r.H <= 2 {
+		const barCount = 18
+		if r.W <= 2 || r.H <= 2 {
 			return
 		}
 		gap := float32(2)
-		barW := (r.W - float32(n-1)*gap) / float32(n)
+		barW := (r.W - float32(barCount-1)*gap) / float32(barCount)
 		if barW > 3.5 {
 			barW = 3.5
 		}
 		if barW < 1.5 {
 			barW = 1.5
 		}
-		totalW := float32(n)*barW + float32(n-1)*gap
+		totalW := float32(barCount)*barW + float32(barCount-1)*gap
 		startX := r.X + max(0, (r.W-totalW)*0.5)
 		midY := r.Y + r.H*0.5
 		staticHeights := [18]float32{0.28, 0.45, 0.36, 0.62, 0.50, 0.72, 0.40, 0.58, 0.48, 0.68, 0.38, 0.55, 0.44, 0.64, 0.42, 0.52, 0.34, 0.26}
-		for i := range n {
-			amp := levels[i]
+		offset := len(levels) - barCount
+		for i := range barCount {
+			amp := levels[offset+i]
 			if disableMotion {
 				amp = staticHeights[i%len(staticHeights)]
 			}
@@ -1496,10 +1580,22 @@ func agentMentionChipDisplay(projectRoot string, m agentsvc.MentionInput) (label
 }
 
 func (a *app) renderAgentUserBubbleBox(c *ui.Context, tones agentTones, p uiPalette, tx locales.Messages, sv *agentSessionView, blockID, projectRoot string, item *agentRenderItem, paneW float32) {
+	dark := c.Theme().Dark
+	bubbleBg := tones.UserBubbleBg
+	bubbleBorder := p.Text.Alpha(0.08)
+	shadowCol := ui.RGBA(0, 0, 0, 0.045)
+	if dark {
+		bubbleBorder = p.Text.Alpha(0.11)
+		shadowCol = ui.RGBA(0, 0, 0, 0.16)
+	} else if a.material == 0 {
+		bubbleBg = ui.RGBA(255, 255, 255, 0.78)
+	} else if p.SurfaceRaised.A > 0 {
+		bubbleBg = p.SurfaceRaised
+	}
 	bubble := ui.Box(c.Key("user-msg-"+agentItemKey(item))).MaxWidthPercent(80).MaxWidth(a.agentUserBubbleMaxWidth(paneW)).
-		MinWidth(0).Shrink(1).Padding(8, 12).Radius(12).
-		Background(tones.UserBubbleBg)
-	bubble.Border(0.75, tones.CardBorder)
+		MinWidth(0).Shrink(1).Padding(10, 16).Radius(16).
+		Background(bubbleBg).Border(0.75, bubbleBorder).
+		Shadow(0, 1, 3, 0, shadowCol)
 	a.renderAgentUserMessageBody(c, bubble, tones, p, tx, sv, a.agentMessageLocation(blockID, projectRoot), item, false)
 }
 
@@ -1661,12 +1757,19 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 					for idx, audItem := range audioItems {
 						m := audItem
 						src := agentMediaItemSource(m)
+						resolvedSrc := a.agentResolvedAudioSource(location.serverID, src)
+						loadingRemote := a.agentRemoteAudioLoading(location.serverID, src)
 						label := agentMediaDisplayName(tx, m)
-						active, playing, pos, dur, _ := a.agentAudioPlaybackState(src)
+						active, playing, pos, dur, _ := a.agentAudioPlaybackState(resolvedSrc)
 						if dur <= 0 {
 							dur = a.agentMediaDuration(m)
 						}
-						canPlay := src != ""
+						if dur <= 0 && resolvedSrc != "" && resolvedSrc != src {
+							if meta := a.agentProbeAudioMeta(resolvedSrc); meta.Duration > 0 {
+								dur = meta.Duration
+							}
+						}
+						canPlay := src != "" && !loadingRemote
 						canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) ||
 							strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "data:audio/")
 
@@ -1681,7 +1784,10 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 						player.Children(func() {
 							playIcon := agentPlayIcon
 							playLbl := tx.AgentAudioPlay()
-							if playing {
+							if loadingRemote {
+								playIcon = statusWorkingIcon
+								playLbl = tx.FilePreviewLoading()
+							} else if playing {
 								playIcon = agentPauseIcon
 								playLbl = tx.AgentAudioStop()
 							}
@@ -1696,7 +1802,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 									playBtn.Background(p.Accent.Alpha(0.92))
 								}
 								playBtn.OnClick(func() {
-									a.agentToggleAudioPlayback(src)
+									a.agentToggleAudioPlaybackForServer(location.serverID, src)
 								})
 							}
 							playBtn.Children(func() {
@@ -1887,11 +1993,6 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 						Padding(0).Label(tx.AgentMessageShowMore())
 					expandBtn.Children(func() {
 						clamped := ui.Box(c.Key("user-msg-clamp-" + itemKey)).FillWidth().MinWidth(0)
-						clamped.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-							{Color: ui.RGBA(0, 0, 0, 1), At: 0},
-							{Color: ui.RGBA(0, 0, 0, 1), At: 0.84},
-							{Color: ui.RGBA(0, 0, 0, 0), At: 1},
-						}})
 						clamped.Children(func() {
 							ui.Text(c, item.Text).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text).
 								MaxLines(maxLines).Ellipsis("​")
@@ -1906,6 +2007,12 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 		})
 	})
 	if recordOverflow != nil && measureEl != nil {
+		// Read LayoutBounds during build so offscreen turns (whose Draw callback
+		// is clipped out and never runs) still record their overflow measurement
+		// and become eligible for offscreen virtualization on the next frame.
+		if h := measureEl.LayoutBounds().H; h > 0 {
+			recordOverflow(h)
+		}
 		el := measureEl
 		body.Draw(func(_ *ui.Painter, _ ui.Rect) {
 			if h := el.LayoutBounds().H; h > 0 {
@@ -1986,14 +2093,21 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ui
 	if expanded {
 		label = tx.AgentMessageShowLess()
 	}
-	btn := ui.ButtonBase(c.Key("user-msg-toggle-"+itemKey)).Height(20).Padding(0, 4).Radius(5).
+	btnH := float32(20)
+	if a.useTouchUI(c) {
+		btnH = 38
+	}
+	btn := ui.ButtonBase(c.Key("user-msg-toggle-"+itemKey)).Height(btnH).Padding(0, 6).Radius(7).
 		Gap(4).AlignItems(ui.Center).Justify(ui.Start).Label(label)
-	if btn.Hovered() {
+	if btn.Pressed() {
+		btn.Background(p.Pressed)
+	} else if touchHover(c, btn) {
 		btn.Background(p.Hover)
 	}
+	applyTouchPressScale(c, btn, 0.96, a.agentMotionDisabled(c))
 	btn.Children(func() {
 		color := tones.Secondary
-		if btn.Hovered() {
+		if touchHover(c, btn) || btn.Pressed() {
 			color = p.Text
 		}
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(color).SingleLine()
@@ -2004,6 +2118,7 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ui
 		renderAgentDisclosureChevron(c, 12, 1, rot, color)
 	})
 	btn.OnClick(func() {
+		a.touchHapticSelection(c)
 		if sv == nil {
 			return
 		}
@@ -2020,9 +2135,27 @@ func (a *app) renderAgentUserMessageToggle(c *ui.Context, tones agentTones, p ui
 func (a *app) renderAgentRunningActionCluster(
 	c *ui.Context, p uiPalette, tx locales.Messages,
 	blk *UIBlock, pv *agentPaneView, local *agentComposerSmartLocal,
-	actionSize float32, hasContent, disableMotion bool, fireSend func(string), onInterrupt func(),
+	actionSize float32, hasContent, disableMotion bool, fireWithMode func(string, bool), onInterrupt func(),
 ) {
 	showSendToQueue := hasContent && !pv.creatingSession
+	defaultSteer := a.defaultFollowUpSteer()
+	sendDraftWithMode := func(steerNow bool) {
+		text := pv.draft
+		if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
+			pv.draft = ""
+			pv.composerExpanded = false
+			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+		}
+		fireWithMode(text, steerNow)
+	}
+	primaryLabel := tx.AgentQueueButton()
+	primaryTooltip := tx.AgentQueueTooltip()
+	primaryIcon := agentQueueIcon
+	if defaultSteer {
+		primaryLabel = tx.AgentSteerButton()
+		primaryTooltip = tx.AgentSteerTooltip()
+		primaryIcon = agentSteerIcon
+	}
 	now := c.Now()
 	if !local.initialized {
 		local.initialized = true
@@ -2066,57 +2199,81 @@ func (a *app) renderAgentRunningActionCluster(
 		ui.Row(c.Key("composer-running-actions-" + blk.ID)).Gap(clusterGap).AlignItems(ui.Center).Shrink(0).Children(func() {
 			stopBtn := ui.ButtonBase(c.Key("composer-stop-"+blk.ID)).
 				Size(actionSize, actionSize).Radius(actionSize / 2).Center().Shrink(0).
-				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.75)).
 				Label(tx.AgentStop()).Tooltip(tx.AgentStop())
-			if stopBtn.Pressed() {
-				stopBtn.Background(p.Danger.Alpha(0.25))
-				if stopPressedScale > 0 {
-					stopBtn.Scale(stopPressedScale, stopPressedScale)
-				}
-			} else if stopBtn.Hovered() {
-				stopBtn.Background(p.Danger.Alpha(0.18))
+			stopVisual := min(actionSize, float32(36))
+			if stopBtn.Pressed() && stopPressedScale > 0 {
+				stopBtn.Scale(stopPressedScale, stopPressedScale)
 			}
 			stopBtn.Children(func() {
-				agentStopIcon.standardView(c, p.DangerOnContainer)
+				stopCircle := ui.Box(c).Size(stopVisual, stopVisual).Radius(stopVisual / 2).Center().
+					Background(p.DangerContainer).Border(0.75, p.Danger.Alpha(0.32))
+				if stopBtn.Pressed() {
+					stopCircle.Background(p.Danger.Alpha(0.24))
+				} else if stopBtn.Hovered() {
+					stopCircle.Background(p.Danger.Alpha(0.18))
+				}
+				stopCircle.Children(func() {
+					agentStopIcon.standardView(c, p.DangerOnContainer)
+				})
 			})
 			stopBtn.OnClick(func() {
+				a.touchHapticWarning(c)
 				if onInterrupt != nil {
 					onInterrupt()
 				}
 			})
 
 			if showSendToQueue {
-				// On touch, place the primary Queue pill at the far-right thumb slot
-				// (where Send lives when idle) and label it explicitly so users never
-				// accidentally tap Stop or wonder whether sending interrupts the turn.
+				// On touch, place the primary Queue/Steer pill at the far-right thumb slot
+				// (where Send lives when idle) and label it explicitly so users know the
+				// default follow-up behavior; long-pressing opens a single-shot Queue/Steer chooser.
 				queueBtn := ui.ButtonBase(c.Key("composer-queue-send-"+blk.ID)).
 					Height(actionSize).MinWidth(actionSize).Padding(0, pillPadX).Radius(actionSize / 2).
 					Gap(5).Center().Shrink(0).
 					Background(p.Accent).InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
 					Opacity(alpha).
-					Label(tx.AgentQueueButton()).Tooltip(tx.AgentQueueTooltip())
+					Label(primaryLabel).Tooltip(primaryTooltip)
 				if queueBtn.Pressed() {
 					queueBtn.Background(p.Accent.Alpha(0.85))
 					if sendPressedScale > 0 {
 						queueBtn.Scale(sendPressedScale, sendPressedScale)
 					}
-				} else if queueBtn.Hovered() {
+				} else if touchHover(c, queueBtn) {
 					queueBtn.Background(p.Accent.Alpha(0.92))
 				} else if scale != 1 {
 					queueBtn.Scale(scale, scale)
 				}
 				queueBtn.Children(func() {
-					agentSendIcon.standardView(c, p.AccentOnSolid).Shrink(0)
-					ui.Text(c, tx.AgentQueueButton()).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+					primaryIcon.standardView(c, p.AccentOnSolid).Shrink(0)
+					ui.Text(c, primaryLabel).FontSize(13).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 				})
 				queueBtn.OnClick(func() {
-					text := pv.draft
-					if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
-						pv.draft = ""
-						pv.composerExpanded = false
-						pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+					a.touchHapticMedium(c)
+					sendDraftWithMode(defaultSteer)
+				})
+				a.attachAdaptiveContextMenuLazy(c, p, queueBtn, "composer-followup-mode-"+blk.ID, tx.AgentFollowUpMenuTitle(), func() []phoneActionSheetItem {
+					queueItem := phoneActionSheetItem{
+						label:    tx.AgentQueueButton(),
+						subtitle: tx.AgentFollowUpQueueShortDesc(),
+						icon:     &agentQueueIcon,
+						checked:  !defaultSteer,
+						run: func() {
+							sendDraftWithMode(false)
+						},
 					}
-					fireSend(text)
+					steerItem := phoneActionSheetItem{
+						label:    tx.AgentFollowUpSteerNowAction(),
+						subtitle: tx.AgentFollowUpSteerShortDesc(),
+						icon:     &agentSteerIcon,
+						checked:  defaultSteer,
+						run: func() {
+							sendDraftWithMode(true)
+						},
+					}
+					if defaultSteer {
+						return []phoneActionSheetItem{steerItem, queueItem}
+					}
+					return []phoneActionSheetItem{queueItem, steerItem}
 				})
 			}
 		})
@@ -2126,13 +2283,7 @@ func (a *app) renderAgentRunningActionCluster(
 		ShowSend: showSendToQueue,
 		Running:  true,
 		OnSend: func() {
-			text := pv.draft
-			if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
-				pv.draft = ""
-				pv.composerExpanded = false
-				pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
-			}
-			fireSend(text)
+			sendDraftWithMode(defaultSteer)
 		},
 		OnStop: onInterrupt,
 		Style: workbench.ComposerActionStyle{
@@ -2144,9 +2295,9 @@ func (a *app) renderAgentRunningActionCluster(
 			SendHover:      p.Accent.Alpha(0.92),
 			SendForeground: p.AccentOnSolid,
 			SendInset:      true,
-			SendLabel:      tx.AgentSend(),
-			SendTooltip:    tx.AgentQueueTooltip() + agentComposerSubmitHint(c),
-			SendIcon:       func(c *ui.Context, col ui.Color) { agentSendIcon.standardView(c, col) },
+			SendLabel:      primaryLabel,
+			SendTooltip:    primaryTooltip + agentComposerSubmitHint(c),
+			SendIcon:       func(c *ui.Context, col ui.Color) { primaryIcon.standardView(c, col) },
 
 			StopBackground: p.DangerContainer,
 			StopBorder:     p.Danger,
@@ -2785,6 +2936,7 @@ func (a *app) renderAgentContextRingControl(
 		}
 	})
 	ctxBtn.OnClick(func() {
+		a.touchHapticSelection(c)
 		pv.contextPopoverOpen = !pv.contextPopoverOpen
 		if pv.contextPopoverOpen && !disableMotion && !c.Instant() {
 			loc.openedAt = c.Now()
@@ -3301,9 +3453,8 @@ func (a *app) renderAgentContextFooter(
 		modelStats = snap.ModelStats
 	}
 
-	renderCompactAction := func() {
+	renderCompactAction := func(fullWidth bool) {
 		if !agentSupportsManualCompaction(effEngine) {
-			ui.Text(c, tx.AgentContextAutoManaged()).FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
 			return
 		}
 		compactLabel := tx.AgentCompactAction()
@@ -3311,8 +3462,13 @@ func (a *app) renderAgentContextFooter(
 			compactLabel = tx.AgentCompactingAction()
 		}
 		compactBtn := ui.ButtonBase(c.Key("composer-compact-btn-"+blk.ID)).
-			Height(28).Padding(0, 12).Radius(8).Center().Shrink(0).
+			Height(28).Padding(0, 12).Radius(8).Center().
 			Label(compactLabel).Disabled(compacting)
+		if fullWidth {
+			compactBtn.FillWidth()
+		} else {
+			compactBtn.Shrink(0)
+		}
 		if compacting {
 			compactBtn.Background(tones.CardBg).Border(0.5, tones.CardBorder)
 		} else if compactBtn.Pressed() {
@@ -3345,7 +3501,7 @@ func (a *app) renderAgentContextFooter(
 			footerRow.Radius(10).Padding(10, 12)
 		}
 		footerRow.Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 				if compacting {
 					ui.Text(c, tx.AgentCompactingAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 				} else if tu.TotalTokens > 0 {
@@ -3364,7 +3520,7 @@ func (a *app) renderAgentContextFooter(
 					ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 				}
 			})
-			renderCompactAction()
+			renderCompactAction(false)
 		})
 		return
 	}
@@ -3428,7 +3584,7 @@ func (a *app) renderAgentContextFooter(
 		scopeCostUSD = snap.TotalCostUSD
 	}
 
-	footerCol := ui.Column(c.Key("composer-ctx-footer-"+blk.ID)).FillWidth().Background(footerBg).Padding(10, 16, 11, 16).Gap(8)
+	footerCol := ui.Column(c.Key("composer-ctx-footer-"+blk.ID)).FillWidth().Background(footerBg).Padding(10, 16, 12, 16).Gap(9)
 	if sheet {
 		footerCol.Radius(10).Padding(10, 12)
 	}
@@ -3504,54 +3660,73 @@ func (a *app) renderAgentContextFooter(
 				})
 		}
 
-		// 2. Compact cumulative summary (tokens + USD cost + calls + inline cumulative cache rate) + compact action button.
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-				if compacting {
-					ui.Text(c, tx.AgentCompactingAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
-				} else if scopeTotal > 0 {
-					scopeTitle := tx.AgentContextSessionTotal()
-					if activeModel != nil {
-						scopeTitle = tx.AgentContextModelTotal()
-					}
-					costStr, priced := formatWireOptionalUSD(scopeCostUSD, scopeCostSource)
-					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+		// 2. Full-width structured cumulative summary: headline (scope + calls | total + cost) and 3-column breakdown strip.
+		if compacting {
+			ui.Text(c, tx.AgentCompactingAction()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+		} else if scopeTotal > 0 {
+			scopeTitle := tx.AgentContextSessionTotal()
+			if activeModel != nil {
+				scopeTitle = tx.AgentContextModelTotal()
+			}
+			costStr, priced := formatWireOptionalUSD(scopeCostUSD, scopeCostSource)
+
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
 						ui.Text(c, scopeTitle).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine().Shrink(0)
-						ui.Text(c, formatAgentTokenCount(scopeTotal)).FontSize(11).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
-						ui.Text(c, "·").FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-						if priced {
-							ui.Text(c, costStr).FontSize(11.5).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
-						} else {
-							ui.Text(c, tx.AgentContextCostUnpriced()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-						}
 						if scopeCalls > 0 {
 							ui.Text(c, "·").FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Shrink(0)
-							ui.Text(c, tx.AgentContextCallsFmt(strconv.Itoa(scopeCalls))).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Ellipsis("…").MinWidth(0)
+							ui.Text(c, tx.AgentContextCallsFmt(strconv.Itoa(scopeCalls))).FontSize(11).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine().Shrink(0)
 						}
 					})
-					if scopeHasCache {
-						cacheCol := wireInspectorCacheColor(scopeCacheRate, p)
-						ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, tx.AgentContextInCachedFmt(
-								formatAgentTokenCount(scopeInput),
-								formatAgentTokenCount(scopeCached),
-							)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
-							ui.Text(c, formatAgentContextCachePct(scopeCacheRate)).FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(cacheCol).SingleLine()
-							ui.Text(c, tx.AgentContextOutFmt(formatAgentTokenCount(scopeOutput))).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
-						})
-					} else {
-						ui.Text(c, tx.AgentContextSessionBreakdown(
-							formatAgentTokenCount(scopeInput),
-							formatAgentTokenCount(scopeCached),
-							formatAgentTokenCount(scopeOutput),
-						)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Tertiary).SingleLine()
-					}
-				} else {
-					ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+						ui.Text(c, formatAgentTokenCount(scopeTotal)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+						ui.Text(c, "·").FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						if priced {
+							ui.Text(c, costStr).FontSize(12).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+						} else {
+							ui.Text(c, tx.AgentContextCostUnpriced()).FontSize(11).TextColor(tones.Tertiary).SingleLine().Shrink(0)
+						}
+					})
+				})
+
+				statCardBg := ui.RGBA(0, 0, 0, 0.18)
+				statCardBorder := ui.RGBA(255, 255, 255, 0.075)
+				statDivider := ui.RGBA(255, 255, 255, 0.08)
+				if !t.Dark {
+					statCardBg = cardBg
+					statCardBorder = tones.CardBorder
+					statDivider = tones.CardBorder
 				}
+				ui.Row(c).FillWidth().Radius(8).Background(statCardBg).Border(0.5, statCardBorder).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Padding(7, 10).Gap(2).Children(func() {
+						ui.Text(c, tx.AgentContextInput()).FontSize(10.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
+						ui.Text(c, formatAgentTokenCount(scopeInput)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+					})
+					ui.Box(c).Width(0.5).Height(26).Background(statDivider).Shrink(0)
+					ui.Column(c).Grow(1.35).MinWidth(0).Padding(7, 10).Gap(2).Children(func() {
+						ui.Text(c, tx.AgentContextCached()).FontSize(10.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
+						ui.Row(c).Gap(5).AlignItems(ui.Baseline).Children(func() {
+							ui.Text(c, formatAgentTokenCount(scopeCached)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine().Shrink(0)
+							if scopeHasCache {
+								cacheCol := wireInspectorCacheColor(scopeCacheRate, p)
+								ui.Text(c, formatAgentContextCachePct(scopeCacheRate)).FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(cacheCol).SingleLine().Shrink(0)
+							}
+						})
+					})
+					ui.Box(c).Width(0.5).Height(26).Background(statDivider).Shrink(0)
+					ui.Column(c).Grow(1).MinWidth(0).Padding(7, 10).Gap(2).Children(func() {
+						ui.Text(c, tx.AgentContextOutput()).FontSize(10.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
+						ui.Text(c, formatAgentTokenCount(scopeOutput)).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+					})
+				})
 			})
-			renderCompactAction()
-		})
+		} else {
+			ui.Text(c, tx.AgentContextTokensOnly(formatAgentTokenCount(used))).FontSize(11).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+		}
+
+		// 3. Manual compaction action (only rendered for engines that support it).
+		renderCompactAction(true)
 	})
 }
 
@@ -3561,7 +3736,7 @@ func (a *app) renderAgentDaemonErrBanner(c *ui.Context, p uiPalette, tx locales.
 	a.applyPillSurface(banner, c, p, 18, false)
 	banner.Children(func() {
 		renderPillStatusGlyph(c, "daemon-err-glyph", tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-		ui.Text(c, displayHomeText(a.agent.daemonErr)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+		ui.Text(c, displayHomeText(a.agent.daemonErr)).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0).Selectable()
 
 		retryBtn := ui.ButtonBase(c.Key("daemon-err-retry")).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
 			Background(p.Danger.Alpha(0.14)).Border(0.5, p.Danger.Alpha(0.35)).

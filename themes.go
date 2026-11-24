@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -375,6 +376,29 @@ func importITermTheme(name string, data []byte) (AppTheme, error) {
 	return t, nil
 }
 
+type appliedThemeCacheKey struct {
+	valid        bool
+	cacheGen     uint64
+	dark         bool
+	themeID      string
+	extended     bool
+	customCount  int
+	density      int
+	uiFont       string
+	prefAccent   ui.Color
+	highContrast bool
+	textScale    float32
+}
+
+type paletteCacheKey struct {
+	valid       bool
+	cacheGen    uint64
+	dark        bool
+	themeID     string
+	extended    bool
+	customCount int
+}
+
 type themeState struct {
 	builtin      []AppTheme
 	editor       *mygo.Window
@@ -386,6 +410,78 @@ type themeState struct {
 	showPalette  bool
 	colorValues  [22]ui.Color
 	colorText    [22]string
+
+	cacheGen           uint64
+	appliedKey         appliedThemeCacheKey
+	appliedTheme       *ui.Theme
+	appliedPalette     uiPalette
+	appliedMetrics     UIMetrics
+	paletteCacheKey    paletteCacheKey
+	paletteCacheVal    uiPalette
+	sortedLightCache   []AppTheme
+	sortedDarkCache    []AppTheme
+	sortedCacheGen     uint64
+	sortedCustomCount  int
+}
+
+func (a *app) invalidateThemeCache() {
+	if a == nil {
+		return
+	}
+	a.themes.cacheGen++
+	a.themes.appliedKey = appliedThemeCacheKey{}
+	a.themes.appliedTheme = nil
+	a.themes.paletteCacheKey = paletteCacheKey{}
+	a.themes.sortedLightCache = nil
+	a.themes.sortedDarkCache = nil
+}
+
+func (a *app) sortedThemesForAppearance(dark bool) []AppTheme {
+	if a.themes.builtin == nil {
+		a.themes.builtin, _ = bundledThemes()
+	}
+	if a.themes.sortedCacheGen == a.themes.cacheGen && a.themes.sortedCustomCount == len(a.prefs.Themes.Custom) {
+		if dark && a.themes.sortedDarkCache != nil {
+			return a.themes.sortedDarkCache
+		}
+		if !dark && a.themes.sortedLightCache != nil {
+			return a.themes.sortedLightCache
+		}
+	}
+	appearance := "light"
+	defaultID := "starlight-mist"
+	if dark {
+		appearance = "dark"
+		defaultID = "obsidian-dusk"
+	}
+	themes := make([]AppTheme, 0, len(a.themes.builtin)+len(a.prefs.Themes.Custom))
+	for _, th := range a.themes.builtin {
+		if th.Appearance == appearance {
+			themes = append(themes, th)
+		}
+	}
+	for _, th := range a.prefs.Themes.Custom {
+		if th.Appearance == appearance {
+			themes = append(themes, th)
+		}
+	}
+	slices.SortStableFunc(themes, func(a, b AppTheme) int {
+		if a.ID == defaultID {
+			return -1
+		}
+		if b.ID == defaultID {
+			return 1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	a.themes.sortedCacheGen = a.themes.cacheGen
+	a.themes.sortedCustomCount = len(a.prefs.Themes.Custom)
+	if dark {
+		a.themes.sortedDarkCache = themes
+	} else {
+		a.themes.sortedLightCache = themes
+	}
+	return themes
 }
 
 func (a *app) themeEditorOpen() bool {
@@ -415,9 +511,17 @@ func (a *app) allThemes() []AppTheme {
 }
 func (a *app) findTheme(id string) (AppTheme, bool) {
 	id = normalizeThemeID(id)
-	for _, t := range a.allThemes() {
-		if t.ID == id {
-			return t, true
+	if a.themes.builtin == nil {
+		a.themes.builtin, _ = bundledThemes()
+	}
+	for i := range a.themes.builtin {
+		if a.themes.builtin[i].ID == id {
+			return a.themes.builtin[i], true
+		}
+	}
+	for i := range a.prefs.Themes.Custom {
+		if a.prefs.Themes.Custom[i].ID == id {
+			return a.prefs.Themes.Custom[i], true
 		}
 	}
 	return AppTheme{}, false
@@ -519,16 +623,39 @@ func (a *app) themePalette(dark bool, p uiPalette) uiPalette {
 }
 
 func (a *app) themePaletteWithPreview(dark bool, p uiPalette, preview bool) uiPalette {
-	t, ok := a.findTheme(selectedThemeID(a.prefs.Themes, dark))
-	if !ok {
-		return p
-	}
-	if preview && a.themeEditorOpen() && a.themes.preview && (a.themes.draft.Appearance == "dark") == dark {
-		t = a.themes.draft
-	}
+	themeID := selectedThemeID(a.prefs.Themes, dark)
 	extended := a.prefs.Themes.LightExtended
 	if dark {
 		extended = a.prefs.Themes.DarkExtended
+	}
+	livePreview := preview && a.themeEditorOpen() && a.themes.preview && (a.themes.draft.Appearance == "dark") == dark
+	if !livePreview {
+		key := paletteCacheKey{
+			valid:       true,
+			cacheGen:    a.themes.cacheGen,
+			dark:        dark,
+			themeID:     themeID,
+			extended:    extended,
+			customCount: len(a.prefs.Themes.Custom),
+		}
+		if a.themes.paletteCacheKey == key {
+			return a.themes.paletteCacheVal
+		}
+		res := a.computeThemePalette(dark, p, themeID, extended, false)
+		a.themes.paletteCacheKey = key
+		a.themes.paletteCacheVal = res
+		return res
+	}
+	return a.computeThemePalette(dark, p, themeID, extended, true)
+}
+
+func (a *app) computeThemePalette(dark bool, p uiPalette, themeID string, extended bool, livePreview bool) uiPalette {
+	t, ok := a.findTheme(themeID)
+	if !ok {
+		return p
+	}
+	if livePreview {
+		t = a.themes.draft
 	}
 	if !extended {
 		t.CSSVariables = nil
@@ -614,14 +741,16 @@ func (a *app) themesSections(c *ui.Context, p uiPalette, card ui.Color, firstLig
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
 	tx := a.tx(c)
+	_, prefs := a.targetSettingsPrefs()
+	onChange := a.settingsPrefsOnChange()
 	for _, dark := range []bool{false, true} {
 		appearance := "light"
 		title := tx.ThemesLightMode()
-		extended := &a.prefs.Themes.LightExtended
+		extended := &prefs.Themes.LightExtended
 		if dark {
 			appearance = "dark"
 			title = tx.ThemesDarkMode()
-			extended = &a.prefs.Themes.DarkExtended
+			extended = &prefs.Themes.DarkExtended
 		}
 		newLabel := tx.ThemesNewLight()
 		if dark {
@@ -653,32 +782,15 @@ func (a *app) themesSections(c *ui.Context, p uiPalette, card ui.Color, firstLig
 		}, firstLight && !dark)
 		settingsCard(c, card, func() {
 			ui.ScrollHorizontal(c.Key("themes-" + appearance)).Height(120).Children(func() {
-				ui.Row(c).Gap(10).Padding(10, 0, 10, 0).Children(func() {
-					defaultID := "starlight-mist"
-					if dark {
-						defaultID = "obsidian-dusk"
-					}
-					themes := a.allThemes()
-					slices.SortStableFunc(themes, func(a, b AppTheme) int {
-						if a.ID == defaultID {
-							return -1
-						}
-						if b.ID == defaultID {
-							return 1
-						}
-						return strings.Compare(a.Name, b.Name)
-					})
-					for _, theme := range themes {
-						if theme.Appearance != appearance {
-							continue
-						}
+				ui.Row(c).Gap(10).Padding(10, 4, 10, 4).Children(func() {
+					for _, theme := range a.sortedThemesForAppearance(dark) {
 						a.themeTile(c, theme, p)
 					}
 				})
 			})
 			settingsRule(c, p)
 			settingsRow(c, p, tx.ThemesUseExtended(), "", func() {
-				settingsSwitch(c.Key("extended-"+appearance), extended).Label(tx.ThemesUseExtended()).OnChange(a.preferencesChanged)
+				settingsSwitch(c.Key("extended-"+appearance), extended).Label(tx.ThemesUseExtended()).OnChange(onChange)
 			})
 		})
 	}
@@ -723,23 +835,40 @@ func (a *app) themeTile(c *ui.Context, th AppTheme, p uiPalette) {
 				})
 			})
 		})
-		b.OnClick(func() { a.selectTheme(th) })
-		b.ContextMenu(func(m *ui.Menu) {
-			if m.Item(tx.ThemesDuplicate()).Chosen() {
-				copy := cloneTheme(th)
-				copy.ID = ""
-				copy.Name = tx.ThemesCopySuffix(copy.Name)
-				a.openThemeEditor(copy)
+		target := a.effectiveSettingsTarget()
+		b.OnClick(func() { a.withTargetSettingsAction(target, func() { a.selectTheme(th) }) })
+		thCopy := th
+		a.attachAdaptiveContextMenuLazy(c, p, b, "theme-card-actions-"+th.ID, th.Name, func() []phoneActionSheetItem {
+			dupIc := copyIcon
+			editIc := wsEditIcon
+			delIc := agentTrashIcon
+			themeItems := []phoneActionSheetItem{{
+				label: tx.ThemesDuplicate(),
+				icon:  &dupIc,
+				run: func() {
+					copy := cloneTheme(thCopy)
+					copy.ID = ""
+					copy.Name = tx.ThemesCopySuffix(copy.Name)
+					a.openThemeEditor(copy)
+				},
+			}}
+			if isCustomTheme(thCopy) {
+				themeItems = append(themeItems,
+					phoneActionSheetItem{
+						label: tx.ThemesEdit(),
+						icon:  &editIc,
+						run:   func() { a.openThemeEditor(thCopy) },
+					},
+					phoneActionSheetItem{separator: true},
+					phoneActionSheetItem{
+						label:       tx.ThemesDelete(),
+						icon:        &delIc,
+						destructive: true,
+						run:         func() { a.withTargetSettingsAction(target, func() { a.deleteTheme(thCopy.ID) }) },
+					},
+				)
 			}
-			if isCustomTheme(th) {
-				if m.Item(tx.ThemesEdit()).Chosen() {
-					a.openThemeEditor(th)
-				}
-				m.Separator()
-				if m.Item(tx.ThemesDelete()).Chosen() {
-					a.deleteTheme(th.ID)
-				}
-			}
+			return themeItems
 		})
 		nameTxt := ui.Text(c, th.Name).FontSize(11.5).SingleLine().MaxWidth(120).TextColor(p.Muted)
 		if selected {
@@ -766,6 +895,10 @@ func (a *app) importThemeFile() {
 	var t AppTheme
 	if strings.EqualFold(filepath.Ext(paths[0]), ".itermcolors") {
 		if strings.HasPrefix(string(data), "bplist") {
+			if runtime.GOOS != "darwin" {
+				a.themeError(fmt.Errorf("binary plist .itermcolors files require macOS plutil; export as XML plist first"))
+				return
+			}
 			data, err = exec.Command("/usr/bin/plutil", "-convert", "xml1", "-o", "-", paths[0]).Output()
 			if err != nil {
 				a.themeError(err)
@@ -911,7 +1044,13 @@ func (a *app) renderThemeEditorBody(c *ui.Context, t *ui.Theme, p uiPalette, inW
 	}
 	btnMinH := workspaceControlSize(c, 0)
 	ui.Column(c).Fill().Children(func() {
-		hdr := ui.Row(c).MinHeight(56).Shrink(0).Padding(8, 20).Gap(10).Wrap().AlignItems(ui.Center).Background(sidebarBg)
+		hdrPadRight := float32(20)
+		if !inWindow && a.isDesktopPlatform() {
+			if barR := float32(c.TitleBar().Right); barR > 0 {
+				hdrPadRight = max(hdrPadRight, barR+12)
+			}
+		}
+		hdr := ui.Row(c).MinHeight(56).Shrink(0).Padding(8, hdrPadRight, 8, 20).Gap(10).Wrap().AlignItems(ui.Center).Background(sidebarBg)
 		if !inWindow && a.isDesktopPlatform() {
 			hdr.DragWindow()
 		}

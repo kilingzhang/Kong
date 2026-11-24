@@ -50,11 +50,6 @@ func renderTDAnchoredPopover(c *ui.Context, key string, anchor ui.Element, open 
 	})
 }
 
-const (
-	threadDetailsInlineMinPaneWidth = float32(420)
-	threadDetailsCardWidth          = float32(280)
-)
-
 type workspaceEnvOption struct {
 	ServerID string
 	Label    string
@@ -93,7 +88,8 @@ func (a *app) useInlineThreadDetails(paneW float32) bool {
 	if a == nil || a.compactWorkspace {
 		return false
 	}
-	return paneW <= 0 || paneW >= threadDetailsInlineMinPaneWidth
+	_, ok := resolveThreadDetailsCardLayout(paneW, 0, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0)
+	return ok
 }
 
 func (a *app) openAgentWorkspacePopover(c *ui.Context, blockID, subView string) {
@@ -132,7 +128,7 @@ func (a *app) openAgentWorkspacePopover(c *ui.Context, blockID, subView string) 
 	if paneW <= 0 && c != nil {
 		paneW = a.estimatedCanvasWidth(c)
 	}
-	if a.useInlineThreadDetails(paneW) {
+	if _, inlineOK := a.resolveInlineThreadDetailsPlacement(c, blk, pv, paneW); inlineOK {
 		if !a.prefs.Interface.ThreadDetailsOpen {
 			a.prefs.Interface.ThreadDetailsOpen = true
 			a.preferencesChanged()
@@ -302,55 +298,75 @@ func threadDetailsItemLabel(tx locales.Messages, id string) string {
 	}
 }
 
-func (a *app) attachThreadDetailsVisibilityContextMenu(el ui.Element, tx locales.Messages) {
-	el.ContextMenu(func(menu *ui.Menu) {
-		menu.Item(tx.TdShowInThreadDetails()).Disabled(true)
-		menu.Separator()
-		for _, spec := range allThreadDetailsItemSpecs {
-			itemID := spec.ID
-			vis := a.isThreadDetailsItemVisible(itemID)
-			lbl := threadDetailsItemLabel(tx, itemID)
+func (a *app) attachThreadDetailsVisibilityContextMenu(c *ui.Context, p uiPalette, el ui.Element, key string, tx locales.Messages) {
+	items := []phoneActionSheetItem{
+		{label: tx.TdShowInThreadDetails(), disabled: true},
+		{separator: true},
+	}
+	for _, spec := range allThreadDetailsItemSpecs {
+		itemID := spec.ID
+		vis := a.isThreadDetailsItemVisible(itemID)
+		lbl := threadDetailsItemLabel(tx, itemID)
+		desktopLbl := lbl
+		if !isPhoneWorkspace(c) {
 			if vis {
-				lbl = "✓ " + lbl
+				desktopLbl = "✓ " + lbl
 			} else {
-				lbl = "   " + lbl
-			}
-			if menu.Item(lbl).Chosen() {
-				a.setThreadDetailsItemVisible(itemID, !vis)
+				desktopLbl = "   " + lbl
 			}
 		}
-		menu.Separator()
-		resetIt := menu.Item(tx.TdResetToDefault())
-		if a.isDefaultThreadDetailsVisibility() {
-			resetIt.Disabled(true)
-		} else if resetIt.Chosen() {
-			a.resetThreadDetailsVisibility()
-		}
-	})
+		items = append(items, phoneActionSheetItem{
+			label:   desktopLbl,
+			checked: vis && isPhoneWorkspace(c),
+			run:     func() { a.setThreadDetailsItemVisible(itemID, !vis) },
+		})
+	}
+	items = append(items,
+		phoneActionSheetItem{separator: true},
+		phoneActionSheetItem{
+			label:    tx.TdResetToDefault(),
+			disabled: a.isDefaultThreadDetailsVisibility(),
+			run:      func() { a.resetThreadDetailsVisibility() },
+		},
+	)
+	a.attachAdaptiveContextMenu(c, p, el, key, tx.TdShowInThreadDetails(), items)
 }
 
 func (a *app) renderAgentWorkspaceHeaderActions(
 	c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, tx locales.Messages,
 	wl *workspaceLayout, win *WorkspaceWindow, blk *UIBlock,
-	headerActionTone ui.Color, actionGap float32, canClosePane bool,
+	headerActionTone ui.Color, actionGap float32, canClosePane bool, leafW float32,
 ) {
 	pv := a.agent.ensurePaneView(blk.ID)
 	disableMotion := a.agentMotionDisabled(c)
 	termOpen := a.findOwnedTerminalBlock(win, blk) != nil
 	rightPanelOpen := a.findOwnedRightPanelBlock(win, blk) != nil && (win == nil || win.ZoomedBlockID != blk.ID)
 
-	paneW := blk.lastBounds.W
+	paneW := leafW
+	if paneW <= 0 {
+		paneW = blk.lastBounds.W
+	}
 	if paneW <= 0 {
 		paneW = a.estimatedCanvasWidth(c)
 	}
-	inlineMode := a.useInlineThreadDetails(paneW)
+	_, inlineMode := a.resolveInlineThreadDetailsPlacement(c, blk, pv, paneW)
+	// Aligned with T3 Code's ThreadDetailsCard.tsx: leaving popover mode clears the
+	// popover flag so returning to narrow width later never reopens it unasked.
+	if inlineMode && pv.workspacePopoverOpen {
+		pv.workspacePopoverOpen = false
+	}
 	detailsActive := (inlineMode && a.prefs.Interface.ThreadDetailsOpen) || (!inlineMode && pv.workspacePopoverOpen)
 
 	var menuBtn ui.Element
 	ui.Row(c.Key("leaf-hdr-actions-" + blk.ID)).Shrink(0).Gap(actionGap).AlignItems(ui.Center).Children(func() {
 		renderHdrBtn := func(key string, icon iconRef, label string, active bool, onClick func()) ui.Element {
 			size := workspaceControlSize(c, 24)
-			btn := ui.ButtonBase(c.Key(key)).Size(size, size).Center().Shrink(0).Radius(6).
+			r := float32(6)
+			if usesTouchControls(c) {
+				size = max(size, 38)
+				r = 8
+			}
+			btn := ui.ButtonBase(c.Key(key)).Size(size, size).Center().Shrink(0).Radius(r).
 				Label(label).Tooltip(label).AccessSelected(active)
 			tone := headerActionTone
 			if active {
@@ -360,16 +376,27 @@ func (a *app) renderAgentWorkspaceHeaderActions(
 			if btn.Pressed() {
 				btn.Background(p.Pressed)
 				tone = p.Text
-				if !disableMotion {
-					btn.Scale(0.96, 0.96)
-				}
-			} else if btn.Hovered() {
+			} else if touchHover(c, btn) {
 				btn.Background(p.Hover)
 				tone = p.Text
 			}
+			applyTouchPressScale(c, btn, 0.92, disableMotion)
 			btn.Children(func() { icon.actionView(c, tone) })
-			btn.OnClick(onClick)
+			btn.OnClick(func() {
+				a.touchHapticSelection(c)
+				if onClick != nil {
+					onClick()
+				}
+			})
 			return btn
+		}
+
+		if blk.SessionID != "" {
+			sv := a.agent.sessions[blk.SessionID]
+			refreshing := sv != nil && sv.forceRefreshing
+			renderHdrBtn("ws-hdr-refresh-"+blk.ID, refreshIcon, tx.WorkspaceForceRefreshTooltip(), refreshing, func() {
+				a.agentForceRefreshSession(blk.SessionID)
+			})
 		}
 
 		menuBtn = renderHdrBtn("ws-hdr-menu-"+blk.ID, wsMenuHeaderIcon, tx.WorkspaceMenuTooltip(), detailsActive, func() {
@@ -454,26 +481,108 @@ func (a *app) renderNarrowThreadDetailsPopover(
 				pv.workspacePopoverOpen = false
 			})
 			if sheet {
-				ui.Box(c).FillWidth().Padding(2, 4, 4, 4).Shrink(0).Children(func() {
-					ui.Text(c, tx.NavWorkspace()).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
+				tones := a.agentChatTones(t, p)
+				btnSz := a.touchControlSize(c, 28)
+				ui.Row(c).FillWidth().Padding(0, 2, 4, 4).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Text(c, tx.TdTitle()).FontSize(15).FontWeight(600).TextColor(p.Text).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					visBtn := ui.ButtonBase(c.Key("ws-sheet-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
+						Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
+					if pv.tdVisibilityMenuOpen {
+						visBtn.Background(surf.RowSelected)
+					} else if visBtn.Pressed() {
+						visBtn.Background(p.Pressed)
+					} else if touchHover(c, visBtn) {
+						visBtn.Background(surf.RowHover)
+					}
+					applyTouchPressScale(c, visBtn, 0.92, disableMotion)
+					visBtn.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
+					visBtn.OnClick(func() {
+						a.touchHapticSelection(c)
+						next := !pv.tdVisibilityMenuOpen
+						pv.closeAllTDMenus()
+						pv.tdVisibilityMenuOpen = next
+					})
+					if pv.tdVisibilityMenuOpen {
+						a.renderThreadDetailsVisibilityPopover(c, p, tones, surf, tx, blk, pv, visBtn)
+					}
+					closeBtn := ui.ButtonBase(c.Key("ws-sheet-close-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
+						Label(tx.LayoutClosePane())
+					if closeBtn.Pressed() {
+						closeBtn.Background(p.Pressed)
+					} else if touchHover(c, closeBtn) {
+						closeBtn.Background(surf.RowHover)
+					}
+					applyTouchPressScale(c, closeBtn, 0.92, disableMotion)
+					closeBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
+					closeBtn.OnClick(func() {
+						a.touchHapticLight(c)
+						pv.closeAllTDMenus()
+						pv.workspacePopoverOpen = false
+					})
 				})
-				ui.Scroll(c.Key("ws-pop-sheet-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Scroll(c.Key("ws-pop-sheet-scroll-" + blk.ID)).FillWidth().Grow(1).MinHeight(0).
+					TrackScroll(&pv.tdCardScroll).ScrollbarAxes(false, true).Children(func() {
 					ui.Column(c).FillWidth().Padding(0, 0, 10, 0).Children(func() {
-						a.renderThreadDetailsCardBody(c, t, p, tx, blk, pv)
+						a.renderThreadDetailsCardBody(c, t, p, tx, blk, pv, tdDensityFull, true)
 					})
 				})
 				return
 			}
+			winW, winH := c.Size()
+			top, right, bottom, left := c.SafeArea()
+			popW := threadDetailsCardWidth
+			if winW > 0 {
+				popW = min(threadDetailsCardWidth, max(240, winW-left-right-24))
+			}
+			popoverMaxH := float32(520)
+			if winH > 0 {
+				// Matches T3 Code's max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]
+				// while respecting iOS/iPadOS safe areas and on-screen keyboard insets.
+				popoverMaxH = max(180, min(winH-104, winH-top-bottom-56))
+			}
+			density := resolveThreadDetailsCardDensity(popoverMaxH, pv.tdCardCoreFullH, pv.tdCardCoreCompactH)
 			enterOp, enterSc, enterY, entering := agentPopoverEntrance(c.Now(), pv.workspacePopoverOpenedAt, disableMotion || c.Instant())
 			if entering {
 				c.AnimationFrame()
 			}
-			panel.Width(threadDetailsCardWidth).Radius(16).Padding(0).
+			panel.Width(popW).MaxHeight(popoverMaxH).Radius(16).Padding(0).Clip().
 				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24)).
 				Opacity(enterOp).Scale(enterSc, enterSc).Translate(0, enterY)
-			a.attachThreadDetailsVisibilityContextMenu(panel, tx)
-			a.renderThreadDetailsCardBody(c, t, p, tx, blk, pv)
+			a.attachThreadDetailsVisibilityContextMenu(c, p, panel, "td-vis-pop-"+blk.ID, tx)
+			panel.Children(func() {
+				if a.useTouchUI(c) {
+					tones := a.agentChatTones(t, p)
+					btnSz := a.touchControlSize(c, 28)
+					ui.Row(c).FillWidth().Padding(6, 8, 2, 12).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+						ui.Text(c, tx.TdTitle()).FontSize(13).FontWeight(600).TextColor(tones.Secondary).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						visBtn := ui.ButtonBase(c.Key("ws-pop-vis-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
+							Label(tx.TdShowInThreadDetails()).Tooltip(tx.TdShowInThreadDetails())
+						if pv.tdVisibilityMenuOpen {
+							visBtn.Background(surf.RowSelected)
+						} else if visBtn.Pressed() {
+							visBtn.Background(p.Pressed)
+						} else if visBtn.Hovered() {
+							visBtn.Background(surf.RowHover)
+						}
+						visBtn.Children(func() { tdSlidersIcon.standardView(c, tones.Secondary) })
+						visBtn.OnClick(func() {
+							next := !pv.tdVisibilityMenuOpen
+							pv.closeAllTDMenus()
+							pv.tdVisibilityMenuOpen = next
+						})
+						if pv.tdVisibilityMenuOpen {
+							a.renderThreadDetailsVisibilityPopover(c, p, tones, surf, tx, blk, pv, visBtn)
+						}
+					})
+				}
+				ui.Scroll(c.Key("td-popover-scroll-" + blk.ID)).FillWidth().MaxHeight(popoverMaxH).
+					TrackScroll(&pv.tdCardScroll).ScrollbarAxes(false, true).Children(func() {
+					a.renderThreadDetailsCardBody(c, t, p, tx, blk, pv, density, false)
+				})
+			})
 		})
 }
 
@@ -483,31 +592,28 @@ func (a *app) renderResidentThreadDetailsOverlay(
 	c *ui.Context, t *ui.Theme, p uiPalette, _ UIMetrics, tx locales.Messages,
 	blk *UIBlock, pv *agentPaneView, paneW float32,
 ) {
-	if a == nil || blk == nil || pv == nil || blk.Kind != blockKindAgentChat || a.isCompanionBlock(blk) {
+	if !a.canShowThreadDetailsForBlock(blk) || pv == nil {
 		return
 	}
 	sid, root, proj, hasProj := a.agentBlockEffectiveServerAndRoot(blk)
-	if hasProj && proj.IsCreation() {
-		return
-	}
 
 	surf := a.agentSurfaces(t, p)
 	tones := a.agentChatTones(t, p)
+	placement, inlineOK := a.resolveInlineThreadDetailsPlacement(c, blk, pv, paneW)
+	if inlineOK && pv.workspacePopoverOpen {
+		pv.workspacePopoverOpen = false
+	}
 	var sum kongd.FSGitSummaryOutput
-	needSum := (a.useInlineThreadDetails(paneW) && a.prefs.Interface.ThreadDetailsOpen) || pv.tdCommitDialogOpen
+	needSum := (inlineOK && a.prefs.Interface.ThreadDetailsOpen) || pv.tdCommitDialogOpen
 	if needSum && hasProj && root != "" {
 		sum, _, _ = a.agentGitSummaryForServer(sid, root, "HEAD", false)
 	}
 
-	if a.useInlineThreadDetails(paneW) && a.prefs.Interface.ThreadDetailsOpen {
-		_, winH := c.Size()
-		maxCardH := float32(520)
-		if winH > 220 {
-			maxCardH = max(240, winH-96)
-		}
+	if inlineOK && a.prefs.Interface.ThreadDetailsOpen {
+		density := resolveThreadDetailsCardDensity(placement.Height, pv.tdCardCoreFullH, pv.tdCardCoreCompactH)
 		card := ui.Column(c.Key("td-resident-card-"+blk.ID)).
-			Absolute().Top(10).Right(12).ZIndex(18).
-			Width(threadDetailsCardWidth).MaxHeight(maxCardH).
+			Absolute().Top(placement.Y).Right(placement.Right).ZIndex(20).
+			Width(placement.Width).MaxHeight(placement.Height).
 			Radius(16).Clip().
 			Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 			Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, 0.16))
@@ -515,11 +621,11 @@ func (a *app) renderResidentThreadDetailsOverlay(
 		card.HandleInput(func(ev ui.InputEvent) bool {
 			return false
 		})
-		a.attachThreadDetailsVisibilityContextMenu(card, tx)
+		a.attachThreadDetailsVisibilityContextMenu(c, p, card, "td-vis-card-"+blk.ID, tx)
 		card.Children(func() {
-			ui.Scroll(c.Key("td-resident-scroll-" + blk.ID)).FillWidth().MaxHeight(maxCardH).
+			ui.Scroll(c.Key("td-resident-scroll-" + blk.ID)).FillWidth().MaxHeight(placement.Height).
 				TrackScroll(&pv.tdCardScroll).ScrollbarAxes(false, true).Children(func() {
-				a.renderThreadDetailsCardBody(c, t, p, tx, blk, pv)
+				a.renderThreadDetailsCardBody(c, t, p, tx, blk, pv, density, false)
 			})
 		})
 	}
@@ -529,8 +635,20 @@ func (a *app) renderResidentThreadDetailsOverlay(
 	}
 }
 
-func styleThreadDetailsRow(btn ui.Element, p uiPalette, surf agentSurfaceSpec, active, disabled bool) {
-	btn.MinHeight(34).Padding(6, 10).Radius(8).Gap(10).AlignItems(ui.Center)
+func dismissTransientThreadDetails(pv *agentPaneView) {
+	if pv == nil {
+		return
+	}
+	pv.closeAllTDMenus()
+	pv.workspacePopoverOpen = false
+}
+
+func (a *app) styleThreadDetailsRow(c *ui.Context, btn ui.Element, p uiPalette, surf agentSurfaceSpec, active, disabled bool) {
+	minH := a.touchControlSize(c, 34)
+	if usesTouchControls(c) {
+		minH = max(minH, 44)
+	}
+	btn.MinHeight(minH).Padding(6, 10).Radius(9).Gap(10).AlignItems(ui.Center)
 	if disabled {
 		btn.Disabled(true).Opacity(0.48)
 		return
@@ -539,8 +657,12 @@ func styleThreadDetailsRow(btn ui.Element, p uiPalette, surf agentSurfaceSpec, a
 		btn.Background(surf.RowSelected)
 	} else if btn.Pressed() {
 		btn.Background(p.Pressed)
-	} else if btn.Hovered() {
+	} else if touchHover(c, btn) {
 		btn.Background(surf.RowHover)
+	}
+	applyTouchPressScale(c, btn, 0.985, a.agentMotionDisabled(c))
+	if btn.Clicked() {
+		a.touchHapticSelection(c)
 	}
 }
 
@@ -559,7 +681,7 @@ func formatCompactTokenCount(n int64) string {
 
 func (a *app) renderThreadDetailsCardBody(
 	c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages,
-	blk *UIBlock, pv *agentPaneView,
+	blk *UIBlock, pv *agentPaneView, density threadDetailsDensity, inSheet bool,
 ) {
 	surf := a.agentSurfaces(t, p)
 	tones := a.agentChatTones(t, p)
@@ -578,22 +700,43 @@ func (a *app) renderThreadDetailsCardBody(
 		sv = a.agent.sessions[sess.ID]
 	}
 
-	visRunContext := a.isThreadDetailsItemVisible("runContext")
-	visOpenIn := a.isThreadDetailsItemVisible("openIn") && hasProj && root != "" && a.isDesktopPlatform() && !remoteFS
-	visScripts := a.isThreadDetailsItemVisible("scripts") && hasProj && root != ""
-	visBranch := a.isThreadDetailsItemVisible("branch") && hasProj && root != ""
-	visGitActions := a.isThreadDetailsItemVisible("gitActions") && hasProj && root != "" && sum.IsRepo
-	visDiff := a.isThreadDetailsItemVisible("diff") && hasProj && root != "" && sum.IsRepo
+	if pv.tdLineageSessionID != sess.ID {
+		pv.tdLineageSessionID = sess.ID
+		pv.tdPrevAgentsExpanded = false
+		pv.tdActiveVisibleCount = threadLineageInitialCount
+		pv.tdPrevVisibleCount = threadLineageInitialCount
+		pv.tdSideChatsVisibleCount = threadLineageInitialCount
+		pv.tdActiveScroll.Y = 0
+		pv.tdPrevScroll.Y = 0
+		pv.tdSideChatsScroll.Y = 0
+	}
+
+	rawRunContext := a.isThreadDetailsItemVisible("runContext")
+	rawOpenIn := a.isThreadDetailsItemVisible("openIn") && hasProj && root != "" && a.isDesktopPlatform() && !remoteFS
+	rawScripts := a.isThreadDetailsItemVisible("scripts") && hasProj && root != ""
+	rawBranch := a.isThreadDetailsItemVisible("branch") && hasProj && root != ""
+	rawGitActions := a.isThreadDetailsItemVisible("gitActions") && hasProj && root != "" && sum.IsRepo
+	rawDiff := a.isThreadDetailsItemVisible("diff") && hasProj && root != "" && sum.IsRepo
+
+	visRunContext := density == tdDensityFull && rawRunContext
+	visOpenIn := density != tdDensityEssential && rawOpenIn
+	visScripts := rawScripts
+	visBranch := rawBranch
+	visGitActions := rawGitActions
+	visDiff := rawDiff
 
 	var servers []localDevServerEntry
-	if a.isThreadDetailsItemVisible("servers") && hasProj && root != "" {
+	if density == tdDensityFull && a.isThreadDetailsItemVisible("servers") && hasProj && root != "" {
 		servers = a.cachedLocalDevServers(blk)
 	}
-	visServers := a.isThreadDetailsItemVisible("servers") && len(servers) > 0
+	visServers := density == tdDensityFull && a.isThreadDetailsItemVisible("servers") && len(servers) > 0
 
 	var orcState *agentsvc.OrchestratorState
 	var goalState *agentsvc.GoalState
-	if hasSession {
+	var schedSrvID string
+	var boundSchedTasks []agentsvc.ScheduledTask
+	var schedTZ string
+	if density == tdDensityFull && hasSession {
 		if sv != nil && sv.orchestrator != nil && sv.orchestrator.Enabled {
 			orcState = sv.orchestrator
 		} else if sess.Schedulers.Orchestrator != nil && sess.Schedulers.Orchestrator.Enabled {
@@ -602,27 +745,30 @@ func (a *app) renderThreadDetailsCardBody(
 		if sess.Schedulers.Goal != nil && sess.Schedulers.Goal.Status == "active" {
 			goalState = sess.Schedulers.Goal
 		}
+		if a.isThreadDetailsItemVisible("automations") {
+			schedSrvID, boundSchedTasks, schedTZ = a.scheduledTasksForSession(sess.ID)
+		}
 	}
-	visAutomations := a.isThreadDetailsItemVisible("automations") && (orcState != nil || goalState != nil)
+	visAutomations := density == tdDensityFull && a.isThreadDetailsItemVisible("automations") && (orcState != nil || goalState != nil || len(boundSchedTasks) > 0)
 
 	var parentSess agentsvc.Session
 	hasParentSess := false
 	var childSubagents []agentsvc.Session
-	if hasSession {
+	if density == tdDensityFull && hasSession {
 		if sess.Lineage.ParentSessionID != "" {
 			parentSess, hasParentSess = a.agentFindSession(sess.Lineage.ParentSessionID)
 		}
 		childSubagents = a.agentSubagentsFor(sess.ID)
 	}
-	visLineage := a.isThreadDetailsItemVisible("lineage") && (hasParentSess || len(childSubagents) > 0)
+	visLineage := density == tdDensityFull && a.isThreadDetailsItemVisible("lineage") && (hasParentSess || len(childSubagents) > 0)
 
 	var sideChats []agentsvc.Session
 	canCreateSideChat := false
-	if hasSession {
+	if density == tdDensityFull && hasSession {
 		sideChats = a.agentSideChatsFor(sess.ID)
 		canCreateSideChat = a.agentSideChatDisabledReason(tx, blk) == ""
 	}
-	visSideChats := a.isThreadDetailsItemVisible("sideChats") && hasSession && (len(sideChats) > 0 || canCreateSideChat)
+	visSideChats := density == tdDensityFull && a.isThreadDetailsItemVisible("sideChats") && hasSession && (len(sideChats) > 0 || canCreateSideChat)
 
 	visUsageLimits := a.isThreadDetailsItemVisible("usageLimits")
 	if visUsageLimits {
@@ -630,25 +776,60 @@ func (a *app) renderThreadDetailsCardBody(
 	}
 	visContextWindow := a.isThreadDetailsItemVisible("contextWindow")
 
+	// Reset cached core density heights when the visible static item set changes.
+	coreKey := fmt.Sprintf("%s:%t%t%t%t%t%t%t%t", sess.ID, rawRunContext, rawOpenIn, rawScripts, rawBranch, rawGitActions, rawDiff, visUsageLimits, visContextWindow)
+	if pv.tdCardCoreKey != coreKey {
+		pv.tdCardCoreKey = coreKey
+		pv.tdCardCoreFullH = 0
+		pv.tdCardCoreCompactH = 0
+	}
+
 	sec1Visible := visRunContext || visOpenIn || visScripts
 	sec2Visible := visBranch || visGitActions || visDiff
 	anyVisible := sec1Visible || sec2Visible || visServers || visAutomations || visLineage || visSideChats || visUsageLimits || visContextWindow
 
-	ui.Column(c.Key("td-card-sections-" + blk.ID)).FillWidth().Children(func() {
+	var totalCardH float32
+	var dynamicListsH float32
+	trackDynamic := func(el ui.Element) {
+		el.Draw(func(_ *ui.Painter, r ui.Rect) {
+			dynamicListsH += r.H
+		})
+	}
+
+	rootCol := ui.Column(c.Key("td-card-sections-" + blk.ID)).FillWidth()
+	rootCol.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+		totalCardH = r.H
+		// Exclude dynamic scrollable sections (servers, automations, lineage, side chats)
+		// from density fitting height, mirroring T3 Code's ThreadDetailsCard.tsx.
+		fittingH := max(0, totalCardH-dynamicListsH)
+		if density == tdDensityFull {
+			if math.Abs(float64(pv.tdCardCoreFullH-fittingH)) > 1 {
+				pv.tdCardCoreFullH = fittingH
+			}
+		} else if density == tdDensityCompact {
+			if math.Abs(float64(pv.tdCardCoreCompactH-fittingH)) > 1 {
+				pv.tdCardCoreCompactH = fittingH
+			}
+		}
+	})
+	rootCol.Children(func() {
 		sectionIndex := 0
-		beginSection := func(key string) ui.Element {
-			if sectionIndex > 0 {
+		beginSectionWithSep := func(key string, separated bool) ui.Element {
+			if sectionIndex > 0 && separated {
 				ui.Box(c).FillWidth().Height(0.5).Background(surf.PopoverBorder.Alpha(0.6))
 			}
 			sectionIndex++
 			return ui.Column(c.Key(key)).FillWidth().Padding(8, 8, 10, 8).Gap(2)
+		}
+		beginSection := func(key string) ui.Element {
+			return beginSectionWithSep(key, true)
 		}
 
 		if !anyVisible {
 			sec := beginSection("td-sec-empty-" + blk.ID)
 			sec.Children(func() {
 				chooseBtn := ui.ButtonBase(c.Key("td-choose-vis-"+blk.ID)).FillWidth().Label(tx.TdChooseWhatToShow())
-				styleThreadDetailsRow(chooseBtn, p, surf, pv.tdVisibilityMenuOpen, false)
+				a.styleThreadDetailsRow(c, chooseBtn, p, surf, pv.tdVisibilityMenuOpen, false)
 				chooseBtn.Children(func() {
 					tdSlidersIcon.standardView(c, tones.Secondary).Shrink(0)
 					ui.Text(c, tx.TdChooseWhatToShow()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
@@ -684,7 +865,7 @@ func (a *app) renderThreadDetailsCardBody(
 
 		// Section 2: GitControlsSection (branch, gitActions, diff)
 		if sec2Visible {
-			sec := beginSection("td-sec-git-" + blk.ID)
+			sec := beginSectionWithSep("td-sec-git-"+blk.ID, density == tdDensityFull)
 			sec.Children(func() {
 				if visBranch {
 					a.renderThreadDetailsBranchRow(c, t, p, tones, surf, tx, blk, pv, sid, root, sum, sumLoading)
@@ -701,6 +882,7 @@ func (a *app) renderThreadDetailsCardBody(
 		// Dynamic Section: Servers
 		if visServers {
 			sec := beginSection("td-sec-servers-" + blk.ID)
+			trackDynamic(sec)
 			sec.Children(func() {
 				ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx.TdItemServers()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Grow(1)
@@ -715,18 +897,20 @@ func (a *app) renderThreadDetailsCardBody(
 					ui.Row(c.Key(fmt.Sprintf("td-srv-row-%s-%d", blk.ID, entry.Port))).FillWidth().Gap(2).AlignItems(ui.Center).Children(func() {
 						openBtn := ui.ButtonBase(c.Key(fmt.Sprintf("td-srv-open-%s-%d", blk.ID, entry.Port))).
 							Grow(1).MinWidth(0).Label(urlStr).Tooltip(urlStr)
-						styleThreadDetailsRow(openBtn, p, surf, false, false)
+						a.styleThreadDetailsRow(c, openBtn, p, surf, false, false)
 						openBtn.Children(func() {
 							ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Success).Shrink(0)
 							ui.Text(c, label).Font(a.monoFontFamily()).FontSize(12.5).FontWeight(500).TextColor(p.Text).
 								SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 						})
 						openBtn.OnClick(func() {
+							dismissTransientThreadDetails(pv)
 							a.openRightPanelSurface(blk.ID, rpKindBrowser, urlStr)
 						})
 
+						stopSz := a.touchControlSize(c, 28)
 						stopBtn := ui.ButtonBase(c.Key(fmt.Sprintf("td-srv-stop-%s-%d", blk.ID, entry.Port))).
-							Size(28, 28).Radius(7).Center().Shrink(0).Label(tx.TdServerStop()).Tooltip(tx.TdServerStop())
+							Size(stopSz, stopSz).Radius(7).Center().Shrink(0).Label(tx.TdServerStop()).Tooltip(tx.TdServerStop())
 						if stopBtn.Hovered() {
 							stopBtn.Background(surf.RowHover)
 						}
@@ -743,16 +927,33 @@ func (a *app) renderThreadDetailsCardBody(
 			})
 		}
 
-		// Dynamic Section: Automations
+		// Dynamic Section: Automations (aligned with T3 Code's ThreadAutomationsPanel.tsx)
 		if visAutomations {
 			sec := beginSection("td-sec-automations-" + blk.ID)
+			trackDynamic(sec)
 			sec.Children(func() {
-				ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.TdItemAutomations()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+				ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Text(c, tx.TdItemAutomations()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Grow(1)
+					if len(boundSchedTasks) > 0 {
+						mgrBtn := ui.ButtonBase(c.Key("td-auto-manage-"+blk.ID)).
+							Size(22, 22).Radius(5).Center().Shrink(0).
+							Label(tx.SchedTaskManageAction()).Tooltip(tx.SchedTaskManageAction())
+						if mgrBtn.Hovered() {
+							mgrBtn.Background(surf.RowHover)
+						}
+						mgrBtn.Children(func() {
+							tdAutomateIcon.standardView(c, tones.Secondary)
+						})
+						targetSrv := schedSrvID
+						mgrBtn.OnClick(func() {
+							dismissTransientThreadDetails(pv)
+							a.openScheduledTasksSettings(targetSrv, "")
+						})
+					}
 				})
 				if orcState != nil {
 					orcRow := ui.ButtonBase(c.Key("td-auto-orc-"+blk.ID)).FillWidth().Label(tx.SchedOrcPaneTitle())
-					styleThreadDetailsRow(orcRow, p, surf, false, false)
+					a.styleThreadDetailsRow(c, orcRow, p, surf, false, false)
 					orcRow.Children(func() {
 						tdAutomateIcon.standardView(c, p.Accent).Shrink(0)
 						ui.Text(c, tx.SchedOrcPaneTitle()+" · "+orchestratorSessionStatusLabel(tx, sv, sess, orcState)).
@@ -760,6 +961,7 @@ func (a *app) renderThreadDetailsCardBody(
 						wsChevronRightIcon.standardView(c, tones.Tertiary).Shrink(0)
 					})
 					orcRow.OnClick(func() {
+						dismissTransientThreadDetails(pv)
 						a.ensureOrchestratorSplitOpen(blk.ID, sess.ID)
 					})
 				}
@@ -770,92 +972,354 @@ func (a *app) renderThreadDetailsCardBody(
 						ui.Text(c, tx.TdAutomationActiveGoal()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
 					})
 				}
+				if len(boundSchedTasks) > 0 {
+					now := c.Now()
+					st := &a.settings.schedTasks
+					if st.busyTaskKeys == nil {
+						st.busyTaskKeys = make(map[string]bool)
+					}
+					for _, task := range boundSchedTasks {
+						task := task
+						taskKey := schedSrvID + ":" + task.ID
+						busy := st.busyTaskKeys[taskKey]
+						dotCol := tones.Tertiary.Alpha(0.55)
+						switch task.LastRunStatus {
+						case agentsvc.ScheduledRunStatusRunning:
+							dotCol = p.Accent
+						case agentsvc.ScheduledRunStatusSucceeded:
+							dotCol = p.Success
+						case agentsvc.ScheduledRunStatusFailed:
+							dotCol = p.Danger
+						}
+						subLine := formatScheduledTaskScheduleLabel(tx, task.Schedule, schedTZ)
+						switch {
+						case !task.Enabled:
+							subLine += " · " + tx.SchedTaskStatusPaused()
+						case task.Schedule.Type == agentsvc.ScheduleTypeWebhook:
+							subLine += " · " + tx.SchedTaskStatusListening()
+						case task.NextRunAt != "":
+							subLine += " · " + tx.SchedTaskNextRunFmt(formatScheduledRelativeTime(tx, task.NextRunAt, now))
+						}
+						ui.Row(c.Key("td-auto-sched-"+blk.ID+"-"+task.ID)).FillWidth().Padding(4, 8).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Size(7, 7).Radius(3.5).Background(dotCol).Shrink(0)
+							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+								ui.Text(c, task.Title).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…")
+								ui.Text(c, subLine).FontSize(10.5).TextColor(tones.Tertiary).SingleLine().Ellipsis("…")
+							})
+							editBtn := ui.ButtonBase(c.Key("td-auto-sched-edit-"+blk.ID+"-"+task.ID)).
+								Size(24, 24).Radius(6).Center().Shrink(0).
+								Label(tx.SchedTaskEditAction()).Tooltip(tx.SchedTaskEditAction()).Disabled(busy)
+							if editBtn.Hovered() {
+								editBtn.Background(surf.RowHover)
+							}
+							editBtn.Children(func() {
+								wsEditIcon.standardView(c, tones.Secondary)
+							})
+							targetSrv := schedSrvID
+							editBtn.OnClick(func() {
+								dismissTransientThreadDetails(pv)
+								a.openScheduledTasksSettings(targetSrv, task.ID)
+							})
+							if task.Schedule.Type != agentsvc.ScheduleTypeWebhook {
+								runDisabled := busy || task.LastRunStatus == agentsvc.ScheduledRunStatusRunning
+								runBtn := ui.ButtonBase(c.Key("td-auto-sched-run-"+blk.ID+"-"+task.ID)).
+									Size(24, 24).Radius(6).Center().Shrink(0).
+									Label(tx.SchedTaskRunNowAction()).Tooltip(tx.SchedTaskRunNowAction()).Disabled(runDisabled)
+								if !runDisabled && runBtn.Hovered() {
+									runBtn.Background(surf.RowHover)
+								}
+								runBtn.Children(func() {
+									wsPlayOutlineIcon.standardView(c, tones.Secondary)
+								})
+								runBtn.OnClick(func() {
+									st.busyTaskKeys[taskKey] = true
+									a.runScheduledTaskNowAsync(targetSrv, task.ID, func(_ agentsvc.ScheduledTaskRunNowResult, err error) {
+										delete(st.busyTaskKeys, taskKey)
+										if err != nil {
+											a.queueErrorToast(err)
+										} else {
+											a.queueToast("info", tx.SchedTaskRunNowStartedFmt(task.Title), "")
+										}
+									})
+								})
+							}
+							enabledVal := task.Enabled
+							sw := settingsSwitchKeyed(c.Key("td-auto-sched-sw-"+blk.ID+"-"+task.ID), &enabledVal).
+								Label(tx.SchedTaskEnableLabelFmt(task.Title)).Disabled(busy)
+							sw.OnChange(func() {
+								next := enabledVal
+								st.busyTaskKeys[taskKey] = true
+								a.setScheduledTaskEnabledAsync(targetSrv, task.ID, next, func(_ agentsvc.ScheduledTask, err error) {
+									delete(st.busyTaskKeys, taskKey)
+									if err != nil {
+										a.queueErrorToast(err)
+									}
+								})
+							})
+						})
+					}
+				}
 			})
 		}
 
-		// Dynamic Section: Lineage
+		// Dynamic Section: Lineage (aligned with T3 Code's ThreadRelationshipsControl.tsx:
+		// active subagents stay expanded at top; finished subagents collapse into "Previous agents";
+		// each list caps height at 216px with local TrackScroll and paginates 6 + 12 more).
 		if visLineage {
-			sec := beginSection("td-sec-lineage-" + blk.ID)
-			sec.Children(func() {
-				ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.TdItemLineage()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+			var activeSubagents, prevSubagents []agentsvc.Session
+			runningCount, prevFailedCount := 0, 0
+			for _, sub := range childSubagents {
+				subSt := ""
+				if sub.ProviderSubagent != nil {
+					subSt = sub.ProviderSubagent.Status
+				}
+				subStatus := firstNonEmptyString(subSt, agentsvc.SubagentStatusCompleted)
+				if isFinishedThreadSubagentStatus(subStatus) {
+					prevSubagents = append(prevSubagents, sub)
+					if subStatus == agentsvc.SubagentStatusFailed || strings.EqualFold(subStatus, "error") {
+						prevFailedCount++
+					}
+				} else {
+					activeSubagents = append(activeSubagents, sub)
+					if agentsvc.IsSubagentActiveStatus(subStatus) {
+						runningCount++
+					}
+				}
+			}
+
+			renderListBox := func(scrollKey string, scrollState *ui.ScrollState, body func()) {
+				// On mobile bottom sheets, avoid nested vertical scroll containers so
+				// touch drag-to-scroll and drag-to-dismiss stay unified and fluid.
+				if inSheet {
+					ui.Column(c).FillWidth().Gap(2).Children(body)
+					return
+				}
+				ui.Scroll(c.Key(scrollKey)).FillWidth().
+					MaxHeight(threadLineageMaxListHeight).
+					TrackScroll(scrollState).ScrollbarAxes(false, true).Children(func() {
+					ui.Column(c).FillWidth().Gap(2).Children(body)
 				})
+			}
+
+			renderSubagentListRow := func(sub agentsvc.Session) {
+				subSess := sub
+				subPath, subRole, subSt := "", "", ""
+				if subSess.ProviderSubagent != nil {
+					subPath = subSess.ProviderSubagent.AgentPath
+					subRole = subSess.ProviderSubagent.Role
+					subSt = subSess.ProviderSubagent.Status
+				}
+				subTitle := agentsvc.FormatSubagentDisplayTitle(subPath, subRole, subSess.Title, subSess.ActiveNativeThreadID())
+				subStatus := firstNonEmptyString(subSt, agentsvc.SubagentStatusCompleted)
+				subBtn := ui.ButtonBase(c.Key("td-lineage-sub-"+blk.ID+"-"+subSess.ID)).
+					FillWidth().Label(subTitle).
+					Tooltip(tx.AgentSubagentOpenHint() + " · " + agentSubagentStatusLabel(tx, subStatus))
+				a.styleThreadDetailsRow(c, subBtn, p, surf, false, false)
+				subBtn.Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
+					ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					wsChevronRightIcon.standardView(c, tones.Tertiary).Shrink(0)
+				})
+				subBtn.OnClick(func() {
+					dismissTransientThreadDetails(pv)
+					a.agentOpenSubagentPane(subSess.ID, blk.ID)
+					c.Services().Invalidate()
+				})
+			}
+
+			renderShowMoreBtn := func(key string, hidden int, onMore func()) {
+				if hidden <= 0 {
+					return
+				}
+				step := min(hidden, threadLineagePageCount)
+				lbl := tx.TdLineageShowMore(step)
+				moreBtn := ui.ButtonBase(c.Key(key)).FillWidth().Label(lbl)
+				a.styleThreadDetailsRow(c, moreBtn, p, surf, false, false)
+				moreBtn.Children(func() {
+					newTabIcon.standardView(c, tones.Tertiary).Shrink(0)
+					ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				})
+				moreBtn.OnClick(func() {
+					onMore()
+					c.Services().Invalidate()
+				})
+			}
+
+			sec := beginSection("td-sec-lineage-" + blk.ID)
+			trackDynamic(sec)
+			sec.Children(func() {
+				// Mirrors T3 Code: a lone "Previous agents" row names itself; show heading when
+				// there is a parent, active subagents, or running count.
+				showLineageHeading := runningCount > 0 || hasParentSess || len(activeSubagents) > 0
+				if showLineageHeading {
+					headingText := tx.TdItemLineage()
+					if runningCount > 0 {
+						headingText = tx.TdLineageRunning(runningCount)
+					}
+					ui.Row(c).FillWidth().Padding(2, 8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, headingText).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine()
+					})
+				}
 				if hasParentSess {
 					pTitle := strings.TrimSpace(parentSess.Title)
 					if pTitle == "" {
 						pTitle = tx.TdParentSession()
 					}
 					pBtn := ui.ButtonBase(c.Key("td-lineage-parent-"+blk.ID)).FillWidth().Label(pTitle)
-					styleThreadDetailsRow(pBtn, p, surf, false, false)
+					a.styleThreadDetailsRow(c, pBtn, p, surf, false, false)
 					pBtn.Children(func() {
 						agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
 						ui.Text(c, pTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 					})
 					targetSessID := parentSess.ID
 					pBtn.OnClick(func() {
+						dismissTransientThreadDetails(pv)
 						a.switchBlockSession(blk, targetSessID)
 					})
 				}
-				for _, sub := range childSubagents {
-					subSess := sub
-					subPath, subRole, subSt := "", "", ""
-					if subSess.ProviderSubagent != nil {
-						subPath = subSess.ProviderSubagent.AgentPath
-						subRole = subSess.ProviderSubagent.Role
-						subSt = subSess.ProviderSubagent.Status
-					}
-					subTitle := agentsvc.FormatSubagentDisplayTitle(subPath, subRole, subSess.Title, subSess.ActiveNativeThreadID())
-					subStatus := firstNonEmptyString(subSt, agentsvc.SubagentStatusCompleted)
-					subBtn := ui.ButtonBase(c.Key("td-lineage-sub-"+blk.ID+"-"+subSess.ID)).
-						FillWidth().Label(subTitle).
-						Tooltip(tx.AgentSubagentOpenHint() + " · " + agentSubagentStatusLabel(tx, subStatus))
-					styleThreadDetailsRow(subBtn, p, surf, false, false)
-					subBtn.Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(agentSubagentStatusTone(p, tones, subStatus)).Shrink(0)
-						ui.Text(c, subTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-						wsChevronRightIcon.standardView(c, tones.Tertiary).Shrink(0)
+				if len(activeSubagents) > 0 {
+					shown, hidden := resolveThreadLineageWindow(len(activeSubagents), pv.tdActiveVisibleCount)
+					renderListBox("td-lineage-active-scroll-"+blk.ID, &pv.tdActiveScroll, func() {
+						for i := 0; i < shown; i++ {
+							renderSubagentListRow(activeSubagents[i])
+						}
 					})
-					subBtn.OnClick(func() {
-						a.agentOpenSubagentPane(subSess.ID, blk.ID)
+					renderShowMoreBtn("td-lineage-active-more-"+blk.ID, hidden, func() {
+						if pv.tdActiveVisibleCount <= 0 {
+							pv.tdActiveVisibleCount = threadLineageInitialCount
+						}
+						pv.tdActiveVisibleCount += threadLineagePageCount
+					})
+				}
+				if len(prevSubagents) > 0 {
+					prevHdr := ui.ButtonBase(c.Key("td-lineage-prev-toggle-" + blk.ID)).
+						FillWidth().Label(tx.TdLineagePreviousAgents())
+					a.styleThreadDetailsRow(c, prevHdr, p, surf, false, false)
+					prevHdr.Children(func() {
+						agentCollabIcon.standardView(c, tones.Secondary).Shrink(0)
+						ui.Text(c, tx.TdLineagePreviousAgents()).FontSize(12.5).FontWeight(500).TextColor(p.Text).
+							SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						if prevFailedCount > 0 {
+							badge := ui.Box(c).Padding(1, 5).Radius(99).
+								Background(p.Danger.Alpha(0.12)).Shrink(0)
+							badge.Children(func() {
+								ui.Text(c, tx.TdLineageFailedCount(prevFailedCount)).FontSize(10.5).FontWeight(500).
+									TextColor(p.Danger).FontFeatures("tnum").SingleLine()
+							})
+						}
+						if !pv.tdPrevAgentsExpanded {
+							ui.Text(c, strconv.Itoa(len(prevSubagents))).FontSize(11.5).TextColor(tones.Tertiary).
+								FontFeatures("tnum").SingleLine().Shrink(0)
+						}
+						chevAngle := float32(0)
+						if pv.tdPrevAgentsExpanded {
+							chevAngle = 90
+						}
+						ui.Box(c).Size(12, 12).Center().Rotate(chevAngle).Shrink(0).Children(func() {
+							wsChevronRightIcon.standardView(c, tones.Tertiary)
+						})
+					})
+					prevHdr.OnClick(func() {
+						pv.tdPrevAgentsExpanded = !pv.tdPrevAgentsExpanded
 						c.Services().Invalidate()
 					})
+
+					if pv.tdPrevAgentsExpanded {
+						shown, hidden := resolveThreadLineageWindow(len(prevSubagents), pv.tdPrevVisibleCount)
+						renderListBox("td-lineage-prev-scroll-"+blk.ID, &pv.tdPrevScroll, func() {
+							for i := 0; i < shown; i++ {
+								renderSubagentListRow(prevSubagents[i])
+							}
+						})
+						renderShowMoreBtn("td-lineage-prev-more-"+blk.ID, hidden, func() {
+							if pv.tdPrevVisibleCount <= 0 {
+								pv.tdPrevVisibleCount = threadLineageInitialCount
+							}
+							pv.tdPrevVisibleCount += threadLineagePageCount
+						})
+					}
 				}
 			})
 		}
 
 		// Dynamic Section: Side chats
 		if visSideChats {
+			runningSideChats := 0
+			for _, sc := range sideChats {
+				if sc.HasActiveWork() {
+					runningSideChats++
+				}
+			}
 			sec := beginSection("td-sec-sidechats-" + blk.ID)
+			trackDynamic(sec)
 			sec.Children(func() {
+				scHeading := tx.TdItemSideChats()
+				if runningSideChats > 0 {
+					scHeading = tx.TdSideChatsRunning(runningSideChats)
+				}
+				addBtnSz := a.touchControlSize(c, 22)
 				ui.Row(c).FillWidth().Padding(2, 6, 2, 8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tx.TdItemSideChats()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Grow(1)
+					ui.Text(c, scHeading).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).SingleLine().Grow(1)
 					if canCreateSideChat {
-						addSC := ui.ButtonBase(c.Key("td-sc-add-"+blk.ID)).Size(22, 22).Radius(5).Center().
+						addSC := ui.ButtonBase(c.Key("td-sc-add-"+blk.ID)).Size(addBtnSz, addBtnSz).Radius(6).Center().
 							Label(tx.TdOpenSideChat()).Tooltip(tx.TdOpenSideChat())
 						if addSC.Hovered() {
 							addSC.Background(surf.RowHover)
 						}
 						addSC.Children(func() { newTabIcon.standardView(c, tones.Secondary) })
 						addSC.OnClick(func() {
+							dismissTransientThreadDetails(pv)
 							a.openRightPanelSurface(blk.ID, rpKindSideChat, "")
 						})
 					}
 				})
-				for _, sc := range sideChats {
-					scSess := sc
-					scTitle := strings.TrimSpace(scSess.Title)
-					if scTitle == "" {
-						scTitle = tx.AgentSideChatFleeting()
+				if len(sideChats) > 0 {
+					shown, hidden := resolveThreadLineageWindow(len(sideChats), pv.tdSideChatsVisibleCount)
+					renderSideChatRows := func() {
+						for i := 0; i < shown; i++ {
+							scSess := sideChats[i]
+							scTitle := strings.TrimSpace(scSess.Title)
+							if scTitle == "" {
+								scTitle = tx.AgentSideChatFleeting()
+							}
+							scBtn := ui.ButtonBase(c.Key("td-sc-row-"+blk.ID+"-"+scSess.ID)).FillWidth().Label(scTitle)
+							a.styleThreadDetailsRow(c, scBtn, p, surf, false, false)
+							scBtn.Children(func() {
+								rpSideChatIcon.standardView(c, tones.Secondary).Shrink(0)
+								ui.Text(c, scTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							})
+							scBtn.OnClick(func() {
+								dismissTransientThreadDetails(pv)
+								a.openRightPanelSurface(blk.ID, rpKindSideChat, scSess.ID)
+							})
+						}
 					}
-					scBtn := ui.ButtonBase(c.Key("td-sc-row-"+blk.ID+"-"+scSess.ID)).FillWidth().Label(scTitle)
-					styleThreadDetailsRow(scBtn, p, surf, false, false)
-					scBtn.Children(func() {
-						rpSideChatIcon.standardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, scTitle).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					})
-					scBtn.OnClick(func() {
-						a.openRightPanelSurface(blk.ID, rpKindSideChat, scSess.ID)
-					})
+					if inSheet {
+						ui.Column(c).FillWidth().Gap(2).Children(renderSideChatRows)
+					} else {
+						ui.Scroll(c.Key("td-sc-scroll-" + blk.ID)).FillWidth().
+							MaxHeight(threadLineageMaxListHeight).
+							TrackScroll(&pv.tdSideChatsScroll).ScrollbarAxes(false, true).Children(func() {
+							ui.Column(c).FillWidth().Gap(2).Children(renderSideChatRows)
+						})
+					}
+					if hidden > 0 {
+						step := min(hidden, threadLineagePageCount)
+						lbl := tx.TdLineageShowMore(step)
+						moreBtn := ui.ButtonBase(c.Key("td-sc-more-" + blk.ID)).FillWidth().Label(lbl)
+						a.styleThreadDetailsRow(c, moreBtn, p, surf, false, false)
+						moreBtn.Children(func() {
+							newTabIcon.standardView(c, tones.Tertiary).Shrink(0)
+							ui.Text(c, lbl).FontSize(12).FontWeight(500).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						})
+						moreBtn.OnClick(func() {
+							if pv.tdSideChatsVisibleCount <= 0 {
+								pv.tdSideChatsVisibleCount = threadLineageInitialCount
+							}
+							pv.tdSideChatsVisibleCount += threadLineagePageCount
+							c.Services().Invalidate()
+						})
+					}
 				}
 			})
 		}
@@ -1009,7 +1473,7 @@ func (a *app) renderThreadDetailsRunContextRow(
 	if hasProj && root != "" {
 		envBtn.Tooltip(displayHomePath(root))
 	}
-	styleThreadDetailsRow(envBtn, p, surf, menuOpen, false)
+	a.styleThreadDetailsRow(c, envBtn, p, surf, menuOpen, false)
 	envBtn.Children(func() {
 		wsDeviceIcon.standardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, envLabel).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -1023,12 +1487,15 @@ func (a *app) renderThreadDetailsRunContextRow(
 	})
 	if root != "" {
 		services := c.Services()
-		envBtn.ContextMenu(func(menu *ui.Menu) {
-			if menu.Item(tx.TdCopyFullPath()).Chosen() {
+		copyIc := copyIcon
+		a.attachAdaptiveContextMenu(c, p, envBtn, "td-env-actions-"+blk.ID, tx.TdRunOnLabel(), []phoneActionSheetItem{{
+			label: tx.TdCopyFullPath(),
+			icon:  &copyIc,
+			run: func() {
 				services.WriteClipboard(root)
 				a.queueToast("success", tx.TdPathCopied(), "")
-			}
-		})
+			},
+		}})
 	}
 
 	if menuOpen {
@@ -1138,10 +1605,12 @@ func (a *app) renderThreadDetailsOpenInRow(
 	openLbl := tx.WorkspaceOpenInApp(defApp.Name)
 	menuOpen := pv.tdOpenInMenuOpen
 
-	splitWrap := ui.Row(c.Key("ws-row-openin-wrap-" + blk.ID)).FillWidth().Height(32).Radius(8).AlignItems(ui.Center)
+	rowH := a.touchControlSize(c, 32)
+	moreW := a.touchControlSize(c, 28)
+	splitWrap := ui.Row(c.Key("ws-row-openin-wrap-" + blk.ID)).FillWidth().Height(rowH).Radius(8).AlignItems(ui.Center)
 	var moreBtn ui.Element
 	splitWrap.Children(func() {
-		openBtn := ui.ButtonBase(c.Key("ws-row-openin-"+blk.ID)).Grow(1).MinWidth(0).Height(32).
+		openBtn := ui.ButtonBase(c.Key("ws-row-openin-"+blk.ID)).Grow(1).MinWidth(0).Height(rowH).
 			Padding(0, 6, 0, 10).Radius(8).Gap(10).AlignItems(ui.Center).Label(openLbl)
 		if openBtn.Pressed() {
 			openBtn.Background(p.Pressed)
@@ -1158,7 +1627,7 @@ func (a *app) renderThreadDetailsOpenInRow(
 			}
 		})
 
-		moreBtn = ui.ButtonBase(c.Key("ws-row-openin-more-"+blk.ID)).Size(28, 32).Radius(8).Center().Shrink(0).
+		moreBtn = ui.ButtonBase(c.Key("ws-row-openin-more-"+blk.ID)).Size(moreW, rowH).Radius(8).Center().Shrink(0).
 			Label(tx.WorkspaceChooseOpenInApp()).Tooltip(tx.WorkspaceChooseOpenInApp())
 		if menuOpen {
 			moreBtn.Background(surf.RowSelected)
@@ -1220,7 +1689,7 @@ func (a *app) renderThreadDetailsOpenInRow(
 						ui.Text(c, tx.WorkspaceOpenInExplorer()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1)
 					})
 					filesRow.OnClick(func() {
-						pv.closeAllTDMenus()
+						dismissTransientThreadDetails(pv)
 						a.openRightPanelSurface(blk.ID, rpKindFiles, "")
 					})
 				})
@@ -1270,7 +1739,7 @@ func (a *app) renderThreadDetailsScriptsRow(
 
 	if len(allScripts) == 0 {
 		addBtn := ui.ButtonBase(c.Key("ws-row-add-script-" + blk.ID)).FillWidth().Label(tx.WorkspaceAddProjectScript())
-		styleThreadDetailsRow(addBtn, p, surf, false, false)
+		a.styleThreadDetailsRow(c, addBtn, p, surf, false, false)
 		addBtn.Children(func() {
 			newTabIcon.standardView(c, tones.Secondary).Shrink(0)
 			ui.Text(c, tx.WorkspaceAddProjectScript()).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1)
@@ -1294,9 +1763,11 @@ func (a *app) renderThreadDetailsScriptsRow(
 	}
 
 	menuOpen := pv.tdScriptsMenuOpen
-	splitWrap := ui.Row(c.Key("ws-row-scripts-wrap-" + blk.ID)).FillWidth().Height(32).Radius(8).AlignItems(ui.Center)
+	rowH := a.touchControlSize(c, 32)
+	moreW := a.touchControlSize(c, 28)
+	splitWrap := ui.Row(c.Key("ws-row-scripts-wrap-" + blk.ID)).FillWidth().Height(rowH).Radius(8).AlignItems(ui.Center)
 	splitWrap.Children(func() {
-		runBtn := ui.ButtonBase(c.Key("ws-script-primary-"+blk.ID)).Grow(1).MinWidth(0).Height(32).
+		runBtn := ui.ButtonBase(c.Key("ws-script-primary-"+blk.ID)).Grow(1).MinWidth(0).Height(rowH).
 			Padding(0, 6, 0, 10).Radius(8).Gap(10).AlignItems(ui.Center).
 			Label(primary.Name).Tooltip(primary.Command)
 		if runBtn.Pressed() {
@@ -1309,6 +1780,7 @@ func (a *app) renderThreadDetailsScriptsRow(
 			ui.Text(c, primary.Name).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		})
 		runBtn.OnClick(func() {
+			dismissTransientThreadDetails(pv)
 			a.setPreferredProjectScriptID(proj.ID, primary.ID)
 			a.runProjectScriptInWorkspaceTerminal(blk.ID, agentsvc.ProjectScript{
 				ID:      primary.ID,
@@ -1318,7 +1790,7 @@ func (a *app) renderThreadDetailsScriptsRow(
 			})
 		})
 
-		moreBtn := ui.ButtonBase(c.Key("ws-script-more-"+blk.ID)).Size(28, 32).Radius(8).Center().Shrink(0).
+		moreBtn := ui.ButtonBase(c.Key("ws-script-more-"+blk.ID)).Size(moreW, rowH).Radius(8).Center().Shrink(0).
 			Label(tx.TdItemScripts()).Tooltip(tx.TdItemScripts())
 		if menuOpen {
 			moreBtn.Background(surf.RowSelected)
@@ -1437,7 +1909,7 @@ func (a *app) renderThreadDetailsBranchRow(
 	}
 	menuOpen := pv.tdBranchMenuOpen
 	branchBtn := ui.ButtonBase(c.Key("ws-row-branch-" + blk.ID)).FillWidth().Label(branchText)
-	styleThreadDetailsRow(branchBtn, p, surf, menuOpen, false)
+	a.styleThreadDetailsRow(c, branchBtn, p, surf, menuOpen, false)
 	branchBtn.Children(func() {
 		agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
 		ui.Text(c, branchText).FontSize(13).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
@@ -1535,7 +2007,7 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 					ui.Row(c).FillWidth().Padding(5, 8).Radius(7).Gap(6).AlignItems(ui.Center).
 						Background(p.DangerContainer.Alpha(0.75)).Children(func() {
 						statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-						ui.Text(c, displayHomeText(pv.wsBranchesErr)).FontSize(11).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0)
+						ui.Text(c, displayHomeText(pv.wsBranchesErr)).FontSize(11).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 					})
 				}
 
@@ -1592,16 +2064,32 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 					return
 				}
 
-				ui.Scroll(c.Key("ws-branch-list-"+blk.ID)).FillWidth().MaxHeight(220).
-					TrackScroll(&pv.tdBranchScroll).ScrollbarAxes(false, true).Children(func() {
+				branchScrollEl := ui.Scroll(c.Key("ws-branch-list-"+blk.ID)).FillWidth().MaxHeight(220).
+					TrackScroll(&pv.tdBranchScroll).ScrollbarAxes(false, true)
+				branchViewH := branchScrollEl.LayoutBounds().H
+				if branchViewH <= 0 {
+					branchViewH = 220
+				}
+				branchScrollEl.Children(func() {
 					ui.Column(c).FillWidth().Gap(1).Children(func() {
+						const branchRowH = float32(28)
+						const branchGap = float32(1)
+						const branchHdrH = float32(20)
+						viewH := branchViewH
+						scrollY := pv.tdBranchScroll.Y
+						yOff := float32(0)
 						if len(localList) > 0 {
 							ui.Text(c, tx.TdBranchLocalSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).Padding(3, 8, 1, 8)
-							for i, br := range localList {
-								item := br
+							yOff += branchHdrH + branchGap
+							first, last, topPad, botPad, _ := virtualRowRange(scrollY, viewH, yOff, branchRowH, branchGap, len(localList), 120)
+							if topPad > 0 {
+								ui.Box(c.Key("ws-br-loc-top-"+blk.ID)).FillWidth().Height(topPad).Shrink(0)
+							}
+							for i := first; i < last; i++ {
+								item := localList[i]
 								isCur := item.Current || item.Name == sum.Branch
 								row := ui.ButtonBase(c.Key("ws-br-loc-"+blk.ID+"-"+strconv.Itoa(i))).
-									FillWidth().Height(28).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+									FillWidth().Height(branchRowH).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
 									Label(item.Name)
 								if isCur {
 									row.Background(surf.RowSelected)
@@ -1623,13 +2111,22 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 									doCheckout(item.Name, false, "")
 								})
 							}
+							if botPad > 0 {
+								ui.Box(c.Key("ws-br-loc-bot-"+blk.ID)).FillWidth().Height(botPad).Shrink(0)
+							}
+							yOff += float32(len(localList))*(branchRowH+branchGap)
 						}
 						if len(remoteList) > 0 {
 							ui.Text(c, tx.TdBranchRemoteSection()).FontSize(10.5).FontWeight(600).TextColor(tones.Tertiary).Padding(5, 8, 1, 8)
-							for i, br := range remoteList {
-								item := br
+							yOff += branchHdrH + 2 + branchGap
+							first, last, topPad, botPad, _ := virtualRowRange(scrollY, viewH, yOff, branchRowH, branchGap, len(remoteList), 120)
+							if topPad > 0 {
+								ui.Box(c.Key("ws-br-rem-top-"+blk.ID)).FillWidth().Height(topPad).Shrink(0)
+							}
+							for i := first; i < last; i++ {
+								item := remoteList[i]
 								row := ui.ButtonBase(c.Key("ws-br-rem-"+blk.ID+"-"+strconv.Itoa(i))).
-									FillWidth().Height(28).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+									FillWidth().Height(branchRowH).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
 									Label(item.Name)
 								if row.Hovered() {
 									row.Background(surf.RowHover)
@@ -1645,6 +2142,9 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 									}
 									doCheckout(localTarget, true, item.Name)
 								})
+							}
+							if botPad > 0 {
+								ui.Box(c.Key("ws-br-rem-bot-"+blk.ID)).FillWidth().Height(botPad).Shrink(0)
 							}
 						}
 						if len(localList) == 0 && len(remoteList) == 0 && qTrim == "" {
@@ -1735,9 +2235,11 @@ func (a *app) renderThreadDetailsGitActionsRow(
 	actIcon := gitActionIcon(primaryMode)
 	menuOpen := pv.tdGitActionsMenuOpen
 
-	splitWrap := ui.Row(c.Key("ws-row-git-wrap-" + blk.ID)).FillWidth().Height(32).Radius(8).AlignItems(ui.Center)
+	rowH := a.touchControlSize(c, 32)
+	moreW := a.touchControlSize(c, 28)
+	splitWrap := ui.Row(c.Key("ws-row-git-wrap-" + blk.ID)).FillWidth().Height(rowH).Radius(8).AlignItems(ui.Center)
 	splitWrap.Children(func() {
-		mainBtn := ui.ButtonBase(c.Key("ws-row-git-main-"+blk.ID)).Grow(1).MinWidth(0).Height(32).
+		mainBtn := ui.ButtonBase(c.Key("ws-row-git-main-"+blk.ID)).Grow(1).MinWidth(0).Height(rowH).
 			Padding(0, 6, 0, 10).Radius(8).Gap(10).AlignItems(ui.Center).
 			Label(actLbl).Disabled(!primaryEnabled || pv.wsGitBusy)
 		if !primaryEnabled && disabledReason != "" {
@@ -1772,7 +2274,7 @@ func (a *app) renderThreadDetailsGitActionsRow(
 			}
 		})
 
-		moreBtn := ui.ButtonBase(c.Key("ws-row-git-more-"+blk.ID)).Size(28, 32).Radius(8).Center().Shrink(0).
+		moreBtn := ui.ButtonBase(c.Key("ws-row-git-more-"+blk.ID)).Size(moreW, rowH).Radius(8).Center().Shrink(0).
 			Label(tx.WorkspaceGitMenuMore()).Tooltip(tx.WorkspaceGitMenuMore())
 		if menuOpen {
 			moreBtn.Background(surf.RowSelected)
@@ -1894,7 +2396,7 @@ func (a *app) renderThreadDetailsDiffRow(
 	}
 
 	changesBtn := ui.ButtonBase(c.Key("ws-row-changes-" + blk.ID)).FillWidth().Label(tx.GitChangesPaneTitle())
-	styleThreadDetailsRow(changesBtn, p, surf, false, false)
+	a.styleThreadDetailsRow(c, changesBtn, p, surf, false, false)
 	changesBtn.Children(func() {
 		rpDiffIcon.standardView(c, tones.Secondary).Shrink(0)
 		ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -1911,6 +2413,7 @@ func (a *app) renderThreadDetailsDiffRow(
 		}
 	})
 	changesBtn.OnClick(func() {
+		dismissTransientThreadDetails(a.agent.panes[blk.ID])
 		a.openRightPanelSurface(blk.ID, rpKindDiff, effBase)
 	})
 }

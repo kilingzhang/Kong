@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -71,7 +73,15 @@ func defaultClientExecutionProfiles() []agentsvc.ExecutionProfile {
 }
 
 func (a *app) executionProfilesList() []agentsvc.ExecutionProfile {
-	existing := a.agentProfiles()
+	previewSID := a.settingsPreviewServerID()
+	var existing []agentsvc.ExecutionProfile
+	if previewSID == localServerID {
+		existing = a.agentProfiles()
+	} else if r := a.remoteDeviceSettings(previewSID); r != nil && len(r.profiles) > 0 {
+		existing = r.profiles
+	} else if conn, ok := a.remoteConnSnapshot(previewSID); ok && len(conn.agentIndex.Profiles) > 0 {
+		existing = conn.agentIndex.Profiles
+	}
 	byID := make(map[string]agentsvc.ExecutionProfile, len(existing)+len(agentsvc.BuiltInProfileSlotIDs))
 	for _, p := range defaultClientExecutionProfiles() {
 		byID[p.ID] = p.Clone()
@@ -146,33 +156,25 @@ func executionProfileSlotDesc(tx locales.Messages, id string) string {
 }
 
 func profileEngineIconKey(driver, providerInstance string) string {
-	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case agentsvc.DriverClaude:
-		return "claude"
-	case agentsvc.DriverACP:
-		return agentsvc.EngineAntigravity
-	default:
-		return agentsvc.EngineCodex
-	}
+	return agentsvc.EngineForProfile(agentsvc.ExecutionProfile{
+		Driver:             driver,
+		ProviderInstanceID: providerInstance,
+	})
 }
 
-func profileScopeForDriver(driver string) string {
-	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case agentsvc.DriverClaude:
-		return agentsvc.DriverClaude
-	case agentsvc.DriverACP:
-		return agentsvc.EngineAntigravity
-	case agentsvc.DriverRemote:
+func profileScopeForDriver(driver, providerInstance string) string {
+	if strings.EqualFold(strings.TrimSpace(driver), agentsvc.DriverRemote) {
 		return agentsvc.DriverRemote
-	default:
-		return agentsvc.DriverCodex
 	}
+	return profileEngineIconKey(driver, providerInstance)
 }
 
-func (a *app) profileModelDisplayName(tx locales.Messages, driver, model string) string {
+func (a *app) profileModelDisplayName(tx locales.Messages, driver, providerInstance, model string) string {
 	cur := strings.TrimSpace(model)
-	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case agentsvc.DriverCodex:
+	eng := profileEngineIconKey(driver, providerInstance)
+	sid := a.settingsPreviewServerID()
+	switch eng {
+	case agentsvc.EngineCodex:
 		for _, opt := range a.agentModelSelectOptions(tx) {
 			if opt.Value == cur && cur != "" {
 				return opt.Label
@@ -184,8 +186,8 @@ func (a *app) profileModelDisplayName(tx locales.Messages, driver, model string)
 		case "gpt-5.3-codex-spark":
 			return "GPT-5.3 Codex Spark"
 		}
-	case agentsvc.DriverClaude:
-		for _, opt := range a.modelSelectOptionsForEngine(tx, localServerID, agentsvc.EngineClaude) {
+	case agentsvc.EngineClaude:
+		for _, opt := range a.modelSelectOptionsForEngine(tx, sid, agentsvc.EngineClaude) {
 			if opt.Value == cur && cur != "" {
 				return opt.Label
 			}
@@ -198,8 +200,8 @@ func (a *app) profileModelDisplayName(tx locales.Messages, driver, model string)
 		case "claude-haiku-4-5":
 			return "Claude Haiku 4.5"
 		}
-	case agentsvc.DriverACP:
-		for _, opt := range a.modelSelectOptionsForEngine(tx, localServerID, agentsvc.EngineAntigravity) {
+	default:
+		for _, opt := range a.modelSelectOptionsForEngine(tx, sid, eng) {
 			if opt.Value == cur && cur != "" {
 				return opt.Label
 			}
@@ -211,20 +213,13 @@ func (a *app) profileModelDisplayName(tx locales.Messages, driver, model string)
 	return tx.AgentModelDefault()
 }
 
-func (a *app) profileEffortOptions(tx locales.Messages, driver, model string) []selectOption {
-	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case agentsvc.DriverCodex:
-		if opts := a.effortSelectOptionsForEngine(tx, localServerID, agentsvc.EngineCodex, model); len(opts) > 0 {
-			return opts
-		}
-	case agentsvc.DriverACP:
-		if opts := a.effortSelectOptionsForEngine(tx, localServerID, agentsvc.EngineAntigravity, model); len(opts) > 0 {
-			return opts
-		}
-	case agentsvc.DriverClaude:
-		if opts := a.effortSelectOptionsForEngine(tx, localServerID, agentsvc.EngineClaude, model); len(opts) > 0 {
-			return opts
-		}
+func (a *app) profileEffortOptions(tx locales.Messages, driver, providerInstance, model string) []selectOption {
+	eng := profileEngineIconKey(driver, providerInstance)
+	sid := a.settingsPreviewServerID()
+	if opts := a.effortSelectOptionsForEngine(tx, sid, eng, model); len(opts) > 0 {
+		return opts
+	}
+	if eng == agentsvc.EngineClaude {
 		return []selectOption{
 			{Value: "low", Label: agentEffortLabel(tx, "low")},
 			{Value: "medium", Label: agentEffortLabel(tx, "medium")},
@@ -239,49 +234,33 @@ func (a *app) profileEffortOptions(tx locales.Messages, driver, model string) []
 	}
 }
 
-func (a *app) profileRecommendedEffort(driver, model string) string {
-	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case agentsvc.DriverCodex:
-		if def := a.defaultEffortForEngineModel(localServerID, agentsvc.EngineCodex, model); def != "" {
-			return def
-		}
-		return "medium"
-	case agentsvc.DriverACP:
-		if def := a.defaultEffortForEngineModel(localServerID, agentsvc.EngineAntigravity, model); def != "" {
-			return def
-		}
-		return "medium"
-	case agentsvc.DriverClaude:
-		if def := a.defaultEffortForEngineModel(localServerID, agentsvc.EngineClaude, model); def != "" {
-			return def
-		}
-		return "high"
-	default:
-		return "medium"
+func (a *app) profileRecommendedEffort(driver, providerInstance, model string) string {
+	eng := profileEngineIconKey(driver, providerInstance)
+	sid := a.settingsPreviewServerID()
+	if def := a.defaultEffortForEngineModel(sid, eng, model); def != "" {
+		return def
 	}
+	if eng == agentsvc.EngineClaude {
+		return "high"
+	}
+	return "medium"
 }
 
 func (a *app) profileSupportsFast(driver, model string) bool {
 	drv := strings.ToLower(strings.TrimSpace(driver))
+	sid := a.settingsPreviewServerID()
 	switch drv {
 	case agentsvc.DriverCodex:
-		return a.modelSupportsFastForEngine(localServerID, agentsvc.EngineCodex, model)
+		return a.modelSupportsFastForEngine(sid, agentsvc.EngineCodex, model)
 	case agentsvc.DriverClaude:
-		return a.modelSupportsFastForEngine(localServerID, agentsvc.EngineClaude, model)
+		return a.modelSupportsFastForEngine(sid, agentsvc.EngineClaude, model)
 	default:
 		return false
 	}
 }
 
 func profileDriverProviderForEngine(engine string) (driver, providerID string) {
-	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case agentsvc.DriverClaude:
-		return agentsvc.DriverClaude, "claude:default"
-	case agentsvc.EngineAntigravity, agentsvc.DriverACP:
-		return agentsvc.DriverACP, "acp:antigravity"
-	default:
-		return agentsvc.DriverCodex, "codex:default"
-	}
+	return agentsvc.DriverAndInstanceForEngine(engine)
 }
 
 func (a *app) upsertProfileImmediate(prof agentsvc.ExecutionProfile) {
@@ -289,11 +268,68 @@ func (a *app) upsertProfileImmediate(prof agentsvc.ExecutionProfile) {
 		prof.ProviderInstanceID = prof.Driver + ":default"
 	}
 	a.settings.profiles.statusError = ""
-	a.agentUpsertProfile(localServerID, prof, func(_ agentsvc.ExecutionProfile, err error) {
-		if err != nil {
-			a.settings.profiles.statusError = err.Error()
-			a.invalidateAllWindows()
+	sids := a.settingsMutationServerIDs()
+	if len(sids) == 1 {
+		sid := sids[0]
+		a.agentUpsertProfile(sid, prof, func(_ agentsvc.ExecutionProfile, err error) {
+			if err != nil {
+				a.settings.profiles.statusError = err.Error()
+				a.invalidateAllWindows()
+				return
+			}
+			if sid != localServerID {
+				a.agentListProfiles(sid, func(list []agentsvc.ExecutionProfile, lErr error) {
+					if lErr == nil {
+						if r := a.remoteDeviceSettings(sid); r != nil {
+							r.profiles = list
+							r.profilesLoaded = true
+						}
+						a.invalidateAllWindows()
+					}
+				})
+			}
+		})
+		return
+	}
+	a.fanOutDeviceMutation(sids, func(ctx context.Context, sid string) error {
+		if sid == localServerID {
+			if a.agentUseLocalFallback(localServerID) {
+				if svc := a.ensureLocalAgentSvc(); svc != nil {
+					_, snap, err := svc.UpsertProfile(prof)
+					if err == nil {
+						a.runServerMain(func() {
+							a.agent.profiles = snap.Profiles
+							a.recordLocalAgentIndex(snap)
+						})
+					}
+					return err
+				}
+			}
 		}
+		cli := a.serverClientFor(sid)
+		if cli == nil {
+			return fmt.Errorf("offline")
+		}
+		var out struct {
+			Profile agentsvc.ExecutionProfile `json:"profile"`
+			Index   agentsvc.IndexSnapshot    `json:"index"`
+		}
+		if _, err := cli.Call(ctx, "agent.profile.upsert", map[string]any{"profile": prof}, &out); err != nil {
+			return err
+		}
+		a.runServerMain(func() {
+			if sid == localServerID {
+				a.agent.profiles = out.Index.Profiles
+				a.recordServerAgentIndex(localServerID, out.Index)
+			} else {
+				if r := a.remoteDeviceSettings(sid); r != nil {
+					r.profiles = out.Index.Profiles
+					r.profilesLoaded = true
+				}
+				a.recordServerAgentIndex(sid, out.Index)
+			}
+		})
+		return nil
 	})
 }
 
@@ -308,7 +344,7 @@ func (a *app) applyProfileModelSelection(tx locales.Messages, prof agentsvc.Exec
 	next.Model = model
 
 	// Link effort to the newly selected model's real supported efforts.
-	effortOpts := a.profileEffortOptions(tx, next.Driver, next.Model)
+	effortOpts := a.profileEffortOptions(tx, next.Driver, next.ProviderInstanceID, next.Model)
 	effortValid := false
 	for _, opt := range effortOpts {
 		if strings.EqualFold(opt.Value, next.Effort) {
@@ -317,11 +353,29 @@ func (a *app) applyProfileModelSelection(tx locales.Messages, prof agentsvc.Exec
 		}
 	}
 	if !effortValid {
-		next.Effort = a.profileRecommendedEffort(next.Driver, next.Model)
+		next.Effort = a.profileRecommendedEffort(next.Driver, next.ProviderInstanceID, next.Model)
 	}
 	// Link fast mode to model capability.
 	if strings.EqualFold(next.ServiceTier, "fast") && !a.profileSupportsFast(next.Driver, next.Model) {
 		next.ServiceTier = "standard"
+	}
+	if !strings.EqualFold(next.Driver, agentsvc.DriverClaude) {
+		next.ContextWindow = ""
+		next.AlwaysThinking = nil
+		next.Ultracode = false
+	} else {
+		sid := a.settingsPreviewServerID()
+		if modOpt, ok := a.modelOptionForEngine(sid, agentsvc.EngineClaude, next.Model); ok {
+			if next.ContextWindow != "" && !slices.Contains(modOpt.ContextWindows, "1m") {
+				next.ContextWindow = ""
+			}
+			if next.AlwaysThinking != nil && !modOpt.SupportsThinkingToggle {
+				next.AlwaysThinking = nil
+			}
+			if next.Ultracode && !modOpt.SupportsUltracodeMode() {
+				next.Ultracode = false
+			}
+		}
 	}
 
 	a.upsertProfileImmediate(next)
@@ -356,7 +410,7 @@ func (a *app) executionProfilesSettingsSection(c *ui.Context, p uiPalette, card 
 	settingsFootnote(c, p, tx.SchedProfilesPermissionNote())
 
 	if ps.statusError != "" {
-		ui.Text(c, ps.statusError).FontSize(12).TextColor(p.Danger).Padding(6, 4, 0, 4)
+		ui.Text(c, ps.statusError).FontSize(12).TextColor(p.Danger).Padding(6, 4, 0, 4).Selectable()
 	}
 }
 
@@ -369,17 +423,26 @@ func (a *app) renderProfileModelEffortPill(
 	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
 	isOpen := ps.pickerOpenID == keyID
 
-	modelName := a.profileModelDisplayName(tx, prof.Driver, prof.Model)
+	modelName := a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
 	shownEffort := strings.TrimSpace(prof.Effort)
 	if shownEffort == "" {
-		shownEffort = a.profileRecommendedEffort(prof.Driver, prof.Model)
+		shownEffort = a.profileRecommendedEffort(prof.Driver, prof.ProviderInstanceID, prof.Model)
 	}
 	effortLbl := agentEffortLabel(tx, shownEffort)
 	isFast := strings.EqualFold(prof.ServiceTier, "fast") && a.profileSupportsFast(prof.Driver, prof.Model)
+	isClaude := profileEngineIconKey(prof.Driver, prof.ProviderInstanceID) == agentsvc.EngineClaude
+	is1M := isClaude && strings.EqualFold(strings.TrimSpace(prof.ContextWindow), "1m")
+	isUltra := isClaude && prof.Ultracode
 
 	combinedLabel := modelName
 	if effortLbl != "" {
 		combinedLabel = modelName + " · " + effortLbl
+	}
+	if is1M {
+		combinedLabel += " · 1M"
+	}
+	if isUltra {
+		combinedLabel += " · " + tx.ClaudeOptionUltracode()
 	}
 
 	pill := ui.ButtonBase(c.Key("profile-me-pill-"+keyID)).
@@ -402,6 +465,12 @@ func (a *app) renderProfileModelEffortPill(
 				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).Shrink(0)
 				ui.Text(c, effortLbl).FontSize(12).TextColor(tones.Secondary).SingleLine().Shrink(0)
 			}
+			if is1M {
+				ui.Text(c, "1M").FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+			}
+			if isUltra {
+				ui.Text(c, tx.ClaudeOptionUltracode()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+			}
 			if isFast {
 				agentBoltIcon.standardView(c, p.Accent).Shrink(0)
 			}
@@ -419,7 +488,7 @@ func (a *app) renderProfileModelEffortPill(
 			ps.pickerOpenedAt = c.Now()
 			ps.pickerListOpen = false
 			ps.pickerQuery = ""
-			ps.pickerScope = profileScopeForDriver(prof.Driver)
+			ps.pickerScope = profileScopeForDriver(prof.Driver, prof.ProviderInstanceID)
 		}
 	})
 
@@ -443,23 +512,28 @@ func (a *app) renderProfileModelEffortPopover(
 
 	effEngine := profileEngineIconKey(prof.Driver, prof.ProviderInstanceID)
 	shownEffort := strings.TrimSpace(prof.Effort)
-	recEffort := a.profileRecommendedEffort(prof.Driver, prof.Model)
+	recEffort := a.profileRecommendedEffort(prof.Driver, prof.ProviderInstanceID, prof.Model)
 	if shownEffort == "" {
 		shownEffort = recEffort
 	}
 	isFast := a.profileSupportsFast(prof.Driver, prof.Model) && strings.EqualFold(prof.ServiceTier, "fast")
 
+	previewSID := a.settingsPreviewServerID()
 	a.renderModelEffortPopoverCore(c, t, p, tones, tx, anchor, modelEffortPickerProps{
 		keyID:           "profile-" + keyID,
 		attachFrom:      ui.AnchorBottomEnd,
 		attachTo:        ui.AnchorTopEnd,
-		serverID:        localServerID,
+		serverID:        previewSID,
 		engine:          effEngine,
 		canSwitchEngine: true,
-		model:           prof.Model,
-		shownEffort:     shownEffort,
-		fastMode:        isFast,
-		hasOverride:     !strings.EqualFold(shownEffort, recEffort),
+		model:              prof.Model,
+		shownEffort:        shownEffort,
+		fastMode:           isFast,
+		contextWindow:      prof.ContextWindow,
+		alwaysThinking:     prof.AlwaysThinking,
+		ultracode:          prof.Ultracode,
+		providerInstanceID: prof.ProviderInstanceID,
+		hasOverride:        !strings.EqualFold(shownEffort, recEffort) || prof.ContextWindow != "" || prof.AlwaysThinking != nil || prof.Ultracode,
 		state: modelEffortPickerState{
 			open:           &open,
 			listOpen:       &ps.pickerListOpen,
@@ -475,7 +549,7 @@ func (a *app) renderProfileModelEffortPopover(
 			if engine != agentsvc.DriverClaude {
 				return nil
 			}
-			if live := a.modelsForEngine(localServerID, agentsvc.EngineClaude); len(live) > 0 {
+			if live := a.modelsForEngine(previewSID, agentsvc.EngineClaude); len(live) > 0 {
 				return nil
 			}
 			lbl := tx.SchedProfilesDriverClaude()
@@ -494,20 +568,20 @@ func (a *app) renderProfileModelEffortPopover(
 			return out
 		},
 		effortOptionsFn: func(engine, model string) []selectOption {
-			drv, _ := profileDriverProviderForEngine(engine)
-			return a.profileEffortOptions(tx, drv, model)
+			drv, provID := profileDriverProviderForEngine(engine)
+			return a.profileEffortOptions(tx, drv, provID, model)
 		},
 		recEffortFn: func(engine, model string) string {
-			drv, _ := profileDriverProviderForEngine(engine)
-			return a.profileRecommendedEffort(drv, model)
+			drv, provID := profileDriverProviderForEngine(engine)
+			return a.profileRecommendedEffort(drv, provID, model)
 		},
 		supportsFastFn: func(engine, model string) bool {
 			drv, _ := profileDriverProviderForEngine(engine)
 			return a.profileSupportsFast(drv, model)
 		},
 		modelDisplayFn: func(engine, model string) string {
-			drv, _ := profileDriverProviderForEngine(engine)
-			return a.profileModelDisplayName(tx, drv, model)
+			drv, provID := profileDriverProviderForEngine(engine)
+			return a.profileModelDisplayName(tx, drv, provID, model)
 		},
 		onSelectModel: func(engine, model string, closePopover bool) {
 			drv, provID := profileDriverProviderForEngine(engine)
@@ -532,9 +606,32 @@ func (a *app) renderProfileModelEffortPopover(
 			next.ServiceTier = nextTier
 			a.upsertProfileImmediate(next)
 		},
+		onToggleContextWindow: func(nextWin string) {
+			next := prof.Clone()
+			next.ContextWindow = strings.TrimSpace(nextWin)
+			a.upsertProfileImmediate(next)
+		},
+		onToggleAlwaysThinking: func(nextThink *bool) {
+			next := prof.Clone()
+			next.AlwaysThinking = cloneBoolPtr(nextThink)
+			a.upsertProfileImmediate(next)
+		},
+		onToggleUltracode: func(nextUltra bool) {
+			next := prof.Clone()
+			next.Ultracode = nextUltra
+			a.upsertProfileImmediate(next)
+		},
+		onSelectProviderInstance: func(instID string) {
+			next := prof.Clone()
+			next.ProviderInstanceID = strings.TrimSpace(instID)
+			a.upsertProfileImmediate(next)
+		},
 		onReset: func() {
 			next := prof.Clone()
 			next.Effort = recEffort
+			next.ContextWindow = ""
+			next.AlwaysThinking = nil
+			next.Ultracode = false
 			a.upsertProfileImmediate(next)
 		},
 	})

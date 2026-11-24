@@ -129,11 +129,11 @@ func TestAgentQueueSendWhileRunningSteerEditRemoveAndAutoDrain(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 2. Submit #2 via Send button and #3 via Enter, then remove #3.
+	// 2. Submit #2 via Queue button and #3 via Enter, then remove #3.
 	click(t, tt, tx.AgentComposerPlaceholder())
 	tt.Type("Queued message beta")
 	tt.Frame()
-	click(t, tt, tx.AgentSend())
+	click(t, tt, tx.AgentQueueButton())
 	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
 
 	click(t, tt, tx.AgentComposerPlaceholder())

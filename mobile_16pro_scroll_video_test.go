@@ -110,31 +110,30 @@ func TestRecord16ProScrollAndDragVideos(t *testing.T) {
 		t.Logf("[01] After 3 swipes UP: scrollY=%.1f maxY=%.1f pinned=%v", pv.scroll.Y, pv.scroll.MaxY, pv.pinnedBottom)
 
 		// 2. Horizontal drag right in the MIDDLE of chat content (x=140 -> x=320, e.g. panning a wide table/code block):
-		//    MUST NOT accidentally yank open the sidebar drawer!
+		//    MUST NOT accidentally pop back to Session List!
 		rec.drag(140, 420, 320, 422, 12, 12)
-		t.Logf("[01] After mid-screen horizontal drag right (x=140->320): sidebarOpen=%v", a.compactSidebarOpen)
+		t.Logf("[01] After mid-screen horizontal drag right (x=140->320): onSessionList=%v", a.phoneOnSessionList)
 
-		// 3. Left-edge swipe right (x=14 -> x=270): MUST open sidebar drawer smoothly 1:1.
-		rec.drag(14, 420, 270, 422, 14, 14)
-		t.Logf("[01] After left-edge swipe right (x=14->270): sidebarOpen=%v", a.compactSidebarOpen)
+		// 3. Left-edge swipe right (x=14 -> x=310): MUST pop back to standalone Session List smoothly 1:1.
+		rec.drag(14, 420, 310, 422, 14, 14)
+		t.Logf("[01] After left-edge swipe right (x=14->310): onSessionList=%v", a.phoneOnSessionList)
 
-		// 4. Inside 28-session sidebar: scroll down with a realistic slightly diagonal right-hand thumb swipe!
-		//    (dx = -34, dy = -340 -> should SCROLL vertically, NOT drag a ghost row or close the drawer!)
+		// 4. Inside 28-session standalone list: scroll down with a realistic slightly diagonal right-hand thumb swipe!
 		rec.drag(190, 620, 156, 280, 12, 8)
 		rec.drag(190, 620, 160, 240, 12, 8)
 		rec.drag(190, 620, 162, 220, 12, 14)
-		t.Logf("[01] After 3 diagonal vertical swipes in 28-session sidebar: sidebarOpen=%v listScrollY=%.1f maxY=%.1f",
-			a.compactSidebarOpen, a.agent.sidebarListScroll.Y, a.agent.sidebarListScroll.MaxY)
+		t.Logf("[01] After 3 diagonal vertical swipes in 28-session list: onSessionList=%v listScrollY=%.1f maxY=%.1f",
+			a.phoneOnSessionList, a.agent.sidebarListScroll.Y, a.agent.sidebarListScroll.MaxY)
 
-		// 4b. Tap "Kong" brand header to smoothly scroll 28-session sidebar back to top!
+		// 4b. Tap "Kong" brand header to smoothly scroll 28-session list back to top!
 		rec.tapAccess("Kong", 18)
 		t.Logf("[01] After tapping Kong brand header to scroll-to-top: listScrollY=%.1f", a.agent.sidebarListScroll.Y)
 
-		// 5. Deliberate horizontal swipe left inside sidebar (x=240 -> x=30) closes drawer cleanly.
-		if a.compactSidebarOpen {
-			rec.drag(240, 420, 30, 422, 12, 12)
+		// 5. Tap session card to push back into Thread cleanly.
+		if a.phoneOnSessionList {
+			rec.tapAccess("Adaptive Layout Thread", 18)
 		}
-		t.Logf("[01] After swipe-left close: sidebarOpen=%v", a.compactSidebarOpen)
+		t.Logf("[01] After tapping session card to return to Thread: onSessionList=%v", a.phoneOnSessionList)
 
 		// 6. Tap Jump-to-Latest to glide back to bottom of long chat.
 		rec.tapAccess(a.msg().AgentJumpToLatest(), 18)

@@ -28,7 +28,7 @@ func kubaiIcon(name string) *ui.Bitmap {
 		"creation": "hammer", "labs": "sliders", "logs": "sidebar", "advanced": "sliders",
 		"developer": "hammer", "back": "arrow-left", "forward": "arrow-right",
 		"computer": "monitor", "devices": "monitor", "new": "circle-plus",
-		"working": "clock", "blocked": "hourglass", "error": "triangle-alert", "done": "circle-check", "close": "circle-x", "configuration": "sliders", "sound": "speaker",
+		"working": "clock", "scheduled_tasks": "clock", "blocked": "hourglass", "error": "triangle-alert", "done": "circle-check", "close": "circle-x", "configuration": "sliders", "sound": "speaker",
 	}
 	if canonical, ok := aliases[name]; ok {
 		name = canonical

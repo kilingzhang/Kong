@@ -37,7 +37,8 @@ func TestThreadDetailsSideChatListSwitchesAndReopensWithDrafts(t *testing.T) {
 	a.agent.ensureSessionView(parent.ID).items = []*agentRenderItem{{Kind: "user", Text: "Start here"}}
 	a.prefs.Interface.ThreadDetailsOpen = true
 
-	tt := testpreview.NewTester(t, a.view, 1440, 790)
+	// Wide enough that chat pane stays >= 980px (inline ThreadDetails) even with Right Panel open.
+	tt := testpreview.NewTester(t, a.view, 1920, 790)
 	tt.Frame()
 
 	activeSideChat := func(t *testing.T) (*UIBlock, *rightPanelSurface, *agentPaneView) {

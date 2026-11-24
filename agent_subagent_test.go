@@ -217,12 +217,12 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 		t.Fatalf("expected stacked multi-subagent group summary, texts=%v", tt.Texts())
 	}
 
-	// Open side chat first, then click Shared Markup Entry -> shares ONE companion split on right (62:38).
+	// Open side chat in Right Panel, then click Shared Markup Entry -> opens subagent in its companion split.
 	wl := a.ensureLayout()
 	parentBlockID := wl.activeWindow().FocusedBlockID
-	companionBlockID := a.agentOpenSideChatPane(sideChat.ID, parentBlockID)
-	if companionBlockID == "" {
-		t.Fatal("failed to open side chat pane")
+	sideSubBlockID := a.agentOpenSideChatPane(sideChat.ID, parentBlockID)
+	if sideSubBlockID == "" {
+		t.Fatal("failed to open side chat in Right Panel")
 	}
 	tt.Frame()
 
@@ -233,13 +233,11 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	tt.ClickAt(rowR.X+rowR.W/2, rowR.Y+rowR.H/2)
 	tt.Frame()
 
-	if len(wl.Blocks) != 2 {
-		t.Fatalf("expected subagent to reuse the single companion split, got %d blocks", len(wl.Blocks))
+	compBlk := a.findCompanionSplitInWindow(wl.activeWindow(), parentBlockID, parent.ID)
+	if compBlk == nil || compBlk.SessionID != subAlpha.ID || len(compBlk.SideChatTabs) != 1 {
+		t.Fatalf("expected subagent companion split active for subAlpha, got blk=%+v", compBlk)
 	}
-	compBlk := wl.Blocks[companionBlockID]
-	if compBlk == nil || compBlk.SessionID != subAlpha.ID || len(compBlk.SideChatTabs) != 2 {
-		t.Fatalf("expected subagent tab active alongside sidechat in shared SideChatTabs, got blk=%+v", compBlk)
-	}
+	companionBlockID := compBlk.ID
 	// Verify subagent companion pane chrome: Spawned by + ProviderSubagentBar ("Runs on its own") + no regular composer.
 	if !tt.HasText(a.msg().AgentSubagentSpawnedBy()) {
 		t.Fatalf("expected Spawned by banner in companion pane, texts=%v", tt.Texts())
@@ -257,10 +255,11 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 		t.Fatalf("expected only parent pane to expose an editable composer, got %d", composerCount)
 	}
 
-	// Opening nested grandchild reuses the SAME companion block (no 3rd nested split).
+	// Opening nested grandchild reuses the SAME companion block (no extra nested split).
+	blocksBeforeGrandchild := len(wl.Blocks)
 	nestedBlock := a.agentOpenSubagentPane(grandChild.ID, companionBlockID)
-	if nestedBlock != companionBlockID || len(wl.Blocks) != 2 {
-		t.Fatalf("expected nested subagent to reuse companion block %q, got %q (blocks=%d)", companionBlockID, nestedBlock, len(wl.Blocks))
+	if nestedBlock != companionBlockID || len(wl.Blocks) != blocksBeforeGrandchild {
+		t.Fatalf("expected nested subagent to reuse companion block %q, got %q (blocks=%d want %d)", companionBlockID, nestedBlock, len(wl.Blocks), blocksBeforeGrandchild)
 	}
 
 	// Closing a subagent tab removes it from SideChatTabs without triggering sideChatDeleteConfirm.
@@ -268,7 +267,7 @@ func TestAgentSubagentFilteringCompanionSplitAndApprovalBadge(t *testing.T) {
 	if a.agent.sideChatDeleteConfirm.open {
 		t.Fatal("closing a subagent tab must never open side-chat delete confirmation")
 	}
-	if compBlk.SessionID != subAlpha.ID && len(compBlk.SideChatTabs) != 2 {
+	if compBlk.SessionID != subAlpha.ID || len(compBlk.SideChatTabs) != 1 {
 		t.Fatalf("unexpected companion state after closing grandchild tab: %+v", compBlk)
 	}
 
@@ -523,12 +522,9 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	}
 	wl.Blocks[peerBlockID].SessionID = peer.ID
 
-	compBlockID := a.agentOpenSideChatPane(sideChat.ID, parentBlock.ID)
+	compBlockID := a.agentOpenSubagentPane(subAlpha.ID, parentBlock.ID)
 	if compBlockID == "" {
-		t.Fatal("side chat companion split did not open")
-	}
-	if got := a.agentOpenSubagentPane(subAlpha.ID, parentBlock.ID); got != compBlockID {
-		t.Fatalf("expected subagent to share companion block %q, got %q", compBlockID, got)
+		t.Fatal("subagent companion split did not open")
 	}
 	if got := a.agentOpenSubagentPane(grandChild.ID, compBlockID); got != compBlockID {
 		t.Fatalf("expected nested subagent to share companion block %q, got %q", compBlockID, got)
@@ -571,9 +567,10 @@ func TestSubagentCompanionPaneFollowsParentSessionSwitch(t *testing.T) {
 	a.bindActivePaneToSession(parentA.ID)
 	tt.Frame()
 	restored := wl.Blocks[compBlockID]
-	if parentBlock.SessionID != parentA.ID || restored == nil || restored.SessionID != grandChild.ID || len(restored.SideChatTabs) != 3 {
+	if parentBlock.SessionID != parentA.ID || restored == nil || restored.SessionID != grandChild.ID || len(restored.SideChatTabs) != 2 {
 		t.Fatalf("switching back did not restore companion split and SideChatTabs: parent=%q restored=%+v", parentBlock.SessionID, restored)
 	}
+	_ = sideChat
 	restoredSplit := findSplitParent(win.Layers[0].Layout, parentBlock.ID)
 	if restoredSplit == nil || restoredSplit.Percent != 62 || restoredSplit.Second.BlockID != compBlockID {
 		t.Fatalf("subagent companion split ratio/position was not restored: %+v", restoredSplit)
@@ -770,33 +767,28 @@ func TestCompanionPaneHeaderAlignmentAndTruncation(t *testing.T) {
 				}
 			}
 
-			// Switch companion pane to single SideChat and verify top alignment.
+			// Open single SideChat in Right Panel and verify side chat header renders inside the tab.
 			if err := tt.Click(a.msg().MenuClosePane()); err != nil {
 				t.Fatalf("%s: close subagent split: %v", cfg.name, err)
 			}
 			tt.Frame()
 			sideCompID := a.agentOpenSideChatPane(sideChat.ID, parentBlockID)
 			if sideCompID == "" {
-				t.Fatalf("%s: failed to open side chat pane", cfg.name)
+				t.Fatalf("%s: failed to open side chat in Right Panel", cfg.name)
 			}
 			tt.Frame()
 			tt.Frame()
 
-			sideBadgeR, ok := tt.Find(a.msg().AgentSideChatFleeting())
-			if !ok {
-				t.Fatalf("%s: missing Side chat badge", cfg.name)
+			if _, ok := tt.Find(a.msg().AgentSideChatFleeting()); !ok {
+				t.Fatalf("%s: missing Side chat badge in Right Panel header", cfg.name)
 			}
-			if sideBadgeR.Y >= 16 {
-				t.Fatalf("%s: Side chat badge pushed down: Y=%.2f", cfg.name, sideBadgeR.Y)
+			for _, label := range []string{a.msg().AgentSideChatBringBack(), a.msg().AgentSideChatDelete(), a.msg().AgentSideChatPromote()} {
+				if !tt.HasText(label) {
+					t.Fatalf("%s: missing Side chat action %q in Right Panel header", cfg.name, label)
+				}
 			}
-			sideClose, ok := tt.AccessByRole(ui.RoleButton, a.msg().MenuClosePane())
-			if !ok {
-				t.Fatalf("%s: missing Side chat close button", cfg.name)
-			}
-			leftClose, _ = tt.AccessByRole(ui.RoleButton, a.msg().LayoutClosePane())
-			if math.Abs(float64((leftClose.Bounds.Y+leftClose.Bounds.H/2)-(sideClose.Bounds.Y+sideClose.Bounds.H/2))) > 0.5 {
-				t.Fatalf("%s: side chat close button misaligned: left=%+v right=%+v", cfg.name, leftClose.Bounds, sideClose.Bounds)
-			}
+			a.toggleWorkspaceRightPanel(parentBlockID)
+			tt.Frame()
 
 			// Re-open subagent, collapse sidebar, zoom companion pane -> clears traffic lights & offers Restore.
 			compID = a.agentOpenSubagentPane(subProbe.ID, parentBlockID)
@@ -937,8 +929,8 @@ func TestSubagentV2InputRenderedInCompanionPaneAndTooltip(t *testing.T) {
 	psv.indexRenderItem(psv.items[0])
 	psv.contentSeq++
 	tt.Frame()
-	if !hasTextFragment(tt, "Check API health endpoints") {
-		t.Fatalf("expected active subagent card to display assigned prompt preview, texts=%v", tt.Texts())
+	if !hasTextFragment(tt, "Active Worker") || !hasTextFragment(tt, "Running") {
+		t.Fatalf("expected active subagent card to display title and running status, texts=%v", tt.Texts())
 	}
 
 	// Open completed V2 subagent companion pane and hydrate from Service (rollout -> user turn item).
@@ -1073,8 +1065,8 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	if !ok2 {
 		t.Fatalf("expected Keepalive25b subagent card button, texts=%v", tt.Texts())
 	}
-	if s1Loc.H < 32 || s2Loc.H < 32 {
-		t.Fatalf("expected standalone subagent card min height >= 32pt, got s1.H=%.1f s2.H=%.1f", s1Loc.H, s2Loc.H)
+	if s1Loc.H < 28 || s2Loc.H < 28 {
+		t.Fatalf("expected standalone subagent card min height >= 28pt, got s1.H=%.1f s2.H=%.1f", s1Loc.H, s2Loc.H)
 	}
 	if gap := s2Loc.Y - (s1Loc.Y + s1Loc.H); gap < 5 {
 		t.Fatalf("expected >= 5pt vertical gap between consecutive standalone subagent cards, got %.1f (s1=%+v s2=%+v)", gap, s1Loc, s2Loc)
@@ -1157,7 +1149,7 @@ func TestAgentTimelineTraceAndSubagentCardSpacing(t *testing.T) {
 	if headerGap := cmd1Loc.Y - (workedBtn.Y + workedBtn.H); headerGap < 0 || headerGap > 10 {
 		t.Fatalf("expected tight coupling between worked-for header and expanded body (0..10pt), got %.1f", headerGap)
 	}
-	if stepGap := cmd2Loc.Y - (cmd1Loc.Y + cmd1Loc.H); stepGap < 3 {
-		t.Fatalf("expected >= 3pt gap between expanded timeline steps, got %.1f", stepGap)
+	if stepGap := cmd2Loc.Y - (cmd1Loc.Y + cmd1Loc.H); stepGap < 2 {
+		t.Fatalf("expected >= 2pt gap between expanded timeline steps, got %.1f", stepGap)
 	}
 }

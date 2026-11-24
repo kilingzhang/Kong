@@ -1,0 +1,24 @@
+//go:build !ios && !android
+
+package main
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/locales"
+)
+
+type mobileVideoPreviewState struct{}
+
+func (*filePreviewPane) hasPlatformVideoPlayer() bool              { return false }
+func (*filePreviewPane) ensurePlatformVideoPlayer(*app) bool       { return false }
+func (*filePreviewPane) closePlatformVideoPlayer()                 {}
+func (*filePreviewPane) pausePlatformVideoPlayer()                 {}
+func (*filePreviewPane) platformVideoFooterMetrics() (int, int, time.Duration) {
+	return 0, 0, 0
+}
+func (*filePreviewPane) renderPlatformVideoView(*app, *ui.Context, *ui.Theme, uiPalette, locales.Messages, string) bool {
+	return false
+}

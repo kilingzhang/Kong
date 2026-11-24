@@ -21,6 +21,7 @@ import (
 	"kong/internal/applecloud"
 	"kong/internal/kongd"
 	"kong/internal/kongd/relay"
+	"kong/internal/remoteview"
 )
 
 type fakeCloudMeshBackend struct {
@@ -959,24 +960,24 @@ func TestAppleCloudP2PDoesNotImplicitlyUseRelay(t *testing.T) {
 	}
 }
 
-type testCloudHostCapBackend struct{}
+type testCloudRemoteHostBackend struct{}
 
-func (testCloudHostCapBackend) Info(context.Context) (kongd.HostCapInfo, error) {
-	return kongd.HostCapInfo{
+func (testCloudRemoteHostBackend) Info(context.Context) (kongd.RemoteHostInfo, error) {
+	return kongd.RemoteHostInfo{
 		Platform: "darwin", BundleID: kongd.ServerBundleID, BundlePath: "/Applications/Kong Server.app",
 		TeamID: "SD58V5WA54", CDHash: "abc", ProcessID: 424242,
 	}, nil
 }
-func (testCloudHostCapBackend) Displays(context.Context) ([]kongd.HostCapDisplay, error) {
-	return []kongd.HostCapDisplay{{ID: 1, Width: 1280, Height: 720, IsMain: true}}, nil
+func (testCloudRemoteHostBackend) Displays(context.Context) ([]kongd.RemoteHostDisplay, error) {
+	return []kongd.RemoteHostDisplay{{ID: 1, Width: 1280, Height: 720, IsMain: true}}, nil
 }
-func (testCloudHostCapBackend) Windows(context.Context) ([]kongd.HostCapWindow, error) {
+func (testCloudRemoteHostBackend) Windows(context.Context) ([]kongd.RemoteHostWindow, error) {
 	return nil, nil
 }
-func (testCloudHostCapBackend) Capture(ctx context.Context, _ string, _ kongd.HostCapCaptureOptions) iter.Seq2[kongd.HostCapFrame, error] {
-	return func(yield func(kongd.HostCapFrame, error) bool) {
-		if !yield(kongd.HostCapFrame{
-			Data: []byte{0xff, 0xd8, 0xff, 0xd9}, Codec: kongd.HostCapCodecJPEG,
+func (testCloudRemoteHostBackend) Capture(ctx context.Context, _ string, _ kongd.RemoteHostCaptureOptions) iter.Seq2[kongd.RemoteHostFrame, error] {
+	return func(yield func(kongd.RemoteHostFrame, error) bool) {
+		if !yield(kongd.RemoteHostFrame{
+			Data: []byte{0xff, 0xd8, 0xff, 0xd9}, Codec: kongd.RemoteHostCodecJPEG,
 			Keyframe: true, Width: 1280, Height: 720,
 		}, nil) {
 			return
@@ -984,32 +985,32 @@ func (testCloudHostCapBackend) Capture(ctx context.Context, _ string, _ kongd.Ho
 		<-ctx.Done()
 	}
 }
-func (testCloudHostCapBackend) RequestKeyframe(context.Context, string) error { return nil }
-func (testCloudHostCapBackend) SendInput(context.Context, []kongd.HostCapInputEvent) error {
+func (testCloudRemoteHostBackend) RequestKeyframe(context.Context, string) error { return nil }
+func (testCloudRemoteHostBackend) SendInput(context.Context, []kongd.RemoteHostInputEvent) error {
 	return nil
 }
-func (testCloudHostCapBackend) Close() error { return nil }
+func (testCloudRemoteHostBackend) Close() error { return nil }
 
-type testCloudHostCapPermissions struct{}
+type testCloudRemoteHostPermissions struct{}
 
-func (testCloudHostCapPermissions) Check(kongd.HostCapPermission) (kongd.HostCapPermissionState, error) {
-	return kongd.HostCapPermissionGranted, nil
+func (testCloudRemoteHostPermissions) Check(kongd.RemoteHostPermission) (kongd.RemoteHostPermissionState, error) {
+	return kongd.RemoteHostPermissionGranted, nil
 }
-func (testCloudHostCapPermissions) Request(context.Context, kongd.HostCapPermission) (kongd.HostCapPermissionState, error) {
-	return kongd.HostCapPermissionGranted, nil
+func (testCloudRemoteHostPermissions) Request(context.Context, kongd.RemoteHostPermission) (kongd.RemoteHostPermissionState, error) {
+	return kongd.RemoteHostPermissionGranted, nil
 }
-func (testCloudHostCapPermissions) Guide(context.Context, kongd.HostCapPermission) (kongd.HostCapPermissionState, error) {
-	return kongd.HostCapPermissionGranted, nil
+func (testCloudRemoteHostPermissions) Guide(context.Context, kongd.RemoteHostPermission) (kongd.RemoteHostPermissionState, error) {
+	return kongd.RemoteHostPermissionGranted, nil
 }
-func (testCloudHostCapPermissions) OpenSettings(kongd.HostCapPermission) error { return nil }
+func (testCloudRemoteHostPermissions) OpenSettings(kongd.RemoteHostPermission) error { return nil }
 
-type testCloudHostCapIndicator struct{}
+type testCloudRemoteHostIndicator struct{}
 
-func (testCloudHostCapIndicator) Show(context.Context, kongd.HostCapIndicatorSummary) error {
+func (testCloudRemoteHostIndicator) Show(context.Context, kongd.RemoteHostIndicatorSummary) error {
 	return nil
 }
-func (testCloudHostCapIndicator) Update(kongd.HostCapIndicatorSummary) {}
-func (testCloudHostCapIndicator) Hide()                                {}
+func (testCloudRemoteHostIndicator) Update(kongd.RemoteHostIndicatorSummary) {}
+func (testCloudRemoteHostIndicator) Hide()                                {}
 
 func shortTempDir(t *testing.T, prefix string) string {
 	t.Helper()
@@ -1033,18 +1034,18 @@ func TestAppleCloudMeshCredentialRequiresSeparateDesktopPairing(t *testing.T) {
 				AccountScope: "test-account",
 			}, nil
 		},
-		HostCapEnv: &kongd.HostCapEnvironment{
+		RemoteHostEnv: &kongd.RemoteHostEnvironment{
 			ScreenLocked: func() bool { return false },
 			SecureInput:  func() bool { return false },
-			Backend:      testCloudHostCapBackend{},
-			Permissions:  testCloudHostCapPermissions{},
-			Indicator:    testCloudHostCapIndicator{},
+			Backend:      testCloudRemoteHostBackend{},
+			Permissions:  testCloudRemoteHostPermissions{},
+			Indicator:    testCloudRemoteHostIndicator{},
 		},
 	}, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatalf("NewServer B: %v", err)
 	}
-	srvB.SetHostCapIndicatorReady(true)
+	srvB.SetRemoteHostIndicatorReady(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	doneB := make(chan error, 1)
 	go func() { doneB <- srvB.Run(ctx) }()
@@ -1097,9 +1098,9 @@ func TestAppleCloudMeshCredentialRequiresSeparateDesktopPairing(t *testing.T) {
 
 	pairedB, err := cliB.ListPairedClients(ctx)
 	if err != nil || len(pairedB) != 1 ||
-		pairedB[0].Purpose != kongd.HostCapPurposeGeneral ||
-		pairedB[0].DesktopDeviceID != "" || pairedB[0].HostScreenView || pairedB[0].HostDesktopControl {
-		t.Fatalf("expected a connectivity-only iCloud mesh credential, got err=%v list=%+v", err, pairedB)
+		pairedB[0].Purpose != kongd.PairingPurposeGeneral ||
+		pairedB[0].DesktopDeviceID != "" || !pairedB[0].HostScreenView || !pairedB[0].HostDesktopControl {
+		t.Fatalf("expected same-account iCloud mesh credential with default RemoteView allowed, got err=%v list=%+v", err, pairedB)
 	}
 
 	// The base mesh credential starts with screen viewing and desktop control
@@ -1107,6 +1108,9 @@ func TestAppleCloudMeshCredentialRequiresSeparateDesktopPairing(t *testing.T) {
 	dirA := shortTempDir(t, "kic-a-")
 	appA := newApp()
 	appA.server.cfg = kongd.Config{StateDir: dirA}
+	appA.remoteDesktopState().newSvc = func() (remoteview.Service, error) {
+		return &fakeRemoteViewService{}, nil
+	}
 	defer appA.closeRemoteDesktop(true)
 	defer appA.shutdownRemoteHub()
 
@@ -1120,17 +1124,24 @@ func TestAppleCloudMeshCredentialRequiresSeparateDesktopPairing(t *testing.T) {
 		Token:          meshToken,
 		Source:         "icloud",
 	}
+	// Decision #3: same-account iCloud Mesh credentials default-allow RemoteView
+	// screen view & desktop control, while remaining individually toggleable.
 	appA.openRemoteDesktopHost(recICloud)
 
 	waitDesktop := time.Now().Add(4 * time.Second)
 	for time.Now().Before(waitDesktop) {
-		if appA.remoteDesktopState().phase == remoteDesktopRemoteDisabled {
-			return
+		ph := appA.remoteDesktopState().phase
+		if ph == remoteDesktopStreaming || ph == remoteDesktopConnecting {
+			if ph == remoteDesktopStreaming {
+				return
+			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("expected base mesh credential to start with desktop access disabled, got phase=%v detail=%q",
-		appA.remoteDesktopState().phase, appA.remoteDesktopState().detail)
+	if appA.remoteDesktopState().phase == remoteDesktopRemoteDisabled {
+		t.Fatalf("expected same-account iCloud mesh credential to default-allow RemoteView, got remoteDesktopRemoteDisabled detail=%q",
+			appA.remoteDesktopState().detail)
+	}
 }
 
 type fakeDeviceRelaySecrets struct {
@@ -1240,7 +1251,7 @@ func TestAppleCloudSyncLeavesDeviceNetworkSettingsUntouched(t *testing.T) {
 	defer cancel()
 	a.syncAppleCloudOnce(ctx)
 
-	if got := a.server.status.Settings; got != local {
+	if got := a.server.status.Settings; !got.Equal(local) {
 		t.Fatalf("iCloud sync mutated device settings: got %+v want %+v", got, local)
 	}
 	if got := a.effectiveRelayURL(); got != a.prefs.Network.RelayURL {
@@ -1634,4 +1645,381 @@ func TestPendingCloudCredentialBackoffCoversLongCellularDelay(t *testing.T) {
 	if total > 30*time.Minute {
 		t.Fatalf("expected bounded pending credential retry window <= 30m, got %s", total)
 	}
+}
+
+func TestFastResumeTimeoutForEndpointGivesP2PAndRemoteBudget(t *testing.T) {
+	p2pEP := "p2p://" + strings.Repeat("a", 64)
+	if got := fastResumeTimeoutForEndpoint(p2pEP); got < 15*time.Second {
+		t.Fatalf("fastResumeTimeoutForEndpoint(p2p) = %v, want >= 15s", got)
+	}
+	if got := fastResumeTimeoutForEndpoint("relay://hostid:abc"); got < 12*time.Second {
+		t.Fatalf("fastResumeTimeoutForEndpoint(relay) = %v, want >= 12s", got)
+	}
+	if got := fastResumeTimeoutForEndpoint("https://mac.tailnet.ts.net"); got < 12*time.Second {
+		t.Fatalf("fastResumeTimeoutForEndpoint(tailscale) = %v, want >= 12s", got)
+	}
+	if got := fastResumeTimeoutForEndpoint("https://192.168.1.10:8421"); got != 5*time.Second {
+		t.Fatalf("fastResumeTimeoutForEndpoint(lan) = %v, want 5s", got)
+	}
+}
+
+type countingCloudMeshBackend struct {
+	fakeCloudMeshBackend
+	mu           sync.Mutex
+	requestCalls int
+	fetchCalls   int
+	onFetch      func()
+}
+
+func (c *countingCloudMeshBackend) FetchPeerHosts(
+	ctx context.Context,
+	hostID string,
+	requestedPeerIDs []string,
+) ([]applecloud.CloudPeerHost, error) {
+	c.mu.Lock()
+	c.fetchCalls++
+	cb := c.onFetch
+	c.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+	return c.fakeCloudMeshBackend.FetchPeerHosts(ctx, hostID, requestedPeerIDs)
+}
+
+func (c *countingCloudMeshBackend) RequestPeerCredential(
+	ctx context.Context,
+	hostID string,
+	targetHostID string,
+	targetTLSFingerprint string,
+	requesterLabel string,
+) error {
+	c.mu.Lock()
+	c.requestCalls++
+	c.mu.Unlock()
+	return c.fakeCloudMeshBackend.RequestPeerCredential(ctx, hostID, targetHostID, targetTLSFingerprint, requesterLabel)
+}
+
+type ctxCheckingRemoteHostStore struct {
+	recordingRemoteHostStore
+	mu             sync.Mutex
+	listCalls      int
+	expiredCtxSeen int
+}
+
+func (s *ctxCheckingRemoteHostStore) ListHosts(ctx context.Context) (kongd.HostsListOutput, error) {
+	s.mu.Lock()
+	s.listCalls++
+	if ctx.Err() != nil {
+		s.expiredCtxSeen++
+	}
+	s.mu.Unlock()
+	if ctx.Err() != nil {
+		return kongd.HostsListOutput{}, ctx.Err()
+	}
+	return s.recordingRemoteHostStore.ListHosts(ctx)
+}
+
+func (s *ctxCheckingRemoteHostStore) ApplyRegistryHost(ctx context.Context, incoming kongd.HostRecord, supportsRelay bool) (kongd.HostsPutOutput, error) {
+	s.mu.Lock()
+	if ctx.Err() != nil {
+		s.expiredCtxSeen++
+	}
+	s.mu.Unlock()
+	if ctx.Err() != nil {
+		return kongd.HostsPutOutput{}, ctx.Err()
+	}
+	// Mirror real kongd.ApplyRegistryHost: public card updates never wipe an existing token.
+	for _, existing := range s.hosts {
+		if existing.RegistryManaged && existing.HostID == incoming.HostID {
+			if strings.TrimSpace(incoming.Token) == "" {
+				incoming.Token = existing.Token
+				incoming.RelayURL = existing.RelayURL
+				incoming.RegistryCredentialVersion = existing.RegistryCredentialVersion
+				incoming.RegistryCredentialIssuedAtUnix = existing.RegistryCredentialIssuedAtUnix
+			}
+			break
+		}
+	}
+	return s.recordingRemoteHostStore.ApplyRegistryHost(ctx, incoming, supportsRelay)
+}
+
+func TestAppleCloudSyncSkipsRedundantCredentialRequestsAndIsolatesLocalStoreCtx(t *testing.T) {
+	fp1 := "sha256:" + strings.Repeat("1", 64)
+	fp2 := "sha256:" + strings.Repeat("2", 64)
+	tok1 := strings.Repeat("a", 64)
+	tok2 := strings.Repeat("b", 64)
+
+	backend := &countingCloudMeshBackend{
+		fakeCloudMeshBackend: fakeCloudMeshBackend{
+			status: applecloud.AccountStatus{State: "available", AccountScope: "acct-1", ContainerID: "iCloud.app.kong"},
+			peers: []applecloud.CloudPeerHost{
+				{
+					Card: applecloud.CloudHostCard{
+						SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+						HostID:             "host-1",
+						Label:              "Mac 1",
+						Endpoints:          []string{"p2p://" + strings.Repeat("c", 64)},
+						TLSFingerprint:     fp1,
+						LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+					},
+					Token: tok1,
+				},
+				{
+					Card: applecloud.CloudHostCard{
+						SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+						HostID:             "host-2",
+						Label:              "Mac 2",
+						Endpoints:          []string{"p2p://" + strings.Repeat("d", 64)},
+						TLSFingerprint:     fp2,
+						LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+					},
+					Token: tok2,
+				},
+			},
+		},
+	}
+
+	store := &ctxCheckingRemoteHostStore{
+		recordingRemoteHostStore: recordingRemoteHostStore{
+			hosts: []kongd.HostRecord{
+				{ID: "h1", HostID: "host-1", Label: "Mac 1", TLSFingerprint: fp1, Token: tok1, Source: "icloud", RegistryManaged: true, RegistryAccount: "acct-1"},
+				{ID: "h2", HostID: "host-2", Label: "Mac 2", TLSFingerprint: fp2, Token: tok2, Source: "icloud", RegistryManaged: true, RegistryAccount: "acct-1"},
+			},
+		},
+	}
+
+	a := newApp()
+	a.cloudMesh.backend = backend
+	a.cloudMesh.meshIdentity = "self-mesh-id"
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+
+	// 1. First sync requests credentials once for each imported host and fetches grants.
+	a.syncAppleCloudOnceWithStore(context.Background(), store)
+	if backend.requestCalls != 2 {
+		t.Fatalf("first sync RequestPeerCredential calls = %d, want 2", backend.requestCalls)
+	}
+
+	// 2. Second sync for already-tokenized hosts with unchanged fingerprints MUST NOT
+	// spam RequestPeerCredential again, while still refreshing grants via FetchPeerHosts.
+	beforeFetches := backend.fetchCalls
+	a.syncAppleCloudOnceWithStore(context.Background(), store)
+	if backend.requestCalls != 2 {
+		t.Fatalf("second sync spammed RequestPeerCredential: got %d total calls, want 2", backend.requestCalls)
+	}
+	if backend.fetchCalls <= beforeFetches {
+		t.Fatalf("second sync did not fetch peer hosts: before=%d after=%d", beforeFetches, backend.fetchCalls)
+	}
+
+	// 3. Even if the outer CloudKit context expires right after FetchPeerHosts returns,
+	// local store persistence MUST NOT receive an already-expired context.
+	cloudCtx, cancelCloud := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelCloud()
+	backend.mu.Lock()
+	backend.onFetch = func() {
+		time.Sleep(35 * time.Millisecond)
+	}
+	backend.mu.Unlock()
+	a.syncAppleCloudOnceWithStore(cloudCtx, store)
+
+	store.mu.Lock()
+	expired := store.expiredCtxSeen
+	store.mu.Unlock()
+	if expired != 0 {
+		t.Fatalf("local store ListHosts received expired CloudKit context %d times", expired)
+	}
+}
+
+type countingStatusCloudBackend struct {
+	fakeCloudMeshBackend
+	mu          sync.Mutex
+	statusCalls int
+	statusErr   error
+	statusHit   chan struct{}
+}
+
+func (c *countingStatusCloudBackend) Status(ctx context.Context) (applecloud.AccountStatus, error) {
+	c.mu.Lock()
+	c.statusCalls++
+	err := c.statusErr
+	hit := c.statusHit
+	c.mu.Unlock()
+	if hit != nil {
+		select {
+		case hit <- struct{}{}:
+		default:
+		}
+	}
+	if err != nil {
+		return applecloud.AccountStatus{}, err
+	}
+	return c.fakeCloudMeshBackend.Status(ctx)
+}
+
+func (c *countingStatusCloudBackend) calls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.statusCalls
+}
+
+func TestAcceptServerStatusDirtyChecksCloudMeshSync(t *testing.T) {
+	backend := &countingStatusCloudBackend{
+		fakeCloudMeshBackend: fakeCloudMeshBackend{
+			status: applecloud.AccountStatus{State: "not_provisioned", ContainerID: "iCloud.app.kong"},
+		},
+		statusHit: make(chan struct{}, 16),
+	}
+	a := newApp()
+	a.cloudMesh.backend = backend
+	a.cloudMesh.started = true
+	a.server.connected = true
+
+	waitSyncIdle := func() {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			a.cloudMesh.mu.Lock()
+			busy := a.cloudMesh.syncing || a.cloudMesh.syncQueued
+			a.cloudMesh.mu.Unlock()
+			if !busy {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("cloud mesh sync did not settle")
+	}
+
+	base := kongd.ServerStatus{
+		HostID:    "host-1",
+		HostLabel: "MacBook",
+		Network: kongd.NetworkStatus{
+			State:          "running",
+			TLSFingerprint: "sha256:abc",
+			LANAddresses:   []string{"https://192.168.1.10:8421"},
+			IrohEndpointID: "ep-1",
+		},
+	}
+
+	// First observation triggers one CloudKit sync.
+	a.acceptServerStatus(base)
+	select {
+	case <-backend.statusHit:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first acceptServerStatus did not trigger cloud mesh sync")
+	}
+	waitSyncIdle()
+	if got := backend.calls(); got != 1 {
+		t.Fatalf("after first acceptServerStatus: calls=%d, want 1", got)
+	}
+
+	// Unrelated server_status updates (e.g. client_joined / client_left / periodic refresh)
+	// with identical host/network coordinates MUST NOT re-trigger CloudKit sync.
+	sameCoords := base
+	sameCoords.Clients = []kongd.ClientInfo{{ID: "cli-2", Label: "Phone"}}
+	a.acceptServerStatus(sameCoords)
+	a.acceptServerStatus(sameCoords)
+	time.Sleep(50 * time.Millisecond)
+	waitSyncIdle()
+	if got := backend.calls(); got != 1 {
+		t.Fatalf("unchanged host/network coords re-triggered cloud mesh sync: calls=%d, want 1", got)
+	}
+
+	// Changing a network coordinate MUST trigger a sync.
+	changedCoords := sameCoords
+	changedCoords.Network.LANAddresses = []string{"https://192.168.1.25:8421"}
+	a.acceptServerStatus(changedCoords)
+	select {
+	case <-backend.statusHit:
+	case <-time.After(2 * time.Second):
+		t.Fatal("changed network coords did not trigger cloud mesh sync")
+	}
+	waitSyncIdle()
+	if got := backend.calls(); got != 2 {
+		t.Fatalf("after changed network coords: calls=%d, want 2", got)
+	}
+}
+
+func TestCloudSyncErrorBackoffProgression(t *testing.T) {
+	want := []time.Duration{
+		2 * time.Second,
+		5 * time.Second,
+		10 * time.Second,
+		20 * time.Second,
+		30 * time.Second,
+		30 * time.Second,
+	}
+	for i, w := range want {
+		if got := cloudSyncErrorBackoff(i + 1); got != w {
+			t.Fatalf("cloudSyncErrorBackoff(%d) = %v, want %v", i+1, got, w)
+		}
+	}
+
+	var mu sync.Mutex
+	var recorded []int
+	backend := &countingStatusCloudBackend{
+		statusErr: errors.New("cloudkit timeout"),
+	}
+	a := newApp()
+	a.cloudMesh.backend = backend
+	a.cloudMesh.errorBackoff = func(consecutive int) time.Duration {
+		mu.Lock()
+		recorded = append(recorded, consecutive)
+		mu.Unlock()
+		return 0
+	}
+
+	// Queue a second sync while the first fails so consecutiveErrs increments twice.
+	a.cloudMesh.mu.Lock()
+	a.cloudMesh.syncQueued = true
+	a.cloudMesh.mu.Unlock()
+	a.triggerCloudMeshSync()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		a.cloudMesh.mu.Lock()
+		busy := a.cloudMesh.syncing
+		errs := a.cloudMesh.consecutiveErrs
+		a.cloudMesh.mu.Unlock()
+		if !busy && errs >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Trigger a second failure and then a success to verify reset.
+	a.triggerCloudMeshSync()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		a.cloudMesh.mu.Lock()
+		busy := a.cloudMesh.syncing
+		a.cloudMesh.mu.Unlock()
+		if !busy {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	gotRecorded := slices.Clone(recorded)
+	mu.Unlock()
+	if len(gotRecorded) < 2 || gotRecorded[0] != 1 || gotRecorded[1] != 2 {
+		t.Fatalf("expected consecutive error counts [1, 2, ...], got %v", gotRecorded)
+	}
+
+	// Recover and confirm consecutiveErrs resets to 0.
+	backend.mu.Lock()
+	backend.statusErr = nil
+	backend.status = applecloud.AccountStatus{State: "not_provisioned", ContainerID: "iCloud.app.kong"}
+	backend.mu.Unlock()
+	a.triggerCloudMeshSync()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		a.cloudMesh.mu.Lock()
+		busy := a.cloudMesh.syncing
+		errs := a.cloudMesh.consecutiveErrs
+		a.cloudMesh.mu.Unlock()
+		if !busy && errs == 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("consecutiveErrs did not reset to 0 after successful sync")
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/internal/testpreview"
 )
 
@@ -415,14 +416,16 @@ func TestAgentComposerShiftEnterSendStopAndEscInterrupt(t *testing.T) {
 	if !tt.HasText("Interrupted") {
 		t.Fatal("expected Interrupted badge after Escape interrupt")
 	}
-	if !tt.HasText("Continue") || tt.HasText("Send") {
+	_, hasSendBtn := tt.AccessByRole(ui.RoleButton, "Send")
+	if !tt.HasText("Continue") || hasSendBtn {
 		t.Fatalf("expected Continue button (not Send) on empty composer after interrupt, texts=%v", tt.Texts())
 	}
 	rIn, _ = tt.Find(a.msg().AgentComposerPlaceholder())
 	tt.ClickAt(rIn.X+20, rIn.Y+rIn.H/2)
 	tt.Type("follow up")
 	tt.Frame()
-	if !tt.HasText("Send") || tt.HasText("Continue") {
+	_, hasSendBtn = tt.AccessByRole(ui.RoleButton, "Send")
+	if !hasSendBtn || tt.HasText("Continue") {
 		t.Fatalf("expected Send button once text is entered after interrupt, texts=%v", tt.Texts())
 	}
 }
@@ -1282,6 +1285,180 @@ func TestAgentHydrateFailureRetriesThenSurfacesBanner(t *testing.T) {
 	}
 	if sv.turnError != timeoutErr.Error() {
 		t.Fatalf("expected raw timeout error kept for diagnostics, got %q", sv.turnError)
+	}
+}
+
+func TestAgentHydratedReattachFailureRetriesThenSurfacesRetryableBanner(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("reattach-retry-proj", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Reattach Retry", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	a.agent.attached[sess.ID] = true
+
+	// Transient timeout on an already-hydrated session should retry instead of
+	// immediately surfacing a bare "context deadline exceeded" turn error.
+	a.agentAttachFailed(sess.ID, false, context.DeadlineExceeded)
+	if sv.hydrateAttempt != 1 || sv.hydrateError || sv.turnError != "" || sv.hydrating || !a.agent.attached[sess.ID] {
+		t.Fatalf("first re-attach failure should retry quietly: attempt=%d hydrateError=%v turnError=%q hydrating=%v attached=%v",
+			sv.hydrateAttempt, sv.hydrateError, sv.turnError, sv.hydrating, a.agent.attached[sess.ID])
+	}
+	a.agentAttachFailed(sess.ID, false, context.DeadlineExceeded)
+	if sv.hydrateAttempt != 2 || sv.hydrateError || sv.turnError != "" || !a.agent.attached[sess.ID] {
+		t.Fatalf("second re-attach failure should still retry: attempt=%d hydrateError=%v turnError=%q attached=%v",
+			sv.hydrateAttempt, sv.hydrateError, sv.turnError, a.agent.attached[sess.ID])
+	}
+	a.agentAttachFailed(sess.ID, false, context.DeadlineExceeded)
+	if sv.hydrateAttempt != agentAttachMaxAttempts || !sv.hydrateError || sv.hydrating {
+		t.Fatalf("final re-attach failure should show retryable banner: attempt=%d hydrateError=%v hydrating=%v",
+			sv.hydrateAttempt, sv.hydrateError, sv.hydrating)
+	}
+	if sv.turnError != context.DeadlineExceeded.Error() {
+		t.Fatalf("expected diagnostic detail %q, got %q", context.DeadlineExceeded.Error(), sv.turnError)
+	}
+
+	// Permanent 404 skips retry attempts and surfaces immediately.
+	sv.hydrateAttempt = 0
+	sv.hydrateError = false
+	sv.turnError = ""
+	a.agentAttachFailed(sess.ID, false, kongd.NewAPIError(kongd.ErrCodeNotFound, 404, "session not found"))
+	if !sv.hydrateError || sv.hydrateAttempt != agentAttachMaxAttempts {
+		t.Fatalf("permanent 404 should fail fast: attempt=%d hydrateError=%v", sv.hydrateAttempt, sv.hydrateError)
+	}
+
+	// Offline remote host clears attachment without polluting turnError; reconnect re-attaches.
+	remoteSessID := qualifyServerEntityID("host:remote-offline", "sess-remote-1")
+	rsv := a.agent.ensureSessionView(remoteSessID)
+	rsv.hydrated = true
+	a.agent.attached[remoteSessID] = true
+	a.agentAttachFailed(remoteSessID, false, context.DeadlineExceeded)
+	if a.agent.attached[remoteSessID] || rsv.turnError != "" || rsv.hydrateError {
+		t.Fatalf("offline remote attach failure should defer to host banner: attached=%v turnError=%q hydrateError=%v",
+			a.agent.attached[remoteSessID], rsv.turnError, rsv.hydrateError)
+	}
+}
+
+func TestAgentTurnErrorBannerShowsRetryForFailedTurnAndRestoredDraft(t *testing.T) {
+	var sentPrompts []string
+	var mu sync.Mutex
+	var h *agentTestHarness
+	h = newAgentTestHarness(t, func(tr *testMockTransport, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy":    "on-request",
+				"approvalsReviewer": "user",
+				"cwd":               h.repoDir,
+				"model":             "gpt-5.4",
+				"modelProvider":     "openai",
+				"sandbox":           map[string]any{"type": "workspaceWrite"},
+				"thread":            mockThreadPayload("thr-retry-turn", h.repoDir),
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			var params struct {
+				Input []struct {
+					Text string `json:"text"`
+				} `json:"input"`
+			}
+			_ = json.Unmarshal(req.Params, &params)
+			if len(params.Input) > 0 {
+				mu.Lock()
+				sentPrompts = append(sentPrompts, params.Input[0].Text)
+				mu.Unlock()
+			}
+			b, _ := json.Marshal(map[string]any{
+				"turn": map[string]any{"id": "turn-retried", "status": "inProgress", "items": []any{}},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		default:
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		}
+	})
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("turn-err-retry-proj", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Turn Error Retry", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	a.bindActivePaneToSession(sess.ID)
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	sv := a.agent.ensureSessionView(sess.ID)
+	pv := a.agent.ensurePaneView(blkID)
+
+	// 1. Failed turn with empty composer -> Retry button resumes with Continue prompt.
+	sv.hydrated = true
+	sv.status = "error"
+	sv.turnError = "context deadline exceeded"
+	tt.Frame()
+	if _, ok := tt.Find("Retry"); !ok {
+		t.Fatal("expected Retry button on failed turn error banner")
+	}
+	click(t, tt, "Retry")
+	if sv.turnError != "" {
+		t.Fatalf("expected Retry to clear turnError, got %q", sv.turnError)
+	}
+	mu.Lock()
+	gotFirst := append([]string(nil), sentPrompts...)
+	mu.Unlock()
+	if len(gotFirst) != 1 || gotFirst[0] != a.msg().AgentContinuePrompt() {
+		t.Fatalf("expected Retry on failed turn to send %q, got %v", a.msg().AgentContinuePrompt(), gotFirst)
+	}
+
+	// 2. While running, Retry button must not appear.
+	sv.status = "running"
+	sv.activeTurnID = "turn-retried"
+	sv.turnError = "transient warning"
+	tt.Frame()
+	if _, ok := tt.Find("Retry"); ok {
+		t.Fatal("did not expect Retry button while turn is actively running")
+	}
+
+	// 3. Failed turn start with restored composer draft -> Retry resubmits the draft.
+	h.tr.emitNotify(context.Background(), "turn/completed", map[string]any{
+		"threadId": "thr-retry-turn",
+		"turn":     map[string]any{"id": "turn-retried", "status": "failed", "items": []any{}},
+	})
+	h.pump(a, tt)
+	sv.status = "error"
+	sv.activeTurnID = ""
+	sv.turnError = "context deadline exceeded"
+	a.setAgentSessionStatus(sess.ID, "error", sv.turnError)
+	pv.draft = "retry my restored prompt"
+	tt.Frame()
+	if _, ok := tt.Find("Retry"); !ok {
+		t.Fatal("expected Retry button when composer has restored draft")
+	}
+	click(t, tt, "Retry")
+	if pv.draft != "" || sv.turnError != "" {
+		t.Fatalf("expected Retry to submit draft and clear error: draft=%q turnError=%q", pv.draft, sv.turnError)
+	}
+	mu.Lock()
+	gotAll := append([]string(nil), sentPrompts...)
+	mu.Unlock()
+	if len(gotAll) != 2 || gotAll[1] != "retry my restored prompt" {
+		t.Fatalf("expected Retry with restored draft to resubmit prompt, got %v", gotAll)
 	}
 }
 
@@ -4304,10 +4481,7 @@ func TestAgentToolCardsSpecializedRenderingAndProgressiveMore(t *testing.T) {
 	clickBtn("Show 31 more lines")
 	tt.Advance(260 * time.Millisecond)
 	tt.Frame()
-	fcJump1, ok := tt.AccessByRole(ui.RoleButton, "Jump to file 1/3")
-	if !ok {
-		t.Fatalf("missing multi-file Diff Jump to file 1/3 button, texts=%v", tt.Texts())
-	}
+	fcJump1 := revealBtn("Jump to file 1/3")
 	fcStickyY := fcJump1.Bounds.Y
 	outerFcBefore := pv.scroll.Y
 	tt.ClickAt(fcJump1.Bounds.X+fcJump1.Bounds.W/2, fcJump1.Bounds.Y+fcJump1.Bounds.H/2)
@@ -5164,7 +5338,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 		assertExactAll(t, cur.AgentCopyMessage(), 0, 22)
 		assertExactAll(t, cur.AgentCopyDiff(), 22, 22)
 		step := findLabelContaining("go test")
-		wantStepH := float64(a.agentChatRowMinHeight())
+		wantStepH := float64(26)
 		if math.Abs(float64(step.Bounds.H)-wantStepH) > 0.5 {
 			t.Fatalf("expected tool step H==%.1f, got %.1f (%+v)", wantStepH, step.Bounds.H, step.Bounds)
 		}
@@ -5206,7 +5380,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	}{
 		{a.msg().AgentCopyMessage(), 0, 22},
 		{a.msg().AgentCopyDiff(), 22, 22},
-		{stepLabel, 0, a.agentChatRowMinHeight()},
+		{stepLabel, 0, 26},
 	} {
 		bounds := revealAgentTimelineControl(t, tt, pv, control.label, control.height)
 		if math.Abs(float64(bounds.H-control.height)) > 0.5 ||
@@ -5241,7 +5415,7 @@ func TestWholeAppIconScaleAndOpticalBalance(t *testing.T) {
 	expandTarget := findLabelContaining(a.msg().AgentTraceSteps(2))
 	tt.ClickAt(expandTarget.Bounds.X+expandTarget.Bounds.W/2, expandTarget.Bounds.Y+expandTarget.Bounds.H/2)
 	stepReopened := findLabelContaining("go test")
-	wantReopenedH := float64(a.agentChatRowMinHeight())
+	wantReopenedH := float64(26)
 	if math.Abs(float64(stepReopened.Bounds.H)-wantReopenedH) > 0.5 {
 		t.Fatalf("MotionOff/ReduceMotion reopened tool step expected H==%.1f, got %.1f", wantReopenedH, stepReopened.Bounds.H)
 	}
@@ -5741,6 +5915,67 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestAgentSessionRunningTimerStaysAtRightEdge(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.agent.workingExpanded = true
+	a.setTestAgentService(h.svc)
+	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Align running session status with the sidebar edge", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Add(-130*time.Minute - 10*time.Second).UnixMilli()
+	sess.Status = "running"
+	sess.TurnStartedAt = &start
+	snap.Sessions = []agentsvc.Session{sess}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	clock := formatSidebarDuration(a.msg(), 130*time.Minute)
+	measure := func() (ui.Rect, float32) {
+		t.Helper()
+		row, ok := tt.AccessByRole(ui.RoleButton, sess.Title)
+		if !ok || row.Offscreen {
+			t.Fatalf("running session row missing: %v", tt.Texts())
+		}
+		timer, ok := tt.Find(clock)
+		if !ok || timer.X < row.Bounds.X || timer.Y < row.Bounds.Y || timer.Y+timer.H > row.Bounds.Y+row.Bounds.H {
+			t.Fatalf("timer %q missing in running session row: row=%+v timer=%+v", clock, row.Bounds, timer)
+		}
+		return timer, row.Bounds.X + row.Bounds.W - timer.X - timer.W
+	}
+	_, baseline := measure()
+	pinned, _, err := h.svc.SetSessionPinned(sess.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.PinnedAt = pinned.PinnedAt
+	sess.Lineage.ForkedFromID = "parent-session"
+	snap.Sessions = []agentsvc.Session{sess}
+	a.applyAgentIndex(snap)
+	tt.Frame()
+	timer, inset := measure()
+	if math.Abs(float64(inset-baseline)) > 1 {
+		t.Fatalf("pin and fork must leave the status at the same right inset: plain=%.1f pinned/forked=%.1f", baseline, inset)
+	}
+	pin, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentUnpinSession())
+	if !ok || pin.Offscreen || pin.Bounds.X+pin.Bounds.W > timer.X {
+		t.Fatalf("unpin button must be before the running status: pin=%+v timer=%+v", pin.Bounds, timer)
+	}
+	saveWorkspaceSnapshot(t, tt, "session-row-running-status")
+	click(t, tt, a.msg().AgentUnpinSession())
+	if pinned := h.svc.Index().Sessions[0].PinnedAt; pinned != nil {
+		t.Fatal("clicking the pin in the running row should unpin the session")
+	}
 }
 
 func TestAgentSessionRowHoverShowsInlineSettleAction(t *testing.T) {
@@ -6996,9 +7231,9 @@ func TestAgentUserMetaAlignsToBubbleBottomRight(t *testing.T) {
 		t.Fatalf("user meta must sit below the bubble: metaTop=%.1f bubbleBottom=%.1f (meta=%+v bubble=%+v)",
 			copyBtn.Bounds.Y, bubbleText.Bounds.Y+bubbleText.Bounds.H, copyBtn.Bounds, bubbleText.Bounds)
 	}
-	// The bubble hugs its text with 12pt horizontal padding, so its trailing
+	// The bubble hugs its text with 16pt horizontal padding, so its trailing
 	// edge sits just past the text glyph box.
-	bubbleRight := bubbleText.Bounds.X + bubbleText.Bounds.W + 12
+	bubbleRight := bubbleText.Bounds.X + bubbleText.Bounds.W + 16
 	metaRight := copyBtn.Bounds.X + copyBtn.Bounds.W
 	if delta := metaRight - bubbleRight; delta < -4 || delta > 4 {
 		t.Fatalf("user meta trailing edge must line up with the bubble right edge: metaRight=%.1f bubbleRight=%.1f delta=%.1f (meta=%+v bubble=%+v)",

@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -79,6 +80,10 @@ func TestShortcutInventoryAndResolution(t *testing.T) {
 	}
 	if got := p.executableWinner("cmd+["); got != "client.navigation.back" {
 		t.Fatalf("executableWinner(cmd+[) = %q, want client.navigation.back", got)
+	}
+	wantCreation := runtime.GOOS == "darwin"
+	if shortcutSupported("client.creation.open") != wantCreation || shortcutSupported("client.creation.workshop") != wantCreation {
+		t.Fatalf("unexpected creation shortcut support on %s", runtime.GOOS)
 	}
 }
 func TestShortcutSerializationAndLua(t *testing.T) {

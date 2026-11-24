@@ -1,0 +1,933 @@
+package main
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+	"kong/internal/testpreview"
+)
+
+type ryugiUIFixtureFile struct {
+	mode int64
+	body string
+}
+
+func buildMockUpstreamRyugiTarballForUI(t *testing.T, version string) []byte {
+	t.Helper()
+	return buildRyugiUITarball(t, "Innei-ryugi-ui1234/", map[string]ryugiUIFixtureFile{
+		"LICENSE": {
+			mode: 0o644,
+			body: "Ryugi License 1.0\nCopyright (c) 2026 Innei\nExhibit B: MIT upstream.\n",
+		},
+		".claude-plugin/plugin.json": {
+			mode: 0o644,
+			body: fmt.Sprintf(`{"name":"ryugi","version":%q}`, version),
+		},
+		"skills/using-ryugi/SKILL.md": {
+			mode: 0o644,
+			body: "---\nname: using-ryugi\ndescription: Master workflow router\n---\nAlways check skills first.\n",
+		},
+		"skills/artifacts/SKILL.md": {
+			mode: 0o644,
+			body: "---\nname: artifacts\ndescription: Interactive 7-surface workbench\n---\nCreate artboards and docs.\n",
+		},
+		"skills/artboard/SKILL.md": {
+			mode: 0o644,
+			body: "---\nname: artboard\ndescription: Infinite canvas\n---\nArtboard skill.\n",
+		},
+		"skills/artifacts/app/ryugi.cjs": {
+			mode: 0o755,
+			body: `const cli = require("node:path").join(__dirname, "cli.cjs");
+if (require("node:fs").existsSync(cli)) require(cli);
+`,
+		},
+		"skills/artifacts/app/cmd-comment-watch.cjs": {
+			mode: 0o644,
+			body: "process.exit(0);\n",
+		},
+		"hooks/session-start": {
+			mode: 0o755,
+			body: "#!/bin/sh\nprintf '{}'\n",
+		},
+		"hooks/selection-context.cjs": {
+			mode: 0o644,
+			body: "process.stdout.write('{}');\n",
+		},
+		"hooks/flush-artifacts.cjs": {
+			mode: 0o644,
+			body: "process.exit(0);\n",
+		},
+	})
+}
+
+func buildRyugiUITarball(t *testing.T, prefix string, files map[string]ryugiUIFixtureFile) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gzw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gzw)
+
+	for rel, spec := range files {
+		hdr := &tar.Header{
+			Name:     prefix + rel,
+			Mode:     spec.mode,
+			Size:     int64(len(spec.body)),
+			Typeflag: tar.TypeReg,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(spec.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gzw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func startMockRyugiRegistryForUI(t *testing.T, version string) *httptest.Server {
+	t.Helper()
+	tarBytes := buildMockUpstreamRyugiTarballForUI(t, version)
+	runtimeFixture := buildRyugiUITarball(t, "package/", map[string]ryugiUIFixtureFile{
+		"package.json": {0o644, fmt.Sprintf(`{"name":"ryugi-artifacts","version":%q}`, version)},
+		"dist/cli.cjs": {0o644, fmt.Sprintf(`const fs = require("node:fs");
+const version = %q;
+const args = process.argv.slice(2);
+let command = args[0];
+let data = {};
+if (command === "--version") {
+  command = "version";
+  data = {version, capabilities: ["reviewBundlesV1"]};
+} else if (command === "start") {
+  data = {cliVersion: version, serverVersion: version, status: "running"};
+} else if (command === "comment") {
+  command += "." + args[1];
+  if (args[1] === "add") fs.writeFileSync("review-comment.txt", args[args.indexOf("--text") + 1]);
+  if (args[1] === "list") data = {text: fs.readFileSync("review-comment.txt", "utf8")};
+}
+console.log(JSON.stringify({schema: "ryugi.cli/v1", command, outcome: "success", data}));
+`, version)},
+	})
+	runtimeDigest := sha512.Sum512(runtimeFixture)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest", "/releases/tags/v" + version:
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"tag_name":    "v" + version,
+				"tarball_url": srv.URL + "/tarball/" + version,
+			})
+		case "/tarball/" + version:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(tarBytes)
+		case "/ryugi-artifacts/latest":
+			_, _ = fmt.Fprintf(w, `{"name":"ryugi-artifacts","version":%q,"dist":{"tarball":%q,"integrity":%q}}`,
+				version, srv.URL+"/runtime/"+version, "sha512-"+base64.StdEncoding.EncodeToString(runtimeDigest[:]))
+		case "/runtime/" + version:
+			_, _ = w.Write(runtimeFixture)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func maybeSaveUISnapshot(t *testing.T, tt interface{ Image() *image.RGBA }, name string) {
+	t.Helper()
+	renderDir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR"))
+	if renderDir == "" {
+		return
+	}
+	if err := os.MkdirAll(renderDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(renderDir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func startIsolatedTestKongd(t *testing.T) (srv *kongd.Server, cli *kongd.Client, stateDir string, cleanup func()) {
+	t.Helper()
+	// Plugin fixtures execute JavaScript. Expose Node alone, even when the
+	// developer installed agent CLIs alongside it in the same bin directory.
+	binDir := t.TempDir()
+	if node, err := exec.LookPath("node"); err == nil {
+		link := filepath.Join(binDir, filepath.Base(node))
+		if err := os.Symlink(node, link); err != nil {
+			if err := os.Link(node, link); err != nil {
+				t.Fatalf("isolate Node executable: %v", err)
+			}
+		}
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", binDir)
+	t.Setenv("KONG_CODEX_PURE_PATH", "1")
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CLAUDE_BINARY_PATH", "")
+	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
+	t.Setenv("KONG_STATE_DIR", "")
+	t.Setenv("KONG_SERVER_SOCK", "")
+	t.Setenv("KONG_SERVER", "")
+
+	var err error
+	stateDir, err = os.MkdirTemp("/tmp", "kngui-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err = kongd.NewServer(kongd.Config{
+		StateDir:       stateDir,
+		DisableMCPHTTP: true,
+	}, nil)
+	if err != nil {
+		_ = os.RemoveAll(stateDir)
+		t.Fatalf("kongd.NewServer: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan error, 1)
+	go func() {
+		doneCh <- srv.Run(ctx)
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		c, cErr := kongd.ConnectControl(ctx, kongd.ClientOptions{
+			Config: kongd.Config{StateDir: stateDir},
+		})
+		if cErr == nil {
+			cli = c
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if cli == nil {
+		srv.Shutdown()
+		cancel()
+		_ = os.RemoveAll(stateDir)
+		t.Fatalf("failed to connect to isolated kongd")
+	}
+
+	cleanup = func() {
+		cli.Close(context.Background())
+		srv.Shutdown()
+		cancel()
+		select {
+		case <-doneCh:
+		case <-time.After(3 * time.Second):
+		}
+		_ = os.RemoveAll(stateDir)
+	}
+	return srv, cli, stateDir, cleanup
+}
+
+func TestIsolatedKongdDoesNotProbeHostClaude(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX CLI fixture")
+	}
+	hostHome := t.TempDir()
+	hostBin := filepath.Join(hostHome, ".local", "bin")
+	if err := os.MkdirAll(hostBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(hostHome, "claude-started")
+	t.Setenv("KONG_TEST_CLAUDE_MARKER", marker)
+	fake := filepath.Join(hostBin, "claude")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\n: > \"$KONG_TEST_CLAUDE_MARKER\"\necho '2.1.329 (Claude Code)'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", hostHome)
+	t.Setenv("PATH", hostBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CLAUDE_BINARY_PATH", fake)
+	_, cli, _, cleanup := startIsolatedTestKongd(t)
+	defer cleanup()
+
+	var status agentsvc.CodexBinaryState
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := cli.Call(ctx, "cli.runtime.status", map[string]string{"driver": agentsvc.EngineClaude}, &status); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) || status.Installed {
+		t.Fatalf("host Claude reached from isolated server: marker stat = %v, installed = %v", err, status.Installed)
+	}
+}
+
+func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket test")
+	}
+
+	ghSrv := startMockRyugiRegistryForUI(t, "1.102.9")
+	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", ghSrv.URL)
+	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", ghSrv.URL)
+
+	_, cli, _, cleanup := startIsolatedTestKongd(t)
+	defer cleanup()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var instOut kongd.PluginInstallOutput
+	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{
+		ID:          "ryugi",
+		Source:      "ryugi",
+		AutoGrant:   true,
+		SkipPrewarm: true,
+	}, &instOut); err != nil {
+		t.Fatalf("plugin.install: %v", err)
+	}
+
+	// Start mock Ryugi Hub HTTP+WebSocket server and separate Artboard HTTP server.
+	var hubOrigin, boardOrigin string
+	hubBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/artifacts/artboard/settings-page" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"canvas":{"title":"Settings"},"boardPort":27329,"boardPath":"/c/settings/","contentBase":"/content/artboard/settings-page/"}`)
+			return
+		}
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				http.Error(w, "no hijacker", http.StatusInternalServerError)
+				return
+			}
+			conn, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			_ = rw.Flush()
+			line, _ := rw.ReadString('\n')
+			_, _ = rw.WriteString("ws-ack:" + line)
+			_ = rw.Flush()
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "frame-src "+boardOrigin)
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = fmt.Fprintf(w, "hub-surface:%s", r.URL.Path)
+	}))
+	defer hubBackend.Close()
+	hubOrigin = hubBackend.URL
+
+	boardBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors "+hubOrigin)
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = fmt.Fprintf(w, "board-surface:%s", r.URL.Path)
+	}))
+	defer boardBackend.Close()
+	boardOrigin = boardBackend.URL
+
+	hubParsed, _ := url.Parse(hubBackend.URL)
+	_, hubPortStr, _ := net.SplitHostPort(hubParsed.Host)
+	boardParsed, _ := url.Parse(boardBackend.URL)
+	_, boardPortStr, _ := net.SplitHostPort(boardParsed.Host)
+
+	projRoot := t.TempDir()
+	stateFile := filepath.Join(projRoot, ".ryugi", "artifacts", ".state", "server-info")
+	if err := os.MkdirAll(filepath.Dir(stateFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	serverInfoJSON := fmt.Sprintf(`{"url":%q,"boardUrl":%q,"port":%s,"boardPort":%s}`, hubBackend.URL+"/?key=testkey", boardBackend.URL, hubPortStr, boardPortStr)
+	if err := os.WriteFile(stateFile, []byte(serverInfoJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var ticketOut kongd.PluginIssueViewTicketOutput
+	if _, err := cli.Call(ctx, "plugin.view_ticket", kongd.PluginIssueViewTicketInput{
+		PluginID:    "ryugi",
+		ProjectRoot: projRoot,
+		RouteKind:   "hub",
+		Subpath:     "document/arch-spec",
+	}, &ticketOut); err != nil {
+		t.Fatalf("plugin.view_ticket: %v", err)
+	}
+
+	var bridge extViewBridge
+	defer bridge.ClosePlugin("")
+
+	resolveClient := func(_ string) *kongd.Client { return cli }
+	hubURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, "ryugi", projRoot, ticketOut.Ticket, "hub", "document/arch-spec")
+	if err != nil {
+		t.Fatalf("ensureOriginURL(hub): %v", err)
+	}
+	boardURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, "ryugi", projRoot, ticketOut.Ticket, "board", "canvas-1")
+	if err != nil {
+		t.Fatalf("ensureOriginURL(board): %v", err)
+	}
+
+	uHub, _ := url.Parse(hubURLStr)
+	uBoard, _ := url.Parse(boardURLStr)
+	if uHub.Host == uBoard.Host {
+		t.Fatalf("expected distinct RFC 6454 origins for Hub vs Board, both bound to %s", uHub.Host)
+	}
+
+	// 1. Kong's control API is blocked while Ryugi can load the artboard metadata.
+	apiResp, err := http.Get("http://" + uHub.Host + "/api/control")
+	if err != nil {
+		t.Fatalf("GET /api/control: %v", err)
+	}
+	_ = apiResp.Body.Close()
+	if apiResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on /api/control, got %d", apiResp.StatusCode)
+	}
+	metaResp, err := http.Get("http://" + uHub.Host + "/api/artifacts/artboard/settings-page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer metaResp.Body.Close()
+	if metaResp.StatusCode != http.StatusOK {
+		t.Fatalf("Ryugi artboard bootstrap API returned %d", metaResp.StatusCode)
+	}
+	var meta struct {
+		BoardPort int
+		BoardPath string
+		Canvas    struct{ Title string }
+	}
+	if err := json.NewDecoder(metaResp.Body).Decode(&meta); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(meta.BoardPort) != uBoard.Port() || meta.BoardPath != "/c/settings/" || meta.Canvas.Title != "Settings" {
+		t.Fatalf("artboard metadata = %+v, want canvas served through isolated board origin %s", meta, uBoard.Host)
+	}
+
+	// 2. Verify HTTP GET works on both isolated Hub and Board origins.
+	resHub, err := http.Get(hubURLStr)
+	if err != nil {
+		t.Fatalf("GET hubURL: %v", err)
+	}
+	hubBody, _ := io.ReadAll(resHub.Body)
+	_ = resHub.Body.Close()
+	if resHub.StatusCode != http.StatusOK || !strings.Contains(string(hubBody), "hub-surface:/document/arch-spec") {
+		t.Fatalf("unexpected hub response (%d): %q", resHub.StatusCode, string(hubBody))
+	}
+	if got := resHub.Header.Get("Content-Security-Policy"); got != "frame-src http://"+uBoard.Host {
+		t.Fatalf("hub frame policy = %q", got)
+	}
+
+	resBoard, err := http.Get(boardURLStr)
+	if err != nil {
+		t.Fatalf("GET boardURL: %v", err)
+	}
+	boardBody, _ := io.ReadAll(resBoard.Body)
+	_ = resBoard.Body.Close()
+	if resBoard.StatusCode != http.StatusOK || !strings.Contains(string(boardBody), "board-surface:/canvas-1") {
+		t.Fatalf("unexpected board response (%d): %q", resBoard.StatusCode, string(boardBody))
+	}
+	if got := resBoard.Header.Get("Content-Security-Policy"); got != "frame-ancestors http://"+uHub.Host {
+		t.Fatalf("board frame policy = %q", got)
+	}
+
+	// 3. Verify WebSocket upgrade & bidirectional frame forwarding across bridge -> kongd -> Hub.
+	wsConn, err := net.DialTimeout("tcp", uHub.Host, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial bridge for websocket: %v", err)
+	}
+	wsReq := "GET /ws HTTP/1.1\r\nHost: " + uHub.Host + "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nhello-ryugi\n"
+	if _, err := wsConn.Write([]byte(wsReq)); err != nil {
+		_ = wsConn.Close()
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(wsConn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "101") {
+		_ = wsConn.Close()
+		t.Fatalf("expected 101 Switching Protocols, got %q (err=%v)", statusLine, err)
+	}
+	for {
+		hdrLine, hErr := br.ReadString('\n')
+		if hErr != nil || hdrLine == "\r\n" {
+			break
+		}
+	}
+	echoLine, err := br.ReadString('\n')
+	_ = wsConn.Close()
+	if err != nil || strings.TrimSpace(echoLine) != "ws-ack:hello-ryugi" {
+		t.Fatalf("expected ws-ack:hello-ryugi, got %q (err=%v)", echoLine, err)
+	}
+
+	// 4. Verify ClosePlugin tears down both loopback ports immediately (zero idle ports).
+	bridge.ClosePlugin("ryugi")
+	if c, dErr := net.DialTimeout("tcp", uHub.Host, 150*time.Millisecond); dErr == nil {
+		_ = c.Close()
+		t.Fatalf("expected hub loopback listener %s to be closed after ClosePlugin", uHub.Host)
+	}
+	if c, dErr := net.DialTimeout("tcp", uBoard.Host, 150*time.Millisecond); dErr == nil {
+		_ = c.Close()
+		t.Fatalf("expected board loopback listener %s to be closed after ClosePlugin", uBoard.Host)
+	}
+}
+
+func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell test")
+	}
+
+	ghSrv := startMockRyugiRegistryForUI(t, "1.102.9")
+	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", ghSrv.URL)
+	t.Setenv("KONG_RYUGI_NPM_REGISTRY_URL", ghSrv.URL)
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+
+	_, cli, stateDir, cleanup := startIsolatedTestKongd(t)
+	defer cleanup()
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.client = cli
+
+	var (
+		qMu   sync.Mutex
+		queue []func()
+	)
+	enqueue := func(fn func()) {
+		qMu.Lock()
+		queue = append(queue, fn)
+		qMu.Unlock()
+	}
+	drain := func() {
+		for {
+			qMu.Lock()
+			if len(queue) == 0 {
+				qMu.Unlock()
+				return
+			}
+			cur := append([]func(){}, queue...)
+			queue = nil
+			qMu.Unlock()
+			for _, fn := range cur {
+				fn()
+			}
+		}
+	}
+	a.extUI.dispatchMain = enqueue
+	a.agent.binaryDispatchMain = enqueue
+
+	// Tall viewport so CLI Runtimes + Extension Plugins + diagnostics are all visible without clipping.
+	tt := testpreview.NewTester(t, a.settingsView, 980, 1280)
+	pumpUntil := func(timeout time.Duration, pred func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			drain()
+			tt.Frame()
+			if pred() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for UI condition; visible texts=%v", tt.Texts())
+	}
+
+	click(t, tt, "Integrations")
+	drain()
+	tt.Frame()
+
+	for _, want := range []string{"Extension Plugins", "Ryugi", "by Innei", "Install"} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing uninstalled Ryugi text %q in Settings -> Integrations; texts=%v", want, tt.Texts())
+		}
+	}
+	for _, label := range tt.Texts() {
+		if label == "v1.102.9" || label == "v" {
+			t.Fatalf("uninstalled Ryugi advertised version %q", label)
+		}
+	}
+	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-uninstalled-en")
+
+	// Click Install -> installs official Ryugi bundle into isolated StateDir.
+	click(t, tt, "Install")
+	pumpUntil(25*time.Second, func() bool {
+		return tt.HasText("Workflow Mode") && tt.HasText("Full Workflow (All 10 Skills)") &&
+			tt.HasText("New Artifact Display") && tt.HasText("Timeline Card Only (Click to Open)") &&
+			tt.HasText("Diagnostics") && tt.HasText("Uninstall") && tt.HasText("Bundled runtime v1.102.9")
+	})
+	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-installed-en")
+
+	// Run Diagnostics -> verifies manifest, cli_shim, claude_view, hosts_config checks appear.
+	click(t, tt, "Diagnostics")
+	pumpUntil(5*time.Second, func() bool {
+		return len(a.extUI.doctorChecks) >= 4
+	})
+
+	// Switch UI language to Simplified Chinese and verify bilingual strings render cleanly.
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.Frame()
+	for _, wantZH := range []string{
+		"扩展插件", "Ryugi", "作者：Innei", "工作流模式", "全套工程流程（全部 10 个 Skill）",
+		"新产物展示方式", "仅在聊天记录生成卡片（点击打开）", "运行自检", "卸载",
+	} {
+		if !tt.HasText(wantZH) {
+			t.Fatalf("missing zh-Hans text %q; texts=%v", wantZH, tt.Texts())
+		}
+	}
+	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-installed-zh")
+
+	// Switch back to English and perform zero-residue Full Uninstall.
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
+	click(t, tt, "Uninstall")
+	tt.Frame()
+	if !tt.HasText("Confirm Full Uninstall") {
+		t.Fatalf("expected inline Confirm Full Uninstall confirmation button; texts=%v", tt.Texts())
+	}
+	click(t, tt, "Confirm Full Uninstall")
+	pumpUntil(20*time.Second, func() bool {
+		return tt.HasText("Install") && !tt.HasText("Workflow Mode")
+	})
+
+	if _, err := os.Stat(filepath.Join(stateDir, "extensions", "ryugi")); !os.IsNotExist(err) {
+		t.Fatalf("expected extensions/ryugi directory to be purged, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "bin", "ryugi")); !os.IsNotExist(err) {
+		t.Fatalf("expected bin/ryugi shim to be purged, stat err=%v", err)
+	}
+}
+
+func TestRyugiSettingsShowRuntimeAndUpdateStatus(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	srv, cli, _, cleanup := startIsolatedTestKongd(t)
+	defer cleanup()
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	tt := testpreview.NewTester(t, a.settingsView, 960, 1280)
+	click(t, tt, "Integrations")
+	setStatus := func(state, detail string) {
+		t.Helper()
+		ext := kongd.ExtensionStatusInfo{
+			Record: kongd.ExtensionRecord{
+				ID:             "ryugi",
+				CurrentVersion: "1.102.9+artifacts.2.4.0",
+				Enabled:        true,
+				Source:         "official_catalog",
+			},
+			CanRollback:            true,
+			PreviousVer:            "1.102.8+artifacts.2.3.0",
+			RuntimeVersion:         "2.4.0",
+			PreviousRuntimeVersion: "2.3.0",
+			UpdateState:            state,
+			UpdateError:            detail,
+		}
+		a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{ext}, nil)
+		tt.Frame()
+	}
+	mustHave := func(want ...string) {
+		t.Helper()
+		for _, label := range want {
+			if !tt.HasText(label) {
+				t.Fatalf("missing %q in Ryugi settings; texts=%v", label, tt.Texts())
+			}
+		}
+	}
+
+	setStatus("waiting_for_idle", "")
+	mustHave("v1.102.9", "Bundled runtime v2.4.0", "Waiting for Ryugi activity to finish before updating",
+		"Check for Updates", "Restore Previous Plugin and Runtime")
+	if tt.HasText("v1.102.9+artifacts.2.4.0") {
+		t.Fatal("storage version appeared in Ryugi settings")
+	}
+	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-update-waiting-en")
+
+	setStatus("checking", "")
+	mustHave("Checking for updates…")
+	setStatus("applying", "")
+	mustHave("Installing update…")
+	setStatus("current", "")
+	mustHave("Up to date")
+	setStatus("updated", "")
+	mustHave("Update installed")
+	setStatus("failed", "Release server unavailable")
+	mustHave("Update failed", "Release server unavailable")
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.Frame()
+	mustHave("内置运行时 v2.4.0", "更新失败", "检查更新", "恢复上一版插件和运行时")
+	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-update-failed-zh")
+
+	a.prefs.Interface.Language = "en"
+	ext, _ := a.installedExtensionByID("ryugi")
+	ext.Record.Enabled = false
+	a.applyExtensionsSnapshot([]kongd.ExtensionStatusInfo{ext}, nil)
+	tt.Frame()
+	mustHave("Enable Ryugi to check for updates")
+
+	setStatus("current", "")
+	a.server.client = cli
+	called := make(chan string, 1)
+	completed := make(chan func(), 1)
+	a.extUI.dispatchMain = func(fn func()) { completed <- fn }
+	updated, _ := a.installedExtensionByID("ryugi")
+	updated.UpdateState = "updated"
+	srv.RegisterMethod("plugin.check_update", "Check for an update", true, func(_ context.Context, _ kongd.Principal, payload json.RawMessage) (any, *kongd.APIError) {
+		var in struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+		}
+		called <- in.ID
+		return updated, nil
+	})
+	srv.RegisterMethod("plugin.catalog", "Read extension status", false, func(context.Context, kongd.Principal, json.RawMessage) (any, *kongd.APIError) {
+		return kongd.PluginCatalogOutput{Extensions: []kongd.ExtensionStatusInfo{updated}}, nil
+	})
+	click(t, tt, "Check for Updates")
+	mustHave("Checking for updates…")
+	select {
+	case id := <-called:
+		if id != "ryugi" {
+			t.Fatalf("checked extension %q, want ryugi", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("manual update check RPC did not arrive")
+	}
+	select {
+	case finish := <-completed:
+		finish()
+	case <-time.After(5 * time.Second):
+		t.Fatal("manual update check did not refresh the extension catalog")
+	}
+	tt.Frame()
+	mustHave("Update installed")
+}
+
+func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("demo-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Architecture Workshop", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(1240, 780)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	chatBlockID := a.ensureLayout().activeWindow().FocusedBlockID
+	projID := proj.ID
+	projRoot := h.repoDir
+	sessID := sess.ID
+	nowMs := tt.Now().UnixMilli()
+
+	artMeta := &agentsvc.ArtifactCardMeta{
+		ID:           "art-ryugi-artboard-arch-flow",
+		PluginID:     "ryugi",
+		PluginName:   "Ryugi",
+		Kind:         "artboard",
+		Slug:         "arch-flow",
+		Title:        "System Architecture Artboard",
+		Summary:      "Interactive multi-service topology",
+		Status:       "review_requested",
+		ProjectID:    projID,
+		ProjectRoot:  projRoot,
+		PreviewRoute: "/ext/ryugi/hub/artboard/arch-flow",
+		BoardRoute:   "/ext/ryugi/board/arch-flow",
+		CreatedAtMs:  nowMs,
+		UpdatedAtMs:  nowMs,
+	}
+	evMeta := &agentsvc.ExtensionEventMeta{
+		EventID:    "extevt-1",
+		PluginID:   "ryugi",
+		PluginName: "Ryugi",
+		EventType:  "comment_batch",
+		Title:      "Ryugi: artboard/arch-flow (comment_batch)",
+		Body:       "Comment 1: Split gateway from auth worker\nComment 2: Highlight Redis failover edge",
+		SessionID:  sessID,
+		Artifact:   artMeta,
+	}
+
+	sv := a.agent.ensureSessionView(sessID)
+	sv.hydrated = true
+	sv.status = "idle"
+	sv.items = []*agentRenderItem{
+		{
+			ID:        "u-1",
+			TurnID:    "turn-1",
+			Kind:      "user",
+			Text:      "Draw the system architecture on an interactive artboard.",
+			SentAtMs:  nowMs - 4000,
+			Completed: true,
+			Status:    "completed",
+		},
+		{
+			ID:          "th-1",
+			TurnID:      "turn-1",
+			Kind:        "thought",
+			Text:        "Designing service boundaries before creating the Ryugi artboard.",
+			Completed:   true,
+			Status:      "completed",
+			StartedAtMs: nowMs - 3000,
+		},
+		{
+			ID:           "art-item-1",
+			TurnID:       "turn-1",
+			Kind:         agentsvc.TurnItemKindExtensionArtifact,
+			Text:         artMeta.Title,
+			Status:       "review_requested",
+			Completed:    true,
+			ArtifactCard: artMeta,
+			StartedAtMs:  nowMs - 2000,
+		},
+		{
+			ID:             "evt-item-1",
+			TurnID:         "turn-1",
+			Kind:           agentsvc.TurnItemKindExtensionEvent,
+			Text:           evMeta.Body,
+			Status:         "completed",
+			Completed:      true,
+			ExtensionEvent: evMeta,
+			StartedAtMs:    nowMs - 1000,
+		},
+	}
+	sv.contentSeq++
+	tt.Frame()
+	maybeSaveUISnapshot(t, tt, "timeline-ryugi-artifact-and-event-cards")
+
+	for _, want := range []string{
+		"Ryugi · ARTBOARD",
+		"System Architecture Artboard",
+		"Interactive multi-service topology",
+		"Open Preview",
+		"Ryugi: artboard/arch-flow (comment_batch)",
+		"Comment 1: Split gateway from auth worker\nComment 2: Highlight Redis failover edge",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing timeline card text %q; visible texts=%v", want, tt.Texts())
+		}
+	}
+
+	// Verify strict chronological vertical order: user < artifact card < extension review event card.
+	userRect, okUser := tt.Find("Draw the system architecture on an interactive artboard.")
+	artRect, okArt := tt.Find("System Architecture Artboard")
+	evtRect, okEvt := tt.Find("Ryugi: artboard/arch-flow (comment_batch)")
+	if !okUser || !okArt || !okEvt {
+		t.Fatalf("expected user (%v), artifact (%v), and event (%v) cards to have layout bounds", okUser, okArt, okEvt)
+	}
+	if !(userRect.Y < artRect.Y && artRect.Y < evtRect.Y) {
+		t.Fatalf("chronological ordering violated: user.Y=%.1f, artifact.Y=%.1f, event.Y=%.1f", userRect.Y, artRect.Y, evtRect.Y)
+	}
+
+	// Simulate opening an extension Right Panel browser tab and verify disabling/uninstalling closes it cleanly.
+	surfID := a.openRightPanelSurface(chatBlockID, rpKindBrowser, "http://127.0.0.1:59999/artboard/arch-flow")
+	if surfID == "" {
+		t.Fatalf("expected openRightPanelSurface to create a browser surface")
+	}
+	for _, rp := range a.rightPanels {
+		for _, s := range rp.surfaces {
+			if s.ID == surfID {
+				s.Title = artMeta.Title
+				s.RelPath = "ext:ryugi"
+			}
+		}
+	}
+	a.applyExtensionsSnapshot(nil, kongd.BuiltInExtensionCatalog())
+	for _, rp := range a.rightPanels {
+		for _, s := range rp.surfaces {
+			if strings.Contains(s.RelPath, "ext:ryugi") {
+				t.Fatalf("expected disabling/uninstalling ryugi to close Right Panel tab %q", s.ID)
+			}
+		}
+	}
+}
+
+func TestRyugiPreviewReopensExistingTab(t *testing.T) {
+	registry := startMockRyugiRegistryForUI(t, "1.102.9")
+	t.Setenv("KONG_RYUGI_UPSTREAM_API_URL", registry.URL)
+	_, cli, _, cleanup := startIsolatedTestKongd(t)
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := cli.Call(ctx, "plugin.install", kongd.PluginInstallInput{ID: "ryugi", AutoGrant: true, SkipPrewarm: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.server.client = cli
+	t.Cleanup(func() { a.extUI.bridge.ClosePlugin("") })
+	updates := make(chan func(), 4)
+	a.extUI.dispatchMain = func(fn func()) { updates <- fn }
+	anchor := a.ensureLayout().activeWindow().FocusedBlockID
+	card := agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "artboard", Slug: "settings-page", Title: "Settings artboard", ProjectRoot: t.TempDir()}
+	for range 2 {
+		a.openExtensionArtifactPreview(anchor, localServerID, card)
+		select {
+		case update := <-updates:
+			update()
+		case <-ctx.Done():
+			t.Fatal("timed out opening Ryugi preview")
+		}
+	}
+	var tabs []*rightPanelSurface
+	for _, rp := range a.rightPanels {
+		tabs = append(tabs, rp.surfaces...)
+	}
+	if len(tabs) != 1 || tabs[0].Title != card.Title {
+		t.Fatalf("opening the same Ryugi preview twice created %d tabs", len(tabs))
+	}
+	tab := tabs[0]
+	bridgeKey := [3]string{localServerID, card.PluginID, card.ProjectRoot}
+	beforeTicket := a.extUI.bridge.instances[bridgeKey].ticket
+	beforeURL := tab.BrowserURL
+	tt := newTester(t, a)
+	tt.SetSize(1240, 780)
+	tt.Frame()
+	click(t, tt, "Reload Preview")
+	select {
+	case update := <-updates:
+		update()
+	case <-ctx.Done():
+		t.Fatal("timed out reloading Ryugi preview")
+	}
+	afterTicket := a.extUI.bridge.instances[bridgeKey].ticket
+	if afterTicket == beforeTicket || tab.BrowserURL != beforeURL || tab.BrowserErr != "" || tab.BrowserRefreshing {
+		t.Fatalf("reload did not renew the preview in its existing tab: %+v", tab)
+	}
+}

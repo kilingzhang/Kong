@@ -160,6 +160,16 @@ func TestAgentTraceRenderDiagDedupesByDecision(t *testing.T) {
 	if second != 2 {
 		t.Fatalf("expected a second turn_trace entry after the decision changed, got %d", second)
 	}
+
+	// Items added to a later turn must NOT invalidate an earlier settled turn's
+	// trace signature or re-log turn_trace on every streaming update.
+	sv.items = append(sv.items, &agentRenderItem{ID: "u2", TurnID: "turn-2", Kind: "user", Text: "next"})
+	sv.items = append(sv.items, &agentRenderItem{ID: "c2", TurnID: "turn-2", Kind: "command", Command: "pwd"})
+	a.recordAgentTraceRenderDiag("sess-render", sv, "turn-1", seg, groups, false, false, sum)
+	third := strings.Count(readAgentDiagLog(t, logPath), `"event":"turn_trace"`)
+	if third != 2 {
+		t.Fatalf("expected unchanged earlier turn not to re-log when later turns grow sv.items, got %d", third)
+	}
 }
 
 func TestClearDiagnosticLogsRemovesClientBuildAndServerLogs(t *testing.T) {
@@ -295,6 +305,91 @@ func TestAgentRunningToolDiagnostics(t *testing.T) {
 		if !strings.Contains(logText, want) {
 			t.Fatalf("missing %s in diagnostics:\n%s", want, logText)
 		}
+	}
+}
+
+func TestSettledBackgroundCommandDoesNotRemainGhostRunning(t *testing.T) {
+	a := newApp()
+	sessID := "sess-bg-ghost"
+	a.agent.index = agentsvc.IndexSnapshot{
+		Sessions: []agentsvc.Session{
+			{
+				ID:                  sessID,
+				UserSelection:       agentsvc.ExecutionProfile{Driver: agentsvc.DriverACP, ProviderInstanceID: "acp:antigravity"},
+				Status:              "running",
+				BackgroundTaskCount: 1,
+			},
+		},
+	}
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "turn_started",
+		SessionID: sessID,
+		TurnID:    "t1",
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "item_started",
+		SessionID: sessID,
+		TurnID:    "t1",
+		ItemID:    "cmd-bg-1",
+		Status:    "command",
+		Item:      &agentsvc.TurnItem{ID: "cmd-bg-1", Kind: "command", Command: "keel-browser", Status: "running"},
+	})
+	// Later model step marks cmd-bg-1 as background-running.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "item_started",
+		SessionID: sessID,
+		TurnID:    "t1",
+		ItemID:    "th-1",
+		Status:    "thought",
+		Item:      &agentsvc.TurnItem{ID: "th-1", Kind: "thought", Status: "running"},
+	})
+	sv := a.agent.sessions[sessID]
+	if sv == nil {
+		t.Fatal("expected session view")
+	}
+	it := sv.lookupRenderItem("t1", "cmd-bg-1")
+	if it == nil || !agentItemBackgroundRunning(it) {
+		t.Fatalf("expected cmd-bg-1 to be background-running before turn_completed, got %+v", it)
+	}
+
+	// turn_completed carries authoritative TurnItems with cmd-bg-1 already settled to "interrupted".
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "turn_completed",
+		SessionID: sessID,
+		TurnID:    "t1",
+		Status:    "completed",
+		TurnItems: []agentsvc.TurnItem{
+			{ID: "cmd-bg-1", Kind: "command", Command: "keel-browser", Status: "interrupted"},
+			{ID: "th-1", Kind: "thought", Status: "completed"},
+		},
+	})
+	if !it.Completed || it.Status != "interrupted" || it.Background || agentItemBackgroundRunning(it) {
+		t.Fatalf("expected cmd-bg-1 settled cleanly on turn_completed TurnItems, got completed=%v status=%q bg=%v bgRunning=%v",
+			it.Completed, it.Status, it.Background, agentItemBackgroundRunning(it))
+	}
+
+	// Also verify finalizeAgentStaleTurnItemsForSession clears orphaned background commands
+	// when an Antigravity session is idle with BackgroundTaskCount == 0.
+	orphan := &agentRenderItem{
+		ID:         "cmd-bg-orphan",
+		TurnID:     "t0",
+		Kind:       "command",
+		Status:     "running",
+		Background: true,
+		Completed:  false,
+	}
+	sv.items = append(sv.items, orphan)
+	sv.indexRenderItem(orphan)
+	if !finalizeAgentStaleTurnItemsForSession(sv, agentsvc.Session{
+		ID:                  sessID,
+		UserSelection:       agentsvc.ExecutionProfile{Driver: agentsvc.DriverACP, ProviderInstanceID: "acp:antigravity"},
+		Status:              "idle",
+		BackgroundTaskCount: 0,
+	}) {
+		t.Fatal("expected finalizeAgentStaleTurnItemsForSession to settle orphaned background command")
+	}
+	if !orphan.Completed || orphan.Background || agentItemBackgroundRunning(orphan) {
+		t.Fatalf("expected orphaned background command settled, got %+v", orphan)
 	}
 }
 

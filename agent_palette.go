@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,14 +45,35 @@ type paletteSection struct {
 	entries []paletteEntry
 }
 
+type quickPaletteCacheState struct {
+	valid          bool
+	query          string
+	preferCommands bool
+	dark           bool
+	locale         string
+	indexRev       uint64
+	sessionCount   int
+	projectCount   int
+	windowCount    int
+	blockCount     int
+	activeBlkID    string
+	activeSessID   string
+	ageMinute      int64
+	sections       []paletteSection
+	flat           []paletteEntry
+}
+
 func (a *app) openQuickPalette(preferCommands bool) {
 	a.agent.paletteOpen = true
 	a.agent.palettePreferCommands = preferCommands
 	a.agent.paletteHighlight = 0
 	a.agent.paletteQuery = ""
+	a.agent.paletteCache.valid = false
 	a.agent.palettePendingFocus = true
 	a.agent.paletteShown = ""
 	a.agent.paletteShownQuery = ""
+	a.agent.paletteScroll = ui.ScrollState{}
+	a.agent.paletteCache.valid = false
 }
 
 func (a *app) toggleQuickPalette(preferCommands bool) {
@@ -151,7 +173,10 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 	addCmd("cmd-open-usage", tx.PaletteCmdOpenUsage(), a.shortcutDisplayFor("client.usage.open"), func() {
 		a.openUsage()
 	})
-	if a.isDesktopPlatform() {
+	addCmd("cmd-open-scheduled-tasks", tx.PaletteCmdScheduledTasks(), "", func() {
+		a.openScheduledTasksSettings(localServerID, "")
+	})
+	if a.isDesktopPlatform() && runtime.GOOS == "darwin" {
 		addCmd("cmd-creation-open", tx.ShortcutActionClientCreationOpen(), a.shortcutDisplayFor("client.creation.open"), func() {
 			a.openCreationSession(false)
 		})
@@ -165,7 +190,7 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 			addCmd("cmd-reopen", tx.PaletteCmdReopenSession(), "", func() {
 				a.agentSetSessionSettled(sessID, false)
 			})
-		} else if activeSess.Status != "running" {
+		} else if !activeSess.HasActiveWork() {
 			addCmd("cmd-settle", tx.PaletteCmdSettleSession(), "", func() {
 				a.agentSetSessionSettled(sessID, true)
 			})
@@ -426,8 +451,8 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 				addTermEntry(bid, blk, nil, nil, sKey)
 			}
 		}
-		working, pinned, recents, _, _ := a.agentSidebarShelfBuckets()
-		seenSess := make(map[string]bool, len(working)+len(pinned)+len(recents))
+		working, pinned, recents, scheduled, _, _ := a.agentSidebarShelfBucketsFull()
+		seenSess := make(map[string]bool, len(working)+len(pinned)+len(recents)+len(scheduled))
 		appendSession := func(sess agentsvc.Session) {
 			if sess.SettledAt != nil || sess.ArchivedAt != nil || isUntouchedEmptySession(sess) || seenSess[sess.ID] {
 				return
@@ -472,7 +497,7 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 				},
 			})
 		}
-		for _, bucket := range [][]agentsvc.Session{working, pinned, recents} {
+		for _, bucket := range [][]agentsvc.Session{working, pinned, recents, scheduled} {
 			for _, sess := range bucket {
 				appendSession(sess)
 			}
@@ -514,6 +539,7 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 						a.agentSelectProjectForPane(blkID, projID)
 						return
 					}
+					a.setRememberedNewSessionProjectID(projID)
 					a.agentCreateSession(projID, "")
 				},
 			})
@@ -572,6 +598,63 @@ func (a *app) buildQuickPaletteSections(c *ui.Context, t *ui.Theme, tx locales.M
 	return sections, flat
 }
 
+func (a *app) buildQuickPaletteSectionsCached(c *ui.Context, t *ui.Theme, tx locales.Messages, query string) ([]paletteSection, []paletteEntry) {
+	wl := a.ensureLayout()
+	activeBlkID := ""
+	activeSessID := ""
+	winCount := len(wl.Windows)
+	blkCount := len(wl.Blocks)
+	if win := wl.activeWindow(); win != nil {
+		activeBlkID = win.FocusedBlockID
+		if blk := wl.Blocks[activeBlkID]; blk != nil {
+			if blk.Kind == blockKindAgentChat && blk.SessionID != "" {
+				activeSessID = blk.SessionID
+			} else if blk.AgentSessionID != "" {
+				activeSessID = blk.AgentSessionID
+			} else if chatBlk := a.primaryChatBlockInWindow(win); chatBlk != nil {
+				activeSessID = chatBlk.SessionID
+			}
+		}
+	}
+	ageMin := c.Now().Unix() / 30
+	loc := a.effectiveLocale(c)
+	cache := &a.agent.paletteCache
+	if cache.valid &&
+		cache.query == query &&
+		cache.preferCommands == a.agent.palettePreferCommands &&
+		cache.dark == t.Dark &&
+		cache.locale == loc &&
+		cache.indexRev == a.agent.index.Revision &&
+		cache.sessionCount == len(a.agent.index.Sessions) &&
+		cache.projectCount == len(a.agent.index.Projects) &&
+		cache.windowCount == winCount &&
+		cache.blockCount == blkCount &&
+		cache.activeBlkID == activeBlkID &&
+		cache.activeSessID == activeSessID &&
+		cache.ageMinute == ageMin {
+		return cache.sections, cache.flat
+	}
+	sections, flat := a.buildQuickPaletteSections(c, t, tx, query)
+	*cache = quickPaletteCacheState{
+		valid:          true,
+		query:          query,
+		preferCommands: a.agent.palettePreferCommands,
+		dark:           t.Dark,
+		locale:         loc,
+		indexRev:       a.agent.index.Revision,
+		sessionCount:   len(a.agent.index.Sessions),
+		projectCount:   len(a.agent.index.Projects),
+		windowCount:    winCount,
+		blockCount:     blkCount,
+		activeBlkID:    activeBlkID,
+		activeSessID:   activeSessID,
+		ageMinute:      ageMin,
+		sections:       sections,
+		flat:           flat,
+	}
+	return sections, flat
+}
+
 func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics) {
 	tx := a.tx(c)
 	tones := a.agentChatTones(t, p)
@@ -599,7 +682,7 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 			return
 		}
 
-		sections, entries := a.buildQuickPaletteSections(c, t, tx, a.agent.paletteQuery)
+		sections, entries := a.buildQuickPaletteSectionsCached(c, t, tx, a.agent.paletteQuery)
 		if a.agent.paletteShownQuery != a.agent.paletteQuery {
 			// The query changed the entries: the first shows from the top.
 			a.agent.paletteShownQuery = a.agent.paletteQuery
@@ -633,7 +716,7 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 			if unfiltered {
 				for i := 0; i < total && i < 6; i++ {
 					idx := i
-					c.OnWindowShortcut(ui.Super, ui.Key1+ui.Key(idx), func() {
+					c.OnWindowShortcut(ui.Cmd, ui.Key1+ui.Key(idx), func() {
 						runEntry(idx)
 					})
 				}
@@ -657,7 +740,7 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 				}
 
 				in.OnTextKey(func(k ui.TextKey) bool {
-					if k.Mods == ui.Super && k.Key >= ui.Key1 && k.Key <= ui.Key6 && strings.TrimSpace(k.Text()) == "" {
+					if k.Mods == ui.Cmd && k.Key >= ui.Key1 && k.Key <= ui.Key6 && strings.TrimSpace(k.Text()) == "" {
 						idx := int(k.Key - ui.Key1)
 						if idx >= 0 && idx < len(entries) {
 							fn := entries[idx].run
@@ -709,29 +792,35 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 				if a.agent.paletteQuery != "" {
 					clearSize := float32(20)
 					if touch {
-						clearSize = 32
+						clearSize = 40
 					}
-					clr := ui.ButtonBase(c.Key("quick-palette-clear")).Size(clearSize, clearSize).Radius(5).Center().
+					clr := ui.ButtonBase(c.Key("quick-palette-clear")).Size(clearSize, clearSize).Radius(8).Center().
 						Label(tx.SidebarSearchClear())
-					if clr.Hovered() {
+					if clr.Pressed() {
+						clr.Background(p.Pressed)
+					} else if touchHover(c, clr) {
 						clr.Background(surf.RowHover)
 					}
+					applyTouchPressScale(c, clr, 0.92, a.agentMotionDisabled(c))
 					clr.Children(func() { closeIcon.standardView(c, tones.Secondary) })
 					clr.OnClick(func() {
+						a.touchHapticLight(c)
 						a.agent.paletteQuery = ""
 						a.agent.paletteHighlight = 0
 						a.agent.paletteInputHandle.Focus(c)
 					})
 				} else if touch {
-					closeBtn := ui.ButtonBase(c.Key("quick-palette-close")).Size(32, 32).Radius(6).Center().
+					closeBtn := ui.ButtonBase(c.Key("quick-palette-close")).Size(40, 40).Radius(8).Center().
 						Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
 					if closeBtn.Pressed() {
 						closeBtn.Background(p.Pressed)
-					} else if closeBtn.Hovered() {
-						closeBtn.Background(surf.RowHover)
 					}
+					applyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
 					closeBtn.Children(func() { closeIcon.standardView(c, tones.Secondary) })
-					closeBtn.OnClick(a.closeQuickPalette)
+					closeBtn.OnClick(func() {
+						a.touchHapticLight(c)
+						a.closeQuickPalette()
+					})
 				}
 			})
 			ui.Box(c).Height(0.5).FillWidth().Background(surf.PopoverBorder).Shrink(0)
@@ -768,8 +857,15 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 					listPadBot = a.viewport.SafeBottom + 8
 				}
 			}
-			ui.Scroll(c.Key("quick-palette-scroll")).Grow(1).MinHeight(0).MaxHeight(listMaxH).Clip().Children(func() {
-				ui.Column(c).Padding(6, 6, listPadBot, 6).Gap(4).MinWidth(0).Children(func() {
+			palScroll := ui.Scroll(c.Key("quick-palette-scroll")).Grow(1).MinHeight(0).MaxHeight(listMaxH).TrackScroll(&a.agent.paletteScroll).Clip()
+			palViewH := palScroll.LayoutBounds().H
+			if palViewH <= 0 {
+				palViewH = listMaxH
+			}
+			palScrollY := a.agent.paletteScroll.Y
+			palScroll.Children(func() {
+				const itemGap = float32(4)
+				ui.Column(c).Padding(6, 6, listPadBot, 6).Gap(itemGap).MinWidth(0).Children(func() {
 					if total == 0 {
 						ui.Row(c.Key("quick-palette-empty")).Padding(16, 12).Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 							renderPixelPlanetBadge(c, 16, t.Dark, p)
@@ -778,122 +874,200 @@ func (a *app) quickPaletteOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 						return
 					}
 
+					type palVisualRow struct {
+						isHeader bool
+						secKey   string
+						secTitle string
+						entry    paletteEntry
+						flatIdx  int
+						h        float32
+					}
+					vrows := make([]palVisualRow, 0, total+len(sections))
 					flatIdx := 0
 					for _, sec := range sections {
-						ui.Row(c.Key("palette-sec-"+sec.key)).Height(22).Padding(2, 10, 0, 10).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, sec.title).FontSize(max(10.5, m.FontSize-2.5)).FontWeight(600).
-								TextColor(tones.Tertiary).SingleLine()
-						})
+						vrows = append(vrows, palVisualRow{isHeader: true, secKey: sec.key, secTitle: sec.title, h: 22})
 						for _, entry := range sec.entries {
-							idx := flatIdx
-							flatIdx++
-							highlighted := idx == a.agent.paletteHighlight
 							rowH := float32(34)
-							titleSize := float32(13)
 							if entry.kind == paletteEntrySession {
 								rowH = 36
 							}
 							if touch {
 								rowH = 44
-								titleSize = 13.5
 								if entry.kind == paletteEntrySession {
 									rowH = 46
 								}
 							} else {
 								rowH = workspaceControlSize(c, rowH)
 							}
-							btn := ui.ButtonBase(c.Key("palette-item-"+entry.key)).
-								Height(rowH).Radius(8).Padding(0, 12).Gap(9).
-								AlignItems(ui.Center).Justify(ui.Start).
-								Role(ui.RoleOption).Label(entry.title).AccessSelected(highlighted)
-							if entry.tooltip != "" {
-								btn.Tooltip(entry.tooltip)
+							vrows = append(vrows, palVisualRow{entry: entry, flatIdx: flatIdx, h: rowH})
+							flatIdx++
+						}
+					}
+
+					// Virtualize long palettes (>24 rows on touch, >50 on desktop) so 100+ session lists stay 120 FPS.
+					firstVis, lastVis := 0, len(vrows)
+					var topPadH, botPadH float32
+					if ((touch && len(vrows) > 24) || len(vrows) > 50) && palViewH > 0 {
+						overscan := max(float32(220), palViewH*0.6)
+						bandTop := palScrollY - overscan
+						bandBot := palScrollY + palViewH + overscan
+						// Keep highlighted item mounted if it hasn't scrolled into view yet.
+						needHighlightScroll := false
+						if a.agent.paletteHighlight >= 0 && a.agent.paletteHighlight < len(entries) &&
+							a.agent.paletteShown != entries[a.agent.paletteHighlight].key {
+							needHighlightScroll = true
+						}
+						if !needHighlightScroll {
+							curY := float32(6)
+							firstVis = len(vrows)
+							lastVis = 0
+							var firstY, afterLastY, totalEndY float32
+							for i, vr := range vrows {
+								rowEnd := curY + vr.h
+								if rowEnd >= bandTop && curY <= bandBot {
+									if i < firstVis {
+										firstVis = i
+										firstY = curY
+									}
+									lastVis = i + 1
+									afterLastY = rowEnd
+								}
+								curY = rowEnd + itemGap
 							}
-							if highlighted && a.agent.paletteShown != entry.key {
-								// The highlight moved to it: it scrolls into view
-								// once, so the wheel scrolls on past it.
-								a.agent.paletteShown = entry.key
-								btn.ScrollIntoView()
-							}
-							if btn.Pressed() {
-								btn.Background(p.Pressed)
-							} else if highlighted || btn.Hovered() {
-								btn.Background(surf.RowSelected)
-							}
-
-							btn.Children(func() {
-								switch entry.kind {
-								case paletteEntrySession:
-									chipName := entry.projectName
-									if chipName == "" {
-										chipName = entry.title
-									}
-									renderProjectMonogram(c, t.Dark, p, chipName, 20, 5, 9.5, entry.danger)
-								case paletteEntryTerminal:
-									ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
-										terminalIcon.standardView(c, tones.Secondary)
-									})
-								case paletteEntryProject:
-									if entry.key == "proj-add" {
-										agentFolderPlusIcon.standardView(c, tones.Secondary).Shrink(0)
-									} else {
-										renderProjectMonogram(c, t.Dark, p, entry.title, 20, 5, 9.5, false)
-									}
-								default:
-									agentSquarePenIcon.standardView(c, tones.Secondary).Shrink(0)
+							totalEndY = curY - itemGap
+							if firstVis >= lastVis {
+								firstVis, lastVis = 0, min(len(vrows), 16)
+							} else {
+								if firstVis > 0 {
+									topPadH = max(0, firstY-6-itemGap)
 								}
-
-								titleTxt := ui.Text(c, entry.title).FontSize(titleSize).SingleLine().Ellipsis("…").MinWidth(0).TextColor(p.Text)
-								if entry.subtitle == "" {
-									titleTxt.Grow(1)
-								} else {
-									titleTxt.Shrink(1)
-									ui.Text(c, entry.subtitle).FontSize(11.5).TextColor(tones.Tertiary).
-										SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								if lastVis < len(vrows) {
+									botPadH = max(0, totalEndY-afterLastY-itemGap)
 								}
-								if highlighted || entry.active {
-									titleTxt.FontWeight(600)
-								}
-
-								if entry.tag != "" {
-									ui.Box(c).Padding(1, 6).Radius(4).Background(surf.SegmentTrackBg).Shrink(0).Children(func() {
-										ui.Text(c, entry.tag).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
-									})
-								} else if entry.kind == paletteEntrySession && entry.projectName != "" {
-									ui.Box(c).Padding(1, 6).Radius(4).Background(surf.SegmentTrackBg).Shrink(0).Children(func() {
-										ui.Text(c, entry.projectName).FontSize(10.5).TextColor(tones.Tertiary).MaxWidth(110).SingleLine().Ellipsis("…")
-									})
-								}
-
-								if entry.badge != "" && !(touch && entry.kind == paletteEntryCommand) {
-									badgeCol := tones.Tertiary
-									if entry.running {
-										badgeCol = p.Accent
-									}
-									ui.Text(c, entry.badge).FontSize(11).FontFeatures("tnum").TextColor(badgeCol).SingleLine().Shrink(0)
-								}
-
-								if !touch && unfiltered && idx < 6 {
-									ui.Box(c).Padding(1, 5).Radius(4).
-										Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Shrink(0).Children(func() {
-										ui.Text(c, "⌘"+strconv.Itoa(idx+1)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
-									})
-								}
-							})
-
-							btn.OnClick(func() {
-								runEntry(idx)
-							})
-							if entry.sessionCopyID != "" {
-								copyID := entry.sessionCopyID
-								services := c.Services()
-								btn.ContextMenu(func(menu *ui.Menu) {
-									if menu.Item(tx.AgentCopySessionID()).Chosen() {
-										services.WriteClipboard(copyID)
-									}
-								})
 							}
 						}
+					}
+
+					if topPadH > 0 {
+						ui.Box(c.Key("palette-vpad-top")).FillWidth().Height(topPadH).Shrink(0)
+					}
+					for _, vr := range vrows[firstVis:lastVis] {
+						if vr.isHeader {
+							ui.Row(c.Key("palette-sec-"+vr.secKey)).Height(22).Padding(2, 10, 0, 10).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, vr.secTitle).FontSize(max(10.5, m.FontSize-2.5)).FontWeight(600).
+									TextColor(tones.Tertiary).SingleLine()
+							})
+							continue
+						}
+						entry := vr.entry
+						idx := vr.flatIdx
+						highlighted := idx == a.agent.paletteHighlight
+						rowH := vr.h
+						titleSize := float32(13)
+						if touch {
+							titleSize = 13.5
+						}
+						btn := ui.ButtonBase(c.Key("palette-item-"+entry.key)).
+							Height(rowH).Radius(8).Padding(0, 12).Gap(9).
+							AlignItems(ui.Center).Justify(ui.Start).
+							Role(ui.RoleOption).Label(entry.title).AccessSelected(highlighted)
+						if entry.tooltip != "" {
+							btn.Tooltip(entry.tooltip)
+						}
+						if highlighted && a.agent.paletteShown != entry.key {
+							// The highlight moved to it: it scrolls into view
+							// once, so the wheel scrolls on past it.
+							a.agent.paletteShown = entry.key
+							btn.ScrollIntoView()
+						}
+						if btn.Pressed() {
+							btn.Background(p.Pressed)
+						} else if highlighted || touchHover(c, btn) {
+							btn.Background(surf.RowSelected)
+						}
+						applyTouchPressScale(c, btn, 0.985, a.agentMotionDisabled(c))
+						if btn.Clicked() {
+							a.touchHapticSelection(c)
+						}
+
+						btn.Children(func() {
+							switch entry.kind {
+							case paletteEntrySession:
+								chipName := entry.projectName
+								if chipName == "" {
+									chipName = entry.title
+								}
+								renderProjectMonogram(c, t.Dark, p, chipName, 20, 5, 9.5, entry.danger)
+							case paletteEntryTerminal:
+								ui.Box(c).Size(20, 20).Center().Shrink(0).Children(func() {
+									terminalIcon.standardView(c, tones.Secondary)
+								})
+							case paletteEntryProject:
+								if entry.key == "proj-add" {
+									agentFolderPlusIcon.standardView(c, tones.Secondary).Shrink(0)
+								} else {
+									renderProjectMonogram(c, t.Dark, p, entry.title, 20, 5, 9.5, false)
+								}
+							default:
+								agentSquarePenIcon.standardView(c, tones.Secondary).Shrink(0)
+							}
+
+							titleTxt := ui.Text(c, entry.title).FontSize(titleSize).SingleLine().Ellipsis("…").MinWidth(0).TextColor(p.Text)
+							if entry.subtitle == "" {
+								titleTxt.Grow(1)
+							} else {
+								titleTxt.Shrink(1)
+								ui.Text(c, entry.subtitle).FontSize(11.5).TextColor(tones.Tertiary).
+									SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+							}
+							if highlighted || entry.active {
+								titleTxt.FontWeight(600)
+							}
+
+							if entry.tag != "" {
+								ui.Box(c).Padding(1, 6).Radius(4).Background(surf.SegmentTrackBg).Shrink(0).Children(func() {
+									ui.Text(c, entry.tag).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
+								})
+							} else if entry.kind == paletteEntrySession && entry.projectName != "" {
+								ui.Box(c).Padding(1, 6).Radius(4).Background(surf.SegmentTrackBg).Shrink(0).Children(func() {
+									ui.Text(c, entry.projectName).FontSize(10.5).TextColor(tones.Tertiary).MaxWidth(110).SingleLine().Ellipsis("…")
+								})
+							}
+
+							if entry.badge != "" && !(touch && entry.kind == paletteEntryCommand) {
+								badgeCol := tones.Tertiary
+								if entry.running {
+									badgeCol = p.Accent
+								}
+								ui.Text(c, entry.badge).FontSize(11).FontFeatures("tnum").TextColor(badgeCol).SingleLine().Shrink(0)
+							}
+
+							if !touch && unfiltered && idx < 6 {
+								ui.Box(c).Padding(1, 5).Radius(4).
+									Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Shrink(0).Children(func() {
+									ui.Text(c, platformCmdKeyText("⌘", "Ctrl+")+strconv.Itoa(idx+1)).FontSize(10.5).FontFeatures("tnum").TextColor(tones.Secondary).SingleLine()
+								})
+							}
+						})
+
+						btn.OnClick(func() {
+							runEntry(idx)
+						})
+						if entry.sessionCopyID != "" {
+							copyID := entry.sessionCopyID
+							services := c.Services()
+							a.attachAdaptiveContextMenuLazy(c, p, btn, "palette-entry-actions-"+entry.key, entry.title, func() []phoneActionSheetItem {
+								copyIc := copyIcon
+								return []phoneActionSheetItem{{
+									label: tx.AgentCopySessionID(),
+									icon:  &copyIc,
+									run:   func() { services.WriteClipboard(copyID) },
+								}}
+							})
+						}
+					}
+					if botPadH > 0 {
+						ui.Box(c.Key("palette-vpad-bot")).FillWidth().Height(botPadH).Shrink(0)
 					}
 				})
 			})

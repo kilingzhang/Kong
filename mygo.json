@@ -1,7 +1,7 @@
 {
   "name": "Kong",
   "identifier": "app.kong",
-  "version": "0.2.20",
+  "version": "0.2.29",
   "out": "build",
   "urlSchemes": [
     "kong"
@@ -33,20 +33,29 @@
     "team": "SD58V5WA54",
     "distribution": "app-store",
     "provisioningProfile": "Kong TestFlight",
-    "buildNumber": "17",
+    "buildNumber": "27",
     "infoPlist": {
-      "CFBundleShortVersionString": "0.2.20",
+      "CFBundleShortVersionString": "0.2.29",
       "NSMicrophoneUsageDescription": "Kong uses your microphone to record voice messages in coding sessions.",
+      "NSSpeechRecognitionUsageDescription": "Kong uses on-device speech recognition to dictate prompts into coding sessions.",
       "NSCameraUsageDescription": "Kong uses your camera to scan server pairing QR codes.",
-      "NSPhotoLibraryUsageDescription": "Kong uses your photo library to attach images to coding sessions.",
+      "NSPhotoLibraryUsageDescription": "Kong uses your photo library to attach photos and videos to coding sessions.",
       "NSLocalNetworkUsageDescription": "Kong finds your own Macs on the local network to share terminals, files and the desktop.",
       "NSBonjourServices": [
         "_kong._tcp"
       ],
+      "NSSupportsLiveActivities": true,
+      "NSSupportsLiveActivitiesFrequentUpdates": true,
       "UIBackgroundModes": [
         "audio"
       ]
-    }
+    },
+    "extensions": [
+      {
+        "path": "build/ios-extensions/KongLiveActivity.appex",
+        "provisioningProfile": "Kong Live Activity TestFlight"
+      }
+    ]
   },
   "android": {
     "permissions": [

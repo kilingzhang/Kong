@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -60,14 +61,14 @@ type shortcutState struct {
 	menu                      *mygo.MenuItem
 	nativeKeys                []shortcutNativeKey
 
-	cacheValid           bool
-	cacheGen             uint64
-	snapRecorded         map[string]string
-	snapOrder            []string
-	snapFileBindings     []shortcutBinding
-	compiledSpecs        []compiledShortcutSpec
-	compiledExtraCmdEq   bool
-	ctxCaches            []*shortcutCtxCache
+	cacheValid         bool
+	cacheGen           uint64
+	snapRecorded       map[string]string
+	snapOrder          []string
+	snapFileBindings   []shortcutBinding
+	compiledSpecs      []compiledShortcutSpec
+	compiledExtraCmdEq bool
+	ctxCaches          []*shortcutCtxCache
 }
 
 type compiledShortcutSpec struct {
@@ -245,6 +246,7 @@ func (p shortcutPreferences) executableWinner(key string) string {
 	}
 	return winner
 }
+
 var shortcutReplacer = strings.NewReplacer(
 	"command", "cmd",
 	"control", "ctrl",
@@ -459,6 +461,42 @@ func shortcutDisplay(key string) string {
 	}
 	var b strings.Builder
 	b.Grow(16)
+	if runtime.GOOS != "darwin" {
+		if mods&shortcutModCmd != 0 || mods&shortcutModCtrl != 0 {
+			b.WriteString("Ctrl+")
+		}
+		if mods&shortcutModAlt != 0 {
+			b.WriteString("Alt+")
+		}
+		if mods&shortcutModShift != 0 {
+			b.WriteString("Shift+")
+		}
+		switch last {
+		case "ctrl", "cmd":
+			b.WriteString("Ctrl")
+		case "alt":
+			b.WriteString("Alt")
+		case "shift":
+			b.WriteString("Shift")
+		case "left":
+			b.WriteString("←")
+		case "right":
+			b.WriteString("→")
+		case "up":
+			b.WriteString("↑")
+		case "down":
+			b.WriteString("↓")
+		case "enter":
+			b.WriteString("Enter")
+		case "backspace":
+			b.WriteString("Backspace")
+		case "escape":
+			b.WriteString("Esc")
+		default:
+			b.WriteString(strings.ToUpper(last))
+		}
+		return b.String()
+	}
 	if mods&shortcutModCtrl != 0 {
 		b.WriteString("⌃")
 	}
@@ -520,7 +558,7 @@ func parseShortcut(key string) (ui.Modifiers, ui.Key, bool) {
 	for _, part := range parts[:len(parts)-1] {
 		switch part {
 		case "cmd":
-			mods |= ui.Super
+			mods |= ui.Cmd
 		case "ctrl":
 			mods |= ui.Ctrl
 		case "shift":
@@ -563,6 +601,8 @@ func shortcutSupported(id string) bool {
 		"client.font.increase", "client.font.decrease", "client.font.reset",
 		"client.usage.open":
 		return true
+	case "client.creation.open", "client.creation.workshop":
+		return runtime.GOOS == "darwin"
 	}
 	return false
 }
@@ -636,8 +676,14 @@ func (a *app) executeShortcut(id string) bool {
 	case "client.update.set_automation", "client.update.set_channel":
 		a.openUpdateSettings()
 	case "client.creation.open":
+		if runtime.GOOS != "darwin" {
+			return false
+		}
 		a.openCreationSession(false)
 	case "client.creation.workshop":
+		if runtime.GOOS != "darwin" {
+			return false
+		}
 		a.openCreativeWorkshop()
 	case "client.usage.open":
 		a.toggleUsage()
@@ -773,9 +819,19 @@ func (a *app) executeShortcut(id string) bool {
 			return false
 		}
 		keepParentID := ""
-		if blk := wl.Blocks[win.FocusedBlockID]; blk != nil && blk.Kind == blockKindAgentChat {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
-				rootID := a.agentRootCompanionParentID(sess.ID)
+		if blk := wl.Blocks[win.FocusedBlockID]; blk != nil {
+			childSessID := ""
+			if blk.Kind == blockKindAgentChat {
+				if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.IsHiddenChild() {
+					childSessID = sess.ID
+				}
+			} else if blk.Kind == blockKindRightPanel {
+				if scBlk := a.activeRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
+					childSessID = scBlk.SessionID
+				}
+			}
+			if childSessID != "" {
+				rootID := a.agentRootCompanionParentID(childSessID)
 				if parent := a.chatBlockForSessionInWindow(win, rootID); parent != nil {
 					keepParentID = parent.ID
 				}
@@ -1097,23 +1153,31 @@ func (a *app) registerShortcuts(c *ui.Context) {
 						return
 					}
 					parts := []string{}
-					if m&ui.Ctrl != 0 {
+					if m&ui.Cmd != 0 {
+						parts = append(parts, "cmd")
+					}
+					if ui.Cmd != ui.Ctrl && m&ui.Ctrl != 0 {
 						parts = append(parts, "ctrl")
 					}
 					if m&ui.Alt != 0 {
 						parts = append(parts, "alt")
 					}
-					if m&ui.Super != 0 {
+					if ui.Cmd != ui.Super && m&ui.Super != 0 {
 						parts = append(parts, "cmd")
 					}
 					if m&ui.Shift != 0 {
 						parts = append(parts, "shift")
 					}
 					parts = append(parts, name)
-					a.prefs.Shortcuts.set(s.recording, strings.Join(parts, "+"))
+					recID := s.recording
+					combo := strings.Join(parts, "+")
+					target := a.effectiveSettingsTarget()
 					a.setShortcutRecording("")
-					a.preferencesChanged()
-					a.syncShortcutMenu()
+					a.withTargetSettingsAction(target, func() {
+						a.prefs.Shortcuts.set(recID, combo)
+						a.preferencesChanged()
+						a.syncShortcutMenu()
+					})
 				})
 			}
 		}
@@ -1125,7 +1189,7 @@ func (a *app) registerShortcuts(c *ui.Context) {
 		c.OnWindowShortcut(entry.mods, entry.key, entry.fn)
 	}
 	if cc.extraFn != nil {
-		c.OnWindowShortcut(ui.Super, ui.KeyEqual, cc.extraFn)
+		c.OnWindowShortcut(ui.Cmd, ui.KeyEqual, cc.extraFn)
 	}
 }
 
@@ -1133,28 +1197,49 @@ func (a *app) shortcutConfigurationMenu(c *ui.Context) {
 	_, p, _ := a.applyTheme(c)
 	tx := a.tx(c)
 	services := c.Services()
-	settingsIconButton(c, "shortcuts-configuration", p, tx.ShortcutsConfigButton(), settingsIcon).
-		Tooltip(tx.ShortcutsConfigButton()).
-		PopoverMenuButton(func(m *ui.Menu) {
-			if m.Item(tx.ShortcutsCopyConfigPath()).Chosen() {
-				services.WriteClipboard(preferencesPath())
-			}
-			if m.Item(tx.ShortcutsCopyLua()).Chosen() {
-				services.WriteClipboard(a.prefs.Shortcuts.lua())
-			}
-			m.Separator()
-			if m.Item(tx.ShortcutsResetRecorded()).Chosen() {
-				if len(a.prefs.Shortcuts.Recorded) == 0 {
-					a.actionBlockedToast(tx.ShortcutsResetRecorded(), tx.ShortcutsResetBlocked())
-					return
-				}
-				a.prefs.Shortcuts.Recorded = map[string]string{}
-				a.prefs.Shortcuts.Order = nil
-				a.setShortcutRecording("")
-				a.preferencesChanged()
-				a.syncShortcutMenu()
-			}
-		})
+	btn := settingsIconButton(c, "shortcuts-configuration", p, tx.ShortcutsConfigButton(), settingsIcon).
+		Tooltip(tx.ShortcutsConfigButton())
+	copyIc := copyIcon
+	resetIc := agentResetIcon
+	items := []phoneActionSheetItem{
+		{
+			label: tx.ShortcutsCopyConfigPath(),
+			icon:  &copyIc,
+			run:   func() { services.WriteClipboard(preferencesPath()) },
+		},
+		{
+			label: tx.ShortcutsCopyLua(),
+			icon:  &copyIc,
+			run:   func() { services.WriteClipboard(a.prefs.Shortcuts.lua()) },
+		},
+		{separator: true},
+		{
+			label:       tx.ShortcutsResetRecorded(),
+			icon:        &resetIc,
+			destructive: true,
+			run: func() {
+				target := a.effectiveSettingsTarget()
+				a.withTargetSettingsAction(target, func() {
+					if len(a.prefs.Shortcuts.Recorded) == 0 {
+						a.actionBlockedToast(tx.ShortcutsResetRecorded(), tx.ShortcutsResetBlocked())
+						return
+					}
+					a.prefs.Shortcuts.Recorded = map[string]string{}
+					a.prefs.Shortcuts.Order = nil
+					a.setShortcutRecording("")
+					a.preferencesChanged()
+					a.syncShortcutMenu()
+				})
+			},
+		},
+	}
+	if isPhoneWorkspace(c) && a.useTouchUI(c) {
+		a.attachAdaptiveMenuButton(c, p, btn, "shortcuts-configuration-sheet", tx.ShortcutsConfigButton(), items)
+		return
+	}
+	btn.PopoverMenuButton(func(m *ui.Menu) {
+		populateUIMenuFromActions(m, items)
+	})
 }
 
 func (a *app) shortcutSettings(c *ui.Context, p uiPalette, card ui.Color) {
@@ -1182,7 +1267,11 @@ func (a *app) shortcutSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				})
 			}
 		})
-		settingsFootnote(c, p, tx.ShortcutsIntro())
+		intro := tx.ShortcutsIntro()
+		if runtime.GOOS != "darwin" {
+			intro = tx.ShortcutsIntroCtrl()
+		}
+		settingsFootnote(c, p, intro)
 		actions := a.prefs.Shortcuts.sortedIn(s.query, locale)
 		if !platformDesktop {
 			actions = slices.DeleteFunc(actions, func(action shortcutAction) bool {
@@ -1260,10 +1349,14 @@ func (a *app) shortcutRow(c *ui.Context, p uiPalette, trackColor ui.Color, actio
 						FontSize(13).Padding(0).Size(26, 26).Radius(7).
 						Background(trackColor).TextColor(p.Text).Border(1, t.Text.Alpha(.12)).
 						Disabled(key == "").OnClick(func() {
-						a.prefs.Shortcuts.set(action.ID, "")
+						target := a.effectiveSettingsTarget()
+						actID := action.ID
 						a.setShortcutRecording("")
-						a.preferencesChanged()
-						a.syncShortcutMenu()
+						a.withTargetSettingsAction(target, func() {
+							a.prefs.Shortcuts.set(actID, "")
+							a.preferencesChanged()
+							a.syncShortcutMenu()
+						})
 					})
 				})
 			} else {
@@ -1390,6 +1483,9 @@ func (a *app) attachShortcutMenu(menu *mygo.Menu) *mygo.Menu {
 	return menu
 }
 func (a *app) syncShortcutMenu() {
+	if a.settings.editingRemotePrefsID != "" {
+		return
+	}
 	if item := a.shortcuts.menu; item != nil {
 		item.SetAccelerator(a.settingsMenuAccelerator())
 	}
@@ -1473,7 +1569,7 @@ func (a *app) closeFocusedPane() bool {
 		return false
 	}
 	blk := wl.Blocks[win.FocusedBlockID]
-	isSideChat := blk != nil && len(blk.SideChatTabs) > 0
+	isSideChat := blk != nil && (len(blk.SideChatTabs) > 0 || (blk.Kind == blockKindRightPanel && a.rightPanelHasSideChat(blk.ID)))
 	if blk != nil && !isSideChat {
 		if sess, ok := a.agentFindSession(blk.SessionID); ok {
 			isSideChat = sess.IsHiddenChild()

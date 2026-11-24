@@ -22,13 +22,57 @@ import (
 	"github.com/egoist/mygo/plugins/permissionflow"
 
 	"kong/internal/agentsvc"
+	"kong/internal/mobilevoice"
 )
 
 const (
 	agentAudioMetaCacheLimit = 256
-	agentVoiceWaveBars       = 18
-	agentVoiceSampleInterval = 70 * time.Millisecond
+	agentVoiceWaveBars       = 64
+	agentVoiceSampleInterval = 50 * time.Millisecond
+	agentVoiceMaxDurationSec = 5 * 60
 )
+
+type agentVoicePhase string
+
+const (
+	voicePhaseIdle         agentVoicePhase = "idle"
+	voicePhasePreparing    agentVoicePhase = "preparing"
+	voicePhaseRecording    agentVoicePhase = "recording"
+	voicePhaseTranscribing agentVoicePhase = "transcribing"
+	voicePhaseError        agentVoicePhase = "error"
+)
+
+type agentVoiceErrorCode string
+
+const (
+	voiceErrNone                agentVoiceErrorCode = ""
+	voiceErrMicDenied           agentVoiceErrorCode = "microphone-blocked"
+	voiceErrSpeechDenied        agentVoiceErrorCode = "speech-blocked"
+	voiceErrUnavailable         agentVoiceErrorCode = "unavailable"
+	voiceErrUnsupportedLocale   agentVoiceErrorCode = "language-unsupported"
+	voiceErrStartFailed         agentVoiceErrorCode = "start-failed"
+	voiceErrInterrupted         agentVoiceErrorCode = "interrupted"
+	voiceErrBackground          agentVoiceErrorCode = "background"
+	voiceErrTranscriptionFailed agentVoiceErrorCode = "transcription-failed"
+	voiceErrNoSpeech            agentVoiceErrorCode = "no-speech"
+	voiceErrDraftChanged        agentVoiceErrorCode = "draft-changed"
+)
+
+type agentVoiceErrorAction string
+
+const (
+	voiceErrActionNone     agentVoiceErrorAction = ""
+	voiceErrActionRetry    agentVoiceErrorAction = "retry"
+	voiceErrActionSettings agentVoiceErrorAction = "settings"
+)
+
+type voiceDraftSnapshot struct {
+	blockID  string
+	ownerKey string
+	text     string
+	selStart int
+	selEnd   int
+}
 
 var agentTempFileSeq atomic.Uint64
 
@@ -66,13 +110,43 @@ type agentAudioPlaybackState struct {
 }
 
 type agentVoiceState struct {
-	blockID       string
-	outPath       string
-	recorder      agentVoiceRecorder
-	levels        [agentVoiceWaveBars]float32
-	lastSample    time.Time
-	reqGeneration uint64
-	guideCancel   context.CancelFunc
+	blockID                 string
+	outPath                 string
+	recorder                agentVoiceRecorder
+	levels                  [agentVoiceWaveBars]float32
+	lastSample              time.Time
+	reqGeneration           uint64
+	guideCancel             context.CancelFunc
+	phase                   agentVoicePhase
+	errorCode               agentVoiceErrorCode
+	errorAction             agentVoiceErrorAction
+	errorDetail             string
+	dictationSvc            mobilevoice.Service
+	dictationCancel         context.CancelFunc
+	dictationWAVPath        string
+	dictationLocale         string
+	dictationPrepDone       chan struct{}
+	dictationPrepLocale     string
+	dictationPrepErr        error
+	dictationSnapshot       voiceDraftSnapshot
+	dictationStartedAt      time.Time
+	dictationElapsed        time.Duration
+	retryWAVPath            string
+	retryLocale             string
+	retryOwnerKey           string
+	retryBlockID            string
+	floatingExpanded        bool
+	dictationServiceFactory func() (mobilevoice.Service, error)
+	dictationAsync          bool
+}
+
+func (v *agentVoiceState) resetPreservingPrefs(nextGen uint64) agentVoiceState {
+	return agentVoiceState{
+		reqGeneration:           nextGen,
+		phase:                   voicePhaseIdle,
+		dictationServiceFactory: v.dictationServiceFactory,
+		dictationAsync:          v.dictationAsync,
+	}
 }
 
 func (v *agentVoiceState) cancelGuide() {
@@ -342,6 +416,144 @@ func (a *app) agentStopAudioPlayback() {
 	}
 }
 
+func (a *app) agentResolvedAudioSource(serverID, pathOrURI string) string {
+	source := strings.TrimSpace(pathOrURI)
+	if a == nil || source == "" {
+		return source
+	}
+	if len(source) >= 11 && strings.EqualFold(source[:11], "data:audio/") {
+		return source
+	}
+	sid := normalizeServerID(serverID)
+	if !a.shouldUseRemoteFS(sid) {
+		return source
+	}
+	key := qualifyServerEntityID(sid, source)
+	a.agent.remoteAudioMu.Lock()
+	cached := a.agent.remoteAudioCache[key]
+	a.agent.remoteAudioMu.Unlock()
+	if cached != "" && fileExistsOnDisk(cached) {
+		return cached
+	}
+	return source
+}
+
+func (a *app) agentRemoteAudioLoading(serverID, pathOrURI string) bool {
+	source := strings.TrimSpace(pathOrURI)
+	if a == nil || source == "" {
+		return false
+	}
+	sid := normalizeServerID(serverID)
+	if !a.shouldUseRemoteFS(sid) {
+		return false
+	}
+	key := qualifyServerEntityID(sid, source)
+	a.agent.remoteAudioMu.Lock()
+	loading := a.agent.remoteAudioLoading[key]
+	a.agent.remoteAudioMu.Unlock()
+	return loading
+}
+
+func (a *app) agentToggleAudioPlaybackForServer(serverID, pathOrURI string) {
+	if a == nil {
+		return
+	}
+	source := strings.TrimSpace(pathOrURI)
+	if source == "" {
+		return
+	}
+	if len(source) >= 11 && strings.EqualFold(source[:11], "data:audio/") {
+		a.agentToggleAudioPlayback(source)
+		return
+	}
+	sid := normalizeServerID(serverID)
+	if !a.shouldUseRemoteFS(sid) {
+		a.agentToggleAudioPlayback(source)
+		return
+	}
+	key := qualifyServerEntityID(sid, source)
+	a.agent.remoteAudioMu.Lock()
+	cached := a.agent.remoteAudioCache[key]
+	loading := a.agent.remoteAudioLoading[key]
+	a.agent.remoteAudioMu.Unlock()
+	if cached != "" && fileExistsOnDisk(cached) {
+		a.agentToggleAudioPlayback(cached)
+		return
+	}
+	if loading {
+		return
+	}
+	client := a.serverClientFor(sid)
+	if client == nil {
+		if fileExistsOnDisk(source) {
+			a.agentToggleAudioPlayback(source)
+		}
+		return
+	}
+	a.agent.remoteAudioMu.Lock()
+	if a.agent.remoteAudioLoading == nil {
+		a.agent.remoteAudioLoading = make(map[string]bool)
+	}
+	a.agent.remoteAudioLoading[key] = true
+	a.agent.remoteAudioMu.Unlock()
+	a.agentInvalidateWindows()
+
+	fetchAndPlay := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		st, err := client.FSStat(ctx, source)
+		var localPath string
+		if err == nil {
+			if !st.Exists || st.IsDir {
+				if fileExistsOnDisk(source) {
+					localPath = source
+				} else {
+					err = fmt.Errorf("audio file not found")
+				}
+			} else if st.Size > filePreviewMaxRemoteAudioSize {
+				err = fmt.Errorf("audio exceeds %d MiB limit", filePreviewMaxRemoteAudioSize>>20)
+			} else {
+				var modTime time.Time
+				if st.ModTime != "" {
+					if parsed, pErr := time.Parse(time.RFC3339, st.ModTime); pErr == nil {
+						modTime = parsed
+					}
+				}
+				localPath, err = a.fetchRemoteMediaToCache(ctx, client, sid, source, st.Size, modTime, filePreviewMaxRemoteAudioSize, ".wav")
+			}
+		} else if fileExistsOnDisk(source) {
+			localPath = source
+			err = nil
+		}
+		a.agentRunOnMain(func() {
+			a.agent.remoteAudioMu.Lock()
+			delete(a.agent.remoteAudioLoading, key)
+			if err == nil && localPath != "" && localPath != source {
+				if a.agent.remoteAudioCache == nil {
+					a.agent.remoteAudioCache = make(map[string]string)
+				}
+				a.agent.remoteAudioCache[key] = localPath
+			}
+			a.agent.remoteAudioMu.Unlock()
+			if err != nil {
+				pb := &a.agent.audioPlayback
+				pb.mu.Lock()
+				pb.source = source
+				pb.errMsg = err.Error()
+				pb.mu.Unlock()
+				a.agentInvalidateWindows()
+				return
+			}
+			a.agentToggleAudioPlayback(localPath)
+		})
+	}
+	if !a.runtimeReady {
+		fetchAndPlay()
+		return
+	}
+	go fetchAndPlay()
+}
+
 func (a *app) agentToggleAudioPlayback(pathOrURI string) {
 	if a == nil {
 		return
@@ -569,25 +781,68 @@ func (a *app) agentVoiceIsRecording(blockID string) bool {
 		return false
 	}
 	if blockID == "" {
-		return false
+		return true
 	}
 	return a.agent.voice.blockID == blockID
 }
 
 func (a *app) agentVoiceElapsed(blockID string, now time.Time) time.Duration {
+	if a.agentVoiceIsDictating(blockID) {
+		switch a.agent.voice.phase {
+		case voicePhaseRecording:
+			if a.agent.voice.dictationStartedAt.IsZero() {
+				return 0
+			}
+			if !now.IsZero() {
+				if d := now.Sub(a.agent.voice.dictationStartedAt); d >= 0 {
+					return d
+				}
+			}
+			return max(0, time.Since(a.agent.voice.dictationStartedAt))
+		case voicePhaseTranscribing:
+			return a.agent.voice.dictationElapsed
+		default:
+			return 0
+		}
+	}
 	if !a.agentVoiceIsRecording(blockID) {
 		return 0
 	}
-	_ = now
 	return a.agent.voice.recorder.Elapsed()
 }
 
 func (a *app) agentVoiceLevels(blockID string) [agentVoiceWaveBars]float32 {
+	return a.agentVoiceLevelsAt(blockID, time.Now())
+}
+
+func (a *app) agentVoiceLevelsAt(blockID string, now time.Time) [agentVoiceWaveBars]float32 {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if a.agentVoiceDictationPhase(blockID) == voicePhaseRecording {
+		if a.agent.voice.lastSample.IsZero() || now.Sub(a.agent.voice.lastSample) >= agentVoiceSampleInterval || now.Before(a.agent.voice.lastSample) {
+			var level float32
+			if svc := a.agent.voice.dictationSvc; svc != nil {
+				if st, err := svc.Metering(); err == nil {
+					level = agentClampUnitFloat32(float32(st.Level))
+					if st.Interrupted {
+						gen := a.agent.voice.reqGeneration
+						bID := a.agent.voice.blockID
+						reason := st.InterruptReason
+						a.handleVoiceRecordingInterruption(bID, gen, reason)
+					}
+				}
+			}
+			copy(a.agent.voice.levels[:agentVoiceWaveBars-1], a.agent.voice.levels[1:])
+			a.agent.voice.levels[agentVoiceWaveBars-1] = level
+			a.agent.voice.lastSample = now
+		}
+		return a.agent.voice.levels
+	}
 	if !a.agentVoiceIsRecording(blockID) {
 		return [agentVoiceWaveBars]float32{}
 	}
-	now := time.Now()
-	if a.agent.voice.lastSample.IsZero() || now.Sub(a.agent.voice.lastSample) >= agentVoiceSampleInterval {
+	if a.agent.voice.lastSample.IsZero() || now.Sub(a.agent.voice.lastSample) >= agentVoiceSampleInterval || now.Before(a.agent.voice.lastSample) {
 		copy(a.agent.voice.levels[:agentVoiceWaveBars-1], a.agent.voice.levels[1:])
 		a.agent.voice.levels[agentVoiceWaveBars-1] = agentClampUnitFloat32(a.agent.voice.recorder.Level())
 		a.agent.voice.lastSample = now
@@ -697,19 +952,18 @@ func (a *app) agentStartVoiceRecordNow(blockID string, factory func() agentVoice
 		pv := a.agent.ensurePaneView(blockID)
 		pv.micDeniedMsg = err.Error()
 		a.agent.voice.cancelGuide()
-		a.agent.voice = agentVoiceState{reqGeneration: a.agent.voice.reqGeneration}
+		a.agent.voice = a.agent.voice.resetPreservingPrefs(a.agent.voice.reqGeneration)
 		a.agentInvalidateWindows()
 		return
 	}
 
 	a.agent.voice.cancelGuide()
-	a.agent.voice = agentVoiceState{
-		blockID:       blockID,
-		outPath:       outPath,
-		recorder:      rec,
-		lastSample:    time.Now(),
-		reqGeneration: a.agent.voice.reqGeneration,
-	}
+	next := a.agent.voice.resetPreservingPrefs(a.agent.voice.reqGeneration)
+	next.blockID = blockID
+	next.outPath = outPath
+	next.recorder = rec
+	next.lastSample = time.Now()
+	a.agent.voice = next
 	a.agentInvalidateWindows()
 }
 
@@ -720,7 +974,7 @@ func (a *app) agentFinishVoiceRecord(blockID string) {
 	rec := a.agent.voice.recorder
 	outPath := a.agent.voice.outPath
 	a.agent.voice.cancelGuide()
-	a.agent.voice = agentVoiceState{reqGeneration: a.agent.voice.reqGeneration + 1}
+	a.agent.voice = a.agent.voice.resetPreservingPrefs(a.agent.voice.reqGeneration + 1)
 
 	durMs, err := rec.Stop()
 	if err == nil && durMs > 0 {
@@ -759,7 +1013,7 @@ func (a *app) agentCancelVoiceRecord(blockID string) {
 	rec := a.agent.voice.recorder
 	outPath := a.agent.voice.outPath
 	a.agent.voice.cancelGuide()
-	a.agent.voice = agentVoiceState{reqGeneration: a.agent.voice.reqGeneration + 1}
+	a.agent.voice = a.agent.voice.resetPreservingPrefs(a.agent.voice.reqGeneration + 1)
 
 	if rec != nil {
 		_ = rec.Cancel()
@@ -805,6 +1059,7 @@ func (a *app) agentOpenMicSettings() {
 func (a *app) agentStopAllAudioAndRecording() {
 	a.agentStopAudioPlayback()
 	a.agentCancelVoiceRecord("")
+	a.agentCancelVoiceDictation("")
 	a.agent.voice.cancelGuide()
 }
 

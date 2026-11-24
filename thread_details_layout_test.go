@@ -1,0 +1,458 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/internal/testpreview"
+)
+
+func TestResolveThreadDetailsCardLayoutMatchesT3Code(t *testing.T) {
+	// With Kong's 16px lane padding, 640px minChatWidth, 32px clearance, 280px card, 12px gap:
+	// minimum inline pane width = 640 + 16 + 32 + 280 + 12 = 980px.
+	for _, w := range []float32{0, 420, 760, 800, 900, 979} {
+		if _, ok := resolveThreadDetailsCardLayout(w, 800, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0); ok {
+			t.Fatalf("paneW=%.0f should fall back to popover mode, not inline", w)
+		}
+	}
+	for _, w := range []float32{980, 1072, 1152, 1440, 1800} {
+		pl, ok := resolveThreadDetailsCardLayout(w, 800, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0)
+		if !ok {
+			t.Fatalf("paneW=%.0f should allow inline mode", w)
+		}
+		if pl.Width != threadDetailsCardWidth || pl.Right != threadDetailsCardGap || pl.X != w-threadDetailsCardWidth-threadDetailsCardGap {
+			t.Fatalf("paneW=%.0f unexpected placement: %+v", w, pl)
+		}
+		if pl.Y != threadDetailsCardGap || pl.Height != 800-threadDetailsCardGap*2 {
+			t.Fatalf("paneW=%.0f unexpected vertical placement: %+v", w, pl)
+		}
+	}
+
+	// Short viewport below 160px card height falls back to popover.
+	if _, ok := resolveThreadDetailsCardLayout(1200, 180, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0); ok {
+		t.Fatal("expected short pane (height 180 -> card height 156 < 160) to fall back to popover")
+	}
+}
+
+func TestResolveChatCanvasLayoutClearsInlineDetailsCardAcrossWidths(t *testing.T) {
+	const maxChatW = float32(840)
+	var prevLeft float32
+	hasPrev := false
+	for w := 980; w <= 2000; w++ {
+		wf := float32(w)
+		card, ok := resolveThreadDetailsCardLayout(wf, 900, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0)
+		if !ok {
+			t.Fatalf("width=%d should fit inline card", w)
+		}
+		lane := resolveChatCanvasLayout(wf, threadDetailsChatLanePadding, maxChatW, &card)
+		if lane.Left < threadDetailsChatLanePadding-0.01 {
+			t.Fatalf("width=%d left=%.2f < padding", w, lane.Left)
+		}
+		if lane.Width < threadDetailsMinChatWidth-0.01 {
+			t.Fatalf("width=%d chat width=%.2f < minChatWidth", w, lane.Width)
+		}
+		if gap := card.X - (lane.Left + lane.Width); gap < threadDetailsCardClearance-0.01 {
+			t.Fatalf("width=%d chat right=%.2f crowds card left=%.2f (gap=%.2f < %.2f)", w, lane.Left+lane.Width, card.X, gap, threadDetailsCardClearance)
+		}
+		if hasPrev && math.Abs(float64(lane.Left-prevLeft)) > 1.01 {
+			t.Fatalf("width=%d chat left jumped from %.2f to %.2f", w, prevLeft, lane.Left)
+		}
+		prevLeft = lane.Left
+		hasPrev = true
+	}
+
+	// Ultra-wide canvas keeps chat centered with zero right inset when it already clears the card.
+	wideCard, _ := resolveThreadDetailsCardLayout(2000, 900, threadDetailsChatLanePadding, threadDetailsMinChatWidth, 0)
+	wideLane := resolveChatCanvasLayout(2000, threadDetailsChatLanePadding, maxChatW, &wideCard)
+	if wideLane.InsetEnd != 0 || math.Abs(float64(wideLane.Left-(2000-maxChatW)/2)) > 0.01 {
+		t.Fatalf("expected centered chat on ultra-wide canvas, got %+v", wideLane)
+	}
+}
+
+func TestResolveThreadDetailsCardDensity(t *testing.T) {
+	if got := resolveThreadDetailsCardDensity(400, 320, 180); got != tdDensityFull {
+		t.Fatalf("got %q, want full", got)
+	}
+	if got := resolveThreadDetailsCardDensity(260, 320, 180); got != tdDensityCompact {
+		t.Fatalf("got %q, want compact", got)
+	}
+	if got := resolveThreadDetailsCardDensity(160, 320, 180); got != tdDensityEssential {
+		t.Fatalf("got %q, want essential", got)
+	}
+}
+
+func TestThreadDetailsFloatNeverOccludesComposerAndCollapsesPreviousSubagents(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("ZDOTDIR", t.TempDir())
+	repoDir, _ := setupWorkspaceTestGitRepo(t)
+
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	proj, _, err := svc.AddProject("Utility-X", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, snap, err := svc.CreateSession(proj.ID, "Deploy & Release", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Add 1 active subagent + 18 finished subagents (mix of failed/completed/interrupted),
+	// reproducing the exact crowded ThreadDetails scenario from production.
+	sessions := append([]agentsvc.Session(nil), snap.Sessions...)
+	sessions = append(sessions, agentsvc.Session{
+		ID:        "ses_sub_active_0",
+		ProjectID: proj.ID,
+		Title:     "Live Verifier",
+		Lineage:   agentsvc.SessionLineage{Kind: agentsvc.LineageKindSubagent, ParentSessionID: parent.ID},
+		ProviderSubagent: &agentsvc.ProviderSubagentMeta{
+			Origin:    agentsvc.SubagentOriginAppOwned,
+			AgentPath: "/root/Live Verifier",
+			Status:    agentsvc.SubagentStatusRunning,
+		},
+	})
+	statuses := []string{agentsvc.SubagentStatusFailed, agentsvc.SubagentStatusCompleted, agentsvc.SubagentStatusInterrupted}
+	for i := 1; i <= 18; i++ {
+		sessions = append(sessions, agentsvc.Session{
+			ID:        fmt.Sprintf("ses_sub_prev_%02d", i),
+			ProjectID: proj.ID,
+			Title:     fmt.Sprintf("Review Agent %02d", i),
+			Lineage:   agentsvc.SessionLineage{Kind: agentsvc.LineageKindSubagent, ParentSessionID: parent.ID},
+			ProviderSubagent: &agentsvc.ProviderSubagentMeta{
+				Origin:    agentsvc.SubagentOriginAppOwned,
+				AgentPath: fmt.Sprintf("/root/Review Agent %02d", i),
+				Status:    statuses[(i-1)%len(statuses)],
+			},
+		})
+	}
+	snap.Sessions = sessions
+
+	a := newApp()
+	defer a.shutdownTerminals()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.prefs.Interface.ThreadDetailsOpen = true
+	a.setTestAgentService(svc)
+	a.applyAgentIndex(snap)
+	a.agent.selectedProjectID = proj.ID
+
+	sv := a.agent.ensureSessionView(parent.ID)
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Text: "Deploy cluster update"},
+		{ID: "a1", TurnID: "t1", Kind: "assistant", Text: "Done deploying cluster update."},
+	}
+
+	// 1. Wide window (1360x840 -> chat pane ~1072px >= 980px):
+	//    Inline card opens AND shifts composer left so composer and card have >= 32px clearance!
+	tt := testpreview.NewTester(t, a.view, 1360, 840)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	a.bindActivePaneToSession(parent.ID)
+	tt.Frame()
+	tt.Frame()
+
+	tx := a.msg()
+	if !tt.HasText("Live Verifier") {
+		t.Fatal("expected active subagent to stay visible in Lineage")
+	}
+	if !tt.HasText(tx.TdLineagePreviousAgents()) {
+		t.Fatal("expected finished subagents to group under Previous agents disclosure")
+	}
+	if tt.HasText("Review Agent 01") {
+		t.Fatal("expected Previous agents to start collapsed by default (T3 Code parity)")
+	}
+	if !tt.HasText(tx.TdLineageFailedCount(6)) {
+		t.Fatalf("expected failed count badge %q on collapsed Previous agents row", tx.TdLineageFailedCount(6))
+	}
+
+	// Verify composer input and inline details card do NOT overlap horizontally!
+	composerField, ok := tt.AccessByRole(ui.RoleTextField, tx.AgentComposerPlaceholder())
+	if !ok {
+		t.Fatal("missing composer text field")
+	}
+	prevToggle, ok := tt.AccessByRole(ui.RoleButton, tx.TdLineagePreviousAgents())
+	if !ok {
+		t.Fatal("missing Previous agents toggle button")
+	}
+	if composerField.Bounds.X+composerField.Bounds.W > prevToggle.Bounds.X-16 {
+		t.Fatalf("composer overlaps inline ThreadDetailsCard: composer=%+v cardRow=%+v", composerField.Bounds, prevToggle.Bounds)
+	}
+	saveWorkspaceSnapshot(t, tt, "td-float-01-wide-inline-collapsed")
+
+	// Expand Previous agents -> shows first 6 rows + "Show 12 more" pagination button (T3 Code parity).
+	click(t, tt, tx.TdLineagePreviousAgents())
+	tt.Frame()
+	if !tt.HasText("Review Agent 01") || !tt.HasText("Review Agent 06") {
+		t.Fatal("expected first 6 previous agents after expanding")
+	}
+	if tt.HasText("Review Agent 07") {
+		t.Fatal("expected previous agents to paginate at 6 initially")
+	}
+	showMoreLabel := tx.TdLineageShowMore(12)
+	if !tt.HasText(showMoreLabel) {
+		t.Fatalf("expected pagination button %q", showMoreLabel)
+	}
+	saveWorkspaceSnapshot(t, tt, "td-float-02-wide-inline-expanded-6")
+	click(t, tt, showMoreLabel)
+	tt.Frame()
+	if !tt.HasText("Review Agent 18") {
+		t.Fatal("expected clicking Show 12 more to reveal remaining previous agents")
+	}
+
+	// 2. Narrow window (1080x840 -> chat pane ~792px < 980px, matching user's screenshot):
+	//    Inline card must NOT overlap composer; it falls back to popover mode!
+	tt.SetSize(1080, 840)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("Live Verifier") {
+		t.Fatal("expected inline ThreadDetailsCard to hide automatically on narrow pane (< 980px)")
+	}
+
+	// Clicking [=] opens the popover cleanly in narrow mode, and widening back to inline clears popoverOpen.
+	click(t, tt, tx.WorkspaceMenuTooltip())
+	tt.Frame()
+	if !tt.HasText("Live Verifier") || !tt.HasText(tx.TdLineagePreviousAgents()) {
+		t.Fatal("expected clicking Toggle thread details on narrow pane to open popover with Lineage")
+	}
+	saveWorkspaceSnapshot(t, tt, "td-float-03-narrow-popover-over-composer")
+	tt.SetSize(1360, 840)
+	tt.Frame()
+	tt.Frame()
+	// Returning to narrow width must NOT reopen the popover unasked (T3 Code ThreadDetailsCard invariant).
+	tt.SetSize(1080, 840)
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText("Live Verifier") {
+		t.Fatal("expected popover flag to stay closed after returning from inline mode to narrow mode")
+	}
+}
+
+func TestThreadDetailsMobilePhoneSheetAndIPadKeyboardAdaptation(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("ZDOTDIR", t.TempDir())
+	repoDir, _ := setupWorkspaceTestGitRepo(t)
+
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	proj, _, err := svc.AddProject("KongMobile", repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, snap, err := svc.CreateSession(proj.ID, "Mobile Thread Details", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := append([]agentsvc.Session(nil), snap.Sessions...)
+	sessions = append(sessions, agentsvc.Session{
+		ID:        "ses_mob_active",
+		ProjectID: proj.ID,
+		Title:     "Mobile Verifier",
+		Lineage:   agentsvc.SessionLineage{Kind: agentsvc.LineageKindSubagent, ParentSessionID: parent.ID},
+		ProviderSubagent: &agentsvc.ProviderSubagentMeta{
+			Origin:    agentsvc.SubagentOriginAppOwned,
+			AgentPath: "/root/Mobile Verifier",
+			Status:    agentsvc.SubagentStatusRunning,
+		},
+	})
+	for i := 1; i <= 10; i++ {
+		st := agentsvc.SubagentStatusCompleted
+		if i%2 == 1 {
+			st = agentsvc.SubagentStatusFailed
+		}
+		sessions = append(sessions, agentsvc.Session{
+			ID:        fmt.Sprintf("ses_mob_prev_%02d", i),
+			ProjectID: proj.ID,
+			Title:     fmt.Sprintf("Past Check %02d", i),
+			Lineage:   agentsvc.SessionLineage{Kind: agentsvc.LineageKindSubagent, ParentSessionID: parent.ID},
+			ProviderSubagent: &agentsvc.ProviderSubagentMeta{
+				Origin:    agentsvc.SubagentOriginAppOwned,
+				AgentPath: fmt.Sprintf("/root/Past Check %02d", i),
+				Status:    st,
+			},
+		})
+	}
+	snap.Sessions = sessions
+
+	a := newApp()
+	defer a.shutdownTerminals()
+	desktopFalse := false
+	a.platformDesktopOverride = &desktopFalse
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.prefs.Interface.ThreadDetailsOpen = true
+	a.setTestAgentService(svc)
+	a.applyAgentIndex(snap)
+	a.agent.selectedProjectID = proj.ID
+
+	sv := a.agent.ensureSessionView(parent.ID)
+	sv.items = []*agentRenderItem{
+		{ID: "m-u1", TurnID: "m-t1", Kind: "user", Text: "Ship mobile build"},
+		{ID: "m-a1", TurnID: "m-t1", Kind: "assistant", Text: "Ready for verification."},
+	}
+
+	phonePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(a.view, 390, 844, ui.TesterOptions{Preferences: phonePrefs, Dark: false})
+	tt.SetInsets(59, 0, 34, 0)
+	a.bindActivePaneToSession(parent.ID)
+	tt.Frame()
+	tt.Frame()
+
+	tx := a.msg()
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := a.primaryChatBlockInWindow(win)
+	pv := a.agent.ensurePaneView(chatBlk.ID)
+
+	// 1. iPhone (390x844): inline card MUST NOT render even though ThreadDetailsOpen=true.
+	if !a.phoneWorkspace || !a.compactWorkspace {
+		t.Fatalf("expected phone compact mode on 390x844, got phone=%v compact=%v", a.phoneWorkspace, a.compactWorkspace)
+	}
+	if tt.HasText("Mobile Verifier") {
+		t.Fatal("inline ThreadDetailsCard must never render on iPhone")
+	}
+
+	// Open ThreadDetails bottom sheet on iPhone.
+	a.openAgentWorkspacePopover(nil, chatBlk.ID, "")
+	tt.Frame()
+	tt.Frame()
+	if !pv.workspacePopoverOpen {
+		t.Fatal("expected workspacePopoverOpen=true on iPhone")
+	}
+	if !tt.HasText("Mobile Verifier") || !tt.HasText(tx.TdLineagePreviousAgents()) {
+		t.Fatal("expected ThreadDetails bottom sheet to show active subagent and collapsed Previous agents")
+	}
+	if tt.HasText("Past Check 01") {
+		t.Fatal("expected Previous agents collapsed by default inside mobile bottom sheet")
+	}
+
+	// Verify Apple HIG >= 44pt touch targets on mobile sheet controls.
+	for _, label := range []string{
+		tx.TdShowInThreadDetails(),
+		tx.LayoutClosePane(),
+		tx.TdLineagePreviousAgents(),
+		"Mobile Verifier",
+	} {
+		info, ok := tt.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("missing mobile sheet button %q", label)
+		}
+		if info.Bounds.H < minTouchTarget {
+			t.Fatalf("mobile sheet button %q height=%.1f < %dpt minimum touch target", label, info.Bounds.H, minTouchTarget)
+		}
+	}
+	renderDir := os.Getenv("KONG_RENDER_DIR")
+	savePhoneSnapshotPNG(t, renderDir, "td-mobile-01-iphone-sheet", tt)
+
+	// Expand Previous agents inside mobile sheet -> shows first 6 + Show 4 more.
+	prevBtn, _ := tt.AccessByRole(ui.RoleButton, tx.TdLineagePreviousAgents())
+	tt.ClickAt(prevBtn.Bounds.X+prevBtn.Bounds.W/2, prevBtn.Bounds.Y+prevBtn.Bounds.H/2)
+	tt.Frame()
+	if !tt.HasText("Past Check 01") || !tt.HasText("Past Check 06") || tt.HasText("Past Check 07") {
+		t.Fatal("expected mobile sheet Previous agents to paginate at 6 items")
+	}
+	if !tt.HasText(tx.TdLineageShowMore(4)) {
+		t.Fatalf("expected %q button in mobile sheet", tx.TdLineageShowMore(4))
+	}
+	savePhoneSnapshotPNG(t, renderDir, "td-mobile-02-iphone-sheet-expanded", tt)
+
+	// Tapping Commit & push inside the mobile sheet MUST dismiss the sheet AND open the Commit modal
+	// even though a.compactWorkspace == true!
+	commitBtn, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceGitActionCommitPush())
+	if !ok {
+		t.Fatal("missing Commit & push button in mobile bottom sheet")
+	}
+	if commitBtn.Bounds.H < minTouchTarget {
+		t.Fatalf("Commit & push split button height=%.1f < %dpt on mobile", commitBtn.Bounds.H, minTouchTarget)
+	}
+	tt.ClickAt(commitBtn.Bounds.X+commitBtn.Bounds.W/2, commitBtn.Bounds.Y+commitBtn.Bounds.H/2)
+	tt.Frame()
+	if pv.workspacePopoverOpen {
+		t.Fatal("expected opening Commit modal from mobile sheet to dismiss the sheet")
+	}
+	if !pv.tdCommitDialogOpen || !tt.HasText(tx.TdCommitDialogTitle()) {
+		t.Fatal("expected Commit modal to render on mobile compactWorkspace")
+	}
+	pv.tdCommitDialogOpen = false
+	tt.Frame()
+
+	// Tapping a subagent row inside the mobile sheet dismisses the sheet and opens the subagent pane.
+	a.openAgentWorkspacePopover(nil, chatBlk.ID, "")
+	tt.Frame()
+	subBtn, ok := tt.AccessByRole(ui.RoleButton, "Mobile Verifier")
+	if !ok {
+		t.Fatal("missing Mobile Verifier button in reopened mobile sheet")
+	}
+	tt.ClickAt(subBtn.Bounds.X+subBtn.Bounds.W/2, subBtn.Bounds.Y+subBtn.Bounds.H/2)
+	tt.Frame()
+	if pv.workspacePopoverOpen {
+		t.Fatal("expected tapping subagent row in mobile sheet to dismiss sheet")
+	}
+	if comp := a.findCompanionSplitInWindow(win, chatBlk.ID, parent.ID); comp == nil || comp.SessionID != "ses_mob_active" {
+		t.Fatalf("expected subagent companion pane to open on mobile, got %+v", comp)
+	}
+	a.closeSideChatPaneBlock(a.findCompanionSplitInWindow(win, chatBlk.ID, parent.ID))
+	tt.Frame()
+
+	// 2. iPad Pro Landscape (1366x1024, SafeTop=24, SafeBottom=20):
+	//    Sidebar (288) leaves 1078pt >= 980pt -> inline card renders side-by-side with >=32pt clearance,
+	//    and automatically yields when the software keyboard opens (SafeBottom=360)!
+	tt.SetSize(1366, 1024)
+	tt.SetInsets(24, 0, 20, 0)
+	tt.Frame()
+	tt.Frame()
+	if a.compactWorkspace {
+		t.Fatal("expected 1366x1024 iPad Pro landscape to use expanded workspace")
+	}
+	if !tt.HasText("Mobile Verifier") {
+		t.Fatal("expected inline ThreadDetailsCard on 1366x1024 iPad Pro landscape when keyboard is closed")
+	}
+	composerField, ok := tt.AccessByRole(ui.RoleTextField, tx.AgentComposerPlaceholder())
+	if !ok {
+		t.Fatal("missing composer on iPad landscape")
+	}
+	prevInline, ok := tt.AccessByRole(ui.RoleButton, tx.TdLineagePreviousAgents())
+	if !ok {
+		t.Fatal("missing Previous agents button on iPad inline card")
+	}
+	if composerField.Bounds.X+composerField.Bounds.W > prevInline.Bounds.X-16 {
+		t.Fatalf("iPad docked composer overlaps inline card: composer=%+v card=%+v", composerField.Bounds, prevInline.Bounds)
+	}
+	if prevInline.Bounds.H < minTouchTarget {
+		t.Fatalf("expected >=44pt touch row on iPad inline card, got %.1f", prevInline.Bounds.H)
+	}
+
+	// Open iPad software keyboard (IME height = 360pt) -> inline card yields cleanly!
+	tt.SetInsets(24, 0, 360, 0)
+	tt.Frame()
+	tt.Frame()
+	if !a.viewport.KeyboardOpen {
+		t.Fatal("expected KeyboardOpen=true with 360pt bottom inset")
+	}
+	if tt.HasText("Mobile Verifier") {
+		t.Fatal("expected inline ThreadDetailsCard to yield while iPad software keyboard is open")
+	}
+	savePhoneSnapshotPNG(t, renderDir, "td-mobile-03-ipad-keyboard-yield", tt)
+
+	// Dismiss keyboard -> inline card returns automatically!
+	tt.SetInsets(24, 0, 20, 0)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("Mobile Verifier") {
+		t.Fatal("expected inline ThreadDetailsCard to restore once iPad keyboard dismisses")
+	}
+}

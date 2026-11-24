@@ -158,8 +158,8 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	if tt.HasText("Running git log") {
 		t.Fatalf("expected stale Running header cleared once all tools completed, texts=%v", tt.Texts())
 	}
-	if !tt.HasText("Working") {
-		t.Fatalf("expected quiet Working tail while awaiting answer after tools complete, texts=%v", tt.Texts())
+	if tt.HasText("Working") {
+		t.Fatalf("expected collapsed completed group not to bounce trailing Working before expand, texts=%v", tt.Texts())
 	}
 
 	// User manually expands the group before final answer arrives.
@@ -177,6 +177,9 @@ func TestAgentTimelineAntigravityParityAndStateMachine(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("Ran git status --short") || !tt.HasText("Ran git log --max-count=5 --oneline") {
 		t.Fatalf("expected both command rows visible after expanding group, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("Working") {
+		t.Fatalf("expected quiet Working tail once group is expanded while awaiting answer, texts=%v", tt.Texts())
 	}
 
 	// 5. Turn finishes:

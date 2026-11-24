@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/jpeg"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -44,9 +46,8 @@ const (
 )
 
 const (
-	remoteDesktopPressSlop    = float32(6)
-	remoteDesktopLongPress    = 450 * time.Millisecond
-	remoteDesktopResumeWindow = 5 * time.Second
+	remoteDesktopPressSlop = float32(6)
+	remoteDesktopLongPress = 450 * time.Millisecond
 )
 
 const (
@@ -58,7 +59,7 @@ const (
 // remoteDesktopFrame is one media frame handed from the reader goroutine to
 // the main thread, where the hardware decoder displays it.
 type remoteDesktopFrame struct {
-	codec     kongd.HostCapCodec
+	codec     kongd.RemoteHostCodec
 	configure bool
 	width     int
 	height    int
@@ -73,10 +74,14 @@ type remoteDesktopFrame struct {
 }
 
 type remoteDesktopState struct {
-	open           bool
-	openInSettings bool
-	pickerOpen     bool
-	gen            uint64
+	open                bool
+	openInSettings      bool
+	pickerOpen          bool
+	pickerTargetBlockID string
+	embeddedRPBlockID   string
+	embeddedSurfaceID   string
+	barScroll           ui.ScrollState
+	gen                 uint64
 
 	recordID       string
 	hostID         string
@@ -84,33 +89,37 @@ type remoteDesktopState struct {
 	label          string
 	endpoints      []string
 
-	phase   remoteDesktopPhase
-	detail  string
-	status  kongd.HostCapStatus
-	client  *kongd.Client
-	stream   *kongd.HostCapStream
+	phase    remoteDesktopPhase
+	detail   string
+	status   kongd.RemoteHostStatus
+	client   *kongd.Client
+	stream   *kongd.RemoteHostStream
+	newSvc   func() (remoteview.Service, error)
 	svc      remoteview.Service
 	audioSvc *atomic.Pointer[remoteview.Service]
 	surface  remoteview.Surface
 	// svcVisible mirrors the decoder's own visibility flag. It starts false
 	// and drops every frame while hidden, so it is set explicitly.
-	svcVisible bool
+	svcVisible        bool
+	decoderConfigured bool
+	hasDecodedFrame   bool
 
-	displays       []kongd.HostCapDisplay
-	displayModes   []kongd.HostCapDisplayMode
+	displays       []kongd.RemoteHostDisplay
+	displayModes   []kongd.RemoteHostDisplayMode
 	displayModesID uint32
-	windows        []kongd.HostCapWindow
-	target         kongd.HostCapTarget
+	windows        []kongd.RemoteHostWindow
+	target         kongd.RemoteHostTarget
 
 	sessionID     string
 	leaseID       string
-	codec         kongd.HostCapCodec
+	codec         kongd.RemoteHostCodec
 	quality       string
 	frameW        int
 	frameH        int
 	streamFPS     int
 	measuredFPS   int
 	transportName string
+	irohPathKind  string
 	jpeg          *ui.Bitmap
 	preferJPEG    bool
 	userViewOnly  bool
@@ -118,9 +127,16 @@ type remoteDesktopState struct {
 	pin  string
 	code string
 
-	busy        bool
-	pairingBusy bool
-	errText     string
+	busy                 bool
+	acquiringLease       bool
+	lastAutoAcquireAt    time.Time
+	lastAutoRecoverAt    time.Time
+	autoRecoverAttempts  int
+	pendingInputs        [][]kongd.RemoteHostInputEvent
+	pendingInputAt       time.Time
+	pendingClipboardSync bool
+	pairingBusy          bool
+	errText              string
 
 	pressActive  bool
 	pressButton  string
@@ -156,6 +172,13 @@ type remoteDesktopState struct {
 	cmdMenuOpen           bool
 	mobileSheetOpen       bool
 	mobileToolbarExpanded bool
+	unlockModalOpen       bool
+	unlockModalMode       string // "unlock" or "configure"
+	unlockModalSave       bool
+	unlockPassDraft       string
+	unlockBusy            bool
+	unlockErr             string
+	autoUnlocking         bool
 	showDebugHUD          bool
 	clipboardSyncDisabled bool
 	scaleActual           bool
@@ -169,23 +192,88 @@ type remoteDesktopState struct {
 	lastCanvasH           float32
 	nativeLetterLeft      float32
 	nativeLetterTop       float32
-	frameDecoded       int64
-	frameDrops         int64
-	rttMs              int64
-	decodeMs           float64
-	bitrateBps         float64
-	shownFPS           float64
-	stutters           int64
-	stutterTimeline    []float64
-	audioEnabled       bool
-	audioCaptured      bool
-	hdrEnabled         bool
-	chroma444Enabled   bool
-	virtualDisplayOn   bool
-	virtualDisplayID   uint32
-	virtualDisplayW    int
-	virtualDisplayH    int
-	virtualResizeGen   uint64
+	frameDecoded          int64
+	frameDrops            int64
+	rttMs                 int64
+	rttUs                 int64
+	hasRTT                bool
+	decodeMs              float64
+	bitrateBps            float64
+	shownFPS              float64
+	stutters              int64
+	stutterTimeline       []float64
+	audioEnabled          bool
+	audioCaptured         bool
+	hdrEnabled            bool
+	chroma444Enabled      bool
+	virtualDisplayOn      bool
+	virtualDisplayID      uint32
+	virtualDisplayW       int
+	virtualDisplayH       int
+	virtualBaseW          int
+	virtualBaseH          int
+	virtualResizeGen      uint64
+	viewMode              string // "" (auto: PC/iPad->desktop, phone->app), "desktop", "app"
+	appModeHome           bool   // true when showing App Library home in App Mode
+	appModeUsed           bool   // true once any window was fitted in App Mode
+	remoteApps            []kongd.RemoteHostApp
+	appsLoading           bool
+	appSearch             string
+	appTab                string // "running" | "all"
+	appSelectedKey        string
+	activeAppWindow       *kongd.RemoteHostWindow
+	appConfirmKind        string // "" | "close" | "quit"
+	appConfirmKey         string // window ID or app key awaiting 2-tap confirm
+	appIconCache          map[string]*ui.Bitmap
+	appOrderLocked        bool                // locks running app/window order while App Library stays visible (Snug AppList.keepingOrder)
+	appShownOrder         []string            // locked running app keys while library is open
+	appShownWinOrder      map[string][]uint32 // locked window IDs per running app key while library is open
+	appForgetGen          uint64              // incremented on optimistic close/quit/reset to discard stale in-flight refreshes
+	appRefreshRunning     bool                // true while App Mode background refresh/verify loop is active
+	appBusyLabel          string              // non-empty while opening/placing/adjusting an app window
+	appBusySubtitle       string              // optional window title shown in BusyView
+	appBusyStatus         string              // localized status line in BusyView ("Opening…", "Adjusting screen…")
+	appBusyIconKey        string              // app icon cache key shown in BusyView
+	appNoticeTitle        string              // Snug Desk.Notice banner headline shown at top of App Library
+	appNoticeDetail       string              // optional NoticeBanner detail line
+	appNoticeKind         string              // "" | "error" | "quit_stalled"
+	appNoticePID          int                 // PID for quit_stalled Force Quit button
+	appNoticeApp          string              // App name for quit_stalled Force Quit button
+	activeAppZoom         int                 // current ZoomBook steps (-4..8) on activeAppWindow
+	activeAppZoomable     bool                // true when activeAppWindow supports Snug ZoomBook
+	activeAppWidth        int                 // required stepped virtual display width for activeAppWindow
+	appOpGen              uint64              // monotonic counter serializing open/focus/return operations
+	appVirtualEnsuring    bool                // true while auto-creating App Mode virtual display
+	appStageW             float32             // exact unobstructed mobile video canvas width (excluding safe area)
+	appStageH             float32             // exact unobstructed mobile video canvas height (excluding safe area & Home Bar)
+	appQuittingPIDs       map[int]time.Time   // tracks in-flight Quit requests for loading + Force Quit fallback
+	appClosingWinIDs      map[uint32]time.Time
+	appReplacePID         int
+	appReplaceKnown       map[uint32]struct{}
+	appReplaceUntil       time.Time
+	appsLoaded            bool // true once first App Library refresh finishes (distinguishes Loading vs Empty)
+	appAllAZMode          bool // toggles A-Z Pinyin grouped list vs SpringBoard grid in All Apps
+	appDefaultZoom        int  // Snug ZoomBook default auto-zoom steps (0..+4, default +2)
+	appDefaultZoomSet     bool
+	appRunningScroll      ui.ScrollState
+	appAllScroll          ui.ScrollState
+	pressAppScroll        bool // true when non-native fallback touch in App Mode is scrolling
+	// Snug lossless screenshot preview thumbnail (5s) + interactive 8-handle CropView state.
+	appShotPNG         []byte
+	appShotImg         image.Image
+	appShotBmp         *ui.Bitmap
+	appShotW           int
+	appShotH           int
+	appShotCropping    bool
+	appShotNotice      string
+	appShotNoticeIsErr bool
+	appShotGen         uint64
+	appShotCropRect    rdCropRect
+	appShotDragHandle  rdCropHandle
+	appShotDragStart   rdCropRect
+	appShotDragOriginX float32
+	appShotDragOriginY float32
+	appShotShownRect   rdCropRect
 	pipArmed           bool
 	pipActive          bool
 	cursorScale        float64
@@ -224,6 +312,53 @@ type remoteDesktopState struct {
 	pausedAt            time.Time
 	pausedForBackground bool
 	windowOff           []func()
+	telemetryFlags      *atomic.Uint32
+}
+
+const (
+	rdTelemetryFlagHUDOrInfo uint32 = 1 << 0
+	rdTelemetryFlagDebugHUD  uint32 = 1 << 1
+)
+
+func (st *remoteDesktopState) ensureTelemetryFlags() *atomic.Uint32 {
+	if st.telemetryFlags == nil {
+		st.telemetryFlags = &atomic.Uint32{}
+	}
+	return st.telemetryFlags
+}
+
+func (st *remoteDesktopState) syncTelemetryFlags() {
+	if st.telemetryFlags == nil {
+		return
+	}
+	var bits uint32
+	if st.showDebugHUD || st.infoMenuOpen {
+		bits |= rdTelemetryFlagHUDOrInfo
+	}
+	if st.showDebugHUD {
+		bits |= rdTelemetryFlagDebugHUD
+	}
+	st.telemetryFlags.Store(bits)
+}
+
+func closeRemoteHostStreamAsync(stream *kongd.RemoteHostStream) {
+	if stream == nil {
+		return
+	}
+	go func() {
+		_ = stream.Close()
+	}()
+}
+
+func closeKongClientAsync(client *kongd.Client) {
+	if client == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		client.Close(ctx)
+	}()
 }
 
 func (st *remoteDesktopState) reset() {
@@ -249,15 +384,27 @@ func (st *remoteDesktopState) clearVideoSurface() {
 		_ = st.svc.Reset()
 	}
 	st.svcVisible = false
+	st.decoderConfigured = false
+	st.hasDecodedFrame = false
 	st.surface = nil
 	st.frameW, st.frameH = 0, 0
 }
 
-// teardownLocal drops every local handle without touching the remote end.
+// teardownLocal drops every local handle without blocking the main thread.
 func (st *remoteDesktopState) teardownLocal() {
+	st.teardownLocalWith(true)
+}
+
+// teardownLocalWith drops local stream/video/UI handles and optionally closes
+// the client asynchronously. Passing closeClient=false lets a background
+// cleanup goroutine send host release/stop RPCs before closing the client.
+func (st *remoteDesktopState) teardownLocalWith(closeClient bool) {
 	if st.stream != nil {
-		_ = st.stream.Close()
+		closeRemoteHostStreamAsync(st.stream)
 		st.stream = nil
+	}
+	if st.telemetryFlags != nil {
+		st.telemetryFlags.Store(0)
 	}
 	if st.svc != nil {
 		if st.audioSvc != nil {
@@ -270,12 +417,16 @@ func (st *remoteDesktopState) teardownLocal() {
 		st.svc = nil
 	}
 	st.svcVisible = false
+	st.decoderConfigured = false
+	st.hasDecodedFrame = false
 	st.surface = nil
 	st.jpeg = nil
 	st.frameW, st.frameH = 0, 0
 	st.measuredFPS = 0
 	st.frameDecoded, st.frameDrops = 0, 0
 	st.rttMs = 0
+	st.rttUs = 0
+	st.hasRTT = false
 	st.decodeMs = 0
 	st.bitrateBps = 0
 	st.shownFPS = 0
@@ -290,20 +441,28 @@ func (st *remoteDesktopState) teardownLocal() {
 	st.pointerLockDesired = false
 	st.zoomMode = false
 	if st.client != nil {
-		st.client.Close(context.Background())
+		client := st.client
 		st.client = nil
+		if closeClient {
+			closeKongClientAsync(client)
+		}
 	}
 	st.leaseID = ""
 	st.sessionID = ""
+	st.acquiringLease = false
+	st.pendingInputs = nil
+	st.pendingClipboardSync = false
 	st.pressActive = false
 	st.pressDragged = false
+	st.pressAppScroll = false
+	remoteDesktopDismissAppScreenshot(st)
 }
 
 func remoteDesktopPhaseForError(err error) (remoteDesktopPhase, string) {
 	var apiErr *kongd.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.Code {
-		case kongd.ErrCodeHostCapUnsupported:
+		case kongd.ErrCodeRemoteHostUnsupported:
 			return remoteDesktopUnsupported, apiErr.Message
 		case kongd.ErrCodePermissionRequired, kongd.ErrCodePermissionDenied:
 			return remoteDesktopPermissionNeeded, apiErr.Message
@@ -340,12 +499,13 @@ func (a *app) remoteDesktopState() *remoteDesktopState {
 }
 
 func (a *app) remoteDesktopApply(gen uint64, fn func(*remoteDesktopState)) {
-	a.runHubUIUpdate(func() {
+	a.postHubUIUpdate(func() {
 		st := a.remoteDesktopState()
 		if !st.open || st.gen != gen {
 			return
 		}
 		fn(st)
+		a.syncRemoteDesktopNativeInteraction()
 		a.invalidateAllWindows()
 	})
 }
@@ -426,8 +586,120 @@ func (a *app) remoteDesktopTooltipForBlock(tx locales.Messages, blk *UIBlock) st
 	return tx.RemoteDesktopSessionTooltip()
 }
 
+func (a *app) isEmbeddedRemoteDesktop() bool {
+	if a == nil {
+		return false
+	}
+	st := a.remoteDesktopState()
+	return st.open && st.embeddedRPBlockID != "" && (a.desktopWin == nil || a.desktopWin.IsDestroyed())
+}
+
+func (a *app) isEmbeddedRemoteDesktopVisible() bool {
+	if !a.isEmbeddedRemoteDesktop() || a.layout == nil {
+		return false
+	}
+	st := a.remoteDesktopState()
+	rp := a.rightPanels[st.embeddedRPBlockID]
+	if rp == nil || rp.activeSurfaceID != st.embeddedSurfaceID {
+		return false
+	}
+	win := a.layout.windowContainingBlock(st.embeddedRPBlockID)
+	if win == nil {
+		return false
+	}
+	if win.ZoomedBlockID != "" && win.ZoomedBlockID != st.embeddedRPBlockID {
+		return false
+	}
+	return true
+}
+
+func (a *app) isEmbeddedRemoteDesktopFocused() bool {
+	if !a.isEmbeddedRemoteDesktopVisible() {
+		return false
+	}
+	if a.agent.paletteOpen || a.settings.inWindowOpen {
+		return false
+	}
+	st := a.remoteDesktopState()
+	if st.pickerOpen {
+		return false
+	}
+	win := a.layout.windowContainingBlock(st.embeddedRPBlockID)
+	return win != nil && win.FocusedBlockID == st.embeddedRPBlockID
+}
+
+func (a *app) focusEmbeddedRemoteDesktop() {
+	if !a.isEmbeddedRemoteDesktop() || a.layout == nil {
+		return
+	}
+	st := a.remoteDesktopState()
+	if win := a.layout.windowContainingBlock(st.embeddedRPBlockID); win != nil && win.FocusedBlockID != st.embeddedRPBlockID {
+		win.FocusedBlockID = st.embeddedRPBlockID
+		a.syncRemoteDesktopNativeInteraction()
+		a.invalidateAllWindows()
+	}
+}
+
+func (a *app) detachEmbeddedRemoteDesktopTab(rpID, surfID string) {
+	if a == nil || rpID == "" || surfID == "" || a.rightPanels == nil {
+		return
+	}
+	rp := a.rightPanels[rpID]
+	if rp == nil {
+		return
+	}
+	idx := -1
+	for i, s := range rp.surfaces {
+		if s.ID == surfID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	rp.surfaces = append(rp.surfaces[:idx], rp.surfaces[idx+1:]...)
+	if rp.activeSurfaceID == surfID {
+		if len(rp.surfaces) == 0 {
+			rp.activeSurfaceID = ""
+		} else if idx < len(rp.surfaces) {
+			rp.activeSurfaceID = rp.surfaces[idx].ID
+		} else {
+			rp.activeSurfaceID = rp.surfaces[len(rp.surfaces)-1].ID
+		}
+	}
+}
+
+func (a *app) remoteDesktopWorkspaceAnchorBlockID() string {
+	if a == nil || a.layout == nil {
+		return ""
+	}
+	win := a.layout.activeWindow()
+	if win == nil {
+		return ""
+	}
+	if win.FocusedBlockID != "" && a.layout.Blocks[win.FocusedBlockID] != nil {
+		return win.FocusedBlockID
+	}
+	if chat := a.primaryChatBlockInWindow(win); chat != nil {
+		return chat.ID
+	}
+	return ""
+}
+
 func (a *app) openRemoteDesktopForBlock(blk *UIBlock) {
+	anchorID := ""
+	if blk != nil {
+		anchorID = blk.ID
+	}
+	if anchorID == "" {
+		anchorID = a.remoteDesktopWorkspaceAnchorBlockID()
+	}
 	if rec, ok := a.sessionRemoteDesktopHost(blk); ok {
+		if a.isDesktopPlatform() && anchorID != "" {
+			a.openRemoteDesktopHostEmbedded(rec, anchorID)
+			return
+		}
 		a.openRemoteDesktopHostInWindow(rec, false)
 		return
 	}
@@ -436,26 +708,179 @@ func (a *app) openRemoteDesktopForBlock(blk *UIBlock) {
 	case 0:
 		a.openSettingsCategory("devices")
 	case 1:
+		if a.isDesktopPlatform() && anchorID != "" {
+			a.openRemoteDesktopHostEmbedded(hosts[0], anchorID)
+			return
+		}
 		a.openRemoteDesktopHostInWindow(hosts[0], false)
 	default:
 		st := a.remoteDesktopState()
 		st.openInSettings = false
+		st.pickerTargetBlockID = anchorID
 		st.pickerOpen = true
 		a.invalidateAllWindows()
 	}
 }
 
 func (a *app) openRemoteDesktopHost(rec kongd.HostRecord) {
+	if a.isDesktopPlatform() {
+		if anchorID := a.remoteDesktopWorkspaceAnchorBlockID(); anchorID != "" {
+			if a.settings.inWindowOpen {
+				a.settings.inWindowOpen = false
+			}
+			a.openRemoteDesktopHostEmbedded(rec, anchorID)
+			if a.win != nil && !a.win.IsDestroyed() {
+				a.win.Show()
+				a.win.Focus()
+			}
+			return
+		}
+	}
 	inSettings := a.settingsWin != nil && !a.settingsWin.IsDestroyed() && a.settingsWin.IsVisible()
 	a.openRemoteDesktopHostInWindow(rec, inSettings)
 }
 
-func (a *app) openRemoteDesktopHostInWindow(rec kongd.HostRecord, inSettings bool) {
+func (a *app) openRemoteDesktopHostEmbedded(rec kongd.HostRecord, anchorBlockID string) string {
+	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
+	if rpID == "" {
+		a.openRemoteDesktopHostInWindow(rec, false)
+		return ""
+	}
 	st := a.remoteDesktopState()
+	if st.embeddedRPBlockID != "" && st.embeddedRPBlockID != rpID && st.embeddedSurfaceID != "" {
+		a.detachEmbeddedRemoteDesktopTab(st.embeddedRPBlockID, st.embeddedSurfaceID)
+	}
+	rp := a.ensureRightPanelPane(rpID)
+	title := displayHostLabel(rec.Label)
+	if title == "" {
+		title = a.msg().RpSurfaceRemoteDesktop()
+	}
+	var surf *rightPanelSurface
+	for _, existing := range rp.surfaces {
+		if existing.Kind == rpKindRemoteDesktop {
+			surf = existing
+			surf.Title = title
+			break
+		}
+	}
+	if surf == nil {
+		rp.nextSurfSeq++
+		surf = &rightPanelSurface{
+			ID:    fmt.Sprintf("rps-%d", rp.nextSurfSeq),
+			Kind:  rpKindRemoteDesktop,
+			Title: title,
+		}
+		rp.surfaces = append(rp.surfaces, surf)
+	}
+	rp.activeSurfaceID = surf.ID
+	rp.revealSurfaceID = surf.ID
+
+	// Reuse the live stream when re-selecting the same already-open embedded host.
+	if st.open && st.embeddedRPBlockID == rpID && st.embeddedSurfaceID == surf.ID &&
+		(st.recordID == rec.ID || (rec.HostID != "" && st.hostID == rec.HostID)) &&
+		(st.phase == remoteDesktopConnecting || st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
+		st.pickerOpen = false
+		st.pickerTargetBlockID = ""
+		a.syncRemoteDesktopNativeInteraction()
+		a.invalidateAllWindows()
+		return surf.ID
+	}
+
+	a.closeRemoteDesktopWindow()
+	a.startRemoteDesktopHostSession(rec, false, rpID, surf.ID, false)
+	return surf.ID
+}
+
+func (a *app) popOutRemoteDesktopToWindow() {
+	st := a.remoteDesktopState()
+	if !st.open {
+		return
+	}
+	prevRPID := st.embeddedRPBlockID
+	prevSurfID := st.embeddedSurfaceID
+	st.embeddedRPBlockID = ""
+	st.embeddedSurfaceID = ""
+	if prevRPID != "" && prevSurfID != "" {
+		a.detachEmbeddedRemoteDesktopTab(prevRPID, prevSurfID)
+	}
+	_ = a.openRemoteDesktopWindow()
+	a.bindRemoteDesktopLifecycle()
+	a.syncRemoteDesktopNativeInteraction()
+	a.invalidateAllWindows()
+}
+
+func (a *app) dockRemoteDesktopToRightPanel() {
+	st := a.remoteDesktopState()
+	if !st.open {
+		return
+	}
+	anchorID := a.remoteDesktopWorkspaceAnchorBlockID()
+	if anchorID == "" {
+		return
+	}
+	rpID := a.ensureWorkspaceRightPanelOpen(anchorID)
+	if rpID == "" {
+		return
+	}
+	if st.embeddedRPBlockID != "" && st.embeddedRPBlockID != rpID && st.embeddedSurfaceID != "" {
+		a.detachEmbeddedRemoteDesktopTab(st.embeddedRPBlockID, st.embeddedSurfaceID)
+	}
+	rp := a.ensureRightPanelPane(rpID)
+	title := strings.TrimSpace(st.label)
+	if title == "" {
+		title = a.msg().RpSurfaceRemoteDesktop()
+	}
+	var surf *rightPanelSurface
+	for _, existing := range rp.surfaces {
+		if existing.Kind == rpKindRemoteDesktop {
+			surf = existing
+			surf.Title = title
+			break
+		}
+	}
+	if surf == nil {
+		rp.nextSurfSeq++
+		surf = &rightPanelSurface{
+			ID:    fmt.Sprintf("rps-%d", rp.nextSurfSeq),
+			Kind:  rpKindRemoteDesktop,
+			Title: title,
+		}
+		rp.surfaces = append(rp.surfaces, surf)
+	}
+	rp.activeSurfaceID = surf.ID
+	rp.revealSurfaceID = surf.ID
+	st.embeddedRPBlockID = rpID
+	st.embeddedSurfaceID = surf.ID
+	st.openInSettings = false
+	a.closeRemoteDesktopWindow()
+	a.bindRemoteDesktopLifecycle()
+	a.syncRemoteDesktopNativeInteraction()
+	if a.win != nil && !a.win.IsDestroyed() {
+		a.win.Show()
+		a.win.Focus()
+	}
+	a.invalidateAllWindows()
+}
+
+func (a *app) openRemoteDesktopHostInWindow(rec kongd.HostRecord, inSettings bool) {
+	a.startRemoteDesktopHostSession(rec, inSettings, "", "", true)
+}
+
+func (a *app) startRemoteDesktopHostSession(rec kongd.HostRecord, inSettings bool, embeddedRPBlockID, embeddedSurfID string, openWindow bool) {
+	st := a.remoteDesktopState()
+	if embeddedRPBlockID == "" && st.embeddedRPBlockID != "" && st.embeddedSurfaceID != "" {
+		a.detachEmbeddedRemoteDesktopTab(st.embeddedRPBlockID, st.embeddedSurfaceID)
+	}
+	// Preserve the target embedded tab during reset so closeRemoteDesktopKeepWindow doesn't remove it.
+	st.embeddedRPBlockID = ""
+	st.embeddedSurfaceID = ""
 	a.closeRemoteDesktopKeepWindow(false)
 	st.open = true
 	st.openInSettings = inSettings
 	st.pickerOpen = false
+	st.pickerTargetBlockID = ""
+	st.embeddedRPBlockID = embeddedRPBlockID
+	st.embeddedSurfaceID = embeddedSurfID
 	st.gen++
 	st.hostID = rec.HostID
 	if st.hostID == "" {
@@ -481,9 +906,11 @@ func (a *app) openRemoteDesktopHostInWindow(rec kongd.HostRecord, inSettings boo
 	st.zoom, st.panX, st.panY = 1, 0, 0
 	st.scaleActual = false
 	gen := st.gen
-	// On desktop, open a dedicated native resizable & full-screenable OS window
-	// just like Apple Screen Sharing / Parsec / Jump Desktop.
-	_ = a.openRemoteDesktopWindow()
+	if openWindow {
+		// On desktop, open a dedicated native resizable & full-screenable OS window
+		// just like Apple Screen Sharing / Parsec / Jump Desktop.
+		_ = a.openRemoteDesktopWindow()
+	}
 	a.bindRemoteDesktopLifecycle()
 	a.invalidateAllWindows()
 	go a.remoteDesktopConnectAsync(gen, a.desktopEndpointFor(rec), rec, a.server.cfg.StateDir)
@@ -527,7 +954,6 @@ func (a *app) bindRemoteDesktopLifecycle() {
 	if w == nil {
 		return
 	}
-	isDedicatedDesktop := a.desktopWin != nil && w == a.desktopWin
 	st.windowOff = append(st.windowOff,
 		w.OnBlur(func() {
 			cur := a.remoteDesktopState()
@@ -535,9 +961,10 @@ func (a *app) bindRemoteDesktopLifecycle() {
 			if cur.leaseID != "" && len(cur.modifiers) > 0 {
 				releaseRemoteKeys(cur.client, cur.sessionID, cur.leaseID, cur.modifiers, cur.target.DisplayID)
 			}
-			// Dedicated macOS desktop windows stay live side-by-side when unfocused
-			// (just like Apple Screen Sharing / Parsec); only pause on hide/background.
-			if !isDedicatedDesktop {
+			// Keep desktop streams live across focus shifts (dedicated window,
+			// embedded split pane, and settings dialog); only pause on hide or
+			// mobile background so resizing/blurring never drops the stream.
+			if !a.isDesktopPlatform() {
 				a.pauseRemoteDesktop(true)
 			}
 		}),
@@ -586,9 +1013,7 @@ func (a *app) pauseRemoteDesktop(forBackground bool) {
 	st.leaseID = ""
 	st.sessionID = ""
 	st.phase = remoteDesktopReady
-	if stream != nil {
-		_ = stream.Close()
-	}
+	closeRemoteHostStreamAsync(stream)
 	if svc != nil {
 		if st.audioSvc != nil {
 			st.audioSvc.Store(nil)
@@ -596,8 +1021,11 @@ func (a *app) pauseRemoteDesktop(forBackground bool) {
 		_ = svc.SetAudioEnabled(false)
 		_ = svc.SetVisible(false)
 		_ = svc.Reset()
+		_ = svc.Close()
 	}
 	st.svcVisible = false
+	st.decoderConfigured = false
+	st.hasDecodedFrame = false
 	a.invalidateAllWindows()
 	if client == nil || sessionID == "" {
 		return
@@ -606,25 +1034,25 @@ func (a *app) pauseRemoteDesktop(forBackground bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if leaseID != "" {
-			_, _ = client.Call(ctx, "hostcap.control.release", map[string]any{
+			_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
 				"session_id": sessionID,
 				"lease_id":   leaseID,
 			}, nil)
 		}
-		_, _ = client.Call(ctx, "hostcap.capture.stop", map[string]any{"session_id": sessionID}, nil)
+		_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
 	}()
 }
 
-// resumeRemoteDesktop reopens the stream when returning inside the grace window.
+// resumeRemoteDesktop reopens the live stream whenever the occluded or
+// backgrounded remote desktop window returns to the foreground.
 func (a *app) resumeRemoteDesktop() {
 	st := a.remoteDesktopState()
 	if !st.open || st.pausedAt.IsZero() || !st.pausedForBackground {
 		return
 	}
-	pausedFor := time.Since(st.pausedAt)
 	st.pausedAt = time.Time{}
 	st.pausedForBackground = false
-	if pausedFor > remoteDesktopResumeWindow || !st.targetValid() {
+	if !st.targetValid() || st.client == nil {
 		a.invalidateAllWindows()
 		return
 	}
@@ -658,33 +1086,43 @@ func (a *app) closeRemoteDesktopWith(notifyHost, invalidate bool) {
 	sessionID := st.sessionID
 	leaseID := st.leaseID
 	virtualDispID := st.virtualDisplayID
+	restoreWins := st.appModeUsed
 	client := st.client
+	prevRPID := st.embeddedRPBlockID
+	prevSurfID := st.embeddedSurfaceID
+	shouldNotify := notifyHost && client != nil && (sessionID != "" || virtualDispID != 0 || restoreWins)
 	st.pausedAt = time.Time{}
 	a.unbindRemoteDesktopLifecycle()
-	st.teardownLocal()
+	st.teardownLocalWith(!shouldNotify)
 	st.reset()
+	if prevRPID != "" && prevSurfID != "" {
+		a.detachEmbeddedRemoteDesktopTab(prevRPID, prevSurfID)
+	}
 	if invalidate {
 		a.invalidateAllWindows()
 	}
-	if !notifyHost || client == nil || (sessionID == "" && virtualDispID == 0) {
+	if !shouldNotify {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		defer client.Close(ctx)
 		if leaseID != "" && sessionID != "" {
-			_, _ = client.Call(ctx, "hostcap.control.release", map[string]any{
+			_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
 				"session_id": sessionID,
 				"lease_id":   leaseID,
 			}, nil)
 		}
 		if sessionID != "" {
-			_, _ = client.Call(ctx, "hostcap.capture.stop", map[string]any{"session_id": sessionID}, nil)
+			_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": sessionID}, nil)
+		}
+		if restoreWins {
+			_, _ = client.Call(ctx, "remotehost.window.restore", map[string]any{}, nil)
 		}
 		if virtualDispID != 0 {
-			_, _ = client.Call(ctx, "hostcap.display.virtual.destroy", map[string]any{}, nil)
+			_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 		}
-		client.Close(ctx)
 	}()
 }
 
@@ -716,9 +1154,15 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 		client *kongd.Client
 		err    error
 	)
-	for _, ep := range candidates {
+	for i, ep := range candidates {
 		p2pDial := a.hostTransportDialer(rec, ep)
-		dialCtx, cancelDial := context.WithTimeout(context.Background(), 12*time.Second)
+		perTimeout := 12 * time.Second
+		if len(candidates) > 1 && i < len(candidates)-1 && !strings.HasPrefix(ep, "p2p://") && !strings.HasPrefix(ep, "relay://") {
+			// Fail fast past unreachable LAN / Tailscale candidates when fallback
+			// routes exist instead of stalling startup for 12s per dead address.
+			perTimeout = 2500 * time.Millisecond
+		}
+		dialCtx, cancelDial := context.WithTimeout(context.Background(), perTimeout)
 		client, err = kongd.ConnectControl(dialCtx, kongd.ClientOptions{
 			Config:         kongd.Config{StateDir: stateDir},
 			Endpoint:       ep,
@@ -753,38 +1197,54 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 		})
 		return
 	}
-	if !client.SupportsFeature(kongd.FeatureHostCapV1) {
+	if !client.SupportsFeature(kongd.FeatureRemoteHostV1) {
 		client.Close(context.Background())
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.phase = remoteDesktopUnsupported
 		})
 		return
 	}
-	var status kongd.HostCapStatus
-	if _, err := client.Call(ctx, "hostcap.status", map[string]any{}, &status); err != nil {
+	// Fetch status and displays in parallel (1 RTT instead of 2), and defer
+	// expensive SCShareableContent window enumeration to the background once
+	// the primary display stream is already launching.
+	var (
+		status    kongd.RemoteHostStatus
+		statusErr error
+		displays  struct {
+			Displays []kongd.RemoteHostDisplay `json:"displays"`
+		}
+		displaysErr error
+		bootWG      sync.WaitGroup
+	)
+	bootWG.Add(2)
+	go func() {
+		defer bootWG.Done()
+		_, statusErr = client.Call(ctx, "remotehost.status", map[string]any{}, &status)
+	}()
+	go func() {
+		defer bootWG.Done()
+		_, displaysErr = client.Call(ctx, "remotehost.displays", map[string]any{}, &displays)
+	}()
+	bootWG.Wait()
+	if statusErr != nil {
 		client.Close(context.Background())
-		phase, detail := remoteDesktopPhaseForError(err)
+		phase, detail := remoteDesktopPhaseForError(statusErr)
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.phase = phase
 			st.detail = detail
 		})
 		return
 	}
-	var displays struct {
-		Displays []kongd.HostCapDisplay `json:"displays"`
-	}
-	fetchedDisplays := false
 	if status.DesktopDeviceID == "" && !status.RemoteScreenView {
-		if _, err := client.Call(ctx, "hostcap.displays", map[string]any{}, &displays); err != nil {
+		if displaysErr != nil {
 			client.Close(context.Background())
-			phase, detail := remoteDesktopPhaseForError(err)
+			phase, detail := remoteDesktopPhaseForError(displaysErr)
 			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 				st.phase = phase
 				st.detail = detail
 			})
 			return
 		}
-		fetchedDisplays = true
 	} else if !status.RemoteScreenView {
 		client.Close(context.Background())
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
@@ -799,7 +1259,7 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 		})
 		return
 	}
-	if status.ScreenRecording != kongd.HostCapPermissionGranted {
+	if status.ScreenRecording != kongd.RemoteHostPermissionGranted {
 		client.Close(context.Background())
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.phase = remoteDesktopPermissionNeeded
@@ -807,18 +1267,17 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 		return
 	}
 	var windows struct {
-		Windows []kongd.HostCapWindow `json:"windows"`
+		Windows []kongd.RemoteHostWindow `json:"windows"`
 	}
-	if !fetchedDisplays {
-		_, _ = client.Call(ctx, "hostcap.displays", map[string]any{}, &displays)
-	}
-	_, _ = client.Call(ctx, "hostcap.windows", map[string]any{"on_screen_only": true}, &windows)
-	var defaultTarget kongd.HostCapTarget
+	var defaultTarget kongd.RemoteHostTarget
 	if len(displays.Displays) > 0 {
-		defaultTarget = kongd.HostCapTarget{Kind: "display", DisplayID: displays.Displays[0].ID}
-	} else if len(windows.Windows) > 0 {
-		win := windows.Windows[0]
-		defaultTarget = kongd.HostCapTarget{Kind: "window", WindowID: win.ID, PID: win.PID}
+		defaultTarget = kongd.RemoteHostTarget{Kind: "display", DisplayID: displays.Displays[0].ID}
+	} else {
+		_, _ = client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": true}, &windows)
+		if len(windows.Windows) > 0 {
+			win := windows.Windows[0]
+			defaultTarget = kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}
+		}
 	}
 	a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 		st.client = client
@@ -827,13 +1286,64 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 		st.windows = windows.Windows
 		st.phase = remoteDesktopReady
 		st.detail = ""
+		if status.ScreenLocked && status.AutoUnlockEnabled && status.AutoUnlockPasswordSet && !st.autoUnlocking {
+			st.autoUnlocking = true
+			go a.remoteDesktopAutoUnlockAsync(gen, client)
+		}
+		wantAppMode := !a.isDesktopPlatform() && (st.viewMode == rdViewModeApp || (st.viewMode == "" && a.remoteDesktopDefaultViewMode(nil) == rdViewModeApp))
+		if wantAppMode {
+			if st.viewMode == "" {
+				st.viewMode = rdViewModeApp
+				st.trackpadMode = false
+				if st.appTab == "" {
+					st.appTab = "running"
+				}
+				st.appModeHome = true
+			}
+			// In mobile App Mode, immediately create and stream the mobile-proportioned
+			// virtual display (Snug ScreenPlan) instead of starting on the Mac's 16:9 monitor.
+			if status.RemoteDesktopControl && status.AccessibilityReady && !st.virtualDisplayOn && !st.appVirtualEnsuring {
+				if !st.targetValid() && defaultTarget.Kind != "" {
+					st.target = defaultTarget
+				}
+				a.remoteDesktopEnsureAppModeVirtualDisplayAsync(gen)
+			} else {
+				if !st.targetValid() && defaultTarget.Kind != "" {
+					st.target = defaultTarget
+				}
+				if st.targetValid() && st.stream == nil && !st.busy {
+					a.startRemoteDesktopTarget(st.target, false)
+				}
+			}
+			a.remoteDesktopOpenAppLibrary(st)
+			return
+		}
 		if !st.targetValid() && defaultTarget.Kind != "" {
 			st.target = defaultTarget
 		}
 		if st.targetValid() && st.stream == nil && !st.busy {
 			a.startRemoteDesktopTarget(st.target, false)
 		}
+		if !a.isDesktopPlatform() {
+			a.remoteDesktopRefreshAppLibrary()
+		}
 	})
+	if len(displays.Displays) > 0 {
+		go func() {
+			wCtx, wCancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer wCancel()
+			var bgWins struct {
+				Windows []kongd.RemoteHostWindow `json:"windows"`
+			}
+			if _, wErr := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": a.isDesktopPlatform()}, &bgWins); wErr == nil {
+				a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+					if st.client == client && !a.remoteDesktopIsAppMode(st) {
+						st.windows = bgWins.Windows
+					}
+				})
+			}
+		}()
+	}
 }
 
 func remoteDesktopLooksUnauthorized(err error) bool {
@@ -946,20 +1456,20 @@ func (a *app) remoteHostRecord(hostID string) kongd.HostRecord {
 	return kongd.HostRecord{HostID: hostID, ID: hostID}
 }
 
-func remoteDesktopCaptureOptionsForQuality(client *kongd.Client, target kongd.HostCapTarget, quality string, preferJPEG bool) kongd.HostCapCaptureOptions {
-	opts := kongd.HostCapCaptureOptions{Target: target}
+func remoteDesktopCaptureOptionsForQuality(client *kongd.Client, target kongd.RemoteHostTarget, quality string, preferJPEG bool) kongd.RemoteHostCaptureOptions {
+	opts := kongd.RemoteHostCaptureOptions{Target: target}
 	if preferJPEG {
-		opts.Mode = kongd.HostCapCaptureSnapshot
-		opts.Codec = kongd.HostCapCodecJPEG
+		opts.Mode = kongd.RemoteHostCaptureSnapshot
+		opts.Codec = kongd.RemoteHostCodecJPEG
 		opts.Preset = "snapshot"
 		return opts
 	}
-	opts.Mode = kongd.HostCapCaptureLive
-	useHEVC := client != nil && client.SupportsFeature(kongd.FeatureHostCapHEVCV1)
+	opts.Mode = kongd.RemoteHostCaptureLive
+	useHEVC := client != nil && client.SupportsFeature(kongd.FeatureRemoteHostHEVCV1)
 	if useHEVC {
-		opts.Codec = kongd.HostCapCodecHEVC
+		opts.Codec = kongd.RemoteHostCodecHEVC
 	} else {
-		opts.Codec = kongd.HostCapCodecH264
+		opts.Codec = kongd.RemoteHostCodecH264
 	}
 	switch quality {
 	case rdQualityLow:
@@ -983,7 +1493,7 @@ func remoteDesktopCaptureOptionsForQuality(client *kongd.Client, target kongd.Ho
 
 // startRemoteDesktopTarget stops the previous capture before starting the new
 // one, so switching displays or quality never leaves an orphan stream running.
-func (a *app) startRemoteDesktopTarget(target kongd.HostCapTarget, snapshot bool) {
+func (a *app) startRemoteDesktopTarget(target kongd.RemoteHostTarget, snapshot bool) {
 	st := a.remoteDesktopState()
 	if !st.open || st.client == nil {
 		return
@@ -993,15 +1503,15 @@ func (a *app) startRemoteDesktopTarget(target kongd.HostCapTarget, snapshot bool
 	oldSession := st.sessionID
 	oldLease := st.leaseID
 	hadFrame := st.phase == remoteDesktopStreaming && (st.jpeg != nil || st.surface != nil)
-	if st.stream != nil {
-		_ = st.stream.Close()
-	}
+	closeRemoteHostStreamAsync(st.stream)
 	if !hadFrame {
 		if st.svc != nil {
 			_ = st.svc.SetVisible(false)
 			_ = st.svc.Reset()
 		}
 		st.svcVisible = false
+		st.decoderConfigured = false
+		st.hasDecodedFrame = false
 		st.surface = nil
 		st.jpeg = nil
 		st.phase = remoteDesktopConnecting
@@ -1026,7 +1536,7 @@ func (a *app) startRemoteDesktopTarget(target kongd.HostCapTarget, snapshot bool
 	a.invalidateAllWindows()
 
 	opts := remoteDesktopCaptureOptionsForQuality(client, target, quality, preferJPEG)
-	if opts.Mode == kongd.HostCapCaptureLive && target.Kind == "display" {
+	if opts.Mode == kongd.RemoteHostCaptureLive && target.Kind == "display" {
 		// Suppress baked-in cursor in live display video so macOS uses native
 		// 120Hz NSCursor / CursorOverlayLayer and iOS uses CursorOverlayLayer +
 		// PointerLoupeView with zero double-cursors.
@@ -1038,28 +1548,43 @@ func (a *app) startRemoteDesktopTarget(target kongd.HostCapTarget, snapshot bool
 		opts.ShowCursor = true
 	}
 	st.audioCaptured = opts.CaptureAudio
-	st.aspectSized = false
+	if !st.virtualDisplayOn {
+		st.aspectSized = false
+	}
 	if st.audioSvc == nil {
 		st.audioSvc = &atomic.Pointer[remoteview.Service]{}
 	}
 	audioSvcPtr := st.audioSvc
+	telemetryFlags := st.ensureTelemetryFlags()
+	st.syncTelemetryFlags()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		if oldSession != "" {
 			if oldLease != "" {
-				_, _ = client.Call(ctx, "hostcap.control.release", map[string]any{
+				_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
 					"session_id": oldSession, "lease_id": oldLease,
 				}, nil)
 			}
-			_, _ = client.Call(ctx, "hostcap.capture.stop", map[string]any{"session_id": oldSession}, nil)
+			_, _ = client.Call(ctx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
 		}
-		var res kongd.HostCapStartResult
-		if _, err := client.Call(ctx, "hostcap.capture.start", opts, &res); err != nil {
-			phase, detail := remoteDesktopPhaseForError(err)
+		var res kongd.RemoteHostStartResult
+		if _, err := client.Call(ctx, "remotehost.capture.start", opts, &res); err != nil {
 			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 				st.busy = false
+				if !snapshot && !remoteDesktopErrorIsTerminal(err) && st.targetValid() {
+					delay := st.nextAutoRecoverDelay()
+					if st.surface != nil || st.jpeg != nil {
+						st.switching = true
+					} else {
+						st.phase = remoteDesktopConnecting
+					}
+					st.detail = ""
+					go a.remoteDesktopAutoRecoverAsync(gen, client, delay)
+					return
+				}
+				phase, detail := remoteDesktopPhaseForError(err)
 				st.switching = false
 				st.phase = phase
 				st.detail = detail
@@ -1070,6 +1595,17 @@ func (a *app) startRemoteDesktopTarget(target kongd.HostCapTarget, snapshot bool
 		if err != nil {
 			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 				st.busy = false
+				if !snapshot && !remoteDesktopErrorIsTerminal(err) && st.targetValid() {
+					delay := st.nextAutoRecoverDelay()
+					if st.surface != nil || st.jpeg != nil {
+						st.switching = true
+					} else {
+						st.phase = remoteDesktopConnecting
+					}
+					st.detail = ""
+					go a.remoteDesktopAutoRecoverAsync(gen, client, delay)
+					return
+				}
 				st.switching = false
 				st.phase = remoteDesktopError
 				st.detail = err.Error()
@@ -1088,8 +1624,8 @@ func (a *app) startRemoteDesktopTarget(target kongd.HostCapTarget, snapshot bool
 				}
 			})
 		})
-		stream.OnCursorState(func(cs kongd.HostCapCursorState) {
-			a.runHubUIUpdate(func() {
+		stream.OnCursorState(func(cs kongd.RemoteHostCursorState) {
+			a.postHubUIUpdate(func() {
 				st := a.remoteDesktopState()
 				if !st.open || st.gen != gen || st.stream != stream {
 					return
@@ -1129,13 +1665,16 @@ func (a *app) startRemoteDesktopTarget(target kongd.HostCapTarget, snapshot bool
 				}
 			})
 		})
-		stream.OnPong(func(rttMs int64) {
-			a.runHubUIUpdate(func() {
+		stream.OnPongMicros(func(rttUs int64) {
+			a.postHubUIUpdate(func() {
 				st := a.remoteDesktopState()
 				if !st.open || st.gen != gen || st.stream != stream || !st.showDebugHUD {
 					return
 				}
-				if st.rttMs != rttMs {
+				rttMs := (rttUs + 500) / 1000
+				if !st.hasRTT || st.rttUs != rttUs || st.rttMs != rttMs {
+					st.hasRTT = true
+					st.rttUs = rttUs
 					st.rttMs = rttMs
 					a.invalidateAllWindows()
 				}
@@ -1148,24 +1687,47 @@ func (a *app) startRemoteDesktopTarget(target kongd.HostCapTarget, snapshot bool
 				}
 				if st.leaseID != "" && (leaseID == "" || st.leaseID == leaseID) {
 					st.localLeaseClear()
+					// If an older server released control due to idle timeout,
+					// immediately re-acquire so control is never interrupted.
+					if reason != "revoked" && a.remoteDesktopCanAutoAcquire(st) && !st.acquiringLease && !st.busy {
+						a.remoteDesktopAcquireControl()
+					}
 				}
 			})
 		})
 		if target.Kind == "display" && target.DisplayID != 0 {
 			go a.remoteDesktopFetchDisplayModes(gen, client, target.DisplayID)
 		}
-		autoAcquire := false
+		initialTransport := stream.Transport()
+		initialPathKind := ""
+		if client != nil {
+			if pi, ok := client.IrohPathInfo(); ok {
+				initialPathKind = pi.PathKind
+				if pi.RTTMs > 0 {
+					stream.UpdateRTT(time.Duration(pi.RTTMs) * time.Millisecond)
+				}
+			}
+		}
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.busy = false
 			st.switching = false
+			st.autoRecoverAttempts = 0
 			if st.svc != nil {
 				_ = st.svc.Reset()
 			}
+			st.decoderConfigured = false
+			st.hasDecodedFrame = false
 			st.stream = stream
 			st.sessionID = res.SessionID
 			st.codec = res.Codec
 			st.streamFPS = res.FPS
-			st.transportName = stream.Transport()
+			if !snapshot && res.Codec.IsVideo() {
+				// Mount the native video surface eagerly so AppKit/UIKit attaches
+				// and lays out AVSampleBufferDisplayLayer before Frame 1 arrives.
+				_ = a.ensureRemoteDesktopVideoService(st)
+			}
+			st.transportName = initialTransport
+			st.irohPathKind = initialPathKind
 			st.cursorShape = ""
 			st.zoom, st.panX, st.panY = 1, 0, 0
 			st.scaleActual = false
@@ -1175,18 +1737,12 @@ func (a *app) startRemoteDesktopTarget(target kongd.HostCapTarget, snapshot bool
 			// Auto-acquire control like Parsec / Apple Screen Sharing when the
 			// host already granted control AND Accessibility is ready, and the
 			// user hasn't explicitly opted into View-Only mode.
-			if !snapshot && st.target.Kind == "display" && st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.userViewOnly {
-				autoAcquire = true
+			if !snapshot && st.target.Kind == "display" && st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.userViewOnly &&
+				st.leaseID == "" && !st.busy {
+				a.remoteDesktopAcquireControl()
 			}
 		})
-		if autoAcquire {
-			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
-				if st.stream == stream && st.leaseID == "" && !st.busy {
-					a.remoteDesktopAcquireControl()
-				}
-			})
-		}
-		go a.remoteDesktopReadLoop(gen, client, stream, audioSvcPtr, opts.Mode == kongd.HostCapCaptureSnapshot)
+		go a.remoteDesktopReadLoop(gen, client, stream, audioSvcPtr, telemetryFlags, opts.Mode == kongd.RemoteHostCaptureSnapshot)
 	}()
 }
 
@@ -1198,15 +1754,198 @@ func (st *remoteDesktopState) localLeaseClear() {
 	st.cursorShape = ""
 }
 
-func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *kongd.HostCapStream, activeSvcPtr *atomic.Pointer[remoteview.Service], snapshot bool) {
+func remoteDesktopErrorIsTerminal(err error) bool {
+	var apiErr *kongd.APIError
+	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case kongd.ErrCodePermissionRequired, kongd.ErrCodePermissionDenied,
+			kongd.ErrCodePermissionNeedsRestart, kongd.ErrCodeRemoteDisabled,
+			kongd.ErrCodeDesktopIdentityRequired, kongd.ErrCodeRemoteHostUnsupported:
+			return true
+		}
+	}
+	return false
+}
+
+func (st *remoteDesktopState) nextAutoRecoverDelay() time.Duration {
+	st.lastAutoRecoverAt = time.Now()
+	st.autoRecoverAttempts++
+	switch {
+	case st.autoRecoverAttempts <= 1:
+		return 350 * time.Millisecond
+	case st.autoRecoverAttempts == 2:
+		return 800 * time.Millisecond
+	case st.autoRecoverAttempts == 3:
+		return 1500 * time.Millisecond
+	default:
+		return 3 * time.Second
+	}
+}
+
+func (a *app) remoteDesktopAutoRecoverAsync(gen uint64, client *kongd.Client, delay time.Duration) {
+	if delay <= 0 {
+		delay = 350 * time.Millisecond
+	}
+	time.Sleep(delay)
+	pCtx, pCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	var probe kongd.RemoteHostStatus
+	_, pErr := client.Call(pCtx, "remotehost.status", map[string]any{}, &probe)
+	pCancel()
+	a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		if st.stream != nil || st.busy {
+			return
+		}
+		if pErr == nil && st.client == client && st.targetValid() {
+			st.status = probe
+			a.startRemoteDesktopTarget(st.target, false)
+			return
+		}
+		a.remoteDesktopRetryConnect()
+	})
+}
+
+func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *kongd.RemoteHostStream, activeSvcPtr *atomic.Pointer[remoteview.Service], telemetryFlags *atomic.Uint32, snapshot bool) {
+	loopDone := make(chan struct{})
+	defer close(loopDone)
+	var frameCounter atomic.Int64
+	if !snapshot {
+		// Periodic 1s telemetry/path refresh strictly bound to this active stream
+		// so RTT ping, Iroh direct/relay upgrade, and FPS stay live even when the
+		// remote screen is static (ScreenCaptureKit emits 0 frames while idle).
+		// All FFI/network queries stay off the main thread, and main-thread updates
+		// are posted only when a visible telemetry value actually changed.
+		go func() {
+			tick := time.NewTicker(time.Second)
+			defer tick.Stop()
+			lastReportedFPS := -1
+			lastTransport := ""
+			lastPathKind := ""
+			lastShownFPSInt := -1
+			var lastHUDStats remoteview.FrameStats
+			hasLastHUDStats := false
+			pingTicks := 0
+			for {
+				select {
+				case <-loopDone:
+					return
+				case <-tick.C:
+					pingTicks++
+					fps := int(frameCounter.Swap(0))
+					var stats remoteview.FrameStats
+					hasStats := false
+					if activeSvcPtr != nil {
+						if p := activeSvcPtr.Load(); p != nil && *p != nil {
+							stats = (*p).Stats()
+							hasStats = true
+						}
+					}
+					transport := stream.Transport()
+					pathKind := ""
+					var reportedRTTMs int64
+					if client != nil {
+						if pi, ok := client.IrohPathInfo(); ok {
+							pathKind = pi.PathKind
+							reportedRTTMs = pi.RTTMs
+							if pi.RTTMs > 0 {
+								stream.UpdateRTT(time.Duration(pi.RTTMs) * time.Millisecond)
+							}
+						}
+					}
+					var flags uint32
+					if telemetryFlags != nil {
+						flags = telemetryFlags.Load()
+					}
+					hudOrInfoOpen := flags&rdTelemetryFlagHUDOrInfo != 0
+					debugHUD := flags&rdTelemetryFlagDebugHUD != 0
+					// Keep RTP reassembler RTT accurate even when Debug HUD is closed
+					// (e.g. initial relay state or iOS/WS where Iroh RTTMs == 0).
+					if debugHUD || (reportedRTTMs <= 0 && pingTicks%3 == 1) {
+						go func() { _ = stream.Ping(time.Now().UnixMicro()) }()
+					}
+
+					changed := false
+					if fps != lastReportedFPS {
+						lastReportedFPS = fps
+						changed = true
+					}
+					if transport != "" && transport != lastTransport {
+						lastTransport = transport
+						changed = true
+					}
+					if pathKind != "" && pathKind != lastPathKind {
+						lastPathKind = pathKind
+						changed = true
+					}
+					if hasStats {
+						shownInt := int(stats.ShownFPS + 0.5)
+						if shownInt != lastShownFPSInt {
+							lastShownFPSInt = shownInt
+							changed = true
+						}
+						if hudOrInfoOpen && (!hasLastHUDStats ||
+							lastHUDStats.Decoded != stats.Decoded ||
+							lastHUDStats.Dropped != stats.Dropped ||
+							lastHUDStats.ShownFPS != stats.ShownFPS ||
+							lastHUDStats.Stutters != stats.Stutters ||
+							lastHUDStats.BitrateBps != stats.BitrateBps) {
+							lastHUDStats = stats
+							hasLastHUDStats = true
+							changed = true
+						}
+					}
+					if !changed && !debugHUD {
+						continue
+					}
+					a.postHubUIUpdate(func() {
+						st := a.remoteDesktopState()
+						if !st.open || st.gen != gen || st.stream != stream {
+							return
+						}
+						uiChanged := false
+						if st.measuredFPS != fps {
+							st.measuredFPS = fps
+							uiChanged = true
+						}
+						if transport != "" && st.transportName != transport {
+							st.transportName = transport
+							uiChanged = true
+						}
+						if pathKind != "" && st.irohPathKind != pathKind {
+							st.irohPathKind = pathKind
+							uiChanged = true
+						}
+						if hasStats {
+							if int(st.shownFPS+0.5) != int(stats.ShownFPS+0.5) {
+								uiChanged = true
+							}
+							if (st.showDebugHUD || st.infoMenuOpen) &&
+								(st.frameDecoded != stats.Decoded || st.frameDrops != stats.Dropped ||
+									st.shownFPS != stats.ShownFPS || st.stutters != stats.Stutters ||
+									st.bitrateBps != stats.BitrateBps) {
+								uiChanged = true
+							}
+							st.frameDecoded = stats.Decoded
+							st.frameDrops = stats.Dropped
+							st.shownFPS = stats.ShownFPS
+							st.decodeMs = stats.DecodeMs
+							st.bitrateBps = stats.BitrateBps
+							st.stutters = stats.Stutters
+							st.stutterTimeline = stats.Timeline
+						}
+						if uiChanged || st.showDebugHUD {
+							a.invalidateAllWindows()
+						}
+					})
+				}
+			}
+		}()
+	}
+
 	var lastCodec string
 	var lastW, lastH int
 	var lastAVCC string
-	var lastTransport string
 	var svcConfigured bool
-	var fpsCount int
-	var lastReportedFPS = -1
-	fpsWindowStart := time.Now()
+	var keyframeMisses int
 	for {
 		frame, err := stream.ReadFrame(context.Background())
 		if err != nil {
@@ -1218,30 +1957,44 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *ko
 				st.sessionID = ""
 				st.measuredFPS = 0
 				st.localLeaseClear()
-				st.phase = remoteDesktopReady
 				if snapshot && st.jpeg != nil {
+					st.phase = remoteDesktopReady
 					st.detail = ""
 					return
 				}
+				if remoteDesktopErrorIsTerminal(err) {
+					phase, detail := remoteDesktopPhaseForError(err)
+					st.clearVideoSurface()
+					st.jpeg = nil
+					st.switching = false
+					st.phase = phase
+					st.detail = detail
+					return
+				}
+				if !snapshot && st.targetValid() {
+					delay := st.nextAutoRecoverDelay()
+					if st.surface != nil || st.jpeg != nil {
+						st.switching = true
+					} else {
+						st.phase = remoteDesktopConnecting
+					}
+					st.detail = ""
+					go a.remoteDesktopAutoRecoverAsync(gen, client, delay)
+					return
+				}
+				st.phase = remoteDesktopReady
+				st.switching = false
 				st.clearVideoSurface()
 				st.jpeg = nil
-				st.detail = err.Error()
+				if !errors.Is(err, kongd.ErrRemoteHostStreamEnded) {
+					st.detail = err.Error()
+				} else {
+					st.detail = ""
+				}
 			})
 			return
 		}
-		fpsCount++
-		statsTick := false
-		updateFPS := -1
-		if elapsed := time.Since(fpsWindowStart); elapsed >= time.Second {
-			statsTick = true
-			fps := int(float64(fpsCount)/elapsed.Seconds() + 0.5)
-			fpsCount = 0
-			fpsWindowStart = time.Now()
-			if fps != lastReportedFPS {
-				lastReportedFPS = fps
-				updateFPS = fps
-			}
-		}
+		frameCounter.Add(1)
 		cfg := stream.Config()
 		out := remoteDesktopFrame{
 			codec:    frame.Codec,
@@ -1249,116 +2002,93 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *ko
 			keyframe: frame.Keyframe,
 			pts:      frame.PTSMicros,
 		}
-		if frame.Codec == kongd.HostCapCodecJPEG {
+		if frame.Codec == kongd.RemoteHostCodecJPEG {
 			if img, derr := jpeg.Decode(bytes.NewReader(frame.Data)); derr == nil {
 				out.bitmap = ui.NewBitmap(img)
 				b := img.Bounds()
 				out.bitmapW, out.bitmapH = b.Dx(), b.Dy()
 			}
 		} else {
-			if cfg.Codec != lastCodec || cfg.Width != lastW || cfg.Height != lastH || cfg.AVCC != lastAVCC {
+			if !svcConfigured || cfg.Codec != lastCodec || cfg.Width != lastW || cfg.Height != lastH || cfg.AVCC != lastAVCC {
 				out.configure = true
 				out.width, out.height, out.fps = cfg.Width, cfg.Height, cfg.FPS
 				out.avcc, _ = base64.StdEncoding.DecodeString(cfg.AVCC)
-				lastCodec, lastW, lastH, lastAVCC = cfg.Codec, cfg.Width, cfg.Height, cfg.AVCC
+				if len(out.avcc) > 0 {
+					lastCodec, lastW, lastH, lastAVCC = cfg.Codec, cfg.Width, cfg.Height, cfg.AVCC
+				}
 			}
-		}
-		transport := stream.Transport()
-		transportChanged := transport != "" && transport != lastTransport
-		if transportChanged {
-			lastTransport = transport
 		}
 
 		// Fast path (60fps steady-state video): decode directly on the background
 		// reader goroutine! Remoteview pushes decoded CMSampleBuffers straight to
 		// AVSampleBufferDisplayLayer with ZERO main-thread hops and ZERO MyGo UI
 		// window invalidations per frame.
-		if frame.Codec != kongd.HostCapCodecJPEG && !out.configure && svcConfigured && activeSvcPtr != nil {
+		if frame.Codec != kongd.RemoteHostCodecJPEG && !out.configure && svcConfigured && activeSvcPtr != nil {
 			if p := activeSvcPtr.Load(); p != nil && *p != nil {
 				svc := *p
 				if derr := svc.Decode(out.data, out.keyframe, out.pts); derr != nil {
 					if errors.Is(derr, remoteview.ErrKeyframeRequired) {
-						go func() { _ = stream.RequestKeyframe() }()
-					}
-				}
-				if statsTick || transportChanged {
-					stats := svc.Stats()
-					a.runHubUIUpdate(func() {
-						st := a.remoteDesktopState()
-						if !st.open || st.gen != gen || st.stream != stream {
-							return
-						}
-						changed := false
-						if updateFPS >= 0 {
-							st.measuredFPS = updateFPS
-							changed = true
-						}
-						if transportChanged {
-							st.transportName = transport
-							changed = true
-						}
-						if statsTick {
-							st.frameDecoded = stats.Decoded
-							st.frameDrops = stats.Dropped
-							st.shownFPS = stats.ShownFPS
-							st.decodeMs = stats.DecodeMs
-							st.bitrateBps = stats.BitrateBps
-							st.stutters = stats.Stutters
-							st.stutterTimeline = stats.Timeline
-							if st.showDebugHUD {
-								changed = true
-								s := st.stream
-								go func() { _ = s.Ping(time.Now().UnixMilli()) }()
+						keyframeMisses++
+						misses := keyframeMisses
+						go func() {
+							_ = stream.RequestKeyframe()
+							if misses >= 2 {
+								_ = stream.RequestKeyframeReliable()
 							}
-						}
-						if changed {
-							a.invalidateAllWindows()
-						}
-					})
+						}()
+					}
+				} else {
+					keyframeMisses = 0
 				}
 				continue
 			}
 		}
 
 		// Slow path: JPEG frame, initial decoder creation, or codec/resolution reconfiguration.
-		done := make(chan bool, 1)
+		type frameApplyResult struct {
+			configured bool
+			decoded    bool
+		}
+		done := make(chan frameApplyResult, 1)
 		a.runHubUIUpdate(func() {
-			configuredNow := false
-			defer func() { done <- configuredNow }()
+			var res frameApplyResult
+			defer func() { done <- res }()
 			st := a.remoteDesktopState()
 			if !st.open || st.gen != gen || st.stream != stream {
 				return
 			}
-			if updateFPS >= 0 {
-				st.measuredFPS = updateFPS
+			if tr := stream.Transport(); tr != "" {
+				st.transportName = tr
 			}
-			if transport != "" {
-				st.transportName = transport
-			}
-			a.applyRemoteDesktopFrame(st, client, stream, out)
-			configuredNow = st.svc != nil && st.svcVisible && frame.Codec != kongd.HostCapCodecJPEG
+			res.configured, res.decoded = a.applyRemoteDesktopFrame(st, client, stream, out)
 			a.invalidateAllWindows()
 		})
-		if <-done {
+		res := <-done
+		if res.configured && res.decoded {
 			svcConfigured = true
+			keyframeMisses = 0
+		} else if !res.decoded && frame.Codec != kongd.RemoteHostCodecJPEG {
+			keyframeMisses++
+			if keyframeMisses >= 2 {
+				go func() { _ = stream.RequestKeyframeReliable() }()
+			}
 		}
 	}
 }
 
-func (a *app) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongd.Client, stream *kongd.HostCapStream, frame remoteDesktopFrame) {
-	if frame.codec == kongd.HostCapCodecJPEG {
-		if frame.bitmap != nil {
-			st.jpeg = frame.bitmap
-			st.frameW, st.frameH = frame.bitmapW, frame.bitmapH
-		}
-		return
-	}
+func (a *app) ensureRemoteDesktopVideoService(st *remoteDesktopState) error {
 	if st.svc == nil {
-		svc, err := remoteview.New()
+		var (
+			svc remoteview.Service
+			err error
+		)
+		if st.newSvc != nil {
+			svc, err = st.newSvc()
+		} else {
+			svc, err = remoteview.New()
+		}
 		if err != nil {
-			st.preferJPEG = true
-			a.startRemoteDesktopTarget(st.target, false)
-			return
+			return err
 		}
 		st.svc = svc
 		if st.audioSvc == nil {
@@ -1379,7 +2109,6 @@ func (a *app) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongd.Clie
 			st.surface = surface
 		}
 	}
-	st.jpeg = nil
 	if !st.svcVisible {
 		if err := st.svc.SetVisible(true); err != nil {
 			st.detail = err.Error()
@@ -1387,20 +2116,69 @@ func (a *app) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongd.Clie
 			st.svcVisible = true
 		}
 	}
-	if frame.configure && len(frame.avcc) > 0 {
-		if err := st.svc.ConfigureCodec(string(frame.codec), frame.width, frame.height, frame.avcc); err != nil {
-			st.detail = err.Error()
+	return nil
+}
+
+func (a *app) applyRemoteDesktopFrame(st *remoteDesktopState, client *kongd.Client, stream *kongd.RemoteHostStream, frame remoteDesktopFrame) (configuredOK bool, decodedOK bool) {
+	if frame.codec == kongd.RemoteHostCodecJPEG {
+		if frame.bitmap != nil {
+			st.jpeg = frame.bitmap
+			st.frameW, st.frameH = frame.bitmapW, frame.bitmapH
+			st.hasDecodedFrame = true
+			return false, true
 		}
+		return false, false
+	}
+	if err := a.ensureRemoteDesktopVideoService(st); err != nil {
+		st.preferJPEG = true
+		a.startRemoteDesktopTarget(st.target, false)
+		return false, false
+	}
+	st.jpeg = nil
+	if frame.configure {
+		if len(frame.avcc) == 0 {
+			st.decoderConfigured = false
+			if stream != nil {
+				go func() {
+					_ = stream.RequestKeyframe()
+					_ = stream.RequestKeyframeReliable()
+				}()
+			}
+			return false, false
+		}
+		if err := st.svc.ConfigureCodec(string(frame.codec), frame.width, frame.height, frame.avcc); err != nil {
+			st.decoderConfigured = false
+			st.detail = err.Error()
+			return false, false
+		}
+		st.decoderConfigured = true
 		st.frameW, st.frameH = frame.width, frame.height
+	}
+	if !st.decoderConfigured {
+		if stream != nil {
+			go func() {
+				_ = stream.RequestKeyframe()
+				_ = stream.RequestKeyframeReliable()
+			}()
+		}
+		return false, false
 	}
 	if err := st.svc.Decode(frame.data, frame.keyframe, frame.pts); err != nil {
 		if errors.Is(err, remoteview.ErrKeyframeRequired) {
-			go func() { _ = stream.RequestKeyframe() }()
-			return
+			if stream != nil {
+				go func() { _ = stream.RequestKeyframe() }()
+			}
+			return st.decoderConfigured && st.svcVisible, false
 		}
 		st.detail = err.Error()
+		return st.decoderConfigured && st.svcVisible, false
+	}
+	st.hasDecodedFrame = true
+	if st.detail != "" && st.detail != "control_lease_conflict" && st.detail != "accessibility_required" && st.detail != "needs_restart" && st.detail != "window" {
+		st.detail = ""
 	}
 	_ = client
+	return st.decoderConfigured && st.svcVisible, true
 }
 
 func remoteDesktopMergeModifiers(st *remoteDesktopState, nativeMods []string) []string {
@@ -1424,19 +2202,69 @@ func remoteDesktopMergeModifiers(st *remoteDesktopState, nativeMods []string) []
 	return out
 }
 
+func (a *app) remoteDesktopCanAutoAcquire(st *remoteDesktopState) bool {
+	return st != nil &&
+		st.open &&
+		st.phase == remoteDesktopStreaming &&
+		!st.userViewOnly &&
+		st.target.Kind == "display" &&
+		st.status.RemoteDesktopControl &&
+		st.status.AccessibilityReady &&
+		st.sessionID != "" &&
+		st.client != nil
+}
+
+func (a *app) remoteDesktopQueuePendingInput(st *remoteDesktopState, events []kongd.RemoteHostInputEvent) bool {
+	if !a.remoteDesktopCanAutoAcquire(st) {
+		return false
+	}
+	now := time.Now()
+	if len(st.pendingInputs) > 0 && now.Sub(st.pendingInputAt) > 2*time.Second {
+		st.pendingInputs = st.pendingInputs[:0]
+	}
+	if len(events) > 0 {
+		cp := append([]kongd.RemoteHostInputEvent(nil), events...)
+		// Coalesce consecutive pure mouse_move updates while re-acquiring lease.
+		if len(cp) == 1 && cp[0].Kind == "mouse_move" && len(st.pendingInputs) > 0 {
+			last := st.pendingInputs[len(st.pendingInputs)-1]
+			if len(last) == 1 && last[0].Kind == "mouse_move" {
+				st.pendingInputs[len(st.pendingInputs)-1] = cp
+				st.pendingInputAt = now
+				goto trigger
+			}
+		}
+		if len(st.pendingInputs) < 32 {
+			st.pendingInputs = append(st.pendingInputs, cp)
+			st.pendingInputAt = now
+		}
+	}
+trigger:
+	if !st.acquiringLease && !st.busy && now.Sub(st.lastAutoAcquireAt) >= 300*time.Millisecond {
+		st.lastAutoAcquireAt = now
+		a.remoteDesktopAcquireControl()
+	}
+	return true
+}
+
 func (a *app) syncRemoteDesktopNativeInteraction() {
 	st := a.remoteDesktopState()
+	st.syncTelemetryFlags()
 	if st.svc == nil {
 		return
 	}
+	embeddedUnfocused := a.isEmbeddedRemoteDesktop() && !a.isEmbeddedRemoteDesktopFocused()
+	activelyControlling := st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display"
+	canAutoAcquire := a.remoteDesktopCanAutoAcquire(st)
+	isAppMode := a.remoteDesktopIsAppMode(st)
 	next := remoteview.InteractionState{
-		Controlling:       st.phase == remoteDesktopStreaming && st.leaseID != "" && st.target.Kind == "display",
-		ObserveOnly:       st.target.Kind != "display" || st.userViewOnly,
+		Controlling:       activelyControlling,
+		ObserveOnly:       !activelyControlling && !canAutoAcquire,
 		ZoomMode:          st.zoomMode,
-		PointerLock:       st.pointerLockDesired,
+		PointerLock:       st.pointerLockDesired && !embeddedUnfocused && !(isAppMode && st.appModeHome),
 		TrackpadMode:      st.trackpadMode,
+		AppMode:           isAppMode,
 		CursorShape:       st.cursorShape,
-		ChromeBlocking:    st.infoMenuOpen || st.targetMenuOpen || st.clipMenuOpen || st.cmdMenuOpen || st.mobileSheetOpen,
+		ChromeBlocking:    st.infoMenuOpen || st.targetMenuOpen || st.clipMenuOpen || st.cmdMenuOpen || st.mobileSheetOpen || st.unlockModalOpen || embeddedUnfocused || (isAppMode && st.appModeHome),
 		NaturalScrolling:  true,
 		LocalIME:          st.localIME,
 		ShowCursorOverlay: runtime.GOOS == "ios" || !a.isDesktopPlatform() || st.leaseID == "",
@@ -1474,14 +2302,44 @@ func (a *app) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Service) {
 			}
 			if act.ViewWidth > 0 && act.ViewHeight > 0 {
 				st.lastCanvasW, st.lastCanvasH = float32(act.ViewWidth), float32(act.ViewHeight)
+				if a.remoteDesktopIsAppMode(st) {
+					st.appStageW, st.appStageH = float32(act.ViewWidth), float32(act.ViewHeight)
+				}
 				if st.virtualDisplayOn && st.virtualDisplayID != 0 && st.client != nil {
-					desiredW, desiredH := remoteDesktopVirtualDisplayLogicalSize(act.ViewWidth, act.ViewHeight)
-					if absInt(desiredW-st.virtualDisplayW) >= 40 || absInt(desiredH-st.virtualDisplayH) >= 40 {
+					var desiredW, desiredH int
+					if a.remoteDesktopIsAppMode(st) {
+						desiredW, desiredH = rdAppModeVirtualSize(act.ViewWidth, act.ViewHeight, a.phoneWorkspace)
+					} else {
+						desiredW, desiredH = remoteDesktopVirtualDisplayLogicalSize(act.ViewWidth, act.ViewHeight)
+					}
+					orientChanged := (desiredW > desiredH) != (st.virtualBaseW > st.virtualBaseH)
+					baseChanged := orientChanged || absInt(desiredW-st.virtualBaseW) >= 48 || absInt(desiredH-st.virtualBaseH) >= 48
+					if baseChanged {
+						st.virtualBaseW, st.virtualBaseH = desiredW, desiredH
+					}
+					// Keep stepped-up min-width sizes intact while viewing an active wide window
+					// unless the client's base viewport itself changed significantly (e.g. phone rotation).
+					if (baseChanged || st.appModeHome || st.activeAppWindow == nil) &&
+						(orientChanged || absInt(desiredW-st.virtualDisplayW) >= 48 || absInt(desiredH-st.virtualDisplayH) >= 48) {
 						st.virtualResizeGen++
 						resizeGen := st.virtualResizeGen
+						refitAfter := a.remoteDesktopIsAppMode(st) && baseChanged && !st.appModeHome && st.activeAppWindow != nil
+						var refitWin kongd.RemoteHostWindow
+						if refitAfter {
+							refitWin = *st.activeAppWindow
+						}
 						go func(w, h int) {
 							time.Sleep(450 * time.Millisecond)
 							a.remoteDesktopResizeVirtualDisplay(gen, resizeGen, w, h)
+							if refitAfter {
+								time.Sleep(450 * time.Millisecond)
+								a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+									if cur.virtualResizeGen == resizeGen && !cur.appModeHome && cur.activeAppWindow != nil && cur.activeAppWindow.ID == refitWin.ID {
+										cur.activeAppWidth = 0
+										a.remoteDesktopFocusAppWindow(refitWin)
+									}
+								})
+							}
 						}(desiredW, desiredH)
 					}
 				}
@@ -1562,18 +2420,35 @@ func (a *app) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Service) {
 				st.mobileToolbarExpanded = false
 				changed = true
 			}
+			if a.isEmbeddedRemoteDesktop() {
+				a.focusEmbeddedRemoteDesktop()
+			}
 			if changed {
 				a.syncRemoteDesktopNativeInteraction()
 				a.invalidateAllWindows()
 			}
+		case "app_home":
+			if a.remoteDesktopIsAppMode(st) && !st.appModeHome {
+				a.remoteDesktopOpenAppLibrary(st)
+				a.syncRemoteDesktopNativeInteraction()
+				a.invalidateAllWindows()
+			}
 		case "focus_request":
-			if st.leaseID == "" && !st.userViewOnly && st.target.Kind == "display" &&
-				st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.busy && st.sessionID != "" {
-				a.remoteDesktopAcquireControl()
+			if a.isEmbeddedRemoteDesktop() {
+				a.focusEmbeddedRemoteDesktop()
+			}
+			if st.leaseID == "" {
+				a.remoteDesktopQueuePendingInput(st, nil)
 			}
 		case "clipboard_paste":
 			if !st.clipboardSyncDisabled {
-				a.remoteDesktopSyncClipboardToHost()
+				if st.leaseID == "" {
+					if a.remoteDesktopQueuePendingInput(st, nil) {
+						st.pendingClipboardSync = true
+					}
+				} else {
+					a.remoteDesktopSyncClipboardToHost()
+				}
 			}
 		case "clipboard_copy":
 			if !st.clipboardSyncDisabled {
@@ -1587,14 +2462,14 @@ func (a *app) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Service) {
 				releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.modifiers, st.target.DisplayID)
 			}
 		case "mouse_move", "mouse_down", "mouse_up", "scroll":
-			if st.leaseID == "" || st.target.Kind != "display" {
+			if st.target.Kind != "display" {
 				return
 			}
 			st.cursorNX, st.cursorNY = act.X, act.Y
 			if act.Kind == "mouse_down" {
 				st.lastClickAt = time.Now()
 			}
-			a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+			ev := []kongd.RemoteHostInputEvent{{
 				Kind:        act.Kind,
 				DisplayID:   st.target.DisplayID,
 				X:           act.X,
@@ -1606,30 +2481,45 @@ func (a *app) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Service) {
 				Modifiers:   remoteDesktopMergeModifiers(st, act.Modifiers),
 				Precise:     act.Precise,
 				ScrollPhase: act.ScrollPhase,
-			}})
+			}}
+			if st.leaseID == "" {
+				a.remoteDesktopQueuePendingInput(st, ev)
+				return
+			}
+			a.sendRemoteDesktopInput(ev)
 			if act.Kind == "mouse_up" {
 				a.remoteDesktopConsumeStickyModifiers()
 			}
-			if runtime.GOOS == "ios" && st.trackpadMode {
-				a.invalidateAllWindows()
-			}
 		case "key_down", "key_up":
-			if st.leaseID == "" || st.target.Kind != "display" {
+			if st.target.Kind != "display" {
 				return
 			}
-			a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+			ev := []kongd.RemoteHostInputEvent{{
 				Kind:       act.Kind,
 				DisplayID:  st.target.DisplayID,
 				Key:        act.Key,
 				HasKeyCode: act.HasKeyCode,
 				KeyCode:    act.KeyCode,
 				Modifiers:  remoteDesktopMergeModifiers(st, act.Modifiers),
-			}})
+			}}
+			if st.leaseID == "" {
+				a.remoteDesktopQueuePendingInput(st, ev)
+				return
+			}
+			a.sendRemoteDesktopInput(ev)
 			if act.Kind == "key_up" {
 				a.remoteDesktopConsumeStickyModifiers()
 			}
 		case "text":
-			if st.leaseID == "" || st.target.Kind != "display" || act.Text == "" {
+			if st.target.Kind != "display" || act.Text == "" {
+				return
+			}
+			if st.leaseID == "" {
+				a.remoteDesktopQueuePendingInput(st, []kongd.RemoteHostInputEvent{{
+					Kind:      "text",
+					DisplayID: st.target.DisplayID,
+					Text:      act.Text,
+				}})
 				return
 			}
 			a.remoteDesktopDispatchVirtualText(act.Text)
@@ -1639,7 +2529,7 @@ func (a *app) bindRemoteDesktopNativeInput(gen uint64, svc remoteview.Service) {
 
 func (a *app) remoteDesktopAcquireControl() {
 	st := a.remoteDesktopState()
-	if !st.open || st.client == nil || st.sessionID == "" || st.busy {
+	if !st.open || st.client == nil || st.sessionID == "" || st.busy || st.acquiringLease {
 		return
 	}
 	if st.target.Kind != "display" {
@@ -1652,6 +2542,8 @@ func (a *app) remoteDesktopAcquireControl() {
 	client := st.client
 	sessionID := st.sessionID
 	st.busy = true
+	st.acquiringLease = true
+	a.syncRemoteDesktopNativeInteraction()
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1659,10 +2551,13 @@ func (a *app) remoteDesktopAcquireControl() {
 		var out struct {
 			LeaseID string `json:"lease_id"`
 		}
-		_, err := client.Call(ctx, "hostcap.control.acquire", map[string]any{"session_id": sessionID}, &out)
+		_, err := client.Call(ctx, "remotehost.control.acquire", map[string]any{"session_id": sessionID}, &out)
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 			st.busy = false
+			st.acquiringLease = false
 			if err != nil {
+				st.pendingInputs = nil
+				st.pendingClipboardSync = false
 				if apiErr, ok := err.(*kongd.APIError); ok {
 					switch apiErr.Code {
 					case kongd.ErrCodeControlLeaseConflict:
@@ -1682,6 +2577,22 @@ func (a *app) remoteDesktopAcquireControl() {
 			st.leaseID = out.LeaseID
 			st.detail = ""
 			st.canvasPendingFocus = true
+			if st.pendingClipboardSync {
+				st.pendingClipboardSync = false
+				if !st.clipboardSyncDisabled {
+					a.remoteDesktopSyncClipboardToHost()
+				}
+			}
+			if len(st.pendingInputs) > 0 {
+				queued := st.pendingInputs
+				queuedAt := st.pendingInputAt
+				st.pendingInputs = nil
+				if time.Since(queuedAt) <= 2*time.Second {
+					for _, batch := range queued {
+						a.sendRemoteDesktopInput(batch)
+					}
+				}
+			}
 		})
 	}()
 }
@@ -1692,6 +2603,8 @@ func (a *app) remoteDesktopReleaseControl() {
 		return
 	}
 	st.userViewOnly = true
+	st.pendingInputs = nil
+	st.pendingClipboardSync = false
 	gen := st.gen
 	client := st.client
 	sessionID := st.sessionID
@@ -1700,11 +2613,12 @@ func (a *app) remoteDesktopReleaseControl() {
 	st.keyboardOpen = false
 	st.kbFocusBind = false
 	releaseRemoteKeys(client, sessionID, leaseID, st.modifiers, st.target.DisplayID)
+	a.syncRemoteDesktopNativeInteraction()
 	a.invalidateAllWindows()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "hostcap.control.release", map[string]any{
+		_, _ = client.Call(ctx, "remotehost.control.release", map[string]any{
 			"session_id": sessionID, "lease_id": leaseID,
 		}, nil)
 		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
@@ -1723,11 +2637,11 @@ func remoteDesktopKeyUpName(name string) string {
 	return name
 }
 
-func remoteDesktopReleaseEvents(mods map[string]bool, displayID uint32) []kongd.HostCapInputEvent {
-	events := make([]kongd.HostCapInputEvent, 0, len(mods))
+func remoteDesktopReleaseEvents(mods map[string]bool, displayID uint32) []kongd.RemoteHostInputEvent {
+	events := make([]kongd.RemoteHostInputEvent, 0, len(mods))
 	for _, name := range []string{"cmd", "ctrl", "alt", "shift"} {
 		if mods[name] {
-			events = append(events, kongd.HostCapInputEvent{
+			events = append(events, kongd.RemoteHostInputEvent{
 				Kind: "key_up", DisplayID: displayID, Key: remoteDesktopKeyUpName(name),
 			})
 		}
@@ -1746,13 +2660,13 @@ func releaseRemoteKeys(client *kongd.Client, sessionID, leaseID string, mods map
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "hostcap.input.send", map[string]any{
+		_, _ = client.Call(ctx, "remotehost.input.send", map[string]any{
 			"session_id": sessionID, "lease_id": leaseID, "events": events,
 		}, nil)
 	}()
 }
 
-func (a *app) sendRemoteDesktopInput(events []kongd.HostCapInputEvent) {
+func (a *app) sendRemoteDesktopInput(events []kongd.RemoteHostInputEvent) {
 	st := a.remoteDesktopState()
 	if len(events) == 0 || st.leaseID == "" {
 		return
@@ -1762,7 +2676,7 @@ func (a *app) sendRemoteDesktopInput(events []kongd.HostCapInputEvent) {
 	sessionID := st.sessionID
 	leaseID := st.leaseID
 	if stream != nil {
-		go func() { _ = stream.SendInput(leaseID, events) }()
+		stream.SendInputAsync(leaseID, events)
 		return
 	}
 	if client == nil {
@@ -1771,7 +2685,7 @@ func (a *app) sendRemoteDesktopInput(events []kongd.HostCapInputEvent) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		_, _ = client.Call(ctx, "hostcap.input.send", map[string]any{
+		_, _ = client.Call(ctx, "remotehost.input.send", map[string]any{
 			"session_id": sessionID, "lease_id": leaseID, "events": events,
 		}, nil)
 	}()
@@ -1967,7 +2881,7 @@ func (a *app) remoteDesktopTapModifier(id, keyName string, now time.Time) {
 		delete(st.modLocked, id)
 		delete(st.modifiers, id)
 		delete(st.modLastTap, id)
-		a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 			Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
 			Modifiers: remoteDesktopEventModifiers(st, 0),
 		}})
@@ -1981,7 +2895,7 @@ func (a *app) remoteDesktopTapModifier(id, keyName string, now time.Time) {
 		}
 		delete(st.modifiers, id)
 		delete(st.modLastTap, id)
-		a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 			Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
 			Modifiers: remoteDesktopEventModifiers(st, 0),
 		}})
@@ -1989,7 +2903,7 @@ func (a *app) remoteDesktopTapModifier(id, keyName string, now time.Time) {
 	}
 	st.modifiers[id] = true
 	st.modLastTap[id] = now
-	a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+	a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 		Kind: "key_down", DisplayID: st.target.DisplayID, Key: keyName,
 		Modifiers: remoteDesktopEventModifiers(st, 0),
 	}})
@@ -2016,7 +2930,7 @@ func (a *app) remoteDesktopModifierPressDown(id, keyName string, now time.Time) 
 	if !st.modifiers[id] {
 		st.modHolding[id] = true
 		st.modifiers[id] = true
-		a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 			Kind: "key_down", DisplayID: st.target.DisplayID, Key: keyName,
 			Modifiers: remoteDesktopEventModifiers(st, 0),
 		}})
@@ -2040,7 +2954,7 @@ func (a *app) remoteDesktopModifierPressUp(id, keyName string, now time.Time) {
 		delete(st.modLocked, id)
 		delete(st.modifiers, id)
 		delete(st.modLastTap, id)
-		a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 			Kind: "key_up", DisplayID: st.target.DisplayID, Key: keyName,
 			Modifiers: remoteDesktopEventModifiers(st, 0),
 		}})
@@ -2065,12 +2979,12 @@ func (a *app) remoteDesktopConsumeStickyModifiers() {
 	if len(st.modifiers) == 0 {
 		return
 	}
-	var ups []kongd.HostCapInputEvent
+	var ups []kongd.RemoteHostInputEvent
 	for _, name := range []string{"cmd", "ctrl", "alt", "shift"} {
 		if st.modifiers[name] && !st.modLocked[name] {
 			delete(st.modifiers, name)
 			delete(st.modLastTap, name)
-			ups = append(ups, kongd.HostCapInputEvent{
+			ups = append(ups, kongd.RemoteHostInputEvent{
 				Kind: "key_up", DisplayID: st.target.DisplayID, Key: remoteDesktopKeyUpName(name),
 			})
 		}
@@ -2115,14 +3029,14 @@ func (a *app) remoteDesktopSyncClipboardToHost() {
 	if text != "" {
 		st.lastClipboard = text
 		a.remoteDesktopShowToast(a.msg().RemoteDesktopToastClipboardSent())
-		go func() { _ = stream.SetClipboard(leaseID, text) }()
+		stream.SendClipboardAsync(leaseID, &text, nil)
 		return
 	}
 	// Rich image clipboard fallback when pasteboard holds an image instead of text.
 	if st.svc != nil {
 		if png, err := st.svc.ReadClipboardImage(); err == nil && len(png) > 0 {
 			a.remoteDesktopShowToast(a.msg().RemoteDesktopToastClipboardImageSent())
-			go func() { _ = stream.SetClipboardImage(leaseID, png) }()
+			stream.SendClipboardAsync(leaseID, nil, png)
 		}
 	}
 }
@@ -2200,9 +3114,9 @@ func (a *app) remoteDesktopStartPiP() {
 }
 
 // remoteDesktopVirtualDisplayLogicalSize computes an aspect-matched logical
-// resolution for Kong's virtual display (modeled after Apple Screen Sharing /
-// open-screen-sharing: >=800pt long side, >=525pt short side, HiDPI 2x capped
-// cleanly within 2560px so text stays crisp on phones, tablets, and desktops).
+// resolution for Kong's virtual display: long side >= 800pt, short side >= 526pt
+// (even-rounded up above macOS's 525pt HiDPI threshold so 2x Retina is always
+// enabled), capped cleanly within 1280pt for Desktop Mode.
 func remoteDesktopVirtualDisplayLogicalSize(viewW, viewH float64) (int, int) {
 	if viewW <= 0 || viewH <= 0 {
 		return 1280, 800
@@ -2218,8 +3132,8 @@ func remoteDesktopVirtualDisplayLogicalSize(viewW, viewH float64) (int, int) {
 			grow = g
 		}
 	}
-	if shortSide < 525 {
-		if g := 525.0 / shortSide; g > grow {
+	if shortSide < 526 {
+		if g := 526.0 / shortSide; g > grow {
 			grow = g
 		}
 	}
@@ -2231,13 +3145,115 @@ func remoteDesktopVirtualDisplayLogicalSize(viewW, viewH float64) (int, int) {
 		w *= shrink
 		h *= shrink
 	}
-	iw := int(w) &^ 1
-	ih := int(h) &^ 1
-	if iw < 480 {
-		iw = 480
+	evenUp := func(v float64, minVal int) int {
+		n := int(v + 0.999)
+		if n%2 != 0 {
+			n++
+		}
+		if n < minVal {
+			n = minVal
+		}
+		return n
 	}
-	if ih < 480 {
-		ih = 480
+	if viewH >= viewW {
+		return evenUp(w, 526), evenUp(h, 800)
+	}
+	return evenUp(w, 800), evenUp(h, 526)
+}
+
+// rdAppModeVirtualSize computes the Snug ScreenFit base logical resolution for
+// mobile App Mode from the exact unobstructed client viewport (viewW x viewH):
+//   - Phone portrait: base width >= 540pt (Snug ScreenFit.minPhoneWidth), height >= 800pt,
+//     matching the exact unobstructed aspect ratio (clamped 1.0..2.0) with guaranteed 2x HiDPI.
+//   - Phone landscape: narrowest width >= 800pt with height >= 526pt (clamped aspect 0.3..1.0).
+//   - Tablet / iPad: logical width / 1.24 (Snug ScreenFit.tabletScale) for comfortable touch reading.
+func rdAppModeVirtualSize(viewW, viewH float64, isPhone bool) (int, int) {
+	if viewW <= 0 || viewH <= 0 {
+		if isPhone {
+			return 540, 950
+		}
+		return 960, 620
+	}
+	portrait := viewH >= viewW
+	ratio := viewH / viewW
+	if portrait {
+		if ratio < 1.0 {
+			ratio = 1.0
+		} else if ratio > 2.0 {
+			ratio = 2.0
+		}
+	} else {
+		if ratio < 0.35 {
+			ratio = 0.35
+		} else if ratio > 1.0 {
+			ratio = 1.0
+		}
+	}
+
+	const (
+		minLong       = 800.0
+		minShort      = 526.0 // even-rounded up above macOS 525pt HiDPI floor
+		minPhonePortW = 540.0
+		tabletScale   = 1.24
+	)
+
+	var baseW float64
+	if isPhone && portrait {
+		// Snug portrait phone: start at 540pt and step by 10pt until height >= 800pt.
+		w := minPhonePortW
+		for w < 1080 && (w*ratio+0.5) < minLong {
+			w += 10
+		}
+		baseW = w
+	} else {
+		var minW, minH, limitW, limitH float64
+		if portrait {
+			minW, minH = minShort, minLong
+			limitW, limitH = 1080, 2160
+		} else {
+			minW, minH = minLong, minShort
+			limitW, limitH = 1920, 1920
+		}
+		threshold := minW
+		if need := (minH - 0.5) / ratio; need > threshold {
+			threshold = need
+		}
+		wanted := threshold
+		if !isPhone {
+			if tw := viewW / tabletScale; tw > wanted {
+				wanted = tw
+			}
+		}
+		maxWByH := limitH / ratio
+		maxW := min(limitW, maxWByH)
+		if wanted > maxW {
+			wanted = maxW
+		}
+		baseW = wanted
+	}
+
+	iw := int(baseW + 0.5)
+	if iw%2 != 0 {
+		iw++
+	}
+	ih := int(float64(iw)*ratio + 0.5)
+	if ih%2 != 0 {
+		ih++
+	}
+	if portrait {
+		if iw < 526 {
+			iw = 526
+		}
+		if ih < 800 {
+			ih = 800
+		}
+	} else {
+		if iw < 800 {
+			iw = 800
+		}
+		if ih < 526 {
+			ih = 526
+		}
 	}
 	return iw, ih
 }
@@ -2262,15 +3278,17 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 		st.virtualDisplayID = 0
 		st.virtualDisplayW = 0
 		st.virtualDisplayH = 0
-		var fallback kongd.HostCapTarget
-		filtered := make([]kongd.HostCapDisplay, 0, len(st.displays))
+		st.virtualBaseW = 0
+		st.virtualBaseH = 0
+		var fallback kongd.RemoteHostTarget
+		filtered := make([]kongd.RemoteHostDisplay, 0, len(st.displays))
 		for _, d := range st.displays {
 			if d.ID == oldID {
 				continue
 			}
 			filtered = append(filtered, d)
 			if fallback.Kind == "" || d.IsMain {
-				fallback = kongd.HostCapTarget{Kind: "display", DisplayID: d.ID}
+				fallback = kongd.RemoteHostTarget{Kind: "display", DisplayID: d.ID}
 			}
 		}
 		st.displays = filtered
@@ -2281,7 +3299,7 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
-			_, _ = client.Call(ctx, "hostcap.display.virtual.destroy", map[string]any{}, nil)
+			_, _ = client.Call(ctx, "remotehost.display.virtual.destroy", map[string]any{}, nil)
 		}()
 		return
 	}
@@ -2292,9 +3310,9 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out struct {
-			Display kongd.HostCapDisplay `json:"display"`
+			Display kongd.RemoteHostDisplay `json:"display"`
 		}
-		if _, err := client.Call(ctx, "hostcap.display.virtual.ensure", map[string]any{
+		if _, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
 			"width": w, "height": h, "hidpi": true,
 		}, &out); err != nil {
 			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
@@ -2309,6 +3327,8 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 			cur.virtualDisplayID = out.Display.ID
 			cur.virtualDisplayW = w
 			cur.virtualDisplayH = h
+			cur.virtualBaseW = w
+			cur.virtualBaseH = h
 			replaced := false
 			for i := range cur.displays {
 				if cur.displays[i].ID == out.Display.ID {
@@ -2321,46 +3341,56 @@ func (a *app) remoteDesktopToggleVirtualDisplay() {
 				cur.displays = append(cur.displays, out.Display)
 			}
 			a.remoteDesktopShowToast(a.msg().RemoteDesktopToastVirtualDisplayOn())
-			a.startRemoteDesktopTarget(kongd.HostCapTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+			a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
 		})
 	}()
 }
 
 func (a *app) remoteDesktopResizeVirtualDisplay(gen, resizeGen uint64, w, h int) {
-	var client *kongd.Client
-	var active bool
 	a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-		if cur.virtualDisplayOn && cur.virtualDisplayID != 0 && cur.virtualResizeGen == resizeGen && cur.client != nil && !cur.busy {
-			client = cur.client
-			active = true
-		}
-	})
-	if !active || client == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	var out struct {
-		Display kongd.HostCapDisplay `json:"display"`
-	}
-	if _, err := client.Call(ctx, "hostcap.display.virtual.ensure", map[string]any{
-		"width": w, "height": h, "hidpi": true,
-	}, &out); err != nil {
-		return
-	}
-	a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-		if !cur.virtualDisplayOn || cur.virtualResizeGen != resizeGen {
+		if !cur.virtualDisplayOn || cur.virtualDisplayID == 0 || cur.virtualResizeGen != resizeGen || cur.client == nil || cur.busy {
 			return
 		}
-		cur.virtualDisplayID = out.Display.ID
-		cur.virtualDisplayW = w
-		cur.virtualDisplayH = h
-		for i := range cur.displays {
-			if cur.displays[i].ID == out.Display.ID {
-				cur.displays[i] = out.Display
+		client := cur.client
+		oldID := cur.virtualDisplayID
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			var out struct {
+				Display kongd.RemoteHostDisplay `json:"display"`
 			}
-		}
-		a.startRemoteDesktopTarget(kongd.HostCapTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+			if _, err := client.Call(ctx, "remotehost.display.virtual.ensure", map[string]any{
+				"width": w, "height": h, "hidpi": true,
+			}, &out); err != nil {
+				return
+			}
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				if !cur.virtualDisplayOn || cur.virtualResizeGen != resizeGen {
+					return
+				}
+				cur.virtualDisplayID = out.Display.ID
+				cur.virtualDisplayW = w
+				cur.virtualDisplayH = h
+				for i := range cur.displays {
+					if cur.displays[i].ID == out.Display.ID {
+						cur.displays[i] = out.Display
+					}
+				}
+				// Hitless live resize: when the virtual display resized in-place
+				// (same displayID) and our stream is already capturing it, the host's
+				// SCStream.updateConfiguration + inline encoder rebuild emits a fresh
+				// stream.config frame without ever disconnecting or dropping control.
+				if out.Display.ID == oldID && cur.stream != nil && cur.target.Kind == "display" && cur.target.DisplayID == oldID {
+					stream := cur.stream
+					go func() {
+						time.Sleep(120 * time.Millisecond)
+						_ = stream.RequestKeyframe()
+					}()
+					return
+				}
+				a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: out.Display.ID}, false)
+			})
+		}()
 	})
 }
 
@@ -2368,9 +3398,9 @@ func (a *app) remoteDesktopFetchDisplayModes(gen uint64, client *kongd.Client, d
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	var out struct {
-		Modes []kongd.HostCapDisplayMode `json:"modes"`
+		Modes []kongd.RemoteHostDisplayMode `json:"modes"`
 	}
-	if _, err := client.Call(ctx, "hostcap.display.modes", map[string]any{"display_id": displayID}, &out); err != nil {
+	if _, err := client.Call(ctx, "remotehost.display.modes", map[string]any{"display_id": displayID}, &out); err != nil {
 		return
 	}
 	a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
@@ -2391,7 +3421,7 @@ func (a *app) remoteDesktopSetDisplayMode(displayID uint32, w, h int, hidpi bool
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		if _, err := client.Call(ctx, "hostcap.display.set_mode", map[string]any{
+		if _, err := client.Call(ctx, "remotehost.display.set_mode", map[string]any{
 			"display_id": displayID, "width": w, "height": h, "hidpi": hidpi,
 		}, nil); err == nil {
 			a.remoteDesktopFetchDisplayModes(gen, client, displayID)
@@ -2410,7 +3440,7 @@ func (a *app) remoteDesktopRestoreDisplayModes() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		if _, err := client.Call(ctx, "hostcap.display.restore_modes", map[string]any{}, nil); err == nil && displayID != 0 {
+		if _, err := client.Call(ctx, "remotehost.display.restore_modes", map[string]any{}, nil); err == nil && displayID != 0 {
 			a.remoteDesktopFetchDisplayModes(gen, client, displayID)
 		}
 	}()
@@ -2439,7 +3469,7 @@ func (a *app) remoteDesktopUploadDroppedFiles(paths []string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			upPath, uErr := client.UploadAttachmentBytes(ctx, filepath.Base(p), "application/octet-stream", data)
 			if uErr == nil && upPath != "" {
-				if _, sErr := client.Call(ctx, "hostcap.file.save_desktop", map[string]any{
+				if _, sErr := client.Call(ctx, "remotehost.file.save_desktop", map[string]any{
 					"session_id":  sessionID,
 					"lease_id":    leaseID,
 					"upload_path": upPath,
@@ -2476,7 +3506,7 @@ func (a *app) remoteDesktopSendRightClickAtCursor() {
 	}
 	st.lastClickAt = time.Now()
 	mods := remoteDesktopEventModifiers(st, 0)
-	a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{
+	a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
 		{Kind: "mouse_down", DisplayID: st.target.DisplayID, X: st.cursorNX, Y: st.cursorNY, Button: "right", Clicks: 1, Modifiers: mods},
 		{Kind: "mouse_up", DisplayID: st.target.DisplayID, X: st.cursorNX, Y: st.cursorNY, Button: "right", Clicks: 1, Modifiers: mods},
 	})
@@ -2502,7 +3532,7 @@ func (a *app) remoteDesktopSendKeyTap(key string, extraMods ...string) {
 	if key == "v" && seen["cmd"] && !st.clipboardSyncDisabled {
 		a.remoteDesktopSyncClipboardToHost()
 	}
-	a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{
+	a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
 		{Kind: "key_down", DisplayID: st.target.DisplayID, Key: key, Modifiers: mods},
 		{Kind: "key_up", DisplayID: st.target.DisplayID, Key: key, Modifiers: mods},
 	})
@@ -2534,7 +3564,7 @@ func (a *app) remoteDesktopDispatchVirtualText(text string) {
 			return
 		}
 	}
-	a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+	a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 		Kind:      "text",
 		DisplayID: st.target.DisplayID,
 		Text:      text,
@@ -2711,17 +3741,12 @@ func remoteDesktopChrome(p uiPalette) rdChromePalette {
 }
 
 func (a *app) remoteDesktopUseMobileStage(c *ui.Context) bool {
-	if !a.isDesktopPlatform() {
-		return true
-	}
-	vp := a.viewport
-	if vp.WindowW == 0 || vp.WindowH == 0 {
-		vp = a.updateViewportProfile(c)
-	}
-	return vp.IsCompactOrShort()
+	// Never swap between desktop and mobile stages while resizing a desktop OS
+	// window (which would unmount/remount ui.NativeView mid-resize).
+	return !a.isDesktopPlatform()
 }
 
-func remoteDesktopWindowLabel(w kongd.HostCapWindow, fallback string) string {
+func remoteDesktopWindowLabel(w kongd.RemoteHostWindow, fallback string) string {
 	appName := strings.TrimSpace(w.AppName)
 	title := strings.TrimSpace(w.Title)
 	switch {
@@ -2783,7 +3808,27 @@ func (a *app) remoteDesktopTelemetrySummary(tx locales.Messages) string {
 func (a *app) remoteDesktopRouteSummary(tx locales.Messages) string {
 	st := a.remoteDesktopState()
 	if st.transportName == "iroh_rtp" {
+		pathKind := st.irohPathKind
+		if pathKind == "" && st.client != nil {
+			if pi, ok := st.client.IrohPathInfo(); ok {
+				pathKind = pi.PathKind
+			}
+		}
+		switch pathKind {
+		case "direct":
+			return tx.RemoteDesktopRouteDirect()
+		case "relay":
+			return tx.RemoteDesktopRouteRelay()
+		}
+		// Fallback when PathKind is unavailable (e.g. headless unit tests):
+		// high measured RTT (>= 120ms) indicates relay; otherwise check endpoint.
+		if st.hasRTT && st.rttUs >= 120_000 {
+			return tx.RemoteDesktopRouteRelay()
+		}
 		if conn, ok := a.remoteConnSnapshot(st.recordID); ok && strings.Contains(strings.ToLower(conn.activeEndpoint), "p2p://") {
+			if conn.irohPathKind == "relay" {
+				return tx.RemoteDesktopRouteRelay()
+			}
 			return tx.RemoteDesktopRouteDirect()
 		}
 		return tx.RemoteDesktopRouteRelay()
@@ -2793,13 +3838,45 @@ func (a *app) remoteDesktopRouteSummary(tx locales.Messages) string {
 
 func (a *app) remoteDesktopRetryConnect() {
 	st := a.remoteDesktopState()
+	if !st.open {
+		return
+	}
 	rec := a.remoteHostRecord(st.recordID)
+	oldClient := st.client
+	oldSession := st.sessionID
+	oldLease := st.leaseID
+	st.client = nil
+	st.pausedAt = time.Time{}
+	st.pausedForBackground = false
+	st.teardownLocal()
+	st.gen++
+	gen := st.gen
 	st.phase = remoteDesktopConnecting
 	st.detail = ""
+	st.errText = ""
+	st.busy = false
+	st.switching = false
+	st.autoRecoverAttempts = 0
 	st.closeMenus()
-	gen := st.gen
+	stateDir := a.server.cfg.StateDir
+	a.syncRemoteDesktopNativeInteraction()
 	a.invalidateAllWindows()
-	go a.remoteDesktopConnectAsync(gen, a.desktopEndpointFor(rec), rec, a.server.cfg.StateDir)
+	go func() {
+		if oldClient != nil {
+			cCtx, cCancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+			if oldLease != "" && oldSession != "" {
+				_, _ = oldClient.Call(cCtx, "remotehost.control.release", map[string]any{
+					"session_id": oldSession, "lease_id": oldLease,
+				}, nil)
+			}
+			if oldSession != "" {
+				_, _ = oldClient.Call(cCtx, "remotehost.capture.stop", map[string]any{"session_id": oldSession}, nil)
+			}
+			cCancel()
+			oldClient.Close(context.Background())
+		}
+		a.remoteDesktopConnectAsync(gen, a.desktopEndpointFor(rec), rec, stateDir)
+	}()
 }
 
 // ---------------------------------------------------------------------------
@@ -2888,7 +3965,18 @@ func (a *app) remoteDesktopHostPickerDialog(c *ui.Context, p uiPalette) {
 						})
 						btn.OnClick(func() {
 							playTouchHapticLight(c)
+							targetBlockID := st.pickerTargetBlockID
 							st.pickerOpen = false
+							st.pickerTargetBlockID = ""
+							if a.isDesktopPlatform() {
+								if targetBlockID == "" {
+									targetBlockID = a.remoteDesktopWorkspaceAnchorBlockID()
+								}
+								if targetBlockID != "" {
+									a.openRemoteDesktopHostEmbedded(hostRec, targetBlockID)
+									return
+								}
+							}
 							a.openRemoteDesktopHostInWindow(hostRec, false)
 						})
 					}
@@ -2915,6 +4003,7 @@ func (a *app) remoteDesktopWindowView(c *ui.Context) {
 	if !st.open {
 		return
 	}
+	st.syncTelemetryFlags()
 	p := a.themePalette(c.Theme().Dark, uiColors(c.Theme().Dark))
 	tx := a.tx(c)
 	services := c.Services()
@@ -2933,6 +4022,7 @@ func (a *app) remoteDesktopDialog(c *ui.Context, p uiPalette) {
 		}
 		return
 	}
+	st.syncTelemetryFlags()
 	tx := a.tx(c)
 	services := c.Services()
 	st.readClipboard = services.ReadClipboard
@@ -2957,13 +4047,23 @@ func (a *app) remoteDesktopDialog(c *ui.Context, p uiPalette) {
 // 10/10 Desktop Stage: 40pt Obsidian Titlebar + Edge-to-Edge Video Canvas
 // ---------------------------------------------------------------------------
 
+func (a *app) remoteDesktopEmbeddedStage(c *ui.Context, p uiPalette, tx locales.Messages, paneW float32, closePanel func(), popOut func()) {
+	a.remoteDesktopDesktopStageMode(c, p, tx, false, true, paneW, closePanel, popOut)
+}
+
 func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.Messages, nativeWindow bool, closePanel func()) {
+	a.remoteDesktopDesktopStageMode(c, p, tx, nativeWindow, false, 0, closePanel, nil)
+}
+
+func (a *app) remoteDesktopDesktopStageMode(c *ui.Context, p uiPalette, tx locales.Messages, nativeWindow bool, embedded bool, paneW float32, closePanel func(), popOut func()) {
 	st := a.remoteDesktopState()
+	a.ensureRemoteDesktopDefaultViewMode(c)
 	ch := remoteDesktopChrome(p)
 	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
 	a.syncRemoteDesktopNativeInteraction()
 
 	// Never hijack Escape while actively controlling the remote Mac.
+	// In embedded split-pane mode, Escape only dismisses open popovers without tearing down the tab.
 	if !controlling {
 		c.OnShortcut(0, ui.KeyEscape, func() {
 			if st.infoMenuOpen || st.targetMenuOpen || st.clipMenuOpen || st.cmdMenuOpen {
@@ -2971,22 +4071,33 @@ func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.M
 				a.invalidateAllWindows()
 				return
 			}
-			closePanel()
+			if !embedded && closePanel != nil {
+				closePanel()
+			}
 		})
 	}
 
 	leftInset := float32(12)
-	if nativeWindow && !a.isRemoteDesktopFullScreen() {
+	rightInset := float32(12)
+	barHeight := float32(40)
+	barGap := float32(7)
+	compact := embedded && (paneW <= 0 || paneW < 640)
+	if embedded {
+		leftInset = 8
+		rightInset = 8
+		barHeight = 36
+		barGap = 5
+	} else if nativeWindow && !a.isRemoteDesktopFullScreen() {
 		leftInset = 78 // Clear macOS traffic lights cleanly.
 	}
 
 	ui.Column(c.Key("rd-desktop-root")).Fill().Background(ch.stageBg).Gap(0).Children(func() {
-		// 1. Single unified 40pt dark chrome bar ABOVE the video so y=0 of the
+		// 1. Single unified dark chrome bar ABOVE the video so y=0 of the
 		// remote Mac's Menu Bar is 100% reachable and never occluded.
 		var infoAnchor, targetAnchor, clipAnchor, cmdAnchor ui.Element
 		var hasInfoAnchor, hasTargetAnchor, hasClipAnchor, hasCmdAnchor bool
-		hdr := ui.Row(c.Key("rd-desktop-bar")).FillWidth().Height(40).Shrink(0).
-			Padding(0, 12, 0, leftInset).Gap(7).AlignItems(ui.Center).
+		hdr := ui.Row(c.Key("rd-desktop-bar")).FillWidth().Height(barHeight).Shrink(0).
+			Padding(0, rightInset, 0, leftInset).Gap(barGap).AlignItems(ui.Center).
 			Background(ch.barBg).BorderWidth(0, 0, 0.5, 0).BorderColor(ch.pillBorder)
 		hdr.Children(func() {
 			// Host & live telemetry pill (opens Connection & Quality popover).
@@ -3006,7 +4117,7 @@ func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.M
 				hostTitle = tx.RemoteDesktopTitle()
 			}
 			infoAnchor = ui.ButtonBase(c.Key("rd-info-btn")).
-				Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
+				Height(26).Padding(0, 9).Radius(13).Center().Shrink(1).MinWidth(0).
 				Background(ch.pillBg).Border(0.5, ch.pillBorder).
 				Label(tx.RemoteDesktopConnectionInfo()).Tooltip(tx.RemoteDesktopConnectionInfo()).
 				AccessSelected(st.infoMenuOpen)
@@ -3014,25 +4125,31 @@ func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.M
 			if st.infoMenuOpen || infoAnchor.Hovered() {
 				infoAnchor.Background(ch.pillHover)
 			}
+			hostMaxW := float32(180)
+			if compact {
+				hostMaxW = 104
+			}
 			infoAnchor.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(7, 7).Radius(3.5).Background(dotColor).Shrink(0)
-					ui.Text(c, hostTitle).FontSize(12.5).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().MaxWidth(180).Ellipsis("…")
-					if st.phase == remoteDesktopStreaming {
+					ui.Text(c, hostTitle).FontSize(12.5).FontWeight(600).TextColor(ch.fgPrimary).SingleLine().MaxWidth(hostMaxW).Ellipsis("…")
+					if !compact && st.phase == remoteDesktopStreaming {
 						fps := st.measuredFPS
-						if fps <= 0 {
+						if fps <= 0 && (st.hasDecodedFrame || st.stream == nil) {
 							fps = st.streamFPS
 						}
 						shortMeta := ""
 						if st.codec != "" && fps > 0 {
 							shortMeta = fmt.Sprintf("%s %dfps", strings.ToUpper(string(st.codec)), fps)
+						} else if st.codec != "" {
+							shortMeta = strings.ToUpper(string(st.codec))
 						} else if fps > 0 {
 							shortMeta = fmt.Sprintf("%dfps", fps)
 						}
 						if shortMeta != "" {
 							ui.Text(c, "· "+shortMeta).FontSize(11).FontFeatures("tnum").TextColor(ch.fgMuted).SingleLine()
 						}
-					} else if st.phase == remoteDesktopConnecting {
+					} else if !compact && st.phase == remoteDesktopConnecting {
 						ui.Text(c, "· "+tx.RemoteDesktopConnecting()).FontSize(11).TextColor(ch.amber).SingleLine().MaxWidth(150).Ellipsis("…")
 					}
 					wsChevronDownIcon.standardView(c, ch.fgMuted).Shrink(0)
@@ -3048,8 +4165,12 @@ func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.M
 			// Single compact Display/Window dropdown pill (never dumps 20 wrapped buttons).
 			if (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) && (len(st.displays) > 0 || len(st.windows) > 0) {
 				targetLbl := a.remoteDesktopActiveTargetLabel(tx)
+				targetMaxW := float32(210)
+				if compact {
+					targetMaxW = 116
+				}
 				targetAnchor = ui.ButtonBase(c.Key("rd-target-btn")).
-					Height(26).MaxWidth(210).Padding(0, 9).Radius(13).Center().Shrink(0).
+					Height(26).MaxWidth(targetMaxW).Padding(0, 9).Radius(13).Center().Shrink(1).MinWidth(0).
 					Background(ch.pillBg).Border(0.5, ch.pillBorder).
 					Label(tx.RemoteDesktopSwitchTarget()).Tooltip(tx.RemoteDesktopSwitchTarget()).
 					AccessSelected(st.targetMenuOpen)
@@ -3073,13 +4194,17 @@ func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.M
 			}
 
 			// Draggable middle spacer.
-			spacer := ui.Box(c).Grow(1).FillHeight().MinWidth(12)
+			spacerMinW := float32(12)
+			if embedded {
+				spacerMinW = 4
+			}
+			spacer := ui.Box(c).Grow(1).FillHeight().MinWidth(spacerMinW)
 			if nativeWindow {
 				spacer.DragWindow()
 			}
 
 			// Right-side clean native Screen Sharing action cluster.
-			if st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady {
+			renderStreamActions := func() {
 				// 1. Control / View-only status toggle pill.
 				if st.target.Kind == "window" {
 					ui.Box(c).Height(26).Padding(0, 10).Radius(13).Center().Shrink(0).
@@ -3221,15 +4346,55 @@ func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.M
 				if !a.isRDToolbarItemHidden("debug") {
 					a.rdChromeIconBtn(c, "rd-debug-hud-btn", ch, rdGaugeIcon, tx.RemoteDesktopDebugPanel(), st.showDebugHUD, false, func() {
 						st.showDebugHUD = !st.showDebugHUD
+						if st.showDebugHUD && st.stream != nil {
+							s := st.stream
+							go func() { _ = s.Ping(time.Now().UnixMicro()) }()
+						}
 						a.invalidateAllWindows()
 					})
 				}
 			}
+			if st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady {
+				if embedded {
+					actScroll := ui.ScrollHorizontal(c.Key("rd-embedded-actions-scroll")).
+						FillHeight().Shrink(1).MinWidth(0).Gap(barGap).AlignItems(ui.Center).
+						TrackScroll(&st.barScroll).ScrollbarAxes(false, false)
+					actScrollSvcs := c.Services()
+					actScroll.HandleInput(func(ev ui.InputEvent) bool {
+						if ev.Kind != ui.InputScroll || ev.Mods&ui.Shift != 0 || st.barScroll.MaxX <= 0.5 {
+							return false
+						}
+						ax, ay := absF(ev.DX), absF(ev.DY)
+						if ay > ax && ev.DY != 0 {
+							next := st.barScroll.X + ev.DY
+							if next < 0 {
+								next = 0
+							} else if next > st.barScroll.MaxX {
+								next = st.barScroll.MaxX
+							}
+							if next != st.barScroll.X {
+								st.barScroll.X = next
+								actScrollSvcs.Invalidate()
+								return true
+							}
+						}
+						return false
+					})
+					actScroll.Children(renderStreamActions)
+				} else {
+					renderStreamActions()
+				}
+			}
 
-			// 6. Native Fullscreen button when in dedicated macOS window.
-			// Do NOT render a redundant Windows-style close (×) button on a native
-			// macOS window; the macOS traffic lights own Close/Minimize/Zoom.
+			// 6. Native Fullscreen (+ Dock back to Right Panel) when in dedicated macOS window,
+			// Pop-out to separate window button when embedded in the Right Panel split pane,
+			// or close button in modal dialog.
 			if nativeWindow {
+				if a.remoteDesktopWorkspaceAnchorBlockID() != "" {
+					a.rdChromeIconBtn(c, "rd-dock-sidebar-btn", ch, wsChangesPanelIcon, tx.RemoteDesktopDockInSidebar(), false, false, func() {
+						a.dockRemoteDesktopToRightPanel()
+					})
+				}
 				fsIcon := rdFullScreenIcon
 				fsTip := tx.RemoteDesktopFullScreen()
 				if a.isRemoteDesktopFullScreen() {
@@ -3239,6 +4404,10 @@ func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.M
 				a.rdChromeIconBtn(c, "rd-fullscreen-btn", ch, fsIcon, fsTip, false, false, func() {
 					a.toggleRemoteDesktopFullScreen()
 				})
+			} else if embedded {
+				if popOut != nil {
+					a.rdChromeIconBtn(c, "rd-popout-btn", ch, externalOpenIcon, tx.RemoteDesktopPopOutWindow(), false, false, popOut)
+				}
 			} else {
 				// Close / Disconnect button only when embedded inside a dialog.
 				a.rdChromeIconBtn(c, "remote-desktop-close", ch, closeIcon, tx.RemoteDesktopClose(), false, true, closePanel)
@@ -3260,7 +4429,11 @@ func (a *app) remoteDesktopDesktopStage(c *ui.Context, p uiPalette, tx locales.M
 		}
 
 		// 2. Main edge-to-edge stage (95%+ of the entire window!).
-		a.renderDesktopMainStage(c, p, ch, tx, closePanel)
+		ui.Box(c.Key("rd-desktop-stage-wrap")).Grow(1).FillWidth().MinHeight(0).Children(func() {
+			a.renderDesktopMainStage(c, p, ch, tx, closePanel)
+			a.renderRDLockScreenBanner(c, ch, tx, 14)
+		})
+		a.renderRDUnlockModal(c, p, ch, tx)
 	})
 }
 
@@ -3290,10 +4463,8 @@ func (a *app) rdChromeIconBtn(c *ui.Context, key string, ch rdChromePalette, ico
 
 func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
-	ui.PopoverBase(c, anchor, &st.infoMenuOpen, func(panel ui.Element) {
-		panel.Margin(6, 0, 0, 0).Width(284).Padding(12).Gap(10).Radius(13).
-			Background(ch.popBg).Border(1, ch.popBorder).
-			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(func() {
+	phonePopoverOrSheet(c, "rd-info-sheet", anchor, &st.infoMenuOpen, st.label, ch.popBg, ch.popBorder, nil, func(panel ui.Element, sheet bool) {
+		renderContent := func() {
 			// Header & status.
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 				wsRemoteDesktopIcon.standardView(c, ch.accent).Shrink(0)
@@ -3351,7 +4522,7 @@ func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx loc
 					} {
 						opt := q
 						sel := st.quality == opt.id || (st.quality == "" && opt.id == rdQualityHigh)
-						btn := ui.ButtonBase(c.Key("rd-qual-"+opt.id)).Grow(1).Height(26).Radius(6).Center().Label(opt.label).AccessSelected(sel)
+						btn := ui.ButtonBase(c.Key("rd-qual-" + opt.id)).Grow(1).Height(26).Radius(6).Center().Label(opt.label).AccessSelected(sel)
 						fg := ch.fgMuted
 						if sel {
 							btn.Background(ch.accent)
@@ -3468,17 +4639,30 @@ func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx loc
 					a.remoteDesktopRetryConnect()
 				})
 			})
-		})
+		}
+		if sheet {
+			ui.Scroll(c.Key("rd-info-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(10).Children(renderContent)
+			})
+			return
+		}
+		panel.Margin(6, 0, 0, 0).Width(284).Padding(12).Gap(10).Radius(13).
+			Background(ch.popBg).Border(1, ch.popBorder).
+			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(renderContent)
 	})
 }
 
 func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
-	ui.PopoverBase(c, anchor, &st.targetMenuOpen, func(panel ui.Element) {
-		panel.Margin(6, 0, 0, 0).Width(280).MaxHeight(380).Padding(8).Gap(6).Radius(13).
-			Background(ch.popBg).Border(1, ch.popBorder).
-			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(func() {
-			ui.Scroll(c.Key("rd-target-pop-scroll")).FillWidth().MaxHeight(350).Children(func() {
+	phonePopoverOrSheet(c, "rd-target-sheet", anchor, &st.targetMenuOpen, tx.RemoteDesktopDisplays(), ch.popBg, ch.popBorder, nil, func(panel ui.Element, sheet bool) {
+		renderList := func() {
+			sc := ui.Scroll(c.Key("rd-target-pop-scroll")).FillWidth()
+			if sheet {
+				sc.Grow(1).MinHeight(0)
+			} else {
+				sc.MaxHeight(350)
+			}
+			sc.Children(func() {
 				ui.Column(c).FillWidth().Gap(4).Children(func() {
 					if len(st.displays) > 0 {
 						ui.Text(c, tx.RemoteDesktopDisplays()).Padding(2, 6).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
@@ -3509,7 +4693,7 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 							selected := st.target.Kind == "display" && st.target.DisplayID == disp.ID
 							a.rdTargetRow(c, "remote-desktop-display-"+itoa(uint64(disp.ID)), ch, name, sub, selected, st.busy, func() {
 								st.targetMenuOpen = false
-								a.startRemoteDesktopTarget(kongd.HostCapTarget{Kind: "display", DisplayID: disp.ID}, false)
+								a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
 							})
 						}
 					}
@@ -3559,7 +4743,7 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 							selected := st.target.Kind == "window" && st.target.WindowID == win.ID
 							a.rdTargetRow(c, "remote-desktop-window-"+itoa(uint64(win.ID)), ch, name, "", selected, st.busy, func() {
 								st.targetMenuOpen = false
-								a.startRemoteDesktopTarget(kongd.HostCapTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
+								a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
 							})
 						}
 					}
@@ -3568,7 +4752,14 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 					}
 				})
 			})
-		})
+		}
+		if sheet {
+			renderList()
+			return
+		}
+		panel.Margin(6, 0, 0, 0).Width(280).MaxHeight(380).Padding(8).Gap(6).Radius(13).
+			Background(ch.popBg).Border(1, ch.popBorder).
+			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(renderList)
 	})
 }
 
@@ -3599,10 +4790,8 @@ func (a *app) rdTargetRow(c *ui.Context, key string, ch rdChromePalette, title, 
 func (a *app) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
 	controlling := st.leaseID != "" && st.target.Kind == "display"
-	ui.PopoverBase(c, anchor, &st.clipMenuOpen, func(panel ui.Element) {
-		panel.Margin(6, 0, 0, 0).Width(240).Padding(10).Gap(8).Radius(13).
-			Background(ch.popBg).Border(1, ch.popBorder).
-			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(func() {
+	phonePopoverOrSheet(c, "rd-clip-sheet", anchor, &st.clipMenuOpen, tx.RemoteDesktopClipboard(), ch.popBg, ch.popBorder, nil, func(panel ui.Element, sheet bool) {
+		renderContent := func() {
 			ui.Text(c, tx.RemoteDesktopClipboard()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
 
 			// Auto-sync clipboard toggle row.
@@ -3643,17 +4832,22 @@ func (a *app) renderDesktopClipboardPopover(c *ui.Context, ch rdChromePalette, t
 					a.remoteDesktopPullClipboardFromHost()
 				})
 			})
-		})
+		}
+		if sheet {
+			ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(8).Children(renderContent)
+			return
+		}
+		panel.Margin(6, 0, 0, 0).Width(240).Padding(10).Gap(8).Radius(13).
+			Background(ch.popBg).Border(1, ch.popBorder).
+			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(renderContent)
 	})
 }
 
 func (a *app) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePalette, tx locales.Messages, anchor ui.Element) {
 	st := a.remoteDesktopState()
 	controlling := st.leaseID != "" && st.target.Kind == "display"
-	ui.PopoverBase(c, anchor, &st.cmdMenuOpen, func(panel ui.Element) {
-		panel.Margin(6, 0, 0, 0).Width(284).Padding(10).Gap(7).Radius(13).
-			Background(ch.popBg).Border(1, ch.popBorder).
-			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(func() {
+	phonePopoverOrSheet(c, "rd-cmd-sheet", anchor, &st.cmdMenuOpen, tx.RemoteDesktopCommands(), ch.popBg, ch.popBorder, nil, func(panel ui.Element, sheet bool) {
+		renderContent := func() {
 			ui.Text(c, tx.RemoteDesktopCommands()).Padding(0, 4).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
 			for _, cmd := range []struct {
 				id, label, badge, key string
@@ -3756,7 +4950,7 @@ func (a *app) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePalette, tx
 						fnIdx := i
 						lbl := fmt.Sprintf("F%d", fnIdx)
 						key := fmt.Sprintf("f%d", fnIdx)
-						btn := ui.ButtonBase(c.Key("rd-cmd-fn-"+lbl)).Width(40).Height(22).Radius(5).Center().
+						btn := ui.ButtonBase(c.Key("rd-cmd-fn-" + lbl)).Width(40).Height(22).Radius(5).Center().
 							Background(ch.pillBg).Label(lbl)
 						if btn.Hovered() {
 							btn.Background(ch.pillHover)
@@ -3875,6 +5069,58 @@ func (a *app) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePalette, tx
 
 			ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
 
+			// UU-aligned Security section: Auto-Unlock, Auto-Lock on disconnect, Keep Awake.
+			if st.status.RemoteDesktopControl {
+				rhText := func(key string) string {
+					return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
+				}
+				ui.Column(c).FillWidth().Gap(5).Children(func() {
+					ui.Text(c, rhText("SecuritySection")).FontSize(10.5).FontWeight(600).TextColor(ch.fgMuted)
+					// 1. Auto-Unlock button (Enable -> password modal; when ON -> Password / Disable).
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, rhText("AutoUnlock")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+						if !st.status.AutoUnlockEnabled {
+							a.rdPopActionBtn(c, "rd-sec-autounlock-enable", ch, rhText("AutoUnlockEnable"), st.unlockBusy, func() {
+								st.cmdMenuOpen = false
+								a.remoteDesktopOpenUnlockModal("configure")
+							})
+						} else {
+							a.rdPopActionBtn(c, "rd-sec-autounlock-pw", ch, rhText("UnlockPasswordEdit"), st.unlockBusy, func() {
+								st.cmdMenuOpen = false
+								a.remoteDesktopOpenUnlockModal("configure")
+							})
+							a.rdPopActionBtn(c, "rd-sec-autounlock-off", ch, rhText("AutoUnlockDisable"), st.unlockBusy, func() {
+								off := false
+								a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{AutoUnlockEnabled: &off})
+							})
+						}
+					})
+					// 2. Auto-Lock after disconnect toggle.
+					autoLock := st.status.AutoLockOnDisconnect
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, rhText("AutoLockOnDisconnect")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+						settingsSwitchKeyed(c.Key("rd-sec-autolock"), &autoLock).
+							Disabled(st.unlockBusy).
+							OnChange(func() {
+								v := autoLock
+								a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
+							})
+					})
+					// 3. Keep Mac awake toggle.
+					keepAwake := st.status.KeepAwake
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, rhText("KeepAwake")).Grow(1).FontSize(11.5).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+						settingsSwitchKeyed(c.Key("rd-sec-keepawake"), &keepAwake).
+							Disabled(st.unlockBusy).
+							OnChange(func() {
+								v := keepAwake
+								a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{KeepAwake: &v})
+							})
+					})
+				})
+				ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
+			}
+
 			// Clipboard push/pull + snapshot.
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
 				a.rdPopActionBtn(c, "remote-desktop-sync-clipboard", ch, tx.RemoteDesktopSyncClipboard(), !controlling, func() {
@@ -3896,7 +5142,16 @@ func (a *app) renderDesktopCommandsPopover(c *ui.Context, ch rdChromePalette, tx
 					a.remoteDesktopToggleScale()
 				})
 			})
-		})
+		}
+		if sheet {
+			ui.Scroll(c.Key("rd-cmd-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(7).Children(renderContent)
+			})
+			return
+		}
+		panel.Margin(6, 0, 0, 0).Width(284).Padding(10).Gap(7).Radius(13).
+			Background(ch.popBg).Border(1, ch.popBorder).
+			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.52)).Children(renderContent)
 	})
 }
 
@@ -3972,7 +5227,7 @@ func (a *app) renderRDNoticeStage(c *ui.Context, ch rdChromePalette, tx locales.
 	ui.Box(c.Key("remote-desktop-notice")).Grow(1).FillWidth().Center().Padding(24).Children(func() {
 		ui.Column(c).MaxWidth(420).FillWidth().Padding(22, 24).Gap(12).Radius(16).
 			Background(ch.popBg).Border(1, ch.popBorder).AlignItems(ui.Start).
-			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)).Children(func() {
+			Shadow(0, 20, 48, 0, ui.RGBA(0, 0, 0, 0.45)).Selectable().Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				wsRemoteDesktopIcon.standardView(c, ch.accent).Shrink(0)
 				ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(ch.fgPrimary)
@@ -4024,7 +5279,7 @@ func (a *app) renderRDPairingStage(c *ui.Context, ch rdChromePalette, tx locales
 					OnClick(func() { a.pairRemoteDesktopCode() })
 			})
 			if st.errText != "" {
-				ui.Text(c, st.errText).FontSize(11.5).TextColor(ch.danger)
+				ui.Text(c, st.errText).FontSize(11.5).TextColor(ch.danger).Selectable()
 			}
 		})
 	})
@@ -4048,6 +5303,9 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 	}
 	surface.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind == ui.InputPointerDown {
+			if a.isEmbeddedRemoteDesktop() {
+				a.focusEmbeddedRemoteDesktop()
+			}
 			if st.infoMenuOpen || st.targetMenuOpen || st.clipMenuOpen || st.cmdMenuOpen {
 				st.closeMenus()
 				a.invalidateAllWindows()
@@ -4061,7 +5319,7 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 			if !st.keyboardOpen {
 				st.canvasHandle.Focus(c)
 			}
-			// Seamlessly re-acquire control when clicking the display after an
+			// Automatically re-acquire control when clicking the display after an
 			// idle lease timeout, unless the user explicitly chose View-Only.
 			if st.leaseID == "" && !st.userViewOnly && st.target.Kind == "display" &&
 				st.status.RemoteDesktopControl && st.status.AccessibilityReady && !st.busy && st.sessionID != "" {
@@ -4082,6 +5340,14 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 			// pointer-lock, and hardware keyboard events natively, while MyGo
 			// overlays rendered below sit in Covers above it.
 			ui.NativeView(c, st.surface).Fill()
+			if st.stream != nil && !st.hasDecodedFrame && !st.switching {
+				ui.Box(c.Key("rd-awaiting-frame-overlay")).Absolute().Fill().IgnoreInput(true).Center().Children(func() {
+					ui.Column(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						renderPixelOrbitSpinner(c, 22, true, uiColors(true), a.agentMotionDisabled(c))
+						ui.Text(c, tx.RemoteDesktopStageStarting()).FontSize(12).TextColor(ch.fgMuted)
+					})
+				})
+			}
 		case st.jpeg != nil:
 			ui.Image(c, st.jpeg).Fill().Fit(ui.Contain)
 		default:
@@ -4102,7 +5368,7 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 			})
 		}
 
-		// Dimmed seamless transition overlay while switching display or quality
+		// Dimmed transition overlay while switching display or quality
 		// so the previous frame stays subtly visible instead of flashing black.
 		if st.switching {
 			ui.Box(c.Key("rd-switching-overlay")).Absolute().Fill().
@@ -4114,6 +5380,9 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 				})
 			})
 		}
+
+		// Note: In mobile App Mode, App Library and docked bottom Home Bar are
+		// rendered cleanly at the mobile stage level (non-overlapping with video).
 
 		// High-contrast virtual cursor reticle fallback ONLY for JPEG/headless
 		// mode. Native video renders a crisp macOS vector cursor at 120Hz via
@@ -4174,7 +5443,7 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 					Left(ix-outerR).Top(iy-outerR).Size(outerR*2, outerR*2).Radius(outerR).
 					Background(ui.RGBA(0, 0, 0, 0.28)).Border(2.5, ui.RGBA(255, 255, 255, ringAlpha)).
 					Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.45)).Center().Children(func() {
-					ui.Box(c).Size(innerD, innerD).Radius(innerD/2).Background(ui.RGBA(255, 255, 255, fillAlpha))
+					ui.Box(c).Size(innerD, innerD).Radius(innerD / 2).Background(ui.RGBA(255, 255, 255, fillAlpha))
 				})
 				if prog < 1 && !a.agentMotionDisabled(c) {
 					c.AnimationFrame()
@@ -4237,7 +5506,7 @@ func (a *app) renderRDVideoCanvas(c *ui.Context, p uiPalette, ch rdChromePalette
 				ui.Box(c).Padding(7, 14).Radius(16).
 					Background(ui.RGBA(17, 19, 27, 0.90)).Border(0.5, ch.pillBorder).
 					Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-					ui.Text(c, tx.RemoteDesktopPointerLockHint()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+					ui.Text(c, platformCmdKeyText(tx.RemoteDesktopPointerLockHint(), tx.RemoteDesktopPointerLockHintCtrlAlt())).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
 				})
 			})
 		}
@@ -4294,15 +5563,19 @@ func (a *app) renderRDDebugHUD(c *ui.Context, ch rdChromePalette, tx locales.Mes
 	route := a.remoteDesktopRouteSummary(tx)
 	routeCol := ch.fgPrimary
 	if st.transportName == "iroh_rtp" {
-		routeCol = ch.emerald
+		if st.irohPathKind == "relay" || (st.hasRTT && st.rttUs >= 120_000) {
+			routeCol = ch.amber
+		} else {
+			routeCol = ch.emerald
+		}
 	}
 	codec := strings.ToUpper(string(st.codec))
 	if codec == "" {
 		codec = "—"
 	}
-	if st.hdrEnabled && st.codec == kongd.HostCapCodecHEVC {
+	if st.hdrEnabled && st.codec == kongd.RemoteHostCodecHEVC {
 		codec += " HDR"
-	} else if st.chroma444Enabled && st.codec == kongd.HostCapCodecHEVC {
+	} else if st.chroma444Enabled && st.codec == kongd.RemoteHostCodecHEVC {
 		codec += " 4:4:4"
 	}
 	res := "—"
@@ -4326,7 +5599,21 @@ func (a *app) renderRDDebugHUD(c *ui.Context, ch rdChromePalette, tx locales.Mes
 	}
 	rttText := "—"
 	rttCol := ch.fgPrimary
-	if st.rttMs > 0 {
+	if st.hasRTT {
+		rttMsFloat := float64(st.rttUs) / 1000.0
+		if rttMsFloat < 0.1 {
+			rttText = "< 0.1 ms"
+		} else if rttMsFloat < 10.0 {
+			rttText = fmt.Sprintf("%.1f ms", rttMsFloat)
+		} else {
+			rttText = fmt.Sprintf("%d ms", (st.rttUs+500)/1000)
+		}
+		if rttMsFloat >= 100 {
+			rttCol = ch.danger
+		} else if rttMsFloat >= 45 {
+			rttCol = ch.amber
+		}
+	} else if st.rttMs > 0 {
 		rttText = fmt.Sprintf("%d ms", st.rttMs)
 		if st.rttMs >= 100 {
 			rttCol = ch.danger
@@ -4469,18 +5756,29 @@ func remoteDesktopMobileDockMode(viewW, viewH, safeTop, safeLeft float32, frameW
 
 func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Messages, closePanel func()) {
 	st := a.remoteDesktopState()
+	a.ensureRemoteDesktopDefaultViewMode(c)
 	ch := remoteDesktopChrome(p)
 	top, right, bottom, left := c.SafeArea()
 	imeOpen := bottom >= keyboardIMEThreshold
 	controlling := st.phase == remoteDesktopStreaming && st.leaseID != ""
+	isAppMode := a.remoteDesktopIsAppMode(st)
 
 	vp := a.viewport
 	if vp.WindowW <= 0 || vp.WindowH <= 0 {
 		vp = a.updateViewportProfile(c)
 	}
 	viewW, viewH := vp.WindowW, vp.WindowH
-	if st.lastCanvasW > 0 && st.lastCanvasH > 0 {
+	if st.lastCanvasW > 0 && st.lastCanvasH > 0 && !isAppMode {
 		viewW, viewH = st.lastCanvasW, st.lastCanvasH
+	}
+	// Record exact unobstructed App Mode video canvas size (between top safe area
+	// and docked bottom Home Bar) BEFORE the video surface lays out so virtual
+	// display creation immediately matches the exact unobstructed aspect ratio.
+	if isAppMode && viewW > 0 && viewH > 0 {
+		homeBarH := float32(40) + max(float32(6), bottom)
+		unobW := max(float32(200), viewW-left-right)
+		unobH := max(float32(240), viewH-top-homeBarH)
+		st.appStageW, st.appStageH = unobW, unobH
 	}
 	dockMode, letterX, letterY := remoteDesktopMobileDockMode(viewW, viewH, top, left, st.frameW, st.frameH, max(1, st.zoom))
 	if st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady {
@@ -4504,13 +5802,26 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 			if imeOpen && !nativeIOSLift {
 				stageBottomPad = bottom
 			}
+			appWindowActive := isAppMode && !st.appModeHome && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady)
 			ui.Box(c.Key("rd-mobile-stage-wrap")).Grow(1).FillWidth().MinHeight(0).
 				Padding(0, 0, stageBottomPad, 0).Children(func() {
 				ui.Column(c).Fill().Children(func() {
+					// In App Mode viewing a placed window, keep the Mac app cleanly below
+					// the Dynamic Island / notch and above the docked Home Bar so neither
+					// the window titlebar nor bottom input bars are ever occluded.
+					if appWindowActive && top > 0 {
+						ui.Box(c.Key("rd-app-top-safe")).FillWidth().Height(top).Shrink(0).Background(ch.stageBg)
+					}
 					if st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady {
 						a.renderDesktopMainStage(c, p, ch, tx, closePanel)
 					} else {
-						a.renderRDVideoCanvas(c, p, ch, tx, true)
+						ui.Box(c.Key("rd-mobile-canvas-slot")).Grow(1).FillWidth().MinHeight(0).
+							Padding(0, right, 0, left).Children(func() {
+							a.renderRDVideoCanvas(c, p, ch, tx, true)
+						})
+					}
+					if appWindowActive && !st.keyboardOpen && !st.mobileSheetOpen && !st.appShotCropping {
+						a.renderRDAppModeHomeBar(c, p, ch, tx, true)
 					}
 
 					// Hidden native iOS soft-keyboard text bridge + 4-capsule Mac accessory bar.
@@ -4567,14 +5878,36 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 					})
 				}
 
-				// 2. Letterbox-Aware Smart Glass Capsule Toolbar (open-screen-sharing style).
-				if !st.mobileSheetOpen {
+				// 2. Letterbox-Aware Smart Glass Capsule Toolbar (Desktop Mode only;
+				// Snug App Mode keeps the screen clean and places navigation in the bottom Home Bar).
+				if !st.mobileSheetOpen && !isAppMode {
 					a.renderMobileSmartToolbar(c, ch, tx, dockMode, top, right, left, letterX, letterY, controlling, closePanel)
 				}
 
-				// 3. Floating Ergonomic Thumb Controls (hidden while keyboard or sheet is up).
-				if st.phase == remoteDesktopStreaming && !st.keyboardOpen && !st.mobileSheetOpen {
+				// 2a. UU-aligned non-blocking Lock Screen / Auto-Unlock banner.
+				if !st.mobileSheetOpen && !st.unlockModalOpen {
+					a.renderRDLockScreenBanner(c, ch, tx, max(float32(58), top+52))
+				}
+
+				// 2b. Snug App Library full-screen home overlay (covers the mobile stage cleanly
+				// when in App Mode Home or while BusyView is placing/adjusting a window).
+				if isAppMode && st.appModeHome && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
+					a.renderRDAppLibrary(c, p, ch, tx, true)
+				}
+
+				// 2c. Snug Lossless Screenshot floating thumbnail / notice above Home Bar &
+				// full-screen interactive 8-handle CropView overlay.
+				if isAppMode && !st.appModeHome && !st.mobileSheetOpen && (st.phase == remoteDesktopStreaming || st.phase == remoteDesktopReady) {
+					a.renderRDSnugScreenshotOverlays(c, p, ch, tx, top, right, bottom, left)
+				}
+
+				// 3. Floating Ergonomic Thumb Controls (hidden while keyboard, sheet, or App Library home is up).
+				if st.phase == remoteDesktopStreaming && !st.keyboardOpen && !st.mobileSheetOpen && !(isAppMode && st.appModeHome) {
 					safeBot := max(float32(16), bottom+10)
+					if isAppMode {
+						// Clear the docked Snug Home Bar cleanly.
+						safeBot = max(float32(52), bottom+46)
+					}
 					if st.target.Kind == "display" && st.leaseID == "" {
 						// Floating primary "Take control" pill at bottom center.
 						ui.Row(c).Absolute().Bottom(safeBot).Left(16).Right(16).Justify(ui.Center).Children(func() {
@@ -4614,60 +5947,63 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 							})
 						}
 
-						// Bottom-right sleek floating thumb capsule: Right-click + explicit 2-segment Trackpad/Direct toggle.
-						ui.Row(c.Key("rd-mobile-thumb-capsule")).Absolute().Bottom(safeBot).Right(max(12, right+12)).
-							Height(44).Padding(4, 5).Gap(5).Radius(22).AlignItems(ui.Center).
-							Background(ui.RGBA(17, 19, 27, 0.86)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
-							Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
-							rcBtn := ui.ButtonBase(c.Key("rd-mobile-right-click")).
-								Height(36).Padding(0, 12).Radius(18).Center().KeepFocus().
-								Background(ch.pillBg).Label(tx.RemoteDesktopRightClick())
-							rcBtn.Children(func() {
-								ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-									rdRightClickIcon.standardView(c, ch.fgPrimary)
-									ui.Text(c, tx.RemoteDesktopRightClick()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+						// Bottom-right sleek floating thumb capsule: Desktop Mode only
+						// (Snug App Mode has native single-finger scroll & long-press right-click).
+						if !isAppMode {
+							ui.Row(c.Key("rd-mobile-thumb-capsule")).Absolute().Bottom(safeBot).Right(max(12, right+12)).
+								Height(44).Padding(4, 5).Gap(5).Radius(22).AlignItems(ui.Center).
+								Background(ui.RGBA(17, 19, 27, 0.86)).Border(0.5, ui.RGBA(255, 255, 255, 0.16)).
+								Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.5)).Children(func() {
+								rcBtn := ui.ButtonBase(c.Key("rd-mobile-right-click")).
+									Height(36).Padding(0, 12).Radius(18).Center().KeepFocus().
+									Background(ch.pillBg).Label(tx.RemoteDesktopRightClick())
+								rcBtn.Children(func() {
+									ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+										rdRightClickIcon.standardView(c, ch.fgPrimary)
+										ui.Text(c, tx.RemoteDesktopRightClick()).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+									})
 								})
-							})
-							rcBtn.OnClick(func() {
-								playTouchHapticLight(c)
-								a.remoteDesktopSendRightClickAtCursor()
-							})
-
-							// Unambiguous 2-segment mode pill: active icon is clearly highlighted.
-							ui.Row(c).Height(36).Padding(2).Gap(2).Radius(18).Background(ch.pillBg).AlignItems(ui.Center).Children(func() {
-								tpBtn := ui.ButtonBase(c.Key("rd-thumb-trackpad")).
-									Size(34, 32).Radius(16).Center().KeepFocus().
-									Label(tx.RemoteDesktopTrackpad()).AccessSelected(st.trackpadMode)
-								tpFg := ch.fgMuted
-								if st.trackpadMode {
-									tpBtn.Background(ch.accent)
-									tpFg = ui.Hex("#FFFFFF")
-								}
-								tpBtn.Children(func() { rdCursorIcon.standardView(c, tpFg) })
-								tpBtn.OnClick(func() {
-									playTouchHapticSelection(c)
-									st.trackpadMode = true
-									st.trackpadDrag = false
-									a.invalidateAllWindows()
+								rcBtn.OnClick(func() {
+									playTouchHapticLight(c)
+									a.remoteDesktopSendRightClickAtCursor()
 								})
 
-								dirBtn := ui.ButtonBase(c.Key("rd-thumb-direct")).
-									Size(34, 32).Radius(16).Center().KeepFocus().
-									Label(tx.RemoteDesktopDirectTouch()).AccessSelected(!st.trackpadMode)
-								dirFg := ch.fgMuted
-								if !st.trackpadMode {
-									dirBtn.Background(ch.accent)
-									dirFg = ui.Hex("#FFFFFF")
-								}
-								dirBtn.Children(func() { rdTouchIcon.standardView(c, dirFg) })
-								dirBtn.OnClick(func() {
-									playTouchHapticSelection(c)
-									st.trackpadMode = false
-									st.trackpadDrag = false
-									a.invalidateAllWindows()
+								// Unambiguous 2-segment mode pill: active icon is clearly highlighted.
+								ui.Row(c).Height(36).Padding(2).Gap(2).Radius(18).Background(ch.pillBg).AlignItems(ui.Center).Children(func() {
+									tpBtn := ui.ButtonBase(c.Key("rd-thumb-trackpad")).
+										Size(34, 32).Radius(16).Center().KeepFocus().
+										Label(tx.RemoteDesktopTrackpad()).AccessSelected(st.trackpadMode)
+									tpFg := ch.fgMuted
+									if st.trackpadMode {
+										tpBtn.Background(ch.accent)
+										tpFg = ui.Hex("#FFFFFF")
+									}
+									tpBtn.Children(func() { rdCursorIcon.standardView(c, tpFg) })
+									tpBtn.OnClick(func() {
+										playTouchHapticSelection(c)
+										st.trackpadMode = true
+										st.trackpadDrag = false
+										a.invalidateAllWindows()
+									})
+
+									dirBtn := ui.ButtonBase(c.Key("rd-thumb-direct")).
+										Size(34, 32).Radius(16).Center().KeepFocus().
+										Label(tx.RemoteDesktopDirectTouch()).AccessSelected(!st.trackpadMode)
+									dirFg := ch.fgMuted
+									if !st.trackpadMode {
+										dirBtn.Background(ch.accent)
+										dirFg = ui.Hex("#FFFFFF")
+									}
+									dirBtn.Children(func() { rdTouchIcon.standardView(c, dirFg) })
+									dirBtn.OnClick(func() {
+										playTouchHapticSelection(c)
+										st.trackpadMode = false
+										st.trackpadDrag = false
+										a.invalidateAllWindows()
+									})
 								})
 							})
-						})
+						}
 					}
 				}
 			})
@@ -4676,6 +6012,9 @@ func (a *app) remoteDesktopMobileStage(c *ui.Context, p uiPalette, tx locales.Me
 			if st.mobileSheetOpen {
 				a.renderMobileControlSheet(c, ch, tx, bottom)
 			}
+
+			// 5. UU-aligned Unlock / Auto-Unlock password modal.
+			a.renderRDUnlockModal(c, p, ch, tx)
 		})
 	})
 }
@@ -4941,6 +6280,51 @@ func (a *app) renderMobileControlSheet(c *ui.Context, ch rdChromePalette, tx loc
 
 			ui.Scroll(c.Key("rd-mobile-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Gap(14).Children(func() {
+					// 0. View Mode Segmented Control (Desktop | Apps — PC/iPad default Desktop, Phone default Apps).
+					ui.Column(c).FillWidth().Gap(6).Children(func() {
+						ui.Text(c, tx.RemoteDesktopViewMode()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+						ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
+							isApp := a.remoteDesktopIsAppMode(st)
+							a.rdMobileSegment(c, "rd-viewmode-desktop", ch, tx.RemoteDesktopViewModeDesktop(), !isApp, func() {
+								a.remoteDesktopSetViewMode(rdViewModeDesktop)
+								st.mobileSheetOpen = false
+								a.invalidateAllWindows()
+							})
+							a.rdMobileSegment(c, "rd-viewmode-app", ch, tx.RemoteDesktopViewModeApp(), isApp, func() {
+								a.remoteDesktopSetViewMode(rdViewModeApp)
+								st.mobileSheetOpen = false
+								a.invalidateAllWindows()
+							})
+						})
+					})
+
+					// 0b. Snug Default App Text Size (ZoomBook default steps, clears per-app overrides)
+					// & quick Restore All Windows when in App Mode.
+					if a.remoteDesktopIsAppMode(st) {
+						curDefZoom := rdEffectiveDefaultZoom(st)
+						ui.Column(c).FillWidth().Gap(6).Children(func() {
+							ui.Text(c, tx.RemoteDesktopAppDefaultTextSize()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+							ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
+								for _, step := range []int{0, 1, 2, 3, 4} {
+									s := step
+									lbl := "0"
+									if s > 0 {
+										lbl = fmt.Sprintf("+%d", s)
+									}
+									a.rdMobileSegment(c, fmt.Sprintf("rd-def-zoom-%d", s), ch, lbl, curDefZoom == s, func() {
+										a.remoteDesktopSetDefaultZoom(s)
+									})
+								}
+							})
+						})
+						if st.appModeUsed {
+							a.rdMobileActionTile(c, "rd-m-app-restore-all", ch, refreshIcon, tx.RemoteDesktopAppRestoreWindows(), false, func() {
+								st.mobileSheetOpen = false
+								a.remoteDesktopRestoreAppWindows(true)
+							})
+						}
+					}
+
 					// 1. Interaction Mode Segmented Control (Trackpad | Direct | View-only).
 					if st.target.Kind == "display" {
 						ui.Column(c).FillWidth().Gap(6).Children(func() {
@@ -5044,7 +6428,7 @@ func (a *app) renderMobileControlSheet(c *ui.Context, ch rdChromePalette, tx loc
 								selected := st.target.Kind == "display" && st.target.DisplayID == disp.ID
 								a.rdTargetRow(c, "remote-desktop-display-"+itoa(uint64(disp.ID)), ch, name, sub, selected, st.busy, func() {
 									st.mobileSheetOpen = false
-									a.startRemoteDesktopTarget(kongd.HostCapTarget{Kind: "display", DisplayID: disp.ID}, false)
+									a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "display", DisplayID: disp.ID}, false)
 								})
 							}
 							if len(st.windows) > 0 {
@@ -5055,7 +6439,7 @@ func (a *app) renderMobileControlSheet(c *ui.Context, ch rdChromePalette, tx loc
 									selected := st.target.Kind == "window" && st.target.WindowID == win.ID
 									a.rdTargetRow(c, "remote-desktop-window-"+itoa(uint64(win.ID)), ch, name, "", selected, st.busy, func() {
 										st.mobileSheetOpen = false
-										a.startRemoteDesktopTarget(kongd.HostCapTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
+										a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
 									})
 								}
 							}
@@ -5117,6 +6501,86 @@ func (a *app) renderMobileControlSheet(c *ui.Context, ch rdChromePalette, tx loc
 						})
 					}
 
+					// 3b. UU-aligned Security Section (Auto-Unlock button + Auto-Lock + Keep Awake).
+					if st.status.RemoteDesktopControl {
+						rhText := func(key string) string {
+							return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
+						}
+						ui.Column(c).FillWidth().Gap(8).Children(func() {
+							ui.Text(c, rhText("SecuritySection")).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+							ui.Column(c).FillWidth().Padding(10, 12).Gap(10).Radius(12).Background(ch.pillBg).Children(func() {
+								// Auto-Unlock row (Button Enable -> password modal; when ON -> Password + Disable).
+								ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+									ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+										ui.Text(c, rhText("AutoUnlock")).FontSize(13).FontWeight(600).TextColor(ch.fgPrimary).SingleLine()
+										sub := rhText("AutoUnlockDetail")
+										if st.status.AutoUnlockEnabled && st.status.AutoUnlockPasswordSet {
+											sub = rhText("AutoUnlockReady")
+										}
+										ui.Text(c, sub).FontSize(11).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
+									})
+									if !st.status.AutoUnlockEnabled {
+										btn := ui.ButtonBase(c.Key("rd-m-autounlock-enable")).Height(32).Padding(0, 14).Radius(8).Center().Shrink(0).
+											Background(ch.accent).Label(rhText("AutoUnlockEnable")).Disabled(st.unlockBusy)
+										btn.Children(func() {
+											ui.Text(c, rhText("AutoUnlockEnable")).FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+										})
+										btn.OnClick(func() {
+											playTouchHapticSelection(c)
+											st.mobileSheetOpen = false
+											a.remoteDesktopOpenUnlockModal("configure")
+										})
+									} else {
+										editBtn := ui.ButtonBase(c.Key("rd-m-autounlock-edit")).Height(30).Padding(0, 10).Radius(8).Center().Shrink(0).
+											Background(ch.pillHover).Border(0.5, ch.pillBorder).Label(rhText("UnlockPasswordEdit")).Disabled(st.unlockBusy)
+										editBtn.Children(func() {
+											ui.Text(c, rhText("UnlockPasswordEdit")).FontSize(12).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+										})
+										editBtn.OnClick(func() {
+											playTouchHapticSelection(c)
+											st.mobileSheetOpen = false
+											a.remoteDesktopOpenUnlockModal("configure")
+										})
+										offBtn := ui.ButtonBase(c.Key("rd-m-autounlock-off")).Height(30).Padding(0, 10).Radius(8).Center().Shrink(0).
+											Background(ch.pillHover).Border(0.5, ch.pillBorder).Label(rhText("AutoUnlockDisable")).Disabled(st.unlockBusy)
+										offBtn.Children(func() {
+											ui.Text(c, rhText("AutoUnlockDisable")).FontSize(12).FontWeight(500).TextColor(ch.fgMuted).SingleLine()
+										})
+										offBtn.OnClick(func() {
+											playTouchHapticSelection(c)
+											off := false
+											a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{AutoUnlockEnabled: &off})
+										})
+									}
+								})
+								ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
+								// Auto-lock on disconnect toggle.
+								autoLock := st.status.AutoLockOnDisconnect
+								ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, rhText("AutoLockOnDisconnect")).Grow(1).FontSize(13).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+									settingsSwitchKeyed(c.Key("rd-m-autolock"), &autoLock).
+										Disabled(st.unlockBusy).
+										OnChange(func() {
+											v := autoLock
+											a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{AutoLockOnDisconnect: &v})
+										})
+								})
+								ui.Box(c).FillWidth().Height(0.5).Background(ch.pillBorder)
+								// Keep Mac awake toggle.
+								keepAwake := st.status.KeepAwake
+								ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, rhText("KeepAwake")).Grow(1).FontSize(13).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+									settingsSwitchKeyed(c.Key("rd-m-keepawake"), &keepAwake).
+										Disabled(st.unlockBusy).
+										OnChange(func() {
+											v := keepAwake
+											a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{KeepAwake: &v})
+										})
+								})
+							})
+						})
+					}
+
 					// 4. 2-Column 44pt Quick Action Tiles.
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						if st.target.Kind == "display" {
@@ -5167,9 +6631,17 @@ func (a *app) renderMobileControlSheet(c *ui.Context, ch rdChromePalette, tx loc
 								st.mobileSheetOpen = false
 								a.remoteDesktopSendKeyTap("space", "cmd")
 							})
-							a.rdMobileActionTile(c, "rd-m-lock", ch, rdLockIcon, tx.RemoteDesktopCmdLockScreen(), !controlling, func() {
+							lockLabel := tx.RemoteDesktopCmdLockScreen()
+							if st.status.ScreenLocked {
+								lockLabel = locales.Catalog.Format(a.effectiveLocale(c), "remoteHostUnlockNow", nil)
+							}
+							a.rdMobileActionTile(c, "rd-m-lock", ch, rdLockIcon, lockLabel, !controlling && !st.status.ScreenLocked, func() {
 								st.mobileSheetOpen = false
-								a.remoteDesktopSendKeyTap("q", "ctrl", "cmd")
+								if st.status.ScreenLocked {
+									a.remoteDesktopOpenUnlockModal("unlock")
+								} else {
+									a.remoteDesktopLockScreen()
+								}
 							})
 						})
 						ui.Row(c).FillWidth().Gap(8).Children(func() {
@@ -5515,7 +6987,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			if !ev.Time.IsZero() && !st.lastTapAt.IsZero() && ev.Time.Sub(st.lastTapAt) <= 300*time.Millisecond {
 				st.trackpadDrag = true
 				st.lastClickAt = time.Now()
-				a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+				a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 					Kind: "mouse_down", DisplayID: displayID,
 					X: st.cursorNX, Y: st.cursorNY, Button: "left", Clicks: 1,
 					Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
@@ -5547,7 +7019,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		st.pressAt = ev.Time
 		st.pressDragged = false
 		if !st.pressTouch {
-			a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 				Kind: "mouse_down", DisplayID: displayID,
 				X: x, Y: y, Button: btn, Clicks: clicks,
 				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
@@ -5584,7 +7056,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			accel := gain / zoom
 			st.cursorNX = remoteDesktopClamp01(st.cursorNX + (dx/float64(view.W))*accel)
 			st.cursorNY = remoteDesktopClamp01(st.cursorNY + (dy/float64(view.H))*accel)
-			a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 				Kind: "mouse_move", DisplayID: displayID,
 				X: st.cursorNX, Y: st.cursorNY,
 				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
@@ -5606,7 +7078,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			}
 			st.lastHoverAt = now
 			st.cursorNX, st.cursorNY = x, y
-			a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 				Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
 				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 			}})
@@ -5615,18 +7087,45 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		if st.pressTouch {
 			deltaX := ev.X - st.pressX
 			deltaY := ev.Y - st.pressY
+			stepDX := float64(ev.X - st.lastDragX)
+			stepDY := float64(ev.Y - st.lastDragY)
+			st.lastDragX, st.lastDragY = ev.X, ev.Y
+			isAppTouch := a.remoteDesktopIsAppMode(st) && !st.trackpadMode
 			if !st.pressDragged && (absF(deltaX) > remoteDesktopPressSlop || absF(deltaY) > remoteDesktopPressSlop) {
 				st.pressDragged = true
-				a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+				heldLong := !ev.Time.IsZero() && !st.pressAt.IsZero() && ev.Time.Sub(st.pressAt) >= 500*time.Millisecond
+				if isAppTouch && !heldLong {
+					// Snug TouchTranslator fallback: single-finger swipe in App Mode scrolls
+					// smoothly at touchdown origin; holding >=0.5s before dragging selects text.
+					st.pressAppScroll = true
+					a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
+						{Kind: "scroll", DisplayID: displayID, X: st.pressNX, Y: st.pressNY, DeltaX: 0, DeltaY: 0, Precise: true, ScrollPhase: "began"},
+						{Kind: "scroll", DisplayID: displayID, X: st.pressNX, Y: st.pressNY, DeltaX: stepDX, DeltaY: stepDY, Precise: true, ScrollPhase: "changed"},
+					})
+					return true
+				}
+				st.pressAppScroll = false
+				a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 					Kind: "mouse_down", DisplayID: displayID,
 					X: st.pressNX, Y: st.pressNY, Button: "left", Clicks: 1,
 					Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 				}})
 			}
 			if st.pressDragged {
+				if st.pressAppScroll {
+					if stepDX != 0 || stepDY != 0 {
+						a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+							Kind: "scroll", DisplayID: displayID,
+							X: st.pressNX, Y: st.pressNY,
+							DeltaX: stepDX, DeltaY: stepDY,
+							Precise: true, ScrollPhase: "changed",
+						}})
+					}
+					return true
+				}
 				if x, y, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, view, st.frameW, st.frameH, zoom, st.panX, st.panY); ok {
 					st.cursorNX, st.cursorNY = x, y
-					a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+					a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 						Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
 						Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 					}})
@@ -5636,7 +7135,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		}
 		if x, y, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, view, st.frameW, st.frameH, zoom, st.panX, st.panY); ok {
 			st.cursorNX, st.cursorNY = x, y
-			a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 				Kind: "mouse_move", DisplayID: displayID, X: x, Y: y,
 				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 			}})
@@ -5651,7 +7150,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		if st.trackpadMode {
 			if st.trackpadDrag {
 				st.trackpadDrag = false
-				a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+				a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 					Kind: "mouse_up", DisplayID: displayID,
 					X: st.cursorNX, Y: st.cursorNY, Button: "left", Clicks: 1,
 					Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
@@ -5668,7 +7167,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			}
 			st.lastTapAt = ev.Time
 			st.lastClickAt = time.Now()
-			a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{
+			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
 				{Kind: "mouse_down", DisplayID: displayID, X: st.cursorNX, Y: st.cursorNY, Button: button, Clicks: 1,
 					Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
 				{Kind: "mouse_up", DisplayID: displayID, X: st.cursorNX, Y: st.cursorNY, Button: button, Clicks: 1,
@@ -5690,7 +7189,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 			if clicks < 1 {
 				clicks = 1
 			}
-			a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 				Kind: "mouse_up", DisplayID: displayID, X: x, Y: y, Button: btn, Clicks: clicks,
 				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 			}})
@@ -5698,24 +7197,42 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		}
 		if st.pressDragged {
 			st.pressDragged = false
+			if st.pressAppScroll {
+				st.pressAppScroll = false
+				a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
+					Kind: "scroll", DisplayID: displayID,
+					X: st.pressNX, Y: st.pressNY,
+					DeltaX: 0, DeltaY: 0,
+					Precise: true, ScrollPhase: "ended",
+				}})
+				return true
+			}
 			x, y := st.pressNX, st.pressNY
 			if px, py, ok := remoteDesktopNormalizedPointClamped(ev.X, ev.Y, view, st.frameW, st.frameH, zoom, st.panX, st.panY); ok {
 				x, y = px, py
 			}
-			a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+			a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 				Kind: "mouse_up", DisplayID: displayID, X: x, Y: y, Button: "left", Clicks: 1,
 				Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
 			}})
 			return true
 		}
 		button := "left"
-		if !ev.Time.IsZero() && ev.Time.Sub(st.pressAt) >= remoteDesktopLongPress {
+		longThreshold := remoteDesktopLongPress
+		if a.remoteDesktopIsAppMode(st) && !st.trackpadMode {
+			longThreshold = 500 * time.Millisecond
+		}
+		if !ev.Time.IsZero() && ev.Time.Sub(st.pressAt) >= longThreshold {
 			button = "right"
 		}
-		a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{
-			{Kind: "mouse_down", DisplayID: displayID, X: st.pressNX, Y: st.pressNY, Button: button, Clicks: 1,
+		clicks := st.pressClicks
+		if clicks < 1 || button == "right" {
+			clicks = 1
+		}
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{
+			{Kind: "mouse_down", DisplayID: displayID, X: st.pressNX, Y: st.pressNY, Button: button, Clicks: clicks,
 				Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
-			{Kind: "mouse_up", DisplayID: displayID, X: st.pressNX, Y: st.pressNY, Button: button, Clicks: 1,
+			{Kind: "mouse_up", DisplayID: displayID, X: st.pressNX, Y: st.pressNY, Button: button, Clicks: clicks,
 				Modifiers: remoteDesktopEventModifiers(st, ev.Mods)},
 		})
 		return true
@@ -5743,7 +7260,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		if !ev.Precise {
 			scale = 40
 		}
-		a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 			Kind: "scroll", DisplayID: displayID, X: x, Y: y,
 			DeltaX: float64(ev.DX) * scale, DeltaY: float64(ev.DY) * scale,
 			Modifiers: remoteDesktopEventModifiers(st, ev.Mods),
@@ -5757,7 +7274,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		if ev.Mods&(ui.Super|ui.Ctrl) != 0 || st.modifiers["cmd"] || st.modifiers["ctrl"] {
 			return false
 		}
-		a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 			Kind: "text", DisplayID: displayID, Text: ev.Text,
 		}})
 		return true
@@ -5785,7 +7302,7 @@ func (a *app) remoteDesktopInput(ev ui.InputEvent, view ui.Rect) bool {
 		if ev.Kind == ui.InputKeyUp {
 			kind = "key_up"
 		}
-		a.sendRemoteDesktopInput([]kongd.HostCapInputEvent{{
+		a.sendRemoteDesktopInput([]kongd.RemoteHostInputEvent{{
 			Kind: kind, DisplayID: displayID, Key: name,
 			Modifiers: mods,
 		}})
@@ -5809,4 +7326,315 @@ func absF(v float32) float32 {
 
 func itoa(v uint64) string {
 	return strconv.FormatUint(v, 10)
+}
+
+// ---------------------------------------------------------------------------
+// UU-Aligned Lock Screen Auto-Unlock, On-Screen Unlock Modal & Security Menu
+// ---------------------------------------------------------------------------
+
+func (a *app) remoteDesktopOpenUnlockModal(mode string) {
+	st := a.remoteDesktopState()
+	if !st.open || st.client == nil {
+		return
+	}
+	if mode == "" {
+		mode = "unlock"
+	}
+	st.unlockModalMode = mode
+	st.unlockModalOpen = true
+	st.unlockModalSave = true
+	st.unlockPassDraft = ""
+	st.unlockErr = ""
+	a.syncRemoteDesktopNativeInteraction()
+	a.invalidateAllWindows()
+}
+
+func (a *app) remoteDesktopAutoUnlockAsync(gen uint64, client *kongd.Client) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var res kongd.RemoteHostUnlockResult
+	_, err := client.Call(ctx, "remotehost.unlock", map[string]any{}, &res)
+	var status kongd.RemoteHostStatus
+	_, sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
+	a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+		st.autoUnlocking = false
+		if sErr == nil {
+			st.status = status
+		}
+		if err == nil && res.Unlocked {
+			st.status.ScreenLocked = false
+			st.unlockErr = ""
+			return
+		}
+		// Auto-unlock failed (e.g. password changed on the Mac): prompt user
+		// right over the remote screen to enter/update the Mac login password.
+		if st.status.ScreenLocked && st.status.RemoteDesktopControl {
+			st.unlockModalMode = "unlock"
+			st.unlockModalSave = true
+			st.unlockModalOpen = true
+			st.unlockPassDraft = ""
+			st.unlockErr = locales.Catalog.Format(a.effectiveLocale(nil), "remoteHostUnlockFailedHint", nil)
+			a.syncRemoteDesktopNativeInteraction()
+		}
+	})
+}
+
+func (a *app) remoteDesktopSubmitUnlockModal() {
+	st := a.remoteDesktopState()
+	if !st.open || st.client == nil || st.unlockBusy || st.unlockPassDraft == "" {
+		return
+	}
+	gen := st.gen
+	client := st.client
+	mode := st.unlockModalMode
+	pw := st.unlockPassDraft
+	save := st.unlockModalSave
+	st.unlockBusy = true
+	st.unlockErr = ""
+	a.invalidateAllWindows()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if mode == "configure" {
+			on := true
+			var status kongd.RemoteHostStatus
+			_, err := client.Call(ctx, "remotehost.unlock.configure", kongd.RemoteHostUnlockConfig{
+				AutoUnlockEnabled: &on,
+				Password:          &pw,
+			}, &status)
+			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+				st.unlockBusy = false
+				if err != nil {
+					st.unlockErr = err.Error()
+					return
+				}
+				st.status = status
+				st.unlockModalOpen = false
+				st.unlockPassDraft = ""
+				st.unlockErr = ""
+				a.syncRemoteDesktopNativeInteraction()
+			})
+			return
+		}
+		var res kongd.RemoteHostUnlockResult
+		_, err := client.Call(ctx, "remotehost.unlock", kongd.RemoteHostUnlockRequest{
+			Password: pw,
+			Save:     save,
+		}, &res)
+		var status kongd.RemoteHostStatus
+		_, sErr := client.Call(ctx, "remotehost.status", map[string]any{}, &status)
+		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			st.unlockBusy = false
+			if sErr == nil {
+				st.status = status
+			}
+			if err != nil || !res.Unlocked {
+				if err != nil {
+					st.unlockErr = err.Error()
+				} else {
+					st.unlockErr = locales.Catalog.Format(a.effectiveLocale(nil), "remoteHostUnlockFailedHint", nil)
+				}
+				return
+			}
+			st.status.ScreenLocked = false
+			st.unlockModalOpen = false
+			st.unlockPassDraft = ""
+			st.unlockErr = ""
+			a.syncRemoteDesktopNativeInteraction()
+		})
+	}()
+}
+
+func (a *app) remoteDesktopToggleHostSecurity(cfg kongd.RemoteHostUnlockConfig) {
+	st := a.remoteDesktopState()
+	if !st.open || st.client == nil || st.unlockBusy {
+		return
+	}
+	gen := st.gen
+	client := st.client
+	st.unlockBusy = true
+	a.invalidateAllWindows()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var status kongd.RemoteHostStatus
+		_, err := client.Call(ctx, "remotehost.unlock.configure", cfg, &status)
+		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			st.unlockBusy = false
+			if err == nil {
+				st.status = status
+				if cfg.ClearPassword {
+					st.unlockModalOpen = false
+					st.unlockPassDraft = ""
+					a.syncRemoteDesktopNativeInteraction()
+				}
+			}
+		})
+	}()
+}
+
+func (a *app) remoteDesktopLockScreen() {
+	st := a.remoteDesktopState()
+	if !st.open || st.client == nil {
+		return
+	}
+	gen := st.gen
+	client := st.client
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := client.Call(ctx, "remotehost.lock", map[string]any{}, nil); err != nil {
+			// Fallback for older servers without remotehost.lock.
+			a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+				a.remoteDesktopSendKeyTap("q", "ctrl", "cmd")
+			})
+			return
+		}
+		a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
+			st.status.ScreenLocked = true
+		})
+	}()
+}
+
+func (a *app) renderRDLockScreenBanner(c *ui.Context, ch rdChromePalette, tx locales.Messages, topOffset float32) {
+	st := a.remoteDesktopState()
+	if st.phase != remoteDesktopStreaming && st.phase != remoteDesktopReady {
+		return
+	}
+	if !st.status.ScreenLocked && !st.autoUnlocking {
+		return
+	}
+	rhText := func(key string) string {
+		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
+	}
+	ui.Row(c.Key("rd-lock-banner-row")).Absolute().Top(topOffset).Left(12).Right(12).Justify(ui.Center).Children(func() {
+		ui.Row(c.Key("rd-lock-banner")).Height(38).Padding(0, 12, 0, 14).Gap(10).Radius(19).AlignItems(ui.Center).
+			Background(ui.RGBA(20, 23, 32, 0.90)).Border(0.5, ui.RGBA(255, 255, 255, 0.18)).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.55)).Children(func() {
+			rdLockIcon.standardView(c, ch.amber).Shrink(0)
+			if st.autoUnlocking {
+				ui.Text(c, rhText("AutoUnlockingBanner")).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+			} else {
+				ui.Text(c, rhText("ScreenLockedBanner")).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine()
+				if st.status.RemoteDesktopControl {
+					btn := ui.ButtonBase(c.Key("rd-banner-unlock-btn")).Height(26).Padding(0, 12).Radius(13).Center().Shrink(0).
+						Background(ch.accent).Label(rhText("UnlockNow"))
+					btn.Children(func() {
+						ui.Text(c, rhText("UnlockNow")).FontSize(12).FontWeight(600).TextColor(ui.Hex("#FFFFFF")).SingleLine()
+					})
+					btn.OnClick(func() {
+						playTouchHapticSelection(c)
+						a.remoteDesktopOpenUnlockModal("unlock")
+					})
+				}
+			}
+		})
+	})
+}
+
+func (a *app) renderRDUnlockModal(c *ui.Context, p uiPalette, ch rdChromePalette, tx locales.Messages) {
+	st := a.remoteDesktopState()
+	if !st.unlockModalOpen {
+		return
+	}
+	rhText := func(key string) string {
+		return locales.Catalog.Format(a.effectiveLocale(c), "remoteHost"+key, nil)
+	}
+	t := c.Theme()
+	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
+	closeModal := func() {
+		st.unlockModalOpen = false
+		st.unlockPassDraft = ""
+		st.unlockErr = ""
+		a.syncRemoteDesktopNativeInteraction()
+		a.invalidateAllWindows()
+	}
+
+	ui.DialogBase(c.Key("rd-unlock-modal"), &st.unlockModalOpen, func(backdrop, panel ui.Element) {
+		scrimAlpha := float32(.42)
+		shadowAlpha := float32(.36)
+		borderAlpha := float32(.16)
+		if t.Dark {
+			scrimAlpha = .62
+			shadowAlpha = .58
+			borderAlpha = .20
+		}
+		backdrop.Background(ui.Hex("#000000").Alpha(scrimAlpha))
+		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 400)
+		panel.Background(popupColor).Shadow(0, 20, 52, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(14).Clip()
+		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 12, 18, 18, 18)
+		if a.bindAdaptiveSheetGesture(c, "rd-unlock-modal", sheet, &st.unlockModalOpen, closeModal, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+			return
+		}
+		btnH := a.touchControlSize(c, 30)
+		isConfig := st.unlockModalMode == "configure"
+		title := rhText("UnlockModalTitle")
+		desc := rhText("UnlockModalDesc")
+		submitLabel := rhText("UnlockNow")
+		if isConfig {
+			title = rhText("AutoUnlockDialogTitle")
+			desc = rhText("AutoUnlockDialogDesc")
+			submitLabel = rhText("AutoUnlockConfirm")
+			if st.status.AutoUnlockEnabled {
+				title = rhText("UnlockPasswordEdit")
+				submitLabel = rhText("UnlockPasswordSave")
+			}
+		}
+		panel.Children(func() {
+			c.OnShortcut(0, ui.KeyEscape, closeModal)
+
+			ui.Column(c).FillWidth().Gap(4).Shrink(0).Children(func() {
+				ui.Text(c, title).FontSize(14.5).FontWeight(600).TextColor(p.Text)
+				ui.Text(c, desc).FontSize(12).TextColor(p.Muted)
+			})
+
+			ui.Column(c).FillWidth().Gap(5).Shrink(0).Children(func() {
+				ui.Text(c, rhText("UnlockPassword")).FontSize(12).FontWeight(500).TextColor(p.Text)
+				settingsTextField(c, "rd-unlock-password-input", &st.unlockPassDraft, rhText("UnlockPassword"), rhText("UnlockPasswordPlaceholder"), 0).
+					FillWidth().Password().AutoFocus().
+					OnSubmit(a.remoteDesktopSubmitUnlockModal)
+			})
+
+			if !isConfig {
+				remember := st.unlockModalSave
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+					ui.Text(c, rhText("UnlockRemember")).Grow(1).FontSize(12).TextColor(p.Muted).SingleLine().Ellipsis("…")
+					settingsSwitchKeyed(c.Key("rd-unlock-remember"), &remember).
+						Disabled(st.unlockBusy).
+						OnChange(func() {
+							st.unlockModalSave = remember
+							a.invalidateAllWindows()
+						})
+				})
+			}
+
+			if st.unlockErr != "" {
+				ui.Text(c, st.unlockErr).FontSize(11.5).TextColor(ch.danger).Selectable()
+			}
+
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if isConfig && st.status.AutoUnlockPasswordSet {
+					settingsButton(c, "rd-unlock-clear", p, rhText("UnlockPasswordClear")).
+						MinHeight(btnH).
+						Disabled(st.unlockBusy).
+						OnClick(func() {
+							off := false
+							a.remoteDesktopToggleHostSecurity(kongd.RemoteHostUnlockConfig{
+								AutoUnlockEnabled: &off,
+								ClearPassword:     true,
+							})
+						})
+				}
+				ui.Spacer(c)
+				settingsButton(c, "rd-unlock-cancel", p, rhText("UnlockPasswordCancel")).
+					MinHeight(btnH).
+					Disabled(st.unlockBusy).
+					OnClick(closeModal)
+				settingsPrimaryButton(c, "rd-unlock-submit", p, submitLabel).
+					MinHeight(btnH).
+					Disabled(st.unlockBusy || st.unlockPassDraft == "").
+					OnClick(a.remoteDesktopSubmitUnlockModal)
+			})
+		})
+	})
 }

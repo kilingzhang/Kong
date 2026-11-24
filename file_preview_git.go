@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -96,22 +97,21 @@ func (a *app) loadGitFileInfoForServer(serverID, path string, modTime time.Time)
 	return info
 }
 
-func (a *app) readRemoteGitFileInfo(serverID, path string) gitFileInfo {
+func (a *app) readRemoteGitFileInfo(serverID, targetPath string) gitFileInfo {
 	client := a.serverClientFor(serverID)
 	if client == nil {
 		return gitFileInfo{}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	out, err := client.FSGitInfo(ctx, path)
+	out, err := client.FSGitInfo(ctx, targetPath)
 	if err != nil || !out.IsRepo || out.Root == "" {
 		return gitFileInfo{}
 	}
-	rel, err := filepath.Rel(out.Root, path)
-	if err != nil || strings.HasPrefix(rel, "..") {
+	slashRel, ok := remoteRelativeSlashPath(out.Root, targetPath)
+	if !ok {
 		return gitFileInfo{}
 	}
-	slashRel := filepath.ToSlash(rel)
 	rawStatus := strings.TrimSpace(out.Files[slashRel])
 	status := ""
 	switch rawStatus {
@@ -132,6 +132,53 @@ func (a *app) readRemoteGitFileInfo(serverID, path string) gitFileInfo {
 		Status:   status,
 		Tracked:  status != "U",
 	}
+}
+
+func remoteRelativeSlashPath(root, targetPath string) (string, bool) {
+	cleanRoot := path.Clean(strings.ReplaceAll(strings.TrimSpace(root), "\\", "/"))
+	cleanTarget := path.Clean(strings.ReplaceAll(strings.TrimSpace(targetPath), "\\", "/"))
+	if cleanRoot == "." || cleanTarget == "." {
+		return "", false
+	}
+	if strings.EqualFold(cleanTarget, cleanRoot) {
+		return ".", true
+	}
+	prefix := strings.TrimRight(cleanRoot, "/") + "/"
+	// Compare case-insensitively only when matching a Windows drive root (e.g. C:/...)
+	hasWinDrive := len(cleanRoot) >= 2 && cleanRoot[1] == ':'
+	if strings.HasPrefix(cleanTarget, prefix) || (hasWinDrive && len(cleanTarget) > len(prefix) && strings.EqualFold(cleanTarget[:len(prefix)], prefix)) {
+		rel := strings.TrimPrefix(cleanTarget[len(prefix):], "/")
+		if rel == "" {
+			return ".", true
+		}
+		return rel, true
+	}
+	return "", false
+}
+
+func joinRemotePath(base, name string) string {
+	b := strings.TrimSpace(base)
+	n := strings.TrimSpace(name)
+	if b == "" {
+		return n
+	}
+	if strings.Contains(b, "\\") || (len(b) >= 2 && b[1] == ':') {
+		return strings.TrimRight(b, "\\/") + "\\" + n
+	}
+	return path.Join(b, n)
+}
+
+func remotePathBase(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/\\")
+	if trimmed == "" {
+		return ""
+	}
+	normalized := strings.ReplaceAll(trimmed, "\\", "/")
+	b := path.Base(normalized)
+	if b == "" || b == "." || b == "/" {
+		return trimmed
+	}
+	return b
 }
 
 func readGitFileInfo(path string) gitFileInfo {

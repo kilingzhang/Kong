@@ -888,7 +888,7 @@ func TestUpdaterRenderArtifacts(t *testing.T) {
 
 	a.updater.phase = updatePhaseAvailable
 	a.updater.availableVersion = "0.2.3"
-	a.updater.releaseNotes = "### What's New in 0.2.3\n- Seamless signed updates via `kong-releases`\n- Interactive status pill progress & release notes\n- `Accept when idle` avoids interrupting active turns"
+	a.updater.releaseNotes = "### What's New in 0.2.3\n- Automatic signed updates via `kong-releases`\n- Interactive status pill progress & release notes\n- `Accept when idle` avoids interrupting active turns"
 	a.updater.candidate = &updateCandidate{Version: "0.2.3", Notes: a.updater.releaseNotes}
 	savePNG("updater-settings-available-notes-light.png", st)
 

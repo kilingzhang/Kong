@@ -214,6 +214,22 @@ func metalHUDToolbarBottom() float64 {
 	return float64(defaultTitleBarHeight + uiMetrics(false).PaneHeaderHeight)
 }
 
+// metalHUDTopOffset positions the Metal performance HUD below the window
+// titlebar, pane/Right Panel top tab strip, and secondary surface action bar
+// (side-chat, browser, files, diff) so it never covers top-right controls.
+func metalHUDTopOffset(titleBarH, paneHeaderH float32, hasTopTabBar bool) float32 {
+	const (
+		topSpacer  = float32(10) // tiled Right Panel top drag inset (layout.go)
+		subBarH    = float32(36) // tallest Right Panel secondary action bar
+		breathingY = float32(10)
+	)
+	base := max(titleBarH, topSpacer+paneHeaderH)
+	if hasTopTabBar {
+		base += 44
+	}
+	return base + subBarH + breathingY
+}
+
 func (a *app) syncMetalHUDWindows() {
 	if !platformDesktop {
 		return

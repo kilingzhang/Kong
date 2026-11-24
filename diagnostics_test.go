@@ -2,11 +2,13 @@ package main
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"errors"
 	"image/png"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,9 +18,156 @@ import (
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/resourcediag"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
+
+func TestDiagnosticResourceLogUsageAndClearRespectAllowlist(t *testing.T) {
+	stateDir := t.TempDir()
+	a := newApp()
+	a.server.cfg.StateDir = stateDir
+	a.prefs.Developer.Enabled = false
+	resourceDir := filepath.Join(stateDir, "resource-diagnostics")
+	if err := os.Mkdir(resourceDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const record = "{}\n"
+	names := []string{"server.jsonl", "server.previous.jsonl", "ui.jsonl", "ui.previous.jsonl", "unrelated.jsonl"}
+	knownCount := len(names) - 1
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(resourceDir, name), []byte(record), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expired := time.Now().Add(-8 * 24 * time.Hour)
+	if err := os.Chtimes(filepath.Join(resourceDir, "ui.previous.jsonl"), expired, expired); err != nil {
+		t.Fatal(err)
+	}
+	if bytes, count := diagnosticsUsage(stateDir); bytes != int64(knownCount*len(record)) || count != knownCount {
+		t.Fatalf("expected usage for all four known files, got %d bytes in %d files", bytes, count)
+	}
+	if files := resourcediag.Files(stateDir); len(files) != knownCount-1 {
+		t.Fatalf("export included an expired or unrelated resource log: %v", files)
+	}
+	if removed := a.clearDiagnosticLogs(); removed != knownCount {
+		t.Fatalf("clear removed %d files, want %d", removed, knownCount)
+	}
+	if bytes, count := diagnosticsUsage(stateDir); bytes != 0 || count != 0 {
+		t.Fatalf("expected cleared resource usage, got %d bytes in %d files", bytes, count)
+	}
+	if data, err := os.ReadFile(filepath.Join(resourceDir, "unrelated.jsonl")); err != nil || string(data) != record {
+		t.Fatalf("clear modified an unrelated log: %q, %v", data, err)
+	}
+
+	linkedStateDir := t.TempDir()
+	a.server.cfg.StateDir = linkedStateDir
+	if err := os.WriteFile(filepath.Join(resourceDir, "ui.jsonl"), []byte(record), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(resourceDir, filepath.Join(linkedStateDir, "resource-diagnostics")); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			t.Skipf("creating a directory symlink is unavailable: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if bytes, count := diagnosticsUsage(linkedStateDir); bytes != 0 || count != 0 {
+		t.Fatalf("usage traversed a linked directory: %d bytes in %d files", bytes, count)
+	}
+	if removed := a.clearDiagnosticLogs(); removed != 0 {
+		t.Fatalf("clear traversed a linked directory and removed %d files", removed)
+	}
+	if data, err := os.ReadFile(filepath.Join(resourceDir, "ui.jsonl")); err != nil || string(data) != record {
+		t.Fatalf("clear modified a file through a linked directory: %q, %v", data, err)
+	}
+}
+
+func TestDiagnosticBundleRecoversStalledUIAfterKill(t *testing.T) {
+	const helperEnv = "KONG_TEST_UI_DISPATCH_HELPER"
+	if os.Getenv(helperEnv) == "1" {
+		a := newApp()
+		a.runtimeReady = true
+		a.uiDispatch.evidence.stateDir = os.Getenv("KONG_STATE_DIR")
+		stalled := make(chan struct{})
+		a.uiDispatch.runOnMain = func(func()) { <-stalled }
+		defer close(stalled)
+		a.postHubUIUpdate(func() { t.Error("blocked update unexpectedly executed") })
+		<-time.After(15 * time.Second)
+		t.Fatal("parent did not terminate the stalled helper")
+	}
+
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "state")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestDiagnosticBundleRecoversStalledUIAfterKill$")
+	cmd.Dir = root
+	cmd.Env = []string{
+		"CI=true", "HOME=" + root, "USERPROFILE=" + root, "XDG_CONFIG_HOME=" + root,
+		"KONG_STATE_DIR=" + stateDir, "KONG_PREFERENCES_PATH=" + filepath.Join(stateDir, "preferences.json"),
+		helperEnv + "=1",
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	resourceDir := filepath.Join(stateDir, "resource-diagnostics")
+	pending := waitForUIDispatchRecord(t, filepath.Join(resourceDir, "ui.jsonl"), "pending", 5*time.Second)
+	if pending.PID != cmd.Process.Pid || pending.Kind != "ui_dispatch" || pending.PendingUpdates != 1 ||
+		pending.PendingWaitMS < uiDispatchSlowWait.Milliseconds() || pending.MaxWaitMS != 0 {
+		t.Fatalf("unexpected stalled helper record: %+v", pending)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	var exitErr *exec.ExitError
+	if err := cmd.Wait(); !errors.As(err, &exitErr) {
+		t.Fatalf("expected a terminated helper process, got %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(resourceDir, "other.log"), []byte("unrelated log\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(root, "bundle.zip")
+	a := newApp()
+	a.diag.hostProbed = true
+	a.diag.osVersion = "test"
+	if err := a.writeDiagnosticBundleZip(dst, diagnosticAppSnapshot{CapturedAt: time.Now(), StateDir: stateDir}); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	var resourceFiles []string
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "resource-diagnostics/") {
+			resourceFiles = append(resourceFiles, f.Name)
+		}
+	}
+	if len(resourceFiles) != 1 || resourceFiles[0] != "resource-diagnostics/ui.jsonl" {
+		t.Fatalf("unexpected resource files: %v", resourceFiles)
+	}
+	entry, err := zr.Open(resourceFiles[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer entry.Close()
+	var record uiDispatchRecord
+	if err := json.NewDecoder(entry).Decode(&record); err != nil || record != pending {
+		t.Fatalf("unexpected diagnostic record: %+v, %v", record, err)
+	}
+}
 
 func TestControlRPCDiagnosticOmitsRawError(t *testing.T) {
 	logFile, err := os.Create(filepath.Join(t.TempDir(), "client.log"))
@@ -643,7 +792,7 @@ func TestDiagnosticsAndSessionCopyRenderArtifacts(t *testing.T) {
 	// Session context menu snapshot with Copy Session ID in zh-Hans.
 	a.agent.index.Projects = []agentsvc.Project{{ID: "p1", Name: "Kong", RootPath: "/Users/example/Kong"}}
 	a.agent.index.Sessions = []agentsvc.Session{{
-		ID: "sess-demo-1",
+		ID:        "sess-demo-1",
 		ProjectID: "p1",
 		ProviderThreads: []agentsvc.ProviderThreadBinding{{
 			Ref:                "pt-1",
@@ -999,5 +1148,41 @@ func TestDiagnosticLoggingDefaultsOn(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stateDir, "diagnostics", "client.log")); err != nil {
 		t.Fatalf("expected client.log to start on launch: %v", err)
+	}
+}
+
+func TestPrepareGoCrashOutputRotatesPreviousTrace(t *testing.T) {
+	stateDir := t.TempDir()
+	f1, path1, err := prepareGoCrashOutputFile(stateDir)
+	if err != nil {
+		t.Fatalf("first prepareGoCrashOutputFile: %v", err)
+	}
+	if _, err := f1.WriteString("panic: simulated trace\n"); err != nil {
+		_ = f1.Close()
+		t.Fatalf("write simulated crash: %v", err)
+	}
+	_ = f1.Close()
+
+	f2, path2, err := prepareGoCrashOutputFile(stateDir)
+	if err != nil {
+		t.Fatalf("second prepareGoCrashOutputFile: %v", err)
+	}
+	_ = f2.Close()
+	if path1 != path2 {
+		t.Fatalf("crash output path changed: %q vs %q", path1, path2)
+	}
+	rotated, err := os.ReadFile(path1 + ".1")
+	if err != nil {
+		t.Fatalf("expected rotated go-crash.log.1: %v", err)
+	}
+	if string(rotated) != "panic: simulated trace\n" {
+		t.Fatalf("unexpected rotated content: %q", string(rotated))
+	}
+	fresh, err := os.ReadFile(path2)
+	if err != nil {
+		t.Fatalf("read fresh go-crash.log: %v", err)
+	}
+	if len(fresh) != 0 {
+		t.Fatalf("expected fresh go-crash.log to be empty, got %d bytes", len(fresh))
 	}
 }

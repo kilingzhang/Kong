@@ -524,12 +524,42 @@ func TestAgentContextPopoverModelFilterAndCost(t *testing.T) {
 		"89.8%",
 		txEn.AgentContextCallsFmt("504"),
 		txEn.AgentContextModelTotal(),
+		txEn.AgentContextInput(),
+		txEn.AgentContextCached(),
+		txEn.AgentContextOutput(),
+		"81.4M",
+		"73M",
+		"124K",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected English filtered text %q, texts=%v", want, tt.Texts())
 		}
 	}
 	saveSchedulingRenderSnapshot(t, tt, "ctx-popover-06-light-astra-en")
+
+	// --- DARK MODE (English, Antigravity: no Compact button, no auto-managed copy) ---
+	a.prefs.Interface.Scheme = 2
+	tt.SetDark(true)
+	a.prefs.Interface.Language = "en"
+	for i := range a.agent.index.Sessions {
+		if a.agent.index.Sessions[i].ID == sess.ID {
+			a.agent.index.Sessions[i].UserSelection = agentsvc.ExecutionProfile{
+				Driver:             agentsvc.DriverACP,
+				ProviderInstanceID: "acp:antigravity",
+			}
+		}
+	}
+	a.applyAgentIndex(a.agent.index)
+	astraRect, ok = tt.Find("gpt-6.2-astra")
+	if !ok {
+		t.Fatalf("expected gpt-6.2-astra chip to toggle back to All")
+	}
+	tt.ClickAt(astraRect.X+astraRect.W/2, astraRect.Y+astraRect.H/2)
+	tt.Frame()
+	if tt.HasText(txEn.AgentCompactAction()) || tt.HasText("Context is managed automatically") {
+		t.Fatalf("expected Antigravity footer to omit compact action and auto-managed notice, texts=%v", tt.Texts())
+	}
+	saveSchedulingRenderSnapshot(t, tt, "ctx-popover-07-dark-all-en-agy")
 }
 
 func TestWireInspectorStrategyComparisonSnapshots(t *testing.T) {

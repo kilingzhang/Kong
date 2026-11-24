@@ -924,13 +924,13 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 	requireButtonByAccessOrText(t, tt, tx.AgentAudioPlay())
 	requireButtonByAccessOrText(t, tt, tx.AgentPastedAudioLabel())
 
-	// During active turn, attach audio without text -> click Send (queue) -> click Steer in queue deck -> assert turn/steer carries localAudio cleanly.
+	// During active turn, attach audio without text -> click Queue -> click Steer in queue deck -> assert turn/steer carries localAudio cleanly.
 	a.agentAttachFiles(blkID, steerWAV)
 	tt.Frame()
 	if len(pv.media) != 1 || pv.media[0].Kind != agentsvc.MediaKindLocalAudio {
 		t.Fatalf("expected steer audio attached, got %+v", pv.media)
 	}
-	click(t, tt, tx.AgentSend())
+	click(t, tt, tx.AgentQueueButton())
 	pumpWithAdvance(h, a, tt, 100*time.Millisecond)
 	click(t, tt, tx.AgentSteerButton())
 	deadline := time.Now().Add(3 * time.Second)
@@ -971,7 +971,7 @@ func TestAgentM2MultimodalPasteDropMediaOnlySendAndSteer(t *testing.T) {
 // ============================================================================
 
 func TestAgentM2MultimodalModalityMismatchAndPickerBadges(t *testing.T) {
-	_, a, tt, _, _, blkID := newM2AppHarness(t, nil)
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
 	defer a.agentStopAllAudioAndRecording()
 	a.motion = int(motionOff)
 	tx := a.msg()
@@ -1011,8 +1011,14 @@ func TestAgentM2MultimodalModalityMismatchAndPickerBadges(t *testing.T) {
 	// Click modality-switch-* -> selects omni-pro & clears mismatch warning.
 	click(t, tt, tx.AgentModalitySwitchModel())
 	tt.Frame()
-	if pv.modelOverride != "omni-pro" {
-		t.Fatalf("expected selected model updated to omni-pro, got %q", pv.modelOverride)
+	effModel := pv.modelOverride
+	if effModel == "" {
+		if curSess, ok := a.agentFindSession(sess.ID); ok {
+			effModel = curSess.UserSelection.Model
+		}
+	}
+	if effModel != "omni-pro" {
+		t.Fatalf("expected selected model updated to omni-pro, got pv=%q eff=%q", pv.modelOverride, effModel)
 	}
 	if tt.HasText(wantAudWarn) || tt.HasText(wantImgWarn) || tt.HasText(tx.AgentModalitySwitchModel()) {
 		t.Fatalf("expected modality-warn-* cleared after switching to omni-pro, texts=%v", tt.Texts())

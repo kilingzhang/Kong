@@ -42,8 +42,13 @@ func loadSQLitePreview(ctx context.Context, path string) *sqlitePreviewData {
 		data.Err = err.Error()
 		return data
 	}
+	sqliteBin := "/usr/bin/sqlite3"
+	if p, lookErr := exec.LookPath("sqlite3"); lookErr == nil && p != "" {
+		sqliteBin = p
+	}
 	run := func(script string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "/usr/bin/sqlite3", "-readonly", "-bail", path)
+		cmd := exec.CommandContext(ctx, sqliteBin, "-readonly", "-bail", path)
+		hideCmdWindow(cmd)
 		cmd.Stdin = strings.NewReader(".mode json\n" + script + "\n")
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -167,7 +172,7 @@ func sqlitePreviewDisplay(s string) string {
 
 func (a *app) renderSQLitePreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID, path string, data *sqlitePreviewData, state *sqliteUIState) {
 	if data != nil && data.Err != "" {
-		ui.Column(c.Key("sqlite-error-"+blockID)).FillWidth().Padding(12).Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.3)).Children(func() { ui.Text(c, displayHomeText(data.Err)).TextColor(p.Danger).FontSize(12) })
+		ui.Column(c.Key("sqlite-error-"+blockID)).FillWidth().Padding(12).Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.3)).Children(func() { ui.Text(c, displayHomeText(data.Err)).TextColor(p.Danger).FontSize(12).Selectable() })
 		return
 	}
 	if data == nil || len(data.Tables) == 0 {
@@ -206,7 +211,7 @@ func (a *app) renderSQLitePreviewView(c *ui.Context, t *ui.Theme, p uiPalette, t
 				Background(p.SurfaceSubtle).Padding(8).FillWidth().MinWidth(0)
 			ui.Text(c, tx.FilePreviewSQLiteRows(table.RowCount)).FontSize(11).TextColor(p.Muted)
 			if table.Err != "" {
-				ui.Text(c, displayHomeText(table.Err)).TextColor(p.Danger).Background(p.Danger.Alpha(0.08)).Padding(8)
+				ui.Text(c, displayHomeText(table.Err)).TextColor(p.Danger).Background(p.Danger.Alpha(0.08)).Padding(8).Selectable()
 			}
 		})
 		if table.Err != "" {

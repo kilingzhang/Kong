@@ -105,7 +105,7 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 		t.Fatalf("expected unavailable model block reason, got %q", reason)
 	}
 
-	// 5. Context ring popover hides manual Compact button for Antigravity and renders auto-managed notice.
+	// 5. Context ring popover hides manual Compact button and omits auto-managed filler text for Antigravity.
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydrated = true
 	winSize := int64(200000)
@@ -119,11 +119,13 @@ func TestAntigravityUIAlignmentSlashCompactEffortModalityAndSendBlock(t *testing
 	pv.contextPopoverOpen = true
 	sv.contentSeq++
 	tt.Frame()
-	if !slices.Contains(tt.Texts(), tx.AgentContextAutoManaged()) {
-		t.Fatalf("expected Antigravity context popover to show auto-managed context text, texts=%v", tt.Texts())
-	}
 	if slices.Contains(tt.Texts(), tx.AgentCompactAction()) {
 		t.Fatalf("expected manual Compact button to be hidden for Antigravity, texts=%v", tt.Texts())
+	}
+	for _, forbidden := range []string{"Context is managed automatically", "上下文由引擎自动管理"} {
+		if slices.Contains(tt.Texts(), forbidden) {
+			t.Fatalf("expected Antigravity context popover to omit %q, texts=%v", forbidden, tt.Texts())
+		}
 	}
 	pv.contextPopoverOpen = false
 

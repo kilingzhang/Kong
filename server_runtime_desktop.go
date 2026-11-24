@@ -16,6 +16,7 @@ import (
 
 func (a *app) startServerRuntime() {
 	a.ensureLocalServerConfig()
+	a.syncUIDispatchEvidence()
 	a.connectServerAsync()
 	a.superviseLocalServer()
 }

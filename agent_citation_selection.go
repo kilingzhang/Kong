@@ -140,34 +140,75 @@ func (a *app) renderCitationToolbar(
 		return
 	}
 	rect := rects[len(rects)-1]
+	selMinX, selMaxX := rects[0].X, rects[0].X+rects[0].W
+	selTop, selBottom := rects[0].Y, rects[0].Y+rects[0].H
+	for _, r := range rects[1:] {
+		if r.X < selMinX {
+			selMinX = r.X
+		}
+		if r.X+r.W > selMaxX {
+			selMaxX = r.X + r.W
+		}
+		if r.Y < selTop {
+			selTop = r.Y
+		}
+		if r.Y+r.H > selBottom {
+			selBottom = r.Y + r.H
+		}
+	}
 	label := tx.AgentCiteSelection()
 	if sel.tooLong {
 		label = tx.AgentCitationTooLong()
 	}
 	const inset, gap, fontSize = 8, 5, 11.5
+	touchUI := a.useTouchUI(c) || !a.isDesktopPlatform()
+	vertGap := float32(gap)
 	height := float32(24)
-	labelWidth, _ := c.MeasureText(0, ui.Span{Text: label, Size: fontSize, Weight: 500})
-	width := labelWidth + 2*inset + uiIconSize + gap
-	x := max(inset, min(rect.X+rect.W-hostBounds.X, hostBounds.W-width-inset))
-	y := rect.Y + rect.H + gap - hostBounds.Y
-	if y+height+inset > hostBounds.H {
-		y = rect.Y - height - gap - hostBounds.Y
+	padX := float32(inset)
+	radius := float32(8)
+	textSize := float32(fontSize)
+	if touchUI {
+		// Leave clearance below the 10pt iOS selection handle knob so the
+		// floating Cite pill never covers the draggable end handle, and match
+		// Kong's 36pt floating pill proportions instead of a boxy right-edge card.
+		vertGap = 18
+		height = mobileFloatingPillH
+		padX = 12
+		radius = height / 2
+		textSize = 13
 	}
-	if a.useTouchUI(c) || !a.isDesktopPlatform() {
-		height = 44
-		x = max(inset, hostBounds.W-width-inset)
-		// Place above composer clearance so cite-selection never covers composer-send.
+	labelWidth, _ := c.MeasureText(0, ui.Span{Text: label, Size: textSize, Weight: 500})
+	width := labelWidth + 2*padX + uiIconSize + gap
+	x := max(inset, min(rect.X+rect.W-hostBounds.X, hostBounds.W-width-inset))
+	y := rect.Y + rect.H + vertGap - hostBounds.Y
+	if y+height+inset > hostBounds.H {
+		y = rect.Y - height - vertGap - hostBounds.Y
+	}
+	if touchUI {
+		// Anchor horizontally to the center of the selected text span rather
+		// than slamming against the far-right screen edge.
+		selCenterX := (selMinX+selMaxX)/2 - hostBounds.X
+		x = max(inset, min(selCenterX-width/2, hostBounds.W-width-inset))
+		// Place cleanly below the selection handle, keeping above composer/IME.
 		bottomReserve := float32(inset)
 		if !a.viewport.DockedComposer && pv.composerH > 0 {
 			bottomReserve = max(float32(inset), pv.composerH+12)
 		}
+		y = selBottom + vertGap - hostBounds.Y
 		if y+height+bottomReserve > hostBounds.H {
-			y = max(inset, hostBounds.H-height-bottomReserve)
+			// If no room below selection, prefer above the native iOS Copy/Select All
+			// bar (~48pt tall) when space permits; otherwise dock above composer.
+			aboveNativeBar := selTop - height - 56 - hostBounds.Y
+			if aboveNativeBar >= inset {
+				y = aboveNativeBar
+			} else {
+				y = max(inset, hostBounds.H-height-bottomReserve)
+			}
 		}
 	}
 	y = max(inset, min(y, max(inset, hostBounds.H-height-inset)))
 	btn := ui.ButtonBase(c.Key("cite-selection-"+blk.ID)).
-		Height(height).Padding(0, inset).Radius(8).Gap(gap).
+		Height(height).Padding(0, padX).Radius(radius).Gap(gap).
 		Absolute().Left(x).Top(y).ZIndex(30).
 		Label(label).Tooltip(label).Disabled(sel.tooLong)
 	background := p.SurfaceRaised
@@ -183,7 +224,7 @@ func (a *app) renderCitationToolbar(
 	}
 	btn.Children(func() {
 		quoteIcon.standardView(c, ink)
-		ui.Text(c, label).FontSize(fontSize).FontWeight(500).TextColor(ink).SingleLine()
+		ui.Text(c, label).FontSize(textSize).FontWeight(500).TextColor(ink).SingleLine()
 	})
 	if !sel.tooLong {
 		btn.OnClick(func() {

@@ -226,7 +226,9 @@ func (a *app) removeOffendingHostKeyAsync(entry *sshPromptEntry) {
 		if khFile != "" {
 			args = append([]string{"-f", khFile}, args...)
 		}
-		out, err := exec.CommandContext(ctx, "ssh-keygen", args...).CombinedOutput()
+		cmd := exec.CommandContext(ctx, "ssh-keygen", args...)
+		hideCmdWindow(cmd)
+		out, err := cmd.CombinedOutput()
 		done := func() {
 			a.sshPrompts.mu.Lock()
 			entry.removingHostKey = false
@@ -339,7 +341,7 @@ func (a *app) sshPromptOverlay(c *ui.Context, p uiPalette) {
 							ui.Text(c, tx.SshPromptHostKeyChangedTitle()).FontSize(14.5).FontWeight(600).TextColor(p.Danger)
 						})
 						ui.Text(c, tx.SshPromptHostKeyChangedDesc(firstNonEmptyString(hostHeader, entry.sshTargetHint))).FontSize(12.5).TextColor(p.Text)
-						ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(p.Danger.Alpha(.08)).Border(1, p.Danger.Alpha(.25)).Gap(4).Children(func() {
+						ui.Column(c).FillWidth().Padding(10, 12).Radius(8).Background(p.Danger.Alpha(.08)).Border(1, p.Danger.Alpha(.25)).Gap(4).Selectable().Children(func() {
 							if entry.prompt.KnownHostsLine != "" {
 								ui.Text(c, tx.SshPromptOffendingKey(displayHomeText(entry.prompt.KnownHostsLine))).FontSize(11.5).Font(a.monoFontFamily()).TextColor(p.Text)
 							}
@@ -450,10 +452,14 @@ func (a *app) renderGlobalRemoteModals(c *ui.Context, p uiPalette, inSettingsWin
 	// Settings is also open on the Devices page.
 	rd := a.remoteDesktopState()
 	hasDedicatedWin := a.desktopWin != nil && !a.desktopWin.IsDestroyed()
+	isEmbedded := rd.embeddedRPBlockID != ""
+	if !inSettingsWindow && rd.open && isEmbedded {
+		a.syncRemoteDesktopNativeInteraction()
+	}
 	renderDesktopHere := !bothOpen || (rd.openInSettings == inSettingsWindow)
 	if renderDesktopHere {
 		a.remoteDesktopHostPickerDialog(c, p)
-		if !hasDedicatedWin {
+		if !hasDedicatedWin && !isEmbedded {
 			a.remoteDesktopDialog(c, p)
 		}
 	}

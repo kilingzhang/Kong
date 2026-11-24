@@ -86,6 +86,9 @@ func (a *app) ensureLocalAgentSvc() localAgentService {
 		a.recordDiag("agent", "local_scheduling_init_failed", diagnosticErrorFields(schedErr))
 	}
 	svc.SetPromptSuggestionsEnabled(a.prefs.Developer.PromptSuggestions)
+	svc.ConfigureArchivePolicy(context.Background(), agentsvc.ArchivePolicyConfig{
+		SettledAfter: a.prefs.Archive.AutoArchiveSettledAfter,
+	})
 	a.agent.localSvc = svc
 	return svc
 }
@@ -102,5 +105,6 @@ func (a *app) setTestAgentService(svc *agentsvc.Service) {
 		a.applyAntigravityBinaryState(svc.AntigravityBinaryStatus(context.Background()))
 		a.applyExternalCLIRuntimesMap(svc.ExternalCLIRuntimesStatus(context.Background()))
 		a.applyKongCLIState(svc.KongCLIStatus(context.Background()))
+		a.applyAgentArchivePolicy(svc.ArchivePolicy())
 	}
 }

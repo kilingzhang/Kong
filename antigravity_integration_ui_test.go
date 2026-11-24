@@ -70,9 +70,9 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 				InputModalities:        []string{"text", "image"},
 			},
 			{
-				ID:              "claude-opus-5-5",
-				Model:           "claude-opus-5-5",
-				DisplayName:     "Claude Opus 5.5",
+				ID:              "agy-opus-5-5",
+				Model:           "agy-opus-5-5",
+				DisplayName:     "Agy Opus 5.5",
 				InputModalities: []string{"text", "image"},
 			},
 		},
@@ -143,13 +143,13 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	}
 	tt.ClickAt(agyRail.Bounds.X+agyRail.Bounds.W/2, agyRail.Bounds.Y+agyRail.Bounds.H/2)
 	tt.Frame()
-	if !tt.HasText("Gemini 4 Carbon") || !tt.HasText("Claude Opus 5.5") {
+	if !tt.HasText("Gemini 4 Carbon") || !tt.HasText("Agy Opus 5.5") {
 		t.Fatalf("expected Antigravity models on right pane, texts=%v", tt.Texts())
 	}
 	maybeWriteRenderSnapshot(t, "agy-picker-stage2-agents-dark.png", tt)
 
-	// Star Gemini 4 Carbon and Claude Opus 5.5 under Antigravity.
-	for _, modelTitle := range []string{"Gemini 4 Carbon", "Claude Opus 5.5"} {
+	// Star Gemini 4 Carbon and Agy Opus 5.5 under Antigravity.
+	for _, modelTitle := range []string{"Gemini 4 Carbon", "Agy Opus 5.5"} {
 		mOpt, hasOpt := tt.AccessByRole(ui.RoleOption, modelTitle)
 		if !hasOpt {
 			t.Fatalf("missing %s option, texts=%v", modelTitle, tt.Texts())
@@ -169,7 +169,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	}
 	tt.ClickAt(favRail.Bounds.X+favRail.Bounds.W/2, favRail.Bounds.Y+favRail.Bounds.H/2)
 	tt.Frame()
-	for _, wantFav := range []string{"GPT-5.4", "Gemini 4 Carbon", "Claude Opus 5.5"} {
+	for _, wantFav := range []string{"GPT-5.4", "Gemini 4 Carbon", "Agy Opus 5.5"} {
 		if !tt.HasText(wantFav) {
 			t.Fatalf("expected cross-agent favorite %q in Favorites view, texts=%v", wantFav, tt.Texts())
 		}
@@ -228,7 +228,7 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 		t.Fatalf("expected 1-click favorite back to codex + gpt-5.4, got %+v", mem)
 	}
 
-	// 7. Cross-agent search: drill in, type "opus" -> finds Antigravity's Claude Opus 5.5 and switches in 1 click!
+	// 7. Cross-agent search: drill in, type "opus" -> finds Antigravity's Agy Opus 5.5 and switches in 1 click!
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
 	pv := a.agent.ensurePaneView(blk.ID)
@@ -236,14 +236,14 @@ func TestAntigravityComposerEngineSwitchAndBanners(t *testing.T) {
 	pv.modelPickerScope = agentsvc.EngineCodex
 	pv.modelPickerQuery = "opus"
 	tt.Frame()
-	opusOpt, ok := tt.AccessByRole(ui.RoleOption, "Claude Opus 5.5")
+	opusOpt, ok := tt.AccessByRole(ui.RoleOption, "Agy Opus 5.5")
 	if !ok {
-		t.Fatalf("expected cross-agent search 'opus' to find Claude Opus 5.5 from Codex scope, texts=%v", tt.Texts())
+		t.Fatalf("expected cross-agent search 'opus' to find Agy Opus 5.5 from Codex scope, texts=%v", tt.Texts())
 	}
 	tt.ClickAt(opusOpt.Bounds.X+opusOpt.Bounds.W/2, opusOpt.Bounds.Y+opusOpt.Bounds.H/2)
 	tt.Frame()
 	if !tt.HasText(a.msg().ComposerPickerEffortAuto()) {
-		t.Fatalf("expected auto effort caption on Claude Opus 5.5 Stage 1 card, texts=%v", tt.Texts())
+		t.Fatalf("expected auto effort caption on Agy Opus 5.5 Stage 1 card, texts=%v", tt.Texts())
 	}
 
 	// Close popover and verify setup banners for Antigravity states.
@@ -594,40 +594,55 @@ func TestAntigravityLiveSessionTimelineAndAskCard(t *testing.T) {
 		t.Fatalf("session view item kinds = %v, want %v", renderedKinds, wantRenderKinds)
 	}
 
-	// Verify in-place engine switching is disabled on a session with turns, while switching via
-	// a new draft in the same project is enabled (leaving the existing session intact in Recents).
+	// Verify in-place cross-agent switching is enabled on a normal session with turns
+	// (matching T3 Code: selecting another agent stages the switch on the same session
+	// until the next turn is sent, rather than opening a brand-new draft session).
 	wl := a.ensureLayout()
 	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
-	if a.canSwitchPaneEngine(blk) {
-		t.Fatal("expected canSwitchPaneEngine=false on session with turns")
-	}
-	if !a.canSwitchEngineViaNewDraft(blk) {
-		t.Fatal("expected canSwitchEngineViaNewDraft=true on normal session with turns")
+	if !a.canSwitchPaneEngine(blk) {
+		t.Fatal("expected canSwitchPaneEngine=true on normal session with turns")
 	}
 
 	// Open Stage 2 Model Picker on the active Antigravity session -> Codex tab must be clickable
-	// (NOT disabled/greyed out), display the new-chat hint, and selecting a Codex model starts
-	// a fresh Codex draft in the same project without deleting the existing Antigravity session.
+	// without any "starts a new chat" warning, and selecting a Codex model keeps blk.SessionID
+	// intact while staging pv.engineOverride=codex and clearing Antigravity's model slug.
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.modelPickerOpen = true
 	pv.modelListOpen = true
 	pv.modelPickerScope = agentsvc.EngineCodex
 	tt.Frame()
-	if !tt.HasText("This chat uses Antigravity · Picking a model starts a new chat") {
-		t.Fatalf("expected new-chat hint when browsing another agent in an existing session, texts=%v", tt.Texts())
+	if tt.HasText("This chat uses Antigravity · Picking a model starts a new chat") {
+		t.Fatalf("did not expect new-chat hint when browsing another agent in an existing session, texts=%v", tt.Texts())
 	}
 	origSessID := blk.SessionID
-	a.selectComposerEngineAndModel(a.msg(), blk, pv, localServerID, agentsvc.EngineCodex, "", false)
+	a.selectComposerEngineAndModel(a.msg(), blk, pv, localServerID, agentsvc.EngineCodex, "gpt-5.4", false)
 	tt.Frame()
-	if blk.SessionID != "" || pv.targetProjectID != proj.ID || pv.engineOverride != agentsvc.EngineCodex {
-		t.Fatalf("expected cross-agent model pick on existing session to open fresh draft in same project, got sess=%q proj=%q eng=%q",
-			blk.SessionID, pv.targetProjectID, pv.engineOverride)
+	if blk.SessionID != origSessID || pv.engineOverride != agentsvc.EngineCodex || pv.modelOverride != "gpt-5.4" {
+		t.Fatalf("expected cross-agent model pick to stay on same session %q with staged override, got sess=%q eng=%q model=%q",
+			origSessID, blk.SessionID, pv.engineOverride, pv.modelOverride)
 	}
-	if _, stillExists := a.agentFindSession(origSessID); !stillExists {
-		t.Fatalf("expected original session %q to remain intact in Recents", origSessID)
+	// Backend session must remain on Antigravity until a message is actually sent.
+	if sessAfterPick, ok := a.agentFindSession(origSessID); !ok || sessAfterPick.EffectiveEngine() != agentsvc.EngineAntigravity {
+		t.Fatalf("expected backend session to remain antigravity until send, got ok=%v eng=%q", ok, sessAfterPick.EffectiveEngine())
 	}
-	// Restore original session for screenshot snapshot.
+	// Switching to a draft and back preserves staged cross-agent engineOverride.
+	a.switchChatBlockToDraft(blk, proj.ID)
 	a.switchBlockSession(blk, origSessID)
+	if pv.engineOverride != agentsvc.EngineCodex || pv.modelOverride != "gpt-5.4" {
+		t.Fatalf("expected staged cross-agent override restored when returning to session, got eng=%q model=%q",
+			pv.engineOverride, pv.modelOverride)
+	}
+	// Picking back the session's current engine clears engineOverride and persists same-engine model selection.
+	a.selectComposerEngineAndModel(a.msg(), blk, pv, localServerID, agentsvc.EngineAntigravity, "gemini-3.5-pro", true)
+	tt.Frame()
+	if pv.engineOverride != "" {
+		t.Fatalf("expected engineOverride cleared when picking current session engine, got %q", pv.engineOverride)
+	}
+	if sessPersisted, ok := a.agentFindSession(origSessID); !ok || sessPersisted.UserSelection.Model != "gemini-3.5-pro" {
+		t.Fatalf("expected same-engine model pick persisted immediately on session, got ok=%v model=%q", ok, sessPersisted.UserSelection.Model)
+	}
+	pv.modelOverride = ""
+	pv.effortOverride = ""
 	pv.modelPickerOpen = false
 	tt.Frame()
 

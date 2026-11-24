@@ -18,7 +18,10 @@ import (
 	"kong/locales"
 )
 
-const gitSummaryCacheTTL = 5 * time.Second
+const (
+	gitSummaryCacheTTL       = 5 * time.Second
+	remoteGitSummaryCacheTTL = 30 * time.Second
+)
 
 func formatGitStatCount(n int) string {
 	if n < 0 {
@@ -176,6 +179,7 @@ func (a *app) toggleWorkspaceTerminalSplit(blockID string) bool {
 	if !slices.Contains(leafBlockIDsInWindow(win), targetID) {
 		return false
 	}
+	a.enterPhoneThreadView()
 	newID := wl.splitBlockSideWithPercent(targetID, "down", blockKindTerminal, goldenSplitPct)
 	if newID == "" {
 		return false
@@ -502,8 +506,18 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 	}
 	key := gitSummaryCacheKey(sid, cleanRoot, base)
 	entry := a.agent.gitSummaryCache[key]
-	if !force && entry != nil && !entry.checkedAt.IsZero() && time.Since(entry.checkedAt) < gitSummaryCacheTTL {
-		return entry.summary, entry.loading, entry.err
+	now := time.Now()
+	if !force && entry != nil {
+		if !entry.nextCheckAt.IsZero() && now.Before(entry.nextCheckAt) {
+			return entry.summary, entry.loading, entry.err
+		}
+		ttl := gitSummaryCacheTTL
+		if remoteFS {
+			ttl = remoteGitSummaryCacheTTL
+		}
+		if entry.nextCheckAt.IsZero() && !entry.checkedAt.IsZero() && now.Sub(entry.checkedAt) < ttl {
+			return entry.summary, entry.loading, entry.err
+		}
 	}
 	if !a.runtimeReady && !remoteFS {
 		out, err := kongd.GitSummary(context.Background(), cleanRoot, base)
@@ -512,9 +526,10 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 			errMsg = err.Error()
 		}
 		a.agent.gitSummaryCache[key] = &agentGitSummaryEntry{
-			summary:   out,
-			checkedAt: time.Now(),
-			err:       errMsg,
+			summary:     out,
+			checkedAt:   now,
+			nextCheckAt: now.Add(gitSummaryCacheTTL),
+			err:         errMsg,
 		}
 		return out, false, errMsg
 	}
@@ -534,7 +549,11 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 		reqGen := entry.gen
 		srvGen := a.serverGenFor(sid)
 		run := func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			timeout := 8 * time.Second
+			if remoteFS {
+				timeout = 12 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			var out kongd.FSGitSummaryOutput
 			var err error
@@ -562,21 +581,44 @@ func (a *app) agentGitSummaryForServer(serverID, rootPath, baseRef string, force
 				if cur.gen != 0 && cur.gen != reqGen {
 					return
 				}
+				doneAt := time.Now()
 				cur.loading = false
-				cur.checkedAt = time.Now()
+				cur.checkedAt = doneAt
 				if err != nil {
 					cur.err = err.Error()
+					if remoteFS {
+						cur.failCount++
+						backoff := remoteGitSummaryCacheTTL
+						for i := 1; i < cur.failCount && backoff < 5*time.Minute; i++ {
+							backoff *= 2
+						}
+						if backoff > 5*time.Minute {
+							backoff = 5 * time.Minute
+						}
+						cur.nextCheckAt = doneAt.Add(backoff)
+					} else {
+						cur.nextCheckAt = doneAt.Add(gitSummaryCacheTTL)
+					}
 				} else {
 					cur.err = ""
+					cur.failCount = 0
 					cur.summary = out
+					ttl := gitSummaryCacheTTL
+					branchTTL := 5 * time.Second
+					if remoteFS {
+						ttl = remoteGitSummaryCacheTTL
+						branchTTL = 60 * time.Second
+					}
+					cur.nextCheckAt = doneAt.Add(ttl)
 					// Also keep the branch cache fresh whenever a summary finishes.
 					if a.agent.gitBranchCache == nil {
 						a.agent.gitBranchCache = make(map[string]*agentGitBranchEntry)
 					}
 					a.agent.gitBranchCache[qualifyServerEntityID(sid, filepath.Clean(cleanRoot))] = &agentGitBranchEntry{
-						branch:    out.Branch,
-						isRepo:    out.IsRepo,
-						checkedAt: cur.checkedAt,
+						branch:      out.Branch,
+						isRepo:      out.IsRepo,
+						checkedAt:   doneAt,
+						nextCheckAt: doneAt.Add(branchTTL),
 					}
 				}
 				a.invalidateAllWindows()
@@ -761,77 +803,105 @@ func (a *app) fetchGitDiffForServer(serverID string, in kongd.FSGitDiffInput, do
 }
 
 func (a *app) attachAgentHeaderContextMenu(
-	hdr ui.Element, tx locales.Messages,
+	c *ui.Context, p uiPalette, hdr ui.Element, tx locales.Messages,
 	wl *workspaceLayout, win *WorkspaceWindow, layer *WindowLayer, blk *UIBlock,
 	isTiled, isSingleInLayer bool,
 ) {
 	if wl == nil || win == nil || layer == nil || blk == nil {
 		return
 	}
-	hdr.ContextMenu(func(menu *ui.Menu) {
-		peerSplitPct := float32(50)
-		if a.prefs.Interface.GoldenSplits {
-			peerSplitPct = goldenSplitPct
-		}
-		if menu.Item(tx.LayoutSplitH()).Chosen() {
-			wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindAgentChat, peerSplitPct)
-			if a.prefs.Interface.AutoBalance && !a.prefs.Interface.GoldenSplits {
-				balanceSplitTree(layer.Layout)
-			}
-			a.recordWorkspaceNav()
-		}
-		if menu.Item(tx.LayoutSplitV()).Chosen() {
-			wl.splitBlockWithPercent(blk.ID, "vertical", blockKindAgentChat, peerSplitPct)
-			if a.prefs.Interface.AutoBalance && !a.prefs.Interface.GoldenSplits {
-				balanceSplitTree(layer.Layout)
-			}
-			a.recordWorkspaceNav()
-		}
-		if menu.Item(tx.LayoutSplitTerminal()).Chosen() {
-			newID := wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindTerminal, goldenSplitPct)
-			if newID != "" {
-				a.initTerminalBlockDefaults(wl.Blocks[newID], blk)
-				v := a.ensureTerminalViewStruct(newID)
-				v.pendingFocus = true
-			}
-			a.recordWorkspaceNav()
-		}
-		if menu.Item(tx.LayoutSplitExplorer()).Chosen() {
-			a.openExplorerInWorkspace(blk.ID, "")
-		}
-		if blk.SessionID != "" {
-			if a.agentSideChatDisabledReason(tx, blk) == "" {
-				if menu.Item(tx.AgentSideChatNew()).Chosen() {
-					a.agentStartSideChat(blk.ID, "")
+	peerSplitPct := float32(50)
+	if a.prefs.Interface.GoldenSplits {
+		peerSplitPct = goldenSplitPct
+	}
+	items := []phoneActionSheetItem{
+		{
+			label: tx.LayoutSplitH(),
+			run: func() {
+				wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindAgentChat, peerSplitPct)
+				if a.prefs.Interface.AutoBalance && !a.prefs.Interface.GoldenSplits {
+					balanceSplitTree(layer.Layout)
 				}
-			}
-			if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.swarmBoard != nil {
-				if menu.Item(tx.SwarmBoardOpenTooltip()).Chosen() {
-					a.ensureSwarmBoardSplitOpen(blk.ID, blk.SessionID)
+				a.recordWorkspaceNav()
+			},
+		},
+		{
+			label: tx.LayoutSplitV(),
+			run: func() {
+				wl.splitBlockWithPercent(blk.ID, "vertical", blockKindAgentChat, peerSplitPct)
+				if a.prefs.Interface.AutoBalance && !a.prefs.Interface.GoldenSplits {
+					balanceSplitTree(layer.Layout)
 				}
-			}
+				a.recordWorkspaceNav()
+			},
+		},
+		{
+			label: tx.LayoutSplitTerminal(),
+			run: func() {
+				newID := wl.splitBlockWithPercent(blk.ID, "horizontal", blockKindTerminal, goldenSplitPct)
+				if newID != "" {
+					a.initTerminalBlockDefaults(wl.Blocks[newID], blk)
+					v := a.ensureTerminalViewStruct(newID)
+					v.pendingFocus = true
+				}
+				a.recordWorkspaceNav()
+			},
+		},
+		{
+			label: tx.LayoutSplitExplorer(),
+			run:   func() { a.openExplorerInWorkspace(blk.ID, "") },
+		},
+	}
+	if blk.SessionID != "" {
+		if a.agentSideChatDisabledReason(tx, blk) == "" {
+			items = append(items, phoneActionSheetItem{
+				label: tx.AgentSideChatNew(),
+				run:   func() { a.agentStartSideChat(blk.ID, "") },
+			})
 		}
-		if isTiled && menu.Item(tx.LayoutAddFloat()).Chosen() {
-			a.floatBlockToNewLayer(wl, blk)
+		if sv := a.agent.sessions[blk.SessionID]; sv != nil && sv.swarmBoard != nil {
+			items = append(items, phoneActionSheetItem{
+				label: tx.SwarmBoardOpenTooltip(),
+				run:   func() { a.ensureSwarmBoardSplitOpen(blk.ID, blk.SessionID) },
+			})
 		}
-		if !isSingleInLayer && menu.Item(tx.LayoutSwapNext()).Chosen() {
-			wl.swapWithNext(blk.ID)
-		}
-		zoomLabel := tx.LayoutZoom()
-		if win.ZoomedBlockID == blk.ID {
-			zoomLabel = tx.LayoutUnzoom()
-		}
-		if (!isSingleInLayer || win.ZoomedBlockID == blk.ID) && menu.Item(zoomLabel).Chosen() {
-			wl.toggleZoom(blk.ID)
-		}
-		if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
-			if menu.Item(tx.LayoutClosePane()).Chosen() {
+	}
+	if isTiled {
+		items = append(items, phoneActionSheetItem{
+			label: tx.LayoutAddFloat(),
+			run:   func() { a.floatBlockToNewLayer(wl, blk) },
+		})
+	}
+	if !isSingleInLayer {
+		items = append(items, phoneActionSheetItem{
+			label: tx.LayoutSwapNext(),
+			run:   func() { wl.swapWithNext(blk.ID) },
+		})
+	}
+	zoomLabel := tx.LayoutZoom()
+	if win.ZoomedBlockID == blk.ID {
+		zoomLabel = tx.LayoutUnzoom()
+	}
+	if !isSingleInLayer || win.ZoomedBlockID == blk.ID {
+		items = append(items, phoneActionSheetItem{
+			label: zoomLabel,
+			run:   func() { wl.toggleZoom(blk.ID) },
+		})
+	}
+	if !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1) {
+		closeIc := closeIcon
+		items = append(items, phoneActionSheetItem{
+			label:       tx.LayoutClosePane(),
+			icon:        &closeIc,
+			destructive: true,
+			run: func() {
 				wl.closeBlock(blk.ID)
 				a.syncAgentAttachments()
 				a.recordWorkspaceNav()
-			}
-		}
-	})
+			},
+		})
+	}
+	a.attachAdaptiveContextMenu(c, p, hdr, "hdr-actions-"+blk.ID, tx.LayoutPaneActions(), items)
 }
 
 func (a *app) toastGitActionSuccess(out kongd.FSGitActionOutput, tx locales.Messages) {

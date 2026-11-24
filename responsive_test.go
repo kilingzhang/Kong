@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -89,10 +88,18 @@ func TestCompactSidebarOverlay(t *testing.T) {
 	if err := tt.Click(tx.LayoutPaneActions()); err != nil {
 		t.Fatal(err)
 	}
-	if menu := tt.Menu(); !slices.Contains(menu, tx.LayoutSplitH()) {
-		t.Fatalf("compact pane menu is missing the original split action: %v", menu)
+	tt.Frame()
+	if len(tt.Menu()) > 0 {
+		t.Fatalf("phone pane overflow actions must use Kong bottom sheet instead of native popup menu, got %v", tt.Menu())
 	}
-	tt.CloseMenu()
+	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
+		t.Fatal("expected compact pane overflow bottom sheet dialog")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.LayoutSplitH()); !ok {
+		t.Fatalf("compact pane action sheet is missing the original split action; texts=%v", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.SetSize(700, 780)
@@ -118,7 +125,7 @@ func TestCoarsePointerComposerReturnsAndSubmits(t *testing.T) {
 	tt := ui.NewTesterWith(func(c *ui.Context) {
 		theme, palette, _ := a.applyTheme(c)
 		tones := a.agentChatTones(theme, palette)
-		a.renderAgentUnifiedComposer(c, theme, palette, tones, tx, blk, pv, agentsvc.Project{}, false, "", "", "", false, true,
+		a.renderAgentUnifiedComposer(c, theme, palette, tones, tx, blk, pv, agentsvc.Project{}, false, "", "", "", false, true, 0,
 			func(text string) { submissions = append(submissions, text) }, nil)
 	}, 390, 350, ui.TesterOptions{
 		Preferences: ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true},
@@ -401,18 +408,25 @@ func TestPhoneWorkspaceOptimizations(t *testing.T) {
 	if err := tt.Click(tx.LayoutPaneActions()); err != nil {
 		t.Fatal(err)
 	}
-	menu := tt.Menu()
+	tt.Frame()
+	if len(tt.Menu()) > 0 {
+		t.Fatalf("phone overflow actions must use bottom sheet instead of native popup menu, got %v", tt.Menu())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleDialog, tx.LayoutPaneActions()); !ok {
+		t.Fatal("expected phone overflow bottom sheet dialog")
+	}
 	hasCheckedPreview := false
-	for _, item := range menu {
+	for _, item := range tt.Texts() {
 		if strings.HasPrefix(item, "✓ ") && strings.Contains(item, "main.go") {
 			hasCheckedPreview = true
 			break
 		}
 	}
 	if !hasCheckedPreview {
-		t.Fatalf("expected phone overflow menu to list active preview with checkmark, got %v", menu)
+		t.Fatalf("expected phone overflow bottom sheet to list active preview with checkmark, got %v", tt.Texts())
 	}
-	tt.CloseMenu()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 
 	// Tapping Back returns to Chat at full 390pt width while keeping the split tree intact for wider screens.
 	if err := tt.Click(tx.NavBack()); err != nil {

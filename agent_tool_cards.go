@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,17 +26,21 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/internal/workbench"
 	"kong/locales"
 )
 
 const (
-	agentCardMonoFont         = "SF Mono, Menlo, monospace"
-	agentMaxThumbCacheEntries = 32
-	agentToolScrollMaxHeight  = float32(240)
-	agentToolFullMaxHeadLines = 900
-	agentToolFullMaxTailLines = 100
-	agentToolFullDiffBudget   = 1000
+	agentCardMonoFont                      = "SF Mono, Menlo, monospace"
+	agentMaxThumbCacheEntries              = 64
+	agentImageThumbRevalidateLocalTTL      = 1 * time.Second
+	agentImageThumbRevalidateRemoteOKTTL   = 5 * time.Minute
+	agentImageThumbRevalidateRemoteFailTTL = 10 * time.Second
+	agentToolScrollMaxHeight               = float32(240)
+	agentToolFullMaxHeadLines          = 900
+	agentToolFullMaxTailLines          = 100
+	agentToolFullDiffBudget            = 1000
 )
 
 var (
@@ -343,7 +351,7 @@ func renderToolCardFloatingActions(
 	touch := usesTouchControls(c)
 	btnSize := float32(22)
 	if touch {
-		btnSize = 30
+		btnSize = 36
 	}
 	showActs := touch || cardHovered || actsRow.Hovered() || anyCopied
 	if showActs {
@@ -360,21 +368,26 @@ func renderToolCardFloatingActions(
 		for _, act := range actions {
 			switch act.kind {
 			case "open":
-				btn := ui.ButtonBase(c.Key("tool-open-"+act.key)).Size(btnSize, btnSize).Radius(5).Center().Shrink(0).
+				btn := ui.ButtonBase(c.Key("tool-open-"+act.key)).Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
 					Label(act.label).Tooltip(act.tooltip)
 				openCol := tones.Secondary
 				if btn.Pressed() {
 					btn.Background(p.Pressed)
 					openCol = p.Text
-				} else if btn.Hovered() {
+				} else if touchHover(c, btn) {
 					btn.Background(p.Hover)
 					openCol = p.Text
 				}
+				applyTouchPressScale(c, btn, 0.90, c.Preferences().ReduceMotion)
 				btn.Children(func() {
 					externalOpenIcon.standardView(c, openCol)
 				})
 				if act.onOpen != nil {
-					btn.OnClick(act.onOpen)
+					onOpen := act.onOpen
+					btn.OnClick(func() {
+						playTouchHapticSelection(c)
+						onOpen()
+					})
 				}
 			case "copy":
 				renderToolCardCopyButton(c, p, tones, sv, act.key, act.tooltip, act.payload)
@@ -390,12 +403,31 @@ func (a *app) renderAgentToolCard(
 ) {
 	ct := a.agentCardColors(t, p, tones)
 	services := c.Services()
-	failed := item.Status == "failed" || (item.ExitCode != nil && *item.ExitCode != 0)
+	failed := item.Status != "interrupted" && (item.Status == "failed" || (item.ExitCode != nil && *item.ExitCode != 0))
 	itemKey := agentItemKey(item)
 	full := sv.isToolFullExpanded(item)
 
+	isShellCard := item.Kind == "command"
+	if isShellCard {
+		if cmdKind, _ := classifyAgentCommandCard(item); cmdKind != "command" {
+			isShellCard = false
+		}
+	}
+	cardBg := tones.CardBg
+	cardBorder := tones.CardBorder
+	cardBorderW := float32(0.5)
+	if isShellCard {
+		if t.Dark {
+			cardBg = p.Text.Alpha(0.028)
+			cardBorder = p.Text.Alpha(0.12)
+		} else {
+			cardBg = p.Text.Alpha(0.014)
+			cardBorder = p.Text.Alpha(0.10)
+		}
+		cardBorderW = 0.75
+	}
 	card := ui.Column(c.Key("tool-card-"+itemKey)).Radius(10).MinHeight(30).FillWidth().
-		Background(tones.CardBg).Border(0.5, tones.CardBorder).MinWidth(0).Shrink(0).Clip()
+		Background(cardBg).Border(cardBorderW, cardBorder).MinWidth(0).Shrink(0).Clip()
 	cardHovered := card.Hovered()
 
 	moreProg := a.agentProgress(card, "tool-more", full, c)
@@ -488,8 +520,12 @@ func (a *app) renderAgentToolCard(
 				st := sv.toolScrollState(itemKey)
 				var sc ui.Element
 				bodyClip.Children(func() {
+					maxH := agentToolScrollMaxHeight
+					if isShellCard {
+						maxH = 208
+					}
 					sc = ui.Scroll(c.Key("tool-body-scroll-"+itemKey)).FillWidth().
-						MaxHeight(agentToolScrollMaxHeight).TrackScroll(st).
+						MaxHeight(maxH).TrackScroll(st).
 						ScrollbarAxes(false, true).KeepScrollbars(true).
 						ScrollbarInsets(4, 1, 4, 0).
 						ScrollbarStyle(ui.ScrollbarStyle{
@@ -501,36 +537,9 @@ func (a *app) renderAgentToolCard(
 							Hover:      tones.Secondary.Alpha(0.72),
 							Active:     tones.Secondary.Alpha(0.92),
 						})
-					if (prep.scrollAlways || moreProg >= 0.999) && st.MaxY > 2 {
-						opaque := ui.RGB(0, 0, 0)
-						fadeTop := st.Y > 2 && !prep.stickyTop
-						fadeBottom := st.Y < st.MaxY-2
-						var stops []ui.GradientStop
-						switch {
-						case fadeTop && fadeBottom:
-							stops = []ui.GradientStop{
-								{Color: ui.Transparent, At: 0},
-								{Color: opaque, At: 0.07},
-								{Color: opaque, At: 0.90},
-								{Color: ui.Transparent, At: 1},
-							}
-						case fadeTop:
-							stops = []ui.GradientStop{
-								{Color: ui.Transparent, At: 0},
-								{Color: opaque, At: 0.07},
-								{Color: opaque, At: 1},
-							}
-						case fadeBottom:
-							stops = []ui.GradientStop{
-								{Color: opaque, At: 0},
-								{Color: opaque, At: 0.90},
-								{Color: ui.Transparent, At: 1},
-							}
-						}
-						if len(stops) > 0 {
-							sc.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: stops})
-						}
-					}
+					// Avoid sc.MaskLinearGradient on scrollable tool cards: gradient clip
+					// masks disable GPU analytic clipping and trigger CPU ClipMask
+					// rasterization for every inner rounded element on every frame.
 					sc.Children(func() {
 						bodyInner = ui.Column(c.Key("tool-body-inner-" + itemKey)).FillWidth().MinWidth(0).Shrink(0)
 						bodyInner.Children(func() {
@@ -563,14 +572,18 @@ func (a *app) renderAgentToolCard(
 		} else if prep.renderBody != nil {
 			renderBodyArea()
 		} else if item.DetailTruncated {
-			ui.Box(c.Key("tool-pull-empty-" + itemKey)).Padding(6, 10).FillWidth().MinWidth(0).Children(func() {
+			ui.Box(c.Key("tool-pull-empty-"+itemKey)).Padding(6, 10).FillWidth().MinWidth(0).Children(func() {
 				a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, item, "tool-empty-"+itemKey)
 			})
 		}
 
+		if item.Completed && !failed && len(item.Media) == 0 && (item.Kind == "command" || item.Kind == "mcp_tool") {
+			a.renderAgentToolOutputMedia(c, card, p, tones, tx, blockID, projectRoot, item)
+		}
+
 		if item.DetailTruncated && prep.renderBody != nil {
 			ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
-			ui.Box(c.Key("tool-pull-foot-" + itemKey)).Padding(3, 10).FillWidth().Background(ct.FooterBg).MinWidth(0).Children(func() {
+			ui.Box(c.Key("tool-pull-foot-"+itemKey)).Padding(3, 10).FillWidth().Background(ct.FooterBg).MinWidth(0).Children(func() {
 				a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, item, "tool-foot-"+itemKey)
 			})
 		}
@@ -588,6 +601,7 @@ func (a *app) renderAgentToolCard(
 			}
 			moreBtn := ui.ButtonBase(c.Key("tool-more-btn-"+itemKey)).Height(workspaceControlSize(c, 26)).FillWidth().Padding(0, 10).
 				Gap(5).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).Label(moreLabel)
+			trackAgentDisclosureAnchor(pv, "tool-more:"+itemKey, moreBtn)
 			if moreBtn.Pressed() {
 				moreBtn.Background(p.Pressed)
 			} else if moreBtn.Hovered() {
@@ -606,6 +620,7 @@ func (a *app) renderAgentToolCard(
 			})
 			moreBtn.OnClick(func() {
 				next := !full
+				armAgentDisclosureAnchor(pv, "tool-more:"+itemKey, moreBtn, a.agentMotionDisabled(c))
 				sv.setToolFullExpanded(item, next)
 				if next {
 					sv.disclosureExpandSeq++
@@ -742,26 +757,28 @@ func renderToolCardCopyButton(c *ui.Context, p uiPalette, tones agentTones, sv *
 	copied := agentToolCopyActive(c, sv, copyKey)
 	btnSize := float32(22)
 	if usesTouchControls(c) {
-		btnSize = 30
+		btnSize = 36
 	}
-	btn := ui.ButtonBase(c.Key("tool-copy-"+copyKey)).Size(btnSize, btnSize).Radius(5).Center().Shrink(0).
+	btn := ui.ButtonBase(c.Key("tool-copy-"+copyKey)).Size(btnSize, btnSize).Radius(6).Center().Shrink(0).
 		Label(tooltip).Tooltip(tooltip)
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
-	} else if btn.Hovered() {
+	} else if touchHover(c, btn) {
 		btn.Background(p.Hover)
 	}
+	applyTouchPressScale(c, btn, 0.90, c.Preferences().ReduceMotion)
 	ic := copyIcon
 	col := tones.Secondary
 	if copied {
 		ic = copiedIcon
 		col = p.Success
-	} else if btn.Hovered() || btn.Pressed() {
+	} else if touchHover(c, btn) || btn.Pressed() {
 		col = p.Text
 	}
 	btn.Children(func() { ic.standardView(c, col) })
 	now := c.Now()
 	btn.OnClick(func() {
+		playTouchHapticSuccess(c)
 		services.WriteClipboard(payload)
 		sv.copiedToolKey = copyKey
 		sv.copiedToolAt = now
@@ -942,9 +959,13 @@ func agentTokenizeLine(lang *editor.Language, ct *editor.Theme, state uint64, li
 	return spans, nextState
 }
 
-func (a *app) agentResolveClickableFile(projectRoot, rawPath string, line int) (filePreviewTarget, bool) {
+func (a *app) agentResolveClickableFile(blockID, projectRoot, rawPath string, line int) (filePreviewTarget, bool) {
 	tgt, ok := parseFilePreviewTarget(rawPath, projectRoot)
-	if !ok || !a.agentCachedFileExists(tgt.Path) {
+	if !ok {
+		return filePreviewTarget{}, false
+	}
+	exists, _ := a.agentCachedFileExistsForServer(a.blockWorkspaceServerIDByID(blockID), tgt.Path)
+	if !exists {
 		return filePreviewTarget{}, false
 	}
 	if tgt.Line == 0 && line > 0 {
@@ -1091,29 +1112,64 @@ func (a *app) renderAgentStickySectionHeader(
 				})
 
 				_, _, _, _, selectedColor, _, _, popupColor := settingsSurfacesFor(t)
-				ui.PopoverBase(c, navBtn, openPtr, func(panel ui.Element) {
-					panel.Column().Width(272).MaxHeight(240).Margin(4, 0, 0, 0).Padding(5).Gap(2).Radius(9).
-						Background(popupColor).Border(1, t.Border).
-						Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.22)).
-						AttachEdgeMargin(8).
-						AttachTo(navBtn, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-						Label(tx.AgentToolJumpToFile())
-					ui.Scroll(c.Key(navKey + "-pop-sc")).MaxHeight(228).FillWidth().Children(func() {
-						ui.Column(c).Gap(2).FillWidth().MinWidth(0).Children(func() {
+				phonePopoverOrSheet(c, navKey+"-sheet", navBtn, openPtr, tx.AgentToolJumpToFile(), popupColor, t.Border, nil, func(panel ui.Element, sheet bool) {
+					if !sheet {
+						panel.Column().Width(272).MaxHeight(240).Margin(4, 0, 0, 0).Padding(5).Gap(2).Radius(9).
+							Background(popupColor).Border(1, t.Border).
+							Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.22)).
+							AttachEdgeMargin(8).
+							AttachTo(navBtn, ui.AnchorBottomEnd, ui.AnchorTopEnd).
+							Label(tx.AgentToolJumpToFile())
+					} else {
+						ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
+							ui.Text(c, tx.AgentToolJumpToFile()).FontSize(14).FontWeight(600).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+						})
+					}
+					sc := ui.Scroll(c.Key(navKey + "-pop-sc")).FillWidth()
+					if sheet {
+						sc.Grow(1).MinHeight(0)
+					} else {
+						sc.MaxHeight(228)
+					}
+					sc.Children(func() {
+						rowGap := float32(2)
+						if sheet {
+							rowGap = 5
+						}
+						ui.Column(c).Gap(rowGap).FillWidth().MinWidth(0).Padding(0, 0, func() float32 {
+							if sheet {
+								return 8
+							}
+							return 0
+						}(), 0).Children(func() {
 							for j, opt := range navEntries {
 								targetIdx := j
 								isCur := j == secIdx
-								optBtn := ui.ButtonBase(c.Key(navKey+"-opt-"+strconv.Itoa(j))).Height(26).FillWidth().
-									Radius(6).Padding(0, 7).Gap(6).AlignItems(ui.Center).Justify(ui.Start).
+								optBtn := ui.ButtonBase(c.Key(navKey + "-opt-" + strconv.Itoa(j))).FillWidth().
+									AlignItems(ui.Center).Justify(ui.Start).
 									MinWidth(0).Label(opt.rel).AccessSelected(isCur)
+								if sheet {
+									optBtn.MinHeight(46).Radius(12).Padding(8, 12).Gap(10).
+										Background(p.SurfaceSubtle).Border(0.5, p.Border)
+									if isCur {
+										optBtn.Background(selectedColor).Border(0.5, p.Accent.Alpha(0.35))
+									}
+									applyTouchPressScale(c, optBtn, 0.98, a.agentMotionDisabled(c))
+								} else {
+									optBtn.Height(26).Radius(6).Padding(0, 7).Gap(6)
+								}
 								if optBtn.Pressed() {
 									optBtn.Background(p.Pressed)
-								} else if optBtn.Hovered() || isCur {
+								} else if !sheet && (optBtn.Hovered() || isCur) {
 									optBtn.Background(selectedColor)
 								}
 								optBtn.Children(func() {
 									agentToolFileIcon(opt.rawPath).standardView(c, tones.Secondary).Shrink(0)
-									lbl := ui.Text(c, opt.rel).Font(monoFont).FontSize(labelFont).TextColor(p.Text).
+									lblSize := labelFont
+									if sheet {
+										lblSize = max(float32(13), labelFont)
+									}
+									lbl := ui.Text(c, opt.rel).Font(monoFont).FontSize(lblSize).TextColor(p.Text).
 										SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
 									if isCur {
 										lbl.FontWeight(600)
@@ -1135,6 +1191,9 @@ func (a *app) renderAgentStickySectionHeader(
 									}
 								})
 								optBtn.OnClick(func() {
+									if sheet {
+										a.touchHapticSelection(c)
+									}
 									*openPtr = false
 									targetY := sv.getToolSectionOffset(itemID, targetIdx)
 									st := sv.toolScrollState(itemID)
@@ -1609,7 +1668,7 @@ func (a *app) prepareAgentSearchCard(
 					continue
 				}
 				rel := firstNonEmpty(agentRelPath(projectRoot, sec.file), sec.file)
-				tgt, canOpen := a.agentResolveClickableFile(projectRoot, sec.file, sec.firstLine)
+				tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, sec.file, sec.firstLine)
 				navEntries = append(navEntries, agentSectionNavEntry{
 					rel:     rel,
 					rawPath: sec.file,
@@ -1659,7 +1718,7 @@ func (a *app) prepareAgentSearchCard(
 				lang = editor.LanguageFor(filepath.Base(row.file))
 			}
 			spans, _ := agentTokenizeLine(lang, edTheme, 0, strings.TrimRight(row.code, "\r"), p.Text)
-			tgt, canJump := a.agentResolveClickableFile(projectRoot, row.file, row.line)
+			tgt, canJump := a.agentResolveClickableFile(blockID, projectRoot, row.file, row.line)
 			drawMatchContent := func() {
 				ui.Box(c).Width(36).Shrink(0).Children(func() {
 					ui.Text(c, strconv.Itoa(row.line)).Font(monoFont).FontSize(numFont).
@@ -1751,7 +1810,7 @@ func (a *app) prepareAgentSearchCard(
 				if row.isMatch && row.file != "" && row.file != lastGroupFile {
 					lastGroupFile = row.file
 					rel := firstNonEmpty(agentRelPath(projectRoot, row.file), row.file)
-					tgt, canOpen := a.agentResolveClickableFile(projectRoot, row.file, row.line)
+					tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, row.file, row.line)
 					ui.Row(c.Key(keyPrefix+"-grp-"+strconv.Itoa(i))).Padding(4, rPad, 2, 8).FillWidth().MinWidth(0).Children(func() {
 						if canOpen {
 							fBtn := ui.ButtonBase(c.Key(keyPrefix+"-fbtn-"+strconv.Itoa(i))).Height(21).Padding(0, 6).Radius(5).
@@ -1911,7 +1970,7 @@ func (a *app) prepareAgentReadCard(
 		plainBuf.WriteString(pl.code)
 	}
 	copyPayload := firstNonEmpty(plainBuf.String(), cmd)
-	tgt, canOpen := a.agentResolveClickableFile(projectRoot, rawPath, 0)
+	tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, rawPath, 0)
 	if canOpen && useGutter && len(parsed) > 0 && parsed[0].hasNum {
 		tgt.Line = parsed[0].lineNum
 	}
@@ -2087,7 +2146,7 @@ func (a *app) prepareAgentListFilesCard(
 			if baseRaw != "" && !filepath.IsAbs(entry) && !strings.HasPrefix(entry, relDir+"/") {
 				candPath = filepath.Join(baseRaw, strings.TrimSuffix(entry, "/"))
 			}
-			tgt, canOpen := a.agentResolveClickableFile(projectRoot, strings.TrimSuffix(candPath, "/"), 0)
+			tgt, canOpen := a.agentResolveClickableFile(blockID, projectRoot, strings.TrimSuffix(candPath, "/"), 0)
 			if isDir {
 				canOpen = false
 			}
@@ -2210,7 +2269,8 @@ func (a *app) prepareAgentShellCard(
 	}
 
 	monoFont := a.monoFontFamily()
-	codeFont := a.scaledCardMonoFont(11.5)
+	codeFont := a.scaledCardMonoFont(12)
+	shellSep := p.Text.Alpha(0.085)
 
 	var renderHeader func()
 	if cmd != "" {
@@ -2219,12 +2279,12 @@ func (a *app) prepareAgentShellCard(
 			if promptDir != "" {
 				prefix = promptDir + " $ "
 			}
-			hdr := ui.Row(c.Key("sh-cmd-"+item.ID)).Padding(7, 8, 7, 12).FillWidth().
+			hdr := ui.Row(c.Key("sh-cmd-"+item.ID)).Padding(8, 10, 8, 14).FillWidth().
 				MinWidth(0).Gap(8).AlignItems(ui.Center)
 			hdr.Children(func() {
 				ui.RichText(c,
-					ui.Span{Text: prefix, Color: tones.Tertiary},
-					ui.Span{Text: cmd, Color: p.Text.Alpha(0.88)},
+					ui.Span{Text: prefix, Color: p.Text.Alpha(0.46)},
+					ui.Span{Text: cmd, Color: p.Text.Alpha(0.86)},
 				).Font(monoFont).FontSize(codeFont).Grow(1).Shrink(1).MinWidth(0)
 
 				if strings.TrimSpace(copyPayload) != "" {
@@ -2241,7 +2301,7 @@ func (a *app) prepareAgentShellCard(
 				}
 			})
 			if len(lines) > 0 {
-				ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
+				ui.Box(c).Height(0.75).FillWidth().Background(shellSep)
 			}
 		}
 	}
@@ -2253,14 +2313,14 @@ func (a *app) prepareAgentShellCard(
 			renderSlice := func(start, end int) {
 				for i := start; i < end; i++ {
 					line := lines[i]
-					col := p.Text.Alpha(0.86)
+					col := p.Text.Alpha(0.84)
 					if failed && isShellErrorLine(line) {
 						col = p.Danger
 					}
 					ui.Text(c, line).Font(monoFont).FontSize(codeFont).TextColor(col).FillWidth().MinWidth(0)
 				}
 			}
-			ui.Column(c).Padding(9, 12, 10, 12).Gap(2).FillWidth().MinWidth(0).Children(func() {
+			ui.Column(c).Padding(10, 14, 10, 14).Gap(2.5).FillWidth().MinWidth(0).Children(func() {
 				renderSlice(0, w.headEnd)
 				if w.tailStart > w.headEnd {
 					ui.Text(c, "…").Font(monoFont).FontSize(codeFont).TextColor(tones.Tertiary).SingleLine()
@@ -2901,15 +2961,22 @@ func (a *app) prepareAgentMcpCard(
 				if len(outLines) > 0 {
 					ui.Box(c).Height(0.5).FillWidth().Background(ct.Sep)
 				}
+				serverID := a.blockWorkspaceServerIDByID(blockID)
+				remote := a.shouldUseRemoteFS(serverID)
 				ui.Row(c.Key("mcp-media-"+itemKey)).Padding(7, rPad, 7, 9).Wrap().Gap(6).AlignItems(ui.Center).FillWidth().MinWidth(0).Children(func() {
 					for idx, mItem := range item.Media {
 						m := mItem
 						src := agentMediaItemSource(m)
 						label := agentMediaDisplayName(tx, m)
+						tileKey := "mcp-media-tile-" + itemKey + "-" + strconv.Itoa(idx)
+						if media := resolveAgentToolFileMedia(m.Path, projectRoot, remote); media.kind != markdownMediaNone {
+							a.renderAgentToolFileMedia(c, p, tones, tx, serverID, blockID, projectRoot, tileKey, label, media)
+							continue
+						}
 						thumb := a.agentLoadImageThumbForBlock(blockID, src)
 						hasThumb := thumb != nil && thumb.ok && thumb.src != nil
 						canOpen := m.Path != "" || agentMediaIsHTTPURL(m.URL) || hasThumb
-						tile := ui.ButtonBase(c.Key("mcp-media-tile-"+itemKey+"-"+strconv.Itoa(idx))).
+						tile := ui.ButtonBase(c.Key(tileKey)).
 							Size(120, 84).Radius(6).Clip().Center().
 							Background(tones.CardBg).Border(0.5, ct.Sep).Label(label)
 						tile.OnClick(func() {
@@ -3527,6 +3594,89 @@ func (a *app) prepareAgentWebSearchCard(
 
 // ---- Image View Card ----
 
+type agentThumbReadResult struct {
+	found        bool
+	tooLarge     bool
+	transientErr bool
+	isPreview    bool
+	remotePath   string
+	ext          string
+	data         []byte
+	totalSize    int64
+	origW        int
+	origH        int
+	hash         [32]byte
+}
+
+func (a *app) invalidateImageThumbFreshness() {
+	if a == nil || len(a.agent.imageThumbCache) == 0 {
+		return
+	}
+	for _, entry := range a.agent.imageThumbCache {
+		if entry != nil {
+			entry.checkedAt = time.Time{}
+		}
+	}
+}
+
+func (a *app) invalidateImageThumbFreshnessForServer(serverID string) {
+	if a == nil || len(a.agent.imageThumbCache) == 0 {
+		return
+	}
+	sid := normalizeServerID(serverID)
+	prefix := ""
+	if sid != localServerID {
+		prefix = "@" + sid + "/"
+	}
+	for key, entry := range a.agent.imageThumbCache {
+		if entry == nil {
+			continue
+		}
+		if sid == localServerID {
+			if strings.HasPrefix(key, "@") {
+				continue
+			}
+		} else if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		entry.checkedAt = time.Time{}
+	}
+}
+
+func (a *app) evictImageThumbCacheIfNeeded() {
+	if a == nil || len(a.agent.imageThumbCache) < agentMaxThumbCacheEntries {
+		return
+	}
+	type keyedEntry struct {
+		key  string
+		used time.Time
+	}
+	items := make([]keyedEntry, 0, len(a.agent.imageThumbCache))
+	for k, e := range a.agent.imageThumbCache {
+		var used time.Time
+		if e != nil {
+			used = e.lastUsedAt
+		}
+		items = append(items, keyedEntry{key: k, used: used})
+	}
+	slices.SortFunc(items, func(x, y keyedEntry) int {
+		if x.used.Before(y.used) {
+			return -1
+		}
+		if x.used.After(y.used) {
+			return 1
+		}
+		return strings.Compare(x.key, y.key)
+	})
+	drop := len(items) / 2
+	if drop < 1 {
+		drop = 1
+	}
+	for i := 0; i < drop; i++ {
+		delete(a.agent.imageThumbCache, items[i].key)
+	}
+}
+
 func (a *app) agentLoadImageThumb(absPath string) *agentThumbEntry {
 	return a.agentLoadImageThumbForServer(localServerID, absPath)
 }
@@ -3535,17 +3685,66 @@ func (a *app) agentLoadImageThumbForBlock(blockID, absPath string) *agentThumbEn
 	return a.agentLoadImageThumbForServer(a.blockWorkspaceServerIDByID(blockID), absPath)
 }
 
+func (a *app) agentMarkdownImageCacheSpec(serverID, baseDir, rawDest string) (sid, cacheKey string, isDataURI bool, candidates []string, ok bool) {
+	trimmed := strings.TrimSpace(rawDest)
+	if trimmed == "" {
+		return "", "", false, nil, false
+	}
+	sid = normalizeServerID(serverID)
+	if len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/") {
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(trimmed))
+		return sid, fmt.Sprintf("data:%016x:%d", h.Sum64(), len(trimmed)), true, []string{trimmed}, true
+	}
+	remoteFS := a.shouldUseRemoteFS(sid)
+	candidates = resolveMarkdownImageCandidatesForFS(trimmed, baseDir, remoteFS)
+	if len(candidates) == 0 {
+		return "", "", false, nil, false
+	}
+	cacheKey = candidates[0]
+	if len(candidates) > 1 {
+		cacheKey = strings.Join(candidates, "\x00")
+	}
+	if remoteFS {
+		cacheKey = qualifyServerEntityID(sid, cacheKey)
+	}
+	return sid, cacheKey, false, candidates, true
+}
+
+func (a *app) agentLoadMarkdownImage(serverID, baseDir, rawDest string) *agentThumbEntry {
+	sid, cacheKey, isDataURI, candidates, ok := a.agentMarkdownImageCacheSpec(serverID, baseDir, rawDest)
+	if !ok {
+		return nil
+	}
+	allowLocalFallback := !a.shouldUseRemoteFS(sid)
+	return a.agentLoadImageCandidatesForServer(sid, cacheKey, isDataURI, allowLocalFallback, candidates)
+}
+
+func (a *app) agentRetryMarkdownImage(serverID, baseDir, rawDest string) {
+	sid, cacheKey, isDataURI, candidates, ok := a.agentMarkdownImageCacheSpec(serverID, baseDir, rawDest)
+	if !ok || isDataURI || a == nil {
+		return
+	}
+	if a.agent.imageThumbCache != nil {
+		if entry, exists := a.agent.imageThumbCache[cacheKey]; exists && entry != nil {
+			entry.checkedAt = time.Time{}
+		}
+	}
+	allowLocalFallback := !a.shouldUseRemoteFS(sid)
+	a.agentLoadImageCandidatesForServer(sid, cacheKey, false, allowLocalFallback, candidates)
+}
+
 func (a *app) agentLoadImageThumbForServer(serverID, absPath string) *agentThumbEntry {
 	trimmed := strings.TrimSpace(absPath)
 	if trimmed == "" {
 		return nil
 	}
-	if a.agent.imageThumbCache == nil {
-		a.agent.imageThumbCache = make(map[string]*agentThumbEntry)
-	}
 	sid := normalizeServerID(serverID)
 	remoteFS := a.shouldUseRemoteFS(sid)
 	isDataURI := len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/")
+	if !isDataURI && !isImageFileExt(trimmed) {
+		return nil
+	}
 	cacheKey := trimmed
 	if isDataURI {
 		h := fnv.New64a()
@@ -3554,106 +3753,515 @@ func (a *app) agentLoadImageThumbForServer(serverID, absPath string) *agentThumb
 	} else if remoteFS {
 		cacheKey = qualifyServerEntityID(sid, trimmed)
 	}
-	if entry, ok := a.agent.imageThumbCache[cacheKey]; ok {
-		return entry
+	return a.agentLoadImageCandidatesForServer(sid, cacheKey, isDataURI, true, []string{trimmed})
+}
+
+func (a *app) agentRevalidateImageThumbForServer(serverID, absPath string, entry *agentThumbEntry) {
+	trimmed := strings.TrimSpace(absPath)
+	if trimmed == "" || entry == nil {
+		return
 	}
-	if !isDataURI && !isImageFileExt(trimmed) {
+	isDataURI := len(trimmed) >= 11 && strings.EqualFold(trimmed[:11], "data:image/")
+	if isDataURI || !isImageFileExt(trimmed) {
+		return
+	}
+	a.agentRevalidateImageCandidates(normalizeServerID(serverID), true, []string{trimmed}, entry)
+}
+
+func (a *app) agentLoadImageCandidatesForServer(sid, cacheKey string, isDataURI, allowLocalFallback bool, candidates []string) *agentThumbEntry {
+	if a == nil || len(candidates) == 0 {
 		return nil
 	}
+	if a.agent.imageThumbCache == nil {
+		a.agent.imageThumbCache = make(map[string]*agentThumbEntry)
+	}
+	now := time.Now()
+	if entry, ok := a.agent.imageThumbCache[cacheKey]; ok {
+		entry.lastUsedAt = now
+		if !isDataURI {
+			a.agentRevalidateImageCandidates(sid, allowLocalFallback, candidates, entry)
+		}
+		return entry
+	}
 
-	var remoteClient = a.serverClientFor(sid)
+	remoteFS := a.shouldUseRemoteFS(sid)
+	remoteClient := a.serverClientFor(sid)
 	if remoteFS && !isDataURI && remoteClient == nil {
-		if info, err := os.Stat(trimmed); err != nil || info.IsDir() {
+		localExists := false
+		if allowLocalFallback {
+			for _, pth := range candidates {
+				if info, err := os.Stat(pth); err == nil && !info.IsDir() {
+					localExists = true
+					break
+				}
+			}
+		} else if a.runtimeReady {
+			for _, pth := range candidates {
+				if cp := a.remoteImageDiskCachePath(sid, pth); cp != "" {
+					if info, err := os.Stat(cp); err == nil && !info.IsDir() && info.Size() > 0 {
+						localExists = true
+						break
+					}
+				}
+			}
+		}
+		if !localExists {
 			// Avoid caching a permanent failure while a remote host is temporarily disconnected.
 			return nil
 		}
 	}
 
-	if len(a.agent.imageThumbCache) >= agentMaxThumbCacheEntries {
-		clear(a.agent.imageThumbCache)
-	}
-	entry := &agentThumbEntry{}
+	a.evictImageThumbCacheIfNeeded()
+	entry := &agentThumbEntry{lastUsedAt: now}
 	a.agent.imageThumbCache[cacheKey] = entry
 
-	decodeBytes := func(ext string, data []byte, totalSize int64) agentThumbEntry {
-		var (
-			src ui.ImageSource
-			err error
-		)
-		if strings.EqualFold(ext, ".svg") {
-			src, err = ui.ParseSVG(data)
-		} else {
-			src, err = ui.DecodeBitmap(data)
-		}
-		if err != nil || src == nil {
-			return agentThumbEntry{loaded: true, size: totalSize}
-		}
-		w, h := ui.ImageSize(src)
-		return agentThumbEntry{
-			loaded:  true,
-			ok:      true,
-			src:     src,
-			gifData: imagePreviewGIFData(data),
-			w:       int(w + 0.5),
-			h:       int(h + 0.5),
-			size:    totalSize,
-		}
-	}
-
-	decode := func(pth string) agentThumbEntry {
-		if isDataURI {
-			_, ext, isImg, _, data, ok := decodeAgentDataURI(pth)
+	if isDataURI {
+		decodeDataURI := func(uri string) agentThumbEntry {
+			_, ext, isImg, _, data, ok := decodeAgentDataURI(uri)
 			if !ok || !isImg || len(data) == 0 || int64(len(data)) > filePreviewMaxImageSize {
-				return agentThumbEntry{loaded: true}
+				return agentThumbEntry{loaded: true, checkedAt: time.Now()}
 			}
-			return decodeBytes(ext, data, int64(len(data)))
+			hash := sha256.Sum256(data)
+			return decodeAgentThumbBytes(ext, data, int64(len(data)), hash)
 		}
-		if remoteFS && remoteClient != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			data, totalSize, truncated, err := readRemoteFileBytes(ctx, remoteClient, pth, filePreviewMaxImageSize)
-			cancel()
-			if err == nil {
-				if truncated || totalSize > filePreviewMaxImageSize || len(data) == 0 {
-					return agentThumbEntry{loaded: true, size: totalSize}
-				}
-				return decodeBytes(filepath.Ext(pth), data, totalSize)
-			}
+		if !a.runtimeReady {
+			res := decodeDataURI(candidates[0])
+			res.lastUsedAt = now
+			*entry = res
+			return entry
 		}
-		info, err := os.Stat(pth)
-		if err != nil || info.IsDir() || info.Size() > filePreviewMaxImageSize {
-			return agentThumbEntry{loaded: true}
-		}
-		data, err := os.ReadFile(pth)
-		if err != nil {
-			return agentThumbEntry{loaded: true}
-		}
-		return decodeBytes(filepath.Ext(pth), data, info.Size())
-	}
-
-	if !a.runtimeReady {
-		res := decode(trimmed)
-		*entry = res
+		entry.loading = true
+		go func(uri string, dst *agentThumbEntry) {
+			res := decodeDataURI(uri)
+			mygo.RunOnMain(func() {
+				lastUsed := dst.lastUsedAt
+				*dst = res
+				dst.lastUsedAt = lastUsed
+				a.invalidateAllWindows()
+			})
+		}(candidates[0], entry)
 		return entry
 	}
 
-	entry.loading = true
-	go func(pth string, dst *agentThumbEntry) {
-		res := decode(pth)
-		mygo.RunOnMain(func() {
-			*dst = res
-			a.invalidateAllWindows()
-		})
-	}(trimmed, entry)
+	a.agentRevalidateImageCandidates(sid, allowLocalFallback, candidates, entry)
 	return entry
+}
+
+func decodeAgentThumbBytes(ext string, data []byte, totalSize int64, hash [32]byte) agentThumbEntry {
+	var (
+		src ui.ImageSource
+		err error
+	)
+	if strings.EqualFold(ext, ".svg") {
+		src, err = ui.ParseSVG(data)
+	} else {
+		src, err = ui.DecodeBitmap(data)
+	}
+	now := time.Now()
+	if err != nil || src == nil {
+		return agentThumbEntry{
+			loaded:      true,
+			size:        totalSize,
+			contentHash: hash,
+			hasHash:     true,
+			checkedAt:   now,
+		}
+	}
+	w, h := ui.ImageSize(src)
+	return agentThumbEntry{
+		loaded:      true,
+		ok:          true,
+		src:         src,
+		gifData:     imagePreviewGIFData(data),
+		w:           int(w + 0.5),
+		h:           int(h + 0.5),
+		size:        totalSize,
+		contentHash: hash,
+		hasHash:     true,
+		checkedAt:   now,
+	}
+}
+
+const (
+	remoteImagePreviewMaxDim      = 1440
+	remoteImagePreviewQuality     = 82
+	remoteImageDiskCacheMaxBytes  = 128 * 1024 * 1024
+	remoteImageDiskCacheMaxFiles  = 256
+	remoteImageFetchMaxConcurrent = 3
+)
+
+// remoteImageFetchSem bounds concurrent remote image fetches so multi-image
+// messages pipeline smoothly over weak/high-RTT links instead of stampeding.
+var remoteImageFetchSem = make(chan struct{}, remoteImageFetchMaxConcurrent)
+
+func (a *app) remoteImageDiskCacheDir() string {
+	if a == nil {
+		return ""
+	}
+	return filepath.Join(a.remoteMediaCacheRoot(), "images")
+}
+
+func (a *app) remoteImageDiskCachePath(sid, remotePath string) string {
+	dir := a.remoteImageDiskCacheDir()
+	if dir == "" || sid == "" || remotePath == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(normalizeServerID(sid) + "\x00" + remotePath))
+	return filepath.Join(dir, fmt.Sprintf("%x.img", sum[:16]))
+}
+
+func (a *app) readRemoteImageDiskCache(sid, remotePath string) ([]byte, bool) {
+	p := a.remoteImageDiskCachePath(sid, remotePath)
+	if p == "" {
+		return nil, false
+	}
+	info, err := os.Stat(p)
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > filePreviewMaxImageSize {
+		return nil, false
+	}
+	data, err := os.ReadFile(p)
+	if err != nil || len(data) == 0 {
+		return nil, false
+	}
+	now := time.Now()
+	_ = os.Chtimes(p, now, now)
+	return data, true
+}
+
+func (a *app) writeRemoteImageDiskCache(sid, remotePath string, data []byte) {
+	if len(data) == 0 || int64(len(data)) > filePreviewMaxImageSize {
+		return
+	}
+	dir := a.remoteImageDiskCacheDir()
+	p := a.remoteImageDiskCachePath(sid, remotePath)
+	if dir == "" || p == "" {
+		return
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, "img-*.part")
+	if err != nil {
+		return
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := os.Rename(tmpPath, p); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	pruneRemoteMediaCache(dir, p, remoteImageDiskCacheMaxBytes, remoteImageDiskCacheMaxFiles)
+}
+
+func isKongdNotFoundErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *kongd.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Status == 404 || apiErr.Code == kongd.ErrCodeNotFound
+	}
+	return false
+}
+
+type remoteImageFetchResult struct {
+	data         []byte
+	totalSize    int64
+	origW        int
+	origH        int
+	isPreview    bool
+	truncated    bool
+	transientErr bool
+}
+
+// readRemoteImageBytes fetches a remote image optimized for weak networks:
+// 1) Server-side adaptive preview via GET /api/fs/image (downscaled + JPEG for large PNGs, ~50x smaller, pooled keep-alive stream)
+// 2) Direct raw binary original via GET /api/fs/download (zero Base64 bloat, no 512 KiB stop-and-wait)
+// 3) Legacy fallback via fs.read RPC for older kongd servers.
+func readRemoteImageBytes(client *kongd.Client, path string, maxBytes int64) (data []byte, totalSize int64, truncated bool, transientErr bool, err error) {
+	res, err := readRemoteImagePreviewBytes(client, path, maxBytes, true)
+	return res.data, res.totalSize, res.truncated, res.transientErr, err
+}
+
+func readRemoteImagePreviewBytes(client *kongd.Client, path string, maxBytes int64, preferPreview bool) (remoteImageFetchResult, error) {
+	if client == nil {
+		return remoteImageFetchResult{transientErr: true}, kongd.ErrNotConnected
+	}
+	remoteImageFetchSem <- struct{}{}
+	defer func() { <-remoteImageFetchSem }()
+
+	if preferPreview {
+		prevCtx, prevCancel := context.WithTimeout(context.Background(), 25*time.Second)
+		var prevBuf bytes.Buffer
+		cw := &cappedMediaWriter{dst: &prevBuf, limit: maxBytes}
+		meta, unsupported, prevErr := client.DownloadImagePreview(prevCtx, path, remoteImagePreviewMaxDim, remoteImagePreviewQuality, cw)
+		prevCancel()
+		if prevErr == nil && prevBuf.Len() > 0 {
+			totalSize := meta.OriginalSize
+			if totalSize <= 0 {
+				totalSize = int64(prevBuf.Len())
+			}
+			return remoteImageFetchResult{
+				data:      prevBuf.Bytes(),
+				totalSize: totalSize,
+				origW:     meta.OrigWidth,
+				origH:     meta.OrigHeight,
+				isPreview: meta.IsPreview,
+			}, nil
+		}
+		if prevErr != nil && !unsupported && isKongdNotFoundErr(prevErr) {
+			return remoteImageFetchResult{transientErr: false}, prevErr
+		}
+	}
+
+	// Binary original stream (/api/fs/download): avoids Base64 inflation and
+	// never contends with live chat streaming on the control WebSocket.
+	dlCtx, dlCancel := context.WithTimeout(context.Background(), 25*time.Second)
+	var dlBuf bytes.Buffer
+	dlCW := &cappedMediaWriter{dst: &dlBuf, limit: maxBytes}
+	n, dlErr := client.DownloadFileStream(dlCtx, path, dlCW)
+	dlCancel()
+	if dlErr == nil && n > 0 {
+		return remoteImageFetchResult{
+			data:      dlBuf.Bytes(),
+			totalSize: n,
+		}, nil
+	}
+	if dlErr != nil && isKongdNotFoundErr(dlErr) {
+		return remoteImageFetchResult{transientErr: false}, dlErr
+	}
+
+	// Legacy fallback for older kongd servers without HTTP binary download routes.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	raw, totalSize, truncated, rpcErr := readRemoteFileBytes(ctx, client, path, maxBytes)
+	cancel()
+	if rpcErr == nil {
+		return remoteImageFetchResult{
+			data:      raw,
+			totalSize: totalSize,
+			truncated: truncated,
+		}, nil
+	}
+	if isKongdNotFoundErr(rpcErr) {
+		return remoteImageFetchResult{transientErr: false}, rpcErr
+	}
+	return remoteImageFetchResult{transientErr: true}, rpcErr
+}
+
+func (a *app) readAgentThumbCandidates(sid string, remoteFS, allowLocalFallback bool, remoteClient *kongd.Client, candidates []string) agentThumbReadResult {
+	var sawTransient bool
+	if remoteFS && remoteClient != nil {
+		for _, pth := range candidates {
+			res, err := readRemoteImagePreviewBytes(remoteClient, pth, filePreviewMaxImageSize, true)
+			if err == nil {
+				if res.truncated || len(res.data) == 0 || (!res.isPreview && res.totalSize > filePreviewMaxImageSize) {
+					return agentThumbReadResult{found: true, tooLarge: true, totalSize: res.totalSize}
+				}
+				if a != nil && a.runtimeReady {
+					a.writeRemoteImageDiskCache(sid, pth, res.data)
+				}
+				return agentThumbReadResult{
+					found:      true,
+					isPreview:  res.isPreview,
+					remotePath: pth,
+					ext:        filepath.Ext(pth),
+					data:       res.data,
+					totalSize:  res.totalSize,
+					origW:      res.origW,
+					origH:      res.origH,
+					hash:       sha256.Sum256(res.data),
+				}
+			}
+			if res.transientErr {
+				sawTransient = true
+			}
+		}
+		if !allowLocalFallback {
+			// On transient failure or offline host, fall back to our persistent local
+			// disk cache of previously fetched remote previews so chat images still show.
+			if a != nil && a.runtimeReady && sawTransient {
+				for _, pth := range candidates {
+					if cached, ok := a.readRemoteImageDiskCache(sid, pth); ok {
+						return agentThumbReadResult{
+							found:      true,
+							isPreview:  true,
+							remotePath: pth,
+							ext:        filepath.Ext(pth),
+							data:       cached,
+							totalSize:  int64(len(cached)),
+							hash:       sha256.Sum256(cached),
+						}
+					}
+				}
+			}
+			return agentThumbReadResult{transientErr: sawTransient}
+		}
+	} else if remoteFS && !allowLocalFallback {
+		if a != nil && a.runtimeReady {
+			for _, pth := range candidates {
+				if cached, ok := a.readRemoteImageDiskCache(sid, pth); ok {
+					return agentThumbReadResult{
+						found:      true,
+						isPreview:  true,
+						remotePath: pth,
+						ext:        filepath.Ext(pth),
+						data:       cached,
+						totalSize:  int64(len(cached)),
+						hash:       sha256.Sum256(cached),
+					}
+				}
+			}
+		}
+		return agentThumbReadResult{transientErr: true}
+	}
+	for _, pth := range candidates {
+		info, err := os.Stat(pth)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if info.Size() > filePreviewMaxImageSize {
+			return agentThumbReadResult{found: true, tooLarge: true, totalSize: info.Size()}
+		}
+		data, err := os.ReadFile(pth)
+		if err != nil {
+			continue
+		}
+		return agentThumbReadResult{
+			found:     true,
+			ext:       filepath.Ext(pth),
+			data:      data,
+			totalSize: info.Size(),
+			hash:      sha256.Sum256(data),
+		}
+	}
+	return agentThumbReadResult{transientErr: sawTransient}
+}
+
+func (a *app) agentRevalidateImageCandidates(sid string, allowLocalFallback bool, candidates []string, entry *agentThumbEntry) {
+	if a == nil || entry == nil || len(candidates) == 0 {
+		return
+	}
+	if entry.loading || entry.revalidating {
+		return
+	}
+	remoteFS := a.shouldUseRemoteFS(sid)
+	now := time.Now()
+	ttl := agentImageThumbRevalidateLocalTTL
+	if remoteFS {
+		if entry.loaded && entry.ok && entry.src != nil {
+			ttl = agentImageThumbRevalidateRemoteOKTTL
+		} else {
+			ttl = agentImageThumbRevalidateRemoteFailTTL
+		}
+	}
+	if a.runtimeReady && entry.loaded && !entry.checkedAt.IsZero() && now.Sub(entry.checkedAt) < ttl {
+		return
+	}
+	remoteClient := a.serverClientFor(sid)
+	if remoteFS && remoteClient == nil && entry.loaded && entry.ok {
+		// Keep the previously decoded remote image while the remote host is temporarily offline.
+		entry.checkedAt = now
+		return
+	}
+
+	prevLoaded := entry.loaded
+	prevOK := entry.ok
+	prevHasHash := entry.hasHash
+	prevHash := entry.contentHash
+	candsCopy := append([]string(nil), candidates...)
+
+	eval := func() (next agentThumbEntry, unchanged bool, changed bool, transient bool) {
+		rd := a.readAgentThumbCandidates(sid, remoteFS, allowLocalFallback, remoteClient, candsCopy)
+		if !rd.found || rd.tooLarge || len(rd.data) == 0 {
+			if rd.transientErr && prevLoaded && prevOK {
+				// Preserve a previously decoded remote image across transient network blips.
+				return agentThumbEntry{}, true, false, true
+			}
+			if prevLoaded && !prevOK && !prevHasHash {
+				return agentThumbEntry{}, true, false, rd.transientErr
+			}
+			return agentThumbEntry{
+				loaded:    true,
+				size:      rd.totalSize,
+				checkedAt: time.Now(),
+			}, false, prevOK || prevHasHash || !prevLoaded, rd.transientErr
+		}
+		if prevLoaded && prevHasHash && rd.hash == prevHash {
+			return agentThumbEntry{}, true, false, false
+		}
+		decoded := decodeAgentThumbBytes(rd.ext, rd.data, rd.totalSize, rd.hash)
+		decoded.isPreview = rd.isPreview
+		decoded.origW = rd.origW
+		decoded.origH = rd.origH
+		if remoteFS && rd.remotePath != "" {
+			decoded.remoteSID = sid
+			decoded.remotePath = rd.remotePath
+		}
+		return decoded, false, true, false
+	}
+
+	if !a.runtimeReady {
+		next, unchanged, _, _ := eval()
+		if unchanged {
+			entry.checkedAt = time.Now()
+			return
+		}
+		lastUsed := entry.lastUsedAt
+		*entry = next
+		entry.lastUsedAt = lastUsed
+		return
+	}
+
+	if !entry.loaded {
+		entry.loading = true
+	} else {
+		entry.revalidating = true
+	}
+	go func(dst *agentThumbEntry) {
+		next, unchanged, changed, transient := eval()
+		mygo.RunOnMain(func() {
+			if unchanged {
+				dst.loading = false
+				dst.revalidating = false
+				dst.loaded = true
+				if transient && remoteFS && a.serverClientFor(sid) == nil {
+					dst.checkedAt = time.Time{}
+				} else {
+					dst.checkedAt = time.Now()
+				}
+				return
+			}
+			lastUsed := dst.lastUsedAt
+			*dst = next
+			dst.lastUsedAt = lastUsed
+			if transient && !dst.ok && remoteFS && a.serverClientFor(sid) == nil {
+				dst.checkedAt = time.Time{}
+			}
+			if changed {
+				a.invalidateAllWindows()
+			}
+		})
+	}(entry)
 }
 
 type agentImageView struct {
 	target filePreviewTarget
 	thumb  *agentThumbEntry
+	// A viewed image is a timeline record. Keep the last successful decode
+	// when revalidation finds that the tool's temporary file was removed.
+	lastGood agentThumbEntry
 }
 
 func (v *agentImageView) hasThumbnail() bool {
-	return v.thumb != nil && v.thumb.ok && v.thumb.src != nil
+	return v.lastGood.src != nil
 }
 
 func (a *app) loadAgentImageView(step ui.Element, blockID, projectRoot string, item *agentRenderItem, load bool) *agentImageView {
@@ -3672,8 +4280,15 @@ func (a *app) loadAgentImageView(step ui.Element, blockID, projectRoot string, i
 		target, _ := parseFilePreviewTarget(path, projectRoot)
 		return agentImageView{target: target}
 	})
-	if load && view.thumb == nil && view.target.Path != "" {
-		view.thumb = a.agentLoadImageThumbForServer(serverID, view.target.Path)
+	if load && view.target.Path != "" {
+		if view.thumb == nil {
+			view.thumb = a.agentLoadImageThumbForServer(serverID, view.target.Path)
+		} else {
+			a.agentRevalidateImageThumbForServer(serverID, view.target.Path, view.thumb)
+		}
+	}
+	if thumb := view.thumb; thumb != nil && thumb.ok && thumb.src != view.lastGood.src {
+		view.lastGood = *thumb
 	}
 	return view
 }
@@ -3693,7 +4308,7 @@ func (a *app) prepareAgentImageViewCard(
 		services.Invalidate()
 	}
 	itemKey := agentItemKey(item)
-	thumb := view.thumb
+	thumb := &view.lastGood
 	hasThumb := view.hasThumbnail()
 
 	renderBody := func(fullView bool) {
@@ -3737,7 +4352,7 @@ func (a *app) prepareAgentImageViewCard(
 				ui.Image(c, thumb.src).Fill().Fit(ui.Contain)
 			})
 			picBtn.OnClick(func() {
-				a.openImagePreview(rel, thumb.src, thumb.w, thumb.h, thumb.size, thumb.gifData)
+				a.openImagePreviewFromThumb(rel, thumb, nil)
 			})
 			if thumb.w > 0 && thumb.h > 0 {
 				meta := strconv.Itoa(thumb.w) + "×" + strconv.Itoa(thumb.h)
@@ -4092,6 +4707,38 @@ func schedulerEventKindLabel(tx locales.Messages, kind string) string {
 	}
 }
 
+func isSuppressedGoalTimelineEvent(it *agentRenderItem) bool {
+	if it == nil || it.Kind != "scheduler_event" || it.SchedulerEvent == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(it.SchedulerEvent.EventKind), "goal_set")
+}
+
+func providerSwitchEngineDisplayLabel(tx locales.Messages, raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	switch agentsvc.NormalizeEngine(trimmed) {
+	case agentsvc.EngineAntigravity:
+		return tx.ComposerEngineAntigravity()
+	case agentsvc.EngineClaude:
+		return tx.ComposerEngineClaude()
+	case agentsvc.EngineOpenCode:
+		return tx.ComposerEngineOpenCode()
+	case agentsvc.EngineGrok:
+		return tx.ComposerEngineGrok()
+	case agentsvc.EnginePi:
+		return tx.ComposerEnginePi()
+	case agentsvc.EngineKimi:
+		return tx.ComposerEngineKimi()
+	case agentsvc.EngineCursor:
+		return tx.ComposerEngineCursor()
+	default:
+		return tx.ComposerEngineCodex()
+	}
+}
+
 // renderAgentSchedulerEventCard renders a chronological 26pt collapsible card
 // for phase handoffs, soft-gate escalations, scoped_edit hot promotions,
 // failover switches, and goal lifecycle milestones. Zero animation timers are
@@ -4100,7 +4747,7 @@ func (a *app) renderAgentSchedulerEventCard(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
 	sv *agentSessionView, blockID string, item *agentRenderItem,
 ) {
-	if item == nil {
+	if item == nil || isSuppressedGoalTimelineEvent(item) {
 		return
 	}
 	// When the latest goal_completed event is already merged into the bottom Goal
@@ -4145,7 +4792,11 @@ func (a *app) renderAgentSchedulerEventCard(
 			detail = strings.TrimSpace(meta.Detail)
 		}
 		targetSeq = meta.TargetSeq
-		if !strings.EqualFold(eventKind, "soft_gate") {
+		if strings.EqualFold(eventKind, agentsvc.EventKindProviderSwitch) {
+			if strings.TrimSpace(meta.ToSlot) != "" {
+				transition = strings.TrimSpace(meta.ToSlot)
+			}
+		} else if !strings.EqualFold(eventKind, "soft_gate") {
 			if meta.FromPhase != "" && meta.ToPhase != "" {
 				transition = formatSchedToken(meta.FromPhase) + " → " + formatSchedToken(meta.ToPhase)
 			} else if meta.FromSlot != "" && meta.ToSlot != "" {
@@ -4163,6 +4814,11 @@ func (a *app) renderAgentSchedulerEventCard(
 	}
 
 	kindLower := strings.ToLower(strings.TrimSpace(eventKind))
+	isProviderSwitch := kindLower == agentsvc.EventKindProviderSwitch
+	switchToEngine := ""
+	if isProviderSwitch && meta != nil && strings.TrimSpace(meta.ToPhase) != "" {
+		switchToEngine = agentsvc.NormalizeEngine(meta.ToPhase)
+	}
 	isGoalEvent := false
 	goalIcon := agentGoalIcon
 	accentColor := p.Accent
@@ -4171,6 +4827,11 @@ func (a *app) renderAgentSchedulerEventCard(
 	titleColor := p.Text
 
 	switch kindLower {
+	case agentsvc.EventKindProviderSwitch:
+		accentColor = tones.Secondary
+		titleColor = tones.Secondary
+		cardBg = p.Text.Alpha(mapBoolFloat(t.Dark, 0.035, 0.025))
+		cardBorder = tones.CardBorder
 	case "goal_set", "goal_resumed":
 		isGoalEvent = true
 		accentColor = p.Accent
@@ -4203,7 +4864,9 @@ func (a *app) renderAgentSchedulerEventCard(
 	}
 
 	preview := ""
-	if isGoalEvent {
+	if isProviderSwitch && detail != "" {
+		preview = detail
+	} else if isGoalEvent {
 		if hasStructuredComplete && compSummary != "" {
 			preview = compSummary
 		} else if detail != "" {
@@ -4214,9 +4877,12 @@ func (a *app) renderAgentSchedulerEventCard(
 	}
 
 	expanded := sv != nil && sv.isToolExpanded(item)
-	// goal_set / goal_resumed carry only compact single-line budget constraints inline
-	// (no redundant objective repeat), so they don't need an expandable drawer.
+	// goal_set / goal_resumed and provider_switch carry only compact single-line summaries inline,
+	// so they don't need an expandable drawer.
 	hasDetails := detail != "" || targetSeq > 0
+	if isProviderSwitch && targetSeq == 0 {
+		hasDetails = false
+	}
 	if (kindLower == "goal_set" || kindLower == "goal_resumed") && targetSeq == 0 && !strings.Contains(detail, "\n") {
 		hasDetails = false
 	}
@@ -4238,7 +4904,9 @@ func (a *app) renderAgentSchedulerEventCard(
 			}
 			hdr.Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
-					if isGoalEvent {
+					if isProviderSwitch && switchToEngine != "" {
+						engineBrandIcon(switchToEngine).drawView(c, 12, tones.Secondary, 0, false).Shrink(0)
+					} else if isGoalEvent {
 						goalIcon.standardView(c, accentColor).Shrink(0)
 					} else {
 						ui.Box(c).Size(6, 6).Radius(3).Background(accentColor).Shrink(0)

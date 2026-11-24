@@ -1,12 +1,18 @@
 package main
 
 import (
+	"context"
 	"image"
 	"image/png"
+	"io"
+	"iter"
+	"log"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +21,7 @@ import (
 
 	"kong/internal/applecloud"
 	"kong/internal/kongd"
+	"kong/internal/kongd/p2p"
 	"kong/internal/testpreview"
 	"kong/locales"
 )
@@ -86,9 +93,10 @@ func TestDevicesNetworkUnifiedPageLocalesICloudAndMobile(t *testing.T) {
 	a.cloudMesh.status = applecloud.AccountStatus{State: "available", ContainerID: "iCloud.app.kong"}
 	a.cloudMesh.mu.Unlock()
 	a.server.advancedOpen = true
+	a.server.legacyRelayOpen = true
 
 	// Desktop English view
-	tt := testpreview.NewTester(t, a.settingsView, 893, 1360)
+	tt := testpreview.NewTester(t, a.settingsView, 893, 1800)
 	for _, want := range []string{
 		"Devices & Network",
 		"This Mac",
@@ -336,9 +344,9 @@ func TestDevicesNetworkTrackScrollThreeInputs(t *testing.T) {
 	if a.server.scroll.MaxY <= 120 {
 		t.Fatalf("expected compact window to make Devices & Network scrollable, got MaxY=%v", a.server.scroll.MaxY)
 	}
-	heading, ok := tt.Find("This Mac")
+	heading, ok := tt.Find("Kong Server")
 	if !ok {
-		t.Fatal("missing This Mac heading")
+		t.Fatal("missing Kong Server card in Devices & Network")
 	}
 	midX := heading.X + heading.W/2
 
@@ -552,6 +560,183 @@ func TestDevicesNetworkP2PAndRelayViews(t *testing.T) {
 		}
 	}
 	saveDevicesTestPNG(t, tt.Image(), "p2p-and-relay-en.png")
+}
+
+func TestDevicesNetworkP2PDiagnosticsUI(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.server.draftReady = true
+	a.server.draft = kongd.ServerSettings{
+		LANEnabled:    true,
+		P2PEnabled:    true,
+		TailscaleMode: "off",
+	}
+	a.server.status = kongd.ServerStatus{
+		HostID:    "hostid:localmac",
+		HostLabel: "MacBook Pro",
+		Settings:  a.server.draft,
+		Network: kongd.NetworkStatus{
+			LANAddresses:       []string{"https://192.168.1.20:8421"},
+			P2PEnabled:         true,
+			IrohEndpointID:     strings.Repeat("ab", 32),
+			IrohRelayURL:       "https://usw1-1.relay.n0.iroh.link.",
+			IrohDirectAddrs:    []string{"192.168.1.20:56607", "198.18.0.1:56607"},
+			IrohHasPublicAddr:  false,
+			IrohFakeIPTUN:      true,
+			IrohRelayConnected: true,
+			P2PAddresses:       []string{"p2p://" + strings.Repeat("ab", 32)},
+		},
+	}
+	a.server.p2pProbe = p2p.ProbeResult{
+		IrohEndpointID:    strings.Repeat("ab", 32),
+		IrohRelayURL:      "https://usw1-1.relay.n0.iroh.link.",
+		RelayConnected:    true,
+		FakeIPTUNDetected: true,
+		HolePunchReady:    false,
+		RelayProbes: []p2p.RelayProbeResult{
+			{URL: "https://relay-cn.example.com/", Reachable: true, RTTMs: 24, ResolvedIP: "114.114.114.114"},
+			{URL: "https://usw1-1.relay.n0.iroh.link/", Reachable: true, RTTMs: 560, ResolvedIP: "198.18.0.30", FakeIP: true},
+		},
+	}
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 980)
+	for _, want := range []string{
+		"检测到 Fake-IP TUN (198.18.x.x)",
+		"仅中继 · relay-cn.example.com 24ms · usw1-1.relay.n0.iroh.link 560ms (Fake-IP)",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing zh-Hans P2P diagnostics text %q in %v", want, tt.Texts())
+		}
+	}
+
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
+	for _, want := range []string{
+		"Fake-IP TUN (198.18.x.x) detected",
+		"Relay only · relay-cn.example.com 24ms · usw1-1.relay.n0.iroh.link 560ms (Fake-IP)",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing en P2P diagnostics text %q in %v", want, tt.Texts())
+		}
+	}
+}
+
+func TestP2PDiagnosticsModalShowsVerdictRelaysAndRemotePeers(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.server.draftReady = true
+	a.server.p2pDiagOpen = true
+	a.server.draft = kongd.ServerSettings{
+		LANEnabled: true,
+		P2PEnabled: true,
+	}
+	a.server.status = kongd.ServerStatus{
+		HostID:    "hostid:localmac",
+		HostLabel: "kong-dev",
+		Settings:  a.server.draft,
+		Network: kongd.NetworkStatus{
+			P2PEnabled:         true,
+			IrohEndpointID:     strings.Repeat("ab", 32),
+			IrohRelayURL:       "https://usw1-1.relay.n0.iroh.link./",
+			IrohDirectAddrs:    []string{"192.168.199.179:56607", "198.18.0.1:56607"},
+			IrohHasPublicAddr:  false,
+			IrohFakeIPTUN:      true,
+			IrohRelayConnected: true,
+			P2PAddresses:       []string{"p2p://" + strings.Repeat("ab", 32)},
+		},
+	}
+	a.server.p2pProbe = p2p.ProbeResult{
+		IrohEndpointID:    strings.Repeat("ab", 32),
+		IrohRelayURL:      "https://usw1-1.relay.n0.iroh.link./",
+		RelayConnected:    true,
+		DirectAddrs:       []string{"192.168.199.179:56607", "198.18.0.1:56607"},
+		FakeIPTUNDetected: true,
+		HolePunchReady:    false,
+		Warnings:          []string{p2p.WarnFakeIPTUNBlockingQAD, p2p.WarnHighRelayLatency},
+		RelayProbes: []p2p.RelayProbeResult{
+			{URL: "https://aps1-1.relay.n0.iroh.link/", Reachable: true, RTTMs: 1372, ResolvedIP: "198.18.0.26", FakeIP: true},
+			{URL: "https://usw1-1.relay.n0.iroh.link/", Reachable: true, RTTMs: 560, ResolvedIP: "198.18.0.30", FakeIP: true},
+		},
+	}
+
+	rec117 := kongd.HostRecord{
+		ID:              "host:x1177",
+		HostID:          "hostid:x1177",
+		Label:           "kong-lab-pc-01",
+		Endpoints:       []string{"p2p://" + strings.Repeat("cd", 32)},
+		IrohRelayURL:    "https://usw1-1.relay.n0.iroh.link./",
+		IrohDirectAddrs: []string{"10.0.0.231:62155", "198.18.0.1:62155"},
+		Source:          "icloud",
+	}
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{rec117}
+	a.hub.conns[rec117.ID] = &serverConnState{
+		record:               rec117,
+		connected:            true,
+		transportKind:        "p2p",
+		irohPathKind:         "relay",
+		rttMs:                481,
+		disconnectCount:      4,
+		lastDisconnectReason: "keepalive timeout",
+	}
+	a.hub.mu.Unlock()
+
+	tt := testpreview.NewTester(t, a.settingsView, 920, 820)
+	for _, want := range []string{
+		"P2P 连接诊断",
+		"检测到 Fake-IP TUN (198.18.x.x) 阻断了 UDP 打洞",
+		"复制代理旁路规则",
+		"中继测速与 DNS",
+		"远端 P2P 主机链路",
+		"lab-pc-01",
+		"P2P 中继",
+		"481 ms",
+		"对端同样存在 Fake-IP TUN（无公网 UDP）",
+		"已断连 4 次 · 最近：keepalive timeout",
+		"复制诊断报告",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing zh-Hans P2P diag modal text %q in %v", want, tt.Texts())
+		}
+	}
+	saveDevicesTestPNG(t, tt.Image(), "p2p-diag-modal-zh.png")
+
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
+	for _, want := range []string{
+		"P2P Connection Diagnostics",
+		"Fake-IP TUN (198.18.x.x) is blocking direct UDP hole punching",
+		"Copy Proxy Bypass Rules",
+		"Relay Latency & DNS",
+		"Remote P2P Hosts",
+		"Peer also has Fake-IP TUN (no public UDP)",
+		"4 disconnects · last: keepalive timeout",
+		"Copy Report",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing en P2P diag modal text %q in %v", want, tt.Texts())
+		}
+	}
+	saveDevicesTestPNG(t, tt.Image(), "p2p-diag-modal-en.png")
+
+	report := a.formatP2PDiagnosticsReport(a.effectiveP2PProbeSnapshot())
+	for _, want := range []string{"lab-pc-01", "peer_fake_ip=true", "disconnects=4", "[FAKE-IP]"} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("report missing %q:\n%s", want, report)
+		}
+	}
 }
 
 func TestDevicesNetworkWaitingKeychainHint(t *testing.T) {
@@ -820,5 +1005,369 @@ func TestDevicesSettingsPairedClientsShowDeviceNames(t *testing.T) {
 	}
 	if tt.HasText("同一 iCloud 设备") {
 		t.Fatalf("expected real device names instead of generic iCloud label; texts=%v", tt.Texts())
+	}
+}
+
+func TestCloudMethodEditorPersistsEnablingLastTransport(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "kong-methods-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sockPath := filepath.Join(dir, "s.sock")
+
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(dir, "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", dir)
+	t.Setenv("KONG_SERVER_SOCK", "")
+	t.Setenv("KONG_SERVER", "")
+
+	srvCfg := kongd.Config{
+		StateDir:         dir,
+		SocketPath:       sockPath,
+		DirectListenAddr: "127.0.0.1:0",
+	}
+	srv, err := kongd.NewServer(srvCfg, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(runCtx) }()
+	t.Cleanup(func() {
+		cancelRun()
+		<-done
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var cli *kongd.Client
+	var lastErr error
+	for i := 0; i < 80; i++ {
+		c, _, cErr := kongd.Connect(ctx, kongd.ClientOptions{
+			Config:    srvCfg,
+			AutoStart: false,
+		})
+		if cErr == nil {
+			cli = c
+			break
+		}
+		lastErr = cErr
+		time.Sleep(25 * time.Millisecond)
+	}
+	if cli == nil {
+		t.Fatalf("failed to connect to test local server: %v", lastErr)
+	}
+	defer cli.Close(context.Background())
+
+	const (
+		lanEP = "https://192.168.199.179:50127"
+		tsEP  = "https://dev.tail123.ts.net"
+		p2pEP = "p2p://dev-peer"
+	)
+	putOut, err := cli.PutHost(ctx, kongd.HostRecord{
+		HostID:              "hostid:dev-peer",
+		Label:               "dev",
+		Endpoints:           []string{lanEP, tsEP},
+		Source:              "icloud",
+		RegistryManaged:     true,
+		TransportSelections: []string{"lan", "tailscale"},
+	})
+	if err != nil {
+		t.Fatalf("seed PutHost: %v", err)
+	}
+
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: dir}
+	a.server.client = cli
+	a.server.connected = true
+	a.cloudMesh.mu.Lock()
+	a.cloudMesh.registry = []cloudRegistryHost{{
+		HostID:             "hostid:dev-peer",
+		Label:              "dev",
+		Endpoints:          []string{lanEP, tsEP, p2pEP},
+		LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+	}}
+	a.cloudMesh.mu.Unlock()
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: putOut.Hosts, Hash: putOut.Hash})
+	defer a.shutdownRemoteHub()
+
+	a.openCloudMethodEditor(putOut.Host)
+	if !reflect.DeepEqual(a.remoteHostsUI.cloudImportChoices, []string{"lan", "tailscale", "p2p"}) {
+		t.Fatalf("choices = %v, want [lan tailscale p2p]", a.remoteHostsUI.cloudImportChoices)
+	}
+	if !a.remoteHostsUI.cloudImportSelections["lan"] || !a.remoteHostsUI.cloudImportSelections["tailscale"] || a.remoteHostsUI.cloudImportSelections["p2p"] {
+		t.Fatalf("initial selections = %+v, want lan=true tailscale=true p2p=false", a.remoteHostsUI.cloudImportSelections)
+	}
+
+	a.remoteHostsUI.cloudImportSelections["p2p"] = true
+	a.submitCloudImport()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if !a.remoteHostsUI.cloudImportSaving && !a.remoteHostsUI.cloudImportOpen {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if a.remoteHostsUI.cloudImportErr != "" || a.remoteHostsUI.cloudImportOpen {
+		t.Fatalf("submitCloudImport did not finish cleanly: open=%v saving=%v err=%q",
+			a.remoteHostsUI.cloudImportOpen, a.remoteHostsUI.cloudImportSaving, a.remoteHostsUI.cloudImportErr)
+	}
+
+	listed, err := cli.ListHosts(ctx)
+	if err != nil {
+		t.Fatalf("ListHosts after save: %v", err)
+	}
+	if len(listed.Hosts) != 1 {
+		t.Fatalf("expected 1 host, got %+v", listed.Hosts)
+	}
+	saved := listed.Hosts[0]
+	if !slices.Equal(saved.TransportSelections, []string{"lan", "p2p", "tailscale"}) {
+		t.Fatalf("persisted TransportSelections = %v, want [lan p2p tailscale]", saved.TransportSelections)
+	}
+	if !slices.Contains(saved.Endpoints, p2pEP) {
+		t.Fatalf("persisted Endpoints = %v, missing %q", saved.Endpoints, p2pEP)
+	}
+
+	a.openCloudMethodEditor(saved)
+	if !a.remoteHostsUI.cloudImportSelections["lan"] || !a.remoteHostsUI.cloudImportSelections["tailscale"] || !a.remoteHostsUI.cloudImportSelections["p2p"] {
+		t.Fatalf("reopened selections lost last option: %+v", a.remoteHostsUI.cloudImportSelections)
+	}
+}
+
+type stubDiscoveryRemoteHostStore struct {
+	discoverFn func(context.Context) (kongd.HostsDiscoverOutput, error)
+	hosts      []kongd.HostRecord
+}
+
+func (s *stubDiscoveryRemoteHostStore) ListHosts(context.Context) (kongd.HostsListOutput, error) {
+	return kongd.HostsListOutput{Hosts: slices.Clone(s.hosts), Hash: "h1"}, nil
+}
+
+func (s *stubDiscoveryRemoteHostStore) PutHost(_ context.Context, host kongd.HostRecord) (kongd.HostsPutOutput, error) {
+	s.hosts = append(s.hosts, host)
+	return kongd.HostsPutOutput{Host: host, Hosts: slices.Clone(s.hosts), Hash: "h2", Changed: true}, nil
+}
+
+func (s *stubDiscoveryRemoteHostStore) ApplyRegistryHost(_ context.Context, host kongd.HostRecord, _ bool) (kongd.HostsPutOutput, error) {
+	return kongd.HostsPutOutput{Host: host, Hosts: slices.Clone(s.hosts), Hash: "h1"}, nil
+}
+
+func (s *stubDiscoveryRemoteHostStore) PairHost(context.Context, kongd.HostsPairInput) (kongd.HostsPutOutput, error) {
+	return kongd.HostsPutOutput{}, nil
+}
+
+func (s *stubDiscoveryRemoteHostStore) RemoveHost(context.Context, string, string) (kongd.HostsRemoveOutput, error) {
+	return kongd.HostsRemoveOutput{}, nil
+}
+
+func (s *stubDiscoveryRemoteHostStore) DiscoverHosts(ctx context.Context) (kongd.HostsDiscoverOutput, error) {
+	if s.discoverFn != nil {
+		return s.discoverFn(ctx)
+	}
+	return kongd.HostsDiscoverOutput{}, nil
+}
+
+type slowDiscoveryCloudBackend struct {
+	mu          sync.Mutex
+	fetchGate   chan struct{}
+	peers       []applecloud.CloudPeerHost
+	reqCalls    int
+	statusErr   error
+}
+
+func (b *slowDiscoveryCloudBackend) Status(context.Context) (applecloud.AccountStatus, error) {
+	if b.statusErr != nil {
+		return applecloud.AccountStatus{}, b.statusErr
+	}
+	return applecloud.AccountStatus{
+		State:        "available",
+		ContainerID:  "iCloud.app.kong",
+		AccountScope: "test-scope",
+	}, nil
+}
+
+func (b *slowDiscoveryCloudBackend) FetchPeerHosts(ctx context.Context, _ string, _ []string) ([]applecloud.CloudPeerHost, error) {
+	if b.fetchGate != nil {
+		select {
+		case <-b.fetchGate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.peers), nil
+}
+
+func (b *slowDiscoveryCloudBackend) RequestPeerCredential(context.Context, string, string, string, string) error {
+	b.mu.Lock()
+	b.reqCalls++
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *slowDiscoveryCloudBackend) RevokePeerCredentialRequest(context.Context, string, string) error {
+	return nil
+}
+
+func (b *slowDiscoveryCloudBackend) WatchNetwork(context.Context) iter.Seq2[string, error] {
+	return func(func(string, error) bool) {}
+}
+
+func TestDiscoverRemoteHostsSlowCloudKitDoesNotSurfaceDeadlineExceeded(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	prevGrace := discoverCloudGraceTimeout
+	discoverCloudGraceTimeout = 40 * time.Millisecond
+	t.Cleanup(func() { discoverCloudGraceTimeout = prevGrace })
+
+	gate := make(chan struct{})
+	cloudPeer := applecloud.CloudPeerHost{
+		Card: applecloud.CloudHostCard{
+			SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+			HostID:             "hostid:cloud-peer",
+			Label:              "Cloud Mac",
+			Endpoints:          []string{"https://10.0.0.55:8421"},
+			TLSFingerprint:     "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+		},
+	}
+	cloudBackend := &slowDiscoveryCloudBackend{
+		fetchGate: gate,
+		peers:     []applecloud.CloudPeerHost{cloudPeer},
+	}
+
+	a := newApp()
+	a.server.connected = true
+	a.cloudMesh.backend = cloudBackend
+	store := &stubDiscoveryRemoteHostStore{
+		discoverFn: func(context.Context) (kongd.HostsDiscoverOutput, error) {
+			return kongd.HostsDiscoverOutput{Hosts: []kongd.DiscoveredHost{}}, nil
+		},
+	}
+
+	a.discoverRemoteHostsWithStore(store)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !a.remoteHostsUI.discoverLoading && a.remoteHostsUI.discoverDone {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if a.remoteHostsUI.discoverLoading || !a.remoteHostsUI.discoverDone {
+		t.Fatalf("expected scan spinner to settle after grace window while CloudKit is slow; loading=%v done=%v",
+			a.remoteHostsUI.discoverLoading, a.remoteHostsUI.discoverDone)
+	}
+	if a.remoteHostsUI.discoverErr != "" || a.remoteHostsUI.discoverTimedOut {
+		t.Fatalf("slow CloudKit polluted local discovery error: err=%q timedOut=%v",
+			a.remoteHostsUI.discoverErr, a.remoteHostsUI.discoverTimedOut)
+	}
+
+	// Unblock CloudKit in the background and verify the late peer merges cleanly.
+	close(gate)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(a.remoteHostsUI.discovered) == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(a.remoteHostsUI.discovered) != 1 || a.remoteHostsUI.discovered[0].HostID != "hostid:cloud-peer" {
+		t.Fatalf("expected background CloudKit peer to merge after grace window, got %+v", a.remoteHostsUI.discovered)
+	}
+}
+
+func TestDiscoverRemoteHostsLocalTimeoutRendersLocalizedMessage(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	prevLocal := localDiscoveryTimeout
+	prevGrace := discoverCloudGraceTimeout
+	localDiscoveryTimeout = 30 * time.Millisecond
+	discoverCloudGraceTimeout = 30 * time.Millisecond
+	t.Cleanup(func() {
+		localDiscoveryTimeout = prevLocal
+		discoverCloudGraceTimeout = prevGrace
+	})
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	a.cloudMesh.backend = &slowDiscoveryCloudBackend{}
+	store := &stubDiscoveryRemoteHostStore{
+		discoverFn: func(ctx context.Context) (kongd.HostsDiscoverOutput, error) {
+			<-ctx.Done()
+			return kongd.HostsDiscoverOutput{}, ctx.Err()
+		},
+	}
+
+	a.discoverRemoteHostsWithStore(store)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !a.remoteHostsUI.discoverLoading && a.remoteHostsUI.discoverDone {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !a.remoteHostsUI.discoverTimedOut || a.remoteHostsUI.discoverErr != "" {
+		t.Fatalf("expected discoverTimedOut=true with empty raw discoverErr, got timedOut=%v err=%q",
+			a.remoteHostsUI.discoverTimedOut, a.remoteHostsUI.discoverErr)
+	}
+
+	tt := testpreview.NewTester(t, a.settingsView, 893, 900)
+	if tt.HasText("context deadline exceeded") {
+		t.Fatalf("raw context deadline exceeded leaked to UI: %v", tt.Texts())
+	}
+	if !tt.HasText("Device scan timed out. Try scanning again.") {
+		t.Fatalf("missing localized discovery timeout text in %v", tt.Texts())
+	}
+}
+
+func TestDiscoveryRefreshSkipsRedundantCredentialRequests(t *testing.T) {
+	fp := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	backend := &slowDiscoveryCloudBackend{
+		peers: []applecloud.CloudPeerHost{{
+			Card: applecloud.CloudHostCard{
+				SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+				HostID:             "hostid:imported",
+				Label:              "Imported Mac",
+				Endpoints:          []string{"https://10.0.0.88:8421"},
+				TLSFingerprint:     fp,
+				LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+			},
+		}},
+	}
+	a := newApp()
+	a.cloudMesh.backend = backend
+	a.setCloudAccountScope("test-scope")
+	store := &stubDiscoveryRemoteHostStore{
+		hosts: []kongd.HostRecord{{
+			ID:                  "h1",
+			HostID:              "hostid:imported",
+			Label:               "Imported Mac",
+			Endpoints:           []string{"https://10.0.0.88:8421"},
+			TLSFingerprint:      fp,
+			Token:               "existing-token",
+			Source:              "icloud",
+			RegistryManaged:     true,
+			RegistryAccount:     "test-scope",
+			TransportSelections: []string{"lan"},
+		}},
+	}
+	a.markCloudCredentialRequested("hostid:imported", fp)
+
+	if _, _, err := a.refreshCloudRegistryForDiscovery(context.Background(), store); err != nil {
+		t.Fatalf("refreshCloudRegistryForDiscovery: %v", err)
+	}
+	backend.mu.Lock()
+	calls := backend.reqCalls
+	backend.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("expected 0 redundant RequestPeerCredential calls, got %d", calls)
 	}
 }

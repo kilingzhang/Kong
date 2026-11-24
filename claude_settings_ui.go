@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/locales"
 )
 
 type claudeMCPAuthPromptState struct {
+	sessionID   string
 	serverName  string
 	authURL     string
 	callbackURL string
@@ -24,7 +25,16 @@ type claudeMCPAuthPromptState struct {
 	errMsg      string
 }
 
+// A failed initial query is retained so a redraw cannot retry it. An explicit
+// refresh or a new connection can start another query.
+type claudeStatusQuery struct {
+	generation uint64
+	fallback   bool
+	err        error
+}
+
 type claudeSettingsFormState struct {
+	statusQuery      *claudeStatusQuery
 	inited           bool
 	lastSynced       agentsvc.ClaudeConfig
 	activeInstanceID string
@@ -33,6 +43,7 @@ type claudeSettingsFormState struct {
 	newInstanceDir   string
 	configDir        string
 	autoCompactStr   string
+	defaultEffort    string
 	idleCompactMode  string
 	launchArgs       string
 	customModels     string
@@ -41,8 +52,29 @@ type claudeSettingsFormState struct {
 	busy             bool
 	feedbackErr      string
 	feedbackMsg      string
-	dismissedCompact map[string]int64                    // sessionID -> session.UpdatedAt dismissed
-	mcpAuthPrompts   map[string]*claudeMCPAuthPromptState // sessionID -> pending external MCP OAuth prompt
+	dismissedCompact map[string]int64                     // sessionID -> session.UpdatedAt dismissed
+	mcpAuthPrompts   map[string]*claudeMCPAuthPromptState // sessionID+"\x00"+serverName -> pending external MCP OAuth prompt
+}
+
+func claudeMCPAuthPromptKey(sessionID, serverName string) string {
+	return strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(serverName)
+}
+
+func (a *app) claudeMCPAuthPromptsForSession(sessionID string) []*claudeMCPAuthPromptState {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || len(a.agent.claudeSettings.mcpAuthPrompts) == 0 {
+		return nil
+	}
+	var out []*claudeMCPAuthPromptState
+	for _, p := range a.agent.claudeSettings.mcpAuthPrompts {
+		if p != nil && p.sessionID == sid {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i].serverName) < strings.ToLower(out[j].serverName)
+	})
+	return out
 }
 
 func (a *app) recordClaudeMCPAuthRequired(sessionID, serverName string) {
@@ -54,15 +86,21 @@ func (a *app) recordClaudeMCPAuthRequired(sessionID, serverName string) {
 	if a.agent.claudeSettings.mcpAuthPrompts == nil {
 		a.agent.claudeSettings.mcpAuthPrompts = make(map[string]*claudeMCPAuthPromptState)
 	}
-	if cur := a.agent.claudeSettings.mcpAuthPrompts[sid]; cur != nil && cur.serverName == srv {
+	k := claudeMCPAuthPromptKey(sid, srv)
+	if cur := a.agent.claudeSettings.mcpAuthPrompts[k]; cur != nil {
 		return
 	}
-	a.agent.claudeSettings.mcpAuthPrompts[sid] = &claudeMCPAuthPromptState{serverName: srv}
+	a.agent.claudeSettings.mcpAuthPrompts[k] = &claudeMCPAuthPromptState{sessionID: sid, serverName: srv}
 }
 
 func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string, services ui.Services) {
+	entSID, rawSessionID := splitServerEntityID(sessionID)
 	sid := normalizeServerID(serverID)
-	prompt := a.agent.claudeSettings.mcpAuthPrompts[sessionID]
+	if sid == localServerID && entSID != localServerID {
+		sid = entSID
+	}
+	k := claudeMCPAuthPromptKey(sessionID, serverName)
+	prompt := a.agent.claudeSettings.mcpAuthPrompts[k]
 	if prompt == nil {
 		return
 	}
@@ -72,7 +110,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 
 	finish := func(authURL string, err error) {
 		apply := func() {
-			p := a.agent.claudeSettings.mcpAuthPrompts[sessionID]
+			p := a.agent.claudeSettings.mcpAuthPrompts[k]
 			if p == nil {
 				return
 			}
@@ -87,11 +125,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 			}
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
-			mygo.RunOnMain(apply)
-		} else {
-			apply()
-		}
+		a.runOnCodexBinaryMain(apply)
 	}
 
 	if a.agentUseLocalFallback(sid) {
@@ -103,7 +137,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			url, err := svc.AuthenticateClaudeMCPServer(ctx, sessionID, serverName)
+			url, err := svc.AuthenticateClaudeMCPServer(ctx, rawSessionID, serverName)
 			finish(url, err)
 		}()
 		return
@@ -120,7 +154,7 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 			AuthURL string `json:"auth_url"`
 		}
 		_, err := client.Call(ctx, "claude.mcp.authenticate", map[string]any{
-			"session_id":  sessionID,
+			"session_id":  rawSessionID,
 			"server_name": serverName,
 		}, &out)
 		finish(out.AuthURL, err)
@@ -128,12 +162,17 @@ func (a *app) startClaudeMCPAuthForServer(serverID, sessionID, serverName string
 }
 
 func (a *app) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, serverName, callbackURL string) {
+	entSID, rawSessionID := splitServerEntityID(sessionID)
 	sid := normalizeServerID(serverID)
+	if sid == localServerID && entSID != localServerID {
+		sid = entSID
+	}
 	cbURL := strings.TrimSpace(callbackURL)
 	if cbURL == "" {
 		return
 	}
-	prompt := a.agent.claudeSettings.mcpAuthPrompts[sessionID]
+	k := claudeMCPAuthPromptKey(sessionID, serverName)
+	prompt := a.agent.claudeSettings.mcpAuthPrompts[k]
 	if prompt != nil {
 		prompt.busy = true
 		prompt.errMsg = ""
@@ -143,20 +182,16 @@ func (a *app) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, serverN
 	finish := func(err error) {
 		apply := func() {
 			if err != nil {
-				if p := a.agent.claudeSettings.mcpAuthPrompts[sessionID]; p != nil {
+				if p := a.agent.claudeSettings.mcpAuthPrompts[k]; p != nil {
 					p.busy = false
 					p.errMsg = err.Error()
 				}
 			} else {
-				delete(a.agent.claudeSettings.mcpAuthPrompts, sessionID)
+				delete(a.agent.claudeSettings.mcpAuthPrompts, k)
 			}
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
-			mygo.RunOnMain(apply)
-		} else {
-			apply()
-		}
+		a.runOnCodexBinaryMain(apply)
 	}
 
 	if a.agentUseLocalFallback(sid) {
@@ -168,7 +203,7 @@ func (a *app) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, serverN
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			finish(svc.SubmitClaudeMCPOAuthCallback(ctx, sessionID, serverName, cbURL))
+			finish(svc.SubmitClaudeMCPOAuthCallback(ctx, rawSessionID, serverName, cbURL))
 		}()
 		return
 	}
@@ -181,11 +216,164 @@ func (a *app) submitClaudeMCPOAuthCallbackForServer(serverID, sessionID, serverN
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		_, err := client.Call(ctx, "claude.mcp.oauth_callback", map[string]any{
-			"session_id":   sessionID,
+			"session_id":   rawSessionID,
 			"server_name":  serverName,
 			"callback_url": cbURL,
 		}, nil)
 		finish(err)
+	}()
+}
+
+func (a *app) reconnectClaudeMCPServerForServer(serverID, sessionID, serverName string) {
+	entSID, rawSessionID := splitServerEntityID(sessionID)
+	sid := normalizeServerID(serverID)
+	if sid == localServerID && entSID != localServerID {
+		sid = entSID
+	}
+	k := claudeMCPAuthPromptKey(sessionID, serverName)
+	if prompt := a.agent.claudeSettings.mcpAuthPrompts[k]; prompt != nil {
+		prompt.busy = true
+		prompt.errMsg = ""
+		a.invalidateAllWindows()
+	}
+	finish := func(err error) {
+		apply := func() {
+			if err != nil {
+				if p := a.agent.claudeSettings.mcpAuthPrompts[k]; p != nil {
+					p.busy = false
+					p.errMsg = err.Error()
+				}
+			} else {
+				delete(a.agent.claudeSettings.mcpAuthPrompts, k)
+			}
+			a.invalidateAllWindows()
+		}
+		a.runOnCodexBinaryMain(apply)
+	}
+	if a.agentUseLocalFallback(sid) {
+		svc := a.ensureLocalAgentSvc()
+		if svc == nil {
+			finish(nil)
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			finish(svc.ReconnectClaudeMCPServer(ctx, rawSessionID, serverName))
+		}()
+		return
+	}
+	client := a.serverClientFor(sid)
+	if client == nil {
+		finish(nil)
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, err := client.Call(ctx, "claude.mcp.reconnect", map[string]any{
+			"session_id":  rawSessionID,
+			"server_name": serverName,
+		}, nil)
+		finish(err)
+	}()
+}
+
+func (a *app) stopClaudeTaskForSession(blockID, taskID string) {
+	blk := a.ensureLayout().Blocks[blockID]
+	if blk == nil || strings.TrimSpace(blk.SessionID) == "" || strings.TrimSpace(taskID) == "" {
+		return
+	}
+	sid, rawSessionID := splitServerEntityID(blk.SessionID)
+	if a.agentUseLocalFallback(sid) {
+		svc := a.ensureLocalAgentSvc()
+		if svc == nil {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			_ = svc.StopClaudeTask(ctx, rawSessionID, taskID)
+		}()
+		return
+	}
+	client := a.serverClientFor(sid)
+	if client == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, _ = client.Call(ctx, "claude.task.stop", map[string]any{
+			"session_id": rawSessionID,
+			"task_id":    taskID,
+		}, nil)
+	}()
+}
+
+func (a *app) claudeSyncExternalThreads(projectID string, done func(imported int, err error)) {
+	finish := func(imported int, err error) {
+		if done != nil {
+			done(imported, err)
+		}
+	}
+	opKey := agentPendingOpKey(agentPendingSync, projectID)
+	if opKey != "" && !a.beginAgentPendingOp(opKey, agentSyncOpTimeout, "") {
+		finish(0, errors.New(a.msg().HistoryImportBusy()))
+		return
+	}
+	complete := func(imported int, err error) {
+		a.finishAgentPendingOp(opKey)
+		finish(imported, err)
+	}
+	sid := localServerID
+	rawProjID := projectID
+	if projectID != "" {
+		sid, rawProjID = splitServerEntityID(projectID)
+	}
+	if a.agentUseLocalFallback(sid) {
+		if svc := a.ensureLocalAgentSvc(); svc != nil {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
+				defer cancel()
+				imported, snap, err := svc.SyncExternalClaudeThreads(ctx, rawProjID, true)
+				a.agentRunOnMain(func() {
+					if err == nil {
+						a.recordLocalAgentIndex(snap)
+						a.invalidateAllWindows()
+					}
+					complete(imported, err)
+				})
+			}()
+			return
+		}
+		complete(0, errors.New(a.msg().HistoryImportServiceUnavailable()))
+		return
+	}
+	a.ensureServerReadyForAction(sid)
+	gen := a.serverGenFor(sid)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), agentSyncOpTimeout)
+		defer cancel()
+		var out struct {
+			Imported int                    `json:"imported"`
+			Index    agentsvc.IndexSnapshot `json:"index"`
+		}
+		_, err := a.callAgentRPC(ctx, sid, "claude.session.sync_external", map[string]any{
+			"project_id":       rawProjID,
+			"include_archived": true,
+		}, &out)
+		a.agentRunOnMain(func() {
+			if err != nil {
+				complete(0, err)
+				return
+			}
+			if a.serverGenFor(sid) == gen {
+				a.recordServerAgentIndex(sid, out.Index)
+				a.invalidateAllWindows()
+			}
+			complete(out.Imported, nil)
+		})
 	}()
 }
 
@@ -300,8 +488,6 @@ func (a *app) applyClaudeStatus(serverID string, st agentsvc.ClaudeStatus) {
 	if sid == localServerID {
 		a.agent.claude = st
 		a.agent.claudeLoaded = true
-		a.agent.claudeLoading = false
-		a.agent.claudeErr = ""
 		return
 	}
 	a.hub.mu.Lock()
@@ -329,80 +515,76 @@ func (a *app) refreshClaudeStatusAsync() {
 	a.refreshClaudeStatusForServerAsync(localServerID, false)
 }
 
+func (a *app) claudeFormForServer(sid string) *claudeSettingsFormState {
+	if sid == localServerID {
+		return &a.agent.claudeSettings
+	}
+	return &a.remoteDeviceSettings(sid).claudeForm
+}
+
+func (q *claudeStatusQuery) matches(generation uint64, fallback bool) bool {
+	return q != nil && q.generation == generation && q.fallback == fallback
+}
+
 func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 	sid := normalizeServerID(serverID)
-	if a.agentUseLocalFallback(sid) {
-		if svc := a.ensureLocalAgentSvc(); svc != nil {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
-				defer cancel()
-				st, err := svc.RefreshClaudeStatus(ctx, force)
-				apply := func() {
-					if err != nil && !st.Installed {
-						if sid == localServerID {
-							a.agent.claudeErr = err.Error()
-						}
-					} else {
-						a.applyClaudeStatus(sid, st)
-					}
-					a.invalidateAllWindows()
-				}
-				if a.runtimeReady {
-					mygo.RunOnMain(apply)
-				} else {
-					apply()
-				}
-			}()
-		}
-		return
-	}
 	client := a.serverClientFor(sid)
+	var svc localAgentService
 	if client == nil {
-		return
-	}
-	if sid == localServerID {
-		if a.agent.claudeLoading && !force {
+		if !a.agentUseLocalFallback(sid) {
 			return
 		}
-		a.agent.claudeLoading = true
+		svc = a.ensureLocalAgentSvc()
+		if svc == nil {
+			return
+		}
 	}
-	gen := a.server.gen
+
+	form := a.claudeFormForServer(sid)
+	gen := a.serverGenFor(sid)
+	if q := form.statusQuery; q.matches(gen, client == nil) && q.err == nil {
+		return
+	}
+	query := &claudeStatusQuery{generation: gen, fallback: client == nil}
+	form.statusQuery = query
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cancel()
 		var st agentsvc.ClaudeStatus
-		method := "claude.refresh"
-		var payload any = map[string]any{"force": force}
-		_, err := client.Call(ctx, method, payload, &st)
-		if err != nil {
-			// Fall back to lightweight cached status if probe RPC fails.
-			var cached agentsvc.ClaudeStatus
-			if _, cErr := client.Call(ctx, "claude.status", nil, &cached); cErr == nil {
-				st = cached
+		var err error
+		if svc != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
+			defer cancel()
+			st, err = svc.RefreshClaudeStatus(ctx, force)
+			if st.Installed {
+				// A failed capability probe can still supply a usable status.
 				err = nil
 			}
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			_, err = client.Call(ctx, "claude.refresh", map[string]any{"force": force}, &st)
+			if err != nil {
+				var cached agentsvc.ClaudeStatus
+				if _, cacheErr := client.Call(ctx, "claude.status", nil, &cached); cacheErr == nil {
+					st, err = cached, nil
+				}
+			}
 		}
-		apply := func() {
-			if sid == localServerID && a.server.gen != gen {
+		a.runOnCodexBinaryMain(func() {
+			if form.statusQuery != query {
 				return
 			}
-			if sid == localServerID {
-				a.agent.claudeLoading = false
-				if err != nil {
-					a.agent.claudeErr = err.Error()
-				} else {
-					a.applyClaudeStatus(sid, st)
-				}
-			} else if err == nil {
+			if a.serverGenFor(sid) != gen || a.serverClientFor(sid) != client {
+				form.statusQuery = nil
+				return
+			}
+			if err != nil {
+				query.err = err
+			} else {
+				form.statusQuery = nil
 				a.applyClaudeStatus(sid, st)
 			}
 			a.invalidateAllWindows()
-		}
-		if a.runtimeReady {
-			mygo.RunOnMain(apply)
-		} else {
-			apply()
-		}
+		})
 	}()
 }
 
@@ -462,7 +644,7 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 				err = sErr
 				st = svc.ClaudeStatus(ctx)
 				if err == nil {
-					mygo.RunOnMain(func() { a.applyAgentIndex(snap) })
+					a.runOnCodexBinaryMain(func() { a.applyAgentIndex(snap) })
 				}
 			default:
 				st = svc.ClaudeStatus(ctx)
@@ -479,11 +661,7 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 				}
 				a.invalidateAllWindows()
 			}
-			if a.runtimeReady {
-				mygo.RunOnMain(apply)
-			} else {
-				apply()
-			}
+			a.runOnCodexBinaryMain(apply)
 		}()
 		return
 	}
@@ -509,10 +687,8 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 			}
 			_, err = client.Call(ctx, method, payload, &syncResp)
 			if err == nil {
-				mygo.RunOnMain(func() {
-					if sid == localServerID {
-						a.applyAgentIndex(syncResp.Index)
-					}
+				a.runOnCodexBinaryMain(func() {
+					a.recordServerAgentIndex(sid, syncResp.Index)
 				})
 			}
 			_, _ = client.Call(ctx, "claude.status", nil, &st)
@@ -531,11 +707,7 @@ func (a *app) runClaudeRPCForServer(serverID, method string, payload any, timeou
 			}
 			a.invalidateAllWindows()
 		}
-		if a.runtimeReady {
-			mygo.RunOnMain(apply)
-		} else {
-			apply()
-		}
+		a.runOnCodexBinaryMain(apply)
 	}()
 }
 
@@ -721,71 +893,85 @@ func (a *app) renderClaudeComposerBanner(
 			a.renderAgentNoticeBanner(c, p, "warning", reason)
 			return
 		}
-		// External MCP server OAuth banner (aligns with T3 Code's once-per-session MCP sign-in flow).
+		// External MCP server OAuth banners (keyed per session+server so concurrent servers never collide).
 		if blk.SessionID != "" {
-			if mcpPrompt := a.agent.claudeSettings.mcpAuthPrompts[blk.SessionID]; mcpPrompt != nil {
-				tone := resolvePillTone("info", p)
-				services := c.Services()
-				banner := ui.Row(c.Key("claude-mcp-auth-banner-"+blkKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
-				a.applyPillSurface(banner, c, p, 18, false)
-				banner.Children(func() {
-					renderPillStatusGlyph(c, "claude-mcp-auth-glyph-"+blkKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
-					msg := tx.ClaudeBannerMCPAuthFmt(mcpPrompt.serverName)
-					if mcpPrompt.errMsg != "" {
-						msg = msg + " · " + mcpPrompt.errMsg
-					}
-					ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
-					if mcpPrompt.authURL == "" {
-						signBtn := ui.ButtonBase(c.Key("claude-mcp-signin-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-							Background(p.Accent).Disabled(mcpPrompt.busy).Label(tx.ClaudeBannerMCPAuthSignIn())
-						signBtn.Children(func() {
-							ui.Text(c, tx.ClaudeBannerMCPAuthSignIn()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
-						})
-						signBtn.OnClick(func() {
-							a.startClaudeMCPAuthForServer(sid, blk.SessionID, mcpPrompt.serverName, services)
-						})
-					} else {
-						openBtn := ui.ButtonBase(c.Key("claude-mcp-open-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-							Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerOpenLinkAction())
-						openBtn.Children(func() {
-							ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
-						})
-						openBtn.OnClick(func() { services.OpenURL(mcpPrompt.authURL) })
-
-						cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+blkKey), &mcpPrompt.callbackURL).
-							Width(180).Height(24).Padding(0, 8).Radius(12).
-							FontSize(11.5).TextColor(p.Text).PlaceholderColor(p.Muted).
-							Background(p.SurfaceSubtle).Border(0.5, p.Border).
-							Placeholder(tx.ClaudeBannerMCPAuthCallbackPlaceholder()).
-							Label(tx.ClaudeBannerMCPAuthFinish())
-						submitCB := func() {
-							a.submitClaudeMCPOAuthCallbackForServer(sid, blk.SessionID, mcpPrompt.serverName, mcpPrompt.callbackURL)
+			prompts := a.claudeMCPAuthPromptsForSession(blk.SessionID)
+			if len(prompts) > 0 {
+				for _, mcpPrompt := range prompts {
+					prompt := mcpPrompt
+					pKey := blkKey + "-" + prompt.serverName
+					tone := resolvePillTone("info", p)
+					services := c.Services()
+					banner := ui.Row(c.Key("claude-mcp-auth-banner-"+pKey)).FillWidth().MinHeight(36).Padding(6, 10, 6, 12).Gap(8).AlignItems(ui.Center).MinWidth(0)
+					a.applyPillSurface(banner, c, p, 18, false)
+					banner.Children(func() {
+						renderPillStatusGlyph(c, "claude-mcp-auth-glyph-"+pKey, tone.glyphKind, tone.indicatorColor, c.Theme().Dark, p, a.pillMotionDisabled(c))
+						msg := tx.ClaudeBannerMCPAuthFmt(prompt.serverName)
+						if prompt.errMsg != "" {
+							msg = msg + " · " + prompt.errMsg
 						}
-						cbIn.OnSubmit(submitCB)
+						ui.Text(c, msg).FontSize(12.5).FontWeight(500).TextColor(tone.titleColor).Grow(1).MinWidth(0)
+						if prompt.authURL == "" {
+							signBtn := ui.ButtonBase(c.Key("claude-mcp-signin-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+								Background(p.Accent).Disabled(prompt.busy).Label(tx.ClaudeBannerMCPAuthSignIn())
+							signBtn.Children(func() {
+								ui.Text(c, tx.ClaudeBannerMCPAuthSignIn()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+							})
+							signBtn.OnClick(func() {
+								a.startClaudeMCPAuthForServer(sid, blk.SessionID, prompt.serverName, services)
+							})
 
-						finBtn := ui.ButtonBase(c.Key("claude-mcp-finish-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-							Background(p.Accent).Disabled(mcpPrompt.busy || strings.TrimSpace(mcpPrompt.callbackURL) == "").Label(tx.ClaudeBannerMCPAuthFinish())
-						finBtn.Children(func() {
-							ui.Text(c, tx.ClaudeBannerMCPAuthFinish()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+							recBtn := ui.ButtonBase(c.Key("claude-mcp-reconnect-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+								Background(p.Hover).Border(0.5, p.Border).Disabled(prompt.busy).Label(tx.ClaudeBannerMCPReconnectAction())
+							recBtn.Children(func() {
+								ui.Text(c, tx.ClaudeBannerMCPReconnectAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+							})
+							recBtn.OnClick(func() {
+								a.reconnectClaudeMCPServerForServer(sid, blk.SessionID, prompt.serverName)
+							})
+						} else {
+							openBtn := ui.ButtonBase(c.Key("claude-mcp-open-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+								Background(p.Hover).Border(0.5, p.Border).Label(tx.AgyBannerOpenLinkAction())
+							openBtn.Children(func() {
+								ui.Text(c, tx.AgyBannerOpenLinkAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+							})
+							openBtn.OnClick(func() { services.OpenURL(prompt.authURL) })
+
+							cbIn := ui.TextInputBase(c.Key("claude-mcp-cb-"+pKey), &prompt.callbackURL).
+								Width(180).Height(24).Padding(0, 8).Radius(12).
+								FontSize(11.5).TextColor(p.Text).PlaceholderColor(p.Muted).
+								Background(p.SurfaceSubtle).Border(0.5, p.Border).
+								Placeholder(tx.ClaudeBannerMCPAuthCallbackPlaceholder()).
+								Label(tx.ClaudeBannerMCPAuthFinish())
+							submitCB := func() {
+								a.submitClaudeMCPOAuthCallbackForServer(sid, blk.SessionID, prompt.serverName, prompt.callbackURL)
+							}
+							cbIn.OnSubmit(submitCB)
+
+							finBtn := ui.ButtonBase(c.Key("claude-mcp-finish-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+								Background(p.Accent).Disabled(prompt.busy || strings.TrimSpace(prompt.callbackURL) == "").Label(tx.ClaudeBannerMCPAuthFinish())
+							finBtn.Children(func() {
+								ui.Text(c, tx.ClaudeBannerMCPAuthFinish()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+							})
+							finBtn.OnClick(submitCB)
+						}
+						disBtn := ui.ButtonBase(c.Key("claude-mcp-dismiss-"+pKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
+							Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerDismissAction())
+						disBtn.Children(func() {
+							ui.Text(c, tx.ClaudeBannerDismissAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
 						})
-						finBtn.OnClick(submitCB)
-					}
-					disBtn := ui.ButtonBase(c.Key("claude-mcp-dismiss-"+blkKey)).Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-						Background(p.Hover).Border(0.5, p.Border).Label(tx.ClaudeBannerDismissAction())
-					disBtn.Children(func() {
-						ui.Text(c, tx.ClaudeBannerDismissAction()).FontSize(11.5).FontWeight(500).TextColor(p.Text).SingleLine()
+						disBtn.OnClick(func() {
+							delete(a.agent.claudeSettings.mcpAuthPrompts, claudeMCPAuthPromptKey(blk.SessionID, prompt.serverName))
+							a.invalidateAllWindows()
+						})
 					})
-					disBtn.OnClick(func() {
-						delete(a.agent.claudeSettings.mcpAuthPrompts, blk.SessionID)
-						a.invalidateAllWindows()
-					})
-				})
+				}
 				return
 			}
 		}
 		// Stale >200K prompt-cache compaction banner (aligns with T3 Code claudeCompaction.ts).
 		if blk.SessionID != "" && st.Config.IdleCompactionMode != agentsvc.ClaudeIdleCompactionNever {
-			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == agentsvc.EngineClaude && sess.Status != "running" {
+			if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.EffectiveEngine() == agentsvc.EngineClaude && !sess.HasActiveWork() {
 				sv := a.agent.sessions[blk.SessionID]
 				var ctxTok int64
 				if sv != nil && sv.tokenUsage != nil {
@@ -841,8 +1027,12 @@ func (a *app) renderClaudeComposerBanner(
 func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
 	t := c.Theme()
-	st := a.agent.claude
-	form := &a.agent.claudeSettings
+	previewSID := a.settingsPreviewServerID()
+	st, loaded := a.claudeStatusForServer(previewSID)
+	form := a.claudeFormForServer(previewSID)
+	runTargetClaude := func(method string, payload any, timeout time.Duration, _ bool) {
+		a.runClaudeRPCForServer(previewSID, method, payload, timeout)
+	}
 
 	if !form.inited || !claudeConfigEqual(form.lastSynced, st.Config) {
 		form.inited = true
@@ -857,6 +1047,7 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 		} else {
 			form.autoCompactStr = ""
 		}
+		form.defaultEffort = strings.TrimSpace(st.Config.DefaultEffort)
 		form.idleCompactMode = st.Config.IdleCompactionMode
 		if form.idleCompactMode == "" {
 			form.idleCompactMode = agentsvc.ClaudeIdleCompactionReturn
@@ -866,11 +1057,17 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 		form.envText = formatClaudeEnvText(st.Config.Env)
 	}
 
-	hasControlBackend := (a.server.client != nil && a.server.connected) || a.agent.localSvc != nil
-	if hasControlBackend && !a.agent.claudeLoaded && !a.agent.claudeLoading {
-		a.refreshClaudeStatusAsync()
+	client := a.serverClientFor(previewSID)
+	hasControlBackend := client != nil || (previewSID == localServerID && a.agent.localSvc != nil)
+	query := form.statusQuery
+	if !query.matches(a.serverGenFor(previewSID), client == nil) {
+		query = nil
 	}
-	busy := form.busy || a.agent.claudeLoading
+	if hasControlBackend && !loaded && query == nil {
+		a.refreshClaudeStatusForServerAsync(previewSID, false)
+		query = form.statusQuery
+	}
+	busy := form.busy || (query != nil && query.err == nil)
 
 	instanceOpts := make([]selectOption, 0, max(1, len(st.Config.Instances)))
 	if len(st.Config.Instances) == 0 {
@@ -906,6 +1103,15 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 			if st.PlanLabel != "" {
 				parts = append(parts, st.PlanLabel)
 			}
+			if st.APIProvider != "" && st.APIProvider != "firstParty" {
+				parts = append(parts, tx.ClaudeAccountProviderMetaFmt(st.APIProvider))
+			}
+			if st.CustomEndpoint != "" {
+				parts = append(parts, tx.ClaudeAccountEndpointMetaFmt(st.CustomEndpoint))
+			}
+			if st.TokenSource != "" && st.TokenSource != "none" {
+				parts = append(parts, tx.ClaudeAccountTokenSourceMetaFmt(st.TokenSource))
+			}
 			if len(st.Models) > 0 {
 				parts = append(parts, tx.ClaudeAccountModelsFmt(strconv.Itoa(len(st.Models))))
 			}
@@ -913,7 +1119,7 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 		case agentsvc.ClaudeAuthStatusUnauthenticated:
 			statusSummary = tx.ClaudeAccountStatusSignedOut()
 		}
-	} else if a.agent.claudeLoaded {
+	} else if loaded {
 		statusSummary = tx.ClaudeStatusMissingBinary()
 	}
 
@@ -925,9 +1131,9 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 					MinWidth(160).Label(tx.ClaudeAccountProfileTitle()).
 					Disabled(busy || !hasControlBackend).
 					OnChange(func() {
-						a.runClaudeRPCForServer(localServerID, "claude.instances.select", map[string]any{
+						runTargetClaude("claude.instances.select", map[string]any{
 							"id": form.activeInstanceID,
-						}, 25*time.Second)
+						}, 25*time.Second, true)
 					})
 				addBtn := ui.ButtonBase(c.Key("claude-settings-instance-add")).
 					Height(28).Padding(0, 10).Radius(7).Center().
@@ -951,9 +1157,9 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 						ui.Text(c, tx.ClaudeAccountProfileRemoveAction()).FontSize(12).FontWeight(500).TextColor(p.Danger).SingleLine()
 					})
 					remBtn.OnClick(func() {
-						a.runClaudeRPCForServer(localServerID, "claude.instances.remove", map[string]any{
+						runTargetClaude("claude.instances.remove", map[string]any{
 							"id": activeInstID,
-						}, 25*time.Second)
+						}, 25*time.Second, false)
 					})
 				}
 			})
@@ -970,10 +1176,10 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 				form.addingInstance = false
 				form.newInstanceName = ""
 				form.newInstanceDir = ""
-				a.runClaudeRPCForServer(localServerID, "claude.instances.upsert", agentsvc.ClaudeAccountInstance{
+				runTargetClaude("claude.instances.upsert", agentsvc.ClaudeAccountInstance{
 					Name:      name,
 					ConfigDir: dir,
-				}, 25*time.Second)
+				}, 25*time.Second, true)
 			}
 			ui.Row(c).Padding(8, 0).Gap(6).AlignItems(ui.Center).Children(func() {
 				nameIn := ui.TextInputBase(c.Key("claude-settings-instance-new-name"), &form.newInstanceName).
@@ -1028,10 +1234,11 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 						ui.Text(c, tx.ClaudeBannerSignInAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 					})
 					signBtn.OnClick(func() {
-						a.runClaudeRPCForServer(localServerID, "claude.auth.login", nil, 20*time.Second)
+						runTargetClaude("claude.auth.login", nil, 20*time.Second, false)
 					})
 				}
-				if st.Installed {
+				retryInitial := !loaded && query != nil && query.err != nil
+				if st.Installed || retryInitial {
 					refBtn := ui.ButtonBase(c.Key("claude-settings-refresh")).
 						Height(28).Padding(0, 10).Radius(7).Center().
 						Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
@@ -1041,9 +1248,14 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 						ui.Text(c, tx.ClaudeAccountRefreshAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 					})
 					refBtn.OnClick(func() {
-						a.runClaudeRPCForServer(localServerID, "claude.models.refresh", nil, 25*time.Second)
+						if retryInitial {
+							a.refreshClaudeStatusForServerAsync(previewSID, true)
+							return
+						}
+						runTargetClaude("claude.models.refresh", nil, 25*time.Second, true)
 					})
-
+				}
+				if st.Installed {
 					impBtn := ui.ButtonBase(c.Key("claude-settings-import")).
 						Height(28).Padding(0, 10).Radius(7).Center().
 						Background(t.Text.Alpha(0.06)).Border(0.5, p.Border).
@@ -1053,7 +1265,7 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 						ui.Text(c, tx.ClaudeAccountImportAction()).FontSize(12).FontWeight(500).TextColor(p.Text).SingleLine()
 					})
 					impBtn.OnClick(func() {
-						a.runClaudeRPCForServer(localServerID, "claude.session.sync_external", map[string]any{"include_archived": true}, 20*time.Second)
+						runTargetClaude("claude.session.sync_external", map[string]any{"include_archived": true}, 20*time.Second, false)
 					})
 				}
 				if st.Installed && st.AuthStatus == agentsvc.ClaudeAuthStatusAuthenticated && st.CustomEndpoint == "" && (st.APIProvider == "" || st.APIProvider == "firstParty") {
@@ -1066,7 +1278,7 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 						ui.Text(c, tx.ClaudeAccountSignOutAction()).FontSize(12).FontWeight(500).TextColor(p.Danger).SingleLine()
 					})
 					outBtn.OnClick(func() {
-						a.runClaudeRPCForServer(localServerID, "claude.auth.logout", nil, 20*time.Second)
+						runTargetClaude("claude.auth.logout", nil, 20*time.Second, false)
 					})
 				}
 			})
@@ -1076,13 +1288,30 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 			settingsRule(c, p)
 			ui.Row(c.Key("claude-settings-upgrade-advisory")).FillWidth().Padding(8, 10).Margin(8, 0, 8, 0).Radius(8).
 				Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
-				ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
+				ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 			})
+		} else if len(st.UpdateRequiredModels) > 0 {
+			names := make([]string, 0, len(st.UpdateRequiredModels))
+			for _, um := range st.UpdateRequiredModels {
+				if lbl := strings.TrimSpace(um.Name); lbl != "" {
+					names = append(names, lbl)
+				} else if um.Slug != "" {
+					names = append(names, um.Slug)
+				}
+			}
+			if len(names) > 0 {
+				settingsRule(c, p)
+				ui.Row(c.Key("claude-settings-update-models-advisory")).FillWidth().Padding(8, 10).Margin(8, 0, 8, 0).Radius(8).
+					Background(p.WarningContainer).Border(0.5, p.Warning.Alpha(0.35)).Children(func() {
+					ui.Text(c, tx.ClaudeAccountUpdateRequiredFmt(strings.Join(names, ", "))).FontSize(12).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
+				})
+			}
 		}
 
 		saveCfg := func() {
 			next := st.Config
 			next.ConfigDir = strings.TrimSpace(form.configDir)
+			next.DefaultEffort = strings.TrimSpace(form.defaultEffort)
 			next.IdleCompactionMode = strings.TrimSpace(form.idleCompactMode)
 			next.LaunchArgs = strings.TrimSpace(form.launchArgs)
 			next.CustomModels = parseClaudeCustomModelsText(form.customModels)
@@ -1094,7 +1323,7 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 			} else {
 				next.AutoCompactWindow = 0
 			}
-			a.runClaudeRPCForServer(localServerID, "claude.configure", next, 25*time.Second)
+			runTargetClaude("claude.configure", next, 25*time.Second, true)
 		}
 
 		settingsRule(c, p)
@@ -1141,9 +1370,26 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 
 		if form.showAdvanced {
 			settingsRule(c, p)
+			effortOpts := []selectOption{
+				{Value: "", Label: tx.ClaudeAccountDefaultEffortAuto()},
+				{Value: "low", Label: tx.AgentEffortLow()},
+				{Value: "medium", Label: tx.AgentEffortMedium()},
+				{Value: "high", Label: tx.AgentEffortHigh()},
+				{Value: "xhigh", Label: tx.AgentEffortXHigh()},
+				{Value: "max", Label: tx.AgentEffortMax()},
+			}
+			settingsRow(c, p, tx.ClaudeAccountDefaultEffortTitle(), tx.ClaudeAccountDefaultEffortDesc(), func() {
+				settingsSelect(c.Key("claude-settings-default-effort"), &form.defaultEffort, effortOpts).
+					MinWidth(210).Label(tx.ClaudeAccountDefaultEffortTitle()).
+					Disabled(busy || !hasControlBackend).
+					OnChange(saveCfg)
+			})
+
+			settingsRule(c, p)
 			idleOpts := []selectOption{
 				{Value: agentsvc.ClaudeIdleCompactionReturn, Label: tx.ClaudeAccountIdleCompactReturn()},
 				{Value: agentsvc.ClaudeIdleCompactionBeforeExpiry, Label: tx.ClaudeAccountIdleCompactBeforeExpiry()},
+				{Value: agentsvc.ClaudeIdleCompactionAfterIdle, Label: tx.ClaudeAccountIdleCompactAfterIdle()},
 				{Value: agentsvc.ClaudeIdleCompactionNever, Label: tx.ClaudeAccountIdleCompactNever()},
 			}
 			settingsRow(c, p, tx.ClaudeAccountIdleCompactTitle(), tx.ClaudeAccountIdleCompactDesc(), func() {
@@ -1196,12 +1442,28 @@ func (a *app) claudeAccountSettingsSection(c *ui.Context, p uiPalette, card ui.C
 					Label(tx.ClaudeAccountEnvTitle())
 				in.OnSubmit(saveCfg)
 			})
+
+			settingsRule(c, p)
+			ui.Row(c).FillWidth().Padding(8, 0, 4, 0).Justify(ui.End).Children(func() {
+				advSaveBtn := ui.ButtonBase(c.Key("claude-settings-advanced-save")).
+					Height(28).Padding(0, 12).Radius(7).Center().
+					Background(p.Accent).Disabled(busy || !hasControlBackend).
+					Label(tx.ClaudeAccountSaveAction())
+				advSaveBtn.Children(func() {
+					ui.Text(c, tx.ClaudeAccountSaveAction()).FontSize(12).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
+				})
+				advSaveBtn.OnClick(saveCfg)
+			})
 		}
 
-		if form.feedbackErr != "" {
+		feedback := form.feedbackErr
+		if feedback == "" && query != nil && query.err != nil && !loaded {
+			feedback = query.err.Error()
+		}
+		if feedback != "" {
 			settingsRule(c, p)
 			ui.Row(c).Padding(8, 0).Children(func() {
-				ui.Text(c, displayHomeText(form.feedbackErr)).FontSize(12).TextColor(p.Danger)
+				ui.Text(c, displayHomeText(feedback)).FontSize(12).TextColor(p.Danger).Selectable()
 			})
 		}
 	})

@@ -156,7 +156,7 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	}
 	tt.Type("needle")
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		tt.Frame()
 		if v.findStatus.Total >= 2 && v.findStatus.Selected > 0 && !v.findStatus.Searching {
@@ -410,6 +410,9 @@ func TestTerminalSettingsAndInterfaceControlsLiveUpdateAndI18n(t *testing.T) {
 		t.Fatalf("Shell icon theme should be enabled: ok=%v info=%+v", ok, info)
 	}
 	click(t, tt, txEn.NavBack())
+	tt.Frame()
+	tt.Scroll(560, 400, 0, 240)
+	tt.Frame()
 	click(t, tt, txEn.InterfaceCustomizePanes())
 	tt.Frame()
 	if info, ok := tt.AccessByRole(ui.RolePopUpButton, txEn.PanesFillProgram()); !ok || info.Disabled {

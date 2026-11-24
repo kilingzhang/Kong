@@ -430,7 +430,7 @@ func TestServerFieldWidthsAdaptToSettingsWindow(t *testing.T) {
 			a.server.connected = true
 			a.server.advancedOpen = true
 			a.acceptServerStatus(kongd.ServerStatus{Running: true, Version: kongd.Version, APIRevision: kongd.APIRevision, Settings: kongd.ServerSettings{TailscaleEnabled: true, TailscaleMode: "tsnet", Hostname: "kong-test", ControlURL: "https://controlplane.tailscale.com"}})
-			tt := testpreview.NewTester(t, a.settingsView, width, 1700)
+			tt := testpreview.NewTester(t, a.settingsView, width, 2000)
 			fields := map[string]ui.AccessInfo{}
 			for _, label := range []string{"Preferred Hostname", "Label"} {
 				field, ok := tt.AccessByRole(ui.RoleTextField, label)

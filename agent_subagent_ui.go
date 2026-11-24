@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -317,7 +316,6 @@ func (a *app) renderAgentSubagentRow(
 	title := formatAgentSubagentDisplayTitle(meta, sess)
 	model := meta.Model
 	effort := meta.ReasoningEffort
-	engine := agentSubagentEffectiveEngine(meta, sess)
 	branch := meta.Branch
 	worktree := meta.WorktreePath
 	envLabel := meta.RemoteEnvironmentLabel
@@ -357,69 +355,129 @@ func (a *app) renderAgentSubagentRow(
 	if sess != nil && sess.ID != "" {
 		targetID = sess.ID
 	}
+	rowEngine := agentSubagentEffectiveEngine(meta, sess)
+	if rowEngine != agentsvc.EngineClaude && a != nil {
+		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID != "" {
+			if parentSess, ok := a.agentFindSession(blk.SessionID); ok && parentSess.EffectiveEngine() == agentsvc.EngineClaude {
+				rowEngine = agentsvc.EngineClaude
+			}
+		}
+	}
+	claudeTaskID := strings.TrimSpace(meta.SubagentID)
+	if strings.HasPrefix(strings.ToLower(claudeTaskID), "claude:") {
+		claudeTaskID = strings.TrimSpace(claudeTaskID[len("claude:"):])
+	} else if strings.HasPrefix(strings.ToLower(claudeTaskID), "claudecode:") {
+		claudeTaskID = strings.TrimSpace(claudeTaskID[len("claudecode:"):])
+	}
+	if claudeTaskID == "" {
+		claudeTaskID = strings.TrimSpace(it.ID)
+	}
+	showClaudeStop := active && rowEngine == agentsvc.EngineClaude && claudeTaskID != ""
+
 	rowKey := "subagent-row-" + firstNonEmptyString(it.ID, targetID, "item")
-	minHeight := workspaceControlSize(c, 32)
+	minHeight := workspaceControlSize(c, 28)
 	if indented {
-		minHeight = workspaceControlSize(c, 30)
+		minHeight = workspaceControlSize(c, 26)
 	}
-	row := ui.ButtonBase(c.Key(rowKey)).FillWidth().MinWidth(0).
-		MinHeight(minHeight).Radius(8).
-		Gap(8).AlignItems(ui.Center).
-		Label(title + " · " + statusLabel).
-		Description(tx.AgentSubagentOpenHint())
-	if indented {
-		row.Padding(4, 10)
-	} else {
-		row.Padding(5, 10)
-	}
-	if row.Pressed() {
-		row.Background(p.Pressed).Border(0.75, p.Accent.Alpha(0.32))
-	} else if row.Hovered() {
-		row.Background(p.Hover).Border(0.75, tones.CardBorder)
-	} else {
-		row.Background(tones.CardBg.Alpha(0.72)).Border(0.5, tones.CardBorder)
-	}
+	rowFont := a.scaledDocFont(13.5)
+	dark := t.Dark
+	showBottomRule := !indented && !active
+	rowWrap := ui.Column(c.Key("subagent-row-wrap-" + firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(0)
+	rowWrap.Children(func() {
+		renderRowBtn := func() {
+			row := ui.ButtonBase(c.Key(rowKey)).MaxWidthPercent(100).MinWidth(0).
+				MinHeight(minHeight).Radius(7).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).
+				Gap(5).AlignItems(ui.Center).Justify(ui.Start).
+				Label(title + " · " + statusLabel).
+				Description(tx.AgentSubagentOpenHint())
+			if showClaudeStop {
+				row.Shrink(1)
+			}
+			if row.Pressed() {
+				row.Background(p.Pressed)
+			} else if row.Hovered() {
+				row.Background(p.Hover)
+			}
 
-	row.Children(func() {
-		renderAgentSubagentAvatar(c, p, tones, model, engine, status, 20, true)
+			activeRow := row.Hovered() || row.Pressed()
+			labelCol := agentTraceLabelColor(dark, p, activeRow)
+			metaCol := agentTraceMetaColor(dark, p, activeRow)
 
-		ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.Text).
-				SingleLine().Ellipsis("…").Shrink(0)
-			if envLabel != "" {
-				badge := ui.Box(c).Padding(1, 5).Radius(99).
-					Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0)
-				badge.Children(func() {
-					ui.Text(c, envLabel).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
+			row.Children(func() {
+				if active {
+					agentTraceStatusGutter(c).Children(func() {
+						renderPixelOrbitSpinner(c, 11, dark, p, a.agentMotionDisabled(c))
+					})
+				} else if status == agentsvc.SubagentStatusFailed || status == agentsvc.SubagentStatusWaiting {
+					agentTraceStatusGutter(c).Children(func() {
+						ui.Box(c).Size(5, 5).Radius(2.5).Background(agentSubagentStatusTone(p, tones, status))
+					})
+				}
+
+				ui.Text(c, title).FontSize(rowFont).TextColor(labelCol).
+					SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+
+				if envLabel != "" {
+					badge := ui.Box(c).Padding(1, 5).Radius(99).
+						Background(p.Accent.Alpha(0.10)).Border(0.5, p.Accent.Alpha(0.24)).Shrink(0)
+					badge.Children(func() {
+						ui.Text(c, envLabel).FontSize(10).FontWeight(500).TextColor(p.Accent).SingleLine()
+					})
+				}
+
+				statusColor := metaCol
+				if active || status == agentsvc.SubagentStatusFailed || status == agentsvc.SubagentStatusWaiting {
+					statusColor = agentSubagentStatusTone(p, tones, status)
+				}
+				ui.Text(c, statusLabel).FontSize(rowFont).TextColor(statusColor).SingleLine().Shrink(0)
+				if elapsedLabel != "" && active {
+					ui.Text(c, elapsedLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+				}
+				renderAgentTraceChevron(c, 0, metaCol)
+			})
+
+			a.renderAgentSubagentTooltip(c, t, p, tones, tx, row, title, model, effort, statusLabel, elapsedLabel, branch, worktree, envLabel, promptPreview, tooltipPreview, status)
+
+			row.OnClick(func() {
+				if targetID != "" {
+					a.agentOpenSubagentPane(targetID, blockID)
+					c.Services().Invalidate()
+				}
+			})
+		}
+
+		if showClaudeStop {
+			ui.Row(c.Key("subagent-row-bar-"+firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
+				renderRowBtn()
+				stopBtn := ui.ButtonBase(c.Key("subagent-row-stop-"+firstNonEmptyString(it.ID, targetID, "item"))).
+					Height(20).Padding(0, 7).Radius(6).Center().Shrink(0).
+					Background(p.DangerContainer).
+					Label(tx.AgentStopTaskAction()).
+					Tooltip(tx.AgentSubagentStopHint())
+				if stopBtn.Hovered() {
+					stopBtn.Background(p.Danger.Alpha(0.20))
+				}
+				stopBtn.Children(func() {
+					ui.Text(c, tx.AgentStopTaskAction()).FontSize(10.5).FontWeight(500).TextColor(p.DangerOnContainer).SingleLine()
 				})
-			}
-			if detail != "" && detail != statusLabel {
-				ui.Text(c, detail).FontSize(11.5).TextColor(tones.Secondary).
-					SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-			}
-		})
+				stopBtn.OnClick(func() {
+					a.stopClaudeTaskForSession(blockID, claudeTaskID)
+					c.Services().Invalidate()
+				})
+			})
+		} else {
+			renderRowBtn()
+		}
 
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			statusColor := agentSubagentStatusTone(p, tones, status)
-			if !agentsvc.IsSubagentActiveStatus(status) {
-				statusColor = tones.Secondary
+		if showBottomRule {
+			ruleAlpha := float32(0.08)
+			if dark {
+				ruleAlpha = 0.10
 			}
-			ui.Text(c, statusLabel).FontSize(11).FontWeight(500).TextColor(statusColor).SingleLine()
-			if elapsedLabel != "" {
-				ui.Text(c, elapsedLabel).FontSize(11).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
-			}
-			agentChevronRight.drawView(c, 11, tones.Tertiary, 0, false).AccessHidden(true)
-		})
-	})
-
-	a.renderAgentSubagentTooltip(c, t, p, tones, tx, row, title, model, effort, statusLabel, elapsedLabel, branch, worktree, envLabel, promptPreview, tooltipPreview, status)
-
-	row.OnClick(func() {
-		if targetID != "" {
-			a.agentOpenSubagentPane(targetID, blockID)
-			c.Services().Invalidate()
+			ui.Box(c).FillWidth().Height(0.75).Margin(2, 0, 2, 0).Background(p.Text.Alpha(ruleAlpha))
 		}
 	})
+	_ = detail
 }
 
 func (a *app) renderAgentSubagentGroup(
@@ -507,59 +565,37 @@ func (a *app) renderAgentSubagentGroup(
 	}
 
 	col.Children(func() {
-		hdr := ui.ButtonBase(c.Key("subagent-grp-hdr-" + groupKey)).FillWidth().MinWidth(0).
-			MinHeight(workspaceControlSize(c, 32)).Padding(5, 10).Radius(8).Gap(8).
-			AlignItems(ui.Center).
+		rowFont := a.scaledDocFont(13.5)
+		hdr := ui.ButtonBase(c.Key("subagent-grp-hdr-" + groupKey)).MaxWidthPercent(100).MinWidth(0).
+			MinHeight(workspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).Gap(5).
+			AlignItems(ui.Center).Justify(ui.Start).
 			Label(countLabel + " · " + mixLabel)
 		if hdr.Pressed() {
-			hdr.Background(p.Pressed).Border(0.75, p.Accent.Alpha(0.32))
+			hdr.Background(p.Pressed)
 		} else if hdr.Hovered() {
-			hdr.Background(p.Hover).Border(0.75, tones.CardBorder)
-		} else {
-			hdr.Background(tones.CardBg.Alpha(0.78)).Border(0.5, tones.CardBorder)
+			hdr.Background(p.Hover)
 		}
 
+		activeRow := hdr.Hovered() || hdr.Pressed()
+		labelCol := agentTraceLabelColor(t.Dark, p, activeRow)
+		metaCol := agentTraceMetaColor(t.Dark, p, activeRow)
+
 		hdr.Children(func() {
-			shown := min(3, len(g.items))
-			ui.Row(c).AlignItems(ui.Center).Shrink(0).Children(func() {
-				for i := 0; i < shown; i++ {
-					meta, sess := agentSubagentMetaForItem(a, g.items[i])
-					status := agentSubagentEffectiveStatus(g.items[i], meta, sess)
-					model := meta.Model
-					engine := agentSubagentEffectiveEngine(meta, sess)
-					if sess != nil {
-						model = firstNonEmptyString(model, sess.UserSelection.Model)
-					}
-					av := renderAgentSubagentAvatar(c, p, tones, model, engine, status, 18, true)
-					if i > 0 {
-						av.MarginStart(-5)
-					}
-				}
-				if len(g.items) > 3 {
-					more := ui.Box(c).Height(18).Padding(0, 5).Radius(9).Center().
-						Background(tones.CardBg).Border(0.75, tones.CardBorder).MarginStart(-4).Shrink(0)
-					more.Children(func() {
-						ui.Text(c, fmt.Sprintf("+%d", len(g.items)-3)).FontSize(9.5).FontWeight(600).
-							TextColor(tones.Secondary).FontFeatures("tnum").SingleLine()
-					})
-				}
-			})
-
-			ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, countLabel).FontSize(12.5).FontWeight(500).TextColor(p.Text).
-					FontFeatures("tnum").SingleLine().Shrink(0)
-				if mixLabel != "" {
-					ui.Text(c, mixLabel).FontSize(11.5).TextColor(tones.Secondary).
-						FontFeatures("tnum").SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-				}
-			})
-
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if wallLabel != "" {
-					ui.Text(c, wallLabel).FontSize(11).TextColor(tones.Tertiary).FontFeatures("tnum").SingleLine()
-				}
-				renderAgentDisclosureChevron(c, 12, 1, prog*90, tones.Tertiary)
-			})
+			if anyActive {
+				agentTraceStatusGutter(c).Children(func() {
+					renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
+				})
+			}
+			ui.Text(c, countLabel).FontSize(rowFont).TextColor(labelCol).
+				FontFeatures("tnum").SingleLine().Shrink(0)
+			if mixLabel != "" {
+				ui.Text(c, "· "+mixLabel).FontSize(rowFont).TextColor(metaCol).
+					FontFeatures("tnum").SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			}
+			if wallLabel != "" && anyActive {
+				ui.Text(c, wallLabel).FontSize(rowFont).TextColor(metaCol).FontFeatures("tnum").SingleLine().Shrink(0)
+			}
+			renderAgentTraceChevron(c, prog*90, metaCol)
 		})
 
 		hdr.OnClick(func() {
@@ -574,13 +610,12 @@ func (a *app) renderAgentSubagentGroup(
 
 		if expanded || prog > 0.005 {
 			body := ui.Column(c.Key("subagent-grp-body-" + groupKey)).FillWidth().MinWidth(0).
-				Padding(0, 0, 2, 14).Gap(5).Clip().
+				Padding(3, 0, 4, 16).Gap(2).Clip().
 				Opacity(max(0, min(1, prog))).IgnoreInput(!expanded)
 			if prog < 0.999 {
 				body.MaxHeight(max(1, 560*prog))
 			}
 			body.Children(func() {
-				renderAgentDisclosureRail(c, tones)
 				for _, item := range g.items {
 					a.renderAgentSubagentRow(c, t, p, tones, tx, blockID, item, true)
 				}
@@ -889,11 +924,12 @@ func (a *app) renderAgentProviderSubagentBar(
 	active := agentsvc.IsSubagentActiveStatus(subStatus) || sess.Status == "running"
 	sidePad := float32(16)
 	colMaxW := a.agentChatColumnMaxWidth(paneW)
+	lane := a.resolveAgentChatLane(c, blk, a.agent.panes[blk.ID], paneW, sidePad, colMaxW)
 	rootID := a.agentRootCompanionParentID(sess.ID)
 	openTargetID := firstNonEmptyString(rootID, sess.Lineage.ParentSessionID)
 
 	dock := ui.Row(c.Key("provider-subagent-dock-" + blk.ID)).FillWidth().Shrink(0).
-		Padding(6, sidePad, 12, sidePad).Justify(ui.Center)
+		Padding(6, sidePad+lane.InsetEnd, 12, sidePad+lane.InsetStart).Justify(ui.Center)
 	dock.Children(func() {
 		card := ui.Row(c.Key("provider-subagent-bar-"+blk.ID)).Grow(1).MaxWidth(colMaxW).
 			MinHeight(42).Padding(8, 12).Radius(12).Gap(10).AlignItems(ui.Center).

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"kong/internal/agentsvc"
 	"kong/internal/creation"
 	"kong/internal/testpreview"
 )
@@ -330,6 +331,10 @@ func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
 	if backendLbl.X < 850 {
 		t.Fatalf("expected HUD card anchored near right edge, got backendLbl=%+v", backendLbl)
 	}
+	wantTop := metalHUDTopOffset(defaultTitleBarHeight, uiMetrics(false).PaneHeaderHeight, false)
+	if backendLbl.Y < wantTop {
+		t.Fatalf("expected HUD card below top-right action bars (Y >= %.1f), got backendLbl=%+v", wantTop, backendLbl)
+	}
 
 	// Switch live to zh-Hans -> localized labels update immediately.
 	a.prefs.Interface.Language = "zh-Hans"
@@ -361,6 +366,72 @@ func TestMetalDebugHUDOverlayRendersAlignedCard(t *testing.T) {
 		t.Fatalf("FPS-only card missing backend label in zh-Hans: %v", tt.Texts())
 	}
 	saveHUDRender("metal-hud-fps-zh.png")
+}
+
+func TestMetalHUDClearsRightPanelSideChatActions(t *testing.T) {
+	stubMetalHUDSupported(t, true)
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 1
+	a.prefs.Interface.Motion = int(motionOff)
+	a.material = 1
+	a.motion = int(motionOff)
+	a.prefs.Developer.MetalHUD = true
+	a.prefs.Developer.MetalHUDLayout = metalHUDLayoutFPS
+	a.setTestAgentService(h.svc)
+
+	proj, snap, err := h.svc.AddProject("Kong", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	parent, snap, err := h.svc.CreateSession(proj.ID, "主会话", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+	side, snap, err := h.svc.CreateSideChat(agentsvc.CreateSideChatOptions{ParentSessionID: parent.ID, Title: "侧聊"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == side.ID {
+			snap.Sessions[i].EnsureSideChatState().CompletedTurnID = "done-1"
+		}
+	}
+	a.applyAgentIndex(snap)
+
+	wl := a.ensureLayout()
+	parentBlock := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	parentBlock.SessionID = parent.ID
+	if id := a.agentOpenSideChatPane(side.ID, parentBlock.ID); id == "" {
+		t.Fatal("side chat did not open in Right Panel")
+	}
+
+	tt := testpreview.NewTester(t, a.view, 1200, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
+	tt.Frame()
+	tt.Frame()
+
+	tx := a.msg()
+	hudLbl, ok := tt.Find(tx.MetalHudSoftwareBackend())
+	if !ok {
+		t.Fatalf("missing Metal HUD pill: %v", tt.Texts())
+	}
+	for _, label := range []string{tx.AgentSideChatPromote(), tx.AgentSideChatBringBack(), tx.AgentSideChatDelete()} {
+		btn, ok := tt.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("missing side chat action button %q", label)
+		}
+		if btn.Bounds.Y+btn.Bounds.H > hudLbl.Y-6 {
+			t.Fatalf("Metal HUD overlaps side chat button %q: btn=%+v hud=%+v", label, btn.Bounds, hudLbl)
+		}
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		writeRender(t, dir, "side-chat-with-metal-hud.png", tt)
+	}
 }
 
 func TestMetalHUDSlotSwitchNeverEnablesSystemHUD(t *testing.T) {

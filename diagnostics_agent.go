@@ -242,7 +242,7 @@ func (a *app) recordAgentTraceRenderDiag(sessionID string, sv *agentSessionView,
 		answerLen = len(strings.TrimSpace(seg.answerItem.Text))
 		answerStatus = seg.answerItem.Status
 	}
-	sig := fmt.Sprintf("%t|%d|%d|%s|%t|%t|%d|%d", running, len(seg.traceItems), len(groups), strings.Join(groupKinds, ","), seg.answerItem != nil, workedExpanded, answerLen, len(sv.items))
+	sig := fmt.Sprintf("%t|%d|%d|%s|%t|%t|%d", running, len(seg.traceItems), len(groups), strings.Join(groupKinds, ","), seg.answerItem != nil, workedExpanded, answerLen)
 	if sv.diagTraceSig == nil {
 		sv.diagTraceSig = make(map[string]string)
 	}

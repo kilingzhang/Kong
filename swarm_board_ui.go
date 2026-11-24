@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -42,7 +41,6 @@ type swarmBoardUIState struct {
 	contentHandle       ui.Handle
 	sliderHandle        ui.Handle
 	seqHandles          map[int64]ui.Handle
-	imgCache            map[string]ui.ImageSource
 }
 
 func (a *app) ensureSwarmBoardUIState(sessionID string) *swarmBoardUIState {
@@ -54,7 +52,6 @@ func (a *app) ensureSwarmBoardUIState(sessionID string) *swarmBoardUIState {
 			sliderVal:    0.5,
 			sliderPos:    0.5,
 			seqHandles:   make(map[int64]ui.Handle),
-			imgCache:     make(map[string]ui.ImageSource),
 		}
 	}
 	return sv.swarmBoardUI
@@ -787,21 +784,10 @@ func (a *app) loadSwarmScreenshotImage(st *swarmBoardUIState, path string) ui.Im
 	if st == nil || path == "" {
 		return nil
 	}
-	if img, ok := st.imgCache[path]; ok {
-		return img
+	if thumb := a.agentLoadImageThumb(path); thumb != nil && thumb.ok {
+		return thumb.src
 	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
-		st.imgCache[path] = nil
-		return nil
-	}
-	src, err := ui.DecodeBitmap(data)
-	if err != nil {
-		st.imgCache[path] = nil
-		return nil
-	}
-	st.imgCache[path] = src
-	return src
+	return nil
 }
 
 func (a *app) renderSwarmScreenshotsPanel(

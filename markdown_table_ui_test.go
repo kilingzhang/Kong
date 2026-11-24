@@ -13,7 +13,7 @@ func TestMarkdownTableDisplayMobileAndDesktop(t *testing.T) {
 | 验证项 | 实测结果 | 状态 |
 | --- | --- | --- |
 | 进程内 ` + "`Security.framework`" + ` 对端验签（零 ` + "`ps`" + `/` + "`codesign`" + ` 子进程） | 校验真实运行中的签名 ` + "`Kong.app`" + ` (PID ` + "`16871`" + `) 返回 ` + "`ok=true`" + ` (12.97ms)；校验未签名测试进程 (PID ` + "`21080`" + `) 返回 ` + "`ok=false`" + ` | PASS |
-| 进程内 ` + "`Security.framework`" + ` 自身验签 | ` + "`dev-remote`" + ` 的 ` + "`hostcap.status`" + ` 返回 ` + "`available=true`" + ` | PASS |
+| 进程内 ` + "`Security.framework`" + ` 自身验签 | ` + "`dev-remote`" + ` 的 ` + "`remotehost.status`" + ` 返回 ` + "`available=true`" + ` | PASS |
 | 跨机剪贴板同步 | UTF-8 中文文本与代码片段往返一致，延迟 ` + "`18ms`" + ` | PASS |
 `
 

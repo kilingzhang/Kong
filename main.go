@@ -87,12 +87,17 @@ type app struct {
 	themes                    themeState
 	shortcuts                 shortcutState
 	notices                   notificationRuntime
+	feedback                  feedbackReportState
 	server                    serverRuntime
 	hub                       serverHub
+	extUI                     extensionUIState
+	uiDispatch                uiMainDispatchState
 	sshPrompts                sshPromptCenter
 	remotePicker              remoteFolderPickerState
 	remoteHostsUI             remoteHostsUIState
 	cloudMesh                 appleCloudState
+	mobileKeepAlive           mobileKeepAliveState
+	mobileLiveActivity        mobileLiveActivityState
 	deviceRelay               deviceRelayState
 	qrScanner                 mobileQRScannerState
 	pendingOpenURL            string
@@ -125,6 +130,8 @@ type app struct {
 	metalHUDAppliedLayout     string
 	collapsed                 bool
 	phoneWorkspace            bool
+	phoneOnSessionList        bool
+	phoneRootSkipAnim         bool
 	compactWorkspace          bool
 	compactSidebarOpen        bool
 	compactTogglePane         string
@@ -134,6 +141,7 @@ type app struct {
 	compactSwipePopping       bool
 	compactDrawerOpenOffset   ui.Point
 	compactDrawerCloseOffset  ui.Point
+	phoneRootPopOffset        ui.Point
 	compactPanePopOffset      ui.Point
 	compactSlideOverOffset    ui.Point
 	compactHeaderSwipeOffset  ui.Point
@@ -163,8 +171,11 @@ type app struct {
 	agent                     agentFrontendState
 	term                      terminalRuntime
 	filePreviews              map[string]*filePreviewPane
+	remoteMediaCacheDir       string
+	remoteMediaProxy          *remoteMediaProxy
 	explorers                 map[string]*explorerPane
 	gitChanges                map[string]*gitChangesPane
+	gitChangesFileListHeight  float32
 	rightPanels               map[string]*rightPanelPane
 	rpSubBlockParents         map[string]string
 	localServersCache         localServersCacheState
@@ -178,14 +189,15 @@ type app struct {
 	diag                      diagnosticsRuntime
 	launchOpts                LaunchOptions
 	layoutGuides              layoutGuidesState
-	hostcap                   hostcapUIState
+	remoteHost                remoteHostUIState
 }
 
 func newApp() *app {
 	a := &app{
-		material:          1,
-		paneStyle:         1,
-		prefs:             defaultPreferences(),
+		material:           1,
+		paneStyle:          1,
+		phoneOnSessionList: true,
+		prefs:              defaultPreferences(),
 		section:           sectionWorkspace,
 		layout:            newWorkspaceLayout(),
 		sidebarWidth:      uiMetrics(false).SidebarWidth,
@@ -216,9 +228,12 @@ func (a *app) deletePaneBlock(blockID string) {
 		return
 	}
 	if wl := a.ensureLayout(); wl != nil {
-		if blk := wl.Blocks[blockID]; blk != nil && blk.Kind == blockKindAgentChat && blk.SessionID != "" {
+		if blk := wl.Blocks[blockID]; blk != nil && blk.Kind == blockKindAgentChat {
 			if pv := a.agent.panes[blockID]; pv != nil {
-				applyAgentPaneDraftToSession(a.agent.ensureSessionView(blk.SessionID), pv)
+				if blk.SessionID != "" {
+					applyAgentPaneDraftToSession(a.agent.ensureSessionView(blk.SessionID), pv)
+				}
+				a.savePersistedPaneDraft(blk, pv, "")
 			}
 		}
 	}
@@ -244,6 +259,9 @@ func (a *app) currentLocale() string {
 }
 
 func (a *app) effectiveLocale(c *ui.Context) string {
+	if a.settings.editingRemotePrefsID != "" && a.settings.localLocaleOverride != "" {
+		return a.settings.localLocaleOverride
+	}
 	if a.prefs.Interface.Language != "" {
 		return a.prefs.Interface.Language
 	}
@@ -275,6 +293,9 @@ func (a *app) setLanguage(tag string) {
 	tag = normalizeLanguagePreference(tag)
 	a.prefs.Interface.Language = tag
 	a.preferencesChanged()
+	if a.settings.editingRemotePrefsID != "" {
+		return
+	}
 	if a.runtimeReady {
 		mygo.App.SetLocale(tag)
 	}
@@ -364,12 +385,40 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
 	if a.motion == int(motionOff) {
 		c.DisableAnimations()
 	}
-	t := *c.Theme()
+	cur := c.Theme()
+	dark := cur.Dark
 	if a.prefs.Interface.Scheme == 1 {
-		t.Dark = false
+		dark = false
 	} else if a.prefs.Interface.Scheme == 2 {
-		t.Dark = true
+		dark = true
 	}
+	prefs := c.Preferences()
+	themeID := selectedThemeID(a.prefs.Themes, dark)
+	extended := a.prefs.Themes.LightExtended
+	if dark {
+		extended = a.prefs.Themes.DarkExtended
+	}
+	uiFont := a.uiFontFamily()
+	livePreview := a.themeEditorOpen() && a.themes.preview && (a.themes.draft.Appearance == "dark") == dark
+	key := appliedThemeCacheKey{
+		valid:        true,
+		cacheGen:     a.themes.cacheGen,
+		dark:         dark,
+		themeID:      themeID,
+		extended:     extended,
+		customCount:  len(a.prefs.Themes.Custom),
+		density:      a.density,
+		uiFont:       uiFont,
+		prefAccent:   prefs.Accent,
+		highContrast: prefs.HighContrast,
+		textScale:    prefs.TextScale,
+	}
+	if !livePreview && a.themes.appliedTheme != nil && a.themes.appliedKey == key {
+		c.SetTheme(a.themes.appliedTheme)
+		return a.themes.appliedTheme, a.themes.appliedPalette, a.themes.appliedMetrics
+	}
+	t := *cur
+	t.Dark = dark
 	p := a.themePalette(t.Dark, uiColors(t.Dark))
 	m := uiMetrics(a.density == 1)
 	t.Background = p.Canvas
@@ -385,11 +434,11 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
 	t.Border = p.Border
 	t.Radius = 7
 	t.FontSize = m.FontSize
-	t.Font = a.uiFontFamily()
+	t.Font = uiFont
 	t.Spacing = 4
 	t.SurfaceHover = p.Hover
 	t.SurfacePressed = p.Pressed
-	resolved := t.WithPreferences(c.Preferences())
+	resolved := t.WithPreferences(prefs)
 	resolved.Accent = p.Accent
 	resolved.AccentHover = p.Accent
 	resolved.AccentPressed = p.Accent
@@ -398,10 +447,16 @@ func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
 	resolved.Font = t.Font
 	c.SetTheme(resolved)
 	// Custom chrome must also honor high contrast, rather than bypass the theme.
-	if c.Preferences().HighContrast {
+	if prefs.HighContrast {
 		p.Muted = resolved.TextMuted
 		p.Border = resolved.Border
 		p.Rim = resolved.Border
+	}
+	if !livePreview {
+		a.themes.appliedKey = key
+		a.themes.appliedTheme = resolved
+		a.themes.appliedPalette = p
+		a.themes.appliedMetrics = m
 	}
 	return resolved, p, m
 }
@@ -499,6 +554,10 @@ func (a *app) view(c *ui.Context) {
 		a.onboardingView(c, t, p, m, h, bar)
 		a.renderPlatformQRScanner(c, p)
 		a.renderGlobalRemoteModals(c, p, false)
+		a.renderFeedbackOverlay(c, p, false)
+		a.agentImagePreviewOverlayForWindow(c, t, p, false)
+		a.agentImageEditorOverlayForWindow(c, t, p, false)
+		a.renderMobileCapturePromptOverlay(c, p)
 		a.renderWindowPillToasts(c, p)
 		a.notificationOverlay(c, p)
 		return
@@ -506,6 +565,10 @@ func (a *app) view(c *ui.Context) {
 	saverProg := a.screensaverVisibilityProgress(root, c)
 	if a.screensaver.open && saverProg >= 0.999 {
 		a.screensaverView(c, t, p, m, h, bar)
+		a.renderFeedbackOverlay(c, p, false)
+		a.agentImagePreviewOverlayForWindow(c, t, p, false)
+		a.agentImageEditorOverlayForWindow(c, t, p, false)
+		a.renderMobileCapturePromptOverlay(c, p)
 		a.renderWindowPillToasts(c, p)
 		a.notificationOverlay(c, p)
 		return
@@ -515,7 +578,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	if !a.compactWorkspace && hasSafeInsets && f.Layout != 0 {
 		shown := !a.collapsed && f.ToolbarBehavior != "Hidden" &&
-			(f.ToolbarBehavior != "Show on hover" || c.Preferences().NoHover || a.layoutGuides.sidebar.Bounds(c).W > 0)
+			(f.ToolbarBehavior != "Show on hover" || effectiveNoHover(c) || a.layoutGuides.sidebar.Bounds(c).W > 0)
 		if shown {
 			sidebarSurface, _, _, _ := a.mainSurfaces(t, p)
 			if sidebarSurface.A > 0 {
@@ -580,7 +643,13 @@ func (a *app) view(c *ui.Context) {
 			}
 		}
 	}
-	shell := ui.Column(c.Key("shell")).Fill().AlignItems(ui.Stretch).Radius(m.WindowRadius).Clip()
+	// Do not attach rounded .Clip() to the full-window shell: macOS NSWindow
+	// clips the window frame natively, whereas a full-window rounded Clip()
+	// makes MyGo's GPU builder flag shell, sidebar-slot, and every edge-touching
+	// pane as masked (forcing multi-megapixel CPU ClipMask rasterization and
+	// extra mask sampling across every page). Keep Radius(m.WindowRadius) for
+	// shell's own background/border.
+	shell := ui.Column(c.Key("shell")).Fill().AlignItems(ui.Stretch).Radius(m.WindowRadius)
 	if a.layoutGuidesOn() {
 		// The guides outline the app surface, not the floating modals and the
 		// guides' own HUD over it.
@@ -601,13 +670,26 @@ func (a *app) view(c *ui.Context) {
 				return a.handleSidebarGestureWithContext(c, ev)
 			})
 		}
+	} else if a.usesPhoneSessionRoot() {
+		a.compactSidebarOpen = false
+		a.compactDrawerDragMode = compactDrawerDragIdle
+		a.compactDrawerOpenOffset = ui.Point{}
+		if !a.phoneOnSessionList {
+			if touches := shell.Touches(); len(touches) > 0 {
+				a.handlePhoneRootTouchPop(c, touches, windowW)
+			}
+		} else {
+			a.phoneRootPopOffset = ui.Point{}
+		}
 	} else if !a.compactSidebarOpen {
 		if desktopPlatform && !a.touchInputActive && !usesTouchControls(c) {
 			shell.HandleInput(func(ev ui.InputEvent) bool {
 				return a.handleCompactSidebarTrackpadSwipeWithContext(c, ev)
 			})
 		}
-		a.handleCompactSidebarTouchOpen(c, shell.Touches(), windowW)
+		if touches := shell.Touches(); len(touches) > 0 {
+			a.handleCompactSidebarTouchOpen(c, touches, windowW)
+		}
 		if !a.useTouchUI(c) || a.canPopCompactPane() || a.onboarding.open || a.screensaver.open || a.usage.open || a.settings.inWindowOpen {
 			a.compactDrawerOpenOffset = ui.Point{}
 		}
@@ -621,51 +703,60 @@ func (a *app) view(c *ui.Context) {
 
 	if a.compactWorkspace {
 		a.compactTogglePane = a.compactSidebarTogglePane()
-		shell.Children(func() {
-			if !a.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.onboarding.open && !a.screensaver.open && !a.usage.open && !a.settings.inWindowOpen {
-				drawerW := max(1, a.compactDrawerWidth(c, windowW))
-				drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
-					Left(0).Top(h).Bottom(0).Width(36).ZIndex(25)
-				dragOpts := ui.DraggableOptions{
-					Axis:      ui.Horizontal,
-					Bounds:    &ui.Rect{W: drawerW},
-					Rigid:     true,
-					Snap:      ui.Nearest(ui.Point{}, ui.Point{X: drawerW}),
-					Animation: a.gestureDragAnim(c),
-				}
-				drawerEdge.Draggable(&a.compactDrawerOpenOffset, dragOpts)
-				dragX := drawerEdge.DragOffset().X
-				drawerEdge.Translate(-dragX, 0)
-				if !drawerEdge.Dragging() && a.compactDrawerOpenOffset.X >= drawerW*0.5 &&
-					(!drawerEdge.Transitioning() || dragX >= drawerW*0.78) {
-					a.compactSidebarOpen = true
-					a.compactDrawerOpenOffset = ui.Point{}
-					a.compactDrawerDragMode = compactDrawerDragIdle
-					a.compactDrawerDragProgress = 0
-					a.touchHapticSelection(c)
-					c.Invalidate()
-				} else if drawerEdge.Dragging() || dragX > 0.5 {
-					a.compactDrawerDragMode = compactDrawerDragOpen
-					a.compactDrawerDragProgress = max(0, min(1, dragX/drawerW))
-				} else if a.compactDrawerOpenOffset.X == 0 && len(shell.Touches()) == 0 && a.compactDrawerDragMode == compactDrawerDragOpen {
-					a.compactDrawerDragMode = compactDrawerDragIdle
-				}
-			}
-			if a.compactTogglePane == "" {
-				chrome := ui.Row(c.Key("compact-chrome")).FillWidth().Height(h).Shrink(0).
-					Padding(0, 8, 0, max(8, float32(bar.Left)+8)).AlignItems(ui.Center)
-				if desktopPlatform {
-					chrome.DragWindow()
-				}
-				chrome.Children(func() {
-					if !a.renderPhoneCompactChromeBack(c, p) {
-						a.compactSidebarToggle(c, p, false)
+		if a.usesPhoneSessionRoot() {
+			a.renderPhoneRootNavigationStack(c, t, p, m, bar, shell, vp, windowW, h)
+		} else {
+			shell.Children(func() {
+				if !a.compactSidebarOpen && a.useTouchUI(c) && !a.canPopCompactPane() && !a.onboarding.open && !a.screensaver.open && !a.usage.open && !a.settings.inWindowOpen {
+					drawerW := max(1, a.compactDrawerWidth(c, windowW))
+					drawerEdge := ui.Box(c.Key("compact-drawer-edge-open")).Absolute().
+						Left(0).Top(h).Bottom(0).Width(16).ZIndex(25)
+					dragOpts := ui.DraggableOptions{
+						Axis:      ui.Horizontal,
+						Bounds:    &ui.Rect{W: drawerW},
+						Rigid:     true,
+						Snap:      ui.Nearest(ui.Point{}, ui.Point{X: drawerW}),
+						Animation: a.gestureNavAnim(c),
 					}
-				})
-			}
-			a.renderContentSlot(c, t, p, m, h, 1)
-		})
-		a.renderCompactSidebar(c, t, p, m, shell, windowW, h)
+					drawerEdge.Draggable(&a.compactDrawerOpenOffset, dragOpts)
+					dragX := drawerEdge.DragOffset().X
+					drawerEdge.Translate(-dragX, 0)
+					disableMotion := a.agentMotionDisabled(c) || c.Instant()
+					if !drawerEdge.Dragging() && a.compactDrawerOpenOffset.X >= drawerW*0.5 &&
+						(disableMotion || !drawerEdge.Transitioning() || dragX >= drawerW*0.90) {
+						a.compactSidebarOpen = true
+						a.compactDrawerOpenOffset = ui.Point{}
+						a.compactDrawerDragMode = compactDrawerDragIdle
+						a.compactDrawerDragProgress = 0
+						a.blurFocusedInputs(c)
+						a.touchHapticSelection(c)
+						c.Invalidate()
+					} else if drawerEdge.Dragging() || dragX > 0.5 {
+						if dragX > 16 && vp.KeyboardOpen {
+							a.blurFocusedInputs(c)
+						}
+						a.compactDrawerDragMode = compactDrawerDragOpen
+						a.compactDrawerDragProgress = max(0, min(1, dragX/drawerW))
+					} else if a.compactDrawerOpenOffset.X == 0 && len(shell.Touches()) == 0 && a.compactDrawerDragMode == compactDrawerDragOpen {
+						a.compactDrawerDragMode = compactDrawerDragIdle
+					}
+				}
+				if a.compactTogglePane == "" {
+					chrome := ui.Row(c.Key("compact-chrome")).FillWidth().Height(h).Shrink(0).
+						Padding(0, 8, 0, max(8, float32(bar.Left)+8)).AlignItems(ui.Center)
+					if desktopPlatform {
+						chrome.DragWindow()
+					}
+					chrome.Children(func() {
+						if !a.renderPhoneCompactChromeBack(c, p) {
+							a.compactSidebarToggle(c, p, false)
+						}
+					})
+				}
+				a.renderContentSlot(c, t, p, m, h, 1)
+			})
+			a.renderCompactSidebar(c, t, p, m, shell, windowW, h)
+		}
 	} else {
 		a.renderDesktopWorkspace(c, t, p, m, bar, shell, windowW, h)
 	}
@@ -673,7 +764,7 @@ func (a *app) view(c *ui.Context) {
 	a.quickPaletteOverlay(c, t, p, m)
 	a.agentRollbackOverlay(c, t, p)
 	a.agentSideChatDeleteOverlay(c, t, p)
-	a.agentImagePreviewOverlay(c, t, p)
+	a.agentVideoPreviewOverlay(c, t, p)
 	if onboardProg > 0.005 {
 		a.onboardingTransitionLayer(c, t, p, m, h, bar, onboardProg)
 	}
@@ -683,13 +774,16 @@ func (a *app) view(c *ui.Context) {
 	a.renderPlatformSettings(c, p)
 	a.renderPlatformQRScanner(c, p)
 	a.renderGlobalRemoteModals(c, p, false)
+	a.renderFeedbackOverlay(c, p, false)
+	a.agentImagePreviewOverlayForWindow(c, t, p, false)
+	a.agentImageEditorOverlayForWindow(c, t, p, false)
+	a.renderMobileFloatingVoicePill(c, t, p, m, h)
 	a.serverUpdateOverlay(c, p)
+	a.renderMobileCapturePromptOverlay(c, p)
 	a.renderWindowPillToasts(c, p)
 	a.notificationOverlay(c, p)
-	hudTop := h + 8
-	if !a.compactWorkspace && f.Layout == 0 && !a.collapsed {
-		hudTop = h + 44 + 8
-	}
+	hasTopTabBar := !a.compactWorkspace && f.Layout == 0 && !a.collapsed
+	hudTop := metalHUDTopOffset(h, m.PaneHeaderHeight, hasTopTabBar)
 	a.renderMetalDebugHUD(c, a.tx(c), hudTop)
 	a.renderLayoutGuides(c, p)
 }
@@ -701,7 +795,7 @@ func (a *app) renderDesktopWorkspace(c *ui.Context, t *ui.Theme, p uiPalette, m 
 	if f.ToolbarBehavior == "Hidden" {
 		shown = false
 	}
-	if f.ToolbarBehavior == "Show on hover" && !c.Preferences().NoHover && !shell.Hovered() {
+	if f.ToolbarBehavior == "Show on hover" && !effectiveNoHover(c) && !shell.Hovered() {
 		shown = false
 	}
 	progress := sidebarProgress(shell, boolToFloat(shown), motionMode(a.motion), c.Preferences().ReduceMotion)
@@ -777,9 +871,20 @@ func (a *app) renderContentSlot(c *ui.Context, t *ui.Theme, p uiPalette, m UIMet
 func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barHeight float32) {
 	m.FontSize = float32(a.prefs.Interface.SidebarText)
 	wl := a.ensureLayout()
-	sidebarSurface, _, _, _ := a.mainSurfaces(t, p)
+	phoneRoot := a.usesPhoneSessionRoot()
+	sidebarSurface, activeSurface, _, _ := a.mainSurfaces(t, p)
 	side := ui.Column(c).FillWidth().FillHeight().MinHeight(0)
-	if sidebarSurface.A > 0 {
+	if phoneRoot {
+		// On phones the session list is the full-screen root page rather than an
+		// adjacent sidebar pane, so match the active canvas seamlessly edge-to-edge.
+		bg := activeSurface
+		if bg.A < 255 {
+			bg = p.Canvas
+		}
+		bg.A = 255
+		side.Background(bg)
+		barHeight = max(barHeight, 54)
+	} else if sidebarSurface.A > 0 {
 		// Over the native material the sidebar is a translucent step, not a
 		// fill, so the desktop keeps showing through it.
 		side.Background(sidebarSurface)
@@ -794,17 +899,32 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 			// lights, so the sidebar header starts with search.
 			bar := c.TitleBar()
 			brandLeft := float32(16)
-			if a.isDesktopPlatform() && (a.compactWorkspace || a.prefs.Interface.Layout == 1) && bar.Left > 0 {
+			if phoneRoot {
+				brandLeft = 14
+			} else if a.isDesktopPlatform() && (a.compactWorkspace || a.prefs.Interface.Layout == 1) && bar.Left > 0 {
 				brandLeft = bar.Left + 8
 			}
-			brand := ui.ButtonBase(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top((barHeight - 28) / 2).
-				Height(28).Gap(6).AlignItems(ui.Center).TabStop(false).FocusRing(false).Label("Kong")
+			brandH := a.touchControlSize(c, 28)
+			brand := ui.ButtonBase(c.Key("sidebar-brand-row")).Absolute().Left(brandLeft).Top(max(0, (barHeight-brandH)/2)).
+				Height(brandH).Padding(0, 6, 0, 0).Radius(8).Gap(func() float32 {
+				if phoneRoot {
+					return 8
+				}
+				return 6
+			}()).AlignItems(ui.Center).TabStop(false).FocusRing(false).Label("Kong")
+			applyTouchPressScale(c, brand, 0.96, a.agentMotionDisabled(c))
 			brand.Children(func() {
-				renderPixelKongMark(c, 14, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
-				ui.Text(c, "Kong").FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+				if phoneRoot {
+					renderPixelKongMark(c, 18, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
+					ui.Text(c, "Kong").FontSize(20).FontWeight(700).TextColor(p.Text).SingleLine()
+				} else {
+					renderPixelKongMark(c, 14, t.Dark, p, a.agentAnySessionRunning(), a.agentMotionDisabled(c))
+					ui.Text(c, "Kong").FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+				}
 			})
 			brand.OnClick(func() {
 				if a.agent.sidebarListScroll.Y > 1 {
+					a.touchHapticLight(c)
 					if a.agentMotionDisabled(c) {
 						a.agent.sidebarListScroll.Y = 0
 					} else {
@@ -813,23 +933,51 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 					c.Invalidate()
 				}
 			})
-			if a.compactWorkspace {
+			if phoneRoot {
+				size := a.touchControlSize(c, 44)
+				tx := a.tx(c)
+				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top((barHeight - size) / 2).Right(10).
+					Size(size, size).Radius(12).Center().Shrink(0).
+					Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
+				applyTouchPressScale(c, newBtn, 0.92, a.agentMotionDisabled(c))
+				pillBg := p.Accent.Alpha(0.14)
+				iconCol := p.Accent
+				if newBtn.Pressed() {
+					pillBg = p.Accent.Alpha(0.24)
+				}
+				newBtn.Children(func() {
+					ui.Box(c).Size(36, 36).Radius(11).Center().Background(pillBg).Children(func() {
+						agentSquarePenIcon.standardView(c, iconCol)
+					})
+				})
+				newBtn.OnClick(func() {
+					a.touchHapticSelection(c)
+					a.agent.projectFilterOpen = false
+					a.triggerShortcutNewSession()
+				})
+				if a.agent.sidebarListScroll.Y > 4 {
+					ui.Box(c.Key("phone-root-nav-hairline")).Absolute().Left(0).Right(0).Bottom(0).Height(0.5).
+						Background(p.Border.Alpha(0.65)).IgnoreInput(true)
+				}
+			} else if a.compactWorkspace {
 				size := a.touchControlSize(c, 28)
 				if a.useTouchUI(c) {
 					tx := a.tx(c)
 					ui.Row(c.Key("compact-sidebar-top-actions")).Absolute().Top((barHeight - size) / 2).Right(8).Gap(2).AlignItems(ui.Center).Children(func() {
-						newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Size(size, size).Radius(6).Center().Shrink(0).
+						newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Size(size, size).Radius(8).Center().Shrink(0).
 							Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
 						col := p.Muted
 						if newBtn.Pressed() {
 							newBtn.Background(p.Pressed)
 							col = p.Text
-						} else if newBtn.Hovered() {
+						} else if touchHover(c, newBtn) {
 							newBtn.Background(p.Hover)
 							col = p.Text
 						}
+						applyTouchPressScale(c, newBtn, 0.92, a.agentMotionDisabled(c))
 						newBtn.Children(func() { agentSquarePenIcon.standardView(c, col) })
 						newBtn.OnClick(func() {
+							a.touchHapticSelection(c)
 							a.compactSidebarOpen = false
 							a.triggerShortcutNewSession()
 						})
@@ -843,18 +991,20 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 				tx := a.tx(c)
 				rightOffset := size + 12
 				newBtn := ui.ButtonBase(c.Key("sidebar-top-new-chat")).Absolute().Top((barHeight - size) / 2).Right(rightOffset).
-					Size(size, size).Radius(6).Center().Shrink(0).
+					Size(size, size).Radius(8).Center().Shrink(0).
 					Label(tx.SidebarNewChat()).Tooltip(tx.SidebarNewChat())
 				col := p.Muted
 				if newBtn.Pressed() {
 					newBtn.Background(p.Pressed)
 					col = p.Text
-				} else if newBtn.Hovered() {
+				} else if touchHover(c, newBtn) {
 					newBtn.Background(p.Hover)
 					col = p.Text
 				}
+				applyTouchPressScale(c, newBtn, 0.92, a.agentMotionDisabled(c))
 				newBtn.Children(func() { agentSquarePenIcon.standardView(c, col) })
 				newBtn.OnClick(func() {
+					a.touchHapticSelection(c)
 					a.triggerShortcutNewSession()
 				})
 			}
@@ -1001,7 +1151,10 @@ func (a *app) toggle(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h, si
 	if a.collapsed {
 		label = tx.ShowSidebar()
 	}
-	collapsedLeft := max(float32(bar.Left)+8, 84)
+	collapsedLeft := float32(8)
+	if bar.Left > 0 {
+		collapsedLeft = max(float32(bar.Left)+8, 84)
+	}
 	if !a.isDesktopPlatform() {
 		collapsedLeft = 8
 	} else if a.fullScreen {
@@ -1038,7 +1191,10 @@ func (a *app) toggle(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h, si
 
 func (a *app) navigationButtons(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, h, sidebarWidth float32, bar ui.TitleBar) {
 	tx := a.tx(c)
-	collapsedLeft := max(float32(bar.Left)+8, 84)
+	collapsedLeft := float32(8)
+	if bar.Left > 0 {
+		collapsedLeft = max(float32(bar.Left)+8, 84)
+	}
 	if a.fullScreen {
 		collapsedLeft = 4
 	}
@@ -1069,9 +1225,9 @@ func (a *app) navigationButtons(c *ui.Context, t *ui.Theme, p uiPalette, m UIMet
 	canBack := a.canNavigateHistory(-1)
 	canFwd := a.canNavigateHistory(1)
 
-	historyMenu := func(menu *ui.Menu) {
+	historyMenuItems := func() []phoneActionSheetItem {
 		if len(a.agent.navHistory) == 0 {
-			return
+			return nil
 		}
 		start := 0
 		end := len(a.agent.navHistory)
@@ -1082,13 +1238,17 @@ func (a *app) navigationButtons(c *ui.Context, t *ui.Theme, p uiPalette, m UIMet
 				start = max(0, end-12)
 			}
 		}
+		items := make([]phoneActionSheetItem, 0, end-start)
 		for i := end - 1; i >= start; i-- {
 			idx := i
 			lbl := a.navEntryLabel(tx, a.agent.navHistory[idx])
-			if menu.Item(lbl).Checked(idx == a.agent.navIndex).Chosen() {
-				a.jumpToNavHistory(idx)
-			}
+			items = append(items, phoneActionSheetItem{
+				label:   lbl,
+				checked: idx == a.agent.navIndex,
+				run:     func() { a.jumpToNavHistory(idx) },
+			})
 		}
+		return items
 	}
 
 	renderNavBtn := func(key string, leftPos float32, icon iconRef, label, actionID string, enabled bool, dir int) {
@@ -1102,7 +1262,7 @@ func (a *app) navigationButtons(c *ui.Context, t *ui.Theme, p uiPalette, m UIMet
 			btn.Opacity(navOpacity)
 		}
 		if len(a.agent.navHistory) > 0 {
-			btn.ContextMenu(historyMenu)
+			a.attachAdaptiveContextMenuLazy(c, p, btn, key+"-history-actions", label, historyMenuItems)
 		}
 		if enabled {
 			if btn.Pressed() {
@@ -1651,8 +1811,11 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		mygo.App.SetPath(mygo.PathUserData, opts.CanaryUserDataDir)
 	}
 	a := newApp()
+	defer a.flushComposerDraftsNow()
 	defer a.closeDiagnostics()
 	defer a.shutdownTerminals()
+	defer a.stopMobileLiveActivityRuntime()
+	defer a.stopMobileKeepAliveRuntime()
 	defer a.stopAppleCloudRuntime()
 	defer a.shutdownRemoteHub()
 	a.launchOpts = opts
@@ -1660,6 +1823,10 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		log.Printf("Settings: %v", err)
 		a.setSettingsError(errLoadPreferences, err)
 	}
+	if !opts.Canary {
+		a.installGoCrashOutput()
+	}
+	a.applyPersonalIrohRelaysToClient()
 	if opts.Canary {
 		a.persistSettings = false
 		a.onboarding.open = false
@@ -1707,6 +1874,13 @@ func runMain(args []string, baseOpts LaunchOptions) int {
 		if !opts.Canary {
 			a.startServerRuntime()
 			a.startAppleCloudRuntime()
+			a.checkPendingCrashOnStartup()
+			if platformDesktop {
+				a.startDesktopWakeRecovery()
+			} else {
+				a.startMobileKeepAliveRuntime()
+				a.startMobileLiveActivityRuntime()
+			}
 		}
 		if !platformDesktop || opts.Canary || a.prefs.Interface.ShowOnLaunch || a.onboarding.open || a.screensaver.open {
 			a.openMainWindow()

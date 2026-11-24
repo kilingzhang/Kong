@@ -15,6 +15,7 @@ type terminalTouchState struct {
 	Control       bool
 	Alt           bool
 	FitScreenCols bool
+	scroll        ui.ScrollState
 }
 
 // terminalMobileCols chooses either the screen-fit column count or at least 80
@@ -151,26 +152,41 @@ func (a *app) renderTerminalTouchAccessoryBar(c *ui.Context, p uiPalette, st *te
 		}},
 	}
 
-	ui.ScrollHorizontal(c.Key("term-touch-accessory")).FillWidth().Height(46).Shrink(0).
-		Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border).Children(func() {
-		ui.Row(c).Padding(4, 6).Gap(4).AlignItems(ui.Center).Children(func() {
+	disableMotion := a.agentMotionDisabled(c)
+	barScroll := ui.ScrollHorizontal(c.Key("term-touch-accessory")).FillWidth().Height(50).Shrink(0).
+		TrackScroll(&st.scroll).
+		Background(p.SurfaceSubtle).BorderWidth(1, 0, 0, 0).BorderColor(p.Border)
+	applyHorizontalScrollFadeMask(barScroll, &st.scroll)
+	barScroll.Children(func() {
+		ui.Row(c).Padding(4, 6).Gap(5).AlignItems(ui.Center).Children(func() {
 			for _, it := range items {
 				item := it
-				btn := ui.ButtonBase(c.Key(item.id)).MinWidth(40).Height(38).Padding(0, 10).Radius(8).
+				btn := ui.ButtonBase(c.Key(item.id)).MinWidth(42).Height(42).Padding(0, 11).Radius(9).
 					Center().Shrink(0).KeepFocus().Label(item.label).AccessSelected(item.active)
 				fg := p.Text
 				if item.active {
-					btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.45))
+					btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.55)).
+						Shadow(0, 1, 4, 0, p.Accent.Alpha(0.18))
 					fg = p.AccentOnContainer
 				} else if btn.Pressed() {
 					btn.Background(p.Pressed).Border(0.5, p.Border)
 				} else {
 					btn.Background(p.SurfaceRaised).Border(0.5, p.Border)
 				}
+				applyTouchPressScale(c, btn, 0.93, disableMotion)
 				btn.Children(func() {
-					ui.Text(c, item.label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+					ui.Text(c, item.label).FontSize(12.5).FontWeight(500).TextColor(fg).SingleLine()
 				})
-				btn.OnClick(item.onClick)
+				btn.OnClick(func() {
+					if item.id == "term-key-dismiss-kb" {
+						a.touchHapticLight(c)
+					} else {
+						a.touchHapticSelection(c)
+					}
+					if item.onClick != nil {
+						item.onClick()
+					}
+				})
 			}
 		})
 	})

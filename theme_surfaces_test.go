@@ -1000,3 +1000,63 @@ func TestThemeSurfacesModelPickerFavoritesFastAttachmentsAndTrace(t *testing.T) 
 	}
 	_ = proj
 }
+
+func TestThemeCarouselFirstSelectedTileOutlineNotClipped(t *testing.T) {
+	coarsePrefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Scheme = 2 // Dark (Obsidian Dusk selected)
+	a.openSettings()
+	tx := a.msg()
+
+	// Match the TestFlight feedback screenshot viewport (iPhone Pro Max: 440x956pt, SafeTop=62, SafeBottom=34).
+	tt := ui.NewTesterWith(a.view, 440, 956, ui.TesterOptions{Preferences: coarsePrefs, Dark: true})
+	tt.SetScale(2)
+	tt.SetInsets(62, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click(tx.CatAppearance()); err != nil {
+		t.Fatalf("open Appearance settings: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+
+	// Find the first selected Light & Dark theme buttons and verify their X sits
+	// inside the card with >= 4px horizontal clearance beyond the card's inner
+	// left edge, so the -2px outset (2px stroke -> 3px total left bleed) is never
+	// clipped by ScrollHorizontal.
+	lightBtn, okLight := tt.AccessByRole(ui.RoleButton, tx.ThemesSelectLabel("Starlight Mist"))
+	if !okLight || lightBtn.Bounds.W != 120 {
+		t.Fatalf("expected Starlight Mist theme tile width=120, ok=%v bounds=%+v", okLight, lightBtn.Bounds)
+	}
+	darkBtn, okDark := tt.AccessByRole(ui.RoleButton, tx.ThemesSelectLabel("Obsidian Dusk"))
+	if !okDark || darkBtn.Bounds.W != 120 {
+		t.Fatalf("expected Obsidian Dusk theme tile width=120, ok=%v bounds=%+v", okDark, darkBtn.Bounds)
+	}
+	extendedRow, okExt := tt.Find(tx.ThemesUseExtended())
+	if !okExt {
+		t.Fatalf("expected %q row inside theme card", tx.ThemesUseExtended())
+	}
+	if lightBtn.Bounds.X-extendedRow.X < 3.5 {
+		t.Fatalf("expected Starlight Mist tile inset >= 3.5px inside ScrollHorizontal to avoid clipping -2px accent ring: tile.X=%.1f row.X=%.1f", lightBtn.Bounds.X, extendedRow.X)
+	}
+	if darkBtn.Bounds.X-extendedRow.X < 3.5 {
+		t.Fatalf("expected Obsidian Dusk tile inset >= 3.5px inside ScrollHorizontal to avoid clipping -2px accent ring: tile.X=%.1f row.X=%.1f", darkBtn.Bounds.X, extendedRow.X)
+	}
+
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		img := tt.Image()
+		f, err := os.Create(filepath.Join(dir, "mobile-appearance-themes-fix.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+}

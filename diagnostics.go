@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -23,9 +24,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
+	"kong/internal/creation"
 	"kong/internal/kongd"
 	"kong/internal/redact"
-	"kong/internal/creation"
+	"kong/internal/resourcediag"
 )
 
 const (
@@ -33,6 +35,7 @@ const (
 	maxDiagTotalBytes     = 100 << 20 // 100 MiB across all diagnostic logs
 	maxDiagRetention      = 7 * 24 * time.Hour
 	maxDiagServerTail     = 512 << 10 // 512 KiB server log tail in bundle
+	maxDiagResourceTail   = 4 << 20   // 4 MiB per resource diagnostic file
 	maxDiagCrashBytes     = 256 << 10 // 256 KiB per recent crash report
 	maxDiagCrashFiles     = 3
 	maxDiagCrashAge       = 7 * 24 * time.Hour
@@ -48,6 +51,13 @@ func agentSessionCopyID(sess agentsvc.Session) string {
 	return strings.TrimSpace(sess.ID)
 }
 
+type diagAsyncItem struct {
+	at       time.Time
+	category string
+	event    string
+	fields   map[string]any
+}
+
 type diagnosticsRuntime struct {
 	enabled atomic.Bool
 
@@ -57,6 +67,8 @@ type diagnosticsRuntime struct {
 	logFile       *os.File
 	written       int64
 	logDay        string
+	homeDir       string
+	homeDirOnce   bool
 	maxFileBytes  int64
 	maxTotalBytes int64
 	retention     time.Duration
@@ -64,6 +76,10 @@ type diagnosticsRuntime struct {
 	hostProbed    bool
 	osVersion     string
 	codeSign      diagCodeSignInfo
+
+	asyncMu   sync.Mutex
+	asyncCh   chan diagAsyncItem
+	asyncDone chan struct{}
 
 	// Main-thread UI state:
 	lastRenderSig    string
@@ -87,9 +103,51 @@ type diagCodeSignInfo struct {
 }
 
 var (
-	diagStdLogOnce sync.Once
-	diagActiveSink atomic.Pointer[diagnosticsRuntime]
+	diagStdLogOnce      sync.Once
+	diagCrashOutputOnce sync.Once
+	diagActiveSink      atomic.Pointer[diagnosticsRuntime]
 )
+
+// prepareGoCrashOutputFile rotates any non-empty previous Go crash log to
+// go-crash.log.1 and opens a fresh go-crash.log inside <stateDir>/diagnostics
+// so runtime/debug.SetCrashOutput persists full Go panic traces on iOS/macOS
+// and writeDiagnosticBundleZip bundles them automatically.
+func prepareGoCrashOutputFile(stateDir string) (*os.File, string, error) {
+	if strings.TrimSpace(stateDir) == "" {
+		return nil, "", os.ErrInvalid
+	}
+	logDir := filepath.Join(stateDir, "diagnostics")
+	if err := os.MkdirAll(logDir, 0700); err != nil {
+		return nil, "", err
+	}
+	crashPath := filepath.Join(logDir, "go-crash.log")
+	if info, err := os.Stat(crashPath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		_ = os.Rename(crashPath, crashPath+".1")
+	}
+	f, err := os.OpenFile(crashPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return nil, "", err
+	}
+	return f, crashPath, nil
+}
+
+func (a *app) installGoCrashOutput() {
+	if a == nil || a.launchOpts.Canary {
+		return
+	}
+	stateDir := a.diagnosticsStateDir()
+	if stateDir == "" {
+		return
+	}
+	diagCrashOutputOnce.Do(func() {
+		f, _, err := prepareGoCrashOutputFile(stateDir)
+		if err != nil {
+			return
+		}
+		_ = debug.SetCrashOutput(f, debug.CrashOptions{})
+		_ = f.Close()
+	})
+}
 
 type diagStdLogWriter struct {
 	fallback io.Writer
@@ -167,6 +225,7 @@ func (a *app) syncDiagnosticsCollection() {
 		a.stopDiagnosticsCollection()
 		return
 	}
+	a.syncUIDispatchEvidence()
 	stateDir := a.diagnosticsStateDir()
 	if stateDir == "" {
 		return
@@ -220,6 +279,9 @@ func (a *app) syncDiagnosticsCollection() {
 	a.diag.mu.Unlock()
 
 	wasEnabled := a.diag.enabled.Swap(true)
+	if a.runtimeReady {
+		a.diag.startAsyncWriter()
+	}
 	diagActiveSink.Store(&a.diag)
 	if !wasEnabled || !alreadyOpen {
 		a.diag.lastRenderSig = ""
@@ -255,11 +317,50 @@ func (a *app) syncDiagnosticsCollection() {
 	}
 }
 
+func (d *diagnosticsRuntime) startAsyncWriter() {
+	d.asyncMu.Lock()
+	if d.asyncCh != nil {
+		d.asyncMu.Unlock()
+		return
+	}
+	ch := make(chan diagAsyncItem, 512)
+	done := make(chan struct{})
+	d.asyncCh = ch
+	d.asyncDone = done
+	d.asyncMu.Unlock()
+
+	go func() {
+		defer close(done)
+		for item := range ch {
+			d.mu.Lock()
+			d.writeEntryAtLocked(item.at, item.category, item.event, item.fields)
+			d.mu.Unlock()
+		}
+	}()
+}
+
+func (d *diagnosticsRuntime) stopAsyncWriter() {
+	d.asyncMu.Lock()
+	ch := d.asyncCh
+	done := d.asyncDone
+	d.asyncCh = nil
+	d.asyncDone = nil
+	if ch != nil {
+		close(ch)
+	}
+	d.asyncMu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
 func (a *app) stopDiagnosticsCollection() {
+	a.uiDispatch.setEvidenceStateDir("")
 	wasEnabled := a.diag.enabled.Swap(false)
 	if diagActiveSink.Load() == &a.diag {
 		diagActiveSink.Store(nil)
 	}
+	a.diag.stopAsyncWriter()
 	a.diag.lastRenderSig = ""
 	a.diag.mu.Lock()
 	if wasEnabled && a.diag.logFile != nil {
@@ -288,20 +389,50 @@ func (d *diagnosticsRuntime) writeEntry(category, event string, fields map[strin
 	if !d.enabled.Load() {
 		return
 	}
+	d.asyncMu.Lock()
+	if d.asyncCh != nil {
+		now := time.Now()
+		var cp map[string]any
+		if len(fields) > 0 {
+			cp = make(map[string]any, len(fields))
+			for k, v := range fields {
+				cp[k] = v
+			}
+		}
+		select {
+		case d.asyncCh <- diagAsyncItem{at: now, category: category, event: event, fields: cp}:
+		default:
+		}
+		d.asyncMu.Unlock()
+		return
+	}
+	d.asyncMu.Unlock()
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.writeEntryLocked(category, event, fields)
 }
 
 func (d *diagnosticsRuntime) writeEntryLocked(category, event string, fields map[string]any) {
-	if d.logFile == nil {
-		return
-	}
 	now := time.Now()
 	if d.now != nil {
 		now = d.now()
 	}
-	home, _ := os.UserHomeDir()
+	d.writeEntryAtLocked(now, category, event, fields)
+}
+
+func (d *diagnosticsRuntime) writeEntryAtLocked(now time.Time, category, event string, fields map[string]any) {
+	if d.logFile == nil {
+		return
+	}
+	if d.now != nil {
+		now = d.now()
+	}
+	if !d.homeDirOnce {
+		d.homeDir, _ = os.UserHomeDir()
+		d.homeDirOnce = true
+	}
+	home := d.homeDir
 	rec := map[string]any{
 		"ts":       now.UTC().Format(time.RFC3339Nano),
 		"category": category,
@@ -698,6 +829,9 @@ func (a *app) captureDiagnosticSnapshot() diagnosticAppSnapshot {
 	prefsCopy.Terminal.CustomShell = redactDiagnosticPaths(prefsCopy.Terminal.CustomShell, home, projRoots)
 	prefsCopy.Integrations.CodexBinaryPath = redactDiagnosticPaths(prefsCopy.Integrations.CodexBinaryPath, home, projRoots)
 	prefsCopy.Server.ClientLabel = redactDiagnosticPaths(prefsCopy.Server.ClientLabel, home, projRoots)
+	if prefsCopy.Composer.LastProjectID != "" {
+		prefsCopy.Composer.LastProjectID = redactUserPaths(prefsCopy.Composer.LastProjectID, home)
+	}
 	if len(prefsCopy.Composer.Projects) > 0 {
 		cleanMap := make(map[string]composerProjectSelection, len(prefsCopy.Composer.Projects))
 		for k, v := range prefsCopy.Composer.Projects {
@@ -1043,6 +1177,7 @@ func (a *app) clearDiagnosticLogs() int {
 	a.diag.mu.Unlock()
 
 	removed += removeDiagnosticFiles(filepath.Join(stateDir, "diagnostics"))
+	removed += resourcediag.Clear(stateDir)
 
 	if cfg, err := kongd.ResolveConfig(kongd.Config{StateDir: stateDir}); err == nil {
 		active := cfg.LogPath()
@@ -1103,8 +1238,7 @@ func diagnosticsUsage(stateDir string) (int64, int) {
 		return 0, 0
 	}
 	root := filepath.Join(stateDir, "diagnostics")
-	var total int64
-	var count int
+	total, count := resourcediag.Usage(stateDir)
 	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil || entry.IsDir() {
 			return nil
@@ -1242,6 +1376,9 @@ func (a *app) writeDiagnosticBundleZip(dstPath string, snap diagnosticAppSnapsho
 		addRedactedFileIfPresent(zw, filepath.Join(creationRoot, "active.json"), "creation/active.json", 64<<10, home, snap.ProjectRoots, now)
 		addRedactedFileIfPresent(zw, filepath.Join(creationRoot, "bundle_info.json"), "creation/bundle_info.json", 64<<10, home, snap.ProjectRoots, now)
 		addDiagnosticLogsToZip(zw, snap.StateDir, home, snap.ProjectRoots, now)
+		for _, path := range resourcediag.Files(snap.StateDir) {
+			addRedactedFileIfPresent(zw, path, "resource-diagnostics/"+filepath.Base(path), maxDiagResourceTail, home, snap.ProjectRoots, now)
+		}
 	}
 	if snap.ServerLogPath != "" {
 		addRedactedFileIfPresent(zw, snap.ServerLogPath, "logs/server.log", maxDiagServerTail, home, snap.ProjectRoots, now)
@@ -1350,6 +1487,26 @@ func readRegularTailNoFollow(path string, maxBytes int64) ([]byte, error) {
 		}
 	}
 	return io.ReadAll(io.LimitReader(f, maxBytes))
+}
+
+func readRegularHeadNoFollow(path string, maxBytes int64) ([]byte, error) {
+	lst, err := os.Lstat(path)
+	if err != nil || !lst.Mode().IsRegular() {
+		return nil, os.ErrNotExist
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, os.ErrNotExist
+	}
+	if maxBytes > 0 {
+		return io.ReadAll(io.LimitReader(f, maxBytes))
+	}
+	return io.ReadAll(f)
 }
 
 func addRecentCrashReports(zw *zip.Writer, crashDir, home string, projects []diagProjectRedaction, now time.Time) {

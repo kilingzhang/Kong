@@ -29,10 +29,37 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentRollbackIcon = iconRef{symbol: "arrow.uturn.backward", weight: sfsymbols.Medium}
-	agentGoalIcon     = iconRef{symbol: "target", weight: sfsymbols.Medium}
-	agentReviewIcon   = iconRef{symbol: "checkmark.rectangle.stack", weight: sfsymbols.Medium}
-	agentArchiveIcon  = iconRef{
+	agentRollbackIcon = iconRef{
+		symbol: "arrow.uturn.backward",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M5.75 4.25 2.5 7.25l3.25 3"/>` +
+				`<path d="M3 7.25h6.5a3.5 3.5 0 0 1 0 7H7.25"/>` +
+				`</svg>`,
+		)),
+	}
+	agentGoalIcon = iconRef{
+		symbol: "target",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35">` +
+				`<circle cx="8" cy="8" r="5.75"/><circle cx="8" cy="8" r="3.1"/><circle cx="8" cy="8" r="0.9" fill="currentColor" stroke="none"/>` +
+				`</svg>`,
+		)),
+	}
+	agentReviewIcon = iconRef{
+		symbol: "checkmark.rectangle.stack",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<rect x="2.25" y="4.25" width="11.5" height="9.5" rx="1.75"/>` +
+				`<path d="M4.25 2.25h7.5"/>` +
+				`<path d="M5.6 9.1l1.7 1.8 3.2-3.4"/>` +
+				`</svg>`,
+		)),
+	}
+	agentArchiveIcon = iconRef{
 		symbol: "archivebox",
 		weight: sfsymbols.Medium,
 		svg: ui.MustParseSVG([]byte(
@@ -43,11 +70,55 @@ var (
 				`</svg>`,
 		)),
 	}
-	agentUnarchiveIcon = iconRef{symbol: "tray.and.arrow.up", weight: sfsymbols.Medium}
-	agentTrashIcon     = iconRef{symbol: "trash", weight: sfsymbols.Medium}
-	agentHookIcon      = iconRef{symbol: "bolt.horizontal", weight: sfsymbols.Medium}
-	agentSleepIcon     = iconRef{symbol: "moon.zzz", weight: sfsymbols.Medium}
-	agentSideChatIcon  = iconRef{symbol: "bubble.left.and.bubble.right", weight: sfsymbols.Medium}
+	agentUnarchiveIcon = iconRef{
+		symbol: "tray.and.arrow.up",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M2.5 9.25v3a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5v-3"/>` +
+				`<path d="M8 9.25V2.75M5.5 5.25 8 2.75l2.5 2.5"/>` +
+				`</svg>`,
+		)),
+	}
+	agentTrashIcon = iconRef{
+		symbol: "trash",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M2.75 4.25h10.5M6 4.25V2.75a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75v1.5"/>` +
+				`<path d="M4 4.25l.65 8.1a1.25 1.25 0 0 0 1.25 1.15h4.2a1.25 1.25 0 0 0 1.25-1.15l.65-8.1"/>` +
+				`</svg>`,
+		)),
+	}
+	agentHookIcon = iconRef{
+		symbol: "bolt.horizontal",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M2 8.75l6.5-4.5-1.1 3.75H14l-6.5 4.5 1.1-3.75H2z"/>` +
+				`</svg>`,
+		)),
+	}
+	agentSleepIcon = iconRef{
+		symbol: "moon.zzz",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M12.6 10.6A5.25 5.25 0 0 1 6.2 3.1a5.25 5.25 0 1 0 6.4 7.5z"/>` +
+				`<path d="M9.5 3.2h2.5L9.5 5.8H12"/>` +
+				`</svg>`,
+		)),
+	}
+	agentSideChatIcon = iconRef{
+		symbol: "bubble.left.and.bubble.right",
+		weight: sfsymbols.Medium,
+		svg: ui.MustParseSVG([]byte(
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+				`<path d="M2.5 3.75A1.5 1.5 0 0 1 4 2.25h5.5A1.5 1.5 0 0 1 11 3.75v3.5a1.5 1.5 0 0 1-1.5 1.5H5.75l-2.25 1.75v-1.75H4a1.5 1.5 0 0 1-1.5-1.5z"/>` +
+				`<path d="M11 6h1.25a1.5 1.5 0 0 1 1.5 1.5v3.25a1.5 1.5 0 0 1-1.5 1.5h-.25v1.75L9.75 12.25H7.25A1.5 1.5 0 0 1 5.75 10.75"/>` +
+				`</svg>`,
+		)),
+	}
 )
 
 func cloneThreadGoal(g *agentsvc.GoalState) *agentsvc.GoalState {
@@ -475,7 +546,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		var deletedBlocks []string
 		if wl := a.ensureLayout(); wl != nil {
 			for id, blk := range wl.Blocks {
-				if blk != nil && len(blk.SideChatTabs) == 0 && deletedIDs[blk.SessionID] {
+				if blk != nil && len(blk.SideChatTabs) == 0 && a.rightPanelOwningSubBlock(id) == "" && deletedIDs[blk.SessionID] {
 					deletedBlocks = append(deletedBlocks, id)
 				}
 			}
@@ -483,14 +554,18 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		a.agentCleanupSessionPastedImages(sessionID)
 		a.closeTerminalsForSession(sessionID)
 		delete(a.agent.sessions, sessionID)
+		delIDs := make([]string, 0, len(deletedIDs))
+		delIDs = append(delIDs, sessionID)
 		for id := range deletedIDs {
 			if id == sessionID {
 				continue
 			}
+			delIDs = append(delIDs, id)
 			a.agentCleanupSessionPastedImages(id)
 			a.closeTerminalsForSession(id)
 			delete(a.agent.sessions, id)
 		}
+		a.deletePersistedSessionDrafts(delIDs...)
 		a.recordServerAgentIndex(sid, snap)
 		a.pruneStaleBlockSessions()
 		for _, blockID := range deletedBlocks {
@@ -577,12 +652,17 @@ func (a *app) agentMarkSessionRead(sessionID string) {
 		var out struct {
 			Index agentsvc.IndexSnapshot `json:"index"`
 		}
-		_, err := a.callAgentRPC(ctx, sid, "agent.session.mark_read", map[string]any{"session_id": sessionID}, &out)
+		_, err := a.callAgentRPC(ctx, sid, "agent.session.mark_read", map[string]any{
+			"session_id": sessionID,
+			"omit_index": true,
+		}, &out)
 		mygo.RunOnMain(func() {
 			if a.serverGenFor(sid) != gen || err != nil {
 				return
 			}
-			a.recordServerAgentIndex(sid, out.Index)
+			if out.Index.Revision > 0 || len(out.Index.Projects) > 0 || len(out.Index.Sessions) > 0 {
+				a.recordServerAgentIndex(sid, out.Index)
+			}
 			a.invalidateAllWindows()
 		})
 	}()
@@ -832,7 +912,10 @@ func (a *app) renderAgentReviewPopover(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, m UIMetrics, tx locales.Messages,
 	pv *agentPaneView, sess agentsvc.Session, anchor ui.Element,
 ) {
-	if pv == nil || !pv.reviewPopoverOpen {
+	if pv == nil {
+		return
+	}
+	if !pv.reviewPopoverOpen && !isPhoneWorkspace(c) {
 		return
 	}
 	surf := a.agentSurfaces(t, p)
@@ -848,7 +931,7 @@ func (a *app) renderAgentReviewPopover(
 
 			ui.Row(c.Key("review-pop-hdr")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				agentReviewIcon.standardView(c, p.Accent).Shrink(0)
-				ui.Text(c, tx.AgentReviewTitle()).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, tx.AgentReviewTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine()
 			})
 
 			targets := []struct {
@@ -863,29 +946,35 @@ func (a *app) renderAgentReviewPopover(
 			if pv.reviewTargetKind == "" {
 				pv.reviewTargetKind = "uncommittedChanges"
 			}
-			ui.Row(c.Key("review-targets")).FillWidth().Wrap().Gap(5).Children(func() {
+			tgtH := float32(24)
+			if sheet || a.useTouchUI(c) {
+				tgtH = 38
+			}
+			ui.Row(c.Key("review-targets")).FillWidth().Wrap().Gap(6).Children(func() {
 				for _, opt := range targets {
 					selected := pv.reviewTargetKind == opt.kind
-					btn := ui.ButtonBase(c.Key("review-tgt-"+opt.kind)).Height(24).Padding(0, 9).Radius(7).
+					btn := ui.ButtonBase(c.Key("review-tgt-"+opt.kind)).Height(tgtH).Padding(0, 12).Radius(9).
 						Center().Label(opt.label).AccessSelected(selected)
 					if selected {
 						btn.Background(surf.SegmentActiveBg).Border(0.5, p.Accent.Alpha(0.38))
 					} else if btn.Pressed() {
 						btn.Background(p.Pressed).Border(0.5, surf.PopoverBorder)
-					} else if btn.Hovered() {
+					} else if touchHover(c, btn) {
 						btn.Background(surf.RowHover).Border(0.5, surf.PopoverBorder)
 					} else {
 						btn.Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder)
 					}
+					applyTouchPressScale(c, btn, 0.95, disableMotion)
 					fg := tones.Secondary
 					if selected {
 						fg = p.Accent
 					}
 					btn.Children(func() {
-						ui.Text(c, opt.label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+						ui.Text(c, opt.label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
 					})
 					kind := opt.kind
 					btn.OnClick(func() {
+						a.touchHapticSelection(c)
 						pv.reviewTargetKind = kind
 					})
 				}
@@ -972,7 +1061,7 @@ func (a *app) renderAgentReviewPopover(
 				ui.Row(c.Key("review-pop-error")).FillWidth().Padding(6, 9).Radius(8).Gap(8).AlignItems(ui.Center).
 					Background(p.DangerContainer.Alpha(0.72)).Border(0.5, p.Danger.Alpha(0.30)).Children(func() {
 					statusErrorIcon.standardView(c, p.Danger).Shrink(0)
-					ui.Text(c, displayHomeText(pv.reviewError)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0)
+					ui.Text(c, displayHomeText(pv.reviewError)).FontSize(11.5).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 				})
 			}
 
@@ -1020,15 +1109,23 @@ func (a *app) renderAgentSessionNoticesBar(
 				infoIcon.standardView(c, p.Info).Shrink(0)
 				ui.Text(c, tx.AgentModelReroutedFmt(reroute)).FontSize(12).FontWeight(500).
 					TextColor(p.InfoOnContainer).Grow(1).MinWidth(0)
-				cls := ui.ButtonBase(c.Key("reroute-dismiss-"+sess.ID)).Size(20, 20).Radius(5).Center().
+				dismissSz := float32(20)
+				if a.useTouchUI(c) {
+					dismissSz = 36
+				}
+				cls := ui.ButtonBase(c.Key("reroute-dismiss-"+sess.ID)).Size(dismissSz, dismissSz).Radius(6).Center().
 					Shrink(0).Label(tx.AgentDismissNotice()).Tooltip(tx.AgentDismissNotice())
-				if cls.Hovered() {
+				if cls.Pressed() {
+					cls.Background(p.Pressed)
+				} else if touchHover(c, cls) {
 					cls.Background(p.Hover)
 				}
+				applyTouchPressScale(c, cls, 0.92, a.agentMotionDisabled(c))
 				cls.Children(func() {
 					closeIcon.standardView(c, p.InfoOnContainer)
 				})
 				cls.OnClick(func() {
+					a.touchHapticLight(c)
 					sv.modelReroute = ""
 					a.invalidateAllWindows()
 				})
@@ -1047,15 +1144,23 @@ func (a *app) renderAgentSessionNoticesBar(
 				statusErrorIcon.standardView(c, p.Warning).Shrink(0)
 				ui.Text(c, msg).FontSize(12).FontWeight(500).
 					TextColor(p.WarningOnContainer).Grow(1).MinWidth(0)
-				cls := ui.ButtonBase(c.Key("warning-dismiss-"+sess.ID+"-"+strconv.Itoa(idx))).Size(20, 20).Radius(5).Center().
+				dismissSz := float32(20)
+				if a.useTouchUI(c) {
+					dismissSz = 36
+				}
+				cls := ui.ButtonBase(c.Key("warning-dismiss-"+sess.ID+"-"+strconv.Itoa(idx))).Size(dismissSz, dismissSz).Radius(6).Center().
 					Shrink(0).Label(tx.AgentDismissNotice()).Tooltip(tx.AgentDismissNotice())
-				if cls.Hovered() {
+				if cls.Pressed() {
+					cls.Background(p.Pressed)
+				} else if touchHover(c, cls) {
 					cls.Background(p.Hover)
 				}
+				applyTouchPressScale(c, cls, 0.92, a.agentMotionDisabled(c))
 				cls.Children(func() {
 					closeIcon.standardView(c, p.WarningOnContainer)
 				})
 				cls.OnClick(func() {
+					a.touchHapticLight(c)
 					a.agentDismissAgentWarning(sess.ID, msg)
 				})
 			})
@@ -1089,6 +1194,7 @@ func (a *app) renderAgentDynamicToolCallBody(
 	req agentsvc.PendingRequest, sessionID string, submitting, disableMotion bool,
 ) {
 	monoFont := a.monoFontFamily()
+	isToolPermission := strings.HasPrefix(strings.TrimSpace(req.ToolName), "mcp__") || strings.TrimSpace(req.Reason) != ""
 	ui.Column(c.Key("req-dyntool-body-"+req.ID)).FillWidth().Padding(8, 14, 10, 14).Gap(8).Children(func() {
 		if strings.TrimSpace(req.ToolName) != "" {
 			ui.Row(c.Key("req-dyntool-meta-" + req.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -1096,12 +1202,23 @@ func (a *app) renderAgentDynamicToolCallBody(
 				ui.Text(c, req.ToolName).Font(monoFont).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 			})
 		}
+		if reason := strings.TrimSpace(req.Reason); reason != "" {
+			ui.Text(c, reason).FontSize(12).TextColor(tones.Secondary).FillWidth().MinWidth(0)
+		}
 		if argsText := strings.TrimSpace(req.ToolArguments); argsText != "" {
 			argsBox := ui.Box(c.Key("req-dyntool-args-"+req.ID)).FillWidth().Padding(7, 10)
 			agentPixelBracketSurface(argsBox, dark, p, tones, false)
 			argsBox.Children(func() {
 				ui.Text(c, argsText).Font(monoFont).FontSize(11.5).TextColor(tones.Secondary).FillWidth().MinWidth(0)
 			})
+		}
+
+		if isToolPermission {
+			if req.AllowSessionScope && strings.TrimSpace(req.SessionScopeWarning) != "" {
+				renderAgentSessionScopeWarningRow(c, p, "req-dyntool-warn-"+req.ID, strings.TrimSpace(req.SessionScopeWarning))
+			}
+			a.renderAgentApproveDeclineFooter(c, p, tones, surf, tx, st, "dyntool", sessionID, req.ID, req.AllowSessionScope, req.SessionScopeWarning, "", submitting, disableMotion)
+			return
 		}
 
 		val := ""

@@ -434,308 +434,320 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, t *ui.Theme, p uiPal
 	popoverBg.A = 255
 	setupPrompt, setupBtn, sourceOnly := creationSetupPromptAndAction(tx, st)
 
-	ui.PopoverBase(c, btn, &pv.creationPopoverOpen, func(panel ui.Element) {
+	phonePopoverOrSheet(c, "creation-popover-sheet-"+blk.ID, btn, &pv.creationPopoverOpen, tx.CreationBannerTitle(), popoverBg, surf.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
 		c.OnWindowShortcut(0, ui.KeyEscape, func() {
 			pv.creationPopoverOpen = false
 		})
 
-		panel.Column().
-			Width(404).MaxWidthPercent(94).
-			Margin(6, 0, 0, 0).Padding(12, 14).Gap(9).Radius(13).
-			Background(popoverBg).Border(1, surf.PopoverBorder).
-			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.26)).AttachEdgeMargin(10).
-			AttachTo(btn, ui.AnchorBottomStart, ui.AnchorTopStart).
-			Label(tx.CreationBannerTitle())
+		if !sheet {
+			panel.Column().
+				Width(404).MaxWidthPercent(94).
+				Margin(6, 0, 0, 0).Padding(12, 14).Gap(9).Radius(13).
+				Background(popoverBg).Border(1, surf.PopoverBorder).
+				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.26)).AttachEdgeMargin(10).
+				AttachTo(btn, ui.AnchorBottomStart, ui.AnchorTopStart).
+				Label(tx.CreationBannerTitle())
 
-		enterOp, enterSc, enterY, entering := agentPopoverEntrance(c.Now(), loc.openedAt, disableMotion || c.Instant())
-		if entering {
-			panel.Opacity(enterOp).Scale(enterSc, enterSc)
-			c.AnimationFrame()
-		}
-		if enterY != 0 {
-			panel.Translate(0, -enterY)
+			enterOp, enterSc, enterY, entering := agentPopoverEntrance(c.Now(), loc.openedAt, disableMotion || c.Instant())
+			if entering {
+				panel.Opacity(enterOp).Scale(enterSc, enterSc)
+				c.AnimationFrame()
+			}
+			if enterY != 0 {
+				panel.Translate(0, -enterY)
+			}
 		}
 
-		// Header row inside popover: title + slot/version/toolchain badges + rename/save + revert.
-		ui.Row(c.Key("creation-popover-head-" + blk.ID)).FillWidth().Wrap().Gap(8).
-			Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
-			ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
-				ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-					creationIcon.standardView(c, p.Accent).Shrink(0)
-					ui.Text(c, tx.CreationBannerTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
-					creationBadge(c, p, "info", creationSlotLabel(tx, st))
-					if st.ToolchainReady {
-						creationBadge(c, p, "done", tx.CreationToolchainReadyBadge())
+		renderBody := func() {
+
+			// Header row inside popover: title + slot/version/toolchain badges + rename/save + revert.
+			ui.Row(c.Key("creation-popover-head-" + blk.ID)).FillWidth().Wrap().Gap(8).
+				Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
+					ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+						creationIcon.standardView(c, p.Accent).Shrink(0)
+						ui.Text(c, tx.CreationBannerTitle()).FontSize(13).FontWeight(600).TextColor(p.Text)
+						creationBadge(c, p, "info", creationSlotLabel(tx, st))
+						if st.ToolchainReady {
+							creationBadge(c, p, "done", tx.CreationToolchainReadyBadge())
+						}
+					})
+					ui.Text(c, tx.CreationBannerDesc()).FontSize(11.5).TextColor(tones.Secondary)
+				})
+				ui.Row(c).Wrap().Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
+					if st.ActiveVersionID != "" {
+						creationHeaderActionButton(c, t, p, surf, "creation-pop-rename-active", tx.CreationRenameVersion(), false, false, disableMotion, func() {
+							se.savingCurrentOpen = false
+							se.confirmDeleteVersionID = ""
+							se.renamingVersionID = st.ActiveVersionID
+							se.renamingDraft = st.ActiveVersionName
+							se.renamingFocus = true
+						})
+					} else if st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory {
+						creationHeaderActionButton(c, t, p, surf, "creation-pop-save-active", tx.CreationSaveVersionBtn(), false, false, disableMotion, func() {
+							se.renamingVersionID = ""
+							se.savingCurrentOpen = true
+							se.savingCurrentSlot = st.ActiveSlot
+							se.savingCurrentDraft = ""
+							se.savingCurrentFocus = true
+						})
+					}
+					if !hdrLayout.showInlineTimeline {
+						ui.Button(c.Key("creation-open-workshop-btn"), tx.CreationOpenWorkshop()).
+							Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
+							OnClick(func() {
+								pv.creationPopoverOpen = false
+								a.openCreativeWorkshop()
+							})
+					}
+					if st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory {
+						ui.Button(c.Key("creation-revert-btn"), tx.CreationRevertFactory()).
+							Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
+							Disabled(a.creation.applying).
+							OnClick(func() {
+								a.revertToFactoryBuild()
+							})
 					}
 				})
-				ui.Text(c, tx.CreationBannerDesc()).FontSize(11.5).TextColor(tones.Secondary)
 			})
-			ui.Row(c).Wrap().Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if st.ActiveVersionID != "" {
-					creationHeaderActionButton(c, t, p, surf, "creation-pop-rename-active", tx.CreationRenameVersion(), false, false, disableMotion, func() {
+
+			if se.savingCurrentOpen {
+				renderCreationVersionNameInputRow(
+					c, t, p, tones, surf,
+					"creation-pop-save-active-row",
+					&se.savingCurrentDraft,
+					&se.savingNameHandle,
+					&se.savingCurrentFocus,
+					tx.CreationVersionNamePlaceholder(),
+					tx.CreationSaveConfirm(),
+					tx.CreationCancel(),
+					disableMotion,
+					func() {
+						a.saveCreationVersion(se.savingCurrentSlot, se.savingCurrentDraft, false)
+					},
+					func() {
 						se.savingCurrentOpen = false
-						se.confirmDeleteVersionID = ""
-						se.renamingVersionID = st.ActiveVersionID
-						se.renamingDraft = st.ActiveVersionName
-						se.renamingFocus = true
-					})
-				} else if st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory {
-					creationHeaderActionButton(c, t, p, surf, "creation-pop-save-active", tx.CreationSaveVersionBtn(), false, false, disableMotion, func() {
-						se.renamingVersionID = ""
-						se.savingCurrentOpen = true
-						se.savingCurrentSlot = st.ActiveSlot
 						se.savingCurrentDraft = ""
-						se.savingCurrentFocus = true
-					})
-				}
-				if !hdrLayout.showInlineTimeline {
-					ui.Button(c.Key("creation-open-workshop-btn"), tx.CreationOpenWorkshop()).
-						Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
-						OnClick(func() {
-							pv.creationPopoverOpen = false
-							a.openCreativeWorkshop()
-						})
-				}
-				if st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory {
-					ui.Button(c.Key("creation-revert-btn"), tx.CreationRevertFactory()).
-						Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
-						Disabled(a.creation.applying).
-						OnClick(func() {
-							a.revertToFactoryBuild()
-						})
-				}
-			})
-		})
-
-		if se.savingCurrentOpen {
-			renderCreationVersionNameInputRow(
-				c, t, p, tones, surf,
-				"creation-pop-save-active-row",
-				&se.savingCurrentDraft,
-				&se.savingNameHandle,
-				&se.savingCurrentFocus,
-				tx.CreationVersionNamePlaceholder(),
-				tx.CreationSaveConfirm(),
-				tx.CreationCancel(),
-				disableMotion,
-				func() {
-					a.saveCreationVersion(se.savingCurrentSlot, se.savingCurrentDraft, false)
-				},
-				func() {
-					se.savingCurrentOpen = false
-					se.savingCurrentDraft = ""
-					se.savingCurrentSlot = ""
-				},
-			)
-		}
-
-		if st.RepoReady {
-			canResetToFactory := st.WorkingVersionID != "" || st.WorktreeDirty
-			ui.Row(c.Key("creation-pop-working-base")).FillWidth().Padding(6, 9).Gap(8).Radius(8).
-				Background(t.Text.Alpha(0.04)).AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0).Children(func() {
-				ui.Text(c, creationWorkingBaseText(tx, st)).FontSize(11.5).TextColor(tones.Secondary).
-					Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-				if canResetToFactory {
-					creationHeaderActionButton(c, t, p, surf, "creation-pop-dev-factory", tx.CreationDevelopFromFactory(), false, st.BuildRunning || a.creation.applying, disableMotion, func() {
-						pv.creationPopoverOpen = false
-						a.developFromCreationVersion(creation.SlotFactory)
-					})
-				}
-			})
-		}
-
-		if st.UpgradeFallbackReason != "" {
-			a.renderAgentNoticeBanner(c, p, "warning", tx.CreationFallbackNotice(st.UpgradeFallbackReason))
-		}
-		if errText != "" {
-			a.renderAgentNoticeBanner(c, p, "error", errText)
-		}
-
-		if st.NeedsAdaptationCount > 0 || st.UpgradedFromSlot != "" {
-			ui.Row(c.Key("creation-upgrade-banner")).FillWidth().Wrap().Padding(8, 10).Gap(8).Radius(8).
-				Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.30)).
-				Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				msg := tx.CreationUpgradeBannerClean()
-				if st.NeedsAdaptationCount > 0 {
-					msg = tx.CreationUpgradeBannerTitle(st.NeedsAdaptationCount)
-				}
-				ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
-				if firstID := firstNeedsAdaptFeatureID(st.Features); firstID != "" {
-					ui.Button(c.Key("creation-adapt-first-btn"), tx.CreationAdaptWithAI()).
-						Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
-						OnClick(func() {
-							pv.creationPopoverOpen = false
-							a.adaptCreationMigration(firstID, false)
-						})
-				}
-			})
-		}
-
-		if st.SourceInstalling {
-			ui.Column(c.Key("creation-src-progress")).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.CreationDownloadingSource(st.SourceStage, srcPct)).FontSize(11.5).TextColor(p.Text)
-				creationProgressBar(c, p, st.SourceProgress, disableMotion)
-			})
-		} else if st.ToolchainInstalling {
-			ui.Column(c.Key("creation-tc-progress")).FillWidth().Gap(5).Children(func() {
-				ui.Text(c, tx.CreationToolchainInstalling(st.ToolchainStage, tcPct)).FontSize(11.5).TextColor(p.Text)
-				creationProgressBar(c, p, st.ToolchainProgress, disableMotion)
-			})
-		} else if setupPrompt != "" {
-			ui.Row(c.Key("creation-tc-setup")).FillWidth().Wrap().Gap(8).
-				Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				ui.Text(c, setupPrompt).FontSize(12).TextColor(tones.Secondary).Grow(1).MinWidth(0)
-				if !hdrLayout.showInlineSecondary {
-					ui.PrimaryButton(c.Key("creation-setup-tc-btn"), setupBtn).
-						Height(26).Padding(0, 10).Radius(7).FontSize(11.5).
-						OnClick(func() {
-							if sourceOnly {
-								a.setupCreationSource()
-							} else {
-								a.setupCreationToolchain()
-							}
-						})
-				}
-			})
-		}
-
-		if a.creation.applying || st.BuildRunning {
-			prog := st.BuildProgress
-			stageLine := tx.CreationApplying()
-			if a.creation.applying {
-				if prog < 0.96 {
-					prog = 0.96
-				}
-			} else {
-				stageLine = tx.CreationBuildRunning(creationBuildStageLabel(tx, st.BuildStage))
+						se.savingCurrentSlot = ""
+					},
+				)
 			}
-			ui.Column(c.Key("creation-build-progress")).FillWidth().Gap(5).MinWidth(0).Children(func() {
-				ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
-					ui.Text(c, stageLine).FontSize(12).FontWeight(500).TextColor(p.Accent).
+
+			if st.RepoReady {
+				canResetToFactory := st.WorkingVersionID != "" || st.WorktreeDirty
+				ui.Row(c.Key("creation-pop-working-base")).FillWidth().Padding(6, 9).Gap(8).Radius(8).
+					Background(t.Text.Alpha(0.04)).AlignItems(ui.Center).Justify(ui.SpaceBetween).MinWidth(0).Children(func() {
+					ui.Text(c, creationWorkingBaseText(tx, st)).FontSize(11.5).TextColor(tones.Secondary).
 						Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-					if st.BuildRunning && buildPct > 0 {
-						ui.Text(c, strconv.Itoa(buildPct)+"%").
-							FontSize(11.5).FontWeight(600).TextColor(p.Accent).Shrink(0)
+					if canResetToFactory {
+						creationHeaderActionButton(c, t, p, surf, "creation-pop-dev-factory", tx.CreationDevelopFromFactory(), false, st.BuildRunning || a.creation.applying, disableMotion, func() {
+							pv.creationPopoverOpen = false
+							a.developFromCreationVersion(creation.SlotFactory)
+						})
 					}
 				})
-				creationProgressBar(c, p, prog, disableMotion)
-				if st.BuildRunning && strings.TrimSpace(st.BuildDetail) != "" {
-					ui.Text(c, strings.TrimSpace(st.BuildDetail)).
-						Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
-						TextColor(tones.Secondary).SingleLine().Ellipsis("…")
-				}
-			})
-		}
-
-		statusText := ""
-		statusColor := p.Accent
-		if st.PendingReady && st.LastReceipt != nil && !st.BuildRunning && !a.creation.applying {
-			statusText = tx.CreationBuildPendingReady(shortCreationBuildID(st.LastReceipt.BuildID))
-			statusColor = p.Text
-		}
-		hasLogs := strings.TrimSpace(st.BuildLog) != ""
-		copyPayload := formatCreationClipboardLog(st.BuildLog, errText)
-		hasCopyable := copyPayload != ""
-		logCopied := now.Before(se.copiedLogUntil)
-		if logCopied {
-			c.After(se.copiedLogUntil.Sub(now))
-		}
-		showPopoverBuild := !hdrLayout.showInlineSecondary && st.ToolchainReady && st.RepoReady && !st.SourceUpdateNeeded
-		showPopoverApply := !hdrLayout.showInlineActions && st.PendingReady
-		if statusText != "" || hasLogs || hasCopyable || showPopoverBuild || showPopoverApply {
-			popActionsRow := ui.Row(c.Key("creation-actions")).FillWidth().Wrap().Gap(8).
-				Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0)
-			if !disableMotion && !a.creation.ritualBurstAt.IsZero() {
-				raw := c.Now().Sub(a.creation.ritualBurstAt).Seconds() / 0.36
-				if raw >= 0 && raw < 1 {
-					scale := max(float32(1.0), a.hd2dEnergyScale(c)*0.95)
-					c.AnimationFrame()
-					popActionsRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-						drawHD2DShockwaveBurst(pt, r.X+r.W*0.76, r.Y+r.H*0.5, float32(raw), scale, t.Dark, p)
-					})
-				} else if !hdrLayout.showInlineActions && !hdrLayout.showInlineSecondary {
-					a.creation.ritualBurstAt = time.Time{}
-				}
 			}
-			popActionsRow.Children(func() {
-				ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-					if statusText != "" {
-						ui.Text(c, statusText).FontSize(12).FontWeight(500).TextColor(statusColor)
+
+			if st.UpgradeFallbackReason != "" {
+				a.renderAgentNoticeBanner(c, p, "warning", tx.CreationFallbackNotice(st.UpgradeFallbackReason))
+			}
+			if errText != "" {
+				a.renderAgentNoticeBanner(c, p, "error", errText)
+			}
+
+			if st.NeedsAdaptationCount > 0 || st.UpgradedFromSlot != "" {
+				ui.Row(c.Key("creation-upgrade-banner")).FillWidth().Wrap().Padding(8, 10).Gap(8).Radius(8).
+					Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.30)).
+					Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
+					msg := tx.CreationUpgradeBannerClean()
+					if st.NeedsAdaptationCount > 0 {
+						msg = tx.CreationUpgradeBannerTitle(st.NeedsAdaptationCount)
 					}
-				})
-				ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-					if hasCopyable {
-						copyLabel := tx.CreationCopyLogs()
-						if logCopied {
-							copyLabel = tx.CreationLogsCopied()
-						}
-						services := c.Services()
-						ui.Button(c.Key("creation-copy-logs"), copyLabel).
+					ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
+					if firstID := firstNeedsAdaptFeatureID(st.Features); firstID != "" {
+						ui.Button(c.Key("creation-adapt-first-btn"), tx.CreationAdaptWithAI()).
 							Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
 							OnClick(func() {
-								services.WriteClipboard(copyPayload)
-								se.copiedLogUntil = now.Add(1800 * time.Millisecond)
-							})
-					}
-					if hasLogs {
-						logLabel := tx.CreationShowLogs()
-						if a.creation.bannerLogExpanded {
-							logLabel = tx.CreationHideLogs()
-						}
-						ui.Button(c.Key("creation-toggle-logs"), logLabel).
-							Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
-							OnClick(func() {
-								a.creation.bannerLogExpanded = !a.creation.bannerLogExpanded
-							})
-					}
-					if showPopoverBuild {
-						ui.Button(c.Key("creation-build-btn"), tx.CreationBuildAction()).
-							Height(26).Padding(0, 10).Radius(7).FontSize(11.5).
-							Disabled(st.BuildRunning || a.creation.applying).
-							OnClick(func() {
-								if !disableMotion {
-									a.creation.ritualBurstAt = c.Now()
-								}
-								a.triggerCreationBuild("", "")
-							})
-					}
-					if showPopoverApply {
-						applyLabel := tx.CreationApplyHotSwap()
-						if st.PendingServerChanged {
-							applyLabel = tx.CreationApplyWithServerRestart()
-						}
-						ui.PrimaryButton(c.Key("creation-apply-btn"), applyLabel).
-							Height(26).Padding(0, 10).Radius(7).FontSize(11.5).
-							Disabled(st.BuildRunning || a.creation.applying).
-							OnClick(func() {
-								if !disableMotion {
-									a.creation.ritualBurstAt = c.Now()
-								}
-								a.applyPendingCreationBuild()
+								pv.creationPopoverOpen = false
+								a.adaptCreationMigration(firstID, false)
 							})
 					}
 				})
-			})
-		}
+			}
 
-		if st.PendingReady && st.LastReceipt != nil && !st.BuildRunning && !a.creation.applying {
-			renderCreationPendingSaveRow(c, t, p, tones, surf, tx, se, disableMotion, a)
-		}
+			if st.SourceInstalling {
+				ui.Column(c.Key("creation-src-progress")).FillWidth().Gap(5).Children(func() {
+					ui.Text(c, tx.CreationDownloadingSource(st.SourceStage, srcPct)).FontSize(11.5).TextColor(p.Text)
+					creationProgressBar(c, p, st.SourceProgress, disableMotion)
+				})
+			} else if st.ToolchainInstalling {
+				ui.Column(c.Key("creation-tc-progress")).FillWidth().Gap(5).Children(func() {
+					ui.Text(c, tx.CreationToolchainInstalling(st.ToolchainStage, tcPct)).FontSize(11.5).TextColor(p.Text)
+					creationProgressBar(c, p, st.ToolchainProgress, disableMotion)
+				})
+			} else if setupPrompt != "" {
+				ui.Row(c.Key("creation-tc-setup")).FillWidth().Wrap().Gap(8).
+					Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
+					ui.Text(c, setupPrompt).FontSize(12).TextColor(tones.Secondary).Grow(1).MinWidth(0)
+					if !hdrLayout.showInlineSecondary {
+						ui.PrimaryButton(c.Key("creation-setup-tc-btn"), setupBtn).
+							Height(26).Padding(0, 10).Radius(7).FontSize(11.5).
+							OnClick(func() {
+								if sourceOnly {
+									a.setupCreationSource()
+								} else {
+									a.setupCreationToolchain()
+								}
+							})
+					}
+				})
+			}
 
-		if a.creation.bannerLogExpanded && hasLogs {
-			ui.Box(c.Key("creation-build-log")).FillWidth().Radius(8).
-				Background(p.Canvas).Border(1, p.Border).Clip().Children(func() {
-				ui.Scroll(c.Key("creation-build-log-scroll")).FillWidth().MaxHeight(220).Padding(8, 10).Children(func() {
-					ui.Column(c.Key("creation-build-log-content")).FillWidth().Selectable().Children(func() {
-						ui.Text(c, displayHomeText(strings.TrimSpace(st.BuildLog))).
-							Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(tones.Secondary)
+			if a.creation.applying || st.BuildRunning {
+				prog := st.BuildProgress
+				stageLine := tx.CreationApplying()
+				if a.creation.applying {
+					if prog < 0.96 {
+						prog = 0.96
+					}
+				} else {
+					stageLine = tx.CreationBuildRunning(creationBuildStageLabel(tx, st.BuildStage))
+				}
+				ui.Column(c.Key("creation-build-progress")).FillWidth().Gap(5).MinWidth(0).Children(func() {
+					ui.Row(c).FillWidth().Gap(8).Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
+						ui.Text(c, stageLine).FontSize(12).FontWeight(500).TextColor(p.Accent).
+							Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+						if st.BuildRunning && buildPct > 0 {
+							ui.Text(c, strconv.Itoa(buildPct)+"%").
+								FontSize(11.5).FontWeight(600).TextColor(p.Accent).Shrink(0)
+						}
+					})
+					creationProgressBar(c, p, prog, disableMotion)
+					if st.BuildRunning && strings.TrimSpace(st.BuildDetail) != "" {
+						ui.Text(c, strings.TrimSpace(st.BuildDetail)).
+							Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(10.5)).
+							TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+					}
+				})
+			}
+
+			statusText := ""
+			statusColor := p.Accent
+			if st.PendingReady && st.LastReceipt != nil && !st.BuildRunning && !a.creation.applying {
+				statusText = tx.CreationBuildPendingReady(shortCreationBuildID(st.LastReceipt.BuildID))
+				statusColor = p.Text
+			}
+			hasLogs := strings.TrimSpace(st.BuildLog) != ""
+			copyPayload := formatCreationClipboardLog(st.BuildLog, errText)
+			hasCopyable := copyPayload != ""
+			logCopied := now.Before(se.copiedLogUntil)
+			if logCopied {
+				c.After(se.copiedLogUntil.Sub(now))
+			}
+			showPopoverBuild := !hdrLayout.showInlineSecondary && st.ToolchainReady && st.RepoReady && !st.SourceUpdateNeeded
+			showPopoverApply := !hdrLayout.showInlineActions && st.PendingReady
+			if statusText != "" || hasLogs || hasCopyable || showPopoverBuild || showPopoverApply {
+				popActionsRow := ui.Row(c.Key("creation-actions")).FillWidth().Wrap().Gap(8).
+					Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0)
+				if !disableMotion && !a.creation.ritualBurstAt.IsZero() {
+					raw := c.Now().Sub(a.creation.ritualBurstAt).Seconds() / 0.36
+					if raw >= 0 && raw < 1 {
+						scale := max(float32(1.0), a.hd2dEnergyScale(c)*0.95)
+						c.AnimationFrame()
+						popActionsRow.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+							drawHD2DShockwaveBurst(pt, r.X+r.W*0.76, r.Y+r.H*0.5, float32(raw), scale, t.Dark, p)
+						})
+					} else if !hdrLayout.showInlineActions && !hdrLayout.showInlineSecondary {
+						a.creation.ritualBurstAt = time.Time{}
+					}
+				}
+				popActionsRow.Children(func() {
+					ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
+						if statusText != "" {
+							ui.Text(c, statusText).FontSize(12).FontWeight(500).TextColor(statusColor)
+						}
+					})
+					ui.Row(c).Wrap().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+						if hasCopyable {
+							copyLabel := tx.CreationCopyLogs()
+							if logCopied {
+								copyLabel = tx.CreationLogsCopied()
+							}
+							services := c.Services()
+							ui.Button(c.Key("creation-copy-logs"), copyLabel).
+								Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
+								OnClick(func() {
+									services.WriteClipboard(copyPayload)
+									se.copiedLogUntil = now.Add(1800 * time.Millisecond)
+								})
+						}
+						if hasLogs {
+							logLabel := tx.CreationShowLogs()
+							if a.creation.bannerLogExpanded {
+								logLabel = tx.CreationHideLogs()
+							}
+							ui.Button(c.Key("creation-toggle-logs"), logLabel).
+								Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
+								OnClick(func() {
+									a.creation.bannerLogExpanded = !a.creation.bannerLogExpanded
+								})
+						}
+						if showPopoverBuild {
+							ui.Button(c.Key("creation-build-btn"), tx.CreationBuildAction()).
+								Height(26).Padding(0, 10).Radius(7).FontSize(11.5).
+								Disabled(st.BuildRunning || a.creation.applying).
+								OnClick(func() {
+									if !disableMotion {
+										a.creation.ritualBurstAt = c.Now()
+									}
+									a.triggerCreationBuild("", "")
+								})
+						}
+						if showPopoverApply {
+							applyLabel := tx.CreationApplyHotSwap()
+							if st.PendingServerChanged {
+								applyLabel = tx.CreationApplyWithServerRestart()
+							}
+							ui.PrimaryButton(c.Key("creation-apply-btn"), applyLabel).
+								Height(26).Padding(0, 10).Radius(7).FontSize(11.5).
+								Disabled(st.BuildRunning || a.creation.applying).
+								OnClick(func() {
+									if !disableMotion {
+										a.creation.ritualBurstAt = c.Now()
+									}
+									a.applyPendingCreationBuild()
+								})
+						}
 					})
 				})
-			})
-		}
+			}
 
-		if len(st.Versions) > 0 {
-			renderCreationPopoverCollectionsSection(c, t, p, tones, surf, tx, st, se, pv, disableMotion, a)
+			if st.PendingReady && st.LastReceipt != nil && !st.BuildRunning && !a.creation.applying {
+				renderCreationPendingSaveRow(c, t, p, tones, surf, tx, se, disableMotion, a)
+			}
+
+			if a.creation.bannerLogExpanded && hasLogs {
+				ui.Box(c.Key("creation-build-log")).FillWidth().Radius(8).
+					Background(p.Canvas).Border(1, p.Border).Clip().Children(func() {
+					ui.Scroll(c.Key("creation-build-log-scroll")).FillWidth().MaxHeight(220).Padding(8, 10).Children(func() {
+						ui.Column(c.Key("creation-build-log-content")).FillWidth().Selectable().Children(func() {
+							ui.Text(c, displayHomeText(strings.TrimSpace(st.BuildLog))).
+								Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(11)).TextColor(tones.Secondary)
+						})
+					})
+				})
+			}
+
+			if len(st.Versions) > 0 {
+				renderCreationPopoverCollectionsSection(c, t, p, tones, surf, tx, st, se, pv, disableMotion, a)
+			}
+		}
+		if sheet {
+			ui.Scroll(c.Key("creation-popover-sheet-scroll-"+blk.ID)).FillWidth().Grow(1).MinHeight(0).ScrollbarAxes(false, true).Children(func() {
+				ui.Column(c).FillWidth().Padding(2, 0, 8, 0).Gap(9).Children(renderBody)
+			})
+		} else {
+			renderBody()
 		}
 	})
 }
@@ -1050,15 +1062,20 @@ func (a *app) logsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 		first = firstArg[0]
 	}
 	settingsHeading(c, p, tx.CatLogs(), first)
+	a.renderPendingCrashBanner(c, p)
 	settingsCard(c, card, func() {
 		services := c.Services()
 		now := c.Now()
+		target, prefs := a.targetSettingsPrefs()
+		onChange := a.settingsPrefsOnChange()
 		settingsRow(c, p, tx.DeveloperModeTitle(), tx.DeveloperModeDesc(), func() {
-			settingsSwitchKeyed(c.Key("logs-collection-switch"), &a.prefs.Developer.Enabled).
+			settingsSwitchKeyed(c.Key("logs-collection-switch"), &prefs.Developer.Enabled).
 				Label(tx.DeveloperModeTitle()).
 				OnChange(func() {
-					a.preferencesChanged()
-					a.syncDiagnosticsCollection()
+					onChange()
+					if target == localServerID {
+						a.syncDiagnosticsCollection()
+					}
 				})
 		})
 		settingsRule(c, p)
@@ -1127,6 +1144,25 @@ func (a *app) logsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 					a.diag.debugCopiedUntil = now.Add(1400 * time.Millisecond)
 				})
 		})
+		settingsRule(c, p)
+		feedbackDesc := tx.FeedbackSettingsDesc()
+		if a.feedback.pendingCrash != nil {
+			feedbackDesc = tx.FeedbackSettingsCrashReadyDesc()
+		}
+		settingsRow(c, p, tx.FeedbackSettingsTitle(), feedbackDesc, func() {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				if a.feedback.pendingCrash != nil {
+					settingsPrimaryButton(c, "logs-report-crash", p, tx.FeedbackSettingsReportCrashAction()).
+						OnClick(func() {
+							a.openFeedbackDialog(true, true)
+						})
+				}
+				settingsButton(c, "logs-send-feedback", p, tx.FeedbackSettingsSendAction()).
+					OnClick(func() {
+						a.openFeedbackDialog(false, true)
+					})
+			})
+		})
 	})
 	settingsFootnote(c, p, tx.LogsRetentionNote())
 }
@@ -1138,48 +1174,49 @@ func (a *app) labsSettings(c *ui.Context, p uiPalette, card ui.Color, firstArg .
 		first = firstArg[0]
 	}
 	settingsHeading(c, p, tx.ExperimentalHeading(), first)
+	target, prefs := a.targetSettingsPrefs()
+	hudLayoutSeg := a.targetSettingsMetalHUDLayoutSeg(target)
+	onChange := a.settingsPrefsOnChange()
 	settingsCard(c, card, func() {
+		promptSugVal := prefs.Developer.PromptSuggestions
 		settingsRow(c, p, tx.ExperimentalPromptSuggestionsTitle(), tx.ExperimentalPromptSuggestionsDesc(), func() {
-			settingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &a.prefs.Developer.PromptSuggestions).
+			settingsSwitchKeyed(c.Key("labs-prompt-suggestions"), &promptSugVal).
 				Label(tx.ExperimentalPromptSuggestionsTitle()).
 				OnChange(func() {
-					a.preferencesChanged()
-					a.syncAgentExperimentalSettings()
+					a.configureExperimentalPromptSuggestionsForTargets(promptSugVal)
 				})
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.ExperimentalMinimalStreamTitle(), tx.ExperimentalMinimalStreamDesc(), func() {
-			settingsSwitchKeyed(c.Key("labs-minimal-stream"), &a.prefs.Developer.MinimalStream).
+			settingsSwitchKeyed(c.Key("labs-minimal-stream"), &prefs.Developer.MinimalStream).
 				Label(tx.ExperimentalMinimalStreamTitle()).
-				OnChange(func() {
-					a.preferencesChanged()
-				})
+				OnChange(onChange)
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.LayoutGuidesTitle(), tx.LayoutGuidesDesc(), func() {
-			settingsSwitchKeyed(c.Key("labs-layout-guides"), &a.prefs.Developer.LayoutGuides).
+			settingsSwitchKeyed(c.Key("labs-layout-guides"), &prefs.Developer.LayoutGuides).
 				Label(tx.LayoutGuidesTitle()).
-				OnChange(func() {
-					a.preferencesChanged()
-				})
+				OnChange(onChange)
 		})
 		if metalHUDSupported() && platformDesktop {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.MetalHudTitle(), tx.MetalHudDesc(), func() {
-				settingsSwitchKeyed(c.Key("labs-metal-hud"), &a.prefs.Developer.MetalHUD).
+				settingsSwitchKeyed(c.Key("labs-metal-hud"), &prefs.Developer.MetalHUD).
 					Label(tx.MetalHudTitle()).
-					OnChange(a.metalHUDSettingChanged)
+					OnChange(func() {
+						a.withTargetSettingsAction(target, a.metalHUDSettingChanged)
+					})
 			})
-			if a.prefs.Developer.MetalHUD {
+			if prefs.Developer.MetalHUD {
 				settingsRule(c, p)
 				settingsRow(c, p, tx.MetalHudLayoutTitle(), "", func() {
-					a.metalHUDLayoutSeg = metalHUDLayoutSegment(a.prefs.Developer.MetalHUDLayout)
-					a.keyedSegmented(c, "labs-hud-layout", &a.metalHUDLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
+					*hudLayoutSeg = metalHUDLayoutSegment(prefs.Developer.MetalHUDLayout)
+					a.keyedSegmented(c, "labs-hud-layout", hudLayoutSeg, tx.MetalHudLayoutFPS(), tx.MetalHudLayoutFull()).
 						Label(tx.MetalHudLayoutTitle()).
 						MinWidth(176).
 						OnChange(func() {
-							a.prefs.Developer.MetalHUDLayout = metalHUDLayoutFromSegment(a.metalHUDLayoutSeg)
-							a.preferencesChanged()
+							prefs.Developer.MetalHUDLayout = metalHUDLayoutFromSegment(*hudLayoutSeg)
+							onChange()
 						})
 				})
 			}

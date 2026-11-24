@@ -559,3 +559,112 @@ func TestPromptSuggestionStaleStatusPullDoesNotRevertToggle(t *testing.T) {
 		t.Fatal("stale status pull must not revert the user's toggle")
 	}
 }
+
+func TestPromptSuggestionPreservedAcrossSessionSwitchAndAttach(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Developer.PromptSuggestions = true
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 1
+	a.prefs.Interface.Motion = int(motionOff)
+	a.material = 1
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("Kong-Repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessA, _, err := h.svc.CreateSession(proj.ID, "Session A", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessB, _, err := h.svc.CreateSession(proj.ID, "Session B", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(h.svc.Index())
+
+	tt := testpreview.NewTester(t, a.view, 1024, 680)
+	tt.SetDark(false)
+	tt.SetVibrancy(false)
+	tt.Frame()
+
+	wl := a.ensureLayout()
+	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	if blk == nil {
+		t.Fatal("missing focused chat block")
+	}
+
+	// Start in Session A, begin turn-1, then switch to Session B without waiting.
+	a.switchBlockSession(blk, sessA.ID)
+	tt.Frame()
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "turn_started",
+		SessionID: sessA.ID,
+		TurnID:    "turn-a-1",
+	})
+	a.switchBlockSession(blk, sessB.ID)
+	tt.Frame()
+
+	// Session A finishes in background and emits prompt_suggestion.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "item_completed",
+		SessionID: sessA.ID,
+		TurnID:    "turn-a-1",
+		ItemID:    "msg-a-1",
+		Status:    "assistant",
+		Text:      "Done in background.",
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "turn_completed",
+		SessionID: sessA.ID,
+		TurnID:    "turn-a-1",
+		Status:    "completed",
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:      "prompt_suggestion",
+		SessionID: sessA.ID,
+		TurnID:    "turn-a-1",
+		Text:      "Run go vet ./...",
+	})
+
+	// Simulate disk-cache restore (or a hydrate missing PromptSuggestion for the same turn)
+	// followed by lightweight attach/replay before switching back to Session A.
+	a.applyAgentHydrateResultWithOptions(agentsvc.HydrateResult{
+		Session: agentsvc.Session{ID: sessA.ID, ProjectID: proj.ID, Status: "idle"},
+		Turns: []agentsvc.HydrateTurn{{
+			TurnID: "turn-a-1",
+			Status: "completed",
+			Items: []agentsvc.TurnItem{{
+				ID:     "msg-a-1",
+				Kind:   "assistant",
+				Text:   "Done in background.",
+				Status: "completed",
+			}},
+		}},
+	}, false, true)
+	a.applyAgentAttachResult(sessA.ID, agentsvc.HydrateResult{
+		Session:  agentsvc.Session{ID: sessA.ID, ProjectID: proj.ID, Status: "idle"},
+		Replayed: true,
+		PromptSuggestion: &agentsvc.PromptSuggestion{
+			TurnID: "turn-a-1",
+			Text:   "Run go vet ./...",
+		},
+	})
+
+	// Switch back to Session A and verify the suggestion pill & Tab fill work.
+	a.switchBlockSession(blk, sessA.ID)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentPromptSuggestionAcceptAction()); !ok {
+		t.Fatal("expected prompt suggestion accept pill visible after switching back to Session A")
+	}
+	click(t, tt, a.msg().AgentComposerPlaceholder())
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if pv := a.agent.ensurePaneView(blk.ID); pv.draft != "Run go vet ./..." {
+		t.Fatalf("expected Tab after switching back to fill suggestion draft, got %q", pv.draft)
+	}
+}

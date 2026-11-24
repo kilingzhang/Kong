@@ -7,8 +7,8 @@ import (
 )
 
 // agentAutoContinueRestartedSessions resumes top-level sessions that the server
-// recovered after a restart. The persistent InterruptedByRestart marker is the
-// source of truth; a reconnect to the same server process does not qualify.
+// recovered after a restart. Continuation is determined by the persistent
+// InterruptedByRestart marker; a reconnect to the same server process does not qualify.
 func (a *app) agentAutoContinueRestartedSessions(serverID string) {
 	if !a.prefs.Interface.AutoContinueRestartedSessions {
 		return

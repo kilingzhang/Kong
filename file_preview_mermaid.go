@@ -259,8 +259,12 @@ func parseMermaidSequence(lines []string) *mermaidDiagram {
 
 func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlockView) {
 	tx := a.tx(c)
+	if b.Open {
+		markdown.DefaultCodeBlock(c, b)
+		return
+	}
 	diagram := parseMermaidDiagram(b.Code())
-	if b.Open || diagram == nil {
+	if diagram == nil {
 		col := ui.Column(c.Key("fp-mermaid-unsupported-" + strconv.Itoa(b.Index))).FillWidth().Gap(4)
 		col.Children(func() {
 			ui.Text(c, tx.FilePreviewMermaidUnsupported()).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
@@ -281,7 +285,7 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 		scroll := ui.ScrollBoth(c.Key("fp-mermaid-scroll-" + strconv.Itoa(b.Index))).
 			FillWidth().MaxHeight(mermaidBlockMaxHeight).MinHeight(60).KeepScrollbars(true)
 		scroll.Children(func() {
-			box := ui.Box(c.Key("fp-mermaid-canvas-"+strconv.Itoa(b.Index))).Size(diagram.Width, diagram.Height).Shrink(0)
+			box := ui.Box(c.Key("fp-mermaid-canvas-"+strconv.Itoa(b.Index))).Size(diagram.Width, diagram.Height).Shrink(0).Margin(0, ui.Auto)
 			box.Draw(func(pt *ui.Painter, r ui.Rect) {
 				if diagram.Kind == "flow" {
 					drawMermaidFlow(pt, r, p, diagram.Flow)

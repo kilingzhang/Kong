@@ -17,9 +17,11 @@ type integrationPreferences struct {
 	AntigravityBinaryPath     string  `json:"antigravityBinaryPath,omitempty"`
 	AntigravityChannel        string  `json:"antigravityChannel,omitempty"`
 	ClaudeBinaryPath          string  `json:"claudeBinaryPath,omitempty"`
+	CursorBinaryPath          string  `json:"cursorBinaryPath,omitempty"`
 	OpenCodeBinaryPath        string  `json:"openCodeBinaryPath,omitempty"`
 	GrokBinaryPath            string  `json:"grokBinaryPath,omitempty"`
 	PiBinaryPath              string  `json:"piBinaryPath,omitempty"`
+	KimiBinaryPath            string  `json:"kimiBinaryPath,omitempty"`
 }
 
 func defaultIntegrationPreferences() integrationPreferences {
@@ -89,13 +91,34 @@ func (p *integrationPreferences) normalize() {
 	}
 	p.AntigravityBinaryPath = strings.TrimSpace(p.AntigravityBinaryPath)
 	p.ClaudeBinaryPath = strings.TrimSpace(p.ClaudeBinaryPath)
+	p.CursorBinaryPath = strings.TrimSpace(p.CursorBinaryPath)
 	p.OpenCodeBinaryPath = strings.TrimSpace(p.OpenCodeBinaryPath)
 	p.GrokBinaryPath = strings.TrimSpace(p.GrokBinaryPath)
 	p.PiBinaryPath = strings.TrimSpace(p.PiBinaryPath)
+	p.KimiBinaryPath = strings.TrimSpace(p.KimiBinaryPath)
 }
 
 func (a *app) integrationSettings(c *ui.Context, p uiPalette, card ui.Color) {
+	tx := a.tx(c)
+	previewSID := a.settingsPreviewServerID()
+	if !a.isDesktopPlatform() && previewSID == localServerID {
+		settingsCard(c, card, func() {
+			ui.Column(c).FillWidth().Padding(16, 4).Gap(10).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, tx.SettingsTargetNoRemoteConnected()).FontSize(13).TextColor(p.Muted)
+				settingsPrimaryButton(c, "integrations-goto-devices", p, tx.CatDevices()).
+					OnClick(func() {
+						a.settings.navigate(settingsCategoryIndex("devices"))
+						a.invalidateAllWindows()
+					})
+			})
+		})
+		return
+	}
+	if previewSID != localServerID {
+		a.refreshRemoteDeviceIntegrationsAsync(previewSID, false)
+	}
 	a.codexBinarySettingsSection(c, p, card)
+	a.extensionBundlesSettingsSection(c, p, card)
 	a.executionProfilesSettingsSection(c, p, card)
 	a.integrationConversationSettingsSection(c, p, card)
 	a.historyImportSection(c, p, card)
@@ -103,7 +126,8 @@ func (a *app) integrationSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 func (a *app) integrationConversationSettingsSection(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	f := &a.prefs.Interface
+	_, prefs := a.targetSettingsPrefs()
+	f := &prefs.Interface
 	settingsHeading(c, p, tx.InterfaceConversationHeading())
 	settingsCard(c, card, func() {
 		a.switchSetting(c, p, "integrations-hide-model-service-tier-warnings",

@@ -25,6 +25,7 @@ type patchUIState struct {
 	Selected int
 	Scroll   ui.ScrollState
 	SoftWrap bool
+	RowH     float32
 }
 
 func patchPreviewUnquotePath(s string) string {
@@ -261,8 +262,32 @@ func (a *app) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx
 			if state.SoftWrap {
 				col.FillWidth().MinWidth(0)
 			}
+			scViewH := sc.LayoutBounds().H
+			rowH := state.RowH
+			if rowH < 16 {
+				rowH = max(float32(20), a.scaledCardMonoFont(12)*1.45+4)
+			}
 			col.Children(func() {
-				for _, row := range f.Rows {
+				firstRow, lastRow := 0, len(f.Rows)
+				var topPadH, botPadH float32
+				if !state.SoftWrap && len(f.Rows) > 60 && scViewH > 0 {
+					var active bool
+					firstRow, lastRow, topPadH, botPadH, active = virtualRowRange(state.Scroll.Y, scViewH, 0, rowH, 0, len(f.Rows), max(300, scViewH*0.6))
+					if active && firstRow == lastRow {
+						if topPadH > 0 {
+							ui.Box(c.Key("patch-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+						}
+						return
+					}
+				}
+				if topPadH > 0 {
+					ui.Box(c.Key("patch-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+				}
+				measured := false
+				monoFont := a.monoFontFamily()
+				monoSz := a.scaledCardMonoFont(12)
+				for idx := firstRow; idx < lastRow; idx++ {
+					row := f.Rows[idx]
 					bg, fg := ui.Color{}, tones.Secondary
 					switch row.kind {
 					case "hunk":
@@ -278,28 +303,38 @@ func (a *app) renderPatchPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx
 					if row.kind == "hunk" {
 						label := patchHunkLabel(row.raw)
 						ui.Row(c).FillWidth().Background(bg).Padding(2, 8).Children(func() {
-							ui.Text(c, label).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(12)).TextColor(fg).
+							ui.Text(c, label).Font(monoFont).FontSize(monoSz).TextColor(fg).
 								SingleLine().Ellipsis("…").Tooltip(row.raw).MinWidth(0)
 						})
 						continue
 					}
-					ui.Row(c).FillWidth().Background(bg).Padding(2, 8).Gap(8).Children(func() {
+					rowEl := ui.Row(c).FillWidth().Background(bg).Padding(2, 8).Gap(8)
+					rowEl.Children(func() {
 						if f.HasHunks {
 							for _, n := range []int{row.oldLine, row.newLine} {
 								s := ""
 								if n > 0 {
 									s = strconv.Itoa(n)
 								}
-								ui.Text(c, s).Width(35).Font(a.monoFontFamily()).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End)
+								ui.Text(c, s).Width(35).Font(monoFont).FontSize(10.5).TextColor(tones.Tertiary).TextAlign(ui.End)
 							}
 						}
-						text := ui.Text(c, row.raw).Font(a.monoFontFamily()).FontSize(a.scaledCardMonoFont(12)).TextColor(fg)
+						text := ui.Text(c, row.raw).Font(monoFont).FontSize(monoSz).TextColor(fg)
 						if state.SoftWrap {
 							text.Grow(1).MinWidth(0)
 						} else {
 							text.SingleLine().Shrink(0)
 						}
 					})
+					if !measured && !state.SoftWrap {
+						if h := rowEl.LayoutBounds().H; h >= 16 && h <= 48 {
+							state.RowH = h
+							measured = true
+						}
+					}
+				}
+				if botPadH > 0 {
+					ui.Box(c.Key("patch-vpad-bot-" + blockID)).FillWidth().Height(botPadH).Shrink(0)
 				}
 			})
 		})

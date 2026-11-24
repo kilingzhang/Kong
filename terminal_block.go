@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +25,17 @@ import (
 
 const chatSlotPlaceholder = "__chat_slot__"
 
-var terminalClearIcon = iconRef{symbol: "eraser", weight: sfsymbols.Medium, actionSize: 15}
+var terminalClearIcon = iconRef{
+	symbol:     "eraser",
+	weight:     sfsymbols.Medium,
+	actionSize: 15,
+	svg: ui.MustParseSVG([]byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">` +
+			`<path d="m7.2 3.2 5.6 5.6-4.4 4.4H4.6L2.2 10.8a1.4 1.4 0 0 1 0-2L7.2 3.2z"/>` +
+			`<path d="M5 6.4l4.6 4.6M8.4 13.2h5.1"/>` +
+			`</svg>`,
+	)),
+}
 
 // sessionPaneLayout parks the split panes a window showed for one session
 // slot while the window displays another session or draft. The chat pane that
@@ -439,9 +451,33 @@ func (a *app) terminalCreateParamsForServer(serverID, cwd, projectID, agentSessi
 	if len(command) == 0 && !a.shouldUseRemoteFS(serverID) {
 		switch a.prefs.Terminal.ShellMode {
 		case "zsh":
-			command = []string{"/bin/zsh"}
+			if runtime.GOOS == "windows" {
+				if p, err := exec.LookPath("zsh"); err == nil && p != "" {
+					command = []string{p}
+				}
+			} else {
+				command = []string{"/bin/zsh"}
+			}
 		case "bash":
-			command = []string{"/bin/bash"}
+			if runtime.GOOS == "windows" {
+				if p, err := exec.LookPath("bash"); err == nil && p != "" {
+					command = []string{p}
+				}
+			} else {
+				command = []string{"/bin/bash"}
+			}
+		case "powershell":
+			if p, err := exec.LookPath("pwsh.exe"); err == nil && p != "" {
+				command = []string{p}
+			} else if p, err := exec.LookPath("powershell.exe"); err == nil && p != "" {
+				command = []string{p}
+			}
+		case "cmd":
+			if p, err := exec.LookPath("cmd.exe"); err == nil && p != "" {
+				command = []string{p}
+			} else {
+				command = []string{"cmd.exe"}
+			}
 		case "custom":
 			if fields := strings.Fields(a.prefs.Terminal.CustomShell); len(fields) > 0 {
 				command = fields
@@ -1549,7 +1585,7 @@ func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 					a.renderTerminalFindOverlay(c, p, m, tx, blk.ID, v)
 				}
 			case v.errMsg != "":
-				ui.Column(c.Key("term-err-" + blk.ID)).Fill().Center().Padding(24).Gap(10).Children(func() {
+				ui.Column(c.Key("term-err-" + blk.ID)).Fill().Center().Padding(24).Gap(10).Selectable().Children(func() {
 					terminalIcon.standardView(c, p.Muted)
 					ui.Text(c, tx.TerminalErrorTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
 					ui.Text(c, displayHomeText(v.errMsg)).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)

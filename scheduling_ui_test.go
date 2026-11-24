@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -276,7 +277,7 @@ func TestOrchestratorUIAndSchedulerEventCards(t *testing.T) {
 	a.triggerOrchestratorEnable(sess.ID, sv, agentsvc.ProfileSlotPlanner, agentsvc.ProfileSlotExecutor)
 	sv.orchestrator.Phase = "execute"
 	sv.orchestrator.InvocationsSinceHandoff = 4
-	sv.orchestrator.ActivePlan = "# Implementation Plan\n\n## 1. Host Permission Probe\n- Unify **Screen Recording** and **Accessibility** checks in `internal/kongd/hostcap.go`.\n- Expose live permission status via `hostcap.status` RPC.\n\n## 2. Verification\n1. Run headless `go test`.\n2. Verify in isolated `cua-pool` macOS VM."
+	sv.orchestrator.ActivePlan = "# Implementation Plan\n\n## 1. Host Permission Probe\n- Unify **Screen Recording** and **Accessibility** checks in `internal/kongd/remotehost.go`.\n- Expose live permission status via `remotehost.status` RPC.\n\n## 2. Verification\n1. Run headless `go test`.\n2. Verify in isolated `cua-pool` macOS VM."
 	sv.orchestratorSoftGateNotice = a.msg().SchedOrcSoftGateBanner()
 	sv.schedulerEvents = []agentsvc.SchedulerEventMeta{
 		{
@@ -507,7 +508,7 @@ func TestOrchestratorSteerReminderRendersDirectlyBelowSteerMessage(t *testing.T)
 }
 
 func TestGoalUICrossEngine(t *testing.T) {
-	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+	h, a, tt, _, sess, blkID := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
 		return protocol.Response{}, false, nil
 	})
 	_ = h
@@ -515,6 +516,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 	a.motion = int(motionOff)
 
 	sv := a.agent.ensureSessionView(sess.ID)
+	pv := a.agent.ensurePaneView(blkID)
 	sv.hydrated = true
 	sv.status = "idle"
 	sv.goal = &agentsvc.GoalState{
@@ -528,16 +530,30 @@ func TestGoalUICrossEngine(t *testing.T) {
 	}
 	sv.contentSeq++
 	tt.Frame()
+	tt.Frame()
 
 	tx := a.msg()
-	if _, ok := tt.Find("Complete Wave 2b native UI and pass all Stage 1 checks"); !ok {
+	objR, ok := tt.Find("Complete Wave 2b native UI and pass all Stage 1 checks")
+	if !ok {
 		t.Fatalf("expected goal objective in Goal banner")
 	}
 	if _, ok := tt.Find(tx.AgentGoalPauseAction()); !ok {
 		t.Fatalf("expected Pause button while goal is active")
 	}
+	// Sticky-bottom check: even on a short/empty transcript, the Goal card stays anchored
+	// directly above the composer in the lower portion of the viewport (not floating near the top).
+	if objR.Y < 420 {
+		t.Fatalf("expected sticky-bottom Goal card anchored above composer (Y>=420 on 720pt viewport), got Y=%.1f", objR.Y)
+	}
+	composerR, ok := tt.Find(tx.AgentComposerPlaceholder())
+	if !ok {
+		t.Fatalf("expected composer placeholder visible below Goal card")
+	}
+	if !(objR.Y < composerR.Y && composerR.Y-(objR.Y+objR.H) < 90) {
+		t.Fatalf("expected Goal card anchored directly above composer: goal=(y=%.1f,h=%.1f) composerY=%.1f", objR.Y, objR.H, composerR.Y)
+	}
 
-	// Pause -> verify Resume appears and paused-for-budget notice shows when budget_limited.
+	// Pause -> verify Resume appears in place and paused-for-budget notice shows when budget_limited.
 	a.triggerAgentGoalPause(sess.ID, sv)
 	tt.Frame()
 	if sv.goal == nil || sv.goal.Status != "paused" {
@@ -551,6 +567,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 	sv.goal.UsedTurns = 12
 	sv.contentSeq++
 	tt.Frame()
+	tt.Frame()
 	if _, ok := tt.Find(tx.AgentGoalPausedForBudget()); !ok {
 		t.Fatalf("expected paused-for-budget notice when budget_limited")
 	}
@@ -561,7 +578,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 	// post-restart session hydration in zh-Hans & light/dark mode):
 	// verify "Active goal set..." restores cleanly to "/goal 测试下 goal", Goal milestone cards
 	// survive hydration with localized titles/previews & structured Summary/Evidence expansion,
-	// and the completed Goal status card adopts success styling.
+	// and the completed Goal status card adopts success styling while staying sticky at bottom.
 	a.applyAgentHydrateResult(agentsvc.HydrateResult{
 		Session: sess,
 		Goal: &agentsvc.GoalState{
@@ -611,6 +628,7 @@ func TestGoalUICrossEngine(t *testing.T) {
 	a.setLanguage("zh-Hans")
 	sv.contentSeq++
 	tt.Frame()
+	tt.Frame()
 
 	zhTx := a.msg()
 	if _, ok := tt.Find("Active goal set."); ok {
@@ -622,8 +640,8 @@ func TestGoalUICrossEngine(t *testing.T) {
 	if len(sv.schedulerEvents) != 2 {
 		t.Fatalf("expected hydrated schedulerEvents preserved on session view, got %d", len(sv.schedulerEvents))
 	}
-	if _, ok := tt.Find(zhTx.SchedGoalEventSetTitle()); !ok {
-		t.Fatalf("expected localized zh-Hans Goal activated card title")
+	if _, ok := tt.Find(zhTx.SchedGoalEventSetTitle()); ok {
+		t.Fatalf("expected redundant Goal activated strip not to render in timeline")
 	}
 	if _, ok := tt.Find("Goal activated"); ok {
 		t.Fatalf("expected no raw English Goal activated title in zh-Hans mode")
@@ -639,34 +657,96 @@ func TestGoalUICrossEngine(t *testing.T) {
 	tt.Frame()
 	saveSchedulingRenderSnapshot(t, tt, "04b-goal-complete-zh-light")
 
-	// Goal completed summary & evidence are merged directly into the bottom Goal card:
+	// Goal completed summary & evidence are merged directly into the sticky bottom Goal card:
 	// verify the merged Summary disclosure row is present and expands Evidence in place.
 	summaryRow, ok := tt.Find(zhTx.SchedGoalEventSummaryLabel())
 	if !ok {
 		t.Fatalf("expected merged Summary disclosure row inside completed Goal card")
 	}
+	if summaryRow.Y < 420 {
+		t.Fatalf("expected completed Goal card anchored at bottom above composer, got summaryRow.Y=%.1f", summaryRow.Y)
+	}
 	if _, ok := tt.Find(zhTx.SchedGoalEventEvidenceLabel()); ok {
 		t.Fatalf("expected Evidence collapsed by default inside merged Goal card")
 	}
+	collapsedComposerH := pv.composerH
 	tt.ClickAt(summaryRow.X+summaryRow.W/2, summaryRow.Y+summaryRow.H/2)
+	tt.Frame()
 	tt.Frame()
 	if _, ok := tt.Find(zhTx.SchedGoalEventEvidenceLabel()); !ok {
 		t.Fatalf("expected localized Evidence label after expanding merged Goal card")
 	}
+	if pv.composerH <= collapsedComposerH+20 {
+		t.Fatalf("expected sticky composer dock height to grow on Goal summary expand: before=%.1f after=%.1f", collapsedComposerH, pv.composerH)
+	}
 	saveSchedulingRenderSnapshot(t, tt, "04c-goal-complete-expanded-zh-light")
 
-	// Active budgeted goal in light & dark mode.
+	// Active pursuing goal in light & dark mode (clean timeline without stale previous goal_completed strip),
+	// plus long-transcript scroll check ensuring the Goal card remains sticky at bottom when scrolled to top.
+	longItems := make([]*agentRenderItem, 0, 24)
+	for i := 1; i <= 10; i++ {
+		turnID := fmt.Sprintf("long-t-%d", i)
+		longItems = append(longItems,
+			&agentRenderItem{
+				ID: fmt.Sprintf("lu-%d", i), TurnID: turnID, Kind: "user", Completed: true, Status: "completed",
+				Text: fmt.Sprintf("检查第 %d 步：确认长对话滚动时底部 Goal 卡片始终吸底固定。", i),
+			},
+			&agentRenderItem{
+				ID: fmt.Sprintf("la-%d", i), TurnID: turnID, Kind: "assistant", Completed: true, Status: "completed",
+				Text: fmt.Sprintf("已完成第 %d 步分析与验证，下面继续下一阶段检查并保持上下文完整。", i),
+			},
+		)
+	}
+	sv.items = longItems
+	sv.schedulerEvents = nil
+	sv.itemByID = nil
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
 	sv.goal = &agentsvc.GoalState{
 		Status:          "active",
 		Objective:       "优化 Goal 卡片布局并补齐阶段回归验证",
-		MaxTurns:        12,
 		UsedTurns:       5,
-		MaxTokens:       200000,
-		UsedTokens:      84000,
 		TimeUsedSeconds: 420,
 	}
 	sv.status = "running"
+	sv.activeTurnID = "long-t-10"
 	sv.contentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	activeAtBottom, ok := tt.Find("优化 Goal 卡片布局并补齐阶段回归验证")
+	if !ok {
+		t.Fatalf("expected active Goal objective rendered")
+	}
+	if pv.scroll.MaxY <= 80 {
+		t.Fatalf("expected long transcript to overflow viewport, got MaxY=%.1f", pv.scroll.MaxY)
+	}
+	// Scroll all the way up to the top of the transcript: sticky Goal card must remain at the exact same Y!
+	pv.pinnedBottom = false
+	pv.scroll.Y = 0
+	tt.Frame()
+	tt.Frame()
+	activeAtTop, ok := tt.Find("优化 Goal 卡片布局并补齐阶段回归验证")
+	if !ok {
+		t.Fatalf("expected sticky Goal card to remain visible when scrolled to top of long transcript")
+	}
+	if math.Abs(float64(activeAtTop.Y-activeAtBottom.Y)) > 1.0 {
+		t.Fatalf("expected sticky Goal card Y unchanged across transcript scroll: bottomY=%.1f topY=%.1f", activeAtBottom.Y, activeAtTop.Y)
+	}
+
+	// Clean short timeline snapshots for active state (light & dark).
+	sv.items = []*agentRenderItem{
+		{ID: "ga-u-1", TurnID: "ga-1", Kind: "user", Completed: true, Status: "completed", Text: "/goal 优化 Goal 卡片布局并补齐阶段回归验证"},
+		{ID: "ga-cmd-1", TurnID: "ga-1", Kind: "command", Completed: true, Status: "completed", Command: "git status --short"},
+	}
+	sv.itemByID = nil
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	pv.pinnedBottom = true
+	sv.contentSeq++
+	tt.Frame()
 	tt.Frame()
 	saveSchedulingRenderSnapshot(t, tt, "04d-goal-active-light-zh")
 
@@ -678,10 +758,11 @@ func TestGoalUICrossEngine(t *testing.T) {
 	tt.SetDark(false)
 	a.prefs.Interface.Scheme = 0
 	sv.status = "idle"
+	sv.activeTurnID = ""
 	a.setLanguage("en")
 	tt.Frame()
 
-	// Resume -> active, then Clear -> nil.
+	// Resume -> active, then Clear -> nil (and composerH shrinks back).
 	sv.goal.Status = "paused"
 	sv.contentSeq++
 	tt.Frame()
@@ -690,10 +771,235 @@ func TestGoalUICrossEngine(t *testing.T) {
 	if sv.goal == nil || sv.goal.Status != "active" {
 		t.Fatalf("expected goal status active after resume")
 	}
+	withGoalComposerH := pv.composerH
 	a.triggerAgentGoalClear("", sess.ID, sv)
+	tt.Frame()
 	tt.Frame()
 	if sv.goal != nil {
 		t.Fatalf("expected nil goal after clear")
+	}
+	if pv.composerH >= withGoalComposerH-20 {
+		t.Fatalf("expected sticky composer dock height to shrink after clearing Goal: before=%.1f after=%.1f", withGoalComposerH, pv.composerH)
+	}
+	if tt.FramePending() {
+		t.Fatalf("expected zero idle FramePending with motionOff after clearing Goal")
+	}
+}
+
+func TestGoalLifecycleVideo(t *testing.T) {
+	outPath := strings.TrimSpace(os.Getenv("KONG_GOAL_VIDEO_OUT"))
+	if outPath == "" {
+		t.Skip("set KONG_GOAL_VIDEO_OUT to record Goal lifecycle video")
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Fatalf("ffmpeg required: %v", err)
+	}
+
+	h, a, tt, _, sess, _ := newM2AppHarness(t, func(h *agentTestHarness, tr *testMockTransport, req protocol.Request) (protocol.Response, bool, error) {
+		return protocol.Response{}, false, nil
+	})
+	_ = h
+
+	const (
+		logicalW = 1120
+		logicalH = 720
+		scale    = float32(1.5)
+		fps      = 30
+	)
+	tt.SetSize(logicalW, logicalH)
+	tt.SetScale(scale)
+	tt.SetDark(false)
+	a.prefs.Interface.Scheme = 1
+	a.motion = int(motionSnappy)
+	a.setLanguage("zh-Hans")
+
+	pw := int(math.Round(float64(logicalW) * float64(scale)))
+	ph := int(math.Round(float64(logicalH) * float64(scale)))
+	if pw%2 != 0 {
+		pw++
+	}
+	if ph%2 != 0 {
+		ph++
+	}
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("ffmpeg",
+		"-y", "-loglevel", "error",
+		"-f", "rawvideo", "-pix_fmt", "rgba",
+		"-s", fmt.Sprintf("%dx%d", pw, ph),
+		"-r", fmt.Sprintf("%d", fps),
+		"-i", "pipe:0",
+		"-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+		"-pix_fmt", "yuv420p", "-movflags", "+faststart",
+		outPath,
+	)
+	pipeR, pipeW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdin = pipeR
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		_ = pipeR.Close()
+		_ = pipeW.Close()
+		t.Fatal(err)
+	}
+	_ = pipeR.Close()
+
+	frameBuf := make([]byte, pw*ph*4)
+	writeFrame := func() {
+		rgba := tt.Image()
+		b := rgba.Bounds()
+		clear(frameBuf)
+		copyW := min(pw, b.Dx())
+		copyH := min(ph, b.Dy())
+		for y := 0; y < copyH; y++ {
+			srcOff := y * rgba.Stride
+			dstOff := y * pw * 4
+			copy(frameBuf[dstOff:dstOff+copyW*4], rgba.Pix[srcOff:srcOff+copyW*4])
+		}
+		if _, wErr := pipeW.Write(frameBuf); wErr != nil {
+			t.Fatalf("write video frame: %v", wErr)
+		}
+	}
+	stepFrames := func(n int) {
+		dt := time.Second / fps
+		for i := 0; i < n; i++ {
+			tt.Advance(dt)
+			tt.Frame()
+			writeFrame()
+		}
+	}
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.status = "running"
+	sv.activeTurnID = "tg-v1"
+	sv.items = []*agentRenderItem{
+		{ID: "gv-u-1", TurnID: "tg-v1", Kind: "user", Completed: true, Status: "completed", Text: "/goal 优化 Goal 卡片样式并验证渲染"},
+		{ID: "gv-cmd-1", TurnID: "tg-v1", Kind: "command", Completed: true, Status: "completed", Command: "git status --short", Output: ""},
+	}
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.goal = &agentsvc.GoalState{
+		Status:          "active",
+		Objective:       "优化 Goal 卡片样式并验证渲染",
+		UsedTurns:       1,
+		TimeUsedSeconds: 45,
+	}
+	sv.contentSeq++
+	tt.Frame()
+
+	// 1. Active pursuing state with live orbit spinner & elapsed turns/time (no fake progress bar or token budget).
+	stepFrames(35)
+	sv.goal.UsedTurns = 3
+	sv.goal.TimeUsedSeconds = 135
+	sv.contentSeq++
+	stepFrames(40)
+
+	// 2. Hover & click Pause -> paused state.
+	if pauseR, ok := tt.Find(a.msg().AgentGoalPauseAction()); ok {
+		tt.Move(pauseR.X+pauseR.W/2, pauseR.Y+pauseR.H/2)
+		stepFrames(15)
+		tt.ClickAt(pauseR.X+pauseR.W/2, pauseR.Y+pauseR.H/2)
+		sv.status = "idle"
+		sv.activeTurnID = ""
+		sv.contentSeq++
+	}
+	stepFrames(50)
+
+	// 3. Completed Goal with merged Summary & Evidence (collapsed).
+	a.applyAgentHydrateResult(agentsvc.HydrateResult{
+		Session: sess,
+		Goal: &agentsvc.GoalState{
+			Status:    "completed",
+			Objective: "测试下 goal",
+			UsedTurns: 1,
+		},
+		Turns: []agentsvc.HydrateTurn{
+			{
+				TurnID:        "tg-done",
+				Status:        "completed",
+				StartedAtMs:   1795280700000,
+				CompletedAtMs: 1795280768000,
+				Items: []agentsvc.TurnItem{
+					{
+						ID: "gd-u-1", Kind: "user", Status: "completed",
+						Text: "Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified: 测试下 goal",
+					},
+					{
+						ID: "gd-ev-set", Kind: "scheduler_event", Status: "completed",
+						SchedulerEvent: &agentsvc.SchedulerEventMeta{
+							Module: "goal", EventKind: "goal_set", Title: "Goal activated",
+							Detail: "Goal (Status: active | Turns: 0): 测试下 goal", CreatedAtMs: 1795280699000,
+						},
+					},
+					{ID: "gd-cmd-1", Kind: "command", Status: "completed", Command: "git status --short"},
+					{
+						ID: "gd-ev-done", Kind: "scheduler_event", Status: "completed",
+						SchedulerEvent: &agentsvc.SchedulerEventMeta{
+							Module: "goal", EventKind: "goal_completed", Title: "Goal completed",
+							Detail: "Summary: 已完成 goal 功能验证并确认工作区干净。\nEvidence: git status --short 退出码 0，调用 goal_complete 返回 completed。",
+							CreatedAtMs: 1795280750000,
+						},
+					},
+					{ID: "gd-a-1", Kind: "assistant", Status: "completed", Text: "已完成本次 goal 测试：\n\n1. 工具注册正常，单次调用 `goal_complete` 成功返回 `completed`。\n2. 工作区无多余改动，所有检查通过。"},
+				},
+			},
+		},
+	})
+	sv.status = "idle"
+	sv.activeTurnID = ""
+	sv.contentSeq++
+	stepFrames(55)
+
+	// 5. Hover & click merged Summary row -> expand Summary + Evidence.
+	if sumR, ok := tt.Find(a.msg().SchedGoalEventSummaryLabel()); ok {
+		tt.Move(sumR.X+sumR.W/2, sumR.Y+sumR.H/2)
+		stepFrames(15)
+		tt.ClickAt(sumR.X+sumR.W/2, sumR.Y+sumR.H/2)
+		stepFrames(65)
+		// Collapse back.
+		if sumR2, ok := tt.Find(a.msg().SchedGoalEventSummaryLabel()); ok {
+			tt.ClickAt(sumR2.X+sumR2.W/2, sumR2.Y+sumR2.H/2)
+		}
+		tt.Move(40, 40)
+		stepFrames(35)
+	}
+
+	// 6. Dark mode showcase (completed expanded, then clean active state in place).
+	tt.SetDark(true)
+	a.prefs.Interface.Scheme = 2
+	if sumR, ok := tt.Find(a.msg().SchedGoalEventSummaryLabel()); ok {
+		tt.ClickAt(sumR.X+sumR.W/2, sumR.Y+sumR.H/2)
+	}
+	stepFrames(55)
+
+	sv.items = []*agentRenderItem{
+		{ID: "gv-dark-u-1", TurnID: "tg-dark", Kind: "user", Completed: true, Status: "completed", Text: "/goal 优化 Goal 卡片样式并验证渲染"},
+		{ID: "gv-dark-cmd-1", TurnID: "tg-dark", Kind: "command", Completed: true, Status: "completed", Command: "git status --short"},
+	}
+	sv.schedulerEvents = nil
+	sv.itemByID = nil
+	for _, it := range sv.items {
+		sv.indexRenderItem(it)
+	}
+	sv.goal = &agentsvc.GoalState{
+		Status:          "active",
+		Objective:       "优化 Goal 卡片样式并验证渲染",
+		UsedTurns:       4,
+		TimeUsedSeconds: 185,
+	}
+	sv.status = "running"
+	sv.activeTurnID = "tg-dark"
+	sv.contentSeq++
+	stepFrames(55)
+
+	_ = pipeW.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("ffmpeg finish: %v", err)
 	}
 }
 

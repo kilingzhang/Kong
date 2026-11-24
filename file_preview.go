@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -28,10 +29,16 @@ import (
 )
 
 const (
-	filePreviewMaxBytes     = 2 * 1024 * 1024
-	filePreviewMaxLineBytes = 8 * 1024 * 1024
-	filePreviewMaxImageSize = 16 * 1024 * 1024
-	filePreviewMaxCacheSize = 2048
+	filePreviewMaxBytes            = 2 * 1024 * 1024
+	filePreviewMaxLineBytes        = 8 * 1024 * 1024
+	filePreviewMaxImageSize        = 16 * 1024 * 1024
+	filePreviewMaxRemoteAudioSize  = 64 * 1024 * 1024
+	filePreviewMaxRemotePDFSize    = 64 * 1024 * 1024
+	filePreviewMaxRemoteSQLiteSize = 32 * 1024 * 1024
+	filePreviewMaxRemoteVideoSize  = 128 * 1024 * 1024
+	filePreviewMaxCacheSize        = 2048
+	remoteMediaCacheMaxBytes       = 256 * 1024 * 1024
+	remoteMediaCacheMaxFiles       = 24
 )
 
 type filePreviewTarget struct {
@@ -107,6 +114,11 @@ func parseFilePreviewTarget(raw, projectRoot string) (filePreviewTarget, bool) {
 		candidate = u.Path
 		if candidate == "" {
 			candidate = u.Opaque
+			if strings.Contains(candidate, "%") {
+				if unescaped, uerr := url.PathUnescape(candidate); uerr == nil && unescaped != "" {
+					candidate = unescaped
+				}
+			}
 		}
 		if candidate == "" {
 			return filePreviewTarget{}, false
@@ -143,6 +155,7 @@ func parseFilePreviewTarget(raw, projectRoot string) (filePreviewTarget, bool) {
 				line, endLine, col = l, el, c
 			}
 		}
+		candidate = unescapePreviewPathCandidate(candidate, projectRoot)
 		if line == 0 && !fileExistsOnDisk(expandHomePath(candidate)) {
 			if stripped, sl, sel, sc, ok := splitPathLineSuffix(candidate); ok {
 				candidate, line, endLine, col = stripped, sl, sel, sc
@@ -337,6 +350,30 @@ func expandHomePath(p string) string {
 	return p
 }
 
+func unescapePreviewPathCandidate(candidate, projectRoot string) string {
+	if !strings.Contains(candidate, "%") {
+		return candidate
+	}
+	rawExists := func(raw string) bool {
+		if resolved, ok := resolvePreviewFSPath(raw, projectRoot); ok && fileExistsOnDisk(resolved) {
+			return true
+		}
+		if stripped, _, _, _, ok := splitPathLineSuffix(raw); ok {
+			if resolved, ok := resolvePreviewFSPath(stripped, projectRoot); ok && fileExistsOnDisk(resolved) {
+				return true
+			}
+		}
+		return false
+	}
+	if rawExists(candidate) {
+		return candidate
+	}
+	if unescaped, err := url.PathUnescape(candidate); err == nil && unescaped != "" && unescaped != candidate {
+		return unescaped
+	}
+	return candidate
+}
+
 func resolvePreviewFSPath(candidate, projectRoot string) (string, bool) {
 	p := expandHomePath(filepath.FromSlash(candidate))
 	if filepath.IsAbs(p) {
@@ -362,6 +399,17 @@ func fileExistsOnDisk(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
+const (
+	remoteCodeLinkStatOKTTL          = 2 * time.Minute
+	remoteCodeLinkStatMissingTTL     = 30 * time.Second
+	remoteCodeLinkStatMinBackoff     = 15 * time.Second
+	remoteCodeLinkStatMaxBackoff     = 2 * time.Minute
+	remoteCodeLinkStatTimeout        = 5 * time.Second
+	remoteCodeLinkStatMaxConcurrency = 4
+)
+
+var remoteCodeLinkStatSem = make(chan struct{}, remoteCodeLinkStatMaxConcurrency)
+
 func (a *app) agentCachedFileExists(absPath string) bool {
 	if absPath == "" || !filepath.IsAbs(absPath) || strings.HasPrefix(absPath, "/Volumes/") {
 		return false
@@ -381,6 +429,192 @@ func (a *app) agentCachedFileExists(absPath string) bool {
 	return ok
 }
 
+func (a *app) cacheAgentCodeLink(pv *agentPaneView, code, url string, ok bool) {
+	if pv == nil {
+		return
+	}
+	if pv.codeLinkCache == nil {
+		pv.codeLinkCache = make(map[string]agentCodeLinkCacheEntry, 64)
+	}
+	if len(pv.codeLinkCache) >= 2048 {
+		clear(pv.codeLinkCache)
+	}
+	pv.codeLinkCache[code] = agentCodeLinkCacheEntry{url: url, ok: ok}
+}
+
+func (a *app) invalidateAgentCodeLinkCachesForServer(serverID string) {
+	if a == nil || len(a.agent.panes) == 0 {
+		return
+	}
+	sid := normalizeServerID(serverID)
+	var blocks map[string]*UIBlock
+	if a.layout != nil {
+		blocks = a.layout.Blocks
+	}
+	for blockID, pv := range a.agent.panes {
+		if pv == nil || len(pv.codeLinkCache) == 0 {
+			continue
+		}
+		if pv.codeLinkCacheServerID != "" {
+			if normalizeServerID(pv.codeLinkCacheServerID) == sid {
+				clear(pv.codeLinkCache)
+			}
+			continue
+		}
+		if blocks != nil {
+			if blk := blocks[blockID]; blk != nil && a.blockWorkspaceServerID(blk) == sid {
+				clear(pv.codeLinkCache)
+			}
+		}
+	}
+}
+
+func (a *app) evictCodeLinkStatCache(serverID, absPath string) bool {
+	if a == nil || absPath == "" {
+		return false
+	}
+	sid := normalizeServerID(serverID)
+	if !a.shouldUseRemoteFS(sid) {
+		if a.agent.codeLinkStatCache != nil {
+			if _, ok := a.agent.codeLinkStatCache[absPath]; ok {
+				delete(a.agent.codeLinkStatCache, absPath)
+				return true
+			}
+		}
+		return false
+	}
+	if a.agent.remoteCodeLinkStatCache != nil {
+		key := qualifyServerEntityID(sid, absPath)
+		if _, ok := a.agent.remoteCodeLinkStatCache[key]; ok {
+			delete(a.agent.remoteCodeLinkStatCache, key)
+			return true
+		}
+	}
+	return false
+}
+
+// agentCachedFileExistsForServer resolves whether absPath exists as a regular
+// file on serverID. On remote hosts it returns the cached stat state and
+// triggers an asynchronous fs.stat probe on misses without blocking the UI.
+func (a *app) agentCachedFileExistsForServer(serverID, absPath string) (exists bool, pending bool) {
+	if a == nil || absPath == "" {
+		return false, false
+	}
+	sid := normalizeServerID(serverID)
+	if !a.shouldUseRemoteFS(sid) {
+		return a.agentCachedFileExists(absPath), false
+	}
+	if a.agent.remoteCodeLinkStatCache == nil {
+		a.agent.remoteCodeLinkStatCache = make(map[string]*agentRemoteStatEntry)
+	}
+	cacheKey := qualifyServerEntityID(sid, absPath)
+	entry := a.agent.remoteCodeLinkStatCache[cacheKey]
+	now := time.Now()
+	if entry != nil {
+		if entry.loading {
+			return entry.exists, true
+		}
+		if entry.loaded && (entry.nextCheckAt.IsZero() || now.Before(entry.nextCheckAt)) {
+			return entry.exists, false
+		}
+	}
+	client := a.serverClientFor(sid)
+	if client == nil {
+		if entry != nil && entry.loaded {
+			return entry.exists, false
+		}
+		return false, true
+	}
+	if entry == nil {
+		if len(a.agent.remoteCodeLinkStatCache) >= filePreviewMaxCacheSize {
+			clear(a.agent.remoteCodeLinkStatCache)
+		}
+		entry = &agentRemoteStatEntry{}
+		a.agent.remoteCodeLinkStatCache[cacheKey] = entry
+	}
+	entry.loading = true
+	gen := a.serverGenFor(sid)
+
+	run := func() {
+		if a.runtimeReady {
+			remoteCodeLinkStatSem <- struct{}{}
+			defer func() { <-remoteCodeLinkStatSem }()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), remoteCodeLinkStatTimeout)
+		st, err := client.FSStat(ctx, absPath)
+		cancel()
+
+		finish := func() {
+			if a.agent.remoteCodeLinkStatCache == nil {
+				a.agent.remoteCodeLinkStatCache = make(map[string]*agentRemoteStatEntry)
+			}
+			cur := a.agent.remoteCodeLinkStatCache[cacheKey]
+			if a.serverGenFor(sid) != gen {
+				if cur != nil {
+					cur.loading = false
+				}
+				return
+			}
+			doneAt := time.Now()
+			prevLoaded := cur != nil && cur.loaded
+			prevExists := cur != nil && cur.exists
+			if err != nil {
+				fails := 1
+				if cur != nil {
+					fails = cur.failCount + 1
+				}
+				backoff := remoteCodeLinkStatMinBackoff
+				for i := 1; i < fails && backoff < remoteCodeLinkStatMaxBackoff; i++ {
+					backoff *= 2
+				}
+				if backoff > remoteCodeLinkStatMaxBackoff {
+					backoff = remoteCodeLinkStatMaxBackoff
+				}
+				a.agent.remoteCodeLinkStatCache[cacheKey] = &agentRemoteStatEntry{
+					exists:      prevExists,
+					loaded:      prevLoaded,
+					checkedAt:   doneAt,
+					nextCheckAt: doneAt.Add(backoff),
+					failCount:   fails,
+				}
+				return
+			}
+			nextExists := st.Exists && !st.IsDir && st.Kind != "directory"
+			ttl := remoteCodeLinkStatMissingTTL
+			if nextExists {
+				ttl = remoteCodeLinkStatOKTTL
+			}
+			a.agent.remoteCodeLinkStatCache[cacheKey] = &agentRemoteStatEntry{
+				exists:      nextExists,
+				loaded:      true,
+				checkedAt:   doneAt,
+				nextCheckAt: doneAt.Add(ttl),
+			}
+			changed := (!prevLoaded && nextExists) || (prevLoaded && prevExists != nextExists)
+			if changed {
+				a.invalidateAgentCodeLinkCachesForServer(sid)
+				a.invalidateAllWindows()
+			}
+		}
+
+		if a.runtimeReady {
+			mygo.RunOnMain(finish)
+		} else {
+			finish()
+		}
+	}
+
+	if a.runtimeReady {
+		go run()
+		return entry.exists, true
+	}
+	run()
+	if updated := a.agent.remoteCodeLinkStatCache[cacheKey]; updated != nil {
+		return updated.exists, false
+	}
+	return false, false
+}
+
 // ============================================================================
 // Right-Split Preview Routing
 // ============================================================================
@@ -389,6 +623,7 @@ func (a *app) openFilePreviewFromBlock(sourceBlockID, projectRoot string, target
 	if target.Path == "" {
 		return
 	}
+	a.enterPhoneThreadView()
 	if rpID := a.rightPanelOwningSubBlock(sourceBlockID); rpID != "" {
 		if a.openFileInRightPanel(rpID, projectRoot, target) {
 			return
@@ -554,6 +789,7 @@ type filePreviewPane struct {
 	pendingJumpSeq  uint64
 	appliedJumpSeq  uint64
 	loadGen         uint64
+	loadCancel      context.CancelFunc
 	loading         bool
 	kind            fileContentKind
 	errText         string
@@ -573,10 +809,12 @@ type filePreviewPane struct {
 
 	edState editor.State
 
-	mdPreviewMode bool
-	mdOptsLight   *markdown.Options
-	mdOptsDark    *markdown.Options
-	mdAnchor      string
+	mdPreviewMode  bool
+	mdOptsLight    *markdown.Options
+	mdOptsDark     *markdown.Options
+	mdOptsServerID string
+	mdOptsPath     string
+	mdAnchor       string
 	mdAnchorVer   uint64
 	mdScroll      ui.ScrollState
 
@@ -608,17 +846,21 @@ type filePreviewPane struct {
 	docView               *mygo.WebView
 	docErr                string
 
-	videoPlayer  *ui.VideoPlayer
-	videoPath    string
-	videoModTime time.Time
-	videoErr     string
-	videoMuted   bool
-	videoLoop    bool
+	videoPlayer    *ui.VideoPlayer
+	mobileVideo    mobileVideoPreviewState
+	localMediaPath string
+	videoPath      string
+	videoModTime   time.Time
+	videoErr       string
+	videoMuted     bool
+	videoLoop      bool
 
 	imgSrc      ui.ImageSource
 	imgGIF      []byte
 	imgW        int
 	imgH        int
+	imgHash     [32]byte
+	hasImgHash  bool
 	imgViewport ui.Handle
 
 	softWrap        bool
@@ -626,19 +868,25 @@ type filePreviewPane struct {
 	entrancePending bool
 	entranceAt      time.Time
 
-	diffRaw        string
-	diffKind       string
-	diffMovePath   string
-	diffAdditions  int
-	diffDeletions  int
-	diffRows       []agentDiffRow
-	diffHasHunks   bool
-	diffMaxLine    int
-	diffCopyText   string
-	diffHasPayload bool
-	diffViewMode   bool
-	diffScroll     ui.ScrollState
-	diffCopiedAt   time.Time
+	diffRaw         string
+	diffKind        string
+	diffMovePath    string
+	diffAdditions   int
+	diffDeletions   int
+	diffRows        []agentDiffRow
+	diffHasHunks    bool
+	diffMaxLine     int
+	diffCopyText    string
+	diffHasPayload  bool
+	diffViewMode    bool
+	diffScroll      ui.ScrollState
+	diffCopiedAt    time.Time
+	diffRowH        float32
+	diffSpansDark   bool
+	diffSpansRows   int
+	diffSpansRaw    string
+	diffSpansPath   string
+	diffSpansCache  [][]ui.Span
 }
 
 func newFilePreviewPane() *filePreviewPane {
@@ -860,23 +1108,59 @@ func (fp *filePreviewPane) applyTargetDiff(target filePreviewTarget, resetScroll
 	}
 }
 
+func (fp *filePreviewPane) cancelPendingLoad() {
+	if fp == nil || fp.loadCancel == nil {
+		return
+	}
+	fp.loadCancel()
+	fp.loadCancel = nil
+}
+
+func (fp *filePreviewPane) mediaSourcePath() string {
+	if fp == nil {
+		return ""
+	}
+	if fp.localMediaPath != "" {
+		return fp.localMediaPath
+	}
+	return fp.path
+}
+
+func (fp *filePreviewPane) videoSourcePath() string {
+	return fp.mediaSourcePath()
+}
+
 func (fp *filePreviewPane) reloadDiskData(a *app) {
+	fp.cancelPendingLoad()
 	fp.closeVideoPlayer()
 	fp.loadGen++
 	gen := fp.loadGen
 	wantLine := fp.targetLine
 	pth := fp.path
 	sid := normalizeServerID(fp.serverID)
+	loadCtx, loadCancel := context.WithCancel(context.Background())
+	fp.loadCancel = loadCancel
 
 	loadOne := func() fileLoadResult {
 		if a.shouldUseRemoteFS(sid) {
-			return a.loadFilePreviewDataRemote(sid, pth, wantLine)
+			res := a.loadFilePreviewDataRemote(loadCtx, sid, pth, wantLine)
+			// Unsent composer attachments picked on mobile (or local temp files) exist on
+			// this device rather than on the connected remote host; fall back locally so
+			// tapping the chip previews the file instead of reporting Not Found.
+			if (res.kind == fileKindNotFound || res.kind == fileKindError) && loadCtx.Err() == nil && fileExistsOnDisk(pth) {
+				return loadFilePreviewData(pth, wantLine)
+			}
+			return res
 		}
 		return loadFilePreviewData(pth, wantLine)
 	}
 
 	if !a.runtimeReady {
 		res := loadOne()
+		loadCancel()
+		if fp.loadGen == gen {
+			fp.loadCancel = nil
+		}
 		fp.applyLoadResult(a, res)
 		return
 	}
@@ -885,9 +1169,11 @@ func (fp *filePreviewPane) reloadDiskData(a *app) {
 	go func(p string, g uint64) {
 		res := loadOne()
 		mygo.RunOnMain(func() {
+			loadCancel()
 			if fp.loadGen != g || fp.path != p {
 				return
 			}
+			fp.loadCancel = nil
 			fp.applyLoadResult(a, res)
 			a.invalidateAllWindows()
 		})
@@ -938,24 +1224,30 @@ func (a *app) syncFilePreviewAfterFileChange(sessionID string, changes []agentsv
 			sessionRoot = proj.RootPath
 		}
 	}
-	if sessSID == localServerID && a.agent.codeLinkStatCache != nil {
-		for _, ch := range changes {
-			for _, raw := range []string{ch.Path, ch.MovePath} {
-				if raw == "" {
-					continue
+	evicted := false
+	for _, ch := range changes {
+		for _, raw := range []string{ch.Path, ch.MovePath} {
+			if raw == "" {
+				continue
+			}
+			if tgt, ok := parseFilePreviewTarget(raw, sessionRoot); ok {
+				if a.evictCodeLinkStatCache(sessSID, tgt.Path) {
+					evicted = true
 				}
-				if tgt, ok := parseFilePreviewTarget(raw, sessionRoot); ok {
-					delete(a.agent.codeLinkStatCache, tgt.Path)
-				}
-				for _, fp := range a.filePreviews {
-					if fp != nil && normalizeServerID(fp.serverID) == localServerID && fp.projectRoot != "" && fp.projectRoot != sessionRoot {
-						if tgt, ok := parseFilePreviewTarget(raw, fp.projectRoot); ok {
-							delete(a.agent.codeLinkStatCache, tgt.Path)
+			}
+			for _, fp := range a.filePreviews {
+				if fp != nil && normalizeServerID(fp.serverID) == sessSID && fp.projectRoot != "" && fp.projectRoot != sessionRoot {
+					if tgt, ok := parseFilePreviewTarget(raw, fp.projectRoot); ok {
+						if a.evictCodeLinkStatCache(sessSID, tgt.Path) {
+							evicted = true
 						}
 					}
 				}
 			}
 		}
+	}
+	if evicted {
+		a.invalidateAgentCodeLinkCachesForServer(sessSID)
 	}
 	for _, fp := range a.filePreviews {
 		if fp == nil || fp.path == "" || normalizeServerID(fp.serverID) != sessSID {
@@ -992,19 +1284,27 @@ func (fp *filePreviewPane) openTarget(a *app, target filePreviewTarget, projectR
 	samePath := sameFile && !fp.loading && fp.kind != fileKindEmpty && fp.kind != fileKindNotFound && fp.kind != fileKindError
 	if samePath && !remoteFS {
 		if info, err := os.Stat(target.Path); err == nil && info.Size() == fp.fileSize && info.ModTime().Equal(fp.modTime) {
-			fp.projectRoot = projectRoot
-			fp.setTargetRange(target.Line, target.EndLine, target.Col)
-			if target.PreferSource {
-				fp.setPreviewMode(false)
+			imageHashMatches := true
+			if fp.kind == fileKindImage && fp.hasImgHash && info.Size() <= filePreviewMaxImageSize {
+				if data, rErr := os.ReadFile(target.Path); rErr != nil || sha256.Sum256(data) != fp.imgHash {
+					imageHashMatches = false
+				}
 			}
-			if !fp.isShowingDiff() {
-				fp.triggerJump()
+			if imageHashMatches {
+				fp.projectRoot = projectRoot
+				fp.setTargetRange(target.Line, target.EndLine, target.Col)
+				if target.PreferSource {
+					fp.setPreviewMode(false)
+				}
+				if !fp.isShowingDiff() {
+					fp.triggerJump()
+				}
+				if prevShowingDiff != fp.isShowingDiff() {
+					fp.entrancePending = true
+					fp.entranceAt = time.Time{}
+				}
+				return
 			}
-			if prevShowingDiff != fp.isShowingDiff() {
-				fp.entrancePending = true
-				fp.entranceAt = time.Time{}
-			}
-			return
 		}
 	} else if sameFile && fp.isShowingDiff() && !fp.loading && fp.kind == fileKindNotFound && !remoteFS {
 		if _, err := os.Stat(target.Path); err != nil {
@@ -1069,27 +1369,30 @@ func (fp *filePreviewPane) clampedTargetPos() editor.Pos {
 }
 
 type fileLoadResult struct {
-	kind         fileContentKind
-	errText      string
-	size         int64
-	modTime      time.Time
-	truncated    bool
-	text         string
-	csv          *csvPreviewData
-	frontMatter  *markdownFrontMatter
-	agentContext *agentContextPreview
-	imgSrc       ui.ImageSource
-	imgGIF       []byte
-	imgW         int
-	imgH         int
-	tokens       int
-	git          gitFileInfo
-	jsonl        *jsonlPreviewData
-	notebook     *notebookPreviewData
-	patch        *patchPreviewData
-	sqlite       *sqlitePreviewData
-	config       *configPreviewData
-	env          *envPreviewData
+	kind           fileContentKind
+	errText        string
+	size           int64
+	modTime        time.Time
+	localMediaPath string
+	truncated      bool
+	text           string
+	csv            *csvPreviewData
+	frontMatter    *markdownFrontMatter
+	agentContext   *agentContextPreview
+	imgSrc         ui.ImageSource
+	imgGIF         []byte
+	imgW           int
+	imgH           int
+	imgHash        [32]byte
+	hasImgHash     bool
+	tokens         int
+	git            gitFileInfo
+	jsonl          *jsonlPreviewData
+	notebook       *notebookPreviewData
+	patch          *patchPreviewData
+	sqlite         *sqlitePreviewData
+	config         *configPreviewData
+	env            *envPreviewData
 }
 
 func loadFilePreviewData(path string, targetLine int) fileLoadResult {
@@ -1145,12 +1448,252 @@ func readRemoteFileBytes(ctx context.Context, client *kongd.Client, path string,
 	return buf.Bytes(), totalSize, offset < totalSize, nil
 }
 
-func (a *app) loadFilePreviewDataRemote(serverID, path string, targetLine int) fileLoadResult {
+func (a *app) remoteMediaCacheRoot() string {
+	if a != nil && strings.TrimSpace(a.remoteMediaCacheDir) != "" {
+		return filepath.Join(a.remoteMediaCacheDir, "remote-media-cache")
+	}
+	if a != nil && a.runtimeReady {
+		if dir, err := mygo.App.Path(mygo.PathCache); err == nil && strings.TrimSpace(dir) != "" {
+			return filepath.Join(dir, "remote-media-cache")
+		}
+	}
+	return filepath.Join(os.TempDir(), "kong-remote-media-cache")
+}
+
+func safeMediaCacheExt(path, fallbackExt string) string {
+	if fallbackExt == "" {
+		fallbackExt = ".bin"
+	}
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(path)))
+	if len(ext) < 2 || len(ext) > 10 || ext[0] != '.' {
+		return fallbackExt
+	}
+	for i := 1; i < len(ext); i++ {
+		ch := ext[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+			return fallbackExt
+		}
+	}
+	return ext
+}
+
+type cappedMediaWriter struct {
+	dst     io.Writer
+	written int64
+	limit   int64
+}
+
+func (w *cappedMediaWriter) Write(p []byte) (int, error) {
+	if w.written+int64(len(p)) > w.limit {
+		return 0, fmt.Errorf("remote file exceeds %d MiB limit", w.limit>>20)
+	}
+	n, err := w.dst.Write(p)
+	w.written += int64(n)
+	return n, err
+}
+
+func streamRemoteFileViaFSRead(ctx context.Context, client *kongd.Client, path string, dst io.Writer, maxBytes int64) (int64, error) {
+	const chunkLimit = 512 << 10
+	var offset int64
+	for offset < maxBytes {
+		rem := maxBytes - offset
+		reqLimit := chunkLimit
+		if rem < int64(reqLimit) {
+			reqLimit = int(rem)
+		}
+		out, err := client.FSRead(ctx, kongd.FSReadInput{
+			Path:   path,
+			Offset: offset,
+			Limit:  reqLimit,
+		})
+		if err != nil {
+			return offset, err
+		}
+		var chunk []byte
+		if out.Encoding == "base64" {
+			chunk, err = base64.StdEncoding.DecodeString(out.Content)
+			if err != nil {
+				return offset, err
+			}
+		} else {
+			chunk = []byte(out.Content)
+		}
+		if len(chunk) > 0 {
+			if _, wErr := dst.Write(chunk); wErr != nil {
+				return offset, wErr
+			}
+			offset += int64(len(chunk))
+		}
+		if out.EOF || len(chunk) == 0 {
+			return offset, nil
+		}
+	}
+	return offset, fmt.Errorf("remote file exceeds %d MiB limit", maxBytes>>20)
+}
+
+func readRemoteFileBytesFast(parentCtx context.Context, client *kongd.Client, path string, size, maxBytes int64) ([]byte, error) {
+	timeout := 20 * time.Second
+	if size > 0 {
+		timeout += time.Duration(size/(256<<10)) * time.Second
+		if timeout > 2*time.Minute {
+			timeout = 2 * time.Minute
+		}
+	}
+	dlCtx, dlCancel := context.WithTimeout(parentCtx, timeout)
+	defer dlCancel()
+
+	var buf bytes.Buffer
+	cw := &cappedMediaWriter{dst: &buf, limit: maxBytes}
+	if _, err := client.DownloadFileStream(dlCtx, path, cw); err == nil {
+		return buf.Bytes(), nil
+	}
+	if dlCtx.Err() != nil {
+		return nil, dlCtx.Err()
+	}
+	data, _, _, err := readRemoteFileBytes(dlCtx, client, path, maxBytes)
+	return data, err
+}
+
+func pruneRemoteMediaCache(cacheDir, keepPath string, maxBytes int64, maxFiles int) {
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		return
+	}
+	type cacheItem struct {
+		path    string
+		size    int64
+		modTime time.Time
+	}
+	var items []cacheItem
+	var total int64
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasSuffix(name, ".part") {
+			continue
+		}
+		info, iErr := entry.Info()
+		if iErr != nil {
+			continue
+		}
+		full := filepath.Join(cacheDir, name)
+		items = append(items, cacheItem{
+			path:    full,
+			size:    info.Size(),
+			modTime: info.ModTime(),
+		})
+		total += info.Size()
+	}
+	if len(items) <= maxFiles && total <= maxBytes {
+		return
+	}
+	slices.SortFunc(items, func(a, b cacheItem) int {
+		if a.modTime.Before(b.modTime) {
+			return -1
+		}
+		if a.modTime.After(b.modTime) {
+			return 1
+		}
+		return strings.Compare(a.path, b.path)
+	})
+	remaining := len(items)
+	for _, item := range items {
+		if remaining <= maxFiles && total <= maxBytes {
+			break
+		}
+		if item.path == keepPath {
+			continue
+		}
+		if os.Remove(item.path) == nil {
+			total -= item.size
+			remaining--
+		}
+	}
+}
+
+func (a *app) fetchRemoteMediaToCache(ctx context.Context, client *kongd.Client, serverID, remotePath string, size int64, modTime time.Time, maxBytes int64, fallbackExt string) (string, error) {
+	if maxBytes <= 0 {
+		maxBytes = filePreviewMaxRemoteVideoSize
+	}
+	cacheDir := a.remoteMediaCacheRoot()
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		return "", err
+	}
+	key := fmt.Sprintf("%s\x00%s\x00%d\x00%d", normalizeServerID(serverID), remotePath, size, modTime.UnixNano())
+	sum := sha256.Sum256([]byte(key))
+	cachePath := filepath.Join(cacheDir, fmt.Sprintf("%x%s", sum[:16], safeMediaCacheExt(remotePath, fallbackExt)))
+	if info, err := os.Stat(cachePath); err == nil && !info.IsDir() {
+		if size <= 0 || info.Size() == size {
+			now := time.Now()
+			_ = os.Chtimes(cachePath, now, now)
+			return cachePath, nil
+		}
+	}
+
+	timeout := 30 * time.Second
+	if size > 0 {
+		timeout += time.Duration(size/(256<<10)) * time.Second
+		if timeout > 5*time.Minute {
+			timeout = 5 * time.Minute
+		}
+	}
+	dlCtx, dlCancel := context.WithTimeout(ctx, timeout)
+	defer dlCancel()
+
+	tmpFile, err := os.CreateTemp(cacheDir, "media-*.part")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmpFile.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	cw := &cappedMediaWriter{dst: tmpFile, limit: maxBytes}
+	_, dlErr := client.DownloadFileStream(dlCtx, remotePath, cw)
+	if dlErr != nil {
+		if dlCtx.Err() != nil {
+			return "", dlCtx.Err()
+		}
+		if _, sErr := tmpFile.Seek(0, io.SeekStart); sErr != nil {
+			return "", dlErr
+		}
+		if tErr := tmpFile.Truncate(0); tErr != nil {
+			return "", dlErr
+		}
+		if _, rpcErr := streamRemoteFileViaFSRead(dlCtx, client, remotePath, tmpFile, maxBytes); rpcErr != nil {
+			return "", rpcErr
+		}
+	}
+	if err := tmpFile.Close(); err != nil {
+		return "", err
+	}
+	if dlCtx.Err() != nil {
+		return "", dlCtx.Err()
+	}
+	if err := os.Rename(tmpPath, cachePath); err != nil {
+		return "", err
+	}
+	committed = true
+	pruneRemoteMediaCache(cacheDir, cachePath, remoteMediaCacheMaxBytes, remoteMediaCacheMaxFiles)
+	return cachePath, nil
+}
+
+func (a *app) loadFilePreviewDataRemote(parentCtx context.Context, serverID, path string, targetLine int) fileLoadResult {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 	client := a.serverClientFor(serverID)
 	if client == nil {
 		return fileLoadResult{kind: fileKindError, errText: "host disconnected"}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
 
 	st, err := client.FSStat(ctx, path)
@@ -1170,19 +1713,96 @@ func (a *app) loadFilePreviewDataRemote(serverID, path string, targetLine int) f
 		return fileLoadResult{kind: fileKindDirectory, size: st.Size, modTime: modTime}
 	}
 
-	if isVideoPreviewExt(path) || isAudioPreviewExt(path) || isPDFPreviewExt(path) || isSQLitePreviewPath(path) || st.Kind == "sqlite" || st.Kind == "pdf" {
-		res := fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}
+	attachGit := func(res fileLoadResult) fileLoadResult {
 		if !modTime.IsZero() {
 			res.git = a.loadGitFileInfoForServer(serverID, path, modTime)
 		}
 		return res
 	}
 
+	if isVideoPreviewExt(path) {
+		// On live runtime, stream remote videos directly over our loopback HTTP Range
+		// proxy so AVPlayer starts immediately and seeks smoothly on weak links without
+		// blocking to download the entire video file first.
+		if a.runtimeReady {
+			if streamURL := a.remoteMediaStreamURL(serverID, path); streamURL != "" {
+				return attachGit(fileLoadResult{
+					kind:           fileKindVideo,
+					size:           st.Size,
+					modTime:        modTime,
+					localMediaPath: streamURL,
+				})
+			}
+		}
+		if st.Size > filePreviewMaxRemoteVideoSize {
+			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
+		}
+		localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxRemoteVideoSize, ".mp4")
+		if dlErr != nil {
+			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
+		}
+		return attachGit(fileLoadResult{
+			kind:           fileKindVideo,
+			size:           st.Size,
+			modTime:        modTime,
+			localMediaPath: localPath,
+		})
+	}
+
+	if isAudioPreviewExt(path) {
+		if st.Size > filePreviewMaxRemoteAudioSize {
+			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
+		}
+		localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxRemoteAudioSize, ".wav")
+		if dlErr != nil {
+			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
+		}
+		return attachGit(fileLoadResult{
+			kind:           fileKindAudio,
+			size:           st.Size,
+			modTime:        modTime,
+			localMediaPath: localPath,
+		})
+	}
+
+	if isPDFPreviewExt(path) || st.Kind == "pdf" {
+		if st.Size > filePreviewMaxRemotePDFSize {
+			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
+		}
+		localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxRemotePDFSize, ".pdf")
+		if dlErr != nil {
+			return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
+		}
+		return attachGit(fileLoadResult{
+			kind:           fileKindPDF,
+			size:           st.Size,
+			modTime:        modTime,
+			localMediaPath: localPath,
+		})
+	}
+
+	if isSQLitePreviewPath(path) || st.Kind == "sqlite" {
+		if platformDesktop && st.Size <= filePreviewMaxRemoteSQLiteSize {
+			localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxRemoteSQLiteSize, ".sqlite")
+			if dlErr != nil {
+				return fileLoadResult{kind: fileKindError, errText: dlErr.Error()}
+			}
+			return attachGit(fileLoadResult{
+				kind:           fileKindSQLite,
+				size:           st.Size,
+				modTime:        modTime,
+				localMediaPath: localPath,
+				sqlite:         loadSQLitePreview(parentCtx, localPath),
+			})
+		}
+		return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
+	}
+
 	if isImageFileExt(path) || st.Kind == "image" {
 		if st.Size > filePreviewMaxImageSize {
-			return fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}
+			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
 		}
-		data, _, _, rErr := readRemoteFileBytes(ctx, client, path, filePreviewMaxImageSize)
+		data, rErr := readRemoteFileBytesFast(parentCtx, client, path, st.Size, filePreviewMaxImageSize)
 		if rErr != nil {
 			return fileLoadResult{kind: fileKindError, errText: rErr.Error()}
 		}
@@ -1193,22 +1813,51 @@ func (a *app) loadFilePreviewDataRemote(serverID, path string, targetLine int) f
 			src, err = ui.DecodeBitmap(data)
 		}
 		if err != nil || src == nil {
-			return fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime}
+			return attachGit(fileLoadResult{kind: fileKindBinary, size: st.Size, modTime: modTime})
 		}
 		w, h := ui.ImageSize(src)
-		res := fileLoadResult{
-			kind:    fileKindImage,
-			size:    st.Size,
-			modTime: modTime,
-			imgSrc:  src,
-			imgGIF:  imagePreviewGIFData(data),
-			imgW:    int(w + 0.5),
-			imgH:    int(h + 0.5),
+		return attachGit(fileLoadResult{
+			kind:       fileKindImage,
+			size:       st.Size,
+			modTime:    modTime,
+			imgSrc:     src,
+			imgGIF:     imagePreviewGIFData(data),
+			imgW:       int(w + 0.5),
+			imgH:       int(h + 0.5),
+			imgHash:    sha256.Sum256(data),
+			hasImgHash: true,
+		})
+	}
+
+	if isPlistPreviewPath(path) && st.Size <= filePreviewMaxBytes && platformDesktop {
+		localPath, dlErr := a.fetchRemoteMediaToCache(parentCtx, client, serverID, path, st.Size, modTime, filePreviewMaxBytes, ".plist")
+		if dlErr == nil {
+			data := loadPlistPreview(localPath)
+			text := ""
+			if raw, rErr := os.ReadFile(localPath); rErr == nil {
+				sample := raw
+				if len(sample) > 8192 {
+					sample = sample[:8192]
+				}
+				if bytes.IndexByte(sample, 0) < 0 && utf8.Valid(raw) {
+					text = string(raw)
+				} else if data != nil {
+					text = data.Raw
+				}
+			}
+			res := fileLoadResult{
+				kind:           fileKindConfig,
+				size:           st.Size,
+				modTime:        modTime,
+				localMediaPath: localPath,
+				text:           text,
+				config:         data,
+			}
+			if res.text != "" {
+				res.tokens = estimateTextTokens(res.text)
+			}
+			return attachGit(res)
 		}
-		if !modTime.IsZero() {
-			res.git = a.loadGitFileInfoForServer(serverID, path, modTime)
-		}
-		return res
 	}
 
 	limit := int64(filePreviewMaxBytes)
@@ -1226,10 +1875,7 @@ func (a *app) loadFilePreviewDataRemote(serverID, path string, targetLine int) f
 	if res.text != "" {
 		res.tokens = estimateTextTokens(res.text)
 	}
-	if !modTime.IsZero() {
-		res.git = a.loadGitFileInfoForServer(serverID, path, modTime)
-	}
-	return res
+	return attachGit(res)
 }
 
 func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
@@ -1275,13 +1921,15 @@ func loadFilePreviewDataBase(path string, targetLine int) fileLoadResult {
 		}
 		w, h := ui.ImageSize(src)
 		return fileLoadResult{
-			kind:    fileKindImage,
-			size:    info.Size(),
-			modTime: info.ModTime(),
-			imgSrc:  src,
-			imgGIF:  imagePreviewGIFData(data),
-			imgW:    int(w + 0.5),
-			imgH:    int(h + 0.5),
+			kind:       fileKindImage,
+			size:       info.Size(),
+			modTime:    info.ModTime(),
+			imgSrc:     src,
+			imgGIF:     imagePreviewGIFData(data),
+			imgW:       int(w + 0.5),
+			imgH:       int(h + 0.5),
+			imgHash:    sha256.Sum256(data),
+			hasImgHash: true,
 		}
 	}
 
@@ -1394,7 +2042,7 @@ func classifyLoadedTextBytesFS(pfs previewFS, path string, size int64, modTime t
 	case isPatchPreviewExt(path):
 		kind = fileKindPatch
 		patchData = parsePatchPreview(text)
-	case isConfigPreviewExt(path):
+	case isConfigPreviewExt(path), isPlistPreviewPath(path):
 		kind = fileKindConfig
 		configData = parseConfigPreview(text, path)
 	case isEnvPreviewPath(path):
@@ -1435,6 +2083,7 @@ func (fp *filePreviewPane) applyLoadResult(a *app, res fileLoadResult) {
 	fp.errText = res.errText
 	fp.fileSize = res.size
 	fp.modTime = res.modTime
+	fp.localMediaPath = res.localMediaPath
 	fp.truncated = res.truncated
 	fp.frontMatter = res.frontMatter
 	fp.agentContext = res.agentContext
@@ -1452,6 +2101,8 @@ func (fp *filePreviewPane) applyLoadResult(a *app, res fileLoadResult) {
 	fp.imgGIF = res.imgGIF
 	fp.imgW = res.imgW
 	fp.imgH = res.imgH
+	fp.imgHash = res.imgHash
+	fp.hasImgHash = res.hasImgHash
 	fp.mdAnchor = ""
 	fp.mdAnchorVer = 0
 	fp.mdScroll = ui.ScrollState{}
@@ -1665,7 +2316,7 @@ func filePreviewCrumbSegments(path, projectRoot string) (labels, dirs []string) 
 		}
 		return parts, dirs
 	}
-	display := displayHomePath(dirAbs)
+	display := filepath.ToSlash(displayHomePath(dirAbs))
 	if display == "" || display == "." || display == "/" {
 		return nil, nil
 	}
@@ -1685,7 +2336,7 @@ func filePreviewCrumbSegments(path, projectRoot string) (labels, dirs []string) 
 			abs = "/" + cur
 		}
 		labels = append(labels, part)
-		dirs = append(dirs, expandHomePath(abs))
+		dirs = append(dirs, filepath.FromSlash(expandHomePath(abs)))
 	}
 	return labels, dirs
 }
@@ -1753,7 +2404,6 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 	}
 
 	var motionOpacity float32 = 1
-	var motionOffsetY float32
 	if fp.entrancePending {
 		fp.entrancePending = false
 		if a.agentMotionDisabled(c) {
@@ -1762,7 +2412,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 			fp.entranceAt = c.Now()
 		}
 	}
-	if a.agentMotionDisabled(c) {
+	if a.agentMotionDisabled(c) || !a.isDesktopPlatform() {
 		fp.entranceAt = time.Time{}
 	} else if !fp.entranceAt.IsZero() {
 		elapsed := c.Now().Sub(fp.entranceAt)
@@ -1775,7 +2425,6 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 			inv := 1 - prog
 			eased := 1 - inv*inv*inv
 			motionOpacity = 0.88 + 0.12*eased
-			motionOffsetY = (1 - eased) * 4
 			c.After(16 * time.Millisecond)
 		} else {
 			fp.entranceAt = time.Time{}
@@ -1812,7 +2461,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 				Background(p.WarningContainer).Children(func() {
 				statusErrorIcon.standardView(c, p.WarningOnContainer)
 				ui.Text(c, notice).FontSize(11).TextColor(p.WarningOnContainer).SingleLine().Ellipsis("…").MinWidth(0).Grow(1)
-				if !remoteFS {
+				if !remoteFS && a.isDesktopPlatform() {
 					openBtn := ui.ButtonBase(c.Key("fp-trunc-open-"+blk.ID)).Size(20, 20).Radius(5).
 						Center().Label(tx.FilePreviewOpenExternal()).Tooltip(tx.FilePreviewOpenExternal())
 					if openBtn.Pressed() {
@@ -1835,7 +2484,9 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 
 		bodyWrap := ui.Column(c.Key("fp-body-" + blk.ID)).Grow(1).MinHeight(0).MinWidth(0)
 		if motionOpacity < 0.999 {
-			bodyWrap.Opacity(motionOpacity).Translate(0, motionOffsetY)
+			// Pure opacity reveal avoids fractional Y Translate forcing every glyph
+			// and diff line through CPU raster.(*renderer).transformed.
+			bodyWrap.Opacity(motionOpacity)
 		}
 
 		bodyWrap.Children(func() {
@@ -1854,7 +2505,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 
 			case fp.kind == fileKindDirectory:
 				var dirActions func()
-				if !remoteFS {
+				if !remoteFS && a.isDesktopPlatform() {
 					dirActions = func() {
 						a.renderPreviewShellButton(c, p, "fp-reveal-dir-"+blk.ID, folderIcon, tx.FilePreviewRevealInFinder(), func() {
 							if a.runtimeReady {
@@ -1868,7 +2519,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 			case fp.kind == fileKindBinary:
 				desc := fmt.Sprintf("%s (%s)\n\n%s", displayHomePath(fp.path), formatByteSize(fp.fileSize), tx.FilePreviewBinaryBody())
 				var binActions func()
-				if !remoteFS {
+				if !remoteFS && a.isDesktopPlatform() {
 					binActions = func() {
 						a.renderPreviewShellButton(c, p, "fp-open-bin-"+blk.ID, externalOpenIcon, tx.FilePreviewOpenExternal(), func() {
 							if a.runtimeReady {
@@ -1957,7 +2608,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 				a.renderJSONLPreviewView(c, p, tx, blk.ID, fp.jsonlData, &fp.jsonlUI)
 
 			case fp.kind == fileKindNotebook && fp.structuredPreviewMode:
-				a.renderNotebookPreviewView(c, t, p, tx, blk.ID, fp.path, fp.notebookData, &fp.notebookUI)
+				a.renderNotebookPreviewView(c, t, p, tx, blk.ID, fp.serverID, fp.path, fp.notebookData, &fp.notebookUI)
 
 			case fp.kind == fileKindPatch && fp.structuredPreviewMode:
 				a.renderPatchPreviewView(c, t, p, tx, blk.ID, fp.patchData, &fp.patchUI)
@@ -2048,7 +2699,13 @@ func renderFilePreviewModeSeg(c *ui.Context, p uiPalette, segKey string, items [
 }
 
 func renderFilePreviewWrapButton(c *ui.Context, p uiPalette, blockID string, tx locales.Messages, fp *filePreviewPane) {
-	wrapBtn := ui.ButtonBase(c.Key("fp-wrap-"+blockID)).Size(24, 24).Radius(6).Center().
+	sz := workspaceControlSize(c, 24)
+	r := float32(6)
+	if usesTouchControls(c) {
+		sz = max(sz, 38)
+		r = 8
+	}
+	wrapBtn := ui.ButtonBase(c.Key("fp-wrap-"+blockID)).Size(sz, sz).Radius(r).Center().
 		Label(tx.FilePreviewToggleWrap()).Tooltip(tx.FilePreviewToggleWrap())
 	wrapTone := p.Muted
 	if fp.softWrap {
@@ -2056,11 +2713,13 @@ func renderFilePreviewWrapButton(c *ui.Context, p uiPalette, blockID string, tx 
 		wrapTone = p.AccentOnContainer
 	} else if wrapBtn.Pressed() {
 		wrapBtn.Background(p.Pressed)
-	} else if wrapBtn.Hovered() {
+	} else if touchHover(c, wrapBtn) {
 		wrapBtn.Background(p.Hover)
 	}
+	applyTouchPressScale(c, wrapBtn, 0.92, c.Preferences().ReduceMotion)
 	wrapBtn.Children(func() { wrapLinesIcon.actionView(c, wrapTone) })
 	wrapBtn.OnClick(func() {
+		playTouchHapticSelection(c)
 		fp.softWrap = !fp.softWrap
 		fp.edState.SoftWrap = fp.softWrap
 	})
@@ -2301,16 +2960,22 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 				} else if fp.gitDiffErr != "" {
 					tip += " · " + displayHomeText(fp.gitDiffErr)
 				}
-				gitBtn := ui.ButtonBase(c.Key("fp-git-"+blockID)).Height(a.touchControlSize(c, 20)).Shrink(0).Padding(0, 6).Radius(6).
+				gitBtn := ui.ButtonBase(c.Key("fp-git-"+blockID)).Height(a.touchControlSize(c, 20)).Shrink(0).Padding(0, 8).Radius(7).
 					Gap(4).AlignItems(ui.Center).Label(tip).Tooltip(tip)
-				if gitBtn.Hovered() {
+				if gitBtn.Pressed() {
+					gitBtn.Background(gitTone.Alpha(0.20))
+				} else if touchHover(c, gitBtn) {
 					gitBtn.Background(gitTone.Alpha(0.12))
 				}
+				applyTouchPressScale(c, gitBtn, 0.94, a.agentMotionDisabled(c))
 				gitBtn.Children(func() {
 					gitIcon.standardView(c, gitTone)
 					ui.Text(c, gitLetter).FontSize(10.5).FontWeight(600).TextColor(gitTone).SingleLine()
 				})
-				gitBtn.OnClick(func() { a.openFilePreviewGitDiff(fp) })
+				gitBtn.OnClick(func() {
+					a.touchHapticSelection(c)
+					a.openFilePreviewGitDiff(fp)
+				})
 			}
 
 			type fpMenuItem struct {
@@ -2375,22 +3040,56 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 					)
 				}
 				if compactBar {
+					moreSz := a.touchControlSize(c, 24)
 					moreBtn := ui.ButtonBase(c.Key("fp-actions-more-"+blockID)).
-						Size(a.touchControlSize(c, 24), a.touchControlSize(c, 24)).
-						Radius(6).Center().Shrink(0).Label(tx.FilePreviewMoreActions()).Tooltip(tx.FilePreviewMoreActions())
+						Size(moreSz, moreSz).
+						Radius(8).Center().Shrink(0).Label(tx.FilePreviewMoreActions()).Tooltip(tx.FilePreviewMoreActions())
 					if moreBtn.Pressed() {
 						moreBtn.Background(p.Pressed)
-					} else if moreBtn.Hovered() {
+					} else if touchHover(c, moreBtn) {
 						moreBtn.Background(p.Hover)
 					}
+					applyTouchPressScale(c, moreBtn, 0.92, a.agentMotionDisabled(c))
 					moreBtn.Children(func() { (iconRef{symbol: "ellipsis"}).standardView(c, p.Muted) })
-					moreBtn.Menu(func(menu *ui.Menu) {
-						for _, item := range overflowItems {
-							if menu.Item(item.label).Chosen() {
-								item.run()
+					if isPhoneWorkspace(c) {
+						sheetOpen := ui.Local(c.Root(), "fp-more-sheet-"+blockID, func() bool { return false })
+						moreBtn.OnClick(func() {
+							a.touchHapticSelection(c)
+							*sheetOpen = !*sheetOpen
+						})
+						surf := a.agentSurfaces(c.Theme(), p)
+						phonePopoverOrSheet(c, "fp-more-actions-"+blockID, moreBtn, sheetOpen, tx.FilePreviewMoreActions(), surf.PopoverBg, surf.PopoverBorder, nil, func(_ ui.Element, _ bool) {
+							ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(5).Children(func() {
+								for idx, item := range overflowItems {
+									item := item
+									row := ui.ButtonBase(c.Key("fp-more-row-"+blockID+"-"+strconv.Itoa(idx))).
+										FillWidth().MinHeight(46).Padding(8, 14).Radius(11).
+										Background(p.SurfaceSubtle).Border(0.5, p.Border).
+										AlignItems(ui.Center).Justify(ui.Start).Label(item.label)
+									if row.Pressed() {
+										row.Background(p.Pressed)
+									}
+									applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+									row.Children(func() {
+										ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+									})
+									row.OnClick(func() {
+										a.touchHapticSelection(c)
+										*sheetOpen = false
+										item.run()
+									})
+								}
+							})
+						})
+					} else {
+						moreBtn.Menu(func(menu *ui.Menu) {
+							for _, item := range overflowItems {
+								if menu.Item(item.label).Chosen() {
+									item.run()
+								}
 							}
-						}
-					})
+						})
+					}
 					return
 				}
 				if fp.diffCopyText != "" {
@@ -2484,22 +3183,56 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 						},
 					)
 				}
+				moreSz := a.touchControlSize(c, 24)
 				moreBtn := ui.ButtonBase(c.Key("fp-actions-more-"+blockID)).
-					Size(a.touchControlSize(c, 24), a.touchControlSize(c, 24)).
-					Radius(6).Center().Shrink(0).Label(tx.FilePreviewMoreActions()).Tooltip(tx.FilePreviewMoreActions())
+					Size(moreSz, moreSz).
+					Radius(8).Center().Shrink(0).Label(tx.FilePreviewMoreActions()).Tooltip(tx.FilePreviewMoreActions())
 				if moreBtn.Pressed() {
 					moreBtn.Background(p.Pressed)
-				} else if moreBtn.Hovered() {
+				} else if touchHover(c, moreBtn) {
 					moreBtn.Background(p.Hover)
 				}
+				applyTouchPressScale(c, moreBtn, 0.92, a.agentMotionDisabled(c))
 				moreBtn.Children(func() { (iconRef{symbol: "ellipsis"}).standardView(c, p.Muted) })
-				moreBtn.Menu(func(menu *ui.Menu) {
-					for _, item := range overflowItems {
-						if menu.Item(item.label).Chosen() {
-							item.run()
+				if isPhoneWorkspace(c) {
+					sheetOpen := ui.Local(c.Root(), "fp-more-sheet-"+blockID, func() bool { return false })
+					moreBtn.OnClick(func() {
+						a.touchHapticSelection(c)
+						*sheetOpen = !*sheetOpen
+					})
+					surf := a.agentSurfaces(c.Theme(), p)
+					phonePopoverOrSheet(c, "fp-more-actions-"+blockID, moreBtn, sheetOpen, tx.FilePreviewMoreActions(), surf.PopoverBg, surf.PopoverBorder, nil, func(_ ui.Element, _ bool) {
+						ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(5).Children(func() {
+							for idx, item := range overflowItems {
+								item := item
+								row := ui.ButtonBase(c.Key("fp-more-row-"+blockID+"-"+strconv.Itoa(idx))).
+									FillWidth().MinHeight(46).Padding(8, 14).Radius(11).
+									Background(p.SurfaceSubtle).Border(0.5, p.Border).
+									AlignItems(ui.Center).Justify(ui.Start).Label(item.label)
+								if row.Pressed() {
+									row.Background(p.Pressed)
+								}
+								applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
+								row.Children(func() {
+									ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine()
+								})
+								row.OnClick(func() {
+									a.touchHapticSelection(c)
+									*sheetOpen = false
+									item.run()
+								})
+							}
+						})
+					})
+				} else {
+					moreBtn.Menu(func(menu *ui.Menu) {
+						for _, item := range overflowItems {
+							if menu.Item(item.label).Chosen() {
+								item.run()
+							}
 						}
-					}
-				})
+					})
+				}
 				return
 			}
 
@@ -2603,11 +3336,76 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 			monoFont := a.monoFontFamily()
 			diffTextFont := a.scaledCardMonoFont(12)
 			diffMetaFont := a.scaledCardMonoFont(11)
-			listCol := ui.Column(c.Key("fp-diff-list-"+blockID)).Padding(6, 0).MinWidthPercent(100)
+			// Pre-tokenize syntax-highlighted diff spans once per (diffRaw, path, dark theme)
+			// so scrolling never re-lexes every line on every frame.
+			if fp.diffSpansCache == nil ||
+				fp.diffSpansDark != t.Dark ||
+				fp.diffSpansRows != len(fp.diffRows) ||
+				fp.diffSpansRaw != fp.diffRaw ||
+				fp.diffSpansPath != fp.path {
+				cache := make([][]ui.Span, len(fp.diffRows))
+				var lexState uint64
+				var lastKind string
+				for idx, r := range fp.diffRows {
+					if r.kind == "hunk" {
+						lexState = 0
+						lastKind = "hunk"
+						continue
+					}
+					var prefixCol, baseTextCol ui.Color
+					switch r.kind {
+					case "add":
+						prefixCol = p.Success
+						baseTextCol = p.Text
+						if lastKind == "del" {
+							lexState = 0
+						}
+					case "del":
+						prefixCol = p.Danger
+						baseTextCol = p.Text.Mix(p.Danger, 0.2)
+						lexState = 0
+					default:
+						baseTextCol = tones.Secondary
+					}
+					lastKind = r.kind
+					if len(r.raw) > 0 && (r.kind == "add" || r.kind == "del" || r.raw[0] == ' ') {
+						prefix := r.raw[:1]
+						code := r.raw[1:]
+						var codeSpans []ui.Span
+						if r.kind == "del" {
+							codeSpans, _ = agentTokenizeLine(lang, edTheme, 0, code, baseTextCol)
+						} else {
+							codeSpans, lexState = agentTokenizeLine(lang, edTheme, lexState, code, baseTextCol)
+						}
+						if len(codeSpans) == 1 && code == "" {
+							codeSpans = nil
+						}
+						allSpans := make([]ui.Span, 1+len(codeSpans))
+						allSpans[0] = ui.Span{Text: prefix, Color: prefixCol, Weight: 600}
+						copy(allSpans[1:], codeSpans)
+						cache[idx] = allSpans
+					}
+				}
+				fp.diffSpansCache = cache
+				fp.diffSpansDark = t.Dark
+				fp.diffSpansRows = len(fp.diffRows)
+				fp.diffSpansRaw = fp.diffRaw
+				fp.diffSpansPath = fp.path
+			}
+			listCol := ui.Column(c.Key("fp-diff-list-"+blockID)).Padding(6, 0).MinWidthPercent(100).Selectable()
 			if fp.softWrap {
 				listCol.FillWidth().MinWidth(0)
 			}
+			scViewH := sc.LayoutBounds().H
+			if scViewH <= 0 {
+				scViewH = scrollWrap.LayoutBounds().H
+			}
+			rowH := fp.diffRowH
+			if rowH < 16 {
+				rowH = max(float32(20), diffTextFont*1.45+3)
+			}
 			listCol.Children(func() {
+				sectionY := float32(6)
 				if fp.diffMovePath != "" {
 					relMove := firstNonEmpty(agentRelPath(fp.projectRoot, fp.diffMovePath), fp.diffMovePath)
 					ui.Row(c.Key("fp-diff-move-"+blockID)).Padding(4, 12).Gap(6).FillWidth().Background(ct.HunkBg).
@@ -2616,14 +3414,28 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 						ui.Text(c, "→ "+relMove).Font(monoFont).FontSize(diffMetaFont).TextColor(tones.Secondary).
 							SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 					})
+					sectionY += 28
 				}
 
-				var lexState uint64
-				var lastKind string
-				for _, r := range fp.diffRows {
+				firstRow, lastRow := 0, len(fp.diffRows)
+				var topPadH, botPadH float32
+				if !fp.softWrap && len(fp.diffRows) > 60 && scViewH > 0 {
+					var active bool
+					firstRow, lastRow, topPadH, botPadH, active = virtualRowRange(fp.diffScroll.Y, scViewH, sectionY, rowH, 0, len(fp.diffRows), max(300, scViewH*0.6))
+					if active && firstRow == lastRow {
+						if topPadH > 0 {
+							ui.Box(c.Key("fp-diff-vpad-all-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+						}
+						return
+					}
+				}
+				if topPadH > 0 {
+					ui.Box(c.Key("fp-diff-vpad-top-" + blockID)).FillWidth().Height(topPadH).Shrink(0)
+				}
+				measured := false
+				for rowIdx := firstRow; rowIdx < lastRow; rowIdx++ {
+					r := fp.diffRows[rowIdx]
 					if r.kind == "hunk" {
-						lexState = 0
-						lastKind = "hunk"
 						ui.Row(c).Padding(4, 12).FillWidth().Background(ct.HunkBg).MinWidth(0).Children(func() {
 							ui.Text(c, r.raw).Font(monoFont).FontSize(diffMetaFont).TextColor(tones.Tertiary).
 								SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
@@ -2631,26 +3443,19 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 						continue
 					}
 
-					var rowBg, barCol, prefixCol, baseTextCol ui.Color
+					var rowBg, barCol, baseTextCol ui.Color
 					switch r.kind {
 					case "add":
 						rowBg = ct.AddBg
 						barCol = ct.AddBar
-						prefixCol = p.Success
 						baseTextCol = p.Text
-						if lastKind == "del" {
-							lexState = 0
-						}
 					case "del":
 						rowBg = ct.DelBg
 						barCol = ct.DelBar
-						prefixCol = p.Danger
 						baseTextCol = p.Text.Mix(p.Danger, 0.2)
-						lexState = 0
 					default:
 						baseTextCol = tones.Secondary
 					}
-					lastKind = r.kind
 
 					rowEl := ui.Row(c).FillWidth().AlignItems(ui.Stretch)
 					if fp.softWrap {
@@ -2687,20 +3492,8 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 								})
 							}
 
-							if len(r.raw) > 0 && (r.kind == "add" || r.kind == "del" || r.raw[0] == ' ') {
-								prefix := r.raw[:1]
-								code := r.raw[1:]
-								var codeSpans []ui.Span
-								if r.kind == "del" {
-									codeSpans, _ = agentTokenizeLine(lang, edTheme, 0, code, baseTextCol)
-								} else {
-									codeSpans, lexState = agentTokenizeLine(lang, edTheme, lexState, code, baseTextCol)
-								}
-								if len(codeSpans) == 1 && code == "" {
-									codeSpans = nil
-								}
-								allSpans := append([]ui.Span{{Text: prefix, Color: prefixCol, Weight: 600}}, codeSpans...)
-								rt := ui.RichText(c, allSpans...).Font(monoFont).FontSize(diffTextFont)
+							if rowIdx < len(fp.diffSpansCache) && len(fp.diffSpansCache[rowIdx]) > 0 {
+								rt := ui.RichText(c, fp.diffSpansCache[rowIdx]...).Font(monoFont).FontSize(diffTextFont)
 								if fp.softWrap {
 									rt.MinWidth(0).Grow(1)
 								} else {
@@ -2720,6 +3513,15 @@ func (a *app) renderFilePreviewDiffView(c *ui.Context, t *ui.Theme, p uiPalette,
 							}
 						})
 					})
+					if !measured && !fp.softWrap {
+						if h := rowEl.LayoutBounds().H; h >= 16 && h <= 48 {
+							fp.diffRowH = h
+							measured = true
+						}
+					}
+				}
+				if botPadH > 0 {
+					ui.Box(c.Key("fp-diff-vpad-bot-" + blockID)).FillWidth().Height(botPadH).Shrink(0)
 				}
 			})
 		})
@@ -2796,7 +3598,7 @@ func (a *app) renderFilePreviewCodeView(c *ui.Context, t *ui.Theme, p uiPalette,
 					a.queueToast("success", tx.FilePreviewCopiedPath(), "")
 				}
 			}
-			if a.isDesktopPlatform() && menu.Item(tx.FilePreviewRevealInFinder()).Chosen() && a.runtimeReady {
+			if !a.shouldUseRemoteFS(fp.serverID) && a.isDesktopPlatform() && menu.Item(tx.FilePreviewRevealInFinder()).Chosen() && a.runtimeReady {
 				go func(pth string) { mygo.Shell.ShowItemInFolder(pth) }(fp.path)
 			}
 		}
@@ -2819,8 +3621,9 @@ func (a *app) renderFilePreviewAudioView(c *ui.Context, p uiPalette, tx locales.
 	disableMotion := a.agentMotionDisabled(c)
 	a.agentScheduleAudioPlaybackRefresh(c, disableMotion)
 
-	meta := a.agentProbeAudioMeta(fp.path)
-	active, playing, pos, dur, playErr := a.agentAudioPlaybackState(fp.path)
+	audioSource := fp.mediaSourcePath()
+	meta := a.agentProbeAudioMeta(audioSource)
+	active, playing, pos, dur, playErr := a.agentAudioPlaybackState(audioSource)
 	if dur <= 0 {
 		dur = meta.Duration
 	}
@@ -2899,7 +3702,7 @@ func (a *app) renderFilePreviewAudioView(c *ui.Context, p uiPalette, tx locales.
 					if !canPlay {
 						return
 					}
-					a.agentToggleAudioPlayback(fp.path)
+					a.agentToggleAudioPlayback(audioSource)
 				})
 
 				ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
@@ -2934,7 +3737,7 @@ func (a *app) renderFilePreviewAudioView(c *ui.Context, p uiPalette, tx locales.
 						}
 						targetFrac := max(0.0, min(1.0, float64(px)/float64(b.W)))
 						if !active {
-							a.agentToggleAudioPlayback(fp.path)
+							a.agentToggleAudioPlayback(audioSource)
 						}
 						a.agentSeekAudioPlayback(targetFrac)
 					}
@@ -2958,7 +3761,7 @@ func (a *app) renderFilePreviewAudioView(c *ui.Context, p uiPalette, tx locales.
 				ui.Box(c).FillWidth().Padding(8, 10).Radius(8).
 					Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.28)).
 					Children(func() {
-						ui.Text(c, errMsg).FontSize(11.5).TextColor(p.Danger)
+						ui.Text(c, errMsg).FontSize(11.5).TextColor(p.Danger).Selectable()
 					})
 			}
 		})
@@ -3013,7 +3816,7 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 		return
 	}
 	if fp.kind == fileKindAudio {
-		meta := a.agentProbeAudioMeta(fp.path)
+		meta := a.agentProbeAudioMeta(fp.mediaSourcePath())
 		if meta.Format != "" {
 			langText = strings.ToUpper(meta.Format)
 		} else if ext := strings.TrimPrefix(strings.ToUpper(filepath.Ext(fp.path)), "."); ext != "" {
@@ -3050,15 +3853,18 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 		row := ui.Row(c.Key("fp-footer-"+blockID)).MinHeight(24).Shrink(0).Wrap().Padding(4, 12).Gap(8).AlignItems(ui.Center)
 		row.Children(func() {
 			ui.Text(c, ext).FontSize(11).FontWeight(500).TextColor(p.Muted).SingleLine()
+			vw, vh, vd := fp.platformVideoFooterMetrics()
 			if fp.videoPlayer != nil {
-				if w, h := fp.videoPlayer.Size(); w > 0 && h > 0 {
-					ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-					ui.Text(c, fmt.Sprintf("%d × %d px", w, h)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-				}
-				if d := fp.videoPlayer.Duration(); d > 0 {
-					ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
-					ui.Text(c, formatMediaClock(d)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
-				}
+				vw, vh = fp.videoPlayer.Size()
+				vd = fp.videoPlayer.Duration()
+			}
+			if vw > 0 && vh > 0 {
+				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+				ui.Text(c, fmt.Sprintf("%d × %d px", vw, vh)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
+			}
+			if vd > 0 {
+				ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
+				ui.Text(c, formatMediaClock(vd)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			}
 			ui.Text(c, "·").FontSize(11).TextColor(p.Tertiary).SingleLine()
 			ui.Text(c, formatByteSize(fp.fileSize)).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
@@ -3182,7 +3988,7 @@ func (a *app) renderFilePreviewStatusFooter(c *ui.Context, p uiPalette, tx local
 func (a *app) renderFilePreviewEmptyCard(c *ui.Context, p uiPalette, tx locales.Messages, icon iconRef, title, body string, actions func()) {
 	ui.Column(c).Fill().Padding(24).Center().Children(func() {
 		ui.Column(c).MaxWidth(420).MinWidth(0).Padding(20).Gap(10).Radius(12).
-			Background(p.SurfaceSubtle).Border(0.5, p.Border).AlignItems(ui.Center).Children(func() {
+			Background(p.SurfaceSubtle).Border(0.5, p.Border).AlignItems(ui.Center).Selectable().Children(func() {
 			ui.Box(c).Size(32, 32).Radius(9).Center().Background(p.SurfaceRaised).Border(0.5, p.Border).
 				DrawOver(func(pt *ui.Painter, r ui.Rect) {
 					_, _, tertiary := pixelAccents(c.Theme().Dark, p)
@@ -3218,6 +4024,12 @@ func (a *app) renderPreviewShellButton(c *ui.Context, p uiPalette, key string, i
 
 func (fp *filePreviewPane) markdownViewOptions(c *ui.Context, t *ui.Theme, a *app, blockID string) *markdown.Options {
 	services := c.Services()
+	if fp.mdOptsServerID != fp.serverID || fp.mdOptsPath != fp.path {
+		fp.mdOptsLight = nil
+		fp.mdOptsDark = nil
+		fp.mdOptsServerID = fp.serverID
+		fp.mdOptsPath = fp.path
+	}
 	slot := &fp.mdOptsLight
 	if t.Dark {
 		slot = &fp.mdOptsDark
@@ -3232,6 +4044,8 @@ func (fp *filePreviewPane) markdownViewOptions(c *ui.Context, t *ui.Theme, a *ap
 	opts.WrapCode = isCompact
 	pal := a.themePalette(t.Dark, uiColors(t.Dark))
 	tones := a.agentChatTones(t, pal)
+	fpTx := a.tx(c)
+	a.configureMarkdownRichTokens(opts, func() ui.Services { return services }, func() locales.Messages { return fpTx }, t.Dark, pal)
 	mdTheme := &markdown.Theme{
 		Font:       a.uiFontFamily(),
 		CodeFont:   a.monoFontFamily(),
@@ -3262,6 +4076,7 @@ func (fp *filePreviewPane) markdownViewOptions(c *ui.Context, t *ui.Theme, a *ap
 		localClient = a.server.client
 	}
 	opts.LoadImage = a.newMarkdownImageLoader(fp.serverID, localClient, baseDir, remoteFS)
+	a.configureMarkdownMediaBlock(opts, fp.serverID, blockID, rootForRel, remoteFS)
 	opts.Anchor = fp.mdAnchor
 	opts.AnchorVersion = fp.mdAnchorVer
 	var existsCheck func(string) bool

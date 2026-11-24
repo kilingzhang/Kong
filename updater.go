@@ -519,6 +519,7 @@ func (a *app) relaunchForUpdate() {
 	if a.updater.phase != updatePhaseReady {
 		return
 	}
+	a.flushComposerDraftsNow()
 	a.stopUpdaterRuntime()
 	a.allowQuit = true
 	a.updateBackend().Relaunch()
@@ -581,7 +582,7 @@ func (a *app) hasActiveAgentTurn() bool {
 		return true
 	}
 	for _, sess := range a.agent.index.Sessions {
-		if sess.Status == "running" || sess.BackgroundTaskCount > 0 {
+		if agentSessionHasActiveWork(sess) {
 			return true
 		}
 	}
@@ -873,6 +874,9 @@ func (a *app) updaterMarkdownOptions(c *ui.Context, p uiPalette) *markdown.Optio
 		}
 	}
 	opts := *slot
+	updServices := c.Services()
+	updTx := a.tx(c)
+	a.configureMarkdownRichTokens(opts, func() ui.Services { return updServices }, func() locales.Messages { return updTx }, dark, p)
 	opts.Reveal = agentInstantReveal
 	tones := a.agentChatTones(c.Theme(), p)
 	opts.Theme = &markdown.Theme{
@@ -903,7 +907,11 @@ func (a *app) updaterMarkdownOptions(c *ui.Context, p uiPalette) *markdown.Optio
 
 func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	u := &a.prefs.Updates
+	target, prefs := a.targetSettingsPrefs()
+	u := &prefs.Updates
+	commitUpdates := func() {
+		a.withTargetSettingsAction(target, a.updatePreferencesChanged)
+	}
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.UpdatesCurrentVersion(a.appVersion()), a.updateStatusDetail(tx), func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
@@ -958,17 +966,28 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 		settingsRule(c, p)
 		settingsRow(c, p, tx.UpdatesAutoLabel(), tx.UpdatesAutoDesc(), func() {
 			settingsSelect(c.Key("updates-automation"), &u.Automation, updateAutomationOptions(tx)).
-				MinWidth(190).Label(tx.UpdatesAutoLabel()).OnChange(a.updatePreferencesChanged)
+				MinWidth(190).Label(tx.UpdatesAutoLabel()).OnChange(commitUpdates)
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.UpdatesIntervalLabel(), tx.UpdatesIntervalDesc(), func() {
+			numW := float32(104)
+			numH := workspaceControlSize(c, 28)
+			if usesTouchControls(c) {
+				numW = 136
+				numH = max(numH, 40)
+			}
 			ui.NumberInput(c.Key("updates-interval-hours"), &u.IntervalHours, 1, 24, 1).
-				Width(104).Label(tx.UpdatesIntervalLabel()).OnChange(a.updatePreferencesChanged)
+				Width(numW).Height(numH).Label(tx.UpdatesIntervalLabel()).OnChange(func() {
+				a.touchHapticSelection(c)
+				commitUpdates()
+			})
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.UpdatesChannelLabel(), tx.UpdatesChannelDesc(), func() {
 			settingsSelect(c.Key("updates-channel"), &u.Channel, updateChannelOptions(tx)).
-				MinWidth(160).Label(tx.UpdatesChannelLabel()).OnChange(a.updateChannelChanged)
+				MinWidth(160).Label(tx.UpdatesChannelLabel()).OnChange(func() {
+				a.withTargetSettingsAction(target, a.updateChannelChanged)
+			})
 		})
 	})
 }

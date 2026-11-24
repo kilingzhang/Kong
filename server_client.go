@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"kong/internal/kongd"
+	"kong/internal/kongd/p2p"
 	"kong/internal/usagesvc"
 	"kong/locales"
 )
@@ -46,6 +49,7 @@ type serverRuntime struct {
 	clientSyncedKnown   bool
 	infoOpen            bool
 	pairOpen            bool
+	pairTargetServerID  string
 	pairing             kongd.PairingInfo
 	qr                  *ui.Bitmap
 	pairedConfirmClient string
@@ -54,8 +58,26 @@ type serverRuntime struct {
 	pairTickStop        chan struct{}
 	copiedUntil         time.Time
 	relayCopiedUntil    time.Time
-	p2pProbing          bool
-	advancedOpen        bool
+	p2pProbing           bool
+	p2pProbe             p2p.ProbeResult
+	p2pDiagOpen          bool
+	p2pDiagCopiedUntil   time.Time
+	p2pBypassCopiedUntil time.Time
+	p2pDiagScroll        ui.ScrollState
+	p2pDiagManageRelays  bool
+	p2pRelayEditorOpen   bool
+	p2pRelayEditID       string
+	p2pRelayDraftName    string
+	p2pRelayDraftURL     string
+	p2pRelayDraftToken   string
+	p2pRelayDraftErr     string
+	p2pRelayTesting      bool
+	p2pRelayTestResult   *p2p.RelayProbeResult
+	p2pRelaysCopiedUntil time.Time
+	remoteP2PProbes      map[string]p2p.ProbeResult
+	remoteP2PProbing     map[string]bool
+	legacyRelayOpen      bool
+	advancedOpen         bool
 
 	tagsInput           string
 	tagsInputErr        string
@@ -131,6 +153,9 @@ func (a *app) serverSidebarSubtitle(tx locales.Messages) string {
 }
 
 func (a *app) invalidateAllWindows() {
+	if a.uiDispatch.deferInvalidate() {
+		return
+	}
 	if a.win != nil && !a.win.IsDestroyed() {
 		a.win.Invalidate()
 	}
@@ -277,15 +302,19 @@ func (a *app) connectServerAsync() {
 	a.syncTrayMenu()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		// Allow enough budget for helper bundle staging, trial verification,
+		// permanent launchd startup (up to 20s), and initial bootstrap on a
+		// busy machine without aborting mid-activation into a rollback loop.
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 
 		client, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
-			Config:        cfg,
-			ClientLabel:   label,
-			RemoteControl: remoteControl,
-			AutoStart:     true,
-			ClientKind:    "app",
+			Config:          cfg,
+			ClientLabel:     label,
+			RemoteControl:   remoteControl,
+			AgentIndexDelta: true,
+			AutoStart:       true,
+			ClientKind:      "app",
 			Actions:       []string{"open_settings", "open_main_window", "toggle_sidebar"},
 			OnFailure: func(f kongd.ClientFailure) {
 				a.recordControlFailure(localServerID, f)
@@ -294,7 +323,7 @@ func (a *app) connectServerAsync() {
 				return a.handleClientPerformRequest(ctx, action, args)
 			},
 			OnEvent: func(ev kongd.SequencedEvent) {
-				mygo.RunOnMain(func() {
+				a.postHubUIUpdate(func() {
 					if a.server.gen != gen {
 						return
 					}
@@ -331,6 +360,7 @@ func (a *app) connectServerAsync() {
 							a.notifyNetworkPathChanged()
 						}
 					}
+					needRedraw := true
 					switch ev.Type {
 
 					case "state_changed":
@@ -338,12 +368,16 @@ func (a *app) connectServerAsync() {
 						if json.Unmarshal(ev.Data, &snap) == nil {
 							a.applyServerState(snap)
 						}
-					case "agent_index_changed", "agent_session_event", "agent_session_events_batch", "codex_binary_changed", "antigravity_binary_changed", "antigravity_status_changed", "external_cli_changed", "kong_cli_changed", "agent_experimental_changed":
-						a.handleAgentServerEvent(ev.Type, ev.Data)
+					case "agent_index_changed", "agent_index_delta", "agent_session_event", "agent_session_events_batch", "codex_binary_changed", "antigravity_binary_changed", "antigravity_status_changed", "external_cli_changed", "kong_cli_changed", "agent_experimental_changed", "agent_archive_policy_changed", "agent_scheduled_tasks_changed":
+						needRedraw = a.handleAgentServerEvent(ev.Type, ev.Data)
 					case "terminal_index_changed", "terminal_event":
 						a.handleTerminalServerEvent(ev.Type, ev.Data)
 					case "creation_changed":
 						a.handleCreationEvent(ev.Data)
+					case "extensions_changed":
+						a.handleExtensionsChangedEvent(ev.Data)
+					case "device_preferences_changed":
+						a.applyIncomingDevicePrefsEvent(ev.Data)
 					case "hosts_changed":
 						a.syncRemoteHostsFromLocalServer()
 					case "pairing_changed":
@@ -374,14 +408,16 @@ func (a *app) connectServerAsync() {
 					case "client_joined", "client_left":
 						a.refreshServerStatus()
 					}
-					a.invalidateAllWindows()
+					if needRedraw {
+						a.invalidateAllWindows()
+					}
 					if ev.Type != "agent_session_event" && ev.Type != "agent_session_events_batch" && ev.Type != "terminal_event" {
 						a.syncTrayMenu()
 					}
 				})
 			},
 			OnDisconnect: func(dErr error) {
-				mygo.RunOnMain(func() {
+				a.postHubUIUpdate(func() {
 					if a.server.gen != gen {
 						return
 					}
@@ -450,10 +486,12 @@ func (a *app) connectServerAsync() {
 				"resumed":      resumed,
 			})
 			a.server.plugins = boot.Plugins
+			a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 			a.applyServerState(boot.State)
 			a.onAgentServerConnected(boot.AgentIndex, sameEpoch)
 			a.onTerminalServerConnected(boot.Terminals)
 			a.syncRemoteHostsFromLocalServer()
+			a.syncLocalDevicePrefsOnConnect()
 			a.refreshCreationStatus()
 			if resolved, resolveErr := kongd.ResolveConfig(kongd.Config{StateDir: a.server.cfg.StateDir}); resolveErr == nil {
 				go func(stateDir string) {
@@ -524,6 +562,7 @@ func (a *app) reconnectLoop(gen uint64) {
 					"resumed":     a.server.resumed,
 				})
 				a.server.plugins = boot.Plugins
+			a.applyExtensionsSnapshot(boot.Extensions, boot.ExtCatalog)
 				a.applyServerState(boot.State)
 				a.onAgentServerConnected(boot.AgentIndex, sameEpoch)
 				a.onTerminalServerConnected(boot.Terminals)
@@ -729,13 +768,16 @@ func (a *app) acceptServerStatus(st kongd.ServerStatus) {
 	if a.server.stopRequested && !a.server.connected {
 		return
 	}
-	prevNet := a.server.status.Network
+	prevStatus := a.server.status
+	prevNet := prevStatus.Network
 	wasObserved := a.server.networkObserved
 	a.server.networkObserved = true
-	changed := !a.server.draftReady || st.Settings != a.server.status.Settings
+	changed := !a.server.draftReady || !st.Settings.Equal(prevStatus.Settings)
 	a.server.status = st
 	if platformDesktop && changed {
-		kongd.SetSharedIrohClientConfig(st.Settings.IrohRelayURL, st.Settings.IrohDisablePublicDiscovery)
+		a.adoptServerIrohRelaysIfPrefsEmpty(st.Settings)
+		effCSV := kongd.EffectiveIrohRelayDialCSV(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
+		kongd.SetSharedIrohClientOptions(effCSV, st.Settings.IrohDisablePublicDiscovery, st.Settings.IrohDisableDefaultRelays)
 	}
 	if st.Network.SignedIn {
 		a.server.signingIn = false
@@ -751,7 +793,7 @@ func (a *app) acceptServerStatus(st kongd.ServerStatus) {
 		}
 	}
 	a.observeTailscaleNotifications(wasObserved, prevNet, st.Network, st.Settings)
-	if platformDesktop && st.HostID != "" {
+	if platformDesktop && st.HostID != "" && (!wasObserved || serverStatusCloudCoordsChanged(prevStatus, st)) {
 		a.cloudMesh.mu.Lock()
 		cloudStarted := a.cloudMesh.started
 		a.cloudMesh.mu.Unlock()
@@ -772,12 +814,36 @@ func (a *app) acceptServerStatus(st kongd.ServerStatus) {
 		}
 	}
 	a.syncRelaySelectionIfNeeded()
+	a.syncPersonalIrohRelaysToServer()
 	a.noteServerUpdateStatus(st)
+}
+
+func serverStatusCloudCoordsChanged(prev, next kongd.ServerStatus) bool {
+	if prev.HostID != next.HostID ||
+		prev.HostLabel != next.HostLabel ||
+		prev.Network.State != next.Network.State ||
+		prev.Network.DNSName != next.Network.DNSName ||
+		prev.Network.TLSFingerprint != next.Network.TLSFingerprint ||
+		prev.Network.IrohEndpointID != next.Network.IrohEndpointID ||
+		prev.Network.IrohRelayURL != next.Network.IrohRelayURL ||
+		prev.Settings.IrohRelayURL != next.Settings.IrohRelayURL ||
+		prev.Settings.IrohDisableDefaultRelays != next.Settings.IrohDisableDefaultRelays ||
+		!slices.Equal(prev.Settings.IrohRelays, next.Settings.IrohRelays) {
+		return true
+	}
+	return !slices.Equal(prev.Network.LANAddresses, next.Network.LANAddresses) ||
+		!slices.Equal(prev.Network.TailscaleAddresses, next.Network.TailscaleAddresses) ||
+		!slices.Equal(prev.Network.P2PAddresses, next.Network.P2PAddresses) ||
+		!slices.Equal(prev.Network.IrohDirectAddrs, next.Network.IrohDirectAddrs)
 }
 func (a *app) pollServerStatus(gen uint64) {
 	a.server.pollSeq++
 	seq := a.server.pollSeq
-	time.AfterFunc(3*time.Second, func() {
+	interval := 10 * time.Second
+	if a.server.signingIn || a.server.signingOut || a.server.busy || a.server.lastErr != "" {
+		interval = 3 * time.Second
+	}
+	time.AfterFunc(interval, func() {
 		mygo.RunOnMain(func() {
 			if a.server.gen != gen || a.server.pollSeq != seq || !a.server.connected || a.allowQuit {
 				return
@@ -806,6 +872,9 @@ func (a *app) refreshServerStatus() {
 				a.refreshServerStatus()
 				return
 			}
+			prevStatus := a.server.status
+			prevErr := a.server.lastErr
+			prevErrScope := a.server.lastErrScope
 			if err != nil {
 				a.server.pollFailures++
 				a.server.lastErrScope = serverErrScopeServer
@@ -819,10 +888,16 @@ func (a *app) refreshServerStatus() {
 				}
 			} else {
 				a.server.pollFailures = 0
+				if a.server.lastErrScope == serverErrScopeServer {
+					a.server.lastErr = ""
+					a.server.lastErrScope = ""
+				}
 				a.acceptServerStatus(st)
 			}
-			a.invalidateAllWindows()
-			a.syncTrayMenu()
+			if a.server.lastErr != prevErr || a.server.lastErrScope != prevErrScope || !reflect.DeepEqual(a.server.status, prevStatus) {
+				a.invalidateAllWindows()
+				a.syncTrayMenu()
+			}
 		})
 	}()
 }
@@ -901,12 +976,12 @@ func (a *app) runServerOperation(work func(context.Context, *kongd.Client) error
 func (a *app) applyServerSettings() {
 	a.server.lastErrScope = serverErrScopeTailscale
 	draft := a.server.draft
-	if draft == a.server.status.Settings {
+	if draft.Equal(a.server.status.Settings) {
 		a.server.settingsDirty = false
 		a.server.settingsQueued = false
 		return
 	}
-	if pending := a.server.settingsInFlight; pending != nil && *pending == draft {
+	if pending := a.server.settingsInFlight; pending != nil && pending.Equal(draft) {
 		return
 	}
 	a.server.settingsQueued = true
@@ -936,7 +1011,8 @@ func (a *app) flushServerEdits() {
 	if a.server.settingsQueued {
 		a.server.settingsQueued = false
 		submitted := a.server.draft
-		if submitted == a.server.status.Settings {
+		submitted.IrohRelays = append([]kongd.CustomIrohRelay(nil), submitted.IrohRelays...)
+		if submitted.Equal(a.server.status.Settings) {
 			a.server.settingsDirty = false
 			a.flushServerEdits()
 			return
@@ -952,7 +1028,7 @@ func (a *app) flushServerEdits() {
 				a.server.settingsInFlight = nil
 				if err == nil {
 					a.acceptServerStatus(st)
-					if a.server.draft == submitted {
+					if a.server.draft.Equal(submitted) {
 						a.server.settingsDirty = false
 						a.server.draft = st.Settings
 						a.server.draftReady = true
@@ -1103,12 +1179,16 @@ func (a *app) probeP2PAsync() {
 		mygo.RunOnMain(func() {
 			a.server.p2pProbing = false
 			if err == nil {
+				a.server.p2pProbe = res
 				if res.IrohEndpointID != "" {
 					a.server.status.Network.IrohEndpointID = res.IrohEndpointID
 				}
 				if res.IrohRelayURL != "" {
 					a.server.status.Network.IrohRelayURL = res.IrohRelayURL
 				}
+				a.server.status.Network.IrohDirectAddrs = append([]string(nil), res.DirectAddrs...)
+				a.server.status.Network.IrohHasPublicAddr = res.HasPublicAddr
+				a.server.status.Network.IrohFakeIPTUN = res.FakeIPTUNDetected
 				a.server.status.Network.IrohRelayConnected = res.RelayConnected
 				a.server.status.Network.IrohRelayError = res.RelayError
 			}

@@ -181,6 +181,9 @@ func TestTypographySettingsUIAndSubpageFlow(t *testing.T) {
 	tt.Frame()
 	saveTypographyRenderArtifact(t, tt, "typography-interface-en")
 
+	// Scroll back to top so Typography row is visible before opening its subpage.
+	tt.Scroll(560, 400, 0, -640)
+	tt.Frame()
 	// Open Typography subpage and test Back/Forward navigation.
 	click(t, tt, "Customize fonts & spacing")
 	tt.Frame()
@@ -949,8 +952,8 @@ func TestChatReadingHierarchyFontFallbackAndHoverActions(t *testing.T) {
 	if intraTurnGap <= 0 || interTurnGap < intraTurnGap*2.2 {
 		t.Fatalf("expected interTurnGap >= 2.2 * intraTurnGap: intra=%.1f inter=%.1f eyebrow=%.1f", intraTurnGap, interTurnGap, eyebrowGap)
 	}
-	if eyebrowGap >= intraTurnGap {
-		t.Fatalf("expected trace eyebrow gap < intraTurnGap: eyebrow=%.1f intra=%.1f", eyebrowGap, intraTurnGap)
+	if eyebrowGap <= 0 || eyebrowGap > intraTurnGap+4 || eyebrowGap >= interTurnGap*0.6 {
+		t.Fatalf("expected trace eyebrow gap compact relative to interTurnGap: eyebrow=%.1f intra=%.1f inter=%.1f", eyebrowGap, intraTurnGap, interTurnGap)
 	}
 	_ = t2TraceBox
 

@@ -24,8 +24,8 @@ func (a *app) chatBlockOwnerKey(blk *UIBlock, overrideSessionID, overrideDraftPr
 			projID = pv.targetProjectID
 		} else if a.agent.selectedProjectID != "" {
 			projID = a.agent.selectedProjectID
-		} else if userProjs := a.agentUserProjects(); len(userProjs) > 0 {
-			projID = userProjs[0].ID
+		} else if defProj, ok := a.agentDefaultProject(); ok {
+			projID = defProj.ID
 		}
 	}
 	return sessionPaneOwnerKey("", blk.ID, projID)
@@ -327,6 +327,13 @@ func (a *app) removeStashedPane(stashKey string, stash *sessionPaneLayout, block
 	stash.FloatingLayers = kept
 	// Delete while the block is still findable in the stash so a terminal can
 	// report its backend ID, then drop it from the parked layout.
+	if rp := a.rightPanels[blockID]; rp != nil {
+		for _, s := range rp.surfaces {
+			if s.SubBlockID != "" {
+				delete(stash.Blocks, s.SubBlockID)
+			}
+		}
+	}
 	a.deletePaneBlock(blockID)
 	delete(stash.Blocks, blockID)
 	if len(stash.Blocks) == 0 {
@@ -334,15 +341,77 @@ func (a *app) removeStashedPane(stashKey string, stash *sessionPaneLayout, block
 	}
 }
 
-// pruneParkedSideChatPanes removes parked companion panes whose child sessions
-// are no longer live under the parent session, for example after archive or delete.
+// pruneParkedSideChatPanes removes parked companion panes and Right Panel side chat
+// tabs whose child sessions are no longer live under the parent session, for example
+// after archive or delete.
 func (a *app) pruneParkedSideChatPanes(ownerKey string, stash *sessionPaneLayout) {
 	parentID, ok := strings.CutPrefix(ownerKey, "sess:")
 	if !ok || stash == nil {
 		return
 	}
+	var rpIDs []string
 	for id, block := range stash.Blocks {
-		if block == nil || block.Kind != blockKindAgentChat {
+		if block != nil && block.Kind == blockKindRightPanel {
+			rpIDs = append(rpIDs, id)
+		}
+	}
+	for _, rpID := range rpIDs {
+		rp := a.rightPanels[rpID]
+		if rp == nil || len(rp.surfaces) == 0 {
+			continue
+		}
+		kept := make([]*rightPanelSurface, 0, len(rp.surfaces))
+		prunedAny := false
+		for _, s := range rp.surfaces {
+			if s.Kind != rpKindSideChat || s.SubBlockID == "" {
+				kept = append(kept, s)
+				continue
+			}
+			sub := stash.Blocks[s.SubBlockID]
+			if sub == nil && a.layout != nil {
+				sub = a.layout.Blocks[s.SubBlockID]
+			}
+			if sub == nil {
+				prunedAny = true
+				delete(a.rpSubBlockParents, s.SubBlockID)
+				a.deletePaneBlock(s.SubBlockID)
+				continue
+			}
+			sess, found := a.agentFindSession(sub.SessionID)
+			if !found || !sess.IsHiddenChild() || a.agentRootCompanionParentID(sess.ID) != parentID || sess.ArchivedAt != nil {
+				prunedAny = true
+				delete(a.rpSubBlockParents, s.SubBlockID)
+				a.deletePaneBlock(s.SubBlockID)
+				delete(stash.Blocks, s.SubBlockID)
+				if a.layout != nil {
+					delete(a.layout.Blocks, s.SubBlockID)
+				}
+				continue
+			}
+			kept = append(kept, s)
+		}
+		if !prunedAny {
+			continue
+		}
+		rp.surfaces = kept
+		if len(kept) == 0 {
+			rp.activeSurfaceID = ""
+			a.removeStashedPane(ownerKey, stash, rpID)
+			continue
+		}
+		activeFound := false
+		for _, s := range kept {
+			if s.ID == rp.activeSurfaceID {
+				activeFound = true
+				break
+			}
+		}
+		if !activeFound {
+			rp.activeSurfaceID = kept[len(kept)-1].ID
+		}
+	}
+	for id, block := range stash.Blocks {
+		if block == nil || block.Kind != blockKindAgentChat || a.rightPanelOwningSubBlock(id) != "" {
 			continue
 		}
 		if a.pruneSideChatTabs(block) {
@@ -409,7 +478,7 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 				continue
 			}
 			owned, isComp := a.blockBelongsToChatSlot(win, b, chatBlk, chatSessionID, singleChatTab)
-			if !owned || (companionsOnly && !isComp) {
+			if !owned || (companionsOnly && !isComp && !(b.Kind == blockKindRightPanel && a.rightPanelHasSideChat(b.ID))) {
 				continue
 			}
 			ownedIDs[id] = true
@@ -509,8 +578,11 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 		if b := wl.Blocks[oid]; b != nil {
 			switch b.Kind {
 			case blockKindAgentChat:
-				if b.SessionID != "" {
-					applyAgentPaneDraftToSession(a.agent.ensureSessionView(b.SessionID), a.agent.panes[oid])
+				if pv := a.agent.panes[oid]; pv != nil {
+					if b.SessionID != "" {
+						applyAgentPaneDraftToSession(a.agent.ensureSessionView(b.SessionID), pv)
+					}
+					a.savePersistedPaneDraft(b, pv, "")
 				}
 			case blockKindTerminal:
 				// Park the client stream but leave the PTY running in the
@@ -522,6 +594,46 @@ func (a *app) stashOwnedSessionPanesForChatBlock(win *WorkspaceWindow, chatBlk *
 				if fp := a.filePreviews[oid]; fp != nil {
 					fp.closeVideoPlayer()
 					fp.closeDocView()
+				}
+			case blockKindRightPanel:
+				if rp := a.rightPanels[oid]; rp != nil {
+					for _, s := range rp.surfaces {
+						if s.Kind == rpKindRemoteDesktop {
+							st := a.remoteDesktopState()
+							if st.open && st.embeddedRPBlockID == oid && st.embeddedSurfaceID == s.ID {
+								if st.leaseID != "" && len(st.modifiers) > 0 {
+									releaseRemoteKeys(st.client, st.sessionID, st.leaseID, st.modifiers, st.target.DisplayID)
+								}
+								a.pauseRemoteDesktop(true)
+								a.syncRemoteDesktopNativeInteraction()
+							}
+						}
+						if s.SubBlockID == "" {
+							continue
+						}
+						sub := wl.Blocks[s.SubBlockID]
+						if sub == nil {
+							continue
+						}
+						switch sub.Kind {
+						case blockKindAgentChat:
+							if pv := a.agent.panes[sub.ID]; pv != nil {
+								if sub.SessionID != "" {
+									applyAgentPaneDraftToSession(a.agent.ensureSessionView(sub.SessionID), pv)
+								}
+								a.savePersistedPaneDraft(sub, pv, "")
+							}
+						case blockKindTerminal:
+							a.detachTerminalBlockView(sub.ID)
+						case blockKindFilePreview:
+							if fp := a.filePreviews[sub.ID]; fp != nil {
+								fp.closeVideoPlayer()
+								fp.closeDocView()
+							}
+						}
+						stash.Blocks[sub.ID] = sub
+						delete(wl.Blocks, sub.ID)
+					}
 				}
 			}
 			stash.Blocks[oid] = b

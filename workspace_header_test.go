@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -207,16 +211,16 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 
 	// 3b. Verify clickable Subagent rows under Lineage and absence of bottom chip row above composer.
 	subSess := agentsvc.Session{
-		ID:        "ses_sub_hostcap",
+		ID:        "ses_sub_remotehost",
 		ProjectID: proj1.ID,
-		Title:     "Hostcap Native",
+		Title:     "RemoteHost Native",
 		Lineage: agentsvc.SessionLineage{
 			Kind:            agentsvc.LineageKindSubagent,
 			ParentSessionID: sess1.ID,
 		},
 		ProviderSubagent: &agentsvc.ProviderSubagentMeta{
 			Origin:    agentsvc.SubagentOriginAppOwned,
-			AgentPath: "/root/Hostcap Native",
+			AgentPath: "/root/RemoteHost Native",
 			Role:      "explorer",
 			Status:    agentsvc.SubagentStatusRunning,
 		},
@@ -228,10 +232,10 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	if tt.HasText(tx.AgentSubagentRowLabel()) {
 		t.Fatal("did not expect redundant bottom subagent/sidechat chip row above composer")
 	}
-	if !tt.HasText("Hostcap Native") {
-		t.Fatal("expected subagent row 'Hostcap Native' in resident ThreadDetailsPanel Lineage section")
+	if !tt.HasText("RemoteHost Native") {
+		t.Fatal("expected subagent row 'RemoteHost Native' in resident ThreadDetailsPanel Lineage section")
 	}
-	click(t, tt, "Hostcap Native")
+	click(t, tt, "RemoteHost Native")
 	tt.Frame()
 	if compBlk := a.findCompanionSplitInWindow(win, a.primaryChatBlockInWindow(win).ID, sess1.ID); compBlk == nil || compBlk.SessionID != subSess.ID {
 		t.Fatalf("expected clicking subagent row in ThreadDetailsPanel to open subagent companion pane, got %+v", compBlk)
@@ -529,6 +533,8 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	}
 
 	// 12. Switch to Dark Glass + zh-Hans with BOTH resident #1 and #3 open!
+	// At 1360px with Right Panel open, chat pane is < 980px so inline card yields to popover mode;
+	// at wide width (1920px), chat pane stays >= 980px so BOTH resident #1 and #3 fit cleanly.
 	a.closeAllRightPanelSurfaces(rpBlk.ID, rp)
 	a.prefs.Interface.ThreadDetailsOpen = true
 	a.prefs.Interface.Scheme = 2
@@ -536,10 +542,17 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	tt.SetDark(true)
 	a.setLanguage("zh-Hans")
 	tt.Frame()
+	if tt.HasText(a.msg().WorkspaceGitActionCommit()) {
+		t.Fatal("expected inline ThreadDetailsPanel to yield when Right Panel narrows chat pane below 980px")
+	}
+	tt.SetSize(1920, 840)
+	tt.Frame()
 	if !tt.HasText(a.msg().RpOpenASurface()) || !tt.HasText(a.msg().WorkspaceGitActionCommit()) {
-		t.Fatal("expected both zh-Hans resident ThreadDetailsPanel and Open a surface launcher")
+		t.Fatal("expected both zh-Hans resident ThreadDetailsPanel and Open a surface launcher on wide canvas")
 	}
 	saveWorkspaceSnapshot(t, tt, "08-both-panels-dark-glass-zh")
+	tt.SetSize(1360, 840)
+	tt.Frame()
 
 	// 13. Session switch parks and restores RightPanel + its surfaces!
 	a.openRightPanelSurface(a.primaryChatBlockInWindow(win).ID, rpKindBrowser, "http://localhost:3000")
@@ -562,4 +575,311 @@ func TestResidentThreadDetailsPanelAndRightPanelSurfaces(t *testing.T) {
 	if a.findOwnedRightPanelBlock(win, a.primaryChatBlockInWindow(win)) != nil {
 		t.Fatal("expected clicking [|] on RightPanel top bar to close RightPanel")
 	}
+}
+
+func TestRightPanelTabBarHorizontalScroll(t *testing.T) {
+	a := newRemoteHostUITestApp(t)
+	a.setLanguage("zh-Hans")
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := wl.createBlock(blockKindAgentChat)
+	win.Layers[0].Layout = &SplitNode{BlockID: chatBlk.ID}
+	win.FocusedBlockID = chatBlk.ID
+	rpID := a.ensureWorkspaceRightPanelOpen(chatBlk.ID)
+	rpBlk := wl.Blocks[rpID]
+	rp := a.ensureRightPanelPane(rpID)
+
+	// Open 7 distinct tabs so the tab strip overflows a 460pt split pane.
+	a.openRightPanelSurface(chatBlk.ID, rpKindBrowser, "")
+	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+	a.openRightPanelSurface(chatBlk.ID, rpKindFiles, "")
+	a.openRightPanelSurface(chatBlk.ID, rpKindDiff, "")
+	a.openRightPanelSurface(chatBlk.ID, rpKindPRs, "")
+	a.openRightPanelSurface(chatBlk.ID, rpKindWire, "")
+	a.openRightPanelSurface(chatBlk.ID, rpKindBrowser, "http://localhost:3000")
+
+	var scrollRect ui.Rect
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(false)
+		a.renderRightPanelBlock(c, c.Theme(), p, uiMetrics(false), rpBlk, false, 460, false)
+		scrollRect = rp.tabScroll.Bounds(c)
+	}, 460, 560)
+	tt.Frame()
+	tt.Frame()
+
+	if rp.tabScroll.MaxX <= 20 {
+		t.Fatalf("expected overflowing tab bar MaxX > 20, got MaxX=%v (X=%v)", rp.tabScroll.MaxX, rp.tabScroll.X)
+	}
+	// Newly opened rightmost tab should have been revealed automatically.
+	if rp.tabScroll.X <= 0 {
+		t.Fatalf("expected newest tab auto-revealed at right, got X=%v MaxX=%v", rp.tabScroll.X, rp.tabScroll.MaxX)
+	}
+	// Verify '+' add button and right-side panel toggle stay inside the 460pt viewport.
+	tx := a.msg()
+	addInfo, ok := tt.AccessByRole(ui.RoleButton, tx.RpAddSurfaceTooltip())
+	if !ok || addInfo.Bounds.X+addInfo.Bounds.W > 460 {
+		t.Fatalf("expected '+' add button visible inside 460pt viewport, found=%v bounds=%+v", ok, addInfo.Bounds)
+	}
+	if scrollRect.W <= 0 || scrollRect.H <= 0 {
+		t.Fatalf("expected valid tab scroll container bounds, got %+v", scrollRect)
+	}
+	cx := scrollRect.X + scrollRect.W/2
+	cy := scrollRect.Y + scrollRect.H/2
+
+	// 1. Vertical mouse wheel (dy < 0) over the tab strip scrolls left horizontally.
+	beforeWheel := rp.tabScroll.X
+	tt.Wheel(cx, cy, 0, -120)
+	tt.Frame()
+	if rp.tabScroll.X >= beforeWheel-1 {
+		t.Fatalf("expected vertical wheel up (dy=-120) to scroll tab bar left from %v, got %v", beforeWheel, rp.tabScroll.X)
+	}
+	afterWheelLeft := rp.tabScroll.X
+
+	// 2. Vertical mouse wheel (dy > 0) scrolls right horizontally.
+	tt.Wheel(cx, cy, 0, 80)
+	tt.Frame()
+	if rp.tabScroll.X <= afterWheelLeft+1 {
+		t.Fatalf("expected vertical wheel down (dy=+80) to scroll tab bar right from %v, got %v", afterWheelLeft, rp.tabScroll.X)
+	}
+
+	// 3. Horizontal trackpad swipe (dx < 0) scrolls left natively.
+	beforeTrackpad := rp.tabScroll.X
+	for range 5 {
+		tt.Scroll(cx, cy, -18, 0)
+		tt.Frame()
+	}
+	if rp.tabScroll.X >= beforeTrackpad-1 {
+		t.Fatalf("expected horizontal swipe (dx<0) to scroll tab bar left from %v, got %v", beforeTrackpad, rp.tabScroll.X)
+	}
+
+	// 4. Reusing an earlier off-screen singleton tab (Device) auto-reveals it into view.
+	rp.tabScroll.X = rp.tabScroll.MaxX
+	tt.Frame()
+	a.openRightPanelSurface(chatBlk.ID, rpKindDevice, "")
+	tt.Frame()
+	tt.Frame()
+	if rp.tabScroll.X >= rp.tabScroll.MaxX-1 {
+		t.Fatalf("expected reusing off-screen Device tab to scroll left into view, X=%v MaxX=%v", rp.tabScroll.X, rp.tabScroll.MaxX)
+	}
+
+	saveRemoteHostSnapshot(t, tt, "09-right-panel-tabbar-hscroll-zh")
+}
+
+func TestAgentChatHeaderForceRefresh(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("ZDOTDIR", t.TempDir())
+
+	var (
+		mu        sync.Mutex
+		readCalls int
+		replyText = "INITIAL_REPLY_V1"
+		addTurn2  bool
+	)
+	mockCwd := t.TempDir()
+
+	h := newAgentTestHarness(t, func(_ *testMockTransport, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "thread/start":
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy":    "on-request",
+				"approvalsReviewer": "user",
+				"cwd":               mockCwd,
+				"model":             "gpt-5.4",
+				"modelProvider":     "openai",
+				"sandbox":           map[string]any{"type": "workspaceWrite"},
+				"thread": map[string]any{
+					"id":            "thr-hdr-refresh-1",
+					"projectId":     nil,
+					"sessionId":     "ws-hdr-refresh",
+					"cliVersion":    "0.169.0",
+					"createdAt":     1700000000,
+					"cwd":           mockCwd,
+					"modelProvider": "openai",
+					"preview":       "Hello",
+					"source":        "exec",
+					"status":        map[string]any{"type": "idle"},
+					"turns":         []any{},
+					"updatedAt":     1700000000,
+					"ephemeral":     false,
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			b, _ := json.Marshal(map[string]any{
+				"turn": map[string]any{"id": "turn-1", "status": "completed", "items": []any{}},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/read":
+			mu.Lock()
+			readCalls++
+			curReply := replyText
+			withTurn2 := addTurn2
+			mu.Unlock()
+			turns := []any{
+				map[string]any{
+					"id":     "turn-1",
+					"status": "completed",
+					"items": []any{
+						map[string]any{"type": "userMessage", "id": "u-1", "content": []any{map[string]any{"type": "text", "text": "Hello force refresh"}}},
+						map[string]any{"type": "agentMessage", "id": "a-1", "text": curReply},
+					},
+				},
+			}
+			if withTurn2 {
+				turns = append(turns, map[string]any{
+					"id":     "turn-2",
+					"status": "completed",
+					"items": []any{
+						map[string]any{"type": "userMessage", "id": "u-2", "content": []any{map[string]any{"type": "text", "text": "Latest prompt"}}},
+						map[string]any{"type": "agentMessage", "id": "a-2", "text": "LATEST_SERVER_MESSAGE_V2"},
+					},
+				})
+			}
+			b, _ := json.Marshal(map[string]any{
+				"thread": map[string]any{
+					"id":            "thr-hdr-refresh-1",
+					"projectId":     nil,
+					"sessionId":     "ws-hdr-refresh",
+					"cliVersion":    "0.169.0",
+					"createdAt":     1700000000,
+					"cwd":           mockCwd,
+					"modelProvider": "openai",
+					"preview":       "Hello force refresh",
+					"source":        "exec",
+					"status":        map[string]any{"type": "idle"},
+					"turns":         turns,
+					"updatedAt":     1700000001,
+					"ephemeral":     false,
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		default:
+			return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+		}
+	})
+
+	proj, _, err := h.svc.AddProject("RefreshRepo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Force Refresh Test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.svc.StartTurn(context.Background(), sess.ID, "Hello force refresh", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	snap = h.svc.Index()
+
+	a := newApp()
+	defer a.shutdownTerminals()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 1
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+	a.applyAgentIndex(snap)
+	a.agent.selectedProjectID = proj.ID
+
+	tt := newTester(t, a)
+	tt.SetSize(1280, 820)
+	tt.SetDark(false)
+	a.bindActivePaneToSession(sess.ID)
+	tt.Frame()
+
+	tx := a.msg()
+	wl := a.ensureLayout()
+	win := wl.activeWindow()
+	chatBlk := a.primaryChatBlockInWindow(win)
+	if chatBlk == nil {
+		t.Fatal("expected primary chat block")
+	}
+
+	// 1. Force refresh button is rendered next to Toggle thread details in the header.
+	refreshBtn, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceForceRefreshTooltip())
+	if !ok {
+		t.Fatalf("expected Force refresh header button %q", tx.WorkspaceForceRefreshTooltip())
+	}
+	menuBtn, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceMenuTooltip())
+	if !ok {
+		t.Fatalf("expected Toggle thread details header button %q", tx.WorkspaceMenuTooltip())
+	}
+	if refreshBtn.Bounds.X >= menuBtn.Bounds.X {
+		t.Fatalf("expected force refresh button left of thread details button, got refreshX=%v menuX=%v", refreshBtn.Bounds.X, menuBtn.Bounds.X)
+	}
+
+	// Verify initial hydrated content is visible.
+	if !tt.HasText("INITIAL_REPLY_V1") {
+		t.Fatalf("expected initial reply visible, texts=%v", tt.Texts())
+	}
+
+	// 2. Simulate stale/diverged local text (longer than server text) + cached pane turn heights.
+	sv := a.agent.ensureSessionView(sess.ID)
+	pv := a.agent.ensurePaneView(chatBlk.ID)
+	for _, it := range sv.items {
+		if it.Kind == "assistant" {
+			it.Text = "STALE_LOCAL_LONGER_TEXT_THAT_MUST_BE_REPLACED_BY_FORCE_REFRESH"
+		}
+	}
+	sv.contentSeq++
+	if pv.turnHeights == nil {
+		pv.turnHeights = make(map[string]float32)
+	}
+	pv.turnHeights["stale-key"] = 123
+	tt.Frame()
+	if !tt.HasText("STALE_LOCAL_LONGER_TEXT_THAT_MUST_BE_REPLACED_BY_FORCE_REFRESH") {
+		t.Fatal("expected stale text to be rendered before clicking force refresh")
+	}
+
+	// Update server response to shorter v1 replacement + new turn 2.
+	mu.Lock()
+	replyText = "FRESH_SHORT"
+	addTurn2 = true
+	readsBefore := readCalls
+	mu.Unlock()
+
+	epochBefore := sv.renderEpoch
+	click(t, tt, tx.WorkspaceForceRefreshTooltip())
+	tt.Frame()
+
+	mu.Lock()
+	readsAfter := readCalls
+	mu.Unlock()
+	if readsAfter <= readsBefore {
+		t.Fatalf("expected clicking force refresh to invoke backend thread/read, before=%d after=%d", readsBefore, readsAfter)
+	}
+	if sv.renderEpoch != epochBefore+1 {
+		t.Fatalf("expected renderEpoch to advance on force refresh, before=%d after=%d", epochBefore, sv.renderEpoch)
+	}
+	if _, stillCached := pv.turnHeights["stale-key"]; stillCached {
+		t.Fatal("expected force refresh to clear stale cached turnHeights")
+	}
+	if tt.HasText("STALE_LOCAL_LONGER_TEXT_THAT_MUST_BE_REPLACED_BY_FORCE_REFRESH") {
+		t.Fatal("expected stale text to be completely replaced after force refresh")
+	}
+	if !tt.HasText("FRESH_SHORT") || !tt.HasText("LATEST_SERVER_MESSAGE_V2") {
+		t.Fatalf("expected latest messages rendered after force refresh, texts=%v", tt.Texts())
+	}
+
+	// Save snapshot with bottom terminal open (matching user screenshot layout) in Light + EN and Dark + zh-Hans.
+	a.toggleWorkspaceTerminalSplit(chatBlk.ID)
+	tt.Frame()
+	saveWorkspaceSnapshot(t, tt, "header-force-refresh-light-en")
+
+	// 3. Force refresh button remains on Chat header even when Right Panel is open.
+	a.toggleWorkspaceRightPanel(chatBlk.ID)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.WorkspaceForceRefreshTooltip()); !ok {
+		t.Fatal("expected Force refresh button to stay on Chat header when Right Panel is open")
+	}
+	a.toggleWorkspaceRightPanel(chatBlk.ID)
+	a.prefs.Interface.Scheme = 2
+	tt.SetDark(true)
+	a.setLanguage("zh-Hans")
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().WorkspaceForceRefreshTooltip()); !ok {
+		t.Fatalf("expected localized zh-Hans force refresh button %q", a.msg().WorkspaceForceRefreshTooltip())
+	}
+	saveWorkspaceSnapshot(t, tt, "header-force-refresh-dark-zh")
 }

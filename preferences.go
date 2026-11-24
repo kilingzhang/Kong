@@ -7,11 +7,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/locales"
 )
 
@@ -31,6 +33,24 @@ type Preferences struct {
 	Developer     developerPreferences     `json:"developer"`
 	Usage         usagePreferences         `json:"usage,omitempty"`
 	RemoteDesktop remoteDesktopPreferences `json:"remoteDesktop,omitempty"`
+	Archive       archivePreferences       `json:"archive,omitempty"`
+}
+
+type archivePreferences struct {
+	AutoArchiveSettledAfter string `json:"autoArchiveSettledAfter,omitempty"`
+}
+
+func defaultArchivePreferences() archivePreferences {
+	return archivePreferences{
+		AutoArchiveSettledAfter: agentsvc.DefaultAutoArchiveSettledAfter,
+	}
+}
+
+func (p *archivePreferences) normalize() {
+	if p == nil {
+		return
+	}
+	p.AutoArchiveSettledAfter = agentsvc.NormalizeAutoArchiveSettledAfter(p.AutoArchiveSettledAfter)
 }
 
 type RDQuickInput struct {
@@ -156,10 +176,22 @@ const (
 	relaySourceCustom = "custom"
 )
 
-// networkPreferences records only this device's relay choice and address.
+// networkPreferences records this device's outgoing relay, personal Iroh relay
+// nodes, and mobile keep-alive choices.
 type networkPreferences struct {
-	RelaySource string `json:"relaySource,omitempty"`
-	RelayURL    string `json:"relayURL,omitempty"`
+	RelaySource              string                  `json:"relaySource,omitempty"`
+	RelayURL                 string                  `json:"relayURL,omitempty"`
+	IrohRelays               []kongd.CustomIrohRelay `json:"irohRelays,omitempty"`
+	IrohRelaysUpdatedAtUnix  int64                   `json:"irohRelaysUpdatedAtUnix,omitempty"`
+	IrohDisableDefaultRelays bool                    `json:"irohDisableDefaultRelays,omitempty"`
+	BackgroundKeepAlive      bool                    `json:"backgroundKeepAlive"`
+}
+
+func defaultNetworkPreferences() networkPreferences {
+	return networkPreferences{
+		RelaySource:         relaySourceOff,
+		BackgroundKeepAlive: true,
+	}
 }
 
 func (p *networkPreferences) normalize() {
@@ -174,6 +206,14 @@ func (p *networkPreferences) normalize() {
 		p.RelaySource = relaySourceCustom
 	default:
 		p.RelaySource = relaySourceOff
+	}
+	if len(p.IrohRelays) > 0 {
+		if norm, _, err := kongd.NormalizeCustomIrohRelays(p.IrohRelays, ""); err == nil {
+			p.IrohRelays = norm
+		}
+	}
+	if p.IrohRelaysUpdatedAtUnix < 0 {
+		p.IrohRelaysUpdatedAtUnix = 0
 	}
 }
 
@@ -252,13 +292,14 @@ func (p *usagePreferences) normalize() {
 }
 
 type developerPreferences struct {
-	Enabled           bool   `json:"enabled"`
-	PromptSuggestions bool   `json:"promptSuggestions,omitempty"`
-	MinimalStream     bool   `json:"minimalStream,omitempty"`
-	LayoutGuides      bool   `json:"layoutGuides,omitempty"`
-	MetalHUD          bool   `json:"metalHUD,omitempty"`
-	MetalHUDLayout    string `json:"metalHUDLayout,omitempty"`
-	MetalHUDScale     int    `json:"metalHUDScale,omitempty"`
+	Enabled              bool   `json:"enabled"`
+	PromptSuggestions    bool   `json:"promptSuggestions,omitempty"`
+	MinimalStream        bool   `json:"minimalStream,omitempty"`
+	LayoutGuides         bool   `json:"layoutGuides,omitempty"`
+	MetalHUD             bool   `json:"metalHUD,omitempty"`
+	MetalHUDLayout       string `json:"metalHUDLayout,omitempty"`
+	MetalHUDScale        int    `json:"metalHUDScale,omitempty"`
+	LastReportedCrashKey string `json:"lastReportedCrashKey,omitempty"`
 }
 
 func (p *developerPreferences) normalize() {
@@ -269,34 +310,97 @@ func (p *developerPreferences) normalize() {
 	p.MetalHUDScale = normalizeMetalHUDScale(p.MetalHUDScale)
 }
 
-// composerProjectSelection holds the engine, model, and reasoning effort last
-// used by a project's composer.
+// composerProjectSelection holds the engine, model, reasoning effort, and
+// Claude-specific composer options last used by a project's composer.
 type composerProjectSelection struct {
-	Engine string `json:"engine,omitempty"`
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
+	Engine             string `json:"engine,omitempty"`
+	Model              string `json:"model,omitempty"`
+	Effort             string `json:"effort,omitempty"`
+	ContextWindow      string `json:"contextWindow,omitempty"`
+	AlwaysThinking     *bool  `json:"alwaysThinking,omitempty"`
+	Ultracode          bool   `json:"ultracode,omitempty"`
+	ProviderInstanceID string `json:"providerInstanceID,omitempty"`
+}
+
+func cloneBoolPtr(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	return &cp
+}
+
+func boolPtrEqual(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func (s composerProjectSelection) clone() composerProjectSelection {
+	s.AlwaysThinking = cloneBoolPtr(s.AlwaysThinking)
+	return s
+}
+
+func (s composerProjectSelection) normalized() composerProjectSelection {
+	out := s.clone()
+	out.Engine = strings.TrimSpace(out.Engine)
+	if out.Engine != "" {
+		out.Engine = agentsvc.NormalizeEngine(out.Engine)
+		if out.Engine == agentsvc.EngineCodex {
+			out.Engine = ""
+		}
+	}
+	out.Model = strings.TrimSpace(out.Model)
+	out.Effort = strings.TrimSpace(out.Effort)
+	out.ContextWindow = strings.TrimSpace(out.ContextWindow)
+	out.ProviderInstanceID = strings.TrimSpace(out.ProviderInstanceID)
+	if out.Engine != agentsvc.EngineClaude {
+		out.ContextWindow = ""
+		out.AlwaysThinking = nil
+		out.Ultracode = false
+		out.ProviderInstanceID = ""
+	}
+	return out
+}
+
+func (s composerProjectSelection) isZero() bool {
+	return s.Engine == "" &&
+		s.Model == "" &&
+		s.Effort == "" &&
+		s.ContextWindow == "" &&
+		s.AlwaysThinking == nil &&
+		!s.Ultracode &&
+		s.ProviderInstanceID == ""
+}
+
+func (s composerProjectSelection) equal(other composerProjectSelection) bool {
+	return s.Engine == other.Engine &&
+		s.Model == other.Model &&
+		s.Effort == other.Effort &&
+		s.ContextWindow == other.ContextWindow &&
+		boolPtrEqual(s.AlwaysThinking, other.AlwaysThinking) &&
+		s.Ultracode == other.Ultracode &&
+		s.ProviderInstanceID == other.ProviderInstanceID
 }
 
 type composerPreferences struct {
-	Projects map[string]composerProjectSelection `json:"projects,omitempty"`
+	LastProjectID string                              `json:"lastProjectID,omitempty"`
+	Projects      map[string]composerProjectSelection `json:"projects,omitempty"`
 }
 
 func (p *composerPreferences) normalize() {
-	if p == nil || len(p.Projects) == 0 {
+	if p == nil {
+		return
+	}
+	p.LastProjectID = strings.TrimSpace(p.LastProjectID)
+	if len(p.Projects) == 0 {
 		return
 	}
 	for id, sel := range p.Projects {
 		cleanID := strings.TrimSpace(id)
-		sel.Engine = strings.TrimSpace(sel.Engine)
-		if sel.Engine != "" {
-			sel.Engine = agentsvc.NormalizeEngine(sel.Engine)
-			if sel.Engine == agentsvc.EngineCodex {
-				sel.Engine = ""
-			}
-		}
-		sel.Model = strings.TrimSpace(sel.Model)
-		sel.Effort = strings.TrimSpace(sel.Effort)
-		if cleanID == "" || sel == (composerProjectSelection{}) {
+		sel = sel.normalized()
+		if cleanID == "" || sel.isZero() {
 			delete(p.Projects, id)
 			continue
 		}
@@ -313,30 +417,30 @@ func (a *app) composerSelectionForProject(projectID string) (composerProjectSele
 		return composerProjectSelection{}, false
 	}
 	sel, ok := a.prefs.Composer.Projects[pid]
-	return sel, ok
+	if !ok {
+		return composerProjectSelection{}, false
+	}
+	return sel.clone(), true
 }
 
 func (a *app) setComposerSelectionForProject(projectID, engine, model, effort string) {
+	a.setComposerSelectionForProjectFull(projectID, composerProjectSelection{
+		Engine: engine,
+		Model:  model,
+		Effort: effort,
+	})
+}
+
+func (a *app) setComposerSelectionForProjectFull(projectID string, sel composerProjectSelection) {
 	pid := strings.TrimSpace(projectID)
 	if pid == "" {
 		return
 	}
-	cleanEngine := strings.TrimSpace(engine)
-	if cleanEngine != "" {
-		cleanEngine = agentsvc.NormalizeEngine(cleanEngine)
-		if cleanEngine == agentsvc.EngineCodex {
-			cleanEngine = ""
-		}
-	}
-	sel := composerProjectSelection{
-		Engine: cleanEngine,
-		Model:  strings.TrimSpace(model),
-		Effort: strings.TrimSpace(effort),
-	}
-	if prev, ok := a.prefs.Composer.Projects[pid]; ok && prev == sel {
+	sel = sel.normalized()
+	if prev, ok := a.prefs.Composer.Projects[pid]; ok && prev.equal(sel) {
 		return
 	}
-	if sel == (composerProjectSelection{}) {
+	if sel.isZero() {
 		delete(a.prefs.Composer.Projects, pid)
 	} else {
 		if a.prefs.Composer.Projects == nil {
@@ -344,6 +448,37 @@ func (a *app) setComposerSelectionForProject(projectID, engine, model, effort st
 		}
 		a.prefs.Composer.Projects[pid] = sel
 	}
+	if a.persistSettings {
+		if err := writePreferences(preferencesPath(), a.prefs); err != nil {
+			a.setSettingsError(errSavePreferences, err)
+		} else {
+			a.clearSettingsError(errSavePreferences)
+		}
+	}
+}
+
+func (a *app) rememberedNewSessionProjectID() string {
+	if a == nil {
+		return ""
+	}
+	return strings.TrimSpace(a.prefs.Composer.LastProjectID)
+}
+
+func (a *app) setRememberedNewSessionProjectID(projectID string) {
+	if a == nil {
+		return
+	}
+	pid := strings.TrimSpace(projectID)
+	if pid == "" || pid == virtualCreationProjectID {
+		return
+	}
+	if proj, ok := a.agentFindProject(pid); ok && proj.IsCreation() {
+		return
+	}
+	if strings.TrimSpace(a.prefs.Composer.LastProjectID) == pid {
+		return
+	}
+	a.prefs.Composer.LastProjectID = pid
 	if a.persistSettings {
 		if err := writePreferences(preferencesPath(), a.prefs); err != nil {
 			a.setSettingsError(errSavePreferences, err)
@@ -394,6 +529,10 @@ func (p *terminalPreferences) normalize() {
 		p.ShellMode = "zsh"
 	case "bash":
 		p.ShellMode = "bash"
+	case "powershell":
+		p.ShellMode = "powershell"
+	case "cmd":
+		p.ShellMode = "cmd"
 	case "custom":
 		p.ShellMode = "custom"
 	default:
@@ -500,6 +639,7 @@ type interfacePreferences struct {
 	Material                      int               `json:"material"`
 	Density                       int               `json:"density"`
 	Motion                        int               `json:"motion"`
+	StreamHaptics                 bool              `json:"streamHaptics"`
 	Tint                          bool              `json:"tint"`
 	GlassPanes                    bool              `json:"glassPanes"`
 	Layout                        int               `json:"layout"`
@@ -540,6 +680,8 @@ type interfacePreferences struct {
 	AutoContinueRestartedSessions bool              `json:"autoContinueRestartedSessions,omitempty"`
 	DefaultOpenInApp              string            `json:"defaultOpenInApp,omitempty"`
 	DefaultGitAction              string            `json:"defaultGitAction,omitempty"`
+	FollowUpBehavior              string            `json:"followUpBehavior,omitempty"`
+	VoicePreferBuiltInMic         bool              `json:"voicePreferBuiltInMic,omitempty"`
 	ThreadDetailsOpen             bool              `json:"threadDetailsOpen,omitempty"`
 	ThreadDetailsItems            map[string]bool   `json:"threadDetailsItems,omitempty"`
 	PreferredScriptByProject      map[string]string `json:"preferredScriptByProject,omitempty"`
@@ -629,14 +771,22 @@ func (a *app) toggleFavoriteModel(slug string) {
 
 func defaultInterfacePreferences() interfacePreferences {
 	// The default sidebar follows the measured the reference app width; a saved width still wins.
-	return interfacePreferences{Scheme: 0, Material: 1, Tint: true, GlassPanes: true, Layout: 1, ToolbarBehavior: "Always show", HeaderBehavior: "Always show", FontSize: 14, LineHeight: defaultProseLineHeight, UIScale: 100, ContentMaxWidth: 840, SidebarText: 13, SidebarWidth: uiMetrics(false).SidebarWidth, PreserveWidth: true, Gesture: "Swipe", Trackpad: true, IconLocation: "Dock and menu bar", ShowOnLaunch: true, TabIcons: 3, TabColor: "Never", ShellTheme: "Use theme", PaddingX: 10, PaddingY: 6, FillProgram: "Automatic", IncludeHeader: true, FadeInactive: "Surface & Content", AutoBalance: true, ScreensaverIdle: "Off", ScreensaverShowHUD: true}
+	// Mobile/iPad defaults to Liquid Glass (Material=0) via MyGo plugins/glass,
+	// while desktop keeps Classic (Material=1) as the default.
+	defaultMaterial := 1
+	if !platformDesktop {
+		defaultMaterial = 0
+	}
+	return interfacePreferences{Scheme: 0, Material: defaultMaterial, StreamHaptics: true, Tint: true, GlassPanes: true, Layout: 1, ToolbarBehavior: "Always show", HeaderBehavior: "Always show", FontSize: 14, LineHeight: defaultProseLineHeight, UIScale: 100, ContentMaxWidth: 840, SidebarText: 13, SidebarWidth: uiMetrics(false).SidebarWidth, PreserveWidth: true, Gesture: "Swipe", Trackpad: true, IconLocation: "Dock and menu bar", ShowOnLaunch: true, TabIcons: 3, TabColor: "Never", ShellTheme: "Use theme", PaddingX: 10, PaddingY: 6, FillProgram: "Automatic", IncludeHeader: true, FadeInactive: "Surface & Content", AutoBalance: true, ScreensaverIdle: "Off", ScreensaverShowHUD: true, FollowUpBehavior: followUpBehaviorQueue}
 }
 func defaultPreferences() Preferences {
-	clientLabel := "Kong.app"
-	if !platformDesktop {
+	clientLabel := "Kong"
+	if runtime.GOOS == "darwin" {
+		clientLabel = "Kong.app"
+	} else if !platformDesktop {
 		clientLabel = "Kong Mobile"
 	}
-	return Preferences{Version: 1, Server: serverClientPreferences{ClientLabel: clientLabel}, Interface: defaultInterfacePreferences(), Themes: defaultThemePreferences(), Shortcuts: defaultShortcutPreferences(), Notifications: defaultNotificationPreferences(), Integrations: defaultIntegrationPreferences(), Updates: defaultUpdatePreferences(), Terminal: defaultTerminalPreferences(), Developer: developerPreferences{Enabled: true, MetalHUDLayout: metalHUDLayoutStandard}, Usage: defaultUsagePreferences()}
+	return Preferences{Version: 1, Server: serverClientPreferences{ClientLabel: clientLabel}, Network: defaultNetworkPreferences(), Interface: defaultInterfacePreferences(), Themes: defaultThemePreferences(), Shortcuts: defaultShortcutPreferences(), Notifications: defaultNotificationPreferences(), Integrations: defaultIntegrationPreferences(), Updates: defaultUpdatePreferences(), Terminal: defaultTerminalPreferences(), Developer: developerPreferences{Enabled: true, MetalHUDLayout: metalHUDLayoutStandard}, Usage: defaultUsagePreferences(), Archive: defaultArchivePreferences()}
 }
 func preferencesPath() string {
 	if path := os.Getenv("KONG_PREFERENCES_PATH"); path != "" {
@@ -681,6 +831,7 @@ func readPreferences(path string) (Preferences, error) {
 	p.Composer.normalize()
 	p.Usage.normalize()
 	p.Developer.normalize()
+	p.Archive.normalize()
 	return p, nil
 }
 func (p *interfacePreferences) normalize() {
@@ -737,6 +888,32 @@ func (p *interfacePreferences) normalize() {
 	p.ScreensaverIdle = normalizeScreensaverIdle(p.ScreensaverIdle)
 	p.DefaultOpenInApp = normalizeDefaultOpenInApp(p.DefaultOpenInApp)
 	p.DefaultGitAction = normalizeDefaultGitAction(p.DefaultGitAction)
+	p.FollowUpBehavior = normalizeFollowUpBehavior(p.FollowUpBehavior)
+}
+
+const (
+	followUpBehaviorQueue = "queue"
+	followUpBehaviorSteer = "steer"
+)
+
+func normalizeFollowUpBehavior(v string) string {
+	switch strings.TrimSpace(strings.ToLower(v)) {
+	case followUpBehaviorSteer:
+		return followUpBehaviorSteer
+	default:
+		return followUpBehaviorQueue
+	}
+}
+
+func (a *app) followUpBehavior() string {
+	if a == nil {
+		return followUpBehaviorQueue
+	}
+	return normalizeFollowUpBehavior(a.prefs.Interface.FollowUpBehavior)
+}
+
+func (a *app) defaultFollowUpSteer() bool {
+	return a.followUpBehavior() == followUpBehaviorSteer
 }
 
 func normalizeDefaultOpenInApp(v string) string {
@@ -994,22 +1171,29 @@ func applyNativeAppearance(scheme int, current mygo.ThemeSource, apply func(mygo
 }
 
 func (a *app) preferencesChanged() {
-	if a.runtimeReady && mygo.App.IsReady() {
-		a.syncNativeAppearance()
-	}
 	a.prefs.Interface.Material = a.material
 	a.prefs.Interface.Density = a.density
 	a.paneStyle = 1 - a.density
 	a.prefs.Interface.Motion = a.motion
 	a.prefs.Interface.SidebarWidth = a.sidebarWidth
-	a.prefs.Interface.normalize()
-	a.prefs.Network.normalize()
-	a.prefs.Integrations.normalize()
-	a.prefs.Terminal.normalize()
-	a.prefs.Composer.normalize()
-	a.prefs.Usage.normalize()
-	a.prefs.Developer.normalize()
-	a.prefs.RemoteDesktop.normalize()
+	normalizeAllPreferences(&a.prefs)
+
+	if sid := a.settings.editingRemotePrefsID; sid != "" {
+		if r := a.remoteDeviceSettings(sid); r != nil {
+			r.prefs = a.prefs
+			r.prefsLoaded = true
+		}
+		a.pushRemoteDevicePrefsAsync(sid, a.prefs, false)
+		if a.settingsWin != nil {
+			a.settingsWin.Invalidate()
+		}
+		return
+	}
+
+	a.invalidateThemeCache()
+	if a.runtimeReady && mygo.App.IsReady() {
+		a.syncNativeAppearance()
+	}
 	if a.runtimeReady && platformDesktop {
 		wantTray := a.prefs.Interface.IconLocation != "Dock only"
 		if a.appIcon == nil || a.appIcon.palette != a.activeAppIconPalette() || wantTray != (a.tray != nil) {
@@ -1019,6 +1203,7 @@ func (a *app) preferencesChanged() {
 		a.refreshThemedAppIcon()
 	}
 	a.applyTerminalSettingsLive()
+	a.syncMobileKeepAlive()
 	a.syncDiagnosticsCollection()
 	a.syncMetalHUDWindows()
 	if a.persistSettings {
@@ -1027,6 +1212,9 @@ func (a *app) preferencesChanged() {
 		} else {
 			a.clearSettingsError(errSavePreferences)
 		}
+	}
+	if !a.settings.applyingRemotePrefsPush {
+		a.mirrorLocalPrefsToServerAsync()
 	}
 	a.refreshMain()
 	if a.settingsWin != nil {

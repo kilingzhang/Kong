@@ -660,6 +660,8 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	}
 
 	// 6. Submitting first message creates real session with derived title and preserves ⌘[ Back history.
+	prevMotion := a.motion
+	a.motion = int(motionOff)
 	pv := a.agent.ensurePaneView(blk.ID)
 	pv.draft = "Build lazy draft session flow"
 	tt.Frame()
@@ -668,7 +670,15 @@ func TestSidebarHeaderNewSessionAndPickerPopover(t *testing.T) {
 	} else {
 		tt.ClickAt(sendBtn.Bounds.X+sendBtn.Bounds.W/2, sendBtn.Bounds.Y+sendBtn.Bounds.H/2)
 	}
-	tt.Frame()
+	createDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(createDeadline) {
+		tt.Frame()
+		if len(a.agent.index.Sessions) == beforeCount+1 && blk.SessionID != "" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	a.motion = prevMotion
 	if len(a.agent.index.Sessions) != beforeCount+1 {
 		t.Fatalf("expected session created on first message send, got %d->%d", beforeCount, len(a.agent.index.Sessions))
 	}

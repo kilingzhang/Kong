@@ -16,8 +16,20 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 	"kong/internal/testpreview"
 )
+
+func clickFileLink(t *testing.T, tt *testpreview.Tester, label string) {
+	t.Helper()
+	if err := tt.Click(label); err == nil {
+		return
+	}
+	// Markdown links with inline LinkIcon prepend U+FFFC (object replacement) + U+2060 (word joiner).
+	if err := tt.Click("\uFFFC\u2060" + label); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func setupFilePreviewFixtures(t *testing.T, repoDir string) (serviceGoPath, readmePath, imagePath, binPath string) {
 	t.Helper()
@@ -308,7 +320,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 	tt.Frame()
 
 	// 1. Click service.go:1090 -> opens right split preview and centers line 1090.
-	click(t, tt, "service.go:1090")
+	clickFileLink(t, tt, "service.go:1090")
 
 	wl := a.ensureLayout()
 	win := wl.activeWindow()
@@ -345,7 +357,7 @@ func TestAgentFileLinkOpensRightSplitJumpsToLineAndReusesPane(t *testing.T) {
 	}
 
 	// 2. Click service.go:349 -> reuses existing right preview pane and jumps to line 349.
-	click(t, tt, "service.go:349")
+	clickFileLink(t, tt, "service.go:349")
 	leafIDs = nil
 	collectLeafBlockIDs(win.Layers[0].Layout, &leafIDs)
 	if len(leafIDs) != 2 {
@@ -880,7 +892,7 @@ func TestFilePreviewHeadlessSnapshots(t *testing.T) {
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: s1.ID, TurnID: "t-snap", Status: "completed"})
 	tt.Frame()
 
-	click(t, tt, "service.go:1090")
+	clickFileLink(t, tt, "service.go:1090")
 	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
 	fp := a.filePreviews[rightBlk.ID]
 	assertLineVisibleAndHighlighted(t, tt, fp, 1090)
@@ -909,11 +921,130 @@ func TestFilePreviewHeadlessSnapshots(t *testing.T) {
 	saveSnapshot("file-preview-split-light-classic-en", tt)
 
 	// 4. Markdown rendered mode preview
-	click(t, tt, "README.md")
+	clickFileLink(t, tt, "README.md")
 	tt.Frame()
 	a.material = 0
 	tt.Frame()
 	saveSnapshot("file-preview-markdown-rendered-light", tt)
 
 	_ = proj
+}
+
+func TestRemoteAgentInlineCodeFileLinkOpensRightSplit(t *testing.T) {
+	host := startPreviewTestHost(t)
+
+	remoteRoot := filepath.Join(t.TempDir(), "utility-x-cli")
+	docRel := "docs/guides/how-to-custom-service/rust-um-rust-demo3.md"
+	docAbs := filepath.Join(remoteRoot, filepath.FromSlash(docRel))
+	if err := os.MkdirAll(filepath.Dir(docAbs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(docAbs, []byte("# um-rust-demo3\n\nRemote guide line 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	a := newApp()
+	a.motion = int(motionOff)
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Scheme = 1
+	a.server.connected = true
+	a.server.status = kongd.ServerStatus{Running: true, HostID: "local-host"}
+
+	hostARec := kongd.HostRecord{ID: "host-a", Label: "offline-box"}
+	hostBRec := kongd.HostRecord{ID: "gpu-box", Label: "lab-pc-01", Endpoints: []string{"unix://" + host.socket}}
+	remoteStatus := host.status
+	remoteStatus.HostID = "remote-gpu-host"
+
+	projA := agentsvc.Project{ID: "proj-a", Name: "utility-x-cli", RootPath: remoteRoot}
+	sessA := agentsvc.Session{ID: "sess-a", ProjectID: "proj-a", Title: "Offline session"}
+	projB := agentsvc.Project{ID: "proj-b", Name: "utility-x-cli", RootPath: remoteRoot}
+	sessB := agentsvc.Session{ID: "sess-b", ProjectID: "proj-b", Title: "Remote session"}
+
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{hostARec, hostBRec}
+	a.hub.conns["host-a"] = &serverConnState{
+		record:    hostARec,
+		connected: false,
+		status:    kongd.ServerStatus{HostID: "remote-a-host"},
+		agentIndex: qualifyAgentIndex("host-a", agentsvc.IndexSnapshot{
+			Projects: []agentsvc.Project{projA},
+			Sessions: []agentsvc.Session{sessA},
+		}),
+	}
+	a.hub.conns["gpu-box"] = &serverConnState{
+		record:        hostBRec,
+		client:        host.client,
+		connected:     true,
+		transportKind: "ssh",
+		status:        remoteStatus,
+		agentIndex: qualifyAgentIndex("gpu-box", agentsvc.IndexSnapshot{
+			Projects: []agentsvc.Project{projB},
+			Sessions: []agentsvc.Session{sessB},
+		}),
+	}
+	a.hub.mu.Unlock()
+	a.rebuildMergedAgentIndex()
+
+	if !a.shouldUseRemoteFS("gpu-box") {
+		t.Fatal("expected shouldUseRemoteFS(gpu-box) == true")
+	}
+
+	qSessA := qualifyServerEntityID("host-a", sessA.ID)
+	qSessB := qualifyServerEntityID("gpu-box", sessB.ID)
+
+	tt := newWideTester(t, a)
+
+	// Render host-a first with the identical projectRoot while disconnected,
+	// then switch the same pane to gpu-box and verify codeLinkCache isolates by serverID.
+	a.bindActivePaneToSession(qSessA)
+	svA := a.agent.ensureSessionView(qSessA)
+	svA.hydrated = true
+	svA.items = []*agentRenderItem{
+		{ID: "u-a", TurnID: "t-a", Kind: "user", Completed: true, Status: "completed", Text: "hi"},
+		{ID: "a-a", TurnID: "t-a", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "See `" + docRel + ":1`"},
+	}
+	svA.contentSeq++
+	tt.Frame()
+
+	a.bindActivePaneToSession(qSessB)
+	svB := a.agent.ensureSessionView(qSessB)
+	svB.hydrated = true
+	svB.items = []*agentRenderItem{
+		{ID: "u-b", TurnID: "t-b", Kind: "user", Completed: true, Status: "completed", Text: "出一份文档"},
+		{
+			ID:        "a-b",
+			TurnID:    "t-b",
+			Kind:      "assistant",
+			Phase:     "final_answer",
+			Completed: true,
+			Status:    "completed",
+			Text:      "文档已写好：\n\n`" + docRel + ":1`\n\n模板：`web-service/web-service-rs-example`，版本：`v0.6.0`。\n",
+		},
+	}
+	svB.contentSeq++
+	tt.Frame()
+
+	// Non-existent remote inline code tokens stay plain text (not clickable links).
+	for _, nonFile := range []string{"web-service/web-service-rs-example", "v0.6.0"} {
+		if err := tt.Click(nonFile); err == nil {
+			t.Fatalf("expected non-existent remote code token %q to stay non-clickable", nonFile)
+		}
+	}
+
+	// Clicking the existing remote file inline code reference opens the right split preview at line 1.
+	clickFileLink(t, tt, docRel+":1")
+	rightBlk := findTiledBlockByKind(a.ensureLayout(), a.ensureLayout().activeWindow(), blockKindFilePreview)
+	if rightBlk == nil {
+		t.Fatal("expected right split file preview to open for remote inline code file link")
+	}
+	if rightBlk.FilePath != docAbs {
+		t.Fatalf("rightBlk.FilePath = %q, want %q", rightBlk.FilePath, docAbs)
+	}
+	fp := a.filePreviews[rightBlk.ID]
+	if fp == nil || fp.serverID != "gpu-box" || fp.targetLine != 1 {
+		t.Fatalf("unexpected remote preview pane state: %+v", fp)
+	}
+	if !tt.HasText("Remote guide line 2") {
+		t.Fatalf("expected remote markdown preview content to load, texts=%v", tt.Texts())
+	}
 }

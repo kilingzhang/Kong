@@ -8,12 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -1309,22 +1307,6 @@ func creationRespawnEnv(stateDir, targetSlot string) []string {
 	return env
 }
 
-func spawnCreationRespawn(waitPID int, hostBinary string, args, env []string) error {
-	shArgs := make([]string, 0, 4+len(args))
-	shArgs = append(shArgs,
-		"-c",
-		`while kill -0 "$1" 2>/dev/null; do sleep 0.05; done; shift; exec "$@"`,
-		"kong-respawn",
-		strconv.Itoa(waitPID),
-		hostBinary,
-	)
-	shArgs = append(shArgs, args...)
-	cmd := exec.Command("/bin/sh", shArgs...)
-	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd.Start()
-}
-
 type uiContinuityPaneDraft struct {
 	SessionID       string `json:"session_id,omitempty"`
 	Draft           string `json:"draft,omitempty"`
@@ -1353,6 +1335,7 @@ func (a *app) saveCreationUISnapshot(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
+	a.flushComposerDraftsNow()
 	wl := a.ensureLayout()
 	drafts := make(map[string]uiContinuityPaneDraft)
 	for blockID, pv := range a.agent.panes {
@@ -1474,6 +1457,9 @@ func (a *app) restoreCreationUISnapshot(path string) {
 					}
 				}
 			}
+		}
+		if blk := a.ensureLayout().Blocks[blockID]; blk != nil {
+			a.restoreComposerDraftMissingFieldsForPane(blk, pv)
 		}
 	}
 	if snap.SettingsSelected >= 0 && snap.SettingsSelected < len(settingsCategories) {

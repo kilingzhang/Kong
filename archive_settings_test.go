@@ -169,6 +169,110 @@ func TestArchiveSettingsDeleteConfirmationNamesSingleThread(t *testing.T) {
 	}
 }
 
+func TestArchiveSettingsAutoArchiveSettledSelectorAndSweep(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: t.TempDir(),
+		Now:      func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+
+	// Start with 30d so we can settle a thread 5 days ago without archiving it yet.
+	svc.ConfigureArchivePolicy(t.Context(), agentsvc.ArchivePolicyConfig{SettledAfter: agentsvc.AutoArchiveSettled30d})
+	proj, _, err := svc.AddProject("Alpha", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Five days settled", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(-5 * 24 * time.Hour)
+	if _, _, err := svc.SetSessionSettled(sess.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(5 * 24 * time.Hour)
+
+	prefPath := filepath.Join(t.TempDir(), "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefPath)
+
+	a := newApp()
+	a.persistSettings = true
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.setTestAgentService(svc)
+	a.agent.daemonLoaded = true
+
+	if a.prefs.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled30d {
+		t.Fatalf("expected client to pull service policy 30d, got %q", a.prefs.Archive.AutoArchiveSettledAfter)
+	}
+
+	tx := a.msg()
+	settings := testpreview.NewTester(t, a.settingsView, 900, 720)
+	a.settings.navigate(settingsCategoryIndexForTest("archive"))
+	settings.Frame()
+
+	if !settings.HasText(tx.ArchiveAutoSettledLabel()) {
+		t.Fatalf("missing auto-archive settled label (texts=%v)", settings.Texts())
+	}
+	if !settings.HasText(tx.ArchiveNoThreads()) {
+		t.Fatalf("expected empty archive list before tightening threshold (texts=%v)", settings.Texts())
+	}
+
+	// Open the select popup and pick "3 days" -> should persist and immediately archive the 5d-old settled thread.
+	clickAccessLabel(t, settings, ui.RolePopUpButton, tx.ArchiveAutoSettledLabel())
+	click(t, settings, tx.ArchiveAutoSettled3d())
+	settings.Frame()
+
+	if a.prefs.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled3d {
+		t.Fatalf("pref after selecting 3d = %q, want 3d", a.prefs.Archive.AutoArchiveSettledAfter)
+	}
+	if svc.ArchivePolicy().SettledAfter != agentsvc.AutoArchiveSettled3d {
+		t.Fatalf("service policy after selecting 3d = %q, want 3d", svc.ArchivePolicy().SettledAfter)
+	}
+	if _, ok := a.agentFindSession(sess.ID); ok {
+		t.Fatal("expected 5d-old settled session to move out of active sessions after switching to 3d")
+	}
+	settings.Frame()
+	if !settings.HasText("Five days settled") {
+		t.Fatalf("expected auto-archived thread to appear in Archive settings list (texts=%v)", settings.Texts())
+	}
+
+	// Verify preferences.json round-trips default ("3d") and explicit ("off") cleanly.
+	loaded, err := readPreferences(prefPath)
+	if err != nil {
+		t.Fatalf("readPreferences: %v", err)
+	}
+	if loaded.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettled3d {
+		t.Fatalf("persisted preference = %q, want 3d", loaded.Archive.AutoArchiveSettledAfter)
+	}
+
+	clickAccessLabel(t, settings, ui.RolePopUpButton, tx.ArchiveAutoSettledLabel())
+	click(t, settings, tx.ArchiveAutoSettledOff())
+	settings.Frame()
+	loadedOff, err := readPreferences(prefPath)
+	if err != nil {
+		t.Fatalf("readPreferences(off): %v", err)
+	}
+	if loadedOff.Archive.AutoArchiveSettledAfter != agentsvc.AutoArchiveSettledOff {
+		t.Fatalf("persisted off preference = %q, want off", loadedOff.Archive.AutoArchiveSettledAfter)
+	}
+
+	// Verify bilingual Settings search finds Archive for auto-archive keywords.
+	archiveCat := settingsCategories[settingsCategoryIndexForTest("archive")]
+	for _, query := range []string{"auto-archive", "自动归档", "已完结"} {
+		a.settings.query = query
+		if !a.settings.matches(archiveCat, tx) {
+			t.Fatalf("expected settings search %q to match Archive category", query)
+		}
+	}
+	a.settings.query = ""
+}
+
 func TestArchiveSettingsRenderArtifacts(t *testing.T) {
 	dir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR"))
 	if dir == "" {

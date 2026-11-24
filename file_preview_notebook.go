@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
+	"kong/internal/kongd"
 	"kong/internal/workbench"
 	"kong/locales"
 )
@@ -150,7 +151,7 @@ func notebookPreviewString(raw json.RawMessage) string {
 	return ""
 }
 
-func (a *app) renderNotebookPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID, path string, data *notebookPreviewData, state *notebookUIState) {
+func (a *app) renderNotebookPreviewView(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, blockID, serverID, path string, data *notebookPreviewData, state *notebookUIState) {
 	if data == nil || len(data.Cells) == 0 {
 		a.renderFilePreviewEmptyCard(c, p, tx, fileDocIcon, tx.FilePreviewNotebookEmpty(), "", nil)
 		return
@@ -159,9 +160,16 @@ func (a *app) renderNotebookPreviewView(c *ui.Context, t *ui.Theme, p uiPalette,
 		return
 	}
 	// Keep notebook options independent of the pane's standalone Markdown state.
+	remoteFS := a.shouldUseRemoteFS(serverID)
+	var localClient *kongd.Client
+	if normalizeServerID(serverID) == localServerID && a.server.connected {
+		localClient = a.server.client
+	}
 	options := markdown.Options{ShareSelection: false, Theme: &markdown.Theme{
 		Font: a.uiFontFamily(), CodeFont: a.monoFontFamily(), FontSize: a.contentFontSize(), LineHeight: a.proseLineHeight(),
-	}, LoadImage: markdown.FileImages(filepath.Dir(path))}
+	}, LoadImage: a.newMarkdownImageLoader(serverID, localClient, filepath.Dir(path), remoteFS)}
+	nbServices := c.Services()
+	a.configureMarkdownRichTokens(&options, func() ui.Services { return nbServices }, func() locales.Messages { return tx }, t.Dark, p)
 	ui.Column(c.Key("fp-notebook-" + blockID)).Fill().MinHeight(0).MinWidth(0).Children(func() {
 		ui.Scroll(c.Key("fp-notebook-scroll-" + blockID)).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&state.Scroll).Children(func() {
 			ui.Column(c).FillWidth().MinWidth(0).Padding(13).Gap(13).Children(func() {

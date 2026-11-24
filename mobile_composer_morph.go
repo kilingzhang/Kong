@@ -1,0 +1,367 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/locales"
+)
+
+const (
+	mobileComposerMorphDuration = 220 * time.Millisecond
+	mobileFloatingMergeDuration = 240 * time.Millisecond
+	mobileFloatingPillH         = float32(36)
+)
+
+type mobileComposerPressHoldState struct {
+	wasExpanded  bool
+	holding      bool
+	justReleased bool
+}
+
+// mobileComposerCompactResting reports whether the phone docked composer should
+// collapse into a sleek single-line capsule (saving both toolbar & context rows
+// while reading) and morph smoothly into the full expanded bay upon focus,
+// typing, attachments, voice recording/dictation, or pending approval/queue decks.
+func (a *app) mobileComposerCompactResting(
+	c *ui.Context,
+	group ui.Element,
+	blk *UIBlock,
+	pv *agentPaneView,
+	sv *agentSessionView,
+	isDraft bool,
+) bool {
+	if a == nil || c == nil || blk == nil || pv == nil {
+		return false
+	}
+	if isDraft || !a.viewport.DockedComposer || !a.viewport.IsCompactOrShort() {
+		return false
+	}
+	hold := ui.Local(c.Root(), "mobile-composer-press-hold-"+blk.ID, func() mobileComposerPressHoldState {
+		return mobileComposerPressHoldState{}
+	})
+	group.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if hold.wasExpanded {
+				hold.holding = true
+				hold.justReleased = false
+			}
+		case ui.InputPointerUp:
+			if hold.holding {
+				hold.holding = false
+				hold.justReleased = true
+			}
+		}
+	})
+	keepExpanded := func() bool {
+		hold.wasExpanded = true
+		return false
+	}
+	if pv.composerFocused || a.viewport.KeyboardOpen || pv.composerExpanded ||
+		pv.modelPickerOpen || pv.contextPopoverOpen || pv.reviewPopoverOpen || pv.skillCard.open ||
+		*ui.Local(c.Root(), phoneActionSheetOpenKey{key: "attach-picker-sheet-" + blk.ID}, func() bool { return false }) ||
+		phoneSheetActive(c, "attach-picker-sheet-"+blk.ID) ||
+		*ui.Local(c.Root(), "composer-plus-open-"+blk.ID, func() bool { return false }) ||
+		phoneSheetActive(c, "composer-plus-sheet-"+blk.ID) ||
+		phoneSheetActive(c, "composer-skill-sheet-"+blk.ID) ||
+		phoneSheetActive(c, "model-effort-sheet-"+blk.ID) ||
+		phoneSheetActive(c, "context-ring-sheet-"+blk.ID) ||
+		*ui.Local(c.Root(), agentBottomSheetOpenKey{"sandbox-sheet", &pv.sandboxOverride}, func() bool { return false }) ||
+		phoneSheetActive(c, fmt.Sprintf("sandbox-sheet-%p", &pv.sandboxOverride)) ||
+		*ui.Local(c.Root(), agentBottomSheetOpenKey{"bottom-project-sheet", &pv.projectPickerVal}, func() bool { return false }) ||
+		phoneSheetActive(c, fmt.Sprintf("bottom-proj-sheet-%p", &pv.projectPickerVal)) {
+		return keepExpanded()
+	}
+	if strings.TrimSpace(pv.draft) != "" {
+		return keepExpanded()
+	}
+	if len(pv.media) > 0 || len(pv.attachments) > 0 || len(pv.selectedSkills) > 0 || len(pv.mentions) > 0 {
+		return keepExpanded()
+	}
+	if a.agentVoiceIsRecording(blk.ID) {
+		return keepExpanded()
+	}
+	if sv != nil && (len(sv.pendingRequests) > 0 || len(sv.queuedTurns) > 0) {
+		return keepExpanded()
+	}
+	if pv.composerTriggerKind != "" {
+		return keepExpanded()
+	}
+	// Preserve the expanded composer through a pointer press/release cycle inside
+	// the composer group (e.g. tapping Sandbox/Project/Model in the bottom strip
+	// blurs the text input on PointerDown before OnClick fires on PointerUp).
+	if hold.wasExpanded && (hold.holding || hold.justReleased) {
+		if hold.justReleased {
+			hold.justReleased = false
+			c.Invalidate()
+		}
+		return keepExpanded()
+	}
+	hold.wasExpanded = false
+	hold.holding = false
+	hold.justReleased = false
+	return true
+}
+
+// mobileComposerMorphProgress returns 0 in resting single-line capsule mode and
+// 1 in full expanded multi-row mode, animating smoothly over 220ms (or snapping
+// immediately when motion is disabled).
+func (a *app) mobileComposerMorphProgress(c *ui.Context, host ui.Element, compactResting, disableMotion bool) float32 {
+	target := float32(1)
+	if compactResting {
+		target = 0
+	}
+	if disableMotion || c.Instant() {
+		return host.Jump("mobile-composer-morph", target)
+	}
+	return host.AnimateTo("mobile-composer-morph", target, ui.Animation{
+		Duration: mobileComposerMorphDuration,
+		Ease:     pixelEaseOut,
+	})
+}
+
+// applyMobileComposerCardChrome applies the animated capsule radius (26pt full
+// pill at rest -> 16pt expanded card) and Liquid Glass (or crisp solid fallback)
+// surface with soft floating elevation to the phone docked composer card.
+func (a *app) applyMobileComposerCardChrome(
+	c *ui.Context,
+	t *ui.Theme,
+	card ui.Element,
+	surf agentSurfaceSpec,
+	tones agentTones,
+	morph float32,
+) float32 {
+	radius := 16 + 10*(1-morph)
+	card.Radius(radius)
+	// The docked phone composer occupies its own Column row below timelineWrap
+	// over a solid opaque canvas, so nothing scrolls behind it. Using a crisp
+	// opaque raised surface avoids a full-width backdrop-blur pass every frame
+	// during chat scrolling while preserving the pill radius and elevation.
+	bg := surf.PopoverBg
+	bg.A = 255
+	card.Background(bg)
+	if a.mobileLiquidGlassActive(c) {
+		shadowAlpha := float32(0.08)
+		if t.Dark {
+			shadowAlpha = 0.24
+		}
+		card.Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+	}
+	card.Border(0.75, tones.CardBorder)
+	return radius
+}
+
+func (a *app) activeSubagentCountForSession(sessID string) int {
+	if a == nil || sessID == "" {
+		return 0
+	}
+	count := 0
+	for _, s := range a.agent.index.Sessions {
+		if s.ArchivedAt != nil || !s.IsSubagent() {
+			continue
+		}
+		if s.Lineage.ParentSessionID == sessID && (s.Status == "running" || s.HasActiveWork()) {
+			count++
+		}
+	}
+	return count
+}
+
+func (a *app) mobileFloatingBottomInset() float32 {
+	if a.viewport.KeyboardOpen {
+		return 6
+	}
+	return 10
+}
+
+// mobileFloatingBottomClearance returns extra bottom scroll padding needed so
+// the last timeline item stays unobstructed whenever a persistent floating
+// status pill (slow op/error notice or active subagents) is visible while
+// pinned at the bottom.
+func (a *app) mobileFloatingBottomClearance(
+	c *ui.Context,
+	tx locales.Messages,
+	pv *agentPaneView,
+	_ *agentSessionView,
+	sessID string,
+) float32 {
+	if !a.viewport.DockedComposer || pv == nil || sessID == "" {
+		return 0
+	}
+	hasChip := a.agentPendingOverlayLabel(c, tx, pv, sessID) != "" || a.agentActionNoticeActive(c, sessID) != ""
+	hasSubagents := a.activeSubagentCountForSession(sessID) > 0
+	if !hasChip && !hasSubagents {
+		return 0
+	}
+	return mobileFloatingPillH + a.mobileFloatingBottomInset() + 8
+}
+
+// renderMobileFloatingStatusCluster renders the floating control pills above
+// the docked mobile composer (slow-op/error notices, active subagent count,
+// and Jump-to-Latest — including the unified live-streaming Jump-to-Latest pill
+// when scrolled up during a stream). Each pill renders its own rounded
+// glass.Glass surface and capsule-shaped shadow so it works identically on iOS
+// Metal and never leaves rectangular shadow artifacts.
+func (a *app) renderMobileFloatingStatusCluster(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tones agentTones,
+	tx locales.Messages,
+	blk *UIBlock,
+	pv *agentPaneView,
+	_ *agentSessionView,
+	sessID string,
+	timelineWrap ui.Element,
+	lane chatCanvasLane,
+	colMaxW float32,
+	showJump bool,
+	pendingLabel string,
+	noticeText string,
+	_ func(),
+) {
+	disableMotion := a.pillMotionDisabled(c)
+	chipLabel := pendingLabel
+	chipError := false
+	if chipLabel == "" && noticeText != "" {
+		chipLabel = noticeText
+		chipError = true
+	}
+	if chipLabel != "" {
+		pv.pendingChipLabel = chipLabel
+		pv.pendingChipError = chipError
+	}
+
+	subagentCount := a.activeSubagentCountForSession(sessID)
+
+	// Show a standalone status pill only for non-redundant floating badges
+	// (slow-op/error notices or running subagents; queued turns already render
+	// their own deck inside the docked composer, and Stop already lives in the
+	// composer). When scrolled up during an active stream with no extra badges,
+	// Jump-to-Latest itself carries the live-streaming spinner and label in one
+	// clean capsule.
+	hasAuxStatus := subagentCount > 0
+	hasStatus := chipLabel != "" || hasAuxStatus
+
+	jumpProg := a.agentProgress(timelineWrap, "jump-pill", showJump, c)
+	statusProg := a.agentProgress(timelineWrap, "mobile-status-pill", hasStatus, c)
+	if !showJump && jumpProg <= 0.01 && !hasStatus && statusProg <= 0.01 {
+		if pv.pendingChipLabel != "" {
+			pv.pendingChipLabel = ""
+			pv.pendingChipError = false
+		}
+		return
+	}
+
+	bottomInset := a.mobileFloatingBottomInset()
+	const pillH = mobileFloatingPillH
+	const gap = float32(8)
+
+	clusterOpacity := max(jumpProg, statusProg)
+	cluster := ui.Row(c.Key("mobile-float-cluster-"+blk.ID)).
+		Absolute().Bottom(bottomInset).ZIndex(10).
+		AlignItems(ui.Center).Justify(ui.Center).
+		MaxWidth(max(float32(120), colMaxW-12)).
+		TranslatePercent(-50, 0).Translate(0, (1-clusterOpacity)*12).
+		Opacity(clusterOpacity).PassThrough()
+	if lane.InsetEnd > 0 && lane.Width > 0 {
+		cluster.Left(lane.Left + lane.Width/2)
+	} else {
+		cluster.LeftPercent(50)
+	}
+
+	renderStatusPill := func() {
+		if !hasStatus && statusProg <= 0.01 {
+			return
+		}
+		statusEl := ui.Row(c.Key("pending-chip-"+blk.ID)).
+			Height(pillH).Padding(0, 12).Gap(7).Radius(pillH / 2).
+			AlignItems(ui.Center).Justify(ui.Center).
+			MaxWidth(max(float32(120), colMaxW-64)).
+			Opacity(statusProg).IgnoreInput(true)
+		a.applyMobileFloatingPillGlass(c, statusEl, p, pillH/2, false, false, false)
+		if pv.pendingChipError && !hasAuxStatus {
+			statusEl.Border(0.75, p.Danger.Alpha(0.45))
+		}
+		statusEl.Children(func() {
+			if pv.pendingChipError && !hasAuxStatus {
+				tone := resolvePillTone("error", p)
+				renderPillStatusGlyph(c, "pending-chip-glyph-"+blk.ID, tone.glyphKind, tone.indicatorColor, t.Dark, p, a.agentMotionDisabled(c))
+				ui.Text(c, pv.pendingChipLabel).FontSize(12).FontWeight(500).TextColor(tone.titleColor).
+					MaxWidth(max(float32(80), colMaxW-110)).SingleLine().Ellipsis("…")
+				return
+			}
+			hasPrev := false
+			if chipLabel != "" || (!hasAuxStatus && pv.pendingChipLabel != "") {
+				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
+				ui.Text(c, pv.pendingChipLabel).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				hasPrev = true
+			}
+			if subagentCount > 0 {
+				if hasPrev {
+					ui.Box(c).Size(1, 14).Background(p.Border).Shrink(0)
+				}
+				ui.Row(c.Key("mobile-float-subagents-"+blk.ID)).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+					ui.Box(c).Size(6, 6).Radius(3).Background(p.Accent).Shrink(0)
+					ui.Text(c, strconv.Itoa(subagentCount)).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+				})
+			}
+		})
+	}
+
+	renderJumpPill := func() {
+		if !showJump && jumpProg <= 0.01 {
+			return
+		}
+		liveStreamPill := pv.streamingActive && !hasStatus && statusProg <= 0.01
+		jp := ui.ButtonBase(c.Key("jump-latest-"+blk.ID)).
+			Center().Shrink(0).
+			Opacity(jumpProg).IgnoreInput(!showJump).KeepFocus().
+			Label(tx.AgentJumpToLatest())
+		if liveStreamPill {
+			jp.Height(pillH).MinWidth(pillH).Padding(0, 13).Radius(pillH / 2).Gap(7)
+		} else {
+			jp.Size(pillH, pillH).Radius(pillH / 2)
+		}
+		a.applyMobileFloatingPillGlass(c, jp, p, pillH/2, true, jp.Hovered(), jp.Pressed())
+		applyTouchPressScale(c, jp, 0.92, disableMotion)
+		jp.Children(func() {
+			if liveStreamPill {
+				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.agentMotionDisabled(c))
+				ui.Text(c, tx.AgentStreamingLivePill()).FontSize(12).FontWeight(600).TextColor(p.Text).SingleLine()
+			}
+			ui.Box(c).Size(15, 15).Center().Rotate(90).Children(func() {
+				agentChevronRight.standardView(c, p.Text)
+			})
+		})
+		glideAnim := a.agentScrollGlideAnim()
+		jp.OnClick(func() {
+			a.touchHapticLight(c)
+			pv.pinnedBottom = true
+			pv.holdScrollFrames = 0
+			if disableMotion {
+				pv.scroll.Y = math.MaxFloat32
+			} else {
+				pv.scroll.ScrollTo(0, math.MaxFloat32, glideAnim)
+			}
+		})
+	}
+
+	cluster.Children(func() {
+		ui.Row(c.Key("mobile-float-grp-"+blk.ID)).Gap(gap).AlignItems(ui.Center).PassThrough().Children(func() {
+			renderStatusPill()
+			renderJumpPill()
+		})
+	})
+
+	if chipLabel == "" && statusProg <= 0.01 && pv.pendingChipLabel != "" {
+		pv.pendingChipLabel = ""
+		pv.pendingChipError = false
+	}
+}

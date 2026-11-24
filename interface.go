@@ -51,7 +51,9 @@ func (a *app) languageDescription(c *ui.Context, tx locales.Messages) string {
 
 func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	f := &a.prefs.Interface
+	target, prefs := a.targetSettingsPrefs()
+	f := &prefs.Interface
+	onChange := a.settingsPrefsOnChange()
 	if a.settings.subpage == "updates" {
 		a.updatesSubpageSettings(c, p, card)
 		return
@@ -61,7 +63,10 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsRow(c, p, tx.LanguageLabel(), a.languageDescription(c, tx), func() {
 			settingsSelect(c.Key("interface-language"), &f.Language, languageSelectOptions(tx)).
 				MinWidth(180).Label(tx.LanguageLabel()).OnChange(func() {
-				a.setLanguage(f.Language)
+				lang := f.Language
+				a.withTargetSettingsAction(target, func() {
+					a.setLanguage(lang)
+				})
 			})
 		})
 	})
@@ -77,7 +82,7 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			})
 		})
 	})
-	if a.isDesktopPlatform() {
+	if a.isDesktopPlatform() && runtime.GOOS == "darwin" {
 		settingsHeading(c, p, tx.InterfaceAppIconHeading())
 		settingsCard(c, card, func() {
 			settingsRow(c, p, tx.IconDynamic(), tx.IconDynamicDesc(), func() {
@@ -89,7 +94,12 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					{Value: "Dock and menu bar", Label: tx.IconLocDockAndMenu()},
 					{Value: "Dock only", Label: tx.IconLocDockOnly()},
 					{Value: "Menu bar only", Label: tx.IconLocMenuOnly()},
-				}).MinWidth(180).Label(tx.InterfaceShowAppIcon()).OnChange(func() { a.preferencesChanged(); a.updateAppIcon() })
+				}).MinWidth(180).Label(tx.InterfaceShowAppIcon()).OnChange(func() {
+					onChange()
+					if target == localServerID {
+						a.updateAppIcon()
+					}
+				})
 			})
 		})
 		note := tx.InterfaceMenuBarIconNote()
@@ -120,7 +130,10 @@ func (a *app) generalSettings(c *ui.Context, p uiPalette, card ui.Color) {
 
 func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	f := &a.prefs.Interface
+	target, prefs := a.targetSettingsPrefs()
+	f := &prefs.Interface
+	mMat, _, _, mMotion, mMotionSeg := a.targetSettingsMirrors(target)
+	onChange := a.settingsPrefsOnChange()
 	t := c.Theme()
 	settingsHeading(c, p, tx.InterfaceAppearanceHeading(), true)
 	settingsCard(c, card, func() {
@@ -133,7 +146,8 @@ func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					{"scheme-dark", tx.SchemeDark()},
 				}
 				for i, opt := range schemes {
-					a.appearanceChoice(c, p, opt.key, opt.label, f.Scheme == i, func() { f.Scheme = i; a.preferencesChanged() }, func() { a.appearancePreview(c, i, false) })
+					schemeIdx := i
+					a.appearanceChoice(c, p, opt.key, opt.label, f.Scheme == schemeIdx, func() { f.Scheme = schemeIdx; onChange() }, func() { a.appearancePreview(c, schemeIdx, false) })
 				}
 			})
 		}
@@ -146,13 +160,11 @@ func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				}
 				for i, opt := range styles {
 					value := 1 - i
-					a.appearanceChoice(c, p, opt.key, opt.label, a.material == value, func() { a.material = value; a.preferencesChanged() }, func() { a.interfaceStylePreview(c, i == 1) })
+					a.appearanceChoice(c, p, opt.key, opt.label, *mMat == value, func() { *mMat = value; onChange() }, func() { a.interfaceStylePreview(c, i == 1) })
 				}
 			})
 		}
-		if !a.isDesktopPlatform() {
-			ui.Column(c).Padding(14, 0, 10, 0).Gap(10).FillWidth().Children(renderSchemes)
-		} else if isPhoneWorkspace(c) {
+		if !a.isDesktopPlatform() || isPhoneWorkspace(c) {
 			ui.Column(c).Padding(14, 0, 10, 0).Gap(12).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Gap(10).Children(renderSchemes)
 				settingsRule(c, p)
@@ -191,10 +203,10 @@ func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 						{2, tx.MotionOverdrive()},
 						{3, tx.MotionOff()},
 					}
-					a.motionSeg = motionToSegmentIndex(motionMode(a.motion))
+					*mMotionSeg = motionToSegmentIndex(motionMode(*mMotion))
 					for _, opt := range opts {
 						seg := opt.seg
-						active := a.motionSeg == seg
+						active := *mMotionSeg == seg
 						btn := ui.ButtonBase(c.Key(fmt.Sprintf("interface-motion-choice-%d", seg))).
 							MinWidth(130).MinHeight(a.touchControlSize(c, 36)).Grow(1).Padding(0, 12).
 							Radius(8).Center().Label(opt.label).AccessSelected(active)
@@ -215,9 +227,9 @@ func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 							ui.Text(c, opt.label).FontSize(12.5).FontWeight(weight).TextColor(txtCol).SingleLine()
 						})
 						btn.OnClick(func() {
-							a.motionSeg = seg
-							a.motion = int(segmentIndexToMotion(seg))
-							a.preferencesChanged()
+							*mMotionSeg = seg
+							*mMotion = int(segmentIndexToMotion(seg))
+							onChange()
 						})
 					}
 				})
@@ -227,12 +239,19 @@ func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				a.motionSegmented(c, "interface-motion", tx.InterfaceAnimationStyle(), min(340, max(200, a.viewport.UsableW-80)))
 			})
 		}
+		if !a.isDesktopPlatform() || a.useTouchUI(c) {
+			settingsRule(c, p)
+			a.switchSetting(c, p, "interface-stream-haptics", tx.InterfaceStreamHaptics(), tx.InterfaceStreamHapticsDesc(), &f.StreamHaptics)
+		}
 	})
 }
 
 func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	f := &a.prefs.Interface
+	target, prefs := a.targetSettingsPrefs()
+	f := &prefs.Interface
+	_, mDensity, mPaneStyle, _, _ := a.targetSettingsMirrors(target)
+	onChange := a.settingsPrefsOnChange()
 	if a.settings.subpage == "tabs" {
 		a.tabsSettings(c, p, card)
 		return
@@ -248,12 +267,12 @@ func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	settingsHeading(c, p, tx.InterfaceTypographyHeading(), true)
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.InterfaceScale(), "", func() {
-			ui.StepSlider(c.Key("interface-ui-scale"), &f.UIScale, 80, 150, 5).Width(160).Label(tx.InterfaceScale()).OnChange(a.preferencesChanged)
+			ui.StepSlider(c.Key("interface-ui-scale"), &f.UIScale, 80, 150, 5).Width(160).Label(tx.InterfaceScale()).OnChange(onChange)
 			ui.Text(c, fmt.Sprintf("%.0f%%", a.resolvedUIZoom()*100)).Width(48).TextAlign(ui.End).FontSize(12.5).FontFeatures("tnum").TextColor(p.Muted)
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.InterfaceTextSize(), "", func() {
-			ui.StepSlider(c.Key("interface-font-size"), &f.FontSize, 12, 20, 1).Width(160).Label(tx.InterfaceTextSize()).OnChange(a.preferencesChanged)
+			ui.StepSlider(c.Key("interface-font-size"), &f.FontSize, 12, 20, 1).Width(160).Label(tx.InterfaceTextSize()).OnChange(onChange)
 			ui.Text(c, fmt.Sprintf("%.0f", a.contentFontSizeFloat())).Width(48).TextAlign(ui.End).FontSize(12.5).FontFeatures("tnum").TextColor(p.Muted)
 		})
 		if a.isDesktopPlatform() {
@@ -263,13 +282,13 @@ func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			}
 			settingsRow(c, p, tx.InterfaceContentWidth(), "", func() {
 				ui.StepSlider(c.Key("interface-content-width"), &f.ContentMaxWidth, minContentMaxWidth, maxContentMaxWidth, stepContentMaxWidth).
-					Width(160).Label(tx.InterfaceContentWidth()).OnChange(a.preferencesChanged)
+					Width(160).Label(tx.InterfaceContentWidth()).OnChange(onChange)
 				ui.Text(c, a.contentWidthDisplay(tx)).Width(48).TextAlign(ui.End).FontSize(12.5).FontFeatures("tnum").TextColor(p.Muted)
 			})
 		} else {
 			settingsRule(c, p)
 			settingsRow(c, p, tx.InterfaceSidebarTextSize(), "", func() {
-				ui.StepSlider(c.Key("interface-sidebar-text"), &f.SidebarText, 13, 20, 1).Width(160).Label(tx.InterfaceSidebarTextSize()).OnChange(a.preferencesChanged)
+				ui.StepSlider(c.Key("interface-sidebar-text"), &f.SidebarText, 13, 20, 1).Width(160).Label(tx.InterfaceSidebarTextSize()).OnChange(onChange)
 				label := tx.SidebarTextSystem()
 				if f.SidebarText > 13 {
 					label = fmt.Sprintf("%.0f", f.SidebarText)
@@ -280,6 +299,76 @@ func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsRule(c, p)
 		a.disclosure(c, p, tx.InterfaceCustomizeTypography(), "typography")
 	})
+	settingsHeading(c, p, tx.AgentFollowUpHeading())
+	settingsCard(c, card, func() {
+		currentBehavior := a.followUpBehavior()
+		options := []struct {
+			value string
+			label string
+			desc  string
+			icon  *iconRef
+		}{
+			{followUpBehaviorQueue, tx.AgentQueueButton(), tx.AgentFollowUpQueueDesc(), &agentQueueIcon},
+			{followUpBehaviorSteer, tx.AgentSteerButton(), tx.AgentFollowUpSteerDesc(), &agentSteerIcon},
+		}
+		for i, opt := range options {
+			if i > 0 {
+				settingsRule(c, p)
+			}
+			choiceVal := opt.value
+			selected := currentBehavior == choiceVal
+			row := ui.ButtonBase(c.Key("interface-followup-"+choiceVal)).
+				FillWidth().MinHeight(a.touchControlSize(c, 48)).Padding(10, 4).Radius(8).Gap(10).
+				AlignItems(ui.Center).Justify(ui.Start).
+				Label(opt.label).AccessSelected(selected)
+			if row.Pressed() {
+				row.Background(p.Pressed)
+			} else if row.Hovered() {
+				row.Background(p.Text.Alpha(0.04))
+			}
+			row.Children(func() {
+				iconCol := p.Muted
+				if selected {
+					iconCol = p.Accent
+				}
+				ui.Box(c).Size(24, 24).Radius(6).Center().Shrink(0).
+					Background(iconCol.Alpha(0.12)).Children(func() {
+					opt.icon.standardView(c, iconCol)
+				})
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					titleW := 500
+					if selected {
+						titleW = 600
+					}
+					ui.Text(c, opt.label).FontSize(13.5).FontWeight(titleW).TextColor(p.Text).SingleLine()
+					ui.Text(c, opt.desc).FontSize(12).TextColor(p.Muted)
+				})
+				if selected {
+					checkIcon.standardView(c, p.Accent).Shrink(0)
+				}
+			})
+			row.OnClick(func() {
+				a.touchHapticSelection(c)
+				if f.FollowUpBehavior != choiceVal {
+					f.FollowUpBehavior = choiceVal
+					onChange()
+				}
+			})
+		}
+	})
+	if a.useTouchUI(c) || !a.isDesktopPlatform() {
+		settingsFootnote(c, p, tx.AgentFollowUpTouchFootnote())
+		settingsHeading(c, p, tx.InterfaceVoiceHeading())
+		settingsCard(c, card, func() {
+			a.switchSetting(c, p, "interface-voice-builtin-mic", tx.InterfaceVoicePreferBuiltInMic(), tx.InterfaceVoicePreferBuiltInMicDesc(), &f.VoicePreferBuiltInMic)
+		})
+	} else {
+		foot := tx.AgentFollowUpDesktopFootnote()
+		if runtime.GOOS != "darwin" {
+			foot = tx.AgentFollowUpDesktopFootnoteCtrl()
+		}
+		settingsFootnote(c, p, foot)
+	}
 	if a.isDesktopPlatform() {
 		settingsHeading(c, p, tx.InterfaceToolbarHeading())
 		behaviorOptions := []selectOption{
@@ -295,7 +384,7 @@ func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 					_, right, _, left := c.SafeArea()
 					layoutMinW = min(layoutMinW, max(200, winW-left-right-96))
 				}
-				a.segmented(c.Key("interface-layout"), &f.Layout, tx.LayoutAbove(), tx.LayoutLeft(), tx.LayoutRight()).Label(tx.InterfaceToolbarLayout()).MinWidth(layoutMinW).OnChange(a.preferencesChanged)
+				a.segmented(c.Key("interface-layout"), &f.Layout, tx.LayoutAbove(), tx.LayoutLeft(), tx.LayoutRight()).Label(tx.InterfaceToolbarLayout()).MinWidth(layoutMinW).OnChange(onChange)
 			})
 			settingsRule(c, p)
 			a.selectSetting(c, p, "interface-toolbar-behavior", tx.InterfaceToolbarBehavior(), &f.ToolbarBehavior, behaviorOptions)
@@ -310,7 +399,7 @@ func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		}
 		settingsCard(c, card, func() {
 			settingsRow(c, p, tx.InterfacePaneStyle(), "", func() {
-				paneSeg := a.segmented(c.Key("interface-pane-style"), &a.paneStyle, tx.DensityComfortable(), tx.DensityCompact()).Label(tx.InterfacePaneStyle()).OnChange(func() { a.density = 1 - a.paneStyle; a.preferencesChanged() })
+				paneSeg := a.segmented(c.Key("interface-pane-style"), mPaneStyle, tx.DensityComfortable(), tx.DensityCompact()).Label(tx.InterfacePaneStyle()).OnChange(func() { *mDensity = 1 - *mPaneStyle; onChange() })
 				if isPhoneWorkspace(c) {
 					paneSeg.FillWidth()
 				} else {
@@ -325,7 +414,7 @@ func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsHeading(c, p, tx.InterfaceWindowHeading())
 		settingsCard(c, card, func() {
 			settingsRow(c, p, tx.InterfaceSidebarTextSize(), "", func() {
-				ui.StepSlider(c.Key("interface-sidebar-text"), &f.SidebarText, 13, 20, 1).Width(160).Label(tx.InterfaceSidebarTextSize()).OnChange(a.preferencesChanged)
+				ui.StepSlider(c.Key("interface-sidebar-text"), &f.SidebarText, 13, 20, 1).Width(160).Label(tx.InterfaceSidebarTextSize()).OnChange(onChange)
 				label := tx.SidebarTextSystem()
 				if f.SidebarText > 13 {
 					label = fmt.Sprintf("%.0f", f.SidebarText)
@@ -343,7 +432,7 @@ func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 			settingsRule(c, p)
 			a.switchSetting(c, p, "interface-trackpad", tx.InterfaceTrackpadGestures(), tx.InterfaceTrackpadGesturesDesc(), &f.Trackpad)
 		})
-		settingsFootnote(c, p, tx.InterfaceGestureNote())
+		settingsFootnote(c, p, platformCmdKeyText(tx.InterfaceGestureNote(), tx.InterfaceGestureNoteAlt()))
 	}
 }
 func (a *app) appearanceChoice(c *ui.Context, p uiPalette, key, label string, selected bool, action func(), body func(), previewHeight ...float32) ui.Element {
@@ -438,11 +527,13 @@ func (a *app) appearancePreview(c *ui.Context, scheme int, glass bool) {
 }
 
 func (a *app) switchSetting(c *ui.Context, p uiPalette, key, title, detail string, value *bool) {
-	settingsRow(c, p, title, detail, func() { settingsSwitch(c.Key(key), value).Label(title).OnChange(a.preferencesChanged) })
+	onChange := a.settingsPrefsOnChange()
+	settingsRow(c, p, title, detail, func() { settingsSwitch(c.Key(key), value).Label(title).OnChange(onChange) })
 }
 func (a *app) selectSetting(c *ui.Context, p uiPalette, key, title string, value *string, options []selectOption) {
+	onChange := a.settingsPrefsOnChange()
 	settingsRow(c, p, title, "", func() {
-		settingsSelect(c.Key(key), value, options).Label(title).Width(180).MinHeight(workspaceControlSize(c, 28)).OnChange(a.preferencesChanged)
+		settingsSelect(c.Key(key), value, options).Label(title).Width(180).MinHeight(workspaceControlSize(c, 28)).OnChange(onChange)
 	})
 }
 func (a *app) disclosure(c *ui.Context, p uiPalette, title, page string) {
@@ -461,7 +552,9 @@ func (a *app) tabsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
 	tx := a.tx(c)
-	f := &a.prefs.Interface
+	_, prefs := a.targetSettingsPrefs()
+	f := &prefs.Interface
+	onChange := a.settingsPrefsOnChange()
 	settingsHeading(c, p, tx.TabsHeading(), true)
 	settingsCard(c, card, func() {
 		ui.Row(c).Margin(12, 0, 8, 0).Padding(12).Gap(10).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.08)).Children(func() {
@@ -482,7 +575,7 @@ func (a *app) tabsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		})
 		settingsRule(c, p)
 		settingsRow(c, p, tx.TabsShowIcons(), tx.TabsShowIconsDesc(), func() {
-			ui.StepSlider(c.Key("tabs-show-icons"), &f.TabIcons, 0, 3, 1).Width(160).Label(tx.TabsShowIcons()).OnChange(a.preferencesChanged)
+			ui.StepSlider(c.Key("tabs-show-icons"), &f.TabIcons, 0, 3, 1).Width(160).Label(tx.TabsShowIcons()).OnChange(onChange)
 		})
 		settingsRule(c, p)
 		a.selectSetting(c, p, "tabs-color-icons", tx.TabsColorIcons(), &f.TabColor, []selectOption{
@@ -496,19 +589,21 @@ func (a *app) tabsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				{Value: "Use theme", Label: tx.OptUseTheme()},
 				{Value: "Light", Label: tx.SchemeLight()},
 				{Value: "Dark", Label: tx.SchemeDark()},
-			}).Label(tx.TabsShellIconTheme()).Width(180).OnChange(a.preferencesChanged)
+			}).Label(tx.TabsShellIconTheme()).Width(180).OnChange(onChange)
 		})
 	})
 }
 func (a *app) panesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	tx := a.tx(c)
-	f := &a.prefs.Interface
+	_, prefs := a.targetSettingsPrefs()
+	f := &prefs.Interface
+	onChange := a.settingsPrefsOnChange()
 	settingsHeading(c, p, tx.PanesPaddingHeading(), true)
 	settingsCard(c, card, func() {
 		settingsRow(c, p, tx.PanesMinSize(), "", func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.NumberInput(c.Key("panes-pad-x"), &f.PaddingX, 0, 80, 1).Width(98).Label(tx.PanesPadXLabel()).OnChange(a.preferencesChanged)
-				ui.NumberInput(c.Key("panes-pad-y"), &f.PaddingY, 0, 80, 1).Width(98).Label(tx.PanesPadYLabel()).OnChange(a.preferencesChanged)
+				ui.NumberInput(c.Key("panes-pad-x"), &f.PaddingX, 0, 80, 1).Width(98).Label(tx.PanesPadXLabel()).OnChange(onChange)
+				ui.NumberInput(c.Key("panes-pad-y"), &f.PaddingY, 0, 80, 1).Width(98).Label(tx.PanesPadYLabel()).OnChange(onChange)
 			})
 		})
 		settingsRule(c, p)
@@ -517,7 +612,7 @@ func (a *app) panesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				{Value: "Automatic", Label: tx.OptAutomatic()},
 				{Value: "Always", Label: tx.OptAlways()},
 				{Value: "Never", Label: tx.OptNever()},
-			}).Label(tx.PanesFillProgram()).Width(180).OnChange(a.preferencesChanged)
+			}).Label(tx.PanesFillProgram()).Width(180).OnChange(onChange)
 		})
 	})
 	settingsHeading(c, p, tx.PanesActiveHeading())
@@ -530,7 +625,7 @@ func (a *app) panesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				{Value: "Surface", Label: tx.OptSurface()},
 				{Value: "Content", Label: tx.OptContent()},
 				{Value: "Never", Label: tx.OptNever()},
-			}).Label(tx.PanesFadeInactive()).Width(180).OnChange(a.preferencesChanged)
+			}).Label(tx.PanesFadeInactive()).Width(180).OnChange(onChange)
 		})
 	})
 	settingsHeading(c, p, tx.PanesSplitsHeading())
@@ -551,6 +646,12 @@ func (a *app) panesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	})
 }
 func (a *app) toggleSidebar() {
+	if a.usesPhoneSessionRoot() {
+		a.phoneOnSessionList = !a.phoneOnSessionList
+		a.phoneRootPopOffset = ui.Point{}
+		a.refreshMain()
+		return
+	}
 	if a.compactWorkspace {
 		a.compactSidebarOpen = !a.compactSidebarOpen
 		a.refreshMain()

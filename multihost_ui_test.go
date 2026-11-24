@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -175,6 +177,464 @@ func TestRemoteAgentRPCConnectionRecovery(t *testing.T) {
 	}
 }
 
+func TestRemoteAgentSessionAttachRecoversStaleConnection(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	prevHealthTO := remoteAgentHealthTimeout
+	prevWatchDelay := remoteAgentAttachWatchdogDelay
+	remoteAgentHealthTimeout = 350 * time.Millisecond
+	remoteAgentAttachWatchdogDelay = 200 * time.Millisecond
+	defer func() {
+		remoteAgentHealthTimeout = prevHealthTO
+		remoteAgentAttachWatchdogDelay = prevWatchDelay
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	var connections, statusProbes, firstAttaches, laterAttaches atomic.Int32
+	var stale atomic.Bool
+	unblockStale := make(chan struct{})
+	defer close(unblockStale)
+	status := kongd.ServerStatus{Running: true, InstanceID: "test-remote-attach"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			Subprotocols: []string{kongd.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		number := connections.Add(1)
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+		write := func(value any) error {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			return conn.Write(ctx, websocket.MessageText, raw)
+		}
+		if err := write(kongd.WelcomeMessage{
+			Type: "welcome", Protocol: kongd.ControlProtocol, APIRevision: kongd.CurrentAPIRevision,
+			Client: &kongd.WelcomeClient{ID: "test-client"},
+		}); err != nil {
+			return
+		}
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var request kongd.RequestMessage
+			if json.Unmarshal(raw, &request) != nil {
+				return
+			}
+			var payload any = struct{}{}
+			switch request.Method {
+			case "server.bootstrap":
+				payload = kongd.BootstrapOutput{ServerStatus: status}
+			case "server.status":
+				// Ignore initial connect ping probes (only count status probes on
+				// connection 1 after stale is armed, to verify attach doesn't probe).
+				if number == 1 && stale.Load() {
+					statusProbes.Add(1)
+				}
+				payload = status
+			case "agent.session.attach":
+				if number == 1 {
+					firstAttaches.Add(1)
+					if stale.Load() {
+						// Stop reading on connection 1 to simulate a blackholed
+						// half-open socket that answers neither RPCs nor Pings.
+						select {
+						case <-unblockStale:
+						case <-ctx.Done():
+						}
+						return
+					}
+				} else {
+					laterAttaches.Add(1)
+				}
+				payload = agentsvc.HydrateResult{
+					Session:  agentsvc.Session{ID: "sess-attach", Status: "idle"},
+					Replayed: true,
+				}
+			}
+			body, _ := json.Marshal(payload)
+			if err := write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body}); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	app := newApp()
+	app.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	host := kongd.HostRecord{ID: "test-remote-attach", Label: "Test Remote", Endpoints: []string{server.URL}}
+	app.hub.conns[host.ID] = &serverConnState{record: host}
+	defer app.shutdownRemoteHub()
+	app.connectRemoteHostAsync(host.ID)
+
+	initial, err := app.awaitRemoteAgentConnection(ctx, host.ID)
+	if err != nil || initial.client == nil {
+		t.Fatalf("initial connection failed: %v", err)
+	}
+	stale.Store(true)
+
+	var res agentsvc.HydrateResult
+	_, generation, err := app.callAgentRPCWithGeneration(ctx, host.ID, "agent.session.attach", map[string]any{
+		"session_id": qualifyServerEntityID(host.ID, "sess-attach"),
+		"hydrate":    false,
+	}, &res)
+	if err != nil {
+		t.Fatalf("attach after stale connection failed: %v", err)
+	}
+	if generation == initial.gen {
+		t.Fatalf("expected attach to reconnect to a new generation, stayed at %d", generation)
+	}
+	if statusProbes.Load() != 0 {
+		t.Fatalf("expected 0 pre-flight server.status probes for idempotent attach, got %d", statusProbes.Load())
+	}
+	if firstAttaches.Load() != 1 || laterAttaches.Load() != 1 {
+		t.Fatalf("attach calls on stale/replacement connection = %d/%d, want 1/1", firstAttaches.Load(), laterAttaches.Load())
+	}
+	if res.Session.ID != qualifyServerEntityID(host.ID, "sess-attach") || !res.Replayed {
+		t.Fatalf("unexpected attach result: %+v", res)
+	}
+}
+
+func TestRemoteAgentSessionAttachSurvivesSlowHealthyHydrateWithoutDisconnect(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	prevHealthTO := remoteAgentHealthTimeout
+	prevWatchDelay := remoteAgentAttachWatchdogDelay
+	remoteAgentHealthTimeout = 300 * time.Millisecond
+	remoteAgentAttachWatchdogDelay = 120 * time.Millisecond
+	defer func() {
+		remoteAgentHealthTimeout = prevHealthTO
+		remoteAgentAttachWatchdogDelay = prevWatchDelay
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	var connections, statusProbes, attachCalls atomic.Int32
+	status := kongd.ServerStatus{Running: true, InstanceID: "test-remote-slow-hydrate"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			Subprotocols: []string{kongd.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		connections.Add(1)
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+		var writeMu sync.Mutex
+		write := func(value any) error {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			return conn.Write(ctx, websocket.MessageText, raw)
+		}
+		if err := write(kongd.WelcomeMessage{
+			Type: "welcome", Protocol: kongd.ControlProtocol, APIRevision: kongd.CurrentAPIRevision,
+			Client: &kongd.WelcomeClient{ID: "test-client"},
+		}); err != nil {
+			return
+		}
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var request kongd.RequestMessage
+			if json.Unmarshal(raw, &request) != nil {
+				return
+			}
+			switch request.Method {
+			case "server.bootstrap":
+				body, _ := json.Marshal(kongd.BootstrapOutput{ServerStatus: status})
+				_ = write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body})
+			case "server.status":
+				statusProbes.Add(1)
+				body, _ := json.Marshal(status)
+				_ = write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body})
+			case "agent.session.attach":
+				attachCalls.Add(1)
+				reqID := request.ID
+				// Handle asynchronously so conn.Read keeps answering WebSocket Pings
+				// while hydration takes longer than remoteAgentAttachWatchdogDelay.
+				go func() {
+					time.Sleep(450 * time.Millisecond)
+					body, _ := json.Marshal(agentsvc.HydrateResult{
+						Session: agentsvc.Session{ID: "sess-slow", Status: "idle"},
+					})
+					_ = write(kongd.ResponseMessage{Type: "response", ID: reqID, Payload: body})
+				}()
+			}
+		}
+	}))
+	defer server.Close()
+
+	app := newApp()
+	app.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	host := kongd.HostRecord{ID: "test-remote-slow", Label: "Test Remote", Endpoints: []string{server.URL}}
+	app.hub.conns[host.ID] = &serverConnState{record: host}
+	defer app.shutdownRemoteHub()
+	app.connectRemoteHostAsync(host.ID)
+
+	initial, err := app.awaitRemoteAgentConnection(ctx, host.ID)
+	if err != nil || initial.client == nil {
+		t.Fatalf("initial connection failed: %v", err)
+	}
+	statusProbes.Store(0)
+
+	var res agentsvc.HydrateResult
+	_, generation, err := app.callAgentRPCWithGeneration(ctx, host.ID, "agent.session.attach", map[string]any{
+		"session_id": qualifyServerEntityID(host.ID, "sess-slow"),
+		"hydrate":    true,
+	}, &res)
+	if err != nil {
+		t.Fatalf("slow healthy attach failed: %v", err)
+	}
+	if generation != initial.gen || connections.Load() != 1 {
+		t.Fatalf("slow healthy hydrate tore down connection: gen=%d->%d connections=%d", initial.gen, generation, connections.Load())
+	}
+	if statusProbes.Load() != 0 {
+		t.Fatalf("expected 0 pre-flight server.status calls on attach, got %d", statusProbes.Load())
+	}
+	if attachCalls.Load() != 1 {
+		t.Fatalf("expected 1 attach call, got %d", attachCalls.Load())
+	}
+}
+
+func TestRemoteGitBranchSidebarNoStormAndBackoff(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var gitCalls atomic.Int32
+	var sawBranchOnly atomic.Bool
+	var failGit atomic.Bool
+	status := kongd.ServerStatus{Running: true, InstanceID: "test-remote-git-branch"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			Subprotocols: []string{kongd.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+		write := func(value any) error {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			return conn.Write(ctx, websocket.MessageText, raw)
+		}
+		_ = write(kongd.WelcomeMessage{
+			Type: "welcome", Protocol: kongd.ControlProtocol, APIRevision: kongd.CurrentAPIRevision,
+			Client: &kongd.WelcomeClient{ID: "test-client"},
+		})
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var request kongd.RequestMessage
+			if json.Unmarshal(raw, &request) != nil {
+				return
+			}
+			switch request.Method {
+			case "server.bootstrap":
+				body, _ := json.Marshal(kongd.BootstrapOutput{ServerStatus: status})
+				_ = write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body})
+			case "server.status":
+				body, _ := json.Marshal(status)
+				_ = write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body})
+			case "fs.git_info":
+				gitCalls.Add(1)
+				var in kongd.FSGitInfoInput
+				if json.Unmarshal(request.Payload, &in) == nil && in.BranchOnly {
+					sawBranchOnly.Store(true)
+				}
+				if failGit.Load() {
+					_ = write(kongd.ResponseMessage{
+						Type:  "response",
+						ID:    request.ID,
+						Error: kongd.NewAPIError(kongd.ErrCodeInternal, 500, "git busy"),
+					})
+					continue
+				}
+				body, _ := json.Marshal(kongd.FSGitInfoOutput{IsRepo: true, Root: "/repo", Branch: "main"})
+				_ = write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body})
+			}
+		}
+	}))
+	defer server.Close()
+
+	app := newApp()
+	app.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	host := kongd.HostRecord{ID: "test-remote-git", Label: "Test Remote", Endpoints: []string{server.URL}}
+	app.hub.conns[host.ID] = &serverConnState{record: host}
+	defer app.shutdownRemoteHub()
+	app.connectRemoteHostAsync(host.ID)
+	if _, err := app.awaitRemoteAgentConnection(ctx, host.ID); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	proj := agentsvc.Project{ID: qualifyServerEntityID(host.ID, "proj-1"), RootPath: "/repo"}
+
+	// 1. Sidebar cached lookup must NOT fire remote fs.git_info RPCs.
+	if br, ok := app.agentCachedGitBranchForProject(proj); br != "" || ok || gitCalls.Load() != 0 {
+		t.Fatalf("sidebar cached lookup should not trigger remote RPC: branch=%q ok=%v calls=%d", br, ok, gitCalls.Load())
+	}
+
+	// 2. Active pane branch lookup sends branch_only=true and caches for 60s.
+	br, isRepo := app.agentGitBranchForProject(proj)
+	if !isRepo || br != "main" {
+		t.Fatalf("agentGitBranchForProject = (%q, %v), want (main, true)", br, isRepo)
+	}
+	if !sawBranchOnly.Load() || gitCalls.Load() != 1 {
+		t.Fatalf("expected 1 branch_only fs.git_info call, got calls=%d branchOnly=%v", gitCalls.Load(), sawBranchOnly.Load())
+	}
+
+	// 3. Sidebar now sees the cached branch without extra RPCs.
+	if br, ok := app.agentCachedGitBranchForProject(proj); !ok || br != "main" || gitCalls.Load() != 1 {
+		t.Fatalf("cached sidebar lookup = (%q, %v) calls=%d, want (main, true, 1)", br, ok, gitCalls.Load())
+	}
+
+	// 4. On transient failure after TTL expiry, keep previous branch and back off.
+	failGit.Store(true)
+	cacheKey := qualifyServerEntityID(host.ID, "/repo")
+	app.agent.gitBranchCache[cacheKey].nextCheckAt = time.Now().Add(-time.Second)
+	br, isRepo = app.agentGitBranchForProject(proj)
+	if !isRepo || br != "main" {
+		t.Fatalf("transient error must preserve cached branch, got (%q, %v)", br, isRepo)
+	}
+	if gitCalls.Load() != 2 {
+		t.Fatalf("expected 1 retry call, got %d", gitCalls.Load())
+	}
+	entry := app.agent.gitBranchCache[cacheKey]
+	if entry.failCount != 1 || time.Until(entry.nextCheckAt) < 20*time.Second {
+		t.Fatalf("expected exponential backoff >= 20s after failure, got failCount=%d nextIn=%v", entry.failCount, time.Until(entry.nextCheckAt))
+	}
+	// Immediate re-call during backoff must not fire another RPC.
+	_, _ = app.agentGitBranchForProject(proj)
+	if gitCalls.Load() != 2 {
+		t.Fatalf("expected backoff to suppress immediate retry, got calls=%d", gitCalls.Load())
+	}
+}
+
+func TestRemoteGitSummaryBackoffPreservesLastKnownSummary(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var summaryCalls atomic.Int32
+	var failSummary atomic.Bool
+	status := kongd.ServerStatus{Running: true, InstanceID: "test-remote-git-summary"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			Subprotocols: []string{kongd.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+		write := func(value any) error {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			return conn.Write(ctx, websocket.MessageText, raw)
+		}
+		_ = write(kongd.WelcomeMessage{
+			Type: "welcome", Protocol: kongd.ControlProtocol, APIRevision: kongd.CurrentAPIRevision,
+			Client: &kongd.WelcomeClient{ID: "test-client"},
+		})
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var request kongd.RequestMessage
+			if json.Unmarshal(raw, &request) != nil {
+				return
+			}
+			switch request.Method {
+			case "server.bootstrap":
+				body, _ := json.Marshal(kongd.BootstrapOutput{ServerStatus: status})
+				_ = write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body})
+			case "server.status":
+				body, _ := json.Marshal(status)
+				_ = write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body})
+			case "fs.git_summary":
+				summaryCalls.Add(1)
+				if failSummary.Load() {
+					_ = write(kongd.ResponseMessage{
+						Type:  "response",
+						ID:    request.ID,
+						Error: kongd.NewAPIError(kongd.ErrCodeInternal, 500, "git summary timeout"),
+					})
+					continue
+				}
+				body, _ := json.Marshal(kongd.FSGitSummaryOutput{IsRepo: true, Root: "/repo", Branch: "develop"})
+				_ = write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body})
+			}
+		}
+	}))
+	defer server.Close()
+
+	app := newApp()
+	app.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	host := kongd.HostRecord{ID: "test-remote-summary", Label: "Test Remote", Endpoints: []string{server.URL}}
+	app.hub.conns[host.ID] = &serverConnState{record: host}
+	defer app.shutdownRemoteHub()
+	app.connectRemoteHostAsync(host.ID)
+	if _, err := app.awaitRemoteAgentConnection(ctx, host.ID); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+
+	sum, _, errMsg := app.agentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
+	if errMsg != "" || !sum.IsRepo || sum.Branch != "develop" || summaryCalls.Load() != 1 {
+		t.Fatalf("initial summary = (%+v, %q) calls=%d", sum, errMsg, summaryCalls.Load())
+	}
+
+	// Expire TTL and inject transient error: previous summary stays intact and backoff engages.
+	failSummary.Store(true)
+	key := gitSummaryCacheKey(host.ID, "/repo", "HEAD")
+	app.agent.gitSummaryCache[key].nextCheckAt = time.Now().Add(-time.Second)
+	sum, _, errMsg = app.agentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
+	if !sum.IsRepo || sum.Branch != "develop" || errMsg == "" || summaryCalls.Load() != 2 {
+		t.Fatalf("failed summary refresh = (%+v, %q) calls=%d", sum, errMsg, summaryCalls.Load())
+	}
+	entry := app.agent.gitSummaryCache[key]
+	if entry.failCount != 1 || time.Until(entry.nextCheckAt) < 20*time.Second {
+		t.Fatalf("expected exponential backoff >= 20s, got failCount=%d nextIn=%v", entry.failCount, time.Until(entry.nextCheckAt))
+	}
+	_, _, _ = app.agentGitSummaryForServer(host.ID, "/repo", "HEAD", false)
+	if summaryCalls.Load() != 2 {
+		t.Fatalf("expected backoff to suppress immediate retry, got calls=%d", summaryCalls.Load())
+	}
+}
+
 func TestServerHubEntityQualificationAndMergedIndex(t *testing.T) {
 	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
@@ -327,7 +787,24 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 			t.Fatalf("expected %q to describe its engine as %q, got %q", title, engineLabel, row.Description)
 		}
 	}
-	assertBadge("Fix local layout", "local-repo", "Local")
+	assertNoLocalBadge := func(title, project, localLabel string) {
+		t.Helper()
+		row, rowOK := tt.AccessByRole(ui.RoleButton, title)
+		proj, projOK := tt.Find(project)
+		if !rowOK || !projOK ||
+			proj.Y < row.Bounds.Y || proj.Y+proj.H > row.Bounds.Y+row.Bounds.H {
+			t.Fatalf("expected project %q inside %q: row=%+v project=%+v", project, title, row.Bounds, proj)
+		}
+		if badge, ok := tt.Find(localLabel); ok &&
+			badge.Y >= row.Bounds.Y-1 && badge.Y+badge.H <= row.Bounds.Y+row.Bounds.H+1 &&
+			badge.X >= row.Bounds.X && badge.X+badge.W <= row.Bounds.X+row.Bounds.W+1 {
+			t.Fatalf("expected local session %q to omit %q badge: row=%+v badge=%+v", title, localLabel, row.Bounds, badge)
+		}
+		if row.Description != engineLabel {
+			t.Fatalf("expected %q to describe its engine as %q, got %q", title, engineLabel, row.Description)
+		}
+	}
+	assertNoLocalBadge("Fix local layout", "local-repo", "Local")
 	assertBadge("Train transformer", "remote-ml", "GPU Box")
 	remote, _ := tt.AccessByRole(ui.RoleButton, "Train transformer")
 	local, _ := tt.AccessByRole(ui.RoleButton, "Fix local layout")
@@ -369,7 +846,7 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	save("sidebar-machine-labels-en.png")
 	a.material = 1
 	tt.Frame()
-	assertBadge("Fix local layout", "local-repo", "Local")
+	assertNoLocalBadge("Fix local layout", "local-repo", "Local")
 	assertBadge("Train transformer", "remote-ml", "GPU Box")
 	save("sidebar-machine-labels-en-classic.png")
 	a.material = 0
@@ -377,12 +854,12 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	a.prefs.Interface.Language = "zh-Hans"
 	tt.SetDark(true)
 	tt.Frame()
-	assertBadge("Fix local layout", "local-repo", "本机")
+	assertNoLocalBadge("Fix local layout", "local-repo", "本机")
 	assertBadge("Train transformer", "remote-ml", "GPU Box")
 	save("sidebar-machine-labels-zh.png")
 	a.material = 1
 	tt.Frame()
-	assertBadge("Fix local layout", "local-repo", "本机")
+	assertNoLocalBadge("Fix local layout", "local-repo", "本机")
 	assertBadge("Train transformer", "remote-ml", "GPU Box")
 	save("sidebar-machine-labels-zh-classic.png")
 	a.material = 0
@@ -390,6 +867,167 @@ func TestMultiHostSidebarShowsInlineMachineLabels(t *testing.T) {
 	a.agent.searchQuery = "Train"
 	tt.Frame()
 	assertBadge("Train transformer", "remote-ml", "GPU Box")
+}
+
+func TestSidebarMetaRowOpticalAlignment(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.OnboardingCompleted = true
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Motion = int(motionOff)
+	a.motion = int(motionOff)
+	a.server.connected = true
+	now := time.Now().UnixMilli()
+	a.recordLocalAgentIndex(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "p-loc", Name: "Kong", RootPath: "/tmp/kong"}},
+		Sessions: []agentsvc.Session{{
+			ID:        "s-loc",
+			ProjectID: "p-loc",
+			Title:     "UI 布局与时间显示优化",
+			Branch:    "main",
+			UpdatedAt: now - 60_000,
+			UserSelection: agentsvc.ExecutionProfile{
+				Driver:             agentsvc.DriverACP,
+				ProviderInstanceID: "acp:antigravity",
+			},
+		}},
+	})
+	remote := kongd.HostRecord{ID: "gih", Label: "kong-lab-pc-01", Endpoints: []string{"ssh://dev@gih"}}
+	a.hub.mu.Lock()
+	a.hub.hosts = []kongd.HostRecord{remote}
+	a.hub.conns[remote.ID] = &serverConnState{record: remote, connected: true, transportKind: "ssh"}
+	a.hub.mu.Unlock()
+	a.recordServerAgentIndex(remote.ID, agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "p-rem", Name: "utility-x-cli", RootPath: "/srv/utility-x-cli"}},
+		Sessions: []agentsvc.Session{{
+			ID:        "s-rem",
+			ProjectID: "p-rem",
+			Title:     "示例模板迁到新仓库并与命令行保持一致",
+			Branch:    "develop",
+			UpdatedAt: now,
+		}},
+	})
+
+	tt := ui.NewTester(a.view, 1180, 760)
+	tt.SetScale(2)
+	tt.SetDark(true)
+	tt.Frame()
+
+	// Local row must omit "本机" / "Local".
+	localRow, ok := tt.AccessByRole(ui.RoleButton, "UI 布局与时间显示优化")
+	if !ok {
+		t.Fatalf("missing local row, texts=%v", tt.Texts())
+	}
+	if badge, ok := tt.Find(a.msg().HostLocalLabel()); ok &&
+		badge.Y >= localRow.Bounds.Y-1 && badge.Y+badge.H <= localRow.Bounds.Y+localRow.Bounds.H+1 &&
+		badge.X >= localRow.Bounds.X && badge.X+badge.W <= localRow.Bounds.X+localRow.Bounds.W+1 {
+		t.Fatalf("local row should omit %q badge: row=%+v badge=%+v", a.msg().HostLocalLabel(), localRow.Bounds, badge)
+	}
+
+	// Remote row renders machine icon, host label, and brand icon aligned on one optical horizontal center line.
+	remoteRow, ok := tt.AccessByRole(ui.RoleButton, "示例模板迁到新仓库并与命令行保持一致")
+	if !ok {
+		t.Fatalf("missing remote row, texts=%v", tt.Texts())
+	}
+	hostRect, hostOK := tt.Find("lab-pc-01")
+	logoRect, logoOK := tt.Find(a.engineDisplayLabel(a.msg(), agentsvc.EngineCodex))
+	if !hostOK || !logoOK {
+		t.Fatalf("missing remote metadata elements: host=%v logo=%v texts=%v", hostOK, logoOK, tt.Texts())
+	}
+	// Measure actual rendered 2x ink vertical centers for monitor icon, host text, and brand logo.
+	img := tt.Image()
+	measureInk := func(r ui.Rect) (top, bot int, centerY, comY float64) {
+		t.Helper()
+		x0 := max(0, int(math.Floor(float64(r.X)*2)))
+		x1 := min(img.Bounds().Dx(), int(math.Ceil(float64(r.X+r.W)*2)))
+		y0 := max(0, int(math.Floor(float64(r.Y-3)*2)))
+		y1 := min(img.Bounds().Dy(), int(math.Ceil(float64(r.Y+r.H+3)*2)))
+		bgR, bgG, bgB, _ := img.At(max(0, int(remoteRow.Bounds.X*2)+6), max(0, int(remoteRow.Bounds.Y*2)+4)).RGBA()
+		top, bot = y1, -1
+		var wSum, wySum float64
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				cr, cg, cb, _ := img.At(x, y).RGBA()
+				dr := float64(int(cr>>8) - int(bgR>>8))
+				dg := float64(int(cg>>8) - int(bgG>>8))
+				db := float64(int(cb>>8) - int(bgB>>8))
+				dist := math.Sqrt(dr*dr + dg*dg + db*db)
+				if dist > 22 {
+					if y < top {
+						top = y
+					}
+					if y > bot {
+						bot = y
+					}
+					wSum += dist
+					wySum += dist * float64(y)
+				}
+			}
+		}
+		if bot < 0 || wSum == 0 {
+			t.Fatalf("no ink found inside rect %+v", r)
+		}
+		return top, bot, float64(top+bot) / 2.0, wySum / wSum
+	}
+	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		save := func(name string) {
+			f, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := png.Encode(f, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save("sidebar-meta-alignment-dark-2x.png")
+		tt.SetDark(false)
+		tt.Frame()
+		save("sidebar-meta-alignment-light-2x.png")
+		tt.SetDark(true)
+		tt.Frame()
+	}
+
+	monRect, monOK := tt.Find(a.msg().SidebarMachineScope(a.serverLabel(remote.ID)))
+	if !monOK {
+		t.Fatalf("missing monitor icon rect, texts=%v", tt.Texts())
+	}
+	img = tt.Image()
+	mTop, mBot, mCy, mCom := measureInk(monRect)
+	hTop, hBot, hCy, hCom := measureInk(hostRect)
+	lTop, lBot, lCy, lCom := measureInk(logoRect)
+	t.Logf("2x ink alignment: monitor=[%d..%d] cy=%.2f com=%.2f | host=[%d..%d] cy=%.2f com=%.2f | logo=[%d..%d] cy=%.2f com=%.2f",
+		mTop, mBot, mCy, mCom, hTop, hBot, hCy, hCom, lTop, lBot, lCy, lCom)
+	if math.Abs(mCy-lCy) > 1.5 || math.Abs(mCom-hCom) > 2.2 || math.Abs(lCom-hCom) > 2.2 {
+		t.Fatalf("metadata cluster optical centers drifted: monitor(cy=%.2f,com=%.2f) host(cy=%.2f,com=%.2f) logo(cy=%.2f,com=%.2f)",
+			mCy, mCom, hCy, hCom, lCy, lCom)
+	}
+
+	// Every supported sidebar engine logo should have a tinted brand color (not monochrome fallback).
+	fallback := ui.Hex("#808080")
+	for _, dark := range []bool{false, true} {
+		for _, eng := range []string{
+			agentsvc.EngineCodex,
+			"claude",
+			agentsvc.EngineAntigravity,
+			"gemini",
+			"grok",
+			"opencode",
+			"pi",
+			"cursor",
+			"muse",
+		} {
+			col := sidebarEngineBrandColor(eng, dark, fallback, false, false)
+			if col.R == fallback.R && col.G == fallback.G && col.B == fallback.B {
+				t.Fatalf("sidebarEngineBrandColor(%q, dark=%v) fell back to monochrome gray %+v", eng, dark, col)
+			}
+		}
+	}
 }
 
 func TestMultiHostPinnedSessionsAboveRecents(t *testing.T) {
@@ -485,16 +1123,48 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 	t.Setenv("KONG_STATE_DIR", t.TempDir())
 	env := setupSidebarTestWorkspace(t, "en")
 	a, tt := env.a, env.tt
+	now := tt.Now()
+	marker := now.UnixMilli()
+	localSettledUpdated := now.Add(-23 * time.Hour).UnixMilli()
+	remoteSettledUpdated := now.Add(-12 * time.Hour).UnixMilli()
+	remoteSettled2Updated := now.Add(-5 * time.Minute).UnixMilli()
 
 	host := kongd.HostRecord{ID: "remote", Label: "Remote Mac"}
-	a.hub.hosts = []kongd.HostRecord{host}
+	host2 := kongd.HostRecord{ID: "gpu", Label: "GPU Box"}
+	a.hub.hosts = []kongd.HostRecord{host, host2}
 	a.hub.conns[host.ID] = &serverConnState{record: host, connected: true, transportKind: "ssh"}
-	a.recordLocalAgentIndex(env.svc.Index())
-	marker := time.Now().UnixMilli()
+	a.hub.conns[host2.ID] = &serverConnState{record: host2, connected: true, transportKind: "ssh"}
+	localIdx := env.svc.Index()
+	localIdx.Sessions = append(localIdx.Sessions, agentsvc.Session{
+		ID:        "local-settled",
+		ProjectID: env.proj1.ID,
+		Title:     "Iroh P2P Remote Desktop Architecture",
+		SettledAt: &marker,
+		UpdatedAt: localSettledUpdated,
+		CreatedAt: localSettledUpdated,
+		Lineage:   agentsvc.SessionLineage{ForkedFromID: "parent-sess"},
+	})
+	a.recordLocalAgentIndex(localIdx)
 	a.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{
 		Projects: []agentsvc.Project{{ID: "remote-project", Name: "Remote Repo"}},
 		Sessions: []agentsvc.Session{{
-			ID: "remote-settled", ProjectID: "remote-project", Title: "Remote Settled", SettledAt: &marker,
+			ID:        "remote-settled",
+			ProjectID: "remote-project",
+			Title:     "Remote Settled",
+			SettledAt: &marker,
+			UpdatedAt: remoteSettledUpdated,
+			CreatedAt: remoteSettledUpdated,
+		}},
+	})
+	a.recordServerAgentIndex(host2.ID, agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "gpu-project", Name: "GPU Repo"}},
+		Sessions: []agentsvc.Session{{
+			ID:        "remote-settled-short",
+			ProjectID: "gpu-project",
+			Title:     "Remote Quick Task",
+			SettledAt: &marker,
+			UpdatedAt: remoteSettled2Updated,
+			CreatedAt: remoteSettled2Updated,
 		}},
 	})
 	a.agent.settledExpanded = true
@@ -504,22 +1174,109 @@ func TestSettledSessionShowsPlainMachineLabel(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected the settled session row, texts=%v", tt.Texts())
 	}
+	localRow, ok := findSidebarButton(tt, "Iroh P2P Remote Desktop Architecture")
+	if !ok {
+		t.Fatalf("expected the local settled session row, texts=%v", tt.Texts())
+	}
+	inRow := func(r, row ui.Rect) bool {
+		return r.Y >= row.Y-1 && r.Y+r.H <= row.Y+row.H+1 && r.X >= row.X && r.X+r.W <= row.X+row.W+1
+	}
+
+	// Local settled rows omit the redundant "Local" label while keeping the relative age.
+	// Inspect texts inside the Settled section (between "Settled" and "Toggle Appearance")
+	// to verify no "Local" badge is rendered for the compact local settled row.
+	texts := tt.Texts()
+	settledIdx := slices.Index(texts, a.msg().SidebarSettledShelf())
+	if settledIdx < 0 {
+		t.Fatalf("missing Settled section in texts=%v", texts)
+	}
+	footerIdx := slices.Index(texts[settledIdx:], a.msg().SidebarToggleAppearance())
+	settledTexts := texts[settledIdx:]
+	if footerIdx > 0 {
+		settledTexts = texts[settledIdx : settledIdx+footerIdx]
+	}
+	for _, txt := range settledTexts {
+		if txt == a.msg().HostLocalLabel() {
+			t.Fatalf("expected compact local settled row to omit %q, settledTexts=%v", a.msg().HostLocalLabel(), settledTexts)
+		}
+	}
+	localAge, ok := tt.Find("23h")
+	if !ok || !inRow(localAge, localRow) {
+		t.Fatalf("expected local settled row to show 23h age: row=%+v age=%+v texts=%v", localRow, localAge, tt.Texts())
+	}
+
+	// Remote settled rows show plain machine label · age without overlapping.
 	machine, ok := tt.Find(host.Label)
-	if !ok || machine.Y < row.Y || machine.Y+machine.H > row.Y+row.H {
+	if !ok || !inRow(machine, row) {
 		t.Fatalf("expected plain machine label inside the settled row: row=%+v machine=%+v", row, machine)
+	}
+	remoteAge, ok := tt.Find("12h")
+	if !ok || !inRow(remoteAge, row) {
+		t.Fatalf("expected 12h age inside remote settled row: row=%+v age=%+v", row, remoteAge)
+	}
+	if machine.X+machine.W >= remoteAge.X {
+		t.Fatalf("expected non-overlapping remote host and age: host=%+v age=%+v", machine, remoteAge)
+	}
+	if sep, ok := tt.Find("·"); !ok || !inRow(sep, row) || machine.X+machine.W >= sep.X || sep.X+sep.W >= remoteAge.X {
+		// Note: recents rows may also contain "·" before branch; check that at least the spacing between host and age fits the separator cleanly.
+		if remoteAge.X-(machine.X+machine.W) < 8 {
+			t.Fatalf("expected room for dot separator between remote host and age: host=%+v age=%+v sep=%+v", machine, remoteAge, sep)
+		}
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, host.Label); ok {
 		t.Fatalf("found machine group button %q in the settled row", host.Label)
 	}
+
+	// Right edges of ages align cleanly across local and remote settled rows.
+	shortAge, ok := tt.Find("5m")
+	if !ok {
+		t.Fatalf("expected 5m age for short remote settled row, texts=%v", tt.Texts())
+	}
+	if math.Abs(float64((localAge.X+localAge.W)-(remoteAge.X+remoteAge.W))) > 1.5 ||
+		math.Abs(float64((shortAge.X+shortAge.W)-(remoteAge.X+remoteAge.W))) > 1.5 {
+		t.Fatalf("expected aligned age right edges: local=%+v remote=%+v short=%+v", localAge, remoteAge, shortAge)
+	}
+
+	// Hovering the remote settled row shows Reopen without shifting or colliding with the host label.
+	tt.Move(row.X+row.W/2, row.Y+row.H/2)
+	tt.Frame()
+	machineHover, ok := tt.Find(host.Label)
+	if !ok || !inRow(machineHover, row) {
+		t.Fatalf("expected host label to remain visible on hover: row=%+v machine=%+v", row, machineHover)
+	}
+	if math.Abs(float64(machineHover.X-machine.X)) > 0.5 {
+		t.Fatalf("expected zero horizontal jitter on hover: rest=%+v hover=%+v", machine, machineHover)
+	}
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == a.msg().AgentReopenSession() && info.Bounds.Y >= row.Y && info.Bounds.Y < row.Y+row.H {
+			if machineHover.X+machineHover.W >= info.Bounds.X {
+				t.Fatalf("expected reopen button clear of host label: host=%+v reopen=%+v", machineHover, info.Bounds)
+			}
+			break
+		}
+	}
+
+	// Move pointer away before saving snapshots so we inspect the default resting state.
+	tt.Move(0, 0)
+	tt.Frame()
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
-		file, err := os.Create(filepath.Join(dir, "settled-plain-machine-label.png"))
-		if err != nil {
-			t.Fatal(err)
+		saveSettled := func(name string) {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Create(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if err := png.Encode(file, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
 		}
-		defer file.Close()
-		if err := png.Encode(file, tt.Image()); err != nil {
-			t.Fatal(err)
-		}
+		saveSettled("settled-plain-machine-label-light.png")
+		tt.SetDark(true)
+		tt.Frame()
+		saveSettled("settled-plain-machine-label-dark.png")
 	}
 }
 
@@ -1204,12 +1961,12 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 		t.Fatalf("EN remote hostNotConnectedError = %q, want %q", got, "Not connected to office-mac. Reconnecting…")
 	}
 
-	// 2. A cached local session keeps its label while the disconnect toast uses the selected language.
+	// 2. A cached local session remains visible while the disconnect toast uses the selected language.
 	a.prefs.Interface.Language = "zh-Hans"
 	a.queueErrorToast(hostNotConnectedError{serverID: localServerID})
 	tt := ui.NewTester(a.view, 1180, 760)
-	if !tt.HasText("本机") || !tt.HasText("客户端与服务端日志位置确认") {
-		t.Fatalf("expected cached local session with 本机 badge while disconnected; index=%+v texts=%v", a.agent.index, tt.Texts())
+	if !tt.HasText("客户端与服务端日志位置确认") {
+		t.Fatalf("expected cached local session while disconnected; index=%+v texts=%v", a.agent.index, tt.Texts())
 	}
 	if !tt.HasText("Kong 服务未连接") {
 		t.Fatal("expected localized Kong 服务未连接 error toast")
@@ -1296,5 +2053,415 @@ func TestLocalHostDisconnectRecoveryAndLocalizedHostError(t *testing.T) {
 	a.server.connecting = false
 	if len(archivedOut.Index.ArchivedSessions) != 1 || archivedOut.Index.ArchivedSessions[0].ID != createdSess.Session.ID {
 		t.Fatalf("expected archived session %q in snapshot, got %+v", createdSess.Session.ID, archivedOut.Index.ArchivedSessions)
+	}
+}
+
+func TestRemoteAgentSessionCreateHealthCheckAndGenerationChange(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	if !remoteAgentRPCNeedsHealthCheck("agent.session.create") {
+		t.Fatal("expected agent.session.create to require remote connection health check")
+	}
+
+	var connections, firstCreates, laterCreates atomic.Int32
+	var stale atomic.Bool
+	status := kongd.ServerStatus{Running: true, InstanceID: "test-remote-create"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			Subprotocols: []string{kongd.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		number := connections.Add(1)
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+		write := func(value any) error {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			return conn.Write(ctx, websocket.MessageText, raw)
+		}
+		if err := write(kongd.WelcomeMessage{
+			Type:        "welcome",
+			Protocol:    kongd.ControlProtocol,
+			APIRevision: kongd.CurrentAPIRevision,
+			Client:      &kongd.WelcomeClient{ID: "test-client"},
+		}); err != nil {
+			return
+		}
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var request kongd.RequestMessage
+			if err := json.Unmarshal(raw, &request); err != nil {
+				return
+			}
+			var payload any = struct{}{}
+			switch request.Method {
+			case "server.bootstrap":
+				payload = kongd.BootstrapOutput{ServerStatus: status}
+			case "server.status":
+				if number == 1 && stale.Load() {
+					continue
+				}
+				payload = status
+			case "agent.session.create":
+				if number == 1 {
+					firstCreates.Add(1)
+				} else {
+					laterCreates.Add(1)
+				}
+				payload = map[string]any{
+					"session":      agentsvc.Session{ID: "sess-remote-1", ProjectID: "proj-1", Title: "Prompt"},
+					"attached":     true,
+					"turn_started": true,
+					"turn_id":      "turn-remote-1",
+				}
+			}
+			body, _ := json.Marshal(payload)
+			if err := write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body}); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	app := newApp()
+	app.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	host := kongd.HostRecord{ID: "test-remote-create", Label: "Test Mac", Endpoints: []string{server.URL}}
+	app.hub.conns[host.ID] = &serverConnState{record: host}
+	defer app.shutdownRemoteHub()
+	app.connectRemoteHostAsync(host.ID)
+
+	initial, err := app.awaitRemoteAgentConnection(ctx, host.ID)
+	if err != nil || initial.client == nil {
+		t.Fatalf("initial connection failed: %v", err)
+	}
+	stale.Store(true)
+
+	var out struct {
+		Session     agentsvc.Session `json:"session"`
+		TurnStarted bool             `json:"turn_started"`
+		TurnID      string           `json:"turn_id"`
+	}
+	_, sentGen, err := app.callAgentRPCWithGeneration(ctx, host.ID, "agent.session.create", map[string]any{
+		"project_id": qualifyServerEntityID(host.ID, "proj-1"),
+		"attach":     true,
+	}, &out)
+	if err != nil || !out.TurnStarted || out.TurnID != "turn-remote-1" || sentGen == initial.gen {
+		t.Fatalf("create after stale reconnect = %+v gen=%d (initial=%d) err=%v", out, sentGen, initial.gen, err)
+	}
+	if firstCreates.Load() != 0 || laterCreates.Load() != 1 {
+		t.Fatalf("create sends on stale/replacement connection = %d/%d", firstCreates.Load(), laterCreates.Load())
+	}
+
+	// Simulate another route reconnect while the create response is in flight:
+	// remote create results must NOT be dropped on generation advance.
+	app.hub.mu.Lock()
+	app.hub.conns[host.ID].gen++
+	app.hub.mu.Unlock()
+	if !app.canApplyAgentCreateResult(host.ID, initial.gen, nil) {
+		t.Fatal("expected succeeded remote session create to still apply after generation advance")
+	}
+	if !app.canApplyAgentCreateResult(host.ID, initial.gen, errors.New("network dropped")) {
+		t.Fatal("expected failed remote session create to still restore draft after generation advance")
+	}
+	// Local server generation gating remains preserved.
+	app.server.gen = 1
+	if !app.canApplyAgentCreateResult(localServerID, 1, nil) {
+		t.Fatal("expected local session create with matching gen to apply")
+	}
+	app.server.gen = 2
+	if app.canApplyAgentCreateResult(localServerID, 1, nil) {
+		t.Fatal("expected local session create with stale gen to stay gated")
+	}
+}
+
+func TestProbeHigherRoutesSkipsNilPingOnlyCandidateWithoutPanic(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	status := kongd.ServerStatus{Running: true, InstanceID: "test-probe-ping-only", HostID: "host-probe-ping-only"}
+	activeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/ping" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			Subprotocols: []string{kongd.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+		write := func(value any) error {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			return conn.Write(ctx, websocket.MessageText, raw)
+		}
+		if err := write(kongd.WelcomeMessage{
+			Type:        "welcome",
+			Protocol:    kongd.ControlProtocol,
+			APIRevision: kongd.CurrentAPIRevision,
+			Client:      &kongd.WelcomeClient{ID: "test-client"},
+		}); err != nil {
+			return
+		}
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var request kongd.RequestMessage
+			if json.Unmarshal(raw, &request) != nil {
+				return
+			}
+			var payload any = struct{}{}
+			switch request.Method {
+			case "server.bootstrap":
+				payload = kongd.BootstrapOutput{ServerStatus: status}
+			case "server.status":
+				time.Sleep(5 * time.Millisecond)
+				payload = status
+			}
+			body, _ := json.Marshal(payload)
+			if err := write(kongd.ResponseMessage{Type: "response", ID: request.ID, Payload: body}); err != nil {
+				return
+			}
+		}
+	}))
+	defer activeServer.Close()
+
+	var slowPingCalls atomic.Int32
+	slowCandidate := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/ping" {
+			slowPingCalls.Add(1)
+			time.Sleep(35 * time.Millisecond)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer slowCandidate.Close()
+	slowFP := kongd.SPKIFingerprint(slowCandidate.Certificate())
+
+	cli, boot, err := kongd.Connect(ctx, kongd.ClientOptions{
+		Config:        kongd.Config{StateDir: t.TempDir()},
+		Endpoint:      activeServer.URL,
+		LiteBootstrap: true,
+		AutoStart:     false,
+	})
+	if err != nil {
+		t.Fatalf("connect active server: %v", err)
+	}
+	defer cli.Close(context.Background())
+
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	host := kongd.HostRecord{
+		ID:             "host-probe-ping-only",
+		Label:          "Probe Test Mac",
+		HostID:         status.HostID,
+		TLSFingerprint: slowFP,
+		Endpoints:      []string{activeServer.URL, slowCandidate.URL},
+	}
+	a.hub.conns[host.ID] = &serverConnState{
+		record:         host,
+		client:         cli,
+		connected:      true,
+		activeEndpoint: activeServer.URL,
+		activeRouteIdx: 0,
+		lastRouteIdx:   0,
+		transportKind:  "p2p",
+		gen:            1,
+		status:         boot.ServerStatus,
+		routes: []endpointRouteState{
+			{Endpoint: activeServer.URL, Transport: "p2p", Active: true},
+			{Endpoint: slowCandidate.URL, Transport: "lan", Probing: true},
+		},
+	}
+
+	// Regression for TestFlight v0.2.24/v0.2.25 crash:
+	// ProbeEndpointPing returns pingRTT >= activeRTT with client == nil, err == nil.
+	// probeHigherRoutesForHost must update candidate RTT metadata without selecting
+	// the nil-client probe as best or calling (*kongd.Client).Close on nil.
+	a.probeHigherRoutesForHost(host.ID, 1, host, len(host.Endpoints))
+
+	if slowPingCalls.Load() != 1 {
+		t.Fatalf("expected 1 /api/ping pre-check on slow candidate, got %d", slowPingCalls.Load())
+	}
+	a.hub.mu.RLock()
+	st := a.hub.conns[host.ID]
+	gotActiveIdx := st.activeRouteIdx
+	gotClient := st.client
+	gotCandRoute := st.routes[1]
+	a.hub.mu.RUnlock()
+	if gotActiveIdx != 0 || gotClient != cli {
+		t.Fatalf("expected active route 0 and original client preserved, got idx=%d clientMatch=%v", gotActiveIdx, gotClient == cli)
+	}
+	if gotCandRoute.Probing || gotCandRoute.LastErr != "" || gotCandRoute.RTTMs < 20 || gotCandRoute.CheckedAt.IsZero() {
+		t.Fatalf("expected candidate route RTT updated from ping pre-check, got %+v", gotCandRoute)
+	}
+}
+
+func TestPingSingleEndpointSkipsBootstrap(t *testing.T) {
+	status := kongd.ServerStatus{
+		Running:    true,
+		HostID:     "hostid-ping-only",
+		InstanceID: "inst-ping-only",
+		Version:    kongd.Version,
+	}
+	var bootstrapCalls atomic.Int32
+	var statusCalls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			Subprotocols: []string{kongd.ControlProtocol},
+		})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		ctx := r.Context()
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+		write := func(v any) error {
+			raw, err := json.Marshal(v)
+			if err != nil {
+				return err
+			}
+			return conn.Write(ctx, websocket.MessageText, raw)
+		}
+		if err := write(kongd.WelcomeMessage{
+			Type:        "welcome",
+			Protocol:    kongd.ControlProtocol,
+			APIRevision: kongd.CurrentAPIRevision,
+			Client:      &kongd.WelcomeClient{ID: "ping-probe-client"},
+		}); err != nil {
+			return
+		}
+		for {
+			_, raw, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var req kongd.RequestMessage
+			if json.Unmarshal(raw, &req) != nil {
+				return
+			}
+			switch req.Method {
+			case "server.bootstrap":
+				bootstrapCalls.Add(1)
+				_ = write(kongd.ResponseMessage{
+					Type:  "response",
+					ID:    req.ID,
+					Error: kongd.NewAPIError(kongd.ErrCodeTooLarge, 413, "response exceeds max_message_bytes"),
+				})
+			case "server.status":
+				statusCalls.Add(1)
+				body, _ := json.Marshal(status)
+				_ = write(kongd.ResponseMessage{Type: "response", ID: req.ID, Payload: body})
+			}
+		}
+	}))
+	defer srv.Close()
+
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	rec := kongd.HostRecord{
+		ID:        "host:ping-no-bootstrap",
+		Label:     "Large Store Host",
+		HostID:    status.HostID,
+		Endpoints: []string{srv.URL},
+		Disabled:  true,
+	}
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: []kongd.HostRecord{rec}})
+	a.pingSingleEndpointAsync(rec.ID, 0)
+
+	deadline := time.Now().Add(3 * time.Second)
+	var snap serverConnState
+	for time.Now().Before(deadline) {
+		snap, _ = a.remoteConnSnapshot(rec.ID)
+		if len(snap.routes) == 1 && !snap.routes[0].Probing && !snap.routes[0].CheckedAt.IsZero() {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if len(snap.routes) != 1 || snap.routes[0].LastErr != "" || snap.routes[0].RTTMs <= 0 {
+		t.Fatalf("expected lightweight route speed test to succeed despite 413 on server.bootstrap, got %+v", snap.routes)
+	}
+	if got := bootstrapCalls.Load(); got != 0 {
+		t.Fatalf("expected 0 server.bootstrap calls during route speed test, got %d", got)
+	}
+	if got := statusCalls.Load(); got != 1 {
+		t.Fatalf("expected 1 server.status call during route speed test, got %d", got)
+	}
+}
+
+func TestRemoteHostAgentIndexDeltaEvent(t *testing.T) {
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: t.TempDir()}
+	defer a.shutdownRemoteHub()
+
+	sid := "host:delta-remote"
+	baseSnap := qualifyAgentIndex(sid, agentsvc.IndexSnapshot{
+		Revision: 5,
+		Projects: []agentsvc.Project{{ID: "proj-1", Name: "RemoteProj", RootPath: "/srv/app"}},
+		Sessions: []agentsvc.Session{
+			{ID: "sess-1", ProjectID: "proj-1", Title: "Initial", UpdatedAt: 100},
+		},
+	})
+	a.hub.conns[sid] = &serverConnState{
+		record:     kongd.HostRecord{ID: sid, Label: "Remote Delta"},
+		connected:  true,
+		gen:        3,
+		agentIndex: baseSnap,
+	}
+	a.rebuildMergedAgentIndex()
+
+	delta := agentsvc.IndexDelta{
+		BaseRevision: 5,
+		Revision:     6,
+		UpsertedSessions: []agentsvc.Session{
+			{ID: "sess-1", ProjectID: "proj-1", Title: "Updated Title", UpdatedAt: 200},
+			{ID: "sess-2", ProjectID: "proj-1", Title: "New Child", UpdatedAt: 250, Lineage: agentsvc.SessionLineage{ParentSessionID: "sess-1", Kind: agentsvc.LineageKindSideChatFleeting}},
+		},
+	}
+	raw, _ := json.Marshal(delta)
+	a.handleRemoteHostEvent(sid, 3, kongd.SequencedEvent{Seq: 1, Type: "agent_index_delta", Data: raw})
+
+	a.hub.mu.RLock()
+	gotIdx := a.hub.conns[sid].agentIndex
+	a.hub.mu.RUnlock()
+	if gotIdx.Revision != 6 || len(gotIdx.Sessions) != 2 {
+		t.Fatalf("expected rev=6 with 2 qualified sessions, got rev=%d len=%d", gotIdx.Revision, len(gotIdx.Sessions))
+	}
+	if gotIdx.Sessions[0].ID != qualifyServerEntityID(sid, "sess-2") ||
+		gotIdx.Sessions[0].Lineage.ParentSessionID != qualifyServerEntityID(sid, "sess-1") {
+		t.Fatalf("expected newest session first with qualified parent ID, got %+v", gotIdx.Sessions[0])
+	}
+	if gotIdx.Sessions[1].Title != "Updated Title" {
+		t.Fatalf("expected sess-1 title updated, got %+v", gotIdx.Sessions[1])
 	}
 }

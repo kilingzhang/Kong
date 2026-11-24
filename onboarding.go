@@ -63,6 +63,7 @@ type onboardingState struct {
 	open            bool
 	replay          bool
 	step            int
+	stepDir         int
 	stepChangedAt   time.Time
 	seedOverride    uint64
 	materialSeg     int
@@ -325,6 +326,11 @@ func (a *app) setOnboardingStep(next int, now time.Time) {
 	if next == a.onboarding.step {
 		return
 	}
+	if next > a.onboarding.step {
+		a.onboarding.stepDir = 1
+	} else {
+		a.onboarding.stepDir = -1
+	}
 	a.onboarding.step = next
 	a.onboarding.stepChangedAt = now
 	if w, h := a.onboarding.fluid.lastBoxW, a.onboarding.fluid.lastBoxH; w > 0 && h > 0 {
@@ -380,19 +386,22 @@ func (a *app) onboardingStepProgress(el ui.Element, c *ui.Context) float32 {
 	return el.AnimateTo("onboard-step-prog", target, anim)
 }
 
-func (a *app) onboardingStageMotion(c *ui.Context, disableMotion bool) (opacity float32, offsetY float32) {
+func (a *app) onboardingStageMotion(c *ui.Context, disableMotion bool) (opacity float32, offsetX float32, offsetY float32) {
 	if disableMotion || a.onboarding.stepChangedAt.IsZero() {
-		return 1, 0
+		return 1, 0, 0
 	}
 	since := c.Now().Sub(a.onboarding.stepChangedAt).Seconds()
-	const dur = 0.22
+	const dur = 0.24
 	if since < 0 || since >= dur {
-		return 1, 0
+		return 1, 0, 0
 	}
 	c.AnimationFrame()
 	t := float32(since / dur)
 	ease := 1 - (1-t)*(1-t)*(1-t)
-	return 0.72 + 0.28*ease, 8.0 * (1 - ease)
+	if a.useTouchUI(c) && a.onboarding.stepDir != 0 {
+		return 0.65 + 0.35*ease, float32(a.onboarding.stepDir) * 28.0 * (1 - ease), 0
+	}
+	return 0.72 + 0.28*ease, 0, 8.0 * (1 - ease)
 }
 
 type pixelFluidSpec struct {
@@ -930,6 +939,11 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 		leftInset = 16
 	}
 	headerH := a.touchControlSize(c, max(barH, 44))
+	rightInset := float32(14)
+	if !a.isDesktopPlatform() || a.useTouchUI(c) {
+		headerH = max(headerH, 54)
+		rightInset = 16
+	}
 	winW, winH := vp.WindowW, vp.WindowH
 	compactLayout := !a.isDesktopPlatform() || vp.UsableW < 960 || (winH > 0 && winH < 680)
 
@@ -941,7 +955,7 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 		inner.Children(func() {
 			// Top bar: traffic-light clear drag region, slim step indicator, language selector & skip/close.
 			topbar := ui.Row(c.Key("onboarding-topbar")).Height(headerH).Shrink(0).AlignItems(ui.Center).
-				Padding(0, 14, 0, leftInset).Gap(10)
+				Padding(0, rightInset, 0, leftInset).Gap(10)
 			if a.isDesktopPlatform() {
 				topbar.DragWindow()
 			}
@@ -984,6 +998,7 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 							ui.Box(c).Size(pillW, 8).Radius(4).Background(pillCol)
 						})
 						dot.OnClick(func() {
+							a.touchHapticSelection(c)
 							a.setOnboardingStep(idx, c.Now())
 						})
 					}
@@ -995,33 +1010,55 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 				})
 
 				ui.Row(c.Key("onboarding-top-actions")).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
-					settingsSelect(c.Key("onboarding-language"), &a.prefs.Interface.Language, languageSelectOptions(tx)).
+					langSel := settingsSelect(c.Key("onboarding-language"), &a.prefs.Interface.Language, languageSelectOptions(tx)).
 						MinWidth(min(132, max(92, vp.UsableW*0.30))).Label(tx.LanguageLabel()).OnChange(func() {
 						a.setLanguage(a.prefs.Interface.Language)
 					})
+					if !a.isDesktopPlatform() || a.useTouchUI(c) {
+						langSel.Height(34).Radius(17).Padding(0, 8, 0, 13)
+					}
 
 					skipLabel := tx.OnboardingSkip()
 					if a.onboarding.replay {
 						skipLabel = tx.OnboardingClose()
 					}
-					skipBtn := ui.ButtonBase(c.Key("onboarding-skip")).Height(a.touchControlSize(c, 26)).Padding(0, 10).Radius(7).
+					skipBtn := ui.ButtonBase(c.Key("onboarding-skip")).Height(a.touchControlSize(c, 26)).
 						Center().Label(skipLabel)
-					if skipBtn.Pressed() {
-						skipBtn.Background(p.Pressed)
-					} else if skipBtn.Hovered() {
-						skipBtn.Background(p.Hover)
+					applyTouchPressScale(c, skipBtn, 0.94, disableMotion)
+					if a.useTouchUI(c) {
+						skipBtn.Children(func() {
+							pill := ui.Row(c).Height(34).MinWidth(minTouchTarget).Padding(0, 14).Radius(17).Center()
+							if skipBtn.Pressed() {
+								pill.Background(p.Pressed).Border(0.75, t.Text.Alpha(.16))
+							} else {
+								pill.Background(p.SurfaceSubtle.Alpha(0.72)).Border(0.75, t.Text.Alpha(.12))
+							}
+							pill.Children(func() {
+								ui.Text(c, skipLabel).FontSize(14).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+							})
+						})
+					} else {
+						skipBtn.Padding(0, 10).Radius(8)
+						if skipBtn.Pressed() {
+							skipBtn.Background(p.Pressed)
+						} else if touchHover(c, skipBtn) {
+							skipBtn.Background(p.Hover)
+						}
+						skipBtn.Children(func() {
+							ui.Text(c, skipLabel).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
+						})
 					}
-					skipBtn.Children(func() {
-						ui.Text(c, skipLabel).FontSize(12.5).TextColor(tones.Secondary).SingleLine()
+					skipBtn.OnClick(func() {
+						a.touchHapticLight(c)
+						a.completeOnboarding()
 					})
-					skipBtn.OnClick(a.completeOnboarding)
 				})
 			})
 
-			stageOpacity, stageOffsetY := a.onboardingStageMotion(c, disableMotion)
+			stageOpacity, stageOffsetX, stageOffsetY := a.onboardingStageMotion(c, disableMotion)
 			renderStage := func() {
 				stage := ui.Column(c.Key("onboard-stage")).FillWidth().AlignItems(ui.Center).
-					Opacity(stageOpacity).Translate(0, stageOffsetY)
+					Opacity(stageOpacity).Translate(stageOffsetX, stageOffsetY)
 				stage.Children(func() {
 					switch step {
 					case onboardStepWelcome:
@@ -1051,7 +1088,7 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 						}
 						return ui.Point{}
 					},
-					Animation: a.gestureDragAnim(c),
+					Animation: a.gestureNavAnim(c),
 				})
 				bodyWrap.Translate(-bodyWrap.DragOffset().X*0.72, 0)
 			} else {
@@ -1275,7 +1312,7 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 						active := a.motionSeg == seg
 						btn := ui.ButtonBase(c.Key("onboard-motion-choice-"+strconv.Itoa(seg))).
 							MinWidth(130).MinHeight(a.touchControlSize(c, 36)).Grow(1).Padding(0, 12).
-							Radius(8).Center().Label(opt.label).AccessSelected(active)
+							Radius(9).Center().Label(opt.label).AccessSelected(active)
 						if active {
 							btn.Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.5))
 						} else if btn.Pressed() {
@@ -1283,6 +1320,7 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 						} else {
 							btn.Background(p.SurfaceSubtle).Border(1, p.Border)
 						}
+						applyTouchPressScale(c, btn, 0.96, disableMotion)
 						txtCol := p.Text
 						weight := 500
 						if active {
@@ -1293,6 +1331,7 @@ func (a *app) renderOnboardingAppearanceStep(c *ui.Context, t *ui.Theme, p uiPal
 							ui.Text(c, opt.label).FontSize(12.5).FontWeight(weight).TextColor(txtCol).SingleLine()
 						})
 						btn.OnClick(func() {
+							a.touchHapticSelection(c)
 							a.motionSeg = seg
 							a.motion = int(segmentIndexToMotion(seg))
 							a.preferencesChanged()
@@ -1471,15 +1510,15 @@ func (a *app) renderOnboardingReadyStep(c *ui.Context, t *ui.Theme, p uiPalette,
 			ui.Text(c, tx.OnboardingShortcutsHeading()).FontSize(11.5).FontWeight(600).TextColor(tones.Tertiary)
 			newChatKey := a.shortcutDisplayFor("session.new")
 			if newChatKey == "" {
-				newChatKey = "⇧⌘N"
+				newChatKey = platformCmdKeyText("⇧⌘N", "Ctrl+Shift+N")
 			}
 			paletteKey := a.shortcutDisplayFor("session.switch")
 			if paletteKey == "" {
-				paletteKey = "⌘K"
+				paletteKey = platformCmdKeyText("⌘K", "Ctrl+K")
 			}
 			sidebarKey := a.shortcutDisplayFor("client.sidebar.toggle")
 			if sidebarKey == "" {
-				sidebarKey = "⌘/"
+				sidebarKey = platformCmdKeyText("⌘/", "Ctrl+/")
 			}
 			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 				a.renderOnboardingShortcutChip(c, p, tones, tx.OnboardingShortcutNewChat(), newChatKey)
@@ -1544,37 +1583,46 @@ func (a *app) renderOnboardingShortcutChip(c *ui.Context, p uiPalette, tones age
 }
 
 func (a *app) renderOnboardingSecondaryBtn(c *ui.Context, p uiPalette, tones agentTones, key, label string, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(a.touchControlSize(c, 32)).Padding(0, 14).Radius(8).Center().Label(label).
+	btn := ui.ButtonBase(c.Key(key)).Height(a.touchControlSize(c, 32)).Padding(0, 14).Radius(9).Center().Label(label).
 		Border(0.5, p.BorderStrong)
 	if btn.Pressed() {
 		btn.Background(p.Pressed)
-	} else if btn.Hovered() {
+	} else if touchHover(c, btn) {
 		btn.Background(p.Hover)
 	} else {
 		btn.Background(p.SurfaceSubtle)
 	}
+	applyTouchPressScale(c, btn, 0.96, a.agentMotionDisabled(c))
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(13).TextColor(p.Text).SingleLine()
 	})
-	btn.OnClick(onClick)
+	btn.OnClick(func() {
+		a.touchHapticSelection(c)
+		if onClick != nil {
+			onClick()
+		}
+	})
 }
 
 func (a *app) renderOnboardingPrimaryCTA(c *ui.Context, p uiPalette, key, label string, disableMotion bool, onClick func()) {
-	btn := ui.ButtonBase(c.Key(key)).Height(a.touchControlSize(c, 36)).Padding(0, 20).Radius(9).Center().Gap(7).Label(label)
+	btn := ui.ButtonBase(c.Key(key)).Height(a.touchControlSize(c, 36)).Padding(0, 20).Radius(10).Center().Gap(7).Label(label)
 	switch {
 	case btn.Pressed():
 		btn.Background(p.Accent.Alpha(0.84))
-		if !disableMotion {
-			btn.Scale(0.985, 0.985)
-		}
-	case btn.Hovered():
+	case touchHover(c, btn):
 		btn.Background(p.Accent.Mix(ui.Hex("#ffffff"), 0.08))
 	default:
 		btn.Background(p.Accent)
 	}
+	applyTouchPressScale(c, btn, 0.96, disableMotion)
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
 		navForwardIcon.standardView(c, p.AccentOnSolid).Shrink(0)
 	})
-	btn.OnClick(onClick)
+	btn.OnClick(func() {
+		a.touchHapticMedium(c)
+		if onClick != nil {
+			onClick()
+		}
+	})
 }

@@ -1697,7 +1697,7 @@ func (a *app) renderWireInspectorTurnStream(
 	}
 	if st.loadErr != "" && len(turns) == 0 {
 		ui.Column(c.Key("wire-err-"+blk.ID)).Grow(1).FillWidth().Center().Padding(24).Children(func() {
-			ui.Text(c, st.loadErr).FontSize(12).TextColor(p.Danger)
+			ui.Text(c, st.loadErr).FontSize(12).TextColor(p.Danger).Selectable()
 		})
 		return
 	}

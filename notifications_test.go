@@ -9,6 +9,7 @@ import (
 	"kong/internal/agentsvc"
 	"kong/internal/testpreview"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -197,6 +198,129 @@ func TestAgentTurnDrivesWorkingActivity(t *testing.T) {
 	}
 	if a.notices.toast != nil && a.notices.toast.ID == id {
 		t.Fatal("turn completion left the Working card on screen")
+	}
+}
+
+func TestWorkingActivitySoundPlaysOnceAcrossWakeupTurnsAndSkipsReplay(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Notifications.Sounds = true
+	a.prefs.Notifications.Working.Enabled = true
+	a.prefs.Notifications.Working.Tabs = true
+	a.prefs.Notifications.Working.Sound = true
+	a.prefs.Notifications.Working.SoundName = "Loading"
+	svc := &recordingNoticeService{}
+	a.notices.service = svc
+
+	a.applyAgentIndex(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "p1", Name: "Kong"}},
+		Sessions: []agentsvc.Session{
+			{ID: "s1", ProjectID: "p1", Title: "Out-of-turn wakeups", Status: "idle"},
+			{ID: "s2", ProjectID: "p1", Title: "Already running at connect", Status: "running"},
+		},
+	})
+	// Simulate initial connect where s2 was already running before the client attached.
+	a.onAgentServerConnected(agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "p1", Name: "Kong"}},
+		Sessions: []agentsvc.Session{
+			{ID: "s1", ProjectID: "p1", Title: "Out-of-turn wakeups", Status: "idle"},
+			{ID: "s2", ProjectID: "p1", Title: "Already running at connect", Status: "running"},
+		},
+	}, true)
+
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: "s1", TurnID: "t1"})
+	id := agentWorkingActivityID("s1")
+	if _, ok := a.notices.events[id]; !ok {
+		t.Fatal("expected Working activity recorded on first turn_started")
+	}
+	if _, hasExpiry := a.notices.eventUntil[id]; hasExpiry {
+		t.Fatal("expected Working activity to stay active until cleared rather than expiring in 4s")
+	}
+	if runtime.GOOS == "darwin" && len(svc.played) != 1 {
+		t.Fatalf("expected 1 sound on initial turn_started, got %v", svc.played)
+	}
+
+	// Out-of-turn / background continuation cycles keep the session active and must not chime again.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:                "turn_completed",
+		SessionID:           "s1",
+		TurnID:              "t1",
+		Status:              "completed",
+		WillContinue:        true,
+		BackgroundTaskCount: 1,
+	})
+	a.notices.mu.Lock()
+	a.notices.toast = nil
+	a.notices.mu.Unlock()
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: "s1", TurnID: "t2"})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		Type:                    "turn_completed",
+		SessionID:               "s1",
+		TurnID:                  "t2",
+		Status:                  "completed",
+		WillContinue:            true,
+		BackgroundWakeupPending: true,
+	})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: "s1", TurnID: "t3"})
+	if runtime.GOOS == "darwin" && len(svc.played) != 1 {
+		t.Fatalf("expected no repeated Working sounds across continuation turns, got %v", svc.played)
+	}
+	if a.notices.toast != nil {
+		t.Fatalf("expected continuation turn_started not to re-pop dismissed toast, got %+v", a.notices.toast)
+	}
+
+	// Pre-existing running session at connect must not chime on subsequent wakeup turn_started.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: "s2", TurnID: "s2-t2"})
+	if runtime.GOOS == "darwin" && len(svc.played) != 1 {
+		t.Fatalf("expected pre-existing running session not to chime on wakeup, got %v", svc.played)
+	}
+
+	// Final settlement clears the working notification state.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: "s1", TurnID: "t3", Status: "completed"})
+	if _, ok := a.notices.events[id]; ok {
+		t.Fatal("expected final turn_completed to clear Working activity")
+	}
+
+	// Replaying buffered events on attach/switch must never play notification sounds.
+	a.agent.replayingEvents++
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: "s1", TurnID: "t-replay"})
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_completed", SessionID: "s1", TurnID: "t-replay", Status: "completed"})
+	a.agent.replayingEvents--
+	if runtime.GOOS == "darwin" && len(svc.played) != 1 {
+		t.Fatalf("expected buffered replay not to play sounds, got %v", svc.played)
+	}
+
+	// A genuine new turn after settling notifies once again.
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{Type: "turn_started", SessionID: "s1", TurnID: "t4"})
+	if runtime.GOOS == "darwin" && len(svc.played) != 2 {
+		t.Fatalf("expected new turn after idle to play Working sound once, got %v", svc.played)
+	}
+}
+
+func TestHandleActivityDeduplicatesSameActiveEventSound(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Notifications.Sounds = true
+	a.prefs.Notifications.Working.Enabled = true
+	a.prefs.Notifications.Working.Sound = true
+	a.prefs.Notifications.Working.SoundName = "Loading"
+	a.prefs.Notifications.Done.Enabled = true
+	a.prefs.Notifications.Done.Sound = true
+	a.prefs.Notifications.Done.SoundName = "Success"
+	svc := &recordingNoticeService{}
+	a.notices.service = svc
+
+	a.HandleActivity(ActivityEvent{ID: "job-1", Title: "Working", Status: "working", KeepUntilCleared: true})
+	a.HandleActivity(ActivityEvent{ID: "job-1", Title: "Working", Status: "working", KeepUntilCleared: true})
+	if runtime.GOOS == "darwin" && len(svc.played) != 1 {
+		t.Fatalf("expected repeated same-status HandleActivity to play sound once, got %v", svc.played)
+	}
+
+	a.HandleActivity(ActivityEvent{ID: "job-1", Title: "Done", Status: "done"})
+	if runtime.GOOS == "darwin" && (len(svc.played) != 2 || svc.played[1] != "Success") {
+		t.Fatalf("expected status transition to done to play Success, got %v", svc.played)
 	}
 }
 

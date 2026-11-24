@@ -89,19 +89,31 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, t *ui.Theme, p uiPalette
 			}
 		}
 	})
-	if !card.open {
+	if !card.open && !isPhoneWorkspace(c) {
 		return
 	}
 
 	surf := a.agentSurfaces(t, p)
-	ui.PopoverBase(c, btn, &card.open, func(panel ui.Element) {
-		title := tx.AgentMemoryCitationsTitle()
-		renderBatch1PopoverFrame(c, t, surf, panel, 344, title, btn, card.openedAt, a.agentMotionDisabled(c))
-		panel.Padding(8).Gap(4).Radius(10).NoShadow().Shadow(0, 8, 24, -2, ui.RGBA(0, 0, 0, 0.20))
-		ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Text).Padding(1, 4)
+	title := tx.AgentMemoryCitationsTitle()
+	phonePopoverOrSheet(c, "memory-citations-sheet-"+blockID+"-"+itemKey, btn, &card.open, title, surf.PopoverBg, surf.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
+		if !sheet {
+			renderBatch1PopoverFrame(c, t, surf, panel, 344, title, btn, card.openedAt, a.agentMotionDisabled(c))
+			panel.Padding(8).Gap(4).Radius(10).NoShadow().Shadow(0, 8, 24, -2, ui.RGBA(0, 0, 0, 0.20))
+			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Text).Padding(1, 4)
+		} else {
+			ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			})
+		}
 		_, windowHeight := c.Size()
-		ui.Scroll(c.Key("memory-citation-list")).Column().FillWidth().MinWidth(0).
-			MaxHeight(min(272, windowHeight*0.45)).KeepScrollbars(true).Padding(0, 5, 0, 0).Gap(2).Children(func() {
+		sc := ui.Scroll(c.Key("memory-citation-list")).Column().FillWidth().MinWidth(0).
+			KeepScrollbars(true).Padding(0, 5, 0, 0).Gap(2)
+		if sheet {
+			sc.Grow(1).MinHeight(0)
+		} else {
+			sc.MaxHeight(min(272, windowHeight*0.45))
+		}
+		sc.Children(func() {
 			divider := func() {
 				ui.Box(c).FillWidth().Shrink(0).Height(0.5).Margin(0, 4).Background(surf.PopoverBorder)
 			}

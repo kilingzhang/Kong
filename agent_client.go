@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,24 +34,50 @@ const (
 	// longer than the server's internal 15s hydrate budget so the server's
 	// descriptive error can reach the UI before the client gives up.
 	agentAttachTimeout = 20 * time.Second
+	// remoteAgentAttachTimeout gives high-latency P2P/relay links enough room
+	// for server hydration plus transfer of a bounded 450 KiB hydrate payload.
+	remoteAgentAttachTimeout = 30 * time.Second
+	// remoteAgentDetachGrace keeps recently-viewed remote sessions subscribed
+	// briefly after switching away so flipping back and forth is instant with
+	// zero detach/re-attach round trips or missed live events.
+	remoteAgentDetachGrace = 5 * time.Second
+	// remoteAgentSwitchDebounce delays uncached remote hydrations briefly only
+	// when another attach on the same host is already in flight, avoiding piles
+	// of 450 KiB payloads while rapidly clicking or arrow-keying through sessions.
+	remoteAgentSwitchDebounce = 120 * time.Millisecond
 	// codexAttachMaxAttempts is the total number of hydration attempts
 	// (initial try plus automatic retries) before asking the user to retry.
 	agentAttachMaxAttempts = 3
 	agentAttachRetryDelay  = 900 * time.Millisecond
 )
 
+func agentAttachTimeoutForServer(ownerSID string) time.Duration {
+	if normalizeServerID(ownerSID) != localServerID {
+		return remoteAgentAttachTimeout
+	}
+	return agentAttachTimeout
+}
+
 type agentPendingReplace struct {
-	Start int
-	End   int
-	Text  string
+	Start    int
+	End      int
+	Text     string
+	HasPre   bool
+	PreText  string
+	PostText string
 }
 
 type agentPaneDraft struct {
-	draft            string
-	modelOverride    string
-	effortOverride   string
-	sandboxOverride  string
-	scrollY          float32
+	draft                    string
+	engineOverride           string
+	modelOverride            string
+	effortOverride           string
+	sandboxOverride          string
+	contextWindowOverride    string
+	alwaysThinkingOverride   *bool
+	ultracodeOverride        *bool
+	providerInstanceOverride string
+	scrollY                  float32
 	pinnedBottom     bool
 	attachments      []string
 	media            []agentsvc.MediaInput
@@ -100,10 +127,15 @@ type agentRenderItem struct {
 	Citations           *agentsvc.MemoryCitationMeta
 	Subagents           []agentsvc.SubagentStateMeta
 	SchedulerEvent      *agentsvc.SchedulerEventMeta
+	ArtifactCard        *agentsvc.ArtifactCardMeta
+	ExtensionEvent      *agentsvc.ExtensionEventMeta
 	ApprovalOutcome     string
 	HandlerAttribution  string
 	CompactedFromTokens int64
 	CompactedToTokens   int64
+	ScheduledTaskID     string
+	ScheduledTaskTitle  string
+	FreshContext        bool
 	DetailTruncated     bool
 	HasDetail           bool
 	DetailLoading       bool
@@ -137,14 +169,25 @@ type agentSessionView struct {
 	compacting                 bool
 	compactedAt                time.Time
 	status                     string
+	workingNotified            bool
 	contentSeq                 uint64
+	renderEpoch                uint64
 	hydrated                   bool
 	needsHydrate               bool
 	hydrating                  bool
+	forceRefreshing            bool
 	hydrateAttempt             int
 	hydrateError               bool
 	attachInFlight             bool
+	attachOp                   uint64
 	attachSeq                  uint64
+	detachTimer                *time.Timer
+	attachDebounceTimer        *time.Timer
+	lastViewedAt               time.Time
+	cachedServerInstanceID     string
+	cachedSessionUpdatedAt     int64
+	cacheDirty                 bool
+	turnStatus                 map[string]string
 	truncated                  bool
 	olderBusy                  bool
 	olderError                 bool
@@ -156,9 +199,11 @@ type agentSessionView struct {
 	activeTurnID               string
 	sideChatCompletedTurnID    string
 	turnError                  string
+	turnErrorResetAt           string
 	retryNotice                string
 	retryAttempt               int
 	retryMax                   int
+	retryDelayMs               int64
 	interrupted                bool
 	expandedThoughts           map[string]bool
 	timelineGroups             map[string]*agentTimelineGroupState
@@ -172,8 +217,10 @@ type agentSessionView struct {
 	toolCompactHeights         map[string]float32
 	toolScrolls                map[string]*ui.ScrollState
 	toolNavOpen                map[string]*bool
+	schedPromptExpanded        map[string]bool
 	toolSectionOffsets         map[string][]float32
 	disclosureExpandSeq        uint64
+	turnStartedAtMs            map[string]int64
 	turnDurationMs             map[string]int64
 	turnCompletedAtMs          map[string]int64
 	traceWasRunning            map[string]bool
@@ -184,11 +231,16 @@ type agentSessionView struct {
 	copiedAt                   time.Time
 	copiedToolKey              string
 	copiedToolAt               time.Time
-	savedDraft                 string
-	savedModelOverride         string
-	savedEffortOverride        string
-	savedSandboxOverride       string
-	savedScrollY               float32
+	savedDraft                    string
+	savedEngineOverride           string
+	savedModelOverride            string
+	savedEffortOverride           string
+	savedSandboxOverride          string
+	savedContextWindowOverride    string
+	savedAlwaysThinkingOverride   *bool
+	savedUltracodeOverride        *bool
+	savedProviderInstanceOverride string
+	savedScrollY                  float32
 	savedPinnedBottom          bool
 	savedAttachments           []string
 	savedMedia                 []agentsvc.MediaInput
@@ -246,6 +298,7 @@ type agentSessionView struct {
 	cachedTurnsLast     *agentRenderItem
 	cachedTurnsActiveID string
 	cachedDisplayTurns  [][]agentTurnSegment
+	cachedTurnLabels    []string
 	cachedTraceSeq      uint64
 	cachedTraceLen      int
 	cachedTraceFirst    *agentRenderItem
@@ -264,6 +317,7 @@ type agentMdOptsKey struct {
 	fontSize        float32
 	lineHeight      float32
 	blockID         string
+	serverID        string
 	projectRoot     string
 	remoteFS        bool
 	compactViewport bool
@@ -284,6 +338,15 @@ type agentCodeLinkCacheEntry struct {
 	ok  bool
 }
 
+type agentRemoteStatEntry struct {
+	exists      bool
+	loaded      bool
+	loading     bool
+	checkedAt   time.Time
+	nextCheckAt time.Time
+	failCount   int
+}
+
 type agentPaneView struct {
 	draft                     string
 	scroll                    ui.ScrollState
@@ -298,6 +361,11 @@ type agentPaneView struct {
 	prependAnchorMaxY         float32
 	holdScrollFrames          int
 	disclosureAnimating       bool
+	disclosureAnchorKey       string
+	disclosureAnchorTargetY   float32
+	disclosureAnchorCurrentY  float32
+	disclosureAnchorObserved  bool
+	disclosureAnchorFrames    int
 	streamingActive           bool
 	pendingChipLabel          string
 	pendingChipError          bool
@@ -306,6 +374,10 @@ type agentPaneView struct {
 	modelOverride             string
 	effortOverride            string
 	sandboxOverride           string
+	contextWindowOverride     string
+	alwaysThinkingOverride    *bool
+	ultracodeOverride         *bool
+	providerInstanceOverride  string
 	composerSelProject        string
 	composerSelApplied        composerProjectSelection
 	targetProjectID           string
@@ -367,6 +439,9 @@ type agentPaneView struct {
 	fileSearchLoading         bool
 	fileSearchSeq             uint64
 	pendingTextReplace        *agentPendingReplace
+	composerSelStart          int
+	composerSelEnd            int
+	composerSelTracked        bool
 	reqQuestionIdx            int
 	reqActiveID               string
 	reqScopeSession           bool
@@ -420,6 +495,18 @@ type agentPaneView struct {
 	tdCardScroll              ui.ScrollState
 	tdCommitFilesScroll       ui.ScrollState
 	tdBranchScroll            ui.ScrollState
+	chatPaneBounds            ui.Rect
+	tdCardCoreKey             string
+	tdCardCoreFullH           float32
+	tdCardCoreCompactH        float32
+	tdLineageSessionID        string
+	tdPrevAgentsExpanded      bool
+	tdActiveVisibleCount      int
+	tdPrevVisibleCount        int
+	tdSideChatsVisibleCount   int
+	tdActiveScroll            ui.ScrollState
+	tdPrevScroll              ui.ScrollState
+	tdSideChatsScroll         ui.ScrollState
 	reviewPopoverOpen         bool
 	reviewError               string
 	reviewOpenedAt            time.Time
@@ -443,6 +530,7 @@ type agentPaneView struct {
 	mdFrameTx                 locales.Messages
 	codeLinkCacheRoot         string
 	codeLinkCacheRemoteFS     bool
+	codeLinkCacheServerID     string
 	codeLinkCache             map[string]agentCodeLinkCacheEntry
 	citationMessageIDs        map[uint64]string
 	citationMessageElementIDs map[string]uint64
@@ -471,47 +559,86 @@ type agentPaneView struct {
 	citationComment           *agentCitationCommentState
 	citationCommentHandle     ui.Handle
 	composerCitationRects     []ui.Rect
+	draftRestoredKey          string
+	lastSyncedDraft           composerDraftSnapshot
 }
 
 type agentGitBranchEntry struct {
-	branch    string
-	isRepo    bool
-	checkedAt time.Time
-	loading   bool
+	branch      string
+	isRepo      bool
+	checkedAt   time.Time
+	nextCheckAt time.Time
+	failCount   int
+	loading     bool
 }
 
 type agentGitSummaryEntry struct {
-	summary   kongd.FSGitSummaryOutput
-	checkedAt time.Time
-	loading   bool
-	err       string
-	gen       uint64
+	summary     kongd.FSGitSummaryOutput
+	checkedAt   time.Time
+	nextCheckAt time.Time
+	failCount   int
+	loading     bool
+	err         string
+	gen         uint64
 }
 
 type agentThumbEntry struct {
-	loaded  bool
-	loading bool
-	ok      bool
-	src     ui.ImageSource
-	gifData []byte
-	w       int
-	h       int
-	size    int64
+	loaded       bool
+	loading      bool
+	revalidating bool
+	ok           bool
+	isPreview    bool
+	remoteSID    string
+	remotePath   string
+	src          ui.ImageSource
+	gifData      []byte
+	w            int
+	h            int
+	origW        int
+	origH        int
+	size         int64
+	contentHash  [32]byte
+	hasHash      bool
+	checkedAt    time.Time
+	lastUsedAt   time.Time
 }
 
 // codexImagePreview holds the image shown in the workspace lightbox shared by
 // chat attachments and file preview panes.
 type agentImagePreview struct {
-	open      bool
-	src       ui.ImageSource
-	label     string
-	width     int
-	height    int
-	size      int64
-	zoom      float32
-	scroll    ui.ScrollState
-	gifPlayer *ui.VideoPlayer
-	cancelGIF func()
+	open             bool
+	inSettingsWindow bool
+	src              ui.ImageSource
+	label            string
+	width            int
+	height           int
+	size             int64
+	zoom             float32
+	scroll           ui.ScrollState
+	gifPlayer        *ui.VideoPlayer
+	cancelGIF        func()
+	cancelFullRes    func()
+	upgradingFullRes bool
+	editTarget       *agentImageEditTarget
+}
+
+// agentVideoPreview holds the video shown in the workspace lightbox/fullscreen
+// overlay shared by inline Markdown videos and split file preview panes.
+type agentVideoPreview struct {
+	open           bool
+	title          string
+	path           string
+	modTime        time.Time
+	size           int64
+	blockID        string
+	baseDir        string
+	player         *ui.VideoPlayer
+	borrowedInline bool
+	borrowedFP     *filePreviewPane
+	fullscreen     bool
+	errMsg         string
+	muted          bool
+	loop           bool
 }
 
 type workspaceNavEntry struct {
@@ -535,6 +662,15 @@ type agentFrontendState struct {
 	// since the last connect. Until then the session list is empty, so
 	// restart policies must not treat that emptiness as "no running turns".
 	indexLoaded           bool
+	lookupRev             uint64
+	lookupSessLen         int
+	lookupProjLen         int
+	lookupSessFirstID     string
+	lookupSessLastID      string
+	lookupProjFirstID     string
+	lookupProjLastID      string
+	sessionIdxByID        map[string]int
+	projectIdxByID        map[string]int
 	daemon                agentsvc.DaemonStatus
 	daemonLoaded          bool
 	daemonLoading         bool
@@ -548,13 +684,12 @@ type agentFrontendState struct {
 	agySettings           antigravitySettingsFormState
 	claude                agentsvc.ClaudeStatus
 	claudeLoaded          bool
-	claudeLoading         bool
-	claudeErr             string
 	claudeSettings        claudeSettingsFormState
 	sessions              map[string]*agentSessionView
 	panes                 map[string]*agentPaneView
 	collapsedProjects     map[string]bool
 	selectedProjectID     string
+	selectedProjectAuto   bool
 	renamingSessionID     string
 	renamingSessionSource string
 	renameOriginalTitle   string
@@ -586,15 +721,22 @@ type agentFrontendState struct {
 	projectFilterShown      string
 	projectFilterShownQuery string
 	workingExpanded         bool
+	scheduledExpanded       bool
 	olderExpanded           bool
 	settledExpanded         bool
 	sidebarRecentSessionID  string
 	sidebarRecentPosition   int
 	sidebarListScroll       ui.ScrollState
 	sidebarSearchScroll     ui.ScrollState
+	paletteScroll           ui.ScrollState
+	sidebarBucketsCache     sidebarBucketsCacheState
+	paletteCache            quickPaletteCacheState
 	rollbackConfirm         agentRollbackConfirm
 	sideChatDeleteConfirm   agentSideChatDeleteConfirm
 	imagePreview            agentImagePreview
+	imageEditor             agentImageEditor
+	imageEditorOriginals    map[string]agentsvc.MediaInput
+	videoPreview            agentVideoPreview
 	paletteOpen             bool
 	paletteQuery            string
 	paletteHighlight        int
@@ -621,9 +763,11 @@ type agentFrontendState struct {
 	swipeTime              time.Time
 	swipeLocked            bool
 	swipeIgnored           bool
-	attached               map[string]bool
-	opSeq                  uint64
-	codeLinkStatCache      map[string]bool
+	attached                map[string]bool
+	replayingEvents         int
+	opSeq                   uint64
+	codeLinkStatCache       map[string]bool
+	remoteCodeLinkStatCache map[string]*agentRemoteStatEntry
 	gitBranchCache         map[string]*agentGitBranchEntry
 	gitSummaryCache        map[string]*agentGitSummaryEntry
 	imageThumbCache        map[string]*agentThumbEntry
@@ -635,13 +779,22 @@ type agentFrontendState struct {
 	actionNotices          map[string]agentActionNotice
 	stateDir               string
 	localSvc               localAgentService
+	scheduledTasks         map[string]*scheduledTasksServerState
 	localOptimistic        int
 	cosmosSeedOverride     uint64
 	voiceRecorderFactory   func() agentVoiceRecorder
 	voice                  agentVoiceState
+	streamHaptics          mobileStreamHapticsState
+	outbox                 mobileOutboxState
+	reviewComments         mobileReviewCommentState
 	audioPlayback          agentAudioPlaybackState
+	inlineVideo            agentInlineVideoState
+	inlineMediaStats       map[string]agentInlineMediaStat
 	audioMetaMu            sync.Mutex
 	audioMetaCache         map[string]agentAudioMeta
+	remoteAudioMu          sync.Mutex
+	remoteAudioCache       map[string]string
+	remoteAudioLoading     map[string]bool
 	binary                 agentsvc.CodexBinaryState
 	binaryLoaded           bool
 	binaryLoading          bool
@@ -659,10 +812,16 @@ type agentFrontendState struct {
 	agyBinaryReqBusy       bool
 	agyConfirmOpen         bool
 	agyConfirmCancel       ui.Handle
-	extBinaries            map[string]agentsvc.CodexBinaryState
-	extBinaryLoaded        map[string]bool
-	extBinaryReqBusy       map[string]bool
-	extBinaryLoading       bool
+	extBinaries              map[string]agentsvc.CodexBinaryState
+	extBinaryLoaded          map[string]bool
+	extBinaryReqBusy         map[string]bool
+	extBinaryLoading         bool
+	extBinariesByServer      map[string]map[string]agentsvc.CodexBinaryState
+	extBinariesServerLoaded  map[string]bool
+	extBinariesServerLoading map[string]bool
+	extModels                map[string][]agentsvc.ModelOption
+	extModelsLoaded        map[string]bool
+	extModelsLoading       map[string]bool
 	extConfirmOpen         bool
 	extConfirmCancel       ui.Handle
 	extConfirmDriver       string
@@ -676,9 +835,12 @@ type agentFrontendState struct {
 	binaryDispatchMain     func(func())
 	dismissedSuggestions   map[string]bool
 	experimentalSyncSeq    uint64
+	archivePolicySyncSeq   uint64
 	sidebarRefresh         ui.RefreshState
 	sidebarRefreshSeq      uint64
 	profiles               []agentsvc.ExecutionProfile
+	prefetchActive         map[string]bool
+	composerDrafts         composerDraftsState
 }
 
 func newAgentFrontendState() agentFrontendState {
@@ -688,8 +850,9 @@ func newAgentFrontendState() agentFrontendState {
 		collapsedProjects:    make(map[string]bool),
 		projectFilterIDs:     make(map[string]bool),
 		navIndex:             -1,
-		attached:             make(map[string]bool),
-		codeLinkStatCache:    make(map[string]bool),
+		attached:                make(map[string]bool),
+		codeLinkStatCache:       make(map[string]bool),
+		remoteCodeLinkStatCache: make(map[string]*agentRemoteStatEntry),
 		gitBranchCache:       make(map[string]*agentGitBranchEntry),
 		gitSummaryCache:      make(map[string]*agentGitSummaryEntry),
 		imageThumbCache:      make(map[string]*agentThumbEntry),
@@ -699,11 +862,18 @@ func newAgentFrontendState() agentFrontendState {
 		pendingOps:           make(map[string]agentPendingOp),
 		actionNotices:        make(map[string]agentActionNotice),
 		audioMetaCache:       make(map[string]agentAudioMeta),
-		extBinaries:          make(map[string]agentsvc.CodexBinaryState),
-		extBinaryLoaded:      make(map[string]bool),
-		extBinaryReqBusy:     make(map[string]bool),
+		extBinaries:              make(map[string]agentsvc.CodexBinaryState),
+		extBinaryLoaded:          make(map[string]bool),
+		extBinaryReqBusy:         make(map[string]bool),
+		extBinariesByServer:      make(map[string]map[string]agentsvc.CodexBinaryState),
+		extBinariesServerLoaded:  make(map[string]bool),
+		extBinariesServerLoading: make(map[string]bool),
+		extModels:                make(map[string][]agentsvc.ModelOption),
+		extModelsLoaded:      make(map[string]bool),
+		extModelsLoading:     make(map[string]bool),
 		dismissedSuggestions: make(map[string]bool),
 		restartContinueSent:  make(map[string]int64),
+		prefetchActive:       make(map[string]bool),
 	}
 }
 
@@ -718,8 +888,10 @@ func newAgentSessionView() *agentSessionView {
 		toolScrolls:        make(map[string]*ui.ScrollState),
 		toolNavOpen:        make(map[string]*bool),
 		toolSectionOffsets: make(map[string][]float32),
+		turnStartedAtMs:    make(map[string]int64),
 		turnDurationMs:     make(map[string]int64),
 		turnCompletedAtMs:  make(map[string]int64),
+		turnStatus:         make(map[string]string),
 	}
 }
 
@@ -969,7 +1141,66 @@ func (a *app) agentUserProjects() []agentsvc.Project {
 	return out
 }
 
+func (a *app) ensureAgentLookupMaps() {
+	if a == nil {
+		return
+	}
+	sessions := a.agent.index.Sessions
+	projects := a.agent.index.Projects
+	sFirst, sLast := "", ""
+	if len(sessions) > 0 {
+		sFirst = sessions[0].ID
+		sLast = sessions[len(sessions)-1].ID
+	}
+	pFirst, pLast := "", ""
+	if len(projects) > 0 {
+		pFirst = projects[0].ID
+		pLast = projects[len(projects)-1].ID
+	}
+	if a.agent.sessionIdxByID != nil &&
+		a.agent.projectIdxByID != nil &&
+		a.agent.lookupRev == a.agent.index.Revision &&
+		a.agent.lookupSessLen == len(sessions) &&
+		a.agent.lookupProjLen == len(projects) &&
+		a.agent.lookupSessFirstID == sFirst &&
+		a.agent.lookupSessLastID == sLast &&
+		a.agent.lookupProjFirstID == pFirst &&
+		a.agent.lookupProjLastID == pLast {
+		return
+	}
+	if a.agent.sessionIdxByID == nil {
+		a.agent.sessionIdxByID = make(map[string]int, len(sessions))
+	} else {
+		clear(a.agent.sessionIdxByID)
+	}
+	for i := range sessions {
+		a.agent.sessionIdxByID[sessions[i].ID] = i
+	}
+	if a.agent.projectIdxByID == nil {
+		a.agent.projectIdxByID = make(map[string]int, len(projects))
+	} else {
+		clear(a.agent.projectIdxByID)
+	}
+	for i := range projects {
+		a.agent.projectIdxByID[projects[i].ID] = i
+	}
+	a.agent.lookupRev = a.agent.index.Revision
+	a.agent.lookupSessLen = len(sessions)
+	a.agent.lookupProjLen = len(projects)
+	a.agent.lookupSessFirstID = sFirst
+	a.agent.lookupSessLastID = sLast
+	a.agent.lookupProjFirstID = pFirst
+	a.agent.lookupProjLastID = pLast
+}
+
 func (a *app) agentFindProject(projectID string) (agentsvc.Project, bool) {
+	if projectID == "" {
+		return agentsvc.Project{}, false
+	}
+	a.ensureAgentLookupMaps()
+	if idx, ok := a.agent.projectIdxByID[projectID]; ok && idx >= 0 && idx < len(a.agent.index.Projects) && a.agent.index.Projects[idx].ID == projectID {
+		return a.agent.index.Projects[idx], true
+	}
 	for _, p := range a.agent.index.Projects {
 		if p.ID == projectID {
 			return p, true
@@ -981,6 +1212,10 @@ func (a *app) agentFindProject(projectID string) (agentsvc.Project, bool) {
 func (a *app) agentFindSession(sessionID string) (agentsvc.Session, bool) {
 	if sessionID == "" {
 		return agentsvc.Session{}, false
+	}
+	a.ensureAgentLookupMaps()
+	if idx, ok := a.agent.sessionIdxByID[sessionID]; ok && idx >= 0 && idx < len(a.agent.index.Sessions) && a.agent.index.Sessions[idx].ID == sessionID {
+		return a.agent.index.Sessions[idx], true
 	}
 	for _, s := range a.agent.index.Sessions {
 		if s.ID == sessionID {
@@ -996,6 +1231,7 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 	}
 	nowMs := time.Now().UnixMilli()
 	visibleActive := !a.backgrounded && !a.screensaver.open && !a.onboarding.open && a.activeSidebarSessionID(nil) == sessionID
+	hasPendingBg := false
 	for i := range a.agent.index.Sessions {
 		if a.agent.index.Sessions[i].ID == sessionID {
 			s := &a.agent.index.Sessions[i]
@@ -1010,10 +1246,11 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 				s.SettledAt = nil
 				s.HasUnread = false
 			} else {
-				if status != "idle" || s.BackgroundTaskCount <= 0 {
+				hasPendingBg = status == "idle" && (s.BackgroundTaskCount > 0 || s.BackgroundWakeupPending)
+				if !hasPendingBg {
 					s.TurnStartedAt = nil
 				}
-				if status == "interrupted" || visibleActive {
+				if status == "interrupted" || visibleActive || hasPendingBg {
 					s.HasUnread = false
 				} else if (wasRunning || status == "error") && !s.IsHiddenChild() {
 					s.HasUnread = true
@@ -1022,10 +1259,44 @@ func (a *app) setAgentSessionStatus(sessionID, status, lastError string) {
 			break
 		}
 	}
-	if status != "running" {
+	if status != "running" && !hasPendingBg {
+		if sv := a.agent.sessions[sessionID]; sv != nil {
+			sv.workingNotified = false
+		}
 		a.clearActivityIfPresent(agentWorkingActivityID(sessionID))
 		a.maybeApplyUpdateWhenIdle()
 	}
+	a.syncMobileLiveActivity()
+}
+
+// setAgentSessionBackgroundState updates both the merged agent index and the
+// owning host's backing index snapshot so a concurrent rebuildMergedAgentIndex
+// triggered by another host cannot clobber background task counts from turn_completed.
+func (a *app) setAgentSessionBackgroundState(sessionID string, count int, wakeupPending bool) {
+	if sessionID == "" {
+		return
+	}
+	update := func(sessions []agentsvc.Session) {
+		for i := range sessions {
+			if sessions[i].ID == sessionID {
+				sessions[i].BackgroundTaskCount = count
+				sessions[i].BackgroundWakeupPending = wakeupPending
+				if (count > 0 || wakeupPending) && sessions[i].Status == "idle" {
+					sessions[i].Status = "running"
+				}
+				break
+			}
+		}
+	}
+	update(a.agent.index.Sessions)
+	ownerSID, _ := splitServerEntityID(sessionID)
+	a.hub.mu.Lock()
+	if ownerSID == localServerID {
+		update(a.hub.localAgentIndex.Sessions)
+	} else if st := a.hub.conns[ownerSID]; st != nil {
+		update(st.agentIndex.Sessions)
+	}
+	a.hub.mu.Unlock()
 }
 
 func (a *app) agentSessionsForProject(projectID string) []agentsvc.Session {
@@ -1040,6 +1311,12 @@ func (a *app) agentSessionsForProject(projectID string) []agentsvc.Session {
 
 func (a *app) onAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch bool) {
 	a.recordLocalAgentIndex(bootIndex)
+	for _, sess := range bootIndex.Sessions {
+		if sess.HasActiveWork() {
+			sv := a.agent.ensureSessionView(sess.ID)
+			sv.workingNotified = true
+		}
+	}
 	// Clear prior local attach set because reconnect establishes a fresh WebSocket subscription state.
 	for id := range a.agent.attached {
 		if ownerSID, _ := splitServerEntityID(id); ownerSID == localServerID {
@@ -1074,6 +1351,7 @@ func (a *app) onAgentServerConnected(bootIndex agentsvc.IndexSnapshot, sameEpoch
 	a.refreshAntigravityStatusAsync()
 	a.refreshIntegrationsRuntimesAsync()
 	a.refreshAgentExperimentalStatusAsync()
+	a.refreshAgentArchivePolicyAsync()
 	a.syncAgentAttachments()
 	if !sameEpoch {
 		a.agentAutoContinueRestartedSessions(localServerID)
@@ -1135,19 +1413,45 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			a.syncAgentAttachments()
 			return true
 		}
+	case "agent_index_delta":
+		var delta agentsvc.IndexDelta
+		if json.Unmarshal(raw, &delta) == nil {
+			curLocal := a.agent.index
+			if a.hasRemoteHosts() {
+				a.hub.mu.RLock()
+				curLocal = a.hub.localAgentIndex
+				a.hub.mu.RUnlock()
+			}
+			if delta.Revision > 0 && delta.Revision <= curLocal.Revision {
+				return false
+			}
+			next, ok := agentsvc.ApplyIndexDelta(curLocal, delta)
+			if !ok {
+				a.resyncAgentIndexAsync(localServerID)
+				return false
+			}
+			a.recordLocalAgentIndex(next)
+			a.pruneStaleBlockSessions()
+			a.syncAgentAttachments()
+			return true
+		}
 	case "agent_session_event":
 		var sev agentsvc.SessionEvent
 		if json.Unmarshal(raw, &sev) == nil {
 			a.applyAgentSessionEvent(sev)
-			return true
+			return a.agentSessionEventRequiresRedraw(sev)
 		}
 	case "agent_session_events_batch":
 		var batch []agentsvc.SessionEvent
 		if json.Unmarshal(raw, &batch) == nil {
+			needRedraw := false
 			for _, sev := range batch {
 				a.applyAgentSessionEvent(sev)
+				if a.agentSessionEventRequiresRedraw(sev) {
+					needRedraw = true
+				}
 			}
-			return true
+			return needRedraw
 		}
 	case "agent/swarmBoardDelta":
 		var notif AgentSwarmBoardDeltaNotification
@@ -1197,6 +1501,14 @@ func (a *app) handleAgentServerEvent(evType string, raw json.RawMessage) bool {
 			a.applyAgentExperimentalState(st)
 			return true
 		}
+	case "agent_archive_policy_changed":
+		var cfg agentsvc.ArchivePolicyConfig
+		if json.Unmarshal(raw, &cfg) == nil {
+			a.applyAgentArchivePolicy(cfg)
+			return true
+		}
+	case "agent_scheduled_tasks_changed":
+		return a.handleScheduledTasksServerEvent(localServerID, raw)
 	}
 	return false
 }
@@ -1209,11 +1521,14 @@ func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 	if a.agent.selectedProjectID != "" {
 		if _, ok := a.agentFindProject(a.agent.selectedProjectID); !ok {
 			a.agent.selectedProjectID = ""
+			a.agent.selectedProjectAuto = false
 		}
 	}
-	if a.agent.selectedProjectID == "" {
-		if userProjs := a.agentUserProjects(); len(userProjs) > 0 {
-			a.agent.selectedProjectID = userProjs[0].ID
+	if a.agent.selectedProjectID == "" || a.agent.selectedProjectAuto {
+		if defProj, ok := a.agentDefaultProject(); ok {
+			a.agent.selectedProjectID = defProj.ID
+			lastID := a.rememberedNewSessionProjectID()
+			a.agent.selectedProjectAuto = !(lastID != "" && defProj.ID == lastID)
 		}
 	}
 	for _, pv := range a.agent.panes {
@@ -1231,7 +1546,14 @@ func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 	for _, sess := range snap.Sessions {
 		sv := a.agent.ensureSessionView(sess.ID)
 		sv.status = sess.Status
+		prevOrc := sv.orchestrator
 		sv.orchestrator = sess.Schedulers.Orchestrator.Clone()
+		if sv.orchestrator != nil && prevOrc != nil &&
+			strings.EqualFold(sv.orchestrator.Phase, prevOrc.Phase) &&
+			len(prevOrc.ActivePlan) > len(sv.orchestrator.ActivePlan) &&
+			strings.HasPrefix(prevOrc.ActivePlan, sv.orchestrator.ActivePlan) {
+			sv.orchestrator.ActivePlan = prevOrc.ActivePlan
+		}
 		if sv.orchestrator == nil || !sv.orchestrator.Enabled || !strings.EqualFold(sv.orchestrator.Phase, "execute") {
 			sv.orchestratorSoftGateNotice = ""
 		}
@@ -1241,14 +1563,17 @@ func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 		if sess.Schedulers.Swarm != nil && strings.TrimSpace(sess.Schedulers.Swarm.SwarmID) != "" && sv.swarmBoard == nil && a.hasAttachedServerForSession(sess.ID) {
 			a.requestSwarmBoardDeltaOnce(sess.ID, sess.Schedulers.Swarm.SwarmID, 0)
 		}
-		if sess.Status != "" && sess.Status != "running" {
+		if sess.Status != "" && !sess.HasActiveWork() {
+			sv.workingNotified = false
 			a.clearActivityIfPresent(agentWorkingActivityID(sess.ID))
+		}
+		if sess.Status != "" && sess.Status != "running" {
 			sv.compacting = false
 			clearAgentSessionRetry(sv)
 			// The backend no longer considers this session running, so any
 			// in-flight items belong to a turn that ended without a
 			// turn_completed event (for example a server restart mid-turn).
-			finalizeAgentStaleTurnItems(sv, sess.Status)
+			finalizeAgentStaleTurnItemsForSession(sv, sess)
 		}
 		if sess.LastError != "" {
 			sv.turnError = sess.LastError
@@ -1262,6 +1587,8 @@ func (a *app) applyAgentIndex(snap agentsvc.IndexSnapshot) {
 	}
 	a.markVisibleActiveSessionRead()
 	a.maybeApplyUpdateWhenIdle()
+	a.flushPendingSessionDeepLink()
+	a.syncMobileLiveActivity()
 }
 
 func (a *app) activeSidebarSessionID(wl *workspaceLayout) string {
@@ -1296,7 +1623,7 @@ func (a *app) markVisibleActiveSessionRead() {
 	if activeID == "" {
 		return
 	}
-	if sess, ok := a.agentFindSession(activeID); ok && sess.HasUnread && sess.Status != "running" {
+	if sess, ok := a.agentFindSession(activeID); ok && sess.HasUnread && !sess.HasActiveWork() {
 		a.agentMarkSessionRead(activeID)
 	}
 }
@@ -1329,6 +1656,7 @@ func (a *app) pruneStaleBlockSessions() {
 	for _, sid := range staleTermSessions {
 		a.closeTerminalsForSession(sid)
 	}
+	a.pruneStaleRightPanelSideChats()
 	for _, blk := range wl.Blocks {
 		if blk != nil && a.pruneSideChatTabs(blk) {
 			a.closeSideChatPaneBlock(blk)
@@ -1345,6 +1673,12 @@ func (a *app) clearStaleChatBlockSession(blk *UIBlock) {
 	if _, ok := a.agentFindSession(blk.SessionID); ok {
 		return
 	}
+	prevSessionID := blk.SessionID
+	if pv := a.agent.panes[blk.ID]; pv != nil {
+		prevSV := a.agent.ensureSessionView(prevSessionID)
+		applyAgentPaneDraftToSession(prevSV, pv)
+		a.savePersistedPaneDraft(blk, pv, "")
+	}
 	blk.SessionID = ""
 	if pv := a.agent.panes[blk.ID]; pv != nil {
 		pv.clearDraftAll()
@@ -1352,6 +1686,8 @@ func (a *app) clearStaleChatBlockSession(blk *UIBlock) {
 		// project's remembered selection instead of keeping the stale
 		// binding that would skip the restore.
 		pv.composerSelProject = ""
+		projID := a.agentDraftProjectIDForPane(blk, pv, "")
+		a.restorePersistedUnboundDraftToPane(projID, pv)
 	}
 }
 
@@ -1402,12 +1738,17 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		}
 	}
 
-	if blk.SessionID != sessionID && a.agentVoiceIsRecording(blk.ID) {
+	if blk.SessionID != sessionID && a.agentVoiceIsActive(blk.ID) {
 		a.agentCancelVoiceRecord(blk.ID)
+		a.agentCancelVoiceDictation(blk.ID)
 	}
 	if blk.SessionID != "" && blk.SessionID != sessionID {
 		prevSV := a.agent.ensureSessionView(blk.SessionID)
 		applyAgentPaneDraftToSession(prevSV, pv)
+		a.savePersistedPaneDraft(blk, pv, "")
+	} else if blk.SessionID == "" && !pv.creatingSession {
+		prevProjID := a.agentDraftProjectIDForPane(blk, pv, "")
+		a.savePersistedPaneDraft(blk, pv, prevProjID)
 	}
 	if !isCompanion && prevOwnerKey != nextOwnerKey {
 		if win := a.ensureLayout().windowContainingBlock(blk.ID); win != nil {
@@ -1436,6 +1777,8 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		pv.holdScrollFrames = 0
 		pv.disclosureAnimating = false
 		pv.scroll.Y = math.MaxFloat32
+		targetProjID := a.agentDraftProjectIDForPane(blk, pv, draftProjectID)
+		a.restorePersistedUnboundDraftToPane(targetProjID, pv)
 		if !isCompanion && prevOwnerKey != nextOwnerKey {
 			if win := a.ensureLayout().windowContainingBlock(blk.ID); win != nil {
 				a.restoreSessionPanesForChatBlock(win, blk, nextOwnerKey)
@@ -1453,6 +1796,9 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 		pv.holdScrollFrames = 0
 		pv.disclosureAnimating = false
 		pv.resetComposerTransientM2()
+		if !sv.hasSavedPaneState {
+			a.restorePersistedSessionDraftToView(sessionID, sv)
+		}
 		if sv.hasSavedPaneState {
 			restoreAgentPaneDraftFromSession(pv, sv)
 		} else {
@@ -1460,6 +1806,9 @@ func (a *app) switchBlockSessionWithDraftProject(blk *UIBlock, sessionID, draftP
 			pv.pinnedBottom = true
 			pv.scroll.Y = math.MaxFloat32
 		}
+		sessKey := agentSessionDraftKey(sessionID)
+		pv.draftRestoredKey = sessKey
+		pv.lastSyncedDraft = captureComposerDraftSnapshot(sessKey, pv)
 	}
 	if !isCompanion && prevOwnerKey != nextOwnerKey {
 		if win := a.ensureLayout().windowContainingBlock(blk.ID); win != nil {
@@ -1491,10 +1840,7 @@ func (a *app) agentPaneProject(blk *UIBlock) (agentsvc.Project, bool) {
 			return proj, true
 		}
 	}
-	if userProjs := a.agentUserProjects(); len(userProjs) > 0 {
-		return userProjs[0], true
-	}
-	return agentsvc.Project{}, false
+	return a.agentDefaultProject()
 }
 
 func (a *app) pinOtherUnboundPaneProjects(exceptBlockID string) {
@@ -1525,6 +1871,8 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 	a.hub.mu.Unlock()
 	a.pinOtherUnboundPaneProjects(blockID)
 	a.agent.selectedProjectID = projectID
+	a.agent.selectedProjectAuto = false
+	a.setRememberedNewSessionProjectID(projectID)
 	delete(a.agent.collapsedProjects, projectID)
 	if blockID != "" {
 		pv := a.agent.ensurePaneView(blockID)
@@ -1542,22 +1890,50 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 			}
 		}
 		if needDraftSwitch {
+			wasDraft := blk.SessionID == ""
+			oldProjID := ""
+			if wasDraft {
+				oldProjID = a.agentDraftProjectIDForPane(blk, pv, "")
+			}
+			hasCarried := agentPaneHasPersistableDraft(pv)
 			draft := pv.draft
 			draftSandbox := ""
-			if blk.SessionID == "" {
+			if wasDraft {
 				draftSandbox = pv.sandboxOverride
 			}
 			atts := cloneAgentStrings(pv.attachments)
 			media := cloneAgentMedia(pv.media)
 			skills := cloneAgentSkills(pv.selectedSkills)
 			mentions := cloneAgentMentions(pv.mentions)
+			reqActiveID := pv.reqActiveID
+			reqQuestionIdx := pv.reqQuestionIdx
+			reqScopeSession := pv.reqScopeSession
+			reqDraftAnswers := cloneAgentStringSliceMap(pv.reqDraftAnswers)
+			reqOtherSelected := cloneAgentBoolMap(pv.reqOtherSelected)
+			reqOtherText := cloneAgentStringMap(pv.reqOtherText)
+			reqMultiSelect := cloneAgentBoolMap(pv.reqMultiSelect)
 			a.switchChatBlockToDraft(blk, projectID)
-			pv.draft = draft
-			pv.sandboxOverride = draftSandbox
-			pv.attachments = atts
-			pv.media = media
-			pv.selectedSkills = skills
-			pv.mentions = mentions
+			if hasCarried {
+				pv.draft = draft
+				pv.sandboxOverride = draftSandbox
+				pv.attachments = atts
+				pv.media = media
+				pv.selectedSkills = skills
+				pv.mentions = mentions
+				pv.reqActiveID = reqActiveID
+				pv.reqQuestionIdx = reqQuestionIdx
+				pv.reqScopeSession = reqScopeSession
+				pv.reqDraftAnswers = reqDraftAnswers
+				pv.reqOtherSelected = reqOtherSelected
+				pv.reqOtherText = reqOtherText
+				pv.reqMultiSelect = reqMultiSelect
+				if wasDraft && oldProjID != projectID {
+					a.clearPersistedComposerDraftByKey(agentUnboundDraftKey(oldProjID))
+				}
+				a.savePersistedPaneDraft(blk, pv, projectID)
+			} else if draftSandbox != "" {
+				pv.sandboxOverride = draftSandbox
+			}
 			a.syncAgentAttachments()
 		}
 		pv.targetProjectID = projectID
@@ -1569,6 +1945,28 @@ func (a *app) agentSelectProjectForPane(blockID, projectID string) {
 func (a *app) agentGitBranchForProject(proj agentsvc.Project) (string, bool) {
 	sid, _ := splitServerEntityID(proj.ID)
 	return a.agentGitBranchForServer(sid, proj.RootPath)
+}
+
+// agentCachedGitBranchForProject resolves local branches directly from .git/HEAD
+// without spawning subprocesses, and returns only the cached branch for remote
+// projects so sidebar lists never trigger background fs.git_info storms.
+func (a *app) agentCachedGitBranchForProject(proj agentsvc.Project) (string, bool) {
+	sid, _ := splitServerEntityID(proj.ID)
+	cleanRoot := strings.TrimSpace(proj.RootPath)
+	if cleanRoot == "" {
+		return "", false
+	}
+	normSID := normalizeServerID(sid)
+	if !a.shouldUseRemoteFS(normSID) {
+		return a.agentGitBranchForServer(normSID, cleanRoot)
+	}
+	if a.agent.gitBranchCache == nil {
+		return "", false
+	}
+	if entry := a.agent.gitBranchCache[qualifyServerEntityID(normSID, cleanRoot)]; entry != nil {
+		return entry.branch, entry.isRepo
+	}
+	return "", false
 }
 
 func (a *app) agentGitBranch(rootPath string) (string, bool) {
@@ -1587,16 +1985,26 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 		a.agent.gitBranchCache = make(map[string]*agentGitBranchEntry)
 	}
 	entry := a.agent.gitBranchCache[cacheKey]
-	const ttl = 5 * time.Second
-	if entry != nil && !entry.checkedAt.IsZero() && time.Since(entry.checkedAt) < ttl {
-		return entry.branch, entry.isRepo
+	now := time.Now()
+	if entry != nil {
+		if !entry.nextCheckAt.IsZero() && now.Before(entry.nextCheckAt) {
+			return entry.branch, entry.isRepo
+		}
+		ttl := 5 * time.Second
+		if remoteFS {
+			ttl = 60 * time.Second
+		}
+		if entry.nextCheckAt.IsZero() && !entry.checkedAt.IsZero() && now.Sub(entry.checkedAt) < ttl {
+			return entry.branch, entry.isRepo
+		}
 	}
 	if !a.runtimeReady && !remoteFS {
 		branch, isRepo := resolveGitBranchFromDisk(cleanRoot)
 		a.agent.gitBranchCache[cacheKey] = &agentGitBranchEntry{
-			branch:    branch,
-			isRepo:    isRepo,
-			checkedAt: time.Now(),
+			branch:      branch,
+			isRepo:      isRepo,
+			checkedAt:   now,
+			nextCheckAt: now.Add(5 * time.Second),
 		}
 		return branch, isRepo
 	}
@@ -1616,15 +2024,20 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 		run := func(target, key string) {
 			var branch string
 			var isRepo bool
+			var fetchErr error
 			if remoteFS {
 				if client := a.serverClientFor(sid); client != nil {
-					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					info, err := client.FSGitInfo(ctx, target)
+					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+					info, err := client.FSGitBranch(ctx, target)
 					cancel()
 					if err == nil {
 						branch = info.Branch
 						isRepo = info.IsRepo
+					} else {
+						fetchErr = err
 					}
+				} else {
+					fetchErr = hostNotConnectedError{serverID: sid}
 				}
 			} else {
 				branch, isRepo = resolveGitBranchFromDisk(target)
@@ -1639,14 +2052,49 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 					}
 					return
 				}
+				doneAt := time.Now()
 				prev := a.agent.gitBranchCache[key]
+				if remoteFS && fetchErr != nil {
+					fails := 1
+					prevBranch := ""
+					prevRepo := false
+					if prev != nil {
+						fails = prev.failCount + 1
+						prevBranch = prev.branch
+						prevRepo = prev.isRepo
+					}
+					backoff := 30 * time.Second
+					for i := 1; i < fails && backoff < 5*time.Minute; i++ {
+						backoff *= 2
+					}
+					if backoff > 5*time.Minute {
+						backoff = 5 * time.Minute
+					}
+					// Preserve previously known branch on transient remote error/timeout
+					// and back off instead of hammering the remote host every 5 seconds.
+					a.agent.gitBranchCache[key] = &agentGitBranchEntry{
+						branch:      prevBranch,
+						isRepo:      prevRepo,
+						checkedAt:   doneAt,
+						nextCheckAt: doneAt.Add(backoff),
+						failCount:   fails,
+						loading:     false,
+					}
+					return
+				}
 				hadResult := prev != nil && !prev.checkedAt.IsZero()
 				changed := (hadResult && (prev.branch != branch || prev.isRepo != isRepo)) || (!hadResult && isRepo)
+				nextTTL := 5 * time.Second
+				if remoteFS {
+					nextTTL = 60 * time.Second
+				}
 				a.agent.gitBranchCache[key] = &agentGitBranchEntry{
-					branch:    branch,
-					isRepo:    isRepo,
-					checkedAt: time.Now(),
-					loading:   false,
+					branch:      branch,
+					isRepo:      isRepo,
+					checkedAt:   doneAt,
+					nextCheckAt: doneAt.Add(nextTTL),
+					failCount:   0,
+					loading:     false,
 				}
 				if changed {
 					a.invalidateAllWindows()
@@ -1662,6 +2110,9 @@ func (a *app) agentGitBranchForServer(serverID, rootPath string) (string, bool) 
 			go run(cleanRoot, cacheKey)
 		} else {
 			run(cleanRoot, cacheKey)
+			if updated := a.agent.gitBranchCache[cacheKey]; updated != nil {
+				entry = updated
+			}
 		}
 	}
 	return entry.branch, entry.isRepo
@@ -1913,6 +2364,7 @@ func (a *app) bindWorkspaceSession(sessionID, preferredBlockID string) {
 	} else if a.bindWorkspaceChat(sessionID, preferredBlockID) == nil {
 		return
 	}
+	a.enterPhoneThreadView()
 	a.recordWorkspaceNav()
 	a.syncAgentAttachments()
 	a.invalidateAllWindows()
@@ -1979,6 +2431,7 @@ findVisible:
 		}
 		a.agentEnsureProjectRevealed(sess.ProjectID)
 		a.agent.selectedProjectID = sess.ProjectID
+		a.agent.selectedProjectAuto = false
 	}
 	return blk
 }
@@ -2103,6 +2556,32 @@ func (a *app) agentUseLocalFallback(serverID string) bool {
 		a.serverClientFor(localServerID) == nil
 }
 
+func (sv *agentSessionView) stopDetachTimer() {
+	if sv != nil && sv.detachTimer != nil {
+		sv.detachTimer.Stop()
+		sv.detachTimer = nil
+	}
+	if sv != nil && sv.attachDebounceTimer != nil {
+		sv.attachDebounceTimer.Stop()
+		sv.attachDebounceTimer = nil
+	}
+}
+
+func (a *app) hasInFlightRemoteAttachForServer(ownerSID, excludeSessionID string) bool {
+	if normalizeServerID(ownerSID) == localServerID {
+		return false
+	}
+	for id, view := range a.agent.sessions {
+		if view == nil || id == excludeSessionID || !view.attachInFlight {
+			continue
+		}
+		if sid, _ := splitServerEntityID(id); sid == ownerSID {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) syncAgentAttachments() {
 	wl := a.ensureLayout()
 	desired := make(map[string]struct{})
@@ -2122,6 +2601,7 @@ func (a *app) syncAgentAttachments() {
 					if hyd, err := a.agent.localSvc.HydrateSession(context.Background(), sid); err == nil {
 						a.applyAgentHydrateResult(hyd)
 					} else {
+						sv.hydrateError = true
 						sv.turnError = err.Error()
 						sv.contentSeq++
 						a.invalidateAllWindows()
@@ -2131,27 +2611,78 @@ func (a *app) syncAgentAttachments() {
 		}
 	}
 
-	for sid := range a.agent.attached {
-		if _, need := desired[sid]; !need {
-			delete(a.agent.attached, sid)
+	if a.runtimeReady {
+		for _, sid := range a.selectHotSessionsToDetach(desired) {
 			sv := a.agent.ensureSessionView(sid)
+			if sv.cacheDirty {
+				a.saveSessionDiskCacheAsync(sid, sv, agentsvc.Session{})
+			}
+			sv.stopDetachTimer()
+			delete(a.agent.attached, sid)
 			sv.attachSeq++
 			a.agentDetachSession(sid)
 		}
+	} else {
+		for sid := range a.agent.attached {
+			if _, need := desired[sid]; !need {
+				sv := a.agent.ensureSessionView(sid)
+				sv.stopDetachTimer()
+				delete(a.agent.attached, sid)
+				sv.attachSeq++
+				a.agentDetachSession(sid)
+			}
+		}
 	}
 
+	now := time.Now()
 	for sid := range desired {
+		sv := a.agent.ensureSessionView(sid)
+		sv.lastViewedAt = now
+		sv.stopDetachTimer()
+		// Hydrate instantaneously from local disk LRU cache (~1ms) before any
+		// network round trip so switching never flashes a blank loading state.
+		if !sv.hydrated {
+			if a.hydrateSessionFromDiskCache(sid) {
+				a.invalidateAllWindows()
+			}
+		}
 		if a.agent.attached[sid] {
+			if sv.hydrated && !sv.hydrating {
+				a.agentScheduleAutoItemPulls(sid, sv)
+			}
 			continue
 		}
 		ownerSID, _ := splitServerEntityID(sid)
 		if a.serverClientFor(ownerSID) == nil {
+			if a.runtimeReady && ownerSID != localServerID {
+				a.wakeIdleRemoteHostConnect(ownerSID)
+			}
 			continue
 		}
 		a.agent.attached[sid] = true
-		sv := a.agent.ensureSessionView(sid)
 		sv.attachSeq++
 		hydrate := !sv.hydrated || sv.needsHydrate
+		if a.runtimeReady && ownerSID != localServerID && hydrate && a.hasInFlightRemoteAttachForServer(ownerSID, sid) {
+			sessionID := sid
+			seq := sv.attachSeq
+			gen := a.serverGenFor(ownerSID)
+			if !sv.hydrated {
+				sv.hydrating = true
+				sv.contentSeq++
+				a.invalidateAllWindows()
+			}
+			sv.attachDebounceTimer = time.AfterFunc(remoteAgentSwitchDebounce, func() {
+				mygo.RunOnMain(func() {
+					view := a.agent.ensureSessionView(sessionID)
+					view.attachDebounceTimer = nil
+					if a.serverGenFor(ownerSID) != gen || !a.agent.attached[sessionID] || view.attachSeq != seq {
+						return
+					}
+					a.agentAttachSession(sessionID, !view.hydrated || view.needsHydrate)
+				})
+			})
+			continue
+		}
 		a.agentAttachSession(sid, hydrate)
 	}
 }
@@ -2169,6 +2700,8 @@ func (a *app) agentDetachSession(sessionID string) {
 		return
 	}
 	sv.attachInFlight = true
+	sv.attachOp++
+	op := sv.attachOp
 	gen := a.serverGenFor(ownerSID)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
@@ -2176,6 +2709,9 @@ func (a *app) agentDetachSession(sessionID string) {
 		_, _ = a.callAgentRPC(ctx, ownerSID, "agent.session.detach", map[string]any{"session_id": sessionID}, nil)
 		mygo.RunOnMain(func() {
 			view := a.agent.ensureSessionView(sessionID)
+			if view.attachOp != op {
+				return
+			}
 			view.attachInFlight = false
 			if a.serverGenFor(ownerSID) != gen {
 				return
@@ -2188,8 +2724,9 @@ func (a *app) agentDetachSession(sessionID string) {
 }
 
 // codexAttachSession subscribes this app to a session and hydrates its history.
-// Initial hydration retries automatically with a short backoff so a cold
-// codex app-server or a just-restarted Kong server recovers without user action.
+// Both initial hydration and subsequent re-attach sync retry automatically with
+// a short backoff so a cold codex app-server, a just-restarted Kong server, or a
+// transient remote-relay stall recovers without user action.
 func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 	if sessionID == "" {
 		return
@@ -2203,24 +2740,34 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 		return
 	}
 	sv.attachInFlight = true
+	sv.attachOp++
+	op := sv.attachOp
 	seq := sv.attachSeq
 	hasAfterSeq := !hydrate && sv.hydrated
 	afterSeq := sv.lastSeq
-	if hydrate && !sv.hydrated {
+	knownTurns := buildKnownTurnFingerprints(sv)
+	clearedBanner := false
+	if sv.hydrateError || sv.hydrateAttempt >= agentAttachMaxAttempts {
 		// A fresh attach (reselected session or manual retry) gets a full retry
-		// budget and replaces the stale failure banner with the loading state.
-		if sv.hydrateError || sv.hydrateAttempt >= agentAttachMaxAttempts {
-			sv.hydrateAttempt = 0
+		// budget and clears any stale attach-failure banner.
+		sv.hydrateAttempt = 0
+		if sv.hydrateError {
 			sv.hydrateError = false
 			sv.turnError = ""
+			sv.contentSeq++
+			clearedBanner = true
 		}
+	}
+	if hydrate && !sv.hydrated {
 		sv.hydrating = true
 		sv.contentSeq++
+		a.invalidateAllWindows()
+	} else if clearedBanner {
 		a.invalidateAllWindows()
 	}
 	gen := a.serverGenFor(ownerSID)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), agentAttachTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), agentAttachTimeoutForServer(ownerSID))
 		defer cancel()
 		var res agentsvc.HydrateResult
 		reqParams := map[string]any{
@@ -2231,39 +2778,81 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 			reqParams["after_seq"] = afterSeq
 			reqParams["batch_replay"] = true
 		}
-		_, err := a.callAgentRPC(ctx, ownerSID, "agent.session.attach", reqParams, &res)
+		if len(knownTurns) > 0 {
+			reqParams["known_turns"] = knownTurns
+		}
+		_, rpcGen, err := a.callAgentRPCWithGeneration(ctx, ownerSID, "agent.session.attach", reqParams, &res)
 		mygo.RunOnMain(func() {
 			view := a.agent.ensureSessionView(sessionID)
+			if view.attachOp != op {
+				return
+			}
 			view.attachInFlight = false
-			if a.serverGenFor(ownerSID) != gen {
+			expectedGen := gen
+			if ownerSID != localServerID && rpcGen != 0 {
+				expectedGen = rpcGen
+			}
+			if a.serverGenFor(ownerSID) != expectedGen {
 				view.hydrating = false
 				return
 			}
-			if !a.agent.attached[sessionID] {
-				view.hydrating = false
-				a.agentDetachSession(sessionID)
-				a.invalidateAllWindows()
-				return
-			}
+			stillAttached := a.agent.attached[sessionID]
 			if err != nil {
+				if !stillAttached {
+					view.hydrating = false
+					a.agentDetachSession(sessionID)
+					a.invalidateAllWindows()
+					return
+				}
 				a.agentAttachFailed(sessionID, hydrate, err)
 				return
 			}
+			wasHydrateError := view.hydrateError
 			view.hydrateAttempt = 0
 			view.hydrateError = false
 			view.hydrating = false
-			if hydrate || (hasAfterSeq && !res.Replayed) || len(res.Turns) > 0 || res.Truncated {
+			if wasHydrateError {
+				view.turnError = ""
+				view.contentSeq++
+			}
+			// Always cache a successfully downloaded hydrate/replay result even if
+			// the user switched away while it was in flight so switching back is instant.
+			if hydrate || (hasAfterSeq && !res.Replayed) || len(res.Turns) > 0 || res.Truncated || res.IncrementalPrefixTurns > 0 {
 				a.applyAgentHydrateResult(res)
 				a.invalidateAllWindows()
 			} else {
+				// Replaying buffered session events catches up the chat timeline;
+				// preserve the authoritative index entry so historical turn_completed
+				// events cannot temporarily flip sidebar Running/Recents state.
+				savedIdx := -1
+				var savedSess agentsvc.Session
+				for i := range a.agent.index.Sessions {
+					if a.agent.index.Sessions[i].ID == sessionID {
+						savedIdx = i
+						savedSess = a.agent.index.Sessions[i]
+						break
+					}
+				}
 				replayedAny := false
+				a.agent.replayingEvents++
 				for _, rev := range res.ReplayedEvents {
 					a.applyAgentSessionEvent(rev)
 					replayedAny = true
 				}
-				if a.applyAgentAttachResult(sessionID, res) || replayedAny {
+				a.agent.replayingEvents--
+				if savedIdx >= 0 && savedIdx < len(a.agent.index.Sessions) && a.agent.index.Sessions[savedIdx].ID == sessionID {
+					a.agent.index.Sessions[savedIdx] = savedSess
+				}
+				if a.applyAgentAttachResult(sessionID, res) || replayedAny || wasHydrateError {
 					a.invalidateAllWindows()
 				}
+				if replayedAny || view.cacheDirty {
+					a.saveSessionDiskCacheAsync(sessionID, view, res.Session)
+				}
+			}
+			if !stillAttached {
+				a.agentDetachSession(sessionID)
+				return
 			}
 			if view.attachSeq != seq && (!view.hydrated || view.needsHydrate) {
 				a.agentAttachSession(sessionID, true)
@@ -2272,32 +2861,47 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 	}()
 }
 
-// codexAttachFailed keeps the loading state through automatic retries and turns
+func isPermanentAgentAttachError(err error) bool {
+	var apiErr *kongd.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Status == 400 || apiErr.Status == 404
+	}
+	return false
+}
+
+// codexAttachFailed keeps the session usable through automatic retries and turns
 // the failure into an actionable banner with a manual retry after the last attempt.
 func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 	sv := a.agent.ensureSessionView(sessionID)
-	if !hydrate || sv.hydrated {
-		delete(a.agent.attached, sessionID)
-		sv.hydrating = false
-		sv.turnError = err.Error()
-		sv.contentSeq++
-		a.invalidateAllWindows()
-		return
-	}
 	if _, stillAttached := a.agent.attached[sessionID]; !stillAttached {
 		sv.hydrating = false
 		a.invalidateAllWindows()
 		return
 	}
-	sv.hydrateAttempt++
+	ownerSID, _ := splitServerEntityID(sessionID)
+	if ownerSID != localServerID && a.serverClientFor(ownerSID) == nil {
+		// The remote host is currently disconnected or reconnecting; the composer
+		// banner already communicates host connectivity and reconnect re-attaches.
+		delete(a.agent.attached, sessionID)
+		sv.hydrating = false
+		sv.contentSeq++
+		a.invalidateAllWindows()
+		return
+	}
+	if isPermanentAgentAttachError(err) {
+		sv.hydrateAttempt = agentAttachMaxAttempts
+	} else {
+		sv.hydrateAttempt++
+	}
 	if sv.hydrateAttempt >= agentAttachMaxAttempts {
 		sv.hydrating = false
 		sv.hydrateError = true
-		sv.turnError = err.Error()
+		sv.turnError = a.formatAppError(err)
 		sv.contentSeq++
 		a.recordDiag("session", "hydrate_failed", map[string]any{
 			"session_id": sessionID,
 			"attempts":   sv.hydrateAttempt,
+			"hydrated":   sv.hydrated,
 			"error":      err.Error(),
 		})
 		a.invalidateAllWindows()
@@ -2305,8 +2909,8 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 	}
 	sv.contentSeq++
 	a.invalidateAllWindows()
-	ownerSID, _ := splitServerEntityID(sessionID)
 	gen := a.serverGenFor(ownerSID)
+	seq := sv.attachSeq
 	delay := time.Duration(sv.hydrateAttempt) * agentAttachRetryDelay
 	time.AfterFunc(delay, func() {
 		mygo.RunOnMain(func() {
@@ -2314,12 +2918,20 @@ func (a *app) agentAttachFailed(sessionID string, hydrate bool, err error) {
 				return
 			}
 			view := a.agent.ensureSessionView(sessionID)
-			if _, stillAttached := a.agent.attached[sessionID]; !stillAttached || view.hydrated {
+			if _, stillAttached := a.agent.attached[sessionID]; !stillAttached || view.attachSeq != seq {
 				view.hydrating = false
 				a.invalidateAllWindows()
 				return
 			}
-			a.agentAttachSession(sessionID, true)
+			if a.serverClientFor(ownerSID) == nil {
+				view.hydrating = false
+				if ownerSID != localServerID {
+					delete(a.agent.attached, sessionID)
+				}
+				a.invalidateAllWindows()
+				return
+			}
+			a.agentAttachSession(sessionID, hydrate || !view.hydrated || view.needsHydrate)
 		})
 	})
 }
@@ -2345,16 +2957,277 @@ func (a *app) agentRetryHydrateSession(sessionID string) {
 			sv.contentSeq++
 			a.syncAgentAttachments()
 			a.invalidateAllWindows()
+		} else if ownerSID == localServerID && platformDesktop {
+			a.connectServerAsync()
+		} else if ownerSID != localServerID {
+			a.connectRemoteHostAsync(ownerSID)
 		}
 		return
 	}
 	sv.hydrateAttempt = 0
 	sv.hydrateError = false
 	sv.turnError = ""
+	sv.attachSeq++
 	sv.contentSeq++
 	a.agent.attached[sessionID] = true
 	a.agentAttachSession(sessionID, true)
 	a.invalidateAllWindows()
+}
+
+// agentForceRefreshSession forces a full server fetch of the latest messages and
+// state for sessionID, then clears cached layout/markdown state and re-renders
+// the timeline from the authoritative response.
+func (a *app) agentForceRefreshSession(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	sv := a.agent.ensureSessionView(sessionID)
+	if sv.forceRefreshing {
+		return
+	}
+	ownerSID, _ := splitServerEntityID(sessionID)
+	if a.serverClientFor(ownerSID) == nil {
+		if ownerSID == localServerID && !a.runtimeReady && a.agent.localSvc != nil {
+			sv.hydrateAttempt = 0
+			sv.hydrateError = false
+			sv.turnError = ""
+			hyd, err := a.agent.localSvc.HydrateSession(context.Background(), sessionID)
+			if err != nil {
+				sv.hydrateError = true
+				sv.turnError = a.formatAppError(err)
+				sv.contentSeq++
+				a.invalidateAllWindows()
+				return
+			}
+			a.applyAgentHydrateResultWithMode(hyd, true)
+			a.invalidateAllWindows()
+			return
+		}
+		sv.needsHydrate = true
+		sv.hydrateAttempt = 0
+		sv.hydrateError = false
+		sv.turnError = ""
+		sv.contentSeq++
+		if ownerSID == localServerID && platformDesktop {
+			a.connectServerAsync()
+		} else if ownerSID != localServerID {
+			a.connectRemoteHostAsync(ownerSID)
+		}
+		a.invalidateAllWindows()
+		return
+	}
+
+	sv.attachInFlight = true
+	sv.forceRefreshing = true
+	sv.attachOp++
+	sv.attachSeq++
+	op := sv.attachOp
+	sv.hydrateAttempt = 0
+	sv.hydrateError = false
+	sv.turnError = ""
+	sv.needsHydrate = false
+	sv.contentSeq++
+	a.agent.attached[sessionID] = true
+	a.invalidateAllWindows()
+
+	gen := a.serverGenFor(ownerSID)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), agentAttachTimeoutForServer(ownerSID))
+		defer cancel()
+		var res agentsvc.HydrateResult
+		_, rpcGen, err := a.callAgentRPCWithGeneration(ctx, ownerSID, "agent.session.refresh", map[string]any{
+			"session_id": sessionID,
+		}, &res)
+		if err != nil && agentErrIsMethodNotFound(err) {
+			res = agentsvc.HydrateResult{}
+			_, rpcGen, err = a.callAgentRPCWithGeneration(ctx, ownerSID, "agent.session.attach", map[string]any{
+				"session_id": sessionID,
+				"hydrate":    true,
+			}, &res)
+		}
+		mygo.RunOnMain(func() {
+			view := a.agent.ensureSessionView(sessionID)
+			if view.attachOp != op {
+				return
+			}
+			view.attachInFlight = false
+			view.forceRefreshing = false
+			expectedGen := gen
+			if ownerSID != localServerID && rpcGen != 0 {
+				expectedGen = rpcGen
+			}
+			if a.serverGenFor(ownerSID) != expectedGen {
+				view.hydrating = false
+				a.invalidateAllWindows()
+				return
+			}
+			if !a.agent.attached[sessionID] {
+				view.hydrating = false
+				a.agentDetachSession(sessionID)
+				a.invalidateAllWindows()
+				return
+			}
+			if err != nil {
+				a.agentAttachFailed(sessionID, true, err)
+				return
+			}
+			view.hydrateAttempt = 0
+			view.hydrateError = false
+			view.hydrating = false
+			a.applyAgentHydrateResultWithMode(res, true)
+			a.invalidateAllWindows()
+		})
+	}()
+}
+
+func (sv *agentSessionView) resetRenderCaches() {
+	if sv == nil {
+		return
+	}
+	sv.renderEpoch++
+	sv.turnMetaCacheSeq = 0
+	sv.cachedTurnsSeq = 0
+	sv.cachedDisplayTurns = nil
+	sv.cachedTurnLabels = nil
+	sv.cachedTraceSeq = 0
+	sv.cachedTraceSummary = nil
+	sv.cachedTraceGroups = nil
+	clear(sv.toolCompactHeights)
+	clear(sv.userMsgMeasured)
+	clear(sv.userMsgOverflow)
+	clear(sv.diagTraceSig)
+	clear(sv.diagStaleTools)
+}
+
+func (a *app) isSessionDisplayedInAnyPane(sessionID string) bool {
+	if a == nil || sessionID == "" || a.layout == nil {
+		return false
+	}
+	for _, blk := range a.layout.Blocks {
+		if blk != nil && blk.SessionID == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) resetSessionPaneRenderCaches(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	var blocks map[string]*UIBlock
+	if a.layout != nil {
+		blocks = a.layout.Blocks
+	}
+	for blockID, pv := range a.agent.panes {
+		if pv == nil {
+			continue
+		}
+		matches := pv.lastSessionID == sessionID
+		if !matches && blocks != nil {
+			if blk := blocks[blockID]; blk != nil && blk.SessionID == sessionID {
+				matches = true
+			}
+		}
+		if !matches {
+			continue
+		}
+		clear(pv.turnHeights)
+		clear(pv.turnHeightSegCounts)
+		clear(pv.codeLinkCache)
+		pv.mdOptsKeyLight = agentMdOptsKey{}
+		pv.mdOptsKeyDark = agentMdOptsKey{}
+		pv.traceMdOptsKeyLight = agentMdOptsKey{}
+		pv.traceMdOptsKeyDark = agentMdOptsKey{}
+		pv.cardMdOptsKeyLight = agentMdOptsKey{}
+		pv.cardMdOptsKeyDark = agentMdOptsKey{}
+		pv.lastMaxY = 0
+	}
+}
+
+func (a *app) agentPaneHasComposerContent(blockID string) bool {
+	if blockID == "" {
+		return false
+	}
+	pv := a.agent.panes[blockID]
+	if pv == nil {
+		return false
+	}
+	return strings.TrimSpace(pv.draft) != "" ||
+		len(pv.attachments) > 0 ||
+		len(pv.media) > 0 ||
+		len(pv.selectedSkills) > 0 ||
+		len(pv.mentions) > 0
+}
+
+func (a *app) agentCanRetryTurnError(blk *UIBlock, sessionID string, sv *agentSessionView) bool {
+	if sv == nil || sv.turnError == "" || sv.hydrating || sv.attachInFlight {
+		return false
+	}
+	if sv.hydrateError || (a.runtimeReady && !a.agent.attached[sessionID]) {
+		return true
+	}
+	if sv.status == "running" || sv.activeTurnID != "" {
+		return false
+	}
+	if sess, ok := a.agentFindSession(sessionID); ok && sess.IsProviderNativeSubagent() {
+		return false
+	}
+	if blk != nil && blk.SessionID == sessionID {
+		if a.agentPaneHasComposerContent(blk.ID) {
+			return true
+		}
+		if canResume, _, _ := a.agentSessionResumeState(blk, sv); canResume {
+			return true
+		}
+	}
+	return false
+}
+
+// agentRetryTurnError handles the Retry button on the bottom error banner for
+// both session attach/hydrate failures and failed turns so a session never gets
+// stranded on an unrecoverable error banner.
+func (a *app) agentRetryTurnError(blockID, sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	sv := a.agent.ensureSessionView(sessionID)
+	if sv.hydrating || sv.attachInFlight {
+		return
+	}
+	if sv.hydrateError || (a.runtimeReady && !a.agent.attached[sessionID]) {
+		a.agentRetryHydrateSession(sessionID)
+		return
+	}
+	if sv.status == "running" || sv.activeTurnID != "" {
+		return
+	}
+	if sess, ok := a.agentFindSession(sessionID); ok && sess.IsProviderNativeSubagent() {
+		return
+	}
+	blk := a.ensureLayout().Blocks[blockID]
+	if blk == nil || blk.SessionID != sessionID {
+		a.agentRetryHydrateSession(sessionID)
+		return
+	}
+	if a.agentPaneHasComposerContent(blockID) {
+		pv := a.agent.ensurePaneView(blockID)
+		text := pv.draft
+		if _, sideChat := parseAgentSideChatCommand(text); !sideChat {
+			pv.draft = ""
+			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
+		}
+		sv.turnError = ""
+		sv.contentSeq++
+		a.agentSubmitPrompt(blockID, text)
+		a.invalidateAllWindows()
+		return
+	}
+	if canResume, _, _ := a.agentSessionResumeState(blk, sv); canResume {
+		a.agentResumeSession(blockID, a.msg().AgentContinuePrompt())
+		return
+	}
+	a.agentRetryHydrateSession(sessionID)
 }
 
 // codexLoadOlderSession fetches one page of turns older than the oldest turn
@@ -2451,6 +3324,12 @@ func (a *app) applyAgentOlderTurns(sessionID string, res agentsvc.OlderTurnsResu
 	}
 	added := make([]*agentRenderItem, 0, len(res.Turns)*2)
 	for _, t := range res.Turns {
+		if t.TurnID != "" && t.StartedAtMs > 0 {
+			if sv.turnStartedAtMs == nil {
+				sv.turnStartedAtMs = make(map[string]int64)
+			}
+			sv.turnStartedAtMs[t.TurnID] = t.StartedAtMs
+		}
 		if t.TurnID != "" && t.DurationMs > 0 {
 			sv.turnDurationMs[t.TurnID] = t.DurationMs
 		}
@@ -3118,6 +3997,15 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentsvc.TurnItem) {
 	if src.CompactedToTokens > 0 {
 		dst.CompactedToTokens = src.CompactedToTokens
 	}
+	if src.ScheduledTaskID != "" {
+		dst.ScheduledTaskID = src.ScheduledTaskID
+	}
+	if src.ScheduledTaskTitle != "" {
+		dst.ScheduledTaskTitle = src.ScheduledTaskTitle
+	}
+	if src.FreshContext {
+		dst.FreshContext = true
+	}
 	if src.HasDetail {
 		dst.HasDetail = true
 	}
@@ -3158,6 +4046,14 @@ func appendBoundedOutput(cur, delta string) string {
 }
 
 func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
+	a.applyAgentHydrateResultWithOptions(res, false, false)
+}
+
+func (a *app) applyAgentHydrateResultWithMode(res agentsvc.HydrateResult, force bool) {
+	a.applyAgentHydrateResultWithOptions(res, force, false)
+}
+
+func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, force, fromDiskCache bool) {
 	if res.Session.ID == "" {
 		return
 	}
@@ -3167,6 +4063,7 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	prevTruncated := sv.truncated
 	prevOldestTurnID := sv.oldestLoadedTurnID
 	hasEarlier := agentHydrateHasEarlierTurns(res)
+	incrementalNoChange := !force && res.IncrementalPrefixTurns > 0 && len(res.Turns) == 0 && len(sv.items) > 0
 	sv.hydrated = true
 	sv.sideChatCompletedTurnID = ""
 	if res.Session.SideChat != nil {
@@ -3174,11 +4071,15 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	}
 	sv.needsHydrate = false
 	sv.hydrating = false
+	sv.forceRefreshing = false
 	sv.hydrateAttempt = 0
 	sv.hydrateError = false
 	sv.olderBusy = false
 	sv.olderError = false
-	if len(res.Turns) > 0 {
+	if incrementalNoChange {
+		sv.truncated = prevTruncated
+		sv.oldestLoadedTurnID = prevOldestTurnID
+	} else if len(res.Turns) > 0 {
 		sv.truncated = hasEarlier
 		sv.oldestLoadedTurnID = firstAgentTurnID(res.Turns)
 	} else if hasEarlier {
@@ -3186,7 +4087,15 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	} else {
 		sv.truncated = false
 	}
-	if res.LastSeq > sv.lastSeq {
+	if force {
+		sv.lastSeq = res.LastSeq
+		for i := range a.agent.index.Sessions {
+			if a.agent.index.Sessions[i].ID == res.Session.ID {
+				a.agent.index.Sessions[i] = res.Session
+				break
+			}
+		}
+	} else if res.LastSeq > sv.lastSeq {
 		sv.lastSeq = res.LastSeq
 	}
 	// Hydration is authoritative: clear a stale active turn left over from a
@@ -3211,6 +4120,11 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	if sv.orchestrator == nil || !sv.orchestrator.Enabled || !strings.EqualFold(sv.orchestrator.Phase, "execute") {
 		sv.orchestratorSoftGateNotice = ""
 	}
+	if force && res.Session.Schedulers.Swarm != nil && strings.TrimSpace(res.Session.Schedulers.Swarm.SwarmID) != "" {
+		sv.swarmBoard = nil
+		sv.swarmDeltaLastAfterSeq = 0
+		sv.swarmDeltaRequestedZero = false
+	}
 	if res.Session.Schedulers.Swarm != nil && strings.TrimSpace(res.Session.Schedulers.Swarm.SwarmID) != "" && sv.swarmBoard == nil && a.hasAttachedServerForSession(res.Session.ID) {
 		a.requestSwarmBoardDeltaOnce(res.Session.ID, res.Session.Schedulers.Swarm.SwarmID, 0)
 	}
@@ -3223,28 +4137,16 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	if nTurns := len(res.Turns); nTurns > 0 && res.Turns[nTurns-1].TurnID != "" {
 		sv.latestTurnID = res.Turns[nTurns-1].TurnID
 	}
-	if a.prefs.Developer.PromptSuggestions &&
-		res.PromptSuggestion != nil &&
-		strings.TrimSpace(res.PromptSuggestion.Text) != "" &&
-		strings.TrimSpace(res.PromptSuggestion.TurnID) != "" &&
-		res.ActiveTurnID == "" &&
-		sv.status != "running" {
-		sv.promptSuggestion = &agentsvc.PromptSuggestion{
-			TurnID: strings.TrimSpace(res.PromptSuggestion.TurnID),
-			Text:   strings.TrimSpace(res.PromptSuggestion.Text),
-		}
-		if sv.latestTurnID == "" {
-			sv.latestTurnID = sv.promptSuggestion.TurnID
-		}
-	} else if !a.prefs.Developer.PromptSuggestions || res.ActiveTurnID != "" || sv.status == "running" || len(res.Turns) > 0 {
-		sv.promptSuggestion = nil
-	}
 	attachChanged := a.applyAgentAttachResult(res.Session.ID, res)
 
-	if len(res.Turns) == 0 && len(sv.items) > 0 {
-		// Preserve locally streamed/optimistic items if backend hasn't flushed turn to disk yet.
+	if !force && len(res.Turns) == 0 && len(sv.items) > 0 {
+		// Preserve locally streamed/optimistic items if backend hasn't flushed turn to disk yet,
+		// or when server confirmed via IncrementalPrefixTurns that cached turns are already identical.
 		if attachChanged {
 			sv.contentSeq++
+		}
+		if !fromDiskCache {
+			a.saveSessionDiskCacheAsync(res.Session.ID, sv, res.Session)
 		}
 		a.recordAgentHydrateDiag(res, sv, beforeItems, true)
 		return
@@ -3290,9 +4192,9 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	byTurnAndID := make(map[string]*agentRenderItem)
 
 	// Preserve contiguous already-loaded earlier turns in memory when a bounded
-	// re-hydrate returns only the newest suffix of the same thread.
+	// re-hydrate or turn-level incremental sync returns only the newest suffix.
 	preservedOlderTurns := make(map[string]bool)
-	if len(prevItems) > 0 && len(res.Turns) > 0 && hasEarlier {
+	if !force && len(prevItems) > 0 && len(res.Turns) > 0 && (hasEarlier || res.IncrementalPrefixTurns > 0) {
 		newTurnSet := make(map[string]bool, len(res.Turns))
 		for _, t := range res.Turns {
 			if t.TurnID != "" {
@@ -3362,6 +4264,20 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 	}
 
 	for turnIdx, t := range res.Turns {
+		if t.TurnID != "" {
+			if sv.turnStatus == nil {
+				sv.turnStatus = make(map[string]string)
+			}
+			if t.Status != "" {
+				sv.turnStatus[t.TurnID] = t.Status
+			}
+		}
+		if t.TurnID != "" && t.StartedAtMs > 0 {
+			if sv.turnStartedAtMs == nil {
+				sv.turnStartedAtMs = make(map[string]int64)
+			}
+			sv.turnStartedAtMs[t.TurnID] = t.StartedAtMs
+		}
 		if t.TurnID != "" && t.DurationMs > 0 {
 			sv.turnDurationMs[t.TurnID] = t.DurationMs
 		}
@@ -3375,15 +4291,27 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 			if it.Kind == "user" {
 				matchItem.Text = agentUserMessageText(it.Text, res.Session)
 			}
-			prev := matchPrevItem(t.TurnID, matchItem)
+			var prev *agentRenderItem
+			if !force {
+				prev = matchPrevItem(t.TurnID, matchItem)
+			}
 			itemText := matchItem.Text
 			ri := agentRenderItemFromHydrate(t, it, itemText)
 			if prev != nil {
 				if prev.uiKey != "" {
 					ri.uiKey = prev.uiKey
 				}
-				if prev.SentAtMs > 0 && ri.SentAtMs <= 0 {
+				if prev.SentAtMs > 0 && ri.SentAtMs <= 0 && ri.Kind == "user" {
 					ri.SentAtMs = prev.SentAtMs
+				}
+				if prev.StartedAtMs > 0 && ri.StartedAtMs <= 0 {
+					ri.StartedAtMs = prev.StartedAtMs
+				}
+				if prev.CompletedAtMs > 0 && ri.CompletedAtMs <= 0 {
+					ri.CompletedAtMs = prev.CompletedAtMs
+				}
+				if prev.DurationMs > 0 && ri.DurationMs <= 0 {
+					ri.DurationMs = prev.DurationMs
 				}
 				if ri.DetailTruncated && !prev.DetailTruncated {
 					ri.Text = prev.Text
@@ -3494,6 +4422,7 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 			}
 			if turnIdx == len(res.Turns)-1 && res.ActiveTurnID == "" && sv.status != "running" {
 				sv.interrupted = true
+				sv.promptSuggestion = nil
 			}
 		} else if turnIdx == len(res.Turns)-1 && t.Status != "" && res.Session.Status != "interrupted" {
 			sv.interrupted = false
@@ -3535,16 +4464,25 @@ func (a *app) applyAgentHydrateResult(res agentsvc.HydrateResult) {
 			hydratedSchedEvents = append(hydratedSchedEvents, *ri.SchedulerEvent)
 		}
 	}
-	if len(hydratedSchedEvents) > 0 {
+	if len(hydratedSchedEvents) > 0 || force {
 		sv.schedulerEvents = hydratedSchedEvents
 	}
 	sv.pendingItemApprovals = nil
 	recomputeAgentBackgroundRunningTools(sv)
 	// Persisted turns can still carry "running" items when the server died
 	// mid-turn; settle them against the authoritative session status.
-	finalizeAgentStaleTurnItems(sv, res.Session.Status)
+	finalizeAgentStaleTurnItemsForSession(sv, res.Session)
+	if force {
+		sv.resetRenderCaches()
+		a.resetSessionPaneRenderCaches(res.Session.ID)
+	}
 	sv.contentSeq++
-	a.agentScheduleAutoItemPulls(res.Session.ID, sv)
+	if !fromDiskCache {
+		a.saveSessionDiskCacheAsync(res.Session.ID, sv, res.Session)
+		if a.agentSessionVisible(res.Session.ID) {
+			a.agentScheduleAutoItemPulls(res.Session.ID, sv)
+		}
+	}
 	a.recordAgentHydrateDiag(res, sv, beforeItems, false)
 }
 
@@ -3569,9 +4507,12 @@ func agentRenderItemFromHydrate(t agentsvc.HydrateTurn, it agentsvc.TurnItem, te
 			acts[i].Command = agentsvc.UnwrapShellCommand(acts[i].Command)
 		}
 	}
-	sentAt := t.StartedAtMs
-	if sentAt <= 0 && it.Kind == "user" {
+	var sentAt int64
+	if it.Kind == "user" {
 		sentAt = it.StartedAtMs
+		if sentAt <= 0 {
+			sentAt = t.StartedAtMs
+		}
 	}
 	return &agentRenderItem{
 		ID:                  it.ID,
@@ -3608,9 +4549,14 @@ func agentRenderItemFromHydrate(t agentsvc.HydrateTurn, it agentsvc.TurnItem, te
 		HandlerAttribution:  it.HandlerAttribution,
 		CompactedFromTokens: it.CompactedFromTokens,
 		CompactedToTokens:   it.CompactedToTokens,
+		ScheduledTaskID:     it.ScheduledTaskID,
+		ScheduledTaskTitle:  it.ScheduledTaskTitle,
+		FreshContext:        it.FreshContext,
 		DetailTruncated:     it.DetailTruncated,
 		HasDetail:           it.HasDetail,
 		SchedulerEvent:      cloneSchedulerEventMeta(it.SchedulerEvent),
+		ArtifactCard:        it.ArtifactCard.Clone(),
+		ExtensionEvent:      it.ExtensionEvent.Clone(),
 	}
 }
 
@@ -3667,6 +4613,7 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		}
 		sv.lastSeq = ev.Seq
 	}
+	sv.cacheDirty = true
 	if agentModelStepKind(ev.Status) && (ev.Type == "item_started" || ev.Type == "item_completed") {
 		a.recordAgentRunningToolsDiag(sv, ev)
 		markAgentBackgroundRunningTools(sv, ev.TurnID)
@@ -3679,9 +4626,11 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		return
 	case "request_opened":
 		a.applyAgentRequestOpened(sv, ev)
+		a.syncMobileLiveActivity()
 		return
 	case "request_resolved":
 		a.applyAgentRequestResolved(sv, ev)
+		a.syncMobileLiveActivity()
 		return
 	case "token_usage_updated":
 		a.applyAgentTokenUsageUpdated(sv, ev)
@@ -3710,6 +4659,9 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		return
 	case "scheduler_event":
 		a.applyAgentSchedulerEvent(sv, ev)
+		return
+	case agentsvc.SessionEventArtifactNotified, agentsvc.SessionEventExtensionEvent:
+		a.applyAgentExtensionTimelineEvent(sv, ev)
 		return
 	case "swarm_board_delta":
 		if ev.SwarmDelta != nil {
@@ -3759,7 +4711,8 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		if a.prefs.Developer.PromptSuggestions {
 			txt := strings.TrimSpace(ev.Text)
 			tid := strings.TrimSpace(ev.TurnID)
-			if txt != "" && tid != "" && sv.activeTurnID == "" && sv.status != "running" && !sv.interrupted && sv.status != "error" && (sv.latestTurnID == "" || sv.latestTurnID == tid) {
+			sess, hasSess := a.agentFindSession(ev.SessionID)
+			if txt != "" && tid != "" && sv.activeTurnID == "" && sv.status != "running" && !(hasSess && sess.HasActiveWork()) && !sv.interrupted && sv.status != "error" && (sv.latestTurnID == "" || sv.latestTurnID == tid) {
 				sv.promptSuggestion = &agentsvc.PromptSuggestion{TurnID: tid, Text: txt}
 				if sv.latestTurnID == "" {
 					sv.latestTurnID = tid
@@ -3798,12 +4751,17 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 				return last
 			}
 		}
+		nowMs := time.Now().UnixMilli()
 		ri := &agentRenderItem{
-			ID:       itemID,
-			TurnID:   turnID,
-			Kind:     kind,
-			Status:   "running",
-			SentAtMs: time.Now().UnixMilli(),
+			ID:     itemID,
+			TurnID: turnID,
+			Kind:   kind,
+			Status: "running",
+		}
+		if kind == "user" {
+			ri.SentAtMs = nowMs
+		} else {
+			ri.StartedAtMs = nowMs
 		}
 		if ri.ID == "" {
 			a.agent.localOptimistic++
@@ -3848,13 +4806,22 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		sv.activeTurnID = ev.TurnID
 		if ev.TurnID != "" {
 			sv.latestTurnID = ev.TurnID
+			if sv.turnStartedAtMs == nil {
+				sv.turnStartedAtMs = make(map[string]int64)
+			}
+			if sv.turnStartedAtMs[ev.TurnID] <= 0 {
+				sv.turnStartedAtMs[ev.TurnID] = time.Now().UnixMilli()
+			}
 		}
 		sv.promptSuggestion = nil
 		sv.turnError = ""
 		sv.interrupted = false
+		shouldNotifyWorking := a.agent.replayingEvents == 0 && !sv.workingNotified
 		sv.status = "running"
 		a.setAgentSessionStatus(ev.SessionID, "running", "")
-		a.notifyAgentTurnStarted(ev.SessionID)
+		if shouldNotifyWorking && a.notifyAgentTurnStarted(ev.SessionID) {
+			sv.workingNotified = true
+		}
 		for _, it := range sv.items {
 			if it.optimistic && it.TurnID == "" && it.Phase != "steer" {
 				it.TurnID = ev.TurnID
@@ -3892,6 +4859,13 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 					ri.Text = ev.Text
 				}
 				copyTurnItemMeta(ri, ev.Item)
+				if ri.SentAtMs <= 0 {
+					if sess, ok := a.agentFindSession(ev.SessionID); ok && sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 && (ev.TurnID == "" || sv.activeTurnID == "" || ev.TurnID == sv.activeTurnID) {
+						ri.SentAtMs = *sess.TurnStartedAt
+					} else {
+						ri.SentAtMs = time.Now().UnixMilli()
+					}
+				}
 				ri.Status = "completed"
 				ri.Completed = true
 			}
@@ -4042,6 +5016,7 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 			ri.Phase = ev.Phase
 		}
 		ri.Completed = true
+		ri.Background = false
 		if ev.DurationMs > 0 {
 			ri.DurationMs = ev.DurationMs
 		}
@@ -4076,10 +5051,17 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		}
 		if ri.Kind == "thought" {
 			a.recordAgentThoughtCompletedDiag(sv, ev, ri, thoughtWasRunning)
+		} else if a.isSessionDisplayedInAnyPane(ev.SessionID) {
+			ownerSID, _ := splitServerEntityID(ev.SessionID)
+			a.invalidateImageThumbFreshnessForServer(ownerSID)
 		}
 		a.settleOvertakenAgentThoughts(sv, ev)
 
 	case "turn_completed":
+		if a.isSessionDisplayedInAnyPane(ev.SessionID) {
+			ownerSID, _ := splitServerEntityID(ev.SessionID)
+			a.invalidateImageThumbFreshnessForServer(ownerSID)
+		}
 		a.recordAgentTurnEndLeftoversDiag(sv, ev)
 		if ev.Status == "completed" {
 			if sess, ok := a.agentFindSession(ev.SessionID); ok && sess.IsSideChat() {
@@ -4091,7 +5073,11 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 			sv.turnDurationMs[ev.TurnID] = ev.DurationMs
 		}
 		if ev.TurnID != "" {
-			sv.turnCompletedAtMs[ev.TurnID] = time.Now().UnixMilli()
+			completedAtMs := ev.CompletedAtMs
+			if completedAtMs <= 0 {
+				completedAtMs = time.Now().UnixMilli()
+			}
+			sv.turnCompletedAtMs[ev.TurnID] = completedAtMs
 			sv.latestTurnID = ev.TurnID
 		}
 		if ev.TurnID == "" || sv.activeTurnID == ev.TurnID {
@@ -4112,18 +5098,24 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		lastErr := ev.Error
 		if ev.Error != "" {
 			sv.turnError = ev.Error
+			sv.turnErrorResetAt = strings.TrimSpace(ev.ResetAt)
 			a.recordDiag("session", "turn_error", map[string]any{
 				"session_id": ev.SessionID,
 				"turn_id":    ev.TurnID,
 				"status":     ev.Status,
 				"error":      ev.Error,
+				"reset_at":   ev.ResetAt,
 			})
 		} else if ev.Status != "failed" {
 			sv.turnError = ""
+			sv.turnErrorResetAt = ""
 		} else {
 			lastErr = sv.turnError
 		}
-		if ev.WillContinue {
+		if ev.BackgroundTaskCount > 0 || ev.BackgroundWakeupPending || !ev.WillContinue {
+			a.setAgentSessionBackgroundState(ev.SessionID, ev.BackgroundTaskCount, ev.BackgroundWakeupPending)
+		}
+		if ev.WillContinue || (nextSessStatus == "idle" && (ev.BackgroundTaskCount > 0 || ev.BackgroundWakeupPending)) {
 			sv.status = "running"
 			a.setAgentSessionStatus(ev.SessionID, "running", "")
 		} else {
@@ -4164,7 +5156,18 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 			lastTurnAssistant.Status = "interrupted"
 			lastTurnAssistant.Completed = true
 		}
+		if ev.TurnID != "" {
+			if sv.turnStatus == nil {
+				sv.turnStatus = make(map[string]string)
+			}
+			if ev.Status != "" {
+				sv.turnStatus[ev.TurnID] = ev.Status
+			} else {
+				sv.turnStatus[ev.TurnID] = "completed"
+			}
+		}
 		a.recordAgentTurnCompletedDiag(sv, ev)
+		a.saveSessionDiskCacheAsync(ev.SessionID, sv, agentsvc.Session{})
 		a.refreshGitStateAfterTurn(ev.SessionID)
 
 	case "thread_name_updated":
@@ -4180,15 +5183,23 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 	case "error":
 		if ev.Error != "" {
 			attempt, maxAttempts, _, isReconnect := parseAgentReconnectProgress(ev.Error)
+			if ev.RetryAttempt > 0 {
+				attempt = ev.RetryAttempt
+			}
+			if ev.RetryMaxAttempts > 0 {
+				maxAttempts = ev.RetryMaxAttempts
+			}
 			if ev.WillRetry || (isReconnect && (sv.status == "running" || sv.activeTurnID != "")) {
 				sv.retryNotice = ev.Error
 				sv.retryAttempt = attempt
 				sv.retryMax = maxAttempts
+				sv.retryDelayMs = ev.RetryDelayMs
 				a.recordDiag("session", "reconnecting", map[string]any{
 					"session_id": ev.SessionID,
 					"turn_id":    ev.TurnID,
 					"attempt":    attempt,
 					"max":        maxAttempts,
+					"delay_ms":   ev.RetryDelayMs,
 					"will_retry": ev.WillRetry,
 					"detail":     ev.Error,
 				})
@@ -4198,10 +5209,12 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 					sv.compacting = false
 				}
 				sv.turnError = ev.Error
+				sv.turnErrorResetAt = strings.TrimSpace(ev.ResetAt)
 				a.recordDiag("session", "error", map[string]any{
 					"session_id": ev.SessionID,
 					"turn_id":    ev.TurnID,
 					"error":      ev.Error,
+					"reset_at":   ev.ResetAt,
 				})
 			}
 		}
@@ -4359,6 +5372,12 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 			if existing.Query == "" && ti.Query != "" {
 				existing.Query = ti.Query
 			}
+			if existing.StartedAtMs <= 0 && ti.StartedAtMs > 0 {
+				existing.StartedAtMs = ti.StartedAtMs
+			}
+			if existing.CompletedAtMs <= 0 && ti.CompletedAtMs > 0 {
+				existing.CompletedAtMs = ti.CompletedAtMs
+			}
 			if existing.DurationMs <= 0 && ti.DurationMs > 0 {
 				existing.DurationMs = ti.DurationMs
 			}
@@ -4369,9 +5388,19 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 				existing.CompactedToTokens <= 0 && ti.CompactedToTokens > 0 {
 				existing.CompactedToTokens = ti.CompactedToTokens
 			}
-			if (ti.Status == "failed" || ti.Status == "interrupted") &&
-				(existing.Status == "" || existing.Status == "running" || existing.Status == "completed") {
-				existing.Status = ti.Status
+			if ti.Status == "failed" || ti.Status == "interrupted" || ti.Status == "completed" {
+				if ti.Status == "failed" || ti.Status == "interrupted" {
+					if existing.Status == "" || existing.Status == "running" || existing.Status == "completed" {
+						existing.Status = ti.Status
+					}
+				} else if existing.Status == "" || existing.Status == "running" {
+					existing.Status = "completed"
+				}
+				existing.Completed = true
+				existing.Background = false
+				if len(sv.diagStaleTools) > 0 {
+					delete(sv.diagStaleTools, existing.ID)
+				}
 			}
 			if ti.Kind == "subagent" {
 				if ti.Text != "" {
@@ -4477,6 +5506,13 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 			a.agent.localOptimistic++
 			id = fmt.Sprintf("evt-item-%d", a.agent.localOptimistic)
 		}
+		var sentAtMs int64
+		if ti.Kind == "user" {
+			sentAtMs = ti.StartedAtMs
+			if sentAtMs <= 0 {
+				sentAtMs = turnStartMs
+			}
+		}
 		ri := &agentRenderItem{
 			ID:                  id,
 			TurnID:              ev.TurnID,
@@ -4501,7 +5537,7 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 			StartedAtMs:         ti.StartedAtMs,
 			CompletedAtMs:       ti.CompletedAtMs,
 			DurationMs:          ti.DurationMs,
-			SentAtMs:            turnStartMs,
+			SentAtMs:            sentAtMs,
 			Completed:           status != "running" && !(ti.Kind == "subagent" && agentsvc.IsSubagentActiveStatus(status)),
 			Attachments:         cloneAgentStrings(ti.Attachments),
 			Media:               cloneAgentMedia(ti.Media),
@@ -4513,6 +5549,9 @@ func (a *app) reconcileAgentTurnCompletedItems(sv *agentSessionView, ev agentsvc
 			HandlerAttribution:  ti.HandlerAttribution,
 			CompactedFromTokens: ti.CompactedFromTokens,
 			CompactedToTokens:   ti.CompactedToTokens,
+			ScheduledTaskID:     ti.ScheduledTaskID,
+			ScheduledTaskTitle:  ti.ScheduledTaskTitle,
+			FreshContext:        ti.FreshContext,
 		}
 		if ri.Kind == "compaction" && ri.Completed {
 			noteAgentClientCompactionCompleted(sv, ri)
@@ -4548,7 +5587,10 @@ func agentItemBackgroundRunning(it *agentRenderItem) bool {
 	if it.Kind != "command" || !it.Background {
 		return false
 	}
-	return !it.Completed || it.Status == "running"
+	if it.Completed {
+		return false
+	}
+	return it.Status == "" || it.Status == "running"
 }
 
 // markCodexBackgroundRunningTools flags running commands of a turn as running
@@ -4627,6 +5669,10 @@ func settleAgentOvertakenThoughts(sv *agentSessionView, now time.Time) []agentSt
 			// user item never proves the current thought is over.
 			continue
 		}
+		stepAt := it.StartedAtMs
+		if stepAt <= 0 {
+			stepAt = it.SentAtMs
+		}
 		if it.Kind == "thought" && !it.Completed && completedLater {
 			it.Completed = true
 			if it.Status == "" || it.Status == "running" {
@@ -4635,8 +5681,8 @@ func settleAgentOvertakenThoughts(sv *agentSessionView, now time.Time) []agentSt
 			// The next item starting is the closest evidence of when this thought
 			// ended. Without that timestamp keep the duration unknown rather than
 			// reporting the whole gap as thinking time.
-			if it.DurationMs <= 0 && it.SentAtMs > 0 && nextAt > it.SentAtMs && nextAt <= now.UnixMilli() {
-				it.DurationMs = nextAt - it.SentAtMs
+			if it.DurationMs <= 0 && stepAt > 0 && nextAt > stepAt && nextAt <= now.UnixMilli() {
+				it.DurationMs = nextAt - stepAt
 			}
 			settled = append(settled, agentStaleThought{
 				ItemID:     it.ID,
@@ -4648,7 +5694,7 @@ func settleAgentOvertakenThoughts(sv *agentSessionView, now time.Time) []agentSt
 			completedLater = true
 		}
 		nextKind = it.Kind
-		nextAt = it.SentAtMs
+		nextAt = stepAt
 	}
 	return settled
 }
@@ -4669,6 +5715,24 @@ func (a *app) settleOvertakenAgentThoughts(sv *agentSessionView, ev agentsvc.Ses
 // mid-turn; without this reconciliation its tool cards and live trace header
 // would keep showing "running" forever.
 func finalizeAgentStaleTurnItems(sv *agentSessionView, sessionStatus string) bool {
+	return finalizeAgentStaleTurnItemsWithBg(sv, sessionStatus, true)
+}
+
+func finalizeAgentStaleTurnItemsForSession(sv *agentSessionView, sess agentsvc.Session) bool {
+	preserveBg := true
+	driver := strings.ToLower(strings.TrimSpace(sess.UserSelection.Driver))
+	if th, ok := sess.ActiveThread(); ok && strings.TrimSpace(th.Driver) != "" {
+		driver = strings.ToLower(strings.TrimSpace(th.Driver))
+	}
+	if sess.Status == "idle" &&
+		(driver == agentsvc.DriverACP || driver == agentsvc.DriverClaude) &&
+		sess.BackgroundTaskCount == 0 && !sess.BackgroundWakeupPending {
+		preserveBg = false
+	}
+	return finalizeAgentStaleTurnItemsWithBg(sv, sess.Status, preserveBg)
+}
+
+func finalizeAgentStaleTurnItemsWithBg(sv *agentSessionView, sessionStatus string, preserveBackgroundOnIdle bool) bool {
 	if sv == nil || sessionStatus == "" || sessionStatus == "running" {
 		return false
 	}
@@ -4689,15 +5753,19 @@ func finalizeAgentStaleTurnItems(sv *agentSessionView, sessionStatus string) boo
 		if it == nil || it.Completed {
 			continue
 		}
-		// Background commands survive a normally completed turn; keep them
-		// running until the engine reports the process exit. Interrupted or
-		// errored sessions settle their leftovers instead.
-		if sessionStatus == "idle" && agentItemBackgroundRunning(it) {
+		// Background commands survive a normally completed turn when the
+		// backend may still be running them; interrupted, errored, or
+		// background-empty idle sessions settle their leftovers instead.
+		if sessionStatus == "idle" && preserveBackgroundOnIdle && agentItemBackgroundRunning(it) {
 			continue
 		}
 		it.Completed = true
+		it.Background = false
 		if it.Status == "" || it.Status == "running" {
 			it.Status = itemStatus
+		}
+		if len(sv.diagStaleTools) > 0 {
+			delete(sv.diagStaleTools, it.ID)
 		}
 		changed = true
 	}
@@ -4770,26 +5838,39 @@ func (a *app) agentSetPaneFastMode(pv *agentPaneView, fast bool) {
 
 func agentAttachmentFileFilters(tx locales.Messages) []mygo.FileFilter {
 	imageExts := []string{"png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "svg"}
+	videoExts := []string{"mp4", "mov", "m4v", "webm", "mkv", "avi", "mpg", "mpeg", "3gp", "ogv", "m2ts"}
 	audioExts := []string{"wav", "mp3", "m4a", "aac", "ogg", "oga", "flac", "webm", "opus", "mpga", "mpeg"}
 	docCodeExts := []string{
 		"pdf", "txt", "md", "markdown", "json", "jsonl", "yaml", "yml", "toml", "xml", "csv", "tsv", "log",
 		"go", "py", "js", "jsx", "ts", "tsx", "rs", "java", "kt", "swift", "c", "h", "cpp", "hpp", "cc",
 		"cs", "rb", "php", "sh", "zsh", "bash", "sql", "html", "css", "scss", "proto", "diff", "patch", "env", "ini", "conf",
 	}
-	allExts := make([]string, 0, len(imageExts)+len(audioExts)+len(docCodeExts))
-	allExts = append(allExts, imageExts...)
-	allExts = append(allExts, audioExts...)
-	allExts = append(allExts, docCodeExts...)
+	allExts := make([]string, 0, len(imageExts)+len(videoExts)+len(audioExts)+len(docCodeExts))
+	seen := make(map[string]struct{}, len(imageExts)+len(videoExts)+len(audioExts)+len(docCodeExts))
+	for _, group := range [][]string{imageExts, videoExts, audioExts, docCodeExts} {
+		for _, ext := range group {
+			if _, ok := seen[ext]; ok {
+				continue
+			}
+			seen[ext] = struct{}{}
+			allExts = append(allExts, ext)
+		}
+	}
 	return []mygo.FileFilter{
 		{
 			Name:       tx.AgentFilterAllSupported(),
 			Extensions: allExts,
-			MIMETypes:  []string{"image/*", "audio/*", "text/*"},
+			MIMETypes:  []string{"image/*", "video/*", "audio/*", "text/*"},
 		},
 		{
 			Name:       tx.AgentFilterImages(),
 			Extensions: imageExts,
 			MIMETypes:  []string{"image/*"},
+		},
+		{
+			Name:       tx.FilePreviewVideoTitle(),
+			Extensions: videoExts,
+			MIMETypes:  []string{"video/*"},
 		},
 		{
 			Name:       tx.AgentFilterAudio(),
@@ -4845,6 +5926,16 @@ func (a *app) agentRemoveAttachment(blockID string, idx int) {
 	a.invalidateAllWindows()
 }
 
+func agentAttachmentOpenFilters(tx locales.Messages, desktop bool) []mygo.FileFilter {
+	// Mobile document pickers (iOS UIDocumentPickerViewController, Android ACTION_OPEN_DOCUMENT)
+	// cannot fall back to an "All Files" dropdown when given a strict extension allowlist,
+	// so passing nil unlocks every file type (archives, Office docs, extensionless files, etc.).
+	if !desktop {
+		return nil
+	}
+	return agentAttachmentFileFilters(tx)
+}
+
 func (a *app) agentOpenAttachmentPicker(blockID string) {
 	tx := a.msg()
 	defaultPath := ""
@@ -4858,7 +5949,7 @@ func (a *app) agentOpenAttachmentPicker(blockID string) {
 			defaultPath = p.RootPath
 		}
 	}
-	filters := agentAttachmentFileFilters(tx)
+	filters := agentAttachmentOpenFilters(tx, a.isDesktopPlatform())
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:      a.win,
@@ -4996,6 +6087,8 @@ func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 			a.agent.daemonErr = ""
 			a.recordLocalAgentIndex(snap)
 			a.agent.selectedProjectID = proj.ID
+			a.agent.selectedProjectAuto = false
+			a.setRememberedNewSessionProjectID(proj.ID)
 			if bindSessionIntoBlockID != "" {
 				a.agentSelectProjectForPane(bindSessionIntoBlockID, proj.ID)
 			}
@@ -5029,6 +6122,8 @@ func (a *app) agentAddProject(name, rootPath, bindSessionIntoBlockID string) {
 			a.agent.daemonErr = ""
 			a.recordLocalAgentIndex(out.Index)
 			a.agent.selectedProjectID = out.Project.ID
+			a.agent.selectedProjectAuto = false
+			a.setRememberedNewSessionProjectID(out.Project.ID)
 			if bindSessionIntoBlockID != "" {
 				a.agentSelectProjectForPane(bindSessionIntoBlockID, out.Project.ID)
 			} else {
@@ -5552,7 +6647,7 @@ func (a *app) agentFilteredProjects(query string) []agentsvc.Project {
 		Name: agentsvc.CreationProjectName,
 		Meta: map[string]string{agentsvc.ProjectMetaSystemKey: agentsvc.SessionRoleCreation},
 	}
-	if !a.hasCreationProject() && matches(virtualCreation) {
+	if runtime.GOOS == "darwin" && !a.hasCreationProject() && matches(virtualCreation) {
 		out = append(out, virtualCreation)
 	}
 	return out
@@ -5619,7 +6714,9 @@ func (a *app) agentMatchingSessions(query string) []agentsvc.Session {
 }
 
 func (a *app) focusSidebarSearch() bool {
-	if a.compactWorkspace {
+	if a.usesPhoneSessionRoot() {
+		a.phoneOnSessionList = true
+	} else if a.compactWorkspace {
 		a.compactSidebarOpen = true
 	} else if a.collapsed {
 		a.toggleSidebar()
@@ -5628,6 +6725,41 @@ func (a *app) focusSidebarSearch() bool {
 	a.agent.searchHandle.Focus()
 	a.invalidateAllWindows()
 	return true
+}
+
+func isLocalAgentProjectID(projectID string) bool {
+	sid, _ := splitServerEntityID(projectID)
+	return sid == localServerID
+}
+
+func (a *app) firstLocalUserProject(inScope func(string) bool) (agentsvc.Project, bool) {
+	userProjs := a.agentUserProjects()
+	for _, proj := range userProjs {
+		if isLocalAgentProjectID(proj.ID) && !proj.IsCreation() && (inScope == nil || inScope(proj.ID)) {
+			return proj, true
+		}
+	}
+	for _, proj := range userProjs {
+		if isLocalAgentProjectID(proj.ID) && (inScope == nil || inScope(proj.ID)) {
+			return proj, true
+		}
+	}
+	return agentsvc.Project{}, false
+}
+
+func (a *app) agentDefaultProject() (agentsvc.Project, bool) {
+	if lastID := a.rememberedNewSessionProjectID(); lastID != "" {
+		if proj, ok := a.agentFindProject(lastID); ok {
+			return proj, true
+		}
+	}
+	if proj, ok := a.firstLocalUserProject(nil); ok {
+		return proj, true
+	}
+	if userProjs := a.agentUserProjects(); len(userProjs) > 0 {
+		return userProjs[0], true
+	}
+	return agentsvc.Project{}, false
 }
 
 func (a *app) triggerShortcutNewSession() {
@@ -5640,12 +6772,11 @@ func (a *app) triggerShortcutNewSession() {
 		a.openRemoteProjectPicker(sid, "")
 		return
 	}
-	userProjs := a.agentUserProjects()
-	if len(userProjs) == 0 {
-		a.agentOpenProjectPicker("")
+	if defProj, ok := a.agentDefaultProject(); ok {
+		a.agentCreateSession(defProj.ID, "")
 		return
 	}
-	a.agentCreateSession(userProjs[0].ID, "")
+	a.agentOpenProjectPicker("")
 }
 
 func (a *app) agentPreferredNewSessionProject() (agentsvc.Project, bool) {
@@ -5653,27 +6784,74 @@ func (a *app) agentPreferredNewSessionProject() (agentsvc.Project, bool) {
 		sid, _ := splitServerEntityID(projectID)
 		return a.agentIsMachineInScope(sid) && a.agentIsProjectInScope(projectID)
 	}
-	if wl := a.ensureLayout(); wl != nil {
-		if win := wl.activeWindow(); win != nil {
-			blk := wl.Blocks[win.FocusedBlockID]
-			if blk != nil && blk.Kind == blockKindTerminal && blk.ProjectID != "" {
-				if proj, ok := a.agentFindProject(blk.ProjectID); ok && inScope(proj.ID) {
-					return proj, true
-				}
-			}
-			if blk == nil || blk.Kind != blockKindAgentChat {
-				blk = a.primaryChatBlockInWindow(win)
-			}
-			if proj, ok := a.agentPaneProject(blk); ok && inScope(proj.ID) {
-				return proj, true
-			}
-		}
-	}
+
 	if len(a.agent.projectFilterIDs) == 1 {
 		for pid := range a.agent.projectFilterIDs {
 			if proj, ok := a.agentFindProject(pid); ok && inScope(proj.ID) {
 				return proj, true
 			}
+		}
+	}
+
+	var activeTermProj agentsvc.Project
+	var hasActiveTermProj bool
+	var activeChatBlk *UIBlock
+	if wl := a.ensureLayout(); wl != nil {
+		if win := wl.activeWindow(); win != nil {
+			blk := wl.Blocks[win.FocusedBlockID]
+			if blk != nil && blk.Kind == blockKindTerminal && blk.ProjectID != "" {
+				if proj, ok := a.agentFindProject(blk.ProjectID); ok && inScope(proj.ID) {
+					activeTermProj, hasActiveTermProj = proj, true
+				}
+			}
+			if blk == nil || blk.Kind != blockKindAgentChat {
+				blk = a.primaryChatBlockInWindow(win)
+			}
+			activeChatBlk = blk
+		}
+	}
+
+	// Keep New Session inside Creation Mode when invoked from an active Creation Mode session.
+	if activeChatBlk != nil && activeChatBlk.SessionID != "" {
+		if sess, ok := a.agentFindSession(activeChatBlk.SessionID); ok {
+			if proj, ok := a.agentFindProject(sess.ProjectID); ok && proj.IsCreation() && inScope(proj.ID) {
+				return proj, true
+			}
+		}
+	}
+
+	// Prefer the user's last explicitly chosen New Session project when in scope.
+	if lastID := a.rememberedNewSessionProjectID(); lastID != "" && inScope(lastID) {
+		if proj, ok := a.agentFindProject(lastID); ok {
+			return proj, true
+		}
+	}
+
+	// Default to a local project when no prior choice has been recorded.
+	if hasActiveTermProj && isLocalAgentProjectID(activeTermProj.ID) {
+		return activeTermProj, true
+	}
+	if activeChatBlk != nil {
+		if proj, ok := a.agentPaneProject(activeChatBlk); ok && inScope(proj.ID) && isLocalAgentProjectID(proj.ID) {
+			return proj, true
+		}
+	}
+	if a.agent.selectedProjectID != "" && inScope(a.agent.selectedProjectID) && isLocalAgentProjectID(a.agent.selectedProjectID) {
+		if proj, ok := a.agentFindProject(a.agent.selectedProjectID); ok {
+			return proj, true
+		}
+	}
+	if proj, ok := a.firstLocalUserProject(inScope); ok {
+		return proj, true
+	}
+
+	// Fallback when no local project is available in scope (e.g. remote-only or remote machine filter).
+	if hasActiveTermProj {
+		return activeTermProj, true
+	}
+	if activeChatBlk != nil {
+		if proj, ok := a.agentPaneProject(activeChatBlk); ok && inScope(proj.ID) {
+			return proj, true
 		}
 	}
 	if a.agent.selectedProjectID != "" && inScope(a.agent.selectedProjectID) {
@@ -5709,6 +6887,11 @@ func (a *app) currentWorkspaceNavEntry() (workspaceNavEntry, bool) {
 		return workspaceNavEntry{}, false
 	}
 	blk := wl.Blocks[win.FocusedBlockID]
+	if blk != nil && blk.Kind == blockKindRightPanel {
+		if scBlk := a.activeRightPanelSideChatBlock(blk); scBlk != nil && scBlk.SessionID != "" {
+			blk = scBlk
+		}
+	}
 	if blk != nil && blk.Kind == blockKindFilePreview && blk.FilePath != "" {
 		entry := workspaceNavEntry{
 			WindowID:          win.ID,
@@ -6059,15 +7242,15 @@ func (a *app) agentCreateSession(projectID, bindBlockID string) {
 	a.pinOtherUnboundPaneProjects(blk.ID)
 	a.switchChatBlockToDraft(blk, projectID)
 	pv := a.agent.ensurePaneView(blk.ID)
-	pv.draft = ""
 	pv.modelOverride = ""
 	pv.effortOverride = ""
-	pv.sandboxOverride = ""
 	pv.pendingOrchestrationID = ""
 	pv.cosmos = cosmosDirectorState{}
 	pv.emptyFluid = onboardingFluidState{}
 	pv.targetProjectID = projectID
 	a.agent.selectedProjectID = projectID
+	a.agent.selectedProjectAuto = false
+	a.enterPhoneThreadView()
 	a.recordWorkspaceNav()
 	a.syncAgentAttachments()
 	pv.composerHandle.Focus()
@@ -6211,6 +7394,7 @@ func (a *app) agentArchiveSession(sessionID string) {
 		if svc := a.ensureLocalAgentSvc(); svc != nil {
 			if snap, err := svc.ArchiveSession(context.Background(), sessionID); err == nil {
 				a.agentCleanupSessionPastedImages(sessionID)
+				a.deletePersistedSessionDrafts(sessionID)
 				a.closeTerminalsForSession(sessionID)
 				a.recordLocalAgentIndex(snap)
 				a.pruneStaleBlockSessions()
@@ -6239,6 +7423,7 @@ func (a *app) agentArchiveSession(sessionID string) {
 				return
 			}
 			a.agentCleanupSessionPastedImages(sessionID)
+			a.deletePersistedSessionDrafts(sessionID)
 			a.closeTerminalsForSession(sessionID)
 			a.recordServerAgentIndex(sid, out.Index)
 			a.pruneStaleBlockSessions()
@@ -6281,6 +7466,10 @@ func (a *app) bindCreatedAgentSessionAndStartTurnM2(projectID, blockID, prompt, 
 }
 
 func (a *app) bindCreatedAgentSessionAndStartTurnM2WithAttach(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier string, atts []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput, sess agentsvc.Session, snap agentsvc.IndexSnapshot, alreadyAttached bool, lastSeq uint64, prebuiltOpt *agentRenderItem) {
+	a.bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier, atts, media, skills, mentions, sess, snap, alreadyAttached, lastSeq, prebuiltOpt, false, "")
+}
+
+func (a *app) bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(projectID, blockID, prompt, model, effort, sandboxMode, serviceTier string, atts []string, media []agentsvc.MediaInput, skills []agentsvc.SkillInput, mentions []agentsvc.MentionInput, sess agentsvc.Session, snap agentsvc.IndexSnapshot, alreadyAttached bool, lastSeq uint64, prebuiltOpt *agentRenderItem, turnStarted bool, startedTurnID string) {
 	var pv *agentPaneView
 	var pendingDraft string
 	var pendingAtts []string
@@ -6301,6 +7490,8 @@ func (a *app) bindCreatedAgentSessionAndStartTurnM2WithAttach(projectID, blockID
 	projSID, _ := splitServerEntityID(projectID)
 	a.recordServerAgentIndex(projSID, snap)
 	a.agent.selectedProjectID = projectID
+	a.agent.selectedProjectAuto = false
+	a.setRememberedNewSessionProjectID(projectID)
 	a.agentEnsureProjectRevealed(projectID)
 	sv := a.agent.ensureSessionView(sess.ID)
 	sv.hydrated = true
@@ -6316,6 +7507,13 @@ func (a *app) bindCreatedAgentSessionAndStartTurnM2WithAttach(projectID, blockID
 	}
 	if blockID != "" {
 		if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID == "" {
+			if pv != nil {
+				pv.draft = ""
+				pv.attachments = nil
+				pv.media = nil
+				pv.selectedSkills = nil
+				pv.mentions = nil
+			}
 			a.promoteDraftPanesToSession(blk, sess.ID)
 			a.switchBlockSession(blk, sess.ID)
 			pane := a.agent.ensurePaneView(blockID)
@@ -6346,7 +7544,48 @@ func (a *app) bindCreatedAgentSessionAndStartTurnM2WithAttach(projectID, blockID
 	startTurn := func() {
 		a.agentStartTurnM2WithOptItem(sess.ID, blockID, prompt, model, effort, sandboxMode, serviceTier, atts, media, skills, mentions, prebuiltOpt)
 	}
-	if pendingOrch == orchestrationIDOrchestrator {
+	if turnStarted {
+		sv.turnError = ""
+		sv.hydrateError = false
+		sv.hydrateAttempt = 0
+		sv.interrupted = false
+		if startedTurnID != "" {
+			hasServerUser := false
+			for _, it := range sv.items {
+				if it != nil && it.Kind == "user" && !it.optimistic {
+					hasServerUser = true
+					break
+				}
+			}
+			if !hasServerUser {
+				optItem := prebuiltOpt
+				if optItem == nil {
+					cleanMedia, cleanAtts := agentNormalizeMediaAndAttachments(media, atts)
+					cleanSkills := agentCleanSkills(skills)
+					cleanMentions := agentPruneMentions(prompt, mentions)
+					optItem = a.newOptimisticAgentUserItem(prompt, strings.TrimSpace(prompt), cleanAtts, cleanMedia, cleanSkills, cleanMentions)
+				}
+				optItem.TurnID = startedTurnID
+				sv.items = append(sv.items, optItem)
+				sv.indexRenderItem(optItem)
+				sv.contentSeq++
+			}
+			if sv.activeTurnID == "" && (sv.status == "" || sv.status == "running") {
+				sv.activeTurnID = startedTurnID
+				if sv.status == "" && (sess.Status == "" || sess.Status == "running") {
+					sv.status = "running"
+				}
+			}
+			if pv != nil {
+				pv.pinnedBottom = true
+				pv.holdScrollFrames = 0
+				pv.scroll.Y = math.MaxFloat32
+			}
+		} else {
+			a.finishAgentGoalCommand(sess.ID, prompt, sv)
+		}
+		a.invalidateAllWindows()
+	} else if pendingOrch == orchestrationIDOrchestrator {
 		sv.orchestrator = &agentsvc.OrchestratorState{
 			Enabled:      true,
 			Phase:        "plan",
@@ -6378,6 +7617,11 @@ func (a *app) bindCreatedAgentSessionAndStartTurnM2WithAttach(projectID, blockID
 		}
 		if len(pendingMentions) > 0 {
 			pv.mentions = pendingMentions
+		}
+		if blockID != "" {
+			if blk := a.ensureLayout().Blocks[blockID]; blk != nil && blk.SessionID == sess.ID {
+				a.savePersistedPaneDraft(blk, pv, "")
+			}
 		}
 	}
 }
@@ -6434,8 +7678,14 @@ var (
 	}
 )
 
-func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneView, c *ui.Context, blockID, projectRoot string, remoteFS bool, tx locales.Messages) {
+func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneView, c *ui.Context, blockID, serverID, projectRoot string, remoteFS bool, tx locales.Messages) {
 	services := c.Services()
+	dark := c.Theme().Dark
+	p := a.themePalette(dark, uiColors(dark))
+	sid := normalizeServerID(serverID)
+	if sid == localServerID && serverID == "" {
+		sid = a.blockWorkspaceServerIDByID(blockID)
+	}
 	if pv != nil {
 		pv.mdFrameServices = services
 		pv.mdFrameTx = tx
@@ -6451,6 +7701,13 @@ func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneV
 			return pv.mdFrameTx
 		}
 		return tx
+	}
+	a.configureMarkdownRichTokens(opts, getServices, getTx, dark, p)
+	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
+		return agentMarkdownFileLinkIcon(dest, projectRoot, size, dark, p)
+	}
+	opts.LinkColor = func(dest string) (ui.Color, bool) {
+		return agentMarkdownFileLinkColor(dest, projectRoot, dark, p)
 	}
 	opts.OnLink = func(dest string) {
 		if dest == "" {
@@ -6468,34 +7725,32 @@ func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneV
 	}
 	opts.CodeLink = func(code string) (string, bool) {
 		if pv != nil {
-			if pv.codeLinkCacheRoot != projectRoot || pv.codeLinkCacheRemoteFS != remoteFS {
+			if pv.codeLinkCacheRoot != projectRoot || pv.codeLinkCacheRemoteFS != remoteFS || pv.codeLinkCacheServerID != sid {
 				clear(pv.codeLinkCache)
 				pv.codeLinkCacheRoot = projectRoot
 				pv.codeLinkCacheRemoteFS = remoteFS
+				pv.codeLinkCacheServerID = sid
 			}
 			if cached, ok := pv.codeLinkCache[code]; ok {
 				return cached.url, cached.ok
 			}
 		}
-		existsFn := a.agentCachedFileExists
-		if remoteFS {
-			existsFn = func(string) bool { return false }
+		target, ok := resolveInlineCodeFileTarget(code, projectRoot, nil)
+		if !ok {
+			if pv != nil {
+				a.cacheAgentCodeLink(pv, code, "", false)
+			}
+			return "", false
 		}
-		target, ok := resolveInlineCodeFileTarget(code, projectRoot, existsFn)
+		exists, pending := a.agentCachedFileExistsForServer(sid, target.Path)
 		encoded := ""
-		if ok {
+		if exists {
 			encoded = encodeFilePreviewURL(target)
 		}
-		if pv != nil {
-			if pv.codeLinkCache == nil {
-				pv.codeLinkCache = make(map[string]agentCodeLinkCacheEntry, 64)
-			}
-			if len(pv.codeLinkCache) >= 2048 {
-				clear(pv.codeLinkCache)
-			}
-			pv.codeLinkCache[code] = agentCodeLinkCacheEntry{url: encoded, ok: ok}
+		if pv != nil && !pending {
+			a.cacheAgentCodeLink(pv, code, encoded, exists)
 		}
-		return encoded, ok
+		return encoded, exists
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		services := getServices()
@@ -6505,7 +7760,7 @@ func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneV
 				a.openFilePreviewFromBlock(blockID, projectRoot, target)
 				services.Invalidate()
 			}
-			if !remoteFS {
+			if !remoteFS && a.isDesktopPlatform() {
 				if m.Item(curTx.FilePreviewOpenExternal()).Chosen() {
 					if a.runtimeReady {
 						go func(p string) { _ = mygo.Shell.OpenPath(p) }(target.Path)
@@ -6539,17 +7794,17 @@ func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneV
 		m.EditItems()
 	}
 	if pv != nil {
-		serverID := a.blockWorkspaceServerIDByID(blockID)
 		var localClient *kongd.Client
-		if normalizeServerID(serverID) == localServerID && a.server.connected {
+		if sid == localServerID && a.server.connected {
 			localClient = a.server.client
 		}
-		opts.LoadImage = a.newMarkdownImageLoader(serverID, localClient, projectRoot, remoteFS)
+		opts.LoadImage = a.newMarkdownImageLoader(sid, localClient, projectRoot, remoteFS)
+		a.configureMarkdownMediaBlock(opts, sid, blockID, projectRoot, remoteFS)
 	}
 }
 
-func acquireAgentMarkdownOptionsSlot(slot **markdown.Options, cachedKey *agentMdOptsKey, blockID, projectRoot string, remoteFS, wrapCode bool) *markdown.Options {
-	if *slot == nil || (cachedKey.inited && (cachedKey.blockID != blockID || cachedKey.projectRoot != projectRoot || cachedKey.remoteFS != remoteFS)) {
+func acquireAgentMarkdownOptionsSlot(slot **markdown.Options, cachedKey *agentMdOptsKey, blockID, serverID, projectRoot string, remoteFS, wrapCode bool) *markdown.Options {
+	if *slot == nil || (cachedKey.inited && (cachedKey.blockID != blockID || cachedKey.serverID != serverID || cachedKey.projectRoot != projectRoot || cachedKey.remoteFS != remoteFS)) {
 		*slot = &markdown.Options{
 			ShareSelection: true,
 			WrapCode:       wrapCode,
@@ -6566,21 +7821,28 @@ func applyMarkdownTableTheme(th *markdown.Theme, dark bool, text, border ui.Colo
 		th.TableBorder = border
 	}
 	if dark {
-		th.TableHeader = text.Alpha(0.075)
-		th.TableStripe = text.Alpha(0.025)
+		th.TableBorder = text.Alpha(0.12)
+		th.TableHeader = text.Alpha(0.072)
+		th.TableStripe = text.Alpha(0.012)
 	} else {
-		th.TableHeader = text.Alpha(0.05)
-		th.TableStripe = text.Alpha(0.018)
+		th.TableBorder = text.Alpha(0.11)
+		th.TableHeader = text.Alpha(0.048)
+		th.TableStripe = text.Alpha(0.008)
 	}
+	th.TableRadius = 10
+	th.TableFillWidth = !compactViewport && !compactExcerpt
 	switch {
 	case compactExcerpt:
+		th.TableRadius = 7
 		th.TableCellPadding = [2]float32{0.50, 0.34}
 		th.TableMaxColumn = 13.5
 	case compactViewport:
+		th.TableRadius = 8
 		th.TableCellPadding = [2]float32{0.62, 0.44}
 		th.TableMaxColumn = 14.5
 	default:
-		th.TableCellPadding = [2]float32{0.72, 0.48}
+		th.TableCellPadding = [2]float32{0.95, 0.72}
+		th.TableMaxColumn = 18
 	}
 }
 
@@ -6594,7 +7856,8 @@ const (
 func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages, style agentMarkdownStyle) *markdown.Options {
 	p := a.themePalette(t.Dark, uiColors(t.Dark))
 	tones := a.agentChatTones(t, p)
-	remoteFS := a.shouldUseRemoteFS(a.blockWorkspaceServerIDByID(blockID))
+	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
+	remoteFS := a.shouldUseRemoteFS(serverID)
 	key := agentMdOptsKey{
 		inited:      true,
 		dark:        t.Dark,
@@ -6603,6 +7866,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 		fontSize:    a.contentFontSize(),
 		lineHeight:  a.proseLineHeight(),
 		blockID:     blockID,
+		serverID:    serverID,
 		projectRoot: projectRoot,
 		remoteFS:    remoteFS,
 		textColor:   p.Text,
@@ -6628,7 +7892,7 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 			slot = &pv.mdOptsDark
 			cachedKey = &pv.mdOptsKeyDark
 		}
-		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, projectRoot, remoteFS, false)
+		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, serverID, projectRoot, remoteFS, false)
 		pv.mdFrameServices = c.Services()
 		pv.mdFrameTx = tx
 	} else {
@@ -6648,9 +7912,11 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 	if cachedKey != nil && *cachedKey == key && opts.Theme != nil {
 		return opts
 	}
-	codeBg := p.Text.Alpha(0.06)
+	codeBg := p.Text.Alpha(0.052)
+	ruleCol := p.Text.Alpha(0.10)
 	if t.Dark {
-		codeBg = p.Text.Alpha(0.10)
+		codeBg = p.Text.Alpha(0.095)
+		ruleCol = p.Text.Alpha(0.12)
 	}
 	opts.Theme = &markdown.Theme{
 		Font:                key.uiFont,
@@ -6658,31 +7924,32 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 		FontSize:            key.fontSize,
 		LineHeight:          key.lineHeight,
 		CodeLineHeight:      max(1.25, key.lineHeight-0.07),
-		CodeSize:            0.92,
+		CodeSize:            0.87,
 		Text:                p.Text,
 		Strong:              p.Text,
 		StrongWeight:        600,
 		Muted:               tones.Secondary,
 		Link:                p.Accent.Mix(p.Text, 0.12),
 		LinkWeight:          500,
-		Code:                p.Text,
+		Code:                p.Text.Alpha(0.88),
 		CodeBackground:      codeBg,
 		CodeBlockBackground: tones.CardBg,
 		CodeBlockBorder:     tones.CardBorder,
 		CodeBlockRadius:     12,
 		CodeBlockPadding:    0.86,
-		BlockSpacing:        0.62,
-		ItemSpacing:         0.30,
-		ListIndent:          1.15,
+		BlockSpacing:        0.74,
+		ItemSpacing:         0.34,
+		ListIndent:          1.48,
+		Rule:                ruleCol,
 		QuoteBar:            p.Accent.Alpha(0.55),
 		QuoteText:           tones.Secondary,
 		Headings: [6]markdown.HeadingStyle{
-			{Size: 1.26, Weight: 600, Color: p.Text, Top: 0.92, Bottom: 0.34},
-			{Size: 1.16, Weight: 600, Color: p.Text, Top: 0.80, Bottom: 0.30},
-			{Size: 1.08, Weight: 600, Color: p.Text, Top: 0.68, Bottom: 0.26},
-			{Size: 1.02, Weight: 600, Color: p.Text, Top: 0.56, Bottom: 0.22},
-			{Size: 0.98, Weight: 500, Color: p.Text, Top: 0.48, Bottom: 0.18},
-			{Size: 0.94, Weight: 500, Color: tones.Secondary, Top: 0.42, Bottom: 0.16},
+			{Size: 1.30, Weight: 600, Color: p.Text, Top: 1.25, Bottom: 0.42},
+			{Size: 1.18, Weight: 600, Color: p.Text, Top: 1.15, Bottom: 0.38},
+			{Size: 1.08, Weight: 600, Color: p.Text, Top: 1.00, Bottom: 0.32},
+			{Size: 1.02, Weight: 600, Color: p.Text, Top: 0.80, Bottom: 0.24},
+			{Size: 0.98, Weight: 500, Color: p.Text, Top: 0.64, Bottom: 0.20},
+			{Size: 0.94, Weight: 500, Color: tones.Secondary, Top: 0.54, Bottom: 0.18},
 		},
 	}
 	applyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, compact)
@@ -6699,8 +7966,15 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 			opts.Theme.CodeBlockPadding = 0.70
 		}
 		a.configureMarkdownCodeBlock(opts, blockID)
+		opts.Code = map[string]func(*ui.Context, *markdown.CodeBlockView){
+			"mermaid": func(mc *ui.Context, b *markdown.CodeBlockView) {
+				curDark := mc.Theme().Dark
+				curP := a.themePalette(curDark, uiColors(curDark))
+				a.renderMermaidBlock(mc, curP, b)
+			},
+		}
 	}
-	a.configureAgentMarkdownLinks(opts, pv, c, blockID, projectRoot, remoteFS, tx)
+	a.configureAgentMarkdownLinks(opts, pv, c, blockID, serverID, projectRoot, remoteFS, tx)
 	if cachedKey != nil {
 		*cachedKey = key
 	}
@@ -6708,7 +7982,8 @@ func (a *app) agentMarkdownOptions(c *ui.Context, t *ui.Theme, pv *agentPaneView
 }
 
 func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages) *markdown.Options {
-	remoteFS := a.shouldUseRemoteFS(a.blockWorkspaceServerIDByID(blockID))
+	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
+	remoteFS := a.shouldUseRemoteFS(serverID)
 	compactViewport := a.viewport.IsCompact()
 	fontSize := max(12, a.scaledDocFont(12.5))
 	lineHeight := max(1.42, a.proseLineHeight()-0.06)
@@ -6720,6 +7995,7 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 		fontSize:        fontSize,
 		lineHeight:      lineHeight,
 		blockID:         blockID,
+		serverID:        serverID,
 		projectRoot:     projectRoot,
 		remoteFS:        remoteFS,
 		compactViewport: compactViewport,
@@ -6738,7 +8014,7 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 			slot = &pv.traceMdOptsDark
 			cachedKey = &pv.traceMdOptsKeyDark
 		}
-		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, projectRoot, remoteFS, false)
+		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, serverID, projectRoot, remoteFS, false)
 		pv.mdFrameServices = c.Services()
 		pv.mdFrameTx = tx
 	} else {
@@ -6774,7 +8050,7 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 		QuoteText:           tones.Secondary,
 	}
 	applyMarkdownTableTheme(opts.Theme, t.Dark, p.Text, tones.CardBorder, compactViewport, false)
-	a.configureAgentMarkdownLinks(opts, pv, c, blockID, projectRoot, remoteFS, tx)
+	a.configureAgentMarkdownLinks(opts, pv, c, blockID, serverID, projectRoot, remoteFS, tx)
 	a.configureMarkdownCodeBlock(opts, blockID)
 	if cachedKey != nil {
 		*cachedKey = key
@@ -6783,7 +8059,8 @@ func (a *app) agentTraceMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette,
 }
 
 func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, ct agentCardPalette, pv *agentPaneView, blockID, projectRoot string, tx locales.Messages) *markdown.Options {
-	remoteFS := a.shouldUseRemoteFS(a.blockWorkspaceServerIDByID(blockID))
+	serverID := normalizeServerID(a.blockWorkspaceServerIDByID(blockID))
+	remoteFS := a.shouldUseRemoteFS(serverID)
 	compactViewport := a.viewport.IsCompact()
 	fontSize := a.scaledDocFont(11.5)
 	lineHeight := max(1.25, a.proseLineHeight()-0.08)
@@ -6795,6 +8072,7 @@ func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, 
 		fontSize:        fontSize,
 		lineHeight:      lineHeight,
 		blockID:         blockID,
+		serverID:        serverID,
 		projectRoot:     projectRoot,
 		remoteFS:        remoteFS,
 		compactViewport: compactViewport,
@@ -6816,7 +8094,7 @@ func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, 
 			slot = &pv.cardMdOptsDark
 			cachedKey = &pv.cardMdOptsKeyDark
 		}
-		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, projectRoot, remoteFS, true)
+		opts = acquireAgentMarkdownOptionsSlot(slot, cachedKey, blockID, serverID, projectRoot, remoteFS, true)
 		pv.mdFrameServices = c.Services()
 		pv.mdFrameTx = tx
 	} else {
@@ -6871,7 +8149,7 @@ func (a *app) agentCardMarkdownOptions(c *ui.Context, t *ui.Theme, p uiPalette, 
 		opts.Theme.TableCellPadding = [2]float32{0.56, 0.38}
 		opts.Theme.TableMaxColumn = 13.5
 	}
-	a.configureAgentMarkdownLinks(opts, pv, c, blockID, projectRoot, remoteFS, tx)
+	a.configureAgentMarkdownLinks(opts, pv, c, blockID, serverID, projectRoot, remoteFS, tx)
 	a.configureMarkdownCodeBlock(opts, blockID)
 	if cachedKey != nil {
 		*cachedKey = key
@@ -6907,7 +8185,7 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 	if blk == nil || blk.SessionID == "" || pv == nil || sv == nil {
 		return ""
 	}
-	if pv.creatingSession || a.agentVoiceIsRecording(blk.ID) {
+	if pv.creatingSession || a.agentVoiceIsActive(blk.ID) {
 		return ""
 	}
 	if pv.draft != "" || agentHasSendableContent(pv) || len(sv.pendingRequests) > 0 || len(sv.queuedTurns) > 0 {
@@ -6920,7 +8198,7 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 		return ""
 	}
 	sess, ok := a.agentFindSession(blk.SessionID)
-	if !ok || sess.IsCreation() || sess.Status == "running" {
+	if !ok || sess.IsCreation() || sess.HasActiveWork() {
 		return ""
 	}
 	if sv.promptSuggestion == nil {
@@ -6938,6 +8216,58 @@ func (a *app) agentOfferedPromptSuggestion(blk *UIBlock, pv *agentPaneView, sv *
 		return ""
 	}
 	return text
+}
+
+func (a *app) applyAgentHydratePromptSuggestion(sv *agentSessionView, res agentsvc.HydrateResult, statusAuthoritative bool) bool {
+	if sv == nil {
+		return false
+	}
+	if !a.prefs.Developer.PromptSuggestions {
+		if sv.promptSuggestion != nil {
+			sv.promptSuggestion = nil
+			return true
+		}
+		return false
+	}
+	if statusAuthoritative && (res.ActiveTurnID != "" || sv.status == "running" || res.Session.HasActiveWork() || len(res.QueuedTurns) > 0 || sv.interrupted || sv.status == "error") {
+		if sv.promptSuggestion != nil {
+			sv.promptSuggestion = nil
+			return true
+		}
+		return false
+	}
+	if res.PromptSuggestion != nil &&
+		strings.TrimSpace(res.PromptSuggestion.Text) != "" &&
+		strings.TrimSpace(res.PromptSuggestion.TurnID) != "" {
+		tid := strings.TrimSpace(res.PromptSuggestion.TurnID)
+		txt := strings.TrimSpace(res.PromptSuggestion.Text)
+		if len(res.Turns) == 0 || sv.latestTurnID == "" || sv.latestTurnID == tid {
+			changed := sv.promptSuggestion == nil || sv.promptSuggestion.TurnID != tid || sv.promptSuggestion.Text != txt
+			sv.promptSuggestion = &agentsvc.PromptSuggestion{
+				TurnID: tid,
+				Text:   txt,
+			}
+			if len(res.Turns) == 0 && (sv.latestTurnID == "" || statusAuthoritative) {
+				sv.latestTurnID = tid
+			} else if sv.latestTurnID == "" {
+				sv.latestTurnID = tid
+			}
+			return changed
+		}
+		return false
+	}
+	if sv.promptSuggestion != nil {
+		lastTurnID := ""
+		if nTurns := len(res.Turns); nTurns > 0 {
+			lastTurnID = strings.TrimSpace(res.Turns[nTurns-1].TurnID)
+		}
+		if (lastTurnID != "" && lastTurnID != sv.promptSuggestion.TurnID) ||
+			(sv.latestTurnID != "" && sv.latestTurnID != sv.promptSuggestion.TurnID) {
+			sv.promptSuggestion = nil
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) clearAllPromptSuggestions() {
@@ -7024,6 +8354,75 @@ func (a *app) applyAgentExperimentalState(st agentsvc.ExperimentalState) {
 	}
 	if a.prefs.Developer.PromptSuggestions != st.Config.PromptSuggestions {
 		a.prefs.Developer.PromptSuggestions = st.Config.PromptSuggestions
+		a.preferencesChanged()
+	}
+}
+
+func (a *app) syncAgentArchivePolicySettings() {
+	if a == nil {
+		return
+	}
+	a.agent.archivePolicySyncSeq++
+	cfg := agentsvc.NormalizeArchivePolicyConfig(agentsvc.ArchivePolicyConfig{
+		SettledAfter: a.prefs.Archive.AutoArchiveSettledAfter,
+	})
+	if a.agent.localSvc != nil {
+		a.agent.localSvc.ConfigureArchivePolicy(context.Background(), cfg)
+		a.recordLocalAgentIndex(a.agent.localSvc.Index())
+		a.pruneStaleBlockSessions()
+		a.invalidateAllWindows()
+	}
+	client := a.server.client
+	if client == nil || !a.server.connected {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = client.Call(ctx, "agent.archive_policy.configure", cfg, nil)
+	}()
+}
+
+var agentArchivePolicyFetch = func(ctx context.Context, client *kongd.Client) (agentsvc.ArchivePolicyConfig, error) {
+	var cfg agentsvc.ArchivePolicyConfig
+	_, err := client.Call(ctx, "agent.archive_policy.status", nil, &cfg)
+	return cfg, err
+}
+
+func (a *app) refreshAgentArchivePolicyAsync() {
+	if a == nil {
+		return
+	}
+	client := a.server.client
+	if client == nil || !a.server.connected {
+		return
+	}
+	seq := a.agent.archivePolicySyncSeq
+	gen := a.server.gen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cfg, err := agentArchivePolicyFetch(ctx, client)
+		if err != nil {
+			return
+		}
+		agentExperimentalRunOnMain(func() {
+			if a.server.gen != gen || a.agent.archivePolicySyncSeq != seq {
+				return
+			}
+			a.applyAgentArchivePolicy(cfg)
+		})
+	}()
+}
+
+func (a *app) applyAgentArchivePolicy(cfg agentsvc.ArchivePolicyConfig) {
+	if a == nil {
+		return
+	}
+	a.agent.archivePolicySyncSeq++
+	norm := agentsvc.NormalizeArchivePolicyConfig(cfg)
+	if a.prefs.Archive.AutoArchiveSettledAfter != norm.SettledAfter {
+		a.prefs.Archive.AutoArchiveSettledAfter = norm.SettledAfter
 		a.preferencesChanged()
 	}
 }

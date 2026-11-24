@@ -72,7 +72,7 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 	}
 	branch := strings.TrimSpace(sess.Branch)
 	if branch == "" && hasProj && strings.TrimSpace(proj.RootPath) != "" {
-		branch, _ = a.agentGitBranchForProject(proj)
+		branch, _ = a.agentCachedGitBranchForProject(proj)
 	}
 	modelLabel := strings.TrimSpace(sess.UserSelection.Model)
 	if modelLabel == "" {

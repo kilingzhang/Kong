@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongd"
 )
 
 func TestComposerProjectSelectionMemory(t *testing.T) {
@@ -244,5 +245,113 @@ func TestComposerBottomContextStripCompact(t *testing.T) {
 	}
 	if rightGapFromDot < -0.5 || rightGapFromDot > 1 {
 		t.Fatalf("expected compact gap between dot and branch selector, got %.2f (dot=%+v branch=%+v)", rightGapFromDot, dotR, branchBtn.Bounds)
+	}
+}
+
+func TestNewSessionProjectRemembersLastSelectionAndDefaultsToLocal(t *testing.T) {
+	prefsPath := filepath.Join(t.TempDir(), "Kong", "preferences.json")
+	t.Setenv("KONG_PREFERENCES_PATH", prefsPath)
+
+	a := newApp()
+	if err := a.loadPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	a.motion = int(motionOff)
+
+	host := kongd.HostRecord{ID: "lab-pc-01", Label: "lab-pc-01"}
+	a.hub.hosts = []kongd.HostRecord{host}
+	a.hub.conns[host.ID] = &serverConnState{record: host, connected: true}
+
+	remoteSnap := agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{
+			{ID: "proj-sampledata", Name: "sampledata", RootPath: "/srv/sampledata"},
+		},
+		Sessions: []agentsvc.Session{
+			{ID: "sess-remote", ProjectID: "proj-sampledata", Title: "Remote Work", Status: "running"},
+		},
+	}
+	localSnap := agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{
+			{ID: "proj-kong", Name: "Kong", RootPath: "/Users/dev/Kong"},
+			{ID: "proj-mygo", Name: "mygo-kong", RootPath: "/Users/dev/mygo-kong"},
+		},
+		Sessions: []agentsvc.Session{
+			{ID: "sess-local", ProjectID: "proj-kong", Title: "Local Work"},
+		},
+	}
+	remoteProjID := qualifyServerEntityID(host.ID, "proj-sampledata")
+	remoteSessID := qualifyServerEntityID(host.ID, "sess-remote")
+
+	// 1. Remote cache arrives before local index: default upgrades to local once local arrives.
+	a.recordServerAgentIndex(host.ID, remoteSnap)
+	if a.agent.selectedProjectID != remoteProjID {
+		t.Fatalf("expected temporary fallback to only available remote project %q, got %q", remoteProjID, a.agent.selectedProjectID)
+	}
+	a.recordLocalAgentIndex(localSnap)
+	if a.agent.selectedProjectID != "proj-kong" {
+		t.Fatalf("expected default project to upgrade to local proj-kong once local index arrives, got %q", a.agent.selectedProjectID)
+	}
+
+	// 2. Viewing a remote session with no remembered choice still defaults New Session to a local project.
+	a.bindActivePaneToSession(remoteSessID)
+	a.triggerShortcutNewSession()
+	blk := a.ensureLayout().Blocks[a.ensureLayout().activeWindow().FocusedBlockID]
+	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != "proj-kong" {
+		t.Fatalf("expected New Session without remembered choice to default to local proj-kong, got ok=%v proj=%+v", ok, proj)
+	}
+
+	// 3. Changing project in New Session remembers the choice even after viewing a remote session.
+	a.agentSelectProjectForPane(blk.ID, "proj-mygo")
+	if got := a.rememberedNewSessionProjectID(); got != "proj-mygo" {
+		t.Fatalf("expected remembered project proj-mygo, got %q", got)
+	}
+	a.bindActivePaneToSession(remoteSessID)
+	a.triggerShortcutNewSession()
+	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != "proj-mygo" {
+		t.Fatalf("expected New Session after viewing remote session to keep remembered proj-mygo, got ok=%v proj=%+v", ok, proj)
+	}
+
+	// 4. Explicitly choosing a remote project is remembered across restart even if local loads first.
+	a.agentSelectProjectForPane(blk.ID, remoteProjID)
+	a.bindActivePaneToSession("sess-local")
+	a.triggerShortcutNewSession()
+	if proj, ok := a.agentPaneProject(blk); !ok || proj.ID != remoteProjID {
+		t.Fatalf("expected explicitly chosen remote project %q to be remembered, got ok=%v proj=%+v", remoteProjID, ok, proj)
+	}
+
+	b := newApp()
+	if err := b.loadPreferences(); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.rememberedNewSessionProjectID(); got != remoteProjID {
+		t.Fatalf("expected persisted LastProjectID %q after restart, got %q", remoteProjID, got)
+	}
+	if b.settingsDifferFromDefaults() {
+		t.Fatal("composer last project memory should not count as modified settings")
+	}
+	b.hub.hosts = []kongd.HostRecord{host}
+	b.hub.conns[host.ID] = &serverConnState{record: host, connected: true}
+	b.recordLocalAgentIndex(localSnap)
+	if b.agent.selectedProjectID != "proj-kong" {
+		t.Fatalf("expected temporary local default before remembered remote host connects, got %q", b.agent.selectedProjectID)
+	}
+	b.recordServerAgentIndex(host.ID, remoteSnap)
+	if b.agent.selectedProjectID != remoteProjID {
+		t.Fatalf("expected remembered remote project %q restored once remote index arrives, got %q", remoteProjID, b.agent.selectedProjectID)
+	}
+
+	// 5. If the remembered project disappears, New Session falls back to a local project.
+	b.recordServerAgentIndex(host.ID, agentsvc.IndexSnapshot{})
+	b.triggerShortcutNewSession()
+	blkB := b.ensureLayout().Blocks[b.ensureLayout().activeWindow().FocusedBlockID]
+	if proj, ok := b.agentPaneProject(blkB); !ok || proj.ID != "proj-kong" {
+		t.Fatalf("expected missing remembered project to fall back to local proj-kong, got ok=%v proj=%+v", ok, proj)
+	}
+
+	// 6. Resetting all settings preserves LastProjectID memory.
+	b.setRememberedNewSessionProjectID("proj-mygo")
+	b.resetAllSettings(time.Now())
+	if got := b.rememberedNewSessionProjectID(); got != "proj-mygo" {
+		t.Fatalf("expected resetAllSettings to preserve LastProjectID proj-mygo, got %q", got)
 	}
 }

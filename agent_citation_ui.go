@@ -129,14 +129,18 @@ func (a *app) renderAgentCitationCard(
 		if t.Dark {
 			shade, hoverShade = 0.24, 0.34
 		}
-		if card.Hovered() {
+		if card.Pressed() {
+			shade = hoverShade * 1.25
+		} else if touchHover(c, card) {
 			shade = hoverShade
 		}
 		card.Background(ui.RGBA(0, 0, 0, shade))
+		applyTouchPressScale(c, card, 0.98, a.agentMotionDisabled(c))
 		if card.FocusVisible() {
 			card.Border(1, p.Accent.Alpha(0.55))
 		}
 		card.OnClick(func() {
+			a.touchHapticSelection(c)
 			wl := a.ensureLayout()
 			blk := wl.Blocks[blockID]
 			view := pv
@@ -499,16 +503,20 @@ func (a *app) renderAgentCitationCommentEditor(
 			})
 
 			save := ui.ButtonBase(c.Key("citation-comment-save-"+blk.ID)).
-				MinHeight(btnH).Padding(0, 9).Radius(5).Center().Background(p.AccentContainer).
+				MinHeight(btnH).Padding(0, 12).Radius(7).Center().Background(p.AccentContainer).
 				Label(tx.AgentCitationSave()).Disabled(tooLong)
-			if save.Hovered() {
+			if save.Pressed() {
+				save.Background(p.AccentContainer.Mix(p.Accent, 0.22))
+			} else if touchHover(c, save) {
 				save.Background(p.AccentContainer.Mix(p.Accent, 0.13))
 			}
+			applyTouchPressScale(c, save, 0.95, a.agentMotionDisabled(c))
 			save.Children(func() {
-				ui.Text(c, tx.AgentCitationSave()).FontSize(11.5).FontWeight(600).
+				ui.Text(c, tx.AgentCitationSave()).FontSize(12).FontWeight(600).
 					TextColor(p.AccentOnContainer)
 			})
 			save.OnClick(func() {
+				a.touchHapticSuccess(c)
 				a.finishAgentCitationComment(c, pv, citationCommentSave, true, onSend)
 			})
 		})

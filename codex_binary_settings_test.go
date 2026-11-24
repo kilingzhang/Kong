@@ -894,17 +894,17 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	drain()
 	tt.Frame()
 
-	// 1. Primary CLIs (Codex, Claude, Antigravity) + Kong CLI + "Show more CLIs (3)" are shown; uninstalled Pi, OpenCode, and Grok stay collapsed.
+	// 1. Primary CLIs (Codex, Claude, Antigravity) + Kong CLI + "Show more CLIs (5)" are shown; uninstalled Pi, OpenCode, Grok, Cursor, and Kimi stay collapsed.
 	for _, want := range []string{
 		"Command-Line Tool", "Kong CLI", "Install",
 		"CLI Runtimes", "Codex CLI", "Claude Code", "Antigravity CLI",
-		"Install Claude Code", "Show more CLIs (3)",
+		"Install Claude Code", "Show more CLIs (5)",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing expected initial text %q", want)
 		}
 	}
-	for _, hidden := range []string{"Pi", "OpenCode", "Grok CLI", "Install Pi", "Install OpenCode", "Install Grok"} {
+	for _, hidden := range []string{"Pi", "OpenCode", "Grok CLI", "Cursor CLI", "Kimi CLI", "Install Pi", "Install OpenCode", "Install Grok", "Install Cursor", "Install Kimi"} {
 		if tt.HasText(hidden) {
 			t.Fatalf("expected uninstalled optional CLI text %q to stay collapsed initially", hidden)
 		}
@@ -921,30 +921,30 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 		return tt.HasText("added to ~/.zshrc") && !tt.HasText("Add to PATH")
 	})
 
-	// 3. Expand "Show more CLIs (3)" to verify Pi/OpenCode/Grok order & collapse; installing Pi/Grok keeps them visible when collapsed.
-	click(t, tt, "Show more CLIs (3)")
+	// 3. Expand "Show more CLIs (5)" to verify Pi/OpenCode/Grok/Cursor/Kimi order & collapse; installing Pi/Grok keeps them visible when collapsed.
+	click(t, tt, "Show more CLIs (5)")
 	drain()
 	tt.Frame()
-	for _, want := range []string{"Pi", "OpenCode", "Grok CLI", "Install Pi", "Install OpenCode", "Install Grok", "Hide uninstalled optional CLIs"} {
+	for _, want := range []string{"Pi", "OpenCode", "Grok CLI", "Cursor CLI", "Kimi CLI", "Install Pi", "Install OpenCode", "Install Grok", "Install Cursor", "Install Kimi", "Hide uninstalled optional CLIs"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing expanded optional CLI text %q", want)
 		}
 	}
-	assertVerticalOrder("Codex CLI", "Claude Code", "Antigravity CLI", "Pi", "OpenCode", "Grok CLI")
+	assertVerticalOrder("Codex CLI", "Claude Code", "Antigravity CLI", "Pi", "OpenCode", "Grok CLI", "Cursor CLI", "Kimi CLI")
 
 	click(t, tt, "Hide uninstalled optional CLIs")
 	drain()
 	tt.Frame()
-	for _, hidden := range []string{"Pi", "OpenCode", "Grok CLI", "Install Pi", "Install OpenCode", "Install Grok"} {
+	for _, hidden := range []string{"Pi", "OpenCode", "Grok CLI", "Cursor CLI", "Kimi CLI", "Install Pi", "Install OpenCode", "Install Grok", "Install Cursor", "Install Kimi"} {
 		if tt.HasText(hidden) {
-			t.Fatalf("expected %q to collapse again behind Show more CLIs (3)", hidden)
+			t.Fatalf("expected %q to collapse again behind Show more CLIs (5)", hidden)
 		}
 	}
-	if !tt.HasText("Show more CLIs (3)") {
-		t.Fatal("expected Show more CLIs (3) after collapsing uninstalled optional CLIs")
+	if !tt.HasText("Show more CLIs (5)") {
+		t.Fatal("expected Show more CLIs (5) after collapsing uninstalled optional CLIs")
 	}
 
-	click(t, tt, "Show more CLIs (3)")
+	click(t, tt, "Show more CLIs (5)")
 	drain()
 	tt.Frame()
 	click(t, tt, "Install Pi")
@@ -954,11 +954,11 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	click(t, tt, "Hide uninstalled optional CLIs")
 	drain()
 	tt.Frame()
-	if !tt.HasText("Pi") || !tt.HasText("v0.52.0 · Ready") || tt.HasText("OpenCode") || tt.HasText("Grok CLI") || !tt.HasText("Show more CLIs (2)") {
-		t.Fatal("expected installed Pi to auto-show while uninstalled OpenCode and Grok collapse behind Show more CLIs (2)")
+	if !tt.HasText("Pi") || !tt.HasText("v0.52.0 · Ready") || tt.HasText("OpenCode") || tt.HasText("Grok CLI") || !tt.HasText("Show more CLIs (4)") {
+		t.Fatal("expected installed Pi to auto-show while uninstalled optional CLIs collapse behind Show more CLIs (4)")
 	}
 
-	click(t, tt, "Show more CLIs (2)")
+	click(t, tt, "Show more CLIs (4)")
 	drain()
 	tt.Frame()
 	click(t, tt, "Install Grok")
@@ -968,11 +968,11 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	click(t, tt, "Hide uninstalled optional CLIs")
 	drain()
 	tt.Frame()
-	if !tt.HasText("Pi") || !tt.HasText("Grok CLI") || tt.HasText("OpenCode") || !tt.HasText("Show more CLIs (1)") {
-		t.Fatal("expected installed Pi and Grok CLI to auto-show while uninstalled OpenCode collapses behind Show more CLIs (1)")
+	if !tt.HasText("Pi") || !tt.HasText("Grok CLI") || tt.HasText("OpenCode") || !tt.HasText("Show more CLIs (3)") {
+		t.Fatal("expected installed Pi and Grok CLI to auto-show while remaining uninstalled CLIs collapse behind Show more CLIs (3)")
 	}
 
-	click(t, tt, "Show more CLIs (1)")
+	click(t, tt, "Show more CLIs (3)")
 	drain()
 	tt.Frame()
 
@@ -1074,16 +1074,25 @@ func TestKongCLIAndExternalCLIRuntimesUISettings(t *testing.T) {
 	}
 
 	// 8. When all optional CLIs are installed, none stay hidden and the optional CLI toggle disappears.
-	a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
-		Driver:           agentsvc.EngineOpenCode,
-		Installed:        true,
-		Source:           agentsvc.BinarySourceNpm,
-		InstalledVersion: "2.1.0",
-		Compatibility:    "supported",
-		Phase:            agentsvc.BinaryPhaseIdle,
-	})
+	for _, extra := range []struct {
+		driver string
+		ver    string
+	}{
+		{agentsvc.EngineOpenCode, "2.1.0"},
+		{agentsvc.EngineCursor, "2026.07.09"},
+		{agentsvc.EngineKimi, "0.9.1"},
+	} {
+		a.applyExternalCLIBinaryState(agentsvc.CodexBinaryState{
+			Driver:           extra.driver,
+			Installed:        true,
+			Source:           agentsvc.BinarySourceNative,
+			InstalledVersion: extra.ver,
+			Compatibility:    "supported",
+			Phase:            agentsvc.BinaryPhaseIdle,
+		})
+	}
 	tt.Frame()
-	if !tt.HasText("OpenCode") || tt.HasText("Hide uninstalled optional CLIs") || tt.HasText("Show more CLIs") {
-		t.Fatal("expected optional CLI toggle to disappear when Pi, OpenCode, and Grok are all installed")
+	if !tt.HasText("OpenCode") || !tt.HasText("Cursor CLI") || !tt.HasText("Kimi CLI") || tt.HasText("Hide uninstalled optional CLIs") || tt.HasText("Show more CLIs") {
+		t.Fatal("expected optional CLI toggle to disappear when all optional CLIs are installed")
 	}
 }

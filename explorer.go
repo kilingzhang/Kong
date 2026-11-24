@@ -43,12 +43,21 @@ type explorerPane struct {
 	serverID   string
 	root       string
 	gen        uint64
+	dataRev    uint64
 	dirs       map[string]*explorerDirData
 	loading    map[string]bool
 	selected   int
 	list       ui.ListState
 	refresh    ui.RefreshState
 	refreshSeq uint64
+
+	cachedRows             []explorerRow
+	cachedRowsRev          uint64
+	cachedRowsRoot         string
+	cachedRowsShowHidden   bool
+	cachedRowsExpandedLen  int
+	cachedRowsExpandedHash uint64
+	cachedRowsLang         string
 }
 
 type explorerRow struct {
@@ -94,9 +103,11 @@ func (a *app) destroyExplorerPane(blockID string) {
 
 func (ep *explorerPane) reset(root string) {
 	ep.gen++
+	ep.dataRev++
 	ep.root = root
 	ep.dirs = make(map[string]*explorerDirData)
 	ep.loading = make(map[string]bool)
+	ep.cachedRows = nil
 	ep.selected = -1
 	ep.list = ui.ListState{}
 }
@@ -112,6 +123,7 @@ func (ep *explorerPane) ensureDir(a *app, dir string, force bool) {
 	gen := ep.gen
 	sid := normalizeServerID(ep.serverID)
 	ep.loading[dir] = true
+	ep.dataRev++
 	readAndApply := func() {
 		var data *explorerDirData
 		if a.shouldUseRemoteFS(sid) {
@@ -125,6 +137,7 @@ func (ep *explorerPane) ensureDir(a *app, dir string, force bool) {
 			}
 			ep.dirs[dir] = data
 			delete(ep.loading, dir)
+			ep.dataRev++
 			if len(ep.loading) == 0 {
 				ep.refresh.Refreshing = false
 			}
@@ -136,6 +149,7 @@ func (ep *explorerPane) ensureDir(a *app, dir string, force bool) {
 		}
 		ep.dirs[dir] = data
 		delete(ep.loading, dir)
+		ep.dataRev++
 		if len(ep.loading) == 0 {
 			ep.refresh.Refreshing = false
 		}
@@ -254,8 +268,53 @@ func explorerVisibleEntries(data *explorerDirData, showHidden bool) []explorerEn
 	return out
 }
 
+func explorerVisibleEntryCount(data *explorerDirData, showHidden bool) int {
+	if data == nil {
+		return 0
+	}
+	if showHidden {
+		return len(data.Entries)
+	}
+	n := 0
+	for i := range data.Entries {
+		if !data.Entries[i].Hidden {
+			n++
+		}
+	}
+	return n
+}
+
+func explorerExpandedHash(expanded map[string]bool) (int, uint64) {
+	var count int
+	var h uint64
+	for dir, open := range expanded {
+		if !open {
+			continue
+		}
+		count++
+		var dh uint64 = 14695981039346656037
+		for i := 0; i < len(dir); i++ {
+			dh ^= uint64(dir[i])
+			dh *= 1099511628211
+		}
+		h ^= dh
+	}
+	return count, h
+}
+
 func (a *app) explorerRows(blk *UIBlock, ep *explorerPane) []explorerRow {
 	showHidden := blk.ExplorerShowHidden
+	expLen, expHash := explorerExpandedHash(blk.ExplorerExpanded)
+	lang := a.prefs.Interface.Language
+	if ep.cachedRows != nil &&
+		ep.cachedRowsRev == ep.dataRev &&
+		ep.cachedRowsRoot == ep.root &&
+		ep.cachedRowsShowHidden == showHidden &&
+		ep.cachedRowsExpandedLen == expLen &&
+		ep.cachedRowsExpandedHash == expHash &&
+		ep.cachedRowsLang == lang {
+		return ep.cachedRows
+	}
 	dirs := ep.dirs
 	expanded := blk.ExplorerExpanded
 	var rows []explorerRow
@@ -286,8 +345,7 @@ func (a *app) explorerRows(blk *UIBlock, ep *explorerPane) []explorerRow {
 			})
 			return
 		}
-		entries := explorerVisibleEntries(data, showHidden)
-		if len(entries) == 0 {
+		if explorerVisibleEntryCount(data, showHidden) == 0 {
 			rows = append(rows, explorerRow{
 				Key:     dir + "#empty",
 				Path:    dir,
@@ -297,11 +355,15 @@ func (a *app) explorerRows(blk *UIBlock, ep *explorerPane) []explorerRow {
 			})
 			return
 		}
-		for _, entry := range entries {
+		for i := range data.Entries {
+			entry := data.Entries[i]
+			if entry.Hidden && !showHidden {
+				continue
+			}
 			childCount := 0
 			if entry.IsDir {
 				if childData := dirs[entry.Path]; childData != nil {
-					childCount = len(explorerVisibleEntries(childData, showHidden))
+					childCount = explorerVisibleEntryCount(childData, showHidden)
 				}
 			}
 			rows = append(rows, explorerRow{
@@ -329,6 +391,13 @@ func (a *app) explorerRows(blk *UIBlock, ep *explorerPane) []explorerRow {
 		}
 	}
 	walk(ep.root, 0)
+	ep.cachedRows = rows
+	ep.cachedRowsRev = ep.dataRev
+	ep.cachedRowsRoot = ep.root
+	ep.cachedRowsShowHidden = showHidden
+	ep.cachedRowsExpandedLen = expLen
+	ep.cachedRowsExpandedHash = expHash
+	ep.cachedRowsLang = lang
 	return rows
 }
 
@@ -539,6 +608,7 @@ func (a *app) openExplorerInWorkspaceForServer(sourceBlockID, rootOverride, serv
 	if tiled == nil {
 		return
 	}
+	a.enterPhoneThreadView()
 	var ids []string
 	collectLeafBlockIDs(tiled.Layout, &ids)
 
@@ -787,18 +857,23 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 				indent := 8 + float32(min(r.Depth, 8))*14
 				rowEl := ui.Row(row.Context.Key("explorer-row-"+r.Key)).FillWidth().Height(rowH).
 					Padding(0, 10, 0, indent).Gap(6).AlignItems(ui.Center).MinWidth(0)
+				interactiveRow := !r.IsLoading && !r.IsEmpty && !r.IsError && !r.IsTruncated
 				if row.Selected() {
 					rowEl.Background(p.Selected)
-				} else if row.Hovered() && !r.IsLoading && !r.IsEmpty && !r.IsError {
+				} else if interactiveRow && !a.useTouchUI(row.Context) && row.Hovered() {
 					rowEl.Background(p.Hover)
 				}
 				rowEl.Children(func() {
 					if r.IsDir {
-						chev := "›"
+						targetDeg := float32(0)
 						if blk.ExplorerExpanded[r.Path] {
-							chev = "⌄"
+							targetDeg = 90
 						}
-						ui.Text(row.Context, chev).Width(12).FontSize(12).TextColor(p.Muted).SingleLine()
+						deg := targetDeg
+						if !a.agentMotionDisabled(row.Context) && !row.Context.Instant() {
+							deg = rowEl.AnimateTo("exp-chev", targetDeg, ui.Animation{Duration: 150 * time.Millisecond, Ease: pixelEaseOut})
+						}
+						renderAgentDisclosureChevron(row.Context, 12, 0.70, deg, p.Muted)
 					} else {
 						ui.Box(row.Context).Width(12).Shrink(0)
 					}
@@ -826,10 +901,11 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 						ui.Text(row.Context, formatByteSize(r.Size)).Font(a.monoFontFamily()).FontSize(10).TextColor(p.Tertiary).SingleLine()
 					}
 				})
-				if r.IsLoading || r.IsEmpty || r.IsError || r.IsTruncated {
+				if !interactiveRow {
 					return
 				}
 				if rowEl.RowClicked() {
+					a.touchHapticSelection(c)
 					a.activateExplorerRow(c, blk, ep, root, rows, row.Index)
 				}
 			})
@@ -843,7 +919,7 @@ func (a *app) renderExplorerBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 			botSafe = a.viewport.HWBottom
 		}
 		ui.Row(c).FillWidth().MinHeight(26+botSafe).Padding(4, 12, 4+botSafe, 12).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tx.ExplorerEntries(len(explorerVisibleEntries(rootData, blk.ExplorerShowHidden)))).
+			ui.Text(c, tx.ExplorerEntries(explorerVisibleEntryCount(rootData, blk.ExplorerShowHidden))).
 				FontSize(11).TextColor(p.Muted).FontFeatures("tnum").SingleLine()
 			if selected := blk.ExplorerSelectedPath; selected != "" {
 				if rel, err := filepath.Rel(root, selected); err == nil && rel != "." {

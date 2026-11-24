@@ -330,11 +330,23 @@ func (a *app) renderAgentPixelEffortSlider(
 		ui.Text(c, tx.AgentEffortSmarter()).FontSize(10.5).TextColor(tones.Tertiary).SingleLine()
 	})
 
+	sliderH := effortSliderH
+	if a.useTouchUI(c) {
+		sliderH = max(effortSliderH, 44)
+	}
 	sb := ui.SliderBase(c.Key("effort-slider-"+blk.ID), &s.value, 0, float64(max(1, maxIdx))).
-		Step(1).FocusRing(false).FillWidth().Height(effortSliderH).Padding(0, effortStopInset).
+		Step(1).FocusRing(false).FillWidth().Height(sliderH).Padding(0, effortStopInset).
 		Label(tx.AgentEffortGroupLabel())
 	if len(opts) <= 1 {
 		sb.Disabled(true)
+	}
+
+	fireStopHaptic := func(nextIdx int) {
+		if s.isGalaxyStop(nextIdx, maxIdx) {
+			a.touchHapticMedium(c)
+		} else {
+			a.touchHapticSelection(c)
+		}
 	}
 
 	curThumb, _ := s.thumb(now, disableMotion)
@@ -347,6 +359,7 @@ func (a *app) renderAgentPixelEffortSlider(
 		pos := float64(px-effortStopInset) / float64(spanW) * float64(maxIdx)
 		if s.holding || dx != 0 || dy != 0 || math.Abs(pos-curThumb) <= 0.55 {
 			if nextIdx, changed := s.hold(pos, maxIdx, opts, now, disableMotion); changed {
+				fireStopHaptic(nextIdx)
 				onSelect(opts[nextIdx].Value)
 			}
 		}
@@ -360,7 +373,11 @@ func (a *app) renderAgentPixelEffortSlider(
 		if s.level >= 0 && s.level < len(opts) {
 			oldLabel = opts[s.level].Label
 		}
+		prevLevel := s.level
 		s.setLevel(nextIdx, maxIdx, oldLabel, now, disableMotion)
+		if nextIdx != prevLevel {
+			fireStopHaptic(nextIdx)
+		}
 		onSelect(opts[nextIdx].Value)
 	}
 

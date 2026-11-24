@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -98,8 +99,94 @@ var (
 	installedAppsList []openInAppOption
 )
 
+func firstExistingFile(paths ...string) string {
+	for _, p := range paths {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+func firstPathBinary(names ...string) string {
+	for _, name := range names {
+		if p, err := exec.LookPath(name); err == nil && strings.TrimSpace(p) != "" {
+			return p
+		}
+	}
+	return ""
+}
+
+func discoverWindowsOpenInApps() []openInAppOption {
+	localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+	progFiles := strings.TrimSpace(os.Getenv("ProgramFiles"))
+	progFiles86 := strings.TrimSpace(os.Getenv("ProgramFiles(x86)"))
+
+	list := []openInAppOption{
+		{ID: "finder", Name: "File Explorer", Icon: openInFinderIcon},
+	}
+	add := func(id, name string, icon iconRef, paths []string, pathBins ...string) {
+		found := firstExistingFile(paths...)
+		if found == "" {
+			found = firstPathBinary(pathBins...)
+		}
+		if found != "" {
+			list = append(list, openInAppOption{
+				ID:      id,
+				Name:    name,
+				AppPath: found,
+				Icon:    icon,
+			})
+		}
+	}
+	joinIf := func(base string, elems ...string) string {
+		if base == "" {
+			return ""
+		}
+		parts := append([]string{base}, elems...)
+		return filepath.Join(parts...)
+	}
+
+	add("cursor", "Cursor", cursorBrandIcon, []string{
+		joinIf(localAppData, "Programs", "cursor", "Cursor.exe"),
+		joinIf(progFiles, "cursor", "Cursor.exe"),
+	}, "cursor.exe", "cursor.cmd", "cursor")
+	add("vscode", "VS Code", openInEditorIcon, []string{
+		joinIf(localAppData, "Programs", "Microsoft VS Code", "Code.exe"),
+		joinIf(progFiles, "Microsoft VS Code", "Code.exe"),
+		joinIf(localAppData, "Programs", "Microsoft VS Code Insiders", "Code - Insiders.exe"),
+	}, "code.exe", "code.cmd", "code")
+	add("windsurf", "Windsurf", openInEditorIcon, []string{
+		joinIf(localAppData, "Programs", "Windsurf", "Windsurf.exe"),
+	}, "windsurf.exe", "windsurf.cmd", "windsurf")
+	add("zed", "Zed", openInEditorIcon, []string{
+		joinIf(localAppData, "Programs", "Zed", "Zed.exe"),
+	}, "zed.exe", "zed")
+	add("antigravity", "Antigravity", antigravityBrandIcon, []string{
+		joinIf(localAppData, "Programs", "Antigravity", "Antigravity.exe"),
+	}, "antigravity.exe", "antigravity.cmd", "antigravity")
+	add("wt", "Windows Terminal", terminalIcon, nil, "wt.exe")
+	add("powershell", "PowerShell", terminalIcon, nil, "pwsh.exe", "powershell.exe")
+	add("sublime", "Sublime Text", openInEditorIcon, []string{
+		joinIf(progFiles, "Sublime Text", "sublime_text.exe"),
+		joinIf(progFiles86, "Sublime Text", "sublime_text.exe"),
+	}, "subl.exe")
+	add("goland", "GoLand", openInEditorIcon, []string{
+		joinIf(localAppData, "Programs", "GoLand", "bin", "goland64.exe"),
+	}, "goland64.exe", "goland.cmd", "goland")
+
+	return list
+}
+
 func installedOpenInApps() []openInAppOption {
 	installedAppsOnce.Do(func() {
+		if runtime.GOOS == "windows" {
+			installedAppsList = discoverWindowsOpenInApps()
+			return
+		}
 		home, _ := os.UserHomeDir()
 		list := []openInAppOption{
 			{ID: "finder", Name: "Finder", Icon: openInFinderIcon},
@@ -141,6 +228,27 @@ func openPathInExternalApp(appID, dirPath string) error {
 		return errors.New("project directory is empty")
 	}
 	id := strings.ToLower(strings.TrimSpace(appID))
+	if runtime.GOOS == "windows" {
+		if id == "" || id == "finder" {
+			return exec.Command("explorer.exe", cleanDir).Start()
+		}
+		for _, opt := range installedOpenInApps() {
+			if opt.ID != id || opt.AppPath == "" {
+				continue
+			}
+			switch opt.ID {
+			case "wt":
+				return exec.Command(opt.AppPath, "-d", cleanDir).Start()
+			case "powershell":
+				cmd := exec.Command(opt.AppPath, "-NoExit")
+				cmd.Dir = cleanDir
+				return cmd.Start()
+			default:
+				return exec.Command(opt.AppPath, cleanDir).Start()
+			}
+		}
+		return exec.Command("explorer.exe", cleanDir).Start()
+	}
 	if id == "" || id == "finder" {
 		return exec.Command("open", cleanDir).Start()
 	}

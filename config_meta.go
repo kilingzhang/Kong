@@ -14,7 +14,7 @@ import (
 	"kong/internal/creation"
 )
 
-// Settings metadata is the single source of truth for what a preference
+// Settings metadata is the primary record for what a preference
 // controls, what it depends on, how it applies, and how risky it is to change.
 // It is intentionally lazy: callers receive a compact category index by default
 // and query full metadata for one key or search term on demand.
@@ -69,7 +69,7 @@ type SettingMeta struct {
 
 var configCategoryOrder = []string{
 	"devices", "interface", "themes", "terminal", "shortcuts",
-	"integrations", "notifications", "creation", "labs",
+	"integrations", "notifications", "archive", "creation", "labs",
 	"logs", "advanced",
 }
 
@@ -81,6 +81,7 @@ var configCategoryTitles = map[string]string{
 	"shortcuts":     "Shortcuts",
 	"integrations":  "Integrations",
 	"notifications": "Notifications",
+	"archive":       "Archive",
 	"creation":      "Creation",
 	"labs":          "Labs",
 	"logs":          "Logs & Diagnostics",
@@ -264,10 +265,10 @@ func buildConfigMetaExplicit() []SettingMeta {
 	add("interface.favoriteModels", "Favorite models", "Models pinned in the composer model picker.", SettingTypeStringList, SettingApplyLive, SettingRiskSafe)
 	add("interface.fastMode", "Fast mode", "Prefer faster responses when supported.", SettingTypeBool, SettingApplyLive, SettingRiskSafe)
 	add("interface.onboardingCompleted", "Onboarding completed", "Internal flag recording whether the welcome guide finished.", SettingTypeBool, SettingApplyLive, SettingRiskInternal)
-	add("interface.screensaverIdle", "Screensaver idle", "Start the screensaver after this much idle time.", SettingTypeEnum, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
+	add("interface.screensaverIdle", "ScreenSaver idle", "Start the ScreenSaver after this much idle time.", SettingTypeEnum, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
 		m.Options = []string{"Off", "5m", "10m", "15m", "30m"}
 	})
-	add("interface.screensaverShowHUD", "Screensaver HUD", "Show the status HUD while the screensaver runs.", SettingTypeBool, SettingApplyLive, SettingRiskSafe)
+	add("interface.screensaverShowHUD", "ScreenSaver HUD", "Show the status HUD while the ScreenSaver runs.", SettingTypeBool, SettingApplyLive, SettingRiskSafe)
 
 	// Themes
 	add("themes.lightExtended", "Extended light palette", "Use the extended color palette in light mode.", SettingTypeBool, SettingApplyLive, SettingRiskSafe)
@@ -346,9 +347,11 @@ func buildConfigMetaExplicit() []SettingMeta {
 		m.Options = []string{"stable", "beta"}
 	})
 	add("integrations.claudeBinaryPath", "Claude Code binary path", "Custom path to the Claude Code (claude) executable.", SettingTypeString, SettingApplyLive, SettingRiskSensitive)
+	add("integrations.cursorBinaryPath", "Cursor CLI binary path", "Custom path to the Cursor CLI (cursor-agent) executable.", SettingTypeString, SettingApplyLive, SettingRiskSensitive)
 	add("integrations.openCodeBinaryPath", "OpenCode binary path", "Custom path to the OpenCode (opencode) executable.", SettingTypeString, SettingApplyLive, SettingRiskSensitive)
 	add("integrations.grokBinaryPath", "Grok CLI binary path", "Custom path to the Grok CLI (grok) executable.", SettingTypeString, SettingApplyLive, SettingRiskSensitive)
 	add("integrations.piBinaryPath", "Pi binary path", "Custom path to the Pi (pi) executable.", SettingTypeString, SettingApplyLive, SettingRiskSensitive)
+	add("integrations.kimiBinaryPath", "Kimi CLI binary path", "Custom path to the Kimi CLI (kimi) executable.", SettingTypeString, SettingApplyLive, SettingRiskSensitive)
 
 	// Notifications
 	add("notifications.position", "Notification position", "Where activity notifications appear on screen.", SettingTypeNumber, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
@@ -401,6 +404,13 @@ func buildConfigMetaExplicit() []SettingMeta {
 	})
 	add("developer.metalHUDScale", "Metal HUD size", "Set the HUD width from 10% to 100% of the main window.", SettingTypeNumber, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
 		m.Keywords = []string{"fps", "hud", "size", "scale", "resize", "浮层", "尺寸", "大小", "缩放"}
+	})
+
+	// Archive
+	add("archive.autoArchiveSettledAfter", "Auto-archive settled threads", "Automatically archive settled threads after they remain settled for this period.", SettingTypeEnum, SettingApplyLive, SettingRiskSafe, func(m *SettingMeta) {
+		m.Options = []string{"3d", "7d", "30d", "off"}
+		m.Default = "3d"
+		m.Keywords = []string{"archive", "auto-archive", "settled", "3d", "7d", "30d", "days", "never", "归档", "自动归档", "已完结", "3天", "7天", "30天"}
 	})
 
 	// Internal schema version

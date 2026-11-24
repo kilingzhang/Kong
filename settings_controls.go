@@ -41,7 +41,9 @@ func (a *app) motionSegmented(c *ui.Context, key, label string, minW float32) ui
 		_, right, _, left := c.SafeArea()
 		minW = min(minW, max(float32(180), w-left-right-88))
 	}
-	a.motionSeg = motionToSegmentIndex(motionMode(a.motion))
+	target := a.effectiveSettingsTarget()
+	_, _, _, mMotion, mMotionSeg := a.targetSettingsMirrors(target)
+	*mMotionSeg = motionToSegmentIndex(motionMode(*mMotion))
 	anim := ui.Animation{Duration: 180 * time.Millisecond, Ease: pixelEaseOut}
 	switch motionMode(a.motion) {
 	case motionNatural:
@@ -49,11 +51,11 @@ func (a *app) motionSegmented(c *ui.Context, key, label string, minW float32) ui
 	case motionOverdrive:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.22}}
 	}
-	return settingsSegmentedCustom(c, key, anim, 5.5, &a.motionSeg,
+	return settingsSegmentedCustom(c, key, anim, 5.5, mMotionSeg,
 		tx.MotionSnappy(), tx.MotionNatural(), tx.MotionOverdrive(), tx.MotionOff()).
 		Label(label).MinWidth(minW).OnChange(func() {
-		a.motion = int(segmentIndexToMotion(a.motionSeg))
-		a.preferencesChanged()
+		*mMotion = int(segmentIndexToMotion(*mMotionSeg))
+		a.commitSettingsPrefsForTarget(target)
 	})
 }
 
@@ -66,8 +68,26 @@ func settingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX flo
 	parts := ui.SegmentedBase(c, value, len(labels))
 	track := parts.Track
 	t := c.Theme()
+	touch := usesTouchControls(c)
 	_, _, _, _, _, trackColor, segmentColor, _ := settingsSurfacesFor(t)
-	track.Height(28).Padding(2).Gap(2).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.08))
+	trackH := float32(28)
+	trackPad := float32(2)
+	trackRadius := float32(8)
+	segH := float32(24)
+	segRadius := float32(6)
+	fontSize := float32(12.5)
+	if touch {
+		trackH = 38
+		trackPad = 3
+		trackRadius = 10
+		segH = 32
+		segRadius = 8
+		fontSize = 13
+	}
+	track.Height(trackH).Padding(trackPad).Gap(2).Radius(trackRadius).Background(trackColor).Border(1, t.Text.Alpha(.08))
+	if track.Changed() {
+		playTouchHapticSelection(c)
+	}
 	handles := ui.Local(track, "segments", func() []ui.Handle { return make([]ui.Handle, len(labels)) })
 	if len(*handles) != len(labels) {
 		*handles = make([]ui.Handle, len(labels))
@@ -77,9 +97,11 @@ func settingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX flo
 		for i, label := range labels {
 			c.Key(i)
 			b := parts.Segment(i).Bind(&(*handles)[i]).Label(label).
-				Height(24).Padding(0, padX).Radius(6).Center().Grow(1)
-			if i != *value && b.Hovered() {
+				Height(segH).Padding(0, padX).Radius(segRadius).Center().Grow(1)
+			if i != *value && touchHover(c, b) {
 				b.Background(t.Text.Alpha(.045))
+			} else if i != *value && b.Pressed() {
+				b.Background(t.Text.Alpha(.07))
 			}
 			labelColor := t.Text.Mix(t.TextMuted, .38)
 			weight := 400
@@ -88,7 +110,7 @@ func settingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX flo
 				weight = 500
 			}
 			b.Children(func() {
-				txt := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(labelColor)
+				txt := ui.Text(c, label).FontSize(fontSize).SingleLine().TextColor(labelColor)
 				if weight != 400 {
 					txt.FontWeight(weight)
 				}
@@ -111,9 +133,9 @@ func settingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX flo
 		if t.Dark {
 			rim = t.Text.Alpha(.18)
 		}
-		p.Shadow(r, 6, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, .14))
-		p.Fill(r, segmentColor, 6)
-		p.Stroke(r, rim, 6, .5)
+		p.Shadow(r, segRadius, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, .14))
+		p.Fill(r, segmentColor, segRadius)
+		p.Stroke(r, rim, segRadius, .5)
 	})
 	return track
 }
@@ -125,7 +147,15 @@ func settingsSwitch(c *ui.Context, value *bool) ui.Element {
 
 func settingsSwitchKeyed(c *ui.Context, value *bool) ui.Element {
 	t := c.Theme()
-	sw := ui.SwitchBase(c, value).Size(36, 18).Radius(9)
+	touch := usesTouchControls(c)
+	swW, swH, swR := float32(36), float32(18), float32(9)
+	if touch {
+		swW, swH, swR = 46, 26, 13
+	}
+	sw := ui.SwitchBase(c, value).Size(swW, swH).Radius(swR)
+	if sw.Changed() {
+		playTouchHapticSelection(c)
+	}
 	pos := sw.AnimateWith("thumb", boolToFloat(*value), 140*time.Millisecond, ui.EaseOut)
 	// Hold a compact thumb during press, then restore its capsule with a damped
 	// spring tail after release so interrupted presses reverse smoothly.
@@ -143,10 +173,20 @@ func settingsSwitchKeyed(c *ui.Context, value *bool) ui.Element {
 	sw.Background(offTrack.Mix(t.Accent, pos))
 	sw.Draw(func(p *ui.Painter, r ui.Rect) {
 		rim := offRim.Mix(t.Accent.Mix(ui.Hex("#ffffff"), .22).Alpha(.35), pos)
-		p.Stroke(r, rim, 9, .75)
-		width, height := 19-7*compressed, 13-5*compressed
-		knob := ui.Rect{X: r.X + 12 + 12*pos - width/2, Y: r.Y + 9 - height/2, W: width, H: height}
-		p.Shadow(knob, height/2, 0, .5, 1.5, 0, ui.RGBA(0, 0, 0, .18))
+		p.Stroke(r, rim, swR, .75)
+		var width, height, cx float32
+		if touch {
+			// iOS-proportioned pill thumb that widens slightly on press before springing back.
+			height = 20
+			width = 22 + 5*compressed
+			travel := swW - 2*3 - width
+			cx = r.X + 3 + width/2 + travel*pos
+		} else {
+			width, height = 19-7*compressed, 13-5*compressed
+			cx = r.X + 12 + 12*pos
+		}
+		knob := ui.Rect{X: cx - width/2, Y: r.Y + swH/2 - height/2, W: width, H: height}
+		p.Shadow(knob, height/2, 0, .5, 2.0, 0, ui.RGBA(0, 0, 0, .20))
 		p.Fill(knob, ui.Hex("#ffffff"), height/2)
 	})
 	return sw
@@ -157,25 +197,43 @@ type selectOption struct {
 	Label string
 }
 
+type phoneSelectSheetState struct {
+	sheetOpen   bool
+	lastSelOpen bool
+}
+
 // settingsSelect draws a cohesive pop-up button with an embedded chevron badge
-// and checkmark-aligned menu options.
+// and checkmark-aligned menu options. On phone viewports it opens a native-feeling
+// spring bottom sheet while preserving SelectBase's RolePopUpButton & OnChange contract.
 func settingsSelect(c *ui.Context, selected *string, options []selectOption) ui.Element {
 	t := c.Theme()
 	_, _, _, _, selectedColor, _, segmentColor, popupColor := settingsSurfacesFor(t)
 	sel := ui.SelectBase(c, selected)
 	b := sel.Trigger
+	if b.Changed() {
+		playTouchHapticSelection(c)
+	}
 	fill := segmentColor
 	if t.Dark {
 		fill = t.Background.Mix(ui.Hex("#ffffff"), .08)
 	}
 	if b.Pressed() {
 		fill = fill.Mix(t.Text, .07)
-	} else if b.Hovered() {
+	} else if touchHover(c, b) {
 		fill = fill.Mix(t.Text, .035)
 	}
-	b.Height(workspaceControlSize(c, 26)).Padding(0, 7, 0, 10).Gap(8).Radius(7).
+	ctrlH := workspaceControlSize(c, 26)
+	radius := float32(7)
+	fontSize := float32(12.5)
+	if usesTouchControls(c) {
+		ctrlH = max(ctrlH, 40)
+		radius = 9
+		fontSize = 13.5
+	}
+	b.Height(ctrlH).Padding(0, 8, 0, 11).Gap(8).Radius(radius).
 		Background(fill).Border(1, t.Text.Alpha(.12)).
 		TextColor(t.Text).Justify(ui.SpaceBetween).MinWidth(132)
+	applyTouchPressScale(c, b, 0.97, c.Preferences().ReduceMotion)
 	shownLabel := *selected
 	for _, opt := range options {
 		if opt.Value == *selected {
@@ -184,11 +242,53 @@ func settingsSelect(c *ui.Context, selected *string, options []selectOption) ui.
 		}
 	}
 	b.Children(func() {
-		ui.Text(c, shownLabel).FontSize(12.5).SingleLine().TextColor(t.Text).Shrink(1)
-		ui.Box(c).Size(16, 16).Radius(4).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
+		ui.Text(c, shownLabel).FontSize(fontSize).SingleLine().Ellipsis("…").TextColor(t.Text).Shrink(1)
+		ui.Box(c).Size(18, 18).Radius(5).Shrink(0).Center().Background(t.Text.Alpha(.06)).Children(func() {
 			chevronUpDown.standardView(c, t.TextMuted)
 		})
 	})
+
+	if isPhoneWorkspace(c) {
+		st := ui.Local(b, "phone-select-sheet", func() phoneSelectSheetState { return phoneSelectSheetState{} })
+		if sel.Open() != st.lastSelOpen {
+			st.sheetOpen = sel.Open()
+		}
+		phonePopoverOrSheet(c, "settings-select-sheet-"+shownLabel, b, &st.sheetOpen, shownLabel, popupColor, t.Text.Alpha(.14), nil, func(_ ui.Element, _ bool) {
+			ui.Scroll(c.Key("settings-select-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Role(ui.RoleListBox).Children(func() {
+					for _, opt := range options {
+						item := sel.Item(opt.Value).FillWidth().MinHeight(46).Padding(8, 12).Gap(10).Radius(10).
+							AlignItems(ui.Center).Label(opt.Label)
+						isCurrent := opt.Value == *selected
+						switch {
+						case item.Pressed():
+							item.Background(t.Text.Alpha(.10))
+						case isCurrent:
+							item.Background(selectedColor).Border(0.5, t.Accent.Alpha(.35))
+						}
+						applyTouchPressScale(c, item, 0.985, c.Preferences().ReduceMotion)
+						item.Children(func() {
+							ui.Box(c).Size(18, 18).Shrink(0).Center().Children(func() {
+								if isCurrent {
+									checkIcon.standardView(c, t.Accent)
+								}
+							})
+							txt := ui.Text(c, opt.Label).FontSize(14).SingleLine().Ellipsis("…").TextColor(t.Text).Grow(1).MinWidth(0)
+							if isCurrent {
+								txt.FontWeight(600).TextColor(t.Accent)
+							}
+						})
+					}
+				})
+			})
+		})
+		if !st.sheetOpen && sel.Open() {
+			sel.SetOpen(false)
+		}
+		st.lastSelOpen = sel.Open()
+		return b
+	}
+
 	sel.Popup(func(panel ui.Element) {
 		panel.Margin(4, 0, 0, 0).Padding(4).Radius(9).
 			Background(popupColor).Border(1, t.Text.Alpha(.12)).
@@ -230,33 +330,97 @@ func settingsButtonFill(t *ui.Theme, segmentColor ui.Color, hovered, pressed boo
 func settingsButton(c *ui.Context, key string, p uiPalette, label string) ui.Element {
 	t := c.Theme()
 	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(26).Padding(0, 12).Radius(7).Center().Shrink(0)
-	b.Background(settingsButtonFill(t, segmentColor, b.Hovered(), b.Pressed())).Border(1, t.Text.Alpha(.13))
+	h := workspaceControlSize(c, 26)
+	padX := float32(12)
+	r := float32(7)
+	fontSize := float32(12.5)
+	if usesTouchControls(c) {
+		h = max(h, 38)
+		padX = 14
+		r = 9
+		fontSize = 13.5
+	}
+	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(0, padX).Radius(r).Center().Shrink(0)
+	b.Background(settingsButtonFill(t, segmentColor, touchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.13))
+	applyTouchPressScale(c, b, 0.96, c.Preferences().ReduceMotion)
+	if b.Clicked() {
+		playTouchHapticSelection(c)
+	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(p.Text)
+		ui.Text(c, label).FontSize(fontSize).SingleLine().TextColor(p.Text)
+	})
+	return b
+}
+
+// settingsHeaderActionButton renders a compact action button (such as Done or
+// Cancel) inside a navigation bar or modal header. On touch viewports it keeps
+// a full 44pt accessible hit target while drawing a refined 32pt visual capsule
+// inside, preventing boxed buttons from colliding with the header hairline.
+func settingsHeaderActionButton(c *ui.Context, key string, p uiPalette, label string) ui.Element {
+	t := c.Theme()
+	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+	if !usesTouchControls(c) {
+		return settingsButton(c, key, p, label)
+	}
+	b := ui.ButtonBase(c.Key(key)).Label(label).
+		MinHeight(minTouchTarget).MinWidth(minTouchTarget).Center().Shrink(0)
+	fill := settingsButtonFill(t, segmentColor, touchHover(c, b), b.Pressed())
+	applyTouchPressScale(c, b, 0.94, c.Preferences().ReduceMotion)
+	if b.Clicked() {
+		playTouchHapticLight(c)
+	}
+	b.Children(func() {
+		ui.Row(c).Height(32).MinWidth(minTouchTarget).Padding(0, 14).Radius(16).Center().
+			Background(fill).Border(0.75, t.Text.Alpha(.13)).Children(func() {
+			ui.Text(c, label).FontSize(14).FontWeight(500).SingleLine().TextColor(p.Text)
+		})
 	})
 	return b
 }
 
 func settingsPrimaryButton(c *ui.Context, key string, p uiPalette, label string) ui.Element {
 	white := ui.Hex("#ffffff")
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(26).Padding(0, 12).Radius(7).Center().Shrink(0)
+	h := workspaceControlSize(c, 26)
+	padX := float32(12)
+	r := float32(7)
+	fontSize := float32(12.5)
+	if usesTouchControls(c) {
+		h = max(h, 40)
+		padX = 16
+		r = 9
+		fontSize = 13.5
+	}
+	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(0, padX).Radius(r).Center().Shrink(0)
 	fill := p.Accent
 	if b.Pressed() {
 		fill = fill.Mix(ui.Hex("#000000"), .12)
-	} else if b.Hovered() {
+	} else if touchHover(c, b) {
 		fill = fill.Mix(white, .10)
 	}
 	b.Background(fill).Border(1, p.Accent.Mix(white, .18))
+	applyTouchPressScale(c, b, 0.96, c.Preferences().ReduceMotion)
+	if b.Clicked() {
+		playTouchHapticMedium(c)
+	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine().TextColor(p.AccentOnSolid)
+		ui.Text(c, label).FontSize(fontSize).FontWeight(500).SingleLine().TextColor(p.AccentOnSolid)
 	})
 	return b
 }
 
 func settingsDangerButton(c *ui.Context, key string, p uiPalette, label string) ui.Element {
 	t := c.Theme()
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(26).Padding(0, 12).Radius(7).Center().Shrink(0)
+	h := workspaceControlSize(c, 26)
+	padX := float32(12)
+	r := float32(7)
+	fontSize := float32(12.5)
+	if usesTouchControls(c) {
+		h = max(h, 40)
+		padX = 16
+		r = 9
+		fontSize = 13.5
+	}
+	b := ui.ButtonBase(c.Key(key)).Label(label).Height(h).Padding(0, padX).Radius(r).Center().Shrink(0)
 	fill := p.Danger.Alpha(.12)
 	border := p.Danger.Alpha(.34)
 	fg := p.Danger
@@ -267,12 +431,16 @@ func settingsDangerButton(c *ui.Context, key string, p uiPalette, label string) 
 	}
 	if b.Pressed() {
 		fill = p.Danger.Alpha(.26)
-	} else if b.Hovered() {
+	} else if touchHover(c, b) {
 		fill = p.Danger.Alpha(.21)
 	}
 	b.Background(fill).Border(1, border)
+	applyTouchPressScale(c, b, 0.96, c.Preferences().ReduceMotion)
+	if b.Clicked() {
+		playTouchHapticWarning(c)
+	}
 	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).SingleLine().TextColor(fg)
+		ui.Text(c, label).FontSize(fontSize).FontWeight(500).SingleLine().TextColor(fg)
 	})
 	return b
 }
@@ -280,8 +448,18 @@ func settingsDangerButton(c *ui.Context, key string, p uiPalette, label string) 
 func settingsIconButton(c *ui.Context, key string, p uiPalette, label string, icon iconRef) ui.Element {
 	t := c.Theme()
 	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
-	b := ui.ButtonBase(c.Key(key)).Label(label).Size(26, 26).Radius(7).Center().Shrink(0)
-	b.Background(settingsButtonFill(t, segmentColor, b.Hovered(), b.Pressed())).Border(1, t.Text.Alpha(.12))
+	sz := workspaceControlSize(c, 26)
+	r := float32(7)
+	if usesTouchControls(c) {
+		sz = max(sz, 38)
+		r = 9
+	}
+	b := ui.ButtonBase(c.Key(key)).Label(label).Size(sz, sz).Radius(r).Center().Shrink(0)
+	b.Background(settingsButtonFill(t, segmentColor, touchHover(c, b), b.Pressed())).Border(1, t.Text.Alpha(.12))
+	applyTouchPressScale(c, b, 0.93, c.Preferences().ReduceMotion)
+	if b.Clicked() {
+		playTouchHapticSelection(c)
+	}
 	b.Children(func() {
 		icon.standardView(c, p.Text)
 	})
@@ -297,9 +475,20 @@ func settingsTextField(c *ui.Context, key string, value *string, label, placehol
 		fieldBg = cardColor.Mix(t.Text, .028)
 		borderCol = t.Text.Alpha(.20)
 	}
+	h := workspaceControlSize(c, 28)
+	r := float32(7)
+	fontSize := float32(12.5)
+	if usesTouchControls(c) {
+		h = max(h, 40)
+		r = 9
+		fontSize = 13.5
+	}
 	in := ui.TextInput(c.Key(key), value).Label(label).Placeholder(placeholder).
-		Height(28).Padding(0, 10).Radius(7).FontSize(12.5).
+		Height(h).Padding(0, 11).Radius(r).FontSize(fontSize).
 		Background(fieldBg).Border(1, borderCol).Shrink(1)
+	if in.Focused() {
+		in.Border(1.25, t.Accent.Alpha(.65))
+	}
 	if width > 0 {
 		in.Width(width).MinWidth(min(width, 160))
 	}

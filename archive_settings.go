@@ -15,13 +15,37 @@ type archivedThreadGroup struct {
 	sessions []agentsvc.Session
 }
 
+type archiveSettingsCacheState struct {
+	valid          bool
+	indexRev       uint64
+	archCount      int
+	archFirstID    string
+	archLastID     string
+	projCount      int
+	query          string
+	locale         string
+	targetServerID string
+	all            []agentsvc.Session
+	filtered       []agentsvc.Session
+	groups         []archivedThreadGroup
+}
+
 // archiveSettingsSessions lists every archived thread the settings page can
 // act on. Side chats and subagents stay inside their archived parent.
 func (a *app) archiveSettingsSessions() []agentsvc.Session {
+	target := a.effectiveSettingsTarget()
+	filterRemote := target != localServerID
+	filterLocal := target == localServerID && a.hasRemoteHosts()
 	out := make([]agentsvc.Session, 0, len(a.agent.index.ArchivedSessions))
 	for _, sess := range a.agent.index.ArchivedSessions {
 		if sess.IsHiddenChild() {
 			continue
+		}
+		if filterRemote || filterLocal {
+			sid, _ := splitServerEntityID(sess.ID)
+			if sid != target {
+				continue
+			}
 		}
 		out = append(out, sess)
 	}
@@ -131,8 +155,13 @@ func (a *app) archiveSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	if s.archiveSelected == nil {
 		s.archiveSelected = map[string]bool{}
 	}
-	all := a.archiveSettingsSessions()
-	settingsHeading(c, p, tx.ArchiveHeading(), true)
+	settingsHeading(c, p, tx.ArchiveAutoHeading(), true)
+	settingsCard(c, card, func() {
+		a.archiveAutoSettledRow(c, p, tx)
+	})
+
+	all, filtered, groups := a.archiveSettingsCachedLists(c, tx, s.archiveQuery)
+	settingsHeading(c, p, tx.ArchiveHeading())
 	if len(all) == 0 {
 		s.archiveSelected = map[string]bool{}
 		a.archiveSettingsEmptyCard(c, p, card, tx, tx.ArchiveNoThreads(), tx.ArchiveEmptyHint())
@@ -154,14 +183,15 @@ func (a *app) archiveSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		}
 	})
 
-	filtered := a.archiveSettingsFilteredSessions(all, s.archiveQuery, tx)
-	visible := make(map[string]bool, len(filtered))
-	for _, sess := range filtered {
-		visible[sess.ID] = true
-	}
-	for id := range s.archiveSelected {
-		if !visible[id] {
-			delete(s.archiveSelected, id)
+	if len(s.archiveSelected) > 0 {
+		visible := make(map[string]bool, len(filtered))
+		for _, sess := range filtered {
+			visible[sess.ID] = true
+		}
+		for id := range s.archiveSelected {
+			if !visible[id] {
+				delete(s.archiveSelected, id)
+			}
 		}
 	}
 
@@ -173,9 +203,81 @@ func (a *app) archiveSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		return
 	}
 
-	for _, group := range a.archiveSettingsGroups(filtered, tx) {
-		a.archiveSettingsGroup(c, p, card, tx, group)
+	scrollY := s.detailScroll.Y
+	viewH := float32(680)
+	if a.viewport.WindowH > 0 {
+		viewH = a.viewport.WindowH
 	}
+	sectionY := float32(210)
+	for _, group := range groups {
+		sectionY = a.archiveSettingsGroupVirtual(c, p, card, tx, group, scrollY, viewH, sectionY)
+	}
+}
+
+func (a *app) archiveSettingsCachedLists(c *ui.Context, tx locales.Messages, query string) (all, filtered []agentsvc.Session, groups []archivedThreadGroup) {
+	arch := a.agent.index.ArchivedSessions
+	firstID, lastID := "", ""
+	if len(arch) > 0 {
+		firstID = arch[0].ID
+		lastID = arch[len(arch)-1].ID
+	}
+	loc := a.effectiveLocale(c)
+	target := a.effectiveSettingsTarget()
+	cache := &a.settings.archiveCache
+	if cache.valid &&
+		cache.indexRev == a.agent.index.Revision &&
+		cache.archCount == len(arch) &&
+		cache.archFirstID == firstID &&
+		cache.archLastID == lastID &&
+		cache.projCount == len(a.agent.index.Projects) &&
+		cache.query == query &&
+		cache.locale == loc &&
+		cache.targetServerID == target {
+		return cache.all, cache.filtered, cache.groups
+	}
+	all = a.archiveSettingsSessions()
+	filtered = a.archiveSettingsFilteredSessions(all, query, tx)
+	groups = a.archiveSettingsGroups(filtered, tx)
+	*cache = archiveSettingsCacheState{
+		valid:          true,
+		indexRev:       a.agent.index.Revision,
+		archCount:      len(arch),
+		archFirstID:    firstID,
+		archLastID:     lastID,
+		projCount:      len(a.agent.index.Projects),
+		query:          query,
+		locale:         loc,
+		targetServerID: target,
+		all:            all,
+		filtered:       filtered,
+		groups:         groups,
+	}
+	return all, filtered, groups
+}
+
+func (a *app) archiveAutoSettledRow(c *ui.Context, p uiPalette, tx locales.Messages) {
+	previewSID := a.settingsPreviewServerID()
+	curVal := agentsvc.NormalizeAutoArchiveSettledAfter(a.prefs.Archive.AutoArchiveSettledAfter)
+	if previewSID != localServerID {
+		a.refreshRemoteDeviceArchivePolicyAsync(previewSID, false)
+		if r := a.remoteDeviceSettings(previewSID); r != nil && r.archiveLoaded {
+			curVal = agentsvc.NormalizeAutoArchiveSettledAfter(r.archivePolicy.SettledAfter)
+		}
+	} else {
+		a.prefs.Archive.AutoArchiveSettledAfter = curVal
+	}
+	options := []selectOption{
+		{Value: agentsvc.AutoArchiveSettled3d, Label: tx.ArchiveAutoSettled3d()},
+		{Value: agentsvc.AutoArchiveSettled7d, Label: tx.ArchiveAutoSettled7d()},
+		{Value: agentsvc.AutoArchiveSettled30d, Label: tx.ArchiveAutoSettled30d()},
+		{Value: agentsvc.AutoArchiveSettledOff, Label: tx.ArchiveAutoSettledOff()},
+	}
+	settingsRow(c, p, tx.ArchiveAutoSettledLabel(), tx.ArchiveAutoSettledDesc(), func() {
+		settingsSelect(c.Key("archive-auto-settled-after"), &curVal, options).
+			MinWidth(140).Label(tx.ArchiveAutoSettledLabel()).OnChange(func() {
+			a.configureArchivePolicyForTargets(curVal)
+		})
+	})
 }
 
 func (a *app) archiveSettingsActions(
@@ -227,13 +329,14 @@ func (a *app) archiveSettingsActions(
 	})
 }
 
-func (a *app) archiveSettingsGroup(
+func (a *app) archiveSettingsGroupVirtual(
 	c *ui.Context,
 	p uiPalette,
 	card ui.Color,
 	tx locales.Messages,
 	group archivedThreadGroup,
-) {
+	scrollY, viewH, sectionY float32,
+) float32 {
 	t := c.Theme()
 	ui.Row(c.Key("archive-settings-project-"+group.key)).FillWidth().MinHeight(30).Gap(8).
 		AlignItems(ui.Center).Padding(0, 0, 8, 0).Children(func() {
@@ -242,15 +345,42 @@ func (a *app) archiveSettingsGroup(
 			SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 		ui.Text(c, tx.ArchiveThreadCount(len(group.sessions))).FontSize(11).TextColor(p.Muted).Shrink(0)
 	})
+	rowsTopY := sectionY + 38
+	const rowH = float32(52)
+	const ruleH = float32(1)
+	first, last, topH, botH, virtual := virtualRowRange(scrollY, viewH, rowsTopY, rowH, ruleH, len(group.sessions), max(float32(280), viewH*0.5))
 	settingsCard(c, card, func() {
-		for i, sess := range group.sessions {
-			if i > 0 {
+		if !virtual {
+			for i, sess := range group.sessions {
+				if i > 0 {
+					settingsRule(c, p)
+				}
+				a.archiveSettingsRow(c, p, tx, sess)
+			}
+			return
+		}
+		if first == last {
+			if topH > 0 {
+				ui.Box(c.Key("archive-vpad-all-" + group.key)).FillWidth().Height(topH).Shrink(0)
+			}
+			return
+		}
+		if topH > 0 {
+			ui.Box(c.Key("archive-vpad-top-" + group.key)).FillWidth().Height(topH).Shrink(0)
+		}
+		for i := first; i < last; i++ {
+			if i > first {
 				settingsRule(c, p)
 			}
-			a.archiveSettingsRow(c, p, tx, sess)
+			a.archiveSettingsRow(c, p, tx, group.sessions[i])
+		}
+		if botH > 0 {
+			ui.Box(c.Key("archive-vpad-bot-" + group.key)).FillWidth().Height(botH).Shrink(0)
 		}
 	})
 	ui.Box(c).Height(14)
+	groupRowsH := float32(len(group.sessions))*rowH + float32(max(0, len(group.sessions)-1))*ruleH
+	return rowsTopY + groupRowsH + 22
 }
 
 func (a *app) archiveSettingsRow(
@@ -267,21 +397,41 @@ func (a *app) archiveSettingsRow(
 	meta := a.archiveSettingsMeta(c, tx, sess)
 	row := ui.Row(c.Key("archive-settings-row-"+sess.ID)).FillWidth().MinHeight(52).
 		Padding(9, 0).Gap(10).AlignItems(ui.Center)
-	row.ContextMenu(func(menu *ui.Menu) {
-		if menu.Item(tx.ArchiveOpenAction()).Chosen() {
-			a.archiveOpenThread(sess.ID)
+	sessCopy := sess
+	a.attachAdaptiveContextMenuLazy(c, p, row, "archive-row-actions-"+sess.ID, title, func() []phoneActionSheetItem {
+		openIc := forwardIcon
+		restoreIc := agentUnarchiveIcon
+		copyIc := copyIcon
+		deleteIc := agentTrashIcon
+		archiveItems := []phoneActionSheetItem{
+			{
+				label: tx.ArchiveOpenAction(),
+				icon:  &openIc,
+				run:   func() { a.archiveOpenThread(sessCopy.ID) },
+			},
+			{
+				label: tx.AgentUnarchiveAction(),
+				icon:  &restoreIc,
+				run:   func() { a.archiveRestoreIDs([]string{sessCopy.ID}) },
+			},
 		}
-		if menu.Item(tx.AgentUnarchiveAction()).Chosen() {
-			a.archiveRestoreIDs([]string{sess.ID})
+		if copyID := agentSessionCopyID(sessCopy); copyID != "" {
+			archiveItems = append(archiveItems, phoneActionSheetItem{
+				label: tx.AgentCopySessionID(),
+				icon:  &copyIc,
+				run:   func() { c.Services().WriteClipboard(copyID) },
+			})
 		}
-		if copyID := agentSessionCopyID(sess); copyID != "" &&
-			menu.Item(tx.AgentCopySessionID()).Chosen() {
-			c.Services().WriteClipboard(copyID)
-		}
-		menu.Separator()
-		if menu.Item(tx.AgentDeleteSessionPermAction()).Chosen() {
-			a.archiveRequestDelete([]string{sess.ID})
-		}
+		archiveItems = append(archiveItems,
+			phoneActionSheetItem{separator: true},
+			phoneActionSheetItem{
+				label:       tx.AgentDeleteSessionPermAction(),
+				icon:        &deleteIc,
+				destructive: true,
+				run:         func() { a.archiveRequestDelete([]string{sessCopy.ID}) },
+			},
+		)
+		return archiveItems
 	})
 	row.Children(func() {
 		checked := s.archiveSelected[sess.ID]

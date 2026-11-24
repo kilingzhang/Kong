@@ -107,15 +107,32 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 	if id := a.agentOpenSideChatPane(side.ID, parentBlock.ID); id == "" {
 		t.Fatalf("side chat pane was not created")
 	}
+	if a.findCompanionSplitInWindow(win, parentBlock.ID, parent.ID) != nil {
+		t.Fatal("side chat opened in legacy standalone split instead of Right Panel")
+	}
+	if rpBlk := a.findOwnedRightPanelBlock(win, parentBlock); rpBlk == nil || a.activeRightPanelSideChatBlock(rpBlk) == nil {
+		t.Fatal("side chat did not open as active Right Panel tab")
+	}
 
 	tt := testpreview.NewTester(t, a.view, 1120, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
 
-	for _, label := range []string{"Side chat", "Parent thread", "Bring back", "Delete side chat", a.msg().MenuClosePane(), "Keep as branch"} {
+	for _, label := range []string{"Side chat", "Parent thread", "Bring back", "Delete side chat", "Keep as branch"} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing side chat toolbar label %q", label)
 		}
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, side.Title); !ok {
+		t.Fatalf("missing Right Panel tab button for %q", side.Title)
+	}
+	for _, info := range tt.AccessAll() {
+		if info.Name == side.Title && info.Role == ui.RoleText {
+			t.Fatalf("side chat title %q should not be duplicated outside the Right Panel tab: %+v", side.Title, info)
+		}
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().RpTabClose()+" "+side.Title); !ok {
+		t.Fatalf("missing Right Panel tab close button for %q", side.Title)
 	}
 	if action, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatBringBack()); !ok || !action.Disabled {
 		t.Fatal("bring back should require a completed side chat reply")
@@ -135,6 +152,16 @@ func TestSideChatPaneRendersToolbar(t *testing.T) {
 	}
 	if dir := os.Getenv("KONG_RENDER_DIR"); dir != "" {
 		writeRender(t, dir, "side-chat-bring-back.png", tt)
+	}
+	if err := tt.Click(a.msg().AgentSideChatPromote()); err != nil {
+		t.Fatalf("click promote to branch: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText(a.msg().AgentSideChatBranch()) {
+		t.Fatal("promoting side chat inside Right Panel did not update badge to Branch")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentSideChatPromote()); ok {
+		t.Fatal("promote button should hide after side chat becomes a branch")
 	}
 }
 
@@ -230,8 +257,10 @@ func TestSideChatForkButtonCreatesStandaloneSession(t *testing.T) {
 	origin := requireButtonByAccessOrText(t, tt, a.msg().AgentForkedFrom()+" "+side.Title)
 	tt.ClickAt(origin.X+origin.W/2, origin.Y+origin.H/2)
 	tt.Frame()
-	if blk := wl.Blocks[wl.activeWindow().FocusedBlockID]; blk == nil || blk.SessionID != side.ID {
-		t.Fatal("fork origin did not reopen the source side chat")
+	focused := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	reopened := a.activeRightPanelSideChatBlock(focused)
+	if reopened == nil || reopened.SessionID != side.ID {
+		t.Fatalf("fork origin did not reopen the source side chat in Right Panel: focused=%+v reopened=%+v", focused, reopened)
 	}
 }
 
@@ -265,7 +294,7 @@ func TestParentChatListsSideChats(t *testing.T) {
 	sv.items = append(sv.items, &agentRenderItem{ID: "parent-user", TurnID: "parent-turn", Kind: "user", Text: "hello"})
 	a.prefs.Interface.ThreadDetailsOpen = true
 
-	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt := testpreview.NewTester(t, a.view, 1360, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
 
@@ -459,7 +488,7 @@ func TestThreadDetailsSideChatAddButtonCreatesChat(t *testing.T) {
 	pv.attachments = []string{"parent-notes.md"}
 	a.prefs.Interface.ThreadDetailsOpen = true
 
-	tt := testpreview.NewTester(t, a.view, 1120, 740)
+	tt := testpreview.NewTester(t, a.view, 1360, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
 	if err := tt.Click("New side chat"); err != nil {
@@ -541,8 +570,8 @@ func TestSideChatClosePanePreservesUnused(t *testing.T) {
 	tt := testpreview.NewTester(t, a.view, 1120, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
-	if err := tt.Click(a.msg().MenuClosePane()); err != nil {
-		t.Fatalf("click close pane: %v", err)
+	if err := tt.Click(a.msg().RpTabClose() + " " + a.msg().RpSurfaceSideChat()); err != nil {
+		t.Fatalf("click close side chat tab: %v", err)
 	}
 	tt.Frame()
 
@@ -625,13 +654,13 @@ func TestSideChatToolbarFitsNarrowWindow(t *testing.T) {
 	tt := testpreview.NewTester(t, a.view, 1024, 740)
 	tt.SetTitleBar(ui.TitleBar{Height: defaultTitleBarHeight, Left: 74, Bottom: 32})
 	tt.Frame()
-	for _, label := range []string{"Bring back", "Delete side chat", a.msg().MenuClosePane()} {
+	for _, label := range []string{"Bring back", "Delete side chat", "Keep as branch"} {
 		if !tt.HasText(label) {
 			t.Fatalf("missing narrow toolbar label %q", label)
 		}
 	}
-	if err := tt.Click(a.msg().MenuClosePane()); err != nil {
-		t.Fatalf("close pane in narrow window: %v", err)
+	if err := tt.Click(a.msg().RpTabClose() + " " + side.Title); err != nil {
+		t.Fatalf("close side chat tab in narrow window: %v", err)
 	}
 }
 
@@ -713,6 +742,8 @@ func TestArchivedSideChatIsHidden(t *testing.T) {
 	wl.Blocks[wl.activeWindow().FocusedBlockID].SessionID = "parent"
 	a.prefs.Interface.ThreadDetailsOpen = true
 	tt := newTester(t, a)
+	tt.SetSize(1360, 760)
+	tt.Frame()
 	if !tt.HasText("Current side chat") {
 		t.Fatal("missing current side chat from rendered UI")
 	}
@@ -999,7 +1030,7 @@ func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 	if err := tt.Click(tx.AgentSideChatOpenQuestion()); err != nil {
 		t.Fatal(err)
 	}
-	if focused := wl.Blocks[wl.activeWindow().FocusedBlockID]; focused == nil || focused.SessionID != "question" {
+	if focused := wl.Blocks[wl.activeWindow().FocusedBlockID]; a.activeRightPanelSideChatBlock(focused) == nil || a.activeRightPanelSideChatBlock(focused).SessionID != "question" {
 		t.Fatalf("Open question focused %+v", focused)
 	}
 
@@ -1022,7 +1053,7 @@ func TestSideChatWaitingBannerOpensMatchingPane(t *testing.T) {
 	if err := tt.Click(tx.AgentSideChatOpenApproval()); err != nil {
 		t.Fatal(err)
 	}
-	if focused := wl.Blocks[wl.activeWindow().FocusedBlockID]; focused == nil || focused.SessionID != "approval" {
+	if focused := wl.Blocks[wl.activeWindow().FocusedBlockID]; a.activeRightPanelSideChatBlock(focused) == nil || a.activeRightPanelSideChatBlock(focused).SessionID != "approval" {
 		t.Fatalf("Open approval focused %+v", focused)
 	}
 }
@@ -1038,12 +1069,13 @@ func TestSideChatPaneTargetsParentWindowAndReusesExistingPane(t *testing.T) {
 	wl.Blocks[otherID].SessionID = "unrelated"
 
 	sidePane := a.agentOpenSideChatPane("side", parentID)
-	if sidePane == "" || wl.activeWindow() != parentWindow || parentWindow.FocusedBlockID != sidePane {
-		t.Fatalf("side chat was not focused in its parent window: pane %q, window %q", sidePane, wl.ActiveWindowID)
+	rpBlk := a.findOwnedRightPanelBlock(parentWindow, wl.Blocks[parentID])
+	if sidePane == "" || rpBlk == nil || wl.activeWindow() != parentWindow || parentWindow.FocusedBlockID != rpBlk.ID {
+		t.Fatalf("side chat was not focused in its parent window's Right Panel: pane %q, rp %+v, window %q", sidePane, rpBlk, wl.ActiveWindowID)
 	}
 	split := findSplitParent(parentWindow.Layers[0].Layout, parentID)
-	if split == nil || split.Direction != "horizontal" || split.First.BlockID != parentID || split.Second.BlockID != sidePane {
-		t.Fatalf("side chat was not placed to its parent's right: %+v", split)
+	if split == nil || split.Direction != "horizontal" || split.First.BlockID != parentID || split.Second.BlockID != rpBlk.ID {
+		t.Fatalf("side chat Right Panel was not placed to its parent's right: %+v", split)
 	}
 	if otherWindow.FocusedBlockID != otherID || wl.Blocks[otherID].SessionID != "unrelated" {
 		t.Fatal("opening the side chat changed the unrelated window")
@@ -1081,6 +1113,10 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 	if sideBlockID == "" {
 		t.Fatal("side chat did not open")
 	}
+	rpBlk := a.findOwnedRightPanelBlock(win, parentBlock)
+	if rpBlk == nil {
+		t.Fatal("side chat did not open inside Right Panel")
+	}
 	sidePane := a.agent.ensurePaneView(sideBlockID)
 	sidePane.draft = "Side draft to keep"
 	split := findSplitParent(win.Layers[0].Layout, parentBlock.ID)
@@ -1092,8 +1128,8 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 
 	key := sessionPaneOwnerKey(parent.ID, "", "")
 	parked := a.term.sessionLayouts[key]
-	if parentBlock.SessionID != other.ID || wl.Blocks[sideBlockID] != nil || parked == nil || parked.Blocks[sideBlockID] == nil {
-		t.Fatalf("switching away from parent did not park the side chat: live blocks %v, parked layout %+v", leafBlockIDsInWindow(win), parked)
+	if parentBlock.SessionID != other.ID || wl.Blocks[rpBlk.ID] != nil || wl.Blocks[sideBlockID] != nil || parked == nil || parked.Blocks[rpBlk.ID] == nil || parked.Blocks[sideBlockID] == nil {
+		t.Fatalf("switching away from parent did not park the Right Panel side chat: live blocks %v, parked layout %+v", leafBlockIDsInWindow(win), parked)
 	}
 	if _, ok := a.agentFindSession(side.ID); !ok {
 		t.Fatal("switching away deleted the unused side chat")
@@ -1104,13 +1140,13 @@ func TestSideChatPaneFollowsParentSessionSwitch(t *testing.T) {
 
 	a.bindActivePaneToSession(parent.ID)
 	restored := wl.Blocks[sideBlockID]
-	if parentBlock.SessionID != parent.ID || restored == nil || restored.SessionID != side.ID ||
+	if parentBlock.SessionID != parent.ID || wl.Blocks[rpBlk.ID] == nil || restored == nil || restored.SessionID != side.ID ||
 		a.agent.panes[sideBlockID] != sidePane || sidePane.draft != "Side draft to keep" {
 		t.Fatal("switching back did not restore the same side chat and composer draft")
 	}
 	restoredSplit := findSplitParent(win.Layers[0].Layout, parentBlock.ID)
-	if restoredSplit == nil || restoredSplit.Percent != splitPercent || restoredSplit.Second.BlockID != sideBlockID {
-		t.Fatalf("side chat split was not restored: %+v", restoredSplit)
+	if restoredSplit == nil || restoredSplit.Percent != splitPercent || restoredSplit.Second.BlockID != rpBlk.ID {
+		t.Fatalf("side chat Right Panel split was not restored: %+v", restoredSplit)
 	}
 
 	a.bindActivePaneToSession(other.ID)

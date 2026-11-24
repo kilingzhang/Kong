@@ -34,6 +34,7 @@ type historyImportAgent struct {
 // matching branch in historyImportRun.
 var historyImportAgents = []historyImportAgent{
 	{id: "codex", label: func(tx locales.Messages) string { return tx.HistoryImportAgentCodex() }},
+	{id: "claude", label: func(tx locales.Messages) string { return tx.HistoryImportAgentClaude() }},
 	{id: "antigravity", label: func(tx locales.Messages) string { return tx.HistoryImportAgentAntigravity() }},
 }
 
@@ -93,7 +94,7 @@ func (a *app) historyImportSection(c *ui.Context, p uiPalette, card ui.Color) {
 	switch {
 	case st.errText != "":
 		ui.Text(c, tx.HistoryImportFailed(displayHomeText(st.errText))).
-			FontSize(11.5).TextColor(p.Danger).Margin(8, 0, 0, 0)
+			FontSize(11.5).TextColor(p.Danger).Margin(8, 0, 0, 0).Selectable()
 	case st.pending:
 		settingsFootnote(c, p, tx.HistoryImportFootnote())
 	case st.completed:
@@ -195,7 +196,7 @@ func (a *app) historyImportResetResult() {
 // result stays on the page instead of raising a window-level toast.
 func (a *app) historyImportRun() {
 	st := &a.historyImport
-	if st.pending || st.projectID == "" || (st.agent != "codex" && st.agent != "antigravity") {
+	if st.pending || st.projectID == "" || (st.agent != "codex" && st.agent != "claude" && st.agent != "antigravity") {
 		return
 	}
 	if !a.historyImportReady(st.projectID) {
@@ -222,9 +223,12 @@ func (a *app) historyImportRun() {
 		}
 		a.invalidateAllWindows()
 	}
-	if st.agent == "antigravity" {
+	switch st.agent {
+	case "antigravity":
 		a.antigravitySyncExternalThreads(st.projectID, onDone)
-	} else {
+	case "claude":
+		a.claudeSyncExternalThreads(st.projectID, onDone)
+	default:
 		a.agentSyncExternalThreads(st.projectID, onDone)
 	}
 }

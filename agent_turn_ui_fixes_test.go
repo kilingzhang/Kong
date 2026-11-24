@@ -409,7 +409,8 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 		t.Fatalf("did not expect trace to collapse into Worked for 4s before first answer token arrives; texts=%v", tt.Texts())
 	}
 
-	// First token arrives: trace settles cleanly into Worked for 4s while prose streams below.
+	// First token arrives: while prose streams, trace shows past-tense summary ("Ran 2 commands");
+	// once answer completes, trace settles cleanly into "Worked for 4s".
 	a.applyAgentSessionEvent(agentsvc.SessionEvent{
 		SessionID: sess.ID,
 		TurnID:    "turn-live",
@@ -420,11 +421,25 @@ func TestAgentEmptyFinalAnswerItemStartedKeepsTraceLiveUntilFirstDelta(t *testin
 	})
 	tt.Frame()
 
-	if !tt.HasText("Worked for 4s") {
-		t.Fatalf("expected trace to settle into Worked for 4s once answer text arrives; texts=%v", tt.Texts())
+	if !tt.HasText("Ran 2 commands") {
+		t.Fatalf("expected trace to show past-tense 'Ran 2 commands' while answer prose streams; texts=%v", tt.Texts())
 	}
 	if !tt.HasText("Streaming final answer now.") {
 		t.Fatalf("expected streamed answer text; texts=%v", tt.Texts())
+	}
+
+	a.applyAgentSessionEvent(agentsvc.SessionEvent{
+		SessionID: sess.ID,
+		TurnID:    "turn-live",
+		ItemID:    "ans-live",
+		Type:      "item_completed",
+		Status:    "assistant",
+		Phase:     "final_answer",
+		Item:      &agentsvc.TurnItem{ID: "ans-live", Kind: "assistant", Phase: "final_answer", Status: "completed", Text: "Streaming final answer now."},
+	})
+	tt.Frame()
+	if !tt.HasText("Worked for 4s") {
+		t.Fatalf("expected trace to settle into Worked for 4s once answer completes; texts=%v", tt.Texts())
 	}
 }
 
@@ -940,7 +955,7 @@ func TestAgentNewSessionSubmitRendersOptimisticTimelineOnFrameZero(t *testing.T)
 		t.Fatalf("Frame 0 missing immediate Working trace; texts=%v", tt.Texts())
 	}
 
-	// Now simulate the atomic codex.session.create(attach=true) completion and verify seamless handoff.
+	// Now simulate the atomic codex.session.create(attach=true) completion and verify automatic handoff without resetting state.
 	var createdOut struct {
 		Session  agentsvc.Session       `json:"session"`
 		Index    agentsvc.IndexSnapshot `json:"index"`
@@ -1086,4 +1101,169 @@ func TestAgentRemoteAttachmentDeduplicationExperimentalSyncAndImageThumb(t *test
 		entry := a.agentLoadImageThumbForServer("gpu-box", remoteOnlyPath)
 		return entry != nil && entry.loaded && entry.ok
 	})
+}
+
+func TestAgentTracePolishPinnedShortThreadAndPostWorkWorking(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 1
+	a.material = 1
+	a.motion = int(motionOff)
+	a.collapsed = true
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("Trace-Polish", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "Trace Polish", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tt.SetSize(936, 798)
+	tt.SetDark(false)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+	blkID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(blkID)
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+
+	// Turn 1: short completed turn with 2 commands.
+	sv.items = []*agentRenderItem{
+		{ID: "u-1", TurnID: "t-1", Kind: "user", Completed: true, Status: "completed", Text: "Check repo"},
+		{ID: "c-1", TurnID: "t-1", Kind: "command", Completed: true, Status: "completed", Command: "git status --short", Output: "M agent_ui.go", DurationMs: 1200},
+		{ID: "c-2", TurnID: "t-1", Kind: "command", Completed: true, Status: "completed", Command: "git log -n 2 --oneline", Output: "abc1234 head", DurationMs: 1400},
+		{ID: "a-1", TurnID: "t-1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Repo checked."},
+	}
+	sv.contentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	// Single turn must not create an artificial scrollbar.
+	if pv.scroll.MaxY > 1 {
+		t.Fatalf("expected single short turn to fit without artificial scroll, maxY=%.1f", pv.scroll.MaxY)
+	}
+
+	// Clicking Worked for on a short thread (MaxY <= 1) must not strand pinnedBottom=false.
+	click(t, tt, "· 2 steps")
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	tt.Frame()
+	if !pv.pinnedBottom {
+		t.Fatalf("expected pinnedBottom to stay true when thread fits in viewport (MaxY=%.1f)", pv.scroll.MaxY)
+	}
+
+	// Turn 2 starts: all 2 commands finished while turn still running ->
+	// collapsed group must NOT bounce a trailing "Working" line; expanding MUST show "Working".
+	sv.status = "running"
+	sv.activeTurnID = "t-2"
+	sv.items = append(sv.items,
+		&agentRenderItem{ID: "u-2", TurnID: "t-2", Kind: "user", Completed: true, Status: "completed", Text: "Run two more"},
+		&agentRenderItem{ID: "c-3", TurnID: "t-2", Kind: "command", Completed: true, Status: "completed", Command: "pwd", Output: "/tmp", DurationMs: 1000},
+		&agentRenderItem{ID: "c-4", TurnID: "t-2", Kind: "command", Completed: true, Status: "completed", Command: "ls", Output: "a.go", DurationMs: 1000},
+	)
+	sv.contentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	if tt.HasText("Working") {
+		t.Fatalf("collapsed completed tool group between steps must not bounce a trailing Working row; texts=%v", tt.Texts())
+	}
+	// Latest turn on 2+ turn conversation creates viewport stage height for natural downward growth.
+	if pv.scroll.MaxY <= 1 {
+		t.Fatalf("expected Turn 2+ viewport stage anchoring to create scrollable headroom, maxY=%.1f", pv.scroll.MaxY)
+	}
+	if !pv.pinnedBottom || pv.scroll.Y < pv.scroll.MaxY-2 {
+		t.Fatalf("expected Turn 2 auto-followed to bottom stage, pinned=%v y=%.1f maxY=%.1f", pv.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	}
+
+	// Expand Turn 2's completed tool group while still running: trailing Working now appears.
+	click(t, tt, "Ran 2 commands · 2 steps")
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("Working") {
+		t.Fatalf("expanded completed tool group during running turn should show trailing Working; texts=%v", tt.Texts())
+	}
+}
+
+func TestBindCreatedSessionWithAtomicInitialTurnAvoidsDuplicateSendAndDuplicateUserItem(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.prefs.Interface.OnboardingCompleted = true
+
+	proj := agentsvc.Project{ID: "proj-atomic", Name: "Kong", RootPath: t.TempDir()}
+	sess := agentsvc.Session{
+		ID:        "sess-atomic-1",
+		ProjectID: proj.ID,
+		Title:     "Atomic Title",
+		Status:    "running",
+	}
+	snap := agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{proj},
+		Sessions: []agentsvc.Session{sess},
+	}
+	a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}})
+
+	var blk *UIBlock
+	for _, cand := range a.ensureLayout().Blocks {
+		if cand != nil && cand.Kind == blockKindAgentChat {
+			blk = cand
+			break
+		}
+	}
+	if blk == nil {
+		t.Fatal("missing chat block")
+	}
+	blk.SessionID = ""
+
+	// Case 1: Live events have not arrived yet -> handed optimistic item is placed
+	// into sv with startedTurnID and no duplicate turn.start RPC is needed.
+	opt := a.newOptimisticAgentUserItem("Atomic prompt", "Atomic prompt", nil, nil, nil, nil)
+	a.bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(
+		proj.ID, blk.ID, "Atomic prompt", "", "", agentsvc.RuntimeModeFullAccess, "",
+		nil, nil, nil, nil, sess, snap, true, 0, opt, true, "turn-atomic-1",
+	)
+	sv := a.agent.ensureSessionView(sess.ID)
+	if blk.SessionID != sess.ID {
+		t.Fatalf("expected block bound to %q, got %q", sess.ID, blk.SessionID)
+	}
+	if sv.activeTurnID != "turn-atomic-1" || sv.status != "running" {
+		t.Fatalf("expected activeTurnID=turn-atomic-1 status=running, got turn=%q status=%q", sv.activeTurnID, sv.status)
+	}
+	if len(sv.items) != 1 || sv.items[0].uiKey != opt.uiKey || sv.items[0].TurnID != "turn-atomic-1" {
+		t.Fatalf("expected single handed optimistic user item bound to turn-atomic-1, got %+v", sv.items)
+	}
+
+	// Case 2: Server user item already arrived via live WebSocket event before
+	// the RPC response callback ran -> do NOT append a duplicate optimistic item.
+	sess2 := agentsvc.Session{ID: "sess-atomic-2", ProjectID: proj.ID, Title: "Atomic Live", Status: "running"}
+	snap2 := agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{sess, sess2}}
+	blk.SessionID = ""
+	sv2 := a.agent.ensureSessionView(sess2.ID)
+	sv2.items = append(sv2.items, &agentRenderItem{
+		ID:        "srv-user-1",
+		TurnID:    "turn-atomic-2",
+		Kind:      "user",
+		Text:      "Atomic prompt 2",
+		Status:    "completed",
+		Completed: true,
+	})
+	opt2 := a.newOptimisticAgentUserItem("Atomic prompt 2", "Atomic prompt 2", nil, nil, nil, nil)
+	a.bindCreatedAgentSessionAndStartTurnM2WithAttachAndResult(
+		proj.ID, blk.ID, "Atomic prompt 2", "", "", agentsvc.RuntimeModeFullAccess, "",
+		nil, nil, nil, nil, sess2, snap2, true, 0, opt2, true, "turn-atomic-2",
+	)
+	if len(sv2.items) != 1 || sv2.items[0].ID != "srv-user-1" {
+		t.Fatalf("expected existing server user item preserved without duplicate optimistic row, got %+v", sv2.items)
+	}
 }

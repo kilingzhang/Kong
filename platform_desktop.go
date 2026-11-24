@@ -3,6 +3,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -15,6 +17,8 @@ func (*app) openMobileQRScanner()                            {}
 func (*app) closeMobileQRScanner()                           {}
 func (*app) renderPlatformQRScanner(*ui.Context, uiPalette) {}
 func (*app) agentPickImages(string, bool)                    {}
+func (*app) feedbackPickImages(bool)                         {}
+func ensureMobilePhotosPermission(context.Context) bool      { return false }
 
 func (a *app) openSettings() {
 	a.refreshServerStatus()
@@ -39,7 +43,7 @@ func (a *app) openSettings() {
 			a.settingsWin.Show()
 			a.settingsWin.Focus()
 			if a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "devices" {
-				a.ensureHostCapStatus(true)
+				a.ensureRemoteHostStatus(true)
 			}
 			return
 		}
@@ -50,7 +54,7 @@ func (a *app) openSettings() {
 	a.syncSettingsFullScreenSpace()
 	a.refreshNotificationPermission()
 	if a.settings.selected >= 0 && a.settings.selected < len(settingsCategories) && settingsCategories[a.settings.selected].id == "devices" {
-		a.ensureHostCapStatus(true)
+		a.ensureRemoteHostStatus(true)
 	}
 	if a.metalHUDWanted() {
 		a.syncMetalHUDWindow(w, false)
@@ -70,7 +74,7 @@ func (a *app) openSettings() {
 		case "notifications":
 			a.refreshNotificationPermission()
 		case "devices":
-			a.ensureHostCapStatus(true)
+			a.ensureRemoteHostStatus(true)
 		}
 	})
 	w.Focus()
@@ -82,8 +86,16 @@ func (a *app) renderPlatformSettings(c *ui.Context, p uiPalette) {
 	}
 }
 
-func (a *app) bindPlatformAttachmentPicker(btn ui.Element, blockID string) {
+func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p uiPalette, btn ui.Element, blockID string) {
+	if !a.isDesktopPlatform() {
+		a.bindMobileAttachmentPickerSheet(c, p, btn, blockID)
+		return
+	}
 	btn.OnClick(func() { a.agentOpenAttachmentPicker(blockID) })
+}
+
+func (a *app) bindFeedbackAttachmentPicker(_ *ui.Context, _ uiPalette, btn ui.Element) {
+	btn.OnClick(func() { a.openFeedbackFilePicker() })
 }
 
 func (a *app) openRemoteDesktopWindow() bool {

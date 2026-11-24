@@ -210,7 +210,7 @@ func (a *app) renderUsageLimitsSection(
 		})
 		if len(hostErrors) > 0 {
 			ui.Column(c).FillWidth().Margin(12, 0, 0, 0).Padding(10, 12).Radius(10).
-				Background(p.WarningContainer).Border(1, p.Warning.Alpha(0.35)).Gap(4).Children(func() {
+				Background(p.WarningContainer).Border(1, p.Warning.Alpha(0.35)).Gap(4).Selectable().Children(func() {
 				for _, msg := range hostErrors {
 					ui.Text(c, msg).FontSize(12).TextColor(p.WarningOnContainer)
 				}
@@ -223,7 +223,7 @@ func (a *app) renderUsageLimitsSection(
 		if a.usage.redeemErr != "" {
 			ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
 				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Text(c, a.usage.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0)
+				ui.Text(c, a.usage.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 				cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 				if cls.Hovered() {
 					cls.Background(p.Hover)
@@ -613,7 +613,11 @@ func (a *app) renderPoolSegment(
 							a.usage.revealedEmails[seg.Email] = !a.usage.revealedEmails[seg.Email]
 						})
 					}
-					detailRow(tx.UsageLimitsHostLabel(), seg.ServerLabel)
+					hostVal := seg.ServerLabel
+					if len(seg.ServerLabels) > 0 {
+						hostVal = strings.Join(seg.ServerLabels, ", ")
+					}
+					detailRow(tx.UsageLimitsHostLabel(), hostVal)
 					if seg.SourceLabel != "" {
 						detailRow(tx.UsageLimitsViaLabel(), seg.SourceLabel)
 					}
@@ -659,22 +663,30 @@ func (a *app) renderPoolSegment(
 										if lbl == "" {
 											lbl = optCopy.CreditID
 										}
+										redeemHost := segCopy.RedeemServerID
+										if redeemHost == "" {
+											redeemHost = segCopy.ServerID
+										}
 										btnLabel := tx.UsageLimitsRedeemLeft(lbl, optCopy.AvailableCount)
 										settingsButton(c, "usage-redeem-"+segKey+"-"+optCopy.CreditID, p, btnLabel).
 											FillWidth().Disabled(a.usage.redeemBusy).OnClick(func() {
 											a.usage.limitPopoverOpen = false
-											a.openUsageRedeemDialog(segCopy.ServerID, prov, segCopy, &optCopy)
+											a.openUsageRedeemDialog(redeemHost, prov, segCopy, &optCopy)
 										})
 									}
 								})
 							}
 							if !renderedOpt {
 								segCopy := seg
+								redeemHost := segCopy.RedeemServerID
+								if redeemHost == "" {
+									redeemHost = segCopy.ServerID
+								}
 								ui.Box(c).FillWidth().Margin(2, 0, 0, 0).Children(func() {
 									settingsButton(c, "usage-redeem-"+segKey, p, tx.UsageLimitsUseReset()).
 										FillWidth().Disabled(a.usage.redeemBusy).OnClick(func() {
 										a.usage.limitPopoverOpen = false
-										a.openUsageRedeemDialog(segCopy.ServerID, prov, segCopy, nil)
+										a.openUsageRedeemDialog(redeemHost, prov, segCopy, nil)
 									})
 								})
 							}

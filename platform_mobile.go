@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/plugins/camera"
 	"github.com/egoist/mygo/plugins/imagepicker"
 	"github.com/egoist/mygo/plugins/permissionflow"
+	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongd"
@@ -25,6 +26,38 @@ type mobileQRScannerState struct {
 	offCode func()
 }
 
+func ensureMobileCameraPermission(ctx context.Context) (bool, error) {
+	st, err := permissionflow.Check(permissionflow.Camera)
+	if err == nil && st != permissionflow.Granted {
+		st, err = permissionflow.Request(ctx, permissionflow.Camera)
+		if err == nil && st != permissionflow.Granted {
+			go func() {
+				gctx, gcancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer gcancel()
+				_, _ = permissionflow.Guide(gctx, permissionflow.Camera, permissionflow.GuideOptions{})
+			}()
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	return st == permissionflow.Granted, nil
+}
+
+func ensureMobilePhotosPermission(ctx context.Context) bool {
+	st, err := permissionflow.Check(permissionflow.Photos)
+	if err == nil && st == permissionflow.Granted {
+		return true
+	}
+	if err == nil && st != permissionflow.Denied {
+		st, err = permissionflow.Request(ctx, permissionflow.Photos)
+		if err == nil && st == permissionflow.Granted {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) openMobileQRScanner() {
 	if a.qrScanner.open || a.qrScanner.loading {
 		return
@@ -35,24 +68,14 @@ func (a *app) openMobileQRScanner() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-			st, err := permissionflow.Check(permissionflow.Camera)
-		if err == nil && st != permissionflow.Granted {
-			st, err = permissionflow.Request(ctx, permissionflow.Camera)
-			if err == nil && st != permissionflow.Granted {
-				go func() {
-					gctx, gcancel := context.WithTimeout(context.Background(), 2*time.Minute)
-					defer gcancel()
-					_, _ = permissionflow.Guide(gctx, permissionflow.Camera, permissionflow.GuideOptions{})
-				}()
-			}
-		}
+		granted, err := ensureMobileCameraPermission(ctx)
 		mygo.RunOnMain(func() {
 			a.qrScanner.loading = false
 			if err != nil {
 				a.actionBlockedToast(a.msg().RemoteScanQR(), err.Error())
 				return
 			}
-			if st != permissionflow.Granted {
+			if !granted {
 				return
 			}
 			if a.win == nil || a.win.IsDestroyed() {
@@ -117,7 +140,7 @@ func (a *app) renderPlatformQRScanner(c *ui.Context, p uiPalette) {
 		panel.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 				ui.Text(c, tx.RemoteScanQR()).FontSize(16).FontWeight(600).TextColor(p.Text).Grow(1)
-				settingsButton(c, "qr-scan-cancel", p, tx.ServerCancel()).MinHeight(a.touchControlSize(c, 40)).OnClick(a.closeMobileQRScanner)
+				settingsHeaderActionButton(c, "qr-scan-cancel", p, tx.ServerCancel()).OnClick(a.closeMobileQRScanner)
 			})
 			ui.Box(c.Key("qr-camera-frame")).Grow(1).FillWidth().MinHeight(camH).Radius(12).Clip().
 				Background(ui.RGB(0, 0, 0)).Border(1.5, p.Accent.Alpha(0.65)).Children(func() {
@@ -150,25 +173,89 @@ func (a *app) renderPlatformSettings(c *ui.Context, p uiPalette) {
 	a.renderInWindowSettings(c, p)
 }
 
-func (*app) openRemoteDesktopWindow() bool          { return false }
-func (*app) closeRemoteDesktopWindow()              {}
-func (*app) toggleRemoteDesktopFullScreen()         {}
-func (*app) isRemoteDesktopFullScreen() bool        { return false }
+func (*app) openRemoteDesktopWindow() bool              { return false }
+func (*app) closeRemoteDesktopWindow()                  {}
+func (*app) toggleRemoteDesktopFullScreen()             {}
+func (*app) isRemoteDesktopFullScreen() bool            { return false }
 func (*app) resizeRemoteDesktopWindowToAspect(int, int) {}
 
-func (a *app) bindPlatformAttachmentPicker(btn ui.Element, blockID string) {
+func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p uiPalette, btn ui.Element, blockID string) {
+	a.bindMobileAttachmentPickerSheet(c, p, btn, blockID)
+}
+
+func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p uiPalette, btn ui.Element) {
 	tx := a.msg()
-	btn.Menu(func(menu *ui.Menu) {
-		if menu.Item(tx.AgentAttachFiles()).Chosen() {
-			a.agentOpenAttachmentPicker(blockID)
+	attachIc := agentPaperclipIcon
+	photoIc := fileImageIcon
+	cameraIc := iconRef{symbol: "camera", weight: sfsymbols.Medium}
+	items := []phoneActionSheetItem{
+		{
+			label: tx.AgentAttachPhotos(),
+			icon:  &photoIc,
+			run:   func() { a.feedbackPickImages(false) },
+		},
+		{
+			label: tx.AgentAttachTakePhoto(),
+			icon:  &cameraIc,
+			run:   func() { a.feedbackPickImages(true) },
+		},
+		{
+			label: tx.AgentAttachFiles(),
+			icon:  &attachIc,
+			run:   func() { a.openFeedbackFilePicker() },
+		},
+	}
+	a.attachAdaptiveMenuButton(c, p, btn, "feedback-attach-picker-sheet", tx.FeedbackAddAttachmentsAction(), items)
+}
+
+func (a *app) feedbackPickImages(camera bool) {
+	go func() {
+		var paths []string
+		var err error
+		if camera {
+			pctx, pcancel := context.WithTimeout(context.Background(), 30*time.Second)
+			granted, permErr := ensureMobileCameraPermission(pctx)
+			pcancel()
+			if permErr != nil {
+				a.agentRunOnMain(func() {
+					tx := a.msg()
+					a.actionBlockedToast(tx.AgentAttachTakePhoto(), permErr.Error())
+				})
+				return
+			}
+			if !granted {
+				return
+			}
+			var path string
+			path, err = imagepicker.CaptureWithOptions(context.Background(), mobileCameraCaptureOptions())
+			if path != "" {
+				paths = []string{path}
+			}
+		} else {
+			paths, err = imagepicker.Pick(context.Background(), mobilePhotoLibraryPickerOptions())
 		}
-		if menu.Item(tx.AgentAttachPhotos()).Chosen() {
-			a.agentPickImages(blockID, false)
+		if err != nil {
+			a.agentRunOnMain(func() {
+				tx := a.msg()
+				a.actionBlockedToast(tx.FeedbackAddAttachmentsAction(), err.Error())
+			})
+			return
 		}
-		if menu.Item(tx.AgentAttachTakePhoto()).Chosen() {
-			a.agentPickImages(blockID, true)
-		}
-	})
+		a.agentRunOnMain(func() { a.addFeedbackAttachments(paths...) })
+	}()
+}
+
+func mobilePhotoLibraryPickerOptions() imagepicker.Options {
+	return imagepicker.Options{
+		Kind:  imagepicker.Any,
+		Limit: -1,
+	}
+}
+
+func mobileCameraCaptureOptions() imagepicker.Options {
+	return imagepicker.Options{
+		Kind: imagepicker.Any,
+	}
 }
 
 func (a *app) agentPickImages(blockID string, camera bool) {
@@ -176,13 +263,26 @@ func (a *app) agentPickImages(blockID string, camera bool) {
 		var paths []string
 		var err error
 		if camera {
+			pctx, pcancel := context.WithTimeout(context.Background(), 30*time.Second)
+			granted, permErr := ensureMobileCameraPermission(pctx)
+			pcancel()
+			if permErr != nil {
+				a.agentRunOnMain(func() {
+					tx := a.msg()
+					a.actionBlockedToast(tx.AgentAttachTakePhoto(), permErr.Error())
+				})
+				return
+			}
+			if !granted {
+				return
+			}
 			var path string
-			path, err = imagepicker.Capture(context.Background())
+			path, err = imagepicker.CaptureWithOptions(context.Background(), mobileCameraCaptureOptions())
 			if path != "" {
 				paths = []string{path}
 			}
 		} else {
-			paths, err = imagepicker.Pick(context.Background(), imagepicker.Options{Limit: -1})
+			paths, err = imagepicker.Pick(context.Background(), mobilePhotoLibraryPickerOptions())
 		}
 		if err != nil {
 			a.agentRunOnMain(func() {

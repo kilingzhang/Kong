@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestFormatAgentWorkDuration(t *testing.T) {
@@ -90,6 +92,47 @@ func TestAgentTurnWorkedMsFor(t *testing.T) {
 	fallback := &agentRenderItem{TurnID: "t3"}
 	if got, live := agentTurnWorkedMsFor(sv, fallback, now); got != 2_000 || live {
 		t.Fatalf("fallback sum = (%d, %t), want (2000, false)", got, live)
+	}
+
+	// Regression: when a live turn's user item was hydrated without SentAtMs (0),
+	// fall back to Session.TurnStartedAt so Worked keeps ticking live in sync with
+	// the sidebar instead of freezing at the static sum of completed steps.
+	sessStartMs := now.Add(-8 * time.Minute).UnixMilli()
+	svLiveMissingSent := &agentSessionView{
+		status:       "running",
+		activeTurnID: "t-live",
+		items: []*agentRenderItem{
+			{ID: "u-live", Kind: "user", TurnID: "t-live", SentAtMs: 0},
+			{ID: "c-done", Kind: "command", TurnID: "t-live", DurationMs: 281_000, Completed: true, Status: "completed"},
+			{ID: "th-run", Kind: "thought", TurnID: "t-live", Status: "running"},
+		},
+	}
+	sessLive := agentsvc.Session{
+		Status:        "running",
+		TurnStartedAt: &sessStartMs,
+	}
+	if got, live := agentUserMetaWorkedMsWithSession(svLiveMissingSent, sessLive, true, svLiveMissingSent.items[0], now); !live || got < 479_000 || got > 481_000 {
+		t.Fatalf("running turn without user SentAtMs = (%d, %t), want live ~480000ms matching TurnStartedAt", got, live)
+	}
+
+	// Also keep ticking live across background-task / wakeup-pending windows while
+	// sv.status is idle but Session.HasActiveWork() is still true.
+	svBg := &agentSessionView{
+		status:         "idle",
+		activeTurnID:   "",
+		turnDurationMs: map[string]int64{"t-bg": 281_000},
+		items: []*agentRenderItem{
+			{ID: "u-bg", Kind: "user", TurnID: "t-bg", SentAtMs: 0},
+		},
+	}
+	sessBg := agentsvc.Session{
+		Status:                  "idle",
+		BackgroundTaskCount:     0,
+		BackgroundWakeupPending: true,
+		TurnStartedAt:           &sessStartMs,
+	}
+	if got, live := agentUserMetaWorkedMsWithSession(svBg, sessBg, true, svBg.items[0], now); !live || got < 479_000 || got > 481_000 {
+		t.Fatalf("background wakeup pending turn = (%d, %t), want live ~480000ms", got, live)
 	}
 }
 
@@ -433,4 +476,167 @@ func TestAgentTurnWorkedMsForCumulativeOrchestratorRelay(t *testing.T) {
 	if got, live := agentUserMetaWorkedMsFor(svNoTs, svNoTs.items[0], base); got != 285_000 || live {
 		t.Fatalf("relay sum without timestamps = (%d, %t), want (285000, false)", got, live)
 	}
+}
+
+func TestAgentHydrateSeparatesTurnSentAtFromStepStartedAt(t *testing.T) {
+	now := time.Now()
+	turnStartMs := now.Add(-5 * time.Minute).UnixMilli()
+	thoughtStartMs := now.Add(-8 * time.Second).UnixMilli()
+	cmdStartMs := now.Add(-12 * time.Second).UnixMilli()
+
+	ht := agentsvc.HydrateTurn{
+		TurnID:      "turn-live",
+		Status:      "inProgress",
+		StartedAtMs: turnStartMs,
+		Items: []agentsvc.TurnItem{
+			{ID: "u-1", Kind: "user", Text: "Run build", Status: "completed", StartedAtMs: turnStartMs},
+			{ID: "th-1", Kind: "thought", ThoughtText: "Thinking now", Status: "running", StartedAtMs: thoughtStartMs},
+			{ID: "cmd-1", Kind: "command", Command: "go test .", Status: "running", StartedAtMs: cmdStartMs},
+		},
+	}
+
+	uItem := agentRenderItemFromHydrate(ht, ht.Items[0], ht.Items[0].Text)
+	thItem := agentRenderItemFromHydrate(ht, ht.Items[1], ht.Items[1].Text)
+	cmdItem := agentRenderItemFromHydrate(ht, ht.Items[2], ht.Items[2].Text)
+
+	if uItem.SentAtMs != turnStartMs {
+		t.Fatalf("user item SentAtMs = %d, want %d", uItem.SentAtMs, turnStartMs)
+	}
+	if thItem.SentAtMs != 0 || thItem.StartedAtMs != thoughtStartMs {
+		t.Fatalf("thought item timestamps = (SentAtMs=%d, StartedAtMs=%d), want (0, %d)", thItem.SentAtMs, thItem.StartedAtMs, thoughtStartMs)
+	}
+	if cmdItem.SentAtMs != 0 || cmdItem.StartedAtMs != cmdStartMs {
+		t.Fatalf("command item timestamps = (SentAtMs=%d, StartedAtMs=%d), want (0, %d)", cmdItem.SentAtMs, cmdItem.StartedAtMs, cmdStartMs)
+	}
+
+	// Verify live step clocks read StartedAtMs (~8s and ~12s), never the 5m turn start time,
+	// even if a legacy SentAtMs is also populated on the item.
+	thItem.SentAtMs = turnStartMs
+	cmdItem.SentAtMs = turnStartMs
+
+	var gotThinkMs, gotGroupMs int64
+	tt := ui.NewTester(func(c *ui.Context) {
+		thinkGs := &agentTimelineGroupState{}
+		gotThinkMs = agentLiveThinkingRawElapsedMs(c, thinkGs, thItem.ID, []*agentRenderItem{thItem})
+		groupGs := &agentTimelineGroupState{}
+		gotGroupMs = agentLiveGroupElapsedMs(c, groupGs, "grp-1", []*agentRenderItem{cmdItem})
+	}, 400, 200)
+	tt.Frame()
+
+	if gotThinkMs < 7_000 || gotThinkMs > 9_000 {
+		t.Fatalf("agentLiveThinkingRawElapsedMs = %dms, want ~8000ms (must not jump to 5m turn start)", gotThinkMs)
+	}
+	if gotGroupMs < 11_000 || gotGroupMs > 13_000 {
+		t.Fatalf("agentLiveGroupElapsedMs = %dms, want ~12000ms (must not jump to 5m turn start)", gotGroupMs)
+	}
+}
+
+func TestAgentOutOfTurnEndMsAndMultiTurnWallClockWithoutUserItem(t *testing.T) {
+	base := time.Date(2026, 11, 22, 13, 0, 0, 0, time.Local)
+	u1 := &agentRenderItem{ID: "u1", TurnID: "t1", Kind: "user", Text: "Run verification", SentAtMs: base.UnixMilli(), Completed: true}
+	a1 := &agentRenderItem{ID: "a1", TurnID: "t1", Kind: "assistant", Text: "Started background tests.", Completed: true, CompletedAtMs: base.Add(60 * time.Second).UnixMilli()}
+	// Out-of-turn wakeup t2 has NO user item and NO sv.turnCompletedAtMs entry;
+	// only item CompletedAtMs (or turnStartedAtMs + turnDurationMs) is available.
+	a2 := &agentRenderItem{ID: "a2", TurnID: "t2", Kind: "assistant", Text: "All tests passed.", Completed: true, StartedAtMs: base.Add(240 * time.Second).UnixMilli(), CompletedAtMs: base.Add(300 * time.Second).UnixMilli()}
+
+	sv := &agentSessionView{
+		status:            "idle",
+		turnStartedAtMs:   map[string]int64{"t1": base.UnixMilli(), "t2": base.Add(240 * time.Second).UnixMilli()},
+		turnDurationMs:    map[string]int64{"t1": 60_000, "t2": 60_000},
+		turnCompletedAtMs: map[string]int64{"t1": base.Add(60 * time.Second).UnixMilli()},
+		items:             []*agentRenderItem{u1, a1, a2},
+	}
+
+	if endMs := agentTurnEndMsFor(sv, &agentRenderItem{TurnID: "t2"}); endMs != base.Add(300*time.Second).UnixMilli() {
+		t.Fatalf("agentTurnEndMsFor(t2) = %d, want %d", endMs, base.Add(300*time.Second).UnixMilli())
+	}
+	// Multi-turn wall-clock duration must include the 180s background wait between t1 and t2 (300s total, not 120s sum).
+	if got, live := agentUserMetaWorkedMsFor(sv, u1, base.Add(310*time.Second)); got != 300_000 || live {
+		t.Fatalf("multi-turn out-of-turn wall-clock = (%d, %t), want (300000, false)", got, live)
+	}
+}
+
+func TestAgentOpenRollbackConfirmAndFooterDuringBackgroundWork(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.setTestAgentService(h.svc)
+
+	proj, _, err := h.svc.AddProject("bg-footer-repo", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "BG Footer Session", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	startMs := now.Add(-4 * time.Minute).UnixMilli()
+	endMs := now.Add(-1 * time.Minute).UnixMilli()
+	for i := range snap.Sessions {
+		if snap.Sessions[i].ID == sess.ID {
+			snap.Sessions[i].Status = "idle"
+			snap.Sessions[i].BackgroundTaskCount = 1
+			snap.Sessions[i].TurnStartedAt = &startMs
+		}
+	}
+	a.applyAgentIndex(snap)
+	tt := newTester(t, a)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	a.bindActivePaneToSession(sess.ID)
+	_, chatBlk := a.ensureChatTargetInActiveWindow()
+	if chatBlk == nil {
+		t.Fatal("missing active chat block")
+	}
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+	sv.status = "idle"
+	sv.turnStartedAtMs["t1"] = startMs
+	sv.turnDurationMs["t1"] = 180_000
+	sv.turnCompletedAtMs["t1"] = endMs
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Text: "Run full suite", Status: "completed", Completed: true, SentAtMs: startMs},
+		{ID: "cmd1", TurnID: "t1", Kind: "command", Command: "go test ./...", Status: "running", Completed: false, Background: true, StartedAtMs: startMs + 5000},
+		{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Text: "Running tests in background.", Status: "completed", Completed: true, CompletedAtMs: endMs},
+	}
+	sv.contentSeq++
+
+	// 1. Rollback confirmation must stay blocked while BackgroundTaskCount > 0.
+	a.agentOpenRollbackConfirm(chatBlk.ID, sv, sv.items[0])
+	if a.agent.rollbackConfirm.open {
+		t.Fatal("expected agentOpenRollbackConfirm to refuse opening while session has active background work")
+	}
+
+	// 2. While BackgroundTaskCount > 0, the latest turn must not prematurely render "Ended …".
+	tt.Frame()
+
+	endedLabel := a.msg().AgentTurnEndedAt(formatAgentSentTime(endMs, tt.Now()))
+	if tt.HasText(endedLabel) {
+		t.Fatalf("expected %q to be suppressed while BackgroundTaskCount > 0; texts=%v", endedLabel, tt.Texts())
+	}
+
+	// 3. Once background work settles, "Ended …" renders cleanly and rollback confirmation can open.
+	for i := range a.agent.index.Sessions {
+		if a.agent.index.Sessions[i].ID == sess.ID {
+			a.agent.index.Sessions[i].BackgroundTaskCount = 0
+			a.agent.index.Sessions[i].BackgroundWakeupPending = false
+			a.agent.index.Sessions[i].TurnStartedAt = nil
+		}
+	}
+	sv.items[1].Completed = true
+	sv.items[1].Status = "completed"
+	sv.items[1].Background = false
+	sv.contentSeq++
+	tt.Frame()
+
+	if !tt.HasText(endedLabel) {
+		t.Fatalf("expected %q once background work settled; texts=%v", endedLabel, tt.Texts())
+	}
+	a.agentOpenRollbackConfirm(chatBlk.ID, sv, sv.items[0])
+	if !a.agent.rollbackConfirm.open {
+		t.Fatal("expected agentOpenRollbackConfirm to open once background work settled")
+	}
+	a.agent.rollbackConfirm.open = false
 }

@@ -284,6 +284,16 @@ func (a *app) configureMarkdownCodeBlock(opts *markdown.Options, sourceBlockID s
 }
 
 func resolveMarkdownCodeBlockTheme(c *ui.Context, custom *markdown.Theme) (fontSize float32, text, muted, bg, border ui.Color, radius, pad float32) {
+	if custom != nil &&
+		custom.FontSize != 0 &&
+		custom.Text != (ui.Color{}) &&
+		custom.Muted != (ui.Color{}) &&
+		custom.CodeBlockBackground != (ui.Color{}) &&
+		custom.CodeBlockBorder != (ui.Color{}) &&
+		custom.CodeBlockRadius != 0 &&
+		custom.CodeBlockPadding != 0 {
+		return custom.FontSize, custom.Text, custom.Muted, custom.CodeBlockBackground, custom.CodeBlockBorder, custom.CodeBlockRadius, custom.CodeBlockPadding
+	}
 	def := markdown.DefaultTheme(c.Theme())
 	fontSize = def.FontSize
 	text = def.Text

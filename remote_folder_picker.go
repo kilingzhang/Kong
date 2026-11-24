@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"path"
 	"strings"
 	"time"
 
@@ -152,7 +151,7 @@ func (a *app) createRemotePickerSubfolder() {
 	if base == "" {
 		base = "~"
 	}
-	fullPath := path.Join(base, name)
+	fullPath := joinRemotePath(base, name)
 	st.creatingDir = true
 	st.errText = ""
 	gen := st.gen
@@ -390,12 +389,25 @@ func (a *app) remoteFolderPickerOverlay(c *ui.Context, p uiPalette) {
 					})
 					return
 				}
-				ui.Scroll(c.Key("remote-picker-scroll")).Fill().TrackScroll(&st.scroll).Children(func() {
+				sc := ui.Scroll(c.Key("remote-picker-scroll")).Fill().TrackScroll(&st.scroll)
+				scViewH := sc.LayoutBounds().H
+				rowH := workspaceControlSize(c, 28)
+				sc.Children(func() {
 					ui.Column(c).FillWidth().Padding(4).Gap(2).Children(func() {
-						for _, entry := range visible {
+						first, last, topH, botH, virtual := virtualRowRange(st.scroll.Y, scViewH, 4, rowH, 2, len(visible), max(220, scViewH*0.6))
+						if virtual && first == last {
+							if topH > 0 {
+								ui.Box(c.Key("remote-dir-vpad-all")).FillWidth().Height(topH).Shrink(0)
+							}
+							return
+						}
+						if topH > 0 {
+							ui.Box(c.Key("remote-dir-vpad-top")).FillWidth().Height(topH).Shrink(0)
+						}
+						for _, entry := range visible[first:last] {
 							ent := entry
 							isSel := st.selectedPath == ent.Path
-							row := ui.Row(c.Key("remote-dir-"+ent.Path)).FillWidth().Height(workspaceControlSize(c, 28)).Padding(0, 8).Gap(8).
+							row := ui.Row(c.Key("remote-dir-"+ent.Path)).FillWidth().Height(rowH).Padding(0, 8).Gap(8).
 								Radius(6).AlignItems(ui.Center)
 							if isSel {
 								row.Background(selectedColor)
@@ -431,6 +443,9 @@ func (a *app) remoteFolderPickerOverlay(c *ui.Context, p uiPalette) {
 									a.loadRemoteFolderPickerDir(ent.Path)
 								})
 							})
+						}
+						if botH > 0 {
+							ui.Box(c.Key("remote-dir-vpad-bot")).FillWidth().Height(botH).Shrink(0)
 						}
 					})
 				})

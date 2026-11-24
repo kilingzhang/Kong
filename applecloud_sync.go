@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"kong/internal/applecloud"
+	"kong/internal/irohp2p"
 	"kong/internal/kongd"
 )
 
@@ -43,6 +44,20 @@ type cloudMeshDeviceNamer interface {
 	DeviceName(ctx context.Context) (string, error)
 }
 
+type cloudPersonalRelaysStore interface {
+	PutPersonalRelaysJSON(ctx context.Context, payloadJSON string) error
+	FetchPersonalRelaysJSON(ctx context.Context) (string, error)
+}
+
+const cloudPersonalRelaysSchemaVersion = 1
+
+type cloudPersonalRelaysPayload struct {
+	SchemaVersion        int                     `json:"schema_version"`
+	UpdatedAtUnix        int64                   `json:"updated_at_unix"`
+	DisableDefaultRelays bool                    `json:"disable_default_relays,omitempty"`
+	Relays               []kongd.CustomIrohRelay `json:"relays"`
+}
+
 type cloudRegistryHost struct {
 	SchemaVersion          int      `json:"schema_version"`
 	HostID                 string   `json:"host_id"`
@@ -58,6 +73,8 @@ type cloudRegistryHost struct {
 	LeaseExpiresAtUnix     int64    `json:"lease_expires_at_unix,omitempty"`
 	SupportsRelay          bool     `json:"supports_relay,omitempty"`
 	IrohRelayURL           string   `json:"iroh_relay_url,omitempty"`
+	IrohDirectAddrs        []string `json:"iroh_direct_addrs,omitempty"`
+	CapabilitiesJSON       string   `json:"capabilities_json,omitempty"`
 	Token                  string   `json:"-"`
 	RelayURL               string   `json:"-"`
 }
@@ -76,6 +93,7 @@ type appleCloudState struct {
 	backendInitOnce     sync.Once
 	backend             cloudMeshBackend
 	started             bool
+	autoEnroll          bool
 	watchCancel         context.CancelFunc
 	activeOff           func()
 	lastActiveWake      time.Time
@@ -90,9 +108,37 @@ type appleCloudState struct {
 	cacheLoaded         bool
 	syncing             bool
 	syncQueued          bool
+	consecutiveErrs     int
+	errorBackoff        func(int) time.Duration
 	lastSyncAt          time.Time
 	lastErr             string
 	registry            []cloudRegistryHost
+	credRequestSentAt   map[string]time.Time
+}
+
+const (
+	cloudSyncTimeout                  = 30 * time.Second
+	cloudLocalStoreTimeout            = 5 * time.Second
+	cloudCredentialRequestMinInterval = 15 * time.Minute
+	cloudSyncErrorRequeueDelay        = 2 * time.Second
+)
+
+func cloudSyncErrorBackoff(consecutive int) time.Duration {
+	schedule := [...]time.Duration{
+		2 * time.Second,
+		5 * time.Second,
+		10 * time.Second,
+		20 * time.Second,
+		30 * time.Second,
+	}
+	if consecutive <= 1 {
+		return schedule[0]
+	}
+	idx := consecutive - 1
+	if idx >= len(schedule) {
+		return schedule[len(schedule)-1]
+	}
+	return schedule[idx]
 }
 
 const maxPendingCloudCredentialRetries = 26
@@ -159,6 +205,7 @@ func (a *app) ensureAppleCloudBackend() cloudMeshBackend {
 func (a *app) startAppleCloudRuntime() {
 	a.cloudMesh.mu.Lock()
 	a.cloudMesh.started = true
+	a.cloudMesh.autoEnroll = true
 	prevActiveOff := a.cloudMesh.activeOff
 	a.cloudMesh.activeOff = nil
 	a.cloudMesh.lastActiveWake = time.Now()
@@ -186,7 +233,7 @@ func (a *app) startAppleCloudRuntime() {
 		a.cloudMesh.mu.Unlock()
 		a.triggerCloudMeshSync()
 		if !platformDesktop {
-			a.notifyNetworkPathChanged()
+			a.onMobileConnectionWake("did_become_active")
 		}
 	})
 	a.cloudMesh.mu.Lock()
@@ -345,12 +392,24 @@ func (a *app) triggerCloudMeshSyncInternal(resetPendingRetry bool) {
 
 	go func() {
 		for {
-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), cloudSyncTimeout)
 			a.syncAppleCloudOnce(ctx)
 			cancel()
 
 			a.cloudMesh.mu.Lock()
 			again := a.cloudMesh.syncQueued && !a.allowQuit
+			hadErr := a.cloudMesh.lastErr != ""
+			var backoff time.Duration
+			if hadErr {
+				a.cloudMesh.consecutiveErrs++
+				backoffFn := a.cloudMesh.errorBackoff
+				if backoffFn == nil {
+					backoffFn = cloudSyncErrorBackoff
+				}
+				backoff = backoffFn(a.cloudMesh.consecutiveErrs)
+			} else {
+				a.cloudMesh.consecutiveErrs = 0
+			}
 			a.cloudMesh.syncQueued = false
 			if !again {
 				a.cloudMesh.syncing = false
@@ -358,9 +417,12 @@ func (a *app) triggerCloudMeshSyncInternal(resetPendingRetry bool) {
 				break
 			}
 			a.cloudMesh.mu.Unlock()
+			if hadErr && backoff > 0 {
+				time.Sleep(backoff)
+			}
 		}
 		a.reconcilePendingCloudCredentialRetry()
-		a.runHubUIUpdate(func() {
+		a.postHubUIUpdate(func() {
 			a.invalidateAllWindows()
 		})
 	}()
@@ -374,7 +436,7 @@ func (a *app) refreshHubPairedClients(ctx context.Context, cli *kongd.Client) {
 	if err != nil {
 		return
 	}
-	a.runHubUIUpdate(func() {
+	a.postHubUIUpdate(func() {
 		a.hub.mu.Lock()
 		a.hub.pairedClients = list
 		a.hub.mu.Unlock()
@@ -415,17 +477,30 @@ func (a *app) resolveCloudDeviceName(ctx context.Context, svc cloudMeshBackend) 
 	return a.remoteClientLabel()
 }
 
+func (a *app) formatCloudMeshError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return a.msg().ServerICloudTemporarilyUnavailable()
+	}
+	return err.Error()
+}
+
 func (a *app) syncAppleCloudOnce(ctx context.Context) {
+	a.syncAppleCloudOnceWithStore(ctx, a.remoteHostStore())
+}
+
+func (a *app) syncAppleCloudOnceWithStore(ctx context.Context, store remoteHostStore) {
 	svc := a.ensureAppleCloudBackend()
 	if svc == nil {
 		return
 	}
 	_ = a.resolveCloudDeviceName(ctx, svc)
-	store := a.remoteHostStore()
 	acct, err := svc.Status(ctx)
 	a.cloudMesh.mu.Lock()
 	if err != nil {
-		a.cloudMesh.lastErr = err.Error()
+		a.cloudMesh.lastErr = a.formatCloudMeshError(err)
 		if a.cloudMesh.status.State == "" {
 			a.cloudMesh.status = applecloud.AccountStatus{State: "unsupported", ContainerID: "iCloud.app.kong"}
 		}
@@ -452,11 +527,11 @@ func (a *app) syncAppleCloudOnce(ctx context.Context) {
 	}
 	if latest, changed, clearErr := a.clearStaleCloudAccountCredentials(ctx, store, scope); clearErr != nil {
 		a.cloudMesh.mu.Lock()
-		a.cloudMesh.lastErr = clearErr.Error()
+		a.cloudMesh.lastErr = a.formatCloudMeshError(clearErr)
 		a.cloudMesh.mu.Unlock()
 		return
 	} else if changed {
-		a.runHubUIUpdate(func() {
+		a.postHubUIUpdate(func() {
 			a.applyHostsListOutput(latest)
 		})
 	}
@@ -469,6 +544,8 @@ func (a *app) syncAppleCloudOnce(ctx context.Context) {
 	}
 
 	var opErr error
+	var latestHosts kongd.HostsListOutput
+	hasLatestHosts := false
 	meshIdentity := a.ensureCloudMeshIdentity()
 	if meshIdentity == "" {
 		a.cloudMesh.mu.Lock()
@@ -487,61 +564,93 @@ func (a *app) syncAppleCloudOnce(ctx context.Context) {
 	} else {
 		a.replaceCloudRegistry(publicPeers)
 		if store != nil {
-			latest, changed, syncErr := a.applyCloudRegistryToImportedHosts(ctx, store)
-			if opErr == nil {
+			localCtx, localCancel := cloudLocalStoreContext(ctx)
+			latest, changed, syncErr := a.applyCloudRegistryToImportedHosts(localCtx, store)
+			localCancel()
+			if syncErr == nil {
+				latestHosts = latest
+				hasLatestHosts = true
+			} else if opErr == nil {
 				opErr = syncErr
 			}
 			if changed {
-				a.runHubUIUpdate(func() {
+				a.postHubUIUpdate(func() {
 					a.applyHostsListOutput(latest)
 				})
 			}
 		}
 	}
 
-	if store != nil && opErr == nil {
-		requestedIDs := a.cloudCredentialRequestIDs(ctx, store)
+	if store != nil && opErr == nil && ctx.Err() == nil {
+		localCtx, localCancel := cloudLocalStoreContext(ctx)
+		requestedIDs := a.cloudCredentialRequestIDsFromHosts(localCtx, store, latestHosts, hasLatestHosts)
+		localCancel()
 		if len(requestedIDs) > 0 {
-			deviceLabel := a.resolveCloudDeviceName(ctx, svc)
-			for _, target := range requestedIDs {
-				if err := svc.RequestPeerCredential(
-					ctx,
-					meshIdentity,
-					target.HostID,
-					target.TLSFingerprint,
-					deviceLabel,
-				); err != nil {
-					if opErr == nil {
-						opErr = err
-					}
+			toRequest := a.filterCloudCredentialRequestsNeeded(requestedIDs, latestHosts.Hosts)
+			if len(toRequest) > 0 && ctx.Err() == nil {
+				deviceLabel := a.resolveCloudDeviceName(ctx, svc)
+				var reqMu sync.Mutex
+				var wg sync.WaitGroup
+				for _, target := range toRequest {
+					wg.Add(1)
+					go func(t cloudCredentialTarget) {
+						defer wg.Done()
+						if err := svc.RequestPeerCredential(
+							ctx,
+							meshIdentity,
+							t.HostID,
+							t.TLSFingerprint,
+							deviceLabel,
+						); err != nil {
+							reqMu.Lock()
+							if opErr == nil {
+								opErr = err
+							}
+							reqMu.Unlock()
+							return
+						}
+						a.markCloudCredentialRequested(t.HostID, t.TLSFingerprint)
+					}(target)
 				}
+				wg.Wait()
 			}
-			ids := make([]string, 0, len(requestedIDs))
-			for _, target := range requestedIDs {
-				ids = append(ids, target.HostID)
-			}
-			if peers, fErr := svc.FetchPeerHosts(ctx, meshIdentity, ids); fErr != nil {
-				if opErr == nil {
-					opErr = fErr
+			if ctx.Err() == nil {
+				ids := make([]string, 0, len(requestedIDs))
+				for _, target := range requestedIDs {
+					ids = append(ids, target.HostID)
 				}
-			} else {
-				a.replaceCloudRegistry(peers)
-				if latest, changed, syncErr := a.applyCloudRegistryToImportedHosts(ctx, store); syncErr != nil {
+				if peers, fErr := svc.FetchPeerHosts(ctx, meshIdentity, ids); fErr != nil {
 					if opErr == nil {
-						opErr = syncErr
+						opErr = fErr
 					}
-				} else if changed {
-					a.runHubUIUpdate(func() {
-						a.applyHostsListOutput(latest)
-					})
+				} else {
+					a.replaceCloudRegistry(peers)
+					localCtx, localCancel := cloudLocalStoreContext(ctx)
+					latest, changed, syncErr := a.applyCloudRegistryToImportedHosts(localCtx, store)
+					localCancel()
+					if syncErr != nil {
+						if opErr == nil {
+							opErr = syncErr
+						}
+					} else {
+						latestHosts = latest
+						hasLatestHosts = true
+						if changed {
+							a.postHubUIUpdate(func() {
+								a.applyHostsListOutput(latest)
+							})
+						}
+					}
 				}
 			}
 			// For any imported iCloud host still waiting for a bearer token, ask the
 			// peer directly over LAN / Tailscale / Iroh P2P to verify our CloudKit
 			// credential request and return the HPKE-encrypted grant immediately.
-			for _, target := range requestedIDs {
-				if a.hostNeedsICloudCredential(ctx, store, target.HostID) {
-					a.startDirectICloudCredentialExchangeAsync(store, svc, meshIdentity, target.HostID)
+			if hasLatestHosts {
+				for _, target := range requestedIDs {
+					if hostRecordNeedsICloudCredential(latestHosts.Hosts, target.HostID) {
+						a.startDirectICloudCredentialExchangeAsync(store, svc, meshIdentity, target.HostID)
+					}
 				}
 			}
 		}
@@ -550,11 +659,12 @@ func (a *app) syncAppleCloudOnce(ctx context.Context) {
 	a.cloudMesh.mu.Lock()
 	a.cloudMesh.lastSyncAt = time.Now()
 	if opErr != nil {
-		a.cloudMesh.lastErr = opErr.Error()
+		a.cloudMesh.lastErr = a.formatCloudMeshError(opErr)
 	} else {
 		a.cloudMesh.lastErr = ""
 	}
 	a.cloudMesh.mu.Unlock()
+	a.syncPersonalIrohRelaysWithCloud(ctx, svc)
 	a.syncDiscoveredHostsWithCloudRegistry()
 	a.reconcilePendingCloudCredentialRetry()
 }
@@ -564,16 +674,36 @@ type cloudCredentialTarget struct {
 	TLSFingerprint string
 }
 
+func cloudLocalStoreContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if parent != nil && errors.Is(parent.Err(), context.Canceled) {
+		return parent, func() {}
+	}
+	return context.WithTimeout(context.Background(), cloudLocalStoreTimeout)
+}
+
 func (a *app) cloudCredentialRequestIDs(
 	ctx context.Context,
 	store remoteHostStore,
 ) []cloudCredentialTarget {
-	if store == nil {
+	return a.cloudCredentialRequestIDsFromHosts(ctx, store, kongd.HostsListOutput{}, false)
+}
+
+func (a *app) cloudCredentialRequestIDsFromHosts(
+	ctx context.Context,
+	store remoteHostStore,
+	cached kongd.HostsListOutput,
+	hasCached bool,
+) []cloudCredentialTarget {
+	if store == nil && !hasCached {
 		return nil
 	}
-	listed, err := store.ListHosts(ctx)
-	if err != nil {
-		return nil
+	listed := cached
+	if !hasCached {
+		var err error
+		listed, err = store.ListHosts(ctx)
+		if err != nil {
+			return nil
+		}
 	}
 	current := make(map[string]cloudRegistryHost)
 	for _, host := range activeCloudRegistryHosts(a.cloudRegistrySnapshot(), time.Now()) {
@@ -600,6 +730,68 @@ func (a *app) cloudCredentialRequestIDs(
 	return out
 }
 
+func cloudCredentialRequestKey(hostID, fingerprint string) string {
+	return strings.TrimSpace(hostID) + "|" + strings.TrimSpace(fingerprint)
+}
+
+func (a *app) filterCloudCredentialRequestsNeeded(
+	targets []cloudCredentialTarget,
+	hosts []kongd.HostRecord,
+) []cloudCredentialTarget {
+	if len(targets) == 0 {
+		return nil
+	}
+	byID := make(map[string]kongd.HostRecord, len(hosts))
+	for _, rec := range hosts {
+		if hid := strings.TrimSpace(rec.HostID); hid != "" {
+			byID[hid] = rec
+		}
+	}
+	now := time.Now()
+	a.cloudMesh.mu.Lock()
+	defer a.cloudMesh.mu.Unlock()
+	var needed []cloudCredentialTarget
+	for _, target := range targets {
+		rec, hasRec := byID[strings.TrimSpace(target.HostID)]
+		// Always submit a credential request if the host still has no token, or if
+		// its TLS fingerprint changed, or if we haven't refreshed the request recently.
+		needsCred := !hasRec || waitingForICloudCredential(rec) ||
+			strings.TrimSpace(rec.TLSFingerprint) != strings.TrimSpace(target.TLSFingerprint)
+		if !needsCred && a.cloudMesh.credRequestSentAt != nil {
+			if last, ok := a.cloudMesh.credRequestSentAt[cloudCredentialRequestKey(target.HostID, target.TLSFingerprint)]; ok &&
+				now.Sub(last) < cloudCredentialRequestMinInterval {
+				continue
+			}
+		}
+		needed = append(needed, target)
+	}
+	return needed
+}
+
+func (a *app) markCloudCredentialRequested(hostID, fingerprint string) {
+	key := cloudCredentialRequestKey(hostID, fingerprint)
+	a.cloudMesh.mu.Lock()
+	if a.cloudMesh.credRequestSentAt == nil {
+		a.cloudMesh.credRequestSentAt = make(map[string]time.Time)
+	}
+	a.cloudMesh.credRequestSentAt[key] = time.Now()
+	a.cloudMesh.mu.Unlock()
+}
+
+func hostRecordNeedsICloudCredential(hosts []kongd.HostRecord, targetHostID string) bool {
+	targetHostID = strings.TrimSpace(targetHostID)
+	if targetHostID == "" {
+		return false
+	}
+	for _, rec := range hosts {
+		if strings.TrimSpace(rec.HostID) == targetHostID &&
+			!rec.Disabled && waitingForICloudCredential(rec) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) requestCloudCredential(targetHostID, fingerprint string) {
 	svc := a.ensureAppleCloudBackend()
 	meshIdentity := a.ensureCloudMeshIdentity()
@@ -622,7 +814,7 @@ func (a *app) requestCloudCredential(targetHostID, fingerprint string) {
 			a.cloudMesh.mu.Lock()
 			a.cloudMesh.lastErr = err.Error()
 			a.cloudMesh.mu.Unlock()
-			a.runHubUIUpdate(func() {
+			a.postHubUIUpdate(func() {
 				a.invalidateAllWindows()
 			})
 			return
@@ -765,6 +957,7 @@ func (a *app) tryDirectICloudCredentialExchange(
 			HostID:                         rec.HostID,
 			TLSFingerprint:                 host.TLSFingerprint,
 			IrohRelayURL:                   host.IrohRelayURL,
+			IrohDirectAddrs:                slices.Clone(host.IrohDirectAddrs),
 			Icon:                           rec.Icon,
 			SSHAgent:                       host.SSHAgent,
 			Disabled:                       rec.Disabled,
@@ -784,7 +977,7 @@ func (a *app) tryDirectICloudCredentialExchange(
 		}
 	}
 	if applied {
-		a.runHubUIUpdate(func() {
+		a.postHubUIUpdate(func() {
 			a.applyHostsListOutput(latest)
 		})
 	}
@@ -889,6 +1082,7 @@ func (a *app) setCloudAccountScope(scope string) {
 	a.cloudMesh.accountScope = scope
 	a.cloudMesh.registry = nil
 	a.cloudMesh.cacheLoaded = false
+	a.cloudMesh.credRequestSentAt = nil
 	a.cloudMesh.mu.Unlock()
 }
 
@@ -905,7 +1099,7 @@ func (a *app) clearCloudAccountAccess(ctx context.Context, store remoteHostStore
 	}
 	latest, changed, err := a.clearImportedCloudCredentials(ctx, store, cloudAccountSignedOut)
 	if err == nil && changed {
-		a.runHubUIUpdate(func() {
+		a.postHubUIUpdate(func() {
 			a.applyHostsListOutput(latest)
 		})
 	}
@@ -1030,6 +1224,8 @@ func (a *app) replaceCloudRegistry(peers []applecloud.CloudPeerHost) {
 			LeaseExpiresAtUnix:     peer.Card.LeaseExpiresAtUnix,
 			SupportsRelay:          peer.Card.SupportsRelay,
 			IrohRelayURL:           strings.TrimSpace(peer.Card.IrohRelayURL),
+			IrohDirectAddrs:        normalizeCloudEndpoints(peer.Card.IrohDirectAddrs),
+			CapabilitiesJSON:       strings.TrimSpace(peer.Card.CapabilitiesJSON),
 			Token:                  strings.TrimSpace(peer.Token),
 			RelayURL:               strings.TrimSpace(peer.RelayURL),
 			CredentialVersion:      strings.TrimSpace(peer.CredentialVersion),
@@ -1045,6 +1241,21 @@ func (a *app) replaceCloudRegistry(peers []applecloud.CloudPeerHost) {
 	a.cloudMesh.registry = hosts
 	a.cloudMesh.cacheLoaded = true
 	a.cloudMesh.mu.Unlock()
+	for _, host := range hosts {
+		if len(host.IrohDirectAddrs) == 0 {
+			continue
+		}
+		for _, ep := range host.Endpoints {
+			if irohID, _, ok := kongd.ParseP2PTarget(ep); ok && irohID != "" {
+				kongd.AddSharedIrohPeerAddr(irohp2p.PeerAddr{
+					EndpointID:  irohID,
+					RelayURL:    host.IrohRelayURL,
+					DirectAddrs: slices.Clone(host.IrohDirectAddrs),
+				})
+				break
+			}
+		}
+	}
 	a.persistCloudRegistry(hosts)
 }
 
@@ -1070,6 +1281,7 @@ func normalizeCloudRegistry(hosts []cloudRegistryHost, localHID string) []cloudR
 		}
 		host.DevicePublicKey = strings.TrimSpace(host.DevicePublicKey)
 		host.IrohRelayURL = strings.TrimSpace(host.IrohRelayURL)
+		host.IrohDirectAddrs = normalizeCloudEndpoints(host.IrohDirectAddrs)
 		host.Endpoints = normalizeCloudEndpoints(host.Endpoints)
 		if host.SupportsRelay {
 			host.Endpoints = normalizeCloudEndpoints(append(host.Endpoints, kongd.FormatRelayEndpoint(host.HostID)))
@@ -1135,13 +1347,59 @@ func (a *app) applyCloudRegistryToImportedHosts(
 	}
 	a.cloudMesh.mu.Lock()
 	accountScope := strings.TrimSpace(a.cloudMesh.accountScope)
+	autoEnroll := a.cloudMesh.autoEnroll
 	a.cloudMesh.mu.Unlock()
 	if accountScope == "" {
 		return listed, false, errors.New("iCloud account scope is unavailable")
 	}
 	latest := listed
 	changed := false
+	presentHostIDs := make(map[string]struct{}, len(listed.Hosts))
 	for _, rec := range listed.Hosts {
+		if hid := strings.TrimSpace(rec.HostID); hid != "" {
+			presentHostIDs[hid] = struct{}{}
+		}
+	}
+	if autoEnroll {
+		localHID := strings.TrimSpace(a.server.status.HostID)
+		for hid, host := range byID {
+			if hid == "" || (localHID != "" && hid == localHID) {
+				continue
+			}
+			if _, exists := presentHostIDs[hid]; exists {
+				continue
+			}
+			if len(host.Endpoints) == 0 || strings.TrimSpace(host.TLSFingerprint) == "" {
+				continue
+			}
+			enrolled := kongd.HostRecord{
+				Label:           host.Label,
+				Endpoints:       slices.Clone(host.Endpoints),
+				HostID:          host.HostID,
+				TLSFingerprint:  host.TLSFingerprint,
+				IrohRelayURL:    host.IrohRelayURL,
+				IrohDirectAddrs: slices.Clone(host.IrohDirectAddrs),
+				SSHAgent:        host.SSHAgent,
+				Source:          "icloud",
+				RegistryManaged: true,
+				RegistryAccount: accountScope,
+			}
+			if strings.TrimSpace(host.Token) != "" {
+				enrolled.Token = host.Token
+				enrolled.RelayURL = host.RelayURL
+				enrolled.RegistryCredentialVersion = host.CredentialVersion
+				enrolled.RegistryCredentialIssuedAtUnix = host.CredentialIssuedAtUnix
+			}
+			if out, putErr := store.PutHost(ctx, enrolled); putErr == nil {
+				presentHostIDs[hid] = struct{}{}
+				latest = kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash}
+				if out.Changed {
+					changed = true
+				}
+			}
+		}
+	}
+	for _, rec := range latest.Hosts {
 		if !rec.RegistryManaged {
 			continue
 		}
@@ -1156,6 +1414,7 @@ func (a *app) applyCloudRegistryToImportedHosts(
 			HostID:              rec.HostID,
 			TLSFingerprint:      host.TLSFingerprint,
 			IrohRelayURL:        host.IrohRelayURL,
+			IrohDirectAddrs:     slices.Clone(host.IrohDirectAddrs),
 			Icon:                rec.Icon,
 			SSHAgent:            host.SSHAgent,
 			Disabled:            rec.Disabled,
@@ -1209,7 +1468,7 @@ func (a *app) refreshCloudRegistryForDiscovery(
 	status, err := svc.Status(ctx)
 	if err != nil {
 		a.cloudMesh.mu.Lock()
-		a.cloudMesh.lastErr = err.Error()
+		a.cloudMesh.lastErr = a.formatCloudMeshError(err)
 		if a.cloudMesh.status.State == "" {
 			a.cloudMesh.status = applecloud.AccountStatus{State: "unsupported", ContainerID: "iCloud.app.kong"}
 		}
@@ -1235,12 +1494,17 @@ func (a *app) refreshCloudRegistryForDiscovery(
 		a.cloudMesh.mu.Unlock()
 		return kongd.HostsListOutput{}, false, errors.New("iCloud account scope is unavailable")
 	}
-	if latest, changed, clearErr := a.clearStaleCloudAccountCredentials(ctx, store, scope); clearErr != nil {
-		return latest, changed, clearErr
-	} else if changed {
-		a.runHubUIUpdate(func() {
-			a.applyHostsListOutput(latest)
-		})
+	if store != nil {
+		localCtx, localCancel := cloudLocalStoreContext(ctx)
+		latest, changed, clearErr := a.clearStaleCloudAccountCredentials(localCtx, store, scope)
+		localCancel()
+		if clearErr != nil {
+			return latest, changed, clearErr
+		} else if changed {
+			a.postHubUIUpdate(func() {
+				a.applyHostsListOutput(latest)
+			})
+		}
 	}
 	a.setCloudAccountScope(scope)
 	a.cloudMesh.mu.Lock()
@@ -1256,33 +1520,77 @@ func (a *app) refreshCloudRegistryForDiscovery(
 	peers, err := svc.FetchPeerHosts(ctx, meshIdentity, nil)
 	if err != nil {
 		a.cloudMesh.mu.Lock()
-		a.cloudMesh.lastErr = err.Error()
+		a.cloudMesh.lastErr = a.formatCloudMeshError(err)
 		a.cloudMesh.mu.Unlock()
 		return kongd.HostsListOutput{}, false, err
 	}
 	a.replaceCloudRegistry(peers)
-	if store != nil {
-		requestedTargets := a.cloudCredentialRequestIDs(ctx, store)
-		if len(requestedTargets) > 0 {
+	if store == nil {
+		a.cloudMesh.mu.Lock()
+		a.cloudMesh.lastSyncAt = time.Now()
+		a.cloudMesh.lastErr = ""
+		a.cloudMesh.mu.Unlock()
+		return kongd.HostsListOutput{}, false, nil
+	}
+
+	localCtx, localCancel := cloudLocalStoreContext(ctx)
+	latest, changed, syncErr := a.applyCloudRegistryToImportedHosts(localCtx, store)
+	localCancel()
+	if syncErr != nil {
+		a.cloudMesh.mu.Lock()
+		a.cloudMesh.lastErr = a.formatCloudMeshError(syncErr)
+		a.cloudMesh.mu.Unlock()
+		return latest, changed, syncErr
+	}
+
+	localCtx, localCancel = cloudLocalStoreContext(ctx)
+	requestedTargets := a.cloudCredentialRequestIDsFromHosts(localCtx, store, latest, true)
+	localCancel()
+	if len(requestedTargets) > 0 {
+		toRequest := a.filterCloudCredentialRequestsNeeded(requestedTargets, latest.Hosts)
+		if len(toRequest) > 0 && ctx.Err() == nil {
 			deviceLabel := a.resolveCloudDeviceName(ctx, svc)
+			var wg sync.WaitGroup
+			for _, target := range toRequest {
+				wg.Add(1)
+				go func(t cloudCredentialTarget) {
+					defer wg.Done()
+					if reqErr := svc.RequestPeerCredential(
+						ctx,
+						meshIdentity,
+						t.HostID,
+						t.TLSFingerprint,
+						deviceLabel,
+					); reqErr == nil {
+						a.markCloudCredentialRequested(t.HostID, t.TLSFingerprint)
+					}
+				}(target)
+			}
+			wg.Wait()
+		}
+		if ctx.Err() == nil {
 			ids := make([]string, 0, len(requestedTargets))
 			for _, target := range requestedTargets {
-				_ = svc.RequestPeerCredential(ctx, meshIdentity, target.HostID, target.TLSFingerprint, deviceLabel)
 				ids = append(ids, target.HostID)
 			}
 			if withCreds, cErr := svc.FetchPeerHosts(ctx, meshIdentity, ids); cErr == nil {
 				a.replaceCloudRegistry(withCreds)
+				localCtx, localCancel = cloudLocalStoreContext(ctx)
+				latest2, changed2, syncErr2 := a.applyCloudRegistryToImportedHosts(localCtx, store)
+				localCancel()
+				if syncErr2 == nil {
+					latest = latest2
+					changed = changed || changed2
+				}
 			}
 		}
 	}
+
 	a.cloudMesh.mu.Lock()
 	a.cloudMesh.lastSyncAt = time.Now()
 	a.cloudMesh.lastErr = ""
 	a.cloudMesh.mu.Unlock()
-	if store == nil {
-		return kongd.HostsListOutput{}, false, nil
-	}
-	return a.applyCloudRegistryToImportedHosts(ctx, store)
+	return latest, changed, nil
 }
 
 func (a *app) syncDiscoveredHostsWithCloudRegistry() {
@@ -1290,7 +1598,7 @@ func (a *app) syncDiscoveredHostsWithCloudRegistry() {
 		return
 	}
 	cloudHosts := a.cloudRegistryDiscoveredHosts()
-	a.runHubUIUpdate(func() {
+	a.postHubUIUpdate(func() {
 		st := &a.remoteHostsUI
 		local := st.localDiscovered
 		if len(local) == 0 && len(st.discovered) > 0 {
@@ -1342,14 +1650,15 @@ func (a *app) cloudRegistryDiscoveredHosts() []kongd.DiscoveredHost {
 	out := make([]kongd.DiscoveredHost, 0, len(hosts))
 	for _, host := range hosts {
 		out = append(out, kongd.DiscoveredHost{
-			HostID:         host.HostID,
-			Label:          host.Label,
-			Endpoints:      slices.Clone(host.Endpoints),
-			TLSFingerprint: host.TLSFingerprint,
-			IrohRelayURL:   host.IrohRelayURL,
-			Source:         "icloud",
-			Token:          host.Token,
-			RelayURL:       host.RelayURL,
+			HostID:          host.HostID,
+			Label:           host.Label,
+			Endpoints:       slices.Clone(host.Endpoints),
+			TLSFingerprint:  host.TLSFingerprint,
+			IrohRelayURL:    host.IrohRelayURL,
+			IrohDirectAddrs: slices.Clone(host.IrohDirectAddrs),
+			Source:          "icloud",
+			Token:           host.Token,
+			RelayURL:        host.RelayURL,
 		})
 	}
 	return out
@@ -1534,5 +1843,121 @@ func (a *app) saveDeviceRelayURLAsync(relayURL string) {
 			a.deviceRelay.mu.Unlock()
 			a.invalidateAllWindows()
 		})
+	}()
+}
+
+// syncPersonalIrohRelaysWithCloud reconciles the user's personal self-hosted
+// Iroh relay list with their private iCloud store using last-write-wins by
+// UpdatedAtUnix. Never writes to any official/public service.
+func (a *app) syncPersonalIrohRelaysWithCloud(ctx context.Context, svc cloudMeshBackend) {
+	store, ok := svc.(cloudPersonalRelaysStore)
+	if !ok || ctx.Err() != nil {
+		return
+	}
+	raw, err := store.FetchPersonalRelaysJSON(ctx)
+	if err != nil {
+		return
+	}
+	var remote cloudPersonalRelaysPayload
+	hasRemote := false
+	if strings.TrimSpace(raw) != "" {
+		if json.Unmarshal([]byte(raw), &remote) == nil && remote.SchemaVersion >= 1 {
+			if norm, _, nErr := kongd.NormalizeCustomIrohRelays(remote.Relays, ""); nErr == nil {
+				remote.Relays = norm
+				hasRemote = true
+			}
+		}
+	}
+
+	type localSnap struct {
+		relays               []kongd.CustomIrohRelay
+		disableDefaultRelays bool
+		updatedAtUnix        int64
+	}
+	readLocal := func() localSnap {
+		return localSnap{
+			relays:               append([]kongd.CustomIrohRelay(nil), a.prefs.Network.IrohRelays...),
+			disableDefaultRelays: a.prefs.Network.IrohDisableDefaultRelays,
+			updatedAtUnix:        a.prefs.Network.IrohRelaysUpdatedAtUnix,
+		}
+	}
+	var loc localSnap
+	if a.runtimeReady {
+		done := make(chan localSnap, 1)
+		mygo.RunOnMain(func() { done <- readLocal() })
+		select {
+		case loc = <-done:
+		case <-ctx.Done():
+			return
+		}
+	} else {
+		loc = readLocal()
+	}
+
+	if hasRemote && remote.UpdatedAtUnix > loc.updatedAtUnix {
+		apply := func() {
+			// Guard against a concurrent local edit that raced ahead while fetching.
+			if a.prefs.Network.IrohRelaysUpdatedAtUnix >= remote.UpdatedAtUnix {
+				return
+			}
+			changed := !slices.Equal(a.prefs.Network.IrohRelays, remote.Relays) ||
+				a.prefs.Network.IrohDisableDefaultRelays != remote.DisableDefaultRelays
+			a.prefs.Network.IrohRelays = append([]kongd.CustomIrohRelay(nil), remote.Relays...)
+			a.prefs.Network.IrohDisableDefaultRelays = remote.DisableDefaultRelays
+			a.prefs.Network.IrohRelaysUpdatedAtUnix = remote.UpdatedAtUnix
+			a.preferencesChanged()
+			a.applyPersonalIrohRelaysToClient()
+			a.syncPersonalIrohRelaysToServer()
+			if changed {
+				a.invalidateAllWindows()
+			}
+		}
+		if a.runtimeReady {
+			mygo.RunOnMain(apply)
+		} else {
+			apply()
+		}
+		return
+	}
+
+	if loc.updatedAtUnix > 0 && (!hasRemote || loc.updatedAtUnix > remote.UpdatedAtUnix) {
+		payload := cloudPersonalRelaysPayload{
+			SchemaVersion:        cloudPersonalRelaysSchemaVersion,
+			UpdatedAtUnix:        loc.updatedAtUnix,
+			DisableDefaultRelays: loc.disableDefaultRelays,
+			Relays:               loc.relays,
+		}
+		if data, mErr := json.Marshal(payload); mErr == nil {
+			_ = store.PutPersonalRelaysJSON(ctx, string(data))
+		}
+	}
+}
+
+func (a *app) pushPersonalIrohRelaysToCloudAsync() {
+	svc := a.ensureAppleCloudBackend()
+	store, ok := svc.(cloudPersonalRelaysStore)
+	if !ok {
+		return
+	}
+	a.cloudMesh.mu.Lock()
+	state := a.cloudMesh.status.State
+	a.cloudMesh.mu.Unlock()
+	if state != "available" && state != "" {
+		return
+	}
+	payload := cloudPersonalRelaysPayload{
+		SchemaVersion:        cloudPersonalRelaysSchemaVersion,
+		UpdatedAtUnix:        a.prefs.Network.IrohRelaysUpdatedAtUnix,
+		DisableDefaultRelays: a.prefs.Network.IrohDisableDefaultRelays,
+		Relays:               append([]kongd.CustomIrohRelay(nil), a.prefs.Network.IrohRelays...),
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = store.PutPersonalRelaysJSON(ctx, string(data))
 	}()
 }

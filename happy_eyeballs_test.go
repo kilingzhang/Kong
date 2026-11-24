@@ -288,7 +288,7 @@ func TestSmartFailbackChoosesLowestRTT(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if !snap.connected || snap.activeRouteIdx != 0 || snap.activeEndpoint != ep0 {
-		t.Fatalf("expected failback to switch seamlessly to route 0 (%s), got connected=%v idx=%d ep=%q err=%q", ep0, snap.connected, snap.activeRouteIdx, snap.activeEndpoint, snap.lastErr)
+		t.Fatalf("expected failback to switch automatically to route 0 (%s), got connected=%v idx=%d ep=%q err=%q", ep0, snap.connected, snap.activeRouteIdx, snap.activeEndpoint, snap.lastErr)
 	}
 }
 

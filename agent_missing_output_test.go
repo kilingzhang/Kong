@@ -119,11 +119,11 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 		{ID: "cmd-std", TurnID: "turn-std", Kind: "command", Completed: true, Status: "completed", Command: "ls", DurationMs: 5_000},
 		{ID: "ans-std", TurnID: "turn-std", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "标准轮次最终回复"},
 		// Latest turn (DeepSeek / OpenAI-compatible adapter tagging its final reply as commentary):
-		{ID: "u-ds", TurnID: "turn-ds", Kind: "user", Completed: true, Status: "completed", Text: "实现没对齐"},
+		{ID: "u-ds", TurnID: "turn-ds", Kind: "user", Completed: true, Status: "completed", Text: "实现和设计不一致"},
 		{ID: "th-ds", TurnID: "turn-ds", Kind: "thought", Completed: true, Status: "completed", ThoughtSummary: "对比截图差异"},
 		{ID: "cmd-ds", TurnID: "turn-ds", Kind: "command", Completed: true, Status: "completed", Command: "git diff", DurationMs: 120_000},
 		{ID: "fc-ds", TurnID: "turn-ds", Kind: "file_change", Completed: true, Status: "completed", DurationMs: 71_000, Changes: []agentsvc.FileChangeMeta{{Path: "list.go", Kind: "update"}}},
-		{ID: "cm-ds", TurnID: "turn-ds", Kind: "commentary", Phase: "commentary", Completed: true, Status: "completed", Text: "已对齐列表间距与溢出截断逻辑。"},
+		{ID: "cm-ds", TurnID: "turn-ds", Kind: "commentary", Phase: "commentary", Completed: true, Status: "completed", Text: "已按设计统一列表间距与溢出截断逻辑。"},
 	}
 	for _, it := range sv.items {
 		sv.itemByID[it.ID] = it
@@ -149,9 +149,9 @@ func TestAgentSettledTurnPromotesTrailingCommentaryWhenFinalAnswerPhaseOmitted(t
 	}
 	for _, want := range []string{
 		"标准轮次最终回复",
-		"实现没对齐",
+		"实现和设计不一致",
 		"工作了 3m 11s",
-		"已对齐列表间距与溢出截断逻辑。",
+		"已按设计统一列表间距与溢出截断逻辑。",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing expected zh-Hans settled turn text %q; texts=%v", want, tt.Texts())

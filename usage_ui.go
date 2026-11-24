@@ -75,12 +75,12 @@ func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics)
 					Bounds:    &ui.Rect{W: availW},
 					Rigid:     true,
 					Snap:      ui.Nearest(ui.Point{}, ui.Point{X: availW}),
-					Animation: a.gestureDragAnim(c),
+					Animation: a.gestureNavAnim(c),
 				}
 				panel.Draggable(&a.usageDismissOffset, dragOpts)
 				dragX := panel.DragOffset().X
 				if !panel.Dragging() && a.usageDismissOffset.X >= availW*0.5 &&
-					(!panel.Transitioning() || dragX >= availW*0.78) {
+					(!panel.Transitioning() || dragX >= availW*0.92) {
 					a.usageDismissOffset = ui.Point{}
 					a.touchHapticLight(c)
 					a.closeUsage()
@@ -89,6 +89,7 @@ func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics)
 				if dragX > 0.5 {
 					fade := max(float32(0), 1-dragX/max(1, availW))
 					backdrop.Background(ui.RGBA(0, 0, 0, scrimAlpha*fade))
+					panel.Shadow(-8, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24))
 				}
 			}
 		} else {
@@ -215,58 +216,185 @@ func (a *app) renderUsageTopbar(
 					hostLabel = tx.UsageHostsCount(len(selectedHosts))
 				}
 			}
-			hostBtn := ui.ButtonBase(c.Key("usage-host-filter")).Height(a.touchControlSize(c, 26)).Padding(0, 8).Radius(6).
-				Gap(5).AlignItems(ui.Center).Label(hostLabel).Shrink(1)
-			if hostBtn.Hovered() {
-				hostBtn.Background(p.Hover)
-			}
-			hostBtn.Children(func() {
-				ui.Text(c, hostLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Shrink(1)
-				chevronUpDown.standardView(c, p.Muted)
-			})
-			hostBtn.PopoverMenuButton(func(m *ui.Menu) {
-				if m.Item(tx.UsageAllHosts()).Checked(a.usage.selectedHosts == nil).Chosen() {
-					a.usage.selectedHosts = nil
-					a.fetchUsageActive(false)
-				}
-				m.Separator()
-				for _, sid := range allHosts {
-					on := a.usage.selectedHosts == nil || a.usage.selectedHosts[sid]
-					conn, scanning, _ := a.usageHostReady(sid)
-					statusSuffix := tx.UsageHostStatusOffline()
-					if conn {
-						if a.usage.hostIncompatible[sid] {
-							statusSuffix = tx.UsageHostStatusIncompatible()
-						} else if scanning || a.usage.summaryLoading[sid] || a.usage.limitsLoading[sid] {
-							statusSuffix = tx.UsageHostStatusScanning()
-						} else {
-							statusSuffix = tx.UsageHostStatusReady()
-						}
+			hostBtn := ui.ButtonBase(c.Key("usage-host-filter")).Height(a.touchControlSize(c, 26)).
+				AlignItems(ui.Center).Label(hostLabel).Shrink(1)
+			applyTouchPressScale(c, hostBtn, 0.95, a.agentMotionDisabled(c))
+			if phone {
+				hostBtn.Children(func() {
+					chip := ui.Row(c).Height(32).Padding(0, 10).Radius(9).Gap(5).AlignItems(ui.Center).Shrink(1)
+					if hostBtn.Pressed() {
+						chip.Background(p.Pressed).Border(0.75, p.Border)
+					} else {
+						chip.Background(p.SurfaceSubtle).Border(0.75, p.Border)
 					}
-					itemLabel := a.serverLabel(sid) + " · " + statusSuffix
-					if m.Item(itemLabel).Checked(on).Chosen() {
-						if a.usage.selectedHosts == nil {
-							a.usage.selectedHosts = make(map[string]bool, len(allHosts))
-							for _, h := range allHosts {
-								a.usage.selectedHosts[h] = true
+					chip.Children(func() {
+						ui.Text(c, hostLabel).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
+						chevronUpDown.standardView(c, p.Muted)
+					})
+				})
+			} else {
+				hostBtn.Padding(0, 10).Radius(8).Gap(5)
+				if hostBtn.Pressed() {
+					hostBtn.Background(p.Pressed)
+				} else if touchHover(c, hostBtn) {
+					hostBtn.Background(p.Hover)
+				}
+				hostBtn.Children(func() {
+					ui.Text(c, hostLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
+					chevronUpDown.standardView(c, p.Muted)
+				})
+			}
+			if phone {
+				hostSheetOpen := ui.Local(c.Root(), "usage-host-sheet-open", func() bool { return false })
+				hostBtn.OnClick(func() {
+					a.touchHapticSelection(c)
+					*hostSheetOpen = !*hostSheetOpen
+				})
+				phonePopoverOrSheet(c, "usage-host-sheet", hostBtn, hostSheetOpen, tx.UsageAllHosts(), popupColor, p.BorderStrong, nil, func(_ ui.Element, _ bool) {
+					ui.Scroll(c.Key("usage-host-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+						ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
+							allSelected := a.usage.selectedHosts == nil
+							allRow := ui.ButtonBase(c.Key("usage-host-all")).FillWidth().MinHeight(46).Padding(8, 12).Radius(10).
+								Gap(10).AlignItems(ui.Center).Label(tx.UsageAllHosts())
+							if allRow.Pressed() {
+								allRow.Background(p.Pressed)
+							} else if allSelected {
+								allRow.Background(p.AccentContainer.Alpha(0.55)).Border(0.5, p.Accent.Alpha(0.35))
 							}
-						}
-						a.usage.selectedHosts[sid] = !on
+							applyTouchPressScale(c, allRow, 0.985, a.agentMotionDisabled(c))
+							allRow.Children(func() {
+								ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
+									if allSelected {
+										checkIcon.standardView(c, p.Accent)
+									}
+								})
+								ui.Text(c, tx.UsageAllHosts()).FontSize(14).FontWeight(500).TextColor(p.Text).Grow(1)
+							})
+							allRow.OnClick(func() {
+								a.touchHapticSelection(c)
+								a.usage.selectedHosts = nil
+								a.fetchUsageActive(false)
+								*hostSheetOpen = false
+							})
+							ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(p.Border)
+							for _, sid := range allHosts {
+								sid := sid
+								on := a.usage.selectedHosts == nil || a.usage.selectedHosts[sid]
+								conn, scanning, _ := a.usageHostReady(sid)
+								statusSuffix := tx.UsageHostStatusOffline()
+								if conn {
+									if a.usage.hostIncompatible[sid] {
+										statusSuffix = tx.UsageHostStatusIncompatible()
+									} else if scanning || a.usage.summaryLoading[sid] || a.usage.limitsLoading[sid] {
+										statusSuffix = tx.UsageHostStatusScanning()
+									} else {
+										statusSuffix = tx.UsageHostStatusReady()
+									}
+								}
+								itemLabel := a.serverLabel(sid) + " · " + statusSuffix
+								hRow := ui.ButtonBase(c.Key("usage-host-row-"+sid)).FillWidth().MinHeight(46).Padding(8, 12).Radius(10).
+									Gap(10).AlignItems(ui.Center).Label(itemLabel)
+								if hRow.Pressed() {
+									hRow.Background(p.Pressed)
+								} else if on {
+									hRow.Background(p.SurfaceSubtle)
+								}
+								applyTouchPressScale(c, hRow, 0.985, a.agentMotionDisabled(c))
+								hRow.Children(func() {
+									ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
+										if on {
+											checkIcon.standardView(c, p.Accent)
+										}
+									})
+									ui.Text(c, itemLabel).FontSize(13.5).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								})
+								hRow.OnClick(func() {
+									a.touchHapticSelection(c)
+									if a.usage.selectedHosts == nil {
+										a.usage.selectedHosts = make(map[string]bool, len(allHosts))
+										for _, h := range allHosts {
+											a.usage.selectedHosts[h] = true
+										}
+									}
+									a.usage.selectedHosts[sid] = !on
+									a.fetchUsageActive(false)
+								})
+							}
+							ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(p.Border)
+							for _, act := range []struct {
+								key, lbl string
+								fn       func()
+							}{
+								{"usage-host-prices", tx.UsageModelPricesMenu(), func() { a.openUsagePriceOverridesDialog("") }},
+								{"usage-host-hubs", tx.UsageHubsMenu(), func() { a.openUsageLimitSourcesDialog("") }},
+							} {
+								act := act
+								aRow := ui.ButtonBase(c.Key(act.key)).FillWidth().MinHeight(44).Padding(8, 12).Radius(10).
+									AlignItems(ui.Center).Justify(ui.SpaceBetween).Label(act.lbl)
+								if aRow.Pressed() {
+									aRow.Background(p.Pressed)
+								}
+								applyTouchPressScale(c, aRow, 0.985, a.agentMotionDisabled(c))
+								aRow.Children(func() {
+									ui.Text(c, act.lbl).FontSize(13.5).TextColor(p.Text).SingleLine()
+									forwardIcon.standardView(c, p.Muted)
+								})
+								aRow.OnClick(func() {
+									a.touchHapticSelection(c)
+									*hostSheetOpen = false
+									act.fn()
+								})
+							}
+						})
+					})
+				})
+			} else {
+				hostBtn.PopoverMenuButton(func(m *ui.Menu) {
+					if m.Item(tx.UsageAllHosts()).Checked(a.usage.selectedHosts == nil).Chosen() {
+						a.usage.selectedHosts = nil
 						a.fetchUsageActive(false)
 					}
-				}
-				m.Separator()
-				if m.Item(tx.UsageModelPricesMenu()).Chosen() {
-					a.openUsagePriceOverridesDialog("")
-				}
-				if m.Item(tx.UsageHubsMenu()).Chosen() {
-					a.openUsageLimitSourcesDialog("")
-				}
-			}, menuOpts)
+					m.Separator()
+					for _, sid := range allHosts {
+						on := a.usage.selectedHosts == nil || a.usage.selectedHosts[sid]
+						conn, scanning, _ := a.usageHostReady(sid)
+						statusSuffix := tx.UsageHostStatusOffline()
+						if conn {
+							if a.usage.hostIncompatible[sid] {
+								statusSuffix = tx.UsageHostStatusIncompatible()
+							} else if scanning || a.usage.summaryLoading[sid] || a.usage.limitsLoading[sid] {
+								statusSuffix = tx.UsageHostStatusScanning()
+							} else {
+								statusSuffix = tx.UsageHostStatusReady()
+							}
+						}
+						itemLabel := a.serverLabel(sid) + " · " + statusSuffix
+						if m.Item(itemLabel).Checked(on).Chosen() {
+							if a.usage.selectedHosts == nil {
+								a.usage.selectedHosts = make(map[string]bool, len(allHosts))
+								for _, h := range allHosts {
+									a.usage.selectedHosts[h] = true
+								}
+							}
+							a.usage.selectedHosts[sid] = !on
+							a.fetchUsageActive(false)
+						}
+					}
+					m.Separator()
+					if m.Item(tx.UsageModelPricesMenu()).Chosen() {
+						a.openUsagePriceOverridesDialog("")
+					}
+					if m.Item(tx.UsageHubsMenu()).Chosen() {
+						a.openUsageLimitSourcesDialog("")
+					}
+				}, menuOpts)
+			}
 
-			ui.Text(c, "/").FontSize(12.5).TextColor(p.Tertiary).SingleLine()
+			if !phone {
+				ui.Text(c, "/").FontSize(12.5).TextColor(p.Tertiary).SingleLine()
+			}
 
-			// Provider filter dropdown
+			// Provider filter dropdown / mobile bottom sheet
 			hidden := a.usageHiddenProvidersSet()
 			visCount := 0
 			var singleVis usagesvc.ProviderKind
@@ -284,26 +412,107 @@ func (a *app) renderUsageTopbar(
 			} else if visCount < len(usagesvc.AllProviders) {
 				provLabel = tx.UsageProvidersCount(visCount)
 			}
-			provBtn := ui.ButtonBase(c.Key("usage-provider-filter")).Height(a.touchControlSize(c, 26)).Padding(0, 8).Radius(6).
-				Gap(5).AlignItems(ui.Center).Label(provLabel).Shrink(1)
-			if provBtn.Hovered() {
-				provBtn.Background(p.Hover)
-			}
-			provBtn.Children(func() {
-				ui.Text(c, provLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Shrink(1)
-				chevronUpDown.standardView(c, p.Muted)
-			})
-			provBtn.PopoverMenuButton(func(m *ui.Menu) {
-				if m.Item(tx.UsageAllProviders()).Checked(visCount == len(usagesvc.AllProviders)).Chosen() {
-					a.setUsageAllProvidersVisible()
-				}
-				m.Separator()
-				for _, prov := range usagesvc.AllProviders {
-					if m.Item(usageProviderDisplayName(prov)).Checked(!hidden[prov]).Chosen() {
-						a.toggleUsageProviderHidden(prov)
+			provBtn := ui.ButtonBase(c.Key("usage-provider-filter")).Height(a.touchControlSize(c, 26)).
+				AlignItems(ui.Center).Label(provLabel).Shrink(1)
+			applyTouchPressScale(c, provBtn, 0.95, a.agentMotionDisabled(c))
+			if phone {
+				provBtn.Children(func() {
+					chip := ui.Row(c).Height(32).Padding(0, 10).Radius(9).Gap(5).AlignItems(ui.Center).Shrink(1)
+					if provBtn.Pressed() {
+						chip.Background(p.Pressed).Border(0.75, p.Border)
+					} else {
+						chip.Background(p.SurfaceSubtle).Border(0.75, p.Border)
 					}
+					chip.Children(func() {
+						ui.Text(c, provLabel).FontSize(13).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
+						chevronUpDown.standardView(c, p.Muted)
+					})
+				})
+			} else {
+				provBtn.Padding(0, 10).Radius(8).Gap(5)
+				if provBtn.Pressed() {
+					provBtn.Background(p.Pressed)
+				} else if touchHover(c, provBtn) {
+					provBtn.Background(p.Hover)
 				}
-			}, menuOpts)
+				provBtn.Children(func() {
+					ui.Text(c, provLabel).FontSize(12.5).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1)
+					chevronUpDown.standardView(c, p.Muted)
+				})
+			}
+			if phone {
+				provSheetOpen := ui.Local(c.Root(), "usage-prov-sheet-open", func() bool { return false })
+				provBtn.OnClick(func() {
+					a.touchHapticSelection(c)
+					*provSheetOpen = !*provSheetOpen
+				})
+				phonePopoverOrSheet(c, "usage-prov-sheet", provBtn, provSheetOpen, tx.UsageAllProviders(), popupColor, p.BorderStrong, nil, func(_ ui.Element, _ bool) {
+					ui.Scroll(c.Key("usage-prov-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+						ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
+							allVis := visCount == len(usagesvc.AllProviders)
+							allRow := ui.ButtonBase(c.Key("usage-prov-all")).FillWidth().MinHeight(46).Padding(8, 12).Radius(10).
+								Gap(10).AlignItems(ui.Center).Label(tx.UsageAllProviders())
+							if allRow.Pressed() {
+								allRow.Background(p.Pressed)
+							} else if allVis {
+								allRow.Background(p.AccentContainer.Alpha(0.55)).Border(0.5, p.Accent.Alpha(0.35))
+							}
+							applyTouchPressScale(c, allRow, 0.985, a.agentMotionDisabled(c))
+							allRow.Children(func() {
+								ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
+									if allVis {
+										checkIcon.standardView(c, p.Accent)
+									}
+								})
+								ui.Text(c, tx.UsageAllProviders()).FontSize(14).FontWeight(500).TextColor(p.Text).Grow(1)
+							})
+							allRow.OnClick(func() {
+								a.touchHapticSelection(c)
+								a.setUsageAllProvidersVisible()
+								*provSheetOpen = false
+							})
+							ui.Box(c).FillWidth().Height(0.5).Margin(2, 0).Background(p.Border)
+							for _, prov := range usagesvc.AllProviders {
+								prov := prov
+								on := !hidden[prov]
+								lbl := usageProviderDisplayName(prov)
+								pRow := ui.ButtonBase(c.Key("usage-prov-row-"+string(prov))).FillWidth().MinHeight(46).Padding(8, 12).Radius(10).
+									Gap(10).AlignItems(ui.Center).Label(lbl)
+								if pRow.Pressed() {
+									pRow.Background(p.Pressed)
+								} else if on {
+									pRow.Background(p.SurfaceSubtle)
+								}
+								applyTouchPressScale(c, pRow, 0.985, a.agentMotionDisabled(c))
+								pRow.Children(func() {
+									ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
+										if on {
+											checkIcon.standardView(c, p.Accent)
+										}
+									})
+									ui.Text(c, lbl).FontSize(14).TextColor(p.Text).SingleLine().Grow(1)
+								})
+								pRow.OnClick(func() {
+									a.touchHapticSelection(c)
+									a.toggleUsageProviderHidden(prov)
+								})
+							}
+						})
+					})
+				})
+			} else {
+				provBtn.PopoverMenuButton(func(m *ui.Menu) {
+					if m.Item(tx.UsageAllProviders()).Checked(visCount == len(usagesvc.AllProviders)).Chosen() {
+						a.setUsageAllProvidersVisible()
+					}
+					m.Separator()
+					for _, prov := range usagesvc.AllProviders {
+						if m.Item(usageProviderDisplayName(prov)).Checked(!hidden[prov]).Chosen() {
+							a.toggleUsageProviderHidden(prov)
+						}
+					}
+				}, menuOpts)
+			}
 		})
 	}
 
@@ -313,19 +522,81 @@ func (a *app) renderUsageTopbar(
 			dayLabels := []string{tx.UsagePeriod24h(), tx.UsagePeriod7d(), tx.UsagePeriod30d(), tx.UsagePeriod90d()}
 			if compact {
 				curIdx := max(0, slices.Index(daysOpts, a.prefs.Usage.WindowDays))
-				pBtn := ui.ButtonBase(c.Key("usage-period-compact")).Height(a.touchControlSize(c, 28)).Padding(0, 9).Radius(7).
-					Background(p.SurfaceSubtle).Border(1, p.Border).Gap(5).AlignItems(ui.Center).Label(dayLabels[curIdx])
-				pBtn.Children(func() {
-					ui.Text(c, dayLabels[curIdx]).FontSize(12).TextColor(p.Text).SingleLine()
-					chevronUpDown.standardView(c, p.Muted)
-				})
-				pBtn.PopoverMenuButton(func(m *ui.Menu) {
-					for i, d := range daysOpts {
-						if m.Item(dayLabels[i]).Radio(a.prefs.Usage.WindowDays == d).Chosen() {
-							a.selectUsageWindowDays(d)
+				pBtn := ui.ButtonBase(c.Key("usage-period-compact")).Height(a.touchControlSize(c, 28)).
+					AlignItems(ui.Center).Label(dayLabels[curIdx])
+				applyTouchPressScale(c, pBtn, 0.95, a.agentMotionDisabled(c))
+				if phone {
+					pBtn.Children(func() {
+						chip := ui.Row(c).Height(32).Padding(0, 10).Radius(9).Gap(5).AlignItems(ui.Center)
+						if pBtn.Pressed() {
+							chip.Background(p.Pressed).Border(0.75, p.Border)
+						} else {
+							chip.Background(p.SurfaceSubtle).Border(0.75, p.Border)
 						}
+						chip.Children(func() {
+							ui.Text(c, dayLabels[curIdx]).FontSize(13).TextColor(p.Text).SingleLine()
+							chevronUpDown.standardView(c, p.Muted)
+						})
+					})
+				} else {
+					pBtn.Padding(0, 10).Radius(8).Background(p.SurfaceSubtle).Border(1, p.Border).Gap(5)
+					if pBtn.Pressed() {
+						pBtn.Background(p.Pressed)
+					} else if touchHover(c, pBtn) {
+						pBtn.Background(p.Hover)
 					}
-				}, menuOpts)
+					pBtn.Children(func() {
+						ui.Text(c, dayLabels[curIdx]).FontSize(12.5).TextColor(p.Text).SingleLine()
+						chevronUpDown.standardView(c, p.Muted)
+					})
+				}
+				if phone {
+					periodSheetOpen := ui.Local(c.Root(), "usage-period-sheet-open", func() bool { return false })
+					pBtn.OnClick(func() {
+						a.touchHapticSelection(c)
+						*periodSheetOpen = !*periodSheetOpen
+					})
+					phonePopoverOrSheet(c, "usage-period-sheet", pBtn, periodSheetOpen, dayLabels[curIdx], popupColor, p.BorderStrong, nil, func(_ ui.Element, _ bool) {
+						ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Children(func() {
+							for i, d := range daysOpts {
+								d, lbl := d, dayLabels[i]
+								sel := a.prefs.Usage.WindowDays == d
+								dRow := ui.ButtonBase(c.Key("usage-period-opt-"+strconv.Itoa(d))).FillWidth().MinHeight(46).Padding(8, 12).Radius(10).
+									Gap(10).AlignItems(ui.Center).Label(lbl)
+								if dRow.Pressed() {
+									dRow.Background(p.Pressed)
+								} else if sel {
+									dRow.Background(p.AccentContainer.Alpha(0.55)).Border(0.5, p.Accent.Alpha(0.35))
+								}
+								applyTouchPressScale(c, dRow, 0.985, a.agentMotionDisabled(c))
+								dRow.Children(func() {
+									ui.Box(c).Size(18, 18).Center().Shrink(0).Children(func() {
+										if sel {
+											checkIcon.standardView(c, p.Accent)
+										}
+									})
+									txt := ui.Text(c, lbl).FontSize(14).TextColor(p.Text).Grow(1)
+									if sel {
+										txt.FontWeight(600).TextColor(p.Accent)
+									}
+								})
+								dRow.OnClick(func() {
+									a.touchHapticSelection(c)
+									a.selectUsageWindowDays(d)
+									*periodSheetOpen = false
+								})
+							}
+						})
+					})
+				} else {
+					pBtn.PopoverMenuButton(func(m *ui.Menu) {
+						for i, d := range daysOpts {
+							if m.Item(dayLabels[i]).Radio(a.prefs.Usage.WindowDays == d).Chosen() {
+								a.selectUsageWindowDays(d)
+							}
+						}
+					}, menuOpts)
+				}
 			} else {
 				usageSegmented(c, "usage-period-seg", a.usageSegmentedAnim(), &a.usage.windowSeg, dayLabels...).OnChange(func() {
 					if a.usage.windowSeg >= 0 && a.usage.windowSeg < len(daysOpts) {
@@ -337,22 +608,7 @@ func (a *app) renderUsageTopbar(
 
 		metrics := []string{"cost", "tokens", "limits"}
 		metricLabels := []string{tx.UsageMetricCost(), tx.UsageMetricTokens(), tx.UsageMetricLimits()}
-		if phone {
-			curIdx := max(0, slices.Index(metrics, a.prefs.Usage.Metric))
-			mBtn := ui.ButtonBase(c.Key("usage-metric-compact")).Height(a.touchControlSize(c, 28)).Padding(0, 9).Radius(7).
-				Background(p.SurfaceSubtle).Border(1, p.Border).Gap(5).AlignItems(ui.Center).Label(metricLabels[curIdx])
-			mBtn.Children(func() {
-				ui.Text(c, metricLabels[curIdx]).FontSize(12).TextColor(p.Text).SingleLine()
-				chevronUpDown.standardView(c, p.Muted)
-			})
-			mBtn.PopoverMenuButton(func(m *ui.Menu) {
-				for i, mv := range metrics {
-					if m.Item(metricLabels[i]).Radio(a.prefs.Usage.Metric == mv).Chosen() {
-						a.selectUsageMetric(mv)
-					}
-				}
-			}, menuOpts)
-		} else {
+		if !phone {
 			usageSegmented(c, "usage-metric-seg", a.usageSegmentedAnim(), &a.usage.metricSeg, metricLabels...).OnChange(func() {
 				if a.usage.metricSeg >= 0 && a.usage.metricSeg < len(metrics) {
 					a.selectUsageMetric(metrics[a.usage.metricSeg])
@@ -363,43 +619,92 @@ func (a *app) renderUsageTopbar(
 
 	renderIconActions := func() {
 		iconBtnSize := a.touchControlSize(c, 28)
-		refBtn := ui.ButtonBase(c.Key("usage-refresh-btn")).Size(iconBtnSize, iconBtnSize).Radius(7).Center().
+		refBtn := ui.ButtonBase(c.Key("usage-refresh-btn")).Size(iconBtnSize, iconBtnSize).Radius(8).Center().
 			Label(tx.UsageRefresh()).Tooltip(tx.UsageRefresh()).Disabled(a.usage.refreshing)
-		if refBtn.Pressed() {
-			refBtn.Background(p.Pressed)
-		} else if refBtn.Hovered() {
-			refBtn.Background(p.Hover)
-		}
-		refBtn.Children(func() {
-			if a.usage.refreshing {
-				renderPixelOrbitSpinner(c, 14, t.Dark, p, a.agentMotionDisabled(c))
-			} else {
-				refreshIcon.standardView(c, p.Muted)
+		applyTouchPressScale(c, refBtn, 0.92, a.agentMotionDisabled(c))
+		if phone {
+			refBtn.Children(func() {
+				pill := ui.Box(c).Size(32, 32).Radius(16).Center()
+				if refBtn.Pressed() {
+					pill.Background(p.Pressed)
+				} else {
+					pill.Background(p.SurfaceSubtle).Border(0.75, p.Border)
+				}
+				pill.Children(func() {
+					if a.usage.refreshing {
+						renderPixelOrbitSpinner(c, 14, t.Dark, p, a.agentMotionDisabled(c))
+					} else {
+						refreshIcon.standardView(c, p.Muted)
+					}
+				})
+			})
+		} else {
+			if refBtn.Pressed() {
+				refBtn.Background(p.Pressed)
+			} else if touchHover(c, refBtn) {
+				refBtn.Background(p.Hover)
 			}
-		})
-		refBtn.OnClick(a.refreshUsageActive)
-
-		closeBtn := ui.ButtonBase(c.Key("usage-close-btn")).Size(iconBtnSize, iconBtnSize).Radius(7).Center().
-			Label(tx.UsageClose()).Tooltip(tx.UsageClose())
-		if closeBtn.Pressed() {
-			closeBtn.Background(p.Pressed)
-		} else if closeBtn.Hovered() {
-			closeBtn.Background(p.Hover)
+			refBtn.Children(func() {
+				if a.usage.refreshing {
+					renderPixelOrbitSpinner(c, 14, t.Dark, p, a.agentMotionDisabled(c))
+				} else {
+					refreshIcon.standardView(c, p.Muted)
+				}
+			})
 		}
-		closeBtn.Children(func() {
-			closeIcon.standardView(c, p.Muted)
+		refBtn.OnClick(func() {
+			a.touchHapticSelection(c)
+			a.refreshUsageActive()
 		})
-		closeBtn.OnClick(a.closeUsage)
+
+		closeBtn := ui.ButtonBase(c.Key("usage-close-btn")).Size(iconBtnSize, iconBtnSize).Radius(8).Center().
+			Label(tx.UsageClose()).Tooltip(tx.UsageClose())
+		applyTouchPressScale(c, closeBtn, 0.92, a.agentMotionDisabled(c))
+		if phone {
+			closeBtn.Children(func() {
+				pill := ui.Box(c).Size(32, 32).Radius(16).Center()
+				if closeBtn.Pressed() {
+					pill.Background(p.Pressed)
+				} else {
+					pill.Background(p.SurfaceSubtle).Border(0.75, p.Border)
+				}
+				pill.Children(func() {
+					closeIcon.standardView(c, p.Muted)
+				})
+			})
+		} else {
+			if closeBtn.Pressed() {
+				closeBtn.Background(p.Pressed)
+			} else if touchHover(c, closeBtn) {
+				closeBtn.Background(p.Hover)
+			}
+			closeBtn.Children(func() {
+				closeIcon.standardView(c, p.Muted)
+			})
+		}
+		closeBtn.OnClick(func() {
+			a.touchHapticLight(c)
+			a.closeUsage()
+		})
 	}
 
 	bar.Children(func() {
 		if phone {
-			ui.Column(c).FillWidth().Padding(8, 12).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-					ui.Text(c, tx.UsageTitle()).FontSize(14).FontWeight(600).TextColor(p.Text).SingleLine()
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(renderIconActions)
+			metrics := []string{"cost", "tokens", "limits"}
+			metricLabels := []string{tx.UsageMetricCost(), tx.UsageMetricTokens(), tx.UsageMetricLimits()}
+			ui.Column(c).FillWidth().Padding(6, 16, 10, 16).Gap(8).Children(func() {
+				ui.Row(c).FillWidth().MinHeight(44).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, tx.UsageTitle()).FontSize(17).FontWeight(600).TextColor(p.Text).SingleLine()
+					ui.Row(c).Gap(2).Margin(0, -6, 0, 0).AlignItems(ui.Center).Children(renderIconActions)
 				})
-				ui.Row(c).FillWidth().Wrap().GapX(8).GapY(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				// 1-tap full-width mobile metric switcher (Cost / Tokens / Limits).
+				usageSegmented(c, "usage-metric-seg-phone", a.usageSegmentedAnim(), &a.usage.metricSeg, metricLabels...).
+					FillWidth().OnChange(func() {
+					if a.usage.metricSeg >= 0 && a.usage.metricSeg < len(metrics) {
+						a.selectUsageMetric(metrics[a.usage.metricSeg])
+					}
+				})
+				ui.Row(c).FillWidth().Wrap().GapX(6).GapY(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					renderBreadcrumb()
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(renderPickers)
 				})
@@ -468,7 +773,7 @@ func (a *app) renderUsageOverview(
 	// Notices (warnings, host errors, duplicate directories, contract mismatch)
 	if len(hostErrors) > 0 || len(merged.Warnings) > 0 || len(merged.DuplicateSources) > 0 || len(merged.ContractMismatches) > 0 {
 		ui.Column(c.Key("usage-notices")).FillWidth().Padding(10, 12).Radius(10).
-			Background(p.SurfaceSubtle).Border(1, p.Border).Gap(4).Children(func() {
+			Background(p.SurfaceSubtle).Border(1, p.Border).Gap(4).Selectable().Children(func() {
 			for _, he := range hostErrors {
 				ui.Text(c, he).FontSize(11.5).TextColor(p.Warning)
 			}
@@ -514,17 +819,23 @@ func (a *app) renderUsageOverview(
 						}
 						infoBtn.Children(func() { infoIcon.standardView(c, p.Muted) })
 						infoBtn.OnClick(func() { a.usage.unpricedInfoOpen = !a.usage.unpricedInfoOpen })
-						if a.usage.unpricedInfoOpen {
-							specs := a.agentSurfaces(t, p)
-							ui.PopoverBase(c, infoBtn, &a.usage.unpricedInfoOpen, func(panel ui.Element) {
-								panel.Width(240).Padding(10, 12).Radius(8).
-									Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
-									Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).Children(func() {
+						specs := a.agentSurfaces(t, p)
+						phonePopoverOrSheet(c, "usage-unpriced-info-sheet", infoBtn, &a.usage.unpricedInfoOpen, tx.UsageUnpriced(), specs.PopoverBg, specs.PopoverBorder, nil, func(panel ui.Element, sheet bool) {
+							if sheet {
+								ui.Column(c).FillWidth().Padding(4, 4, 10, 4).Gap(6).Children(func() {
+									ui.Text(c, tx.UsageUnpriced()).FontSize(14).FontWeight(600).TextColor(p.Text)
 									ui.Text(c, tx.UsageUnpricedInfo(usagesvc.FormatPercent(merged.UnpricedShare))).
-										FontSize(11.5).TextColor(p.Text)
+										FontSize(13).TextColor(p.Muted).LineHeight(1.45)
 								})
+								return
+							}
+							panel.Width(240).Padding(10, 12).Radius(8).
+								Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
+								Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).Children(func() {
+								ui.Text(c, tx.UsageUnpricedInfo(usagesvc.FormatPercent(merged.UnpricedShare))).
+									FontSize(11.5).TextColor(p.Text)
 							})
-						}
+						})
 					}
 				})
 			})
@@ -707,7 +1018,7 @@ func renderUsageShareBar(
 			for _, s := range nonZero {
 				w := max(float32(0.01), float32(s.value/total))
 				tip := fmt.Sprintf("%s · %s · %s", s.label, s.valueLabel, usagesvc.FormatPercent(s.value/total))
-				ui.Box(c.Key(key+"-bar-"+s.key)).Grow(w).FillHeight().Background(s.color).Tooltip(tip)
+				ui.Box(c.Key(key + "-bar-" + s.key)).Grow(w).FillHeight().Background(s.color).Tooltip(tip)
 			}
 		})
 
@@ -925,8 +1236,26 @@ func usageSegmented(c *ui.Context, key string, anim ui.Animation, value *int, la
 	parts := ui.SegmentedBase(c, value, len(labels))
 	track := parts.Track
 	t := c.Theme()
+	touch := usesTouchControls(c)
 	_, _, _, _, _, trackColor, segmentColor, _ := settingsSurfacesFor(t)
-	track.Height(28).Padding(2).Gap(2).Radius(8).Background(trackColor).Border(1, t.Text.Alpha(.08)).Shrink(0)
+	trackH := float32(28)
+	trackPad := float32(2)
+	trackR := float32(8)
+	segH := float32(24)
+	segR := float32(6)
+	fontSize := float32(12.5)
+	if touch {
+		trackH = 38
+		trackPad = 3
+		trackR = 10
+		segH = 32
+		segR = 8
+		fontSize = 13
+	}
+	track.Height(trackH).Padding(trackPad).Gap(2).Radius(trackR).Background(trackColor).Border(1, t.Text.Alpha(.08)).Shrink(0)
+	if track.Changed() {
+		playTouchHapticSelection(c)
+	}
 	handles := ui.Local(track, "segments", func() []ui.Handle { return make([]ui.Handle, len(labels)) })
 	if len(*handles) != len(labels) {
 		*handles = make([]ui.Handle, len(labels))
@@ -936,9 +1265,16 @@ func usageSegmented(c *ui.Context, key string, anim ui.Animation, value *int, la
 		for i, label := range labels {
 			c.Key(i)
 			b := parts.Segment(i).Bind(&(*handles)[i]).Label(label).
-				Height(24).Padding(0, 10).Radius(6).Center().Shrink(0)
-			if i != *value && b.Hovered() {
+				Height(segH).Padding(0, 10).Radius(segR).Center()
+			if touch {
+				b.Grow(1)
+			} else {
+				b.Shrink(0)
+			}
+			if i != *value && touchHover(c, b) {
 				b.Background(t.Text.Alpha(.045))
+			} else if i != *value && b.Pressed() {
+				b.Background(t.Text.Alpha(.07))
 			}
 			labelColor := t.Text.Mix(t.TextMuted, .38)
 			weight := 400
@@ -947,7 +1283,7 @@ func usageSegmented(c *ui.Context, key string, anim ui.Animation, value *int, la
 				weight = 500
 			}
 			b.Children(func() {
-				txt := ui.Text(c, label).FontSize(12.5).SingleLine().TextColor(labelColor)
+				txt := ui.Text(c, label).FontSize(fontSize).SingleLine().TextColor(labelColor)
 				if weight != 400 {
 					txt.FontWeight(weight)
 				}
@@ -968,9 +1304,9 @@ func usageSegmented(c *ui.Context, key string, anim ui.Animation, value *int, la
 		if t.Dark {
 			rim = t.Text.Alpha(.18)
 		}
-		p.Shadow(r, 6, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, .14))
-		p.Fill(r, segmentColor, 6)
-		p.Stroke(r, rim, 6, .5)
+		p.Shadow(r, segR, 0, 1, 2.5, 0, ui.RGBA(0, 0, 0, .14))
+		p.Fill(r, segmentColor, segR)
+		p.Stroke(r, rim, segR, .5)
 	})
 	return track
 }

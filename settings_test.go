@@ -527,7 +527,7 @@ func TestSettingsGlobalSpacingAndAlignment(t *testing.T) {
 		scrollUntilVisible(tx.NotifTailscaleUsesStatuses())
 	}
 
-	// 3. Devices: desktop HostCap card does not emit an extra trailing card gap before Paired Devices.
+	// 3. Devices: desktop RemoteHost card does not emit an extra trailing card gap before Paired Devices.
 	a.settings.navigate(settingsCategoryIndexForTest("devices"))
 	tt.Frame()
 	if _, ok := tt.Find(tx.ServerThisMacHeading()); !ok {

@@ -365,8 +365,56 @@ func (a *app) renderAgentComposerSkillPreview(
 		st.hideAt = time.Time{}
 	})
 
-	if !st.open {
+	if !st.open && !isPhoneWorkspace(c) {
 		local.skillCardHovered = false
+		return
+	}
+
+	surf := a.agentSurfaces(t, p)
+	bg := surf.PopoverBg
+	bg.A = 255
+	if isPhoneWorkspace(c) {
+		local.skillCardHovered = false
+		sheetOpen := st.open
+		phonePopoverOrSheet(c, "composer-skill-sheet-"+blk.ID, in, &sheetOpen, "$"+st.name, bg, surf.PopoverBorder, func() { a.blurFocusedInputs(c) }, func(_ ui.Element, _ bool) {
+			ui.Column(c).FillWidth().Padding(4, 2, 10, 2).Gap(10).Children(func() {
+				ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
+						Background(p.Accent.Alpha(0.13)).Border(0.5, p.Accent.Alpha(0.28)).
+						Children(func() {
+							skillIcon.standardView(c, p.Accent)
+						})
+					ui.Text(c, "$"+st.name).FontSize(15).FontWeight(600).TextColor(p.Accent).
+						SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+				})
+				if st.desc != "" {
+					ui.Text(c, st.desc).FontSize(13.5).TextColor(p.Text).LineHeight(1.45)
+				}
+				if st.path != "" {
+					view := ui.ButtonBase(c.Key("composer-skill-card-view-"+blk.ID)).
+						FillWidth().MinHeight(46).Padding(0, 14).Radius(12).Center().Shrink(0).
+						Border(0.5, surf.PopoverBorder).Background(surf.SegmentTrackBg).
+						Label(tx.AgentSkillPreviewViewInstructions()).
+						Tooltip(tx.AgentSkillPreviewViewInstructions())
+					if view.Pressed() {
+						view.Background(p.Pressed)
+					}
+					applyTouchPressScale(c, view, 0.98, a.agentMotionDisabled(c))
+					view.Children(func() {
+						ui.Text(c, tx.AgentSkillPreviewViewInstructions()).FontSize(14).FontWeight(500).
+							TextColor(p.Text).SingleLine()
+					})
+					view.OnClick(func() {
+						a.touchHapticSelection(c)
+						agentOpenSkillPreview(a, blk, proj, st.path)
+						st.dismiss()
+					})
+				}
+			})
+		})
+		if st.open && !sheetOpen {
+			st.dismiss()
+		}
 		return
 	}
 
@@ -377,9 +425,6 @@ func (a *app) renderAgentComposerSkillPreview(
 		Top(st.anchorY).
 		IgnoreInput(true)
 
-	surf := a.agentSurfaces(t, p)
-	bg := surf.PopoverBg
-	bg.A = 255
 	ui.Overlay(c, func() {
 		panel := ui.Column(c.Key("composer-skill-card-"+blk.ID)).
 			Role(ui.RolePopup).

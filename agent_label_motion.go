@@ -192,10 +192,7 @@ func renderAgentMorphLabel(c *ui.Context, key, text string, fontSize float32, co
 
 	plain := func() {
 		if style.Shimmer && !style.DisableMotion && !c.Instant() {
-			box := ui.Box(c).MinWidth(0).Shrink(1)
-			box.Children(func() {
-				renderAgentShimmerText(c, text, fontSize, color, style.Highlight)
-			})
+			renderAgentShimmerText(c, text, fontSize, color, style.Highlight)
 			return
 		}
 		ui.Text(c, text).FontSize(fontSize).TextColor(color).FontFeatures("tnum").SingleLine().Ellipsis("…").
@@ -403,14 +400,23 @@ func renderAgentShimmerText(c *ui.Context, text string, fontSize float32, color,
 		return
 	}
 	runes := []rune(text)
-	spans := make([]ui.Span, 0, len(runes))
+	spans := make([]ui.Span, 0, min(len(runes), 16))
 	x := float32(0)
 	for _, r := range runes {
-		w, _ := c.MeasureText(0, ui.Span{Text: string(r), Size: fontSize, Features: "tnum"})
-		spans = append(spans, ui.Span{Text: string(r), Size: fontSize, Color: band.colorAt(x+w/2, color), Features: "tnum"})
+		s := string(r)
+		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: fontSize, Features: "tnum"})
+		col := band.colorAt(x+w/2, color)
+		if n := len(spans); n > 0 && spans[n-1].Color == col {
+			spans[n-1].Text += s
+		} else {
+			spans = append(spans, ui.Span{Text: s, Size: fontSize, Color: col, Features: "tnum"})
+		}
 		x += w
 	}
-	ui.RichText(c, spans...).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+	rt := ui.RichText(c, spans...).SingleLine().Shrink(1).MinWidth(0)
+	if x > 460 {
+		rt.Ellipsis("…")
+	}
 	c.AnimationFrame()
 }
 

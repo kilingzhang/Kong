@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -255,6 +256,9 @@ func configTOMLNode(key string, v reflect.Value) configNode {
 func loadPlistPreview(path string) *configPreviewData {
 	raw, err := os.ReadFile(path)
 	if err == nil && strings.HasPrefix(string(raw), "bplist00") {
+		if runtime.GOOS != "darwin" {
+			return &configPreviewData{Format: "plist", Err: "Binary plist preview requires macOS plutil"}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		raw, err = exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "xml1", "-o", "-", "--", path).Output()

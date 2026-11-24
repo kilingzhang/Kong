@@ -34,6 +34,7 @@ func (a *app) shouldAllowQuit(e *mygo.QuitEvent) bool {
 
 func (a *app) configureLifecycle() {
 	mygo.App.OnWindowAllClosed(func() {
+		a.flushComposerDraftsNow()
 		if !a.allowQuit {
 			a.backgrounded = a.tray != nil
 			a.updateDockVisibility()
@@ -45,6 +46,7 @@ func (a *app) configureLifecycle() {
 		}
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		a.flushComposerDraftsNow()
 		if a.shouldAllowQuit(e) {
 			return
 		}
@@ -57,6 +59,7 @@ func (a *app) configureLifecycle() {
 		a.allowQuit = false
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		a.flushComposerDraftsNow()
 		a.stopUpdaterRuntime()
 		a.stopAppleCloudRuntime()
 		a.shutdownRemoteHub()
@@ -216,6 +219,12 @@ func (a *app) trayMenu() *mygo.Menu {
 		}},
 		mygo.Separator(),
 		{ID: "tray-check-updates", Label: updateLabel, Accelerator: a.shortcutMenuAccelerator("client.update.check"), Click: func(*mygo.MenuItem, *mygo.Window) { a.triggerTrayUpdateAction() }},
+		{ID: "tray-send-feedback", Label: m.MenuSendFeedback(), Click: func(*mygo.MenuItem, *mygo.Window) {
+			a.backgrounded = false
+			a.updateDockVisibility()
+			a.openMainWindow()
+			a.openFeedbackDialogWithTrigger(a.feedback.pendingCrash != nil, false, "tray")
+		}},
 		{ID: "tray-settings", Label: m.SettingsEllipsis(), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { a.backgrounded = false; a.updateDockVisibility(); a.openSettings() }},
 		mygo.Separator(),
 		{ID: "tray-quit", Label: m.TrayQuitKong(), Accelerator: "CmdOrCtrl+Q", Click: func(*mygo.MenuItem, *mygo.Window) { a.quitFromTray() }},
@@ -223,6 +232,9 @@ func (a *app) trayMenu() *mygo.Menu {
 }
 
 func (a *app) syncTrayMenu() {
+	if a.uiDispatch.deferTraySync() {
+		return
+	}
 	if runtime.GOOS == "darwin" {
 		a.refreshTrayPanel()
 		return

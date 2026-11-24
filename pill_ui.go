@@ -789,20 +789,22 @@ func (a *app) renderPillToastCard(
 	st.hadClose = hasClose
 
 	var pillDragY float32
-	if pos < 3 && !m.HideClose && m.OnClose != nil {
+	if !m.HideClose && m.OnClose != nil {
+		// Allow swipe-to-dismiss for both top toasts (swipe up/down) and bottom
+		// toasts (swipe down/up) so default bottom-anchored mobile toasts dismiss naturally.
 		dragOpts := ui.DraggableOptions{
 			Axis:   ui.Vertical,
-			Bounds: &ui.Rect{Y: -64, H: 128},
+			Bounds: &ui.Rect{Y: -76, H: 152},
 			Snap: func(pt ui.Point) ui.Point {
-				if pt.Y <= -32 {
-					return ui.Point{Y: -64}
+				if pt.Y <= -30 {
+					return ui.Point{Y: -76}
 				}
-				if pt.Y >= 32 {
-					return ui.Point{Y: 64}
+				if pt.Y >= 30 {
+					return ui.Point{Y: 76}
 				}
 				return ui.Point{}
 			},
-			Animation: a.gestureDragAnim(c),
+			Animation: a.gestureSheetAnim(c),
 		}
 		if disableMotion || c.Preferences().ReduceMotion {
 			dragOpts.Animation = ui.Animation{Duration: time.Millisecond}
@@ -811,7 +813,7 @@ func (a *app) renderPillToastCard(
 		pillDragY = card.DragOffset().Y
 		absDragY := max(pillDragY, -pillDragY)
 		absOffY := max(st.swipeOffset.Y, -st.swipeOffset.Y)
-		if !card.Dragging() && absOffY >= 42 && (!card.Transitioning() || absDragY >= 48) {
+		if !card.Dragging() && absOffY >= 42 && (!card.Transitioning() || absDragY >= 56) {
 			st.swipeOffset = ui.Point{}
 			a.touchHapticLight(c)
 			m.OnClose()
@@ -972,7 +974,7 @@ func (a *app) renderPillToastCard(
 			}
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Opacity(detailOp).Background(sep)
 			ui.Box(c).FillWidth().Padding(12, 12, 11, 12).Opacity(detailOp).Children(func() {
-				ui.Text(c, m.Body).FontSize(13).TextColor(p.Muted)
+				ui.Text(c, m.Body).FontSize(13).TextColor(p.Muted).Selectable()
 			})
 		}
 	})
