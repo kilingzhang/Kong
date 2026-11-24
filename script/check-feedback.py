@@ -5,22 +5,57 @@ TestFlight feedback & crash submissions (iOS/iPadOS via `asc`) are automatically
 synced into `kilingzhang/kong-feedback` as GitHub Issues tagged with
 `source:testflight` and `<!-- kong-tf-id:<id> -->` so every platform and source
 shares one issue tracker with zero local triage files.
+
+Unclaimed open issues can be dispatched directly to Kong's local Unix-socket
+Webhook Scheduled Task (`dispatch` / `run`) using a GitHub-label state machine
+(`status:queued` -> `status:in-progress` -> `status:done` / `status:needs-human`)
+with concurrency backpressure and stale-queue protection.
 """
 
 import argparse
 import base64
+from contextlib import contextmanager
 from datetime import datetime, timezone
+import fcntl
+import hashlib
+import hmac
+import http.client
 import json
+import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
+import time
 import urllib.request
 
 DEFAULT_APP_ID = "6836250287"
 DEFAULT_FEEDBACK_REPO = "kilingzhang/kong-feedback"
+DEFAULT_DISPATCH_CONFIG = Path.home() / "Library/Application Support/Kong/feedback-dispatch.json"
+DEFAULT_KONG_SOCKET = Path.home() / "Library/Application Support/Kong/server.sock"
+DEFAULT_KONG_CLI = Path("/Applications/Kong.app/Contents/Helpers/kong")
+DEFAULT_LOCK_PATH = Path.home() / "Library/Logs/Kong/feedback-dispatch.lock"
+DEFAULT_MAX_INFLIGHT = 3
+DEFAULT_STALE_QUEUED_MINUTES = 30
+DEFAULT_DISPATCH_SPACING_SECONDS = 3.0
+
 TF_MARKER_RE = re.compile(r"<!--\s*kong-tf-id:([A-Za-z0-9_\-]+)\s*-->")
+DISPATCH_MARKER_RE = re.compile(r"<!--\s*kong-dispatch\s+(\{.*?\})\s*-->")
 MAX_CRASH_LOG_CHARS = 16000
+
+STATUS_QUEUED = "status:queued"
+STATUS_IN_PROGRESS = "status:in-progress"
+STATUS_NEEDS_HUMAN = "status:needs-human"
+STATUS_DONE = "status:done"
+WORKFLOW_STATUS_LABELS = (
+    STATUS_QUEUED,
+    STATUS_IN_PROGRESS,
+    STATUS_NEEDS_HUMAN,
+    STATUS_DONE,
+)
+CLAIMED_OR_SKIP_LABELS = frozenset(WORKFLOW_STATUS_LABELS)
+INFLIGHT_LABELS = frozenset({STATUS_QUEUED, STATUS_IN_PROGRESS})
 
 LABEL_STYLES = {
     "source:testflight": ("0052cc", "Synced from Apple TestFlight"),
@@ -30,6 +65,10 @@ LABEL_STYLES = {
     "platform:macos": ("5319e7", "macOS client"),
     "platform:ios": ("0e8a16", "iOS client"),
     "platform:ipados": ("006b75", "iPadOS client"),
+    STATUS_QUEUED: ("fbca04", "Dispatched to Kong webhook, waiting for agent claim"),
+    STATUS_IN_PROGRESS: ("1d76db", "Actively being fixed by a Kong agent session"),
+    STATUS_NEEDS_HUMAN: ("d93f0b", "Needs human triage, decision, or manual merge"),
+    STATUS_DONE: ("0e8a16", "Fix verified and merged to main"),
 }
 
 
@@ -44,6 +83,74 @@ def run_cmd(*cmd, input_text=None):
 
 def run_json(*cmd, input_text=None):
     return json.loads(run_cmd(*cmd, input_text=input_text))
+
+
+def parse_iso_utc(raw):
+    text = (raw or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def format_iso_utc(dt):
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def extract_dispatch_history(comments):
+    """Return all parsed `<!-- kong-dispatch {...} -->` entries from issue comments."""
+    entries = []
+    for c in comments or []:
+        body = c.get("body") or "" if isinstance(c, dict) else str(c or "")
+        for m in DISPATCH_MARKER_RE.finditer(body):
+            try:
+                parsed = json.loads(m.group(1))
+                if isinstance(parsed, dict):
+                    entries.append(parsed)
+            except Exception:
+                continue
+    return entries
+
+
+def next_dispatch_attempt(comments):
+    history = extract_dispatch_history(comments)
+    max_attempt = len(history)
+    for entry in history:
+        try:
+            max_attempt = max(max_attempt, int(entry.get("attempt", 0)))
+        except (TypeError, ValueError):
+            pass
+    return max_attempt + 1
+
+
+def latest_queued_timestamp(issue):
+    """Return the UTC datetime when this issue was most recently queued."""
+    history = extract_dispatch_history(issue.get("comments"))
+    for entry in reversed(history):
+        dt = parse_iso_utc(entry.get("dispatched_at"))
+        if dt is not None:
+            return dt
+    return parse_iso_utc(issue.get("updated_at")) or parse_iso_utc(issue.get("created_date"))
+
+
+def workflow_status_tag(labels):
+    lset = set(labels or [])
+    if STATUS_IN_PROGRESS in lset:
+        return "in-progress"
+    if STATUS_QUEUED in lset:
+        return "queued"
+    if STATUS_NEEDS_HUMAN in lset:
+        return "needs-human"
+    if STATUS_DONE in lset:
+        return "done"
+    return "unclaimed"
 
 
 def normalize_tf_platform(device_family):
@@ -117,7 +224,7 @@ def fetch_github_issues(repo, limit):
     try:
         issues = run_json(
             "gh", "issue", "list", "-R", repo, "--state", "all", "--limit", str(limit),
-            "--json", "number,title,state,labels,createdAt,closedAt,comments,url,body",
+            "--json", "number,title,state,labels,createdAt,updatedAt,closedAt,comments,url,body",
         )
     except Exception as exc:
         return [], {}, str(exc)
@@ -154,13 +261,16 @@ def fetch_github_issues(repo, limit):
             "kind": kind,
             "platform": platform,
             "created_date": it.get("createdAt", ""),
+            "updated_at": it.get("updatedAt") or "",
             "closed_at": it.get("closedAt") or "",
             "state": (it.get("state") or "OPEN").upper(),
             "version": version,
             "title": it.get("title") or "",
             "last_note": last_note,
+            "comments": comments,
             "url": it.get("url") or "",
             "labels": labels,
+            "workflow_status": workflow_status_tag(labels),
         }
         out.append(rec)
         if tf_id:
@@ -340,6 +450,364 @@ def sync_testflight_to_github(repo, app_id, limit, tf_index):
     return created
 
 
+# --- Local Kong Webhook Dispatch (GitHub-Label State Machine) ---
+
+
+@contextmanager
+def single_instance_lock(lock_path=DEFAULT_LOCK_PATH):
+    path = Path(lock_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+    acquired = False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquired = True
+        except BlockingIOError:
+            acquired = False
+        yield acquired
+    finally:
+        if acquired:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+        os.close(fd)
+
+
+class UnixHTTPConnection(http.client.HTTPConnection):
+    """HTTP/1.1 connection over a local Unix domain socket."""
+
+    def __init__(self, socket_path, timeout=15.0):
+        super().__init__("localhost", timeout=timeout)
+        self.socket_path = str(socket_path)
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self.socket_path)
+        self.sock = sock
+
+
+def compute_hmac_signature(secret, raw_body, prefix="sha256="):
+    digest = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return f"{prefix}{digest}"
+
+
+def load_dispatch_config(config_path=DEFAULT_DISPATCH_CONFIG):
+    path = Path(config_path)
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Dispatch config not found at {path}. Create the Kong webhook scheduled task first."
+        )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not data.get("webhook_path"):
+        raise ValueError(f"Missing webhook_path in {path}")
+    if not data.get("hmac_secret"):
+        raise ValueError(f"Missing hmac_secret in {path}")
+    data.setdefault("socket_path", str(DEFAULT_KONG_SOCKET))
+    data.setdefault("max_inflight", DEFAULT_MAX_INFLIGHT)
+    data.setdefault("stale_queued_minutes", DEFAULT_STALE_QUEUED_MINUTES)
+    data.setdefault("dispatch_spacing_seconds", DEFAULT_DISPATCH_SPACING_SECONDS)
+    return data
+
+
+def post_kong_webhook(socket_path, webhook_path, hmac_secret, payload, timeout=15.0):
+    raw_body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    sig = compute_hmac_signature(hmac_secret, raw_body, prefix="sha256=")
+    headers = {
+        "Host": "localhost",
+        "Content-Type": "application/json",
+        "Content-Length": str(len(raw_body)),
+        "X-Hub-Signature-256": sig,
+        "User-Agent": "Kong-Feedback-Dispatcher/1.0",
+    }
+    conn = UnixHTTPConnection(socket_path, timeout=timeout)
+    try:
+        conn.request("POST", webhook_path, body=raw_body, headers=headers)
+        resp = conn.getresponse()
+        body_bytes = resp.read()
+        outcome_hdr = (resp.getheader("X-Kong-Hook-Outcome") or "").strip()
+        try:
+            body_json = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+        except Exception:
+            body_json = {"raw": body_bytes.decode("utf-8", errors="replace")}
+        return resp.status, outcome_hdr, body_json
+    finally:
+        conn.close()
+
+
+def wait_for_kong_delivery_settle(task_id, delivery_id, timeout_sec=12.0, poll_interval=0.5, kong_cli=DEFAULT_KONG_CLI):
+    """Wait briefly for Kong's async webhook launcher to finish starting the session.
+
+    Returns (ok, error_message). Prevents back-to-back multi-issue dispatches from
+    colliding on Kong's `activeRuns[taskID]` launch guard and immediately detects
+    asynchronous `dispatch_failed` outcomes so `status:queued` can be rolled back.
+    """
+    if not task_id or not delivery_id or not Path(kong_cli).exists():
+        return True, ""
+
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        try:
+            delivery_res = run_json(
+                str(kong_cli), "api", "call",
+                "--input", json.dumps({"id": task_id, "delivery_id": delivery_id}),
+                "agent.scheduled_tasks.webhook_deliveries.get",
+            )
+            delivery = delivery_res.get("delivery") or {}
+            outcome = (delivery.get("outcome") or "").strip()
+            if outcome == "dispatch_failed":
+                return False, delivery.get("error") or "Kong webhook dispatch_failed"
+
+            tasks_res = run_json(str(kong_cli), "api", "call", "agent.scheduled_tasks.list")
+            task_row = next((t for t in tasks_res.get("tasks") or [] if t.get("id") == task_id), None)
+            if task_row and task_row.get("last_run_status") != "running":
+                # Re-check delivery once after launch settles.
+                delivery_res2 = run_json(
+                    str(kong_cli), "api", "call",
+                    "--input", json.dumps({"id": task_id, "delivery_id": delivery_id}),
+                    "agent.scheduled_tasks.webhook_deliveries.get",
+                )
+                d2 = delivery_res2.get("delivery") or {}
+                if (d2.get("outcome") or "").strip() == "dispatch_failed":
+                    return False, d2.get("error") or "Kong webhook dispatch_failed"
+                return True, ""
+        except Exception:
+            return True, ""
+        time.sleep(poll_interval)
+    return True, ""
+
+
+def edit_issue_labels(repo, number, add_labels=(), remove_labels=()):
+    cmd = ["gh", "issue", "edit", str(number), "-R", repo]
+    for lb in add_labels:
+        cmd.extend(["--add-label", lb])
+    for lb in remove_labels:
+        cmd.extend(["--remove-label", lb])
+    if len(cmd) == 5:
+        return
+    run_cmd(*cmd)
+
+
+def comment_issue(repo, number, body):
+    run_cmd("gh", "issue", "comment", str(number), "-R", repo, "--body", body)
+
+
+def build_dispatch_payload(repo, issue, attempt, dispatched_at_iso):
+    return {
+        "event": "feedback_issue.dispatched",
+        "dispatch_key": f"gh-issue-{issue['number']}-r{attempt}",
+        "attempt": attempt,
+        "repo": repo,
+        "dispatched_at": dispatched_at_iso,
+        "issue": {
+            "id": issue["id"],
+            "number": issue["number"],
+            "title": issue.get("title") or "",
+            "url": issue.get("url") or "",
+            "source": issue.get("source") or "github",
+            "kind": issue.get("kind") or "feedback",
+            "platform": issue.get("platform") or "unknown",
+            "version": issue.get("version") or "?",
+            "tf_id": issue.get("tf_id") or "",
+            "created_at": issue.get("created_date") or "",
+            "labels": list(issue.get("labels") or []),
+        },
+    }
+
+
+def dispatch_open_issues(
+    repo,
+    gh_items,
+    config,
+    *,
+    now=None,
+    dry_run=False,
+    max_inflight=None,
+    stale_minutes=None,
+    ensure_labels_fn=ensure_labels,
+    edit_labels_fn=edit_issue_labels,
+    comment_fn=comment_issue,
+    post_webhook_fn=post_kong_webhook,
+    wait_settle_fn=wait_for_kong_delivery_settle,
+    sleep_fn=time.sleep,
+):
+    """Run one state-machine dispatch cycle over GitHub issues.
+
+    Guarantees:
+    - Never re-claims `status:in-progress` (even if an agent runs for hours).
+    - Never touches `status:needs-human` or `status:done` or `CLOSED` issues.
+    - Escalates stale `status:queued` (> stale_minutes without agent claim) to `status:needs-human`.
+    - Caps combined (`status:queued` + `status:in-progress`) at `max_inflight`.
+    - Pre-claims `status:queued` before webhook POST, and rolls back on failure.
+    """
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    cap = int(max_inflight if max_inflight is not None else config.get("max_inflight", DEFAULT_MAX_INFLIGHT))
+    stale_min = int(stale_minutes if stale_minutes is not None else config.get("stale_queued_minutes", DEFAULT_STALE_QUEUED_MINUTES))
+    spacing_sec = float(config.get("dispatch_spacing_seconds", DEFAULT_DISPATCH_SPACING_SECONDS))
+
+    open_issues = [it for it in gh_items if (it.get("state") or "").upper() == "OPEN"]
+    escalated_stale = []
+    inflight = []
+    candidates = []
+    warnings = []
+    known_labels = set()
+
+    def ensure_workflow_labels():
+        if not dry_run:
+            ensure_labels_fn(repo, WORKFLOW_STATUS_LABELS, known_labels)
+
+    for it in open_issues:
+        lset = set(it.get("labels") or [])
+        if STATUS_IN_PROGRESS in lset:
+            inflight.append(it)
+            continue
+        if STATUS_QUEUED in lset:
+            queued_at = latest_queued_timestamp(it)
+            age_min = ((now_utc - queued_at).total_seconds() / 60.0) if queued_at else 0.0
+            if queued_at is not None and age_min >= stale_min:
+                if not dry_run:
+                    try:
+                        ensure_workflow_labels()
+                        edit_labels_fn(repo, it["number"], add_labels=(STATUS_NEEDS_HUMAN,), remove_labels=(STATUS_QUEUED,))
+                        comment_fn(
+                            repo,
+                            it["number"],
+                            (
+                                f"⚠️ Auto-dispatch escalation: issue stayed in `{STATUS_QUEUED}` for "
+                                f"{int(age_min)} min (threshold: {stale_min} min) without an agent claiming "
+                                f"`{STATUS_IN_PROGRESS}`. Marked `{STATUS_NEEDS_HUMAN}` to prevent duplicate loops; "
+                                f"remove `{STATUS_NEEDS_HUMAN}` when ready to retry."
+                            ),
+                        )
+                    except Exception as exc:
+                        warnings.append(f"Failed escalating stale {it['id']}: {exc}")
+                        inflight.append(it)
+                        continue
+                escalated_stale.append({"id": it["id"], "number": it["number"], "age_minutes": round(age_min, 1)})
+            else:
+                inflight.append(it)
+            continue
+        if lset & CLAIMED_OR_SKIP_LABELS:
+            continue
+        candidates.append(it)
+
+    # Oldest unclaimed issues first for FIFO fairness.
+    candidates.sort(key=lambda x: (x.get("created_date") or "", int(x.get("number") or 0)))
+
+    slots = max(0, cap - len(inflight))
+    selected = candidates[:slots]
+    dispatched = []
+    failed = []
+
+    if selected and not dry_run:
+        ensure_workflow_labels()
+
+    for idx, it in enumerate(selected):
+        num = it["number"]
+        attempt = next_dispatch_attempt(it.get("comments"))
+        dispatched_at_iso = format_iso_utc(now_utc)
+        payload = build_dispatch_payload(repo, it, attempt, dispatched_at_iso)
+
+        if dry_run:
+            dispatched.append({
+                "id": it["id"],
+                "number": num,
+                "dispatch_key": payload["dispatch_key"],
+                "dry_run": True,
+            })
+            continue
+
+        # Step 1: Pre-claim on GitHub before POSTing so no concurrent poller can race.
+        try:
+            edit_labels_fn(repo, num, add_labels=(STATUS_QUEUED,))
+        except Exception as exc:
+            err = f"Pre-claim failed for {it['id']}: {exc}"
+            warnings.append(err)
+            failed.append({"id": it["id"], "number": num, "error": err})
+            continue
+
+        # Step 2: Deliver HMAC-signed webhook directly over local Kong Unix socket.
+        ok = False
+        err_msg = ""
+        delivery_id = ""
+        outcome = ""
+        try:
+            status_code, outcome_hdr, body_json = post_webhook_fn(
+                config["socket_path"],
+                config["webhook_path"],
+                config["hmac_secret"],
+                payload,
+            )
+            outcome = (body_json.get("outcome") or outcome_hdr or "").strip()
+            delivery_id = (body_json.get("delivery_id") or "").strip()
+            if status_code == 202 and outcome in ("accepted", "duplicate"):
+                ok = True
+            else:
+                err_msg = f"HTTP {status_code} ({outcome or body_json.get('error') or 'rejected'})"
+        except Exception as exc:
+            err_msg = f"Webhook request error: {exc}"
+
+        # Step 3: Verify async launch did not fail immediately & let activeRuns settle before next issue.
+        if ok and outcome == "accepted" and wait_settle_fn is not None:
+            settled_ok, settle_err = wait_settle_fn(config.get("task_id", ""), delivery_id)
+            if not settled_ok:
+                ok = False
+                err_msg = settle_err or "Kong async webhook dispatch_failed"
+
+        if not ok:
+            try:
+                edit_labels_fn(repo, num, remove_labels=(STATUS_QUEUED,))
+            except Exception as rb_exc:
+                warnings.append(f"Rollback failed for {it['id']}: {rb_exc}")
+            warnings.append(f"Dispatch failed for {it['id']}: {err_msg}")
+            failed.append({"id": it["id"], "number": num, "error": err_msg})
+            continue
+
+        # Step 4: Record machine-readable dispatch marker on the issue.
+        marker_meta = {
+            "delivery_id": delivery_id,
+            "dispatch_key": payload["dispatch_key"],
+            "dispatched_at": dispatched_at_iso,
+            "attempt": attempt,
+        }
+        try:
+            comment_fn(
+                repo,
+                num,
+                (
+                    f"🤖 Dispatched to Kong auto-fix worker (`{delivery_id or 'accepted'}`, "
+                    f"key `{payload['dispatch_key']}`).\n"
+                    f"<!-- kong-dispatch {json.dumps(marker_meta, separators=(',', ':'))} -->"
+                ),
+            )
+        except Exception as c_exc:
+            warnings.append(f"Dispatched {it['id']} but marker comment failed: {c_exc}")
+
+        dispatched.append({
+            "id": it["id"],
+            "number": num,
+            "dispatch_key": payload["dispatch_key"],
+            "delivery_id": delivery_id,
+            "outcome": outcome,
+        })
+
+        if idx + 1 < len(selected) and spacing_sec > 0 and wait_settle_fn is None:
+            sleep_fn(spacing_sec)
+
+    return {
+        "inflight": [it["id"] for it in inflight],
+        "max_inflight": cap,
+        "available_slots": slots,
+        "unclaimed_candidates": [it["id"] for it in candidates],
+        "escalated_stale": escalated_stale,
+        "dispatched": dispatched,
+        "failed": failed,
+        "warnings": warnings,
+    }
+
+
 def cmd_list(args, sync_only=False):
     app_id = args.app or DEFAULT_APP_ID
     repo = args.repo or DEFAULT_FEEDBACK_REPO
@@ -412,9 +880,10 @@ def cmd_list(args, sync_only=False):
         print("  (none - all TestFlight & GitHub feedback/crashes have been handled)")
     for it in unhandled:
         src = it["source"].upper()
+        wf = it.get("workflow_status", "unclaimed").upper()
         tf_extra = f" (tf:{it['tf_id']})" if it.get("tf_id") else ""
         print(
-            f"- [{src}:{it['kind'].upper()}] {it['id']}{tf_extra} | {it['created_date']} | {it['platform']} | v{it['version']}"
+            f"- [{src}:{it['kind'].upper()}:{wf}] {it['id']}{tf_extra} | {it['created_date']} | {it['platform']} | v{it['version']}"
         )
         if it.get("title"):
             print(f"    {it['title']}")
@@ -432,6 +901,96 @@ def cmd_list(args, sync_only=False):
             if it.get("resolution"):
                 print(f"    resolution: {it['resolution']}")
     return 0
+
+
+def cmd_dispatch(args, do_sync=False):
+    app_id = args.app or DEFAULT_APP_ID
+    repo = args.repo or DEFAULT_FEEDBACK_REPO
+    ts = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+
+    with single_instance_lock(args.lock_file) as acquired:
+        if not acquired:
+            if args.json:
+                print(json.dumps({"skipped": "lock_busy"}, ensure_ascii=False, indent=2))
+            elif not args.quiet:
+                print(f"[{ts}] Another feedback sync/dispatch run is already active; skipping.")
+            return 0
+
+        warnings = []
+        synced = []
+
+        gh_items, tf_index, gh_err = fetch_github_issues(repo, max(args.limit, 200))
+        if gh_err:
+            warnings.append(f"GitHub ({repo}) fetch failed: {gh_err}")
+
+        if do_sync and not args.skip_testflight and not args.no_sync and not gh_err:
+            try:
+                synced = sync_testflight_to_github(repo, app_id, args.limit, tf_index)
+                if synced:
+                    gh_items, tf_index, gh_err = fetch_github_issues(repo, max(args.limit, 200))
+                    if gh_err:
+                        warnings.append(f"GitHub ({repo}) refresh failed: {gh_err}")
+            except Exception as exc:
+                warnings.append(f"TestFlight sync failed: {exc}")
+
+        dispatch_res = {
+            "inflight": [],
+            "max_inflight": args.max_inflight or DEFAULT_MAX_INFLIGHT,
+            "available_slots": 0,
+            "unclaimed_candidates": [],
+            "escalated_stale": [],
+            "dispatched": [],
+            "failed": [],
+            "warnings": [],
+        }
+
+        if not gh_err:
+            try:
+                cfg = load_dispatch_config(args.config)
+                dispatch_res = dispatch_open_issues(
+                    repo,
+                    gh_items,
+                    cfg,
+                    dry_run=args.dry_run,
+                    max_inflight=args.max_inflight,
+                    stale_minutes=args.stale_minutes,
+                )
+            except Exception as exc:
+                warnings.append(f"Dispatch setup failed: {exc}")
+
+        all_warnings = warnings + dispatch_res.get("warnings", [])
+        summary = {
+            "synced": [{"tf_id": tid, "url": u} for tid, u in synced],
+            "dispatch": {k: v for k, v in dispatch_res.items() if k != "warnings"},
+            "warnings": all_warnings,
+        }
+
+        if args.json:
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+            return 0
+
+        for w in all_warnings:
+            print(f"[{ts}] [WARN] {w}", file=sys.stderr)
+
+        did_activity = bool(synced or dispatch_res["dispatched"] or dispatch_res["escalated_stale"] or dispatch_res["failed"])
+        if not did_activity:
+            if not args.quiet:
+                print(
+                    f"[{ts}] Idle: inflight={len(dispatch_res['inflight'])}/{dispatch_res['max_inflight']}, "
+                    f"unclaimed={len(dispatch_res['unclaimed_candidates'])}, synced=0."
+                )
+            return 0
+
+        for tid, u in synced:
+            print(f"[{ts}] [SYNC] TestFlight {tid} -> {u}")
+        for st in dispatch_res["escalated_stale"]:
+            print(f"[{ts}] [STALE] {st['id']} queued {st['age_minutes']}m -> {STATUS_NEEDS_HUMAN}")
+        for d in dispatch_res["dispatched"]:
+            mode = "DRY-RUN " if d.get("dry_run") else ""
+            print(f"[{ts}] [{mode}DISPATCH] {d['id']} ({d['dispatch_key']}) -> {d.get('delivery_id') or 'ok'}")
+        for f in dispatch_res["failed"]:
+            print(f"[{ts}] [FAIL] {f['id']}: {f['error']}", file=sys.stderr)
+        return 0
 
 
 def cmd_resolve(args):
@@ -452,6 +1011,18 @@ def cmd_resolve(args):
         if not rec:
             raise RuntimeError(f"No GitHub issue found for TestFlight submission {target} in {repo}")
         num = str(rec["number"])
+
+    # Clean up workflow labels and mark status:done before closing.
+    ensure_labels(repo, (STATUS_DONE,), set())
+    subprocess.run(
+        [
+            "gh", "issue", "edit", num, "-R", repo,
+            "--add-label", STATUS_DONE,
+            "--remove-label", STATUS_IN_PROGRESS,
+            "--remove-label", STATUS_QUEUED,
+        ],
+        capture_output=True, text=True,
+    )
 
     cmd = ["gh", "issue", "close", num, "-R", repo]
     note = args.note.strip()
@@ -476,14 +1047,28 @@ def main():
         p.add_argument("--skip-testflight", action="store_true")
         p.add_argument("--no-sync", action="store_true", help="Do not create new GitHub issues for unsynced TestFlight items")
         p.add_argument("--testflight-only", action="store_true", help="Filter output to TestFlight-synced issues only")
-        p.add_argument("--quiet", action="store_true", help="Suppress output on sync when no new items were created")
+        p.add_argument("--quiet", action="store_true", help="Suppress output when idle")
         p.add_argument("--json", action="store_true")
+
+    def add_dispatch_args(p):
+        add_common_list_args(p)
+        p.add_argument("--config", default=str(DEFAULT_DISPATCH_CONFIG), help="Path to local webhook dispatch config JSON")
+        p.add_argument("--lock-file", default=str(DEFAULT_LOCK_PATH), help="Single-instance flock path")
+        p.add_argument("--max-inflight", type=int, default=None, help="Override max concurrent queued+in-progress issues")
+        p.add_argument("--stale-minutes", type=int, default=None, help="Override stale status:queued escalation threshold")
+        p.add_argument("--dry-run", action="store_true", help="Evaluate state machine without editing labels or sending webhooks")
 
     p_list = sub.add_parser("list", help="Sync TestFlight into GitHub Issues and list all open/closed feedback & crashes")
     add_common_list_args(p_list)
 
     p_sync = sub.add_parser("sync", help="Sync unsynced TestFlight feedback & crashes into GitHub Issues")
     add_common_list_args(p_sync)
+
+    p_dispatch = sub.add_parser("dispatch", help="Dispatch unclaimed open GitHub feedback issues to Kong local webhook")
+    add_dispatch_args(p_dispatch)
+
+    p_run = sub.add_parser("run", help="Sync TestFlight -> GitHub Issues, then dispatch unclaimed issues to Kong local webhook")
+    add_dispatch_args(p_run)
 
     p_res = sub.add_parser("resolve", help="Close a GitHub feedback issue by GH-<num> or TestFlight submission ID")
     p_res.add_argument("id", help="GH-<number> (or #number) or TestFlight submission ID")
@@ -493,11 +1078,15 @@ def main():
     p_res.add_argument("--note", required=True)
 
     argv = sys.argv[1:]
-    if not argv or (argv[0] not in ("list", "sync", "resolve", "-h", "--help")):
+    if not argv or (argv[0] not in ("list", "sync", "dispatch", "run", "resolve", "-h", "--help")):
         argv = ["list", *argv]
     args = parser.parse_args(argv)
     if args.cmd == "resolve":
         return cmd_resolve(args)
+    if args.cmd == "dispatch":
+        return cmd_dispatch(args, do_sync=False)
+    if args.cmd == "run":
+        return cmd_dispatch(args, do_sync=True)
     return cmd_list(args, sync_only=(args.cmd == "sync"))
 
 
