@@ -29,6 +29,8 @@ func initTempGitRepo(t *testing.T, dir string, files map[string]string) string {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(),
+			"GIT_CONFIG_NOSYSTEM=1",
+			"GIT_CONFIG_GLOBAL=/dev/null",
 			"GIT_AUTHOR_NAME=Kong Test",
 			"GIT_AUTHOR_EMAIL=test@kong.local",
 			"GIT_COMMITTER_NAME=Kong Test",
@@ -349,6 +351,8 @@ func TestWorktreeAcquireStartFromOriginAndDefaultBranch(t *testing.T) {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(),
+			"GIT_CONFIG_NOSYSTEM=1",
+			"GIT_CONFIG_GLOBAL=/dev/null",
 			"GIT_AUTHOR_NAME=Kong Test",
 			"GIT_AUTHOR_EMAIL=test@kong.local",
 			"GIT_COMMITTER_NAME=Kong Test",

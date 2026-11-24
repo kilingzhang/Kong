@@ -113,29 +113,35 @@ type ProviderDriver interface {
 	Close() error
 }
 
-// WorktreeLease describes an isolated git worktree leased under <StateDir>/worktrees/<projectID>/<leaseID>.
+// WorktreeLease describes an isolated git worktree managed by Kong.
 type WorktreeLease struct {
-	ID          string `json:"id"`
-	ProjectID   string `json:"project_id"`
-	ProjectRoot string `json:"project_root"`
-	SessionID   string `json:"session_id,omitempty"`
-	MemberName  string `json:"member_name,omitempty"`
-	Path        string `json:"path"`
-	Branch      string `json:"branch"`
-	BaseRef     string `json:"base_ref,omitempty"`
-	BaseSHA     string `json:"base_sha,omitempty"`
-	CreatedAt   int64  `json:"created_at"`
+	ID             string `json:"id"`
+	ProjectID      string `json:"project_id"`
+	ProjectRoot    string `json:"project_root"`
+	SessionID      string `json:"session_id,omitempty"`
+	MemberName     string `json:"member_name,omitempty"`
+	Origin         string `json:"origin,omitempty"` // "session" | "swarm" | "scheduled" | "creation"
+	Path           string `json:"path"`
+	TaskFolderRoot string `json:"task_folder_root,omitempty"`
+	Branch         string `json:"branch"`
+	BaseRef        string `json:"base_ref,omitempty"`
+	BaseSHA        string `json:"base_sha,omitempty"`
+	CreatedAt      int64  `json:"created_at"`
 }
 
-// WorktreeAcquireOptions configures leasing an isolated git worktree for a Swarm worker or scheduled task.
+// WorktreeAcquireOptions configures leasing an isolated git worktree.
 type WorktreeAcquireOptions struct {
-	ProjectID       string
-	ProjectRoot     string
-	SessionID       string
-	MemberName      string
-	Branch          string
-	BaseRef         string
-	StartFromOrigin bool
+	ProjectID          string
+	ProjectRoot        string
+	SessionID          string
+	MemberName         string
+	Origin             string
+	Branch             string
+	BaseRef            string
+	StartFromOrigin    bool
+	WorktreesDirectory string
+	UseBranchHashPath  bool
+	Path               string
 }
 
 // WorktreeStatus summarizes batched git status metadata for a leased worktree.

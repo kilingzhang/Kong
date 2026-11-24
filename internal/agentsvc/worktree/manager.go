@@ -72,11 +72,13 @@ type inflightSample struct {
 }
 
 // Manager implements agentsvc.WorktreeManager for isolated git worktree leases under
-// <StateDir>/worktrees/<projectID>/<leaseID>, with single-batch git metadata sampling,
-// relative ../<dir> go.mod replace symlink management, and safe orphan reclamation.
+// <StateDir>/worktrees (or a user-configured worktrees directory), with single-batch git
+// metadata sampling, relative ../<dir> go.mod replace symlink management, and safe orphan reclamation.
 type Manager struct {
+	stateDir       string
 	rootDir        string
 	storePath      string
+	settings       *SettingsStore
 	cacheTTL       time.Duration
 	maxConcurrency int
 	runCmd         CommandRunner
@@ -89,7 +91,7 @@ type Manager struct {
 }
 
 // NewManager constructs a WorktreeManager rooted at <opts.StateDir>/worktrees and loads
-// any persisted lease metadata from disk.
+// any persisted lease metadata and worktree settings from disk.
 func NewManager(opts Options) (*Manager, error) {
 	stateDir := strings.TrimSpace(opts.StateDir)
 	if stateDir == "" {
@@ -118,6 +120,7 @@ func NewManager(opts Options) (*Manager, error) {
 	}
 
 	m := &Manager{
+		stateDir:       absState,
 		rootDir:        rootDir,
 		storePath:      filepath.Join(rootDir, leasesFileName),
 		cacheTTL:       opts.CacheTTL,
@@ -128,15 +131,46 @@ func NewManager(opts Options) (*Manager, error) {
 		cache:          make(map[string]cachedSample),
 		inflight:       make(map[string]*inflightSample),
 	}
+	settingsStore, err := NewSettingsStore(absState, nil)
+	if err != nil {
+		return nil, err
+	}
+	m.settings = settingsStore
 	if err := m.loadStore(); err != nil {
 		return nil, err
 	}
 	return m, nil
 }
 
-// RootDir returns the <StateDir>/worktrees directory managed by m.
+// RootDir returns the default <StateDir>/worktrees directory managed by m.
 func (m *Manager) RootDir() string {
 	return m.rootDir
+}
+
+// Settings returns the persisted WorktreeSettings store attached to m.
+func (m *Manager) Settings() *SettingsStore {
+	return m.settings
+}
+
+// IsManagedPath reports whether worktreePath is either a tracked lease path or a valid
+// 2-level child under any managed worktree directory.
+func (m *Manager) IsManagedPath(worktreePath string) bool {
+	if worktreePath == "" {
+		return false
+	}
+	home, _ := os.UserHomeDir()
+	if m.settings != nil && IsManagedWorktreePath(worktreePath, m.settings.Get(), m.rootDir, home) {
+		return true
+	}
+	target := canonicalPath(worktreePath)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, lease := range m.leases {
+		if canonicalPath(lease.Path) == target {
+			return true
+		}
+	}
+	return false
 }
 
 func defaultRunCommand(ctx context.Context, dir string, name string, args ...string) ([]byte, error) {
@@ -310,15 +344,47 @@ func (m *Manager) Acquire(ctx context.Context, opts agentsvc.WorktreeAcquireOpti
 	baseSHA := strings.TrimSpace(string(shaOut))
 
 	leaseID := generateLeaseID(opts.MemberName)
-	projectDir := filepath.Join(m.rootDir, projectID)
-	if err := os.MkdirAll(projectDir, 0o755); err != nil {
-		return agentsvc.WorktreeLease{}, err
-	}
-	leasePath := filepath.Join(projectDir, leaseID)
-
 	branch := strings.TrimSpace(opts.Branch)
 	if branch == "" {
 		branch = "kong/wt/" + leaseID
+	}
+
+	var projectDir, leasePath string
+	if explicitPath := strings.TrimSpace(opts.Path); explicitPath != "" {
+		absExplicit, aErr := filepath.Abs(explicitPath)
+		if aErr != nil {
+			return agentsvc.WorktreeLease{}, aErr
+		}
+		leasePath = filepath.Clean(absExplicit)
+		projectDir = filepath.Dir(leasePath)
+	} else if opts.UseBranchHashPath || strings.TrimSpace(opts.WorktreesDirectory) != "" {
+		dirSetting := strings.TrimSpace(opts.WorktreesDirectory)
+		if dirSetting == "" && m.settings != nil {
+			dirSetting = m.settings.Get().WorktreesDirectory
+		}
+		home, _ := os.UserHomeDir()
+		parentRoot, ok := ResolveWorktreesDirectory(dirSetting, m.rootDir, home)
+		if !ok {
+			return agentsvc.WorktreeLease{}, fmt.Errorf("%w: worktrees directory %q must be an absolute non-root path", ErrInvalidOption, dirSetting)
+		}
+		gitCommonDir := filepath.Join(repoRoot, ".git")
+		if commonOut, cErr := m.runCmd(ctx, repoRoot, "git", "rev-parse", "--path-format=absolute", "--git-common-dir"); cErr == nil {
+			if trimmed := strings.TrimSpace(string(commonOut)); trimmed != "" {
+				gitCommonDir = trimmed
+			}
+		}
+		allocated, aErr := AllocateWorktreePath(parentRoot, repoRoot, gitCommonDir, branch)
+		if aErr != nil {
+			return agentsvc.WorktreeLease{}, aErr
+		}
+		leasePath = allocated
+		projectDir = filepath.Dir(leasePath)
+	} else {
+		projectDir = filepath.Join(m.rootDir, projectID)
+		leasePath = filepath.Join(projectDir, leaseID)
+	}
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		return agentsvc.WorktreeLease{}, err
 	}
 
 	// Check whether the requested branch already exists.
@@ -347,6 +413,7 @@ func (m *Manager) Acquire(ctx context.Context, opts agentsvc.WorktreeAcquireOpti
 		ProjectRoot: repoRoot,
 		SessionID:   strings.TrimSpace(opts.SessionID),
 		MemberName:  strings.TrimSpace(opts.MemberName),
+		Origin:      strings.TrimSpace(opts.Origin),
 		Path:        leasePath,
 		Branch:      branch,
 		BaseRef:     baseRef,
