@@ -198,6 +198,24 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 	}
 }
 
+func (s *Server) assertCheckoutIdle(ctx context.Context, path string) *APIError {
+	if s.agent == nil {
+		return nil
+	}
+	root, _, ok := findGitRepoRoot(ctx, path)
+	if !ok {
+		root = path
+	}
+	if busy, isBusy := s.agent.HasActiveTurnInCheckout(root); isBusy {
+		label := strings.TrimSpace(busy.Title)
+		if label == "" {
+			label = busy.ID
+		}
+		return NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("cannot switch branch while session %q has an active turn in this checkout", label))
+	}
+	return nil
+}
+
 func (s *Server) registerWorktreeMethods() {
 	s.RegisterMethod("worktree.settings.get", "Fetch global and per-project Git worktree settings.", false, func(_ context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
 		if s.agent == nil {

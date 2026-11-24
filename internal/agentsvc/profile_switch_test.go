@@ -131,10 +131,10 @@ func TestProviderSwitchServiceFourStatesAndHandoffCaps(t *testing.T) {
 		t.Fatalf("expected switch_model_in_session, got %+v", d2)
 	}
 
-	// 3. restart_and_resume (cwd or RuntimeMode changed within same driver)
+	// 3. restart_and_resume (RuntimeMode changed within same driver and cwd)
 	d3 := sw.Evaluate(sess, live, TargetTurnConfig{
 		Profile:     codexProf,
-		Cwd:         "/repo-wt-1",
+		Cwd:         "/repo",
 		RuntimeMode: RuntimeModeWorkspaceWrite,
 	})
 	if d3.Kind != TransitionRestartAndResume || d3.ResumeNativeThreadID != "thr-codex-1" {

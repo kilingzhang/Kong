@@ -526,6 +526,8 @@ func GitBranches(ctx context.Context, workspacePath string) (FSGitBranchesOutput
 	}
 	curOut, _, _ := runGitWithTimeout(ctx, 2*time.Second, root, "", "branch", "--show-current")
 	current := strings.TrimSpace(curOut)
+	defaultBranch := detectGitDefaultBranch(ctx, root, current)
+	wtByBranch := mapWorktreesByBranch(ctx, root)
 
 	raw, _, err := runBoundedGit(ctx, root, "for-each-ref", "--sort=-committerdate",
 		"--format=%(refname:short)%09%(HEAD)%09%(upstream:short)%09%(committerdate:unix)%09%(refname)%09%(contents:subject)",
@@ -555,13 +557,21 @@ func GitBranches(ctx context.Context, workspacePath string) (FSGitBranchesOutput
 		if len(parts) >= 6 {
 			subj = strings.TrimSpace(parts[5])
 		}
+		wtPath := ""
+		isDef := false
+		if !isRemote {
+			wtPath = wtByBranch[name]
+			isDef = defaultBranch != "" && name == defaultBranch
+		}
 		branches = append(branches, FSGitBranchItem{
-			Name:      name,
-			Current:   isCurr,
-			Remote:    isRemote,
-			Upstream:  strings.TrimSpace(parts[2]),
-			Subject:   subj,
-			UpdatedAt: ts,
+			Name:         name,
+			Current:      isCurr,
+			Remote:       isRemote,
+			IsDefault:    isDef,
+			WorktreePath: wtPath,
+			Upstream:     strings.TrimSpace(parts[2]),
+			Subject:      subj,
+			UpdatedAt:    ts,
 		})
 	}
 	return FSGitBranchesOutput{
@@ -570,6 +580,159 @@ func GitBranches(ctx context.Context, workspacePath string) (FSGitBranchesOutput
 		Current:  current,
 		Branches: branches,
 	}, nil
+}
+
+func mapWorktreesByBranch(ctx context.Context, root string) map[string]string {
+	out := make(map[string]string)
+	raw, _, err := runGitWithTimeout(ctx, 3*time.Second, root, "", "worktree", "list", "--porcelain")
+	if err != nil {
+		return out
+	}
+	var curPath string
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			curPath = ""
+			continue
+		}
+		if strings.HasPrefix(line, "worktree ") {
+			curPath = filepath.Clean(strings.TrimSpace(strings.TrimPrefix(line, "worktree ")))
+			continue
+		}
+		if strings.HasPrefix(line, "branch ") && curPath != "" {
+			ref := strings.TrimSpace(strings.TrimPrefix(line, "branch "))
+			br := strings.TrimPrefix(ref, "refs/heads/")
+			if br != "" {
+				out[br] = curPath
+			}
+		}
+	}
+	return out
+}
+
+// ParsePRReference parses "#123", "123", or GitHub PR URLs into a positive PR number.
+func ParsePRReference(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, false
+	}
+	if strings.HasPrefix(s, "#") {
+		n, err := strconv.Atoi(strings.TrimPrefix(s, "#"))
+		return n, err == nil && n > 0
+	}
+	if n, err := strconv.Atoi(s); err == nil && n > 0 {
+		return n, true
+	}
+	if idx := strings.Index(s, "/pull/"); idx >= 0 {
+		rest := s[idx+len("/pull/"):]
+		for i, r := range rest {
+			if r < '0' || r > '9' {
+				rest = rest[:i]
+				break
+			}
+		}
+		n, err := strconv.Atoi(rest)
+		return n, err == nil && n > 0
+	}
+	return 0, false
+}
+
+// GitCheckoutPR fetches a pull request ref and checks it out into a reused or new worktree
+// (or directly in the repo if CreateWorktree is false).
+func GitCheckoutPR(ctx context.Context, in FSGitCheckoutPRInput, wtMgr agentsvc.WorktreeManager) (FSGitCheckoutPROutput, error) {
+	root, _, ok := findGitRepoRoot(ctx, in.Path)
+	if !ok {
+		return FSGitCheckoutPROutput{}, errors.New("not a git repository")
+	}
+	prNum, ok := ParsePRReference(in.PRRef)
+	if !ok {
+		return FSGitCheckoutPROutput{}, fmt.Errorf("invalid pull request reference %q", in.PRRef)
+	}
+	branch := fmt.Sprintf("pr/%d", prNum)
+	remoteRef := fmt.Sprintf("refs/remotes/origin/pr/%d", prNum)
+	fetchSpec := fmt.Sprintf("refs/pull/%d/head:%s", prNum, remoteRef)
+
+	// Fetch PR head from origin (works with local bare remotes too).
+	if _, stderr, err := runGitWithTimeout(ctx, 25*time.Second, root, "", "fetch", "--force", "origin", fetchSpec); err != nil {
+		if _, _, verifyErr := runGitWithTimeout(ctx, 2*time.Second, root, "", "show-ref", "--verify", "--quiet", remoteRef); verifyErr != nil {
+			msg := strings.TrimSpace(stderr)
+			if msg == "" {
+				msg = err.Error()
+			}
+			return FSGitCheckoutPROutput{}, fmt.Errorf("fetch PR #%d: %s", prNum, msg)
+		}
+	}
+
+	// Reuse existing worktree if branch is already checked out in one.
+	wtByBranch := mapWorktreesByBranch(ctx, root)
+	if existingWT, exists := wtByBranch[branch]; exists && existingWT != "" {
+		refreshed, err := safeRefreshWorktreeToRef(ctx, existingWT, branch, remoteRef)
+		if err != nil {
+			return FSGitCheckoutPROutput{}, err
+		}
+		return FSGitCheckoutPROutput{
+			PRNumber:     prNum,
+			Branch:       branch,
+			WorktreePath: existingWT,
+			Reused:       true,
+			Refreshed:    refreshed,
+		}, nil
+	}
+
+	if !in.CreateWorktree {
+		if _, stderr, err := runGitWithTimeout(ctx, 20*time.Second, root, "", "checkout", "-B", branch, remoteRef); err != nil {
+			return FSGitCheckoutPROutput{}, fmt.Errorf("checkout PR #%d: %s", prNum, strings.TrimSpace(stderr))
+		}
+		return FSGitCheckoutPROutput{
+			PRNumber:     prNum,
+			Branch:       branch,
+			WorktreePath: root,
+		}, nil
+	}
+
+	if wtMgr != nil {
+		lease, err := wtMgr.Acquire(ctx, agentsvc.WorktreeAcquireOptions{
+			ProjectID:         strings.TrimSpace(in.ProjectID),
+			ProjectRoot:       root,
+			SessionID:         strings.TrimSpace(in.SessionID),
+			Origin:            agentsvc.WorktreeOriginSession,
+			Branch:            branch,
+			BaseRef:           remoteRef,
+			UseBranchHashPath: true,
+		})
+		if err != nil {
+			return FSGitCheckoutPROutput{}, err
+		}
+		return FSGitCheckoutPROutput{
+			PRNumber:     prNum,
+			Branch:       lease.Branch,
+			WorktreePath: lease.Path,
+		}, nil
+	}
+
+	return FSGitCheckoutPROutput{}, errors.New("worktree manager is unavailable")
+}
+
+// safeRefreshWorktreeToRef tries fast-forward merge first; if diverged, saves a backup ref
+// refs/kong/pre-refresh/<branch>-<ts> and applies git reset --merge so uncommitted files are preserved.
+func safeRefreshWorktreeToRef(ctx context.Context, wtPath, branch, targetRef string) (bool, error) {
+	headBefore, _, _ := runGitWithTimeout(ctx, 2*time.Second, wtPath, "", "rev-parse", "HEAD")
+	targetSHA, _, err := runGitWithTimeout(ctx, 2*time.Second, wtPath, "", "rev-parse", targetRef)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(headBefore) == strings.TrimSpace(targetSHA) {
+		return false, nil
+	}
+	if _, _, err := runGitWithTimeout(ctx, 10*time.Second, wtPath, "", "merge", "--ff-only", targetRef); err == nil {
+		return true, nil
+	}
+	backupRef := fmt.Sprintf("refs/kong/pre-refresh/%s-%d", strings.ReplaceAll(branch, "/", "-"), time.Now().Unix())
+	_, _, _ = runGitWithTimeout(ctx, 2*time.Second, wtPath, "", "update-ref", backupRef, "HEAD")
+	if _, stderr, err := runGitWithTimeout(ctx, 10*time.Second, wtPath, "", "reset", "--merge", targetRef); err != nil {
+		return false, fmt.Errorf("cannot safely refresh worktree %s (backup saved at %s): %s", wtPath, backupRef, strings.TrimSpace(stderr))
+	}
+	return true, nil
 }
 
 // GitCheckout switches to an existing branch or creates a new branch in the repository.

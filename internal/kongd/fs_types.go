@@ -140,12 +140,30 @@ type FSGitBranchesInput struct {
 }
 
 type FSGitBranchItem struct {
-	Name      string `json:"name"`
-	Current   bool   `json:"current,omitempty"`
-	Remote    bool   `json:"remote,omitempty"`
-	Upstream  string `json:"upstream,omitempty"`
-	Subject   string `json:"subject,omitempty"`
-	UpdatedAt int64  `json:"updated_at,omitempty"`
+	Name         string `json:"name"`
+	Current      bool   `json:"current,omitempty"`
+	Remote       bool   `json:"remote,omitempty"`
+	IsDefault    bool   `json:"is_default,omitempty"`
+	WorktreePath string `json:"worktree_path,omitempty"`
+	Upstream     string `json:"upstream,omitempty"`
+	Subject      string `json:"subject,omitempty"`
+	UpdatedAt    int64  `json:"updated_at,omitempty"`
+}
+
+type FSGitCheckoutPRInput struct {
+	Path           string `json:"path"`
+	PRRef          string `json:"pr_ref"`
+	CreateWorktree bool   `json:"create_worktree,omitempty"`
+	ProjectID      string `json:"project_id,omitempty"`
+	SessionID      string `json:"session_id,omitempty"`
+}
+
+type FSGitCheckoutPROutput struct {
+	PRNumber     int    `json:"pr_number"`
+	Branch       string `json:"branch"`
+	WorktreePath string `json:"worktree_path,omitempty"`
+	Reused       bool   `json:"reused,omitempty"`
+	Refreshed    bool   `json:"refreshed,omitempty"`
 }
 
 type FSGitBranchesOutput struct {

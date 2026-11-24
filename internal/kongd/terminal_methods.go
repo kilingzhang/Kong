@@ -41,6 +41,9 @@ func (s *Server) registerTerminalMethods() {
 		if paused := s.resourceTerminalAdmission(in.AgentSessionID); paused != nil {
 			return nil, paused
 		}
+		if strings.TrimSpace(in.AgentSessionID) != "" && s.agent != nil {
+			_, _ = s.agent.RestoreMissingWorktree(context.Background(), in.AgentSessionID)
+		}
 		info, err := s.terms.Create(in)
 		if err != nil {
 			return nil, mapTerminalError(err)

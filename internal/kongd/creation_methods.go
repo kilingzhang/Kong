@@ -326,7 +326,14 @@ func (s *Server) ensureSessionWorkspaceReady(ctx context.Context, sessionID stri
 		return nil
 	}
 	sess, _, ok := s.agent.FindSession(sessionID)
-	if !ok || !sess.IsCreation() {
+	if !ok {
+		return nil
+	}
+	if !sess.IsCreation() {
+		if strings.TrimSpace(sess.WorktreePath) != "" {
+			_, err := s.agent.RestoreMissingWorktree(ctx, sessionID)
+			return err
+		}
 		return nil
 	}
 	repoGoMod := filepath.Join(creation.RepoDir(s.cfg.StateDir), "go.mod")

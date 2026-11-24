@@ -101,7 +101,17 @@ func (svc *ProviderSwitchService) Evaluate(sess Session, live LiveSessionSnapsho
 			}
 		}
 
-		if liveInst != normProfile.ProviderInstanceID || (targetCwd != "" && liveCwd != "" && liveCwd != targetCwd) || liveMode != normMode {
+		if targetCwd != "" && liveCwd != "" && normalizeWorktreePathKey(liveCwd) != normalizeWorktreePathKey(targetCwd) {
+			return TransitionDecision{
+				Kind:              TransitionCreateWithHandoff,
+				TargetProfile:     normProfile,
+				TargetCwd:         targetCwd,
+				TargetRuntimeMode: normMode,
+				Reason:            "worktree or working directory changed",
+			}
+		}
+
+		if liveInst != normProfile.ProviderInstanceID || liveMode != normMode {
 			resumeID := firstNonEmptyTrimmed(live.NativeThreadID, sess.ActiveNativeThreadID())
 			return TransitionDecision{
 				Kind:                 TransitionRestartAndResume,
@@ -109,7 +119,7 @@ func (svc *ProviderSwitchService) Evaluate(sess Session, live LiveSessionSnapsho
 				TargetCwd:            targetCwd,
 				TargetRuntimeMode:    normMode,
 				ResumeNativeThreadID: resumeID,
-				Reason:               "provider instance, worktree cwd, or runtime mode changed",
+				Reason:               "provider instance or runtime mode changed",
 			}
 		}
 

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"kong/internal/agentsvc"
 )
 
 const (
@@ -583,10 +585,47 @@ func (s *Server) registerFSMethods() {
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
+		if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
+			return nil, apiErr
+		}
 		in.Path = targetPath
 		out, err := GitCheckout(ctx, in)
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return out, nil
+	})
+
+	s.RegisterMethod("fs.git.checkout_pr", "Fetch and check out a GitHub pull request into a reused or new worktree.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		var in FSGitCheckoutPRInput
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.Path) == "" || strings.TrimSpace(in.PRRef) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "path and pr_ref are required")
+		}
+		targetPath, _, err := resolveFSPath(in.Path)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if !in.CreateWorktree {
+			if apiErr := s.assertCheckoutIdle(ctx, targetPath); apiErr != nil {
+				return nil, apiErr
+			}
+		}
+		in.Path = targetPath
+		var wtMgr agentsvc.WorktreeManager
+		if s.agent != nil {
+			wtMgr = s.agent.Worktrees()
+		}
+		out, err := GitCheckoutPR(ctx, in, wtMgr)
+		if err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if sid := strings.TrimSpace(in.SessionID); sid != "" && s.agent != nil && out.WorktreePath != "" {
+			wt := out.WorktreePath
+			br := out.Branch
+			_, _, _ = s.agent.UpdateSessionWorkspace(sid, agentsvc.SessionWorkspacePatch{
+				WorktreePath: &wt,
+				Branch:       &br,
+			})
 		}
 		return out, nil
 	})
