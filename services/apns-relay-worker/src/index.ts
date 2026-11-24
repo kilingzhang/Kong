@@ -28,6 +28,8 @@ const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_ROWS = 5;
 const IP_LIMIT_PER_MIN = 60;
 const TOKEN_LIMIT_PER_MIN = 30;
+const APNS_UPDATE_EXPIRATION_SEC = 300;
+const APNS_END_EXPIRATION_SEC = 60;
 const ALLOWED_PHASES = new Set([
   "waiting_for_approval",
   "waiting_for_input",
@@ -388,6 +390,10 @@ export async function handleRequest(
   const sandboxBase = (env.APNS_SANDBOX_BASE_URL ?? "").trim().replace(/\/+$/, "") || DEFAULT_SANDBOX_BASE;
   const targetUrl = `${environment === "sandbox" ? sandboxBase : prodBase}/3/device/${tokenHex}`;
   const priority = body?.priority === 5 ? "5" : "10";
+  let expiration = event === "end" ? timestamp + APNS_END_EXPIRATION_SEC : timestamp + APNS_UPDATE_EXPIRATION_SEC;
+  if (event !== "end" && Number(body?.staleDate) > timestamp) {
+    expiration = Math.min(expiration, Math.trunc(Number(body.staleDate)));
+  }
 
   let apnsResp: Response;
   try {
@@ -398,7 +404,7 @@ export async function handleRequest(
         "apns-push-type": "liveactivity",
         "apns-topic": `${bundleId}.push-type.liveactivity`,
         "apns-priority": priority,
-        "apns-expiration": "0",
+        "apns-expiration": String(expiration),
         "content-type": "application/json",
       },
       body: apnsPayload,

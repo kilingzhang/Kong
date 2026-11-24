@@ -118,6 +118,8 @@ test("Cloudflare Worker APNs relay signs valid ES256 JWT, caches it, handles 410
   assert.equal(capturedUrl, `https://api.push.apple.com/3/device/${validToken}`);
   assert.equal(capturedInit.headers["apns-push-type"], "liveactivity");
   assert.equal(capturedInit.headers["apns-topic"], "app.kong.push-type.liveactivity");
+  assert.equal(capturedInit.headers["apns-priority"], "10");
+  assert.equal(capturedInit.headers["apns-expiration"], String(Math.floor(now / 1000) + 300));
 
   const authHeader = capturedInit.headers.authorization;
   assert.ok(authHeader.startsWith("bearer "));
@@ -174,4 +176,22 @@ test("Cloudflare Worker APNs relay signs valid ES256 JWT, caches it, handles 410
     { fetchImpl: mockFetch, nowMs: () => now },
   );
   assert.equal(badResp.status, 400);
+
+  // 6. End event uses 60s expiration window (non-zero)
+  upstreamStatus = 200;
+  upstreamBody = "";
+  const endResp = await handleRequest(
+    new Request("https://relay.example/v1/apns/live-activity", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer worker-secret",
+        "cf-connecting-ip": "203.0.113.10",
+      },
+      body: JSON.stringify({ ...payload, event: "end", dismissalDate: Math.floor(now / 1000) + 8 }),
+    }),
+    env,
+    { fetchImpl: mockFetch, nowMs: () => now },
+  );
+  assert.equal(endResp.status, 200);
+  assert.equal(capturedInit.headers["apns-expiration"], String(Math.floor(now / 1000) + 60));
 });

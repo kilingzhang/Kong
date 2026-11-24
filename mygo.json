@@ -53,8 +53,10 @@
       ],
       "NSSupportsLiveActivities": true,
       "NSSupportsLiveActivitiesFrequentUpdates": true,
+      "CADisableMinimumFrameRateOnPhone": true,
       "UIBackgroundModes": [
-        "audio"
+        "audio",
+        "remote-notification"
       ]
     },
     "extensions": [

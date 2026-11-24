@@ -85,18 +85,22 @@ func TestAPNSRelayForwardingJWTCacheAndValidation(t *testing.T) {
 	now := time.Unix(1763800000, 0)
 
 	var (
-		gotPath    string
-		gotTopic   string
-		gotType    string
-		gotAuth    string
-		gotBody    map[string]any
-		respStatus = http.StatusOK
-		respBody   = ""
+		gotPath       string
+		gotTopic      string
+		gotType       string
+		gotPriority   string
+		gotExpiration string
+		gotAuth       string
+		gotBody       map[string]any
+		respStatus    = http.StatusOK
+		respBody      = ""
 	)
 	fakeApple := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotTopic = r.Header.Get("apns-topic")
 		gotType = r.Header.Get("apns-push-type")
+		gotPriority = r.Header.Get("apns-priority")
+		gotExpiration = r.Header.Get("apns-expiration")
 		gotAuth = r.Header.Get("authorization")
 		gotBody = nil
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
@@ -188,6 +192,9 @@ func TestAPNSRelayForwardingJWTCacheAndValidation(t *testing.T) {
 	if gotTopic != "app.kong.push-type.liveactivity" || gotType != "liveactivity" {
 		t.Fatalf("unexpected APNs headers topic=%q type=%q", gotTopic, gotType)
 	}
+	if gotPriority != "10" || gotExpiration != "1763800300" {
+		t.Fatalf("expected priority=10 and non-zero store-and-forward expiration=1763800300, got priority=%q expiration=%q", gotPriority, gotExpiration)
+	}
 	if !strings.HasPrefix(gotAuth, "bearer ") {
 		t.Fatalf("missing bearer JWT header: %q", gotAuth)
 	}
@@ -245,5 +252,25 @@ func TestAPNSRelayForwardingJWTCacheAndValidation(t *testing.T) {
 	h.ServeHTTP(rec, httpReqBad)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid deep link, got %d", rec.Code)
+	}
+
+	// 7. End event uses shorter 60s expiration window (never 0).
+	respStatus = http.StatusOK
+	respBody = ""
+	endObj := reqObj
+	endObj.Event = "end"
+	endObj.Timestamp = now.Unix()
+	endObj.DismissalDate = now.Unix() + 8
+	rawEnd, _ := json.Marshal(endObj)
+	httpReqEnd := httptest.NewRequest(http.MethodPost, "/v1/apns/live-activity", bytes.NewReader(rawEnd))
+	httpReqEnd.Header.Set("Authorization", "Bearer secret-relay-token")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httpReqEnd)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for end event, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	wantEndExp := "1763802820" // (1763800000 + 46*60) + 60
+	if gotExpiration != wantEndExp {
+		t.Fatalf("expected end event expiration=%s, got %q", wantEndExp, gotExpiration)
 	}
 }

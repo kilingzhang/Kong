@@ -191,9 +191,6 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	a.hub.conns["mac-studio"] = &serverConnState{connected: true}
 	a.hub.mu.Unlock()
 	a.mobileLiveActivity.testRegisterHook = func(sid string, in kongd.LiveActivityRegisterInput) error {
-		if sid != "mac-studio" {
-			t.Fatalf("unexpected server id %q", sid)
-		}
 		regMu.Lock()
 		regLog = append(regLog, in)
 		regMu.Unlock()
@@ -222,6 +219,13 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 		Environment: "production",
 		Active:      true,
 	})
+
+	// Connecting a 2nd remote host flips MultiHost from false -> true and re-syncs all hosts.
+	a.hub.mu.Lock()
+	a.hub.conns["linux-box"] = &serverConnState{connected: true}
+	a.hub.mu.Unlock()
+	a.syncLiveActivityTokensToAllServers()
+
 	a.handleMobileLiveActivityPushTokenEvent(liveactivity.PushTokenEvent{
 		Kind:        "update",
 		ActivityID:  "act-99",
@@ -231,17 +235,59 @@ func TestMobileLiveActivityPriorityDirtyCheckAndSessionDeepLink(t *testing.T) {
 	})
 
 	regMu.Lock()
-	defer regMu.Unlock()
-	if len(regLog) != 2 {
-		t.Fatalf("expected 2 dirty-checked LiveActivityRegister calls (start, then start+update), got %d", len(regLog))
+	if len(regLog) != 4 {
+		regMu.Unlock()
+		t.Fatalf("expected 4 dirty-checked LiveActivityRegister calls (start, start+update, then multi-host sync to both hosts), got %d", len(regLog))
 	}
-	if regLog[0].PushToStartToken != startTok || regLog[0].PushToken != "" {
+	if regLog[0].PushToStartToken != startTok || regLog[0].PushToken != "" || regLog[0].MultiHost || regLog[0].ServerID != "mac-studio" {
+		regMu.Unlock()
 		t.Fatalf("unexpected 1st register payload: %+v", regLog[0])
 	}
-	if regLog[1].PushToStartToken != startTok || regLog[1].PushToken != updTok || regLog[1].ActivityID != "act-99" {
+	if regLog[1].PushToStartToken != startTok || regLog[1].PushToken != updTok || regLog[1].ActivityID != "act-99" || regLog[1].MultiHost {
+		regMu.Unlock()
 		t.Fatalf("unexpected 2nd register payload: %+v", regLog[1])
 	}
-	if unregCt != 1 {
-		t.Fatalf("expected 1 unregister call when activity ended, got %d", unregCt)
+	if !regLog[2].MultiHost || !regLog[3].MultiHost {
+		regMu.Unlock()
+		t.Fatalf("expected MultiHost=true once 2nd remote host connected, got %+v %+v", regLog[2], regLog[3])
+	}
+	if unregCt != 2 {
+		regMu.Unlock()
+		t.Fatalf("expected 2 unregister calls (one per connected host) when activity ended, got %d", unregCt)
+	}
+	regMu.Unlock()
+
+	// 8. Foreground refresh forces an ActivityKit snapshot sync even when visible state matches lastSnap.
+	a.setAgentSessionStatus(sess1.ID, "running", "")
+	fake.mu.Lock()
+	updatesBeforeForeground := len(fake.updates)
+	fake.mu.Unlock()
+	a.refreshMobileLiveActivityOnForeground()
+	fake.mu.Lock()
+	updatesAfterForeground := len(fake.updates)
+	fake.mu.Unlock()
+	if updatesAfterForeground != updatesBeforeForeground+1 {
+		t.Fatalf("expected refreshMobileLiveActivityOnForeground to force a fresh ActivityKit sync, before=%d after=%d", updatesBeforeForeground, updatesAfterForeground)
+	}
+
+	// 9. Both server-qualified escaped and unqualified remote session deep links resolve to @host/sess ID.
+	remoteID := "@host:mac-b/sess-remote-42"
+	a.agent.index.Sessions = append(a.agent.index.Sessions, agentsvc.Session{
+		ID:        remoteID,
+		ProjectID: proj.ID,
+		Title:     "Remote Task",
+		Status:    "running",
+	})
+	a.agent.sessionIdxByID = nil
+	a.phoneOnSessionList = true
+	a.handleOpenURL("kong://session/@host:mac-b%2Fsess-remote-42")
+	if a.phoneOnSessionList || blk.SessionID != remoteID {
+		t.Fatalf("expected escaped qualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.phoneOnSessionList)
+	}
+	blk.SessionID = ""
+	a.phoneOnSessionList = true
+	a.handleOpenURL("kong://session/sess-remote-42")
+	if a.phoneOnSessionList || blk.SessionID != remoteID {
+		t.Fatalf("expected unqualified remote deep link to resolve to %q, got session=%q onList=%v", remoteID, blk.SessionID, a.phoneOnSessionList)
 	}
 }

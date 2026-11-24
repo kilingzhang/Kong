@@ -28,9 +28,17 @@ const (
 	liveActivityDevicesFileName = "liveactivity-devices.json"
 	liveActivityMaxRows         = 5
 	liveActivityDebounceWindow  = 800 * time.Millisecond
-	liveActivityStaleTTLSeconds = 600
+	liveActivityStaleTTLSeconds = 1800
 	liveActivityDismissDelaySec = 8
 )
+
+var defaultLiveActivityRetryBackoffs = []time.Duration{
+	2 * time.Second,
+	5 * time.Second,
+	15 * time.Second,
+	30 * time.Second,
+	60 * time.Second,
+}
 
 type liveActivityDeviceRecord struct {
 	DeviceID         string `json:"device_id"`
@@ -41,21 +49,29 @@ type liveActivityDeviceRecord struct {
 	Locale           string `json:"locale,omitempty"`
 	RelayURL         string `json:"relay_url,omitempty"`
 	RelayToken       string `json:"relay_token,omitempty"`
+	ServerID         string `json:"server_id,omitempty"`
+	HostLabel        string `json:"host_label,omitempty"`
+	MultiHost        bool   `json:"multi_host,omitempty"`
 	UpdatedAtUnix    int64  `json:"updated_at_unix"`
 
-	// Ephemeral runtime dirty-check state (not persisted).
+	// Ephemeral runtime dirty-check and retry state (not persisted).
 	lastContentHash      string
+	lastFailedHash       string
 	hadActiveOrAttention bool
+	ending               bool
 	lastHeadline         string
 	lastSessionID        string
 	lastDeepLink         string
 	remoteStartSent      bool
+	retryAttempt         int
+	nextRetryAt          time.Time
 }
 
 type liveActivityPusher struct {
-	server *Server
-	client *http.Client
-	nowFn  func() time.Time
+	server        *Server
+	client        *http.Client
+	nowFn         func() time.Time
+	retryBackoffs []time.Duration
 
 	mu            sync.Mutex
 	closed        bool
@@ -63,6 +79,8 @@ type liveActivityPusher struct {
 	lastSnap      agentsvc.IndexSnapshot
 	hasSnap       bool
 	debounceTimer *time.Timer
+	retryTimer    *time.Timer
+	retryTimerAt  time.Time
 	pushCtx       context.Context
 	pushCancel    context.CancelFunc
 	lastPushAt    int64
@@ -72,12 +90,13 @@ type liveActivityPusher struct {
 func newLiveActivityPusher(s *Server) *liveActivityPusher {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &liveActivityPusher{
-		server:     s,
-		client:     &http.Client{Timeout: 12 * time.Second},
-		nowFn:      time.Now,
-		devices:    make(map[string]*liveActivityDeviceRecord),
-		pushCtx:    ctx,
-		pushCancel: cancel,
+		server:        s,
+		client:        &http.Client{Timeout: 12 * time.Second},
+		nowFn:         time.Now,
+		retryBackoffs: defaultLiveActivityRetryBackoffs,
+		devices:       make(map[string]*liveActivityDeviceRecord),
+		pushCtx:       ctx,
+		pushCancel:    cancel,
 	}
 	p.loadLocked()
 	return p
@@ -147,6 +166,11 @@ func (p *liveActivityPusher) Close() {
 	if p.debounceTimer != nil {
 		p.debounceTimer.Stop()
 		p.debounceTimer = nil
+	}
+	if p.retryTimer != nil {
+		p.retryTimer.Stop()
+		p.retryTimer = nil
+		p.retryTimerAt = time.Time{}
 	}
 	cancel := p.pushCancel
 	p.mu.Unlock()
@@ -263,16 +287,28 @@ func (p *liveActivityPusher) Register(in LiveActivityRegisterInput) error {
 	if pushTok != "" {
 		if rec.PushToken != pushTok {
 			rec.lastContentHash = ""
+			rec.lastFailedHash = ""
+			rec.retryAttempt = 0
+			rec.nextRetryAt = time.Time{}
+			rec.ending = false
 		}
 		rec.PushToken = pushTok
 		rec.ActivityID = strings.TrimSpace(in.ActivityID)
 		rec.remoteStartSent = false
 	}
 	if startTok != "" {
+		if rec.PushToStartToken != startTok {
+			rec.remoteStartSent = false
+			rec.retryAttempt = 0
+			rec.nextRetryAt = time.Time{}
+		}
 		rec.PushToStartToken = startTok
 	}
 	rec.Environment = env
 	if loc := strings.TrimSpace(in.Locale); loc != "" {
+		if rec.Locale != loc {
+			rec.lastContentHash = ""
+		}
 		rec.Locale = loc
 	}
 	if relayURL != "" {
@@ -280,6 +316,22 @@ func (p *liveActivityPusher) Register(in LiveActivityRegisterInput) error {
 	}
 	if tok := strings.TrimSpace(in.RelayToken); tok != "" {
 		rec.RelayToken = tok
+	}
+	if srvID := strings.TrimSpace(in.ServerID); srvID != "" {
+		if rec.ServerID != srvID {
+			rec.lastContentHash = ""
+		}
+		rec.ServerID = srvID
+	}
+	if lbl := strings.TrimSpace(in.HostLabel); lbl != "" {
+		if rec.HostLabel != lbl {
+			rec.lastContentHash = ""
+		}
+		rec.HostLabel = lbl
+	}
+	if rec.MultiHost != in.MultiHost {
+		rec.MultiHost = in.MultiHost
+		rec.lastContentHash = ""
 	}
 	rec.UpdatedAtUnix = p.nowFn().Unix()
 	p.saveLocked()
@@ -310,7 +362,11 @@ func (p *liveActivityPusher) Unregister(in LiveActivityUnregisterInput) {
 		rec.PushToken = ""
 		rec.ActivityID = ""
 		rec.lastContentHash = ""
+		rec.lastFailedHash = ""
 		rec.hadActiveOrAttention = false
+		rec.ending = false
+		rec.retryAttempt = 0
+		rec.nextRetryAt = time.Time{}
 	}
 	if in.ClearStartToken {
 		rec.PushToStartToken = ""
@@ -390,7 +446,7 @@ func (p *liveActivityPusher) NotifySessionEvent(ev agentsvc.SessionEvent) {
 	}
 	immediate := false
 	switch ev.Type {
-	case "request_created", "request_resolved", "turn_completed", "turn_failed", "turn_interrupted":
+	case "request_opened", "request_created", "request_resolved", "turn_completed", "turn_failed", "turn_interrupted":
 		immediate = true
 	case "turn_started", "session_status_changed":
 		immediate = false
@@ -445,11 +501,13 @@ func (p *liveActivityPusher) scheduleLockedCheck(immediate bool) {
 }
 
 type liveActivityDispatchJob struct {
-	deviceID  string
-	tokenKind string // "update" | "start"
-	relayURL  string
-	relayTok  string
-	req       relay.APNSLiveActivityRequest
+	deviceID     string
+	tokenKind    string // "update" | "start"
+	contentHash  string
+	isCompletion bool
+	relayURL     string
+	relayTok     string
+	req          relay.APNSLiveActivityRequest
 }
 
 func (p *liveActivityPusher) flush() {
@@ -460,7 +518,10 @@ func (p *liveActivityPusher) flush() {
 	}
 	snap := p.lastSnap
 	now := p.nowFn()
-	var jobs []liveActivityDispatchJob
+	var (
+		jobs          []liveActivityDispatchJob
+		nextRetryWait time.Duration
+	)
 
 	for _, rec := range p.devices {
 		relayURL, relayTok := p.resolveRelayLocked(rec)
@@ -468,37 +529,77 @@ func (p *liveActivityPusher) flush() {
 			continue
 		}
 		state, hasActive := p.computeContentState(snap, rec, now)
+		hash := hashContentState(state)
+
+		if !rec.nextRetryAt.IsZero() && now.Before(rec.nextRetryAt) {
+			if rec.lastFailedHash == hash {
+				wait := rec.nextRetryAt.Sub(now)
+				if nextRetryWait == 0 || wait < nextRetryWait {
+					nextRetryWait = wait
+				}
+				continue
+			}
+			// State changed since the failed attempt; clear backoff and try immediately.
+			rec.nextRetryAt = time.Time{}
+			rec.retryAttempt = 0
+			rec.lastFailedHash = ""
+		}
+
 		if !hasActive {
 			rec.remoteStartSent = false
-			if rec.PushToken != "" && rec.hadActiveOrAttention {
-				// Transition cleanly to completed and end the remote Live Activity.
-				rec.hadActiveOrAttention = false
-				endReq := relay.APNSLiveActivityRequest{
-					Token:         rec.PushToken,
-					Environment:   rec.Environment,
-					Event:         "end",
-					Timestamp:     now.Unix(),
-					DismissalDate: now.Unix() + liveActivityDismissDelaySec,
-					Priority:      10,
-					ContentState:  state,
+			if rec.PushToken != "" && rec.hadActiveOrAttention && !rec.ending {
+				if rec.lastContentHash == hash {
+					continue
 				}
-				rec.lastContentHash = hashContentState(state)
-				jobs = append(jobs, liveActivityDispatchJob{
-					deviceID:  rec.DeviceID,
-					tokenKind: "update",
-					relayURL:  relayURL,
-					relayTok:  relayTok,
-					req:       endReq,
-				})
-				// Clear ended activity token; keep PushToStartToken for future sessions.
-				rec.PushToken = ""
-				rec.ActivityID = ""
-				p.saveLocked()
+				rec.lastContentHash = hash
+				rec.ending = true
+				if rec.MultiHost {
+					// In multi-host setups, keep the shared Live Activity alive so
+					// other hosts with active sessions are not dismissed; push a
+					// completed snapshot for this host instead of event="end".
+					jobs = append(jobs, liveActivityDispatchJob{
+						deviceID:     rec.DeviceID,
+						tokenKind:    "update",
+						contentHash:  hash,
+						isCompletion: true,
+						relayURL:     relayURL,
+						relayTok:     relayTok,
+						req: relay.APNSLiveActivityRequest{
+							Token:        rec.PushToken,
+							Environment:  rec.Environment,
+							Event:        "update",
+							Timestamp:    now.Unix(),
+							StaleDate:    now.Unix() + liveActivityStaleTTLSeconds,
+							Priority:     10,
+							ContentState: state,
+						},
+					})
+				} else {
+					// Single-host mode: transition cleanly to completed and end the remote Live Activity.
+					// Keep PushToken until APNs confirms HTTP 200 (or 410) so transient failures can retry.
+					jobs = append(jobs, liveActivityDispatchJob{
+						deviceID:     rec.DeviceID,
+						tokenKind:    "update",
+						contentHash:  hash,
+						isCompletion: true,
+						relayURL:     relayURL,
+						relayTok:     relayTok,
+						req: relay.APNSLiveActivityRequest{
+							Token:         rec.PushToken,
+							Environment:   rec.Environment,
+							Event:         "end",
+							Timestamp:     now.Unix(),
+							DismissalDate: now.Unix() + liveActivityDismissDelaySec,
+							Priority:      10,
+							ContentState:  state,
+						},
+					})
+				}
 			}
 			continue
 		}
 
-		hash := hashContentState(state)
+		rec.ending = false
 		if rec.PushToken != "" {
 			if rec.lastContentHash == hash {
 				continue
@@ -508,22 +609,19 @@ func (p *liveActivityPusher) flush() {
 			rec.lastHeadline = state.Headline
 			rec.lastSessionID = state.SessionID
 			rec.lastDeepLink = state.DeepLink
-			priority := 5
-			if state.AttentionCount > 0 {
-				priority = 10
-			}
 			jobs = append(jobs, liveActivityDispatchJob{
-				deviceID:  rec.DeviceID,
-				tokenKind: "update",
-				relayURL:  relayURL,
-				relayTok:  relayTok,
+				deviceID:    rec.DeviceID,
+				tokenKind:   "update",
+				contentHash: hash,
+				relayURL:    relayURL,
+				relayTok:    relayTok,
 				req: relay.APNSLiveActivityRequest{
 					Token:        rec.PushToken,
 					Environment:  rec.Environment,
 					Event:        "update",
 					Timestamp:    now.Unix(),
 					StaleDate:    now.Unix() + liveActivityStaleTTLSeconds,
-					Priority:     priority,
+					Priority:     10,
 					ContentState: state,
 				},
 			})
@@ -538,10 +636,11 @@ func (p *liveActivityPusher) flush() {
 			rec.lastSessionID = state.SessionID
 			rec.lastDeepLink = state.DeepLink
 			jobs = append(jobs, liveActivityDispatchJob{
-				deviceID:  rec.DeviceID,
-				tokenKind: "start",
-				relayURL:  relayURL,
-				relayTok:  relayTok,
+				deviceID:    rec.DeviceID,
+				tokenKind:   "start",
+				contentHash: hash,
+				relayURL:    relayURL,
+				relayTok:    relayTok,
 				req: relay.APNSLiveActivityRequest{
 					Token:          rec.PushToStartToken,
 					Environment:    rec.Environment,
@@ -560,6 +659,9 @@ func (p *liveActivityPusher) flush() {
 			})
 		}
 	}
+	if nextRetryWait > 0 {
+		p.scheduleRetryLocked(nextRetryWait)
+	}
 	ctx := p.pushCtx
 	p.mu.Unlock()
 
@@ -571,10 +673,12 @@ func (p *liveActivityPusher) flush() {
 func (p *liveActivityPusher) dispatchJob(ctx context.Context, job liveActivityDispatchJob) {
 	body, err := json.Marshal(job.req)
 	if err != nil {
+		p.handleJobFailure(job, false)
 		return
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, job.relayURL, bytes.NewReader(body))
 	if err != nil {
+		p.handleJobFailure(job, false)
 		return
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
@@ -583,6 +687,7 @@ func (p *liveActivityPusher) dispatchJob(ctx context.Context, job liveActivityDi
 	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
+		p.handleJobFailure(job, ctx.Err() == nil)
 		p.recordPushOutcome("", err.Error())
 		return
 	}
@@ -591,17 +696,114 @@ func (p *liveActivityPusher) dispatchJob(ctx context.Context, job liveActivityDi
 	var out relay.APNSLiveActivityResponse
 	_ = json.Unmarshal(raw, &out)
 	if resp.StatusCode == http.StatusOK && out.OK {
+		p.handleJobSuccess(job)
 		p.recordPushOutcome(out.APNSID, "")
 		return
 	}
 	if resp.StatusCode == http.StatusGone || out.Unregistered {
 		p.evictDeadToken(job.deviceID, job.tokenKind, job.req.Token)
+	} else {
+		retryable := resp.StatusCode == http.StatusTooManyRequests ||
+			resp.StatusCode == http.StatusRequestTimeout ||
+			resp.StatusCode >= 500
+		p.handleJobFailure(job, retryable)
 	}
 	errMsg := out.Reason
 	if errMsg == "" {
 		errMsg = fmt.Sprintf("relay_status_%d", resp.StatusCode)
 	}
 	p.recordPushOutcome("", errMsg)
+}
+
+func (p *liveActivityPusher) handleJobSuccess(job liveActivityDispatchJob) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	rec := p.devices[job.deviceID]
+	if rec == nil {
+		return
+	}
+	rec.retryAttempt = 0
+	rec.nextRetryAt = time.Time{}
+	rec.lastFailedHash = ""
+	if job.isCompletion && rec.ending && rec.lastContentHash == job.contentHash {
+		rec.ending = false
+		rec.hadActiveOrAttention = false
+		if job.req.Event == "end" && rec.PushToken == job.req.Token {
+			// Clear ended activity token; keep PushToStartToken for future sessions.
+			rec.PushToken = ""
+			rec.ActivityID = ""
+			p.saveLocked()
+		}
+	}
+}
+
+func (p *liveActivityPusher) handleJobFailure(job liveActivityDispatchJob, retryable bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
+	rec := p.devices[job.deviceID]
+	if rec == nil {
+		return
+	}
+	if rec.lastContentHash == job.contentHash {
+		rec.lastContentHash = ""
+	}
+	if job.tokenKind == "start" && rec.PushToStartToken == job.req.Token {
+		rec.remoteStartSent = false
+	}
+	if job.isCompletion {
+		rec.ending = false
+	}
+	if !retryable {
+		rec.retryAttempt = 0
+		rec.nextRetryAt = time.Time{}
+		rec.lastFailedHash = ""
+		return
+	}
+	backoffs := p.retryBackoffs
+	if len(backoffs) == 0 {
+		backoffs = defaultLiveActivityRetryBackoffs
+	}
+	rec.lastFailedHash = job.contentHash
+	if rec.retryAttempt >= len(backoffs) {
+		// Exhausted bounded retries: drop to 0 background timers until the next
+		// real session transition triggers a fresh flush.
+		rec.nextRetryAt = time.Time{}
+		return
+	}
+	delay := backoffs[rec.retryAttempt]
+	rec.retryAttempt++
+	rec.nextRetryAt = p.nowFn().Add(delay)
+	p.scheduleRetryLocked(delay)
+}
+
+func (p *liveActivityPusher) scheduleRetryLocked(delay time.Duration) {
+	if p.closed {
+		return
+	}
+	if delay <= 0 {
+		delay = time.Millisecond
+	}
+	target := p.nowFn().Add(delay)
+	if p.retryTimer != nil && !p.retryTimerAt.IsZero() && !target.Before(p.retryTimerAt) {
+		return
+	}
+	if p.retryTimer != nil {
+		p.retryTimer.Stop()
+	}
+	p.retryTimerAt = target
+	p.retryTimer = time.AfterFunc(delay, func() {
+		p.mu.Lock()
+		p.retryTimer = nil
+		p.retryTimerAt = time.Time{}
+		closed := p.closed
+		p.mu.Unlock()
+		if !closed {
+			p.flush()
+		}
+	})
 }
 
 func (p *liveActivityPusher) recordPushOutcome(_ string, errMsg string) {
@@ -629,8 +831,13 @@ func (p *liveActivityPusher) evictDeadToken(deviceID, tokenKind, deadToken strin
 			rec.PushToken = ""
 			rec.ActivityID = ""
 			rec.lastContentHash = ""
+			rec.hadActiveOrAttention = false
+			rec.ending = false
 		}
 	}
+	rec.retryAttempt = 0
+	rec.nextRetryAt = time.Time{}
+	rec.lastFailedHash = ""
 	if rec.PushToken == "" && rec.PushToStartToken == "" {
 		delete(p.devices, deviceID)
 	}
@@ -791,6 +998,10 @@ func (p *liveActivityPusher) computeContentState(
 		if headline == "" {
 			headline = str.completed
 		}
+		completedHeader := str.completed
+		if rec.MultiHost && rec.HostLabel != "" {
+			completedHeader = completedHeader + " · " + rec.HostLabel
+		}
 		return relay.APNSLiveActivityContentState{
 			ActiveCount:    0,
 			AttentionCount: 0,
@@ -800,7 +1011,7 @@ func (p *liveActivityPusher) computeContentState(
 			SessionID:      rec.lastSessionID,
 			DeepLink:       rec.lastDeepLink,
 			UpdatedAtUnix:  now.Unix(),
-			HeaderTitle:    str.completed,
+			HeaderTitle:    completedHeader,
 			StaleLabel:     str.outOfDate,
 			DoneLabel:      str.doneShort,
 			Rows:           []relay.APNSLiveActivityRow{},
@@ -849,13 +1060,17 @@ func (p *liveActivityPusher) computeContentState(
 		if title == "" {
 			title = str.untitled
 		}
+		deepLinkID := cand.sess.ID
+		if rec.ServerID != "" && !strings.HasPrefix(deepLinkID, "@") {
+			deepLinkID = "@" + rec.ServerID + "/" + deepLinkID
+		}
 		rows = append(rows, relay.APNSLiveActivityRow{
 			SessionID:   cand.sess.ID,
 			Title:       title,
 			Project:     projNames[cand.sess.ProjectID],
 			Phase:       cand.phase,
 			StatusLabel: shortLabel(cand.phase),
-			DeepLink:    "kong://session/" + url.PathEscape(cand.sess.ID),
+			DeepLink:    "kong://session/" + url.PathEscape(deepLinkID),
 		})
 	}
 
@@ -879,6 +1094,11 @@ func (p *liveActivityPusher) computeContentState(
 		}
 	}
 
+	headerTitle := str.activeCount(len(cands))
+	if rec.MultiHost && rec.HostLabel != "" {
+		headerTitle = headerTitle + " · " + rec.HostLabel
+	}
+
 	return relay.APNSLiveActivityContentState{
 		ActiveCount:    activeCount,
 		AttentionCount: attentionCount,
@@ -889,7 +1109,7 @@ func (p *liveActivityPusher) computeContentState(
 		DeepLink:       rows[0].DeepLink,
 		StartedAtUnix:  best.startedAt,
 		UpdatedAtUnix:  now.Unix(),
-		HeaderTitle:    str.activeCount(len(cands)),
+		HeaderTitle:    headerTitle,
 		AttentionLabel: attentionLabel,
 		CompactLabel:   compactLabel,
 		StaleLabel:     str.outOfDate,

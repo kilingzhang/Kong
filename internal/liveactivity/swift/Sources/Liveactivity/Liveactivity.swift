@@ -199,7 +199,7 @@ final class IOSLiveActivityService: Service, @unchecked Sendable {
             doneLabel: snap.doneLabel,
             rows: mappedRows
         )
-        let staleDate: Date? = snap.phase == "completed" ? nil : Date().addingTimeInterval(600)
+        let staleDate: Date? = snap.phase == "completed" ? nil : Date().addingTimeInterval(1800)
         let content = ActivityContent(state: state, staleDate: staleDate)
 
         let existing: Activity<KongAgentActivityAttributes>? = lock.withLock {

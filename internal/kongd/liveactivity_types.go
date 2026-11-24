@@ -19,6 +19,9 @@ type LiveActivityRegisterInput struct {
 	Locale           string `json:"locale,omitempty"`      // "en" or "zh-Hans"
 	RelayURL         string `json:"relay_url,omitempty"`
 	RelayToken       string `json:"relay_token,omitempty"`
+	ServerID         string `json:"server_id,omitempty"`  // Client's qualified server ID for deep links
+	HostLabel        string `json:"host_label,omitempty"` // Human-readable host name for multi-host headers
+	MultiHost        bool   `json:"multi_host,omitempty"` // True when mobile connects to >1 host (suppresses destructive APNs end)
 }
 
 // LiveActivityUnregisterInput removes an ended activity token (or entire device)

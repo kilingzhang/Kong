@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/liveactivity"
@@ -28,6 +29,7 @@ type mobileLiveActivityState struct {
 	started                bool
 	backend                liveactivity.Service
 	watchCancel            context.CancelFunc
+	activeOff              func()
 	lastSnap               liveactivity.Snapshot
 	hasLastSnap            bool
 	hadActiveOrAttention   bool
@@ -138,8 +140,15 @@ func (a *app) startMobileLiveActivityRuntime() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	var activeOff func()
+	if a.runtimeReady {
+		activeOff = mygo.App.OnDidBecomeActive(func() {
+			a.refreshMobileLiveActivityOnForeground()
+		})
+	}
 	a.mobileLiveActivity.mu.Lock()
 	a.mobileLiveActivity.watchCancel = cancel
+	a.mobileLiveActivity.activeOff = activeOff
 	a.mobileLiveActivity.mu.Unlock()
 
 	go func() {
@@ -152,6 +161,20 @@ func (a *app) startMobileLiveActivityRuntime() {
 	}()
 
 	a.syncMobileLiveActivity()
+}
+
+// refreshMobileLiveActivityOnForeground forces a fresh merged ActivityKit
+// snapshot whenever the mobile app returns to foreground, reconciling any
+// single-host APNs push delivered while suspended and refreshing staleDate.
+func (a *app) refreshMobileLiveActivityOnForeground() {
+	if a == nil || a.allowQuit {
+		return
+	}
+	a.mobileLiveActivity.mu.Lock()
+	a.mobileLiveActivity.hasLastSnap = false
+	a.mobileLiveActivity.mu.Unlock()
+	a.syncMobileLiveActivity()
+	a.syncLiveActivityTokensToAllServers()
 }
 
 func (a *app) handleMobileLiveActivityPushTokenEvent(ev liveactivity.PushTokenEvent) {
@@ -195,7 +218,30 @@ func (a *app) handleMobileLiveActivityPushTokenEvent(ev liveactivity.PushTokenEv
 	a.syncLiveActivityTokensToAllServers()
 }
 
-func (a *app) buildLiveActivityRegisterInput() (kongd.LiveActivityRegisterInput, string, bool) {
+func (a *app) mobileLiveActivityIsMultiHost() bool {
+	if a == nil {
+		return false
+	}
+	a.hub.mu.RLock()
+	defer a.hub.mu.RUnlock()
+	seen := make(map[string]struct{})
+	for _, h := range a.hub.hosts {
+		if h.Disabled {
+			continue
+		}
+		if sid := normalizeServerID(h.ID); sid != "" && sid != localServerID {
+			seen[sid] = struct{}{}
+		}
+	}
+	for sid, st := range a.hub.conns {
+		if st != nil && st.connected && sid != "" && sid != localServerID {
+			seen[sid] = struct{}{}
+		}
+	}
+	return len(seen) > 1
+}
+
+func (a *app) buildLiveActivityRegisterInputForServer(serverID string, multiHost bool) (kongd.LiveActivityRegisterInput, string, bool) {
 	a.mobileLiveActivity.mu.Lock()
 	upd := a.mobileLiveActivity.lastPushToken
 	start := a.mobileLiveActivity.lastStartToken
@@ -227,6 +273,8 @@ func (a *app) buildLiveActivityRegisterInput() (kongd.LiveActivityRegisterInput,
 		relayURL = strings.TrimSpace(kongd.DefaultAPNSRelayURL)
 	}
 	relayTok := strings.TrimSpace(os.Getenv("KONG_APNS_RELAY_TOKEN"))
+	sid := normalizeServerID(serverID)
+	hostLabel := strings.TrimSpace(a.serverLabel(sid))
 	in := kongd.LiveActivityRegisterInput{
 		DeviceID:         a.mobileLiveActivityDeviceID(),
 		ActivityID:       actID,
@@ -236,8 +284,22 @@ func (a *app) buildLiveActivityRegisterInput() (kongd.LiveActivityRegisterInput,
 		Locale:           locale,
 		RelayURL:         relayURL,
 		RelayToken:       relayTok,
+		ServerID:         sid,
+		HostLabel:        hostLabel,
+		MultiHost:        multiHost,
 	}
-	sig := strings.Join([]string{in.DeviceID, in.ActivityID, in.PushToken, in.PushToStartToken, in.Environment, in.Locale, in.RelayURL}, "|")
+	sig := strings.Join([]string{
+		in.DeviceID,
+		in.ActivityID,
+		in.PushToken,
+		in.PushToStartToken,
+		in.Environment,
+		in.Locale,
+		in.RelayURL,
+		in.ServerID,
+		in.HostLabel,
+		strconv.FormatBool(in.MultiHost),
+	}, "|")
 	return in, sig, true
 }
 
@@ -273,7 +335,7 @@ func (a *app) syncLiveActivityTokensToServer(serverID string) {
 	if sid == localServerID {
 		return
 	}
-	in, sig, ok := a.buildLiveActivityRegisterInput()
+	in, sig, ok := a.buildLiveActivityRegisterInputForServer(sid, a.mobileLiveActivityIsMultiHost())
 	if !ok {
 		return
 	}
@@ -397,10 +459,15 @@ func (a *app) stopMobileLiveActivityRuntime() {
 	a.mobileLiveActivity.mu.Lock()
 	cancel := a.mobileLiveActivity.watchCancel
 	a.mobileLiveActivity.watchCancel = nil
+	activeOff := a.mobileLiveActivity.activeOff
+	a.mobileLiveActivity.activeOff = nil
 	a.mobileLiveActivity.started = false
 	svc := a.mobileLiveActivity.backend
 	a.mobileLiveActivity.mu.Unlock()
 
+	if activeOff != nil {
+		activeOff()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -692,6 +759,24 @@ func parseSessionDeepLink(rawURL string) (string, bool) {
 	return strings.TrimSpace(rawID), true
 }
 
+func (a *app) resolveMobileLiveActivitySessionID(rawID string) (string, bool) {
+	if rawID == "" {
+		return "", false
+	}
+	if _, exists := a.agentFindSession(rawID); exists {
+		return rawID, true
+	}
+	if !strings.HasPrefix(rawID, "@") {
+		suffix := "/" + rawID
+		for _, s := range a.agent.index.Sessions {
+			if strings.HasSuffix(s.ID, suffix) {
+				return s.ID, true
+			}
+		}
+	}
+	return "", false
+}
+
 func (a *app) handleSessionDeepLink(rawURL string) bool {
 	if a == nil {
 		return false
@@ -700,12 +785,12 @@ func (a *app) handleSessionDeepLink(rawURL string) bool {
 	if !ok {
 		return false
 	}
-	if _, exists := a.agentFindSession(sessID); exists {
+	if resolved, exists := a.resolveMobileLiveActivitySessionID(sessID); exists {
 		a.mobileLiveActivity.mu.Lock()
 		a.mobileLiveActivity.pendingSessionDeepLink = ""
 		a.mobileLiveActivity.mu.Unlock()
 		a.enterPhoneThreadView()
-		a.bindActivePaneToSession(sessID)
+		a.bindActivePaneToSession(resolved)
 		a.invalidateAllWindows()
 		return true
 	}
@@ -725,13 +810,14 @@ func (a *app) flushPendingSessionDeepLink() {
 	if pending == "" {
 		return
 	}
-	if _, exists := a.agentFindSession(pending); !exists {
+	resolved, exists := a.resolveMobileLiveActivitySessionID(pending)
+	if !exists {
 		return
 	}
 	a.mobileLiveActivity.mu.Lock()
 	a.mobileLiveActivity.pendingSessionDeepLink = ""
 	a.mobileLiveActivity.mu.Unlock()
 	a.enterPhoneThreadView()
-	a.bindActivePaneToSession(pending)
+	a.bindActivePaneToSession(resolved)
 	a.invalidateAllWindows()
 }

@@ -220,3 +220,221 @@ func TestKongdLiveActivityPusherEndToEndViaAPNSRelay(t *testing.T) {
 		t.Fatalf("expected dead start token evicted on 410 Unregistered, got %+v", st2)
 	}
 }
+
+func TestKongdLiveActivityPriorityRetryMultiHostAndRequestOpened(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p8 := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+
+	type appleHit struct {
+		path       string
+		priority   string
+		expiration string
+		aps        map[string]any
+	}
+	var (
+		mu          sync.Mutex
+		hits        []appleHit
+		appleStatus = http.StatusBadGateway
+		appleBody   = `{"reason":"ServiceUnavailable"}`
+	)
+	fakeApple := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		aps, _ := body["aps"].(map[string]any)
+		mu.Lock()
+		hits = append(hits, appleHit{
+			path:       r.URL.Path,
+			priority:   r.Header.Get("apns-priority"),
+			expiration: r.Header.Get("apns-expiration"),
+			aps:        aps,
+		})
+		st := appleStatus
+		rb := appleBody
+		mu.Unlock()
+		w.Header().Set("apns-id", "apns-retry-1")
+		w.WriteHeader(st)
+		if rb != "" {
+			_, _ = w.Write([]byte(rb))
+		}
+	}))
+	defer fakeApple.Close()
+
+	apnsRelay, err := relay.NewAPNSRelay(relay.APNSConfig{
+		KeyID:          "RETRYKEY12",
+		TeamID:         "SD58V5WA54",
+		BundleID:       "app.kong",
+		PrivateKeyPEM:  p8,
+		AllowSandbox:   true,
+		ProdBaseURL:    fakeApple.URL,
+		SandboxBaseURL: fakeApple.URL,
+		HTTPClient:     fakeApple.Client(),
+	})
+	if err != nil {
+		t.Fatalf("NewAPNSRelay: %v", err)
+	}
+	relaySrv := relay.NewServer("ws", nil)
+	relaySrv.SetAPNSRelay(apnsRelay)
+	relayHTTP := httptest.NewServer(relaySrv.Handler())
+	defer relayHTTP.Close()
+
+	resolved, err := ResolveConfig(Config{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{
+		cfg:    resolved,
+		logger: log.New(io.Discard, "", 0),
+		settings: ServerSettings{
+			APNSRelayURL: relayHTTP.URL,
+		},
+	}
+	pusher := newLiveActivityPusher(srv)
+	pusher.retryBackoffs = []time.Duration{25 * time.Millisecond, 50 * time.Millisecond}
+	defer pusher.Close()
+
+	updateTok := strings.Repeat("33", 32)
+	if err := pusher.Register(LiveActivityRegisterInput{
+		DeviceID:    "iphone-multi",
+		ActivityID:  "act-multi",
+		PushToken:   updateTok,
+		Environment: "production",
+		Locale:      "zh-Hans",
+		ServerID:    "host:mac-b",
+		HostLabel:   "Mac-B",
+		MultiHost:   true,
+	}); err != nil {
+		t.Fatalf("Register multi-host device: %v", err)
+	}
+
+	runningSnap := agentsvc.IndexSnapshot{
+		Projects: []agentsvc.Project{{ID: "p1", Name: "sampledata"}},
+		Sessions: []agentsvc.Session{{
+			ID:        "sess-r1",
+			ProjectID: "p1",
+			Title:     "示例模板迁到新仓库",
+			Status:    "running",
+			UpdatedAt: time.Now().UnixMilli(),
+		}},
+	}
+
+	// 1. Initial push fails transiently (502) -> hash rolled back and retry timer fires.
+	pusher.NotifyIndex(runningSnap)
+	pusher.flush()
+
+	mu.Lock()
+	if len(hits) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected 1 initial failed attempt, got %d", len(hits))
+	}
+	// Now upstream recovers; the scheduled backoff retry should automatically push and succeed.
+	appleStatus = http.StatusOK
+	appleBody = ""
+	mu.Unlock()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(hits)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	mu.Lock()
+	if len(hits) < 2 {
+		mu.Unlock()
+		t.Fatalf("expected automatic retry after transient failure, got %d hits", len(hits))
+	}
+	recovered := hits[1]
+	mu.Unlock()
+
+	if recovered.priority != "10" {
+		t.Fatalf("expected running Live Activity update to use apns-priority=10, got %q", recovered.priority)
+	}
+	if recovered.expiration == "" || recovered.expiration == "0" {
+		t.Fatalf("expected non-zero apns-expiration, got %q", recovered.expiration)
+	}
+	cs, _ := recovered.aps["content-state"].(map[string]any)
+	if cs["headerTitle"] != "1 个活跃会话 · Mac-B" {
+		t.Fatalf("expected multi-host headerTitle with host label, got %v", cs["headerTitle"])
+	}
+	if cs["deepLink"] != "kong://session/@host:mac-b%2Fsess-r1" {
+		t.Fatalf("expected server-qualified deep link, got %v", cs["deepLink"])
+	}
+
+	// 2. Multi-host going idle must NOT send event="end" and must preserve PushToken.
+	idleSnap := agentsvc.IndexSnapshot{
+		Projects: runningSnap.Projects,
+		Sessions: []agentsvc.Session{{
+			ID:        "sess-r1",
+			ProjectID: "p1",
+			Title:     "示例模板迁到新仓库",
+			Status:    "idle",
+			UpdatedAt: time.Now().UnixMilli(),
+		}},
+	}
+	pusher.NotifyIndex(idleSnap)
+	pusher.flush()
+
+	mu.Lock()
+	last := hits[len(hits)-1]
+	mu.Unlock()
+	if last.aps["event"] != "update" {
+		t.Fatalf("expected multi-host idle to send event=update (not destructive end), got %v", last.aps["event"])
+	}
+	idleCS, _ := last.aps["content-state"].(map[string]any)
+	if idleCS["phase"] != "completed" || idleCS["headerTitle"] != "已完成 · Mac-B" {
+		t.Fatalf("unexpected multi-host completed content-state: %+v", idleCS)
+	}
+	if st := pusher.Status(); st.ActiveActivityTokens != 1 {
+		t.Fatalf("expected multi-host idle to preserve PushToken, got %+v", st)
+	}
+
+	// 3. NotifySessionEvent reacts immediately to "request_opened" (real agentsvc event name).
+	before := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(hits)
+	}()
+	approvalSnap := runningSnap
+	approvalSnap.Sessions = []agentsvc.Session{{
+		ID:                   "sess-r1",
+		ProjectID:            "p1",
+		Title:                "示例模板迁到新仓库",
+		Status:               "running",
+		PendingApprovalCount: 1,
+		PendingCount:         1,
+		UpdatedAt:            time.Now().UnixMilli(),
+	}}
+	pusher.mu.Lock()
+	pusher.lastSnap = approvalSnap
+	pusher.hasSnap = true
+	pusher.mu.Unlock()
+	pusher.NotifySessionEvent(agentsvc.SessionEvent{Type: "request_opened", SessionID: "sess-r1"})
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(hits)
+		mu.Unlock()
+		if n > before {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	mu.Lock()
+	after := len(hits)
+	mu.Unlock()
+	if after <= before {
+		t.Fatalf("expected request_opened to trigger immediate APNs push, hits stayed at %d", before)
+	}
+}

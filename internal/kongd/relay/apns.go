@@ -24,15 +24,17 @@ import (
 )
 
 const (
-	defaultAPNSBundleID       = "app.kong"
-	defaultAPNSProdBaseURL    = "https://api.push.apple.com"
-	defaultAPNSSandboxBaseURL = "https://api.sandbox.push.apple.com"
-	apnsJWTCacheTTL           = 45 * time.Minute
-	apnsMaxPayloadBytes       = 4096
-	apnsMaxRequestBytes       = 16 << 10
-	apnsMaxRows               = 5
-	apnsIPRateLimitPerMin     = 60
-	apnsTokenRateLimitPerMin  = 30
+	defaultAPNSBundleID         = "app.kong"
+	defaultAPNSProdBaseURL      = "https://api.push.apple.com"
+	defaultAPNSSandboxBaseURL   = "https://api.sandbox.push.apple.com"
+	apnsJWTCacheTTL             = 45 * time.Minute
+	apnsMaxPayloadBytes         = 4096
+	apnsMaxRequestBytes         = 16 << 10
+	apnsMaxRows                 = 5
+	apnsIPRateLimitPerMin       = 60
+	apnsTokenRateLimitPerMin    = 30
+	apnsUpdateExpirationSeconds = 300
+	apnsEndExpirationSeconds    = 60
 )
 
 // APNSConfig configures the stateless APNs Live Activity push relay.
@@ -329,7 +331,7 @@ func (a *APNSRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokenHex, env, apnsBody, priority, err := a.buildAndValidateAPNSPayload(&req, now)
+	tokenHex, env, apnsBody, priority, expiration, err := a.buildAndValidateAPNSPayload(&req, now)
 	if err != nil {
 		writeAPNSJSON(w, http.StatusBadRequest, APNSLiveActivityResponse{OK: false, Reason: err.Error()})
 		return
@@ -339,14 +341,14 @@ func (a *APNSRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, statusCode := a.Forward(r.Context(), tokenHex, env, apnsBody, priority, now)
+	resp, statusCode := a.forwardWithExpiration(r.Context(), tokenHex, env, apnsBody, priority, expiration, now)
 	writeAPNSJSON(w, statusCode, resp)
 }
 
-func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, now time.Time) (string, string, []byte, int, error) {
+func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, now time.Time) (string, string, []byte, int, int64, error) {
 	token := strings.ToLower(strings.TrimSpace(req.Token))
 	if !isValidHexToken(token) {
-		return "", "", nil, 0, errors.New("invalid_token")
+		return "", "", nil, 0, 0, errors.New("invalid_token")
 	}
 	env := strings.ToLower(strings.TrimSpace(req.Environment))
 	if env == "" {
@@ -356,22 +358,22 @@ func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, no
 	case "production":
 	case "sandbox":
 		if !a.allowSandbox {
-			return "", "", nil, 0, errors.New("sandbox_disabled")
+			return "", "", nil, 0, 0, errors.New("sandbox_disabled")
 		}
 	default:
-		return "", "", nil, 0, errors.New("invalid_environment")
+		return "", "", nil, 0, 0, errors.New("invalid_environment")
 	}
 
 	event := strings.ToLower(strings.TrimSpace(req.Event))
 	switch event {
 	case "start", "update", "end":
 	default:
-		return "", "", nil, 0, errors.New("invalid_event")
+		return "", "", nil, 0, 0, errors.New("invalid_event")
 	}
 
 	state, err := sanitizeAPNSContentState(req.ContentState)
 	if err != nil {
-		return "", "", nil, 0, err
+		return "", "", nil, 0, 0, err
 	}
 
 	ts := req.Timestamp
@@ -395,7 +397,7 @@ func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, no
 			attrType = "KongAgentActivityAttributes"
 		}
 		if attrType != "KongAgentActivityAttributes" {
-			return "", "", nil, 0, errors.New("unsupported_attributes_type")
+			return "", "", nil, 0, 0, errors.New("unsupported_attributes_type")
 		}
 		label := "Kong"
 		if req.Attributes != nil && strings.TrimSpace(req.Attributes["label"]) != "" {
@@ -413,21 +415,34 @@ func (a *APNSRelay) buildAndValidateAPNSPayload(req *APNSLiveActivityRequest, no
 
 	body, err := json.Marshal(map[string]any{"aps": aps})
 	if err != nil {
-		return "", "", nil, 0, errors.New("marshal_failed")
+		return "", "", nil, 0, 0, errors.New("marshal_failed")
 	}
 	if len(body) > apnsMaxPayloadBytes {
-		return "", "", nil, 0, errors.New("payload_too_large")
+		return "", "", nil, 0, 0, errors.New("payload_too_large")
 	}
 
 	priority := 10
 	if req.Priority == 5 {
 		priority = 5
 	}
-	return token, env, body, priority, nil
+	// Use a bounded store-and-forward expiration window instead of 0 so APNs does
+	// not drop updates when the iPhone is briefly asleep or switching networks.
+	// ActivityKit uses aps.timestamp to ignore out-of-order stale payloads.
+	expiration := ts + apnsUpdateExpirationSeconds
+	if event == "end" {
+		expiration = ts + apnsEndExpirationSeconds
+	} else if req.StaleDate > ts && req.StaleDate < expiration {
+		expiration = req.StaleDate
+	}
+	return token, env, body, priority, expiration, nil
 }
 
 // Forward signs a fresh/cached ES256 provider JWT and delivers the Live Activity payload to Apple APNs.
 func (a *APNSRelay) Forward(ctx context.Context, tokenHex, env string, body []byte, priority int, now time.Time) (APNSLiveActivityResponse, int) {
+	return a.forwardWithExpiration(ctx, tokenHex, env, body, priority, now.Unix()+apnsUpdateExpirationSeconds, now)
+}
+
+func (a *APNSRelay) forwardWithExpiration(ctx context.Context, tokenHex, env string, body []byte, priority int, expiration int64, now time.Time) (APNSLiveActivityResponse, int) {
 	jwt, err := a.providerJWT(now)
 	if err != nil {
 		a.logger.Printf("apns relay jwt error: %v", err)
@@ -442,11 +457,14 @@ func (a *APNSRelay) Forward(ctx context.Context, tokenHex, env string, body []by
 	if err != nil {
 		return APNSLiveActivityResponse{OK: false, Reason: "request_build_failed"}, http.StatusInternalServerError
 	}
+	if expiration < 0 {
+		expiration = 0
+	}
 	httpReq.Header.Set("authorization", "bearer "+jwt)
 	httpReq.Header.Set("apns-push-type", "liveactivity")
 	httpReq.Header.Set("apns-topic", a.topic)
 	httpReq.Header.Set("apns-priority", fmt.Sprintf("%d", priority))
-	httpReq.Header.Set("apns-expiration", "0")
+	httpReq.Header.Set("apns-expiration", fmt.Sprintf("%d", expiration))
 	httpReq.Header.Set("content-type", "application/json")
 
 	resp, err := a.client.Do(httpReq)
