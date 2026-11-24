@@ -49,7 +49,10 @@ func avccToAnnexB(data []byte) []byte {
 // start codes) into 4-byte length-prefixed NAL units expected by Apple
 // VideoToolbox VTDecompressionSession.
 func annexBToAVCC(data []byte) []byte {
-	var out []byte
+	if len(data) == 0 {
+		return nil
+	}
+	out := make([]byte, 0, len(data)+16)
 	nalStart := -1
 	i := 0
 	for i < len(data) {
@@ -252,12 +255,21 @@ func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []RemoteHostFra
 		b.markerSeq = pkt.SequenceNumber
 	}
 
-	// Process buckets in timestamp order.
-	tss := make([]uint32, 0, len(r.buckets))
+	// Process buckets in timestamp order. Fast-path the common single-bucket
+	// case on the stack with zero heap allocations and no sort.
+	var tsStack [8]uint32
+	var tss []uint32
+	if len(r.buckets) <= len(tsStack) {
+		tss = tsStack[:0]
+	} else {
+		tss = make([]uint32, 0, len(r.buckets))
+	}
 	for ts := range r.buckets {
 		tss = append(tss, ts)
 	}
-	sort.Slice(tss, func(i, j int) bool { return tsBefore(tss[i], tss[j]) })
+	if len(tss) > 1 {
+		sort.Slice(tss, func(i, j int) bool { return tsBefore(tss[i], tss[j]) })
+	}
 
 	for idx, ts := range tss {
 		cur := r.buckets[ts]
@@ -428,11 +440,13 @@ func (r *remoteHostRTPReassembler) bucketComplete(b *rtpFrameBucket, startSeq, e
 }
 
 func (r *remoteHostRTPReassembler) assembleBucket(b *rtpFrameBucket, startSeq, endSeq uint16) (RemoteHostFrame, error) {
+	pktCount := int(uint16(endSeq-startSeq)) + 1
+	estimated := pktCount * 1024
 	var raw []byte
 	switch r.codec {
 	case RemoteHostCodecHEVC:
 		var dep codecs.H265Depacketizer
-		var annexB []byte
+		annexB := make([]byte, 0, estimated)
 		for seq := startSeq; ; seq++ {
 			pkt := b.packets[seq]
 			out, err := dep.Unmarshal(pkt.Payload)
@@ -449,6 +463,7 @@ func (r *remoteHostRTPReassembler) assembleBucket(b *rtpFrameBucket, startSeq, e
 		raw = annexBToAVCC(annexB)
 	default:
 		dep := codecs.H264Packet{IsAVC: true}
+		raw = make([]byte, 0, estimated)
 		for seq := startSeq; ; seq++ {
 			pkt := b.packets[seq]
 			out, err := dep.Unmarshal(pkt.Payload)
@@ -508,9 +523,10 @@ type remoteHostFECRingSlot struct {
 // remoteHostFECDecoder caches recent raw RTP packets and GF(256) Cauchy/XOR parity
 // packets to reconstruct single OR multi-packet burst losses with 0-RTT delay.
 type remoteHostFECDecoder struct {
-	rtpRing [512]remoteHostFECRingSlot
-	fecRing [64]remoteHostFECEntry
-	fecPos  int
+	rtpRing        [512]remoteHostFECRingSlot
+	fecRing        [64]remoteHostFECEntry
+	fecPos         int
+	activeFECCount int
 }
 
 func newRemoteHostFECDecoder() *remoteHostFECDecoder {
@@ -523,8 +539,11 @@ func (d *remoteHostFECDecoder) RecordRTP(seq uint16, raw []byte) [][]byte {
 		return nil
 	}
 	slot.seq = seq
-	slot.raw = append([]byte(nil), raw...)
+	slot.raw = append(slot.raw[:0], raw...)
 	slot.ok = true
+	if d.activeFECCount == 0 {
+		return nil
+	}
 	return d.tryRecover()
 }
 
@@ -540,6 +559,10 @@ func (d *remoteHostFECDecoder) PushFEC(fecRaw []byte) [][]byte {
 	}
 	lenXor := binary.BigEndian.Uint16(fecRaw[4:6])
 	body := append([]byte(nil), fecRaw[remoteHostFECHeaderSize:]...)
+	prev := &d.fecRing[d.fecPos]
+	if !prev.used && prev.count >= 2 && len(prev.body) > 0 && d.activeFECCount > 0 {
+		d.activeFECCount--
+	}
 	d.fecRing[d.fecPos] = remoteHostFECEntry{
 		baseSeq:   baseSeq,
 		count:     count,
@@ -548,11 +571,15 @@ func (d *remoteHostFECDecoder) PushFEC(fecRaw []byte) [][]byte {
 		body:      body,
 		used:      false,
 	}
+	d.activeFECCount++
 	d.fecPos = (d.fecPos + 1) % len(d.fecRing)
 	return d.tryRecover()
 }
 
 func (d *remoteHostFECDecoder) tryRecover() [][]byte {
+	if d.activeFECCount == 0 {
+		return nil
+	}
 	var recovered [][]byte
 	// Group active parity entries by (baseSeq, count) so multi-row GF(256)
 	// Cauchy equations over the same window are solved simultaneously!
@@ -581,7 +608,12 @@ func (d *remoteHostFECDecoder) tryRecover() [][]byte {
 		}
 		if len(missingCols) == 0 {
 			for _, e := range entries {
-				e.used = true
+				if !e.used {
+					e.used = true
+					if d.activeFECCount > 0 {
+						d.activeFECCount--
+					}
+				}
 			}
 			continue
 		}
@@ -640,7 +672,12 @@ func (d *remoteHostFECDecoder) tryRecover() [][]byte {
 			continue
 		}
 		for _, e := range entries {
-			e.used = true
+			if !e.used {
+				e.used = true
+				if d.activeFECCount > 0 {
+					d.activeFECCount--
+				}
+			}
 		}
 		for j, missCol := range missingCols {
 			recLen := int(binary.BigEndian.Uint16(bMat[j][0:2]))
@@ -651,7 +688,7 @@ func (d *remoteHostFECDecoder) tryRecover() [][]byte {
 			missSeq := gk.baseSeq + uint16(missCol)
 			slot := &d.rtpRing[missSeq&0x1ff]
 			slot.seq = missSeq
-			slot.raw = pktRaw
+			slot.raw = append(slot.raw[:0], pktRaw...)
 			slot.ok = true
 			recovered = append(recovered, pktRaw)
 		}

@@ -150,12 +150,23 @@ type RDQuickInput struct {
 type remoteDesktopPreferences struct {
 	QuickInputs   []RDQuickInput `json:"quickInputs,omitempty"`
 	HiddenToolbar []string       `json:"hiddenToolbar,omitempty"`
+	MaxFPS        int            `json:"maxFPS,omitempty"`
+}
+
+func normalizeRemoteDesktopMaxFPS(fps int) int {
+	switch fps {
+	case 60, 120, 144:
+		return fps
+	default:
+		return 0
+	}
 }
 
 func (p *remoteDesktopPreferences) normalize() {
 	if p == nil {
 		return
 	}
+	p.MaxFPS = normalizeRemoteDesktopMaxFPS(p.MaxFPS)
 	if len(p.QuickInputs) > 0 {
 		clean := make([]RDQuickInput, 0, len(p.QuickInputs))
 		seen := make(map[string]bool, len(p.QuickInputs))

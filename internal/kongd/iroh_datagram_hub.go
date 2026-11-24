@@ -120,13 +120,32 @@ func (h *irohDatagramHub) Register(tag uint32, fn func(kind byte, payload []byte
 	}
 }
 
+var irohDgramSendPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 2048)
+		return &b
+	},
+}
+
 // Send frames one RTP or RTCP packet and transmits it as a single unreliable
 // QUIC datagram with zero head-of-line blocking.
 func (h *irohDatagramHub) Send(tag uint32, kind byte, payload []byte) error {
 	if h == nil || h.conn == nil {
 		return errors.New("iroh datagram hub unavailable")
 	}
-	buf := make([]byte, irohDgramHeaderSize+len(payload))
+	total := irohDgramHeaderSize + len(payload)
+	if total <= 2048 {
+		bp := irohDgramSendPool.Get().(*[]byte)
+		buf := (*bp)[:total]
+		buf[0] = irohDgramMagic
+		buf[1] = kind
+		binary.BigEndian.PutUint32(buf[2:6], tag)
+		copy(buf[irohDgramHeaderSize:], payload)
+		err := h.conn.SendDatagram(buf)
+		irohDgramSendPool.Put(bp)
+		return err
+	}
+	buf := make([]byte, total)
 	buf[0] = irohDgramMagic
 	buf[1] = kind
 	binary.BigEndian.PutUint32(buf[2:6], tag)

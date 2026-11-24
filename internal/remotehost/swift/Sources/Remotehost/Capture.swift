@@ -60,8 +60,15 @@ private struct ResolvedCapture {
         let configuration = SCStreamConfiguration()
         configuration.width = key.width
         configuration.height = key.height
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(key.fps))
-        configuration.queueDepth = 3
+        // Add ~4% headroom margin for high-FPS capture (60/120/144Hz) so displays
+        // never beat-slip against an exact 1/fps ceiling and halve their frame rate.
+        if key.fps >= 30 {
+            let headroom = max(3000, key.fps * 40)
+            configuration.minimumFrameInterval = CMTime(value: 1000, timescale: CMTimeScale(key.fps * 1000 + headroom))
+        } else {
+            configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(key.fps))
+        }
+        configuration.queueDepth = key.fps > 60 ? 8 : 5
         configuration.showsCursor = key.showCursor
         configuration.capturesAudio = key.captureAudio
         if key.captureAudio {
@@ -143,7 +150,7 @@ private struct ResolvedCapture {
         return Self(
             key: CaptureKey(
                 target: target, width: outputWidth, height: outputHeight,
-                fps: opts.mode == .captureSnapshot ? 1 : min(max(opts.fps, 1), 60),
+                fps: opts.mode == .captureSnapshot ? 1 : min(max(opts.fps, 1), 144),
                 showCursor: opts.showCursor, excludeKong: opts.excludeKong,
                 captureAudio: opts.captureAudio && opts.mode == .captureLive,
                 hdr: opts.hdr && opts.codec == .codecHEVC && opts.mode == .captureLive,
@@ -354,7 +361,7 @@ final class CaptureSources: @unchecked Sendable {
         opts: CaptureOptions,
         onAudio: ScreenSource.AudioHandler? = nil
     ) throws -> (AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>, ScreenSource, @Sendable () -> Void, () -> Void) {
-        let (samples, continuation) = AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>.makeStream(bufferingPolicy: .bufferingNewest(2))
+        let (samples, continuation) = AsyncThrowingStream<(CVPixelBuffer, CMTime), Error>.makeStream(bufferingPolicy: .bufferingNewest(6))
         let key = resolved.key
         let id = UUID()
         let source = try lock.withLock {
@@ -421,11 +428,65 @@ final class CaptureSources: @unchecked Sendable {
     }
 }
 
+private final class VideoPipelineEmitter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let continuation: AsyncThrowingStream<Frame, Error>.Continuation
+    private var needsKeyframe: Bool
+    private var terminated = false
+    private var failure: Error?
+
+    init(continuation: AsyncThrowingStream<Frame, Error>.Continuation, initialNeedsKeyframe: Bool) {
+        self.continuation = continuation
+        self.needsKeyframe = initialNeedsKeyframe
+    }
+
+    func markNeedsKeyframe() {
+        lock.withLock { needsKeyframe = true }
+    }
+
+    func shouldForceKeyframe() -> Bool {
+        lock.withLock { needsKeyframe }
+    }
+
+    func checkState() throws -> Bool {
+        try lock.withLock {
+            if let failure { throw failure }
+            return !terminated
+        }
+    }
+
+    func handleEncoded(_ result: Result<Frame?, Error>) {
+        lock.withLock {
+            guard !terminated, failure == nil else { return }
+            switch result {
+            case .failure(let err):
+                failure = err
+            case .success(let maybeFrame):
+                guard let encoded = maybeFrame else { return }
+                if needsKeyframe && !encoded.keyframe {
+                    return
+                }
+                let yieldResult = continuation.yield(encoded)
+                switch yieldResult {
+                case .terminated:
+                    terminated = true
+                case .dropped:
+                    needsKeyframe = true
+                case .enqueued:
+                    needsKeyframe = false
+                @unknown default:
+                    needsKeyframe = false
+                }
+            }
+        }
+    }
+}
+
 extension HostService {
     func capture(encoderID: String, opts: CaptureOptions) -> AsyncThrowingStream<Frame, Error> {
         // Generous output buffer so 47Hz AAC audio packets never collide with or
-        // evict 60fps video frames (which previously caused keyframe storms).
-        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(24)) { continuation in
+        // evict 60-144fps video frames (which previously caused keyframe storms).
+        AsyncThrowingStream(bufferingPolicy: .bufferingOldest(64)) { continuation in
             let task = Task {
                 let control = EncoderControl()
                 do {
@@ -468,44 +529,48 @@ extension HostService {
                         if encoder != nil {
                             control.setKeyframeWake(replay)
                         }
-                        var needsKeyframe = encoder != nil
+                        let emitter = VideoPipelineEmitter(continuation: continuation, initialNeedsKeyframe: encoder != nil)
+                        defer { encoder?.cancelPipeline() }
                         for try await (pixelBuffer, time) in samples {
                             try Task.checkCancellation()
                             try source.checkActive()
-                            let frame: Frame
+                            guard try emitter.checkState() else { break }
                             if isVideo {
                                 let pw = CVPixelBufferGetWidth(pixelBuffer) & ~1
                                 let ph = CVPixelBufferGetHeight(pixelBuffer) & ~1
                                 if pw >= 2, ph >= 2, (pw != encoderWidth || ph != encoderHeight) {
+                                    await encoder?.waitIdle()
                                     if let rebuilt = try? VideoEncoder(
                                         codec: opts.codec, width: pw, height: ph,
                                         fps: resolved.key.fps, preset: opts.preset,
                                         hdr: resolved.key.hdr, chroma444: resolved.key.chroma444
                                     ) {
+                                        encoder?.cancelPipeline()
                                         encoder = rebuilt
                                         encoderWidth = pw
                                         encoderHeight = ph
                                         control.attach(rebuilt)
-                                        needsKeyframe = true
+                                        emitter.markNeedsKeyframe()
                                     }
                                 }
-                                guard let activeEnc = encoder,
-                                      let encoded = try await activeEnc.encode(
-                                          pixelBuffer, time: time, forceKeyframe: control.takeKeyframe() || needsKeyframe
-                                      ), !needsKeyframe || encoded.keyframe else { continue }
-                                frame = encoded
+                                guard let activeEnc = encoder else { continue }
+                                let forceKF = control.takeKeyframe() || emitter.shouldForceKeyframe()
+                                await activeEnc.submitPipelined(
+                                    pixelBuffer, time: time, forceKeyframe: forceKF
+                                ) { result in
+                                    emitter.handleEncoded(result)
+                                }
                             } else {
-                                frame = try jpeg.encode(pixelBuffer, time: time)
+                                let frame = try jpeg.encode(pixelBuffer, time: time)
+                                try Task.checkCancellation()
+                                try source.checkActive()
+                                let result = continuation.yield(frame)
+                                if case .terminated = result { break }
+                                if opts.mode == .captureSnapshot { break }
                             }
-                            try Task.checkCancellation()
-                            try source.checkActive()
-                            let result = continuation.yield(frame)
-                            if case .terminated = result { break }
-                            if encoder != nil {
-                                if case .dropped = result { needsKeyframe = true } else { needsKeyframe = false }
-                            }
-                            if opts.mode == .captureSnapshot { break }
                         }
+                        await encoder?.waitIdle()
+                        _ = try emitter.checkState()
                     }
                     continuation.finish()
                 } catch {

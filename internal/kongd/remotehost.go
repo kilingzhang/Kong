@@ -62,8 +62,8 @@ type remoteHostPreset struct {
 var remoteHostPresets = map[string]remoteHostPreset{
 	"thumbnail": {Name: "thumbnail", MaxWidth: 480, MaxHeight: 480, FPS: 2, Codec: RemoteHostCodecJPEG},
 	"snapshot":  {Name: "snapshot", MaxWidth: 2048, MaxHeight: 2048, FPS: 1, Codec: RemoteHostCodecJPEG},
-	"standard":  {Name: "standard", MaxWidth: 1920, MaxHeight: 1920, FPS: 30, Codec: RemoteHostCodecH264},
-	"high":      {Name: "high", MaxWidth: 2560, MaxHeight: 2560, FPS: 60, Codec: RemoteHostCodecHEVC},
+	"standard":  {Name: "standard", MaxWidth: 1920, MaxHeight: 1920, FPS: 144, Codec: RemoteHostCodecH264},
+	"high":      {Name: "high", MaxWidth: 2560, MaxHeight: 2560, FPS: 144, Codec: RemoteHostCodecHEVC},
 }
 
 // remoteHostResolvePreset picks a tier from an explicit name or the requested mode.

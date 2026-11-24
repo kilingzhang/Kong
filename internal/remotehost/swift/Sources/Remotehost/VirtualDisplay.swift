@@ -423,8 +423,14 @@ final class VirtualDisplayManager: @unchecked Sendable {
         for entry in sizes {
             let key = "\(entry.width)x\(entry.height)"
             guard seenPairs.insert(key).inserted else { continue }
-            if let mode = Self.allocInitMode(modeCls, width: UInt32(entry.width), height: UInt32(entry.height), refreshRate: 60.0) {
-                modes.append(mode)
+            // Register 120Hz first so high-refresh clients (ProMotion iOS/iPadOS/Mac
+            // and 144Hz monitors) capture at 120fps even when the host's physical
+            // monitor is 60Hz, while retaining a 60Hz fallback mode.
+            if let hiMode = Self.allocInitMode(modeCls, width: UInt32(entry.width), height: UInt32(entry.height), refreshRate: 120.0) {
+                modes.append(hiMode)
+            }
+            if let stdMode = Self.allocInitMode(modeCls, width: UInt32(entry.width), height: UInt32(entry.height), refreshRate: 60.0) {
+                modes.append(stdMode)
             }
         }
         guard !modes.isEmpty else { return nil }
@@ -525,8 +531,10 @@ final class VirtualDisplayManager: @unchecked Sendable {
         guard let list = CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode] else {
             return false
         }
-        guard let mode = list.first(where: { $0.width == width && $0.height == height && ($0.pixelWidth > $0.width) == hidpi })
-            ?? list.first(where: { $0.width == width && $0.height == height }) else {
+        let exact = list.filter { $0.width == width && $0.height == height && ($0.pixelWidth > $0.width) == hidpi }
+        let fallback = list.filter { $0.width == width && $0.height == height }
+        guard let mode = exact.max(by: { $0.refreshRate < $1.refreshRate })
+            ?? fallback.max(by: { $0.refreshRate < $1.refreshRate }) else {
             return false
         }
         var config: CGDisplayConfigRef?

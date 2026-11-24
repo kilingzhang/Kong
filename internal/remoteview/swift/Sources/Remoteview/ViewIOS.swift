@@ -63,7 +63,18 @@ private final class PointerLoupeView: UIView {
 @MainActor
 final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UIDropInteractionDelegate,
                            AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
+    private struct FastDisplayState {
+        var drawable = false
+        var displayVisible = false
+        var frameWidth = 0
+        var frameHeight = 0
+        var lastSample: CMSampleBuffer?
+    }
+
     private let display = AVSampleBufferDisplayLayer()
+    nonisolated(unsafe) private var videoRenderer: AnyObject?
+    nonisolated private let displayQueueLock = NSLock()
+    nonisolated(unsafe) private var fastState = FastDisplayState()
     private let cursorOverlay = CursorOverlayLayer()
     private let pressIndicator = PressIndicatorView()
     private let pointerLoupe = PointerLoupeView()
@@ -187,6 +198,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         display.videoGravity = .resize
         if #available(iOS 17.0, *) {
             display.wantsExtendedDynamicRangeContent = true
+            videoRenderer = display.sampleBufferRenderer
         }
         display.isHidden = true
         layer.addSublayer(display)
@@ -278,6 +290,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         clampCenter()
         liftAboveKeyboard()
         layoutDisplay()
+        syncFastDisplayState()
         reportViewportIfChanged(force: false)
     }
 
@@ -359,6 +372,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         }
         liftAboveKeyboard()
         layoutDisplay()
+        syncFastDisplayState()
         reportViewportIfChanged(force: false)
     }
 
@@ -440,18 +454,21 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         _ = pictureInPictureController
         pipActive = true
+        syncFastDisplayState()
         emitState(kind: "pip", active: true)
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         _ = pictureInPictureController
         pipActive = false
+        syncFastDisplayState()
         emitState(kind: "pip", active: false)
     }
 
     func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
         _ = (pictureInPictureController, error)
         pipActive = false
+        syncFastDisplayState()
         emitState(kind: "pip", active: false)
     }
 
@@ -467,6 +484,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         if !visible {
             clear()
         } else {
+            syncFastDisplayState()
             replayLastSampleIfNeeded(forceFlush: false)
         }
         updateCursorOverlay()
@@ -480,13 +498,18 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         if keyProxy.isFirstResponder {
             keyProxy.resignFirstResponder()
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        display.isHidden = true
-        display.flushAndRemoveImage()
-        cursorOverlay.isHidden = true
-        CATransaction.commit()
+        displayQueueLock.withLock {
+            fastState.displayVisible = false
+            fastState.lastSample = nil
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            display.isHidden = true
+            display.flushAndRemoveImage()
+            cursorOverlay.isHidden = true
+            CATransaction.commit()
+        }
         pointerLoupe.isHidden = true
+        syncFastDisplayState()
     }
 
     func close() {
@@ -504,34 +527,92 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         surfaceVisible && (pipActive || (window != nil && !isHidden && bounds.width > 0.5 && bounds.height > 0.5))
     }
 
+    private func syncFastDisplayState() {
+        let drawable = isDrawableNow
+        let visible = !display.isHidden
+        let fw = hasFrameSize ? Int(remoteSize.width) : 0
+        let fh = hasFrameSize ? Int(remoteSize.height) : 0
+        displayQueueLock.withLock {
+            fastState.drawable = drawable
+            fastState.displayVisible = visible
+            fastState.frameWidth = fw
+            fastState.frameHeight = fh
+        }
+    }
+
+    /// Thread-safe fast path that enqueues decoded frames directly onto
+    /// AVSampleBufferVideoRenderer from the decode thread once the layer is
+    /// visible and sized, avoiding MainActor hops during steady-state 60fps.
+    nonisolated func tryFastEnqueue(_ sample: CMSampleBuffer, width: Int, height: Int) -> Bool {
+        if #available(iOS 17.0, *), let renderer = videoRenderer as? AVSampleBufferVideoRenderer {
+            return displayQueueLock.withLock {
+                guard fastState.drawable,
+                      fastState.displayVisible,
+                      width > 0, height > 0,
+                      fastState.frameWidth == width,
+                      fastState.frameHeight == height,
+                      renderer.status != .failed,
+                      !renderer.requiresFlushToResumeDecoding else {
+                    return false
+                }
+                if !renderer.isReadyForMoreMediaData {
+                    renderer.flush()
+                }
+                guard renderer.isReadyForMoreMediaData else { return false }
+                renderer.enqueue(sample)
+                fastState.lastSample = sample
+                return true
+            }
+        }
+        return false
+    }
+
     private func enqueueSample(_ sample: CMSampleBuffer, forceFlush: Bool) -> Bool {
-        if forceFlush || display.status == .failed || display.requiresFlushToResumeDecoding {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            display.flushAndRemoveImage()
-            CATransaction.commit()
+        var unhid = false
+        let enqueued = displayQueueLock.withLock { () -> Bool in
+            if forceFlush || display.status == .failed || display.requiresFlushToResumeDecoding {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                display.flushAndRemoveImage()
+                CATransaction.commit()
+            }
+            if !display.isReadyForMoreMediaData {
+                display.flush()
+            }
+            guard display.isReadyForMoreMediaData else { return false }
+            display.enqueue(sample)
+            if display.isHidden {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                display.isHidden = false
+                CATransaction.commit()
+                unhid = true
+            }
+            fastState.displayVisible = true
+            fastState.lastSample = sample
+            return true
         }
-        if !display.isReadyForMoreMediaData {
-            display.flush()
-        }
-        guard display.isReadyForMoreMediaData else { return false }
-        display.enqueue(sample)
-        if display.isHidden {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            display.isHidden = false
-            CATransaction.commit()
+        guard enqueued else { return false }
+        if unhid {
             updateCursorOverlay()
         }
         needsSampleReplay = false
+        syncFastDisplayState()
         return true
     }
 
     private func replayLastSampleIfNeeded(forceFlush: Bool) {
-        guard let sample = lastSample, isDrawableNow else { return }
+        let latest = displayQueueLock.withLock { fastState.lastSample } ?? lastSample
+        guard let sample = latest, isDrawableNow else {
+            syncFastDisplayState()
+            return
+        }
+        lastSample = sample
         if forceFlush || needsSampleReplay || display.isHidden || display.status == .failed || display.requiresFlushToResumeDecoding {
             layoutDisplay()
             _ = enqueueSample(sample, forceFlush: forceFlush)
+        } else {
+            syncFastDisplayState()
         }
     }
 
@@ -545,6 +626,8 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         lastSample = sample
         guard isDrawableNow else {
             needsSampleReplay = true
+            displayQueueLock.withLock { fastState.lastSample = sample }
+            syncFastDisplayState()
             return true
         }
         return enqueueSample(sample, forceFlush: false)
@@ -582,10 +665,12 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
-            if lastSample != nil {
+            syncFastDisplayState()
+            if lastSample != nil || displayQueueLock.withLock({ fastState.lastSample != nil }) {
                 needsSampleReplay = true
             }
         } else {
+            syncFastDisplayState()
             replayLastSampleIfNeeded(forceFlush: true)
         }
         updateSystemGestureDeferral()
@@ -724,6 +809,7 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
         }
         liftAboveKeyboard()
         layoutDisplay()
+        syncFastDisplayState()
         reportViewportIfChanged(force: false)
     }
 

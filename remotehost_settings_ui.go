@@ -244,7 +244,7 @@ func (a *app) remoteHostSettingsSection(c *ui.Context, p uiPalette, card ui.Colo
 		settingsRule(c, p)
 		shareDetail := text("NotSharing")
 		if st.status.ActiveSessions > 0 {
-			shareDetail = text("Sharing")
+			shareDetail = text("SharingActive")
 		}
 		if st.status.NeedsRestart {
 			shareDetail = text("NeedsRestart")
@@ -450,9 +450,10 @@ func (a *app) remoteHostDeviceControls(c *ui.Context, p uiPalette, device kongd.
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, text("AllowControl")).FontSize(11.5).TextColor(p.Muted)
 			settingsSwitchKeyed(c.Key("remotehost-control-"+device.ID), &control).
-				Disabled(disabled || !device.HostScreenView).
+				Disabled(disabled).
 				OnChange(func() {
-					a.remoteHostSetDevicePermissions(device.ID, true, control)
+					// Auto-enable View when Control is enabled, matching remote device settings.
+					a.remoteHostSetDevicePermissions(device.ID, device.HostScreenView || control, control)
 				})
 		})
 	})

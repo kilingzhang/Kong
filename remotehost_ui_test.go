@@ -659,7 +659,7 @@ func TestRemoteDesktopMobileFullScreenStageAndKeyboard(t *testing.T) {
 	st.fnKeysOpen = false
 	st.mobileSheetOpen = true
 	tt.Frame()
-	for _, want := range []string{"操作模式", "触控板", "直触", "仅观看", "画面质量", "高清 60fps", "Kuycon P32U", "性能监控面板"} {
+	for _, want := range []string{"操作模式", "触控板", "直触", "仅观看", "画面质量", "高清", "帧率上限", "60 fps", "120 fps", "144 fps", "Kuycon P32U", "性能监控面板"} {
 		if !tt.HasText(want) {
 			t.Fatalf("mobile control sheet missing %q; texts=%v", want, tt.Texts())
 		}
@@ -1332,4 +1332,46 @@ func TestCloseRemoteDesktopTeardownKeepsClientAliveForNotifyThenClosesAsync(t *t
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("closeRemoteDesktopWith notify goroutine did not close client after host cleanup")
+}
+
+func TestRemoteDesktopHighRefreshRateOptionsAndPrefs(t *testing.T) {
+	target := kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+
+	// Default (0) maps to 120 FPS on High and Balanced; Low stays at 30 FPS.
+	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityHigh, 0, false); got.FPS != 120 || got.Preset != "high" {
+		t.Fatalf("high default fps = %d preset=%q, want 120/high", got.FPS, got.Preset)
+	}
+	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityBalanced, 144, false); got.FPS != 144 || got.Preset != "standard" {
+		t.Fatalf("balanced 144fps = %d preset=%q, want 144/standard", got.FPS, got.Preset)
+	}
+	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityHigh, 144, false); got.FPS != 144 {
+		t.Fatalf("high 144fps = %d, want 144", got.FPS)
+	}
+	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityHigh, 60, false); got.FPS != 60 {
+		t.Fatalf("high 60fps = %d, want 60", got.FPS)
+	}
+	if got := remoteDesktopCaptureOptionsForQuality(nil, target, rdQualityLow, 144, false); got.FPS != 30 {
+		t.Fatalf("low quality fps = %d, want 30", got.FPS)
+	}
+
+	// Preferences normalization preserves 60/120/144 and clears invalid values.
+	for _, tc := range []struct{ in, want int }{{60, 60}, {120, 120}, {144, 144}, {90, 0}, {-1, 0}} {
+		p := remoteDesktopPreferences{MaxFPS: tc.in}
+		p.normalize()
+		if p.MaxFPS != tc.want {
+			t.Fatalf("normalize(%d) = %d, want %d", tc.in, p.MaxFPS, tc.want)
+		}
+	}
+
+	// remoteDesktopSetFPS updates both active state and saved preferences.
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	a := newApp()
+	a.remoteDesktopSetFPS(144)
+	if a.remoteDesktopState().targetFPS != 144 || a.prefs.RemoteDesktop.MaxFPS != 144 {
+		t.Fatalf("after SetFPS(144): state=%d pref=%d", a.remoteDesktopState().targetFPS, a.prefs.RemoteDesktop.MaxFPS)
+	}
+	a.remoteDesktopSetFPS(60)
+	if a.remoteDesktopState().targetFPS != 60 || a.prefs.RemoteDesktop.MaxFPS != 60 {
+		t.Fatalf("after SetFPS(60): state=%d pref=%d", a.remoteDesktopState().targetFPS, a.prefs.RemoteDesktop.MaxFPS)
+	}
 }

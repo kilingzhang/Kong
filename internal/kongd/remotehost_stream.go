@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-const remoteHostStreamQueueFrames = 8
-const remoteHostStreamQueueBytes = 6 << 20
+const remoteHostStreamQueueFrames = 16
+const remoteHostStreamQueueBytes = 16 << 20
 
 type remoteHostFastMove struct {
 	seq uint32

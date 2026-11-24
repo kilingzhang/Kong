@@ -17,6 +17,10 @@ final class VideoDecoder {
     private let format: CMVideoFormatDescription
     private let session: VTDecompressionSession
     private var needsIDR = true
+    private var cachedImageFormat: CMVideoFormatDescription?
+    private var cachedImageWidth = 0
+    private var cachedImageHeight = 0
+    private var cachedImagePixelFormat: OSType = 0
 
     init(codec: VideoCodec, width: Int, height: Int, configuration: Data) throws {
         self.codec = codec
@@ -63,9 +67,17 @@ final class VideoDecoder {
         needsIDR = true
     }
 
-    func decode(_ data: Data, keyframe: Bool, ptsMicros: Int64) throws -> CVPixelBuffer {
-        guard let hasIDR = Self.containsIDR(codec: codec, data: data), !needsIDR || (keyframe && hasIDR) else {
+    func decode(_ data: Data, keyframe: Bool, ptsMicros: Int64) throws -> (image: CVPixelBuffer, sample: CMSampleBuffer?, width: Int, height: Int) {
+        // The media protocol bounds the reassembled frame at 4 MiB.
+        guard (5...4 * 1_024 * 1_024).contains(data.count) else {
             throw RemoteviewError.keyframeRequired
+        }
+        // Only scan NAL units for an IDR slice when waiting for a keyframe;
+        // skipping the per-NAL scan on steady-state 60fps P-frames saves CPU.
+        if needsIDR {
+            guard keyframe, Self.containsIDR(codec: codec, data: data) == true else {
+                throw RemoteviewError.keyframeRequired
+            }
         }
         let sample = try makeSample(data, ptsMicros: ptsMicros)
         let output = DecodeOutput()
@@ -82,7 +94,51 @@ final class VideoDecoder {
             throw RemoteviewError.keyframeRequired
         }
         needsIDR = false
-        return image
+        let w = CVPixelBufferGetWidth(image)
+        let h = CVPixelBufferGetHeight(image)
+        let displaySample = makeDisplaySample(image, width: w, height: h, ptsMicros: ptsMicros)
+        return (image, displaySample, w, h)
+    }
+
+    private func makeDisplaySample(_ image: CVPixelBuffer, width: Int, height: Int, ptsMicros: Int64) -> CMSampleBuffer? {
+        let pixelFormat = CVPixelBufferGetPixelFormatType(image)
+        let imgFormat: CMVideoFormatDescription
+        if let cached = cachedImageFormat,
+           cachedImageWidth == width,
+           cachedImageHeight == height,
+           cachedImagePixelFormat == pixelFormat {
+            imgFormat = cached
+        } else {
+            var created: CMVideoFormatDescription?
+            let described = CMVideoFormatDescriptionCreateForImageBuffer(
+                allocator: kCFAllocatorDefault, imageBuffer: image, formatDescriptionOut: &created
+            )
+            guard described == noErr, let created else { return nil }
+            cachedImageFormat = created
+            cachedImageWidth = width
+            cachedImageHeight = height
+            cachedImagePixelFormat = pixelFormat
+            imgFormat = created
+        }
+        var timing = CMSampleTimingInfo(
+            duration: .invalid, presentationTimeStamp: CMTime(value: ptsMicros, timescale: 1_000_000),
+            decodeTimeStamp: .invalid
+        )
+        var outSample: CMSampleBuffer?
+        let created = CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: kCFAllocatorDefault, imageBuffer: image, formatDescription: imgFormat,
+            sampleTiming: &timing, sampleBufferOut: &outSample
+        )
+        guard created == noErr, let outSample else { return nil }
+        if let array = CMSampleBufferGetSampleAttachmentsArray(outSample, createIfNecessary: true),
+           let entry = CFArrayGetValueAtIndex(array, 0) {
+            let attachment = Unmanaged<CFMutableDictionary>.fromOpaque(entry).takeUnretainedValue()
+            CFDictionarySetValue(
+                attachment, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                Unmanaged.passUnretained(kCFBooleanTrue).toOpaque()
+            )
+        }
+        return outSample
     }
 
     private final class DecodeOutput: @unchecked Sendable {

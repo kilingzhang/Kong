@@ -1229,3 +1229,138 @@ func TestRemoteHostRTPSenderDynamicPMTUShrinkDoesNotKillStream(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoteHostRTPSenderDirectHighFPSNoPacerStall(t *testing.T) {
+	srvConn, cliConn := newPipeDgramPair(nil)
+	srvConn.in = make(chan []byte, 4096)
+	cliConn.in = make(chan []byte, 4096)
+	srvHub := newIrohDatagramHub(srvConn)
+	cliHub := newIrohDatagramHub(cliConn)
+	defer srvHub.Close()
+	defer cliHub.Close()
+
+	sender, err := newRemoteHostRTPSender(remoteHostRTPSenderConfig{
+		SessionID: "sess-60fps",
+		Codec:     RemoteHostCodecHEVC,
+		Hub:       srvHub,
+	})
+	if err != nil {
+		t.Fatalf("newRemoteHostRTPSender: %v", err)
+	}
+	defer sender.Close()
+
+	recv, err := newRemoteHostRTPReceiver(remoteHostRTPReceiverConfig{
+		SessionID:   "sess-60fps",
+		Codec:       RemoteHostCodecHEVC,
+		Hub:         cliHub,
+		SessionTag:  sender.sessionTag,
+		SSRC:        sender.ssrc,
+		PayloadType: sender.pt,
+		Width:       1920,
+		Height:      1080,
+	})
+	if err != nil {
+		t.Fatalf("newRemoteHostRTPReceiver: %v", err)
+	}
+	defer recv.Close()
+
+	// Build a realistic 18 KB HEVC non-IDR P-frame (~16 RTP packets @ 1180 MTU).
+	// Previously, pacing every 4 packets slept 4x per frame (~8-16ms/frame),
+	// capping 60fps direct links well below 60fps.
+	pFrame := make([]byte, 4+18*1024)
+	binary.BigEndian.PutUint32(pFrame[:4], uint32(18*1024))
+	pFrame[4] = byte(1 << 1) // HEVC TRAIL_R (non-IDR P-slice)
+	pFrame[5] = 1
+	for i := 6; i < len(pFrame); i++ {
+		pFrame[i] = byte(i*31 + 7)
+	}
+
+	const totalFrames = 60
+	received := make(chan int, 1)
+	go func() {
+		count := 0
+		timeout := time.After(3 * time.Second)
+		for count < totalFrames {
+			select {
+			case f := <-recv.Frames():
+				if len(f.Data) == len(pFrame) {
+					count++
+				}
+			case <-timeout:
+				received <- count
+				return
+			}
+		}
+		received <- count
+	}()
+
+	start := time.Now()
+	for i := 0; i < totalFrames; i++ {
+		if err := sender.SendFrame(RemoteHostFrame{
+			Codec:     RemoteHostCodecHEVC,
+			Keyframe:  false,
+			PTSMicros: int64(i+1) * 16_667,
+			Data:      pFrame,
+		}); err != nil {
+			t.Fatalf("SendFrame(%d): %v", i, err)
+		}
+	}
+	sendElapsed := time.Since(start)
+	if sendElapsed > 350*time.Millisecond {
+		t.Fatalf("60 direct 18KB P-frames took %v to send (expected <350ms without pacer stalls)", sendElapsed)
+	}
+	if got := <-received; got != totalFrames {
+		t.Fatalf("received %d/%d frames", got, totalFrames)
+	}
+}
+
+func TestRemoteHostFECDecoderIdleZeroAlloc(t *testing.T) {
+	dec := newRemoteHostFECDecoder()
+	pkt := make([]byte, 1200)
+	// Warm the 512-slot ring once so backing slices are allocated.
+	for i := 0; i < 512; i++ {
+		dec.RecordRTP(uint16(i), pkt)
+	}
+	seq := uint16(512)
+	allocs := testing.AllocsPerRun(200, func() {
+		if rec := dec.RecordRTP(seq, pkt); len(rec) != 0 {
+			t.Fatalf("unexpected recovery with 0 FEC packets")
+		}
+		seq++
+	})
+	if allocs > 0 {
+		t.Fatalf("RecordRTP with no active FEC allocated %.1f times/op, want 0", allocs)
+	}
+}
+
+func TestRemoteHostStreamEnqueueOverflowDropsToNextIDR(t *testing.T) {
+	s := &RemoteHostStream{
+		frames: make(chan RemoteHostFrame, 2),
+		done:   make(chan struct{}),
+	}
+	defer close(s.done)
+
+	// Fill buffer with 2 valid frames.
+	s.enqueueFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: true, PTSMicros: 1, Data: []byte{1}})
+	s.enqueueFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: false, PTSMicros: 2, Data: []byte{2}})
+	// 3rd P-frame overflows -> must enter dropWaitIDR instead of evicting frame 1 mid-GOP.
+	s.enqueueFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: false, PTSMicros: 3, Data: []byte{3}})
+	if !s.dropWaitIDR.Load() {
+		t.Fatal("expected dropWaitIDR=true after P-frame overflow")
+	}
+	// Drain one slot: subsequent P-frame must still be skipped until next IDR.
+	<-s.frames
+	s.enqueueFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: false, PTSMicros: 4, Data: []byte{4}})
+	if len(s.frames) != 1 {
+		t.Fatalf("expected orphan P-frame to be skipped while waiting for IDR, got len=%d", len(s.frames))
+	}
+	// Fresh IDR clears dropWaitIDR, flushes stale backlog, and lands at the front.
+	s.enqueueFrame(RemoteHostFrame{Codec: RemoteHostCodecH264, Keyframe: true, PTSMicros: 5, Data: []byte{5}})
+	if s.dropWaitIDR.Load() {
+		t.Fatal("expected dropWaitIDR=false after IDR arrived")
+	}
+	got := <-s.frames
+	if !got.Keyframe || got.PTSMicros != 5 {
+		t.Fatalf("expected fresh IDR (pts=5) at front, got keyframe=%v pts=%d", got.Keyframe, got.PTSMicros)
+	}
+}

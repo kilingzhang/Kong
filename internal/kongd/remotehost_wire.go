@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 )
 
 // Media frame envelope limits (spec §12.2).
@@ -65,12 +66,52 @@ func NewRemoteHostStreamConfig(sessionID string, codec RemoteHostCodec, width, h
 	return msg
 }
 
+// appendRemoteHostFrameHeaderJSON serializes RemoteHostFrameHeader directly
+// without reflection (exact wire parity with encoding/json).
+func appendRemoteHostFrameHeaderJSON(dst []byte, h RemoteHostFrameHeader) ([]byte, error) {
+	if h.Scale != 0 {
+		raw, err := json.Marshal(h)
+		if err != nil {
+			return nil, err
+		}
+		return append(dst, raw...), nil
+	}
+	// Fall back to encoding/json only if session_id contains characters needing JSON escaping.
+	for i := 0; i < len(h.SessionID); i++ {
+		c := h.SessionID[i]
+		if c < 0x20 || c == '"' || c == '\\' || c >= 0x7f {
+			raw, err := json.Marshal(h)
+			if err != nil {
+				return nil, err
+			}
+			return append(dst, raw...), nil
+		}
+	}
+	dst = append(dst, `{"session_id":"`...)
+	dst = append(dst, h.SessionID...)
+	dst = append(dst, `","frame_id":`...)
+	dst = strconv.AppendUint(dst, h.FrameID, 10)
+	dst = append(dst, `,"chunk_index":`...)
+	dst = strconv.AppendInt(dst, int64(h.ChunkIndex), 10)
+	dst = append(dst, `,"chunk_count":`...)
+	dst = strconv.AppendInt(dst, int64(h.ChunkCount), 10)
+	dst = append(dst, `,"pts_us":`...)
+	dst = strconv.AppendInt(dst, h.PTSMicros, 10)
+	dst = append(dst, `,"width":`...)
+	dst = strconv.AppendInt(dst, int64(h.Width), 10)
+	dst = append(dst, `,"height":`...)
+	dst = strconv.AppendInt(dst, int64(h.Height), 10)
+	dst = append(dst, '}')
+	return dst, nil
+}
+
 // EncodeRemoteHostFrame serializes one media envelope chunk.
 func EncodeRemoteHostFrame(codec RemoteHostCodec, keyframe bool, header RemoteHostFrameHeader, payload []byte) ([]byte, error) {
 	if len(payload) > RemoteHostStreamMaxChunkBytes {
 		return nil, fmt.Errorf("%w: chunk %d bytes", ErrRemoteHostFrameTooLarge, len(payload))
 	}
-	rawHeader, err := json.Marshal(header)
+	var hdrStack [256]byte
+	rawHeader, err := appendRemoteHostFrameHeaderJSON(hdrStack[:0], header)
 	if err != nil {
 		return nil, err
 	}

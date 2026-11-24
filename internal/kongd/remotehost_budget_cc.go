@@ -34,8 +34,8 @@ const (
 	remoteHostFECSuppressHoldDur  = 8 * time.Second
 	remoteHostFECResumeHeadroom   = 4 * time.Second
 	remoteHostBurstSizeMin        = 2
-	remoteHostBurstSizeDefault    = 4
-	remoteHostBurstSizeMax        = 6
+	remoteHostBurstSizeDefault    = 8
+	remoteHostBurstSizeMax        = 16
 )
 
 // remoteHostProtectionBudgetController pairs a sliding-window Pearson pressure

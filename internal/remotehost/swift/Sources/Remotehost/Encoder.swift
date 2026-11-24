@@ -101,16 +101,114 @@ private final class FrameCompletion: @unchecked Sendable {
     }
 }
 
+private final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+
+    func tryFire() -> Bool {
+        lock.withLock {
+            if fired { return false }
+            fired = true
+            return true
+        }
+    }
+}
+
+/// Cooperative bounded in-flight semaphore for pipelining VideoToolbox hardware
+/// encode frames without blocking Swift Concurrency executor threads.
+final class EncodePipelineGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var inFlight = 0
+    private var cancelled = false
+    private var waiters: [CheckedContinuation<Bool, Never>] = []
+    private var drainWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int) {
+        self.limit = max(limit, 1)
+    }
+
+    func acquire() async -> Bool {
+        let immediate: Bool? = lock.withLock {
+            if cancelled { return false }
+            if inFlight < limit {
+                inFlight += 1
+                return true
+            }
+            return nil
+        }
+        if let immediate { return immediate }
+        return await withCheckedContinuation { cont in
+            let resumeValue: Bool? = lock.withLock {
+                if cancelled { return false }
+                if inFlight < limit {
+                    inFlight += 1
+                    return true
+                }
+                waiters.append(cont)
+                return nil
+            }
+            if let resumeValue { cont.resume(returning: resumeValue) }
+        }
+    }
+
+    func release() {
+        let (nextWaiter, drains): (CheckedContinuation<Bool, Never>?, [CheckedContinuation<Void, Never>]) = lock.withLock {
+            if !cancelled, !waiters.isEmpty {
+                return (waiters.removeFirst(), [])
+            }
+            inFlight = max(0, inFlight - 1)
+            if inFlight == 0 && !drainWaiters.isEmpty {
+                let d = drainWaiters
+                drainWaiters.removeAll()
+                return (nil, d)
+            }
+            return (nil, [])
+        }
+        nextWaiter?.resume(returning: true)
+        for d in drains { d.resume() }
+    }
+
+    func waitIdle() async {
+        let idle = lock.withLock { inFlight == 0 || cancelled }
+        if idle { return }
+        await withCheckedContinuation { cont in
+            let done = lock.withLock { () -> Bool in
+                if inFlight == 0 || cancelled { return true }
+                drainWaiters.append(cont)
+                return false
+            }
+            if done { cont.resume() }
+        }
+    }
+
+    func cancel() {
+        let (w, d) = lock.withLock { () -> ([CheckedContinuation<Bool, Never>], [CheckedContinuation<Void, Never>]) in
+            cancelled = true
+            let w = waiters
+            let d = drainWaiters
+            waiters.removeAll()
+            drainWaiters.removeAll()
+            return (w, d)
+        }
+        for waiter in w { waiter.resume(returning: false) }
+        for drain in d { drain.resume() }
+    }
+}
+
 /// Hardware-accelerated VideoToolbox encoder supporting HEVC (H.265) and H.264
-/// with live GCC-driven bitrate adaptation and software fallback on macOS VMs.
+/// with pipelined in-flight hardware submission, live GCC-driven bitrate
+/// adaptation, and software fallback on macOS VMs.
 final class VideoEncoder: @unchecked Sendable {
     private static let minBitrate = 600_000
-    private static let maxBitrate = 20_000_000
+    private static let maxBitrate = 60_000_000
 
     let codec: Codec
     private let session: VTCompressionSession
     private let duration: CMTime
     private let isHardware: Bool
+    private let lowLatencyRateControl: Bool
+    private let gate: EncodePipelineGate
 
     private let bitrateLock = NSLock()
     private var currentBitrate: Int
@@ -118,13 +216,17 @@ final class VideoEncoder: @unchecked Sendable {
 
     init(codec requested: Codec, width: Int, height: Int, fps: Int, preset: String, hdr: Bool = false, chroma444: Bool = false) throws {
         duration = CMTime(value: 1, timescale: CMTimeScale(max(fps, 1)))
-        let initialRate: Int
+        let baseRate: Int
         if preset == "high" {
-            initialRate = hdr ? 8_000_000 : (chroma444 ? 7_500_000 : 6_000_000)
+            baseRate = hdr ? 16_000_000 : (chroma444 ? 14_000_000 : 12_000_000)
         } else {
-            initialRate = chroma444 ? 4_500_000 : 3_500_000
+            baseRate = chroma444 ? 7_500_000 : 6_000_000
         }
+        // Scale initial bitrate for high-refresh-rate (>60fps) streams so 120/144Hz
+        // motion stays crisp without starving per-frame quantizers.
+        let initialRate = fps > 60 ? min((baseRate * 3) / 2, Self.maxBitrate) : baseRate
         currentBitrate = initialRate
+        let hwDepth = fps > 60 ? 4 : 3
 
         // Try HEVC (Main10 PQ when HDR requested, Main 4:4:4 when sharp-text
         // chroma is requested, else Main 4:2:0) first; fall back gracefully on
@@ -134,18 +236,24 @@ final class VideoEncoder: @unchecked Sendable {
                 self.codec = .codecHEVC
                 self.session = hevcHDR.session
                 self.isHardware = hevcHDR.hardware
+                self.lowLatencyRateControl = hevcHDR.lowLatency
+                self.gate = EncodePipelineGate(limit: hevcHDR.hardware ? hwDepth : 1)
                 return
             }
             if chroma444 && !hdr, let hevc444 = try? Self.createSession(codec: .codecHEVC, width: width, height: height, fps: fps, rate: initialRate, hdr: false, chroma444: true) {
                 self.codec = .codecHEVC
                 self.session = hevc444.session
                 self.isHardware = hevc444.hardware
+                self.lowLatencyRateControl = hevc444.lowLatency
+                self.gate = EncodePipelineGate(limit: hevc444.hardware ? hwDepth : 1)
                 return
             }
             if let hevc = try? Self.createSession(codec: .codecHEVC, width: width, height: height, fps: fps, rate: initialRate, hdr: false, chroma444: false) {
                 self.codec = .codecHEVC
                 self.session = hevc.session
                 self.isHardware = hevc.hardware
+                self.lowLatencyRateControl = hevc.lowLatency
+                self.gate = EncodePipelineGate(limit: hevc.hardware ? hwDepth : 1)
                 return
             }
         }
@@ -153,11 +261,13 @@ final class VideoEncoder: @unchecked Sendable {
         self.codec = .codecH264
         self.session = h264.session
         self.isHardware = h264.hardware
+        self.lowLatencyRateControl = h264.lowLatency
+        self.gate = EncodePipelineGate(limit: h264.hardware ? hwDepth : 1)
     }
 
     private static func createSession(
         codec: Codec, width: Int, height: Int, fps: Int, rate: Int, hdr: Bool, chroma444: Bool
-    ) throws -> (session: VTCompressionSession, hardware: Bool) {
+    ) throws -> (session: VTCompressionSession, hardware: Bool, lowLatency: Bool) {
         let codecType: CMVideoCodecType = codec == .codecHEVC ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
         let encoderSpec: CFDictionary? = [
             kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: kCFBooleanTrue as Any
@@ -165,6 +275,7 @@ final class VideoEncoder: @unchecked Sendable {
 
         var created: VTCompressionSession?
         var status = OSStatus(noErr)
+        var lowLatency = false
         // Prefer EnableLowLatencyRateControl on Apple Silicon / modern macOS;
         // automatically retry without it if a driver/VM encoder rejects the spec.
         let lowLatencySpec: CFDictionary = [
@@ -177,7 +288,9 @@ final class VideoEncoder: @unchecked Sendable {
             imageBufferAttributes: nil, compressedDataAllocator: nil,
             outputCallback: nil, refcon: nil, compressionSessionOut: &created
         )
-        if status != noErr || created == nil {
+        if status == noErr, created != nil {
+            lowLatency = true
+        } else {
             created = nil
             status = VTCompressionSessionCreate(
                 allocator: kCFAllocatorDefault, width: Int32(width), height: Int32(height),
@@ -220,7 +333,11 @@ final class VideoEncoder: @unchecked Sendable {
             }
         }
 
-        let properties: [(CFString, CFTypeRef)] = [
+        // Apple VideoToolbox low-latency rate control already manages per-frame
+        // burst pacing cleanly; combining it with a tight DataRateLimits cap
+        // causes VideoToolbox to drop frames after keyframes or fast scrolls.
+        // Only apply a generous 2.0x DataRateLimits cap on non-low-latency sessions.
+        var properties: [(CFString, CFTypeRef)] = [
             (kVTCompressionPropertyKey_RealTime, kCFBooleanTrue),
             (kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse),
             (kVTCompressionPropertyKey_MaxFrameDelayCount, NSNumber(value: 0)),
@@ -229,9 +346,13 @@ final class VideoEncoder: @unchecked Sendable {
             (kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, NSNumber(value: 30)),
             (kVTCompressionPropertyKey_ExpectedFrameRate, NSNumber(value: max(fps, 1))),
             (kVTCompressionPropertyKey_AverageBitRate, NSNumber(value: rate)),
-            (kVTCompressionPropertyKey_DataRateLimits,
-             [NSNumber(value: max(rate / 6, 100_000)), NSNumber(value: 1.0)] as CFArray)
         ]
+        if !lowLatency {
+            properties.append((
+                kVTCompressionPropertyKey_DataRateLimits,
+                [NSNumber(value: max(rate / 4, 250_000)), NSNumber(value: 1.0)] as CFArray
+            ))
+        }
         let essential: Set<CFString> = [kVTCompressionPropertyKey_RealTime]
         for (key, value) in properties {
             let propStatus = VTSessionSetProperty(created, key: key, value: value)
@@ -256,10 +377,13 @@ final class VideoEncoder: @unchecked Sendable {
             valueOut: &usingHW
         ) == noErr && (usingHW as? Bool == true)
 
-        return (created, hw)
+        return (created, hw, lowLatency)
     }
 
-    deinit { VTCompressionSessionInvalidate(session) }
+    deinit {
+        gate.cancel()
+        VTCompressionSessionInvalidate(session)
+    }
 
     /// Dynamically updates VideoToolbox bitrate in response to Pion GCC BWE.
     func setBitrate(_ bps: Int) {
@@ -279,12 +403,69 @@ final class VideoEncoder: @unchecked Sendable {
         }
         guard shouldApply else { return }
         _ = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: clamped))
-        let burstBytesPerSec = max(clamped / 6, 100_000)
-        _ = VTSessionSetProperty(
-            session,
-            key: kVTCompressionPropertyKey_DataRateLimits,
-            value: [NSNumber(value: burstBytesPerSec), NSNumber(value: 1.0)] as CFArray
-        )
+        if !lowLatencyRateControl {
+            let burstBytesPerSec = max(clamped / 4, 250_000)
+            _ = VTSessionSetProperty(
+                session,
+                key: kVTCompressionPropertyKey_DataRateLimits,
+                value: [NSNumber(value: burstBytesPerSec), NSNumber(value: 1.0)] as CFArray
+            )
+        }
+    }
+
+    /// Submits one pixel buffer into VideoToolbox's hardware pipeline while
+    /// allowing up to 3 frames in flight concurrently (1 on software fallback).
+    /// Because AllowFrameReordering is false and MaxFrameDelayCount is 0,
+    /// VideoToolbox invokes `onResult` strictly in submission order.
+    func submitPipelined(
+        _ pixels: CVPixelBuffer,
+        time: CMTime,
+        forceKeyframe: Bool,
+        onResult: @escaping @Sendable (Result<Frame?, Error>) -> Void
+    ) async {
+        guard await gate.acquire() else { return }
+        let once = OnceFlag()
+        let activeCodec = self.codec
+        let flushSync = !self.isHardware
+        let gateRef = self.gate
+        let finishOnce: @Sendable (Result<Frame?, Error>) -> Void = { result in
+            guard once.tryFire() else { return }
+            onResult(result)
+            gateRef.release()
+        }
+        let properties = forceKeyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
+        var info = VTEncodeInfoFlags()
+        let status = VTCompressionSessionEncodeFrame(
+            session, imageBuffer: pixels, presentationTimeStamp: time, duration: duration,
+            frameProperties: properties, infoFlagsOut: &info
+        ) { status, flags, sample in
+            guard status == noErr else {
+                finishOnce(.failure(EncodingError.videoToolbox(status)))
+                return
+            }
+            guard !flags.contains(.frameDropped), let sample else {
+                finishOnce(.success(nil))
+                return
+            }
+            finishOnce(Result { try Self.frame(sample, codec: activeCodec) })
+        }
+        if status != noErr {
+            finishOnce(.failure(EncodingError.videoToolbox(status)))
+        } else if info.contains(.frameDropped) {
+            finishOnce(.success(nil))
+        } else if flushSync {
+            let flush = VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: time)
+            if flush != noErr { finishOnce(.failure(EncodingError.videoToolbox(flush))) }
+        }
+    }
+
+    /// Waits for all in-flight pipelined frames to emit before reconfiguring or finishing.
+    func waitIdle() async {
+        await gate.waitIdle()
+    }
+
+    func cancelPipeline() {
+        gate.cancel()
     }
 
     func encode(_ pixels: CVPixelBuffer, time: CMTime, forceKeyframe: Bool) async throws -> Frame? {

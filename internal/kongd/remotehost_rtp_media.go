@@ -22,12 +22,12 @@ const (
 	remoteHostPayloadTypeH264 = uint8(96)
 	remoteHostPayloadTypeHEVC = uint8(98)
 
-	remoteHostBitrateInitialBps      = 6_000_000
+	remoteHostBitrateInitialBps      = 12_000_000
 	remoteHostBitrateMinBps          = 1_500_000
-	remoteHostBitrateMaxBps          = 20_000_000
+	remoteHostBitrateMaxBps          = 60_000_000
 	remoteHostRelayBitrateInitialBps = 2_500_000
 	remoteHostRelayBitrateMinBps     = 600_000
-	remoteHostRelayBitrateMaxBps     = 8_000_000
+	remoteHostRelayBitrateMaxBps     = 12_000_000
 )
 
 func remoteHostPayloadTypeForCodec(codec RemoteHostCodec) uint8 {
@@ -204,7 +204,7 @@ func newRemoteHostRTPSender(cfg remoteHostRTPSenderConfig) (*remoteHostRTPSender
 	if err != nil {
 		return nil, err
 	}
-	nackRespFactory, err := nack.NewResponderInterceptor(nack.ResponderSize(1024))
+	nackRespFactory, err := nack.NewResponderInterceptor(nack.ResponderSize(2048))
 	if err != nil {
 		return nil, err
 	}
@@ -561,11 +561,14 @@ func (s *remoteHostRTPSender) SendFrame(frame RemoteHostFrame) error {
 		s.seq += uint16(len(payloads))
 		s.mu.Unlock()
 
-		// AIMD micro-burst pacer: adapt batch size and pacing window to live
-		// link pressure so large keyframes do not blow up shallow queues under
-		// congestion while keeping low-pressure bursts snappy.
+		// AIMD micro-burst pacer: skip inter-batch sleeps for normal direct
+		// P-frames under 24 packets (~28 KB) so 60fps LAN/direct frames never
+		// suffer OS timer jitter (1-3ms per time.Sleep). For keyframes, large
+		// bursts, relay, or congested links, cap sleep count (<= 4 batches) and
+		// bound total elapsed pacing wall time to the target window.
 		batchSize := remoteHostBurstSizeDefault
 		baseWindowMs := 4
+		congState := "normal"
 		if s.budget != nil {
 			dec := s.budget.Last()
 			if dec.BurstSize >= remoteHostBurstSizeMin {
@@ -574,17 +577,33 @@ func (s *remoteHostRTPSender) SendFrame(frame RemoteHostFrame) error {
 			if dec.PacingWindowMs > 0 {
 				baseWindowMs = dec.PacingWindowMs
 			}
-		}
-		paceInterval := time.Duration(0)
-		if len(payloads) >= batchSize*2 {
-			batches := (len(payloads) + batchSize - 1) / batchSize
-			targetWindow := time.Duration(baseWindowMs) * time.Millisecond
-			if frame.Keyframe {
-				targetWindow = time.Duration(baseWindowMs+2) * time.Millisecond
+			if dec.CongestionState != "" {
+				congState = dec.CongestionState
 			}
-			paceInterval = targetWindow / time.Duration(max(batches-1, 1))
-			if paceInterval > 1500*time.Microsecond {
-				paceInterval = 1500 * time.Microsecond
+		}
+		relayNow := s.isRelayActive()
+		paceInterval := time.Duration(0)
+		maxPaceWindow := time.Duration(0)
+		shouldPace := frame.Keyframe || relayNow || congState != "normal" || len(payloads) >= 24
+		if shouldPace && len(payloads) >= batchSize*2 {
+			// Cap to at most 4 sleep batches per frame so macOS/iOS timer
+			// overshoots cannot turn a 4ms window into a 20ms+ stall.
+			effectiveBatch := max(batchSize, (len(payloads)+3)/4)
+			batchSize = effectiveBatch
+			batches := (len(payloads) + batchSize - 1) / batchSize
+			if batches > 1 {
+				targetWindow := time.Duration(baseWindowMs) * time.Millisecond
+				if frame.Keyframe {
+					targetWindow = time.Duration(baseWindowMs+2) * time.Millisecond
+				}
+				if congState == "normal" && !relayNow && targetWindow > 6*time.Millisecond {
+					targetWindow = 6 * time.Millisecond
+				}
+				maxPaceWindow = targetWindow
+				paceInterval = targetWindow / time.Duration(batches-1)
+				if paceInterval > 1500*time.Microsecond {
+					paceInterval = 1500 * time.Microsecond
+				}
 			}
 		}
 
@@ -592,7 +611,15 @@ func (s *remoteHostRTPSender) SendFrame(frame RemoteHostFrame) error {
 		paceStart := time.Now()
 		for i, pl := range payloads {
 			if paceInterval > 0 && i > 0 && i%batchSize == 0 {
-				time.Sleep(paceInterval)
+				if elapsed := time.Since(paceStart); elapsed < maxPaceWindow {
+					sleepFor := paceInterval
+					if rem := maxPaceWindow - elapsed; sleepFor > rem {
+						sleepFor = rem
+					}
+					if sleepFor >= 250*time.Microsecond {
+						time.Sleep(sleepFor)
+					}
+				}
 			}
 			hdr := &rtp.Header{
 				Version:        2,
@@ -729,7 +756,7 @@ func newRemoteHostRTPReceiver(cfg remoteHostRTPReceiverConfig) (*remoteHostRTPRe
 	info := remoteHostRTPStreamInfo(cfg.SessionID, cfg.Codec, cfg.SSRC, pt)
 
 	nackGenFactory, err := nack.NewGeneratorInterceptor(
-		nack.GeneratorSize(1024),
+		nack.GeneratorSize(2048),
 		nack.GeneratorInterval(10*time.Millisecond),
 		nack.GeneratorMaxNacksPerPacket(3),
 	)
@@ -763,8 +790,8 @@ func newRemoteHostRTPReceiver(cfg remoteHostRTPReceiverConfig) (*remoteHostRTPRe
 		streamInfo: info,
 		reasm:      newRemoteHostRTPReassembler(cfg.Codec),
 		fecDec:      newRemoteHostFECDecoder(),
-		inRTP:       make(chan []byte, 1024),
-		frames:      make(chan RemoteHostFrame, 8),
+		inRTP:       make(chan []byte, 2048),
+		frames:      make(chan RemoteHostFrame, 24),
 		onAudio:     cfg.OnAudio,
 		audioJitter: newRemoteHostAudioJitterBuffer(),
 		closed:      make(chan struct{}),
@@ -892,6 +919,7 @@ func (r *remoteHostRTPReceiver) SetRTT(rtt time.Duration) {
 func (r *remoteHostRTPReceiver) readLoop() {
 	buf := make([]byte, 2048)
 	var pkt rtp.Packet
+	dropWaitIDR := false
 	for {
 		n, _, err := r.rtpReader.Read(buf, interceptor.Attributes{})
 		if err != nil {
@@ -931,17 +959,45 @@ func (r *remoteHostRTPReceiver) readLoop() {
 			frame.Width = w
 			frame.Height = h
 			frame.Timing.AssemblyDelayUs = asmUs
+			if dropWaitIDR && !frame.Keyframe {
+				continue
+			}
+			if frame.Keyframe {
+				if dropWaitIDR {
+					dropWaitIDR = false
+					// Flush superseded frames so the fresh IDR jumps to the front.
+					for {
+						select {
+						case <-r.frames:
+						default:
+							goto sendFrame
+						}
+					}
+				}
+			}
+		sendFrame:
 			select {
 			case r.frames <- frame:
 			default:
-				// Drop oldest unread frame if viewer is momentarily behind.
-				select {
-				case <-r.frames:
-				default:
-				}
-				select {
-				case r.frames <- frame:
-				default:
+				if frame.Keyframe {
+					// Drain stale backlog so the new keyframe is delivered immediately.
+					for {
+						select {
+						case <-r.frames:
+						default:
+							goto retryKF
+						}
+					}
+				retryKF:
+					select {
+					case r.frames <- frame:
+					default:
+					}
+				} else {
+					// Do not drop a single mid-GOP P-frame and corrupt reference
+					// frames; wait cleanly for the next IDR keyframe instead.
+					dropWaitIDR = true
+					_ = r.SendPLI()
 				}
 			}
 		}

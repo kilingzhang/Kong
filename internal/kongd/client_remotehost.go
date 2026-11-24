@@ -48,9 +48,10 @@ type RemoteHostStream struct {
 	onPongMicros      func(rttUs int64)
 	onControlReleased func(leaseID, reason string)
 
-	reasm  *RemoteHostFrameReassembler
-	frames chan RemoteHostFrame
-	done   chan struct{}
+	reasm       *RemoteHostFrameReassembler
+	frames      chan RemoteHostFrame
+	dropWaitIDR atomic.Bool
+	done        chan struct{}
 	once   sync.Once
 
 	inputMu          sync.Mutex
@@ -138,7 +139,7 @@ func (c *Client) DialHostStream(ctx context.Context, sessionID, ticket string) (
 		sessionID: sessionID,
 		preTag:    preTag,
 		reasm:     NewRemoteHostFrameReassembler(sessionID),
-		frames:    make(chan RemoteHostFrame, 8),
+		frames:    make(chan RemoteHostFrame, 24),
 		done:      make(chan struct{}),
 		inputWake: make(chan struct{}, 1),
 	}
@@ -583,22 +584,48 @@ func (s *RemoteHostStream) deliverFrame(frame RemoteHostFrame) {
 }
 
 func (s *RemoteHostStream) enqueueFrame(frame RemoteHostFrame) {
+	if frame.Codec.IsVideo() {
+		if s.dropWaitIDR.Load() && !frame.Keyframe {
+			return
+		}
+		if frame.Keyframe && s.dropWaitIDR.Swap(false) {
+			// Drain superseded pre-IDR backlog so the fresh keyframe plays immediately.
+			for {
+				select {
+				case <-s.frames:
+				default:
+					goto trySend
+				}
+			}
+		}
+	}
+trySend:
 	select {
 	case <-s.done:
 		return
 	case s.frames <- frame:
 	default:
-		// Never block the control/RTP reader if the UI thread is briefly busy;
-		// keep the newest frame for video streams.
+		// Never block the control/RTP reader if the decoder is briefly behind.
 		if frame.Codec.IsVideo() {
-			select {
-			case <-s.frames:
-			default:
+			if frame.Keyframe {
+				for {
+					select {
+					case <-s.frames:
+					default:
+						goto sendKF
+					}
+				}
+			sendKF:
+				select {
+				case s.frames <- frame:
+				case <-s.done:
+				}
+				return
 			}
-			select {
-			case s.frames <- frame:
-			case <-s.done:
-			}
+			// Never drop a single mid-GOP P-frame and corrupt VideoToolbox's
+			// reference buffer; cleanly wait for the next IDR keyframe instead.
+			s.dropWaitIDR.Store(true)
+			go func() { _ = s.RequestKeyframe() }()
 		} else {
 			select {
 			case s.frames <- frame:

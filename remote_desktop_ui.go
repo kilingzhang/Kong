@@ -114,6 +114,7 @@ type remoteDesktopState struct {
 	leaseID       string
 	codec         kongd.RemoteHostCodec
 	quality       string
+	targetFPS     int
 	frameW        int
 	frameH        int
 	streamFPS     int
@@ -898,6 +899,7 @@ func (a *app) startRemoteDesktopHostSession(rec kongd.HostRecord, inSettings boo
 	st.endpoints = append([]string(nil), rec.Endpoints...)
 	st.phase = remoteDesktopConnecting
 	st.quality = rdQualityHigh
+	st.targetFPS = remoteDesktopEffectiveMaxFPS(a.prefs.RemoteDesktop.MaxFPS)
 	st.audioEnabled = true
 	st.modifiers = map[string]bool{}
 	st.modLocked = map[string]bool{}
@@ -1459,7 +1461,23 @@ func (a *app) remoteHostRecord(hostID string) kongd.HostRecord {
 	return kongd.HostRecord{HostID: hostID, ID: hostID}
 }
 
-func remoteDesktopCaptureOptionsForQuality(client *kongd.Client, target kongd.RemoteHostTarget, quality string, preferJPEG bool) kongd.RemoteHostCaptureOptions {
+const (
+	rdFPS60      = 60
+	rdFPS120     = 120
+	rdFPS144     = 144
+	rdFPSDefault = rdFPS120
+)
+
+func remoteDesktopEffectiveMaxFPS(fps int) int {
+	switch fps {
+	case rdFPS60, rdFPS120, rdFPS144:
+		return fps
+	default:
+		return rdFPSDefault
+	}
+}
+
+func remoteDesktopCaptureOptionsForQuality(client *kongd.Client, target kongd.RemoteHostTarget, quality string, maxFPS int, preferJPEG bool) kongd.RemoteHostCaptureOptions {
 	opts := kongd.RemoteHostCaptureOptions{Target: target}
 	if preferJPEG {
 		opts.Mode = kongd.RemoteHostCaptureSnapshot
@@ -1474,22 +1492,23 @@ func remoteDesktopCaptureOptionsForQuality(client *kongd.Client, target kongd.Re
 	} else {
 		opts.Codec = kongd.RemoteHostCodecH264
 	}
+	effFPS := remoteDesktopEffectiveMaxFPS(maxFPS)
 	switch quality {
 	case rdQualityLow:
 		opts.Preset = "standard"
 		opts.MaxWidth = 1280
 		opts.MaxHeight = 720
-		opts.FPS = 24
+		opts.FPS = 30
 	case rdQualityBalanced:
 		opts.Preset = "standard"
 		opts.MaxWidth = 1920
 		opts.MaxHeight = 1920
-		opts.FPS = 30
+		opts.FPS = effFPS
 	default:
 		opts.Preset = "high"
 		opts.MaxWidth = 2560
 		opts.MaxHeight = 2560
-		opts.FPS = 60
+		opts.FPS = effFPS
 	}
 	return opts
 }
@@ -1536,9 +1555,11 @@ func (a *app) startRemoteDesktopTarget(target kongd.RemoteHostTarget, snapshot b
 		quality = rdQualityHigh
 		st.quality = quality
 	}
+	effFPS := remoteDesktopEffectiveMaxFPS(st.targetFPS)
+	st.targetFPS = effFPS
 	a.invalidateAllWindows()
 
-	opts := remoteDesktopCaptureOptionsForQuality(client, target, quality, preferJPEG)
+	opts := remoteDesktopCaptureOptionsForQuality(client, target, quality, effFPS, preferJPEG)
 	if opts.Mode == kongd.RemoteHostCaptureLive && target.Kind == "display" {
 		// Suppress baked-in cursor in live display video so macOS uses native
 		// 120Hz NSCursor / CursorOverlayLayer and iOS uses CursorOverlayLayer +
@@ -1944,11 +1965,59 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *ko
 		}()
 	}
 
+	// Decouple network frame reads from hardware VideoToolbox decoding via a
+	// dedicated decode worker goroutine so RTP/WS reads never stall during
+	// decode and decode never stalls waiting for the next network packet.
+	type decodeJob struct {
+		svc      remoteview.Service
+		data     []byte
+		keyframe bool
+		pts      int64
+		barrier  chan struct{}
+	}
+	var keyframeMisses atomic.Int32
+	decodeQ := make(chan decodeJob, 18)
+	decodeDone := make(chan struct{})
+	go func() {
+		defer close(decodeDone)
+		for job := range decodeQ {
+			if job.barrier != nil {
+				close(job.barrier)
+				continue
+			}
+			if job.svc == nil {
+				continue
+			}
+			if derr := job.svc.Decode(job.data, job.keyframe, job.pts); derr != nil {
+				if errors.Is(derr, remoteview.ErrKeyframeRequired) {
+					misses := keyframeMisses.Add(1)
+					go func() {
+						_ = stream.RequestKeyframe()
+						if misses >= 2 {
+							_ = stream.RequestKeyframeReliable()
+						}
+					}()
+				}
+			} else {
+				keyframeMisses.Store(0)
+			}
+		}
+	}()
+	defer func() {
+		close(decodeQ)
+		<-decodeDone
+	}()
+	flushDecodeQ := func() {
+		ch := make(chan struct{})
+		decodeQ <- decodeJob{barrier: ch}
+		<-ch
+	}
+
 	var lastCodec string
 	var lastW, lastH int
 	var lastAVCC string
 	var svcConfigured bool
-	var keyframeMisses int
+	var readerDropWaitIDR bool
 	for {
 		frame, err := stream.ReadFrame(context.Background())
 		if err != nil {
@@ -2022,32 +2091,60 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *ko
 			}
 		}
 
-		// Fast path (60fps steady-state video): decode directly on the background
-		// reader goroutine! Remoteview pushes decoded CMSampleBuffers straight to
-		// AVSampleBufferDisplayLayer with ZERO main-thread hops and ZERO MyGo UI
-		// window invalidations per frame.
+		// Fast path (60fps steady-state video): hand off immediately to the
+		// dedicated decode worker goroutine so network reads and VideoToolbox
+		// hardware decoding run fully overlapped with ZERO main-thread hops.
 		if frame.Codec != kongd.RemoteHostCodecJPEG && !out.configure && svcConfigured && activeSvcPtr != nil {
 			if p := activeSvcPtr.Load(); p != nil && *p != nil {
 				svc := *p
-				if derr := svc.Decode(out.data, out.keyframe, out.pts); derr != nil {
-					if errors.Is(derr, remoteview.ErrKeyframeRequired) {
-						keyframeMisses++
-						misses := keyframeMisses
-						go func() {
-							_ = stream.RequestKeyframe()
-							if misses >= 2 {
-								_ = stream.RequestKeyframeReliable()
+				if readerDropWaitIDR && !out.keyframe {
+					continue
+				}
+				if out.keyframe && readerDropWaitIDR {
+					readerDropWaitIDR = false
+					// Drain stale pre-IDR backlog so the fresh keyframe plays immediately.
+					for {
+						select {
+						case old := <-decodeQ:
+							if old.barrier != nil {
+								close(old.barrier)
 							}
-						}()
+						default:
+							goto sendJob
+						}
 					}
-				} else {
-					keyframeMisses = 0
+				}
+			sendJob:
+				job := decodeJob{svc: svc, data: out.data, keyframe: out.keyframe, pts: out.pts}
+				select {
+				case decodeQ <- job:
+				default:
+					if out.keyframe {
+						for {
+							select {
+							case old := <-decodeQ:
+								if old.barrier != nil {
+									close(old.barrier)
+								}
+							default:
+								goto sendKFJob
+							}
+						}
+					sendKFJob:
+						decodeQ <- job
+					} else {
+						readerDropWaitIDR = true
+						go func() { _ = stream.RequestKeyframe() }()
+					}
 				}
 				continue
 			}
 		}
 
 		// Slow path: JPEG frame, initial decoder creation, or codec/resolution reconfiguration.
+		// Drain any pending fast-path decode jobs first so configureCodec never races Decode.
+		flushDecodeQ()
+		readerDropWaitIDR = false
 		type frameApplyResult struct {
 			configured bool
 			decoded    bool
@@ -2069,10 +2166,9 @@ func (a *app) remoteDesktopReadLoop(gen uint64, client *kongd.Client, stream *ko
 		res := <-done
 		if res.configured && res.decoded {
 			svcConfigured = true
-			keyframeMisses = 0
+			keyframeMisses.Store(0)
 		} else if !res.decoded && frame.Codec != kongd.RemoteHostCodecJPEG {
-			keyframeMisses++
-			if keyframeMisses >= 2 {
+			if keyframeMisses.Add(1) >= 2 {
 				go func() { _ = stream.RequestKeyframeReliable() }()
 			}
 		}
@@ -3608,6 +3704,26 @@ func (a *app) remoteDesktopSetQuality(q string) {
 	}
 }
 
+func (a *app) remoteDesktopSetFPS(fps int) {
+	norm := remoteDesktopEffectiveMaxFPS(fps)
+	st := a.remoteDesktopState()
+	if st.targetFPS == norm && a.prefs.RemoteDesktop.MaxFPS == norm {
+		return
+	}
+	st.targetFPS = norm
+	a.prefs.RemoteDesktop.MaxFPS = norm
+	a.preferencesChanged()
+	if st.quality == rdQualityLow {
+		st.quality = rdQualityHigh
+	}
+	st.preferJPEG = false
+	if st.targetValid() && st.client != nil {
+		a.startRemoteDesktopTarget(st.target, false)
+	} else {
+		a.invalidateAllWindows()
+	}
+}
+
 func remoteDesktopModifierList(mods ui.Modifiers) []string {
 	out := make([]string, 0, 4)
 	if mods&ui.Super != 0 {
@@ -4540,6 +4656,41 @@ func (a *app) renderDesktopInfoPopover(c *ui.Context, ch rdChromePalette, tx loc
 						btn.OnClick(func() {
 							st.infoMenuOpen = false
 							a.remoteDesktopSetQuality(opt.id)
+						})
+					}
+				})
+			})
+
+			// Frame rate cap segmented selector (60 / 120 / 144 fps).
+			ui.Column(c).FillWidth().Gap(5).Children(func() {
+				ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(11).FontWeight(500).TextColor(ch.fgMuted)
+				curFPS := remoteDesktopEffectiveMaxFPS(st.targetFPS)
+				ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(9).Background(ch.pillBg).Children(func() {
+					for _, opt := range []struct {
+						fps   int
+						label string
+					}{
+						{rdFPS60, "60 fps"},
+						{rdFPS120, "120 fps"},
+						{rdFPS144, "144 fps"},
+					} {
+						f := opt
+						sel := curFPS == f.fps
+						btn := ui.ButtonBase(c.Key(fmt.Sprintf("rd-fps-%d", f.fps))).Grow(1).Height(26).Radius(6).Center().Label(f.label).AccessSelected(sel)
+						fg := ch.fgMuted
+						if sel {
+							btn.Background(ch.accent)
+							fg = ui.Hex("#FFFFFF")
+						} else if btn.Hovered() {
+							btn.Background(ch.pillHover)
+							fg = ch.fgPrimary
+						}
+						btn.Children(func() {
+							ui.Text(c, f.label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine()
+						})
+						btn.OnClick(func() {
+							st.infoMenuOpen = false
+							a.remoteDesktopSetFPS(f.fps)
 						})
 					}
 				})
@@ -6395,6 +6546,26 @@ func (a *app) renderMobileControlSheet(c *ui.Context, ch rdChromePalette, tx loc
 							a.rdMobileSegment(c, "rd-mq-low", ch, tx.RemoteDesktopQualityLow(), st.quality == rdQualityLow, func() {
 								st.mobileSheetOpen = false
 								a.remoteDesktopSetQuality(rdQualityLow)
+							})
+						})
+					})
+
+					// 2a. Frame Rate Cap Segmented Control (60 / 120 / 144 fps).
+					ui.Column(c).FillWidth().Gap(6).Children(func() {
+						ui.Text(c, tx.RemoteDesktopFrameRateLabel()).FontSize(11.5).FontWeight(600).TextColor(ch.fgMuted)
+						curFPS := remoteDesktopEffectiveMaxFPS(st.targetFPS)
+						ui.Row(c).FillWidth().Padding(3).Gap(3).Radius(12).Background(ch.pillBg).Children(func() {
+							a.rdMobileSegment(c, "rd-mfps-60", ch, "60 fps", curFPS == rdFPS60, func() {
+								st.mobileSheetOpen = false
+								a.remoteDesktopSetFPS(rdFPS60)
+							})
+							a.rdMobileSegment(c, "rd-mfps-120", ch, "120 fps", curFPS == rdFPS120, func() {
+								st.mobileSheetOpen = false
+								a.remoteDesktopSetFPS(rdFPS120)
+							})
+							a.rdMobileSegment(c, "rd-mfps-144", ch, "144 fps", curFPS == rdFPS144, func() {
+								st.mobileSheetOpen = false
+								a.remoteDesktopSetFPS(rdFPS144)
 							})
 						})
 					})

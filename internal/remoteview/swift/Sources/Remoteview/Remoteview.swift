@@ -18,6 +18,8 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
     private var pending: CMSampleBuffer?
     private var pendingAt: CFTimeInterval = 0
     private var updateScheduled = false
+    private let surfaceLock = NSLock()
+    private var fastSurface: RemoteSurface?
     private let telemetry = FrameTelemetry()
     private let audioPlayer = RemoteAudioPlayer()
 
@@ -40,6 +42,7 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
         }
         surface.setSurfaceVisible(decoderLock.withLock { visible })
         view = surface
+        surfaceLock.withLock { fastSurface = surface }
         return surface
     }
 
@@ -143,7 +146,7 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
 
     func decode(data: Data, keyframe: Bool, ptsMicros: Int64) throws {
         let start = CACurrentMediaTime()
-        let decodedImage: CVPixelBuffer? = try decoderLock.withLock {
+        let decodedResult: (sample: CMSampleBuffer?, width: Int, height: Int)? = try decoderLock.withLock {
             guard !closed, visible else {
                 telemetry.recordDrop()
                 return nil
@@ -153,26 +156,34 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
                 throw RemoteviewError.keyframeRequired
             }
             do {
-                return try decoder.decode(data, keyframe: keyframe, ptsMicros: ptsMicros)
+                let res = try decoder.decode(data, keyframe: keyframe, ptsMicros: ptsMicros)
+                let sample = res.sample ?? RemoteSurface.makeSample(res.image, ptsMicros: ptsMicros)
+                return (sample, res.width, res.height)
             } catch {
                 decoder.markNeedsIDR()
                 telemetry.recordDrop()
                 throw error
             }
         }
-        guard let image = decodedImage else { return }
+        guard let decoded = decodedResult else { return }
         let decodeMs = (CACurrentMediaTime() - start) * 1000.0
-        let sample = RemoteSurface.makeSample(image, ptsMicros: ptsMicros)
         telemetry.recordFrame(bytes: data.count, decodeDurationMs: decodeMs, ptsMicros: ptsMicros)
+        guard let sample = decoded.sample else {
+            telemetry.recordDrop()
+            return
+        }
+        // Fast path: enqueue directly onto AVSampleBufferDisplayLayer from the
+        // decode thread when the surface is already visible and sized, avoiding
+        // MainActor contention and DispatchQueue.main hops on steady-state 60fps.
+        if let surface = surfaceLock.withLock({ fastSurface }),
+           surface.tryFastEnqueue(sample, width: decoded.width, height: decoded.height) {
+            return
+        }
         let now = CACurrentMediaTime()
         displayLock.withLock {
-            guard let sample else {
-                telemetry.recordDrop()
-                return
-            }
             // Only count as a dropped frame if an older pending frame waited
-            // past one 60Hz VSync (~18ms); rapid jitter coalescing is normal.
-            if pending != nil && (now - pendingAt) >= 0.018 {
+            // past ~12ms; rapid jitter coalescing on fallback path is normal.
+            if pending != nil && (now - pendingAt) >= 0.012 {
                 telemetry.recordDrop()
             }
             pending = sample
@@ -214,6 +225,7 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
     }
 
     @MainActor private func closeOnMain() {
+        surfaceLock.withLock { fastSurface = nil }
         audioPlayer.close()
         view?.close()
         view = nil
