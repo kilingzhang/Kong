@@ -804,10 +804,14 @@ type agentFrontendState struct {
 	imageThumbCache        map[string]*agentThumbEntry
 	skillsByProject        map[string][]agentsvc.SkillMeta
 	skillsLoading          map[string]bool
-	worktreeSetupBySession map[string]*agentsvc.WorktreeSetupSnapshot
-	worktreeSettings       *agentsvc.WorktreeSettings
-	lastWorktreeByProject  map[string]lastWorktreeChoice
-	worktreeActionHooks    *worktreeUIActionHooks
+	worktreeSetupBySession   map[string]*agentsvc.WorktreeSetupSnapshot
+	worktreeSettings         *agentsvc.WorktreeSettings
+	lastWorktreeByProject    map[string]lastWorktreeChoice
+	worktreeActionHooks      *worktreeUIActionHooks
+	wtSettingsScopeProjectID string
+	wtSettingsDirDraft       string
+	wtCleanupBusy            bool
+	wtLastCleanupReport      *agentsvc.WorktreeCleanupReport
 	reqInFlight            map[string]bool
 	queueDecks             map[string]*agentQueueDeckUIState
 	pendingOps             map[string]agentPendingOp

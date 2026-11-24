@@ -22,6 +22,7 @@ var settingsCategories = []settingsCategory{
 	{"general", true},
 	{"appearance", false},
 	{"workspace", false},
+	{"worktrees", false},
 	{"integrations", true},
 	{"scheduled_tasks", false},
 	{"terminal", false},
@@ -59,6 +60,8 @@ func settingsCategoryTitle(tx locales.Messages, id string) string {
 		return tx.CatAppearance()
 	case "workspace":
 		return tx.CatWorkspace()
+	case "worktrees":
+		return tx.CatWorktrees()
 	case "interface":
 		return tx.CatInterface()
 	case "themes":
@@ -98,6 +101,8 @@ func settingsCategoryKeywords(tx locales.Messages, id string) string {
 		return tx.SearchKeywordsAppearance()
 	case "workspace":
 		return tx.SearchKeywordsWorkspace()
+	case "worktrees":
+		return tx.SearchKeywordsWorktrees()
 	case "interface":
 		return tx.SearchKeywordsInterface()
 	case "themes":
@@ -1092,12 +1097,20 @@ func settingsCategoryIcon(c *ui.Context, category settingsCategory, size float32
 				agentArchiveIcon.view(c, glyph, t.Text.Mix(t.TextMuted, .28))
 				return
 			}
+			if category.id == "worktrees" {
+				agentBranchIcon.view(c, glyph, t.Text.Mix(t.TextMuted, .28))
+				return
+			}
 			ui.Image(c, kubaiIcon(category.id)).Size(glyph, glyph)
 		})
 		return
 	}
 	if category.id == "archive" {
 		agentArchiveIcon.standardView(c, c.Theme().Text).Shrink(0)
+		return
+	}
+	if category.id == "worktrees" {
+		agentBranchIcon.standardView(c, c.Theme().Text).Shrink(0)
 		return
 	}
 	ui.Image(c, kubaiIcon(category.id)).Size(size, size).Shrink(0)
@@ -1280,6 +1293,8 @@ func (a *app) settingsBody(c *ui.Context, p uiPalette, card ui.Color) {
 			a.notificationSettings(c, p, card)
 		case "archive":
 			a.archiveSettings(c, p, card)
+		case "worktrees":
+			a.worktreesSettingsSection(c, p, card)
 		case "advanced":
 			a.advancedSettings(c, p, card)
 		}

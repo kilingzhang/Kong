@@ -6884,5 +6884,52 @@
     }
   },
   "wtOrphanDeleteConfirm": "Delete worktree",
-  "wtOrphanDeleteKeep": "Keep worktree"
+  "wtOrphanDeleteKeep": "Keep worktree",
+  "catWorktrees": "Worktrees",
+  "searchKeywordsWorktrees": "worktree git branch checkout cache cleanup apfs cow submodules",
+  "wtSetScopeLabel": "Scope",
+  "wtSetScopeGlobal": "Global defaults",
+  "wtSetSectionCreation": "Creation",
+  "wtSetDirLabel": "Worktrees directory",
+  "wtSetDirPlaceholder": "~/.kong/worktrees",
+  "wtSetFastCheckoutLabel": "Fast checkout (APFS CoW cache)",
+  "wtSetFastCheckoutDesc": "Clone cached worktrees instantly on macOS APFS; turning off purges cache immediately",
+  "wtSetStartRemoteLabel": "Start new worktrees from remote",
+  "wtSetSubmodulesLabel": "Submodules",
+  "wtSetSubmodulesRecursive": "Recursive",
+  "wtSetSubmodulesTopLevel": "Top-level",
+  "wtSetSubmodulesNone": "None",
+  "wtSetSectionBranches": "Branches",
+  "wtSetBranchModeLabel": "Branch naming",
+  "wtSetBranchModeSemantic": "Semantic (AI)",
+  "wtSetBranchModeStatic": "Static prefix",
+  "wtSetBranchModeCustom": "Custom instructions",
+  "wtSetBranchPrefixLabel": "Branch prefix",
+  "wtSetBranchInstrLabel": "Custom naming instructions",
+  "wtSetSectionCleanup": "Storage cleanup",
+  "wtSetCleanupModeLabel": "Project cleanup policy",
+  "wtSetCleanupModeInherit": "Inherit global",
+  "wtSetCleanupModeOff": "Off",
+  "wtSetCleanupModeCustom": "Custom",
+  "wtSetRuleOnDelete": "Delete worktree when last thread is deleted",
+  "wtSetRuleOnMerge": "Clean up when PR is merged",
+  "wtSetRuleUnchanged": "Clean up unchanged worktrees (0 commits ahead)",
+  "wtSetRuleAfterDays": "Delete after days",
+  "wtSetRuleSettledAfterDays": "Delete after settled days",
+  "wtSetKeepWhenLabel": "Keep worktree when",
+  "wtSetKeepAnyLocal": "Any local files",
+  "wtSetKeepUncommitted": "Uncommitted changes",
+  "wtSetKeepTracked": "Tracked changes only",
+  "wtSetCleanNow": "Clean up now",
+  "wtSetCleanReportFmt": "Removed {removed} · Kept {kept}",
+  "@wtSetCleanReportFmt": {
+    "placeholders": {
+      "removed": {
+        "type": "String"
+      },
+      "kept": {
+        "type": "String"
+      }
+    }
+  }
 }

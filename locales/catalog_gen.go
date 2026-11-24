@@ -39373,3 +39373,375 @@ func WtOrphanDeleteKeep() string { return In(i18n.Locale()).WtOrphanDeleteKeep()
 func (msgs Messages) WtOrphanDeleteKeep() string {
 	return Catalog.Format(msgs.locale, "wtOrphanDeleteKeep", nil)
 }
+
+// CatWorktrees says "Worktrees"
+// in the language the app shows.
+func CatWorktrees() string { return In(i18n.Locale()).CatWorktrees() }
+
+// CatWorktrees says "Worktrees"
+// in the language of msgs.
+func (msgs Messages) CatWorktrees() string {
+	return Catalog.Format(msgs.locale, "catWorktrees", nil)
+}
+
+// SearchKeywordsWorktrees says "worktree git branch checkout cache cleanup apfs cow submodules"
+// in the language the app shows.
+func SearchKeywordsWorktrees() string { return In(i18n.Locale()).SearchKeywordsWorktrees() }
+
+// SearchKeywordsWorktrees says "worktree git branch checkout cache cleanup apfs cow submodules"
+// in the language of msgs.
+func (msgs Messages) SearchKeywordsWorktrees() string {
+	return Catalog.Format(msgs.locale, "searchKeywordsWorktrees", nil)
+}
+
+// WtSetScopeLabel says "Scope"
+// in the language the app shows.
+func WtSetScopeLabel() string { return In(i18n.Locale()).WtSetScopeLabel() }
+
+// WtSetScopeLabel says "Scope"
+// in the language of msgs.
+func (msgs Messages) WtSetScopeLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetScopeLabel", nil)
+}
+
+// WtSetScopeGlobal says "Global defaults"
+// in the language the app shows.
+func WtSetScopeGlobal() string { return In(i18n.Locale()).WtSetScopeGlobal() }
+
+// WtSetScopeGlobal says "Global defaults"
+// in the language of msgs.
+func (msgs Messages) WtSetScopeGlobal() string {
+	return Catalog.Format(msgs.locale, "wtSetScopeGlobal", nil)
+}
+
+// WtSetSectionCreation says "Creation"
+// in the language the app shows.
+func WtSetSectionCreation() string { return In(i18n.Locale()).WtSetSectionCreation() }
+
+// WtSetSectionCreation says "Creation"
+// in the language of msgs.
+func (msgs Messages) WtSetSectionCreation() string {
+	return Catalog.Format(msgs.locale, "wtSetSectionCreation", nil)
+}
+
+// WtSetDirLabel says "Worktrees directory"
+// in the language the app shows.
+func WtSetDirLabel() string { return In(i18n.Locale()).WtSetDirLabel() }
+
+// WtSetDirLabel says "Worktrees directory"
+// in the language of msgs.
+func (msgs Messages) WtSetDirLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetDirLabel", nil)
+}
+
+// WtSetDirPlaceholder says "~/.kong/worktrees"
+// in the language the app shows.
+func WtSetDirPlaceholder() string { return In(i18n.Locale()).WtSetDirPlaceholder() }
+
+// WtSetDirPlaceholder says "~/.kong/worktrees"
+// in the language of msgs.
+func (msgs Messages) WtSetDirPlaceholder() string {
+	return Catalog.Format(msgs.locale, "wtSetDirPlaceholder", nil)
+}
+
+// WtSetFastCheckoutLabel says "Fast checkout (APFS CoW cache)"
+// in the language the app shows.
+func WtSetFastCheckoutLabel() string { return In(i18n.Locale()).WtSetFastCheckoutLabel() }
+
+// WtSetFastCheckoutLabel says "Fast checkout (APFS CoW cache)"
+// in the language of msgs.
+func (msgs Messages) WtSetFastCheckoutLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetFastCheckoutLabel", nil)
+}
+
+// WtSetFastCheckoutDesc says "Clone cached worktrees instantly on macOS APFS; turning off purges cache immediately"
+// in the language the app shows.
+func WtSetFastCheckoutDesc() string { return In(i18n.Locale()).WtSetFastCheckoutDesc() }
+
+// WtSetFastCheckoutDesc says "Clone cached worktrees instantly on macOS APFS; turning off purges cache immediately"
+// in the language of msgs.
+func (msgs Messages) WtSetFastCheckoutDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetFastCheckoutDesc", nil)
+}
+
+// WtSetStartRemoteLabel says "Start new worktrees from remote"
+// in the language the app shows.
+func WtSetStartRemoteLabel() string { return In(i18n.Locale()).WtSetStartRemoteLabel() }
+
+// WtSetStartRemoteLabel says "Start new worktrees from remote"
+// in the language of msgs.
+func (msgs Messages) WtSetStartRemoteLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetStartRemoteLabel", nil)
+}
+
+// WtSetSubmodulesLabel says "Submodules"
+// in the language the app shows.
+func WtSetSubmodulesLabel() string { return In(i18n.Locale()).WtSetSubmodulesLabel() }
+
+// WtSetSubmodulesLabel says "Submodules"
+// in the language of msgs.
+func (msgs Messages) WtSetSubmodulesLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetSubmodulesLabel", nil)
+}
+
+// WtSetSubmodulesRecursive says "Recursive"
+// in the language the app shows.
+func WtSetSubmodulesRecursive() string { return In(i18n.Locale()).WtSetSubmodulesRecursive() }
+
+// WtSetSubmodulesRecursive says "Recursive"
+// in the language of msgs.
+func (msgs Messages) WtSetSubmodulesRecursive() string {
+	return Catalog.Format(msgs.locale, "wtSetSubmodulesRecursive", nil)
+}
+
+// WtSetSubmodulesTopLevel says "Top-level"
+// in the language the app shows.
+func WtSetSubmodulesTopLevel() string { return In(i18n.Locale()).WtSetSubmodulesTopLevel() }
+
+// WtSetSubmodulesTopLevel says "Top-level"
+// in the language of msgs.
+func (msgs Messages) WtSetSubmodulesTopLevel() string {
+	return Catalog.Format(msgs.locale, "wtSetSubmodulesTopLevel", nil)
+}
+
+// WtSetSubmodulesNone says "None"
+// in the language the app shows.
+func WtSetSubmodulesNone() string { return In(i18n.Locale()).WtSetSubmodulesNone() }
+
+// WtSetSubmodulesNone says "None"
+// in the language of msgs.
+func (msgs Messages) WtSetSubmodulesNone() string {
+	return Catalog.Format(msgs.locale, "wtSetSubmodulesNone", nil)
+}
+
+// WtSetSectionBranches says "Branches"
+// in the language the app shows.
+func WtSetSectionBranches() string { return In(i18n.Locale()).WtSetSectionBranches() }
+
+// WtSetSectionBranches says "Branches"
+// in the language of msgs.
+func (msgs Messages) WtSetSectionBranches() string {
+	return Catalog.Format(msgs.locale, "wtSetSectionBranches", nil)
+}
+
+// WtSetBranchModeLabel says "Branch naming"
+// in the language the app shows.
+func WtSetBranchModeLabel() string { return In(i18n.Locale()).WtSetBranchModeLabel() }
+
+// WtSetBranchModeLabel says "Branch naming"
+// in the language of msgs.
+func (msgs Messages) WtSetBranchModeLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchModeLabel", nil)
+}
+
+// WtSetBranchModeSemantic says "Semantic (AI)"
+// in the language the app shows.
+func WtSetBranchModeSemantic() string { return In(i18n.Locale()).WtSetBranchModeSemantic() }
+
+// WtSetBranchModeSemantic says "Semantic (AI)"
+// in the language of msgs.
+func (msgs Messages) WtSetBranchModeSemantic() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchModeSemantic", nil)
+}
+
+// WtSetBranchModeStatic says "Static prefix"
+// in the language the app shows.
+func WtSetBranchModeStatic() string { return In(i18n.Locale()).WtSetBranchModeStatic() }
+
+// WtSetBranchModeStatic says "Static prefix"
+// in the language of msgs.
+func (msgs Messages) WtSetBranchModeStatic() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchModeStatic", nil)
+}
+
+// WtSetBranchModeCustom says "Custom instructions"
+// in the language the app shows.
+func WtSetBranchModeCustom() string { return In(i18n.Locale()).WtSetBranchModeCustom() }
+
+// WtSetBranchModeCustom says "Custom instructions"
+// in the language of msgs.
+func (msgs Messages) WtSetBranchModeCustom() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchModeCustom", nil)
+}
+
+// WtSetBranchPrefixLabel says "Branch prefix"
+// in the language the app shows.
+func WtSetBranchPrefixLabel() string { return In(i18n.Locale()).WtSetBranchPrefixLabel() }
+
+// WtSetBranchPrefixLabel says "Branch prefix"
+// in the language of msgs.
+func (msgs Messages) WtSetBranchPrefixLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchPrefixLabel", nil)
+}
+
+// WtSetBranchInstrLabel says "Custom naming instructions"
+// in the language the app shows.
+func WtSetBranchInstrLabel() string { return In(i18n.Locale()).WtSetBranchInstrLabel() }
+
+// WtSetBranchInstrLabel says "Custom naming instructions"
+// in the language of msgs.
+func (msgs Messages) WtSetBranchInstrLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchInstrLabel", nil)
+}
+
+// WtSetSectionCleanup says "Storage cleanup"
+// in the language the app shows.
+func WtSetSectionCleanup() string { return In(i18n.Locale()).WtSetSectionCleanup() }
+
+// WtSetSectionCleanup says "Storage cleanup"
+// in the language of msgs.
+func (msgs Messages) WtSetSectionCleanup() string {
+	return Catalog.Format(msgs.locale, "wtSetSectionCleanup", nil)
+}
+
+// WtSetCleanupModeLabel says "Project cleanup policy"
+// in the language the app shows.
+func WtSetCleanupModeLabel() string { return In(i18n.Locale()).WtSetCleanupModeLabel() }
+
+// WtSetCleanupModeLabel says "Project cleanup policy"
+// in the language of msgs.
+func (msgs Messages) WtSetCleanupModeLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetCleanupModeLabel", nil)
+}
+
+// WtSetCleanupModeInherit says "Inherit global"
+// in the language the app shows.
+func WtSetCleanupModeInherit() string { return In(i18n.Locale()).WtSetCleanupModeInherit() }
+
+// WtSetCleanupModeInherit says "Inherit global"
+// in the language of msgs.
+func (msgs Messages) WtSetCleanupModeInherit() string {
+	return Catalog.Format(msgs.locale, "wtSetCleanupModeInherit", nil)
+}
+
+// WtSetCleanupModeOff says "Off"
+// in the language the app shows.
+func WtSetCleanupModeOff() string { return In(i18n.Locale()).WtSetCleanupModeOff() }
+
+// WtSetCleanupModeOff says "Off"
+// in the language of msgs.
+func (msgs Messages) WtSetCleanupModeOff() string {
+	return Catalog.Format(msgs.locale, "wtSetCleanupModeOff", nil)
+}
+
+// WtSetCleanupModeCustom says "Custom"
+// in the language the app shows.
+func WtSetCleanupModeCustom() string { return In(i18n.Locale()).WtSetCleanupModeCustom() }
+
+// WtSetCleanupModeCustom says "Custom"
+// in the language of msgs.
+func (msgs Messages) WtSetCleanupModeCustom() string {
+	return Catalog.Format(msgs.locale, "wtSetCleanupModeCustom", nil)
+}
+
+// WtSetRuleOnDelete says "Delete worktree when last thread is deleted"
+// in the language the app shows.
+func WtSetRuleOnDelete() string { return In(i18n.Locale()).WtSetRuleOnDelete() }
+
+// WtSetRuleOnDelete says "Delete worktree when last thread is deleted"
+// in the language of msgs.
+func (msgs Messages) WtSetRuleOnDelete() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleOnDelete", nil)
+}
+
+// WtSetRuleOnMerge says "Clean up when PR is merged"
+// in the language the app shows.
+func WtSetRuleOnMerge() string { return In(i18n.Locale()).WtSetRuleOnMerge() }
+
+// WtSetRuleOnMerge says "Clean up when PR is merged"
+// in the language of msgs.
+func (msgs Messages) WtSetRuleOnMerge() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleOnMerge", nil)
+}
+
+// WtSetRuleUnchanged says "Clean up unchanged worktrees (0 commits ahead)"
+// in the language the app shows.
+func WtSetRuleUnchanged() string { return In(i18n.Locale()).WtSetRuleUnchanged() }
+
+// WtSetRuleUnchanged says "Clean up unchanged worktrees (0 commits ahead)"
+// in the language of msgs.
+func (msgs Messages) WtSetRuleUnchanged() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleUnchanged", nil)
+}
+
+// WtSetRuleAfterDays says "Delete after days"
+// in the language the app shows.
+func WtSetRuleAfterDays() string { return In(i18n.Locale()).WtSetRuleAfterDays() }
+
+// WtSetRuleAfterDays says "Delete after days"
+// in the language of msgs.
+func (msgs Messages) WtSetRuleAfterDays() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleAfterDays", nil)
+}
+
+// WtSetRuleSettledAfterDays says "Delete after settled days"
+// in the language the app shows.
+func WtSetRuleSettledAfterDays() string { return In(i18n.Locale()).WtSetRuleSettledAfterDays() }
+
+// WtSetRuleSettledAfterDays says "Delete after settled days"
+// in the language of msgs.
+func (msgs Messages) WtSetRuleSettledAfterDays() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleSettledAfterDays", nil)
+}
+
+// WtSetKeepWhenLabel says "Keep worktree when"
+// in the language the app shows.
+func WtSetKeepWhenLabel() string { return In(i18n.Locale()).WtSetKeepWhenLabel() }
+
+// WtSetKeepWhenLabel says "Keep worktree when"
+// in the language of msgs.
+func (msgs Messages) WtSetKeepWhenLabel() string {
+	return Catalog.Format(msgs.locale, "wtSetKeepWhenLabel", nil)
+}
+
+// WtSetKeepAnyLocal says "Any local files"
+// in the language the app shows.
+func WtSetKeepAnyLocal() string { return In(i18n.Locale()).WtSetKeepAnyLocal() }
+
+// WtSetKeepAnyLocal says "Any local files"
+// in the language of msgs.
+func (msgs Messages) WtSetKeepAnyLocal() string {
+	return Catalog.Format(msgs.locale, "wtSetKeepAnyLocal", nil)
+}
+
+// WtSetKeepUncommitted says "Uncommitted changes"
+// in the language the app shows.
+func WtSetKeepUncommitted() string { return In(i18n.Locale()).WtSetKeepUncommitted() }
+
+// WtSetKeepUncommitted says "Uncommitted changes"
+// in the language of msgs.
+func (msgs Messages) WtSetKeepUncommitted() string {
+	return Catalog.Format(msgs.locale, "wtSetKeepUncommitted", nil)
+}
+
+// WtSetKeepTracked says "Tracked changes only"
+// in the language the app shows.
+func WtSetKeepTracked() string { return In(i18n.Locale()).WtSetKeepTracked() }
+
+// WtSetKeepTracked says "Tracked changes only"
+// in the language of msgs.
+func (msgs Messages) WtSetKeepTracked() string {
+	return Catalog.Format(msgs.locale, "wtSetKeepTracked", nil)
+}
+
+// WtSetCleanNow says "Clean up now"
+// in the language the app shows.
+func WtSetCleanNow() string { return In(i18n.Locale()).WtSetCleanNow() }
+
+// WtSetCleanNow says "Clean up now"
+// in the language of msgs.
+func (msgs Messages) WtSetCleanNow() string {
+	return Catalog.Format(msgs.locale, "wtSetCleanNow", nil)
+}
+
+// WtSetCleanReportFmt says "Removed {removed} · Kept {kept}"
+// in the language the app shows.
+func WtSetCleanReportFmt(removed string, kept string) string {
+	return In(i18n.Locale()).WtSetCleanReportFmt(removed, kept)
+}
+
+// WtSetCleanReportFmt says "Removed {removed} · Kept {kept}"
+// in the language of msgs.
+func (msgs Messages) WtSetCleanReportFmt(removed string, kept string) string {
+	return Catalog.Format(msgs.locale, "wtSetCleanReportFmt", map[string]any{"removed": removed, "kept": kept})
+}

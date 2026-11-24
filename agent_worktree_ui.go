@@ -30,6 +30,8 @@ type worktreeUIActionHooks struct {
 	onReuseWorktree  func(wtPath, branch string)
 	onDeleteSession  func(sessionID string)
 	onRemoveWorktree func(wtPath string, force bool)
+	onSettingsSaved  func(next agentsvc.WorktreeSettings)
+	onRunCleanupNow  func(projectID string) agentsvc.WorktreeCleanupReport
 }
 
 type agentOrphanWorktreeConfirm struct {
@@ -108,6 +110,27 @@ func (a *app) requestDeleteSessionWithWorktreeCheck(sessionID string) {
 	a.invalidateAllWindows()
 }
 
+func renderWorktreeActionButton(
+	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec,
+	key, label string, primary, danger, disabled, disableMotion bool,
+	onClick func(),
+) ui.Element {
+	btn := agentReqActionButton(c, p, tones, surf, key, label, primary, danger, disabled, disableMotion, onClick)
+	fg := p.Text
+	if primary {
+		fg = p.AccentOnSolid
+	} else if danger {
+		fg = p.Danger
+	}
+	if disabled {
+		fg = tones.Tertiary
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
+	})
+	return btn
+}
+
 func (a *app) renderOrphanWorktreeDeleteModal(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec, tx locales.Messages,
 ) {
@@ -127,10 +150,10 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 			ui.Text(c, tx.WtOrphanDeleteBodyFmt(displayHomeText(st.worktreePath))).
 				FontSize(12.5).TextColor(tones.Secondary)
 			ui.Row(c).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-				agentReqActionButton(c, p, tones, surf, "orphan-wt-cancel", tx.AgentReqCancel(), false, false, st.busy, disableMotion, func() {
+				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-cancel", tx.AgentReqCancel(), false, false, st.busy, disableMotion, func() {
 					st.open = false
 				})
-				agentReqActionButton(c, p, tones, surf, "orphan-wt-keep", tx.WtOrphanDeleteKeep(), false, false, st.busy, disableMotion, func() {
+				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-keep", tx.WtOrphanDeleteKeep(), false, false, st.busy, disableMotion, func() {
 					targetSID := st.sessionID
 					st.open = false
 					if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onDeleteSession != nil {
@@ -139,7 +162,7 @@ func (a *app) renderOrphanWorktreeDeleteModal(
 						a.agentDeleteSessionWithResult(targetSID, nil)
 					}
 				})
-				agentReqActionButton(c, p, tones, surf, "orphan-wt-delete", tx.WtOrphanDeleteConfirm(), false, true, st.busy, disableMotion, func() {
+				renderWorktreeActionButton(c, p, tones, surf, "orphan-wt-delete", tx.WtOrphanDeleteConfirm(), false, true, st.busy, disableMotion, func() {
 					targetSID := st.sessionID
 					targetWT := st.worktreePath
 					targetRoot := st.projectRoot
@@ -756,7 +779,7 @@ func (a *app) renderWorktreeSetupCard(
 				checkIcon.standardView(c, p.Success).Shrink(0)
 				ui.Text(c, summary).FontSize(12.5).TextColor(tones.Secondary).Grow(1).SingleLine().Ellipsis("…")
 				if setupTermID != "" {
-					agentReqActionButton(c, p, tones, surf, "wt-setup-done-term-"+sess.ID, tx.WtSetupActionOpenTerminal(), false, false, false, disableMotion, func() {
+					renderWorktreeActionButton(c, p, tones, surf, "wt-setup-done-term-"+sess.ID, tx.WtSetupActionOpenTerminal(), false, false, false, disableMotion, func() {
 						a.agentOpenSetupTerminal(setupTermID)
 					})
 				}
@@ -875,24 +898,24 @@ func (a *app) renderWorktreeSetupCard(
 			// Action bar
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				if setupTermID != "" {
-					agentReqActionButton(c, p, tones, surf, "wt-setup-term-"+sess.ID, tx.WtSetupActionOpenTerminal(), false, false, false, disableMotion, func() {
+					renderWorktreeActionButton(c, p, tones, surf, "wt-setup-term-"+sess.ID, tx.WtSetupActionOpenTerminal(), false, false, false, disableMotion, func() {
 						a.agentOpenSetupTerminal(setupTermID)
 					})
 				}
 				if snap.Phase == agentsvc.WorktreeSetupPhaseFailed {
-					agentReqActionButton(c, p, tones, surf, "wt-setup-retry-"+sess.ID, tx.WtSetupActionRetry(), true, false, false, disableMotion, func() {
+					renderWorktreeActionButton(c, p, tones, surf, "wt-setup-retry-"+sess.ID, tx.WtSetupActionRetry(), true, false, false, disableMotion, func() {
 						a.agentRetryWorktreeSetup(sess.ID)
 					})
-					agentReqActionButton(c, p, tones, surf, "wt-setup-continue-"+sess.ID, tx.WtSetupActionStartAnyway(), false, false, false, disableMotion, func() {
+					renderWorktreeActionButton(c, p, tones, surf, "wt-setup-continue-"+sess.ID, tx.WtSetupActionStartAnyway(), false, false, false, disableMotion, func() {
 						a.agentContinueWorktreeSetup(sess.ID)
 					})
 				}
 				if snap.Phase == agentsvc.WorktreeSetupPhaseRunning || snap.Phase == agentsvc.WorktreeSetupPhaseFailed {
-					agentReqActionButton(c, p, tones, surf, "wt-setup-local-"+sess.ID, tx.WtSetupActionWorkLocally(), false, false, false, disableMotion, func() {
+					renderWorktreeActionButton(c, p, tones, surf, "wt-setup-local-"+sess.ID, tx.WtSetupActionWorkLocally(), false, false, false, disableMotion, func() {
 						a.agentWorkLocallyFromSetup(sess.ID)
 					})
 					if snap.Cancellable || snap.Phase == agentsvc.WorktreeSetupPhaseFailed {
-						agentReqActionButton(c, p, tones, surf, "wt-setup-cancel-"+sess.ID, tx.WtSetupActionCancel(), false, true, false, disableMotion, func() {
+						renderWorktreeActionButton(c, p, tones, surf, "wt-setup-cancel-"+sess.ID, tx.WtSetupActionCancel(), false, true, false, disableMotion, func() {
 							a.agentCancelWorktreeSetup(blk.ID, sess.ID)
 						})
 					}
