@@ -2,8 +2,6 @@
   "@@locale": "en",
   "appName": "Kong",
   "navWorkspace": "Workspace",
-  "navAppearance": "Appearance",
-  "navLabel": "Navigation",
   "settingsEllipsis": "Settings…",
   "settingsTitle": "Settings",
   "hideSidebar": "Hide Sidebar",
@@ -12,76 +10,27 @@
   "navBack": "Back",
   "navForward": "Forward",
   "contentPaneLabel": "Content Pane",
-  "workspaceHeroTitle": "Stay focused, start here.",
-  "workspaceHeroSubtitle": "A light interface with clear hierarchy.",
-  "workspacePreviewSection": "Interface Preview",
-  "workspaceFeatureNavTitle": "Sidebar & Navigation",
-  "workspaceFeatureNavDesc": "Preserves current content when switching pages.",
-  "workspaceFeatureMaterialTitle": "Materials & Depth",
-  "workspaceFeatureMaterialDesc": "Soft glass, fine borders, and selection feedback.",
-  "workspaceFeatureInteractionTitle": "Continuous Interaction",
-  "workspaceFeatureInteractionDesc": "Toggle the sidebar with ⌘/, reversible mid-animation.",
-  "workspaceInteractionSection": "Interaction Preview",
-  "workspacePressTitle": "Press & Feedback",
-  "workspacePressDesc": "Try pressing the button, then switch pages. The count is preserved.",
-  "workspacePressButton": "Press Feedback",
-  "workspacePressCount": "{count, plural, =0 {Pressed 0 times} one {Pressed # time} other {Pressed # times}}",
-  "@workspacePressCount": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "workspaceActionCompleted": "Action completed",
-  "workspaceCustomizeAppearance": "Customize Appearance",
-  "appearanceHeroTitle": "Make the interface yours.",
-  "appearanceHeroSubtitle": "Appearance follows the system. Changes here take effect immediately.",
-  "appearanceMaterialTitle": "Material",
-  "appearanceMaterialDesc": "Glass preserves background depth; Classic uses solid colors.",
   "materialGlass": "Glass",
   "materialClassic": "Classic",
-  "appearanceDensityTitle": "Density",
-  "appearanceDensityDesc": "Adjust navigation row height and content padding.",
   "densityCompact": "Compact",
   "densityComfortable": "Comfortable",
-  "appearanceAnimationTitle": "Animation",
-  "appearanceAnimationDesc": "Snappy settle, gentle spring, arcade overdrive, or instant switch.",
   "motionSnappy": "Snappy",
   "motionNatural": "Natural",
   "motionOverdrive": "Overdrive",
   "motionOff": "Off",
-  "appearanceSidebarPreview": "Sidebar Preview",
-  "appearanceSidebarPreviewDesc": "Click repeatedly or press ⌘/ to reverse direction mid-animation.",
-  "appearanceToggleSidebar": "Toggle Sidebar",
-  "appearanceRestoreDefault": "Restore Default Appearance",
-  "systemReduceMotionEnabled": "System Reduce Motion is enabled.",
-  "systemReduceTransparencyEnabled": "System Reduce Transparency is enabled.",
   "menuAboutKong": "About Kong",
   "menuCheckUpdates": "Check for Updates…",
   "menuWelcomeGuide": "Welcome Guide…",
   "menuScreensaver": "ScreenSaver",
   "menuFile": "File",
   "menuClosePane": "Close Pane",
-  "updateDialogTitle": "Check for Updates",
-  "updateDialogMessage": "This is a local preview build",
-  "updateDialogDetail": "Automatic update service is not connected yet.",
   "dialogOK": "OK",
   "trayOpenKong": "Open Kong",
   "trayQuitKong": "Quit Kong",
   "trayServerDisconnected": "Server: Not connected",
-  "trayServerStart": "Start and Connect Server",
   "trayServerConnecting": "Server: Connecting…",
   "trayServerRunning": "Server: Running",
-  "trayServerRunningPID": "Server: Running (PID {pid})",
-  "@trayServerRunningPID": {
-    "placeholders": {
-      "pid": {
-        "type": "String"
-      }
-    }
-  },
-  "trayServerStop": "Stop Server",
   "settingsSearchPlaceholder": "Search Settings",
   "settingsClearSearch": "Clear search",
   "settingsCategoriesLabel": "Settings Categories",
@@ -146,91 +95,26 @@
   "advancedResetConfirmAction": "Reset",
   "advancedResetCancel": "Cancel",
   "advancedResetDone": "All settings are back to their defaults.",
-  "catDeveloper": "Developer",
-  "serverSubtitleIdle": "Not running · Click Start to run persistently in background",
-  "serverSubtitleConnecting": "Starting and connecting background server…",
-  "serverModeNew": "New instance",
-  "serverModeAdopted": "Connected to existing persistent instance",
-  "serverSubtitleRunning": "Running · PID {pid} · {mode}",
-  "@serverSubtitleRunning": {
-    "placeholders": {
-      "pid": {
-        "type": "String"
-      },
-      "mode": {
-        "type": "String"
-      }
-    }
-  },
   "serverTitle": "Kong Server",
   "serverStop": "Stop Server…",
   "serverStart": "Start Server",
   "serverLocalEndpoint": "Local Endpoint",
-  "serverDefaultSocket": "Default local Unix Socket",
   "serverReconnect": "Reconnect",
-  "serverBackgroundInstance": "Background Instance",
-  "serverBackgroundInstanceDesc": "Stays running after closing windows or quitting; auto-reconnects on next launch.",
   "serverNotStarted": "Not started",
-  "serverInstanceClients": "{id} · {count, plural, one {# client} other {# clients}}",
-  "@serverInstanceClients": {
-    "placeholders": {
-      "id": {
-        "type": "String"
-      },
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "serverUpdates": "Server Updates",
-  "serverUpdatesDesc": "Update service is not connected yet.",
-  "serverCheckUpdates": "Check for Updates",
   "serverRemoteAddress": "Remote Address",
-  "serverNotConfigured": "Not configured",
   "serverPair": "Pair",
-  "tailscaleHeading": "Tailscale",
   "tailscaleNotSignedIn": "Not signed in to Tailscale",
-  "tailscaleConnectUnavailable": "Connection feature is not connected yet.",
   "tailscaleSignIn": "Sign In",
-  "tailscaleServe": "Serve via Tailscale",
-  "tailscaleServeDesc": "Allow devices on your Tailnet to connect to this machine.",
-  "tailscaleOwnAccount": "Allow only your own account",
-  "tailscaleOwnAccountDesc": "Control access using your Tailnet access policy.",
-  "tailscaleTags": "Tags",
-  "tailscaleControlServer": "Control Server",
-  "tailscalePreferredHostname": "Preferred Hostname",
-  "tailscalePreferredHostnameDesc": "Used to generate the remote connection address.",
-  "sidebarConnectedPID": "Connected · PID {pid}",
-  "@sidebarConnectedPID": {
-    "placeholders": {
-      "pid": {
-        "type": "String"
-      }
-    }
-  },
   "sidebarConnecting": "Connecting…",
   "sidebarNotConnected": "Not connected",
   "terminalDefaultShell": "Default Shell",
-  "terminalDefaultShellDesc": "Shell started when opening a new terminal pane.",
   "followSystem": "Follow System",
-  "terminalFont": "Font",
   "terminalFontDesc": "Font family used in terminal panes.",
-  "terminalFontValue": "Monospace",
   "terminalCursor": "Cursor",
   "terminalCursorDesc": "Shape of the terminal cursor.",
-  "terminalCursorValue": "Block",
   "remoteHostsTitle": "Devices",
-  "remoteHostsDesc": "No devices added; connection feature is not connected yet.",
   "remoteAddHost": "Add Device",
-  "remoteSSHConfig": "SSH Config",
-  "remoteSSHConfigDesc": "SSH config import is not connected yet.",
   "remoteImportConfig": "Import Config",
-  "developerLogs": "Diagnostic Logs",
-  "developerLogsDesc": "Log export is not connected yet.",
-  "developerExportLogs": "Export Logs",
-  "developerDebugTools": "Debug Tools",
-  "developerDebugToolsDesc": "Developer tools are not connected yet.",
-  "developerOpen": "Open",
   "languageHeading": "Language",
   "languageLabel": "Display language",
   "languageFollowSystem": "Follow System",
@@ -271,14 +155,9 @@
   "interfaceTypographyHeading": "Typography",
   "subpageTypographyTitle": "Typography",
   "interfaceScale": "Interface scale",
-  "interfaceScaleDesc": "Scales the main workspace window, toolbars, and controls.",
   "interfaceContentWidth": "Content width",
-  "interfaceContentWidthDesc": "Adjusts the maximum column width for chat messages, composer, and Markdown previews (drag to the right end for full width).",
   "contentWidthFull": "Full",
-  "contentWidthWider": "Widen content column",
-  "contentWidthNarrower": "Narrow content column",
   "interfaceTextSize": "Text size",
-  "interfaceTextSizeDesc": "Base font size for messages, composer input, and file previews.",
   "interfaceCustomizeTypography": "Customize fonts & spacing",
   "typographyRestoreDefault": "Reset Typography",
   "typographyPreviewTitle": "Preview",
@@ -292,7 +171,6 @@
   "typographyMonoFont": "Monospace font",
   "typographyMonoFontDesc": "Used for code blocks, diffs, tool output, and file previews.",
   "typographyCustomMonoFont": "Custom monospace font",
-  "typographySizingHeading": "Sizing & Spacing",
   "typographyLineHeight": "Line height",
   "typographyLineHeightDesc": "Line spacing multiplier for messages and Markdown.",
   "interfaceWindowHeading": "Window",
@@ -305,11 +183,8 @@
   "gestureOff": "Off",
   "interfaceGestureNote": "Hold the ⌥ key to scroll content sideways, such as long lines in a terminal.",
   "interfaceGestureNoteAlt": "Hold the Alt key to scroll content sideways, such as long lines in a terminal.",
-  "interfaceGesturesHeading": "Gestures",
   "interfaceTrackpadGestures": "Use trackpad gestures",
   "interfaceTrackpadGesturesDesc": "Swipe horizontally to toggle the sidebar.",
-  "interfacePinchZoom": "Pinch to zoom panes",
-  "interfacePinchZoomDesc": "Unavailable: requires a terminal pane zoom runtime.",
   "interfaceAnimationHeading": "Animation",
   "interfaceAnimationStyle": "Animation style",
   "interfaceAppIconHeading": "App Icon",
@@ -342,7 +217,6 @@
   "panesFillProgram": "Fill with program colors",
   "panesFillProgramDesc": "Extend pane padding with adjacent terminal cell colors.",
   "optAutomatic": "Automatic",
-  "panesIncludeHeader": "Include pane header",
   "panesActiveHeading": "Active Pane",
   "panesHighlightActive": "Highlight active pane edges",
   "panesHighlightActiveDesc": "Highlights the edges of the focused pane.",
@@ -363,7 +237,6 @@
   "panesFocusMouseDesc": "Focus a split pane automatically when moving the pointer over it.",
   "themesLightMode": "Light Mode",
   "themesDarkMode": "Dark Mode",
-  "themesActiveSuffix": " — Active",
   "themesActiveBadge": "Active",
   "themesNewLight": "New Light Theme",
   "themesNewDark": "New Dark Theme",
@@ -374,9 +247,6 @@
   "themesImportRowTitle": "Import a Ghostty or iTerm theme file",
   "themesImportRowDesc": "Themes are matched to an appearance based on their background color.",
   "themesImportButton": "Import…",
-  "themesGroupBuiltIn": "Built-in",
-  "themesGroupDefault": "Default",
-  "themesGroupCustom": "Custom",
   "themesSelectLabel": "{name} theme",
   "themesDuplicate": "Duplicate…",
   "themesCopySuffix": "{name} Copy",
@@ -462,130 +332,9 @@
   "shortcutCatKeys": "Keys",
   "shortcutCatFind": "Find",
   "shortcutCatView": "View",
-  "shortcutAction_client_visibility_toggle": "Toggle Visibility",
-  "shortcutAction_client_window_new": "New Window",
-  "shortcutAction_client_window_close": "Close Window",
-  "shortcutAction_client_window_fullscreen_toggle": "Toggle Full Screen",
-  "shortcutAction_client_close": "Close",
-  "shortcutAction_client_palette_toggle": "Command Palette…",
-  "shortcutAction_client_settings": "Settings…",
-  "shortcutAction_client_diagnostics": "Kong Diagnostics",
-  "shortcutAction_client_onboarding": "Open Onboarding Session…",
-  "shortcutAction_client_screensaver": "Start ScreenSaver",
-  "shortcutAction_client_layout_guides_toggle": "Toggle Layout Guides",
-  "shortcutAction_client_permissions": "Grant System Permissions…",
-  "shortcutAction_client_version_copy": "Copy Version Info",
   "shortcutAction_client_debug_copy": "Copy Debug Info",
-  "shortcutAction_client_pair_device": "Pair Device with QR Code…",
-  "shortcutAction_client_update_accept": "Install Update",
-  "shortcutAction_client_update_accept_when_idle": "Relaunch when Idle",
-  "shortcutAction_client_update_check": "Check for Updates in Background",
-  "shortcutAction_client_update_status": "Report Update Status",
-  "shortcutAction_client_update_install": "Install Update and Relaunch",
-  "shortcutAction_client_update_set_automation": "Set Update Automation",
-  "shortcutAction_client_update_set_channel": "Set Update Channel",
-  "shortcutAction_client_notice_dismiss": "Dismiss Notice",
-  "shortcutAction_client_shortcuts_edit": "Change Shortcut…",
-  "shortcutAction_client_agents_setup": "Install Kong for Agents",
-  "shortcutAction_client_server_restart": "Restart Server…",
-  "shortcutAction_session_new": "New Session",
-  "shortcutAction_session_switch": "Change Session…",
-  "shortcutAction_session_select": "Go to Session",
-  "shortcutAction_session_next": "Next Session",
-  "shortcutAction_session_previous": "Previous Session",
-  "shortcutAction_session_rename": "Rename Session",
-  "shortcutAction_session_pin": "Pin or Unpin Session",
-  "shortcutAction_session_close": "Close Session",
-  "shortcutAction_session_refresh": "Refresh Sessions",
-  "shortcutAction_session_collapse": "Collapse Session",
-  "shortcutAction_session_expand": "Expand Session",
-  "shortcutAction_session_collapse_others": "Collapse Other Sessions",
-  "shortcutAction_client_host_switch": "Switch Host",
-  "shortcutAction_client_device_add": "Add Device…",
-  "shortcutAction_client_host_remove": "Remove Host…",
-  "shortcutAction_client_tab_new": "New Tab",
-  "shortcutAction_client_tab_close": "Close Tab",
-  "shortcutAction_client_tab_close_others": "Close Other Tabs",
-  "shortcutAction_client_tab_rename": "Rename Tab",
-  "shortcutAction_client_tab_next": "Show Next Tab",
-  "shortcutAction_client_tab_previous": "Show Previous Tab",
-  "shortcutAction_client_tab_goto": "Go to Tab",
-  "shortcutAction_client_tab_move": "Move Tab",
-  "shortcutAction_client_tab_move_backward": "Move Tab Backward",
-  "shortcutAction_client_tab_move_forward": "Move Tab Forward",
-  "shortcutAction_client_tab_move_to_new_window": "Move Tab to New Window",
-  "shortcutAction_pane_split": "Split Pane",
-  "shortcutAction_pane_split_left": "Split Pane Left",
-  "shortcutAction_pane_split_right": "Split Pane Right",
-  "shortcutAction_pane_split_up": "Split Pane Up",
-  "shortcutAction_pane_split_down": "Split Pane Down",
-  "shortcutAction_pane_split_auto": "Split Pane Best Fit",
-  "shortcutAction_pane_focus": "Focus Pane",
-  "shortcutAction_pane_focus_left": "Focus Pane Left",
-  "shortcutAction_pane_focus_right": "Focus Pane Right",
-  "shortcutAction_pane_focus_up": "Focus Pane Up",
-  "shortcutAction_pane_focus_down": "Focus Pane Down",
-  "shortcutAction_pane_focus_next": "Focus Next Pane",
-  "shortcutAction_pane_focus_previous": "Focus Previous Pane",
-  "shortcutAction_pane_move": "Move Pane",
-  "shortcutAction_pane_move_left": "Move Pane Left",
-  "shortcutAction_pane_move_right": "Move Pane Right",
-  "shortcutAction_pane_move_up": "Move Pane Up",
-  "shortcutAction_pane_move_down": "Move Pane Down",
-  "shortcutAction_pane_float": "Float Pane",
-  "shortcutAction_pane_new_floating": "New Floating Pane",
-  "shortcutAction_pane_minimize_floating": "Minimize Floating Window",
-  "shortcutAction_pane_minimize_all_floating": "Minimize Floating Windows",
-  "shortcutAction_pane_zoom": "Zoom Pane",
-  "shortcutAction_pane_toggle_terminal": "Toggle Bottom Terminal",
-  "shortcutAction_pane_toggle_changes": "Toggle Changes Panel",
-  "shortcutAction_pane_close": "Close Pane",
-  "shortcutAction_pane_close_others": "Close Other Panes",
-  "shortcutAction_pane_balance": "Balance Splits",
-  "shortcutAction_pane_golden_ratio": "Golden Ratio Split (61.8 : 38.2)",
-  "shortcutAction_pane_resize": "Resize Pane",
-  "shortcutAction_pane_move_to_new_tab": "Move Pane to New Tab",
-  "shortcutAction_pane_move_to_tab": "Move Pane to Tab…",
-  "shortcutAction_pane_go_to_directory": "Go to Directory…",
-  "shortcutAction_pane_go_to": "Go to Anything…",
-  "shortcutAction_pane_view_activity": "View Activity…",
-  "shortcutAction_pane_insert_path": "Insert Path…",
-  "shortcutAction_pane_copy_id": "Copy Pane ID",
-  "shortcutAction_pane_rename": "Rename Pane",
-  "shortcutAction_pane_paste": "Paste into Pane",
-  "shortcutAction_pane_copy": "Copy from Pane",
-  "shortcutAction_pane_select_all": "Select All in Pane",
-  "shortcutAction_pane_send_key": "Send Key",
-  "shortcutAction_client_key_forward": "Send Key to Server",
-  "shortcutAction_client_prompt_previous": "Jump to Previous Prompt",
-  "shortcutAction_client_prompt_next": "Jump to Next Prompt",
-  "shortcutAction_client_scroll_page_up": "Scroll Page Up",
-  "shortcutAction_client_scroll_page_down": "Scroll Page Down",
-  "shortcutAction_client_quick_look": "Quick Look",
-  "shortcutAction_client_mode_enter": "Enter Mode",
-  "shortcutAction_client_mode_exit": "Exit Mode",
-  "shortcutAction_client_mode_exit_all": "Exit All Modes",
-  "shortcutAction_client_find_open": "Find…",
   "shortcutAction_client_find_next": "Find Next",
   "shortcutAction_client_find_previous": "Find Previous",
-  "shortcutAction_client_font_increase": "Increase Font Size",
-  "shortcutAction_client_font_decrease": "Decrease Font Size",
-  "shortcutAction_client_font_reset": "Reset Font Size",
-  "shortcutAction_client_sidebar_toggle": "Toggle Sidebar",
-  "shortcutAction_client_sidebar_activity_toggle": "Toggle Activity",
-  "shortcutAction_client_sidebar_activity_by_session": "Show Activity by Session",
-  "shortcutAction_client_sidebar_activity_by_priority": "Show Activity by Priority",
-  "shortcutAction_client_sidebar_filter_focus": "Focus Tab Filter",
-  "shortcutAction_client_tab_style_toggle": "Toggle Toolbar Layout",
-  "shortcutAction_client_toolbar_reveal": "Reveal Toolbar",
-  "shortcutAction_client_pane_header_reveal": "Reveal Pane Header",
-  "shortcutAction_client_theme_change": "Change Theme…",
-  "shortcutAction_client_theme_import": "Import Theme File",
-  "shortcutAction_client_appearance_switch_mode": "Switch Appearance Mode",
-  "shortcutAction_client_config_copy_path": "Copy Config File Path",
-  "shortcutAction_client_config_reload": "Reload Config",
-  "shortcutAction_client_navigation_back": "Back",
-  "shortcutAction_client_navigation_forward": "Forward",
   "shortcutAction_client_creation_open": "Enter Creation Mode",
   "shortcutAction_client_creation_workshop": "Open Creative Workshop",
   "notifDismiss": "Dismiss",
@@ -658,20 +407,9 @@
   "notifOpenSettings": "Open Settings",
   "notifTestTitle": "Test Notification",
   "notifTestBody": "Kong notifications are working.",
-  "integrationsHeading": "Coding Agents",
-  "integrationsEnableTitle": "Integrate with available agents",
-  "integrationsEnableDesc": "Unavailable: Kong does not have agent connections yet.",
-  "integrationsEnableFooter": "Connect coding agents to report their status and activity.",
-  "integrationsBehaviorHeading": "Agent Behavior",
-  "integrationsNameSessionsTitle": "Let agents name sessions",
-  "integrationsNameSessionsDesc": "Unavailable: Kong does not have agent sessions yet.",
-  "integrationsNameSessionsFooter": "Changes apply to new agent sessions.",
   "serverStopped": "Stopped",
   "serverStopping": "Stopping…",
   "serverStarting": "Starting…",
-  "serverRunningFor": "Running for",
-  "serverInformation": "Server Information",
-  "serverKeepsRunning": "Kong Server keeps running when you close Kong. Clients can reconnect to the same background server.",
   "serverStopTitle": "Stop Kong Server?",
   "serverStopDetail": "All connected clients will disconnect. Start the server again to restore connections.",
   "serverStopDetailActive": "{count, plural, one {# running session will be interrupted.} other {# running sessions will be interrupted.}} All connected clients will disconnect. Start the server again to restore connections.",
@@ -691,16 +429,10 @@
     }
   },
   "serverStopConfirm": "Stop Server",
-  "serverUpToDate": "Server is up to date",
-  "serverUpdateAvailable": "New API features are available",
-  "serverRunningVersion": "Running Server",
-  "serverAfterRestart": "After restart",
-  "serverAPIRevision": "API revision",
   "serverRestart": "Restart Server…",
   "serverRestartTitle": "Restart Kong Server?",
   "serverRestartConfirm": "Restart Server",
   "serverUpdatePending": "Server update ready",
-  "serverUpdatePendingDetail": "The new build changed Kong Server. Restart it to apply.",
   "serverUpdateTitle": "Kong Server Update",
   "serverUpdateDetailFmt": "{count, plural, one {Restarting now interrupts # running session.} other {Restarting now interrupts # running sessions.}} The sessions resume from their threads after the restart.",
   "serverUpdateNow": "Restart Now",
@@ -712,37 +444,14 @@
   "serverNotAvailable": "Not available",
   "serverCopy": "Copy",
   "serverCopied": "Copied",
-  "serverScanToPair": "Scan to connect to Kong Server",
-  "serverExpires": "Expires at",
-  "serverPairExpired": "This pairing code has expired.",
   "serverCancel": "Cancel",
-  "serverSignedOut": "Not signed in",
   "serverSignedIn": "Signed in to Tailscale",
-  "serverSignOut": "Sign Out…",
-  "serverSignOutTitle": "Sign out of Tailscale?",
-  "serverSignOutDetail": "This Mac leaves your tailnet. The next time you turn Tailscale on, you’ll need to sign in again.",
-  "serverSignOutConfirm": "Sign Out",
   "serverSignIn": "Sign In",
-  "serverServe": "Serve over Tailscale",
-  "serverRestrictAccount": "Limit access to your Tailscale account",
-  "serverTaggedAccount": "Unavailable for tagged devices. Tagged devices have no personal owner—your tailnet’s policy decides who can connect.",
   "serverTags": "Tags",
   "serverNone": "None",
-  "serverTagsHelp": "Tags are managed by your Tailnet administrator. Tagged nodes are governed by Tailnet access policies.",
-  "serverControlServer": "Control Server",
-  "serverControlHelp": "Sign out and back in to change the control server.",
-  "serverHostname": "Preferred Hostname",
-  "serverClientInfo": "Client Info",
   "serverLabel": "Label",
-  "serverRemoteControl": "Remote Control",
-  "serverRemoteControlHelp": "Let Kong and other clients perform actions in this app.",
   "serverCopyVersions": "Copy Version Info",
-  "serverDisconnected": "Disconnected",
   "serverSignedInAs": "Signed in as",
-  "serverServeDetail": "Connect to your local Kong server over your Tailnet.",
-  "serverHostnameDetail": "Used to generate the Tailscale address.",
-  "serverUpdateDetail": "Update the server to enable them.",
-  "serverUpdate": "Update Server…",
   "serverRunning": "Running",
   "notifPermAuthorized": "Authorized",
   "notifPermDenied": "Denied",
@@ -839,7 +548,6 @@
   "searchKeywordsAdvanced": "advanced developer developer mode creation creation mode creative workshop item collection vanilla modify kong source hot reload custom build patch labs experimental prompt suggestion prediction next message minimal stream streaming timeline layout guides metal hud fps gpu logs diagnostics diagnostic bundle export debug copy clear feedback bug crash report reset restore default defaults factory settings configuration preferences erase",
   "searchKeywordsArchive": "archive archived threads history restore unarchive reopen delete project cleanup auto-archive auto archive settled 3d 7d 30d days retention",
   "searchKeywordsScheduledTasks": "scheduled tasks schedule automation cron interval fixed time daily weekdays once webhook trigger prompt recurring run now deliveries filter replay coalesce signature",
-  "searchKeywordsDeveloper": "developer developer mode experimental labs prompt suggestion prediction next message debug diagnostics diagnostic bundle export logs zip create creation mode creative workshop item collection customize custom build patch",
   "layoutTabPrefix": "Window {index}",
   "@layoutTabPrefix": {
     "placeholders": {
@@ -867,11 +575,7 @@
   "layoutPaneActions": "Pane actions",
   "layoutClosePane": "Close",
   "layoutSwapNext": "Swap",
-  "layoutLayerTiled": "Tiled",
   "layoutLayerFloating": "Floating",
-  "agentWindowsSection": "Windows",
-  "agentProjectsSection": "Projects",
-  "agentPinnedSection": "Pinned",
   "agentAddProject": "Add Project…",
   "agentHeaderProjectCrumb": "Project: {name}",
   "agentAddProjectDialogTitle": "Select Project Folder",
@@ -901,7 +605,6 @@
   "agentOpenFileAction": "Open File",
   "agentOpenFileBlocked": "The file may have moved.",
   "agentMediaPreviewBlocked": "Nothing to preview.",
-  "agentRemoteFolderBlocked": "Connect the host first.",
   "agentRenamePlaceholder": "Session name",
   "agentRenameSave": "Save",
   "agentRenameCancel": "Cancel",
@@ -939,7 +642,6 @@
       }
     }
   },
-  "sidebarNewSessionInProjectHint": "Shift+click: New session in current project",
   "sidebarNewSessionPickerTitle": "New Session in…",
   "sidebarNoMatchingProjects": "No matching projects",
   "agentEmptyNoProjectTitle": "Open a Project",
@@ -968,10 +670,6 @@
     }
   },
   "agentSessionLoadFailed": "Couldn't load this conversation. Try again, or restart Kong if it keeps failing.",
-  "agentHeroBuildPrefix": "What should we build in ",
-  "agentHeroBuildSuffix": "?",
-  "agentSwitchOrAddProject": "or switch or add project",
-  "agentCurrentCheckout": "Current checkout",
   "agentProjectFolder": "Project folder",
   "agentGitBranchTooltip": "Git branch: {branch}",
   "@agentGitBranchTooltip": {
@@ -984,7 +682,6 @@
   "agentSandboxWorkspaceWrite": "Workspace write",
   "agentSandboxReadOnly": "Read-only",
   "agentSandboxFullAccess": "Full access",
-  "agentHistoryTruncated": "Showing most recent turns in this session.",
   "agentHistoryLoadEarlier": "Load earlier turns",
   "agentHistoryLoadingEarlier": "Loading earlier turns…",
   "agentHistoryNeedsServerUpdate": "The Kong server needs to update before earlier turns can load.",
@@ -1007,14 +704,6 @@
     "placeholders": {
       "index": {
         "type": "int"
-      }
-    }
-  },
-  "agentThoughtDuration": "Thought for {seconds}s",
-  "@agentThoughtDuration": {
-    "placeholders": {
-      "seconds": {
-        "type": "String"
       }
     }
   },
@@ -1390,7 +1079,6 @@
   "agentCopyCommand": "Copy Command",
   "agentCopyOutput": "Copy Output",
   "agentCopyDiff": "Copy Diff",
-  "agentOpenFile": "Open",
   "agentCopyPath": "Copy Path",
   "agentOpenURL": "Open Link",
   "agentCopyURL": "Copy Link",
@@ -1540,7 +1228,6 @@
   "filePreviewSkillLicense": "License",
   "filePreviewSkillVersion": "Version",
   "filePreviewSkillDate": "Date",
-  "sidebarProjectsRow": "Projects",
   "filePreviewJSONLEvents": "{count, plural, one {# event} other {# events}}",
   "@filePreviewJSONLEvents": {
     "placeholders": {
@@ -1629,7 +1316,6 @@
   "filePreviewGitModified": "Modified",
   "filePreviewGitAdded": "Added",
   "filePreviewGitUntracked": "Untracked",
-  "filePreviewGitClean": "Clean",
   "filePreviewGitDiff": "Git Diff",
   "filePreviewGitLastCommit": "Last commit {hash} · {time}",
   "@filePreviewGitLastCommit": {
@@ -1689,7 +1375,6 @@
     }
   },
   "filePreviewMermaidUnsupported": "This diagram type is not supported yet.",
-  "filePreviewMermaidSource": "Mermaid source",
   "sidebarWorkingShelf": "Working",
   "sidebarWaiting": "Waiting",
   "sidebarPinnedShelf": "Pinned",
@@ -1759,18 +1444,14 @@
   "agentModelSearchPlaceholder": "Search models…",
   "agentModelNoMatches": "No matching models",
   "agentEffortGroupLabel": "Reasoning",
-  "agentEffortMin": "Min",
   "agentAttachFiles": "Attach files",
   "agentRemoveAttachment": "Remove attachment",
   "agentModelFavorites": "Favorites",
-  "agentModelAll": "All models",
   "agentModelFavoriteAdd": "Add to favorites",
   "agentModelFavoriteRemove": "Remove from favorites",
   "agentModelFavoritesEmpty": "No favorite models yet. Star any model in All models.",
   "agentModelShowMore": "Show more",
   "agentModelShowLess": "Show fewer",
-  "agentSpeedStandard": "Standard",
-  "agentSpeedFast": "Fast",
   "agentFastMode": "Fast mode",
   "agentFastModeUnsupported": "Fast mode unavailable for this model",
   "agentResetModelEffort": "Reset to default",
@@ -1950,7 +1631,6 @@
       }
     }
   },
-  "agentReqShowQuestion": "Show Question",
   "agentReqAttrByUser": "by you",
   "agentReqAttrByDispatcher": "by Dispatcher",
   "agentSidebarPendingBadge": "{count} pending",
@@ -2005,17 +1685,6 @@
     "placeholders": {
       "pct": {
         "type": "int"
-      }
-    }
-  },
-  "agentContextTokensOf": "{used} / {limit} tokens",
-  "@agentContextTokensOf": {
-    "placeholders": {
-      "used": {
-        "type": "String"
-      },
-      "limit": {
-        "type": "String"
       }
     }
   },
@@ -2229,7 +1898,6 @@
   "creationErrorNoBundleHost": "Creation Mode requires running inside a packaged Kong.app bundle.",
   "creationSubpageWorkshop": "Creative Workshop",
   "creationDevCardTitle": "Creation Mode",
-  "creationDevCardDesc": "Manage the active build, toolchain, and Creative Workshop",
   "creationActiveRuntimeRow": "Active Build",
   "creationEnvRow": "Source & Toolchain",
   "creationFeatureCountSummary": "Creative Workshop: {active} items enabled · {total} total",
@@ -2269,14 +1937,6 @@
   "creationPatchCopied": "Copied .patch",
   "creationRebuildStack": "Rebuild Enabled Items",
   "creationSavedVersionsTitle": "Collections",
-  "creationVersionCountSummary": "{count} collection(s)",
-  "@creationVersionCountSummary": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "creationSaveVersionBtn": "Save as Collection",
   "creationSaveOnlyBtn": "Save Only",
   "creationVersionNamePlaceholder": "Name this collection (e.g. Compact Sidebar)",
@@ -2322,14 +1982,6 @@
   "creationEmptyVersionsDesc": "Enable a few items, then click “Save as Collection” to keep a buildable snapshot here.",
   "creationManageVersionsBtn": "All Collections ({count})",
   "@creationManageVersionsBtn": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "creationVersionMetaFiles": "{count} file(s)",
-  "@creationVersionMetaFiles": {
     "placeholders": {
       "count": {
         "type": "int"
@@ -2414,14 +2066,6 @@
   "agentImageDetailLow": "Low",
   "agentImageDetailHigh": "High",
   "agentImageDetailOriginal": "Original",
-  "agentImageDetailTooltip": "Image detail: {detail} (click to cycle)",
-  "@agentImageDetailTooltip": {
-    "placeholders": {
-      "detail": {
-        "type": "String"
-      }
-    }
-  },
   "agentRemoteImageLabel": "Image URL",
   "agentRemoteAudioLabel": "Audio URL",
   "agentPastedAudioLabel": "Pasted audio",
@@ -2915,13 +2559,9 @@
   "agentSideChatPromote": "Keep as branch",
   "agentSideChatPromoteHint": "Keeps this side chat as a branch instead of a fleeting one.",
   "agentSideChatStarting": "Starting side chat…",
-  "agentSideChatTextOnly": "Side chats take text only",
-  "agentSideChatTextOnlyBody": "Remove the attachments and context, then send it again.",
   "agentSideChatCannotNest": "Side chats cannot start side chats.",
   "agentSideChatNeedsParentMessage": "Send the main thread's first message before opening a side chat.",
-  "agentSideChatRowLabel": "Side chats",
   "agentSideChatNew": "New side chat",
-  "agentSideChatNewHint": "Ask a side question while the main thread keeps working.",
   "agentSideChatEmpty": "Ask a question about the main thread.",
   "agentSideChatComposerPlaceholder": "Ask a question about the main thread…",
   "agentSideChatContextFrom": "Context from",
@@ -2987,14 +2627,6 @@
   "agentGoalStatusComplete": "Goal complete",
   "agentGoalResumeAction": "Resume",
   "agentGoalClearAction": "Clear",
-  "agentGoalUsageTokensFmt": "{used} tokens",
-  "@agentGoalUsageTokensFmt": {
-    "placeholders": {
-      "used": {
-        "type": "String"
-      }
-    }
-  },
   "agentGoalUsageBudgetFmt": "{used} / {budget} tokens",
   "@agentGoalUsageBudgetFmt": {
     "placeholders": {
@@ -3227,7 +2859,6 @@
   "archiveDeleteConfirmAction": "Delete permanently",
   "agentUnreadBadgeTooltip": "Unread updates",
   "agentUnreadErrorBadgeTooltip": "Unread error",
-  "agentForkedBadge": "Forked",
   "agentReqDynamicToolTitle": "Dynamic tool request",
   "agentReqDynamicToolOutputPlaceholder": "Tool result text (optional)…",
   "agentReqDynamicToolRunAllow": "Return output",
@@ -3260,7 +2891,6 @@
       }
     }
   },
-  "codexBinHeading": "Codex Runtime",
   "codexBinTitle": "Codex CLI",
   "codexBinSourceManaged": "Managed",
   "codexBinSourceHomebrew": "Homebrew",
@@ -3313,7 +2943,6 @@
   "codexBinStatusCancelled": "Cancelled. Previous runtime kept.",
   "codexBinCheckUpdates": "Check Updates",
   "codexBinInstallAction": "Install Codex",
-  "codexBinInstallManagedAction": "Install Managed",
   "codexBinUpdateActionFmt": "Update to {version}",
   "@codexBinUpdateActionFmt": {
     "placeholders": {
@@ -3322,23 +2951,9 @@
       }
     }
   },
-  "codexBinReinstallAction": "Reinstall",
   "codexBinRetryAction": "Retry",
   "codexBinCancelAction": "Cancel",
   "codexBinUninstallAction": "Uninstall",
-  "codexBinModeTitle": "Binary source",
-  "codexBinModeDesc": "Choose how Kong locates the Codex CLI executable.",
-  "codexBinModeAuto": "Auto (Managed + PATH)",
-  "codexBinModeManaged": "Managed by Kong",
-  "codexBinModeCustom": "Custom path",
-  "codexBinCustomPathTitle": "Custom binary path",
-  "codexBinCustomPathPlaceholder": "/path/to/codex",
-  "codexBinApplyPath": "Apply",
-  "codexBinClearPath": "Clear",
-  "codexBinCopyPath": "Copy path",
-  "codexBinCopiedPath": "Copied",
-  "codexBinAutoUpdateTitle": "Auto-check engine updates",
-  "codexBinAutoUpdateDesc": "Check for newer Codex CLI releases on startup.",
   "codexBinUninstallConfirmTitle": "Uninstall managed Codex?",
   "codexBinUninstallConfirmDetail": "Removes the Codex runtime downloaded by Kong. Your OpenAI login and session history are preserved.",
   "codexBinUninstallConfirmBtn": "Uninstall Runtime",
@@ -3571,11 +3186,6 @@
   "metalHudFrames": "Frames",
   "metalHudSlowDropped": "Slow / Dropped",
   "metalHudSoftwareBackend": "Software",
-  "metalHudScaleTitle": "HUD size",
-  "metalHudScaleDesc": "Drag to resize the overlay. The system may keep a minimum width for readability.",
-  "metalHudLayoutRestartTitle": "Restart to apply this layout",
-  "metalHudLayoutRestartDesc": "The system overlay cannot shrink from Full back to FPS only. Relaunch the client once to restore the compact size. Running sessions and terminals keep going.",
-  "metalHudLayoutRestartAction": "Relaunch now",
   "layoutGuidesTitle": "Layout Guides",
   "layoutGuidesDesc": "Outline every component's box, padding, and margin over the window, and read the size of the pane under the pointer.",
   "layoutGuidesWindowFmt": "Window {size}",
@@ -3613,14 +3223,6 @@
       "duration": {
         "type": "String"
       },
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "agentProgressUpdatesCount": "{count, plural, one {# update} other {# updates}}",
-  "@agentProgressUpdatesCount": {
-    "placeholders": {
       "count": {
         "type": "int"
       }
@@ -3872,7 +3474,6 @@
   "sshPromptUnlock": "Unlock",
   "sshPromptVerify": "Verify",
   "sshPromptContinue": "Continue",
-  "serverHostID": "Host ID",
   "serverTailscaleSignInTitle": "Sign in to Tailscale",
   "serverTailscaleSignInSubtitle": "Access Kong securely from your other devices.",
   "serverTailscaleSignInAction": "Sign In…",
@@ -3947,7 +3548,6 @@
   "serverSignInUseAuthKey": "Use an auth key…",
   "serverAuthKey": "Auth Key",
   "serverAuthKeyDetail": "Optional pre-authentication key for unattended sign-in.",
-  "serverLabelDetail": "Name this app reports to the local and remote Kong servers.",
   "serverSmallMTUWarning": "{interfaces} smaller than the {required} bytes that Tailscale's WireGuard packets need. Packets will be fragmented, and connections may stall. To fix this, raise the interface MTU, or start Kong Server with TS_DEBUG_MTU={recommended}.",
   "@serverSmallMTUWarning": {
     "placeholders": {
@@ -3966,8 +3566,6 @@
   "agentAttachPhotos": "Photo Library",
   "agentAttachTakePhoto": "Take Photo",
   "agentAttachChooseFiles": "Choose Files",
-  "serverPairedDevices": "Paired Web & Mobile Clients",
-  "serverRevoke": "Revoke",
   "serverRevokeConfirmDetail": "Revoke access for {device}? It will need to pair again to reconnect.",
   "@serverRevokeConfirmDetail": {
     "placeholders": {
@@ -4001,7 +3599,6 @@
   "codeBlockRunInTerminal": "Run in Terminal",
   "sidebarOpenUsage": "Open Usage",
   "paletteCmdOpenUsage": "Open Usage",
-  "shortcutAction_client_usage_open": "Open Usage",
   "menuUsage": "Usage…",
   "usageTitle": "Usage",
   "usageMetricCost": "Cost",
@@ -4310,7 +3907,6 @@
   "usageLimitsCursorOtherModels": "Other Models",
   "usageLimitsCursorOtherModelsDesc": "Usage allowance for third-party models such as Claude, GPT, and Gemini.",
   "usageLimitsUseReset": "Use reset",
-  "usageLimitsUseShort": "Use",
   "usageLimitsRedeemTitle": "Use a reset credit?",
   "usageLimitsRedeemGenericDesc": "This redeems one credit on your account and clears the current rate-limit windows. It cannot be undone.",
   "usageLimitsRedeemOptionDesc": "{label}: {description} This cannot be undone.",
@@ -4340,14 +3936,6 @@
   "usageLimitsOutcomeNothing": "Nothing to reset right now.",
   "usageLimitsOutcomeNoCredit": "No reset credit left.",
   "usageLimitsOutcomeRedeemed": "That credit was already redeemed.",
-  "usageRefreshRatesDone": "Updated model rate table ({count} models).",
-  "@usageRefreshRatesDone": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "onboardingMobileReadyTitle": "Connect to Kong",
   "onboardingMobileReadySubtitle": "Scan the pairing QR code from Kong on your Mac, or enter your workstation address.",
   "onboardingMobileStatusSaved": "{count, plural, one {# device saved} other {# devices saved}}",
@@ -4464,7 +4052,6 @@
     }
   },
   "discoverImportNoTransport": "Choose at least one available connection method.",
-  "discoverRelayCredentialUnavailable": "The relay is not ready yet. Wait for the Kong pairing credential to arrive through iCloud, then try again.",
   "discoverBadgeTailscale": "Same Tailscale Account",
   "discoverBadgeLAN": "Local Network",
   "pinModalTitle": "Enter 6-Digit PIN",
@@ -4481,7 +4068,6 @@
   "myDevicesHeading": "My Devices",
   "remoteSourceICloud": "iCloud",
   "remoteConnectionMethods": "Connection Methods",
-  "remoteSourceLAN": "LAN",
   "remoteRoutesToggle": "Routes ({count})",
   "@remoteRoutesToggle": {
     "placeholders": {
@@ -4499,7 +4085,6 @@
   "agentSubagentLabel": "Subagent",
   "agentSubagentsCount": "{count} subagents",
   "agentSubagentRowLabel": "Subagents",
-  "agentSubagentCannotStartSideChat": "Subagents cannot start side chats.",
   "agentSubagentStatusSpawning": "Starting",
   "agentSubagentStatusRunning": "Running",
   "agentSubagentStatusWaiting": "Waiting",
@@ -4518,7 +4103,6 @@
   "agentSubagentStopHint": "Stop this subagent",
   "agentSubagentOpenHint": "Open subagent transcript",
   "agentSubagentWaitingApproval": "Waiting for approval",
-  "agentSubagentModelLabel": "Model",
   "agentSubagentBranchLabel": "Branch",
   "agentSubagentWorktreeLabel": "Worktree",
   "agentSubagentAttributionBadge": "Subagent · {title}",
@@ -4735,15 +4319,6 @@
       }
     }
   },
-  "composerPickerStartsNewChatFmt": "This chat uses {agent} · Picking a model starts a new chat",
-  "@composerPickerStartsNewChatFmt": {
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
-  "composerPickerNewChatBadge": "New chat",
   "composerPickerEffortAuto": "Reasoning depth is managed automatically by this model.",
   "agentSlashOrchestratorDesc": "Toggle two-phase Planner and Executor relay for this session",
   "agentSlashSwarmDesc": "Start multi-agent collaboration with a shared message board",
@@ -4772,12 +4347,6 @@
   "schedProfilesDesc": "Map built-in role slots and custom profiles to a provider, model, reasoning effort, and failover chain. All slots inherit the parent session permission mode (Full Access by default).",
   "schedProfilesBuiltInHeading": "Built-in Role Slots",
   "schedProfilesCustomHeading": "Custom Profiles",
-  "schedProfilesCustomEmpty": "No custom profiles yet.",
-  "schedProfilesAddAction": "Add Profile",
-  "schedProfilesEditAction": "Edit",
-  "schedProfilesSaveAction": "Save Profile",
-  "schedProfilesCancelAction": "Cancel",
-  "schedProfilesDeleteAction": "Delete",
   "schedProfilesSlotInherit": "Inherit",
   "schedProfilesSlotInheritDesc": "Use the parent session's active provider and model.",
   "schedProfilesSlotPlanner": "Planner",
@@ -4788,28 +4357,10 @@
   "schedProfilesSlotVerifierDesc": "Independent code review and testing.",
   "schedProfilesSlotResearcher": "Researcher",
   "schedProfilesSlotResearcherDesc": "Fast code search and log triage.",
-  "schedProfilesFieldID": "Profile ID",
-  "schedProfilesFieldIDPlaceholder": "e.g. fast-review",
-  "schedProfilesFieldDriver": "Engine",
-  "schedProfilesFieldProvider": "Provider instance",
-  "schedProfilesFieldModel": "Model",
-  "schedProfilesFieldModelPlaceholder": "e.g. claude-sonnet-4-5",
-  "schedProfilesFieldEffort": "Effort",
-  "schedProfilesFieldServiceTier": "Service tier",
-  "schedProfilesFieldHetero": "Prefer different vendor than author",
-  "schedProfilesFieldHeteroDesc": "Pick a reviewer from a different model vendor when verifying edits.",
-  "schedProfilesFieldFailover": "Failover chain",
-  "schedProfilesFieldFailoverPlaceholder": "Comma-separated profile IDs (e.g. executor, inherit)",
   "schedProfilesPermissionNote": "Permissions: inherits parent session (Full Access by default; no read-only downgrade).",
-  "schedProfilesTierStandard": "Standard",
-  "schedProfilesTierFast": "Fast",
-  "schedProfilesDriverCodex": "Codex",
   "schedProfilesDriverClaude": "Claude",
-  "schedProfilesDriverACP": "ACP",
-  "schedProfilesDriverRemote": "Remote",
   "schedOrcCapsuleLabel": "Orchestrator",
   "schedOrcPickerDesc": "Planner designs and reviews; Executor implements",
-  "schedOrcCapsuleTooltip": "Configure two-phase Planner and Executor relay",
   "schedOrcEnableAction": "Enable Orchestrator",
   "schedOrcDisableAction": "Disable",
   "schedOrcForceReviewAction": "Force Review",
@@ -4819,12 +4370,8 @@
   "schedOrcPhaseFinished": "Finished",
   "schedOrcPhaseReady": "Ready",
   "schedOrcPhaseInactive": "Off",
-  "schedOrcPopoverTitle": "Orchestrator Relay",
-  "schedOrcPopoverSubtitle": "Switch between Planner and Executor without restarting the session.",
   "schedOrcPlannerLabel": "Planner",
   "schedOrcExecutorLabel": "Executor",
-  "schedOrcVerifierLabel": "Verifier",
-  "schedOrcResearcherLabel": "Researcher",
   "schedOrcSoftGateBanner": "Plan review due: executor is wrapping up before handing back to planner.",
   "schedOrcConfigureRolesAction": "Configure Roles",
   "schedOrcRoleSummaryFmt": "Planner: {planner} · Executor: {executor}",
@@ -4859,9 +4406,6 @@
       }
     }
   },
-  "schedOrcRosterSection": "Roles",
-  "schedOrcRoleActiveBadge": "Active",
-  "schedOrcRoleStandbyBadge": "Standby",
   "schedOrcPlanSection": "Active Plan",
   "schedOrcPlanEmpty": "Planner is analyzing the task. Once submitted, the plan will appear here and hand off to the executor.",
   "schedOrcEventsSection": "Handoff Log",
@@ -4892,18 +4436,8 @@
   "schedOrcEventPlanToExecTitle": "Plan submitted · Handed off to Executor",
   "schedOrcEventExecToReviewTitle": "Execution wrapped up · Returned to Planner",
   "schedOrcEventCadenceTitle": "Plan review check-in reached",
-  "schedOrcEventCadenceDetailFmt": "Executor completed {steps} steps and will hand back to the planner after finishing the current step.",
-  "@schedOrcEventCadenceDetailFmt": {
-    "placeholders": {
-      "steps": {
-        "type": "int"
-      }
-    }
-  },
   "schedOrcEventManualReviewTitle": "Planner review requested",
-  "schedOrcEventManualReviewDetail": "Waiting for the executor to finish the current step and hand back to the planner.",
   "schedOrcEventUserFollowUpTitle": "New user message · Returning to Planner",
-  "schedOrcEventUserFollowUpDetail": "Executor will wrap up the current step and hand back to the planner with your follow-up.",
   "schedOrcEventTwoFailuresTitleFmt": "{count} consecutive command failures · Returned to Planner",
   "@schedOrcEventTwoFailuresTitleFmt": {
     "placeholders": {
@@ -4918,8 +4452,6 @@
   "schedEventFailover": "Failover switched",
   "schedEventBudget": "Goal budget update",
   "schedEventGeneric": "Scheduler event",
-  "schedEventDetailsShow": "Details",
-  "schedEventDetailsHide": "Hide",
   "schedGoalEventSetTitle": "Goal activated",
   "schedGoalEventPausedTitle": "Goal paused",
   "schedGoalEventPausedBudgetTitle": "Goal paused · Budget reached",
@@ -4956,9 +4488,7 @@
   "schedGoalEventReviewContTitle": "Goal check · Planner continuing",
   "schedGoalEventReviewDetail": "Reviewing changes and verification against the goal objective.",
   "swarmBoardTitle": "Swarm Board",
-  "swarmBoardOpenAction": "Swarm",
   "swarmBoardOpenTooltip": "Open Swarm Board",
-  "swarmBoardCloseTooltip": "Close Swarm Board",
   "swarmBoardModeAdaptive": "Adaptive",
   "swarmBoardModeStrict": "Strict",
   "swarmBoardEndAction": "End collaboration",
@@ -4990,13 +4520,8 @@
   "swarmBoardSliderAfter": "After",
   "swarmBoardSliderCompare": "Drag to compare",
   "swarmBoardLoadMore": "Load more messages",
-  "schedProfilesErrorIDRequired": "Profile ID is required.",
   "schedProfilesHeteroBadge": "Cross-vendor",
-  "schedProfilesEffortAuto": "Auto",
   "schedProfilesInheritFollows": "Follows session",
-  "schedProfilesCustomModelField": "Custom model ID",
-  "schedProfilesFieldServerID": "Remote host ID",
-  "schedProfilesFieldServerIDPlaceholder": "e.g. host:linux-gpu",
   "sidebarMachine": "Machine",
   "sidebarMachines": "Machines",
   "sidebarAllMachines": "All Machines",
@@ -5044,7 +4569,6 @@
       }
     }
   },
-  "extCliUninstallAction": "Uninstall",
   "extCliUninstallActionAriaFmt": "Uninstall {name}",
   "@extCliUninstallActionAriaFmt": {
     "placeholders": {
@@ -5159,7 +4683,6 @@
   "serverBackgroundKeepAliveDetail": "Keep remote connections alive with heartbeats while Kong is in the background or the screen is locked.",
   "serverIrohRelayLabel": "Custom Iroh Relay (Optional)",
   "serverIrohRelayDetail": "Personal self-hosted iroh-relay nodes (not an official service). Merged with global relays by default so domestic traffic picks your fastest node automatically.",
-  "serverIrohRelayPlaceholder": "https://relay1.example.com, https://relay2.example.com",
   "serverIrohRelayManage": "Manage Relays",
   "serverIrohRelayAdd": "Add Relay",
   "serverIrohRelayEdit": "Edit",
@@ -5250,7 +4773,6 @@
   "workspaceMenuTooltip": "Toggle thread details",
   "workspaceToggleTerminalTooltip": "Toggle terminal",
   "workspaceToggleChangesTooltip": "Toggle right panel",
-  "workspaceEnvTitle": "Environment & project",
   "workspaceOpenInApp": "Open in {name}",
   "@workspaceOpenInApp": {
     "placeholders": {
@@ -5259,7 +4781,6 @@
       }
     }
   },
-  "workspaceOpenInTitle": "Open in application",
   "workspaceChooseOpenInApp": "Choose application",
   "workspaceOpenInExplorer": "Open in Explorer",
   "workspaceAddProjectScript": "Add project script",
@@ -5272,7 +4793,6 @@
   "workspaceScriptValidationErr": "Enter both a script name and a command.",
   "workspaceNotGitRepo": "Not a Git repository",
   "workspaceBranchesTitle": "Switch branch",
-  "workspaceBranchesSearchPlaceholder": "Filter or create branch…",
   "workspaceCreateBranch": "Create branch \"{name}\"",
   "@workspaceCreateBranch": {
     "placeholders": {
@@ -5284,7 +4804,6 @@
   "workspaceSwitchingBranch": "Switching branch…",
   "workspaceBranchesEmpty": "No branches found",
   "workspaceBranchSwitchedTitle": "Switched branch",
-  "workspaceGitActionsTitle": "Git actions",
   "workspaceGitMenuMore": "More Git actions",
   "workspaceGitActionCommit": "Commit",
   "workspaceGitActionCommitPush": "Commit & push",
@@ -5292,9 +4811,7 @@
   "workspaceGitActionPull": "Pull",
   "workspaceGitActionFetch": "Fetch",
   "workspaceGitMessageLabel": "Commit message",
-  "workspaceGitMessagePlaceholder": "Describe your changes…",
   "workspaceGitGenerateMessage": "Generate",
-  "workspaceGitStageAll": "Include all changes",
   "workspaceGitPRTitleLabel": "PR title",
   "workspaceGitPRTitlePlaceholder": "Pull request title (optional)",
   "workspaceGitPRBaseLabel": "Base branch",
@@ -5316,7 +4833,6 @@
   "workspaceGitPulledTitle": "Pulled latest changes",
   "workspaceGitFetchedTitle": "Fetched remote updates",
   "paletteCmdToggleTerminal": "Toggle Bottom Terminal",
-  "paletteCmdToggleChanges": "Toggle Changes Panel",
   "paletteCmdSwitchBranch": "Switch Git Branch…",
   "paletteCmdGitCommitPush": "Commit & Push Changes…",
   "paletteCmdFloatPane": "Float Current Pane",
@@ -5332,7 +4848,6 @@
   "remoteHostTrayStatus": "Kong Server is sharing this Mac",
   "remoteHostConfirmAllow": "Allow",
   "remoteHostConfirmCancel": "Cancel",
-  "tdToggleTooltip": "Toggle thread details",
   "tdTitle": "Thread details",
   "tdShowInThreadDetails": "Show in thread details",
   "tdChooseWhatToShow": "Choose what to show",
@@ -5352,7 +4867,6 @@
   "tdRunOnLabel": "Run on",
   "tdWorkspaceLabel": "Workspace",
   "tdCurrentCheckout": "Current checkout",
-  "tdNewWorktree": "New worktree",
   "tdCopyFullPath": "Copy full path",
   "tdPathCopied": "Copied workspace path",
   "tdScriptIconLabel": "Icon",
@@ -5385,7 +4899,6 @@
   "tdBranchRemoteSection": "Remotes",
   "tdCommitDialogTitle": "Commit changes",
   "tdCommitDialogSubtitle": "Review and configure your commit before running.",
-  "tdCommitBranchLabel": "Branch",
   "tdCommitDefaultBranchBadge": "Default branch",
   "tdCommitFilesHeader": "Files ({selected} of {total})",
   "@tdCommitFilesHeader": {
@@ -5411,18 +4924,9 @@
   "tdGitReasonNoRemote": "No Git remote configured.",
   "tdGitReasonUpToDate": "Nothing to push.",
   "tdGitReasonNoUpstream": "No upstream branch configured.",
-  "tdServersNone": "No running local servers",
   "tdServerStop": "Stop server",
   "tdAutomationActiveGoal": "Active goal",
   "tdParentSession": "Parent thread",
-  "tdChildSubagents": "{count} subagents",
-  "@tdChildSubagents": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "tdLineageRunning": "Lineage · {count} running",
   "@tdLineageRunning": {
     "placeholders": {
@@ -5469,7 +4973,6 @@
       }
     }
   },
-  "rpToggleTooltip": "Toggle right panel",
   "rpAddSurfaceTooltip": "Add panel surface",
   "rpMaximizeTooltip": "Maximize panel",
   "rpRestoreTooltip": "Restore panel size",
@@ -5501,73 +5004,16 @@
   "rpBrowserConnectionUnavailable": "The server is disconnected. Reconnect and reload the preview.",
   "rpBrowserOpenExternal": "Open in external browser",
   "rpBrowserEmptyTitle": "Enter a local or web URL above to preview",
-  "rpDeviceSimulatorsTitle": "iOS Simulators",
-  "rpDeviceHostsTitle": "Connected Hosts",
-  "rpDeviceOpenSimulatorApp": "Open Simulator",
-  "rpDeviceBoot": "Boot",
-  "rpDeviceBooted": "Booted",
-  "rpDeviceShutdown": "Shut Down",
-  "rpDeviceEmptySimulators": "No available iOS Simulators detected via Xcode.",
   "rpPROpenInGitHub": "Open on GitHub",
   "rpPRStateOpen": "Open",
   "rpPRStateMerged": "Merged",
   "rpPRStateClosed": "Closed",
   "rpPRStateDraft": "Draft",
-  "remoteHostHostHeading": "This Mac's sharing",
-  "remoteHostScreenRecording": "Screen recording",
-  "remoteHostAccessibility": "Accessibility",
-  "remoteHostGranted": "Granted",
-  "remoteHostDenied": "Not allowed",
-  "remoteHostNotGranted": "Not granted yet",
-  "remoteHostUnsupported": "Unavailable in this build",
-  "remoteHostAuthorize": "Authorize",
   "remoteHostGuide": "Open Settings",
   "remoteHostOpenSettings": "Open Settings",
-  "remoteHostSharing": "Remote sharing",
-  "remoteHostNotSharing": "Not sharing",
-  "remoteHostSharingActive": "Sharing now",
-  "remoteHostNeedsRestart": "Restart Kong Server to finish the change",
-  "remoteHostStopSharing": "Stop sharing",
   "remoteHostICloudDevices": "Your iCloud devices",
-  "remoteHostAllowView": "View",
-  "remoteHostAllowControl": "Control",
-  "remoteHostKeepAwake": "Keep Mac awake",
-  "remoteHostKeepAwakeDetail": "Prevent idle display sleep and auto-lock while Kong Server is running.",
-  "remoteHostAutoUnlock": "Auto-unlock when locked",
-  "remoteHostAutoUnlockDetail": "Automatically unlock this Mac when a paired device opens Shared Desktop.",
-  "remoteHostAutoUnlockEnable": "Enable",
-  "remoteHostAutoUnlockDisable": "Disable",
-  "remoteHostAutoUnlockDialogTitle": "Enable auto-unlock",
-  "remoteHostAutoUnlockDialogDesc": "Enter this Mac's login password. It is stored encrypted in this Mac's Keychain and never synced.",
-  "remoteHostAutoUnlockConfirm": "Enable",
-  "remoteHostAutoUnlockReady": "Enabled · password saved in this Mac's Keychain",
-  "remoteHostAutoUnlockNeedSharing": "Turn on Screen Sharing in macOS Settings to enable lock-screen unlock.",
-  "remoteHostAutoLockOnDisconnect": "Auto-lock after disconnect",
-  "remoteHostAutoLockOnDisconnectDetail": "Automatically lock this Mac when the remote session ends.",
-  "remoteHostSecuritySection": "Security",
-  "remoteHostScreenLockedBanner": "Mac is locked",
-  "remoteHostAutoUnlockingBanner": "Unlocking Mac automatically…",
   "remoteHostUnlockNow": "Unlock",
-  "remoteHostUnlockModalTitle": "Unlock this Mac",
-  "remoteHostUnlockModalDesc": "Enter this Mac's login password to unlock the screen.",
-  "remoteHostUnlockRemember": "Remember password and auto-unlock next time",
   "remoteHostUnlockFailedHint": "Unable to unlock. Check or update the Mac login password.",
-  "remoteHostUnlockPassword": "Mac login password",
-  "remoteHostUnlockPasswordSaved": "Saved in this Mac's Keychain",
-  "remoteHostUnlockPasswordUnset": "Stored only in this Mac's Keychain, never synced",
-  "remoteHostUnlockPasswordPlaceholder": "Enter login password",
-  "remoteHostUnlockPasswordSave": "Save",
-  "remoteHostUnlockPasswordClear": "Clear",
-  "remoteHostUnlockPasswordEdit": "Password",
-  "remoteHostUnlockPasswordCancel": "Cancel",
-  "remoteHostEnableSharing": "Enable",
-  "remoteHostScreenSharingChannel": "macOS Screen Sharing",
-  "remoteHostScreenSharingOn": "Enabled (local unlock channel ready)",
-  "remoteHostScreenSharingOff": "Off — turn on Screen Sharing in macOS Sharing settings for lock-screen unlock",
-  "remoteHostOpenSharing": "Open Sharing",
-  "remoteHostPreLoginService": "LoginWindow service",
-  "remoteHostPreLoginInstalled": "Installed (pre-login session enabled)",
-  "remoteHostPreLoginNotInstalled": "Not installed — install to keep Kong reachable at the login screen",
   "remoteHostPreLoginInstall": "Install",
   "remoteHostPreLoginUninstall": "Uninstall",
   "remoteDesktopOpen": "Desktop",
@@ -5589,7 +5035,6 @@
   "remoteDesktopPairingCode": "Pairing code",
   "remoteDesktopPairingCodePlaceholder": "Paste the desktop pairing code",
   "remoteDesktopPairButton": "Pair",
-  "remoteDesktopPaired": "Paired for desktop sharing: {label}",
   "remoteDesktopReadOnly": "A window is view only. Choose a display to control it.",
   "remoteDesktopLeaseConflict": "Another device is controlling that Mac. Try again when it releases control.",
   "remoteDesktopDisplays": "Displays",
@@ -5669,7 +5114,6 @@
   "remoteDesktopClipboard": "Clipboard",
   "remoteDesktopClipboardAutoSync": "Auto-sync clipboard",
   "remoteDesktopDebugPanel": "Performance HUD",
-  "remoteDesktopDebugProtocol": "Transport",
   "remoteDesktopDebugScale": "Scale",
   "remoteDesktopDebugInput": "Input",
   "remoteDesktopCmdShowDesktop": "Show Desktop",
@@ -5689,7 +5133,6 @@
   "remoteDesktopHDR": "10-bit HDR",
   "remoteDesktopChroma444": "HEVC 4:4:4 crisp text",
   "remoteDesktopVirtualDisplay": "Adaptive virtual display",
-  "remoteDesktopVirtualDisplayActive": "Virtual display active",
   "remoteDesktopVirtualDisplayOff": "Close virtual display",
   "remoteDesktopPiP": "Picture in Picture",
   "remoteDesktopPiPActive": "PiP active",
@@ -5701,7 +5144,6 @@
   "remoteDesktopLocalIME": "Local input method (IME)",
   "remoteDesktopQuickInput": "Quick input",
   "remoteDesktopQuickInputAdd": "Add",
-  "remoteDesktopQuickInputLabelPlaceholder": "Label (optional)",
   "remoteDesktopQuickInputTextPlaceholder": "Text or command to type…",
   "remoteDesktopQuickInputEmpty": "Save reusable commands or phrases for 1-tap typing.",
   "remoteDesktopCustomizeToolbar": "Customize toolbar",
@@ -5730,7 +5172,6 @@
   "remoteDesktopAppTabAll": "All Apps",
   "remoteDesktopAppEmptyRunning": "No open windows found on this Mac.",
   "remoteDesktopAppEmptyAll": "No applications found.",
-  "remoteDesktopAppOpen": "Open",
   "remoteDesktopAppNewWindow": "New window",
   "remoteDesktopAppQuit": "Quit",
   "remoteDesktopAppCloseWindow": "Close window",
@@ -5762,7 +5203,6 @@
   "remoteDesktopAppZoomDefault": "Default",
   "remoteDesktopAppZoomLevel": "Text %s",
   "remoteDesktopAppAdjustingScreen": "Adjusting screen…",
-  "remoteDesktopAppRestoring": "Restoring…",
   "remoteDesktopAppLater": "Later",
   "remoteDesktopAppWindowCount": "%d windows",
   "remoteDesktopAppOneWindow": "1 window",
@@ -5778,7 +5218,6 @@
   "remoteDesktopAppLoading": "Loading…",
   "remoteDesktopAppNotOpen": "Not open",
   "remoteDesktopAppRunningSummary": "Running · %s",
-  "remoteDesktopAppSearchCancel": "Cancel",
   "remoteDesktopAppSearchNoResults": "No matching apps or windows",
   "remoteDesktopAppSnapshotTapToCrop": "Tap to crop",
   "remoteDesktopAppSnapshotCropDone": "Done",
@@ -5801,29 +5240,17 @@
   "wireInspectorPaneTitle": "Wire Inspector",
   "wireInspectorToggleTooltip": "Inspect raw protocol payloads, cache rate, and model costs",
   "wireInspectorRefresh": "Refresh",
-  "wireInspectorOrderNewest": "Newest first",
-  "wireInspectorOrderOldest": "Oldest first",
   "wireInspectorCopySummary": "Copy summary",
   "wireInspectorCopyRaw": "Copy raw",
   "wireInspectorCopied": "Copied",
   "wireInspectorContextLabel": "Context",
   "wireInspectorCompactionsFmt": "{count} compactions",
-  "wireInspectorModelStatsTitle": "Usage & Cost by Model",
   "wireInspectorColModel": "Model",
   "wireInspectorColCalls": "Calls",
   "wireInspectorColTokens": "Uncached / Cached / Out",
   "wireInspectorColCache": "Cache",
   "wireInspectorColCost": "Cost",
-  "wireInspectorColSaved": "Saved",
   "wireInspectorTotalRow": "Total",
-  "wireInspectorFilterAll": "All",
-  "wireInspectorFilterDeveloper": "Developer",
-  "wireInspectorFilterUser": "User",
-  "wireInspectorFilterTool": "Tool",
-  "wireInspectorFilterCompaction": "Compaction",
-  "wireInspectorFilterRPC": "RPC",
-  "wireInspectorFilterAssistant": "Assistant",
-  "wireInspectorFilterReasoning": "Reasoning",
   "wireInspectorEmptyCodexOnly": "Wire Inspector currently supports Codex and Antigravity sessions.",
   "wireInspectorEmptyNoThread": "Send a message in this session to inspect raw protocol traffic.",
   "wireInspectorEmptyFiltered": "No wire entries match the current filter.",
@@ -5846,14 +5273,9 @@
   "wireInspectorToolOutputLabel": "Output",
   "wireInspectorTurnTrimmedNotice": "Summary only (raw payloads retained for the latest turns).",
   "agentContextFilterAll": "All",
-  "agentContextCostLabel": "Cost",
-  "agentContextSavedFmt": "Saved {amount}",
   "agentContextCostUnpriced": "Unpriced",
   "agentContextCallsFmt": "{count} calls",
-  "agentContextCacheShortFmt": "Total {rate}",
   "agentContextModelTotal": "Model total",
-  "agentContextInCachedFmt": "In {input} · Cached {cached}",
-  "agentContextOutFmt": "· Out {output}",
   "wireInspectorWhatIfTitle": "All-in single-model est.",
   "wireInspectorWhatIfHintAll": "Same total tokens",
   "wireInspectorWhatIfHintPartial": "Actual excludes unpriced",
@@ -6438,12 +5860,8 @@
   "schedTaskFieldCheckoutPathPlaceholder": "/path/to/checkout",
   "schedTaskFieldPrompt": "Prompt",
   "schedTaskFieldPromptPlaceholder": "What should the agent do each time this runs?",
-  "schedTaskFieldEngine": "Engine",
   "schedTaskFieldModel": "Model",
   "schedTaskFieldRuntimeMode": "Permissions",
-  "schedTaskRuntimeFullAccess": "Full access",
-  "schedTaskRuntimeWorkspaceWrite": "Workspace write",
-  "schedTaskRuntimeReadOnly": "Read only",
   "schedTaskBoundModelHint": "Bound tasks follow their destination thread's engine and model.",
   "schedTaskFieldSchedule": "Schedule",
   "schedTaskModeFixed": "At a time",
@@ -6451,7 +5869,6 @@
   "schedTaskModeInterval": "Every interval",
   "schedTaskModeWebhook": "On webhook",
   "schedTaskFieldRunAt": "Run at",
-  "schedTaskFieldDays": "Days to run",
   "schedTaskFieldRunOn": "Run on",
   "schedTaskFieldRunOnPlaceholder": "YYYY-MM-DD HH:MM",
   "schedTaskFieldRunEvery": "Run every",
@@ -6818,16 +6235,6 @@
   "chatTransOn": "On",
   "chatTransOff": "Off",
   "chatTransScopeSession": "Session",
-  "chatTransScopeFollowAgentFmt": "Follow {agent}",
-  "@chatTransScopeFollowAgentFmt": {
-    "placeholders": {
-      "agent": {
-        "type": "String"
-      }
-    }
-  },
-  "chatTransScopeEnableSession": "Enable for this session",
-  "chatTransScopeDisableSession": "Disable for this session",
   "chatTransScopeResetSessionFmt": "Reset to {agent} default",
   "@chatTransScopeResetSessionFmt": {
     "placeholders": {
@@ -6879,7 +6286,6 @@
   "extTransReferenceRepo": "GitHub (kilingzhang/phrase)",
   "wtModeLocal": "Current checkout",
   "wtModeNew": "New worktree",
-  "wtModeExisting": "Existing worktree",
   "wtModeExistingFmt": "Worktree ({branch})",
   "@wtModeExistingFmt": {
     "placeholders": {
@@ -6937,7 +6343,6 @@
   "wtSetupTitlePreparing": "Preparing worktree…",
   "wtSetupTitleFailed": "Worktree setup failed",
   "wtSetupTitleCancelled": "Worktree setup cancelled",
-  "wtSetupTitleDone": "Worktree ready",
   "wtSetupStageFetch": "Fetch remote",
   "wtSetupStageCheckout": "Create worktree",
   "wtSetupStageSubmodules": "Submodules",
@@ -6996,7 +6401,6 @@
   "catWorktrees": "Worktrees",
   "searchKeywordsWorktrees": "worktree git branch checkout cache cleanup apfs cow submodules",
   "wtSetScopeLabel": "Scope",
-  "wtSetScopeGlobal": "Global defaults",
   "wtSetSectionCreation": "Creation",
   "wtSetDirLabel": "Worktrees directory",
   "wtSetDirPlaceholder": "~/.kong/worktrees",
@@ -7079,5 +6483,11 @@
   "wtReposMenuTitle": "Repositories",
   "wtReposSearchPlaceholder": "Filter repositories…",
   "wtReposBaseInputPlaceholder": "Base branch (e.g. main)",
-  "wtRepoSwitcherLabel": "Active repo"
+  "wtRepoSwitcherLabel": "Active repo",
+  "rpDeviceSimulatorsTitle": "iOS Simulators",
+  "rpDeviceHostsTitle": "Connected Hosts",
+  "rpDeviceOpenSimulatorApp": "Open Simulator",
+  "rpDeviceBoot": "Boot",
+  "rpDeviceShutdown": "Shut Down",
+  "rpDeviceEmptySimulators": "No available iOS Simulators detected via Xcode."
 }
