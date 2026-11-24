@@ -83,9 +83,10 @@ const cloudRegistryCacheVersion = 4
 const cloudAccountSignedOut = "signed-out"
 
 type cloudRegistryCacheFile struct {
-	Version      int                 `json:"version"`
-	AccountScope string              `json:"account_scope,omitempty"`
-	Hosts        []cloudRegistryHost `json:"hosts"`
+	Version       int                 `json:"version"`
+	AccountScope  string              `json:"account_scope,omitempty"`
+	Hosts         []cloudRegistryHost `json:"hosts"`
+	OptOutHostIDs []string            `json:"opt_out_host_ids,omitempty"`
 }
 
 type appleCloudState struct {
@@ -94,6 +95,7 @@ type appleCloudState struct {
 	backend             cloudMeshBackend
 	started             bool
 	autoEnroll          bool
+	autoEnrollOptOut    map[string]struct{}
 	watchCancel         context.CancelFunc
 	activeOff           func()
 	lastActiveWake      time.Time
@@ -231,7 +233,7 @@ func (a *app) startAppleCloudRuntime() {
 		}
 		a.cloudMesh.lastActiveWake = time.Now()
 		a.cloudMesh.mu.Unlock()
-		a.triggerCloudMeshSync()
+		a.triggerCloudMeshSyncAndPublish()
 		if !platformDesktop {
 			a.onMobileConnectionWake("did_become_active")
 		}
@@ -264,8 +266,11 @@ func (a *app) startAppleCloudRuntime() {
 				if err != nil {
 					return
 				}
-				if sig != "icloud-kvs-change" {
+				if sig != "icloud-kvs-change" && sig != "icloud-ck-change" {
 					a.notifyNetworkPathChanged()
+				}
+				if sig == "icloud-ck-change" {
+					a.syncLocalServerCloudMeshSecretsAsync()
 				}
 				a.triggerCloudMeshSync()
 			}
@@ -362,6 +367,38 @@ func (a *app) reconcilePendingCloudCredentialRetry() {
 
 func (a *app) triggerCloudMeshSync() {
 	a.triggerCloudMeshSyncInternal(true)
+}
+
+func (a *app) syncLocalServerCloudMeshAsync() {
+	if a == nil || a.allowQuit || !platformDesktop || !a.server.connected || a.server.client == nil {
+		return
+	}
+	cli := a.server.client
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_ = cli.SyncICloudMesh(ctx)
+	}()
+}
+
+func (a *app) syncLocalServerCloudMeshSecretsAsync() {
+	if a == nil || a.allowQuit || !platformDesktop || !a.server.connected || a.server.client == nil {
+		return
+	}
+	cli := a.server.client
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = cli.SyncICloudMeshSecrets(ctx)
+	}()
+}
+
+// triggerCloudMeshSyncAndPublish wakes the local kongd registrar to republish
+// this Mac's host card and pending grants right away while also pulling peer
+// updates in the UI.
+func (a *app) triggerCloudMeshSyncAndPublish() {
+	a.syncLocalServerCloudMeshAsync()
+	a.triggerCloudMeshSync()
 }
 
 func (a *app) triggerCloudMeshSyncInternal(resetPendingRetry bool) {
@@ -1081,15 +1118,73 @@ func (a *app) setCloudAccountScope(scope string) {
 	}
 	a.cloudMesh.accountScope = scope
 	a.cloudMesh.registry = nil
+	a.cloudMesh.autoEnrollOptOut = nil
 	a.cloudMesh.cacheLoaded = false
 	a.cloudMesh.credRequestSentAt = nil
 	a.cloudMesh.mu.Unlock()
+}
+
+func (a *app) markCloudAutoEnrollOptOut(hostID string) {
+	hid := strings.TrimSpace(hostID)
+	if a == nil || hid == "" {
+		return
+	}
+	a.cloudMesh.mu.Lock()
+	if a.cloudMesh.autoEnrollOptOut == nil {
+		a.cloudMesh.autoEnrollOptOut = make(map[string]struct{})
+	}
+	if _, exists := a.cloudMesh.autoEnrollOptOut[hid]; exists {
+		a.cloudMesh.mu.Unlock()
+		return
+	}
+	a.cloudMesh.autoEnrollOptOut[hid] = struct{}{}
+	hosts := slices.Clone(a.cloudMesh.registry)
+	scope := a.cloudMesh.accountScope
+	a.cloudMesh.mu.Unlock()
+	if strings.TrimSpace(scope) != "" {
+		a.persistCloudRegistry(hosts)
+	}
+}
+
+func (a *app) clearCloudAutoEnrollOptOut(hostID string) {
+	hid := strings.TrimSpace(hostID)
+	if a == nil || hid == "" {
+		return
+	}
+	a.cloudMesh.mu.Lock()
+	if a.cloudMesh.autoEnrollOptOut == nil {
+		a.cloudMesh.mu.Unlock()
+		return
+	}
+	if _, exists := a.cloudMesh.autoEnrollOptOut[hid]; !exists {
+		a.cloudMesh.mu.Unlock()
+		return
+	}
+	delete(a.cloudMesh.autoEnrollOptOut, hid)
+	hosts := slices.Clone(a.cloudMesh.registry)
+	scope := a.cloudMesh.accountScope
+	a.cloudMesh.mu.Unlock()
+	if strings.TrimSpace(scope) != "" {
+		a.persistCloudRegistry(hosts)
+	}
+}
+
+func (a *app) isCloudAutoEnrollOptOut(hostID string) bool {
+	hid := strings.TrimSpace(hostID)
+	if a == nil || hid == "" {
+		return false
+	}
+	a.cloudMesh.mu.Lock()
+	_, optedOut := a.cloudMesh.autoEnrollOptOut[hid]
+	a.cloudMesh.mu.Unlock()
+	return optedOut
 }
 
 func (a *app) clearCloudAccountAccess(ctx context.Context, store remoteHostStore) {
 	a.setCloudAccountScope("")
 	a.cloudMesh.mu.Lock()
 	a.cloudMesh.registry = nil
+	a.cloudMesh.autoEnrollOptOut = nil
 	a.cloudMesh.cacheLoaded = false
 	a.cloudMesh.mu.Unlock()
 	a.persistCloudRegistry(nil)
@@ -1199,6 +1294,16 @@ func (a *app) loadCloudRegistryCache(scope string) {
 	}
 	if len(a.cloudMesh.registry) == 0 {
 		a.cloudMesh.registry = hosts
+	}
+	if len(cached.OptOutHostIDs) > 0 {
+		if a.cloudMesh.autoEnrollOptOut == nil {
+			a.cloudMesh.autoEnrollOptOut = make(map[string]struct{}, len(cached.OptOutHostIDs))
+		}
+		for _, hid := range cached.OptOutHostIDs {
+			if trimmed := strings.TrimSpace(hid); trimmed != "" {
+				a.cloudMesh.autoEnrollOptOut[trimmed] = struct{}{}
+			}
+		}
 	}
 	a.cloudMesh.cacheLoaded = true
 	a.cloudMesh.mu.Unlock()
@@ -1316,11 +1421,20 @@ func (a *app) persistCloudRegistry(hosts []cloudRegistryHost) {
 	}
 	a.cloudMesh.mu.Lock()
 	scope := a.cloudMesh.accountScope
+	var optOuts []string
+	if len(a.cloudMesh.autoEnrollOptOut) > 0 {
+		optOuts = make([]string, 0, len(a.cloudMesh.autoEnrollOptOut))
+		for hid := range a.cloudMesh.autoEnrollOptOut {
+			optOuts = append(optOuts, hid)
+		}
+		slices.Sort(optOuts)
+	}
 	a.cloudMesh.mu.Unlock()
 	data, err := json.MarshalIndent(cloudRegistryCacheFile{
-		Version:      cloudRegistryCacheVersion,
-		AccountScope: scope,
-		Hosts:        public,
+		Version:       cloudRegistryCacheVersion,
+		AccountScope:  scope,
+		Hosts:         public,
+		OptOutHostIDs: optOuts,
 	}, "", "  ")
 	if err != nil {
 		return
@@ -1367,6 +1481,9 @@ func (a *app) applyCloudRegistryToImportedHosts(
 				continue
 			}
 			if _, exists := presentHostIDs[hid]; exists {
+				continue
+			}
+			if a.isCloudAutoEnrollOptOut(hid) {
 				continue
 			}
 			if len(host.Endpoints) == 0 || strings.TrimSpace(host.TLSFingerprint) == "" {

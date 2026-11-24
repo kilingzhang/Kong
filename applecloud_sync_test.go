@@ -442,8 +442,23 @@ func (s *recordingRemoteHostStore) ListHosts(context.Context) (kongd.HostsListOu
 	return kongd.HostsListOutput{Hosts: s.hosts}, nil
 }
 
-func (s *recordingRemoteHostStore) RemoveHost(context.Context, string, string) (kongd.HostsRemoveOutput, error) {
-	return kongd.HostsRemoveOutput{}, nil
+func (s *recordingRemoteHostStore) RemoveHost(_ context.Context, id, label string) (kongd.HostsRemoveOutput, error) {
+	id = strings.TrimSpace(id)
+	label = strings.TrimSpace(label)
+	next := make([]kongd.HostRecord, 0, len(s.hosts))
+	removed := false
+	for _, h := range s.hosts {
+		if (id != "" && h.ID == id) || (label != "" && strings.EqualFold(h.Label, label)) {
+			removed = true
+			continue
+		}
+		next = append(next, h)
+	}
+	s.hosts = next
+	return kongd.HostsRemoveOutput{
+		Removed: removed,
+		Hosts:   slices.Clone(s.hosts),
+	}, nil
 }
 
 func (s *recordingRemoteHostStore) ApplyRegistryHost(_ context.Context, incoming kongd.HostRecord, _ bool) (kongd.HostsPutOutput, error) {
@@ -2022,4 +2037,98 @@ func TestCloudSyncErrorBackoffProgression(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("consecutiveErrs did not reset to 0 after successful sync")
+}
+
+func TestRemoveICloudHostOptsOutAutoEnrollAndReappearsInDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	fp := "sha256:" + strings.Repeat("b", 64)
+	peer := applecloud.CloudPeerHost{
+		Card: applecloud.CloudHostCard{
+			SchemaVersion:      applecloud.CurrentHostCardSchemaVersion,
+			HostID:             "hostid:peer-mac",
+			Label:              "Studio Mac",
+			Endpoints:          []string{"p2p://" + strings.Repeat("c", 64)},
+			TLSFingerprint:     fp,
+			DevicePublicKey:    "hpke-p256-sha256-aesgcm256-auth-v1:peer-pub",
+			Platform:           "macos",
+			UpdatedAtUnix:      time.Now().Unix(),
+			LeaseExpiresAtUnix: time.Now().Add(time.Hour).Unix(),
+		},
+		Token: strings.Repeat("d", 64),
+	}
+	backend := &fakeCloudMeshBackend{
+		status: applecloud.AccountStatus{
+			State:        "available",
+			ContainerID:  "iCloud.app.kong",
+			AccountScope: "account-optout",
+		},
+		peers: []applecloud.CloudPeerHost{peer},
+	}
+	store := &recordingRemoteHostStore{}
+
+	a := newApp()
+	a.server.cfg = kongd.Config{StateDir: dir}
+	a.server.status.HostID = "hostid:local-mac"
+	a.cloudMesh.backend = backend
+	a.cloudMesh.autoEnroll = true
+
+	// 1. Initial sync auto-enrolls the same-account peer into My Devices.
+	a.syncAppleCloudOnceWithStore(context.Background(), store)
+	listed, _ := store.ListHosts(context.Background())
+	if len(listed.Hosts) != 1 || listed.Hosts[0].HostID != peer.Card.HostID {
+		t.Fatalf("expected auto-enroll of peer, got %+v", listed.Hosts)
+	}
+	a.applyHostsListOutput(listed)
+	if len(a.remoteHostsUI.discovered) != 0 {
+		t.Fatalf("expected imported peer to be hidden from discovered list, got %+v", a.remoteHostsUI.discovered)
+	}
+
+	// 2. Removing the peer marks it opted-out and immediately surfaces it in Nearby & Same-Account Devices.
+	rmOut, err := store.RemoveHost(context.Background(), listed.Hosts[0].ID, listed.Hosts[0].Label)
+	if err != nil || !rmOut.Removed {
+		t.Fatalf("RemoveHost: out=%+v err=%v", rmOut, err)
+	}
+	a.markCloudAutoEnrollOptOut(peer.Card.HostID)
+	a.applyHostsListOutput(kongd.HostsListOutput{Hosts: rmOut.Hosts, Hash: rmOut.Hash})
+
+	if len(a.remoteHostsUI.discovered) != 1 || a.remoteHostsUI.discovered[0].HostID != peer.Card.HostID {
+		t.Fatalf("expected removed iCloud peer to immediately reappear in discovered list, got %+v", a.remoteHostsUI.discovered)
+	}
+
+	// 3. Subsequent sync and discovery scan must NOT silently re-enroll the opted-out peer.
+	a.syncAppleCloudOnceWithStore(context.Background(), store)
+	if _, _, err := a.refreshCloudRegistryForDiscovery(context.Background(), store); err != nil {
+		t.Fatalf("refreshCloudRegistryForDiscovery: %v", err)
+	}
+	listed, _ = store.ListHosts(context.Background())
+	if len(listed.Hosts) != 0 {
+		t.Fatalf("opted-out peer was silently re-enrolled: %+v", listed.Hosts)
+	}
+	if !a.isCloudAutoEnrollOptOut(peer.Card.HostID) {
+		t.Fatal("expected opt-out to remain active")
+	}
+
+	// 4. Opt-out survives reload from icloud-registry.json on restart.
+	b := newApp()
+	b.server.cfg = kongd.Config{StateDir: dir}
+	b.server.status.HostID = "hostid:local-mac"
+	b.cloudMesh.backend = backend
+	b.cloudMesh.autoEnroll = true
+	b.syncAppleCloudOnceWithStore(context.Background(), store)
+	listed, _ = store.ListHosts(context.Background())
+	if len(listed.Hosts) != 0 {
+		t.Fatalf("persisted opt-out was not respected after reload: %+v", listed.Hosts)
+	}
+
+	// 5. Explicitly clearing opt-out (re-importing) allows it back into My Devices and hides it from discovered.
+	b.clearCloudAutoEnrollOptOut(peer.Card.HostID)
+	b.syncAppleCloudOnceWithStore(context.Background(), store)
+	listed, _ = store.ListHosts(context.Background())
+	if len(listed.Hosts) != 1 || listed.Hosts[0].HostID != peer.Card.HostID {
+		t.Fatalf("expected peer to enroll after opt-out cleared, got %+v", listed.Hosts)
+	}
+	b.applyHostsListOutput(listed)
+	if len(b.remoteHostsUI.discovered) != 0 {
+		t.Fatalf("expected re-imported peer to leave discovered list, got %+v", b.remoteHostsUI.discovered)
+	}
 }

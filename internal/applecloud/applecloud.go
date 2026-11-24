@@ -79,7 +79,7 @@ type CloudPeerGrantInput struct {
 
 const (
 	HostLeaseDuration     = 60 * time.Minute
-	HostHeartbeatInterval = 15 * time.Minute
+	HostHeartbeatInterval = 5 * time.Minute
 )
 
 // Service manages unified iCloud Private CloudKit host sync, device-to-device

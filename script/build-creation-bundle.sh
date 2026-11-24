@@ -592,6 +592,11 @@ ent["com.apple.developer.ubiquity-kvstore-identifier"] = app_id
 ent["keychain-access-groups"] = [app_id]
 if isinstance(prof_ent.get("com.apple.developer.icloud-container-identifiers"), list):
     ent["com.apple.developer.icloud-container-identifiers"] = prof_ent["com.apple.developer.icloud-container-identifiers"]
+aps_env = prof_ent.get("com.apple.developer.aps-environment")
+if isinstance(aps_env, str) and aps_env.strip():
+    ent["com.apple.developer.aps-environment"] = aps_env.strip()
+elif isinstance(aps_env, list) and aps_env:
+    ent["com.apple.developer.aps-environment"] = "production" if "production" in aps_env else str(aps_env[0]).strip()
 
 with open(out_path, "wb") as f:
     plistlib.dump(ent, f, fmt=plistlib.FMT_XML, sort_keys=False)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"iter"
 	"net/http"
 	"os"
@@ -95,8 +96,11 @@ type meshRegistrar struct {
 	now              func() time.Time
 	heartbeat        time.Duration
 	lease            time.Duration
+	opTimeout        time.Duration
+	retryBackoff     func(int) time.Duration
 	wake             chan struct{}
 	secretsWake      chan struct{}
+	syncReq          chan chan error
 	cancel           context.CancelFunc
 	done             chan struct{}
 
@@ -104,6 +108,29 @@ type meshRegistrar struct {
 	accountScope     string
 	signedOutRevoked bool
 	lastErr          string
+	retryAttempt     int
+	retryTimer       *time.Timer
+	retryC           <-chan time.Time
+}
+
+const defaultMeshOpTimeout = 25 * time.Second
+
+func defaultMeshRetryBackoff(attempt int) time.Duration {
+	schedule := [...]time.Duration{
+		10 * time.Second,
+		30 * time.Second,
+		60 * time.Second,
+		2 * time.Minute,
+		5 * time.Minute,
+	}
+	if attempt <= 1 {
+		return schedule[0]
+	}
+	idx := attempt - 1
+	if idx >= len(schedule) {
+		return schedule[len(schedule)-1]
+	}
+	return schedule[idx]
 }
 
 func newMeshRegistrar(
@@ -124,8 +151,11 @@ func newMeshRegistrar(
 		now:          time.Now,
 		heartbeat:    applecloud.HostHeartbeatInterval,
 		lease:        applecloud.HostLeaseDuration,
+		opTimeout:    defaultMeshOpTimeout,
+		retryBackoff: defaultMeshRetryBackoff,
 		wake:         make(chan struct{}, 1),
 		secretsWake:  make(chan struct{}, 1),
+		syncReq:      make(chan chan error, 4),
 		done:         make(chan struct{}),
 	}
 }
@@ -154,10 +184,10 @@ func (r *meshRegistrar) watchNetwork(ctx context.Context, watcher meshNetworkWat
 		if ctx.Err() != nil || err != nil {
 			return
 		}
-		if sig == "icloud-kvs-change" {
+		if sig == "icloud-kvs-change" || sig == "icloud-ck-change" {
 			// A peer (e.g. Kong Mobile) may have just posted a credential
 			// request. Re-evaluate encrypted grants promptly without
-			// republishing our own host card (which would bounce KVS writes).
+			// republishing our own host card (which would bounce KVS/CloudKit writes).
 			if kvsDebounce != nil {
 				kvsDebounce.Stop()
 			}
@@ -215,23 +245,126 @@ func (r *meshRegistrar) wakeSecretsNow() {
 	}
 }
 
+func (r *meshRegistrar) syncNow(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	reply := make(chan error, 1)
+	select {
+	case <-r.done:
+		return errors.New("iCloud mesh registrar stopped")
+	case <-ctx.Done():
+		return ctx.Err()
+	case r.syncReq <- reply:
+	}
+	select {
+	case err := <-reply:
+		return err
+	case <-r.done:
+		return errors.New("iCloud mesh registrar stopped")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *meshRegistrar) opContext(parent context.Context) (context.Context, context.CancelFunc) {
+	timeout := r.opTimeout
+	if timeout <= 0 {
+		timeout = defaultMeshOpTimeout
+	}
+	return context.WithTimeout(parent, timeout)
+}
+
+func (r *meshRegistrar) clearRetryLocked() {
+	r.retryAttempt = 0
+	if r.retryTimer != nil {
+		r.retryTimer.Stop()
+		r.retryTimer = nil
+	}
+	r.retryC = nil
+}
+
+func (r *meshRegistrar) scheduleRetryLocked() {
+	r.retryAttempt++
+	backoffFn := r.retryBackoff
+	if backoffFn == nil {
+		backoffFn = defaultMeshRetryBackoff
+	}
+	delay := backoffFn(r.retryAttempt)
+	if delay <= 0 {
+		delay = time.Millisecond
+	}
+	if r.heartbeat > 0 && delay > r.heartbeat {
+		delay = r.heartbeat
+	}
+	if r.retryTimer != nil {
+		r.retryTimer.Stop()
+	}
+	r.retryTimer = time.NewTimer(delay)
+	r.retryC = r.retryTimer.C
+}
+
 func (r *meshRegistrar) run(ctx context.Context) {
-	defer close(r.done)
+	defer func() {
+		r.clearRetryLocked()
+		close(r.done)
+	}()
 	ticker := time.NewTicker(r.heartbeat)
 	defer ticker.Stop()
 
-	r.publish(ctx)
+	runPublish := func() error {
+		opCtx, cancel := r.opContext(ctx)
+		err, retryable := r.publish(opCtx)
+		cancel()
+		if retryable && ctx.Err() == nil {
+			r.scheduleRetryLocked()
+		} else {
+			r.clearRetryLocked()
+		}
+		return err
+	}
+	runSecrets := func() {
+		opCtx, cancel := r.opContext(ctx)
+		retryable := r.syncPeerSecrets(opCtx)
+		cancel()
+		if retryable && ctx.Err() == nil {
+			r.scheduleRetryLocked()
+		} else if !retryable {
+			r.clearRetryLocked()
+		}
+	}
+
+	_ = runPublish()
 	for {
 		select {
 		case <-ctx.Done():
 			r.removeSelf()
 			return
 		case <-ticker.C:
-			r.publish(ctx)
+			_ = runPublish()
+		case <-r.retryC:
+			r.retryTimer = nil
+			r.retryC = nil
+			_ = runPublish()
 		case <-r.wake:
-			r.publish(ctx)
+			_ = runPublish()
 		case <-r.secretsWake:
-			r.syncPeerSecrets(ctx)
+			runSecrets()
+		case reply := <-r.syncReq:
+			waiters := []chan error{reply}
+			for {
+				select {
+				case extra := <-r.syncReq:
+					waiters = append(waiters, extra)
+				default:
+					goto publishNow
+				}
+			}
+		publishNow:
+			err := runPublish()
+			for _, ch := range waiters {
+				ch <- err
+			}
 		}
 	}
 }
@@ -254,84 +387,87 @@ func (r *meshRegistrar) clearError() {
 	r.lastErr = ""
 }
 
-func (r *meshRegistrar) syncPeerSecrets(ctx context.Context) {
+func (r *meshRegistrar) syncPeerSecrets(ctx context.Context) (retryable bool) {
 	if !r.published {
-		r.publish(ctx)
-		return
+		_, retryable = r.publish(ctx)
+		return retryable
 	}
 	status, err := r.backend.Status(ctx)
 	if err != nil {
 		r.reportError("status", err)
-		return
+		return true
 	}
 	if status.State != "available" {
 		if status.State == "signed_out" {
 			r.revokeForSignedOut(ctx)
+			return false
 		}
-		return
+		return status.State == "temporarily_unavailable"
 	}
 	accountScope := strings.TrimSpace(status.AccountScope)
 	if accountScope == "" {
-		return
+		return true
 	}
 	if r.accountScope != "" && r.accountScope != accountScope {
-		r.publish(ctx)
-		return
+		_, retryable = r.publish(ctx)
+		return retryable
 	}
 	card := r.buildCard()
 	if peerBackend, ok := r.backend.(meshPeerCredentialBackend); ok && r.ensurePeerGrants != nil {
 		reqs, err := peerBackend.PendingPeerCredentialRequests(ctx, r.hostID, card.TLSFingerprint)
 		if err != nil {
 			r.reportError("pendingPeerCredentialRequests", err)
-			return
+			return true
 		}
 		grants, err := r.ensurePeerGrants(ctx, accountScope, reqs)
 		if err != nil {
 			r.reportError("ensurePeerGrants", err)
-			return
+			return true
 		}
 		if err := peerBackend.SyncPeerCredentialGrants(ctx, r.hostID, card.TLSFingerprint, grants); err != nil {
 			r.reportError("syncPeerCredentialGrants", err)
-			return
+			return true
 		}
 		r.clearError()
-		return
+		return false
 	}
 	token, relayURL, err := r.ensureSecret(ctx, accountScope)
 	if err != nil {
 		r.reportError("ensureSecret", err)
-		return
+		return true
 	}
 	if err := r.backend.PutSelfHostSecrets(ctx, r.hostID, card.TLSFingerprint, token, relayURL); err != nil {
 		r.reportError("putSelfHostSecrets", err)
-		return
+		return true
 	}
 	r.clearError()
+	return false
 }
 
-func (r *meshRegistrar) publish(ctx context.Context) {
+func (r *meshRegistrar) publish(ctx context.Context) (retErr error, retryable bool) {
 	status, err := r.backend.Status(ctx)
 	if err != nil {
 		// A transient CloudKit or keychain failure says nothing about the
 		// account lifecycle. Keep the last confirmed account and credential.
 		r.reportError("status", err)
-		return
+		return err, true
 	}
 	if status.State != "available" {
 		if status.State == "signed_out" {
 			r.revokeForSignedOut(ctx)
+			return nil, false
 		}
-		return
+		return nil, status.State == "temporarily_unavailable"
 	}
 	accountScope := strings.TrimSpace(status.AccountScope)
 	if accountScope == "" {
-		return
+		return errors.New("iCloud account scope is unavailable"), true
 	}
 	r.signedOutRevoked = false
 	if r.accountScope != "" && r.accountScope != accountScope {
 		if err := r.revokeSecretForAccount(ctx, accountScope); err != nil {
 			r.reportError("revokeSecret", err)
-			return
+			return err, true
 		}
 		r.accountScope = ""
 	}
@@ -342,7 +478,7 @@ func (r *meshRegistrar) publish(ctx context.Context) {
 		legacyToken, relayURL, err = r.ensureSecret(ctx, accountScope)
 		if err != nil {
 			r.reportError("ensureSecret", err)
-			return
+			return err, true
 		}
 	}
 	r.accountScope = accountScope
@@ -352,8 +488,9 @@ func (r *meshRegistrar) publish(ctx context.Context) {
 	if err != nil || strings.TrimSpace(devicePublicKey) == "" {
 		if err != nil {
 			r.reportError("devicePublicKey", err)
+			return err, true
 		}
-		return
+		return errors.New("iCloud device public key is unavailable"), true
 	}
 	card := r.buildCard()
 	card.SchemaVersion = applecloud.CurrentHostCardSchemaVersion
@@ -373,36 +510,37 @@ func (r *meshRegistrar) publish(ctx context.Context) {
 	}
 	if err := r.backend.PushSelfHost(ctx, card); err != nil {
 		r.reportError("pushSelfHost", err)
-		return
+		return err, true
 	}
 	if usePerPeer {
 		reqs, err := peerBackend.PendingPeerCredentialRequests(ctx, r.hostID, card.TLSFingerprint)
 		if err != nil {
 			r.reportError("pendingPeerCredentialRequests", err)
-			return
+			return err, true
 		}
 		grants, err := r.ensurePeerGrants(ctx, accountScope, reqs)
 		if err != nil {
 			r.reportError("ensurePeerGrants", err)
-			return
+			return err, true
 		}
 		if err := peerBackend.SyncPeerCredentialGrants(ctx, r.hostID, card.TLSFingerprint, grants); err != nil {
 			r.reportError("syncPeerCredentialGrants", err)
-			return
+			return err, true
 		}
 		r.clearError()
 		r.published = true
-		return
+		return nil, false
 	}
 	// The native implementation compares existing encrypted grants and only
 	// writes KVS entries that are missing or changed. Re-evaluating this on
 	// each heartbeat lets peers that appeared later receive their grant.
 	if err := r.backend.PutSelfHostSecrets(ctx, r.hostID, card.TLSFingerprint, legacyToken, relayURL); err != nil {
 		r.reportError("putSelfHostSecrets", err)
-		return
+		return err, true
 	}
 	r.clearError()
 	r.published = true
+	return nil, false
 }
 
 func (r *meshRegistrar) revokeForSignedOut(ctx context.Context) {
@@ -980,6 +1118,36 @@ func (s *Server) handleICloudExchange(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{
 		"grant_json": grantJSON,
 	})
+}
+
+func (s *Server) handleICloudSync(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		SecretsOnly bool `json:"secrets_only"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req)
+	}
+	s.mu.Lock()
+	reg := s.meshRegistrar
+	s.mu.Unlock()
+	if reg == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "published": false})
+		return
+	}
+	if req.SecretsOnly {
+		reg.wakeSecretsNow()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "published": false, "secrets_woken": true})
+		return
+	}
+	if err := reg.syncNow(r.Context()); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "published": true})
 }
 
 func (s *Server) allowICloudExchangeRate(remoteAddr string) bool {

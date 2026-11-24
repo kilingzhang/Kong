@@ -778,6 +778,8 @@ func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p Prin
 		verb = "PUT"
 	case "management.command.ack":
 		handler = s.handleCommandResult
+	case "management.icloud.sync":
+		handler = s.handleICloudSync
 	default:
 		return nil, NewAPIError(ErrCodeMethodNotFound, 404, "Unknown management method.")
 	}

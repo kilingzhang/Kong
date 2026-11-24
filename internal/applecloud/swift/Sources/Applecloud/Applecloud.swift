@@ -2,8 +2,11 @@ import CloudKit
 import CryptoKit
 import Foundation
 import Network
+import ObjectiveC
 import Security
-#if canImport(UIKit)
+#if os(macOS)
+import AppKit
+#elseif os(iOS)
 import UIKit
 #endif
 
@@ -11,7 +14,9 @@ func makeService() -> any Service { AppleCloudService() }
 
 private let kongContainerID = "iCloud.app.kong"
 private let ckMeshZoneName = "KongMesh"
+private let ckMeshZoneSubscriptionID = "kong-mesh-zone-changes-v1"
 private let ckMeshRecordType = "KongMeshItem"
+private let cloudKitPushNotificationName = Notification.Name("app.kong.mesh.cloudkit-push")
 private let ckFieldKind = "kind"
 private let ckFieldPayload = "payload"
 private let ckKindHost = "host"
@@ -365,6 +370,7 @@ private actor CloudKitMeshStore {
         ownerName: CKCurrentUserDefaultName
     )
     private var zoneEnsured = false
+    private var subscriptionEnsured = false
     private let syncEngine: CloudKitZoneSyncEngine
 
     init() {
@@ -419,6 +425,37 @@ private actor CloudKitMeshStore {
         zoneEnsured = true
     }
 
+    func ensureSubscription() async {
+        if subscriptionEnsured { return }
+        do {
+            try await ensureZone()
+            let subscription = CKRecordZoneSubscription(
+                zoneID: zoneID,
+                subscriptionID: ckMeshZoneSubscriptionID
+            )
+            let info = CKSubscription.NotificationInfo()
+            info.shouldSendContentAvailable = true
+            subscription.notificationInfo = info
+            let (saveResults, _) = try await privateDB().modifySubscriptions(
+                saving: [subscription],
+                deleting: []
+            )
+            if case .failure(let err) = saveResults[ckMeshZoneSubscriptionID] {
+                if let ckErr = err as? CKError, ckErr.code == .zoneNotFound || ckErr.code == .userDeletedZone {
+                    zoneEnsured = false
+                    subscriptionEnsured = false
+                }
+                return
+            }
+            subscriptionEnsured = true
+        } catch let ckErr as CKError where ckErr.code == .zoneNotFound || ckErr.code == .userDeletedZone {
+            zoneEnsured = false
+            subscriptionEnsured = false
+        } catch {
+            // Best effort: transient offline/auth failures will retry on next watch/sync.
+        }
+    }
+
     func put(key: String, kind: String, data: Data) async throws {
         try await ensureZone()
         let recordID = CKRecord.ID(recordName: key, zoneID: zoneID)
@@ -437,6 +474,7 @@ private actor CloudKitMeshStore {
             }
         } catch let ckErr as CKError where ckErr.code == .zoneNotFound || ckErr.code == .userDeletedZone {
             zoneEnsured = false
+            subscriptionEnsured = false
             try await ensureZone()
             let (saveResults, _) = try await privateDB().modifyRecords(
                 saving: [record],
@@ -486,8 +524,8 @@ private actor CloudKitMeshStore {
         await syncEngine.cachedRecord(forKey: key)
     }
 
-    func fetchAll(accountScope: String) async throws -> [String: Data] {
-        let out = try await syncEngine.fetchAll(accountScope: accountScope)
+    func fetchAll(accountScope: String, forceRefresh: Bool = false) async throws -> [String: Data] {
+        let out = try await syncEngine.fetchAll(accountScope: accountScope, forceRefresh: forceRefresh)
         zoneEnsured = true
         return out
     }
@@ -697,7 +735,7 @@ final class AppleCloudService: Service {
         return encodeDevicePublicKey(privateKey.publicKey)
     }
 
-    private func loadMeshDictionary(accountScope: String? = nil) async -> [String: Any] {
+    private func loadMeshDictionary(accountScope: String? = nil, forceRefresh: Bool = false) async -> [String: Any] {
         var kvsDict: [String: Any] = [:]
         if hasKVSEntitlement() {
             let store = NSUbiquitousKeyValueStore.default
@@ -713,7 +751,7 @@ final class AppleCloudService: Service {
         } else {
             scope = await resolveAccountScope()
         }
-        if let ckDict = try? await CloudKitMeshStore.shared.fetchAll(accountScope: scope) {
+        if let ckDict = try? await CloudKitMeshStore.shared.fetchAll(accountScope: scope, forceRefresh: forceRefresh) {
             return mergeMeshDictionaries(kvs: kvsDict, cloudKit: ckDict)
         }
         return kvsDict
@@ -942,7 +980,7 @@ final class AppleCloudService: Service {
         let fingerprint = tlsFingerprint.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !hid.isEmpty, !fingerprint.isEmpty else { return [] }
 
-        let dict = await loadMeshDictionary()
+        let dict = await loadMeshDictionary(forceRefresh: true)
         guard let ownCard = storedHostCard(hostID: hid, dictionary: dict),
               ownCard.tlsFingerprint == fingerprint else {
             return []
@@ -1435,7 +1473,7 @@ final class AppleCloudService: Service {
         let recipientPublicKey = recipientPrivateKey.map {
             encodeDevicePublicKey($0.publicKey)
         }
-        let dict = await loadMeshDictionary()
+        let dict = await loadMeshDictionary(accountScope: scope, forceRefresh: true)
         let decoder = JSONDecoder()
         let now = Int64(Date().timeIntervalSince1970)
         var latestIssuedAt: [String: Int64] = [:]
@@ -1558,7 +1596,7 @@ final class AppleCloudService: Service {
                 lastSignature = sig
             }
 
-            var kvsObserver: NSObjectProtocol?
+            let kvsObserver: NSObjectProtocol?
             if hasKVSEntitlement() {
                 let store = NSUbiquitousKeyValueStore.default
                 _ = store.synchronize()
@@ -1569,11 +1607,40 @@ final class AppleCloudService: Service {
                 ) { _ in
                     continuation.yield("icloud-kvs-change")
                 }
+            } else {
+                kvsObserver = nil
+            }
+
+            let ckObserver: NSObjectProtocol?
+            let ckPushTask: Task<Void, Never>?
+            if hasCloudKitContainerEntitlement() {
+                ckObserver = NotificationCenter.default.addObserver(
+                    forName: cloudKitPushNotificationName,
+                    object: nil,
+                    queue: nil
+                ) { _ in
+                    continuation.yield("icloud-ck-change")
+                }
+                if hasAPNsEntitlement() {
+                    ckPushTask = Task {
+                        await CloudKitPushBridge.shared.installAndRegister()
+                        await CloudKitMeshStore.shared.ensureSubscription()
+                    }
+                } else {
+                    ckPushTask = nil
+                }
+            } else {
+                ckObserver = nil
+                ckPushTask = nil
             }
 
             continuation.onTermination = { _ in
                 monitor.cancel()
+                ckPushTask?.cancel()
                 if let obs = kvsObserver {
+                    NotificationCenter.default.removeObserver(obs)
+                }
+                if let obs = ckObserver {
                     NotificationCenter.default.removeObserver(obs)
                 }
             }
@@ -1940,6 +2007,141 @@ private func hasKVSEntitlement() -> Bool {
         }
     }
     return FileManager.default.ubiquityIdentityToken != nil
+#else
+    return false
+#endif
+}
+
+func entitlementsHaveAPNs(_ sig: CodeSignatureEntitlements?) -> Bool {
+    guard let sig else { return false }
+    if let plist = sig.xmlPlist {
+        for key in ["aps-environment", "com.apple.developer.aps-environment"] {
+            if let env = plist[key] as? String, !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return true
+            }
+        }
+        return false
+    }
+    if let der = sig.derBlob {
+        return der.range(of: Data("aps-environment".utf8)) != nil
+    }
+    return false
+}
+
+func isKongMeshCloudKitPush(_ userInfo: [AnyHashable: Any]) -> Bool {
+    guard let notification = CKNotification(fromRemoteNotificationDictionary: userInfo) else {
+        return false
+    }
+    if let zoneNotif = notification as? CKRecordZoneNotification {
+        if zoneNotif.subscriptionID == ckMeshZoneSubscriptionID {
+            return true
+        }
+        if zoneNotif.recordZoneID?.zoneName == ckMeshZoneName {
+            return true
+        }
+        return false
+    }
+    if let dbNotif = notification as? CKDatabaseNotification {
+        return dbNotif.subscriptionID == ckMeshZoneSubscriptionID
+    }
+    return false
+}
+
+@MainActor
+private final class CloudKitPushBridge {
+    static let shared = CloudKitPushBridge()
+    private var installed = false
+
+    func installAndRegister() {
+        #if os(macOS)
+        // Only register inside GUI app processes that have initialized NSApp.
+        // Headless daemons (Kong Server) leave NSApp nil and must not spin up AppKit.
+        guard let app = NSApp, let delegate = app.delegate else {
+            return
+        }
+        if !installed {
+            installed = true
+            installMacOSDelegateHook(on: delegate)
+        }
+        app.registerForRemoteNotifications()
+        #elseif os(iOS)
+        let app = UIApplication.shared
+        if !installed, let delegate = app.delegate {
+            installed = true
+            installIOSDelegateHook(on: delegate)
+        }
+        app.registerForRemoteNotifications()
+        #endif
+    }
+
+    #if os(macOS)
+    private func installMacOSDelegateHook(on delegate: AnyObject) {
+        guard let cls: AnyClass = object_getClass(delegate) else { return }
+        let sel = #selector(NSApplicationDelegate.application(_:didReceiveRemoteNotification:))
+        let existingMethod = class_getInstanceMethod(cls, sel)
+        let origIMP = existingMethod.map { method_getImplementation($0) }
+        typealias OrigFn = @convention(c) (AnyObject, Selector, NSApplication, NSDictionary) -> Void
+        let origFn: OrigFn? = origIMP.map { unsafeBitCast($0, to: OrigFn.self) }
+
+        let block: @convention(block) (AnyObject, NSApplication, NSDictionary) -> Void = { obj, app, rawInfo in
+            if let info = rawInfo as? [AnyHashable: Any], isKongMeshCloudKitPush(info) {
+                NotificationCenter.default.post(name: cloudKitPushNotificationName, object: nil)
+            }
+            origFn?(obj, sel, app, rawInfo)
+        }
+        let newIMP = imp_implementationWithBlock(block)
+        if let existingMethod {
+            method_setImplementation(existingMethod, newIMP)
+        } else {
+            class_addMethod(cls, sel, newIMP, "v@:@@")
+        }
+    }
+    #endif
+
+    #if os(iOS)
+    private func installIOSDelegateHook(on delegate: AnyObject) {
+        guard let cls: AnyClass = object_getClass(delegate) else { return }
+        let sel = #selector(UIApplicationDelegate.application(_:didReceiveRemoteNotification:fetchCompletionHandler:))
+        let existingMethod = class_getInstanceMethod(cls, sel)
+        let origIMP = existingMethod.map { method_getImplementation($0) }
+        typealias CompletionBlock = @convention(block) (UIBackgroundFetchResult) -> Void
+        typealias OrigFn = @convention(c) (AnyObject, Selector, UIApplication, NSDictionary, CompletionBlock) -> Void
+        let origFn: OrigFn? = origIMP.map { unsafeBitCast($0, to: OrigFn.self) }
+
+        let block: @convention(block) (AnyObject, UIApplication, NSDictionary, CompletionBlock) -> Void = { obj, app, rawInfo, completion in
+            let isMesh = (rawInfo as? [AnyHashable: Any]).map(isKongMeshCloudKitPush) ?? false
+            if isMesh {
+                NotificationCenter.default.post(name: cloudKitPushNotificationName, object: nil)
+            }
+            if let origFn {
+                origFn(obj, sel, app, rawInfo, completion)
+            } else {
+                completion(isMesh ? .newData : .noData)
+            }
+        }
+        let newIMP = imp_implementationWithBlock(block)
+        if let existingMethod {
+            method_setImplementation(existingMethod, newIMP)
+        } else {
+            class_addMethod(cls, sel, newIMP, "v@:@@@")
+        }
+    }
+    #endif
+}
+
+private func hasAPNsEntitlement() -> Bool {
+#if os(macOS)
+    guard let task = SecTaskCreateFromSelf(nil),
+          let value = SecTaskCopyValueForEntitlement(
+              task,
+              "com.apple.developer.aps-environment" as CFString,
+              nil
+          ) as? String else {
+        return false
+    }
+    return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+#elseif os(iOS)
+    return entitlementsHaveAPNs(cachedIOSEntitlements)
 #else
     return false
 #endif

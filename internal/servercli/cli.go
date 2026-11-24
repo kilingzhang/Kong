@@ -19,12 +19,12 @@ import (
 
 	"kong/internal/agentinspect"
 	"kong/internal/creation"
-	"kong/internal/remotehost"
-	"kong/internal/remotehostsvc"
-	"kong/internal/resourcediag"
 	"kong/internal/kongd"
 	"kong/internal/kongd/sshaskpass"
 	"kong/internal/kongd/sshtunnel"
+	"kong/internal/remotehost"
+	"kong/internal/remotehostsvc"
+	"kong/internal/resourcediag"
 	"kong/internal/serverui"
 )
 
@@ -353,7 +353,7 @@ func runServerCommand(args []string) int {
 		ExitEmpty:               *exitEmpty,
 		TailscaledSocket:        *tailscaledSock,
 		LoginServerSecret:       resolvedSecret,
-		RemoteHostFactory:          remotehostsvc.New,
+		RemoteHostFactory:       remotehostsvc.New,
 	}
 	if *listen != "" {
 		sockPath, err := kongd.ParseUnixEndpoint(*listen)

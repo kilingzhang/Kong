@@ -566,6 +566,24 @@ func TestMeshRegistrarReactsToICloudKVSChangeWithoutRepublishingCard(t *testing.
 	if len(cards) != 1 {
 		t.Fatalf("icloud-kvs-change must not republish host card (got %d cards, want 1)", len(cards))
 	}
+
+	// Simulate CloudKit silent push arriving on the peer.
+	beforeCK := backend.secretCalls.Load()
+	backend.watchCh <- "icloud-ck-change"
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if backend.secretCalls.Load() > beforeCK {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if backend.secretCalls.Load() <= beforeCK {
+		t.Fatalf("expected icloud-ck-change to trigger PutSelfHostSecrets promptly, got %d calls (before %d)", backend.secretCalls.Load(), beforeCK)
+	}
+	cards, _, _ = backend.snapshot()
+	if len(cards) != 1 {
+		t.Fatalf("icloud-ck-change must not republish host card (got %d cards, want 1)", len(cards))
+	}
 }
 
 type perPeerRecordingMeshBackend struct {
@@ -723,5 +741,86 @@ func TestPairingUpdateLabelIfGenericOnConnect(t *testing.T) {
 	// Non-generic manual label is preserved.
 	if _, changed, err := p.updateLabelIfGeneric(manualSummary.ID, "Other Mac"); err != nil || changed {
 		t.Fatalf("manual paired label was overwritten: changed=%v err=%v", changed, err)
+	}
+}
+
+type blockingMeshBackend struct {
+	recordingMeshBackend
+	hangFirst atomic.Bool
+	attempts  atomic.Int32
+}
+
+func (b *blockingMeshBackend) PushSelfHost(ctx context.Context, card applecloud.CloudHostCard) error {
+	attempt := b.attempts.Add(1)
+	if attempt == 1 && b.hangFirst.Load() {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return b.recordingMeshBackend.PushSelfHost(ctx, card)
+}
+
+func TestMeshRegistrarOpTimeoutRetryAndSyncNowRPC(t *testing.T) {
+	backend := &blockingMeshBackend{
+		recordingMeshBackend: recordingMeshBackend{
+			status: applecloud.AccountStatus{
+				State:        "available",
+				ContainerID:  "iCloud.app.kong",
+				AccountScope: "account-a",
+			},
+			publicKey: "hpke-p256-sha256-aesgcm128:test-public-key",
+		},
+	}
+	backend.hangFirst.Store(true)
+
+	registrar := newMeshRegistrar(
+		backend,
+		"hostid:self",
+		"instance-self",
+		filepath.Join(t.TempDir(), "token.json"),
+		func() applecloud.CloudHostCard {
+			return applecloud.CloudHostCard{
+				Label:          "This Mac",
+				Endpoints:      []string{"https://192.168.1.20:8421"},
+				TLSFingerprint: "sha256:" + strings.Repeat("a", 64),
+				Platform:       "macos",
+			}
+		},
+		func(context.Context, string) (string, string, error) {
+			return "host-token", "", nil
+		},
+	)
+	registrar.heartbeat = time.Hour // Long heartbeat proves recovery comes from retry, not ticker.
+	registrar.opTimeout = 40 * time.Millisecond
+	registrar.retryBackoff = func(int) time.Duration { return 20 * time.Millisecond }
+
+	registrar.start(context.Background())
+	defer registrar.stop()
+
+	// 1. First publish hangs and must time out cleanly, then retry automatically and succeed.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		cards, _, _ := backend.snapshot()
+		if len(cards) >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("registrar failed to recover after timed-out publish; attempts=%d", backend.attempts.Load())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := backend.attempts.Load(); got < 2 {
+		t.Fatalf("expected retry after hung first attempt, attempts=%d", got)
+	}
+
+	// 2. syncNow triggers an immediate publish without waiting for the 1h heartbeat.
+	beforeCards, _, _ := backend.snapshot()
+	syncCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := registrar.syncNow(syncCtx); err != nil {
+		t.Fatalf("syncNow failed: %v", err)
+	}
+	afterCards, _, _ := backend.snapshot()
+	if len(afterCards) <= len(beforeCards) {
+		t.Fatalf("syncNow did not publish a new card: before=%d after=%d", len(beforeCards), len(afterCards))
 	}
 }

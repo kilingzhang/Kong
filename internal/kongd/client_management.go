@@ -201,3 +201,16 @@ func (c *Client) DiscoverHosts(ctx context.Context) (HostsDiscoverOutput, error)
 	}
 	return out, err
 }
+
+// SyncICloudMesh asks kongd to immediately republish this host's iCloud mesh
+// card and re-evaluate pending peer credential grants.
+func (c *Client) SyncICloudMesh(ctx context.Context) error {
+	return c.management(ctx, "icloud.sync", nil, nil)
+}
+
+// SyncICloudMeshSecrets wakes kongd to re-evaluate pending peer credential
+// requests and seal any missing HPKE grants without republishing this host's
+// own CloudKit card (preventing silent-push bounce loops).
+func (c *Client) SyncICloudMeshSecrets(ctx context.Context) error {
+	return c.management(ctx, "icloud.sync", map[string]bool{"secrets_only": true}, nil)
+}

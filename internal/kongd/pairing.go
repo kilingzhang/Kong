@@ -677,6 +677,7 @@ func (s *Server) registerManagementRoutes(m *http.ServeMux) {
 	m.HandleFunc("/api/network/rename", s.localManagement(s.handleNetworkRename))
 	m.HandleFunc("/api/pairing", s.localManagement(s.handlePairing))
 	m.HandleFunc("/api/pairing/clients", s.localManagement(s.handlePairedClients))
+	m.HandleFunc("/api/icloud/sync", s.localManagement(s.handleICloudSync))
 }
 
 func (s *Server) currentHostCardLocked() HostCard {

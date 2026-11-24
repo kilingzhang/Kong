@@ -810,6 +810,81 @@ final class ApplecloudTests: XCTestCase {
         XCTAssertEqual(pruned, ["k.cr.expired", "kong.mesh.host.hostid:stale"])
     }
 
+    func testEntitlementsHaveAPNsDetectsIOSAndMacOSKeys() {
+        XCTAssertTrue(entitlementsHaveAPNs(CodeSignatureEntitlements(xmlPlist: ["aps-environment": "production"], derBlob: nil)))
+        XCTAssertTrue(entitlementsHaveAPNs(CodeSignatureEntitlements(xmlPlist: ["com.apple.developer.aps-environment": "development"], derBlob: nil)))
+        XCTAssertFalse(entitlementsHaveAPNs(CodeSignatureEntitlements(xmlPlist: ["aps-environment": "  "], derBlob: nil)))
+        XCTAssertFalse(entitlementsHaveAPNs(CodeSignatureEntitlements(xmlPlist: ["com.apple.developer.icloud-services": ["CloudKit"]], derBlob: nil)))
+        XCTAssertTrue(entitlementsHaveAPNs(CodeSignatureEntitlements(xmlPlist: nil, derBlob: Data("aps-environment\0production".utf8))))
+        XCTAssertFalse(entitlementsHaveAPNs(CodeSignatureEntitlements(xmlPlist: nil, derBlob: Data("com.apple.developer.icloud-services".utf8))))
+    }
+
+    func testIsKongMeshCloudKitPushFiltersMeshZoneNotifications() {
+        // Real CloudKit record-zone silent push payload format (CKRecordZoneNotification).
+        let meshPush: [AnyHashable: Any] = [
+            "aps": ["content-available": 1],
+            "ck": [
+                "ce": 1,
+                "cid": "iCloud.app.kong",
+                "nid": "11111111-2222-3333-4444-555555555555",
+                "fet": [
+                    "dbs": 1,
+                    "sid": "kong-mesh-zone-changes-v1",
+                    "zid": "KongMesh",
+                    "zoid": "_defaultOwner",
+                ],
+            ],
+        ]
+        XCTAssertTrue(isKongMeshCloudKitPush(meshPush))
+
+        let otherZonePush: [AnyHashable: Any] = [
+            "aps": ["content-available": 1],
+            "ck": [
+                "ce": 1,
+                "cid": "iCloud.app.kong",
+                "nid": "22222222-2222-3333-4444-555555555555",
+                "fet": [
+                    "dbs": 1,
+                    "sid": "other-sub",
+                    "zid": "OtherZone",
+                    "zoid": "_defaultOwner",
+                ],
+            ],
+        ]
+        XCTAssertFalse(isKongMeshCloudKitPush(otherZonePush))
+        XCTAssertFalse(isKongMeshCloudKitPush(["aps": ["alert": "hello"]]))
+    }
+
+    func testCloudKitZoneSyncEngineForceRefreshBypassesFreshnessWindow() async throws {
+        let fetchCount = LockedBox(0)
+        let engine = CloudKitZoneSyncEngine(
+            cacheURL: nil,
+            minFetchInterval: 60,
+            fetchPage: { _ in
+                let n = fetchCount.withLock { c -> Int in
+                    c += 1
+                    return c
+                }
+                return CloudKitZonePage(
+                    modifications: ["k": Data("v\(n)".utf8)],
+                    deletions: [],
+                    changeTokenData: Data("tok-\(n)".utf8),
+                    moreComing: false
+                )
+            }
+        )
+
+        let first = try await engine.fetchAll(accountScope: "acct-1", forceRefresh: false)
+        XCTAssertEqual(first["k"], Data("v1".utf8))
+        let cached = try await engine.fetchAll(accountScope: "acct-1", forceRefresh: false)
+        XCTAssertEqual(cached["k"], Data("v1".utf8))
+        XCTAssertEqual(fetchCount.withLock { $0 }, 1)
+
+        let forced = try await engine.fetchAll(accountScope: "acct-1", forceRefresh: true)
+        XCTAssertEqual(forced["k"], Data("v2".utf8))
+        XCTAssertEqual(fetchCount.withLock { $0 }, 2)
+    }
+
     private func open(
         grant: StoredCredentialGrant,
         sender: P256.KeyAgreement.PrivateKey,

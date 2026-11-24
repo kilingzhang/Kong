@@ -182,6 +182,7 @@ func (a *app) pairRemoteHostFromInput(raw string) {
 				a.actionBlockedToast(a.msg().RemotePastePairing(), pErr.Error())
 				return
 			}
+			a.clearCloudAutoEnrollOptOut(out.Host.HostID)
 			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
 	}()
@@ -362,6 +363,11 @@ func (a *app) removeRemoteHostAsync(rec kongd.HostRecord) {
 			// fetched with credentials, actual access revocation happens on the host's
 			// Paired Clients list or on iCloud sign-out, and preserving the grant lets
 			// delete-and-reimport reconnect immediately without a 15-minute KVS round-trip.
+			// Record an auto-enroll opt-out so background iCloud sync does not silently
+			// re-add the device, while keeping it visible in Nearby & Same-Account Devices.
+			if strings.TrimSpace(rec.HostID) != "" {
+				a.markCloudAutoEnrollOptOut(rec.HostID)
+			}
 			a.applyHostsListOutput(kongd.HostsListOutput{
 				Hosts: out.Hosts,
 				Hash:  out.Hash,
@@ -635,6 +641,7 @@ func (a *app) discoverRemoteHostsWithStore(store remoteHostStore) {
 	st.discoverLoading = true
 	st.discoverErr = ""
 	st.discoverTimedOut = false
+	a.syncLocalServerCloudMeshAsync()
 	a.invalidateAllWindows()
 
 	go func() {
@@ -813,6 +820,7 @@ func (a *app) connectDiscoveredTailscaleHost(d kongd.DiscoveredHost) {
 				a.invalidateAllWindows()
 				return
 			}
+			a.clearCloudAutoEnrollOptOut(d.HostID)
 			a.requestCloudCredential(d.HostID, d.TLSFingerprint)
 			a.removeDiscoveredHost(d)
 			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
@@ -870,6 +878,7 @@ func (a *app) submitPINPairing() {
 			st.pinModalOpen = false
 			st.pinModalInput = ""
 			st.pinModalErr = ""
+			a.clearCloudAutoEnrollOptOut(target.HostID)
 			a.removeDiscoveredHost(target)
 			a.applyHostsListOutput(kongd.HostsListOutput{Hosts: out.Hosts, Hash: out.Hash})
 		})
@@ -1022,6 +1031,7 @@ func (a *app) submitCloudImport() {
 				return
 			}
 			if rec.RegistryManaged {
+				a.clearCloudAutoEnrollOptOut(rec.HostID)
 				a.requestCloudCredential(rec.HostID, rec.TLSFingerprint)
 			}
 			st.cloudImportOpen = false
