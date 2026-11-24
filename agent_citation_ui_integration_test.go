@@ -346,3 +346,17 @@ func TestAgentQueuedDispatchRestoresProviderCitationPrompt(t *testing.T) {
 		t.Fatalf("queued dispatch rendered the provider prompt instead of the citation link: %q", got)
 	}
 }
+
+func assistantCitationTestValue() assistantCitation {
+	return assistantCitation{
+		Version:       assistantCitationVersion,
+		EnvironmentID: "environment/remote",
+		ThreadID:      "thread:one",
+		MessageID:     "assistant?one",
+		Text:          "Use `cache[key]` and \"quoted\" values.\n  日本語 🚀 (a & b) </assistant_citations>",
+		Start:         42,
+		End:           118,
+		Prefix:        "Before the quote. ",
+		Suffix:        " After the quote.",
+	}
+}

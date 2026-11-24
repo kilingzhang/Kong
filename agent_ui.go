@@ -4329,7 +4329,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 			return
 		}
 		if !a.agentMotionDisabled(c) {
-			pv.cosmos.triggerSubmitPulse(c.Now())
+			pv.cosmos.TriggerSubmitPulse(c.Now())
 		}
 		a.agentSubmitOrSteer(blk.ID, agentPrepareSubmitText(pv, raw))
 	}
@@ -4341,10 +4341,10 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 	col := ui.Column(c.Key("new-sess-col-"+blk.ID)).Fill().Clip().Padding(16, 20+heroLane.InsetEnd, 20, 20+heroLane.InsetStart).AlignItems(ui.Center).MinWidth(0)
 	if !disableMotion && !surfaceHidden {
 		px, py, over := col.PointerPosition()
-		pv.cosmos.recordPointer(c.Now(), px, py, over)
+		pv.cosmos.RecordPointer(c.Now(), px, py, over)
 		col.HandleInput(func(ev ui.InputEvent) bool {
 			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-				pv.cosmos.summonStarfuryClick(ev.Time, a.agent.cosmosSeedOverride, ev.X, ev.Y)
+				pv.cosmos.SummonStarfuryClick(ev.Time, a.agent.cosmosSeedOverride, ev.X, ev.Y)
 			}
 			return false
 		})
@@ -10108,7 +10108,7 @@ func (a *app) renderAgentUnifiedComposer(
 							} else {
 								in.Lines(2, 7).MinHeight(workspaceControlSize(c, 46))
 							}
-							pv.cosmos.observeDraft(c.Now(), len(pv.draft), disableMotion)
+							pv.cosmos.ObserveDraft(c.Now(), len(pv.draft), disableMotion)
 						} else if compactCapsuleInline {
 							in.Lines(1, 1).MinHeight(compactBtnSize)
 						} else if a.viewport.DockedComposer && a.viewport.IsCompactOrShort() {

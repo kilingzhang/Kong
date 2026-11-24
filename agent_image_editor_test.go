@@ -213,40 +213,40 @@ func TestAgentImageEditorToolsUndoRotateCropAndNonDestructiveSave(t *testing.T) 
 	st.sizeIdx = 2  // Large
 	st.pushUndo()
 	st.annotations = append(st.annotations, imageEditorAnnotation{
-		kind:     imgToolBrush,
-		colorIdx: 0,
-		sizeIdx:  2,
-		points:   [][2]float32{{0.42, 0.20}, {0.65, 0.25}, {0.82, 0.22}},
+		Kind:     imgToolBrush,
+		ColorIdx: 0,
+		SizeIdx:  2,
+		Points:   [][2]float32{{0.42, 0.20}, {0.65, 0.25}, {0.82, 0.22}},
 	})
 
 	// 2. Rectangle (Blue, Medium).
 	st.pushUndo()
 	st.annotations = append(st.annotations, imageEditorAnnotation{
-		kind:     imgToolRect,
-		colorIdx: 3, // Blue
-		sizeIdx:  1,
-		start:    [2]float32{0.45, 0.35},
-		end:      [2]float32{0.85, 0.65},
+		Kind:     imgToolRect,
+		ColorIdx: 3, // Blue
+		SizeIdx:  1,
+		Start:    [2]float32{0.45, 0.35},
+		End:      [2]float32{0.85, 0.65},
 	})
 
 	// 3. Arrow (Green, Medium).
 	st.pushUndo()
 	st.annotations = append(st.annotations, imageEditorAnnotation{
-		kind:     imgToolArrow,
-		colorIdx: 2, // Green
-		sizeIdx:  1,
-		start:    [2]float32{0.40, 0.85},
-		end:      [2]float32{0.62, 0.72},
+		Kind:     imgToolArrow,
+		ColorIdx: 2, // Green
+		SizeIdx:  1,
+		Start:    [2]float32{0.40, 0.85},
+		End:      [2]float32{0.62, 0.72},
 	})
 
 	// 4. Mosaic over striped left third.
 	mosaicPts := [][2]float32{{0.16, 0.25}, {0.16, 0.75}}
 	st.pushUndo()
 	st.annotations = append(st.annotations, imageEditorAnnotation{
-		kind:        imgToolMosaic,
-		sizeIdx:     2,
-		points:      mosaicPts,
-		mosaicCells: collectMosaicCells(st.mosaicGrid, mosaicPts, imageEditorMosaicRadiusNorm(2)),
+		Kind:        imgToolMosaic,
+		SizeIdx:     2,
+		Points:      mosaicPts,
+		MosaicCells: collectMosaicCells(st.mosaicGrid, mosaicPts, imageEditorMosaicRadiusNorm(2)),
 	})
 
 	// 5. Text annotation (Chinese + pill background).
@@ -409,7 +409,7 @@ func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
 	tt.Frame()
 	click(t, tt, "1:1")
 	tt.Frame()
-	cropPx := st.crop.pixelBounds(240, 400)
+	cropPx := st.crop.PixelBounds(240, 400)
 	if cropPx.Dx() != 240 || cropPx.Dy() != 240 {
 		t.Fatalf("expected 240x240 1:1 crop, got %dx%d", cropPx.Dx(), cropPx.Dy())
 	}
@@ -417,12 +417,12 @@ func TestAgentImageEditorRotateCropAndDataURI(t *testing.T) {
 	// Test Reset restores full 400x240 unrotated state, then Undo brings crop+rotation back.
 	click(t, tt, a.msg().AgentImageEditorReset())
 	tt.Frame()
-	if st.rotation != 0 || !st.crop.isFull() {
+	if st.rotation != 0 || !st.crop.IsFull() {
 		t.Fatalf("expected Reset to restore rotation=0 and full crop, got rot=%d crop=%+v", st.rotation, st.crop)
 	}
 	click(t, tt, a.msg().AgentImageEditorUndo())
 	tt.Frame()
-	if st.rotation != 90 || st.crop.isFull() {
+	if st.rotation != 90 || st.crop.IsFull() {
 		t.Fatalf("expected Undo after Reset to restore rotation=90 and 1:1 crop, got rot=%d crop=%+v", st.rotation, st.crop)
 	}
 
@@ -485,7 +485,7 @@ func TestAgentImageEditorPointerDragAndInlineText(t *testing.T) {
 	// 1. Real pointer drag with Brush tool.
 	drag(cx-80, cy-40, cx+80, cy-20)
 	tt.Frame()
-	if got := len(a.agent.imageEditor.annotations); got != 1 || a.agent.imageEditor.annotations[0].kind != imgToolBrush || len(a.agent.imageEditor.annotations[0].points) < 2 {
+	if got := len(a.agent.imageEditor.annotations); got != 1 || a.agent.imageEditor.annotations[0].Kind != imgToolBrush || len(a.agent.imageEditor.annotations[0].Points) < 2 {
 		t.Fatalf("expected 1 multi-point brush annotation from real pointer drag, got %d (%+v)", got, a.agent.imageEditor.annotations)
 	}
 
@@ -497,7 +497,7 @@ func TestAgentImageEditorPointerDragAndInlineText(t *testing.T) {
 	}
 	drag(cx-60, cy+40, cx+70, cy+10)
 	tt.Frame()
-	if got := len(a.agent.imageEditor.annotations); got != 2 || a.agent.imageEditor.annotations[1].kind != imgToolArrow {
+	if got := len(a.agent.imageEditor.annotations); got != 2 || a.agent.imageEditor.annotations[1].Kind != imgToolArrow {
 		t.Fatalf("expected arrow annotation from real pointer drag, got %d", got)
 	}
 
@@ -516,7 +516,7 @@ func TestAgentImageEditorPointerDragAndInlineText(t *testing.T) {
 	if a.agent.imageEditor.editingText {
 		t.Fatal("expected Enter to commit inline text input")
 	}
-	if got := len(a.agent.imageEditor.annotations); got != 3 || a.agent.imageEditor.annotations[2].text != "Hello Kong" {
+	if got := len(a.agent.imageEditor.annotations); got != 3 || a.agent.imageEditor.annotations[2].Text != "Hello Kong" {
 		t.Fatalf("expected committed text annotation 'Hello Kong', got %+v", a.agent.imageEditor.annotations)
 	}
 
@@ -583,7 +583,7 @@ func TestAgentImageEditorContinuousBrushDragMouseAndTouch(t *testing.T) {
 	if got := len(a.agent.imageEditor.annotations); got != 1 {
 		t.Fatalf("expected 1 brush annotation from continuous mouse drag, got %d", got)
 	}
-	pts := a.agent.imageEditor.annotations[0].points
+	pts := a.agent.imageEditor.annotations[0].Points
 	if len(pts) < 10 {
 		t.Fatalf("expected >=10 sampled points along continuous mouse drag, got %d", len(pts))
 	}
@@ -614,7 +614,7 @@ func TestAgentImageEditorContinuousBrushDragMouseAndTouch(t *testing.T) {
 	if got := len(a.agent.imageEditor.annotations); got != 2 {
 		t.Fatalf("expected touch finger drag to commit 2nd brush stroke, got %d", got)
 	}
-	if gotPts := len(a.agent.imageEditor.annotations[1].points); gotPts < 8 {
+	if gotPts := len(a.agent.imageEditor.annotations[1].Points); gotPts < 8 {
 		t.Fatalf("expected >=8 points along continuous touch brush drag, got %d", gotPts)
 	}
 
@@ -628,7 +628,7 @@ func TestAgentImageEditorContinuousBrushDragMouseAndTouch(t *testing.T) {
 	}
 	tt.FingerUp(cx+80, cy+20)
 	tt.Frame()
-	if got := len(a.agent.imageEditor.annotations); got != 3 || a.agent.imageEditor.annotations[2].kind != imgToolArrow {
+	if got := len(a.agent.imageEditor.annotations); got != 3 || a.agent.imageEditor.annotations[2].Kind != imgToolArrow {
 		t.Fatalf("expected touch finger drag to commit arrow annotation, got %d", got)
 	}
 }
@@ -674,7 +674,7 @@ func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
 	tt.ClickAt(cx+40, cy-40)
 	tt.Frame()
 	st := &a.agent.imageEditor
-	if len(st.annotations) != 2 || st.annotations[0].kind != imgToolStep || st.annotations[0].stepNum != 1 || st.annotations[1].stepNum != 2 {
+	if len(st.annotations) != 2 || st.annotations[0].Kind != imgToolStep || st.annotations[0].StepNum != 1 || st.annotations[1].StepNum != 2 {
 		t.Fatalf("expected step pins #1 and #2, got %+v", st.annotations)
 	}
 
@@ -686,7 +686,7 @@ func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
 	}
 	tt.ClickAt(cx+30, cy-55)
 	tt.Frame()
-	if len(st.annotations) != 2 || st.annotations[1].stepNum != 2 {
+	if len(st.annotations) != 2 || st.annotations[1].StepNum != 2 {
 		t.Fatalf("expected re-placed step pin #2, got %+v", st.annotations)
 	}
 
@@ -714,7 +714,7 @@ func TestAgentImageEditorStepPinsAndCalloutAnnotations(t *testing.T) {
 	if st.editingText {
 		t.Fatal("expected Enter to commit callout annotation")
 	}
-	if len(st.annotations) != 3 || st.annotations[2].kind != imgToolCallout || st.annotations[2].text != "这里对齐按钮" {
+	if len(st.annotations) != 3 || st.annotations[2].Kind != imgToolCallout || st.annotations[2].Text != "这里对齐按钮" {
 		t.Fatalf("expected committed callout annotation, got %+v", st.annotations)
 	}
 
@@ -847,7 +847,7 @@ func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
 	}
 	tt.FingerUp(stageCenterX+70, stageCenterY-55)
 	tt.Frame()
-	if len(st.annotations) != 1 || st.annotations[0].kind != imgToolBrush || len(st.annotations[0].points) < 8 {
+	if len(st.annotations) != 1 || st.annotations[0].Kind != imgToolBrush || len(st.annotations[0].Points) < 8 {
 		t.Fatalf("expected continuous finger brush stroke on mobile, got %+v", st.annotations)
 	}
 
@@ -856,7 +856,7 @@ func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
 	tt.FingerDown(stageCenterX-55, stageCenterY+10)
 	tt.FingerUp(stageCenterX-55, stageCenterY+10)
 	tt.Frame()
-	if len(st.annotations) != 2 || st.annotations[1].kind != imgToolStep || st.annotations[1].stepNum != 1 {
+	if len(st.annotations) != 2 || st.annotations[1].Kind != imgToolStep || st.annotations[1].StepNum != 1 {
 		t.Fatalf("expected numbered pin #1 on mobile tap, got %+v", st.annotations)
 	}
 
@@ -910,7 +910,7 @@ func TestAgentImageEditorMobileSmallScreenUX(t *testing.T) {
 	if st.editingText {
 		t.Fatal("expected confirm button to commit callout")
 	}
-	if len(st.annotations) != 3 || st.annotations[2].kind != imgToolCallout || st.annotations[2].text != "这里对齐" || st.annotations[2].colorIdx != 3 {
+	if len(st.annotations) != 3 || st.annotations[2].Kind != imgToolCallout || st.annotations[2].Text != "这里对齐" || st.annotations[2].ColorIdx != 3 {
 		t.Fatalf("expected committed blue callout, got %+v", st.annotations)
 	}
 

@@ -167,26 +167,26 @@ func (aq *screensaverAquarium) ensureInit(seed uint64, now time.Time, w, h float
 	aq.initialized = true
 	aq.lastTick = now
 	aq.w, aq.h = w, h
-	aq.rng = cosmosPRNG{state: newCosmosSeed(seed)}
+	aq.rng = newCosmosPRNG(newCosmosSeed(seed))
 	for i := range aq.fish {
 		f := &aq.fish[i]
-		f.x = aq.rng.range32(0.10, 0.90) * w
-		f.y = aq.rng.range32(0.18, 0.82) * h
-		f.angle = aq.rng.range32(-0.22, 0.22)
-		if aq.rng.f32() < 0.5 {
+		f.x = aq.rng.Range32(0.10, 0.90) * w
+		f.y = aq.rng.Range32(0.18, 0.82) * h
+		f.angle = aq.rng.Range32(-0.22, 0.22)
+		if aq.rng.F32() < 0.5 {
 			f.angle = float32(math.Pi) - f.angle
 		}
-		f.speed = aq.rng.range32(8.5, 19.5)
-		f.scale = aq.rng.range32(0.82, 1.18)
+		f.speed = aq.rng.Range32(8.5, 19.5)
+		f.scale = aq.rng.Range32(0.82, 1.18)
 		f.species = i % len(screensaverFishSpeciesTable)
 		f.growth = 1
 		f.growthTarget = 1
-		f.phase = aq.rng.range64(0, math.Pi*2)
+		f.phase = aq.rng.Range64(0, math.Pi*2)
 		f.facing = 1
 		if math.Cos(float64(f.angle)) < 0 {
 			f.facing = -1
 		}
-		f.nextBubble = now.Add(time.Duration(aq.rng.range32(2.5, 6.5) * float32(time.Second)))
+		f.nextBubble = now.Add(time.Duration(aq.rng.Range32(2.5, 6.5) * float32(time.Second)))
 	}
 }
 
@@ -220,8 +220,8 @@ func (aq *screensaverAquarium) feed(now time.Time, x, y float32) {
 	x = clampCosmos(x, aq.w*0.04, aq.w*0.96)
 	y = clampCosmos(y, aq.h*0.06, aq.h*0.92)
 	for i := 0; i < 5; i++ {
-		ang := aq.rng.range64(0, math.Pi*2)
-		rad := aq.rng.range32(6, 34)
+		ang := aq.rng.Range64(0, math.Pi*2)
+		rad := aq.rng.Range32(6, 34)
 		idx := aq.pelletHead % len(aq.pellets)
 		aq.pelletHead++
 		aq.pellets[idx] = screensaverPellet{
@@ -330,14 +330,14 @@ func (aq *screensaverAquarium) advance(now time.Time, dt float64, w, h float32, 
 			if st != nil {
 				st.emitWave(now, target.x, target.y, 36, 0.12, 0.34)
 			}
-			if aq.rng.f32() < 0.6 {
+			if aq.rng.F32() < 0.6 {
 				aq.spawnBubble(now, f)
 			}
 		}
 
 		if !f.nextBubble.IsZero() && now.After(f.nextBubble) {
 			aq.spawnBubble(now, f)
-			f.nextBubble = now.Add(time.Duration(aq.rng.range32(3.0, 7.5) * float32(time.Second)))
+			f.nextBubble = now.Add(time.Duration(aq.rng.Range32(3.0, 7.5) * float32(time.Second)))
 		}
 	}
 
@@ -377,8 +377,8 @@ func (aq *screensaverAquarium) spawnBubble(now time.Time, f *screensaverFish) {
 		x:      f.x + f.facing*20*f.scale,
 		y:      f.y - 4,
 		bornAt: now,
-		phase:  aq.rng.range64(0, math.Pi*2),
-		size:   aq.rng.range32(0.30, 0.52),
+		phase:  aq.rng.Range64(0, math.Pi*2),
+		size:   aq.rng.Range32(0.30, 0.52),
 	}
 }
 

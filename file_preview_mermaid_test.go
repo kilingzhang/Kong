@@ -183,22 +183,22 @@ func TestMermaidRenderAllCoreDiagramTypes(t *testing.T) {
 					pal = darkPal
 				}
 				res := renderMermaidSVG(nil, tc.code, dark, pal, "", "")
-				if res == nil || res.svg == nil {
+				if res == nil || res.SVG == nil {
 					t.Fatalf("dark=%v render failed: %+v", dark, res)
 				}
-				if string(res.diagramType) != tc.wantType {
-					t.Fatalf("dark=%v type = %q, want %q", dark, res.diagramType, tc.wantType)
+				if string(res.DiagramType) != tc.wantType {
+					t.Fatalf("dark=%v type = %q, want %q", dark, res.DiagramType, tc.wantType)
 				}
-				if res.width <= 0 || res.height <= 0 {
-					t.Fatalf("dark=%v invalid size %vx%v", dark, res.width, res.height)
+				if res.Width <= 0 || res.Height <= 0 {
+					t.Fatalf("dark=%v invalid size %vx%v", dark, res.Width, res.Height)
 				}
-				if strings.Contains(res.rawSVG, "color-mix(") {
+				if strings.Contains(res.RawSVG, "color-mix(") {
 					t.Fatalf("dark=%v unresolved color-mix in svg", dark)
 				}
-				if strings.Contains(res.rawSVG, `\n`) {
+				if strings.Contains(res.RawSVG, `\n`) {
 					t.Fatalf("dark=%v literal \\n leaked into rendered svg", dark)
 				}
-				if unsup := res.svg.Unsupported(); len(unsup) > 0 {
+				if unsup := res.SVG.Unsupported(); len(unsup) > 0 {
 					t.Fatalf("dark=%v svg has unsupported features for MyGo: %v", dark, unsup)
 				}
 			}
@@ -208,7 +208,7 @@ func TestMermaidRenderAllCoreDiagramTypes(t *testing.T) {
 
 func TestMermaidRenderInvalidFallback(t *testing.T) {
 	res := renderMermaidSVG(nil, "notADiagramType\n  foo --> bar\n", false, uiColors(false), "", "")
-	if res == nil || res.svg != nil {
+	if res == nil || res.SVG != nil {
 		t.Fatalf("expected nil svg for unknown diagram type, got %+v", res)
 	}
 }
@@ -218,7 +218,7 @@ func TestMermaidRenderCacheHits(t *testing.T) {
 	code := "flowchart LR\n  A[Alpha] --> B[Beta]\n"
 	r1 := renderMermaidSVG(nil, code, false, pal, "", "")
 	r2 := renderMermaidSVG(nil, code, false, pal, "", "")
-	if r1 == nil || r1.svg == nil || r1 != r2 {
+	if r1 == nil || r1.SVG == nil || r1 != r2 {
 		t.Fatalf("expected cached pointer reuse, got r1=%p r2=%p", r1, r2)
 	}
 }

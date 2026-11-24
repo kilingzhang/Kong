@@ -1,4 +1,4 @@
-package main
+package cosmos
 
 import (
 	"math"
@@ -8,9 +8,9 @@ import (
 
 func cosmosAmbientFlightFraction(ev *cosmosEvent) float64 {
 	switch ev.kind {
-	case cosmosKindStarfury:
+	case KindStarfury:
 		return float64(cosmosAmbientStrikeFrac)
-	case cosmosKindMeteorTrio:
+	case KindMeteorTrio:
 		return float64(cosmosMeteorSpan(ev)) * float64(cosmosAmbientStrikeFrac)
 	default:
 		return 1
@@ -26,14 +26,14 @@ func TestAmbientMeteorFlightSpeedIsReadable(t *testing.T) {
 		{name: "default", w: 1024, h: 680},
 		{name: "large", w: 1600, h: 1197},
 	}
-	kinds := []cosmosPhenomenonKind{cosmosKindStarfury, cosmosKindMeteorTrio}
+	kinds := []PhenomenonKind{KindStarfury, KindMeteorTrio}
 
 	for _, size := range sizes {
 		for _, kind := range kinds {
 			for zone := 0; zone < 3; zone++ {
 				for iter := 0; iter < 24; iter++ {
-					st := cosmosDirectorState{lastBoxW: size.w, lastBoxH: size.h}
-					st.rng = cosmosPRNG{state: 0x9e3779b97f4a7c15*uint64(iter+1) + uint64(zone)*0x517cc1b727220a95}
+					st := DirectorState{lastBoxW: size.w, lastBoxH: size.h}
+					st.rng = PRNG{state: 0x9e3779b97f4a7c15*uint64(iter+1) + uint64(zone)*0x517cc1b727220a95}
 					ev := st.buildEvent(kind, zone)
 
 					flight := ev.dur * cosmosAmbientFlightFraction(&ev)
@@ -74,7 +74,7 @@ func TestAmbientMeteorFlightSpeedIsReadable(t *testing.T) {
 }
 
 func TestCosmosAmbientCadenceHasBurstsAndCalm(t *testing.T) {
-	var st cosmosDirectorState
+	var st DirectorState
 	st.lastBoxW = 1024
 	st.lastBoxH = 680
 	st.init(0x51a7f00d, time.Now())
@@ -82,7 +82,7 @@ func TestCosmosAmbientCadenceHasBurstsAndCalm(t *testing.T) {
 	var wasActive [3]bool
 	var prevAge [3]float64
 	var spawnAt []float64
-	var kinds []cosmosPhenomenonKind
+	var kinds []PhenomenonKind
 	sawShower := false
 	for i := 0; i < 24000; i++ {
 		st.step(0.01)
@@ -136,7 +136,7 @@ func TestCosmosAmbientCadenceHasBurstsAndCalm(t *testing.T) {
 		t.Fatalf("ambient cadence is too regular: coefficient of variation %.2f < 0.45", cv)
 	}
 
-	distinct := map[cosmosPhenomenonKind]bool{}
+	distinct := map[PhenomenonKind]bool{}
 	for _, kind := range kinds {
 		distinct[kind] = true
 	}

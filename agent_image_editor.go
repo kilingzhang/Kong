@@ -1,16 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"image"
-	"image/draw"
-	_ "image/gif"
-	_ "image/jpeg"
-	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,130 +12,99 @@ import (
 	"strings"
 	"time"
 
-	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/webp"
-
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/imageeditor"
 	"kong/locales"
 )
 
-type imageEditorTool int
-
-const (
-	imgToolBrush imageEditorTool = iota
-	imgToolRect
-	imgToolArrow
-	imgToolStep
-	imgToolCallout
-	imgToolText
-	imgToolMosaic
-	imgToolCrop
+type (
+	imageEditorTool       = imageeditor.Tool
+	imageEditorCropAspect = imageeditor.CropAspect
+	imageEditorCropHandle = imageeditor.CropHandle
+	imageEditorNormRect   = imageeditor.NormRect
+	imageEditorCell       = imageeditor.Cell
+	imageEditorAnnotation = imageeditor.Annotation
+	imageEditorSnapshot   = imageeditor.Snapshot
+	imageEditorMosaicGrid = imageeditor.MosaicGrid
 )
 
-type imageEditorCropAspect int
-
 const (
-	imgCropFree imageEditorCropAspect = iota
-	imgCrop1x1
-	imgCrop4x3
-	imgCrop16x9
+	imgToolBrush   = imageeditor.ToolBrush
+	imgToolRect    = imageeditor.ToolRect
+	imgToolArrow   = imageeditor.ToolArrow
+	imgToolStep    = imageeditor.ToolStep
+	imgToolCallout = imageeditor.ToolCallout
+	imgToolText    = imageeditor.ToolText
+	imgToolMosaic  = imageeditor.ToolMosaic
+	imgToolCrop    = imageeditor.ToolCrop
+
+	imgCropFree = imageeditor.CropFree
+	imgCrop1x1  = imageeditor.Crop1x1
+	imgCrop4x3  = imageeditor.Crop4x3
+	imgCrop16x9 = imageeditor.Crop16x9
+
+	imgCropHandleNone = imageeditor.CropHandleNone
+	imgCropHandleMove = imageeditor.CropHandleMove
+	imgCropHandleTL   = imageeditor.CropHandleTL
+	imgCropHandleTR   = imageeditor.CropHandleTR
+	imgCropHandleBL   = imageeditor.CropHandleBL
+	imgCropHandleBR   = imageeditor.CropHandleBR
+	imgCropHandleT    = imageeditor.CropHandleT
+	imgCropHandleB    = imageeditor.CropHandleB
+	imgCropHandleL    = imageeditor.CropHandleL
+	imgCropHandleR    = imageeditor.CropHandleR
 )
 
-type imageEditorCropHandle int
+const imageEditorMaxUndo = 40
 
-const (
-	imgCropHandleNone imageEditorCropHandle = iota
-	imgCropHandleMove
-	imgCropHandleTL
-	imgCropHandleTR
-	imgCropHandleBL
-	imgCropHandleBR
-	imgCropHandleT
-	imgCropHandleB
-	imgCropHandleL
-	imgCropHandleR
-)
+var imageEditorPalette = imageeditor.Palette
 
-type imageEditorNormRect struct {
-	X, Y, W, H float32
-}
-
-func fullNormRect() imageEditorNormRect {
-	return imageEditorNormRect{X: 0, Y: 0, W: 1, H: 1}
-}
-
-func (r imageEditorNormRect) isFull() bool {
-	return r.X <= 0.001 && r.Y <= 0.001 && r.W >= 0.999 && r.H >= 0.999
-}
-
-func (r imageEditorNormRect) pixelBounds(w, h int) image.Rectangle {
-	if w <= 0 || h <= 0 {
-		return image.Rectangle{}
-	}
-	x0 := int(math.Round(float64(r.X) * float64(w)))
-	y0 := int(math.Round(float64(r.Y) * float64(h)))
-	x1 := int(math.Round(float64(r.X+r.W) * float64(w)))
-	y1 := int(math.Round(float64(r.Y+r.H) * float64(h)))
-	x0 = max(0, min(w-1, x0))
-	y0 = max(0, min(h-1, y0))
-	x1 = max(x0+1, min(w, x1))
-	y1 = max(y0+1, min(h, y1))
-	return image.Rect(x0, y0, x1, y1)
-}
-
-type imageEditorCell struct {
-	GX, GY int
-}
-
-type imageEditorAnnotation struct {
-	kind        imageEditorTool
-	colorIdx    int
-	sizeIdx     int
-	points      [][2]float32
-	start, end  [2]float32
-	stepNum     int
-	text        string
-	textFillBg  bool
-	mosaicCells []imageEditorCell
-}
-
+func fullNormRect() imageEditorNormRect { return imageeditor.FullNormRect() }
 func cloneImageEditorAnnotations(src []imageEditorAnnotation) []imageEditorAnnotation {
-	if len(src) == 0 {
-		return nil
-	}
-	out := make([]imageEditorAnnotation, len(src))
-	for i, a := range src {
-		if len(a.points) > 0 {
-			pts := make([][2]float32, len(a.points))
-			copy(pts, a.points)
-			a.points = pts
-		}
-		if len(a.mosaicCells) > 0 {
-			cells := make([]imageEditorCell, len(a.mosaicCells))
-			copy(cells, a.mosaicCells)
-			a.mosaicCells = cells
-		}
-		out[i] = a
-	}
-	return out
+	return imageeditor.CloneAnnotations(src)
 }
-
-type imageEditorSnapshot struct {
-	rotation    int
-	crop        imageEditorNormRect
-	annotations []imageEditorAnnotation
+func imageEditorColorAt(idx int) ui.Color { return imageeditor.ColorAt(idx) }
+func imageEditorStrokeWidth(sizeIdx int, refDim float32) float32 {
+	return imageeditor.StrokeWidth(sizeIdx, refDim)
 }
-
-type imageEditorMosaicGrid struct {
-	cellSize int
-	cols     int
-	rows     int
-	imgW     int
-	imgH     int
-	colors   []ui.Color
+func imageEditorMosaicRadiusNorm(sizeIdx int) float32 { return imageeditor.MosaicRadiusNorm(sizeIdx) }
+func imageEditorTextFontSize(sizeIdx int, refDim float32) float32 {
+	return imageeditor.TextFontSize(sizeIdx, refDim)
+}
+func imageEditorStepRadius(sizeIdx int, refDim float32) float32 {
+	return imageeditor.StepRadius(sizeIdx, refDim)
+}
+func imageEditorTextInkForFill(bg ui.Color) ui.Color { return imageeditor.TextInkForFill(bg) }
+func rotateNormPointCW(pt [2]float32) [2]float32     { return imageeditor.RotateNormPointCW(pt) }
+func rotateNormRectCW(r imageEditorNormRect) imageEditorNormRect {
+	return imageeditor.RotateNormRectCW(r)
+}
+func isSelectableAnnotationKind(k imageEditorTool) bool {
+	return imageeditor.IsSelectableAnnotationKind(k)
+}
+func imgEditorClamp01(v float32) float32 { return imageeditor.Clamp01(v) }
+func rotateRGBA90CW(src *image.RGBA, times int) *image.RGBA {
+	return imageeditor.RotateRGBA90CW(src, times)
+}
+func imageEditorToRGBA(src image.Image) *image.RGBA { return imageeditor.ToRGBA(src) }
+func decodeImageEditorRGBA(data []byte, ext string) (*image.RGBA, error) {
+	return imageeditor.DecodeRGBA(data, ext)
+}
+func buildMosaicGrid(img *image.RGBA) imageEditorMosaicGrid { return imageeditor.BuildMosaicGrid(img) }
+func collectMosaicCells(grid imageEditorMosaicGrid, points [][2]float32, radiusNorm float32) []imageEditorCell {
+	return imageeditor.CollectMosaicCells(grid, points, radiusNorm)
+}
+func addMosaicCellsForSegment(grid imageEditorMosaicGrid, a, b [2]float32, radiusNorm float32, seen map[imageEditorCell]struct{}, out *[]imageEditorCell) {
+	imageeditor.AddMosaicCellsForSegment(grid, a, b, radiusNorm, seen, out)
+}
+func paintImageEditorScene(p *ui.Painter, imgRect ui.Rect, bmp *ui.Bitmap, mosaic imageEditorMosaicGrid, annotations []imageEditorAnnotation, active *imageEditorAnnotation, selectedIdx int, hideSelected bool) {
+	imageeditor.PaintScene(p, imgRect, bmp, mosaic, annotations, active, selectedIdx, hideSelected)
+}
+func exportImageEditorPNG(workingRGBA *image.RGBA, workingBmp *ui.Bitmap, mosaic imageEditorMosaicGrid, crop imageEditorNormRect, annotations []imageEditorAnnotation) ([]byte, *ui.Bitmap, int, int, error) {
+	return imageeditor.ExportPNG(workingRGBA, workingBmp, mosaic, crop, annotations)
 }
 
 type agentImageEditTarget struct {
@@ -210,15 +173,6 @@ type agentImageEditor struct {
 	cancelSave func()
 }
 
-var imageEditorPalette = []ui.Color{
-	ui.RGB(255, 59, 48),  // Red (default)
-	ui.RGB(255, 204, 0),  // Yellow
-	ui.RGB(52, 199, 89),  // Green
-	ui.RGB(10, 132, 255), // Blue
-	ui.RGB(175, 82, 222), // Purple
-	ui.RGB(255, 255, 255),
-	ui.RGB(28, 28, 30),
-}
 
 func imageEditorColorLabel(tx locales.Messages, idx int) string {
 	switch idx {
@@ -241,97 +195,26 @@ func imageEditorColorLabel(tx locales.Messages, idx int) string {
 	}
 }
 
-func imageEditorColorAt(idx int) ui.Color {
-	if idx < 0 || idx >= len(imageEditorPalette) {
-		return imageEditorPalette[0]
-	}
-	return imageEditorPalette[idx]
-}
-
-func imageEditorStrokeWidth(sizeIdx int, refDim float32) float32 {
-	var frac float32
-	var floorVal float32
-	switch sizeIdx {
-	case 0:
-		frac, floorVal = 0.0055, 2.2
-	case 2:
-		frac, floorVal = 0.0175, 6.5
-	default:
-		frac, floorVal = 0.0105, 4.0
-	}
-	return max(floorVal, refDim*frac)
-}
-
-func imageEditorMosaicRadiusNorm(sizeIdx int) float32 {
-	switch sizeIdx {
-	case 0:
-		return 0.022
-	case 2:
-		return 0.056
-	default:
-		return 0.036
-	}
-}
-
-func imageEditorTextFontSize(sizeIdx int, refDim float32) float32 {
-	var frac float32
-	var floorVal float32
-	switch sizeIdx {
-	case 0:
-		frac, floorVal = 0.034, 13
-	case 2:
-		frac, floorVal = 0.068, 24
-	default:
-		frac, floorVal = 0.048, 18
-	}
-	return max(floorVal, refDim*frac)
-}
-
-func imageEditorStepRadius(sizeIdx int, refDim float32) float32 {
-	var frac float32
-	var floorVal float32
-	switch sizeIdx {
-	case 0:
-		frac, floorVal = 0.025, 11
-	case 2:
-		frac, floorVal = 0.047, 20
-	default:
-		frac, floorVal = 0.035, 15
-	}
-	return max(floorVal, refDim*frac)
-}
 
 func (st *agentImageEditor) nextStepNumber() int {
 	maxNum := 0
 	for _, ann := range st.annotations {
-		if ann.kind == imgToolStep && ann.stepNum > maxNum {
-			maxNum = ann.stepNum
+		if ann.Kind == imgToolStep && ann.StepNum > maxNum {
+			maxNum = ann.StepNum
 		}
 	}
 	return maxNum + 1
 }
 
-func imageEditorTextInkForFill(bg ui.Color) ui.Color {
-	// Perceived luminance (0..255) for crisp white/dark contrast on filled badges & callouts.
-	lum := 0.299*float32(bg.R) + 0.587*float32(bg.G) + 0.114*float32(bg.B)
-	if lum > 165 {
-		return ui.RGB(20, 20, 24)
-	}
-	return ui.RGB(255, 255, 255)
-}
-
-const imageEditorMaxUndo = 50
-const imageEditorMaxSide = 4096
 
 func (st *agentImageEditor) hasEdits() bool {
-	return st.rotation != 0 || !st.crop.isFull() || len(st.annotations) > 0
+	return st.rotation != 0 || !st.crop.IsFull() || len(st.annotations) > 0
 }
 
 func (st *agentImageEditor) snapshot() imageEditorSnapshot {
-	return imageEditorSnapshot{
-		rotation:    st.rotation,
-		crop:        st.crop,
-		annotations: cloneImageEditorAnnotations(st.annotations),
+	return imageEditorSnapshot{Rotation:    st.rotation,
+		Crop:        st.crop,
+		Annotations: cloneImageEditorAnnotations(st.annotations),
 	}
 }
 
@@ -352,21 +235,21 @@ func (st *agentImageEditor) rebuildWorkingImage() {
 	st.workingBitmap = ui.NewBitmap(st.workingRGBA)
 	st.mosaicGrid = buildMosaicGrid(st.workingRGBA)
 	for i := range st.annotations {
-		if st.annotations[i].kind == imgToolMosaic {
-			st.annotations[i].mosaicCells = collectMosaicCells(
+		if st.annotations[i].Kind == imgToolMosaic {
+			st.annotations[i].MosaicCells = collectMosaicCells(
 				st.mosaicGrid,
-				st.annotations[i].points,
-				imageEditorMosaicRadiusNorm(st.annotations[i].sizeIdx),
+				st.annotations[i].Points,
+				imageEditorMosaicRadiusNorm(st.annotations[i].SizeIdx),
 			)
 		}
 	}
 }
 
 func (st *agentImageEditor) applySnapshot(snap imageEditorSnapshot) {
-	rotChanged := st.rotation != snap.rotation
-	st.rotation = snap.rotation
-	st.crop = snap.crop
-	st.annotations = cloneImageEditorAnnotations(snap.annotations)
+	rotChanged := st.rotation != snap.Rotation
+	st.rotation = snap.Rotation
+	st.crop = snap.Crop
+	st.annotations = cloneImageEditorAnnotations(snap.Annotations)
 	st.selectedTextIdx = -1
 	st.editingText = false
 	st.editingTextIdx = -1
@@ -419,18 +302,6 @@ func (st *agentImageEditor) resetAll() bool {
 	return true
 }
 
-func rotateNormPointCW(pt [2]float32) [2]float32 {
-	return [2]float32{1 - pt[1], pt[0]}
-}
-
-func rotateNormRectCW(r imageEditorNormRect) imageEditorNormRect {
-	return imageEditorNormRect{
-		X: imgEditorClamp01(1 - (r.Y + r.H)),
-		Y: imgEditorClamp01(r.X),
-		W: imgEditorClamp01(r.H),
-		H: imgEditorClamp01(r.W),
-	}
-}
 
 func (st *agentImageEditor) rotate90CW() {
 	if st.baseRGBA == nil {
@@ -442,10 +313,10 @@ func (st *agentImageEditor) rotate90CW() {
 	st.crop = rotateNormRectCW(st.crop)
 	for i := range st.annotations {
 		ann := &st.annotations[i]
-		ann.start = rotateNormPointCW(ann.start)
-		ann.end = rotateNormPointCW(ann.end)
-		for j := range ann.points {
-			ann.points[j] = rotateNormPointCW(ann.points[j])
+		ann.Start = rotateNormPointCW(ann.Start)
+		ann.End = rotateNormPointCW(ann.End)
+		for j := range ann.Points {
+			ann.Points[j] = rotateNormPointCW(ann.Points[j])
 		}
 	}
 	st.rebuildWorkingImage()
@@ -473,7 +344,7 @@ func (st *agentImageEditor) commitInlineText() {
 	st.textDraft = ""
 	st.textWantFocus = false
 
-	if idx >= 0 && idx < len(st.annotations) && (st.annotations[idx].kind == imgToolText || st.annotations[idx].kind == imgToolCallout) {
+	if idx >= 0 && idx < len(st.annotations) && (st.annotations[idx].Kind == imgToolText || st.annotations[idx].Kind == imgToolCallout) {
 		if trimmed == "" {
 			st.pushUndo()
 			st.annotations = append(st.annotations[:idx], st.annotations[idx+1:]...)
@@ -481,13 +352,13 @@ func (st *agentImageEditor) commitInlineText() {
 			return
 		}
 		cur := &st.annotations[idx]
-		if cur.text != trimmed || cur.colorIdx != colorIdx || cur.sizeIdx != sizeIdx || (cur.kind == imgToolText && cur.textFillBg != fillBg) {
+		if cur.Text != trimmed || cur.ColorIdx != colorIdx || cur.SizeIdx != sizeIdx || (cur.Kind == imgToolText && cur.TextFillBg != fillBg) {
 			st.pushUndo()
-			st.annotations[idx].text = trimmed
-			st.annotations[idx].colorIdx = colorIdx
-			st.annotations[idx].sizeIdx = sizeIdx
-			if cur.kind == imgToolText {
-				st.annotations[idx].textFillBg = fillBg
+			st.annotations[idx].Text = trimmed
+			st.annotations[idx].ColorIdx = colorIdx
+			st.annotations[idx].SizeIdx = sizeIdx
+			if cur.Kind == imgToolText {
+				st.annotations[idx].TextFillBg = fillBg
 			}
 		}
 		st.selectedTextIdx = idx
@@ -499,21 +370,21 @@ func (st *agentImageEditor) commitInlineText() {
 	st.pushUndo()
 	if kind == imgToolCallout {
 		st.annotations = append(st.annotations, imageEditorAnnotation{
-			kind:     imgToolCallout,
-			colorIdx: colorIdx,
-			sizeIdx:  sizeIdx,
-			start:    tip,
-			end:      pos,
-			text:     trimmed,
+			Kind:     imgToolCallout,
+			ColorIdx: colorIdx,
+			SizeIdx:  sizeIdx,
+			Start:    tip,
+			End:      pos,
+			Text:     trimmed,
 		})
 	} else {
 		st.annotations = append(st.annotations, imageEditorAnnotation{
-			kind:       imgToolText,
-			colorIdx:   colorIdx,
-			sizeIdx:    sizeIdx,
-			start:      pos,
-			text:       trimmed,
-			textFillBg: fillBg,
+			Kind:       imgToolText,
+			ColorIdx:   colorIdx,
+			SizeIdx:    sizeIdx,
+			Start:      pos,
+			Text:       trimmed,
+			TextFillBg: fillBg,
 		})
 	}
 	st.selectedTextIdx = len(st.annotations) - 1
@@ -527,13 +398,10 @@ func (st *agentImageEditor) cancelInlineText() {
 	st.textWantFocus = false
 }
 
-func isSelectableAnnotationKind(k imageEditorTool) bool {
-	return k == imgToolText || k == imgToolStep || k == imgToolCallout
-}
 
 func (st *agentImageEditor) deleteSelectedText() bool {
 	idx := st.selectedTextIdx
-	if idx < 0 || idx >= len(st.annotations) || !isSelectableAnnotationKind(st.annotations[idx].kind) {
+	if idx < 0 || idx >= len(st.annotations) || !isSelectableAnnotationKind(st.annotations[idx].Kind) {
 		return false
 	}
 	st.pushUndo()
@@ -542,690 +410,7 @@ func (st *agentImageEditor) deleteSelectedText() bool {
 	return true
 }
 
-func imgEditorClamp01(v float32) float32 {
-	if v < 0 {
-		return 0
-	}
-	if v > 1 {
-		return 1
-	}
-	return v
-}
 
-func imageEditorToRGBA(src image.Image) *image.RGBA {
-	if src == nil {
-		return nil
-	}
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 {
-		return nil
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(dst, dst.Bounds(), src, b.Min, draw.Src)
-	return dst
-}
-
-func downscaleRGBA(src *image.RGBA, maxSide int) *image.RGBA {
-	if src == nil || maxSide <= 0 {
-		return src
-	}
-	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	if w <= maxSide && h <= maxSide {
-		return src
-	}
-	nw, nh := maxSide, maxSide
-	if w > h {
-		nh = max(1, h*maxSide/w)
-	} else {
-		nw = max(1, w*maxSide/h)
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
-	for y := range nh {
-		y0 := y * h / nh
-		y1 := max(y0+1, (y+1)*h/nh)
-		for x := range nw {
-			x0 := x * w / nw
-			x1 := max(x0+1, (x+1)*w/nw)
-			var sr, sg, sb, sa int
-			for sy := y0; sy < y1; sy++ {
-				row := src.Pix[sy*src.Stride:]
-				for sx := x0; sx < x1; sx++ {
-					off := sx * 4
-					sr += int(row[off])
-					sg += int(row[off+1])
-					sb += int(row[off+2])
-					sa += int(row[off+3])
-				}
-			}
-			n := (x1 - x0) * (y1 - y0)
-			doff := y*dst.Stride + x*4
-			dst.Pix[doff] = uint8((sr + n/2) / n)
-			dst.Pix[doff+1] = uint8((sg + n/2) / n)
-			dst.Pix[doff+2] = uint8((sb + n/2) / n)
-			dst.Pix[doff+3] = uint8((sa + n/2) / n)
-		}
-	}
-	return dst
-}
-
-func imageEditorEXIFOrientation(jpg []byte) int {
-	if len(jpg) < 4 || jpg[0] != 0xff || jpg[1] != 0xd8 {
-		return 0
-	}
-	for i := 2; i+4 <= len(jpg); {
-		if jpg[i] != 0xff {
-			return 0
-		}
-		marker, size := jpg[i+1], int(binary.BigEndian.Uint16(jpg[i+2:]))
-		if marker == 0xda || size < 2 || i+2+size > len(jpg) {
-			return 0
-		}
-		seg := jpg[i+4 : i+2+size]
-		if marker == 0xe1 && len(seg) > 14 && string(seg[:6]) == "Exif\x00\x00" {
-			t := seg[6:]
-			var bo binary.ByteOrder
-			switch string(t[:2]) {
-			case "II":
-				bo = binary.LittleEndian
-			case "MM":
-				bo = binary.BigEndian
-			default:
-				return 0
-			}
-			ifd := int(bo.Uint32(t[4:]))
-			if ifd < 8 || ifd+2 > len(t) {
-				return 0
-			}
-			n := int(bo.Uint16(t[ifd:]))
-			for e := ifd + 2; e+12 <= len(t) && n > 0; e, n = e+12, n-1 {
-				if bo.Uint16(t[e:]) == 0x0112 && bo.Uint16(t[e+2:]) == 3 {
-					if o := int(bo.Uint16(t[e+8:])); o >= 1 && o <= 8 {
-						return o
-					}
-					return 0
-				}
-			}
-			return 0
-		}
-		i += 2 + size
-	}
-	return 0
-}
-
-func orientRGBA(src *image.RGBA, o int) *image.RGBA {
-	if src == nil || o <= 1 || o > 8 {
-		return src
-	}
-	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	dw, dh := w, h
-	if o >= 5 {
-		dw, dh = h, w
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
-	for y := range dh {
-		for x := range dw {
-			var sx, sy int
-			switch o {
-			case 2:
-				sx, sy = w-1-x, y
-			case 3:
-				sx, sy = w-1-x, h-1-y
-			case 4:
-				sx, sy = x, h-1-y
-			case 5:
-				sx, sy = y, x
-			case 6:
-				sx, sy = y, h-1-x
-			case 7:
-				sx, sy = w-1-y, h-1-x
-			case 8:
-				sx, sy = w-1-y, x
-			default:
-				sx, sy = x, y
-			}
-			soff := sy*src.Stride + sx*4
-			doff := y*dst.Stride + x*4
-			copy(dst.Pix[doff:doff+4], src.Pix[soff:soff+4])
-		}
-	}
-	return dst
-}
-
-func rotateRGBA90CW(src *image.RGBA, times int) *image.RGBA {
-	if src == nil {
-		return nil
-	}
-	steps := ((times % 4) + 4) % 4
-	if steps == 0 {
-		return src
-	}
-	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	var dw, dh int
-	if steps%2 == 1 {
-		dw, dh = h, w
-	} else {
-		dw, dh = w, h
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
-	for y := range dh {
-		for x := range dw {
-			var sx, sy int
-			switch steps {
-			case 1: // 90 deg CW: (sx, sy) -> (h-1-sy, sx)
-				sx, sy = y, h-1-x
-			case 2: // 180 deg
-				sx, sy = w-1-x, h-1-y
-			case 3: // 270 deg CW
-				sx, sy = w-1-y, x
-			}
-			soff := sy*src.Stride + sx*4
-			doff := y*dst.Stride + x*4
-			copy(dst.Pix[doff:doff+4], src.Pix[soff:soff+4])
-		}
-	}
-	return dst
-}
-
-func decodeImageEditorRGBA(data []byte, ext string) (*image.RGBA, error) {
-	if len(data) == 0 {
-		return nil, errors.New("empty image data")
-	}
-	if strings.EqualFold(strings.TrimSpace(ext), ".svg") {
-		svg, err := ui.ParseSVG(data)
-		if err != nil {
-			return nil, err
-		}
-		w, h := ui.ImageSize(svg)
-		iw, ih := max(1, int(math.Round(float64(w)))), max(1, int(math.Round(float64(h))))
-		if iw < 256 && ih < 256 {
-			scale := 512.0 / float64(max(iw, ih))
-			iw = max(1, int(math.Round(float64(iw)*scale)))
-			ih = max(1, int(math.Round(float64(ih)*scale)))
-		}
-		if iw > imageEditorMaxSide || ih > imageEditorMaxSide {
-			scale := float64(imageEditorMaxSide) / float64(max(iw, ih))
-			iw = max(1, int(math.Round(float64(iw)*scale)))
-			ih = max(1, int(math.Round(float64(ih)*scale)))
-		}
-		rendered := ui.Render(func(c *ui.Context) {
-			ui.Image(c, svg).Size(float32(iw), float32(ih)).Fit(ui.FillBox)
-		}, iw, ih, 1)
-		return rendered, nil
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	rgba := imageEditorToRGBA(img)
-	if rgba == nil {
-		return nil, errors.New("empty decoded image")
-	}
-	if o := imageEditorEXIFOrientation(data); o > 1 {
-		rgba = orientRGBA(rgba, o)
-	}
-	rgba = downscaleRGBA(rgba, imageEditorMaxSide)
-	return rgba, nil
-}
-
-func buildMosaicGrid(img *image.RGBA) imageEditorMosaicGrid {
-	if img == nil {
-		return imageEditorMosaicGrid{}
-	}
-	w, h := img.Bounds().Dx(), img.Bounds().Dy()
-	if w <= 0 || h <= 0 {
-		return imageEditorMosaicGrid{}
-	}
-	cell := max(8, min(32, min(w, h)/36))
-	cols := (w + cell - 1) / cell
-	rows := (h + cell - 1) / cell
-	colors := make([]ui.Color, cols*rows)
-	for gy := range rows {
-		y0 := gy * cell
-		y1 := min(h, y0+cell)
-		for gx := range cols {
-			x0 := gx * cell
-			x1 := min(w, x0+cell)
-			var sr, sg, sb, sa int
-			for sy := y0; sy < y1; sy++ {
-				row := img.Pix[sy*img.Stride:]
-				for sx := x0; sx < x1; sx++ {
-					off := sx * 4
-					sr += int(row[off])
-					sg += int(row[off+1])
-					sb += int(row[off+2])
-					sa += int(row[off+3])
-				}
-			}
-			n := max(1, (x1-x0)*(y1-y0))
-			r := uint8((sr + n/2) / n)
-			g := uint8((sg + n/2) / n)
-			b := uint8((sb + n/2) / n)
-			a := float32((sa+n/2)/n) / 255.0
-			colors[gy*cols+gx] = ui.RGBA(r, g, b, a)
-		}
-	}
-	return imageEditorMosaicGrid{
-		cellSize: cell,
-		cols:     cols,
-		rows:     rows,
-		imgW:     w,
-		imgH:     h,
-		colors:   colors,
-	}
-}
-
-func addMosaicCellsForSegment(grid imageEditorMosaicGrid, a, b [2]float32, radiusNorm float32, seen map[imageEditorCell]struct{}, out *[]imageEditorCell) {
-	if grid.cols <= 0 || grid.rows <= 0 || grid.imgW <= 0 || grid.imgH <= 0 {
-		return
-	}
-	ref := float32(min(grid.imgW, grid.imgH))
-	radPx := max(float32(grid.cellSize)*0.65, radiusNorm*ref)
-	ax, ay := a[0]*float32(grid.imgW), a[1]*float32(grid.imgH)
-	bx, by := b[0]*float32(grid.imgW), b[1]*float32(grid.imgH)
-
-	minX := min(ax, bx) - radPx
-	maxX := max(ax, bx) + radPx
-	minY := min(ay, by) - radPx
-	maxY := max(ay, by) + radPx
-
-	gx0 := max(0, int(math.Floor(float64(minX)/float64(grid.cellSize))))
-	gx1 := min(grid.cols-1, int(math.Floor(float64(maxX)/float64(grid.cellSize))))
-	gy0 := max(0, int(math.Floor(float64(minY)/float64(grid.cellSize))))
-	gy1 := min(grid.rows-1, int(math.Floor(float64(maxY)/float64(grid.cellSize))))
-
-	dx, dy := bx-ax, by-ay
-	segLenSq := dx*dx + dy*dy
-	radSq := radPx * radPx
-
-	for gy := gy0; gy <= gy1; gy++ {
-		cy := (float32(gy) + 0.5) * float32(grid.cellSize)
-		for gx := gx0; gx <= gx1; gx++ {
-			cx := (float32(gx) + 0.5) * float32(grid.cellSize)
-			var t float32
-			if segLenSq > 0.0001 {
-				t = ((cx-ax)*dx + (cy-ay)*dy) / segLenSq
-				t = imgEditorClamp01(t)
-			}
-			px := ax + t*dx
-			py := ay + t*dy
-			ddx, ddy := cx-px, cy-py
-			if ddx*ddx+ddy*ddy <= radSq {
-				cell := imageEditorCell{GX: gx, GY: gy}
-				if _, ok := seen[cell]; !ok {
-					seen[cell] = struct{}{}
-					*out = append(*out, cell)
-				}
-			}
-		}
-	}
-}
-
-func collectMosaicCells(grid imageEditorMosaicGrid, points [][2]float32, radiusNorm float32) []imageEditorCell {
-	if len(points) == 0 || grid.cols <= 0 || grid.rows <= 0 {
-		return nil
-	}
-	seen := make(map[imageEditorCell]struct{}, len(points)*4)
-	var cells []imageEditorCell
-	if len(points) == 1 {
-		addMosaicCellsForSegment(grid, points[0], points[0], radiusNorm, seen, &cells)
-		return cells
-	}
-	for i := 1; i < len(points); i++ {
-		addMosaicCellsForSegment(grid, points[i-1], points[i], radiusNorm, seen, &cells)
-	}
-	return cells
-}
-
-func sampleBrushPolyline(points [][2]float32, imgRect ui.Rect) [][2]float32 {
-	if len(points) < 2 {
-		return nil
-	}
-	toX := func(nx float32) float32 { return imgRect.X + nx*imgRect.W }
-	toY := func(ny float32) float32 { return imgRect.Y + ny*imgRect.H }
-
-	if len(points) == 2 {
-		return [][2]float32{
-			{toX(points[0][0]), toY(points[0][1])},
-			{toX(points[1][0]), toY(points[1][1])},
-		}
-	}
-
-	out := make([][2]float32, 0, len(points)*4)
-	p0 := [2]float32{toX(points[0][0]), toY(points[0][1])}
-	out = append(out, p0)
-	cur := p0
-	const steps = 4
-	for i := 1; i < len(points)-1; i++ {
-		ctrl := [2]float32{toX(points[i][0]), toY(points[i][1])}
-		nxt := [2]float32{toX(points[i+1][0]), toY(points[i+1][1])}
-		mid := [2]float32{(ctrl[0] + nxt[0]) * 0.5, (ctrl[1] + nxt[1]) * 0.5}
-		for s := 1; s <= steps; s++ {
-			t := float32(s) / float32(steps)
-			u := 1 - t
-			px := u*u*cur[0] + 2*u*t*ctrl[0] + t*t*mid[0]
-			py := u*u*cur[1] + 2*u*t*ctrl[1] + t*t*mid[1]
-			out = append(out, [2]float32{px, py})
-		}
-		cur = mid
-	}
-	last := [2]float32{toX(points[len(points)-1][0]), toY(points[len(points)-1][1])}
-	out = append(out, last)
-	return out
-}
-
-func paintImageEditorAnnotation(p *ui.Painter, imgRect ui.Rect, mosaic imageEditorMosaicGrid, ann imageEditorAnnotation, selected bool) {
-	refDim := min(imgRect.W, imgRect.H)
-	col := imageEditorColorAt(ann.colorIdx)
-	strokeW := imageEditorStrokeWidth(ann.sizeIdx, refDim)
-
-	toX := func(nx float32) float32 { return imgRect.X + nx*imgRect.W }
-	toY := func(ny float32) float32 { return imgRect.Y + ny*imgRect.H }
-
-	switch ann.kind {
-	case imgToolMosaic:
-		if mosaic.cols <= 0 || mosaic.rows <= 0 || mosaic.imgW <= 0 || mosaic.imgH <= 0 {
-			return
-		}
-		sx := imgRect.W / float32(mosaic.imgW)
-		sy := imgRect.H / float32(mosaic.imgH)
-		for _, cell := range ann.mosaicCells {
-			if cell.GX < 0 || cell.GX >= mosaic.cols || cell.GY < 0 || cell.GY >= mosaic.rows {
-				continue
-			}
-			x0 := float32(cell.GX * mosaic.cellSize)
-			y0 := float32(cell.GY * mosaic.cellSize)
-			x1 := float32(min(mosaic.imgW, (cell.GX+1)*mosaic.cellSize))
-			y1 := float32(min(mosaic.imgH, (cell.GY+1)*mosaic.cellSize))
-			r := ui.Rect{
-				X: imgRect.X + x0*sx,
-				Y: imgRect.Y + y0*sy,
-				W: (x1 - x0) * sx,
-				H: (y1 - y0) * sy,
-			}
-			// Slight overlap prevents hairline seams at fractional scale factors.
-			r.W += 0.5
-			r.H += 0.5
-			p.Fill(r, mosaic.colors[cell.GY*mosaic.cols+cell.GX], 0)
-		}
-
-	case imgToolBrush:
-		if len(ann.points) == 0 {
-			return
-		}
-		if len(ann.points) == 1 {
-			cx, cy := toX(ann.points[0][0]), toY(ann.points[0][1])
-			r := strokeW * 0.5
-			p.Fill(ui.Rect{X: cx - r, Y: cy - r, W: strokeW, H: strokeW}, col, r)
-			return
-		}
-		sampled := sampleBrushPolyline(ann.points, imgRect)
-		if len(sampled) >= 2 {
-			p.StrokePolyline(sampled, strokeW, col)
-		}
-
-	case imgToolRect:
-		x0, y0 := toX(ann.start[0]), toY(ann.start[1])
-		x1, y1 := toX(ann.end[0]), toY(ann.end[1])
-		rx := min(x0, x1)
-		ry := min(y0, y1)
-		rw := max(x0, x1) - rx
-		rh := max(y0, y1) - ry
-		if rw < 1 && rh < 1 {
-			return
-		}
-		rad := min(strokeW*1.2, min(rw, rh)*0.2)
-		p.Stroke(ui.Rect{X: rx, Y: ry, W: rw, H: rh}, col, rad, strokeW)
-
-	case imgToolArrow:
-		x0, y0 := toX(ann.start[0]), toY(ann.start[1])
-		x1, y1 := toX(ann.end[0]), toY(ann.end[1])
-		dx, dy := x1-x0, y1-y0
-		dist := float32(math.Hypot(float64(dx), float64(dy)))
-		if dist < 2 {
-			return
-		}
-		ux, uy := dx/dist, dy/dist
-		px, py := -uy, ux
-		headLen := min(dist*0.48, max(strokeW*4.2, 12))
-		headHalfW := headLen * 0.44
-		notchDist := headLen * 0.72
-		shaftEndX := x1 - ux*notchDist
-		shaftEndY := y1 - uy*notchDist
-
-		p.StrokePolyline([][2]float32{{x0, y0}, {shaftEndX, shaftEndY}}, strokeW, col)
-
-		leftX := x1 - ux*headLen + px*headHalfW
-		leftY := y1 - uy*headLen + py*headHalfW
-		rightX := x1 - ux*headLen - px*headHalfW
-		rightY := y1 - uy*headLen - py*headHalfW
-		notchX := x1 - ux*(headLen*0.76)
-		notchY := y1 - uy*(headLen*0.76)
-
-		var head ui.Path
-		head.MoveTo(x1, y1).
-			LineTo(leftX, leftY).
-			LineTo(notchX, notchY).
-			LineTo(rightX, rightY).
-			Close()
-		p.FillPath(&head, col)
-
-	case imgToolStep:
-		num := ann.stepNum
-		if num <= 0 {
-			num = 1
-		}
-		r := imageEditorStepRadius(ann.sizeIdx, refDim)
-		cx := max(imgRect.X+r+2, min(imgRect.X+imgRect.W-r-2, toX(ann.start[0])))
-		cy := max(imgRect.Y+r+2, min(imgRect.Y+imgRect.H-r-2, toY(ann.start[1])))
-		circleRect := ui.Rect{X: cx - r, Y: cy - r, W: r * 2, H: r * 2}
-		p.Shadow(circleRect, r, 0, 2, 7, 0, ui.RGBA(0, 0, 0, 0.42))
-		p.Fill(circleRect, col, r)
-		rimCol := ui.RGBA(255, 255, 255, 0.94)
-		if col == imageEditorPalette[5] { // White badge gets dark contrast rim
-			rimCol = ui.RGBA(28, 28, 30, 0.72)
-		}
-		p.Stroke(circleRect, rimCol, r, max(float32(1.5), r*0.11))
-
-		numText := strconv.Itoa(num)
-		fontSize := r * 1.12
-		if len(numText) >= 2 {
-			fontSize = r * 0.90
-		}
-		ink := imageEditorTextInkForFill(col)
-		span := ui.Span{Text: numText, Size: fontSize, Weight: 700, Color: ink}
-		tw, th := p.MeasureText(0, span)
-		p.RichText(cx-tw*0.5, cy-th*0.5, 0, span)
-
-		if selected {
-			selR := r + 4
-			p.StrokeDashed(ui.Rect{X: cx - selR, Y: cy - selR, W: selR * 2, H: selR * 2}, ui.RGBA(255, 255, 255, 0.94), selR, 1.25)
-		}
-
-	case imgToolCallout:
-		displayText := strings.TrimSpace(ann.text)
-		ghost := false
-		if displayText == "" {
-			displayText = "…"
-			ghost = true
-		}
-		fontSize := imageEditorTextFontSize(ann.sizeIdx, refDim)
-		maxW := max(64, imgRect.W*0.58)
-		span := ui.Span{Text: displayText, Size: fontSize, Weight: 600, Color: imageEditorTextInkForFill(col)}
-		tw, th := p.MeasureText(maxW, span)
-		padX := max(float32(8), fontSize*0.46)
-		padY := max(float32(5), fontSize*0.26)
-		boxW := max(fontSize*1.8, tw+padX*2)
-		boxH := th + padY*2
-
-		bx := toX(ann.end[0]) - boxW*0.5
-		by := toY(ann.end[1]) - boxH*0.5
-		bx = max(imgRect.X+4, min(imgRect.X+imgRect.W-boxW-4, bx))
-		by = max(imgRect.Y+4, min(imgRect.Y+imgRect.H-boxH-4, by))
-		box := ui.Rect{X: bx, Y: by, W: boxW, H: boxH}
-		rad := max(float32(7), fontSize*0.36)
-
-		tx, ty := toX(ann.start[0]), toY(ann.start[1])
-		bcx, bcy := bx+boxW*0.5, by+boxH*0.5
-		dx, dy := tx-bcx, ty-bcy
-		dist := float32(math.Hypot(float64(dx), float64(dy)))
-		tipOutside := tx < bx || tx > bx+boxW || ty < by || ty > by+boxH
-
-		fillCol := col
-		if ghost {
-			fillCol = col.Alpha(0.75)
-		}
-		rimCol := ui.RGBA(255, 255, 255, 0.88)
-		if col == imageEditorPalette[5] {
-			rimCol = ui.RGBA(28, 28, 30, 0.55)
-		}
-
-		// Seamless triangular speech-bubble pointer tail aiming at ann.start.
-		if tipOutside && dist >= 4 {
-			ux, uy := dx/dist, dy/dist
-			px, py := -uy, ux
-			baseHalfW := min(max(float32(5.5), fontSize*0.34), min(boxW, boxH)*0.28)
-			anchorOffset := min(dist*0.20, min(boxW, boxH)*0.22)
-			ax := bcx + ux*anchorOffset
-			ay := bcy + uy*anchorOffset
-			var tail ui.Path
-			tail.MoveTo(tx, ty).
-				LineTo(ax+px*baseHalfW, ay+py*baseHalfW).
-				LineTo(ax-px*baseHalfW, ay-py*baseHalfW).
-				Close()
-			p.FillPath(&tail, fillCol)
-
-			// Crisp target dot at tip so the exact pointed element is unmistakable.
-			dotR := max(float32(3.2), fontSize*0.16)
-			dotRect := ui.Rect{X: tx - dotR, Y: ty - dotR, W: dotR * 2, H: dotR * 2}
-			p.Fill(dotRect, fillCol, dotR)
-			p.Stroke(dotRect, rimCol, dotR, 1.25)
-		}
-
-		p.Shadow(box, rad, 0, 3, 10, 0, ui.RGBA(0, 0, 0, 0.36))
-		p.Fill(box, fillCol, rad)
-		p.Stroke(box, rimCol, rad, 1.25)
-		p.RichText(bx+padX, by+padY, maxW, span)
-
-		if selected {
-			selBox := ui.Rect{X: bx - 3, Y: by - 3, W: boxW + 6, H: boxH + 6}
-			p.StrokeDashed(selBox, ui.RGBA(255, 255, 255, 0.94), rad+2, 1.25)
-			// Draggable pointer tip handle.
-			hr := float32(6)
-			hRect := ui.Rect{X: tx - hr, Y: ty - hr, W: hr * 2, H: hr * 2}
-			p.Fill(hRect, ui.RGB(255, 255, 255), hr)
-			p.Stroke(hRect, col, hr, 2)
-		}
-
-	case imgToolText:
-		if strings.TrimSpace(ann.text) == "" {
-			return
-		}
-		fontSize := imageEditorTextFontSize(ann.sizeIdx, refDim)
-		maxW := max(48, imgRect.W*0.86)
-		span := ui.Span{Text: ann.text, Size: fontSize, Weight: 600, Color: col}
-		tw, th := p.MeasureText(maxW, span)
-		padX := max(float32(6), fontSize*0.36)
-		padY := max(float32(3), fontSize*0.18)
-		boxW := tw + padX*2
-		boxH := th + padY*2
-
-		// Clamp label inside image bounds so annotations near edges stay legible.
-		bx := toX(ann.start[0]) - boxW*0.5
-		by := toY(ann.start[1]) - boxH*0.5
-		bx = max(imgRect.X+2, min(imgRect.X+imgRect.W-boxW-2, bx))
-		by = max(imgRect.Y+2, min(imgRect.Y+imgRect.H-boxH-2, by))
-		box := ui.Rect{X: bx, Y: by, W: boxW, H: boxH}
-
-		if ann.textFillBg {
-			rad := max(float32(5), fontSize*0.28)
-			p.Fill(box, col, rad)
-			ink := imageEditorTextInkForFill(col)
-			p.RichText(bx+padX, by+padY, maxW, ui.Span{Text: ann.text, Size: fontSize, Weight: 600, Color: ink})
-		} else {
-			shadowCol := ui.RGBA(0, 0, 0, 0.72)
-			if col == imageEditorPalette[6] { // Dark ink gets subtle light halo
-				shadowCol = ui.RGBA(255, 255, 255, 0.72)
-			}
-			off := max(float32(1), fontSize*0.06)
-			p.RichText(bx+padX+off, by+padY+off, maxW, ui.Span{Text: ann.text, Size: fontSize, Weight: 600, Color: shadowCol})
-			p.RichText(bx+padX, by+padY, maxW, span)
-		}
-		if selected {
-			selBox := ui.Rect{X: bx - 3, Y: by - 3, W: boxW + 6, H: boxH + 6}
-			p.StrokeDashed(selBox, ui.RGBA(255, 255, 255, 0.92), 6, 1.25)
-		}
-	}
-}
-
-func paintImageEditorScene(
-	p *ui.Painter, imgRect ui.Rect, bmp *ui.Bitmap,
-	mosaic imageEditorMosaicGrid,
-	annotations []imageEditorAnnotation,
-	activeAnn *imageEditorAnnotation,
-	selectedTextIdx int,
-	showSelection bool,
-) {
-	if bmp == nil || imgRect.W <= 0 || imgRect.H <= 0 {
-		return
-	}
-	p.Clip(imgRect, 0, func() {
-		p.Image(bmp, imgRect, ui.FillBox)
-		for i, ann := range annotations {
-			sel := showSelection && i == selectedTextIdx && isSelectableAnnotationKind(ann.kind)
-			paintImageEditorAnnotation(p, imgRect, mosaic, ann, sel)
-		}
-		if activeAnn != nil {
-			paintImageEditorAnnotation(p, imgRect, mosaic, *activeAnn, false)
-		}
-	})
-}
-
-func exportImageEditorPNG(
-	workingRGBA *image.RGBA,
-	workingBmp *ui.Bitmap,
-	mosaic imageEditorMosaicGrid,
-	crop imageEditorNormRect,
-	annotations []imageEditorAnnotation,
-) ([]byte, *ui.Bitmap, int, int, error) {
-	if workingRGBA == nil {
-		return nil, nil, 0, 0, errors.New("no working image")
-	}
-	fullW, fullH := workingRGBA.Bounds().Dx(), workingRGBA.Bounds().Dy()
-	if fullW <= 0 || fullH <= 0 {
-		return nil, nil, 0, 0, errors.New("invalid working image dimensions")
-	}
-	cropPx := crop.pixelBounds(fullW, fullH)
-	outW, outH := cropPx.Dx(), cropPx.Dy()
-	if outW <= 0 || outH <= 0 {
-		return nil, nil, 0, 0, errors.New("invalid crop dimensions")
-	}
-	if workingBmp == nil {
-		workingBmp = ui.NewBitmap(workingRGBA)
-	}
-	annCopy := cloneImageEditorAnnotations(annotations)
-	rendered := ui.Render(func(c *ui.Context) {
-		ui.Box(c).Size(float32(outW), float32(outH)).Draw(func(p *ui.Painter, r ui.Rect) {
-			imgRect := ui.Rect{
-				X: r.X - float32(cropPx.Min.X),
-				Y: r.Y - float32(cropPx.Min.Y),
-				W: float32(fullW),
-				H: float32(fullH),
-			}
-			paintImageEditorScene(p, imgRect, workingBmp, mosaic, annCopy, nil, -1, false)
-		})
-	}, outW, outH, 1)
-	if rendered == nil {
-		return nil, nil, 0, 0, errors.New("failed to render edited image")
-	}
-	var buf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
-	if err := enc.Encode(&buf, rendered); err != nil {
-		return nil, nil, 0, 0, err
-	}
-	previewBmp := ui.NewBitmap(rendered)
-	return buf.Bytes(), previewBmp, outW, outH, nil
-}
 
 func (a *app) readImageEditorSourceBytes(serverID string, m agentsvc.MediaInput) ([]byte, string, error) {
 	src := agentMediaItemSource(m)
@@ -1819,7 +1004,7 @@ func paintCropOverlay(p *ui.Painter, imgRect ui.Rect, crop imageEditorNormRect, 
 	}
 	scrimAlpha := float32(0.58)
 	if !activeCropTool {
-		if crop.isFull() {
+		if crop.IsFull() {
 			return
 		}
 		scrimAlpha = 0.72
@@ -1902,12 +1087,12 @@ func (st *agentImageEditor) hitTestStepAnnotation(x, y float32, imgRect ui.Rect,
 	}
 	for i := len(st.annotations) - 1; i >= 0; i-- {
 		ann := st.annotations[i]
-		if ann.kind != imgToolStep {
+		if ann.Kind != imgToolStep {
 			continue
 		}
-		r := imageEditorStepRadius(ann.sizeIdx, refDim)
-		cx := max(imgRect.X+r+2, min(imgRect.X+imgRect.W-r-2, imgRect.X+ann.start[0]*imgRect.W))
-		cy := max(imgRect.Y+r+2, min(imgRect.Y+imgRect.H-r-2, imgRect.Y+ann.start[1]*imgRect.H))
+		r := imageEditorStepRadius(ann.SizeIdx, refDim)
+		cx := max(imgRect.X+r+2, min(imgRect.X+imgRect.W-r-2, imgRect.X+ann.Start[0]*imgRect.W))
+		cy := max(imgRect.Y+r+2, min(imgRect.Y+imgRect.H-r-2, imgRect.Y+ann.Start[1]*imgRect.H))
 		hitR := r + pad
 		dx, dy := x-cx, y-cy
 		if dx*dx+dy*dy <= hitR*hitR {
@@ -1923,9 +1108,9 @@ func (st *agentImageEditor) hitTestCalloutTip(x, y float32, imgRect ui.Rect, tou
 		rad = 22
 	}
 	// Prefer currently selected callout's tip handle first.
-	if idx := st.selectedTextIdx; idx >= 0 && idx < len(st.annotations) && st.annotations[idx].kind == imgToolCallout {
-		tx := imgRect.X + st.annotations[idx].start[0]*imgRect.W
-		ty := imgRect.Y + st.annotations[idx].start[1]*imgRect.H
+	if idx := st.selectedTextIdx; idx >= 0 && idx < len(st.annotations) && st.annotations[idx].Kind == imgToolCallout {
+		tx := imgRect.X + st.annotations[idx].Start[0]*imgRect.W
+		ty := imgRect.Y + st.annotations[idx].Start[1]*imgRect.H
 		if math.Hypot(float64(x-tx), float64(y-ty)) <= rad {
 			return idx
 		}
@@ -1942,17 +1127,17 @@ func (st *agentImageEditor) hitTestCalloutBubble(c *ui.Context, x, y float32, im
 	}
 	for i := len(st.annotations) - 1; i >= 0; i-- {
 		ann := st.annotations[i]
-		if ann.kind != imgToolCallout || strings.TrimSpace(ann.text) == "" {
+		if ann.Kind != imgToolCallout || strings.TrimSpace(ann.Text) == "" {
 			continue
 		}
-		fontSize := imageEditorTextFontSize(ann.sizeIdx, refDim)
-		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.text, Size: fontSize, Weight: 600})
+		fontSize := imageEditorTextFontSize(ann.SizeIdx, refDim)
+		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: 600})
 		padX := max(float32(8), fontSize*0.46)
 		padY := max(float32(5), fontSize*0.26)
 		boxW := max(fontSize*1.8, tw+padX*2)
 		boxH := th + padY*2
-		bx := imgRect.X + ann.end[0]*imgRect.W - boxW*0.5
-		by := imgRect.Y + ann.end[1]*imgRect.H - boxH*0.5
+		bx := imgRect.X + ann.End[0]*imgRect.W - boxW*0.5
+		by := imgRect.Y + ann.End[1]*imgRect.H - boxH*0.5
 		bx = max(imgRect.X+4, min(imgRect.X+imgRect.W-boxW-4, bx))
 		by = max(imgRect.Y+4, min(imgRect.Y+imgRect.H-boxH-4, by))
 		if x >= bx-pad && x <= bx+boxW+pad && y >= by-pad && y <= by+boxH+pad {
@@ -1987,17 +1172,17 @@ func (st *agentImageEditor) hitTestTextAnnotation(c *ui.Context, x, y float32, i
 	}
 	for i := len(st.annotations) - 1; i >= 0; i-- {
 		ann := st.annotations[i]
-		if ann.kind != imgToolText || strings.TrimSpace(ann.text) == "" {
+		if ann.Kind != imgToolText || strings.TrimSpace(ann.Text) == "" {
 			continue
 		}
-		fontSize := imageEditorTextFontSize(ann.sizeIdx, refDim)
-		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.text, Size: fontSize, Weight: 600})
+		fontSize := imageEditorTextFontSize(ann.SizeIdx, refDim)
+		tw, th := c.MeasureText(maxW, ui.Span{Text: ann.Text, Size: fontSize, Weight: 600})
 		padX := max(float32(6), fontSize*0.36)
 		padY := max(float32(3), fontSize*0.18)
 		boxW := tw + padX*2
 		boxH := th + padY*2
-		bx := imgRect.X + ann.start[0]*imgRect.W - boxW*0.5
-		by := imgRect.Y + ann.start[1]*imgRect.H - boxH*0.5
+		bx := imgRect.X + ann.Start[0]*imgRect.W - boxW*0.5
+		by := imgRect.Y + ann.Start[1]*imgRect.H - boxH*0.5
 		bx = max(imgRect.X+2, min(imgRect.X+imgRect.W-boxW-2, bx))
 		by = max(imgRect.Y+2, min(imgRect.Y+imgRect.H-boxH-2, by))
 		if x >= bx-pad && x <= bx+boxW+pad && y >= by-pad && y <= by+boxH+pad {
@@ -2123,17 +1308,17 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 			return
 		}
 		ann := st.annotations[idx]
-		switch ann.kind {
+		switch ann.Kind {
 		case imgToolText:
 			st.selectedTextIdx = idx
 			st.editingText = true
 			st.editingTextIdx = idx
 			st.editingTextKind = imgToolText
-			st.textPos = ann.start
-			st.textDraft = ann.text
-			st.colorIdx = ann.colorIdx
-			st.sizeIdx = ann.sizeIdx
-			st.textFillBg = ann.textFillBg
+			st.textPos = ann.Start
+			st.textDraft = ann.Text
+			st.colorIdx = ann.ColorIdx
+			st.sizeIdx = ann.SizeIdx
+			st.textFillBg = ann.TextFillBg
 			st.textWantFocus = true
 			a.invalidateAllWindows()
 		case imgToolCallout:
@@ -2141,11 +1326,11 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 			st.editingText = true
 			st.editingTextIdx = idx
 			st.editingTextKind = imgToolCallout
-			st.calloutTip = ann.start
-			st.textPos = ann.end
-			st.textDraft = ann.text
-			st.colorIdx = ann.colorIdx
-			st.sizeIdx = ann.sizeIdx
+			st.calloutTip = ann.Start
+			st.textPos = ann.End
+			st.textDraft = ann.Text
+			st.colorIdx = ann.ColorIdx
+			st.sizeIdx = ann.SizeIdx
 			st.textWantFocus = true
 			a.invalidateAllWindows()
 		}
@@ -2211,9 +1396,9 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 			active := st.sizeIdx == sIdx
 			b := imageEditorToolbarButton(c, "img-editor-size-"+strconv.Itoa(sIdx), sizeLabels[sIdx], ctrlSize, active, true, p.Accent, func() {
 				st.sizeIdx = sIdx
-				if st.selectedTextIdx >= 0 && st.selectedTextIdx < len(st.annotations) && isSelectableAnnotationKind(st.annotations[st.selectedTextIdx].kind) && !st.editingText {
+				if st.selectedTextIdx >= 0 && st.selectedTextIdx < len(st.annotations) && isSelectableAnnotationKind(st.annotations[st.selectedTextIdx].Kind) && !st.editingText {
 					st.pushUndo()
-					st.annotations[st.selectedTextIdx].sizeIdx = sIdx
+					st.annotations[st.selectedTextIdx].SizeIdx = sIdx
 				}
 				a.invalidateAllWindows()
 			})
@@ -2245,9 +1430,9 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 			ui.Box(c).Size(1, 14).Background(sepCol).Shrink(0)
 			bgBtn := imageEditorToolbarButton(c, "img-editor-text-bg", tx.AgentImageEditorTextBgToggle(), ctrlSize, st.textFillBg, true, p.Accent, func() {
 				st.textFillBg = !st.textFillBg
-				if st.selectedTextIdx >= 0 && st.selectedTextIdx < len(st.annotations) && st.annotations[st.selectedTextIdx].kind == imgToolText && !st.editingText {
+				if st.selectedTextIdx >= 0 && st.selectedTextIdx < len(st.annotations) && st.annotations[st.selectedTextIdx].Kind == imgToolText && !st.editingText {
 					st.pushUndo()
-					st.annotations[st.selectedTextIdx].textFillBg = st.textFillBg
+					st.annotations[st.selectedTextIdx].TextFillBg = st.textFillBg
 				}
 				a.invalidateAllWindows()
 			})
@@ -2264,7 +1449,7 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 		}
 
 		if includeContextual && (st.tool == imgToolText || st.tool == imgToolStep || st.tool == imgToolCallout) && st.selectedTextIdx >= 0 && st.selectedTextIdx < len(st.annotations) && !st.editingText {
-			selKind := st.annotations[st.selectedTextIdx].kind
+			selKind := st.annotations[st.selectedTextIdx].Kind
 			if selKind == imgToolText || selKind == imgToolCallout {
 				editBtn := imageEditorToolbarButton(c, "img-editor-text-edit", tx.AgentImageEdit(), ctrlSize, false, true, p.Accent, func() {
 					beginEditSelected(st.selectedTextIdx)
@@ -2299,9 +1484,9 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 				OnClick(func() {
 					playTouchHapticSelection(c)
 					st.colorIdx = cIdx
-					if st.selectedTextIdx >= 0 && st.selectedTextIdx < len(st.annotations) && isSelectableAnnotationKind(st.annotations[st.selectedTextIdx].kind) && !st.editingText {
+					if st.selectedTextIdx >= 0 && st.selectedTextIdx < len(st.annotations) && isSelectableAnnotationKind(st.annotations[st.selectedTextIdx].Kind) && !st.editingText {
 						st.pushUndo()
-						st.annotations[st.selectedTextIdx].colorIdx = cIdx
+						st.annotations[st.selectedTextIdx].ColorIdx = cIdx
 					}
 					a.invalidateAllWindows()
 				})
@@ -2445,7 +1630,7 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 						ui.Text(c, st.label).FontSize(12).FontWeight(500).TextColor(white).
 							MaxWidth(max(float32(90), panelW-280)).SingleLine().Ellipsis("…")
 						if iw > 0 && ih > 0 {
-							cropPx := st.crop.pixelBounds(iw, ih)
+							cropPx := st.crop.PixelBounds(iw, ih)
 							ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(cropPx.Dx()), strconv.Itoa(cropPx.Dy()))).
 								FontSize(11).TextColor(whiteMuted).FontFeatures("tnum").SingleLine().Shrink(0)
 						}
@@ -2533,12 +1718,12 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 					}
 					if st.editingTextKind == imgToolCallout {
 						ghost := imageEditorAnnotation{
-							kind:     imgToolCallout,
-							colorIdx: st.colorIdx,
-							sizeIdx:  st.sizeIdx,
-							start:    st.calloutTip,
-							end:      st.textPos,
-							text:     st.textDraft,
+							Kind:     imgToolCallout,
+							ColorIdx: st.colorIdx,
+							SizeIdx:  st.sizeIdx,
+							Start:    st.calloutTip,
+							End:      st.textPos,
+							Text:     st.textDraft,
 						}
 						activeAnn = &ghost
 					} else if dockedTextInput && st.editingTextKind == imgToolText {
@@ -2547,12 +1732,12 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 							liveText = "…"
 						}
 						ghost := imageEditorAnnotation{
-							kind:       imgToolText,
-							colorIdx:   st.colorIdx,
-							sizeIdx:    st.sizeIdx,
-							start:      st.textPos,
-							text:       liveText,
-							textFillBg: st.textFillBg,
+							Kind:       imgToolText,
+							ColorIdx:   st.colorIdx,
+							SizeIdx:    st.sizeIdx,
+							Start:      st.textPos,
+							Text:       liveText,
+							TextFillBg: st.textFillBg,
 						}
 						activeAnn = &ghost
 					}
@@ -2606,10 +1791,10 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 							st.selectedTextIdx = -1
 							st.dragging = true
 							st.activeAnn = &imageEditorAnnotation{
-								kind:     imgToolBrush,
-								colorIdx: st.colorIdx,
-								sizeIdx:  st.sizeIdx,
-								points:   [][2]float32{pt},
+								Kind:     imgToolBrush,
+								ColorIdx: st.colorIdx,
+								SizeIdx:  st.sizeIdx,
+								Points:   [][2]float32{pt},
 							}
 							a.invalidateAllWindows()
 							return true
@@ -2622,10 +1807,10 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 							addMosaicCellsForSegment(st.mosaicGrid, pt, pt, imageEditorMosaicRadiusNorm(st.sizeIdx), seen, &cells)
 							st.activeMosaicSet = seen
 							st.activeAnn = &imageEditorAnnotation{
-								kind:        imgToolMosaic,
-								sizeIdx:     st.sizeIdx,
-								points:      [][2]float32{pt},
-								mosaicCells: cells,
+								Kind:        imgToolMosaic,
+								SizeIdx:     st.sizeIdx,
+								Points:      [][2]float32{pt},
+								MosaicCells: cells,
 							}
 							a.invalidateAllWindows()
 							return true
@@ -2634,11 +1819,11 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 							st.selectedTextIdx = -1
 							st.dragging = true
 							st.activeAnn = &imageEditorAnnotation{
-								kind:     st.tool,
-								colorIdx: st.colorIdx,
-								sizeIdx:  st.sizeIdx,
-								start:    pt,
-								end:      pt,
+								Kind:     st.tool,
+								ColorIdx: st.colorIdx,
+								SizeIdx:  st.sizeIdx,
+								Start:    pt,
+								End:      pt,
 							}
 							a.invalidateAllWindows()
 							return true
@@ -2646,13 +1831,13 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 						case imgToolStep:
 							if hit := st.hitTestStepAnnotation(ev.X, ev.Y, imgLocalRect, isTouch); hit >= 0 {
 								st.selectedTextIdx = hit
-								st.colorIdx = st.annotations[hit].colorIdx
-								st.sizeIdx = st.annotations[hit].sizeIdx
+								st.colorIdx = st.annotations[hit].ColorIdx
+								st.sizeIdx = st.annotations[hit].SizeIdx
 								st.dragging = true
 								st.draggingText = true
 								st.dragAnnPart = 1
 								st.textDragStart = pt
-								st.textOrigPos = st.annotations[hit].start
+								st.textOrigPos = st.annotations[hit].Start
 								st.textMoved = false
 								a.invalidateAllWindows()
 								return true
@@ -2660,11 +1845,11 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 							// Tap empty area places next sequential numbered badge and allows immediate repositioning.
 							st.pushUndo()
 							st.annotations = append(st.annotations, imageEditorAnnotation{
-								kind:     imgToolStep,
-								colorIdx: st.colorIdx,
-								sizeIdx:  st.sizeIdx,
-								start:    pt,
-								stepNum:  st.nextStepNumber(),
+								Kind:     imgToolStep,
+								ColorIdx: st.colorIdx,
+								SizeIdx:  st.sizeIdx,
+								Start:    pt,
+								StepNum:  st.nextStepNumber(),
 							})
 							idx := len(st.annotations) - 1
 							st.selectedTextIdx = idx
@@ -2684,7 +1869,7 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 								st.draggingText = true
 								st.dragAnnPart = 2
 								st.textDragStart = pt
-								st.textOrigPos = st.annotations[tipHit].start
+								st.textOrigPos = st.annotations[tipHit].Start
 								st.textMoved = false
 								a.invalidateAllWindows()
 								return true
@@ -2695,13 +1880,13 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 									return true
 								}
 								st.selectedTextIdx = hit
-								st.colorIdx = st.annotations[hit].colorIdx
-								st.sizeIdx = st.annotations[hit].sizeIdx
+								st.colorIdx = st.annotations[hit].ColorIdx
+								st.sizeIdx = st.annotations[hit].SizeIdx
 								st.dragging = true
 								st.draggingText = true
 								st.dragAnnPart = 1
 								st.textDragStart = pt
-								st.textOrigPos = st.annotations[hit].end
+								st.textOrigPos = st.annotations[hit].End
 								st.textMoved = false
 								a.invalidateAllWindows()
 								return true
@@ -2710,11 +1895,11 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 							st.selectedTextIdx = -1
 							st.dragging = true
 							st.activeAnn = &imageEditorAnnotation{
-								kind:     imgToolCallout,
-								colorIdx: st.colorIdx,
-								sizeIdx:  st.sizeIdx,
-								start:    pt,
-								end:      pt,
+								Kind:     imgToolCallout,
+								ColorIdx: st.colorIdx,
+								SizeIdx:  st.sizeIdx,
+								Start:    pt,
+								End:      pt,
 							}
 							a.invalidateAllWindows()
 							return true
@@ -2732,7 +1917,7 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 								st.draggingText = true
 								st.dragAnnPart = 1
 								st.textDragStart = pt
-								st.textOrigPos = st.annotations[hit].start
+								st.textOrigPos = st.annotations[hit].Start
 								st.textMoved = false
 								a.invalidateAllWindows()
 								return true
@@ -2775,7 +1960,7 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 						pt := toNorm(ev.X, ev.Y)
 						if st.draggingText {
 							idx := st.selectedTextIdx
-							if idx >= 0 && idx < len(st.annotations) && isSelectableAnnotationKind(st.annotations[idx].kind) {
+							if idx >= 0 && idx < len(st.annotations) && isSelectableAnnotationKind(st.annotations[idx].Kind) {
 								dx := pt[0] - st.textDragStart[0]
 								dy := pt[1] - st.textDragStart[1]
 								if math.Hypot(float64(dx*dispW), float64(dy*dispH)) >= 1.5 {
@@ -2787,10 +1972,10 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 										imgEditorClamp01(st.textOrigPos[0] + dx),
 										imgEditorClamp01(st.textOrigPos[1] + dy),
 									}
-									if st.annotations[idx].kind == imgToolCallout && st.dragAnnPart == 1 {
-										st.annotations[idx].end = nextPt
+									if st.annotations[idx].Kind == imgToolCallout && st.dragAnnPart == 1 {
+										st.annotations[idx].End = nextPt
 									} else {
-										st.annotations[idx].start = nextPt
+										st.annotations[idx].Start = nextPt
 									}
 									a.invalidateAllWindows()
 								}
@@ -2807,26 +1992,26 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 							return true
 						}
 						if st.activeAnn != nil {
-							switch st.activeAnn.kind {
+							switch st.activeAnn.Kind {
 							case imgToolBrush:
-								last := st.activeAnn.points[len(st.activeAnn.points)-1]
+								last := st.activeAnn.Points[len(st.activeAnn.Points)-1]
 								if math.Hypot(float64((pt[0]-last[0])*dispW), float64((pt[1]-last[1])*dispH)) >= 1.2 {
-									st.activeAnn.points = append(st.activeAnn.points, pt)
+									st.activeAnn.Points = append(st.activeAnn.Points, pt)
 									a.invalidateAllWindows()
 								}
 							case imgToolMosaic:
-								last := st.activeAnn.points[len(st.activeAnn.points)-1]
+								last := st.activeAnn.Points[len(st.activeAnn.Points)-1]
 								if math.Hypot(float64((pt[0]-last[0])*dispW), float64((pt[1]-last[1])*dispH)) >= 1.2 {
-									st.activeAnn.points = append(st.activeAnn.points, pt)
+									st.activeAnn.Points = append(st.activeAnn.Points, pt)
 									addMosaicCellsForSegment(
 										st.mosaicGrid, last, pt,
-										imageEditorMosaicRadiusNorm(st.activeAnn.sizeIdx),
-										st.activeMosaicSet, &st.activeAnn.mosaicCells,
+										imageEditorMosaicRadiusNorm(st.activeAnn.SizeIdx),
+										st.activeMosaicSet, &st.activeAnn.MosaicCells,
 									)
 									a.invalidateAllWindows()
 								}
 							case imgToolRect, imgToolArrow, imgToolCallout:
-								st.activeAnn.end = pt
+								st.activeAnn.End = pt
 								a.invalidateAllWindows()
 							}
 							return true
@@ -2865,53 +2050,53 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 							st.activeMosaicSet = nil
 							if !ev.Canceled {
 								endPt := toNorm(ev.X, ev.Y)
-								if ann.kind == imgToolCallout {
-									ann.end = endPt
-									dx := (ann.end[0] - ann.start[0]) * dispW
-									dy := (ann.end[1] - ann.start[1]) * dispH
+								if ann.Kind == imgToolCallout {
+									ann.End = endPt
+									dx := (ann.End[0] - ann.Start[0]) * dispW
+									dy := (ann.End[1] - ann.Start[1]) * dispH
 									if math.Hypot(float64(dx), float64(dy)) < 14 {
-										ann.end = defaultCalloutBubblePos(ann.start)
+										ann.End = defaultCalloutBubblePos(ann.Start)
 									}
 									st.editingText = true
 									st.editingTextIdx = -1
 									st.editingTextKind = imgToolCallout
-									st.calloutTip = ann.start
-									st.textPos = ann.end
+									st.calloutTip = ann.Start
+									st.textPos = ann.End
 									st.textDraft = ""
 									st.textWantFocus = true
 									a.invalidateAllWindows()
 									return true
 								}
-								switch ann.kind {
+								switch ann.Kind {
 								case imgToolBrush:
-									if len(ann.points) > 0 {
-										last := ann.points[len(ann.points)-1]
+									if len(ann.Points) > 0 {
+										last := ann.Points[len(ann.Points)-1]
 										if math.Hypot(float64((endPt[0]-last[0])*dispW), float64((endPt[1]-last[1])*dispH)) >= 1.2 {
-											ann.points = append(ann.points, endPt)
+											ann.Points = append(ann.Points, endPt)
 										}
 									}
 								case imgToolMosaic:
-									if len(ann.points) > 0 {
-										last := ann.points[len(ann.points)-1]
+									if len(ann.Points) > 0 {
+										last := ann.Points[len(ann.Points)-1]
 										if math.Hypot(float64((endPt[0]-last[0])*dispW), float64((endPt[1]-last[1])*dispH)) >= 1.2 {
-											ann.points = append(ann.points, endPt)
+											ann.Points = append(ann.Points, endPt)
 											if seenMosaic == nil {
-												seenMosaic = make(map[imageEditorCell]struct{}, len(ann.mosaicCells)+8)
+												seenMosaic = make(map[imageEditorCell]struct{}, len(ann.MosaicCells)+8)
 											}
 											addMosaicCellsForSegment(
 												st.mosaicGrid, last, endPt,
-												imageEditorMosaicRadiusNorm(ann.sizeIdx),
-												seenMosaic, &ann.mosaicCells,
+												imageEditorMosaicRadiusNorm(ann.SizeIdx),
+												seenMosaic, &ann.MosaicCells,
 											)
 										}
 									}
 								case imgToolRect, imgToolArrow:
-									ann.end = endPt
+									ann.End = endPt
 								}
 								commit := true
-								if ann.kind == imgToolRect || ann.kind == imgToolArrow {
-									dx := (ann.end[0] - ann.start[0]) * dispW
-									dy := (ann.end[1] - ann.start[1]) * dispH
+								if ann.Kind == imgToolRect || ann.Kind == imgToolArrow {
+									dx := (ann.End[0] - ann.Start[0]) * dispW
+									dy := (ann.End[1] - ann.Start[1]) * dispH
 									if math.Hypot(float64(dx), float64(dy)) < 4 {
 										commit = false
 									}
@@ -2994,7 +2179,7 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 			if isPhone {
 				ui.Column(c.Key("img-editor-stage-wrap")).FillWidth().Grow(1).MinHeight(0).Center().Gap(4).Children(func() {
 					if !dockedTextInput && iw > 0 && ih > 0 && (st.tool == imgToolCrop || st.rotation != 0) {
-						cropPx := st.crop.pixelBounds(iw, ih)
+						cropPx := st.crop.PixelBounds(iw, ih)
 						ui.Row(c.Key("img-editor-dim-pill")).Padding(2, 8).Radius(8).
 							Background(pillBg).Border(0.5, pillBorder).Children(func() {
 							ui.Text(c, tx.AgentImagePreviewSize(strconv.Itoa(cropPx.Dx()), strconv.Itoa(cropPx.Dy()))).
@@ -3168,7 +2353,7 @@ func (a *app) agentImageEditorOverlayForWindow(c *ui.Context, t *ui.Theme, p uiP
 						})
 					}
 					ui.Box(c).Size(1, 14).Background(sepCol).Shrink(0)
-					canResetCrop := !st.crop.isFull()
+					canResetCrop := !st.crop.IsFull()
 					rcBtn := ui.ButtonBase(c.Key("img-editor-crop-reset")).
 						Height(optBtnH).Padding(0, 11).Radius(8).Center().Shrink(0).
 						Label(tx.AgentImageEditorCropReset()).Tooltip(tx.AgentImageEditorCropReset()).

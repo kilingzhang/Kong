@@ -5495,8 +5495,8 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	tt1.Advance(6 * time.Second)
 	blkID1 := a1.ensureLayout().activeWindow().FocusedBlockID
 	pv1 := a1.agent.ensurePaneView(blkID1)
-	if pv1.cosmos.elapsed <= 5.0 {
-		t.Fatalf("expected director elapsed to advance across multi-second run, got %.2fs", pv1.cosmos.elapsed)
+	if pv1.cosmos.Elapsed() <= 5.0 {
+		t.Fatalf("expected director elapsed to advance across multi-second run, got %.2fs", pv1.cosmos.Elapsed())
 	}
 
 	// 3. Natural motion also animates cleanly.
@@ -5533,7 +5533,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	pvKey.draft = "design a quantum cosmos"
 	ttTypedKey.Frame()
 	ttTypedKey.Advance(140 * time.Millisecond)
-	if !pvKey.cosmos.pulses[0].active && pvKey.cosmos.pulseHead == 0 {
+	if !pvKey.cosmos.PulseActive(0) && pvKey.cosmos.PulseHead() == 0 {
 		t.Fatal("expected draft change to emit composer breathing pulse")
 	}
 	if pulseDiff := countCosmosRegionDiffPixels(baseKeyImg, ttTypedKey.Image(), 260, 120, 460, 250); pulseDiff <= 15 {
@@ -5567,18 +5567,15 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	// 8. Terraria Starfury & Star Wrath: ambient weights, click-to-summon ("指哪落哪"), composer isolation, submit volley, and impact burst.
 	var sawStarfury, sawWrath bool
 	var probe cosmosDirectorState
-	probe.init(0x51a4f00d, time.Now())
+	probe.Init(0x51a4f00d, time.Now())
 	for i := 0; i < 200; i++ {
-		k := probe.pickKind()
+		k := probe.PickKindAndAdvance()
 		if k == cosmosKindStarfury {
 			sawStarfury = true
 		}
 		if k == cosmosKindMeteorTrio {
 			sawWrath = true
 		}
-		probe.lastKind2 = probe.lastKind1
-		probe.lastKind1 = k
-		probe.lastZone = (probe.lastZone + 1) % 3
 	}
 	if !sawStarfury || !sawWrath {
 		t.Fatalf("expected ambient pickKind to emit both Starfury (%v) and Star Wrath (%v)", sawStarfury, sawWrath)
@@ -5596,10 +5593,10 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	aClick, ttClick := makeApp(strikeSeed)
 	blkClick := aClick.ensureLayout().activeWindow().FocusedBlockID
 	pvClick := aClick.agent.ensurePaneView(blkClick)
-	beforeHead := pvClick.cosmos.strikeHead
+	beforeHead := pvClick.cosmos.StrikeHead()
 	ttClick.ClickAt(380, 175)
-	if pvClick.cosmos.strikeHead <= beforeHead {
-		t.Fatalf("expected clicking open sky to summon a Starfury strike (head stayed %d)", pvClick.cosmos.strikeHead)
+	if pvClick.cosmos.StrikeHead() <= beforeHead {
+		t.Fatalf("expected clicking open sky to summon a Starfury strike (head stayed %d)", pvClick.cosmos.StrikeHead())
 	}
 	ttClick.Advance(300 * time.Millisecond)
 	if flightDiff := countCosmosRegionDiffPixels(baseFlightImg, ttClick.Image(), 280, 44, 520, 210); flightDiff <= 35 {
@@ -5631,17 +5628,17 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 	saveCosmosSnap(ttClick, "starfury-burst-dark")
 
 	// Clicking inside central composer card must NOT summon an intrusive sky strike.
-	headBeforeComposer := pvClick.cosmos.strikeHead
+	headBeforeComposer := pvClick.cosmos.StrikeHead()
 	ttClick.ClickAt(620, 355)
-	if pvClick.cosmos.strikeHead != headBeforeComposer {
-		t.Fatalf("expected click inside central composer to not summon Starfury strike (before=%d after=%d)", headBeforeComposer, pvClick.cosmos.strikeHead)
+	if pvClick.cosmos.StrikeHead() != headBeforeComposer {
+		t.Fatalf("expected click inside central composer to not summon Starfury strike (before=%d after=%d)", headBeforeComposer, pvClick.cosmos.StrikeHead())
 	}
 
 	// Prompt submit pulse summons a 3-star Star Wrath celebratory volley.
-	headBeforeSubmit := pvClick.cosmos.strikeHead
-	pvClick.cosmos.triggerSubmitPulse(ttClick.Now())
-	if pvClick.cosmos.strikeHead != headBeforeSubmit+3 {
-		t.Fatalf("expected triggerSubmitPulse to summon 3-star Star Wrath volley (got +%d)", pvClick.cosmos.strikeHead-headBeforeSubmit)
+	headBeforeSubmit := pvClick.cosmos.StrikeHead()
+	pvClick.cosmos.TriggerSubmitPulse(ttClick.Now())
+	if pvClick.cosmos.StrikeHead() != headBeforeSubmit+3 {
+		t.Fatalf("expected triggerSubmitPulse to summon 3-star Star Wrath volley (got +%d)", pvClick.cosmos.StrikeHead()-headBeforeSubmit)
 	}
 
 	// Render a crisp 3-star Star Wrath volley frame on Light theme for visual audit when KONG_RENDER_DIR is set.
@@ -5655,7 +5652,7 @@ func TestAgentNewSessionCosmosRandomnessInteractionsAndReducedMotion(t *testing.
 		ttLight.Frame()
 		blkL := aLight.ensureLayout().activeWindow().FocusedBlockID
 		pvL := aLight.agent.ensurePaneView(blkL)
-		pvL.cosmos.triggerSubmitPulse(ttLight.Now())
+		pvL.cosmos.TriggerSubmitPulse(ttLight.Now())
 		ttLight.Advance(360 * time.Millisecond)
 		saveCosmosSnap(ttLight, "starwrath-volley-light")
 	}
@@ -5786,8 +5783,8 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 			if !sawPending {
 				t.Fatal("expected AnimationFrame pending while wake ripples are active")
 			}
-			if pv.cosmos.rippleHead < 6 {
-				t.Fatalf("expected high-density unbroken wake trail (>=6 ripples), got %d", pv.cosmos.rippleHead)
+			if pv.cosmos.RippleHead() < 6 {
+				t.Fatalf("expected high-density unbroken wake trail (>=6 ripples), got %d", pv.cosmos.RippleHead())
 			}
 
 			tt.Advance(16 * time.Millisecond)
@@ -5853,7 +5850,7 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 			if tt.Focused(a.msg().AgentComposerPlaceholder()) {
 				t.Fatal("expected click outside composer card to blur input")
 			}
-			strikesBefore := pv.cosmos.strikeHead
+			strikesBefore := pv.cosmos.StrikeHead()
 			blankX := (attachBtn.Bounds.X + attachBtn.Bounds.W + sendBtn.Bounds.X) * 0.5
 			blankY := attachBtn.Bounds.Y + attachBtn.Bounds.H*0.5
 			tt.ClickAt(blankX, blankY)
@@ -5868,8 +5865,8 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 			if pv.draft != "hello cosmos" {
 				t.Fatalf("expected typed draft after blank card click, got %q", pv.draft)
 			}
-			if pv.cosmos.strikeHead != strikesBefore {
-				t.Fatalf("expected blank composer-card click not to spawn cosmos strike (%d -> %d)", strikesBefore, pv.cosmos.strikeHead)
+			if pv.cosmos.StrikeHead() != strikesBefore {
+				t.Fatalf("expected blank composer-card click not to spawn cosmos strike (%d -> %d)", strikesBefore, pv.cosmos.StrikeHead())
 			}
 		})
 	}
@@ -5903,8 +5900,8 @@ func TestAgentNewSessionSweepAcrossComposerFeel(t *testing.T) {
 			if tt.FramePending() {
 				t.Fatalf("reduce=%v: expected no pending AnimationFrame when motion disabled", useReduce)
 			}
-			if pv.cosmos.rippleHead != 0 {
-				t.Fatalf("reduce=%v: expected 0 cosmos wake ripples when motion disabled, got %d", useReduce, pv.cosmos.rippleHead)
+			if pv.cosmos.RippleHead() != 0 {
+				t.Fatalf("reduce=%v: expected 0 cosmos wake ripples when motion disabled, got %d", useReduce, pv.cosmos.RippleHead())
 			}
 
 			blankX := (attachBtn.Bounds.X + attachBtn.Bounds.W + sendBtn.Bounds.X) * 0.5

@@ -189,7 +189,7 @@ func TestRenderAgentLabelMotion(t *testing.T) {
 	for i := 0; i < 24 && !wroteRoll; i++ {
 		tt.Advance(120 * time.Millisecond)
 		tt.Frame()
-		if agentLabelMorphElapsed >= 70*time.Millisecond && agentLabelMorphElapsed <= 240*time.Millisecond {
+		if agentLabelMorphElapsedValue() >= 70*time.Millisecond && agentLabelMorphElapsedValue() <= 240*time.Millisecond {
 			writeRender(t, dir, "ag-label-roll.png", tt)
 			wroteRoll = true
 		}

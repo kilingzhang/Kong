@@ -1,4 +1,4 @@
-package main
+package labelmotion
 
 import "testing"
 
@@ -80,15 +80,15 @@ func TestAgentLabelPartsKeepSharedText(t *testing.T) {
 func TestSplitAgentLabelTokens(t *testing.T) {
 	tests := []struct {
 		in   string
-		want []agentLabelToken
+		want []Token
 	}{
-		{"1 command", []agentLabelToken{{"1", true}, {" command", false}}},
-		{"2 commands", []agentLabelToken{{"2", true}, {" commands", false}}},
-		{"for 3s", []agentLabelToken{{"for ", false}, {"3", true}, {"s", false}}},
-		{"59", []agentLabelToken{{"59", true}}},
+		{"1 command", []Token{{"1", true}, {" command", false}}},
+		{"2 commands", []Token{{"2", true}, {" commands", false}}},
+		{"for 3s", []Token{{"for ", false}, {"3", true}, {"s", false}}},
+		{"59", []Token{{"59", true}}},
 	}
 	for _, tt := range tests {
-		got := splitAgentLabelTokens(tt.in)
+		got := SplitTokens(tt.in)
 		if len(got) != len(tt.want) {
 			t.Fatalf("%q tokens = %+v, want %+v", tt.in, got, tt.want)
 		}

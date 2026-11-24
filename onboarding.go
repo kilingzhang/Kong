@@ -167,22 +167,22 @@ func (st *onboardingFluidState) ensureInit(seed uint64, now time.Time) {
 	st.initialized = true
 	st.lastTick = now
 	st.flowTime = 4.2
-	rng := cosmosPRNG{state: newCosmosSeed(seed)}
+	rng := newCosmosPRNG(newCosmosSeed(seed))
 	for i := range st.sparks {
 		// Bias slightly more sparks into the calm dark lower-left & margins like poster.png.
-		fx := rng.range32(0.03, 0.97)
-		fy := rng.range32(0.05, 0.95)
+		fx := rng.Range32(0.03, 0.97)
+		fy := rng.Range32(0.05, 0.95)
 		if i%3 == 0 {
-			fx = rng.range32(0.03, 0.45)
-			fy = rng.range32(0.45, 0.95)
+			fx = rng.Range32(0.03, 0.45)
+			fy = rng.Range32(0.45, 0.95)
 		}
 		st.sparks[i] = onboardingSpark{
 			fx:      fx,
 			fy:      fy,
-			phase:   rng.range64(0, math.Pi*2),
-			freq:    rng.range64(0.65, 1.55),
-			sizeMul: rng.range32(0.76, 1.15),
-			warm:    rng.f32() < 0.35,
+			phase:   rng.Range64(0, math.Pi*2),
+			freq:    rng.Range64(0.65, 1.55),
+			sizeMul: rng.Range32(0.76, 1.15),
+			warm:    rng.F32() < 0.35,
 		}
 	}
 }
@@ -201,22 +201,22 @@ func (st *onboardingFluidState) ensurePaneInit(seed uint64, now time.Time) {
 	if s == 0 {
 		s = 0x517cc1b727220a95
 	}
-	rng := cosmosPRNG{state: s}
+	rng := newCosmosPRNG(s)
 	for i := range st.sparks {
 		// Bias slightly more sparks into the calm lower-left & margins.
-		fx := rng.range32(0.03, 0.97)
-		fy := rng.range32(0.05, 0.95)
+		fx := rng.Range32(0.03, 0.97)
+		fy := rng.Range32(0.05, 0.95)
 		if i%3 == 0 {
-			fx = rng.range32(0.03, 0.45)
-			fy = rng.range32(0.45, 0.95)
+			fx = rng.Range32(0.03, 0.45)
+			fy = rng.Range32(0.45, 0.95)
 		}
 		st.sparks[i] = onboardingSpark{
 			fx:      fx,
 			fy:      fy,
-			phase:   rng.range64(0, math.Pi*2),
-			freq:    rng.range64(0.65, 1.55),
-			sizeMul: rng.range32(0.76, 1.15),
-			warm:    rng.f32() < 0.35,
+			phase:   rng.Range64(0, math.Pi*2),
+			freq:    rng.Range64(0.65, 1.55),
+			sizeMul: rng.Range32(0.76, 1.15),
+			warm:    rng.F32() < 0.35,
 		}
 	}
 }
