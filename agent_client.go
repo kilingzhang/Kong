@@ -811,10 +811,13 @@ type agentFrontendState struct {
 	imageThumbCache        map[string]*agentThumbEntry
 	skillsByProject        map[string][]agentsvc.SkillMeta
 	skillsLoading          map[string]bool
+	skillsCacheGen         map[string]uint64
 	worktreeSetupBySession   map[string]*agentsvc.WorktreeSetupSnapshot
 	worktreeSettings         *agentsvc.WorktreeSettings
+	worktreeSettingsByServer map[string]*agentsvc.WorktreeSettings
 	lastWorktreeByProject    map[string]lastWorktreeChoice
 	worktreeActionHooks      *worktreeUIActionHooks
+	wtSettingsTargetServerID string
 	wtSettingsScopeProjectID string
 	wtSettingsDirDraft       string
 	wtSettingsDirInited      bool

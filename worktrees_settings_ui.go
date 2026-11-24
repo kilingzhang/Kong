@@ -15,28 +15,57 @@ import (
 )
 
 func (a *app) currentWorktreeSettings() agentsvc.WorktreeSettings {
-	if a.agent.worktreeSettings != nil {
+	return a.currentWorktreeSettingsForServer(localServerID)
+}
+
+func (a *app) currentWorktreeSettingsForServer(serverID string) agentsvc.WorktreeSettings {
+	target := strings.TrimSpace(serverID)
+	if target == "" {
+		target = localServerID
+	}
+	if a.agent.worktreeSettingsByServer != nil {
+		if s := a.agent.worktreeSettingsByServer[target]; s != nil {
+			return *s
+		}
+	}
+	if target == localServerID && a.agent.worktreeSettings != nil {
 		return *a.agent.worktreeSettings
 	}
 	return agentsvc.DefaultWorktreeSettings()
 }
 
-func (a *app) saveWorktreeSettingsChange(next agentsvc.WorktreeSettings) {
+func (a *app) saveWorktreeSettingsChangeForServer(serverID string, next agentsvc.WorktreeSettings) {
+	target := strings.TrimSpace(serverID)
+	if target == "" {
+		target = localServerID
+	}
 	cp := next
-	a.agent.worktreeSettings = &cp
+	if a.agent.worktreeSettingsByServer == nil {
+		a.agent.worktreeSettingsByServer = make(map[string]*agentsvc.WorktreeSettings)
+	}
+	a.agent.worktreeSettingsByServer[target] = &cp
+	if target == localServerID {
+		localCopy := cp
+		a.agent.worktreeSettings = &localCopy
+	}
 	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onSettingsSaved != nil {
 		a.agent.worktreeActionHooks.onSettingsSaved(cp)
 		return
 	}
-	a.agentUpdateWorktreeSettings(cp, nil)
+	a.agentUpdateWorktreeSettingsForServer(target, cp, nil)
 }
 
-func (a *app) runWorktreeCleanupNowFromSettings(projectID string) {
+func (a *app) runWorktreeCleanupNowFromSettings(serverID, projectID string) {
 	if a.agent.wtCleanupBusy {
 		return
 	}
+	target := strings.TrimSpace(serverID)
+	if target == "" {
+		target = localServerID
+	}
+	_, rawPID := splitServerEntityID(strings.TrimSpace(projectID))
 	if a.agent.worktreeActionHooks != nil && a.agent.worktreeActionHooks.onRunCleanupNow != nil {
-		rep := a.agent.worktreeActionHooks.onRunCleanupNow(projectID)
+		rep := a.agent.worktreeActionHooks.onRunCleanupNow(rawPID)
 		a.agent.wtLastCleanupReport = &rep
 		return
 	}
@@ -45,8 +74,8 @@ func (a *app) runWorktreeCleanupNowFromSettings(projectID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		var rep agentsvc.WorktreeCleanupReport
-		_, _, err := a.callAgentRPCWithGeneration(ctx, localServerID, "worktree.cleanup.run", map[string]any{
-			"project_id": strings.TrimSpace(projectID),
+		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.cleanup.run", map[string]any{
+			"project_id": rawPID,
 		}, &rep)
 		mygo.RunOnMain(func() {
 			a.agent.wtCleanupBusy = false
@@ -61,14 +90,23 @@ func (a *app) runWorktreeCleanupNowFromSettings(projectID string) {
 	}()
 }
 
-// worktreeScopeProjects returns non-archived, non-Creation user projects eligible for
-// per-project Worktree overrides, disambiguating duplicate folder basenames with parent/name.
+// worktreeScopeProjects returns non-archived, non-Creation user projects belonging strictly
+// to the currently selected Settings target machine, disambiguating duplicate folder basenames
+// on that machine with parent/name.
 func (a *app) worktreeScopeProjects(tx locales.Messages) []selectOption {
+	target := a.effectiveSettingsTarget()
+	if target == "" {
+		target = localServerID
+	}
 	raw := a.agentUserProjects()
 	projs := make([]agentsvc.Project, 0, len(raw))
 	nameCount := make(map[string]int, len(raw))
 	for _, proj := range raw {
 		if proj.IsCreation() || proj.ArchivedAt != nil {
+			continue
+		}
+		sid, _ := splitServerEntityID(proj.ID)
+		if sid != target {
 			continue
 		}
 		projs = append(projs, proj)
@@ -96,13 +134,32 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 	tx := a.tx(c)
 	t := c.Theme()
 
-	// Hydrate persisted Worktree settings once on Settings -> Worktrees open.
-	if !a.agent.wtSettingsHydrated && !a.agent.wtSettingsLoading &&
-		(a.agent.worktreeActionHooks == nil || a.agent.worktreeActionHooks.onSettingsSaved == nil) {
-		a.agentFetchWorktreeSettings(nil)
+	target := a.effectiveSettingsTarget()
+	if target == "" {
+		target = localServerID
+	}
+	if a.agent.wtSettingsTargetServerID != target {
+		a.agent.wtSettingsTargetServerID = target
+		a.agent.wtSettingsScopeProjectID = ""
+		a.agent.wtLastCleanupReport = nil
+		a.agent.wtSettingsHydrated = false
+		a.agent.wtSettingsDirInited = false
+		a.agent.wtSettingsPrefixInited = false
+		a.agent.wtSettingsInstrInited = false
+		a.agent.wtSettingsAfterDaysInited = false
+		a.agent.wtSettingsSettledInited = false
 	}
 
-	cur := a.currentWorktreeSettings()
+	// Hydrate persisted Worktree settings once per selected machine.
+	if !a.agent.wtSettingsHydrated && !a.agent.wtSettingsLoading &&
+		(a.agent.worktreeActionHooks == nil || a.agent.worktreeActionHooks.onSettingsSaved == nil) {
+		a.agentFetchWorktreeSettingsForServer(target, nil)
+	}
+
+	cur := a.currentWorktreeSettingsForServer(target)
+	saveSettings := func(next agentsvc.WorktreeSettings) {
+		a.saveWorktreeSettingsChangeForServer(target, next)
+	}
 	scopeOpts := a.worktreeScopeProjects(tx)
 	scopePID := a.agent.wtSettingsScopeProjectID
 	if scopePID != "" {
@@ -119,16 +176,17 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 		}
 	}
 	isProjectScope := scopePID != ""
+	_, scopeRawPID := splitServerEntityID(scopePID)
 
 	mutateProjectOverride := func(fn func(ov *agentsvc.ProjectWorktreeOverride)) {
-		next := a.currentWorktreeSettings()
+		next := a.currentWorktreeSettingsForServer(target)
 		if next.ProjectOverrides == nil {
 			next.ProjectOverrides = make(map[string]agentsvc.ProjectWorktreeOverride)
 		}
-		ov := next.ProjectOverrides[scopePID]
+		ov := next.ProjectOverrides[scopeRawPID]
 		fn(&ov)
-		next.ProjectOverrides[scopePID] = ov
-		a.saveWorktreeSettingsChange(next)
+		next.ProjectOverrides[scopeRawPID] = ov
+		saveSettings(next)
 	}
 
 	// Collapsible Advanced footer inside a settingsCard (matches T3 Code AdvancedSettings.tsx).
@@ -244,7 +302,7 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 			})
 		}
 
-		// Effective resolved settings for current scope
+		// Effective resolved settings for current scope on the selected machine
 		resolved := a.resolvedWorktreeSettingsForProject(scopePID)
 		if !isProjectScope {
 			resolved = agentsvc.ResolvedWorktreeSettings{
@@ -271,9 +329,9 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 					in := settingsTextField(c, "wt-set-dir-in", &a.agent.wtSettingsDirDraft,
 						tx.WtSetDirLabel(), tx.WtSetDirPlaceholder(), 210)
 					in.OnSubmit(func() {
-						next := a.currentWorktreeSettings()
+						next := a.currentWorktreeSettingsForServer(target)
 						next.WorktreesDirectory = strings.TrimSpace(a.agent.wtSettingsDirDraft)
-						a.saveWorktreeSettingsChange(next)
+						saveSettings(next)
 					})
 				})
 				settingsRule(c, p)
@@ -289,9 +347,9 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 							ov.NewWorktreesStartFromOrigin = &nextVal
 						})
 					} else {
-						next := a.currentWorktreeSettings()
+						next := a.currentWorktreeSettingsForServer(target)
 						next.NewWorktreesStartFromOrigin = nextVal
-						a.saveWorktreeSettingsChange(next)
+						saveSettings(next)
 					}
 				}
 			})
@@ -313,9 +371,9 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 								ov.WorktreeSubmodules = &v
 							})
 						} else {
-							next := a.currentWorktreeSettings()
+							next := a.currentWorktreeSettingsForServer(target)
 							next.WorktreeSubmodules = submodVal
-							a.saveWorktreeSettingsChange(next)
+							saveSettings(next)
 						}
 					}
 				})
@@ -325,9 +383,9 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 					settingsRow(c, p, tx.WtSetFastCheckoutLabel(), tx.WtSetFastCheckoutDesc(), func() {
 						sw := settingsSwitchKeyed(c.Key("wt-set-fast-cow"), &fastCow).Label(tx.WtSetFastCheckoutLabel())
 						if sw.Changed() {
-							next := a.currentWorktreeSettings()
+							next := a.currentWorktreeSettingsForServer(target)
 							next.FastCheckout = fastCow
-							a.saveWorktreeSettingsChange(next)
+							saveSettings(next)
 						}
 					})
 				}
@@ -357,9 +415,9 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 							ov.BranchNamingMode = &v
 						})
 					} else {
-						next := a.currentWorktreeSettings()
+						next := a.currentWorktreeSettingsForServer(target)
 						next.BranchNamingMode = brMode
-						a.saveWorktreeSettingsChange(next)
+						saveSettings(next)
 					}
 				}
 			})
@@ -378,9 +436,9 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 						if isProjectScope {
 							mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNamePrefix = &v })
 						} else {
-							next := a.currentWorktreeSettings()
+							next := a.currentWorktreeSettingsForServer(target)
 							next.BranchNamePrefix = v
-							a.saveWorktreeSettingsChange(next)
+							saveSettings(next)
 						}
 					})
 				})
@@ -404,9 +462,9 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 						if isProjectScope {
 							mutateProjectOverride(func(ov *agentsvc.ProjectWorktreeOverride) { ov.BranchNameInstructions = &v })
 						} else {
-							next := a.currentWorktreeSettings()
+							next := a.currentWorktreeSettingsForServer(target)
 							next.BranchNameInstructions = v
-							a.saveWorktreeSettingsChange(next)
+							saveSettings(next)
 						}
 					})
 				})
@@ -423,14 +481,14 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 			}
 			settingsButton(c, "wt-set-clean-now", p, tx.WtSetCleanNow()).
 				Disabled(a.agent.wtCleanupBusy).OnClick(func() {
-				a.runWorktreeCleanupNowFromSettings(scopePID)
+				a.runWorktreeCleanupNowFromSettings(target, scopePID)
 			})
 		})
 		settingsCard(c, card, func() {
 			cleanupEditable := true
 			effectiveRules := cur.Cleanup
 			if isProjectScope {
-				ov := cur.ProjectOverrides[scopePID]
+				ov := cur.ProjectOverrides[scopeRawPID]
 				mode := ov.CleanupMode
 				if mode == "" {
 					mode = agentsvc.WorktreeCleanupModeInherit
@@ -480,9 +538,9 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 							fn(ov.Cleanup)
 						})
 					} else {
-						next := a.currentWorktreeSettings()
+						next := a.currentWorktreeSettingsForServer(target)
 						fn(&next.Cleanup)
-						a.saveWorktreeSettingsChange(next)
+						saveSettings(next)
 					}
 				}
 

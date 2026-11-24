@@ -359,9 +359,10 @@ func (a *app) agentWorktreeSetupSnapshot(sessionID string) *agentsvc.WorktreeSet
 }
 
 func (a *app) resolvedWorktreeSettingsForProject(projectID string) agentsvc.ResolvedWorktreeSettings {
+	sid, rawPID := splitServerEntityID(projectID)
 	base := agentsvc.DefaultWorktreeSettings()
-	if a != nil && a.agent.worktreeSettings != nil {
-		base = *a.agent.worktreeSettings
+	if a != nil {
+		base = a.currentWorktreeSettingsForServer(sid)
 	}
 	res := agentsvc.ResolvedWorktreeSettings{
 		WorktreesDirectory:          base.WorktreesDirectory,
@@ -373,7 +374,7 @@ func (a *app) resolvedWorktreeSettingsForProject(projectID string) agentsvc.Reso
 		BranchNameInstructions:      base.BranchNameInstructions,
 		Cleanup:                     base.Cleanup,
 	}
-	if ov, ok := base.ProjectOverrides[strings.TrimSpace(projectID)]; ok {
+	if ov, ok := base.ProjectOverrides[rawPID]; ok {
 		if ov.NewWorktreesStartFromOrigin != nil {
 			res.NewWorktreesStartFromOrigin = *ov.NewWorktreesStartFromOrigin
 		}
@@ -1339,6 +1340,14 @@ func (a *app) agentContinueWorktreeSetup(sessionID string) {
 }
 
 func (a *app) agentFetchWorktreeSettings(onDone func(agentsvc.WorktreeSettings, error)) {
+	a.agentFetchWorktreeSettingsForServer(localServerID, onDone)
+}
+
+func (a *app) agentFetchWorktreeSettingsForServer(serverID string, onDone func(agentsvc.WorktreeSettings, error)) {
+	target := strings.TrimSpace(serverID)
+	if target == "" {
+		target = localServerID
+	}
 	if a.agent.wtSettingsLoading {
 		return
 	}
@@ -1347,19 +1356,28 @@ func (a *app) agentFetchWorktreeSettings(onDone func(agentsvc.WorktreeSettings, 
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		var out agentsvc.WorktreeSettings
-		_, _, err := a.callAgentRPCWithGeneration(ctx, localServerID, "worktree.settings.get", nil, &out)
+		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.settings.get", nil, &out)
 		mygo.RunOnMain(func() {
 			a.agent.wtSettingsLoading = false
 			if err == nil {
 				cp := out
-				a.agent.worktreeSettings = &cp
-				a.agent.wtSettingsHydrated = true
-				a.agent.wtSettingsDirDraft = cp.WorktreesDirectory
-				a.agent.wtSettingsDirInited = true
-				a.agent.wtSettingsPrefixDraft = cp.BranchNamePrefix
-				a.agent.wtSettingsPrefixInited = true
-				a.agent.wtSettingsInstrDraft = cp.BranchNameInstructions
-				a.agent.wtSettingsInstrInited = true
+				if a.agent.worktreeSettingsByServer == nil {
+					a.agent.worktreeSettingsByServer = make(map[string]*agentsvc.WorktreeSettings)
+				}
+				a.agent.worktreeSettingsByServer[target] = &cp
+				if target == localServerID {
+					localCopy := cp
+					a.agent.worktreeSettings = &localCopy
+				}
+				if a.agent.wtSettingsTargetServerID == "" || a.agent.wtSettingsTargetServerID == target {
+					a.agent.wtSettingsHydrated = true
+					a.agent.wtSettingsDirDraft = cp.WorktreesDirectory
+					a.agent.wtSettingsDirInited = true
+					a.agent.wtSettingsPrefixDraft = cp.BranchNamePrefix
+					a.agent.wtSettingsPrefixInited = true
+					a.agent.wtSettingsInstrDraft = cp.BranchNameInstructions
+					a.agent.wtSettingsInstrInited = true
+				}
 			}
 			if onDone != nil {
 				onDone(out, err)
@@ -1370,17 +1388,32 @@ func (a *app) agentFetchWorktreeSettings(onDone func(agentsvc.WorktreeSettings, 
 }
 
 func (a *app) agentUpdateWorktreeSettings(next agentsvc.WorktreeSettings, onDone func(agentsvc.WorktreeSettings, error)) {
+	a.agentUpdateWorktreeSettingsForServer(localServerID, next, onDone)
+}
+
+func (a *app) agentUpdateWorktreeSettingsForServer(serverID string, next agentsvc.WorktreeSettings, onDone func(agentsvc.WorktreeSettings, error)) {
+	target := strings.TrimSpace(serverID)
+	if target == "" {
+		target = localServerID
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		var out agentsvc.WorktreeSettings
-		_, _, err := a.callAgentRPCWithGeneration(ctx, localServerID, "worktree.settings.update", map[string]any{
+		_, _, err := a.callAgentRPCWithGeneration(ctx, target, "worktree.settings.update", map[string]any{
 			"settings": next,
 		}, &out)
 		mygo.RunOnMain(func() {
 			if err == nil {
 				cp := out
-				a.agent.worktreeSettings = &cp
+				if a.agent.worktreeSettingsByServer == nil {
+					a.agent.worktreeSettingsByServer = make(map[string]*agentsvc.WorktreeSettings)
+				}
+				a.agent.worktreeSettingsByServer[target] = &cp
+				if target == localServerID {
+					localCopy := cp
+					a.agent.worktreeSettings = &localCopy
+				}
 			}
 			if onDone != nil {
 				onDone(out, err)

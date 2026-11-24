@@ -39,17 +39,19 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 	a.motion = int(motionOff)
 	tx := locales.In("en")
 
-	// Include duplicate folder names + a Creation Mode project to verify filtering & disambiguation!
+	// Include duplicate folder names, a Creation Mode project, AND a remote-machine project
+	// to verify machine filtering, Creation exclusion, and duplicate-name disambiguation!
 	projA := agentsvc.Project{ID: "proj-alpha", Name: "Alpha", RootPath: "/tmp/work/Alpha"}
 	projDup1 := agentsvc.Project{ID: "proj-dup-1", Name: "07", RootPath: "/tmp/team-a/07"}
 	projDup2 := agentsvc.Project{ID: "proj-dup-2", Name: "07", RootPath: "/tmp/team-b/07"}
+	projRemote := agentsvc.Project{ID: "@srv-remote-1/proj-rem-1", Name: "07", RootPath: "/Users/dev/07"}
 	projCreation := agentsvc.Project{
 		ID:       "proj-creation",
 		Name:     "CreationModeProj",
 		RootPath: "/tmp/kong",
 		Meta:     map[string]string{agentsvc.ProjectMetaSystemKey: agentsvc.SessionRoleCreation},
 	}
-	a.agent.index.Projects = []agentsvc.Project{projA, projDup1, projDup2, projCreation}
+	a.agent.index.Projects = []agentsvc.Project{projA, projDup1, projDup2, projRemote, projCreation}
 
 	def := agentsvc.DefaultWorktreeSettings()
 	def.FastCheckout = true
@@ -70,13 +72,19 @@ func TestWorktreesSettingsPanelAndProjectInheritanceUI(t *testing.T) {
 		},
 	}
 
-	// Verify scope dropdown excludes Creation Mode and disambiguates duplicate names ("team-a/07", "team-b/07").
+	// Verify scope dropdown excludes remote-machine projects AND Creation Mode, and disambiguates
+	// duplicate names on the selected machine ("team-a/07", "team-b/07").
 	scopeOpts := a.worktreeScopeProjects(tx)
 	if len(scopeOpts) != 4 {
-		t.Fatalf("expected 4 scope options (All + 3 user projects, excluding Creation), got %+v", scopeOpts)
+		t.Fatalf("expected 4 scope options (All + 3 local user projects, excluding remote & Creation), got %+v", scopeOpts)
 	}
 	if scopeOpts[2].Label != "team-a/07" || scopeOpts[3].Label != "team-b/07" {
 		t.Fatalf("expected disambiguated duplicate folder labels, got %+v", scopeOpts)
+	}
+	for _, opt := range scopeOpts {
+		if opt.Value == projRemote.ID {
+			t.Fatalf("remote-machine project %q must not appear when local machine is selected", projRemote.ID)
+		}
 	}
 
 	tt := ui.NewTester(func(c *ui.Context) {
