@@ -2,11 +2,16 @@ package main
 
 import (
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -271,4 +276,227 @@ func TestMarkdownInlineMediaAndPercentEncodedSplitAndBottomFade(t *testing.T) {
 	a.agent.inlineVideo = agentInlineVideoState{}
 	tt.Frame()
 	savePNG("markdown-inline-media-idle-light.png")
+}
+
+type sizedTestVideoDecoder struct {
+	w, h int
+	idx  int
+}
+
+func (d *sizedTestVideoDecoder) Next() (ui.VideoFrame, error) {
+	if d.idx >= 2 {
+		return ui.VideoFrame{}, io.EOF
+	}
+	img := image.NewRGBA(image.Rect(0, 0, d.w, d.h))
+	fill := color.RGBA{R: 42, G: 112, B: 224, A: 255}
+	for y := 0; y < d.h; y++ {
+		for x := 0; x < d.w; x++ {
+			img.SetRGBA(x, y, fill)
+		}
+	}
+	d.idx++
+	return ui.VideoFrame{Image: img, Duration: 2 * time.Second}, nil
+}
+
+func (d *sizedTestVideoDecoder) Rewind() error           { d.idx = 0; return nil }
+func (d *sizedTestVideoDecoder) Duration() time.Duration { return 4 * time.Second }
+
+func TestFitMediaBoxSizeAndVideoCardSizing(t *testing.T) {
+	// Tall iPhone portrait screenshot (786x1704) must scale down by height while keeping portrait aspect ratio.
+	pw, ph := fitMediaBoxSize(786, 1704, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	if pw <= 0 || pw > inlineMarkdownImageMaxWidth || ph != inlineMarkdownImageMaxHeight {
+		t.Fatalf("portrait fit = %.0fx%.0f, want width<=%.0f height==%.0f", pw, ph, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	}
+	if math.Abs(float64(pw/ph)-786.0/1704.0) > 0.02 {
+		t.Fatalf("portrait aspect ratio distorted: got %.3f want %.3f", pw/ph, 786.0/1704.0)
+	}
+
+	// Wide Retina desktop screenshot (2560x1440) must scale down by width (480x270).
+	lw, lh := fitMediaBoxSize(2560, 1440, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	if lw != 480 || lh != 270 {
+		t.Fatalf("landscape fit = %.0fx%.0f, want 480x270", lw, lh)
+	}
+
+	// Small image (120x48) must never upscale.
+	sw, sh := fitMediaBoxSize(120, 48, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	if sw != 120 || sh != 48 {
+		t.Fatalf("small image fit = %.0fx%.0f, want 120x48", sw, sh)
+	}
+
+	// Portrait video shrinks card width to minimum active controls width instead of 480pt wide pillarboxes.
+	vcw, vsh := sizeInlineMarkdownVideoCard(786, 1704, inlineMarkdownVideoMaxWidth, inlineMarkdownVideoMaxStageHeight)
+	if vcw != inlineMarkdownVideoMinActiveWidth || vsh != inlineMarkdownVideoMaxStageHeight {
+		t.Fatalf("portrait video card = %.0fx%.0f, want %.0fx%.0f", vcw, vsh, inlineMarkdownVideoMinActiveWidth, inlineMarkdownVideoMaxStageHeight)
+	}
+
+	// Landscape 16:9 video fills max width with proportional height.
+	lcw, lsh := sizeInlineMarkdownVideoCard(1920, 1080, inlineMarkdownVideoMaxWidth, inlineMarkdownVideoMaxStageHeight)
+	if lcw != 480 || lsh != 270 {
+		t.Fatalf("landscape video card = %.0fx%.0f, want 480x270", lcw, lsh)
+	}
+
+	// Compact mobile viewport caps both width and stage height.
+	mcw, msh := sizeInlineMarkdownVideoCard(1920, 1080, inlineMarkdownVideoCompactMaxWidth, inlineMarkdownVideoCompactMaxHeight)
+	if mcw != 320 || msh != 180 {
+		t.Fatalf("compact landscape video card = %.0fx%.0f, want 320x180", mcw, msh)
+	}
+}
+
+func TestMarkdownInlineImageAndVideoMaxBounds(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	a := newApp()
+	a.motion = int(motionOff)
+	a.prefs.Interface.Language = "zh-Hans"
+	a.prefs.Interface.Scheme = 1
+	a.prefs.Interface.Material = 0
+	a.setTestAgentService(h.svc)
+	a.agent.daemonLoaded = true
+	a.agent.daemon = agentsvc.DaemonStatus{Running: true, CodexPath: "/opt/homebrew/bin/codex"}
+
+	proj, _, err := h.svc.AddProject("Kong", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, snap, err := h.svc.CreateSession(proj.ID, "图片视频预览尺寸限制", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	mediaDir := filepath.Join(t.TempDir(), "media")
+	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	portraitImg := filepath.Join(mediaDir, "iphone-shot.png")
+	landscapeImg := filepath.Join(mediaDir, "desktop-shot.png")
+	portraitVid := filepath.Join(mediaDir, "mobile-demo.mp4")
+	if err := os.WriteFile(portraitImg, encodeSolidTestPNG(t, 786, 1704, color.RGBA{R: 235, G: 238, B: 246, A: 255}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(landscapeImg, encodeSolidTestPNG(t, 2560, 1440, color.RGBA{R: 48, G: 96, B: 184, A: 255}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(portraitVid, make([]byte, 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tt := newTester(t, a)
+	tt.SetDark(false)
+	tt.SetSize(1280, 840)
+	a.bindActivePaneToSession(sess.ID)
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.hydrated = true
+
+	const portraitAlt = "iPhone 竖屏截图"
+	const landscapeAlt = "桌面宽屏截图"
+	const videoAlt = "移动端竖屏录屏"
+	sv.items = []*agentRenderItem{
+		{ID: "u-bounds", TurnID: "t-bounds", Kind: "user", Completed: true, Status: "completed", Text: "检查一下图片和视频预览"},
+		{
+			ID:        "a-bounds",
+			TurnID:    "t-bounds",
+			Kind:      "assistant",
+			Phase:     "final_answer",
+			Completed: true,
+			Status:    "completed",
+			Text: "实测与效果预览：\n\n" +
+				"![" + portraitAlt + "](<" + portraitImg + ">)\n\n" +
+				"![" + landscapeAlt + "](<" + landscapeImg + ">)\n\n" +
+				"![" + videoAlt + "](<" + portraitVid + ">)\n\n" +
+				"以上预览均保持紧凑比例，点击可查看大图与全屏视频。",
+		},
+	}
+	sv.contentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	chatID := a.ensureLayout().activeWindow().FocusedBlockID
+	pv := a.agent.ensurePaneView(chatID)
+	pv.pinnedBottom = false
+	pv.scroll.Y = 0
+	tt.Frame()
+
+	pInfo, ok := tt.AccessByRole(ui.RoleImage, portraitAlt)
+	if !ok {
+		t.Fatalf("missing portrait markdown image %q", portraitAlt)
+	}
+	if pInfo.Bounds.H > inlineMarkdownImageMaxHeight+2 || pInfo.Bounds.W > inlineMarkdownImageMaxWidth+2 {
+		t.Fatalf("portrait image exceeded max bounds: got %.1fx%.1f, max %.0fx%.0f",
+			pInfo.Bounds.W, pInfo.Bounds.H, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	}
+	if pInfo.Bounds.W >= pInfo.Bounds.H || math.Abs(float64(pInfo.Bounds.W/pInfo.Bounds.H)-786.0/1704.0) > 0.04 {
+		t.Fatalf("portrait image lost aspect ratio: got %.1fx%.1f (ratio %.3f, want %.3f)",
+			pInfo.Bounds.W, pInfo.Bounds.H, pInfo.Bounds.W/pInfo.Bounds.H, 786.0/1704.0)
+	}
+
+	lInfo, ok := tt.AccessByRole(ui.RoleImage, landscapeAlt)
+	if !ok {
+		t.Fatalf("missing landscape markdown image %q", landscapeAlt)
+	}
+	if lInfo.Bounds.W > inlineMarkdownImageMaxWidth+2 || lInfo.Bounds.H > inlineMarkdownImageMaxHeight+2 {
+		t.Fatalf("landscape image exceeded max bounds: got %.1fx%.1f, max %.0fx%.0f",
+			lInfo.Bounds.W, lInfo.Bounds.H, inlineMarkdownImageMaxWidth, inlineMarkdownImageMaxHeight)
+	}
+	if lInfo.Bounds.W <= lInfo.Bounds.H || math.Abs(float64(lInfo.Bounds.W/lInfo.Bounds.H)-2560.0/1440.0) > 0.04 {
+		t.Fatalf("landscape image lost aspect ratio: got %.1fx%.1f (ratio %.3f, want %.3f)",
+			lInfo.Bounds.W, lInfo.Bounds.H, lInfo.Bounds.W/lInfo.Bounds.H, 2560.0/1440.0)
+	}
+
+	// Activate portrait video and verify stage height + slimmed card width stay within bounds.
+	portraitPlayer, err := ui.NewVideoPlayer(&sizedTestVideoDecoder{w: 180, h: 390})
+	if err != nil {
+		t.Fatal(err)
+	}
+	portraitPlayer.Pause()
+	defer portraitPlayer.Close()
+	vInfo, err := os.Stat(portraitVid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.agent.inlineVideo = agentInlineVideoState{
+		key:     chatID + "|4|0|" + portraitVid,
+		path:    portraitVid,
+		modTime: vInfo.ModTime(),
+		player:  portraitPlayer,
+	}
+	tt.Frame()
+	tt.Frame()
+
+	stageInfo, ok := tt.AccessByRole(ui.RoleButton, videoAlt)
+	if !ok {
+		t.Fatalf("expected active portrait video stage button %q, got texts: %v", videoAlt, tt.Texts())
+	}
+	if stageInfo.Bounds.W > inlineMarkdownVideoMinActiveWidth+4 {
+		t.Fatalf("expected portrait video card width capped near %.0f, got %.1f", inlineMarkdownVideoMinActiveWidth, stageInfo.Bounds.W)
+	}
+	if stageInfo.Bounds.H > inlineMarkdownVideoMaxStageHeight+2 {
+		t.Fatalf("expected portrait video stage height <= %.0f, got %.1f", inlineMarkdownVideoMaxStageHeight, stageInfo.Bounds.H)
+	}
+
+	if renderDir := strings.TrimSpace(os.Getenv("KONG_RENDER_DIR")); renderDir != "" {
+		if err := os.MkdirAll(renderDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeShot := func(name string) {
+			f, err := os.Create(filepath.Join(renderDir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if err := png.Encode(f, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pv.scroll.Y = 0
+		tt.Frame()
+		writeShot("md-media-bounds-top-light.png")
+		pv.scroll.Y = 380
+		tt.Frame()
+		writeShot("md-media-bounds-bottom-light.png")
+		a.prefs.Interface.Scheme = 2
+		tt.SetDark(true)
+		pv.scroll.Y = 0
+		tt.Frame()
+		writeShot("md-media-bounds-top-dark.png")
+	}
 }

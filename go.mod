@@ -5,6 +5,7 @@ go 1.27.3
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
+	github.com/Broderick-Westrope/pele-go v0.2.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/MoeForge/moejs v0.1.1
 	github.com/charmbracelet/ultraviolet v0.0.0-20260811164956-006e29f97886

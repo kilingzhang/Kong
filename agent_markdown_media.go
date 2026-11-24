@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,7 +19,105 @@ import (
 	"kong/locales"
 )
 
-const inlineMediaStatTTL = 2 * time.Second
+const (
+	inlineMediaStatTTL = 2 * time.Second
+
+	// Inline Markdown image preview bounds. Keeps tall mobile screenshots and
+	// high-DPI captures scannable inside the reading flow; clicking opens the
+	// full-resolution zoomable lightbox.
+	inlineMarkdownImageMaxWidth         float32 = 480
+	inlineMarkdownImageMaxHeight        float32 = 340
+	inlineMarkdownImageCompactMaxWidth  float32 = 320
+	inlineMarkdownImageCompactMaxHeight float32 = 260
+
+	// Inline Markdown video preview bounds. Balanced with inline image height
+	// while keeping the active playback control bar uncrushed.
+	inlineMarkdownVideoMaxWidth         float32 = 480
+	inlineMarkdownVideoIdleMaxWidth     float32 = 440
+	inlineMarkdownVideoMinActiveWidth   float32 = 320
+	inlineMarkdownVideoMaxStageHeight   float32 = 300
+	inlineMarkdownVideoMinStageHeight   float32 = 160
+	inlineMarkdownVideoIdleStageHeight  float32 = 156
+	inlineMarkdownVideoCompactMaxWidth  float32 = 320
+	inlineMarkdownVideoCompactMaxHeight float32 = 220
+)
+
+// fitMediaBoxSize fits naturalW×naturalH inside maxW×maxH while preserving
+// aspect ratio and never upscaling beyond natural dimensions.
+func fitMediaBoxSize(naturalW, naturalH, maxW, maxH float32) (float32, float32) {
+	if naturalW <= 0 || naturalH <= 0 || maxW <= 0 || maxH <= 0 {
+		return 0, 0
+	}
+	scale := min(float32(1), maxW/naturalW, maxH/naturalH)
+	w := max(float32(1), float32(math.Round(float64(naturalW*scale))))
+	h := max(float32(1), float32(math.Round(float64(naturalH*scale))))
+	return w, h
+}
+
+func (a *app) inlineMarkdownImageBounds(c *ui.Context) (maxW, maxH float32) {
+	_, winH := c.Size()
+	if a != nil && a.viewport.WindowH > 0 {
+		winH = a.viewport.WindowH
+	}
+	if a != nil && a.viewport.IsCompact() {
+		maxW = inlineMarkdownImageCompactMaxWidth
+		maxH = inlineMarkdownImageCompactMaxHeight
+		if winH > 0 {
+			maxH = min(maxH, max(float32(160), float32(math.Floor(float64(winH*0.34)))))
+		}
+		return maxW, maxH
+	}
+	maxW = inlineMarkdownImageMaxWidth
+	maxH = inlineMarkdownImageMaxHeight
+	if winH > 0 {
+		maxH = min(maxH, max(float32(180), float32(math.Floor(float64(winH*0.44)))))
+	}
+	return maxW, maxH
+}
+
+func (a *app) inlineMarkdownVideoBounds(c *ui.Context) (maxW, maxStageH float32) {
+	_, winH := c.Size()
+	if a != nil && a.viewport.WindowH > 0 {
+		winH = a.viewport.WindowH
+	}
+	if a != nil && a.viewport.IsCompact() {
+		maxW = inlineMarkdownVideoCompactMaxWidth
+		maxStageH = inlineMarkdownVideoCompactMaxHeight
+		if winH > 0 {
+			maxStageH = min(maxStageH, max(float32(140), float32(math.Floor(float64(winH*0.30)))))
+		}
+		return maxW, maxStageH
+	}
+	maxW = inlineMarkdownVideoMaxWidth
+	maxStageH = inlineMarkdownVideoMaxStageHeight
+	if winH > 0 {
+		maxStageH = min(maxStageH, max(inlineMarkdownVideoMinStageHeight, float32(math.Floor(float64(winH*0.38)))))
+	}
+	return maxW, maxStageH
+}
+
+func sizeInlineMarkdownVideoCard(vw, vh int, maxW, maxStageH float32) (cardW, stageH float32) {
+	if maxW <= 0 {
+		maxW = inlineMarkdownVideoMaxWidth
+	}
+	if maxStageH <= 0 {
+		maxStageH = inlineMarkdownVideoMaxStageHeight
+	}
+	minCardW := min(maxW, inlineMarkdownVideoMinActiveWidth)
+	minStageH := min(maxStageH, inlineMarkdownVideoMinStageHeight)
+	if vw <= 0 || vh <= 0 {
+		cardW = min(maxW, inlineMarkdownVideoIdleMaxWidth)
+		stageH = min(maxStageH, max(minStageH, float32(math.Round(float64(cardW*9/16)))))
+		return cardW, stageH
+	}
+	w, h := float32(vw), float32(vh)
+	scale := min(maxW/w, maxStageH/h)
+	fitW := float32(math.Round(float64(w * scale)))
+	fitH := float32(math.Round(float64(h * scale)))
+	cardW = min(maxW, max(minCardW, fitW))
+	stageH = min(maxStageH, max(minStageH, fitH))
+	return cardW, stageH
+}
 
 type agentInlineVideoState struct {
 	key     string
@@ -391,26 +490,27 @@ func (a *app) configureMarkdownMediaBlock(opts *markdown.Options, serverID, sour
 						if label == "" {
 							label = filepath.Base(item.rawDest)
 						}
-						var w, h float32
-						switch s := thumb.src.(type) {
-						case *ui.Bitmap:
-							iw, ih := s.Size()
-							w, h = float32(iw), float32(ih)
-						case *ui.SVG:
-							w, h = s.Size()
+						w, h := ui.ImageSize(thumb.src)
+						maxW, maxH := a.inlineMarkdownImageBounds(mc)
+						dispW, dispH := fitMediaBoxSize(w, h, maxW, maxH)
+						radius := float32(8)
+						if dispW > 0 && dispH > 0 {
+							radius = min(float32(8), max(float32(3), min(dispW, dispH)*0.2))
 						}
 						img := ui.Image(mc.Key("md-img-open-"+cardKey), thumb.src).
-							Radius(6).MaxWidthPercent(100).Cursor(ui.CursorZoomIn).
+							Radius(radius).Fit(ui.Contain).Cursor(ui.CursorZoomIn).
 							Role(ui.RoleImage).Label(item.alt)
-						if w > 0 && h > 0 {
-							img.AspectRatio(w / h)
+						if dispW > 0 && dispH > 0 {
+							img.Width(dispW).MaxWidthPercent(100).MaxHeight(dispH).AspectRatio(w / h)
+						} else {
+							img.MaxWidth(maxW).MaxHeight(maxH)
 						}
 						if item.title != "" {
 							img.Tooltip(item.title)
 						} else {
 							img.Tooltip(tx.AgentImagePreviewTitle())
 						}
-						borderCol := ui.Transparent
+						borderCol := tones.CardBorder
 						if img.Hovered() {
 							borderCol = p.Accent.Alpha(0.65)
 						}
@@ -452,7 +552,7 @@ func (a *app) configureMarkdownMediaBlock(opts *markdown.Options, serverID, sour
 				FillWidth().MinWidth(0).Gap(8).AlignItems(ui.Center).Children(renderItems)
 		} else {
 			ui.Row(mc.Key("md-media-block-" + sourceBlockID + "-" + strconv.Itoa(i))).
-				Wrap().Gap(8).AlignSelf(ui.Stretch).Justify(ui.Center).Children(renderItems)
+				Wrap().Gap(8).AlignSelf(ui.Stretch).AlignItems(ui.Center).Justify(ui.Center).Children(renderItems)
 		}
 		return true
 	}
@@ -535,8 +635,16 @@ func (a *app) renderInlineMarkdownVideoCard(
 		stageBackdrop = ui.RGBA(18, 20, 27, 0.96)
 	}
 
+	maxVideoW, maxStageH := a.inlineMarkdownVideoBounds(c)
+	cardW := min(maxVideoW, inlineMarkdownVideoIdleMaxWidth)
+	stageH := min(inlineMarkdownVideoIdleStageHeight, maxStageH)
+	if isActive && iv.player.Err() == nil {
+		vw, vh := iv.player.Size()
+		cardW, stageH = sizeInlineMarkdownVideoCard(vw, vh, maxVideoW, maxStageH)
+	}
+
 	card := ui.Column(c.Key("md-video-card-"+cardKey)).
-		Width(480).MaxWidthPercent(100).Radius(12).Clip().
+		Width(cardW).MaxWidthPercent(100).Radius(12).Clip().
 		Background(tones.CardBg).Border(0.5, tones.CardBorder)
 
 	card.Children(func() {
@@ -572,11 +680,6 @@ func (a *app) renderInlineMarkdownVideoCard(
 			loop := player.Loop()
 			if !ready || buffering {
 				c.After(filePreviewVideoPollDelay)
-			}
-
-			stageH := float32(252)
-			if vw, vh := player.Size(); vw > 0 && vh > 0 {
-				stageH = max(float32(168), min(float32(320), float32(480)*float32(vh)/float32(vw)))
 			}
 
 			stage := ui.ButtonBase(c.Key("md-video-stage-"+cardKey)).
@@ -781,7 +884,7 @@ func (a *app) renderInlineMarkdownVideoCard(
 
 		// Idle video card (0 AVPlayers allocated until user clicks Play).
 		stage := ui.ButtonBase(c.Key("md-video-poster-"+cardKey)).
-			FillWidth().Height(156).Clip().Background(stageBackdrop).
+			FillWidth().Height(stageH).Clip().Background(stageBackdrop).
 			Label(tx.FilePreviewVideoPlay() + ": " + title).Tooltip(tx.FilePreviewVideoPlay())
 		stage.OnClick(func() {
 			if a.runtimeReady {

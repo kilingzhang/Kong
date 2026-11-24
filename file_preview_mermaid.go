@@ -1,260 +1,300 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
-	"unicode"
+	"sync"
+	"time"
 
+	pele "github.com/Broderick-Westrope/pele-go"
+	_ "github.com/Broderick-Westrope/pele-go/all"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
 const (
-	mermaidDiagramMaxWidth  = 1600
-	mermaidDiagramMaxHeight = 1200
-	mermaidBlockMaxHeight   = 520
+	mermaidMaxSourceBytes = 64 << 10
+	mermaidRenderTimeout  = 2 * time.Second
+	mermaidBlockMaxHeight = 560
+	mermaidMinFitScale    = 0.68
+	mermaidScrollScale    = 0.78
+	mermaidCacheLimit     = 128
+	mermaidVarMaxDepth    = 32
+	mermaidMinVarsLimit   = 1 << 20
 )
 
-type mermaidDiagram struct {
-	Kind     string // "flow", "sequence"
-	Width    float32
-	Height   float32
-	Flow     *mermaidFlow
-	Sequence *mermaidSequence
+type mermaidCardState struct {
+	showSource bool
+	cardHandle ui.Handle
 }
 
-type mermaidFlow struct {
-	Direction string
-	Nodes     []*mermaidFlowNode
-	Edges     []mermaidFlowEdge
+type mermaidThemeKey struct {
+	dark          bool
+	bg            ui.Color
+	fg            ui.Color
+	muted         ui.Color
+	line          ui.Color
+	surface       ui.Color
+	surfaceAlt    ui.Color
+	border        ui.Color
+	accent        ui.Color
+	danger        ui.Color
+	info          ui.Color
+	success       ui.Color
+	warning       ui.Color
+	pixelSec      ui.Color
+	pixelTertiary ui.Color
+	uiFont        string
+	monoFont      string
 }
 
-type mermaidFlowNode struct {
-	ID    string
-	Label string
-	Shape string
-	Lines []string
-	Layer int
-	Order int
-	X     float32
-	Y     float32
-	W     float32
-	H     float32
+type mermaidCacheKey struct {
+	code  string
+	theme mermaidThemeKey
 }
 
-type mermaidFlowEdge struct {
-	From, To string
-	Label    string
-	Dotted   bool
-	Arrow    bool
+type mermaidRendered struct {
+	svg         *ui.SVG
+	rawSVG      string
+	width       float32
+	height      float32
+	diagramType pele.DiagramType
+	errMsg      string
 }
 
-type mermaidSequence struct {
-	Participants []*mermaidParticipant
-	Messages     []mermaidSequenceMessage
+type mermaidRenderCache struct {
+	mu      sync.Mutex
+	entries map[mermaidCacheKey]*mermaidRendered
+	order   []mermaidCacheKey
 }
 
-type mermaidParticipant struct {
-	ID    string
-	Label string
-	X     float32
-	W     float32
+var globalMermaidCache = &mermaidRenderCache{
+	entries: make(map[mermaidCacheKey]*mermaidRendered),
 }
 
-type mermaidSequenceMessage struct {
-	From, To string
-	Text     string
-	Dotted   bool
-	Y        float32
+func (mc *mermaidRenderCache) get(k mermaidCacheKey) (*mermaidRendered, bool) {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	v, ok := mc.entries[k]
+	return v, ok
 }
 
-var (
-	mermaidFlowHeaderRe     = regexp.MustCompile(`^(?:flowchart|graph)\s+([A-Za-z]{2})?`)
-	mermaidFlowEdgeRe       = regexp.MustCompile(`\s*(-->|---|-\.->|==>|--x|--o)\s*(?:\|([^|]*)\|)?\s*`)
-	mermaidFlowLabelRe      = regexp.MustCompile(`--\s+([^->|]+?)\s+-->`)
-	mermaidNodeExprRe       = regexp.MustCompile(`^([A-Za-z0-9_][A-Za-z0-9_-]*)(?:\(\(([^)]*)\)\)|\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\})?$`)
-	mermaidSeqHeaderRe      = regexp.MustCompile(`^sequenceDiagram\b`)
-	mermaidSeqParticipantRe = regexp.MustCompile(`^(?:participant|actor)\s+([A-Za-z0-9_]+)(?:\s+as\s+(.+))?$`)
-	mermaidSeqMessageRe     = regexp.MustCompile(`^([A-Za-z0-9_]+)\s*(-->>|->>|-->|->|--x|-x)\s*([A-Za-z0-9_]+)\s*:\s*(.*)$`)
-)
-
-func parseMermaidDiagram(code string) *mermaidDiagram {
-	lines := strings.Split(strings.ReplaceAll(code, "\r\n", "\n"), "\n")
-	first := ""
-	for _, line := range lines {
-		if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "%%") {
-			first = t
-			break
-		}
+func (mc *mermaidRenderCache) put(k mermaidCacheKey, v *mermaidRendered) {
+	mc.mu.Lock()
+	defer mc.mu.Unlock()
+	if _, exists := mc.entries[k]; exists {
+		mc.entries[k] = v
+		return
 	}
-	switch {
-	case mermaidSeqHeaderRe.MatchString(first):
-		return parseMermaidSequence(lines)
-	case mermaidFlowHeaderRe.MatchString(first):
-		return parseMermaidFlow(lines)
+	if len(mc.order) >= mermaidCacheLimit {
+		evict := mc.order[0]
+		mc.order = mc.order[1:]
+		delete(mc.entries, evict)
 	}
-	return nil
+	mc.entries[k] = v
+	mc.order = append(mc.order, k)
 }
 
-func parseMermaidFlow(lines []string) *mermaidDiagram {
-	flow := &mermaidFlow{Direction: "TD"}
-	nodes := make(map[string]*mermaidFlowNode)
-	var order []string
-	nodeFor := func(expr string) *mermaidFlowNode {
-		expr = strings.TrimSpace(expr)
-		m := mermaidNodeExprRe.FindStringSubmatch(expr)
-		if len(m) == 0 {
-			return nil
-		}
-		id := m[1]
-		label := id
-		shape := "rect"
-		for i, candidate := range []string{m[2], m[3], m[4], m[5]} {
-			if candidate != "" {
-				label = strings.TrimSpace(strings.Trim(candidate, `"'`))
-				switch i {
-				case 0:
-					shape = "circle"
-				case 3:
-					shape = "diamond"
-				case 2:
-					shape = "rounded"
-				}
-			}
-		}
-		if existing, ok := nodes[id]; ok {
-			if label != id {
-				existing.Label = label
-			}
-			return existing
-		}
-		n := &mermaidFlowNode{ID: id, Label: label, Shape: shape, Order: len(order)}
-		nodes[id] = n
-		order = append(order, id)
-		return n
-	}
-
-	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "%%") {
-			continue
-		}
-		if m := mermaidFlowHeaderRe.FindStringSubmatch(line); len(m) > 0 {
-			if m[1] != "" {
-				flow.Direction = strings.ToUpper(m[1])
-			}
-			continue
-		}
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "subgraph ") || lower == "end" ||
-			strings.HasPrefix(lower, "style ") || strings.HasPrefix(lower, "classdef ") ||
-			strings.HasPrefix(lower, "class ") || strings.HasPrefix(lower, "linkstyle ") ||
-			strings.HasPrefix(lower, "click ") || strings.HasPrefix(lower, "direction ") {
-			continue
-		}
-		norm := mermaidFlowLabelRe.ReplaceAllString(line, " -->|$1| ")
-		norm = strings.ReplaceAll(norm, "&", " ")
-		matches := mermaidFlowEdgeRe.FindAllStringSubmatchIndex(norm, -1)
-		if len(matches) == 0 {
-			nodeFor(norm)
-			continue
-		}
-		segments := make([]string, 0, len(matches)+1)
-		start := 0
-		for _, m := range matches {
-			segments = append(segments, strings.TrimSpace(norm[start:m[0]]))
-			start = m[1]
-		}
-		segments = append(segments, strings.TrimSpace(norm[start:]))
-		for i, m := range matches {
-			from := nodeFor(segments[i])
-			to := nodeFor(segments[i+1])
-			if from == nil || to == nil {
-				continue
-			}
-			op := norm[m[2]:m[3]]
-			label := ""
-			if len(m) >= 6 && m[4] >= 0 {
-				label = strings.TrimSpace(norm[m[4]:m[5]])
-			}
-			flow.Edges = append(flow.Edges, mermaidFlowEdge{
-				From:   from.ID,
-				To:     to.ID,
-				Label:  label,
-				Dotted: strings.Contains(op, "."),
-				Arrow:  strings.Contains(op, ">") || strings.Contains(op, "x") || strings.Contains(op, "o"),
-			})
-		}
-	}
-	for _, id := range order {
-		flow.Nodes = append(flow.Nodes, nodes[id])
-	}
-	if len(flow.Nodes) == 0 {
-		return nil
-	}
-	return &mermaidDiagram{Kind: "flow", Flow: flow}
+type mermaidContextMeasurer struct {
+	mu       sync.Mutex
+	measure  func(ui.Span) float32
+	uiFont   string
+	monoFont string
 }
 
-func parseMermaidSequence(lines []string) *mermaidDiagram {
-	seq := &mermaidSequence{}
-	participants := make(map[string]*mermaidParticipant)
-	var order []string
-	partFor := func(id, label string) *mermaidParticipant {
-		id = strings.TrimSpace(id)
-		label = strings.TrimSpace(strings.Trim(label, `"'`))
-		if label == "" {
-			label = id
-		}
-		if p, ok := participants[id]; ok {
-			if p.Label == id {
-				p.Label = label
-			}
-			return p
-		}
-		p := &mermaidParticipant{ID: id, Label: label}
-		participants[id] = p
-		order = append(order, id)
-		return p
+func (m *mermaidContextMeasurer) Width(text string, size float64, style pele.Style) float64 {
+	if text == "" {
+		return 0
 	}
-	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "%%") || mermaidSeqHeaderRe.MatchString(line) {
-			continue
-		}
-		if m := mermaidSeqParticipantRe.FindStringSubmatch(line); len(m) > 0 {
-			partFor(m[1], m[2])
-			continue
-		}
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "note ") || lower == "autonumber" ||
-			strings.HasPrefix(lower, "activate ") || strings.HasPrefix(lower, "deactivate ") ||
-			strings.HasPrefix(lower, "loop ") || strings.HasPrefix(lower, "alt ") ||
-			lower == "else" || lower == "end" || strings.HasPrefix(lower, "critical ") ||
-			strings.HasPrefix(lower, "opt ") || strings.HasPrefix(lower, "par ") ||
-			strings.HasPrefix(lower, "break ") || strings.HasPrefix(lower, "rect ") {
-			continue
-		}
-		if m := mermaidSeqMessageRe.FindStringSubmatch(line); len(m) > 0 {
-			from := partFor(m[1], "")
-			to := partFor(m[3], "")
-			seq.Messages = append(seq.Messages, mermaidSequenceMessage{
-				From:   from.ID,
-				To:     to.ID,
-				Text:   strings.TrimSpace(strings.Trim(m[4], `"'`)),
-				Dotted: strings.HasPrefix(m[2], "--"),
-			})
-		}
+	if m == nil || m.measure == nil {
+		return pele.DefaultMeasurer().Width(text, size, style)
 	}
-	for _, id := range order {
-		seq.Participants = append(seq.Participants, participants[id])
+	eff := size
+	if style&(pele.Sub|pele.Sup) != 0 {
+		eff = size / 1.2
 	}
-	if len(seq.Participants) == 0 {
-		return nil
+	font := m.uiFont
+	if style&pele.Mono != 0 {
+		font = m.monoFont
 	}
-	return &mermaidDiagram{Kind: "sequence", Sequence: seq}
+	weight := 400
+	if style&pele.Bold != 0 {
+		weight = 600
+	}
+	italic := style&pele.Italic != 0
+	m.mu.Lock()
+	w := m.measure(ui.Span{
+		Text:   text,
+		Font:   font,
+		Size:   float32(eff),
+		Weight: weight,
+		Italic: italic,
+	})
+	m.mu.Unlock()
+	if w <= 0 {
+		return pele.DefaultMeasurer().Width(text, size, style)
+	}
+	return float64(w)
+}
+
+func mermaidDiagramBg(dark bool, p uiPalette) ui.Color {
+	if dark {
+		return mermaidMixColor(p.Canvas, p.SurfaceSubtle, 0.45)
+	}
+	return p.SurfaceRaised
+}
+
+func mermaidThemeKeyFor(dark bool, p uiPalette, uiFont, monoFont string) mermaidThemeKey {
+	bg := mermaidDiagramBg(dark, p)
+	var line, surface, surfaceAlt, border ui.Color
+	if dark {
+		line = mermaidMixColor(p.Muted, p.Text, 0.22)
+		surface = p.SurfaceRaised
+		surfaceAlt = mermaidMixColor(p.SurfaceSubtle, p.SurfaceRaised, 0.36)
+		border = mermaidMixColor(p.BorderStrong, p.Muted, 0.28)
+	} else {
+		line = mermaidMixColor(p.Muted, p.BorderStrong, 0.22)
+		surface = mermaidMixColor(p.SurfaceRaised, p.SurfaceSubtle, 0.65)
+		surfaceAlt = p.SurfaceSubtle
+		border = p.BorderStrong
+	}
+	return mermaidThemeKey{
+		dark:          dark,
+		bg:            bg,
+		fg:            p.Text,
+		muted:         p.Muted,
+		line:          line,
+		surface:       surface,
+		surfaceAlt:    surfaceAlt,
+		border:        border,
+		accent:        p.Accent,
+		danger:        p.Danger,
+		info:          p.Info,
+		success:       p.Success,
+		warning:       p.Warning,
+		pixelSec:      p.PixelSecondary,
+		pixelTertiary: p.PixelTertiary,
+		uiFont:        uiFont,
+		monoFont:      monoFont,
+	}
+}
+
+func (k mermaidThemeKey) peleVars() map[string]string {
+	uiFont := strings.TrimSpace(k.uiFont)
+	if uiFont == "" {
+		uiFont = "sans-serif"
+	}
+	monoFont := strings.TrimSpace(k.monoFont)
+	if monoFont == "" {
+		monoFont = "monospace"
+	}
+	return map[string]string{
+		"pele-bg":          mermaidColorHex(k.bg),
+		"pele-fg":          mermaidColorHex(k.fg),
+		"pele-muted":       mermaidColorHex(k.muted),
+		"pele-line":        mermaidColorHex(k.line),
+		"pele-surface":     mermaidColorHex(k.surface),
+		"pele-surface-alt": mermaidColorHex(k.surfaceAlt),
+		"pele-border":      mermaidColorHex(k.border),
+		"pele-accent":      mermaidColorHex(k.accent),
+		"pele-critical":    mermaidColorHex(k.danger),
+		"pele-error":       mermaidColorHex(k.danger),
+		"pele-radius":      "7px",
+		"pele-font":        uiFont,
+		"pele-font-mono":   monoFont,
+		"pele-series-1":    mermaidColorHex(k.accent),
+		"pele-series-2":    mermaidColorHex(k.info),
+		"pele-series-3":    mermaidColorHex(k.success),
+		"pele-series-4":    mermaidColorHex(k.pixelSec),
+		"pele-series-5":    mermaidColorHex(k.warning),
+		"pele-series-6":    mermaidColorHex(k.pixelTertiary),
+		"pele-series-7":    mermaidColorHex(k.danger),
+		"pele-series-8":    mermaidColorHex(k.muted),
+	}
+}
+
+func renderMermaidSVG(c *ui.Context, code string, dark bool, p uiPalette, uiFont, monoFont string) *mermaidRendered {
+	theme := mermaidThemeKeyFor(dark, p, uiFont, monoFont)
+	key := mermaidCacheKey{code: code, theme: theme}
+	if cached, ok := globalMermaidCache.get(key); ok {
+		return cached
+	}
+	res := buildMermaidSVG(c, code, theme)
+	globalMermaidCache.put(key, res)
+	return res
+}
+
+func buildMermaidSVG(c *ui.Context, code string, theme mermaidThemeKey) *mermaidRendered {
+	trimmed := strings.TrimSpace(code)
+	if trimmed == "" || len(code) > mermaidMaxSourceBytes {
+		return &mermaidRendered{errMsg: "empty or oversized diagram"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), mermaidRenderTimeout)
+	defer cancel()
+
+	var measurer pele.TextMeasurer
+	if c != nil {
+		measurer = &mermaidContextMeasurer{
+			measure: func(span ui.Span) float32 {
+				w, _ := c.MeasureText(0, span)
+				return w
+			},
+			uiFont:   theme.uiFont,
+			monoFont: theme.monoFont,
+		}
+	} else {
+		measurer = pele.DefaultMeasurer()
+	}
+
+	opts := pele.Options{
+		Measurer:   measurer,
+		FontSize:   pele.Ptr(13.0),
+		Padding:    pele.Ptr(18.0),
+		Responsive: pele.Ptr(false),
+		Images:     pele.Ptr(false),
+		Links:      pele.Ptr(false),
+	}
+	if f := strings.TrimSpace(theme.uiFont); f != "" {
+		opts.FontFamily = pele.Ptr(f)
+	}
+	if m := strings.TrimSpace(theme.monoFont); m != "" {
+		opts.FontFamilyMono = pele.Ptr(m)
+	}
+
+	out, err := pele.Render(ctx, code, opts)
+	if err != nil {
+		return &mermaidRendered{errMsg: err.Error()}
+	}
+	vars := theme.peleVars()
+	processed, err := prepareMermaidSVG(out.SVG, vars)
+	if err != nil {
+		return &mermaidRendered{errMsg: err.Error()}
+	}
+	parsed, err := ui.ParseSVG([]byte(processed))
+	if err != nil {
+		return &mermaidRendered{errMsg: err.Error()}
+	}
+	w, h := parsed.Size()
+	if w <= 0 {
+		w = float32(out.Width)
+	}
+	if h <= 0 {
+		h = float32(out.Height)
+	}
+	if w <= 0 || h <= 0 {
+		return &mermaidRendered{errMsg: "invalid diagram dimensions"}
+	}
+	return &mermaidRendered{
+		svg:         parsed,
+		rawSVG:      processed,
+		width:       w,
+		height:      h,
+		diagramType: out.Type,
+	}
 }
 
 func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlockView) {
@@ -263,8 +303,10 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 		markdown.DefaultCodeBlock(c, b)
 		return
 	}
-	diagram := parseMermaidDiagram(b.Code())
-	if diagram == nil {
+	dark := c.Theme().Dark
+	code := b.Code()
+	res := renderMermaidSVG(c, code, dark, p, a.uiFontFamily(), a.monoFontFamily())
+	if res == nil || res.svg == nil {
 		col := ui.Column(c.Key("fp-mermaid-unsupported-" + strconv.Itoa(b.Index))).FillWidth().Gap(4)
 		col.Children(func() {
 			ui.Text(c, tx.FilePreviewMermaidUnsupported()).FontSize(10.5).TextColor(p.Tertiary).SingleLine()
@@ -272,456 +314,545 @@ func (a *app) renderMermaidBlock(c *ui.Context, p uiPalette, b *markdown.CodeBlo
 		})
 		return
 	}
-	layoutMermaid(c, diagram)
-	card := ui.Column(c.Key("fp-mermaid-"+strconv.Itoa(b.Index))).FillWidth().Padding(10).Gap(6).Radius(10).
-		Background(p.SurfaceSubtle).Border(0.5, p.Border)
+
+	diagramBg := mermaidDiagramBg(dark, p)
+	keyPrefix := "fp-mermaid-" + strconv.Itoa(b.Index)
+	card := ui.Column(c.Key(keyPrefix)).FillWidth().Radius(10).
+		Background(diagramBg).Border(0.5, p.Border).Clip()
+	st := ui.Local(card, "mermaid-card-state", func() mermaidCardState { return mermaidCardState{} })
+	if st != nil {
+		card.Bind(&st.cardHandle)
+	}
+	showSource := st != nil && st.showSource
+	lastW := ui.Local(c.Root(), "mermaid-last-avail-w", func() float32 { return 0 })
+	var availW float32
+	if st != nil {
+		availW = st.cardHandle.Bounds(c).W
+	}
+	if availW > 0 {
+		*lastW = availW
+	} else if *lastW > 0 {
+		availW = *lastW
+	} else {
+		availW = a.agentChatColumnMaxWidth(a.estimatedCanvasWidth(c))
+	}
+
+	typeLabel := mermaidDiagramTypeLabel(res.diagramType)
+	previewTitle := "Mermaid"
+	if typeLabel != "" {
+		previewTitle = "Mermaid · " + typeLabel
+	}
+	openLightbox := func() {
+		a.openImagePreview(
+			previewTitle,
+			res.svg,
+			max(1, int(math.Ceil(float64(res.width)))),
+			max(1, int(math.Ceil(float64(res.height)))),
+			0,
+			nil,
+		)
+	}
+
 	card.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+		header := ui.Row(c.Key(keyPrefix+"-head")).FillWidth().
+			Padding(5, 10).AlignItems(ui.Center).Gap(6).
+			Background(p.SurfaceSubtle)
+		header.Children(func() {
 			diagramIcon.standardView(c, p.Accent)
-			ui.Text(c, "Mermaid").FontSize(10).FontWeight(600).TextColor(p.Muted).SingleLine()
+			ui.Text(c, "Mermaid").FontSize(11).FontWeight(600).TextColor(p.Text.Alpha(0.84)).SingleLine().Unselectable()
+			if typeLabel != "" {
+				ui.Text(c, "· "+typeLabel).FontSize(10.5).TextColor(p.Tertiary).SingleLine().Unselectable()
+			}
 			ui.Spacer(c)
-			b.CopyButton(c)
-		})
-		scroll := ui.ScrollBoth(c.Key("fp-mermaid-scroll-" + strconv.Itoa(b.Index))).
-			FillWidth().MaxHeight(mermaidBlockMaxHeight).MinHeight(60).KeepScrollbars(true)
-		scroll.Children(func() {
-			box := ui.Box(c.Key("fp-mermaid-canvas-"+strconv.Itoa(b.Index))).Size(diagram.Width, diagram.Height).Shrink(0).Margin(0, ui.Auto)
-			box.Draw(func(pt *ui.Painter, r ui.Rect) {
-				if diagram.Kind == "flow" {
-					drawMermaidFlow(pt, r, p, diagram.Flow)
-				} else {
-					drawMermaidSequence(pt, r, p, diagram.Sequence)
+
+			toggleLabel := tx.FilePreviewModeSource()
+			if showSource {
+				toggleLabel = tx.FilePreviewModeRendered()
+			}
+			toggleBtn := mermaidHeaderActionButton(c, keyPrefix+"-toggle", toggleLabel, toggleLabel, p, func() {
+				if st != nil {
+					st.showSource = !st.showSource
 				}
 			})
+			toggleBtn.Children(func() {
+				ui.Text(c, toggleLabel).FontSize(10.5).FontWeight(500).SingleLine().Unselectable()
+			})
+
+			if !showSource {
+				zoomTip := tx.AgentImagePreviewZoomIn()
+				zoomBtn := mermaidHeaderActionButton(c, keyPrefix+"-zoom", zoomTip, zoomTip, p, openLightbox)
+				zoomBtn.Children(func() {
+					zoomIcon.standardView(c, p.Muted)
+				})
+			}
+
+			b.CopyButton(c)
 		})
+
+		ui.Box(c).FillWidth().Height(0.5).Background(p.Border)
+
+		if showSource {
+			ui.Column(c.Key(keyPrefix + "-src")).FillWidth().Background(p.SurfaceSubtle).Children(func() {
+				b.Body(c)
+			})
+			return
+		}
+
+		innerW := max(availW-20, 0)
+		fitScale := float32(1)
+		if innerW > 0 && res.width > innerW {
+			fitScale = innerW / res.width
+		}
+		fitH := res.height * fitScale
+		needsHScroll := innerW > 0 && fitScale < mermaidMinFitScale
+		needsVScroll := fitH > mermaidBlockMaxHeight
+		switch {
+		case needsVScroll:
+			scale := float32(1)
+			if innerW > 0 && res.width > innerW {
+				scale = max(mermaidScrollScale, min(float32(1), innerW/res.width))
+			}
+			dispW := res.width * scale
+			dispH := res.height * scale
+			scroll := ui.ScrollBoth(c.Key(keyPrefix + "-scroll")).
+				FillWidth().MaxHeight(mermaidBlockMaxHeight).MinHeight(80)
+			scroll.Children(func() {
+				wrap := ui.Box(c.Key(keyPrefix+"-canvas-wrap")).
+					Size(dispW, dispH).Shrink(0).Margin(0, ui.Auto).
+					Cursor(ui.CursorZoomIn).Tooltip(tx.AgentImagePreviewZoomIn())
+				wrap.Children(func() {
+					ui.Image(c.Key(keyPrefix+"-svg"), res.svg).
+						Size(dispW, dispH).Fit(ui.Contain).
+						Role(ui.RoleImage).Label(previewTitle)
+				})
+				if wrap.Clicked() {
+					openLightbox()
+				}
+			})
+		case needsHScroll:
+			scale := min(float32(1), max(mermaidScrollScale, fitScale))
+			dispW := res.width * scale
+			dispH := res.height * scale
+			scroll := ui.ScrollHorizontal(c.Key(keyPrefix+"-hscroll")).
+				FillWidth().Padding(6, 10)
+			scroll.Children(func() {
+				wrap := ui.Box(c.Key(keyPrefix+"-canvas-wrap")).
+					Size(dispW, dispH).Shrink(0).
+					Cursor(ui.CursorZoomIn).Tooltip(tx.AgentImagePreviewZoomIn())
+				wrap.Children(func() {
+					ui.Image(c.Key(keyPrefix+"-svg"), res.svg).
+						Size(dispW, dispH).Fit(ui.Contain).
+						Role(ui.RoleImage).Label(previewTitle)
+				})
+				if wrap.Clicked() {
+					openLightbox()
+				}
+			})
+		default:
+			stage := ui.Column(c.Key(keyPrefix+"-stage")).FillWidth().
+				Padding(6, 10).AlignItems(ui.Center)
+			stage.Children(func() {
+				img := ui.Image(c.Key(keyPrefix+"-svg"), res.svg).
+					FillWidth().MaxWidth(res.width).MaxHeight(mermaidBlockMaxHeight).
+					AspectRatio(res.width/res.height).Fit(ui.Contain).
+					Cursor(ui.CursorZoomIn).Tooltip(tx.AgentImagePreviewZoomIn()).
+					Role(ui.RoleImage).Label(previewTitle)
+				if img.Clicked() {
+					openLightbox()
+				}
+			})
+		}
 	})
 }
 
-func layoutMermaid(c *ui.Context, d *mermaidDiagram) {
-	if d.Kind == "flow" {
-		layoutMermaidFlow(c, d.Flow)
-		d.Width, d.Height = mermaidFlowExtent(d.Flow)
-	} else {
-		layoutMermaidSequence(c, d.Sequence)
-		d.Width, d.Height = mermaidSequenceExtent(d.Sequence)
+func mermaidHeaderActionButton(c *ui.Context, key, label, tooltip string, p uiPalette, onClick func()) ui.Element {
+	btn := ui.ButtonBase(c.Key(key)).
+		Padding(3, 7).Radius(5).Gap(4).AlignItems(ui.Center).
+		Label(label).Tooltip(tooltip).TextColor(p.Muted)
+	if btn.Pressed() {
+		btn.Background(p.Pressed).TextColor(p.Text)
+	} else if btn.Hovered() {
+		btn.Background(p.Hover).TextColor(p.Text)
 	}
-	d.Width = min(max(d.Width, 160), mermaidDiagramMaxWidth)
-	d.Height = min(max(d.Height, 80), mermaidDiagramMaxHeight)
+	btn.OnClick(onClick)
+	return btn
 }
 
-func mermaidTextWidth(c *ui.Context, text string) float32 {
-	if text == "" {
-		return 0
-	}
-	w, _ := c.MeasureText(0, ui.Span{Text: text, Size: 12, Weight: 500})
-	return w
-}
-
-func mermaidWrapLabel(c *ui.Context, label string, maxWidth float32) []string {
-	label = strings.TrimSpace(label)
-	if label == "" {
-		return []string{""}
-	}
-	if mermaidTextWidth(c, label) <= maxWidth {
-		return []string{label}
-	}
-	runes := []rune(label)
-	mid := len(runes) / 2
-	best := -1
-	for i, r := range runes {
-		if unicode.IsSpace(r) || r == '/' || r == '-' || r == '_' {
-			if best < 0 || mermaidAbsInt(i-mid) < mermaidAbsInt(best-mid) {
-				best = i
-			}
-		}
-	}
-	if best < 0 {
-		best = mid
-	}
-	first := strings.TrimSpace(string(runes[:best]))
-	second := strings.TrimSpace(string(runes[best:]))
-	if first == "" {
-		first, second = second, ""
-	}
-	if second == "" || mermaidTextWidth(c, second) <= maxWidth*1.1 {
-		return []string{first, second}
-	}
-	return []string{first, second}
-}
-
-func mermaidAbsInt(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
-func layoutMermaidFlow(c *ui.Context, flow *mermaidFlow) {
-	if flow == nil {
-		return
-	}
-	byID := make(map[string]*mermaidFlowNode, len(flow.Nodes))
-	for _, n := range flow.Nodes {
-		byID[n.ID] = n
-		lines := mermaidWrapLabel(c, n.Label, 170)
-		if len(lines) == 1 && lines[0] == "" {
-			lines = []string{n.ID}
-		}
-		n.Lines = lines
-		maxW := float32(0)
-		for _, line := range lines {
-			maxW = max(maxW, mermaidTextWidth(c, line))
-		}
-		n.W = max(72, maxW+28)
-		n.H = 30 + float32(max(0, len(lines)-1))*15
-		if n.Shape == "circle" {
-			n.W = max(n.W, n.H+18)
-		}
-		if n.Shape == "diamond" {
-			n.H = max(n.H+24, 52)
-			n.W = max(n.W+18, 72)
-		}
-		n.Layer = 0
-	}
-	indeg := make(map[string]int)
-	for _, e := range flow.Edges {
-		if e.From != e.To {
-			indeg[e.To]++
-		}
-	}
-	queue := make([]*mermaidFlowNode, 0)
-	for _, n := range flow.Nodes {
-		if indeg[n.ID] == 0 {
-			queue = append(queue, n)
-		}
-	}
-	if len(queue) == 0 {
-		queue = append(queue, flow.Nodes[0])
-	}
-	seen := make(map[string]bool)
-	for len(queue) > 0 {
-		n := queue[0]
-		queue = queue[1:]
-		if seen[n.ID] {
-			continue
-		}
-		seen[n.ID] = true
-		for _, e := range flow.Edges {
-			if e.From != n.ID {
-				continue
-			}
-			to := byID[e.To]
-			if to == nil {
-				continue
-			}
-			if to.Layer <= n.Layer {
-				to.Layer = n.Layer + 1
-			}
-			indeg[to.ID]--
-			if indeg[to.ID] <= 0 {
-				queue = append(queue, to)
-			}
-		}
-	}
-	layers := make(map[int][]*mermaidFlowNode)
-	maxLayer := 0
-	for _, n := range flow.Nodes {
-		layers[n.Layer] = append(layers[n.Layer], n)
-		maxLayer = max(maxLayer, n.Layer)
-	}
-	horizontal := flow.Direction == "LR" || flow.Direction == "RL"
-	reverse := flow.Direction == "RL" || flow.Direction == "BT"
-	layerKeys := make([]int, 0, len(layers))
-	for k := range layers {
-		layerKeys = append(layerKeys, k)
-	}
-	sort.Ints(layerKeys)
-
-	pos := float32(0)
-	layerExtents := make(map[int]float32)
-	for _, key := range layerKeys {
-		nodes := layers[key]
-		sort.SliceStable(nodes, func(i, j int) bool { return nodes[i].Order < nodes[j].Order })
-		var extent float32
-		if horizontal {
-			for _, n := range nodes {
-				extent += n.H
-			}
-			extent += float32(max(0, len(nodes)-1)) * 22
-		} else {
-			for _, n := range nodes {
-				extent += n.W
-			}
-			extent += float32(max(0, len(nodes)-1)) * 28
-		}
-		layerExtents[key] = extent
-	}
-	maxExtent := float32(0)
-	for _, extent := range layerExtents {
-		maxExtent = max(maxExtent, extent)
-	}
-	layerSizes := make(map[int]float32)
-	for _, key := range layerKeys {
-		var size float32
-		for _, n := range layers[key] {
-			if horizontal {
-				size = max(size, n.W)
-			} else {
-				size = max(size, n.H)
-			}
-		}
-		layerSizes[key] = size
-	}
-	if reverse {
-		// Draw the reversed directions by mirroring the positions at the end.
-	}
-	for _, key := range layerKeys {
-		nodes := layers[key]
-		offset := (maxExtent - layerExtents[key]) / 2
-		cursor := offset
-		layerPos := pos
-		if !reverse {
-			// pos moves forward; RL and BT are mirrored after layout.
-		}
-		for _, n := range nodes {
-			if horizontal {
-				n.X = layerPos
-				n.Y = cursor
-				cursor += n.H + 22
-			} else {
-				n.X = cursor
-				n.Y = layerPos
-				cursor += n.W + 28
-			}
-		}
-		pos += layerSizes[key] + 56
-	}
-	if reverse {
-		extent := float32(0)
-		for _, n := range flow.Nodes {
-			if horizontal {
-				extent = max(extent, n.X+n.W)
-			} else {
-				extent = max(extent, n.Y+n.H)
-			}
-		}
-		for _, n := range flow.Nodes {
-			if horizontal {
-				n.X = extent - n.X - n.W
-			} else {
-				n.Y = extent - n.Y - n.H
-			}
-		}
-	}
-}
-
-func mermaidFlowExtent(flow *mermaidFlow) (float32, float32) {
-	var w, h float32
-	for _, n := range flow.Nodes {
-		w = max(w, n.X+n.W)
-		h = max(h, n.Y+n.H)
-	}
-	return w + 24, h + 24
-}
-
-func layoutMermaidSequence(c *ui.Context, seq *mermaidSequence) {
-	if seq == nil {
-		return
-	}
-	x := float32(16)
-	for _, p := range seq.Participants {
-		w := max(100, mermaidTextWidth(c, p.Label)+28)
-		p.W = w
-		p.X = x
-		x += w + 24
-	}
-	y := float32(56)
-	for i := range seq.Messages {
-		seq.Messages[i].Y = y
-		y += 34
-	}
-}
-
-func mermaidSequenceExtent(seq *mermaidSequence) (float32, float32) {
-	var w float32
-	for _, p := range seq.Participants {
-		w = max(w, p.X+p.W)
-	}
-	h := float32(56 + len(seq.Messages)*34 + 36)
-	return w + 24, h
-}
-
-func mermaidParticipantByID(seq *mermaidSequence, id string) *mermaidParticipant {
-	for _, p := range seq.Participants {
-		if p.ID == id {
-			return p
-		}
-	}
-	return nil
-}
-
-func drawMermaidFlow(pt *ui.Painter, r ui.Rect, p uiPalette, flow *mermaidFlow) {
-	if flow == nil {
-		return
-	}
-	byID := make(map[string]*mermaidFlowNode, len(flow.Nodes))
-	for _, n := range flow.Nodes {
-		byID[n.ID] = n
-	}
-	for _, e := range flow.Edges {
-		from, to := byID[e.From], byID[e.To]
-		if from == nil || to == nil {
-			continue
-		}
-		x0, y0, x1, y1 := mermaidEdgeEnds(from, to)
-		drawMermaidEdge(pt, r.X+x0, r.Y+y0, r.X+x1, r.Y+y1, e.Dotted, e.Arrow, p.Muted)
-		if e.Label != "" {
-			lw := mermaidDrawTextWidth(e.Label)
-			mx := (x0 + x1) / 2
-			my := (y0 + y1) / 2
-			pt.Fill(ui.Rect{X: r.X + mx - lw/2 - 4, Y: r.Y + my - 8, W: lw + 8, H: 16}, p.SurfaceSubtle, 4)
-			pt.Text(r.X+mx-lw/2, r.Y+my-7, e.Label, 10, p.Muted)
-		}
-	}
-	for _, n := range flow.Nodes {
-		drawMermaidNode(pt, r, p, n)
-	}
-}
-
-func mermaidEdgeEnds(from, to *mermaidFlowNode) (x0, y0, x1, y1 float32) {
-	fx, fy := from.X+from.W/2, from.Y+from.H/2
-	tx, ty := to.X+to.W/2, to.Y+to.H/2
-	dx, dy := tx-fx, ty-fy
-	if math.Abs(float64(dx)) >= math.Abs(float64(dy)) {
-		if dx >= 0 {
-			return from.X + from.W, fy, to.X, ty
-		}
-		return from.X, fy, to.X + to.W, ty
-	}
-	if dy >= 0 {
-		return fx, from.Y + from.H, tx, to.Y
-	}
-	return fx, from.Y, tx, to.Y + to.H
-}
-
-func drawMermaidNode(pt *ui.Painter, r ui.Rect, p uiPalette, n *mermaidFlowNode) {
-	rect := ui.Rect{X: r.X + n.X, Y: r.Y + n.Y, W: n.W, H: n.H}
-	fill := p.SurfaceRaised
-	border := p.BorderStrong
-	switch n.Shape {
-	case "diamond":
-		cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
-		w, h := rect.W/float32(math.Sqrt2), rect.H/float32(math.Sqrt2)
-		sub := ui.Rect{X: cx - w/2, Y: cy - h/2, W: w, H: h}
-		pt.Transform(ui.Rotation(45), cx, cy, func() {
-			pt.Fill(sub, fill, 5)
-			pt.Stroke(sub, p.Accent.Alpha(0.65), 5, 1.2)
-		})
-		border = p.Accent.Alpha(0.65)
-	case "circle":
-		pt.Fill(rect, fill, rect.H/2)
-		pt.Stroke(rect, border, rect.H/2, 1)
+func mermaidDiagramTypeLabel(t pele.DiagramType) string {
+	switch t {
+	case "flowchart":
+		return "Flowchart"
+	case "sequence":
+		return "Sequence"
+	case "state":
+		return "State"
+	case "class":
+		return "Class"
+	case "er":
+		return "ER"
+	case "gantt":
+		return "Gantt"
+	case "pie":
+		return "Pie"
+	case "mindmap":
+		return "Mindmap"
+	case "timeline":
+		return "Timeline"
+	case "git", "gitGraph":
+		return "Git Graph"
+	case "quadrant", "quadrantChart":
+		return "Quadrant"
+	case "xychart":
+		return "XY Chart"
+	case "architecture":
+		return "Architecture"
+	case "block":
+		return "Block"
+	case "c4":
+		return "C4"
+	case "kanban":
+		return "Kanban"
+	case "sankey":
+		return "Sankey"
+	case "journey":
+		return "Journey"
+	case "packet":
+		return "Packet"
+	case "radar":
+		return "Radar"
+	case "railroad":
+		return "Railroad"
+	case "requirement":
+		return "Requirement"
+	case "swimlane":
+		return "Swimlane"
+	case "treemap":
+		return "Treemap"
+	case "treeview", "treeView":
+		return "Tree View"
+	case "usecase":
+		return "Use Case"
+	case "venn":
+		return "Venn"
+	case "wardley":
+		return "Wardley"
+	case "agentflow":
+		return "Agent Flow"
+	case "cynefin":
+		return "Cynefin"
+	case "eventmodeling":
+		return "Event Modeling"
+	case "ishikawa":
+		return "Ishikawa"
+	case "info":
+		return "Info"
 	default:
-		radius := float32(7)
-		if n.Shape == "rounded" {
-			radius = rect.H / 2
+		s := string(t)
+		if s == "" {
+			return ""
 		}
-		pt.Fill(rect, fill, radius)
-		pt.Stroke(rect, border, radius, 1)
-	}
-	lineH := float32(15)
-	startY := rect.Y + (rect.H-float32(len(n.Lines))*lineH)/2 + 2
-	for i, line := range n.Lines {
-		lw := mermaidDrawTextWidth(line)
-		pt.Text(rect.X+(rect.W-lw)/2, startY+float32(i)*lineH, line, 12, p.Text)
+		return strings.ToUpper(s[:1]) + s[1:]
 	}
 }
 
-func drawMermaidEdge(pt *ui.Painter, x0, y0, x1, y1 float32, dotted, arrow bool, color ui.Color) {
-	if dotted {
-		drawDashedLine(pt, x0, y0, x1, y1, color)
-	} else {
-		pt.Line(x0, y0, x1, y1, 1.2, color)
+var (
+	mermaidRootStyleRe = regexp.MustCompile(`^<svg(?:\s+[^\s=>]+="[^"]*")*?\s+style="([^"]*)"`)
+	mermaidColorMixRe  = regexp.MustCompile(`color-mix\(\s*in\s+srgb\s*,\s*(#[0-9a-fA-F]{3,6})\s+([\d.]+)%\s*,\s*(#[0-9a-fA-F]{3,6})\s*\)`)
+	mermaidRectTagRe   = regexp.MustCompile(`<rect\b[^>]*>`)
+	mermaidStyleAttrRe = regexp.MustCompile(`\bstyle="([^"]*)"`)
+)
+
+// prepareMermaidSVG resolves Pele's CSS custom properties and color-mix()
+// expressions against Kong's active palette, promotes CSS rx/ry on <rect> to
+// XML attributes for MyGo's SVG compiler, and inserts an opaque themed
+// background rect so diagrams render cleanly both inline and in the lightbox.
+func prepareMermaidSVG(raw string, theme map[string]string) (string, error) {
+	resolved, err := resolveMermaidVars(raw, theme, resolveMermaidColorMix)
+	if err != nil {
+		return "", err
 	}
-	if !arrow {
-		return
+	resolved = promoteMermaidRectRadii(resolved)
+	if bg := theme["pele-bg"]; bg != "" {
+		resolved = injectMermaidBackgroundRect(resolved, bg)
 	}
-	ang := math.Atan2(float64(y1-y0), float64(x1-x0))
-	const size = 7.0
-	for _, delta := range []float64{math.Pi * 5 / 6, -math.Pi * 5 / 6} {
-		ax := x1 + float32(math.Cos(ang+delta)*size)
-		ay := y1 + float32(math.Sin(ang+delta)*size)
-		pt.Line(x1, y1, ax, ay, 1.2, color)
-	}
+	return resolved, nil
 }
 
-func drawDashedLine(pt *ui.Painter, x0, y0, x1, y1 float32, color ui.Color) {
-	dx, dy := x1-x0, y1-y0
-	length := float32(math.Hypot(float64(dx), float64(dy)))
-	if length <= 0 {
-		return
+func injectMermaidBackgroundRect(svg, bg string) string {
+	if !strings.HasPrefix(svg, "<svg") {
+		return svg
 	}
-	ux, uy := dx/length, dy/length
-	for d := float32(0); d < length; d += 9 {
-		end := min(d+5, length)
-		pt.Line(x0+ux*d, y0+uy*d, x0+ux*end, y0+uy*end, 1.2, color)
+	end := strings.IndexByte(svg, '>')
+	if end < 0 {
+		return svg
 	}
+	return svg[:end+1] + `<rect width="100%" height="100%" fill="` + bg + `"/>` + svg[end+1:]
 }
 
-func drawMermaidSequence(pt *ui.Painter, r ui.Rect, p uiPalette, seq *mermaidSequence) {
-	if seq == nil {
-		return
+func promoteMermaidRectRadii(svg string) string {
+	return mermaidRectTagRe.ReplaceAllStringFunc(svg, func(tag string) string {
+		m := mermaidStyleAttrRe.FindStringSubmatchIndex(tag)
+		if m == nil {
+			return tag
+		}
+		hasRxAttr := strings.Contains(tag, ` rx="`)
+		hasRyAttr := strings.Contains(tag, ` ry="`)
+		if hasRxAttr && hasRyAttr {
+			return tag
+		}
+		styleVal := tag[m[2]:m[3]]
+		var rx, ry string
+		for _, decl := range splitMermaidTopLevel(styleVal, ';') {
+			name, val, ok := strings.Cut(decl, ":")
+			if !ok {
+				continue
+			}
+			name = strings.TrimSpace(name)
+			val = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(val), "px"))
+			switch name {
+			case "rx":
+				if !hasRxAttr && val != "" {
+					rx = val
+				}
+			case "ry":
+				if !hasRyAttr && val != "" {
+					ry = val
+				}
+			}
+		}
+		if rx == "" && ry == "" {
+			return tag
+		}
+		var extra strings.Builder
+		if rx != "" {
+			extra.WriteString(` rx="`)
+			extra.WriteString(rx)
+			extra.WriteByte('"')
+		}
+		if ry != "" {
+			extra.WriteString(` ry="`)
+			extra.WriteString(ry)
+			extra.WriteByte('"')
+		}
+		if strings.HasSuffix(tag, "/>") {
+			return tag[:len(tag)-2] + extra.String() + "/>"
+		}
+		return tag[:len(tag)-1] + extra.String() + ">"
+	})
+}
+
+func resolveMermaidColorMix(value string) string {
+	if !strings.Contains(value, "color-mix(") {
+		return value
 	}
-	top := float32(16)
-	boxH := float32(30)
-	lastY := float32(0)
-	for _, m := range seq.Messages {
-		lastY = max(lastY, m.Y)
+	return mermaidColorMixRe.ReplaceAllStringFunc(value, func(expr string) string {
+		m := mermaidColorMixRe.FindStringSubmatch(expr)
+		if len(m) < 4 {
+			return expr
+		}
+		a, okA := parseMermaidHex(m[1])
+		b, okB := parseMermaidHex(m[3])
+		pct, err := strconv.ParseFloat(m[2], 64)
+		if !okA || !okB || err != nil {
+			return expr
+		}
+		w := pct / 100
+		r := uint8(math.Round(float64(a[0])*w + float64(b[0])*(1-w)))
+		g := uint8(math.Round(float64(a[1])*w + float64(b[1])*(1-w)))
+		bl := uint8(math.Round(float64(a[2])*w + float64(b[2])*(1-w)))
+		return fmt.Sprintf("#%02x%02x%02x", r, g, bl)
+	})
+}
+
+func parseMermaidHex(s string) ([3]uint8, bool) {
+	s = strings.TrimPrefix(s, "#")
+	if len(s) == 3 {
+		s = string([]byte{s[0], s[0], s[1], s[1], s[2], s[2]})
 	}
-	bottomY := r.Y + lastY + 26
-	for _, participant := range seq.Participants {
-		x := r.X + participant.X
-		rect := ui.Rect{X: x, Y: r.Y + top, W: participant.W, H: boxH}
-		pt.Fill(rect, p.SurfaceRaised, 7)
-		pt.Stroke(rect, p.BorderStrong, 7, 1)
-		lw := mermaidDrawTextWidth(participant.Label)
-		pt.Text(rect.X+(rect.W-lw)/2, rect.Y+8, participant.Label, 12, p.Text)
-		drawDashedLine(pt, x+participant.W/2, r.Y+top+boxH, x+participant.W/2, bottomY, p.Border.Alpha(0.8))
-		rect2 := ui.Rect{X: x, Y: bottomY, W: participant.W, H: boxH}
-		pt.Fill(rect2, p.SurfaceRaised, 7)
-		pt.Stroke(rect2, p.BorderStrong, 7, 1)
-		pt.Text(rect2.X+(rect2.W-lw)/2, rect2.Y+8, participant.Label, 12, p.Text)
+	if len(s) != 6 {
+		return [3]uint8{}, false
 	}
-	for _, m := range seq.Messages {
-		from := mermaidParticipantByID(seq, m.From)
-		to := mermaidParticipantByID(seq, m.To)
-		if from == nil || to == nil {
+	v, err := strconv.ParseUint(s, 16, 32)
+	if err != nil {
+		return [3]uint8{}, false
+	}
+	return [3]uint8{uint8(v >> 16), uint8(v >> 8), uint8(v)}, true
+}
+
+func mermaidColorHex(c ui.Color) string {
+	s := c.SRGB()
+	return fmt.Sprintf("#%02x%02x%02x", s.R, s.G, s.B)
+}
+
+func mermaidMixColor(a, b ui.Color, t float64) ui.Color {
+	sa, sb := a.SRGB(), b.SRGB()
+	mix := func(x, y uint8) uint8 {
+		v := math.Round(float64(x)*(1-t) + float64(y)*t)
+		if v < 0 {
+			return 0
+		}
+		if v > 255 {
+			return 255
+		}
+		return uint8(v)
+	}
+	return ui.RGB(mix(sa.R, sb.R), mix(sa.G, sb.G), mix(sa.B, sb.B))
+}
+
+func resolveMermaidVars(svg string, theme map[string]string, post ...func(string) string) (string, error) {
+	r := &mermaidVarResolver{
+		defs:      make(map[string]string),
+		resolved:  make(map[string]string),
+		resolving: make(map[string]bool),
+		limit:     max(4*len(svg), mermaidMinVarsLimit),
+	}
+	if m := mermaidRootStyleRe.FindStringSubmatch(svg); m != nil {
+		for _, decl := range splitMermaidTopLevel(m[1], ';') {
+			name, value, ok := strings.Cut(decl, ":")
+			name = strings.TrimSpace(name)
+			if ok && strings.HasPrefix(name, "--") {
+				r.defs[name[2:]] = strings.TrimSpace(value)
+			}
+		}
+	}
+	for name, value := range theme {
+		r.defs[name] = value
+	}
+
+	var out strings.Builder
+	out.Grow(len(svg))
+	inTag := false
+	for svg != "" {
+		if !inTag {
+			i := strings.IndexByte(svg, '<')
+			if i < 0 {
+				out.WriteString(svg)
+				return out.String(), nil
+			}
+			out.WriteString(svg[:i+1])
+			svg, inTag = svg[i+1:], true
 			continue
 		}
-		y := r.Y + m.Y
-		x0 := r.X + from.X + from.W/2
-		x1 := r.X + to.X + to.W/2
-		drawMermaidEdge(pt, x0, y, x1, y, m.Dotted, true, p.Muted)
-		if m.Text != "" {
-			lw := mermaidDrawTextWidth(m.Text)
-			mx := (x0 + x1) / 2
-			pt.Fill(ui.Rect{X: mx - lw/2 - 4, Y: y - 15, W: lw + 8, H: 14}, p.SurfaceSubtle, 3)
-			pt.Text(mx-lw/2, y-15, m.Text, 10, p.Text)
+		i := strings.IndexAny(svg, `>"'`)
+		if i < 0 {
+			out.WriteString(svg)
+			return out.String(), nil
 		}
+		out.WriteString(svg[:i+1])
+		quote := svg[i]
+		svg = svg[i+1:]
+		if quote == '>' {
+			inTag = false
+			continue
+		}
+		end := strings.IndexByte(svg, quote)
+		if end < 0 {
+			out.WriteString(svg)
+			return out.String(), nil
+		}
+		value, err := r.substitute(svg[:end])
+		if err != nil {
+			return "", err
+		}
+		for _, f := range post {
+			value = f(value)
+		}
+		out.WriteString(value)
+		out.WriteByte(quote)
+		if out.Len() > r.limit {
+			return "", fmt.Errorf("mermaid css variables expand too large")
+		}
+		svg = svg[end+1:]
+	}
+	return out.String(), nil
+}
+
+func splitMermaidTopLevel(s string, sep rune) []string {
+	var parts []string
+	depth, start := 0, 0
+	for i, r := range s {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case sep:
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, s[start:])
+}
+
+type mermaidVarResolver struct {
+	defs      map[string]string
+	resolved  map[string]string
+	resolving map[string]bool
+	limit     int
+}
+
+func (r *mermaidVarResolver) substitute(s string) (string, error) {
+	var out strings.Builder
+	for {
+		idx := strings.Index(s, "var(")
+		if idx < 0 {
+			out.WriteString(s)
+			return out.String(), nil
+		}
+		body, rest, ok := matchMermaidParen(s[idx+len("var("):])
+		if !ok {
+			out.WriteString(s)
+			return out.String(), nil
+		}
+		out.WriteString(s[:idx])
+		name, fallback, _ := strings.Cut(body, ",")
+		value, err := r.lookup(strings.TrimPrefix(strings.TrimSpace(name), "--"), strings.TrimSpace(fallback))
+		if err != nil {
+			return "", err
+		}
+		out.WriteString(value)
+		if out.Len() > r.limit {
+			return "", fmt.Errorf("mermaid css variables expand too large")
+		}
+		s = rest
 	}
 }
 
-// mermaidDrawTextWidth approximates the width Painter.Text takes, for
-// positions computed before painting. It matches the 12 DIP diagram text.
-func mermaidDrawTextWidth(s string) float32 {
-	var w float32
-	for _, r := range s {
-		if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hangul, r) ||
-			unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) {
-			w += 12
-		} else {
-			w += 6.6
+func (r *mermaidVarResolver) lookup(name, fallback string) (string, error) {
+	if value, ok := r.resolved[name]; ok {
+		return value, nil
+	}
+	raw, ok := r.defs[name]
+	if !ok || r.resolving[name] {
+		return r.substitute(fallback)
+	}
+	if len(r.resolving) >= mermaidVarMaxDepth {
+		return "", fmt.Errorf("mermaid css variables nest too deep")
+	}
+	r.resolving[name] = true
+	value, err := r.substitute(raw)
+	delete(r.resolving, name)
+	if err != nil {
+		return "", err
+	}
+	r.resolved[name] = value
+	return value, nil
+}
+
+func matchMermaidParen(s string) (body, rest string, ok bool) {
+	depth := 1
+	for i, r := range s {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return s[:i], s[i+1:], true
+			}
 		}
 	}
-	return w
+	return "", "", false
 }

@@ -2542,7 +2542,7 @@ func (a *app) renderFilePreviewBlock(c *ui.Context, t *ui.Theme, p uiPalette, m 
 				viewW := fp.imgViewport.Bounds(c).W
 				viewH := fp.imgViewport.Bounds(c).H
 				if viewW <= 0 {
-					viewW = max(float32(120), paneW-48)
+					viewW = max(float32(120), paneW)
 				}
 				if viewH <= 0 {
 					if blk.lastBounds.H > 0 {
@@ -3106,7 +3106,7 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 				}
 				if filePreviewCanCopyContext(fp) {
 					renderFilePreviewTimedCopy(c, p, now, &fp.contextCopiedAt, "fp-copy-context-"+blockID, copyContextIcon,
-						tx.FilePreviewCopyAsContext(), tx.FilePreviewCopiedPath(), func() {
+						tx.FilePreviewCopyAsContext(), tx.FilePreviewCopiedContext(), func() {
 							a.filePreviewCopyContext(c, services, fp)
 						})
 				}
@@ -3243,7 +3243,7 @@ func (a *app) renderFilePreviewInspectorBar(c *ui.Context, p uiPalette, m UIMetr
 
 			if filePreviewCanCopyContext(fp) {
 				renderFilePreviewTimedCopy(c, p, now, &fp.contextCopiedAt, "fp-copy-context-"+blockID, copyContextIcon,
-					tx.FilePreviewCopyAsContext(), tx.FilePreviewCopiedPath(), func() {
+					tx.FilePreviewCopyAsContext(), tx.FilePreviewCopiedContext(), func() {
 						a.filePreviewCopyContext(c, services, fp)
 					})
 			}
@@ -4137,8 +4137,8 @@ func renderEditorFindBar(c *ui.Context, p uiPalette, tx locales.Messages, bar ui
 				Placeholder(tx.FilePreviewFind()).Label(tx.FilePreviewFind())
 			f.QueryInput(in)
 
-			toggle := func(key string, on *bool, label string) {
-				b := ui.ToggleBase(c.Key(key), on).Height(22).Padding(0, 6).Radius(5).Center().Label(label).Tooltip(label).KeepFocus()
+			toggle := func(key string, on *bool, label, tip string) {
+				b := ui.ToggleBase(c.Key(key), on).Height(22).Padding(0, 6).Radius(5).Center().Label(tip).Tooltip(tip).KeepFocus()
 				fg := p.Muted
 				if *on {
 					b.Background(p.AccentContainer).Border(0.5, p.Accent.Alpha(0.35))
@@ -4148,16 +4148,16 @@ func renderEditorFindBar(c *ui.Context, p uiPalette, tx locales.Messages, bar ui
 				}
 				b.Children(func() { ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(fg).SingleLine() })
 			}
-			toggle("fp-find-case", f.CaseSensitive(), "Aa")
-			toggle("fp-find-word", f.WholeWord(), "ab")
-			toggle("fp-find-re", f.Regexp(), ".*")
+			toggle("fp-find-case", f.CaseSensitive(), "Aa", tx.FilePreviewFindCase())
+			toggle("fp-find-word", f.WholeWord(), "ab", tx.FilePreviewFindWord())
+			toggle("fp-find-re", f.Regexp(), ".*", tx.FilePreviewFindRegex())
 
 			if status := f.Status(); status != "" {
 				ui.Text(c, status).FontSize(11).TextColor(p.Muted).FontFeatures("tnum").MinWidth(44).SingleLine().Role(ui.RoleStatus)
 			}
 
-			stepBtn := func(key, glyph string, onClick func()) {
-				b := ui.ButtonBase(c.Key(key)).Size(24, 24).Radius(6).Center().Label(glyph).KeepFocus()
+			stepBtn := func(key, glyph, tip string, onClick func()) {
+				b := ui.ButtonBase(c.Key(key)).Size(24, 24).Radius(6).Center().Label(tip).Tooltip(tip).KeepFocus()
 				if b.Pressed() {
 					b.Background(p.Pressed)
 				} else if b.Hovered() {
@@ -4166,8 +4166,8 @@ func renderEditorFindBar(c *ui.Context, p uiPalette, tx locales.Messages, bar ui
 				b.Children(func() { ui.Text(c, glyph).FontSize(13).TextColor(p.Text).SingleLine() })
 				b.OnClick(onClick)
 			}
-			stepBtn("fp-find-prev", "↑", f.Previous)
-			stepBtn("fp-find-next", "↓", f.Next)
+			stepBtn("fp-find-prev", "↑", tx.FilePreviewFindPrev(), f.Previous)
+			stepBtn("fp-find-next", "↓", tx.FilePreviewFindNext(), f.Next)
 
 			closeBtn := ui.ButtonBase(c.Key("fp-find-close")).Size(24, 24).Radius(6).Center().Label(tx.LayoutClosePane()).KeepFocus()
 			if closeBtn.Hovered() {

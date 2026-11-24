@@ -168,6 +168,7 @@ func (a *app) renderNotebookPreviewView(c *ui.Context, t *ui.Theme, p uiPalette,
 	options := markdown.Options{ShareSelection: false, Theme: &markdown.Theme{
 		Font: a.uiFontFamily(), CodeFont: a.monoFontFamily(), FontSize: a.contentFontSize(), LineHeight: a.proseLineHeight(),
 	}, LoadImage: a.newMarkdownImageLoader(serverID, localClient, filepath.Dir(path), remoteFS)}
+	a.configureMarkdownMediaBlock(&options, serverID, blockID, filepath.Dir(path), remoteFS)
 	nbServices := c.Services()
 	a.configureMarkdownRichTokens(&options, func() ui.Services { return nbServices }, func() locales.Messages { return tx }, t.Dark, p)
 	ui.Column(c.Key("fp-notebook-" + blockID)).Fill().MinHeight(0).MinWidth(0).Children(func() {
@@ -211,9 +212,12 @@ func (a *app) renderNotebookPreviewView(c *ui.Context, t *ui.Theme, p uiPalette,
 								}
 								if output.Image != nil {
 									w, h := ui.ImageSize(output.Image)
-									img := ui.Image(c, output.Image).MaxWidthPercent(100).MaxWidth(640).MaxHeight(460).Radius(8)
-									if w > 0 && h > 0 {
-										img.MaxWidth(min(w, 640)).AspectRatio(w / h)
+									dispW, dispH := fitMediaBoxSize(w, h, 640, 460)
+									img := ui.Image(c, output.Image).Radius(8).Fit(ui.Contain)
+									if dispW > 0 && dispH > 0 {
+										img.Width(dispW).MaxWidthPercent(100).MaxHeight(dispH).AspectRatio(w / h)
+									} else {
+										img.MaxWidthPercent(100).MaxHeight(460)
 									}
 								}
 							})
