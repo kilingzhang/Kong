@@ -1905,8 +1905,16 @@ func (a *app) renderThreadDetailsBranchRow(
 	}
 
 	branchText := sum.Branch
+	if pv != nil && strings.TrimSpace(pv.wsBranchHold) != "" && time.Now().Before(pv.wsBranchHoldUntil) {
+		branchText = strings.TrimSpace(pv.wsBranchHold)
+	}
 	if branchText == "" {
 		branchText = "HEAD"
+	}
+	if blk != nil && blk.ProjectID != "" {
+		if proj, ok := a.agentFindProject(blk.ProjectID); ok && len(proj.TrackedRepos) >= 2 {
+			a.renderWorktreeRepoSwitcher(c, t, p, tones, surf, tx, blk, pv, proj.TrackedRepos)
+		}
 	}
 	menuOpen := pv.tdBranchMenuOpen
 	branchBtn := ui.ButtonBase(c.Key("ws-row-branch-" + blk.ID)).FillWidth().Label(branchText)
@@ -2089,8 +2097,10 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 							for i := first; i < last; i++ {
 								item := localList[i]
 								isCur := item.Current || item.Name == sum.Branch
+								hasOtherWT := strings.TrimSpace(item.WorktreePath) != "" &&
+									filepath.Clean(strings.TrimSpace(item.WorktreePath)) != filepath.Clean(strings.TrimSpace(root))
 								row := ui.ButtonBase(c.Key("ws-br-loc-"+blk.ID+"-"+strconv.Itoa(i))).
-									FillWidth().Height(branchRowH).Padding(0, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+									FillWidth().Height(branchRowH).Padding(0, 8).Radius(6).Gap(6).AlignItems(ui.Center).
 									Label(item.Name)
 								if isCur {
 									row.Background(surf.RowSelected)
@@ -2124,6 +2134,18 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 										pv.closeAllTDMenus()
 										return
 									}
+									if hasOtherWT {
+										if blk != nil && blk.SessionID != "" {
+											if sess, ok := a.agentFindSession(blk.SessionID); ok && sess.HasActiveWork() {
+												a.queueToast("warning", tx.WtBranchReuseBusyToast(), "")
+												return
+											}
+										}
+										a.agentRebindSessionToWorktree(blk.ID, sid, blk.SessionID, item.WorktreePath, item.Name)
+										return
+									}
+									pv.wsBranchHold = item.Name
+									pv.wsBranchHoldUntil = time.Now().Add(4 * time.Second)
 									doCheckout(item.Name, false, "")
 								})
 							}

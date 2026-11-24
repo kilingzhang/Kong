@@ -57,10 +57,10 @@ func TestComposerWorktreeReposControlUI(t *testing.T) {
 		t.Fatalf("expected repo-01 listed in checklist")
 	}
 
-	// 3. Uncheck repo-01 -> selection drops to 9 repos and is remembered per project!
-	clickButtonLabel(t, tt, "repo-01")
+	// 3. Uncheck repo-05 inside the floating checklist popover -> selection drops to 9 repos and is remembered per project!
+	clickButtonLabel(t, tt, "repo-05")
 	if len(pv.wtSelectedRepos) != 9 {
-		t.Fatalf("expected 9 selected repos after unchecking repo-01, got %d", len(pv.wtSelectedRepos))
+		t.Fatalf("expected 9 selected repos after unchecking repo-05, got %d", len(pv.wtSelectedRepos))
 	}
 	if len(a.agent.selectedReposByProject[proj.ID]) != 9 {
 		t.Fatalf("expected selection remembered per project, got %d", len(a.agent.selectedReposByProject[proj.ID]))

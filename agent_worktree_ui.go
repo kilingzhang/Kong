@@ -57,6 +57,39 @@ func sidebarSessionWorktreeLabel(sess agentsvc.Session) string {
 	return base
 }
 
+func (a *app) sessionNeedsOrphanWorktreeConfirm(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false
+	}
+	sess, ok := a.agentFindSessionAny(sid)
+	if !ok || strings.TrimSpace(sess.WorktreePath) == "" || sess.IsHiddenChild() {
+		return false
+	}
+	resolved := a.resolvedWorktreeSettingsForProject(sess.ProjectID)
+	if resolved.Cleanup.WorktreeOnDelete {
+		return false
+	}
+	wtClean := filepath.Clean(strings.TrimSpace(sess.WorktreePath))
+	for _, s := range a.agent.index.Sessions {
+		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
+			continue
+		}
+		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
+			return false
+		}
+	}
+	for _, s := range a.agent.index.ArchivedSessions {
+		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
+			continue
+		}
+		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
+			return false
+		}
+	}
+	return true
+}
+
 func (a *app) requestDeleteSessionWithWorktreeCheck(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
@@ -70,39 +103,11 @@ func (a *app) requestDeleteSessionWithWorktreeCheck(sessionID string) {
 		a.agentDeleteSessionWithResult(sid, nil)
 	}
 
-	sess, ok := a.agentFindSession(sid)
-	if !ok || strings.TrimSpace(sess.WorktreePath) == "" || sess.IsHiddenChild() {
+	if !a.sessionNeedsOrphanWorktreeConfirm(sid) {
 		deleteDirectly()
 		return
 	}
-	resolved := a.resolvedWorktreeSettingsForProject(sess.ProjectID)
-	if resolved.Cleanup.WorktreeOnDelete {
-		deleteDirectly()
-		return
-	}
-	// Check if any OTHER non-sidechat session (active OR archived) occupies the same worktree path.
-	wtClean := filepath.Clean(strings.TrimSpace(sess.WorktreePath))
-	otherOccupants := 0
-	for _, s := range a.agent.index.Sessions {
-		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
-			continue
-		}
-		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
-			otherOccupants++
-		}
-	}
-	for _, s := range a.agent.index.ArchivedSessions {
-		if s.ID == sid || s.IsHiddenChild() || strings.TrimSpace(s.WorktreePath) == "" {
-			continue
-		}
-		if filepath.Clean(strings.TrimSpace(s.WorktreePath)) == wtClean {
-			otherOccupants++
-		}
-	}
-	if otherOccupants > 0 {
-		deleteDirectly()
-		return
-	}
+	sess, _ := a.agentFindSessionAny(sid)
 	projRoot := ""
 	if proj, ok := a.agentFindProject(sess.ProjectID); ok {
 		projRoot = proj.RootPath
@@ -557,9 +562,11 @@ func (a *app) renderComposerWorktreeControls(
 		modeLabel = tx.WtModeExistingFmt(br)
 	}
 
+	var modeBtn, baseBtn ui.Element
+	hasBaseBtn := false
 	ui.Row(c.Key("composer-wt-strip-"+blk.ID)).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).Children(func() {
 		// Workspace mode button
-		modeBtn := ui.ButtonBase(c.Key("composer-wt-mode-"+blk.ID)).
+		modeBtn = ui.ButtonBase(c.Key("composer-wt-mode-"+blk.ID)).
 			Height(metaCtrlH).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).
 			Label(modeLabel).AccessSelected(pv.wtModeMenuOpen || modeAccent)
 		if modeBtn.Pressed() {
@@ -588,6 +595,7 @@ func (a *app) renderComposerWorktreeControls(
 			pv.wtModeMenuOpen = !pv.wtModeMenuOpen
 			if pv.wtModeMenuOpen {
 				pv.wtBaseMenuOpen = false
+				pv.wtReposMenuOpen = false
 			}
 		})
 
@@ -597,9 +605,10 @@ func (a *app) renderComposerWorktreeControls(
 			if strat.StartFromOrigin {
 				baseLabel = tx.WtBaseFromRemoteFmt(baseBranch)
 			}
-			baseBtn := ui.ButtonBase(c.Key("composer-wt-base-"+blk.ID)).
+			baseBtn = ui.ButtonBase(c.Key("composer-wt-base-"+blk.ID)).
 				Height(metaCtrlH).Padding(0, 6).Radius(6).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(1).
 				Label(baseLabel).AccessSelected(pv.wtBaseMenuOpen)
+			hasBaseBtn = true
 			if baseBtn.Pressed() {
 				baseBtn.Background(p.Pressed)
 			} else if pv.wtBaseMenuOpen {
@@ -611,150 +620,143 @@ func (a *app) renderComposerWorktreeControls(
 				ui.Text(c, baseLabel).FontSize(12).TextColor(tones.Secondary).SingleLine().Ellipsis("…").MaxWidth(160).MinWidth(0)
 				chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
 			})
-				baseBtn.OnClick(func() {
-					pv.wtBaseMenuOpen = !pv.wtBaseMenuOpen
-					if pv.wtBaseMenuOpen {
-						pv.wtModeMenuOpen = false
-						if len(pv.wsBranches) == 0 && proj.RootPath != "" {
-							a.loadWorkspacePopoverBranches(blk.ID, pv, a.blockWorkspaceServerID(blk), proj.RootPath)
-						}
+			baseBtn.OnClick(func() {
+				pv.wtBaseMenuOpen = !pv.wtBaseMenuOpen
+				if pv.wtBaseMenuOpen {
+					pv.wtModeMenuOpen = false
+					pv.wtReposMenuOpen = false
+					if len(pv.wsBranches) == 0 && proj.RootPath != "" {
+						a.loadWorkspacePopoverBranches(blk.ID, pv, a.blockWorkspaceServerID(blk), proj.RootPath)
 					}
-				})
-			}
-			if strat.Type == agentsvc.WorkspaceStrategyWorktree && len(proj.TrackedRepos) >= 2 {
-				isGitContainer := strings.TrimSpace(currentBranch) != ""
-				a.renderComposerWorktreeReposControl(c, t, p, tones, surf, tx, blk, pv, proj, isGitContainer, metaCtrlH)
-			}
-		})
+				}
+			})
+		}
+		if strat.Type == agentsvc.WorkspaceStrategyWorktree && len(proj.TrackedRepos) >= 2 {
+			isGitContainer := strings.TrimSpace(currentBranch) != ""
+			a.renderComposerWorktreeReposControl(c, t, p, tones, surf, tx, blk, pv, proj, isGitContainer, metaCtrlH)
+		}
+	})
 
-	// Workspace mode menu popover
+	// Floating anchored workspace mode popover
 	if pv.wtModeMenuOpen {
 		prevWT, hasPrev := a.lastWorktreeForProject(proj.ID)
-		ui.Column(c.Key("composer-wt-mode-menu-"+blk.ID)).
-			Width(260).Padding(6).Gap(2).Radius(10).
-			Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).
-			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.22)).
-			Children(func() {
-				ui.Text(c, tx.WtModeMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 8, 4, 8)
-				renderOpt := func(key, label string, selected bool, onPick func()) {
-					row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(6, 8).Radius(7).Gap(6).
-						AlignItems(ui.Center).Label(label).AccessSelected(selected)
-					if row.Pressed() {
-						row.Background(p.Pressed)
-					} else if selected {
-						row.Background(surf.RowSelected)
-					} else if row.Hovered() {
-						row.Background(surf.RowHover)
-					}
-					row.Children(func() {
-						ui.Text(c, label).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
-						if selected {
-							checkIcon.standardView(c, p.Accent).Shrink(0)
-						}
-					})
-					row.OnClick(onPick)
+		renderTDAnchoredPopover(c, "composer-wt-mode-menu-"+blk.ID, modeBtn, &pv.wtModeMenuOpen, 260, surf, func() {
+			ui.Text(c, tx.WtModeMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 8, 4, 8)
+			renderOpt := func(key, label string, selected bool, onPick func()) {
+				row := ui.ButtonBase(c.Key(key)).FillWidth().Padding(6, 8).Radius(7).Gap(6).
+					AlignItems(ui.Center).Label(label).AccessSelected(selected)
+				if row.Pressed() {
+					row.Background(p.Pressed)
+				} else if selected {
+					row.Background(surf.RowSelected)
+				} else if row.Hovered() {
+					row.Background(surf.RowHover)
 				}
-				renderOpt("wt-opt-local-"+blk.ID, tx.WtModeLocal(), strat.Type == agentsvc.WorkspaceStrategyLocal, func() {
-					pv.wtMode = agentsvc.WorkspaceStrategyLocal
-					pv.wtModeMenuOpen = false
-				})
-				renderOpt("wt-opt-new-"+blk.ID, tx.WtModeNew(), strat.Type == agentsvc.WorkspaceStrategyWorktree, func() {
-					pv.wtMode = agentsvc.WorkspaceStrategyWorktree
-					if pv.wtBaseBranch == "" && currentBranch != "" {
-						pv.wtBaseBranch = currentBranch
+				row.Children(func() {
+					ui.Text(c, label).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
+					if selected {
+						checkIcon.standardView(c, p.Accent).Shrink(0)
 					}
-					pv.wtModeMenuOpen = false
 				})
-				if hasPrev {
-					br := prevWT.Branch
-					if br == "" {
-						br = filepath.Base(prevWT.Path)
-					}
-					renderOpt("wt-opt-prev-"+blk.ID, tx.WtModePreviousFmt(br), strat.Type == agentsvc.WorkspaceStrategyExistingWorktree && strat.WorktreePath == prevWT.Path, func() {
-						pv.wtMode = agentsvc.WorkspaceStrategyExistingWorktree
-						pv.wtExistingPath = prevWT.Path
-						pv.wtExistingBranch = prevWT.Branch
-						pv.wtModeMenuOpen = false
-					})
-				}
+				row.OnClick(onPick)
+			}
+			renderOpt("wt-opt-local-"+blk.ID, tx.WtModeLocal(), strat.Type == agentsvc.WorkspaceStrategyLocal, func() {
+				pv.wtMode = agentsvc.WorkspaceStrategyLocal
+				pv.wtModeMenuOpen = false
 			})
+			renderOpt("wt-opt-new-"+blk.ID, tx.WtModeNew(), strat.Type == agentsvc.WorkspaceStrategyWorktree, func() {
+				pv.wtMode = agentsvc.WorkspaceStrategyWorktree
+				if pv.wtBaseBranch == "" && currentBranch != "" {
+					pv.wtBaseBranch = currentBranch
+				}
+				pv.wtModeMenuOpen = false
+			})
+			if hasPrev {
+				br := prevWT.Branch
+				if br == "" {
+					br = filepath.Base(prevWT.Path)
+				}
+				renderOpt("wt-opt-prev-"+blk.ID, tx.WtModePreviousFmt(br), strat.Type == agentsvc.WorkspaceStrategyExistingWorktree && strat.WorktreePath == prevWT.Path, func() {
+					pv.wtMode = agentsvc.WorkspaceStrategyExistingWorktree
+					pv.wtExistingPath = prevWT.Path
+					pv.wtExistingBranch = prevWT.Branch
+					pv.wtModeMenuOpen = false
+				})
+			}
+		})
 	}
 
-	// Base branch + Start from remote popover
-	if pv.wtBaseMenuOpen {
-		ui.Column(c.Key("composer-wt-base-menu-"+blk.ID)).
-			Width(270).Padding(8).Gap(6).Radius(10).
-			Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).
-			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.22)).
-			Children(func() {
-				// Inline Start from remote toggle
-				remoteRow := ui.ButtonBase(c.Key("wt-base-remote-toggle-"+blk.ID)).
-					FillWidth().Padding(6, 8).Radius(7).Gap(8).AlignItems(ui.Center).
-					Label(tx.WtStartFromRemote()).AccessSelected(strat.StartFromOrigin)
-				if remoteRow.Hovered() {
-					remoteRow.Background(surf.RowHover)
+	// Floating anchored base branch + Start from remote popover
+	if pv.wtBaseMenuOpen && hasBaseBtn {
+		renderTDAnchoredPopover(c, "composer-wt-base-menu-"+blk.ID, baseBtn, &pv.wtBaseMenuOpen, 270, surf, func() {
+			// Inline Start from remote toggle
+			remoteRow := ui.ButtonBase(c.Key("wt-base-remote-toggle-"+blk.ID)).
+				FillWidth().Padding(6, 8).Radius(7).Gap(8).AlignItems(ui.Center).
+				Label(tx.WtStartFromRemote()).AccessSelected(strat.StartFromOrigin)
+			if remoteRow.Hovered() {
+				remoteRow.Background(surf.RowHover)
+			}
+			remoteRow.Children(func() {
+				ui.Column(c).Grow(1).Gap(1).Children(func() {
+					ui.Text(c, tx.WtStartFromRemote()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
+					ui.Text(c, tx.WtStartFromRemoteDesc()).FontSize(11).TextColor(tones.Tertiary).SingleLine()
+				})
+				toggleColor := surf.SegmentTrackBg
+				if strat.StartFromOrigin {
+					toggleColor = p.Accent
 				}
-				remoteRow.Children(func() {
-					ui.Column(c).Grow(1).Gap(1).Children(func() {
-						ui.Text(c, tx.WtStartFromRemote()).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine()
-						ui.Text(c, tx.WtStartFromRemoteDesc()).FontSize(11).TextColor(tones.Tertiary).SingleLine()
-					})
-					toggleColor := surf.SegmentTrackBg
+				ui.Box(c).Size(28, 16).Radius(8).Background(toggleColor).Padding(2).AlignItems(ui.Center).Children(func() {
+					knob := ui.Box(c).Size(12, 12).Radius(6).Background(ui.RGB(255, 255, 255))
 					if strat.StartFromOrigin {
-						toggleColor = p.Accent
+						knob.Margin(0, 0, 0, 12)
 					}
-					ui.Box(c).Size(28, 16).Radius(8).Background(toggleColor).Padding(2).AlignItems(ui.Center).Children(func() {
-						knob := ui.Box(c).Size(12, 12).Radius(6).Background(ui.RGB(255, 255, 255))
-						if strat.StartFromOrigin {
-							knob.Margin(0, 0, 0, 12)
-						}
-					})
 				})
-				remoteRow.OnClick(func() {
-					next := !strat.StartFromOrigin
-					pv.wtStartFromRemote = &next
-				})
-
-				ui.Box(c).FillWidth().Height(1).Background(surf.PopoverBorder.Alpha(0.6))
-
-				// Local branch candidates
-				branches := make([]string, 0, len(pv.wsBranches)+1)
-				seen := map[string]bool{}
-				if currentBranch != "" {
-					branches = append(branches, currentBranch)
-					seen[currentBranch] = true
-				}
-				for _, b := range pv.wsBranches {
-					if b.Remote || strings.TrimSpace(b.Name) == "" || seen[b.Name] {
-						continue
-					}
-					seen[b.Name] = true
-					branches = append(branches, b.Name)
-				}
-				for _, br := range branches {
-					name := br
-					sel := name == baseBranch
-					row := ui.ButtonBase(c.Key("wt-base-opt-"+blk.ID+"-"+name)).
-						FillWidth().Padding(5, 8).Radius(6).Gap(6).AlignItems(ui.Center).
-						Label(name).AccessSelected(sel)
-					if sel {
-						row.Background(surf.RowSelected)
-					} else if row.Hovered() {
-						row.Background(surf.RowHover)
-					}
-					row.Children(func() {
-						agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
-						ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
-						if sel {
-							checkIcon.standardView(c, p.Accent).Shrink(0)
-						}
-					})
-					row.OnClick(func() {
-						pv.wtBaseBranch = name
-						pv.wtBaseMenuOpen = false
-					})
-				}
 			})
+			remoteRow.OnClick(func() {
+				next := !strat.StartFromOrigin
+				pv.wtStartFromRemote = &next
+			})
+
+			ui.Box(c).FillWidth().Height(1).Background(surf.PopoverBorder.Alpha(0.6))
+
+			// Local branch candidates
+			branches := make([]string, 0, len(pv.wsBranches)+1)
+			seen := map[string]bool{}
+			if currentBranch != "" {
+				branches = append(branches, currentBranch)
+				seen[currentBranch] = true
+			}
+			for _, b := range pv.wsBranches {
+				if b.Remote || strings.TrimSpace(b.Name) == "" || seen[b.Name] {
+					continue
+				}
+				seen[b.Name] = true
+				branches = append(branches, b.Name)
+			}
+			for _, br := range branches {
+				name := br
+				sel := name == baseBranch
+				row := ui.ButtonBase(c.Key("wt-base-opt-"+blk.ID+"-"+name)).
+					FillWidth().Padding(5, 8).Radius(6).Gap(6).AlignItems(ui.Center).
+					Label(name).AccessSelected(sel)
+				if sel {
+					row.Background(surf.RowSelected)
+				} else if row.Hovered() {
+					row.Background(surf.RowHover)
+				}
+				row.Children(func() {
+					agentBranchIcon.standardView(c, tones.Secondary).Shrink(0)
+					ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
+					if sel {
+						checkIcon.standardView(c, p.Accent).Shrink(0)
+					}
+				})
+				row.OnClick(func() {
+					pv.wtBaseBranch = name
+					pv.wtBaseMenuOpen = false
+				})
+			}
+		})
 	}
 }
 
@@ -788,103 +790,102 @@ func (a *app) renderComposerWorktreeReposControl(
 		chipLabel = tx.WtReposLabelFmt(strconv.Itoa(len(pv.wtSelectedRepos)))
 	}
 
-	ui.Column(c.Key("composer-wt-repos-wrap-"+blk.ID)).Gap(6).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			btn := ui.ButtonBase(c.Key("composer-wt-repos-btn-"+blk.ID)).
-				Height(metaCtrlH).Padding(0, 8).Radius(6).Gap(4).AlignItems(ui.Center).
-				Label(chipLabel).AccessSelected(pv.wtReposMenuOpen)
+	var reposBtn ui.Element
+	ui.Row(c.Key("composer-wt-repos-wrap-"+blk.ID)).Gap(6).AlignItems(ui.Center).Children(func() {
+		reposBtn = ui.ButtonBase(c.Key("composer-wt-repos-btn-"+blk.ID)).
+			Height(metaCtrlH).Padding(0, 8).Radius(6).Gap(4).AlignItems(ui.Center).
+			Label(chipLabel).AccessSelected(pv.wtReposMenuOpen)
+		if pv.wtReposMenuOpen {
+			reposBtn.Background(surf.RowSelected)
+		} else if reposBtn.Hovered() {
+			reposBtn.Background(surf.RowHover)
+		} else {
+			reposBtn.Background(surf.SegmentTrackBg)
+		}
+		reposBtn.Children(func() {
+			ui.Text(c, chipLabel).FontSize(12).TextColor(p.Text).SingleLine()
+			chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
+		})
+		reposBtn.OnClick(func() {
+			pv.wtReposMenuOpen = !pv.wtReposMenuOpen
 			if pv.wtReposMenuOpen {
-				btn.Background(surf.RowSelected)
-			} else if btn.Hovered() {
-				btn.Background(surf.RowHover)
-			} else {
-				btn.Background(surf.SegmentTrackBg)
-			}
-			btn.Children(func() {
-				ui.Text(c, chipLabel).FontSize(12).TextColor(p.Text).SingleLine()
-				chevronUpDown.standardView(c, tones.Tertiary).Shrink(0)
-			})
-			btn.OnClick(func() {
-				pv.wtReposMenuOpen = !pv.wtReposMenuOpen
-			})
-
-			// Plain container project (not itself a Git repo) gets a freeform base branch input.
-			if !isGitContainer {
-				baseBox := ui.Row(c.Key("composer-wt-container-base-"+blk.ID)).
-					Height(metaCtrlH).Width(150).Padding(0, 8).Radius(6).AlignItems(ui.Center).
-					Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
-				baseBox.Children(func() {
-					ui.TextInputBase(c.Key("composer-wt-container-base-in-"+blk.ID), &pv.wtBaseBranch).
-						FillWidth().FontSize(12).TextColor(p.Text).
-						Placeholder(tx.WtReposBaseInputPlaceholder()).PlaceholderColor(tones.Tertiary).
-						Label(tx.WtReposBaseInputPlaceholder())
-				})
+				pv.wtModeMenuOpen = false
+				pv.wtBaseMenuOpen = false
 			}
 		})
 
-		if pv.wtReposMenuOpen {
-			ui.Column(c.Key("composer-wt-repos-menu-"+blk.ID)).
-				Width(280).Padding(8).Gap(4).Radius(10).
-				Background(surf.PopoverBg).Border(0.5, surf.PopoverBorder).
-				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.22)).
-				Children(func() {
-					ui.Text(c, tx.WtReposMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 6)
-					if len(proj.TrackedRepos) > 8 {
-						sBox := ui.Row(c).FillWidth().Padding(4, 8).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
-						sBox.Children(func() {
-							ui.TextInputBase(c.Key("wt-repos-search-"+blk.ID), &pv.wtReposQuery).
-								FillWidth().FontSize(12).TextColor(p.Text).
-								Placeholder(tx.WtReposSearchPlaceholder()).PlaceholderColor(tones.Tertiary).
-								Label(tx.WtReposSearchPlaceholder())
-						})
-					}
-					ql := strings.ToLower(strings.TrimSpace(pv.wtReposQuery))
-					for _, repoPath := range proj.TrackedRepos {
-						rp := repoPath
-						name := filepath.Base(rp)
-						if ql != "" && !strings.Contains(strings.ToLower(name), ql) && !strings.Contains(strings.ToLower(rp), ql) {
-							continue
-						}
-						checked := selSet[rp]
-						row := ui.ButtonBase(c.Key("wt-repo-opt-"+blk.ID+"-"+name)).
-							FillWidth().Padding(5, 8).Radius(6).Gap(8).AlignItems(ui.Center).
-							Label(name).AccessSelected(checked)
-						if row.Hovered() {
-							row.Background(surf.RowHover)
-						}
-						row.Children(func() {
-							chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
-							if checked {
-								chk.Background(p.Accent).Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
-							} else {
-								chk.Border(1, surf.PopoverBorder)
-							}
-							ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
-						})
-						row.OnClick(func() {
-							next := make([]string, 0, len(proj.TrackedRepos))
-							for _, cand := range proj.TrackedRepos {
-								if cand == rp {
-									if !checked {
-										next = append(next, cand)
-									}
-								} else if selSet[cand] {
-									next = append(next, cand)
-								}
-							}
-							if len(next) == 0 {
-								return // keep at least 1 repository selected
-							}
-							pv.wtSelectedRepos = next
-							if a.agent.selectedReposByProject == nil {
-								a.agent.selectedReposByProject = make(map[string][]string)
-							}
-							a.agent.selectedReposByProject[proj.ID] = append([]string(nil), next...)
-						})
-					}
-				})
+		// Plain container project (not itself a Git repo) gets a freeform base branch input.
+		if !isGitContainer {
+			baseBox := ui.Row(c.Key("composer-wt-container-base-"+blk.ID)).
+				Height(metaCtrlH).Width(150).Padding(0, 8).Radius(6).AlignItems(ui.Center).
+				Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+			baseBox.Children(func() {
+				ui.TextInputBase(c.Key("composer-wt-container-base-in-"+blk.ID), &pv.wtBaseBranch).
+					FillWidth().FontSize(12).TextColor(p.Text).
+					Placeholder(tx.WtReposBaseInputPlaceholder()).PlaceholderColor(tones.Tertiary).
+					Label(tx.WtReposBaseInputPlaceholder())
+			})
 		}
 	})
+
+	if pv.wtReposMenuOpen {
+		renderTDAnchoredPopover(c, "composer-wt-repos-menu-"+blk.ID, reposBtn, &pv.wtReposMenuOpen, 280, surf, func() {
+			ui.Text(c, tx.WtReposMenuTitle()).FontSize(11).FontWeight(600).TextColor(tones.Tertiary).Padding(2, 6)
+			if len(proj.TrackedRepos) > 8 {
+				sBox := ui.Row(c).FillWidth().Padding(4, 8).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+				sBox.Children(func() {
+					ui.TextInputBase(c.Key("wt-repos-search-"+blk.ID), &pv.wtReposQuery).
+						FillWidth().FontSize(12).TextColor(p.Text).
+						Placeholder(tx.WtReposSearchPlaceholder()).PlaceholderColor(tones.Tertiary).
+						Label(tx.WtReposSearchPlaceholder())
+				})
+			}
+			ql := strings.ToLower(strings.TrimSpace(pv.wtReposQuery))
+			for _, repoPath := range proj.TrackedRepos {
+				rp := repoPath
+				name := filepath.Base(rp)
+				if ql != "" && !strings.Contains(strings.ToLower(name), ql) && !strings.Contains(strings.ToLower(rp), ql) {
+					continue
+				}
+				checked := selSet[rp]
+				row := ui.ButtonBase(c.Key("wt-repo-opt-"+blk.ID+"-"+name)).
+					FillWidth().Padding(5, 8).Radius(6).Gap(8).AlignItems(ui.Center).
+					Label(name).AccessSelected(checked)
+				if row.Hovered() {
+					row.Background(surf.RowHover)
+				}
+				row.Children(func() {
+					chk := ui.Box(c).Size(14, 14).Radius(4).Center().Shrink(0)
+					if checked {
+						chk.Background(p.Accent).Children(func() { checkIcon.standardView(c, p.AccentOnSolid) })
+					} else {
+						chk.Border(1, surf.PopoverBorder)
+					}
+					ui.Text(c, name).FontSize(12.5).TextColor(p.Text).Grow(1).SingleLine().Ellipsis("…")
+				})
+				row.OnClick(func() {
+					next := make([]string, 0, len(proj.TrackedRepos))
+					for _, cand := range proj.TrackedRepos {
+						if cand == rp {
+							if !checked {
+								next = append(next, cand)
+							}
+						} else if selSet[cand] {
+							next = append(next, cand)
+						}
+					}
+					if len(next) == 0 {
+						return // keep at least 1 repository selected
+					}
+					pv.wtSelectedRepos = next
+					if a.agent.selectedReposByProject == nil {
+						a.agent.selectedReposByProject = make(map[string][]string)
+					}
+					a.agent.selectedReposByProject[proj.ID] = append([]string(nil), next...)
+				})
+			}
+		})
+	}
 }
 
 func (a *app) renderWorktreeRepoSwitcher(

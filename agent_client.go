@@ -820,8 +820,10 @@ type agentFrontendState struct {
 	wtSettingsPrefixInited   bool
 	wtSettingsInstrDraft     string
 	wtSettingsInstrInited    bool
-	wtSettingsAfterDaysDraft string
-	wtSettingsSettledDraft   string
+	wtSettingsAfterDaysDraft  string
+	wtSettingsAfterDaysInited bool
+	wtSettingsSettledDraft    string
+	wtSettingsSettledInited   bool
 	wtSettingsHydrated       bool
 	wtSettingsLoading        bool
 	wtCleanupBusy            bool

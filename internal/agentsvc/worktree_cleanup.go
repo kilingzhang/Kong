@@ -10,8 +10,96 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+var (
+	wtCleanupTimerMu sync.Mutex
+	wtCleanupTimers  = map[*Service]*time.Timer{}
+)
+
+// ScheduleNextCleanup inspects configured worktreeAfterDays / worktreeSettledAfterDays rules
+// across all sessions and arms at most ONE one-shot timer for the earliest due worktree.
+// When all time-based rules are OFF (default), it cancels any existing timer and allocates ZERO timers.
+func (w *WorktreeCleanupService) ScheduleNextCleanup() {
+	if w == nil || w.svc == nil || w.svc.isClosed() {
+		return
+	}
+	wtCleanupTimerMu.Lock()
+	if prev := wtCleanupTimers[w.svc]; prev != nil {
+		prev.Stop()
+		delete(wtCleanupTimers, w.svc)
+	}
+	wtCleanupTimerMu.Unlock()
+
+	now := w.svc.currentTime()
+	var earliestDue time.Time
+
+	w.svc.store.mu.RLock()
+	sessions := make([]Session, len(w.svc.store.sessions))
+	for i := range w.svc.store.sessions {
+		sessions[i] = cloneSession(w.svc.store.sessions[i])
+	}
+	w.svc.store.mu.RUnlock()
+
+	for _, sess := range sessions {
+		if strings.TrimSpace(sess.WorktreePath) == "" {
+			continue
+		}
+		rules := w.svc.ResolveWorktreeSettings(sess.ProjectID).Cleanup
+		if rules.WorktreeAfterDays != nil && *rules.WorktreeAfterDays > 0 && sess.UpdatedAt > 0 {
+			due := time.UnixMilli(sess.UpdatedAt).Add(time.Duration(*rules.WorktreeAfterDays) * 24 * time.Hour)
+			if earliestDue.IsZero() || due.Before(earliestDue) {
+				earliestDue = due
+			}
+		}
+		if rules.WorktreeSettledAfterDays != nil && *rules.WorktreeSettledAfterDays >= 0 {
+			var ts int64
+			if sess.SettledAt != nil && *sess.SettledAt > 0 {
+				ts = *sess.SettledAt
+			} else if sess.LastSettledAt != nil && *sess.LastSettledAt > 0 {
+				ts = *sess.LastSettledAt
+			}
+			if ts > 0 {
+				due := time.UnixMilli(ts).Add(time.Duration(*rules.WorktreeSettledAfterDays) * 24 * time.Hour)
+				if earliestDue.IsZero() || due.Before(earliestDue) {
+					earliestDue = due
+				}
+			}
+		}
+	}
+
+	if earliestDue.IsZero() {
+		return
+	}
+	delay := time.Until(earliestDue)
+	if !now.IsZero() {
+		delay = earliestDue.Sub(now)
+	}
+	if delay < 5*time.Second {
+		delay = 5 * time.Second
+	}
+	if delay > time.Hour {
+		delay = time.Hour
+	}
+
+	svc := w.svc
+	wtCleanupTimerMu.Lock()
+	if !svc.isClosed() {
+		wtCleanupTimers[svc] = time.AfterFunc(delay, func() {
+			if svc.isClosed() {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			cleaner := NewWorktreeCleanupService(svc)
+			cleaner.RunNow(ctx, WorktreeCleanupRunOptions{})
+			cancel()
+			cleaner.ScheduleNextCleanup()
+		})
+	}
+	wtCleanupTimerMu.Unlock()
+}
 
 // WorktreeCleanupEntry describes one managed worktree evaluated during cleanup.
 type WorktreeCleanupEntry struct {

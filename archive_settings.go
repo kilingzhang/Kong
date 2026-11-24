@@ -607,6 +607,11 @@ func (a *app) archiveRequestDelete(sessionIDs []string) {
 	if len(ids) == 0 {
 		return
 	}
+	if len(ids) == 1 && a.sessionNeedsOrphanWorktreeConfirm(ids[0]) {
+		delete(a.settings.archiveSelected, ids[0])
+		a.requestDeleteSessionWithWorktreeCheck(ids[0])
+		return
+	}
 	a.settings.archiveDeleteIDs = ids
 	a.settings.archiveDeleteOpen = true
 	a.invalidateAllWindows()

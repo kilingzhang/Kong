@@ -1073,6 +1073,10 @@ func (a *app) renderSettingsOverlays(c *ui.Context, p uiPalette) {
 	})
 	a.renderThemeEditorDialog(c)
 	a.archiveDeleteConfirmation(c, p)
+	if !a.settings.inWindowOpen {
+		t := c.Theme()
+		a.renderOrphanWorktreeDeleteModal(c, t, p, a.agentChatTones(t, p), a.agentSurfaces(t, p), a.tx(c))
+	}
 	a.scheduledTasksOverlays(c, p)
 }
 

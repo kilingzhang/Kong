@@ -165,6 +165,10 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 			renderSegPicker("wt-set-scope", scopePID, scopeOpts, func(val string) {
 				a.agent.wtSettingsScopeProjectID = val
 				a.agent.wtLastCleanupReport = nil
+				a.agent.wtSettingsPrefixInited = false
+				a.agent.wtSettingsInstrInited = false
+				a.agent.wtSettingsAfterDaysInited = false
+				a.agent.wtSettingsSettledInited = false
 			})
 		})
 
@@ -392,6 +396,66 @@ func (a *app) worktreesSettingsSection(c *ui.Context, p uiPalette, card ui.Color
 				})
 				renderToggle("wt-set-unchanged", tx.WtSetRuleUnchanged(), "", effectiveRules.WorktreeUnchanged, func() {
 					saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeUnchanged = !r.WorktreeUnchanged })
+				})
+
+				// Numeric retention windows: worktreeAfterDays & worktreeSettledAfterDays (blank = off)
+				if !a.agent.wtSettingsAfterDaysInited {
+					if effectiveRules.WorktreeAfterDays != nil {
+						a.agent.wtSettingsAfterDaysDraft = strconv.Itoa(*effectiveRules.WorktreeAfterDays)
+					} else {
+						a.agent.wtSettingsAfterDaysDraft = ""
+					}
+					a.agent.wtSettingsAfterDaysInited = true
+				}
+				if !a.agent.wtSettingsSettledInited {
+					if effectiveRules.WorktreeSettledAfterDays != nil {
+						a.agent.wtSettingsSettledDraft = strconv.Itoa(*effectiveRules.WorktreeSettledAfterDays)
+					} else {
+						a.agent.wtSettingsSettledDraft = ""
+					}
+					a.agent.wtSettingsSettledInited = true
+				}
+				ui.Row(c).FillWidth().Gap(10).Children(func() {
+					ui.Column(c).Grow(1).Gap(4).Children(func() {
+						ui.Text(c, tx.WtSetRuleAfterDays()).FontSize(12).TextColor(tones.Secondary)
+						aBox := ui.Row(c).FillWidth().Padding(5, 9).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+						aBox.Children(func() {
+							in := ui.TextInputBase(c.Key("wt-set-after-days-in"), &a.agent.wtSettingsAfterDaysDraft).
+								FillWidth().Font(a.monoFontFamily()).FontSize(12).TextColor(p.Text).
+								Placeholder("Off").PlaceholderColor(tones.Tertiary).Label(tx.WtSetRuleAfterDays())
+							in.OnSubmit(func() {
+								raw := strings.TrimSpace(a.agent.wtSettingsAfterDaysDraft)
+								if raw == "" {
+									saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeAfterDays = nil })
+									return
+								}
+								if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+									v := n
+									saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeAfterDays = &v })
+								}
+							})
+						})
+					})
+					ui.Column(c).Grow(1).Gap(4).Children(func() {
+						ui.Text(c, tx.WtSetRuleSettledAfterDays()).FontSize(12).TextColor(tones.Secondary)
+						sBox := ui.Row(c).FillWidth().Padding(5, 9).Radius(7).Background(p.SurfaceSubtle).Border(0.5, surf.PopoverBorder)
+						sBox.Children(func() {
+							in := ui.TextInputBase(c.Key("wt-set-settled-days-in"), &a.agent.wtSettingsSettledDraft).
+								FillWidth().Font(a.monoFontFamily()).FontSize(12).TextColor(p.Text).
+								Placeholder("Off").PlaceholderColor(tones.Tertiary).Label(tx.WtSetRuleSettledAfterDays())
+							in.OnSubmit(func() {
+								raw := strings.TrimSpace(a.agent.wtSettingsSettledDraft)
+								if raw == "" {
+									saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeSettledAfterDays = nil })
+									return
+								}
+								if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+									v := n
+									saveCleanup(func(r *agentsvc.WorktreeCleanupRules) { r.WorktreeSettledAfterDays = &v })
+								}
+							})
+						})
+					})
 				})
 
 				ui.Column(c).FillWidth().Gap(5).Children(func() {

@@ -130,6 +130,7 @@ func (s *Server) wireWorktreeRuntime() {
 		})
 		s.mu.Unlock()
 	})
+	agentsvc.NewWorktreeCleanupService(s.agent).ScheduleNextCleanup()
 }
 
 func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
@@ -336,6 +337,7 @@ func (s *Server) registerWorktreeMethods() {
 		s.mu.Lock()
 		s.broadcastAllLocked("worktree_settings_changed", updated)
 		s.mu.Unlock()
+		agentsvc.NewWorktreeCleanupService(s.agent).ScheduleNextCleanup()
 		return updated, nil
 	})
 
