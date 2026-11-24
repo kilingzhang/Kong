@@ -87,6 +87,8 @@ func cloneTurnItem(it TurnItem) TurnItem {
 		se := *it.SchedulerEvent
 		cp.SchedulerEvent = &se
 	}
+	cp.ArtifactCard = it.ArtifactCard.Clone()
+	cp.ExtensionEvent = it.ExtensionEvent.Clone()
 	return cp
 }
 

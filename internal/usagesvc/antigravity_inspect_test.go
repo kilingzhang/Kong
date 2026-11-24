@@ -472,3 +472,55 @@ func TestAntigravityTurnOutcomeStructuredProtobufErrors(t *testing.T) {
 		t.Fatalf("unexpected INVALID_THINKING_SIGNATURE outcome: %+v", outSig)
 	}
 }
+
+func TestInspectAntigravityConversationStateInternalRetryAndRunningBackgroundTools(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "conv-retry-bg.db")
+
+	wrapErrStep := func(msg string) []byte {
+		return testProtoBytesField(24, testProtoBytesField(3, testProtoBytesField(2, []byte(msg))))
+	}
+	plannerNoTools := testProtoBytesField(20, testProtoBytesField(1, []byte("waiting for test result")))
+	bgMeta := testProtoBytesField(4, testProtoBytesField(1, []byte("call_bg_running")))
+	doneMeta := testProtoBytesField(4, testProtoBytesField(1, []byte("call_bg_done")))
+	taskDetails := testProtoBytesField(2, []byte("file:///tmp/task-421.log"))
+	retryErr := wrapErrStep("A response attempt was discarded because it contained an improperly formatted function call: Malformed function call\nPlease use a properly formatted function call\nRetries remaining: 3")
+	exhaustedErr := wrapErrStep("A response attempt was discarded because it contained an improperly formatted function call: Malformed function call\nRetries remaining: 0")
+
+	// 1. Background task running (idx=1, status=2, task_details set), failed planner (idx=2, status=7),
+	//    and internal retry error (idx=3, Retries remaining: 3) -> Busy=true, Failed=false!
+	execTestSQLite(t, dbPath,
+		"PRAGMA journal_mode=WAL;",
+		"CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, metadata blob, task_details blob, step_payload blob);",
+		"INSERT INTO steps (idx, step_type, status, metadata, task_details, step_payload) VALUES (0, 132, 3, X'"+hex.EncodeToString(doneMeta)+"', X'"+hex.EncodeToString(taskDetails)+"', X'00');",
+		"INSERT INTO steps (idx, step_type, status, metadata, task_details, step_payload) VALUES (1, 132, 2, X'"+hex.EncodeToString(bgMeta)+"', X'"+hex.EncodeToString(taskDetails)+"', X'00');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (2, 15, 7, X'"+hex.EncodeToString(plannerNoTools)+"');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (3, 17, 3, X'"+hex.EncodeToString(retryErr)+"');",
+	)
+	stRetrying := InspectAntigravityConversationState(dbPath, -1)
+	if !stRetrying.Known || !stRetrying.Busy || stRetrying.Failed {
+		t.Fatalf("expected internal retry error (Retries remaining: 3) to stay Busy=true Failed=false, got %+v", stRetrying)
+	}
+	runningTools := InspectAntigravityRunningBackgroundTools(dbPath, -1)
+	if !runningTools["call_bg_running"] || runningTools["call_bg_done"] || len(runningTools) != 1 {
+		t.Fatalf("unexpected running background tools: %+v", runningTools)
+	}
+
+	// 2. Once retries are exhausted (Retries remaining: 0), state becomes Failed=true, Busy=false.
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (4, 17, 3, X'"+hex.EncodeToString(exhaustedErr)+"');",
+	)
+	stExhausted := InspectAntigravityConversationState(dbPath, -1)
+	if !stExhausted.Known || stExhausted.Busy || !stExhausted.Failed {
+		t.Fatalf("expected Retries remaining: 0 to report Failed=true Busy=false, got %+v", stExhausted)
+	}
+
+	// 3. Once the retried PLANNER_RESPONSE finishes cleanly (idx=5, 0 tools), state settles idle.
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (5, 15, 3, X'"+hex.EncodeToString(plannerNoTools)+"');",
+	)
+	stSettled := InspectAntigravityConversationState(dbPath, -1)
+	if !stSettled.Known || stSettled.Busy || stSettled.Failed {
+		t.Fatalf("expected post-retry completed planner to settle idle, got %+v", stSettled)
+	}
+}

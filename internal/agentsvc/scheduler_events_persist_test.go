@@ -4,6 +4,7 @@ package agentsvc
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 )
 
@@ -97,5 +98,51 @@ func TestSchedulerEventsPersistAcrossServiceRestartAndHydrate(t *testing.T) {
 	}
 	if items[3].SchedulerEvent == nil || items[3].SchedulerEvent.EventKind != "goal_completed" {
 		t.Fatalf("expected item[3] goal_completed metadata, got %+v", items[3].SchedulerEvent)
+	}
+}
+
+func TestRyugiReviewHydratesBeforeProviderHistory(t *testing.T) {
+	svc, err := New(Options{StateDir: t.TempDir(), Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	root := t.TempDir()
+	proj, _, err := svc.AddProject("Review", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := svc.CreateSession(proj.ID, "Document", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	empty, err := svc.HydrateSession(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(empty)
+	var decoded HydrateResult
+	if err != nil || json.Unmarshal(encoded, &decoded) != nil || decoded.SupplementalItems == nil {
+		t.Fatalf("empty additive history must survive transfer: %+v, %v", decoded, err)
+	}
+	notice, err := svc.NotifyExtensionArtifact(ctx, NotifyArtifactInput{
+		PluginID: "ryugi", SessionID: session.ID, ProjectRoot: root,
+		Artifact: ArtifactCardMeta{Kind: "document", Slug: "review"},
+	}, "timeline_card_only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hyd, err := svc.HydrateSession(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hyd.Turns) != 0 || len(hyd.SupplementalItems) != 1 || hyd.SupplementalItems[0].Item.ID != notice.ItemID {
+		t.Fatalf("expected a supplemental review before provider history is available: %+v", hyd)
+	}
+	hyd.SupplementalItems[0].Item.ArtifactCard.Status = "client-change"
+	next, err := svc.HydrateSession(ctx, session.ID)
+	if err != nil || len(next.SupplementalItems) != 1 || next.SupplementalItems[0].Item.ArtifactCard.Status != "ready" {
+		t.Fatalf("the returned review shared mutable state with its source: %+v, %v", next.SupplementalItems, err)
 	}
 }

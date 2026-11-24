@@ -90,3 +90,31 @@ func TestInstallAppBundleSwapsAndDropsThePreviousBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestParseStartServerArgsIsolatesKeepAliveAndExitEmpty(t *testing.T) {
+	t.Setenv("KONG_STATE_DIR", "")
+	cfg, jsonOut, code := parseStartServerArgs([]string{"--json"})
+	if code != 0 || !jsonOut {
+		t.Fatalf("unexpected parse result code=%d json=%v", code, jsonOut)
+	}
+	if !cfg.KeepAlive || cfg.ExitEmpty {
+		t.Fatalf("production start config = %+v, want KeepAlive=true ExitEmpty=false", cfg)
+	}
+
+	t.Setenv("KONG_STATE_DIR", t.TempDir())
+	cfgEnv, _, code := parseStartServerArgs(nil)
+	if code != 0 {
+		t.Fatalf("unexpected code %d", code)
+	}
+	if cfgEnv.KeepAlive {
+		t.Fatalf("isolated KONG_STATE_DIR must disable KeepAlive, got %+v", cfgEnv)
+	}
+
+	cfgFlag, _, code := parseStartServerArgs([]string{"--state-dir", t.TempDir(), "--exit-empty"})
+	if code != 0 {
+		t.Fatalf("unexpected code %d", code)
+	}
+	if cfgFlag.KeepAlive || !cfgFlag.ExitEmpty {
+		t.Fatalf("flag config = %+v, want KeepAlive=false ExitEmpty=true", cfgFlag)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"kong/internal/agentsvc"
 )
@@ -38,9 +39,10 @@ func TestRyugiViewTicketRestoresLegacyPreview(t *testing.T) {
 	srv.extMgr.mu.Lock()
 	srv.extMgr.index.Items["ryugi"] = ExtensionRecord{
 		ID: "ryugi", Source: "official_catalog", Enabled: true, State: ExtStateActive,
-		GrantedPermissions: []string{ExtPermServiceLocalHTTP, ExtPermFSProjectDotDirPfx + ".ryugi", ExtPermNetworkNPMRegistry},
+		GrantedPermissions: []string{ExtPermServiceLocalHTTP, ExtPermFSProjectDotDirPfx + ".ryugi", ExtPermNetworkNPMRegistry, ExtPermSessionReviewWake},
 	}
 	srv.extMgr.mu.Unlock()
+	srv.extMgr.hasActive.Store(true)
 
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/status" || r.URL.Query().Get("key") != "test-preview-key" {
@@ -69,6 +71,11 @@ func TestRyugiViewTicketRestoresLegacyPreview(t *testing.T) {
 	}
 	writeFile(serverInfo, infoJSON(staleURL))
 	launcher := filepath.Join(srv.extMgr.currentBundleDir("ryugi"), "skills", "artifacts", "app", "ryugi.cjs")
+	watcher := filepath.Join(filepath.Dir(launcher), "cmd-comment-watch.cjs")
+	watched := filepath.Join(project.RootPath, "watched-session")
+	writeFile(watcher, fmt.Sprintf(`const fs = require('node:fs');
+if (process.argv[2] === 'watch') fs.writeFileSync(%q, fs.readFileSync(0));
+`, watched))
 	starts := filepath.Join(project.RootPath, "start-count")
 	writeFile(launcher, fmt.Sprintf(`
 const fs = require('node:fs');
@@ -107,6 +114,11 @@ fs.writeFileSync(%q, %q);
 			t.Fatalf("issue view ticket: %+v, %v", out, err)
 		}
 	}
+	waitForCondition(t, 3*time.Second, "JavaScript watcher to register its owning session", func() bool {
+		raw, err := os.ReadFile(watched)
+		var req struct{ Session, Project string }
+		return err == nil && json.Unmarshal(raw, &req) == nil && req.Session == session.ID && req.Project == project.RootPath
+	})
 	if count, err := os.ReadFile(starts); err != nil || string(count) != "1" {
 		t.Fatalf("launcher should replace stale server-info once, got %q (%v)", count, err)
 	}

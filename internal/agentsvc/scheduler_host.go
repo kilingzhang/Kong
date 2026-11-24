@@ -16,15 +16,16 @@ import (
 )
 
 const (
-	maxRecentCommandsPerSession          = 12
+	maxRecentCommandsPerSession           = 12
 	maxPersistedSchedulerEventsPerSession = 128
 )
 
 type persistedSchedulerEvent struct {
-	ID     string             `json:"id"`
-	TurnID string             `json:"turn_id,omitempty"`
-	Meta   SchedulerEventMeta `json:"meta"`
-	Item   *TurnItem          `json:"item,omitempty"`
+	ID            string             `json:"id"`
+	TurnID        string             `json:"turn_id,omitempty"`
+	Meta          SchedulerEventMeta `json:"meta"`
+	Item          *TurnItem          `json:"item,omitempty"`
+	ExtensionWake string             `json:"extension_wake,omitempty"`
 }
 
 var (
@@ -430,6 +431,12 @@ func (s *Service) loadPersistedSchedulerEventsLocked(sessionID string) []persist
 	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if s.schedEventsBySess == nil {
+				s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
+			}
+			s.schedEventsBySess[sessionID] = nil
+		}
 		return nil
 	}
 	var list []persistedSchedulerEvent
@@ -448,31 +455,65 @@ func (s *Service) recordPersistedSchedulerEvent(sessionID string, rec persistedS
 		return
 	}
 	s.schedEventsMu.Lock()
+	defer s.schedEventsMu.Unlock()
 	list := append([]persistedSchedulerEvent(nil), s.loadPersistedSchedulerEventsLocked(sessionID)...)
 	list = append(list, rec)
-	if len(list) > maxPersistedSchedulerEventsPerSession {
-		list = append([]persistedSchedulerEvent(nil), list[len(list)-maxPersistedSchedulerEventsPerSession:]...)
+	_ = s.savePersistedSchedulerEventsLocked(sessionID, boundSchedulerEventHistory(list))
+}
+
+func boundSchedulerEventHistory(records []persistedSchedulerEvent) []persistedSchedulerEvent {
+	remaining := maxPersistedSchedulerEventsPerSession
+	firstRecent := len(records)
+	for firstRecent > 0 && remaining > 0 {
+		firstRecent--
+		if !keepExtensionHistory(records[firstRecent]) {
+			remaining--
+		}
+	}
+	if firstRecent == 0 {
+		return records
+	}
+	pos := 0
+	for _, rec := range records[:firstRecent] {
+		if keepExtensionHistory(rec) {
+			records[pos] = rec
+			pos++
+		}
+	}
+	pos += copy(records[pos:], records[firstRecent:])
+	clear(records[pos:])
+	return records[:pos]
+}
+
+func keepExtensionHistory(rec persistedSchedulerEvent) bool {
+	item := rec.Item
+	return item != nil && (item.ArtifactCard != nil ||
+		item.ExtensionEvent != nil && (item.ExtensionEvent.Withdrawal != nil ||
+			item.ExtensionEvent.Artifact != nil && item.ExtensionEvent.Artifact.Feedback != nil))
+}
+
+func (s *Service) savePersistedSchedulerEventsLocked(sessionID string, records []persistedSchedulerEvent) error {
+	if p := s.schedulerEventsDataPath(sessionID); p != "" {
+		raw, err := json.Marshal(records)
+		if err != nil {
+			return err
+		}
+		if err := writeAtomicSecretFile(p, raw); err != nil {
+			return err
+		}
 	}
 	if s.schedEventsBySess == nil {
 		s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
 	}
-	s.schedEventsBySess[sessionID] = list
-	p := s.schedulerEventsDataPath(sessionID)
-	var raw []byte
-	if p != "" {
-		raw, _ = json.Marshal(list)
-	}
-	s.schedEventsMu.Unlock()
-	if p != "" && len(raw) > 0 {
-		_ = writeAtomicSecretFile(p, raw)
-	}
+	s.schedEventsBySess[sessionID] = records
+	return nil
 }
 
-func (s *Service) recordPersistedExtensionItem(sessionID, turnID string, item TurnItem) {
+func newPersistedExtensionItem(turnID string, item TurnItem) persistedSchedulerEvent {
 	cp := item
 	cp.ArtifactCard = item.ArtifactCard.Clone()
 	cp.ExtensionEvent = item.ExtensionEvent.Clone()
-	s.recordPersistedSchedulerEvent(sessionID, persistedSchedulerEvent{
+	return persistedSchedulerEvent{
 		ID:     cp.ID,
 		TurnID: turnID,
 		Meta: SchedulerEventMeta{
@@ -483,7 +524,7 @@ func (s *Service) recordPersistedExtensionItem(sessionID, turnID string, item Tu
 			CreatedAtMs:  cp.StartedAtMs,
 		},
 		Item: &cp,
-	})
+	}
 }
 
 func (s *Service) loadPersistedSchedulerEvents(sessionID string) []persistedSchedulerEvent {
@@ -506,9 +547,9 @@ func (s *Service) deletePersistedSchedulerEvents(sessionID string) {
 		return
 	}
 	s.schedEventsMu.Lock()
+	defer s.schedEventsMu.Unlock()
 	delete(s.schedEventsBySess, sessionID)
 	p := s.schedulerEventsDataPath(sessionID)
-	s.schedEventsMu.Unlock()
 	if p != "" {
 		_ = os.Remove(p)
 	}
@@ -521,9 +562,9 @@ func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs
 		return
 	}
 	s.schedEventsMu.Lock()
+	defer s.schedEventsMu.Unlock()
 	cur := s.loadPersistedSchedulerEventsLocked(sessionID)
 	if len(cur) == 0 {
-		s.schedEventsMu.Unlock()
 		return
 	}
 	kept := make([]persistedSchedulerEvent, 0, len(cur))
@@ -540,21 +581,12 @@ func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs
 	p := s.schedulerEventsDataPath(sessionID)
 	if len(kept) == 0 {
 		delete(s.schedEventsBySess, sessionID)
-		s.schedEventsMu.Unlock()
 		if p != "" {
 			_ = os.Remove(p)
 		}
 		return
 	}
-	if s.schedEventsBySess == nil {
-		s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
-	}
-	s.schedEventsBySess[sessionID] = kept
-	raw, _ := json.MarshalIndent(kept, "", "  ")
-	s.schedEventsMu.Unlock()
-	if p != "" && len(raw) > 0 {
-		_ = writeAtomicSecretFile(p, raw)
-	}
+	_ = s.savePersistedSchedulerEventsLocked(sessionID, kept)
 }
 
 // overlayPersistedSchedulerEvents merges persisted scheduler_event timeline cards
@@ -565,11 +597,23 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []Hydr
 	if len(records) == 0 {
 		return turns
 	}
+	latestArtifacts := make(map[string]*TurnItem)
+	for _, rec := range records {
+		if rec.Item == nil || rec.Item.ArtifactCard == nil {
+			continue
+		}
+		if latest := latestArtifacts[rec.ID]; latest == nil || rec.Item.ArtifactCard.UpdatedAtMs >= latest.ArtifactCard.UpdatedAtMs {
+			latestArtifacts[rec.ID] = rec.Item
+		}
+	}
 	seenIDs := make(map[string]bool, len(records))
-	for _, t := range turns {
-		for _, it := range t.Items {
+	for turnIndex := range turns {
+		for itemIndex, it := range turns[turnIndex].Items {
 			if it.ID != "" {
 				seenIDs[it.ID] = true
+			}
+			if latest := latestArtifacts[it.ID]; it.ArtifactCard != nil && latest != nil {
+				turns[turnIndex].Items[itemIndex] = cloneTurnItem(*latest)
 			}
 		}
 	}
@@ -577,6 +621,9 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []Hydr
 	out := turns
 	for _, rec := range records {
 		if rec.ID != "" && seenIDs[rec.ID] {
+			continue
+		}
+		if latest := latestArtifacts[rec.ID]; latest != nil && latest != rec.Item {
 			continue
 		}
 		var ti TurnItem
@@ -787,4 +834,3 @@ func (s *Service) ListCodexModels(ctx context.Context) ([]ModelOption, error) {
 	s.setCachedCodexModels(models)
 	return models, nil
 }
-

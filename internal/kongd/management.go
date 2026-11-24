@@ -22,7 +22,11 @@ import (
 
 func defaultServerSettings() ServerSettings {
 	host, _ := os.Hostname()
-	host = strings.ToLower(strings.Split(host, ".")[0])
+	return defaultServerSettingsForHostname(host)
+}
+
+func defaultServerSettingsForHostname(rawHost string) ServerSettings {
+	host := strings.ToLower(strings.Split(rawHost, ".")[0])
 	host = strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
 			return r
@@ -33,6 +37,13 @@ func defaultServerSettings() ServerSettings {
 	if host == "" {
 		host = "mac"
 	}
+	hostname := "kong-" + host
+	if len(hostname) > 63 {
+		hostname = strings.TrimRight(hostname[:63], "-")
+	}
+	if hostname == "" || hostname == "kong" {
+		hostname = "kong-mac"
+	}
 	return ServerSettings{
 		LANEnabled:       true,
 		P2PEnabled:       true,
@@ -40,7 +51,7 @@ func defaultServerSettings() ServerSettings {
 		TailscaleMode:    "auto",
 		Serve:            true,
 		RestrictAccount:  true,
-		Hostname:         "kong-" + host,
+		Hostname:         hostname,
 		ControlURL:       "https://controlplane.tailscale.com",
 	}
 }

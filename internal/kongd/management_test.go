@@ -431,3 +431,21 @@ func TestServerStoppingEventArrivesBeforeDisconnect(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 }
+
+func TestDefaultServerSettingsClampsLongHostname(t *testing.T) {
+	for _, raw := range []string{
+		"",
+		"---",
+		"runnervm-macos-26-arm64-4c13900b-7299-4532-a84b-0139a53d8e19.runner.internal",
+		strings.Repeat("a", 58) + "-bcdefghij",
+		strings.Repeat("a", 80),
+	} {
+		cfg := defaultServerSettingsForHostname(raw)
+		if err := validateServerSettings(cfg); err != nil {
+			t.Fatalf("defaultServerSettingsForHostname(%q) produced invalid hostname %q: %v", raw, cfg.Hostname, err)
+		}
+		if len(cfg.Hostname) == 0 || len(cfg.Hostname) > 63 {
+			t.Fatalf("hostname %q length out of [1,63]: %d", cfg.Hostname, len(cfg.Hostname))
+		}
+	}
+}

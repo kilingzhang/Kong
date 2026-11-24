@@ -81,6 +81,8 @@ type Options struct {
 	ClaudeBinaryPath        string
 	ClaudeBinaryResolver    func(ctx context.Context) string
 	ClaudeConfigDirs        func() []string
+	GrokBinaryPath          string
+	GrokBinaryResolver      func(ctx context.Context) string
 	Now                     func() time.Time
 	AntigravityOAuthURL     string
 	AntigravityAPIEndpoints []string
@@ -108,6 +110,8 @@ type Service struct {
 	claudeBin            string
 	claudeBinResolver    func(ctx context.Context) string
 	claudeConfigDirsFunc func() []string
+	grokBin              string
+	grokBinResolver      func(ctx context.Context) string
 	now                  func() time.Time
 	agyOAuthURL       string
 	agyAPIEndpoints   []string
@@ -191,6 +195,8 @@ func New(opts Options) (*Service, error) {
 		claudeBin:            strings.TrimSpace(opts.ClaudeBinaryPath),
 		claudeBinResolver:    opts.ClaudeBinaryResolver,
 		claudeConfigDirsFunc: opts.ClaudeConfigDirs,
+		grokBin:              strings.TrimSpace(opts.GrokBinaryPath),
+		grokBinResolver:      opts.GrokBinaryResolver,
 		now:                  nowFn,
 		agyOAuthURL:       strings.TrimSpace(opts.AntigravityOAuthURL),
 		agyAPIEndpoints:   append([]string(nil), opts.AntigravityAPIEndpoints...),

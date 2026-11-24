@@ -552,8 +552,13 @@ func (s *Service) executeScheduledOrDirectTurn(ctx context.Context, sessionID, p
 }
 
 func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, sessionID, prompt string, opts TurnOptions, slotEpoch uint64) (retSess Session, retTurnID string, retErr error) {
+	var finishExtensionInbox func(bool)
 	defer func() {
-		if retErr != nil || strings.TrimSpace(retTurnID) == "" {
+		started := retErr == nil && strings.TrimSpace(retTurnID) != ""
+		if finishExtensionInbox != nil {
+			finishExtensionInbox(started)
+		}
+		if !started {
 			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
 			return
 		}
@@ -561,6 +566,14 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			s.RecordScheduledTurnAttribution(sessionID, retTurnID, opts.ScheduledTaskID, opts.FreshContext)
 		}
 	}()
+	if opts.extensionInboxPrompt {
+		var prompts []string
+		prompts, finishExtensionInbox = s.claimExtensionInboxPrompt(sessionID)
+		if len(prompts) == 0 {
+			return Session{}, "", nil
+		}
+		prompt = strings.Join(prompts, "\n\n")
+	}
 	trimmedPrompt := strings.TrimSpace(prompt)
 	_, cleanMedia := normalizeMediaAndAttachments(opts.Attachments, opts.Media)
 	cleanSkills := normalizeSkillInputs(opts.Skills)
@@ -658,9 +671,12 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		}
 	}
 
-	// Drain any buffered external extension review events (e.g. received while Swarm was busy).
-	if inboxBlocks := s.DrainPendingExtensionInboxPrompt(sessionID); len(inboxBlocks) > 0 {
-		plan.AppendContext = append(plan.AppendContext, inboxBlocks...)
+	// Attach deferred feedback to this turn's input. For Codex this must
+	// stay out of thread-level developer instructions.
+	if !opts.extensionInboxPrompt {
+		var inboxBlocks []string
+		inboxBlocks, finishExtensionInbox = s.claimExtensionInboxPrompt(sessionID)
+		plan.UserTurnContext = append(plan.UserTurnContext, inboxBlocks...)
 	}
 
 	// Execute side-band ExtensionRuntimeBridge hooks ONLY when at least one extension bundle is active
@@ -2518,18 +2534,17 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 	}
 
 	if s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
-		if inboxPrompts := s.DrainPendingExtensionInboxPrompt(sessionID); len(inboxPrompts) > 0 {
+		if s.HasPendingExtensionInbox(sessionID) {
 			nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
 			if reserved {
-				joined := strings.Join(inboxPrompts, "\n\n")
 				nextOpts := TurnOptions{
-					RuntimeMode:     sess.RuntimeMode,
-					IsSchedulerTurn: true,
+					RuntimeMode:          sess.RuntimeMode,
+					IsSchedulerTurn:      true,
+					extensionInboxPrompt: true,
 				}
-				if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, joined, nextOpts, nextEpoch); startErr == nil {
+				if _, turnID, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, "", nextOpts, nextEpoch); startErr == nil && turnID != "" {
 					return
 				}
-				s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
 			}
 		}
 		s.clearTurnCycleStartedAt(sessionID)

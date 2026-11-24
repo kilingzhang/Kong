@@ -673,3 +673,103 @@ func TestControlConnEventStreamDoesNotLeakBacklogBytes(t *testing.T) {
 		t.Fatalf("expected flushOutgoing to return immediately on drained conn, took %v", elapsed)
 	}
 }
+
+func startInProcessExitEmptyServer(t *testing.T, overrides exitEmptyTiming) (Config, <-chan error) {
+	t.Helper()
+	t.Setenv(EnvRemoteHostLockDir, t.TempDir())
+	cfg, err := ResolveConfig(Config{
+		StateDir:  t.TempDir(),
+		ExitEmpty: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(cfg, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.exitEmptyOverrides = overrides
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, err := ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
+			return cfg, done
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for in-process ExitEmpty server")
+	return Config{}, nil
+}
+
+func TestServerExitEmptyLifecycle(t *testing.T) {
+	fast := exitEmptyTiming{
+		reapInterval:      25 * time.Millisecond,
+		cleanEmptyGrace:   80 * time.Millisecond,
+		abnormalDropGrace: 140 * time.Millisecond,
+		startupGrace:      120 * time.Millisecond,
+	}
+
+	t.Run("exits when no client ever connects", func(t *testing.T) {
+		_, done := startInProcessExitEmptyServer(t, fast)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("server returned error: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("ExitEmpty server did not exit after startup grace with no clients")
+		}
+	})
+
+	t.Run("exits after last client cleanly disconnects", func(t *testing.T) {
+		cfg, done := startInProcessExitEmptyServer(t, fast)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c1, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "e2e-1", AutoStart: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c2, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "e2e-2", AutoStart: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c1.Close(ctx)
+		select {
+		case err := <-done:
+			t.Fatalf("server exited while second client was still connected: %v", err)
+		case <-time.After(200 * time.Millisecond):
+		}
+		c2.Close(ctx)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("server returned error: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("ExitEmpty server did not exit after last client cleanly disconnected")
+		}
+	})
+
+	t.Run("exits after abnormal client drop", func(t *testing.T) {
+		cfg, done := startInProcessExitEmptyServer(t, fast)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		c, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "e2e-kill", AutoStart: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SimulateAbnormalDrop()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("server returned error: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("ExitEmpty server did not exit after abnormal client drop")
+		}
+	})
+}

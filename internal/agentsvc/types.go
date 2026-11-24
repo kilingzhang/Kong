@@ -1764,6 +1764,13 @@ type KnownTurnFingerprint struct {
 	ItemCount int    `json:"item_count"`
 }
 
+// SupplementalHistoryItem is a durable extension item with its original turn,
+// when known. It can be merged even when provider history is unavailable.
+type SupplementalHistoryItem struct {
+	TurnID string   `json:"turn_id,omitempty"`
+	Item   TurnItem `json:"item"`
+}
+
 // HydrateResult contains bounded turn history for attaching a chat pane.
 type HydrateResult struct {
 	Session                Session               `json:"session"`
@@ -1785,6 +1792,9 @@ type HydrateResult struct {
 	Warnings         []string              `json:"warnings,omitempty"`
 	ModelReroute     string                `json:"modelReroute,omitempty"`
 	PromptSuggestion *PromptSuggestion     `json:"promptSuggestion,omitempty"`
+
+	// A non-nil slice is an additive response, including when it is empty.
+	SupplementalItems []SupplementalHistoryItem `json:"supplemental_items,omitzero"`
 }
 
 // SessionEvent is a live streamed update emitted to attached session subscribers.

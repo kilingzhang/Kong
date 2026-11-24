@@ -29,19 +29,55 @@ import (
 )
 
 const (
-	reconnectGracePeriod       = 60 * time.Second
-	mobileReconnectGracePeriod = 5 * time.Minute
-	helloTimeout               = 5 * time.Second
-	keepalivePingEvery         = 25 * time.Second
-	keepalivePongWait          = 15 * time.Second
+	reconnectGracePeriod          = 60 * time.Second
+	exitEmptyReconnectGracePeriod = 5 * time.Second
+	exitEmptyIdleGracePeriod      = 1500 * time.Millisecond
+	exitEmptyStartupGracePeriod   = 10 * time.Second
+	exitEmptyReapInterval         = 1 * time.Second
+	mobileReconnectGracePeriod    = 5 * time.Minute
+	helloTimeout                  = 5 * time.Second
+	keepalivePingEvery            = 25 * time.Second
+	keepalivePongWait             = 15 * time.Second
 )
 
-func clientReconnectGracePeriod(cl *clientState) time.Duration {
+type exitEmptyTiming struct {
+	reapInterval      time.Duration
+	cleanEmptyGrace   time.Duration
+	abnormalDropGrace time.Duration
+	startupGrace      time.Duration
+}
+
+func (s *Server) exitEmptyPolicy() exitEmptyTiming {
+	p := exitEmptyTiming{
+		reapInterval:      exitEmptyReapInterval,
+		cleanEmptyGrace:   exitEmptyIdleGracePeriod,
+		abnormalDropGrace: exitEmptyReconnectGracePeriod,
+		startupGrace:      exitEmptyStartupGracePeriod,
+	}
+	if s.exitEmptyOverrides.reapInterval > 0 {
+		p.reapInterval = s.exitEmptyOverrides.reapInterval
+	}
+	if s.exitEmptyOverrides.cleanEmptyGrace > 0 {
+		p.cleanEmptyGrace = s.exitEmptyOverrides.cleanEmptyGrace
+	}
+	if s.exitEmptyOverrides.abnormalDropGrace > 0 {
+		p.abnormalDropGrace = s.exitEmptyOverrides.abnormalDropGrace
+	}
+	if s.exitEmptyOverrides.startupGrace > 0 {
+		p.startupGrace = s.exitEmptyOverrides.startupGrace
+	}
+	return p
+}
+
+func (s *Server) reconnectGracePeriodFor(cl *clientState) time.Duration {
 	if cl != nil && cl.Info != nil {
 		switch strings.ToLower(strings.TrimSpace(cl.Info.Platform)) {
 		case "ios", "android":
 			return mobileReconnectGracePeriod
 		}
+	}
+	if s != nil && s.cfg.ExitEmpty {
+		return s.exitEmptyPolicy().abnormalDropGrace
 	}
 	return reconnectGracePeriod
 }
@@ -336,10 +372,14 @@ type Server struct {
 	devicePrefsMu     sync.Mutex
 	devicePrefsLoaded bool
 	devicePrefs       DevicePreferencesDocument
-	creation          creationRuntime
-	stopping          bool
-	shutdownCh        chan struct{}
-	stopOnce          sync.Once
+	creation            creationRuntime
+	stopping            bool
+	shutdownCh          chan struct{}
+	stopOnce            sync.Once
+	sawClient           bool
+	emptySince          time.Time
+	listenStartedAt     time.Time
+	exitEmptyOverrides  exitEmptyTiming
 
 	ryugiUpdateRequests chan struct{}
 	ryugiUpdateContext  context.Context
@@ -506,6 +546,9 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		AllowNetworkFetch:    resolved.CodexProcessFactory == nil,
 		ClaudeBinaryResolver: agentSvc.ResolveClaudeBinaryPath,
 		ClaudeConfigDirs:     agentSvc.ClaudeConfigDirs,
+		GrokBinaryResolver: func(ctx context.Context) string {
+			return agentSvc.ResolveExternalCLIBinaryPath(ctx, agentsvc.EngineGrok)
+		},
 		ServiceTierResolver: func(sessionID, turnID, model string) usagesvc.Speed {
 			return agentSvc.ResolveTurnSpeed(sessionID, turnID, model)
 		},
@@ -1021,7 +1064,14 @@ func (s *Server) Run(ctx context.Context) error {
 	s.logger.Printf("kong server listening endpoint=%s pid=%d instance_id=%s",
 		s.cfg.Endpoint, os.Getpid(), s.instanceID)
 
-	reapTicker := time.NewTicker(10 * time.Second)
+	s.mu.Lock()
+	s.listenStartedAt = time.Now()
+	s.mu.Unlock()
+	reapInterval := 10 * time.Second
+	if s.cfg.ExitEmpty {
+		reapInterval = s.exitEmptyPolicy().reapInterval
+	}
+	reapTicker := time.NewTicker(reapInterval)
 	defer reapTicker.Stop()
 
 	sigCh := make(chan os.Signal, 2)
@@ -1391,6 +1441,8 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 	}
 	cl.ReconnectToken = newTok
 	s.tokens[newTok] = cl.ID
+	s.sawClient = true
+	s.emptySince = time.Time{}
 
 	cc := newControlConn(ws, rev, s.compat, p, cl, hello.Features...)
 	cc.logger = s.logger
@@ -1672,7 +1724,21 @@ func (s *Server) onControlConnExit(cc *controlConn, cleanClose bool) {
 func (s *Server) removeClientLocked(cl *clientState) {
 	delete(s.tokens, cl.ReconnectToken)
 	delete(s.clients, cl.ID)
+	if len(s.clients) == 0 {
+		s.emptySince = time.Now()
+	}
 	s.broadcastAllLocked("client_left", map[string]any{"client_id": cl.ID})
+}
+
+func (s *Server) shouldExitEmptyLocked(now time.Time) bool {
+	if !s.cfg.ExitEmpty || len(s.clients) > 0 {
+		return false
+	}
+	policy := s.exitEmptyPolicy()
+	if s.sawClient {
+		return !s.emptySince.IsZero() && now.Sub(s.emptySince) >= policy.cleanEmptyGrace
+	}
+	return !s.listenStartedAt.IsZero() && now.Sub(s.listenStartedAt) >= policy.startupGrace
 }
 
 func (s *Server) reapExpired() {
@@ -1684,11 +1750,11 @@ func (s *Server) reapExpired() {
 	s.mu.Lock()
 	now := time.Now()
 	for _, cl := range s.clients {
-		if cl.ActiveConn == nil && !cl.DisconnectedAt.IsZero() && now.Sub(cl.DisconnectedAt) >= clientReconnectGracePeriod(cl) {
+		if cl.ActiveConn == nil && !cl.DisconnectedAt.IsZero() && now.Sub(cl.DisconnectedAt) >= s.reconnectGracePeriodFor(cl) {
 			s.removeClientLocked(cl)
 		}
 	}
-	shouldExit := s.cfg.ExitEmpty && len(s.clients) == 0
+	shouldExit := s.shouldExitEmptyLocked(now)
 	s.mu.Unlock()
 	if shouldExit {
 		s.triggerShutdown()

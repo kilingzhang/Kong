@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -630,7 +632,73 @@ func (s *Service) doGrokBillingRequest(ctx context.Context, client *http.Client,
 	return resp.StatusCode, raw, nil
 }
 
+func (s *Service) isGrokCLIInstalled(ctx context.Context) bool {
+	if s.grokBin != "" {
+		fi, err := os.Stat(s.grokBin)
+		return err == nil && !fi.IsDir()
+	}
+	if s.grokBinResolver != nil {
+		return strings.TrimSpace(s.grokBinResolver(ctx)) != ""
+	}
+	if s.httpClient != nil || s.getenv("GROK_AUTH") != "" || s.getenv("GROK_USAGE_URL") != "" {
+		return true
+	}
+
+	exeNames := []string{"grok"}
+	if runtime.GOOS == "windows" {
+		exeNames = []string{"grok.exe", "grok.cmd", "grok"}
+	}
+	if s.env != nil {
+		for _, dir := range filepath.SplitList(s.getenv("PATH")) {
+			if strings.TrimSpace(dir) == "" {
+				continue
+			}
+			for _, name := range exeNames {
+				if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && !fi.IsDir() {
+					return true
+				}
+			}
+		}
+	} else if bin, err := exec.LookPath("grok"); err == nil && strings.TrimSpace(bin) != "" {
+		return true
+	}
+
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		if appData := strings.TrimSpace(s.getenv("APPDATA")); appData != "" {
+			candidates = append(candidates,
+				filepath.Join(appData, "npm", "grok.cmd"),
+				filepath.Join(appData, "npm", "grok.exe"),
+			)
+		}
+		if s.homeDir != "" {
+			candidates = append(candidates,
+				filepath.Join(s.homeDir, ".local", "bin", "grok.exe"),
+				filepath.Join(s.homeDir, ".local", "bin", "grok.cmd"),
+			)
+		}
+	} else {
+		if s.homeDir != "" {
+			candidates = append(candidates, filepath.Join(s.homeDir, ".local", "bin", "grok"))
+		}
+		candidates = append(candidates, "/usr/local/bin/grok", "/opt/homebrew/bin/grok")
+	}
+	for _, c := range candidates {
+		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) probeGrokLimits(ctx context.Context, refresh bool) []ProviderAccountLimits {
+	if !s.isGrokCLIInstalled(ctx) {
+		s.mu.Lock()
+		s.grokLastLimits = nil
+		s.grokLimitsAt = time.Time{}
+		s.mu.Unlock()
+		return nil
+	}
 	now := s.now().UTC()
 	checkedAt := now.Format(time.RFC3339)
 

@@ -1422,6 +1422,26 @@ func fileExists(path string) bool {
 	return err == nil && !st.IsDir()
 }
 
+// extensionEventDeliveryCommand is shared by the upstream CLI and native
+// watcher. Plugin command flags follow the subcommand name.
+func (m *ExtensionManager) extensionEventDeliveryCommand(pluginID string) []string {
+	launcher := filepath.Join(m.cfg.StateDir, "bin", "kong")
+	if !fileExists(launcher) {
+		if exe, err := os.Executable(); err == nil && exe != "" {
+			launcher = exe
+		}
+	}
+	return []string{launcher, "plugin", "deliver-event", "--state-dir", m.cfg.StateDir,
+		"--server", m.extensionLocalServer(), "--plugin", pluginID}
+}
+
+func (m *ExtensionManager) extensionLocalServer() string {
+	if m.cfg.SocketPath != "" {
+		return UnixEndpoint(m.cfg.SocketPath)
+	}
+	return "local"
+}
+
 // materializeExtensionRuntimeLocked writes <StateDir>/bin shims, __kong_ext_open, and hosts.json.
 func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec ExtensionRecord, mf ExtensionManifest) error {
 	dataDir := m.pluginDataDir(id)
@@ -1435,19 +1455,14 @@ func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec Exte
 		_ = os.Chmod(rtDir, 0700)
 	}
 
-	// Write RYUGI_HOSTS_CONFIG hosts.json binding "kong" -> kong plugin deliver-event.
-	kongLauncher := filepath.Join(m.cfg.StateDir, "bin", "kong")
-	if !fileExists(kongLauncher) {
-		if exe, err := os.Executable(); err == nil && exe != "" {
-			kongLauncher = exe
-		}
-	}
+	// Write RYUGI_HOSTS_CONFIG hosts.json binding "kong" to the local owning daemon.
+	deliveryCommand := m.extensionEventDeliveryCommand(id)
 	hostsCfg := map[string]any{
 		"hosts": map[string]any{
 			"kong": map[string]any{
 				"env":       "KONG_SESSION_ID",
 				"agent":     "Kong",
-				"command":   []string{kongLauncher, "--state-dir", m.cfg.StateDir, "plugin", "deliver-event", "--plugin", id},
+				"command":   deliveryCommand,
 				"timeoutMs": 15000,
 			},
 		},
@@ -1462,10 +1477,11 @@ func (m *ExtensionManager) materializeExtensionRuntimeLocked(id string, rec Exte
 		return err
 	}
 	openHelperPath := filepath.Join(binDir, extOpenHelperName)
-	openScript := fmt.Sprintf("#!/bin/sh\n%s__shared__\nexec %s --state-dir %s plugin notify-url \"$@\" >/dev/null 2>&1\n",
+	openScript := fmt.Sprintf("#!/bin/sh\n%s__shared__\nexec %s plugin notify-url --state-dir %s --server %s \"$@\" >/dev/null 2>&1\n",
 		extShimMarkerPrefix,
-		shellQuoteSingle(kongLauncher),
+		shellQuoteSingle(deliveryCommand[0]),
 		shellQuoteSingle(m.cfg.StateDir),
+		shellQuoteSingle(m.extensionLocalServer()),
 	)
 	_ = atomicWriteFile(openHelperPath, []byte(openScript), 0755)
 
@@ -2145,6 +2161,7 @@ func (m *ExtensionManager) IssueViewTicket(in PluginIssueViewTicketInput, p Prin
 
 	tok := randomHex(24)
 	exp := time.Now().Add(extViewTicketTTL)
+	projectRoot := strings.TrimSpace(in.ProjectRoot)
 
 	m.ticketMu.Lock()
 	now := time.Now()
@@ -2155,7 +2172,7 @@ func (m *ExtensionManager) IssueViewTicket(in PluginIssueViewTicketInput, p Prin
 	}
 	m.tickets[tok] = extViewTicketEntry{
 		pluginID:    id,
-		projectRoot: strings.TrimSpace(in.ProjectRoot),
+		projectRoot: projectRoot,
 		principal:   p,
 		expiresAt:   exp,
 	}
@@ -2170,6 +2187,7 @@ func (m *ExtensionManager) IssueViewTicket(in PluginIssueViewTicketInput, p Prin
 	}
 	return PluginIssueViewTicketOutput{
 		PluginID:    id,
+		ProjectRoot: projectRoot,
 		Ticket:      tok,
 		HubPrefix:   hubPrefix,
 		BoardPrefix: boardPrefix,

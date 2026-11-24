@@ -57,37 +57,37 @@ type ClientOptions struct {
 	AgentIndexDelta bool
 	// DisableChunkedMessages disables advertising FeatureChunkedMessages (used in tests).
 	DisableChunkedMessages bool
-	Config          Config
-	Endpoint        string // unix://, tcp://, ws://, wss://, http://, https://, ssh://
-	HostLabel       string
-	SSHAgent        string
-	AskpassHandler  sshaskpass.PromptHandler
-	SSHOptions      *clientSSHOptions
-	BearerToken    string
-	TLSFingerprint  string
-	IrohRelayURL    string
-	IrohDirectAddrs []string
-	Headers         http.Header
-	TLSConfig         *tls.Config
-	CustomDial        func(ctx context.Context) (net.Conn, error)
-	P2PDial           func(ctx context.Context) (P2PDialResult, error)
-	ClientLabel       string
-	ClientKind        string // "app", "cli", "agent"
-	Actions           []string
-	APIRevision       *int
-	APIMinRevision    *int
-	AutoStart         bool
+	Config                 Config
+	Endpoint               string // unix://, tcp://, ws://, wss://, http://, https://, ssh://
+	HostLabel              string
+	SSHAgent               string
+	AskpassHandler         sshaskpass.PromptHandler
+	SSHOptions             *clientSSHOptions
+	BearerToken            string
+	TLSFingerprint         string
+	IrohRelayURL           string
+	IrohDirectAddrs        []string
+	Headers                http.Header
+	TLSConfig              *tls.Config
+	CustomDial             func(ctx context.Context) (net.Conn, error)
+	P2PDial                func(ctx context.Context) (P2PDialResult, error)
+	ClientLabel            string
+	ClientKind             string // "app", "cli", "agent"
+	Actions                []string
+	APIRevision            *int
+	APIMinRevision         *int
+	AutoStart              bool
 	// KeepAliveInterval enables client-side WebSocket Ping/Pong heartbeats.
 	// Zero auto-enables DefaultRemoteKeepAliveInterval for remote connections
 	// (leaving unix:// and CustomDial off by default). Negative disables it.
 	KeepAliveInterval time.Duration
 	// KeepAliveTimeout is the Pong wait timeout when keepalive is enabled
 	// (defaults to DefaultRemoteKeepAliveTimeout).
-	KeepAliveTimeout  time.Duration
-	OnEvent           func(SequencedEvent)
-	OnPerform         func(ctx context.Context, action string, args json.RawMessage) (any, error)
-	OnDisconnect      func(error)
-	OnFailure         func(ClientFailure) // May be called concurrently.
+	KeepAliveTimeout time.Duration
+	OnEvent          func(SequencedEvent)
+	OnPerform        func(ctx context.Context, action string, args json.RawMessage) (any, error)
+	OnDisconnect     func(error)
+	OnFailure        func(ClientFailure) // May be called concurrently.
 }
 
 type cachedDataTicket struct {
@@ -280,6 +280,20 @@ func (c *Client) dialTransport(ctx context.Context) (net.Conn, error) {
 // to the target kongd instance for client-side loopback HTTP/WebSocket bridging.
 func (c *Client) DialRaw(ctx context.Context) (net.Conn, error) {
 	return c.dialTransport(ctx)
+}
+
+// PrepareExtensionHTTPRequest authenticates a request for the configured Kong
+// endpoint. Browser credentials must never pass through the loopback bridge.
+func (c *Client) PrepareExtensionHTTPRequest(req *http.Request) {
+	opts := c.buildWSDialOptions("")
+	req.Host = opts.Host
+	req.Header.Del("Cookie")
+	for _, name := range []string{"Authorization", "X-Kong-Device-Cert"} {
+		req.Header.Del(name)
+		if value := opts.Headers.Get(name); value != "" {
+			req.Header.Set(name, value)
+		}
+	}
 }
 
 // HTTPClient returns an *http.Client and base URL routed through this Client's active transport

@@ -111,27 +111,6 @@ func statusMatchesExpectedHostID(expectedHostID string, st ServerStatus) bool {
 	return expectedHostID == "" || st.HostID == "" || st.HostID == expectedHostID
 }
 
-// sameStateDir reports whether two state directory paths name the same
-// directory, tolerating symlinked spellings of the same path.
-func sameStateDir(a, b string) bool {
-	ca := filepath.Clean(strings.TrimSpace(a))
-	cb := filepath.Clean(strings.TrimSpace(b))
-	if ca == "" || cb == "" {
-		return false
-	}
-	if ca == cb {
-		return true
-	}
-	sa, errA := os.Stat(ca)
-	sb, errB := os.Stat(cb)
-	if errA == nil && errB == nil {
-		return os.SameFile(sa, sb)
-	}
-	ra, errA := filepath.EvalSymlinks(ca)
-	rb, errB := filepath.EvalSymlinks(cb)
-	return errA == nil && errB == nil && ra == rb
-}
-
 // ErrForeignServer marks a shutdown refused because the socket belongs to a
 // different Kong state directory.
 var ErrForeignServer = errors.New("server belongs to another state directory")

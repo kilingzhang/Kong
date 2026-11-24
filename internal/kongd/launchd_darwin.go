@@ -177,11 +177,11 @@ func persistentLaunchAgentPath(job launchdJob) (string, bool) {
 	if err != nil || strings.TrimSpace(home) == "" {
 		return "", false
 	}
-	defaultStateDir, err := DefaultStateDir()
-	if err != nil || strings.TrimSpace(defaultStateDir) == "" {
+	prodStateDir, err := ProductionStateDir()
+	if err != nil || strings.TrimSpace(prodStateDir) == "" {
 		return "", false
 	}
-	return persistentLaunchAgentPathFor(job, home, defaultStateDir)
+	return persistentLaunchAgentPathFor(job, home, prodStateDir)
 }
 
 func persistentLaunchAgentPathFor(job launchdJob, homeDir, defaultStateDir string) (string, bool) {

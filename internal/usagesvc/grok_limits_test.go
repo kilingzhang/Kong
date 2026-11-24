@@ -542,3 +542,76 @@ func TestGrokOIDCEnvInMemoryRefreshCache(t *testing.T) {
 		t.Fatalf("expected 1 in-memory cached OIDC refresh call, got %d", tokenCalls.Load())
 	}
 }
+
+func TestGrokLimitsSkipsWhenCLIUninstalled(t *testing.T) {
+	tmp := t.TempDir()
+	now := time.Date(2026, 11, 24, 1, 0, 0, 0, time.UTC)
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	grokHome := filepath.Join(tmp, "grok")
+	if err := os.MkdirAll(filepath.Join(grokHome, "bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Leftover internal agent binary and expired auth.json after `grok` CLI was uninstalled.
+	if err := os.WriteFile(filepath.Join(grokHome, "bin", "agent"), []byte("leftover"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(grokHome, "auth.json"), []byte(`{
+		"https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828": {
+			"key": "expired-token",
+			"auth_mode": "oidc",
+			"email": "uninstalled@example.com",
+			"refresh_token": "dead-rt",
+			"expires_at": "2026-10-16T08:00:00Z"
+		}
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	installed := false
+	svc, err := New(Options{
+		StateDir:          filepath.Join(tmp, "state"),
+		HostID:            "hostid:grok-uninstalled",
+		HomeDir:           tmp,
+		HTTPClient:        srv.Client(),
+		AllowNetworkFetch: true,
+		GrokBinaryResolver: func(context.Context) string {
+			if installed {
+				return "/usr/local/bin/grok"
+			}
+			return ""
+		},
+		Env: map[string]string{
+			"GROK_HOME":           grokHome,
+			"GROK_USAGE_URL":      srv.URL + "/v1/billing",
+			"GROK_OIDC_TOKEN_URL": srv.URL + "/oauth2/token",
+		},
+		Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := svc.probeGrokLimits(context.Background(), true); len(got) != 0 {
+		t.Fatalf("expected no Grok limits/errors when CLI is uninstalled, got %+v", got)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 HTTP requests when Grok CLI is uninstalled, got %d", hits.Load())
+	}
+
+	// Simulate CLI installed -> probes and caches error; uninstalling CLI clears cache immediately.
+	installed = true
+	if got := svc.probeGrokLimits(context.Background(), true); len(got) != 1 || got[0].UnavailableReason != "authUnavailable" {
+		t.Fatalf("expected authUnavailable when CLI is installed with expired creds, got %+v", got)
+	}
+	installed = false
+	if got := svc.probeGrokLimits(context.Background(), false); len(got) != 0 {
+		t.Fatalf("expected cached Grok limits/errors to clear once CLI is uninstalled, got %+v", got)
+	}
+}

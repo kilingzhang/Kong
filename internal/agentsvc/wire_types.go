@@ -30,6 +30,8 @@ type TurnOptions struct {
 	titleSeed           string
 	runtimeModeOverride string
 	appendPrompt        string
+
+	extensionInboxPrompt bool
 }
 
 // OlderTurnsResult is one page of history older than the caller's oldest

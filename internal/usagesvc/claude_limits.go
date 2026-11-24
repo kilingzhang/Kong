@@ -549,32 +549,151 @@ func (s *Service) claudeDirectOAuthToken() string {
 	return ""
 }
 
-func claudeUsageHasManagedMCPConfig() bool {
-	var paths []string
+func claudeManagedSettingsDir() string {
 	switch runtime.GOOS {
 	case "darwin":
-		paths = []string{"/Library/Application Support/ClaudeCode/managed-mcp.json"}
+		return "/Library/Application Support/ClaudeCode"
 	case "windows":
 		pd := os.Getenv("PROGRAMDATA")
 		if pd == "" {
 			pd = `C:\ProgramData`
 		}
-		paths = append(paths, filepath.Join(pd, "ClaudeCode", "managed-mcp.json"))
-		pf := os.Getenv("PROGRAMFILES")
-		if pf == "" {
-			pf = `C:\Program Files`
-		}
-		paths = append(paths, filepath.Join(pf, "ClaudeCode", "managed-mcp.json"))
+		return filepath.Join(pd, "ClaudeCode")
 	default:
-		paths = []string{"/etc/claude-code/managed-mcp.json"}
+		return "/etc/claude-code"
 	}
-	for _, p := range paths {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return true
-		}
+}
+
+func claudeUsageHasManagedMCPConfig() bool {
+	p := filepath.Join(claudeManagedSettingsDir(), "managed-mcp.json")
+	if info, err := os.Stat(p); err == nil && !info.IsDir() {
+		return true
 	}
 	return false
 }
+
+func claudeSettingsEnvMap(cfgDir string) map[string]string {
+	var paths []string
+	if strings.TrimSpace(cfgDir) != "" {
+		paths = append(paths,
+			filepath.Join(cfgDir, "settings.json"),
+			filepath.Join(cfgDir, "remote-settings.json"),
+		)
+	}
+	mDir := claudeManagedSettingsDir()
+	paths = append(paths, filepath.Join(mDir, "managed-settings.json"))
+	if dropIns, err := os.ReadDir(filepath.Join(mDir, "managed-settings.d")); err == nil {
+		var names []string
+		for _, e := range dropIns {
+			n := e.Name()
+			if !e.IsDir() && strings.HasSuffix(n, ".json") && !strings.HasPrefix(n, ".") {
+				names = append(names, n)
+			}
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			paths = append(paths, filepath.Join(mDir, "managed-settings.d", n))
+		}
+	}
+	out := make(map[string]string)
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Env map[string]any `json:"env"`
+		}
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		for k, rv := range doc.Env {
+			ck := strings.TrimSpace(k)
+			if ck == "" {
+				continue
+			}
+			switch tv := rv.(type) {
+			case string:
+				out[ck] = tv
+			case bool:
+				if tv {
+					out[ck] = "true"
+				} else {
+					out[ck] = "false"
+				}
+			case float64:
+				out[ck] = fmt.Sprintf("%g", tv)
+			}
+		}
+	}
+	return out
+}
+
+func isCustomClaudeEndpointURL(rawURL string) bool {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return true
+	}
+	return !strings.EqualFold(u.Hostname(), "api.anthropic.com")
+}
+
+func isClaudeTruthyEnv(v string) bool {
+	s := strings.ToLower(strings.TrimSpace(v))
+	return s != "" && s != "0" && s != "false"
+}
+
+func (s *Service) isClaudeNonOfficialChannel() bool {
+	settingsEnv := claudeSettingsEnvMap(s.claudeConfigDir())
+	if isCustomClaudeEndpointURL(settingsEnv["ANTHROPIC_BASE_URL"]) ||
+		strings.TrimSpace(settingsEnv["ANTHROPIC_AUTH_TOKEN"]) != "" ||
+		strings.TrimSpace(settingsEnv["ANTHROPIC_API_KEY"]) != "" ||
+		isClaudeTruthyEnv(settingsEnv["CLAUDE_CODE_USE_BEDROCK"]) ||
+		isClaudeTruthyEnv(settingsEnv["CLAUDE_CODE_USE_VERTEX"]) ||
+		isClaudeTruthyEnv(settingsEnv["CLAUDE_CODE_USE_FOUNDRY"]) {
+		return true
+	}
+	if s.env != nil {
+		if isCustomClaudeEndpointURL(s.getenv("ANTHROPIC_BASE_URL")) ||
+			s.getenv("ANTHROPIC_AUTH_TOKEN") != "" ||
+			s.getenv("ANTHROPIC_API_KEY") != "" {
+			return true
+		}
+	} else {
+		if strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "" {
+			return true
+		}
+	}
+	if isClaudeTruthyEnv(s.getenv("CLAUDE_CODE_USE_BEDROCK")) ||
+		isClaudeTruthyEnv(s.getenv("CLAUDE_CODE_USE_VERTEX")) ||
+		isClaudeTruthyEnv(s.getenv("CLAUDE_CODE_USE_FOUNDRY")) {
+		return true
+	}
+	return false
+}
+
+func claudeTokenSourceIsNonOAuth(tokSrc, subType string) bool {
+	norm := strings.NewReplacer(" ", "", "_", "", "-", "").Replace(strings.ToLower(strings.TrimSpace(tokSrc)))
+	switch norm {
+	case "apikey", "anthropicapikey", "anthropicauthtoken":
+		return true
+	case "none":
+		return strings.TrimSpace(subType) == ""
+	default:
+		return false
+	}
+}
+
+type claudeCLIProbeStatus int
+
+const (
+	claudeCLIProbeOK claudeCLIProbeStatus = iota
+	claudeCLIProbeUnsupported
+	claudeCLIProbeFailed
+)
 
 func (s *Service) claudeAPIBase() string {
 	if u := s.getenv("CLAUDE_OAUTH_USAGE_BASE_URL"); u != "" {
@@ -584,8 +703,13 @@ func (s *Service) claudeAPIBase() string {
 }
 
 func (s *Service) claudeCLIUsageProbe(ctx context.Context) (usageRaw map[string]any, subType string, email string, ok bool) {
+	u, sub, em, status := s.claudeCLIUsageProbeDetailed(ctx)
+	return u, sub, em, status == claudeCLIProbeOK
+}
+
+func (s *Service) claudeCLIUsageProbeDetailed(ctx context.Context) (usageRaw map[string]any, subType string, email string, status claudeCLIProbeStatus) {
 	if s.getenv("CLAUDE_CLI_PROBE_DISABLE") == "1" {
-		return nil, "", "", false
+		return nil, "", "", claudeCLIProbeUnsupported
 	}
 	bin := s.claudeBin
 	if bin == "" && s.claudeBinResolver != nil {
@@ -629,7 +753,7 @@ func (s *Service) claudeCLIUsageProbe(ctx context.Context) (usageRaw map[string]
 		}
 	}
 	if bin == "" {
-		return nil, "", "", false
+		return nil, "", "", claudeCLIProbeUnsupported
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
@@ -722,14 +846,14 @@ func (s *Service) claudeCLIUsageProbe(ctx context.Context) (usageRaw map[string]
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, "", "", false
+		return nil, "", "", claudeCLIProbeFailed
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, "", "", false
+		return nil, "", "", claudeCLIProbeFailed
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, "", "", false
+		return nil, "", "", claudeCLIProbeFailed
 	}
 	defer func() {
 		_ = stdin.Close()
@@ -741,7 +865,7 @@ func (s *Service) claudeCLIUsageProbe(ctx context.Context) (usageRaw map[string]
 
 	reqInit := `{"type":"control_request","request_id":"kong-init-1","request":{"subtype":"initialize"}}` + "\n"
 	if _, err := io.WriteString(stdin, reqInit); err != nil {
-		return nil, "", "", false
+		return nil, "", "", claudeCLIProbeFailed
 	}
 
 	type ctlResp struct {
@@ -763,7 +887,7 @@ func (s *Service) claudeCLIUsageProbe(ctx context.Context) (usageRaw map[string]
 		}
 		if msg.Response.RequestID == "kong-init-1" {
 			if msg.Response.Subtype != "success" {
-				return nil, "", "", false
+				return nil, "", "", claudeCLIProbeFailed
 			}
 			if acct, okA := msg.Response.Response["account"].(map[string]any); okA {
 				email, _ = acct["email"].(string)
@@ -771,37 +895,37 @@ func (s *Service) claudeCLIUsageProbe(ctx context.Context) (usageRaw map[string]
 				tokSrc, _ := acct["tokenSource"].(string)
 				apiProv, _ := acct["apiProvider"].(string)
 				if apiProv != "" && apiProv != "firstParty" {
-					return nil, "", "", false
+					return nil, "", "", claudeCLIProbeUnsupported
 				}
-				if tokSrc == "none" && subType == "" {
-					return nil, "", "", false
+				if claudeTokenSourceIsNonOAuth(tokSrc, subType) {
+					return nil, "", "", claudeCLIProbeUnsupported
 				}
 			}
 			if !sentUsage {
 				sentUsage = true
 				reqUsage := `{"type":"control_request","request_id":"kong-usage-1","request":{"subtype":"get_usage","skipBehaviors":true,"skip_behaviors":true}}` + "\n"
 				if _, err := io.WriteString(stdin, reqUsage); err != nil {
-					return nil, subType, email, false
+					return nil, subType, email, claudeCLIProbeFailed
 				}
 			}
 			continue
 		}
 		if msg.Response.RequestID == "kong-usage-1" {
 			if msg.Response.Subtype != "success" {
-				return nil, subType, email, false
+				return nil, subType, email, claudeCLIProbeFailed
 			}
 			avail, _ := msg.Response.Response["rate_limits_available"].(bool)
 			if !avail {
-				return nil, subType, email, false
+				return nil, subType, email, claudeCLIProbeUnsupported
 			}
 			rl, _ := msg.Response.Response["rate_limits"].(map[string]any)
 			if sub, okS := msg.Response.Response["subscription_type"].(string); okS && sub != "" {
 				subType = sub
 			}
-			return rl, subType, email, true
+			return rl, subType, email, claudeCLIProbeOK
 		}
 	}
-	return nil, subType, email, false
+	return nil, subType, email, claudeCLIProbeFailed
 }
 
 func claudePlanDisplay(subType string) string {
@@ -834,6 +958,13 @@ func claudePlanDisplay(subType string) string {
 
 func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []ProviderAccountLimits {
 	if s.getenv("CLAUDE_USAGE_LIMITS_DISABLE") == "1" {
+		return nil
+	}
+	if s.isClaudeNonOfficialChannel() {
+		s.mu.Lock()
+		s.claudeLastLimits = nil
+		s.claudeLimitsAt = time.Time{}
+		s.mu.Unlock()
 		return nil
 	}
 	now := s.now().UTC()
@@ -902,14 +1033,21 @@ func (s *Service) probeClaudeLimits(ctx context.Context, refresh bool) []Provide
 			}
 		}
 	} else {
-		cliUsage, cliSub, cliEmail, okCLI := s.claudeCLIUsageProbe(ctx)
-		if okCLI {
+		cliUsage, cliSub, cliEmail, status := s.claudeCLIUsageProbeDetailed(ctx)
+		switch status {
+		case claudeCLIProbeOK:
 			usageMap = cliUsage
 			subType = cliSub
 			if email == "" && cliEmail != "" {
 				email = cliEmail
 			}
-		} else {
+		case claudeCLIProbeUnsupported:
+			s.mu.Lock()
+			s.claudeLastLimits = nil
+			s.claudeLimitsAt = time.Time{}
+			s.mu.Unlock()
+			return nil
+		default:
 			if email == "" && cliEmail != "" {
 				email = cliEmail
 			}

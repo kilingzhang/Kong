@@ -11,11 +11,25 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/native"
 )
+
+func skipIfIrohp2pUnavailable(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	msg := err.Error()
+	if errors.Is(err, errors.ErrUnsupported) ||
+		strings.Contains(msg, "is not built") ||
+		strings.Contains(msg, "has no build for") {
+		t.Skipf("irohp2p native library not built for this platform: %v", err)
+	}
+}
 
 // localTestDirectAddrs prepends 127.0.0.1:<port> for in-process test endpoints
 // so same-host QUIC tests succeed even when macOS Firewall/SSH drops self-LAN UDP.
@@ -49,9 +63,7 @@ func TestIrohEndpointLocalMultiplexedHTTPAndDeadlines(t *testing.T) {
 
 	srvEP, err := NewEndpoint()
 	if err != nil {
-		if errors.Is(err, errors.ErrUnsupported) {
-			t.Skip("irohp2p native library not built for this platform")
-		}
+		skipIfIrohp2pUnavailable(t, err)
 		t.Fatalf("NewEndpoint(server): %v", err)
 	}
 	defer srvEP.Close()
@@ -358,9 +370,7 @@ func TestIrohAcceptSurvivesFailedHandshakesAndClosesCleanly(t *testing.T) {
 
 	srvEP, err := NewEndpoint()
 	if err != nil {
-		if errors.Is(err, errors.ErrUnsupported) {
-			t.Skip("irohp2p native library not built for this platform")
-		}
+		skipIfIrohp2pUnavailable(t, err)
 		t.Fatalf("NewEndpoint(server): %v", err)
 	}
 	defer srvEP.Close()
@@ -465,9 +475,7 @@ func TestIrohPriorityResetStopStatsAndMemoryLookup(t *testing.T) {
 
 	srvEP, err := NewEndpoint()
 	if err != nil {
-		if errors.Is(err, errors.ErrUnsupported) {
-			t.Skip("irohp2p native library not built for this platform")
-		}
+		skipIfIrohp2pUnavailable(t, err)
 		t.Fatalf("NewEndpoint(server): %v", err)
 	}
 	defer srvEP.Close()

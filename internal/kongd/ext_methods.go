@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
-	"path/filepath"
 	"strings"
 
 	"kong/internal/agentsvc"
@@ -228,17 +226,21 @@ func (s *Server) registerExtensionMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.PluginID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "plugin_id is required")
 		}
+		if strings.TrimSpace(in.PluginID) == "ryugi" && p.Kind != "anonymous" {
+			session, project, projectRoot, allowed := s.extMgr.resolveRyugiPreview(in, sameUserManagement(p) || p.Transport == "internal")
+			if !allowed {
+				return nil, NewAPIError(ErrCodeRefused, 403, "The artifact workspace must belong to the requested session or a registered project.")
+			}
+			in.ProjectRoot = projectRoot
+			if session.ID != "" {
+				if err := s.extMgr.prepareRyugiPreview(ctx, session, project, projectRoot, in.Subpath); err != nil {
+					return nil, NewAPIError(ErrCodeClientUnavailable, 503, err.Error())
+				}
+			}
+		}
 		out, err := s.extMgr.IssueViewTicket(in, p)
 		if err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
-		}
-		if strings.TrimSpace(in.PluginID) == "ryugi" && p.Kind != "anonymous" {
-			if err := s.extMgr.prepareRyugiPreview(ctx, in.SessionID, in.ProjectRoot); err != nil {
-				s.extMgr.ticketMu.Lock()
-				delete(s.extMgr.tickets, out.Ticket)
-				s.extMgr.ticketMu.Unlock()
-				return nil, NewAPIError(ErrCodeClientUnavailable, 503, err.Error())
-			}
 		}
 		return out, nil
 	})
@@ -303,22 +305,9 @@ func (s *Server) registerExtensionMethods() {
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 		}
-		u, err := url.Parse(strings.TrimSpace(in.URL))
-		if err != nil {
+		kind, slug, ok := parseRyugiArtifactURL(in.URL, true)
+		if !ok {
 			return map[string]any{"captured": false}, nil
-		}
-		cleanPath := strings.Trim(u.Path, "/")
-		slug := filepath.Base(cleanPath)
-		if slug == "." || slug == "/" || slug == "" {
-			slug = "library"
-		}
-		kind := "library"
-		parts := strings.Split(cleanPath, "/")
-		for _, seg := range parts {
-			switch seg {
-			case "artboard", "document", "whiteboard", "html", "slides", "verify", "storyboard", "preview":
-				kind = seg
-			}
 		}
 		notifyIn := agentsvc.NotifyArtifactInput{
 			PluginID:    "ryugi",

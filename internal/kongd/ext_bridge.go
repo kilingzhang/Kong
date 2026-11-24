@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -460,12 +461,18 @@ func (m *ExtensionManager) EnsureSessionMonitors(sessionID, projectID, projectRo
 		return
 	}
 
+	command := m.extensionEventDeliveryCommand("ryugi")
 	workerLock := filepath.Join(m.pluginDataDir("ryugi"), "data", "cmd-comment-watch", "workers", "kong", url.PathEscape(sid)+".json")
 	if raw, err := os.ReadFile(workerLock); err == nil {
 		var st struct {
-			PID int `json:"pid"`
+			PID        int    `json:"pid"`
+			CommandKey string `json:"commandKey"`
 		}
-		if json.Unmarshal(raw, &st) == nil && isPIDAlive(st.PID) {
+		var key struct {
+			Command []string `json:"command"`
+		}
+		if json.Unmarshal(raw, &st) == nil && isPIDAlive(st.PID) &&
+			json.Unmarshal([]byte(st.CommandKey), &key) == nil && slices.Equal(key.Command, command) {
 			return
 		}
 	}
@@ -479,18 +486,12 @@ func (m *ExtensionManager) EnsureSessionMonitors(sessionID, projectID, projectRo
 		if !nodeOK {
 			return
 		}
-		kongLauncher := filepath.Join(m.cfg.StateDir, "bin", "kong")
-		if !fileExists(kongLauncher) {
-			if exe, err := os.Executable(); err == nil && exe != "" {
-				kongLauncher = exe
-			}
-		}
 		stdinPayload, _ := json.Marshal(map[string]any{
 			"host":      "kong",
 			"session":   sid,
 			"project":   proj,
 			"agent":     "Kong",
-			"command":   []string{kongLauncher, "--state-dir", m.cfg.StateDir, "plugin", "deliver-event", "--plugin", "ryugi"},
+			"command":   command,
 			"timeoutMs": 15000,
 		})
 		curBundle := m.currentBundleDir("ryugi")
@@ -503,7 +504,7 @@ func (m *ExtensionManager) EnsureSessionMonitors(sessionID, projectID, projectRo
 			if !fileExists(watchScript) {
 				return
 			}
-			cmd = exec.Command(nodeBin, watchScript)
+			cmd = exec.Command(nodeBin, watchScript, "watch")
 		}
 		cmd.Dir = proj
 		openMode := rec.EffectiveSetting(projectID, "open_mode", "timeline_card_only")
@@ -566,15 +567,55 @@ func readRyugiServerInfoVerified(projectRoot string) (hubURL *url.URL, boardURL 
 	return nil, nil, "", errors.New("ryugi server-info not found or inactive")
 }
 
+func (m *ExtensionManager) resolveRyugiPreview(in PluginIssueViewTicketInput, allowUnregistered bool) (agentsvc.Session, agentsvc.Project, string, bool) {
+	sessionID := strings.TrimSpace(in.SessionID)
+	projectRoot := strings.TrimSpace(in.ProjectRoot)
+	if m.agent != nil {
+		if sessionID == "" {
+			if !allowUnregistered && projectRoot != "" {
+				for _, project := range m.agent.Index().Projects {
+					if filepath.Clean(project.RootPath) == filepath.Clean(projectRoot) {
+						return agentsvc.Session{}, project, project.RootPath, true
+					}
+				}
+			}
+		} else if session, project, found := m.agent.FindSessionAny(sessionID); found {
+			worktree := session.WorktreePath
+			switch {
+			case worktree != "" && (projectRoot == "" || filepath.Clean(projectRoot) == filepath.Clean(worktree)):
+				return session, project, worktree, true
+			case projectRoot == "" || filepath.Clean(projectRoot) == filepath.Clean(project.RootPath):
+				// Older cards store the project root even for a worktree session.
+				if worktree != "" {
+					if (ryugiArtifactExists(worktree, in.Subpath) || agentsvc.ResolveRyugiReviewRef(worktree, in.Subpath) != "") &&
+						!(ryugiArtifactExists(project.RootPath, in.Subpath) || agentsvc.ResolveRyugiReviewRef(project.RootPath, in.Subpath) != "") {
+						return session, project, worktree, true
+					}
+					if _, _, _, err := readRyugiServerInfoVerified(project.RootPath); err != nil {
+						if _, _, _, err := readRyugiServerInfoVerified(worktree); err == nil {
+							return session, project, worktree, true
+						}
+					}
+				}
+				return session, project, project.RootPath, true
+			}
+		}
+	}
+	return agentsvc.Session{}, agentsvc.Project{}, projectRoot, allowUnregistered
+}
+
+func ryugiArtifactExists(projectRoot, subpath string) bool {
+	// Only inspect canonical <kind>/<slug> artifact directories.
+	subpath = strings.Trim(strings.TrimSpace(subpath), "/")
+	if strings.Count(subpath, "/") != 1 || !fs.ValidPath(subpath) || !filepath.IsLocal(filepath.FromSlash(subpath)) {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(projectRoot, ".ryugi", "artifacts", filepath.FromSlash(subpath)))
+	return err == nil && info.IsDir()
+}
+
 // prepareRyugiPreview restores an existing project preview when its hub has stopped.
-func (m *ExtensionManager) prepareRyugiPreview(ctx context.Context, sessionID, projectRoot string) error {
-	if m.agent == nil || sessionID == "" || projectRoot == "" {
-		return nil
-	}
-	session, project, ok := m.agent.FindSession(sessionID)
-	if !ok || project.RootPath != projectRoot {
-		return nil
-	}
+func (m *ExtensionManager) prepareRyugiPreview(ctx context.Context, session agentsvc.Session, project agentsvc.Project, projectRoot, subpath string) error {
 	m.ryugiUseMu.RLock()
 	defer m.ryugiUseMu.RUnlock()
 	m.mu.RLock()
@@ -590,7 +631,7 @@ func (m *ExtensionManager) prepareRyugiPreview(ctx context.Context, sessionID, p
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !m.ryugiPreviewRunning(ctx, project.RootPath) {
+	if !m.ryugiPreviewRunning(ctx, projectRoot) {
 		node, _, available := m.ProbeNodeRuntime(ctx)
 		if !available {
 			return errors.New("Node.js is unavailable for the Ryugi preview")
@@ -603,17 +644,24 @@ func (m *ExtensionManager) prepareRyugiPreview(ctx context.Context, sessionID, p
 		launcher := filepath.Join(appDir, "ryugi.cjs")
 		cmd := exec.CommandContext(ctx, node, launcher, "start", "--background", "--no-open")
 		hideCmdWindow(cmd)
-		cmd.Dir = project.RootPath
-		cmd.Env = m.isolatedExtensionEnv("ryugi", bundleDir, node, sessionID, project.RootPath, "timeline_card_only")
+		cmd.Dir = projectRoot
+		cmd.Env = m.isolatedExtensionEnv("ryugi", bundleDir, node, session.ID, projectRoot, "timeline_card_only")
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("restore Ryugi preview: %w", err)
 		}
-		if !m.ryugiPreviewRunning(ctx, project.RootPath) {
+		if !m.ryugiPreviewRunning(ctx, projectRoot) {
 			return errors.New("the Ryugi preview did not become available")
 		}
 	}
 	if session.ArchivedAt == nil && session.Status != "archived" {
-		m.EnsureSessionMonitors(sessionID, project.ID, project.RootPath)
+		if slices.Contains(rec.GrantedPermissions, ExtPermSessionReviewWake) {
+			if artifact := agentsvc.ResolveRyugiReviewRef(projectRoot, subpath); artifact != "" {
+				if err := m.subscribeRyugiReview(ctx, session.ID, projectRoot, artifact); err != nil {
+					return err
+				}
+			}
+			m.EnsureSessionMonitors(session.ID, project.ID, projectRoot)
+		}
 	}
 	return nil
 }
@@ -639,6 +687,41 @@ func (m *ExtensionManager) ryugiPreviewRunning(ctx context.Context, projectRoot 
 		PID int `json:"pid"`
 	}
 	return res.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&status) == nil && status.PID > 0
+}
+
+func (m *ExtensionManager) subscribeRyugiReview(ctx context.Context, sid, projectRoot, artifact string) error {
+	hub, _, key, err := readRyugiServerInfoVerified(projectRoot)
+	if err != nil {
+		return err
+	}
+	target := url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", hub.Port()), Path: "/api/agent/subscribe"}
+	target.RawQuery = url.Values{"key": {key}}.Encode()
+	body, _ := json.Marshal(map[string]string{
+		"host": "kong", "session": sid, "project": projectRoot, "artifact": artifact,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Ryugi-Project", url.QueryEscape(projectRoot))
+	client := *m.httpObserveCl
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("subscribe to Ryugi review: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("subscribe to Ryugi review: HTTP %d", res.StatusCode)
+	}
+	var receipt struct {
+		Subscribed bool `json:"subscribed"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&receipt); err != nil || !receipt.Subscribed {
+		return errors.New("Ryugi did not confirm the review subscription")
+	}
+	return nil
 }
 
 func (m *ExtensionManager) postRyugiAgentEvent(projectRoot string, payload map[string]any) {
@@ -690,9 +773,13 @@ func (m *ExtensionManager) DeliverEvent(
 	if !slices.Contains(rec.GrantedPermissions, ExtPermSessionReviewWake) {
 		return agentsvc.DeliverExtensionEventOutput{}, fmt.Errorf("extension %q lacks %s permission", pid, ExtPermSessionReviewWake)
 	}
+	_, project, found := agentSvc.FindSessionAny(in.NormalizedSessionID())
+	if found && !rec.EffectiveEnabledForProject(project.ID) {
+		return agentsvc.DeliverExtensionEventOutput{SessionClosed: true, Unsubscribe: true}, nil
+	}
 	in.PluginID = pid
 	if strings.TrimSpace(in.DeliveryMode) == "" {
-		in.DeliveryMode = rec.EffectiveSetting("", "delivery_mode_when_busy", "queue")
+		in.DeliveryMode = rec.EffectiveSetting(project.ID, "delivery_mode_when_busy", "queue")
 	}
 	return agentSvc.DeliverExtensionEvent(ctx, rec.Name, in)
 }
@@ -746,6 +833,10 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	pluginID := parts[0]
 	routeKind := parts[1] // "hub" or "board"
+	if routeKind != "hub" && routeKind != "board" {
+		http.NotFound(w, r)
+		return
+	}
 	restPath := "/"
 	if len(parts) == 3 {
 		restPath = "/" + parts[2]
@@ -817,6 +908,11 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 	prepareHeaders := func(req *http.Request) {
 		req.Header.Del("Cookie")
 		req.Header.Del("Authorization")
+		req.Header.Del("X-Kong-Device-Cert")
+		req.Header.Del(HeaderLoginUser)
+		req.Header.Del(HeaderLoginDisplay)
+		req.Header.Del(HeaderLoginTimestamp)
+		req.Header.Del(HeaderLoginSignature)
 		req.Header.Del("X-Kong-Ext-Ticket")
 		req.Header.Del("X-Kong-Ext-Hub-Origin")
 		req.Header.Del("X-Kong-Ext-Board-Origin")

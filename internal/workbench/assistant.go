@@ -12,6 +12,7 @@ var defaultMarkdownOptions = markdown.Options{
 
 // RenderMarkdown renders Markdown with the streaming parser when streaming is true.
 func RenderMarkdown(c *ui.Context, text string, opts *markdown.Options, streaming bool) ui.Element {
+	text = NormalizeMarkdownEscapedCodeSpans(text)
 	text = NormalizeMarkdownFileDestinations(text)
 	if opts == nil {
 		opts = &defaultMarkdownOptions

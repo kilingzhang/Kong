@@ -62,8 +62,9 @@ var (
 	agyAutoResumeBackoff                   = 1 * time.Second
 	inspectAntigravityTurnOutcomeFn        = usagesvc.InspectAntigravityTurnOutcome
 	inspectAntigravityConversationBusyFn   = usagesvc.InspectAntigravityConversationBusy
-	inspectAntigravityConversationStateFn  = usagesvc.InspectAntigravityConversationState
-	inspectAntigravityBackgroundTaskLogsFn = usagesvc.InspectAntigravityBackgroundTaskLogs
+	inspectAntigravityConversationStateFn      = usagesvc.InspectAntigravityConversationState
+	inspectAntigravityBackgroundTaskLogsFn     = usagesvc.InspectAntigravityBackgroundTaskLogs
+	inspectAntigravityRunningBackgroundToolsFn = usagesvc.InspectAntigravityRunningBackgroundTools
 	inspectAntigravitySubagentRecordsFn    = usagesvc.InspectAntigravitySubagentRecords
 )
 
@@ -4116,7 +4117,11 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		}
 	}
 
-	preserveBackground := turnStatus == "completed"
+	// Background commands and async subagents already spawned in Antigravity keep running
+	// even if a subsequent model/API step fails (e.g. malformed function call or transient
+	// upstream error), unless the turn was cancelled, timed out, disconnected, or reset.
+	preserveBackground := turnStatus == "completed" ||
+		(turnStatus == "failed" && promptErr == nil && !inactivityTimedOut && (inspectedOutcome == nil || !inspectedOutcome.ThreadBroken))
 	detachedRefs, settledToolIDs, convBusy := s.finalizeAntigravityTurnItems(ts, promptRes, promptErr, preserveBackground)
 
 	latestStepIdx := int64(-1)
@@ -4331,7 +4336,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 
 	holdRunning := false
 	if foundSess && !superseded {
-		if !(hasBgWork && turnStatus == "completed") && !schedHandlesPostTurn {
+		if !(hasBgWork && preserveBackground) && !schedHandlesPostTurn {
 			s.clearTurnCycleStartedAt(ts.sessionID)
 		}
 		holdRunning = s.beginPostTurnSettlement(turnCompletionState{
@@ -4354,7 +4359,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	}
 
 	bgState := s.backgroundTaskStateForSession(ts.sessionID)
-	willContinue := holdRunning || (turnStatus == "completed" && (bgState.count > 0 || bgState.wakeupPending))
+	willContinue := holdRunning || (preserveBackground && (bgState.count > 0 || bgState.wakeupPending))
 	s.emitResourceSessionEvent(EngineAntigravity, SessionEvent{
 		Type:                    "turn_completed",
 		SessionID:               ts.sessionID,
@@ -6232,11 +6237,13 @@ func (s *Service) enrichAntigravitySubagentItem(
 func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error, preserveBackground bool) ([]*agyDetachedToolRef, []string, bool) {
 	// Enrich any invoke_subagent items from the trajectory DB before closing items.
 	var subagentLaunches []usagesvc.AntigravitySubagentLaunch
+	var runningBgTools map[string]bool
 	convBusy, convBusyKnown := false, false
 	if ts.dbPath != "" {
 		subagentLaunches, _ = inspectAntigravitySubagentRecordsFn(ts.dbPath, ts.preStepIdx)
 		if preserveBackground {
 			convBusy, convBusyKnown = inspectAntigravityConversationBusyFn(ts.dbPath, ts.preStepIdx)
+			runningBgTools = inspectAntigravityRunningBackgroundToolsFn(ts.dbPath, ts.preStepIdx)
 		}
 	}
 
@@ -6487,7 +6494,7 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 			continue
 		}
 
-		canDetach := preserveBackground && hasLaterModelStep[i] && isAntigravityDetachableBackgroundItem(*it)
+		canDetach := preserveBackground && (hasLaterModelStep[i] || runningBgTools[it.ID]) && isAntigravityDetachableBackgroundItem(*it)
 		// Match T3 Code subagentsIdleOnTurnCompletion: if DB already confirms the conversation is
 		// no longer busy and there are no async child conversations, settle legacy subagent batches at turn end.
 		if canDetach && it.Kind == "subagent" && convBusyKnown && !convBusy {

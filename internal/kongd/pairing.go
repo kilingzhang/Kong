@@ -1182,6 +1182,10 @@ func (s *Server) remoteServeHandler(authFn func(r *http.Request) (Principal, err
 		case "/api/fs/image":
 			s.handleFSImagePreview(w, r)
 		default:
+			if strings.HasPrefix(r.URL.Path, "/ext/") {
+				s.handleExtHTTP(w, r)
+				return
+			}
 			http.NotFound(w, r)
 		}
 	})

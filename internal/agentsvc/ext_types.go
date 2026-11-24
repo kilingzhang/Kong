@@ -23,50 +23,76 @@ const (
 // By default (open_mode = "timeline_card_only"), creating or updating an artifact appends or updates
 // this card without stealing focus or launching an external browser; clicking opens the WebView preview.
 type ArtifactCardMeta struct {
-	ID           string `json:"id"`
-	PluginID     string `json:"plugin_id"`
-	PluginName   string `json:"plugin_name,omitempty"`
-	Kind         string `json:"kind"` // "artboard" | "document" | "whiteboard" | "html" | "slides" | "verify" | "storyboard" | "preview" | "library"
-	Slug         string `json:"slug"`
-	Title        string `json:"title,omitempty"`
-	Summary      string `json:"summary,omitempty"`
-	Status       string `json:"status,omitempty"` // "ready" | "review_requested" | "commented" | "approved" | "rejected"
-	ProjectID    string `json:"project_id,omitempty"`
-	SessionID    string `json:"session_id,omitempty"`
-	ProjectRoot  string `json:"project_root,omitempty"`
-	ArtifactPath string `json:"artifact_path,omitempty"`
-	PreviewRoute string `json:"preview_route,omitempty"` // e.g. "/ext/ryugi/hub/..."
-	BoardRoute   string `json:"board_route,omitempty"`   // e.g. "/ext/ryugi/board/..."
-	UnreadCount  int    `json:"unread_count,omitempty"`
-	Round        int    `json:"round,omitempty"`
-	Verdict      string `json:"verdict,omitempty"`
-	CreatedAtMs  int64  `json:"created_at_ms,omitempty"`
-	UpdatedAtMs  int64  `json:"updated_at_ms,omitempty"`
+	ID           string                   `json:"id"`
+	PluginID     string                   `json:"plugin_id"`
+	PluginName   string                   `json:"plugin_name,omitempty"`
+	Kind         string                   `json:"kind"` // "artboard" | "document" | "whiteboard" | "html" | "slides" | "verify" | "storyboard" | "preview" | "library"
+	Slug         string                   `json:"slug"`
+	Title        string                   `json:"title,omitempty"`
+	Summary      string                   `json:"summary,omitempty"`
+	Status       string                   `json:"status,omitempty"` // "ready" | "review_requested" | "commented" | "submitted" | "approved" | "rejected"
+	ProjectID    string                   `json:"project_id,omitempty"`
+	SessionID    string                   `json:"session_id,omitempty"`
+	ProjectRoot  string                   `json:"project_root,omitempty"`
+	ArtifactPath string                   `json:"artifact_path,omitempty"`
+	PreviewRoute string                   `json:"preview_route,omitempty"` // e.g. "/ext/ryugi/hub/..."
+	BoardRoute   string                   `json:"board_route,omitempty"`   // e.g. "/ext/ryugi/board/..."
+	UnreadCount  int                      `json:"unread_count,omitempty"`
+	Round        int                      `json:"round,omitempty"`
+	Verdict      string                   `json:"verdict,omitempty"`
+	CreatedAtMs  int64                    `json:"created_at_ms,omitempty"`
+	UpdatedAtMs  int64                    `json:"updated_at_ms,omitempty"`
+	OpaqueID     string                   `json:"opaque_id,omitempty"` // Ryugi's alternate artifact URL identifier.
+	Feedback     *ArtifactFeedbackReceipt `json:"feedback,omitempty"`
 }
 
-// Clone returns a value copy of ArtifactCardMeta.
+// ArtifactFeedbackReceipt describes an explicit Ryugi review submission.
+type ArtifactFeedbackReceipt struct {
+	EventID       string `json:"event_id"`
+	EventType     string `json:"event_type"`
+	SubmissionID  string `json:"submission_id,omitempty"`
+	RoundID       string `json:"round_id,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+	Count         int    `json:"count,omitempty"`
+	SubmittedAtMs int64  `json:"submitted_at_ms"`
+}
+
+// MatchesWithdrawal reports whether the watcher has withdrawn this review.
+func (r *ArtifactFeedbackReceipt) MatchesWithdrawal(withdrawal *ArtifactFeedbackReceipt) bool {
+	if r == nil || withdrawal == nil || r.EventType != withdrawal.EventType || r.RoundID != withdrawal.RoundID {
+		return false
+	}
+	return withdrawal.SubmissionID == "" || r.SubmissionID == withdrawal.SubmissionID
+}
+
+// Clone returns a deep copy of ArtifactCardMeta.
 func (a *ArtifactCardMeta) Clone() *ArtifactCardMeta {
 	if a == nil {
 		return nil
 	}
 	cp := *a
+	if a.Feedback != nil {
+		feedback := *a.Feedback
+		cp.Feedback = &feedback
+	}
 	return &cp
 }
 
 // ExtensionEventMeta describes a structured automated trigger notice card delivered by an extension
 // (such as Ryugi comment/choice/answer submissions), rendered in chronological timeline order.
 type ExtensionEventMeta struct {
-	EventID            string            `json:"event_id"`
-	PluginID           string            `json:"plugin_id"`
-	PluginName         string            `json:"plugin_name,omitempty"`
-	EventType          string            `json:"event_type"` // e.g. "ryugi-comments" | "ryugi-choices" | "ryugi-answers"
-	Title              string            `json:"title"`
-	Body               string            `json:"body,omitempty"`
-	SessionID          string            `json:"session_id,omitempty"`
-	Artifact           *ArtifactCardMeta `json:"artifact,omitempty"`
-	ReceiptToken       string            `json:"receipt_token,omitempty"`
-	HandlerAttribution string            `json:"handler_attribution,omitempty"`
-	CreatedAtMs        int64             `json:"created_at_ms,omitempty"`
+	EventID            string                   `json:"event_id"`
+	PluginID           string                   `json:"plugin_id"`
+	PluginName         string                   `json:"plugin_name,omitempty"`
+	EventType          string                   `json:"event_type"` // e.g. "ryugi-comments" | "ryugi-choices" | "ryugi-answers"
+	Title              string                   `json:"title"`
+	Body               string                   `json:"body,omitempty"`
+	SessionID          string                   `json:"session_id,omitempty"`
+	Artifact           *ArtifactCardMeta        `json:"artifact,omitempty"`
+	Withdrawal         *ArtifactFeedbackReceipt `json:"withdrawal,omitempty"`
+	ReceiptToken       string                   `json:"receipt_token,omitempty"`
+	HandlerAttribution string                   `json:"handler_attribution,omitempty"`
+	CreatedAtMs        int64                    `json:"created_at_ms,omitempty"`
 }
 
 // Clone returns a deep copy of ExtensionEventMeta.
@@ -76,6 +102,10 @@ func (e *ExtensionEventMeta) Clone() *ExtensionEventMeta {
 	}
 	cp := *e
 	cp.Artifact = e.Artifact.Clone()
+	if e.Withdrawal != nil {
+		withdrawal := *e.Withdrawal
+		cp.Withdrawal = &withdrawal
+	}
 	return &cp
 }
 

@@ -475,3 +475,337 @@ func findClosingBacktickRun(s string, start, run int) int {
 	}
 	return -1
 }
+
+// NormalizeMarkdownEscapedCodeSpans upgrades malformed single-backtick inline
+// code spans containing backslash-escaped backticks (such as `... \`cmd\` ...`)
+// into valid multi-backtick CommonMark code spans when doing so repairs an
+// unclosed or parity-inverted paragraph. Valid CommonMark code spans ending in
+// backslashes (such as `\` or `C:\`) are left untouched.
+func NormalizeMarkdownEscapedCodeSpans(src string) string {
+	if !strings.Contains(src, "\\`") {
+		return src
+	}
+
+	var b strings.Builder
+	changed := false
+
+	var fenceChar byte
+	fenceLen := 0
+	paraStart := -1
+	paraEnd := 0
+	paraQuotePrefix := ""
+
+	flushPara := func() {
+		if paraStart < 0 {
+			return
+		}
+		para := src[paraStart:paraEnd]
+		rewritten := normalizeParagraphEscapedCodeSpans(para)
+		if rewritten != para {
+			if !changed {
+				b.Grow(len(src) + 16)
+				b.WriteString(src[:paraStart])
+				changed = true
+			}
+			b.WriteString(rewritten)
+		} else if changed {
+			b.WriteString(para)
+		}
+		paraStart = -1
+		paraEnd = 0
+		paraQuotePrefix = ""
+	}
+
+	i := 0
+	for i < len(src) {
+		lineStart := i
+		nlIdx := strings.IndexByte(src[i:], '\n')
+		var lineEnd, nextStart int
+		if nlIdx >= 0 {
+			lineEnd = i + nlIdx
+			if lineEnd > lineStart && src[lineEnd-1] == '\r' {
+				lineEnd--
+			}
+			nextStart = i + nlIdx + 1
+		} else {
+			lineEnd = len(src)
+			nextStart = len(src)
+		}
+		line := src[lineStart:lineEnd]
+
+		if fenceLen > 0 {
+			if changed {
+				b.WriteString(src[lineStart:nextStart])
+			}
+			if isClosingMarkdownFence(line, fenceChar, fenceLen) {
+				fenceLen = 0
+				fenceChar = 0
+			}
+			i = nextStart
+			continue
+		}
+
+		if fc, fl := parseOpeningMarkdownFence(line); fl > 0 {
+			flushPara()
+			fenceChar, fenceLen = fc, fl
+			if changed {
+				b.WriteString(src[lineStart:nextStart])
+			}
+			i = nextStart
+			continue
+		}
+
+		if strings.TrimSpace(line) == "" {
+			flushPara()
+			if changed {
+				b.WriteString(src[lineStart:nextStart])
+			}
+			i = nextStart
+			continue
+		}
+
+		quotePrefix, body := splitMarkdownQuotePrefix(line)
+		if paraStart >= 0 && (quotePrefix != paraQuotePrefix || startsMarkdownBlockBody(body)) {
+			flushPara()
+		}
+		if paraStart < 0 {
+			paraStart = lineStart
+			paraQuotePrefix = quotePrefix
+		}
+		paraEnd = nextStart
+		i = nextStart
+	}
+	flushPara()
+
+	if !changed {
+		return src
+	}
+	return b.String()
+}
+
+func startsMarkdownBlockBody(body string) bool {
+	i := 0
+	for i < len(body) && i < 3 && body[i] == ' ' {
+		i++
+	}
+	if i >= len(body) {
+		return false
+	}
+	rest := body[i:]
+	// ATX heading: 1..6 '#' followed by space/tab/end.
+	if rest[0] == '#' {
+		h := 0
+		for h < len(rest) && h < 7 && rest[h] == '#' {
+			h++
+		}
+		if h >= 1 && h <= 6 && (h == len(rest) || rest[h] == ' ' || rest[h] == '\t') {
+			return true
+		}
+	}
+	// Bullet list item: '-', '*', '+' followed by space/tab/end.
+	if (rest[0] == '-' || rest[0] == '*' || rest[0] == '+') && (len(rest) == 1 || rest[1] == ' ' || rest[1] == '\t') {
+		return true
+	}
+	// Ordered list item: 1..9 digits followed by '.' or ')' and space/tab/end.
+	d := 0
+	for d < len(rest) && d < 9 && rest[d] >= '0' && rest[d] <= '9' {
+		d++
+	}
+	if d > 0 && d < len(rest) && (rest[d] == '.' || rest[d] == ')') && (d+1 == len(rest) || rest[d+1] == ' ' || rest[d+1] == '\t') {
+		return true
+	}
+	return false
+}
+
+type escapedSpanRewrite struct {
+	start, end         int
+	escapedBackslashAt []int
+}
+
+func normalizeParagraphEscapedCodeSpans(para string) string {
+	if !strings.Contains(para, "\\`") {
+		return para
+	}
+	stdUnclosedSingle, stdEscapedTicks, stdSwallowedMarkup := scanStandardSingleCodeTicks(para)
+	if !stdUnclosedSingle && !(stdEscapedTicks > 0 && stdSwallowedMarkup) {
+		return para
+	}
+
+	var rewrites []escapedSpanRewrite
+	for i := 0; i < len(para); {
+		if para[i] == '\\' && i+1 < len(para) && isCommonMarkEscapable(para[i+1]) {
+			i += 2
+			continue
+		}
+		if para[i] != '`' {
+			i++
+			continue
+		}
+		run := countRun(para, i, '`')
+		if run > 1 {
+			if closeIdx := findClosingBacktickRun(para, i+run, run); closeIdx >= 0 {
+				i = closeIdx + run
+			} else {
+				i += run
+			}
+			continue
+		}
+
+		closePos := -1
+		var escapedAt []int
+		for j := i + 1; j < len(para); {
+			if para[j] == '\\' {
+				bs := countRun(para, j, '\\')
+				if j+bs < len(para) && para[j+bs] == '`' {
+					ticks := countRun(para, j+bs, '`')
+					if bs%2 == 0 {
+						if ticks == 1 {
+							closePos = j + bs
+							break
+						}
+						j += bs + ticks
+						continue
+					}
+					escapedAt = append(escapedAt, j+bs-1)
+					if ticks == 2 {
+						closePos = j + bs + 1
+						break
+					}
+					j += bs + ticks
+					continue
+				}
+				j += bs
+				continue
+			}
+			if para[j] == '`' {
+				ticks := countRun(para, j, '`')
+				if ticks == 1 {
+					closePos = j
+					break
+				}
+				j += ticks
+				continue
+			}
+			j++
+		}
+		if closePos < 0 {
+			return para
+		}
+		if len(escapedAt) > 0 {
+			if !hasNonSpaceAfterEscapedTick(para, closePos, escapedAt) {
+				return para
+			}
+			rewrites = append(rewrites, escapedSpanRewrite{
+				start:              i,
+				end:                closePos + 1,
+				escapedBackslashAt: escapedAt,
+			})
+		}
+		i = closePos + 1
+	}
+
+	if len(rewrites) == 0 {
+		return para
+	}
+
+	var b strings.Builder
+	b.Grow(len(para) + len(rewrites)*4)
+	last := 0
+	for _, rw := range rewrites {
+		b.WriteString(para[last:rw.start])
+		inner := stripOffsets(para[rw.start+1:rw.end-1], rw.start+1, rw.escapedBackslashAt)
+		fence := strings.Repeat("`", maxBacktickRun(inner)+1)
+		pad := strings.HasPrefix(inner, "`") || strings.HasSuffix(inner, "`")
+		b.WriteString(fence)
+		if pad {
+			b.WriteByte(' ')
+		}
+		b.WriteString(inner)
+		if pad {
+			b.WriteByte(' ')
+		}
+		b.WriteString(fence)
+		last = rw.end
+	}
+	b.WriteString(para[last:])
+	return b.String()
+}
+
+func scanStandardSingleCodeTicks(para string) (unclosedSingle bool, escapedTicks int, swallowedMarkup bool) {
+	for i := 0; i < len(para); {
+		if para[i] == '\\' && i+1 < len(para) && isCommonMarkEscapable(para[i+1]) {
+			if para[i+1] == '`' {
+				escapedTicks++
+			}
+			i += 2
+			continue
+		}
+		if para[i] != '`' {
+			i++
+			continue
+		}
+		run := countRun(para, i, '`')
+		closeIdx := findClosingBacktickRun(para, i+run, run)
+		if closeIdx < 0 {
+			if run == 1 {
+				unclosedSingle = true
+			}
+			i += run
+			continue
+		}
+		if run == 1 {
+			inner := para[i+1 : closeIdx]
+			if strings.Contains(inner, "**") || strings.Contains(inner, "](") {
+				swallowedMarkup = true
+			}
+		}
+		i = closeIdx + run
+	}
+	return unclosedSingle, escapedTicks, swallowedMarkup
+}
+
+func hasNonSpaceAfterEscapedTick(para string, closePos int, escapedBackslashAt []int) bool {
+	for _, bsPos := range escapedBackslashAt {
+		after := bsPos + 2
+		if after < closePos {
+			ch := para[after]
+			if ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func stripOffsets(s string, base int, absOffsets []int) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, abs := range absOffsets {
+		rel := abs - base
+		b.WriteString(s[last:rel])
+		last = rel + 1
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+func maxBacktickRun(s string) int {
+	best := 0
+	for i := 0; i < len(s); {
+		if s[i] == '`' {
+			r := countRun(s, i, '`')
+			if r > best {
+				best = r
+			}
+			i += r
+			continue
+		}
+		i++
+	}
+	return best
+}
+
+func isCommonMarkEscapable(c byte) bool {
+	return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~')
+}

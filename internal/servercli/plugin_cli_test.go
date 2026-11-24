@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -207,6 +208,46 @@ func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
 	rcUnsub, _, _ := runServerCLIWithIO(t, protoV1, "plugin", "deliver-event", "--state-dir", stateDir, "--plugin", "ryugi")
 	if rcUnsub != agentsvc.ExitCodeExtensionUnsubscribe {
 		t.Fatalf("expected exit code %d (Unsubscribe) for closed session, got %d", agentsvc.ExitCodeExtensionUnsubscribe, rcUnsub)
+	}
+
+	// Use the managed monitor's command and pin delivery to its owning daemon.
+	hosts, err := os.ReadFile(filepath.Join(stateDir, "extensions-data", "ryugi", "hosts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generated struct {
+		Hosts map[string]struct{ Command []string } `json:"hosts"`
+	}
+	if err := json.Unmarshal(hosts, &generated); err != nil {
+		t.Fatal(err)
+	}
+	command := generated.Hosts["kong"].Command
+	if len(command) < 2 {
+		t.Fatalf("missing delivery command in %s", hosts)
+	}
+	root := t.TempDir()
+	project, _, err := srv.AgentService().AddProject("Ryugi CLI", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := srv.AgentService().CreateSession(project.ID, "Ryugi CLI", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KONG_SERVER", "tcp://127.0.0.1:1")
+	t.Setenv("KONG_SERVER_SOCK", filepath.Join(t.TempDir(), "wrong.sock"))
+	submitted := fmt.Sprintf(`{"protocol":1,"host":"kong","session":%q,"project":%q,"artifact":"document/review","type":"ryugi-answers","delivery_mode":"notify_only","wakeMessage":"Ryugi answers submitted.\nTheme → Dark","event":{"type":"ryugi-answers","project":%q,"artifact":"document/review","submit":"answers-1","questions":1}}`, session.ID, root, root)
+	rc, receipt, detail := runServerCLIWithIO(t, submitted, command[1:]...)
+	if rc != 0 || !strings.Contains(receipt, `"delivered":true`) {
+		t.Fatalf("managed watcher delivery failed (rc=%d): %s %s", rc, receipt, detail)
+	}
+	var response agentsvc.DeliverExtensionEventOutput
+	if err := json.Unmarshal([]byte(receipt), &response); err != nil || response.SessionID != session.ID {
+		t.Fatalf("watcher used wrong session: %s (%v)", receipt, err)
+	}
+	rc, receipt, detail = runServerCLIWithIO(t, submitted, command[1:]...)
+	if rc != 0 || !strings.Contains(receipt, `"deduplicated":true`) {
+		t.Fatalf("managed watcher duplicate failed (rc=%d): %s %s", rc, receipt, detail)
 	}
 
 	// 8. Full zero-residue uninstall

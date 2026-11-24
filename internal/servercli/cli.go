@@ -19,6 +19,7 @@ import (
 
 	"kong/internal/agentinspect"
 	"kong/internal/creation"
+	"kong/internal/remotehost"
 	"kong/internal/remotehostsvc"
 	"kong/internal/kongd"
 	"kong/internal/kongd/sshaskpass"
@@ -444,28 +445,38 @@ func runServerCommand(args []string) int {
 	return 0
 }
 
-func startServerCommand(args []string) int {
+func parseStartServerArgs(args []string) (kongd.Config, bool, int) {
 	fs := flag.NewFlagSet("server start", flag.ContinueOnError)
 	stateDir := fs.String("state-dir", "", "persistent state directory")
+	exitEmpty := fs.Bool("exit-empty", false, "exit when all clients disconnect")
 	jsonOut := fs.Bool("json", false, "output JSON")
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return kongd.Config{}, false, 2
+	}
+	return kongd.Config{
+		StateDir:  *stateDir,
+		StageBin:  true,
+		ExitEmpty: *exitEmpty,
+		// The user's own daemon self-heals after crashes; isolated
+		// state dirs (tests, experiments) stay plain processes.
+		KeepAlive: !kongd.IsIsolatedStateDir(*stateDir),
+	}, *jsonOut, 0
+}
+
+func startServerCommand(args []string) int {
+	cfg, jsonOut, code := parseStartServerArgs(args)
+	if code != 0 {
+		return code
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	res, err := kongd.Start(ctx, kongd.Config{
-		StateDir: *stateDir,
-		StageBin: true,
-		// The user's own daemon self-heals after crashes; isolated
-		// state dirs (tests, experiments) stay plain processes.
-		KeepAlive: strings.TrimSpace(*stateDir) == "",
-	})
+	res, err := kongd.Start(ctx, cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "start failed: %v\n", err)
 		return 1
 	}
-	if *jsonOut {
+	if jsonOut {
 		_ = json.NewEncoder(os.Stdout).Encode(res)
 		return 0
 	}
@@ -1390,6 +1401,31 @@ func dispatchInternalGroup(args []string) int {
 		return sshaskpass.RunHelperClient(args[1:], os.Stdout, os.Stderr)
 	case "mcp-bridge":
 		return runMCPBridgeCommand(args[1:])
+	case "display-set-mode":
+		// Short-lived helper subprocess for Snug VirtualDisplayService.runHelper:
+		// applies CGDisplaySetDisplayMode outside the process owning CGVirtualDisplay.
+		fs := flag.NewFlagSet("display-set-mode", flag.ContinueOnError)
+		dispID := fs.Uint("display", 0, "target CGDirectDisplayID")
+		width := fs.Int("width", 0, "logical width in points")
+		height := fs.Int("height", 0, "logical height in points")
+		hidpi := fs.Bool("hidpi", true, "enable 2x HiDPI mode")
+		if err := fs.Parse(args[1:]); err != nil || *dispID == 0 || *width <= 0 || *height <= 0 {
+			fmt.Fprintln(os.Stderr, "Usage: Kong __internal display-set-mode --display <id> --width <w> --height <h> [--hidpi=true]")
+			return 2
+		}
+		svc, err := remotehost.New()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "display-set-mode: %v\n", err)
+			return 1
+		}
+		defer func() { _ = svc.Close() }()
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if err := svc.SetDisplayMode(ctx, uint32(*dispID), *width, *height, *hidpi); err != nil {
+			fmt.Fprintf(os.Stderr, "display-set-mode: %v\n", err)
+			return 1
+		}
+		return 0
 	case "dial-stdio":
 		fs := flag.NewFlagSet("dial-stdio", flag.ContinueOnError)
 		sock := fs.String("socket", "", "remote kongd unix socket path")

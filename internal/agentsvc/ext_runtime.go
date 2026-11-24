@@ -20,6 +20,8 @@ import (
 const (
 	maxExtensionDeliveriesPerMinute = 6
 	maxExtensionDedupEntries        = 256
+	extensionWakeRetry              = "retry"
+	extensionWakeDeferred           = "deferred"
 )
 
 // ExtensionSkillDirSpec describes an enabled extension's skill root directory for a project.
@@ -103,17 +105,19 @@ type extDeliveryRateState struct {
 }
 
 type extensionSessionInbox struct {
-	mu     sync.Mutex
-	bySess map[string][]ExtensionInboxItem
-	rates  map[string]*extDeliveryRateState // key: pluginID + "\x00" + sessionID
-	extMu  sync.RWMutex
-	bridge ExtensionRuntimeBridge
+	mu           sync.Mutex
+	bySess       map[string][]ExtensionInboxItem
+	rates        map[string]*extDeliveryRateState // key: pluginID + "\x00" + sessionID
+	extMu        sync.RWMutex
+	bridge       ExtensionRuntimeBridge
+	receiptWakes map[string]map[string]bool // event item ID -> wake accepted, or false while in flight
 }
 
 func newExtensionSessionInbox() *extensionSessionInbox {
 	return &extensionSessionInbox{
-		bySess: make(map[string][]ExtensionInboxItem),
-		rates:  make(map[string]*extDeliveryRateState),
+		bySess:       make(map[string][]ExtensionInboxItem),
+		rates:        make(map[string]*extDeliveryRateState),
+		receiptWakes: make(map[string]map[string]bool),
 	}
 }
 
@@ -350,59 +354,41 @@ func (s *Service) DeliverExtensionEvent(
 		pluginName = pluginID
 	}
 
+	if strings.EqualFold(pluginID, "ryugi") && in.Protocol != 0 && in.Protocol != 1 {
+		return DeliverExtensionEventOutput{}, fmt.Errorf("unsupported Ryugi watcher protocol %d", in.Protocol)
+	}
+	workspace := extensionWorkspace(sess, proj, in.Project)
+	if in.Protocol == 1 && pluginID == "ryugi" && workspace == "" {
+		return DeliverExtensionEventOutput{}, errors.New("Ryugi watcher workspace does not belong to the target session")
+	}
+	in.PluginID = pluginID
+	now := time.Now()
+	feedback, withdrawn, err := ryugiFeedback(in, sid, workspace, now.UnixMilli())
+	if err != nil {
+		return DeliverExtensionEventOutput{}, err
+	}
+
+	var withdrawal *ArtifactFeedbackReceipt
+	if withdrawn {
+		withdrawal, feedback = feedback, nil
+	}
+
 	body := in.NormalizedBody()
 	evType := in.NormalizedEventType()
 	evID := strings.TrimSpace(in.EventID)
-	if evID == "" {
+	switch {
+	case feedback != nil:
+		evID = feedback.EventID
+	case withdrawal != nil:
+		evID = withdrawal.EventID + "-withdrawn"
+		withdrawal.EventID = evID
+	case evID == "":
 		sum := sha256.Sum256([]byte(pluginID + "\x00" + sid + "\x00" + evType + "\x00" + in.Artifact + "\x00" + body + "\x00" + string(in.Event)))
 		evID = "extevt-" + hex.EncodeToString(sum[:8])
 	}
 
-	now := time.Now()
-	rateKey := pluginID + "\x00" + sid
-	s.extInbox.mu.Lock()
-	rs := s.extInbox.rates[rateKey]
-	if rs == nil {
-		rs = &extDeliveryRateState{
-			windowStart: now,
-			dedup:       make(map[string]time.Time),
-		}
-		s.extInbox.rates[rateKey] = rs
-	}
-	for k, exp := range rs.dedup {
-		if now.After(exp) {
-			delete(rs.dedup, k)
-		}
-	}
-	if _, dup := rs.dedup[evID]; dup {
-		s.extInbox.mu.Unlock()
-		return DeliverExtensionEventOutput{
-			Delivered:    true,
-			Deduplicated: true,
-			Receipt:      evID,
-			SessionID:    sid,
-		}, nil
-	}
-	if len(rs.dedup) >= maxExtensionDedupEntries {
-		clear(rs.dedup)
-	}
-	rs.dedup[evID] = now.Add(5 * time.Minute)
-
-	if now.Sub(rs.windowStart) > time.Minute {
-		rs.windowStart = now
-		rs.countInWindow = 0
-	}
-	rs.countInWindow++
-	if !rs.lastAutoWakeAt.IsZero() && now.Sub(rs.lastAutoWakeAt) < 10*time.Second {
-		rs.rapidConsecutive++
-	} else {
-		rs.rapidConsecutive = 0
-	}
-	rs.lastAutoWakeAt = now
-	rateLimited := rs.countInWindow > maxExtensionDeliveriesPerMinute || rs.rapidConsecutive >= 3
-
 	artMeta := in.ArtifactRef.Clone()
-	if artMeta == nil && strings.TrimSpace(in.Artifact) != "" {
+	if (artMeta == nil || feedback != nil || withdrawal != nil) && strings.TrimSpace(in.Artifact) != "" {
 		kind, slug := splitArtifactRef(in.Artifact)
 		artMeta = &ArtifactCardMeta{
 			ID:           fmt.Sprintf("art-%s-%s", kind, slug),
@@ -414,10 +400,20 @@ func (s *Service) DeliverExtensionEvent(
 			Status:       "commented",
 			ProjectID:    proj.ID,
 			SessionID:    sid,
-			ProjectRoot:  proj.RootPath,
+			ProjectRoot:  firstNonEmptyString(workspace, proj.RootPath),
 			PreviewRoute: fmt.Sprintf("/ext/%s/hub/%s/%s", pluginID, kind, slug),
 			BoardRoute:   fmt.Sprintf("/ext/%s/board/%s", pluginID, slug),
 			UpdatedAtMs:  now.UnixMilli(),
+		}
+	}
+
+	if feedback != nil || withdrawal != nil {
+		artMeta.OpaqueID = readRyugiArtifactOpaqueID(workspace, in.Artifact)
+		if withdrawal != nil {
+			artMeta.Status = "review_requested"
+		} else {
+			artMeta.Status = "submitted"
+			artMeta.Feedback = feedback
 		}
 	}
 
@@ -430,12 +426,110 @@ func (s *Service) DeliverExtensionEvent(
 		}
 	}
 
+	evMeta := &ExtensionEventMeta{
+		EventID:      evID,
+		PluginID:     pluginID,
+		PluginName:   pluginName,
+		EventType:    evType,
+		Title:        title,
+		Body:         body,
+		SessionID:    sid,
+		Artifact:     artMeta,
+		Withdrawal:   withdrawal,
+		ReceiptToken: evID,
+		CreatedAtMs:  now.UnixMilli(),
+	}
+	turnID := s.activeTurn(sid)
+	notice := TurnItem{
+		ID:             "item-" + evID,
+		Kind:           TurnItemKindExtensionEvent,
+		Source:         "extension:" + pluginID,
+		Text:           body,
+		Status:         "completed",
+		StartedAtMs:    now.UnixMilli(),
+		CompletedAtMs:  now.UnixMilli(),
+		ExtensionEvent: evMeta,
+	}
+	rateKey := pluginID + "\x00" + sid
+	s.extInbox.mu.Lock()
+	rs := s.extInbox.rates[rateKey]
+	if rs == nil {
+		rs = &extDeliveryRateState{windowStart: now, dedup: make(map[string]time.Time)}
+		s.extInbox.rates[rateKey] = rs
+	}
+	for key, expiry := range rs.dedup {
+		if now.After(expiry) {
+			delete(rs.dedup, key)
+		}
+	}
+	_, duplicate := rs.dedup[evID]
+	notifyOnly := strings.EqualFold(in.DeliveryMode, "notify_only")
+	busy := s.isSessionBusyForQueue(sid, sess)
+	if now.Sub(rs.windowStart) > time.Minute {
+		rs.windowStart = now
+		rs.countInWindow = 0
+	}
+	rapid := 0
+	if !rs.lastAutoWakeAt.IsZero() && now.Sub(rs.lastAutoWakeAt) < 10*time.Second {
+		rapid = rs.rapidConsecutive + 1
+	}
+	rateLimited := rs.countInWindow+1 > maxExtensionDeliveriesPerMinute || rapid >= 3
+	record := newPersistedExtensionItem(turnID, notice)
+	if feedback != nil && !notifyOnly {
+		record.ExtensionWake = extensionWakeRetry
+		if rateLimited || (sess.Schedulers.Swarm != nil && busy) {
+			record.ExtensionWake = extensionWakeDeferred
+		}
+	}
+
+	var updated, existing persistedSchedulerEvent
+	if !duplicate || feedback != nil {
+		updated, existing, err = s.persistExtensionNotice(sid, record)
+	}
+	if err != nil {
+		s.extInbox.mu.Unlock()
+		return DeliverExtensionEventOutput{}, err
+	}
+	if existing.Item != nil {
+		record = existing
+		duplicate = true
+	}
+
+	if feedback != nil && record.ExtensionWake == extensionWakeRetry {
+		wakes := s.extInbox.receiptWakes[sid]
+		if wakes == nil {
+			wakes = make(map[string]bool)
+			s.extInbox.receiptWakes[sid] = wakes
+		}
+		if accepted, tracked := wakes[record.ID]; tracked {
+			s.extInbox.mu.Unlock()
+			if !accepted {
+				return DeliverExtensionEventOutput{}, errors.New("Ryugi feedback is already being delivered")
+			}
+			return s.finishExtensionReceiptWake(sid, evID, record.ID, duplicate, busy)
+		}
+		wakes[record.ID] = false
+	} else if duplicate {
+		s.extInbox.mu.Unlock()
+		return DeliverExtensionEventOutput{Delivered: true, Deduplicated: true, Receipt: evID, SessionID: sid}, nil
+	}
+
+	if !duplicate {
+		if len(rs.dedup) >= maxExtensionDedupEntries {
+			clear(rs.dedup)
+		}
+		rs.dedup[evID] = now.Add(5 * time.Minute)
+		rs.countInWindow++
+		rs.rapidConsecutive = rapid
+		rs.lastAutoWakeAt = now
+	}
+
 	inboxItem := ExtensionInboxItem{
 		ID:           "inbox-" + evID,
 		EventID:      evID,
 		PluginID:     pluginID,
 		SessionID:    sid,
-		ProjectRoot:  proj.RootPath,
+		ProjectRoot:  firstNonEmptyString(workspace, proj.RootPath),
 		ArtifactSlug: in.Artifact,
 		EventType:    evType,
 		Title:        title,
@@ -446,33 +540,34 @@ func (s *Service) DeliverExtensionEvent(
 		RawPayload:   slices.Clone(in.Event),
 		CreatedAtMs:  now.UnixMilli(),
 	}
-	s.extInbox.bySess[sid] = append(s.extInbox.bySess[sid], inboxItem)
+	if feedback == nil && !notifyOnly {
+		s.extInbox.bySess[sid] = append(s.extInbox.bySess[sid], inboxItem)
+	}
 	s.extInbox.mu.Unlock()
 
-	evMeta := &ExtensionEventMeta{
-		EventID:      evID,
-		PluginID:     pluginID,
-		PluginName:   pluginName,
-		EventType:    evType,
-		Title:        title,
-		Body:         body,
-		SessionID:    sid,
-		Artifact:     artMeta,
-		ReceiptToken: evID,
-		CreatedAtMs:  now.UnixMilli(),
+	if updated.Item != nil {
+		s.emitExtensionTimelineItem(sid, updated.TurnID, *updated.Item)
 	}
-	s.appendExtensionTimelineItem(sid, TurnItem{
-		ID:             "item-" + evID,
-		Kind:           TurnItemKindExtensionEvent,
-		Source:         "extension:" + pluginID,
-		Text:           body,
-		Status:         "completed",
-		StartedAtMs:    now.UnixMilli(),
-		CompletedAtMs:  now.UnixMilli(),
-		ExtensionEvent: evMeta,
-	}, nil, evMeta)
+	if !duplicate {
+		s.emitExtensionTimelineItem(sid, turnID, notice)
+	}
 
-	if rateLimited || strings.EqualFold(in.DeliveryMode, "notify_only") {
+	if feedback != nil && record.ExtensionWake == extensionWakeRetry {
+		wake := record.Item.ExtensionEvent
+		prompt := formatUntrustedExtensionWakePrompt(wake.PluginID, wake.EventType, wake.Title, wake.Body)
+		if err := s.wakeExtensionSession(ctx, sid, in.DeliveryMode, prompt, busy); err != nil {
+			s.extInbox.mu.Lock()
+			delete(s.extInbox.receiptWakes[sid], record.ID)
+			s.extInbox.mu.Unlock()
+			if errors.Is(err, ErrSessionNotFound) {
+				return DeliverExtensionEventOutput{SessionID: sid, SessionClosed: true, Unsubscribe: true}, nil
+			}
+			return DeliverExtensionEventOutput{}, err
+		}
+		return s.finishExtensionReceiptWake(sid, evID, record.ID, duplicate, busy)
+	}
+
+	if rateLimited || notifyOnly {
 		return DeliverExtensionEventOutput{
 			Delivered:   true,
 			RateLimited: rateLimited,
@@ -482,7 +577,6 @@ func (s *Service) DeliverExtensionEvent(
 	}
 
 	wrappedPrompt := formatUntrustedExtensionWakePrompt(pluginID, evType, title, body)
-	busy := s.isSessionBusyForQueue(sid, sess)
 
 	// Swarm busy turns: WakeSession returns nil when Swarm is busy; keep unconsumed in ExtensionEventInbox
 	// so onTurnSettled / BeforeTurnStart delivers it reliably without dropping user feedback!
@@ -497,17 +591,7 @@ func (s *Service) DeliverExtensionEvent(
 
 	s.markExtensionInboxConsumed(sid, evID, now.UnixMilli())
 
-	if busy && (strings.EqualFold(in.DeliveryMode, "steer") || strings.EqualFold(in.DeliveryMode, "steer_if_busy")) {
-		if err := s.InjectInternalSteer(ctx, sid, wrappedPrompt); err == nil {
-			return DeliverExtensionEventOutput{
-				Delivered: true,
-				Receipt:   evID,
-				SessionID: sid,
-			}, nil
-		}
-	}
-
-	if err := s.WakeSession(ctx, sid, wrappedPrompt, nil, nil); err != nil {
+	if err := s.wakeExtensionSession(ctx, sid, in.DeliveryMode, wrappedPrompt, busy); err != nil {
 		if errors.Is(err, ErrSessionNotFound) {
 			return DeliverExtensionEventOutput{
 				SessionID:     sid,
@@ -525,6 +609,27 @@ func (s *Service) DeliverExtensionEvent(
 	}, nil
 }
 
+func (s *Service) wakeExtensionSession(ctx context.Context, sessionID, mode, prompt string, busy bool) error {
+	if busy && (strings.EqualFold(mode, "steer") || strings.EqualFold(mode, "steer_if_busy")) {
+		if err := s.InjectInternalSteer(ctx, sessionID, prompt); err == nil {
+			return nil
+		}
+	}
+	return s.WakeSession(ctx, sessionID, prompt, nil, nil)
+}
+
+func (s *Service) finishExtensionReceiptWake(sessionID, eventID, itemID string, duplicate, busy bool) (DeliverExtensionEventOutput, error) {
+	s.extInbox.mu.Lock()
+	defer s.extInbox.mu.Unlock()
+	wakes := s.extInbox.receiptWakes[sessionID]
+	wakes[itemID] = true
+	if err := s.clearExtensionWake(sessionID, map[string]bool{itemID: true}); err != nil {
+		return DeliverExtensionEventOutput{}, err
+	}
+	delete(wakes, itemID)
+	return DeliverExtensionEventOutput{Delivered: true, Deduplicated: duplicate, Queued: busy, Receipt: eventID, SessionID: sessionID}, nil
+}
+
 func (s *Service) markExtensionInboxConsumed(sessionID, eventID string, atMs int64) {
 	s.extInbox.mu.Lock()
 	defer s.extInbox.mu.Unlock()
@@ -537,26 +642,85 @@ func (s *Service) markExtensionInboxConsumed(sessionID, eventID string, atMs int
 	}
 }
 
-// DrainPendingExtensionInboxPrompt drains any unconsumed extension review events (such as events
-// that arrived while a Swarm session was mid-turn) for injection on the next turn boundary.
-func (s *Service) DrainPendingExtensionInboxPrompt(sessionID string) []string {
+// claimExtensionInboxPrompt reserves pending review prompts for one turn
+// attempt. The returned function releases the claim or records consumption
+// after the provider returns a turn ID.
+func (s *Service) claimExtensionInboxPrompt(sessionID string) ([]string, func(bool)) {
 	if s.extInbox == nil {
-		return nil
+		return nil, nil
 	}
-	nowMs := time.Now().UnixMilli()
 	s.extInbox.mu.Lock()
 	defer s.extInbox.mu.Unlock()
-	items := s.extInbox.bySess[sessionID]
-	var out []string
-	for i := range items {
-		if items[i].ConsumedAtMs != nil {
+	wakes := s.extInbox.receiptWakes[sessionID]
+	var prompts []string
+	var bufferedIDs []string
+	for _, item := range s.extInbox.bySess[sessionID] {
+		if _, claimed := wakes[item.ID]; item.ConsumedAtMs != nil || claimed {
 			continue
 		}
-		ts := nowMs
-		items[i].ConsumedAtMs = &ts
-		out = append(out, formatUntrustedExtensionWakePrompt(items[i].PluginID, items[i].EventType, items[i].Title, items[i].WakeMessage))
+		bufferedIDs = append(bufferedIDs, item.ID)
+		prompts = append(prompts, formatUntrustedExtensionWakePrompt(item.PluginID, item.EventType, item.Title, item.WakeMessage))
 	}
-	return out
+	var durableIDs []string
+	for _, rec := range s.loadPersistedSchedulerEvents(sessionID) {
+		if _, claimed := wakes[rec.ID]; rec.ExtensionWake == "" || claimed {
+			continue
+		}
+		ev := rec.Item.ExtensionEvent
+		durableIDs = append(durableIDs, rec.ID)
+		prompts = append(prompts, formatUntrustedExtensionWakePrompt(ev.PluginID, ev.EventType, ev.Title, ev.Body))
+	}
+	if len(prompts) == 0 {
+		return nil, nil
+	}
+	if wakes == nil {
+		wakes = make(map[string]bool)
+		s.extInbox.receiptWakes[sessionID] = wakes
+	}
+	for _, id := range bufferedIDs {
+		wakes[id] = false
+	}
+	for _, id := range durableIDs {
+		wakes[id] = false
+	}
+	return prompts, func(accepted bool) {
+		s.finishExtensionInboxPrompt(sessionID, bufferedIDs, durableIDs, accepted)
+	}
+}
+
+func (s *Service) finishExtensionInboxPrompt(sessionID string, bufferedIDs, durableIDs []string, accepted bool) {
+	s.extInbox.mu.Lock()
+	defer s.extInbox.mu.Unlock()
+	wakes := s.extInbox.receiptWakes[sessionID]
+	if wakes == nil {
+		return
+	}
+	items := s.extInbox.bySess[sessionID]
+	nowMs := time.Now().UnixMilli()
+	for _, id := range bufferedIDs {
+		delete(wakes, id)
+		if accepted {
+			for i := range items {
+				if items[i].ID == id && items[i].ConsumedAtMs == nil {
+					items[i].ConsumedAtMs = &nowMs
+					break
+				}
+			}
+		}
+	}
+	if accepted && len(durableIDs) > 0 {
+		consumed := make(map[string]bool, len(durableIDs))
+		for _, id := range durableIDs {
+			wakes[id] = true
+			consumed[id] = true
+		}
+		if err := s.clearExtensionWake(sessionID, consumed); err != nil {
+			return
+		}
+	}
+	for _, id := range durableIDs {
+		delete(wakes, id)
+	}
 }
 
 // HasPendingExtensionInbox reports whether sessionID has unconsumed external review events waiting.
@@ -567,10 +731,16 @@ func (s *Service) HasPendingExtensionInbox(sessionID string) bool {
 	s.extInbox.mu.Lock()
 	defer s.extInbox.mu.Unlock()
 	for _, it := range s.extInbox.bySess[sessionID] {
-		if it.ConsumedAtMs == nil {
+		if _, claimed := s.extInbox.receiptWakes[sessionID][it.ID]; it.ConsumedAtMs == nil && !claimed {
 			return true
 		}
 	}
+	for _, rec := range s.loadPersistedSchedulerEvents(sessionID) {
+		if _, inFlight := s.extInbox.receiptWakes[sessionID][rec.ID]; rec.ExtensionWake != "" && !inFlight {
+			return true
+		}
+	}
+
 	return false
 }
 
@@ -581,6 +751,7 @@ func (s *Service) ResetSessionExtensionInbox(sessionID string) {
 	}
 	s.extInbox.mu.Lock()
 	delete(s.extInbox.bySess, sessionID)
+	delete(s.extInbox.receiptWakes, sessionID)
 	s.extInbox.mu.Unlock()
 }
 
@@ -603,18 +774,28 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 	if sid == "" {
 		return NotifyArtifactOutput{}, nil
 	}
-	_, proj, ok := s.store.FindSession(sid)
+	sess, proj, ok := s.store.FindSession(sid)
 	if !ok {
 		return NotifyArtifactOutput{}, nil
 	}
 
+	if projRoot == "" {
+		projRoot = firstNonEmptyString(sess.WorktreePath, proj.RootPath)
+	}
+	if root := extensionWorkspace(sess, proj, projRoot); root != "" {
+		projRoot = root
+	} else if in.PluginID == "ryugi" {
+		return NotifyArtifactOutput{}, errors.New("Ryugi artifact workspace does not belong to the target session")
+	} else {
+		projRoot = proj.RootPath
+	}
 	nowMs := time.Now().UnixMilli()
 	card := in.Artifact
 	if card.PluginID == "" {
 		card.PluginID = in.PluginID
 	}
 	if card.Kind == "" || card.Slug == "" {
-		inferredKind, inferredSlug := discoverNewestRyugiArtifact(proj.RootPath)
+		inferredKind, inferredSlug := discoverNewestRyugiArtifact(projRoot)
 		if card.Kind == "" {
 			card.Kind = inferredKind
 		}
@@ -643,7 +824,10 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 	}
 	card.ProjectID = proj.ID
 	card.SessionID = sid
-	card.ProjectRoot = proj.RootPath
+	card.ProjectRoot = projRoot
+	if card.PluginID == "ryugi" && card.OpaqueID == "" {
+		card.OpaqueID = readRyugiArtifactOpaqueID(projRoot, card.Kind+"/"+card.Slug)
+	}
 	if card.PreviewRoute == "" {
 		card.PreviewRoute = fmt.Sprintf("/ext/%s/hub/%s/%s", card.PluginID, card.Kind, card.Slug)
 	}
@@ -657,7 +841,7 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 
 	itemID := "artitem-" + card.ID
 	cardCopy := card
-	s.appendExtensionTimelineItem(sid, TurnItem{
+	rec, err := s.persistExtensionArtifact(sid, s.activeTurn(sid), TurnItem{
 		ID:            itemID,
 		Kind:          TurnItemKindExtensionArtifact,
 		Source:        "extension:" + card.PluginID,
@@ -666,25 +850,24 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 		StartedAtMs:   nowMs,
 		CompletedAtMs: nowMs,
 		ArtifactCard:  &cardCopy,
-	}, &cardCopy, nil)
+	}, in.RequestReview)
+	if err != nil {
+		return NotifyArtifactOutput{}, err
+	}
+	s.emitExtensionTimelineItem(sid, rec.TurnID, *rec.Item)
 
 	return NotifyArtifactOutput{
 		Recorded:  true,
 		SessionID: sid,
-		ItemID:    itemID,
+		ItemID:    rec.ID,
 		OpenMode:  openMode,
-		Artifact:  card,
+		Artifact:  *rec.Item.ArtifactCard.Clone(),
 	}, nil
 }
 
-func (s *Service) appendExtensionTimelineItem(
-	sessionID string,
-	item TurnItem,
-	art *ArtifactCardMeta,
-	evMeta *ExtensionEventMeta,
-) {
-	turnID := s.activeTurn(sessionID)
-	s.recordPersistedExtensionItem(sessionID, turnID, item)
+func (s *Service) emitExtensionTimelineItem(sessionID, turnID string, item TurnItem) {
+	art := item.ArtifactCard
+	evMeta := item.ExtensionEvent
 
 	evType := SessionEventArtifactNotified
 	if evMeta != nil {

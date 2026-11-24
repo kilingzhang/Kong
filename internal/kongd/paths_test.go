@@ -91,3 +91,29 @@ func TestResolveConfigEnvStateDirIgnoresForeignDiscoverySocket(t *testing.T) {
 	}
 }
 
+func TestIsIsolatedStateDir(t *testing.T) {
+	t.Setenv(EnvStateDir, "")
+	if IsIsolatedStateDir("") {
+		t.Fatal("unset KONG_STATE_DIR with empty arg must not be isolated")
+	}
+	prod, err := ProductionStateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if IsIsolatedStateDir(prod) {
+		t.Fatalf("ProductionStateDir %q must not be isolated", prod)
+	}
+	isolated := t.TempDir()
+	if !IsIsolatedStateDir(isolated) {
+		t.Fatalf("temp state dir %q must be isolated", isolated)
+	}
+	t.Setenv(EnvStateDir, isolated)
+	if !IsIsolatedStateDir("") {
+		t.Fatalf("env KONG_STATE_DIR=%q with empty arg must be isolated", isolated)
+	}
+	t.Setenv(EnvStateDir, prod)
+	if IsIsolatedStateDir("") {
+		t.Fatalf("env KONG_STATE_DIR=%q matching production must not be isolated", prod)
+	}
+}
+

@@ -915,6 +915,7 @@ type PluginIssueViewTicketInput struct {
 
 type PluginIssueViewTicketOutput struct {
 	PluginID    string `json:"plugin_id"`
+	ProjectRoot string `json:"project_root,omitempty"`
 	Ticket      string `json:"ticket"`
 	HubPrefix   string `json:"hub_prefix"`
 	BoardPrefix string `json:"board_prefix,omitempty"`

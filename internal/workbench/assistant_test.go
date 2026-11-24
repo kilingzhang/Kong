@@ -1,6 +1,10 @@
 package workbench
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
 
 func TestNormalizeMarkdownFileDestinations(t *testing.T) {
 	tests := []struct {
@@ -82,5 +86,119 @@ func TestNormalizeMarkdownFileDestinations(t *testing.T) {
 				t.Fatalf("NormalizeMarkdownFileDestinations(%q)\ngot:\n%q\nwant:\n%q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestNormalizeMarkdownEscapedCodeSpans(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "plain text unchanged",
+			in:   "Hello **world** `code`",
+			want: "Hello **world** `code`",
+		},
+		{
+			name: "grok expired message with escaped backticks inside bold code span",
+			in:   "- **`Grok session expired. Run \\`grok login\\` to show usage limits.`**：本机 [~/.grok/auth.json](file:///Users/dev/.grok/auth.json) 为空 `{}` 所以跳过，而 `lab-pc-01` 上存在 Grok 凭据，在 [probeGrokLimits](file:///Users/dev/Kong/internal/usagesvc/grok_limits.go#L680-L761) 中 OIDC refresh 被拒或 `/v1/billing` 返回 401，说明该主机上的 Grok 登录态确实已过期。",
+			want: "- **``Grok session expired. Run `grok login` to show usage limits.``**：本机 [~/.grok/auth.json](file:///Users/dev/.grok/auth.json) 为空 `{}` 所以跳过，而 `lab-pc-01` 上存在 Grok 凭据，在 [probeGrokLimits](file:///Users/dev/Kong/internal/usagesvc/grok_limits.go#L680-L761) 中 OIDC refresh 被拒或 `/v1/billing` 返回 401，说明该主机上的 Grok 登录态确实已过期。",
+		},
+		{
+			name: "nested escaped backtick at end of code span gets space padding",
+			in:   "Run `echo \\`hello\\`` in shell",
+			want: "Run `` echo `hello` `` in shell",
+		},
+		{
+			name: "single escaped backtick inside code span",
+			in:   "Run `echo \\`hi` in shell",
+			want: "Run ``echo `hi`` in shell",
+		},
+		{
+			name: "valid single backslash code span unchanged",
+			in:   "Use `\\` to escape and `n` for newline",
+			want: "Use `\\` to escape and `n` for newline",
+		},
+		{
+			name: "valid windows trailing backslash code spans unchanged",
+			in:   "Copy from `C:\\temp\\` to `D:\\var\\` and `E:\\`",
+			want: "Copy from `C:\\temp\\` to `D:\\var\\` and `E:\\`",
+		},
+		{
+			name: "valid double backslash before closing backtick unchanged",
+			in:   "Path `C:\\\\` and `echo \\`hi\\``",
+			want: "Path `C:\\\\` and `` echo `hi` ``",
+		},
+		{
+			name: "escaped backticks outside code span unchanged",
+			in:   "Use \\`grok\\` in markdown",
+			want: "Use \\`grok\\` in markdown",
+		},
+		{
+			name: "already multi-backtick code span unchanged",
+			in:   "Use `` `grok login` `` here",
+			want: "Use `` `grok login` `` here",
+		},
+		{
+			name: "fenced code block unchanged",
+			in:   "```markdown\n`Run \\`grok login\\``\n```",
+			want: "```markdown\n`Run \\`grok login\\``\n```",
+		},
+		{
+			name: "streaming incomplete span with escaped backtick unchanged",
+			in:   "- **`Grok session expired. Run \\`grok login",
+			want: "- **`Grok session expired. Run \\`grok login",
+		},
+		{
+			name: "streaming valid windows path followed by unclosed span unchanged",
+			in:   "Use `C:\\` and `foo",
+			want: "Use `C:\\` and `foo",
+		},
+		{
+			name: "swallowed markup with balanced parity due to outside escaped ticks",
+			in:   "- **`Grok \\`login\\` error`**：see [auth](file:///a) and \\`ok\\`",
+			want: "- **``Grok `login` error``**：see [auth](file:///a) and \\`ok\\`",
+		},
+		{
+			name: "works together with file destination normalization",
+			in:   "Run `echo \\`hi\\`` and open [shot](/Users/dev/Application Support/shot.png)",
+			want: "Run `` echo `hi` `` and open [shot](/Users/dev/Application Support/shot.png)",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NormalizeMarkdownEscapedCodeSpans(tc.in); got != tc.want {
+				t.Fatalf("NormalizeMarkdownEscapedCodeSpans(%q)\ngot:\n%q\nwant:\n%q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNormalizeMarkdownEscapedCodeSpansParsesStrongCodeAndLinks(t *testing.T) {
+	in := "- **`Grok session expired. Run \\`grok login\\` to show usage limits.`**：本机 [~/.grok/auth.json](file:///Users/dev/.grok/auth.json) 为空 `{}` 所以跳过，而 `lab-pc-01` 上存在 Grok 凭据，在 [probeGrokLimits](file:///Users/dev/Kong/internal/usagesvc/grok_limits.go#L680-L761) 中 OIDC refresh 被拒或 `/v1/billing` 返回 401，说明该主机上的 Grok 登录态确实已过期。"
+	norm := NormalizeMarkdownFileDestinations(NormalizeMarkdownEscapedCodeSpans(in))
+	doc := parser.Parse(norm)
+
+	var strongs, links int
+	var codes []string
+	for i := 0; i < doc.Len(); i++ {
+		for _, inl := range doc.Inlines(i) {
+			switch inl.Kind {
+			case parser.Strong:
+				strongs++
+			case parser.Link:
+				links++
+			case parser.Code:
+				codes = append(codes, inl.Text)
+			}
+		}
+	}
+	if strongs != 1 || links != 2 || len(codes) != 4 {
+		t.Fatalf("unexpected parsed inlines: strongs=%d links=%d codes=%q", strongs, links, codes)
+	}
+	if codes[0] != "Grok session expired. Run `grok login` to show usage limits." {
+		t.Fatalf("unexpected first code span: %q", codes[0])
 	}
 }

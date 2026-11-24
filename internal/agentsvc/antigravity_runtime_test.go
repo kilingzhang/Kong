@@ -6931,3 +6931,185 @@ func TestParseAntigravityElicitationQuestionsNumericOrderAndLegacyCompanions(t *
 		t.Fatalf("expected region__other routing, got content=%+v err=%v", lcontent, err)
 	}
 }
+
+func TestAntigravityBackgroundTaskPreservedAcrossTurnErrorAndDBTaskDetails(t *testing.T) {
+	prevOutcomeFn := inspectAntigravityTurnOutcomeFn
+	prevRunningBgFn := inspectAntigravityRunningBackgroundToolsFn
+	prevBusyFn := inspectAntigravityConversationBusyFn
+	prevWakeupGrace := agyOutOfTurnWakeupGrace
+	agyOutOfTurnWakeupGrace = 100 * time.Millisecond
+	inspectAntigravityConversationBusyFn = func(string, int64) (bool, bool) { return false, false }
+	defer func() {
+		inspectAntigravityTurnOutcomeFn = prevOutcomeFn
+		inspectAntigravityRunningBackgroundToolsFn = prevRunningBgFn
+		inspectAntigravityConversationBusyFn = prevBusyFn
+		agyOutOfTurnWakeupGrace = prevWakeupGrace
+	}()
+
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	var eventsMu sync.Mutex
+	var events []SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+		eventsMu.Lock()
+		events = append(events, ev)
+		eventsMu.Unlock()
+	})
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyBgPreservedAcrossError",
+	}); err != nil {
+		t.Fatalf("ConfigureAntigravityAuth: %v", err)
+	}
+
+	var peerConn *mockACPPeerConn
+	var threadID string
+	turnNum := 0
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		peerConn = c
+		threadID = sessionID
+		turnNum++
+		if turnNum == 1 {
+			c.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call_bg_err_1",
+				"title":         "./script/test.sh",
+				"kind":          "execute",
+				"status":        "in_progress",
+				"rawInput":      map[string]any{"CommandLine": "./script/test.sh"},
+			})
+			c.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "Running full test suite."},
+			})
+			return "end_turn", nil
+		}
+		// Turn 2: background command spawned with NO subsequent model step; DB task_details confirms it is active.
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_bg_notext_2",
+			"title":         "sleep 30",
+			"kind":          "execute",
+			"status":        "in_progress",
+			"rawInput":      map[string]any{"CommandLine": "sleep 30"},
+		})
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *usagesvc.AntigravityTurnErrorOutcome {
+		if turnNum == 1 {
+			return &usagesvc.AntigravityTurnErrorOutcome{
+				Class:   "provider_error",
+				Message: "A response attempt was discarded because it contained an improperly formatted function call.",
+			}
+		}
+		return nil
+	}
+	inspectAntigravityRunningBackgroundToolsFn = func(_ string, _ int64) map[string]bool {
+		if turnNum == 2 {
+			return map[string]bool{"call_bg_notext_2": true}
+		}
+		return nil
+	}
+
+	proj, _, err := svc.AddProject("BgErrRepo", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID:   proj.ID,
+		Engine:      EngineAntigravity,
+		Model:       "gemini-4-carbon",
+		RuntimeMode: RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+
+	waitStatus := func(want string) Session {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, ok := svc.store.FindSession(sess.ID)
+			if ok && cur.Status == want {
+				return cur
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
+		return Session{}
+	}
+
+	// 1. Start Turn 1, which fails via inspected DB error while call_bg_err_1 is already running in background.
+	_, turn1ID, err := svc.StartTurnWithOptions(ctx, sess.ID, "run tests", TurnOptions{})
+	if err != nil {
+		t.Fatalf("StartTurnWithOptions(1): %v", err)
+	}
+	waitStatus("error")
+
+	if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 1 {
+		t.Fatalf("expected BackgroundTaskCount=1 preserved across non-cancelled turn error, got %+v", idx.Sessions)
+	}
+	hyd1, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil || len(hyd1.Turns) != 1 {
+		t.Fatalf("HydrateSession(1) = (%d turns, %v)", len(hyd1.Turns), err)
+	}
+	if hyd1.Session.BackgroundTaskCount != 1 {
+		t.Fatalf("expected hydrated BackgroundTaskCount=1, got %d", hyd1.Session.BackgroundTaskCount)
+	}
+	var bgItem1 *TurnItem
+	for i := range hyd1.Turns[0].Items {
+		if hyd1.Turns[0].Items[i].ID == "call_bg_err_1" {
+			bgItem1 = &hyd1.Turns[0].Items[i]
+			break
+		}
+	}
+	if bgItem1 == nil || bgItem1.Status != "running" {
+		t.Fatalf("expected call_bg_err_1 to remain status=running after mid-turn error, got %+v", bgItem1)
+	}
+	eventsMu.Lock()
+	sawTurn1Completed := false
+	for _, ev := range events {
+		if ev.Type == "turn_completed" && ev.TurnID == turn1ID {
+			sawTurn1Completed = true
+			if !ev.WillContinue || ev.BackgroundTaskCount != 1 {
+				t.Fatalf("expected turn_completed to report WillContinue=true BackgroundTaskCount=1, got %+v", ev)
+			}
+		}
+	}
+	eventsMu.Unlock()
+	if !sawTurn1Completed {
+		t.Fatal("expected turn_completed event for Turn 1")
+	}
+
+	// Complete call_bg_err_1 out of turn and confirm Turn 1 updates in place.
+	peerConn.sendUpdate(threadID, map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "call_bg_err_1",
+		"status":        "completed",
+		"kind":          "execute",
+		"rawOutput":     map[string]any{"combinedOutput": "TESTS_PASS\n", "exitCode": 0},
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if idx := svc.Index(); len(idx.Sessions) == 1 && idx.Sessions[0].BackgroundTaskCount == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 0 {
+		t.Fatalf("expected BackgroundTaskCount=0 after call_bg_err_1 completed, got %+v", idx.Sessions)
+	}
+
+	// 2. Turn 2 spawns call_bg_notext_2 with no trailing model step, confirmed running via DB task_details.
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start silent bg", TurnOptions{}); err != nil {
+		t.Fatalf("StartTurnWithOptions(2): %v", err)
+	}
+	waitStatus("idle")
+	if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 1 {
+		t.Fatalf("expected BackgroundTaskCount=1 via DB running task_details fallback, got %+v", idx.Sessions)
+	}
+}

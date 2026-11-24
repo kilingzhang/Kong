@@ -381,7 +381,7 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 				if id == callerID {
 					continue
 				}
-				if cl.ActiveConn != nil || (!cl.DisconnectedAt.IsZero() && time.Since(cl.DisconnectedAt) < clientReconnectGracePeriod(cl)) {
+				if cl.ActiveConn != nil || (!cl.DisconnectedAt.IsZero() && time.Since(cl.DisconnectedAt) < s.reconnectGracePeriodFor(cl)) {
 					active++
 				}
 			}

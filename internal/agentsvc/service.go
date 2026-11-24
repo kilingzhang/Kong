@@ -970,9 +970,9 @@ func (s *Service) sessionToolConfig(sessionID string) (map[string]string, string
 	out := make(map[string]string, 6)
 	if sid != "" {
 		out["KONG_SESSION_ID"] = sid
-		if _, proj, ok := s.store.FindSessionAny(sid); ok && strings.TrimSpace(proj.RootPath) != "" {
+		if session, proj, ok := s.store.FindSessionAny(sid); ok && strings.TrimSpace(proj.RootPath) != "" {
 			out["KONG_PROJECT_ID"] = proj.ID
-			out["KONG_PROJECT_ROOT"] = proj.RootPath
+			out["KONG_PROJECT_ROOT"] = firstNonEmptyString(session.WorktreePath, proj.RootPath)
 		}
 	}
 	if s.stateDir != "" {
@@ -1458,6 +1458,10 @@ type hydrateFlight struct {
 
 func cloneHydrateResult(src HydrateResult) HydrateResult {
 	cp := src
+	cp.SupplementalItems = slices.Clone(src.SupplementalItems)
+	for i := range cp.SupplementalItems {
+		cp.SupplementalItems[i].Item = cloneTurnItem(cp.SupplementalItems[i].Item)
+	}
 	if len(src.Turns) > 0 {
 		cp.Turns = make([]HydrateTurn, len(src.Turns))
 		for i, t := range src.Turns {
@@ -1593,6 +1597,39 @@ func (s *Service) HydrateSessionWithKnownTurns(ctx context.Context, sessionID st
 	return res, nil
 }
 
+// hydrateWithoutProviderHistory keeps the authoritative Turns field empty for
+// older clients. The additive field carries recent durable cards within the
+// normal attach budget and does not create provider paging cursors.
+func (s *Service) hydrateWithoutProviderHistory(res HydrateResult) HydrateResult {
+	res.SupplementalItems = []SupplementalHistoryItem{}
+	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
+	records := s.loadPersistedSchedulerEvents(res.Session.ID)
+	if len(records) == 0 {
+		return res
+	}
+	baseSize, _ := fullHydrateResultSize(&res)
+	remaining := hydrateBudgetBytes - baseSize
+	for i := len(records) - 1; i >= 0; i-- {
+		rec := records[i]
+		if rec.Item == nil || (rec.Item.ArtifactCard == nil && rec.Item.ExtensionEvent == nil) {
+			continue
+		}
+		entry := SupplementalHistoryItem{TurnID: rec.TurnID, Item: *rec.Item}
+		data, err := json.Marshal(entry)
+		if err != nil || len(data) > hydrateBudgetBytes-baseSize {
+			continue
+		}
+		if len(data)+1 > remaining {
+			break
+		}
+		remaining -= len(data) + 1
+		entry.Item = cloneTurnItem(entry.Item)
+		res.SupplementalItems = append(res.SupplementalItems, entry)
+	}
+	slices.Reverse(res.SupplementalItems)
+	return res
+}
+
 func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, known []KnownTurnFingerprint) (HydrateResult, error) {
 	started := time.Now()
 	s.FlushSession(sessionID)
@@ -1625,7 +1662,7 @@ func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, know
 	}
 	threadID := sess.ActiveNativeThreadID()
 	if threadID == "" || (sess.EffectiveEngine() != EngineCodex && sess.EffectiveEngine() != EngineAntigravity) || s.hasLiveProviderSession(sessionID) {
-		return res, nil
+		return s.hydrateWithoutProviderHistory(res), nil
 	}
 
 	proc, _, err := s.ensureProcess(ctx)
@@ -1741,7 +1778,7 @@ func (s *Service) hydrateSessionOnce(ctx context.Context, sessionID string, know
 			fields["no_rollout"] = true
 			res.LastSeq = s.SessionLastSeq(sessionID)
 			s.diagEvent("agent", "thread.hydrate", fields)
-			return res, nil
+			return s.hydrateWithoutProviderHistory(res), nil
 		}
 		s.diagEvent("agent", "thread.hydrate_error", fields)
 		return HydrateResult{}, fmt.Errorf("hydrate thread %s: %w", threadID, err)
