@@ -410,11 +410,12 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 	dedupedMap := make(map[string]*mergedLimitEntry)
 	dedupOrder := make([]string, 0, len(raw))
 	errorsByDriver := make(map[ProviderKind][]string)
+	var failedItems []HostLimitAccount
 
 	for _, item := range raw {
 		if item.Account.UnavailableReason != "" && len(item.Account.Windows) == 0 && !item.Account.ZeroSpendCap && !HasDisplayableCredits(item.Account.Credits) {
 			if item.Account.Message != "" {
-				errorsByDriver[item.Account.Driver] = append(errorsByDriver[item.Account.Driver], item.ServerLabel+": "+item.Account.Message)
+				failedItems = append(failedItems, item)
 			}
 			continue
 		}
@@ -490,6 +491,14 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 		}
 		entry.redeemable = entry.redeemable || item.Account.Redeemable
 		entry.subSharing = entry.subSharing || item.Account.SubscriptionSharing
+	}
+
+	for _, item := range failedItems {
+		k := resolveKey(item)
+		if _, satisfied := dedupedMap[k]; satisfied {
+			continue
+		}
+		errorsByDriver[item.Account.Driver] = append(errorsByDriver[item.Account.Driver], item.ServerLabel+": "+item.Account.Message)
 	}
 
 	byDriver := make(map[ProviderKind][]HostLimitAccount)

@@ -1395,6 +1395,18 @@ func (s *Service) Limits(ctx context.Context, refresh bool) LimitsSnapshot {
 		defer wg.Done()
 		if s.limitsProvider != nil {
 			codexAccounts = s.limitsProvider(probeCtx, refresh)
+			needsFallback := false
+			for _, acc := range codexAccounts {
+				if acc.Driver == ProviderCodex &&
+					(acc.UnavailableReason == "probeFailed" || acc.UnavailableReason == "unavailable") &&
+					len(acc.Windows) == 0 && !HasDisplayableCredits(acc.Credits) {
+					needsFallback = true
+					break
+				}
+			}
+			if needsFallback {
+				codexAccounts = applyCodexRolloutFallback(codexAccounts, s.readFallbackCodexRolloutLimits(), s.now().UTC())
+			}
 		} else {
 			codexAccounts = s.readFallbackCodexRolloutLimits()
 		}

@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"time"
@@ -18,6 +19,51 @@ const (
 	agentWeekMins    = int64(7 * 24 * 60)
 	agentMonthMins   = int64(30 * 24 * 60)
 )
+
+var rateLimitsRetryDelay = 200 * time.Millisecond
+
+func isTransientRateLimitsError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	for _, nonRetryable := range []string{
+		"authentication required",
+		"unauthorized",
+		"forbidden",
+		"invalid_token",
+		"method not found",
+		"401",
+		"403",
+	} {
+		if strings.Contains(lower, nonRetryable) {
+			return false
+		}
+	}
+	for _, transient := range []string{
+		"error sending request",
+		"connection reset",
+		"connection refused",
+		"broken pipe",
+		"unexpected eof",
+		"eof",
+		"tls handshake",
+		"timed out",
+		"timeout",
+		"temporarily unavailable",
+		"http 502",
+		"http 503",
+		"http 504",
+		"status 502",
+		"status 503",
+		"status 504",
+	} {
+		if strings.Contains(lower, transient) {
+			return true
+		}
+	}
+	return false
+}
 
 // StateDir returns the persistent state directory configured for this service.
 func (s *Service) StateDir() string {
@@ -409,6 +455,23 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 	}
 
 	resp, rErr := proc.Client.Account.GetRateLimits(rpcCtx)
+	if rErr != nil && isTransientRateLimitsError(rErr) && rpcCtx.Err() == nil {
+		if rateLimitsRetryDelay > 0 {
+			timer := time.NewTimer(rateLimitsRetryDelay)
+			select {
+			case <-timer.C:
+			case <-rpcCtx.Done():
+				timer.Stop()
+			}
+		}
+		if rpcCtx.Err() == nil {
+			if retryResp, retryErr := proc.Client.Account.GetRateLimits(rpcCtx); retryErr == nil {
+				resp, rErr = retryResp, nil
+			} else {
+				rErr = retryErr
+			}
+		}
+	}
 	s.rateLimitsMu.Lock()
 	if chatgptAcct != nil {
 		s.rateLimitsAccount = chatgptAcct

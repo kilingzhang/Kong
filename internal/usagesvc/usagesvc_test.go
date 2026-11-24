@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -1548,6 +1549,193 @@ func TestCollectLimitPoolsT3CodeDedupParity(t *testing.T) {
 		}
 		if gotCounts[ProviderGrok] != 2 {
 			t.Fatalf("loopback hubs across 2 hosts should stay 2, got %d", gotCounts[ProviderGrok])
+		}
+	})
+
+	t.Run("suppresses probeFailed error when another host already provided limits for the same account", func(t *testing.T) {
+		raw := []HostLimitAccount{
+			{
+				ServerID:    "local",
+				ServerLabel: "Local",
+				Account: ProviderAccountLimits{
+					Driver:            ProviderCodex,
+					AccountKey:        "or@icloud.com",
+					Email:             "or@icloud.com",
+					WorkspaceID:       "ws-shared-1",
+					CheckedAt:         now.Format(time.RFC3339),
+					UnavailableReason: "probeFailed",
+					Message:           `account/rateLimits/read: rpc error: code=-32603 message="failed to fetch codex rate limits: error sending request for url (https://chatgpt.com/backend-api/wham/usage)"`,
+				},
+			},
+			{
+				ServerID:    "lab-host",
+				ServerLabel: "kong-lab-pc-01",
+				Account: ProviderAccountLimits{
+					Driver:      ProviderCodex,
+					AccountKey:  "or@icloud.com",
+					Email:       "or@icloud.com",
+					WorkspaceID: "ws-shared-1",
+					CheckedAt:   now.Format(time.RFC3339),
+					Credits:     &AccountCredits{HasCredits: true, Balance: "9442.79"},
+					Windows:     win(79),
+				},
+			},
+			{
+				ServerID:    "other-host",
+				ServerLabel: "Other Host",
+				Account: ProviderAccountLimits{
+					Driver:            ProviderCodex,
+					AccountKey:        "other@icloud.com",
+					Email:             "other@icloud.com",
+					WorkspaceID:       "ws-other-2",
+					CheckedAt:         now.Format(time.RFC3339),
+					UnavailableReason: "probeFailed",
+					Message:           "account/rateLimits/read: upstream failed",
+				},
+			},
+		}
+		pools := CollectLimitPools(raw, now)
+		if len(pools) != 1 || pools[0].Driver != ProviderCodex {
+			t.Fatalf("expected 1 Codex pool, got %+v", pools)
+		}
+		if len(pools[0].Accounts) != 1 {
+			t.Fatalf("expected 1 live Codex account, got %+v", pools[0].Accounts)
+		}
+		if len(pools[0].Errors) != 1 || !strings.Contains(pools[0].Errors[0], "Other Host:") {
+			t.Fatalf("expected only unsatisfied account error (Other Host), got %v", pools[0].Errors)
+		}
+	})
+}
+
+func TestLimitsFallsBackToFreshCodexRolloutWhenLiveProbeFails(t *testing.T) {
+	now := time.Date(2026, 11, 24, 7, 32, 0, 0, time.UTC)
+	eventTS := now.Add(-2 * time.Minute).Format(time.RFC3339)
+	futureReset := now.Add(3*24*time.Hour + 10*time.Hour).Unix()
+	pastReset := now.Add(-48 * time.Hour).Unix()
+
+	jwtPayload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"or@icloud.com","https://api.openai.com/auth":{"chatgpt_account_id":"ws-local-1","chatgpt_plan_type":"prolite"}}`))
+	authJSON := `{"auth_mode":"chatgpt","tokens":{"id_token":"hdr.` + jwtPayload + `.sig","account_id":"ws-local-1"}}`
+
+	writeRollout := func(t *testing.T, codexHome, ts string, resetsAt int64, mtime time.Time) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(codexHome, "sessions", "2026", "11", "24"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(codexHome, "auth.json"), []byte(authJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rolloutPath := filepath.Join(codexHome, "sessions", "2026", "11", "24", "rollout-1.jsonl")
+		line := fmt.Sprintf(
+			`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","plan_type":"prolite","primary":{"used_percent":79.0,"window_minutes":10080,"resets_at":%d},"credits":{"has_credits":true,"unlimited":false,"balance":"9442.792826"}}}}`+"\n",
+			ts, resetsAt,
+		)
+		if err := os.WriteFile(rolloutPath, []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(rolloutPath, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	makeSvc := func(t *testing.T, codexHome string, providerFn LimitsProvider) *Service {
+		t.Helper()
+		tmp := t.TempDir()
+		svc, err := New(Options{
+			StateDir: filepath.Join(tmp, "state"),
+			HomeDir:  tmp,
+			Now:      func() time.Time { return now },
+			Env: map[string]string{
+				"CODEX_HOME":                  codexHome,
+				"CLAUDE_CONFIG_DIR":           filepath.Join(tmp, "claude"),
+				"GROK_HOME":                   filepath.Join(tmp, "grok"),
+				"OPENCODE_DATA_DIR":           filepath.Join(tmp, "opencode"),
+				"ANTIGRAVITY_DATA_DIR":        filepath.Join(tmp, "antigravity"),
+				"ANTIGRAVITY_TOKEN_FILE":      "none",
+				"CURSOR_STATE_DB":             "off",
+				"CURSOR_USAGE_DISABLE":        "1",
+				"CLAUDE_USAGE_LIMITS_DISABLE": "1",
+				"GROK_LIMITS_DISABLE":         "1",
+				"OPENCODE_LIMITS_DISABLE":     "1",
+			},
+			LimitsProvider: providerFn,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+
+	t.Run("uses fresh rollout limits when live Codex probe fails", func(t *testing.T) {
+		codexHome := filepath.Join(t.TempDir(), "codex")
+		writeRollout(t, codexHome, eventTS, futureReset, now.Add(-2*time.Minute))
+		svc := makeSvc(t, codexHome, func(context.Context, bool) []ProviderAccountLimits {
+			return []ProviderAccountLimits{{
+				Driver:            ProviderCodex,
+				AccountKey:        "or@icloud.com",
+				Email:             "or@icloud.com",
+				WorkspaceID:       "ws-local-1",
+				AuthMode:          "chatgpt",
+				CheckedAt:         now.Format(time.RFC3339),
+				UnavailableReason: "probeFailed",
+				Message:           `account/rateLimits/read: rpc error: code=-32603 message="failed to fetch codex rate limits: error sending request for url (https://chatgpt.com/backend-api/wham/usage)"`,
+			}}
+		})
+		snap := svc.Limits(context.Background(), true)
+		if len(snap.Accounts) != 1 {
+			t.Fatalf("expected 1 codex account, got %+v", snap.Accounts)
+		}
+		acc := snap.Accounts[0]
+		if acc.UnavailableReason != "" || acc.Message != "" {
+			t.Fatalf("expected rollout fallback to clear probeFailed error, got %+v", acc)
+		}
+		if len(acc.Windows) != 1 || acc.Windows[0].UsedPercent != 79 {
+			t.Fatalf("expected rollout weekly window at 79%%, got %+v", acc.Windows)
+		}
+		if acc.Credits == nil || acc.Credits.Balance != "9442.79" {
+			t.Fatalf("expected rollout credits 9442.79, got %+v", acc.Credits)
+		}
+		if acc.CheckedAt != eventTS {
+			t.Fatalf("expected rollout event timestamp %q for CheckedAt (not fake now), got %q", eventTS, acc.CheckedAt)
+		}
+	})
+
+	t.Run("keeps probeFailed when rollout limits are stale and expired", func(t *testing.T) {
+		codexHome := filepath.Join(t.TempDir(), "codex")
+		staleTS := now.Add(-72 * time.Hour).Format(time.RFC3339)
+		writeRollout(t, codexHome, staleTS, pastReset, now.Add(-72*time.Hour))
+		svc := makeSvc(t, codexHome, func(context.Context, bool) []ProviderAccountLimits {
+			return []ProviderAccountLimits{{
+				Driver:            ProviderCodex,
+				AccountKey:        "or@icloud.com",
+				Email:             "or@icloud.com",
+				WorkspaceID:       "ws-local-1",
+				AuthMode:          "chatgpt",
+				CheckedAt:         now.Format(time.RFC3339),
+				UnavailableReason: "probeFailed",
+				Message:           "account/rateLimits/read: error sending request",
+			}}
+		})
+		snap := svc.Limits(context.Background(), true)
+		if len(snap.Accounts) != 1 || snap.Accounts[0].UnavailableReason != "probeFailed" {
+			t.Fatalf("expected stale rollout to be ignored and probeFailed preserved, got %+v", snap.Accounts)
+		}
+	})
+
+	t.Run("does not replace apiKey unavailable state with rollout limits", func(t *testing.T) {
+		codexHome := filepath.Join(t.TempDir(), "codex")
+		writeRollout(t, codexHome, eventTS, futureReset, now.Add(-2*time.Minute))
+		svc := makeSvc(t, codexHome, func(context.Context, bool) []ProviderAccountLimits {
+			return []ProviderAccountLimits{{
+				Driver:            ProviderCodex,
+				AccountKey:        "codex-default",
+				AuthMode:          "apikey",
+				CheckedAt:         now.Format(time.RFC3339),
+				UnavailableReason: "apiKey",
+			}}
+		})
+		snap := svc.Limits(context.Background(), true)
+		if len(snap.Accounts) != 1 || snap.Accounts[0].UnavailableReason != "apiKey" || len(snap.Accounts[0].Windows) != 0 {
+			t.Fatalf("expected apiKey state preserved, got %+v", snap.Accounts)
 		}
 	})
 }

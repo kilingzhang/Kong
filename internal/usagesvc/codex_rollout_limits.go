@@ -174,7 +174,8 @@ func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
 				continue
 			}
 			var row struct {
-				Payload struct {
+				Timestamp string `json:"timestamp"`
+				Payload   struct {
 					Type       string                  `json:"type"`
 					RateLimits *codexRolloutRateLimits `json:"rate_limits"`
 				} `json:"payload"`
@@ -256,6 +257,7 @@ func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
 					Balance:    NormalizeCreditsBalance(rl.Credits.Balance),
 				}
 			}
+			checkedAt := parseRolloutTimestamp(row.Timestamp, fi.mtime, s.now())
 			return []ProviderAccountLimits{{
 				Driver:      ProviderCodex,
 				AccountKey:  key,
@@ -263,11 +265,115 @@ func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
 				WorkspaceID: accountID,
 				AuthMode:    authMode,
 				PlanType:    plan,
-				CheckedAt:   s.now().UTC().Format(time.RFC3339),
+				CheckedAt:   checkedAt.UTC().Format(time.RFC3339),
 				Windows:     windows,
 				Credits:     credits,
 			}}
 		}
 	}
 	return nil
+}
+
+func parseRolloutTimestamp(raw string, mtime, fallback time.Time) time.Time {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" {
+		if t, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+			return t.UTC()
+		}
+		if t, err := time.Parse(time.RFC3339, trimmed); err == nil {
+			return t.UTC()
+		}
+	}
+	if !mtime.IsZero() {
+		return mtime.UTC()
+	}
+	return fallback.UTC()
+}
+
+func isFreshCodexRolloutFallback(acc ProviderAccountLimits, now time.Time) bool {
+	if len(acc.Windows) == 0 && !HasDisplayableCredits(acc.Credits) {
+		return false
+	}
+	checkedMs := parseTimeMs(acc.CheckedAt)
+	nowMs := now.UnixMilli()
+	const maxAgeMs = int64(24 * time.Hour / time.Millisecond)
+	recent := checkedMs > 0 && nowMs-checkedMs <= maxAgeMs
+
+	hasAnyReset := false
+	for _, w := range acc.Windows {
+		if rMs := parseTimeMs(w.ResetsAt); rMs > 0 {
+			hasAnyReset = true
+			if rMs > nowMs {
+				return true
+			}
+		}
+	}
+	if !hasAnyReset && len(acc.Windows) > 0 && recent {
+		return true
+	}
+	return HasDisplayableCredits(acc.Credits) && recent
+}
+
+func codexFallbackIdentityMatches(failed, fb ProviderAccountLimits) bool {
+	if failed.Email != "" && fb.Email != "" && !strings.EqualFold(strings.TrimSpace(failed.Email), strings.TrimSpace(fb.Email)) {
+		return false
+	}
+	if failed.WorkspaceID != "" && fb.WorkspaceID != "" && !strings.EqualFold(strings.TrimSpace(failed.WorkspaceID), strings.TrimSpace(fb.WorkspaceID)) {
+		return false
+	}
+	return true
+}
+
+func applyCodexRolloutFallback(accounts, fallback []ProviderAccountLimits, now time.Time) []ProviderAccountLimits {
+	if len(accounts) == 0 || len(fallback) == 0 {
+		return accounts
+	}
+	var usable *ProviderAccountLimits
+	for i := range fallback {
+		if fallback[i].Driver == ProviderCodex && isFreshCodexRolloutFallback(fallback[i], now) {
+			cp := fallback[i]
+			usable = &cp
+			break
+		}
+	}
+	if usable == nil {
+		return accounts
+	}
+	out := append([]ProviderAccountLimits(nil), accounts...)
+	for i, acc := range out {
+		if acc.Driver != ProviderCodex {
+			continue
+		}
+		if acc.UnavailableReason != "probeFailed" && acc.UnavailableReason != "unavailable" {
+			continue
+		}
+		if len(acc.Windows) > 0 || HasDisplayableCredits(acc.Credits) {
+			continue
+		}
+		if !codexFallbackIdentityMatches(acc, *usable) {
+			continue
+		}
+		merged := *usable
+		if merged.Email == "" {
+			merged.Email = acc.Email
+		}
+		if merged.WorkspaceID == "" {
+			merged.WorkspaceID = acc.WorkspaceID
+		}
+		if merged.WorkspaceName == "" {
+			merged.WorkspaceName = acc.WorkspaceName
+		}
+		if merged.PlanType == "" {
+			merged.PlanType = acc.PlanType
+		}
+		if merged.AuthMode == "" {
+			merged.AuthMode = acc.AuthMode
+		}
+		if (merged.AccountKey == "" || merged.AccountKey == "codex-default") && acc.AccountKey != "" {
+			merged.AccountKey = acc.AccountKey
+		}
+		merged.SubscriptionSharing = merged.SubscriptionSharing || acc.SubscriptionSharing
+		out[i] = merged
+	}
+	return out
 }
