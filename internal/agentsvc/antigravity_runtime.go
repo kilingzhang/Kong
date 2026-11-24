@@ -47,16 +47,24 @@ var (
 	agyOutOfTurnNoAnswerSettleDelay      = 30 * time.Second
 	agyOutOfTurnBusyRecheckInterval         = 2 * time.Second
 	agyOutOfTurnWakeupGrace                 = 45 * time.Second
+	agyOutOfTurnWakeupPromoteProbeInterval  = 250 * time.Millisecond
 	agyOutOfTurnWakeupDBRecheckInterval     = 5 * time.Second
 	agyDetachedLogTailInterval              = 1500 * time.Millisecond
 	agyDetachedLogTailBackoffInterval       = 10 * time.Second
-	agyDetachedCommandStallWarnAfter        = 10 * time.Minute
-	agyDetachedCommandStallTimeout          = 30 * time.Minute
+	agyDetachedSubagentPollInterval         = 1500 * time.Millisecond
+	agyDetachedSubagentBackoffInterval      = 4 * time.Second
+	agyDetachedSubagentSpawnGrace           = 15 * time.Second
+	agyDetachedSubagentWaitingGrace         = 4 * time.Second
+	agyDetachedCommandStallWarnAfter        = 5 * time.Minute
+	agyDetachedCommandStallTimeout          = 15 * time.Minute
 	agyDetachedCommandMaxDuration           = 2 * time.Hour
-	agyPromptCancelGrace                    = 5 * time.Second
-	inspectAntigravityTurnOutcomeFn         = usagesvc.InspectAntigravityTurnOutcome
-	inspectAntigravityConversationBusyFn    = usagesvc.InspectAntigravityConversationBusy
-	inspectAntigravityBackgroundTaskLogsFn  = usagesvc.InspectAntigravityBackgroundTaskLogs
+	agyPromptCancelGrace                   = 5 * time.Second
+	agyAutoResumeBackoff                   = 1 * time.Second
+	inspectAntigravityTurnOutcomeFn        = usagesvc.InspectAntigravityTurnOutcome
+	inspectAntigravityConversationBusyFn   = usagesvc.InspectAntigravityConversationBusy
+	inspectAntigravityConversationStateFn  = usagesvc.InspectAntigravityConversationState
+	inspectAntigravityBackgroundTaskLogsFn = usagesvc.InspectAntigravityBackgroundTaskLogs
+	inspectAntigravitySubagentRecordsFn    = usagesvc.InspectAntigravitySubagentRecords
 )
 
 type agyOpenClientRead struct {
@@ -64,12 +72,14 @@ type agyOpenClientRead struct {
 	cleanPath  string
 }
 
-type agySessionBackgroundState struct {
+type sessionBackgroundState struct {
 	count          int
 	stalledSinceMs int64
+	wakeupPending  bool
 }
 
 type agyDetachedToolRef struct {
+	client         *agyACPClient
 	sessionID      string
 	threadID       string
 	turnID         string
@@ -78,6 +88,7 @@ type agyDetachedToolRef struct {
 	dbPath         string
 	preStepIdx     int64
 	isDaemon       bool
+	asyncSubagent  bool
 	startedAt      time.Time
 	lastOutputAt   time.Time
 	stalledSinceMs int64
@@ -96,6 +107,7 @@ type agyPromptInstructionState struct {
 }
 
 type agyLoadedSessionMeta struct {
+	client                 *agyACPClient
 	configOptions          []agyConfigOption
 	currentModel           string
 	currentEffort          string
@@ -115,6 +127,7 @@ type agyLoadedSessionMeta struct {
 	pendingWakeupDBPath    string
 	pendingWakeupStepIdx   int64
 	pendingWakeupWatching  bool
+	pendingWakeupWatchSeq  uint64
 	lastKnownStepIdx       int64
 }
 
@@ -144,6 +157,7 @@ type agyCachedEditDiff struct {
 
 type agyActiveTurnState struct {
 	mu                     sync.Mutex
+	client                 *agyACPClient
 	sessionID              string
 	threadID               string
 	turnID                 string
@@ -182,6 +196,9 @@ type agyActiveTurnState struct {
 	sawUsageAfterAssistant bool
 	lastUsageDBSteps       int
 	lastUsageStepIdx       int64
+	autoResumed            bool
+	preInspectedChecked    bool
+	preInspectedOutcome    *usagesvc.AntigravityTurnErrorOutcome
 }
 
 func (ts *agyActiveTurnState) touchActivity() {
@@ -219,8 +236,20 @@ func isAntigravityModelStepKind(kind string) bool {
 	}
 }
 
+func hasAntigravityAsyncChildThreads(it TurnItem) bool {
+	if it.Kind != "subagent" || len(it.Subagents) == 0 {
+		return false
+	}
+	for _, sub := range it.Subagents {
+		if strings.TrimSpace(sub.ThreadID) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func isAntigravityDetachableBackgroundItem(it TurnItem) bool {
-	if it.Status != "running" && it.Status != "inProgress" && it.Status != "pending" {
+	if it.Status != "running" && it.Status != "inProgress" && it.Status != "pending" && it.Status != SubagentStatusWaiting {
 		return false
 	}
 	if it.Kind == "subagent" {
@@ -241,6 +270,11 @@ func (ts *agyActiveTurnState) hasOpenForegroundToolsLocked() bool {
 			continue
 		}
 		if it.Status == "running" || it.Status == "inProgress" || it.Status == "pending" {
+			// An async invoke_subagent call whose child conversationId was already returned
+			// runs independently in the background and does not block the foreground turn.
+			if hasAntigravityAsyncChildThreads(it) {
+				continue
+			}
 			// A shell command or subagent overtaken by a later model step is running in the background.
 			if seenModelStep && isAntigravityDetachableBackgroundItem(it) {
 				continue
@@ -266,8 +300,119 @@ func extractAntigravityToolIsDaemon(rawInput json.RawMessage) bool {
 	return fields.IsDaemon || fields.IsDaemonCamel || fields.IsDaemonSnake
 }
 
+func (s *Service) hasAnyAntigravityClientLocked() bool {
+	return s.agyClient != nil || s.agyRestrictedClient != nil
+}
+
+func (s *Service) antigravityClientForThreadLocked(threadID string) *agyACPClient {
+	tid := strings.TrimSpace(threadID)
+	if tid != "" {
+		if ts := s.agyActiveTurns[tid]; ts != nil && ts.client != nil {
+			return ts.client
+		}
+		if meta, ok := s.agyLoadedSessions[tid]; ok && meta.client != nil {
+			return meta.client
+		}
+		for _, ref := range s.agyDetachedTools[tid] {
+			if ref != nil && ref.client != nil {
+				return ref.client
+			}
+		}
+	}
+	if s.agyClient != nil {
+		return s.agyClient
+	}
+	return s.agyRestrictedClient
+}
+
+func (s *Service) antigravityClientHasWorkLocked(target *agyACPClient, now time.Time) bool {
+	if target == nil {
+		return false
+	}
+	for _, ts := range s.agyActiveTurns {
+		if ts != nil && (ts.client == target || ts.client == nil) {
+			return true
+		}
+	}
+	for _, byTool := range s.agyDetachedTools {
+		for _, ref := range byTool {
+			if ref != nil && !ref.isDaemon && (ref.client == target || ref.client == nil) {
+				return true
+			}
+		}
+	}
+	for _, meta := range s.agyLoadedSessions {
+		if (meta.client == target || meta.client == nil) && meta.pendingWakeupSessionID != "" && now.Before(meta.pendingWakeupUntil) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) detachAntigravityClientLocked(target *agyACPClient) (abortOutOfTurn []*agyActiveTurnState, detachedThreads []string) {
+	if target == nil {
+		return nil, nil
+	}
+	if s.agyClient == target {
+		s.agyClient = nil
+	}
+	if s.agyRestrictedClient == target {
+		s.agyRestrictedClient = nil
+	}
+	for tid, meta := range s.agyLoadedSessions {
+		if meta.client == target || meta.client == nil {
+			delete(s.agyLoadedSessions, tid)
+		}
+	}
+	for _, ts := range s.agyActiveTurns {
+		if ts != nil && ts.isOutOfTurn && (ts.client == target || ts.client == nil) {
+			abortOutOfTurn = append(abortOutOfTurn, ts)
+		}
+	}
+	for tid, byTool := range s.agyDetachedTools {
+		for _, ref := range byTool {
+			if ref != nil && (ref.client == target || ref.client == nil) {
+				detachedThreads = append(detachedThreads, tid)
+				break
+			}
+		}
+	}
+	return abortOutOfTurn, detachedThreads
+}
+
+func antigravitySupportsSkipPermissions(version string) bool {
+	norm := normalizeAntigravityVersionString(version)
+	if norm == "" {
+		return true
+	}
+	parts := strings.Split(norm, ".")
+	if len(parts) < 2 {
+		return true
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return true
+	}
+	return major > 1 || (major == 1 && minor >= 5)
+}
+
+func isAntigravityUnsupportedSkipPermissionsErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if !strings.Contains(msg, "dangerously-skip-permissions") {
+		return false
+	}
+	return strings.Contains(msg, "unknown") ||
+		strings.Contains(msg, "unrecognized") ||
+		strings.Contains(msg, "flag provided") ||
+		strings.Contains(msg, "invalid")
+}
+
 func (s *Service) hasAntigravityBackgroundWorkLocked(now time.Time) bool {
-	if s.agyClient == nil {
+	if !s.hasAnyAntigravityClientLocked() {
 		return false
 	}
 	for _, byTool := range s.agyDetachedTools {
@@ -293,7 +438,7 @@ type agyPendingWakeupCheck struct {
 }
 
 func (s *Service) hasAntigravityLocalActivityLocked(sessionID string, now time.Time) bool {
-	if s.agyClient == nil {
+	if !s.hasAnyAntigravityClientLocked() {
 		return false
 	}
 	for _, ts := range s.agyActiveTurns {
@@ -334,8 +479,24 @@ func (s *Service) clearIdleAntigravityCycles(sessionIDs []string) {
 	}
 }
 
+func (s *Service) finishExpiredAntigravityWakeups(sessionIDs []string) {
+	if len(sessionIDs) == 0 {
+		return
+	}
+	defer func() {
+		s.agyRuntimeMu.Lock()
+		if s.agyWakeupFlushPending > 0 {
+			s.agyWakeupFlushPending--
+		}
+		s.agyRuntimeMu.Unlock()
+	}()
+	s.clearIdleAntigravityCycles(sessionIDs)
+	s.notifyBackgroundWorkChanged()
+}
+
 func (s *Service) reconcileAntigravityPendingWakeups(now time.Time, checks []agyPendingWakeupCheck, onActive func(sessionID string)) {
 	var expired []string
+	flushCounted := false
 	for _, chk := range checks {
 		busy, known := inspectAntigravityConversationBusyFn(chk.dbPath, chk.stepIdx)
 		s.agyRuntimeMu.Lock()
@@ -362,11 +523,15 @@ func (s *Service) reconcileAntigravityPendingWakeups(now time.Time, checks []agy
 				meta.clearPendingWakeup()
 				s.agyLoadedSessions[chk.threadID] = meta
 				expired = append(expired, chk.sessionID)
+				if !flushCounted {
+					s.agyWakeupFlushPending++
+					flushCounted = true
+				}
 			}
 		}
 		s.agyRuntimeMu.Unlock()
 	}
-	s.clearIdleAntigravityCycles(expired)
+	s.finishExpiredAntigravityWakeups(expired)
 }
 
 func (s *Service) hasAntigravityBackgroundWorkForSession(sessionID string, now time.Time) bool {
@@ -376,7 +541,7 @@ func (s *Service) hasAntigravityBackgroundWorkForSession(sessionID string, now t
 	var checks []agyPendingWakeupCheck
 	expired := false
 	s.agyRuntimeMu.Lock()
-	if s.agyClient == nil {
+	if !s.hasAnyAntigravityClientLocked() {
 		s.agyRuntimeMu.Unlock()
 		return false
 	}
@@ -415,9 +580,12 @@ func (s *Service) hasAntigravityBackgroundWorkForSession(sessionID string, now t
 			expired = true
 		}
 	}
+	if expired {
+		s.agyWakeupFlushPending++
+	}
 	s.agyRuntimeMu.Unlock()
 	if expired {
-		s.clearIdleAntigravityCycles([]string{sessionID})
+		s.finishExpiredAntigravityWakeups([]string{sessionID})
 	}
 	if len(checks) == 0 {
 		return false
@@ -430,21 +598,28 @@ func (s *Service) hasAntigravityBackgroundWorkForSession(sessionID string, now t
 }
 
 func (s *Service) ensureAntigravityPendingWakeupQueueWatcher(sessionID string) {
-	if s == nil || strings.TrimSpace(sessionID) == "" || !s.hasQueuedTurns(sessionID) {
+	s.ensureAntigravityPendingWakeupWatcher(sessionID)
+}
+
+func (s *Service) ensureAntigravityPendingWakeupWatcher(sessionID string) {
+	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	s.agyRuntimeMu.Lock()
-	if s.agyClient == nil {
+	if !s.hasAnyAntigravityClientLocked() {
 		s.agyRuntimeMu.Unlock()
 		return
 	}
 	var targetThreadID string
 	var wakeAt time.Time
+	var watchSeq uint64
 	for tid, meta := range s.agyLoadedSessions {
 		if meta.pendingWakeupSessionID != sessionID || meta.pendingWakeupWatching || meta.pendingWakeupUntil.IsZero() {
 			continue
 		}
 		meta.pendingWakeupWatching = true
+		meta.pendingWakeupWatchSeq++
+		watchSeq = meta.pendingWakeupWatchSeq
 		s.agyLoadedSessions[tid] = meta
 		targetThreadID = tid
 		wakeAt = meta.pendingWakeupUntil
@@ -454,13 +629,13 @@ func (s *Service) ensureAntigravityPendingWakeupQueueWatcher(sessionID string) {
 	if targetThreadID == "" {
 		return
 	}
-	go s.watchAntigravityPendingWakeupForQueue(targetThreadID, sessionID, wakeAt)
+	go s.watchAntigravityPendingWakeup(targetThreadID, sessionID, wakeAt, watchSeq)
 }
 
-func (s *Service) watchAntigravityPendingWakeupForQueue(threadID, sessionID string, wakeAt time.Time) {
+func (s *Service) watchAntigravityPendingWakeup(threadID, sessionID string, wakeAt time.Time, watchSeq uint64) {
 	clearWatching := func() {
 		s.agyRuntimeMu.Lock()
-		if meta, ok := s.agyLoadedSessions[threadID]; ok && meta.pendingWakeupWatching {
+		if meta, ok := s.agyLoadedSessions[threadID]; ok && meta.pendingWakeupWatching && meta.pendingWakeupWatchSeq == watchSeq {
 			meta.pendingWakeupWatching = false
 			s.agyLoadedSessions[threadID] = meta
 		}
@@ -468,8 +643,50 @@ func (s *Service) watchAntigravityPendingWakeupForQueue(threadID, sessionID stri
 	}
 	defer clearWatching()
 
+	probeDelay := agyOutOfTurnWakeupPromoteProbeInterval
+	if probeDelay > 0 {
+		if grace := agyOutOfTurnWakeupGrace; grace > 0 && probeDelay > grace/2 {
+			probeDelay = max(grace/3, 15*time.Millisecond)
+		}
+		if recheck := agyOutOfTurnWakeupDBRecheckInterval; recheck > 0 && probeDelay > recheck {
+			probeDelay = recheck
+		}
+	}
+
 	for {
+		s.agyRuntimeMu.Lock()
+		if !s.hasAnyAntigravityClientLocked() || s.agyActiveTurns[threadID] != nil {
+			s.agyRuntimeMu.Unlock()
+			return
+		}
+		meta, ok := s.agyLoadedSessions[threadID]
+		if !ok || meta.pendingWakeupSessionID != sessionID || meta.pendingWakeupUntil.IsZero() {
+			s.agyRuntimeMu.Unlock()
+			return
+		}
+		wakeAt = meta.pendingWakeupUntil
+		dbPath := meta.pendingWakeupDBPath
+		stepIdx := meta.pendingWakeupStepIdx
+		hasRemainingNonDaemonBg := false
+		for _, byTool := range s.agyDetachedTools {
+			for _, ref := range byTool {
+				if ref != nil && !ref.isDaemon && ref.sessionID == sessionID {
+					hasRemainingNonDaemonBg = true
+					break
+				}
+			}
+			if hasRemainingNonDaemonBg {
+				break
+			}
+		}
+		s.agyRuntimeMu.Unlock()
+
 		wait := time.Until(wakeAt)
+		probingDB := false
+		if dbPath != "" && !hasRemainingNonDaemonBg && probeDelay > 0 && wait > probeDelay {
+			wait = probeDelay
+			probingDB = true
+		}
 		if wait < 10*time.Millisecond {
 			wait = 10 * time.Millisecond
 		}
@@ -479,8 +696,59 @@ func (s *Service) watchAntigravityPendingWakeupForQueue(threadID, sessionID stri
 		s.procMu.Lock()
 		closed := s.closed
 		s.procMu.Unlock()
-		if closed || !s.hasQueuedTurns(sessionID) {
+		if closed {
 			return
+		}
+
+		s.agyRuntimeMu.Lock()
+		if !s.hasAnyAntigravityClientLocked() || s.agyActiveTurns[threadID] != nil {
+			s.agyRuntimeMu.Unlock()
+			return
+		}
+		meta, ok = s.agyLoadedSessions[threadID]
+		if !ok || meta.pendingWakeupSessionID != sessionID || meta.pendingWakeupUntil.IsZero() {
+			s.agyRuntimeMu.Unlock()
+			return
+		}
+		wakeAt = meta.pendingWakeupUntil
+		dbPath = meta.pendingWakeupDBPath
+		stepIdx = meta.pendingWakeupStepIdx
+		hasRemainingNonDaemonBg = false
+		for _, byTool := range s.agyDetachedTools {
+			for _, ref := range byTool {
+				if ref != nil && !ref.isDaemon && ref.sessionID == sessionID {
+					hasRemainingNonDaemonBg = true
+					break
+				}
+			}
+			if hasRemainingNonDaemonBg {
+				break
+			}
+		}
+		s.agyRuntimeMu.Unlock()
+
+		if dbPath != "" && !hasRemainingNonDaemonBg {
+			if busy, known := inspectAntigravityConversationBusyFn(dbPath, stepIdx); known && busy {
+				if s.ensureAntigravityOutOfTurnState(threadID) != nil {
+					return
+				}
+			}
+		}
+
+		if probingDB {
+			maxProbe := agyOutOfTurnWakeupDBRecheckInterval
+			if maxProbe <= 0 {
+				maxProbe = 5 * time.Second
+			}
+			if nextProbe := probeDelay * 2; nextProbe < maxProbe {
+				probeDelay = nextProbe
+			} else {
+				probeDelay = maxProbe
+			}
+		}
+
+		if time.Now().Before(wakeAt) {
+			continue
 		}
 
 		if s.hasAntigravityBackgroundWorkForSession(sessionID, time.Now()) {
@@ -499,7 +767,9 @@ func (s *Service) watchAntigravityPendingWakeupForQueue(threadID, sessionID stri
 			continue
 		}
 
-		s.drainNextQueuedTurn(sessionID)
+		if s.hasQueuedTurns(sessionID) {
+			s.drainNextQueuedTurn(sessionID)
+		}
 		return
 	}
 }
@@ -508,7 +778,7 @@ func (s *Service) hasAntigravityBackgroundWork(now time.Time) bool {
 	var checks []agyPendingWakeupCheck
 	var expired []string
 	s.agyRuntimeMu.Lock()
-	if s.agyClient == nil {
+	if !s.hasAnyAntigravityClientLocked() {
 		s.agyRuntimeMu.Unlock()
 		return false
 	}
@@ -545,8 +815,11 @@ func (s *Service) hasAntigravityBackgroundWork(now time.Time) bool {
 			s.agyLoadedSessions[tid] = meta
 		}
 	}
+	if len(expired) > 0 {
+		s.agyWakeupFlushPending++
+	}
 	s.agyRuntimeMu.Unlock()
-	s.clearIdleAntigravityCycles(expired)
+	s.finishExpiredAntigravityWakeups(expired)
 	if len(checks) == 0 {
 		return false
 	}
@@ -570,7 +843,7 @@ func (s *Service) addAntigravityActiveSessions(seen map[string]struct{}, now tim
 		seen[sid] = struct{}{}
 	}
 	s.agyRuntimeMu.Lock()
-	if s.agyClient != nil && (len(s.agyActiveTurns) > 0 || len(s.agyDetachedTools) > 0 || len(s.agyLoadedSessions) > 0) {
+	if s.hasAnyAntigravityClientLocked() && (len(s.agyActiveTurns) > 0 || len(s.agyDetachedTools) > 0 || len(s.agyLoadedSessions) > 0) {
 		for _, ts := range s.agyActiveTurns {
 			if ts != nil {
 				addSession(ts.sessionID)
@@ -605,10 +878,29 @@ func (s *Service) addAntigravityActiveSessions(seen map[string]struct{}, now tim
 			}
 		}
 	}
+	if len(expired) > 0 {
+		s.agyWakeupFlushPending++
+	}
 	s.agyRuntimeMu.Unlock()
-	s.clearIdleAntigravityCycles(expired)
+	s.finishExpiredAntigravityWakeups(expired)
 	if len(checks) > 0 {
 		s.reconcileAntigravityPendingWakeups(now, checks, addSession)
+	}
+	// If another goroutine just expired the last pending wakeup and is currently
+	// flushing cycle/background persistence to disk, wait briefly so ActiveTurnCount()==0
+	// never races ahead of agent_store.json's cleared BackgroundSessionIDs.
+	for range 200 {
+		if len(seen) > 0 {
+			break
+		}
+		s.agyRuntimeMu.Lock()
+		pending := s.agyWakeupFlushPending
+		s.agyRuntimeMu.Unlock()
+		if pending == 0 {
+			break
+		}
+		runtime.Gosched()
+		time.Sleep(50 * time.Microsecond)
 	}
 	return seen
 }
@@ -617,18 +909,33 @@ func (s *Service) countActiveTurnsWithAntigravityBackground(seen map[string]stru
 	return len(s.addAntigravityActiveSessions(seen, now))
 }
 
-func (s *Service) backgroundTaskStatesBySession() map[string]agySessionBackgroundState {
+func (s *Service) hasBackgroundWorkForSession(sessionID string, now time.Time) bool {
+	if s.providerBackgroundTaskCount(sessionID) > 0 {
+		return true
+	}
+	return s.hasAntigravityBackgroundWorkForSession(sessionID, now)
+}
+
+func (s *Service) backgroundTaskStatesBySession() map[string]sessionBackgroundState {
+	var states map[string]sessionBackgroundState
+	if provCounts := s.providerBackgroundTaskCountsBySession(); len(provCounts) > 0 {
+		states = make(map[string]sessionBackgroundState, len(provCounts))
+		for sid, n := range provCounts {
+			if n > 0 {
+				states[sid] = sessionBackgroundState{count: n}
+			}
+		}
+	}
 	s.agyRuntimeMu.Lock()
 	defer s.agyRuntimeMu.Unlock()
-	if s.agyClient == nil || len(s.agyDetachedTools) == 0 {
-		return nil
+	if !s.hasAnyAntigravityClientLocked() || (len(s.agyDetachedTools) == 0 && len(s.agyLoadedSessions) == 0) {
+		return states
 	}
-	var states map[string]agySessionBackgroundState
 	for _, byTool := range s.agyDetachedTools {
 		for _, ref := range byTool {
 			if ref != nil && !ref.isDaemon && ref.sessionID != "" {
 				if states == nil {
-					states = make(map[string]agySessionBackgroundState, len(s.agyDetachedTools))
+					states = make(map[string]sessionBackgroundState, len(s.agyDetachedTools))
 				}
 				st := states[ref.sessionID]
 				st.count++
@@ -639,19 +946,33 @@ func (s *Service) backgroundTaskStatesBySession() map[string]agySessionBackgroun
 			}
 		}
 	}
+	now := time.Now()
+	for _, meta := range s.agyLoadedSessions {
+		if meta.pendingWakeupSessionID != "" && now.Before(meta.pendingWakeupUntil) {
+			if states == nil {
+				states = make(map[string]sessionBackgroundState, 1)
+			}
+			st := states[meta.pendingWakeupSessionID]
+			st.wakeupPending = true
+			states[meta.pendingWakeupSessionID] = st
+		}
+	}
 	return states
 }
 
-func (s *Service) backgroundTaskStateForSession(sessionID string) agySessionBackgroundState {
+func (s *Service) backgroundTaskStateForSession(sessionID string) sessionBackgroundState {
 	if strings.TrimSpace(sessionID) == "" {
-		return agySessionBackgroundState{}
+		return sessionBackgroundState{}
+	}
+	var st sessionBackgroundState
+	if provCount := s.providerBackgroundTaskCount(sessionID); provCount > 0 {
+		st.count += provCount
 	}
 	s.agyRuntimeMu.Lock()
 	defer s.agyRuntimeMu.Unlock()
-	if s.agyClient == nil || len(s.agyDetachedTools) == 0 {
-		return agySessionBackgroundState{}
+	if !s.hasAnyAntigravityClientLocked() || (len(s.agyDetachedTools) == 0 && len(s.agyLoadedSessions) == 0) {
+		return st
 	}
-	var st agySessionBackgroundState
 	for _, byTool := range s.agyDetachedTools {
 		for _, ref := range byTool {
 			if ref != nil && !ref.isDaemon && ref.sessionID == sessionID {
@@ -660,6 +981,13 @@ func (s *Service) backgroundTaskStateForSession(sessionID string) agySessionBack
 					st.stalledSinceMs = ref.stalledSinceMs
 				}
 			}
+		}
+	}
+	now := time.Now()
+	for _, meta := range s.agyLoadedSessions {
+		if meta.pendingWakeupSessionID == sessionID && now.Before(meta.pendingWakeupUntil) {
+			st.wakeupPending = true
+			break
 		}
 	}
 	return st
@@ -677,7 +1005,7 @@ func (s *Service) overlayAntigravityDetachedToolOutputs(threadID string, turns [
 	}
 	liveByTool := make(map[string]TurnItem, len(byTool))
 	for id, ref := range byTool {
-		if ref != nil && ref.item.Output != "" {
+		if ref != nil && (ref.item.Output != "" || ref.item.Kind == "subagent") {
 			liveByTool[id] = cloneTurnItem(ref.item)
 		}
 	}
@@ -688,7 +1016,19 @@ func (s *Service) overlayAntigravityDetachedToolOutputs(threadID string, turns [
 	for i := range turns {
 		for j := range turns[i].Items {
 			it := &turns[i].Items[j]
-			if live, ok := liveByTool[it.ID]; ok && len(live.Output) > len(it.Output) {
+			live, ok := liveByTool[it.ID]
+			if !ok {
+				continue
+			}
+			if live.Kind == "subagent" {
+				it.Status = live.Status
+				it.CompletedAtMs = live.CompletedAtMs
+				it.DurationMs = live.DurationMs
+				if len(live.Subagents) > 0 {
+					it.Subagents = append([]SubagentStateMeta(nil), live.Subagents...)
+				}
+			}
+			if len(live.Output) > len(it.Output) {
 				it.Output = live.Output
 			}
 		}
@@ -728,16 +1068,58 @@ func (s *Service) loadRawAntigravitySessionData(sessionID string) persistedAntig
 		s.agyHistMu.Unlock()
 		return cloneAntigravitySessionData(mem)
 	}
+	info, statErr := os.Stat(p)
 	s.agyHistMu.Lock()
-	defer s.agyHistMu.Unlock()
+	genBefore := s.agyHistSaveGen
+	if statErr == nil {
+		stamp := sessionDiskFileStamp{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
+		if cur, ok := s.agyMemHistoryStamp[sessionID]; ok && cur == stamp {
+			if mem, hasMem := s.agyMemHistory[sessionID]; hasMem {
+				s.agyHistMu.Unlock()
+				return cloneAntigravitySessionData(mem)
+			}
+		}
+	} else if mem, hasMem := s.agyMemHistory[sessionID]; hasMem {
+		s.agyHistMu.Unlock()
+		return cloneAntigravitySessionData(mem)
+	}
+	s.agyHistMu.Unlock()
+	if statErr != nil {
+		return persistedAntigravitySessionData{SessionID: sessionID}
+	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
-		return cloneAntigravitySessionData(s.agyMemHistory[sessionID])
+		s.agyHistMu.Lock()
+		mem := s.agyMemHistory[sessionID]
+		s.agyHistMu.Unlock()
+		return cloneAntigravitySessionData(mem)
 	}
 	var doc persistedAntigravitySessionData
 	if json.Unmarshal(raw, &doc) != nil {
 		return persistedAntigravitySessionData{SessionID: sessionID}
 	}
+	stamp := sessionDiskFileStamp{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
+	s.agyHistMu.Lock()
+	if s.agyHistSaveGen == genBefore {
+		if s.agyMemHistory == nil {
+			s.agyMemHistory = make(map[string]persistedAntigravitySessionData)
+		}
+		if s.agyMemHistoryStamp == nil {
+			s.agyMemHistoryStamp = make(map[string]sessionDiskFileStamp)
+		}
+		if len(s.agyMemHistory) >= maxCachedSessionDiskHistories {
+			if _, exists := s.agyMemHistory[sessionID]; !exists {
+				for k := range s.agyMemHistory {
+					delete(s.agyMemHistory, k)
+					delete(s.agyMemHistoryStamp, k)
+					break
+				}
+			}
+		}
+		s.agyMemHistory[sessionID] = cloneAntigravitySessionData(doc)
+		s.agyMemHistoryStamp[sessionID] = stamp
+	}
+	s.agyHistMu.Unlock()
 	return doc
 }
 
@@ -746,6 +1128,7 @@ func (s *Service) loadAntigravitySessionData(sessionID string) persistedAntigrav
 	if deduped, changed := dedupeAntigravityTranscriptShadowTurns(doc.Turns, doc.ThreadID); changed {
 		doc.Turns = deduped
 	}
+	sanitizeAntigravityTurnsControlComments(doc.Turns)
 	return doc
 }
 
@@ -753,33 +1136,57 @@ func (s *Service) saveAntigravitySessionData(sessionID string, doc persistedAnti
 	doc.SessionID = sessionID
 	s.agyHistMu.Lock()
 	defer s.agyHistMu.Unlock()
+	s.agyHistSaveGen++
 	if s.agyMemHistory == nil {
 		s.agyMemHistory = make(map[string]persistedAntigravitySessionData)
 	}
-	s.agyMemHistory[sessionID] = cloneAntigravitySessionData(doc)
 	p := s.antigravitySessionDataPath(sessionID)
+	if p != "" && len(s.agyMemHistory) >= maxCachedSessionDiskHistories {
+		if _, exists := s.agyMemHistory[sessionID]; !exists {
+			for k := range s.agyMemHistory {
+				delete(s.agyMemHistory, k)
+				delete(s.agyMemHistoryStamp, k)
+				break
+			}
+		}
+	}
+	s.agyMemHistory[sessionID] = cloneAntigravitySessionData(doc)
 	if p == "" {
 		return
 	}
 	if raw, err := json.Marshal(doc); err == nil {
-		_ = writeAtomicSecretFile(p, raw)
+		if writeAtomicSecretFile(p, raw) == nil {
+			if info, statErr := os.Stat(p); statErr == nil {
+				if s.agyMemHistoryStamp == nil {
+					s.agyMemHistoryStamp = make(map[string]sessionDiskFileStamp)
+				}
+				s.agyMemHistoryStamp[sessionID] = sessionDiskFileStamp{
+					modTimeUnixNano: info.ModTime().UnixNano(),
+					size:            info.Size(),
+				}
+				return
+			}
+		}
 	}
+	delete(s.agyMemHistoryStamp, sessionID)
 }
 
-func (s *Service) deleteAntigravitySessionHistory(sess Session) {
-	s.agyHistMu.Lock()
-	delete(s.agyMemHistory, sess.ID)
-	p := s.antigravitySessionDataPath(sess.ID)
-	if p != "" {
-		_ = os.Remove(p)
-	}
-	s.agyHistMu.Unlock()
-
-	threadID := sess.ActiveNativeThreadID()
+func (s *Service) cleanupAntigravitySessionRuntime(ctx context.Context, sessionID, threadID string) {
 	var cancels []context.CancelFunc
 	s.agyRuntimeMu.Lock()
-	delete(s.agySessionApprovals, sess.ID)
+	if sessionID != "" {
+		delete(s.agySessionApprovals, sessionID)
+	}
+	var curClient *agyACPClient
 	if threadID != "" {
+		curClient = s.antigravityClientForThreadLocked(threadID)
+		if ts := s.agyActiveTurns[threadID]; ts != nil {
+			ts.cancelRequested.Store(true)
+			if ts.cancelPrompt != nil {
+				cancels = append(cancels, ts.cancelPrompt)
+			}
+			delete(s.agyActiveTurns, threadID)
+		}
 		delete(s.agyLoadedSessions, threadID)
 		for _, ref := range s.agyDetachedTools[threadID] {
 			if ref != nil && ref.tailCancel != nil {
@@ -788,17 +1195,34 @@ func (s *Service) deleteAntigravitySessionHistory(sess Session) {
 		}
 		delete(s.agyDetachedTools, threadID)
 	}
-	curClient := s.agyClient
 	s.agyRuntimeMu.Unlock()
+	s.checkpointBackgroundWork(false)
 	for _, cancel := range cancels {
 		cancel()
 	}
 
 	if curClient != nil && threadID != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = curClient.SessionClose(ctx, threadID)
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		rpcCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_ = curClient.SessionClose(rpcCtx, threadID)
 		cancel()
 	}
+}
+
+func (s *Service) deleteAntigravitySessionHistory(sess Session) {
+	s.agyHistMu.Lock()
+	s.agyHistSaveGen++
+	delete(s.agyMemHistory, sess.ID)
+	delete(s.agyMemHistoryStamp, sess.ID)
+	p := s.antigravitySessionDataPath(sess.ID)
+	if p != "" {
+		_ = os.Remove(p)
+	}
+	s.agyHistMu.Unlock()
+
+	s.cleanupAntigravitySessionRuntime(context.Background(), sess.ID, sess.ActiveNativeThreadID())
 }
 
 func cloneAntigravitySessionData(in persistedAntigravitySessionData) persistedAntigravitySessionData {
@@ -830,23 +1254,39 @@ func (s *Service) antigravitySessionMediaDir(sessionID string) string {
 }
 
 func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot string) (*agyACPClient, error) {
+	return s.ensureAntigravityClientForMode(ctx, projectRoot, true)
+}
+
+func (s *Service) ensureAntigravityClientForMode(ctx context.Context, projectRoot string, wantSkipPermissions bool) (*agyACPClient, error) {
 	wantDir := strings.TrimSpace(projectRoot)
+	binVer := ""
+	if s.agyConnFactory == nil {
+		binVer = s.AntigravityBinaryStatus(ctx).InstalledVersion
+	}
+
+	resolveSlotLocked := func() (useSkipPerms bool, slot **agyACPClient) {
+		useSkipPerms = wantSkipPermissions && !s.agySkipPermsUnsupported && antigravitySupportsSkipPermissions(binVer)
+		if useSkipPerms {
+			return true, &s.agyClient
+		}
+		return false, &s.agyRestrictedClient
+	}
 
 	s.agyRuntimeMu.Lock()
 	if s.closed {
 		s.agyRuntimeMu.Unlock()
 		return nil, errors.New("service closed")
 	}
-	if s.agyClient != nil {
-		if wantDir == "" || filepath.Clean(s.agyClient.spec.Dir) == filepath.Clean(wantDir) || len(s.agyActiveTurns) > 0 || s.hasAntigravityBackgroundWorkLocked(time.Now()) {
-			c := s.agyClient
+	_, slotPtr := resolveSlotLocked()
+	if cur := *slotPtr; cur != nil {
+		if wantDir == "" || filepath.Clean(cur.spec.Dir) == filepath.Clean(wantDir) || s.antigravityClientHasWorkLocked(cur, time.Now()) {
 			s.agyRuntimeMu.Unlock()
-			return c, nil
+			return cur, nil
 		}
 	}
 	s.agyRuntimeMu.Unlock()
 
-	// Serialize client startup under agySpawnMu so concurrent callers share one child process.
+	// Serialize client startup under agySpawnMu so concurrent callers share one child process per permission class.
 	s.agySpawnMu.Lock()
 	defer s.agySpawnMu.Unlock()
 
@@ -860,15 +1300,19 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 		s.agyRuntimeMu.Unlock()
 		return nil, errors.New("service closed")
 	}
-	if s.agyClient != nil {
-		if wantDir == "" || filepath.Clean(s.agyClient.spec.Dir) == filepath.Clean(wantDir) || len(s.agyActiveTurns) > 0 || bgBusy || s.hasAntigravityBackgroundWorkLocked(time.Now()) {
-			c := s.agyClient
+	useSkipPerms, slotPtr := resolveSlotLocked()
+	if cur := *slotPtr; cur != nil {
+		if wantDir == "" || filepath.Clean(cur.spec.Dir) == filepath.Clean(wantDir) || bgBusy || s.antigravityClientHasWorkLocked(cur, time.Now()) {
 			s.agyRuntimeMu.Unlock()
-			return c, nil
+			return cur, nil
 		}
-		staleClient = s.agyClient
-		s.agyClient = nil
-		s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+		staleClient = cur
+		*slotPtr = nil
+		for tid, meta := range s.agyLoadedSessions {
+			if meta.client == cur || meta.client == nil {
+				delete(s.agyLoadedSessions, tid)
+			}
+		}
 	}
 	authCfg := s.agyAuth
 	acct := s.computeAntigravityAccountLocked()
@@ -885,94 +1329,105 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 		return nil, errors.New("Antigravity authentication required. Sign in to Google Antigravity first.")
 	}
 
-	var (
-		exePath string
-		baseEnv []string
-		release func()
-		err     error
-	)
-	if s.agyConnFactory != nil {
-		exePath = "agy"
-		baseEnv, _ = s.buildBaseEnvironment(ctx)
-		release = func() {}
-	} else {
-		exePath, baseEnv, release, err = s.AcquireAntigravityBinary(ctx)
+	spawnWithSkipPerms := func(skipPerms bool) (*agyACPClient, error) {
+		var (
+			exePath string
+			baseEnv []string
+			release func()
+			err     error
+		)
+		if s.agyConnFactory != nil {
+			exePath = "agy"
+			baseEnv, _ = s.buildBaseEnvironment(ctx)
+			release = func() {}
+		} else {
+			exePath, baseEnv, release, err = s.AcquireAntigravityBinary(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, wantDir, skipPerms)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		var releaseOnce sync.Once
+		releaseAll := func() {
+			releaseOnce.Do(func() {
+				if cleanupTmp != nil {
+					cleanupTmp()
+				}
+				if release != nil {
+					release()
+				}
+			})
+		}
+
+		var spawned *agyACPClient
+		client, err := startAntigravityACPClient(ctx, agyACPClientOptions{
+			Spec:            spec,
+			ResourceEvent:   s.resourceEvent,
+			ClientVersion:   s.version,
+			RuntimeVersion:  binVer,
+			ClientFileReads: true,
+			ReleaseLease:    releaseAll,
+			ConnFactory:     s.agyConnFactory,
+			OnSessionUpdate: s.handleAntigravitySessionUpdate,
+			OnPermission:    s.handleAntigravityPermissionRequest,
+			OnElicitation:   s.handleAntigravityElicitationRequest,
+			OnReadTextFile:  s.handleAntigravityReadTextFile,
+			OnDisconnected: func(discErr error) {
+				s.procMu.Lock()
+				isClosed := s.closed
+				s.procMu.Unlock()
+				var abortOutOfTurn []*agyActiveTurnState
+				var detachedThreads []string
+				s.agyRuntimeMu.Lock()
+				if s.agyClient == spawned || s.agyRestrictedClient == spawned {
+					abortOutOfTurn, detachedThreads = s.detachAntigravityClientLocked(spawned)
+					if discErr != nil && !isClosed {
+						s.agyLastErr = discErr.Error()
+					}
+				}
+				s.agyRuntimeMu.Unlock()
+				for _, ts := range abortOutOfTurn {
+					ts.requestOutOfTurnFinish("disconnected")
+				}
+				for _, tid := range detachedThreads {
+					s.settleAntigravityDetachedTools(tid, "failed")
+				}
+				if !isClosed {
+					s.checkpointBackgroundWork(false)
+					s.maybeBroadcastAntigravityStatus(context.Background())
+				}
+			},
+		})
 		if err != nil {
 			return nil, err
 		}
+		spawned = client
+		return client, nil
 	}
 
-	spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, wantDir)
-	if err != nil {
-		release()
-		return nil, err
+	client, err := spawnWithSkipPerms(useSkipPerms)
+	if err != nil && useSkipPerms && isAntigravityUnsupportedSkipPermissionsErr(err) {
+		s.agyRuntimeMu.Lock()
+		s.agySkipPermsUnsupported = true
+		existingRestricted := s.agyRestrictedClient
+		s.agyRuntimeMu.Unlock()
+		if existingRestricted != nil {
+			return existingRestricted, nil
+		}
+		useSkipPerms = false
+		client, err = spawnWithSkipPerms(false)
 	}
-	var releaseOnce sync.Once
-	releaseAll := func() {
-		releaseOnce.Do(func() {
-			if cleanupTmp != nil {
-				cleanupTmp()
-			}
-			if release != nil {
-				release()
-			}
-		})
-	}
-	binVer := s.AntigravityBinaryStatus(ctx).InstalledVersion
-
-	var spawned *agyACPClient
-	client, err := startAntigravityACPClient(ctx, agyACPClientOptions{
-		Spec:            spec,
-		ClientVersion:   s.version,
-		RuntimeVersion:  binVer,
-		ClientFileReads: true,
-		ReleaseLease:    releaseAll,
-		ConnFactory:     s.agyConnFactory,
-		OnSessionUpdate: s.handleAntigravitySessionUpdate,
-		OnPermission:    s.handleAntigravityPermissionRequest,
-		OnElicitation:   s.handleAntigravityElicitationRequest,
-		OnReadTextFile:  s.handleAntigravityReadTextFile,
-		OnDisconnected: func(discErr error) {
-			s.procMu.Lock()
-			isClosed := s.closed
-			s.procMu.Unlock()
-			var abortOutOfTurn []*agyActiveTurnState
-			var detachedThreads []string
-			s.agyRuntimeMu.Lock()
-			if s.agyClient == spawned {
-				s.agyClient = nil
-				s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
-				for _, ts := range s.agyActiveTurns {
-					if ts != nil && ts.isOutOfTurn {
-						abortOutOfTurn = append(abortOutOfTurn, ts)
-					}
-				}
-				for tid := range s.agyDetachedTools {
-					detachedThreads = append(detachedThreads, tid)
-				}
-				if discErr != nil && !isClosed {
-					s.agyLastErr = discErr.Error()
-				}
-			}
-			s.agyRuntimeMu.Unlock()
-			for _, ts := range abortOutOfTurn {
-				ts.requestOutOfTurnFinish("disconnected")
-			}
-			for _, tid := range detachedThreads {
-				s.settleAntigravityDetachedTools(tid, "failed")
-			}
-			if !isClosed {
-				s.maybeBroadcastAntigravityStatus(context.Background())
-			}
-		},
-	})
 	if err != nil {
 		s.agyRuntimeMu.Lock()
 		s.agyLastErr = err.Error()
 		s.agyRuntimeMu.Unlock()
 		return nil, err
 	}
-	spawned = client
 
 	authCtx, authCancel := context.WithTimeout(ctx, 20*time.Second)
 	authRes, authErr := client.AuthenticateWithInfo(authCtx, authCfg.Method)
@@ -999,8 +1454,11 @@ func (s *Service) ensureAntigravityClient(ctx context.Context, projectRoot strin
 		_ = client.Close()
 		return nil, errors.New("service closed")
 	}
-	s.agyClient = client
-	s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+	if useSkipPerms {
+		s.agyClient = client
+	} else {
+		s.agyRestrictedClient = client
+	}
 	s.agyLastErr = ""
 	s.agyAuthSignedInMem = true
 	authChanged := false
@@ -1031,20 +1489,41 @@ func (s *Service) recycleAntigravityClientIf(target *agyACPClient) {
 	if target == nil {
 		return
 	}
+	var abortOutOfTurn []*agyActiveTurnState
+	var detachedThreads []string
+	var matched bool
 	s.agyRuntimeMu.Lock()
-	matches := s.agyClient == target
-	s.agyRuntimeMu.Unlock()
-	if matches {
-		s.recycleAntigravityClient()
+	if s.agyClient == target || s.agyRestrictedClient == target {
+		matched = true
+		abortOutOfTurn, detachedThreads = s.detachAntigravityClientLocked(target)
 	}
+	s.agyRuntimeMu.Unlock()
+	if !matched {
+		return
+	}
+	for _, ts := range abortOutOfTurn {
+		ts.requestOutOfTurnFinish("disconnected")
+	}
+	for _, tid := range detachedThreads {
+		s.settleAntigravityDetachedTools(tid, "failed")
+	}
+	s.checkpointBackgroundWork(false)
+	go func() { _ = target.Close() }()
 }
 
 func (s *Service) recycleAntigravityClient() {
 	var abortOutOfTurn []*agyActiveTurnState
 	var detachedThreads []string
+	var clients []*agyACPClient
 	s.agyRuntimeMu.Lock()
-	cur := s.agyClient
-	s.agyClient = nil
+	if s.agyClient != nil {
+		clients = append(clients, s.agyClient)
+		s.agyClient = nil
+	}
+	if s.agyRestrictedClient != nil {
+		clients = append(clients, s.agyRestrictedClient)
+		s.agyRestrictedClient = nil
+	}
 	s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 	for _, ts := range s.agyActiveTurns {
 		if ts != nil && ts.isOutOfTurn {
@@ -1061,8 +1540,9 @@ func (s *Service) recycleAntigravityClient() {
 	for _, tid := range detachedThreads {
 		s.settleAntigravityDetachedTools(tid, "failed")
 	}
-	if cur != nil {
-		go func() { _ = cur.Close() }()
+	s.checkpointBackgroundWork(false)
+	for _, cur := range clients {
+		go func(c *agyACPClient) { _ = c.Close() }(cur)
 	}
 }
 
@@ -1070,9 +1550,16 @@ func (s *Service) closeAntigravityRuntime() {
 	s.cancelActiveAntigravityLoginFlow(false)
 	var abortOutOfTurn []*agyActiveTurnState
 	var detachedThreads []string
+	var clients []*agyACPClient
 	s.agyRuntimeMu.Lock()
-	cur := s.agyClient
-	s.agyClient = nil
+	if s.agyClient != nil {
+		clients = append(clients, s.agyClient)
+		s.agyClient = nil
+	}
+	if s.agyRestrictedClient != nil {
+		clients = append(clients, s.agyRestrictedClient)
+		s.agyRestrictedClient = nil
+	}
 	s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 	for _, ts := range s.agyActiveTurns {
 		if ts != nil && ts.isOutOfTurn {
@@ -1089,7 +1576,7 @@ func (s *Service) closeAntigravityRuntime() {
 	for _, tid := range detachedThreads {
 		s.settleAntigravityDetachedTools(tid, "failed")
 	}
-	if cur != nil {
+	for _, cur := range clients {
 		_ = cur.Close()
 	}
 }
@@ -1223,8 +1710,8 @@ func (s *Service) handleAntigravityReadTextFile(_ context.Context, req agyReadTe
 	s.agyRuntimeMu.Lock()
 	activeTurn := s.agyActiveTurns[threadID]
 	var fallbackDir string
-	if s.agyClient != nil && s.agyClient.spec.Dir != "" && s.agyClient.spec.Dir != s.agyClient.spec.ProfileDir {
-		fallbackDir = s.agyClient.spec.Dir
+	if c := s.antigravityClientForThreadLocked(threadID); c != nil && c.spec.Dir != "" && c.spec.Dir != c.spec.ProfileDir {
+		fallbackDir = c.spec.Dir
 	}
 	s.agyRuntimeMu.Unlock()
 
@@ -1436,6 +1923,302 @@ func isNativeSlashCommandPrompt(prompt string) bool {
 	return strings.HasPrefix(strings.TrimLeft(prompt, " \t\r\n"), "/")
 }
 
+var (
+	// defaultAntigravitySlashCommands lists high-impact Antigravity built-in slash
+	// commands that must never trigger accidentally from Kong-injected context
+	// (handoff bundles, portable history, diffs, or scheduler instructions) even
+	// before available_commands_update arrives.
+	defaultAntigravitySlashCommands = []string{
+		"goal", "compact", "schedule", "browser", "plan",
+		"grill-me", "teamwork", "learn", "boost", "swarm",
+	}
+
+	// kongReservedAntigravitySlashCommands lists cross-engine commands owned by
+	// Kong itself. Mentioning them mid-sentence in a normal (non-slash) user
+	// prompt must not hijack the turn into Antigravity's native command loops
+	// (e.g., Antigravity's hidden /goal loop that emits <!-- GOAL_COMPLETE -->).
+	kongReservedAntigravitySlashCommands = []string{
+		"goal", "swarm", "compact",
+	}
+)
+
+func (s *Service) antigravityKnownSlashCommands() []string {
+	s.agyRuntimeMu.Lock()
+	advertised := append([]string(nil), s.agySlashCommands...)
+	s.agyRuntimeMu.Unlock()
+
+	seen := make(map[string]struct{}, len(defaultAntigravitySlashCommands)+len(advertised))
+	out := make([]string, 0, len(defaultAntigravitySlashCommands)+len(advertised))
+	add := func(raw string) {
+		name := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "/"))
+		if name == "" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	for _, cmd := range defaultAntigravitySlashCommands {
+		add(cmd)
+	}
+	for _, cmd := range advertised {
+		add(cmd)
+	}
+	return out
+}
+
+func isAntigravitySlashPrecedingIdentOrPathByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') ||
+		b == '_' || b == '.' || b == '-' || b == '/' || b == ':'
+}
+
+func isAntigravitySlashCmdChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') ||
+		(b >= 'A' && b <= 'Z') ||
+		(b >= '0' && b <= '9') ||
+		b == '_' || b == '-'
+}
+
+// neutralizeAntigravitySlashCommands inserts a zero-width space between '/' and
+// any standalone matching command name so Antigravity's ACP prompt scanner does
+// not hydrate accidental slash-command items out of handoff bundles, diffs,
+// instructions, or normal prose. File paths, URLs, and hyphenated/dotted path
+// segments (such as /scratch/goal-render or /goal.go) are left untouched.
+func neutralizeAntigravitySlashCommands(text string, commands []string) string {
+	if len(commands) == 0 || !strings.Contains(text, "/") {
+		return text
+	}
+	cmdSet := make(map[string]struct{}, len(commands))
+	for _, raw := range commands {
+		name := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "/"))
+		if name != "" {
+			cmdSet[name] = struct{}{}
+		}
+	}
+	if len(cmdSet) == 0 {
+		return text
+	}
+
+	var b strings.Builder
+	lastCopied := 0
+	for i := 0; i < len(text); i++ {
+		if text[i] != '/' {
+			continue
+		}
+		if i > 0 && isAntigravitySlashPrecedingIdentOrPathByte(text[i-1]) {
+			continue
+		}
+		end := i + 1
+		for end < len(text) && isAntigravitySlashCmdChar(text[end]) {
+			end++
+		}
+		if end == i+1 {
+			continue
+		}
+		if end < len(text) && (text[end] == '/' || text[end] == '.') {
+			continue
+		}
+		tok := strings.ToLower(text[i+1 : end])
+		if _, ok := cmdSet[tok]; !ok {
+			continue
+		}
+		if lastCopied == 0 && b.Len() == 0 {
+			b.Grow(len(text) + 16)
+		}
+		b.WriteString(text[lastCopied : i+1])
+		b.WriteString(antigravitySlashNeutralizer)
+		lastCopied = i + 1
+	}
+	if b.Len() == 0 {
+		return text
+	}
+	b.WriteString(text[lastCopied:])
+	return b.String()
+}
+
+func isAntigravityControlCommentPayload(inner string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(inner))
+	return upper == "GOAL_COMPLETE" || upper == "GOAL_CANCELLED"
+}
+
+func parseMarkdownFenceOpen(line string) (byte, int) {
+	i := 0
+	for i < len(line) && i < 3 && line[i] == ' ' {
+		i++
+	}
+	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
+		return 0, 0
+	}
+	ch := line[i]
+	count := 0
+	for i < len(line) && line[i] == ch {
+		count++
+		i++
+	}
+	if count < 3 {
+		return 0, 0
+	}
+	if ch == '`' && strings.IndexByte(line[i:], '`') >= 0 {
+		return 0, 0
+	}
+	return ch, count
+}
+
+func isMarkdownFenceClose(line string, fenceChar byte, fenceLen int) bool {
+	i := 0
+	for i < len(line) && i < 3 && line[i] == ' ' {
+		i++
+	}
+	count := 0
+	for i < len(line) && line[i] == fenceChar {
+		count++
+		i++
+	}
+	if count < fenceLen {
+		return false
+	}
+	return strings.Trim(line[i:], " \t") == ""
+}
+
+// stripAntigravityControlComments removes Antigravity native /goal HTML control
+// markers (<!-- GOAL_COMPLETE --> and <!-- GOAL_CANCELLED -->) outside fenced
+// code blocks and inline code spans so they never leak into assistant messages,
+// clipboard copies, or persisted session history.
+func stripAntigravityControlComments(text string) string {
+	if !strings.Contains(text, "<!--") {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	changed := false
+
+	var fenceChar byte
+	fenceLen := 0
+	inCodeTicks := 0
+
+	for _, rawLine := range lines {
+		line := strings.TrimSuffix(rawLine, "\r")
+		if fenceLen > 0 {
+			out = append(out, rawLine)
+			if isMarkdownFenceClose(line, fenceChar, fenceLen) {
+				fenceLen = 0
+				fenceChar = 0
+			}
+			continue
+		}
+		if fc, fl := parseMarkdownFenceOpen(line); fl > 0 {
+			fenceChar, fenceLen = fc, fl
+			inCodeTicks = 0
+			out = append(out, rawLine)
+			continue
+		}
+		if strings.TrimSpace(line) == "" {
+			inCodeTicks = 0
+			out = append(out, rawLine)
+			continue
+		}
+
+		cleaned, lineChanged := stripAntigravityControlCommentsInLine(line, &inCodeTicks)
+		if !lineChanged {
+			out = append(out, rawLine)
+			continue
+		}
+		changed = true
+		if strings.TrimSpace(cleaned) == "" {
+			// Drop lines that contained only control comment markers.
+			continue
+		}
+		cleaned = strings.TrimRight(cleaned, " \t")
+		if strings.HasSuffix(rawLine, "\r") {
+			cleaned += "\r"
+		}
+		out = append(out, cleaned)
+	}
+	if !changed {
+		return text
+	}
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+		out = out[:len(out)-1]
+	}
+	return strings.Join(out, "\n")
+}
+
+func stripAntigravityControlCommentsInLine(line string, inCodeTicks *int) (string, bool) {
+	if !strings.Contains(line, "<!--") {
+		// Advance inline code tick state even when no comment appears on this line.
+		for i := 0; i < len(line); {
+			if line[i] == '`' {
+				run := 0
+				for i+run < len(line) && line[i+run] == '`' {
+					run++
+				}
+				if *inCodeTicks == 0 {
+					*inCodeTicks = run
+				} else if run == *inCodeTicks {
+					*inCodeTicks = 0
+				}
+				i += run
+				continue
+			}
+			i++
+		}
+		return line, false
+	}
+
+	var b strings.Builder
+	lastCopied := 0
+	changed := false
+
+	for i := 0; i < len(line); {
+		if line[i] == '`' {
+			run := 0
+			for i+run < len(line) && line[i+run] == '`' {
+				run++
+			}
+			if *inCodeTicks == 0 {
+				*inCodeTicks = run
+			} else if run == *inCodeTicks {
+				*inCodeTicks = 0
+			}
+			i += run
+			continue
+		}
+		if *inCodeTicks == 0 && strings.HasPrefix(line[i:], "<!--") {
+			endRel := strings.Index(line[i+4:], "-->")
+			if endRel >= 0 && isAntigravityControlCommentPayload(line[i+4:i+4+endRel]) {
+				if !changed {
+					b.Grow(len(line))
+					changed = true
+				}
+				b.WriteString(line[lastCopied:i])
+				i = i + 4 + endRel + 3
+				lastCopied = i
+				continue
+			}
+		}
+		i++
+	}
+	if !changed {
+		return line, false
+	}
+	b.WriteString(line[lastCopied:])
+	return b.String(), true
+}
+
+func sanitizeAntigravityTurnsControlComments(turns []HydrateTurn) {
+	for ti := range turns {
+		for ii := range turns[ti].Items {
+			if turns[ti].Items[ii].Kind == "assistant" {
+				turns[ti].Items[ii].Text = stripAntigravityControlComments(turns[ti].Items[ii].Text)
+			}
+		}
+	}
+}
+
 func singleLineInstructionValue(v string) string {
 	return strings.Join(strings.Fields(v), " ")
 }
@@ -1585,32 +2368,31 @@ func resolveAntigravityTargetMode(runtimeMode string, available []string) string
 	if len(available) == 0 {
 		return ""
 	}
-	has := func(id string) bool {
+	find := func(id string) string {
 		for _, v := range available {
-			if strings.EqualFold(strings.TrimSpace(v), id) {
-				return true
+			trimmed := strings.TrimSpace(v)
+			if strings.EqualFold(trimmed, id) {
+				return trimmed
 			}
 		}
-		return false
+		return ""
 	}
 	switch NormalizeRuntimeMode(runtimeMode) {
 	case RuntimeModeFullAccess:
-		if has("yolo") {
-			return "yolo"
-		}
-		if has("auto_edit") {
-			return "auto_edit"
+		for _, cand := range []string{"yolo", "auto", "auto_edit", "accept-edits"} {
+			if m := find(cand); m != "" {
+				return m
+			}
 		}
 	case RuntimeModeWorkspaceWrite:
-		if has("auto_edit") {
-			return "auto_edit"
-		}
-		if has("default") {
-			return "default"
+		for _, cand := range []string{"auto_edit", "accept-edits", "default"} {
+			if m := find(cand); m != "" {
+				return m
+			}
 		}
 	default:
-		if has("default") {
-			return "default"
+		if m := find("default"); m != "" {
+			return m
 		}
 	}
 	return ""
@@ -1629,7 +2411,7 @@ func (s *Service) ensureAntigravitySession(
 	toolsSig string,
 ) (threadID, resolvedModel, resolvedEffort string, err error) {
 	meta := buildAntigravitySessionMeta(client.initRes, client.runtimeVersion, sess, s.stateDir, proj.RootPath)
-	threadID = sess.ActiveNativeThreadID()
+	threadID = sess.NativeThreadIDForEngine(EngineAntigravity)
 
 	var additionalDirs []string
 	if mediaDir := s.antigravitySessionMediaDir(sess.ID); mediaDir != "" {
@@ -1642,6 +2424,15 @@ func (s *Service) ensureAntigravitySession(
 	s.agyRuntimeMu.Lock()
 	loadedMeta, alreadyLoaded := s.agyLoadedSessions[threadID]
 	s.agyRuntimeMu.Unlock()
+
+	loadedOnTarget := alreadyLoaded && (loadedMeta.client == nil || loadedMeta.client == client)
+	if threadID != "" && alreadyLoaded && loadedMeta.client != nil && loadedMeta.client != client {
+		// Runtime mode switched between skip-permissions and restricted ACP processes:
+		// release the thread on the previous process before resuming on the new one.
+		closeCtx, closeCancel := context.WithTimeout(ctx, 2*time.Second)
+		_ = loadedMeta.client.SessionClose(closeCtx, threadID)
+		closeCancel()
+	}
 
 	var cfgOpts []agyConfigOption
 	var modesCurrent string
@@ -1669,7 +2460,7 @@ func (s *Service) ensureAntigravitySession(
 		}
 		cfgOpts = res.ConfigOptions
 		extractModes(res)
-	} else if !alreadyLoaded || !s.isSharedMCPAttached(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig) {
+	} else if !loadedOnTarget || !s.isSharedMCPAttached(sess.ID, threadID, mcpEndpoint, mcpToken, toolsSig) {
 		s.maybeStageImportedAntigravityDB(client.spec.ACPDir, sess)
 		s.beginAntigravitySessionLoad(threadID)
 		res, rErr := client.SessionResume(ctx, threadID, proj.RootPath, additionalDirs, mcpServers, meta)
@@ -1799,6 +2590,7 @@ func (s *Service) ensureAntigravitySession(
 		s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 	}
 	nextMeta := agyLoadedSessionMeta{
+		client:           client,
 		configOptions:    cfgOpts,
 		currentModel:     resolvedModel,
 		currentEffort:    resolvedEffort,
@@ -1807,9 +2599,11 @@ func (s *Service) ensureAntigravitySession(
 		hasMcp:           len(mcpServers) > 0,
 		lastKnownStepIdx: -1,
 	}
-	if reusedLoaded {
+	if reusedLoaded || alreadyLoaded {
 		if existing, ok := s.agyLoadedSessions[threadID]; ok {
-			nextMeta.hasMcp = existing.hasMcp
+			if reusedLoaded {
+				nextMeta.hasMcp = existing.hasMcp
+			}
 			nextMeta.deliveredInstState = existing.deliveredInstState
 			nextMeta.deliveredRuntimeInfo = existing.deliveredRuntimeInfo
 			nextMeta.compactionSeq = existing.compactionSeq
@@ -1823,6 +2617,7 @@ func (s *Service) ensureAntigravitySession(
 			nextMeta.pendingWakeupDBPath = existing.pendingWakeupDBPath
 			nextMeta.pendingWakeupStepIdx = existing.pendingWakeupStepIdx
 			nextMeta.pendingWakeupWatching = existing.pendingWakeupWatching
+			nextMeta.pendingWakeupWatchSeq = existing.pendingWakeupWatchSeq
 			nextMeta.lastKnownStepIdx = existing.lastKnownStepIdx
 		}
 	}
@@ -2160,7 +2955,22 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		return Session{}, "", errors.New("prompt must not be empty")
 	}
 
-	client, err := s.ensureAntigravityClient(ctx, proj.RootPath)
+	effModel := strings.TrimSpace(opts.Model)
+	if effModel == "" && sess.EffectiveEngine() == EngineAntigravity {
+		effModel = sess.UserSelection.Model
+	}
+	effEffort := strings.TrimSpace(opts.ReasoningEffort)
+	if effEffort == "" && sess.EffectiveEngine() == EngineAntigravity {
+		effEffort = sess.UserSelection.Effort
+	}
+	persistedRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
+	effRuntime := persistedRuntime
+	if strings.TrimSpace(opts.runtimeModeOverride) != "" {
+		effRuntime = NormalizeRuntimeMode(opts.runtimeModeOverride)
+	}
+	wantSkipPermissions := effRuntime == RuntimeModeFullAccess && allSchedulersNil(&sess)
+
+	client, err := s.ensureAntigravityClientForMode(ctx, proj.RootPath, wantSkipPermissions)
 	if err != nil {
 		_, snap, _ := s.store.UpdateSession(sess.ID, func(st *Session) {
 			st.Status = "error"
@@ -2168,14 +2978,6 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		})
 		s.notifyIndexChanged(snap)
 		return Session{}, "", err
-	}
-
-	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
-	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
-	persistedRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
-	effRuntime := persistedRuntime
-	if strings.TrimSpace(opts.runtimeModeOverride) != "" {
-		effRuntime = NormalizeRuntimeMode(opts.runtimeModeOverride)
 	}
 
 	// Populate side-chat inline context before first turn if needed.
@@ -2194,7 +2996,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
 	rpcCtx, cancel := context.WithTimeout(ctx, turnRPCWaitTimeout)
-	prevThreadID := sess.ActiveNativeThreadID()
+	prevThreadID := sess.NativeThreadIDForEngine(EngineAntigravity)
 	threadID, resolvedModel, resolvedEffort, err := s.ensureAntigravitySession(rpcCtx, client, sess, proj, effModel, effEffort, effRuntime, mcpEndpoint, mcpToken, toolsSig)
 	cancel()
 	if err != nil {
@@ -2236,7 +3038,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 
 	autoTitle := sess.Title
 	if strings.TrimSpace(autoTitle) == "" {
-		titleSeed := firstNonEmptyString(opts.titleSeed, trimmedPrompt)
+		titleSeed := firstNonEmptyString(opts.TitleSeed, opts.titleSeed, trimmedPrompt)
 		if titleSeed == "" && len(cleanMedia) > 0 {
 			basePath := ""
 			if cleanMedia[0].Path != "" {
@@ -2271,6 +3073,8 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	var pendingInstState *agyPromptInstructionState
 	var pendingRuntimeInfo string
 	if !isSlashCmd {
+		allSlashCmds := s.antigravityKnownSlashCommands()
+		providerPrompt = neutralizeAntigravitySlashCommands(providerPrompt, kongReservedAntigravitySlashCommands)
 		liveBudgetIn := HandoffBudgetInput{
 			TokenCap:           ResolveHandoffTokenCap(),
 			UserText:           prompt,
@@ -2280,13 +3084,13 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		}
 		if sess.SideChat != nil && sess.SideChat.MergeBackPending && strings.TrimSpace(sess.SideChat.MergeBackDigest) != "" {
 			mergeBackPrefix = makeMergeBackPrefix(sess.SideChat.MergeBackDigest)
-			providerPrompt = mergeBackPrefix + conversationContextSeparator + providerPrompt
+			providerPrompt = neutralizeAntigravitySlashCommands(mergeBackPrefix, allSlashCmds) + conversationContextSeparator + providerPrompt
 		}
 		if !contextAlreadyDelivered {
 			if sideContext := sideChatInlineContext(sess); sideContext != "" {
 				bounded := s.enforceSessionInlineContextBudget(sess, sideContext, liveBudgetIn)
 				if bounded != "" {
-					providerPrompt = bounded + conversationContextSeparator + providerPrompt
+					providerPrompt = neutralizeAntigravitySlashCommands(bounded, allSlashCmds) + conversationContextSeparator + providerPrompt
 					deliveredSideContext = bounded
 					deliverContext = true
 				}
@@ -2295,7 +3099,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 			// Native thread rotated (e.g. fallback from stale external thread): carry budgeted portable history.
 			hist := s.loadAntigravitySessionData(sess.ID)
 			if handoffCtx := BuildPortableHistoryHandoff("full_thread_summary", sess.ID, hist.Turns, liveBudgetIn); strings.TrimSpace(handoffCtx) != "" {
-				providerPrompt = handoffCtx + conversationContextSeparator + providerPrompt
+				providerPrompt = neutralizeAntigravitySlashCommands(handoffCtx, allSlashCmds) + conversationContextSeparator + providerPrompt
 			}
 		}
 
@@ -2312,16 +3116,29 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 			creationFallback: creationFallbackNeeded && creationFallbackText != "",
 			appendPrompt:     strings.TrimSpace(opts.appendPrompt),
 		}
+		safeAppendContext := opts.AppendContext
+		if len(opts.AppendContext) > 0 {
+			safeAppendContext = make([]string, len(opts.AppendContext))
+			for i, ctxLine := range opts.AppendContext {
+				safeAppendContext[i] = neutralizeAntigravitySlashCommands(ctxLine, allSlashCmds)
+			}
+		}
 		wrappedPrompt, baseDelivered := wrapAntigravityPromptWithInstructions(
 			providerPrompt,
 			curInstState,
 			sessMeta.deliveredInstState,
 			compacted,
-			creationFallbackText,
-			opts.AppendContext...,
+			neutralizeAntigravitySlashCommands(creationFallbackText, allSlashCmds),
+			safeAppendContext...,
 		)
+		// Neutralize any slash commands inside the <kong_instructions> block (e.g. from profile appendPrompt)
+		// without mutating curInstState deduplication keys.
+		if closeIdx := strings.Index(wrappedPrompt, "</kong_instructions>"); closeIdx > 0 && strings.HasPrefix(wrappedPrompt, "<kong_instructions>") {
+			wrappedPrompt = neutralizeAntigravitySlashCommands(wrappedPrompt[:closeIdx], allSlashCmds) + wrappedPrompt[closeIdx:]
+		}
 		if opts.Handoff != nil {
-			wrappedPrompt = FormatHandoffContext(*opts.Handoff) + "\n\n" + wrappedPrompt
+			handoffBlock := neutralizeAntigravitySlashCommands(FormatHandoffContext(*opts.Handoff), allSlashCmds)
+			wrappedPrompt = handoffBlock + "\n\n" + wrappedPrompt
 		}
 		providerPrompt = wrappedPrompt
 		if baseDelivered {
@@ -2340,7 +3157,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 			effEffortForInfo,
 		)
 		if compacted || sessMeta.deliveredRuntimeInfo != rtInfo {
-			pendingRuntimeInfo = rtInfo
+			pendingRuntimeInfo = neutralizeAntigravitySlashCommands(rtInfo, allSlashCmds)
 		}
 	}
 
@@ -2377,6 +3194,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 
 	persistUserSelection := opts.ProfileOverride == nil
 	updated, snap, err := s.store.UpdateSession(sess.ID, func(st *Session) {
+		engineChanged := st.EffectiveEngine() != EngineAntigravity
 		if persistUserSelection {
 			st.UserSelection.Driver = DriverACP
 			st.UserSelection.ProviderInstanceID = "acp:antigravity"
@@ -2398,18 +3216,24 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		if persistUserSelection {
 			if resolvedModel != "" {
 				st.UserSelection.Model = resolvedModel
-			} else if effModel != "" {
+			} else if effModel != "" || engineChanged {
 				st.UserSelection.Model = effModel
 			}
 			if resolvedEffort != "" {
 				st.UserSelection.Effort = resolvedEffort
-			} else if effEffort != "" {
+			} else if effEffort != "" || engineChanged {
 				st.UserSelection.Effort = effEffort
+			}
+			if engineChanged {
+				st.UserSelection.ServiceTier = ""
 			}
 		}
 		if st.Title == "" && autoTitle != "" {
 			st.Title = autoTitle
 			st.TitleAuto = true
+		}
+		if opts.Handoff != nil && !isSlashCmd {
+			st.PendingHandoff = nil
 		}
 		st.MessageCount++
 		if mergeBackPrefix != "" {
@@ -2471,12 +3295,14 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 		Media:       append([]MediaInput(nil), cleanMedia...),
 		Skills:      append([]SkillInput(nil), cleanSkills...),
 		Mentions:    append([]MentionInput(nil), cleanMentions...),
+		StartedAtMs: nowMs,
 		Status:      "completed",
 	}
 
 	promptCtx, promptCancel := context.WithCancel(context.Background())
 	promptQueuedCh := make(chan struct{})
 	turnState := &agyActiveTurnState{
+		client:               client,
 		sessionID:            sess.ID,
 		threadID:             threadID,
 		turnID:               turnID,
@@ -2531,7 +3357,7 @@ func (s *Service) startAntigravityTurn(ctx context.Context, sess Session, proj P
 	s.agyActiveTurns[threadID] = turnState
 	s.agyRuntimeMu.Unlock()
 
-	s.emitEvent(SessionEvent{
+	s.emitResourceSessionEvent(EngineAntigravity, SessionEvent{
 		Type:      "turn_started",
 		SessionID: sess.ID,
 		ThreadID:  threadID,
@@ -2623,17 +3449,157 @@ func (s *Service) runAntigravityPromptGoroutine(
 		}()
 	}
 
-	promptRes, promptErr := client.SessionPromptWithQueued(promptCtx, ts.threadID, blocks, markQueued)
-	close(watchdogDone)
+	curBlocks := blocks
+	var promptRes agyPromptResult
+	var promptErr error
+	for {
+		promptRes, promptErr = client.SessionPromptWithQueued(promptCtx, ts.threadID, curBlocks, markQueued)
+		// Drain every queued session/update emitted before the session/prompt reply arrived.
+		client.FlushNotifs()
 
-	// Drain every queued session/update emitted before the session/prompt reply arrived.
-	client.FlushNotifs()
+		if promptErr != nil || ts.inactivityTimedOut.Load() || ts.cancelRequested.Load() ||
+			promptRes.StopReason == "cancelled" || promptRes.StopReason == "error" {
+			break
+		}
+		resumePrompt, ok := s.prepareAntigravityAutoResume(promptCtx, ts, promptRes.StopReason)
+		if !ok {
+			break
+		}
+		s.reconcileAntigravityTurnTokenUsage(ts, promptRes.Usage)
+		curBlocks = []map[string]any{{"type": "text", "text": resumePrompt}}
+	}
+	close(watchdogDone)
 
 	finishCh := s.beginAntigravityTurnFinish(ts)
 	s.completeAntigravityTurn(ts, promptRes, promptErr, false, finishCh)
 	if ts.inactivityTimedOut.Load() {
 		// Recycle a wedged agy child process after an inactivity timeout so the next turn starts clean.
 		s.recycleAntigravityClientIf(client)
+	}
+}
+
+func antigravityAutoResumePrompt(outcome *usagesvc.AntigravityTurnErrorOutcome, isOutOfTurn bool) string {
+	if outcome == nil || outcome.ThreadBroken || outcome.Class == "usage_limit" {
+		return ""
+	}
+	if p := strings.TrimSpace(outcome.ResumePrompt); p != "" {
+		return p
+	}
+	// An out-of-turn wakeup only fires inside an already-authenticated live conversation,
+	// so a 401 on its very first LLM call after a long background task is also the hourly
+	// OAuth token-refresh race (google-antigravity/antigravity-cli#1091).
+	if isOutOfTurn && outcome.Code == "UNAUTHENTICATED" {
+		return "continue"
+	}
+	return ""
+}
+
+func (s *Service) prepareAntigravityAutoResume(ctx context.Context, ts *agyActiveTurnState, stopReason string) (string, bool) {
+	if ts == nil || ts.autoResumed || ts.cancelRequested.Load() || ts.inactivityTimedOut.Load() || ctx.Err() != nil {
+		return "", false
+	}
+	outcome := inspectAntigravityTurnOutcomeFn(ts.dbPath, ts.preStepIdx, stopReason, time.Now())
+	resumePrompt := antigravityAutoResumePrompt(outcome, ts.isOutOfTurn)
+	if resumePrompt == "" {
+		ts.preInspectedChecked = true
+		ts.preInspectedOutcome = outcome
+		return "", false
+	}
+
+	s.procMu.Lock()
+	closed := s.closed
+	s.procMu.Unlock()
+	if closed {
+		ts.preInspectedChecked = true
+		ts.preInspectedOutcome = outcome
+		return "", false
+	}
+
+	s.agyRuntimeMu.Lock()
+	stillActive := s.agyActiveTurns[ts.threadID] == ts
+	s.agyRuntimeMu.Unlock()
+	if !stillActive {
+		return "", false
+	}
+
+	// Give agy's background OAuth refresh goroutine (browser.go) or transient edge fault
+	// a brief window to settle before sending the single automatic continuation prompt.
+	backoff := agyAutoResumeBackoff
+	if backoff > 0 && outcome.Code != "UNAUTHENTICATED" {
+		backoff = min(backoff, 500*time.Millisecond)
+	}
+	if backoff > 0 {
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", false
+		case <-timer.C:
+		}
+	}
+	if ts.cancelRequested.Load() || ts.inactivityTimedOut.Load() || ctx.Err() != nil {
+		return "", false
+	}
+
+	ts.autoResumed = true
+	ts.preInspectedChecked = false
+	ts.preInspectedOutcome = nil
+	if ts.dbPath != "" {
+		if idx, idxErr := usagesvc.InspectAntigravityMaxStepIndex(ts.dbPath); idxErr == nil && idx >= 0 {
+			ts.preStepIdx = idx
+		}
+	}
+	ts.touchActivity()
+
+	s.diagEvent("antigravity", "turn.auto_resume", map[string]any{
+		"session_id":  ts.sessionID,
+		"thread_id":   ts.threadID,
+		"turn_id":     ts.turnID,
+		"out_of_turn": ts.isOutOfTurn,
+		"code":        outcome.Code,
+		"reason":      redact.Line(outcome.Message),
+	})
+	return resumePrompt, true
+}
+
+func (s *Service) resetBrokenAntigravityThread(sessionID, oldThreadID string, client *agyACPClient, turns []HydrateTurn) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if oldThreadID != "" {
+		s.agyRuntimeMu.Lock()
+		delete(s.agyLoadedSessions, oldThreadID)
+		s.agyRuntimeMu.Unlock()
+		if client != nil {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = client.SessionClose(closeCtx, oldThreadID)
+			cancel()
+		}
+	}
+	handoffCtx := BuildPortableHistoryHandoff(
+		"broken_thread_recovery",
+		sessionID,
+		turns,
+		HandoffBudgetInput{
+			TokenCap:           ResolveHandoffTokenCap(),
+			ModelContextWindow: s.resolveSessionModelContextWindow(sessionID),
+		},
+	)
+	if _, snap, _, err := s.store.UpdateSessionAny(sessionID, true, func(st *Session) bool {
+		st.ClearActiveProviderThread()
+		sc := st.EnsureSideChatState()
+		if strings.TrimSpace(handoffCtx) != "" {
+			sc.ContextFraming = "The previous Antigravity native session could not be resumed. Continue using the conversation history below as context."
+			sc.ContextDigest = handoffCtx
+			sc.ContextDelivered = false
+		} else {
+			sc.ContextFraming = ""
+			sc.ContextDigest = ""
+			sc.ContextDelivered = false
+		}
+		return true
+	}); err == nil {
+		s.notifyIndexChanged(s.withPendingCounts(snap))
 	}
 }
 
@@ -3135,7 +4101,13 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		}
 	default:
 		if !superseded {
-			if outcome := inspectAntigravityTurnOutcomeFn(ts.dbPath, ts.preStepIdx, promptRes.StopReason, time.Now()); outcome != nil {
+			var outcome *usagesvc.AntigravityTurnErrorOutcome
+			if ts.preInspectedChecked {
+				outcome = ts.preInspectedOutcome
+			} else {
+				outcome = inspectAntigravityTurnOutcomeFn(ts.dbPath, ts.preStepIdx, promptRes.StopReason, time.Now())
+			}
+			if outcome != nil {
 				inspectedOutcome = outcome
 				turnStatus = "failed"
 				sessionStatus = "error"
@@ -3145,7 +4117,7 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	}
 
 	preserveBackground := turnStatus == "completed"
-	detachedRefs, settledToolIDs := s.finalizeAntigravityTurnItems(ts, promptRes, promptErr, preserveBackground)
+	detachedRefs, settledToolIDs, convBusy := s.finalizeAntigravityTurnItems(ts, promptRes, promptErr, preserveBackground)
 
 	latestStepIdx := int64(-1)
 	if ts.dbPath != "" {
@@ -3155,6 +4127,8 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	}
 
 	var tailRefs []*agyDetachedToolRef
+	var subagentWatchRefs []*agyDetachedToolRef
+	armedEarlyWakeup := false
 	s.agyRuntimeMu.Lock()
 	if len(detachedRefs) > 0 {
 		if s.agyDetachedTools == nil {
@@ -3174,6 +4148,8 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 			}
 			if ptr.item.Kind == "command" && (ptr.dbPath != "" || !ptr.isDaemon) {
 				tailRefs = append(tailRefs, ptr)
+			} else if ptr.item.Kind == "subagent" && (ptr.asyncSubagent || hasAntigravityAsyncChildThreads(ptr.item)) {
+				subagentWatchRefs = append(subagentWatchRefs, ptr)
 			}
 			byTool[ptr.toolCallID] = ptr
 		}
@@ -3181,19 +4157,43 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 	if len(settledToolIDs) > 0 {
 		s.recordAntigravitySettledToolsLocked(ts.threadID, settledToolIDs)
 	}
-	if latestStepIdx >= 0 {
+	if latestStepIdx >= 0 || (!superseded && turnStatus == "completed" && len(detachedRefs) == 0 && convBusy && ts.dbPath != "" && agyOutOfTurnWakeupGrace > 0) {
 		if s.agyLoadedSessions == nil {
 			s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 		}
-		meta := s.agyLoadedSessions[ts.threadID]
+		meta, hasMeta := s.agyLoadedSessions[ts.threadID]
+		if !hasMeta {
+			meta.lastKnownStepIdx = -1
+		}
 		if latestStepIdx > meta.lastKnownStepIdx {
 			meta.lastKnownStepIdx = latestStepIdx
-			s.agyLoadedSessions[ts.threadID] = meta
 		}
+		// If a turn returned end_turn right as a background tool already settled and
+		// queued a wakeup turn in the trajectory DB, arm pendingWakeup so the session never
+		// drops to Recents before the out-of-turn wakeup begins (including back-to-back out-of-turn wakeups).
+		if !superseded && turnStatus == "completed" && len(detachedRefs) == 0 && convBusy && ts.dbPath != "" && agyOutOfTurnWakeupGrace > 0 {
+			now := time.Now()
+			if !now.Before(meta.suppressOutOfTurnUntil) {
+				meta.pendingWakeupSessionID = ts.sessionID
+				meta.pendingWakeupUntil = now.Add(agyOutOfTurnWakeupGrace)
+				if agyPromptInactivityTimeout > 0 {
+					meta.pendingWakeupMaxUntil = now.Add(agyPromptInactivityTimeout)
+				} else {
+					meta.pendingWakeupMaxUntil = time.Time{}
+				}
+				meta.pendingWakeupDBPath = ts.dbPath
+				meta.pendingWakeupStepIdx = ts.preStepIdx
+				armedEarlyWakeup = true
+			}
+		}
+		s.agyLoadedSessions[ts.threadID] = meta
 	}
 	s.agyRuntimeMu.Unlock()
 	for _, ptr := range tailRefs {
 		s.startAntigravityDetachedLogTailer(ptr)
+	}
+	for _, ptr := range subagentWatchRefs {
+		s.startAntigravityDetachedSubagentWatcher(ptr)
 	}
 
 	s.batcher.FlushTurn(ts.sessionID, ts.turnID)
@@ -3288,6 +4288,12 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		hist.Turns = append(hist.Turns, completedTurn)
 		hist.Turns, _ = dedupeAntigravityTranscriptShadowTurns(hist.Turns, ts.threadID)
 		s.saveAntigravitySessionData(ts.sessionID, hist)
+		if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded {
+			s.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
+		}
+	} else if inspectedOutcome != nil && inspectedOutcome.ThreadBroken && !superseded {
+		hist := s.loadAntigravitySessionData(ts.sessionID)
+		s.resetBrokenAntigravityThread(ts.sessionID, ts.threadID, ts.client, hist.Turns)
 	}
 
 	sess, _, foundSess := s.store.FindSessionAny(ts.sessionID)
@@ -3347,20 +4353,28 @@ func (s *Service) completeAntigravityTurn(ts *agyActiveTurnState, promptRes agyP
 		}
 	}
 
-	s.emitEvent(SessionEvent{
-		Type:         "turn_completed",
-		SessionID:    ts.sessionID,
-		ThreadID:     ts.threadID,
-		TurnID:       ts.turnID,
-		Status:       turnStatus,
-		DurationMs:   elapsedMs,
-		Error:        errMsg,
-		WillContinue: holdRunning,
-		TurnItems:    eventTurnItems,
+	bgState := s.backgroundTaskStateForSession(ts.sessionID)
+	willContinue := holdRunning || (turnStatus == "completed" && (bgState.count > 0 || bgState.wakeupPending))
+	s.emitResourceSessionEvent(EngineAntigravity, SessionEvent{
+		Type:                    "turn_completed",
+		SessionID:               ts.sessionID,
+		ThreadID:                ts.threadID,
+		TurnID:                  ts.turnID,
+		Status:                  turnStatus,
+		DurationMs:              elapsedMs,
+		CompletedAtMs:           nowMs,
+		Error:                   errMsg,
+		WillContinue:            willContinue,
+		BackgroundTaskCount:     bgState.count,
+		BackgroundWakeupPending: bgState.wakeupPending,
+		TurnItems:               eventTurnItems,
 	})
 	// Release the per-thread finish barrier after session status, index notification, and
 	// turn_completed are emitted so subsequent detached-tool/wakeup updates cannot interleave.
 	releaseFinish()
+	if armedEarlyWakeup {
+		s.ensureAntigravityPendingWakeupWatcher(ts.sessionID)
+	}
 
 	s.diagEvent("antigravity", "turn.completed", map[string]any{
 		"session_id":     ts.sessionID,
@@ -3520,8 +4534,16 @@ func (s *Service) runAntigravityOutOfTurnMonitor(
 				resetTimer(nextDelay())
 				continue
 			}
+			promptRes := agyPromptResult{StopReason: "end_turn"}
+			var promptErr error
+			if client != nil {
+				if resumePrompt, ok := s.prepareAntigravityAutoResume(outCtx, ts, "end_turn"); ok {
+					promptRes, promptErr = client.SessionPrompt(outCtx, ts.threadID, []map[string]any{{"type": "text", "text": resumePrompt}})
+					client.FlushNotifs()
+				}
+			}
 			finishCh := s.beginAntigravityTurnFinish(ts)
-			s.completeAntigravityTurn(ts, agyPromptResult{StopReason: "end_turn"}, nil, false, finishCh)
+			s.completeAntigravityTurn(ts, promptRes, promptErr, false, finishCh)
 			return
 		}
 	}
@@ -3557,7 +4579,7 @@ func (s *Service) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTur
 		s.agyRuntimeMu.Unlock()
 		return nil
 	}
-	client := s.agyClient
+	client := s.antigravityClientForThreadLocked(tid)
 	s.agyRuntimeMu.Unlock()
 	if client == nil {
 		return nil
@@ -3592,6 +4614,7 @@ func (s *Service) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTur
 	outCtx, outCancel := context.WithCancel(context.Background())
 	readyCh := make(chan struct{})
 	ts := &agyActiveTurnState{
+		client:            client,
 		sessionID:         sess.ID,
 		threadID:          tid,
 		turnID:            turnID,
@@ -3624,7 +4647,7 @@ func (s *Service) ensureAntigravityOutOfTurnState(threadID string) *agyActiveTur
 		}
 		return existing
 	}
-	if s.agyLoadingSessions[tid] > 0 || s.agyClient != client {
+	if s.agyLoadingSessions[tid] > 0 || s.antigravityClientForThreadLocked(tid) != client {
 		s.agyRuntimeMu.Unlock()
 		outCancel()
 		return nil
@@ -3761,17 +4784,31 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 		}
 	}
 	if settled && (merged.Kind == "subagent" || merged.Kind == "collab") && dbPath != "" {
-		if launches, lErr := usagesvc.InspectAntigravitySubagentRecords(dbPath, preStepIdx); lErr == nil && len(launches) > 0 {
-			s.enrichAntigravitySubagentItem(sessionID, threadID, turnID, merged.StartedAtMs, merged.Status, &merged, launches, make(map[string]bool))
+		if launches, lErr := inspectAntigravitySubagentRecordsFn(dbPath, preStepIdx); lErr == nil && len(launches) > 0 {
+			if merged.Kind == "subagent" && merged.Status == "completed" {
+				if s.reconcileAntigravitySubagentFromDB(dbPath, merged.StartedAtMs, &merged, launches, make(map[string]bool)) {
+					settled = false
+				} else if hasAntigravityAsyncChildThreads(merged) {
+					s.syncAntigravitySubagentSessions(sessionID, threadID, turnID, merged.StartedAtMs, &merged)
+				}
+			} else {
+				s.enrichAntigravitySubagentItem(sessionID, threadID, turnID, merged.StartedAtMs, merged.Status, &merged, launches, make(map[string]bool))
+			}
 		}
 	}
 
 	var activeOutOfTurn *agyActiveTurnState
 	var tailCancel context.CancelFunc
+	var watchSubagentRef *agyDetachedToolRef
 	bgCountChanged := false
 	hasRemainingNonDaemonBg := false
 	wakeupDBPath := ""
 	wakeupStepIdx := int64(-1)
+	if !settled && merged.Kind == "subagent" && hasAntigravityAsyncChildThreads(merged) {
+		if created, _ := s.syncAntigravitySubagentSessions(sessionID, threadID, turnID, merged.StartedAtMs, &merged); created {
+			bgCountChanged = true
+		}
+	}
 	s.agyRuntimeMu.Lock()
 	if curByTool := s.agyDetachedTools[threadID]; curByTool != nil {
 		if settled {
@@ -3797,6 +4834,12 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 			hadProgress := merged.Output != curRef.item.Output || merged.Text != curRef.item.Text
 			curRef.item = cloneTurnItem(merged)
 			curRef.isDaemon = curRef.isDaemon || isDaemon
+			if merged.Kind == "subagent" && hasAntigravityAsyncChildThreads(merged) {
+				curRef.asyncSubagent = true
+				if curRef.tailCancel == nil {
+					watchSubagentRef = curRef
+				}
+			}
 			if hadProgress {
 				curRef.lastOutputAt = time.Now()
 				if curRef.stalledSinceMs != 0 {
@@ -3834,7 +4877,10 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 			if s.agyLoadedSessions == nil {
 				s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 			}
-			meta := s.agyLoadedSessions[threadID]
+			meta, hasMeta := s.agyLoadedSessions[threadID]
+			if !hasMeta {
+				meta.lastKnownStepIdx = -1
+			}
 			now := time.Now()
 			if !now.Before(meta.suppressOutOfTurnUntil) {
 				meta.pendingWakeupSessionID = sessionID
@@ -3845,10 +4891,7 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 					meta.pendingWakeupMaxUntil = time.Time{}
 				}
 				meta.pendingWakeupDBPath = dbPath
-				stepIdx := meta.lastKnownStepIdx
-				if stepIdx < 0 {
-					stepIdx = preStepIdx
-				}
+				stepIdx := max(meta.lastKnownStepIdx, preStepIdx)
 				meta.pendingWakeupStepIdx = stepIdx
 				s.agyLoadedSessions[threadID] = meta
 				armedPendingWakeup = true
@@ -3860,6 +4903,9 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 	s.agyRuntimeMu.Unlock()
 	if tailCancel != nil {
 		tailCancel()
+	}
+	if watchSubagentRef != nil {
+		s.startAntigravityDetachedSubagentWatcher(watchSubagentRef)
 	}
 	// If the last finite detached background tool just settled and the conversation DB already
 	// confirms an active wakeup/planner turn, promote directly to out-of-turn running state before
@@ -3873,13 +4919,13 @@ func (s *Service) handleAntigravityDetachedToolUpdate(threadID string, raw json.
 		}
 	}
 	if armedPendingWakeup && !promotedOutOfTurn {
-		s.ensureAntigravityPendingWakeupQueueWatcher(sessionID)
+		s.ensureAntigravityPendingWakeupWatcher(sessionID)
 	}
 	if !armedPendingWakeup && !hasRemainingNonDaemonBg && activeOutOfTurn == nil && bgCountChanged {
 		s.clearIdleAntigravityCycles([]string{sessionID})
 	}
 	if bgCountChanged && !promotedOutOfTurn {
-		s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+		s.notifyBackgroundWorkChanged()
 	}
 	if activeOutOfTurn != nil {
 		activeOutOfTurn.touchActivity()
@@ -3980,7 +5026,7 @@ func (s *Service) settleAntigravityDetachedTools(threadID, status string) {
 		}
 	}
 	if hadNonDaemon {
-		s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+		s.notifyBackgroundWorkChanged()
 	}
 
 	nowMs := time.Now().UnixMilli()
@@ -3996,6 +5042,14 @@ func (s *Service) settleAntigravityDetachedTools(threadID, status string) {
 					it.Subagents[j].Status = status
 					if it.Subagents[j].CompletedAtMs <= 0 {
 						it.Subagents[j].CompletedAtMs = nowMs
+					}
+					if strings.TrimSpace(it.Subagents[j].ThreadID) != "" {
+						if it.Subagents[j].Result == "" {
+							if resText := s.summarizeAntigravitySubagentTranscript(it.Subagents[j].ThreadID); resText != "" {
+								it.Subagents[j].Result = resText
+							}
+						}
+						s.upsertAntigravityChildSubagentSession(ref.sessionID, tid, ref.turnID, it.StartedAtMs, &it.Subagents[j])
 					}
 				}
 			}
@@ -4061,7 +5115,10 @@ func (s *Service) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason
 		return
 	}
 	tailCancel = ref.tailCancel
-	curClient = s.agyClient
+	curClient = ref.client
+	if curClient == nil {
+		curClient = s.antigravityClientForThreadLocked(tid)
+	}
 	it = cloneTurnItem(ref.item)
 	delete(byTool, toolCallID)
 	if len(byTool) == 0 {
@@ -4134,7 +5191,7 @@ func (s *Service) timeoutAntigravityDetachedTool(ref *agyDetachedToolRef, reason
 	if !otherFiniteOnSession && sessionID != "" {
 		s.clearIdleAntigravityCycles([]string{sessionID})
 	}
-	s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+	s.notifyBackgroundWorkChanged()
 
 	if !otherFiniteOnThread && curClient != nil {
 		_ = curClient.SessionCancel(tid)
@@ -4173,6 +5230,7 @@ func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 		defer cancel()
 		var logPath string
 		var offset int64
+		var initializedLog bool
 		const maxChunkBytes = 32 * 1024
 
 		pollOnce := func() (bool, time.Duration) {
@@ -4198,11 +5256,17 @@ func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 				if logPath != "" {
 					if fi, err := os.Stat(logPath); err == nil {
 						size := fi.Size()
+						modTime := fi.ModTime()
 						if size < offset {
 							offset = 0
 						}
+						if !initializedLog && size == 0 {
+							initializedLog = true
+						}
 						if size > offset {
 							if f, err := os.Open(logPath); err == nil {
+								isInitialRead := !initializedLog
+								initializedLog = true
 								toRead := size - offset
 								if toRead > maxChunkBytes {
 									// Skip ahead if a burst wrote far more than one chunk so we stay near the live tail.
@@ -4215,9 +5279,16 @@ func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 								if n > 0 || rErr == nil {
 									offset += int64(n)
 									if n > 0 {
-										readNewBytes = true
-										delta := sanitizeAntigravityTaskLogDelta(buf[:n])
 										now := time.Now()
+										// On the initial read of a pre-existing task log, seed lastOutputAt from
+										// the file's real ModTime instead of resetting the stall clock to now.
+										outputAt := now
+										if isInitialRead && !modTime.IsZero() && modTime.Before(now) {
+											outputAt = modTime
+										} else {
+											readNewBytes = true
+										}
+										delta := sanitizeAntigravityTaskLogDelta(buf[:n])
 										clearedStall := false
 										ref.emitMu.Lock()
 										if ref.settled {
@@ -4230,10 +5301,17 @@ func (s *Service) startAntigravityDetachedLogTailer(ref *agyDetachedToolRef) {
 											ref.emitMu.Unlock()
 											return false, wantInterval
 										}
-										ref.lastOutputAt = now
-										if ref.stalledSinceMs != 0 {
-											ref.stalledSinceMs = 0
-											clearedStall = true
+										if isInitialRead {
+											if !ref.startedAt.IsZero() && outputAt.Before(ref.startedAt) {
+												outputAt = ref.startedAt
+											}
+											ref.lastOutputAt = outputAt
+										} else {
+											ref.lastOutputAt = now
+											if ref.stalledSinceMs != 0 {
+												ref.stalledSinceMs = 0
+												clearedStall = true
+											}
 										}
 										if delta != "" {
 											ref.item.Output = truncateHeadTailUTF8Bytes(ref.item.Output+delta, maxItemOutputBytes)
@@ -4436,16 +5514,588 @@ func isSpinnerOnlyLine(s string) bool {
 	return true
 }
 
-func (s *Service) enrichAntigravitySubagentItem(
-	sessionID, threadID, turnID string,
+func antigravitySiblingDBPath(parentDBPath, childConvID string) string {
+	parentDBPath = strings.TrimSpace(parentDBPath)
+	childConvID = strings.TrimSpace(childConvID)
+	if parentDBPath == "" || !isSafeAntigravityThreadID(childConvID) {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(parentDBPath), childConvID+".db")
+}
+
+func (s *Service) upsertAntigravityChildSubagentSession(
+	parentSessionID, parentThreadID, parentTurnID string,
+	fallbackStartMs int64,
+	sub *SubagentStateMeta,
+) (created bool, changed bool) {
+	if s == nil || sub == nil || strings.TrimSpace(sub.ThreadID) == "" || strings.TrimSpace(parentSessionID) == "" {
+		return false, false
+	}
+	convID := strings.TrimSpace(sub.ThreadID)
+	status := strings.ToLower(strings.TrimSpace(sub.Status))
+	if status == "" {
+		status = SubagentStatusRunning
+	}
+	if sub.SubagentID == "" || !strings.Contains(sub.SubagentID, convID) {
+		sub.SubagentID = "antigravity:" + convID
+	}
+	if sub.Title == "" {
+		sub.Title = FormatSubagentDisplayTitle("", sub.Role, sub.Message, convID)
+	}
+	startMs := firstNonZeroInt64(sub.StartedAtMs, fallbackStartMs)
+	completedMs := sub.CompletedAtMs
+	if IsSubagentSettledStatus(status) && completedMs <= 0 {
+		completedMs = time.Now().UnixMilli()
+		sub.CompletedAtMs = completedMs
+	}
+	childSess, _, wasCreated, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
+		ParentSessionID: parentSessionID,
+		ParentThreadID:  parentThreadID,
+		ParentTurnID:    parentTurnID,
+		ThreadID:        convID,
+		SubagentID:      sub.SubagentID,
+		Role:            sub.Role,
+		Title:           sub.Title,
+		Origin:          SubagentOriginProviderNative,
+		Model:           sub.Model,
+		Status:          status,
+		Prompt:          sub.Message,
+		Result:          sub.Result,
+		StartedAtMs:     startMs,
+		CompletedAtMs:   completedMs,
+	})
+	if uErr != nil {
+		return false, false
+	}
+	prevSessID := sub.SessionID
+	sub.SessionID = childSess.ID
+	if childSess.UserSelection.Driver != DriverACP || childSess.UserSelection.ProviderInstanceID != "acp:antigravity" {
+		_, _, _ = s.store.UpdateSession(childSess.ID, func(st *Session) {
+			st.UserSelection.Driver = DriverACP
+			st.UserSelection.ProviderInstanceID = "acp:antigravity"
+		})
+	}
+	return wasCreated, wasCreated || prevSessID != sub.SessionID
+}
+
+func (s *Service) syncAntigravitySubagentSessions(
+	parentSessionID, parentThreadID, parentTurnID string,
+	fallbackStartMs int64,
+	it *TurnItem,
+) (anyCreated bool, anyChanged bool) {
+	if it == nil || len(it.Subagents) == 0 {
+		return false, false
+	}
+	for i := range it.Subagents {
+		if strings.TrimSpace(it.Subagents[i].ThreadID) == "" {
+			continue
+		}
+		created, changed := s.upsertAntigravityChildSubagentSession(parentSessionID, parentThreadID, parentTurnID, fallbackStartMs, &it.Subagents[i])
+		if created {
+			anyCreated = true
+		}
+		if changed {
+			anyChanged = true
+		}
+	}
+	return anyCreated, anyChanged
+}
+
+func computeAggregateAntigravitySubagentStatus(subs []SubagentStateMeta) (status string, anyActive bool, allWaiting bool) {
+	if len(subs) == 0 {
+		return SubagentStatusCompleted, false, false
+	}
+	var runningCount, waitingCount, failedCount, interruptedCount, completedCount int
+	for _, sub := range subs {
+		switch strings.ToLower(strings.TrimSpace(sub.Status)) {
+		case SubagentStatusSpawning, SubagentStatusRunning, "":
+			runningCount++
+		case SubagentStatusWaiting:
+			waitingCount++
+		case SubagentStatusFailed:
+			failedCount++
+		case SubagentStatusInterrupted:
+			interruptedCount++
+		default:
+			completedCount++
+		}
+	}
+	if runningCount > 0 {
+		return SubagentStatusRunning, true, false
+	}
+	if waitingCount > 0 {
+		return SubagentStatusWaiting, true, true
+	}
+	if failedCount > 0 && completedCount == 0 {
+		return SubagentStatusFailed, false, false
+	}
+	if interruptedCount > 0 && completedCount == 0 && failedCount == 0 {
+		return SubagentStatusInterrupted, false, false
+	}
+	return SubagentStatusCompleted, false, false
+}
+
+func (s *Service) startAntigravityDetachedSubagentWatcher(ref *agyDetachedToolRef) {
+	if ref == nil || ref.toolCallID == "" {
+		return
+	}
+	interval := agyDetachedSubagentPollInterval
+	if interval <= 0 {
+		return
+	}
+	watchCtx, cancel := context.WithCancel(context.Background())
+	s.agyRuntimeMu.Lock()
+	byTool := s.agyDetachedTools[ref.threadID]
+	if byTool == nil || byTool[ref.toolCallID] != ref {
+		s.agyRuntimeMu.Unlock()
+		cancel()
+		return
+	}
+	ref.tailCancel = cancel
+	sessionID := ref.sessionID
+	threadID := ref.threadID
+	turnID := ref.turnID
+	toolCallID := ref.toolCallID
+	dbPath := ref.dbPath
+	preStepIdx := ref.preStepIdx
+	s.agyRuntimeMu.Unlock()
+
+	go func() {
+		defer cancel()
+		waitingSince := make(map[string]time.Time)
+		waitingStep := make(map[string]int64)
+
+		pollOnce := func() (bool, time.Duration) {
+			wantInterval := interval
+			s.agyRuntimeMu.Lock()
+			stillActive := s.agyDetachedTools[threadID] != nil && s.agyDetachedTools[threadID][toolCallID] == ref
+			var itemSnapshot TurnItem
+			var startedAt time.Time
+			var prevStalledMs int64
+			if stillActive {
+				itemSnapshot = cloneTurnItem(ref.item)
+				startedAt = ref.startedAt
+				prevStalledMs = ref.stalledSinceMs
+			}
+			s.agyRuntimeMu.Unlock()
+			if !stillActive {
+				return false, wantInterval
+			}
+
+			now := time.Now()
+			nowMs := now.UnixMilli()
+			if startedAt.IsZero() {
+				if itemSnapshot.StartedAtMs > 0 {
+					startedAt = time.UnixMilli(itemSnapshot.StartedAtMs)
+				} else {
+					startedAt = now
+				}
+			}
+
+			hardTimedOut := agyDetachedCommandMaxDuration > 0 && now.Sub(startedAt) >= agyDetachedCommandMaxDuration
+			itemChanged := false
+			indexDirty := false
+
+			for i := range itemSnapshot.Subagents {
+				sub := &itemSnapshot.Subagents[i]
+				if IsSubagentSettledStatus(sub.Status) {
+					continue
+				}
+				childID := strings.TrimSpace(sub.ThreadID)
+				if childID == "" {
+					if hardTimedOut {
+						sub.Status = SubagentStatusFailed
+						sub.CompletedAtMs = nowMs
+						itemChanged = true
+					}
+					continue
+				}
+				if hardTimedOut {
+					sub.Status = SubagentStatusFailed
+					sub.CompletedAtMs = nowMs
+					if sub.Result == "" {
+						if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+							sub.Result = resText
+						}
+					}
+					s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
+					itemChanged = true
+					indexDirty = true
+					continue
+				}
+
+				childDB := antigravitySiblingDBPath(dbPath, childID)
+				st := inspectAntigravityConversationStateFn(childDB, -1)
+				if !st.Known {
+					childStart := startedAt
+					if sub.StartedAtMs > 0 {
+						childStart = time.UnixMilli(sub.StartedAtMs)
+					}
+					if agyDetachedSubagentSpawnGrace > 0 && now.Sub(childStart) < agyDetachedSubagentSpawnGrace {
+						continue
+					}
+					// Child DB never appeared within spawn grace; settle cleanly so background count cannot leak.
+					sub.Status = SubagentStatusCompleted
+					sub.CompletedAtMs = nowMs
+					if sub.Result == "" {
+						if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+							sub.Result = resText
+						}
+					}
+					s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
+					itemChanged = true
+					indexDirty = true
+					continue
+				}
+
+				if !st.Busy {
+					delete(waitingSince, childID)
+					delete(waitingStep, childID)
+					nextStatus := SubagentStatusCompleted
+					if st.Failed {
+						nextStatus = SubagentStatusFailed
+					}
+					sub.Status = nextStatus
+					sub.CompletedAtMs = nowMs
+					if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+						sub.Result = resText
+					}
+					s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
+					itemChanged = true
+					indexDirty = true
+					continue
+				}
+
+				// Child is still busy; detect persistent WAITING(9) approval stalls.
+				if st.WaitingApproval {
+					prevStep, seen := waitingStep[childID]
+					if !seen || prevStep != st.MaxStepIdx {
+						waitingStep[childID] = st.MaxStepIdx
+						waitingSince[childID] = now
+					}
+					if now.Sub(waitingSince[childID]) >= agyDetachedSubagentWaitingGrace && sub.Status != SubagentStatusWaiting {
+						sub.Status = SubagentStatusWaiting
+						s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
+						itemChanged = true
+						indexDirty = true
+					}
+				} else {
+					delete(waitingSince, childID)
+					delete(waitingStep, childID)
+					if sub.Status == SubagentStatusWaiting {
+						sub.Status = SubagentStatusRunning
+						s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, itemSnapshot.StartedAtMs, sub)
+						itemChanged = true
+						indexDirty = true
+					}
+				}
+			}
+
+			aggStatus, anyActive, allWaiting := computeAggregateAntigravitySubagentStatus(itemSnapshot.Subagents)
+			if itemSnapshot.Status != aggStatus {
+				itemSnapshot.Status = aggStatus
+				itemChanged = true
+			}
+
+			if anyActive {
+				nextStalledMs := int64(0)
+				if allWaiting {
+					if prevStalledMs > 0 {
+						nextStalledMs = prevStalledMs
+					} else {
+						nextStalledMs = nowMs
+					}
+					if backoff := agyDetachedSubagentBackoffInterval; backoff > interval {
+						wantInterval = backoff
+					}
+				}
+				stallChanged := nextStalledMs != prevStalledMs
+				if itemChanged || stallChanged {
+					ref.emitMu.Lock()
+					if ref.settled {
+						ref.emitMu.Unlock()
+						return false, wantInterval
+					}
+					s.agyRuntimeMu.Lock()
+					if s.agyDetachedTools[threadID] == nil || s.agyDetachedTools[threadID][toolCallID] != ref {
+						s.agyRuntimeMu.Unlock()
+						ref.emitMu.Unlock()
+						return false, wantInterval
+					}
+					ref.item = cloneTurnItem(itemSnapshot)
+					ref.stalledSinceMs = nextStalledMs
+					if itemChanged {
+						ref.lastOutputAt = now
+					}
+					s.agyRuntimeMu.Unlock()
+					if itemChanged {
+						s.updatePersistedAntigravityTurnItem(sessionID, turnID, itemSnapshot)
+						cp := cloneTurnItem(itemSnapshot)
+						s.emitEvent(SessionEvent{
+							Type:       "subagent_updated",
+							SessionID:  sessionID,
+							ThreadID:   threadID,
+							TurnID:     turnID,
+							ItemID:     cp.ID,
+							Status:     cp.Status,
+							Text:       cp.Text,
+							DurationMs: cp.DurationMs,
+							Item:       &cp,
+						})
+					}
+					ref.emitMu.Unlock()
+					if indexDirty || stallChanged {
+						s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+					}
+				}
+				return true, wantInterval
+			}
+
+			// All children in this detached subagent item have settled!
+			if itemSnapshot.CompletedAtMs <= 0 {
+				itemSnapshot.CompletedAtMs = nowMs
+			}
+			if itemSnapshot.DurationMs <= 0 && itemSnapshot.StartedAtMs > 0 && nowMs > itemSnapshot.StartedAtMs {
+				itemSnapshot.DurationMs = nowMs - itemSnapshot.StartedAtMs
+			}
+
+			var activeOutOfTurn *agyActiveTurnState
+			hasRemainingNonDaemonBg := false
+			armedPendingWakeup := false
+			wakeupDBPath := ""
+			wakeupStepIdx := int64(-1)
+			removed := false
+
+			s.agyRuntimeMu.Lock()
+			if curByTool := s.agyDetachedTools[threadID]; curByTool != nil && curByTool[toolCallID] == ref {
+				removed = true
+				delete(curByTool, toolCallID)
+				if len(curByTool) == 0 {
+					delete(s.agyDetachedTools, threadID)
+				}
+				s.recordAntigravitySettledToolsLocked(threadID, []string{toolCallID})
+			}
+			for _, m := range s.agyDetachedTools {
+				for _, r := range m {
+					if r != nil && !r.isDaemon && r.sessionID == sessionID {
+						hasRemainingNonDaemonBg = true
+						break
+					}
+				}
+				if hasRemainingNonDaemonBg {
+					break
+				}
+			}
+			if removed {
+				curTS := s.agyActiveTurns[threadID]
+				if curTS != nil && curTS.isOutOfTurn {
+					activeOutOfTurn = curTS
+				} else if curTS == nil && !ref.isDaemon && sessionID != "" && agyOutOfTurnWakeupGrace > 0 {
+					if s.agyLoadedSessions == nil {
+						s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
+					}
+					meta, hasMeta := s.agyLoadedSessions[threadID]
+					if !hasMeta {
+						meta.lastKnownStepIdx = -1
+					}
+					if !now.Before(meta.suppressOutOfTurnUntil) {
+						meta.pendingWakeupSessionID = sessionID
+						meta.pendingWakeupUntil = now.Add(agyOutOfTurnWakeupGrace)
+						if agyPromptInactivityTimeout > 0 {
+							meta.pendingWakeupMaxUntil = now.Add(agyPromptInactivityTimeout)
+						} else {
+							meta.pendingWakeupMaxUntil = time.Time{}
+						}
+						meta.pendingWakeupDBPath = dbPath
+						stepIdx := max(meta.lastKnownStepIdx, preStepIdx)
+						meta.pendingWakeupStepIdx = stepIdx
+						s.agyLoadedSessions[threadID] = meta
+						armedPendingWakeup = true
+						wakeupDBPath = dbPath
+						wakeupStepIdx = stepIdx
+					}
+				}
+			}
+			s.agyRuntimeMu.Unlock()
+			if !removed {
+				return false, wantInterval
+			}
+
+			promotedOutOfTurn := false
+			if armedPendingWakeup && !hasRemainingNonDaemonBg && wakeupDBPath != "" {
+				if busy, known := inspectAntigravityConversationBusyFn(wakeupDBPath, wakeupStepIdx); known && busy {
+					if s.ensureAntigravityOutOfTurnState(threadID) != nil {
+						promotedOutOfTurn = true
+					}
+				}
+			}
+			if armedPendingWakeup && !promotedOutOfTurn {
+				s.ensureAntigravityPendingWakeupWatcher(sessionID)
+			}
+			if !armedPendingWakeup && !hasRemainingNonDaemonBg && activeOutOfTurn == nil {
+				s.clearIdleAntigravityCycles([]string{sessionID})
+			}
+			if !promotedOutOfTurn {
+				s.notifyBackgroundWorkChanged()
+			}
+			if activeOutOfTurn != nil {
+				activeOutOfTurn.touchActivity()
+				activeOutOfTurn.mu.Lock()
+				activeOutOfTurn.sawAssistantAfterTool = false
+				activeOutOfTurn.sawUsageAfterAssistant = false
+				activeOutOfTurn.mu.Unlock()
+				activeOutOfTurn.signalOutOfTurn()
+			}
+
+			s.updatePersistedAntigravityTurnItem(sessionID, turnID, itemSnapshot)
+			cp := cloneTurnItem(itemSnapshot)
+			ref.emitMu.Lock()
+			if !ref.settled {
+				ref.settled = true
+				s.emitEvent(SessionEvent{
+					Type:       "subagent_updated",
+					SessionID:  sessionID,
+					ThreadID:   threadID,
+					TurnID:     turnID,
+					ItemID:     cp.ID,
+					Status:     cp.Status,
+					Text:       cp.Text,
+					DurationMs: cp.DurationMs,
+					Item:       &cp,
+				})
+			}
+			ref.emitMu.Unlock()
+			return false, wantInterval
+		}
+
+		keepGoing, currentInterval := pollOnce()
+		if !keepGoing {
+			return
+		}
+		ticker := time.NewTicker(currentInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watchCtx.Done():
+				return
+			case <-ticker.C:
+				ok, nextInterval := pollOnce()
+				if !ok {
+					return
+				}
+				if nextInterval != currentInterval {
+					currentInterval = nextInterval
+					ticker.Reset(currentInterval)
+				}
+			}
+		}
+	}()
+}
+
+func isAntigravitySubagentPlaceholderTitle(s string) bool {
+	trimmed := strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), "? ")
+	switch trimmed {
+	case "", "antigravity subagent", "antigravity subagent batch",
+		"invoke_subagent", "run invoke_subagent", "running invoke_subagent",
+		"start_subagent", "run start_subagent", "running start_subagent":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) reconcileAntigravitySubagentFromDB(
+	dbPath string,
 	turnStartedAtMs int64,
-	terminalStatus string,
 	it *TurnItem,
 	launches []usagesvc.AntigravitySubagentLaunch,
 	used map[string]bool,
 ) bool {
 	if it == nil || len(launches) == 0 {
 		return false
+	}
+	bound := s.bindAntigravitySubagentLaunches(it, turnStartedAtMs, SubagentStatusRunning, launches, used)
+	if !bound && !hasAntigravityAsyncChildThreads(*it) {
+		return false
+	}
+	now := time.Now()
+	nowMs := now.UnixMilli()
+	anyActive := false
+	for j := range it.Subagents {
+		sub := &it.Subagents[j]
+		childID := strings.TrimSpace(sub.ThreadID)
+		if childID == "" {
+			continue
+		}
+		if sub.Status == SubagentStatusFailed || sub.Status == SubagentStatusInterrupted || sub.Status == "declined" {
+			continue
+		}
+		childDB := antigravitySiblingDBPath(dbPath, childID)
+		st := inspectAntigravityConversationStateFn(childDB, -1)
+		if st.Known && !st.Busy {
+			if st.Failed {
+				sub.Status = SubagentStatusFailed
+			} else {
+				sub.Status = SubagentStatusCompleted
+			}
+			if sub.CompletedAtMs <= 0 {
+				sub.CompletedAtMs = nowMs
+			}
+			if sub.Result == "" {
+				if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+					sub.Result = resText
+				}
+			}
+			continue
+		}
+		if (st.Known && st.Busy) || (bound && dbPath != "") {
+			childStart := time.UnixMilli(firstNonZeroInt64(sub.StartedAtMs, it.StartedAtMs, turnStartedAtMs))
+			if st.Busy || agyDetachedSubagentSpawnGrace <= 0 || now.Sub(childStart) < agyDetachedSubagentSpawnGrace {
+				anyActive = true
+				sub.Status = SubagentStatusRunning
+				sub.CompletedAtMs = 0
+				continue
+			}
+		}
+		sub.Status = SubagentStatusCompleted
+		if sub.CompletedAtMs <= 0 {
+			sub.CompletedAtMs = nowMs
+		}
+		if sub.Result == "" {
+			if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+				sub.Result = resText
+			}
+		}
+	}
+	if anyActive {
+		it.Status = "running"
+		it.CompletedAtMs = 0
+		it.DurationMs = 0
+		return true
+	}
+	aggStatus, _, _ := computeAggregateAntigravitySubagentStatus(it.Subagents)
+	it.Status = aggStatus
+	if it.CompletedAtMs <= 0 {
+		it.CompletedAtMs = nowMs
+	}
+	return false
+}
+
+func (s *Service) bindAntigravitySubagentLaunches(
+	it *TurnItem,
+	turnStartedAtMs int64,
+	defaultStatus string,
+	launches []usagesvc.AntigravitySubagentLaunch,
+	used map[string]bool,
+) bool {
+	if it == nil || len(launches) == 0 {
+		return false
+	}
+	// Mark any ThreadIDs already attached directly from live ACP launch receipts so fallback matching never duplicates them.
+	for _, sub := range it.Subagents {
+		if tid := strings.TrimSpace(sub.ThreadID); tid != "" {
+			used[tid] = true
+		}
 	}
 	var matched []usagesvc.AntigravitySubagentLaunch
 	for _, ln := range launches {
@@ -4457,8 +6107,18 @@ func (s *Service) enrichAntigravitySubagentItem(
 		}
 	}
 	if len(matched) == 0 {
-		// Fall back to unclaimed launches without a conflicting ToolCallID.
-		need := max(len(it.Subagents), 1)
+		need := 0
+		for _, sub := range it.Subagents {
+			if strings.TrimSpace(sub.ThreadID) == "" {
+				need++
+			}
+		}
+		if len(it.Subagents) == 0 {
+			need = 1
+		}
+		if need == 0 {
+			return false
+		}
 		for _, ln := range launches {
 			if ln.ConversationID == "" || used[ln.ConversationID] {
 				continue
@@ -4476,19 +6136,26 @@ func (s *Service) enrichAntigravitySubagentItem(
 		return false
 	}
 
-	nowMs := time.Now().UnixMilli()
-	// Expand placeholder Subagents slice if a single auto-approved invoke_subagent spawned N children.
-	for len(it.Subagents) < len(matched) {
+	// Count currently unbound placeholder entries before expanding.
+	unbound := 0
+	for _, sub := range it.Subagents {
+		if strings.TrimSpace(sub.ThreadID) == "" {
+			unbound++
+		}
+	}
+	for unbound < len(matched) {
 		it.Subagents = append(it.Subagents, SubagentStateMeta{
-			Status:      terminalStatus,
+			Origin:      SubagentOriginProviderNative,
+			Status:      defaultStatus,
 			StartedAtMs: firstNonZeroInt64(it.StartedAtMs, turnStartedAtMs),
 		})
+		unbound++
 	}
 
-	enriched := false
+	bound := false
 	matchIdx := 0
 	for j := range it.Subagents {
-		if it.Subagents[j].ThreadID != "" || matchIdx >= len(matched) {
+		if strings.TrimSpace(it.Subagents[j].ThreadID) != "" || matchIdx >= len(matched) {
 			continue
 		}
 		ln := matched[matchIdx]
@@ -4496,53 +6163,78 @@ func (s *Service) enrichAntigravitySubagentItem(
 		used[ln.ConversationID] = true
 		it.Subagents[j].ThreadID = ln.ConversationID
 		it.Subagents[j].SubagentID = "antigravity:" + ln.ConversationID
+		if it.Subagents[j].Origin == "" {
+			it.Subagents[j].Origin = SubagentOriginProviderNative
+		}
 		if it.Subagents[j].Role == "" && ln.Role != "" {
 			it.Subagents[j].Role = ln.Role
 		}
-		if it.Subagents[j].Title == "" {
-			it.Subagents[j].Title = FormatSubagentDisplayTitle("", it.Subagents[j].Role, ln.Prompt, ln.ConversationID)
+		if (it.Subagents[j].Message == "" || isAntigravitySubagentPlaceholderTitle(it.Subagents[j].Message)) && ln.Prompt != "" {
+			it.Subagents[j].Message = ln.Prompt
+		}
+		if isAntigravitySubagentPlaceholderTitle(it.Subagents[j].Title) {
+			it.Subagents[j].Title = FormatSubagentDisplayTitle("", it.Subagents[j].Role, firstNonEmptyString(ln.Prompt, it.Subagents[j].Message), ln.ConversationID)
+		}
+		if it.Subagents[j].Status == "" {
+			it.Subagents[j].Status = defaultStatus
+		}
+		bound = true
+	}
+	if bound && isAntigravitySubagentPlaceholderTitle(it.Text) {
+		var roles []string
+		for _, sub := range it.Subagents {
+			if r := strings.TrimSpace(sub.Role); r != "" {
+				roles = append(roles, r)
+			}
+		}
+		if len(roles) > 0 {
+			it.Text = strings.Join(roles, ", ")
+		}
+	}
+	return bound
+}
+
+func (s *Service) enrichAntigravitySubagentItem(
+	sessionID, threadID, turnID string,
+	turnStartedAtMs int64,
+	terminalStatus string,
+	it *TurnItem,
+	launches []usagesvc.AntigravitySubagentLaunch,
+	used map[string]bool,
+) bool {
+	if it == nil || len(launches) == 0 {
+		return false
+	}
+	bound := s.bindAntigravitySubagentLaunches(it, turnStartedAtMs, terminalStatus, launches, used)
+	if !bound {
+		return false
+	}
+	nowMs := time.Now().UnixMilli()
+	for j := range it.Subagents {
+		convID := strings.TrimSpace(it.Subagents[j].ThreadID)
+		if convID == "" {
+			continue
 		}
 		it.Subagents[j].Status = terminalStatus
 		if it.Subagents[j].CompletedAtMs <= 0 {
 			it.Subagents[j].CompletedAtMs = nowMs
 		}
 		if it.Subagents[j].Result == "" {
-			if resText := s.summarizeAntigravitySubagentTranscript(ln.ConversationID); resText != "" {
+			if resText := s.summarizeAntigravitySubagentTranscript(convID); resText != "" {
 				it.Subagents[j].Result = resText
 			}
 		}
-		if childSess, _, _, uErr := s.store.UpsertSubagentSession(UpsertSubagentSessionOptions{
-			ParentSessionID: sessionID,
-			ParentThreadID:  threadID,
-			ParentTurnID:    turnID,
-			ThreadID:        ln.ConversationID,
-			SubagentID:      "antigravity:" + ln.ConversationID,
-			Role:            it.Subagents[j].Role,
-			Title:           it.Subagents[j].Title,
-			Origin:          SubagentOriginProviderNative,
-			Status:          terminalStatus,
-			Prompt:          firstNonEmptyString(ln.Prompt, it.Subagents[j].Message),
-			Result:          it.Subagents[j].Result,
-			StartedAtMs:     firstNonZeroInt64(it.Subagents[j].StartedAtMs, turnStartedAtMs),
-			CompletedAtMs:   nowMs,
-		}); uErr == nil {
-			it.Subagents[j].SessionID = childSess.ID
-			_, _, _ = s.store.UpdateSession(childSess.ID, func(st *Session) {
-				st.UserSelection.Driver = DriverACP
-				st.UserSelection.ProviderInstanceID = "acp:antigravity"
-			})
-		}
-		enriched = true
+		s.upsertAntigravityChildSubagentSession(sessionID, threadID, turnID, turnStartedAtMs, &it.Subagents[j])
 	}
-	return enriched
+	return true
 }
 
-func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error, preserveBackground bool) ([]*agyDetachedToolRef, []string) {
+func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes agyPromptResult, promptErr error, preserveBackground bool) ([]*agyDetachedToolRef, []string, bool) {
 	// Enrich any invoke_subagent items from the trajectory DB before closing items.
 	var subagentLaunches []usagesvc.AntigravitySubagentLaunch
 	convBusy, convBusyKnown := false, false
 	if ts.dbPath != "" {
-		subagentLaunches, _ = usagesvc.InspectAntigravitySubagentRecords(ts.dbPath, ts.preStepIdx)
+		subagentLaunches, _ = inspectAntigravitySubagentRecordsFn(ts.dbPath, ts.preStepIdx)
 		if preserveBackground {
 			convBusy, convBusyKnown = inspectAntigravityConversationBusyFn(ts.dbPath, ts.preStepIdx)
 		}
@@ -4577,13 +6269,227 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 	}
 
 	usedSubagentConvs := make(map[string]bool)
-	nowMs := time.Now().UnixMilli()
+	now := time.Now()
+	nowMs := now.UnixMilli()
 	for i := range ts.items {
 		it := &ts.items[i]
 		isToolItem := it.Kind != "user" && it.Kind != "thought" && it.Kind != "assistant" && it.Kind != "commentary" && it.Kind != "plan"
+
+		subagentBound := false
+		if (it.Kind == "subagent" || it.Kind == "collab") && len(subagentLaunches) > 0 {
+			defaultSubStatus := terminalToolStatus
+			if preserveBackground && (it.Status == "running" || it.Status == "inProgress" || it.Status == "pending") {
+				defaultSubStatus = SubagentStatusRunning
+			}
+			subagentBound = s.bindAntigravitySubagentLaunches(it, ts.startedAtMs, defaultSubStatus, subagentLaunches, usedSubagentConvs)
+		}
+
+		if it.Kind == "subagent" && hasAntigravityAsyncChildThreads(*it) {
+			if preserveBackground {
+				isAsyncReceipt := subagentBound || len(usagesvc.ParseAntigravitySubagentLaunchOutput(it.Output)) > 0
+				anyChildActive := false
+				childChanged := subagentBound
+				for j := range it.Subagents {
+					sub := &it.Subagents[j]
+					childID := strings.TrimSpace(sub.ThreadID)
+					if childID == "" {
+						continue
+					}
+					// Do not revive explicitly failed/interrupted/declined subagents.
+					// Re-verify "completed" against the child DB because agy 1.5+ emits
+					// status="completed" on invoke_subagent immediately after spawning
+					// without rawOutput while the child conversation keeps running asynchronously.
+					if sub.Status == SubagentStatusFailed || sub.Status == SubagentStatusInterrupted || sub.Status == "declined" {
+						continue
+					}
+					wasSettled := IsSubagentSettledStatus(sub.Status)
+					childDB := antigravitySiblingDBPath(ts.dbPath, childID)
+					st := inspectAntigravityConversationStateFn(childDB, -1)
+					if st.Known && st.Busy {
+						anyChildActive = true
+						if sub.Status != SubagentStatusRunning && sub.Status != SubagentStatusWaiting {
+							sub.Status = SubagentStatusRunning
+							sub.CompletedAtMs = 0
+							childChanged = true
+						}
+					} else if st.Known && !st.Busy {
+						nextSubStatus := SubagentStatusCompleted
+						if st.Failed {
+							nextSubStatus = SubagentStatusFailed
+						}
+						if sub.Status != nextSubStatus {
+							sub.Status = nextSubStatus
+							childChanged = true
+						}
+						if sub.CompletedAtMs <= 0 {
+							sub.CompletedAtMs = nowMs
+							childChanged = true
+						}
+						if sub.Result == "" {
+							if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+								sub.Result = resText
+								childChanged = true
+							}
+						}
+					} else if isAsyncReceipt && ts.dbPath != "" {
+						childStart := time.UnixMilli(firstNonZeroInt64(sub.StartedAtMs, it.StartedAtMs, ts.startedAtMs))
+						if agyDetachedSubagentSpawnGrace > 0 && now.Sub(childStart) < agyDetachedSubagentSpawnGrace {
+							anyChildActive = true
+							if sub.Status != SubagentStatusRunning {
+								sub.Status = SubagentStatusRunning
+								sub.CompletedAtMs = 0
+								childChanged = true
+							}
+						} else {
+							if !wasSettled {
+								sub.Status = terminalToolStatus
+								childChanged = true
+							}
+							if sub.CompletedAtMs <= 0 {
+								sub.CompletedAtMs = nowMs
+								childChanged = true
+							}
+							if sub.Result == "" {
+								if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+									sub.Result = resText
+									childChanged = true
+								}
+							}
+						}
+					} else {
+						if !wasSettled {
+							sub.Status = terminalToolStatus
+							childChanged = true
+						}
+						if sub.CompletedAtMs <= 0 {
+							sub.CompletedAtMs = nowMs
+							childChanged = true
+						}
+						if sub.Result == "" {
+							if resText := s.summarizeAntigravitySubagentTranscript(childID); resText != "" {
+								sub.Result = resText
+								childChanged = true
+							}
+						}
+					}
+					if _, sessChanged := s.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, ts.startedAtMs, sub); sessChanged {
+						childChanged = true
+					}
+				}
+				if anyChildActive {
+					if it.Status != "running" {
+						childChanged = true
+					}
+					it.Status = "running"
+					it.CompletedAtMs = 0
+					it.DurationMs = 0
+					if it.StartedAtMs <= 0 {
+						it.StartedAtMs = ts.startedAtMs
+					}
+					startedAt := now
+					if it.StartedAtMs > 0 {
+						startedAt = time.UnixMilli(it.StartedAtMs)
+					}
+					if childChanged {
+						cp := cloneTurnItem(*it)
+						eventsToEmit = append(eventsToEmit, SessionEvent{
+							Type:       "subagent_updated",
+							SessionID:  ts.sessionID,
+							ThreadID:   ts.threadID,
+							TurnID:     ts.turnID,
+							ItemID:     cp.ID,
+							Status:     cp.Status,
+							Text:       cp.Text,
+							DurationMs: cp.DurationMs,
+							Item:       &cp,
+						})
+					}
+					detached = append(detached, &agyDetachedToolRef{
+						client:        ts.client,
+						sessionID:     ts.sessionID,
+						threadID:      ts.threadID,
+						turnID:        ts.turnID,
+						toolCallID:    it.ID,
+						projectRoot:   ts.projectRoot,
+						dbPath:        ts.dbPath,
+						preStepIdx:    ts.preStepIdx,
+						isDaemon:      false,
+						asyncSubagent: true,
+						startedAt:     startedAt,
+						lastOutputAt:  now,
+						item:          cloneTurnItem(*it),
+					})
+					continue
+				}
+				// All async children already settled before parent turn ended.
+				aggStatus, _, _ := computeAggregateAntigravitySubagentStatus(it.Subagents)
+				it.Status = aggStatus
+				if it.CompletedAtMs <= 0 {
+					it.CompletedAtMs = nowMs
+				}
+				if it.DurationMs <= 0 {
+					it.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, it.ID)
+					if it.DurationMs <= 0 && it.StartedAtMs > 0 && nowMs > it.StartedAtMs {
+						it.DurationMs = nowMs - it.StartedAtMs
+					}
+				}
+				cp := cloneTurnItem(*it)
+				eventsToEmit = append(eventsToEmit, SessionEvent{
+					Type:       "subagent_updated",
+					SessionID:  ts.sessionID,
+					ThreadID:   ts.threadID,
+					TurnID:     ts.turnID,
+					ItemID:     cp.ID,
+					Status:     cp.Status,
+					Text:       cp.Text,
+					DurationMs: cp.DurationMs,
+					Item:       &cp,
+				})
+				if it.ID != "" {
+					settledToolIDs = append(settledToolIDs, it.ID)
+				}
+				continue
+			}
+			// Non-completed parent turn (interrupted/failed): settle children and sync child sessions.
+			it.Status = terminalToolStatus
+			if it.CompletedAtMs <= 0 {
+				it.CompletedAtMs = nowMs
+			}
+			for j := range it.Subagents {
+				if IsSubagentActiveStatus(it.Subagents[j].Status) || it.Subagents[j].Status == "" {
+					it.Subagents[j].Status = terminalToolStatus
+					if it.Subagents[j].CompletedAtMs <= 0 {
+						it.Subagents[j].CompletedAtMs = nowMs
+					}
+					if it.Subagents[j].Result == "" && strings.TrimSpace(it.Subagents[j].ThreadID) != "" {
+						if resText := s.summarizeAntigravitySubagentTranscript(it.Subagents[j].ThreadID); resText != "" {
+							it.Subagents[j].Result = resText
+						}
+					}
+					s.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, ts.startedAtMs, &it.Subagents[j])
+				}
+			}
+			cp := cloneTurnItem(*it)
+			eventsToEmit = append(eventsToEmit, SessionEvent{
+				Type:       "subagent_updated",
+				SessionID:  ts.sessionID,
+				ThreadID:   ts.threadID,
+				TurnID:     ts.turnID,
+				ItemID:     cp.ID,
+				Status:     cp.Status,
+				Text:       cp.Text,
+				DurationMs: cp.DurationMs,
+				Item:       &cp,
+			})
+			if it.ID != "" {
+				settledToolIDs = append(settledToolIDs, it.ID)
+			}
+			continue
+		}
+
 		canDetach := preserveBackground && hasLaterModelStep[i] && isAntigravityDetachableBackgroundItem(*it)
 		// Match T3 Code subagentsIdleOnTurnCompletion: if DB already confirms the conversation is
-		// no longer busy, settle subagent batches at turn end instead of leaking them in detached state.
+		// no longer busy and there are no async child conversations, settle legacy subagent batches at turn end.
 		if canDetach && it.Kind == "subagent" && convBusyKnown && !convBusy {
 			canDetach = false
 		}
@@ -4599,11 +6505,12 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 					cachedEdit = &cp
 				}
 			}
-			startedAt := time.Now()
+			startedAt := now
 			if it.StartedAtMs > 0 {
 				startedAt = time.UnixMilli(it.StartedAtMs)
 			}
 			detached = append(detached, &agyDetachedToolRef{
+				client:       ts.client,
 				sessionID:    ts.sessionID,
 				threadID:     ts.threadID,
 				turnID:       ts.turnID,
@@ -4613,24 +6520,28 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 				preStepIdx:   ts.preStepIdx,
 				isDaemon:     ts.toolIsDaemonByID[it.ID],
 				startedAt:    startedAt,
-				lastOutputAt: time.Now(),
+				lastOutputAt: now,
 				item:         cloneTurnItem(*it),
 				cachedEdit:   cachedEdit,
 			})
 			continue
 		}
-		subagentEnriched := false
-		if (it.Kind == "subagent" || it.Kind == "collab") && len(subagentLaunches) > 0 {
-			subagentEnriched = s.enrichAntigravitySubagentItem(
-				ts.sessionID,
-				ts.threadID,
-				ts.turnID,
-				ts.startedAtMs,
-				terminalToolStatus,
-				it,
-				subagentLaunches,
-				usedSubagentConvs,
-			)
+		subagentEnriched := subagentBound
+		if subagentBound {
+			for j := range it.Subagents {
+				if convID := strings.TrimSpace(it.Subagents[j].ThreadID); convID != "" {
+					it.Subagents[j].Status = terminalToolStatus
+					if it.Subagents[j].CompletedAtMs <= 0 {
+						it.Subagents[j].CompletedAtMs = nowMs
+					}
+					if it.Subagents[j].Result == "" {
+						if resText := s.summarizeAntigravitySubagentTranscript(convID); resText != "" {
+							it.Subagents[j].Result = resText
+						}
+					}
+					s.upsertAntigravityChildSubagentSession(ts.sessionID, ts.threadID, ts.turnID, ts.startedAtMs, &it.Subagents[j])
+				}
+			}
 		}
 		if it.Kind == "subagent" {
 			wasRunning := it.Status == "running" || it.Status == "inProgress" || it.Status == "pending"
@@ -4700,7 +6611,7 @@ func (s *Service) finalizeAntigravityTurnItems(ts *agyActiveTurnState, promptRes
 		}
 		s.emitEvent(ev)
 	}
-	return detached, settledToolIDs
+	return detached, settledToolIDs, convBusyKnown && convBusy
 }
 
 func (s *Service) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (SessionEvent, bool) {
@@ -4713,9 +6624,19 @@ func (s *Service) closeOpenAntigravityStreamItemLocked(ts *agyActiveTurnState) (
 
 	for i := len(ts.items) - 1; i >= 0; i-- {
 		if ts.items[i].ID == id {
+			nowMs := time.Now().UnixMilli()
 			it := &ts.items[i]
+			if it.Kind == "assistant" {
+				it.Text = stripAntigravityControlComments(it.Text)
+			}
 			it.Status = "completed"
+			if it.CompletedAtMs <= 0 {
+				it.CompletedAtMs = nowMs
+			}
 			it.DurationMs = s.takeThoughtDurationMs(ts.sessionID, ts.turnID, it.ID)
+			if it.DurationMs <= 0 && it.StartedAtMs > 0 && it.CompletedAtMs > it.StartedAtMs {
+				it.DurationMs = it.CompletedAtMs - it.StartedAtMs
+			}
 			cp := cloneTurnItem(*it)
 			return SessionEvent{
 				Type:           "item_completed",
@@ -4995,6 +6916,7 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 				Kind:        "thought",
 				ThoughtText: delta,
 				Status:      "running",
+				StartedAtMs: time.Now().UnixMilli(),
 			}
 			ts.items = append(ts.items, ti)
 			ts.curStreamKind = "thought"
@@ -5061,10 +6983,11 @@ func (s *Service) handleAntigravitySessionUpdate(notif agySessionNotification) {
 			itemID := fmt.Sprintf("%s-msg-%d", ts.turnID, ts.itemSeq)
 			s.markThoughtStarted(ts.sessionID, ts.turnID, itemID)
 			ti := TurnItem{
-				ID:     itemID,
-				Kind:   "assistant",
-				Text:   delta,
-				Status: "running",
+				ID:          itemID,
+				Kind:        "assistant",
+				Text:        delta,
+				Status:      "running",
+				StartedAtMs: time.Now().UnixMilli(),
 			}
 			ts.items = append(ts.items, ti)
 			ts.curStreamKind = "assistant"
@@ -5268,9 +7191,10 @@ func (s *Service) handleAntigravityCompactionItem(ts *agyActiveTurnState, compac
 	var ti TurnItem
 	if isNew {
 		ti = TurnItem{
-			ID:     itemID,
-			Kind:   "compaction",
-			Status: "running",
+			ID:          itemID,
+			Kind:        "compaction",
+			Status:      "running",
+			StartedAtMs: time.Now().UnixMilli(),
 		}
 	} else {
 		ti = cloneTurnItem(ts.items[idx])
@@ -5285,8 +7209,22 @@ func (s *Service) handleAntigravityCompactionItem(ts *agyActiveTurnState, compac
 	switch status {
 	case "completed":
 		ti.Status = "completed"
+		nowMs := time.Now().UnixMilli()
+		if ti.CompletedAtMs <= 0 {
+			ti.CompletedAtMs = nowMs
+		}
+		if ti.DurationMs <= 0 && ti.StartedAtMs > 0 && ti.CompletedAtMs > ti.StartedAtMs {
+			ti.DurationMs = ti.CompletedAtMs - ti.StartedAtMs
+		}
 	case "failed":
 		ti.Status = "failed"
+		nowMs := time.Now().UnixMilli()
+		if ti.CompletedAtMs <= 0 {
+			ti.CompletedAtMs = nowMs
+		}
+		if ti.DurationMs <= 0 && ti.StartedAtMs > 0 && ti.CompletedAtMs > ti.StartedAtMs {
+			ti.DurationMs = ti.CompletedAtMs - ti.StartedAtMs
+		}
 	default:
 		if ti.Status == "" {
 			ti.Status = "running"
@@ -5464,8 +7402,59 @@ func (s *Service) handleAntigravityToolUpdate(ts *agyActiveTurnState, raw json.R
 	if merged.Kind == "file_change" && len(merged.Changes) > 0 {
 		s.setLiveFileChanges(ts.sessionID, ts.turnID, merged.ID, merged.Changes)
 	}
+	if merged.Kind == "subagent" && merged.Status == "completed" && !hasAntigravityAsyncChildThreads(merged) && ts.dbPath != "" {
+		// Real agy 1.5+ ACP tool_call_update for Run invoke_subagent omits rawOutput/content
+		// and reports status="completed" immediately after launching the async child conversation.
+		// Resolve the launched child conversation from the trajectory DB right away so the card
+		// stays running with real role/title and registers its live child session during the turn.
+		used := make(map[string]bool)
+		ts.mu.Lock()
+		for _, existing := range ts.items {
+			for _, sub := range existing.Subagents {
+				if tid := strings.TrimSpace(sub.ThreadID); tid != "" {
+					used[tid] = true
+				}
+			}
+		}
+		ts.mu.Unlock()
+		if launches, lErr := inspectAntigravitySubagentRecordsFn(ts.dbPath, ts.preStepIdx); lErr == nil && len(launches) > 0 {
+			if s.reconcileAntigravitySubagentFromDB(ts.dbPath, ts.startedAtMs, &merged, launches, used) {
+				settled = false
+			}
+			if hasAntigravityAsyncChildThreads(merged) {
+				ts.mu.Lock()
+				if idx >= 0 && idx < len(ts.items) && ts.items[idx].ID == merged.ID {
+					ts.items[idx] = cloneTurnItem(merged)
+				}
+				ts.mu.Unlock()
+			}
+		}
+	}
+	if merged.Kind == "subagent" && hasAntigravityAsyncChildThreads(merged) {
+		created, changed := s.syncAntigravitySubagentSessions(ts.sessionID, ts.threadID, ts.turnID, ts.startedAtMs, &merged)
+		if changed {
+			ts.mu.Lock()
+			if idx >= 0 && idx < len(ts.items) && ts.items[idx].ID == merged.ID {
+				ts.items[idx] = cloneTurnItem(merged)
+			}
+			ts.mu.Unlock()
+		}
+		if created {
+			s.notifyIndexChanged(s.withPendingCounts(s.store.Snapshot()))
+		}
+	}
 
 	cp := cloneTurnItem(merged)
+	if !exists {
+		s.recordResourceSessionEvent(EngineAntigravity, SessionEvent{
+			Type: "item_started", SessionID: ts.sessionID, TurnID: ts.turnID, Item: &cp,
+		})
+	}
+	if settled {
+		s.recordResourceSessionEvent(EngineAntigravity, SessionEvent{
+			Type: "item_completed", SessionID: ts.sessionID, TurnID: ts.turnID, Item: &cp,
+		})
+	}
 	switch {
 	case merged.Kind == "subagent":
 		s.emitEvent(SessionEvent{
@@ -5671,8 +7660,13 @@ func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, pr
 			Prompt string `json:"Prompt"`
 			Model  string `json:"Model"`
 		} `json:"Subagents"`
-		Role   string `json:"Role"`
-		Prompt string `json:"Prompt"`
+		Role       string `json:"Role"`
+		RoleLower  string `json:"role"`
+		Prompt     string `json:"Prompt"`
+		PromptLow  string `json:"prompt"`
+		Model      string `json:"Model"`
+		ModelLower string `json:"model"`
+		TypeName   string `json:"TypeName"`
 	}
 	if len(u.RawInput) > 0 {
 		_ = json.Unmarshal(u.RawInput, &inFields)
@@ -5682,6 +7676,8 @@ func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, pr
 		CombinedOutput      string `json:"combinedOutput"`
 		CombinedOutputSnake string `json:"combined_output"`
 		Output              string `json:"output"`
+		Text                string `json:"text"`
+		Result              string `json:"result"`
 		ExitCode            *int32 `json:"exitCode"`
 		ExitCodeSnake       *int32 `json:"exit_code"`
 		ImagePath           string `json:"imagePath"`
@@ -5714,10 +7710,19 @@ func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, pr
 	mergedOutput := firstNonEmptyString(rawOutText, contentText)
 
 	isMCP := u.Meta != nil && u.Meta["is_mcp_tool_call"] == true
-	isSubagentCall := !isMCP && (prev.Kind == "subagent" ||
-		title == "Running invoke_subagent" || title == "Run invoke_subagent?" ||
-		title == "Running start_subagent" || title == "Run start_subagent?" || len(inFields.Subagents) > 0)
 	lowerTitle := strings.ToLower(title)
+	trimmedTitle := strings.TrimRight(lowerTitle, "? ")
+	lowerToolName := strings.ToLower(strings.TrimSpace(inFields.ToolName))
+	launchedChildren := usagesvc.ParseAntigravitySubagentLaunchOutput(mergedOutput)
+	if len(launchedChildren) == 0 {
+		if alt := firstNonEmptyString(outFields.Text, outFields.Result); alt != "" {
+			launchedChildren = usagesvc.ParseAntigravitySubagentLaunchOutput(alt)
+		}
+	}
+	isSubagentTitle := lowerToolName == "invoke_subagent" || lowerToolName == "start_subagent" ||
+		trimmedTitle == "invoke_subagent" || trimmedTitle == "run invoke_subagent" || trimmedTitle == "running invoke_subagent" ||
+		trimmedTitle == "start_subagent" || trimmedTitle == "run start_subagent" || trimmedTitle == "running start_subagent"
+	isSubagentCall := !isMCP && (prev.Kind == "subagent" || isSubagentTitle || len(inFields.Subagents) > 0 || len(launchedChildren) > 0)
 	isListFiles := rawKind == "list" ||
 		strings.Contains(lowerTitle, "list_dir") ||
 		strings.Contains(lowerTitle, "find_by_name") ||
@@ -5732,6 +7737,13 @@ func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, pr
 		nowMs := time.Now().UnixMilli()
 		if out.StartedAtMs <= 0 {
 			out.StartedAtMs = nowMs
+		}
+		isAsyncLaunchReceipt := len(launchedChildren) > 0 && out.Status == "completed"
+		if isAsyncLaunchReceipt {
+			// Antigravity 1.5+ invoke_subagent returns status="completed" immediately after spawning
+			// the child conversation asynchronously. Keep the item active until the child settles.
+			out.Status = "running"
+			out.CompletedAtMs = 0
 		}
 		subStatus := SubagentStatusRunning
 		switch out.Status {
@@ -5751,6 +7763,9 @@ func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, pr
 				out.CompletedAtMs = nowMs
 			}
 		}
+		inRole := firstNonEmptyString(inFields.Role, inFields.RoleLower)
+		inPrompt := firstNonEmptyString(inFields.Prompt, inFields.PromptLow)
+		inModel := firstNonEmptyString(inFields.Model, inFields.ModelLower)
 		if len(inFields.Subagents) > 0 {
 			subs := make([]SubagentStateMeta, 0, len(inFields.Subagents))
 			roles := make([]string, 0, len(inFields.Subagents))
@@ -5763,15 +7778,22 @@ func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, pr
 				if len(inFields.Subagents) == 1 {
 					subID = "antigravity:" + u.ToolCallID
 				}
+				var existing SubagentStateMeta
+				if idx < len(prev.Subagents) {
+					existing = prev.Subagents[idx]
+				}
 				subs = append(subs, SubagentStateMeta{
-					SubagentID:    subID,
-					Role:          role,
-					Title:         firstNonEmptyString(role, "Antigravity subagent"),
+					SubagentID:    firstNonEmptyString(existing.SubagentID, subID),
+					SessionID:     existing.SessionID,
+					ThreadID:      existing.ThreadID,
+					Role:          firstNonEmptyString(role, existing.Role),
+					Title:         firstNonEmptyString(role, existing.Title, "Antigravity subagent"),
 					Origin:        SubagentOriginProviderNative,
-					Model:         strings.TrimSpace(sb.Model),
+					Model:         firstNonEmptyString(strings.TrimSpace(sb.Model), existing.Model),
 					Status:        subStatus,
-					Message:       strings.TrimSpace(sb.Prompt),
-					StartedAtMs:   out.StartedAtMs,
+					Message:       firstNonEmptyString(strings.TrimSpace(sb.Prompt), existing.Message),
+					Result:        existing.Result,
+					StartedAtMs:   firstNonZeroInt64(existing.StartedAtMs, out.StartedAtMs),
 					CompletedAtMs: out.CompletedAtMs,
 				})
 			}
@@ -5779,40 +7801,87 @@ func mergeAntigravityToolItemWithEditCache(prev TurnItem, u agyRawToolUpdate, pr
 			if len(roles) > 0 && out.Text == "" {
 				out.Text = strings.Join(roles, ", ")
 			}
-		} else if inFields.Role != "" || inFields.Prompt != "" {
-			role := strings.TrimSpace(inFields.Role)
+		} else if inRole != "" || inPrompt != "" {
+			var existing SubagentStateMeta
+			if len(prev.Subagents) > 0 {
+				existing = prev.Subagents[0]
+			}
 			out.Subagents = []SubagentStateMeta{{
-				SubagentID:    "antigravity:" + u.ToolCallID,
-				Role:          role,
-				Title:         firstNonEmptyString(role, "Antigravity subagent"),
+				SubagentID:    firstNonEmptyString(existing.SubagentID, "antigravity:"+u.ToolCallID),
+				SessionID:     existing.SessionID,
+				ThreadID:      existing.ThreadID,
+				Role:          firstNonEmptyString(inRole, existing.Role),
+				Title:         firstNonEmptyString(inRole, existing.Title, "Antigravity subagent"),
 				Origin:        SubagentOriginProviderNative,
+				Model:         firstNonEmptyString(inModel, existing.Model),
 				Status:        subStatus,
-				Message:       strings.TrimSpace(inFields.Prompt),
-				StartedAtMs:   out.StartedAtMs,
+				Message:       firstNonEmptyString(inPrompt, existing.Message),
+				Result:        existing.Result,
+				StartedAtMs:   firstNonZeroInt64(existing.StartedAtMs, out.StartedAtMs),
 				CompletedAtMs: out.CompletedAtMs,
 			}}
+			if inRole != "" && out.Text == "" {
+				out.Text = inRole
+			}
 		} else if len(out.Subagents) == 0 {
+			defaultMsg := title
+			if !isAsyncLaunchReceipt {
+				defaultMsg = firstNonEmptyString(mergedOutput, title)
+			}
 			out.Subagents = []SubagentStateMeta{{
 				SubagentID:    "antigravity:" + u.ToolCallID,
-				Title:         "Antigravity subagent batch",
+				Title:         "Antigravity subagent",
 				Origin:        SubagentOriginProviderNative,
+				Model:         inModel,
 				Status:        subStatus,
-				Message:       firstNonEmptyString(mergedOutput, title),
+				Message:       defaultMsg,
 				StartedAtMs:   out.StartedAtMs,
 				CompletedAtMs: out.CompletedAtMs,
 			}}
 		} else {
 			for i := range out.Subagents {
 				out.Subagents[i].Status = subStatus
-				if out.CompletedAtMs > 0 && out.Subagents[i].CompletedAtMs <= 0 {
+				if isAsyncLaunchReceipt {
+					out.Subagents[i].CompletedAtMs = 0
+				} else if out.CompletedAtMs > 0 && out.Subagents[i].CompletedAtMs <= 0 {
 					out.Subagents[i].CompletedAtMs = out.CompletedAtMs
+				}
+			}
+		}
+		if len(launchedChildren) > 0 {
+			for len(out.Subagents) < len(launchedChildren) {
+				out.Subagents = append(out.Subagents, SubagentStateMeta{
+					Origin:      SubagentOriginProviderNative,
+					Model:       inModel,
+					Status:      subStatus,
+					StartedAtMs: out.StartedAtMs,
+				})
+			}
+			for i, ln := range launchedChildren {
+				out.Subagents[i].ThreadID = ln.ConversationID
+				out.Subagents[i].SubagentID = "antigravity:" + ln.ConversationID
+				if out.Subagents[i].Origin == "" {
+					out.Subagents[i].Origin = SubagentOriginProviderNative
+				}
+				if out.Subagents[i].Role == "" && ln.Role != "" {
+					out.Subagents[i].Role = ln.Role
+				}
+				if out.Subagents[i].Message == "" && ln.Prompt != "" {
+					out.Subagents[i].Message = ln.Prompt
+				}
+				if out.Subagents[i].Title == "" || out.Subagents[i].Title == "Antigravity subagent" || out.Subagents[i].Title == "Antigravity subagent batch" {
+					out.Subagents[i].Title = FormatSubagentDisplayTitle("", out.Subagents[i].Role, out.Subagents[i].Message, ln.ConversationID)
+				}
+				out.Subagents[i].Status = subStatus
+				if isAsyncLaunchReceipt {
+					out.Subagents[i].CompletedAtMs = 0
 				}
 			}
 		}
 		if mergedOutput != "" {
 			bounded := truncateHeadTailUTF8Bytes(mergedOutput, maxItemOutputBytes)
 			out.Output = bounded
-			if subStatus != SubagentStatusRunning {
+			if subStatus != SubagentStatusRunning && !isAsyncLaunchReceipt {
 				for i := range out.Subagents {
 					if out.Subagents[i].Result == "" {
 						out.Subagents[i].Result = bounded
@@ -6339,15 +8408,28 @@ func (s *Service) handleAntigravityPermissionRequest(ctx context.Context, req ag
 				}
 			}
 			sessCopy := cloneSession(sess)
-			if dec, dErr := hc.RunOnApprovalRequest(ctx, &sessCopy, aReq); dErr == nil && dec.Action == ApprovalDeny {
-				if rejectID != "" {
+			if dec, dErr := hc.RunOnApprovalRequest(ctx, &sessCopy, aReq); dErr == nil {
+				if dec.Action == ApprovalDeny {
+					if rejectID != "" {
+						return map[string]any{
+							"outcome": map[string]any{"outcome": "selected", "optionId": rejectID},
+						}, nil
+					}
+					return cancelResp, nil
+				}
+				if dec.Action == ApprovalAllow && allowOnceID != "" {
 					return map[string]any{
-						"outcome": map[string]any{"outcome": "selected", "optionId": rejectID},
+						"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
 					}, nil
 				}
-				return cancelResp, nil
 			}
 		}
+	}
+
+	if _, isCtrl := BuiltInControlToolBaseName(firstNonEmptyString(req.ToolCall.Title, kind)); isCtrl && allowOnceID != "" {
+		return map[string]any{
+			"outcome": map[string]any{"outcome": "selected", "optionId": allowOnceID},
+		}, nil
 	}
 
 	runtimeMode := NormalizeRuntimeMode(sess.RuntimeMode)
@@ -6534,11 +8616,25 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 		reqSet[r] = true
 	}
 
+	rawOrder := orderedObjectKeysFromRaw(rawSchema, "properties")
 	keys := make([]string, 0, len(schema.Properties))
-	for k := range schema.Properties {
-		keys = append(keys, k)
+	seenKey := make(map[string]bool, len(schema.Properties))
+	for _, k := range rawOrder {
+		if _, ok := schema.Properties[k]; ok && !seenKey[k] {
+			seenKey[k] = true
+			keys = append(keys, k)
+		}
 	}
-	sort.Strings(keys)
+	if len(keys) < len(schema.Properties) {
+		rest := make([]string, 0, len(schema.Properties)-len(keys))
+		for k := range schema.Properties {
+			if !seenKey[k] {
+				rest = append(rest, k)
+			}
+		}
+		sort.Strings(rest)
+		keys = append(keys, rest...)
+	}
 
 	byID := make(map[string]*agyParsedFormField, len(keys))
 	ordered := make([]*agyParsedFormField, 0, len(keys))
@@ -6613,7 +8709,8 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 		ordered = append(ordered, pf)
 	}
 
-	// Fold Antigravity's companion `write_in_<N>` (for `select_<N>`) or `<id>__other` into IsOther on the choice question!
+	// Fold Antigravity's companion `write_in_<N>` (for `select_<N>`), `<id>_other`,
+	// or `<id>__other` into IsOther on the choice question.
 	folded := make(map[string]bool)
 	for _, pf := range ordered {
 		if pf.kind != "choice" && pf.kind != "multiChoice" {
@@ -6623,7 +8720,7 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 		if strings.HasPrefix(pf.id, "select_") {
 			candIDs = append(candIDs, "write_in_"+strings.TrimPrefix(pf.id, "select_"))
 		}
-		candIDs = append(candIDs, pf.id+"__other")
+		candIDs = append(candIDs, pf.id+"_other", pf.id+"__other")
 		for _, cid := range candIDs {
 			if comp, exists := byID[cid]; exists && comp.kind == "text" && !comp.required {
 				pf.companionID = cid
@@ -6633,18 +8730,33 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 		}
 	}
 
-	var questions []PendingQuestion
 	var activeFields []*agyParsedFormField
 	for _, pf := range ordered {
 		if folded[pf.id] {
 			continue
 		}
 		activeFields = append(activeFields, pf)
+	}
+	sortIndexedAntigravityFormFields(activeFields)
+
+	questions := make([]PendingQuestion, 0, len(activeFields))
+	for _, pf := range activeFields {
 		header := pf.title
 		if header == "" {
 			header = fmt.Sprintf("Question %d", len(questions)+1)
 		}
-		qText := firstNonEmptyString(pf.description, fallbackMessage, header)
+		companionQuestion := ""
+		if pf.companionID != "" {
+			if comp := byID[pf.companionID]; comp != nil {
+				for _, prefix := range []string{"Optional free-form answer to:", "Optional custom answer to:"} {
+					if strings.HasPrefix(comp.description, prefix) {
+						companionQuestion = strings.TrimSpace(strings.TrimPrefix(comp.description, prefix))
+						break
+					}
+				}
+			}
+		}
+		qText := firstNonEmptyString(pf.description, pf.title, companionQuestion, fallbackMessage, header)
 		questions = append(questions, PendingQuestion{
 			ID:            pf.id,
 			Header:        header,
@@ -6708,21 +8820,41 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 				}
 				content[pf.id] = (mapped == "true")
 			case "choice":
-				if len(rawAns) == 0 || strings.TrimSpace(rawAns[0]) == "" {
+				var chosen string
+				var custom []string
+				for _, a := range rawAns {
+					if strings.TrimSpace(a) == "" {
+						continue
+					}
+					if v, ok := pf.optionVals[a]; ok {
+						if chosen == "" {
+							chosen = v
+						} else if pf.companionID != "" {
+							custom = append(custom, a)
+						}
+					} else if pf.validValues[a] {
+						if chosen == "" {
+							chosen = a
+						} else if pf.companionID != "" {
+							custom = append(custom, a)
+						}
+					} else if pf.companionID != "" {
+						custom = append(custom, a)
+					} else if chosen == "" {
+						return nil, fmt.Errorf("invalid choice for %s", firstNonEmptyString(pf.title, pf.id))
+					}
+				}
+				if chosen == "" && len(custom) == 0 {
 					if pf.required {
 						return nil, fmt.Errorf("selection required for %s", firstNonEmptyString(pf.title, pf.id))
 					}
 					continue
 				}
-				ans := rawAns[0]
-				if v, ok := pf.optionVals[ans]; ok {
-					content[pf.id] = v
-				} else if pf.validValues[ans] {
-					content[pf.id] = ans
-				} else if pf.companionID != "" {
-					content[pf.companionID] = ans
-				} else {
-					return nil, fmt.Errorf("invalid choice for %s", firstNonEmptyString(pf.title, pf.id))
+				if chosen != "" {
+					content[pf.id] = chosen
+				}
+				if len(custom) > 0 && pf.companionID != "" {
+					content[pf.companionID] = strings.Join(custom, ", ")
 				}
 			case "multiChoice":
 				var selected []string
@@ -6752,6 +8884,48 @@ func parseAntigravityElicitationQuestions(rawSchema json.RawMessage, fallbackMes
 	}
 
 	return questions, buildContent, true
+}
+
+func sortIndexedAntigravityFormFields(fields []*agyParsedFormField) {
+	if len(fields) < 2 {
+		return
+	}
+	parseIndexed := func(id string) (prefix string, idx int, ok bool) {
+		i := len(id)
+		for i > 0 && id[i-1] >= '0' && id[i-1] <= '9' {
+			i--
+		}
+		if i == 0 || i == len(id) {
+			return "", 0, false
+		}
+		n, err := strconv.Atoi(id[i:])
+		if err != nil {
+			return "", 0, false
+		}
+		return id[:i], n, true
+	}
+	basePrefix, _, ok := parseIndexed(fields[0].id)
+	if !ok {
+		return
+	}
+	type indexedField struct {
+		pf  *agyParsedFormField
+		idx int
+	}
+	items := make([]indexedField, len(fields))
+	for i, pf := range fields {
+		pfx, idx, ok := parseIndexed(pf.id)
+		if !ok || pfx != basePrefix {
+			return
+		}
+		items[i] = indexedField{pf: pf, idx: idx}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].idx < items[j].idx
+	})
+	for i, it := range items {
+		fields[i] = it.pf
+	}
 }
 
 func parseSchemaChoiceOptions(enumVals []string, titledRaw json.RawMessage) ([]PendingQuestionOption, []string) {
@@ -6914,11 +9088,12 @@ func (s *Service) interruptAntigravityTurn(ctx context.Context, sess Session) er
 
 	s.agyRuntimeMu.Lock()
 	ts := s.agyActiveTurns[threadID]
-	curClient := s.agyClient
+	curClient := s.antigravityClientForThreadLocked(threadID)
 	if s.agyLoadedSessions == nil {
 		s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 	}
 	meta := s.agyLoadedSessions[threadID]
+	hadPendingWakeup := meta.pendingWakeupSessionID != ""
 	meta.suppressOutOfTurnUntil = time.Now().Add(3 * time.Second)
 	meta.clearPendingWakeup()
 	s.agyLoadedSessions[threadID] = meta
@@ -6940,6 +9115,10 @@ func (s *Service) interruptAntigravityTurn(ctx context.Context, sess Session) er
 		return nil
 	}
 	s.settleAntigravityDetachedTools(threadID, "interrupted")
+	s.clearIdleAntigravityCycles([]string{sess.ID})
+	if hadPendingWakeup {
+		s.notifyBackgroundWorkChanged()
+	}
 	if curClient != nil {
 		return curClient.SessionCancel(threadID)
 	}
@@ -6994,9 +9173,18 @@ func (s *Service) hydrateAntigravitySession(ctx context.Context, sess Session) (
 	}
 
 	hist := s.loadRawAntigravitySessionData(sess.ID)
-	threadID := firstNonEmptyString(sess.ActiveNativeThreadID(), hist.ThreadID)
+	threadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineAntigravity), hist.ThreadID)
 	liveOnlyTurns, liveActiveID := s.overlayLiveStreamOnHydrate(sess.ID, res.ActiveTurnID, nil)
-	if s.shouldHydrateExternalAntigravityTranscript(sess, hist, firstNonEmptyString(res.ActiveTurnID, liveActiveID), liveOnlyTurns) {
+	isNativeSubagent := sess.IsSubagent() && sess.ProviderSubagent != nil && sess.ProviderSubagent.Origin == SubagentOriginProviderNative
+	if isNativeSubagent && threadID != "" {
+		if importedTurns := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
+			hist.Turns = importedTurns
+			hist.ThreadID = threadID
+			if IsSubagentSettledStatus(sess.ProviderSubagent.Status) {
+				s.saveAntigravitySessionData(sess.ID, hist)
+			}
+		}
+	} else if s.shouldHydrateExternalAntigravityTranscript(sess, hist, firstNonEmptyString(res.ActiveTurnID, liveActiveID), liveOnlyTurns) {
 		if importedTurns := s.hydrateExternalAntigravityTranscript(threadID, hist.ExternalAppDataDir); len(importedTurns) > 0 {
 			hist.Turns = importedTurns
 			hist.ThreadID = threadID
@@ -7075,7 +9263,7 @@ func (s *Service) shouldHydrateExternalAntigravityTranscript(
 	if strings.TrimSpace(activeTurnID) != "" || len(liveTurns) > 0 {
 		return false
 	}
-	if sess.Status == "running" || s.hasActiveAntigravityTurn(sess.ID) {
+	if sess.Status == "running" || s.hasActiveAntigravityTurn(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
 		return false
 	}
 	return true
@@ -7211,7 +9399,7 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 			continue
 		}
 		stepSeq++
-		switch row.Type {
+		switch strings.ToUpper(strings.TrimSpace(row.Type)) {
 		case "SYSTEM_MESSAGE":
 			// Skip opening launch-prompt envelope (step_index 0), matching T3 Code AntigravityChildWork.ts.
 			continue
@@ -7258,11 +9446,11 @@ func parseAntigravityTranscriptJSONL(path, threadID string) []HydrateTurn {
 				}
 				cur.Items = append(cur.Items, buildTranscriptToolTurnItem(tcID, tc.Name, rawArgs))
 			}
-			if strings.TrimSpace(row.Content) != "" {
+			if cleanContent := stripAntigravityControlComments(row.Content); strings.TrimSpace(cleanContent) != "" {
 				cur.Items = append(cur.Items, TurnItem{
 					ID:     fmt.Sprintf("%s-a-%d", cur.TurnID, stepSeq),
 					Kind:   "assistant",
-					Text:   truncateUTF8Bytes(row.Content, maxHydrateItemTextBytes),
+					Text:   truncateUTF8Bytes(cleanContent, maxHydrateItemTextBytes),
 					Status: "completed",
 				})
 			}
@@ -7344,6 +9532,26 @@ func buildTranscriptToolTurnItem(id, name string, rawArgs json.RawMessage) TurnI
 			Query:  firstNonEmptyString(urlVal, queryVal, name),
 			Status: "completed",
 		}
+	case "invoke_subagent", "start_subagent":
+		role := argVal("Role", "role")
+		prompt := argVal("Prompt", "prompt")
+		model := argVal("Model", "model")
+		return TurnItem{
+			ID:       id,
+			Kind:     "subagent",
+			ToolName: "invoke_subagent",
+			Text:     role,
+			Status:   "completed",
+			Subagents: []SubagentStateMeta{{
+				SubagentID: "antigravity:" + id,
+				Role:       role,
+				Title:      firstNonEmptyString(role, "Antigravity subagent"),
+				Origin:     SubagentOriginProviderNative,
+				Model:      model,
+				Status:     SubagentStatusCompleted,
+				Message:    prompt,
+			}},
+		}
 	case "run_command":
 		if cmdVal != "" {
 			return TurnItem{
@@ -7415,8 +9623,14 @@ func (s *Service) loadOlderAntigravityTurns(sess Session, beforeTurnID string, b
 }
 
 func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj Project, opts ForkSessionOptions) (Session, IndexSnapshot, error) {
-	effModel := firstNonEmptyString(opts.Model, sess.UserSelection.Model)
-	effEffort := firstNonEmptyString(opts.ReasoningEffort, sess.UserSelection.Effort)
+	effModel := strings.TrimSpace(opts.Model)
+	if effModel == "" && sess.EffectiveEngine() == EngineAntigravity {
+		effModel = sess.UserSelection.Model
+	}
+	effEffort := strings.TrimSpace(opts.ReasoningEffort)
+	if effEffort == "" && sess.EffectiveEngine() == EngineAntigravity {
+		effEffort = sess.UserSelection.Effort
+	}
 	effRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 
 	title := strings.TrimSpace(opts.Title)
@@ -7459,7 +9673,7 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 	s.agyRuntimeMu.Lock()
 	agyTurnBusy := srcNativeID != "" && s.agyActiveTurns[srcNativeID] != nil
 	s.agyRuntimeMu.Unlock()
-	sourceBusy := sess.Status == "running" || s.isTurnActive(sess.ID) || agyTurnBusy
+	sourceBusy := sess.Status == "running" || s.isTurnActive(sess.ID) || agyTurnBusy || s.hasBackgroundWorkForSession(sess.ID, time.Now())
 	newNativeThreadID := ""
 	if !opts.ExcludeTurns && srcNativeID != "" && isForkAtHead && !sourceBusy {
 		newNativeThreadID = s.tryNativeAntigravityFork(ctx, sess.ID, proj.RootPath, srcNativeID)
@@ -7489,7 +9703,7 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 		if strings.TrimSpace(handoffCtx) != "" {
 			if updated, snap2, uErr := s.store.UpdateSession(forked.ID, func(st *Session) {
 				sc := st.EnsureSideChatState()
-				sc.ContextFraming = "This session was forked from an earlier conversation. Continue seamlessly using the prior conversation history below."
+				sc.ContextFraming = "This session was forked from an earlier conversation. Continue using the prior conversation history below."
 				sc.ContextDigest = handoffCtx
 				sc.ContextDelivered = false
 			}); uErr == nil {
@@ -7504,7 +9718,7 @@ func (s *Service) forkAntigravitySession(ctx context.Context, sess Session, proj
 
 func (s *Service) tryNativeAntigravityFork(ctx context.Context, sessionID, projectRoot, srcNativeID string) string {
 	s.agyRuntimeMu.Lock()
-	client := s.agyClient
+	client := s.antigravityClientForThreadLocked(srcNativeID)
 	hasFactory := s.agyConnFactory != nil
 	s.agyRuntimeMu.Unlock()
 
@@ -7618,6 +9832,7 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 	if oldThreadID != "" {
 		var cancels []context.CancelFunc
 		s.agyRuntimeMu.Lock()
+		curClient := s.antigravityClientForThreadLocked(oldThreadID)
 		delete(s.agyLoadedSessions, oldThreadID)
 		for _, ref := range s.agyDetachedTools[oldThreadID] {
 			if ref != nil && ref.tailCancel != nil {
@@ -7625,7 +9840,6 @@ func (s *Service) applyAntigravityRewind(ctx context.Context, sess Session, hist
 			}
 		}
 		delete(s.agyDetachedTools, oldThreadID)
-		curClient := s.agyClient
 		s.agyRuntimeMu.Unlock()
 		for _, cancel := range cancels {
 			cancel()
@@ -7951,6 +10165,12 @@ func (s *Service) listLocalAndAntigravitySkills(projectRoot string) []SkillMeta 
 			}
 			seen[sk.Name] = true
 			out = append(out, sk)
+		}
+	}
+	for _, esk := range s.ExtensionSkillsForCwd(projectRoot) {
+		if !seen[esk.Name] {
+			seen[esk.Name] = true
+			out = append(out, esk)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

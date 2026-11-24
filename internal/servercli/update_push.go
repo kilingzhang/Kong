@@ -48,12 +48,13 @@ type meshHostPushResult struct {
 }
 
 type meshPushReport struct {
-	Bundle       string               `json:"bundle"`
+	Bundle       string               `json:"bundle,omitempty"`
 	Version      string               `json:"version,omitempty"`
 	SourceSHA256 string               `json:"source_sha256,omitempty"`
 	ServerDomain string               `json:"server_domain,omitempty"`
-	ArchiveBytes int64                `json:"archive_bytes"`
+	ArchiveBytes int64                `json:"archive_bytes,omitempty"`
 	Results      []meshHostPushResult `json:"results"`
+	IOS          *iosMeshPushReport   `json:"ios,omitempty"`
 }
 
 func updatePushCommand(target cliTarget, args []string) int {
@@ -63,6 +64,10 @@ func updatePushCommand(target cliTarget, args []string) int {
 	stateDir := fs.String("state-dir", target.stateDir, "local persistent state directory (hosts.json)")
 	var hosts stringSliceFlag
 	fs.Var(&hosts, "host", "target host label or id (repeatable; defaults to all enabled mesh hosts)")
+	iosApp := fs.String("ios-app", "", "path to a signed development iOS .app or .ipa to install via reachable local/mesh Macs")
+	iosOnly := fs.Bool("ios-only", false, "skip pushing macOS Kong.app and only push --ios-app to reachable iOS devices")
+	var iosDevices stringSliceFlag
+	fs.Var(&iosDevices, "ios-device", "target specific iOS device UDID or name (repeatable; defaults to all reachable paired iOS devices)")
 	force := fs.Bool("force", false, "push even when remote KongSourceSHA256 already matches")
 	noRelaunch := fs.Bool("no-relaunch", false, "replace the remote bundle without relaunching the remote UI")
 	jsonOut := fs.Bool("json", false, "output JSON report")
@@ -72,20 +77,10 @@ func updatePushCommand(target cliTarget, args []string) int {
 	if sel := strings.TrimSpace(target.serverSelector); sel != "" && len(hosts) == 0 {
 		hosts = append(hosts, sel)
 	}
-
-	src, err := filepath.Abs(strings.TrimSpace(*bundle))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "update push: resolve bundle: %v\n", err)
-		return 1
+	if *iosOnly && strings.TrimSpace(*iosApp) == "" {
+		fmt.Fprintln(os.Stderr, "update push: --ios-only requires --ios-app <Kong.app|kong.ipa>")
+		return 2
 	}
-	appDomain, err := inspectAppBundle(src)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "update push: %v\n", err)
-		return 1
-	}
-	infoPlist := filepath.Join(src, "Contents", "Info.plist")
-	sourceSHA := plistValue(infoPlist, "KongSourceSHA256")
-	version := plistValue(infoPlist, "CFBundleShortVersionString")
 
 	resolvedLocal, err := kongd.ResolveConfig(kongd.Config{StateDir: strings.TrimSpace(*stateDir)})
 	if err != nil {
@@ -105,84 +100,137 @@ func updatePushCommand(target cliTarget, args []string) int {
 		fmt.Fprintf(os.Stderr, "update push: %v\n", err)
 		return 1
 	}
-	if len(selectors) == 0 {
-		report := meshPushReport{
-			Bundle:       src,
-			Version:      version,
-			SourceSHA256: sourceSHA,
-			ServerDomain: appDomain,
-			Results:      []meshHostPushResult{},
-		}
-		if *jsonOut {
-			_ = json.NewEncoder(os.Stdout).Encode(report)
-		} else {
-			fmt.Println("No enabled remote mesh hosts configured.")
-		}
-		return 0
-	}
-
-	// Pack the signed bundle once for all targets.
-	archive, err := packMeshBundleArchive(src, version, sourceSHA, appDomain)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "update push: pack bundle: %v\n", err)
-		return 1
-	}
-
-	results := make([]meshHostPushResult, len(selectors))
-	var wg sync.WaitGroup
-	for i, sel := range selectors {
-		wg.Add(1)
-		go func(idx int, selector string) {
-			defer wg.Done()
-			results[idx] = pushBundleToMeshHost(meshPushTargetOptions{
-				StateDir:    resolvedLocal.StateDir,
-				Selector:    selector,
-				LocalHostID: localHostID,
-				TargetPath:  strings.TrimSpace(*targetPath),
-				Force:       *force,
-				NoRelaunch:  *noRelaunch,
-				Archive:     archive,
-			})
-		}(i, sel)
-	}
-	wg.Wait()
 
 	report := meshPushReport{
-		Bundle:       src,
-		Version:      version,
-		SourceSHA256: sourceSHA,
-		ServerDomain: appDomain,
-		ArchiveBytes: int64(len(archive.Data)),
-		Results:      results,
+		Results: []meshHostPushResult{},
+	}
+	hasError := false
+
+	if !*iosOnly {
+		src, err := filepath.Abs(strings.TrimSpace(*bundle))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "update push: resolve bundle: %v\n", err)
+			return 1
+		}
+		appDomain, err := inspectAppBundle(src)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "update push: %v\n", err)
+			return 1
+		}
+		infoPlist := filepath.Join(src, "Contents", "Info.plist")
+		sourceSHA := plistValue(infoPlist, "KongSourceSHA256")
+		version := plistValue(infoPlist, "CFBundleShortVersionString")
+		report.Bundle = src
+		report.Version = version
+		report.SourceSHA256 = sourceSHA
+		report.ServerDomain = appDomain
+
+		if len(selectors) > 0 {
+			// Pack the signed bundle once for all targets.
+			archive, err := packMeshBundleArchive(src, version, sourceSHA, appDomain)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "update push: pack bundle: %v\n", err)
+				return 1
+			}
+			report.ArchiveBytes = int64(len(archive.Data))
+
+			results := make([]meshHostPushResult, len(selectors))
+			var wg sync.WaitGroup
+			for i, sel := range selectors {
+				wg.Add(1)
+				go func(idx int, selector string) {
+					defer wg.Done()
+					results[idx] = pushBundleToMeshHost(meshPushTargetOptions{
+						StateDir:    resolvedLocal.StateDir,
+						Selector:    selector,
+						LocalHostID: localHostID,
+						TargetPath:  strings.TrimSpace(*targetPath),
+						Force:       *force,
+						NoRelaunch:  *noRelaunch,
+						Archive:     archive,
+					})
+				}(i, sel)
+			}
+			wg.Wait()
+			report.Results = results
+			for _, r := range results {
+				if r.Status == "error" {
+					hasError = true
+				}
+			}
+		}
 	}
 
-	hasError := false
-	for _, r := range results {
-		if r.Status == "error" {
-			hasError = true
+	if strings.TrimSpace(*iosApp) != "" {
+		iosReport, iosErr := pushIOSAcrossMesh(
+			resolvedLocal.StateDir,
+			localHostID,
+			selectors,
+			len(hosts) > 0,
+			strings.TrimSpace(*iosApp),
+			iosDevices,
+		)
+		if iosErr != nil {
+			fmt.Fprintf(os.Stderr, "update push: ios: %v\n", iosErr)
+			return 1
+		}
+		report.IOS = &iosReport
+		for _, r := range iosReport.Results {
+			if r.Status == "error" {
+				hasError = true
+			}
 		}
 	}
 
 	if *jsonOut {
 		_ = json.NewEncoder(os.Stdout).Encode(report)
 	} else {
-		fmt.Printf("Mesh push complete for Kong %s (archive %.1f MiB, source %s):\n",
-			version, float64(len(archive.Data))/(1024*1024), shortSHA(sourceSHA))
-		for _, r := range results {
-			switch r.Status {
-			case "updated":
-				note := r.Note
-				if r.Install != nil && r.Install.Note != "" {
-					note = r.Install.Note
+		if !*iosOnly {
+			if len(report.Results) == 0 {
+				fmt.Println("No enabled remote mesh hosts configured.")
+			} else {
+				fmt.Printf("Mesh push complete for Kong %s (archive %.1f MiB, source %s):\n",
+					report.Version, float64(report.ArchiveBytes)/(1024*1024), shortSHA(report.SourceSHA256))
+				for _, r := range report.Results {
+					switch r.Status {
+					case "updated":
+						note := r.Note
+						if r.Install != nil && r.Install.Note != "" {
+							note = r.Install.Note
+						}
+						fmt.Printf("  ✓ %-20s updated in %.1fs (%s) — %s\n",
+							r.HostLabel, float64(r.DurationMs)/1000.0, r.Endpoint, note)
+					case "up_to_date":
+						fmt.Printf("  • %-20s already up to date (%s)\n", r.HostLabel, shortSHA(r.RemoteSourceSHA256))
+					case "skipped":
+						fmt.Printf("  - %-20s skipped — %s\n", r.HostLabel, r.Note)
+					default:
+						fmt.Printf("  ✗ %-20s failed — %s\n", r.HostLabel, r.Error)
+					}
 				}
-				fmt.Printf("  ✓ %-20s updated in %.1fs (%s) — %s\n",
-					r.HostLabel, float64(r.DurationMs)/1000.0, r.Endpoint, note)
-			case "up_to_date":
-				fmt.Printf("  • %-20s already up to date (%s)\n", r.HostLabel, shortSHA(r.RemoteSourceSHA256))
-			case "skipped":
-				fmt.Printf("  - %-20s skipped — %s\n", r.HostLabel, r.Note)
-			default:
-				fmt.Printf("  ✗ %-20s failed — %s\n", r.HostLabel, r.Error)
+			}
+		}
+		if report.IOS != nil {
+			iosR := report.IOS
+			if len(iosR.Results) == 0 {
+				fmt.Printf("No reachable paired physical iOS devices found across probed Macs (%s).\n",
+					strings.Join(iosR.HostsProbed, ", "))
+			} else {
+				fmt.Printf("iOS mesh push complete for %s %s (%s) (%.1f MiB, probed: %s):\n",
+					iosR.BundleID, iosR.Version, iosR.BuildVersion, float64(iosR.ArchiveBytes)/(1024*1024),
+					strings.Join(iosR.HostsProbed, ", "))
+				for _, r := range iosR.Results {
+					routeDesc := r.ViaHost
+					if r.TransportType != "" {
+						routeDesc += "/" + r.TransportType
+					}
+					if r.Status == "installed" {
+						fmt.Printf("  ✓ %-20s installed via %-24s in %.1fs (%s)\n",
+							r.DeviceName, routeDesc, float64(r.DurationMs)/1000.0, r.UDID)
+					} else {
+						fmt.Printf("  ✗ %-20s failed via %-24s — %s\n", r.DeviceName, routeDesc, r.Error)
+					}
+				}
 			}
 		}
 	}

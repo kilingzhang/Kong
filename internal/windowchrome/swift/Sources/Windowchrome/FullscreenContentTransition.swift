@@ -11,10 +11,16 @@ final class FullscreenContentTransition: NSObject, NSWindowDelegate {
     private weak var window: NSWindow?
     private let original: (any NSWindowDelegate)?
     private var windowedFrame: NSRect?
+    private let onFailToEnterFullScreen: (() -> Void)?
+    private let onFailToExitFullScreen: (() -> Void)?
 
-    init(_ window: NSWindow) {
+    init(_ window: NSWindow,
+         onFailToEnterFullScreen: (() -> Void)? = nil,
+         onFailToExitFullScreen: (() -> Void)? = nil) {
         self.window = window
-        original = window.delegate
+        self.original = window.delegate
+        self.onFailToEnterFullScreen = onFailToEnterFullScreen
+        self.onFailToExitFullScreen = onFailToExitFullScreen
         super.init()
         window.delegate = self
     }
@@ -68,11 +74,13 @@ final class FullscreenContentTransition: NSObject, NSWindowDelegate {
 
     func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         if let frame = windowedFrame { window.setFrame(frame, display: true) }
+        onFailToEnterFullScreen?()
         original?.windowDidFailToEnterFullScreen?(window)
     }
 
     func windowDidFailToExitFullScreen(_ window: NSWindow) {
         if let screen = window.screen { window.setFrame(screen.frame, display: true) }
+        onFailToExitFullScreen?()
         original?.windowDidFailToExitFullScreen?(window)
     }
 

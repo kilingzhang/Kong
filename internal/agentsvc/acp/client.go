@@ -15,10 +15,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/resourcediag"
 )
 
 const (
@@ -224,6 +224,8 @@ type elicitationRequest struct {
 
 type clientOptions struct {
 	Spec            SpawnSpec
+	SessionID       string
+	ResourceEvent   func(resourcediag.Event)
 	ClientVersion   string
 	Factory         TransportFactory
 	OnSessionUpdate func(sessionNotification)
@@ -375,6 +377,7 @@ func startRPCClient(ctx context.Context, opts clientOptions) (*rpcClient, error)
 	if err != nil {
 		return nil, err
 	}
+	pipes.Wait = agentsvc.TrackResourceProcess(opts.ResourceEvent, opts.Spec.Backend, opts.SessionID, pipes.PID, pipes.Wait)
 
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	c := &rpcClient{
@@ -447,8 +450,7 @@ func spawnStdioProcessGroup(spec SpawnSpec) (StdioPipes, error) {
 	} else {
 		cmd.Env = os.Environ()
 	}
-	// Place ACP subprocesses in their own process group so teardown reaps the entire tree.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcessGroup(cmd)
 
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
@@ -473,19 +475,13 @@ func spawnStdioProcessGroup(spec SpawnSpec) (StdioPipes, error) {
 	}
 	pid := cmd.Process.Pid
 	return StdioPipes{
+		PID:    pid,
 		Stdin:  stdinPipe,
 		Stdout: stdoutPipe,
 		Stderr: stderrPipe,
 		Wait:   cmd.Wait,
 		Kill: func() error {
-			if pid <= 1 {
-				return nil
-			}
-			// Kill the entire process group first; escalate to SIGKILL after brief grace.
-			_ = syscall.Kill(-pid, syscall.SIGTERM)
-			time.Sleep(100 * time.Millisecond)
-			_ = syscall.Kill(-pid, syscall.SIGKILL)
-			return nil
+			return killProcessGroup(pid)
 		},
 	}, nil
 }

@@ -465,6 +465,351 @@ final class ApplecloudTests: XCTestCase {
         )
     }
 
+    func testCloudKitZoneSyncEngineIncrementalResumeAndDiskPersistence() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kong-ck-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cacheURL = dir.appendingPathComponent("zone.plist")
+
+        let seenTokens = LockedBox<[Data?]>()
+        let engine1 = CloudKitZoneSyncEngine(
+            cacheURL: cacheURL,
+            minFetchInterval: 0,
+            fetchPage: { token in
+                seenTokens.withLock { $0.append(token) }
+                switch token {
+                case nil:
+                    return CloudKitZonePage(
+                        modifications: ["a": Data("1".utf8)],
+                        deletions: [],
+                        changeTokenData: Data("t1".utf8),
+                        moreComing: true
+                    )
+                case Data("t1".utf8):
+                    return CloudKitZonePage(
+                        modifications: ["b": Data("2".utf8)],
+                        deletions: [],
+                        changeTokenData: Data("t2".utf8),
+                        moreComing: false
+                    )
+                default:
+                    XCTFail("unexpected token: \(String(describing: token))")
+                    return CloudKitZonePage(modifications: [:], deletions: [], changeTokenData: token, moreComing: false)
+                }
+            }
+        )
+
+        let first = try await engine1.fetchAll(accountScope: "acct-1")
+        XCTAssertEqual(first, ["a": Data("1".utf8), "b": Data("2".utf8)])
+        XCTAssertEqual(seenTokens.withLock { $0 }, [nil, Data("t1".utf8)])
+
+        // A brand-new engine reading the persisted plist must resume incrementally from t2.
+        let deltaTokens = LockedBox<[Data?]>()
+        let engine2 = CloudKitZoneSyncEngine(
+            cacheURL: cacheURL,
+            minFetchInterval: 0,
+            fetchPage: { token in
+                deltaTokens.withLock { $0.append(token) }
+                XCTAssertEqual(token, Data("t2".utf8))
+                return CloudKitZonePage(
+                    modifications: ["c": Data("3".utf8)],
+                    deletions: ["a"],
+                    changeTokenData: Data("t3".utf8),
+                    moreComing: false
+                )
+            }
+        )
+
+        let second = try await engine2.fetchAll(accountScope: "acct-1")
+        XCTAssertEqual(second, ["b": Data("2".utf8), "c": Data("3".utf8)])
+        XCTAssertEqual(deltaTokens.withLock { $0 }, [Data("t2".utf8)])
+    }
+
+    func testCloudKitZoneSyncEngineCheckpointsProgressOnCancellation() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kong-ck-cancel-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cacheURL = dir.appendingPathComponent("zone.plist")
+
+        let page2Started = expectation(description: "page 2 started")
+        let engine = CloudKitZoneSyncEngine(
+            cacheURL: cacheURL,
+            minFetchInterval: 0,
+            fetchPage: { token in
+                if token == nil {
+                    return CloudKitZonePage(
+                        modifications: ["p1": Data("v1".utf8)],
+                        deletions: [],
+                        changeTokenData: Data("tok-1".utf8),
+                        moreComing: true
+                    )
+                }
+                page2Started.fulfill()
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+                return CloudKitZonePage(
+                    modifications: ["p2": Data("v2".utf8)],
+                    deletions: [],
+                    changeTokenData: Data("tok-2".utf8),
+                    moreComing: false
+                )
+            }
+        )
+
+        let task = Task {
+            try await engine.fetchAll(accountScope: "acct-1")
+        }
+        await fulfillment(of: [page2Started], timeout: 2.0)
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+            // Expected.
+        }
+
+        // Wait briefly for in-flight checkpoint persistence after cancellation.
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        let resumedTokens = LockedBox<[Data?]>()
+        let resumed = CloudKitZoneSyncEngine(
+            cacheURL: cacheURL,
+            minFetchInterval: 0,
+            fetchPage: { token in
+                resumedTokens.withLock { $0.append(token) }
+                return CloudKitZonePage(
+                    modifications: ["p2": Data("v2".utf8)],
+                    deletions: [],
+                    changeTokenData: Data("tok-2".utf8),
+                    moreComing: false
+                )
+            }
+        )
+        let records = try await resumed.fetchAll(accountScope: "acct-1")
+        XCTAssertEqual(resumedTokens.withLock { $0 }, [Data("tok-1".utf8)])
+        XCTAssertEqual(records, ["p1": Data("v1".utf8), "p2": Data("v2".utf8)])
+    }
+
+    func testCloudKitZoneSyncEngineRecoversFromExpiredChangeToken() async throws {
+        let seenTokens = LockedBox<[Data?]>()
+        let engine = CloudKitZoneSyncEngine(
+            cacheURL: nil,
+            minFetchInterval: 0,
+            fetchPage: { token in
+                seenTokens.withLock { $0.append(token) }
+                if token == nil {
+                    let count = seenTokens.withLock { $0.count }
+                    if count == 1 {
+                        return CloudKitZonePage(
+                            modifications: ["stale": Data("old".utf8)],
+                            deletions: [],
+                            changeTokenData: Data("expired-tok".utf8),
+                            moreComing: false
+                        )
+                    }
+                    return CloudKitZonePage(
+                        modifications: ["fresh": Data("new".utf8)],
+                        deletions: [],
+                        changeTokenData: Data("fresh-tok".utf8),
+                        moreComing: false
+                    )
+                }
+                throw CloudKitZoneFetchError.changeTokenExpired
+            }
+        )
+
+        let first = try await engine.fetchAll(accountScope: "acct-1")
+        XCTAssertEqual(first, ["stale": Data("old".utf8)])
+
+        let second = try await engine.fetchAll(accountScope: "acct-1")
+        XCTAssertEqual(second, ["fresh": Data("new".utf8)])
+        XCTAssertEqual(seenTokens.withLock { $0 }, [nil, Data("expired-tok".utf8), nil])
+    }
+
+    func testCloudKitZoneSyncEngineGuardsStuckTokenAndCapsMaxPages() async throws {
+        let stuckCalls = LockedBox<Int>(0)
+        let stuckEngine = CloudKitZoneSyncEngine(
+            cacheURL: nil,
+            maxPagesPerFetch: 10,
+            minFetchInterval: 0,
+            fetchPage: { token in
+                stuckCalls.withLock { $0 += 1 }
+                return CloudKitZonePage(
+                    modifications: [:],
+                    deletions: [],
+                    changeTokenData: token,
+                    moreComing: true
+                )
+            }
+        )
+        _ = try await stuckEngine.fetchAll(accountScope: "acct-1")
+        XCTAssertEqual(stuckCalls.withLock { $0 }, 1)
+
+        // Cap pages per fetch at 3, checkpoint progress, and resume cleanly on the next call.
+        let pageIndex = LockedBox<Int>(0)
+        let cappedEngine = CloudKitZoneSyncEngine(
+            cacheURL: nil,
+            maxPagesPerFetch: 3,
+            minFetchInterval: 0,
+            fetchPage: { _ in
+                let idx = pageIndex.withLock { val -> Int in
+                    val += 1
+                    return val
+                }
+                return CloudKitZonePage(
+                    modifications: ["k\(idx)": Data("v\(idx)".utf8)],
+                    deletions: [],
+                    changeTokenData: Data("t\(idx)".utf8),
+                    moreComing: idx < 5
+                )
+            }
+        )
+        let partial = try await cappedEngine.fetchAll(accountScope: "acct-1")
+        XCTAssertEqual(partial.count, 3)
+        XCTAssertEqual(pageIndex.withLock { $0 }, 3)
+
+        let complete = try await cappedEngine.fetchAll(accountScope: "acct-1")
+        XCTAssertEqual(complete.count, 5)
+        XCTAssertEqual(pageIndex.withLock { $0 }, 5)
+    }
+
+    func testCloudKitZoneSyncEngineDeduplicatesFreshnessWriteThroughAndAccountSwitch() async throws {
+        let clock = LockedBox<Date>(Date(timeIntervalSince1970: 1_000))
+        let fetchCount = LockedBox<Int>(0)
+        let engine = CloudKitZoneSyncEngine(
+            cacheURL: nil,
+            minFetchInterval: 1.5,
+            now: { clock.withLock { $0 } },
+            fetchPage: { token in
+                let call = fetchCount.withLock { val -> Int in
+                    val += 1
+                    return val
+                }
+                try await Task.sleep(nanoseconds: 40_000_000)
+                return CloudKitZonePage(
+                    modifications: ["h1": Data("v\(call)".utf8)],
+                    deletions: [],
+                    changeTokenData: Data("tok-\(call)".utf8),
+                    moreComing: false
+                )
+            }
+        )
+
+        // Two concurrent fetches for the same scope share one single CloudKit RPC.
+        async let r1 = engine.fetchAll(accountScope: "acct-A")
+        async let r2 = engine.fetchAll(accountScope: "acct-A")
+        let (res1, res2) = try await (r1, r2)
+        XCTAssertEqual(res1, res2)
+        XCTAssertEqual(fetchCount.withLock { $0 }, 1)
+
+        // Write-through put is immediately visible within the freshness window with 0 extra RPCs.
+        await engine.recordPut(key: "req1", data: Data("grant-req".utf8), accountScope: "acct-A")
+        let cached = try await engine.fetchAll(accountScope: "acct-A")
+        XCTAssertEqual(fetchCount.withLock { $0 }, 1)
+        XCTAssertEqual(cached["req1"], Data("grant-req".utf8))
+
+        // Switching account scope immediately resets cache and fetches from nil.
+        let switched = try await engine.fetchAll(accountScope: "acct-B")
+        XCTAssertEqual(fetchCount.withLock { $0 }, 2)
+        XCTAssertNil(switched["req1"])
+        XCTAssertEqual(switched["h1"], Data("v2".utf8))
+    }
+
+    func testMergeMeshDictionariesPrefersNewerPersonalRelaysTimestamp() {
+        let key = "kong.mesh.personal-relays.v1"
+        let older = Data(#"{"schema_version":1,"updated_at_unix":1000,"relays":[{"id":"r1","url":"https://1.1.1.1:7842/","enabled":true}]}"#.utf8)
+        let newer = Data(#"{"schema_version":1,"updated_at_unix":2000,"relays":[{"id":"r2","url":"https://2.2.2.2:7842/","enabled":true}]}"#.utf8)
+
+        let ckWins = mergeMeshDictionaries(kvs: [key: older], cloudKit: [key: newer])
+        XCTAssertEqual(ckWins[key] as? Data, newer)
+
+        let kvsWins = mergeMeshDictionaries(kvs: [key: newer], cloudKit: [key: older])
+        XCTAssertEqual(kvsWins[key] as? Data, newer)
+    }
+
+    func testCloudKitZoneSyncEngineCachedRecordReadsSyncedAndPersistedPersonalRelays() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("applecloud-relays-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let cacheURL = tmpDir.appendingPathComponent("zone.plist")
+        let key = "kong.mesh.personal-relays.v1"
+        let payload = Data(#"{"schema_version":1,"updated_at_unix":1795415523,"relays":[]}"#.utf8)
+
+        let writer = CloudKitZoneSyncEngine(
+            cacheURL: cacheURL,
+            fetchPage: { _ in
+                CloudKitZonePage(
+                    modifications: [key: payload],
+                    deletions: [],
+                    changeTokenData: Data("tok-1".utf8),
+                    moreComing: false
+                )
+            }
+        )
+        _ = try await writer.fetchAll(accountScope: "acct-1")
+        let inMem = await writer.cachedRecord(forKey: key)
+        XCTAssertEqual(inMem, payload)
+
+        // Fresh engine cold-reads the persisted disk cache without any CloudKit RPC.
+        let reader = CloudKitZoneSyncEngine(
+            cacheURL: cacheURL,
+            fetchPage: { _ in
+                XCTFail("unexpected CloudKit RPC when reading cachedRecord")
+                return CloudKitZonePage(modifications: [:], deletions: [], changeTokenData: nil, moreComing: false)
+            }
+        )
+        let fromDisk = await reader.cachedRecord(forKey: key)
+        XCTAssertEqual(fromDisk, payload)
+    }
+
+    func testNetworkPathSignatureIgnoresTransientVirtualInterfaces() {
+        let base = networkPathSignature(
+            status: "satisfied",
+            interfaces: [("en0", "wifi"), ("utun3", "other"), ("awdl0", "other")]
+        )
+        let withUtunFlap = networkPathSignature(
+            status: "satisfied",
+            interfaces: [("en0", "wifi"), ("utun3", "other"), ("utun4", "other"), ("llw0", "other"), ("ipsec0", "other")]
+        )
+        let withNewPhysical = networkPathSignature(
+            status: "satisfied",
+            interfaces: [("en0", "wifi"), ("en1", "wiredEthernet")]
+        )
+        XCTAssertEqual(base, withUtunFlap)
+        XCTAssertNotEqual(base, withNewPhysical)
+    }
+
+    func testStaleMeshRecordKeysToPruneCleansExpiredHostsAndRequestsOnly() throws {
+        let now: Int64 = 1_800_000_000
+        let encoder = JSONEncoder()
+        func hostJSON(id: String, updated: Int64, expires: Int64) -> Data {
+            Data("""
+            {"schemaVersion":4,"hostID":"\(id)","instanceID":"i-\(id)","label":"\(id)","endpoints":[],"tlsFingerprint":"\(fingerprint)","devicePublicKey":"pk","sshAgent":"","platform":"macos","updatedAtUnix":\(updated),"leaseExpiresAtUnix":\(expires),"supportsRelay":false}
+            """.utf8)
+        }
+        let activeHost = hostJSON(id: "hostid:active", updated: now - 100, expires: now + 3000)
+        let staleHost = hostJSON(id: "hostid:stale", updated: now - 200_000, expires: now - 100_000)
+        let recentExpiredHost = hostJSON(id: "hostid:recent", updated: now - 5000, expires: now - 1000)
+        let expiredReq = try encoder.encode(StoredCredentialRequest(
+            version: 1, requesterHostID: "r1", requesterPublicKey: "pk",
+            targetHostID: "t1", targetTLSFingerprint: fingerprint,
+            requestedAtUnix: now - 900_000, expiresAtUnix: now - 10_000,
+            signature: "sig", requesterLabel: "R1"
+        ))
+        let freshReq = try encoder.encode(StoredCredentialRequest(
+            version: 1, requesterHostID: "r2", requesterPublicKey: "pk",
+            targetHostID: "t1", targetTLSFingerprint: fingerprint,
+            requestedAtUnix: now - 100, expiresAtUnix: now + 600_000,
+            signature: "sig", requesterLabel: "R2"
+        ))
+        let dict: [String: Any] = [
+            "kong.mesh.host.hostid:active": activeHost,
+            "kong.mesh.host.hostid:stale": staleHost,
+            "kong.mesh.host.hostid:recent": recentExpiredHost,
+            "k.cr.expired": expiredReq,
+            "k.cr.fresh": freshReq,
+            "kong.mesh.personal-relays.v1": Data(#"{"schema_version":1,"updated_at_unix":100}"#.utf8),
+        ]
+        let pruned = staleMeshRecordKeysToPrune(dict: dict, now: now)
+        XCTAssertEqual(pruned, ["k.cr.expired", "kong.mesh.host.hostid:stale"])
+    }
+
     private func open(
         grant: StoredCredentialGrant,
         sender: P256.KeyAgreement.PrivateKey,
@@ -478,5 +823,24 @@ final class ApplecloudTests: XCTestCase {
             expectedRecipientHostID: recipientID,
             expectedFingerprint: fingerprint
         )
+    }
+}
+
+private final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+
+    init(_ value: T) {
+        self.value = value
+    }
+
+    init<Element>() where T == [Element] {
+        self.value = []
+    }
+
+    func withLock<R>(_ body: (inout T) -> R) -> R {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&value)
     }
 }

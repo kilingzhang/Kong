@@ -44,8 +44,9 @@ func ParseGoalCommand(prompt string, hasNonTextInput bool) *GoalCommand {
 		return nil
 	}
 	argument := strings.TrimSpace(rest)
-	switch strings.ToLower(argument) {
-	case "", "edit":
+	low := strings.ToLower(argument)
+	switch low {
+	case "", "show", "edit":
 		return &GoalCommand{Type: GoalCommandShow}
 	case "clear":
 		return &GoalCommand{Type: GoalCommandClear}
@@ -53,9 +54,48 @@ func ParseGoalCommand(prompt string, hasNonTextInput bool) *GoalCommand {
 		return &GoalCommand{Type: GoalCommandPause}
 	case "resume":
 		return &GoalCommand{Type: GoalCommandResume}
-	default:
-		return &GoalCommand{Type: GoalCommandSet, Objective: argument}
 	}
+	if strings.HasPrefix(low, "resume") && len(argument) > len("resume") && isGoalCommandWhitespace(argument[len("resume")]) {
+		after := strings.TrimSpace(argument[len("resume"):])
+		if goalCommandIsOnlyBudgetFlags(after) {
+			return &GoalCommand{Type: GoalCommandResume}
+		}
+	}
+	if low == "set" {
+		return &GoalCommand{Type: GoalCommandSet, Objective: ""}
+	}
+	if strings.HasPrefix(low, "set") && len(argument) > len("set") && isGoalCommandWhitespace(argument[len("set")]) {
+		argument = strings.TrimSpace(argument[len("set"):])
+	}
+	return &GoalCommand{Type: GoalCommandSet, Objective: argument}
+}
+
+func isGoalCommandWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+func goalCommandIsOnlyBudgetFlags(s string) bool {
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return true
+	}
+	for i := 0; i < len(fields); i++ {
+		low := strings.ToLower(fields[i])
+		switch {
+		case low == "--max-turns", low == "--max-tokens", low == "--minutes":
+			if i+1 >= len(fields) {
+				return false
+			}
+			i++
+		case strings.HasPrefix(low, "--max-turns="),
+			strings.HasPrefix(low, "--max-tokens="),
+			strings.HasPrefix(low, "--minutes="):
+			continue
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // GoalCommandStopsActiveRun reports whether the command should preempt the

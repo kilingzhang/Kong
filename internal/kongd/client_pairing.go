@@ -176,7 +176,7 @@ func postPairExchange(ctx context.Context, client *http.Client, endpoint string,
 	return out, resp.StatusCode, nil
 }
 
-func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel string, fallbackEPs []string, fallbackFP, fallbackIrohRelay string) HostRecord {
+func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel string, fallbackEPs []string, fallbackFP, fallbackIrohRelay string, fallbackIrohDirect ...string) HostRecord {
 	hid := strings.TrimSpace(ex.Host.HostID)
 	if hid == "" {
 		hid = strings.TrimSpace(fallbackHostID)
@@ -196,6 +196,7 @@ func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel 
 	if irohRelay == "" {
 		irohRelay = strings.TrimSpace(fallbackIrohRelay)
 	}
+	irohDirect := uniqueTrimmedStrings(append(append([]string(nil), ex.Host.IrohDirectAddrs...), fallbackIrohDirect...))
 	var eps []string
 	for _, rawEP := range append(append([]string(nil), ex.Host.Endpoints...), fallbackEPs...) {
 		ep := strings.TrimSpace(rawEP)
@@ -208,13 +209,14 @@ func buildPairedHostRecord(ex PairExchangeResult, fallbackHostID, fallbackLabel 
 		eps = appendUniqueString(eps, ep)
 	}
 	return HostRecord{
-		HostID:         hid,
-		Label:          lbl,
-		Endpoints:      SortEndpointsByPreference(eps),
-		TLSFingerprint: fp,
-		IrohRelayURL:   irohRelay,
-		Token:          ex.Token,
-		Source:         "user",
+		HostID:          hid,
+		Label:           lbl,
+		Endpoints:       SortEndpointsByPreference(eps),
+		TLSFingerprint:  fp,
+		IrohRelayURL:    irohRelay,
+		IrohDirectAddrs: irohDirect,
+		Token:           ex.Token,
+		Source:          "user",
 	}
 }
 
@@ -316,7 +318,7 @@ collect:
 	for out := range ch {
 		if out.err == nil {
 			cancelRace()
-			return buildPairedHostRecord(out.res, b.HostID, b.Label, b.Endpoints, b.TLSFP, b.IrohRelayURL), nil
+			return buildPairedHostRecord(out.res, b.HostID, b.Label, b.Endpoints, b.TLSFP, b.IrohRelayURL, b.IrohDirectAddrs...), nil
 		}
 		lastErr = out.err
 		if out.status == http.StatusForbidden || errors.Is(out.err, ErrPairingRejected) {
@@ -424,4 +426,44 @@ func applyHostsPairMetadata(rec HostRecord, in HostsPairInput) (HostRecord, erro
 		}
 	}
 	return rec, nil
+}
+
+// ProbeEndpointPing performs a lightweight GET /api/ping over an HTTP/HTTPS
+// endpoint (without WebSocket upgrade or server.bootstrap) and returns RTT ms.
+func ProbeEndpointPing(ctx context.Context, opts ClientOptions) (int64, error) {
+	timeout := 3 * time.Second
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := time.Until(dl); rem > 0 && rem < timeout {
+			timeout = rem
+		}
+	}
+	hc, baseURL, err := HTTPClientForOptions(opts, timeout)
+	if err != nil {
+		return 0, err
+	}
+	if tr, ok := hc.Transport.(*http.Transport); ok && tr != nil {
+		defer tr.CloseIdleConnections()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/api/ping", nil)
+	if err != nil {
+		return 0, err
+	}
+	if tok := strings.TrimSpace(opts.BearerToken); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	start := time.Now()
+	resp, err := hc.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, errors.New("ping status " + resp.Status)
+	}
+	ms := time.Since(start).Milliseconds()
+	if ms < 1 {
+		ms = 1
+	}
+	return ms, nil
 }

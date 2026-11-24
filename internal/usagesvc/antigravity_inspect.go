@@ -20,35 +20,54 @@ const (
 	agyErrorStepType           = 17
 	agySystemMessageStepType   = 101
 	agyInvokeSubagentStepType  = 127
-	agyMaxErrorPayloadBytes    = 16384
+	agyGenericStepType         = 132
+	agyMaxErrorPayloadBytes    = 64 * 1024
 	agyMaxInvokeStepBytes      = 1024 * 1024
 
-	agyProtoStepMetadata      = 5
-	agyProtoMetaToolCall      = 4
-	agyProtoPlannerResponse   = 20
-	agyProtoPlannerToolCalls  = 7
-	agyProtoInvokeSubagent    = 143
-	agyProtoInvokeSpecs       = 9
-	agyProtoInvokeResults     = 10
+	agyProtoStepMetadata        = 5
+	agyProtoMetaToolCall        = 4
+	agyProtoPlannerResponse     = 20
+	agyProtoPlannerToolCalls    = 7
+	agyProtoErrorMessage        = 24
+	agyProtoErrorDetails        = 3
+	agyProtoErrorUserMessage    = 1
+	agyProtoErrorShortError     = 2
+	agyProtoErrorRawJSON        = 5
+	agyProtoErrorHTTPCode       = 7
+	agyProtoErrorFormattedError = 9
+	agyProtoGenericStep         = 140
+	agyProtoGenericInputs       = 1
+	agyProtoGenericResult       = 2
+	agyProtoGenericResultText   = 1
+	agyProtoGenericResultAny    = 6
+	agyProtoInvokeSubagent      = 143
+	agyProtoInvokeSpecs         = 9
+	agyProtoInvokeResults       = 10
+	agyInvokeSubagentTypeURL    = "type.googleapis.com/exa.cortex.core.tools.InvokeSubagent"
 )
 
 var (
-	agyAPIErrorRe       = regexp.MustCompile(`(?s)Error (\d{3}), Message: (.+?), Status: ([A-Z_]+)`)
-	agyQuotaExhaustedRe = regexp.MustCompile(`\breason:QUOTA_EXHAUSTED\b`)
-	agyResetTimestampRe = regexp.MustCompile(`\bquotaResetTimeStamp:([^\s\]]+)`)
-	agyResetDelayRe     = regexp.MustCompile(`\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)`)
-	agyRetryDelayRe     = regexp.MustCompile(`\bretryDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)`)
-	agyGoDurationPartRe = regexp.MustCompile(`(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)`)
-	agySafeConvIDRe     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	agyAPIErrorRe           = regexp.MustCompile(`(?s)Error (\d{3}), Message: (.+?), Status: ([A-Z_]+)`)
+	agyStatusCodeErrorRe    = regexp.MustCompile(`([A-Z][A-Z0-9_]+)\s*\(code\s+(\d{3})\):\s*(.+)`)
+	agyQuotaExhaustedRe     = regexp.MustCompile(`\breason:QUOTA_EXHAUSTED\b`)
+	agyInvalidThinkingSigRe = regexp.MustCompile(`\bmessages\.\d+\.content\.\d+(?:\.thinking\.signature: Field required|: Invalid ` + "`signature`" + ` in ` + "`thinking`" + ` block)`)
+	agyResetTimestampRe     = regexp.MustCompile(`\bquotaResetTimeStamp:([^\s\]]+)`)
+	agyResetDelayRe         = regexp.MustCompile(`\bquotaResetDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)`)
+	agyRetryDelayRe         = regexp.MustCompile(`\bretryDelay:((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)`)
+	agyGoDurationPartRe     = regexp.MustCompile(`(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|h|m|s)`)
+	agySafeConvIDRe         = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 )
 
 // AntigravityTurnErrorOutcome describes a quota or provider error recorded in an Antigravity trajectory DB.
 type AntigravityTurnErrorOutcome struct {
-	Class     string
-	Code      string
-	Message   string
-	Retryable bool
-	ResetAt   string
+	Class        string
+	Code         string
+	Message      string
+	Retryable    bool
+	ResetAt      string
+	ReachedModel bool
+	ThreadBroken bool
+	ResumePrompt string
 }
 
 // AntigravitySubagentLaunch describes a child subagent spawned by invoke_subagent in a trajectory DB.
@@ -139,31 +158,39 @@ func antigravityPlannerPayloadHasToolCalls(raw []byte) bool {
 	return len(plannerMsg[agyProtoPlannerToolCalls]) > 0
 }
 
-// InspectAntigravityConversationBusy inspects steps added after afterStepIdx in an Antigravity
-// trajectory DB to determine whether the conversation is still actively generating or waiting to
-// respond to completed tool results / wakeup system messages. Earlier detached background steps
+// AntigravityConversationState summarizes foreground execution state observed in an Antigravity trajectory DB.
+type AntigravityConversationState struct {
+	Known           bool
+	Busy            bool
+	WaitingApproval bool
+	Failed          bool
+	MaxStepIdx      int64
+}
+
+// InspectAntigravityConversationState inspects steps added after afterStepIdx in an Antigravity
+// trajectory DB to determine whether the conversation is actively running, blocked waiting for
+// approval (status 9), failed on an error step, or settled idle. Earlier detached background steps
 // (idx < latest completed PLANNER_RESPONSE) do not mark the foreground run busy.
-// Returns (busy, known); known is false when dbPath is missing, unreadable, or has no steps > afterStepIdx.
-func InspectAntigravityConversationBusy(dbPath string, afterStepIdx int64) (bool, bool) {
+func InspectAntigravityConversationState(dbPath string, afterStepIdx int64) AntigravityConversationState {
 	if strings.TrimSpace(dbPath) == "" {
-		return false, false
+		return AntigravityConversationState{MaxStepIdx: -1}
 	}
 	db, err := openSQLiteRO(dbPath)
 	if err != nil {
-		return false, false
+		return AntigravityConversationState{MaxStepIdx: -1}
 	}
 	defer db.Close()
 
 	tbl, ok := db.table("steps")
 	if !ok {
-		return false, false
+		return AntigravityConversationState{MaxStepIdx: -1}
 	}
 	idxCol, hasIdx := tbl.colIndex["idx"]
 	typeCol, hasType := tbl.colIndex["step_type"]
 	statusCol, hasStatus := tbl.colIndex["status"]
 	payloadCol, hasPayload := tbl.colIndex["step_payload"]
 	if !hasIdx || !hasType || !hasStatus {
-		return false, false
+		return AntigravityConversationState{MaxStepIdx: -1}
 	}
 
 	prefixMax := max(idxCol, max(typeCol, statusCol))
@@ -178,7 +205,9 @@ func InspectAntigravityConversationBusy(dbPath string, afterStepIdx int64) (bool
 	maxPlannerHasTools := false
 	maxSystemIdx := int64(-1)
 	maxActiveStepIdx := int64(-1)
+	maxWaitingStepIdx := int64(-1)
 	maxErrorIdx := int64(-1)
+	maxSeenIdx := int64(-1)
 
 	err = db.scanTableFiltered(
 		tbl.rootPage,
@@ -205,8 +234,14 @@ func InspectAntigravityConversationBusy(dbPath string, afterStepIdx int64) (bool
 				return false
 			}
 			sawAnyAfter = true
+			if idx > maxSeenIdx {
+				maxSeenIdx = idx
+			}
 			if isAntigravityActiveStepStatus(status) && idx > maxActiveStepIdx {
 				maxActiveStepIdx = idx
+			}
+			if status == 9 && idx > maxWaitingStepIdx {
+				maxWaitingStepIdx = idx
 			}
 			switch st {
 			case agySystemMessageStepType:
@@ -252,21 +287,33 @@ func InspectAntigravityConversationBusy(dbPath string, afterStepIdx int64) (bool
 		},
 	)
 	if err != nil || !sawAnyAfter {
-		return false, false
+		return AntigravityConversationState{MaxStepIdx: -1}
+	}
+	res := AntigravityConversationState{
+		Known:      true,
+		MaxStepIdx: maxSeenIdx,
 	}
 	if maxErrorIdx > maxPlannerIdx && maxErrorIdx >= maxActiveStepIdx {
-		return false, true
+		res.Failed = true
+		return res
 	}
-	if anyActivePlanner || maxPlannerIdx < 0 {
-		return true, true
+	if maxWaitingStepIdx > maxPlannerIdx {
+		res.WaitingApproval = true
 	}
-	if maxSystemIdx > maxPlannerIdx || maxActiveStepIdx > maxPlannerIdx {
-		return true, true
+	if anyActivePlanner || maxPlannerIdx < 0 || maxSystemIdx > maxPlannerIdx || maxActiveStepIdx > maxPlannerIdx || maxPlannerHasTools {
+		res.Busy = true
 	}
-	if maxPlannerHasTools {
-		return true, true
-	}
-	return false, true
+	return res
+}
+
+// InspectAntigravityConversationBusy inspects steps added after afterStepIdx in an Antigravity
+// trajectory DB to determine whether the conversation is still actively generating or waiting to
+// respond to completed tool results / wakeup system messages. Earlier detached background steps
+// (idx < latest completed PLANNER_RESPONSE) do not mark the foreground run busy.
+// Returns (busy, known); known is false when dbPath is missing, unreadable, or has no steps > afterStepIdx.
+func InspectAntigravityConversationBusy(dbPath string, afterStepIdx int64) (bool, bool) {
+	st := InspectAntigravityConversationState(dbPath, afterStepIdx)
+	return st.Busy, st.Known
 }
 
 // InspectAntigravityBackgroundTaskLogs scans steps after afterStepIdx in dbPath and returns a map
@@ -395,6 +442,7 @@ func antigravityFileURIToPath(raw string) string {
 func InspectAntigravityTurnOutcome(dbPath string, afterStepIdx int64, stopReason string, now time.Time) *AntigravityTurnErrorOutcome {
 	var lastStepType int64 = -1
 	var lastPayload []byte
+	reachedModel := false
 
 	if strings.TrimSpace(dbPath) != "" {
 		if db, err := openSQLiteRO(dbPath); err == nil {
@@ -429,6 +477,9 @@ func InspectAntigravityTurnOutcome(dbPath string, afterStepIdx int64, stopReason
 							st, stOK := prefix[typeCol].int64Val()
 							if !stOK {
 								return false
+							}
+							if st == agyPlannerResponseStepType {
+								reachedModel = true
 							}
 							if st != agyErrorStepType {
 								if idx >= maxSeenIdx {
@@ -476,54 +527,300 @@ func InspectAntigravityTurnOutcome(dbPath string, afterStepIdx int64, stopReason
 		return nil
 	}
 	text := ""
+	var parsedErr agyParsedStepError
 	if hasErrStep && len(lastPayload) > 0 {
 		text = sanitizePrintableText(lastPayload)
+		parsedErr = extractAntigravityStepError(lastPayload, now)
 	}
 	apiMatch := agyAPIErrorRe.FindStringSubmatch(text)
-	resetAt := extractAntigravityResetAt(text, now)
 
-	if stopReason == "refusal" || agyQuotaExhaustedRe.MatchString(text) {
+	// When protobuf field 24.3.5 carries a structured Google API JSON error, trust its
+	// typed details for quota classification and reset timestamps instead of scanning
+	// diagnostic/debug blobs (prevents false positives on 400 INVALID_ARGUMENT).
+	quotaExhausted := false
+	resetAt := ""
+	if parsedErr.hasJSON {
+		quotaExhausted = parsedErr.quotaExhausted
+		resetAt = parsedErr.resetAt
+	} else {
+		quotaExhausted = agyQuotaExhaustedRe.MatchString(text)
+		resetAt = extractAntigravityResetAt(text, now)
+	}
+
+	if stopReason == "refusal" || quotaExhausted {
 		code := "QUOTA_EXHAUSTED"
 		if len(apiMatch) >= 4 && apiMatch[3] != "" {
 			code = apiMatch[3]
+		} else if parsedErr.statusCode != "" {
+			code = parsedErr.statusCode
 		}
 		msg := "You have reached your Antigravity quota for this period."
 		if resetAt != "" {
 			msg = fmt.Sprintf("You have reached your Antigravity quota for this period (resets at %s).", resetAt)
 		}
 		return &AntigravityTurnErrorOutcome{
-			Class:     "usage_limit",
-			Code:      code,
-			Message:   msg,
-			Retryable: true,
-			ResetAt:   resetAt,
+			Class:        "usage_limit",
+			Code:         code,
+			Message:      msg,
+			Retryable:    true,
+			ResetAt:      resetAt,
+			ReachedModel: reachedModel,
 		}
 	}
-	if len(apiMatch) < 4 {
+
+	if agyInvalidThinkingSigRe.MatchString(text) {
 		return &AntigravityTurnErrorOutcome{
-			Class:   "provider_error",
-			Message: "Antigravity stopped this turn because of an error.",
+			Class:        "provider_error",
+			Code:         "INVALID_THINKING_SIGNATURE",
+			Message:      "Antigravity's saved conversation can no longer be sent to the model. The next message starts a fresh Antigravity session with this thread's context.",
+			Retryable:    true,
+			ReachedModel: reachedModel,
+			ThreadBroken: true,
 		}
 	}
-	httpStatus := apiMatch[1]
-	errMessage := strings.TrimSpace(apiMatch[2])
-	statusCode := apiMatch[3]
-	rateLimited := httpStatus == "429" || statusCode == "RESOURCE_EXHAUSTED"
-	statusNum, _ := strconv.Atoi(httpStatus)
+
+	statusNum := parsedErr.httpStatus
+	statusCode := parsedErr.statusCode
+	errMessage := parsedErr.message
+
+	if len(apiMatch) >= 4 {
+		if n, err := strconv.Atoi(apiMatch[1]); err == nil && n > 0 {
+			statusNum = n
+		}
+		if m := strings.TrimSpace(apiMatch[2]); m != "" {
+			errMessage = m
+		}
+		if sc := strings.TrimSpace(apiMatch[3]); sc != "" {
+			statusCode = sc
+		}
+	} else {
+		probe := errMessage
+		if probe == "" {
+			probe = text
+		}
+		if m := agyStatusCodeErrorRe.FindStringSubmatch(probe); len(m) >= 4 {
+			if statusCode == "" {
+				statusCode = strings.TrimSpace(m[1])
+			}
+			if statusNum == 0 {
+				if n, err := strconv.Atoi(m[2]); err == nil && n > 0 {
+					statusNum = n
+				}
+			}
+			if errMessage == "" {
+				errMessage = strings.TrimSpace(m[0])
+			}
+		}
+	}
+
+	errMessage = normalizeAntigravityErrorMessage(errMessage)
+	if errMessage == "" && statusNum == 0 && statusCode == "" {
+		return &AntigravityTurnErrorOutcome{
+			Class:        "provider_error",
+			Message:      "Antigravity stopped this turn because of an error.",
+			ReachedModel: reachedModel,
+		}
+	}
+
+	rateLimited := statusNum == 429 || statusCode == "RESOURCE_EXHAUSTED"
 	cls := "provider_error"
 	if rateLimited {
 		cls = "usage_limit"
 	}
 	if errMessage == "" {
-		errMessage = "Antigravity stopped this turn because of an upstream API error."
+		if statusCode != "" && statusNum > 0 {
+			errMessage = fmt.Sprintf("Antigravity upstream API error: %s (HTTP %d).", statusCode, statusNum)
+		} else if statusNum > 0 {
+			errMessage = fmt.Sprintf("Antigravity upstream API error (HTTP %d).", statusNum)
+		} else {
+			errMessage = "Antigravity stopped this turn because of an upstream API error."
+		}
 	}
+
+	// Mid-turn 401 (hourly OAuth refresh race in agy) and mid-turn 404 (transient edge error)
+	// only auto-resume once the model has already answered in this turn, distinguishing them
+	// from genuine sign-out or unentitled-model failures on turn start.
+	transientUnauth := (statusNum == 401 || statusCode == "UNAUTHENTICATED") && reachedModel
+	transientNotFound := (statusNum == 404 || statusCode == "NOT_FOUND") && reachedModel
+	transientServer := statusNum >= 500 ||
+		statusCode == "UNAVAILABLE" ||
+		statusCode == "DEADLINE_EXCEEDED" ||
+		statusCode == "INTERNAL"
+	transientTransport := isAntigravityTransientErrorMessage(errMessage)
+
+	retryable := rateLimited || transientUnauth || transientNotFound || transientServer || transientTransport
+	resumePrompt := ""
+	if !rateLimited && (transientUnauth || transientNotFound || transientServer || transientTransport) {
+		resumePrompt = "continue"
+	}
+
 	return &AntigravityTurnErrorOutcome{
-		Class:     cls,
-		Code:      statusCode,
-		Message:   errMessage,
-		Retryable: rateLimited || statusNum >= 500,
-		ResetAt:   resetAt,
+		Class:        cls,
+		Code:         statusCode,
+		Message:      errMessage,
+		Retryable:    retryable,
+		ResetAt:      resetAt,
+		ReachedModel: reachedModel,
+		ResumePrompt: resumePrompt,
 	}
+}
+
+type agyParsedStepError struct {
+	httpStatus     int
+	statusCode     string
+	message        string
+	hasJSON        bool
+	quotaExhausted bool
+	resetAt        string
+}
+
+func extractAntigravityStepError(raw []byte, now time.Time) agyParsedStepError {
+	if len(raw) == 0 {
+		return agyParsedStepError{}
+	}
+	top, err := parseProtoFields(raw)
+	if err != nil {
+		return agyParsedStepError{}
+	}
+	errMsg, err := protoNested(top, agyProtoErrorMessage)
+	if err != nil || len(errMsg) == 0 {
+		return agyParsedStepError{}
+	}
+	details, err := protoNested(errMsg, agyProtoErrorDetails)
+	if err != nil || len(details) == 0 {
+		return agyParsedStepError{}
+	}
+
+	var out agyParsedStepError
+	if code := protoNumberAt(details, agyProtoErrorHTTPCode); code >= 100 && code <= 599 {
+		out.httpStatus = int(code)
+	}
+
+	shortErr, _ := protoTextAt(details, agyProtoErrorShortError)
+	formattedErr, _ := protoTextAt(details, agyProtoErrorFormattedError)
+	userMsg, _ := protoTextAt(details, agyProtoErrorUserMessage)
+	rawJSON, _ := protoTextAt(details, agyProtoErrorRawJSON)
+
+	var jsonMsg string
+	if rawJSON != "" {
+		var envelope struct {
+			Error struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+				Status  string `json:"status"`
+				Details []struct {
+					Type       string            `json:"@type"`
+					Reason     string            `json:"reason"`
+					RetryDelay string            `json:"retryDelay"`
+					Metadata   map[string]string `json:"metadata"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		if json.Unmarshal([]byte(rawJSON), &envelope) == nil && (envelope.Error.Code > 0 || envelope.Error.Status != "" || envelope.Error.Message != "") {
+			out.hasJSON = true
+			if out.httpStatus == 0 && envelope.Error.Code >= 100 && envelope.Error.Code <= 599 {
+				out.httpStatus = envelope.Error.Code
+			}
+			if st := strings.TrimSpace(envelope.Error.Status); st != "" {
+				out.statusCode = st
+			}
+			jsonMsg = strings.TrimSpace(envelope.Error.Message)
+
+			var resetTS, resetDelay, retryDelay string
+			for _, d := range envelope.Error.Details {
+				if strings.HasSuffix(d.Type, "ErrorInfo") || d.Type == "" {
+					if strings.TrimSpace(d.Reason) == "QUOTA_EXHAUSTED" {
+						out.quotaExhausted = true
+					}
+					if ts := strings.TrimSpace(d.Metadata["quotaResetTimeStamp"]); ts != "" && resetTS == "" {
+						resetTS = ts
+					}
+					if dl := strings.TrimSpace(d.Metadata["quotaResetDelay"]); dl != "" && resetDelay == "" {
+						resetDelay = dl
+					}
+				}
+				if strings.HasSuffix(d.Type, "RetryInfo") || d.RetryDelay != "" {
+					if dl := strings.TrimSpace(d.RetryDelay); dl != "" && retryDelay == "" {
+						retryDelay = dl
+					}
+				}
+			}
+			if norm := normalizeISOUTC(resetTS); norm != "" {
+				out.resetAt = norm
+			} else if resetDelay != "" {
+				out.resetAt = addAntigravityGoDuration(now, resetDelay)
+			} else if retryDelay != "" {
+				out.resetAt = addAntigravityGoDuration(now, retryDelay)
+			}
+		}
+	}
+
+	switch {
+	case shortErr != "":
+		out.message = shortErr
+	case formattedErr != "":
+		out.message = formattedErr
+	case jsonMsg != "":
+		if out.statusCode != "" && out.httpStatus > 0 {
+			out.message = fmt.Sprintf("%s (code %d): %s", out.statusCode, out.httpStatus, jsonMsg)
+		} else {
+			out.message = jsonMsg
+		}
+	case userMsg != "":
+		out.message = userMsg
+	}
+
+	if out.statusCode == "" || out.httpStatus == 0 {
+		if m := agyStatusCodeErrorRe.FindStringSubmatch(out.message); len(m) >= 4 {
+			if out.statusCode == "" {
+				out.statusCode = strings.TrimSpace(m[1])
+			}
+			if out.httpStatus == 0 {
+				if n, err := strconv.Atoi(m[2]); err == nil && n >= 100 && n <= 599 {
+					out.httpStatus = n
+				}
+			}
+		}
+	}
+	return out
+}
+
+func normalizeAntigravityErrorMessage(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	const maxRunes = 512
+	if utf8.RuneCountInString(s) > maxRunes {
+		r := []rune(s)
+		s = strings.TrimSpace(string(r[:maxRunes-1])) + "…"
+	}
+	return s
+}
+
+func isAntigravityTransientErrorMessage(msg string) bool {
+	low := strings.ToLower(strings.TrimSpace(msg))
+	if low == "" {
+		return false
+	}
+	for _, tok := range []string{
+		"connection reset",
+		"broken pipe",
+		"unexpected eof",
+		"stream was interrupted",
+		"timed out",
+		"timeout",
+		"temporarily unavailable",
+		"service unavailable",
+		"overloaded",
+		"tls handshake",
+	} {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
 }
 
 func sanitizePrintableText(raw []byte) string {
@@ -560,6 +857,10 @@ func extractAntigravityResetAt(text string, now time.Time) string {
 	if delayRaw == "" {
 		return ""
 	}
+	return addAntigravityGoDuration(now, delayRaw)
+}
+
+func addAntigravityGoDuration(now time.Time, delayRaw string) string {
 	var totalMs float64
 	for _, part := range agyGoDurationPartRe.FindAllStringSubmatch(delayRaw, -1) {
 		if len(part) != 3 {
@@ -636,7 +937,7 @@ func InspectAntigravitySubagentRecords(dbPath string, afterStepIdx int64) ([]Ant
 				return false
 			}
 			st, stOK := prefix[typeCol].int64Val()
-			if !stOK || st != agyInvokeSubagentStepType {
+			if !stOK || (st != agyInvokeSubagentStepType && st != agyGenericStepType) {
 				return false
 			}
 			if payloadCol < len(serialSizes) && serialSizes[payloadCol] > agyMaxInvokeStepBytes {
@@ -676,58 +977,267 @@ func InspectAntigravitySubagentRecords(dbPath string, afterStepIdx int64) ([]Ant
 	return out, nil
 }
 
+// ParseAntigravitySubagentLaunchOutput extracts async child conversation launch records from
+// Antigravity 1.5+ `invoke_subagent` tool output text (`Created the following subagent(s): ...`).
+func ParseAntigravitySubagentLaunchOutput(text string) []AntigravitySubagentLaunch {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	lower := strings.ToLower(text)
+	idx := strings.Index(lower, "created the following subagent")
+	if idx < 0 {
+		return nil
+	}
+	tail := text[idx:]
+	colon := strings.IndexByte(tail, ':')
+	if colon < 0 {
+		return nil
+	}
+	tail = strings.TrimSpace(tail[colon+1:])
+	start := strings.IndexAny(tail, "{[")
+	if start < 0 {
+		return nil
+	}
+	tail = tail[start:]
+
+	type rawSubagentEntry struct {
+		ConversationID string `json:"conversationId"`
+		ConvIDSnake    string `json:"conversation_id"`
+		LogAbsoluteURI string `json:"logAbsoluteUri"`
+		LogURI         string `json:"logUri"`
+		LogURISnake    string `json:"log_uri"`
+		Role           string `json:"role"`
+		RoleCap        string `json:"Role"`
+		Prompt         string `json:"prompt"`
+		PromptCap      string `json:"Prompt"`
+	}
+	toLaunch := func(e rawSubagentEntry) (AntigravitySubagentLaunch, bool) {
+		convID := strings.TrimSpace(e.ConversationID)
+		if convID == "" {
+			convID = strings.TrimSpace(e.ConvIDSnake)
+		}
+		if !agySafeConvIDRe.MatchString(convID) {
+			return AntigravitySubagentLaunch{}, false
+		}
+		logURI := strings.TrimSpace(e.LogAbsoluteURI)
+		if logURI == "" {
+			logURI = strings.TrimSpace(e.LogURI)
+		}
+		if logURI == "" {
+			logURI = strings.TrimSpace(e.LogURISnake)
+		}
+		role := strings.TrimSpace(e.Role)
+		if role == "" {
+			role = strings.TrimSpace(e.RoleCap)
+		}
+		prompt := strings.TrimSpace(e.Prompt)
+		if prompt == "" {
+			prompt = strings.TrimSpace(e.PromptCap)
+		}
+		return AntigravitySubagentLaunch{
+			ConversationID: convID,
+			LogURI:         logURI,
+			Role:           role,
+			Prompt:         prompt,
+		}, true
+	}
+
+	var out []AntigravitySubagentLaunch
+	dec := json.NewDecoder(strings.NewReader(tail))
+	if tail[0] == '[' {
+		var entries []rawSubagentEntry
+		if err := dec.Decode(&entries); err != nil {
+			return nil
+		}
+		for _, e := range entries {
+			if ln, ok := toLaunch(e); ok {
+				out = append(out, ln)
+			}
+		}
+		return out
+	}
+	var single rawSubagentEntry
+	if err := dec.Decode(&single); err != nil {
+		return nil
+	}
+	if ln, ok := toLaunch(single); ok {
+		out = append(out, ln)
+	}
+	return out
+}
+
 func decodeAntigravityInvokePayload(raw []byte) []AntigravitySubagentLaunch {
 	top, err := parseProtoFields(raw)
 	if err != nil {
 		return nil
 	}
-	invokeMsg, err := protoNested(top, agyProtoInvokeSubagent)
-	if err != nil || len(invokeMsg) == 0 {
-		return nil
-	}
 	toolCallID := ""
+	toolName := ""
 	if metaMsg, mErr := protoNested(top, agyProtoStepMetadata); mErr == nil && len(metaMsg) > 0 {
 		if tcMsg, tcErr := protoNested(metaMsg, agyProtoMetaToolCall); tcErr == nil && len(tcMsg) > 0 {
 			toolCallID, _ = protoTextAt(tcMsg, 1)
+			toolName, _ = protoTextAt(tcMsg, 2)
 		}
 	}
-	specEntries := invokeMsg[agyProtoInvokeSpecs]
-	resEntries := invokeMsg[agyProtoInvokeResults]
-	count := min(len(specEntries), len(resEntries))
-	if count == 0 && len(resEntries) > 0 {
-		count = len(resEntries)
+	toolCallID = strings.TrimSpace(toolCallID)
+	toolName = strings.TrimSpace(toolName)
+
+	// 1. Legacy Antigravity 1.4.x step_type == 127 (field 143).
+	if invokeMsg, iErr := protoNested(top, agyProtoInvokeSubagent); iErr == nil && len(invokeMsg) > 0 {
+		specEntries := invokeMsg[agyProtoInvokeSpecs]
+		resEntries := invokeMsg[agyProtoInvokeResults]
+		count := min(len(specEntries), len(resEntries))
+		if count == 0 && len(resEntries) > 0 {
+			count = len(resEntries)
+		}
+		var out []AntigravitySubagentLaunch
+		for i := 0; i < count; i++ {
+			if !resEntries[i].isByte {
+				continue
+			}
+			resMsg, rErr := parseProtoFields(resEntries[i].bytes)
+			if rErr != nil {
+				continue
+			}
+			convID, _ := protoTextAt(resMsg, 1)
+			convID = strings.TrimSpace(convID)
+			if !agySafeConvIDRe.MatchString(convID) {
+				continue
+			}
+			logURI, _ := protoTextAt(resMsg, 2)
+			var role, prompt string
+			if i < len(specEntries) && specEntries[i].isByte {
+				if specMsg, sErr := parseProtoFields(specEntries[i].bytes); sErr == nil {
+					role, _ = protoTextAt(specMsg, 2)
+					prompt, _ = protoTextAt(specMsg, 3)
+				}
+			}
+			out = append(out, AntigravitySubagentLaunch{
+				ToolCallID:     toolCallID,
+				ConversationID: convID,
+				LogURI:         strings.TrimSpace(logURI),
+				Role:           strings.TrimSpace(role),
+				Prompt:         strings.TrimSpace(prompt),
+			})
+		}
+		if len(out) > 0 {
+			return out
+		}
 	}
-	var out []AntigravitySubagentLaunch
-	for i := 0; i < count; i++ {
-		if !resEntries[i].isByte {
+
+	// 2. Antigravity 1.5.x step_type == 132 (Step_Generic, field 140).
+	genericMsg, gErr := protoNested(top, agyProtoGenericStep)
+	if gErr != nil || len(genericMsg) == 0 {
+		return nil
+	}
+	var fallbackRole, fallbackPrompt string
+	for _, entry := range genericMsg[agyProtoGenericInputs] {
+		if !entry.isByte {
 			continue
 		}
-		resMsg, rErr := parseProtoFields(resEntries[i].bytes)
-		if rErr != nil {
+		kv, kvErr := parseProtoFields(entry.bytes)
+		if kvErr != nil {
 			continue
 		}
-		convID, _ := protoTextAt(resMsg, 1)
-		convID = strings.TrimSpace(convID)
-		if !agySafeConvIDRe.MatchString(convID) {
-			continue
-		}
-		logURI, _ := protoTextAt(resMsg, 2)
-		var role, prompt string
-		if i < len(specEntries) && specEntries[i].isByte {
-			if specMsg, sErr := parseProtoFields(specEntries[i].bytes); sErr == nil {
-				role, _ = protoTextAt(specMsg, 2)
-				prompt, _ = protoTextAt(specMsg, 3)
+		k, _ := protoTextAt(kv, 1)
+		v, _ := protoTextAt(kv, 2)
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "role":
+			if fallbackRole == "" {
+				fallbackRole = strings.TrimSpace(v)
+			}
+		case "prompt":
+			if fallbackPrompt == "" {
+				fallbackPrompt = strings.TrimSpace(v)
 			}
 		}
-		out = append(out, AntigravitySubagentLaunch{
-			ToolCallID:     strings.TrimSpace(toolCallID),
-			ConversationID: convID,
-			LogURI:         strings.TrimSpace(logURI),
-			Role:           strings.TrimSpace(role),
-			Prompt:         strings.TrimSpace(prompt),
-		})
 	}
-	return out
+	resMsg, rErr := protoNested(genericMsg, agyProtoGenericResult)
+	if rErr != nil || len(resMsg) == 0 {
+		return nil
+	}
+
+	var out []AntigravitySubagentLaunch
+	for _, anyEntry := range resMsg[agyProtoGenericResultAny] {
+		if !anyEntry.isByte {
+			continue
+		}
+		anyMsg, aErr := parseProtoFields(anyEntry.bytes)
+		if aErr != nil {
+			continue
+		}
+		typeURL, _ := protoTextAt(anyMsg, 1)
+		if typeURL != agyInvokeSubagentTypeURL && !strings.HasSuffix(typeURL, ".InvokeSubagent") {
+			continue
+		}
+		valEntries := anyMsg[2]
+		if len(valEntries) == 0 || !valEntries[0].isByte {
+			continue
+		}
+		invokeAny, iaErr := parseProtoFields(valEntries[0].bytes)
+		if iaErr != nil {
+			continue
+		}
+		specEntries := invokeAny[1]
+		resEntries := invokeAny[2]
+		count := len(resEntries)
+		for i := 0; i < count; i++ {
+			if !resEntries[i].isByte {
+				continue
+			}
+			childRes, crErr := parseProtoFields(resEntries[i].bytes)
+			if crErr != nil {
+				continue
+			}
+			convID, _ := protoTextAt(childRes, 1)
+			convID = strings.TrimSpace(convID)
+			if !agySafeConvIDRe.MatchString(convID) {
+				continue
+			}
+			logURI, _ := protoTextAt(childRes, 2)
+			role := fallbackRole
+			prompt := fallbackPrompt
+			if i < len(specEntries) && specEntries[i].isByte {
+				if specMsg, sErr := parseProtoFields(specEntries[i].bytes); sErr == nil {
+					if r, err := protoTextAt(specMsg, 2); err == nil && strings.TrimSpace(r) != "" {
+						role = strings.TrimSpace(r)
+					}
+					if p, err := protoTextAt(specMsg, 3); err == nil && strings.TrimSpace(p) != "" {
+						prompt = strings.TrimSpace(p)
+					}
+				}
+			}
+			out = append(out, AntigravitySubagentLaunch{
+				ToolCallID:     toolCallID,
+				ConversationID: convID,
+				LogURI:         strings.TrimSpace(logURI),
+				Role:           role,
+				Prompt:         prompt,
+			})
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+
+	// Fallback: parse result text JSON when the tool call is invoke_subagent/start_subagent.
+	lowerTool := strings.ToLower(toolName)
+	if lowerTool == "invoke_subagent" || lowerTool == "start_subagent" {
+		if text, err := protoTextAt(resMsg, agyProtoGenericResultText); err == nil && text != "" {
+			parsed := ParseAntigravitySubagentLaunchOutput(text)
+			for i := range parsed {
+				parsed[i].ToolCallID = toolCallID
+				if parsed[i].Role == "" {
+					parsed[i].Role = fallbackRole
+				}
+				if parsed[i].Prompt == "" {
+					parsed[i].Prompt = fallbackPrompt
+				}
+			}
+			return parsed
+		}
+	}
+	return nil
 }
 
 // ScanAntigravityConversationSummaries discovers Antigravity conversations across Kong's ACP profiles and user ~/.gemini roots.

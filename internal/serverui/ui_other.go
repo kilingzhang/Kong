@@ -24,10 +24,10 @@ func showConfirm(context.Context, string, string) (bool, error) {
 	return false, errors.New("serverui: dialogs are only available on macOS")
 }
 
-func (i *Indicator) show(context.Context, kongd.HostCapIndicatorSummary) error {
+func (i *Indicator) show(context.Context, kongd.RemoteHostIndicatorSummary) error {
 	return errors.New("serverui: the sharing indicator is only available on macOS")
 }
 
-func (i *Indicator) update(kongd.HostCapIndicatorSummary) {}
+func (i *Indicator) update(kongd.RemoteHostIndicatorSummary) {}
 
 func (i *Indicator) hide() {}

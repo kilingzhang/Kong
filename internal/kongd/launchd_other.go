@@ -2,7 +2,14 @@
 
 package kongd
 
-import "context"
+import (
+	"context"
+	"os"
+)
+
+func isTestProcess() bool {
+	return len(os.Args) > 0 && isTestBinaryName(os.Args[0])
+}
 
 type launchdJob struct {
 	Label                       string
@@ -30,5 +37,9 @@ func launchctlBootout(context.Context, string) error {
 }
 
 func launchctlBootoutLabel(context.Context, string) error {
+	return nil
+}
+
+func launchctlBootoutAndWaitLabel(context.Context, string) error {
 	return nil
 }

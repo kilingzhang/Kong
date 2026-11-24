@@ -1335,6 +1335,7 @@ func (s *Service) runAntigravityPackageUpdateWorker(
 	}()
 
 	cmd := exec.CommandContext(opCtx, binPath, args...)
+	hideCmdWindow(cmd)
 	cmd.Env = env
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -1788,6 +1789,7 @@ func runAntigravityACPInitialize(ctx context.Context, exePath, harnessPath, clie
 	}
 
 	cmd := exec.CommandContext(ctx, exePath, args...)
+	hideCmdWindow(cmd)
 	cmd.Dir = verifyDir
 	cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, tmpDir, harnessPath)
 	// A runtime child can inherit stderr and keep its copy goroutine alive.
@@ -2355,6 +2357,7 @@ func probeAntigravityVersionOnce(ctx context.Context, execPath, harnessPath, cli
 
 		pCtx, cancel := context.WithTimeout(ctx, antigravityVersionProbeTimeout)
 		cmd := exec.CommandContext(pCtx, execPath, "--version")
+		hideCmdWindow(cmd)
 		cmd.Env = buildIsolatedAntigravityEnv(baseEnv, geminiHome, runTmp, "")
 		var out bytes.Buffer
 		cmd.Stdout = &out

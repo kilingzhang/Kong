@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -21,16 +22,29 @@ import (
 
 	"kong/internal/agentsvc"
 	_ "kong/internal/fdlimit"
+	"kong/internal/kongnet/mesh"
+	"kong/internal/resourcediag"
 	"kong/internal/termsvc"
 	"kong/internal/usagesvc"
 )
 
 const (
-	reconnectGracePeriod = 60 * time.Second
-	helloTimeout         = 5 * time.Second
-	keepalivePingEvery   = 25 * time.Second
-	keepalivePongWait    = 15 * time.Second
+	reconnectGracePeriod       = 60 * time.Second
+	mobileReconnectGracePeriod = 5 * time.Minute
+	helloTimeout               = 5 * time.Second
+	keepalivePingEvery         = 25 * time.Second
+	keepalivePongWait          = 15 * time.Second
 )
+
+func clientReconnectGracePeriod(cl *clientState) time.Duration {
+	if cl != nil && cl.Info != nil {
+		switch strings.ToLower(strings.TrimSpace(cl.Info.Platform)) {
+		case "ios", "android":
+			return mobileReconnectGracePeriod
+		}
+	}
+	return reconnectGracePeriod
+}
 
 type ctxKeyPrincipal struct{}
 type shutdownAfterResponseKey struct{}
@@ -79,9 +93,11 @@ type controlConn struct {
 	principal Principal
 	client    *clientState
 	logger    *log.Logger
+	features  map[string]bool
 
 	mu              sync.Mutex
 	seq             uint64
+	chunkSeq        uint64
 	backlogBytes    int
 	closed          bool
 	failureReported bool
@@ -91,18 +107,54 @@ type controlConn struct {
 	doneCh          chan struct{}
 }
 
-func newControlConn(ws *WSConn, rev int, compat *CompatGraph, p Principal, cl *clientState) *controlConn {
+func newControlConn(ws *WSConn, rev int, compat *CompatGraph, p Principal, cl *clientState, features ...string) *controlConn {
+	var featMap map[string]bool
+	if len(features) > 0 {
+		featMap = make(map[string]bool, len(features))
+		for _, f := range features {
+			if f = strings.TrimSpace(f); f != "" {
+				featMap[f] = true
+			}
+		}
+	}
 	return &controlConn{
 		ws:        ws,
 		rev:       rev,
 		compat:    compat,
 		principal: p,
 		client:    cl,
+		features:  featMap,
 		inflight:  make(map[string]struct{}),
 		outCh:     make(chan []byte, 512),
 		orderedCh: make(chan orderedWork, 128),
 		doneCh:    make(chan struct{}),
 	}
+}
+
+func (cc *controlConn) supportsFeature(name string) bool {
+	return cc != nil && cc.features[name]
+}
+
+func (cc *controlConn) enqueueFramesLocked(frames [][]byte) (string, bool) {
+	totalBytes := 0
+	for _, f := range frames {
+		totalBytes += len(f)
+	}
+	// Allow a single chunked transfer into an empty queue even if its encoded
+	// chunks exceed MaxEventBacklog, while still enforcing MaxEventBacklog when
+	// frames are already piling up on a stalled consumer.
+	allowSingleOversized := len(frames) > 1 && cc.backlogBytes == 0
+	if !allowSingleOversized && cc.backlogBytes+totalBytes > MaxEventBacklog {
+		return "outbound_backlog_bytes", false
+	}
+	if len(cc.outCh)+len(frames) > cap(cc.outCh) {
+		return "outbound_backlog_frames", false
+	}
+	for _, f := range frames {
+		cc.outCh <- f
+	}
+	cc.backlogBytes += totalBytes
+	return "", true
 }
 
 func (cc *controlConn) currentSeq() uint64 {
@@ -138,33 +190,41 @@ func (cc *controlConn) enqueueEvent(evType string, rawPayload json.RawMessage) {
 		cc.mu.Unlock()
 		return
 	}
+	var frames [][]byte
 	if len(encoded) > MaxMessageBytes {
-		cc.closed = true
-		pending := len(cc.inflight)
-		cc.mu.Unlock()
-		cc.logConnectionFailure("event_enqueue", "event_too_large", WSCloseMessageTooBig, pending)
-		_ = cc.ws.CloseWithStatus(WSCloseMessageTooBig, "event exceeds message limit")
-		return
+		if cc.supportsFeature(FeatureChunkedMessages) && len(encoded) <= MaxChunkedMessageBytes {
+			cc.chunkSeq++
+			chunkID := fmt.Sprintf("ev-%d", cc.chunkSeq)
+			chunked, cErr := encodeChunkedFrames(chunkID, encoded)
+			if cErr != nil {
+				cc.closed = true
+				pending := len(cc.inflight)
+				cc.mu.Unlock()
+				cc.logConnectionFailure("event_enqueue", "event_too_large", WSCloseMessageTooBig, pending)
+				_ = cc.ws.CloseWithStatus(WSCloseMessageTooBig, "event exceeds message limit")
+				return
+			}
+			frames = chunked
+		} else {
+			cc.closed = true
+			pending := len(cc.inflight)
+			cc.mu.Unlock()
+			cc.logConnectionFailure("event_enqueue", "event_too_large", WSCloseMessageTooBig, pending)
+			_ = cc.ws.CloseWithStatus(WSCloseMessageTooBig, "event exceeds message limit")
+			return
+		}
+	} else {
+		frames = [][]byte{encoded}
 	}
-	if cc.backlogBytes+len(encoded) > MaxEventBacklog {
+	if reason, ok := cc.enqueueFramesLocked(frames); !ok {
 		cc.closed = true
 		pending := len(cc.inflight)
 		cc.mu.Unlock()
-		cc.logConnectionFailure("event_enqueue", "outbound_backlog_bytes", WSClosePolicyViolation, pending)
+		cc.logConnectionFailure("event_enqueue", reason, WSClosePolicyViolation, pending)
 		_ = cc.ws.CloseWithStatus(WSClosePolicyViolation, "event backlog exceeded")
 		return
 	}
-	select {
-	case cc.outCh <- encoded:
-		cc.backlogBytes += len(encoded)
-		cc.mu.Unlock()
-	default:
-		cc.closed = true
-		pending := len(cc.inflight)
-		cc.mu.Unlock()
-		cc.logConnectionFailure("event_enqueue", "outbound_backlog_frames", WSClosePolicyViolation, pending)
-		_ = cc.ws.CloseWithStatus(WSClosePolicyViolation, "event backlog exceeded")
-	}
+	cc.mu.Unlock()
 }
 
 func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp ResponseMessage) {
@@ -173,64 +233,76 @@ func (s *Server) sendResponse(cc *controlConn, req controlRequest, resp Response
 		s.logRequestFailure(cc, req, "response_encode", "invalid_response", ErrCodeInternal, http.StatusInternalServerError)
 		return
 	}
+	var frames [][]byte
 	if len(encoded) > MaxMessageBytes {
-		s.logRequestFailure(cc, req, "response_encode", "response_too_large", ErrCodeTooLarge, http.StatusRequestEntityTooLarge)
-		resp = ResponseMessage{
-			Type:  "response",
-			ID:    resp.ID,
-			Seq:   resp.Seq,
-			Error: NewAPIError(ErrCodeTooLarge, 413, "response exceeds max_message_bytes"),
+		if cc.supportsFeature(FeatureChunkedMessages) && len(encoded) <= MaxChunkedMessageBytes {
+			cc.mu.Lock()
+			cc.chunkSeq++
+			chunkID := fmt.Sprintf("resp-%d", cc.chunkSeq)
+			cc.mu.Unlock()
+			chunked, cErr := encodeChunkedFrames(chunkID, encoded)
+			if cErr == nil {
+				frames = chunked
+			}
 		}
-		encoded, _ = json.Marshal(resp)
+		if frames == nil {
+			s.logRequestFailure(cc, req, "response_encode", "response_too_large", ErrCodeTooLarge, http.StatusRequestEntityTooLarge)
+			resp = ResponseMessage{
+				Type:  "response",
+				ID:    resp.ID,
+				Seq:   resp.Seq,
+				Error: NewAPIError(ErrCodeTooLarge, 413, "response exceeds max_message_bytes"),
+			}
+			encoded, _ = json.Marshal(resp)
+			frames = [][]byte{encoded}
+		}
+	} else {
+		frames = [][]byte{encoded}
 	}
 	cc.mu.Lock()
 	if cc.closed {
 		cc.mu.Unlock()
 		return
 	}
-	if cc.backlogBytes+len(encoded) > MaxEventBacklog {
+	if reason, ok := cc.enqueueFramesLocked(frames); !ok {
 		cc.closed = true
 		cc.mu.Unlock()
-		s.logRequestFailure(cc, req, "response_enqueue", "outbound_backlog_bytes", ErrCodeClientUnavailable, 0)
+		s.logRequestFailure(cc, req, "response_enqueue", reason, ErrCodeClientUnavailable, 0)
 		_ = cc.ws.CloseWithStatus(WSClosePolicyViolation, "event backlog exceeded")
 		return
 	}
-	select {
-	case cc.outCh <- encoded:
-		cc.backlogBytes += len(encoded)
-		cc.mu.Unlock()
-	default:
-		cc.closed = true
-		cc.mu.Unlock()
-		s.logRequestFailure(cc, req, "response_enqueue", "outbound_backlog_frames", ErrCodeClientUnavailable, 0)
-		_ = cc.ws.CloseWithStatus(WSClosePolicyViolation, "event backlog exceeded")
-	}
+	cc.mu.Unlock()
 }
 
 // Server is the persistent, business-agnostic Kong control & extension daemon.
 type Server struct {
-	managementMu    sync.Mutex
-	settings        ServerSettings
-	network         NetworkStatus
-	tailnet         tailnetBackend
-	direct          *directListenerService
-	p2p             *p2pListenerService
-	relay           *relayClientManager
-	mdns            *mdnsResponder
-	pairing         *pairingService
-	hostcap         *HostCapManager
-	commandResults  map[string]CommandResult
-	cfg             Config
-	hostID          string
-	instanceID      string
-	responsiblePath string
-	startedAt       time.Time
-	logger          *log.Logger
-	compat          *CompatGraph
-	hosts           *hostStore
-	tickets         *dataTicketStore
+	resources            *resourcediag.Recorder
+	managementMu         sync.Mutex
+	settings             ServerSettings
+	network              NetworkStatus
+	tailnet              tailnetBackend
+	direct               *directListenerService
+	p2p                  *p2pListenerService
+	relay                *relayClientManager
+	liveActivity         *liveActivityPusher
+	mdns                 *mdnsResponder
+	pairing              *pairingService
+	remoteHost           *RemoteHostManager
+	extMgr               *ExtensionManager
+	commandResults       map[string]CommandResult
+	cfg                  Config
+	hostID               string
+	instanceID           string
+	responsiblePath      string
+	startedAt            time.Time
+	logger               *log.Logger
+	compat               *CompatGraph
+	hosts                *hostStore
+	tickets              *dataTicketStore
 	meshBackend          meshRegistrarBackend
 	meshRegistrar        *meshRegistrar
+	meshRoster           *mesh.RosterStore
+	lanDiscovery         *mesh.LANDiscovery
 	meshSecretMu         sync.Mutex
 	icloudExchangeWindow time.Time
 	icloudExchangeCount  int
@@ -249,6 +321,9 @@ type Server struct {
 	clients           map[string]*clientState
 	tokens            map[string]string // reconnectToken -> clientID
 	pendingPerforms   map[string]pendingPerformEntry
+	lastWireIndex     agentsvc.IndexSnapshot
+	lastWireMaxRev    uint64
+	hasLastWireIndex  bool
 	agent             *agentsvc.Service
 	sched             *SchedulingRuntime
 	usage             *usagesvc.Service
@@ -258,10 +333,17 @@ type Server struct {
 	connSubs          map[*controlConn]map[string]struct{}
 	swarmDeltaMu      sync.Mutex
 	swarmDeltaDigests map[string][32]byte
+	devicePrefsMu     sync.Mutex
+	devicePrefsLoaded bool
+	devicePrefs       DevicePreferencesDocument
 	creation          creationRuntime
 	stopping          bool
 	shutdownCh        chan struct{}
 	stopOnce          sync.Once
+
+	ryugiUpdateRequests chan struct{}
+	ryugiUpdateContext  context.Context
+	ryugiUpdateCancel   context.CancelFunc
 }
 
 func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
@@ -301,13 +383,24 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		connSubs:        make(map[*controlConn]map[string]struct{}),
 		shutdownCh:      make(chan struct{}),
 	}
+	if rs, rErr := mesh.NewRosterStore(filepath.Join(resolved.StateDir, "mesh-roster.json")); rErr == nil {
+		s.meshRoster = rs
+	}
 	if err := s.loadPersistentState(); err != nil {
 		return nil, err
 	}
 	if err := s.loadServerSettings(); err != nil {
 		return nil, err
 	}
+	s.resources = resourcediag.New(resolved.StateDir, s.localResourceUIPIDs, func(err error) {
+		logger.Printf("resource diagnostics: %v", err)
+	})
+	var recordResource func(resourcediag.Event)
+	if s.resources != nil {
+		recordResource = s.resources.Record
+	}
 	agentSvc, err := agentsvc.New(agentsvc.Options{
+		ResourceEvent:          recordResource,
 		StateDir:               resolved.StateDir,
 		ServerSocketPath:       resolved.SocketPath,
 		ServerEndpoint:         resolved.Endpoint,
@@ -316,13 +409,26 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		AntigravityConnFactory: resolved.AntigravityConnFactory,
 		ClaudeProbeFunc:        resolved.ClaudeProbe,
 		OnIndexChanged: func(snap agentsvc.IndexSnapshot) {
+			wireSnap := agentsvc.ProjectIndexForWire(snap)
 			s.mu.Lock()
-			s.broadcastAllLocked("agent_index_changed", snap)
+			s.broadcastAgentIndexLocked(wireSnap)
 			s.mu.Unlock()
+			if s.liveActivity != nil {
+				s.liveActivity.NotifyIndex(wireSnap)
+			}
+		},
+		OnSessionArchived: func(sessionID string) {
+			s.dropSessionSubscribers(sessionID)
+			if s.terms != nil {
+				s.terms.CloseByAgentSession(sessionID)
+			}
 		},
 		OnSessionEvent: func(ev agentsvc.SessionEvent) {
 			s.emitAgentSessionEvent(ev)
 			s.handleAgentSessionEventForCreation(ev)
+			if s.liveActivity != nil {
+				s.liveActivity.NotifySessionEvent(ev)
+			}
 		},
 		OnTitleEvent: func(ev agentsvc.TitleEvent) {
 			s.mu.Lock()
@@ -368,11 +474,20 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 			s.broadcastAllLocked("account_rate_limits_updated", lim)
 			s.mu.Unlock()
 		},
+		OnScheduledTasksChanged: func(res agentsvc.ScheduledTaskListResult) {
+			s.mu.Lock()
+			s.broadcastAllLocked("agent_scheduled_tasks_changed", res)
+			s.mu.Unlock()
+		},
+		WebhookBaseURLFunc: s.scheduledTaskWebhookBaseURL,
 	})
 	if err != nil {
 		return nil, err
 	}
 	s.agent = agentSvc
+	s.lastWireIndex = agentsvc.ProjectIndexForWire(agentSvc.Index())
+	s.lastWireMaxRev = s.lastWireIndex.Revision
+	s.hasLastWireIndex = true
 	schedRuntime, err := AttachSchedulingRuntime(agentSvc, SchedulingRuntimeOptions{
 		KongExecutable: exePath,
 		Drivers:        resolved.AgentDrivers,
@@ -386,14 +501,20 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	}
 	s.sched = schedRuntime
 	usageSvc, err := usagesvc.New(usagesvc.Options{
-		StateDir:          resolved.StateDir,
-		HostID:            hostID,
-		AllowNetworkFetch: resolved.CodexProcessFactory == nil,
+		StateDir:             resolved.StateDir,
+		HostID:               hostID,
+		AllowNetworkFetch:    resolved.CodexProcessFactory == nil,
+		ClaudeBinaryResolver: agentSvc.ResolveClaudeBinaryPath,
+		ClaudeConfigDirs:     agentSvc.ClaudeConfigDirs,
 		ServiceTierResolver: func(sessionID, turnID, model string) usagesvc.Speed {
 			return agentSvc.ResolveTurnSpeed(sessionID, turnID, model)
 		},
 		LimitsProvider: func(ctx context.Context, refresh bool) []usagesvc.ProviderAccountLimits {
-			return []usagesvc.ProviderAccountLimits{agentSvc.UsageLimits(ctx, refresh)}
+			list := []usagesvc.ProviderAccountLimits{agentSvc.UsageLimits(ctx, refresh)}
+			if claudeLims := agentSvc.ClaudeUsageLimitsSnapshots(); len(claudeLims) > 0 {
+				list = append(list, claudeLims...)
+			}
+			return list
 		},
 		CodexRedeemFunc: func(ctx context.Context, requestID string) (string, error) {
 			return agentSvc.ConsumeResetCredit(ctx, requestID)
@@ -403,7 +524,7 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 		return nil, err
 	}
 	s.usage = usageSvc
-	s.terms = termsvc.NewService(
+	s.terms = termsvc.NewServiceWithResourceEvents(
 		func(list []termsvc.SessionInfo) {
 			s.mu.Lock()
 			s.broadcastAllLocked("terminal_index_changed", map[string]any{"terminals": list})
@@ -414,12 +535,16 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 			s.broadcastAllLocked("terminal_event", ev)
 			s.mu.Unlock()
 		},
+		recordResource,
 	)
 	s.registerTerminalMethods()
 	s.registerHostMethods()
 	s.registerFSMethods()
 	s.registerSSHMethods()
 	s.registerP2PMethods()
+	s.registerDevicePrefsMethods()
+	s.liveActivity = newLiveActivityPusher(s)
+	s.registerLiveActivityMethods()
 	s.network.State = "disabled"
 	directSvc, tlsFP, err := newDirectListenerService(s)
 	if err != nil {
@@ -431,27 +556,27 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	s.network.TLSFingerprint = tlsFP
 	s.tailnet = newTailnetService(s)
 	s.pairing = newPairingService(s.cfg.ServerDir())
-	hostCapEnv := HostCapEnvironment{}
-	if resolved.HostCapEnv != nil {
-		hostCapEnv = *resolved.HostCapEnv
+	remoteHostEnv := RemoteHostEnvironment{}
+	if resolved.RemoteHostEnv != nil {
+		remoteHostEnv = *resolved.RemoteHostEnv
 	}
-	if hostCapEnv.Backend == nil {
-		hostCapEnv.Backend = hostCapBackendFor(resolved)
+	if remoteHostEnv.Backend == nil {
+		remoteHostEnv.Backend = remoteHostBackendFor(resolved)
 	}
 	if resolved.LocalUIVerifier == nil {
-		resolved.LocalUIVerifier = newHostCapLocalUIVerifier(hostCapEnv.Backend)
+		resolved.LocalUIVerifier = newRemoteHostLocalUIVerifier(remoteHostEnv.Backend)
 	}
-	if hostCapEnv.Permissions == nil {
-		hostCapEnv.Permissions = hostCapDefaultPermissions()
+	if remoteHostEnv.Permissions == nil {
+		remoteHostEnv.Permissions = remoteHostDefaultPermissions()
 	}
-	if hostCapEnv.Indicator == nil {
-		hostCapEnv.Indicator = hostCapDefaultIndicator(resolved.ServerUI)
+	if remoteHostEnv.Indicator == nil {
+		remoteHostEnv.Indicator = remoteHostDefaultIndicator(resolved.ServerUI)
 	}
-	hostCapMgr, err := NewHostCapManager(HostCapManagerOptions{
+	remoteHostMgr, err := NewRemoteHostManager(RemoteHostManagerOptions{
 		StateDir:        resolved.StateDir,
 		ServerDir:       resolved.ServerDir(),
 		ServerUI:        resolved.ServerUI,
-		Env:             hostCapEnv,
+		Env:             remoteHostEnv,
 		Logger:          logger,
 		LocalUIVerifier: resolved.LocalUIVerifier,
 		DeviceLookup:    s.pairing.pairedCredentialByID,
@@ -459,8 +584,38 @@ func NewServer(cfg Config, logger *log.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.hostcap = hostCapMgr
-	s.registerHostCapMethods()
+	s.remoteHost = remoteHostMgr
+	s.registerRemoteHostMethods()
+	extMgr, err := NewExtensionManager(ExtensionManagerOptions{
+		Config: resolved,
+		Logger: logger,
+		Agent:  agentSvc,
+		MergedPathFunc: func() string {
+			return agentSvc.MergedRuntimePath(context.Background())
+		},
+		OnSkillsChanged: func() {
+			agentSvc.InvalidateAllExtensionCaches()
+		},
+		OnChanged: func() {
+			if s.extMgr == nil {
+				return
+			}
+			snap := s.extMgr.CatalogSnapshot(context.Background())
+			s.mu.Lock()
+			snap.Plugins = s.listPluginsLocked()
+			s.broadcastAllLocked("extensions_changed", snap)
+			s.mu.Unlock()
+		},
+	})
+	if err != nil {
+		_ = agentSvc.Close()
+		return nil, err
+	}
+	s.extMgr = extMgr
+	s.ryugiUpdateRequests = make(chan struct{}, 1)
+	s.ryugiUpdateContext, s.ryugiUpdateCancel = context.WithCancel(context.Background())
+	agentSvc.SetExtensionBridge(extMgr)
+	s.registerExtensionMethods()
 	s.commandResults = make(map[string]CommandResult)
 	s.reloadPluginsAndConfigLocked()
 	return s, nil
@@ -547,6 +702,9 @@ func (s *Server) listPluginsLocked() []PluginInfo {
 	for _, p := range s.jsPlugins {
 		out = append(out, p.Info())
 	}
+	if s.extMgr != nil {
+		out = append(out, s.extMgr.ListAsPluginInfos()...)
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Runtime != out[j].Runtime {
 			return out[i].Runtime < out[j].Runtime
@@ -602,7 +760,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(s.cfg.SocketPath), 0700); err != nil {
 		return err
 	}
-	if _, err := os.Stat(s.cfg.SocketPath); err == nil {
+	if _, err := os.Lstat(s.cfg.SocketPath); err == nil {
 		probeCtx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
 		_, probeErr := ProbeStatus(probeCtx, s.cfg.SocketPath)
 		cancel()
@@ -616,7 +774,9 @@ func (s *Server) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", s.cfg.SocketPath, err)
 	}
-	_ = os.Chmod(s.cfg.SocketPath, 0600)
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(s.cfg.SocketPath, 0600)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/control", s.handleControlWS)
@@ -627,6 +787,11 @@ func (s *Server) Run(ctx context.Context) error {
 	mux.HandleFunc("/llms.txt", s.handleHTTPLLMsTxt)
 	mux.HandleFunc("/api/pair/exchange", s.handlePairExchange)
 	mux.HandleFunc("/api/icloud/exchange", s.handleICloudExchange)
+	mux.HandleFunc("/api/fs/upload", s.handleFSUploadBinary)
+	mux.HandleFunc("/api/fs/download", s.handleFSDownloadBinary)
+	mux.HandleFunc("/api/fs/image", s.handleFSImagePreview)
+	mux.HandleFunc("/api/hooks/", s.handleScheduledTaskWebhook)
+	mux.HandleFunc("/ext/", s.handleExtHTTP)
 	mux.HandleFunc("/", http.NotFound)
 	s.registerManagementRoutes(mux)
 	wrappedMux := s.withBearerUpgrade(mux)
@@ -809,8 +974,10 @@ func (s *Server) Run(ctx context.Context) error {
 	defer s.relay.Close()
 	defer s.p2p.Close()
 	defer s.closeMDNS()
+	defer s.stopLANDiscovery()
 	defer s.tailnet.Close()
 	s.reconcileDirectAndAddresses()
+	s.startLANDiscovery(ctx)
 	if s.settings.TailscaleEnabled && s.settings.TailscaleMode != "off" {
 		v := s.settings
 		go func() {
@@ -842,18 +1009,20 @@ func (s *Server) Run(ctx context.Context) error {
 		}(srv, b.ln)
 	}
 
+	stopResourceDiagnostics := s.resources.Start()
+	defer stopResourceDiagnostics()
 	s.signalReady()
 	s.startMeshRegistrar(ctx)
+	ryugiUpdateDone := make(chan struct{})
+	go func() {
+		defer close(ryugiUpdateDone)
+		s.runRyugiUpdates(s.ryugiUpdateContext)
+	}()
 	s.logger.Printf("kong server listening endpoint=%s pid=%d instance_id=%s",
 		s.cfg.Endpoint, os.Getpid(), s.instanceID)
 
 	reapTicker := time.NewTicker(10 * time.Second)
 	defer reapTicker.Stop()
-	// While something is actually being shared, re-check the lock screen and
-	// secure input once a second so a locked Mac or a password field ends the
-	// stream promptly instead of waiting for the next 10s reap.
-	securityTicker := time.NewTicker(time.Second)
-	defer securityTicker.Stop()
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -873,15 +1042,11 @@ func (s *Server) Run(ctx context.Context) error {
 			done = true
 		case <-reapTicker.C:
 			s.reapExpired()
-		case <-securityTicker.C:
-			if s.hostcap != nil {
-				if streams, leases := s.hostcap.Busy(); streams > 0 || leases > 0 {
-					s.hostcap.CheckSecurity()
-				}
-			}
 		}
 	}
 
+	s.ryugiUpdateCancel()
+	<-ryugiUpdateDone
 	s.closeAllConnections()
 	s.stopMeshRegistrar()
 	s.shutdownCreation()
@@ -891,8 +1056,8 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.agent != nil {
 		_ = s.agent.Close()
 	}
-	if s.hostcap != nil {
-		s.hostcap.Close()
+	if s.remoteHost != nil {
+		s.remoteHost.Close()
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	for _, hs := range httpServers {
@@ -920,7 +1085,7 @@ func parseExtraUnixPath(raw string) (string, error) {
 	if strings.HasPrefix(s, "unix/") {
 		s = "/" + strings.TrimLeft(strings.TrimPrefix(s, "unix/"), "/")
 	}
-	if !strings.HasPrefix(s, "/") {
+	if !strings.HasPrefix(s, "/") && !filepath.IsAbs(s) {
 		return "", fmt.Errorf("unix listener path must be absolute: %q", raw)
 	}
 	return filepath.Clean(s), nil
@@ -940,10 +1105,12 @@ func listenPrivateUnixSocket(sockPath string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(sockPath, 0600); err != nil {
-		_ = ln.Close()
-		_ = os.Remove(sockPath)
-		return nil, err
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(sockPath, 0600); err != nil {
+			_ = ln.Close()
+			_ = os.Remove(sockPath)
+			return nil, err
+		}
 	}
 	return ln, nil
 }
@@ -980,7 +1147,20 @@ func (s *Server) withBearerUpgrade(next http.Handler) http.Handler {
 }
 
 func (s *Server) triggerShutdown() {
-	s.stopOnce.Do(func() { close(s.shutdownCh) })
+	s.stopOnce.Do(func() {
+		if s.ryugiUpdateCancel != nil {
+			s.ryugiUpdateCancel()
+		}
+		if s.liveActivity != nil {
+			s.liveActivity.Close()
+		}
+		if s.extMgr != nil {
+			shCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			s.extMgr.ShutdownAll(shCtx)
+			cancel()
+		}
+		close(s.shutdownCh)
+	})
 }
 
 // Shutdown asks the server to stop and unwind. It is safe to call more than
@@ -1212,7 +1392,7 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 	cl.ReconnectToken = newTok
 	s.tokens[newTok] = cl.ID
 
-	cc := newControlConn(ws, rev, s.compat, p, cl)
+	cc := newControlConn(ws, rev, s.compat, p, cl, hello.Features...)
 	cc.logger = s.logger
 	cl.ActiveConn = cc
 	s.mu.Unlock()
@@ -1265,20 +1445,21 @@ func (s *Server) handleControlWS(w http.ResponseWriter, r *http.Request) {
 }
 
 // welcomeFeatures lists what this server build and host can actually do. The
-// hostcap entries appear only when the native desktop backend is present, so a
+// remoteHost entries appear only when the native desktop backend is present, so a
 // client can hide desktop sharing instead of failing at the first call.
 func (s *Server) welcomeFeatures() []string {
 	features := []string{
-		"moejs_plugins", "moejs_scripts", "compat_translator", "reverse_rpc",
+		"moejs_plugins", "moejs_scripts", "extension_bundles", "compat_translator", "reverse_rpc",
 		"permessage_deflate", "data_tickets", "hosts_overlay", "workspace_fs",
+		FeatureChunkedMessages, FeatureAgentIndexDelta,
 	}
-	if s.hostcap != nil {
-		features = append(features, FeatureHostCapV1, FeatureHostCapPermissionsV1)
+	if s.remoteHost != nil {
+		features = append(features, FeatureRemoteHostV1, FeatureRemoteHostPermissionsV1)
 	}
-	if s.hostcap != nil && s.hostcap.NativeAvailable() {
+	if s.remoteHost != nil && s.remoteHost.NativeAvailable() {
 		features = append(features,
-			FeatureHostCapStreamV1, FeatureHostCapInputV1,
-			FeatureHostCapHEVCV1, FeatureHostCapIrohRTPV1)
+			FeatureRemoteHostStreamV1, FeatureRemoteHostInputV1,
+			FeatureRemoteHostHEVCV1, FeatureRemoteHostIrohRTPV1)
 	}
 	return features
 }
@@ -1326,32 +1507,53 @@ func (s *Server) serveControlConn(cc *controlConn) {
 	go func() {
 		ticker := time.NewTicker(keepalivePingEvery)
 		defer ticker.Stop()
+		maxConsecutiveTimeouts := 1
+		if cc.principal.Transport != "" && cc.principal.Transport != "unix" && cc.principal.Transport != "internal" {
+			// Remote links (P2P, relay, Tailscale/WAN, SSH) can see brief >15s jitter spikes;
+			// require two consecutive missed pongs before closing the session.
+			maxConsecutiveTimeouts = 2
+		}
+		consecutiveTimeouts := 0
 		for {
 			select {
 			case <-cc.doneCh:
 				return
 			case <-ticker.C:
-				if err := cc.ws.Ping(); err != nil {
-					if !errors.Is(err, net.ErrClosed) {
+				// Skip probing when client traffic just arrived recently.
+				if time.Since(cc.ws.LastReadAt()) < keepalivePingEvery/2 {
+					consecutiveTimeouts = 0
+					continue
+				}
+				pCtx, pCancel := context.WithTimeout(connCtx, keepalivePongWait)
+				err := cc.ws.PingPong(pCtx)
+				pCancel()
+				if err != nil {
+					if errors.Is(err, context.DeadlineExceeded) {
+						// Do not drop an active connection if inbound frames arrived
+						// while Pong was queued behind a large response on a slow link.
+						if time.Since(cc.ws.LastReadAt()) < keepalivePongWait {
+							consecutiveTimeouts = 0
+							continue
+						}
+						consecutiveTimeouts++
+						if consecutiveTimeouts < maxConsecutiveTimeouts {
+							continue
+						}
+						cc.logConnectionFailureOnce("keepalive_pong", "timeout", WSCloseGoingAway)
+						_ = cc.ws.CloseWithStatus(WSCloseGoingAway, "keepalive timeout")
+					} else if !errors.Is(err, net.ErrClosed) && !errors.Is(err, context.Canceled) {
 						reason, closeCode := controlTransportFailure(err)
 						cc.logConnectionFailureOnce("keepalive_ping", reason, closeCode)
 					}
 					return
 				}
-				select {
-				case <-cc.ws.PongChan():
-				case <-time.After(keepalivePongWait):
-					cc.logConnectionFailureOnce("keepalive_pong", "timeout", WSCloseGoingAway)
-					_ = cc.ws.CloseWithStatus(WSCloseGoingAway, "keepalive timeout")
-					return
-				case <-cc.doneCh:
-					return
-				}
+				consecutiveTimeouts = 0
 			}
 		}
 	}()
 
 	cleanClose := false
+	var reqReassembler chunkReassembler
 	for {
 		op, raw, err := cc.ws.ReadMessage()
 		if err != nil {
@@ -1367,6 +1569,37 @@ func (s *Server) serveControlConn(cc *controlConn) {
 			cc.logConnectionFailureOnce("request_decode", "text_required", WSCloseUnsupportedData)
 			_ = cc.ws.CloseWithStatus(WSCloseUnsupportedData, "protocol error")
 			break
+		}
+
+		var peek struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &peek); err != nil {
+			cc.logConnectionFailureOnce("request_decode", "invalid_request", WSCloseProtocolError)
+			_ = cc.ws.CloseWithStatus(WSCloseProtocolError, "protocol error")
+			break
+		}
+		if peek.Type == "chunk" {
+			var chunk ChunkMessage
+			if err := json.Unmarshal(raw, &chunk); err != nil {
+				cc.logConnectionFailureOnce("request_decode", "invalid_chunk", WSCloseProtocolError)
+				_ = cc.ws.CloseWithStatus(WSCloseProtocolError, "protocol error")
+				break
+			}
+			assembled, ready, aErr := reqReassembler.add(chunk)
+			if aErr != nil {
+				closeCode := WSCloseProtocolError
+				if errors.Is(aErr, errChunkedMessageTooLarge) {
+					closeCode = WSCloseMessageTooBig
+				}
+				cc.logConnectionFailureOnce("request_decode", "chunk_reassemble", closeCode)
+				_ = cc.ws.CloseWithStatus(closeCode, aErr.Error())
+				break
+			}
+			if !ready {
+				continue
+			}
+			raw = assembled
 		}
 
 		var req controlRequest
@@ -1444,14 +1677,14 @@ func (s *Server) removeClientLocked(cl *clientState) {
 
 func (s *Server) reapExpired() {
 	s.tickets.prune()
-	if s.hostcap != nil {
-		s.hostcap.Reap()
-		s.hostcap.CheckSecurity()
+	if s.remoteHost != nil {
+		s.remoteHost.Reap()
+		s.remoteHost.CheckSecurity()
 	}
 	s.mu.Lock()
 	now := time.Now()
 	for _, cl := range s.clients {
-		if cl.ActiveConn == nil && !cl.DisconnectedAt.IsZero() && now.Sub(cl.DisconnectedAt) >= reconnectGracePeriod {
+		if cl.ActiveConn == nil && !cl.DisconnectedAt.IsZero() && now.Sub(cl.DisconnectedAt) >= clientReconnectGracePeriod(cl) {
 			s.removeClientLocked(cl)
 		}
 	}

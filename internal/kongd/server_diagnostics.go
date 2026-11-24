@@ -9,9 +9,29 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"syscall"
 	"time"
 )
+
+// Only the kernel-supplied Unix peer PID identifies a process on this host.
+// Other local control clients also default to Kind "app"; the desktop UI
+// advertises its window action when it connects.
+func (s *Server) localResourceUIPIDs() []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var pids []int
+	for _, cl := range s.clients {
+		if cl.ActiveConn == nil || cl.Info == nil || cl.Info.Kind != "app" || !slices.Contains(cl.Info.Actions, "open_main_window") {
+			continue
+		}
+		p := cl.Principal
+		if p.Kind == "peer" && p.Transport == "unix" && p.PID != nil && *p.PID > 0 {
+			pids = append(pids, *p.PID)
+		}
+	}
+	return pids
+}
 
 func (s *Server) logDiagnostic(category, event string, fields map[string]any) {
 	logServerDiagnostic(s.logger, category, event, fields)
@@ -53,6 +73,11 @@ func logServerDiagnostic(logger *log.Logger, category, event string, fields map[
 }
 
 func (s *Server) logRequestFailure(cc *controlConn, req controlRequest, stage, reason, code string, status int) {
+	// Routine file-existence probes via fs.read returning 404 not_found are
+	// expected control-flow misses rather than RPC transport failures.
+	if req.Method == "fs.read" && code == ErrCodeNotFound && status == 404 {
+		return
+	}
 	fields := map[string]any{
 		"stage":        stage,
 		"method":       controlDiagnosticIdentifier(req.Method),

@@ -84,7 +84,8 @@ func removalPathKey(path string) string {
 
 func shortHomePath(path, home string) string {
 	path = filepath.Clean(path)
-	if home != "" && (path == home || strings.HasPrefix(path, strings.TrimRight(home, "/")+"/")) {
+	sep := string(filepath.Separator)
+	if home != "" && (path == home || strings.HasPrefix(path, strings.TrimRight(home, sep)+sep)) {
 		return "~" + strings.TrimPrefix(path, home)
 	}
 	realPath, pathErr := filepath.EvalSymlinks(path)
@@ -92,7 +93,7 @@ func shortHomePath(path, home string) string {
 	if pathErr == nil && homeErr == nil {
 		realPath = filepath.Clean(realPath)
 		realHome = filepath.Clean(realHome)
-		if realPath == realHome || strings.HasPrefix(realPath, strings.TrimRight(realHome, "/")+"/") {
+		if realPath == realHome || strings.HasPrefix(realPath, strings.TrimRight(realHome, sep)+sep) {
 			return "~" + strings.TrimPrefix(realPath, realHome)
 		}
 	}
@@ -298,6 +299,16 @@ func nativeExternalRemovalPlan(driver, executablePath, realPath string) binaryRe
 			add(filepath.Join(home, ".grok", "bin", "grok"))
 			add(filepath.Join(home, ".local", "bin", "grok"))
 		}
+	case EngineCursor:
+		add(realPath)
+		if home != "" {
+			add(filepath.Join(home, ".local", "bin", "cursor-agent"))
+		}
+	case EngineKimi:
+		add(realPath)
+		if home != "" {
+			add(filepath.Join(home, ".local", "bin", "kimi"))
+		}
 	default:
 		add(realPath)
 	}
@@ -345,6 +356,7 @@ func executeBinaryRemovalPlan(ctx context.Context, plan binaryRemovalPlan, baseE
 		runCtx, cancel := context.WithTimeout(ctx, binaryRemovalTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(runCtx, plan.Bin, plan.Args...)
+		hideCmdWindow(cmd)
 		if len(plan.Env) > 0 {
 			cmd.Env = plan.Env
 		} else {

@@ -1,0 +1,14 @@
+{
+  "libraries": [
+    {
+      "name": "Remotehost",
+      "files": {
+        "darwin-universal": {
+          "name": "Remotehost-darwin-universal.tar.gz",
+          "sha256": "67f07e55bb811bbd1c668c1790f10e1c0161171b78b46ad1091e3c73e089fdea",
+          "sourceHash": "7097c64aa3880b05dbd4f56bd682a52c001a34c1beaa7085cc0648ba786174f0"
+        }
+      }
+    }
+  ]
+}

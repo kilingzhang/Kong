@@ -581,6 +581,14 @@ func (p *Process) waitCompleted() bool {
 	}
 }
 
+// PID returns the OS process ID of the child, or zero for a client-only wrapper.
+func (p *Process) PID() int {
+	if p == nil || p.cmd == nil || p.cmd.Process == nil {
+		return 0
+	}
+	return p.cmd.Process.Pid
+}
+
 // Wait waits for the child process to exit and returns the exit error.
 // Safe to call concurrently with Close.
 func (p *Process) Wait() error {

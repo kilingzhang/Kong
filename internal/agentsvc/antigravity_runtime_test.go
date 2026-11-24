@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2723,6 +2724,256 @@ func TestAntigravityInspectOutcomePropagatesFaultFlags(t *testing.T) {
 	}
 }
 
+func TestAntigravityAutoResumeAndBrokenThreadRecovery(t *testing.T) {
+	origInspect := inspectAntigravityTurnOutcomeFn
+	origBackoff := agyAutoResumeBackoff
+	agyAutoResumeBackoff = 0
+	t.Cleanup(func() {
+		inspectAntigravityTurnOutcomeFn = origInspect
+		agyAutoResumeBackoff = origBackoff
+	})
+
+	peer := newMockACPPeer(t)
+	svc, stateDir := setupIsolatedAntigravityService(t, peer, nil)
+	writeMockAntigravityToken(t, stateDir)
+	ctx := context.Background()
+
+	proj, _, err := svc.AddProject("AutoResumeRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitStatus := func(sessionID string, want string) Session {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, ok := svc.FindSession(sessionID)
+			if ok && cur.Status == want {
+				return cur
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		cur, _, _ := svc.FindSession(sessionID)
+		t.Fatalf("timed out waiting for session %s status=%q, got status=%q err=%q", sessionID, want, cur.Status, cur.LastError)
+		return cur
+	}
+
+	// Case 1: Mid-turn 401 UNAUTHENTICATED triggers one automatic "continue" prompt and succeeds cleanly.
+	var promptCalls atomic.Int32
+	var secondPromptText string
+	var promptMu sync.Mutex
+	peer.promptHandler = func(conn *mockACPPeerConn, sessionID string, blocks []map[string]any) (string, error) {
+		n := promptCalls.Add(1)
+		if n == 2 && len(blocks) > 0 {
+			if txt, ok := blocks[0]["text"].(string); ok {
+				promptMu.Lock()
+				secondPromptText = txt
+				promptMu.Unlock()
+			}
+			conn.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "Resumed cleanly after 401."},
+			})
+		}
+		return "end_turn", nil
+	}
+	var inspectCalls atomic.Int32
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *usagesvc.AntigravityTurnErrorOutcome {
+		if inspectCalls.Add(1) == 1 {
+			return &usagesvc.AntigravityTurnErrorOutcome{
+				Class:        "provider_error",
+				Code:         "UNAUTHENTICATED",
+				Message:      "UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
+				Retryable:    true,
+				ReachedModel: true,
+				ResumePrompt: "continue",
+			}
+		}
+		return nil
+	}
+
+	sess1, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Auto Resume 401",
+		Engine:    EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess1.ID, "Long task crossing OAuth refresh", TurnOptions{}); err != nil {
+		t.Fatalf("StartTurnWithOptions: %v", err)
+	}
+	cur1 := waitStatus(sess1.ID, "idle")
+	if cur1.LastError != "" {
+		t.Fatalf("expected empty LastError after auto-resume recovery, got %q", cur1.LastError)
+	}
+	if got := promptCalls.Load(); got != 2 {
+		t.Fatalf("expected 2 session/prompt calls (initial + 1 auto-resume), got %d", got)
+	}
+	promptMu.Lock()
+	gotSecond := secondPromptText
+	promptMu.Unlock()
+	if gotSecond != "continue" {
+		t.Fatalf("expected second prompt text %q, got %q", "continue", gotSecond)
+	}
+
+	// Case 2: Repeated mid-turn error fails after at most 1 automatic retry (never loops).
+	promptCalls.Store(0)
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *usagesvc.AntigravityTurnErrorOutcome {
+		return &usagesvc.AntigravityTurnErrorOutcome{
+			Class:        "provider_error",
+			Code:         "UNAUTHENTICATED",
+			Message:      "UNAUTHENTICATED (code 401): still failing",
+			Retryable:    true,
+			ReachedModel: true,
+			ResumePrompt: "continue",
+		}
+	}
+	sess2, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Auto Resume Cap",
+		Engine:    EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess2.ID, "Persistent 401", TurnOptions{}); err != nil {
+		t.Fatalf("StartTurnWithOptions: %v", err)
+	}
+	cur2 := waitStatus(sess2.ID, "error")
+	if got := promptCalls.Load(); got != 2 {
+		t.Fatalf("expected auto-resume to be capped at 2 total prompt calls, got %d", got)
+	}
+	if cur2.LastError != "UNAUTHENTICATED (code 401): still failing" {
+		t.Fatalf("unexpected LastError after exhausted auto-resume: %q", cur2.LastError)
+	}
+
+	// Case 3: INVALID_THINKING_SIGNATURE (ThreadBroken=true) clears native thread and stages portable history handoff.
+	promptCalls.Store(0)
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *usagesvc.AntigravityTurnErrorOutcome {
+		return &usagesvc.AntigravityTurnErrorOutcome{
+			Class:        "provider_error",
+			Code:         "INVALID_THINKING_SIGNATURE",
+			Message:      "Antigravity's saved conversation can no longer be sent to the model. The next message starts a fresh Antigravity session with this thread's context.",
+			Retryable:    true,
+			ThreadBroken: true,
+		}
+	}
+	sess3, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Broken Thread Recovery",
+		Engine:    EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess3.ID, "Trigger invalid thinking signature", TurnOptions{}); err != nil {
+		t.Fatalf("StartTurnWithOptions: %v", err)
+	}
+	cur3 := waitStatus(sess3.ID, "error")
+	if got := promptCalls.Load(); got != 1 {
+		t.Fatalf("expected ThreadBroken not to inline-retry on poisoned thread, got %d calls", got)
+	}
+	if cur3.ActiveNativeThreadID() != "" {
+		t.Fatalf("expected active native thread to be cleared on ThreadBroken, got %q", cur3.ActiveNativeThreadID())
+	}
+	if cur3.SideChat == nil || cur3.SideChat.ContextDelivered || strings.TrimSpace(cur3.SideChat.ContextDigest) == "" {
+		t.Fatalf("expected portable history digest staged with ContextDelivered=false, got %+v", cur3.SideChat)
+	}
+
+	// Case 4: Out-of-turn wakeup hitting 401 UNAUTHENTICATED auto-resumes once with "continue" and completes cleanly.
+	prevPost := agyOutOfTurnPostAnswerSettleDelay
+	prevNoAns := agyOutOfTurnNoAnswerSettleDelay
+	prevRecheck := agyOutOfTurnBusyRecheckInterval
+	agyOutOfTurnPostAnswerSettleDelay = 25 * time.Millisecond
+	agyOutOfTurnNoAnswerSettleDelay = 25 * time.Millisecond
+	agyOutOfTurnBusyRecheckInterval = 15 * time.Millisecond
+	t.Cleanup(func() {
+		agyOutOfTurnPostAnswerSettleDelay = prevPost
+		agyOutOfTurnNoAnswerSettleDelay = prevNoAns
+		agyOutOfTurnBusyRecheckInterval = prevRecheck
+	})
+
+	var ootConn *mockACPPeerConn
+	var ootThreadID string
+	var ootPromptCalls atomic.Int32
+	var ootSecondPrompt string
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, blocks []map[string]any) (string, error) {
+		n := ootPromptCalls.Add(1)
+		ootConn = c
+		ootThreadID = sessionID
+		if n == 2 && len(blocks) > 0 {
+			if txt, ok := blocks[0]["text"].(string); ok {
+				promptMu.Lock()
+				ootSecondPrompt = txt
+				promptMu.Unlock()
+			}
+			c.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "Out-of-turn resumed cleanly."},
+			})
+		}
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *usagesvc.AntigravityTurnErrorOutcome {
+		return nil
+	}
+	sess4, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Out Of Turn Auto Resume 401",
+		Engine:    EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess4.ID, "Initial prompt", TurnOptions{}); err != nil {
+		t.Fatalf("StartTurnWithOptions: %v", err)
+	}
+	waitStatus(sess4.ID, "idle")
+
+	var ootInspectCalls atomic.Int32
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *usagesvc.AntigravityTurnErrorOutcome {
+		if ootInspectCalls.Add(1) == 1 {
+			return &usagesvc.AntigravityTurnErrorOutcome{
+				Class:        "provider_error",
+				Code:         "UNAUTHENTICATED",
+				Message:      "UNAUTHENTICATED (code 401): token expired during wakeup",
+				Retryable:    false,
+				ReachedModel: false,
+			}
+		}
+		return nil
+	}
+	// Trigger an out-of-turn wakeup notification from the mock ACP server.
+	ootConn.sendUpdate(ootThreadID, map[string]any{
+		"sessionUpdate": "agent_thought_chunk",
+		"content":       map[string]any{"type": "text", "text": "Background command finished, continuing..."},
+	})
+	deadlineOOT := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadlineOOT) {
+		if ootPromptCalls.Load() >= 2 {
+			cur, _, ok := svc.FindSession(sess4.ID)
+			if ok && cur.Status == "idle" {
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cur4, _, _ := svc.FindSession(sess4.ID)
+	if cur4.Status != "idle" || cur4.LastError != "" || ootPromptCalls.Load() != 2 {
+		t.Fatalf("expected out-of-turn 401 to auto-resume cleanly, got status=%q err=%q promptCalls=%d", cur4.Status, cur4.LastError, ootPromptCalls.Load())
+	}
+	promptMu.Lock()
+	gotOOTSecond := ootSecondPrompt
+	promptMu.Unlock()
+	if gotOOTSecond != "continue" {
+		t.Fatalf("expected out-of-turn auto-resume prompt %q, got %q", "continue", gotOOTSecond)
+	}
+}
+
 func TestAntigravityMidTurnHydrateDoesNotDuplicateUserMessageOrLeakEnvelope(t *testing.T) {
 	ctx := context.Background()
 	peer := newMockACPPeer(t)
@@ -3447,10 +3698,10 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 		peerConn = c
 		threadID = sessionID
 		switch turnNum {
-		case 1:
+		case 1, 4:
 			c.sendUpdate(sessionID, map[string]any{
 				"sessionUpdate": "tool_call",
-				"toolCallId":    "call_finite_bg_1",
+				"toolCallId":    fmt.Sprintf("call_finite_bg_%d", turnNum),
 				"title":         "go build ./...",
 				"kind":          "execute",
 				"status":        "in_progress",
@@ -3529,6 +3780,7 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	if got := svc.ActiveTurnCount(); got != 1 {
 		t.Fatalf("expected ActiveTurnCount() == 1 while finite detached background task runs, got %d", got)
 	}
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "interrupted", true)
 	svc.agyRuntimeMu.Lock()
 	origClient := svc.agyClient
 	svc.agyRuntimeMu.Unlock()
@@ -3564,6 +3816,7 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	if got := svc.ActiveTurnCount(); got != 1 {
 		t.Fatalf("expected ActiveTurnCount() == 1 during post-completion wakeup grace window, got %d", got)
 	}
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "interrupted", true)
 	sameClient2, err := svc.ensureAntigravityClient(ctx, repoB)
 	if err != nil {
 		t.Fatalf("ensureAntigravityClient(repoB) during grace: %v", err)
@@ -3614,6 +3867,7 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	if got := svc.currentTurnCycleStartedAt(sess.ID); got != 0 {
 		t.Fatalf("expected cycleStartedAtBySess cleared after silent wakeup grace elapsed, got %d", got)
 	}
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "idle", false)
 
 	// 5. An IsDaemon: true dev server detached task does NOT hold ActiveTurnCount() > 0.
 	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start dev server", TurnOptions{}); err != nil {
@@ -3626,6 +3880,17 @@ func TestAntigravityDetachedBackgroundTaskHoldsActiveTurnCountAndClient(t *testi
 	if snap := svc.Index(); len(snap.Sessions) == 0 || snap.Sessions[0].BackgroundTaskCount != 0 {
 		t.Fatalf("expected IsDaemon:true not to increment BackgroundTaskCount, got %+v", snap.Sessions)
 	}
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "idle", false)
+
+	// Closing the server settles its live tool handles. The unfinished session must survive that teardown.
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "start another build", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitStatus("idle")
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "interrupted", true)
 }
 
 func TestAntigravityDetachedBackgroundTaskLogTailAndCount(t *testing.T) {
@@ -3788,6 +4053,10 @@ func TestAntigravityDetachedBackgroundTaskLogTailAndCount(t *testing.T) {
 	if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 0 {
 		t.Fatalf("expected BackgroundTaskCount=0 after detached tool settled, got %+v", idx.Sessions)
 	}
+	if err := svc.InterruptTurn(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "idle", false)
 }
 
 func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T) {
@@ -3903,8 +4172,13 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 
 		// 3. Stay silent past stall timeout -> must auto-cancel, mark failed, and drop BackgroundTaskCount to 0.
 		deadline = time.Now().Add(3 * time.Second)
+		var cancels []string
 		for time.Now().Before(deadline) {
-			if idx = svc.Index(); len(idx.Sessions) == 1 && idx.Sessions[0].BackgroundTaskCount == 0 {
+			idx = svc.Index()
+			peer.mu.Lock()
+			cancels = append([]string(nil), peer.cancelledSessions...)
+			peer.mu.Unlock()
+			if len(idx.Sessions) == 1 && idx.Sessions[0].BackgroundTaskCount == 0 && len(cancels) > 0 {
 				break
 			}
 			time.Sleep(15 * time.Millisecond)
@@ -3912,10 +4186,6 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 		if idx.Sessions[0].BackgroundTaskCount != 0 || idx.Sessions[0].BackgroundTaskStalledSinceMs != 0 {
 			t.Fatalf("expected timed-out background command to clear counts, got %+v", idx.Sessions[0])
 		}
-
-		peer.mu.Lock()
-		cancels := append([]string(nil), peer.cancelledSessions...)
-		peer.mu.Unlock()
 		if len(cancels) == 0 {
 			t.Fatalf("expected SessionCancel to be sent after stall timeout")
 		}
@@ -4004,15 +4274,16 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 		}
 
 		// First wait until the turn settles and call_noisy_1 is detached (BackgroundTaskCount == 1).
+		// Projected Index status stays "running" while finite background work is active.
 		waitAttach := time.Now().Add(3 * time.Second)
 		for time.Now().Before(waitAttach) {
-			if idx := svc.Index(); len(idx.Sessions) == 1 && idx.Sessions[0].Status == "idle" && idx.Sessions[0].BackgroundTaskCount == 1 {
+			if idx := svc.Index(); len(idx.Sessions) == 1 && idx.Sessions[0].Status == "running" && idx.Sessions[0].BackgroundTaskCount == 1 {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 1 {
-			t.Fatalf("expected BackgroundTaskCount=1 after turn end (daemon exempt), got %+v", idx.Sessions)
+		if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].Status != "running" || idx.Sessions[0].BackgroundTaskCount != 1 {
+			t.Fatalf("expected Status=running and BackgroundTaskCount=1 after turn end (daemon exempt), got %+v", idx.Sessions)
 		}
 
 		// Keep writing output so stall timeout never fires; max duration must still settle call_noisy_1.
@@ -4035,15 +4306,17 @@ func TestAntigravityDetachedCommandStallWarnRecoveryAndHardTimeout(t *testing.T)
 		defer close(stopWrite)
 
 		deadline := time.Now().Add(3 * time.Second)
+		var cancels []string
 		for time.Now().Before(deadline) {
-			if idx := svc.Index(); len(idx.Sessions) == 1 && idx.Sessions[0].BackgroundTaskCount == 0 {
+			idx := svc.Index()
+			peer.mu.Lock()
+			cancels = append([]string(nil), peer.cancelledSessions...)
+			peer.mu.Unlock()
+			if len(idx.Sessions) == 1 && idx.Sessions[0].BackgroundTaskCount == 0 && len(cancels) > 0 {
 				break
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		peer.mu.Lock()
-		cancels := append([]string(nil), peer.cancelledSessions...)
-		peer.mu.Unlock()
 		if len(cancels) == 0 {
 			t.Fatalf("expected SessionCancel to be sent after max duration timeout")
 		}
@@ -4747,6 +5020,308 @@ func TestAntigravityDetachedToolSettlePromotesBusyWakeupWithoutIdleDrop(t *testi
 	}
 }
 
+func TestAntigravityDetachedToolSettleDelayedDBBusyNeverDropsActiveWork(t *testing.T) {
+	prevPost := agyOutOfTurnPostAnswerSettleDelay
+	prevNoAns := agyOutOfTurnNoAnswerSettleDelay
+	prevRecheck := agyOutOfTurnBusyRecheckInterval
+	prevWakeupGrace := agyOutOfTurnWakeupGrace
+	prevWakeupProbe := agyOutOfTurnWakeupPromoteProbeInterval
+	prevWakeupDBRecheck := agyOutOfTurnWakeupDBRecheckInterval
+	prevBusyFn := inspectAntigravityConversationBusyFn
+	agyOutOfTurnPostAnswerSettleDelay = 40 * time.Millisecond
+	agyOutOfTurnNoAnswerSettleDelay = 120 * time.Millisecond
+	agyOutOfTurnBusyRecheckInterval = 25 * time.Millisecond
+	agyOutOfTurnWakeupGrace = 260 * time.Millisecond
+	agyOutOfTurnWakeupPromoteProbeInterval = 30 * time.Millisecond
+	agyOutOfTurnWakeupDBRecheckInterval = 40 * time.Millisecond
+	var dbBusy atomic.Bool
+	inspectAntigravityConversationBusyFn = func(string, int64) (bool, bool) {
+		if dbBusy.Load() {
+			return true, true
+		}
+		return false, false
+	}
+	defer func() {
+		agyOutOfTurnPostAnswerSettleDelay = prevPost
+		agyOutOfTurnNoAnswerSettleDelay = prevNoAns
+		agyOutOfTurnBusyRecheckInterval = prevRecheck
+		agyOutOfTurnWakeupGrace = prevWakeupGrace
+		agyOutOfTurnWakeupPromoteProbeInterval = prevWakeupProbe
+		agyOutOfTurnWakeupDBRecheckInterval = prevWakeupDBRecheck
+		inspectAntigravityConversationBusyFn = prevBusyFn
+	}()
+
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyDelayedWakeupTest",
+	}); err != nil {
+		t.Fatalf("ConfigureAntigravityAuth: %v", err)
+	}
+
+	type indexState struct {
+		status        string
+		bg            int
+		wakeupPending bool
+		turnStarted   bool
+	}
+	var statesMu sync.Mutex
+	var states []indexState
+	var recording atomic.Bool
+	var watchCleared atomic.Bool
+	clearedCh := make(chan struct{}, 1)
+
+	svc.procMu.Lock()
+	svc.onIndexChanged = func(snap IndexSnapshot) {
+		for _, s := range snap.Sessions {
+			if recording.Load() {
+				statesMu.Lock()
+				states = append(states, indexState{
+					status:        s.Status,
+					bg:            s.BackgroundTaskCount,
+					wakeupPending: s.BackgroundWakeupPending,
+					turnStarted:   s.TurnStartedAt != nil && *s.TurnStartedAt > 0,
+				})
+				statesMu.Unlock()
+			}
+			if watchCleared.Load() && s.Status == "idle" && s.BackgroundTaskCount == 0 && !s.BackgroundWakeupPending {
+				select {
+				case clearedCh <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}
+	svc.procMu.Unlock()
+
+	var peerConn *mockACPPeerConn
+	var threadID string
+	turnNum := 0
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		turnNum++
+		peerConn = c
+		threadID = sessionID
+		toolID := fmt.Sprintf("call_sched_%d", turnNum)
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    toolID,
+			"title":         "Run schedule",
+			"kind":          "execute",
+			"status":        "in_progress",
+			"rawInput":      map[string]any{"DurationSeconds": 15, "Prompt": "check status"},
+		})
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Waiting for scheduled timer."},
+		})
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	proj, _, err := svc.AddProject("DelayedWakeupRepo", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineAntigravity,
+		Model:     "gemini-4-neon",
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+
+	waitStatus := func(want string) Session {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, ok := svc.store.FindSession(sess.ID)
+			if ok && cur.Status == want {
+				return cur
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
+		return Session{}
+	}
+
+	// 1. Start turn 1 with detached schedule tool; DB is NOT busy yet when tool_call_update(completed) arrives.
+	recording.Store(true)
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "schedule check", TurnOptions{}); err != nil {
+		t.Fatalf("StartTurn 1: %v", err)
+	}
+	waitStatus("idle")
+	idx := svc.Index()
+	if len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 1 || idx.Sessions[0].TurnStartedAt == nil {
+		t.Fatalf("expected BackgroundTaskCount=1 with TurnStartedAt after turn 1, got %+v", idx.Sessions)
+	}
+	turn1Start := *idx.Sessions[0].TurnStartedAt
+
+	peerConn.sendUpdate(threadID, map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "call_sched_1",
+		"status":        "completed",
+		"kind":          "execute",
+		"rawOutput":     map[string]any{"combinedOutput": "timer fired\n", "exitCode": 0},
+	})
+
+	// BackgroundTaskCount drops to 0 immediately, while BackgroundWakeupPending keeps the session active!
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		curIdx := svc.Index()
+		if len(curIdx.Sessions) == 1 && curIdx.Sessions[0].BackgroundTaskCount == 0 && curIdx.Sessions[0].BackgroundWakeupPending {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	curIdx := svc.Index()
+	if len(curIdx.Sessions) != 1 || curIdx.Sessions[0].BackgroundTaskCount != 0 || !curIdx.Sessions[0].BackgroundWakeupPending {
+		t.Fatalf("expected BackgroundTaskCount=0 and BackgroundWakeupPending=true before DB commits wakeup, got %+v", curIdx.Sessions)
+	}
+	if curIdx.Sessions[0].TurnStartedAt == nil || *curIdx.Sessions[0].TurnStartedAt != turn1Start {
+		t.Fatalf("expected TurnStartedAt=%d preserved during BackgroundWakeupPending, got %+v", turn1Start, curIdx.Sessions[0].TurnStartedAt)
+	}
+
+	// Simulate Antigravity committing the wakeup SYSTEM_MESSAGE / PLANNER_RESPONSE to SQLite 40ms later
+	// (still before any ACP output chunk arrives). The watcher must promote directly to running!
+	time.Sleep(40 * time.Millisecond)
+	dbBusy.Store(true)
+	waitStatus("running")
+	promotedIdx := svc.Index()
+	if len(promotedIdx.Sessions) != 1 || promotedIdx.Sessions[0].Status != "running" || promotedIdx.Sessions[0].BackgroundWakeupPending {
+		t.Fatalf("expected watcher to promote directly to Status=running with BackgroundWakeupPending=false, got %+v", promotedIdx.Sessions)
+	}
+	if promotedIdx.Sessions[0].TurnStartedAt == nil || *promotedIdx.Sessions[0].TurnStartedAt != turn1Start {
+		t.Fatalf("expected TurnStartedAt=%d preserved after watcher promotion, got %+v", turn1Start, promotedIdx.Sessions[0].TurnStartedAt)
+	}
+
+	// Assert ZERO intermediate index snapshots dropped out of active work (running / bg>0 / wakeupPending).
+	statesMu.Lock()
+	snapshotStates := append([]indexState(nil), states...)
+	statesMu.Unlock()
+	for i, st := range snapshotStates {
+		if st.status != "running" && st.bg == 0 && !st.wakeupPending {
+			t.Fatalf("observed transient non-active index state #%d during delayed wakeup handoff: %+v (all=%+v)", i, st, snapshotStates)
+		}
+	}
+
+	// Let the wakeup turn finish cleanly.
+	recording.Store(false)
+	dbBusy.Store(false)
+	peerConn.sendUpdate(threadID, map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "Timer handled."},
+	})
+	waitStatus("idle")
+
+	// 2. Silent detached tool with NO subsequent wakeup: BackgroundWakeupPending must auto-clear
+	//    and emit an index update once agyOutOfTurnWakeupGrace elapses.
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "silent bg", TurnOptions{}); err != nil {
+		t.Fatalf("StartTurn 2: %v", err)
+	}
+	waitStatus("idle")
+	watchCleared.Store(true)
+	peerConn.sendUpdate(threadID, map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "call_sched_2",
+		"status":        "completed",
+		"kind":          "execute",
+		"rawOutput":     map[string]any{"combinedOutput": "done\n", "exitCode": 0},
+	})
+	select {
+	case <-clearedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("expected silent pendingWakeup to auto-clear and broadcast index update, got %+v", svc.Index().Sessions)
+	}
+	finalIdx := svc.Index()
+	if len(finalIdx.Sessions) != 1 || finalIdx.Sessions[0].BackgroundWakeupPending || finalIdx.Sessions[0].TurnStartedAt != nil {
+		t.Fatalf("expected BackgroundWakeupPending=false and nil TurnStartedAt after grace expiry, got %+v", finalIdx.Sessions)
+	}
+}
+
+type stubBgCountProviderSession struct {
+	ProviderSession
+	bgCount atomic.Int32
+}
+
+func (s *stubBgCountProviderSession) Close() error {
+	return nil
+}
+
+func (s *stubBgCountProviderSession) RunningBackgroundTaskCount() int {
+	return int(s.bgCount.Load())
+}
+
+func (s *stubBgCountProviderSession) HasRunningBackgroundTasks() bool {
+	return s.bgCount.Load() > 0
+}
+
+func TestUnifiedSessionLivenessAcrossProviderBgTasksHeldCompletionAndAutoArchive(t *testing.T) {
+	svc, _ := setupIsolatedAntigravityService(t, nil, nil)
+	proj, _, err := svc.AddProject("UnifiedLivenessRepo", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Claude Bg Session", "", "")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+
+	// 1. Provider session with active background tasks surfaces BackgroundTaskCount,
+	//    keeps ActiveTurnCount() == 1, blocks queue immediate dispatch, and blocks auto-archive.
+	ps := &stubBgCountProviderSession{}
+	ps.bgCount.Store(2)
+	svc.providerMu.Lock()
+	if svc.providerSessions == nil {
+		svc.providerSessions = make(map[string]*managedProviderSession)
+	}
+	svc.providerSessions[sess.ID] = &managedProviderSession{ps: ps}
+	svc.providerMu.Unlock()
+
+	if idx := svc.Index(); len(idx.Sessions) != 1 || idx.Sessions[0].BackgroundTaskCount != 2 || !idx.Sessions[0].HasActiveWork() {
+		t.Fatalf("expected provider BackgroundTaskCount=2 and HasActiveWork=true, got %+v", idx.Sessions)
+	}
+	if got := svc.ActiveTurnCount(); got != 1 {
+		t.Fatalf("expected ActiveTurnCount() == 1 for provider background tasks, got %d", got)
+	}
+	if !svc.isSessionBackendBusyForQueue(sess.ID) {
+		t.Fatal("expected isSessionBackendBusyForQueue == true while provider has background tasks")
+	}
+
+	oldSettled := time.Now().Add(-48 * time.Hour).UnixMilli()
+	if _, _, err := svc.store.UpdateSession(sess.ID, func(st *Session) {
+		st.SettledAt = &oldSettled
+	}); err != nil {
+		t.Fatalf("UpdateSession SettledAt: %v", err)
+	}
+	if svc.canAutoArchiveSettledSession(sess.ID, time.Now().Add(-24*time.Hour).UnixMilli()) {
+		t.Fatal("expected canAutoArchiveSettledSession == false while provider background tasks are active")
+	}
+
+	// 2. Clearing provider background tasks drops ActiveTurnCount() to 0 unless heldCompletionBySess holds the session.
+	ps.bgCount.Store(0)
+	if got := svc.ActiveTurnCount(); got != 0 {
+		t.Fatalf("expected ActiveTurnCount() == 0 once provider bg tasks clear, got %d", got)
+	}
+	svc.schedMu.Lock()
+	if svc.heldCompletionBySess == nil {
+		svc.heldCompletionBySess = make(map[string]heldTurnCompletion)
+	}
+	svc.heldCompletionBySess[sess.ID] = heldTurnCompletion{epoch: 1}
+	svc.schedMu.Unlock()
+	if got := svc.ActiveTurnCount(); got != 1 {
+		t.Fatalf("expected ActiveTurnCount() == 1 while heldCompletionBySess holds post-turn settlement, got %d", got)
+	}
+	svc.clearHeldTurnCompletion(sess.ID)
+	if got := svc.ActiveTurnCount(); got != 0 {
+		t.Fatalf("expected ActiveTurnCount() == 0 after releasing heldCompletionBySess, got %d", got)
+	}
+}
+
 func encodeTestProtoVarint(v uint64) []byte {
 	var out []byte
 	for {
@@ -4902,5 +5477,1457 @@ func TestAntigravityTokenUsageDBBreakdownSpeedAndSelfHeal(t *testing.T) {
 	)
 	if healed == nil || healed.LastCachedInputTokens != 315731 || healed.LastOutputTokens != 487 || healed.LastReasoningOutputTokens != 88 || healed.LastInputTokens != 318270 {
 		t.Fatalf("expected hydrate self-heal from trajectory DB, got %+v", healed)
+	}
+}
+
+func TestNeutralizeAntigravitySlashCommands(t *testing.T) {
+	cmds := []string{"goal", "swarm", "plan", "grill-me", "compact"}
+	const z = "/\u200b"
+
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "handoff log with /goal commands neutralized while paths untouched",
+			in:   "Ended 13:25 /goal Keep CPU at zero\nbackward /goal resume\nbackward /goal clear\npath=/tmp/scratch/goal-render\nfile=/goal.go\ndir=/goal/sub\nurl=https://example.com/goal",
+			want: "Ended 13:25 " + z + "goal Keep CPU at zero\nbackward " + z + "goal resume\nbackward " + z + "goal clear\npath=/tmp/scratch/goal-render\nfile=/goal.go\ndir=/goal/sub\nurl=https://example.com/goal",
+		},
+		{
+			name: "prose CJK and backticked slash commands neutralized",
+			in:   "我们现在的 /goal 和 `/swarm` 以及用/plan测试和 /grill-me 流程",
+			want: "我们现在的 " + z + "goal 和 `" + z + "swarm` 以及用" + z + "plan测试和 " + z + "grill-me 流程",
+		},
+		{
+			name: "relative paths and identifiers untouched",
+			in:   "./goal ../plan foo_goal /goal_complete /goal-extra",
+			want: "./goal ../plan foo_goal /goal_complete /goal-extra",
+		},
+		{
+			name: "idempotent on already neutralized text",
+			in:   "already " + z + "goal ok",
+			want: "already " + z + "goal ok",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := neutralizeAntigravitySlashCommands(tc.in, cmds)
+			if got != tc.want {
+				t.Fatalf("neutralizeAntigravitySlashCommands:\ngot:  %q\nwant: %q", got, tc.want)
+			}
+			if tc.name != "idempotent on already neutralized text" {
+				if restored := restoreNeutralizedAntigravitySlashCommands(got); restored != tc.in {
+					t.Fatalf("restoreNeutralizedAntigravitySlashCommands:\ngot:  %q\nwant: %q", restored, tc.in)
+				}
+			}
+		})
+	}
+}
+
+func TestStripAntigravityControlComments(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "trailing GOAL_COMPLETE block stripped with trailing blank lines",
+			in:   "已完成改动。\n\n如果需要我可以帮你安装到 `/Applications/Kong.app`。\n\n<!-- GOAL_COMPLETE -->\n",
+			want: "已完成改动。\n\n如果需要我可以帮你安装到 `/Applications/Kong.app`。",
+		},
+		{
+			name: "inline GOAL_CANCELLED and flexible spacing stripped",
+			in:   "Cancelled as requested. <!--  goal_cancelled  -->",
+			want: "Cancelled as requested.",
+		},
+		{
+			name: "code spans and fenced code blocks preserved",
+			in:   "Mention `<!-- GOAL_COMPLETE -->` inline.\n\n```html\n<!-- GOAL_COMPLETE -->\n```\n\n<!-- GOAL_COMPLETE -->",
+			want: "Mention `<!-- GOAL_COMPLETE -->` inline.\n\n```html\n<!-- GOAL_COMPLETE -->\n```",
+		},
+		{
+			name: "regular HTML comments untouched by control-comment stripper",
+			in:   "Hello\n\n<!-- regular note -->\n\nWorld",
+			want: "Hello\n\n<!-- regular note -->\n\nWorld",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stripAntigravityControlComments(tc.in); got != tc.want {
+				t.Fatalf("stripAntigravityControlComments:\ngot:  %q\nwant: %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAntigravityPromptNeutralizesHandoffSlashCommandsAndStripsGoalComplete(t *testing.T) {
+	peer := newMockACPPeer(t)
+	var (
+		promptMu        sync.Mutex
+		capturedPrompts []string
+	)
+	peer.promptHandler = func(conn *mockACPPeerConn, sessionID string, prompt []map[string]any) (string, error) {
+		var b strings.Builder
+		for _, blk := range prompt {
+			if txt, _ := blk["text"].(string); txt != "" {
+				b.WriteString(txt)
+				b.WriteByte('\n')
+			}
+		}
+		promptMu.Lock()
+		capturedPrompts = append(capturedPrompts, b.String())
+		turnIdx := len(capturedPrompts)
+		promptMu.Unlock()
+		if turnIdx == 1 {
+			// Dynamically advertise a custom skill slash command for subsequent turns.
+			conn.sendUpdate(sessionID, map[string]any{
+				"sessionUpdate": "available_commands_update",
+				"availableCommands": []map[string]any{
+					{"name": "goal"},
+					{"name": "plan"},
+					{"name": "grill-me"},
+					{"name": "custom-skill"},
+				},
+			})
+		}
+		conn.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "已完成验证。\n\n<!-- GOAL_COMPLETE -->"},
+		})
+		return "end_turn", nil
+	}
+	svc, stateDir := setupIsolatedAntigravityService(t, peer, nil)
+	writeMockAntigravityToken(t, stateDir)
+
+	proj, _, err := svc.AddProject("SlashSafeRepo", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Slash Safe Session",
+		Engine:    EngineAntigravity,
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+
+	handoff := &HandoffBundle{
+		Kind:        "user_switch",
+		Instruction: "Continue directly.",
+		RecentCommands: []CommandSummary{
+			{ExitCode: 0, Command: "go test .", StderrTail: "Ended 13:25 /goal Keep CPU at zero\n/plan review\n/swarm status\n/tmp/scratch/goal-render"},
+		},
+	}
+	userPrompt := "我们现在的 /goal 实现是全局通用的吗？可以用 /grill-me 聊聊"
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, userPrompt, TurnOptions{
+		Handoff: handoff,
+	}); err != nil {
+		t.Fatalf("StartTurnWithOptions turn 1: %v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		hist := svc.loadAntigravitySessionData(sess.ID)
+		if len(hist.Turns) > 0 && hist.Turns[0].Status == "completed" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	promptMu.Lock()
+	if len(capturedPrompts) < 1 {
+		promptMu.Unlock()
+		t.Fatal("expected turn 1 ACP prompt to be captured")
+	}
+	gotPrompt := capturedPrompts[0]
+	promptMu.Unlock()
+
+	// 1. Handoff /goal, /plan, /swarm and prose /goal must be neutralized; /grill-me in user prose and /tmp/scratch/goal-render stay intact.
+	if strings.Contains(gotPrompt, " /goal ") || strings.Contains(gotPrompt, "\n/plan ") || strings.Contains(gotPrompt, "\n/swarm ") {
+		t.Fatalf("expected handoff & reserved slash commands neutralized in ACP prompt, got:\n%s", gotPrompt)
+	}
+	if !strings.Contains(gotPrompt, "/\u200bgoal") || !strings.Contains(gotPrompt, "/\u200bplan") || !strings.Contains(gotPrompt, "/\u200bswarm") {
+		t.Fatalf("expected zero-width neutralized slash commands in ACP prompt, got:\n%s", gotPrompt)
+	}
+	if !strings.Contains(gotPrompt, "/tmp/scratch/goal-render") {
+		t.Fatalf("expected file path preserved in ACP prompt, got:\n%s", gotPrompt)
+	}
+	if !strings.Contains(gotPrompt, "可以用 /grill-me 聊聊") {
+		t.Fatalf("expected non-reserved user slash command /grill-me preserved in user prompt, got:\n%s", gotPrompt)
+	}
+
+	// 2. Stored user turn preserves raw prompt, and stored assistant turn strips <!-- GOAL_COMPLETE -->.
+	hist := svc.loadAntigravitySessionData(sess.ID)
+	if len(hist.Turns) != 1 {
+		t.Fatalf("expected 1 persisted turn, got %d", len(hist.Turns))
+	}
+	var gotUser, gotAssistant string
+	for _, it := range hist.Turns[0].Items {
+		if it.Kind == "user" {
+			gotUser = it.Text
+		}
+		if it.Kind == "assistant" {
+			gotAssistant = it.Text
+		}
+	}
+	if gotUser != userPrompt {
+		t.Fatalf("persisted user text = %q, want %q", gotUser, userPrompt)
+	}
+	if gotAssistant != "已完成验证。" {
+		t.Fatalf("persisted assistant text = %q, want %q", gotAssistant, "已完成验证。")
+	}
+
+	// 3. Turn 2 verifies dynamically advertised slash commands (/custom-skill) are also neutralized in injected context.
+	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "继续检查", TurnOptions{
+		AppendContext: []string{"Previous trace mentioned /custom-skill and /goal."},
+	}); err != nil {
+		t.Fatalf("StartTurnWithOptions turn 2: %v", err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		hist2 := svc.loadAntigravitySessionData(sess.ID)
+		if len(hist2.Turns) >= 2 && hist2.Turns[1].Status == "completed" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	promptMu.Lock()
+	var gotPrompt2 string
+	if len(capturedPrompts) >= 2 {
+		gotPrompt2 = capturedPrompts[1]
+	}
+	promptMu.Unlock()
+	if !strings.Contains(gotPrompt2, "/\u200bcustom-skill") || strings.Contains(gotPrompt2, " /custom-skill ") {
+		t.Fatalf("expected dynamically advertised /custom-skill neutralized in AppendContext, got:\n%s", gotPrompt2)
+	}
+}
+
+func TestAntigravityLiveThoughtStampsStartedAndCompletedTimestamps(t *testing.T) {
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	var evMu sync.Mutex
+	var thoughtStartEv *SessionEvent
+	var thoughtDoneEv *SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+		if ev.Item == nil || ev.Item.Kind != "thought" {
+			return
+		}
+		evMu.Lock()
+		defer evMu.Unlock()
+		switch ev.Type {
+		case "item_started":
+			cp := ev
+			thoughtStartEv = &cp
+		case "item_completed":
+			cp := ev
+			thoughtDoneEv = &cp
+		}
+	})
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyLiveThoughtTimestamps",
+	}); err != nil {
+		t.Fatalf("ConfigureAntigravityAuth: %v", err)
+	}
+
+	thoughtStarted := make(chan struct{})
+	releaseAnswer := make(chan struct{})
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_thought_chunk",
+			"content":       map[string]any{"type": "text", "text": "Inspecting timing model..."},
+		})
+		close(thoughtStarted)
+		<-releaseAnswer
+		time.Sleep(15 * time.Millisecond)
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Timing model verified."},
+		})
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	proj, _, err := svc.AddProject("ThoughtTsRepo", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Thought Timestamps",
+		Engine:    EngineAntigravity,
+		Model:     "gemini-4-carbon",
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "check timestamps", TurnOptions{}); err != nil {
+		t.Fatalf("StartTurnWithOptions: %v", err)
+	}
+
+	select {
+	case <-thoughtStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for thought chunk")
+	}
+
+	// Wait until item_started reaches subscribers and live hydrate sees the running thought.
+	deadline := time.Now().Add(3 * time.Second)
+	var liveThoughtStartMs int64
+	for time.Now().Before(deadline) {
+		hyd, hErr := svc.HydrateSession(ctx, sess.ID)
+		if hErr == nil && len(hyd.Turns) == 1 {
+			for _, it := range hyd.Turns[0].Items {
+				if it.Kind == "thought" && it.StartedAtMs > 0 {
+					liveThoughtStartMs = it.StartedAtMs
+					break
+				}
+			}
+		}
+		if liveThoughtStartMs > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if liveThoughtStartMs <= 0 {
+		t.Fatal("expected live hydrated thought item to carry StartedAtMs > 0")
+	}
+
+	close(releaseAnswer)
+
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		if cur.Status == "idle" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	evMu.Lock()
+	startEv := thoughtStartEv
+	doneEv := thoughtDoneEv
+	evMu.Unlock()
+	if startEv == nil || startEv.Item == nil || startEv.Item.StartedAtMs <= 0 {
+		t.Fatalf("expected thought item_started with StartedAtMs > 0, got %+v", startEv)
+	}
+	if doneEv == nil || doneEv.Item == nil || doneEv.Item.CompletedAtMs <= 0 || doneEv.Item.DurationMs <= 0 {
+		t.Fatalf("expected thought item_completed with CompletedAtMs > 0 and DurationMs > 0, got %+v", doneEv)
+	}
+	if doneEv.Item.CompletedAtMs < doneEv.Item.StartedAtMs {
+		t.Fatalf("thought CompletedAtMs (%d) < StartedAtMs (%d)", doneEv.Item.CompletedAtMs, doneEv.Item.StartedAtMs)
+	}
+}
+
+func TestAntigravityArchiveCancelsDetachedBackgroundTools(t *testing.T) {
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	proj, _, err := svc.AddProject("ArchiveCleanupRepo", t.TempDir())
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Archive BG Cleanup",
+		Engine:    EngineAntigravity,
+		Model:     "gemini-4-carbon",
+	})
+	if err != nil {
+		t.Fatalf("CreateSessionWithOptions: %v", err)
+	}
+	threadID := "thr-archive-bg-1"
+	nowMs := time.Now().UnixMilli()
+	_, _, err = svc.store.UpdateSession(sess.ID, func(st *Session) {
+		st.BindProviderThread(DriverACP, "acp:antigravity", st.UserSelection.ServerID, threadID, nowMs)
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+
+	var tailCancelled atomic.Bool
+	var promptCancelled atomic.Bool
+	svc.agyRuntimeMu.Lock()
+	if svc.agyDetachedTools == nil {
+		svc.agyDetachedTools = make(map[string]map[string]*agyDetachedToolRef)
+	}
+	svc.agyDetachedTools[threadID] = map[string]*agyDetachedToolRef{
+		"cmd-bg-1": {
+			sessionID:  sess.ID,
+			threadID:   threadID,
+			turnID:     "turn-1",
+			tailCancel: func() { tailCancelled.Store(true) },
+		},
+	}
+	if svc.agyActiveTurns == nil {
+		svc.agyActiveTurns = make(map[string]*agyActiveTurnState)
+	}
+	svc.agyActiveTurns[threadID] = &agyActiveTurnState{
+		sessionID:    sess.ID,
+		threadID:     threadID,
+		turnID:       "turn-2",
+		cancelPrompt: func() { promptCancelled.Store(true) },
+	}
+	svc.agyRuntimeMu.Unlock()
+	svc.resolveTurnStartedAt(sess.ID, false, nowMs)
+
+	// ArchiveSession must cancel active turns & detached tool tailers and clear runtime state & cycle start.
+	if _, err := svc.ArchiveSession(ctx, sess.ID); err != nil {
+		t.Fatalf("ArchiveSession: %v", err)
+	}
+	if !tailCancelled.Load() {
+		t.Fatal("expected ArchiveSession to cancel detached Antigravity tool tailer")
+	}
+	if !promptCancelled.Load() {
+		t.Fatal("expected ArchiveSession to cancel active Antigravity turn prompt")
+	}
+	svc.agyRuntimeMu.Lock()
+	remTools := len(svc.agyDetachedTools[threadID])
+	remTurn := svc.agyActiveTurns[threadID]
+	svc.agyRuntimeMu.Unlock()
+	if remTools != 0 || remTurn != nil {
+		t.Fatalf("expected ArchiveSession to clear Antigravity runtime maps, got tools=%d turn=%v", remTools, remTurn)
+	}
+	if cycle := svc.currentTurnCycleStartedAt(sess.ID); cycle != 0 {
+		t.Fatalf("expected ArchiveSession to clear turnCycleStartedAt, got %d", cycle)
+	}
+}
+
+func TestAntigravity15ModesAndIsolatedSkipPermissionsClients(t *testing.T) {
+	// 1. Verify mode mapping for Antigravity 1.5.x modes (with and without "auto").
+	avail15Auto := []string{"default", "accept-edits", "auto", "plan"}
+	if got := resolveAntigravityTargetMode(RuntimeModeFullAccess, avail15Auto); got != "auto" {
+		t.Fatalf("1.5.x full-access with auto = %q, want auto", got)
+	}
+	if got := resolveAntigravityTargetMode(RuntimeModeWorkspaceWrite, avail15Auto); got != "accept-edits" {
+		t.Fatalf("1.5.x workspace-write = %q, want accept-edits", got)
+	}
+	if got := resolveAntigravityTargetMode(RuntimeModeReadOnly, avail15Auto); got != "default" {
+		t.Fatalf("1.5.x read-only = %q, want default", got)
+	}
+	avail15NoAuto := []string{"default", "accept-edits", "plan"}
+	if got := resolveAntigravityTargetMode(RuntimeModeFullAccess, avail15NoAuto); got != "accept-edits" {
+		t.Fatalf("1.5.x full-access without auto = %q, want accept-edits", got)
+	}
+
+	// 2. Verify strict client isolation: full-access (no scheduler) gets --dangerously-skip-permissions,
+	//    while workspace-write / read-only / scheduler-gated sessions strictly use the restricted client.
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	var specsMu sync.Mutex
+	var spawnedSpecs []AntigravitySpawnSpec
+
+	baseFactory := peer.factory()
+	svc, _ := setupIsolatedAntigravityService(t, peer, nil)
+	svc.agyRuntimeMu.Lock()
+	svc.agyConnFactory = func(ctx context.Context, spec AntigravitySpawnSpec) (AntigravityStdioPipes, error) {
+		specsMu.Lock()
+		spawnedSpecs = append(spawnedSpecs, spec)
+		specsMu.Unlock()
+		return baseFactory(ctx, spec)
+	}
+	svc.agyRuntimeMu.Unlock()
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSySkipPermsIsolationTest",
+	}); err != nil {
+		t.Fatalf("ConfigureAntigravityAuth: %v", err)
+	}
+
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "ok"},
+		})
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	proj, _, err := svc.AddProject("SkipPermsRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessFull, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID:   proj.ID,
+		Engine:      EngineAntigravity,
+		RuntimeMode: RuntimeModeFullAccess,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessWS, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID:   proj.ID,
+		Engine:      EngineAntigravity,
+		RuntimeMode: RuntimeModeWorkspaceWrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessSched, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID:   proj.ID,
+		Engine:      EngineAntigravity,
+		RuntimeMode: RuntimeModeFullAccess,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.UpdateSession(sessSched.ID, func(st *Session) {
+		st.Schedulers.Goal = &GoalState{Status: "active"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	waitIdle := func(sessID string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, ok := svc.store.FindSession(sessID)
+			if ok && cur.Status == "idle" {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cur, _, _ := svc.store.FindSession(sessID)
+		t.Fatalf("timed out waiting for %s idle, got %q (err=%q)", sessID, cur.Status, cur.LastError)
+	}
+
+	// Start full-access session -> must spawn skip-permissions client.
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessFull.ID, "full turn", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(sessFull.ID)
+
+	// Start workspace-write session -> must spawn a separate restricted client WITHOUT --dangerously-skip-permissions.
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessWS.ID, "ws turn", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(sessWS.ID)
+
+	// Start scheduler-gated full-access session -> must reuse restricted client (not skip-permissions client).
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessSched.ID, "sched turn", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(sessSched.ID)
+
+	specsMu.Lock()
+	gotSpecs := append([]AntigravitySpawnSpec(nil), spawnedSpecs...)
+	specsMu.Unlock()
+	if len(gotSpecs) != 2 {
+		t.Fatalf("expected exactly 2 isolated ACP processes (1 skip-perms + 1 restricted), got %d: %+v", len(gotSpecs), gotSpecs)
+	}
+	if !gotSpecs[0].SkipPermissions || !slices.Contains(gotSpecs[0].Args, "--dangerously-skip-permissions") {
+		t.Fatalf("expected first client (full-access) to pass --dangerously-skip-permissions, got args=%v", gotSpecs[0].Args)
+	}
+	if gotSpecs[1].SkipPermissions || slices.Contains(gotSpecs[1].Args, "--dangerously-skip-permissions") {
+		t.Fatalf("expected restricted client (workspace-write / scheduler-gated) NOT to pass --dangerously-skip-permissions, got args=%v", gotSpecs[1].Args)
+	}
+
+	svc.agyRuntimeMu.Lock()
+	fullClient := svc.agyClient
+	restrictedClient := svc.agyRestrictedClient
+	curFullSess, _, _ := svc.store.FindSession(sessFull.ID)
+	curSchedSess, _, _ := svc.store.FindSession(sessSched.ID)
+	fullMeta := svc.agyLoadedSessions[curFullSess.ActiveNativeThreadID()]
+	schedMeta := svc.agyLoadedSessions[curSchedSess.ActiveNativeThreadID()]
+	svc.agyRuntimeMu.Unlock()
+	if fullClient == nil || restrictedClient == nil || fullClient == restrictedClient {
+		t.Fatalf("expected distinct fullClient (%v) and restrictedClient (%v)", fullClient, restrictedClient)
+	}
+	if fullMeta.client != fullClient {
+		t.Fatalf("expected full-access thread bound to fullClient")
+	}
+	if schedMeta.client != restrictedClient {
+		t.Fatalf("expected scheduler-gated full-access thread bound to restrictedClient")
+	}
+
+	// Switching sessFull down to workspace-write must migrate it cleanly onto restrictedClient!
+	if _, _, err := svc.StartTurnWithOptions(ctx, sessFull.ID, "downgrade mode", TurnOptions{RuntimeMode: RuntimeModeWorkspaceWrite}); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(sessFull.ID)
+	svc.agyRuntimeMu.Lock()
+	migratedMeta := svc.agyLoadedSessions[curFullSess.ActiveNativeThreadID()]
+	svc.agyRuntimeMu.Unlock()
+	if migratedMeta.client != restrictedClient {
+		t.Fatalf("expected downgraded session to move to restrictedClient")
+	}
+}
+
+func TestAntigravityAsyncInvokeSubagentLifecycleWaitingAndWakeup(t *testing.T) {
+	prevPoll := agyDetachedSubagentPollInterval
+	prevSubBackoff := agyDetachedSubagentBackoffInterval
+	prevWaitGrace := agyDetachedSubagentWaitingGrace
+	prevWakeupGrace := agyOutOfTurnWakeupGrace
+	prevWakeupProbe := agyOutOfTurnWakeupPromoteProbeInterval
+	prevPost := agyOutOfTurnPostAnswerSettleDelay
+	prevNoAns := agyOutOfTurnNoAnswerSettleDelay
+	prevRecheck := agyOutOfTurnBusyRecheckInterval
+	prevBusyFn := inspectAntigravityConversationBusyFn
+	prevStateFn := inspectAntigravityConversationStateFn
+
+	agyDetachedSubagentPollInterval = 20 * time.Millisecond
+	agyDetachedSubagentBackoffInterval = 40 * time.Millisecond
+	agyDetachedSubagentWaitingGrace = 45 * time.Millisecond
+	agyOutOfTurnWakeupGrace = 400 * time.Millisecond
+	agyOutOfTurnWakeupPromoteProbeInterval = 25 * time.Millisecond
+	agyOutOfTurnPostAnswerSettleDelay = 40 * time.Millisecond
+	agyOutOfTurnNoAnswerSettleDelay = 120 * time.Millisecond
+	agyOutOfTurnBusyRecheckInterval = 25 * time.Millisecond
+
+	var parentBusy atomic.Bool
+	inspectAntigravityConversationBusyFn = func(string, int64) (bool, bool) {
+		return parentBusy.Load(), true
+	}
+
+	var childStateMu sync.Mutex
+	childState := usagesvc.AntigravityConversationState{
+		Known:      true,
+		Busy:       true,
+		MaxStepIdx: 1,
+	}
+	inspectAntigravityConversationStateFn = func(dbPath string, _ int64) usagesvc.AntigravityConversationState {
+		if strings.Contains(dbPath, "child-conv-async-1") {
+			childStateMu.Lock()
+			defer childStateMu.Unlock()
+			return childState
+		}
+		return usagesvc.AntigravityConversationState{MaxStepIdx: -1}
+	}
+
+	t.Cleanup(func() {
+		agyDetachedSubagentPollInterval = prevPoll
+		agyDetachedSubagentBackoffInterval = prevSubBackoff
+		agyDetachedSubagentWaitingGrace = prevWaitGrace
+		agyOutOfTurnWakeupGrace = prevWakeupGrace
+		agyOutOfTurnWakeupPromoteProbeInterval = prevWakeupProbe
+		agyOutOfTurnPostAnswerSettleDelay = prevPost
+		agyOutOfTurnNoAnswerSettleDelay = prevNoAns
+		agyOutOfTurnBusyRecheckInterval = prevRecheck
+		inspectAntigravityConversationBusyFn = prevBusyFn
+		inspectAntigravityConversationStateFn = prevStateFn
+	})
+
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	var eventsMu sync.Mutex
+	var subagentEvents []SessionEvent
+	var turnCompletedEvents []SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+		eventsMu.Lock()
+		switch ev.Type {
+		case "subagent_updated":
+			subagentEvents = append(subagentEvents, ev)
+		case "turn_completed":
+			turnCompletedEvents = append(turnCompletedEvents, ev)
+		}
+		eventsMu.Unlock()
+	})
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyAsyncSubagentTest",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write a transcript for child-conv-async-1 so summarizeAntigravitySubagentTranscript can read it upon completion.
+	childTranscriptDir := filepath.Join(svc.antigravityACPDataDir(), "brain", "child-conv-async-1", ".system_generated", "logs")
+	if err := os.MkdirAll(childTranscriptDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(childTranscriptDir, "transcript.jsonl"), []byte(
+		`{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"Analyze mobile UI"}`+"\n"+
+			`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","content":"Found 3 layout differences in mobile header."}`+"\n",
+	), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var peerConn *mockACPPeerConn
+	var threadID string
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		peerConn = c
+		threadID = sessionID
+		// agy 1.5.14 emits "Run invoke_subagent" (no '?') and returns status="completed" with async receipt JSON.
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_async_sub_1",
+			"title":         "Run invoke_subagent",
+			"kind":          "execute",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"Role":     "Mobile Analyst",
+				"Prompt":   "Analyze mobile UI",
+				"TypeName": "self",
+			},
+		})
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_async_sub_1",
+			"title":         "Run invoke_subagent",
+			"kind":          "execute",
+			"status":        "completed",
+			"rawOutput":     "Created At: 2026-11-22T18:59:50+08:00\nCompleted At: 2026-11-22T18:59:52+08:00\nCreated the following subagent:\n{\n  \"conversationId\": \"child-conv-async-1\",\n  \"logAbsoluteUri\": \"file:///tmp/child-conv-async-1/transcript.jsonl\"\n}\nThe subagent will send you a message when it completes.",
+		})
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "正在并行深度分析，待调研汇总后给出完整对比。"},
+		})
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	proj, _, err := svc.AddProject("AsyncSubagentRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineAntigravity,
+		Model:     "gemini-4-neon",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitStatus := func(want string) Session {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, ok := svc.store.FindSession(sess.ID)
+			if ok && cur.Status == want {
+				return cur
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
+		return Session{}
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "compare mobile", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	afterTurn1 := waitStatus("idle")
+
+	// 1. Even though parent end_turn fired with parentBusy=false, the async child DB is still busy:
+	//    the subagent MUST stay detached & running, BackgroundTaskCount == 1, HasUnread == false, ActiveTurnCount == 1!
+	if afterTurn1.HasUnread {
+		t.Fatal("expected HasUnread == false while async child subagent is still running")
+	}
+	if got := svc.ActiveTurnCount(); got != 1 {
+		t.Fatalf("expected ActiveTurnCount() == 1 while async subagent runs, got %d", got)
+	}
+	idx := svc.Index()
+	var parentIdx, childIdx *Session
+	for i := range idx.Sessions {
+		if idx.Sessions[i].ID == sess.ID {
+			parentIdx = &idx.Sessions[i]
+		}
+		if idx.Sessions[i].ActiveNativeThreadID() == "child-conv-async-1" {
+			childIdx = &idx.Sessions[i]
+		}
+	}
+	if parentIdx == nil || parentIdx.BackgroundTaskCount != 1 {
+		t.Fatalf("expected parent BackgroundTaskCount == 1, got %+v", parentIdx)
+	}
+	if childIdx == nil || childIdx.ProviderSubagent == nil || childIdx.ProviderSubagent.Status != SubagentStatusRunning {
+		t.Fatalf("expected live running child subagent session in index, got %+v", childIdx)
+	}
+
+	// Verify turn_completed carried CompletedAtMs > 0 and kept the subagent item as kind="subagent", status="running".
+	tcDeadline := time.Now().Add(3 * time.Second)
+	var tcEvs []SessionEvent
+	for time.Now().Before(tcDeadline) {
+		eventsMu.Lock()
+		tcEvs = append([]SessionEvent(nil), turnCompletedEvents...)
+		eventsMu.Unlock()
+		if len(tcEvs) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(tcEvs) == 0 || tcEvs[0].CompletedAtMs <= 0 || tcEvs[0].BackgroundTaskCount != 1 {
+		t.Fatalf("expected turn_completed with CompletedAtMs>0 and BackgroundTaskCount=1, got %+v", tcEvs)
+	}
+	hyd1, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var subItem *TurnItem
+	for i := range hyd1.Turns[0].Items {
+		if hyd1.Turns[0].Items[i].ID == "call_async_sub_1" {
+			subItem = &hyd1.Turns[0].Items[i]
+		}
+	}
+	if subItem == nil || subItem.Kind != "subagent" || subItem.Status != "running" || len(subItem.Subagents) != 1 || subItem.Subagents[0].ThreadID != "child-conv-async-1" {
+		t.Fatalf("unexpected hydrated async subagent item: %+v", subItem)
+	}
+
+	// 2. Simulate child hitting WAITING(9) approval stall -> watcher must surface SubagentStatusWaiting!
+	childStateMu.Lock()
+	childState.WaitingApproval = true
+	childState.MaxStepIdx = 2
+	childStateMu.Unlock()
+
+	deadline := time.Now().Add(3 * time.Second)
+	sawWaiting := false
+	for time.Now().Before(deadline) {
+		eventsMu.Lock()
+		for _, ev := range subagentEvents {
+			if ev.ItemID == "call_async_sub_1" && ev.Status == SubagentStatusWaiting {
+				sawWaiting = true
+				break
+			}
+		}
+		eventsMu.Unlock()
+		if sawWaiting {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !sawWaiting {
+		t.Fatal("expected watcher to emit subagent_updated with status=waiting when child stalls at status=9")
+	}
+
+	// 3. Child completes -> watcher settles subagent with transcript summary, arms wakeup, and promotes
+	//    directly to out-of-turn running turn when parent DB becomes busy!
+	parentBusy.Store(true)
+	childStateMu.Lock()
+	childState.Busy = false
+	childState.WaitingApproval = false
+	childState.MaxStepIdx = 3
+	childStateMu.Unlock()
+
+	waitStatus("running")
+	hyd2, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settledSub *TurnItem
+	for i := range hyd2.Turns[0].Items {
+		if hyd2.Turns[0].Items[i].ID == "call_async_sub_1" {
+			settledSub = &hyd2.Turns[0].Items[i]
+		}
+	}
+	if settledSub == nil || settledSub.Status != "completed" || len(settledSub.Subagents) != 1 ||
+		settledSub.Subagents[0].Status != SubagentStatusCompleted ||
+		!strings.Contains(settledSub.Subagents[0].Result, "Found 3 layout differences") {
+		t.Fatalf("expected settled subagent with transcript summary, got %+v", settledSub)
+	}
+
+	// 4. Out-of-turn synthesis completes cleanly -> HasUnread=true, ActiveTurnCount=0.
+	parentBusy.Store(false)
+	peerConn.sendUpdate(threadID, map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "完整对比结论如下。"},
+	})
+	finalSess := waitStatus("idle")
+	if !finalSess.HasUnread {
+		t.Fatal("expected final synthesis wakeup to mark session unread")
+	}
+	if got := svc.ActiveTurnCount(); got != 0 {
+		t.Fatalf("expected ActiveTurnCount() == 0 after synthesis completed, got %d", got)
+	}
+}
+
+func TestAntigravityAsyncInvokeSubagentWithoutRawOutputDetachesFromDB(t *testing.T) {
+	prevPoll := agyDetachedSubagentPollInterval
+	prevSubBackoff := agyDetachedSubagentBackoffInterval
+	prevWaitGrace := agyDetachedSubagentWaitingGrace
+	prevWakeupGrace := agyOutOfTurnWakeupGrace
+	prevWakeupProbe := agyOutOfTurnWakeupPromoteProbeInterval
+	prevPost := agyOutOfTurnPostAnswerSettleDelay
+	prevNoAns := agyOutOfTurnNoAnswerSettleDelay
+	prevRecheck := agyOutOfTurnBusyRecheckInterval
+	prevBusyFn := inspectAntigravityConversationBusyFn
+	prevStateFn := inspectAntigravityConversationStateFn
+	prevRecordsFn := inspectAntigravitySubagentRecordsFn
+
+	agyDetachedSubagentPollInterval = 20 * time.Millisecond
+	agyDetachedSubagentBackoffInterval = 40 * time.Millisecond
+	agyDetachedSubagentWaitingGrace = 45 * time.Millisecond
+	agyOutOfTurnWakeupGrace = 400 * time.Millisecond
+	agyOutOfTurnWakeupPromoteProbeInterval = 25 * time.Millisecond
+	agyOutOfTurnPostAnswerSettleDelay = 40 * time.Millisecond
+	agyOutOfTurnNoAnswerSettleDelay = 120 * time.Millisecond
+	agyOutOfTurnBusyRecheckInterval = 25 * time.Millisecond
+
+	var parentBusy atomic.Bool
+	inspectAntigravityConversationBusyFn = func(string, int64) (bool, bool) {
+		return parentBusy.Load(), true
+	}
+
+	var recordsMu sync.Mutex
+	var dbLaunches []usagesvc.AntigravitySubagentLaunch
+	inspectAntigravitySubagentRecordsFn = func(string, int64) ([]usagesvc.AntigravitySubagentLaunch, error) {
+		recordsMu.Lock()
+		defer recordsMu.Unlock()
+		return append([]usagesvc.AntigravitySubagentLaunch(nil), dbLaunches...), nil
+	}
+
+	var childStateMu sync.Mutex
+	childStates := map[string]usagesvc.AntigravityConversationState{
+		"child-no-out-1": {Known: true, Busy: true, MaxStepIdx: 1},
+		"child-no-out-2": {Known: true, Busy: true, MaxStepIdx: 1},
+	}
+	inspectAntigravityConversationStateFn = func(dbPath string, _ int64) usagesvc.AntigravityConversationState {
+		childStateMu.Lock()
+		defer childStateMu.Unlock()
+		for id, st := range childStates {
+			if strings.Contains(dbPath, id) {
+				return st
+			}
+		}
+		return usagesvc.AntigravityConversationState{MaxStepIdx: -1}
+	}
+
+	t.Cleanup(func() {
+		agyDetachedSubagentPollInterval = prevPoll
+		agyDetachedSubagentBackoffInterval = prevSubBackoff
+		agyDetachedSubagentWaitingGrace = prevWaitGrace
+		agyOutOfTurnWakeupGrace = prevWakeupGrace
+		agyOutOfTurnWakeupPromoteProbeInterval = prevWakeupProbe
+		agyOutOfTurnPostAnswerSettleDelay = prevPost
+		agyOutOfTurnNoAnswerSettleDelay = prevNoAns
+		agyOutOfTurnBusyRecheckInterval = prevRecheck
+		inspectAntigravityConversationBusyFn = prevBusyFn
+		inspectAntigravityConversationStateFn = prevStateFn
+		inspectAntigravitySubagentRecordsFn = prevRecordsFn
+	})
+
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	var eventsMu sync.Mutex
+	var turnCompletedEvents []SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+		if ev.Type == "turn_completed" {
+			eventsMu.Lock()
+			turnCompletedEvents = append(turnCompletedEvents, ev)
+			eventsMu.Unlock()
+		}
+	})
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyAsyncSubagentNoOutTest",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for id, summary := range map[string]string{
+		"child-no-out-1": "RPC audit finished with 4 findings.",
+		"child-no-out-2": "RemoteView audit finished with 2 findings.",
+	} {
+		dir := filepath.Join(svc.antigravityACPDataDir(), "brain", id, ".system_generated", "logs")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte(
+			`{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"Audit"}`+"\n"+
+				`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","content":"`+summary+`"}`+"\n",
+		), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var peerConn *mockACPPeerConn
+	var threadID string
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		peerConn = c
+		threadID = sessionID
+
+		// Child 1 is already flushed in trajectory DB when live tool_call_update arrives (no rawInput/rawOutput).
+		recordsMu.Lock()
+		dbLaunches = []usagesvc.AntigravitySubagentLaunch{{
+			ToolCallID:     "call_no_out_1",
+			ConversationID: "child-no-out-1",
+			Role:           "RPC Auditor",
+			Prompt:         "Audit RPC protocols",
+		}}
+		recordsMu.Unlock()
+
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_no_out_1",
+			"title":         "Run invoke_subagent",
+			"kind":          "execute",
+			"status":        "in_progress",
+		})
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_no_out_1",
+			"title":         "Run invoke_subagent",
+			"kind":          "execute",
+			"status":        "completed",
+		})
+
+		// Child 2 is NOT in trajectory DB yet during live tool_call_update (simulating WAL flush lag),
+		// so its item is prematurely status="completed" until finalizeAntigravityTurnItems inspects DB.
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_no_out_2",
+			"title":         "Run invoke_subagent",
+			"kind":          "execute",
+			"status":        "in_progress",
+		})
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_no_out_2",
+			"title":         "Run invoke_subagent",
+			"kind":          "execute",
+			"status":        "completed",
+		})
+
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "正在并行深度扫描，全部回收后输出报告。"},
+		})
+
+		// Make child 2 visible in trajectory DB before end_turn completes.
+		recordsMu.Lock()
+		dbLaunches = append(dbLaunches, usagesvc.AntigravitySubagentLaunch{
+			ToolCallID:     "call_no_out_2",
+			ConversationID: "child-no-out-2",
+			Role:           "RemoteView Auditor",
+			Prompt:         "Audit RemoteView media",
+		})
+		recordsMu.Unlock()
+
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	proj, _, err := svc.AddProject("AsyncSubagentNoOutRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineAntigravity,
+		Model:     "gemini-4-neon",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitStatus := func(want string) Session {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			cur, _, ok := svc.store.FindSession(sess.ID)
+			if ok && cur.Status == want {
+				return cur
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		t.Fatalf("timed out waiting for status %q, got %q", want, cur.Status)
+		return Session{}
+	}
+
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "deep audit", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	afterTurn1 := waitStatus("idle")
+
+	if afterTurn1.HasUnread {
+		t.Fatal("expected HasUnread == false while both DB-discovered async subagents are running")
+	}
+	if got := svc.ActiveTurnCount(); got != 1 {
+		t.Fatalf("expected ActiveTurnCount() == 1 while async subagents run, got %d", got)
+	}
+
+	idx := svc.Index()
+	var parentIdx *Session
+	childrenByThread := make(map[string]*Session)
+	for i := range idx.Sessions {
+		sItem := &idx.Sessions[i]
+		if sItem.ID == sess.ID {
+			parentIdx = sItem
+		}
+		if tid := sItem.ActiveNativeThreadID(); tid == "child-no-out-1" || tid == "child-no-out-2" {
+			childrenByThread[tid] = sItem
+		}
+	}
+	if parentIdx == nil || parentIdx.BackgroundTaskCount != 2 {
+		t.Fatalf("expected parent BackgroundTaskCount == 2, got %+v", parentIdx)
+	}
+	for tid, wantTitle := range map[string]string{
+		"child-no-out-1": "RPC Auditor",
+		"child-no-out-2": "RemoteView Auditor",
+	} {
+		child := childrenByThread[tid]
+		if child == nil || child.ProviderSubagent == nil || child.ProviderSubagent.Status != SubagentStatusRunning {
+			t.Fatalf("expected running child session for %s, got %+v", tid, child)
+		}
+		if child.Title != wantTitle || child.ProviderSubagent.Role != wantTitle {
+			t.Fatalf("expected child %s title/role %q (replacing placeholder), got title=%q role=%q", tid, wantTitle, child.Title, child.ProviderSubagent.Role)
+		}
+	}
+
+	hyd1, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemsByID := make(map[string]TurnItem)
+	for _, it := range hyd1.Turns[0].Items {
+		itemsByID[it.ID] = it
+	}
+	for callID, wantThread := range map[string]string{
+		"call_no_out_1": "child-no-out-1",
+		"call_no_out_2": "child-no-out-2",
+	} {
+		it, ok := itemsByID[callID]
+		if !ok || it.Kind != "subagent" || it.Status != "running" || len(it.Subagents) != 1 ||
+			it.Subagents[0].ThreadID != wantThread || it.Subagents[0].Status != SubagentStatusRunning {
+			t.Fatalf("expected running hydrated subagent item for %s -> %s, got %+v", callID, wantThread, it)
+		}
+	}
+
+	// Child 1 settles while child 2 still runs: BackgroundTaskCount drops to 1, session stays non-unread.
+	childStateMu.Lock()
+	childStates["child-no-out-1"] = usagesvc.AntigravityConversationState{Known: true, Busy: false, MaxStepIdx: 2}
+	childStateMu.Unlock()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if svc.backgroundTaskStateForSession(sess.ID).count == 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if got := svc.backgroundTaskStateForSession(sess.ID).count; got != 1 {
+		t.Fatalf("expected BackgroundTaskCount == 1 after first child completed, got %d", got)
+	}
+	if cur, _, _ := svc.store.FindSession(sess.ID); cur.HasUnread {
+		t.Fatal("expected HasUnread == false while second async subagent is still running")
+	}
+
+	// Child 2 settles and parent DB wakes up -> promotes to out-of-turn synthesis.
+	parentBusy.Store(true)
+	childStateMu.Lock()
+	childStates["child-no-out-2"] = usagesvc.AntigravityConversationState{Known: true, Busy: false, MaxStepIdx: 2}
+	childStateMu.Unlock()
+
+	waitStatus("running")
+	parentBusy.Store(false)
+	peerConn.sendUpdate(threadID, map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "全部子任务已回收，完整调研报告如下。"},
+	})
+	finalSess := waitStatus("idle")
+	if !finalSess.HasUnread {
+		t.Fatal("expected HasUnread == true after final synthesis completed")
+	}
+	if got := svc.ActiveTurnCount(); got != 0 {
+		t.Fatalf("expected ActiveTurnCount() == 0 after synthesis completed, got %d", got)
+	}
+	if len(turnCompletedEvents) == 0 || turnCompletedEvents[0].BackgroundTaskCount != 2 || !turnCompletedEvents[0].WillContinue {
+		t.Fatalf("expected initial turn_completed with BackgroundTaskCount=2 and WillContinue=true, got %+v", turnCompletedEvents)
+	}
+}
+
+func TestAntigravityOutOfTurnCompletedWhileBusyArmsPendingWakeupAndProjectsRunning(t *testing.T) {
+	prevWakeupGrace := agyOutOfTurnWakeupGrace
+	prevWakeupProbe := agyOutOfTurnWakeupPromoteProbeInterval
+	prevPostAnswer := agyOutOfTurnPostAnswerSettleDelay
+	prevNoAnswer := agyOutOfTurnNoAnswerSettleDelay
+	prevInspectBusy := inspectAntigravityConversationBusyFn
+	prevInspectOutcome := inspectAntigravityTurnOutcomeFn
+	agyOutOfTurnWakeupGrace = 400 * time.Millisecond
+	agyOutOfTurnWakeupPromoteProbeInterval = 25 * time.Millisecond
+	agyOutOfTurnPostAnswerSettleDelay = 25 * time.Millisecond
+	agyOutOfTurnNoAnswerSettleDelay = 40 * time.Millisecond
+	defer func() {
+		agyOutOfTurnWakeupGrace = prevWakeupGrace
+		agyOutOfTurnWakeupPromoteProbeInterval = prevWakeupProbe
+		agyOutOfTurnPostAnswerSettleDelay = prevPostAnswer
+		agyOutOfTurnNoAnswerSettleDelay = prevNoAnswer
+		inspectAntigravityConversationBusyFn = prevInspectBusy
+		inspectAntigravityTurnOutcomeFn = prevInspectOutcome
+	}()
+
+	var busySeq atomic.Int32
+	var forceBusyOnFinalize atomic.Bool
+	inspectAntigravityConversationBusyFn = func(_ string, _ int64) (bool, bool) {
+		if forceBusyOnFinalize.Load() {
+			// First call from runAntigravityOutOfTurnMonitor returns false so the out-of-turn
+			// turn begins finalizing; the second call from finalizeAntigravityTurnItems returns
+			// true (simulating a back-to-back wakeup queued right as the out-of-turn settled).
+			if busySeq.Add(1) == 1 {
+				return false, true
+			}
+			return true, true
+		}
+		return false, true
+	}
+	inspectAntigravityTurnOutcomeFn = func(_ string, _ int64, _ string, _ time.Time) *usagesvc.AntigravityTurnErrorOutcome {
+		return nil
+	}
+
+	ctx := context.Background()
+	peer := newMockACPPeer(t)
+	var eventsMu sync.Mutex
+	var turnCompleted []SessionEvent
+	svc, _ := setupIsolatedAntigravityService(t, peer, func(ev SessionEvent) {
+		if ev.Type == "turn_completed" {
+			eventsMu.Lock()
+			turnCompleted = append(turnCompleted, ev)
+			eventsMu.Unlock()
+		}
+	})
+	if _, err := svc.ConfigureAntigravityAuth(ctx, AntigravityAuthConfig{
+		Method: AntigravityAuthGeminiAPIKey,
+		APIKey: "AIzaSyOutOfTurnBusyTest",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var peerConn *mockACPPeerConn
+	var threadID string
+	peer.mu.Lock()
+	peer.promptHandler = func(c *mockACPPeerConn, sessionID string, _ []map[string]any) (string, error) {
+		peerConn = c
+		threadID = sessionID
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_oot_bg_1",
+			"title":         "go test .",
+			"kind":          "execute",
+			"status":        "in_progress",
+			"rawInput":      map[string]any{"CommandLine": "go test ."},
+		})
+		c.sendUpdate(sessionID, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Waiting for background test."},
+		})
+		return "end_turn", nil
+	}
+	peer.mu.Unlock()
+
+	proj, _, err := svc.AddProject("OutOfTurnBusyRepo", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+		ProjectID: proj.ID,
+		Engine:    EngineAntigravity,
+		Model:     "gemini-4-carbon",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.StartTurnWithOptions(ctx, sess.ID, "run tests", TurnOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for Turn 1 to finish foreground prompt with detached background command.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		if cur.Status == "idle" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	idx1 := svc.Index()
+	if len(idx1.Sessions) != 1 || idx1.Sessions[0].Status != "running" || idx1.Sessions[0].BackgroundTaskCount != 1 {
+		t.Fatalf("expected projected Status=running and BackgroundTaskCount=1 after turn 1, got %+v", idx1.Sessions)
+	}
+	hyd1, err := svc.HydrateSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hyd1.Session.Status != "running" || hyd1.Session.BackgroundTaskCount != 1 {
+		t.Fatalf("expected HydrateSession Status=running and BackgroundTaskCount=1, got %+v", hyd1.Session)
+	}
+
+	// Settle detached command and open an out-of-turn wakeup turn, then flip DB busy on finalize.
+	peerConn.sendUpdate(threadID, map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "call_oot_bg_1",
+		"status":        "completed",
+		"kind":          "execute",
+		"rawOutput":     map[string]any{"combinedOutput": "PASS\n", "exitCode": 0},
+	})
+	peerConn.sendUpdate(threadID, map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "Checking next step."},
+	})
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _, _ := svc.store.FindSession(sess.ID)
+		if cur.Status == "running" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	forceBusyOnFinalize.Store(true)
+
+	// Wait until the out-of-turn turn emits turn_completed; it must carry WillContinue=true
+	// and BackgroundWakeupPending=true (and projected Index status must remain "running").
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		eventsMu.Lock()
+		n := len(turnCompleted)
+		eventsMu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	eventsMu.Lock()
+	tc := append([]SessionEvent(nil), turnCompleted...)
+	eventsMu.Unlock()
+	if len(tc) < 2 {
+		t.Fatalf("expected at least 2 turn_completed events, got %+v", tc)
+	}
+	if !tc[0].WillContinue || tc[0].BackgroundTaskCount != 1 {
+		t.Fatalf("expected turn 1 turn_completed WillContinue=true BackgroundTaskCount=1, got %+v", tc[0])
+	}
+	if !tc[1].WillContinue || !tc[1].BackgroundWakeupPending {
+		t.Fatalf("expected out-of-turn turn_completed while convBusy to arm BackgroundWakeupPending & WillContinue, got %+v", tc[1])
+	}
+	idx2 := svc.Index()
+	if len(idx2.Sessions) != 1 || idx2.Sessions[0].Status != "running" {
+		t.Fatalf("expected projected Status=running after out-of-turn armed pendingWakeup, got %+v", idx2.Sessions)
+	}
+}
+
+func TestParseAntigravityElicitationQuestionsFoldsSingleUnderscoreOtherAndTitle(t *testing.T) {
+	rawSchema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"q0": {
+				"type": "string",
+				"title": "PC 端反馈与崩溃上报的接收通道倾向哪种方案?",
+				"enum": ["(Recommended) 方案 B", "方案 A"]
+			},
+			"q0_other": {
+				"type": "string",
+				"description": "Optional free-form answer to: PC 端反馈与崩溃上报的接收通道倾向哪种方案?"
+			},
+			"q1": {
+				"type": "array",
+				"items": {
+					"type": "string",
+					"enum": ["日志脱敏", "自动附带版本"]
+				}
+			},
+			"q1_other": {
+				"type": "string",
+				"description": "Optional free-form answer to: 需要附带哪些诊断信息?"
+			}
+		},
+		"required": ["q0"]
+	}`)
+
+	qs, buildContent, ok := parseAntigravityElicitationQuestions(rawSchema, "The agent has 2 questions.")
+	if !ok {
+		t.Fatal("expected parseAntigravityElicitationQuestions to succeed")
+	}
+	if len(qs) != 2 {
+		t.Fatalf("expected 2 folded questions, got %d: %+v", len(qs), qs)
+	}
+	if qs[0].ID != "q0" || !qs[0].IsOther || qs[0].IsMultiSelect {
+		t.Fatalf("unexpected q0 metadata: %+v", qs[0])
+	}
+	if qs[0].Question != "PC 端反馈与崩溃上报的接收通道倾向哪种方案?" {
+		t.Fatalf("q0.Question = %q, want title text instead of generic envelope message", qs[0].Question)
+	}
+	if qs[1].ID != "q1" || !qs[1].IsOther || !qs[1].IsMultiSelect {
+		t.Fatalf("unexpected q1 metadata: %+v", qs[1])
+	}
+	if qs[1].Question != "需要附带哪些诊断信息?" {
+		t.Fatalf("q1.Question = %q, want companion question text fallback", qs[1].Question)
+	}
+
+	// Selecting a preset option for q0 must not emit q0_other; custom text for q1 routes to q1_other.
+	content, err := buildContent(map[string][]string{
+		"q0": {"(Recommended) 方案 B"},
+		"q1": {"日志脱敏", "附带最近 50 行错误日志"},
+	})
+	if err != nil {
+		t.Fatalf("buildContent(selected + multi+other): %v", err)
+	}
+	if content["q0"] != "(Recommended) 方案 B" {
+		t.Fatalf("content[q0] = %#v, want preset choice", content["q0"])
+	}
+	if _, exists := content["q0_other"]; exists {
+		t.Fatalf("did not expect q0_other when preset option was selected: %+v", content)
+	}
+	q1Vals, _ := content["q1"].([]string)
+	if len(q1Vals) != 1 || q1Vals[0] != "日志脱敏" {
+		t.Fatalf("content[q1] = %#v, want [日志脱敏]", content["q1"])
+	}
+	if content["q1_other"] != "附带最近 50 行错误日志" {
+		t.Fatalf("content[q1_other] = %#v, want custom text", content["q1_other"])
+	}
+
+	// Custom-only answer on q0 routes to q0_other without failing required check on q0.
+	customContent, err := buildContent(map[string][]string{
+		"q0": {"自建 Worker 中转"},
+	})
+	if err != nil {
+		t.Fatalf("buildContent(custom q0): %v", err)
+	}
+	if _, exists := customContent["q0"]; exists {
+		t.Fatalf("did not expect q0 when custom answer was provided: %+v", customContent)
+	}
+	if customContent["q0_other"] != "自建 Worker 中转" {
+		t.Fatalf("content[q0_other] = %#v, want custom answer", customContent["q0_other"])
+	}
+}
+
+func TestParseAntigravityElicitationQuestionsNumericOrderAndLegacyCompanions(t *testing.T) {
+	// Lexicographically ordered JSON keys (as emitted by Go map marshaling) must sort q2 before q10.
+	rawSchema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"q0": {"type": "string", "title": "Zero", "enum": ["a"]},
+			"q0_other": {"type": "string"},
+			"q1": {"type": "string", "title": "One", "enum": ["b"]},
+			"q10": {"type": "string", "title": "Ten", "enum": ["k"]},
+			"q10_other": {"type": "string"},
+			"q2": {"type": "string", "title": "Two", "enum": ["c"]}
+		}
+	}`)
+	qs, _, ok := parseAntigravityElicitationQuestions(rawSchema, "The agent has 4 questions.")
+	if !ok {
+		t.Fatal("expected parseAntigravityElicitationQuestions to succeed")
+	}
+	gotIDs := make([]string, 0, len(qs))
+	for _, q := range qs {
+		gotIDs = append(gotIDs, q.ID)
+	}
+	wantIDs := []string{"q0", "q1", "q2", "q10"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("question order = %v, want %v", gotIDs, wantIDs)
+	}
+	if !qs[0].IsOther || qs[1].IsOther || qs[2].IsOther || !qs[3].IsOther {
+		t.Fatalf("unexpected IsOther flags: %+v", qs)
+	}
+
+	// Description still takes precedence over title, and __other stays supported.
+	legacySchema := json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"region": {"type": "string", "title": "Region", "description": "Pick primary region", "enum": ["us", "eu"]},
+			"region__other": {"type": "string"}
+		}
+	}`)
+	lqs, lbuild, ok := parseAntigravityElicitationQuestions(legacySchema, "Fallback")
+	if !ok || len(lqs) != 1 || lqs[0].Question != "Pick primary region" || !lqs[0].IsOther {
+		t.Fatalf("unexpected legacy parse result: ok=%v qs=%+v", ok, lqs)
+	}
+	lcontent, err := lbuild(map[string][]string{"region": {"ap-east1"}})
+	if err != nil || lcontent["region__other"] != "ap-east1" {
+		t.Fatalf("expected region__other routing, got content=%+v err=%v", lcontent, err)
 	}
 }

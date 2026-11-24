@@ -144,6 +144,140 @@ func TestKongCLICommandLifecyclePathAndShadowSafety(t *testing.T) {
 	}
 }
 
+func TestKongCLISelfHealsLegacyLauncherDanglingAndMigratedEntries(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink test")
+	}
+
+	homeDir := t.TempDir()
+	stateDir := t.TempDir()
+	bundleDir := t.TempDir()
+	localBin := filepath.Join(homeDir, ".local", "bin")
+	launcherDir := filepath.Join(stateDir, "bin")
+	launcher := filepath.Join(launcherDir, "kong")
+	linkPath := filepath.Join(localBin, "kong")
+
+	if err := os.MkdirAll(localBin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(launcherDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	bundledKong := filepath.Join(bundleDir, "Contents", "Helpers", "kong")
+	if err := os.MkdirAll(filepath.Dir(bundledKong), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundledKong, []byte("#!/bin/sh\necho kong-helper-v1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("PATH", localBin+":"+launcherDir+":/usr/bin:/bin")
+
+	svc, err := New(Options{
+		StateDir:                 stateDir,
+		PurePATHOnly:             true,
+		KongCLIHomeDir:           homeDir,
+		KongCLIBundledExecutable: bundledKong,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	// 1. Outdated Kong CLI launcher at <stateDir>/bin/kong with ~/.local/bin/kong -> launcher must self-heal instead of reporting shadowed.
+	legacyShim := "#!/bin/sh\n# " + kongCLIShimMarker + "\nexec '/old/Kong Server.app/Contents/MacOS/kong' \"$@\"\n"
+	if err := os.WriteFile(launcher, []byte(legacyShim), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(launcher, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	st1 := svc.KongCLIStatus(context.Background())
+	if st1.ShadowedBy != "" || st1.InstalledPath != linkPath || !st1.OnPath {
+		t.Fatalf("expected legacy launcher to self-heal cleanly, got %+v", st1)
+	}
+	healedBytes, err := os.ReadFile(launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(healedBytes), kongCLIShimMarker) || !strings.Contains(string(healedBytes), bundledKong) {
+		t.Fatalf("expected launcher to be rewritten with current shim marker and bundled target, got:\n%s", string(healedBytes))
+	}
+
+	// 2. Dangling symlink ~/.local/bin/kong -> <stateDir>/bin/kong (launcher deleted) self-heals by recreating launcher.
+	if err := os.Remove(launcher); err != nil {
+		t.Fatal(err)
+	}
+	st2 := svc.KongCLIStatus(context.Background())
+	if st2.ShadowedBy != "" || st2.InstalledPath != linkPath || !st2.OnPath || !isExecutableRegularFile(launcher) {
+		t.Fatalf("expected dangling symlink to self-heal launcher, got %+v", st2)
+	}
+
+	// 3. Direct symlink to bundled executable or regular-file legacy shim at ~/.local/bin/kong migrates to symlink -> launcher.
+	if err := os.Remove(linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(linkPath, []byte(legacyShim), 0755); err != nil {
+		t.Fatal(err)
+	}
+	st3 := svc.KongCLIStatus(context.Background())
+	if st3.ShadowedBy != "" || st3.InstalledPath != linkPath || !st3.OnPath {
+		t.Fatalf("expected regular-file legacy shim to migrate cleanly, got %+v", st3)
+	}
+	if !kongCLILinkLeadsTo(linkPath, launcher) {
+		t.Fatalf("expected %s to become a symlink to %s", linkPath, launcher)
+	}
+
+	// 4. Direct symlink to bundled binary migrates to symlink -> launcher.
+	if err := os.Remove(linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(bundledKong, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	st4 := svc.KongCLIStatus(context.Background())
+	if st4.ShadowedBy != "" || st4.InstalledPath != linkPath || !st4.OnPath || !kongCLILinkLeadsTo(linkPath, launcher) {
+		t.Fatalf("expected direct bundled symlink to migrate to launcher, got %+v", st4)
+	}
+
+	// 5. Uninstalled with legacy launcher still on PATH (<stateDir>/bin) heals launcher and does NOT report self-shadowing.
+	if err := os.Remove(linkPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcher, []byte(legacyShim), 0755); err != nil {
+		t.Fatal(err)
+	}
+	st5 := svc.KongCLIStatus(context.Background())
+	if st5.InstalledPath != "" || st5.ShadowedBy != "" {
+		t.Fatalf("expected uninstalled legacy launcher on PATH not to self-shadow, got %+v", st5)
+	}
+	stInstalled, err := svc.InstallKongCLI(context.Background())
+	if err != nil || stInstalled.InstalledPath != linkPath || !stInstalled.OnPath || stInstalled.ShadowedBy != "" {
+		t.Fatalf("expected InstallKongCLI to succeed after self-heal, got st=%+v err=%v", stInstalled, err)
+	}
+
+	// 6. Foreign binary placed directly at ~/.local/bin/kong is still treated as foreign and never overwritten.
+	if err := os.Remove(linkPath); err != nil {
+		t.Fatal(err)
+	}
+	foreignContent := "#!/bin/sh\necho foreign-kong-gateway\n"
+	if err := os.WriteFile(linkPath, []byte(foreignContent), 0755); err != nil {
+		t.Fatal(err)
+	}
+	stForeign := svc.KongCLIStatus(context.Background())
+	if stForeign.ShadowedBy != linkPath || stForeign.InstalledPath != "" {
+		t.Fatalf("expected foreign binary at ~/.local/bin/kong to be reported as shadowed, got %+v", stForeign)
+	}
+	gotForeign, err := os.ReadFile(linkPath)
+	if err != nil || string(gotForeign) != foreignContent {
+		t.Fatalf("foreign kong binary must never be modified during self-heal, got %q err=%v", string(gotForeign), err)
+	}
+}
+
 func TestExternalCLIRuntimesClaudeOpenCodeGrokPiLifecycle(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell script mock")

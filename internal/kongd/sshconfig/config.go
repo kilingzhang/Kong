@@ -64,7 +64,9 @@ func DetectClientCapabilities(ctx context.Context, sshConfigPath string) ClientC
 
 	vCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
-	out, _ := exec.CommandContext(vCtx, sshBin, "-V").CombinedOutput()
+	vCmd := exec.CommandContext(vCtx, sshBin, "-V")
+	hideCmdWindow(vCmd)
+	out, _ := vCmd.CombinedOutput()
 	caps.VersionRaw = strings.TrimSpace(string(out))
 	maj, min, ok := ParseOpenSSHVersion(caps.VersionRaw)
 	if ok {
@@ -205,6 +207,7 @@ func resolveHostWithSSHG(ctx context.Context, sshBin, configPath string, dh *Dis
 	args = append(args, dh.Alias)
 
 	cmd := exec.CommandContext(rCtx, sshBin, args...)
+	hideCmdWindow(cmd)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {

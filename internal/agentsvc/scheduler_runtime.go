@@ -35,10 +35,17 @@ type managedProviderSession struct {
 	model          string
 	effort         string
 	serviceTier    string
+	contextWindow  string
+	alwaysThinking *bool
+	ultracode      bool
 	mcpAttached    bool
 	mcpEndpoint    string
 	mcpToken       string
 	toolsSig       string
+}
+
+type selectionSwitchingSession interface {
+	SwitchSelectionInSession(ctx context.Context, profile ExecutionProfile, runtimeMode string) error
 }
 
 type activeTurnTracking struct {
@@ -187,6 +194,31 @@ func (s *Service) EmitGoalState(sessionID string, goal *GoalState) {
 	})
 }
 
+func (s *Service) pauseActiveGoalOnKernelStop(sessionID, title, reason string) {
+	now := time.Now()
+	paused := false
+	updated, snap, err := s.store.UpdateSession(sessionID, func(st *Session) {
+		if st.Schedulers.Goal != nil && NormalizeThreadGoalStatus(st.Schedulers.Goal.Status) == "active" {
+			st.Schedulers.Goal.Status = "paused"
+			st.Schedulers.Goal.UpdatedAt = now.Unix()
+			paused = true
+		}
+	})
+	if err != nil || !paused {
+		return
+	}
+	s.notifyIndexChanged(s.withPendingCounts(snap))
+	s.NotifyToolsChanged(sessionID)
+	s.EmitGoalState(sessionID, updated.Schedulers.Goal)
+	s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
+		Module:      "goal",
+		EventKind:   "goal_paused",
+		Title:       title,
+		Detail:      strings.TrimSpace(reason),
+		CreatedAtMs: now.UnixMilli(),
+	})
+}
+
 func (s *Service) resolveSessionCwd(sess Session, proj Project) string {
 	if leaseID := strings.TrimSpace(sess.WorktreeLeaseID); leaseID != "" {
 		if wt := s.Worktrees(); wt != nil {
@@ -194,6 +226,9 @@ func (s *Service) resolveSessionCwd(sess Session, proj Project) string {
 				return strings.TrimSpace(lease.Path)
 			}
 		}
+	}
+	if wtPath := strings.TrimSpace(sess.WorktreePath); wtPath != "" {
+		return wtPath
 	}
 	return strings.TrimSpace(proj.RootPath)
 }
@@ -348,6 +383,10 @@ func (s *Service) applyTurnCompletionState(cfg turnCompletionState, holdRunning 
 	if s == nil || cfg.sessionID == "" {
 		return
 	}
+	if !holdRunning && cfg.terminalStatus == "idle" {
+		// Make the handoff durable before replacing the foreground "running" status.
+		s.checkpointBackgroundWork(false)
+	}
 	nowMs := time.Now().UnixMilli()
 	if _, snap, err := s.store.UpdateSession(cfg.sessionID, func(st *Session) {
 		if holdRunning {
@@ -413,6 +452,7 @@ func (s *Service) beginPostTurnSettlement(cfg turnCompletionState, willDrainQueu
 		s.clearHeldTurnCompletion(cfg.sessionID)
 	}
 	s.applyTurnCompletionState(cfg, holdRunning)
+	s.handleScheduledTaskTurnCompleted(cfg.sessionID, cfg.turnID, cfg.turnStatus, cfg.errMsg)
 	return holdRunning
 }
 
@@ -515,6 +555,10 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	defer func() {
 		if retErr != nil || strings.TrimSpace(retTurnID) == "" {
 			s.releaseTurnSlotIfEpoch(sessionID, slotEpoch)
+			return
+		}
+		if strings.TrimSpace(opts.ScheduledTaskID) != "" || opts.FreshContext {
+			s.RecordScheduledTurnAttribution(sessionID, retTurnID, opts.ScheduledTaskID, opts.FreshContext)
 		}
 	}()
 	trimmedPrompt := strings.TrimSpace(prompt)
@@ -537,6 +581,16 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	}
 	if !sess.IsSubagent() {
 		s.clearInterruptedThreadMarker(sess.ActiveNativeThreadID())
+	}
+	if opts.FreshContext {
+		s.closeLiveProviderSession(sessionID)
+		if updated, snap, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
+			st.ActiveThreadRef = ""
+			st.ProviderThreads = []ProviderThreadBinding{}
+		}); uErr == nil {
+			sess = updated
+			s.notifyIndexChanged(s.withPendingCounts(snap))
+		}
 	}
 
 	cwd := s.resolveSessionCwd(sess, proj)
@@ -567,6 +621,9 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	}
 	if len(opts.AppendContext) > 0 {
 		plan.AppendContext = append(plan.AppendContext, opts.AppendContext...)
+	}
+	if len(opts.UserTurnContext) > 0 {
+		plan.UserTurnContext = append(plan.UserTurnContext, opts.UserTurnContext...)
 	}
 	if len(opts.AllowedTools) > 0 {
 		plan.AllowedTools = append(plan.AllowedTools, opts.AllowedTools...)
@@ -601,6 +658,33 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		}
 	}
 
+	// Drain any buffered external extension review events (e.g. received while Swarm was busy).
+	if inboxBlocks := s.DrainPendingExtensionInboxPrompt(sessionID); len(inboxBlocks) > 0 {
+		plan.AppendContext = append(plan.AppendContext, inboxBlocks...)
+	}
+
+	// Execute side-band ExtensionRuntimeBridge hooks ONLY when at least one extension bundle is active
+	// (single atomic bool read: zero overhead when no extension bundle is installed/enabled).
+	var pendingExtTraceBlocks []ExtensionContextBlock
+	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
+		extBlocks, _ := extBridge.RunBeforeTurnStart(ctx, ExtensionBeforeTurnInput{
+			SessionID:       sessionID,
+			ProjectID:       proj.ID,
+			ProjectRoot:     proj.RootPath,
+			Cwd:             cwd,
+			Engine:          sess.EffectiveEngine(),
+			UserPrompt:      prompt,
+			IsSchedulerTurn: opts.IsSchedulerTurn,
+			IsFirstTurn:     sess.MessageCount == 0,
+		})
+		for _, blk := range extBlocks {
+			if strings.TrimSpace(blk.Content) != "" {
+				plan.AppendContext = append(plan.AppendContext, blk.Content)
+				pendingExtTraceBlocks = append(pendingExtTraceBlocks, blk)
+			}
+		}
+	}
+
 	// Resolve effective profile & RuntimeMode while strictly separating UserSelection / persisted RuntimeMode from TurnOverride.
 	persistedRuntime := NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode))
 	effRuntime := persistedRuntime
@@ -614,10 +698,22 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		effProfile = NormalizeExecutionProfile(*plan.ProfileOverride)
 	} else {
 		effProfile = sess.UserSelection.Clone()
+		prevEngine := sess.EffectiveEngine()
 		if strings.TrimSpace(opts.Engine) != "" {
-			drv, inst := DriverAndInstanceForEngine(opts.Engine)
+			nextEngine := NormalizeEngine(opts.Engine)
+			drv, inst := DriverAndInstanceForEngine(nextEngine)
 			effProfile.Driver = drv
 			effProfile.ProviderInstanceID = inst
+			if nextEngine != prevEngine {
+				// Cross-engine switch: never carry the previous engine's model, effort,
+				// or service tier slug into the target engine unless explicitly provided.
+				effProfile.Model = ""
+				effProfile.Effort = ""
+				effProfile.ServiceTier = ""
+				effProfile.ContextWindow = ""
+				effProfile.AlwaysThinking = nil
+				effProfile.Ultracode = false
+			}
 		}
 		if strings.TrimSpace(opts.Model) != "" {
 			effProfile.Model = strings.TrimSpace(opts.Model)
@@ -627,6 +723,16 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		}
 		if strings.TrimSpace(opts.ServiceTier) != "" {
 			effProfile.ServiceTier = strings.TrimSpace(opts.ServiceTier)
+		}
+		if strings.TrimSpace(opts.ContextWindow) != "" {
+			effProfile.ContextWindow = strings.TrimSpace(opts.ContextWindow)
+		}
+		if opts.AlwaysThinking != nil {
+			v := *opts.AlwaysThinking
+			effProfile.AlwaysThinking = &v
+		}
+		if opts.Ultracode {
+			effProfile.Ultracode = true
 		}
 		effProfile = NormalizeExecutionProfile(effProfile)
 	}
@@ -639,12 +745,77 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		RuntimeMode: effRuntime,
 	})
 
+	if decision.Kind == TransitionCreateWithHandoff && s.liveProviderSessionHasBackgroundTasks(sessionID) {
+		s.releaseTurnSlot(sessionID)
+		return sess, "", errors.New("The previous provider is still running background agents or commands, and switching would end them. Wait for them to finish, or press Stop, then send the message again.")
+	}
+
+	prevEngine := sess.EffectiveEngine()
+	targetEngine := EngineForProfile(effProfile)
+	isSlashCmd := isNativeSlashCommandPrompt(prompt)
+	switchAtMs := time.Now().UnixMilli()
+	switchNoticeStrategy := ""
+	emitProviderSwitchNotice := !isScheduledOverride &&
+		decision.Kind == TransitionCreateWithHandoff &&
+		prevEngine != targetEngine &&
+		(sess.MessageCount > 0 || len(sess.ProviderThreads) > 0)
+
+	// Pin kong_thread_read exposure per native thread at thread creation time so resuming an
+	// existing thread (in Orchestration mode or manual A -> B -> A switching) never mutates its
+	// MCP tool catalog or invalidates its prompt KV cache mid-thread.
+	targetNeedsThreadRead := sess.SessionAlwaysNeedsThreadReadTool()
+	if !targetNeedsThreadRead {
+		if strings.TrimSpace(decision.ResumeNativeThreadID) != "" {
+			if existingBinding, ok := sess.NativeThreadIDForInstance(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID); ok {
+				targetNeedsThreadRead = existingBinding.ThreadReadToolAttached
+			}
+		} else if !isScheduledOverride && decision.Kind == TransitionCreateWithHandoff && (sess.MessageCount > 0 || len(sess.ProviderThreads) > 0) {
+			targetNeedsThreadRead = true
+		}
+	}
+	wantTR := targetNeedsThreadRead
+	s.store.SetOpeningThreadReadTool(sessionID, &wantTR)
+	sess.OpeningThreadReadTool = &wantTR
+	defer s.store.SetOpeningThreadReadTool(sessionID, nil)
+
 	handoff := opts.Handoff
 	if decision.Kind == TransitionCreateWithHandoff {
 		if handoff == nil {
-			hb := s.buildWarmOrFallbackHandoff(ctx, sess, proj, cwd)
-			handoff = &hb
+			if isSlashCmd {
+				// Native slash commands (e.g. /compact, /clear) must open the provider prompt
+				// unprefixed; defer cross-engine context handoff to the next regular message.
+				pendingState := &PendingHandoffState{
+					FromEngine:          prevEngine,
+					ToEngine:            targetEngine,
+					ReturningToExisting: strings.TrimSpace(decision.ResumeNativeThreadID) != "",
+					Strategy:            "full_thread_summary",
+					CreatedAtMs:         switchAtMs,
+				}
+				if pendingState.ReturningToExisting {
+					pendingState.Strategy = "delta_since_target_last_seen"
+				}
+				if updatedPending, _, uErr := s.store.UpdateSession(sessionID, func(st *Session) {
+					st.PendingHandoff = pendingState
+				}); uErr == nil {
+					sess = updatedPending
+				}
+				switchNoticeStrategy = "deferred_slash"
+			} else {
+				hb, strat := s.buildSwitchHandoffWithStrategy(ctx, sess, proj, cwd, prompt, opts, decision, targetNeedsThreadRead)
+				handoff = &hb
+				switchNoticeStrategy = strat
+			}
+		} else {
+			switchNoticeStrategy = firstNonEmptyString(handoff.Kind, "user_switch")
 		}
+	} else if !isSlashCmd && handoff == nil && sess.PendingHandoff != nil && NormalizeEngine(sess.PendingHandoff.ToEngine) == targetEngine {
+		// Deliver a cross-engine handoff that was deferred across an earlier native slash command.
+		diff, cmds, files := s.SessionDiffAndCommands(sess.ID)
+		hb, _ := s.buildDeterministicSwitchHandoff(
+			ctx, sess, proj, prompt, opts, targetEngine,
+			sess.PendingHandoff.ReturningToExisting, targetNeedsThreadRead, diff, cmds, files,
+		)
+		handoff = &hb
 	} else if decision.ResumeNativeThreadID != "" {
 		// Reusing or hot-switching models on the same native thread (reuse, switch_model_in_session,
 		// or same-vendor restart_and_resume) already preserves full conversation history in the thread.
@@ -652,38 +823,63 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		handoff = nil
 	}
 
-	// Lazily attach MCPGateway ONLY when schedulers are active AND at least one control tool is visible.
-	// On session reuse / in-session model switch, preserve the live Bearer token via TouchSession so
-	// long-lived ACP mcp-bridge / Claude HTTP clients never get HTTP 401 from token revocation on Turn 2+.
+	// Lazily attach MCPGateway ONLY when schedulers are active OR the target thread has
+	// kong_thread_read pinned on. On session reuse / in-session model switch, preserve the live
+	// Bearer token via TouchSession so long-lived ACP mcp-bridge / Claude HTTP clients never get
+	// HTTP 401 from token revocation on Turn 2+.
 	var (
 		mcpEndpoint  string
 		mcpToken     string
 		visibleTools []ToolDescriptor
 	)
-	if !allSchedulersNil(&sess) || sess.NeedsThreadReadTool() {
+	mcpSess := sess
+	mcpSess.OpeningThreadReadTool = &wantTR
+	if !allSchedulersNil(&mcpSess) || mcpSess.NeedsThreadReadTool() {
 		if gw := s.Gateway(); gw != nil {
-			visibleTools = gw.VisibleTools(&sess)
+			visibleTools = gw.VisibleTools(&mcpSess)
 			if len(visibleTools) > 0 {
-				reusableTransition := decision.Kind != TransitionCreateWithHandoff
-				if reuseEP, reuseTok, ok := s.liveAttachedMCP(sessionID); reusableTransition && ok {
-					mcpEndpoint = reuseEP
-					mcpToken = reuseTok
-					if toucher, ok := gw.(mcpSessionToucher); ok {
-						toucher.TouchSession(sessionID)
+				reused := false
+				if reuseEP, reuseTok, ok := s.liveAttachedMCP(sessionID); ok {
+					if tokenToucher, ok := gw.(mcpTokenToucher); ok {
+						if tokenToucher.TouchToken(sessionID, reuseTok, &mcpSess) {
+							mcpEndpoint = reuseEP
+							mcpToken = reuseTok
+							reused = true
+						}
+					} else if decision.Kind != TransitionCreateWithHandoff {
+						mcpEndpoint = reuseEP
+						mcpToken = reuseTok
+						if toucher, ok := gw.(mcpSessionToucher); ok {
+							toucher.TouchSession(sessionID)
+						}
+						reused = true
 					}
-				} else {
-					ep, tok, err := gw.AttachSession(&sess)
+				}
+				if !reused {
+					ep, tok, err := gw.AttachSession(&mcpSess)
 					if err != nil {
 						return sess, "", fmt.Errorf("attach control mcp gateway: %w", err)
 					}
 					mcpEndpoint = ep
 					mcpToken = tok
+					s.recordSessionMCPToken(sessionID, ep, tok)
 				}
 			}
 		}
 	}
 
 	// Determine target driver key.
+	for _, blk := range pendingExtTraceBlocks {
+		s.recordCodexWireRPC(
+			sessionID,
+			sess.ActiveNativeThreadID(),
+			"extension."+blk.Label,
+			effProfile.Model,
+			effProfile.Effort,
+			fmt.Sprintf("Extension %s (%s, %dms)", blk.PluginID, blk.Label, blk.DurationMs),
+			blk.Content,
+		)
+	}
 	driverKey := strings.ToLower(strings.TrimSpace(effProfile.Driver))
 	if srvID := strings.TrimSpace(effProfile.ServerID); srvID != "" && !strings.EqualFold(srvID, "local") {
 		driverKey = DriverRemote
@@ -692,6 +888,22 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 	drv, hasDrv := s.Driver(driverKey)
 
 	toolsSig := visibleToolsSignature(visibleTools)
+
+	maybeEmitSwitchNotice := func(startedSess Session, startedTurnID string, startErr error) (Session, string, error) {
+		if startErr == nil && startedTurnID != "" && emitProviderSwitchNotice {
+			s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
+				Module:       "switch",
+				EventKind:    EventKindProviderSwitch,
+				ReasonCode:   switchNoticeStrategy,
+				FromPhase:    prevEngine,
+				ToPhase:      targetEngine,
+				ToSlot:       effProfile.Model,
+				TargetTurnID: startedTurnID,
+				CreatedAtMs:  switchAtMs,
+			})
+		}
+		return startedSess, startedTurnID, startErr
+	}
 
 	// Dedicated Antigravity ACP runtime: provides managed/custom agy binary resolution,
 	// isolated GEMINI_HOME/settings.json, OAuth/keyring auth, T3 Code wire parity, and MCP negotiation.
@@ -716,18 +928,19 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 		if ap := strings.TrimSpace(effProfile.AppendPrompt); ap != "" {
 			agyOpts.appendPrompt = ap
 		}
-		agyOpts.AppendContext = slices.Clone(plan.AppendContext)
+		agyOpts.AppendContext = append(slices.Clone(plan.AppendContext), plan.UserTurnContext...)
 		agyOpts.Handoff = handoff
 		agyPrompt := prompt
 		if prefix := strings.TrimSpace(plan.PromptPrefix); prefix != "" {
 			agyPrompt = prefix + "\n\n" + agyPrompt
 		}
-		return s.startAntigravityTurn(ctx, sess, proj, agyPrompt, agyOpts, mcpEndpoint, mcpToken, toolsSig)
+		resSess, resTurnID, resErr := s.startAntigravityTurn(ctx, sess, proj, agyPrompt, agyOpts, mcpEndpoint, mcpToken, toolsSig)
+		return maybeEmitSwitchNotice(resSess, resTurnID, resErr)
 	}
 
 	// Use ProviderDriver path for claude, acp, remote, or any non-shared/custom codex ProviderDriver.
 	if hasDrv && (driverKey != DriverCodex || !isSharedCodexDriver(drv)) {
-		return s.startProviderDriverTurn(
+		resSess, resTurnID, resErr := s.startProviderDriverTurn(
 			ctx,
 			drv,
 			sess,
@@ -745,12 +958,24 @@ func (s *Service) executeScheduledOrDirectTurnWithEpoch(ctx context.Context, ses
 			visibleTools,
 			isScheduledOverride,
 		)
+		return maybeEmitSwitchNotice(resSess, resTurnID, resErr)
 	}
 
 	// Built-in shared Codex app-server path: close any previous non-Codex ProviderSession first.
 	s.closeLiveProviderSession(sessionID)
 	s.beginTurnTracking(sessionID, prompt, effProfile, opts.IsSchedulerTurn)
-	return s.startCodexTurn(ctx, sess, proj, cwd, prompt, opts, plan, effProfile, effRuntime, handoff, isScheduledOverride, mcpEndpoint, mcpToken, toolsSig)
+	resSess, resTurnID, resErr := s.startCodexTurn(ctx, sess, proj, cwd, prompt, opts, plan, effProfile, effRuntime, handoff, isScheduledOverride, mcpEndpoint, mcpToken, toolsSig)
+	return maybeEmitSwitchNotice(resSess, resTurnID, resErr)
+}
+
+type sharedMCPThreadKey struct {
+	sessionID string
+	threadID  string
+}
+
+type sharedMCPToken struct {
+	endpoint string
+	token    string
 }
 
 type sharedMCPAttachment struct {
@@ -774,21 +999,43 @@ func visibleToolsSignature(tools []ToolDescriptor) string {
 	return strings.Join(names, ",")
 }
 
+func (s *Service) recordSessionMCPToken(sessionID, endpoint, token string) {
+	sid := strings.TrimSpace(sessionID)
+	ep := strings.TrimSpace(endpoint)
+	tok := strings.TrimSpace(token)
+	if sid == "" || ep == "" || tok == "" {
+		return
+	}
+	s.procMu.Lock()
+	if s.sessionMCPTokenBySess == nil {
+		s.sessionMCPTokenBySess = make(map[string]sharedMCPToken)
+	}
+	s.sessionMCPTokenBySess[sid] = sharedMCPToken{endpoint: ep, token: tok}
+	s.procMu.Unlock()
+}
+
 func (s *Service) recordSharedMCPAttachment(sessionID, threadID, endpoint, token, toolsSig string) {
 	sid := strings.TrimSpace(sessionID)
-	if sid == "" || strings.TrimSpace(endpoint) == "" || strings.TrimSpace(token) == "" {
+	tid := strings.TrimSpace(threadID)
+	ep := strings.TrimSpace(endpoint)
+	tok := strings.TrimSpace(token)
+	if sid == "" || tid == "" || ep == "" || tok == "" {
 		return
 	}
 	s.procMu.Lock()
 	if s.sharedMCPBySession == nil {
-		s.sharedMCPBySession = make(map[string]sharedMCPAttachment)
+		s.sharedMCPBySession = make(map[sharedMCPThreadKey]sharedMCPAttachment)
 	}
-	s.sharedMCPBySession[sid] = sharedMCPAttachment{
-		endpoint: strings.TrimSpace(endpoint),
-		token:    strings.TrimSpace(token),
-		threadID: strings.TrimSpace(threadID),
+	s.sharedMCPBySession[sharedMCPThreadKey{sessionID: sid, threadID: tid}] = sharedMCPAttachment{
+		endpoint: ep,
+		token:    tok,
+		threadID: tid,
 		toolsSig: strings.TrimSpace(toolsSig),
 	}
+	if s.sessionMCPTokenBySess == nil {
+		s.sessionMCPTokenBySess = make(map[string]sharedMCPToken)
+	}
+	s.sessionMCPTokenBySess[sid] = sharedMCPToken{endpoint: ep, token: tok}
 	s.procMu.Unlock()
 }
 
@@ -798,43 +1045,120 @@ func (s *Service) clearSharedMCPAttachment(sessionID string) {
 		return
 	}
 	s.procMu.Lock()
-	delete(s.sharedMCPBySession, sid)
+	for k := range s.sharedMCPBySession {
+		if k.sessionID == sid {
+			delete(s.sharedMCPBySession, k)
+		}
+	}
+	delete(s.sessionMCPTokenBySess, sid)
 	s.procMu.Unlock()
 }
 
 func (s *Service) isSharedMCPAttached(sessionID, threadID, endpoint, token, toolsSig string) bool {
 	sid := strings.TrimSpace(sessionID)
+	tid := strings.TrimSpace(threadID)
 	if sid == "" {
 		return true
 	}
 	s.procMu.Lock()
-	att, ok := s.sharedMCPBySession[sid]
+	att, ok := s.sharedMCPBySession[sharedMCPThreadKey{sessionID: sid, threadID: tid}]
 	s.procMu.Unlock()
 	if strings.TrimSpace(endpoint) == "" {
-		return !ok || att.threadID != strings.TrimSpace(threadID)
+		return !ok
 	}
 	if !ok {
 		return false
 	}
-	return att.threadID == strings.TrimSpace(threadID) &&
+	return att.threadID == tid &&
 		att.endpoint == strings.TrimSpace(endpoint) &&
 		att.token == strings.TrimSpace(token) &&
 		att.toolsSig == strings.TrimSpace(toolsSig)
 }
 
-func isBuiltInControlToolName(name string) bool {
-	switch strings.TrimSpace(name) {
-	case "goal_complete",
-		"orc_exit_plan_mode",
-		"orc_enter_plan_mode",
-		"swarm_manage",
-		"swarm_post_message",
-		"swarm_read_board",
-		"swarm_wait":
-		return true
-	default:
-		return false
+// BuiltInControlToolBaseName normalizes bare and MCP-prefixed Kong internal control tool names
+// (e.g. "goal_complete", "mcp__kong-ctrlmcp__goal_complete", "mcp_kong-ctrlmcp_<hash>_goal_complete",
+// "kong-ctrlmcp:goal_complete", "kong-ctrlmcp/goal_complete") to their canonical tool name.
+func BuiltInControlToolBaseName(raw string) (string, bool) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "", false
 	}
+	lower := strings.ToLower(name)
+	canonical := func(s string) (string, bool) {
+		switch s {
+		case "goal_complete",
+			"orc_exit_plan_mode",
+			"orc_enter_plan_mode",
+			"swarm_manage",
+			"swarm_post_message",
+			"swarm_read_board",
+			"swarm_wait",
+			"kong_thread_read":
+			return s, true
+		default:
+			return "", false
+		}
+	}
+	if base, ok := canonical(lower); ok {
+		return base, true
+	}
+	for _, pfx := range []string{"mcp__kong__", "mcp__kong-ctrlmcp__", "kong-ctrlmcp:", "kong-ctrlmcp/", "kong-ctrlmcp."} {
+		if strings.HasPrefix(lower, pfx) {
+			return canonical(strings.TrimPrefix(lower, pfx))
+		}
+	}
+	if strings.HasPrefix(lower, "mcp_kong-ctrlmcp_") {
+		rest := strings.TrimPrefix(lower, "mcp_kong-ctrlmcp_")
+		if base, ok := canonical(rest); ok {
+			return base, true
+		}
+		if idx := strings.IndexByte(rest, '_'); idx >= 0 && idx+1 < len(rest) {
+			return canonical(rest[idx+1:])
+		}
+	}
+	return "", false
+}
+
+func isBuiltInControlToolName(name string) bool {
+	base, ok := BuiltInControlToolBaseName(name)
+	return ok && base != "kong_thread_read"
+}
+
+func firstNonNilBool(a, b *bool) *bool {
+	if a != nil {
+		v := *a
+		return &v
+	}
+	if b != nil {
+		v := *b
+		return &v
+	}
+	return nil
+}
+
+func cloneOptionalBool(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	v := *b
+	return &v
+}
+
+// DismissPendingRequest cancels one pending approval/question/elicitation when Claude CLI sends
+// `control_cancel_request`, dismissing stale blocking UI modals immediately.
+func (s *Service) DismissPendingRequest(sessionID, requestID string) {
+	reqID := strings.TrimSpace(requestID)
+	if reqID == "" {
+		return
+	}
+	for _, cand := range []string{reqID, "mcp-elicitation:" + reqID, "user-dialog:" + reqID} {
+		_ = s.RespondRequest(context.Background(), sessionID, cand, RequestDecision{Action: "cancel"})
+	}
+}
+
+// HasActiveTurn reports whether sessionID currently has an active in-flight turn.
+func (s *Service) HasActiveTurn(sessionID string) bool {
+	return s.isTurnActive(sessionID)
 }
 
 func isSharedCodexDriver(drv ProviderDriver) bool {
@@ -861,6 +1185,10 @@ type mcpSessionToucher interface {
 	TouchSession(sessionID string)
 }
 
+type mcpTokenToucher interface {
+	TouchToken(sessionID, rawToken string, sess *Session) bool
+}
+
 func (s *Service) liveAttachedMCP(sessionID string) (endpoint, token string, ok bool) {
 	s.providerMu.Lock()
 	managed := s.providerSessions[sessionID]
@@ -875,10 +1203,10 @@ func (s *Service) liveAttachedMCP(sessionID string) (endpoint, token string, ok 
 		return endpoint, token, true
 	}
 	s.procMu.Lock()
-	att, sharedOK := s.sharedMCPBySession[strings.TrimSpace(sessionID)]
+	tok, tokOK := s.sessionMCPTokenBySess[strings.TrimSpace(sessionID)]
 	s.procMu.Unlock()
-	if sharedOK && att.endpoint != "" && att.token != "" {
-		return att.endpoint, att.token, true
+	if tokOK && tok.endpoint != "" && tok.token != "" {
+		return tok.endpoint, tok.token, true
 	}
 	return "", "", false
 }
@@ -887,16 +1215,22 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess Session) LiveSessio
 	s.providerMu.Lock()
 	managed := s.providerSessions[sessionID]
 	var (
-		ps          ProviderSession
-		model       string
-		effort      string
-		serviceTier string
+		ps             ProviderSession
+		model          string
+		effort         string
+		serviceTier    string
+		contextWindow  string
+		alwaysThinking *bool
+		ultracode      bool
 	)
 	if managed != nil {
 		ps = managed.ps
 		model = managed.model
 		effort = managed.effort
 		serviceTier = managed.serviceTier
+		contextWindow = managed.contextWindow
+		alwaysThinking = cloneOptionalBool(managed.alwaysThinking)
+		ultracode = managed.ultracode
 	}
 	s.providerMu.Unlock()
 	if ps != nil && ps.Alive() {
@@ -911,6 +1245,9 @@ func (s *Service) liveSessionSnapshot(sessionID string, sess Session) LiveSessio
 			Model:              firstNonEmptyString(ps.CurrentModel(), model),
 			Effort:             firstNonEmptyString(ps.CurrentEffort(), effort),
 			ServiceTier:        serviceTier,
+			ContextWindow:      contextWindow,
+			AlwaysThinking:     alwaysThinking,
+			Ultracode:          ultracode,
 		}
 	}
 	// Recognize shared Codex and shared Antigravity ACP threads loaded in Service so Evaluate
@@ -990,6 +1327,8 @@ func (s *Service) startProviderDriverTurn(
 	)
 
 	toolsSig := visibleToolsSignature(visibleTools)
+	resourceGroup := EngineForProfile(effProfile)
+	localProvider := !strings.EqualFold(strings.TrimSpace(drv.Name()), DriverRemote)
 
 	openFreshOrResume := func(resumeID string) (*managedProviderSession, error) {
 		if existing != nil && existing.ps != nil {
@@ -1021,6 +1360,10 @@ func (s *Service) startProviderDriverTurn(
 				return s.sessionHasDelegatedWake(sessionID)
 			},
 			OnEvent: func(ev SessionEvent) {
+				if localProvider {
+					ev.SessionID = sessionID
+					s.recordResourceSessionEvent(resourceGroup, ev)
+				}
 				s.handleDriverSessionEvent(sessionID, ev)
 			},
 			OnStep: func(step StepEvent) {
@@ -1029,6 +1372,9 @@ func (s *Service) startProviderDriverTurn(
 			OnApproval: func(aCtx context.Context, req ApprovalRequest) (RequestDecision, error) {
 				return s.handleDriverApproval(aCtx, sessionID, req)
 			},
+		}
+		if localProvider {
+			cfg.ResourceEvent = s.resourceEvent
 		}
 		if effProfile.AppendPrompt != "" {
 			cfg.DeveloperInstructions = effProfile.AppendPrompt
@@ -1047,6 +1393,9 @@ func (s *Service) startProviderDriverTurn(
 			model:          firstNonEmptyString(ps.CurrentModel(), effProfile.Model),
 			effort:         firstNonEmptyString(ps.CurrentEffort(), effProfile.Effort),
 			serviceTier:    effProfile.ServiceTier,
+			contextWindow:  effProfile.ContextWindow,
+			alwaysThinking: cloneOptionalBool(effProfile.AlwaysThinking),
+			ultracode:      effProfile.Ultracode,
 			mcpAttached:    mcpEndpoint != "" && mcpToken != "",
 			mcpEndpoint:    mcpEndpoint,
 			mcpToken:       mcpToken,
@@ -1054,16 +1403,17 @@ func (s *Service) startProviderDriverTurn(
 		}, nil
 	}
 
-	attachLiveMCPIfNeeded := func(target *managedProviderSession) {
+	attachLiveMCPIfNeeded := func(target *managedProviderSession) bool {
 		if target == nil || len(visibleTools) == 0 || mcpEndpoint == "" || mcpToken == "" {
-			return
+			return true
 		}
 		s.providerMu.Lock()
-		needsAttach := !target.mcpAttached || target.mcpEndpoint != mcpEndpoint || target.mcpToken != mcpToken || target.toolsSig != toolsSig
+		wasAttached := target.mcpAttached
+		needsAttach := !wasAttached || target.mcpEndpoint != mcpEndpoint || target.mcpToken != mcpToken || target.toolsSig != toolsSig
 		ps := target.ps
 		s.providerMu.Unlock()
 		if !needsAttach || ps == nil {
-			return
+			return true
 		}
 		if attachErr := ps.AttachMCP(ctx, mcpEndpoint, mcpToken); attachErr == nil {
 			s.providerMu.Lock()
@@ -1072,28 +1422,42 @@ func (s *Service) startProviderDriverTurn(
 			target.mcpToken = mcpToken
 			target.toolsSig = toolsSig
 			s.providerMu.Unlock()
+			return true
+		} else if !wasAttached || errors.Is(attachErr, ErrDynamicMCPNotSupported) {
+			// If a live session (e.g. ACP OpenCode/Grok/Pi/Kimi) started without MCP
+			// and does not support in-place session/set_mcp_servers, reopen/reload the
+			// session with kong-ctrlmcp attached so goal_complete and scheduler tools work.
+			return false
 		}
+		return true
 	}
 
 	switch decision.Kind {
 	case TransitionReuse:
-		if existing != nil && existing.ps != nil && existing.ps.Alive() {
+		if existing != nil && existing.ps != nil && existing.ps.Alive() && attachLiveMCPIfNeeded(existing) {
 			managed = existing
-			attachLiveMCPIfNeeded(managed)
 		} else {
 			managed, err = openFreshOrResume(decision.ResumeNativeThreadID)
 		}
 
 	case TransitionSwitchModelInSession:
 		if existing != nil && existing.ps != nil && existing.ps.Alive() {
-			if swErr := existing.ps.SwitchModelInSession(ctx, effProfile.Model, effProfile.Effort, effProfile.ServiceTier); swErr == nil {
+			var swErr error
+			if fullSwitcher, ok := existing.ps.(selectionSwitchingSession); ok {
+				swErr = fullSwitcher.SwitchSelectionInSession(ctx, effProfile, effRuntime)
+			} else {
+				swErr = existing.ps.SwitchModelInSession(ctx, effProfile.Model, effProfile.Effort, effProfile.ServiceTier)
+			}
+			if swErr == nil && attachLiveMCPIfNeeded(existing) {
 				managed = existing
 				s.providerMu.Lock()
 				managed.model = effProfile.Model
 				managed.effort = effProfile.Effort
 				managed.serviceTier = effProfile.ServiceTier
+				managed.contextWindow = effProfile.ContextWindow
+				managed.alwaysThinking = cloneOptionalBool(effProfile.AlwaysThinking)
+				managed.ultracode = effProfile.Ultracode
 				s.providerMu.Unlock()
-				attachLiveMCPIfNeeded(managed)
 			} else {
 				managed, err = openFreshOrResume(decision.ResumeNativeThreadID)
 			}
@@ -1122,7 +1486,7 @@ func (s *Service) startProviderDriverTurn(
 
 	autoTitle := sess.Title
 	if strings.TrimSpace(autoTitle) == "" {
-		titleSeed := strings.TrimSpace(opts.titleSeed)
+		titleSeed := firstNonEmptyString(opts.TitleSeed, opts.titleSeed)
 		if titleSeed == "" {
 			titleSeed = strings.TrimSpace(prompt)
 		}
@@ -1227,9 +1591,12 @@ func (s *Service) startProviderDriverTurn(
 		Model:          effProfile.Model,
 		Effort:         effProfile.Effort,
 		ServiceTier:    effProfile.ServiceTier,
+		ContextWindow:  firstNonEmptyString(opts.ContextWindow, effProfile.ContextWindow),
+		AlwaysThinking: firstNonNilBool(opts.AlwaysThinking, effProfile.AlwaysThinking),
+		Ultracode:      opts.Ultracode || effProfile.Ultracode,
 		RuntimeMode:    effRuntime,
 		DeveloperInstr: effProfile.AppendPrompt,
-		AppendContext:  slices.Clone(plan.AppendContext),
+		AppendContext:  append(slices.Clone(plan.AppendContext), plan.UserTurnContext...),
 		Handoff:        handoff,
 		Attachments:    cleanAttachments,
 		Media:          cleanMedia,
@@ -1255,6 +1622,9 @@ func (s *Service) startProviderDriverTurn(
 
 	_, turnSnap, err := s.store.UpdateSession(sessionID, func(st *Session) {
 		st.MessageCount++
+		if !isSlashCmd && handoff != nil {
+			st.PendingHandoff = nil
+		}
 		if tid := strings.TrimSpace(managed.ps.NativeThreadID()); tid != "" {
 			st.BindProviderThread(effProfile.Driver, effProfile.ProviderInstanceID, effProfile.ServerID, tid, turnStartedAt)
 		}
@@ -1332,6 +1702,7 @@ func (s *Service) handleSynchronousStartError(
 						ProfileOverride: action.ProfileOverride,
 						Handoff:         action.Handoff,
 						AppendContext:   action.AppendContext,
+						UserTurnContext: action.UserTurnContext,
 						IsSchedulerTurn: true,
 					}
 					nextPrompt := strings.TrimSpace(action.NextPrompt)
@@ -1441,9 +1812,19 @@ func (s *Service) evaluateSchedulerApproval(ctx context.Context, sess Session, r
 }
 
 func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, req ApprovalRequest) (RequestDecision, error) {
-	sess, _, ok := s.store.FindSession(sessionID)
+	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return RequestDecision{Action: "decline"}, nil
+	}
+	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
+		extBridge.NotifyApprovalRequest(ExtensionApprovalInput{
+			SessionID:   sessionID,
+			ProjectID:   proj.ID,
+			ProjectRoot: proj.RootPath,
+			Cwd:         req.Cwd,
+			Engine:      sess.EffectiveEngine(),
+			Request:     req,
+		})
 	}
 
 	isUserInput := req.IsUserInput || req.Kind == PendingRequestUserInput || strings.EqualFold(strings.TrimSpace(req.ToolName), "AskUserQuestion")
@@ -1465,7 +1846,20 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 				HandlerAttribution: dec.HandledBy,
 			}, nil
 		}
-		if NormalizeRuntimeMode(sess.RuntimeMode) == RuntimeModeFullAccess {
+		if _, isCtrl := BuiltInControlToolBaseName(req.ToolName); isCtrl {
+			// Kong's own control MCP tools (goal_complete, orc_*, swarm_*, kong_thread_read)
+			// are already gated by ctrlmcp lock-held capability policy and HookChain; never
+			// block autonomous runs with a user permission modal in workspace-write/default mode.
+			return RequestDecision{Action: "accept"}, nil
+		}
+		// Check the live provider session's effective RuntimeMode (not just sess.RuntimeMode) so a
+		// restricted planner phase (`plan.RuntimeModeOverride = "read-only"`) on a full-access session
+		// is never silently auto-approved.
+		effRuntimeMode := NormalizeRuntimeMode(sess.RuntimeMode)
+		if livePS := s.activeProviderSession(sess.ID); livePS != nil && strings.TrimSpace(livePS.RuntimeMode()) != "" {
+			effRuntimeMode = NormalizeRuntimeMode(livePS.RuntimeMode())
+		}
+		if effRuntimeMode == RuntimeModeFullAccess && !req.BypassOverride {
 			return RequestDecision{Action: "accept"}, nil
 		}
 	}
@@ -1483,15 +1877,57 @@ func (s *Service) handleDriverApproval(ctx context.Context, sessionID string, re
 		ThreadID:          sess.ActiveNativeThreadID(),
 		TurnID:            firstNonEmptyString(req.TurnID, s.activeTurn(sess.ID)),
 		ItemID:            req.ItemID,
+		Reason:            req.DecisionReason,
 		ToolName:          req.ToolName,
 		ToolNamespace:     req.ToolNamespace,
 		Command:           req.Command,
 		Cwd:               req.Cwd,
 		ToolArguments:     string(req.Arguments),
-		AllowSessionScope: !isUserInput,
+		AllowSessionScope: !isUserInput && !req.SuppressAlwaysAllowRule,
 	}
 	if isUserInput && len(req.Arguments) > 0 {
 		pendingReq.Questions = parseApprovalUserQuestions(req.Arguments)
+	}
+	if kind == PendingRequestMcpElicitation && len(req.Arguments) > 0 {
+		var elic struct {
+			ServerName      string          `json:"serverName"`
+			MCPServerName   string          `json:"mcp_server_name"`
+			Message         string          `json:"message"`
+			Mode            string          `json:"mode"`
+			URL             string          `json:"url"`
+			RequestedSchema json.RawMessage `json:"requestedSchema"`
+			RequestedSnk    json.RawMessage `json:"requested_schema"`
+		}
+		if json.Unmarshal(req.Arguments, &elic) == nil {
+			pendingReq.ServerName = firstNonEmptyString(strings.TrimSpace(elic.ServerName), strings.TrimSpace(elic.MCPServerName), strings.TrimSpace(req.ToolName))
+			pendingReq.Reason = firstNonEmptyString(strings.TrimSpace(elic.Message), strings.TrimSpace(req.Command), strings.TrimSpace(req.DecisionReason))
+			pendingReq.ElicitationMode = firstNonEmptyString(strings.TrimSpace(elic.Mode), "form")
+			pendingReq.ElicitationURL = strings.TrimSpace(elic.URL)
+			schemaRaw := elic.RequestedSchema
+			if len(schemaRaw) == 0 {
+				schemaRaw = elic.RequestedSnk
+			}
+			if len(schemaRaw) > 0 {
+				pendingReq.ElicitationFields = parseMcpElicitationFields("", nil, schemaRaw)
+			}
+		}
+	}
+	if kind == PendingRequestFileChange && len(req.Arguments) > 0 {
+		var fc struct {
+			FilePath     string `json:"file_path"`
+			Path         string `json:"path"`
+			NotebookPath string `json:"notebook_path"`
+		}
+		if json.Unmarshal(req.Arguments, &fc) == nil {
+			target := firstNonEmptyString(strings.TrimSpace(fc.FilePath), strings.TrimSpace(fc.Path), strings.TrimSpace(fc.NotebookPath))
+			if target != "" {
+				changeKind := "update"
+				if strings.EqualFold(req.ToolName, "Write") {
+					changeKind = "add"
+				}
+				pendingReq.Changes = []FileChangeMeta{{Path: target, Kind: changeKind}}
+			}
+		}
 	}
 	defaultResp := RequestDecision{Action: "cancel"}
 	rawResp, err := s.waitPendingRequest(ctx, pendingReq, defaultResp, func(decision RequestDecision) (any, string, error) {
@@ -1524,6 +1960,7 @@ func parseApprovalUserQuestions(raw json.RawMessage) []PendingQuestion {
 			Options     []struct {
 				Label       string `json:"label"`
 				Description string `json:"description"`
+				Preview     string `json:"preview"`
 			} `json:"options"`
 		} `json:"questions"`
 	}
@@ -1532,21 +1969,36 @@ func parseApprovalUserQuestions(raw json.RawMessage) []PendingQuestion {
 	}
 	out := make([]PendingQuestion, 0, len(parsed.Questions))
 	for i, q := range parsed.Questions {
+		questionText := strings.TrimSpace(q.Question)
 		id := strings.TrimSpace(q.ID)
 		if id == "" {
-			id = fmt.Sprintf("q-%d", i+1)
+			// Match Claude Code AskUserQuestion contract & T3 Code: key answers by exact question text.
+			if questionText != "" {
+				id = questionText
+			} else {
+				id = fmt.Sprintf("q-%d", i+1)
+			}
+		}
+		header := strings.TrimSpace(q.Header)
+		if header == "" {
+			header = fmt.Sprintf("Question %d", i+1)
 		}
 		opts := make([]PendingQuestionOption, 0, len(q.Options))
 		for _, o := range q.Options {
+			desc := o.Description
+			if strings.TrimSpace(desc) == "" {
+				desc = o.Label
+			}
 			opts = append(opts, PendingQuestionOption{
 				Label:       o.Label,
-				Description: o.Description,
+				Description: desc,
+				Preview:     o.Preview,
 			})
 		}
 		out = append(out, PendingQuestion{
 			ID:            id,
-			Header:        q.Header,
-			Question:      q.Question,
+			Header:        header,
+			Question:      questionText,
 			IsMultiSelect: q.MultiSelect,
 			Options:       opts,
 		})
@@ -1592,8 +2044,21 @@ func (s *Service) observeStep(ctx context.Context, sessionID string, step StepEv
 		s.schedMu.Unlock()
 	}
 
-	sess, _, ok := s.store.FindSession(sid)
-	if !ok || allSchedulersNil(&sess) {
+	sess, proj, ok := s.store.FindSession(sid)
+	if !ok {
+		return
+	}
+	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
+		extBridge.NotifyStepObserved(ExtensionStepInput{
+			SessionID:   sid,
+			ProjectID:   proj.ID,
+			ProjectRoot: proj.RootPath,
+			Cwd:         step.Cwd,
+			Engine:      sess.EffectiveEngine(),
+			Step:        step,
+		})
+	}
+	if allSchedulersNil(&sess) {
 		return
 	}
 	hc := s.HookChain()
@@ -1766,6 +2231,24 @@ func (s *Service) handleDriverSessionEvent(sessionID string, ev SessionEvent) {
 		s.emitEvent(ev)
 		return
 
+	case "background_tasks_changed":
+		if ev.BackgroundTaskCount <= 0 && !s.hasActiveOrStartingTurn(sessionID) && !s.hasHeldTurnCompletion(sessionID) && !s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+			s.clearTurnCycleStartedAt(sessionID)
+		}
+		s.notifyBackgroundWorkChanged()
+		if ev.BackgroundTaskCount <= 0 && !s.hasActiveOrStartingTurn(sessionID) && !s.hasHeldTurnCompletion(sessionID) && !s.hasBackgroundWorkForSession(sessionID, time.Now()) && s.hasQueuedTurns(sessionID) {
+			go s.drainNextQueuedTurn(sessionID)
+		}
+		return
+
+	case "prompt_suggestion":
+		if s.recordDriverPromptSuggestion(sessionID, ev.TurnID, ev.Text) {
+			ev.Text = strings.TrimSpace(ev.Text)
+			ev.TurnID = strings.TrimSpace(ev.TurnID)
+			s.emitEvent(ev)
+		}
+		return
+
 	case "turn_completed":
 		s.finishDriverTurn(sessionID, ev)
 		return
@@ -1815,7 +2298,9 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 	if !ok {
 		return
 	}
-	willDrainQueue := s.hasQueuedTurns(sessionID) &&
+	bgState := s.backgroundTaskStateForSession(sessionID)
+	hasBgWork := status == "completed" && (bgState.count > 0 || bgState.wakeupPending)
+	willDrainQueue := !hasBgWork && s.hasQueuedTurns(sessionID) &&
 		(status == "completed" || (status == "interrupted" && s.hasQueuedPriorityTurn(sessionID)))
 
 	outcome := s.buildTurnOutcome(sessionID, ev.TurnID, status, errMsg, durMs, tr, sess)
@@ -1823,21 +2308,26 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 	if tr != nil {
 		promptToRetry = tr.prompt
 	}
-	schedHandlesPostTurn := s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)
+	schedHandlesPostTurn := !hasBgWork && s.HookChain() != nil && (!allSchedulersNil(&sess) || outcome.IsRateLimited || outcome.IsTransientFault)
+	if !hasBgWork && !schedHandlesPostTurn {
+		s.clearTurnCycleStartedAt(sessionID)
+	}
 	holdRunning := s.beginPostTurnSettlement(turnCompletionState{
 		sessionID:      sessionID,
 		turnID:         ev.TurnID,
 		turnStatus:     status,
 		terminalStatus: nextStatus,
 		errMsg:         errMsg,
-		suppressUnread: status == "interrupted" || willDrainQueue || sess.IsHiddenChild(),
+		suppressUnread: status == "interrupted" || willDrainQueue || hasBgWork || sess.IsHiddenChild(),
 		markSideChat:   status == "completed",
 	}, willDrainQueue, schedHandlesPostTurn)
 
 	ev.Status = status
 	ev.DurationMs = durMs
 	ev.Error = errMsg
-	ev.WillContinue = holdRunning
+	ev.WillContinue = holdRunning || hasBgWork
+	ev.BackgroundTaskCount = bgState.count
+	ev.BackgroundWakeupPending = bgState.wakeupPending
 	s.persistACPTurnSnapshot(sessionID, sess, ev, promptToRetry)
 	s.emitEvent(ev)
 	s.persistClaudeTurnSnapshot(sessionID, sess)
@@ -1845,6 +2335,14 @@ func (s *Service) finishDriverTurn(sessionID string, ev SessionEvent) {
 		s.scheduleClaudeIdleCompactionTimer(sessionID)
 	}
 
+	if hasBgWork || status != "completed" || willDrainQueue || sess.IsSubagent() {
+		s.invalidatePromptSuggestion(sessionID)
+	} else if !schedHandlesPostTurn {
+		s.emitPendingDriverPromptSuggestion(sessionID, ev.TurnID, ev.ThreadID)
+	}
+	if hasBgWork {
+		return
+	}
 	s.scheduleTurnSettled(sessionID, outcome, promptToRetry, willDrainQueue)
 }
 
@@ -1923,10 +2421,20 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 		return
 	}
 
-	sess, _, ok := s.store.FindSession(sessionID)
+	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
 		s.clearHeldTurnCompletion(sessionID)
 		return
+	}
+	if extBridge := s.ExtensionBridge(); extBridge != nil && extBridge.HasActiveExtensions() {
+		extBridge.NotifyTurnSettled(ExtensionSettledInput{
+			SessionID:   sessionID,
+			ProjectID:   proj.ID,
+			ProjectRoot: proj.RootPath,
+			Cwd:         s.resolveSessionCwd(sess, proj),
+			Engine:      sess.EffectiveEngine(),
+			Outcome:     outcome,
+		})
 	}
 
 	// Zero overhead on default single-model direct chat unless P1 fault recovery applies.
@@ -1944,6 +2452,14 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 			}
 			switch action.Kind {
 			case SettledContinueTurn, SettledRetryWithFailover:
+				// Never starve user-queued follow-up guidance (or queued /goal commands) behind
+				// a generic Goal Guard continuation: draining the user's queued turn next keeps
+				// <goal_contract> active via BeforeTurnStart while honoring the user's message.
+				if action.Kind == SettledContinueTurn && action.Tier == TierStopGuard && action.GuardKey == "goal" &&
+					(willDrainQueue || s.hasQueuedTurns(sessionID)) {
+					willDrainQueue = true
+					break
+				}
 				nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
 				if !reserved {
 					// Another turn won admission while OnTurnSettled was evaluating; do not duplicate.
@@ -1952,14 +2468,16 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 				if s.incSchedulerLoopCount(sessionID) > s.maxSchedulerContinuations() {
 					s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
 					s.clearTurnCycleStartedAt(sessionID)
+					detail := fmt.Sprintf("Stopped after %d consecutive automatic turns.", s.maxSchedulerContinuations())
 					s.EmitSchedulerEvent(sessionID, SchedulerEventMeta{
 						Module:       "kernel",
 						EventKind:    "loop_guard",
 						Title:        "Scheduler continuation loop limit reached",
-						Detail:       fmt.Sprintf("Stopped after %d consecutive automatic turns.", s.maxSchedulerContinuations()),
+						Detail:       detail,
 						TargetTurnID: outcome.TurnID,
 						CreatedAtMs:  time.Now().UnixMilli(),
 					})
+					s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation limit reached", detail)
 					s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
 					return
 				}
@@ -1975,6 +2493,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 					ProfileOverride: action.ProfileOverride,
 					Handoff:         action.Handoff,
 					AppendContext:   action.AppendContext,
+					UserTurnContext: action.UserTurnContext,
 					IsSchedulerTurn: true,
 				}
 				if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, nextPrompt, nextOpts, nextEpoch); startErr != nil {
@@ -1984,6 +2503,7 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 						"kind":       string(action.Kind),
 						"error":      startErr.Error(),
 					})
+					s.pauseActiveGoalOnKernelStop(sessionID, "Goal paused: continuation failed", startErr.Error())
 					s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "error", startErr.Error())
 				}
 				return
@@ -1998,6 +2518,20 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 	}
 
 	if s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
+		if inboxPrompts := s.DrainPendingExtensionInboxPrompt(sessionID); len(inboxPrompts) > 0 {
+			nextEpoch, reserved := s.tryReserveTurnSlot(sessionID, settledEpoch, true)
+			if reserved {
+				joined := strings.Join(inboxPrompts, "\n\n")
+				nextOpts := TurnOptions{
+					RuntimeMode:     sess.RuntimeMode,
+					IsSchedulerTurn: true,
+				}
+				if _, _, startErr := s.executeScheduledOrDirectTurnWithEpoch(ctx, sessionID, joined, nextOpts, nextEpoch); startErr == nil {
+					return
+				}
+				s.releaseTurnSlotIfEpoch(sessionID, nextEpoch)
+			}
+		}
 		s.clearTurnCycleStartedAt(sessionID)
 		if s.hasPendingDaemonRecycle() {
 			_ = s.maybeRecycleDeferredDaemon()
@@ -2015,10 +2549,13 @@ func (s *Service) runTurnSettled(sessionID string, settledEpoch uint64, outcome 
 				s.drainNextQueuedTurn(sessionID)
 				return
 			}
-			if !titleStarted && !willDrainQueue {
-				s.maybeSamplePromptSuggestion(sess, threadID, outcome.TurnID)
-			}
 			s.releaseHeldTurnCompletion(sessionID, settledEpoch, true, "", "")
+			if !willDrainQueue {
+				s.emitPendingDriverPromptSuggestion(sessionID, outcome.TurnID, threadID)
+				if !titleStarted {
+					s.maybeSamplePromptSuggestion(sess, threadID, outcome.TurnID)
+				}
+			}
 			return
 		}
 		if willDrainQueue && ctx.Err() == nil && s.sessionTurnEpoch(sessionID) == settledEpoch && !s.isTurnActive(sessionID) {
@@ -2056,7 +2593,7 @@ func classifyFaultError(errText string) (isRateLimited bool, isTransient bool) {
 			return true, false
 		}
 	}
-	transientTokens := []string{"502", "503", "504", "overloaded", "temporarily unavailable", "service unavailable", "transient", "connection reset", "eof"}
+	transientTokens := []string{"502", "503", "504", "overloaded", "temporarily unavailable", "service unavailable", "transient", "connection reset", "broken pipe", "stream was interrupted", "eof"}
 	for _, tok := range transientTokens {
 		if strings.Contains(low, tok) {
 			return false, true
@@ -2098,12 +2635,24 @@ func (s *Service) hasLiveProviderSession(sessionID string) bool {
 	return managed != nil && managed.ps != nil && managed.ps.Alive()
 }
 
+func (s *Service) liveProviderSessionHasBackgroundTasks(sessionID string) bool {
+	s.providerMu.Lock()
+	managed := s.providerSessions[sessionID]
+	s.providerMu.Unlock()
+	if managed == nil || managed.ps == nil || !managed.ps.Alive() {
+		return false
+	}
+	guard, ok := managed.ps.(backgroundTaskGuardSession)
+	return ok && guard.HasRunningBackgroundTasks()
+}
+
 func (s *Service) closeLiveProviderSession(sessionID string) {
 	s.providerMu.Lock()
 	managed := s.providerSessions[sessionID]
 	delete(s.providerSessions, sessionID)
 	s.providerMu.Unlock()
 	if managed != nil && managed.ps != nil {
+		s.checkpointBackgroundWork(false)
 		_ = managed.ps.Close()
 	}
 }
@@ -2153,17 +2702,20 @@ func (s *Service) steerLiveProviderSession(ctx context.Context, sess Session, op
 	cleanAttachments = syncAttachmentsFromMedia(cleanMedia)
 
 	req := ProviderTurnRequest{
-		SessionID:   sess.ID,
-		TurnIDHint:  expectedTurnID,
-		Prompt:      orchestratorExecuteSteerDirective(sess, opts.Prompt),
-		Model:       firstNonEmptyString(opts.Model, model),
-		Effort:      firstNonEmptyString(opts.ReasoningEffort, effort),
-		ServiceTier: firstNonEmptyString(opts.ServiceTier, serviceTier),
-		RuntimeMode: NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode)),
-		Attachments: cleanAttachments,
-		Media:       cleanMedia,
-		Skills:      cleanSkills,
-		Mentions:    cleanMentions,
+		SessionID:      sess.ID,
+		TurnIDHint:     expectedTurnID,
+		Prompt:         orchestratorExecuteSteerDirective(sess, opts.Prompt),
+		Model:          firstNonEmptyString(opts.Model, model),
+		Effort:         firstNonEmptyString(opts.ReasoningEffort, effort),
+		ServiceTier:    firstNonEmptyString(opts.ServiceTier, serviceTier),
+		ContextWindow:  firstNonEmptyString(opts.ContextWindow, sess.UserSelection.ContextWindow),
+		AlwaysThinking: firstNonNilBool(opts.AlwaysThinking, sess.UserSelection.AlwaysThinking),
+		Ultracode:      opts.Ultracode || sess.UserSelection.Ultracode,
+		RuntimeMode:    NormalizeRuntimeMode(firstNonEmptyString(opts.RuntimeMode, sess.RuntimeMode)),
+		Attachments:    cleanAttachments,
+		Media:          cleanMedia,
+		Skills:         cleanSkills,
+		Mentions:       cleanMentions,
 	}
 	turnID, steered, err := ps.SteerTurn(ctx, req)
 	if err != nil {

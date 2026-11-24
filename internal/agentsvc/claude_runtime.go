@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,17 +22,37 @@ import (
 )
 
 type persistedClaudeConfigDoc struct {
-	Config            ClaudeConfig      `json:"config"`
-	CachedStatus      *ClaudeStatus     `json:"cached_status,omitempty"`
-	CachedProbedAtMs  int64             `json:"cached_probed_at_ms,omitempty"`
-	CachedBinaryPath  string            `json:"cached_binary_path,omitempty"`
-	CachedConfigDir   string            `json:"cached_config_dir,omitempty"`
+	Config           ClaudeConfig  `json:"config"`
+	CachedStatus     *ClaudeStatus `json:"cached_status,omitempty"`
+	CachedProbedAtMs int64         `json:"cached_probed_at_ms,omitempty"`
+	CachedBinaryPath string        `json:"cached_binary_path,omitempty"`
+	CachedConfigDir  string        `json:"cached_config_dir,omitempty"`
+}
+
+type claudeInstanceProbeEntry struct {
+	status       ClaudeStatus
+	probedAt     time.Time
+	key          string
+	hasUsage     bool
+	fallbackUsed bool
+}
+
+type claudeStatusRefresh struct {
+	done      chan struct{}
+	cancel    context.CancelFunc
+	config    ClaudeConfig
+	configDir string
+	force     bool
+	waiters   int
+	status    ClaudeStatus
+	err       error
 }
 
 type persistedClaudeSessionData struct {
 	SessionID       string              `json:"session_id"`
 	ThreadID        string              `json:"thread_id,omitempty"`
 	ResumeSessionAt string              `json:"resume_session_at,omitempty"`
+	ForkHeadUUID    string              `json:"fork_head_uuid,omitempty"`
 	Turns           []HydrateTurn       `json:"turns,omitempty"`
 	TokenUsage      *TokenUsageSnapshot `json:"token_usage,omitempty"`
 	TurnDiff        string              `json:"turn_diff,omitempty"`
@@ -63,11 +84,15 @@ func (s *Service) claudeSessionDataPath(sessionID string) string {
 }
 
 func (s *Service) initClaudeRuntime() {
+	LoadClaudeModelManifestFromDisk(s.stateDir)
 	s.claudeMu.Lock()
 	defer s.claudeMu.Unlock()
 	s.claudeAuthState = ClaudeAuthState{Phase: ClaudeAuthPhaseIdle}
 	s.claudeMemHistory = make(map[string]persistedClaudeSessionData)
 	s.claudeIdleCompactTimers = make(map[string]*time.Timer)
+	s.claudeProbesByInstance = make(map[string]*claudeInstanceProbeEntry)
+	s.claudeTextOnlyModels = make(map[string]bool)
+	s.claudeFirstProbeDone = make(chan struct{})
 	p := s.claudeConfigFilePath()
 	if p == "" {
 		return
@@ -86,6 +111,62 @@ func (s *Service) initClaudeRuntime() {
 		s.claudeCachedProbe = &cp
 		s.claudeProbedAt = time.UnixMilli(doc.CachedProbedAtMs)
 		s.claudeProbedKey = doc.CachedBinaryPath + "\x00" + doc.CachedConfigDir
+		instID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+		s.claudeProbesByInstance[instID] = &claudeInstanceProbeEntry{
+			status:   cloneClaudeStatus(cp),
+			probedAt: s.claudeProbedAt,
+			key:      s.claudeProbedKey,
+			hasUsage: cp.UsageLimits != nil,
+		}
+		if !s.claudeFirstProbeClosed {
+			s.claudeFirstProbeClosed = true
+			close(s.claudeFirstProbeDone)
+		}
+	}
+}
+
+func normalizeClaudeInstanceID(raw string) string {
+	id := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "claude:"))
+	if id == "" {
+		return DefaultClaudeInstanceID
+	}
+	return id
+}
+
+func (s *Service) markClaudeFirstProbeSettledLocked() {
+	if s.claudeFirstProbeDone != nil && !s.claudeFirstProbeClosed {
+		s.claudeFirstProbeClosed = true
+		close(s.claudeFirstProbeDone)
+	}
+}
+
+// WaitForClaudeFirstProbe waits briefly (up to ctx deadline, or 2m max) for the initial Claude
+// capability probe to settle so Bedrock/Vertex model routes are ready before the first turn starts.
+// Once it times out or completes, it marks settled so subsequent turns never stall repeatedly.
+func (s *Service) WaitForClaudeFirstProbe(ctx context.Context) {
+	s.claudeMu.Lock()
+	ch := s.claudeFirstProbeDone
+	closed := s.claudeFirstProbeClosed
+	s.claudeMu.Unlock()
+	if ch == nil || closed {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+	}
+	select {
+	case <-ch:
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			s.claudeMu.Lock()
+			s.markClaudeFirstProbeSettledLocked()
+			s.claudeMu.Unlock()
+		}
 	}
 }
 
@@ -95,6 +176,8 @@ func (s *Service) closeClaudeRuntime() {
 	s.claudeLoginFlow = nil
 	timers := s.claudeIdleCompactTimers
 	s.claudeIdleCompactTimers = nil
+	s.claudeRuntimeClosed = true
+	s.cancelClaudeStatusRefreshesLocked()
 	s.claudeMu.Unlock()
 	if flow != nil && flow.cancel != nil {
 		flow.cancel()
@@ -103,6 +186,19 @@ func (s *Service) closeClaudeRuntime() {
 		if t != nil {
 			t.Stop()
 		}
+	}
+}
+
+func (s *Service) cancelClaudeStatusRefreshesLocked() {
+	for id := range s.claudeStatusRefreshes {
+		s.cancelClaudeStatusRefreshLocked(id)
+	}
+}
+
+func (s *Service) cancelClaudeStatusRefreshLocked(id string) {
+	if refresh := s.claudeStatusRefreshes[id]; refresh != nil {
+		delete(s.claudeStatusRefreshes, id)
+		refresh.cancel()
 	}
 }
 
@@ -188,7 +284,7 @@ func normalizeClaudeInstance(in ClaudeAccountInstance) ClaudeAccountInstance {
 		}
 	}
 	switch out.IdleCompactionMode {
-	case "", ClaudeIdleCompactionReturn, ClaudeIdleCompactionBeforeExpiry, ClaudeIdleCompactionNever:
+	case "", ClaudeIdleCompactionReturn, ClaudeIdleCompactionBeforeExpiry, ClaudeIdleCompactionAfterIdle, ClaudeIdleCompactionNever:
 	default:
 		out.IdleCompactionMode = ClaudeIdleCompactionReturn
 	}
@@ -294,7 +390,7 @@ func cloneClaudeStatus(st ClaudeStatus) ClaudeStatus {
 	out := st
 	out.Config = cloneClaudeConfig(st.Config)
 	if len(st.Models) > 0 {
-		out.Models = append([]ModelOption(nil), st.Models...)
+		out.Models = cloneModelOptions(st.Models)
 	}
 	if len(st.ModelRoutes) > 0 {
 		out.ModelRoutes = maps.Clone(st.ModelRoutes)
@@ -305,8 +401,17 @@ func cloneClaudeStatus(st ClaudeStatus) ClaudeStatus {
 	if len(st.SlashCommands) > 0 {
 		out.SlashCommands = append([]string(nil), st.SlashCommands...)
 	}
+	if len(st.SlashCommandDetails) > 0 {
+		out.SlashCommandDetails = append([]ClaudeSlashCommand(nil), st.SlashCommandDetails...)
+	}
 	if len(st.EffortCaps) > 0 {
 		out.EffortCaps = maps.Clone(st.EffortCaps)
+	}
+	if len(st.EffortCapSources) > 0 {
+		out.EffortCapSources = append([]ClaudeSettingsEffortSource(nil), st.EffortCapSources...)
+	}
+	if len(st.ProbedBaseModels) > 0 {
+		out.ProbedBaseModels = cloneModelOptions(st.ProbedBaseModels)
 	}
 	if st.UsageLimits != nil {
 		cpLim := *st.UsageLimits
@@ -326,26 +431,7 @@ func (s *Service) ResolveClaudeConfigDir() string {
 }
 
 func (s *Service) resolveClaudeConfigDirLocked() string {
-	home, _ := os.UserHomeDir()
-	if cfgDir := strings.TrimSpace(s.claudeCfg.ConfigDir); cfgDir != "" {
-		if strings.HasPrefix(cfgDir, "~/") && home != "" {
-			cfgDir = filepath.Join(home, cfgDir[2:])
-		}
-		if abs, err := filepath.Abs(cfgDir); err == nil {
-			return abs
-		}
-		return cfgDir
-	}
-	if envDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); envDir != "" {
-		if abs, err := filepath.Abs(envDir); err == nil {
-			return abs
-		}
-		return envDir
-	}
-	if home != "" {
-		return filepath.Join(home, ".claude")
-	}
-	return ""
+	return resolveClaudeConfigDir(s.claudeCfg.ConfigDir)
 }
 
 // ResolveClaudeBinaryPath returns the currently resolved Claude Code CLI executable path
@@ -363,22 +449,47 @@ func (s *Service) ResolveClaudeBinaryPath(ctx context.Context) string {
 // ClaudeStatus returns a zero-idle-subprocess snapshot of Claude Code CLI health,
 // authentication state, discovered models, slash commands, and active config.
 func (s *Service) ClaudeStatus(ctx context.Context) ClaudeStatus {
+	s.claudeMu.Lock()
+	activeID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+	s.claudeMu.Unlock()
+	return s.ClaudeStatusForInstance(ctx, activeID)
+}
+
+// ClaudeStatusForInstance returns a zero-idle-subprocess status snapshot for a specific Claude instance.
+func (s *Service) ClaudeStatusForInstance(ctx context.Context, instanceID string) ClaudeStatus {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	instID := normalizeClaudeInstanceID(instanceID)
 	binSt, _ := s.ExternalCLIBinaryStatus(ctx, EngineClaude)
+	s.claudeMu.Lock()
+	defer s.claudeMu.Unlock()
+	return s.claudeStatusForInstanceLocked(instID, binSt)
+}
+
+func (s *Service) claudeStatusForInstanceLocked(instID string, binSt CodexBinaryState) ClaudeStatus {
 	binPath := strings.TrimSpace(binSt.ExecutablePath)
 	version := strings.TrimSpace(binSt.InstalledVersion)
 
-	s.claudeMu.Lock()
-	cfg := s.claudeCfg
-	authState := s.claudeAuthState
-	cfgDir := s.resolveClaudeConfigDirLocked()
+	cfg := cloneClaudeConfig(claudeConfigForInstance(s.claudeCfg, instID))
+	cfgDir := resolveClaudeConfigDir(cfg.ConfigDir)
 	cacheKey := binPath + "\x00" + cfgDir
-	cached := s.claudeCachedProbe
-	probedKey := s.claudeProbedKey
-	lastErr := s.claudeLastErr
-	s.claudeMu.Unlock()
+
+	activeID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+	authState := s.claudeAuthState
+	var cached *ClaudeStatus
+	probedKey := ""
+	if entry := s.claudeProbesByInstance[instID]; entry != nil {
+		cached = &entry.status
+		probedKey = entry.key
+	} else if instID == activeID && s.claudeCachedProbe != nil {
+		cached = s.claudeCachedProbe
+		probedKey = s.claudeProbedKey
+	}
+	lastErr := ""
+	if instID == activeID {
+		lastErr = s.claudeLastErr
+	}
 
 	if !binSt.Installed || binPath == "" {
 		return ClaudeStatus{
@@ -393,7 +504,7 @@ func (s *Service) ClaudeStatus(ctx context.Context) ClaudeStatus {
 		}
 	}
 
-	if cached != nil && probedKey == cacheKey {
+	if cached != nil && probedKey == cacheKey && maps.Equal(cached.Config.Env, cfg.Env) {
 		out := cloneClaudeStatus(*cached)
 		out.Installed = true
 		out.BinaryPath = binPath
@@ -416,7 +527,7 @@ func (s *Service) ClaudeStatus(ctx context.Context) ClaudeStatus {
 		Account:       AccountStatus{SignedIn: false},
 		Config:        cfg,
 		AuthState:     authState,
-		Models:        mergeClaudeModels(nil, cfg.CustomModels, "", nil),
+		Models:        mergeClaudeModelsForVersion(nil, cfg.CustomModels, version, "", nil),
 		SlashCommands: []string{"compact"},
 		Error:         lastErr,
 	}
@@ -424,12 +535,21 @@ func (s *Service) ClaudeStatus(ctx context.Context) ClaudeStatus {
 
 func (s *Service) maybeBroadcastClaudeStatus(ctx context.Context) ClaudeStatus {
 	st := s.ClaudeStatus(ctx)
+	s.broadcastClaudeStatus(st, nil)
+	return st
+}
+
+func (s *Service) broadcastClaudeStatus(st ClaudeStatus, refresh *claudeStatusRefresh) {
 	raw, err := json.Marshal(st)
 	if err != nil {
-		return st
+		return
 	}
 	sig := string(raw)
 	s.claudeMu.Lock()
+	if refresh != nil && s.claudeStatusRefreshes[normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)] != refresh {
+		s.claudeMu.Unlock()
+		return
+	}
 	changed := sig != s.claudeLastBroadcast
 	if changed {
 		s.claudeLastBroadcast = sig
@@ -439,57 +559,194 @@ func (s *Service) maybeBroadcastClaudeStatus(ctx context.Context) ClaudeStatus {
 	if changed && cb != nil {
 		cb(cloneClaudeStatus(st))
 	}
-	return st
 }
 
 // RefreshClaudeStatus performs a zero-token local Claude CLI capability probe (cached for 5m unless force=true),
 // updates the cached status snapshot, and broadcasts `claude_status_changed` if anything changed.
 func (s *Service) RefreshClaudeStatus(ctx context.Context, force bool) (ClaudeStatus, error) {
+	s.claudeMu.Lock()
+	activeID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+	s.claudeMu.Unlock()
+	return s.RefreshClaudeStatusForInstance(ctx, activeID, force)
+}
+
+// RefreshClaudeStatusForInstance probes one named Claude account instance independently and caches
+// its models, routes, effort caps, slash commands, and usage limits without colliding with other instances.
+func (s *Service) RefreshClaudeStatusForInstance(ctx context.Context, instanceID string, force bool) (ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	binSt, _ := s.ExternalCLIBinaryStatus(ctx, EngineClaude)
-	binPath := strings.TrimSpace(binSt.ExecutablePath)
-	version := strings.TrimSpace(binSt.InstalledVersion)
-	if !binSt.Installed || binPath == "" {
-		return s.maybeBroadcastClaudeStatus(ctx), nil
+	if err := ctx.Err(); err != nil {
+		return ClaudeStatus{}, err
 	}
+	instID := normalizeClaudeInstanceID(instanceID)
 
 	s.claudeMu.Lock()
-	cfg := s.claudeCfg
-	cfgDir := s.resolveClaudeConfigDirLocked()
-	cacheKey := binPath + "\x00" + cfgDir
-	if !force && s.claudeCachedProbe != nil && s.claudeProbedKey == cacheKey && time.Since(s.claudeProbedAt) < claudeProbeTTL {
+	if s.claudeRuntimeClosed {
 		s.claudeMu.Unlock()
-		return s.ClaudeStatus(ctx), nil
+		return ClaudeStatus{}, context.Canceled
+	}
+	cfg := claudeConfigForInstance(s.claudeCfg, instID)
+	cfgDir := resolveClaudeConfigDir(cfg.ConfigDir)
+	refresh := s.claudeStatusRefreshes[instID]
+	if refresh != nil && !refresh.matchesConfig(cfg, cfgDir) {
+		s.cancelClaudeStatusRefreshLocked(instID)
+		refresh = nil
+	}
+	if refresh == nil {
+		// Each waiter has its own deadline. Bound the shared work independently.
+		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*claudeProbeTimeout)
+		refresh = &claudeStatusRefresh{
+			done:      make(chan struct{}),
+			cancel:    cancel,
+			config:    cfg,
+			configDir: cfgDir,
+			force:     force,
+		}
+		if s.claudeStatusRefreshes == nil {
+			s.claudeStatusRefreshes = make(map[string]*claudeStatusRefresh)
+		}
+		s.claudeStatusRefreshes[instID] = refresh
+		go s.runClaudeStatusRefresh(probeCtx, instID, refresh)
+	} else if force {
+		refresh.force = true
+	}
+	refresh.waiters++
+	s.claudeMu.Unlock()
+
+	select {
+	case <-refresh.done:
+		return cloneClaudeStatus(refresh.status), refresh.err
+	case <-ctx.Done():
+		s.claudeMu.Lock()
+		refresh.waiters--
+		if refresh.waiters == 0 && s.claudeStatusRefreshes[instID] == refresh {
+			s.cancelClaudeStatusRefreshLocked(instID)
+		}
+		s.claudeMu.Unlock()
+		return ClaudeStatus{}, ctx.Err()
+	}
+}
+
+func (r *claudeStatusRefresh) matchesConfig(cfg ClaudeConfig, dir string) bool {
+	return r.configDir == dir && r.config.ActiveInstanceID == cfg.ActiveInstanceID &&
+		maps.Equal(r.config.Env, cfg.Env) && slices.Equal(r.config.CustomModels, cfg.CustomModels)
+}
+
+func (s *Service) runClaudeStatusRefresh(ctx context.Context, instID string, refresh *claudeStatusRefresh) {
+	defer refresh.cancel()
+	refresh.status, refresh.err = s.refreshClaudeStatusOnce(ctx, instID, refresh)
+	s.claudeMu.Lock()
+	if s.claudeStatusRefreshes[instID] == refresh {
+		delete(s.claudeStatusRefreshes, instID)
+	}
+	close(refresh.done)
+	s.claudeMu.Unlock()
+}
+
+func (s *Service) refreshClaudeStatusOnce(ctx context.Context, instID string, refresh *claudeStatusRefresh) (ClaudeStatus, error) {
+	baseEnv, mergedPath := s.buildBaseEnvironment(ctx)
+	s.extCLIMu.Lock()
+	if err := ctx.Err(); err != nil {
+		s.extCLIMu.Unlock()
+		return ClaudeStatus{}, err
+	}
+	binSt := s.buildExternalCLIStateLocked(ctx, EngineClaude, baseEnv, mergedPath)
+	s.extCLIMu.Unlock()
+	binPath := strings.TrimSpace(binSt.ExecutablePath)
+	version := strings.TrimSpace(binSt.InstalledVersion)
+	cfg := refresh.config
+	cfgDir := refresh.configDir
+	cacheKey := binPath + "\x00" + cfgDir
+
+	s.claudeMu.Lock()
+	if err := ctx.Err(); err != nil {
+		s.claudeMu.Unlock()
+		return ClaudeStatus{}, err
+	}
+	active := instID == normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+	if !binSt.Installed || binPath == "" {
+		s.markClaudeFirstProbeSettledLocked()
+		st := s.claudeStatusForInstanceLocked(instID, binSt)
+		s.claudeMu.Unlock()
+		if active {
+			s.broadcastClaudeStatus(st, refresh)
+		}
+		return st, nil
+	}
+
+	entry := s.claudeProbesByInstance[instID]
+	sameAccount := entry != nil && entry.key == cacheKey && maps.Equal(entry.status.Config.Env, cfg.Env)
+	// Match T3 Code ClaudeDriver: only honor 5m TTL when fresh AND usage limits were present
+	// (usage-less probes get TTL 0 so the next refresh retries usage).
+	if !refresh.force && sameAccount && slices.Equal(entry.status.Config.CustomModels, cfg.CustomModels) &&
+		entry.hasUsage && time.Since(entry.probedAt) < claudeProbeTTL {
+		// A forced call arriving after this decision must start a fresh probe.
+		delete(s.claudeStatusRefreshes, instID)
+		st := s.claudeStatusForInstanceLocked(instID, binSt)
+		s.claudeMu.Unlock()
+		return st, nil
 	}
 	probeFn := s.claudeProbeFunc
 	s.claudeMu.Unlock()
 
-	if probeFn == nil {
-		probeFn = defaultProbeClaudeCapabilities
+	var (
+		probe ClaudeCapabilitiesProbe
+		err   error
+	)
+	if probeFn != nil {
+		probeEnv := buildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, s.stateDir)
+		probe, err = probeFn(ctx, binPath, cfgDir, probeEnv)
+	} else {
+		probe, err = probeClaudeCapabilitiesWithOptions(ctx, binPath, cfgDir, s.stateDir, baseEnv, cfg.Env)
 	}
-
-	baseEnv, _ := s.buildBaseEnvironment(ctx)
-	if len(cfg.Env) > 0 {
-		for k, v := range cfg.Env {
-			if strings.TrimSpace(k) != "" {
-				baseEnv = append(baseEnv, k+"="+v)
-			}
-		}
-	}
-	probe, err := probeFn(ctx, binPath, cfgDir, baseEnv)
 	now := time.Now()
 	if err != nil {
 		s.claudeMu.Lock()
-		s.claudeLastErr = err.Error()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			s.claudeMu.Unlock()
+			return ClaudeStatus{}, ctxErr
+		}
+		active := instID == normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+		entry := s.claudeProbesByInstance[instID]
+		s.markClaudeFirstProbeSettledLocked()
+		if active {
+			s.claudeLastErr = err.Error()
+		}
+		// Match T3 Code ClaudeDriver: on transient failure, reuse lastGood once (stripped of usage)
+		// ONLY when organizationUuid matches exactly (prevents serving stale auth after sign-out).
+		if entry != nil && entry.key == cacheKey && maps.Equal(entry.status.Config.Env, cfg.Env) && !entry.fallbackUsed && entry.status.AuthStatus == ClaudeAuthStatusAuthenticated {
+			curOrg := readClaudeOrgIDFromConfig(cfgDir)
+			if curOrg == entry.status.WorkspaceID {
+				entry.fallbackUsed = true
+				fallback := cloneClaudeStatus(entry.status)
+				fallback.UsageLimits = nil
+				fallback.Error = err.Error()
+				entry.status = fallback
+				if active {
+					cp := cloneClaudeStatus(fallback)
+					s.claudeCachedProbe = &cp
+				}
+			} else if active {
+				s.claudeCachedProbe = nil
+			}
+		} else if entry != nil && entry.fallbackUsed && active {
+			// On 2nd consecutive failure, drop the stale authenticated fallback.
+			s.claudeCachedProbe = nil
+		}
+		if active {
+			st := s.claudeStatusForInstanceLocked(instID, binSt)
+			s.claudeMu.Unlock()
+			s.broadcastClaudeStatus(st, refresh)
+			return st, err
+		}
 		s.claudeMu.Unlock()
-		return s.maybeBroadcastClaudeStatus(ctx), err
+		return ClaudeStatus{Installed: true, BinaryPath: binPath, Version: version, Error: err.Error()}, err
 	}
 
 	authStatus, acct, planLabel := classifyClaudeAuth(probe)
-	models := mergeClaudeModels(probe.Models, cfg.CustomModels, probe.GlobalMaxEffort, probe.EffortCaps)
 	effVersion := firstNonEmptyString(probe.Version, version)
+	models := mergeClaudeModelsForVersion(probe.Models, cfg.CustomModels, effVersion, probe.GlobalMaxEffort, probe.EffortCaps, probe.EffortCapSources...)
 	slashCmds := probe.SlashCommands
 	if len(slashCmds) == 0 {
 		slashCmds = []string{"compact"}
@@ -510,30 +767,60 @@ func (s *Service) RefreshClaudeStatus(ctx context.Context, force bool) (ClaudeSt
 		APIProvider:           probe.APIProvider,
 		CustomEndpoint:        probe.CustomEndpoint,
 		FastModeState:         probe.FastModeState,
+		UnavailableReason:     probe.UnavailableReason,
 		Probed:                true,
 		CheckedAt:             now.UnixMilli(),
 		Config:                cfg,
 		Models:                models,
 		ModelRoutes:           maps.Clone(probe.ModelRoutes),
 		UpdateRequiredModels:  ResolveClaudeUpdateRequiredModels(effVersion),
-		VersionUpgradeMessage: FormatClaudeVersionUpgradeMessage(effVersion),
+		VersionUpgradeMessage: FormatClaudeVersionUpgradeMessageForChannel(effVersion, binSt.Source, binSt.LatestVersion),
 		SlashCommands:         slashCmds,
+		SlashCommandDetails:   append([]ClaudeSlashCommand(nil), probe.SlashCommandDetails...),
 		EffortCaps:            probe.EffortCaps,
+		GlobalMaxEffort:       probe.GlobalMaxEffort,
+		EffortCapSources:      append([]ClaudeSettingsEffortSource(nil), probe.EffortCapSources...),
+		ProbedBaseModels:      append([]ModelOption(nil), probe.Models...),
 		ScopedLimitName:       probe.ScopedLimitName,
 		UsageLimits:           probe.UsageLimits,
+		ProbeCwd:              probe.ProbeCwd,
+		SettingsFingerprint:   probe.SettingsFingerprint,
 	}
 	if authStatus == ClaudeAuthStatusUnauthenticated {
 		status.Error = "Claude Code is not authenticated. Run `claude auth login` and refresh."
 	}
 
 	s.claudeMu.Lock()
+	if err := ctx.Err(); err != nil {
+		s.claudeMu.Unlock()
+		return ClaudeStatus{}, err
+	}
+	active = instID == normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+	status.Config = cloneClaudeConfig(claudeConfigForInstance(s.claudeCfg, instID))
 	status.AuthState = s.claudeAuthState
 	cp := cloneClaudeStatus(status)
-	s.claudeCachedProbe = &cp
-	s.claudeProbedAt = now
-	s.claudeProbedKey = cacheKey
-	s.claudeLastErr = ""
-	s.saveClaudeConfigLocked()
+	if s.claudeProbesByInstance == nil {
+		s.claudeProbesByInstance = make(map[string]*claudeInstanceProbeEntry)
+	}
+	if authStatus == ClaudeAuthStatusUnauthenticated {
+		delete(s.claudeProbesByInstance, instID)
+	} else {
+		s.claudeProbesByInstance[instID] = &claudeInstanceProbeEntry{
+			status:       cloneClaudeStatus(cp),
+			probedAt:     now,
+			key:          cacheKey,
+			hasUsage:     cp.UsageLimits != nil,
+			fallbackUsed: false,
+		}
+	}
+	if active {
+		s.claudeCachedProbe = &cp
+		s.claudeProbedAt = now
+		s.claudeProbedKey = cacheKey
+		s.claudeLastErr = ""
+		s.saveClaudeConfigLocked()
+	}
+	s.markClaudeFirstProbeSettledLocked()
 	rateLimitCb := s.onRateLimitsUpdated
 	s.claudeMu.Unlock()
 
@@ -541,7 +828,10 @@ func (s *Service) RefreshClaudeStatus(ctx context.Context, force bool) (ClaudeSt
 		rateLimitCb(*status.UsageLimits)
 	}
 
-	return s.maybeBroadcastClaudeStatus(ctx), nil
+	if active {
+		s.broadcastClaudeStatus(status, refresh)
+	}
+	return status, nil
 }
 
 // RefreshClaudeModels forces a fresh zero-token Claude CLI capability/model probe.
@@ -557,16 +847,45 @@ func (s *Service) ConfigureClaude(ctx context.Context, cfg ClaudeConfig) (Claude
 	}
 	norm := normalizeClaudeConfig(cfg)
 	s.claudeMu.Lock()
-	changed := s.claudeCfg.ConfigDir != norm.ConfigDir || !maps.Equal(s.claudeCfg.Env, norm.Env)
+	activeID := normalizeClaudeInstanceID(norm.ActiveInstanceID)
+	changed := s.claudeCfg.ConfigDir != norm.ConfigDir || !maps.Equal(s.claudeCfg.Env, norm.Env) || s.claudeCfg.ActiveInstanceID != norm.ActiveInstanceID
 	s.claudeCfg = norm
+	for id, refresh := range s.claudeStatusRefreshes {
+		cfg := claudeConfigForInstance(norm, id)
+		if !refresh.matchesConfig(cfg, resolveClaudeConfigDir(cfg.ConfigDir)) {
+			s.cancelClaudeStatusRefreshLocked(id)
+		}
+	}
+	for id, entry := range s.claudeProbesByInstance {
+		cfg := claudeConfigForInstance(norm, id)
+		if entry.status.Config.ActiveInstanceID != cfg.ActiveInstanceID ||
+			!maps.Equal(entry.status.Config.Env, cfg.Env) ||
+			entry.status.Config.ConfigDir != cfg.ConfigDir {
+			delete(s.claudeProbesByInstance, id)
+		}
+	}
 	if changed {
 		s.claudeCachedProbe = nil
 		s.claudeProbedKey = ""
 		s.claudeProbedAt = time.Time{}
 		s.claudeLastErr = ""
+		delete(s.claudeProbesByInstance, activeID)
 	} else if s.claudeCachedProbe != nil {
 		s.claudeCachedProbe.Config = norm
-		s.claudeCachedProbe.Models = mergeClaudeModels(s.claudeCachedProbe.Models, norm.CustomModels, "", s.claudeCachedProbe.EffortCaps)
+		// Re-merge from clean ProbedBaseModels (not already-merged Models) and retain GlobalMaxEffort/EffortCapSources!
+		baseProbed := s.claudeCachedProbe.ProbedBaseModels
+		s.claudeCachedProbe.Models = mergeClaudeModelsForVersion(
+			baseProbed,
+			norm.CustomModels,
+			s.claudeCachedProbe.Version,
+			s.claudeCachedProbe.GlobalMaxEffort,
+			s.claudeCachedProbe.EffortCaps,
+			s.claudeCachedProbe.EffortCapSources...,
+		)
+		if entry := s.claudeProbesByInstance[activeID]; entry != nil {
+			entry.status.Config = norm
+			entry.status.Models = append([]ModelOption(nil), s.claudeCachedProbe.Models...)
+		}
 	}
 	s.saveClaudeConfigLocked()
 	s.claudeMu.Unlock()
@@ -580,20 +899,35 @@ func (s *Service) ConfigureClaude(ctx context.Context, cfg ClaudeConfig) (Claude
 // StartClaudeLogin launches `claude auth login` in the background, captures any browser authorization
 // URL printed by the CLI, and automatically refreshes ClaudeStatus when sign-in finishes.
 func (s *Service) StartClaudeLogin(ctx context.Context) (ClaudeStatus, error) {
+	return s.StartClaudeLoginForInstance(ctx, "")
+}
+
+// StartClaudeLoginForInstance launches `claude auth login` scoped to a specific Claude instance.
+func (s *Service) StartClaudeLoginForInstance(ctx context.Context, instanceID string) (ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	instID := strings.TrimSpace(instanceID)
+	if instID == "" {
+		s.claudeMu.Lock()
+		instID = normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+		s.claudeMu.Unlock()
+	} else {
+		instID = normalizeClaudeInstanceID(instID)
+	}
 	binPath := s.ResolveClaudeBinaryPath(ctx)
 	if binPath == "" {
-		return s.ClaudeStatus(ctx), errors.New("Claude Code CLI (`claude`) is not installed.")
+		return s.ClaudeStatusForInstance(ctx, instID), errors.New("Claude Code CLI (`claude`) is not installed.")
 	}
+
+	cfg := s.ClaudeConfigForInstance(instID)
+	cfgDir := s.ResolveClaudeConfigDirForInstance(instID)
 
 	s.claudeMu.Lock()
 	if s.claudeLoginFlow != nil && s.claudeLoginFlow.cancel != nil {
 		s.claudeLoginFlow.cancel()
 		s.claudeLoginFlow = nil
 	}
-	cfgDir := s.resolveClaudeConfigDirLocked()
 	flowID := fmt.Sprintf("claude-auth-%d", time.Now().UnixNano())
 	flowCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	s.claudeLoginFlow = &activeClaudeLoginFlow{flowID: flowID, cancel: cancel}
@@ -608,7 +942,8 @@ func (s *Service) StartClaudeLogin(ctx context.Context) (ClaudeStatus, error) {
 
 	baseEnv, _ := s.buildBaseEnvironment(ctx)
 	cmd := exec.CommandContext(flowCtx, binPath, "auth", "login")
-	cmd.Env = buildClaudeProbeEnv(baseEnv, cfgDir)
+	hideCmdWindow(cmd)
+	cmd.Env = buildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, "")
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		s.finishClaudeLoginFlow(flowID, ClaudeAuthPhaseFailed, "", err.Error())
@@ -667,10 +1002,13 @@ func (s *Service) StartClaudeLogin(ctx context.Context) (ClaudeStatus, error) {
 			return
 		}
 		s.finishClaudeLoginFlow(flowID, ClaudeAuthPhaseSucceeded, "", "Signed in to Claude Code.")
-		_, _ = s.RefreshClaudeStatus(context.Background(), true)
+		s.claudeMu.Lock()
+		s.cancelClaudeStatusRefreshLocked(instID)
+		s.claudeMu.Unlock()
+		_, _ = s.RefreshClaudeStatusForInstance(context.Background(), instID, true)
 	}()
 
-	return s.ClaudeStatus(ctx), nil
+	return s.ClaudeStatusForInstance(ctx, instID), nil
 }
 
 func (s *Service) finishClaudeLoginFlow(flowID, phase, authURL, msg string) {
@@ -706,52 +1044,150 @@ func (s *Service) CancelClaudeLogin(ctx context.Context) (ClaudeStatus, error) {
 
 // LogoutClaude runs `claude auth logout`, closes active Claude sessions, and refreshes status.
 func (s *Service) LogoutClaude(ctx context.Context) (ClaudeStatus, error) {
+	return s.LogoutClaudeForInstance(ctx, "")
+}
+
+// LogoutClaudeForInstance runs `claude auth logout` scoped to a specific Claude instance.
+func (s *Service) LogoutClaudeForInstance(ctx context.Context, instanceID string) (ClaudeStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	instID := strings.TrimSpace(instanceID)
+	if instID == "" {
+		s.claudeMu.Lock()
+		instID = normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+		s.claudeMu.Unlock()
+	} else {
+		instID = normalizeClaudeInstanceID(instID)
+	}
 	binPath := s.ResolveClaudeBinaryPath(ctx)
-	cfgDir := s.ResolveClaudeConfigDir()
+	cfg := s.ClaudeConfigForInstance(instID)
+	cfgDir := s.ResolveClaudeConfigDirForInstance(instID)
 	if binPath != "" {
 		baseEnv, _ := s.buildBaseEnvironment(ctx)
 		cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		cmd := exec.CommandContext(cmdCtx, binPath, "auth", "logout")
-		cmd.Env = buildClaudeProbeEnv(baseEnv, cfgDir)
+		hideCmdWindow(cmd)
+		cmd.Env = buildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, "")
 		_ = cmd.Run()
 		cancel()
 	}
 	s.claudeMu.Lock()
-	s.claudeCachedProbe = nil
-	s.claudeProbedKey = ""
-	s.claudeProbedAt = time.Time{}
-	s.claudeAuthState = ClaudeAuthState{Phase: ClaudeAuthPhaseIdle}
-	s.saveClaudeConfigLocked()
+	activeID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+	s.cancelClaudeStatusRefreshLocked(instID)
+	delete(s.claudeProbesByInstance, instID)
+	if instID == activeID {
+		s.claudeCachedProbe = nil
+		s.claudeProbedKey = ""
+		s.claudeProbedAt = time.Time{}
+		s.claudeAuthState = ClaudeAuthState{Phase: ClaudeAuthPhaseIdle}
+		s.saveClaudeConfigLocked()
+	}
 	s.claudeMu.Unlock()
 
-	_, _ = s.RefreshClaudeStatus(ctx, true)
-	return s.maybeBroadcastClaudeStatus(ctx), nil
+	st, _ := s.RefreshClaudeStatusForInstance(ctx, instID, true)
+	if instID == activeID {
+		return s.maybeBroadcastClaudeStatus(ctx), nil
+	}
+	return st, nil
 }
 
-// ListClaudeSkills returns user and project Claude Code skills discovered for cwd.
-func (s *Service) ListClaudeSkills(_ context.Context, cwd string) ([]SkillMeta, error) {
-	cfgDir := s.ResolveClaudeConfigDir()
-	return DiscoverClaudeSkills(cfgDir, cwd), nil
+// ListClaudeSkills returns managed, user, project, plugin, and active extension Claude Code skills discovered for cwd.
+func (s *Service) ListClaudeSkills(ctx context.Context, cwd string) ([]SkillMeta, error) {
+	return s.ListClaudeSkillsForInstance(ctx, "", cwd)
+}
+
+// ListClaudeSkillsForInstance discovers Claude Code skills scoped to one named Claude instance and cwd.
+func (s *Service) ListClaudeSkillsForInstance(_ context.Context, providerInstanceID, cwd string) ([]SkillMeta, error) {
+	cfg := s.ClaudeConfigForInstance(providerInstanceID)
+	cfgDir := s.ResolveClaudeConfigDirForInstance(providerInstanceID)
+	base := DiscoverClaudeSkillsWithOptions(ClaudeSkillDiscoveryOptions{
+		ConfigDir:  cfgDir,
+		Cwd:        cwd,
+		LaunchArgs: cfg.LaunchArgs,
+		Env:        cfg.Env,
+	})
+	extSkills := s.ExtensionSkillsForCwd(cwd)
+	if len(extSkills) == 0 {
+		return base, nil
+	}
+	seen := make(map[string]bool, len(base))
+	for _, sk := range base {
+		seen[strings.ToLower(sk.Name)] = true
+	}
+	for _, esk := range extSkills {
+		if !seen[strings.ToLower(esk.Name)] {
+			seen[strings.ToLower(esk.Name)] = true
+			base = append(base, esk)
+		}
+	}
+	return base, nil
 }
 
 // --- Claude Session Persistence, Hydration, Compact, Fork, Rollback, and External Import ---
 
 func (s *Service) loadClaudeSessionData(sessionID string) persistedClaudeSessionData {
 	p := s.claudeSessionDataPath(sessionID)
+	if p == "" {
+		s.claudeHistMu.Lock()
+		mem, ok := s.claudeMemHistory[sessionID]
+		s.claudeHistMu.Unlock()
+		if ok {
+			return cloneClaudeSessionData(mem)
+		}
+		return persistedClaudeSessionData{SessionID: sessionID}
+	}
+	info, statErr := os.Stat(p)
 	s.claudeHistMu.Lock()
-	defer s.claudeHistMu.Unlock()
-	if p != "" {
-		if raw, err := os.ReadFile(p); err == nil {
-			var doc persistedClaudeSessionData
-			if json.Unmarshal(raw, &doc) == nil {
-				return doc
+	genBefore := s.claudeHistSaveGen
+	if statErr == nil {
+		stamp := sessionDiskFileStamp{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
+		if cur, ok := s.claudeMemHistoryStamp[sessionID]; ok && cur == stamp {
+			if mem, hasMem := s.claudeMemHistory[sessionID]; hasMem {
+				s.claudeHistMu.Unlock()
+				return cloneClaudeSessionData(mem)
 			}
 		}
+	} else if mem, hasMem := s.claudeMemHistory[sessionID]; hasMem {
+		s.claudeHistMu.Unlock()
+		return cloneClaudeSessionData(mem)
 	}
-	if mem, ok := s.claudeMemHistory[sessionID]; ok {
+	s.claudeHistMu.Unlock()
+	if statErr != nil {
+		return persistedClaudeSessionData{SessionID: sessionID}
+	}
+	if raw, err := os.ReadFile(p); err == nil {
+		var doc persistedClaudeSessionData
+		if json.Unmarshal(raw, &doc) == nil {
+			stamp := sessionDiskFileStamp{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
+			s.claudeHistMu.Lock()
+			if s.claudeHistSaveGen == genBefore {
+				if s.claudeMemHistory == nil {
+					s.claudeMemHistory = make(map[string]persistedClaudeSessionData)
+				}
+				if s.claudeMemHistoryStamp == nil {
+					s.claudeMemHistoryStamp = make(map[string]sessionDiskFileStamp)
+				}
+				if len(s.claudeMemHistory) >= maxCachedSessionDiskHistories {
+					if _, exists := s.claudeMemHistory[sessionID]; !exists {
+						for k := range s.claudeMemHistory {
+							delete(s.claudeMemHistory, k)
+							delete(s.claudeMemHistoryStamp, k)
+							break
+						}
+					}
+				}
+				s.claudeMemHistory[sessionID] = cloneClaudeSessionData(doc)
+				s.claudeMemHistoryStamp[sessionID] = stamp
+			}
+			s.claudeHistMu.Unlock()
+			return doc
+		}
+	}
+	s.claudeHistMu.Lock()
+	mem, ok := s.claudeMemHistory[sessionID]
+	s.claudeHistMu.Unlock()
+	if ok {
 		return cloneClaudeSessionData(mem)
 	}
 	return persistedClaudeSessionData{SessionID: sessionID}
@@ -761,20 +1197,45 @@ func (s *Service) saveClaudeSessionData(sessionID string, doc persistedClaudeSes
 	doc.SessionID = sessionID
 	s.claudeHistMu.Lock()
 	defer s.claudeHistMu.Unlock()
+	s.claudeHistSaveGen++
 	if s.claudeMemHistory == nil {
 		s.claudeMemHistory = make(map[string]persistedClaudeSessionData)
 	}
-	s.claudeMemHistory[sessionID] = cloneClaudeSessionData(doc)
-	if p := s.claudeSessionDataPath(sessionID); p != "" {
-		if raw, err := json.Marshal(doc); err == nil {
-			_ = writeAtomicSecretFile(p, raw)
+	p := s.claudeSessionDataPath(sessionID)
+	if p != "" && len(s.claudeMemHistory) >= maxCachedSessionDiskHistories {
+		if _, exists := s.claudeMemHistory[sessionID]; !exists {
+			for k := range s.claudeMemHistory {
+				delete(s.claudeMemHistory, k)
+				delete(s.claudeMemHistoryStamp, k)
+				break
+			}
 		}
+	}
+	s.claudeMemHistory[sessionID] = cloneClaudeSessionData(doc)
+	if p != "" {
+		if raw, err := json.Marshal(doc); err == nil {
+			if writeAtomicSecretFile(p, raw) == nil {
+				if info, statErr := os.Stat(p); statErr == nil {
+					if s.claudeMemHistoryStamp == nil {
+						s.claudeMemHistoryStamp = make(map[string]sessionDiskFileStamp)
+					}
+					s.claudeMemHistoryStamp[sessionID] = sessionDiskFileStamp{
+						modTimeUnixNano: info.ModTime().UnixNano(),
+						size:            info.Size(),
+					}
+					return
+				}
+			}
+		}
+		delete(s.claudeMemHistoryStamp, sessionID)
 	}
 }
 
 func (s *Service) deleteClaudeSessionHistory(sess Session) {
 	s.claudeHistMu.Lock()
+	s.claudeHistSaveGen++
 	delete(s.claudeMemHistory, sess.ID)
+	delete(s.claudeMemHistoryStamp, sess.ID)
 	if p := s.claudeSessionDataPath(sess.ID); p != "" {
 		_ = os.Remove(p)
 	}
@@ -786,6 +1247,7 @@ func cloneClaudeSessionData(in persistedClaudeSessionData) persistedClaudeSessio
 		SessionID:       in.SessionID,
 		ThreadID:        in.ThreadID,
 		ResumeSessionAt: in.ResumeSessionAt,
+		ForkHeadUUID:    in.ForkHeadUUID,
 		TokenUsage:      cloneTokenUsage(in.TokenUsage),
 		TurnDiff:        in.TurnDiff,
 	}
@@ -807,7 +1269,7 @@ func (s *Service) persistClaudeTurnSnapshot(sessionID string, sess Session) {
 		return
 	}
 	doc := s.loadClaudeSessionData(sessionID)
-	if tid := sess.ActiveNativeThreadID(); tid != "" {
+	if tid := sess.NativeThreadIDForEngine(EngineClaude); tid != "" {
 		doc.ThreadID = tid
 	}
 	byID := make(map[string]int, len(doc.Turns))
@@ -833,7 +1295,7 @@ func (s *Service) hydrateClaudeSession(ctx context.Context, sess Session) (Hydra
 	_ = ctx
 	sess.PendingCount = s.pendingCountForSession(sess.ID)
 	hist := s.loadClaudeSessionData(sess.ID)
-	effThreadID := firstNonEmptyString(sess.ActiveNativeThreadID(), hist.ThreadID)
+	effThreadID := firstNonEmptyString(sess.NativeThreadIDForEngine(EngineClaude), hist.ThreadID)
 
 	turns := make([]HydrateTurn, len(hist.Turns))
 	for i, t := range hist.Turns {
@@ -841,7 +1303,8 @@ func (s *Service) hydrateClaudeSession(ctx context.Context, sess Session) (Hydra
 	}
 	// If local persisted history is empty (e.g. imported session from terminal), read native JSONL transcript.
 	if len(turns) == 0 && effThreadID != "" {
-		if nativeTurns, _ := ReadClaudeTranscriptTurns(s.ResolveClaudeConfigDir(), effThreadID); len(nativeTurns) > 0 {
+		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
+		if nativeTurns, _ := ReadClaudeTranscriptTurns(cfgDir, effThreadID); len(nativeTurns) > 0 {
 			turns = nativeTurns
 		}
 	}
@@ -855,19 +1318,20 @@ func (s *Service) hydrateClaudeSession(ctx context.Context, sess Session) (Hydra
 		s.seedTokenUsageIfAbsent(sess.ID, usage)
 	}
 
+	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
 	res := HydrateResult{
-		Session:          sess,
-		Turns:            turns,
-		ActiveTurnID:     s.activeTurn(sess.ID),
-		PendingRequests:  s.PendingRequests(sess.ID),
-		AnsweredInputs:   s.answeredInputsForSession(sess.ID),
-		QueuedTurns:      s.QueuedTurns(sess.ID),
-		TokenUsage:       usage,
-		TurnDiff:         firstNonEmptyString(s.sessionTurnDiff(sess.ID), hist.TurnDiff),
-		Goal:             cloneGoal(sess.Schedulers.Goal),
-		LastSeq:          s.SessionLastSeq(sess.ID),
-		PromptSuggestion: s.promptSuggestionForSession(sess.ID),
+		Session:         sess,
+		Turns:           turns,
+		ActiveTurnID:    s.activeTurn(sess.ID),
+		PendingRequests: s.PendingRequests(sess.ID),
+		AnsweredInputs:  s.answeredInputsForSession(sess.ID),
+		QueuedTurns:     s.QueuedTurns(sess.ID),
+		TokenUsage:      usage,
+		TurnDiff:        firstNonEmptyString(s.sessionTurnDiff(sess.ID), hist.TurnDiff),
+		Goal:            cloneGoal(sess.Schedulers.Goal),
+		LastSeq:         s.SessionLastSeq(sess.ID),
 	}
+	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
 	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
 	return res, nil
 }
@@ -881,8 +1345,9 @@ func (s *Service) loadOlderClaudeTurns(sess Session, beforeTurnID string, budget
 	}
 	hist := s.loadClaudeSessionData(sess.ID)
 	allTurns := hist.Turns
-	if len(allTurns) == 0 && sess.ActiveNativeThreadID() != "" {
-		allTurns, _ = ReadClaudeTranscriptTurns(s.ResolveClaudeConfigDir(), sess.ActiveNativeThreadID())
+	if len(allTurns) == 0 && sess.NativeThreadIDForEngine(EngineClaude) != "" {
+		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
+		allTurns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.NativeThreadIDForEngine(EngineClaude))
 	}
 	idx := -1
 	for i, t := range allTurns {
@@ -941,7 +1406,8 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 	srcHist := s.loadClaudeSessionData(sess.ID)
 	allTurns := srcHist.Turns
 	if len(allTurns) == 0 && sess.ActiveNativeThreadID() != "" {
-		allTurns, _ = ReadClaudeTranscriptTurns(s.ResolveClaudeConfigDir(), sess.ActiveNativeThreadID())
+		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
+		allTurns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.ActiveNativeThreadID())
 	}
 	keepCount := len(allTurns)
 	if !opts.ExcludeTurns {
@@ -962,12 +1428,19 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 	}
 
 	newNativeThreadID := ""
+	forkHeadUUID := ""
+	var fallbackHandoff *PendingHandoffState
 	srcNativeID := sess.ActiveNativeThreadID()
+	instCfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
 	if srcNativeID != "" && !opts.ExcludeTurns {
+		sourceBusy := sess.Status == "running" || s.isTurnActive(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now())
+		if sourceBusy {
+			return Session{}, IndexSnapshot{}, errors.New("cannot fork Claude session while a turn or background task is active")
+		}
 		s.closeLiveProviderSession(sess.ID)
 		resumeAt := ""
 		if strings.TrimSpace(opts.LastTurnID) != "" && keepCount > 0 {
-			resumeAt = ResolveClaudeResumeSessionAt(s.ResolveClaudeConfigDir(), srcNativeID, keepCount)
+			resumeAt = ResolveClaudeResumeSessionAt(instCfgDir, srcNativeID, keepCount)
 		}
 		if drv, ok := s.Driver(DriverClaude); ok {
 			ps, openErr := drv.OpenSession(ctx, ProviderSessionConfig{
@@ -981,8 +1454,30 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 				ResumeAtTurnID:         resumeAt,
 			})
 			if openErr == nil {
-				newNativeThreadID = strings.TrimSpace(ps.NativeThreadID())
+				cand := strings.TrimSpace(ps.NativeThreadID())
 				_ = ps.Close()
+				if cand != "" && cand != srcNativeID {
+					newNativeThreadID = cand
+				}
+			}
+		}
+		if newNativeThreadID != "" {
+			if _, heads := ReadClaudeTranscriptTurns(instCfgDir, newNativeThreadID); len(heads) > 0 {
+				for i := len(heads) - 1; i >= 0; i-- {
+					if strings.TrimSpace(heads[i]) != "" {
+						forkHeadUUID = strings.TrimSpace(heads[i])
+						break
+					}
+				}
+			}
+		} else if len(forkedTurns) > 0 {
+			// Native fork failed or returned the same session ID: preserve portable conversation context
+			// via PendingHandoffState (`full_thread_summary`) instead of silently starting empty.
+			fallbackHandoff = &PendingHandoffState{
+				FromEngine:  EngineClaude,
+				ToEngine:    EngineClaude,
+				Strategy:    "full_thread_summary",
+				CreatedAtMs: time.Now().UnixMilli(),
 			}
 		}
 	}
@@ -991,11 +1486,20 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 	if err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
-	if len(forkedTurns) > 0 {
+	if fallbackHandoff != nil {
+		if u, uSnap, uErr := s.store.UpdateSession(forked.ID, func(st *Session) {
+			st.PendingHandoff = fallbackHandoff
+		}); uErr == nil {
+			forked = u
+			snap = uSnap
+		}
+	}
+	if len(forkedTurns) > 0 || forkHeadUUID != "" {
 		s.saveClaudeSessionData(forked.ID, persistedClaudeSessionData{
-			SessionID: forked.ID,
-			ThreadID:  newNativeThreadID,
-			Turns:     forkedTurns,
+			SessionID:    forked.ID,
+			ThreadID:     newNativeThreadID,
+			ForkHeadUUID: forkHeadUUID,
+			Turns:        forkedTurns,
 		})
 	}
 	s.notifyIndexChanged(snap)
@@ -1003,12 +1507,16 @@ func (s *Service) forkClaudeSession(ctx context.Context, sess Session, proj Proj
 }
 
 func (s *Service) rollbackClaudeSession(ctx context.Context, sess Session, numTurns uint32) (HydrateResult, error) {
+	if s.isTurnActive(sess.ID) {
+		return HydrateResult{}, errors.New("cannot rollback Claude session while a turn is active")
+	}
 	if numTurns == 0 {
 		numTurns = 1
 	}
 	hist := s.loadClaudeSessionData(sess.ID)
 	if len(hist.Turns) == 0 && sess.ActiveNativeThreadID() != "" {
-		hist.Turns, _ = ReadClaudeTranscriptTurns(s.ResolveClaudeConfigDir(), sess.ActiveNativeThreadID())
+		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
+		hist.Turns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.ActiveNativeThreadID())
 	}
 	if len(hist.Turns) == 0 {
 		return s.hydrateClaudeSession(ctx, sess)
@@ -1021,9 +1529,13 @@ func (s *Service) rollbackClaudeSession(ctx context.Context, sess Session, numTu
 }
 
 func (s *Service) revertClaudeSession(ctx context.Context, sess Session, beforeTurnID string) (HydrateResult, error) {
+	if s.isTurnActive(sess.ID) {
+		return HydrateResult{}, errors.New("cannot revert Claude session while a turn is active")
+	}
 	hist := s.loadClaudeSessionData(sess.ID)
 	if len(hist.Turns) == 0 && sess.ActiveNativeThreadID() != "" {
-		hist.Turns, _ = ReadClaudeTranscriptTurns(s.ResolveClaudeConfigDir(), sess.ActiveNativeThreadID())
+		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
+		hist.Turns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.ActiveNativeThreadID())
 	}
 	keep := -1
 	for i, t := range hist.Turns {
@@ -1051,14 +1563,19 @@ func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist pers
 		kept[i] = cloneTurnForBudget(hist.Turns[i])
 	}
 	nativeID := sess.ActiveNativeThreadID()
+	instCfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
 	resumeAt := ""
 	if keep > 0 && nativeID != "" {
-		resumeAt = ResolveClaudeResumeSessionAt(s.ResolveClaudeConfigDir(), nativeID, keep)
+		resumeAt = ResolveClaudeResumeSessionAt(instCfgDir, nativeID, keep)
+	} else if keep == 0 && strings.TrimSpace(hist.ForkHeadUUID) != "" && nativeID != "" {
+		// Rewinding a forked thread to its start anchors at the fork point instead of discarding inherited history.
+		resumeAt = strings.TrimSpace(hist.ForkHeadUUID)
 	}
 	hist.Turns = kept
 	hist.ResumeSessionAt = resumeAt
 	hist.TurnDiff = ""
-	if keep == 0 {
+	resetThread := keep == 0 && resumeAt == ""
+	if resetThread {
 		hist.ThreadID = ""
 		hist.TokenUsage = nil
 	}
@@ -1069,7 +1586,7 @@ func (s *Service) applyClaudeRewind(ctx context.Context, sess Session, hist pers
 		st.AwaitingInput = false
 		st.LastError = ""
 		st.MessageCount = keep
-		if keep == 0 {
+		if resetThread {
 			st.SetActiveNativeThreadID("")
 		}
 	})
@@ -1100,6 +1617,7 @@ func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID strin
 		return 0, s.withPendingCounts(snap), nil
 	}
 
+	// Check BOTH active and archived sessions so archived imported Claude sessions are never re-imported as duplicates.
 	existingByNative := make(map[string]bool)
 	for _, sess := range snap.Sessions {
 		if sess.EffectiveEngine() == EngineClaude {
@@ -1108,35 +1626,64 @@ func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID strin
 			}
 		}
 	}
+	for _, sess := range snap.ArchivedSessions {
+		if sess.EffectiveEngine() == EngineClaude {
+			if tid := strings.TrimSpace(sess.ActiveNativeThreadID()); tid != "" {
+				existingByNative[tid] = true
+			}
+		}
+	}
 
-	cfgDir := s.ResolveClaudeConfigDir()
+	cfgSnap := s.ClaudeConfigSnapshot()
+	type scanHome struct {
+		instID string
+		dir    string
+	}
+	var homes []scanHome
+	seenDirs := make(map[string]bool)
+	addHome := func(instID, dir string) {
+		clean := filepath.Clean(strings.TrimSpace(dir))
+		if clean == "" || clean == "." || seenDirs[clean] {
+			return
+		}
+		seenDirs[clean] = true
+		homes = append(homes, scanHome{instID: "claude:" + normalizeClaudeInstanceID(instID), dir: clean})
+	}
+	addHome(cfgSnap.ActiveInstanceID, s.ResolveClaudeConfigDir())
+	for _, inst := range cfgSnap.Instances {
+		addHome(inst.ID, s.ResolveClaudeConfigDirForInstance(inst.ID))
+	}
+
 	imported := 0
 	for _, proj := range projects {
-		summaries := ListExternalClaudeTranscripts(cfgDir, proj.RootPath)
-		for _, sum := range summaries {
-			if sum.SessionID == "" || existingByNative[sum.SessionID] {
-				continue
+		for _, home := range homes {
+			summaries := ListExternalClaudeTranscripts(home.dir, proj.RootPath)
+			for _, sum := range summaries {
+				if sum.SessionID == "" || existingByNative[sum.SessionID] {
+					continue
+				}
+				sess, _, err := s.store.CreateSessionWithOptions(CreateSessionOptions{
+					ProjectID:   proj.ID,
+					Title:       firstNonEmptyString(sum.Title, "Claude Code"),
+					Engine:      EngineClaude,
+					Model:       sum.Model,
+					RuntimeMode: RuntimeModeFullAccess,
+				})
+				if err != nil {
+					continue
+				}
+				nowMs := sum.UpdatedAtMs
+				if nowMs <= 0 {
+					nowMs = time.Now().UnixMilli()
+				}
+				_, _, _ = s.store.UpdateSession(sess.ID, func(st *Session) {
+					st.BindProviderThread(DriverClaude, home.instID, "", sum.SessionID, nowMs)
+					st.MessageCount = 1
+					st.UpdatedAt = nowMs
+				})
+				existingByNative[sum.SessionID] = true
+				imported++
 			}
-			sess, _, err := s.store.CreateSessionWithOptions(CreateSessionOptions{
-				ProjectID:   proj.ID,
-				Title:       firstNonEmptyString(sum.Title, "Claude Code"),
-				Engine:      EngineClaude,
-				RuntimeMode: RuntimeModeFullAccess,
-			})
-			if err != nil {
-				continue
-			}
-			nowMs := sum.UpdatedAtMs
-			if nowMs <= 0 {
-				nowMs = time.Now().UnixMilli()
-			}
-			_, _, _ = s.store.UpdateSession(sess.ID, func(st *Session) {
-				st.BindProviderThread(DriverClaude, "claude:default", "", sum.SessionID, nowMs)
-				st.MessageCount = 1
-				st.UpdatedAt = nowMs
-			})
-			existingByNative[sum.SessionID] = true
-			imported++
 		}
 	}
 	latest := s.store.Snapshot()
@@ -1144,6 +1691,60 @@ func (s *Service) SyncExternalClaudeThreads(ctx context.Context, projectID strin
 		s.notifyIndexChanged(s.withPendingCounts(latest))
 	}
 	return imported, s.withPendingCounts(latest), nil
+}
+
+// ClaudeConfigDirs returns all unique resolved CLAUDE_CONFIG_DIR paths across the active
+// and configured Claude account instances (used by usagesvc transcript scanning).
+func (s *Service) ClaudeConfigDirs() []string {
+	cfg := s.ClaudeConfigSnapshot()
+	seen := make(map[string]bool)
+	var out []string
+	add := func(dir string) {
+		clean := filepath.Clean(strings.TrimSpace(dir))
+		if clean == "" || clean == "." || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		out = append(out, clean)
+	}
+	add(s.ResolveClaudeConfigDir())
+	for _, inst := range cfg.Instances {
+		add(s.ResolveClaudeConfigDirForInstance(inst.ID))
+	}
+	return out
+}
+
+// ClaudeUsageLimitsSnapshots returns all cached Claude account rate-limit snapshots across instances
+// without spawning any subprocesses.
+func (s *Service) ClaudeUsageLimitsSnapshots() []usagesvc.ProviderAccountLimits {
+	s.claudeMu.Lock()
+	defer s.claudeMu.Unlock()
+	seen := make(map[string]bool)
+	var out []usagesvc.ProviderAccountLimits
+	add := func(lim *usagesvc.ProviderAccountLimits) {
+		if lim == nil {
+			return
+		}
+		key := lim.AccountKey + "\x00" + lim.WorkspaceID
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		cp := *lim
+		if len(lim.Windows) > 0 {
+			cp.Windows = append([]usagesvc.LimitWindow(nil), lim.Windows...)
+		}
+		out = append(out, cp)
+	}
+	for _, entry := range s.claudeProbesByInstance {
+		if entry != nil {
+			add(entry.status.UsageLimits)
+		}
+	}
+	if s.claudeCachedProbe != nil {
+		add(s.claudeCachedProbe.UsageLimits)
+	}
+	return out
 }
 
 // ClaudeConfigSnapshot returns a defensive copy of the current ClaudeCode configuration.
@@ -1157,8 +1758,11 @@ func (s *Service) ClaudeConfigSnapshot() ClaudeConfig {
 // (e.g. "claude:work", "work", or "default"), falling back to the active instance configuration.
 func (s *Service) ClaudeConfigForInstance(providerInstanceID string) ClaudeConfig {
 	s.claudeMu.Lock()
-	cfg := cloneClaudeConfig(s.claudeCfg)
-	s.claudeMu.Unlock()
+	defer s.claudeMu.Unlock()
+	return cloneClaudeConfig(claudeConfigForInstance(s.claudeCfg, providerInstanceID))
+}
+
+func claudeConfigForInstance(cfg ClaudeConfig, providerInstanceID string) ClaudeConfig {
 	targetID := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(providerInstanceID), "claude:"))
 	if targetID == "" || targetID == cfg.ActiveInstanceID {
 		return cfg
@@ -1184,8 +1788,12 @@ func (s *Service) ClaudeConfigForInstance(providerInstanceID string) ClaudeConfi
 // ResolveClaudeConfigDirForInstance returns the resolved CLAUDE_CONFIG_DIR for a named Claude instance.
 func (s *Service) ResolveClaudeConfigDirForInstance(providerInstanceID string) string {
 	cfg := s.ClaudeConfigForInstance(providerInstanceID)
+	return resolveClaudeConfigDir(cfg.ConfigDir)
+}
+
+func resolveClaudeConfigDir(configDir string) string {
 	home, _ := os.UserHomeDir()
-	if cfgDir := strings.TrimSpace(cfg.ConfigDir); cfgDir != "" {
+	if cfgDir := strings.TrimSpace(configDir); cfgDir != "" {
 		if strings.HasPrefix(cfgDir, "~/") && home != "" {
 			cfgDir = filepath.Join(home, cfgDir[2:])
 		}
@@ -1289,6 +1897,7 @@ func (s *Service) RemoveClaudeInstance(ctx context.Context, instanceID string) (
 		}
 	}
 	cfg.Instances = kept
+	delete(s.claudeProbesByInstance, targetID)
 	if cfg.ActiveInstanceID == targetID {
 		next := ClaudeAccountInstance{ID: DefaultClaudeInstanceID, Name: "Default"}
 		if len(kept) > 0 {
@@ -1308,43 +1917,125 @@ func (s *Service) RemoveClaudeInstance(ctx context.Context, instanceID string) (
 }
 
 // ClaudeModelCatalogAndRoutes returns the latest probed/merged Claude model catalog and
-// canonical-slug -> wire-apiModel routing table (for Bedrock/Vertex/custom gateways).
+// canonical-slug -> wire-apiModel routing table for the active Claude instance.
 func (s *Service) ClaudeModelCatalogAndRoutes() ([]ModelOption, map[string]string) {
 	s.claudeMu.Lock()
-	defer s.claudeMu.Unlock()
-	if s.claudeCachedProbe != nil && len(s.claudeCachedProbe.Models) > 0 {
-		return append([]ModelOption(nil), s.claudeCachedProbe.Models...), maps.Clone(s.claudeCachedProbe.ModelRoutes)
+	activeID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+	s.claudeMu.Unlock()
+	return s.ClaudeModelCatalogAndRoutesForInstance(activeID)
+}
+
+// ClaudeModelCatalogAndRoutesForInstance returns the probed model catalog and routing table
+// isolated to one named Claude account instance (so concurrent OAuth & Bedrock/Gateway sessions
+// never collide on models or wire routes).
+func (s *Service) ClaudeModelCatalogAndRoutesForInstance(providerInstanceID string) ([]ModelOption, map[string]string) {
+	instID := normalizeClaudeInstanceID(providerInstanceID)
+	s.claudeMu.Lock()
+	if entry := s.claudeProbesByInstance[instID]; entry != nil && len(entry.status.Models) > 0 {
+		models := append([]ModelOption(nil), entry.status.Models...)
+		routes := maps.Clone(entry.status.ModelRoutes)
+		s.claudeMu.Unlock()
+		return models, routes
 	}
-	return mergeClaudeModels(nil, s.claudeCfg.CustomModels, "", nil), nil
+	if instID == normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID) && s.claudeCachedProbe != nil && len(s.claudeCachedProbe.Models) > 0 {
+		models := append([]ModelOption(nil), s.claudeCachedProbe.Models...)
+		routes := maps.Clone(s.claudeCachedProbe.ModelRoutes)
+		s.claudeMu.Unlock()
+		return models, routes
+	}
+	s.claudeMu.Unlock()
+	cfg := s.ClaudeConfigForInstance(instID)
+	return mergeClaudeModels(nil, cfg.CustomModels, "", nil), nil
+}
+
+// ProbeClaudeWorkspaceSnapshot probes a specific project cwd for a named Claude instance to inspect
+// project-level `.claude/settings.json` model routes, effort caps, and settings fingerprint.
+func (s *Service) ProbeClaudeWorkspaceSnapshot(ctx context.Context, instanceID, cwd string) (ClaudeCapabilitiesProbe, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	binPath := s.ResolveClaudeBinaryPath(ctx)
+	if binPath == "" {
+		return ClaudeCapabilitiesProbe{}, errors.New("Claude Code CLI (`claude`) is not installed")
+	}
+	instID := normalizeClaudeInstanceID(instanceID)
+	cfg := s.ClaudeConfigForInstance(instID)
+	cfgDir := s.ResolveClaudeConfigDirForInstance(instID)
+	baseEnv, _ := s.buildBaseEnvironment(ctx)
+	return ProbeClaudeWorkspaceSnapshot(ctx, binPath, cfgDir, cwd, baseEnv, cfg.Env)
+}
+
+// ClaudeProbeFingerprintForInstance returns the probe settings fingerprint captured for an instance
+// (used by ClaudeCodeModelRoutes equivalence check before applying global routes to a project cwd).
+func (s *Service) ClaudeProbeFingerprintForInstance(providerInstanceID string) string {
+	instID := normalizeClaudeInstanceID(providerInstanceID)
+	s.claudeMu.Lock()
+	defer s.claudeMu.Unlock()
+	if entry := s.claudeProbesByInstance[instID]; entry != nil {
+		return entry.status.SettingsFingerprint
+	}
+	if instID == normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID) && s.claudeCachedProbe != nil {
+		return s.claudeCachedProbe.SettingsFingerprint
+	}
+	return ""
 }
 
 // ClaudeScopedLimitName returns the probed model-scoped rate-limit bucket display name (if any).
 func (s *Service) ClaudeScopedLimitName() string {
 	s.claudeMu.Lock()
+	activeID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+	s.claudeMu.Unlock()
+	return s.ClaudeScopedLimitNameForInstance(activeID)
+}
+
+// ClaudeScopedLimitNameForInstance returns the model-scoped rate-limit bucket display name for one instance.
+func (s *Service) ClaudeScopedLimitNameForInstance(providerInstanceID string) string {
+	instID := normalizeClaudeInstanceID(providerInstanceID)
+	s.claudeMu.Lock()
 	defer s.claudeMu.Unlock()
-	if s.claudeCachedProbe != nil {
+	if entry := s.claudeProbesByInstance[instID]; entry != nil {
+		return entry.status.ScopedLimitName
+	}
+	if instID == normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID) && s.claudeCachedProbe != nil {
 		return s.claudeCachedProbe.ScopedLimitName
 	}
 	return ""
 }
 
-// HandleClaudeRateLimitEvent merges a streamed `rate_limit_event` frame into the cached Claude
-// account rate limits and broadcasts `account_rate_limits_updated` to connected clients.
+// HandleClaudeRateLimitEvent merges a streamed `rate_limit_event` frame into the active Claude instance.
 func (s *Service) HandleClaudeRateLimitEvent(raw json.RawMessage) {
+	s.claudeMu.Lock()
+	activeID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
+	s.claudeMu.Unlock()
+	s.HandleClaudeRateLimitEventForInstance(activeID, raw)
+}
+
+// HandleClaudeRateLimitEventForInstance merges a streamed `rate_limit_event` frame into the exact
+// Claude account instance that emitted it (preventing multi-account rate-limit crosstalk) and
+// broadcasts `account_rate_limits_updated`.
+func (s *Service) HandleClaudeRateLimitEventForInstance(providerInstanceID string, raw json.RawMessage) {
 	if len(raw) == 0 {
 		return
 	}
+	instID := normalizeClaudeInstanceID(providerInstanceID)
 	s.claudeMu.Lock()
+	activeID := normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID)
 	scopedName := ""
 	var current *usagesvc.ProviderAccountLimits
 	var email, planLabel string
-	if s.claudeCachedProbe != nil {
-		scopedName = s.claudeCachedProbe.ScopedLimitName
-		email = s.claudeCachedProbe.Email
-		planLabel = s.claudeCachedProbe.PlanLabel
-		if s.claudeCachedProbe.UsageLimits != nil {
-			cp := *s.claudeCachedProbe.UsageLimits
-			cp.Windows = append([]usagesvc.LimitWindow(nil), s.claudeCachedProbe.UsageLimits.Windows...)
+	var src *ClaudeStatus
+	if entry := s.claudeProbesByInstance[instID]; entry != nil {
+		src = &entry.status
+	} else if instID == activeID && s.claudeCachedProbe != nil {
+		src = s.claudeCachedProbe
+	}
+	if src != nil {
+		scopedName = src.ScopedLimitName
+		email = src.Email
+		planLabel = src.PlanLabel
+		if src.UsageLimits != nil {
+			cp := *src.UsageLimits
+			cp.Windows = append([]usagesvc.LimitWindow(nil), src.UsageLimits.Windows...)
 			current = &cp
 		}
 	}
@@ -1356,7 +2047,7 @@ func (s *Service) HandleClaudeRateLimitEvent(raw json.RawMessage) {
 	}
 	nowISO := time.Now().UTC().Format(time.RFC3339)
 	if current == nil {
-		acctKey := "claude:default"
+		acctKey := "claude:" + instID
 		if email != "" {
 			acctKey = "claude:" + strings.ToLower(email)
 		}
@@ -1382,7 +2073,13 @@ func (s *Service) HandleClaudeRateLimitEvent(raw json.RawMessage) {
 	}
 
 	s.claudeMu.Lock()
-	if s.claudeCachedProbe != nil {
+	if entry := s.claudeProbesByInstance[instID]; entry != nil {
+		cp := *current
+		cp.Windows = append([]usagesvc.LimitWindow(nil), current.Windows...)
+		entry.status.UsageLimits = &cp
+		entry.hasUsage = true
+	}
+	if instID == activeID && s.claudeCachedProbe != nil {
 		cp := *current
 		cp.Windows = append([]usagesvc.LimitWindow(nil), current.Windows...)
 		s.claudeCachedProbe.UsageLimits = &cp
@@ -1429,21 +2126,28 @@ func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess Session, 
 		return "", errors.New("Claude Code CLI (`claude`) is not installed")
 	}
 	hist := s.loadClaudeSessionData(sess.ID)
+	turns := hist.Turns
+	if len(turns) == 0 && sess.ActiveNativeThreadID() != "" {
+		cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
+		turns, _ = ReadClaudeTranscriptTurns(cfgDir, sess.ActiveNativeThreadID())
+	}
 	var snippetParts []string
-	for _, tr := range hist.Turns {
+	totalChars := 0
+	const maxTitleContextChars = 8000
+	for _, tr := range turns {
 		for _, it := range tr.Items {
 			if (it.Kind == "user" || it.Kind == "assistant") && strings.TrimSpace(it.Text) != "" {
-				txt := strings.TrimSpace(it.Text)
-				if len(txt) > 400 {
-					txt = txt[:400]
-				}
-				snippetParts = append(snippetParts, strings.ToUpper(it.Kind)+": "+txt)
-				if len(snippetParts) >= 4 {
+				remaining := maxTitleContextChars - totalChars
+				if remaining <= 0 {
 					break
 				}
+				txt := truncateUTF8Runes(strings.TrimSpace(it.Text), min(1200, remaining))
+				part := strings.ToUpper(it.Kind) + ": " + txt
+				snippetParts = append(snippetParts, part)
+				totalChars += len(part)
 			}
 		}
-		if len(snippetParts) >= 4 {
+		if totalChars >= maxTitleContextChars {
 			break
 		}
 	}
@@ -1452,9 +2156,11 @@ func (s *Service) GenerateClaudeSessionTitle(ctx context.Context, sess Session, 
 	}
 	prompt := s.sessionTitlePrompt(sess, regenerate) + "\n\nConversation:\n" + strings.Join(snippetParts, "\n")
 	res, err := s.GenerateClaudeText(ctx, ClaudeTextGenRequest{
-		Kind:   ClaudeTextGenKindTitle,
-		Prompt: prompt,
-		Model:  "claude-haiku-4-5",
+		Kind:              ClaudeTextGenKindTitle,
+		Prompt:            prompt,
+		Model:             "claude-haiku-4-5",
+		InstanceID:        sess.UserSelection.ProviderInstanceID,
+		IncludeJSONSchema: true,
 	})
 	if err != nil {
 		return "", err
@@ -1481,8 +2187,13 @@ func (s *Service) ClaudePermissionRules(ctx context.Context, sessionID string) (
 
 type claudeMCPOAuthSession interface {
 	MCPServerStatus(ctx context.Context) ([]ClaudeMCPServerStatus, error)
+	ReconnectMCPServer(ctx context.Context, serverName string) error
 	AuthenticateMCPServer(ctx context.Context, serverName string) (string, error)
 	SubmitMCPOAuthCallback(ctx context.Context, serverName, callbackURL string) error
+}
+
+type claudePromptCacheTTLSession interface {
+	PromptCacheTTLMs() int64
 }
 
 type claudeTaskStopSession interface {
@@ -1491,6 +2202,55 @@ type claudeTaskStopSession interface {
 
 type backgroundTaskGuardSession interface {
 	HasRunningBackgroundTasks() bool
+}
+
+type backgroundTaskCountSession interface {
+	RunningBackgroundTaskCount() int
+}
+
+func (s *Service) providerBackgroundTaskCountsBySession() map[string]int {
+	s.providerMu.Lock()
+	defer s.providerMu.Unlock()
+	if len(s.providerSessions) == 0 {
+		return nil
+	}
+	var counts map[string]int
+	for sid, managed := range s.providerSessions {
+		if managed == nil || managed.ps == nil || sid == "" {
+			continue
+		}
+		var n int
+		if cs, ok := managed.ps.(backgroundTaskCountSession); ok {
+			n = cs.RunningBackgroundTaskCount()
+		} else if guard, ok := managed.ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
+			n = 1
+		}
+		if n > 0 {
+			if counts == nil {
+				counts = make(map[string]int, 2)
+			}
+			counts[sid] = n
+		}
+	}
+	return counts
+}
+
+func (s *Service) providerBackgroundTaskCount(sessionID string) int {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return 0
+	}
+	ps := s.activeProviderSession(sid)
+	if ps == nil {
+		return 0
+	}
+	if cs, ok := ps.(backgroundTaskCountSession); ok {
+		return cs.RunningBackgroundTaskCount()
+	}
+	if guard, ok := ps.(backgroundTaskGuardSession); ok && guard.HasRunningBackgroundTasks() {
+		return 1
+	}
+	return 0
 }
 
 func (s *Service) activeProviderSession(sessionID string) ProviderSession {
@@ -1541,6 +2301,55 @@ func (s *Service) SubmitClaudeMCPOAuthCallback(ctx context.Context, sessionID, s
 	return mcpSess.SubmitMCPOAuthCallback(ctx, serverName, callbackURL)
 }
 
+// ReconnectClaudeMCPServer reconnects an external MCP server on an active Claude session.
+func (s *Service) ReconnectClaudeMCPServer(ctx context.Context, sessionID, serverName string) error {
+	ps := s.activeProviderSession(sessionID)
+	if ps == nil {
+		return errors.New("Claude session has no active process")
+	}
+	mcpSess, ok := ps.(claudeMCPOAuthSession)
+	if !ok {
+		return ErrUnsupportedCapability
+	}
+	return mcpSess.ReconnectMCPServer(ctx, serverName)
+}
+
+// HandleClaudeResumeCompactionNever persists IdleCompactionMode="never" on the target instance
+// when the user picks "Never ask again" in Claude CLI's resume-compaction dialog.
+func (s *Service) HandleClaudeResumeCompactionNever(providerInstanceID string) {
+	instID := normalizeClaudeInstanceID(providerInstanceID)
+	s.claudeMu.Lock()
+	cfg := cloneClaudeConfig(s.claudeCfg)
+	if normalizeClaudeInstanceID(cfg.ActiveInstanceID) == instID {
+		cfg.IdleCompactionMode = ClaudeIdleCompactionNever
+	}
+	for i := range cfg.Instances {
+		if normalizeClaudeInstanceID(cfg.Instances[i].ID) == instID {
+			cfg.Instances[i].IdleCompactionMode = ClaudeIdleCompactionNever
+		}
+	}
+	s.claudeCfg = normalizeClaudeConfig(cfg)
+	s.saveClaudeConfigLocked()
+	s.claudeMu.Unlock()
+	s.maybeBroadcastClaudeStatus(context.Background())
+}
+
+// HandleClaudeSessionTitleChanged updates a Kong session's title when Claude CLI emits
+// `session_title_changed` or a `/rename` local command finishes.
+func (s *Service) HandleClaudeSessionTitleChanged(sessionID, title string) {
+	sid := strings.TrimSpace(sessionID)
+	clean := strings.TrimSpace(title)
+	if sid == "" || clean == "" {
+		return
+	}
+	if _, snap, err := s.store.UpdateSession(sid, func(st *Session) {
+		st.Title = clean
+		st.TitleAuto = false
+	}); err == nil {
+		s.notifyIndexChanged(s.withPendingCounts(snap))
+	}
+}
+
 // StopClaudeTask stops a single background command or subagent task inside an active Claude session.
 func (s *Service) StopClaudeTask(ctx context.Context, sessionID, taskID string) error {
 	ps := s.activeProviderSession(sessionID)
@@ -1554,15 +2363,44 @@ func (s *Service) StopClaudeTask(ctx context.Context, sessionID, taskID string) 
 	return taskSess.StopTask(ctx, taskID)
 }
 
-func (s *Service) claudeIdleCompactionDelay() time.Duration {
-	s.claudeMu.Lock()
-	cached := s.claudeCachedProbe
-	s.claudeMu.Unlock()
-	// Fire shortly before prompt cache expires: ~55m for 1h OAuth subscription cache, ~4m for 5m API key/Bedrock/Vertex cache.
-	if cached != nil && (cached.CustomEndpoint != "" || (cached.APIProvider != "" && cached.APIProvider != "firstParty") || cached.Account.AuthMode == "apiKey") {
-		return 4 * time.Minute
+func (s *Service) claudeIdleCompactionDelay(providerInstanceID string, mode string, promptCacheTTLMs int64) time.Duration {
+	if mode == ClaudeIdleCompactionAfterIdle {
+		return 5 * time.Minute
 	}
-	return 55 * time.Minute
+	const lead = 2 * time.Minute
+	if promptCacheTTLMs > int64(lead/time.Millisecond) {
+		return time.Duration(promptCacheTTLMs)*time.Millisecond - lead
+	}
+	instID := normalizeClaudeInstanceID(providerInstanceID)
+	s.claudeMu.Lock()
+	var cached *ClaudeStatus
+	if entry := s.claudeProbesByInstance[instID]; entry != nil {
+		cp := entry.status
+		cached = &cp
+	} else if instID == normalizeClaudeInstanceID(s.claudeCfg.ActiveInstanceID) && s.claudeCachedProbe != nil {
+		cp := *s.claudeCachedProbe
+		cached = &cp
+	}
+	s.claudeMu.Unlock()
+	// Fire 2m before prompt cache expires: 58m for 1h OAuth subscription cache, 3m for 5m API key/Bedrock/Vertex cache.
+	if cached != nil && (cached.CustomEndpoint != "" || (cached.APIProvider != "" && cached.APIProvider != "firstParty") || cached.Account.AuthMode == "apiKey") {
+		return 3 * time.Minute
+	}
+	return 58 * time.Minute
+}
+
+func lastClaudeTurnWasCompact(turns []HydrateTurn) bool {
+	if len(turns) == 0 {
+		return false
+	}
+	last := turns[len(turns)-1]
+	for _, it := range last.Items {
+		if it.Kind == "user" {
+			t := strings.TrimSpace(it.Text)
+			return t == "/compact" || strings.HasPrefix(t, "/compact ")
+		}
+	}
+	return false
 }
 
 func (s *Service) cancelClaudeIdleCompactionTimer(sessionID string) {
@@ -1579,34 +2417,56 @@ func (s *Service) cancelClaudeIdleCompactionTimer(sessionID string) {
 	}
 }
 
-// scheduleClaudeIdleCompactionTimer arms a one-shot timer (zero polling) when IdleCompactionMode == "before_expiry"
-// and a Claude session finishes a turn at >= 200K context tokens so compaction runs while the prompt cache is still warm.
+// scheduleClaudeIdleCompactionTimer arms a one-shot timer (zero polling) when IdleCompactionMode is
+// "before_expiry" or "after_idle" and a Claude session finishes a turn at >= 200K context tokens so
+// compaction runs while the prompt cache is still warm without looping or disturbing hidden children.
 func (s *Service) scheduleClaudeIdleCompactionTimer(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
 	s.cancelClaudeIdleCompactionTimer(sid)
-	cfg := s.ClaudeConfigSnapshot()
-	if cfg.IdleCompactionMode != ClaudeIdleCompactionBeforeExpiry {
-		return
-	}
 	sess, _, ok := s.store.FindSession(sid)
 	if !ok || sess.EffectiveEngine() != EngineClaude || sess.ArchivedAt != nil {
 		return
 	}
+	// Never auto-compact hidden subagent/sidechat children or sessions with pending approvals/merge-backs.
+	if sess.IsProviderNativeSubagent() || sess.IsSideChat() || sess.IsSwarmChild() || sess.Lineage.Kind == LineageKindSubagent {
+		return
+	}
+	if s.pendingCountForSession(sid) > 0 || (sess.SideChat != nil && sess.SideChat.MergeBackPending) {
+		return
+	}
+	instID := sess.UserSelection.ProviderInstanceID
+	cfg := s.ClaudeConfigForInstance(instID)
+	mode := cfg.IdleCompactionMode
+	if mode != ClaudeIdleCompactionBeforeExpiry && mode != ClaudeIdleCompactionAfterIdle {
+		return
+	}
 	hist := s.loadClaudeSessionData(sid)
+	if lastClaudeTurnWasCompact(hist.Turns) {
+		return
+	}
 	var ctxTok int64
+	var ttlMs int64
 	if hist.TokenUsage != nil {
 		ctxTok = hist.TokenUsage.LastInputTokens
 		if ctxTok <= 0 {
 			ctxTok = hist.TokenUsage.InputTokens
 		}
+		ttlMs = hist.TokenUsage.PromptCacheTTLMs
+	}
+	if ttlMs <= 0 {
+		if ps := s.activeProviderSession(sid); ps != nil {
+			if ttlSess, ok := ps.(claudePromptCacheTTLSession); ok {
+				ttlMs = ttlSess.PromptCacheTTLMs()
+			}
+		}
 	}
 	if ctxTok < ClaudeCompactionSuggestionMinTokens {
 		return
 	}
-	delay := s.claudeIdleCompactionDelay()
+	delay := s.claudeIdleCompactionDelay(instID, mode, ttlMs)
 	expectedUpdatedAt := sess.UpdatedAt
 
 	s.claudeMu.Lock()
@@ -1617,11 +2477,15 @@ func (s *Service) scheduleClaudeIdleCompactionTimer(sessionID string) {
 		s.claudeMu.Lock()
 		delete(s.claudeIdleCompactTimers, sid)
 		s.claudeMu.Unlock()
-		if s.ClaudeConfigSnapshot().IdleCompactionMode != ClaudeIdleCompactionBeforeExpiry {
+		cur, _, found := s.store.FindSession(sid)
+		if !found || cur.EffectiveEngine() != EngineClaude || cur.ArchivedAt != nil || cur.Status == "running" ||
+			s.isTurnActive(sid) || s.pendingCountForSession(sid) > 0 ||
+			(cur.SideChat != nil && cur.SideChat.MergeBackPending) ||
+			s.hasBackgroundWorkForSession(sid, time.Now()) || cur.UpdatedAt != expectedUpdatedAt {
 			return
 		}
-		cur, _, found := s.store.FindSession(sid)
-		if !found || cur.EffectiveEngine() != EngineClaude || cur.ArchivedAt != nil || cur.Status == "running" || cur.UpdatedAt != expectedUpdatedAt {
+		curMode := s.ClaudeConfigForInstance(cur.UserSelection.ProviderInstanceID).IdleCompactionMode
+		if curMode != ClaudeIdleCompactionBeforeExpiry && curMode != ClaudeIdleCompactionAfterIdle {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

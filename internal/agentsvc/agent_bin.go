@@ -1191,6 +1191,7 @@ func (s *Service) runPackageUpdateWorker(
 	}()
 
 	cmd := exec.CommandContext(opCtx, binPath, args...)
+	hideCmdWindow(cmd)
 	cmd.Env = env
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -1993,43 +1994,45 @@ func (s *Service) resolveLocalCandidate(ctx context.Context, mergedPath string, 
 		}
 	}
 
-	exeName := codexExecutableFilename()
+	exeNames := binaryCandidateNames(codexExecutableFilename())
 	for _, dir := range splitPathList(mergedPath) {
-		cand := filepath.Join(dir, exeName)
-		if !isExecutableRegularFile(cand) {
-			continue
-		}
-		absCand, err := filepath.Abs(cand)
-		if err != nil {
-			continue
-		}
-		absCand = filepath.Clean(absCand)
-		realCand := absCand
-		if r, err := filepath.EvalSymlinks(absCand); err == nil {
-			realCand = filepath.Clean(r)
-		}
-		if absManaged != "" && (isPathInsideDir(absCand, absManaged) || (realManaged != "" && isPathInsideDir(realCand, realManaged))) {
-			continue
-		}
-		runEnv := prependPackageEnvDirs(baseEnv, absCand, realCand)
-		probe, ok := s.probeBinaryCached(ctx, absCand, runEnv, runHelp)
-		if !ok || !probe.Version.Known {
-			continue
-		}
-		source, updateCmd, updateBin, updateArgs := detectBinaryOwnership(absCand, probe.RealPath, baseEnv, mergedPath)
-		compat, mode := classifyBinaryCompatibility(probe.Version)
-		return resolvedCandidate{
-			Valid:          true,
-			ExecutablePath: absCand,
-			RealPath:       probe.RealPath,
-			Source:         source,
-			Version:        probe.Version,
-			VersionRaw:     probe.Version.Raw,
-			Compatibility:  compat,
-			ProtocolMode:   mode,
-			UpdateCommand:  updateCmd,
-			UpdateBin:      updateBin,
-			UpdateArgs:     updateArgs,
+		for _, exeName := range exeNames {
+			cand := filepath.Join(dir, exeName)
+			if !isExecutableRegularFile(cand) {
+				continue
+			}
+			absCand, err := filepath.Abs(cand)
+			if err != nil {
+				continue
+			}
+			absCand = filepath.Clean(absCand)
+			realCand := absCand
+			if r, err := filepath.EvalSymlinks(absCand); err == nil {
+				realCand = filepath.Clean(r)
+			}
+			if absManaged != "" && (isPathInsideDir(absCand, absManaged) || (realManaged != "" && isPathInsideDir(realCand, realManaged))) {
+				continue
+			}
+			runEnv := prependPackageEnvDirs(baseEnv, absCand, realCand)
+			probe, ok := s.probeBinaryCached(ctx, absCand, runEnv, runHelp)
+			if !ok || !probe.Version.Known {
+				continue
+			}
+			source, updateCmd, updateBin, updateArgs := detectBinaryOwnership(absCand, probe.RealPath, baseEnv, mergedPath)
+			compat, mode := classifyBinaryCompatibility(probe.Version)
+			return resolvedCandidate{
+				Valid:          true,
+				ExecutablePath: absCand,
+				RealPath:       probe.RealPath,
+				Source:         source,
+				Version:        probe.Version,
+				VersionRaw:     probe.Version.Raw,
+				Compatibility:  compat,
+				ProtocolMode:   mode,
+				UpdateCommand:  updateCmd,
+				UpdateBin:      updateBin,
+				UpdateArgs:     updateArgs,
+			}
 		}
 	}
 	return resolvedCandidate{}
@@ -2157,6 +2160,7 @@ func probeAppServerHelp(ctx context.Context, binPath string, env []string) bool 
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(probeCtx, binPath, "app-server", "--help")
+	hideCmdWindow(cmd)
 	if len(env) > 0 {
 		cmd.Env = env
 	}
@@ -2279,6 +2283,7 @@ func (s *Service) queryHomebrewLatestVersion(ctx context.Context, brewBin, pkgNa
 		args = []string{"info", "--json=v2", "--cask", pkgName}
 	}
 	cmd := exec.CommandContext(infoCtx, brewBin, args...)
+	hideCmdWindow(cmd)
 	cmd.Env = env
 	out, err := cmd.Output()
 	if err != nil {

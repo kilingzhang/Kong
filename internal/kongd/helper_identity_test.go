@@ -38,9 +38,9 @@ designated => identifier "app.kong.server" and anchor apple generic and certific
 
 func withIdentityRunner(t *testing.T, out string, descErr error) {
 	t.Helper()
-	prev := hostCapCodesignRunner
-	t.Cleanup(func() { hostCapCodesignRunner = prev })
-	hostCapCodesignRunner = func(args ...string) (string, error) {
+	prev := remoteHostCodesignRunner
+	t.Cleanup(func() { remoteHostCodesignRunner = prev })
+	remoteHostCodesignRunner = func(args ...string) (string, error) {
 		for _, a := range args {
 			if a == "--verbose=4" {
 				return out, descErr
@@ -50,11 +50,11 @@ func withIdentityRunner(t *testing.T, out string, descErr error) {
 	}
 }
 
-func TestVerifyHostCapHelperIdentity(t *testing.T) {
-	reqs := HostCapHelperRequirements{BundleID: "app.kong.server", TeamID: "SD58V5WA54", Requirement: "app.kong.server"}
+func TestVerifyRemoteHostHelperIdentity(t *testing.T) {
+	reqs := RemoteHostHelperRequirements{BundleID: "app.kong.server", TeamID: "SD58V5WA54", Requirement: "app.kong.server"}
 	t.Run("accepts signed developer id helper", func(t *testing.T) {
 		withIdentityRunner(t, goodHelperIdentity, nil)
-		if err := verifyHostCapHelperIdentity(fakeHelperApp(t), reqs); err != nil {
+		if err := verifyRemoteHostHelperIdentity(fakeHelperApp(t), reqs); err != nil {
 			t.Fatalf("want accept, got %v", err)
 		}
 	})
@@ -62,7 +62,7 @@ func TestVerifyHostCapHelperIdentity(t *testing.T) {
 		withIdentityRunner(t, goodHelperIdentity, nil)
 		bad := reqs
 		bad.TeamID = "OTHERTEAM1"
-		if err := verifyHostCapHelperIdentity(fakeHelperApp(t), bad); err == nil {
+		if err := verifyRemoteHostHelperIdentity(fakeHelperApp(t), bad); err == nil {
 			t.Fatal("want rejection")
 		}
 	})
@@ -70,7 +70,7 @@ func TestVerifyHostCapHelperIdentity(t *testing.T) {
 		withIdentityRunner(t, strings.Replace(goodHelperIdentity, "flags=0x10000(runtime)", "flags=0x0(none)", 1), nil)
 		noAuthority := strings.ReplaceAll(goodHelperIdentity, "Authority=Developer ID Application: Example Developer (SD58V5WA54)\n", "")
 		withIdentityRunner(t, strings.Replace(noAuthority, "flags=0x10000(runtime)", "flags=0x0(none)", 1), nil)
-		if err := verifyHostCapHelperIdentity(fakeHelperApp(t), reqs); err == nil {
+		if err := verifyRemoteHostHelperIdentity(fakeHelperApp(t), reqs); err == nil {
 			t.Fatal("want rejection")
 		}
 	})
@@ -79,35 +79,35 @@ func TestVerifyHostCapHelperIdentity(t *testing.T) {
 		adhoc = strings.ReplaceAll(adhoc, "Signature=adhoc\n", "")
 		adhoc = strings.ReplaceAll(adhoc, "TeamIdentifier=SD58V5WA54", "TeamIdentifier=not set")
 		withIdentityRunner(t, adhoc, nil)
-		if err := verifyHostCapHelperIdentity(fakeHelperApp(t), reqs); err == nil {
+		if err := verifyRemoteHostHelperIdentity(fakeHelperApp(t), reqs); err == nil {
 			t.Fatal("want rejection")
 		}
 	})
 	t.Run("rejects missing timestamp", func(t *testing.T) {
 		noTS := strings.Replace(goodHelperIdentity, "Timestamp=Nov 19, 2026 at 10:00:00", "Timestamp=none", 1)
 		withIdentityRunner(t, noTS, nil)
-		if err := verifyHostCapHelperIdentity(fakeHelperApp(t), reqs); err == nil {
+		if err := verifyRemoteHostHelperIdentity(fakeHelperApp(t), reqs); err == nil {
 			t.Fatal("want rejection")
 		}
 	})
 	t.Run("rejects missing executable", func(t *testing.T) {
 		withIdentityRunner(t, goodHelperIdentity, nil)
-		if err := verifyHostCapHelperIdentity(filepath.Join(t.TempDir(), "missing.app"), reqs); err == nil {
+		if err := verifyRemoteHostHelperIdentity(filepath.Join(t.TempDir(), "missing.app"), reqs); err == nil {
 			t.Fatal("want rejection")
 		}
 	})
 }
 
-func TestHostCapHasHardenedRuntimeRequiresFlag(t *testing.T) {
-	ident := parseHostCapHelperIdentity(strings.Replace(goodHelperIdentity, "flags=0x10000(runtime)", "flags=0x0(none)", 1))
+func TestRemoteHostHasHardenedRuntimeRequiresFlag(t *testing.T) {
+	ident := parseRemoteHostHelperIdentity(strings.Replace(goodHelperIdentity, "flags=0x10000(runtime)", "flags=0x0(none)", 1))
 	if len(ident.Authorities) == 0 {
 		t.Fatal("fixture lost its Developer ID authority")
 	}
-	if hostCapHasHardenedRuntime(ident) {
+	if remoteHostHasHardenedRuntime(ident) {
 		t.Fatal("a Developer ID certificate alone must not satisfy hardened runtime")
 	}
-	ident = parseHostCapHelperIdentity(goodHelperIdentity)
-	if !hostCapHasHardenedRuntime(ident) {
+	ident = parseRemoteHostHelperIdentity(goodHelperIdentity)
+	if !remoteHostHasHardenedRuntime(ident) {
 		t.Fatal("runtime flag should satisfy hardened runtime")
 	}
 }

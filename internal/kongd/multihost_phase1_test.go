@@ -244,7 +244,7 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		t.Fatalf("expected local caller to see token, got %+v", localHosts.Hosts)
 	}
 
-	// Privileged RPCs must be rejected for paired_bearer!
+	// Strictly local-only RPCs must still be rejected for paired_bearer!
 	for _, tc := range []struct {
 		method string
 		params any
@@ -252,13 +252,19 @@ func TestRemoteAdmissionMatrixAndPrivilegeGuards(t *testing.T) {
 		{"server.stop", map[string]any{"if_idle": true}},
 		{"creation.build", map[string]any{}},
 		{"creation.status", map[string]any{"bundle_info": map[string]any{"app_path": "/tmp/evil"}}},
-		{"management.status", map[string]any{}},
-		{"management.pairing.list", map[string]any{}},
+		{"management.pairing.mint", map[string]any{"label": "Sneaky"}},
 		{"hosts.put", HostRecord{Label: "Unauthorized", Endpoints: []string{"https://evil.example"}}},
 	} {
 		if _, err := remoteCli.CallRaw(ctx, tc.method, tc.params); err == nil {
-			t.Fatalf("expected privileged method %s to be denied to paired_bearer", tc.method)
+			t.Fatalf("expected strictly local method %s to be denied to paired_bearer", tc.method)
 		}
+	}
+	// Interconnected device management RPCs are allowed for paired_bearer!
+	if st, err := remoteCli.GetStatus(ctx); err != nil || !st.Running {
+		t.Fatalf("expected paired_bearer management.status to succeed, got st=%+v err=%v", st, err)
+	}
+	if list, err := remoteCli.ListPairedClients(ctx); err != nil || len(list) != 1 {
+		t.Fatalf("expected paired_bearer management.pairing.list to succeed, got list=%+v err=%v", list, err)
 	}
 	// Read-only creation.status (empty input) remains allowed so remote status panels do not crash.
 	if _, err := remoteCli.CallRaw(ctx, "creation.status", nil); err != nil {

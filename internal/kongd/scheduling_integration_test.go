@@ -2328,8 +2328,11 @@ func TestMarshalBoundedSwarmBoardDeltaNotification_PopsTrailingWithoutSkippingSe
 func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHydrate(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
+	turnDone := make(chan struct{})
+	turnRan := false
 
 	acpDrv := newScriptedMockDriver(agentsvc.DriverACP, func(ctx context.Context, ps *scriptedMockSession, _ agentsvc.ProviderTurnRequest, turnID string) {
+		defer close(turnDone)
 		select {
 		case started <- struct{}{}:
 		default:
@@ -2358,6 +2361,9 @@ func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHy
 	}
 	t.Cleanup(func() {
 		close(release)
+		if turnRan {
+			<-turnDone
+		}
 		_ = srv.agent.Close()
 	})
 
@@ -2385,6 +2391,7 @@ func TestSchedulingIntegration_ACPAntigravityLiveProviderSessionInterruptSteerHy
 	}
 	select {
 	case <-started:
+		turnRan = true
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for ACP turn to start")
 	}

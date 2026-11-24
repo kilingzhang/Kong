@@ -187,6 +187,15 @@ func (m *Module) gateway() agentsvc.MCPGateway {
 	return m.host.Gateway()
 }
 
+func (m *Module) emitGoalState(sessionID string, g *agentsvc.GoalState) {
+	if m.host == nil {
+		return
+	}
+	if emitter, ok := m.host.(agentsvc.GoalStateEmitter); ok {
+		emitter.EmitGoalState(sessionID, g.Clone())
+	}
+}
+
 func (m *Module) inspector() agentsvc.SwarmPendingInspector {
 	m.mu.Lock()
 	insp := m.swarmInspector
@@ -338,6 +347,7 @@ func (m *Module) SetGoal(ctx context.Context, sessionID string, opts SetOptions)
 	if gw := m.gateway(); gw != nil {
 		gw.NotifyToolsChanged(sessionID)
 	}
+	m.emitGoalState(sessionID, updated.Schedulers.Goal)
 	m.host.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   EventKindGoalSet,
@@ -383,6 +393,7 @@ func (m *Module) PauseGoal(ctx context.Context, sessionID, reason string) (Comma
 	if gw := m.gateway(); gw != nil {
 		gw.NotifyToolsChanged(sessionID)
 	}
+	m.emitGoalState(sessionID, updated.Schedulers.Goal)
 	detail := strings.TrimSpace(reason)
 	if detail == "" {
 		detail = FormatStatus(updated.Schedulers.Goal, now)
@@ -427,12 +438,20 @@ func (m *Module) ResumeGoal(ctx context.Context, sessionID string, overrides Bud
 		}
 		if overrides.MaxTurns > 0 {
 			s.Schedulers.Goal.MaxTurns = overrides.MaxTurns
+		} else if s.Schedulers.Goal.MaxTurns > 0 && s.Schedulers.Goal.UsedTurns >= s.Schedulers.Goal.MaxTurns {
+			// Resuming an already turn-budget-exhausted Goal without an explicit cap
+			// lifts the exhausted limit so Resume runs instead of immediately re-pausing.
+			s.Schedulers.Goal.MaxTurns = 0
 		}
 		if overrides.MaxTokens > 0 {
 			s.Schedulers.Goal.MaxTokens = overrides.MaxTokens
+		} else if s.Schedulers.Goal.MaxTokens > 0 && s.Schedulers.Goal.UsedTokens >= s.Schedulers.Goal.MaxTokens {
+			s.Schedulers.Goal.MaxTokens = 0
 		}
 		if overrides.Minutes > 0 {
 			s.Schedulers.Goal.DeadlineUnix = now.Add(time.Duration(overrides.Minutes) * time.Minute).Unix()
+		} else if s.Schedulers.Goal.DeadlineUnix > 0 && now.Unix() >= s.Schedulers.Goal.DeadlineUnix {
+			s.Schedulers.Goal.DeadlineUnix = 0
 		}
 		s.Schedulers.Goal.Status = StatusActive
 		s.Schedulers.Goal.UpdatedAt = now.Unix()
@@ -447,6 +466,7 @@ func (m *Module) ResumeGoal(ctx context.Context, sessionID string, overrides Bud
 	if gw := m.gateway(); gw != nil {
 		gw.NotifyToolsChanged(sessionID)
 	}
+	m.emitGoalState(sessionID, updated.Schedulers.Goal)
 	m.host.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   EventKindGoalResumed,
@@ -484,6 +504,7 @@ func (m *Module) ClearGoal(ctx context.Context, sessionID string) (CommandResult
 		gw.NotifyToolsChanged(sessionID)
 	}
 	if hadGoal {
+		m.emitGoalState(sessionID, nil)
 		m.host.EmitSchedulerEvent(sessionID, agentsvc.SchedulerEventMeta{
 			Module:      ModuleID,
 			EventKind:   EventKindGoalCleared,
@@ -513,15 +534,17 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 
 	now := m.now()
 	if reason := budgetExceededReason(g, now); reason != "" {
-		g.Status = StatusPaused
+		g.Status = StatusBudgetLimited
 		g.UpdatedAt = now.Unix()
 		if m.host != nil {
-			_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+			if updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
 				if cur.Schedulers.Goal != nil {
-					cur.Schedulers.Goal.Status = StatusPaused
+					cur.Schedulers.Goal.Status = StatusBudgetLimited
 					cur.Schedulers.Goal.UpdatedAt = now.Unix()
 				}
-			})
+			}); err == nil {
+				m.emitGoalState(s.ID, updated.Schedulers.Goal)
+			}
 		}
 		if gw := m.gateway(); gw != nil {
 			gw.NotifyToolsChanged(s.ID)
@@ -550,28 +573,37 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 	st.lastReconciledKey = ""
 	m.mu.Unlock()
 	if m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		if updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
 			if cur.Schedulers.Goal != nil && cur.Schedulers.Goal.Status == StatusActive {
 				cur.Schedulers.Goal.UsedTurns = g.UsedTurns
 				cur.Schedulers.Goal.UpdatedAt = now.Unix()
 			}
-		})
+		}); err == nil {
+			m.emitGoalState(s.ID, updated.Schedulers.Goal)
+		}
 	}
 	plan.AppendContext = append(plan.AppendContext, formatGoalContract(s, g, now))
 	return nil
 }
 
-// OnApprovalRequest enforces defense-in-depth capability gating for goal_complete while
-// never blocking interactive user questions (req.IsUserInput == true).
+// OnApprovalRequest enforces defense-in-depth capability gating for goal_complete across all
+// providers (matching both bare and MCP-prefixed tool names) and auto-allows authorized calls
+// so non-full-access runtime modes never stall waiting for user confirmation on goal_complete.
 func (m *Module) OnApprovalRequest(ctx context.Context, s *agentsvc.Session, req agentsvc.ApprovalRequest) (agentsvc.ApprovalDecision, error) {
 	_ = ctx
 	if req.IsUserInput || req.Kind == agentsvc.PendingRequestUserInput {
 		return agentsvc.ApprovalDecision{Action: agentsvc.ApprovalPassThrough}, nil
 	}
-	if strings.TrimSpace(req.ToolName) == ToolGoalComplete && !ExposeGoalComplete(s) {
+	if base, ok := agentsvc.BuiltInControlToolBaseName(req.ToolName); ok && base == ToolGoalComplete {
+		if !ExposeGoalComplete(s) {
+			return agentsvc.ApprovalDecision{
+				Action:    agentsvc.ApprovalDeny,
+				Reason:    fmt.Sprintf("%s: goal_complete is only allowed on an active root-session goal outside orchestrator execute phase", ErrCapabilityDenied),
+				HandledBy: ModuleID,
+			}, nil
+		}
 		return agentsvc.ApprovalDecision{
-			Action:    agentsvc.ApprovalDeny,
-			Reason:    fmt.Sprintf("%s: goal_complete is only allowed on an active root-session goal outside orchestrator execute phase", ErrCapabilityDenied),
+			Action:    agentsvc.ApprovalAllow,
 			HandledBy: ModuleID,
 		}, nil
 	}
@@ -647,32 +679,43 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 	if s == nil || s.Schedulers.Goal == nil || !isRootSession(s) {
 		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
 	}
-	if outcome.GoalCompleted || strings.TrimSpace(outcome.ControlSignal) == ToolGoalComplete {
-		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
-	}
-	if s.Schedulers.Goal.Status != StatusActive {
-		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
-	}
+	now := m.now()
+	completedInTurn := outcome.GoalCompleted || strings.TrimSpace(outcome.ControlSignal) == ToolGoalComplete
 
 	// Re-check persisted state in host in case goal_complete or pause/clear updated it mid-turn.
 	if m.host != nil {
 		if latest, _, ok := m.host.FindSession(s.ID); ok {
-			if latest.Schedulers.Goal == nil || latest.Schedulers.Goal.Status != StatusActive {
-				s.Schedulers.Goal = latest.Schedulers.Goal.Clone()
+			if latest.Schedulers.Goal == nil {
+				s.Schedulers.Goal = nil
 				return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
 			}
-			// Sync token/turn counters from store if newer.
+			// Sync token/turn/time counters from store if newer.
 			if latest.Schedulers.Goal.UsedTokens > s.Schedulers.Goal.UsedTokens {
 				s.Schedulers.Goal.UsedTokens = latest.Schedulers.Goal.UsedTokens
 			}
 			if latest.Schedulers.Goal.UsedTurns > s.Schedulers.Goal.UsedTurns {
 				s.Schedulers.Goal.UsedTurns = latest.Schedulers.Goal.UsedTurns
 			}
+			if latest.Schedulers.Goal.TimeUsedSeconds > s.Schedulers.Goal.TimeUsedSeconds {
+				s.Schedulers.Goal.TimeUsedSeconds = latest.Schedulers.Goal.TimeUsedSeconds
+			}
+			s.Schedulers.Goal.Status = latest.Schedulers.Goal.Status
 		}
 	}
 
+	if completedInTurn || s.Schedulers.Goal.Status == StatusCompleted {
+		// Record the finishing turn's elapsed duration & token usage onto the completed Goal
+		// so the sticky Goal card reflects accurate total runtime even on single-turn completions.
+		if completedInTurn {
+			m.reconcileTurnOutcomeUsage(s, outcome, now)
+		}
+		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
+	}
+	if s.Schedulers.Goal.Status != StatusActive {
+		return agentsvc.SettledAction{Kind: agentsvc.SettledLetRest}, nil
+	}
+
 	// Account any turn-level tokens or elapsed duration not yet recorded via OnStepObserved.
-	now := m.now()
 	m.reconcileTurnOutcomeUsage(s, outcome, now)
 
 	// Never fight explicit user interrupts.
@@ -686,7 +729,13 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 		if reason == "" {
 			reason = "turn failed"
 		}
-		ev := m.pauseForReason(s, "Goal paused: turn failed", reason, now)
+		targetStatus := StatusPaused
+		title := "Goal paused: turn failed"
+		if outcome.IsRateLimited {
+			targetStatus = StatusUsageLimited
+			title = "Goal paused: usage limit reached"
+		}
+		ev := m.pauseForReason(s, targetStatus, title, reason, now)
 		return agentsvc.SettledAction{
 			Kind:          agentsvc.SettledLetRest,
 			Tier:          agentsvc.TierStopGuard,
@@ -697,7 +746,7 @@ func (m *Module) OnTurnSettled(ctx context.Context, s *agentsvc.Session, outcome
 
 	// Re-check budgets after turn settlement to avoid starting a turn that would immediately abort.
 	if reason := budgetExceededReason(s.Schedulers.Goal, now); reason != "" {
-		ev := m.pauseForReason(s, "Goal paused: budget exceeded", reason, now)
+		ev := m.pauseForReason(s, StatusBudgetLimited, "Goal paused: budget exceeded", reason, now)
 		return agentsvc.SettledAction{
 			Kind:          agentsvc.SettledLetRest,
 			Tier:          agentsvc.TierStopGuard,
@@ -809,6 +858,9 @@ func (m *Module) HandleGoalComplete(ctx context.Context, callerSessionID string,
 	if gw := m.gateway(); gw != nil {
 		gw.NotifyToolsChanged(callerSessionID)
 	}
+	if latest, _, ok := m.host.FindSession(callerSessionID); ok {
+		m.emitGoalState(callerSessionID, latest.Schedulers.Goal)
+	}
 	m.host.EmitSchedulerEvent(callerSessionID, agentsvc.SchedulerEventMeta{
 		Module:      ModuleID,
 		EventKind:   EventKindGoalCompleted,
@@ -868,8 +920,8 @@ func (m *Module) reconcileTurnOutcomeUsage(s *agentsvc.Session, outcome agentsvc
 	}
 	s.Schedulers.Goal.UpdatedAt = now.Unix()
 	if m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
-			if cur.Schedulers.Goal != nil && cur.Schedulers.Goal.Status == StatusActive {
+		if updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+			if cur.Schedulers.Goal != nil && (cur.Schedulers.Goal.Status == StatusActive || cur.Schedulers.Goal.Status == StatusCompleted) {
 				if extraTokens > 0 {
 					cur.Schedulers.Goal.UsedTokens += extraTokens
 				}
@@ -878,20 +930,27 @@ func (m *Module) reconcileTurnOutcomeUsage(s *agentsvc.Session, outcome agentsvc
 				}
 				cur.Schedulers.Goal.UpdatedAt = now.Unix()
 			}
-		})
+		}); err == nil {
+			m.emitGoalState(s.ID, updated.Schedulers.Goal)
+		}
 	}
 }
 
-func (m *Module) pauseForReason(s *agentsvc.Session, title, reason string, now time.Time) agentsvc.SchedulerEventMeta {
-	s.Schedulers.Goal.Status = StatusPaused
+func (m *Module) pauseForReason(s *agentsvc.Session, targetStatus, title, reason string, now time.Time) agentsvc.SchedulerEventMeta {
+	if strings.TrimSpace(targetStatus) == "" {
+		targetStatus = StatusPaused
+	}
+	s.Schedulers.Goal.Status = targetStatus
 	s.Schedulers.Goal.UpdatedAt = now.Unix()
 	if m.host != nil {
-		_, _ = m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
+		if updated, err := m.host.UpdateSession(s.ID, func(cur *agentsvc.Session) {
 			if cur.Schedulers.Goal != nil {
-				cur.Schedulers.Goal.Status = StatusPaused
+				cur.Schedulers.Goal.Status = targetStatus
 				cur.Schedulers.Goal.UpdatedAt = now.Unix()
 			}
-		})
+		}); err == nil {
+			m.emitGoalState(s.ID, updated.Schedulers.Goal)
+		}
 	}
 	if gw := m.gateway(); gw != nil {
 		gw.NotifyToolsChanged(s.ID)
@@ -1058,11 +1117,19 @@ func budgetExceededReason(g *agentsvc.GoalState, now time.Time) string {
 	return ""
 }
 
+func goalHasBudgetLimit(g *agentsvc.GoalState) bool {
+	return g != nil && (g.MaxTurns > 0 || g.MaxTokens > 0 || g.DeadlineUnix > 0)
+}
+
 func formatGoalContract(s *agentsvc.Session, g *agentsvc.GoalState, now time.Time) string {
 	var b strings.Builder
 	b.WriteString("<goal_contract>\n")
 	fmt.Fprintf(&b, "objective: %s\n", g.Objective)
-	fmt.Fprintf(&b, "budget: %s\n", formatRemainingBudget(g, now))
+	if goalHasBudgetLimit(g) {
+		fmt.Fprintf(&b, "budget: %s\n", formatRemainingBudget(g, now))
+	} else {
+		fmt.Fprintf(&b, "turn: %d\n", g.UsedTurns)
+	}
 	if isOrchestratorExecuting(s) {
 		b.WriteString("completion: Hand verified work back to planner via orc_enter_plan_mode; only planner may call goal_complete.\n")
 	} else {
@@ -1081,7 +1148,7 @@ func formatRemainingBudget(g *agentsvc.GoalState, now time.Time) string {
 		}
 		parts = append(parts, fmt.Sprintf("turns=%d/%d (remaining=%d)", g.UsedTurns, g.MaxTurns, rem))
 	} else {
-		parts = append(parts, fmt.Sprintf("turns=%d (unlimited)", g.UsedTurns))
+		parts = append(parts, fmt.Sprintf("turns=%d", g.UsedTurns))
 	}
 	if g.MaxTokens > 0 {
 		rem := g.MaxTokens - g.UsedTokens
@@ -1089,8 +1156,6 @@ func formatRemainingBudget(g *agentsvc.GoalState, now time.Time) string {
 			rem = 0
 		}
 		parts = append(parts, fmt.Sprintf("tokens=%d/%d (remaining=%d)", g.UsedTokens, g.MaxTokens, rem))
-	} else {
-		parts = append(parts, fmt.Sprintf("tokens=%d (unlimited)", g.UsedTokens))
 	}
 	if g.DeadlineUnix > 0 {
 		rem := time.Unix(g.DeadlineUnix, 0).Sub(now)
@@ -1098,8 +1163,6 @@ func formatRemainingBudget(g *agentsvc.GoalState, now time.Time) string {
 			rem = 0
 		}
 		parts = append(parts, fmt.Sprintf("time_remaining=%s", formatShortDuration(rem)))
-	} else {
-		parts = append(parts, "time=unlimited")
 	}
 	return strings.Join(parts, " | ")
 }
@@ -1113,17 +1176,29 @@ func buildGoalResumePrompt(objective string) string {
 }
 
 func buildGoalContinuePrompt(g *agentsvc.GoalState, now time.Time) string {
+	if goalHasBudgetLimit(g) {
+		return fmt.Sprintf(
+			"Continue working on the active goal (%s). Remaining budget: %s. Do not stop until the objective is verified, then call goal_complete({summary, evidence}).",
+			g.Objective,
+			formatRemainingBudget(g, now),
+		)
+	}
 	return fmt.Sprintf(
-		"Continue working on the active goal (%s). Remaining budget: %s. Do not stop until the objective is verified, then call goal_complete({summary, evidence}).",
+		"Continue working on the active goal (%s). Do not stop until the objective is verified, then call goal_complete({summary, evidence}).",
 		g.Objective,
-		formatRemainingBudget(g, now),
 	)
 }
 
 func buildGoalPlanReviewPrompt(g *agentsvc.GoalState, now time.Time) string {
+	if goalHasBudgetLimit(g) {
+		return fmt.Sprintf(
+			"Goal review required (%s). Remaining budget: %s. Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call orc_exit_plan_mode({plan}) for the next execution wave.",
+			g.Objective,
+			formatRemainingBudget(g, now),
+		)
+	}
 	return fmt.Sprintf(
-		"Goal review required (%s). Remaining budget: %s. Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call orc_exit_plan_mode({plan}) for the next execution wave.",
+		"Goal review required (%s). Audit the latest diffs and verification outputs. If every requirement is verified, call goal_complete({summary, evidence}); otherwise refine the plan and call orc_exit_plan_mode({plan}) for the next execution wave.",
 		g.Objective,
-		formatRemainingBudget(g, now),
 	)
 }

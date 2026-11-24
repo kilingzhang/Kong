@@ -162,6 +162,109 @@ func (s *Service) promptSuggestionForSession(sessionID string) *PromptSuggestion
 	return &copyPS
 }
 
+// PromptSuggestionForHydrate returns the active prompt suggestion for res when the session
+// is idle with no queued turns or active work and the suggestion matches the newest turn.
+func (s *Service) PromptSuggestionForHydrate(sessionID string, res HydrateResult) *PromptSuggestion {
+	if s == nil || sessionID == "" || res.ActiveTurnID != "" || res.Session.Status != "idle" || res.Session.HasActiveWork() || len(res.QueuedTurns) > 0 || res.Session.IsCreation() || s.hasHeldTurnCompletion(sessionID) {
+		return nil
+	}
+	ps := s.promptSuggestionForSession(sessionID)
+	if ps == nil {
+		return nil
+	}
+	if len(res.Turns) > 0 && res.Turns[len(res.Turns)-1].TurnID != ps.TurnID {
+		return nil
+	}
+	return ps
+}
+
+// PromptSuggestionForAttach returns the active prompt suggestion for an idle session when
+// handling lightweight attach/replay without full turn hydration.
+func (s *Service) PromptSuggestionForAttach(sessionID string) *PromptSuggestion {
+	if s == nil || sessionID == "" {
+		return nil
+	}
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok || sess.IsCreation() || sess.ArchivedAt != nil || sess.Status != "idle" || sess.HasActiveWork() {
+		return nil
+	}
+	if s.activeTurn(sessionID) != "" || len(s.QueuedTurns(sessionID)) > 0 || s.hasHeldTurnCompletion(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+		return nil
+	}
+	return s.promptSuggestionForSession(sessionID)
+}
+
+func (s *Service) recordDriverPromptSuggestion(sessionID, turnID, text string) bool {
+	clean := strings.TrimSpace(text)
+	tid := strings.TrimSpace(turnID)
+	if s == nil || sessionID == "" || clean == "" || tid == "" {
+		return false
+	}
+	sess, _, ok := s.store.FindSession(sessionID)
+	if !ok || sess.IsCreation() || sess.ArchivedAt != nil || sess.IsSubagent() {
+		return false
+	}
+	activeOrHeld := s.hasHeldTurnCompletion(sessionID) || s.hasQueuedTurns(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) || sess.Status != "idle"
+
+	s.runtimeMu.Lock()
+	if !s.experimentalCfg.PromptSuggestions {
+		s.runtimeMu.Unlock()
+		return false
+	}
+	ps := PromptSuggestion{TurnID: tid, Text: clean}
+	if s.promptSuggestions == nil {
+		s.promptSuggestions = make(map[string]PromptSuggestion)
+	}
+	s.promptSuggestions[sessionID] = ps
+	emitNow := !activeOrHeld && s.activeTurnBySession[sessionID] == "" && s.startingTurnBySession[sessionID] == nil
+	if emitNow {
+		delete(s.pendingDriverSugg, sessionID)
+	} else {
+		if s.pendingDriverSugg == nil {
+			s.pendingDriverSugg = make(map[string]PromptSuggestion)
+		}
+		s.pendingDriverSugg[sessionID] = ps
+	}
+	s.runtimeMu.Unlock()
+	return emitNow
+}
+
+func (s *Service) emitPendingDriverPromptSuggestion(sessionID, turnID, threadID string) {
+	if s == nil || sessionID == "" {
+		return
+	}
+	s.runtimeMu.Lock()
+	if !s.experimentalCfg.PromptSuggestions {
+		delete(s.pendingDriverSugg, sessionID)
+		s.runtimeMu.Unlock()
+		return
+	}
+	ps, ok := s.pendingDriverSugg[sessionID]
+	if ok {
+		delete(s.pendingDriverSugg, sessionID)
+	}
+	active := s.activeTurnBySession[sessionID] != "" || s.startingTurnBySession[sessionID] != nil
+	s.runtimeMu.Unlock()
+	if !ok || active || ps.Text == "" || ps.TurnID == "" || (turnID != "" && ps.TurnID != turnID) {
+		return
+	}
+	if s.hasHeldTurnCompletion(sessionID) || s.hasQueuedTurns(sessionID) || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
+		return
+	}
+	if threadID == "" {
+		if sess, _, found := s.store.FindSession(sessionID); found {
+			threadID = sess.ActiveNativeThreadID()
+		}
+	}
+	s.emitEvent(SessionEvent{
+		Type:      "prompt_suggestion",
+		SessionID: sessionID,
+		ThreadID:  threadID,
+		TurnID:    ps.TurnID,
+		Text:      ps.Text,
+	})
+}
+
 type cancelPromptSampleJob struct {
 	reqID  string
 	cancel context.CancelFunc
@@ -173,6 +276,7 @@ func (s *Service) invalidatePromptSuggestionLocked(sessionID string, clearStored
 	}
 	if clearStored {
 		delete(s.promptSuggestions, sessionID)
+		delete(s.pendingDriverSugg, sessionID)
 	}
 	entry := s.inFlightSamples[sessionID]
 	if entry == nil {
@@ -185,6 +289,7 @@ func (s *Service) invalidatePromptSuggestionLocked(sessionID string, clearStored
 func (s *Service) takeAllPromptSamplesLocked(clearStored bool) []cancelPromptSampleJob {
 	if clearStored {
 		clear(s.promptSuggestions)
+		clear(s.pendingDriverSugg)
 	}
 	if len(s.inFlightSamples) == 0 {
 		return nil
@@ -268,7 +373,10 @@ func (s *Service) cancelAllPromptSuggestions() {
 }
 
 func (s *Service) maybeSamplePromptSuggestion(sess Session, threadID, turnID string) {
-	if sess.ID == "" || threadID == "" || turnID == "" || sess.IsCreation() || sess.ArchivedAt != nil {
+	if sess.ID == "" || threadID == "" || turnID == "" || sess.IsCreation() || sess.ArchivedAt != nil || sess.EffectiveEngine() != EngineCodex {
+		return
+	}
+	if s.hasHeldTurnCompletion(sess.ID) || s.hasQueuedTurns(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now()) {
 		return
 	}
 	proc, _, ok := s.currentProc()

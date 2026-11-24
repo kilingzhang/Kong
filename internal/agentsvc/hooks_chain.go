@@ -231,7 +231,7 @@ func (hc *HookChainRunner) RunOnTurnSettled(ctx context.Context, s *Session, out
 	mods := hc.Modules()
 	activeMods := make([]SchedulerModule, 0, len(mods))
 	for _, mod := range mods {
-		if isModuleActiveForSession(s, mod) {
+		if isModuleActiveForSettled(s, mod, outcome) {
 			activeMods = append(activeMods, mod)
 		}
 	}
@@ -527,7 +527,7 @@ func isModuleActiveForSession(s *Session, mod SchedulerModule) bool {
 	}
 	switch normalizeModuleID(mod.ID()) {
 	case "goal":
-		return s.Schedulers.Goal != nil
+		return s.Schedulers.Goal != nil && NormalizeThreadGoalStatus(s.Schedulers.Goal.Status) == "active"
 	case "orchestrator":
 		return s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled
 	case "swarm":
@@ -535,6 +535,17 @@ func isModuleActiveForSession(s *Session, mod SchedulerModule) bool {
 	default:
 		return true
 	}
+}
+
+func isModuleActiveForSettled(s *Session, mod SchedulerModule, outcome TurnOutcome) bool {
+	if isModuleActiveForSession(s, mod) {
+		return true
+	}
+	if s != nil && mod != nil && normalizeModuleID(mod.ID()) == "goal" &&
+		s.Schedulers.Goal != nil && (outcome.GoalCompleted || strings.TrimSpace(outcome.ControlSignal) == "goal_complete") {
+		return true
+	}
+	return false
 }
 
 func isUserInputApprovalRequest(req ApprovalRequest) bool {

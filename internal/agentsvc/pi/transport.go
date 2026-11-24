@@ -1,0 +1,360 @@
+//go:build !ios && !android
+
+package pi
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"kong/internal/agentsvc"
+	"kong/internal/resourcediag"
+)
+
+const (
+	maxRPCLineBytes   = 16 * 1024 * 1024
+	defaultRPCTimeout = 30 * time.Second
+)
+
+// SpawnSpec describes launching a `pi --mode rpc` subprocess.
+type SpawnSpec struct {
+	ExecutablePath string
+	Args           []string
+	Dir            string
+	Env            []string
+}
+
+// StdioPipes abstracts a Pi child process or an in-memory test transport.
+type StdioPipes = agentsvc.AntigravityStdioPipes
+
+// TransportFactory overrides subprocess spawning for deterministic tests.
+type TransportFactory func(ctx context.Context, spec SpawnSpec) (StdioPipes, error)
+
+type rpcResponse struct {
+	ID      string          `json:"id,omitempty"`
+	Type    string          `json:"type"`
+	Command string          `json:"command,omitempty"`
+	Success bool            `json:"success"`
+	Error   string          `json:"error,omitempty"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+type rpcClientOptions struct {
+	Spec           SpawnSpec
+	SessionID      string
+	ResourceEvent  func(resourcediag.Event)
+	Factory        TransportFactory
+	OnEvent        func(raw json.RawMessage)
+	OnDisconnected func(err error)
+}
+
+type rpcClient struct {
+	pipes            StdioPipes
+	waitOnDisconnect bool
+	onEvent          func(raw json.RawMessage)
+	onDisconnected   func(err error)
+
+	writeMu sync.Mutex
+	nextID  atomic.Int64
+
+	pendMu  sync.Mutex
+	pending map[string]chan rpcResponse
+
+	closedMu sync.Mutex
+	closed   bool
+	doneCh   chan struct{}
+
+	eventCh   chan json.RawMessage
+	eventDone chan struct{}
+}
+
+func spawnProcessPipes(spec SpawnSpec) (StdioPipes, error) {
+	exe := strings.TrimSpace(spec.ExecutablePath)
+	if exe == "" {
+		exe = "pi"
+	}
+	cmd := exec.Command(exe, spec.Args...)
+	if strings.TrimSpace(spec.Dir) != "" {
+		cmd.Dir = spec.Dir
+	}
+	if len(spec.Env) > 0 {
+		cmd.Env = append(os.Environ(), spec.Env...)
+	}
+	setProcessGroup(cmd)
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return StdioPipes{}, fmt.Errorf("pi stdin pipe: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return StdioPipes{}, fmt.Errorf("pi stdout pipe: %w", err)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		return StdioPipes{}, fmt.Errorf("pi stderr pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = stderr.Close()
+		return StdioPipes{}, fmt.Errorf("start pi (%s): %w", exe, err)
+	}
+
+	var waitOnce sync.Once
+	var waitErr error
+	waitFn := func() error {
+		waitOnce.Do(func() {
+			waitErr = cmd.Wait()
+		})
+		return waitErr
+	}
+	killFn := func() error {
+		return killProcessGroup(cmd)
+	}
+
+	return StdioPipes{
+		PID:    cmd.Process.Pid,
+		Stdin:  stdin,
+		Stdout: stdout,
+		Stderr: stderr,
+		Wait:   waitFn,
+		Kill:   killFn,
+	}, nil
+}
+
+func startRPCClient(ctx context.Context, opts rpcClientOptions) (*rpcClient, error) {
+	var pipes StdioPipes
+	var err error
+	if opts.Factory != nil {
+		pipes, err = opts.Factory(ctx, opts.Spec)
+	} else {
+		pipes, err = spawnProcessPipes(opts.Spec)
+	}
+	if err != nil {
+		return nil, err
+	}
+	pipes.Wait = agentsvc.TrackResourceProcess(opts.ResourceEvent, agentsvc.EnginePi, opts.SessionID, pipes.PID, pipes.Wait)
+
+	c := &rpcClient{
+		pipes:            pipes,
+		waitOnDisconnect: opts.ResourceEvent != nil && pipes.PID > 0 && pipes.Wait != nil,
+		onEvent:          opts.OnEvent,
+		onDisconnected:   opts.OnDisconnected,
+		pending:          make(map[string]chan rpcResponse),
+		doneCh:           make(chan struct{}),
+		eventCh:          make(chan json.RawMessage, 256),
+		eventDone:        make(chan struct{}),
+	}
+
+	if pipes.Stderr != nil {
+		go func() {
+			_, _ = io.Copy(io.Discard, pipes.Stderr)
+		}()
+	}
+	go c.dispatchLoop()
+	go c.readLoop()
+	return c, nil
+}
+
+func (c *rpcClient) dispatchLoop() {
+	defer close(c.eventDone)
+	for raw := range c.eventCh {
+		if c.onEvent != nil {
+			c.onEvent(raw)
+		}
+	}
+}
+
+func (c *rpcClient) readLoop() {
+	var readErr error
+	defer func() {
+		close(c.eventCh)
+		<-c.eventDone
+		c.failAllPending(readErr)
+		close(c.doneCh)
+		if c.onDisconnected != nil {
+			c.onDisconnected(readErr)
+		}
+		if c.waitOnDisconnect {
+			go c.pipes.Wait()
+		}
+	}()
+
+	reader := bufio.NewReaderSize(c.pipes.Stdout, 64*1024)
+	for {
+		line, err := readBoundedLine(reader, maxRPCLineBytes)
+		if len(line) > 0 {
+			c.handleLine(line)
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				readErr = err
+			}
+			return
+		}
+	}
+}
+
+func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
+	var buf bytes.Buffer
+	for {
+		chunk, isPrefix, err := r.ReadLine()
+		if len(chunk) > 0 {
+			if buf.Len()+len(chunk) > limit {
+				return nil, fmt.Errorf("pi rpc line exceeded %d bytes", limit)
+			}
+			buf.Write(chunk)
+		}
+		if !isPrefix || err != nil {
+			return bytes.TrimSpace(buf.Bytes()), err
+		}
+	}
+}
+
+func (c *rpcClient) handleLine(line []byte) {
+	if len(line) == 0 || line[0] != '{' {
+		return
+	}
+	var head struct {
+		ID      string `json:"id"`
+		Type    string `json:"type"`
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(line, &head) != nil {
+		return
+	}
+	if head.Type == "response" && head.ID != "" {
+		var resp rpcResponse
+		if json.Unmarshal(line, &resp) == nil {
+			c.pendMu.Lock()
+			ch, ok := c.pending[resp.ID]
+			if ok {
+				delete(c.pending, resp.ID)
+			}
+			c.pendMu.Unlock()
+			if ok {
+				ch <- resp
+				return
+			}
+		}
+	}
+	cp := make(json.RawMessage, len(line))
+	copy(cp, line)
+	c.eventCh <- cp
+}
+
+func (c *rpcClient) failAllPending(err error) {
+	msg := "pi rpc connection closed"
+	if err != nil {
+		msg = err.Error()
+	}
+	c.pendMu.Lock()
+	defer c.pendMu.Unlock()
+	for id, ch := range c.pending {
+		delete(c.pending, id)
+		ch <- rpcResponse{ID: id, Type: "response", Success: false, Error: msg}
+	}
+}
+
+func (c *rpcClient) Call(ctx context.Context, cmdType string, fields map[string]any) (rpcResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	id := fmt.Sprintf("kong-pi-%d", c.nextID.Add(1))
+	payload := make(map[string]any, len(fields)+2)
+	for k, v := range fields {
+		payload[k] = v
+	}
+	payload["id"] = id
+	payload["type"] = cmdType
+
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return rpcResponse{}, err
+	}
+	raw = append(raw, '\n')
+
+	respCh := make(chan rpcResponse, 1)
+	c.pendMu.Lock()
+	c.pending[id] = respCh
+	c.pendMu.Unlock()
+
+	c.writeMu.Lock()
+	_, wErr := c.pipes.Stdin.Write(raw)
+	c.writeMu.Unlock()
+	if wErr != nil {
+		c.pendMu.Lock()
+		delete(c.pending, id)
+		c.pendMu.Unlock()
+		return rpcResponse{}, wErr
+	}
+
+	select {
+	case resp := <-respCh:
+		if !resp.Success {
+			errMsg := strings.TrimSpace(resp.Error)
+			if errMsg == "" {
+				errMsg = fmt.Sprintf("pi rpc %s failed", cmdType)
+			}
+			return resp, errors.New(errMsg)
+		}
+		return resp, nil
+	case <-ctx.Done():
+		c.pendMu.Lock()
+		delete(c.pending, id)
+		c.pendMu.Unlock()
+		return rpcResponse{}, ctx.Err()
+	case <-c.doneCh:
+		return rpcResponse{}, errors.New("pi rpc closed while awaiting response")
+	}
+}
+
+func (c *rpcClient) SendRaw(payload map[string]any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.pipes.Stdin == nil {
+		return io.ErrClosedPipe
+	}
+	_, err = c.pipes.Stdin.Write(raw)
+	return err
+}
+
+func (c *rpcClient) Close() error {
+	c.closedMu.Lock()
+	if c.closed {
+		c.closedMu.Unlock()
+		return nil
+	}
+	c.closed = true
+	c.closedMu.Unlock()
+
+	if c.pipes.Stdin != nil {
+		_ = c.pipes.Stdin.Close()
+	}
+	if c.pipes.Kill != nil {
+		_ = c.pipes.Kill()
+	}
+	if c.pipes.Wait != nil {
+		_ = c.pipes.Wait()
+	}
+	return nil
+}

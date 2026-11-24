@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -29,36 +30,121 @@ Write a concise 10-20 line structured handoff brief in the same language as the 
 Do NOT call any tools, run commands, or edit files. Reply ONLY with the handoff brief.`
 )
 
-// buildWarmOrFallbackHandoff asks the session's previous active agent thread (while its context cache is
-// still warm) to author a concise 10-20 line structured handoff brief for the incoming agent. If no live/resumable
-// previous thread exists or sampling fails/times out, it falls back cleanly to bounded local diff + file state.
+// SetWarmHandoffEnabled toggles optional synchronous LLM warm-cache handoff sampling on cross-agent switches.
+// Default is false (T3 Code-aligned zero-latency deterministic budgeted portable history + kong_thread_read).
+func (s *Service) SetWarmHandoffEnabled(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.warmHandoff.Store(enabled)
+}
+
+func (s *Service) warmHandoffEnabled() bool {
+	if s != nil && s.warmHandoff.Load() {
+		return true
+	}
+	return strings.TrimSpace(os.Getenv("KONG_WARM_HANDOFF")) == "1"
+}
+
+// buildWarmOrFallbackHandoff builds a bounded cross-agent HandoffBundle. By default it uses
+// T3 Code-aligned zero-latency deterministic budgeted portable history (+ kong_thread_read
+// recovery notice) plus diff/files; when warm handoff is explicitly enabled (KONG_WARM_HANDOFF=1
+// or SetWarmHandoffEnabled(true)), it first attempts silent warm-cache sampling on the previous agent.
 func (s *Service) buildWarmOrFallbackHandoff(ctx context.Context, sess Session, proj Project, cwd string) HandoffBundle {
+	hb, _ := s.buildSwitchHandoffWithStrategy(ctx, sess, proj, cwd, "", TurnOptions{}, TransitionDecision{}, true)
+	return hb
+}
+
+func (s *Service) buildWarmOrFallbackHandoffForSwitch(
+	ctx context.Context,
+	sess Session,
+	proj Project,
+	cwd string,
+	userPrompt string,
+	opts TurnOptions,
+	decision TransitionDecision,
+) HandoffBundle {
+	hb, _ := s.buildSwitchHandoffWithStrategy(ctx, sess, proj, cwd, userPrompt, opts, decision, true)
+	return hb
+}
+
+func (s *Service) buildSwitchHandoffWithStrategy(
+	ctx context.Context,
+	sess Session,
+	proj Project,
+	cwd string,
+	userPrompt string,
+	opts TurnOptions,
+	decision TransitionDecision,
+	allowThreadReadHint bool,
+) (HandoffBundle, string) {
 	diff, cmds, files := s.SessionDiffAndCommands(sess.ID)
-	if prevBinding, ok := sess.ActiveThread(); ok && strings.TrimSpace(prevBinding.NativeThreadID) != "" {
-		sampleCtx, cancel := context.WithTimeout(ctx, DefaultCrossAgentHandoffTimeout)
-		summary, err := s.sampleWarmThreadHandoff(sampleCtx, sess, proj, cwd, prevBinding)
-		cancel()
-		if err == nil && strings.TrimSpace(summary) != "" {
-			// Previous agent authored a structured working-set brief: pass it directly with bounded diff + file list
-			// (omitting noisy historical shell command dumps).
-			return BuildHandoffBundle(
-				"agent_switch_handoff",
-				strings.TrimSpace(summary),
-				CapUTF8BytesHead(diff, 16*1024),
-				nil,
-				files,
-				nil,
-			)
+	if s.warmHandoffEnabled() {
+		if prevBinding, ok := sess.ActiveThread(); ok && strings.TrimSpace(prevBinding.NativeThreadID) != "" {
+			sampleCtx, cancel := context.WithTimeout(ctx, DefaultCrossAgentHandoffTimeout)
+			summary, err := s.sampleWarmThreadHandoff(sampleCtx, sess, proj, cwd, prevBinding)
+			cancel()
+			if err == nil && strings.TrimSpace(summary) != "" {
+				// Previous agent authored a structured working-set brief: pass it directly with bounded diff + file list
+				// (omitting noisy historical shell command dumps).
+				return BuildHandoffBundle(
+					"agent_switch_handoff",
+					strings.TrimSpace(summary),
+					CapUTF8BytesHead(diff, 16*1024),
+					nil,
+					files,
+					nil,
+				), "agent_switch_handoff"
+			}
+		}
+	}
+
+	targetEngine := EngineForProfile(decision.TargetProfile)
+	returningToExisting := strings.TrimSpace(decision.ResumeNativeThreadID) != ""
+	return s.buildDeterministicSwitchHandoff(ctx, sess, proj, userPrompt, opts, targetEngine, returningToExisting, allowThreadReadHint, diff, cmds, files)
+}
+
+func (s *Service) buildDeterministicSwitchHandoff(
+	ctx context.Context,
+	sess Session,
+	proj Project,
+	userPrompt string,
+	opts TurnOptions,
+	targetEngine string,
+	returningToExisting bool,
+	allowThreadReadHint bool,
+	diff string,
+	cmds []CommandSummary,
+	files []string,
+) (HandoffBundle, string) {
+	instruction := "Continue the conversation directly on the newly selected model/provider."
+	strategy := "full_thread_summary"
+	if returningToExisting {
+		strategy = "delta_since_target_last_seen"
+	}
+	if turns, resolvedStrategy := s.collectSessionTurnsForHandoff(ctx, sess, proj, targetEngine, returningToExisting); len(turns) > 0 {
+		strategy = resolvedStrategy
+		capBytes := min(ResolveHandoffTokenCap(), MaxHandoffInstructionBytes-256)
+		portable := BuildPortableHistoryHandoff(strategy, sess.ID, turns, HandoffBudgetInput{
+			TokenCap:           capBytes,
+			UserText:           userPrompt,
+			Media:              opts.Media,
+			Attachments:        opts.Attachments,
+			ModelContextWindow: s.resolveSessionModelContextWindow(sess.ID),
+			OmitThreadReadHint: !allowThreadReadHint,
+		})
+		if strings.TrimSpace(portable) != "" {
+			instruction = strings.TrimSpace(portable)
 		}
 	}
 	return BuildHandoffBundle(
 		"user_switch",
-		"Continue the conversation seamlessly on the newly selected model/provider.",
+		instruction,
 		diff,
 		cmds,
 		files,
 		nil,
-	)
+	), strategy
 }
 
 func (s *Service) sampleWarmThreadHandoff(
@@ -244,9 +330,15 @@ func (s *Service) sampleAntigravityThreadHandoff(
 	threadID string,
 	prompt string,
 ) (string, error) {
-	client, err := s.ensureAntigravityClient(ctx, proj.RootPath)
-	if err != nil || client == nil {
-		return "", fmt.Errorf("antigravity client unavailable: %w", err)
+	s.agyRuntimeMu.Lock()
+	client := s.antigravityClientForThreadLocked(threadID)
+	s.agyRuntimeMu.Unlock()
+	if client == nil {
+		var err error
+		client, err = s.ensureAntigravityClientForMode(ctx, proj.RootPath, false)
+		if err != nil || client == nil {
+			return "", fmt.Errorf("antigravity client unavailable: %w", err)
+		}
 	}
 	if _, _, _, err := s.ensureAntigravitySession(ctx, client, sess, proj, "", "", "", "", "", ""); err != nil {
 		return "", err

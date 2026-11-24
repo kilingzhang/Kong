@@ -93,8 +93,9 @@ struct FullscreenContentTransitionTests {
         #expect(window.delegate === replacement)
     }
 
-    @Test func preservesWallpaperTintUnderExistingEffectAndClearsFullscreenCorners() {
+    @Test func usesNeutralBackdropAndHidesBehindWindowEffectInFullscreen() {
         let window = makeWindow()
+        window.appearance = NSAppearance(named: .darkAqua)
         defer { window.close() }
         let content = window.contentView!
         content.wantsLayer = true
@@ -117,42 +118,89 @@ struct FullscreenContentTransitionTests {
         _ = chrome
 
         NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: window)
-        #expect(content.subviews.first is FullscreenWallpaperUnderlayView)
-        let underlay = content.subviews.first as! FullscreenWallpaperUnderlayView
-        #expect(underlay.hitTest(NSPoint(x: 10, y: 10)) == nil)
-        #expect(underlay.layer?.isOpaque == true)
-        #expect(underlay.layer?.backgroundColor != nil)
+        #expect(content.subviews.first is FullscreenNeutralBackdropView)
+        let backdrop = content.subviews.first as! FullscreenNeutralBackdropView
+        #expect(backdrop.hitTest(NSPoint(x: 10, y: 10)) == nil)
+        #expect(backdrop.layer?.isOpaque == true)
+        #expect(backdrop.layer?.backgroundColor == FullscreenNeutralBackdropView.color(dark: true))
+        #expect(effect.isHidden == true)
         #expect(content.subviews.filter { $0 is NSVisualEffectView }.count == 1)
         #expect(content.layer?.cornerRadius == 0)
         #expect(effect.layer?.cornerRadius == 0)
         #expect(effect.layer?.masksToBounds == false)
 
+        // Switching appearance updates the neutral backdrop without wallpaper tint.
+        window.appearance = NSAppearance(named: .aqua)
+        backdrop.viewDidChangeEffectiveAppearance()
+        #expect(backdrop.layer?.backgroundColor == FullscreenNeutralBackdropView.color(dark: false))
+        window.appearance = NSAppearance(named: .darkAqua)
+        backdrop.viewDidChangeEffectiveAppearance()
+        #expect(backdrop.layer?.backgroundColor == FullscreenNeutralBackdropView.color(dark: true))
+
         // Simulate MyGo re-attaching vibrancy while already in fullscreen.
+        effect.isHidden = false
         effect.layer?.cornerRadius = 12
         effect.layer?.masksToBounds = true
         let tempBottom = NSView(frame: content.bounds)
-        content.addSubview(tempBottom, positioned: .below, relativeTo: underlay)
+        content.addSubview(tempBottom, positioned: .below, relativeTo: backdrop)
         NotificationCenter.default.post(name: NSWindow.didUpdateNotification, object: window)
-        #expect(content.subviews.first === underlay)
+        #expect(content.subviews.first === backdrop)
+        #expect(effect.isHidden == true)
         #expect(effect.layer?.cornerRadius == 0)
         #expect(effect.layer?.masksToBounds == false)
         tempBottom.removeFromSuperview()
 
         NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
         #expect(exited == 1)
-        #expect(!content.subviews.contains { $0 is FullscreenWallpaperUnderlayView })
+        #expect(!content.subviews.contains { $0 is FullscreenNeutralBackdropView })
+        #expect(effect.isHidden == false)
         #expect(content.layer?.cornerRadius == 12)
         #expect(effect.layer?.cornerRadius == 12)
         #expect(effect.layer?.masksToBounds == true)
     }
 
-    @Test func saturatesWallpaperAverageMatchingCAChameleonLayer() {
-        let sky = WallpaperChameleonSampler.RGB(r: 0.48, g: 0.58, b: 0.74)
-        let lightSat = WallpaperChameleonSampler.saturate(sky, dark: false)
-        let darkSat = WallpaperChameleonSampler.saturate(sky, dark: true)
-        #expect(lightSat.b > sky.b)
-        #expect(lightSat.r < sky.r)
-        #expect(lightSat.b > darkSat.b)
+    @Test func restoresVisualEffectViewWhenEnteringFullScreenFails() {
+        let window = makeWindow()
+        window.appearance = NSAppearance(named: .darkAqua)
+        defer { window.close() }
+        let content = window.contentView!
+        content.wantsLayer = true
+
+        let effect = NSVisualEffectView(frame: content.bounds)
+        effect.material = .hudWindow
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = 12
+        effect.layer?.masksToBounds = true
+        content.addSubview(effect)
+
+        let chrome = FullscreenChrome(window: window, onExitFullScreen: {}, onClose: {})
+        _ = chrome
+
+        NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: window)
+        #expect(effect.isHidden == true)
+        #expect(content.subviews.first is FullscreenNeutralBackdropView)
+
+        window.delegate?.windowDidFailToEnterFullScreen?(window)
+        #expect(effect.isHidden == false)
+        #expect(!content.subviews.contains { $0 is FullscreenNeutralBackdropView })
+        #expect(content.layer?.cornerRadius == 12)
+        #expect(effect.layer?.cornerRadius == 12)
+        #expect(effect.layer?.masksToBounds == true)
+    }
+
+    @Test func neutralBackdropColorsStayAchromaticAndDistinctPerScheme() {
+        let dark = FullscreenNeutralBackdropView.color(dark: true)
+        let light = FullscreenNeutralBackdropView.color(dark: false)
+        let darkComps = dark.components ?? []
+        let lightComps = light.components ?? []
+        #expect(darkComps.count == 4 && lightComps.count == 4)
+        #expect(darkComps[3] == 1 && lightComps[3] == 1)
+        #expect(lightComps[0] > darkComps[0])
+        // Neutral cool-gray floor without warm wallpaper hue cast (R <= B).
+        #expect(darkComps[0] <= darkComps[2])
+        #expect(lightComps[0] <= lightComps[2])
     }
 }
 

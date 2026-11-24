@@ -69,9 +69,34 @@ func cliproxyManagementURL(hubURL, relPath string) (string, error) {
 	}
 	p = strings.TrimRight(p, "/")
 	u.Path = p + "/v0/management/" + strings.TrimLeft(relPath, "/")
-	u.RawQuery = ""
+	if idx := strings.IndexByte(relPath, '?'); idx >= 0 {
+		u.Path = p + "/v0/management/" + strings.TrimLeft(relPath[:idx], "/")
+		u.RawQuery = relPath[idx+1:]
+	} else {
+		u.RawQuery = ""
+	}
 	u.Fragment = ""
 	return u.String(), nil
+}
+
+func classifyCliproxyTransportError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("The hub did not answer within 15 seconds.")
+	}
+	lower := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(lower, "x509:") || strings.Contains(lower, "certificate") || strings.Contains(lower, "tls:"):
+		return errors.New("The hub's TLS certificate could not be verified.")
+	case strings.Contains(lower, "connection refused"):
+		return errors.New("Could not connect to the hub (connection refused).")
+	case strings.Contains(lower, "no such host"):
+		return errors.New("Could not resolve the hub hostname.")
+	default:
+		return fmt.Errorf("The hub request failed (%v).", err)
+	}
 }
 
 func cliproxySourceLabel(id string, cfg LimitSourceConfig) string {
@@ -114,16 +139,73 @@ func cliproxyManagementRequest(ctx context.Context, client *http.Client, hub Lim
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, errors.New("The hub did not answer within 15 seconds.")
-		}
-		return nil, fmt.Errorf("The hub request failed (%v).", err)
+		return nil, classifyCliproxyTransportError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if detail := extractCliproxyErrorDetail(rawErr); detail != "" {
+			return nil, fmt.Errorf("The hub answered with HTTP %d (%s).", resp.StatusCode, detail)
+		}
 		return nil, fmt.Errorf("The hub answered with HTTP %d.", resp.StatusCode)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+}
+
+func extractCliproxyErrorDetail(raw []byte) string {
+	var body struct {
+		Error  any    `json:"error"`
+		Detail string `json:"detail"`
+	}
+	if json.Unmarshal(raw, &body) != nil {
+		return ""
+	}
+	if s := strings.TrimSpace(body.Detail); s != "" {
+		return s
+	}
+	switch v := body.Error.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case map[string]any:
+		if d, ok := v["detail"].(string); ok && strings.TrimSpace(d) != "" {
+			return strings.TrimSpace(d)
+		}
+		if m, ok := v["message"].(string); ok && strings.TrimSpace(m) != "" {
+			return strings.TrimSpace(m)
+		}
+	}
+	return ""
+}
+
+func cliproxyFetchAuthFileModels(ctx context.Context, client *http.Client, hub LimitSourceConfig, authFileID string) []string {
+	if strings.TrimSpace(authFileID) == "" {
+		return nil
+	}
+	raw, err := cliproxyManagementRequest(ctx, client, hub, "auth-files/models?name="+url.QueryEscape(authFileID), nil)
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		Models []struct {
+			ID string `json:"id"`
+		} `json:"models"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		var strs struct {
+			Models []string `json:"models"`
+		}
+		if json.Unmarshal(raw, &strs) == nil && len(strs.Models) > 0 {
+			return strs.Models
+		}
+		return nil
+	}
+	out := make([]string, 0, len(doc.Models))
+	for _, m := range doc.Models {
+		if id := strings.TrimSpace(m.ID); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func cliproxyListAuthFiles(ctx context.Context, client *http.Client, hub LimitSourceConfig) ([]cliproxyAuthFile, error) {
@@ -221,7 +303,7 @@ func cliproxyReadHubAccount(
 	}
 	base := ProviderAccountLimits{
 		Email:          strings.TrimSpace(acct.Email),
-		WorkspaceName:  wsID,
+		WorkspaceID:    wsID,
 		CheckedAt:      checkedAt,
 		SourceID:       hubID,
 		SourceLabel:    hubLabel,
@@ -234,12 +316,21 @@ func cliproxyReadHubAccount(
 		base.AccountKey = "hub:" + hubID + ":" + acct.ID
 	}
 
-	failReading := func(driver ProviderKind) ProviderAccountLimits {
+	failReading := func(driver ProviderKind, cause error) ProviderAccountLimits {
 		cp := base
 		cp.Driver = driver
 		cp.UnavailableReason = "probeFailed"
-		cp.Message = "The hub could not read this account's usage."
+		if cause != nil && strings.TrimSpace(cause.Error()) != "" {
+			cp.Message = strings.TrimSpace(cause.Error())
+		} else {
+			cp.Message = "The hub could not read this account's usage."
+		}
 		return cp
+	}
+
+	// Best-effort fetch routed model list for this hub account.
+	if models := cliproxyFetchAuthFileModels(ctx, client, hub, acct.ID); len(models) > 0 {
+		base.Models = models
 	}
 
 	switch acct.Provider {
@@ -248,7 +339,7 @@ func cliproxyReadHubAccount(
 		hdr := cliproxyCodexHeaders(acct)
 		body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, cliproxyCodexBase+"/usage", nil)
 		if err != nil {
-			return failReading(ProviderCodex), true
+			return failReading(ProviderCodex, err), true
 		}
 		var usage struct {
 			PlanType  string `json:"plan_type"`
@@ -271,7 +362,7 @@ func cliproxyReadHubAccount(
 			} `json:"credits"`
 		}
 		if json.Unmarshal([]byte(body), &usage) != nil {
-			return failReading(ProviderCodex), true
+			return failReading(ProviderCodex, nil), true
 		}
 		planType := strings.TrimSpace(usage.PlanType)
 		if planType == "" && acct.IDToken != nil {
@@ -395,11 +486,11 @@ func cliproxyReadHubAccount(
 		}
 		body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, "https://api.anthropic.com/api/oauth/usage", nil)
 		if err != nil {
-			return failReading(ProviderClaude), true
+			return failReading(ProviderClaude, err), true
 		}
 		var rawMap map[string]any
 		if json.Unmarshal([]byte(body), &rawMap) != nil {
-			return failReading(ProviderClaude), true
+			return failReading(ProviderClaude, nil), true
 		}
 		wins, zeroCap := claudeUsageToWindows(rawMap)
 		base.Windows = wins
@@ -416,11 +507,11 @@ func cliproxyReadHubAccount(
 		}
 		body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, defaultGrokUsageURL, nil)
 		if err != nil {
-			return failReading(ProviderGrok), true
+			return failReading(ProviderGrok, err), true
 		}
 		wins, okG := parseGrokUsageResponse([]byte(body), checkedAt)
 		if !okG {
-			return failReading(ProviderGrok), true
+			return failReading(ProviderGrok, nil), true
 		}
 		base.Windows = wins
 		return base, true
@@ -429,7 +520,7 @@ func cliproxyReadHubAccount(
 		base.Driver = ProviderAntigravity
 		project := strings.TrimSpace(acct.ProjectID)
 		if project == "" {
-			return failReading(ProviderAntigravity), true
+			return failReading(ProviderAntigravity, nil), true
 		}
 		hdr := map[string]string{
 			"Authorization": "Bearer $TOKEN$",
@@ -439,11 +530,11 @@ func cliproxyReadHubAccount(
 		reqMs := now.UnixMilli()
 		body, err := cliproxyAPICall(ctx, client, hub, acct, hdr, cliproxyAgyURL, map[string]string{"project": project})
 		if err != nil {
-			return failReading(ProviderAntigravity), true
+			return failReading(ProviderAntigravity, err), true
 		}
 		wins, wErr := ParseAntigravitySummaryWindows([]byte(body), reqMs)
 		if wErr != nil || len(wins) == 0 {
-			return failReading(ProviderAntigravity), true
+			return failReading(ProviderAntigravity, wErr), true
 		}
 		base.Windows = wins
 		if uiBody, uiErr := cliproxyAPICall(ctx, client, hub, acct, hdr, agyDefaultUserInfoURL, nil); uiErr == nil {
@@ -456,6 +547,7 @@ func cliproxyReadHubAccount(
 					// Match local Antigravity accountKey so identical Google accounts merge without leaking identity when fingerprinted.
 					base.AccountKey = sha256HexString("google-account\x00" + ui.ID)
 					base.Email = ""
+					base.WorkspaceID = ""
 					base.WorkspaceName = ""
 				} else if ui.Email != "" && base.Email == "" {
 					base.Email = strings.TrimSpace(ui.Email)
@@ -480,7 +572,7 @@ func keepLastGoodHubReadings(prev []ProviderAccountLimits, next []ProviderAccoun
 		if cur.UnavailableReason != "probeFailed" {
 			continue
 		}
-		if cur.Email == "" && cur.WorkspaceName == "" {
+		if cur.Email == "" && cur.WorkspaceID == "" && cur.WorkspaceName == "" {
 			continue
 		}
 		for _, p := range prev {
@@ -489,6 +581,7 @@ func keepLastGoodHubReadings(prev []ProviderAccountLimits, next []ProviderAccoun
 				p.HubAccountID == cur.HubAccountID &&
 				p.Driver == cur.Driver &&
 				p.Email == cur.Email &&
+				p.WorkspaceID == cur.WorkspaceID &&
 				p.WorkspaceName == cur.WorkspaceName &&
 				p.UnavailableReason == "" &&
 				(len(p.Windows) > 0 || HasDisplayableCredits(p.Credits)) {

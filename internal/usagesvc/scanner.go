@@ -79,6 +79,8 @@ type Options struct {
 	LimitsProvider          LimitsProvider
 	CodexRedeemFunc         CodexRedeemFunc
 	ClaudeBinaryPath        string
+	ClaudeBinaryResolver    func(ctx context.Context) string
+	ClaudeConfigDirs        func() []string
 	Now                     func() time.Time
 	AntigravityOAuthURL     string
 	AntigravityAPIEndpoints []string
@@ -102,9 +104,11 @@ type Service struct {
 	allowNetworkFetch bool
 	tierResolver      ServiceTierResolver
 	limitsProvider    LimitsProvider
-	codexRedeemFunc   CodexRedeemFunc
-	claudeBin         string
-	now               func() time.Time
+	codexRedeemFunc      CodexRedeemFunc
+	claudeBin            string
+	claudeBinResolver    func(ctx context.Context) string
+	claudeConfigDirsFunc func() []string
+	now                  func() time.Time
 	agyOAuthURL       string
 	agyAPIEndpoints   []string
 	agyKeychainRead   func(ctx context.Context) (string, error)
@@ -126,10 +130,15 @@ type Service struct {
 	cursorSessions      map[string]*cursorSession
 	cursorLastLimits    []ProviderAccountLimits
 	cursorLimitsAt      time.Time
-	claudeLastLimits    []ProviderAccountLimits
-	claudeLimitsAt      time.Time
+	claudeLastLimits        []ProviderAccountLimits
+	claudeLimitsAt          time.Time
+	claudeProbedCLIVer      string
+	claudePendingRedeemReqs map[string]string // creditID -> idempotent request_id across unsettled failures
+	grokRefreshMu       sync.Mutex
 	grokLastLimits      []ProviderAccountLimits
 	grokLimitsAt        time.Time
+	grokMemToken        *grokCachedToken
+	grokFailedRefreshFP string
 	openCodeLastLimits  []ProviderAccountLimits
 	openCodeLimitsAt    time.Time
 	hubLastLimits       []ProviderAccountLimits
@@ -178,9 +187,11 @@ func New(opts Options) (*Service, error) {
 		allowNetworkFetch: opts.AllowNetworkFetch,
 		tierResolver:      opts.ServiceTierResolver,
 		limitsProvider:    opts.LimitsProvider,
-		codexRedeemFunc:   opts.CodexRedeemFunc,
-		claudeBin:         strings.TrimSpace(opts.ClaudeBinaryPath),
-		now:               nowFn,
+		codexRedeemFunc:      opts.CodexRedeemFunc,
+		claudeBin:            strings.TrimSpace(opts.ClaudeBinaryPath),
+		claudeBinResolver:    opts.ClaudeBinaryResolver,
+		claudeConfigDirsFunc: opts.ClaudeConfigDirs,
+		now:                  nowFn,
 		agyOAuthURL:       strings.TrimSpace(opts.AntigravityOAuthURL),
 		agyAPIEndpoints:   append([]string(nil), opts.AntigravityAPIEndpoints...),
 		agyKeychainRead:   agyKeychainRead,
@@ -797,19 +808,37 @@ func (s *Service) providerDirs() []providerDirSpec {
 		ext:      ".jsonl",
 	})
 
-	// 2. Claude Code
+	// 2. Claude Code (default/env dir + all configured multi-instance CLAUDE_CONFIG_DIRs)
 	claudeHome := s.getenv("CLAUDE_CONFIG_DIR")
 	if claudeHome == "" {
 		claudeHome = filepath.Join(s.homeDir, ".claude")
 	} else {
 		claudeHome = s.expandPath(claudeHome)
 	}
-	specs = append(specs, providerDirSpec{
-		provider: ProviderClaude,
-		homePath: claudeHome,
-		scanDir:  filepath.Join(claudeHome, "projects"),
-		ext:      ".jsonl",
-	})
+	seenClaudeHomes := make(map[string]bool)
+	addClaudeHome := func(dir string) {
+		clean := strings.TrimSpace(dir)
+		if clean == "" {
+			return
+		}
+		clean = filepath.Clean(s.expandPath(clean))
+		if seenClaudeHomes[clean] {
+			return
+		}
+		seenClaudeHomes[clean] = true
+		specs = append(specs, providerDirSpec{
+			provider: ProviderClaude,
+			homePath: clean,
+			scanDir:  filepath.Join(clean, "projects"),
+			ext:      ".jsonl",
+		})
+	}
+	addClaudeHome(claudeHome)
+	if s.claudeConfigDirsFunc != nil {
+		for _, extra := range s.claudeConfigDirsFunc() {
+			addClaudeHome(extra)
+		}
+	}
 
 	// 3. Grok
 	grokHome := s.getenv("GROK_HOME")

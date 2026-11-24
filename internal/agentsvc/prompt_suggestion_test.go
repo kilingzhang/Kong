@@ -500,4 +500,135 @@ func TestPromptSuggestionSamplingAndGating(t *testing.T) {
 			t.Fatalf("unexpected pushed prediction event: %+v", ev)
 		}
 	})
+
+	t.Run("driver prompt_suggestion before and after turn completion persists for hydrate and attach", func(t *testing.T) {
+		tmp := t.TempDir()
+		repoDir := filepath.Join(tmp, "repo")
+		if err := os.MkdirAll(repoDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		tr := &mockTransport{}
+		client := protocol.NewClient(tr)
+		proc := appserver.NewProcessFromClient(client)
+		m2BaseTransportHandlers(repoDir, tr, nil)
+
+		var mu sync.Mutex
+		var events []SessionEvent
+		svc, err := New(Options{
+			StateDir:      tmp,
+			ServerVersion: "0.169.0",
+			OnSessionEvent: func(ev SessionEvent) {
+				mu.Lock()
+				events = append(events, ev)
+				mu.Unlock()
+			},
+			ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+				return proc, "mock-codex", nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Close()
+
+		svc.SetPromptSuggestionsEnabled(true)
+		proj, _, err := svc.AddProject("Repo", repoDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sess, _, err := svc.CreateSessionWithOptions(CreateSessionOptions{
+			ProjectID: proj.ID,
+			Title:     "Claude Session",
+			Engine:    EngineClaude,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// 1. Driver emits prompt_suggestion BEFORE turn_completed while activeTurnBySession is set.
+		p := svc.beginTurnStart(sess.ID)
+		svc.finishTurnStart(sess.ID, p, "claude-turn-1")
+		svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+			Type:   "turn_started",
+			TurnID: "claude-turn-1",
+		})
+		svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+			Type:   "prompt_suggestion",
+			TurnID: "claude-turn-1",
+			Text:   "Run focused Claude tests",
+		})
+
+		mu.Lock()
+		for _, ev := range events {
+			if ev.Type == "prompt_suggestion" {
+				t.Fatalf("prompt_suggestion must wait until turn_completed, got early event %+v", ev)
+			}
+		}
+		mu.Unlock()
+
+		svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+			Type:   "turn_completed",
+			TurnID: "claude-turn-1",
+			Status: "completed",
+		})
+
+		// Verify turn_completed is emitted before prompt_suggestion.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			mu.Lock()
+			var compIdx, suggIdx = -1, -1
+			for i, ev := range events {
+				if ev.Type == "turn_completed" && ev.TurnID == "claude-turn-1" && compIdx < 0 {
+					compIdx = i
+				}
+				if ev.Type == "prompt_suggestion" && ev.TurnID == "claude-turn-1" && suggIdx < 0 {
+					suggIdx = i
+				}
+			}
+			mu.Unlock()
+			if compIdx >= 0 && suggIdx > compIdx {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		mu.Lock()
+		var compIdx, suggIdx = -1, -1
+		for i, ev := range events {
+			if ev.Type == "turn_completed" && ev.TurnID == "claude-turn-1" && compIdx < 0 {
+				compIdx = i
+			}
+			if ev.Type == "prompt_suggestion" && ev.TurnID == "claude-turn-1" && suggIdx < 0 {
+				suggIdx = i
+			}
+		}
+		mu.Unlock()
+		if compIdx < 0 || suggIdx <= compIdx {
+			t.Fatalf("expected turn_completed before prompt_suggestion, got compIdx=%d suggIdx=%d", compIdx, suggIdx)
+		}
+
+		// Calling maybeSamplePromptSuggestion on a non-Codex session must not wipe the suggestion.
+		svc.maybeSamplePromptSuggestion(sess, "claude-native-1", "claude-turn-1")
+
+		if ps := svc.PromptSuggestionForAttach(sess.ID); ps == nil || ps.TurnID != "claude-turn-1" || ps.Text != "Run focused Claude tests" {
+			t.Fatalf("expected PromptSuggestionForAttach for Claude, got %+v", ps)
+		}
+		hyd, err := svc.HydrateSession(ctx, sess.ID)
+		if err != nil {
+			t.Fatalf("HydrateSession: %v", err)
+		}
+		if hyd.PromptSuggestion == nil || hyd.PromptSuggestion.TurnID != "claude-turn-1" || hyd.PromptSuggestion.Text != "Run focused Claude tests" {
+			t.Fatalf("expected HydrateSession PromptSuggestion for Claude, got %+v", hyd.PromptSuggestion)
+		}
+
+		// 2. Driver emits updated prompt_suggestion AFTER turn_completed while idle.
+		svc.handleDriverSessionEvent(sess.ID, SessionEvent{
+			Type:   "prompt_suggestion",
+			TurnID: "claude-turn-1",
+			Text:   "Inspect git diff",
+		})
+		if ps := svc.PromptSuggestionForAttach(sess.ID); ps == nil || ps.Text != "Inspect git diff" {
+			t.Fatalf("expected updated PromptSuggestionForAttach, got %+v", ps)
+		}
+	})
 }

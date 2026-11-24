@@ -27,6 +27,7 @@ final class RemoteSurface: NativeView, Surface {
         zoomMode: false,
         pointerLock: false,
         trackpadMode: false,
+        appMode: false,
         cursorShape: "",
         chromeBlocking: false,
         naturalScrolling: true,
@@ -36,6 +37,8 @@ final class RemoteSurface: NativeView, Surface {
     )
     private var surfaceVisible = false
     private var lastOccluded = false
+    private var lastSample: CMSampleBuffer?
+    private var needsSampleReplay = false
     private var remoteCursorShape = "default"
     private var remoteCursorVisible = true
     private var inputHandler: ((InputAction) -> Void)?
@@ -46,6 +49,7 @@ final class RemoteSurface: NativeView, Surface {
     private var draggingViewport = false
     private var lastViewportDragPoint: NSPoint = .zero
     private var lastHoverSentAt: CFTimeInterval = 0
+    private var lastFocusRequestAt: CFTimeInterval = 0
     private var trackingArea: NSTrackingArea?
 
     // Scroll phase & fractional remainder tracking
@@ -84,12 +88,15 @@ final class RemoteSurface: NativeView, Surface {
     init() {
         super.init(frame: .zero)
         display.videoGravity = .resize
+        if #available(macOS 14.0, *) {
+            display.wantsExtendedDynamicRangeContent = true
+        }
         display.isHidden = true
         let root = CALayer()
         root.backgroundColor = CGColor(gray: 0, alpha: 1)
         root.masksToBounds = true
-        wantsLayer = true
         layer = root
+        wantsLayer = true
         root.addSublayer(display)
         root.addSublayer(cursorOverlay)
         registerForDraggedTypes([.fileURL])
@@ -239,12 +246,16 @@ final class RemoteSurface: NativeView, Surface {
         surfaceVisible = visible
         if !visible {
             clear()
+        } else {
+            replayLastSampleIfNeeded(forceFlush: false)
         }
         updateCaptureState()
         updatePointerLock()
     }
 
     func clear() {
+        lastSample = nil
+        needsSampleReplay = false
         releaseAllLocalInputs(notifyHost: false)
         setPointerLocked(false)
         setSymbolicHotKeysSuspended(false)
@@ -261,18 +272,21 @@ final class RemoteSurface: NativeView, Surface {
         inputHandler = nil
     }
 
-    func show(_ sample: CMSampleBuffer) -> Bool {
-        if let desc = CMSampleBufferGetFormatDescription(sample) {
-            let dims = CMVideoFormatDescriptionGetDimensions(desc)
-            if dims.width > 0, dims.height > 0 {
-                setFrameSize(width: Int(dims.width), height: Int(dims.height))
-            }
-        }
-        if display.status == .failed || display.requiresFlushToResumeDecoding {
+    private var isDrawableNow: Bool {
+        surfaceVisible && window != nil && !isHiddenOrHasHiddenAncestor && bounds.width > 0.5 && bounds.height > 0.5
+    }
+
+    private func enqueueSample(_ sample: CMSampleBuffer, forceFlush: Bool) -> Bool {
+        if forceFlush || display.status == .failed || display.requiresFlushToResumeDecoding {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             display.flushAndRemoveImage()
             CATransaction.commit()
+        }
+        if !display.isReadyForMoreMediaData {
+            // Evict any unrendered queued buffer while retaining the currently
+            // displayed frame (zero black flash) so the newest frame wins.
+            display.flush()
         }
         guard display.isReadyForMoreMediaData else { return false }
         display.enqueue(sample)
@@ -282,7 +296,31 @@ final class RemoteSurface: NativeView, Surface {
             display.isHidden = false
             CATransaction.commit()
         }
+        needsSampleReplay = false
         return true
+    }
+
+    private func replayLastSampleIfNeeded(forceFlush: Bool) {
+        guard let sample = lastSample, isDrawableNow else { return }
+        if forceFlush || needsSampleReplay || display.isHidden || display.status == .failed || display.requiresFlushToResumeDecoding {
+            layoutDisplay()
+            _ = enqueueSample(sample, forceFlush: forceFlush)
+        }
+    }
+
+    func show(_ sample: CMSampleBuffer) -> Bool {
+        if let desc = CMSampleBufferGetFormatDescription(sample) {
+            let dims = CMVideoFormatDescriptionGetDimensions(desc)
+            if dims.width > 0, dims.height > 0 {
+                setFrameSize(width: Int(dims.width), height: Int(dims.height))
+            }
+        }
+        lastSample = sample
+        guard isDrawableNow else {
+            needsSampleReplay = true
+            return true
+        }
+        return enqueueSample(sample, forceFlush: false)
     }
 
     nonisolated static func makeSample(_ image: CVPixelBuffer, ptsMicros: Int64) -> CMSampleBuffer? {
@@ -326,6 +364,9 @@ final class RemoteSurface: NativeView, Surface {
         super.viewWillMove(toWindow: newWindow)
         if newWindow !== observedWindow {
             cleanupCaptureAndWindow()
+            if lastSample != nil {
+                needsSampleReplay = true
+            }
         }
     }
 
@@ -333,6 +374,9 @@ final class RemoteSurface: NativeView, Surface {
         super.viewDidMoveToWindow()
         guard let window else {
             cleanupCaptureAndWindow()
+            if lastSample != nil {
+                needsSampleReplay = true
+            }
             return
         }
         observedWindow = window
@@ -345,15 +389,29 @@ final class RemoteSurface: NativeView, Surface {
         installKeyMonitor()
         updateTrackingAreas()
         layoutDisplay()
+        replayLastSampleIfNeeded(forceFlush: true)
         reportViewportIfChanged(force: true)
         DispatchQueue.main.async { [weak self] in
             guard let self, let win = self.window else { return }
+            self.replayLastSampleIfNeeded(forceFlush: false)
             if win.isKeyWindow && self.interaction.controlling && !self.interaction.chromeBlocking {
                 win.makeFirstResponder(self)
                 self.updateCaptureState()
                 self.updatePointerLock()
             }
         }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        if lastSample != nil {
+            needsSampleReplay = true
+        }
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        replayLastSampleIfNeeded(forceFlush: true)
     }
 
     override func viewDidChangeBackingProperties() {
@@ -363,6 +421,7 @@ final class RemoteSurface: NativeView, Surface {
         }
         clampCenter()
         layoutDisplay()
+        replayLastSampleIfNeeded(forceFlush: false)
         reportViewportIfChanged(force: false)
     }
 
@@ -373,6 +432,7 @@ final class RemoteSurface: NativeView, Surface {
         }
         clampCenter()
         layoutDisplay()
+        replayLastSampleIfNeeded(forceFlush: false)
         reportViewportIfChanged(force: false)
     }
 
@@ -783,7 +843,7 @@ final class RemoteSurface: NativeView, Surface {
     }
 
     private func resolvedCursor() -> NSCursor {
-        if interaction.zoomMode || (!interaction.controlling && zoom > 1.01) {
+        if interaction.zoomMode || (interaction.observeOnly && zoom > 1.01) {
             return draggingViewport ? .closedHand : .openHand
         }
         switch interaction.cursorShape {
@@ -802,11 +862,33 @@ final class RemoteSurface: NativeView, Surface {
     // MARK: - Mouse & Trackpad Events
 
     private func canPanViewport() -> Bool {
-        interaction.zoomMode || (!interaction.controlling && zoom > 1.01)
+        interaction.zoomMode || (interaction.observeOnly && zoom > 1.01)
+    }
+
+    private func requestControlIfNeeded() {
+        guard !interaction.controlling, !interaction.observeOnly else { return }
+        let now = CACurrentMediaTime()
+        guard now - lastFocusRequestAt >= 0.4 else { return }
+        lastFocusRequestAt = now
+        emitState(kind: "focus_request", active: true)
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard interaction.controlling, !interaction.zoomMode, !interaction.chromeBlocking else { return }
+        guard !interaction.observeOnly, !interaction.zoomMode, !interaction.chromeBlocking else { return }
+        if !interaction.controlling {
+            guard window?.isKeyWindow == true, NSApp.isActive else { return }
+            let loc = convert(event.locationInWindow, from: nil)
+            guard let pt = normalizedPoint(for: loc, clamped: false, allowEdgeMargin: false) else { return }
+            let now = CACurrentMediaTime()
+            if now - lastHoverSentAt < 0.016 && hypot(pt.x - lastPointer.x, pt.y - lastPointer.y) < 0.001 {
+                return
+            }
+            lastHoverSentAt = now
+            lastPointer = pt
+            requestControlIfNeeded()
+            emitPointer(kind: "mouse_move", point: pt, button: "", clicks: 0, modifiers: event.modifierFlags)
+            return
+        }
         if isPointerLocked {
             applyLockedPointerDelta(dx: event.deltaX, dy: event.deltaY, modifiers: event.modifierFlags)
             return
@@ -885,12 +967,10 @@ final class RemoteSurface: NativeView, Surface {
             updatePointerLock()
         }
 
-        // Seamless auto-acquire control when clicking canvas after idle timeout
+        // Zero-drop auto-acquire when clicking canvas after idle lease timeout
         if !interaction.controlling {
-            if !interaction.observeOnly {
-                emitState(kind: "focus_request", active: true)
-            }
-            return
+            guard !interaction.observeOnly else { return }
+            requestControlIfNeeded()
         }
 
         let pt: CGPoint
@@ -913,7 +993,10 @@ final class RemoteSurface: NativeView, Surface {
             panViewport(by: delta)
             return
         }
-        guard interaction.controlling, !interaction.zoomMode else { return }
+        guard !interaction.observeOnly, !interaction.zoomMode else { return }
+        if !interaction.controlling {
+            requestControlIfNeeded()
+        }
         if isPointerLocked {
             applyLockedPointerDelta(dx: event.deltaX, dy: event.deltaY, modifiers: event.modifierFlags)
             return
@@ -929,7 +1012,7 @@ final class RemoteSurface: NativeView, Surface {
             updateCursor()
             return
         }
-        guard interaction.controlling, !interaction.zoomMode else {
+        guard !interaction.observeOnly, !interaction.zoomMode else {
             pressedButtons.remove(button)
             return
         }
@@ -972,12 +1055,15 @@ final class RemoteSurface: NativeView, Surface {
         }
 
         // Observe Mode when zoomed: scroll pans viewport
-        if !interaction.controlling {
+        if interaction.observeOnly {
             if zoom > 1.01 {
                 let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1.0 : 14.0
                 panViewport(by: CGSize(width: event.scrollingDeltaX * scale, height: -event.scrollingDeltaY * scale))
             }
             return
+        }
+        if !interaction.controlling {
+            requestControlIfNeeded()
         }
 
         let pt: CGPoint
@@ -1058,7 +1144,7 @@ final class RemoteSurface: NativeView, Surface {
               window.attachedSheet == nil,
               !(window.firstResponder is NSText),
               surfaceVisible,
-              interaction.controlling,
+              !interaction.observeOnly,
               !interaction.chromeBlocking,
               !interaction.zoomMode else { return false }
         return true
@@ -1071,6 +1157,7 @@ final class RemoteSurface: NativeView, Surface {
             return nil
         }
         guard capturesKey(event) else { return event }
+        requestControlIfNeeded()
 
         let code = Int(event.keyCode)
         let mods = modifierStrings(from: event.modifierFlags)

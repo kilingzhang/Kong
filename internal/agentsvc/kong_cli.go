@@ -15,7 +15,9 @@ import (
 	"strings"
 )
 
-const kongCLIShimMarker = "Written by Kong: runs the bundled kong CLI."
+const (
+	kongCLIShimMarker = "Written by Kong: runs the bundled kong CLI."
+)
 
 var safeShellPathPattern = regexp.MustCompile(`^[\w./-]+$`)
 
@@ -63,7 +65,7 @@ func (s *Service) resolveBundledKongExecutable() string {
 				return cand
 			}
 		}
-		if strings.EqualFold(filepath.Base(realExe), "kong") && isExecutableRegularFile(realExe) {
+		if (strings.EqualFold(filepath.Base(realExe), "kong") || (runtime.GOOS == "windows" && strings.EqualFold(filepath.Base(realExe), "kong.exe"))) && isExecutableRegularFile(realExe) {
 			// When running from <stateDir>/server/bin/kong on macOS, prefer /Applications/Kong.app/Contents/Helpers/kong if installed.
 			if runtime.GOOS == "darwin" && isExecutableRegularFile("/Applications/Kong.app/Contents/Helpers/kong") {
 				return "/Applications/Kong.app/Contents/Helpers/kong"
@@ -75,7 +77,11 @@ func (s *Service) resolveBundledKongExecutable() string {
 		return "/Applications/Kong.app/Contents/Helpers/kong"
 	}
 	if s.stateDir != "" {
-		staged := filepath.Join(s.stateDir, "server", "bin", "kong")
+		binName := "kong"
+		if runtime.GOOS == "windows" {
+			binName = "kong.exe"
+		}
+		staged := filepath.Join(s.stateDir, "server", "bin", binName)
 		if isExecutableRegularFile(staged) {
 			return staged
 		}
@@ -134,39 +140,49 @@ func renderKongCLILauncherShim(bundledTarget, stateDir string) string {
 }
 
 func (s *Service) ensureKongCLILauncher(bundledTarget string) (string, error) {
+	launcher, _, err := s.ensureKongCLILauncherWithChanged(bundledTarget)
+	return launcher, err
+}
+
+func (s *Service) ensureKongCLILauncherWithChanged(bundledTarget string) (string, bool, error) {
 	launcher := s.kongCLILauncherPath()
 	if launcher == "" {
-		return "", newBinaryOpError("cli_unsupported", "Kong state directory is not configured.", nil)
+		return "", false, newBinaryOpError("cli_unsupported", "Kong state directory is not configured.", nil)
 	}
 	if err := os.MkdirAll(filepath.Dir(launcher), 0755); err != nil {
-		return "", newBinaryOpError("cli_launcher_failed", fmt.Sprintf("Could not create %s: %v", filepath.Dir(launcher), err), err)
+		return "", false, newBinaryOpError("cli_launcher_failed", fmt.Sprintf("Could not create %s: %v", filepath.Dir(launcher), err), err)
 	}
 	content := []byte(renderKongCLILauncherShim(bundledTarget, s.stateDir))
-	if existing, err := os.ReadFile(launcher); err == nil && string(existing) == string(content) {
-		_ = os.Chmod(launcher, 0755)
-		return launcher, nil
+	if info, err := os.Lstat(launcher); err == nil && info.Mode().IsRegular() {
+		if existing, rErr := os.ReadFile(launcher); rErr == nil && string(existing) == string(content) {
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0755 {
+				_ = os.Chmod(launcher, 0755)
+				return launcher, true, nil
+			}
+			return launcher, false, nil
+		}
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(launcher), ".kong-cli-shim-*")
 	if err != nil {
-		return "", newBinaryOpError("cli_launcher_failed", fmt.Sprintf("Could not stage launcher at %s: %v", launcher, err), err)
+		return "", false, newBinaryOpError("cli_launcher_failed", fmt.Sprintf("Could not stage launcher at %s: %v", launcher, err), err)
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if _, err := tmp.Write(content); err != nil {
 		_ = tmp.Close()
-		return "", newBinaryOpError("cli_launcher_failed", err.Error(), err)
+		return "", false, newBinaryOpError("cli_launcher_failed", err.Error(), err)
 	}
 	if err := tmp.Chmod(0755); err != nil {
 		_ = tmp.Close()
-		return "", newBinaryOpError("cli_launcher_failed", err.Error(), err)
+		return "", false, newBinaryOpError("cli_launcher_failed", err.Error(), err)
 	}
 	if err := tmp.Close(); err != nil {
-		return "", newBinaryOpError("cli_launcher_failed", err.Error(), err)
+		return "", false, newBinaryOpError("cli_launcher_failed", err.Error(), err)
 	}
 	if err := os.Rename(tmpName, launcher); err != nil {
-		return "", newBinaryOpError("cli_launcher_failed", err.Error(), err)
+		return "", false, newBinaryOpError("cli_launcher_failed", err.Error(), err)
 	}
-	return launcher, nil
+	return launcher, true, nil
 }
 
 func kongCLIUserCandidateDirs(home string) []string {
@@ -187,39 +203,111 @@ func kongCLIKnownDirs(home string) []string {
 	return dirs
 }
 
-func isOurKongCLILink(linkPath string) bool {
-	if _, err := os.Readlink(linkPath); err != nil {
-		return false
-	}
-	info, err := os.Stat(linkPath)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 16384 {
-		return false
-	}
-	data, err := os.ReadFile(linkPath)
-	if err != nil {
-		return false
-	}
+func hasKongCLIShimMarker(data []byte) bool {
 	return strings.Contains(string(data), kongCLIShimMarker)
 }
 
-func runsOurKongCLILauncher(candidate, launcher string) bool {
-	if candidate == "" || launcher == "" {
+func evalPathPrefix(p string) string {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	var tail []string
+	cur := clean
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved)
+		}
+	}
+}
+
+func samePathOrReal(a, b string) bool {
+	if a == "" || b == "" {
 		return false
 	}
-	realCand, err1 := filepath.EvalSymlinks(candidate)
-	realLaunch, err2 := filepath.EvalSymlinks(launcher)
-	if err1 != nil || err2 != nil || filepath.Clean(realCand) != filepath.Clean(realLaunch) {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	return evalPathPrefix(a) == evalPathPrefix(b)
+}
+
+func pathInsideDirOrReal(candidate, dir string) bool {
+	if candidate == "" || dir == "" {
 		return false
 	}
-	info, err := os.Stat(candidate)
+	if isPathInsideDir(candidate, dir) {
+		return true
+	}
+	return isPathInsideDir(evalPathPrefix(candidate), evalPathPrefix(dir))
+}
+
+func isKongStateExecutablePath(candidate, stateDir string) bool {
+	if candidate == "" || stateDir == "" {
+		return false
+	}
+	for _, sub := range []string{"bin", "server", "servers"} {
+		if pathInsideDirOrReal(candidate, filepath.Join(stateDir, sub)) {
+			return true
+		}
+	}
+	return false
+}
+
+func fileHasKongCLIShimMarker(path string) bool {
+	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 16384 {
 		return false
 	}
-	data, err := os.ReadFile(candidate)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}
-	return strings.Contains(string(data), kongCLIShimMarker)
+	return hasKongCLIShimMarker(data)
+}
+
+func isOurKongCLIEntry(entryPath, launcher, stateDir, bundled string) bool {
+	linfo, err := os.Lstat(entryPath)
+	if err != nil {
+		return false
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		if kongCLILinkLeadsTo(entryPath, launcher) {
+			return true
+		}
+		if target, rErr := os.Readlink(entryPath); rErr == nil {
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(entryPath), target)
+			}
+			if isKongStateExecutablePath(target, stateDir) || samePathOrReal(target, bundled) {
+				return true
+			}
+		}
+		return fileHasKongCLIShimMarker(entryPath)
+	}
+	if linfo.Mode().IsRegular() && linfo.Size() <= 16384 {
+		data, rErr := os.ReadFile(entryPath)
+		return rErr == nil && hasKongCLIShimMarker(data)
+	}
+	return false
+}
+
+func runsOurKongCLILauncher(candidate, launcher, stateDir, bundled string) bool {
+	if candidate == "" || launcher == "" || !isExecutableRegularFile(candidate) {
+		return false
+	}
+	if samePathOrReal(candidate, launcher) || samePathOrReal(candidate, bundled) || isKongStateExecutablePath(candidate, stateDir) {
+		return true
+	}
+	return fileHasKongCLIShimMarker(candidate)
 }
 
 func kongCLILinkLeadsTo(linkPath, launcher string) bool {
@@ -230,12 +318,21 @@ func kongCLILinkLeadsTo(linkPath, launcher string) bool {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(filepath.Dir(linkPath), target)
 	}
-	if filepath.Clean(target) == filepath.Clean(launcher) {
-		return true
+	return samePathOrReal(target, launcher)
+}
+
+func atomicReplaceSymlink(linkPath, target string) error {
+	var rnd [4]byte
+	_, _ = rand.Read(rnd[:])
+	staging := fmt.Sprintf("%s.%s.tmp", linkPath, hex.EncodeToString(rnd[:]))
+	if err := os.Symlink(target, staging); err != nil {
+		return err
 	}
-	realTarget, err1 := filepath.EvalSymlinks(target)
-	realLaunch, err2 := filepath.EvalSymlinks(launcher)
-	return err1 == nil && err2 == nil && filepath.Clean(realTarget) == filepath.Clean(realLaunch)
+	if err := os.Rename(staging, linkPath); err != nil {
+		_ = os.Remove(staging)
+		return err
+	}
+	return nil
 }
 
 type shellPathSetupSpec struct {
@@ -348,6 +445,9 @@ func (s *Service) userVisiblePathEntries(ctx context.Context) []string {
 	if s.purePATHOnly {
 		return splitPathList(os.Getenv("PATH"))
 	}
+	if runtime.GOOS == "windows" {
+		return dedupeStrings(splitPathList(os.Getenv("PATH")))
+	}
 	var raw string
 	s.shellProbeMu.Lock()
 	probed := s.shellProbed
@@ -376,6 +476,71 @@ func (s *Service) userVisiblePathEntries(ctx context.Context) []string {
 	return dedupeStrings(splitPathList(raw))
 }
 
+func (s *Service) healKongCLILocked(bundled, home, launcher string, pathDirs []string) bool {
+	if runtime.GOOS == "windows" || bundled == "" || home == "" || launcher == "" {
+		return false
+	}
+
+	var ourEntries []string
+	seen := make(map[string]bool)
+	addEntry := func(p string) {
+		clean := filepath.Clean(p)
+		if !seen[clean] {
+			seen[clean] = true
+			ourEntries = append(ourEntries, p)
+		}
+	}
+
+	for _, dir := range kongCLIKnownDirs(home) {
+		cand := filepath.Join(dir, "kong")
+		if isOurKongCLIEntry(cand, launcher, s.stateDir, bundled) {
+			addEntry(cand)
+		}
+	}
+
+	launcherExists := false
+	if info, err := os.Lstat(launcher); err == nil && !info.IsDir() {
+		launcherExists = true
+	}
+
+	needLauncher := len(ourEntries) > 0 || launcherExists
+	if !needLauncher {
+		for _, dir := range pathDirs {
+			cand := filepath.Join(dir, "kong")
+			info, err := os.Lstat(cand)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			if isOurKongCLIEntry(cand, launcher, s.stateDir, bundled) {
+				needLauncher = true
+			}
+			break
+		}
+	}
+	if !needLauncher {
+		return false
+	}
+
+	healed := false
+	_, launcherChanged, err := s.ensureKongCLILauncherWithChanged(bundled)
+	if err != nil {
+		return false
+	}
+	if launcherChanged {
+		healed = true
+	}
+
+	for _, entry := range ourEntries {
+		if kongCLILinkLeadsTo(entry, launcher) {
+			continue
+		}
+		if err := atomicReplaceSymlink(entry, launcher); err == nil {
+			healed = true
+		}
+	}
+	return healed
+}
+
 func (s *Service) computeKongCLIStateLocked(ctx context.Context) KongCLICommandState {
 	if runtime.GOOS == "windows" {
 		return KongCLICommandState{Supported: false}
@@ -386,7 +551,10 @@ func (s *Service) computeKongCLIStateLocked(ctx context.Context) KongCLICommandS
 	if bundled == "" || home == "" || launcher == "" {
 		return KongCLICommandState{Supported: false}
 	}
+	return s.computeKongCLIStateWithPathLocked(bundled, home, launcher, s.userVisiblePathEntries(ctx))
+}
 
+func (s *Service) computeKongCLIStateWithPathLocked(bundled, home, launcher string, pathDirs []string) KongCLICommandState {
 	launcherPresent := ""
 	if isExecutableRegularFile(launcher) {
 		launcherPresent = launcher
@@ -395,7 +563,7 @@ func (s *Service) computeKongCLIStateLocked(ctx context.Context) KongCLICommandS
 	foundOurLink := ""
 	for _, dir := range kongCLIKnownDirs(home) {
 		cand := filepath.Join(dir, "kong")
-		if isOurKongCLILink(cand) {
+		if isOurKongCLIEntry(cand, launcher, s.stateDir, bundled) {
 			foundOurLink = cand
 			break
 		}
@@ -406,7 +574,6 @@ func (s *Service) computeKongCLIStateLocked(ctx context.Context) KongCLICommandS
 		installedPath = foundOurLink
 	}
 
-	pathDirs := s.userVisiblePathEntries(ctx)
 	firstOnPath := ""
 	for _, dir := range pathDirs {
 		cand := filepath.Join(dir, "kong")
@@ -416,12 +583,13 @@ func (s *Service) computeKongCLIStateLocked(ctx context.Context) KongCLICommandS
 		}
 	}
 
+	runsOurs := firstOnPath != "" && runsOurKongCLILauncher(firstOnPath, launcher, s.stateDir, bundled)
 	shadowedBy := ""
-	if firstOnPath != "" && !runsOurKongCLILauncher(firstOnPath, launcher) && firstOnPath != foundOurLink {
+	if firstOnPath != "" && !runsOurs && firstOnPath != foundOurLink {
 		shadowedBy = firstOnPath
 	}
 
-	onPath := firstOnPath != "" && runsOurKongCLILauncher(firstOnPath, launcher)
+	onPath := runsOurs
 
 	folderAlreadyOnPath := false
 	if installedPath != "" {
@@ -480,14 +648,31 @@ func (s *Service) maybeBroadcastKongCLIState(st KongCLICommandState) {
 	cb(st)
 }
 
-// KongCLIStatus inspects whether Kong's `kong` command is linked into the user's CLI bin directory and on PATH.
+// KongCLIStatus inspects whether Kong's `kong` command is linked into the user's CLI bin directory and on PATH,
+// self-healing stale or broken Kong-managed launchers and symlinks while leaving foreign `kong` binaries untouched.
 func (s *Service) KongCLIStatus(ctx context.Context) KongCLICommandState {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	s.kongCLIMu.Lock()
-	st := s.computeKongCLIStateLocked(ctx)
+	if runtime.GOOS == "windows" {
+		s.kongCLIMu.Unlock()
+		return KongCLICommandState{Supported: false}
+	}
+	bundled := s.resolveBundledKongExecutable()
+	home := s.effectiveKongCLIHomeDir()
+	launcher := s.kongCLILauncherPath()
+	if bundled == "" || home == "" || launcher == "" {
+		s.kongCLIMu.Unlock()
+		return KongCLICommandState{Supported: false}
+	}
+	pathDirs := s.userVisiblePathEntries(ctx)
+	healed := s.healKongCLILocked(bundled, home, launcher, pathDirs)
+	st := s.computeKongCLIStateWithPathLocked(bundled, home, launcher, pathDirs)
 	s.kongCLIMu.Unlock()
+	if healed {
+		s.maybeBroadcastKongCLIState(st)
+	}
 	return st
 }
 
@@ -514,7 +699,9 @@ func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, erro
 		return st, err
 	}
 
-	curBefore := s.computeKongCLIStateLocked(ctx)
+	pathDirs := s.userVisiblePathEntries(ctx)
+	_ = s.healKongCLILocked(bundled, home, launcher, pathDirs)
+	curBefore := s.computeKongCLIStateWithPathLocked(bundled, home, launcher, pathDirs)
 	if curBefore.ShadowedBy != "" {
 		s.kongCLIMu.Unlock()
 		return curBefore, newBinaryOpError("cli_shadowed", fmt.Sprintf("Another kong command at %s runs first in PATH. Remove it first, or run %s directly.", curBefore.ShadowedBy, launcher), nil)
@@ -523,19 +710,18 @@ func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, erro
 	replaced := ""
 	for _, dir := range kongCLIKnownDirs(home) {
 		cand := filepath.Join(dir, "kong")
-		if isOurKongCLILink(cand) {
+		if isOurKongCLIEntry(cand, launcher, s.stateDir, bundled) {
 			replaced = cand
 			break
 		}
 	}
 	if replaced != "" && kongCLILinkLeadsTo(replaced, launcher) {
-		st := s.computeKongCLIStateLocked(ctx)
+		st := s.computeKongCLIStateWithPathLocked(bundled, home, launcher, pathDirs)
 		s.kongCLIMu.Unlock()
 		s.maybeBroadcastKongCLIState(st)
 		return st, nil
 	}
 
-	pathDirs := s.userVisiblePathEntries(ctx)
 	onPathSet := make(map[string]bool, len(pathDirs))
 	for _, d := range pathDirs {
 		onPathSet[strings.TrimRight(filepath.Clean(d), "/")] = true
@@ -570,14 +756,7 @@ func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, erro
 		}
 		link := filepath.Join(dir, "kong")
 		if link == replaced {
-			var rnd [4]byte
-			_, _ = rand.Read(rnd[:])
-			staging := fmt.Sprintf("%s.%s.tmp", link, hex.EncodeToString(rnd[:]))
-			if err := os.Symlink(launcher, staging); err != nil {
-				continue
-			}
-			if err := os.Rename(staging, link); err != nil {
-				_ = os.Remove(staging)
+			if err := atomicReplaceSymlink(link, launcher); err != nil {
 				continue
 			}
 			linked = true
@@ -597,7 +776,7 @@ func (s *Service) InstallKongCLI(ctx context.Context) (KongCLICommandState, erro
 		break
 	}
 
-	st := s.computeKongCLIStateLocked(ctx)
+	st := s.computeKongCLIStateWithPathLocked(bundled, home, launcher, pathDirs)
 	s.kongCLIMu.Unlock()
 	if !linked {
 		return st, newBinaryOpError("cli_install_occupied", fmt.Sprintf("Another kong command already exists in ~/.local/bin and ~/bin, or neither folder is writable. Run %s directly.", launcher), nil)
@@ -612,11 +791,13 @@ func (s *Service) UninstallKongCLI(ctx context.Context) (KongCLICommandState, er
 		ctx = context.Background()
 	}
 	s.kongCLIMu.Lock()
+	bundled := s.resolveBundledKongExecutable()
 	home := s.effectiveKongCLIHomeDir()
+	launcher := s.kongCLILauncherPath()
 	var removeErr error
 	for _, dir := range kongCLIKnownDirs(home) {
 		link := filepath.Join(dir, "kong")
-		if isOurKongCLILink(link) {
+		if isOurKongCLIEntry(link, launcher, s.stateDir, bundled) {
 			if err := os.Remove(link); err != nil && !os.IsNotExist(err) && removeErr == nil {
 				removeErr = newBinaryOpError("cli_remove_failed", fmt.Sprintf("Could not remove %s: %v", link, err), err)
 			}
@@ -637,6 +818,13 @@ func (s *Service) AddKongCLIToPath(ctx context.Context) (KongCLICommandState, er
 		ctx = context.Background()
 	}
 	s.kongCLIMu.Lock()
+	bundled := s.resolveBundledKongExecutable()
+	home := s.effectiveKongCLIHomeDir()
+	launcher := s.kongCLILauncherPath()
+	if runtime.GOOS != "windows" && bundled != "" && home != "" && launcher != "" {
+		pathDirs := s.userVisiblePathEntries(ctx)
+		_ = s.healKongCLILocked(bundled, home, launcher, pathDirs)
+	}
 	cur := s.computeKongCLIStateLocked(ctx)
 	if cur.InstalledPath == "" {
 		s.kongCLIMu.Unlock()
@@ -646,7 +834,6 @@ func (s *Service) AddKongCLIToPath(ctx context.Context) (KongCLICommandState, er
 		s.kongCLIMu.Unlock()
 		return cur, newBinaryOpError("cli_shadowed", fmt.Sprintf("Another kong command at %s runs first in PATH.", cur.ShadowedBy), nil)
 	}
-	home := s.effectiveKongCLIHomeDir()
 	spec, ok := resolveKongCLIShellPathSetup(
 		cur.InstalledPath,
 		home,

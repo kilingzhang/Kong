@@ -80,6 +80,7 @@ func ProbeBinaryVersion(ctx context.Context, binPath string, env []string) Semve
 	defer cancel()
 
 	cmd := exec.CommandContext(probeCtx, cleanPath, "--version")
+	hideCmdWindow(cmd)
 	if len(env) > 0 {
 		cmd.Env = env
 	}

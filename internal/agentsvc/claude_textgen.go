@@ -3,22 +3,30 @@
 package agentsvc
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"mime"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
 
 const (
-	claudeTextGenTimeout          = 90 * time.Second
+	claudeTextGenTimeout          = 180 * time.Second
 	claudeInvestigationTools      = "Read,Grep,Glob,Bash"
 	claudeInvestigationAllowed    = "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
 	claudeInvestigationDisallowed = "Bash(git * --output*),Bash(git * -o *)"
 	claudeNoPersistenceFlag       = "--no-session-persistence"
 	claudeNoPersistenceRejected   = "error: unknown option '--no-session-persistence'"
 )
+
+var claudeImagesUnsupportedRE = regexp.MustCompile(`(?i)image.*(not support|unsupported|cannot process|does not support)|vision.*(not support|unsupported)|(not support|unsupported|cannot process|does not support).*(image|vision)`)
 
 func claudeTextGenSchemaForKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
@@ -50,10 +58,53 @@ func claudeTextGenSystemPromptForKind(kind string) string {
 	}
 }
 
+func buildClaudeTextGenImageBlocks(paths []string) []map[string]any {
+	var blocks []map[string]any
+	var totalBase64 int64
+	const maxTotal = 28 * 1024 * 1024
+	for _, rawPath := range paths {
+		p := strings.TrimSpace(rawPath)
+		if p == "" {
+			continue
+		}
+		mt := strings.ToLower(strings.TrimSpace(mime.TypeByExtension(filepath.Ext(p))))
+		if idx := strings.IndexByte(mt, ';'); idx >= 0 {
+			mt = strings.TrimSpace(mt[:idx])
+		}
+		if mt == "image/jpg" {
+			mt = "image/jpeg"
+		}
+		switch mt {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+		default:
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		b64Size := int64(4*((len(data)+2)/3) + 128)
+		if totalBase64+b64Size > maxTotal {
+			continue
+		}
+		totalBase64 += b64Size
+		blocks = append(blocks, map[string]any{
+			"type": "image",
+			"source": map[string]any{
+				"type":       "base64",
+				"media_type": mt,
+				"data":       base64.StdEncoding.EncodeToString(data),
+			},
+		})
+	}
+	return blocks
+}
+
 // GenerateClaudeText runs a non-persistent Claude Code CLI text-generation pass (matching T3 Code
 // ClaudeTextGeneration.ts) for session titles, git branch names, commit messages, and PR descriptions.
-// It uses `dontAsk` permission mode, optional read-only git inspection tools, JSON schema output,
-// Unix `env -C` cwd trampoline, and automatic retry without `--no-session-persistence` on older CLIs.
+// Uses stdin transport (no ARG_MAX), clean env preserving configured ANTHROPIC_*, empty temp-dir isolation
+// for titles, `--disable-slash-commands`, catalog routing, image attachments with automatic text-only
+// retry + per-model text-only cache (#39684, #40087), and fallback without `--no-session-persistence`.
 func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenRequest) (ClaudeTextGenResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -77,39 +128,130 @@ func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenReque
 	cfg := s.ClaudeConfigForInstance(req.InstanceID)
 	cfgDir := s.ResolveClaudeConfigDirForInstance(req.InstanceID)
 	baseEnv, _ := s.buildBaseEnvironment(ctx)
-	for k, v := range cfg.Env {
-		if strings.TrimSpace(k) != "" {
-			baseEnv = append(baseEnv, k+"="+v)
-		}
-	}
+
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
 		model = "claude-haiku-4-5"
 	}
+	// Route canonical slug through probed Bedrock/Vertex/gateway routes when available (honoring alias resolution).
+	models, routes := s.ClaudeModelCatalogAndRoutesForInstance(req.InstanceID)
+	if routed := strings.TrimSpace(routes[model]); routed != "" {
+		model = routed
+	} else if cat, ok := ResolveClaudeCatalogModel(models, model); ok {
+		if routed := strings.TrimSpace(routes[cat.Model]); routed != "" {
+			model = routed
+		}
+	}
+
 	schemaJSON := ""
 	if req.IncludeJSONSchema || kind == ClaudeTextGenKindBranch || kind == ClaudeTextGenKindCommit || kind == ClaudeTextGenKindPR {
 		schemaJSON = claudeTextGenSchemaForKind(kind)
 	}
 
-	runOnce := func(withNoPersist bool) ([]byte, []byte, error) {
-		runCtx, cancel := context.WithTimeout(ctx, claudeTextGenTimeout)
-		defer cancel()
+	// Unconditionally isolate title generation in an empty temp dir so project CLAUDE.md never pollutes titles.
+	effCwd := strings.TrimSpace(req.Cwd)
+	if kind == ClaudeTextGenKindTitle && !req.AllowGitInspect {
+		if tmpDir, tErr := os.MkdirTemp("", "kong-claude-title-*"); tErr == nil {
+			effCwd = tmpDir
+			defer os.RemoveAll(tmpDir)
+		}
+	}
+
+	// Build merged --settings JSON (merging launchArgs --settings beneath disableAllHooks + options).
+	settingsObj := map[string]any{}
+	if strings.TrimSpace(cfg.LaunchArgs) != "" {
+		tokens := splitSimpleShellArgs(cfg.LaunchArgs)
+		for i := 0; i < len(tokens); i++ {
+			tok := tokens[i]
+			val := ""
+			if tok == "--settings" && i+1 < len(tokens) {
+				i++
+				val = tokens[i]
+			} else if strings.HasPrefix(tok, "--settings=") {
+				val = strings.TrimPrefix(tok, "--settings=")
+			}
+			val = strings.TrimSpace(val)
+			if val == "" {
+				continue
+			}
+			var raw []byte
+			if strings.HasPrefix(val, "{") {
+				raw = []byte(val)
+			} else {
+				p := val
+				if !filepath.IsAbs(p) && effCwd != "" {
+					p = filepath.Join(effCwd, p)
+				}
+				raw, _ = os.ReadFile(p)
+			}
+			var m map[string]any
+			if len(raw) > 0 && unmarshalLenientJSON(raw, &m) == nil {
+				for k, v := range m {
+					settingsObj[k] = v
+				}
+			}
+		}
+	}
+	settingsObj["disableAllHooks"] = true
+	if req.AlwaysThinking != nil {
+		settingsObj["alwaysThinkingEnabled"] = *req.AlwaysThinking
+	}
+	if req.FastMode {
+		settingsObj["fastMode"] = true
+	}
+	if req.Ultracode {
+		settingsObj["ultracode"] = true
+	}
+	settingsJSONBytes, _ := json.Marshal(settingsObj)
+	cliEffort, promptEffort := NormalizeClaudeEffortForModel(model, req.Effort)
+	if promptEffort != "" {
+		prompt = promptEffort + "\n\n" + prompt
+	}
+
+	// Skip images immediately if this model was previously recorded as rejecting images (#40087).
+	s.claudeMu.Lock()
+	modelIsTextOnly := s.claudeTextOnlyModels != nil && s.claudeTextOnlyModels[strings.ToLower(model)]
+	s.claudeMu.Unlock()
+
+	var imgBlocks []map[string]any
+	if !modelIsTextOnly && len(req.Attachments) > 0 {
+		imgBlocks = buildClaudeTextGenImageBlocks(req.Attachments)
+	}
+
+	totalTimeout := claudeTextGenTimeout
+	if req.AllowGitInspect {
+		totalTimeout = 15 * time.Minute
+	}
+	chainCtx, chainCancel := context.WithTimeout(ctx, totalTimeout)
+	defer chainCancel()
+
+	hasManagedMCP := claudeHasManagedMCPConfig()
+
+	runOnce := func(withNoPersist bool, useImages bool) ([]byte, []byte, error) {
 		args := []string{"--print"}
 		if withNoPersist {
 			args = append(args, claudeNoPersistenceFlag)
 		}
+		if useImages && len(imgBlocks) > 0 {
+			args = append(args, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
+		} else {
+			args = append(args, "--output-format", "json")
+		}
 		args = append(args,
-			"--output-format", "json",
 			"--permission-mode", "dontAsk",
-			"--settings", `{"disableAllHooks":true}`,
-			"--mcp-config", `{"mcpServers":{}}`,
+			"--disable-slash-commands",
+			"--settings", string(settingsJSONBytes),
 			"--model", model,
 		)
-		if !claudeHasManagedMCPConfig() {
-			args = append(args, "--strict-mcp-config")
+		if !hasManagedMCP {
+			args = append(args, "--mcp-config", `{"mcpServers":{}}`, "--strict-mcp-config")
+		}
+		if cliEffort != "" {
+			args = append(args, "--effort", cliEffort)
 		}
 		if req.AllowGitInspect {
 			args = append(args,
+				"--setting-sources", "user",
 				"--tools", claudeInvestigationTools,
 				"--allowedTools", claudeInvestigationAllowed,
 				"--disallowedTools", claudeInvestigationDisallowed,
@@ -120,31 +262,71 @@ func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenReque
 		if schemaJSON != "" {
 			args = append(args, "--json-schema", schemaJSON)
 		}
-		args = append(args, prompt)
 
-		spawnCmd, spawnArgs, usedTrampoline := buildEnvChdirTrampoline(binPath, args, strings.TrimSpace(req.Cwd))
-		cmd := exec.CommandContext(runCtx, spawnCmd, spawnArgs...)
-		if !usedTrampoline && strings.TrimSpace(req.Cwd) != "" {
-			cmd.Dir = strings.TrimSpace(req.Cwd)
+		spawnCmd, spawnArgs, usedTrampoline := buildEnvChdirTrampoline(binPath, args, effCwd)
+		cmd := exec.CommandContext(chainCtx, spawnCmd, spawnArgs...)
+		hideCmdWindow(cmd)
+		if !usedTrampoline && effCwd != "" {
+			cmd.Dir = effCwd
 		}
-		cmd.Env = buildClaudeProbeEnv(baseEnv, cfgDir)
-		var stdoutBuf, stderrBuf strings.Builder
+		cmd.Env = buildClaudeProbeEnvWithConfigured(baseEnv, cfg.Env, cfgDir, "")
+
+		if useImages && len(imgBlocks) > 0 {
+			content := make([]map[string]any, 0, len(imgBlocks)+1)
+			content = append(content, imgBlocks...)
+			content = append(content, map[string]any{"type": "text", "text": prompt})
+			frame, _ := json.Marshal(map[string]any{
+				"type": "user",
+				"message": map[string]any{
+					"role":    "user",
+					"content": content,
+				},
+			})
+			cmd.Stdin = bytes.NewReader(append(frame, '\n'))
+		} else {
+			cmd.Stdin = strings.NewReader(prompt)
+		}
+
+		var stdoutBuf, stderrBuf bytes.Buffer
 		cmd.Stdout = &stdoutBuf
 		cmd.Stderr = &stderrBuf
 		err := cmd.Run()
-		return []byte(stdoutBuf.String()), []byte(stderrBuf.String()), err
+		return stdoutBuf.Bytes(), stderrBuf.Bytes(), err
 	}
 
-	stdout, stderr, err := runOnce(true)
+	withNoPersist := true
+	useImages := len(imgBlocks) > 0
+	stdout, stderr, err := runOnce(withNoPersist, useImages)
 	if err != nil && strings.Contains(string(stderr), claudeNoPersistenceRejected) {
-		stdout, stderr, err = runOnce(false)
+		withNoPersist = false
+		stdout, stderr, err = runOnce(withNoPersist, useImages)
+	}
+	if err != nil && useImages {
+		// Retry without images (#39684); inspect BOTH raw stdout and stderr so non-envelope errors match.
+		origDetail := string(stdout) + "\n" + string(stderr)
+		retryOut, retryErrOut, retryErr := runOnce(withNoPersist, false)
+		if retryErr != nil && withNoPersist && strings.Contains(string(retryErrOut), claudeNoPersistenceRejected) {
+			withNoPersist = false
+			retryOut, retryErrOut, retryErr = runOnce(withNoPersist, false)
+		}
+		if retryErr == nil {
+			if claudeImagesUnsupportedRE.MatchString(origDetail) {
+				s.claudeMu.Lock()
+				if s.claudeTextOnlyModels == nil {
+					s.claudeTextOnlyModels = make(map[string]bool)
+				}
+				s.claudeTextOnlyModels[strings.ToLower(model)] = true
+				s.claudeMu.Unlock()
+			}
+			stdout, stderr, err = retryOut, retryErrOut, nil
+		}
 	}
 	if err != nil {
 		if msg := extractClaudeTextGenError(stdout); msg != "" {
 			return ClaudeTextGenResult{}, errors.New(msg)
 		}
-		if s := strings.TrimSpace(string(stderr)); s != "" {
-			return ClaudeTextGenResult{}, errors.New(s)
+		if sErr := strings.TrimSpace(string(stderr)); sErr != "" {
+			return ClaudeTextGenResult{}, errors.New(sErr)
 		}
 		return ClaudeTextGenResult{}, err
 	}
@@ -152,57 +334,118 @@ func (s *Service) GenerateClaudeText(ctx context.Context, req ClaudeTextGenReque
 	return parseClaudeTextGenOutput(kind, stdout)
 }
 
-func extractClaudeTextGenError(stdout []byte) string {
-	var single struct {
-		IsError bool     `json:"is_error"`
-		Result  string   `json:"result"`
-		Errors  []string `json:"errors"`
+type claudeTextGenEnvelope struct {
+	Type             string          `json:"type"`
+	Subtype          string          `json:"subtype"`
+	Result           string          `json:"result"`
+	StructuredOutput json.RawMessage `json:"structured_output"`
+	IsError          bool            `json:"is_error"`
+	Errors           []string        `json:"errors"`
+}
+
+func decodeClaudeTextGenEnvelope(stdout []byte) (claudeTextGenEnvelope, bool) {
+	trimmed := bytes.TrimSpace(stdout)
+	if len(trimmed) == 0 {
+		return claudeTextGenEnvelope{}, false
 	}
-	if json.Unmarshal(stdout, &single) == nil && single.IsError {
-		if t := strings.TrimSpace(single.Result); t != "" {
-			return t
+	// 1. Single JSON object envelope.
+	if trimmed[0] == '{' {
+		var single claudeTextGenEnvelope
+		if json.Unmarshal(trimmed, &single) == nil {
+			return single, true
 		}
-		var parts []string
-		for _, e := range single.Errors {
-			e = strings.TrimSpace(e)
-			if e != "" && !strings.HasPrefix(e, "[ede_diagnostic]") {
-				parts = append(parts, e)
+		// 2. NDJSON stream-json output (find last `type == "result"` or `is_error` line).
+		lines := bytes.Split(trimmed, []byte("\n"))
+		for i := len(lines) - 1; i >= 0; i-- {
+			l := bytes.TrimSpace(lines[i])
+			if len(l) == 0 || l[0] != '{' {
+				continue
+			}
+			var cand claudeTextGenEnvelope
+			if json.Unmarshal(l, &cand) == nil && (cand.Type == "result" || cand.IsError) {
+				return cand, true
 			}
 		}
+	}
+	// 3. Array of messages (prefer last `is_error: true` or `type == "result"`, matching T3 Code).
+	if trimmed[0] == '[' {
+		var list []claudeTextGenEnvelope
+		if json.Unmarshal(trimmed, &list) == nil {
+			for i := len(list) - 1; i >= 0; i-- {
+				if list[i].IsError || list[i].Type == "result" {
+					return list[i], true
+				}
+			}
+		}
+	}
+	return claudeTextGenEnvelope{}, false
+}
+
+func extractClaudeTextGenError(stdout []byte) string {
+	env, ok := decodeClaudeTextGenEnvelope(stdout)
+	if !ok || (!env.IsError && env.Subtype != "error_max_structured_output_retries") {
+		return ""
+	}
+	if t := strings.TrimSpace(env.Result); t != "" {
+		return t
+	}
+	var parts []string
+	for _, e := range env.Errors {
+		e = strings.TrimSpace(e)
+		if e != "" && !strings.HasPrefix(e, "[ede_diagnostic]") {
+			parts = append(parts, e)
+		}
+	}
+	if len(parts) > 0 {
 		return strings.Join(parts, "\n")
+	}
+	if env.Subtype == "error_max_structured_output_retries" {
+		return "Claude could not produce the requested structured output."
 	}
 	return ""
 }
 
 func parseClaudeTextGenOutput(kind string, stdout []byte) (ClaudeTextGenResult, error) {
 	out := ClaudeTextGenResult{Kind: kind}
-	var env struct {
-		Result           string          `json:"result"`
-		StructuredOutput json.RawMessage `json:"structured_output"`
-		IsError          bool            `json:"is_error"`
-		Errors           []string        `json:"errors"`
-	}
-	if json.Unmarshal(stdout, &env) == nil {
-		if env.IsError {
+	if env, ok := decodeClaudeTextGenEnvelope(stdout); ok {
+		if env.IsError || env.Subtype == "error_max_structured_output_retries" {
 			if msg := extractClaudeTextGenError(stdout); msg != "" {
 				return ClaudeTextGenResult{}, errors.New(msg)
 			}
 			return ClaudeTextGenResult{}, errors.New("claude text generation failed")
 		}
 		if len(env.StructuredOutput) > 0 {
+			rawSO := bytes.TrimSpace(env.StructuredOutput)
+			// Unwrap double-encoded JSON string in structured_output when present (T3 Code ClaudeTextGeneration).
+			if len(rawSO) > 0 && rawSO[0] == '"' {
+				var inner string
+				if json.Unmarshal(rawSO, &inner) == nil {
+					rawSO = bytes.TrimSpace([]byte(inner))
+				}
+			}
 			var fields struct {
 				Title       string `json:"title"`
 				Body        string `json:"body"`
+				Branch      string `json:"branch"`
 				BranchName  string `json:"branch_name"`
 				Subject     string `json:"subject"`
 				Description string `json:"description"`
 			}
-			if json.Unmarshal(env.StructuredOutput, &fields) == nil {
+			if json.Unmarshal(rawSO, &fields) == nil {
 				out.Title = strings.TrimSpace(fields.Title)
-				out.Body = strings.TrimSpace(fields.Body)
-				out.BranchName = strings.TrimSpace(fields.BranchName)
+				// Unwrap nested double-encoded `{"title": "{\"title\":\"...\"}"}` when model double-wraps.
+				if strings.HasPrefix(out.Title, "{") {
+					var inner struct {
+						Title string `json:"title"`
+					}
+					if json.Unmarshal([]byte(out.Title), &inner) == nil && strings.TrimSpace(inner.Title) != "" {
+						out.Title = strings.TrimSpace(inner.Title)
+					}
+				}
+				out.Body = firstNonEmptyString(strings.TrimSpace(fields.Body), strings.TrimSpace(fields.Description))
+				out.Description = firstNonEmptyString(strings.TrimSpace(fields.Description), strings.TrimSpace(fields.Body))
+				out.BranchName = firstNonEmptyString(strings.TrimSpace(fields.Branch), strings.TrimSpace(fields.BranchName))
 				out.Subject = strings.TrimSpace(fields.Subject)
-				out.Description = strings.TrimSpace(fields.Description)
 			}
 		}
 		out.Text = strings.TrimSpace(env.Result)
@@ -222,6 +465,7 @@ func parseClaudeTextGenOutput(kind string, stdout []byte) (ClaudeTextGenResult, 
 		if out.BranchName == "" {
 			out.BranchName = strings.Trim(strings.TrimSpace(out.Text), "`\"' \n\r\t")
 		}
+		out.BranchName = sanitizeGeneratedBranchName(out.BranchName)
 		out.Text = out.BranchName
 	case ClaudeTextGenKindCommit:
 		if out.Subject == "" {
@@ -234,6 +478,7 @@ func parseClaudeTextGenOutput(kind string, stdout []byte) (ClaudeTextGenResult, 
 				out.Subject = out.Text
 			}
 		}
+		out.Subject = sanitizeCommitSubject(out.Subject)
 		if out.Text == "" {
 			if out.Body != "" {
 				out.Text = out.Subject + "\n\n" + out.Body
@@ -247,6 +492,7 @@ func parseClaudeTextGenOutput(kind string, stdout []byte) (ClaudeTextGenResult, 
 				out.Title = strings.TrimLeft(strings.TrimSpace(first), "# ")
 				if out.Description == "" {
 					out.Description = strings.TrimSpace(rest)
+					out.Body = out.Description
 				}
 			} else {
 				out.Title = out.Text
@@ -254,4 +500,18 @@ func parseClaudeTextGenOutput(kind string, stdout []byte) (ClaudeTextGenResult, 
 		}
 	}
 	return out, nil
+}
+
+func sanitizeCommitSubject(s string) string {
+	s = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(s), "."))
+	if s == "" {
+		return "Update project files"
+	}
+	return truncateUTF8Runes(s, 72)
+}
+
+func sanitizeGeneratedBranchName(s string) string {
+	s = strings.Trim(strings.TrimSpace(s), "`\"' \n\r\t/")
+	s = strings.ReplaceAll(s, " ", "-")
+	return s
 }

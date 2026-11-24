@@ -1,0 +1,197 @@
+package agentsvc
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
+)
+
+func TestTrimHydrateResultForKnownTurns(t *testing.T) {
+	mkTurn := func(id, status string, n int) HydrateTurn {
+		items := make([]TurnItem, n)
+		for i := range items {
+			items[i] = TurnItem{ID: id + "-it", Kind: "assistant", Text: "ok"}
+		}
+		return HydrateTurn{TurnID: id, Status: status, Items: items}
+	}
+
+	t.Run("all settled turns match returns empty delta", func(t *testing.T) {
+		res := HydrateResult{
+			Turns: []HydrateTurn{
+				mkTurn("t1", "completed", 3),
+				mkTurn("t2", "completed", 5),
+			},
+		}
+		known := []KnownTurnFingerprint{
+			{TurnID: "t0", Status: "completed", ItemCount: 2},
+			{TurnID: "t1", Status: "completed", ItemCount: 3},
+			{TurnID: "t2", Status: "completed", ItemCount: 5},
+		}
+		TrimHydrateResultForKnownTurns(&res, known)
+		if res.IncrementalPrefixTurns != 2 || len(res.Turns) != 0 || res.PreviousTurnID != "t2" {
+			t.Fatalf("unexpected delta result: prefix=%d turns=%d prev=%q", res.IncrementalPrefixTurns, len(res.Turns), res.PreviousTurnID)
+		}
+	})
+
+	t.Run("new trailing turn returns only delta turn", func(t *testing.T) {
+		res := HydrateResult{
+			Turns: []HydrateTurn{
+				mkTurn("t1", "completed", 3),
+				mkTurn("t2", "completed", 5),
+				mkTurn("t3", "inProgress", 2),
+			},
+		}
+		known := []KnownTurnFingerprint{
+			{TurnID: "t1", Status: "completed", ItemCount: 3},
+			{TurnID: "t2", Status: "completed", ItemCount: 5},
+		}
+		TrimHydrateResultForKnownTurns(&res, known)
+		if res.IncrementalPrefixTurns != 2 || len(res.Turns) != 1 || res.Turns[0].TurnID != "t3" || res.PreviousTurnID != "t2" {
+			t.Fatalf("unexpected delta result: prefix=%d turns=%+v prev=%q", res.IncrementalPrefixTurns, res.Turns, res.PreviousTurnID)
+		}
+	})
+
+	t.Run("rollback detected falls back to full authoritative turns", func(t *testing.T) {
+		res := HydrateResult{
+			Turns: []HydrateTurn{
+				mkTurn("t1", "completed", 3),
+			},
+		}
+		known := []KnownTurnFingerprint{
+			{TurnID: "t1", Status: "completed", ItemCount: 3},
+			{TurnID: "t2", Status: "completed", ItemCount: 4},
+		}
+		TrimHydrateResultForKnownTurns(&res, known)
+		if res.IncrementalPrefixTurns != 0 || len(res.Turns) != 1 || res.Turns[0].TurnID != "t1" {
+			t.Fatalf("expected rollback to fall back to full turns, got prefix=%d turns=%+v", res.IncrementalPrefixTurns, res.Turns)
+		}
+	})
+
+	t.Run("inProgress turn is never skipped even with same item count", func(t *testing.T) {
+		res := HydrateResult{
+			Turns: []HydrateTurn{
+				mkTurn("t1", "completed", 3),
+				mkTurn("t2", "inProgress", 2),
+			},
+		}
+		known := []KnownTurnFingerprint{
+			{TurnID: "t1", Status: "completed", ItemCount: 3},
+			{TurnID: "t2", Status: "inProgress", ItemCount: 2},
+		}
+		TrimHydrateResultForKnownTurns(&res, known)
+		if res.IncrementalPrefixTurns != 1 || len(res.Turns) != 1 || res.Turns[0].TurnID != "t2" {
+			t.Fatalf("expected inProgress turn to stay in delta, got prefix=%d turns=%+v", res.IncrementalPrefixTurns, res.Turns)
+		}
+	})
+}
+
+func TestMatchPaginatedKnownTurnPrefix(t *testing.T) {
+	// newestFirst order: [newest ... oldest]
+	mk := func(id string, st protocol.TurnStatus) protocol.Turn {
+		return protocol.Turn{ID: id, Status: st}
+	}
+
+	// Exact match -> all 2 oldest turns skipped (0 delta items RPCs needed).
+	newestFirst := []protocol.Turn{
+		mk("t2", protocol.TurnStatusCompleted),
+		mk("t1", protocol.TurnStatusCompleted),
+	}
+	known := []KnownTurnFingerprint{
+		{TurnID: "t0", Status: "completed", ItemCount: 2},
+		{TurnID: "t1", Status: "completed", ItemCount: 3},
+		{TurnID: "t2", Status: "completed", ItemCount: 4},
+	}
+	if got := matchPaginatedKnownTurnPrefix(newestFirst, known); got != 2 {
+		t.Fatalf("exact match: got %d, want 2", got)
+	}
+
+	// New running turn t3 -> skip settled prefix t1..t2, load only t3.
+	newestWithDelta := []protocol.Turn{
+		mk("t3", protocol.TurnStatusInProgress),
+		mk("t2", protocol.TurnStatusCompleted),
+		mk("t1", protocol.TurnStatusCompleted),
+	}
+	if got := matchPaginatedKnownTurnPrefix(newestWithDelta, known); got != 2 {
+		t.Fatalf("delta match: got %d, want 2", got)
+	}
+
+	// Rollback: server only has t1, client still had t1..t2 -> must return 0.
+	rolledBack := []protocol.Turn{
+		mk("t1", protocol.TurnStatusCompleted),
+	}
+	if got := matchPaginatedKnownTurnPrefix(rolledBack, known); got != 0 {
+		t.Fatalf("rollback must disable prefix skip, got %d", got)
+	}
+}
+
+func TestSessionDiskHistoryCacheValidatesMtimeAndSize(t *testing.T) {
+	svc := &Service{stateDir: t.TempDir()}
+
+	// Antigravity: save populates memory cache + stamp; load hits cache; external
+	// disk modification invalidates cache immediately.
+	agyDoc := persistedAntigravitySessionData{
+		SessionID: "sess-agy-1",
+		ThreadID:  "thr-1",
+		Turns: []HydrateTurn{
+			{TurnID: "t1", Status: "completed", Items: []TurnItem{{ID: "i1", Kind: "assistant", Text: "v1"}}},
+		},
+	}
+	svc.saveAntigravitySessionData("sess-agy-1", agyDoc)
+	got1 := svc.loadRawAntigravitySessionData("sess-agy-1")
+	if len(got1.Turns) != 1 || got1.Turns[0].Items[0].Text != "v1" {
+		t.Fatalf("unexpected initial agy load: %+v", got1)
+	}
+	// Mutating returned clone must not corrupt cached copy.
+	got1.Turns[0].Items[0].Text = "mutated-local"
+	got2 := svc.loadRawAntigravitySessionData("sess-agy-1")
+	if got2.Turns[0].Items[0].Text != "v1" {
+		t.Fatalf("cache was mutated through returned copy: %+v", got2)
+	}
+	// External file update with new content + future mtime invalidates stamp.
+	agyDoc.Turns[0].Items[0].Text = "v2-external-update"
+	raw, err := json.Marshal(agyDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := svc.antigravitySessionDataPath("sess-agy-1")
+	if err := os.WriteFile(p, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(p, future, future)
+	got3 := svc.loadRawAntigravitySessionData("sess-agy-1")
+	if got3.Turns[0].Items[0].Text != "v2-external-update" {
+		t.Fatalf("expected external file change to invalidate cache, got %q", got3.Turns[0].Items[0].Text)
+	}
+
+	// Claude: same stamp validation check.
+	clDoc := persistedClaudeSessionData{
+		SessionID: "sess-cl-1",
+		ThreadID:  "cl-thr-1",
+		Turns: []HydrateTurn{
+			{TurnID: "ct1", Status: "completed", Items: []TurnItem{{ID: "ci1", Kind: "assistant", Text: "cl-v1"}}},
+		},
+	}
+	svc.saveClaudeSessionData("sess-cl-1", clDoc)
+	clGot := svc.loadClaudeSessionData("sess-cl-1")
+	if len(clGot.Turns) != 1 || clGot.Turns[0].Items[0].Text != "cl-v1" {
+		t.Fatalf("unexpected initial claude load: %+v", clGot)
+	}
+	clDoc.Turns[0].Items[0].Text = "cl-v2-external"
+	clRaw, err := json.Marshal(clDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := svc.claudeSessionDataPath("sess-cl-1")
+	if err := os.WriteFile(cp, clRaw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(cp, future, future)
+	clGot2 := svc.loadClaudeSessionData("sess-cl-1")
+	if clGot2.Turns[0].Items[0].Text != "cl-v2-external" {
+		t.Fatalf("expected external claude file change to invalidate cache, got %q", clGot2.Turns[0].Items[0].Text)
+	}
+}

@@ -47,7 +47,42 @@ type tailnetService struct {
 const (
 	tailnetProbeAttemptTimeout = 2500 * time.Millisecond
 	tailnetProbeDialTimeout    = 2 * time.Second
+	smallMTUCacheTTL           = 60 * time.Second
 )
+
+var (
+	smallMTUCacheMu    sync.Mutex
+	smallMTUCacheAt    time.Time
+	smallMTUCacheLinks []SmallMTUInterface
+	smallMTUCacheReq   int
+	smallMTUCacheRec   int
+)
+
+func detectSmallMTUCached() ([]SmallMTUInterface, int, int) {
+	smallMTUCacheMu.Lock()
+	if !smallMTUCacheAt.IsZero() && time.Since(smallMTUCacheAt) < smallMTUCacheTTL {
+		links := append([]SmallMTUInterface(nil), smallMTUCacheLinks...)
+		req, rec := smallMTUCacheReq, smallMTUCacheRec
+		smallMTUCacheMu.Unlock()
+		return links, req, rec
+	}
+	smallMTUCacheMu.Unlock()
+
+	links, req, rec, _ := detectSmallMTU()
+	smallMTUCacheMu.Lock()
+	smallMTUCacheAt = time.Now()
+	smallMTUCacheLinks = append([]SmallMTUInterface(nil), links...)
+	smallMTUCacheReq = req
+	smallMTUCacheRec = rec
+	smallMTUCacheMu.Unlock()
+	return links, req, rec
+}
+
+func invalidateSmallMTUCache() {
+	smallMTUCacheMu.Lock()
+	smallMTUCacheAt = time.Time{}
+	smallMTUCacheMu.Unlock()
+}
 
 func newTailnetService(s *Server) *tailnetService { return &tailnetService{owner: s} }
 func (t *tailnetService) publish(v NetworkStatus) {
@@ -60,6 +95,9 @@ func (t *tailnetService) publish(v NetworkStatus) {
 	v.P2PAddresses = t.owner.network.P2PAddresses
 	v.IrohEndpointID = t.owner.network.IrohEndpointID
 	v.IrohRelayURL = t.owner.network.IrohRelayURL
+	v.IrohDirectAddrs = t.owner.network.IrohDirectAddrs
+	v.IrohHasPublicAddr = t.owner.network.IrohHasPublicAddr
+	v.IrohFakeIPTUN = t.owner.network.IrohFakeIPTUN
 	v.IrohRelayConnected = t.owner.network.IrohRelayConnected
 	v.IrohRelayError = t.owner.network.IrohRelayError
 	v.RelayState = t.owner.network.RelayState
@@ -126,6 +164,7 @@ func (t *tailnetService) Apply(ctx context.Context, v ServerSettings) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	invalidateSmallMTUCache()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -347,6 +386,8 @@ func (t *tailnetService) monitorHostTailscaled(ctx context.Context, lc *local.Cl
 				t.publish(ns)
 				if mode == "auto" && st.BackendState != "Running" {
 					wait = 15 * time.Second
+				} else if st.BackendState == "Running" {
+					wait = 10 * time.Second
 				} else if mode == "auto" {
 					wait = 3 * time.Second
 				} else {
@@ -364,7 +405,7 @@ func networkStatus(st *ipnstate.Status) NetworkStatus {
 		SignedIn: st.HaveNodeKey,
 		AuthURL:  st.AuthURL,
 	}
-	if small, required, recommended, _ := detectSmallMTU(); len(small) > 0 {
+	if small, required, recommended := detectSmallMTUCached(); len(small) > 0 {
 		n.SmallMTUWarning = true
 		n.SmallMTURequired = required
 		n.SmallMTURecommended = recommended
@@ -393,8 +434,7 @@ func networkStatus(st *ipnstate.Status) NetworkStatus {
 
 func (t *tailnetService) monitor(ctx context.Context, node *tsnet.Server, lc *local.Client, done chan struct{}) {
 	defer close(done)
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	wait := time.Second
 	for {
 		st, err := lc.StatusWithoutPeers(ctx)
 		if ctx.Err() != nil {
@@ -402,6 +442,7 @@ func (t *tailnetService) monitor(ctx context.Context, node *tsnet.Server, lc *lo
 		}
 		if err != nil {
 			t.publish(NetworkStatus{State: "error", Error: err.Error()})
+			wait = 3 * time.Second
 		} else {
 			// Never wait for a lifecycle lock while shutdown waits for this monitor.
 			if t.mu.TryLock() {
@@ -411,11 +452,18 @@ func (t *tailnetService) monitor(ctx context.Context, node *tsnet.Server, lc *lo
 				}
 				t.mu.Unlock()
 			}
+			if st.BackendState == "Running" {
+				wait = 10 * time.Second
+			} else {
+				wait = time.Second
+			}
 		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
 		}
 	}
 }

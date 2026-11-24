@@ -366,6 +366,7 @@ type ProviderAccountLimits struct {
 	Driver              ProviderKind    `json:"driver"`
 	AccountKey          string          `json:"accountKey"`
 	Email               string          `json:"email,omitempty"`
+	WorkspaceID         string          `json:"workspaceId,omitempty"`
 	WorkspaceName       string          `json:"workspaceName,omitempty"`
 	AuthMode            string          `json:"authMode,omitempty"`
 	PlanType            string          `json:"planType,omitempty"`
@@ -381,6 +382,7 @@ type ProviderAccountLimits struct {
 	SourceLabel         string          `json:"sourceLabel,omitempty"`
 	SourceEndpoint      string          `json:"sourceEndpoint,omitempty"`
 	HubAccountID        string          `json:"hubAccountId,omitempty"`
+	Models              []string        `json:"models,omitempty"`
 	Redeemable          bool            `json:"redeemable,omitempty"`
 }
 

@@ -57,11 +57,11 @@ type Config struct {
 	// ServerUI runs the hidden macOS event loop that owns the sharing
 	// indicator and permission guides.
 	ServerUI bool `json:"-"`
-	// HostCapFactory builds the native host-capability backend. Nil means the
-	// platform has no hostcap implementation.
-	HostCapFactory  func() (HostCapBackend, error) `json:"-"`
-	HostCapEnv      *HostCapEnvironment            `json:"-"`
-	LocalUIVerifier HostCapLocalUIVerifier         `json:"-"`
+	// RemoteHostFactory builds the native remote-host backend. Nil means the
+	// platform has no remote-host implementation.
+	RemoteHostFactory  func() (RemoteHostBackend, error) `json:"-"`
+	RemoteHostEnv      *RemoteHostEnvironment            `json:"-"`
+	LocalUIVerifier RemoteHostLocalUIVerifier         `json:"-"`
 }
 
 // RuntimeRecord is written atomically while a server instance is alive.
@@ -224,6 +224,26 @@ func (c Config) LogPath() string {
 
 func (c Config) PluginsDir() string {
 	return filepath.Join(c.StateDir, "plugins")
+}
+
+func (c Config) ExtensionsDir() string {
+	return filepath.Join(c.StateDir, "extensions")
+}
+
+func (c Config) ExtensionsDataDir() string {
+	return filepath.Join(c.StateDir, "extensions-data")
+}
+
+func (c Config) ExtensionsStagingDir() string {
+	return filepath.Join(c.StateDir, "extensions-staging")
+}
+
+func (c Config) ExtensionsRuntimeDir() string {
+	return filepath.Join(c.StateDir, "extensions-runtime")
+}
+
+func (c Config) WorkshopExtensionsIndexPath() string {
+	return filepath.Join(c.StateDir, "workshop", "extensions_index.json")
 }
 
 func (c Config) HelperVersionsDir() string {

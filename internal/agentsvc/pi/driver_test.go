@@ -1,0 +1,492 @@
+//go:build !ios && !android
+
+package pi
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"kong/internal/agentsvc"
+)
+
+type fakePiRPCServer struct {
+	mu       sync.Mutex
+	spawns   []SpawnSpec
+	commands []map[string]any
+}
+
+func (f *fakePiRPCServer) factory(_ context.Context, spec SpawnSpec) (StdioPipes, error) {
+	f.mu.Lock()
+	f.spawns = append(f.spawns, spec)
+	f.mu.Unlock()
+
+	clientIn, serverOut := io.Pipe()
+	serverIn, clientOut := io.Pipe()
+
+	go f.serve(serverIn, serverOut)
+	return StdioPipes{
+		Stdin:  clientOut,
+		Stdout: clientIn,
+		Stderr: io.NopCloser(strings.NewReader("")),
+		Wait:   func() error { return nil },
+		Kill: func() error {
+			_ = clientOut.Close()
+			_ = serverOut.Close()
+			return nil
+		},
+	}, nil
+}
+
+func (f *fakePiRPCServer) serve(in io.ReadCloser, out io.WriteCloser) {
+	defer func() {
+		_ = in.Close()
+		_ = out.Close()
+	}()
+	var writeMu sync.Mutex
+	send := func(v any) {
+		raw, _ := json.Marshal(v)
+		raw = append(raw, '\n')
+		writeMu.Lock()
+		_, _ = out.Write(raw)
+		writeMu.Unlock()
+	}
+
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+	for scanner.Scan() {
+		var cmd map[string]any
+		if json.Unmarshal(scanner.Bytes(), &cmd) != nil {
+			continue
+		}
+		f.mu.Lock()
+		f.commands = append(f.commands, cmd)
+		f.mu.Unlock()
+
+		id, _ := cmd["id"].(string)
+		typ, _ := cmd["type"].(string)
+		switch typ {
+		case "get_available_models":
+			send(map[string]any{
+				"id":      id,
+				"type":    "response",
+				"command": "get_available_models",
+				"success": true,
+				"data": map[string]any{
+					"models": []map[string]any{
+						{
+							"provider":  "anthropic",
+							"id":        "claude-sonnet-4-5",
+							"name":      "Claude Sonnet 4.5",
+							"reasoning": true,
+							"input":     []string{"text", "image"},
+						},
+						{
+							"provider":  "openai",
+							"id":        "gpt-5.4",
+							"name":      "GPT-5.4",
+							"reasoning": true,
+							"input":     []string{"text", "image"},
+						},
+					},
+				},
+			})
+
+		case "get_state":
+			send(map[string]any{
+				"id":      id,
+				"type":    "response",
+				"command": "get_state",
+				"success": true,
+				"data": map[string]any{
+					"sessionFile":   "/tmp/pi-session-42.jsonl",
+					"thinkingLevel": "medium",
+					"model": map[string]any{
+						"provider": "anthropic",
+						"id":       "claude-sonnet-4-5",
+					},
+				},
+			})
+
+		case "set_model", "set_thinking_level":
+			send(map[string]any{
+				"id":      id,
+				"type":    "response",
+				"command": typ,
+				"success": true,
+			})
+
+		case "prompt":
+			send(map[string]any{
+				"id":      id,
+				"type":    "response",
+				"command": "prompt",
+				"success": true,
+			})
+			if sb, _ := cmd["streamingBehavior"].(string); sb == "steer" {
+				// Steer acknowledged mid-turn without starting a new turn.
+				continue
+			}
+			// Emit chronologically interleaved thought -> tool -> thought -> assistant!
+			send(map[string]any{
+				"type": "message_update",
+				"assistantMessageEvent": map[string]any{
+					"type":  "thinking_delta",
+					"delta": "Checking workspace...",
+				},
+			})
+			send(map[string]any{
+				"type":       "tool_execution_start",
+				"toolCallId": "call-bash-1",
+				"toolName":   "bash",
+				"args":       map[string]any{"command": "go test ./..."},
+			})
+			send(map[string]any{
+				"type":       "tool_execution_end",
+				"toolCallId": "call-bash-1",
+				"toolName":   "bash",
+				"result":     map[string]any{"content": []map[string]any{{"type": "text", "text": "PASS"}}},
+				"isError":    false,
+			})
+			send(map[string]any{
+				"type": "message_update",
+				"assistantMessageEvent": map[string]any{
+					"type":  "thinking_delta",
+					"delta": "Tests are green.",
+				},
+			})
+			send(map[string]any{
+				"type": "message_update",
+				"assistantMessageEvent": map[string]any{
+					"type":  "text_delta",
+					"delta": "Done!",
+				},
+			})
+			send(map[string]any{
+				"type": "agent_end",
+			})
+
+		case "abort":
+			send(map[string]any{
+				"id":      id,
+				"type":    "response",
+				"command": "abort",
+				"success": true,
+			})
+			send(map[string]any{
+				"type": "agent_end",
+			})
+		}
+	}
+}
+
+func TestPiRPCLifecycleChronologicalStreamingAndModels(t *testing.T) {
+	fake := &fakePiRPCServer{}
+	drv := NewDriver(Options{
+		ResolveExecutablePath: func(context.Context) string { return "/opt/custom/pi" },
+		TransportFactory:      fake.factory,
+	})
+	defer drv.Close()
+
+	var evMu sync.Mutex
+	var events []agentsvc.SessionEvent
+	var steps []agentsvc.StepEvent
+	turnDone := make(chan struct{})
+
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:            "sess-pi-1",
+		ProviderInstanceID:   "pi:default",
+		Cwd:                  "/tmp/repo",
+		ResumeNativeThreadID: "/tmp/pi-prev.jsonl",
+		Profile: agentsvc.ExecutionProfile{
+			Model:  "openai/gpt-5.4",
+			Effort: "high",
+		},
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			evMu.Lock()
+			events = append(events, ev)
+			evMu.Unlock()
+			if ev.Type == "turn_completed" {
+				close(turnDone)
+			}
+		},
+		OnStep: func(st agentsvc.StepEvent) {
+			evMu.Lock()
+			steps = append(steps, st)
+			evMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer sess.Close()
+
+	// Verify spawn used resolved executable path + `--mode rpc --session /tmp/pi-prev.jsonl`.
+	fake.mu.Lock()
+	if len(fake.spawns) != 1 || fake.spawns[0].ExecutablePath != "/opt/custom/pi" ||
+		!slices.Equal(fake.spawns[0].Args, []string{"--mode", "rpc", "--session", "/tmp/pi-prev.jsonl"}) {
+		t.Fatalf("unexpected spawn: %+v", fake.spawns)
+	}
+	fake.mu.Unlock()
+
+	if sess.NativeThreadID() != "/tmp/pi-session-42.jsonl" {
+		t.Fatalf("NativeThreadID = %q, want /tmp/pi-session-42.jsonl", sess.NativeThreadID())
+	}
+	if sess.CurrentModel() != "openai/gpt-5.4" || sess.CurrentEffort() != "high" {
+		t.Fatalf("model/effort = (%q, %q), want (openai/gpt-5.4, high)", sess.CurrentModel(), sess.CurrentEffort())
+	}
+
+	// Verify ListModels returns cached models from handshake.
+	models, err := drv.ListModels(context.Background(), "pi:default")
+	if err != nil || len(models) != 2 || models[0].Model != "anthropic/claude-sonnet-4-5" {
+		t.Fatalf("ListModels = (%+v, %v)", models, err)
+	}
+
+	// Send multimodal prompt with an image file.
+	imgPath := filepath.Join(t.TempDir(), "shot.png")
+	_ = os.WriteFile(imgPath, []byte{0x89, 0x50, 0x4e, 0x47}, 0o600)
+
+	turnID, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID: "sess-pi-1",
+		Prompt:    "Run tests",
+		Media:     []agentsvc.MediaInput{{Kind: "image", Path: imgPath, MimeType: "image/png"}},
+	})
+	if err != nil || turnID == "" {
+		t.Fatalf("StartTurn = (%q, %v)", turnID, err)
+	}
+
+	select {
+	case <-turnDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for turn_completed")
+	}
+
+	// Verify exact chronological item order: thought -> command -> thought -> assistant!
+	evMu.Lock()
+	var itemOrder []string
+	for _, ev := range events {
+		if ev.Type == "item_started" && ev.Item != nil {
+			itemOrder = append(itemOrder, ev.Item.Kind)
+		}
+	}
+	stepCount := len(steps)
+	evMu.Unlock()
+
+	wantOrder := []string{"thought", "command", "thought", "assistant"}
+	if !slices.Equal(itemOrder, wantOrder) {
+		t.Fatalf("chronological item order = %v, want %v", itemOrder, wantOrder)
+	}
+	if stepCount != 1 {
+		t.Fatalf("steps observed = %d, want 1", stepCount)
+	}
+
+	// Verify ForkSession returns ErrUnsupportedCapability (triggering portable handoff fallback).
+	if _, err := sess.ForkSession(context.Background(), agentsvc.ProviderForkOptions{}); !errors.Is(err, agentsvc.ErrUnsupportedCapability) {
+		t.Fatalf("ForkSession err = %v, want ErrUnsupportedCapability", err)
+	}
+	if err := sess.AttachMCP(context.Background(), "http://127.0.0.1:1/mcp", "tok"); !errors.Is(err, agentsvc.ErrDynamicMCPNotSupported) {
+		t.Fatalf("AttachMCP err = %v, want ErrDynamicMCPNotSupported", err)
+	}
+}
+
+func TestPiRPCExtensionUICompactUsageAndIdleTimeout(t *testing.T) {
+	var mu sync.Mutex
+	var gotUIResp map[string]any
+	var compactCalled bool
+	uiRespDone := make(chan struct{})
+
+	factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+		go func() {
+			defer func() {
+				_ = serverIn.Close()
+				_ = serverOut.Close()
+			}()
+			var wMu sync.Mutex
+			send := func(v any) {
+				b, _ := json.Marshal(v)
+				b = append(b, '\n')
+				wMu.Lock()
+				_, _ = serverOut.Write(b)
+				wMu.Unlock()
+			}
+			sc := bufio.NewScanner(serverIn)
+			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+			for sc.Scan() {
+				var msg map[string]any
+				if json.Unmarshal(sc.Bytes(), &msg) != nil {
+					continue
+				}
+				typ, _ := msg["type"].(string)
+				id, _ := msg["id"].(string)
+				switch typ {
+				case "get_available_models":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{
+							"models": []map[string]any{{
+								"provider": "anthropic", "id": "claude-sonnet-4-5",
+								"name": "Claude Sonnet 4.5", "reasoning": true, "contextWindow": 200000,
+							}},
+						},
+					})
+				case "get_state":
+					send(map[string]any{
+						"id": id, "type": "response", "command": typ, "success": true,
+						"data": map[string]any{
+							"sessionFile": "/tmp/pi-ext.jsonl",
+							"model":       map[string]any{"provider": "anthropic", "id": "claude-sonnet-4-5"},
+						},
+					})
+				case "compact":
+					mu.Lock()
+					compactCalled = true
+					mu.Unlock()
+					send(map[string]any{"id": id, "type": "response", "command": typ, "success": true})
+				case "extension_ui_response":
+					mu.Lock()
+					gotUIResp = msg
+					mu.Unlock()
+					close(uiRespDone)
+				case "prompt":
+					send(map[string]any{"id": id, "type": "response", "command": typ, "success": true})
+					// Emit an interactive extension_ui_request (e.g. ask-user-question) and wait for response!
+					send(map[string]any{
+						"type":    "extension_ui_request",
+						"id":      "ui-req-1",
+						"method":  "select",
+						"title":   "",
+						"message": "Choose database driver",
+						"options": []string{"sqlite", "postgres"},
+					})
+					go func() {
+						<-uiRespDone
+						send(map[string]any{
+							"type": "message_end",
+							"message": map[string]any{
+								"role": "assistant",
+								"usage": map[string]any{
+									"input": 1200, "cacheRead": 300, "output": 250, "totalTokens": 1750,
+								},
+							},
+						})
+						send(map[string]any{"type": "agent_end"})
+					}()
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill: func() error {
+				_ = clientOut.Close()
+				_ = serverOut.Close()
+				return nil
+			},
+		}, nil
+	}
+
+	var keepWarm = true
+	var guardMu sync.Mutex
+	drv := NewDriver(Options{
+		TransportFactory: factory,
+		IdleTimeout:      80 * time.Millisecond,
+	})
+	defer drv.Close()
+
+	var usageSnap *agentsvc.TokenUsageSnapshot
+	turnDone := make(chan struct{})
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID: "sess-pi-ext",
+		Cwd:       "/tmp/work",
+		DelegatedTaskWillWake: func() bool {
+			guardMu.Lock()
+			defer guardMu.Unlock()
+			return keepWarm
+		},
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Type == "token_usage_updated" && ev.TokenUsage != nil {
+				cp := *ev.TokenUsage
+				usageSnap = &cp
+			}
+			if ev.Type == "turn_completed" {
+				close(turnDone)
+			}
+		},
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+			if req.ToolName != "PiExtensionUI" || !req.IsUserInput {
+				t.Errorf("unexpected approval req: %+v", req)
+			}
+			return agentsvc.RequestDecision{
+				Action:  "answered",
+				Answers: map[string][]string{"ui-req-1": {"sqlite"}},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID: "sess-pi-ext",
+		Prompt:    "Configure DB",
+	}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-turnDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for turn_completed")
+	}
+
+	mu.Lock()
+	uiResp := gotUIResp
+	mu.Unlock()
+	if uiResp["id"] != "ui-req-1" || uiResp["value"] != "sqlite" {
+		t.Fatalf("unexpected extension_ui_response: %+v", uiResp)
+	}
+	if usageSnap == nil || usageSnap.TotalTokens != 1750 || usageSnap.ModelContextWindow == nil || *usageSnap.ModelContextWindow != 200000 {
+		t.Fatalf("unexpected Pi usage snapshot: %+v", usageSnap)
+	}
+
+	// Verify Compact() invokes Pi RPC `compact`.
+	piSess := sess.(*Session)
+	if err := piSess.Compact(context.Background()); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	mu.Lock()
+	compacted := compactCalled
+	mu.Unlock()
+	if !compacted {
+		t.Fatal("expected Pi compact RPC to be called")
+	}
+
+	// Verify DelegatedTaskWillWake guard keeps session warm, then reaps once cleared.
+	time.Sleep(140 * time.Millisecond)
+	if !sess.Alive() {
+		t.Fatal("expected delegatedTaskWillWake guard to keep idle Pi session alive")
+	}
+	guardMu.Lock()
+	keepWarm = false
+	guardMu.Unlock()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.Alive() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if sess.Alive() {
+		t.Fatal("expected idle Pi session to be reaped after IdleTimeout once guard cleared")
+	}
+}

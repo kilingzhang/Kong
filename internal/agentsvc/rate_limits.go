@@ -252,9 +252,10 @@ func (s *Service) buildProviderLimitsLocked(now time.Time) usagesvc.ProviderAcco
 		checkedAt = now
 	}
 	out := usagesvc.ProviderAccountLimits{
-		Driver:    usagesvc.ProviderCodex,
-		AuthMode:  s.rateLimitsAuthMode,
-		CheckedAt: checkedAt.UTC().Format(time.RFC3339),
+		Driver:      usagesvc.ProviderCodex,
+		WorkspaceID: s.rateLimitsAccountID,
+		AuthMode:    s.rateLimitsAuthMode,
+		CheckedAt:   checkedAt.UTC().Format(time.RFC3339),
 	}
 	if s.rateLimitsAccount != nil {
 		if s.rateLimitsAccount.Email != nil {
@@ -311,14 +312,17 @@ func (s *Service) handleAccountRateLimitsUpdated(n protocol.AccountRateLimitsUpd
 	nextWindows := agentSnapshotToWindows(s.rateLimitsSnapshot)
 	nextCredits := codexSnapshotToCredits(s.rateLimitsSnapshot)
 	changed := !reflect.DeepEqual(prevWindows, nextWindows) || !reflect.DeepEqual(prevCredits, nextCredits)
+	// Do not broadcast unprobed partial notifications (missing email, accountId, and resetCredits):
+	// matches T3 Code, which waits for a full account/read + account/rateLimits/read probe to establish identity.
+	shouldBroadcast := changed && s.rateLimitsProbed
 	var lim usagesvc.ProviderAccountLimits
-	if changed {
+	if shouldBroadcast {
 		lim = s.buildProviderLimitsLocked(s.rateLimitsChecked)
 	}
 	cb := s.onRateLimitsUpdated
 	s.rateLimitsMu.Unlock()
 
-	if changed && cb != nil {
+	if shouldBroadcast && cb != nil {
 		cb(lim)
 	}
 }
@@ -327,7 +331,7 @@ func (s *Service) handleAccountRateLimitsUpdated(n protocol.AccountRateLimitsUpd
 func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.ProviderAccountLimits {
 	now := time.Now().UTC()
 	s.rateLimitsMu.Lock()
-	hasCached := !s.rateLimitsChecked.IsZero() && (len(s.rateLimitsSnapshotWindows()) > 0 || s.rateLimitsAuthMode != "")
+	hasCached := s.rateLimitsProbed && !s.rateLimitsChecked.IsZero() && (len(s.rateLimitsSnapshotWindows()) > 0 || s.rateLimitsAuthMode != "")
 	if !refresh && hasCached {
 		out := s.buildProviderLimitsLocked(now)
 		s.rateLimitsMu.Unlock()
@@ -370,14 +374,38 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 
 	if acctSummary.AuthMode != "" && acctSummary.AuthMode != "chatgpt" {
 		s.rateLimitsMu.Lock()
+		s.rateLimitsProbed = true
 		s.rateLimitsAuthMode = acctSummary.AuthMode
 		s.rateLimitsAccount = nil
+		s.rateLimitsAccountID = ""
 		s.rateLimitsSnapshot = nil
+		s.rateLimitsCredits = nil
 		s.rateLimitsChecked = now
 		s.rateLimitsErr = ""
 		out := s.buildProviderLimitsLocked(now)
 		s.rateLimitsMu.Unlock()
 		return out
+	}
+
+	// Fallback to local Codex auth.json when account/read omits email or fails transiently.
+	var fallbackAccountID string
+	if chatgptAcct == nil || chatgptAcct.Email == nil || strings.TrimSpace(*chatgptAcct.Email) == "" {
+		fbEmail, fbAccountID, fbPlan, fbAuthMode := usagesvc.ReadCodexAuthIdentity("")
+		if fbAuthMode == "" || fbAuthMode == "chatgpt" {
+			fallbackAccountID = fbAccountID
+			if fbEmail != "" || fbPlan != "" {
+				if chatgptAcct == nil {
+					chatgptAcct = &protocol.ChatgptAccount{Type: "chatgpt"}
+				}
+				if (chatgptAcct.Email == nil || strings.TrimSpace(*chatgptAcct.Email) == "") && fbEmail != "" {
+					e := fbEmail
+					chatgptAcct.Email = &e
+				}
+				if chatgptAcct.PlanType == "" && fbPlan != "" {
+					chatgptAcct.PlanType = protocol.PlanType(fbPlan)
+				}
+			}
+		}
 	}
 
 	resp, rErr := proc.Client.Account.GetRateLimits(rpcCtx)
@@ -389,6 +417,9 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 		s.rateLimitsAuthMode = acctSummary.AuthMode
 	}
 	if rErr != nil {
+		if fallbackAccountID != "" && s.rateLimitsAccountID == "" {
+			s.rateLimitsAccountID = fallbackAccountID
+		}
 		s.rateLimitsErr = rErr.Error()
 		s.rateLimitsChecked = now
 		out := s.buildProviderLimitsLocked(now)
@@ -405,10 +436,13 @@ func (s *Service) UsageLimits(ctx context.Context, refresh bool) usagesvc.Provid
 		}
 	}
 	s.rateLimitsSnapshot = &chosen
-	if resp.AccountID != nil {
+	if resp.AccountID != nil && strings.TrimSpace(*resp.AccountID) != "" {
 		s.rateLimitsAccountID = strings.TrimSpace(*resp.AccountID)
+	} else if fallbackAccountID != "" {
+		s.rateLimitsAccountID = fallbackAccountID
 	}
 	s.rateLimitsCredits = parseCodexResetCredits(resp.RateLimitResetCredits)
+	s.rateLimitsProbed = true
 	s.rateLimitsChecked = now
 	s.rateLimitsErr = ""
 	out := s.buildProviderLimitsLocked(now)

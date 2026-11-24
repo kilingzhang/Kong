@@ -5,14 +5,18 @@ edition = "2021"
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
 bytes = "1"
 iroh = "1.5"
+noq-proto = "1.5"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "io-util"] }
 hex = "0.4"
 url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 
 # macOS ld_prime + strip=debuginfo strips proc-macro metadata when MACOSX_DEPLOYMENT_TARGET != 11.0.
 [profile.release]

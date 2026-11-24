@@ -20,6 +20,9 @@ const (
 	irohDgramMagic      = byte('K')
 	irohDgramKindRTP    = byte(1)
 	irohDgramKindRTCP   = byte(2)
+	irohDgramKindInput  = byte(3)
+	irohDgramKindFEC    = byte(4)
+	irohDgramKindAudio  = byte(5)
 	irohDgramHeaderSize = 6
 )
 
@@ -62,6 +65,21 @@ func (h *irohDatagramHub) MaxPayloadSize() int {
 		return 0
 	}
 	return maxSize - irohDgramHeaderSize
+}
+
+// PathInfo returns live Iroh connection path metadata ("direct", "relay", "mixed" + RTT)
+// when the underlying datagram connection is an irohp2p.Conn.
+func (h *irohDatagramHub) PathInfo() (irohp2p.ConnInfo, bool) {
+	if h == nil || h.conn == nil {
+		return irohp2p.ConnInfo{}, false
+	}
+	if ic, ok := h.conn.(irohp2p.Conn); ok {
+		info, err := ic.Info()
+		if err == nil {
+			return info, true
+		}
+	}
+	return irohp2p.ConnInfo{}, false
 }
 
 // Register subscribes a media session tag to incoming datagrams and lazily

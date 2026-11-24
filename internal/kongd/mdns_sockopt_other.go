@@ -1,4 +1,4 @@
-//go:build !darwin && !linux && !freebsd && !netbsd && !openbsd && !ios && !android
+//go:build !darwin && !linux && !freebsd && !netbsd && !openbsd && !windows && !ios && !android
 
 package kongd
 

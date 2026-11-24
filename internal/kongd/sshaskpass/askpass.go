@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +40,7 @@ var (
 	reConnectHost    = regexp.MustCompile(`(?i)authenticity of host '([^' ]+)(?: \([^']*\))?'`)
 	rePassphrasePath = regexp.MustCompile(`(?i)passphrase for (?:key )?'([^']+)'`)
 	rePasswordTarget = regexp.MustCompile(`(?i)\(?([^()\s]+@[^()\s:'"]+)\)?'s password`)
-	reKnownHostsLine = regexp.MustCompile(`(?i)Offending [^\s]+ key in ([^\s:]+:\d+)`)
+	reKnownHostsLine = regexp.MustCompile(`(?i)Offending [^\s]+ key in ((?:[A-Za-z]:)?[^\s:]+:\d+)`)
 )
 
 // Prompt describes a structured interactive SSH prompt rendered as a native UI card.
@@ -173,13 +174,19 @@ func NewBroker(helperExe string, handler PromptHandler) (*Broker, error) {
 		}
 		helperExe = exe
 	}
-	dir, err := os.MkdirTemp("/tmp", "kong-ask-*")
+	tempRoot := "/tmp"
+	if runtime.GOOS == "windows" {
+		tempRoot = ""
+	}
+	dir, err := os.MkdirTemp(tempRoot, "kong-ask-*")
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, err
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(dir, 0700); err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
 	}
 	sockPath := filepath.Join(dir, "a.sock")
 	ln, err := net.Listen("unix", sockPath)
@@ -187,10 +194,12 @@ func NewBroker(helperExe string, handler PromptHandler) (*Broker, error) {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	if err := os.Chmod(sockPath, 0600); err != nil {
-		_ = ln.Close()
-		_ = os.RemoveAll(dir)
-		return nil, err
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(sockPath, 0600); err != nil {
+			_ = ln.Close()
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
 	}
 
 	b := &Broker{

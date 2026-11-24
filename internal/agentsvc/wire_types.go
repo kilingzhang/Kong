@@ -11,15 +11,22 @@ type TurnOptions struct {
 	ReasoningEffort string
 	RuntimeMode     string
 	ServiceTier     string
+	ContextWindow   string
+	AlwaysThinking  *bool
+	Ultracode       bool
 	ProfileOverride *ExecutionProfile
 	Handoff         *HandoffBundle
 	AppendContext   []string
+	UserTurnContext []string
 	AllowedTools    []string
 	IsSchedulerTurn bool
 	Attachments     []string
 	Media           []MediaInput
-	Skills          []SkillInput
+	Skills              []SkillInput
 	Mentions            []MentionInput
+	TitleSeed           string
+	ScheduledTaskID     string
+	FreshContext        bool
 	titleSeed           string
 	runtimeModeOverride string
 	appendPrompt        string
@@ -79,12 +86,17 @@ type CreateSessionOptions struct {
 	Model           string
 	ReasoningEffort string
 	ServiceTier     string
+	ContextWindow   string
+	AlwaysThinking  *bool
+	Ultracode       bool
 	RuntimeMode     string
 	Engine          string
 	UserSelection   *ExecutionProfile
 	Lineage         *SessionLineage
 	Role            string
 	WorktreeLeaseID string
+	WorktreePath    string
+	ScheduledTaskID string
 }
 
 // ErrRequestNotFound indicates a referenced pending interactive request no longer exists.

@@ -198,7 +198,7 @@ func TestSettingsValidatePersistAndControlURLGuard(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	reloaded, e := NewServer(s.cfg, nil)
-	if e != nil || reloaded.settings != v {
+	if e != nil || !reloaded.settings.Equal(v) {
 		t.Fatal("settings not persisted", e)
 	}
 	v.Hostname = "Invalid"
@@ -318,7 +318,7 @@ func TestClientManagementAPIsOverControlRPC(t *testing.T) {
 	settings := st.Settings
 	settings.Hostname = "kong-management-test"
 	st, err = c.UpdateSettings(ctx, settings)
-	if err != nil || st.Settings != settings {
+	if err != nil || !st.Settings.Equal(settings) {
 		t.Fatal(st, err)
 	}
 	authURL, err := c.Login(ctx)

@@ -313,6 +313,27 @@ func (g *Gateway) TouchSession(sessionID string) {
 	g.tokens.TouchSession(sessionID)
 }
 
+// TouchToken verifies rawToken is still active for sessionID, refreshes its dual-clock liveness,
+// and updates the cached session snapshot without revoking the token or forcing MCP reconnects.
+func (g *Gateway) TouchToken(sessionID, rawToken string, sess *agentsvc.Session) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || strings.TrimSpace(rawToken) == "" {
+		return false
+	}
+	resolvedSID, _, ok := g.tokens.Resolve(rawToken)
+	if !ok || resolvedSID != sid {
+		return false
+	}
+	g.tokens.TouchSession(sid)
+	g.mu.Lock()
+	if !g.closed && sess != nil {
+		g.sessions[sid] = cloneSession(sess)
+	}
+	closed := g.closed
+	g.mu.Unlock()
+	return !closed
+}
+
 // RevokeSession invalidates all Bearer tokens, clears cached snapshots and soft gates,
 // and closes any active SSE notification streams for sessionID.
 func (g *Gateway) RevokeSession(sessionID string) {
@@ -739,5 +760,13 @@ func cloneSession(s *agentsvc.Session) *agentsvc.Session {
 	cp.SideChat = s.SideChat.Clone()
 	cp.ProviderSubagent = s.ProviderSubagent.Clone()
 	cp.ProviderThreads = slices.Clone(s.ProviderThreads)
+	if s.PendingHandoff != nil {
+		ph := *s.PendingHandoff
+		cp.PendingHandoff = &ph
+	}
+	if s.OpeningThreadReadTool != nil {
+		v := *s.OpeningThreadReadTool
+		cp.OpeningThreadReadTool = &v
+	}
 	return &cp
 }

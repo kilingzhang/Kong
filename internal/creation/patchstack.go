@@ -32,7 +32,7 @@ func IsForbiddenRepoPath(rel string) bool {
 		return true
 	case s == "internal/windowchrome" || strings.HasPrefix(s, "internal/windowchrome/"):
 		return true
-	case s == "internal/hostcap" || strings.HasPrefix(s, "internal/hostcap/"):
+	case s == "internal/remotehost" || strings.HasPrefix(s, "internal/remotehost/"):
 		return true
 	case s == "internal/remoteview" || strings.HasPrefix(s, "internal/remoteview/"):
 		return true
@@ -57,8 +57,8 @@ func MatchesServerDomain(rel string) bool {
 		strings.HasPrefix(s, "internal/agentsvc/") ||
 		strings.HasPrefix(s, "internal/termsvc/") ||
 		strings.HasPrefix(s, "internal/servercli/") ||
-		strings.HasPrefix(s, "internal/hostcap/") ||
-		strings.HasPrefix(s, "internal/hostcapsvc/") ||
+		strings.HasPrefix(s, "internal/remotehost/") ||
+		strings.HasPrefix(s, "internal/remotehostsvc/") ||
 		strings.HasPrefix(s, "internal/serverui/") ||
 		strings.HasPrefix(s, "internal/agentinspect/") ||
 		strings.HasPrefix(s, "internal/creation/") ||

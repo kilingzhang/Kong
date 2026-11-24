@@ -510,8 +510,8 @@ func (s *Server) revokeMeshCredentialCacheLocked(
 			return err
 		}
 		if removed {
-			if s.hostcap != nil {
-				s.hostcap.RevokePairedClient(id)
+			if s.remoteHost != nil {
+				s.remoteHost.RevokePairedClient(id)
 			}
 			s.disconnectPairedClient(id)
 			s.mu.Lock()
@@ -593,13 +593,21 @@ func (s *Server) meshHostCard() applecloud.CloudHostCard {
 	endpoints = append(endpoints, s.network.TailscaleAddresses...)
 	endpoints = append(endpoints, s.network.P2PAddresses...)
 	endpoints = SortEndpointsByPreference(uniqueTrimmedStrings(endpoints))
+	capsJSON := ""
+	if caps := s.nodeCapabilitiesLocked(); caps != nil {
+		if raw, err := json.Marshal(caps); err == nil {
+			capsJSON = string(raw)
+		}
+	}
 	return applecloud.CloudHostCard{
-		Label:          s.currentHostLabelLocked(),
-		Endpoints:      endpoints,
-		TLSFingerprint: strings.TrimSpace(s.network.TLSFingerprint),
-		Platform:       platformName(runtime.GOOS),
-		SupportsRelay:  s.network.RelayState == "connected" && strings.TrimSpace(s.settings.RelayURL) != "",
-		IrohRelayURL:   strings.TrimSpace(s.network.IrohRelayURL),
+		Label:            s.currentHostLabelLocked(),
+		Endpoints:        endpoints,
+		TLSFingerprint:   strings.TrimSpace(s.network.TLSFingerprint),
+		Platform:         platformName(runtime.GOOS),
+		SupportsRelay:    s.network.RelayState == "connected" && strings.TrimSpace(s.settings.RelayURL) != "",
+		IrohRelayURL:     strings.TrimSpace(s.network.IrohRelayURL),
+		IrohDirectAddrs:  FilterPublishableIrohDirectAddrs(s.network.IrohDirectAddrs),
+		CapabilitiesJSON: capsJSON,
 	}
 }
 
@@ -612,23 +620,6 @@ func platformName(goos string) string {
 	default:
 		return strings.TrimSpace(goos)
 	}
-}
-
-func uniqueTrimmedStrings(values []string) []string {
-	out := make([]string, 0, len(values))
-	seen := make(map[string]struct{}, len(values))
-	for _, raw := range values {
-		value := strings.TrimSpace(raw)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	return out
 }
 
 func (s *Server) ensureMeshSecret(ctx context.Context, accountScope string) (string, string, error) {
@@ -748,7 +739,7 @@ func (s *Server) ensureICloudPeerCredentialLocked(
 	// Reuse existing per-peer credential when still valid in paired-clients.json.
 	if entry, ok := cached.Peers[peerID]; ok && entry.Token != "" {
 		cred, valid := s.pairing.authenticateInfo(entry.Token)
-		isGeneral := cred.Purpose == "" || cred.Purpose == HostCapPurposeGeneral
+		isGeneral := cred.Purpose == "" || cred.Purpose == PairingPurposeGeneral
 		if valid && cred.ID == entry.ID && isGeneral {
 			_, summary, changed, err := s.pairing.ensureICloudPeer(peerID, label, cred.ID)
 			if err != nil {
@@ -764,7 +755,7 @@ func (s *Server) ensureICloudPeerCredentialLocked(
 	// permissions or leaving an orphaned "iCloud Mesh" row behind.
 	if cached.Token != "" && strings.TrimSpace(cached.ID) != "" {
 		cred, valid := s.pairing.authenticateInfo(cached.Token)
-		isGeneral := cred.Purpose == "" || cred.Purpose == HostCapPurposeGeneral
+		isGeneral := cred.Purpose == "" || cred.Purpose == PairingPurposeGeneral
 		if valid && cred.ID == cached.ID && isGeneral && (cred.ICloudPeerID == "" || cred.ICloudPeerID == peerID) {
 			_, summary, changed, err := s.pairing.ensureICloudPeer(peerID, label, cred.ID)
 			if err != nil {
@@ -853,7 +844,7 @@ func (s *Server) ensureICloudMeshCredentialLocked(
 	}
 	if cached.Token != "" {
 		credential, ok := s.pairing.authenticateInfo(cached.Token)
-		isGeneral := credential.Purpose == "" || credential.Purpose == HostCapPurposeGeneral
+		isGeneral := credential.Purpose == "" || credential.Purpose == PairingPurposeGeneral
 		if ok && credential.ID == cached.ID && isGeneral &&
 			(strings.TrimSpace(existingID) == "" || credential.ID == strings.TrimSpace(existingID)) {
 			return cached.Token, summaryFromCredential(credential), false, nil

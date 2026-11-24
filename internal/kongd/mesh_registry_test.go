@@ -61,7 +61,7 @@ func TestEnsureICloudMeshCredentialUsesOneServerOwnedToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !changed || first == "" || firstSummary.Purpose != HostCapPurposeGeneral {
+	if !changed || first == "" || firstSummary.Purpose != PairingPurposeGeneral {
 		t.Fatalf("first credential = changed=%v token=%q summary=%+v", changed, first, firstSummary)
 	}
 	second, secondSummary, changed, err := server.ensureICloudMeshCredential(
@@ -77,7 +77,7 @@ func TestEnsureICloudMeshCredentialUsesOneServerOwnedToken(t *testing.T) {
 		t.Fatalf("second credential = changed=%v token=%q summary=%+v", changed, second, secondSummary)
 	}
 	credential, ok := server.pairing.authenticateInfo(second)
-	if !ok || credential.ID != firstSummary.ID || credential.Purpose != HostCapPurposeGeneral {
+	if !ok || credential.ID != firstSummary.ID || credential.Purpose != PairingPurposeGeneral {
 		t.Fatalf("server-owned token = ok=%v credential=%+v", ok, credential)
 	}
 }
@@ -667,8 +667,8 @@ func TestMeshRegistrarPerPeerCredentialsAndLegacyAdoption(t *testing.T) {
 		t.Fatalf("peer 1 did not adopt legacy credential cleanly: %+v (legacy=%+v)", p1, legacySummary)
 	}
 	p2 := byPeer["client:ipad-2"]
-	if p2.ID == "" || p2.ID == p1.ID || p2.Label != "iPad Pro" || p2.HostScreenView || p2.HostDesktopControl {
-		t.Fatalf("peer 2 did not get fresh connectivity-only credential: %+v", p2)
+	if p2.ID == "" || p2.ID == p1.ID || p2.Label != "iPad Pro" || !p2.HostScreenView || !p2.HostDesktopControl {
+		t.Fatalf("peer 2 did not get same-account default RemoteView permissions: %+v", p2)
 	}
 
 	backend.mu.Lock()

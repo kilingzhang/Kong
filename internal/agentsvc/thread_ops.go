@@ -99,7 +99,7 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 
 	newThreadID := ""
 	upstreamTitle := ""
-	srcThreadID := sess.ActiveNativeThreadID()
+	srcThreadID := sess.NativeThreadIDForEngine(EngineCodex)
 	if srcThreadID != "" {
 		proc, _, err := s.ensureProcess(ctx)
 		if err != nil {
@@ -119,8 +119,8 @@ func (s *Service) ForkSession(ctx context.Context, opts ForkSessionOptions) (Ses
 			params.Model = protocol.Ptr(effModel)
 		}
 		// A forked thread keeps working for the caller that asked for it, so it
-		// carries the same managed-tool environment (Kong endpoint plus the
-		// scoped hostcap delegation) as the session it was forked from.
+		// carries the same session/server environment as the session it was
+		// forked from.
 		if shellEnv, _ := s.sessionToolConfig(sess.ID); len(shellEnv) > 0 {
 			if cfg := buildCodexThreadConfigWithShellEnv("", "", "", shellEnv); len(cfg) > 0 {
 				params.Config = cfg
@@ -266,6 +266,9 @@ func (s *Service) RollbackSession(ctx context.Context, sessionID string, numTurn
 	if !ok {
 		return HydrateResult{}, ErrSessionNotFound
 	}
+	if len(sess.DistinctProviderEngines()) > 1 {
+		return s.rollbackMultiEngineSession(ctx, sess, proj, numTurns)
+	}
 	if s.usesSharedAntigravityRuntime(sess) {
 		return s.rollbackAntigravitySession(ctx, sess, numTurns)
 	}
@@ -332,6 +335,9 @@ func (s *Service) RevertSession(ctx context.Context, sessionID, beforeTurnID str
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return HydrateResult{}, ErrSessionNotFound
+	}
+	if len(sess.DistinctProviderEngines()) > 1 {
+		return s.revertMultiEngineSession(ctx, sess, proj, cleanTurn)
 	}
 	if s.usesSharedAntigravityRuntime(sess) {
 		return s.revertAntigravitySession(ctx, sess, cleanTurn)
@@ -458,6 +464,7 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	}
 	s.cancelPendingRequestsForSession(sessionID, "cancelled")
 	s.clearActiveTurn(sessionID)
+	s.clearTurnCycleStartedAt(sessionID)
 	s.closeLiveProviderSession(sessionID)
 	s.takeTurnTracking(sessionID)
 	s.clearTurnSlotState(sessionID)
@@ -480,22 +487,147 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 		return IndexSnapshot{}, err
 	}
 	s.firstMessages.invalidate(sessionID)
-	if s.usesSharedAntigravityRuntime(sess) {
-		s.deleteAntigravitySessionHistory(sess)
-	} else if sess.EffectiveEngine() == EngineClaude {
-		s.deleteClaudeSessionHistory(sess)
-	} else if s.isGenericACPSession(sess) {
-		s.deleteACPSessionHistory(sess)
-	} else if tid := sess.ActiveNativeThreadID(); tid != "" && sess.EffectiveEngine() == EngineCodex {
-		s.unmarkThreadLoaded(tid)
-		if proc, _, ok := s.currentProc(); ok {
-			rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_, _ = proc.Client.Thread.Delete(rpcCtx, protocol.ThreadDeleteParams{ThreadID: tid})
-			cancel()
+	engines := sess.DistinctProviderEngines()
+	if len(engines) == 0 {
+		engines = []string{sess.EffectiveEngine()}
+	}
+	deletedACP := false
+	for _, eng := range engines {
+		switch {
+		case eng == EngineAntigravity:
+			s.deleteAntigravitySessionHistory(sess)
+		case eng == EngineClaude:
+			s.deleteClaudeSessionHistory(sess)
+		case isNonAntigravityACPEngine(eng):
+			if !deletedACP {
+				deletedACP = true
+				s.deleteACPSessionHistory(sess)
+			}
+		case eng == EngineCodex:
+			for _, pt := range sess.ProviderThreads {
+				if !strings.EqualFold(strings.TrimSpace(pt.Driver), DriverCodex) {
+					continue
+				}
+				tid := strings.TrimSpace(pt.NativeThreadID)
+				if tid == "" {
+					continue
+				}
+				s.unmarkThreadLoaded(tid)
+				if proc, _, ok := s.currentProc(); ok {
+					rpcCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+					_, _ = proc.Client.Thread.Delete(rpcCtx, protocol.ThreadDeleteParams{ThreadID: tid})
+					cancel()
+				}
+			}
 		}
 	}
+	s.DeleteScheduledTasksForSession(sessionID)
+	s.rescheduleAutoArchive()
 	s.notifyIndexChanged(snap)
 	return s.withPendingCounts(snap), nil
+}
+
+// SetSessionSelection persists the user's chosen model, reasoning effort, and service tier
+// on an existing session (matching T3 Code's thread.model-selection.set).
+// Changing the engine itself is persisted immediately only when the session has not started yet
+// (no messages and no native provider thread); on started sessions, cross-engine switching is
+// deferred to the next turn so the live session and any open requests remain undisturbed.
+func (s *Service) SetSessionSelection(sessionID, engine, model, effort, serviceTier string) (Session, IndexSnapshot, error) {
+	return s.SetSessionSelectionFull(sessionID, SessionSelectionUpdate{
+		Engine:      engine,
+		Model:       model,
+		Effort:      effort,
+		ServiceTier: serviceTier,
+	})
+}
+
+// SetSessionSelectionFull persists extended execution selection fields (including Claude
+// context window, always-thinking, ultracode, and provider instance ID) on a session.
+func (s *Service) SetSessionSelectionFull(sessionID string, upd SessionSelectionUpdate) (Session, IndexSnapshot, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return Session{}, IndexSnapshot{}, ErrSessionNotFound
+	}
+	var rejectErr error
+	sess, snap, changed, err := s.store.UpdateSessionAny(sessionID, false, func(st *Session) bool {
+		if st.IsProviderNativeSubagent() {
+			rejectErr = errors.New("provider-native subagents run on their own")
+			return false
+		}
+		curEngine := st.EffectiveEngine()
+		wantEngine := curEngine
+		if strings.TrimSpace(upd.Engine) != "" {
+			wantEngine = NormalizeEngine(upd.Engine)
+		}
+		if wantEngine != curEngine {
+			if st.HasActiveWork() || st.MessageCount > 0 || len(st.ProviderThreads) > 0 {
+				rejectErr = errors.New("cross-engine switch on a started session applies on the next sent message")
+				return false
+			}
+			drv, inst := DriverAndInstanceForEngine(wantEngine)
+			st.UserSelection.Driver = drv
+			st.UserSelection.ProviderInstanceID = inst
+			st.UserSelection.ContextWindow = ""
+			st.UserSelection.AlwaysThinking = nil
+			st.UserSelection.Ultracode = false
+		}
+		nextInst := strings.TrimSpace(upd.ProviderInstanceID)
+		nextModel := strings.TrimSpace(upd.Model)
+		nextEffort := strings.TrimSpace(upd.Effort)
+		nextTier := strings.TrimSpace(upd.ServiceTier)
+		nextCtxWin := strings.TrimSpace(upd.ContextWindow)
+
+		sameBoolPtr := func(a, b *bool) bool {
+			if a == nil && b == nil {
+				return true
+			}
+			if a == nil || b == nil {
+				return false
+			}
+			return *a == *b
+		}
+		changedAny := wantEngine != curEngine
+		if nextInst != "" && st.UserSelection.ProviderInstanceID != nextInst {
+			st.UserSelection.ProviderInstanceID = nextInst
+			changedAny = true
+		}
+		if st.UserSelection.Model != nextModel {
+			st.UserSelection.Model = nextModel
+			changedAny = true
+		}
+		if st.UserSelection.Effort != nextEffort {
+			st.UserSelection.Effort = nextEffort
+			changedAny = true
+		}
+		if (nextTier != "" || wantEngine != curEngine) && st.UserSelection.ServiceTier != nextTier {
+			st.UserSelection.ServiceTier = nextTier
+			changedAny = true
+		}
+		if nextCtxWin != "" && st.UserSelection.ContextWindow != nextCtxWin {
+			st.UserSelection.ContextWindow = nextCtxWin
+			changedAny = true
+		}
+		if upd.AlwaysThinking != nil && !sameBoolPtr(st.UserSelection.AlwaysThinking, upd.AlwaysThinking) {
+			v := *upd.AlwaysThinking
+			st.UserSelection.AlwaysThinking = &v
+			changedAny = true
+		}
+		if upd.Ultracode != nil && st.UserSelection.Ultracode != *upd.Ultracode {
+			st.UserSelection.Ultracode = *upd.Ultracode
+			changedAny = true
+		}
+		return changedAny
+	})
+	if rejectErr != nil {
+		return Session{}, IndexSnapshot{}, rejectErr
+	}
+	if err != nil {
+		return Session{}, IndexSnapshot{}, err
+	}
+	if changed {
+		s.notifyIndexChanged(snap)
+	}
+	return sess, s.withPendingCounts(snap), nil
 }
 
 // MarkSessionRead clears unread status on a session when viewed.

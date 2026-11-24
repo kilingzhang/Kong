@@ -699,7 +699,7 @@ func sanitizeGeneratedSessionTitle(raw string) string {
 	line = strings.TrimRight(line, ".。!！?？,，;；:：、")
 	line = strings.Join(strings.Fields(line), " ")
 	switch strings.ToLower(line) {
-	case "", "new thread", "new session", "untitled", "新会话", "未命名":
+	case "", "title", "new thread", "new session", "untitled", "新会话", "未命名":
 		return ""
 	}
 	return capSessionTitle(line)

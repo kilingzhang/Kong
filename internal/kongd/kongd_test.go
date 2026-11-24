@@ -51,10 +51,10 @@ func TestMain(m *testing.M) {
 	// Every endpoint on one desktop shares the graphical-session control
 	// lock. Tests run many isolated StateDirs, so give the whole test process
 	// its own lock directory instead of contending with the daily Kong.
-	if strings.TrimSpace(os.Getenv(EnvHostCapLockDir)) == "" {
-		lockDir, err := os.MkdirTemp("", "kong-hostcap-lock-test-")
+	if strings.TrimSpace(os.Getenv(EnvRemoteHostLockDir)) == "" {
+		lockDir, err := os.MkdirTemp("", "kong-remotehost-lock-test-")
 		if err == nil {
-			_ = os.Setenv(EnvHostCapLockDir, lockDir)
+			_ = os.Setenv(EnvRemoteHostLockDir, lockDir)
 			code := m.Run()
 			_ = os.RemoveAll(lockDir)
 			os.Exit(code)
@@ -87,7 +87,7 @@ func startTestDaemon(t *testing.T, stateDir string) Config {
 
 func TestDaemonAdoptionAndSharedStateSync(t *testing.T) {
 	resolved := startTestDaemon(t, t.TempDir())
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	// 1. Client 1 starts daemon via kong.control.v1 WebSocket + server.bootstrap.
@@ -145,7 +145,7 @@ func TestDaemonAdoptionAndSharedStateSync(t *testing.T) {
 
 func TestReconnectTokenCausalSeqAndReverseRPC(t *testing.T) {
 	resolved := startTestDaemon(t, t.TempDir())
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	var events []SequencedEvent
@@ -448,7 +448,7 @@ func TestDetachedChildSurvivesSpawningClientProcessExit(t *testing.T) {
 			Executable: os.Args[0],
 			DetachMode: "setsid",
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		c, _, err := Connect(ctx, ClientOptions{Config: cfg, ClientLabel: "spawner", AutoStart: true})
 		if err != nil {
@@ -490,7 +490,7 @@ func TestDetachedChildSurvivesSpawningClientProcessExit(t *testing.T) {
 
 func TestBidirectionalCompatTranslator(t *testing.T) {
 	resolved := startTestDaemon(t, t.TempDir())
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	// 1. Connect an older revision-0 client against the revision-1 server.

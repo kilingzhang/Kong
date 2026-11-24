@@ -1,0 +1,14 @@
+{
+  "libraries": [
+    {
+      "name": "Applecloud",
+      "files": {
+        "darwin-universal": {
+          "name": "Applecloud-darwin-universal.tar.gz",
+          "sha256": "9d2276cdff168f3e6f206707101c29c4c45087851d0d6a1fc7586d7fc0717639",
+          "sourceHash": "1dfaffcede41657735a47b72964eaaa17e15f4814c5dc89c08aa77ac40b07ea9"
+        }
+      }
+    }
+  ]
+}

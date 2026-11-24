@@ -86,17 +86,19 @@ type AntigravityStatus struct {
 
 // AntigravitySpawnSpec describes an `agy acp` process launch request.
 type AntigravitySpawnSpec struct {
-	ExecutablePath string
-	Args           []string
-	Dir            string
-	ProfileDir     string
-	ACPDir         string
-	TmpDir         string
-	Env            []string
+	ExecutablePath  string
+	Args            []string
+	Dir             string
+	ProfileDir      string
+	ACPDir          string
+	TmpDir          string
+	Env             []string
+	SkipPermissions bool
 }
 
 // AntigravityStdioPipes abstracts a spawned ACP process or an in-memory test double.
 type AntigravityStdioPipes struct {
+	PID           int
 	Stdin         io.WriteCloser
 	Stdout        io.ReadCloser
 	Stderr        io.ReadCloser

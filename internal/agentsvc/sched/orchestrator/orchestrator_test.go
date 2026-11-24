@@ -996,12 +996,15 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 			t.Fatalf("expected user-interjection plan_review trigger to preserve user message, got:\n%s", actRev.NextPrompt)
 		}
 		if strings.Contains(actRev.NextPrompt, "<report>") {
-			t.Fatalf("expected <report> in AppendContext (so Codex delivers via developerInstructions, not permanent role:user), got NextPrompt:\n%s", actRev.NextPrompt)
+			t.Fatalf("expected <report> in UserTurnContext (not raw NextPrompt), got NextPrompt:\n%s", actRev.NextPrompt)
 		}
-		revActionCtx := strings.Join(actRev.AppendContext, "\n")
+		if len(actRev.AppendContext) != 0 {
+			t.Fatalf("expected plan_review handback AppendContext empty so Codex developerInstructions stays cache-stable, got: %v", actRev.AppendContext)
+		}
+		revActionCtx := strings.Join(actRev.UserTurnContext, "\n")
 		if !strings.Contains(revActionCtx, "<report>") ||
 			!strings.Contains(revActionCtx, "STOP without calling orc_exit_plan_mode") {
-			t.Fatalf("expected user-interjection plan_review AppendContext with <report> and explicit dialogue stop rule, got:\n%s", revActionCtx)
+			t.Fatalf("expected user-interjection plan_review UserTurnContext with <report> and explicit dialogue stop rule, got:\n%s", revActionCtx)
 		}
 		if strings.Contains(revActionCtx, "attached unified diff") {
 			t.Fatalf("same-thread plan_review context must not claim attached unified diff:\n%s", revActionCtx)
@@ -1016,10 +1019,13 @@ func TestAntigravityAlignmentPlanReviewResetDialogueReadOnlyAndInternalSteer(t *
 		if revPlan.RuntimeModeOverride != "" {
 			t.Fatalf("expected no OS sandbox RuntimeModeOverride in plan_review so diagnostic commands stay unblocked, got %q", revPlan.RuntimeModeOverride)
 		}
-		revCtx := strings.Join(revPlan.AppendContext, "\n")
+		if len(revPlan.AppendContext) != 0 {
+			t.Fatalf("expected plan_review BeforeTurnStart AppendContext empty so Codex developerInstructions stays cache-stable, got: %v", revPlan.AppendContext)
+		}
+		revCtx := strings.Join(revPlan.UserTurnContext, "\n")
 		if !strings.Contains(revCtx, "Prioritize conversing with the user") ||
 			!strings.Contains(revCtx, "STOP without calling orc_exit_plan_mode") {
-			t.Fatalf("expected user-dialogue priority guidance in plan_review context, got:\n%s", revCtx)
+			t.Fatalf("expected user-dialogue priority guidance in plan_review UserTurnContext, got:\n%s", revCtx)
 		}
 
 		// Planner answers directly and stops without calling orc_exit_plan_mode -> must reset back to PhasePlan!

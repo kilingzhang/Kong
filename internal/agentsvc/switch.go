@@ -37,6 +37,9 @@ type LiveSessionSnapshot struct {
 	Model              string
 	Effort             string
 	ServiceTier        string
+	ContextWindow      string
+	AlwaysThinking     *bool
+	Ultracode          bool
 }
 
 // TargetTurnConfig captures the effective target execution configuration for the upcoming turn.
@@ -110,16 +113,28 @@ func (svc *ProviderSwitchService) Evaluate(sess Session, live LiveSessionSnapsho
 			}
 		}
 
+		sameOptBool := func(a, b *bool) bool {
+			if a == nil && b == nil {
+				return true
+			}
+			if a == nil || b == nil {
+				return false
+			}
+			return *a == *b
+		}
 		if strings.TrimSpace(live.Model) != normProfile.Model ||
 			strings.TrimSpace(live.Effort) != normProfile.Effort ||
-			(normProfile.ServiceTier != "" && strings.TrimSpace(live.ServiceTier) != normProfile.ServiceTier) {
+			(normProfile.ServiceTier != "" && strings.TrimSpace(live.ServiceTier) != normProfile.ServiceTier) ||
+			strings.TrimSpace(live.ContextWindow) != strings.TrimSpace(normProfile.ContextWindow) ||
+			!sameOptBool(live.AlwaysThinking, normProfile.AlwaysThinking) ||
+			live.Ultracode != normProfile.Ultracode {
 			return TransitionDecision{
 				Kind:                 TransitionSwitchModelInSession,
 				TargetProfile:        normProfile,
 				TargetCwd:            targetCwd,
 				TargetRuntimeMode:    normMode,
 				ResumeNativeThreadID: live.NativeThreadID,
-				Reason:               "in-session model/effort hot switch",
+				Reason:               "in-session model/effort/mode hot switch",
 			}
 		}
 
@@ -356,4 +371,39 @@ func FormatHandoffContext(bundle HandoffBundle) string {
 	}
 	b.WriteString(handoffBlockCloseTag)
 	return b.String()
+}
+
+// BuildFullThreadSummary formats turns into a bounded portable conversation transcript summary
+// used when native fork fails or cross-vendor handoff needs full prior thread context.
+func (svc *ProviderSwitchService) BuildFullThreadSummary(turns []HydrateTurn, maxBytes int) string {
+	if len(turns) == 0 {
+		return ""
+	}
+	if maxBytes <= 0 {
+		maxBytes = MaxHandoffInstructionBytes
+	}
+	var b strings.Builder
+	b.WriteString("Prior conversation summary (forked session):\n")
+	for _, tr := range turns {
+		for _, it := range tr.Items {
+			txt := strings.TrimSpace(it.Text)
+			if txt == "" {
+				continue
+			}
+			switch it.Kind {
+			case "user":
+				b.WriteString("User: ")
+				b.WriteString(CapUTF8BytesHead(txt, 2000))
+				b.WriteByte('\n')
+			case "assistant":
+				b.WriteString("Assistant: ")
+				b.WriteString(CapUTF8BytesHead(txt, 2000))
+				b.WriteByte('\n')
+			}
+			if b.Len() >= maxBytes {
+				return CapUTF8BytesHead(b.String(), maxBytes)
+			}
+		}
+	}
+	return CapUTF8BytesHead(strings.TrimSpace(b.String()), maxBytes)
 }

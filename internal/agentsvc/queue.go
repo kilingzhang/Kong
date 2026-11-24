@@ -40,6 +40,8 @@ func (qt QueuedTurn) toTurnOptions() TurnOptions {
 		Media:           slices.Clone(qt.Media),
 		Skills:          slices.Clone(qt.Skills),
 		Mentions:        slices.Clone(qt.Mentions),
+		ScheduledTaskID: qt.ScheduledTaskID,
+		FreshContext:    qt.FreshContext,
 	}
 }
 
@@ -57,6 +59,8 @@ func (qt QueuedTurn) toStartTurnOptions(sessionID string) StartTurnOptions {
 		Skills:          slices.Clone(qt.Skills),
 		Mentions:        slices.Clone(qt.Mentions),
 		Priority:        qt.Priority,
+		ScheduledTaskID: qt.ScheduledTaskID,
+		FreshContext:    qt.FreshContext,
 	}
 }
 
@@ -146,7 +150,7 @@ func (s *Service) isSessionBackendBusyForQueue(sessionID string) bool {
 	if s.isTurnActive(sessionID) {
 		return true
 	}
-	return s.hasAntigravityBackgroundWorkForSession(sessionID, time.Now())
+	return s.hasBackgroundWorkForSession(sessionID, time.Now())
 }
 
 // EnqueueTurn appends a follow-up turn to sessionID's queue while a turn is running (or when
@@ -193,6 +197,8 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 			Media:           cleanMedia,
 			Skills:          cleanSkills,
 			Mentions:        cleanMentions,
+			ScheduledTaskID: opts.ScheduledTaskID,
+			FreshContext:    opts.FreshContext,
 		})
 		if err != nil {
 			return EnqueueTurnResult{}, err
@@ -219,6 +225,8 @@ func (s *Service) EnqueueTurn(ctx context.Context, opts StartTurnOptions) (Enque
 		Skills:          cleanSkills,
 		Mentions:        cleanMentions,
 		Priority:        opts.Priority,
+		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
+		FreshContext:    opts.FreshContext,
 	}
 	if qt.Priority {
 		s.queuedBySession[sessionID] = append([]QueuedTurn{qt}, s.queuedBySession[sessionID]...)
@@ -366,6 +374,22 @@ func (s *Service) SteerQueuedTurn(ctx context.Context, sessionID, queueID string
 		}, errors.New("queued message not found")
 	}
 	qt := cloneQueuedTurn(cur[origIdx])
+	if qt.FreshContext && s.isSessionBusyForQueue(sessionID, sess) {
+		snap := cloneQueuedTurnSlice(cur)
+		s.queueMu.Unlock()
+		return SteerQueuedTurnResult{
+			Session:     sess,
+			QueuedTurns: snap,
+		}, errors.New("fresh-context turns cannot be steered into an active turn")
+	}
+	if strings.TrimSpace(qt.Engine) != "" && NormalizeEngine(qt.Engine) != sess.EffectiveEngine() && s.isSessionBusyForQueue(sessionID, sess) {
+		snap := cloneQueuedTurnSlice(cur)
+		s.queueMu.Unlock()
+		return SteerQueuedTurnResult{
+			Session:     sess,
+			QueuedTurns: snap,
+		}, errors.New("cross-engine turns cannot be steered into an active turn")
+	}
 	next := slices.Delete(slices.Clone(cur), origIdx, origIdx+1)
 	if len(next) == 0 {
 		delete(s.queuedBySession, sessionID)
@@ -475,6 +499,7 @@ func (s *Service) drainNextQueuedTurn(sessionID string) {
 		Media:       slices.Clone(qt.Media),
 		Skills:      slices.Clone(qt.Skills),
 		Mentions:    slices.Clone(qt.Mentions),
+		StartedAtMs: time.Now().UnixMilli(),
 		Status:      "completed",
 	}
 	s.emitEvent(SessionEvent{

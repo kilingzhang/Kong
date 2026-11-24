@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"kong/internal/agentsvc"
 	"kong/internal/agentsvc/ctrlmcp"
@@ -24,6 +25,10 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 	var principal Principal
 	if cc != nil {
 		principal = cc.principal
+	}
+
+	if strings.HasPrefix(method, "agent.scheduled_tasks.") {
+		return s.dispatchScheduledTaskMethod(ctx, method, payload)
 	}
 
 	switch method {
@@ -106,8 +111,8 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		return marshalResp(s.agent.ExperimentalStatus())
 
 	case "agent.experimental.configure":
-		if !sameUserManagement(principal) && principal.Transport != "internal" {
-			return nil, NewAPIError(ErrCodeRefused, 403, "agent.experimental.configure requires a same-user Unix peer.")
+		if !canManageDevice(principal) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "agent.experimental.configure requires a local owner or paired device.")
 		}
 		var in agentsvc.ExperimentalConfig
 		if len(payload) > 0 {
@@ -123,6 +128,25 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			s.mu.Unlock()
 		}
 		return marshalResp(st)
+
+	case "agent.archive_policy.status":
+		return marshalResp(s.agent.ArchivePolicy())
+
+	case "agent.archive_policy.configure":
+		var in agentsvc.ArchivePolicyConfig
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		prev := s.agent.ArchivePolicy()
+		next := s.agent.ConfigureArchivePolicy(ctx, in)
+		if next != prev {
+			s.mu.Lock()
+			s.broadcastAllLocked("agent_archive_policy_changed", next)
+			s.mu.Unlock()
+		}
+		return marshalResp(next)
 
 	case "agent.memory_citations.read":
 		var entries []agentsvc.MemoryCitationEntryMeta
@@ -232,6 +256,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Model           string                     `json:"model"`
 			ReasoningEffort string                     `json:"reasoning_effort"`
 			ServiceTier     string                     `json:"service_tier"`
+			ContextWindow   string                     `json:"context_window"`
+			AlwaysThinking  *bool                      `json:"always_thinking"`
+			Ultracode       bool                       `json:"ultracode"`
 			RuntimeMode     string                     `json:"runtime_mode"`
 			Engine          string                     `json:"engine"`
 			UserSelection   *agentsvc.ExecutionProfile `json:"user_selection"`
@@ -239,6 +266,23 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Role            string                     `json:"role"`
 			WorktreeLeaseID string                     `json:"worktree_lease_id"`
 			Attach          bool                       `json:"attach"`
+			InitialTurn     *struct {
+				Prompt          string                     `json:"prompt"`
+				Engine          string                     `json:"engine"`
+				Model           string                     `json:"model"`
+				ReasoningEffort string                     `json:"reasoning_effort"`
+				RuntimeMode     string                     `json:"runtime_mode"`
+				ServiceTier     string                     `json:"service_tier"`
+				ContextWindow   string                     `json:"context_window"`
+				AlwaysThinking  *bool                      `json:"always_thinking"`
+				Ultracode       bool                       `json:"ultracode"`
+				ProfileOverride *agentsvc.ExecutionProfile `json:"profile_override"`
+				Handoff         *agentsvc.HandoffBundle    `json:"handoff"`
+				Attachments     []string                   `json:"attachments"`
+				Media           []agentsvc.MediaInput      `json:"media"`
+				Skills          []agentsvc.SkillInput      `json:"skills"`
+				Mentions        []agentsvc.MentionInput    `json:"mentions"`
+			} `json:"initial_turn"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.ProjectID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "project_id is required")
@@ -250,6 +294,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			Model:           in.Model,
 			ReasoningEffort: in.ReasoningEffort,
 			ServiceTier:     in.ServiceTier,
+			ContextWindow:   in.ContextWindow,
+			AlwaysThinking:  in.AlwaysThinking,
+			Ultracode:       in.Ultracode,
 			RuntimeMode:     strings.TrimSpace(in.RuntimeMode),
 			Engine:          in.Engine,
 			UserSelection:   in.UserSelection,
@@ -265,14 +312,59 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if cc != nil && in.Attach {
 			s.attachAgentSession(cc, sess.ID)
 			attached = true
+			// Capture lastSeq before any initial turn emits live events so the
+			// client never drops events that arrive after the RPC response.
 			lastSeq = s.agent.SessionLastSeq(sess.ID)
 		}
-		return marshalResp(map[string]any{
+		resp := map[string]any{
 			"session":  sess,
 			"index":    snap,
 			"attached": attached,
 			"last_seq": lastSeq,
-		})
+		}
+		if in.InitialTurn != nil {
+			rollbackEmptySession := func() {
+				latest, _, ok := s.agent.FindSession(sess.ID)
+				if !ok || strings.TrimSpace(latest.ActiveNativeThreadID()) != "" || len(latest.ProviderThreads) > 0 || latest.MessageCount > 0 || latest.HasActiveWork() {
+					return
+				}
+				if attached {
+					s.detachAgentSession(cc, sess.ID)
+				}
+				delCtx, delCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer delCancel()
+				_, _ = s.agent.DeleteSession(delCtx, sess.ID)
+			}
+			if err := s.ensureSessionWorkspaceReady(ctx, sess.ID); err != nil {
+				rollbackEmptySession()
+				return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+			}
+			startedSess, turnID, err := s.agent.StartTurnWithOptions(ctx, sess.ID, in.InitialTurn.Prompt, agentsvc.TurnOptions{
+				Engine:          in.InitialTurn.Engine,
+				Model:           in.InitialTurn.Model,
+				ReasoningEffort: in.InitialTurn.ReasoningEffort,
+				RuntimeMode:     strings.TrimSpace(in.InitialTurn.RuntimeMode),
+				ServiceTier:     in.InitialTurn.ServiceTier,
+				ContextWindow:   in.InitialTurn.ContextWindow,
+				AlwaysThinking:  in.InitialTurn.AlwaysThinking,
+				Ultracode:       in.InitialTurn.Ultracode,
+				ProfileOverride: in.InitialTurn.ProfileOverride,
+				Handoff:         in.InitialTurn.Handoff,
+				Attachments:     in.InitialTurn.Attachments,
+				Media:           in.InitialTurn.Media,
+				Skills:          in.InitialTurn.Skills,
+				Mentions:        in.InitialTurn.Mentions,
+			})
+			if err != nil {
+				rollbackEmptySession()
+				return nil, mapAgentError(err)
+			}
+			resp["session"] = startedSess
+			resp["index"] = s.agent.Index()
+			resp["turn_started"] = true
+			resp["turn_id"] = turnID
+		}
+		return marshalResp(resp)
 
 	case "agent.session.rename":
 		var in struct {
@@ -318,7 +410,6 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
-		s.agent.ClearSessionToolEnv(in.SessionID)
 		s.dropSessionSubscribers(in.SessionID)
 		if s.terms != nil {
 			s.terms.CloseByAgentSession(in.SessionID)
@@ -378,10 +469,11 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 
 	case "agent.session.attach":
 		var in struct {
-			SessionID   string  `json:"session_id"`
-			Hydrate     bool    `json:"hydrate"`
-			AfterSeq    *uint64 `json:"after_seq"`
-			BatchReplay bool    `json:"batch_replay"`
+			SessionID   string                          `json:"session_id"`
+			Hydrate     bool                            `json:"hydrate"`
+			AfterSeq    *uint64                         `json:"after_seq"`
+			BatchReplay bool                            `json:"batch_replay"`
+			KnownTurns  []agentsvc.KnownTurnFingerprint `json:"known_turns,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
@@ -399,15 +491,16 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 						respEvents = replayed
 					}
 					return marshalResp(agentsvc.HydrateResult{
-						Session:         sess,
-						Replayed:        true,
-						ReplayedEvents:  respEvents,
-						ActiveTurnID:    s.agent.ActiveTurnID(in.SessionID),
-						PendingRequests: s.agent.PendingRequests(in.SessionID),
-						AnsweredInputs:  s.agent.AnsweredInputsForSession(in.SessionID),
-						QueuedTurns:     s.agent.QueuedTurns(in.SessionID),
-						TokenUsage:      s.agent.TokenUsageForSession(in.SessionID),
-						LastSeq:         lastSeq,
+						Session:          sess,
+						Replayed:         true,
+						ReplayedEvents:   respEvents,
+						ActiveTurnID:     s.agent.ActiveTurnID(in.SessionID),
+						PendingRequests:  s.agent.PendingRequests(in.SessionID),
+						AnsweredInputs:   s.agent.AnsweredInputsForSession(in.SessionID),
+						QueuedTurns:      s.agent.QueuedTurns(in.SessionID),
+						TokenUsage:       s.agent.TokenUsageForSession(in.SessionID),
+						LastSeq:          lastSeq,
+						PromptSuggestion: s.agent.PromptSuggestionForAttach(in.SessionID),
 					})
 				}
 				// Replay ring overflowed or restarted; fall through to full HydrateSession so no items are lost.
@@ -416,16 +509,36 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 					s.attachAgentSession(cc, in.SessionID)
 				}
 				return marshalResp(agentsvc.HydrateResult{
-					Session:         sess,
-					ActiveTurnID:    s.agent.ActiveTurnID(in.SessionID),
-					PendingRequests: s.agent.PendingRequests(in.SessionID),
-					AnsweredInputs:  s.agent.AnsweredInputsForSession(in.SessionID),
-					QueuedTurns:     s.agent.QueuedTurns(in.SessionID),
-					TokenUsage:      s.agent.TokenUsageForSession(in.SessionID),
-					LastSeq:         s.agent.SessionLastSeq(in.SessionID),
+					Session:          sess,
+					ActiveTurnID:     s.agent.ActiveTurnID(in.SessionID),
+					PendingRequests:  s.agent.PendingRequests(in.SessionID),
+					AnsweredInputs:   s.agent.AnsweredInputsForSession(in.SessionID),
+					QueuedTurns:      s.agent.QueuedTurns(in.SessionID),
+					TokenUsage:       s.agent.TokenUsageForSession(in.SessionID),
+					LastSeq:          s.agent.SessionLastSeq(in.SessionID),
+					PromptSuggestion: s.agent.PromptSuggestionForAttach(in.SessionID),
 				})
 			}
 		} else if cc != nil {
+			s.attachAgentSession(cc, in.SessionID)
+		}
+		hyd, err := s.agent.HydrateSessionWithKnownTurns(ctx, in.SessionID, in.KnownTurns)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(hyd)
+
+	case "agent.session.refresh":
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if _, found := s.findActiveSession(in.SessionID); !found {
+			return nil, NewAPIError(ErrCodeNotFound, 404, agentsvc.ErrSessionNotFound.Error())
+		}
+		if cc != nil {
 			s.attachAgentSession(cc, in.SessionID)
 		}
 		hyd, err := s.agent.HydrateSession(ctx, in.SessionID)
@@ -538,6 +651,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			ReasoningEffort string                     `json:"reasoning_effort"`
 			RuntimeMode     string                     `json:"runtime_mode"`
 			ServiceTier     string                     `json:"service_tier"`
+			ContextWindow   string                     `json:"context_window"`
+			AlwaysThinking  *bool                      `json:"always_thinking"`
+			Ultracode       bool                       `json:"ultracode"`
 			ProfileOverride *agentsvc.ExecutionProfile `json:"profile_override"`
 			Handoff         *agentsvc.HandoffBundle    `json:"handoff"`
 			Attachments     []string                   `json:"attachments"`
@@ -557,6 +673,9 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			ReasoningEffort: in.ReasoningEffort,
 			RuntimeMode:     strings.TrimSpace(in.RuntimeMode),
 			ServiceTier:     in.ServiceTier,
+			ContextWindow:   in.ContextWindow,
+			AlwaysThinking:  in.AlwaysThinking,
+			Ultracode:       in.Ultracode,
 			ProfileOverride: in.ProfileOverride,
 			Handoff:         in.Handoff,
 			Attachments:     in.Attachments,
@@ -917,7 +1036,6 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 			return nil, mapAgentError(err)
 		}
 		for _, sessionID := range append(childIDs, in.SessionID) {
-			s.agent.ClearSessionToolEnv(sessionID)
 			s.dropSessionSubscribers(sessionID)
 			if s.terms != nil {
 				s.terms.CloseByAgentSession(sessionID)
@@ -928,11 +1046,50 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 	case "agent.session.mark_read":
 		var in struct {
 			SessionID string `json:"session_id"`
+			OmitIndex bool   `json:"omit_index,omitempty"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
 		}
 		sess, snap, err := s.agent.MarkSessionRead(in.SessionID)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		if in.OmitIndex {
+			return marshalResp(map[string]any{
+				"session": sess,
+			})
+		}
+		return marshalResp(map[string]any{
+			"session": sess,
+			"index":   snap,
+		})
+
+	case "agent.session.set_selection":
+		var in struct {
+			SessionID          string `json:"session_id"`
+			Engine             string `json:"engine"`
+			ProviderInstanceID string `json:"provider_instance_id"`
+			Model              string `json:"model"`
+			ReasoningEffort    string `json:"reasoning_effort"`
+			ServiceTier        string `json:"service_tier"`
+			ContextWindow      string `json:"context_window"`
+			AlwaysThinking     *bool  `json:"always_thinking"`
+			Ultracode          *bool  `json:"ultracode"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		sess, snap, err := s.agent.SetSessionSelectionFull(in.SessionID, agentsvc.SessionSelectionUpdate{
+			Engine:             in.Engine,
+			ProviderInstanceID: in.ProviderInstanceID,
+			Model:              in.Model,
+			Effort:             in.ReasoningEffort,
+			ServiceTier:        in.ServiceTier,
+			ContextWindow:      in.ContextWindow,
+			AlwaysThinking:     in.AlwaysThinking,
+			Ultracode:          in.Ultracode,
+		})
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
@@ -1036,6 +1193,13 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
 		}
+		if s.sched != nil && s.sched.Goal != nil {
+			res, err := s.sched.Goal.ShowGoal(in.SessionID)
+			if err != nil {
+				return nil, mapAgentError(err)
+			}
+			return marshalResp(map[string]any{"goal": res.Goal})
+		}
 		goal, err := s.agent.GetThreadGoal(ctx, in.SessionID)
 		if err != nil {
 			return nil, mapAgentError(err)
@@ -1046,6 +1210,30 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		var in agentsvc.ThreadGoalSetOptions
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if s.sched != nil && s.sched.Goal != nil {
+			status := agentsvc.NormalizeThreadGoalStatus(in.Status)
+			var (
+				res goal.CommandResult
+				err error
+			)
+			switch {
+			case status == "paused" && strings.TrimSpace(in.Objective) == "":
+				res, err = s.sched.Goal.PauseGoal(ctx, in.SessionID, "paused by user")
+			case status == "active" && strings.TrimSpace(in.Objective) == "":
+				res, err = s.sched.Goal.ResumeGoal(ctx, in.SessionID, goal.BudgetOverrides{})
+			default:
+				res, err = s.sched.Goal.SetGoal(ctx, in.SessionID, goal.SetOptions{
+					Objective: in.Objective,
+				})
+				if err == nil && status == "paused" {
+					res, err = s.sched.Goal.PauseGoal(ctx, in.SessionID, "")
+				}
+			}
+			if err != nil {
+				return nil, mapAgentError(err)
+			}
+			return marshalResp(map[string]any{"goal": res.Goal})
 		}
 		goal, err := s.agent.SetThreadGoal(ctx, in)
 		if err != nil {
@@ -1059,6 +1247,12 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		}
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
+		}
+		if s.sched != nil && s.sched.Goal != nil {
+			if _, err := s.sched.Goal.ClearGoal(ctx, in.SessionID); err != nil {
+				return nil, mapAgentError(err)
+			}
+			return marshalResp(map[string]any{"ok": true})
 		}
 		if err := s.agent.ClearThreadGoal(ctx, in.SessionID); err != nil {
 			return nil, mapAgentError(err)
@@ -1282,12 +1476,15 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
-		s.agent.EmitGoalState(in.SessionID, res.Goal)
 		turnID := ""
 		sess := res.Session
 		if in.StartTurn && strings.TrimSpace(res.StartPrompt) != "" {
+			if s.agent.HasActiveTurn(in.SessionID) {
+				_ = s.agent.InterruptTurnKeepGoal(ctx, in.SessionID)
+			}
 			startedSess, tid, startErr := s.agent.StartTurnWithOptions(ctx, in.SessionID, res.StartPrompt, agentsvc.TurnOptions{
 				IsSchedulerTurn: true,
+				TitleSeed:       res.Goal.Objective,
 			})
 			if startErr != nil {
 				return nil, mapAgentError(startErr)
@@ -1314,11 +1511,17 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
 		}
+		wasActive := false
+		if curSess, _, ok := s.agent.FindSession(in.SessionID); ok && curSess.Schedulers.Goal != nil {
+			wasActive = agentsvc.NormalizeThreadGoalStatus(curSess.Schedulers.Goal.Status) == goal.StatusActive
+		}
 		res, err := s.sched.Goal.PauseGoal(ctx, in.SessionID, in.Reason)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
-		s.agent.EmitGoalState(in.SessionID, res.Goal)
+		if wasActive && s.agent.HasActiveTurn(in.SessionID) {
+			_ = s.agent.InterruptTurnKeepGoal(ctx, in.SessionID)
+		}
 		return marshalResp(map[string]any{
 			"session": res.Session,
 			"goal":    res.Goal,
@@ -1347,12 +1550,15 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
-		s.agent.EmitGoalState(in.SessionID, res.Goal)
 		turnID := ""
 		sess := res.Session
 		if in.StartTurn && strings.TrimSpace(res.StartPrompt) != "" {
+			if s.agent.HasActiveTurn(in.SessionID) {
+				_ = s.agent.InterruptTurnKeepGoal(ctx, in.SessionID)
+			}
 			startedSess, tid, startErr := s.agent.StartTurnWithOptions(ctx, in.SessionID, res.StartPrompt, agentsvc.TurnOptions{
 				IsSchedulerTurn: true,
+				TitleSeed:       res.Goal.Objective,
 			})
 			if startErr != nil {
 				return nil, mapAgentError(startErr)
@@ -1378,11 +1584,17 @@ func (s *Server) dispatchAgentMethod(ctx context.Context, cc *controlConn, metho
 		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.SessionID) == "" {
 			return nil, NewAPIError(ErrCodeBadRequest, 400, "session_id is required")
 		}
+		wasActive := false
+		if curSess, _, ok := s.agent.FindSession(in.SessionID); ok && curSess.Schedulers.Goal != nil {
+			wasActive = agentsvc.NormalizeThreadGoalStatus(curSess.Schedulers.Goal.Status) == goal.StatusActive
+		}
 		res, err := s.sched.Goal.ClearGoal(ctx, in.SessionID)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
-		s.agent.EmitGoalState(in.SessionID, nil)
+		if wasActive && s.agent.HasActiveTurn(in.SessionID) {
+			_ = s.agent.InterruptTurnKeepGoal(ctx, in.SessionID)
+		}
 		return marshalResp(map[string]any{
 			"session": res.Session,
 			"goal":    res.Goal,
@@ -1776,15 +1988,38 @@ func (s *Server) attachAndReplayAgentSession(cc *controlConn, sessionID string, 
 	}
 	if cc != nil && len(replayed) > 0 {
 		if batchReplay {
-			const replayBatchChunk = 128
-			for start := 0; start < len(replayed); start += replayBatchChunk {
-				end := min(len(replayed), start+replayBatchChunk)
-				raw, err := json.Marshal(replayed[start:end])
+			const (
+				replayBatchMaxEvents = 128
+				replayBatchMaxBytes  = 512 << 10 // stay comfortably below MaxMessageBytes
+			)
+			var batchBuf []byte
+			batchCount := 0
+			flushBatch := func() {
+				if batchCount == 0 {
+					return
+				}
+				batchBuf = append(batchBuf, ']')
+				cc.enqueueEvent("agent_session_events_batch", batchBuf)
+				batchBuf = nil
+				batchCount = 0
+			}
+			for _, ev := range replayed {
+				evRaw, err := json.Marshal(ev)
 				if err != nil {
 					continue
 				}
-				cc.enqueueEvent("agent_session_events_batch", raw)
+				if batchCount > 0 && (batchCount >= replayBatchMaxEvents || len(batchBuf)+1+len(evRaw)+1 > replayBatchMaxBytes) {
+					flushBatch()
+				}
+				if batchCount == 0 {
+					batchBuf = append(make([]byte, 0, min(len(evRaw)+2, replayBatchMaxBytes)), '[')
+				} else {
+					batchBuf = append(batchBuf, ',')
+				}
+				batchBuf = append(batchBuf, evRaw...)
+				batchCount++
 			}
+			flushBatch()
 		} else {
 			for _, ev := range replayed {
 				raw, err := json.Marshal(ev)
@@ -1904,9 +2139,13 @@ func mapAgentError(err error) *APIError {
 		errors.Is(err, agentsvc.ErrRequestNotFound),
 		errors.Is(err, agentsvc.ErrItemNotFound),
 		errors.Is(err, agentsvc.ErrProfileNotFound),
+		errors.Is(err, agentsvc.ErrScheduledTaskNotFound),
+		errors.Is(err, agentsvc.ErrWebhookDeliveryNotFound),
 		errors.Is(err, swarm.ErrSwarmNotFound),
 		errors.Is(err, swarm.ErrMemberNotFound):
 		return NewAPIError(ErrCodeNotFound, 404, err.Error())
+	case errors.Is(err, agentsvc.ErrScheduledTaskRunning):
+		return NewAPIError(ErrCodeConflict, 409, err.Error())
 	case errors.Is(err, ctrlmcp.ErrCapabilityDenied),
 		errors.Is(err, goal.ErrCapabilityDenied),
 		errors.Is(err, orchestrator.ErrCapabilityDenied),

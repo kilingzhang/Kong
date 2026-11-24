@@ -12,7 +12,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"kong/internal/fdlimit"
 )
@@ -24,7 +27,10 @@ type launchdJob struct {
 	WorkingDirectory            string
 	StandardOutPath             string
 	StandardErrorPath           string
-	EnvironmentVariables        map[string]string
+	EnvironmentVariables map[string]string
+	// LimitLoadToSessionTypes optionally restricts or expands launchd session
+	// domains (e.g. ["LoginWindow", "Aqua"] for pre-login remote unlock).
+	LimitLoadToSessionTypes []string
 	// KeepAlive restarts the job after an abnormal exit (crash or signal).
 	// A clean exit, which is what a deliberate `kong server stop` produces,
 	// leaves it stopped.
@@ -96,6 +102,15 @@ func (j launchdJob) plist() ([]byte, error) {
 		}
 		b.WriteString("\t</dict>\n")
 	}
+	if len(j.LimitLoadToSessionTypes) > 0 {
+		writePlistKey(&b, "LimitLoadToSessionType")
+		b.WriteString("\t<array>\n")
+		for _, st := range j.LimitLoadToSessionTypes {
+			b.WriteString("\t")
+			writePlistString(&b, st)
+		}
+		b.WriteString("\t</array>\n")
+	}
 	if j.KeepAlive {
 		writePlistKey(&b, "KeepAlive")
 		b.WriteString("\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>\n\t</dict>\n")
@@ -108,6 +123,28 @@ func (j launchdJob) plist() ([]byte, error) {
 	writePlistString(&b, "Interactive")
 	b.WriteString("</dict>\n</plist>\n")
 	return b.Bytes(), nil
+}
+
+// RenderPreLoginLaunchAgentPlist generates an optional macOS LaunchAgent plist
+// targeting both LoginWindow and Aqua sessions so a host Mac can remain
+// reachable on the login/lock screen when explicitly installed by an admin.
+func RenderPreLoginLaunchAgentPlist(label, binPath, stateDir string) ([]byte, error) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		label = "app.kong.server.prelogin"
+	}
+	args := []string{strings.TrimSpace(binPath), "server", "run"}
+	if strings.TrimSpace(stateDir) != "" {
+		args = append(args, "--state-dir", strings.TrimSpace(stateDir))
+	}
+	job := launchdJob{
+		Label:                       label,
+		ProgramArguments:            args,
+		AssociatedBundleIdentifiers: []string{"app.kong"},
+		LimitLoadToSessionTypes:     []string{"LoginWindow", "Aqua"},
+		KeepAlive:                   true,
+	}
+	return job.plist()
 }
 
 func writePlistKey(b *bytes.Buffer, key string) {
@@ -217,6 +254,73 @@ func launchctlBootoutLabel(ctx context.Context, label string) error {
 		}
 	}
 	return err
+}
+
+// launchctlBootoutAndWaitLabel boots out a launchd job and waits for any
+// previously running PID owned by that job to fully exit before returning.
+// Swapping or deleting a Mach-O bundle directory while a booted-out process is
+// still in dyld or exiting triggers Apple Silicon AMFI SIGKILL (Code Signature Invalid).
+func launchctlBootoutAndWaitLabel(ctx context.Context, label string) error {
+	pid := launchdJobPID(ctx, label)
+	err := launchctlBootoutLabel(ctx, label)
+	if pid > 0 && pid != os.Getpid() {
+		waitProcessExited(ctx, pid)
+	}
+	return err
+}
+
+func launchdJobPID(ctx context.Context, label string) int {
+	if strings.TrimSpace(label) == "" {
+		return 0
+	}
+	printCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	target := launchdDomain() + "/" + label
+	out, err := exec.CommandContext(printCtx, "/bin/launchctl", "print", target).Output()
+	if err != nil {
+		return 0
+	}
+	return parseLaunchdPrintPID(string(out))
+}
+
+func parseLaunchdPrintPID(out string) int {
+	for _, rawLine := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if !strings.HasPrefix(line, "pid") {
+			continue
+		}
+		_, rhs, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(rhs)
+		if len(fields) == 0 {
+			continue
+		}
+		if pid, err := strconv.Atoi(strings.TrimSuffix(fields[0], ";")); err == nil && pid > 0 {
+			return pid
+		}
+	}
+	return 0
+}
+
+func waitProcessExited(ctx context.Context, pid int) {
+	if pid <= 0 || pid == os.Getpid() || !processAlive(pid) {
+		return
+	}
+	killAfter := time.Now().Add(2500 * time.Millisecond)
+	sentKill := false
+	for processAlive(pid) {
+		if !sentKill && time.Now().After(killAfter) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			sentKill = true
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 func runLaunchctl(ctx context.Context, args ...string) error {

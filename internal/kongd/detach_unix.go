@@ -126,3 +126,36 @@ func processAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || err == syscall.EPERM
 }
+
+func terminateProcess(pid int) {
+	if pid <= 0 {
+		return
+	}
+	if p, err := os.FindProcess(pid); err == nil && p != nil {
+		_ = p.Signal(syscall.SIGTERM)
+	}
+}
+
+func setExtProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+}
+
+func signalExtProcessGroup(pid int) {
+	if pid <= 1 {
+		return
+	}
+	if pgid, err := syscall.Getpgid(pid); err == nil && pgid > 1 && pgid != os.Getpid() {
+		_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	}
+	_ = syscall.Kill(pid, syscall.SIGTERM)
+}
+
+func killExtProcessGroup(pid int) {
+	if pid <= 1 {
+		return
+	}
+	if pgid, err := syscall.Getpgid(pid); err == nil && pgid > 1 && pgid != os.Getpid() {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+}

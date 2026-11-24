@@ -7,9 +7,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+	"golang.org/x/net/ipv4"
 )
 
 const (
@@ -20,11 +22,13 @@ const (
 
 // MDNSAdvertisement describes the TXT/SRV metadata answered for _kong._tcp.local. queries.
 type MDNSAdvertisement struct {
-	HostID         string
-	Label          string
-	TLSFingerprint string
-	Port           int
-	IPv4s          []net.IP
+	HostID          string
+	Label           string
+	TLSFingerprint  string
+	IrohEndpointID  string
+	IrohDirectAddrs []string
+	Port            int
+	IPv4s           []net.IP
 }
 
 func buildMDNSQuery() ([]byte, error) {
@@ -121,6 +125,15 @@ func buildMDNSResponse(adv MDNSAdvertisement, ips []net.IP) ([]byte, error) {
 	if fp, ok := NormalizeTLSFingerprint(adv.TLSFingerprint); ok {
 		txts = append(txts, "fp="+fp)
 	}
+	if iid := strings.ToLower(strings.TrimSpace(adv.IrohEndpointID)); IsIrohEndpointID(iid) {
+		txts = append(txts, "iid="+iid)
+	}
+	if len(adv.IrohDirectAddrs) > 0 {
+		joined := strings.Join(uniqueTrimmedStrings(adv.IrohDirectAddrs), ",")
+		if joined != "" && len(joined) <= 220 {
+			txts = append(txts, "ida="+joined)
+		}
+	}
 	if err := b.TXTResource(dnsmessage.ResourceHeader{
 		Name:  instName,
 		Type:  dnsmessage.TypeTXT,
@@ -177,6 +190,65 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 	return out
 }
 
+func isVirtualOrNonLANInterface(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return true
+	}
+	for _, prefix := range []string{
+		"lo", "utun", "ipsec", "gif", "stf",
+		"bridge", "vmenet", "vethernet", "anpi", "ap", "awdl", "llw", "feth", "pktap", "xhc", "p2p",
+		"docker", "br-", "veth", "virbr", "vmnet", "vmware", "vboxnet", "virtualbox", "podman", "hyper-v",
+		"cni", "flannel", "cali", "cilium", "kube",
+		"tailscale", "wg", "wireguard", "wintun", "zt", "tun", "tap", "ppp", "colima", "orb",
+		"isatap", "teredo", "npcap",
+	} {
+		if strings.HasPrefix(n, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func interfaceHasIPv4(ifi net.Interface) bool {
+	addrs, err := ifi.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, raw := range addrs {
+		var ip net.IP
+		switch v := raw.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip4 := ip.To4(); ip4 != nil && !ip4.IsLoopback() {
+			return true
+		}
+	}
+	return false
+}
+
+func mdnsMulticastInterfaces() []net.Interface {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	out := make([]net.Interface, 0, len(ifaces))
+	for _, ifi := range ifaces {
+		if ifi.Flags&net.FlagUp == 0 ||
+			ifi.Flags&net.FlagMulticast == 0 ||
+			ifi.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 ||
+			isVirtualOrNonLANInterface(ifi.Name) ||
+			!interfaceHasIPv4(ifi) {
+			continue
+		}
+		out = append(out, ifi)
+	}
+	return out
+}
+
 // DiscoverLANHosts sends a single on-demand _kong._tcp.local. mDNS query and collects replies until ctx ends.
 // When customAddr is empty inside a Go test binary, it returns nil without hitting the real LAN.
 func DiscoverLANHosts(ctx context.Context, customAddr string) ([]DiscoveredHost, error) {
@@ -208,10 +280,45 @@ func DiscoverLANHosts(ctx context.Context, customAddr string) ([]DiscoveredHost,
 	if err != nil {
 		return nil, err
 	}
-	_, _ = conn.WriteToUDP(query, raddr)
+	var p4 *ipv4.PacketConn
+	var mcastIfaces []net.Interface
+	if target == mdnsMulticastAddr {
+		p4 = ipv4.NewPacketConn(conn)
+		mcastIfaces = mdnsMulticastInterfaces()
+	}
+	var sendMu sync.Mutex
+	sendClosed := false
+	defer func() {
+		sendMu.Lock()
+		sendClosed = true
+		sendMu.Unlock()
+	}()
+	sendQuery := func() {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		if sendClosed {
+			return
+		}
+		if p4 != nil && len(mcastIfaces) > 0 {
+			sent := 0
+			for i := range mcastIfaces {
+				if p4.SetMulticastInterface(&mcastIfaces[i]) == nil {
+					_ = p4.SetMulticastLoopback(true)
+					if _, wErr := conn.WriteToUDP(query, raddr); wErr == nil {
+						sent++
+					}
+				}
+			}
+			if sent > 0 {
+				return
+			}
+		}
+		_, _ = conn.WriteToUDP(query, raddr)
+	}
+	sendQuery()
 	retryTimer := time.AfterFunc(200*time.Millisecond, func() {
 		if ctx.Err() == nil {
-			_, _ = conn.WriteToUDP(query, raddr)
+			sendQuery()
 		}
 	})
 	defer retryTimer.Stop()
@@ -279,6 +386,18 @@ func DiscoverLANHosts(ctx context.Context, customAddr string) ([]DiscoveredHost,
 			lbl = strings.TrimSuffix(lbl, ".")
 		}
 		fp, _ := NormalizeTLSFingerprint(kv["fp"])
+		iid := strings.ToLower(strings.TrimSpace(kv["iid"]))
+		if !IsIrohEndpointID(iid) {
+			iid = ""
+		}
+		var ida []string
+		if rawIDA := strings.TrimSpace(kv["ida"]); rawIDA != "" {
+			for _, part := range strings.Split(rawIDA, ",") {
+				if addr := strings.TrimSpace(part); addr != "" {
+					ida = appendUniqueString(ida, addr)
+				}
+			}
+		}
 
 		key := hid
 		if key == "" {
@@ -290,6 +409,8 @@ func DiscoverLANHosts(ctx context.Context, customAddr string) ([]DiscoveredHost,
 				HostID:          hid,
 				Label:           lbl,
 				TLSFingerprint:  fp,
+				IrohEndpointID:  iid,
+				IrohDirectAddrs: ida,
 				Source:          "lan",
 				RequiresPairing: true,
 			}
@@ -301,10 +422,19 @@ func DiscoverLANHosts(ctx context.Context, customAddr string) ([]DiscoveredHost,
 			if rec.TLSFingerprint == "" && fp != "" {
 				rec.TLSFingerprint = fp
 			}
+			if rec.IrohEndpointID == "" && iid != "" {
+				rec.IrohEndpointID = iid
+			}
+			for _, addr := range ida {
+				rec.IrohDirectAddrs = appendUniqueString(rec.IrohDirectAddrs, addr)
+			}
 		}
 		for _, ip := range ips {
 			ep := "https://" + net.JoinHostPort(ip, strconv.Itoa(port))
 			rec.Endpoints = appendUniqueString(rec.Endpoints, ep)
+		}
+		if iid != "" {
+			rec.Endpoints = appendUniqueString(rec.Endpoints, FormatIrohP2PEndpoint(iid))
 		}
 	}
 

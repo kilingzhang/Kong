@@ -88,20 +88,24 @@ func validateServerSettings(v ServerSettings) error {
 			return errors.New("relay_url scheme must be kong-relay, https, or http")
 		}
 	}
-	if v.IrohRelayURL != "" {
-		parts := strings.FieldsFunc(v.IrohRelayURL, func(r rune) bool {
-			return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
-		})
-		for _, raw := range parts {
-			iu, iErr := url.Parse(strings.TrimSpace(raw))
-			if iErr != nil || iu.Hostname() == "" || iu.Fragment != "" {
-				return errors.New("iroh_relay_url must contain valid https:// or http:// URLs")
-			}
-			switch strings.ToLower(iu.Scheme) {
-			case "https", "http":
-			default:
-				return errors.New("iroh_relay_url scheme must be https or http")
-			}
+	if v.APNSRelayURL != "" {
+		au, aErr := url.Parse(strings.TrimSpace(v.APNSRelayURL))
+		if aErr != nil || au.Hostname() == "" || au.Fragment != "" {
+			return errors.New("apns_relay_url must be a valid https:// or http:// URL")
+		}
+		switch strings.ToLower(au.Scheme) {
+		case "https", "http":
+		default:
+			return errors.New("apns_relay_url scheme must be https or http")
+		}
+	}
+	if len(v.IrohRelays) > 0 {
+		if _, _, err := NormalizeCustomIrohRelays(v.IrohRelays, ""); err != nil {
+			return err
+		}
+	} else if v.IrohRelayURL != "" {
+		if _, err := ParseLegacyIrohRelayCSV(v.IrohRelayURL); err != nil {
+			return errors.New("iroh_relay_url must contain valid https:// or http:// URLs")
 		}
 	}
 	return nil
@@ -160,7 +164,14 @@ func (s *Server) loadServerSettings() error {
 		return fmt.Errorf("read server settings: %w", err)
 	}
 	s.settings.AuthKey = "" // never keep auth keys in settings.json
-	return validateServerSettings(s.settings)
+	if err := validateServerSettings(s.settings); err != nil {
+		return err
+	}
+	if relays, csv, err := NormalizeCustomIrohRelays(s.settings.IrohRelays, s.settings.IrohRelayURL); err == nil {
+		s.settings.IrohRelays = relays
+		s.settings.IrohRelayURL = csv
+	}
+	return nil
 }
 
 func (s *Server) clientInfosLocked() []ClientInfo {
@@ -203,12 +214,18 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	v.TailscaleMode = strings.TrimSpace(v.TailscaleMode)
 	v.RelayURL = strings.TrimSpace(v.RelayURL)
+	v.APNSRelayURL = strings.TrimSpace(v.APNSRelayURL)
+	v.APNSRelayToken = strings.TrimSpace(v.APNSRelayToken)
 	v.AdvertiseTags = strings.Join(splitAdvertiseTags(v.AdvertiseTags), ",")
 	authKey := strings.TrimSpace(v.AuthKey)
 	v.AuthKey = "" // never persist one-time auth_key to disk or status
 	if err := validateServerSettings(v); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
+	}
+	if relays, csv, err := NormalizeCustomIrohRelays(v.IrohRelays, v.IrohRelayURL); err == nil {
+		v.IrohRelays = relays
+		v.IrohRelayURL = csv
 	}
 	s.managementMu.Lock()
 	defer s.managementMu.Unlock()
@@ -248,7 +265,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		s.pairing.cancel()
 	}
 	s.broadcastAllLocked("server_settings_changed", nil)
-	st := s.statusLocked(nil)
+	callerP := principalFromContext(r.Context())
+	st := s.statusLocked(&callerP)
 	s.mu.Unlock()
 	writeJSON(w, 200, st)
 }
@@ -410,8 +428,9 @@ func (s *Server) reconcileDirectAndAddresses() {
 	s.mu.Lock()
 	wantLAN := s.settings.LANEnabled
 	wantP2P := s.settings.P2PEnabled
-	irohRelayURL := strings.TrimSpace(s.settings.IrohRelayURL)
+	irohRelayURL := EffectiveIrohRelayDialCSV(s.settings.IrohRelays, s.settings.IrohRelayURL)
 	irohDisableDiscovery := s.settings.IrohDisablePublicDiscovery
+	irohDisableDefaultRelays := s.settings.IrohDisableDefaultRelays
 	relayURL := strings.TrimSpace(s.settings.RelayURL)
 	wantTailscaled := s.network.ActiveTailscaleMode == "tailscaled" || (s.network.ActiveTailscaleMode == "tsnet" && s.settings.Serve)
 	explicitAddr := strings.TrimSpace(s.cfg.DirectListenAddr)
@@ -426,7 +445,7 @@ func (s *Server) reconcileDirectAndAddresses() {
 
 	kickInitialProbe := false
 	if s.p2p != nil {
-		if pErr := s.p2p.Reconcile(wantP2P, irohRelayURL, irohDisableDiscovery); pErr != nil {
+		if pErr := s.p2p.Reconcile(wantP2P, irohRelayURL, irohDisableDiscovery, irohDisableDefaultRelays); pErr != nil {
 			s.logger.Printf("reconcile P2P Iroh listener: %v", pErr)
 		}
 		if wantP2P && strings.TrimSpace(s.p2p.IrohInfo().EndpointID) != "" && !isTestBinary() && s.p2p.LastProbe().ProbedAt.IsZero() {
@@ -456,16 +475,22 @@ func (s *Server) reconcileDirectAndAddresses() {
 	next.P2PEnabled = wantP2P
 	if wantP2P {
 		var irohID, activeRelay, relayErr string
+		var directAddrs []string
 		var relayConnected bool
 		if s.p2p != nil {
 			info := s.p2p.IrohInfo()
 			irohID = strings.TrimSpace(info.EndpointID)
 			activeRelay = strings.TrimSpace(info.RelayURL)
+			directAddrs = uniqueTrimmedStrings(info.DirectAddrs)
 			relayConnected = info.RelayConnected
 			relayErr = strings.TrimSpace(info.RelayError)
 		}
+		pubAddrs, fakeIPTUN := ClassifyIrohDirectAddrs(directAddrs)
 		next.IrohEndpointID = irohID
 		next.IrohRelayURL = activeRelay
+		next.IrohDirectAddrs = directAddrs
+		next.IrohHasPublicAddr = len(pubAddrs) > 0
+		next.IrohFakeIPTUN = fakeIPTUN
 		next.IrohRelayConnected = relayConnected
 		next.IrohRelayError = relayErr
 		if irohID != "" {
@@ -479,6 +504,9 @@ func (s *Server) reconcileDirectAndAddresses() {
 		next.P2PAddresses = nil
 		next.IrohEndpointID = ""
 		next.IrohRelayURL = ""
+		next.IrohDirectAddrs = nil
+		next.IrohHasPublicAddr = false
+		next.IrohFakeIPTUN = false
 		next.IrohRelayConnected = false
 		next.IrohRelayError = ""
 	}
@@ -527,11 +555,13 @@ func (s *Server) reconcileDirectAndAddresses() {
 				}
 			}
 			mdnsCur.Update(MDNSAdvertisement{
-				HostID:         hostID,
-				Label:          hostLabel,
-				TLSFingerprint: fp,
-				Port:           port,
-				IPv4s:          ips,
+				HostID:          hostID,
+				Label:           hostLabel,
+				TLSFingerprint:  fp,
+				IrohEndpointID:  next.IrohEndpointID,
+				IrohDirectAddrs: append([]string(nil), next.IrohDirectAddrs...),
+				Port:            port,
+				IPv4s:           ips,
 			})
 		}
 	}
@@ -560,6 +590,7 @@ func (s *Server) onOSNetworkChanged() {
 	if s.p2p != nil {
 		s.p2p.NotifyNetworkChanged()
 	}
+	s.triggerLANDiscoveryBurst()
 	s.reconcileDirectAndAddresses()
 }
 
@@ -625,9 +656,28 @@ func clientLabel(c *clientState) string {
 func sameUserManagement(p Principal) bool {
 	return p.Kind == "peer" && p.Transport == "unix" && p.UID != nil && *p.UID == os.Getuid()
 }
+
+// canManageDevice reports whether p is a local same-user owner or an
+// interconnected trusted device (paired bearer / iCloud Mesh / Tailscale owner)
+// allowed to inspect and update this device's server configuration remotely.
+func canManageDevice(p Principal) bool {
+	if sameUserManagement(p) || p.Transport == "internal" {
+		return true
+	}
+	switch p.Admission {
+	case AdmissionTailscaleOwner, AdmissionPairedBearer:
+		return true
+	}
+	switch p.Kind {
+	case "tailscale_owner", "paired_bearer":
+		return true
+	}
+	return false
+}
+
 func (s *Server) networkForCallerLocked(p *Principal) NetworkStatus {
 	n := s.network
-	if p == nil || !sameUserManagement(*p) {
+	if p == nil || !canManageDevice(*p) {
 		n.AuthURL = ""
 	}
 	return n
@@ -669,8 +719,18 @@ func (w *managementResponse) Write(b []byte) (int, error) {
 func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p Principal, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	if !sameUserManagement(p) || cc == nil || cc.client == nil {
-		return nil, NewAPIError(ErrCodeRefused, 403, "Management requires a same-user Unix peer.")
+	if cc == nil || cc.client == nil {
+		return nil, NewAPIError(ErrCodeRefused, 403, "Management requires an active control session.")
+	}
+	localOnly := method == "management.pairing.mint" ||
+		method == "management.client.preferences" ||
+		method == "management.command.ack"
+	if localOnly {
+		if !sameUserManagement(p) {
+			return nil, NewAPIError(ErrCodeRefused, 403, "Management requires a same-user Unix peer.")
+		}
+	} else if !canManageDevice(p) {
+		return nil, NewAPIError(ErrCodeRefused, 403, "Device management requires a local owner or paired device.")
 	}
 	var handler http.HandlerFunc
 	verb := "POST"
@@ -738,8 +798,8 @@ func (s *Server) dispatchManagement(ctx context.Context, cc *controlConn, p Prin
 }
 
 func (s *Server) dispatchTailscaleMethod(ctx context.Context, cc *controlConn, p Principal, method string, payload json.RawMessage) (json.RawMessage, *APIError) {
-	if !sameUserManagement(p) && p.Transport != "internal" {
-		return nil, NewAPIError(ErrCodeRefused, 403, "Tailscale management requires a same-user Unix peer.")
+	if !canManageDevice(p) {
+		return nil, NewAPIError(ErrCodeRefused, 403, "Tailscale management requires a local owner or paired device.")
 	}
 	switch method {
 	case "server.tailscale.login":

@@ -141,6 +141,7 @@ func (m *Manager) RootDir() string {
 
 func defaultRunCommand(ctx context.Context, dir string, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	hideCmdWindow(cmd)
 	if strings.TrimSpace(dir) != "" {
 		cmd.Dir = dir
 	}
@@ -222,6 +223,22 @@ func (m *Manager) saveStoreLocked() error {
 	return os.Rename(tmpName, m.storePath)
 }
 
+// resolveDefaultBaseRef mimics T3 Code's automatic default-branch selection:
+// origin/HEAD -> main / origin/main -> master / origin/master -> HEAD.
+func (m *Manager) resolveDefaultBaseRef(ctx context.Context, repoRoot string) string {
+	if out, err := m.runCmd(ctx, repoRoot, "git", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		if ref := strings.TrimSpace(string(out)); ref != "" {
+			return ref
+		}
+	}
+	for _, candidate := range []string{"main", "origin/main", "master", "origin/master"} {
+		if _, err := m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", "--quiet", candidate+"^{commit}"); err == nil {
+			return candidate
+		}
+	}
+	return "HEAD"
+}
+
 // Acquire creates a new isolated git worktree under <StateDir>/worktrees/<projectID>/<leaseID>,
 // synchronizes parent-level relative ../<dir> go.mod replace symlinks under <StateDir>/worktrees/<projectID>/,
 // and records the lease atomically.
@@ -261,12 +278,35 @@ func (m *Manager) Acquire(ctx context.Context, opts agentsvc.WorktreeAcquireOpti
 
 	baseRef := strings.TrimSpace(opts.BaseRef)
 	if baseRef == "" {
-		baseRef = "HEAD"
+		baseRef = m.resolveDefaultBaseRef(ctx, repoRoot)
 	}
-	shaOut, err := m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", baseRef+"^{commit}")
+	resolvedRef := baseRef
+	if opts.StartFromOrigin {
+		fetchRef := strings.TrimPrefix(baseRef, "origin/")
+		fetchCtx, fetchCancel := context.WithTimeout(ctx, 15*time.Second)
+		if fetchRef != "" && fetchRef != "HEAD" {
+			_, _ = m.runCmd(fetchCtx, repoRoot, "git", "fetch", "--no-tags", "--prune", "origin", fetchRef)
+			if _, err := m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", "origin/"+fetchRef+"^{commit}"); err == nil {
+				resolvedRef = "origin/" + fetchRef
+			}
+		} else {
+			_, _ = m.runCmd(fetchCtx, repoRoot, "git", "fetch", "--no-tags", "--prune", "origin")
+		}
+		fetchCancel()
+	}
+	shaOut, err := m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", resolvedRef+"^{commit}")
+	if err != nil && resolvedRef != baseRef {
+		resolvedRef = baseRef
+		shaOut, err = m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", baseRef+"^{commit}")
+	}
+	if err != nil && baseRef != "HEAD" {
+		resolvedRef = "HEAD"
+		shaOut, err = m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", "HEAD^{commit}")
+	}
 	if err != nil {
 		return agentsvc.WorktreeLease{}, fmt.Errorf("resolve base ref %q: %w", baseRef, err)
 	}
+	baseRef = resolvedRef
 	baseSHA := strings.TrimSpace(string(shaOut))
 
 	leaseID := generateLeaseID(opts.MemberName)

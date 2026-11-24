@@ -167,6 +167,28 @@ func (s *Server) dispatchCLIRuntimeMethod(ctx context.Context, _ *controlConn, m
 		}
 		return marshalResp(st)
 
+	case "cli.runtime.models":
+		var in struct {
+			Driver  string `json:"driver"`
+			Refresh bool   `json:"refresh"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		models, err := s.agent.ExternalEngineModels(ctx, in.Driver, in.Refresh)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(struct {
+			Driver string                 `json:"driver"`
+			Models []agentsvc.ModelOption `json:"models"`
+		}{
+			Driver: agentsvc.NormalizeEngine(in.Driver),
+			Models: models,
+		})
+
 	default:
 		return nil, NewAPIError(ErrCodeMethodNotFound, 404, "unknown cli runtime method: "+method)
 	}

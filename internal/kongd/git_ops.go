@@ -74,6 +74,7 @@ func runGitWithTimeout(ctx context.Context, timeout time.Duration, dir, stdinTex
 	fullArgs = append(fullArgs, "--no-optional-locks", "-C", dir)
 	fullArgs = append(fullArgs, args...)
 	cmd := exec.CommandContext(runCtx, gitBin, fullArgs...)
+	hideCmdWindow(cmd)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	if stdinText != "" {
 		cmd.Stdin = strings.NewReader(stdinText)
@@ -1027,6 +1028,7 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 		ghCtx, cancel := context.WithTimeout(ctx, gitActionTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(ghCtx, ghBin, ghArgs...)
+		hideCmdWindow(cmd)
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 		var outB, errB bytes.Buffer
@@ -1040,6 +1042,7 @@ func GitAction(ctx context.Context, in FSGitActionInput, msgGen GitCommitMessage
 			// If a PR already exists for this branch, surface its URL if readable.
 			if strings.Contains(strings.ToLower(errMsg), "already exists") {
 				viewCmd := exec.CommandContext(ghCtx, ghBin, "pr", "view", "--json", "url", "-q", ".url")
+				hideCmdWindow(viewCmd)
 				viewCmd.Dir = root
 				viewCmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 				if viewOut, vErr := viewCmd.Output(); vErr == nil {
@@ -1463,6 +1466,7 @@ func GitPullRequests(ctx context.Context, workspacePath string) (FSGitPullReques
 		"--state", "all",
 		"--json", "number,title,state,isDraft,url,headRefName,baseRefName,author,updatedAt,additions,deletions,body",
 	)
+	hideCmdWindow(cmd)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0")
 	var stdout bytes.Buffer

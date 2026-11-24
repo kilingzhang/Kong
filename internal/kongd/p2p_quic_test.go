@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"kong/internal/irohp2p"
 	"kong/internal/kongd/relay"
+
+	"github.com/egoist/mygo/native"
 )
 
 func TestKongServerOverKongRelayEndToEndPinnedTLS(t *testing.T) {
@@ -360,6 +364,18 @@ func TestIrohP2PEndToEndServerAndClientMultiplexedAndFullRoutePairing(t *testing
 		t.Fatalf("expected 200 and non-empty paired token over Iroh P2P, got status=%d", tokResp.StatusCode)
 	}
 
+	// 2c. A failed/wrong-ALPN handshake MUST NOT kill the server's acceptIrohLoop.
+	badCtx, badCancel := context.WithTimeout(ctx, 2*time.Second)
+	if badConn, bErr := cliEP.Connect(badCtx, irohp2p.PeerAddr{
+		EndpointID:  irohID,
+		DirectAddrs: directAddrs,
+	}, "wrong-alpn"); bErr == nil {
+		_ = badConn.Close()
+		badCancel()
+		t.Fatalf("expected wrong-alpn handshake to be rejected")
+	}
+	badCancel()
+
 	// 3. Connect with minted token over Iroh p2p://<64-hex>, verify multiplexed RPC + HTTP + live IrohPathInfo.
 	remoteCli, remoteBoot, err := Connect(ctx, ClientOptions{
 		Endpoint:    wantEP,
@@ -449,5 +465,104 @@ func TestIrohMultiRelayValidationAndPairingHintRoundTrip(t *testing.T) {
 	}
 	if parsed.IrohRelayURL != "https://relay-sz.example.com" {
 		t.Fatalf("parsed IrohRelayURL = %q, want %q", parsed.IrohRelayURL, "https://relay-sz.example.com")
+	}
+}
+
+type fakeAcceptIrohEndpoint struct {
+	calls atomic.Int32
+	conn  irohp2p.Conn
+}
+
+func (f *fakeAcceptIrohEndpoint) Start(context.Context, irohp2p.EndpointConfig) (irohp2p.EndpointInfo, error) {
+	return irohp2p.EndpointInfo{}, nil
+}
+func (f *fakeAcceptIrohEndpoint) Info() (irohp2p.EndpointInfo, error) {
+	return irohp2p.EndpointInfo{}, nil
+}
+func (f *fakeAcceptIrohEndpoint) WaitOnline(context.Context) (irohp2p.EndpointInfo, error) {
+	return irohp2p.EndpointInfo{}, nil
+}
+func (f *fakeAcceptIrohEndpoint) Accept(context.Context) (irohp2p.Conn, error) {
+	switch f.calls.Add(1) {
+	case 1, 2:
+		return nil, errors.New("accept iroh connection: transient handshake failure")
+	case 3:
+		return f.conn, nil
+	default:
+		return nil, native.ErrClosed
+	}
+}
+func (f *fakeAcceptIrohEndpoint) Connect(context.Context, irohp2p.PeerAddr, string) (irohp2p.Conn, error) {
+	return nil, errors.ErrUnsupported
+}
+func (f *fakeAcceptIrohEndpoint) AddPeerAddr(irohp2p.PeerAddr) error { return nil }
+func (f *fakeAcceptIrohEndpoint) NetworkChanged() error              { return nil }
+func (f *fakeAcceptIrohEndpoint) Close() error                       { return nil }
+
+type fakeAcceptIrohConn struct {
+	accepted atomic.Bool
+}
+
+func (f *fakeAcceptIrohConn) Info() (irohp2p.ConnInfo, error) {
+	return irohp2p.ConnInfo{RemoteID: "remote-peer", PathKind: "direct"}, nil
+}
+func (f *fakeAcceptIrohConn) Stats() (irohp2p.ConnStats, error) {
+	return irohp2p.ConnStats{PathKind: "direct"}, nil
+}
+func (f *fakeAcceptIrohConn) OpenStream(context.Context) (irohp2p.BiStream, error) {
+	return nil, errors.ErrUnsupported
+}
+func (f *fakeAcceptIrohConn) AcceptStream(context.Context) (irohp2p.BiStream, error) {
+	if f.accepted.CompareAndSwap(false, true) {
+		return &fakeAcceptBiStream{}, nil
+	}
+	return nil, native.ErrClosed
+}
+func (f *fakeAcceptIrohConn) SendDatagram([]byte) error                     { return nil }
+func (f *fakeAcceptIrohConn) ReadDatagram(context.Context) ([]byte, error)  { return nil, native.ErrClosed }
+func (f *fakeAcceptIrohConn) MaxDatagramSize() (int, error)                 { return 0, nil }
+func (f *fakeAcceptIrohConn) Close() error                                  { return nil }
+
+type fakeAcceptBiStream struct{}
+
+func (s *fakeAcceptBiStream) Read(int, int64) ([]byte, error)   { return nil, irohp2p.ErrEOF }
+func (s *fakeAcceptBiStream) Write([]byte, int64) (int, error)  { return 0, irohp2p.ErrEOF }
+func (s *fakeAcceptBiStream) WakeRead()                         {}
+func (s *fakeAcceptBiStream) WakeWrite()                        {}
+func (s *fakeAcceptBiStream) SetPriority(int) error             { return nil }
+func (s *fakeAcceptBiStream) Reset(uint32) error                { return nil }
+func (s *fakeAcceptBiStream) StopSending(uint32) error          { return nil }
+func (s *fakeAcceptBiStream) CloseWrite() error                 { return nil }
+func (s *fakeAcceptBiStream) Close() error                      { return nil }
+
+func TestAcceptIrohLoopSurvivesTransientAcceptErrors(t *testing.T) {
+	fakeConn := &fakeAcceptIrohConn{}
+	fakeEP := &fakeAcceptIrohEndpoint{conn: fakeConn}
+	svc := &p2pListenerService{irohEP: fakeEP}
+	streamLn := newStreamListener(&net.UDPAddr{IP: net.IPv4zero, Port: 0})
+	defer streamLn.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		svc.acceptIrohLoop(ctx, fakeEP, "local-peer", streamLn)
+	}()
+
+	gotConn, err := streamLn.Accept()
+	if err != nil {
+		t.Fatalf("expected stream from connection after transient accept errors, got err: %v", err)
+	}
+	_ = gotConn.Close()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("acceptIrohLoop did not exit cleanly after native.ErrClosed")
+	}
+	if calls := fakeEP.calls.Load(); calls < 4 {
+		t.Fatalf("expected acceptIrohLoop to retry past transient errors until ErrClosed, got %d calls", calls)
 	}
 }

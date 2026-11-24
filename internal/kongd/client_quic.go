@@ -76,6 +76,9 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 	icRemote := c.irohRemoteID
 	rawDial := c.p2pRawDial
 	p2pDial := c.opts.P2PDial
+	ep := c.endpoint
+	relayHint := c.opts.IrohRelayURL
+	directHints := append([]string(nil), c.opts.IrohDirectAddrs...)
 	c.mu.Unlock()
 
 	if ic != nil {
@@ -83,12 +86,40 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 		if err == nil {
 			return irohp2p.NewStreamConn(stream, icLocal, icRemote), nil
 		}
+		// Existing Iroh connection died (e.g. sleep/wake or peer restart): close it
+		// AND clear c.irohHub so RTP datagrams after reconnect bind to the new Conn!
+		c.mu.Lock()
+		var staleHub *irohDatagramHub
+		var staleConn irohp2p.Conn
+		if c.irohConn == ic {
+			staleConn = c.irohConn
+			staleHub = c.irohHub
+			c.irohConn = nil
+			c.irohHub = nil
+		}
+		c.mu.Unlock()
+		if staleHub != nil {
+			staleHub.Close()
+		}
+		if staleConn != nil {
+			_ = staleConn.Close()
+		}
 	}
 	if rawDial != nil {
 		return rawDial(ctx)
 	}
 	if p2pDial == nil {
-		return nil, errors.New("P2P dialer unavailable for p2p:// endpoint")
+		if irohID, _, ok := ParseP2PTarget(ep); ok && irohID != "" {
+			p2pDial = func(dCtx context.Context) (P2PDialResult, error) {
+				return DialIrohP2P(dCtx, nil, IrohDialOptions{
+					EndpointID:  irohID,
+					RelayURL:    strings.TrimSpace(relayHint),
+					DirectAddrs: directHints,
+				})
+			}
+		} else {
+			return nil, errors.New("P2P dialer unavailable for p2p:// endpoint")
+		}
 	}
 	res, err := p2pDial(ctx)
 	if err != nil {
@@ -105,6 +136,9 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 		pathKind = "p2p"
 	}
 
+	var oldHub *irohDatagramHub
+	var oldConn irohp2p.Conn
+	var oldClose func()
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -116,13 +150,30 @@ func (c *Client) dialP2PEndpoint(ctx context.Context) (net.Conn, error) {
 		}
 		return nil, net.ErrClosed
 	}
+	if c.irohConn != nil && c.irohConn != res.IrohConn {
+		oldConn = c.irohConn
+		oldHub = c.irohHub
+		oldClose = c.p2pCloseFn
+	} else if c.irohHub != nil && res.IrohConn != c.irohConn {
+		oldHub = c.irohHub
+	}
 	c.irohConn = res.IrohConn
+	c.irohHub = nil
 	c.irohLocalID = res.IrohLocalID
 	c.irohRemoteID = res.IrohRemoteID
 	c.p2pRawDial = res.RawDial
 	c.p2pCloseFn = res.CloseFn
 	c.resolvedTransport = pathKind
 	c.mu.Unlock()
+	if oldHub != nil {
+		oldHub.Close()
+	}
+	if oldConn != nil {
+		_ = oldConn.Close()
+	}
+	if oldClose != nil {
+		oldClose()
+	}
 
 	if res.IrohConn != nil {
 		stream, sErr := res.IrohConn.OpenStream(ctx)

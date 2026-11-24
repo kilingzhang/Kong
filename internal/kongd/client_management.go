@@ -123,7 +123,7 @@ func (c *Client) EnsureICloudMeshClientForAccount(
 	}
 	body := map[string]string{
 		"label":   "iCloud Mesh",
-		"purpose": HostCapPurposeICloud,
+		"purpose": PairingPurposeICloud,
 	}
 	if existingID != "" {
 		body["existing_id"] = existingID

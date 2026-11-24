@@ -27,7 +27,7 @@ func TestPlanSkillDispatchAndMultimodalContent(t *testing.T) {
 	if err := os.WriteFile(imgPath, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0x00}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n%EOF\n"), 0o644); err != nil {
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -726,7 +726,15 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 						// Intentionally do NOT echo this steer UUID to test unread steer recovery.
 						continue
 					}
+					promptUUID, _ := raw["uuid"].(string)
 					go func() {
+						if promptUUID != "" {
+							// Echo initial prompt UUID so the driver knows this CLI supports prompt echoing.
+							send(map[string]any{
+								"type": "user",
+								"uuid": promptUUID,
+							})
+						}
 						resetUnix := float64(time.Now().Add(45 * time.Minute).Unix())
 						// 1. Rejected rate_limit_event -> warning notice with countdown.
 						send(map[string]any{
@@ -848,7 +856,7 @@ func TestDriverRateLimitNoticeTaskProgressExtendedToolsUnreadSteerAndMCPOAuth(t 
 		if ev.Type == "warning" && strings.Contains(ev.Text, "5-hour session limit") {
 			sawRateLimitWarning = true
 		}
-		if ev.Type == "command_output_delta" && ev.ItemID == "toolu_wf_1" && strings.Contains(ev.Delta, "Explorer [done]") {
+		if ev.Type == "command_output_delta" && ev.ItemID == "toolu_wf_1" && strings.Contains(ev.Delta, "Explorer [completed]") {
 			sawWorkflowDelta = true
 		}
 		if ev.Type == "item_completed" && ev.ItemID == "toolu_ws_1" && ev.Status == "failed" {
@@ -958,12 +966,13 @@ func TestDriverStopTaskBackgroundGuardAutoMCPAuthAndCrashSteerRecovery(t *testin
 					}
 					go func() {
 						send(map[string]any{
-							"type":        "system",
-							"subtype":     "task_started",
-							"task_id":     "bg-cmd-1",
-							"tool_use_id": "toolu_bg_1",
-							"task_type":   "local_bash",
-							"description": "Running build",
+							"type":            "system",
+							"subtype":         "task_started",
+							"task_id":         "bg-cmd-1",
+							"tool_use_id":     "toolu_bg_1",
+							"task_type":       "local_bash",
+							"is_backgrounded": true,
+							"description":     "Running build",
 						})
 					}()
 				}

@@ -2,6 +2,7 @@ package kongd
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log"
@@ -521,5 +522,210 @@ func TestUsageHubsSettingsAndConsumeResetCreditRPC(t *testing.T) {
 	call("usage.settings.get", struct{}{}, &gotSettings)
 	if len(gotSettings.LimitSources) != 0 {
 		t.Fatalf("expected hub removal on usage.settings.get, got %+v", gotSettings.LimitSources)
+	}
+}
+
+func TestUsageLimitsUnprobedLiveNotificationDoesNotPoisonCache(t *testing.T) {
+	for _, name := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(name, "")
+	}
+
+	tmp := t.TempDir()
+	codexHome := filepath.Join(tmp, "codex")
+	t.Setenv("CODEX_HOME", codexHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(tmp, "claude"))
+	t.Setenv("GROK_HOME", filepath.Join(tmp, "grok"))
+	t.Setenv("OPENCODE_DATA_DIR", filepath.Join(tmp, "opencode"))
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", filepath.Join(tmp, "pi"))
+	t.Setenv("ANTIGRAVITY_DATA_DIR", filepath.Join(tmp, "antigravity"))
+	t.Setenv("ANTIGRAVITY_TOKEN_FILE", "none")
+	t.Setenv("CURSOR_STATE_DB", "off")
+	t.Setenv("CURSOR_USAGE_DISABLE", "1")
+	t.Setenv("CLAUDE_USAGE_LIMITS_DISABLE", "1")
+	t.Setenv("GROK_LIMITS_DISABLE", "1")
+	t.Setenv("OPENCODE_LIMITS_DISABLE", "1")
+
+	if err := os.MkdirAll(codexHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Seed auth.json to also verify fallback when account/read omits email.
+	jwtPayload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"fallback@icloud.com","https://api.openai.com/auth":{"chatgpt_account_id":"ws-auth-1","chatgpt_plan_type":"pro"}}`))
+	if err := os.WriteFile(filepath.Join(codexHome, "auth.json"), []byte(`{"auth_mode":"chatgpt","tokens":{"id_token":"hdr.`+jwtPayload+`.sig","account_id":"ws-auth-1"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	weekSec := now.Add(4*24*time.Hour + 23*time.Hour).Unix()
+	var accountReadCalls, rateLimitsReadCalls int
+	omitEmailInAccountRead := false
+
+	transport := &stubCodexTransport{onSend: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		var result any = map[string]any{}
+		switch req.Method {
+		case "account/read":
+			accountReadCalls++
+			acct := map[string]any{
+				"type":     "chatgpt",
+				"planType": "pro",
+			}
+			if !omitEmailInAccountRead {
+				acct["email"] = "or@icloud.com"
+			}
+			result = map[string]any{
+				"requiresOpenaiAuth": false,
+				"account":            acct,
+			}
+		case "account/rateLimits/read":
+			rateLimitsReadCalls++
+			result = map[string]any{
+				"accountId": "acct-shared-1",
+				"rateLimits": map[string]any{
+					"limitId":  "codex",
+					"planType": "pro",
+					"credits": map[string]any{
+						"hasCredits": true,
+						"unlimited":  false,
+						"balance":    "9442.79",
+					},
+					"secondary": map[string]any{
+						"usedPercent":        21,
+						"resetsAt":           weekSec,
+						"windowDurationMins": 10080,
+					},
+				},
+				"rateLimitResetCredits": map[string]any{
+					"availableCount": 2,
+				},
+			}
+		case "model/list":
+			result = map[string]any{"data": []any{}}
+		}
+		raw, err := json.Marshal(result)
+		return protocol.Response{ID: req.ID, Result: raw}, err
+	}}
+
+	client := protocol.NewClient(transport)
+	resolved, err := ResolveConfig(Config{
+		StateDir: filepath.Join(tmp, "state"),
+		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return appserver.NewProcessFromClient(client), "/opt/homebrew/bin/codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.agent.Close() })
+	t.Cleanup(func() { _ = srv.terms.Close() })
+
+	peer := &controlConn{outCh: make(chan []byte, 32)}
+	srv.mu.Lock()
+	srv.clients["peer-1"] = &clientState{ID: "peer-1", ActiveConn: peer}
+	srv.mu.Unlock()
+
+	ctx := context.Background()
+	// Ensure the Codex process is attached so the notification listener is registered,
+	// simulating an active session before Usage -> Limits has ever been opened.
+	_ = srv.agent.Status(ctx)
+	for len(peer.outCh) > 0 {
+		<-peer.outCh
+	}
+
+	// 1. Live notification arrives BEFORE any usage.limits probe.
+	transport.emitNotify(ctx, "account/rateLimits/updated", map[string]any{
+		"rateLimits": map[string]any{
+			"limitId": "codex",
+			"credits": map[string]any{"hasCredits": true, "unlimited": false, "balance": "9442.79"},
+			"secondary": map[string]any{
+				"usedPercent":        21,
+				"resetsAt":           weekSec,
+				"windowDurationMins": 10080,
+			},
+		},
+	})
+	// Must NOT broadcast an unprobed anonymous codex-default snapshot.
+	select {
+	case msgBytes := <-peer.outCh:
+		var ev EventMessage
+		if json.Unmarshal(msgBytes, &ev) == nil && ev.Payload.Type == "account_rate_limits_updated" {
+			t.Fatalf("unexpected unprobed account_rate_limits_updated broadcast: %s", string(msgBytes))
+		}
+	case <-time.After(120 * time.Millisecond):
+	}
+
+	// 2. Calling usage.limits with refresh=false MUST still perform the full probe
+	// instead of returning the unprobed notification-only snapshot with empty email/resetCredits.
+	rawIn, _ := json.Marshal(map[string]bool{"refresh": false})
+	rawOut, apiErr := srv.dispatchMethod(ctx, peer, Principal{Kind: "peer"}, "usage.limits", rawIn)
+	if apiErr != nil {
+		t.Fatalf("usage.limits(refresh=false) failed: %+v", apiErr)
+	}
+	var lim usagesvc.LimitsSnapshot
+	if err := json.Unmarshal(rawOut, &lim); err != nil {
+		t.Fatal(err)
+	}
+	if rateLimitsReadCalls != 1 {
+		t.Fatalf("expected full account/rateLimits/read probe on unprobed cache, got %d calls", rateLimitsReadCalls)
+	}
+	if len(lim.Accounts) != 1 {
+		t.Fatalf("expected 1 codex account, got %+v", lim.Accounts)
+	}
+	acc := lim.Accounts[0]
+	if acc.Email != "or@icloud.com" || acc.WorkspaceID != "acct-shared-1" || acc.ResetCredits == nil || acc.ResetCredits.AvailableCount != 2 {
+		t.Fatalf("expected full probed identity + resetCredits, got %+v", acc)
+	}
+
+	// 3. Subsequent live notification after full probe MUST broadcast with full Email, WorkspaceID, and ResetCredits preserved.
+	transport.emitNotify(ctx, "account/rateLimits/updated", map[string]any{
+		"rateLimits": map[string]any{
+			"limitId": "codex",
+			"credits": map[string]any{"hasCredits": true, "unlimited": false, "balance": "9440.10"},
+			"secondary": map[string]any{
+				"usedPercent":        22,
+				"resetsAt":           weekSec,
+				"windowDurationMins": 10080,
+			},
+		},
+	})
+	deadline := time.After(2 * time.Second)
+	var broadcasted usagesvc.ProviderAccountLimits
+	gotBroadcast := false
+	for !gotBroadcast {
+		select {
+		case msgBytes := <-peer.outCh:
+			var ev EventMessage
+			if json.Unmarshal(msgBytes, &ev) == nil && ev.Payload.Type == "account_rate_limits_updated" {
+				if err := json.Unmarshal(ev.Payload.Payload, &broadcasted); err != nil {
+					t.Fatal(err)
+				}
+				gotBroadcast = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for post-probe account_rate_limits_updated broadcast")
+		}
+	}
+	if broadcasted.Email != "or@icloud.com" || broadcasted.WorkspaceID != "acct-shared-1" || broadcasted.ResetCredits == nil || broadcasted.ResetCredits.AvailableCount != 2 {
+		t.Fatalf("expected broadcast to retain probed identity & resetCredits, got %+v", broadcasted)
+	}
+
+	// 4. Refresh when account/read omits email should fall back to local CODEX_HOME/auth.json.
+	omitEmailInAccountRead = true
+	rawInRefresh, _ := json.Marshal(map[string]bool{"refresh": true})
+	rawOut, apiErr = srv.dispatchMethod(ctx, peer, Principal{Kind: "peer"}, "usage.limits", rawInRefresh)
+	if apiErr != nil {
+		t.Fatalf("usage.limits(refresh=true) failed: %+v", apiErr)
+	}
+	var limFallback usagesvc.LimitsSnapshot
+	if err := json.Unmarshal(rawOut, &limFallback); err != nil {
+		t.Fatal(err)
+	}
+	if len(limFallback.Accounts) != 1 || limFallback.Accounts[0].Email != "fallback@icloud.com" {
+		t.Fatalf("expected auth.json email fallback, got %+v", limFallback.Accounts)
+	}
+	if accountReadCalls < 2 {
+		t.Fatalf("expected account/read to be called during probes, got %d", accountReadCalls)
 	}
 }

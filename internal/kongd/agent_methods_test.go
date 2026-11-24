@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -211,8 +212,12 @@ func TestAgentSideChatRPCsAndSessionDeleteCascade(t *testing.T) {
 		t.Fatal(apiErr)
 	}
 	if merged.Session.ID != parent.ID || merged.Session.SideChat == nil || !merged.Session.SideChat.MergeBackPending || merged.Session.SideChat.MergeBackSourceSessionID != side.ID ||
-		merged.Session.SideChat.MergeBackDigest != "- User: Why does it fail?\n- Assistant: The input is missing." {
-		t.Fatalf("unexpected merge-back parent: %+v", merged.Session)
+		merged.Session.SideChat.MergeBackDigest != "" {
+		t.Fatalf("unexpected merge-back wire parent: %+v", merged.Session)
+	}
+	storedParent, _, ok := server.agent.FindSession(parent.ID)
+	if !ok || storedParent.SideChat == nil || storedParent.SideChat.MergeBackDigest != "- User: Why does it fail?\n- Assistant: The input is missing." {
+		t.Fatalf("unexpected merge-back stored parent: ok=%v sess=%+v", ok, storedParent)
 	}
 	if apiErr := call("agent.sidechat.merge_back", "session_id", side.ID, nil); apiErr != nil {
 		t.Fatalf("refreshing same-side merge-back returned %v", apiErr)
@@ -1751,6 +1756,37 @@ func TestAgentExperimentalPromptSuggestionsRPC(t *testing.T) {
 	if gotExp == 0 {
 		t.Fatal("expected codex_experimental_changed broadcast")
 	}
+
+	// Detach and re-attach with hydrate: false (both after_seq and without after_seq)
+	// to verify PromptSuggestion survives leaving and returning to the session.
+	if _, err := cl.Call(ctx, "agent.session.detach", map[string]any{"session_id": sessResp.Session.ID}, nil); err != nil {
+		t.Fatalf("agent.session.detach: %v", err)
+	}
+	var attachNoSeq agentsvc.HydrateResult
+	if _, err := cl.Call(ctx, "agent.session.attach", map[string]any{
+		"session_id": sessResp.Session.ID,
+		"hydrate":    false,
+	}, &attachNoSeq); err != nil {
+		t.Fatalf("agent.session.attach (no after_seq): %v", err)
+	}
+	if attachNoSeq.PromptSuggestion == nil || attachNoSeq.PromptSuggestion.TurnID != "turn-exp-1" || attachNoSeq.PromptSuggestion.Text != "Check the build output next" {
+		t.Fatalf("expected PromptSuggestion on hydrate=false attach, got %+v", attachNoSeq.PromptSuggestion)
+	}
+	if _, err := cl.Call(ctx, "agent.session.detach", map[string]any{"session_id": sessResp.Session.ID}, nil); err != nil {
+		t.Fatalf("agent.session.detach 2: %v", err)
+	}
+	var attachReplay agentsvc.HydrateResult
+	if _, err := cl.Call(ctx, "agent.session.attach", map[string]any{
+		"session_id":   sessResp.Session.ID,
+		"hydrate":      false,
+		"after_seq":    attachNoSeq.LastSeq,
+		"batch_replay": true,
+	}, &attachReplay); err != nil {
+		t.Fatalf("agent.session.attach (after_seq replay): %v", err)
+	}
+	if !attachReplay.Replayed || attachReplay.PromptSuggestion == nil || attachReplay.PromptSuggestion.TurnID != "turn-exp-1" || attachReplay.PromptSuggestion.Text != "Check the build output next" {
+		t.Fatalf("expected PromptSuggestion on replay attach even with 0 new events, got %+v", attachReplay)
+	}
 }
 
 func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
@@ -1806,7 +1842,8 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 
 	uid := os.Getuid()
 	local := &controlConn{principal: Principal{Kind: "peer", Transport: "unix", UID: &uid}}
-	remote := &controlConn{principal: Principal{Kind: "paired_bearer", Transport: "tsnet"}}
+	untrusted := &controlConn{principal: Principal{Kind: "anonymous", Transport: "tcp"}}
+	paired := &controlConn{principal: Principal{Kind: "paired_bearer", Admission: AdmissionPairedBearer, Transport: "tsnet"}}
 	configure := func(cc *controlConn, enabled bool) (agentsvc.ExperimentalState, *APIError) {
 		t.Helper()
 		payload, err := json.Marshal(agentsvc.ExperimentalConfig{PromptSuggestions: enabled})
@@ -1829,16 +1866,26 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 		return events
 	}
 
-	if _, apiErr := configure(remote, true); apiErr == nil || apiErr.Code != ErrCodeRefused || apiErr.Status != 403 {
-		t.Fatalf("expected remote configure to be refused with 403, got %+v", apiErr)
+	if _, apiErr := configure(untrusted, true); apiErr == nil || apiErr.Code != ErrCodeRefused || apiErr.Status != 403 {
+		t.Fatalf("expected untrusted configure to be refused with 403, got %+v", apiErr)
 	}
 	if server.agent.ExperimentalStatus().Config.PromptSuggestions {
-		t.Fatal("remote configure must not mutate local experimental config")
+		t.Fatal("untrusted configure must not mutate local experimental config")
 	}
 	time.Sleep(150 * time.Millisecond)
 	if got := eventCount(); got != 0 {
-		t.Fatalf("remote configure must not broadcast, saw %d events", got)
+		t.Fatalf("untrusted configure must not broadcast, saw %d events", got)
 	}
+
+	// Paired interconnected devices are permitted to configure experimental flags remotely.
+	if st, apiErr := configure(paired, true); apiErr != nil || !st.Config.PromptSuggestions {
+		t.Fatalf("paired configure: st=%+v err=%+v", st, apiErr)
+	}
+	if st, apiErr := configure(paired, false); apiErr != nil || st.Config.PromptSuggestions {
+		t.Fatalf("paired reset configure: st=%+v err=%+v", st, apiErr)
+	}
+	time.Sleep(100 * time.Millisecond)
+	baseEvents := eventCount()
 
 	st, apiErr := configure(local, true)
 	if apiErr != nil {
@@ -1858,20 +1905,134 @@ func TestAgentExperimentalConfigureRequiresLocalPeer(t *testing.T) {
 		}
 		t.Fatalf("expected at least %d agent_experimental_changed events, saw %d", want, eventCount())
 	}
-	waitFor(1)
+	waitFor(baseEvents + 1)
 
 	if _, apiErr := configure(local, true); apiErr != nil {
 		t.Fatalf("repeat local configure: %v", apiErr)
 	}
 	time.Sleep(200 * time.Millisecond)
-	if got := eventCount(); got != 1 {
-		t.Fatalf("unchanged config must not re-broadcast, saw %d events", got)
+	if got := eventCount(); got != baseEvents+1 {
+		t.Fatalf("unchanged config must not re-broadcast, saw %d events (want %d)", got, baseEvents+1)
 	}
 
 	if st, apiErr := configure(local, false); apiErr != nil || st.Config.PromptSuggestions {
 		t.Fatalf("expected local disable to succeed, st=%+v err=%+v", st, apiErr)
 	}
 	waitFor(2)
+}
+
+func TestAgentArchivePolicyRPCBroadcastAndImmediateSweep(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	stateDir := t.TempDir()
+	repoDir := t.TempDir()
+	resolved, err := ResolveConfig(Config{
+		StateDir:            stateDir,
+		SocketPath:          filepath.Join(stateDir, "archive-policy.sock"),
+		CodexProcessFactory: func(context.Context) (*appserver.Process, string, error) { return nil, "", fmt.Errorf("unused") },
+	})
+	if err != nil {
+		t.Fatalf("ResolveConfig: %v", err)
+	}
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	runCtx, stopRun := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.Run(runCtx) }()
+	t.Cleanup(func() {
+		stopRun()
+		<-errCh
+	})
+
+	sockDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(sockDeadline) {
+		if _, statErr := os.Stat(resolved.SocketPath); statErr == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	var (
+		evMu   sync.Mutex
+		events []agentsvc.ArchivePolicyConfig
+	)
+	cl, _, err := Connect(ctx, ClientOptions{
+		Config:      resolved,
+		ClientLabel: "archive-policy-client",
+		AutoStart:   false,
+		OnEvent: func(ev SequencedEvent) {
+			if ev.Type == "agent_archive_policy_changed" {
+				var cfg agentsvc.ArchivePolicyConfig
+				if json.Unmarshal(ev.Data, &cfg) == nil {
+					evMu.Lock()
+					events = append(events, cfg)
+					evMu.Unlock()
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer cl.Close(ctx)
+
+	var initial agentsvc.ArchivePolicyConfig
+	if _, err := cl.Call(ctx, "agent.archive_policy.status", nil, &initial); err != nil {
+		t.Fatalf("agent.archive_policy.status: %v", err)
+	}
+	if initial.SettledAfter != agentsvc.AutoArchiveSettled3d {
+		t.Fatalf("initial policy = %+v, want 3d", initial)
+	}
+
+	var projOut struct {
+		Project agentsvc.Project `json:"project"`
+	}
+	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "P", "root_path": repoDir}, &projOut); err != nil {
+		t.Fatalf("agent.project.add: %v", err)
+	}
+	var sessOut struct {
+		Session agentsvc.Session `json:"session"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{"project_id": projOut.Project.ID, "title": "Done task"}, &sessOut); err != nil {
+		t.Fatalf("agent.session.create: %v", err)
+	}
+
+	var updated agentsvc.ArchivePolicyConfig
+	if _, err := cl.Call(ctx, "agent.archive_policy.configure", agentsvc.ArchivePolicyConfig{SettledAfter: agentsvc.AutoArchiveSettled7d}, &updated); err != nil {
+		t.Fatalf("agent.archive_policy.configure(7d): %v", err)
+	}
+	if updated.SettledAfter != agentsvc.AutoArchiveSettled7d {
+		t.Fatalf("updated policy = %+v, want 7d", updated)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		evMu.Lock()
+		n := len(events)
+		evMu.Unlock()
+		if n >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for agent_archive_policy_changed event")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Re-applying identical policy must not re-broadcast.
+	if _, err := cl.Call(ctx, "agent.archive_policy.configure", agentsvc.ArchivePolicyConfig{SettledAfter: agentsvc.AutoArchiveSettled7d}, &updated); err != nil {
+		t.Fatalf("repeat configure: %v", err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	evMu.Lock()
+	if len(events) != 1 {
+		evMu.Unlock()
+		t.Fatalf("unchanged archive policy re-broadcasted: %+v", events)
+	}
+	evMu.Unlock()
 }
 
 func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
@@ -2138,5 +2299,379 @@ func TestAgentSessionCreateAttachAndBatchedAfterSeqZeroReplay(t *testing.T) {
 	if gotBatches != 1 || gotBatchEvents == 0 || gotSinglesDuringReplay != 0 {
 		t.Fatalf("expected 1 batched replay frame and 0 per-event frames, got batches=%d batchEvents=%d singles=%d",
 			gotBatches, gotBatchEvents, gotSinglesDuringReplay)
+	}
+}
+
+func TestAgentSessionCreateWithInitialTurnAtomicAndRollback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	repoDir := t.TempDir()
+	var (
+		mu              sync.Mutex
+		failThreadStart bool
+		turnStarts      int
+	)
+
+	mockFactory := func(context.Context) (*appserver.Process, string, error) {
+		tr := &stubCodexTransport{}
+		client := protocol.NewClient(tr)
+		proc := appserver.NewProcessFromClient(client)
+		tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			switch req.Method {
+			case "account/read":
+				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
+			case "model/list":
+				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+			case "thread/start":
+				mu.Lock()
+				shouldFail := failThreadStart
+				mu.Unlock()
+				if shouldFail {
+					return protocol.Response{}, errors.New("provider unavailable")
+				}
+				b, _ := json.Marshal(map[string]any{
+					"approvalPolicy":    "on-request",
+					"approvalsReviewer": "user",
+					"cwd":               repoDir,
+					"model":             "gpt-5.4",
+					"modelProvider":     "openai",
+					"sandbox":           map[string]any{"type": "workspaceWrite"},
+					"thread": map[string]any{
+						"id":            "thr-atomic-1",
+						"projectId":     nil,
+						"sessionId":     "ws-atomic",
+						"cliVersion":    "0.169.0",
+						"createdAt":     1700000000,
+						"cwd":           repoDir,
+						"modelProvider": "openai",
+						"preview":       "atomic",
+						"source":        "exec",
+						"status":        map[string]any{"type": "idle"},
+						"turns":         []any{},
+						"updatedAt":     1700000000,
+						"ephemeral":     false,
+					},
+				})
+				return protocol.Response{ID: req.ID, Result: b}, nil
+			case "turn/start":
+				mu.Lock()
+				turnStarts++
+				mu.Unlock()
+				b, _ := json.Marshal(map[string]any{
+					"turn": map[string]any{"id": "turn-atomic-1", "status": "inProgress", "items": []any{}},
+				})
+				return protocol.Response{ID: req.ID, Result: b}, nil
+			default:
+				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			}
+		}
+		return proc, "mock-codex", nil
+	}
+
+	stateDir := t.TempDir()
+	resolved, err := ResolveConfig(Config{
+		StateDir:            stateDir,
+		SocketPath:          filepath.Join(stateDir, "atomic.sock"),
+		CodexProcessFactory: mockFactory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, stopRun := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.Run(runCtx) }()
+	t.Cleanup(func() {
+		stopRun()
+		<-errCh
+	})
+
+	sockDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(sockDeadline) {
+		if _, statErr := os.Stat(resolved.SocketPath); statErr == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cl, _, err := Connect(ctx, ClientOptions{
+		Config:      resolved,
+		ClientLabel: "atomic-create-test",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer cl.Close(ctx)
+
+	var projResp struct {
+		Project agentsvc.Project `json:"project"`
+	}
+	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
+		t.Fatalf("agent.project.add: %v", err)
+	}
+
+	// 1. If starting the initial turn fails before creating a provider thread,
+	// agent.session.create must roll back the empty shell instead of leaving a
+	// title-only orphan session behind.
+	mu.Lock()
+	failThreadStart = true
+	mu.Unlock()
+	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
+		"project_id": projResp.Project.ID,
+		"title":      "Should Not Orphan",
+		"auto_title": true,
+		"attach":     true,
+		"initial_turn": map[string]any{
+			"prompt": "Should Not Orphan",
+		},
+	}, nil); err == nil {
+		t.Fatal("expected agent.session.create(initial_turn) to fail when thread/start fails")
+	}
+	if got := server.agent.Index().Sessions; len(got) != 0 {
+		t.Fatalf("expected failed atomic create to roll back empty session, got %+v", got)
+	}
+
+	// 2. When provider succeeds, agent.session.create creates, attaches, and
+	// starts the first turn atomically in one RPC with last_seq captured before
+	// live turn events.
+	mu.Lock()
+	failThreadStart = false
+	mu.Unlock()
+	var createResp struct {
+		Session     agentsvc.Session       `json:"session"`
+		Index       agentsvc.IndexSnapshot `json:"index"`
+		Attached    bool                   `json:"attached"`
+		LastSeq     uint64                 `json:"last_seq"`
+		TurnStarted bool                   `json:"turn_started"`
+		TurnID      string                 `json:"turn_id"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
+		"project_id": projResp.Project.ID,
+		"title":      "Atomic First Prompt",
+		"auto_title": true,
+		"attach":     true,
+		"initial_turn": map[string]any{
+			"prompt": "Atomic First Prompt",
+		},
+	}, &createResp); err != nil {
+		t.Fatalf("agent.session.create(initial_turn): %v", err)
+	}
+	if !createResp.Attached || !createResp.TurnStarted || createResp.TurnID != "turn-atomic-1" {
+		t.Fatalf("unexpected atomic create response: %+v", createResp)
+	}
+	if createResp.LastSeq != 0 {
+		t.Fatalf("expected last_seq=0 captured before initial turn events, got %d", createResp.LastSeq)
+	}
+	if createResp.Session.ActiveNativeThreadID() != "thr-atomic-1" {
+		t.Fatalf("expected created session to have active thread thr-atomic-1, got %q", createResp.Session.ActiveNativeThreadID())
+	}
+	mu.Lock()
+	gotStarts := turnStarts
+	mu.Unlock()
+	if gotStarts != 1 {
+		t.Fatalf("expected exactly 1 turn/start call, got %d", gotStarts)
+	}
+}
+
+func TestAgentSessionRefreshRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	repoDir := t.TempDir()
+	var (
+		mu        sync.Mutex
+		readCount int
+		replyText = "Initial reply v1"
+		extraTurn bool
+	)
+
+	mockFactory := func(context.Context) (*appserver.Process, string, error) {
+		tr := &stubCodexTransport{}
+		client := protocol.NewClient(tr)
+		proc := appserver.NewProcessFromClient(client)
+		tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			switch req.Method {
+			case "account/read":
+				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"requiresOpenaiAuth":false}`)}, nil
+			case "model/list":
+				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{"data":[]}`)}, nil
+			case "thread/start":
+				b, _ := json.Marshal(map[string]any{
+					"approvalPolicy":    "on-request",
+					"approvalsReviewer": "user",
+					"cwd":               repoDir,
+					"model":             "gpt-5.4",
+					"modelProvider":     "openai",
+					"sandbox":           map[string]any{"type": "workspaceWrite"},
+					"thread": map[string]any{
+						"id":            "thr-refresh-1",
+						"projectId":     nil,
+						"sessionId":     "ws-refresh",
+						"cliVersion":    "0.169.0",
+						"createdAt":     1700000000,
+						"cwd":           repoDir,
+						"modelProvider": "openai",
+						"preview":       "refresh",
+						"source":        "exec",
+						"status":        map[string]any{"type": "idle"},
+						"turns":         []any{},
+						"updatedAt":     1700000000,
+						"ephemeral":     false,
+					},
+				})
+				return protocol.Response{ID: req.ID, Result: b}, nil
+			case "turn/start":
+				b, _ := json.Marshal(map[string]any{
+					"turn": map[string]any{"id": "turn-1", "status": "completed", "items": []any{}},
+				})
+				return protocol.Response{ID: req.ID, Result: b}, nil
+			case "thread/read":
+				mu.Lock()
+				readCount++
+				curReply := replyText
+				withExtra := extraTurn
+				mu.Unlock()
+				turns := []any{
+					map[string]any{
+						"id":     "turn-1",
+						"status": "completed",
+						"items": []any{
+							map[string]any{"type": "userMessage", "id": "u-1", "content": []any{map[string]any{"type": "text", "text": "Hello"}}},
+							map[string]any{"type": "agentMessage", "id": "a-1", "text": curReply},
+						},
+					},
+				}
+				if withExtra {
+					turns = append(turns, map[string]any{
+						"id":     "turn-2",
+						"status": "completed",
+						"items": []any{
+							map[string]any{"type": "userMessage", "id": "u-2", "content": []any{map[string]any{"type": "text", "text": "Follow up"}}},
+							map[string]any{"type": "agentMessage", "id": "a-2", "text": "Second turn latest"},
+						},
+					})
+				}
+				b, _ := json.Marshal(map[string]any{
+					"thread": map[string]any{
+						"id":            "thr-refresh-1",
+						"projectId":     nil,
+						"sessionId":     "ws-refresh",
+						"cliVersion":    "0.169.0",
+						"createdAt":     1700000000,
+						"cwd":           repoDir,
+						"modelProvider": "openai",
+						"preview":       "Hello",
+						"source":        "exec",
+						"status":        map[string]any{"type": "idle"},
+						"turns":         turns,
+						"updatedAt":     1700000001,
+						"ephemeral":     false,
+					},
+				})
+				return protocol.Response{ID: req.ID, Result: b}, nil
+			default:
+				return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+			}
+		}
+		return proc, "mock-codex", nil
+	}
+
+	stateDir := t.TempDir()
+	resolved, err := ResolveConfig(Config{
+		StateDir:            stateDir,
+		SocketPath:          filepath.Join(stateDir, "refresh.sock"),
+		CodexProcessFactory: mockFactory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(resolved, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, stopRun := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.Run(runCtx) }()
+	t.Cleanup(func() {
+		stopRun()
+		<-errCh
+	})
+
+	sockDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(sockDeadline) {
+		if _, statErr := os.Stat(resolved.SocketPath); statErr == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cl, _, err := Connect(ctx, ClientOptions{
+		Config:      resolved,
+		ClientLabel: "refresh-test",
+		AutoStart:   false,
+	})
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer cl.Close(ctx)
+
+	// 1. Validation: missing session_id -> 400; unknown session_id -> 404.
+	var apiErr *APIError
+	if _, err := cl.Call(ctx, "agent.session.refresh", map[string]any{}, nil); !errors.As(err, &apiErr) || apiErr.Status != 400 {
+		t.Fatalf("expected 400 for empty session_id, got %v", err)
+	}
+	if _, err := cl.Call(ctx, "agent.session.refresh", map[string]any{"session_id": "missing-sess"}, nil); !errors.As(err, &apiErr) || apiErr.Status != 404 {
+		t.Fatalf("expected 404 for unknown session_id, got %v", err)
+	}
+
+	var projResp struct {
+		Project agentsvc.Project `json:"project"`
+	}
+	if _, err := cl.Call(ctx, "agent.project.add", map[string]any{"name": "Repo", "root_path": repoDir}, &projResp); err != nil {
+		t.Fatalf("agent.project.add: %v", err)
+	}
+	var createResp struct {
+		Session agentsvc.Session `json:"session"`
+	}
+	if _, err := cl.Call(ctx, "agent.session.create", map[string]any{
+		"project_id":   projResp.Project.ID,
+		"title":        "Refresh Session",
+		"initial_turn": map[string]any{"prompt": "Hello"},
+	}, &createResp); err != nil {
+		t.Fatalf("agent.session.create: %v", err)
+	}
+
+	// 2. First force refresh pulls v1 turns and attaches the client.
+	var hyd1 agentsvc.HydrateResult
+	if _, err := cl.Call(ctx, "agent.session.refresh", map[string]any{"session_id": createResp.Session.ID}, &hyd1); err != nil {
+		t.Fatalf("agent.session.refresh (v1): %v", err)
+	}
+	if len(hyd1.Turns) != 1 || len(hyd1.Turns[0].Items) < 2 || hyd1.Turns[0].Items[1].Text != "Initial reply v1" {
+		t.Fatalf("unexpected v1 refresh turns: %+v", hyd1.Turns)
+	}
+
+	// 3. Backend updates messages; second force refresh pulls v2 + turn-2 fresh.
+	mu.Lock()
+	replyText = "Fresh reply v2"
+	extraTurn = true
+	mu.Unlock()
+
+	var hyd2 agentsvc.HydrateResult
+	if _, err := cl.Call(ctx, "agent.session.refresh", map[string]any{"session_id": createResp.Session.ID}, &hyd2); err != nil {
+		t.Fatalf("agent.session.refresh (v2): %v", err)
+	}
+	if len(hyd2.Turns) != 2 || hyd2.Turns[0].Items[1].Text != "Fresh reply v2" || hyd2.Turns[1].Items[1].Text != "Second turn latest" {
+		t.Fatalf("unexpected v2 refresh turns: %+v", hyd2.Turns)
+	}
+	mu.Lock()
+	gotReads := readCount
+	mu.Unlock()
+	if gotReads < 2 {
+		t.Fatalf("expected at least 2 fresh thread/read calls, got %d", gotReads)
 	}
 }

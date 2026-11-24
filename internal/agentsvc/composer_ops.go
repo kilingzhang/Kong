@@ -639,7 +639,7 @@ func (s *Service) InjectInternalSteer(ctx context.Context, sessionID, text strin
 	return nil
 }
 
-// SteerTurn injects a steering message into an active turn or seamlessly falls back to starting a new turn.
+// SteerTurn injects a steering message into an active turn or automatically falls back to starting a new turn.
 func (s *Service) SteerTurn(ctx context.Context, opts StartTurnOptions) (Session, string, error) {
 	sess, turnID, _, err := s.SteerTurnDetailed(ctx, opts)
 	return sess, turnID, err
@@ -744,6 +744,7 @@ func (s *Service) SteerTurnDetailed(ctx context.Context, opts StartTurnOptions) 
 		Media:       append([]MediaInput(nil), cleanMedia...),
 		Skills:      append([]SkillInput(nil), cleanSkills...),
 		Mentions:    append([]MentionInput(nil), cleanMentions...),
+		StartedAtMs: time.Now().UnixMilli(),
 		Status:      "completed",
 	}
 	itemCopy := steeredItem
@@ -989,7 +990,7 @@ func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload 
 			return nil, ctx.Err()
 		}
 		localSkills := s.listLocalAndAntigravitySkills(proj.RootPath)
-		claudeSkills := DiscoverClaudeSkills(s.ResolveClaudeConfigDir(), proj.RootPath)
+		claudeSkills, _ := s.ListClaudeSkills(ctx, proj.RootPath)
 		seenLocal := make(map[string]bool, len(localSkills))
 		for _, lsk := range localSkills {
 			seenLocal[strings.ToLower(lsk.Name)] = true
@@ -998,6 +999,12 @@ func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload 
 			if !seenLocal[strings.ToLower(csk.Name)] {
 				seenLocal[strings.ToLower(csk.Name)] = true
 				localSkills = append(localSkills, csk)
+			}
+		}
+		for _, esk := range s.ExtensionSkillsForProject(proj.ID, proj.RootPath) {
+			if !seenLocal[strings.ToLower(esk.Name)] {
+				seenLocal[strings.ToLower(esk.Name)] = true
+				localSkills = append(localSkills, esk)
 			}
 		}
 		s.skillsMu.Lock()
@@ -1050,10 +1057,17 @@ func (s *Service) ListSkills(ctx context.Context, projectID string, forceReload 
 			out = append(out, lsk)
 		}
 	}
-	for _, csk := range DiscoverClaudeSkills(s.ResolveClaudeConfigDir(), proj.RootPath) {
+	claudeSkills, _ := s.ListClaudeSkills(ctx, proj.RootPath)
+	for _, csk := range claudeSkills {
 		if !seenNames[csk.Name] {
 			seenNames[csk.Name] = true
 			out = append(out, csk)
+		}
+	}
+	for _, esk := range s.ExtensionSkillsForProject(proj.ID, proj.RootPath) {
+		if !seenNames[esk.Name] {
+			seenNames[esk.Name] = true
+			out = append(out, esk)
 		}
 	}
 
@@ -1072,17 +1086,51 @@ func (s *Service) invalidateSkillsCache() {
 	s.skillsMu.Unlock()
 }
 
-// CompactSession triggers Codex thread context compaction for sessionID.
+// compactableProviderSession is implemented by ProviderSessions that support native
+// manual context compaction (e.g. Pi RPC `{"type":"compact"}`).
+type compactableProviderSession interface {
+	Compact(ctx context.Context) error
+}
+
+// CompactSession triggers thread context compaction for sessionID.
 func (s *Service) CompactSession(ctx context.Context, sessionID string) error {
 	sess, proj, ok := s.store.FindSession(sessionID)
 	if !ok {
 		return ErrSessionNotFound
 	}
-	if sess.EffectiveEngine() == EngineAntigravity {
+	effEngine := sess.EffectiveEngine()
+	if effEngine == EngineAntigravity {
 		return errors.New("Antigravity manages conversation context automatically")
 	}
-	if sess.EffectiveEngine() == EngineClaude {
+	if effEngine == EngineClaude {
 		return s.compactClaudeSession(ctx, sess)
+	}
+	if effEngine == EnginePi {
+		s.providerMu.Lock()
+		managed := s.providerSessions[sessionID]
+		s.providerMu.Unlock()
+		if managed == nil || managed.ps == nil || !managed.ps.Alive() {
+			return errors.New("Pi session is not active yet; send a message first")
+		}
+		cs, ok := managed.ps.(compactableProviderSession)
+		if !ok {
+			return ErrUnsupportedCapability
+		}
+		s.noteCompactionRequested(sess.ID)
+		if err := cs.Compact(ctx); err != nil {
+			s.clearPreCompactionTokens(sess.ID)
+			return fmt.Errorf("compact pi session: %w", err)
+		}
+		s.emitEvent(SessionEvent{
+			Type:      "compacted",
+			SessionID: sess.ID,
+			ThreadID:  managed.ps.NativeThreadID(),
+			Status:    "completed",
+		})
+		return nil
+	}
+	if isNonAntigravityACPEngine(effEngine) {
+		return errors.New("Manual compaction is not supported by this CLI runtime")
 	}
 	proc, _, err := s.ensureProcess(ctx)
 	if err != nil {

@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -76,7 +75,7 @@ func NewDriver(opts Options) *Driver {
 		d.psFn = SampleProcessTable
 	}
 	if d.killFn == nil {
-		d.killFn = syscall.Kill
+		d.killFn = defaultKillProcess
 	}
 	return d
 }
@@ -645,17 +644,6 @@ func ResumeEffortConfigJSON(effort string) json.RawMessage {
 		return nil
 	}
 	return raw
-}
-
-// SampleProcessTable executes a single batched `ps -axo pid=,ppid=,comm=` command to snapshot active processes.
-func SampleProcessTable(ctx context.Context) ([]ProcessEntry, error) {
-	sampleCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(sampleCtx, "ps", "-axo", "pid=,ppid=,comm=").Output()
-	if err != nil {
-		return nil, err
-	}
-	return ParseProcessTable(string(out)), nil
 }
 
 // ParseProcessTable parses `ps -axo pid=,ppid=,comm=` output lines into ProcessEntry records.

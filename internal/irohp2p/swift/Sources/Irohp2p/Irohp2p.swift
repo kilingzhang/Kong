@@ -67,9 +67,28 @@ final class NativeIrohEndpoint: Endpoint, @unchecked Sendable {
             preset = IrohLib.presetN0()
         }
 
+        let defaultGlobalRelays = [
+            "https://use1-1.relay.n0.iroh.link.",
+            "https://usw1-1.relay.n0.iroh.link.",
+            "https://euc1-1.relay.n0.iroh.link.",
+            "https://aps1-1.relay.n0.iroh.link.",
+        ]
+
         var relayMode: IrohLib.RelayMode? = nil
         if !customRelays.isEmpty {
-            relayMode = try IrohLib.RelayMode.customFromUrls(urls: customRelays)
+            if cfg.disableDefaultRelays {
+                relayMode = try IrohLib.RelayMode.customFromUrls(urls: customRelays)
+            } else {
+                var merged: [String] = []
+                var seen = Set<String>()
+                for raw in customRelays + defaultGlobalRelays {
+                    let key = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+                    if seen.insert(key).inserted {
+                        merged.append(raw)
+                    }
+                }
+                relayMode = try IrohLib.RelayMode.customFromUrls(urls: merged)
+            }
         } else if cfg.disableDefaultRelays {
             relayMode = IrohLib.RelayMode.disabled()
         }
@@ -116,13 +135,27 @@ final class NativeIrohEndpoint: Endpoint, @unchecked Sendable {
     }
 
     func accept() async throws -> any Conn {
-        let cur = try current()
-        guard let incoming = await cur.acceptNext() else {
-            throw NativeError.closed
+        while true {
+            try Task.checkCancellation()
+            let cur = try current()
+            guard let incoming = await cur.acceptNext() else {
+                throw NativeError.closed
+            }
+            do {
+                let accepting = try await incoming.accept()
+                let connection = try await accepting.connect()
+                return NativeIrohConn(conn: connection)
+            } catch {
+                if Task.isCancelled {
+                    throw error
+                }
+                if cur.isClosed() {
+                    throw NativeError.closed
+                }
+                // A single peer's QUIC handshake failed or aborted; keep accepting subsequent peers.
+                continue
+            }
         }
-        let accepting = try await incoming.accept()
-        let connection = try await accepting.connect()
-        return NativeIrohConn(conn: connection)
     }
 
     func connect(peer: PeerAddr, alpn: String) async throws -> any Conn {
@@ -136,6 +169,12 @@ final class NativeIrohEndpoint: Endpoint, @unchecked Sendable {
         )
         let connection = try await cur.connect(addr: addr, alpn: Data(alpn.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
         return NativeIrohConn(conn: connection)
+    }
+
+    func addPeerAddr(peer: PeerAddr) throws {
+        // Legacy iroh-ffi 1.2 wrapper does not expose MemoryLookup; the unified
+        // Rust iroh 1.5 XCFramework implements dynamic LAN/mesh address injection.
+        _ = try current()
     }
 
     func networkChanged() throws {
@@ -185,6 +224,23 @@ final class NativeIrohConn: Conn, @unchecked Sendable {
             remoteID: conn.remoteId().description,
             pathKind: pathKind,
             rttMs: rttMs
+        )
+    }
+
+    func stats() throws -> ConnStats {
+        let ci = try info()
+        return ConnStats(
+            pathKind: ci.pathKind,
+            rttMs: ci.rttMs,
+            sentPackets: 0,
+            lostPackets: 0,
+            sentBytes: 0,
+            lostBytes: 0,
+            udpBytesTx: 0,
+            udpBytesRx: 0,
+            currentMTU: Int64(conn.maxDatagramSize() ?? 0),
+            bandwidthEstimate: 0,
+            blackHolesDetected: 0
         )
     }
 
@@ -539,6 +595,30 @@ final class NativeIrohStream: BiStream, @unchecked Sendable {
         writeWaiter = nil
         stateLock.unlock()
         w?.signal()
+    }
+
+    func setPriority(priority: Int) throws {
+        // iroh-ffi 1.2 SendStream does not expose set_priority; becomes live
+        // when linked with Kong's unified Rust iroh 1.5 XCFramework.
+        _ = priority
+    }
+
+    func reset(code: UInt32) throws {
+        let sem = DispatchSemaphore(value: 0)
+        Task.detached { [sendStream] in
+            try? await sendStream.reset(errorCode: UInt64(code))
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + .milliseconds(500))
+    }
+
+    func stopSending(code: UInt32) throws {
+        let sem = DispatchSemaphore(value: 0)
+        Task.detached { [recvStream] in
+            try? await recvStream.stop(errorCode: UInt64(code))
+            sem.signal()
+        }
+        _ = sem.wait(timeout: .now() + .milliseconds(500))
     }
 
     func closeWrite() throws {

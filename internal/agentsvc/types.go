@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // StoreSchemaVersion is the persisted agent_store.json schema version (Schema v2 clean slate).
@@ -19,6 +20,7 @@ const (
 	EngineGrok        = "grok"
 	EnginePi          = "pi"
 	EngineKimi        = "kimi"
+	EngineCursor      = "cursor"
 )
 
 // Driver family identifiers used by ProviderDriver and ExecutionProfile.Driver.
@@ -26,16 +28,17 @@ const (
 	DriverCodex  = "codex"
 	DriverClaude = "claude"
 	DriverACP    = "acp"
+	DriverPi     = "pi"
 	DriverRemote = "remote"
 )
 
 // ExternalCLIDrivers lists managed external coding-agent CLIs in display order.
-var ExternalCLIDrivers = []string{EngineClaude, EnginePi, EngineOpenCode, EngineGrok}
+var ExternalCLIDrivers = []string{EngineClaude, EngineCursor, EnginePi, EngineOpenCode, EngineGrok, EngineKimi}
 
 // IsExternalCLIDriver reports whether driver is one of the external CLI runtimes managed by Service.
 func IsExternalCLIDriver(driver string) bool {
 	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case EngineClaude, EngineOpenCode, EngineGrok, EnginePi:
+	case EngineClaude, EngineOpenCode, EngineGrok, EnginePi, EngineCursor, EngineKimi:
 		return true
 	default:
 		return false
@@ -53,10 +56,12 @@ func NormalizeEngine(raw string) string {
 		return EngineOpenCode
 	case EngineGrok, "acp:grok":
 		return EngineGrok
-	case EnginePi, "acp:pi":
+	case EnginePi, "acp:pi", "pi:default":
 		return EnginePi
 	case EngineKimi, "acp:kimi":
 		return EngineKimi
+	case EngineCursor, "cursor-agent", "acp:cursor":
+		return EngineCursor
 	default:
 		return EngineCodex
 	}
@@ -74,9 +79,11 @@ func DriverAndInstanceForEngine(engine string) (driver, instanceID string) {
 	case EngineGrok:
 		return DriverACP, "acp:grok"
 	case EnginePi:
-		return DriverACP, "acp:pi"
+		return DriverPi, "pi:default"
 	case EngineKimi:
 		return DriverACP, "acp:kimi"
+	case EngineCursor:
+		return DriverACP, "acp:cursor"
 	default:
 		return DriverCodex, "codex:default"
 	}
@@ -89,16 +96,18 @@ func EngineForProfile(p ExecutionProfile) string {
 	switch {
 	case drv == DriverClaude || strings.HasPrefix(inst, "claude:"):
 		return EngineClaude
+	case drv == DriverPi || strings.HasPrefix(inst, "pi:") || inst == "acp:pi":
+		return EnginePi
 	case inst == "acp:antigravity" || inst == "acp:agy" || drv == EngineAntigravity:
 		return EngineAntigravity
 	case inst == "acp:opencode" || drv == EngineOpenCode:
 		return EngineOpenCode
 	case inst == "acp:grok" || drv == EngineGrok:
 		return EngineGrok
-	case inst == "acp:pi" || drv == EnginePi:
-		return EnginePi
 	case inst == "acp:kimi" || drv == EngineKimi:
 		return EngineKimi
+	case inst == "acp:cursor" || drv == EngineCursor:
+		return EngineCursor
 	default:
 		return EngineCodex
 	}
@@ -111,6 +120,8 @@ func VendorFamily(p ExecutionProfile) string {
 	switch {
 	case drv == DriverClaude || strings.HasPrefix(inst, "claude:"):
 		return DriverClaude
+	case drv == DriverPi || strings.HasPrefix(inst, "pi:"):
+		return DriverPi
 	case drv == DriverACP || strings.HasPrefix(inst, "acp:"):
 		if idx := strings.IndexByte(inst, ':'); idx >= 0 && idx+1 < len(inst) {
 			return "acp:" + inst[idx+1:]
@@ -210,9 +221,12 @@ type ExecutionProfile struct {
 	ProviderInstanceID string   `json:"provider_instance_id"`   // e.g. "codex:default" | "claude:work" | "acp:kimi"
 	Driver             string   `json:"driver"`                 // "codex" | "claude" | "acp" | "remote"
 	ServerID           string   `json:"server_id,omitempty"`    // ""/"local" or remote host ID e.g. "host:linux-gpu"
-	Model              string   `json:"model"`                  // e.g. "claude-opus-4-6" | "gpt-5.3-codex-spark"
-	Effort             string   `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+	Model              string   `json:"model"`                  // e.g. "claude-opus-5-5" | "gpt-5.3-codex-spark"
+	Effort             string   `json:"effort,omitempty"`       // "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultrathink"
 	ServiceTier        string   `json:"service_tier,omitempty"` // "standard" | "fast"
+	ContextWindow      string   `json:"context_window,omitempty"`
+	AlwaysThinking     *bool    `json:"always_thinking,omitempty"`
+	Ultracode          bool     `json:"ultracode,omitempty"`
 	DefaultSkills      []string `json:"default_skills,omitempty"`
 	AppendPrompt       string   `json:"append_prompt,omitempty"`
 	PreferHeteroAuthor bool     `json:"prefer_hetero_author,omitempty"` // verifier prefers a different vendor than the author under review
@@ -223,6 +237,10 @@ type ExecutionProfile struct {
 func (p ExecutionProfile) Clone() ExecutionProfile {
 	p.DefaultSkills = slices.Clone(p.DefaultSkills)
 	p.FailoverChain = slices.Clone(p.FailoverChain)
+	if p.AlwaysThinking != nil {
+		v := *p.AlwaysThinking
+		p.AlwaysThinking = &v
+	}
 	return p
 }
 
@@ -252,11 +270,14 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 	out.Model = strings.TrimSpace(out.Model)
 	out.Effort = strings.TrimSpace(out.Effort)
 	out.ServiceTier = strings.TrimSpace(out.ServiceTier)
+	out.ContextWindow = strings.TrimSpace(out.ContextWindow)
 	if out.Driver == "" && out.ProviderInstanceID != "" {
 		low := strings.ToLower(out.ProviderInstanceID)
 		switch {
 		case strings.HasPrefix(low, "claude:"):
 			out.Driver = DriverClaude
+		case strings.HasPrefix(low, "pi:"):
+			out.Driver = DriverPi
 		case strings.HasPrefix(low, "acp:"):
 			out.Driver = DriverACP
 		case strings.HasPrefix(low, "remote:"):
@@ -269,7 +290,7 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 		out.Driver = DriverCodex
 	}
 	switch out.Driver {
-	case EngineAntigravity, EngineOpenCode, EngineGrok, EnginePi, EngineKimi:
+	case EngineAntigravity, EngineOpenCode, EngineGrok, EnginePi, EngineKimi, EngineCursor:
 		drv, inst := DriverAndInstanceForEngine(out.Driver)
 		out.Driver = drv
 		if out.ProviderInstanceID == "" {
@@ -280,6 +301,8 @@ func NormalizeExecutionProfile(p ExecutionProfile) ExecutionProfile {
 		switch out.Driver {
 		case DriverClaude:
 			out.ProviderInstanceID = "claude:default"
+		case DriverPi:
+			out.ProviderInstanceID = "pi:default"
 		case DriverACP:
 			out.ProviderInstanceID = "acp:antigravity"
 		case DriverRemote:
@@ -452,12 +475,13 @@ func (sc SessionSchedulers) Clone() SessionSchedulers {
 
 // ProviderThreadBinding binds a Kong Session to one native vendor thread.
 type ProviderThreadBinding struct {
-	Ref                string `json:"ref"`
-	ProviderInstanceID string `json:"provider_instance_id"`
-	Driver             string `json:"driver"`
-	ServerID           string `json:"server_id,omitempty"`
-	NativeThreadID     string `json:"native_thread_id"`
-	CreatedAt          int64  `json:"created_at"`
+	Ref                    string `json:"ref"`
+	ProviderInstanceID     string `json:"provider_instance_id"`
+	Driver                 string `json:"driver"`
+	ServerID               string `json:"server_id,omitempty"`
+	NativeThreadID         string `json:"native_thread_id"`
+	ThreadReadToolAttached bool   `json:"thread_read_tool_attached,omitempty"`
+	CreatedAt              int64  `json:"created_at"`
 }
 
 // ProjectScript defines a user-configured shell command associated with a Project.
@@ -529,8 +553,12 @@ type Session struct {
 	UserSelection        ExecutionProfile        `json:"user_selection"`
 	RuntimeMode          string                  `json:"runtime_mode"` // NormalizeRuntimeMode("") == "full-access"; child sessions inherit it
 	WorktreeLeaseID      string                  `json:"worktree_lease_id,omitempty"`
-	ProviderThreads      []ProviderThreadBinding `json:"provider_threads"`
-	ActiveThreadRef      string                  `json:"active_thread_ref"`
+	WorktreePath         string                  `json:"worktree_path,omitempty"`
+	ScheduledTaskID      string                  `json:"scheduled_task_id,omitempty"`
+	ProviderThreads       []ProviderThreadBinding `json:"provider_threads"`
+	ActiveThreadRef       string                  `json:"active_thread_ref"`
+	PendingHandoff        *PendingHandoffState    `json:"pending_handoff,omitempty"`
+	OpeningThreadReadTool *bool                   `json:"-"`
 	Schedulers           SessionSchedulers       `json:"schedulers,omitempty"`
 	Status               string                  `json:"status"` // "idle" | "running" | "error" | "interrupted" | "archived"
 	InterruptedByRestart bool                    `json:"interrupted_by_restart,omitempty"`
@@ -543,6 +571,7 @@ type Session struct {
 	PendingApprovalCount         int                     `json:"pendingApprovalCount,omitempty"`
 	BackgroundTaskCount          int                     `json:"background_task_count,omitempty"`
 	BackgroundTaskStalledSinceMs int64                   `json:"background_task_stalled_since_ms,omitempty"`
+	BackgroundWakeupPending      bool                    `json:"background_wakeup_pending,omitempty"`
 	PinnedAt                     *int64                  `json:"pinned_at,omitempty"`
 	PinOrderKey          string                  `json:"pin_order_key,omitempty"`
 	TurnStartedAt        *int64                  `json:"turn_started_at,omitempty"`
@@ -551,6 +580,12 @@ type Session struct {
 	UpdatedAt            int64                   `json:"updated_at"`
 	ArchivedAt           *int64                  `json:"archived_at,omitempty"`
 	LastError            string                  `json:"last_error,omitempty"`
+}
+
+// HasActiveWork reports whether the session currently has an active turn,
+// finite background tasks, or a pending post-task wakeup handoff.
+func (s Session) HasActiveWork() bool {
+	return s.Status == "running" || s.BackgroundTaskCount > 0 || s.BackgroundWakeupPending
 }
 
 // ActiveThread returns the currently active ProviderThreadBinding if bound.
@@ -595,17 +630,66 @@ func (s Session) HasNativeThreadID(nativeID string) bool {
 func (s Session) NativeThreadIDForInstance(driver, instanceID, serverID string) (ProviderThreadBinding, bool) {
 	drv := strings.ToLower(strings.TrimSpace(driver))
 	inst := strings.TrimSpace(instanceID)
-	srv := strings.TrimSpace(serverID)
+	normSrv := func(raw string) string {
+		t := strings.TrimSpace(raw)
+		if strings.EqualFold(t, "local") {
+			return ""
+		}
+		return t
+	}
+	srv := normSrv(serverID)
 	for i := len(s.ProviderThreads) - 1; i >= 0; i-- {
 		pt := s.ProviderThreads[i]
 		if strings.ToLower(pt.Driver) == drv &&
 			(inst == "" || pt.ProviderInstanceID == inst) &&
-			pt.ServerID == srv &&
+			normSrv(pt.ServerID) == srv &&
 			pt.NativeThreadID != "" {
 			return pt, true
 		}
 	}
 	return ProviderThreadBinding{}, false
+}
+
+// NativeThreadIDForEngine returns the most recent native thread ID bound to engine on s, or "" if none exists.
+func (s Session) NativeThreadIDForEngine(engine string) string {
+	drv, inst := DriverAndInstanceForEngine(engine)
+	if drv == DriverCodex || drv == DriverClaude || drv == DriverPi {
+		// Allow any instance of the same vendor driver on the same host (e.g. default or custom instance).
+		inst = ""
+	}
+	if pt, ok := s.NativeThreadIDForInstance(drv, inst, s.UserSelection.ServerID); ok {
+		return strings.TrimSpace(pt.NativeThreadID)
+	}
+	return ""
+}
+
+// DistinctProviderEngines returns the deduplicated normalized engines recorded in ProviderThreads
+// (plus EffectiveEngine when non-empty), preserving first-seen order.
+func (s Session) DistinctProviderEngines() []string {
+	seen := make(map[string]bool, len(s.ProviderThreads)+1)
+	out := make([]string, 0, len(s.ProviderThreads)+1)
+	add := func(eng string) {
+		norm := NormalizeEngine(eng)
+		if norm == "" || seen[norm] {
+			return
+		}
+		seen[norm] = true
+		out = append(out, norm)
+	}
+	for _, pt := range s.ProviderThreads {
+		if strings.TrimSpace(pt.NativeThreadID) == "" && strings.TrimSpace(pt.Driver) == "" {
+			continue
+		}
+		add(EngineForProfile(ExecutionProfile{
+			Driver:             pt.Driver,
+			ProviderInstanceID: pt.ProviderInstanceID,
+			ServerID:           pt.ServerID,
+		}))
+	}
+	if len(out) > 0 || s.MessageCount > 0 || strings.TrimSpace(s.UserSelection.Driver) != "" {
+		add(s.EffectiveEngine())
+	}
+	return out
 }
 
 // BindProviderThread idempotently records or activates a native provider thread on s.
@@ -652,13 +736,18 @@ func (s *Session) BindProviderThread(driver, instanceID, serverID, nativeThreadI
 			createdAt = s.CreatedAt
 		}
 	}
+	threadReadAttached := s.SessionAlwaysNeedsThreadReadTool()
+	if s.OpeningThreadReadTool != nil {
+		threadReadAttached = *s.OpeningThreadReadTool
+	}
 	binding := ProviderThreadBinding{
-		Ref:                ref,
-		ProviderInstanceID: norm.ProviderInstanceID,
-		Driver:             norm.Driver,
-		ServerID:           norm.ServerID,
-		NativeThreadID:     nativeThreadID,
-		CreatedAt:          createdAt,
+		Ref:                    ref,
+		ProviderInstanceID:     norm.ProviderInstanceID,
+		Driver:                 norm.Driver,
+		ServerID:               norm.ServerID,
+		NativeThreadID:         nativeThreadID,
+		ThreadReadToolAttached: threadReadAttached,
+		CreatedAt:              createdAt,
 	}
 	s.ProviderThreads = append(s.ProviderThreads, binding)
 	s.ActiveThreadRef = ref
@@ -727,10 +816,9 @@ func (s Session) IsSwarmChild() bool {
 	return s.Lineage.Kind == LineageKindSwarmChild
 }
 
-// NeedsThreadReadTool reports whether the session benefits from the lazy `kong_thread_read`
-// MCP tool (forked sessions, side chats, or sessions with portable history handoff context).
-// Ordinary single-model root sessions return false so zero extra MCP sockets are opened.
-func (s Session) NeedsThreadReadTool() bool {
+// SessionAlwaysNeedsThreadReadTool reports whether the session's lineage or portable side-chat
+// context requires `kong_thread_read` from Turn 1 across every native thread.
+func (s Session) SessionAlwaysNeedsThreadReadTool() bool {
 	if s.IsSideChat() {
 		return true
 	}
@@ -739,6 +827,23 @@ func (s Session) NeedsThreadReadTool() bool {
 	}
 	if s.SideChat != nil && strings.TrimSpace(s.SideChat.ContextDigest) != "" {
 		return true
+	}
+	return false
+}
+
+// NeedsThreadReadTool reports whether the active/opening native thread should expose the lazy
+// `kong_thread_read` MCP tool. Tool exposure is pinned per native thread at thread creation time
+// (via ProviderThreadBinding.ThreadReadToolAttached) so resuming an existing thread never mutates
+// its MCP tool catalog or invalidates its prompt KV cache.
+func (s Session) NeedsThreadReadTool() bool {
+	if s.SessionAlwaysNeedsThreadReadTool() {
+		return true
+	}
+	if s.OpeningThreadReadTool != nil {
+		return *s.OpeningThreadReadTool
+	}
+	if pt, ok := s.ActiveThread(); ok && strings.TrimSpace(pt.NativeThreadID) != "" {
+		return pt.ThreadReadToolAttached
 	}
 	return false
 }
@@ -766,7 +871,7 @@ func (s Session) IsProviderNativeSubagent() bool {
 
 // HasActiveSchedulers reports whether any of Goal, Orchestrator, or Swarm is active on s.
 func (s Session) HasActiveSchedulers() bool {
-	if s.Schedulers.Goal != nil && s.Schedulers.Goal.Status != "" && s.Schedulers.Goal.Status != "completed" {
+	if s.Schedulers.Goal != nil && NormalizeThreadGoalStatus(s.Schedulers.Goal.Status) == "active" {
 		return true
 	}
 	if s.Schedulers.Orchestrator != nil && s.Schedulers.Orchestrator.Enabled {
@@ -803,6 +908,20 @@ type ToolDescriptor struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"input_schema,omitempty"`
+}
+
+// EventKindProviderSwitch identifies a chronological user-initiated cross-engine switch notice card.
+const EventKindProviderSwitch = "provider_switch"
+
+// PendingHandoffState tracks a deferred cross-engine context handoff (for example when the first
+// message sent after switching engines is a native slash command such as /compact or /clear,
+// which cannot carry inline handoff context ahead of the command).
+type PendingHandoffState struct {
+	FromEngine          string `json:"from_engine,omitempty"`
+	ToEngine            string `json:"to_engine,omitempty"`
+	ReturningToExisting bool   `json:"returning_to_existing,omitempty"`
+	Strategy            string `json:"strategy,omitempty"`
+	CreatedAtMs         int64  `json:"created_at_ms,omitempty"`
 }
 
 // SchedulerEventMeta describes a chronological 26pt scheduler_event timeline card
@@ -1003,6 +1122,18 @@ type ThreadGoalSetOptions struct {
 	ClearBudget  bool   `json:"clear_budget,omitempty"`
 }
 
+// SessionSelectionUpdate specifies fields to persist on a session's UserSelection.
+type SessionSelectionUpdate struct {
+	Engine             string
+	ProviderInstanceID string
+	Model              string
+	Effort             string
+	ServiceTier        string
+	ContextWindow      string
+	AlwaysThinking     *bool
+	Ultracode          *bool
+}
+
 // ThreadMetadataPatch updates stored Git metadata on a thread.
 type ThreadMetadataPatch struct {
 	SessionID      string  `json:"session_id"`
@@ -1052,14 +1183,29 @@ type FirstUserMessagesResult struct {
 
 // ModelOption describes an available provider model and its reasoning efforts.
 type ModelOption struct {
-	ID                     string   `json:"id"`
-	Model                  string   `json:"model"`
-	DisplayName            string   `json:"display_name"`
-	IsDefault              bool     `json:"is_default"`
-	DefaultReasoningEffort string   `json:"default_reasoning_effort,omitempty"`
-	SupportedEfforts       []string `json:"supported_efforts,omitempty"`
-	InputModalities        []string `json:"input_modalities,omitempty"`
-	ServiceTiers           []string `json:"service_tiers"`
+	ID                     string            `json:"id"`
+	Model                  string            `json:"model"`
+	DisplayName            string            `json:"display_name"`
+	IsDefault              bool              `json:"is_default"`
+	Status                 string            `json:"status,omitempty"`      // "current" | "legacy"
+	Badge                  string            `json:"badge,omitempty"`       // e.g. "new"
+	ReleasedAt             string            `json:"released_at,omitempty"` // YYYY-MM-DD
+	IsCustom               bool              `json:"is_custom,omitempty"`
+	DefaultReasoningEffort string            `json:"default_reasoning_effort,omitempty"`
+	SupportedEfforts       []string          `json:"supported_efforts,omitempty"`
+	EffortLabels           map[string]string `json:"effort_labels,omitempty"`
+	EffortMap              map[string]string `json:"effort_map,omitempty"` // UI effort -> wire effort ("" means prompt-injected / null)
+	InputModalities        []string          `json:"input_modalities,omitempty"`
+	ServiceTiers           []string          `json:"service_tiers"`
+	ContextWindows         []string          `json:"context_windows,omitempty"`
+	DefaultContextWindow   string            `json:"default_context_window,omitempty"`
+	ModelSuffixes          map[string]string `json:"model_suffixes,omitempty"` // contextWindow id -> model suffix e.g. "1m":"[1m]"
+	FixedContextTokens     int64             `json:"fixed_context_tokens,omitempty"`
+	SupportsThinkingToggle bool              `json:"supports_thinking_toggle,omitempty"`
+	SupportsUltracode      bool              `json:"supports_ultracode,omitempty"`
+	MinCLIVersion          string            `json:"min_cli_version,omitempty"`
+	MaxCLIVersionExclusive string            `json:"max_cli_version_exclusive,omitempty"`
+	Aliases                []string          `json:"aliases,omitempty"`
 }
 
 // SupportsFast reports whether this model supports Fast / priority inference.
@@ -1076,7 +1222,21 @@ func (m ModelOption) SupportsFast() bool {
 	return false
 }
 
-// FindModelOption resolves modelID (or default model when modelID is empty) from models.
+// SupportsUltracodeMode reports whether this model supports orthogonal Ultracode workflow orchestration.
+func (m ModelOption) SupportsUltracodeMode() bool {
+	if m.SupportsUltracode {
+		return true
+	}
+	for _, tier := range m.ServiceTiers {
+		if strings.EqualFold(strings.TrimSpace(tier), "ultracode") {
+			return true
+		}
+	}
+	return false
+}
+
+// FindModelOption resolves modelID (or default model when modelID is empty) from models,
+// matching exact ID/Model, aliases, and stripped `[1m]` suffixes.
 func FindModelOption(models []ModelOption, modelID string) (ModelOption, bool) {
 	if len(models) == 0 {
 		return ModelOption{}, false
@@ -1090,15 +1250,29 @@ func FindModelOption(models []ModelOption, modelID string) (ModelOption, bool) {
 		}
 		return models[0], true
 	}
+	clean := trimmed
+	if strings.HasSuffix(strings.ToLower(clean), "[1m]") {
+		clean = strings.TrimSpace(clean[:len(clean)-4])
+	}
 	for _, m := range models {
-		if m.Model == trimmed || m.ID == trimmed {
+		if m.Model == trimmed || m.ID == trimmed || m.Model == clean || m.ID == clean {
 			return m, true
 		}
 	}
-	if strings.HasPrefix(strings.ToLower(trimmed), "codex/") {
-		bare := trimmed[len("codex/"):]
+	if strings.HasPrefix(strings.ToLower(clean), "codex/") {
+		bare := clean[len("codex/"):]
 		for _, m := range models {
 			if m.Model == bare || m.ID == bare {
+				return m, true
+			}
+		}
+	}
+	for _, m := range models {
+		if strings.EqualFold(m.Model, clean) || strings.EqualFold(m.ID, clean) {
+			return m, true
+		}
+		for _, al := range m.Aliases {
+			if strings.EqualFold(strings.TrimSpace(al), clean) {
 				return m, true
 			}
 		}
@@ -1163,6 +1337,7 @@ const (
 type PendingQuestionOption struct {
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
+	Preview     string `json:"preview,omitempty"`
 }
 
 // PendingQuestion describes a question requested from the user during tool execution.
@@ -1286,8 +1461,9 @@ type MediaInput struct {
 
 // SkillInput attaches an explicit skill reference to a turn start or steer request.
 type SkillInput struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	Name               string `json:"name"`
+	Path               string `json:"path"`
+	UserInvocationOnly bool   `json:"userInvocationOnly,omitempty"`
 }
 
 // MentionInput attaches an explicit file/symbol mention to a turn start or steer request.
@@ -1305,22 +1481,29 @@ type StartTurnOptions struct {
 	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
 	RuntimeMode     string         `json:"runtime_mode,omitempty"`
 	ServiceTier     string         `json:"service_tier,omitempty"`
+	ContextWindow   string         `json:"context_window,omitempty"`
+	AlwaysThinking  *bool          `json:"always_thinking,omitempty"`
+	Ultracode       bool           `json:"ultracode,omitempty"`
 	Attachments     []string       `json:"attachments,omitempty"`
 	Media           []MediaInput   `json:"media,omitempty"`
 	Skills          []SkillInput   `json:"skills,omitempty"`
 	Mentions        []MentionInput `json:"mentions,omitempty"`
 	Priority        bool           `json:"priority,omitempty"`
+	ScheduledTaskID string         `json:"scheduled_task_id,omitempty"`
+	FreshContext    bool           `json:"fresh_context,omitempty"`
 }
 
 // SkillMeta describes an installed workspace skill.
 type SkillMeta struct {
-	Name             string `json:"name"`
-	Description      string `json:"description"`
-	ShortDescription string `json:"shortDescription"`
-	Path             string `json:"path"`
-	Scope            string `json:"scope"`
-	Enabled          bool   `json:"enabled"`
-	BrandColor       string `json:"brandColor"`
+	Name               string `json:"name"`
+	Description        string `json:"description"`
+	ShortDescription   string `json:"shortDescription"`
+	Path               string `json:"path"`
+	Scope              string `json:"scope"`
+	Enabled            bool   `json:"enabled"`
+	BrandColor         string `json:"brandColor"`
+	UserInvocationOnly bool   `json:"userInvocationOnly,omitempty"`
+	UserInvocable      *bool  `json:"userInvocable,omitempty"`
 }
 
 // FuzzyFileHit represents a matched file path returned by fuzzy workspace search.
@@ -1332,20 +1515,33 @@ type FuzzyFileHit struct {
 	Indices  []int  `json:"indices"`
 }
 
+// TokenUsagePair tracks non-root (subagent / auxiliary) token usage alongside main-agent usage.
+type TokenUsagePair struct {
+	InputTokens  int64 `json:"inputTokens"`
+	OutputTokens int64 `json:"outputTokens"`
+}
+
 // TokenUsageSnapshot captures cumulative and last-turn token counts for a session thread.
 type TokenUsageSnapshot struct {
-	TotalTokens               int64   `json:"totalTokens"`
-	InputTokens               int64   `json:"inputTokens"`
-	CachedInputTokens         int64   `json:"cachedInputTokens"`
-	OutputTokens              int64   `json:"outputTokens"`
-	ReasoningOutputTokens     int64   `json:"reasoningOutputTokens"`
-	LastTurnTotalTokens       int64   `json:"lastTurnTotalTokens"`
-	LastInputTokens           int64   `json:"lastInputTokens"`
-	LastCachedInputTokens     int64   `json:"lastCachedInputTokens"`
-	LastOutputTokens          int64   `json:"lastOutputTokens"`
-	LastReasoningOutputTokens int64   `json:"lastReasoningOutputTokens"`
-	TokensPerSecond           float64 `json:"tokensPerSecond,omitempty"`
-	ModelContextWindow        *int64  `json:"modelContextWindow"`
+	TotalTokens               int64           `json:"totalTokens"`
+	InputTokens               int64           `json:"inputTokens"`
+	CachedInputTokens         int64           `json:"cachedInputTokens"`
+	CacheCreationTokens       int64           `json:"cacheCreationTokens,omitempty"`
+	OutputTokens              int64           `json:"outputTokens"`
+	ReasoningOutputTokens     int64           `json:"reasoningOutputTokens"`
+	LastTurnTotalTokens       int64           `json:"lastTurnTotalTokens"`
+	LastInputTokens           int64           `json:"lastInputTokens"`
+	LastCachedInputTokens     int64           `json:"lastCachedInputTokens"`
+	LastOutputTokens          int64           `json:"lastOutputTokens"`
+	LastReasoningOutputTokens int64           `json:"lastReasoningOutputTokens"`
+	TokensPerSecond           float64         `json:"tokensPerSecond,omitempty"`
+	ModelContextWindow        *int64          `json:"modelContextWindow"`
+	UsageStatus               string          `json:"usageStatus,omitempty"` // "complete" | "partial" | "unavailable"
+	OtherUsage                *TokenUsagePair `json:"otherUsage,omitempty"`
+	PromptCacheTTLMs          int64           `json:"promptCacheTtlMs,omitempty"`
+	LocalCommand              bool            `json:"localCommand,omitempty"`
+	HasSubagents              bool            `json:"hasSubagents,omitempty"`
+	RootModels                []string        `json:"rootModels,omitempty"`
 }
 
 // MemoryCitationEntryMeta describes one source note inside an assistant memory citation.
@@ -1427,10 +1623,15 @@ type TurnItem struct {
 	Citations           *MemoryCitationMeta `json:"citations,omitempty"`
 	Subagents           []SubagentStateMeta `json:"subagents,omitempty"`
 	SchedulerEvent      *SchedulerEventMeta `json:"scheduler_event,omitempty"`
+	ArtifactCard        *ArtifactCardMeta   `json:"artifact_card,omitempty"`
+	ExtensionEvent      *ExtensionEventMeta `json:"extension_event,omitempty"`
 	ApprovalOutcome     string              `json:"approvalOutcome,omitempty"`
 	HandlerAttribution  string              `json:"handlerAttribution,omitempty"`
 	CompactedFromTokens int64               `json:"compacted_from_tokens,omitempty"`
 	CompactedToTokens   int64               `json:"compacted_to_tokens,omitempty"`
+	ScheduledTaskID     string              `json:"scheduled_task_id,omitempty"`
+	ScheduledTaskTitle  string              `json:"scheduled_task_title,omitempty"`
+	FreshContext        bool                `json:"fresh_context,omitempty"`
 	DetailTruncated     bool                `json:"detail_truncated,omitempty"`
 	HasDetail           bool                `json:"has_detail,omitempty"`
 }
@@ -1466,6 +1667,59 @@ type ExperimentalState struct {
 	SupportsPromptSuggestion bool               `json:"supports_prompt_suggestion"`
 }
 
+// Settled-session auto-archive retention options.
+const (
+	AutoArchiveSettledOff = "off"
+	AutoArchiveSettled3d  = "3d"
+	AutoArchiveSettled7d  = "7d"
+	AutoArchiveSettled30d = "30d"
+
+	DefaultAutoArchiveSettledAfter = AutoArchiveSettled3d
+)
+
+// ArchivePolicyConfig persists automatic archive retention rules on kongd.
+type ArchivePolicyConfig struct {
+	SettledAfter string `json:"settled_after"`
+}
+
+// NormalizeAutoArchiveSettledAfter canonicalizes the settled-session auto-archive retention value.
+// Empty or unknown values default to "3d".
+func NormalizeAutoArchiveSettledAfter(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case AutoArchiveSettledOff, "never", "disabled", "none", "0":
+		return AutoArchiveSettledOff
+	case AutoArchiveSettled3d, "3", "72h":
+		return AutoArchiveSettled3d
+	case AutoArchiveSettled7d, "7", "168h":
+		return AutoArchiveSettled7d
+	case AutoArchiveSettled30d, "30", "720h":
+		return AutoArchiveSettled30d
+	default:
+		return DefaultAutoArchiveSettledAfter
+	}
+}
+
+// NormalizeArchivePolicyConfig canonicalizes cfg with defaults.
+func NormalizeArchivePolicyConfig(cfg ArchivePolicyConfig) ArchivePolicyConfig {
+	return ArchivePolicyConfig{
+		SettledAfter: NormalizeAutoArchiveSettledAfter(cfg.SettledAfter),
+	}
+}
+
+// AutoArchiveSettledDuration returns the retention duration for a policy, or 0 when disabled ("off").
+func AutoArchiveSettledDuration(policy string) time.Duration {
+	switch NormalizeAutoArchiveSettledAfter(policy) {
+	case AutoArchiveSettledOff:
+		return 0
+	case AutoArchiveSettled7d:
+		return 7 * 24 * time.Hour
+	case AutoArchiveSettled30d:
+		return 30 * 24 * time.Hour
+	default:
+		return 3 * 24 * time.Hour
+	}
+}
+
 // QueuedTurn represents a user message queued while a session turn is running.
 type QueuedTurn struct {
 	ID              string         `json:"id"`
@@ -1481,6 +1735,8 @@ type QueuedTurn struct {
 	Skills          []SkillInput   `json:"skills,omitempty"`
 	Mentions        []MentionInput `json:"mentions,omitempty"`
 	Priority        bool           `json:"priority,omitempty"`
+	ScheduledTaskID string         `json:"scheduled_task_id,omitempty"`
+	FreshContext    bool           `json:"fresh_context,omitempty"`
 }
 
 // EnqueueTurnResult reports the outcome of queueing a follow-up turn.
@@ -1500,14 +1756,23 @@ type SteerQueuedTurnResult struct {
 	QueuedTurns []QueuedTurn `json:"queued_turns"`
 }
 
+// KnownTurnFingerprint summarizes one cached turn held by a client so
+// agent.session.attach can omit unchanged historical turns on re-hydration.
+type KnownTurnFingerprint struct {
+	TurnID    string `json:"turn_id"`
+	Status    string `json:"status"`
+	ItemCount int    `json:"item_count"`
+}
+
 // HydrateResult contains bounded turn history for attaching a chat pane.
 type HydrateResult struct {
-	Session          Session               `json:"session"`
-	Turns            []HydrateTurn         `json:"turns"`
-	Truncated        bool                  `json:"truncated,omitempty"`
-	HasEarlierTurns  *bool                 `json:"has_earlier_turns,omitempty"`
-	PreviousTurnID   string                `json:"previous_turn_id,omitempty"`
-	Replayed         bool                  `json:"replayed,omitempty"`
+	Session                Session               `json:"session"`
+	Turns                  []HydrateTurn         `json:"turns"`
+	Truncated              bool                  `json:"truncated,omitempty"`
+	HasEarlierTurns        *bool                 `json:"has_earlier_turns,omitempty"`
+	PreviousTurnID         string                `json:"previous_turn_id,omitempty"`
+	IncrementalPrefixTurns int                   `json:"incremental_prefix_turns,omitempty"`
+	Replayed               bool                  `json:"replayed,omitempty"`
 	ReplayedEvents   []SessionEvent        `json:"replayed_events,omitempty"`
 	ActiveTurnID     string                `json:"active_turn_id,omitempty"`
 	LastSeq          uint64                `json:"last_seq,omitempty"`
@@ -1540,11 +1805,18 @@ type SessionEvent struct {
 	ThoughtText        string              `json:"thought_text,omitempty"`
 	SummaryIndex       int64               `json:"summary_index,omitempty"`
 	DurationMs         int64               `json:"duration_ms,omitempty"`
+	CompletedAtMs      int64               `json:"completed_at_ms,omitempty"`
 	Status             string              `json:"status,omitempty"`
 	Title              string              `json:"title,omitempty"`
-	Error              string              `json:"error,omitempty"`
-	WillRetry          bool                `json:"will_retry,omitempty"`
-	WillContinue       bool                `json:"will_continue,omitempty"`
+	Error                   string              `json:"error,omitempty"`
+	ResetAt                 string              `json:"reset_at,omitempty"`
+	WillRetry               bool                `json:"will_retry,omitempty"`
+	RetryAttempt            int                 `json:"retry_attempt,omitempty"`
+	RetryMaxAttempts        int                 `json:"retry_max_attempts,omitempty"`
+	RetryDelayMs            int64               `json:"retry_delay_ms,omitempty"`
+	WillContinue            bool                `json:"will_continue,omitempty"`
+	BackgroundTaskCount     int                 `json:"background_task_count,omitempty"`
+	BackgroundWakeupPending bool                `json:"background_wakeup_pending,omitempty"`
 	Item               *TurnItem           `json:"item,omitempty"`
 	TurnItems          []TurnItem          `json:"turn_items,omitempty"`
 	QueuedTurns        []QueuedTurn        `json:"queued_turns,omitempty"`
@@ -1556,6 +1828,8 @@ type SessionEvent struct {
 	TokenUsage         *TokenUsageSnapshot `json:"tokenUsage,omitempty"`
 	Goal               *GoalState          `json:"goal,omitempty"`
 	SchedulerEvent     *SchedulerEventMeta `json:"scheduler_event,omitempty"`
+	ArtifactCard       *ArtifactCardMeta   `json:"artifact_card,omitempty"`
+	ExtensionEvent     *ExtensionEventMeta `json:"extension_event,omitempty"`
 	SwarmDelta         *SwarmBoardDelta    `json:"swarm_delta,omitempty"`
 	RawEvent           json.RawMessage     `json:"rawEvent,omitempty"`
 }
@@ -1648,6 +1922,12 @@ type CodexInstallOptions struct {
 	Reinstall bool   `json:"reinstall,omitempty"`
 }
 
+// ExternalCLIAuth values classify passive authentication readiness for optional external CLIs.
+const (
+	ExternalCLIAuthAuthenticated   = "authenticated"
+	ExternalCLIAuthUnauthenticated = "unauthenticated"
+)
+
 // CodexBinaryState reports resolved binary metadata, compatibility, updates, and operation progress.
 type CodexBinaryState struct {
 	Driver                string            `json:"driver"` // "codex"
@@ -1657,6 +1937,7 @@ type CodexBinaryState struct {
 	RealExecutablePath    string            `json:"real_executable_path,omitempty"`
 	Source                string            `json:"source,omitempty"`
 	InstalledVersion      string            `json:"installed_version,omitempty"`
+	AuthStatus            string            `json:"auth_status,omitempty"` // "", "authenticated", "unauthenticated"
 	ManagedInstalled      bool              `json:"managed_installed"`
 	ManagedVersion        string            `json:"managed_version,omitempty"`
 	ManagedExecutablePath string            `json:"managed_executable_path,omitempty"`

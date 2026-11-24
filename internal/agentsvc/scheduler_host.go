@@ -24,6 +24,7 @@ type persistedSchedulerEvent struct {
 	ID     string             `json:"id"`
 	TurnID string             `json:"turn_id,omitempty"`
 	Meta   SchedulerEventMeta `json:"meta"`
+	Item   *TurnItem          `json:"item,omitempty"`
 }
 
 var (
@@ -243,6 +244,13 @@ func (s *Service) InterruptSession(ctx context.Context, sessionID string) error 
 	return s.InterruptTurn(ctx, sessionID)
 }
 
+// InterruptTurnKeepGoal cancels any active turn on sessionID without mutating
+// the session's Goal status (used by Goal RPCs when preempting a run to start
+// or explicitly transition a Goal).
+func (s *Service) InterruptTurnKeepGoal(ctx context.Context, sessionID string) error {
+	return s.interruptTurn(ctx, sessionID, false)
+}
+
 // CloseChildSession interrupts and archives or deletes a child session and revokes its MCP token.
 func (s *Service) CloseChildSession(ctx context.Context, sessionID string, deleteRecord bool) error {
 	_ = s.InterruptTurn(ctx, sessionID)
@@ -460,6 +468,24 @@ func (s *Service) recordPersistedSchedulerEvent(sessionID string, rec persistedS
 	}
 }
 
+func (s *Service) recordPersistedExtensionItem(sessionID, turnID string, item TurnItem) {
+	cp := item
+	cp.ArtifactCard = item.ArtifactCard.Clone()
+	cp.ExtensionEvent = item.ExtensionEvent.Clone()
+	s.recordPersistedSchedulerEvent(sessionID, persistedSchedulerEvent{
+		ID:     cp.ID,
+		TurnID: turnID,
+		Meta: SchedulerEventMeta{
+			Module:       "extension",
+			EventKind:    cp.Kind,
+			Title:        cp.Text,
+			TargetTurnID: turnID,
+			CreatedAtMs:  cp.StartedAtMs,
+		},
+		Item: &cp,
+	})
+}
+
 func (s *Service) loadPersistedSchedulerEvents(sessionID string) []persistedSchedulerEvent {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil
@@ -488,6 +514,49 @@ func (s *Service) deletePersistedSchedulerEvents(sessionID string) {
 	}
 }
 
+// prunePersistedSchedulerEvents removes timeline scheduler/switch events that belong to dropped
+// turns or occurred at or after cutTsMs (used during multi-engine Revert/Rollback).
+func (s *Service) prunePersistedSchedulerEvents(sessionID string, droppedTurnIDs map[string]bool, cutTsMs int64) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	s.schedEventsMu.Lock()
+	cur := s.loadPersistedSchedulerEventsLocked(sessionID)
+	if len(cur) == 0 {
+		s.schedEventsMu.Unlock()
+		return
+	}
+	kept := make([]persistedSchedulerEvent, 0, len(cur))
+	for _, rec := range cur {
+		tid := strings.TrimSpace(firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID))
+		if tid != "" && droppedTurnIDs[tid] {
+			continue
+		}
+		if cutTsMs > 0 && rec.Meta.CreatedAtMs >= cutTsMs {
+			continue
+		}
+		kept = append(kept, rec)
+	}
+	p := s.schedulerEventsDataPath(sessionID)
+	if len(kept) == 0 {
+		delete(s.schedEventsBySess, sessionID)
+		s.schedEventsMu.Unlock()
+		if p != "" {
+			_ = os.Remove(p)
+		}
+		return
+	}
+	if s.schedEventsBySess == nil {
+		s.schedEventsBySess = make(map[string][]persistedSchedulerEvent)
+	}
+	s.schedEventsBySess[sessionID] = kept
+	raw, _ := json.MarshalIndent(kept, "", "  ")
+	s.schedEventsMu.Unlock()
+	if p != "" && len(raw) > 0 {
+		_ = writeAtomicSecretFile(p, raw)
+	}
+}
+
 // overlayPersistedSchedulerEvents merges persisted scheduler_event timeline cards
 // (Goal lifecycle, Orchestrator handoffs, Swarm alerts) into hydrated turns in
 // chronological order, skipping any event IDs already present from live overlay.
@@ -510,17 +579,24 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []Hydr
 		if rec.ID != "" && seenIDs[rec.ID] {
 			continue
 		}
-		metaCopy := rec.Meta
-		ti := TurnItem{
-			ID:             rec.ID,
-			Kind:           "scheduler_event",
-			Phase:          metaCopy.ToPhase,
-			Text:           metaCopy.Title,
-			Output:         metaCopy.Detail,
-			Status:         "completed",
-			StartedAtMs:    metaCopy.CreatedAtMs,
-			CompletedAtMs:  metaCopy.CreatedAtMs,
-			SchedulerEvent: &metaCopy,
+		var ti TurnItem
+		if rec.Item != nil {
+			ti = *rec.Item
+			ti.ArtifactCard = rec.Item.ArtifactCard.Clone()
+			ti.ExtensionEvent = rec.Item.ExtensionEvent.Clone()
+		} else {
+			metaCopy := rec.Meta
+			ti = TurnItem{
+				ID:             rec.ID,
+				Kind:           "scheduler_event",
+				Phase:          metaCopy.ToPhase,
+				Text:           metaCopy.Title,
+				Output:         metaCopy.Detail,
+				Status:         "completed",
+				StartedAtMs:    metaCopy.CreatedAtMs,
+				CompletedAtMs:  metaCopy.CreatedAtMs,
+				SchedulerEvent: &metaCopy,
+			}
 		}
 		if rec.ID != "" {
 			seenIDs[rec.ID] = true
@@ -528,12 +604,12 @@ func (s *Service) overlayPersistedSchedulerEvents(sessionID string, turns []Hydr
 
 		targetIdx := findSchedulerEventTargetTurn(out, rec)
 		if targetIdx < 0 {
-			turnID := firstNonEmptyString(rec.TurnID, metaCopy.TargetTurnID, "sched-"+rec.ID)
+			turnID := firstNonEmptyString(rec.TurnID, rec.Meta.TargetTurnID, "sched-"+rec.ID)
 			out = append(out, HydrateTurn{
 				TurnID:        turnID,
 				Status:        "completed",
-				StartedAtMs:   metaCopy.CreatedAtMs,
-				CompletedAtMs: metaCopy.CreatedAtMs,
+				StartedAtMs:   ti.StartedAtMs,
+				CompletedAtMs: ti.CompletedAtMs,
 				Items:         []TurnItem{ti},
 			})
 			continue

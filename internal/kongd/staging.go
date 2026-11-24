@@ -107,8 +107,9 @@ func helperAppIconFromExecutable(exePath string) (*helperFile, error) {
 }
 
 // prebuiltServerHelperApp returns the release-built helper app only when
-// exePath is the bundled Helpers/kong binary from the same app. Self-edited
-// slot binaries must continue through the normal staging path.
+// exePath is the bundled Helpers/kong binary from the same app, a standalone
+// Darwin bin/kong binary, or a relative symlink to Kong Server.app/Contents/MacOS/kong.
+// Self-edited slot binaries must continue through the normal staging path.
 func prebuiltServerHelperApp(exePath string) string {
 	resolved, err := filepath.EvalSymlinks(exePath)
 	if err != nil {
@@ -126,6 +127,15 @@ func prebuiltServerHelperApp(exePath string) string {
 		// Standalone install layout: <root>/bin/kong ships beside the signed
 		// helper app from the Darwin release archive.
 		candidates = append(candidates, filepath.Join(root, serverHelperAppName))
+	case "MacOS":
+		// Deduplicated layout: Contents/Helpers/kong or bin/kong is a relative
+		// symlink to Kong Server.app/Contents/MacOS/kong.
+		if filepath.Base(root) == "Contents" {
+			app := filepath.Dir(root)
+			if filepath.Base(app) == serverHelperAppName {
+				candidates = append(candidates, app)
+			}
+		}
 	}
 	for _, app := range candidates {
 		if info, err := os.Stat(app); err == nil && info.IsDir() {
@@ -280,6 +290,13 @@ func collectHelperFiles(canonicalContents, root, relative string, files *[]helpe
 	})
 }
 
+func stagedServerBinaryName() string {
+	if runtime.GOOS == "windows" {
+		return "kong.exe"
+	}
+	return "kong"
+}
+
 func nonDarwinRuntimeFiles(exePath string) ([]helperFile, error) {
 	realExe := exePath
 	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
@@ -291,6 +308,7 @@ func nonDarwinRuntimeFiles(exePath string) ([]helperFile, error) {
 	if runtime.GOOS == "windows" {
 		libName = "ghostty-vt.dll"
 	}
+	var out []helperFile
 	for _, cand := range []string{
 		filepath.Join(exeDir, "lib", libName),
 		filepath.Join(exeDir, libName),
@@ -304,9 +322,28 @@ func nonDarwinRuntimeFiles(exePath string) ([]helperFile, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read native dependency %s: %w", cand, err)
 		}
-		return []helperFile{{path: filepath.Join("lib", libName), data: data, mode: 0644}}, nil
+		out = append(out, helperFile{path: filepath.Join("lib", libName), data: data, mode: 0644})
+		break
 	}
-	return nil, nil
+	if runtime.GOOS == "windows" {
+		for _, cand := range []string{
+			filepath.Join(exeDir, "Irohp2p.dll"),
+			filepath.Join(exeDir, "lib", "Irohp2p.dll"),
+			filepath.Join(parentDir, "lib", "Irohp2p.dll"),
+		} {
+			info, err := os.Stat(cand)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			data, err := os.ReadFile(cand)
+			if err != nil {
+				return nil, fmt.Errorf("read native dependency %s: %w", cand, err)
+			}
+			out = append(out, helperFile{path: filepath.Join("lib", "Irohp2p.dll"), data: data, mode: 0644})
+			break
+		}
+	}
+	return out, nil
 }
 
 func helperInputs(exePath string) ([]helperFile, string, error) {
@@ -338,7 +375,7 @@ func helperInputs(exePath string) ([]helperFile, string, error) {
 			files = append(files, *icon)
 		}
 	} else {
-		files = []helperFile{{path: "kong", data: data, mode: 0755}}
+		files = []helperFile{{path: stagedServerBinaryName(), data: data, mode: 0755}}
 		deps, err := nonDarwinRuntimeFiles(exePath)
 		if err != nil {
 			return nil, "", err
@@ -419,7 +456,7 @@ func helperMatches(contents, tag string, files []helperFile) error {
 // stageServerHelperBundle publishes an immutable helper version only after all
 // native dependencies have been copied and signed successfully.
 func stageServerHelperBundle(cfg Config, exePath string) (string, error) {
-	if strings.HasSuffix(exePath, ".test") {
+	if strings.HasSuffix(exePath, ".test") || strings.HasSuffix(exePath, ".test.exe") {
 		return exePath, nil
 	}
 	if runtime.GOOS == "darwin" {
@@ -438,11 +475,19 @@ func stageServerHelperBundle(cfg Config, exePath string) (string, error) {
 	if runtime.GOOS != "darwin" {
 		versionDir := filepath.Join(versions, tag)
 		for _, f := range files {
-			if err := writeFileAtomic(filepath.Join(versionDir, f.path), f.data, f.mode.Perm()); err != nil {
+			dst := filepath.Join(versionDir, f.path)
+			if existing, readErr := os.ReadFile(dst); readErr == nil && len(existing) == len(f.data) {
+				if sha256.Sum256(existing) == sha256.Sum256(f.data) {
+					// On Windows, renaming over a running .exe or loaded .dll fails with Access Denied.
+					// Since versionDir is content-addressed by tag, identical bytes need no rewrite.
+					continue
+				}
+			}
+			if err := writeFileAtomic(dst, f.data, f.mode.Perm()); err != nil {
 				return "", err
 			}
 		}
-		return filepath.Join(versionDir, "kong"), nil
+		return filepath.Join(versionDir, stagedServerBinaryName()), nil
 	}
 	version := filepath.Join(versions, tag)
 	app := filepath.Join(version, "Kong Server.app")
@@ -509,13 +554,13 @@ func stagePrebuiltServerHelperBundle(cfg Config, prebuiltApp string) (string, er
 	}
 	// A bundle that claims the product identifier must also carry the full
 	// production identity: Developer ID team, hardened runtime and timestamp.
-	if ident, err := describeHostCapHelper(prebuiltApp); err != nil {
+	if ident, err := describeRemoteHostHelper(prebuiltApp); err != nil {
 		return "", err
-	} else if !hostCapHelperIsAdHoc(ident) {
+	} else if !remoteHostHelperIsAdHoc(ident) {
 		// Release and daily builds carry a Developer ID; those must also show
 		// the hardened runtime, timestamp and designated requirement. Ad-hoc
 		// development fixtures are accepted as-is.
-		if err := checkHostCapHelperIdentity(ident, HostCapHelperRequirements{
+		if err := checkRemoteHostHelperIdentity(ident, RemoteHostHelperRequirements{
 			BundleID: ServerBundleID,
 			TeamID:   expectedKongTeamID(),
 		}); err != nil {

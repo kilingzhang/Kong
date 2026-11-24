@@ -78,6 +78,7 @@ type HandoffBudgetInput struct {
 	MaxTokens            int
 	AutoCompactThreshold int
 	ModelContextWindow   int
+	OmitThreadReadHint   bool
 }
 
 func jsonByteLength(v any) int {
@@ -330,6 +331,10 @@ func HistoryCost(messages []HistoricalMessage, contextHeader string) int {
 
 // BuildHandoffCoverage constructs the T3 Code-style coverage banner for a portable history handoff.
 func BuildHandoffCoverage(strategy, sourceSessionID string, fromTurn, toTurn int, items []HistoricalMessage) string {
+	return buildHandoffCoverage(strategy, sourceSessionID, fromTurn, toTurn, items, true)
+}
+
+func buildHandoffCoverage(strategy, sourceSessionID string, fromTurn, toTurn int, items []HistoricalMessage, includeThreadReadHint bool) string {
 	strat := strings.TrimSpace(strategy)
 	if strat == "" {
 		strat = "full_thread_summary"
@@ -347,12 +352,17 @@ func BuildHandoffCoverage(strategy, sourceSessionID string, fromTurn, toTurn int
 	if fromTurn <= 0 && toTurn > 0 {
 		fromTurn = 1
 	}
-	return strings.Join([]string{
+	lines := []string{
 		fmt.Sprintf("Context handoff (%s):", strat),
 		fmt.Sprintf("Provider context handoff. Session: %s. Covered turns: %d-%d.", sess, fromTurn, toTurn),
 		fmt.Sprintf("Source item range: %s through %s.", firstItem, lastItem),
-		fmt.Sprintf("Recover an omitted item only when the request needs it, with kong_thread_read({threadId:%q,view:\"activity\",itemId:\"<omitted item ID>\",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Turn/item IDs identify historical activity; no foreign tool calls are replayed.", sess),
-	}, "\n")
+	}
+	if includeThreadReadHint {
+		lines = append(lines, fmt.Sprintf("Recover an omitted item only when the request needs it, with kong_thread_read({threadId:%q,view:\"activity\",itemId:\"<omitted item ID>\",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Turn/item IDs identify historical activity; no foreign tool calls are replayed.", sess))
+	} else {
+		lines = append(lines, "Items included below summarize turns that ran on another provider while this thread was inactive. Turn/item IDs identify historical activity; no foreign tool calls are replayed.")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // SelectHistory chooses intact historical items that fit within budget using T3 Code's exact priority order:
@@ -531,7 +541,7 @@ func BuildPortableHistoryHandoff(
 	if budget <= 0 {
 		return ""
 	}
-	coverage := BuildHandoffCoverage(strategy, sourceSessionID, 1, len(turns), messages)
+	coverage := buildHandoffCoverage(strategy, sourceSessionID, 1, len(turns), messages, !budgetIn.OmitThreadReadHint)
 	selected := SelectHistory(messages, coverage, 0, nil, budget)
 	rendered := RenderHistory(selected.Messages, selected.Context)
 	if HistoryCost(selected.Messages, selected.Context) > budget {

@@ -112,7 +112,7 @@ type hostStreamTicket struct {
 	expiresAt    time.Time
 }
 
-// hostStreamTicketStore issues hostcap media tickets. Terminal tickets keep
+// hostStreamTicketStore issues remoteHost media tickets. Terminal tickets keep
 // their own store and compatibility rules.
 type hostStreamTicketStore struct {
 	mu      sync.Mutex

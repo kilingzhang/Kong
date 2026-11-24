@@ -1,0 +1,72 @@
+package kongd
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"time"
+)
+
+// RemoteHostBackend is the native remote-host implementation. It lives in the
+// Kong Server process, which is the only macOS TCC owner for screen recording
+// and accessibility. kongd never calls ScreenCaptureKit, AX or CGEvent itself.
+type RemoteHostBackend interface {
+	Info(ctx context.Context) (RemoteHostInfo, error)
+	Displays(ctx context.Context) ([]RemoteHostDisplay, error)
+	Windows(ctx context.Context) ([]RemoteHostWindow, error)
+	Capture(ctx context.Context, encoderID string, opts RemoteHostCaptureOptions) iter.Seq2[RemoteHostFrame, error]
+	RequestKeyframe(ctx context.Context, encoderID string) error
+	SendInput(ctx context.Context, events []RemoteHostInputEvent) error
+	Close() error
+}
+
+// RemoteHostPermissionChecker checks and drives macOS privacy prompts from inside
+// the server process. Implementations must never prompt on a passive check.
+type RemoteHostPermissionChecker interface {
+	Check(p RemoteHostPermission) (RemoteHostPermissionState, error)
+	Request(ctx context.Context, p RemoteHostPermission) (RemoteHostPermissionState, error)
+	Guide(ctx context.Context, p RemoteHostPermission) (RemoteHostPermissionState, error)
+	OpenSettings(p RemoteHostPermission) error
+}
+
+// RemoteHostIndicatorSummary is what the menu-bar sharing item shows.
+type RemoteHostIndicatorSummary struct {
+	Viewers     []string
+	Controllers []string
+}
+
+// RemoteHostIndicator is the on-screen sharing indicator with its local stop
+// action. Remote media and input are gated on it being ready.
+type RemoteHostIndicator interface {
+	Show(ctx context.Context, summary RemoteHostIndicatorSummary) error
+	Update(summary RemoteHostIndicatorSummary)
+	Hide()
+}
+
+// RemoteHostConfirmer asks the logged-in Mac user to confirm a host-level action.
+// Remote callers can never satisfy it.
+type RemoteHostConfirmer interface {
+	ConfirmLocalAction(ctx context.Context, title, message string) (bool, error)
+}
+
+// RemoteHostEnvironment is the injectable set of host-side hooks. Tests drive it
+// with a fixed clock and scripted indicator, lock and secure-input state.
+type RemoteHostEnvironment struct {
+	Clock        func() time.Time
+	ScreenLocked func() bool
+	SecureInput  func() bool
+	Indicator    RemoteHostIndicator
+	Confirmer    RemoteHostConfirmer
+	Backend      RemoteHostBackend
+	Permissions  RemoteHostPermissionChecker
+}
+
+// RemoteHostLocalUIVerifier decides whether a same-user Unix peer is the signed
+// Kong.app UI. It must look at the kernel-reported process, never at anything
+// the caller supplies.
+type RemoteHostLocalUIVerifier interface {
+	VerifyLocalUI(pid int) bool
+}
+
+// ErrRemoteHostNoLocalUI is the default verifier when none is installed.
+var ErrRemoteHostNoLocalUI = errors.New("remotehost: no trusted local UI verifier")

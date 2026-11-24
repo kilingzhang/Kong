@@ -8,7 +8,7 @@ final class RemoteAudioPlayer: @unchecked Sendable {
     private static let sampleRate: Double = 48_000
     private static let channels: UInt32 = 2
     private static let framesPerPacket: AVAudioFrameCount = 1024
-    private static let maxQueuedBuffers = 6
+    private static let maxQueuedBuffers = 5
 
     private struct ActiveResources {
         let engine: AVAudioEngine?
@@ -61,22 +61,38 @@ final class RemoteAudioPlayer: @unchecked Sendable {
 
     func decodeAndPlay(_ aacData: Data) {
         guard !aacData.isEmpty else { return }
-        lock.withLock {
+        // First pass: decode packet and check whether jitter backlog (>= ~106ms)
+        // requires flushing stale queued buffers. Always call player.stop() OUTSIDE
+        // self.lock because AVAudioPlayerNode.stop() synchronously invokes buffer
+        // completion handlers that acquire self.lock.
+        let prepared: (pcmBuf: AVAudioPCMBuffer, flushPlayer: AVAudioPlayerNode?, flushGen: UInt64)? = lock.withLock {
             guard enabled, !closed,
-                  let converter, let eng = engine, let player, let pcmFormat else { return }
-            // Drop excess packets if playback backs up (> ~128ms) to stay real-time.
-            if queuedCount >= Self.maxQueuedBuffers { return }
-            guard let pcmBuf = decodePacketLocked(converter: converter, format: pcmFormat, aac: aacData) else { return }
+                  let converter, let eng = engine, let player, let pcmFormat else { return nil }
+            guard let pcmBuf = decodePacketLocked(converter: converter, format: pcmFormat, aac: aacData) else { return nil }
             if !eng.isRunning {
                 do {
                     try eng.start()
                 } catch {
-                    return
+                    return nil
                 }
             }
+            if queuedCount >= Self.maxQueuedBuffers {
+                generation &+= 1
+                queuedCount = 0
+                return (pcmBuf, player, generation)
+            }
+            return (pcmBuf, nil, generation)
+        }
+        guard let prepared else { return }
+        if let flushPlayer = prepared.flushPlayer {
+            flushPlayer.stop()
+        }
+        lock.withLock {
+            guard enabled, !closed, generation == prepared.flushGen,
+                  let eng = engine, eng.isRunning, let player else { return }
             let gen = generation
             queuedCount += 1
-            player.scheduleBuffer(pcmBuf) { [weak self] in
+            player.scheduleBuffer(prepared.pcmBuf) { [weak self] in
                 guard let self else { return }
                 self.lock.withLock {
                     if self.generation == gen {

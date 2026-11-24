@@ -114,10 +114,19 @@ func TestAutoSessionTitleGeneration(t *testing.T) {
 
 	waitSessionTitle(t, svc, sess.ID, "修复会话标题显示")
 
-	mu.Lock()
-	gotSamples := append([]threadSampleParams(nil), samples...)
-	gotSet := append([]string(nil), upstreamSet...)
-	mu.Unlock()
+	var gotSamples []threadSampleParams
+	var gotSet []string
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		gotSamples = append([]threadSampleParams(nil), samples...)
+		gotSet = append([]string(nil), upstreamSet...)
+		mu.Unlock()
+		if len(gotSet) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if len(gotSamples) != 1 {
 		t.Fatalf("expected exactly 1 title sample and no prompt suggestion, got %+v", gotSamples)
 	}

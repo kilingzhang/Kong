@@ -192,10 +192,11 @@ final class VideoDecoder {
     /// Parses an ISO/IEC 14496-15 HEVCDecoderConfigurationRecord (hvcC) and
     /// creates a CMVideoFormatDescription for VideoToolbox HEVC decoding.
     private static func hevcFormatDescription(_ configuration: Data) throws -> CMVideoFormatDescription {
-        let parameters: [Data] = try configuration.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+        let (parameters, is10BitHDR): ([Data], Bool) = try configuration.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             guard bytes.count >= 23, bytes[0] == 1, (bytes[21] & 3) == 3 else {
                 throw RemoteviewError.invalidConfiguration
             }
+            let main10 = (bytes[1] & 0x1f) == 2 || (bytes[17] & 0x07) == 2
             let numArrays = Int(bytes[22])
             var offset = 23
             var parameters: [Data] = []
@@ -219,7 +220,15 @@ final class VideoDecoder {
                 }
             }
             guard !parameters.isEmpty else { throw RemoteviewError.invalidConfiguration }
-            return parameters
+            return (parameters, main10)
+        }
+        var extensions: CFDictionary?
+        if is10BitHDR {
+            extensions = [
+                kCVImageBufferColorPrimariesKey as String: kCVImageBufferColorPrimaries_ITU_R_2020,
+                kCVImageBufferTransferFunctionKey as String: kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ,
+                kCVImageBufferYCbCrMatrixKey as String: kCVImageBufferYCbCrMatrix_ITU_R_2020,
+            ] as CFDictionary
         }
         let retained = parameters.map { $0 as NSData }
         let pointers = retained.map { $0.bytes.assumingMemoryBound(to: UInt8.self) }
@@ -229,7 +238,7 @@ final class VideoDecoder {
             CMVideoFormatDescriptionCreateFromHEVCParameterSets(
                 allocator: kCFAllocatorDefault, parameterSetCount: parameters.count,
                 parameterSetPointers: pointers, parameterSetSizes: sizes, nalUnitHeaderLength: 4,
-                extensions: nil, formatDescriptionOut: &format
+                extensions: extensions, formatDescriptionOut: &format
             )
         }
         guard status == noErr, let format else { throw RemoteviewError.invalidConfiguration }

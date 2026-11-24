@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	maxReplayEvents        = 256
-	maxReplayBytes         = 384 * 1024
+	maxReplayEvents        = 2048
+	maxReplayBytes         = 2 * 1024 * 1024
 	maxTurnDiffBytes       = 256 * 1024
 	maxAnsweredInputBySess = 64
 )
@@ -32,10 +32,11 @@ type liveStreamItem struct {
 type sessionStreamState struct {
 	lastSeq          uint64
 	evictedSeq       uint64
-	ring             []SessionEvent
-	ringBytes        int
-	activeTurnID     string
-	liveItems        map[string]*liveStreamItem
+	ring              []SessionEvent
+	ringBytes         int
+	activeTurnID      string
+	activeTurnStartMs int64
+	liveItems         map[string]*liveStreamItem
 	liveOrder        []string
 	turnPlans        map[string]TurnItem
 	reasoningPartIdx map[string]int64
@@ -206,8 +207,9 @@ func (st *sessionStreamState) upsertLiveItemLocked(turnID, itemID string) *liveS
 		li = &liveStreamItem{
 			turnID: turnID,
 			item: TurnItem{
-				ID:     itemID,
-				Status: "running",
+				ID:          itemID,
+				Status:      "running",
+				StartedAtMs: time.Now().UnixMilli(),
 			},
 		}
 		st.liveItems[key] = li
@@ -224,6 +226,9 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 	switch ev.Type {
 	case "turn_started":
 		if ev.TurnID != "" {
+			if st.activeTurnID != ev.TurnID || st.activeTurnStartMs <= 0 {
+				st.activeTurnStartMs = time.Now().UnixMilli()
+			}
 			st.activeTurnID = ev.TurnID
 		}
 	case "item_started", "subagent_updated":
@@ -238,6 +243,13 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			if li != nil {
 				prev := li.item
 				li.item = cloneTurnItem(*ev.Item)
+				if li.item.StartedAtMs <= 0 {
+					if prev.StartedAtMs > 0 {
+						li.item.StartedAtMs = prev.StartedAtMs
+					} else {
+						li.item.StartedAtMs = time.Now().UnixMilli()
+					}
+				}
 				if li.item.Text == "" && prev.Text != "" {
 					li.item.Text = prev.Text
 				}
@@ -348,6 +360,19 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			if li != nil {
 				prev := li.item
 				next := cloneTurnItem(*ev.Item)
+				if next.StartedAtMs <= 0 && prev.StartedAtMs > 0 {
+					next.StartedAtMs = prev.StartedAtMs
+				}
+				if next.CompletedAtMs <= 0 {
+					next.CompletedAtMs = time.Now().UnixMilli()
+				}
+				if next.DurationMs <= 0 {
+					if ev.DurationMs > 0 {
+						next.DurationMs = ev.DurationMs
+					} else if next.StartedAtMs > 0 && next.CompletedAtMs > next.StartedAtMs {
+						next.DurationMs = next.CompletedAtMs - next.StartedAtMs
+					}
+				}
 				if next.Status != "failed" {
 					if len(prev.Text) > len(next.Text) && (next.Text == "" || strings.HasSuffix(next.Text, "\n…")) {
 						next.Text = prev.Text
@@ -369,6 +394,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 		if ev.TurnID != "" {
 			if st.activeTurnID == ev.TurnID {
 				st.activeTurnID = ""
+				st.activeTurnStartMs = 0
 			}
 			prefix := ev.TurnID + "\x00"
 			kept := st.liveOrder[:0]
@@ -387,6 +413,7 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 			}
 		} else {
 			st.activeTurnID = ""
+			st.activeTurnStartMs = 0
 			clear(st.liveItems)
 			st.liveOrder = nil
 			clear(st.reasoningPartIdx)
@@ -401,11 +428,17 @@ func (st *sessionStreamState) noteLiveEventLocked(ev SessionEvent) {
 }
 
 func (s *Service) deliverSessionEvent(ev SessionEvent) {
+	if ev.Type == "turn_completed" && ev.CompletedAtMs <= 0 {
+		ev.CompletedAtMs = time.Now().UnixMilli()
+	}
 	switch ev.Type {
 	case "queue_updated", "queued_turn_dispatched", "queued_turn_failed":
 		// Snapshot at delivery so a delayed event cannot publish order from
 		// before a concurrent reorder or automatic dispatch.
 		ev.QueuedTurns = s.QueuedTurns(ev.SessionID)
+	}
+	if ev.Item != nil && ev.Item.Kind == "user" {
+		s.DecorateTurnItemAttribution(ev.SessionID, ev.TurnID, ev.Item)
 	}
 	if len(ev.Text) > maxHydrateItemTextBytes {
 		if ev.Type == "turn_diff_updated" {
@@ -499,6 +532,28 @@ func (s *Service) activeSessionIDs(now time.Time) map[string]struct{} {
 		}
 	}
 	s.queueMu.Unlock()
+
+	s.schedMu.Lock()
+	if len(s.heldCompletionBySess) > 0 {
+		if seen == nil {
+			seen = make(map[string]struct{}, len(s.heldCompletionBySess))
+		}
+		for id := range s.heldCompletionBySess {
+			seen[id] = struct{}{}
+		}
+	}
+	s.schedMu.Unlock()
+
+	if provBg := s.providerBackgroundTaskCountsBySession(); len(provBg) > 0 {
+		if seen == nil {
+			seen = make(map[string]struct{}, len(provBg))
+		}
+		for id, count := range provBg {
+			if count > 0 {
+				seen[id] = struct{}{}
+			}
+		}
+	}
 
 	return s.addAntigravityActiveSessions(seen, now)
 }
@@ -638,6 +693,7 @@ func (s *Service) overlayLiveStreamOnHydrate(sessionID, activeTurnID string, tur
 		plans[tid] = cloneTurnItem(p)
 	}
 	var liveForActive []TurnItem
+	liveTurnStartMs := st.activeTurnStartMs
 	if effActive != "" {
 		prefix := effActive + "\x00"
 		for _, k := range st.liveOrder {
@@ -645,11 +701,19 @@ func (s *Service) overlayLiveStreamOnHydrate(sessionID, activeTurnID string, tur
 				continue
 			}
 			if li := st.liveItems[k]; li != nil && li.item.ID != "" {
+				if li.item.Kind == "user" && li.item.StartedAtMs > 0 && (liveTurnStartMs <= 0 || li.item.StartedAtMs < liveTurnStartMs) {
+					liveTurnStartMs = li.item.StartedAtMs
+				}
 				liveForActive = append(liveForActive, cloneTurnItem(li.item))
 			}
 		}
 	}
 	s.streamMu.Unlock()
+	if liveTurnStartMs <= 0 {
+		if cycleStart := s.currentTurnCycleStartedAt(sessionID); cycleStart > 0 {
+			liveTurnStartMs = cycleStart
+		}
+	}
 
 	for i := range turns {
 		tid := turns[i].TurnID
@@ -681,10 +745,13 @@ func (s *Service) overlayLiveStreamOnHydrate(sessionID, activeTurnID string, tur
 	}
 	if turnIdx < 0 {
 		turns = append(turns, HydrateTurn{
-			TurnID: effActive,
-			Status: string(protocol.TurnStatusInProgress),
+			TurnID:      effActive,
+			Status:      string(protocol.TurnStatusInProgress),
+			StartedAtMs: liveTurnStartMs,
 		})
 		turnIdx = len(turns) - 1
+	} else if turns[turnIdx].StartedAtMs <= 0 && liveTurnStartMs > 0 {
+		turns[turnIdx].StartedAtMs = liveTurnStartMs
 	}
 
 	ht := &turns[turnIdx]

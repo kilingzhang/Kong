@@ -17,7 +17,9 @@ private let ckFieldPayload = "payload"
 private let ckKindHost = "host"
 private let ckKindCredentialRequest = "cred_req"
 private let ckKindCredentialGrant = "cred_grant"
+private let ckKindPersonalRelays = "personal_relays"
 private let kvsHostKeyPrefix = "kong.mesh.host."
+private let kvsPersonalRelaysKey = "kong.mesh.personal-relays.v1"
 // Apple's NSUbiquitousKeyValueStore silently drops any key exceeding 64 UTF-8 bytes.
 // Keep credential request/grant keys compact (5-byte prefix + 40-char SHA-256 hex = 45 bytes).
 private let kvsCredentialKeyPrefix = "k.cg."
@@ -28,12 +30,333 @@ private let currentHostCardSchemaVersion = 4
 private let meshCredentialVersion = 1
 private let meshCredentialRequestVersion = 1
 private let meshCredentialRequestTTLSeconds: Int64 = 7 * 24 * 60 * 60
+private let meshExpiredHostGCGraceSeconds: Int64 = 24 * 60 * 60
+private let meshExpiredRequestGCGraceSeconds: Int64 = 60 * 60
+private let meshMaxLazyGCDeletesPerSync = 16
 private let meshClockSkewToleranceSeconds: Int64 = 5 * 60
+
+struct CloudKitZonePage: Sendable {
+    var modifications: [String: Data]
+    var deletions: [String]
+    var changeTokenData: Data?
+    var moreComing: Bool
+}
+
+enum CloudKitZoneFetchError: Error, Sendable {
+    case changeTokenExpired
+    case zoneMissing
+    case underlying(Error)
+}
+
+private struct CloudKitZoneCacheSnapshot: Codable, Sendable {
+    static let currentVersion = 1
+
+    var version: Int
+    var accountScope: String
+    var changeTokenData: Data?
+    var records: [String: Data]
+}
+
+// Incremental CloudKit zone sync engine with persisted CKServerChangeToken,
+// per-page checkpointing, stuck-token/max-page guards, in-flight deduplication,
+// short freshness window, and write-through coherence.
+actor CloudKitZoneSyncEngine {
+    static let defaultMaxPagesPerFetch = 24
+    static let defaultMinFetchInterval: TimeInterval = 1.5
+
+    private let cacheURL: URL?
+    private let maxPagesPerFetch: Int
+    private let minFetchInterval: TimeInterval
+    private let now: @Sendable () -> Date
+    private let fetchPage: @Sendable (Data?) async throws -> CloudKitZonePage
+
+    private var loadedFromDisk = false
+    private var accountScope = ""
+    private var changeTokenData: Data?
+    private var records: [String: Data] = [:]
+    private var lastFullSyncAt: Date?
+
+    private var inFlightScope: String?
+    private var inFlightTask: Task<Void, Never>?
+    private var waiters: [UUID: CheckedContinuation<[String: Data], Error>] = [:]
+    private var cancelledWaiters: Set<UUID> = []
+
+    init(
+        cacheURL: URL?,
+        maxPagesPerFetch: Int = CloudKitZoneSyncEngine.defaultMaxPagesPerFetch,
+        minFetchInterval: TimeInterval = CloudKitZoneSyncEngine.defaultMinFetchInterval,
+        now: @escaping @Sendable () -> Date = { Date() },
+        fetchPage: @escaping @Sendable (Data?) async throws -> CloudKitZonePage
+    ) {
+        self.cacheURL = cacheURL
+        self.maxPagesPerFetch = max(1, maxPagesPerFetch)
+        self.minFetchInterval = max(0, minFetchInterval)
+        self.now = now
+        self.fetchPage = fetchPage
+    }
+
+    func fetchAll(accountScope: String, forceRefresh: Bool = false) async throws -> [String: Data] {
+        try Task.checkCancellation()
+        loadFromDiskIfNeeded()
+
+        let scope = accountScope.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !scope.isEmpty && scope != self.accountScope {
+            resetForScope(scope)
+        }
+        let activeScope = self.accountScope
+
+        if !forceRefresh,
+           let syncedAt = lastFullSyncAt,
+           now().timeIntervalSince(syncedAt) < minFetchInterval {
+            return records
+        }
+
+        let waiterID = UUID()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if cancelledWaiters.remove(waiterID) != nil || Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                waiters[waiterID] = continuation
+                if inFlightTask == nil {
+                    inFlightScope = activeScope
+                    let task = Task<Void, Never> { [weak self] in
+                        await self?.runInFlightFetch(scope: activeScope)
+                    }
+                    inFlightTask = task
+                }
+            }
+        } onCancel: {
+            Task { [weak self] in
+                await self?.cancelWaiter(waiterID)
+            }
+        }
+    }
+
+    func recordPut(key: String, data: Data, accountScope: String? = nil) {
+        loadFromDiskIfNeeded()
+        if let rawScope = accountScope {
+            let scope = rawScope.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !scope.isEmpty && !self.accountScope.isEmpty && scope != self.accountScope {
+                return
+            }
+            if !scope.isEmpty && self.accountScope.isEmpty {
+                self.accountScope = scope
+            }
+        }
+        records[key] = data
+        persistToDisk()
+    }
+
+    func recordDelete(keys: [String], accountScope: String? = nil) {
+        guard !keys.isEmpty else { return }
+        loadFromDiskIfNeeded()
+        if let rawScope = accountScope {
+            let scope = rawScope.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !scope.isEmpty && !self.accountScope.isEmpty && scope != self.accountScope {
+                return
+            }
+        }
+        var changed = false
+        for key in keys {
+            if records.removeValue(forKey: key) != nil {
+                changed = true
+            }
+        }
+        if changed {
+            persistToDisk()
+        }
+    }
+
+    func cachedRecord(forKey key: String) -> Data? {
+        loadFromDiskIfNeeded()
+        return records[key]
+    }
+
+    func cachedStateForTesting() -> (accountScope: String, changeTokenData: Data?, records: [String: Data]) {
+        loadFromDiskIfNeeded()
+        return (accountScope, changeTokenData, records)
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        if let continuation = waiters.removeValue(forKey: id) {
+            continuation.resume(throwing: CancellationError())
+            if waiters.isEmpty {
+                inFlightTask?.cancel()
+            }
+        } else {
+            cancelledWaiters.insert(id)
+        }
+    }
+
+    private func runInFlightFetch(scope: String) async {
+        let result: Result<[String: Data], Error>
+        do {
+            let fetched = try await performIncrementalFetch(scope: scope)
+            result = .success(fetched)
+        } catch {
+            result = .failure(error)
+        }
+
+        let currentWaiters = waiters
+        waiters.removeAll()
+        cancelledWaiters.removeAll()
+        inFlightTask = nil
+        inFlightScope = nil
+
+        for continuation in currentWaiters.values {
+            continuation.resume(with: result)
+        }
+    }
+
+    private func performIncrementalFetch(scope: String) async throws -> [String: Data] {
+        for attempt in 0..<2 {
+            var token = changeTokenData
+            var pagesFetched = 0
+            var dirty = false
+            var caughtUp = false
+
+            do {
+                while pagesFetched < maxPagesPerFetch {
+                    try Task.checkCancellation()
+                    let page = try await fetchPage(token)
+                    if !scope.isEmpty && !self.accountScope.isEmpty && self.accountScope != scope {
+                        throw CancellationError()
+                    }
+                    for (key, data) in page.modifications {
+                        records[key] = data
+                    }
+                    for key in page.deletions {
+                        records.removeValue(forKey: key)
+                    }
+                    let previousToken = token
+                    let nextToken = page.changeTokenData
+                    let tokenAdvanced = (nextToken != previousToken)
+                    if let nextToken {
+                        token = nextToken
+                        changeTokenData = nextToken
+                    }
+                    pagesFetched += 1
+                    dirty = true
+
+                    if !page.moreComing {
+                        caughtUp = true
+                        break
+                    }
+                    if !tokenAdvanced && page.modifications.isEmpty && page.deletions.isEmpty {
+                        // Guard against a stuck server change token returning
+                        // moreComing=true forever without making forward progress.
+                        break
+                    }
+                }
+                if dirty {
+                    persistToDisk()
+                }
+                if caughtUp {
+                    lastFullSyncAt = now()
+                }
+                return records
+            } catch CloudKitZoneFetchError.changeTokenExpired {
+                changeTokenData = nil
+                records.removeAll()
+                lastFullSyncAt = nil
+                persistToDisk()
+                if attempt == 0 {
+                    continue
+                }
+                throw CloudKitZoneFetchError.changeTokenExpired
+            } catch CloudKitZoneFetchError.zoneMissing {
+                changeTokenData = nil
+                records.removeAll()
+                lastFullSyncAt = nil
+                persistToDisk()
+                return [:]
+            } catch {
+                if dirty {
+                    persistToDisk()
+                }
+                throw error
+            }
+        }
+        return records
+    }
+
+    private func resetForScope(_ newScope: String) {
+        inFlightTask?.cancel()
+        accountScope = newScope
+        changeTokenData = nil
+        records.removeAll()
+        lastFullSyncAt = nil
+        persistToDisk()
+    }
+
+    private func loadFromDiskIfNeeded() {
+        guard !loadedFromDisk else { return }
+        loadedFromDisk = true
+        guard let cacheURL,
+              let raw = try? Data(contentsOf: cacheURL),
+              let snap = try? PropertyListDecoder().decode(CloudKitZoneCacheSnapshot.self, from: raw),
+              snap.version == CloudKitZoneCacheSnapshot.currentVersion else {
+            return
+        }
+        accountScope = snap.accountScope
+        changeTokenData = snap.changeTokenData
+        records = snap.records
+    }
+
+    private func persistToDisk() {
+        guard let cacheURL else { return }
+        let snap = CloudKitZoneCacheSnapshot(
+            version: CloudKitZoneCacheSnapshot.currentVersion,
+            accountScope: accountScope,
+            changeTokenData: changeTokenData,
+            records: records
+        )
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        guard let encoded = try? encoder.encode(snap) else { return }
+        let fm = FileManager.default
+        let dir = cacheURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmpURL = cacheURL.appendingPathExtension("tmp-\(UUID().uuidString)")
+        do {
+            try encoded.write(to: tmpURL, options: .atomic)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpURL.path)
+            if fm.fileExists(atPath: cacheURL.path) {
+                _ = try fm.replaceItemAt(cacheURL, withItemAt: tmpURL)
+            } else {
+                try fm.moveItem(at: tmpURL, to: cacheURL)
+            }
+        } catch {
+            try? fm.removeItem(at: tmpURL)
+        }
+    }
+}
+
+private func defaultCloudKitZoneCacheURL() -> URL? {
+    guard let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+        return nil
+    }
+    return cachesDir
+        .appendingPathComponent("app.kong", isDirectory: true)
+        .appendingPathComponent("cloudkit-mesh-zone-v1.plist", isDirectory: false)
+}
+
+private func archiveChangeToken(_ token: CKServerChangeToken?) -> Data? {
+    guard let token else { return nil }
+    return try? NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
+}
+
+private func unarchiveChangeToken(_ data: Data?) -> CKServerChangeToken? {
+    guard let data else { return nil }
+    return try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: data)
+}
 
 // Unified CloudKit Private Database store for all Kong cross-device sync items
 // (host cards, credential requests, and HPKE-encrypted credential grants).
 // Uses one custom zone ("KongMesh") and one unified record type ("KongMeshItem")
-// so full-zone sync needs zero CKQuery indexes and direct O(1) lookups take ~250ms.
+// so incremental zone sync needs zero CKQuery indexes and direct O(1) lookups take ~250ms.
 private actor CloudKitMeshStore {
     static let shared = CloudKitMeshStore()
 
@@ -42,6 +365,48 @@ private actor CloudKitMeshStore {
         ownerName: CKCurrentUserDefaultName
     )
     private var zoneEnsured = false
+    private let syncEngine: CloudKitZoneSyncEngine
+
+    init() {
+        let zoneID = CKRecordZone.ID(
+            zoneName: ckMeshZoneName,
+            ownerName: CKCurrentUserDefaultName
+        )
+        self.syncEngine = CloudKitZoneSyncEngine(
+            cacheURL: defaultCloudKitZoneCacheURL(),
+            fetchPage: { tokenData in
+                let db = CKContainer(identifier: kongContainerID).privateCloudDatabase
+                let token = unarchiveChangeToken(tokenData)
+                do {
+                    let page = try await db.recordZoneChanges(
+                        inZoneWith: zoneID,
+                        since: token
+                    )
+                    var modifications: [String: Data] = [:]
+                    for (_, result) in page.modificationResultsByID {
+                        if case .success(let mod) = result,
+                           mod.record.recordType == ckMeshRecordType,
+                           let data = mod.record[ckFieldPayload] as? Data {
+                            modifications[mod.record.recordID.recordName] = data
+                        }
+                    }
+                    let deletions = page.deletions.map { $0.recordID.recordName }
+                    return CloudKitZonePage(
+                        modifications: modifications,
+                        deletions: deletions,
+                        changeTokenData: archiveChangeToken(page.changeToken),
+                        moreComing: page.moreComing
+                    )
+                } catch let ckErr as CKError where ckErr.code == .changeTokenExpired {
+                    throw CloudKitZoneFetchError.changeTokenExpired
+                } catch let ckErr as CKError where ckErr.code == .zoneNotFound || ckErr.code == .userDeletedZone {
+                    throw CloudKitZoneFetchError.zoneMissing
+                } catch {
+                    throw error
+                }
+            }
+        )
+    }
 
     private func privateDB() -> CKDatabase {
         CKContainer(identifier: kongContainerID).privateCloudDatabase
@@ -83,6 +448,7 @@ private actor CloudKitMeshStore {
                 throw err
             }
         }
+        await syncEngine.recordPut(key: key, data: data)
     }
 
     func delete(keys: [String]) async throws {
@@ -96,49 +462,34 @@ private actor CloudKitMeshStore {
                 atomically: false
             )
         } catch let ckErr as CKError where ckErr.code == .zoneNotFound || ckErr.code == .unknownItem {
+            await syncEngine.recordDelete(keys: keys)
             return
         }
+        await syncEngine.recordDelete(keys: keys)
     }
 
     func fetch(key: String) async throws -> Data? {
         let recordID = CKRecord.ID(recordName: key, zoneID: zoneID)
         do {
             let record = try await privateDB().record(for: recordID)
-            return record[ckFieldPayload] as? Data
+            let data = record[ckFieldPayload] as? Data
+            if let data {
+                await syncEngine.recordPut(key: key, data: data)
+            }
+            return data
         } catch let ckErr as CKError where ckErr.code == .unknownItem || ckErr.code == .zoneNotFound {
             return nil
         }
     }
 
-    func fetchAll() async throws -> [String: Data] {
-        var out: [String: Data] = [:]
-        var token: CKServerChangeToken? = nil
-        do {
-            while true {
-                let page = try await privateDB().recordZoneChanges(
-                    inZoneWith: zoneID,
-                    since: token
-                )
-                for (_, result) in page.modificationResultsByID {
-                    if case .success(let mod) = result,
-                       mod.record.recordType == ckMeshRecordType,
-                       let data = mod.record[ckFieldPayload] as? Data {
-                        out[mod.record.recordID.recordName] = data
-                    }
-                }
-                for deletion in page.deletions {
-                    out.removeValue(forKey: deletion.recordID.recordName)
-                }
-                token = page.changeToken
-                if !page.moreComing {
-                    break
-                }
-            }
-            zoneEnsured = true
-            return out
-        } catch let ckErr as CKError where ckErr.code == .zoneNotFound {
-            return [:]
-        }
+    func cachedRecord(forKey key: String) async -> Data? {
+        await syncEngine.cachedRecord(forKey: key)
+    }
+
+    func fetchAll(accountScope: String) async throws -> [String: Data] {
+        let out = try await syncEngine.fetchAll(accountScope: accountScope)
+        zoneEnsured = true
+        return out
     }
 }
 
@@ -171,11 +522,41 @@ func mergeMeshDictionaries(
             if let ckGrant, (kvsGrant == nil || ckGrant.issuedAtUnix >= kvsGrant!.issuedAtUnix) {
                 merged[key] = ckData
             }
+        } else if key == kvsPersonalRelaysKey {
+            let kvsUpdated = personalRelaysUpdatedAtUnix(raw: existingRaw, decoder: decoder)
+            let ckUpdated = personalRelaysUpdatedAtUnix(raw: ckData, decoder: decoder)
+            if let ckUpdated, (kvsUpdated == nil || ckUpdated >= kvsUpdated!) {
+                merged[key] = ckData
+            }
         } else {
             merged[key] = ckData
         }
     }
     return merged
+}
+
+private struct PersonalRelaysTimestampEnvelope: Decodable {
+    var updatedAtUnix: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case updatedAtUnix = "updated_at_unix"
+    }
+}
+
+private func personalRelaysUpdatedAtUnix(raw: Any, decoder: JSONDecoder) -> Int64? {
+    let data: Data?
+    if let d = raw as? Data {
+        data = d
+    } else if let s = raw as? String {
+        data = s.data(using: .utf8)
+    } else {
+        data = nil
+    }
+    guard let data,
+          let env = try? decoder.decode(PersonalRelaysTimestampEnvelope.self, from: data) else {
+        return nil
+    }
+    return env.updatedAtUnix
 }
 
 private struct StoredHostCard: Codable {
@@ -192,6 +573,8 @@ private struct StoredHostCard: Codable {
     var leaseExpiresAtUnix: Int64
     var supportsRelay: Bool
     var irohRelayURL: String?
+    var irohDirectAddrs: [String]?
+    var capabilitiesJSON: String?
 }
 
 struct StoredCredentialGrant: Codable {
@@ -314,7 +697,7 @@ final class AppleCloudService: Service {
         return encodeDevicePublicKey(privateKey.publicKey)
     }
 
-    private func loadMeshDictionary() async -> [String: Any] {
+    private func loadMeshDictionary(accountScope: String? = nil) async -> [String: Any] {
         var kvsDict: [String: Any] = [:]
         if hasKVSEntitlement() {
             let store = NSUbiquitousKeyValueStore.default
@@ -324,7 +707,13 @@ final class AppleCloudService: Service {
         guard hasCloudKitContainerEntitlement() else {
             return kvsDict
         }
-        if let ckDict = try? await CloudKitMeshStore.shared.fetchAll() {
+        let scope: String
+        if let accountScope, !accountScope.isEmpty {
+            scope = accountScope
+        } else {
+            scope = await resolveAccountScope()
+        }
+        if let ckDict = try? await CloudKitMeshStore.shared.fetchAll(accountScope: scope) {
             return mergeMeshDictionaries(kvs: kvsDict, cloudKit: ckDict)
         }
         return kvsDict
@@ -334,6 +723,9 @@ final class AppleCloudService: Service {
         if hasCloudKitContainerEntitlement() {
             if let ckData = try? await CloudKitMeshStore.shared.fetch(key: key) {
                 return ckData
+            }
+            if let cached = await CloudKitMeshStore.shared.cachedRecord(forKey: key) {
+                return cached
             }
         }
         if hasKVSEntitlement() {
@@ -400,6 +792,10 @@ final class AppleCloudService: Service {
 
         // Publish non-secret host coordinates and the non-secret device public
         // key. Credentials are stored separately as encrypted grants.
+        let cleanDirectAddrs = card.irohDirectAddrs
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let cleanCaps = card.capabilitiesJSON.trimmingCharacters(in: .whitespacesAndNewlines)
         let stored = StoredHostCard(
             schemaVersion: card.schemaVersion,
             hostID: hid,
@@ -415,7 +811,9 @@ final class AppleCloudService: Service {
             supportsRelay: card.supportsRelay,
             irohRelayURL: card.irohRelayURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? nil
-                : card.irohRelayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                : card.irohRelayURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            irohDirectAddrs: cleanDirectAddrs.isEmpty ? nil : cleanDirectAddrs,
+            capabilitiesJSON: cleanCaps.isEmpty ? nil : cleanCaps
         )
         let data = try JSONEncoder().encode(stored)
         try await saveMeshItem(key: kvsHostKeyPrefix + hid, kind: ckKindHost, data: data)
@@ -1075,7 +1473,9 @@ final class AppleCloudService: Service {
                 updatedAtUnix: stored.updatedAtUnix,
                 leaseExpiresAtUnix: stored.leaseExpiresAtUnix,
                 supportsRelay: stored.supportsRelay,
-                irohRelayURL: stored.irohRelayURL ?? ""
+                irohRelayURL: stored.irohRelayURL ?? "",
+                irohDirectAddrs: stored.irohDirectAddrs ?? [],
+                capabilitiesJSON: stored.capabilitiesJSON ?? ""
             )
             guard requested.contains(hid),
                   let recipientPrivateKey,
@@ -1135,6 +1535,12 @@ final class AppleCloudService: Service {
                 credentialIssuedAtUnix: grant.issuedAtUnix
             ))
         }
+        let staleKeys = staleMeshRecordKeysToPrune(dict: dict, now: now, limit: meshMaxLazyGCDeletesPerSync)
+        if !staleKeys.isEmpty {
+            Task {
+                await self.deleteMeshItems(keys: staleKeys)
+            }
+        }
         return out
     }
 
@@ -1144,11 +1550,8 @@ final class AppleCloudService: Service {
             let queue = DispatchQueue(label: "app.kong.netwatch")
             var lastSignature: String?
             monitor.pathUpdateHandler = { path in
-                let ifaces = path.availableInterfaces
-                    .map { "\($0.name):\($0.type)" }
-                    .sorted()
-                    .joined(separator: ",")
-                let sig = "\(path.status)|\(ifaces)"
+                let ifaces = path.availableInterfaces.map { ($0.name, "\($0.type)") }
+                let sig = networkPathSignature(status: "\(path.status)", interfaces: ifaces)
                 if let prev = lastSignature, prev != sig {
                     continuation.yield(sig)
                 }
@@ -1177,6 +1580,41 @@ final class AppleCloudService: Service {
             monitor.start(queue: queue)
         }
     }
+
+    func putPersonalRelaysJSON(payloadJSON: String) async throws {
+        guard hasICloudEntitlement() else { return }
+        let trimmed = payloadJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else {
+            return
+        }
+        try await saveMeshItem(key: kvsPersonalRelaysKey, kind: ckKindPersonalRelays, data: data)
+    }
+
+    func fetchPersonalRelaysJSON() async throws -> String {
+        guard hasICloudEntitlement() else { return "" }
+        // Reuse the incremental CloudKitMeshStore zone sync cache merged with
+        // NSUbiquitousKeyValueStore (choosing the newest updated_at_unix),
+        // avoiding an extra uncached record lookup when fetchAll just synced.
+        let dict = await loadMeshDictionary()
+        if let raw = dict[kvsPersonalRelaysKey] {
+            if let data = raw as? Data, let text = String(data: data, encoding: .utf8) {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    return trimmed
+                }
+            } else if let text = raw as? String {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    return trimmed
+                }
+            }
+        }
+        guard let data = await fetchSingleMeshItem(key: kvsPersonalRelaysKey),
+              let text = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 private func peerHostWithoutCredential(card: CloudHostCard) -> CloudPeerHost {
@@ -1187,6 +1625,62 @@ private func peerHostWithoutCredential(card: CloudHostCard) -> CloudPeerHost {
         credentialVersion: "",
         credentialIssuedAtUnix: 0
     )
+}
+
+func isTransientVirtualInterfaceName(_ name: String) -> Bool {
+    let lower = name.lowercased()
+    for prefix in ["utun", "ipsec", "llw", "awdl", "anpi", "ap", "lo"] {
+        if lower.hasPrefix(prefix) {
+            return true
+        }
+    }
+    return false
+}
+
+func networkPathSignature(status: String, interfaces: [(String, String)]) -> String {
+    let physical = interfaces
+        .filter { !isTransientVirtualInterfaceName($0.0) }
+        .map { "\($0.0):\($0.1)" }
+        .sorted()
+        .joined(separator: ",")
+    return "\(status)|\(physical)"
+}
+
+func staleMeshRecordKeysToPrune(
+    dict: [String: Any],
+    now: Int64,
+    limit: Int = meshMaxLazyGCDeletesPerSync
+) -> [String] {
+    guard limit > 0 else { return [] }
+    let decoder = JSONDecoder()
+    var stale: [String] = []
+    for key in dict.keys.sorted() {
+        if stale.count >= limit { break }
+        guard let raw = dict[key] else { continue }
+        let data: Data?
+        if let d = raw as? Data {
+            data = d
+        } else if let s = raw as? String {
+            data = s.data(using: .utf8)
+        } else {
+            data = nil
+        }
+        guard let data else { continue }
+        if key.hasPrefix(kvsHostKeyPrefix) {
+            if let card = try? decoder.decode(StoredHostCard.self, from: data),
+               card.leaseExpiresAtUnix > 0,
+               now - card.leaseExpiresAtUnix > meshExpiredHostGCGraceSeconds {
+                stale.append(key)
+            }
+        } else if key.hasPrefix(kvsCredentialRequestPrefix) {
+            if let req = try? decoder.decode(StoredCredentialRequest.self, from: data),
+               req.expiresAtUnix > 0,
+               now - req.expiresAtUnix > meshExpiredRequestGCGraceSeconds {
+                stale.append(key)
+            }
+        }
+    }
+    return stale
 }
 
 struct CodeSignatureEntitlements {

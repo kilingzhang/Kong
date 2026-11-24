@@ -22,6 +22,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 	_ "kong/internal/fdlimit"
+	"kong/internal/resourcediag"
 )
 
 var (
@@ -83,8 +84,9 @@ func ghosttyLibFilename() string {
 }
 
 type Service struct {
-	onIndex func([]SessionInfo)
-	onEvent func(Event)
+	onIndex       func([]SessionInfo)
+	onEvent       func(Event)
+	resourceEvent func(resourcediag.Event)
 
 	mu       sync.Mutex
 	closed   bool
@@ -92,10 +94,16 @@ type Service struct {
 }
 
 func NewService(onIndex func([]SessionInfo), onEvent func(Event)) *Service {
+	return NewServiceWithResourceEvents(onIndex, onEvent, nil)
+}
+
+// NewServiceWithResourceEvents reports PTY process ownership when configured.
+func NewServiceWithResourceEvents(onIndex func([]SessionInfo), onEvent func(Event), resourceEvent func(resourcediag.Event)) *Service {
 	return &Service{
-		onIndex:  onIndex,
-		onEvent:  onEvent,
-		sessions: make(map[string]*session),
+		onIndex:       onIndex,
+		onEvent:       onEvent,
+		resourceEvent: resourceEvent,
+		sessions:      make(map[string]*session),
 	}
 }
 
@@ -644,6 +652,7 @@ func (s *session) startProcess(cwd string, cmdArgs []string, initTitle bool) err
 	s.readDone = readDone
 	s.mu.Unlock()
 
+	s.recordResourceProcess("root_start", proc.Pid())
 	go s.readPTY(gen, proc, bridge, term, shellDir, readDone)
 	return nil
 }
@@ -659,6 +668,7 @@ func (s *session) readPTY(gen uint64, proc *ptyProc, bridge *ptyBridge, term *te
 	waitDone := make(chan int, 1)
 	go func() {
 		code, _ := proc.Wait()
+		s.recordResourceProcess("root_exit", proc.Pid())
 		waitDone <- code
 		// Drain buffered output written right before exit, then hang up any background
 		// descendants still holding the slave fd open.
@@ -713,6 +723,14 @@ func (s *session) readPTY(gen uint64, proc *ptyProc, bridge *ptyBridge, term *te
 		ExitCode:   code,
 	})
 	s.svc.emitIndex()
+}
+
+func (s *session) recordResourceProcess(kind string, pid int) {
+	if s.svc.resourceEvent != nil && pid > 0 {
+		s.svc.resourceEvent(resourcediag.Event{
+			Kind: kind, Group: "terminal", SessionID: s.agentSessionID, PID: pid,
+		})
+	}
 }
 
 func (s *session) handleTitle(title string) {
@@ -1440,6 +1458,17 @@ func resolveCommand(cmd []string) (string, []string, error) {
 		}
 		return path, slices.Clone(cmd), nil
 	}
+	if runtime.GOOS == "windows" {
+		for _, candidate := range []string{"pwsh.exe", "powershell.exe", strings.TrimSpace(os.Getenv("COMSPEC")), "cmd.exe"} {
+			if candidate == "" {
+				continue
+			}
+			if path, err := exec.LookPath(candidate); err == nil {
+				return path, []string{filepath.Base(path)}, nil
+			}
+		}
+		return "cmd.exe", []string{"cmd.exe"}, nil
+	}
 	shell := strings.TrimSpace(os.Getenv("SHELL"))
 	if shell == "" {
 		if runtime.GOOS == "darwin" {
@@ -1467,7 +1496,11 @@ func buildEnvironment(extra []string) []string {
 			return
 		}
 		for i, e := range env {
-			if strings.HasPrefix(e, k+"=") {
+			ek, _, hasEq := strings.Cut(e, "=")
+			if !hasEq {
+				continue
+			}
+			if (runtime.GOOS == "windows" && strings.EqualFold(ek, k)) || ek == k {
 				env[i] = kv
 				return
 			}

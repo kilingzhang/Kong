@@ -1,0 +1,440 @@
+//go:build darwin && !ios && !android
+
+package remotehostsvc
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"strconv"
+	"sync"
+	"time"
+
+	"kong/internal/kongd"
+	"kong/internal/remotehost"
+
+	"github.com/egoist/mygo/native"
+)
+
+type backend struct {
+	service remotehost.Service
+
+	mu        sync.Mutex
+	outputs   map[remotehost.CaptureOptions]*encodeOutput
+	nextID    uint64
+	closed    bool
+	workers   sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
+}
+
+type encodeOutput struct {
+	id              string
+	cancel          context.CancelFunc
+	subscribers     map[*subscriber]struct{}
+	terminal        error
+	lastKeyframeReq time.Time
+}
+
+type subscriber struct {
+	id            string
+	frames        chan kongd.RemoteHostFrame
+	needsKeyframe bool
+}
+
+var _ kongd.RemoteHostBackend = (*backend)(nil)
+
+func New() (kongd.RemoteHostBackend, error) {
+	service, err := remotehost.New()
+	if err != nil {
+		return nil, backendError(err)
+	}
+	return newBackend(service), nil
+}
+
+func newBackend(service remotehost.Service) *backend {
+	return &backend{service: service, outputs: make(map[remotehost.CaptureOptions]*encodeOutput)}
+}
+
+func (b *backend) Info(ctx context.Context) (kongd.RemoteHostInfo, error) {
+	info, err := b.service.Info(ctx)
+	return kongd.RemoteHostInfo(info), backendError(err)
+}
+
+func (b *backend) Displays(ctx context.Context) ([]kongd.RemoteHostDisplay, error) {
+	displays, err := b.service.Displays(ctx)
+	result := make([]kongd.RemoteHostDisplay, 0, len(displays))
+	for _, display := range displays {
+		result = append(result, kongd.RemoteHostDisplay(display))
+	}
+	return result, backendError(err)
+}
+
+func (b *backend) Windows(ctx context.Context) ([]kongd.RemoteHostWindow, error) {
+	windows, err := b.service.Windows(ctx)
+	result := make([]kongd.RemoteHostWindow, 0, len(windows))
+	for _, window := range windows {
+		result = append(result, kongd.RemoteHostWindow(window))
+	}
+	return result, backendError(err)
+}
+
+func (b *backend) Capture(ctx context.Context, encoderID string, opts kongd.RemoteHostCaptureOptions) iter.Seq2[kongd.RemoteHostFrame, error] {
+	options := remotehost.CaptureOptions{
+		Target: remotehost.CaptureTarget(opts.Target), Mode: remotehost.CaptureMode(opts.Mode), Codec: remotehost.Codec(opts.Codec),
+		MaxWidth: opts.MaxWidth, MaxHeight: opts.MaxHeight, FPS: opts.FPS, Quality: opts.Quality,
+		ShowCursor: opts.ShowCursor, ExcludeKong: opts.ExcludeKong, Preset: opts.Preset,
+		CaptureAudio: opts.CaptureAudio, HDR: opts.HDR, Chroma444: opts.Chroma444,
+	}
+	return func(yield func(kongd.RemoteHostFrame, error) bool) {
+		if ctx.Err() != nil {
+			return
+		}
+		sub := &subscriber{id: encoderID, frames: make(chan kongd.RemoteHostFrame, 32), needsKeyframe: true}
+		out, err := b.subscribe(options, sub)
+		if err != nil {
+			yield(kongd.RemoteHostFrame{}, err)
+			return
+		}
+		defer b.unsubscribe(options, out, sub)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case frame, ok := <-sub.frames:
+				if ctx.Err() != nil {
+					return
+				}
+				if !ok {
+					if out.terminal != nil {
+						yield(kongd.RemoteHostFrame{}, out.terminal)
+					}
+					return
+				}
+				if !yield(frame, nil) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (b *backend) subscribe(opts remotehost.CaptureOptions, sub *subscriber) (*encodeOutput, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil, native.ErrClosed
+	}
+	if out := b.outputs[opts]; out != nil {
+		out.subscribers[sub] = struct{}{}
+		return out, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	b.nextID++
+	out := &encodeOutput{
+		id: strconv.FormatUint(b.nextID, 10), cancel: cancel,
+		subscribers: map[*subscriber]struct{}{sub: {}},
+	}
+	b.outputs[opts] = out
+	b.workers.Add(1)
+	go b.runOutput(ctx, opts, out)
+	return out, nil
+}
+
+func (b *backend) unsubscribe(opts remotehost.CaptureOptions, out *encodeOutput, sub *subscriber) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(out.subscribers, sub)
+	if len(out.subscribers) == 0 && b.outputs[opts] == out {
+		delete(b.outputs, opts)
+		out.cancel()
+	}
+}
+
+func (b *backend) runOutput(ctx context.Context, opts remotehost.CaptureOptions, out *encodeOutput) {
+	defer b.workers.Done()
+	defer out.cancel()
+	var terminal error
+	for frame, err := range b.service.Capture(ctx, out.id, opts) {
+		if err != nil {
+			terminal = backendError(err)
+			break
+		}
+		value := kongd.RemoteHostFrame{
+			Data: frame.Data, Codec: kongd.RemoteHostCodec(frame.Codec), Keyframe: frame.Keyframe,
+			Width: frame.Width, Height: frame.Height, PTSMicros: frame.PTSMicros, AVCC: frame.AVCC,
+		}
+		needIDR := false
+		b.mu.Lock()
+		if b.outputs[opts] == out && !b.closed {
+			for sub := range out.subscribers {
+				if sub.offer(value) {
+					needIDR = true
+				}
+			}
+			if needIDR && time.Since(out.lastKeyframeReq) >= 250*time.Millisecond {
+				out.lastKeyframeReq = time.Now()
+			} else {
+				needIDR = false
+			}
+		}
+		b.mu.Unlock()
+		if needIDR {
+			outID := out.id
+			go func() {
+				kCtx, kCancel := context.WithTimeout(ctx, 2*time.Second)
+				defer kCancel()
+				_ = b.service.RequestKeyframe(kCtx, outID)
+			}()
+		}
+		if opts.Mode == remotehost.CaptureSnapshot {
+			break
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.outputs[opts] == out {
+		delete(b.outputs, opts)
+	}
+	out.terminal = terminal
+	for sub := range out.subscribers {
+		close(sub.frames)
+	}
+}
+
+func (s *subscriber) offer(frame kongd.RemoteHostFrame) (needIDR bool) {
+	if frame.Codec.IsAudio() {
+		// Reserve half of the subscriber buffer strictly for video so audio bursts
+		// can never evict or drop video frames.
+		if len(s.frames) >= cap(s.frames)/2 {
+			return false
+		}
+		select {
+		case s.frames <- frame:
+		default:
+		}
+		return false
+	}
+	if frame.Codec.IsVideo() {
+		if s.needsKeyframe && !frame.Keyframe {
+			return false
+		}
+		select {
+		case s.frames <- frame:
+			s.needsKeyframe = false
+			return false
+		default:
+			s.needsKeyframe = true
+			return true
+		}
+	}
+	select {
+	case <-s.frames:
+	default:
+	}
+	s.frames <- frame
+	return false
+}
+
+func (b *backend) RequestKeyframe(ctx context.Context, encoderID string) error {
+	b.mu.Lock()
+	var ids []string
+	for _, out := range b.outputs {
+		for sub := range out.subscribers {
+			if sub.id == encoderID {
+				ids = append(ids, out.id)
+				break
+			}
+		}
+	}
+	b.mu.Unlock()
+	for _, id := range ids {
+		if err := b.service.RequestKeyframe(ctx, id); err != nil {
+			return backendError(err)
+		}
+	}
+	return nil
+}
+
+func (b *backend) SetBitrate(ctx context.Context, encoderID string, bps int) error {
+	b.mu.Lock()
+	var ids []string
+	for _, out := range b.outputs {
+		for sub := range out.subscribers {
+			if sub.id == encoderID {
+				ids = append(ids, out.id)
+				break
+			}
+		}
+	}
+	b.mu.Unlock()
+	for _, id := range ids {
+		if err := b.service.SetBitrate(ctx, id, bps); err != nil {
+			return backendError(err)
+		}
+	}
+	return nil
+}
+
+func (b *backend) VerifyPeerProcess(ctx context.Context, pid int, bundleID, teamID string) (bool, error) {
+	ok, err := b.service.VerifyPeerProcess(ctx, pid, bundleID, teamID)
+	return ok, backendError(err)
+}
+
+func (b *backend) SendInput(ctx context.Context, events []kongd.RemoteHostInputEvent) error {
+	input := make([]remotehost.InputEvent, 0, len(events))
+	for _, event := range events {
+		input = append(input, remotehost.InputEvent(event))
+	}
+	return backendError(b.service.SendInput(ctx, input))
+}
+
+func (b *backend) ReleaseInput() error { return backendError(b.service.ReleaseInput()) }
+
+func (b *backend) GetClipboard(ctx context.Context, lastChangeCount int64) (kongd.RemoteHostClipboardSnapshot, error) {
+	snap, err := b.service.GetClipboard(ctx, lastChangeCount)
+	return kongd.RemoteHostClipboardSnapshot(snap), backendError(err)
+}
+
+func (b *backend) SetClipboard(ctx context.Context, text string) error {
+	return backendError(b.service.SetClipboard(ctx, text))
+}
+
+func (b *backend) SetClipboardImage(ctx context.Context, png []byte) error {
+	return backendError(b.service.SetClipboardImage(ctx, png))
+}
+
+func (b *backend) CursorShape(ctx context.Context) (string, error) {
+	shape, err := b.service.CursorShape(ctx)
+	return shape, backendError(err)
+}
+
+func (b *backend) CursorState(ctx context.Context, displayID uint32) (kongd.RemoteHostCursorState, error) {
+	st, err := b.service.CursorState(ctx, displayID)
+	return kongd.RemoteHostCursorState(st), backendError(err)
+}
+
+func (b *backend) DisplayModes(ctx context.Context, displayID uint32) ([]kongd.RemoteHostDisplayMode, error) {
+	modes, err := b.service.DisplayModes(ctx, displayID)
+	out := make([]kongd.RemoteHostDisplayMode, 0, len(modes))
+	for _, m := range modes {
+		out = append(out, kongd.RemoteHostDisplayMode(m))
+	}
+	return out, backendError(err)
+}
+
+func (b *backend) SetDisplayMode(ctx context.Context, displayID uint32, width, height int, hidpi bool) error {
+	return backendError(b.service.SetDisplayMode(ctx, displayID, width, height, hidpi))
+}
+
+func (b *backend) RestoreDisplayModes(ctx context.Context) error {
+	return backendError(b.service.RestoreDisplayModes(ctx))
+}
+
+func (b *backend) EnsureVirtualDisplay(ctx context.Context, width, height int, hidpi bool) (kongd.RemoteHostDisplay, error) {
+	disp, err := b.service.EnsureVirtualDisplay(ctx, width, height, hidpi)
+	return kongd.RemoteHostDisplay(disp), backendError(err)
+}
+
+func (b *backend) DestroyVirtualDisplay(ctx context.Context) error {
+	return backendError(b.service.DestroyVirtualDisplay(ctx))
+}
+
+func (b *backend) Apps(ctx context.Context) ([]kongd.RemoteHostApp, error) {
+	apps, err := b.service.Apps(ctx)
+	out := make([]kongd.RemoteHostApp, 0, len(apps))
+	for _, a := range apps {
+		out = append(out, kongd.RemoteHostApp(a))
+	}
+	return out, backendError(err)
+}
+
+func (b *backend) OpenApp(ctx context.Context, bundleID, path string) error {
+	return backendError(b.service.OpenApp(ctx, bundleID, path))
+}
+
+func (b *backend) FocusWindow(ctx context.Context, pid int, windowID, displayID uint32, fit bool) (kongd.RemoteHostWindowPlacement, error) {
+	placed, err := b.service.FocusWindow(ctx, pid, windowID, displayID, fit)
+	return kongd.RemoteHostWindowPlacement(placed), backendError(err)
+}
+
+func (b *backend) WindowAction(ctx context.Context, pid int, windowID uint32, action string) error {
+	return backendError(b.service.WindowAction(ctx, pid, windowID, action))
+}
+
+func (b *backend) WindowSnapshot(ctx context.Context, windowID uint32) ([]byte, error) {
+	png, err := b.service.WindowSnapshot(ctx, windowID)
+	return png, backendError(err)
+}
+
+func (b *backend) RestoreWindows(ctx context.Context) error {
+	return backendError(b.service.RestoreWindows(ctx))
+}
+
+func (b *backend) SetStateDir(ctx context.Context, dir string) error {
+	return backendError(b.service.SetStateDir(ctx, dir))
+}
+
+func (b *backend) SetKeepAwake(ctx context.Context, enabled bool) error {
+	return backendError(b.service.SetKeepAwake(ctx, enabled))
+}
+
+func (b *backend) SaveUnlockPassword(ctx context.Context, account, password string) error {
+	return backendError(b.service.SaveUnlockPassword(ctx, account, password))
+}
+
+func (b *backend) LoadUnlockPassword(ctx context.Context, account string) (string, error) {
+	pw, err := b.service.LoadUnlockPassword(ctx, account)
+	return pw, backendError(err)
+}
+
+func (b *backend) DeleteUnlockPassword(ctx context.Context, account string) error {
+	return backendError(b.service.DeleteUnlockPassword(ctx, account))
+}
+
+func (b *backend) UnlockWithPassword(ctx context.Context, password string) error {
+	return backendError(b.service.UnlockWithPassword(ctx, password))
+}
+
+func (b *backend) LockScreen(ctx context.Context) error {
+	return backendError(b.service.LockScreen(ctx))
+}
+
+func (b *backend) Close() error {
+	b.closeOnce.Do(func() {
+		b.mu.Lock()
+		b.closed = true
+		for _, out := range b.outputs {
+			out.cancel()
+		}
+		b.outputs = nil
+		b.mu.Unlock()
+		b.workers.Wait()
+		b.closeErr = backendError(b.service.Close())
+	})
+	return b.closeErr
+}
+
+func backendError(err error) error {
+	var nativeError *native.Error
+	if errors.As(err, &nativeError) {
+		switch nativeError.Code {
+		case kongd.ErrCodePermissionRequired:
+			return kongd.RemoteHostAPIError(nativeError.Code, "Kong Server needs the corresponding macOS privacy permission.")
+		case kongd.ErrCodePermissionDenied:
+			return kongd.RemoteHostAPIError(nativeError.Code, "macOS denied screen capture.")
+		case kongd.ErrCodeScreenLocked:
+			return kongd.RemoteHostAPIError(nativeError.Code, "The interactive desktop is unavailable or locked.")
+		case kongd.ErrCodeSecureInputActive:
+			return kongd.RemoteHostAPIError(nativeError.Code, "macOS secure input is active.")
+		case kongd.ErrCodeTargetReadOnly:
+			return kongd.RemoteHostAPIError(nativeError.Code, "The target is protected or does not accept this action.")
+		case kongd.ErrCodeTargetNotFound:
+			return kongd.RemoteHostAPIError(nativeError.Code, "The desktop target is no longer available.")
+		}
+	}
+	if errors.Is(err, errors.ErrUnsupported) {
+		return kongd.RemoteHostAPIError(kongd.ErrCodeRemoteHostUnsupported, "Native remote host is unavailable.")
+	}
+	return err
+}

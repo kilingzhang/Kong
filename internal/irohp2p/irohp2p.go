@@ -1,7 +1,7 @@
 // Package irohp2p embeds the Iroh (Rust) hybrid P2P QUIC transport via MyGo's
 // native module bridge. Iroh provides Ed25519-authenticated end-to-end encrypted
 // QUIC connections with instant relay connectivity, simultaneous UDP hole
-// punching, seamless relay-to-direct path upgrade, and network handoff.
+// punching, automatic relay-to-direct path upgrade, and network handoff.
 package irohp2p
 
 import (
@@ -26,7 +26,11 @@ type EndpointConfig struct {
 	SecretKeyHex string
 	// ALPN is the QUIC ALPN protocol identifier (e.g. "kong-p2p/1").
 	ALPN string
-	// RelayURL optionally overrides default relays with a single custom iroh-relay HTTPS URL.
+	// RelayURL optionally adds one or more comma/whitespace-separated custom
+	// iroh-relay HTTPS URLs. Unless DisableDefaultRelays is true, custom relays
+	// are merged with default global relays so Iroh benchmarks all relays and
+	// automatically picks the lowest-latency home relay (e.g. domestic in CN,
+	// global overseas).
 	RelayURL string
 	// ProxyURL optionally routes relay/discovery HTTPS traffic through an explicit HTTP(S) proxy.
 	ProxyURL string
@@ -59,6 +63,22 @@ type ConnInfo struct {
 	RTTMs    int64
 }
 
+// ConnStats reports live transport counters and path telemetry for blackhole
+// detection, congestion monitoring, and adaptive bitrate control.
+type ConnStats struct {
+	PathKind           string // "direct", "relay", or "p2p"
+	RTTMs              int64
+	SentPackets        uint64
+	LostPackets        uint64
+	SentBytes          uint64
+	LostBytes          uint64
+	UDPBytesTx         uint64
+	UDPBytesRx         uint64
+	CurrentMTU         int64
+	BandwidthEstimate  uint64 // bits/sec from BBRv3 when available, else 0
+	BlackHolesDetected uint64
+}
+
 // Endpoint manages a single Iroh hybrid P2P QUIC endpoint.
 //
 //mygo:native
@@ -68,6 +88,10 @@ type Endpoint interface {
 	WaitOnline(ctx context.Context) (EndpointInfo, error)
 	Accept(ctx context.Context) (Conn, error)
 	Connect(ctx context.Context, peer PeerAddr, alpn string) (Conn, error)
+	// AddPeerAddr injects newly discovered direct/relay coordinates into the
+	// endpoint's in-memory lookup so live or subsequent connections can upgrade
+	// to direct UDP without tearing down existing sessions.
+	AddPeerAddr(peer PeerAddr) error
 	NetworkChanged() error
 	Close() error
 }
@@ -75,6 +99,7 @@ type Endpoint interface {
 // Conn is an authenticated, multiplexed end-to-end encrypted Iroh QUIC connection.
 type Conn interface {
 	Info() (ConnInfo, error)
+	Stats() (ConnStats, error)
 	OpenStream(ctx context.Context) (BiStream, error)
 	AcceptStream(ctx context.Context) (BiStream, error)
 	// SendDatagram sends one unreliable, unordered QUIC datagram (RFC 9221) with zero head-of-line blocking.
@@ -92,6 +117,12 @@ type BiStream interface {
 	Write(data []byte, timeoutMs int64) (int, error)
 	WakeRead()
 	WakeWrite()
+	// SetPriority sets the QUIC send stream priority (higher values are sent first).
+	SetPriority(priority int) error
+	// Reset abruptly terminates the send half with a QUIC RESET_STREAM error code.
+	Reset(code uint32) error
+	// StopSending asks the peer to stop transmitting on the receive half (QUIC STOP_SENDING).
+	StopSending(code uint32) error
 	CloseWrite() error
 	Close() error
 }

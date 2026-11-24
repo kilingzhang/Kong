@@ -39,6 +39,8 @@ type CloudHostCard struct {
 	LeaseExpiresAtUnix int64
 	SupportsRelay      bool
 	IrohRelayURL       string
+	IrohDirectAddrs    []string
+	CapabilitiesJSON   string
 }
 
 // CloudPeerHost pairs a synced CloudHostCard with connection secrets encrypted
@@ -100,5 +102,7 @@ type Service interface {
 	RevokePeerCredentialRequest(ctx context.Context, hostID string, targetHostID string) error
 	RemoveSelfHost(ctx context.Context, hostID string, instanceID string) error
 	FetchPeerHosts(ctx context.Context, hostID string, requestedPeerIDs []string) ([]CloudPeerHost, error)
+	PutPersonalRelaysJSON(ctx context.Context, payloadJSON string) error
+	FetchPersonalRelaysJSON(ctx context.Context) (string, error)
 	WatchNetwork(ctx context.Context) iter.Seq2[string, error]
 }

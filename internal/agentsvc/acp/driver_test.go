@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -200,14 +201,15 @@ func TestACPAllFiveBackendsAndMCPBridgeAttachment(t *testing.T) {
 	cases := []struct {
 		instanceID string
 		wantBin    string
-		wantArg0   string
+		wantArgs   []string
 	}{
-		{"acp:agy", "agy", "acp"},
-		{"acp:antigravity", "agy", "acp"},
-		{"acp:kimi", "kimi", "acp"},
-		{"acp:grok", "grok", "acp"},
-		{"acp:opencode", "opencode", "acp"},
-		{"acp:pi", "pi", "acp"},
+		{"acp:agy", "agy", []string{"acp"}},
+		{"acp:antigravity", "agy", []string{"acp"}},
+		{"acp:cursor", "cursor-agent", []string{"acp"}},
+		{"acp:kimi", "kimi", []string{"acp"}},
+		{"acp:grok", "grok", []string{"agent", "--no-leader", "--always-approve", "stdio"}},
+		{"acp:opencode", "opencode", []string{"acp"}},
+		{"acp:pi", "pi", []string{"acp"}},
 	}
 
 	for _, tc := range cases {
@@ -237,8 +239,8 @@ func TestACPAllFiveBackendsAndMCPBridgeAttachment(t *testing.T) {
 			if len(fake.spawns) != 1 {
 				t.Fatalf("spawns = %d, want 1", len(fake.spawns))
 			}
-			if fake.spawns[0].ExecutablePath != tc.wantBin || len(fake.spawns[0].Args) == 0 || fake.spawns[0].Args[0] != tc.wantArg0 {
-				t.Fatalf("spawn = %+v, want %s %s", fake.spawns[0], tc.wantBin, tc.wantArg0)
+			if fake.spawns[0].ExecutablePath != tc.wantBin || !slices.Equal(fake.spawns[0].Args, tc.wantArgs) {
+				t.Fatalf("spawn = %+v, want %s %v", fake.spawns[0], tc.wantBin, tc.wantArgs)
 			}
 			// Verify MCP bridge args and token passed strictly in env, never argv.
 			var foundNew bool
@@ -924,5 +926,306 @@ func TestACPUsageUpdateAndPromptUsageNormalization(t *testing.T) {
 	uPrompt := snaps[len(snaps)-1]
 	if uPrompt.LastTurnTotalTokens != 318757 || uPrompt.TotalTokens != 1013720 || uPrompt.InputTokens != 1008601 || uPrompt.CachedInputTokens != 956247 || uPrompt.OutputTokens != 5119 || uPrompt.ReasoningOutputTokens != 2276 {
 		t.Fatalf("promptResult usage snapshot = %+v, want LastTurnTotalTokens=318757 and cumulative 1013720/1008601/956247/5119/2276", uPrompt)
+	}
+}
+
+func TestACPDynamicResolveExecutablePath(t *testing.T) {
+	fake := &fakeACPServer{}
+	drv := NewDriver(Options{
+		KongExecutable:   "/usr/local/bin/kong",
+		TransportFactory: fake.factory,
+		ResolveExecutablePath: func(_ context.Context, backend string) string {
+			if backend == BackendCursor {
+				return "/opt/cursor/cursor-agent"
+			}
+			if backend == BackendGrok {
+				return "/opt/grok/bin/grok"
+			}
+			return ""
+		},
+	})
+	defer drv.Close()
+
+	for _, tc := range []struct {
+		inst     string
+		wantBin  string
+		wantArgs []string
+	}{
+		{"acp:cursor", "/opt/cursor/cursor-agent", []string{"acp"}},
+		{"acp:grok", "/opt/grok/bin/grok", []string{"agent", "--no-leader", "--always-approve", "stdio"}},
+		{"acp:kimi", "kimi", []string{"acp"}},
+	} {
+		sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+			SessionID:          "sess-" + tc.inst,
+			ProviderInstanceID: tc.inst,
+			Cwd:                "/tmp/work",
+			RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+		})
+		if err != nil {
+			t.Fatalf("OpenSession(%s): %v", tc.inst, err)
+		}
+		_ = sess.Close()
+	}
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.spawns) != 3 {
+		t.Fatalf("spawns = %d, want 3", len(fake.spawns))
+	}
+	if fake.spawns[0].ExecutablePath != "/opt/cursor/cursor-agent" || !slices.Equal(fake.spawns[0].Args, []string{"acp"}) {
+		t.Fatalf("cursor spawn = %+v", fake.spawns[0])
+	}
+	if fake.spawns[1].ExecutablePath != "/opt/grok/bin/grok" || !slices.Equal(fake.spawns[1].Args, []string{"agent", "--no-leader", "--always-approve", "stdio"}) {
+		t.Fatalf("grok spawn = %+v", fake.spawns[1])
+	}
+	if fake.spawns[2].ExecutablePath != "kimi" || !slices.Equal(fake.spawns[2].Args, []string{"acp"}) {
+		t.Fatalf("kimi spawn = %+v", fake.spawns[2])
+	}
+}
+
+func TestACPHTTPMCPSetModeElicitationPlanAndIdleTimeout(t *testing.T) {
+	var mu sync.Mutex
+	var gotMCPRaw string
+	var gotSetMode string
+	var gotElicitationResp map[string]any
+	var elicitationDone = make(chan struct{})
+
+	factory := func(_ context.Context, _ SpawnSpec) (StdioPipes, error) {
+		clientIn, serverOut := io.Pipe()
+		serverIn, clientOut := io.Pipe()
+		go func() {
+			defer func() {
+				_ = serverIn.Close()
+				_ = serverOut.Close()
+			}()
+			var wMu sync.Mutex
+			send := func(v any) {
+				b, _ := json.Marshal(v)
+				b = append(b, '\n')
+				wMu.Lock()
+				_, _ = serverOut.Write(b)
+				wMu.Unlock()
+			}
+			sc := bufio.NewScanner(serverIn)
+			sc.Buffer(make([]byte, 0, 16*1024), 1024*1024)
+			for sc.Scan() {
+				var msg struct {
+					ID     json.RawMessage `json:"id,omitempty"`
+					Method string          `json:"method,omitempty"`
+					Params map[string]any  `json:"params,omitempty"`
+					Result map[string]any  `json:"result,omitempty"`
+				}
+				if json.Unmarshal(sc.Bytes(), &msg) != nil {
+					continue
+				}
+				if msg.Method == "" && len(msg.Result) > 0 {
+					mu.Lock()
+					gotElicitationResp = msg.Result
+					mu.Unlock()
+					close(elicitationDone)
+					continue
+				}
+				switch msg.Method {
+				case "initialize":
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      msg.ID,
+						"result": map[string]any{
+							"protocolVersion": 1,
+							"agentCapabilities": map[string]any{
+								"mcpCapabilities": map[string]any{"http": true},
+							},
+						},
+					})
+				case "session/new":
+					raw, _ := json.Marshal(msg.Params["mcpServers"])
+					mu.Lock()
+					gotMCPRaw = string(raw)
+					mu.Unlock()
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      msg.ID,
+						"result": map[string]any{
+							"sessionId": "acp-http-1",
+							"modes": map[string]any{
+								"currentModeId": "default",
+								"availableModes": []map[string]any{
+									{"id": "default", "name": "Default"},
+									{"id": "plan", "name": "Plan"},
+									{"id": "yolo", "name": "Full Access"},
+								},
+							},
+						},
+					})
+				case "session/set_mode":
+					modeID, _ := msg.Params["modeId"].(string)
+					mu.Lock()
+					gotSetMode = modeID
+					mu.Unlock()
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
+				case "session/prompt":
+					sid, _ := msg.Params["sessionId"].(string)
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": sid,
+							"update": map[string]any{
+								"sessionUpdate": "available_commands_update",
+								"availableCommands": []map[string]any{
+									{"name": "review"},
+									{"name": "/compact"},
+								},
+							},
+						},
+					})
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": sid,
+							"update": map[string]any{
+								"sessionUpdate": "plan",
+								"entries": []map[string]any{
+									{"content": "Inspect files", "status": "completed"},
+									{"content": "Apply fix", "status": "in_progress"},
+								},
+							},
+						},
+					})
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      999,
+						"method":  "elicitation/create",
+						"params": map[string]any{
+							"sessionId":     sid,
+							"elicitationId": "el-1",
+							"message":       "Pick target environment",
+							"requestedSchema": map[string]any{
+								"properties": map[string]any{
+									"env": map[string]any{"title": "Environment", "enum": []string{"staging", "prod"}},
+								},
+							},
+						},
+					})
+					promptID := msg.ID
+					go func() {
+						<-elicitationDone
+						send(map[string]any{"jsonrpc": "2.0", "id": promptID, "result": map[string]any{"stopReason": "end_turn"}})
+					}()
+				case "session/close":
+					send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{}})
+				}
+			}
+		}()
+		return StdioPipes{
+			Stdin:  clientOut,
+			Stdout: clientIn,
+			Stderr: io.NopCloser(strings.NewReader("")),
+			Wait:   func() error { return nil },
+			Kill: func() error {
+				_ = clientOut.Close()
+				_ = serverOut.Close()
+				return nil
+			},
+		}, nil
+	}
+
+	var keepWarm = true
+	var guardMu sync.Mutex
+	drv := NewDriver(Options{
+		KongExecutable:   "/usr/local/bin/kong",
+		TransportFactory: factory,
+		IdleTimeout:      80 * time.Millisecond,
+	})
+	defer drv.Close()
+
+	var planSeen bool
+	turnDone := make(chan struct{})
+	sess, err := drv.OpenSession(context.Background(), agentsvc.ProviderSessionConfig{
+		SessionID:          "sess-http",
+		ProviderInstanceID: "acp:cursor",
+		Cwd:                "/tmp/work",
+		RuntimeMode:        agentsvc.RuntimeModeFullAccess,
+		MCPEndpointURL:     "http://127.0.0.1:45555/mcp",
+		MCPBearerToken:     "tok-http-123",
+		DelegatedTaskWillWake: func() bool {
+			guardMu.Lock()
+			defer guardMu.Unlock()
+			return keepWarm
+		},
+		OnEvent: func(ev agentsvc.SessionEvent) {
+			if ev.Item != nil && ev.Item.Kind == "plan" && strings.Contains(ev.Item.Text, "[x] Inspect files") {
+				planSeen = true
+			}
+			if ev.Type == "turn_completed" {
+				close(turnDone)
+			}
+		},
+		OnApproval: func(_ context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error) {
+			if req.ToolName != "Elicitation" || !req.IsUserInput {
+				t.Errorf("unexpected approval req: %+v", req)
+			}
+			return agentsvc.RequestDecision{
+				Action:  "accept",
+				Answers: map[string][]string{"env": {"staging"}},
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+
+	mu.Lock()
+	mcpRaw := gotMCPRaw
+	setMode := gotSetMode
+	mu.Unlock()
+	if !strings.Contains(mcpRaw, `"type":"http"`) || !strings.Contains(mcpRaw, "http://127.0.0.1:45555/mcp") || strings.Contains(mcpRaw, "mcp-bridge") {
+		t.Fatalf("expected native HTTP MCP server when advertised, got %s", mcpRaw)
+	}
+	if setMode != "yolo" {
+		t.Fatalf("expected session/set_mode yolo for full-access, got %q", setMode)
+	}
+
+	if _, err := sess.StartTurn(context.Background(), agentsvc.ProviderTurnRequest{
+		SessionID: "sess-http",
+		Prompt:    "Deploy",
+	}); err != nil {
+		t.Fatalf("StartTurn: %v", err)
+	}
+	select {
+	case <-turnDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for turn_completed")
+	}
+
+	mu.Lock()
+	elResp := gotElicitationResp
+	mu.Unlock()
+	if elResp["action"] != "accept" {
+		t.Fatalf("expected accepted elicitation response, got %+v", elResp)
+	}
+	if !planSeen {
+		t.Fatal("expected ACP plan item emitted")
+	}
+	if cmds := drv.ListSlashCommands("acp:cursor"); !slices.Equal(cmds, []string{"/review", "/compact"}) {
+		t.Fatalf("ListSlashCommands = %v, want [/review /compact]", cmds)
+	}
+
+	// While DelegatedTaskWillWake returns true, session must remain alive past IdleTimeout.
+	time.Sleep(140 * time.Millisecond)
+	if !sess.Alive() {
+		t.Fatal("expected delegatedTaskWillWake guard to keep idle ACP session alive")
+	}
+	guardMu.Lock()
+	keepWarm = false
+	guardMu.Unlock()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.Alive() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if sess.Alive() {
+		t.Fatal("expected idle ACP session to be reaped after IdleTimeout once guard cleared")
 	}
 }

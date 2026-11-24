@@ -48,6 +48,12 @@ func Discover(ctx context.Context, extraCustomPaths ...string) []AgentInfo {
 			label = "macOS SSH Agent"
 		}
 		specs = append(specs, candidateSpec{kind: "system", label: label, path: envSock})
+	} else if runtime.GOOS == "windows" {
+		specs = append(specs, candidateSpec{
+			kind:  "system",
+			label: "Windows OpenSSH Agent",
+			path:  `\\.\pipe\openssh-ssh-agent`,
+		})
 	}
 
 	if home != "" {
@@ -153,9 +159,13 @@ func Discover(ctx context.Context, extraCustomPaths ...string) []AgentInfo {
 			continue
 		}
 		if !sp.explicit {
-			st, err := os.Stat(clean)
-			if err != nil || st.Mode()&os.ModeSocket == 0 {
-				continue
+			if runtime.GOOS == "windows" && strings.HasPrefix(strings.ToLower(clean), `\\.\pipe\`) {
+				// Windows OpenSSH uses a named pipe rather than a POSIX Unix socket.
+			} else {
+				st, err := os.Stat(clean)
+				if err != nil || st.Mode()&os.ModeSocket == 0 {
+					continue
+				}
 			}
 		}
 		seen[canon] = struct{}{}
@@ -178,14 +188,17 @@ func InspectSocket(ctx context.Context, kind, label, sockPath string) AgentInfo 
 		Label:      label,
 		SocketPath: clean,
 	}
-	st, err := os.Stat(clean)
-	if err != nil {
-		info.Error = err.Error()
-		return info
-	}
-	if st.Mode()&os.ModeSocket == 0 {
-		info.Error = "not a unix domain socket"
-		return info
+	isWinPipe := runtime.GOOS == "windows" && strings.HasPrefix(strings.ToLower(clean), `\\.\pipe\`)
+	if !isWinPipe {
+		st, err := os.Stat(clean)
+		if err != nil {
+			info.Error = err.Error()
+			return info
+		}
+		if st.Mode()&os.ModeSocket == 0 {
+			info.Error = "not a unix domain socket"
+			return info
+		}
 	}
 
 	sshAddBin, err := exec.LookPath("ssh-add")
@@ -199,6 +212,7 @@ func InspectSocket(ctx context.Context, kind, label, sockPath string) AgentInfo 
 	defer cancel()
 
 	cmd := exec.CommandContext(probeCtx, sshAddBin, "-L")
+	hideCmdWindow(cmd)
 	cmd.Env = withSSHAuthSock(os.Environ(), clean)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -257,7 +271,9 @@ func discoverGPGAgentSocket(ctx context.Context, home string) string {
 	if gpgConf, err := exec.LookPath("gpgconf"); err == nil {
 		pCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()
-		if out, cErr := exec.CommandContext(pCtx, gpgConf, "--list-dirs", "agent-ssh-socket").Output(); cErr == nil {
+		cmd := exec.CommandContext(pCtx, gpgConf, "--list-dirs", "agent-ssh-socket")
+		hideCmdWindow(cmd)
+		if out, cErr := cmd.Output(); cErr == nil {
 			if p := strings.TrimSpace(string(out)); p != "" {
 				return p
 			}

@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -84,8 +85,8 @@ func withActivationEnv(t *testing.T, env func(Config) helperActivationEnv) {
 }
 
 func TestHelperActivationKeepsEndpointsIndependent(t *testing.T) {
-	cfgA := activationTestConfig(t, "unix:///tmp/khc-a.sock")
-	cfgB := activationTestConfig(t, "unix:///tmp/khc-b.sock")
+	cfgA := activationTestConfig(t, "unix:///tmp/krh-a.sock")
+	cfgB := activationTestConfig(t, "unix:///tmp/krh-b.sock")
 	stageFakeHelperVersion(t, cfgA, "tag-a")
 	stageFakeHelperVersion(t, cfgB, "tag-b")
 	withActivationEnv(t, func(cfg Config) helperActivationEnv {
@@ -115,7 +116,7 @@ func TestHelperActivationKeepsEndpointsIndependent(t *testing.T) {
 }
 
 func TestHelperActivationCommitsHealthyCandidate(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-commit.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-commit.sock")
 	stageFakeHelperVersion(t, cfg, "v1")
 	stageFakeHelperVersion(t, cfg, "v2")
 	materializeTestHelper(t, cfg, "v1")
@@ -177,7 +178,7 @@ func TestHelperActivationCommitsHealthyCandidate(t *testing.T) {
 }
 
 func TestHelperActivationRollsBackUnhealthyCandidate(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-rollback.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-rollback.sock")
 	stageFakeHelperVersion(t, cfg, "v1")
 	stageFakeHelperVersion(t, cfg, "v2")
 	materializeTestHelper(t, cfg, "v1")
@@ -225,7 +226,7 @@ func TestHelperActivationRollsBackUnhealthyCandidate(t *testing.T) {
 }
 
 func TestHelperActivationMigratesLegacySymlinkToRealBundle(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-migrate.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-migrate.sock")
 	stageFakeHelperVersion(t, cfg, "v1")
 	stageFakeHelperVersion(t, cfg, "v2")
 	if err := os.Symlink(cfg.helperAppForTag("v1"), cfg.StableHelperAppPath()); err != nil {
@@ -269,7 +270,7 @@ func TestHelperActivationMigratesLegacySymlinkToRealBundle(t *testing.T) {
 }
 
 func TestHelperActivationRecoversInterruptedPending(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-recover.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-recover.sock")
 	stageFakeHelperVersion(t, cfg, "v1")
 	stageFakeHelperVersion(t, cfg, "v2")
 	// Simulate a process that died after swapping the candidate bundle in but
@@ -297,8 +298,8 @@ func TestHelperActivationRecoversInterruptedPending(t *testing.T) {
 
 func TestHelperVersionGCKeepsReferencedVersions(t *testing.T) {
 	stateDir := t.TempDir()
-	cfgA := Config{StateDir: stateDir, Endpoint: "unix:///tmp/khc-gc-a.sock"}
-	cfgB := Config{StateDir: stateDir, Endpoint: "unix:///tmp/khc-gc-b.sock"}
+	cfgA := Config{StateDir: stateDir, Endpoint: "unix:///tmp/krh-gc-a.sock"}
+	cfgB := Config{StateDir: stateDir, Endpoint: "unix:///tmp/krh-gc-b.sock"}
 	for _, cfg := range []Config{cfgA, cfgB} {
 		if err := os.MkdirAll(cfg.ServerDir(), 0700); err != nil {
 			t.Fatal(err)
@@ -338,7 +339,7 @@ func TestHelperVersionGCKeepsReferencedVersions(t *testing.T) {
 
 func TestHelperVersionGCKeepsCurrentSymlinkTarget(t *testing.T) {
 	stateDir := t.TempDir()
-	cfg := Config{StateDir: stateDir, Endpoint: "unix:///tmp/khc-gc-current.sock"}
+	cfg := Config{StateDir: stateDir, Endpoint: "unix:///tmp/krh-gc-current.sock"}
 	if err := os.MkdirAll(cfg.ServerDir(), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -368,16 +369,16 @@ func TestHelperVersionGCKeepsCurrentSymlinkTarget(t *testing.T) {
 }
 
 func TestServerStopRefusesWhileDesktopShared(t *testing.T) {
-	env := newHostCapTestEnv(t, true)
+	env := newRemoteHostTestEnv(t, true)
 	srv, err := NewServer(Config{StateDir: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Shutdown()
-	srv.hostcap = env.mgr
+	srv.remoteHost = env.mgr
 
 	subj := env.localUI(env.mgr)
-	res := mustStart(t, env.mgr, subj, HostCapCaptureOptions{Target: HostCapTarget{Kind: "display", DisplayID: 1}})
+	res := mustStart(t, env.mgr, subj, RemoteHostCaptureOptions{Target: RemoteHostTarget{Kind: "display", DisplayID: 1}})
 	if err := env.mgr.AttachViewer(newViewer(env.mgr, res.SessionID, subj)); err != nil {
 		t.Fatal(err)
 	}
@@ -390,11 +391,11 @@ func TestServerStopRefusesWhileDesktopShared(t *testing.T) {
 }
 
 // TestHelperActivationRollsBackWhenNativeBackendMissing covers the failure the
-// status call cannot see: hostcap.status still answers after the backend falls
+// status call cannot see: remotehost.status still answers after the backend falls
 // back to unsupported, so the trial must be failed on the missing feature and
 // the previous version has to come back up.
 func TestHelperActivationRollsBackWhenNativeBackendMissing(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-native-rollback.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-native-rollback.sock")
 	stageFakeHelperVersion(t, cfg, "v1")
 	stageFakeHelperVersion(t, cfg, "v2")
 	materializeTestHelper(t, cfg, "v1")
@@ -441,32 +442,32 @@ func TestHelperActivationRollsBackWhenNativeBackendMissing(t *testing.T) {
 	}
 }
 
-func TestHostCapNativeExpectedFollowsShippedLibrary(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-native-expected.sock")
-	if hostCapNativeExpected(cfg, "v1") {
-		t.Fatal("a candidate without libHostcap.dylib must not require the native backend")
+func TestRemoteHostNativeExpectedFollowsShippedLibrary(t *testing.T) {
+	cfg := activationTestConfig(t, "unix:///tmp/krh-native-expected.sock")
+	if remoteHostNativeExpected(cfg, "v1") {
+		t.Fatal("a candidate without libRemotehost.dylib must not require the native backend")
 	}
-	dylib := filepath.Join(cfg.helperAppForTag("v2"), "Contents", "Frameworks", "libHostcap.dylib")
+	dylib := filepath.Join(cfg.helperAppForTag("v2"), "Contents", "Frameworks", "libRemotehost.dylib")
 	if err := os.MkdirAll(filepath.Dir(dylib), 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(dylib, []byte("not a real library"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !hostCapNativeExpected(cfg, "v2") {
-		t.Fatal("a candidate shipping libHostcap.dylib must require the native backend")
+	if !remoteHostNativeExpected(cfg, "v2") {
+		t.Fatal("a candidate shipping libRemotehost.dylib must require the native backend")
 	}
 }
 
 func TestTrialHelperJobPinsStableBundleLibraries(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-trial-env.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-trial-env.sock")
 	cfg.OwnerBundleID = "app.kong.beta"
 	stageFakeHelperVersion(t, cfg, "v2")
 	frameworks := filepath.Join(cfg.helperAppForTag("v2"), "Contents", "Frameworks")
 	if err := os.MkdirAll(frameworks, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(frameworks, "libHostcap.dylib"), []byte("hostcap stub"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(frameworks, "libRemotehost.dylib"), []byte("remotehost stub"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(frameworks, "libApplecloud.dylib"), []byte("applecloud stub"), 0600); err != nil {
@@ -479,12 +480,12 @@ func TestTrialHelperJobPinsStableBundleLibraries(t *testing.T) {
 		t.Fatalf("trial label = %q", job.Label)
 	}
 	stableFrameworks := filepath.Join(cfg.StableHelperAppPath(), "Contents", "Frameworks")
-	wantHostcap := filepath.Join(stableFrameworks, "libHostcap.dylib")
-	if resolved, err := filepath.EvalSymlinks(wantHostcap); err == nil {
-		wantHostcap = resolved
+	wantRemotehost := filepath.Join(stableFrameworks, "libRemotehost.dylib")
+	if resolved, err := filepath.EvalSymlinks(wantRemotehost); err == nil {
+		wantRemotehost = resolved
 	}
-	if got := job.EnvironmentVariables["MYGO_NATIVE_HOSTCAP"]; got != wantHostcap {
-		t.Fatalf("MYGO_NATIVE_HOSTCAP = %q, want %q", got, wantHostcap)
+	if got := job.EnvironmentVariables["MYGO_NATIVE_REMOTEHOST"]; got != wantRemotehost {
+		t.Fatalf("MYGO_NATIVE_REMOTEHOST = %q, want %q", got, wantRemotehost)
 	}
 	wantApplecloud := filepath.Join(stableFrameworks, "libApplecloud.dylib")
 	if resolved, err := filepath.EvalSymlinks(wantApplecloud); err == nil {
@@ -512,7 +513,7 @@ func TestMaterializeHelperBundlePreservesCodeSignatureAcrossSwap(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS codesign verification")
 	}
-	cfg := activationTestConfig(t, "unix:///tmp/khc-sig.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-sig.sock")
 	running, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -584,7 +585,7 @@ func TestMaterializeHelperBundlePreservesCodeSignatureAcrossSwap(t *testing.T) {
 }
 
 func TestActivatedHelperExeOnlyReturnsACommittedVersion(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-fallback.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-fallback.sock")
 	if got := activatedHelperExe(cfg); got != "" {
 		t.Fatalf("activation record absent, got %q", got)
 	}
@@ -621,7 +622,7 @@ func TestActivatedHelperExeOnlyReturnsACommittedVersion(t *testing.T) {
 // the trial can pass while the permanent KeepAlive instance fails, and in that
 // case Active must never move to the candidate.
 func TestPrepareHelperActivationLeavesPendingUntilPermanentHealthy(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-pending.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-pending.sock")
 	stageFakeHelperVersion(t, cfg, "v1")
 	stageFakeHelperVersion(t, cfg, "v2")
 	materializeTestHelper(t, cfg, "v1")
@@ -675,7 +676,7 @@ func TestPrepareHelperActivationLeavesPendingUntilPermanentHealthy(t *testing.T)
 }
 
 func TestPrepareHelperActivationCommitsAfterPermanentHealth(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-commit2.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-commit2.sock")
 	stageFakeHelperVersion(t, cfg, "v1")
 	stageFakeHelperVersion(t, cfg, "v2")
 	materializeTestHelper(t, cfg, "v1")
@@ -711,7 +712,7 @@ func TestPrepareHelperActivationCommitsAfterPermanentHealth(t *testing.T) {
 }
 
 func TestRecoverPendingHelperCommitsHealthyPending(t *testing.T) {
-	cfg := activationTestConfig(t, "unix:///tmp/khc-recover.sock")
+	cfg := activationTestConfig(t, "unix:///tmp/krh-recover.sock")
 	stageFakeHelperVersion(t, cfg, "v1")
 	stageFakeHelperVersion(t, cfg, "v2")
 	materializeTestHelper(t, cfg, "v2")
@@ -734,5 +735,60 @@ func TestRecoverPendingHelperCommitsHealthyPending(t *testing.T) {
 	}
 	if got := stableHelperTag(t, cfg); got != "v2" {
 		t.Fatalf("stable bundle = %s, want v2", got)
+	}
+}
+
+func TestStopDetachedHelperAndWaitWaitsForExitBeforeReturning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix signal test")
+	}
+	cfg := activationTestConfig(t, "unix:///tmp/krh-wait-exit.sock")
+	// Spawn a short-lived child process that sleeps until SIGTERM.
+	cmd := exec.Command("/bin/sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleep child: %v", err)
+	}
+	pid := cmd.Process.Pid
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-done
+	})
+
+	recBytes, err := json.Marshal(RuntimeRecord{PID: pid, Endpoint: cfg.Endpoint})
+	if err != nil {
+		t.Fatalf("marshal runtime record: %v", err)
+	}
+	if err := writeFileAtomic(cfg.RuntimePath(), recBytes, 0600); err != nil {
+		t.Fatalf("write runtime record: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	stopDetachedHelperAndWait(ctx, cfg)
+	if processAlive(pid) {
+		t.Fatalf("expected pid %d to have exited before stopDetachedHelperAndWait returned", pid)
+	}
+}
+
+func TestParseLaunchdPrintPID(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin launchctl output parser")
+	}
+	sample := `gui/501/app.kong.server.abc.trial = {
+	active count = 1
+	path = /tmp/job.plist
+	state = running
+	pid = 61339
+	last exit code = (never exited)
+}`
+	if got := parseLaunchdPrintPID(sample); got != 61339 {
+		t.Fatalf("parseLaunchdPrintPID = %d, want 61339", got)
+	}
+	if got := parseLaunchdPrintPID("state = not running\n"); got != 0 {
+		t.Fatalf("parseLaunchdPrintPID(no pid) = %d, want 0", got)
 	}
 }

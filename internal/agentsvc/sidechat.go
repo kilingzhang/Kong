@@ -111,7 +111,7 @@ func (s *Service) CloseSideChat(ctx context.Context, sessionID string) (IndexSna
 	if sess.SideChat != nil {
 		ownTurnCount = len(sess.SideChat.OwnTurnIDs)
 	}
-	if !sess.IsSideChat() || sess.IsRetainedSideChat() || sess.MessageCount > 0 || ownTurnCount > 0 || sess.Status == "running" {
+	if !sess.IsSideChat() || sess.IsRetainedSideChat() || sess.MessageCount > 0 || ownTurnCount > 0 || sess.Status == "running" || s.hasBackgroundWorkForSession(sessionID, time.Now()) {
 		return IndexSnapshot{}, false, nil
 	}
 	snap, err := s.DeleteSession(ctx, sessionID)
@@ -137,7 +137,7 @@ func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (Sess
 	if err := mergeBackTargetError(parent, side.ID); err != nil {
 		return Session{}, IndexSnapshot{}, err
 	}
-	if side.Status == "running" || side.ActiveNativeThreadID() == "" || s.hasQueuedTurns(side.ID) {
+	if side.Status == "running" || s.hasBackgroundWorkForSession(side.ID, time.Now()) || side.ActiveNativeThreadID() == "" || s.hasQueuedTurns(side.ID) {
 		return Session{}, IndexSnapshot{}, errSideChatNeedsCompletedTurn
 	}
 	hyd, err := s.HydrateSession(ctx, side.ID)
@@ -146,7 +146,7 @@ func (s *Service) MergeBackSideChat(ctx context.Context, sessionID string) (Sess
 	}
 	turns := hyd.Turns
 	lastCompleted := latestSideChatCompletedTurn(turns)
-	if lastCompleted < 0 || hyd.ActiveTurnID != "" || hyd.Session.Status == "running" || len(hyd.QueuedTurns) > 0 {
+	if lastCompleted < 0 || hyd.ActiveTurnID != "" || hyd.Session.HasActiveWork() || len(hyd.QueuedTurns) > 0 {
 		return Session{}, IndexSnapshot{}, errSideChatNeedsCompletedTurn
 	}
 	digest := buildMergeBackDigest(turns[:lastCompleted+1])

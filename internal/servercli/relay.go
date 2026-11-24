@@ -30,7 +30,7 @@ import (
 
 func dispatchRelayGroup(args []string) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		fmt.Fprintln(os.Stderr, "Usage: kong relay serve [--listen :8443] [--token <secret>] [--host <public-host>] [--cert file --key file | --insecure-http] [--state-dir dir]")
+		fmt.Fprintln(os.Stderr, "Usage: kong relay serve [--listen :8443] [--token <secret>] [--host <public-host>] [--cert file --key file | --insecure-http] [--state-dir dir] [--apns-key AuthKey.p8 --apns-key-id KEYID --apns-team-id TEAMID]")
 		return 0
 	}
 	switch args[0] {
@@ -45,13 +45,21 @@ func dispatchRelayGroup(args []string) int {
 func runRelayServe(args []string) int {
 	fs := flag.NewFlagSet("relay serve", flag.ContinueOnError)
 	var (
-		listenAddr   = fs.String("listen", ":8443", "address to listen on (e.g. :8443 or :443)")
-		token        = fs.String("token", "", "shared relay bearer token (auto-generated and persisted if omitted)")
-		publicHost   = fs.String("host", "", "public hostname or IP used to print the ready-to-paste relay URL")
-		certFile     = fs.String("cert", "", "path to TLS certificate PEM (auto-generated self-signed cert if omitted)")
-		keyFile      = fs.String("key", "", "path to TLS private key PEM")
-		insecureHTTP = fs.Bool("insecure-http", false, "serve plain HTTP (only use behind a TLS-terminating reverse proxy like Caddy/Nginx)")
-		stateDir     = fs.String("state-dir", "", "directory to store auto-generated relay token and TLS certificate")
+		listenAddr       = fs.String("listen", ":8443", "address to listen on (e.g. :8443 or :443)")
+		udpListenAddr    = fs.String("udp-listen", "", "optional UDP datagram relay listen address (e.g. :8443; defaults to same port as --listen, set 'off' to disable)")
+		token            = fs.String("token", "", "shared relay bearer token (auto-generated and persisted if omitted)")
+		publicHost       = fs.String("host", "", "public hostname or IP used to print the ready-to-paste relay URL")
+		certFile         = fs.String("cert", "", "path to TLS certificate PEM (auto-generated self-signed cert if omitted)")
+		keyFile          = fs.String("key", "", "path to TLS private key PEM")
+		insecureHTTP     = fs.Bool("insecure-http", false, "serve plain HTTP (only use behind a TLS-terminating reverse proxy like Caddy/Nginx)")
+		stateDir         = fs.String("state-dir", "", "directory to store auto-generated relay token and TLS certificate")
+		apnsKeyPath      = fs.String("apns-key", strings.TrimSpace(os.Getenv("KONG_APNS_KEY_PATH")), "path to Apple APNs .p8 private key (or set KONG_APNS_PRIVATE_KEY_P8)")
+		apnsKeyID        = fs.String("apns-key-id", strings.TrimSpace(os.Getenv("KONG_APNS_KEY_ID")), "Apple APNs 10-character Key ID")
+		apnsTeamID       = fs.String("apns-team-id", strings.TrimSpace(os.Getenv("KONG_APNS_TEAM_ID")), "Apple Developer Team ID")
+		apnsBundleID     = fs.String("apns-bundle-id", strings.TrimSpace(os.Getenv("KONG_APNS_BUNDLE_ID")), "iOS app bundle identifier (default: app.kong)")
+		apnsAuthToken    = fs.String("apns-token", strings.TrimSpace(os.Getenv("KONG_APNS_RELAY_TOKEN")), "optional Bearer token required for /v1/apns/live-activity (defaults to --token unless --apns-public)")
+		apnsPublic       = fs.Bool("apns-public", false, "allow rate-limited unauthenticated /v1/apns/live-activity calls (for public App Store/TestFlight relay)")
+		apnsAllowSandbox = fs.Bool("apns-allow-sandbox", true, "allow forwarding environment=sandbox pushes to api.sandbox.push.apple.com")
 	)
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -114,6 +122,40 @@ func runRelayServe(args []string) int {
 
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	rs := relay.NewServer(tok, logger)
+
+	apnsKeyPEM := []byte(strings.ReplaceAll(strings.TrimSpace(os.Getenv("KONG_APNS_PRIVATE_KEY_P8")), `\n`, "\n"))
+	if p := strings.TrimSpace(*apnsKeyPath); p != "" {
+		rawKey, rErr := os.ReadFile(p)
+		if rErr != nil {
+			fmt.Fprintf(os.Stderr, "kong relay: read --apns-key %s: %v\n", p, rErr)
+			return 1
+		}
+		apnsKeyPEM = rawKey
+	}
+	apnsEnabled := len(apnsKeyPEM) > 0 || strings.TrimSpace(*apnsKeyID) != "" || strings.TrimSpace(*apnsTeamID) != ""
+	if apnsEnabled {
+		apnsTok := strings.TrimSpace(*apnsAuthToken)
+		if *apnsPublic {
+			apnsTok = ""
+		} else if apnsTok == "" {
+			apnsTok = tok
+		}
+		apnsRelay, aErr := relay.NewAPNSRelay(relay.APNSConfig{
+			KeyID:         *apnsKeyID,
+			TeamID:        *apnsTeamID,
+			BundleID:      *apnsBundleID,
+			PrivateKeyPEM: apnsKeyPEM,
+			AllowSandbox:  *apnsAllowSandbox,
+			AuthToken:     apnsTok,
+			Logger:        logger,
+		})
+		if aErr != nil {
+			fmt.Fprintf(os.Stderr, "kong relay: configure APNs relay: %v\n", aErr)
+			return 1
+		}
+		rs.SetAPNSRelay(apnsRelay)
+	}
+
 	httpSrv := &http.Server{
 		Handler:           rs.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -133,13 +175,39 @@ func runRelayServe(args []string) int {
 	}
 
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	udpAddr := strings.TrimSpace(*udpListenAddr)
+	if udpAddr == "" {
+		udpAddr = *listenAddr
+	}
+	udpCtx, udpCancel := context.WithCancel(context.Background())
+	defer udpCancel()
+	udpEnabled := false
+	if !strings.EqualFold(udpAddr, "off") && !strings.EqualFold(udpAddr, "none") {
+		if uAddr, rErr := net.ResolveUDPAddr("udp", udpAddr); rErr == nil {
+			if uConn, lErr := net.ListenUDP("udp", uAddr); lErr == nil {
+				udpEnabled = true
+				go func() {
+					_ = rs.UDPRelay().Serve(udpCtx, uConn)
+				}()
+			} else {
+				logger.Printf("relay: udp listener %s unavailable (%v); continuing TCP/TLS relay only", udpAddr, lErr)
+			}
+		}
+	}
 	hostForURL := strings.TrimSpace(*publicHost)
 	if hostForURL == "" {
 		hostForURL = "<your-server-ip-or-domain>"
 	}
 	shareURL := relay.FormatKongRelayURL(net.JoinHostPort(hostForURL, port), tok, tlsFP, useTLS)
-	fmt.Printf("Kong Relay listening on %s (TLS=%v)\n", ln.Addr().String(), useTLS)
+	fmt.Printf("Kong Relay listening on %s (TLS=%v, UDP=%v, Roster=true, APNs=%v)\n", ln.Addr().String(), useTLS, udpEnabled, apnsEnabled)
 	fmt.Printf("Paste this Relay URL into Kong Settings -> Devices & Network -> Advanced:\n  %s\n", shareURL)
+	if apnsEnabled {
+		scheme := "https"
+		if !useTLS {
+			scheme = "http"
+		}
+		fmt.Printf("APNs Live Activity endpoint:\n  %s://%s/v1/apns/live-activity\n", scheme, net.JoinHostPort(hostForURL, port))
+	}
 
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)

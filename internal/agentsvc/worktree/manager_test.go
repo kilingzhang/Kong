@@ -336,3 +336,74 @@ func TestReleaseSafetyAndReclaimOrphans(t *testing.T) {
 		t.Fatalf("expected 0 remaining leases, got %+v", list)
 	}
 }
+
+func TestWorktreeAcquireStartFromOriginAndDefaultBranch(t *testing.T) {
+	ctx := context.Background()
+	originBare := t.TempDir()
+	workClone := t.TempDir()
+	pusherClone := t.TempDir()
+	stateDir := t.TempDir()
+
+	runGit := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Kong Test",
+			"GIT_AUTHOR_EMAIL=test@kong.local",
+			"GIT_COMMITTER_NAME=Kong Test",
+			"GIT_COMMITTER_EMAIL=test@kong.local",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v in %s failed: %v\n%s", args, dir, err, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	runGit(originBare, "init", "--bare", "--initial-branch=main")
+	runGit(workClone, "clone", originBare, ".")
+	runGit(workClone, "checkout", "-b", "main")
+	if err := os.WriteFile(filepath.Join(workClone, "README.md"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(workClone, "add", "README.md")
+	runGit(workClone, "commit", "-m", "v1")
+	runGit(workClone, "push", "-u", "origin", "main")
+
+	// Push a newer commit to origin/main from a separate clone so workClone's local main lags behind origin/main.
+	runGit(pusherClone, "clone", originBare, ".")
+	if err := os.WriteFile(filepath.Join(pusherClone, "README.md"), []byte("v2-from-origin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(pusherClone, "add", "README.md")
+	runGit(pusherClone, "commit", "-m", "v2")
+	runGit(pusherClone, "push", "origin", "main")
+	originHead := runGit(pusherClone, "rev-parse", "HEAD")
+
+	mgr, err := NewManager(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	lease, err := mgr.Acquire(ctx, agentsvc.WorktreeAcquireOptions{
+		ProjectID:       "proj-origin",
+		ProjectRoot:     workClone,
+		MemberName:      "sched",
+		StartFromOrigin: true,
+	})
+	if err != nil {
+		t.Fatalf("Acquire(StartFromOrigin=true): %v", err)
+	}
+	defer func() { _ = mgr.Release(ctx, lease.ID, true) }()
+
+	if lease.BaseSHA != originHead {
+		t.Fatalf("expected worktree BaseSHA=%s (origin/main), got %s (BaseRef=%q)", originHead, lease.BaseSHA, lease.BaseRef)
+	}
+	gotContent, err := os.ReadFile(filepath.Join(lease.Path, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(gotContent)) != "v2-from-origin" {
+		t.Fatalf("expected worktree file from origin/main, got %q", string(gotContent))
+	}
+}

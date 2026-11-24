@@ -20,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"kong/internal/resourcediag"
 )
 
 const (
@@ -263,6 +265,7 @@ type agyReadTextFileResponse struct {
 
 type agyACPClientOptions struct {
 	Spec            AntigravitySpawnSpec
+	ResourceEvent   func(resourcediag.Event)
 	ClientVersion   string
 	RuntimeVersion  string
 	ClientFileReads bool
@@ -339,6 +342,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 		}
 		return nil, err
 	}
+	pipes.Wait = TrackResourceProcess(opts.ResourceEvent, EngineAntigravity, "", pipes.PID, pipes.Wait)
 
 	reqCtx, reqCancel := context.WithCancel(context.Background())
 	c := &agyACPClient{
@@ -458,6 +462,7 @@ func startAntigravityACPClient(ctx context.Context, opts agyACPClientOptions) (*
 
 func spawnAntigravityStdioProcess(spec AntigravitySpawnSpec) (AntigravityStdioPipes, error) {
 	cmd := exec.Command(spec.ExecutablePath, spec.Args...)
+	hideCmdWindow(cmd)
 	if spec.Dir != "" {
 		cmd.Dir = spec.Dir
 	}
@@ -484,6 +489,7 @@ func spawnAntigravityStdioProcess(spec AntigravitySpawnSpec) (AntigravityStdioPi
 		return AntigravityStdioPipes{}, err
 	}
 	return AntigravityStdioPipes{
+		PID:    cmd.Process.Pid,
 		Stdin:  stdinPipe,
 		Stdout: stdoutPipe,
 		Stderr: stderrPipe,
@@ -601,6 +607,10 @@ exit 0
 		return os.WriteFile(filepath.Join(shimDir, name), []byte(script), 0700)
 	}
 
+	if runtime.GOOS == "windows" {
+		// Windows does not use POSIX open/xdg-open shell shims; rely on stderr/URL output.
+		return captureFile, nil
+	}
 	if runtime.GOOS == "darwin" {
 		if err := writeShim("open", "/usr/bin/open"); err != nil {
 			return "", err

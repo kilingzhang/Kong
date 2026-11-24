@@ -13,15 +13,17 @@ import (
 // Canonical ACP backend slugs supported by the standard ACP ProviderDriver.
 const (
 	BackendAntigravity = agentsvc.EngineAntigravity // "antigravity" (alias "agy")
+	BackendCursor      = agentsvc.EngineCursor      // "cursor" (alias "cursor-agent")
 	BackendKimi        = agentsvc.EngineKimi        // "kimi"
 	BackendGrok        = agentsvc.EngineGrok        // "grok"
 	BackendOpenCode    = agentsvc.EngineOpenCode    // "opencode"
-	BackendPi          = agentsvc.EnginePi          // "pi"
+	BackendPi          = agentsvc.EnginePi          // "pi" (legacy pi-acp bridge; native Pi runs via internal/agentsvc/pi)
 )
 
-// SupportedBackends lists all 5 supported ACP backend slugs in canonical order.
+// SupportedBackends lists all 6 supported ACP backend slugs in canonical order.
 var SupportedBackends = []string{
 	BackendAntigravity,
+	BackendCursor,
 	BackendKimi,
 	BackendGrok,
 	BackendOpenCode,
@@ -36,8 +38,8 @@ type BackendConfig struct {
 	Env            []string
 }
 
-// NormalizeBackend maps raw backend names, aliases (e.g. "agy"), or ProviderInstanceIDs
-// (e.g. "acp:kimi", "acp:agy", "acp:opencode:work") to one of the 5 canonical ACP backend slugs.
+// NormalizeBackend maps raw backend names, aliases (e.g. "agy", "cursor-agent"), or ProviderInstanceIDs
+// (e.g. "acp:kimi", "acp:cursor", "acp:agy", "acp:opencode:work") to one of the canonical ACP backend slugs.
 func NormalizeBackend(raw string) (string, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if strings.HasPrefix(s, "acp:") {
@@ -49,6 +51,8 @@ func NormalizeBackend(raw string) (string, bool) {
 	switch s {
 	case "agy", BackendAntigravity:
 		return BackendAntigravity, true
+	case "cursor-agent", BackendCursor:
+		return BackendCursor, true
 	case BackendKimi:
 		return BackendKimi, true
 	case BackendGrok:
@@ -75,6 +79,12 @@ func DefaultBackendConfig(backend string) (BackendConfig, error) {
 			ExecutablePath: "agy",
 			Args:           []string{"acp"},
 		}, nil
+	case BackendCursor:
+		return BackendConfig{
+			Backend:        BackendCursor,
+			ExecutablePath: "cursor-agent",
+			Args:           []string{"acp"},
+		}, nil
 	case BackendKimi:
 		return BackendConfig{
 			Backend:        BackendKimi,
@@ -85,7 +95,7 @@ func DefaultBackendConfig(backend string) (BackendConfig, error) {
 		return BackendConfig{
 			Backend:        BackendGrok,
 			ExecutablePath: "grok",
-			Args:           []string{"acp"},
+			Args:           []string{"agent", "--no-leader", "stdio"},
 		}, nil
 	case BackendOpenCode:
 		return BackendConfig{
@@ -102,6 +112,49 @@ func DefaultBackendConfig(backend string) (BackendConfig, error) {
 	default:
 		return BackendConfig{}, fmt.Errorf("unsupported ACP backend %q", backend)
 	}
+}
+
+// RuntimeArgsForBackend returns runtime-mode-aware CLI launch arguments for an ACP backend.
+func RuntimeArgsForBackend(backend, runtimeMode string) []string {
+	norm, ok := NormalizeBackend(backend)
+	if !ok {
+		return nil
+	}
+	mode := agentsvc.NormalizeRuntimeMode(runtimeMode)
+	if norm == BackendGrok {
+		if mode == agentsvc.RuntimeModeFullAccess {
+			return []string{"agent", "--no-leader", "--always-approve", "stdio"}
+		}
+		return []string{"agent", "--no-leader", "stdio"}
+	}
+	base, err := DefaultBackendConfig(norm)
+	if err != nil {
+		return nil
+	}
+	return base.Args
+}
+
+// BuildKongHTTPMCPServer builds an ACP native HTTP MCP server descriptor for agents that
+// advertise `agentCapabilities.mcpCapabilities.http: true`, avoiding spawning an extra
+// `kong __internal mcp-bridge` stdio subprocess.
+func BuildKongHTTPMCPServer(endpointURL, bearerToken string) (map[string]any, bool) {
+	ep := strings.TrimSpace(endpointURL)
+	if ep == "" {
+		return nil, false
+	}
+	headers := make([]map[string]string, 0, 1)
+	if tok := strings.TrimSpace(bearerToken); tok != "" {
+		headers = append(headers, map[string]string{
+			"name":  "Authorization",
+			"value": "Bearer " + tok,
+		})
+	}
+	return map[string]any{
+		"type":    "http",
+		"name":    "kong",
+		"url":     ep,
+		"headers": headers,
+	}, true
 }
 
 // MCPServerEnvVar represents one ACP stdio MCP server environment binding.

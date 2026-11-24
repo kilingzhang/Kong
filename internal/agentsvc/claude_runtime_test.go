@@ -5,14 +5,276 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"kong/internal/usagesvc"
 )
+
+// Done is read by RefreshClaudeStatusForInstance once the caller has joined a refresh.
+type claudeRefreshWaitContext struct {
+	context.Context
+	waiting chan struct{}
+}
+
+func (ctx claudeRefreshWaitContext) Done() <-chan struct{} {
+	close(ctx.waiting)
+	return ctx.Context.Done()
+}
+
+func newClaudeRefreshTestService(t *testing.T, script string, probe ClaudeProbeFunc, opts Options) *Service {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a fake POSIX Claude executable")
+	}
+	for _, key := range []string{"KONG_SERVER_SOCK", "KONG_SERVER", "KONG_STATE_DIR"} {
+		t.Setenv(key, "")
+	}
+	stateDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	bin := filepath.Join(stateDir, "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config, err := json.Marshal(persistedExternalCLIsDoc{
+		UpdatePolicy: BinaryUpdatePolicyManual,
+		Runtimes: map[string]persistedExtCLIRuntime{
+			EngineClaude: {Config: CodexBinaryConfig{Mode: BinaryModeCustom, CustomBinaryPath: bin}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "external-clis.json"), config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts.StateDir = stateDir
+	opts.PurePATHOnly = true
+	opts.ClaudeProbeFunc = probe
+	svc, err := New(opts)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	return svc
+}
+
+func waitClaudeRefreshTest[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case value := <-ch:
+		return value
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for Claude refresh")
+		var zero T
+		return zero
+	}
+}
+
+func TestClaudeStatusRefreshCoalescesConcurrentCallers(t *testing.T) {
+	var probes, broadcasts atomic.Int32
+	probeStarted := make(chan struct{}, 8)
+	release := make(chan struct{})
+	svc := newClaudeRefreshTestService(t, `
+printf '%s\n' "$1" >> "$0.calls"
+printf '%s\n' '2.1.329 (Claude Code)'`, func(ctx context.Context, _, _ string, _ []string) (ClaudeCapabilitiesProbe, error) {
+		probes.Add(1)
+		probeStarted <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ClaudeCapabilitiesProbe{}, ctx.Err()
+		}
+		return ClaudeCapabilitiesProbe{
+			Email: "shared@example.test", SubscriptionType: "pro",
+			UsageLimits: &usagesvc.ProviderAccountLimits{},
+		}, nil
+	}, Options{OnClaudeStatusChanged: func(ClaudeStatus) { broadcasts.Add(1) }})
+
+	leaderCtx, cancelLeader := context.WithCancel(t.Context())
+	defer cancelLeader()
+	leaderDone := make(chan error, 1)
+	go func() {
+		_, err := svc.RefreshClaudeStatus(leaderCtx, false)
+		leaderDone <- err
+	}()
+	waitClaudeRefreshTest(t, probeStarted)
+
+	waiterCtx := claudeRefreshWaitContext{Context: t.Context(), waiting: make(chan struct{})}
+	waiterDone := make(chan error, 1)
+	waiterStatus := make(chan ClaudeStatus, 1)
+	go func() {
+		status, err := svc.RefreshClaudeStatusForInstance(waiterCtx, "claude:default", true)
+		waiterStatus <- status
+		waiterDone <- err
+	}()
+	waitClaudeRefreshTest(t, waiterCtx.waiting)
+	cancelLeader()
+	if err := waitClaudeRefreshTest(t, leaderDone); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled refresh returned %v", err)
+	}
+	close(release)
+	if err := waitClaudeRefreshTest(t, waiterDone); err != nil {
+		t.Fatalf("shared refresh failed: %v", err)
+	}
+	if status := waitClaudeRefreshTest(t, waiterStatus); !status.Probed || status.Email != "shared@example.test" {
+		t.Fatalf("shared refresh returned %+v", status)
+	}
+	if got := probes.Load(); got != 1 {
+		t.Fatalf("concurrent refreshes ran %d capability probes, want 1", got)
+	}
+	if got := broadcasts.Load(); got != 1 {
+		t.Fatalf("concurrent refreshes broadcast %d statuses, want 1", got)
+	}
+
+	if _, err := svc.RefreshClaudeStatus(t.Context(), false); err != nil {
+		t.Fatalf("cached refresh: %v", err)
+	}
+	if got := probes.Load(); got != 1 {
+		t.Fatalf("non-forced refresh ran %d capability probes, want 1", got)
+	}
+	if _, err := svc.RefreshClaudeStatus(t.Context(), true); err != nil {
+		t.Fatalf("forced refresh: %v", err)
+	}
+	if got := probes.Load(); got != 2 {
+		t.Fatalf("forced refresh ran %d capability probes, want 2", got)
+	}
+	calls, err := os.ReadFile(filepath.Join(svc.stateDir, "claude.calls"))
+	if err != nil || string(calls) != "--version\n" {
+		t.Fatalf("version calls = %q, %v, want one --version launch", calls, err)
+	}
+}
+
+func TestClaudeStatusRefreshCancelsWhenLastCallerLeaves(t *testing.T) {
+	var probes atomic.Int32
+	firstStarted := make(chan struct{})
+	firstCanceled := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	defer close(releaseFirst)
+	svc := newClaudeRefreshTestService(t, `printf '%s\n' '2.1.329 (Claude Code)'`,
+		func(ctx context.Context, _, _ string, _ []string) (ClaudeCapabilitiesProbe, error) {
+			if probes.Add(1) == 1 {
+				close(firstStarted)
+				<-ctx.Done()
+				close(firstCanceled)
+				<-releaseFirst
+				return ClaudeCapabilitiesProbe{}, ctx.Err()
+			}
+			return ClaudeCapabilitiesProbe{Email: "retry@example.test", SubscriptionType: "pro"}, nil
+		}, Options{})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := svc.RefreshClaudeStatus(ctx, true)
+		firstDone <- err
+	}()
+	waitClaudeRefreshTest(t, firstStarted)
+	cancel()
+	if err := waitClaudeRefreshTest(t, firstDone); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled caller returned %v", err)
+	}
+	waitClaudeRefreshTest(t, firstCanceled)
+
+	retryCtx, cancelRetry := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelRetry()
+	status, err := svc.RefreshClaudeStatus(retryCtx, true)
+	if err != nil || status.Email != "retry@example.test" || probes.Load() != 2 {
+		t.Fatalf("retry returned status %+v, error %v, after %d probes", status, err, probes.Load())
+	}
+}
+
+func TestClaudeStatusRefreshDoesNotCacheOldConfig(t *testing.T) {
+	oldStarted := make(chan struct{})
+	releaseOld := make(chan struct{})
+	defer close(releaseOld)
+	svc := newClaudeRefreshTestService(t, `printf '%s\n' '2.1.329 (Claude Code)'`,
+		func(_ context.Context, _, _ string, env []string) (ClaudeCapabilitiesProbe, error) {
+			email := "new@example.test"
+			for _, variable := range env {
+				if variable == "KONG_TEST_CLAUDE_ACCOUNT=old" {
+					close(oldStarted)
+					<-releaseOld
+					email = "old@example.test"
+				}
+			}
+			return ClaudeCapabilitiesProbe{Email: email, SubscriptionType: "pro"}, nil
+		}, Options{})
+	svc.claudeMu.Lock()
+	svc.claudeCfg = normalizeClaudeConfig(ClaudeConfig{Env: map[string]string{"KONG_TEST_CLAUDE_ACCOUNT": "old"}})
+	svc.claudeMu.Unlock()
+	oldDone := make(chan error, 1)
+	go func() {
+		_, err := svc.RefreshClaudeStatus(t.Context(), true)
+		oldDone <- err
+	}()
+	waitClaudeRefreshTest(t, oldStarted)
+
+	status, err := svc.ConfigureClaude(t.Context(), ClaudeConfig{Env: map[string]string{"KONG_TEST_CLAUDE_ACCOUNT": "new"}})
+	if err != nil || status.Email != "new@example.test" {
+		t.Fatalf("new configuration status = %+v, %v", status, err)
+	}
+	select {
+	case releaseOld <- struct{}{}:
+	case <-time.After(5 * time.Second):
+		t.Fatal("old probe did not return")
+	}
+	if err := waitClaudeRefreshTest(t, oldDone); !errors.Is(err, context.Canceled) {
+		t.Fatalf("old configuration refresh returned %v", err)
+	}
+	if status = svc.ClaudeStatus(t.Context()); status.Email != "new@example.test" {
+		t.Fatalf("old probe overwrote the new configuration status: %+v", status)
+	}
+}
+
+func TestClaudeStatusRefreshCoalescesColdVersionFailure(t *testing.T) {
+	svc := newClaudeRefreshTestService(t, `printf '%s\n' "$1" >> "$0.calls"; exit 1`,
+		func(context.Context, string, string, []string) (ClaudeCapabilitiesProbe, error) {
+			return ClaudeCapabilitiesProbe{}, errors.New("unexpected capability probe")
+		}, Options{})
+
+	type result struct {
+		status ClaudeStatus
+		err    error
+	}
+	refresh := func(ctx context.Context, force bool) <-chan result {
+		done := make(chan result, 1)
+		go func() {
+			status, err := svc.RefreshClaudeStatus(ctx, force)
+			done <- result{status, err}
+		}()
+		return done
+	}
+	leader := claudeRefreshWaitContext{Context: t.Context(), waiting: make(chan struct{})}
+	waiter := claudeRefreshWaitContext{Context: t.Context(), waiting: make(chan struct{})}
+	// Hold version discovery until both callers have joined the refresh.
+	first, second := func() (<-chan result, <-chan result) {
+		svc.extCLIMu.Lock()
+		defer svc.extCLIMu.Unlock()
+		first := refresh(leader, false)
+		waitClaudeRefreshTest(t, leader.waiting)
+		second := refresh(waiter, true)
+		waitClaudeRefreshTest(t, waiter.waiting)
+		return first, second
+	}()
+	for _, done := range []<-chan result{first, second} {
+		got := waitClaudeRefreshTest(t, done)
+		if got.err != nil || got.status.Installed || got.status.Error == "" {
+			t.Fatalf("refresh with invalid version returned %+v, %v", got.status, got.err)
+		}
+	}
+	calls, err := os.ReadFile(filepath.Join(svc.stateDir, "claude.calls"))
+	if err != nil || string(calls) != "--version\n" {
+		t.Fatalf("version calls = %q, %v, want one --version launch", calls, err)
+	}
+}
 
 func TestClaudeProbeClassificationModelsAndEffortCaps(t *testing.T) {
 	// 1. Subscription classification (Pro/Max/Ultra/Team/Enterprise).
@@ -65,23 +327,24 @@ func TestClaudeProbeClassificationModelsAndEffortCaps(t *testing.T) {
 	}
 
 	// 4. Merge models + effort capping (global cap + per-model cap + custom models).
+	// Aligns with T3 Code capClaudeCatalogEffort: capped options stay valid and are relabeled
+	// in EffortLabels ("Max (capped to High)") rather than removed.
 	merged := mergeClaudeModels(probe.Models, []string{"my-custom-model"}, probe.GlobalMaxEffort, probe.EffortCaps)
 	var foundGateway, foundOpus, foundCustom bool
 	for _, m := range merged {
 		switch m.Model {
 		case "custom-sonnet-gateway":
 			foundGateway = true
-			for _, e := range m.SupportedEfforts {
-				if e == "max" || e == "xhigh" {
-					t.Fatalf("expected global cap high to filter %q from %+v", e, m.SupportedEfforts)
-				}
+			if got := m.EffortLabels["max"]; got != "Max (capped to High)" {
+				t.Fatalf("expected global cap high to relabel max as 'Max (capped to High)', got %q (%+v)", got, m.EffortLabels)
 			}
 		case "claude-opus-4-6":
 			foundOpus = true
-			for _, e := range m.SupportedEfforts {
-				if e == "high" || e == "max" || e == "xhigh" {
-					t.Fatalf("expected per-model cap medium to filter %q from %+v", e, m.SupportedEfforts)
-				}
+			if got := m.EffortLabels["high"]; got != "High (capped to Medium)" {
+				t.Fatalf("expected per-model cap medium to relabel high as 'High (capped to Medium)', got %q (%+v)", got, m.EffortLabels)
+			}
+			if got := m.EffortLabels["max"]; got != "Max (capped to Medium)" {
+				t.Fatalf("expected per-model cap medium to relabel max as 'Max (capped to Medium)', got %q (%+v)", got, m.EffortLabels)
 			}
 		case "my-custom-model":
 			foundCustom = true
@@ -227,6 +490,83 @@ func TestClaudeTranscriptHistoryAndResumeSessionAt(t *testing.T) {
 	}
 	if turns[0].Items[0].Kind != "user" || turns[0].Items[1].Kind != "thought" || turns[0].Items[3].Kind != "assistant" {
 		t.Fatalf("unexpected item ordering in turn 1: %+v", turns[0].Items)
+	}
+	if turns[0].StartedAtMs <= 0 || turns[0].CompletedAtMs <= turns[0].StartedAtMs || turns[0].DurationMs != turns[0].CompletedAtMs-turns[0].StartedAtMs {
+		t.Fatalf("expected hydrated turn 1 duration from timestamps, got start=%d end=%d dur=%d", turns[0].StartedAtMs, turns[0].CompletedAtMs, turns[0].DurationMs)
+	}
+	if turns[0].Items[0].StartedAtMs != turns[0].StartedAtMs || turns[0].Items[1].StartedAtMs <= 0 {
+		t.Fatalf("expected item StartedAtMs populated from transcript timestamps, got user=%d thought=%d", turns[0].Items[0].StartedAtMs, turns[0].Items[1].StartedAtMs)
+	}
+	if turns[0].Items[2].StartedAtMs <= 0 {
+		t.Fatalf("expected tool StartedAtMs populated from tool_use, got %+v", turns[0].Items[2])
+	}
+
+	// Verify tool_result populates tool CompletedAtMs and DurationMs and extends turn DurationMs.
+	trCfgDir := t.TempDir()
+	trSlug := filepath.Join(trCfgDir, "projects", "-tmp-demo")
+	if err := os.MkdirAll(trSlug, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toolResJSONL := filepath.Join(trSlug, "tool-res-ts.jsonl")
+	trLines := []map[string]any{
+		{
+			"type":      "user",
+			"uuid":      "u-tr-1",
+			"sessionId": "tool-res-ts",
+			"cwd":       "/tmp/demo",
+			"timestamp": "2026-11-20T10:00:00Z",
+			"message":   map[string]any{"role": "user", "content": "Run tests"},
+		},
+		{
+			"type":      "assistant",
+			"uuid":      "a-tr-1",
+			"sessionId": "tool-res-ts",
+			"timestamp": "2026-11-20T10:00:02Z",
+			"message": map[string]any{
+				"role": "assistant",
+				"content": []map[string]any{
+					{"type": "tool_use", "id": "tu-bash", "name": "Bash", "input": map[string]any{"command": "go test ."}},
+				},
+			},
+		},
+		{
+			"type":      "user",
+			"uuid":      "u-tr-res",
+			"sessionId": "tool-res-ts",
+			"timestamp": "2026-11-20T10:00:07Z",
+			"message": map[string]any{
+				"role": "user",
+				"content": []map[string]any{
+					{"type": "tool_result", "tool_use_id": "tu-bash", "content": "ok"},
+				},
+			},
+		},
+		{
+			"type":      "assistant",
+			"uuid":      "a-tr-2",
+			"sessionId": "tool-res-ts",
+			"timestamp": "2026-11-20T10:00:10Z",
+			"message": map[string]any{
+				"role":    "assistant",
+				"content": []map[string]any{{"type": "text", "text": "All green."}},
+			},
+		},
+	}
+	var trSB strings.Builder
+	for _, ln := range trLines {
+		raw, _ := json.Marshal(ln)
+		trSB.Write(raw)
+		trSB.WriteByte('\n')
+	}
+	if err := os.WriteFile(toolResJSONL, []byte(trSB.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trTurns, _ := ReadClaudeTranscriptTurns(trCfgDir, "tool-res-ts")
+	if len(trTurns) != 1 || trTurns[0].DurationMs != 10_000 {
+		t.Fatalf("expected 10000ms turn duration from Claude JSONL, got %+v", trTurns)
+	}
+	if len(trTurns[0].Items) < 3 || trTurns[0].Items[1].DurationMs != 5_000 {
+		t.Fatalf("expected 5000ms tool duration from tool_use -> tool_result, got %+v", trTurns[0].Items)
 	}
 
 	// ResolveClaudeResumeSessionAt(keepTurns=1) returns a-1.
@@ -537,7 +877,7 @@ func TestClaudeInstancesTextGenUpgradeAdvisoryAndEnvTrampoline(t *testing.T) {
 	if len(reqsOld) == 0 {
 		t.Fatal("expected upgrade-required models for Claude CLI 2.0.50")
 	}
-	if msg := FormatClaudeVersionUpgradeMessage("2.0.50"); !strings.Contains(msg, "v2.1.0+") {
+	if msg := FormatClaudeVersionUpgradeMessage("2.0.50"); !strings.Contains(msg, "v2.1.280+") {
 		t.Fatalf("unexpected upgrade advisory message: %q", msg)
 	}
 	if reqsNew := ResolveClaudeUpdateRequiredModels("2.1.330"); len(reqsNew) != 0 {
@@ -557,9 +897,8 @@ func TestClaudeInstancesTextGenUpgradeAdvisoryAndEnvTrampoline(t *testing.T) {
 	if strings.Contains(gotEfforts, "ultracode") || !strings.Contains(gotEfforts, "xhigh") {
 		t.Fatalf("expected ultracode normalized to xhigh, got %+v", ultraProbe.Models[0].SupportedEfforts)
 	}
-	gotTiers := strings.Join(ultraProbe.Models[0].ServiceTiers, ",")
-	if !strings.Contains(gotTiers, "ultracode") {
-		t.Fatalf("expected ultracode marker in ServiceTiers, got %+v", ultraProbe.Models[0].ServiceTiers)
+	if !ultraProbe.Models[0].SupportsUltracodeMode() {
+		t.Fatalf("expected orthogonal SupportsUltracodeMode() == true, got %+v", ultraProbe.Models[0])
 	}
 
 	// 2. Unix env -C trampoline wraps cwd when available.

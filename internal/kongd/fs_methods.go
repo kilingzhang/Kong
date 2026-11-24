@@ -136,6 +136,7 @@ func runBoundedGit(ctx context.Context, dir string, args ...string) ([]byte, boo
 	fullArgs = append(fullArgs, "--no-optional-locks", "-C", dir)
 	fullArgs = append(fullArgs, args...)
 	cmd := exec.CommandContext(runCtx, gitBin, fullArgs...)
+	hideCmdWindow(cmd)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 
 	stdout, err := cmd.StdoutPipe()
@@ -495,6 +496,14 @@ func (s *Server) registerFSMethods() {
 		if !st.IsDir() {
 			dir = filepath.Dir(targetPath)
 		}
+		if in.BranchOnly {
+			root, branch, isRepo := resolveGitBranchFast(dir)
+			return FSGitInfoOutput{
+				IsRepo: isRepo,
+				Root:   root,
+				Branch: branch,
+			}, nil
+		}
 		topRaw, _, err := runBoundedGit(ctx, dir, "rev-parse", "--show-toplevel")
 		if err != nil {
 			return FSGitInfoOutput{IsRepo: false}, nil
@@ -700,4 +709,74 @@ func (s *Server) registerFSMethods() {
 		}
 		return map[string]any{"path": targetPath, "created": true}, nil
 	})
+}
+
+// resolveGitBranchFast resolves the repository root and current branch directly
+// from .git/HEAD without spawning git subprocesses or scanning untracked files.
+func resolveGitBranchFast(startDir string) (root, branch string, isRepo bool) {
+	dir := filepath.Clean(startDir)
+	for range 16 {
+		dotGit := filepath.Join(dir, ".git")
+		info, err := os.Stat(dotGit)
+		if err == nil {
+			gitDir := dotGit
+			if !info.IsDir() {
+				raw, readErr := readSmallFileHeadFS(dotGit, 4096)
+				if readErr != nil {
+					return "", "", false
+				}
+				line := strings.TrimSpace(raw)
+				const prefix = "gitdir:"
+				if !strings.HasPrefix(strings.ToLower(line), prefix) {
+					return "", "", false
+				}
+				target := strings.TrimSpace(line[len(prefix):])
+				if target == "" {
+					return "", "", false
+				}
+				if !filepath.IsAbs(target) {
+					target = filepath.Clean(filepath.Join(dir, target))
+				}
+				gitDir = target
+			}
+			headRaw, headErr := readSmallFileHeadFS(filepath.Join(gitDir, "HEAD"), 4096)
+			if headErr != nil {
+				return dir, "", true
+			}
+			headLine := strings.TrimSpace(headRaw)
+			if strings.HasPrefix(headLine, "ref:") {
+				ref := strings.TrimSpace(strings.TrimPrefix(headLine, "ref:"))
+				if strings.HasPrefix(ref, "refs/heads/") {
+					return dir, strings.TrimPrefix(ref, "refs/heads/"), true
+				}
+				if ref != "" {
+					return dir, filepath.Base(ref), true
+				}
+				return dir, "", true
+			}
+			if len(headLine) >= 7 {
+				return dir, headLine[:7], true
+			}
+			return dir, "", true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "", "", false
+}
+
+func readSmallFileHeadFS(p string, limit int64) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	buf, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return "", err
+	}
+	return string(buf), nil
 }

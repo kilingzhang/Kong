@@ -376,6 +376,13 @@ func (s *Service) canSessionReadThread(caller Session, targetID string) bool {
 }
 
 func (s *Service) loadTurnsForThreadRead(ctx context.Context, target Session) ([]HydrateTurn, error) {
+	if len(target.DistinctProviderEngines()) > 1 {
+		_, proj, _ := s.store.FindSessionAny(target.ID)
+		buckets, _, _ := s.loadMultiEngineTurnBuckets(ctx, target, proj, true)
+		turns := mergeChronologicalMultiEngineTurns(buckets)
+		turns, _ = s.overlayLiveStreamOnHydrate(target.ID, s.activeTurn(target.ID), turns)
+		return turns, nil
+	}
 	switch {
 	case s.usesSharedAntigravityRuntime(target):
 		hist := s.loadAntigravitySessionData(target.ID)
@@ -391,7 +398,8 @@ func (s *Service) loadTurnsForThreadRead(ctx context.Context, target Session) ([
 		hist := s.loadClaudeSessionData(target.ID)
 		turns := hist.Turns
 		if len(turns) == 0 && target.ActiveNativeThreadID() != "" {
-			if nativeTurns, err := ReadClaudeTranscriptTurns(s.ResolveClaudeConfigDir(), target.ActiveNativeThreadID()); err == nil && len(nativeTurns) > 0 {
+			cfgDir := s.ResolveClaudeConfigDirForInstance(target.UserSelection.ProviderInstanceID)
+			if nativeTurns, _ := ReadClaudeTranscriptTurns(cfgDir, target.ActiveNativeThreadID()); len(nativeTurns) > 0 {
 				turns = nativeTurns
 			}
 		}

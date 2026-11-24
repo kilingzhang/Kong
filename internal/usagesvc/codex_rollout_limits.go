@@ -15,37 +15,47 @@ import (
 
 const codexRolloutTailReadBytes = 256 * 1024
 
-func (s *Service) readCodexAuthIdentity() (email string, plan string, authMode string) {
-	codexHome := s.getenv("CODEX_HOME")
+// ReadCodexAuthIdentity extracts email, ChatGPT account/workspace ID, plan type, and auth mode
+// from Codex's auth.json (resolving CODEX_HOME or ~/.codex when codexHome is empty).
+func ReadCodexAuthIdentity(codexHome string) (email, accountID, plan, authMode string) {
+	codexHome = strings.TrimSpace(codexHome)
 	if codexHome == "" {
-		if s.homeDir == "" {
-			return "", "", ""
+		codexHome = strings.TrimSpace(os.Getenv("CODEX_HOME"))
+	}
+	if codexHome == "" {
+		homeDir, err := os.UserHomeDir()
+		if err != nil || homeDir == "" {
+			return "", "", "", ""
 		}
-		codexHome = filepath.Join(s.homeDir, ".codex")
-	} else {
-		codexHome = s.expandPath(codexHome)
+		codexHome = filepath.Join(homeDir, ".codex")
+	} else if strings.HasPrefix(codexHome, "~/") {
+		if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
+			codexHome = filepath.Join(homeDir, codexHome[2:])
+		}
 	}
 	raw, err := os.ReadFile(filepath.Join(codexHome, "auth.json"))
 	if err != nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	var doc struct {
 		AuthMode string `json:"auth_mode"`
 		Tokens   struct {
-			IDToken string `json:"id_token"`
+			IDToken   string `json:"id_token"`
+			AccountID string `json:"account_id"`
 		} `json:"tokens"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	authMode = strings.TrimSpace(doc.AuthMode)
+	accountID = strings.TrimSpace(doc.Tokens.AccountID)
 	parts := strings.Split(doc.Tokens.IDToken, ".")
 	if len(parts) < 2 {
-		return "", "", authMode
+		return "", accountID, "", authMode
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", "", authMode
+		return "", accountID, "", authMode
 	}
 	var claims struct {
 		Email string         `json:"email"`
@@ -53,11 +63,27 @@ func (s *Service) readCodexAuthIdentity() (email string, plan string, authMode s
 	}
 	if json.Unmarshal(payload, &claims) == nil {
 		email = strings.TrimSpace(claims.Email)
+		if id, ok := claims.Auth["chatgpt_account_id"].(string); ok && strings.TrimSpace(id) != "" {
+			accountID = strings.TrimSpace(id)
+		}
 		if p, ok := claims.Auth["chatgpt_plan_type"].(string); ok {
 			plan = strings.TrimSpace(p)
 		}
 	}
-	return email, plan, authMode
+	return email, accountID, plan, authMode
+}
+
+func (s *Service) readCodexAuthIdentity() (email, accountID, plan, authMode string) {
+	codexHome := s.getenv("CODEX_HOME")
+	if codexHome == "" {
+		if s.homeDir == "" {
+			return "", "", "", ""
+		}
+		codexHome = filepath.Join(s.homeDir, ".codex")
+	} else {
+		codexHome = s.expandPath(codexHome)
+	}
+	return ReadCodexAuthIdentity(codexHome)
 }
 
 type codexRolloutRateWindow struct {
@@ -210,12 +236,15 @@ func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
 				continue
 			}
 
-			email, authPlan, authMode := s.readCodexAuthIdentity()
+			email, accountID, authPlan, authMode := s.readCodexAuthIdentity()
 			plan := strings.TrimSpace(rl.PlanType)
 			if plan == "" {
 				plan = authPlan
 			}
 			key := email
+			if key == "" {
+				key = accountID
+			}
 			if key == "" {
 				key = "codex-default"
 			}
@@ -228,14 +257,15 @@ func (s *Service) readFallbackCodexRolloutLimits() []ProviderAccountLimits {
 				}
 			}
 			return []ProviderAccountLimits{{
-				Driver:     ProviderCodex,
-				AccountKey: key,
-				Email:      email,
-				AuthMode:   authMode,
-				PlanType:   plan,
-				CheckedAt:  s.now().UTC().Format(time.RFC3339),
-				Windows:    windows,
-				Credits:    credits,
+				Driver:      ProviderCodex,
+				AccountKey:  key,
+				Email:       email,
+				WorkspaceID: accountID,
+				AuthMode:    authMode,
+				PlanType:    plan,
+				CheckedAt:   s.now().UTC().Format(time.RFC3339),
+				Windows:     windows,
+				Credits:     credits,
 			}}
 		}
 	}

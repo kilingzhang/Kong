@@ -64,6 +64,7 @@ type InteractionState struct {
 	ZoomMode          bool
 	PointerLock       bool
 	TrackpadMode      bool
+	AppMode           bool
 	CursorShape       string
 	ChromeBlocking    bool
 	NaturalScrolling  bool

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
@@ -464,11 +465,65 @@ func (s *Service) hydratePaginatedTurns(ctx context.Context, proc *appserver.Pro
 }
 
 func (s *Service) hydratePaginatedTurnsWithPrev(ctx context.Context, proc *appserver.Process, threadID string) ([]protocol.Turn, bool, string) {
+	turns, truncated, prevTurnID, _ := s.hydratePaginatedTurnsWithKnown(ctx, proc, threadID, nil)
+	return turns, truncated, prevTurnID
+}
+
+// matchPaginatedKnownTurnPrefix checks whether the oldest turns in newestFirst
+// match a contiguous chronological slice of settled client-cached turns without
+// any rolled-back trailing turns in known. It returns the number of oldest turns
+// whose thread/items/list RPCs can be skipped safely.
+func matchPaginatedKnownTurnPrefix(newestFirst []protocol.Turn, known []KnownTurnFingerprint) int {
+	n := len(newestFirst)
+	if n == 0 || len(known) == 0 {
+		return 0
+	}
+	oldestID := strings.TrimSpace(newestFirst[n-1].ID)
+	if oldestID == "" {
+		return 0
+	}
+	startIdx := -1
+	for i := range known {
+		if strings.TrimSpace(known[i].TurnID) == oldestID {
+			startIdx = i
+			break
+		}
+	}
+	if startIdx < 0 {
+		return 0
+	}
+	matched := 0
+	for c := 0; c < n && startIdx+c < len(known); c++ {
+		st := newestFirst[n-1-c]
+		kt := known[startIdx+c]
+		if strings.TrimSpace(st.ID) == "" || st.ID != kt.TurnID || kt.ItemCount <= 0 {
+			break
+		}
+		status := strings.TrimSpace(string(st.Status))
+		if !isSettledTurnStatus(status) || !strings.EqualFold(status, strings.TrimSpace(kt.Status)) {
+			break
+		}
+		matched++
+	}
+	if matched == 0 {
+		return 0
+	}
+	// If the client cached additional turns after the server's newest turn (for
+	// example after rollback/revert), do not skip so the client receives the full
+	// authoritative window and discards rolled-back turns cleanly.
+	if matched == n && startIdx+matched < len(known) {
+		return 0
+	}
+	return matched
+}
+
+func (s *Service) hydratePaginatedTurnsWithKnown(ctx context.Context, proc *appserver.Process, threadID string, known []KnownTurnFingerprint) ([]protocol.Turn, bool, string, int) {
 	const (
 		pageLimit   = uint32(50)
 		maxPages    = 20
 		maxTurns    = 50
 		fetchBudget = hydrateBudgetBytes * 2
+		itemWaveMax = 4
 	)
 	desc := protocol.SortDirectionDesc
 	notLoaded := protocol.TurnItemsViewNotLoaded
@@ -508,33 +563,67 @@ func (s *Service) hydratePaginatedTurnsWithPrev(ctx context.Context, proc *appse
 		cursor = resp.NextCursor
 	}
 	if len(newestFirst) == 0 {
-		return nil, false, ""
+		return nil, false, "", 0
 	}
 	truncated := !exhausted || stopped
 
-	// Items are not embedded in paginated turn pages. Fetch them newest-first
-	// until the initial hydrate budget is covered; older candidates are dropped
-	// and remain available through on-demand paging.
+	matchedKnown := matchPaginatedKnownTurnPrefix(newestFirst, known)
+	loadLimit := len(newestFirst) - matchedKnown
+	if matchedKnown > 0 && loadLimit == 0 {
+		// Every turn in the authoritative window is already settled in the client
+		// cache: skip all thread/items/list RPCs completely.
+		return nil, truncated, newestFirst[0].ID, matchedKnown
+	}
+
+	// Items are not embedded in paginated turn pages. Fetch remaining turns
+	// newest-first in small concurrent waves until the initial hydrate budget is
+	// covered; older candidates are dropped and remain available via paging.
 	kept := 0
 	fetchedBytes := 0
-	for i := range newestFirst {
-		turn := &newestFirst[i]
-		if turn.ItemsView != protocol.TurnItemsViewFull &&
-			(turn.ItemsView != "" || len(turn.Items) == 0) {
-			turn.Items = s.loadThreadTurnItems(ctx, proc, threadID, turn.ID)
+	for waveStart := 0; waveStart < loadLimit; waveStart += itemWaveMax {
+		waveEnd := min(waveStart+itemWaveMax, loadLimit)
+		var wg sync.WaitGroup
+		for i := waveStart; i < waveEnd; i++ {
+			turn := &newestFirst[i]
+			if turn.ItemsView != protocol.TurnItemsViewFull &&
+				(turn.ItemsView != "" || len(turn.Items) == 0) {
+				if waveEnd-waveStart == 1 {
+					turn.Items = s.loadThreadTurnItems(ctx, proc, threadID, turn.ID)
+				} else {
+					wg.Add(1)
+					go func(dst *protocol.Turn) {
+						defer wg.Done()
+						dst.Items = s.loadThreadTurnItems(ctx, proc, threadID, dst.ID)
+					}(turn)
+				}
+			}
 		}
-		kept = i + 1
-		if b, err := json.Marshal(turn); err == nil {
-			fetchedBytes += len(b)
-		} else {
-			fetchedBytes += 4096
+		wg.Wait()
+
+		budgetHit := false
+		for i := waveStart; i < waveEnd; i++ {
+			turn := &newestFirst[i]
+			kept = i + 1
+			if b, err := json.Marshal(turn); err == nil {
+				fetchedBytes += len(b)
+			} else {
+				fetchedBytes += 4096
+			}
+			if fetchedBytes >= fetchBudget {
+				budgetHit = true
+				break
+			}
 		}
-		if fetchedBytes >= fetchBudget {
+		if budgetHit {
 			break
 		}
 	}
 	prevTurnID := ""
-	if kept < len(newestFirst) {
+	incrementalPrefix := 0
+	if matchedKnown > 0 && kept == loadLimit {
+		prevTurnID = newestFirst[loadLimit].ID
+		incrementalPrefix = matchedKnown
+	} else if kept < len(newestFirst) {
 		truncated = true
 		prevTurnID = newestFirst[kept].ID
 	}
@@ -542,7 +631,7 @@ func (s *Service) hydratePaginatedTurnsWithPrev(ctx context.Context, proc *appse
 	for i := 0; i < kept; i++ {
 		turns[kept-1-i] = newestFirst[i]
 	}
-	return turns, truncated, prevTurnID
+	return turns, truncated, prevTurnID, incrementalPrefix
 }
 
 func (s *Service) registerBatch1Listeners(client *protocol.Client) []func() {
@@ -675,7 +764,7 @@ func (s *Service) registerBatch1Listeners(client *protocol.Client) []func() {
 					st.AckedUnreadKey = ""
 				} else {
 					st.LastUnreadKey = key
-					if st.Status == "running" || st.Status == "interrupted" || key == st.AckedUnreadKey {
+					if st.Status == "running" || st.Status == "interrupted" || s.hasBackgroundWorkForSession(sess.ID, time.Now()) || key == st.AckedUnreadKey {
 						st.HasUnread = false
 					} else {
 						st.HasUnread = true

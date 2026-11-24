@@ -1,0 +1,219 @@
+package servercli
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"kong/internal/agentsvc"
+	"kong/internal/kongd"
+)
+
+func runServerCLIWithIO(t *testing.T, stdinText string, args ...string) (int, string, string) {
+	t.Helper()
+	origStdin, origStdout, origStderr := os.Stdin, os.Stdout, os.Stderr
+	defer func() {
+		os.Stdin, os.Stdout, os.Stderr = origStdin, origStdout, origStderr
+	}()
+
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inW.WriteString(stdinText); err != nil {
+		t.Fatal(err)
+	}
+	_ = inW.Close()
+
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	os.Stdin = inR
+	os.Stdout = outW
+	os.Stderr = errW
+
+	var outBuf, errBuf bytes.Buffer
+	outDone := make(chan struct{})
+	errDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(&outBuf, outR)
+		close(outDone)
+	}()
+	go func() {
+		_, _ = io.Copy(&errBuf, errR)
+		close(errDone)
+	}()
+
+	matched, code := Run(append([]string{"kong"}, args...))
+	_ = outW.Close()
+	_ = errW.Close()
+	_ = inR.Close()
+	<-outDone
+	<-errDone
+	_ = outR.Close()
+	_ = errR.Close()
+
+	if !matched {
+		t.Fatalf("expected servercli.Run(%v) to match", args)
+	}
+	return code, outBuf.String(), errBuf.String()
+}
+
+func TestPluginCLIPackInstallDoctorDeliverEventAndUninstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell test")
+	}
+
+	t.Setenv("KONG_STATE_DIR", "")
+	t.Setenv("KONG_SERVER_SOCK", "")
+	t.Setenv("KONG_SERVER", "")
+
+	// 1. Prepare a minimal upstream-shaped Ryugi directory and test `kong plugin pack`.
+	srcDir := filepath.Join(t.TempDir(), "ryugi-src")
+	mustWrite := func(rel string, mode os.FileMode, content string) {
+		p := filepath.Join(srcDir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("LICENSE", 0o644, "Ryugi License 1.0\nCopyright (c) 2026 Innei\n")
+	mustWrite(".claude-plugin/plugin.json", 0o644, `{"name":"ryugi","version":"1.102.9"}`)
+	for _, sk := range []string{"using-ryugi", "artifacts", "artboard"} {
+		mustWrite(filepath.Join("skills", sk, "SKILL.md"), 0o644, "---\nname: "+sk+"\ndescription: test\n---\n")
+	}
+	mustWrite("hooks/session-start", 0o755, "#!/bin/sh\nprintf '{}'\n")
+	mustWrite("hooks/selection-context.cjs", 0o644, "process.stdout.write('{}');\n")
+	mustWrite("skills/artifacts/app/ryugi.cjs", 0o755, "#!/usr/bin/env node\nconsole.log('1.102.9');\n")
+	mustWrite("skills/artifacts/app/cmd-comment-watch.cjs", 0o644, "process.exit(0);\n")
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KONG_EXT_TRUSTED_PUBKEYS", "cli-test-key="+base64.StdEncoding.EncodeToString(pub))
+
+	outDir := t.TempDir()
+	code, packOut, packErr := runServerCLIWithIO(t, "",
+		"plugin", "pack",
+		"--ryugi-overlay",
+		"--out", outDir,
+		"--key-id", "cli-test-key",
+		"--signing-key-hex", hex.EncodeToString(priv),
+		srcDir,
+	)
+	if code != 0 {
+		t.Fatalf("plugin pack failed (code=%d): stderr=%s stdout=%s", code, packErr, packOut)
+	}
+	var packRes struct {
+		Archive     string `json:"archive"`
+		Attestation string `json:"attestation"`
+	}
+	if err := json.Unmarshal([]byte(packOut), &packRes); err != nil {
+		t.Fatalf("unmarshal pack output: %v (%s)", err, packOut)
+	}
+	if _, err := os.Stat(packRes.Archive); err != nil {
+		t.Fatalf("packed archive missing: %v", err)
+	}
+	if _, err := os.Stat(packRes.Attestation); err != nil {
+		t.Fatalf("attestation sidecar missing: %v", err)
+	}
+
+	// 2. Boot an isolated kongd server on a short Unix socket.
+	stateDir, err := os.MkdirTemp("/tmp", "kngcli-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(stateDir)
+
+	srv, err := kongd.NewServer(kongd.Config{
+		StateDir:       stateDir,
+		DisableMCPHTTP: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("kongd.NewServer: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan error, 1)
+	go func() { doneCh <- srv.Run(ctx) }()
+	defer func() {
+		srv.Shutdown()
+		cancel()
+		select {
+		case <-doneCh:
+		case <-time.After(3 * time.Second):
+		}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		c, cErr := kongd.ConnectControl(ctx, kongd.ClientOptions{Config: kongd.Config{StateDir: stateDir}})
+		if cErr == nil {
+			c.Close(ctx)
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 3. Catalog
+	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "catalog", "--state-dir", stateDir); rc != 0 || !strings.Contains(out, `"id": "ryugi"`) {
+		t.Fatalf("plugin catalog failed (rc=%d): out=%s err=%s", rc, out, errStr)
+	}
+
+	// 4. Install local packed archive
+	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "install", "--state-dir", stateDir, "--allow-local", "--skip-prewarm", "--yes", packRes.Archive); rc != 0 {
+		t.Fatalf("plugin install failed (rc=%d): out=%s err=%s", rc, out, errStr)
+	}
+
+	// 5. Configure workflow mode
+	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "configure", "--state-dir", stateDir, "--profile", "artifacts_only", "ryugi"); rc != 0 || !strings.Contains(out, "artifacts_only") {
+		t.Fatalf("plugin configure failed (rc=%d): out=%s err=%s", rc, out, errStr)
+	}
+
+	// 6. Doctor
+	rc, docOut, docErr := runServerCLIWithIO(t, "", "plugin", "doctor", "--state-dir", stateDir, "ryugi")
+	if rc != 0 {
+		t.Fatalf("plugin doctor failed (rc=%d): out=%s err=%s", rc, docOut, docErr)
+	}
+	var docParsed kongd.PluginDoctorOutput
+	if err := json.Unmarshal([]byte(docOut), &docParsed); err != nil {
+		t.Fatalf("unmarshal doctor output: %v (%s)", err, docOut)
+	}
+	if len(docParsed.Checks) < 4 {
+		t.Fatalf("expected >=4 doctor checks, got %+v", docParsed)
+	}
+
+	// 7. Deliver-event for closed/nonexistent session -> MUST return exit code 10 (Unsubscribe) for Ryugi cmd-comment-watch.cjs!
+	protoV1 := `{"protocol":1,"host":"kong","session":"sess-nonexistent-closed","project":"/tmp/demo","artifact":"document/spec","type":"comment_batch","wakeMessage":"LGTM"}`
+	rcUnsub, _, _ := runServerCLIWithIO(t, protoV1, "plugin", "deliver-event", "--state-dir", stateDir, "--plugin", "ryugi")
+	if rcUnsub != agentsvc.ExitCodeExtensionUnsubscribe {
+		t.Fatalf("expected exit code %d (Unsubscribe) for closed session, got %d", agentsvc.ExitCodeExtensionUnsubscribe, rcUnsub)
+	}
+
+	// 8. Full zero-residue uninstall
+	if rc, out, errStr := runServerCLIWithIO(t, "", "plugin", "uninstall", "--state-dir", stateDir, "--purge=true", "ryugi"); rc != 0 {
+		t.Fatalf("plugin uninstall failed (rc=%d): out=%s err=%s", rc, out, errStr)
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, "extensions", "ryugi")); !os.IsNotExist(err) {
+		t.Fatalf("expected extensions/ryugi removed after uninstall, err=%v", err)
+	}
+}

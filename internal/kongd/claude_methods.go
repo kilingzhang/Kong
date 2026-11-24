@@ -16,18 +16,38 @@ func (s *Server) dispatchClaudeMethod(ctx context.Context, _ *controlConn, metho
 
 	switch method {
 	case "claude.status":
-		return marshalResp(s.agent.ClaudeStatus(ctx))
-
-	case "claude.refresh":
 		var in struct {
-			Force bool `json:"force"`
+			InstanceID string `json:"instance_id"`
 		}
 		if len(payload) > 0 {
 			if err := json.Unmarshal(payload, &in); err != nil {
 				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
 			}
 		}
-		st, err := s.agent.RefreshClaudeStatus(ctx, in.Force)
+		if in.InstanceID != "" {
+			return marshalResp(s.agent.ClaudeStatusForInstance(ctx, in.InstanceID))
+		}
+		return marshalResp(s.agent.ClaudeStatus(ctx))
+
+	case "claude.refresh":
+		var in struct {
+			Force      bool   `json:"force"`
+			InstanceID string `json:"instance_id"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		var (
+			st  agentsvc.ClaudeStatus
+			err error
+		)
+		if in.InstanceID != "" {
+			st, err = s.agent.RefreshClaudeStatusForInstance(ctx, in.InstanceID, in.Force)
+		} else {
+			st, err = s.agent.RefreshClaudeStatus(ctx, in.Force)
+		}
 		if err != nil {
 			// Return latest status snapshot even when probe fails so callers can render the error.
 			if st.Installed {
@@ -38,7 +58,23 @@ func (s *Server) dispatchClaudeMethod(ctx context.Context, _ *controlConn, metho
 		return marshalResp(st)
 
 	case "claude.models.refresh":
-		st, err := s.agent.RefreshClaudeModels(ctx)
+		var in struct {
+			InstanceID string `json:"instance_id"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		var (
+			st  agentsvc.ClaudeStatus
+			err error
+		)
+		if in.InstanceID != "" {
+			st, err = s.agent.RefreshClaudeStatusForInstance(ctx, in.InstanceID, true)
+		} else {
+			st, err = s.agent.RefreshClaudeModels(ctx)
+		}
 		if err != nil {
 			if st.Installed {
 				return marshalResp(st)
@@ -61,7 +97,15 @@ func (s *Server) dispatchClaudeMethod(ctx context.Context, _ *controlConn, metho
 		return marshalResp(st)
 
 	case "claude.auth.login":
-		st, err := s.agent.StartClaudeLogin(ctx)
+		var in struct {
+			InstanceID string `json:"instance_id"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		st, err := s.agent.StartClaudeLoginForInstance(ctx, in.InstanceID)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
@@ -75,11 +119,35 @@ func (s *Server) dispatchClaudeMethod(ctx context.Context, _ *controlConn, metho
 		return marshalResp(st)
 
 	case "claude.auth.logout":
-		st, err := s.agent.LogoutClaude(ctx)
+		var in struct {
+			InstanceID string `json:"instance_id"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		st, err := s.agent.LogoutClaudeForInstance(ctx, in.InstanceID)
 		if err != nil {
 			return nil, mapAgentError(err)
 		}
 		return marshalResp(st)
+
+	case "claude.skills.list":
+		var in struct {
+			Cwd        string `json:"cwd"`
+			InstanceID string `json:"instance_id"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		skills, err := s.agent.ListClaudeSkillsForInstance(ctx, in.InstanceID, in.Cwd)
+		if err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"skills": skills})
 
 	case "claude.session.sync_external":
 		var in struct {
@@ -114,6 +182,21 @@ func (s *Server) dispatchClaudeMethod(ctx context.Context, _ *controlConn, metho
 			return nil, mapAgentError(err)
 		}
 		return marshalResp(map[string]any{"servers": servers})
+
+	case "claude.mcp.reconnect":
+		var in struct {
+			SessionID  string `json:"session_id"`
+			ServerName string `json:"server_name"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		if err := s.agent.ReconnectClaudeMCPServer(ctx, in.SessionID, in.ServerName); err != nil {
+			return nil, mapAgentError(err)
+		}
+		return marshalResp(map[string]any{"ok": true})
 
 	case "claude.mcp.authenticate":
 		var in struct {

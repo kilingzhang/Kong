@@ -78,10 +78,10 @@ func (c *threadShellEnvCapture) snapshot() (starts, resumes []map[string]string)
 	return append([]map[string]string(nil), c.starts...), append([]map[string]string(nil), c.resumes...)
 }
 
-// TestSessionToolEnvTravelsWithEachAgentThread guards the Codex delegation
-// path: one app-server process is shared by every Agent session, so the Kong
-// server endpoint and the scoped hostcap token must be set per thread, and a
-// changed token must resume the thread instead of reusing the stale config.
+// TestSessionToolEnvTravelsWithEachAgentThread guards the per-thread shell
+// environment path: one app-server process is shared by every Agent session,
+// so the Kong session, project, and server endpoint variables must be set per
+// thread and reused on subsequent turns.
 func TestSessionToolEnvTravelsWithEachAgentThread(t *testing.T) {
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")
@@ -109,11 +109,10 @@ func TestSessionToolEnvTravelsWithEachAgentThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, _, err := svc.CreateSession(proj.ID, "Delegated", "gpt-5.4", "medium")
+	sess, _, err := svc.CreateSession(proj.ID, "SessionEnv", "gpt-5.4", "medium")
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.SetSessionToolEnv(sess.ID, map[string]string{"KONG_CUSTOM_TOOL_ENV": "tok-one"})
 	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "first", TurnOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -123,8 +122,14 @@ func TestSessionToolEnvTravelsWithEachAgentThread(t *testing.T) {
 	}
 	wantSocket := filepath.Join(tmp, "state", "server.sock")
 	first := starts[0]
-	if first["KONG_CUSTOM_TOOL_ENV"] != "tok-one" {
-		t.Fatalf("tool env on thread/start = %q", first["KONG_CUSTOM_TOOL_ENV"])
+	if first["KONG_SESSION_ID"] != sess.ID {
+		t.Fatalf("KONG_SESSION_ID = %q, want %q", first["KONG_SESSION_ID"], sess.ID)
+	}
+	if first["KONG_PROJECT_ID"] != proj.ID {
+		t.Fatalf("KONG_PROJECT_ID = %q, want %q", first["KONG_PROJECT_ID"], proj.ID)
+	}
+	if first["KONG_PROJECT_ROOT"] != proj.RootPath {
+		t.Fatalf("KONG_PROJECT_ROOT = %q, want %q", first["KONG_PROJECT_ROOT"], proj.RootPath)
 	}
 	if first["KONG_STATE_DIR"] != filepath.Join(tmp, "state") {
 		t.Fatalf("KONG_STATE_DIR = %q", first["KONG_STATE_DIR"])
@@ -143,30 +148,5 @@ func TestSessionToolEnvTravelsWithEachAgentThread(t *testing.T) {
 	starts, resumes = capture.snapshot()
 	if len(starts) != 1 || len(resumes) != 0 {
 		t.Fatalf("unchanged tool env made a new request: %d starts, %d resumes", len(starts), len(resumes))
-	}
-
-	// A rotated tool env must reach the thread through thread/resume.
-	svc.SetSessionToolEnv(sess.ID, map[string]string{"KONG_CUSTOM_TOOL_ENV": "tok-two"})
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "third", TurnOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	starts, resumes = capture.snapshot()
-	if len(starts) != 1 || len(resumes) != 1 {
-		t.Fatalf("rotated tool env: %d starts, %d resumes; want 1/1", len(starts), len(resumes))
-	}
-	if got := resumes[0]["KONG_CUSTOM_TOOL_ENV"]; got != "tok-two" {
-		t.Fatalf("tool env on thread/resume = %q", got)
-	}
-
-	svc.ClearSessionToolEnv(sess.ID)
-	if _, _, err := svc.StartTurnWithOptions(context.Background(), sess.ID, "fourth", TurnOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	starts, resumes = capture.snapshot()
-	if len(starts) != 1 || len(resumes) != 2 {
-		t.Fatalf("cleared tool env: %d starts, %d resumes; want 1/2", len(starts), len(resumes))
-	}
-	if got, ok := resumes[1]["KONG_CUSTOM_TOOL_ENV"]; ok || got != "" {
-		t.Fatalf("cleared tool env = %q (present %v); want removed", got, ok)
 	}
 }

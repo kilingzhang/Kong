@@ -18,11 +18,17 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+// wsMaxDataFrameBytes caps individual RFC 6455 data frame sizes so control
+// frames (Ping/Pong/Close) can interleave cleanly during large session views
+// over high-latency relay links without head-of-line blocking keepalives.
+const wsMaxDataFrameBytes = 64 * 1024
 
 const (
 	wsOpContinuation = 0x0
@@ -109,10 +115,15 @@ type WSConn struct {
 	maxBytes    int
 	principal   Principal
 
-	writeGate chan struct{}
-	closeOnce sync.Once
-	closedCh  chan struct{}
-	pongCh    chan struct{}
+	msgWriteGate  chan struct{}
+	writeGate     chan struct{}
+	pingMu        sync.Mutex
+	closeOnce     sync.Once
+	closedCh      chan struct{}
+	pongCh        chan struct{}
+	lastReadUnix  atomic.Int64
+	lastWriteUnix atomic.Int64
+	writing       atomic.Int32
 }
 
 func newWSConn(conn net.Conn, br *bufio.Reader, isClient bool, subprotocol string, compress bool, maxBytes int, principal Principal) *WSConn {
@@ -122,18 +133,23 @@ func newWSConn(conn net.Conn, br *bufio.Reader, isClient bool, subprotocol strin
 	if maxBytes <= 0 {
 		maxBytes = MaxMessageBytes
 	}
-	return &WSConn{
-		conn:        conn,
-		br:          br,
-		isClient:    isClient,
-		subprotocol: subprotocol,
-		compress:    compress,
-		maxBytes:    maxBytes,
-		principal:   principal,
-		writeGate:   make(chan struct{}, 1),
-		closedCh:    make(chan struct{}),
-		pongCh:      make(chan struct{}, 1),
+	now := time.Now().UnixNano()
+	ws := &WSConn{
+		conn:         conn,
+		br:           br,
+		isClient:     isClient,
+		subprotocol:  subprotocol,
+		compress:     compress,
+		maxBytes:     maxBytes,
+		principal:    principal,
+		msgWriteGate: make(chan struct{}, 1),
+		writeGate:    make(chan struct{}, 1),
+		closedCh:     make(chan struct{}),
+		pongCh:       make(chan struct{}, 1),
 	}
+	ws.lastReadUnix.Store(now)
+	ws.lastWriteUnix.Store(now)
+	return ws
 }
 
 func computeWSAccept(key string) string {
@@ -432,7 +448,10 @@ func (c *WSConn) ReadMessage() (opcode byte, payload []byte, err error) {
 		}
 		switch op {
 		case wsOpPing:
-			_ = c.writeFrame(wsOpPong, false, frameData)
+			if wErr := c.writeFrame(wsOpPong, false, frameData); wErr != nil {
+				_ = c.ForceClose()
+				return 0, nil, wErr
+			}
 			continue
 		case wsOpPong:
 			select {
@@ -604,6 +623,7 @@ func (c *WSConn) readFrame() (fin bool, rsv1 bool, op byte, payload []byte, err 
 			payload[i] ^= maskKey[i&3]
 		}
 	}
+	c.lastReadUnix.Store(time.Now().UnixNano())
 	return fin, rsv1, op, payload, nil
 }
 
@@ -619,7 +639,7 @@ func (c *WSConn) writeText(ctx context.Context, data []byte) error {
 	if c.compress {
 		data, rsv1 = deflatePayload(data)
 	}
-	return c.writeFrameContext(ctx, wsOpText, rsv1, data)
+	return c.writeDataMessage(ctx, wsOpText, rsv1, data)
 }
 
 func (c *WSConn) WriteBinary(data []byte) error {
@@ -630,7 +650,45 @@ func (c *WSConn) WriteBinary(data []byte) error {
 	if c.compress {
 		data, rsv1 = deflatePayload(data)
 	}
-	return c.writeFrame(wsOpBinary, rsv1, data)
+	return c.writeDataMessage(context.Background(), wsOpBinary, rsv1, data)
+}
+
+// writeDataMessage serializes multi-frame data messages with msgWriteGate while
+// acquiring writeGate per 64 KiB fragment so Ping/Pong/Close control frames can
+// interleave immediately between fragments (RFC 6455 §5.4 / RFC 7692 §6.1).
+func (c *WSConn) writeDataMessage(ctx context.Context, op byte, rsv1 bool, payload []byte) error {
+	select {
+	case c.msgWriteGate <- struct{}{}:
+		defer func() { <-c.msgWriteGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.closedCh:
+		return net.ErrClosed
+	}
+	if len(payload) <= wsMaxDataFrameBytes {
+		return c.writeRawFrameContext(ctx, true, op, rsv1, payload)
+	}
+	first := true
+	for offset := 0; offset < len(payload); offset += wsMaxDataFrameBytes {
+		end := min(offset+wsMaxDataFrameBytes, len(payload))
+		fin := end >= len(payload)
+		frameOp := byte(wsOpContinuation)
+		frameRSV1 := false
+		if first {
+			frameOp = op
+			frameRSV1 = rsv1
+			first = false
+		}
+		if err := c.writeRawFrameContext(ctx, fin, frameOp, frameRSV1, payload[offset:end]); err != nil {
+			if offset > 0 {
+				// A previous fragment was already emitted on the wire; closing
+				// prevents a subsequent frame from corrupting RFC 6455 framing.
+				_ = c.ForceClose()
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *WSConn) Ping() error {
@@ -641,11 +699,66 @@ func (c *WSConn) PongChan() <-chan struct{} {
 	return c.pongCh
 }
 
+func (c *WSConn) ClosedChan() <-chan struct{} {
+	return c.closedCh
+}
+
+func (c *WSConn) LastReadAt() time.Time {
+	return time.Unix(0, c.lastReadUnix.Load())
+}
+
+func (c *WSConn) LastWriteAt() time.Time {
+	return time.Unix(0, c.lastWriteUnix.Load())
+}
+
+func (c *WSConn) IsWriting() bool {
+	return c.writing.Load() > 0
+}
+
+// PingPong sends one WebSocket Ping frame and waits for the matching Pong
+// frame (or context cancellation / connection closure). Concurrent callers are
+// serialized so Pong notifications never race.
+func (c *WSConn) PingPong(ctx context.Context) error {
+	c.pingMu.Lock()
+	defer c.pingMu.Unlock()
+
+	select {
+	case <-c.closedCh:
+		return net.ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+	}
+
+	// Drain any stale Pong before sending a new Ping.
+	select {
+	case <-c.pongCh:
+	default:
+	}
+
+	if err := c.writeFrameContext(ctx, wsOpPing, false, nil); err != nil {
+		return err
+	}
+
+	select {
+	case <-c.pongCh:
+		return nil
+	case <-c.closedCh:
+		return net.ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (c *WSConn) writeFrame(op byte, rsv1 bool, payload []byte) error {
-	return c.writeFrameContext(context.Background(), op, rsv1, payload)
+	return c.writeRawFrameContext(context.Background(), true, op, rsv1, payload)
 }
 
 func (c *WSConn) writeFrameContext(ctx context.Context, op byte, rsv1 bool, payload []byte) error {
+	return c.writeRawFrameContext(ctx, true, op, rsv1, payload)
+}
+
+func (c *WSConn) writeRawFrameContext(ctx context.Context, fin bool, op byte, rsv1 bool, payload []byte) error {
 	select {
 	case c.writeGate <- struct{}{}:
 		defer func() { <-c.writeGate }()
@@ -664,8 +777,14 @@ func (c *WSConn) writeFrameContext(ctx context.Context, op byte, rsv1 bool, payl
 	default:
 	}
 
+	c.writing.Add(1)
+	defer c.writing.Add(-1)
+
 	hdr := make([]byte, 0, 14)
-	first := byte(0x80 | op) // FIN=1
+	first := op
+	if fin {
+		first |= 0x80
+	}
 	if rsv1 {
 		first |= 0x40
 	}
@@ -688,13 +807,14 @@ func (c *WSConn) writeFrameContext(ctx context.Context, op byte, rsv1 bool, payl
 			byte(uint64(n)>>24), byte(uint64(n)>>16), byte(uint64(n)>>8), byte(uint64(n)))
 	}
 
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
 	}
 	_ = c.conn.SetWriteDeadline(deadline)
 	defer c.conn.SetWriteDeadline(time.Time{})
 
+	var err error
 	if c.isClient {
 		var maskKey [4]byte
 		_, _ = rand.Read(maskKey[:])
@@ -705,19 +825,23 @@ func (c *WSConn) writeFrameContext(ctx context.Context, op byte, rsv1 bool, payl
 		for i := 0; i < n; i++ {
 			dst[i] = payload[i] ^ maskKey[i&3]
 		}
-		_, err := c.conn.Write(masked)
-		return err
-	}
-
-	if _, err := c.conn.Write(hdr); err != nil {
-		return err
-	}
-	if n > 0 {
-		if _, err := c.conn.Write(payload); err != nil {
-			return err
+		_, err = c.conn.Write(masked)
+	} else if n == 0 {
+		_, err = c.conn.Write(hdr)
+	} else if n <= 65536 {
+		combined := make([]byte, len(hdr)+n)
+		copy(combined, hdr)
+		copy(combined[len(hdr):], payload)
+		_, err = c.conn.Write(combined)
+	} else {
+		if _, err = c.conn.Write(hdr); err == nil {
+			_, err = c.conn.Write(payload)
 		}
 	}
-	return nil
+	if err == nil {
+		c.lastWriteUnix.Store(time.Now().UnixNano())
+	}
+	return err
 }
 
 // CloseWithStatus sends a WebSocket close frame with status & reason and closes the underlying transport.
@@ -730,7 +854,9 @@ func (c *WSConn) CloseWithStatus(code uint16, reason string) error {
 		frame := make([]byte, 2+len(reason))
 		binary.BigEndian.PutUint16(frame[:2], code)
 		copy(frame[2:], reason)
-		_ = c.writeFrame(wsOpClose, false, frame)
+		closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = c.writeFrameContext(closeCtx, wsOpClose, false, frame)
+		cancel()
 		close(c.closedCh)
 		err = c.conn.Close()
 	})

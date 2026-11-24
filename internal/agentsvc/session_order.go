@@ -55,6 +55,14 @@ func cloneSession(s Session) Session {
 	s.ProviderSubagent = s.ProviderSubagent.Clone()
 	s.ProviderThreads = slices.Clone(s.ProviderThreads)
 	s.Schedulers = s.Schedulers.Clone()
+	if s.PendingHandoff != nil {
+		cp := *s.PendingHandoff
+		s.PendingHandoff = &cp
+	}
+	if s.OpeningThreadReadTool != nil {
+		v := *s.OpeningThreadReadTool
+		s.OpeningThreadReadTool = &v
+	}
 	if s.TurnStartedAt != nil {
 		v := *s.TurnStartedAt
 		s.TurnStartedAt = &v

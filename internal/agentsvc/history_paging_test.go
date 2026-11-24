@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/dominicnunez/codex-sdk-go/appserver"
@@ -222,7 +223,7 @@ type hydratePageTransport struct {
 	mockTransport
 	turnIDs    []string
 	turnsCalls []protocol.ThreadTurnsListParams
-	itemCalls  int
+	itemCalls  atomic.Int64
 }
 
 func (h *hydratePageTransport) handle(_ context.Context, req protocol.Request) (protocol.Response, error) {
@@ -280,7 +281,7 @@ func (h *hydratePageTransport) handle(_ context.Context, req protocol.Request) (
 		if in.TurnID == "" {
 			return protocol.Response{}, fmt.Errorf("expected a turnId filter")
 		}
-		h.itemCalls++
+		h.itemCalls.Add(1)
 		b, _ := json.Marshal(map[string]any{
 			"data": []any{
 				map[string]any{
@@ -356,8 +357,8 @@ func TestHydratePaginatedTurnsPagesNewestFirstWithoutFullView(t *testing.T) {
 	if call.ItemsView == nil || *call.ItemsView != protocol.TurnItemsViewNotLoaded {
 		t.Fatalf("expected notLoaded turns view, got %+v", call.ItemsView)
 	}
-	if tr.itemCalls != len(turns) {
-		t.Fatalf("expected one items page per hydrated turn, got %d for %d turns", tr.itemCalls, len(turns))
+	if got := int(tr.itemCalls.Load()); got != len(turns) {
+		t.Fatalf("expected one items page per hydrated turn, got %d for %d turns", got, len(turns))
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -103,6 +104,22 @@ func externalCLISpecFor(driver string) (externalCLISpec, bool) {
 			MiseTool:     "pi",
 			DefaultPkg:   "@earendil-works/pi-coding-agent",
 			NativeUpdate: []string{"update", "--self"},
+		}, true
+	case EngineCursor:
+		return externalCLISpec{
+			Driver:       EngineCursor,
+			ExeName:      "cursor-agent" + exeSuffix,
+			MiseTool:     "",
+			DefaultPkg:   "",
+			NativeUpdate: []string{"update"},
+		}, true
+	case EngineKimi:
+		return externalCLISpec{
+			Driver:       EngineKimi,
+			ExeName:      "kimi" + exeSuffix,
+			MiseTool:     "",
+			DefaultPkg:   "",
+			NativeUpdate: []string{"upgrade"},
 		}, true
 	default:
 		return externalCLISpec{}, false
@@ -432,6 +449,11 @@ func (s *Service) ConfigureExternalCLIBinary(ctx context.Context, driver string,
 	s.extCLIUpdatePolicy = nextCfg.UpdatePolicy
 	s.extCLICheckIntervalHrs = nextCfg.CheckIntervalHours
 	rt.Config = nextCfg
+	if drv == EngineClaude && (prevMode != nextCfg.Mode || prevPath != nextCfg.CustomBinaryPath) {
+		s.claudeMu.Lock()
+		s.cancelClaudeStatusRefreshesLocked()
+		s.claudeMu.Unlock()
+	}
 	for _, other := range s.extCLIRuntimes {
 		other.Config.UpdatePolicy = nextCfg.UpdatePolicy
 		other.Config.CheckIntervalHours = nextCfg.CheckIntervalHours
@@ -653,7 +675,18 @@ func (s *Service) StartExternalCLIBinaryUpdate(ctx context.Context, driver strin
 	if len(cand.UpdateEnv) > 0 {
 		runEnv = cand.UpdateEnv
 	}
-	go s.runExternalCLIWorker(opCtx, drv, opID, cand.UpdateBin, cand.UpdateArgs, cand.UpdateCommand, runEnv, false)
+	updateArgs := append([]string(nil), cand.UpdateArgs...)
+	updateCmd := cand.UpdateCommand
+	// Work around pnpm 11 `minimumReleaseAge` silently no-oping `@latest` by pinning the exact version when known.
+	if cand.Source == BinarySourcePnpm && rt.CachedLatest != "" && len(updateArgs) > 0 {
+		last := updateArgs[len(updateArgs)-1]
+		if strings.HasSuffix(last, "@latest") {
+			pinned := strings.TrimSuffix(last, "@latest") + "@" + rt.CachedLatest
+			updateArgs[len(updateArgs)-1] = pinned
+			updateCmd = strings.Replace(updateCmd, last, pinned, 1)
+		}
+	}
+	go s.runExternalCLIWorker(opCtx, drv, opID, cand.UpdateBin, updateArgs, updateCmd, runEnv, false)
 	return st, nil
 }
 
@@ -719,6 +752,7 @@ func (s *Service) runExternalCLIWorker(
 	}()
 
 	cmd := exec.CommandContext(opCtx, binPath, args...)
+	hideCmdWindow(cmd)
 	cmd.Env = env
 	cmd.Stdin = nil
 	stdoutPipe, err := cmd.StdoutPipe()
@@ -976,26 +1010,29 @@ func (s *Service) resolveExternalCLICandidate(
 		return cand
 	}
 
+	exeNames := binaryCandidateNames(spec.ExeName)
 	for _, dir := range splitPathList(mergedPath) {
-		candPath := filepath.Join(dir, spec.ExeName)
-		if !isExecutableRegularFile(candPath) {
-			continue
+		for _, exeName := range exeNames {
+			candPath := filepath.Join(dir, exeName)
+			if !isExecutableRegularFile(candPath) {
+				continue
+			}
+			absCand, err := filepath.Abs(candPath)
+			if err != nil {
+				continue
+			}
+			absCand = filepath.Clean(absCand)
+			realCand := absCand
+			if r, rErr := filepath.EvalSymlinks(absCand); rErr == nil {
+				realCand = filepath.Clean(r)
+			}
+			runEnv := prependPackageEnvDirs(baseEnv, absCand, realCand)
+			sv, probeOK := s.probeExternalCLIVersionCached(ctx, absCand, realCand, runEnv)
+			if !probeOK || !sv.Known {
+				continue
+			}
+			return s.populateExternalCLIOwnership(spec, absCand, realCand, sv, baseEnv, mergedPath)
 		}
-		absCand, err := filepath.Abs(candPath)
-		if err != nil {
-			continue
-		}
-		absCand = filepath.Clean(absCand)
-		realCand := absCand
-		if r, rErr := filepath.EvalSymlinks(absCand); rErr == nil {
-			realCand = filepath.Clean(r)
-		}
-		runEnv := prependPackageEnvDirs(baseEnv, absCand, realCand)
-		sv, probeOK := s.probeExternalCLIVersionCached(ctx, absCand, realCand, runEnv)
-		if !probeOK || !sv.Known {
-			continue
-		}
-		return s.populateExternalCLIOwnership(spec, absCand, realCand, sv, baseEnv, mergedPath)
 	}
 	return extResolvedCandidate{}
 }
@@ -1028,9 +1065,19 @@ func (s *Service) populateExternalCLIOwnership(
 	normReal := filepath.ToSlash(strings.ToLower(realPath))
 	slashReal := filepath.ToSlash(realPath)
 
-	// 1. mise ownership
+	// 1. mise ownership (including custom MISE_DATA_DIR / MISE_INSTALLS_DIR roots)
 	isMiseShim := strings.TrimSuffix(filepath.Base(normReal), ".exe") == "mise"
-	looksMise := isMiseShim ||
+	customMiseMatch := false
+	for _, envKey := range []string{"MISE_DATA_DIR", "MISE_INSTALLS_DIR"} {
+		if root := strings.TrimSpace(os.Getenv(envKey)); root != "" {
+			normRoot := strings.ToLower(strings.TrimRight(filepath.ToSlash(filepath.Clean(root)), "/")) + "/"
+			if strings.HasPrefix(normReal, normRoot) || strings.HasPrefix(normResolved, normRoot) {
+				customMiseMatch = true
+				break
+			}
+		}
+	}
+	looksMise := isMiseShim || customMiseMatch ||
 		(strings.Contains(normReal, "/mise/installs/") && !strings.Contains(normReal, "/mise/installs/node/")) ||
 		strings.Contains(normResolved, "/mise/shims/") ||
 		strings.Contains(normResolved, "/mise/command-wrappers/")
@@ -1052,14 +1099,38 @@ func (s *Service) populateExternalCLIOwnership(
 		return cand
 	}
 
+	// 2b. Windows WinGet & Chocolatey ownership for Claude Code (matching T3 Code maintenanceResolver).
+	if spec.Driver == EngineClaude {
+		if strings.Contains(normReal, "/winget/packages/anthropic.claudecode") ||
+			strings.Contains(normResolved, "/winget/links/claude") ||
+			strings.Contains(normReal, "anthropic.claudecode_microsoft.winget") {
+			wingetBin := findCommandNearOrPath("", "winget", mergedPath)
+			cand.Source = BinarySourceNative
+			cand.UpdateBin = wingetBin
+			cand.UpdateArgs = []string{"upgrade", "--id", "Anthropic.ClaudeCode", "-e"}
+			cand.UpdateCommand = "winget upgrade --id Anthropic.ClaudeCode -e"
+			return cand
+		}
+		if strings.Contains(normResolved, "/chocolatey/bin/claude") || strings.Contains(normReal, "/chocolatey/lib/claude") {
+			chocoBin := findCommandNearOrPath("", "choco", mergedPath)
+			cand.Source = BinarySourceNative
+			cand.UpdateBin = chocoBin
+			cand.UpdateArgs = []string{"upgrade", "claude-code", "-y"}
+			cand.UpdateCommand = "choco upgrade claude-code -y"
+			return cand
+		}
+	}
+
 	// 3. Official native installer paths for Claude Code and OpenCode (checked before node_modules fallback,
 	//    but yielding to proven npm global installs)
 	npmPrefix := detectExactNPMGlobalPrefix(realPath, npmPkg)
 	if npmPrefix == "" {
 		switch spec.Driver {
 		case EngineClaude:
-			if strings.HasSuffix(normResolved, "/.local/bin/claude") ||
-				strings.HasSuffix(normResolved, "/.local/bin/claude.exe") ||
+			// Match T3 Code ClaudeMaintenance.ts: only classify as official native installer when the
+			// real target lives in Claude's native directories (never misclassify ~/.local/bin/claude
+			// symlinks pointing to Homebrew/nvm/etc. or custom wrapper scripts).
+			if strings.HasSuffix(normResolved, "/.local/bin/claude.exe") ||
 				strings.Contains(normReal, "/.local/share/claude/") ||
 				strings.Contains(normReal, "/claude/versions/") {
 				cand.Source = BinarySourceNative
@@ -1079,6 +1150,27 @@ func (s *Service) populateExternalCLIOwnership(
 				cand.UpdateCommand = "opencode upgrade --method curl"
 				if home := extractOpenCodeNativeHome(realPath, absPath); home != "" {
 					cand.UpdateEnv = replaceOrSetEnv(baseEnv, "HOME", home)
+				}
+				return cand
+			}
+		case EngineCursor:
+			if strings.HasSuffix(normResolved, "/.local/bin/cursor-agent") ||
+				strings.HasSuffix(normResolved, "/.local/bin/cursor-agent.exe") ||
+				strings.Contains(normReal, "/.local/share/cursor-agent/") ||
+				strings.Contains(normReal, "/cursor-agent/") {
+				cand.Source = BinarySourceNative
+				cand.UpdateBin = absPath
+				cand.UpdateArgs = []string{"update"}
+				cand.UpdateCommand = "cursor-agent update"
+				return cand
+			}
+		case EngineKimi:
+			if strings.Contains(normReal, "/uv/tools/kimi-cli/") || strings.HasSuffix(normResolved, "/.local/bin/kimi") {
+				cand.Source = BinarySourceNative
+				if uvBin := findCommandNearOrPath("", "uv", mergedPath); uvBin != "" {
+					cand.UpdateBin = uvBin
+					cand.UpdateArgs = []string{"tool", "upgrade", "kimi-cli"}
+					cand.UpdateCommand = "uv tool upgrade kimi-cli"
 				}
 				return cand
 			}
@@ -1213,22 +1305,26 @@ func detectExactNPMGlobalPrefix(realPath, packageName string) string {
 	}
 	slashReal := filepath.ToSlash(realPath)
 	normReal := strings.ToLower(slashReal)
-	seg := "/lib/node_modules/" + strings.ToLower(packageName) + "/"
-	idx := strings.LastIndex(normReal, seg)
-	if idx < 0 {
-		return ""
+	pkgLower := strings.ToLower(packageName)
+	for _, infix := range []string{"/lib/node_modules/", "/node_modules/"} {
+		seg := infix + pkgLower + "/"
+		idx := strings.LastIndex(normReal, seg)
+		if idx < 0 {
+			continue
+		}
+		before := normReal[:idx]
+		if strings.Contains(before, "/node_modules/") {
+			continue
+		}
+		if strings.Contains(before, "/mise/installs/") && !strings.Contains(before, "/mise/installs/node/") {
+			continue
+		}
+		if idx == 0 {
+			return "/"
+		}
+		return slashReal[:idx]
 	}
-	before := normReal[:idx]
-	if strings.Contains(before, "/node_modules/") {
-		return ""
-	}
-	if strings.Contains(before, "/mise/installs/") && !strings.Contains(before, "/mise/installs/node/") {
-		return ""
-	}
-	if idx == 0 {
-		return "/"
-	}
-	return slashReal[:idx]
+	return ""
 }
 
 func extractOpenCodeNativeHome(paths ...string) string {
@@ -1285,6 +1381,13 @@ func (s *Service) resolveExternalCLIInstallCommand(drv string, baseEnv []string,
 	pnpmBin, pnpmErr := findBinaryInPath(mergedPath, "pnpm")
 	pkgInstall := func(pkg string, allowScripts bool) (string, []string, string, []string, bool) {
 		if npmErr == nil {
+			if runtime.GOOS == "windows" {
+				// Fresh Node/npm installs on Windows leave %APPDATA%\npm absent,
+				// causing `npm install -g` to fail with ENOENT on lstat.
+				if appData := envLookup(baseEnv, "APPDATA"); appData != "" {
+					_ = os.MkdirAll(filepath.Join(appData, "npm"), 0o755)
+				}
+			}
 			a := []string{"install", "-g"}
 			if allowScripts {
 				a = append(a, "--allow-scripts="+pkg)
@@ -1324,6 +1427,25 @@ func (s *Service) resolveExternalCLIInstallCommand(drv string, baseEnv []string,
 	case EnginePi:
 		return pkgInstall("@earendil-works/pi-coding-agent", false)
 
+	case EngineCursor:
+		if runtime.GOOS != "windows" {
+			if _, cErr := findBinaryInPath(mergedPath, "curl"); cErr == nil && isExecutableRegularFile("/bin/bash") {
+				return "/bin/bash", []string{"-c", "curl -fsSL https://cursor.com/install | bash"}, "curl -fsSL https://cursor.com/install | bash", baseEnv, true
+			}
+		}
+		return "", nil, "Install Cursor CLI via https://cursor.com/cli.", nil, false
+
+	case EngineKimi:
+		if uvBin, uvErr := findBinaryInPath(mergedPath, "uv"); uvErr == nil {
+			return uvBin, []string{"tool", "install", "--python", "3.13", "kimi-cli"}, "uv tool install --python 3.13 kimi-cli", baseEnv, true
+		}
+		if runtime.GOOS != "windows" {
+			if _, cErr := findBinaryInPath(mergedPath, "curl"); cErr == nil && isExecutableRegularFile("/bin/bash") {
+				return "/bin/bash", []string{"-c", "curl -LsSf https://code.kimi.com/install.sh | bash"}, "curl -LsSf https://code.kimi.com/install.sh | bash", baseEnv, true
+			}
+		}
+		return "", nil, "Install uv or curl first to install kimi-cli.", nil, false
+
 	default:
 		return "", nil, "Unsupported CLI driver.", nil, false
 	}
@@ -1354,6 +1476,7 @@ func (s *Service) lookupExternalCLILatestVersion(
 	if cand.Valid && cand.Source == BinarySourceMise && cand.MiseBin != "" && cand.MiseTool != "" {
 		probeCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 		cmd := exec.CommandContext(probeCtx, cand.MiseBin, "latest", cand.MiseTool)
+		hideCmdWindow(cmd)
 		cmd.Env = baseEnv
 		cmd.Stdin = nil
 		out, err := cmd.Output()
@@ -1367,7 +1490,7 @@ func (s *Service) lookupExternalCLILatestVersion(
 
 	// 3. Claude Code native install: query official Claude Code release channel (`latest` or `stable`)
 	if drv == EngineClaude && (!cand.Valid || cand.Source == BinarySourceNative) {
-		ch := readClaudeAutoUpdatesChannel()
+		ch := readClaudeAutoUpdatesChannel(baseEnv)
 		if ver, err := s.fetchClaudeNativeLatestVersion(ctx, ch); err == nil && ver != "" {
 			return ver, nil
 		} else if cand.Source == BinarySourceNative && err != nil {
@@ -1380,6 +1503,9 @@ func (s *Service) lookupExternalCLILatestVersion(
 	if pkg == "" {
 		pkg = spec.DefaultPkg
 	}
+	if pkg == "" {
+		return "", nil
+	}
 	ver, err := s.fetchNPMPackageLatestVersion(ctx, pkg)
 	if err != nil && drv == EngineOpenCode && pkg == "@opencode/cli" {
 		if fbVer, fbErr := s.fetchNPMPackageLatestVersion(ctx, "opencode-ai"); fbErr == nil && fbVer != "" {
@@ -1389,35 +1515,57 @@ func (s *Service) lookupExternalCLILatestVersion(
 	return ver, err
 }
 
-func readClaudeAutoUpdatesChannel() string {
-	home, _ := os.UserHomeDir()
-	claudeDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+func readClaudeAutoUpdatesChannel(baseEnv []string) string {
+	lookupEnv := func(key string) string {
+		for i := len(baseEnv) - 1; i >= 0; i-- {
+			if k, v, ok := strings.Cut(baseEnv[i], "="); ok && envKeyEquals(k, key) {
+				return strings.TrimSpace(v)
+			}
+		}
+		return strings.TrimSpace(os.Getenv(key))
+	}
+	home := lookupEnv("HOME")
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	claudeDir := lookupEnv("CLAUDE_CONFIG_DIR")
 	if claudeDir == "" && home != "" {
 		claudeDir = filepath.Join(home, ".claude")
 	}
-	var managedDir string
+	var managedDirs []string
 	switch runtime.GOOS {
 	case "darwin":
-		managedDir = "/Library/Application Support/ClaudeCode"
+		managedDirs = []string{"/Library/Application Support/ClaudeCode"}
 	case "windows":
-		pf := os.Getenv("PROGRAMFILES")
+		pd := lookupEnv("PROGRAMDATA")
+		if pd == "" {
+			pd = `C:\ProgramData`
+		}
+		pf := lookupEnv("PROGRAMFILES")
 		if pf == "" {
 			pf = `C:\Program Files`
 		}
-		managedDir = filepath.Join(pf, "ClaudeCode")
+		managedDirs = []string{filepath.Join(pd, "ClaudeCode"), filepath.Join(pf, "ClaudeCode")}
 	default:
-		managedDir = "/etc/claude-code"
+		managedDirs = []string{"/etc/claude-code"}
 	}
 
 	var paths []string
 	if claudeDir != "" {
 		paths = append(paths, filepath.Join(claudeDir, "settings.json"))
 	}
-	paths = append(paths, filepath.Join(managedDir, "managed-settings.json"))
-	if entries, err := os.ReadDir(filepath.Join(managedDir, "managed-settings.d")); err == nil {
-		for _, e := range entries {
-			name := e.Name()
-			if strings.HasSuffix(name, ".json") && !strings.HasPrefix(name, ".") {
+	for _, managedDir := range managedDirs {
+		paths = append(paths, filepath.Join(managedDir, "managed-settings.json"))
+		if entries, err := os.ReadDir(filepath.Join(managedDir, "managed-settings.d")); err == nil {
+			var names []string
+			for _, e := range entries {
+				name := e.Name()
+				if !e.IsDir() && strings.HasSuffix(name, ".json") && !strings.HasPrefix(name, ".") {
+					names = append(names, name)
+				}
+			}
+			sort.Strings(names)
+			for _, name := range names {
 				paths = append(paths, filepath.Join(managedDir, "managed-settings.d", name))
 			}
 		}
@@ -1432,7 +1580,7 @@ func readClaudeAutoUpdatesChannel() string {
 		var doc struct {
 			AutoUpdatesChannel string `json:"autoUpdatesChannel"`
 		}
-		if json.Unmarshal(data, &doc) == nil {
+		if unmarshalLenientJSON(data, &doc) == nil {
 			switch strings.ToLower(strings.TrimSpace(doc.AutoUpdatesChannel)) {
 			case "stable":
 				channel = "stable"
@@ -1528,11 +1676,18 @@ func (s *Service) probeExternalCLIVersionCached(ctx context.Context, execPath, r
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, externalCLIProbeTimeout)
+	timeout := externalCLIProbeTimeout
+	if runtime.GOOS == "windows" && timeout < 15*time.Second {
+		timeout = 15 * time.Second
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	cmd := exec.CommandContext(probeCtx, execPath, "--version")
+	hideCmdWindow(cmd)
 	cmd.Stdin = nil
 	if len(env) > 0 {
-		cmd.Env = env
+		cmd.Env = replaceOrSetEnv(env, "MISE_OFFLINE", "1")
+	} else {
+		cmd.Env = replaceOrSetEnv(os.Environ(), "MISE_OFFLINE", "1")
 	}
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -1598,8 +1753,12 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 	}
 
 	compat := "unavailable"
+	authStatus := ""
 	if cand.Valid {
 		compat = "supported"
+		if drv != EngineClaude {
+			authStatus = detectExternalCLIAuthStatus(drv, baseEnv)
+		}
 	}
 
 	return CodexBinaryState{
@@ -1610,6 +1769,7 @@ func (s *Service) buildExternalCLIStateLocked(ctx context.Context, drv string, b
 		RealExecutablePath: cand.RealPath,
 		Source:             cand.Source,
 		InstalledVersion:   cand.VersionRaw,
+		AuthStatus:         authStatus,
 		Compatibility:      compat,
 		LatestVersion:      latestVer,
 		UpdateAvailable:    updateAvail,

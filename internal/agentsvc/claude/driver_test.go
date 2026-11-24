@@ -9,12 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -716,6 +716,9 @@ func TestClaudeNativeForkSession(t *testing.T) {
 }
 
 func TestClaudeProcessGroupTreeTeardownOnClose(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix /bin/sh process group teardown test")
+	}
 	// Spawn a real shell process group that creates a child `sleep 30`, prints the child's PID,
 	// and verify KillProcessGroupTree / Close tears down the entire group with zero survivors.
 	pipes, err := SpawnProcessGroup(context.Background(), LaunchSpec{
@@ -741,24 +744,23 @@ func TestClaudeProcessGroupTreeTeardownOnClose(t *testing.T) {
 	}
 
 	// Confirm child is alive before teardown.
-	if err := syscall.Kill(childPID, 0); err != nil {
-		t.Fatalf("expected grandchild sleep PID %d to be alive before teardown: %v", childPID, err)
+	if !isProcessAlive(childPID) {
+		t.Fatalf("expected grandchild sleep PID %d to be alive before teardown", childPID)
 	}
 
 	// Tear down the dedicated process group.
 	_ = pipes.Kill()
 	_ = pipes.Wait()
 
-	// Grandchild must be dead (ESRCH).
+	// Grandchild must be dead.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		err = syscall.Kill(childPID, 0)
-		if errors.Is(err, syscall.ESRCH) {
+		if !isProcessAlive(childPID) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("grandchild PID %d survived process group teardown (err=%v)", childPID, err)
+	t.Fatalf("grandchild PID %d survived process group teardown", childPID)
 }
 
 func TestClaudeStreamingHandoffAndInterrupt(t *testing.T) {

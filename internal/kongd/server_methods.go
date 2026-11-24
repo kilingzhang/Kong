@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
+	"kong/internal/agentsvc"
+	"kong/internal/kongnet/mesh"
 	"kong/internal/termsvc"
 )
 
@@ -20,7 +23,7 @@ type pendingPerformEntry struct {
 }
 
 // stopBlockedLocked reports why server.stop must be refused unless the caller
-// already confirmed the interruption. The hostcap check is re-read here, after
+// already confirmed the interruption. The remoteHost check is re-read here, after
 // the caller's first probe, so a share that started in between still wins.
 func (s *Server) stopBlockedLocked(force bool) *APIError {
 	if force {
@@ -29,7 +32,7 @@ func (s *Server) stopBlockedLocked(force bool) *APIError {
 	if turns := s.activeTurnCountLocked(); turns > 0 {
 		return NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("server has %d active turn(s); stopping requires confirmation (force)", turns))
 	}
-	if streams, leases := s.hostcap.Busy(); streams > 0 || leases > 0 {
+	if streams, leases := s.remoteHost.Busy(); streams > 0 || leases > 0 {
 		return NewAPIError(ErrCodeConflict, 409, fmt.Sprintf("server is sharing the desktop (%d screen session(s), %d control lease(s)); stopping requires confirmation (force)", streams, leases))
 	}
 	return nil
@@ -41,7 +44,7 @@ func (s *Server) statusLocked(caller *Principal) ServerStatus {
 		cp := *caller
 		youCopy = &cp
 	}
-	viewers, leases := s.hostcap.Busy()
+	viewers, leases := s.remoteHost.Busy()
 	return ServerStatus{
 		APIRevision:     CurrentAPIRevision,
 		HostID:          s.hostID,
@@ -73,6 +76,31 @@ func (s *Server) statusLocked(caller *Principal) ServerStatus {
 		ActiveTurns:   s.activeTurnCountLocked(),
 		ScreenViewers: viewers,
 		ControlLeases: leases,
+		Capabilities:  s.nodeCapabilitiesLocked(),
+	}
+}
+
+func (s *Server) nodeCapabilitiesLocked() *mesh.NodeCapabilities {
+	hostname, _ := os.Hostname()
+	features := []string{"agent", "terminal", "fs", "p2p"}
+	var screenOK, axOK, remoteOK bool
+	if s.remoteHost != nil {
+		st := s.remoteHost.Status(remoteHostSubject{})
+		screenOK = st.ScreenCaptureReady
+		axOK = st.AccessibilityReady
+		remoteOK = st.Available
+		if remoteOK {
+			features = append(features, "remote_view")
+		}
+	}
+	return &mesh.NodeCapabilities{
+		OS:                   runtime.GOOS,
+		Arch:                 runtime.GOARCH,
+		Hostname:             strings.TrimSpace(hostname),
+		Features:             features,
+		ScreenCaptureReady:   screenOK,
+		AccessibilityReady:   axOK,
+		RemoteDesktopEnabled: remoteOK,
 	}
 }
 
@@ -122,7 +150,109 @@ func (s *Server) broadcastAllLocked(evType string, payload any) {
 	}
 }
 
+func (s *Server) broadcastAgentIndexLocked(wireSnap agentsvc.IndexSnapshot) {
+	var delta agentsvc.IndexDelta
+	hasDelta := false
+	if s.hasLastWireIndex {
+		if wireSnap.Revision > 0 && wireSnap.Revision < s.lastWireMaxRev {
+			return
+		}
+		var changed bool
+		delta, changed = agentsvc.ComputeIndexDelta(s.lastWireIndex, wireSnap)
+		if !changed {
+			if wireSnap.Revision > s.lastWireMaxRev {
+				s.lastWireMaxRev = wireSnap.Revision
+			}
+			return
+		}
+		if s.lastWireMaxRev > delta.BaseRevision {
+			delta.BaseMaxRevision = s.lastWireMaxRev
+		}
+		hasDelta = true
+	}
+	s.lastWireIndex = wireSnap
+	s.lastWireMaxRev = wireSnap.Revision
+	s.hasLastWireIndex = true
+
+	var rawDelta json.RawMessage
+	var rawSnap json.RawMessage
+	for _, cl := range s.clients {
+		cc := cl.ActiveConn
+		if cc == nil {
+			continue
+		}
+		if hasDelta && cc.supportsFeature(FeatureAgentIndexDelta) {
+			if rawDelta == nil {
+				rawDelta, _ = json.Marshal(delta)
+			}
+			cc.enqueueEvent("agent_index_delta", rawDelta)
+			continue
+		}
+		if rawSnap == nil {
+			rawSnap, _ = json.Marshal(wireSnap)
+		}
+		cc.enqueueEvent("agent_index_changed", rawSnap)
+	}
+	if srvScript := s.serverScript; srvScript != nil {
+		if rawSnap == nil {
+			rawSnap, _ = json.Marshal(wireSnap)
+		}
+		go srvScript.emitEvent(context.Background(), "agent_index_changed", rawSnap)
+	}
+}
+
 func marshalResp(v any) (json.RawMessage, *APIError) {
+	switch tv := v.(type) {
+	case agentsvc.IndexSnapshot:
+		v = agentsvc.ProjectIndexForWire(tv)
+	case *agentsvc.IndexSnapshot:
+		if tv != nil {
+			proj := agentsvc.ProjectIndexForWire(*tv)
+			v = &proj
+		}
+	case agentsvc.Session:
+		v = agentsvc.StripInternalSessionFields(tv)
+	case *agentsvc.Session:
+		if tv != nil {
+			clean := agentsvc.StripInternalSessionFields(*tv)
+			v = &clean
+		}
+	case agentsvc.HydrateResult:
+		tv.Session = agentsvc.StripInternalSessionFields(tv.Session)
+		v = tv
+	case *agentsvc.HydrateResult:
+		if tv != nil {
+			cp := *tv
+			cp.Session = agentsvc.StripInternalSessionFields(cp.Session)
+			v = &cp
+		}
+	case BootstrapOutput:
+		tv.AgentIndex = agentsvc.ProjectIndexForWire(tv.AgentIndex)
+		v = tv
+	case map[string]any:
+		if idx, ok := tv["index"]; ok {
+			switch iv := idx.(type) {
+			case agentsvc.IndexSnapshot:
+				tv["index"] = agentsvc.ProjectIndexForWire(iv)
+			case *agentsvc.IndexSnapshot:
+				if iv != nil {
+					proj := agentsvc.ProjectIndexForWire(*iv)
+					tv["index"] = &proj
+				}
+			}
+		}
+		if sessVal, ok := tv["session"]; ok {
+			switch sv := sessVal.(type) {
+			case agentsvc.Session:
+				tv["session"] = agentsvc.StripInternalSessionFields(sv)
+			case *agentsvc.Session:
+				if sv != nil {
+					clean := agentsvc.StripInternalSessionFields(*sv)
+					tv["session"] = &clean
+				}
+			}
+		}
+	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, NewAPIError(ErrCodeInternal, 500, err.Error())
@@ -186,11 +316,20 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 			}
 		}
 		var hosts []HostRecord
-		if s.hosts != nil {
-			if hOut, hErr := s.hosts.list(sameUserManagement(p)); hErr == nil {
-				hosts = hOut.Hosts
+		var extSnap PluginCatalogOutput
+		if !in.Lite {
+			if s.hosts != nil {
+				if hOut, hErr := s.hosts.list(sameUserManagement(p)); hErr == nil {
+					hosts = hOut.Hosts
+				}
+			}
+			if s.extMgr != nil {
+				extSnap = s.extMgr.CatalogSnapshot(ctx)
+			} else {
+				extSnap.Catalog = BuiltInExtensionCatalog()
 			}
 		}
+		var agentIndex = s.agent.Index()
 		s.mu.Lock()
 		clientID := ""
 		if cc != nil && cc.client != nil {
@@ -199,12 +338,16 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 		out := BootstrapOutput{
 			ClientID:     clientID,
 			ServerStatus: s.statusLocked(&p),
-			State:        s.stateSnapshotLocked(),
-			Plugins:      s.listPluginsLocked(),
-			AgentIndex:   s.agent.Index(),
+			AgentIndex:   agentIndex,
 			Terminals:    terminals,
 			DataTickets:  dataTickets,
-			Hosts:        hosts,
+		}
+		if !in.Lite {
+			out.State = s.stateSnapshotLocked()
+			out.Plugins = s.listPluginsLocked()
+			out.Extensions = extSnap.Extensions
+			out.ExtCatalog = extSnap.Catalog
+			out.Hosts = hosts
 		}
 		s.mu.Unlock()
 		return marshalResp(out)
@@ -238,7 +381,7 @@ func (s *Server) dispatchMethod(ctx context.Context, cc *controlConn, p Principa
 				if id == callerID {
 					continue
 				}
-				if cl.ActiveConn != nil || (!cl.DisconnectedAt.IsZero() && time.Since(cl.DisconnectedAt) < reconnectGracePeriod) {
+				if cl.ActiveConn != nil || (!cl.DisconnectedAt.IsZero() && time.Since(cl.DisconnectedAt) < clientReconnectGracePeriod(cl)) {
 					active++
 				}
 			}

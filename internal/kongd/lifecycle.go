@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -77,9 +76,14 @@ func Status(ctx context.Context, cfg Config) (ServerStatus, error) {
 // If an instance is already serving on the Unix socket, it adopts it.
 // refusesProductionTestServer keeps `go test` binaries from adopting or
 // starting the user's real server. Tests must pass an isolated StateDir.
+func isTestBinaryName(path string) bool {
+	base := filepath.Base(path)
+	return strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".test.exe")
+}
+
 func refusesProductionTestServer(cfg Config) bool {
-	testProcess := len(os.Args) > 0 && strings.HasSuffix(filepath.Base(os.Args[0]), ".test")
-	testExecutable := strings.HasSuffix(filepath.Base(cfg.Executable), ".test")
+	testProcess := len(os.Args) > 0 && isTestBinaryName(os.Args[0])
+	testExecutable := isTestBinaryName(cfg.Executable)
 	if !testProcess && !testExecutable {
 		return false
 	}
@@ -141,9 +145,7 @@ func evictForeignSocketDaemon(ctx context.Context, resolved Config, st ServerSta
 	stopCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if err := Stop(stopCtx, stopCfg, StopOptions{}); err != nil && st.PID > 0 && processAlive(st.PID) {
-		if p, findErr := os.FindProcess(st.PID); findErr == nil {
-			_ = p.Signal(syscall.SIGTERM)
-		}
+		terminateProcess(st.PID)
 	}
 	_ = launchctlBootout(stopCtx, resolved.Endpoint)
 	_ = os.Remove(resolved.SocketPath)
@@ -199,7 +201,7 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 			_ = os.Remove(resolved.RuntimePath())
 			_ = os.Remove(resolved.SocketPath)
 		}
-	} else if _, statErr := os.Stat(resolved.SocketPath); statErr == nil {
+	} else if _, statErr := os.Lstat(resolved.SocketPath); statErr == nil {
 		_ = os.Remove(resolved.SocketPath)
 	}
 
@@ -222,6 +224,17 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 			staged = fallback
 		}
 		exePath = staged
+		// Re-probe before touching <ServerDir>/Kong Server.app: staging runs
+		// codesign/ditto and can take several seconds, during which launchd
+		// KeepAlive may have already respawned the healthy permanent daemon.
+		// Adopting it avoids swapping the bundle or launching a .trial job
+		// concurrently against a live daemon.
+		probeCtx3, cancelProbe3 := context.WithTimeout(ctx, 300*time.Millisecond)
+		stAfterStage, stageProbeErr := ProbeStatus(probeCtx3, resolved.SocketPath)
+		cancelProbe3()
+		if stageProbeErr == nil && stAfterStage.Running && statusMatchesExpectedHostID(expectedHID, stAfterStage) {
+			return StartResult{Started: false, Adopted: true, Status: stAfterStage}, nil
+		}
 		// Per-endpoint activation: the fixed real <ServerDir>/Kong Server.app
 		// bundle is what macOS Local Network Privacy and TCC anchor on, so a
 		// version change is atomically swapped in, trial-started from that
@@ -276,7 +289,7 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 		// the immutable version directory TCC has never seen.
 		envVars[EnvServerAppPath] = resolved.StableHelperAppPath()
 	}
-	if filepath.Base(exePath) == "kong" {
+	if base := filepath.Base(exePath); base == "kong" || strings.EqualFold(base, "kong.exe") {
 		for name, value := range nativeServerEnv(exePath) {
 			envVars[name] = value
 		}
@@ -359,9 +372,16 @@ func Start(ctx context.Context, cfg Config) (StartResult, error) {
 	// The candidate is only committed once the permanent KeepAlive instance —
 	// not just the trial — proves it loaded the native desktop backend. A
 	// failure here restores the previous version instead of leaving the
-	// endpoint on an unverified build.
+	// endpoint on an unverified build. Once the permanent server is already up
+	// and answering, give verification its own bounded 8s window unless the
+	// caller explicitly canceled, so a tight outer connect deadline never
+	// rolls back a healthy freshly-started daemon.
 	if activation != nil {
-		verifyCtx, cancelVerify := context.WithTimeout(ctx, 8*time.Second)
+		verifyParent := ctx
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			verifyParent = context.WithoutCancel(ctx)
+		}
+		verifyCtx, cancelVerify := context.WithTimeout(verifyParent, 8*time.Second)
 		verifyErr := activation.Verify(verifyCtx)
 		cancelVerify()
 		if verifyErr != nil {
@@ -428,9 +448,7 @@ func Stop(ctx context.Context, cfg Config, opts StopOptions) error {
 	if err != nil {
 		if !opts.IfIdle {
 			if rec, recErr := ReadRuntimeRecord(resolved.RuntimePath()); recErr == nil && processAlive(rec.PID) {
-				if p, findErr := os.FindProcess(rec.PID); findErr == nil {
-					_ = p.Signal(syscall.SIGTERM)
-				}
+				terminateProcess(rec.PID)
 			}
 			_ = launchctlBootout(ctx, resolved.Endpoint)
 			return nil
@@ -539,16 +557,28 @@ func nativeServerEnv(exePath string) map[string]string {
 	if r, err := filepath.EvalSymlinks(exePath); err == nil {
 		realExe = r
 	}
+	bases := []string{
+		filepath.Dir(realExe),
+		filepath.Dir(exePath),
+		filepath.Dir(filepath.Dir(realExe)),
+		filepath.Dir(filepath.Dir(exePath)),
+	}
+	irohLib := "libIrohp2p.dylib"
+	if runtime.GOOS == "windows" {
+		irohLib = "Irohp2p.dll"
+	} else if runtime.GOOS == "linux" {
+		irohLib = "libIrohp2p.so"
+	}
 	for _, native := range []struct {
 		envName string
 		libName string
 		subdirs []string
 	}{
-		{envName: "MYGO_NATIVE_HOSTCAP", libName: "libHostcap.dylib", subdirs: []string{"Frameworks"}},
+		{envName: "MYGO_NATIVE_REMOTEHOST", libName: "libRemotehost.dylib", subdirs: []string{"Frameworks"}},
 		{envName: "MYGO_NATIVE_APPLECLOUD", libName: "libApplecloud.dylib", subdirs: []string{"Frameworks"}},
-		{envName: "MYGO_NATIVE_IROHP2P", libName: "libIrohp2p.dylib", subdirs: []string{"Resources", "Frameworks"}},
+		{envName: "MYGO_NATIVE_IROHP2P", libName: irohLib, subdirs: []string{"", "lib", "Resources", "Frameworks"}},
 	} {
-		for _, base := range []string{filepath.Dir(filepath.Dir(realExe)), filepath.Dir(filepath.Dir(exePath))} {
+		for _, base := range bases {
 			found := false
 			for _, sub := range native.subdirs {
 				cand := filepath.Join(base, sub, native.libName)
@@ -568,11 +598,14 @@ func nativeServerEnv(exePath string) map[string]string {
 		return env
 	}
 	libName := "libghostty-vt.so"
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		libName = "libghostty-vt.dylib"
+	case "windows":
+		libName = "ghostty-vt.dll"
 	}
-	for _, base := range []string{filepath.Dir(filepath.Dir(realExe)), filepath.Dir(filepath.Dir(exePath))} {
-		for _, sub := range []string{"Resources", "lib"} {
+	for _, base := range bases {
+		for _, sub := range []string{"", "lib", "Resources"} {
 			cand := filepath.Join(base, sub, libName)
 			if isRegularFile(cand) {
 				env["MYGO_GHOSTTY_VT"] = cand

@@ -5,6 +5,7 @@ package agentsvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -210,7 +211,10 @@ func (s *Service) walkOlderTurnPages(ctx context.Context, proc *appserver.Proces
 // paginated history is requested, resuming it when needed. It returns the
 // rollout path from the same request for use by history enrichment.
 func (s *Service) ensureHistoryThread(ctx context.Context, proc *appserver.Process, sess Session, proj Project) (string, error) {
-	threadID := sess.ActiveNativeThreadID()
+	threadID := sess.NativeThreadIDForEngine(EngineCodex)
+	if threadID == "" {
+		return "", errors.New("no codex native thread bound")
+	}
 	if resp, err := proc.Client.Thread.Read(ctx, protocol.ThreadReadParams{ThreadID: threadID}); err == nil {
 		return derefString(resp.Thread.Path), nil
 	}
@@ -224,11 +228,13 @@ func (s *Service) ensureHistoryThread(ctx context.Context, proc *appserver.Proce
 	if s.ProtocolProfile().UsePaginatedHydration {
 		params.ExcludeTurns = protocol.Ptr(true)
 	}
-	if sess.UserSelection.Model != "" {
-		params.Model = protocol.Ptr(sess.UserSelection.Model)
-	}
-	if cfg := codexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
-		params.Config = cfg
+	if sess.EffectiveEngine() == EngineCodex {
+		if sess.UserSelection.Model != "" {
+			params.Model = protocol.Ptr(sess.UserSelection.Model)
+		}
+		if cfg := codexResumeEffortConfig(sess.UserSelection.Effort); len(cfg) > 0 {
+			params.Config = cfg
+		}
 	}
 	resp, err := proc.Client.Thread.Resume(ctx, params)
 	if err != nil {
@@ -270,6 +276,9 @@ func (s *Service) loadThreadTurnItems(ctx context.Context, proc *appserver.Proce
 func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj Project, turnID, itemID string, textCap, outputCap int) (HydrateTurn, bool, error) {
 	cleanTurnID := strings.TrimSpace(turnID)
 	cleanItemID := strings.TrimSpace(itemID)
+	if len(sess.DistinctProviderEngines()) > 1 {
+		return s.loadSingleHydratedTurnMultiEngine(ctx, sess, proj, cleanTurnID, cleanItemID)
+	}
 	threadID := sess.ActiveNativeThreadID()
 	if sess.EffectiveEngine() == EngineAntigravity {
 		hist := s.loadAntigravitySessionData(sess.ID)
@@ -309,7 +318,8 @@ func (s *Service) loadSingleHydratedTurn(ctx context.Context, sess Session, proj
 			turns[i] = cloneTurnForBudget(t)
 		}
 		if len(turns) == 0 && threadID != "" {
-			if nativeTurns, _ := ReadClaudeTranscriptTurns(s.ResolveClaudeConfigDir(), threadID); len(nativeTurns) > 0 {
+			cfgDir := s.ResolveClaudeConfigDirForInstance(sess.UserSelection.ProviderInstanceID)
+			if nativeTurns, _ := ReadClaudeTranscriptTurns(cfgDir, threadID); len(nativeTurns) > 0 {
 				turns = nativeTurns
 			}
 		}

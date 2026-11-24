@@ -1,0 +1,75 @@
+package agentsvc
+
+import "strings"
+
+func isSettledTurnStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed", "interrupted", "failed":
+		return true
+	default:
+		return false
+	}
+}
+
+// TrimHydrateResultForKnownTurns removes an unchanged settled turn prefix that
+// the client already holds in memory or disk cache, turning a full 450 KiB
+// re-hydration into a turn-level incremental delta. If any rollback/revert or
+// mismatch is detected, res is left untouched so the client receives the full
+// authoritative window.
+func TrimHydrateResultForKnownTurns(res *HydrateResult, known []KnownTurnFingerprint) {
+	if res == nil || len(res.Turns) == 0 || len(known) == 0 {
+		return
+	}
+	firstID := strings.TrimSpace(res.Turns[0].TurnID)
+	if firstID == "" {
+		return
+	}
+	startIdx := -1
+	for i := range known {
+		if strings.TrimSpace(known[i].TurnID) == firstID {
+			startIdx = i
+			break
+		}
+	}
+	if startIdx < 0 {
+		return
+	}
+
+	matched := 0
+	for i := 0; i < len(res.Turns) && startIdx+i < len(known); i++ {
+		st := res.Turns[i]
+		kt := known[startIdx+i]
+		if strings.TrimSpace(st.TurnID) == "" || st.TurnID != kt.TurnID {
+			break
+		}
+		if st.ItemsTruncated || !isSettledTurnStatus(st.Status) {
+			break
+		}
+		if !strings.EqualFold(strings.TrimSpace(st.Status), strings.TrimSpace(kt.Status)) {
+			break
+		}
+		if len(st.Items) != kt.ItemCount || kt.ItemCount <= 0 {
+			break
+		}
+		matched++
+	}
+	if matched == 0 {
+		return
+	}
+
+	// If the server has fewer turns than the client cached past the matched
+	// prefix (for example after rollback/revert), send the full authoritative
+	// turns so the client discards the rolled-back suffix cleanly.
+	if matched == len(res.Turns) && startIdx+matched < len(known) {
+		return
+	}
+
+	lastMatchedID := res.Turns[matched-1].TurnID
+	res.IncrementalPrefixTurns = matched
+	res.PreviousTurnID = lastMatchedID
+	if matched == len(res.Turns) {
+		res.Turns = nil
+	} else {
+		res.Turns = append([]HydrateTurn(nil), res.Turns[matched:]...)
+	}
+}

@@ -12,6 +12,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/native"
 )
 
 func TestIrohEndpointLocalMultiplexedHTTPAndDeadlines(t *testing.T) {
@@ -282,3 +284,278 @@ func (l *chanListener) Close() error {
 }
 
 func (l *chanListener) Addr() net.Addr { return irohAddr("test-listener") }
+
+type countingBiStream struct {
+	wakeReads  int
+	wakeWrites int
+}
+
+func (s *countingBiStream) Read(maxBytes int, timeoutMs int64) ([]byte, error) {
+	return []byte("ok"), nil
+}
+
+func (s *countingBiStream) Write(data []byte, timeoutMs int64) (int, error) {
+	return len(data), nil
+}
+
+func (s *countingBiStream) WakeRead()                  { s.wakeReads++ }
+func (s *countingBiStream) WakeWrite()                 { s.wakeWrites++ }
+func (s *countingBiStream) SetPriority(int) error      { return nil }
+func (s *countingBiStream) Reset(uint32) error         { return nil }
+func (s *countingBiStream) StopSending(uint32) error   { return nil }
+func (s *countingBiStream) CloseWrite() error          { return nil }
+func (s *countingBiStream) Close() error               { return nil }
+
+func TestStreamConnSetDeadlineSkipsSpuriousWakeWhenIdle(t *testing.T) {
+	mock := &countingBiStream{}
+	sc := NewStreamConn(mock, "local", "remote")
+
+	// Setting and clearing deadlines while no Read/Write is blocked in Rust
+	// MUST NOT emit WakeRead/WakeWrite permits (which previously forced every
+	// subsequent Read/Write to abort once with ErrWoken).
+	_ = sc.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if _, err := sc.Write([]byte("hello")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	_ = sc.SetWriteDeadline(time.Time{})
+
+	_ = sc.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 8)
+	if _, err := sc.Read(buf); err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	_ = sc.SetReadDeadline(time.Time{})
+
+	if mock.wakeWrites != 0 || mock.wakeReads != 0 {
+		t.Fatalf("expected 0 idle WakeRead/WakeWrite calls, got wakeReads=%d wakeWrites=%d", mock.wakeReads, mock.wakeWrites)
+	}
+}
+
+func TestIrohAcceptSurvivesFailedHandshakesAndClosesCleanly(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	srvEP, err := NewEndpoint()
+	if err != nil {
+		if errors.Is(err, errors.ErrUnsupported) {
+			t.Skip("irohp2p native library not built for this platform")
+		}
+		t.Fatalf("NewEndpoint(server): %v", err)
+	}
+	defer srvEP.Close()
+
+	srvInfo, err := srvEP.Start(ctx, EndpointConfig{
+		ALPN:                 "kong-p2p/1",
+		DisableDefaultRelays: true,
+		DisableDiscovery:     true,
+	})
+	if err != nil {
+		t.Fatalf("server Start: %v", err)
+	}
+
+	acceptedCh := make(chan Conn, 4)
+	acceptErrCh := make(chan error, 1)
+	go func() {
+		for {
+			c, aErr := srvEP.Accept(ctx)
+			if aErr != nil {
+				acceptErrCh <- aErr
+				return
+			}
+			acceptedCh <- c
+		}
+	}()
+
+	cliEP, err := NewEndpoint()
+	if err != nil {
+		t.Fatalf("NewEndpoint(client): %v", err)
+	}
+	defer cliEP.Close()
+	if _, err := cliEP.Start(ctx, EndpointConfig{
+		DisableDefaultRelays: true,
+		DisableDiscovery:     true,
+	}); err != nil {
+		t.Fatalf("client Start: %v", err)
+	}
+
+	// Fire multiple failed handshakes (wrong ALPN) against the listening endpoint.
+	for i := 0; i < 3; i++ {
+		badCtx, badCancel := context.WithTimeout(ctx, 2*time.Second)
+		c, bErr := cliEP.Connect(badCtx, PeerAddr{
+			EndpointID:  srvInfo.EndpointID,
+			DirectAddrs: srvInfo.DirectAddrs,
+		}, "wrong-alpn")
+		badCancel()
+		if bErr == nil {
+			_ = c.Close()
+			t.Fatalf("attempt %d: expected wrong-alpn connect to fail", i)
+		}
+	}
+
+	// The accept loop MUST still be alive and must not have surfaced an error.
+	select {
+	case aErr := <-acceptErrCh:
+		t.Fatalf("Accept unexpectedly exited after failed incoming handshakes: %v", aErr)
+	default:
+	}
+
+	// Subsequent valid connection MUST succeed immediately.
+	goodCtx, goodCancel := context.WithTimeout(ctx, 4*time.Second)
+	conn, err := cliEP.Connect(goodCtx, PeerAddr{
+		EndpointID:  srvInfo.EndpointID,
+		DirectAddrs: srvInfo.DirectAddrs,
+	}, "kong-p2p/1")
+	goodCancel()
+	if err != nil {
+		t.Fatalf("valid Connect after failed handshakes failed: %v", err)
+	}
+	defer conn.Close()
+
+	select {
+	case srvConn := <-acceptedCh:
+		_ = srvConn.Close()
+	case aErr := <-acceptErrCh:
+		t.Fatalf("Accept failed instead of returning valid connection: %v", aErr)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for server Accept to return valid connection")
+	}
+
+	// Closing the endpoint MUST unblock Accept promptly with native.ErrClosed.
+	closeStart := time.Now()
+	if err := srvEP.Close(); err != nil {
+		t.Fatalf("srvEP.Close: %v", err)
+	}
+	select {
+	case aErr := <-acceptErrCh:
+		if !errors.Is(aErr, native.ErrClosed) {
+			t.Fatalf("expected native.ErrClosed after Close, got %v", aErr)
+		}
+		if elapsed := time.Since(closeStart); elapsed > 2*time.Second {
+			t.Fatalf("Accept took too long to unblock after Close: %v", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Accept did not unblock after srvEP.Close()")
+	}
+}
+
+func TestIrohPriorityResetStopStatsAndMemoryLookup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	srvEP, err := NewEndpoint()
+	if err != nil {
+		if errors.Is(err, errors.ErrUnsupported) {
+			t.Skip("irohp2p native library not built for this platform")
+		}
+		t.Fatalf("NewEndpoint(server): %v", err)
+	}
+	defer srvEP.Close()
+
+	srvInfo, err := srvEP.Start(ctx, EndpointConfig{
+		ALPN:                 "kong-p2p/1",
+		DisableDefaultRelays: true,
+		DisableDiscovery:     true,
+	})
+	if err != nil {
+		t.Fatalf("server Start: %v", err)
+	}
+
+	srvDone := make(chan error, 1)
+	keepOpen := make(chan struct{})
+	defer close(keepOpen)
+	go func() {
+		conn, aErr := srvEP.Accept(ctx)
+		if aErr != nil {
+			srvDone <- aErr
+			return
+		}
+		defer conn.Close()
+		st, sErr := conn.AcceptStream(ctx)
+		if sErr != nil {
+			srvDone <- sErr
+			return
+		}
+		defer st.Close()
+		buf, rErr := st.Read(1024, 3000)
+		if rErr != nil {
+			srvDone <- rErr
+			return
+		}
+		_, wErr := st.Write(append([]byte("ack:"), buf...), 3000)
+		_ = st.CloseWrite()
+		srvDone <- wErr
+		<-keepOpen
+	}()
+
+	cliEP, err := NewEndpoint()
+	if err != nil {
+		t.Fatalf("NewEndpoint(client): %v", err)
+	}
+	defer cliEP.Close()
+	if _, err := cliEP.Start(ctx, EndpointConfig{
+		DisableDefaultRelays: true,
+		DisableDiscovery:     true,
+	}); err != nil {
+		t.Fatalf("client Start: %v", err)
+	}
+
+	// Inject server's direct LAN/loopback coordinates via MemoryLookup, then dial
+	// with ONLY EndpointID (no explicit DirectAddrs in PeerAddr) to prove live
+	// MemoryLookup resolution works offline without Pkarr/DNS/Relay!
+	if err := cliEP.AddPeerAddr(PeerAddr{
+		EndpointID:  srvInfo.EndpointID,
+		DirectAddrs: srvInfo.DirectAddrs,
+	}); err != nil {
+		t.Fatalf("AddPeerAddr: %v", err)
+	}
+
+	conn, err := cliEP.Connect(ctx, PeerAddr{
+		EndpointID: srvInfo.EndpointID,
+	}, "kong-p2p/1")
+	if err != nil {
+		t.Fatalf("Connect via MemoryLookup: %v", err)
+	}
+	defer conn.Close()
+
+	st, err := conn.OpenStream(ctx)
+	if err != nil {
+		t.Fatalf("OpenStream: %v", err)
+	}
+	defer st.Close()
+
+	if err := st.SetPriority(80); err != nil {
+		t.Fatalf("SetPriority: %v", err)
+	}
+	if _, err := st.Write([]byte("prio-msg"), 3000); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	got, err := st.Read(1024, 3000)
+	if err != nil || string(got) != "ack:prio-msg" {
+		t.Fatalf("Read: got=%q err=%v", string(got), err)
+	}
+
+	stats, err := conn.Stats()
+	if err != nil {
+		t.Fatalf("conn.Stats: %v", err)
+	}
+	if stats.SentPackets == 0 || stats.SentBytes == 0 || stats.CurrentMTU <= 0 {
+		t.Fatalf("expected non-zero QUIC conn stats, got %+v", stats)
+	}
+
+	// Verify Reset and StopSending on a fresh stream do not panic or hang.
+	st2, err := conn.OpenStream(ctx)
+	if err != nil {
+		t.Fatalf("OpenStream(2): %v", err)
+	}
+	if err := st2.Reset(42); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if err := st2.StopSending(42); err != nil {
+		t.Fatalf("StopSending: %v", err)
+	}
+	_ = st2.Close()
+
+	if sErr := <-srvDone; sErr != nil {
+		t.Fatalf("server handler: %v", sErr)
+	}
+}

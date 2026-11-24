@@ -29,25 +29,27 @@ var (
 )
 
 type storeDisk struct {
-	SchemaVersion     int                `json:"schema_version"`
-	Revision          uint64             `json:"revision"`
-	Projects          []Project          `json:"projects"`
-	Sessions          []Session          `json:"sessions"`
-	Profiles          []ExecutionProfile `json:"profiles,omitempty"`
-	DismissedWarnings []string           `json:"dismissed_warnings,omitempty"`
+	SchemaVersion        int                `json:"schema_version"`
+	Revision             uint64             `json:"revision"`
+	Projects             []Project          `json:"projects"`
+	Sessions             []Session          `json:"sessions"`
+	Profiles             []ExecutionProfile `json:"profiles,omitempty"`
+	DismissedWarnings    []string           `json:"dismissed_warnings,omitempty"`
+	BackgroundSessionIDs []string           `json:"background_session_ids,omitempty"`
 }
 
 // Store persists Schema v2 projects, sessions, and custom profiles atomically under stateDir/agent_store.json.
 type Store struct {
-	mu                sync.RWMutex
-	path              string
-	closed            bool
-	revision          uint64
-	projects          []Project
-	sessions          []Session
-	profiles          []ExecutionProfile
-	dismissedWarnings []string
-	now               func() time.Time
+	mu                   sync.RWMutex
+	path                 string
+	closed               bool
+	revision             uint64
+	projects             []Project
+	sessions             []Session
+	profiles             []ExecutionProfile
+	dismissedWarnings    []string
+	backgroundSessionIDs []string
+	now                  func() time.Time
 }
 
 // ErrStoreClosed reports a write attempted after the owning service stopped.
@@ -176,6 +178,7 @@ func (s *Store) loadLocked() error {
 		}
 	}
 	s.dismissedWarnings = normalizeWarningKeys(disk.DismissedWarnings)
+	s.backgroundSessionIDs = disk.BackgroundSessionIDs
 
 	changed := false
 	creationProjIDs := make(map[string]bool)
@@ -214,6 +217,10 @@ func (s *Store) loadLocked() error {
 		if s.sessions[i].ProviderThreads == nil {
 			s.sessions[i].ProviderThreads = []ProviderThreadBinding{}
 		}
+		if sm := s.sessions[i].ProviderSubagent; sm != nil && len(sm.Prompt) > subagentPromptStoreMaxBytes {
+			sm.Prompt = truncateWireUTF8Bytes(sm.Prompt, subagentPromptStoreMaxBytes)
+			changed = true
+		}
 	}
 	if changed {
 		_ = s.saveLocked()
@@ -233,12 +240,13 @@ func (s *Store) saveLocked() error {
 		return fmt.Errorf("create agent store dir: %w", err)
 	}
 	disk := storeDisk{
-		SchemaVersion:     StoreSchemaVersion,
-		Revision:          s.revision,
-		Projects:          s.projects,
-		Sessions:          s.sessions,
-		Profiles:          s.profiles,
-		DismissedWarnings: s.dismissedWarnings,
+		SchemaVersion:        StoreSchemaVersion,
+		Revision:             s.revision,
+		Projects:             s.projects,
+		Sessions:             s.sessions,
+		Profiles:             s.profiles,
+		DismissedWarnings:    s.dismissedWarnings,
+		BackgroundSessionIDs: s.backgroundSessionIDs,
 	}
 	data, err := json.MarshalIndent(disk, "", "  ")
 	if err != nil {
@@ -664,6 +672,17 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 		sel = NormalizeExecutionProfile(*opts.UserSelection)
 	} else {
 		sel = NewUserSelectionProfile(opts.Engine, opts.Model, opts.ReasoningEffort, opts.ServiceTier)
+		if strings.TrimSpace(opts.ContextWindow) != "" {
+			sel.ContextWindow = strings.TrimSpace(opts.ContextWindow)
+		}
+		if opts.AlwaysThinking != nil {
+			v := *opts.AlwaysThinking
+			sel.AlwaysThinking = &v
+		}
+		if opts.Ultracode {
+			sel.Ultracode = true
+		}
+		sel = NormalizeExecutionProfile(sel)
 	}
 
 	nowMs := s.now().UnixMilli()
@@ -676,6 +695,8 @@ func (s *Store) CreateSessionWithOptions(opts CreateSessionOptions) (Session, In
 		UserSelection:   sel,
 		RuntimeMode:     NormalizeRuntimeMode(opts.RuntimeMode),
 		WorktreeLeaseID: strings.TrimSpace(opts.WorktreeLeaseID),
+		WorktreePath:    strings.TrimSpace(opts.WorktreePath),
+		ScheduledTaskID: strings.TrimSpace(opts.ScheduledTaskID),
 		ProviderThreads: []ProviderThreadBinding{},
 		Status:          "idle",
 		CreatedAt:       nowMs,
@@ -1043,6 +1064,39 @@ func (s *Store) SetSessionSettled(sessionID string, settled bool) (Session, Inde
 	return cloneSession(s.sessions[idx]), s.snapshotLocked(), nil
 }
 
+// SetSessionScheduledTaskID marks an active session with the originating scheduled task ID.
+func (s *Store) SetSessionScheduledTaskID(sessionID, taskID string) (IndexSnapshot, bool, error) {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return IndexSnapshot{}, false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+	for i := range s.sessions {
+		if s.sessions[i].ID == sessionID && s.sessions[i].ArchivedAt == nil {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return IndexSnapshot{}, false, ErrSessionNotFound
+	}
+	if s.sessions[idx].ScheduledTaskID == taskID {
+		return s.snapshotLocked(), false, nil
+	}
+	prev := s.sessions[idx].ScheduledTaskID
+	s.sessions[idx].ScheduledTaskID = taskID
+	s.revision++
+	if err := s.saveLocked(); err != nil {
+		s.sessions[idx].ScheduledTaskID = prev
+		s.revision--
+		return IndexSnapshot{}, false, err
+	}
+	return s.snapshotLocked(), true, nil
+}
+
 // MovePinnedSession moves a pinned session up (delta < 0) or down (delta > 0) within the pinned list.
 func (s *Store) MovePinnedSession(sessionID string, delta int) (Session, IndexSnapshot, error) {
 	s.mu.Lock()
@@ -1169,7 +1223,24 @@ func (s *Store) FailRunningSessions(errText string) (IndexSnapshot, []Session) {
 	return s.snapshotLocked(), changed
 }
 
-// RecoverRunningSessions resets stale "running" sessions left behind after a server crash or restart.
+// setBackgroundSessionIDs persists the sorted IDs of sessions with unfinished background work.
+// This recovery metadata does not change the public index revision or session timestamps.
+func (s *Store) setBackgroundSessionIDs(ids []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if slices.Equal(s.backgroundSessionIDs, ids) {
+		return nil
+	}
+	prev := s.backgroundSessionIDs
+	s.backgroundSessionIDs = ids
+	if err := s.saveLocked(); err != nil {
+		s.backgroundSessionIDs = prev
+		return err
+	}
+	return nil
+}
+
+// RecoverRunningSessions interrupts foreground turns and unfinished background work from the previous process.
 func (s *Store) RecoverRunningSessions() ([]Session, IndexSnapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1177,26 +1248,33 @@ func (s *Store) RecoverRunningSessions() ([]Session, IndexSnapshot) {
 	nowMs := s.now().UnixMilli()
 	var changed []Session
 	for i := range s.sessions {
-		if s.sessions[i].ArchivedAt != nil || s.sessions[i].Status != "running" {
+		sess := &s.sessions[i]
+		_, background := slices.BinarySearch(s.backgroundSessionIDs, sess.ID)
+		wasWorking := sess.Status == "running" || (sess.Status == "idle" && background)
+		if sess.ArchivedAt != nil || !wasWorking {
 			continue
 		}
-		awaitingInput := s.sessions[i].AwaitingInput
-		s.sessions[i].Status = "interrupted"
-		s.sessions[i].InterruptedByRestart = !awaitingInput
-		s.sessions[i].AwaitingInput = false
-		s.sessions[i].HasUnread = false
-		s.sessions[i].TurnStartedAt = nil
-		s.sessions[i].SettledAt = nil
-		if sub := s.sessions[i].ProviderSubagent; sub != nil && IsSubagentActiveStatus(sub.Status) {
+		sess.Status = "interrupted"
+		sess.InterruptedByRestart = !sess.AwaitingInput
+		sess.AwaitingInput = false
+		sess.HasUnread = false
+		sess.TurnStartedAt = nil
+		sess.SettledAt = nil
+		if sub := sess.ProviderSubagent; sub != nil && IsSubagentActiveStatus(sub.Status) {
 			sub.Status = SubagentStatusInterrupted
 			sub.CompletedAt = &nowMs
 		}
-		s.sessions[i].UpdatedAt = nowMs
-		changed = append(changed, cloneSession(s.sessions[i]))
+		if g := sess.Schedulers.Goal; g != nil && NormalizeThreadGoalStatus(g.Status) == "active" {
+			g.Status = "paused"
+			g.UpdatedAt = nowMs / 1000
+		}
+		sess.UpdatedAt = nowMs
+		changed = append(changed, cloneSession(*sess))
 	}
-	if len(changed) == 0 {
+	if len(changed) == 0 && len(s.backgroundSessionIDs) == 0 {
 		return nil, s.snapshotLocked()
 	}
+	s.backgroundSessionIDs = nil
 	s.revision++
 	_ = s.saveLocked()
 	return changed, s.snapshotLocked()
@@ -1805,7 +1883,7 @@ func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sessio
 				}
 			}
 		}
-		if pr := strings.TrimSpace(opts.Prompt); pr != "" && sub.Prompt == "" {
+		if pr := truncateWireUTF8Bytes(strings.TrimSpace(opts.Prompt), subagentPromptStoreMaxBytes); pr != "" && sub.Prompt == "" {
 			sub.Prompt = pr
 		}
 		if res := strings.TrimSpace(opts.Result); res != "" && (sub.Result == "" || IsSubagentSettledStatus(sub.Status)) {
@@ -1881,7 +1959,7 @@ func (s *Store) UpsertSubagentSession(opts UpsertSubagentSessionOptions) (Sessio
 			Role:                   strings.TrimSpace(opts.Role),
 			ParentThreadID:         firstNonEmptyTrimmed(parentThreadID, parent.ActiveNativeThreadID()),
 			ParentTurn:             strings.TrimSpace(opts.ParentTurnID),
-			Prompt:                 strings.TrimSpace(opts.Prompt),
+			Prompt:                 truncateWireUTF8Bytes(strings.TrimSpace(opts.Prompt), subagentPromptStoreMaxBytes),
 			Result:                 strings.TrimSpace(opts.Result),
 			StartedAt:              &startedAt,
 			CompletedAt:            completedAt,
@@ -2129,4 +2207,26 @@ func (s *Store) ImportExternalThreadWithEngine(projID string, rec ThreadImportRe
 		return Session{}, false, err
 	}
 	return cloneSession(sess), true, nil
+}
+
+// SetOpeningThreadReadTool records or clears the transient in-memory kong_thread_read override
+// while a native provider thread is being opened or resumed (zero disk I/O).
+func (s *Store) SetOpeningThreadReadTool(sessionID string, attached *bool) {
+	sid := strings.TrimSpace(sessionID)
+	if s == nil || sid == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.sessions {
+		if s.sessions[i].ID == sid {
+			if attached == nil {
+				s.sessions[i].OpeningThreadReadTool = nil
+			} else {
+				v := *attached
+				s.sessions[i].OpeningThreadReadTool = &v
+			}
+			return
+		}
+	}
 }

@@ -1,0 +1,727 @@
+package kongd
+
+import (
+	"encoding/binary"
+	"errors"
+	"math"
+	"sort"
+	"time"
+
+	"github.com/pion/rtp"
+	"github.com/pion/rtp/codecs"
+)
+
+const (
+	remoteHostRTPClockRate        = 90000
+	remoteHostRTPMinFrameWait     = 120 * time.Millisecond
+	remoteHostRTPMaxFrameWaitCap  = 1500 * time.Millisecond
+	remoteHostRTPMinBuckets       = 6
+	remoteHostRTPMaxBucketsCap    = 64
+	remoteHostRTPDefaultMTU       = 1180
+	remoteHostRTPMinDatagramMTU   = 512
+	remoteHostFECGroupSize        = 4
+	remoteHostFECHeaderSize       = 6
+)
+
+// avccToAnnexB converts 4-byte length-prefixed NAL units (Apple VideoToolbox
+// AVCC / HVCC sample format) into Annex-B start-code-prefixed NAL units for
+// Pion's RFC 6184 / RFC 7798 RTP payloaders.
+func avccToAnnexB(data []byte) []byte {
+	if len(data) < 5 {
+		return nil
+	}
+	out := make([]byte, 0, len(data)+16)
+	off := 0
+	for off+4 <= len(data) {
+		n := int(binary.BigEndian.Uint32(data[off : off+4]))
+		off += 4
+		if n <= 0 || off+n > len(data) {
+			return nil
+		}
+		out = append(out, 0, 0, 0, 1)
+		out = append(out, data[off:off+n]...)
+		off += n
+	}
+	return out
+}
+
+// annexBToAVCC converts Annex-B start-code-prefixed NAL units (3- or 4-byte
+// start codes) into 4-byte length-prefixed NAL units expected by Apple
+// VideoToolbox VTDecompressionSession.
+func annexBToAVCC(data []byte) []byte {
+	var out []byte
+	nalStart := -1
+	i := 0
+	for i < len(data) {
+		scLen := 0
+		if i+3 < len(data) && data[i] == 0 && data[i+1] == 0 && data[i+2] == 0 && data[i+3] == 1 {
+			scLen = 4
+		} else if i+2 < len(data) && data[i] == 0 && data[i+1] == 0 && data[i+2] == 1 {
+			scLen = 3
+		}
+		if scLen > 0 {
+			if nalStart >= 0 && i > nalStart {
+				nalu := data[nalStart:i]
+				out = binary.BigEndian.AppendUint32(out, uint32(len(nalu)))
+				out = append(out, nalu...)
+			}
+			i += scLen
+			nalStart = i
+			continue
+		}
+		i++
+	}
+	if nalStart >= 0 && nalStart < len(data) {
+		nalu := data[nalStart:]
+		out = binary.BigEndian.AppendUint32(out, uint32(len(nalu)))
+		out = append(out, nalu...)
+	}
+	return out
+}
+
+// avccContainsKeyframe inspects 4-byte length-prefixed NAL units for an IDR
+// (H.264) or IRAP/IDR/CRA (HEVC) slice.
+func avccContainsKeyframe(codec RemoteHostCodec, data []byte) bool {
+	off := 0
+	for off+4 < len(data) {
+		n := int(binary.BigEndian.Uint32(data[off : off+4]))
+		off += 4
+		if n <= 0 || off+n > len(data) {
+			return false
+		}
+		hdr := data[off]
+		switch codec {
+		case RemoteHostCodecH264:
+			if hdr&0x1f == 5 {
+				return true
+			}
+		case RemoteHostCodecHEVC:
+			nalType := (hdr >> 1) & 0x3f
+			if nalType >= 16 && nalType <= 21 {
+				return true
+			}
+		}
+		off += n
+	}
+	return false
+}
+
+// remoteHostRTPPayloader wraps Pion's H.264 / H.265 payloaders to packetize
+// VideoToolbox AVCC/HVCC frames into MTU-bounded RTP payloads.
+type remoteHostRTPPayloader struct {
+	codec RemoteHostCodec
+	h264  codecs.H264Payloader
+	h265  codecs.H265Payloader
+}
+
+func newRemoteHostRTPPayloader(codec RemoteHostCodec) *remoteHostRTPPayloader {
+	return &remoteHostRTPPayloader{codec: codec}
+}
+
+func (p *remoteHostRTPPayloader) Packetize(mtu uint16, avccFrame []byte) [][]byte {
+	annexB := avccToAnnexB(avccFrame)
+	if len(annexB) == 0 {
+		return nil
+	}
+	if mtu < 256 {
+		mtu = 256
+	}
+	switch p.codec {
+	case RemoteHostCodecHEVC:
+		return p.h265.Payload(mtu, annexB)
+	default:
+		return p.h264.Payload(mtu, annexB)
+	}
+}
+
+type rtpFrameBucket struct {
+	timestamp uint32
+	firstSeen time.Time
+	packets   map[uint16]*rtp.Packet
+	hasMarker bool
+	markerSeq uint16
+	minSeq    uint16
+	hasMinSeq bool
+}
+
+// remoteHostRTPReassembler collects out-of-order and NACK-retransmitted RTP
+// packets into complete, sequence-contiguous VideoToolbox AVCC/HVCC frames.
+// It tolerates packet reordering and waits up to remoteHostRTPMaxFrameWait for
+// Pion NACK retransmissions before dropping an incomplete frame and asking for
+// a PLI keyframe.
+type remoteHostRTPReassembler struct {
+	codec        RemoteHostCodec
+	buckets      map[uint32]*rtpFrameBucket
+	lastDoneTS   uint32
+	lastDoneSeq  uint16
+	hasLastDone  bool
+	nextStartSeq uint16
+	hasNextStart bool
+	maxFrameWait time.Duration
+	maxBuckets   int
+	nowFn        func() time.Time
+}
+
+func newRemoteHostRTPReassembler(codec RemoteHostCodec) *remoteHostRTPReassembler {
+	return &remoteHostRTPReassembler{
+		codec:        codec,
+		buckets:      make(map[uint32]*rtpFrameBucket),
+		maxFrameWait: remoteHostRTPMinFrameWait,
+		maxBuckets:   remoteHostRTPMinBuckets,
+		nowFn:        time.Now,
+	}
+}
+
+// SetRTT adapts the NACK wait budget and bucket cap to the measured network RTT
+// so high-RTT relays (e.g. 200-450ms) allow NACK retransmissions to complete
+// instead of expiring prematurely into a PLI keyframe storm.
+func (r *remoteHostRTPReassembler) SetRTT(rtt time.Duration) {
+	wait := time.Duration(float64(rtt) * 2.5)
+	if wait < remoteHostRTPMinFrameWait {
+		wait = remoteHostRTPMinFrameWait
+	}
+	if wait > remoteHostRTPMaxFrameWaitCap {
+		wait = remoteHostRTPMaxFrameWaitCap
+	}
+	buckets := int(wait/(16*time.Millisecond)) + 2
+	if buckets < remoteHostRTPMinBuckets {
+		buckets = remoteHostRTPMinBuckets
+	}
+	if buckets > remoteHostRTPMaxBucketsCap {
+		buckets = remoteHostRTPMaxBucketsCap
+	}
+	r.maxFrameWait = wait
+	r.maxBuckets = buckets
+}
+
+func (r *remoteHostRTPReassembler) SetCodec(codec RemoteHostCodec) {
+	if r.codec == codec {
+		return
+	}
+	r.codec = codec
+	r.Reset()
+}
+
+func (r *remoteHostRTPReassembler) Reset() {
+	clear(r.buckets)
+	r.hasLastDone = false
+	r.hasNextStart = false
+}
+
+// seqBefore returns true when a precedes b in 16-bit modular RTP sequence space.
+func seqBefore(a, b uint16) bool {
+	return int16(a-b) < 0
+}
+
+// tsBefore returns true when a precedes b in 32-bit modular RTP timestamp space.
+func tsBefore(a, b uint32) bool {
+	return int32(a-b) < 0
+}
+
+// Push inserts one RTP packet. It returns any newly completed frames in
+// timestamp order, plus needPLI=true when an incomplete frame expired or was
+// skipped and the receiver should request an IDR via RTCP PLI.
+func (r *remoteHostRTPReassembler) Push(pkt *rtp.Packet) (frames []RemoteHostFrame, needPLI bool) {
+	if pkt == nil || len(pkt.Payload) == 0 {
+		return nil, false
+	}
+	now := r.nowFn()
+	if r.hasLastDone && !tsBefore(r.lastDoneTS, pkt.Timestamp) {
+		// Late duplicate from an already-emitted or expired timestamp.
+		return nil, false
+	}
+	b := r.buckets[pkt.Timestamp]
+	if b == nil {
+		b = &rtpFrameBucket{
+			timestamp: pkt.Timestamp,
+			firstSeen: now,
+			packets:   make(map[uint16]*rtp.Packet, 8),
+		}
+		r.buckets[pkt.Timestamp] = b
+	}
+	// Clone packet payload so pooled/reused read buffers never alias.
+	cloned := *pkt
+	cloned.Payload = append([]byte(nil), pkt.Payload...)
+	b.packets[pkt.SequenceNumber] = &cloned
+	if !b.hasMinSeq || seqBefore(pkt.SequenceNumber, b.minSeq) {
+		b.minSeq = pkt.SequenceNumber
+		b.hasMinSeq = true
+	}
+	if pkt.Marker {
+		b.hasMarker = true
+		b.markerSeq = pkt.SequenceNumber
+	}
+
+	// Process buckets in timestamp order.
+	tss := make([]uint32, 0, len(r.buckets))
+	for ts := range r.buckets {
+		tss = append(tss, ts)
+	}
+	sort.Slice(tss, func(i, j int) bool { return tsBefore(tss[i], tss[j]) })
+
+	for idx, ts := range tss {
+		cur := r.buckets[ts]
+		if cur == nil {
+			continue
+		}
+		startSeq, ok := r.frameStartSeq(cur, tss)
+		if ok && cur.hasMarker && r.bucketComplete(cur, startSeq, cur.markerSeq) {
+			frame, err := r.assembleBucket(cur, startSeq, cur.markerSeq)
+			delete(r.buckets, ts)
+			r.lastDoneTS = ts
+			r.lastDoneSeq = cur.markerSeq
+			r.hasLastDone = true
+			r.nextStartSeq = cur.markerSeq + 1
+			r.hasNextStart = true
+			if err == nil && len(frame.Data) > 0 {
+				frames = append(frames, frame)
+			} else {
+				needPLI = true
+			}
+			continue
+		}
+
+		// Fast-forward recovery: if cur itself (after a completely lost prior
+		// frame gap) or any newer bucket already holds a complete self-contained
+		// IDR keyframe, evict obsolete pre-keyframe state immediately instead of
+		// stalling up to 700ms waiting for superseded frames.
+		if r.hasNextStart && cur.hasMinSeq && seqBefore(r.nextStartSeq, cur.minSeq) &&
+			r.findCompleteKeyframeIndex(tss, idx) == idx {
+			r.hasNextStart = false
+			if frame, err := r.assembleBucket(cur, cur.minSeq, cur.markerSeq); err == nil && len(frame.Data) > 0 {
+				delete(r.buckets, ts)
+				r.lastDoneTS = ts
+				r.lastDoneSeq = cur.markerSeq
+				r.hasLastDone = true
+				r.nextStartSeq = cur.markerSeq + 1
+				r.hasNextStart = true
+				frames = append(frames, frame)
+				continue
+			}
+		}
+		if kfIdx := r.findCompleteKeyframeIndex(tss, idx+1); kfIdx > idx {
+			for j := idx; j < kfIdx; j++ {
+				delete(r.buckets, tss[j])
+				r.lastDoneTS = tss[j]
+				r.hasLastDone = true
+			}
+			r.hasNextStart = false
+			continue
+		}
+
+		// If this bucket exceeded the RTT-adapted NACK wait budget / max bucket cap,
+		// evict it cleanly and request a fresh keyframe.
+		waitBudget := r.maxFrameWait
+		if waitBudget <= 0 {
+			waitBudget = remoteHostRTPMinFrameWait
+		}
+		bucketCap := r.maxBuckets
+		if bucketCap <= 0 {
+			bucketCap = remoteHostRTPMinBuckets
+		}
+		expired := now.Sub(cur.firstSeen) >= waitBudget || len(r.buckets) > bucketCap
+		if expired {
+			delete(r.buckets, ts)
+			if cur.hasMarker {
+				r.lastDoneTS = ts
+				r.lastDoneSeq = cur.markerSeq
+				r.hasLastDone = true
+				r.nextStartSeq = cur.markerSeq + 1
+				r.hasNextStart = true
+			} else {
+				r.lastDoneTS = ts
+				r.hasLastDone = true
+				r.hasNextStart = false
+			}
+			needPLI = true
+			continue
+		}
+		// Keep waiting for NACK recovery of the oldest pending frame rather
+		// than emitting out-of-order P-frames ahead of it.
+		break
+	}
+	return frames, needPLI
+}
+
+// findCompleteKeyframeIndex scans newer buckets starting at fromIdx for any
+// self-contained complete IDR keyframe so the reassembler can fast-forward
+// past lost P-frames immediately without waiting out the full NACK timeout.
+func (r *remoteHostRTPReassembler) findCompleteKeyframeIndex(sortedTS []uint32, fromIdx int) int {
+	for j := fromIdx; j < len(sortedTS); j++ {
+		b := r.buckets[sortedTS[j]]
+		if b == nil || !b.hasMinSeq || !b.hasMarker {
+			continue
+		}
+		first := b.packets[b.minSeq]
+		if first == nil || !r.isPartitionHead(first.Payload) {
+			continue
+		}
+		if !r.bucketComplete(b, b.minSeq, b.markerSeq) {
+			continue
+		}
+		if frame, err := r.assembleBucket(b, b.minSeq, b.markerSeq); err == nil && frame.Keyframe && len(frame.Data) > 0 {
+			return j
+		}
+	}
+	return -1
+}
+
+// frameStartSeq determines the expected first RTP sequence number of cur.
+func (r *remoteHostRTPReassembler) frameStartSeq(cur *rtpFrameBucket, sortedTS []uint32) (uint16, bool) {
+	if !cur.hasMinSeq {
+		return 0, false
+	}
+	// If we know the exact next sequence number after the previous completed
+	// frame, require cur to begin at that sequence number (so missing leading
+	// packets trigger NACK recovery instead of false completion).
+	if r.hasNextStart && len(sortedTS) > 0 && sortedTS[0] == cur.timestamp {
+		if !seqBefore(cur.minSeq, r.nextStartSeq) {
+			return r.nextStartSeq, true
+		}
+	}
+	// Otherwise (very first frame or post-gap recovery), verify the earliest
+	// packet in cur is actually a valid partition/NAL start.
+	first := cur.packets[cur.minSeq]
+	if first == nil || !r.isPartitionHead(first.Payload) {
+		return 0, false
+	}
+	return cur.minSeq, true
+}
+
+func (r *remoteHostRTPReassembler) isPartitionHead(payload []byte) bool {
+	if len(payload) == 0 {
+		return false
+	}
+	switch r.codec {
+	case RemoteHostCodecHEVC:
+		if len(payload) < 2 {
+			return false
+		}
+		nalType := (payload[0] >> 1) & 0x3f
+		if nalType == 49 { // FU
+			return len(payload) >= 3 && (payload[2]&0x80) != 0 // S bit set
+		}
+		return true
+	default:
+		var hc codecs.H264PartitionHeadChecker
+		return hc.IsPartitionHead(payload)
+	}
+}
+
+func (r *remoteHostRTPReassembler) bucketComplete(b *rtpFrameBucket, startSeq, endSeq uint16) bool {
+	if seqBefore(endSeq, startSeq) {
+		return false
+	}
+	expected := int(uint16(endSeq-startSeq)) + 1
+	if len(b.packets) < expected {
+		return false
+	}
+	for seq := startSeq; ; seq++ {
+		if b.packets[seq] == nil {
+			return false
+		}
+		if seq == endSeq {
+			break
+		}
+	}
+	return true
+}
+
+func (r *remoteHostRTPReassembler) assembleBucket(b *rtpFrameBucket, startSeq, endSeq uint16) (RemoteHostFrame, error) {
+	var raw []byte
+	switch r.codec {
+	case RemoteHostCodecHEVC:
+		var dep codecs.H265Depacketizer
+		var annexB []byte
+		for seq := startSeq; ; seq++ {
+			pkt := b.packets[seq]
+			out, err := dep.Unmarshal(pkt.Payload)
+			if err != nil {
+				return RemoteHostFrame{}, err
+			}
+			if len(out) > 0 {
+				annexB = append(annexB, out...)
+			}
+			if seq == endSeq {
+				break
+			}
+		}
+		raw = annexBToAVCC(annexB)
+	default:
+		dep := codecs.H264Packet{IsAVC: true}
+		for seq := startSeq; ; seq++ {
+			pkt := b.packets[seq]
+			out, err := dep.Unmarshal(pkt.Payload)
+			if err != nil {
+				return RemoteHostFrame{}, err
+			}
+			if len(out) > 0 {
+				raw = append(raw, out...)
+			}
+			if seq == endSeq {
+				break
+			}
+		}
+	}
+	if len(raw) == 0 {
+		return RemoteHostFrame{}, errors.New("remotehost rtp: empty depacketized frame")
+	}
+	ptsMicros := (int64(b.timestamp) * 1000) / 90
+	return RemoteHostFrame{
+		Data:      raw,
+		Codec:     r.codec,
+		Keyframe:  avccContainsKeyframe(r.codec, raw),
+		PTSMicros: ptsMicros,
+	}, nil
+}
+
+// --- Lightweight XOR FEC (0-RTT Single-Packet Recovery) ---
+
+// encodeRemoteHostFECPacket computes one XOR parity packet protecting `count`
+// sequence-contiguous marshaled RTP packets starting at `baseSeq`.
+// Wire layout:
+//
+//	[0:2] baseSeq (big-endian uint16)
+//	[2]   count   (uint8, 2..16)
+//	[3]   reserved (0)
+//	[4:6] lenXor  (big-endian uint16, XOR of each RTP packet's byte length)
+//	[6:]  xorBody (XOR of all raw RTP packet bytes, zero-padded to maxLen)
+func encodeRemoteHostFECPacket(baseSeq uint16, pkts [][]byte) []byte {
+	return encodeRemoteHostCauchyFECPacket(baseSeq, 0, pkts)
+}
+
+type remoteHostFECEntry struct {
+	baseSeq   uint16
+	count     int
+	parityRow byte
+	lenXor    uint16
+	body      []byte
+	used      bool
+}
+
+type remoteHostFECRingSlot struct {
+	seq uint16
+	raw []byte
+	ok  bool
+}
+
+// remoteHostFECDecoder caches recent raw RTP packets and GF(256) Cauchy/XOR parity
+// packets to reconstruct single OR multi-packet burst losses with 0-RTT delay.
+type remoteHostFECDecoder struct {
+	rtpRing [512]remoteHostFECRingSlot
+	fecRing [64]remoteHostFECEntry
+	fecPos  int
+}
+
+func newRemoteHostFECDecoder() *remoteHostFECDecoder {
+	return &remoteHostFECDecoder{}
+}
+
+func (d *remoteHostFECDecoder) RecordRTP(seq uint16, raw []byte) [][]byte {
+	slot := &d.rtpRing[seq&0x1ff]
+	if slot.ok && slot.seq == seq {
+		return nil
+	}
+	slot.seq = seq
+	slot.raw = append([]byte(nil), raw...)
+	slot.ok = true
+	return d.tryRecover()
+}
+
+func (d *remoteHostFECDecoder) PushFEC(fecRaw []byte) [][]byte {
+	if len(fecRaw) <= remoteHostFECHeaderSize {
+		return nil
+	}
+	baseSeq := binary.BigEndian.Uint16(fecRaw[0:2])
+	count := int(fecRaw[2])
+	parityRow := fecRaw[3]
+	if count < 2 || count > 16 || parityRow > 4 {
+		return nil
+	}
+	lenXor := binary.BigEndian.Uint16(fecRaw[4:6])
+	body := append([]byte(nil), fecRaw[remoteHostFECHeaderSize:]...)
+	d.fecRing[d.fecPos] = remoteHostFECEntry{
+		baseSeq:   baseSeq,
+		count:     count,
+		parityRow: parityRow,
+		lenXor:    lenXor,
+		body:      body,
+		used:      false,
+	}
+	d.fecPos = (d.fecPos + 1) % len(d.fecRing)
+	return d.tryRecover()
+}
+
+func (d *remoteHostFECDecoder) tryRecover() [][]byte {
+	var recovered [][]byte
+	// Group active parity entries by (baseSeq, count) so multi-row GF(256)
+	// Cauchy equations over the same window are solved simultaneously!
+	type groupKey struct {
+		baseSeq uint16
+		count   int
+	}
+	groups := make(map[groupKey][]*remoteHostFECEntry)
+	for i := range d.fecRing {
+		e := &d.fecRing[i]
+		if e.used || e.count < 2 || len(e.body) == 0 {
+			continue
+		}
+		k := groupKey{baseSeq: e.baseSeq, count: e.count}
+		groups[k] = append(groups[k], e)
+	}
+
+	for gk, entries := range groups {
+		var missingCols []int
+		for col := 0; col < gk.count; col++ {
+			s := gk.baseSeq + uint16(col)
+			slot := &d.rtpRing[s&0x1ff]
+			if !slot.ok || slot.seq != s {
+				missingCols = append(missingCols, col)
+			}
+		}
+		if len(missingCols) == 0 {
+			for _, e := range entries {
+				e.used = true
+			}
+			continue
+		}
+		// Deduplicate distinct parity rows available for this window.
+		seenRow := make(map[byte]bool, len(entries))
+		var eqs []*remoteHostFECEntry
+		maxBodyLen := 0
+		for _, e := range entries {
+			if seenRow[e.parityRow] {
+				continue
+			}
+			seenRow[e.parityRow] = true
+			eqs = append(eqs, e)
+			if len(e.body) > maxBodyLen {
+				maxBodyLen = len(e.body)
+			}
+		}
+		m := len(missingCols)
+		if len(eqs) < m || maxBodyLen == 0 {
+			continue
+		}
+		eqs = eqs[:m]
+
+		// Build m x m GF(256) system: A * X = B where X[i] = [lenHi, lenLo, body...]
+		// for missingCols[i].
+		aMat := make([][]byte, m)
+		bMat := make([][]byte, m)
+		for rowIdx, e := range eqs {
+			aRow := make([]byte, m)
+			for j, missCol := range missingCols {
+				aRow[j] = cauchyCoeff(int(e.parityRow), missCol)
+			}
+			bRow := make([]byte, 2+maxBodyLen)
+			bRow[0] = byte(e.lenXor >> 8)
+			bRow[1] = byte(e.lenXor & 0xff)
+			copy(bRow[2:], e.body)
+
+			// Subtract known source packets from RHS.
+			for col := 0; col < gk.count; col++ {
+				s := gk.baseSeq + uint16(col)
+				slot := &d.rtpRing[s&0x1ff]
+				if !slot.ok || slot.seq != s {
+					continue
+				}
+				c := cauchyCoeff(int(e.parityRow), col)
+				l := uint16(len(slot.raw))
+				bRow[0] ^= gfMul(c, byte(l>>8))
+				bRow[1] ^= gfMul(c, byte(l&0xff))
+				gfMulAddSlice(bRow[2:], slot.raw, c)
+			}
+			aMat[rowIdx] = aRow
+			bMat[rowIdx] = bRow
+		}
+
+		if !solveGF256LinearSystem(aMat, bMat) {
+			continue
+		}
+		for _, e := range entries {
+			e.used = true
+		}
+		for j, missCol := range missingCols {
+			recLen := int(binary.BigEndian.Uint16(bMat[j][0:2]))
+			if recLen <= 0 || recLen > maxBodyLen {
+				continue
+			}
+			pktRaw := append([]byte(nil), bMat[j][2:2+recLen]...)
+			missSeq := gk.baseSeq + uint16(missCol)
+			slot := &d.rtpRing[missSeq&0x1ff]
+			slot.seq = missSeq
+			slot.raw = pktRaw
+			slot.ok = true
+			recovered = append(recovered, pktRaw)
+		}
+	}
+	return recovered
+}
+
+const fastMouseMoveDatagramSize = 25
+
+// encodeFastMouseMoveDatagram packs one pure mouse_move event into 25 bytes
+// for zero-HOL unreliable QUIC datagram delivery over Iroh:
+//
+//	[0:4]   seq       (uint32 BE, monotonic; receiver drops stale seq)
+//	[4:8]   displayID (uint32 BE)
+//	[8:16]  x         (float64 IEEE-754 BE, normalized 0..1)
+//	[16:24] y         (float64 IEEE-754 BE, normalized 0..1)
+//	[24]    modBits   (bit0=cmd, bit1=ctrl, bit2=alt, bit3=shift)
+func encodeFastMouseMoveDatagram(seq, displayID uint32, x, y float64, mods []string) []byte {
+	buf := make([]byte, fastMouseMoveDatagramSize)
+	binary.BigEndian.PutUint32(buf[0:4], seq)
+	binary.BigEndian.PutUint32(buf[4:8], displayID)
+	binary.BigEndian.PutUint64(buf[8:16], math.Float64bits(x))
+	binary.BigEndian.PutUint64(buf[16:24], math.Float64bits(y))
+	var bits byte
+	for _, m := range mods {
+		switch m {
+		case "cmd", "command":
+			bits |= 1 << 0
+		case "ctrl", "control":
+			bits |= 1 << 1
+		case "alt", "option":
+			bits |= 1 << 2
+		case "shift":
+			bits |= 1 << 3
+		}
+	}
+	buf[24] = bits
+	return buf
+}
+
+func decodeFastMouseMoveDatagram(raw []byte) (seq uint32, ev RemoteHostInputEvent, ok bool) {
+	if len(raw) < fastMouseMoveDatagramSize {
+		return 0, RemoteHostInputEvent{}, false
+	}
+	seq = binary.BigEndian.Uint32(raw[0:4])
+	displayID := binary.BigEndian.Uint32(raw[4:8])
+	x := math.Float64frombits(binary.BigEndian.Uint64(raw[8:16]))
+	y := math.Float64frombits(binary.BigEndian.Uint64(raw[16:24]))
+	if math.IsNaN(x) || math.IsNaN(y) || x < 0 || x > 1 || y < 0 || y > 1 {
+		return 0, RemoteHostInputEvent{}, false
+	}
+	bits := raw[24]
+	var mods []string
+	if bits&(1<<0) != 0 {
+		mods = append(mods, "cmd")
+	}
+	if bits&(1<<1) != 0 {
+		mods = append(mods, "ctrl")
+	}
+	if bits&(1<<2) != 0 {
+		mods = append(mods, "alt")
+	}
+	if bits&(1<<3) != 0 {
+		mods = append(mods, "shift")
+	}
+	return seq, RemoteHostInputEvent{
+		Kind:      "mouse_move",
+		DisplayID: displayID,
+		X:         x,
+		Y:         y,
+		Modifiers: mods,
+	}, true
+}

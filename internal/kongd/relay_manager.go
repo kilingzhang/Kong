@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"kong/internal/kongd/relay"
+	"kong/internal/kongnet/session"
 )
 
 // relayClientManager manages the optional single control WebSocket registering this
@@ -65,14 +66,14 @@ func (m *relayClientManager) Reconcile(rawURL string) {
 }
 
 func (m *relayClientManager) runLoop(ctx context.Context, cfg relay.Config) {
-	backoff := 2 * time.Second
+	attempt := 0
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 		m.setRelayStatus("connecting", "")
 		err := relay.RunHostSession(ctx, cfg, m.owner.hostID, func() {
-			backoff = 2 * time.Second
+			attempt = 0
 			m.setRelayStatus("connected", "")
 		}, func(rawConn net.Conn) {
 			if m.owner.p2p != nil {
@@ -90,16 +91,14 @@ func (m *relayClientManager) runLoop(ctx context.Context, cfg relay.Config) {
 		}
 		m.setRelayStatus("error", errMsg)
 
-		timer := time.NewTimer(backoff)
+		attempt++
+		delay := session.JitterBackoff(2*time.Second, 30*time.Second, attempt)
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
-		}
-		backoff *= 2
-		if backoff > 30*time.Second {
-			backoff = 30 * time.Second
 		}
 	}
 }

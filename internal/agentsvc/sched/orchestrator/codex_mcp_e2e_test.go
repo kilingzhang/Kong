@@ -500,6 +500,7 @@ type fakeCrossAgentDriver struct {
 	name          string
 	sampleReply   string
 	mu            sync.Mutex
+	wg            sync.WaitGroup
 	openedConfigs []agentsvc.ProviderSessionConfig
 	receivedReqs  []agentsvc.ProviderTurnRequest
 }
@@ -511,7 +512,10 @@ func (d *fakeCrossAgentDriver) ListModels(context.Context, string) ([]agentsvc.M
 func (d *fakeCrossAgentDriver) ListSkills(context.Context, string) ([]agentsvc.SkillMeta, error) {
 	return nil, nil
 }
-func (d *fakeCrossAgentDriver) Close() error { return nil }
+func (d *fakeCrossAgentDriver) Close() error {
+	d.wg.Wait()
+	return nil
+}
 
 func (d *fakeCrossAgentDriver) OpenSession(_ context.Context, cfg agentsvc.ProviderSessionConfig) (agentsvc.ProviderSession, error) {
 	d.mu.Lock()
@@ -571,7 +575,9 @@ func (s *fakeCrossAgentSession) StartTurn(_ context.Context, req agentsvc.Provid
 	if reply == "" {
 		reply = "ok from " + s.drv.name
 	}
+	s.drv.wg.Add(1)
 	go func() {
+		defer s.drv.wg.Done()
 		if s.cfg.OnEvent != nil {
 			s.cfg.OnEvent(agentsvc.SessionEvent{
 				Type:      "turn_started",
@@ -622,6 +628,7 @@ func TestOrchestratorCrossAgentPropagatesAgentAuthoredHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = svc.Close() }()
+	svc.SetWarmHandoffEnabled(true)
 
 	_, _, _ = svc.UpsertProfile(agentsvc.ExecutionProfile{
 		ID:                 agentsvc.ProfileSlotPlanner,
@@ -660,7 +667,7 @@ func TestOrchestratorCrossAgentPropagatesAgentAuthoredHandoff(t *testing.T) {
 		t.Fatalf("expected cross-agent handoff instruction in Planner context, got %s", joinedCtx)
 	}
 
-	agentHandoffBrief := "Goal: Add hostcap RPC\nDecisions: Keep types in hostcap_types.go\nFiles: internal/kongd/hostcap.go (CheckPermissions)\nNext: Implement CheckPermissions and run go test ./internal/kongd"
+	agentHandoffBrief := "Goal: Add remoteHost RPC\nDecisions: Keep types in remotehost_types.go\nFiles: internal/kongd/remotehost.go (CheckPermissions)\nNext: Implement CheckPermissions and run go test ./internal/kongd"
 	rawArgs, _ := json.Marshal(map[string]string{
 		"plan":    "1. Add CheckPermissions\n2. Add unit test",
 		"handoff": agentHandoffBrief,
@@ -754,9 +761,14 @@ func TestCrossAgentUserSwitchGeneratesWarmHandoffFromPreviousAgent(t *testing.T)
 		t.Fatal(err)
 	}
 	defer func() { _ = svc.Close() }()
+	svc.SetWarmHandoffEnabled(true)
 
 	claudeDrv := &fakeCrossAgentDriver{name: agentsvc.DriverClaude, sampleReply: claudeHandoffSummary}
 	acpDrv := &fakeCrossAgentDriver{name: agentsvc.DriverACP, sampleReply: "done on acp"}
+	defer func() {
+		_ = claudeDrv.Close()
+		_ = acpDrv.Close()
+	}()
 	svc.RegisterDriver(claudeDrv)
 	svc.RegisterDriver(acpDrv)
 
@@ -1536,6 +1548,7 @@ func TestOrchestratorSuppressesExpectedCodexModelResumeWarning(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = svc.Close() }()
+	svc.SetWarmHandoffEnabled(true)
 
 	proj, _, err := svc.AddProject("Kong", repoDir)
 	if err != nil {

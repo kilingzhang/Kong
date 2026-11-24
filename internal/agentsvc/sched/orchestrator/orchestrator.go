@@ -558,7 +558,7 @@ func (m *Module) BeforeTurnStart(ctx context.Context, s *agentsvc.Session, plan 
 	case PhasePlanReview:
 		m.clearStaleExecutionSoftGate(s.ID)
 		handbackReason := m.lastHandbackReasonFor(s.ID)
-		plan.AppendContext = append(plan.AppendContext, formatPlannerReviewContextForSession(crossAgent, handbackReason))
+		plan.UserTurnContext = append(plan.UserTurnContext, formatPlannerReviewContextForSession(crossAgent, handbackReason))
 	case PhaseExecute:
 		plan.AppendContext = append(plan.AppendContext, formatExecutorPlanContextForSession(orc.ActivePlan, hasActiveGoal(s), crossAgent))
 
@@ -1383,7 +1383,7 @@ func (m *Module) transitionToPlanReviewWithDisplay(s *agentsvc.Session, reason, 
 		NextPrompt:      reviewTrigger,
 		ProfileOverride: &cp,
 		Handoff:         &handoff,
-		AppendContext:   []string{reviewCtx},
+		UserTurnContext: []string{reviewCtx},
 		TimelineEvent:   &ev,
 	}, nil
 }

@@ -196,27 +196,6 @@ func writeAtomicSecretFile(path string, content []byte) error {
 	return nil
 }
 
-func cloneModelOptions(in []ModelOption) []ModelOption {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]ModelOption, len(in))
-	for i, m := range in {
-		mc := m
-		if len(m.SupportedEfforts) > 0 {
-			mc.SupportedEfforts = append([]string(nil), m.SupportedEfforts...)
-		}
-		if len(m.InputModalities) > 0 {
-			mc.InputModalities = append([]string(nil), m.InputModalities...)
-		}
-		if m.ServiceTiers != nil {
-			mc.ServiceTiers = append([]string{}, m.ServiceTiers...)
-		}
-		out[i] = mc
-	}
-	return out
-}
-
 func hasValidAntigravityTokenFile(path string) (bool, string) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -259,7 +238,7 @@ func retireAntigravityTempLeftovers(tempRoot string) {
 	}
 }
 
-func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, auth persistedAntigravityAuth, cwd string) (AntigravitySpawnSpec, func(), error) {
+func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, auth persistedAntigravityAuth, cwd string, skipPermissions bool) (AntigravitySpawnSpec, func(), error) {
 	profileDir := s.antigravityProfileRootDir()
 	ownsProfileTmp := false
 	if profileDir == "" {
@@ -374,14 +353,18 @@ func (s *Service) prepareAntigravitySpawnSpec(exePath string, baseEnv []string, 
 	}
 
 	args := []string{"acp", "--gemini-dir", profileDir, "--app-data-dir", "antigravity-acp"}
+	if skipPermissions {
+		args = append(args, "--dangerously-skip-permissions")
+	}
 	return AntigravitySpawnSpec{
-		ExecutablePath: exePath,
-		Args:           args,
-		Dir:            spawnDir,
-		ProfileDir:     profileDir,
-		ACPDir:         acpDir,
-		TmpDir:         runTmpDir,
-		Env:            env,
+		ExecutablePath:  exePath,
+		Args:            args,
+		Dir:             spawnDir,
+		ProfileDir:      profileDir,
+		ACPDir:          acpDir,
+		TmpDir:          runTmpDir,
+		Env:             env,
+		SkipPermissions: skipPermissions,
 	}, cleanupTmp, nil
 }
 
@@ -529,13 +512,17 @@ func (s *Service) AntigravityStatus(ctx context.Context) AntigravityStatus {
 	installed := binState.Installed || s.agyConnFactory != nil
 	binPath := binState.ExecutablePath
 	serverVer := binState.InstalledVersion
-	running := s.agyClient != nil
-	if s.agyClient != nil {
-		if s.agyClient.binaryPath != "" {
-			binPath = s.agyClient.binaryPath
+	activeClient := s.agyClient
+	if activeClient == nil {
+		activeClient = s.agyRestrictedClient
+	}
+	running := activeClient != nil
+	if activeClient != nil {
+		if activeClient.binaryPath != "" {
+			binPath = activeClient.binaryPath
 		}
-		if s.agyClient.runtimeVersion != "" {
-			serverVer = s.agyClient.runtimeVersion
+		if activeClient.runtimeVersion != "" {
+			serverVer = activeClient.runtimeVersion
 		}
 	}
 	acct := s.computeAntigravityAccountLocked()
@@ -708,7 +695,7 @@ func (s *Service) StartAntigravityLogin(ctx context.Context) (AntigravityStatus,
 		}
 		defer os.RemoveAll(setupCwd)
 
-		spec, cleanupTmp, prepErr := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, setupCwd)
+		spec, cleanupTmp, prepErr := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, setupCwd, false)
 		if prepErr != nil {
 			release()
 			s.finishAntigravityLoginFlow(flow, AntigravityAuthPhaseFailed, prepErr.Error())
@@ -963,10 +950,17 @@ func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, err
 
 	var abortOutOfTurn []*agyActiveTurnState
 	var detachedThreads []string
+	var clientsToClose []*agyACPClient
 	s.agyRuntimeMu.Lock()
-	curClient := s.agyClient
+	if s.agyClient != nil {
+		clientsToClose = append(clientsToClose, s.agyClient)
+		s.agyClient = nil
+	}
+	if s.agyRestrictedClient != nil {
+		clientsToClose = append(clientsToClose, s.agyRestrictedClient)
+		s.agyRestrictedClient = nil
+	}
 	authSnapshot := s.agyAuth
-	s.agyClient = nil
 	s.agyLoadedSessions = make(map[string]agyLoadedSessionMeta)
 	for _, ts := range s.agyActiveTurns {
 		if ts != nil && ts.isOutOfTurn {
@@ -1001,11 +995,13 @@ func (s *Service) LogoutAntigravity(ctx context.Context) (AntigravityStatus, err
 		_ = os.Remove(cachePath)
 	}
 
-	if curClient != nil {
+	if len(clientsToClose) > 0 {
 		logoutCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_ = curClient.Logout(logoutCtx)
+		_ = clientsToClose[0].Logout(logoutCtx)
 		cancel()
-		_ = curClient.Close()
+		for _, c := range clientsToClose {
+			_ = c.Close()
+		}
 	} else {
 		// Match T3 Code AntigravityAuth.logout: start a short-lived ACP runtime to invoke native `logout`
 		// so the runtime clears credentials for the active `auth.type` cleanly.
@@ -1041,7 +1037,7 @@ func (s *Service) invokeDisposableAntigravityLogout(ctx context.Context, authCfg
 	}
 	defer os.RemoveAll(tmpCwd)
 
-	spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, tmpCwd)
+	spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, tmpCwd, false)
 	if err != nil {
 		release()
 		return
@@ -1116,7 +1112,7 @@ func (s *Service) RefreshAntigravityModels(ctx context.Context) (AntigravityStat
 	}
 	defer os.RemoveAll(probeCwd)
 
-	spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, probeCwd)
+	spec, cleanupTmp, err := s.prepareAntigravitySpawnSpec(exePath, baseEnv, authCfg, probeCwd, false)
 	if err != nil {
 		release()
 		return s.AntigravityStatus(ctx), err

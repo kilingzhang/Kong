@@ -256,11 +256,10 @@ final class MetalHUDController {
 final class FullscreenChrome {
     private weak var window: NSWindow?
     nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
-    nonisolated(unsafe) private var workspaceObservers: [NSObjectProtocol] = []
     private var hosts: [ObjectIdentifier: HostDecoration] = [:]
     private var fullscreen = false
-    private var wallpaperUnderlay: FullscreenWallpaperUnderlayView?
-    private var backdrop: NSVisualEffectView?
+    private var neutralBackdrop: FullscreenNeutralBackdropView?
+    private let hiddenEffects = NSHashTable<NSVisualEffectView>.weakObjects()
     private var contentTransition: FullscreenContentTransition?
     private let onClose: () -> Void
 
@@ -268,13 +267,28 @@ final class FullscreenChrome {
         self.window = window
         self.fullscreen = window.styleMask.contains(.fullScreen)
         self.onClose = onClose
-        contentTransition = FullscreenContentTransition(window)
+        contentTransition = FullscreenContentTransition(
+            window,
+            onFailToEnterFullScreen: { [weak self] in
+                guard let self else { return }
+                self.fullscreen = false
+                self.removeBackdrop()
+                self.applyWindowShape()
+            },
+            onFailToExitFullScreen: { [weak self] in
+                guard let self else { return }
+                self.fullscreen = true
+                self.installBackdrop()
+                self.applyWindowShape()
+            }
+        )
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.fullscreen = true
-                // Sample wallpaper before/as the Space transition begins and place the
-                // underlay beneath NSVisualEffectView so fullscreen never falls back to black.
+                // Swap to the deterministic neutral fullscreen backdrop before the
+                // Space transition begins so CAChameleonLayer never flashes wallpaper
+                // tint or jumps between two background colors.
                 self?.installBackdrop()
                 self?.applyWindowShape()
             }
@@ -285,11 +299,6 @@ final class FullscreenChrome {
                 self?.installBackdrop()
                 self?.applyWindowShape()
                 self?.refreshHosts()
-            }
-        })
-        observers.append(center.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.wallpaperUnderlay?.refreshWallpaperColor()
             }
         })
         observers.append(center.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { [weak self] notification in
@@ -325,12 +334,6 @@ final class FullscreenChrome {
                 self?.onClose()
             }
         })
-        let wsCenter = NSWorkspace.shared.notificationCenter
-        workspaceObservers.append(wsCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.wallpaperUnderlay?.refreshWallpaperColor()
-            }
-        })
         if fullscreen { installBackdrop() }
         applyWindowShape()
         refreshHosts()
@@ -338,8 +341,6 @@ final class FullscreenChrome {
 
     deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        let wsCenter = NSWorkspace.shared.notificationCenter
-        for observer in workspaceObservers { wsCenter.removeObserver(observer) }
     }
 
     private func applyWindowShape() {
@@ -359,12 +360,23 @@ final class FullscreenChrome {
         window?.invalidateShadow()
     }
 
+    private func hideEffects(in content: NSView) {
+        for sub in content.subviews {
+            guard let effect = sub as? NSVisualEffectView else { continue }
+            if !effect.isHidden {
+                effect.isHidden = true
+                hiddenEffects.add(effect)
+            }
+        }
+    }
+
     private func ensureFullscreenBackdropOrderAndShape() {
         guard fullscreen, let content = window?.contentView else { return }
-        if let underlay = wallpaperUnderlay, content.subviews.first !== underlay {
-            underlay.removeFromSuperview()
-            content.addSubview(underlay, positioned: .below, relativeTo: content.subviews.first)
+        if let backdrop = neutralBackdrop, content.subviews.first !== backdrop {
+            backdrop.removeFromSuperview()
+            content.addSubview(backdrop, positioned: .below, relativeTo: content.subviews.first)
         }
+        hideEffects(in: content)
         for sub in content.subviews where sub is NSVisualEffectView {
             if sub.layer?.cornerRadius != 0 || sub.layer?.masksToBounds == true {
                 sub.wantsLayer = true
@@ -376,45 +388,33 @@ final class FullscreenChrome {
 
     private func installBackdrop() {
         guard let content = window?.contentView else { return }
-        let underlay: FullscreenWallpaperUnderlayView
-        if let existing = wallpaperUnderlay {
-            underlay = existing
-            if underlay.superview !== content {
-                content.addSubview(underlay, positioned: .below, relativeTo: content.subviews.first)
-            } else if content.subviews.first !== underlay {
-                underlay.removeFromSuperview()
-                content.addSubview(underlay, positioned: .below, relativeTo: content.subviews.first)
+        let backdrop: FullscreenNeutralBackdropView
+        if let existing = neutralBackdrop {
+            backdrop = existing
+            if backdrop.superview !== content {
+                content.addSubview(backdrop, positioned: .below, relativeTo: content.subviews.first)
+            } else if content.subviews.first !== backdrop {
+                backdrop.removeFromSuperview()
+                content.addSubview(backdrop, positioned: .below, relativeTo: content.subviews.first)
             }
         } else {
-            let created = FullscreenWallpaperUnderlayView(frame: content.bounds)
+            let created = FullscreenNeutralBackdropView(frame: content.bounds)
             content.addSubview(created, positioned: .below, relativeTo: content.subviews.first)
-            wallpaperUnderlay = created
-            underlay = created
+            neutralBackdrop = created
+            backdrop = created
         }
-        underlay.frame = content.bounds
-        underlay.refreshWallpaperColor()
-
-        let hasExternalEffect = content.subviews.contains { $0 is NSVisualEffectView && $0 !== backdrop }
-        if hasExternalEffect {
-            backdrop?.removeFromSuperview()
-            backdrop = nil
-            return
-        }
-        guard backdrop == nil else { return }
-        let effect = FullscreenBackdropView(frame: content.bounds)
-        effect.material = .hudWindow
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.autoresizingMask = [.width, .height]
-        content.addSubview(effect, positioned: .above, relativeTo: underlay)
-        backdrop = effect
+        backdrop.frame = content.bounds
+        backdrop.refreshColor()
+        hideEffects(in: content)
     }
 
     private func removeBackdrop() {
-        backdrop?.removeFromSuperview()
-        backdrop = nil
-        wallpaperUnderlay?.removeFromSuperview()
-        wallpaperUnderlay = nil
+        neutralBackdrop?.removeFromSuperview()
+        neutralBackdrop = nil
+        for effect in hiddenEffects.allObjects {
+            effect.isHidden = false
+        }
+        hiddenEffects.removeAllObjects()
     }
 
     private func refreshHosts() {
@@ -511,10 +511,4 @@ private final class FullscreenVisualEffectView: NSVisualEffectView {
             removeFromSuperview()
         }
     }
-}
-
-// Supply the same native behind-window material while AppKit hosts the window
-// in a fullscreen Space. Glass controls remain above this non-interactive base.
-private final class FullscreenBackdropView: NSVisualEffectView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

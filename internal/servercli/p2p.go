@@ -18,20 +18,32 @@ import (
 // libIrohp2p.dylib when running from Contents/Helpers/kong (outside Contents/MacOS)
 // so standalone CLI invocations on any machine find the signed library cleanly.
 func ensureBundledIrohLib() {
-	if runtime.GOOS != "darwin" || strings.TrimSpace(os.Getenv("MYGO_NATIVE_IROHP2P")) != "" {
+	if strings.TrimSpace(os.Getenv("MYGO_NATIVE_IROHP2P")) != "" {
+		return
+	}
+	var libName string
+	var subdirs []string
+	switch runtime.GOOS {
+	case "darwin":
+		libName = "libIrohp2p.dylib"
+		subdirs = []string{"Resources", "Frameworks"}
+	case "windows":
+		libName = "Irohp2p.dll"
+		subdirs = []string{"", "lib"}
+	default:
 		return
 	}
 	exe, err := os.Executable()
 	if err != nil || exe == "" {
 		return
 	}
-	bases := []string{filepath.Dir(filepath.Dir(exe))}
+	bases := []string{filepath.Dir(exe), filepath.Dir(filepath.Dir(exe))}
 	if realExe, rErr := filepath.EvalSymlinks(exe); rErr == nil && realExe != exe {
-		bases = append(bases, filepath.Dir(filepath.Dir(realExe)))
+		bases = append(bases, filepath.Dir(realExe), filepath.Dir(filepath.Dir(realExe)))
 	}
 	for _, base := range bases {
-		for _, sub := range []string{"Resources", "Frameworks"} {
-			cand := filepath.Join(base, sub, "libIrohp2p.dylib")
+		for _, sub := range subdirs {
+			cand := filepath.Join(base, sub, libName)
 			if info, sErr := os.Stat(cand); sErr == nil && !info.IsDir() {
 				_ = os.Setenv("MYGO_NATIVE_IROHP2P", cand)
 				return
@@ -65,7 +77,8 @@ func configureP2PClientOptions(
 		if irohID == "" {
 			return kongd.ClientOptions{}, fmt.Errorf("P2P endpoint %q is not an Iroh endpoint ID; update Kong on the target host", opts.Endpoint)
 		}
-		irohRelayHint := ""
+		irohRelayHint := strings.TrimSpace(opts.IrohRelayURL)
+		irohDirectAddrs := append([]string(nil), opts.IrohDirectAddrs...)
 		if rec, found, err := kongd.LookupHostRecord(localCfg.StateDir, selector); err == nil && found {
 			if strings.TrimSpace(opts.BearerToken) == "" {
 				opts.BearerToken = strings.TrimSpace(rec.Token)
@@ -73,16 +86,24 @@ func configureP2PClientOptions(
 			if fp, ok := kongd.NormalizeTLSFingerprint(rec.TLSFingerprint); ok && fp != "" {
 				opts.TLSFingerprint = fp
 			}
-			irohRelayHint = strings.TrimSpace(rec.IrohRelayURL)
+			if r := strings.TrimSpace(rec.IrohRelayURL); r != "" {
+				irohRelayHint = r
+			}
+			if len(rec.IrohDirectAddrs) > 0 {
+				irohDirectAddrs = append([]string(nil), rec.IrohDirectAddrs...)
+			}
 		}
+		opts.IrohRelayURL = irohRelayHint
+		opts.IrohDirectAddrs = irohDirectAddrs
 		dialFn := deps.dial
 		if dialFn == nil {
 			dialFn = defaultP2PClientDependencies().dial
 		}
 		opts.P2PDial = func(ctx context.Context) (kongd.P2PDialResult, error) {
 			return dialFn(ctx, kongd.IrohDialOptions{
-				EndpointID: irohID,
-				RelayURL:   irohRelayHint,
+				EndpointID:  irohID,
+				RelayURL:    irohRelayHint,
+				DirectAddrs: irohDirectAddrs,
 			})
 		}
 		return opts, nil

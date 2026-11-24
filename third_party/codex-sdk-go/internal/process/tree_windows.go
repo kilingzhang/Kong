@@ -16,6 +16,7 @@ const (
 	jobObjectLimitKillOnJobClose      = 0x00002000
 	processSetQuota                   = 0x0100
 	terminateJobObjectExitCode        = 1
+	createNoWindowFlag                = 0x08000000
 )
 
 var (
@@ -77,8 +78,17 @@ type jobObjectExtendedLimitInfo struct {
 	PeakJobMemoryUsed     uintptr
 }
 
-// ConfigureCommand prepares cmd for process-tree management.
-func ConfigureCommand(_ *exec.Cmd) {}
+// ConfigureCommand prepares cmd for process-tree management and hides its console window on Windows.
+func ConfigureCommand(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.HideWindow = true
+	cmd.SysProcAttr.CreationFlags |= createNoWindowFlag
+}
 
 // AttachTree attaches process-tree state to a started command.
 func AttachTree(cmd *exec.Cmd) (Tree, error) {

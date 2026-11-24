@@ -35,15 +35,10 @@ func newMDNSResponder(listenAddr string) (*mdnsResponder, error) {
 			p4 := ipv4.NewPacketConn(pc)
 			group := &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251)}
 			joined := 0
-			if ifaces, iErr := net.Interfaces(); iErr == nil {
-				for i := range ifaces {
-					ifi := &ifaces[i]
-					if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagMulticast == 0 || ifi.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
-						continue
-					}
-					if p4.JoinGroup(ifi, group) == nil {
-						joined++
-					}
+			mcastIfaces := mdnsMulticastInterfaces()
+			for i := range mcastIfaces {
+				if p4.JoinGroup(&mcastIfaces[i], group) == nil {
+					joined++
 				}
 			}
 			if joined == 0 {

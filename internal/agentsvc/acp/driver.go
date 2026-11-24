@@ -30,6 +30,9 @@ type Options struct {
 	ClientVersion  string
 	// Backends optionally overrides executable path, args, or env per backend slug.
 	Backends map[string]BackendConfig
+	// ResolveExecutablePath dynamically resolves a managed/custom executable path for an ACP backend
+	// (e.g. from Service.ResolveExternalCLIBinaryPath) when no static Backends override is set.
+	ResolveExecutablePath func(ctx context.Context, backend string) string
 	// TransportFactory overrides subprocess spawning in unit tests.
 	TransportFactory TransportFactory
 	// ModelCatalogProvider optionally supplies discovered models for an ACP backend instance.
@@ -38,21 +41,28 @@ type Options struct {
 	// SkillCatalogProvider optionally supplies discovered skills for cwd.
 	// If nil or returning ErrUnsupportedCapability, Driver.ListSkills returns agentsvc.ErrUnsupportedCapability.
 	SkillCatalogProvider func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	// IdleTimeout overrides the idle subprocess reaping timeout (default 30m, matching T3 Code).
+	IdleTimeout time.Duration
 }
+
+const defaultACPIdleTimeout = 30 * time.Minute
 
 // Driver implements agentsvc.ProviderDriver over standard ACP stdio JSON-RPC 2.0.
 type Driver struct {
 	kongExe      string
 	clientVer    string
 	backends     map[string]BackendConfig
+	resolveExe   func(ctx context.Context, backend string) string
 	factory      TransportFactory
 	modelCatalog func(ctx context.Context, providerInstanceID string) ([]agentsvc.ModelOption, error)
 	skillCatalog func(ctx context.Context, cwd string) ([]agentsvc.SkillMeta, error)
+	idleTimeout  time.Duration
 
-	mu              sync.RWMutex
-	closed          bool
-	sessions        map[*Session]struct{}
-	discoveredModel map[string][]agentsvc.ModelOption
+	mu                 sync.RWMutex
+	closed             bool
+	sessions           map[*Session]struct{}
+	discoveredModel    map[string][]agentsvc.ModelOption
+	discoveredCommands map[string][]string
 }
 
 // NewDriver constructs an ACP ProviderDriver.
@@ -64,15 +74,22 @@ func NewDriver(opts Options) *Driver {
 			backends[norm] = v
 		}
 	}
+	idleTimeout := opts.IdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = defaultACPIdleTimeout
+	}
 	return &Driver{
-		kongExe:         strings.TrimSpace(opts.KongExecutable),
-		clientVer:       strings.TrimSpace(opts.ClientVersion),
-		backends:        backends,
-		factory:         opts.TransportFactory,
-		modelCatalog:    opts.ModelCatalogProvider,
-		skillCatalog:    opts.SkillCatalogProvider,
-		sessions:        make(map[*Session]struct{}),
-		discoveredModel: make(map[string][]agentsvc.ModelOption),
+		kongExe:            strings.TrimSpace(opts.KongExecutable),
+		clientVer:          strings.TrimSpace(opts.ClientVersion),
+		backends:           backends,
+		resolveExe:         opts.ResolveExecutablePath,
+		factory:            opts.TransportFactory,
+		modelCatalog:       opts.ModelCatalogProvider,
+		skillCatalog:       opts.SkillCatalogProvider,
+		idleTimeout:        idleTimeout,
+		sessions:           make(map[*Session]struct{}),
+		discoveredModel:    make(map[string][]agentsvc.ModelOption),
+		discoveredCommands: make(map[string][]string),
 	}
 }
 
@@ -89,7 +106,7 @@ func (d *Driver) UsesSharedAntigravityRuntime() bool {
 	return d != nil && d.factory == nil
 }
 
-func (d *Driver) resolveBackendSpec(cfg agentsvc.ProviderSessionConfig) (SpawnSpec, string, error) {
+func (d *Driver) resolveBackendSpec(ctx context.Context, cfg agentsvc.ProviderSessionConfig) (SpawnSpec, string, error) {
 	backend, ok := NormalizeBackend(cfg.ProviderInstanceID)
 	if !ok {
 		backend, ok = NormalizeBackend(cfg.Profile.ProviderInstanceID)
@@ -105,15 +122,25 @@ func (d *Driver) resolveBackendSpec(cfg agentsvc.ProviderSessionConfig) (SpawnSp
 	if err != nil {
 		return SpawnSpec{}, "", err
 	}
+	if modeArgs := RuntimeArgsForBackend(backend, cfg.RuntimeMode); len(modeArgs) > 0 {
+		base.Args = modeArgs
+	}
+	hasStaticExe := false
 	if override, exists := d.backends[backend]; exists {
 		if strings.TrimSpace(override.ExecutablePath) != "" {
 			base.ExecutablePath = strings.TrimSpace(override.ExecutablePath)
+			hasStaticExe = true
 		}
 		if len(override.Args) > 0 {
 			base.Args = append([]string(nil), override.Args...)
 		}
 		if len(override.Env) > 0 {
 			base.Env = append([]string(nil), override.Env...)
+		}
+	}
+	if !hasStaticExe && d.resolveExe != nil {
+		if resolved := strings.TrimSpace(d.resolveExe(ctx, backend)); resolved != "" {
+			base.ExecutablePath = resolved
 		}
 	}
 
@@ -140,7 +167,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	}
 	d.mu.RUnlock()
 
-	spec, backend, err := d.resolveBackendSpec(cfg)
+	spec, backend, err := d.resolveBackendSpec(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +192,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		mcpEndpointURL:        strings.TrimSpace(cfg.MCPEndpointURL),
 		mcpBearerToken:        strings.TrimSpace(cfg.MCPBearerToken),
 		defaultDeveloperInstr: strings.TrimSpace(cfg.DeveloperInstructions),
+		delegatedTaskWillWake: cfg.DelegatedTaskWillWake,
 		onEvent:               cfg.OnEvent,
 		onStep:                cfg.OnStep,
 		onApproval:            cfg.OnApproval,
@@ -173,10 +201,13 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 
 	client, err := startRPCClient(ctx, clientOptions{
 		Spec:            spec,
+		SessionID:       cfg.SessionID,
+		ResourceEvent:   cfg.ResourceEvent,
 		ClientVersion:   d.clientVer,
 		Factory:         d.factory,
 		OnSessionUpdate: s.handleSessionUpdate,
 		OnPermission:    s.handlePermissionRequest,
+		OnElicitation:   s.handleElicitationRequest,
 		OnDisconnected:  s.handleDisconnected,
 	})
 	if err != nil {
@@ -249,6 +280,15 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	s.applyConfigOptionsLocked(res.ConfigOptions)
 	serverModel := s.model
 	serverEffort := s.effort
+	var availModes []string
+	if res.Modes != nil {
+		s.currentMode = strings.TrimSpace(res.Modes.CurrentModeID)
+		for _, m := range res.Modes.AvailableModes {
+			if id := strings.TrimSpace(m.ID); id != "" {
+				availModes = append(availModes, id)
+			}
+		}
+	}
 	if res.Models != nil && strings.TrimSpace(res.Models.CurrentModelID) != "" {
 		serverModel = strings.TrimSpace(res.Models.CurrentModelID)
 		if s.model == "" {
@@ -263,6 +303,18 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 		d.discoveredModel[instID] = models
 		d.discoveredModel["acp:"+backend] = models
 		d.mu.Unlock()
+	}
+
+	// Align backend permission/interaction mode with Kong's RuntimeMode via session/set_mode when advertised.
+	if targetMode := pickACPModeForRuntime(availModes, s.runtimeMode); targetMode != "" && !strings.EqualFold(targetMode, s.CurrentMode()) {
+		if err := client.Call(rpcCtx, "session/set_mode", map[string]any{
+			"sessionId": strings.TrimSpace(res.SessionID),
+			"modeId":    targetMode,
+		}, nil); err == nil {
+			s.mu.Lock()
+			s.currentMode = targetMode
+			s.mu.Unlock()
+		}
 	}
 
 	// Apply requested initial model / effort only when explicitly requested and different from server defaults.
@@ -286,6 +338,7 @@ func (d *Driver) OpenSession(ctx context.Context, cfg agentsvc.ProviderSessionCo
 	d.mu.Lock()
 	d.sessions[s] = struct{}{}
 	d.mu.Unlock()
+	s.armIdleTimer()
 	return s, nil
 }
 
@@ -352,32 +405,36 @@ type Session struct {
 	cwd                string
 	runtimeMode        string
 
-	onEvent    func(agentsvc.SessionEvent)
-	onStep     func(agentsvc.StepEvent)
-	onApproval func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
+	onEvent               func(agentsvc.SessionEvent)
+	onStep                func(agentsvc.StepEvent)
+	onApproval            func(ctx context.Context, req agentsvc.ApprovalRequest) (agentsvc.RequestDecision, error)
+	delegatedTaskWillWake func() bool
 
-	mu               sync.Mutex
-	nativeThreadID   string
-	model            string
-	effort           string
-	serviceTier      string
+	mu                      sync.Mutex
+	nativeThreadID          string
+	model                   string
+	effort                  string
+	serviceTier             string
+	currentMode             string
 	mcpEndpointURL          string
 	mcpBearerToken          string
 	defaultDeveloperInstr   string
 	deliveredDeveloperInstr string
 	configOptions           []configOption
-	modelConfigID    string
-	effortConfigID   string
-	tierConfigID     string
-	alive            bool
+	modelConfigID           string
+	effortConfigID          string
+	tierConfigID            string
+	alive                   bool
+	idleTimer               *time.Timer
 	turnSeq          atomic.Int64
 	activeTurnID     string
 	activeTurnCancel context.CancelFunc
 	activeTurnDone   chan struct{}
-	itemSeq          int64
+	itemSeq           int64
 	curStreamKind     string
 	curStreamID       string
 	curStreamText     string
+	curStreamStartMs  int64
 	inFlightTools     map[string]inFlightACPTool
 	lastContextWindow int64
 	lastUsedTokens    int64
@@ -385,12 +442,13 @@ type Session struct {
 }
 
 type inFlightACPTool struct {
-	ItemKind string
-	StepKind agentsvc.StepKind
-	ToolName string
-	Command  string
-	Cwd      string
-	Started  bool
+	ItemKind    string
+	StepKind    agentsvc.StepKind
+	ToolName    string
+	Command     string
+	Cwd         string
+	Started     bool
+	StartedAtMs int64
 }
 
 func (s *Session) Driver() string             { return agentsvc.DriverACP }
@@ -417,6 +475,12 @@ func (s *Session) CurrentEffort() string {
 	return s.effort
 }
 
+func (s *Session) CurrentMode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.currentMode
+}
+
 func (s *Session) Alive() bool {
 	s.mu.Lock()
 	alive := s.alive
@@ -425,12 +489,89 @@ func (s *Session) Alive() bool {
 	return alive && client != nil && client.Alive()
 }
 
-func (s *Session) currentMCPServersLocked() []MCPServerStdio {
+func (s *Session) stopIdleTimerLocked() {
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+}
+
+func (s *Session) armIdleTimer() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopIdleTimerLocked()
+	if !s.alive || s.activeTurnID != "" || s.client == nil || s.driver == nil || s.driver.idleTimeout <= 0 {
+		return
+	}
+	s.idleTimer = time.AfterFunc(s.driver.idleTimeout, s.onIdleTimeout)
+}
+
+func (s *Session) onIdleTimeout() {
+	s.mu.Lock()
+	if !s.alive || s.activeTurnID != "" || s.client == nil {
+		s.idleTimer = nil
+		s.mu.Unlock()
+		return
+	}
+	guard := s.delegatedTaskWillWake
+	s.mu.Unlock()
+
+	// Match T3 Code ProviderSessionManager's delegatedTaskWillWake guard.
+	if guard != nil && guard() {
+		s.armIdleTimer()
+		return
+	}
+	_ = s.Close()
+}
+
+// ListSlashCommands returns cached slash commands advertised via `available_commands_update`.
+func (d *Driver) ListSlashCommands(providerInstanceID string) []string {
+	key := strings.TrimSpace(providerInstanceID)
+	d.mu.RLock()
+	cmds := d.discoveredCommands[key]
+	if len(cmds) == 0 {
+		if norm, ok := NormalizeBackend(key); ok {
+			cmds = d.discoveredCommands["acp:"+norm]
+		}
+	}
+	d.mu.RUnlock()
+	return slices.Clone(cmds)
+}
+
+func (s *Session) currentMCPServersLocked() []any {
+	if s.client != nil && s.client.initRes.AgentCapabilities.MCPCapabilities.HTTP {
+		if httpSrv, ok := BuildKongHTTPMCPServer(s.mcpEndpointURL, s.mcpBearerToken); ok {
+			return []any{httpSrv}
+		}
+	}
 	srv, ok := BuildKongMCPBridgeServer(s.driver.kongExe, s.mcpEndpointURL, s.mcpBearerToken)
 	if !ok {
-		return []MCPServerStdio{}
+		return []any{}
 	}
-	return []MCPServerStdio{srv}
+	return []any{srv}
+}
+
+func pickACPModeForRuntime(available []string, runtimeMode string) string {
+	if len(available) == 0 {
+		return ""
+	}
+	var prefs []string
+	switch agentsvc.NormalizeRuntimeMode(runtimeMode) {
+	case agentsvc.RuntimeModeFullAccess:
+		prefs = []string{"yolo", "full-access", "full_access", "always-approve", "always_approve", "bypasspermissions", "bypass", "agent", "code"}
+	case agentsvc.RuntimeModeReadOnly:
+		prefs = []string{"plan", "ask", "read-only", "read_only", "readonly"}
+	default:
+		prefs = []string{"workspace-write", "workspace_write", "default", "normal", "edit"}
+	}
+	for _, want := range prefs {
+		for _, avail := range available {
+			if strings.EqualFold(strings.TrimSpace(avail), want) {
+				return strings.TrimSpace(avail)
+			}
+		}
+	}
+	return ""
 }
 
 func (s *Session) applyConfigOptionsLocked(opts []configOption) {
@@ -565,6 +706,9 @@ func (s *Session) AttachMCP(ctx context.Context, endpointURL, bearerToken string
 		"mcpServers": servers,
 	}, nil)
 	if err != nil && isMethodNotFound(err) {
+		if len(servers) > 0 {
+			return agentsvc.ErrDynamicMCPNotSupported
+		}
 		return nil
 	}
 	return err
@@ -628,6 +772,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 	client := s.client
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	turnDone := make(chan struct{})
+	s.stopIdleTimerLocked()
 	s.activeTurnID = turnID
 	s.activeTurnCancel = turnCancel
 	s.activeTurnDone = turnDone
@@ -669,6 +814,7 @@ func (s *Session) StartTurn(ctx context.Context, req agentsvc.ProviderTurnReques
 			}
 			s.mu.Unlock()
 			close(turnDone)
+			s.armIdleTimer()
 		}()
 
 		var res promptResult
@@ -829,6 +975,7 @@ func (s *Session) Close() error {
 		return nil
 	}
 	s.alive = false
+	s.stopIdleTimerLocked()
 	client := s.client
 	nativeID := s.nativeThreadID
 	cancel := s.activeTurnCancel
@@ -856,11 +1003,119 @@ func (s *Session) Close() error {
 func (s *Session) handleDisconnected(_ error) {
 	s.mu.Lock()
 	s.alive = false
+	s.stopIdleTimerLocked()
 	cancel := s.activeTurnCancel
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+}
+
+func (s *Session) handleElicitationRequest(ctx context.Context, req elicitationRequest) (any, error) {
+	if s.onApproval == nil {
+		return map[string]any{"action": "decline"}, nil
+	}
+	s.mu.Lock()
+	turnID := s.activeTurnID
+	s.mu.Unlock()
+
+	qID := strings.TrimSpace(req.ElicitationID)
+	if qID == "" {
+		qID = "elicitation-1"
+	}
+	promptMsg := strings.TrimSpace(req.Message)
+	if u := strings.TrimSpace(req.URL); u != "" {
+		if promptMsg != "" {
+			promptMsg = promptMsg + "\n" + u
+		} else {
+			promptMsg = u
+		}
+	}
+	if promptMsg == "" {
+		promptMsg = "Additional input requested"
+	}
+
+	questions := buildElicitationQuestions(qID, promptMsg, req.RequestedSchema)
+	argsRaw, _ := json.Marshal(map[string]any{"questions": questions})
+
+	dec, err := s.onApproval(ctx, agentsvc.ApprovalRequest{
+		RequestID:   qID,
+		TurnID:      turnID,
+		ItemID:      qID,
+		Kind:        agentsvc.PendingRequestUserInput,
+		ToolName:    "Elicitation",
+		Cwd:         s.cwd,
+		Arguments:   argsRaw,
+		IsUserInput: true,
+	})
+	if err != nil {
+		return map[string]any{"action": "cancel"}, nil
+	}
+	action := strings.ToLower(strings.TrimSpace(dec.Action))
+	switch action {
+	case "decline", "deny", "reject":
+		return map[string]any{"action": "decline"}, nil
+	case "cancel":
+		return map[string]any{"action": "cancel"}, nil
+	}
+	content := make(map[string]any, len(dec.Answers))
+	for k, vals := range dec.Answers {
+		if len(vals) == 1 {
+			content[k] = vals[0]
+		} else if len(vals) > 1 {
+			content[k] = vals
+		}
+	}
+	return map[string]any{
+		"action":  "accept",
+		"content": content,
+	}, nil
+}
+
+func buildElicitationQuestions(defaultID, message string, schemaRaw json.RawMessage) []map[string]any {
+	var schema struct {
+		Properties map[string]struct {
+			Title       string   `json:"title"`
+			Description string   `json:"description"`
+			Enum        []string `json:"enum"`
+		} `json:"properties"`
+	}
+	if len(schemaRaw) > 0 && json.Unmarshal(schemaRaw, &schema) == nil && len(schema.Properties) > 0 {
+		keys := make([]string, 0, len(schema.Properties))
+		for k := range schema.Properties {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		out := make([]map[string]any, 0, len(keys))
+		for _, k := range keys {
+			prop := schema.Properties[k]
+			header := strings.TrimSpace(prop.Title)
+			if header == "" {
+				header = k
+			}
+			qText := strings.TrimSpace(prop.Description)
+			if qText == "" {
+				qText = message
+			}
+			opts := make([]map[string]string, 0, len(prop.Enum))
+			for _, v := range prop.Enum {
+				opts = append(opts, map[string]string{"label": v})
+			}
+			out = append(out, map[string]any{
+				"id":       k,
+				"header":   header,
+				"question": qText,
+				"options":  opts,
+			})
+		}
+		return out
+	}
+	return []map[string]any{{
+		"id":       defaultID,
+		"header":   "Input",
+		"question": message,
+		"options":  []map[string]string{},
+	}}
 }
 
 func (s *Session) handlePermissionRequest(ctx context.Context, req permissionRequest) (any, error) {
@@ -917,21 +1172,31 @@ func (s *Session) handlePermissionRequest(ctx context.Context, req permissionReq
 
 func mapDecisionToACPPermission(dec agentsvc.RequestDecision, options []permissionOption) map[string]any {
 	action := strings.ToLower(strings.TrimSpace(dec.Action))
+	wrap := func(outcome map[string]any) map[string]any {
+		res := map[string]any{"outcome": outcome}
+		if len(dec.Answers) > 0 {
+			res["_meta"] = map[string]any{"answers": dec.Answers}
+		}
+		return res
+	}
 	switch action {
-	case "allow", "accept", "approve", "allow_once":
+	case "allow", "accept", "approve", "allow_once", "answered":
 		if optID := pickACPOptionByKind(options, "allow_once", "allow_always"); optID != "" {
-			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optID}}
+			return wrap(map[string]any{"outcome": "selected", "optionId": optID})
+		}
+		if len(dec.Answers) > 0 && len(options) > 0 && strings.TrimSpace(options[0].OptionID) != "" {
+			return wrap(map[string]any{"outcome": "selected", "optionId": strings.TrimSpace(options[0].OptionID)})
 		}
 	case "allow_session", "accept_session", "allow_always":
 		if optID := pickACPOptionByKind(options, "allow_always", "allow_once"); optID != "" {
-			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optID}}
+			return wrap(map[string]any{"outcome": "selected", "optionId": optID})
 		}
 	case "deny", "decline", "reject":
 		if optID := pickACPOptionByKind(options, "reject_once", "reject_always"); optID != "" {
-			return map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optID}}
+			return wrap(map[string]any{"outcome": "selected", "optionId": optID})
 		}
 	}
-	return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}
+	return wrap(map[string]any{"outcome": "cancelled"})
 }
 
 func pickACPOptionByKind(options []permissionOption, kinds ...string) string {
@@ -1005,13 +1270,17 @@ func (s *Session) handleSessionUpdate(notif sessionNotification) {
 		if s.inFlightTools == nil {
 			s.inFlightTools = make(map[string]inFlightACPTool)
 		}
+		nowMs := time.Now().UnixMilli()
 		meta, hasMeta := s.inFlightTools[toolCallID]
 		if !hasMeta {
 			meta = inFlightACPTool{
-				ItemKind: "mcp_tool",
-				StepKind: agentsvc.StepKindToolCall,
-				Cwd:      s.cwd,
+				ItemKind:    "mcp_tool",
+				StepKind:    agentsvc.StepKindToolCall,
+				Cwd:         s.cwd,
+				StartedAtMs: nowMs,
 			}
+		} else if meta.StartedAtMs <= 0 {
+			meta.StartedAtMs = nowMs
 		}
 		if rawKind := strings.TrimSpace(tc.Kind); rawKind != "" {
 			switch strings.ToLower(rawKind) {
@@ -1072,24 +1341,35 @@ func (s *Session) handleSessionUpdate(notif sessionNotification) {
 			stderrTail = agentsvc.CapUTF8BytesTail(stderrTail, agentsvc.MaxHandoffCommandTailBytes)
 		}
 
+		var completedAtMs, durMs int64
+		if isTerminal {
+			completedAtMs = nowMs
+			if meta.StartedAtMs > 0 && completedAtMs > meta.StartedAtMs {
+				durMs = completedAtMs - meta.StartedAtMs
+			}
+		}
 		item := &agentsvc.TurnItem{
-			ID:       toolCallID,
-			Kind:     meta.ItemKind,
-			ToolName: meta.ToolName,
-			Command:  meta.Command,
-			Cwd:      meta.Cwd,
-			Output:   output,
-			ExitCode: exitCode,
-			Status:   status,
+			ID:            toolCallID,
+			Kind:          meta.ItemKind,
+			ToolName:      meta.ToolName,
+			Command:       meta.Command,
+			Cwd:           meta.Cwd,
+			Output:        output,
+			ExitCode:      exitCode,
+			Status:        status,
+			StartedAtMs:   meta.StartedAtMs,
+			CompletedAtMs: completedAtMs,
+			DurationMs:    durMs,
 		}
 		s.emitEvent(agentsvc.SessionEvent{
-			Type:      evType,
-			SessionID: s.sessionID,
-			ThreadID:  nativeID,
-			TurnID:    turnID,
-			ItemID:    toolCallID,
-			Status:    status,
-			Item:      item,
+			Type:       evType,
+			SessionID:  s.sessionID,
+			ThreadID:   nativeID,
+			TurnID:     turnID,
+			ItemID:     toolCallID,
+			Status:     status,
+			DurationMs: durMs,
+			Item:       item,
 		})
 		if isTerminal {
 			s.emitStep(agentsvc.StepEvent{
@@ -1226,6 +1506,95 @@ func (s *Session) handleSessionUpdate(notif sessionNotification) {
 			s.applyConfigOptionsLocked(upd.ConfigOptions)
 			s.mu.Unlock()
 		}
+
+	case "current_mode_update":
+		var upd struct {
+			CurrentModeID string `json:"currentModeId"`
+			ModeID        string `json:"modeId"`
+		}
+		if json.Unmarshal(notif.Update, &upd) == nil {
+			mode := strings.TrimSpace(upd.CurrentModeID)
+			if mode == "" {
+				mode = strings.TrimSpace(upd.ModeID)
+			}
+			if mode != "" {
+				s.mu.Lock()
+				s.currentMode = mode
+				s.mu.Unlock()
+			}
+		}
+
+	case "available_commands_update":
+		var upd struct {
+			AvailableCommands []struct {
+				Name string `json:"name"`
+			} `json:"availableCommands"`
+		}
+		if json.Unmarshal(notif.Update, &upd) == nil {
+			cmds := make([]string, 0, len(upd.AvailableCommands))
+			seen := make(map[string]bool, len(upd.AvailableCommands))
+			for _, cmd := range upd.AvailableCommands {
+				name := strings.TrimPrefix(strings.TrimSpace(cmd.Name), "/")
+				if name == "" || seen[name] {
+					continue
+				}
+				seen[name] = true
+				cmds = append(cmds, "/"+name)
+			}
+			s.driver.mu.Lock()
+			s.driver.discoveredCommands[s.providerInstanceID] = cmds
+			s.driver.discoveredCommands["acp:"+s.backend] = cmds
+			s.driver.mu.Unlock()
+		}
+
+	case "plan":
+		var upd struct {
+			Entries []struct {
+				Content  string `json:"content"`
+				Status   string `json:"status"`
+				Priority string `json:"priority"`
+			} `json:"entries"`
+		}
+		if json.Unmarshal(notif.Update, &upd) == nil && len(upd.Entries) > 0 {
+			s.flushOpenStreamItem(nativeID, turnID)
+			var lines []string
+			for _, e := range upd.Entries {
+				text := strings.TrimSpace(e.Content)
+				if text == "" {
+					continue
+				}
+				mark := "[ ]"
+				switch strings.ToLower(strings.TrimSpace(e.Status)) {
+				case "completed", "done":
+					mark = "[x]"
+				case "in_progress", "running":
+					mark = "[-]"
+				}
+				lines = append(lines, "- "+mark+" "+text)
+			}
+			if len(lines) > 0 {
+				planID := "acp-plan-" + turnID
+				if turnID == "" {
+					planID = "acp-plan"
+				}
+				nowMs := time.Now().UnixMilli()
+				s.emitEvent(agentsvc.SessionEvent{
+					Type:      "item_completed",
+					SessionID: s.sessionID,
+					ThreadID:  nativeID,
+					TurnID:    turnID,
+					ItemID:    planID,
+					Item: &agentsvc.TurnItem{
+						ID:            planID,
+						Kind:          "plan",
+						Text:          strings.Join(lines, "\n"),
+						Status:        "completed",
+						StartedAtMs:   nowMs,
+						CompletedAtMs: nowMs,
+					},
+				})
+			}
+		}
 	}
 }
 
@@ -1328,13 +1697,16 @@ func (s *Session) streamTextChunk(nativeID, turnID, itemKind, deltaType, delta s
 		}
 		s.itemSeq++
 		itemID := fmt.Sprintf("%s-%s-%d", turnID, itemKind, s.itemSeq)
+		nowMs := time.Now().UnixMilli()
 		s.curStreamKind = itemKind
 		s.curStreamID = itemID
 		s.curStreamText = delta
+		s.curStreamStartMs = nowMs
 		started = &agentsvc.TurnItem{
-			ID:     itemID,
-			Kind:   itemKind,
-			Status: "running",
+			ID:          itemID,
+			Kind:        itemKind,
+			Status:      "running",
+			StartedAtMs: nowMs,
 		}
 	} else {
 		s.curStreamText += delta
@@ -1380,10 +1752,18 @@ func (s *Session) closeOpenStreamLocked(nativeID, turnID string) (agentsvc.Sessi
 	if s.curStreamKind == "" || s.curStreamID == "" {
 		return agentsvc.SessionEvent{}, false
 	}
+	nowMs := time.Now().UnixMilli()
+	var durMs int64
+	if s.curStreamStartMs > 0 && nowMs > s.curStreamStartMs {
+		durMs = nowMs - s.curStreamStartMs
+	}
 	item := &agentsvc.TurnItem{
-		ID:     s.curStreamID,
-		Kind:   s.curStreamKind,
-		Status: "completed",
+		ID:            s.curStreamID,
+		Kind:          s.curStreamKind,
+		Status:        "completed",
+		StartedAtMs:   s.curStreamStartMs,
+		CompletedAtMs: nowMs,
+		DurationMs:    durMs,
 	}
 	if s.curStreamKind == "thought" {
 		item.ThoughtText = s.curStreamText
@@ -1391,17 +1771,19 @@ func (s *Session) closeOpenStreamLocked(nativeID, turnID string) (agentsvc.Sessi
 		item.Text = s.curStreamText
 	}
 	ev := agentsvc.SessionEvent{
-		Type:      "item_completed",
-		SessionID: s.sessionID,
-		ThreadID:  nativeID,
-		TurnID:    turnID,
-		ItemID:    s.curStreamID,
-		Status:    "completed",
-		Item:      item,
+		Type:       "item_completed",
+		SessionID:  s.sessionID,
+		ThreadID:   nativeID,
+		TurnID:     turnID,
+		ItemID:     s.curStreamID,
+		Status:     "completed",
+		DurationMs: durMs,
+		Item:       item,
 	}
 	s.curStreamKind = ""
 	s.curStreamID = ""
 	s.curStreamText = ""
+	s.curStreamStartMs = 0
 	return ev, true
 }
 

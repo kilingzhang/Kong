@@ -3,17 +3,21 @@ package usagesvc
 import (
 	"fmt"
 	"math"
+	"net/netip"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// HostLimitAccount binds a ProviderAccountLimits snapshot to the Kong host that reported it.
+// HostLimitAccount binds a ProviderAccountLimits snapshot to the Kong host(s) that reported it.
 type HostLimitAccount struct {
-	ServerID    string
-	ServerLabel string
-	Account     ProviderAccountLimits
+	ServerID       string
+	ServerLabel    string
+	ServerLabels   []string
+	RedeemServerID string
+	Account        ProviderAccountLimits
 }
 
 // PaceDirection indicates spending pace relative to elapsed window time.
@@ -39,7 +43,10 @@ type PoolSegment struct {
 	AccountKey          string
 	ServerID            string
 	ServerLabel         string
+	ServerLabels        []string
+	RedeemServerID      string
 	Email               string
+	WorkspaceID         string
 	WorkspaceName       string
 	AuthMode            string
 	PlanType            string
@@ -224,23 +231,102 @@ func ComputePace(usedPercent float64, windowDurationMins int64, resetsAt string,
 	}
 }
 
-func accountDedupKey(a HostLimitAccount) string {
-	email := strings.ToLower(strings.TrimSpace(a.Account.Email))
-	ws := strings.ToLower(strings.TrimSpace(a.Account.WorkspaceName))
-	if email != "" {
-		if ws != "" {
-			return string(a.Account.Driver) + ":" + email + ":" + ws
+func isGenericFallbackAccountKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "", "codex-default", "claude-default", "claude:default", "default":
+		return true
+	default:
+		return false
+	}
+}
+
+func baseAccountKey(acct ProviderAccountLimits) string {
+	if email := strings.ToLower(strings.TrimSpace(acct.Email)); email != "" {
+		return string(acct.Driver) + ":" + email
+	}
+	key := strings.TrimSpace(acct.AccountKey)
+	if !isGenericFallbackAccountKey(key) && !strings.HasPrefix(key, "hub:") {
+		return string(acct.Driver) + ":key:" + key
+	}
+	return ""
+}
+
+func isLocalHubHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(host, ".")))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() || addr.IsUnspecified()
+}
+
+// hubIdentity matches T3 Code's hubIdentity: source IDs are host-local, so only a non-local
+// remote endpoint identifies the same hub across multiple hosts.
+func hubIdentity(serverID, sourceID, endpoint string) string {
+	ep := strings.TrimSpace(endpoint)
+	if ep != "" {
+		if u, err := url.Parse(ep); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			if host := u.Hostname(); host != "" && !isLocalHubHost(host) {
+				return ep
+			}
 		}
-		return string(a.Account.Driver) + ":" + email
 	}
-	key := strings.TrimSpace(a.Account.AccountKey)
-	if key == "" {
-		key = a.ServerID
+	return serverID + ":" + sourceID
+}
+
+// newAccountKeyResolver builds a T3 Code-aligned two-pass identity resolver across all raw reports
+// (including unreadable logins) so single-workspace accounts merge cleanly while multi-workspace
+// accounts under the same email stay distinct.
+func newAccountKeyResolver(raw []HostLimitAccount) func(HostLimitAccount) string {
+	workspacesByBase := make(map[string]map[string]struct{})
+	for _, item := range raw {
+		base := baseAccountKey(item.Account)
+		ws := strings.ToLower(strings.TrimSpace(item.Account.WorkspaceID))
+		if base != "" && ws != "" {
+			if workspacesByBase[base] == nil {
+				workspacesByBase[base] = make(map[string]struct{})
+			}
+			workspacesByBase[base][ws] = struct{}{}
+		}
 	}
-	if ws != "" {
-		return string(a.Account.Driver) + ":key:" + key + ":" + ws
+	return func(item HostLimitAccount) string {
+		if base := baseAccountKey(item.Account); base != "" {
+			ws := strings.ToLower(strings.TrimSpace(item.Account.WorkspaceID))
+			if ws != "" {
+				return base + ":" + ws
+			}
+			known := workspacesByBase[base]
+			if len(known) == 0 {
+				return base
+			}
+			if len(known) == 1 {
+				for only := range known {
+					return base + ":" + only
+				}
+			}
+		}
+		if item.Account.SourceID != "" {
+			hub := hubIdentity(item.ServerID, item.Account.SourceID, item.Account.SourceEndpoint)
+			id := strings.TrimSpace(item.Account.HubAccountID)
+			if id == "" {
+				id = strings.TrimSpace(item.Account.AccountKey)
+			}
+			ws := strings.ToLower(strings.TrimSpace(item.Account.WorkspaceID))
+			if ws != "" {
+				return string(item.Account.Driver) + ":hub:" + hub + ":" + id + ":" + ws
+			}
+			return string(item.Account.Driver) + ":hub:" + hub + ":" + id
+		}
+		key := strings.TrimSpace(item.Account.AccountKey)
+		if key == "" {
+			key = "default"
+		}
+		return string(item.Account.Driver) + ":host:" + item.ServerID + ":" + key
 	}
-	return string(a.Account.Driver) + ":key:" + key
 }
 
 func planCapacityWeight(driver ProviderKind, planType string, kind LimitWindowKind) (float64, bool) {
@@ -293,8 +379,37 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 		now = time.Now()
 	}
 
-	dedupedMap := make(map[string]HostLimitAccount)
-	var errorsByDriver = make(map[ProviderKind][]string)
+	resolveKey := newAccountKeyResolver(raw)
+
+	type mergedLimitEntry struct {
+		dedupKey       string
+		primary        HostLimitAccount
+		primaryTS      int64
+		serverLabels   []string
+		serverIDSeen   map[string]bool
+		planType       string
+		planTS         int64
+		hasPlan        bool
+		resetCredits   *ResetCredits
+		resetCreditsTS int64
+		resetServerID  string
+		resetAcctKey   string
+		hubRedeem      *HostLimitAccount
+		hubRedeemTS    int64
+		credits        *AccountCredits
+		creditsTS      int64
+		email          string
+		workspaceID    string
+		workspaceName  string
+		authMode       string
+		sourceLabel    string
+		redeemable     bool
+		subSharing     bool
+	}
+
+	dedupedMap := make(map[string]*mergedLimitEntry)
+	dedupOrder := make([]string, 0, len(raw))
+	errorsByDriver := make(map[ProviderKind][]string)
 
 	for _, item := range raw {
 		if item.Account.UnavailableReason != "" && len(item.Account.Windows) == 0 && !item.Account.ZeroSpendCap && !HasDisplayableCredits(item.Account.Credits) {
@@ -303,53 +418,125 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 			}
 			continue
 		}
-		k := accountDedupKey(item)
-		prev, exists := dedupedMap[k]
+		k := resolveKey(item)
+		ts := parseTimeMs(item.Account.CheckedAt)
+		entry, exists := dedupedMap[k]
 		if !exists {
-			dedupedMap[k] = item
-			continue
+			entry = &mergedLimitEntry{
+				dedupKey:     k,
+				primary:      item,
+				primaryTS:    ts,
+				serverIDSeen: make(map[string]bool),
+			}
+			dedupedMap[k] = entry
+			dedupOrder = append(dedupOrder, k)
+		} else if ts > entry.primaryTS {
+			entry.primary = item
+			entry.primaryTS = ts
 		}
-		// Keep freshest CheckedAt snapshot; prefer CLIProxy hub redemption and carry forward non-empty metadata/credits.
-		itemTS := parseTimeMs(item.Account.CheckedAt)
-		prevTS := parseTimeMs(prev.Account.CheckedAt)
-		var merged HostLimitAccount
-		var other HostLimitAccount
-		if itemTS >= prevTS {
-			merged, other = item, prev
-		} else {
-			merged, other = prev, item
+
+		// Track all native hosts where this account is signed in (matching T3 Code environments[]).
+		if item.Account.SourceID == "" {
+			if !entry.serverIDSeen[item.ServerID] {
+				entry.serverIDSeen[item.ServerID] = true
+				if lbl := strings.TrimSpace(item.ServerLabel); lbl != "" {
+					entry.serverLabels = append(entry.serverLabels, lbl)
+				}
+			}
+		} else if entry.sourceLabel == "" && strings.TrimSpace(item.Account.SourceLabel) != "" {
+			entry.sourceLabel = strings.TrimSpace(item.Account.SourceLabel)
 		}
-		if merged.Account.Email == "" {
-			merged.Account.Email = other.Account.Email
+
+		// Prefer hub redemption to clear routing cooldown too; displayed balance still follows freshest read.
+		if item.Account.SourceID != "" && item.Account.Redeemable {
+			if entry.hubRedeem == nil || ts > entry.hubRedeemTS {
+				cp := item
+				entry.hubRedeem = &cp
+				entry.hubRedeemTS = ts
+			}
 		}
-		if merged.Account.PlanType == "" {
-			merged.Account.PlanType = other.Account.PlanType
+		if item.Account.ResetCredits != nil {
+			if entry.resetCredits == nil || ts > entry.resetCreditsTS {
+				entry.resetCredits = item.Account.ResetCredits
+				entry.resetCreditsTS = ts
+				entry.resetServerID = item.ServerID
+				entry.resetAcctKey = item.Account.AccountKey
+			}
 		}
-		if merged.Account.ResetCredits == nil {
-			merged.Account.ResetCredits = other.Account.ResetCredits
+		if item.Account.Credits != nil {
+			if entry.credits == nil || ts > entry.creditsTS {
+				entry.credits = item.Account.Credits
+				entry.creditsTS = ts
+			}
 		}
-		if merged.Account.Credits == nil {
-			merged.Account.Credits = other.Account.Credits
+		if pt := strings.TrimSpace(item.Account.PlanType); pt != "" {
+			if !entry.hasPlan || ts > entry.planTS {
+				entry.planType = pt
+				entry.planTS = ts
+				entry.hasPlan = true
+			}
 		}
-		if merged.Account.SourceID == "" && other.Account.SourceID != "" && other.Account.Redeemable {
-			merged.Account.SourceID = other.Account.SourceID
-			merged.Account.SourceLabel = other.Account.SourceLabel
-			merged.Account.SourceEndpoint = other.Account.SourceEndpoint
-			merged.Account.HubAccountID = other.Account.HubAccountID
-			merged.Account.Redeemable = true
-		} else {
-			merged.Account.Redeemable = merged.Account.Redeemable || other.Account.Redeemable
+		if entry.email == "" && strings.TrimSpace(item.Account.Email) != "" {
+			entry.email = strings.TrimSpace(item.Account.Email)
 		}
-		if merged.Account.SourceLabel == "" {
-			merged.Account.SourceLabel = other.Account.SourceLabel
+		if entry.workspaceID == "" && strings.TrimSpace(item.Account.WorkspaceID) != "" {
+			entry.workspaceID = strings.TrimSpace(item.Account.WorkspaceID)
 		}
-		merged.Account.SubscriptionSharing = merged.Account.SubscriptionSharing || other.Account.SubscriptionSharing
-		dedupedMap[k] = merged
+		if entry.workspaceName == "" && strings.TrimSpace(item.Account.WorkspaceName) != "" {
+			entry.workspaceName = strings.TrimSpace(item.Account.WorkspaceName)
+		}
+		if entry.authMode == "" && strings.TrimSpace(item.Account.AuthMode) != "" {
+			entry.authMode = strings.TrimSpace(item.Account.AuthMode)
+		}
+		entry.redeemable = entry.redeemable || item.Account.Redeemable
+		entry.subSharing = entry.subSharing || item.Account.SubscriptionSharing
 	}
 
 	byDriver := make(map[ProviderKind][]HostLimitAccount)
-	for _, acc := range dedupedMap {
-		byDriver[acc.Account.Driver] = append(byDriver[acc.Account.Driver], acc)
+	dedupKeyByHost := make(map[string]string, len(dedupedMap))
+	for _, k := range dedupOrder {
+		e := dedupedMap[k]
+		merged := e.primary
+		merged.ServerLabels = append([]string(nil), e.serverLabels...)
+		merged.Account.Email = e.email
+		merged.Account.WorkspaceID = e.workspaceID
+		merged.Account.WorkspaceName = e.workspaceName
+		if merged.Account.AuthMode == "" {
+			merged.Account.AuthMode = e.authMode
+		}
+		if e.hasPlan {
+			merged.Account.PlanType = e.planType
+		}
+		merged.Account.ResetCredits = e.resetCredits
+		merged.Account.Credits = e.credits
+		merged.Account.SubscriptionSharing = e.subSharing
+		merged.Account.Redeemable = e.redeemable
+
+		// Native host label takes precedence over hub-only "Via" label when signed in natively.
+		if len(e.serverLabels) > 0 {
+			merged.Account.SourceLabel = ""
+		} else {
+			merged.Account.SourceLabel = e.sourceLabel
+		}
+
+		// Route reset-credit redemption to hub when available, else to the host that supplied ResetCredits.
+		if e.hubRedeem != nil {
+			merged.RedeemServerID = e.hubRedeem.ServerID
+			merged.Account.SourceID = e.hubRedeem.Account.SourceID
+			merged.Account.SourceEndpoint = e.hubRedeem.Account.SourceEndpoint
+			merged.Account.HubAccountID = e.hubRedeem.Account.HubAccountID
+			merged.Account.Redeemable = true
+		} else if e.resetServerID != "" {
+			merged.RedeemServerID = e.resetServerID
+			if merged.Account.SourceID == "" && e.resetAcctKey != "" && merged.Account.AccountKey == "" {
+				merged.Account.AccountKey = e.resetAcctKey
+			}
+		} else {
+			merged.RedeemServerID = merged.ServerID
+		}
+
+		dedupKeyByHost[merged.ServerID+"|"+merged.Account.AccountKey+"|"+string(merged.Account.Driver)] = e.dedupKey
+		byDriver[merged.Account.Driver] = append(byDriver[merged.Account.Driver], merged)
 	}
 
 	var pools []LimitPool
@@ -360,15 +547,36 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 			continue
 		}
 
-		// Sort accounts by earliest primary window reset time, then AccountKey.
+		// Compute post-suppression effective primary reset timestamp for ordering accounts.
+		nowMs := now.UnixMilli()
+		effectivePrimaryResetMs := func(acc ProviderAccountLimits) int64 {
+			if len(acc.Windows) == 0 {
+				return 0
+			}
+			var weekly *LimitWindow
+			for i := range acc.Windows {
+				if (driver == ProviderClaude && acc.Windows[i].ID == "seven_day") ||
+					(driver == ProviderCodex && acc.Windows[i].Kind == LimitWindowWeekly) {
+					w := acc.Windows[i]
+					weekly = &w
+					break
+				}
+			}
+			w := acc.Windows[0]
+			cutoff := max(nowMs, parseTimeMs(acc.CheckedAt))
+			if (driver == ProviderCodex || driver == ProviderClaude) && w.Kind == LimitWindowSession && weekly != nil && weekly.UsedPercent >= 100 {
+				wMs := parseTimeMs(weekly.ResetsAt)
+				if wMs > cutoff {
+					return wMs
+				}
+			}
+			return parseTimeMs(w.ResetsAt)
+		}
+
+		// Sort accounts by earliest post-suppression primary window reset time, then resolved dedup key.
 		sort.SliceStable(accs, func(i, j int) bool {
-			var ri, rj int64
-			if len(accs[i].Account.Windows) > 0 {
-				ri = parseTimeMs(accs[i].Account.Windows[0].ResetsAt)
-			}
-			if len(accs[j].Account.Windows) > 0 {
-				rj = parseTimeMs(accs[j].Account.Windows[0].ResetsAt)
-			}
+			ri := effectivePrimaryResetMs(accs[i].Account)
+			rj := effectivePrimaryResetMs(accs[j].Account)
 			if ri != rj {
 				if ri == 0 {
 					return false
@@ -378,7 +586,9 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 				}
 				return ri < rj
 			}
-			return accountDedupKey(accs[i]) < accountDedupKey(accs[j])
+			ki := dedupKeyByHost[accs[i].ServerID+"|"+accs[i].Account.AccountKey+"|"+string(accs[i].Account.Driver)]
+			kj := dedupKeyByHost[accs[j].ServerID+"|"+accs[j].Account.AccountKey+"|"+string(accs[j].Account.Driver)]
+			return ki < kj
 		})
 
 		pool := LimitPool{
@@ -424,9 +634,12 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 
 		for _, item := range accs {
 			acc := item.Account
+			cutoffMs := max(nowMs, parseTimeMs(acc.CheckedAt))
 			var weekly *LimitWindow
 			for i := range acc.Windows {
-				if acc.Windows[i].Kind == LimitWindowWeekly || acc.Windows[i].ID == "seven_day" {
+				// For Claude, only overall `seven_day` suppresses the 5h session window (never model-scoped `seven_day_opus`).
+				if (driver == ProviderClaude && acc.Windows[i].ID == "seven_day") ||
+					(driver == ProviderCodex && acc.Windows[i].Kind == LimitWindowWeekly) {
 					w := acc.Windows[i]
 					weekly = &w
 					break
@@ -443,22 +656,32 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 					winOrder = append(winOrder, winKeyEntry{key: pk, id: w.ID, kind: w.Kind, label: w.Label})
 				}
 
-				effUsed := ClampPercent(w.UsedPercent)
+				rawUsed := ClampPercent(w.UsedPercent)
+				effUsed := rawUsed
 				effDur := w.WindowDurationMins
 				effReset := w.ResetsAt
 				refillPct := int(math.Round(effUsed))
 
-				// Weekly exhaustion suppression: when weekly is 100% used, session quota is unavailable until weekly resets.
+				// Weekly exhaustion suppression: when overall weekly is 100% used and still in the future
+				// relative to max(now, checkedAt), session quota is unavailable until weekly resets.
 				if (driver == ProviderCodex || driver == ProviderClaude) && w.Kind == LimitWindowSession && weekly != nil && weekly.UsedPercent >= 100 {
-					effUsed = 100
-					effDur = 0
 					sMs := parseTimeMs(w.ResetsAt)
 					wMs := parseTimeMs(weekly.ResetsAt)
-					if wMs > 0 && (sMs == 0 || sMs <= wMs) {
-						effReset = weekly.ResetsAt
-						refillPct = 100
-					} else {
-						refillPct = 0
+					if wMs == 0 || wMs > cutoffMs {
+						effUsed = 100
+						effDur = 0
+						if wMs > 0 {
+							effReset = weekly.ResetsAt
+							if sMs > wMs && rawUsed < 100 {
+								refillPct = max(0, min(100, int(math.Round(100.0-rawUsed))))
+							} else if sMs == 0 || sMs <= wMs {
+								refillPct = 100
+							} else {
+								refillPct = 0
+							}
+						} else {
+							refillPct = 0
+						}
 					}
 				}
 
@@ -473,7 +696,10 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 					AccountKey:          acc.AccountKey,
 					ServerID:            item.ServerID,
 					ServerLabel:         item.ServerLabel,
+					ServerLabels:        append([]string(nil), item.ServerLabels...),
+					RedeemServerID:      item.RedeemServerID,
 					Email:               acc.Email,
+					WorkspaceID:         acc.WorkspaceID,
 					WorkspaceName:       acc.WorkspaceName,
 					AuthMode:            acc.AuthMode,
 					PlanType:            acc.PlanType,
@@ -507,8 +733,7 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 					break
 				}
 			}
-			var totalWeight, weightedUsed, weightedPaceUsed float64
-			hasPoolPace := len(segs) > 0
+			var totalWeight, weightedUsed, timedWeight, weightedPaceUsed, timedWeightedUsed float64
 			var earliestResetMs int64
 			var earliestResetAt string
 
@@ -520,10 +745,10 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 				segs[i].CapacityWeight = w
 				totalWeight += w
 				weightedUsed += segs[i].UsedPercent * w
-				if !segs[i].Pace.Valid {
-					hasPoolPace = false
-				} else {
+				if segs[i].Pace.Valid {
+					timedWeight += w
 					weightedPaceUsed += segs[i].Pace.ElapsedShare * 100.0 * w
+					timedWeightedUsed += segs[i].UsedPercent * w
 				}
 				if segs[i].ResetsAtMs > 0 && segs[i].RefillPercent > 0 {
 					if earliestResetMs == 0 || segs[i].ResetsAtMs < earliestResetMs {
@@ -550,10 +775,12 @@ func CollectLimitPools(raw []HostLimitAccount, now time.Time) []LimitPool {
 				nextRefillPct = max(0, min(100, int(math.Round((restoredWeight/totalWeight)*100.0))))
 			}
 
+			// Compute poolPace over timed segments only so one weekly-suppressed account does not erase pool pace.
 			var poolPace PaceInfo
-			if hasPoolPace && totalWeight > 0 {
-				avgElapsed := (weightedPaceUsed / totalWeight) / 100.0
-				gap := poolUsed - avgElapsed*100.0
+			if timedWeight > 0 {
+				avgElapsed := (weightedPaceUsed / timedWeight) / 100.0
+				timedUsed := timedWeightedUsed / timedWeight
+				gap := timedUsed - avgElapsed*100.0
 				dir := PaceOn
 				if gap > 5 {
 					dir = PaceAhead

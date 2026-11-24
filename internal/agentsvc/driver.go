@@ -6,11 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"kong/internal/resourcediag"
 )
 
 // ErrUnsupportedCapability indicates an underlying provider/ACP binary does not implement
 // an optional catalog operation (e.g. skill or tool listing), avoiding fabricated empty lists.
 var ErrUnsupportedCapability = errors.New("capability unsupported by provider")
+
+// ErrDynamicMCPNotSupported indicates a live ProviderSession cannot attach or update MCP servers
+// in place and must be reopened/reloaded so control tools (e.g. goal_complete) are exposed.
+var ErrDynamicMCPNotSupported = errors.New("dynamic mcp server update not supported")
 
 // TransitionKind classifies how ProviderSwitchService transitions a session's provider runtime before a turn.
 type TransitionKind string
@@ -24,21 +30,25 @@ const (
 
 // ProviderTurnRequest supplies the prompt, effective parameters, and optional context/handoff for a turn.
 type ProviderTurnRequest struct {
-	SessionID      string
-	TurnIDHint     string
-	Prompt         string
-	Model          string
-	Effort         string
-	ServiceTier    string
-	RuntimeMode    string
-	DeveloperInstr string
-	AppendContext  []string
-	Handoff        *HandoffBundle
-	Attachments    []string
-	Media          []MediaInput
-	Skills         []SkillInput
-	Mentions       []MentionInput
-	AllowedTools   []string
+	SessionID       string
+	TurnIDHint      string
+	Prompt          string
+	Model           string
+	Effort          string
+	ServiceTier     string
+	ContextWindow   string
+	AlwaysThinking  *bool
+	Ultracode       bool
+	RuntimeMode     string
+	DeveloperInstr  string
+	AppendContext   []string
+	Handoff         *HandoffBundle
+	Attachments     []string
+	Media           []MediaInput
+	Skills          []SkillInput
+	Mentions        []MentionInput
+	AllowedTools    []string
+	DisallowedTools []string
 }
 
 // ProviderForkOptions configures branching an existing native provider session.
@@ -68,6 +78,7 @@ type ProviderSessionConfig struct {
 	MCPBearerToken         string
 	DynamicTools           []ToolDescriptor
 	DelegatedTaskWillWake  func() bool // guards 30m idle exit when child tasks will wake parent
+	ResourceEvent          func(resourcediag.Event)
 	OnEvent                func(SessionEvent)
 	OnStep                 func(StepEvent)
 	OnApproval             func(ctx context.Context, req ApprovalRequest) (RequestDecision, error)
@@ -116,14 +127,15 @@ type WorktreeLease struct {
 	CreatedAt   int64  `json:"created_at"`
 }
 
-// WorktreeAcquireOptions configures leasing an isolated git worktree for a Swarm worker.
+// WorktreeAcquireOptions configures leasing an isolated git worktree for a Swarm worker or scheduled task.
 type WorktreeAcquireOptions struct {
-	ProjectID   string
-	ProjectRoot string
-	SessionID   string
-	MemberName  string
-	Branch      string
-	BaseRef     string
+	ProjectID       string
+	ProjectRoot     string
+	SessionID       string
+	MemberName      string
+	Branch          string
+	BaseRef         string
+	StartFromOrigin bool
 }
 
 // WorktreeStatus summarizes batched git status metadata for a leased worktree.

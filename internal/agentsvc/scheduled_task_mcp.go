@@ -1,0 +1,426 @@
+//go:build !ios && !android
+
+package agentsvc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// ErrScheduledTaskPermissionDenied indicates a caller tried to create, edit, delete, or run
+// a scheduled task above its own RuntimeMode permissions.
+var ErrScheduledTaskPermissionDenied = errors.New("scheduled task permission denied")
+
+func runtimeModeRank(mode string) int {
+	switch NormalizeRuntimeMode(mode) {
+	case RuntimeModeReadOnly:
+		return 0
+	case RuntimeModeWorkspaceWrite:
+		return 1
+	default:
+		return 2 // RuntimeModeFullAccess
+	}
+}
+
+type mcpScheduledTaskSummary struct {
+	ScheduledTaskID  string                `json:"scheduled_task_id"`
+	Title            string                `json:"title"`
+	Prompt           string                `json:"prompt"`
+	Enabled          bool                  `json:"enabled"`
+	ProjectID        string                `json:"project_id"`
+	BoundSessionID   string                `json:"bound_session_id,omitempty"`
+	ThreadMode       string                `json:"thread_mode"`
+	Schedule         ScheduledTaskSchedule `json:"schedule"`
+	NextRunAt        string                `json:"next_run_at,omitempty"`
+	LastRunStatus    string                `json:"last_run_status"`
+	WebhookURL       string                `json:"webhook_url,omitempty"`
+	WebhookSignature string                `json:"webhook_signature,omitempty"`
+}
+
+func summarizeScheduledTaskForMCP(task ScheduledTask, includeWebhookURL bool) mcpScheduledTaskSummary {
+	out := mcpScheduledTaskSummary{
+		ScheduledTaskID: task.ID,
+		Title:           task.Title,
+		Prompt:          task.Prompt,
+		Enabled:         task.Enabled,
+		ProjectID:       task.ProjectID,
+		BoundSessionID:  task.SessionID,
+		ThreadMode:      EffectiveScheduledTaskThreadMode(task.ThreadMode, task.SessionID),
+		Schedule:        task.Schedule,
+		NextRunAt:       task.NextRunAt,
+		LastRunStatus:   task.LastRunStatus,
+	}
+	if task.Webhook != nil {
+		if task.Webhook.HasSecret {
+			out.WebhookSignature = "set"
+		} else {
+			out.WebhookSignature = "none"
+		}
+		if includeWebhookURL {
+			if task.Webhook.URL != "" {
+				out.WebhookURL = task.Webhook.URL
+			} else {
+				out.WebhookURL = task.Webhook.Path
+			}
+		}
+	}
+	return out
+}
+
+func (s *Service) checkScheduledTaskCallerLimits(caller Session, task ScheduledTask) error {
+	callerRank := runtimeModeRank(caller.RuntimeMode)
+	if runtimeModeRank(task.RuntimeMode) > callerRank {
+		return fmt.Errorf("%w: task runtime mode %q exceeds caller mode %q", ErrScheduledTaskPermissionDenied, task.RuntimeMode, caller.RuntimeMode)
+	}
+	if task.SessionID != "" {
+		if bound, _, ok := s.store.FindSession(task.SessionID); ok {
+			if runtimeModeRank(bound.RuntimeMode) > callerRank {
+				return fmt.Errorf("%w: bound session runtime mode %q exceeds caller mode %q", ErrScheduledTaskPermissionDenied, bound.RuntimeMode, caller.RuntimeMode)
+			}
+		}
+	}
+	return nil
+}
+
+// HandleScheduleTaskMCP creates or partially updates a scheduled task on behalf of callerSessionID,
+// enforcing no-privilege-escalation against the caller session's RuntimeMode.
+func (s *Service) HandleScheduleTaskMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	caller, _, ok := s.store.FindSession(strings.TrimSpace(callerSessionID))
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	var in struct {
+		ScheduledTaskID     string                       `json:"scheduled_task_id"`
+		ProjectID           string                       `json:"project_id"`
+		Title               string                       `json:"title"`
+		Prompt              string                       `json:"prompt"`
+		Enabled             *bool                        `json:"enabled"`
+		Schedule            *ScheduledTaskUpsertSchedule `json:"schedule"`
+		BindToCurrentThread *bool                        `json:"bind_to_current_thread"`
+		FreshSession        *bool                        `json:"fresh_session"`
+		ClientRequestID     string                       `json:"client_request_id"`
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil {
+		return nil, fmt.Errorf("invalid schedule_task arguments: %w", err)
+	}
+
+	// Update existing task when scheduled_task_id is provided.
+	if tid := strings.TrimSpace(in.ScheduledTaskID); tid != "" {
+		listed := s.ListScheduledTasks()
+		var existing *ScheduledTask
+		for i := range listed.Tasks {
+			if listed.Tasks[i].ID == tid {
+				cp := listed.Tasks[i].Clone()
+				existing = &cp
+				break
+			}
+		}
+		if existing == nil {
+			return nil, ErrScheduledTaskNotFound
+		}
+		if err := s.checkScheduledTaskCallerLimits(caller, *existing); err != nil {
+			return nil, err
+		}
+		if in.BindToCurrentThread != nil && *in.BindToCurrentThread && caller.ProjectID != existing.ProjectID {
+			return nil, errors.New("bind_to_current_thread binds to this thread, which belongs to a different project")
+		}
+
+		sessionID := existing.SessionID
+		unbind := false
+		if in.BindToCurrentThread != nil {
+			if *in.BindToCurrentThread {
+				sessionID = caller.ID
+			} else {
+				sessionID = ""
+				unbind = true
+			}
+		}
+		threadMode := EffectiveScheduledTaskThreadMode(existing.ThreadMode, existing.SessionID)
+		if in.FreshSession != nil || in.BindToCurrentThread != nil {
+			wantFresh := threadMode == ScheduledThreadModeFreshSession
+			if in.FreshSession != nil {
+				wantFresh = *in.FreshSession
+			}
+			switch {
+			case wantFresh:
+				threadMode = ScheduledThreadModeFreshSession
+			case sessionID != "":
+				threadMode = ScheduledThreadModeContinue
+			default:
+				threadMode = ScheduledThreadModeNewThread
+			}
+		}
+
+		sched := ScheduledTaskUpsertSchedule{
+			Type:                  existing.Schedule.Type,
+			EveryMs:               existing.Schedule.EveryMs,
+			TimeOfDay:             existing.Schedule.TimeOfDay,
+			Weekdays:              existing.Schedule.Weekdays,
+			RunAt:                 existing.Schedule.RunAt,
+			MaxDeliveryAgeMinutes: existing.Schedule.MaxDeliveryAgeMinutes,
+			Dedupe:                existing.Schedule.Dedupe,
+			Filters:               existing.Schedule.Filters,
+		}
+		if existing.Schedule.Signature != nil {
+			sched.Signature = &ScheduledTaskWebhookSignatureInput{
+				Header:   existing.Schedule.Signature.Header,
+				Encoding: existing.Schedule.Signature.Encoding,
+				Prefix:   existing.Schedule.Signature.Prefix,
+			}
+		}
+		if in.Schedule != nil {
+			sched = *in.Schedule
+		}
+
+		enabled := existing.Enabled
+		if in.Enabled != nil {
+			enabled = *in.Enabled
+		}
+		title := existing.Title
+		if strings.TrimSpace(in.Title) != "" {
+			title = strings.TrimSpace(in.Title)
+		}
+		prompt := existing.Prompt
+		if strings.TrimSpace(in.Prompt) != "" {
+			prompt = strings.TrimSpace(in.Prompt)
+		}
+
+		updated, err := s.UpsertScheduledTask(ctx, ScheduledTaskUpsertInput{
+			ID:                existing.ID,
+			RequireExisting:   true,
+			Title:             title,
+			Prompt:            prompt,
+			Enabled:           enabled,
+			Schedule:          sched,
+			ProjectID:         existing.ProjectID,
+			SessionID:         sessionID,
+			UnbindSession:     unbind,
+			ThreadMode:        threadMode,
+			WorkspaceStrategy: existing.WorkspaceStrategy,
+			Engine:            existing.Engine,
+			Model:             existing.Model,
+			ReasoningEffort:   existing.ReasoningEffort,
+			ServiceTier:       existing.ServiceTier,
+			RuntimeMode:       existing.RuntimeMode,
+			CreatedBy:         existing.CreatedBy,
+			CreationSource:    existing.CreationSource,
+		})
+		if err != nil {
+			return nil, err
+		}
+		// Never expose webhook_url on updates.
+		return json.Marshal(summarizeScheduledTaskForMCP(updated, false))
+	}
+
+	// Create new task.
+	if strings.TrimSpace(in.Prompt) == "" || in.Schedule == nil {
+		return nil, errors.New("a new scheduled task needs prompt and schedule")
+	}
+	projectID := strings.TrimSpace(in.ProjectID)
+	if projectID == "" {
+		projectID = caller.ProjectID
+	}
+	bindToCurrent := projectID == caller.ProjectID
+	if in.BindToCurrentThread != nil {
+		bindToCurrent = *in.BindToCurrentThread
+	}
+	if bindToCurrent && projectID != caller.ProjectID {
+		return nil, errors.New("bind_to_current_thread binds to this thread, which belongs to a different project")
+	}
+
+	threadMode := ScheduledThreadModeNewThread
+	sessionID := ""
+	if in.FreshSession != nil && *in.FreshSession {
+		threadMode = ScheduledThreadModeFreshSession
+		if bindToCurrent {
+			sessionID = caller.ID
+		}
+	} else if bindToCurrent {
+		threadMode = ScheduledThreadModeContinue
+		sessionID = caller.ID
+	}
+
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
+		firstLine := strings.TrimSpace(strings.Split(in.Prompt, "\n")[0])
+		if len(firstLine) > 80 {
+			firstLine = firstLine[:80]
+		}
+		if firstLine == "" {
+			firstLine = "Scheduled task"
+		}
+		title = firstLine
+	}
+
+	ws := ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceRoot}
+	if !bindToCurrent {
+		ws = ScheduledTaskWorkspaceStrategy{Type: ScheduledWorkspaceWorktree, StartFromOrigin: true}
+	}
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	cmdID := ""
+	if reqID := strings.TrimSpace(in.ClientRequestID); reqID != "" {
+		cmdID = caller.ID + ":" + reqID
+	}
+
+	created, err := s.UpsertScheduledTask(ctx, ScheduledTaskUpsertInput{
+		CommandID:         cmdID,
+		Title:             title,
+		Prompt:            strings.TrimSpace(in.Prompt),
+		Enabled:           enabled,
+		Schedule:          *in.Schedule,
+		ProjectID:         projectID,
+		SessionID:         sessionID,
+		ThreadMode:        threadMode,
+		WorkspaceStrategy: ws,
+		Engine:            caller.EffectiveEngine(),
+		Model:             caller.UserSelection.Model,
+		ReasoningEffort:   caller.UserSelection.Effort,
+		ServiceTier:       caller.UserSelection.ServiceTier,
+		RuntimeMode:       NormalizeRuntimeMode(caller.RuntimeMode),
+		CreatedBy:         "agent",
+		CreationSource:    "mcp",
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Expose webhook_url only on creation and only if caller is not read-only.
+	mayExposeWebhookURL := runtimeModeRank(caller.RuntimeMode) > runtimeModeRank(RuntimeModeReadOnly)
+	return json.Marshal(summarizeScheduledTaskForMCP(created, mayExposeWebhookURL))
+}
+
+// HandleUpdateScheduledTaskMCP partially updates an existing scheduled task by scheduled_task_id,
+// rejecting missing or concurrently deleted tasks (never recreates a deleted task) and enforcing
+// no-privilege-escalation against callerSessionID's RuntimeMode.
+func (s *Service) HandleUpdateScheduledTaskMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	var check struct {
+		ScheduledTaskID string `json:"scheduled_task_id"`
+	}
+	if err := json.Unmarshal(rawArgs, &check); err != nil || strings.TrimSpace(check.ScheduledTaskID) == "" {
+		return nil, errors.New("scheduled_task_id is required")
+	}
+	return s.HandleScheduleTaskMCP(ctx, callerSessionID, rawArgs)
+}
+
+// HandleListScheduledTasksMCP lists scheduled tasks visible to callerSessionID (omitting webhook URLs).
+func (s *Service) HandleListScheduledTasksMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	caller, _, ok := s.store.FindSession(strings.TrimSpace(callerSessionID))
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	var in struct {
+		ProjectID       string `json:"project_id"`
+		ScheduledTaskID string `json:"scheduled_task_id"`
+	}
+	if len(rawArgs) > 0 {
+		_ = json.Unmarshal(rawArgs, &in)
+	}
+	projectID := strings.TrimSpace(in.ProjectID)
+	if projectID == "" {
+		projectID = caller.ProjectID
+	}
+	taskFilter := strings.TrimSpace(in.ScheduledTaskID)
+	listed := s.ListScheduledTasks()
+	out := make([]mcpScheduledTaskSummary, 0, len(listed.Tasks))
+	for _, task := range listed.Tasks {
+		if projectID != "" && task.ProjectID != projectID {
+			continue
+		}
+		if taskFilter != "" && task.ID != taskFilter {
+			continue
+		}
+		out = append(out, summarizeScheduledTaskForMCP(task, false))
+	}
+	return json.Marshal(map[string]any{"tasks": out})
+}
+
+// HandleDeleteScheduledTaskMCP deletes a scheduled task if its runtime mode does not exceed callerSessionID's limits.
+func (s *Service) HandleDeleteScheduledTaskMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	caller, _, ok := s.store.FindSession(strings.TrimSpace(callerSessionID))
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	var in struct {
+		ScheduledTaskID string `json:"scheduled_task_id"`
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil || strings.TrimSpace(in.ScheduledTaskID) == "" {
+		return nil, errors.New("scheduled_task_id is required")
+	}
+	tid := strings.TrimSpace(in.ScheduledTaskID)
+	listed := s.ListScheduledTasks()
+	var existing *ScheduledTask
+	for i := range listed.Tasks {
+		if listed.Tasks[i].ID == tid {
+			cp := listed.Tasks[i].Clone()
+			existing = &cp
+			break
+		}
+	}
+	if existing == nil {
+		return nil, ErrScheduledTaskNotFound
+	}
+	if err := s.checkScheduledTaskCallerLimits(caller, *existing); err != nil {
+		return nil, err
+	}
+	if err := s.DeleteScheduledTask(tid); err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{"scheduled_task_id": tid, "deleted": true})
+}
+
+// HandleRunScheduledTaskNowMCP triggers a scheduled task immediately if the caller has sufficient permissions.
+func (s *Service) HandleRunScheduledTaskNowMCP(ctx context.Context, callerSessionID string, rawArgs json.RawMessage) (json.RawMessage, error) {
+	caller, _, ok := s.store.FindSession(strings.TrimSpace(callerSessionID))
+	if !ok {
+		return nil, ErrSessionNotFound
+	}
+	if runtimeModeRank(caller.RuntimeMode) <= runtimeModeRank(RuntimeModeReadOnly) {
+		return nil, fmt.Errorf("%w: run_scheduled_task_now requires workspace-write or full-access permissions", ErrScheduledTaskPermissionDenied)
+	}
+	var in struct {
+		ScheduledTaskID string `json:"scheduled_task_id"`
+		TaskID          string `json:"task_id"`
+	}
+	if err := json.Unmarshal(rawArgs, &in); err != nil {
+		return nil, fmt.Errorf("invalid run_scheduled_task_now arguments: %w", err)
+	}
+	tid := strings.TrimSpace(in.ScheduledTaskID)
+	if tid == "" {
+		tid = strings.TrimSpace(in.TaskID)
+	}
+	if tid == "" {
+		return nil, errors.New("scheduled_task_id is required")
+	}
+	listed := s.ListScheduledTasks()
+	var existing *ScheduledTask
+	for i := range listed.Tasks {
+		if listed.Tasks[i].ID == tid {
+			cp := listed.Tasks[i].Clone()
+			existing = &cp
+			break
+		}
+	}
+	if existing == nil {
+		return nil, ErrScheduledTaskNotFound
+	}
+	if err := s.checkScheduledTaskCallerLimits(caller, *existing); err != nil {
+		return nil, err
+	}
+	res, err := s.RunScheduledTaskNow(ctx, tid)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"scheduled_task_id": res.Task.ID,
+		"session_id":        res.SessionID,
+		"last_run_status":   res.Task.LastRunStatus,
+		"last_run_error":    res.Task.LastRunError,
+		"run_count":         res.Task.RunCount,
+		"next_run_at":       res.Task.NextRunAt,
+	})
+}

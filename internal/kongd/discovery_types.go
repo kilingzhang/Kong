@@ -13,7 +13,9 @@ type DiscoveredHost struct {
 	Label           string   `json:"label"`
 	Endpoints       []string `json:"endpoints"`
 	TLSFingerprint  string   `json:"tls_fingerprint,omitempty"`
+	IrohEndpointID  string   `json:"iroh_endpoint_id,omitempty"`
 	IrohRelayURL    string   `json:"iroh_relay_url,omitempty"`
+	IrohDirectAddrs []string `json:"iroh_direct_addrs,omitempty"`
 	Source          string   `json:"source"` // "icloud" | "tailscale" | "lan"
 	RequiresPairing bool     `json:"requires_pairing"`
 	Token           string   `json:"-"`
@@ -46,7 +48,9 @@ func normalizeDiscoverySource(source string) string {
 func normalizeDiscoveredHost(host DiscoveredHost) DiscoveredHost {
 	host.Source = normalizeDiscoverySource(host.Source)
 	host.Endpoints = slices.Clone(host.Endpoints)
+	host.IrohEndpointID = strings.ToLower(strings.TrimSpace(host.IrohEndpointID))
 	host.IrohRelayURL = strings.TrimSpace(host.IrohRelayURL)
+	host.IrohDirectAddrs = uniqueTrimmedStrings(host.IrohDirectAddrs)
 	token := strings.TrimSpace(host.Token)
 	recordID := strings.TrimSpace(host.RecordID)
 	relayURL := strings.TrimSpace(host.RelayURL)
@@ -139,8 +143,19 @@ func mergeAndFilterDiscoveredHosts(selfHostID string, saved []HostRecord, lists 
 				if d.IrohRelayURL != "" {
 					existing.IrohRelayURL = d.IrohRelayURL
 				}
-			} else if existing.IrohRelayURL == "" && d.IrohRelayURL != "" {
-				existing.IrohRelayURL = d.IrohRelayURL
+				if d.IrohEndpointID != "" {
+					existing.IrohEndpointID = d.IrohEndpointID
+				}
+			} else {
+				if existing.IrohRelayURL == "" && d.IrohRelayURL != "" {
+					existing.IrohRelayURL = d.IrohRelayURL
+				}
+				if existing.IrohEndpointID == "" && d.IrohEndpointID != "" {
+					existing.IrohEndpointID = d.IrohEndpointID
+				}
+			}
+			for _, addr := range d.IrohDirectAddrs {
+				existing.IrohDirectAddrs = appendUniqueString(existing.IrohDirectAddrs, addr)
 			}
 			if d.Source == "icloud" && incomingPriority >= existingPriority {
 				existing.Token = d.Token

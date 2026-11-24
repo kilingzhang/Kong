@@ -67,12 +67,12 @@ func (Confirmer) ConfirmLocalAction(ctx context.Context, title, message string) 
 	return showConfirm(ctx, title, message)
 }
 
-// Indicator implements kongd.HostCapIndicator with a menu-bar item.
+// Indicator implements kongd.RemoteHostIndicator with a menu-bar item.
 type Indicator struct {
 	mu      sync.Mutex
 	opts    Options
 	shown   bool
-	summary kongd.HostCapIndicatorSummary
+	summary kongd.RemoteHostIndicatorSummary
 }
 
 // NewIndicator builds the on-demand sharing indicator.
@@ -80,14 +80,14 @@ func NewIndicator(opts Options) *Indicator {
 	return &Indicator{opts: opts}
 }
 
-func (i *Indicator) Show(ctx context.Context, summary kongd.HostCapIndicatorSummary) error {
+func (i *Indicator) Show(ctx context.Context, summary kongd.RemoteHostIndicatorSummary) error {
 	if err := WaitReady(ctx); err != nil {
-		return kongd.HostCapAPIError(kongd.ErrCodeIndicatorUnavailable, "The sharing indicator is not available.")
+		return kongd.RemoteHostAPIError(kongd.ErrCodeIndicatorUnavailable, "The sharing indicator is not available.")
 	}
 	return i.show(ctx, summary)
 }
 
-func (i *Indicator) Update(summary kongd.HostCapIndicatorSummary) {
+func (i *Indicator) Update(summary kongd.RemoteHostIndicatorSummary) {
 	i.mu.Lock()
 	i.summary = summary
 	shown := i.shown
@@ -101,7 +101,7 @@ func (i *Indicator) Hide() {
 	i.mu.Lock()
 	shown := i.shown
 	i.shown = false
-	i.summary = kongd.HostCapIndicatorSummary{}
+	i.summary = kongd.RemoteHostIndicatorSummary{}
 	i.mu.Unlock()
 	if shown {
 		i.hide()

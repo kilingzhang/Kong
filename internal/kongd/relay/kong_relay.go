@@ -55,10 +55,25 @@ type pendingStream struct {
 type Server struct {
 	token  string
 	logger *log.Logger
+	apns   *APNSRelay
+	roster *rosterCoordinator
+	udp    *UDPRelayServer
 
 	mu      sync.Mutex
 	hosts   map[string]*registeredHost
 	pending map[string]*pendingStream
+}
+
+// UDPRelay returns the embedded authenticated UDP datagram relay handler.
+func (s *Server) UDPRelay() *UDPRelayServer {
+	return s.udp
+}
+
+// SetAPNSRelay attaches an optional stateless APNs Live Activity forwarder served at /v1/apns/live-activity.
+func (s *Server) SetAPNSRelay(apns *APNSRelay) {
+	s.mu.Lock()
+	s.apns = apns
+	s.mu.Unlock()
 }
 
 // NewServer creates a Kong relay HTTP handler authenticated by token.
@@ -66,9 +81,12 @@ func NewServer(token string, logger *log.Logger) *Server {
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
 	}
+	trimmed := strings.TrimSpace(token)
 	return &Server{
-		token:   strings.TrimSpace(token),
+		token:   trimmed,
 		logger:  logger,
+		roster:  newRosterCoordinator(),
+		udp:     NewUDPRelayServer(trimmed),
 		hosts:   make(map[string]*registeredHost),
 		pending: make(map[string]*pendingStream),
 	}
@@ -86,19 +104,31 @@ func (s *Server) authorize(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 }
 
-// Handler returns the http.Handler serving /healthz, /relay/host, /relay/dial, and /relay/accept.
+// Handler returns the http.Handler serving /healthz, /relay/host, /relay/dial, /relay/accept, and /v1/apns/live-activity.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		n := len(s.hosts)
+		hasAPNS := s.apns != nil
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"ok":true,"hosts":%d}`+"\n", n)
+		_, _ = fmt.Fprintf(w, `{"ok":true,"hosts":%d,"apns":%t}`+"\n", n, hasAPNS)
 	})
 	mux.HandleFunc("/relay/host", s.handleHostRegister)
 	mux.HandleFunc("/relay/dial", s.handleClientDial)
 	mux.HandleFunc("/relay/accept", s.handleHostAccept)
+	mux.HandleFunc("/v1/mesh/roster", s.handleMeshRoster)
+	mux.HandleFunc("/v1/apns/live-activity", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		apns := s.apns
+		s.mu.Unlock()
+		if apns == nil {
+			writeAPNSJSON(w, http.StatusServiceUnavailable, APNSLiveActivityResponse{OK: false, Reason: "apns_not_configured"})
+			return
+		}
+		apns.ServeHTTP(w, r)
+	})
 	return mux
 }
 
@@ -412,6 +442,7 @@ type relayNetConn struct {
 	pending    []byte
 	deadlineMu sync.Mutex
 	readDL     time.Time
+	writeDL    time.Time
 	dlChanged  chan struct{}
 	writeMu    sync.Mutex
 	closeOnce  sync.Once
@@ -530,9 +561,25 @@ func (c *relayNetConn) Write(p []byte) (int, error) {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	wCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	c.deadlineMu.Lock()
+	dl := c.writeDL
+	c.deadlineMu.Unlock()
+
+	var wCtx context.Context
+	var cancel context.CancelFunc
+	if !dl.IsZero() {
+		if time.Until(dl) <= 0 {
+			return 0, os.ErrDeadlineExceeded
+		}
+		wCtx, cancel = context.WithDeadline(context.Background(), dl)
+	} else {
+		wCtx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
+	}
 	defer cancel()
 	if err := c.ws.Write(wCtx, websocket.MessageBinary, p); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return 0, os.ErrDeadlineExceeded
+		}
 		return 0, err
 	}
 	return len(p), nil
@@ -551,7 +598,8 @@ func (c *relayNetConn) LocalAddr() net.Addr  { return relayDummyAddr("kong-relay
 func (c *relayNetConn) RemoteAddr() net.Addr { return relayDummyAddr("kong-relay-remote") }
 
 func (c *relayNetConn) SetDeadline(t time.Time) error {
-	return c.SetReadDeadline(t)
+	_ = c.SetReadDeadline(t)
+	return c.SetWriteDeadline(t)
 }
 
 func (c *relayNetConn) SetReadDeadline(t time.Time) error {
@@ -563,7 +611,12 @@ func (c *relayNetConn) SetReadDeadline(t time.Time) error {
 	return nil
 }
 
-func (c *relayNetConn) SetWriteDeadline(_ time.Time) error { return nil }
+func (c *relayNetConn) SetWriteDeadline(t time.Time) error {
+	c.deadlineMu.Lock()
+	c.writeDL = t
+	c.deadlineMu.Unlock()
+	return nil
+}
 
 type relayDummyAddr string
 

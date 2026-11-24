@@ -823,9 +823,19 @@ printf '%%s\n' '#!/bin/sh' \
 	if settledAfterClear.InstalledVersion != "0.171.0" {
 		t.Fatalf("unexpected version after deferred recycle: %+v", settledAfterClear)
 	}
-	evMu.Lock()
-	lastBroadcast := events[len(events)-1]
-	evMu.Unlock()
+	var lastBroadcast CodexBinaryState
+	evDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(evDeadline) {
+		evMu.Lock()
+		if len(events) > 0 {
+			lastBroadcast = events[len(events)-1]
+		}
+		evMu.Unlock()
+		if !lastBroadcast.DaemonRunning && !lastBroadcast.RestartRequired {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if lastBroadcast.DaemonRunning || lastBroadcast.RestartRequired {
 		t.Fatalf("expected OnBinaryStateChanged broadcast with DaemonRunning=false & RestartRequired=false, got %+v", lastBroadcast)
 	}

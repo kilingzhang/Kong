@@ -4,24 +4,26 @@ import "time"
 
 // HostCard describes a Kong host's identity, reachable endpoints, and pinned TLS SPKI fingerprint.
 type HostCard struct {
-	HostID         string   `json:"host_id,omitempty"`
-	Label          string   `json:"label"`
-	Endpoints      []string `json:"endpoints"`
-	TLSFingerprint string   `json:"tls_fingerprint,omitempty"`
-	IrohRelayURL   string   `json:"iroh_relay_url,omitempty"`
+	HostID          string   `json:"host_id,omitempty"`
+	Label           string   `json:"label"`
+	Endpoints       []string `json:"endpoints"`
+	TLSFingerprint  string   `json:"tls_fingerprint,omitempty"`
+	IrohRelayURL    string   `json:"iroh_relay_url,omitempty"`
+	IrohDirectAddrs []string `json:"iroh_direct_addrs,omitempty"`
 }
 
 // PairingBundle is the compact JSON payload carried inside a kong://pair?b=... code.
 type PairingBundle struct {
-	Version      int      `json:"v"`
-	HostID       string   `json:"hid,omitempty"`
-	Label        string   `json:"lbl"`
-	Endpoints    []string `json:"eps"`
-	TLSFP        string   `json:"fp,omitempty"`
-	IrohRelayURL string   `json:"ir,omitempty"`
-	Token        string   `json:"tok"`
-	// Purpose marks a desktop-device invitation. Empty means a general
-	// connectivity pairing that grants no host capabilities.
+	Version         int      `json:"v"`
+	HostID          string   `json:"hid,omitempty"`
+	Label           string   `json:"lbl"`
+	Endpoints       []string `json:"eps"`
+	TLSFP           string   `json:"fp,omitempty"`
+	IrohRelayURL    string   `json:"ir,omitempty"`
+	IrohDirectAddrs []string `json:"ida,omitempty"`
+	Token           string   `json:"tok"`
+	// Purpose marks the pairing invitation type (such as general or icloud).
+	// Remote-host screen view and control are controlled per paired device.
 	Purpose string `json:"pur,omitempty"`
 }
 
@@ -58,8 +60,8 @@ type HostsPairInput struct {
 // Pairing purposes. Paired devices share one unified identity and gain
 // screen view / desktop control only when enabled on the Mac host.
 const (
-	HostCapPurposeGeneral = "general"
-	HostCapPurposeICloud  = "icloud"
+	PairingPurposeGeneral = "general"
+	PairingPurposeICloud  = "icloud"
 )
 
 // PairedClientSummary describes a paired client credential stored on the server.

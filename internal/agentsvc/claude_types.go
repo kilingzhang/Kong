@@ -27,6 +27,7 @@ const (
 const (
 	ClaudeIdleCompactionReturn       = "return"
 	ClaudeIdleCompactionBeforeExpiry = "before_expiry"
+	ClaudeIdleCompactionAfterIdle    = "after_idle"
 	ClaudeIdleCompactionNever        = "never"
 
 	ClaudeCompactionSuggestionMinTokens int64 = 200_000
@@ -77,6 +78,7 @@ type ClaudeUpdateRequiredModel struct {
 	Slug       string `json:"slug"`
 	Name       string `json:"name"`
 	MinVersion string `json:"min_version"`
+	Badge      string `json:"badge,omitempty"`
 }
 
 // ClaudeStatus summarizes Claude Code CLI installation, auth readiness, discovered models,
@@ -96,6 +98,7 @@ type ClaudeStatus struct {
 	APIProvider           string                          `json:"api_provider,omitempty"`
 	CustomEndpoint        string                          `json:"custom_endpoint,omitempty"`
 	FastModeState         string                          `json:"fast_mode_state,omitempty"`
+	UnavailableReason     string                          `json:"unavailable_reason,omitempty"` // "unsupported" | "probeFailed"
 	Probed                bool                            `json:"probed"`
 	CheckedAt             int64                           `json:"checked_at,omitempty"`
 	Error                 string                          `json:"error,omitempty"`
@@ -106,46 +109,73 @@ type ClaudeStatus struct {
 	UpdateRequiredModels  []ClaudeUpdateRequiredModel     `json:"update_required_models,omitempty"`
 	VersionUpgradeMessage string                          `json:"version_upgrade_message,omitempty"`
 	SlashCommands         []string                        `json:"slash_commands,omitempty"`
+	SlashCommandDetails   []ClaudeSlashCommand            `json:"slash_command_details,omitempty"`
 	EffortCaps            map[string]string               `json:"effort_caps,omitempty"`
+	GlobalMaxEffort       string                          `json:"-"`
+	EffortCapSources      []ClaudeSettingsEffortSource    `json:"-"`
+	ProbedBaseModels      []ModelOption                   `json:"-"`
 	ScopedLimitName       string                          `json:"scoped_limit_name,omitempty"`
 	UsageLimits           *usagesvc.ProviderAccountLimits `json:"usage_limits,omitempty"`
+	ProbeCwd              string                          `json:"probe_cwd,omitempty"`
+	SettingsFingerprint   string                          `json:"settings_fingerprint,omitempty"`
+}
+
+// ClaudeSlashCommand preserves rich metadata (description & argument hint) for discovered Claude slash commands.
+type ClaudeSlashCommand struct {
+	Name         string `json:"name"`
+	Description  string `json:"description,omitempty"`
+	ArgumentHint string `json:"argument_hint,omitempty"`
+}
+
+// ClaudeSettingsEffortSource retains per-source effort cap semantics (where a per-model cap in one
+// settings source replaces that source's top-level cap, and across sources the lowest cap wins).
+type ClaudeSettingsEffortSource struct {
+	TopLevelMax string            `json:"top_level_max,omitempty"`
+	PerModelMax map[string]string `json:"per_model_max,omitempty"`
 }
 
 // ClaudeCapabilitiesProbe holds the decoded result of a zero-token local Claude CLI initialize probe.
 type ClaudeCapabilitiesProbe struct {
-	Version          string
-	Email            string
-	WorkspaceID      string
-	SubscriptionType string
-	TokenSource      string
-	APIKeySource     string
-	APIProvider      string
-	CustomEndpoint   string
-	FastModeState    string
-	Models           []ModelOption
-	ModelRoutes      map[string]string
-	SlashCommands    []string
-	EffortCaps       map[string]string
-	GlobalMaxEffort  string
-	ScopedLimitName  string
-	UsageLimits      *usagesvc.ProviderAccountLimits
+	Version              string
+	Email                string
+	WorkspaceID          string
+	SubscriptionType     string
+	TokenSource          string
+	APIKeySource         string
+	APIProvider          string
+	CustomEndpoint       string
+	FastModeState        string
+	Models               []ModelOption
+	ModelRoutes          map[string]string
+	SlashCommands        []string
+	SlashCommandDetails  []ClaudeSlashCommand
+	EffortCaps           map[string]string
+	EffortCapSources     []ClaudeSettingsEffortSource
+	GlobalMaxEffort      string
+	ScopedLimitName      string
+	UnavailableReason    string
+	UsageLimits          *usagesvc.ProviderAccountLimits
+	ProbeCwd             string
+	SettingsFingerprint  string
 }
 
 // ClaudeProbeFunc overrides the live Claude CLI probe in deterministic unit/UI tests.
 type ClaudeProbeFunc func(ctx context.Context, binaryPath, configDir string, env []string) (ClaudeCapabilitiesProbe, error)
 
-// ClaudeMCPServerStatus describes one external MCP server reported by Claude Code's `mcp_server_status`.
+// ClaudeMCPServerStatus describes one external MCP server reported by Claude Code's `mcp_status`.
 type ClaudeMCPServerStatus struct {
 	Name   string `json:"name"`
-	Status string `json:"status"` // "connected" | "needs-auth" | "failed" | ...
+	Status string `json:"status"` // "connected" | "needs-auth" | "pending" | "failed" | ...
+	Scope  string `json:"scope,omitempty"`
 }
 
 // ClaudePermissionRule describes one effective permission rule returned by `list_permission_rules`.
 type ClaudePermissionRule struct {
-	Rule     string `json:"rule"`
-	Behavior string `json:"behavior,omitempty"` // "allow" | "deny" | "ask"
-	Source   string `json:"source,omitempty"`   // "userSettings" | "projectSettings" | "localSettings" | "policySettings" | ...
-	ToolName string `json:"tool_name,omitempty"`
+	Rule        string `json:"rule"`
+	Behavior    string `json:"behavior,omitempty"` // "allow" | "deny" | "ask"
+	Source      string `json:"source,omitempty"`   // "userSettings" | "projectSettings" | "localSettings" | "policySettings" | ...
+	ToolName    string `json:"tool_name,omitempty"`
+	NotInEffect bool   `json:"not_in_effect,omitempty"`
 }
 
 // ClaudeTextGenKind selects the structured text generation task for Claude Code CLI.
@@ -159,13 +189,18 @@ const (
 // ClaudeTextGenRequest configures a non-persistent Claude CLI text generation call
 // (matching T3 Code ClaudeTextGeneration: titles, branch names, commit messages, PR descriptions).
 type ClaudeTextGenRequest struct {
-	Kind              string `json:"kind"` // "title" | "branch" | "commit" | "pr"
-	Cwd               string `json:"cwd,omitempty"`
-	Prompt            string `json:"prompt"`
-	Model             string `json:"model,omitempty"`
-	InstanceID        string `json:"instance_id,omitempty"`
-	AllowGitInspect   bool   `json:"allow_git_inspect,omitempty"`
-	IncludeJSONSchema bool   `json:"include_json_schema,omitempty"`
+	Kind              string   `json:"kind"` // "title" | "branch" | "commit" | "pr"
+	Cwd               string   `json:"cwd,omitempty"`
+	Prompt            string   `json:"prompt"`
+	Model             string   `json:"model,omitempty"`
+	Effort            string   `json:"effort,omitempty"`
+	FastMode          bool     `json:"fast_mode,omitempty"`
+	Ultracode         bool     `json:"ultracode,omitempty"`
+	AlwaysThinking    *bool    `json:"always_thinking,omitempty"`
+	Attachments       []string `json:"attachments,omitempty"`
+	InstanceID        string   `json:"instance_id,omitempty"`
+	AllowGitInspect   bool     `json:"allow_git_inspect,omitempty"`
+	IncludeJSONSchema bool     `json:"include_json_schema,omitempty"`
 }
 
 // ClaudeTextGenResult returns the generated text / structured fields from Claude CLI.

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -341,14 +340,18 @@ func defaultHelperActivationEnv(cfg Config) helperActivationEnv {
 	return helperActivationEnv{
 		Probe: ProbeStatus,
 		NativeHealthy: func(ctx context.Context, cfg Config, tag string) error {
-			return probeHostCapHealthy(ctx, cfg, tag)
+			return probeRemoteHostHealthy(ctx, cfg, tag)
 		},
 		StartTrial: func(ctx context.Context, job launchdJob) (func(), error) {
 			if helperUsesSetsid(cfg) {
 				if err := detachSpawn(job); err != nil {
 					return nil, err
 				}
-				return func() { stopDetachedHelper(cfg) }, nil
+				return func() {
+					stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					stopDetachedHelperAndWait(stopCtx, cfg)
+				}, nil
 			}
 			if err := launchctlBootstrap(ctx, job, cfg.ServerDir()); err != nil {
 				return nil, err
@@ -357,14 +360,15 @@ func defaultHelperActivationEnv(cfg Config) helperActivationEnv {
 			return func() {
 				stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				_ = launchctlBootoutLabel(stopCtx, label)
+				_ = launchctlBootoutAndWaitLabel(stopCtx, label)
+				stopDetachedHelperAndWait(stopCtx, cfg)
 			}, nil
 		},
 		Restart: func(ctx context.Context, cfg Config, tag string) error {
 			return restartHelperVersion(ctx, cfg, tag)
 		},
 		RefreshBundle: refreshHelperBundleRegistration,
-		TrialTimeout:  8 * time.Second,
+		TrialTimeout:  15 * time.Second,
 	}
 }
 
@@ -379,15 +383,31 @@ func stopDetachedHelper(cfg Config) {
 	if err != nil || !processAlive(rec.PID) {
 		return
 	}
-	if p, findErr := os.FindProcess(rec.PID); findErr == nil {
-		_ = p.Signal(syscall.SIGTERM)
+	terminateProcess(rec.PID)
+}
+
+// stopDetachedHelperAndWait terminates any helper recorded in runtime.json and
+// waits until its PID has fully exited so bundle directories are never swapped
+// or unlinked underneath a still-running executable.
+func stopDetachedHelperAndWait(ctx context.Context, cfg Config) {
+	rec, err := ReadRuntimeRecord(cfg.RuntimePath())
+	if err != nil || rec.PID <= 0 || rec.PID == os.Getpid() || !processAlive(rec.PID) {
+		return
+	}
+	terminateProcess(rec.PID)
+	for processAlive(rec.PID) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
 }
 
-// probeHostCapHealthy asks the trial instance for its capability status. A
+// probeRemoteHostHealthy asks the trial instance for its capability status. A
 // desktop build that cannot answer, or that loaded without its native
 // backend, is not a valid upgrade target.
-func probeHostCapHealthy(ctx context.Context, cfg Config, tag string) error {
+func probeRemoteHostHealthy(ctx context.Context, cfg Config, tag string) error {
 	cli, err := ConnectControl(ctx, ClientOptions{
 		Config:      cfg,
 		ClientLabel: "kong-activation",
@@ -398,28 +418,28 @@ func probeHostCapHealthy(ctx context.Context, cfg Config, tag string) error {
 		return err
 	}
 	defer cli.Close(context.Background())
-	var st HostCapStatus
-	if _, err := cli.Call(ctx, "hostcap.status", map[string]any{}, &st); err != nil {
+	var st RemoteHostStatus
+	if _, err := cli.Call(ctx, "remotehost.status", map[string]any{}, &st); err != nil {
 		return err
 	}
-	// hostcap.status still answers after hostCapBackendFor falls back to the
-	// unsupported backend, so a missing or broken libHostcap.dylib is only
+	// remotehost.status still answers after remoteHostBackendFor falls back to the
+	// unsupported backend, so a missing or broken libRemotehost.dylib is only
 	// visible in the advertised features.
-	if hostCapNativeExpected(cfg, tag) && !cli.SupportsFeature(FeatureHostCapStreamV1) {
+	if remoteHostNativeExpected(cfg, tag) && !cli.SupportsFeature(FeatureRemoteHostStreamV1) {
 		return errors.New("trial helper did not load the native desktop backend")
 	}
 	return nil
 }
 
-// hostCapNativeExpected reports whether this upgrade must keep the native
+// remoteHostNativeExpected reports whether this upgrade must keep the native
 // desktop backend. It is true when either the candidate or the version the
-// endpoint is already running ships libHostcap.dylib.
-func hostCapNativeExpected(cfg Config, tag string) bool {
+// endpoint is already running ships libRemotehost.dylib.
+func remoteHostNativeExpected(cfg Config, tag string) bool {
 	if runtime.GOOS != "darwin" {
 		return false
 	}
 	for _, app := range []string{cfg.helperAppForTag(tag), cfg.StableHelperAppPath()} {
-		if isRegularFile(filepath.Join(app, "Contents", "Frameworks", "libHostcap.dylib")) {
+		if isRegularFile(filepath.Join(app, "Contents", "Frameworks", "libRemotehost.dylib")) {
 			return true
 		}
 	}
@@ -468,8 +488,11 @@ func recoverPendingHelper(ctx context.Context, cfg Config, st *helperActivationS
 		}
 	}
 rollback:
-	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	_ = launchctlBootoutLabel(stopCtx, launchdJobLabel(cfg.Endpoint)+helperTrialLabelSuffix)
+	stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if !helperUsesSetsid(cfg) && helperActivationEnvOverride == nil {
+		_ = launchctlBootoutAndWaitLabel(stopCtx, launchdJobLabel(cfg.Endpoint)+helperTrialLabelSuffix)
+	}
+	stopDetachedHelperAndWait(stopCtx, cfg)
 	cancel()
 	if strings.TrimSpace(st.Active) != "" {
 		if !helperStableIsRealBundle(cfg) || helperStableTag(cfg) != st.Active {
@@ -582,6 +605,14 @@ func prepareHelperActivation(ctx context.Context, cfg Config, candidateTag strin
 		return nil, err
 	}
 
+	// Ensure any leftover trial process has fully exited before swapping the
+	// fixed Kong Server.app bundle directory on disk.
+	if previous != "" && !helperUsesSetsid(cfg) && helperActivationEnvOverride == nil {
+		cleanCtx, cancelClean := context.WithTimeout(ctx, 5*time.Second)
+		_ = launchctlBootoutAndWaitLabel(cleanCtx, launchdJobLabel(cfg.Endpoint)+helperTrialLabelSuffix)
+		cancelClean()
+	}
+
 	// Materialize the candidate into the fixed real path BEFORE trial-starting
 	// so neither the trial nor LaunchServices/nehelper ever observes an
 	// executable path under Versions/<tag>.
@@ -625,11 +656,11 @@ func prepareHelperActivation(ctx context.Context, cfg Config, candidateTag strin
 		},
 		Rollback: func(cause error) error {
 			stopCtx, cancelStop := context.WithTimeout(context.Background(), 5*time.Second)
-			if !helperUsesSetsid(cfg) {
-				_ = launchctlBootoutLabel(stopCtx, launchdJobLabel(cfg.Endpoint))
+			if !helperUsesSetsid(cfg) && helperActivationEnvOverride == nil {
+				_ = launchctlBootoutAndWaitLabel(stopCtx, launchdJobLabel(cfg.Endpoint))
 			}
+			stopDetachedHelperAndWait(stopCtx, cfg)
 			cancelStop()
-			stopDetachedHelper(cfg)
 			goneCtx, cancelGone := context.WithTimeout(context.Background(), 6*time.Second)
 			_ = waitSocketGone(goneCtx, cfg.SocketPath)
 			cancelGone()
@@ -786,14 +817,15 @@ func helperStatusMismatch(cfg Config, st ServerStatus) string {
 }
 
 func rollbackHelperActivation(ctx context.Context, cfg Config, st *helperActivationState, previous, prevBackup string, cause error) error {
-	// The candidate must be gone before the previous version takes the socket
-	// back, otherwise the restart is refused as a foreign daemon.
-	if !helperUsesSetsid(cfg) {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = launchctlBootoutLabel(stopCtx, launchdJobLabel(cfg.Endpoint)+helperTrialLabelSuffix)
-		cancel()
+	// The candidate must have completely exited before restoreHelperBundle swaps
+	// or removes its bundle directory, otherwise Apple Silicon AMFI kills the
+	// still-mapped process with SIGKILL (Code Signature Invalid).
+	stopCtx, cancelStop := context.WithTimeout(context.Background(), 5*time.Second)
+	if !helperUsesSetsid(cfg) && helperActivationEnvOverride == nil {
+		_ = launchctlBootoutAndWaitLabel(stopCtx, launchdJobLabel(cfg.Endpoint)+helperTrialLabelSuffix)
 	}
-	stopDetachedHelper(cfg)
+	stopDetachedHelperAndWait(stopCtx, cfg)
+	cancelStop()
 	goneCtx, cancelGone := context.WithTimeout(context.Background(), 6*time.Second)
 	_ = waitSocketGone(goneCtx, cfg.SocketPath)
 	cancelGone()

@@ -72,6 +72,18 @@ func unwrapOuterAntigravityXMLTag(s, openTag, closeTag string) string {
 	return trimmed
 }
 
+const antigravitySlashNeutralizer = "\u200b"
+
+// restoreNeutralizedAntigravitySlashCommands reverses neutralizeAntigravitySlashCommands
+// when replaying user text from Antigravity transcripts.
+func restoreNeutralizedAntigravitySlashCommands(text string) string {
+	const seq = "/" + antigravitySlashNeutralizer
+	if !strings.Contains(text, seq) {
+		return text
+	}
+	return strings.ReplaceAll(text, seq, "/")
+}
+
 // unwrapAntigravityTranscriptUserText strips harness-added wrappers (<USER_REQUEST>,
 // <ADDITIONAL_METADATA>, <USER_SETTINGS_CHANGE>) and Kong's injected <kong_instructions> /
 // <user_request> / <runtime_info> blocks when reading USER_INPUT rows or replaying history.
@@ -85,7 +97,7 @@ func unwrapAntigravityTranscriptUserText(raw string) string {
 		!strings.Contains(raw, "<kong_instructions>") &&
 		!strings.Contains(raw, "<user_request>") &&
 		!strings.Contains(raw, "<runtime_info>") {
-		return raw
+		return restoreNeutralizedAntigravitySlashCommands(raw)
 	}
 	cleaned := raw
 	cleaned = stripAntigravityXMLTagBlock(cleaned, "<ADDITIONAL_METADATA>", "</ADDITIONAL_METADATA>")
@@ -94,6 +106,7 @@ func unwrapAntigravityTranscriptUserText(raw string) string {
 	cleaned = stripAntigravityXMLTagBlock(cleaned, "<kong_instructions>", "</kong_instructions>")
 	cleaned = stripAntigravityXMLTagBlock(cleaned, "<runtime_info>", "</runtime_info>")
 	cleaned = unwrapOuterAntigravityXMLTag(cleaned, "<user_request>", "</user_request>")
+	cleaned = restoreNeutralizedAntigravitySlashCommands(cleaned)
 	return strings.TrimSpace(cleaned)
 }
 
@@ -188,5 +201,21 @@ func StripConversationContext(text string, sess Session) string {
 		text = strings.TrimPrefix(text, ctxPrefix+conversationContextSeparator)
 	}
 	text = stripPortableContextHandoffPrefix(text)
-	return StripMergeBackPrefixes(text, sess)
+	text = StripMergeBackPrefixes(text, sess)
+	return normalizeGoalStartPromptDisplay(text)
+}
+
+func normalizeGoalStartPromptDisplay(text string) string {
+	trimmed := strings.TrimSpace(text)
+	for _, prefix := range []string{
+		"Active goal set. Begin working toward the objective and call goal_complete({summary, evidence}) once verified:",
+		"This thread's goal is already set. Do not call create_goal. Start working on it now:",
+	} {
+		if strings.HasPrefix(trimmed, prefix) {
+			if obj := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix)); obj != "" {
+				return "/goal " + obj
+			}
+		}
+	}
+	return text
 }

@@ -66,7 +66,8 @@ type FSReadOutput struct {
 }
 
 type FSGitInfoInput struct {
-	Path string `json:"path"`
+	Path       string `json:"path"`
+	BranchOnly bool   `json:"branch_only,omitempty"`
 }
 
 type FSGitInfoOutput struct {
@@ -232,6 +233,6 @@ type FSUploadAttachmentOutput struct {
 }
 
 const (
-	maxUploadChunkBytes = 512 << 10 // 512 KiB decoded per chunk
-	maxUploadTotalBytes = 32 << 20  // 32 MiB per attachment
+	maxUploadChunkBytes = 512 << 10  // 512 KiB decoded per chunk
+	maxUploadTotalBytes = 128 << 20  // 128 MiB per attachment (accommodates mobile videos)
 )

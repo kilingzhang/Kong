@@ -1,0 +1,350 @@
+package kongd
+
+import (
+	"math"
+	"sync"
+	"time"
+)
+
+// StreamProtectionDecision is the joint video-bitrate + GF(256) Cauchy FEC
+// redundancy allocation computed by remoteHostProtectionBudgetController.
+// Aligned with cloud-gaming congestion control: distinguish wireless random
+// packet loss (allocate more FEC budget without crushing video clarity) from
+// true link congestion (throttle video bitrate + drop ladder cleanly).
+type StreamProtectionDecision struct {
+	VideoBitrateBps int
+	FECBitrateBps   int
+	FECParityRows   int     // 0..3 GF(256) Cauchy parity rows per group
+	FECSuppressed   bool    // true during sustained congestion overuse to stop queue amplification
+	BurstSize       int     // AIMD adaptive packet burst size per pacing batch (2..6)
+	PacingWindowMs  int     // adaptive pacing window for large frames (ms)
+	CongestionState string  // "normal", "random_loss", "congested"
+	PearsonR        float64 // correlation between loss ratio and RTT inflation
+	TargetScale     float64
+	TargetMaxFPS    int
+}
+
+type budgetSample struct {
+	lossRatio float64
+	rttMs     float64
+	at        time.Time
+}
+
+const (
+	remoteHostFECSuppressHoldDur  = 8 * time.Second
+	remoteHostFECResumeHeadroom   = 4 * time.Second
+	remoteHostBurstSizeMin        = 2
+	remoteHostBurstSizeDefault    = 4
+	remoteHostBurstSizeMax        = 6
+)
+
+// remoteHostProtectionBudgetController pairs a sliding-window Pearson pressure
+// channel (correlating packet loss with RTT inflation) with a joint
+// video/FEC budget allocator, sustained-overuse FEC suppression, and AIMD
+// adaptive burst sizing.
+type remoteHostProtectionBudgetController struct {
+	mu             sync.Mutex
+	samples        []budgetSample
+	maxSamples     int
+	minRTTMs       float64
+	totalBps       int
+	minVideoBps    int
+	maxVideoBps    int
+	congestedSince time.Time
+	healthySince   time.Time
+	fecSuppressed  bool
+	burstSize      int
+	last           StreamProtectionDecision
+}
+
+func newRemoteHostProtectionBudgetController(initialBps, minBps, maxBps int) *remoteHostProtectionBudgetController {
+	if initialBps <= 0 {
+		initialBps = remoteHostBitrateInitialBps
+	}
+	if minBps <= 0 {
+		minBps = remoteHostRelayBitrateMinBps
+	}
+	if maxBps <= minBps {
+		maxBps = remoteHostBitrateMaxBps
+	}
+	scale, fps := remoteHostAdaptiveLadder(initialBps)
+	return &remoteHostProtectionBudgetController{
+		maxSamples:  16,
+		totalBps:    initialBps,
+		minVideoBps: minBps,
+		maxVideoBps: maxBps,
+		burstSize:   remoteHostBurstSizeDefault,
+		last: StreamProtectionDecision{
+			VideoBitrateBps: initialBps,
+			FECParityRows:   0,
+			BurstSize:       remoteHostBurstSizeDefault,
+			PacingWindowMs:  4,
+			CongestionState: "normal",
+			TargetScale:     scale,
+			TargetMaxFPS:    fps,
+		},
+	}
+}
+
+// Observe updates the joint budget decision from the latest estimated link
+// bitrate (bps), packet loss ratio (0.0..1.0), and measured RTT (ms).
+func (c *remoteHostProtectionBudgetController) Observe(
+	totalBps int,
+	lossRatio float64,
+	rttMs float64,
+	isRelay bool,
+	now time.Time,
+) StreamProtectionDecision {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if lossRatio < 0 {
+		lossRatio = 0
+	}
+	if lossRatio > 1 {
+		lossRatio = 1
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if totalBps > 0 {
+		c.totalBps = totalBps
+	}
+	if rttMs > 0 {
+		if c.minRTTMs == 0 || rttMs < c.minRTTMs {
+			c.minRTTMs = rttMs
+		} else {
+			// Slow upward drift so route switches don't stick forever to an old min RTT.
+			c.minRTTMs = c.minRTTMs*0.995 + rttMs*0.005
+		}
+	}
+
+	c.samples = append(c.samples, budgetSample{
+		lossRatio: lossRatio,
+		rttMs:     rttMs,
+		at:        now,
+	})
+	if len(c.samples) > c.maxSamples {
+		c.samples = c.samples[len(c.samples)-c.maxSamples:]
+	}
+
+	r := pearsonCorrelation(c.samples)
+	rttInflation := 0.0
+	if c.minRTTMs > 0 && rttMs > c.minRTTMs {
+		rttInflation = rttMs - c.minRTTMs
+	}
+
+	state := "normal"
+	fecShare := 0.0
+	fecRows := 0
+
+	switch {
+	case lossRatio >= 0.015 && ((r >= 0.35 && rttInflation >= 6.0) || rttInflation >= 25.0):
+		// True link congestion: loss correlates with meaningful queue-delay
+		// growth (>= 6ms above baseline RTT) or severe RTT inflation (>= 25ms).
+		// Throttle video aggressively and keep minimal 1-row FEC so we don't
+		// amplify queue buildup.
+		state = "congested"
+		fecShare = 0.12
+		fecRows = 1
+	case lossRatio >= 0.015:
+		// Wireless / random packet loss (low correlation with RTT inflation):
+		// protect video frames with multi-row GF(256) Cauchy FEC instead of
+		// crushing visual quality!
+		state = "random_loss"
+		switch {
+		case lossRatio >= 0.08:
+			fecShare = 0.35
+			fecRows = 3
+		case lossRatio >= 0.03:
+			fecShare = 0.25
+			fecRows = 2
+		default:
+			fecShare = 0.15
+			fecRows = 1
+		}
+	case isRelay:
+		state = "normal"
+		fecShare = 0.10
+		fecRows = 1
+	}
+
+	// Sustained-overuse FEC suppression: if true congestion persists beyond
+	// remoteHostFECSuppressHoldDur, suppress FEC completely (0 rows) so parity
+	// packets stop amplifying queue buildup; resume only after sustained safe
+	// headroom (state == "normal" with low RTT inflation).
+	if state == "congested" {
+		c.healthySince = time.Time{}
+		if c.congestedSince.IsZero() {
+			c.congestedSince = now
+		} else if now.Sub(c.congestedSince) >= remoteHostFECSuppressHoldDur {
+			c.fecSuppressed = true
+		}
+	} else {
+		c.congestedSince = time.Time{}
+		if c.fecSuppressed {
+			if state == "normal" && rttInflation < 8.0 {
+				if c.healthySince.IsZero() {
+					c.healthySince = now
+				} else if now.Sub(c.healthySince) >= remoteHostFECResumeHeadroom {
+					c.fecSuppressed = false
+					c.healthySince = time.Time{}
+				}
+			} else {
+				c.healthySince = time.Time{}
+			}
+		}
+	}
+	if c.fecSuppressed {
+		fecShare = 0
+		fecRows = 0
+	}
+
+	// AIMD adaptive burst sizing + pacing window: shrink burst size
+	// multiplicatively on congestion to protect shallow router queues, and
+	// grow additively back when RTT headroom is clean.
+	if c.burstSize < remoteHostBurstSizeMin {
+		c.burstSize = remoteHostBurstSizeDefault
+	}
+	pacingWindowMs := 4
+	switch state {
+	case "congested":
+		c.burstSize = max(remoteHostBurstSizeMin, c.burstSize/2)
+		pacingWindowMs = 10
+		if c.fecSuppressed {
+			pacingWindowMs = 12
+		}
+	case "random_loss":
+		if c.burstSize > 3 {
+			c.burstSize = 3
+		}
+		pacingWindowMs = 6
+	default:
+		if rttInflation < 8.0 && c.burstSize < remoteHostBurstSizeMax {
+			c.burstSize++
+		}
+		if isRelay {
+			pacingWindowMs = 6
+		}
+	}
+
+	effectiveTotal := c.totalBps
+	if state == "congested" {
+		effectiveTotal = int(float64(effectiveTotal) * 0.80)
+	}
+	if effectiveTotal < c.minVideoBps {
+		effectiveTotal = c.minVideoBps
+	}
+	if effectiveTotal > c.maxVideoBps {
+		effectiveTotal = c.maxVideoBps
+	}
+
+	fecBps := int(float64(effectiveTotal) * fecShare)
+	videoBps := effectiveTotal - fecBps
+	if videoBps < c.minVideoBps {
+		videoBps = c.minVideoBps
+	}
+	scale, maxFPS := remoteHostAdaptiveLadder(videoBps)
+
+	dec := StreamProtectionDecision{
+		VideoBitrateBps: videoBps,
+		FECBitrateBps:   fecBps,
+		FECParityRows:   fecRows,
+		FECSuppressed:   c.fecSuppressed,
+		BurstSize:       c.burstSize,
+		PacingWindowMs:  pacingWindowMs,
+		CongestionState: state,
+		PearsonR:        r,
+		TargetScale:     scale,
+		TargetMaxFPS:    maxFPS,
+	}
+	c.last = dec
+	return dec
+}
+
+func (c *remoteHostProtectionBudgetController) Last() StreamProtectionDecision {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.last
+}
+
+func pearsonCorrelation(samples []budgetSample) float64 {
+	n := len(samples)
+	if n < 4 {
+		return 0
+	}
+	var sumX, sumY float64
+	for _, s := range samples {
+		sumX += s.lossRatio
+		sumY += s.rttMs
+	}
+	meanX := sumX / float64(n)
+	meanY := sumY / float64(n)
+	var num, denX, denY float64
+	for _, s := range samples {
+		dx := s.lossRatio - meanX
+		dy := s.rttMs - meanY
+		num += dx * dy
+		denX += dx * dx
+		denY += dy * dy
+	}
+	den := math.Sqrt(denX * denY)
+	if den < 1e-9 {
+		return 0
+	}
+	r := num / den
+	if r > 1 {
+		r = 1
+	} else if r < -1 {
+		r = -1
+	}
+	return r
+}
+
+// remoteHostAudioJitterBuffer provides lightweight PTS-ordered deduplication and
+// packet-loss tracking for zero-HOL QUIC audio datagrams (irohDgramKindAudio).
+type remoteHostAudioJitterBuffer struct {
+	mu           sync.Mutex
+	lastPTS      int64
+	hasLast      bool
+	received     uint64
+	droppedStale uint64
+	gapsDetected uint64
+}
+
+func newRemoteHostAudioJitterBuffer() *remoteHostAudioJitterBuffer {
+	return &remoteHostAudioJitterBuffer{}
+}
+
+// Accept validates a freshly arrived audio datagram's PTS. Stale/duplicate
+// datagrams are dropped cleanly; forward PTS jumps > 55ms (~2.5 AAC frames)
+// increment gapsDetected so diagnostics can track audio loss accurately.
+func (b *remoteHostAudioJitterBuffer) Accept(ptsMicros int64) (ok bool, gapFrames int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hasLast {
+		if ptsMicros <= b.lastPTS {
+			b.droppedStale++
+			return false, 0
+		}
+		deltaUs := ptsMicros - b.lastPTS
+		// Standard 48kHz 1024-sample AAC frame is 21,333 us.
+		if deltaUs > 55_000 && deltaUs < 2_000_000 {
+			gapFrames = int(deltaUs/21_333) - 1
+			if gapFrames > 0 {
+				b.gapsDetected += uint64(gapFrames)
+			}
+		}
+	}
+	b.lastPTS = ptsMicros
+	b.hasLast = true
+	b.received++
+	return true, gapFrames
+}
+
+func (b *remoteHostAudioJitterBuffer) Stats() (received, droppedStale, gaps uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.received, b.droppedStale, b.gapsDetected
+}

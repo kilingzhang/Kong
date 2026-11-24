@@ -31,7 +31,8 @@ const (
 type TurnPlan struct {
 	ProfileOverride     *ExecutionProfile // nil = use UserSelection
 	RuntimeModeOverride string            // optional per-turn runtime mode override (e.g. "read-only" in planner phases) without mutating sess.RuntimeMode
-	AppendContext       []string          // injected hidden context blocks stripped from user replay
+	AppendContext       []string          // injected hidden context blocks (delivered via developerInstructions on Codex, user turn on Claude/ACP)
+	UserTurnContext     []string          // single-turn hidden context delivered in user turn input across all providers (keeps Codex developerInstructions stable for prompt caching)
 	PromptPrefix        string
 	AllowedTools        []string          // optional soft-gate narrowing (e.g. ["orc_enter_plan_mode"])
 	IsSchedulerTurn     bool              // true for automatic scheduler continuations; false for user-initiated turns
@@ -50,17 +51,20 @@ const (
 
 // ApprovalRequest describes a synchronous tool/command/question approval gate before enqueueing pendingReqs.
 type ApprovalRequest struct {
-	RequestID     string             `json:"request_id,omitempty"`
-	TurnID        string             `json:"turn_id,omitempty"`
-	ItemID        string             `json:"item_id,omitempty"`
-	Kind          PendingRequestKind `json:"kind"`
-	ToolName      string             `json:"tool_name,omitempty"`
-	ToolNamespace string             `json:"tool_namespace,omitempty"`
-	Command       string             `json:"command,omitempty"`
-	Cwd           string             `json:"cwd,omitempty"`
-	Arguments     json.RawMessage    `json:"arguments,omitempty"`
-	Changes       []FileChangeMeta   `json:"changes,omitempty"`
-	IsUserInput   bool               `json:"is_user_input,omitempty"` // AskUserQuestion / userInput is never blocked by soft gates
+	RequestID               string             `json:"request_id,omitempty"`
+	TurnID                  string             `json:"turn_id,omitempty"`
+	ItemID                  string             `json:"item_id,omitempty"`
+	Kind                    PendingRequestKind `json:"kind"`
+	ToolName                string             `json:"tool_name,omitempty"`
+	ToolNamespace           string             `json:"tool_namespace,omitempty"`
+	Command                 string             `json:"command,omitempty"`
+	Cwd                     string             `json:"cwd,omitempty"`
+	Arguments               json.RawMessage    `json:"arguments,omitempty"`
+	Changes                 []FileChangeMeta   `json:"changes,omitempty"`
+	IsUserInput             bool               `json:"is_user_input,omitempty"` // AskUserQuestion / userInput is never blocked by soft gates
+	BypassOverride          bool               `json:"bypass_override,omitempty"`
+	DecisionReason          string             `json:"decision_reason,omitempty"`
+	SuppressAlwaysAllowRule bool               `json:"suppress_always_allow_rule,omitempty"`
 }
 
 // ApprovalDecision reports whether a SchedulerModule intercepted or allowed an ApprovalRequest.
@@ -142,6 +146,7 @@ type SettledAction struct {
 	ProfileOverride *ExecutionProfile   `json:"profile_override,omitempty"`
 	Handoff         *HandoffBundle      `json:"handoff,omitempty"`
 	AppendContext   []string            `json:"append_context,omitempty"`
+	UserTurnContext []string            `json:"user_turn_context,omitempty"`
 	TimelineEvent   *SchedulerEventMeta `json:"timeline_event,omitempty"`
 }
 
@@ -236,4 +241,11 @@ type SchedulerHost interface {
 // live running turn without creating a visible user chat bubble.
 type InternalSteerHost interface {
 	InjectInternalSteer(ctx context.Context, sessionID, text string) error
+}
+
+// GoalStateEmitter is an optional SchedulerHost extension allowing the Goal module
+// to push live GoalState updates (turn increments, elapsed time, auto-pauses, completion)
+// directly to subscribed UI clients without waiting for rehydration.
+type GoalStateEmitter interface {
+	EmitGoalState(sessionID string, goal *GoalState)
 }

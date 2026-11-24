@@ -211,3 +211,264 @@ func TestInspectAntigravityConversationBusy(t *testing.T) {
 		t.Fatalf("final planner done = (%v, %v), want (false, true)", busy, known)
 	}
 }
+
+func TestAntigravityGenericStep132SubagentInspectionAndWaitingState(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "conv-15x.db")
+
+	buildKV := func(k, v string) []byte {
+		return append(testProtoBytesField(1, []byte(k)), testProtoBytesField(2, []byte(v))...)
+	}
+
+	// Step 1: agy 1.5.14 step_type=132 (Step_Generic) with google.protobuf.Any InvokeSubagent payload.
+	tc1 := append(testProtoBytesField(1, []byte("call_generic_1")), testProtoBytesField(2, []byte("invoke_subagent"))...)
+	meta1 := testProtoBytesField(5, testProtoBytesField(4, tc1))
+	spec1 := append(
+		testProtoBytesField(1, []byte("self")),
+		append(testProtoBytesField(2, []byte("Mobile Auditor")), testProtoBytesField(3, []byte("Audit mobile UI"))...)...,
+	)
+	res1 := append(
+		testProtoBytesField(1, []byte("44cfc098-17d1-415b-ac86-5b0fe308cc68")),
+		testProtoBytesField(2, []byte("file:///tmp/44cfc098/transcript.jsonl"))...,
+	)
+	anyVal1 := append(testProtoBytesField(1, spec1), testProtoBytesField(2, res1)...)
+	anyMsg1 := append(
+		testProtoBytesField(1, []byte(agyInvokeSubagentTypeURL)),
+		testProtoBytesField(2, anyVal1)...,
+	)
+	genericRes1 := append(
+		testProtoBytesField(1, []byte("Created At: 2026-11-22T18:59:50+08:00\nCreated the following subagent:\n{\"conversationId\":\"44cfc098-17d1-415b-ac86-5b0fe308cc68\"}\nThe subagent will send you a message.")),
+		testProtoBytesField(6, anyMsg1)...,
+	)
+	genericBody1 := append(
+		testProtoBytesField(1, buildKV("Role", "Mobile Auditor")),
+		testProtoBytesField(2, genericRes1)...,
+	)
+	payload1 := append(meta1, testProtoBytesField(140, genericBody1)...)
+
+	// Step 2: step_type=132 JSON text fallback without Any payload (plural subagents array).
+	tc2 := append(testProtoBytesField(1, []byte("call_generic_2")), testProtoBytesField(2, []byte("invoke_subagent"))...)
+	meta2 := testProtoBytesField(5, testProtoBytesField(4, tc2))
+	genericRes2 := testProtoBytesField(1, []byte("Created the following subagents:\n[{\"conversationId\":\"child-batch-1\",\"logAbsoluteUri\":\"file:///tmp/b1.jsonl\"},{\"conversationId\":\"child-batch-2\",\"logAbsoluteUri\":\"file:///tmp/b2.jsonl\"}]\nDone."))
+	genericBody2 := append(
+		append(testProtoBytesField(1, buildKV("Role", "Batch Worker")), testProtoBytesField(1, buildKV("Prompt", "Inspect batch"))...),
+		testProtoBytesField(2, genericRes2)...,
+	)
+	payload2 := append(meta2, testProtoBytesField(140, genericBody2)...)
+
+	// Step 3: unrelated generic step (run_command) must NOT be treated as a subagent launch.
+	tc3 := append(testProtoBytesField(1, []byte("call_cmd_3")), testProtoBytesField(2, []byte("run_command"))...)
+	meta3 := testProtoBytesField(5, testProtoBytesField(4, tc3))
+	genericBody3 := testProtoBytesField(2, testProtoBytesField(1, []byte("hello world")))
+	payload3 := append(meta3, testProtoBytesField(140, genericBody3)...)
+
+	execTestSQLite(t, dbPath,
+		"PRAGMA journal_mode=WAL;",
+		"CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, metadata blob, step_payload blob);",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (0, 14, 3, X'00');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (1, 132, 3, X'"+hex.EncodeToString(payload1)+"');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (2, 132, 3, X'"+hex.EncodeToString(payload2)+"');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (3, 132, 3, X'"+hex.EncodeToString(payload3)+"');",
+	)
+
+	launches, err := InspectAntigravitySubagentRecords(dbPath, 0)
+	if err != nil {
+		t.Fatalf("InspectAntigravitySubagentRecords: %v", err)
+	}
+	if len(launches) != 3 {
+		t.Fatalf("expected 3 subagent launches from step_type=132, got %+v", launches)
+	}
+	if launches[0].ToolCallID != "call_generic_1" ||
+		launches[0].ConversationID != "44cfc098-17d1-415b-ac86-5b0fe308cc68" ||
+		launches[0].Role != "Mobile Auditor" ||
+		launches[0].Prompt != "Audit mobile UI" {
+		t.Fatalf("unexpected launch[0]: %+v", launches[0])
+	}
+	if launches[1].ToolCallID != "call_generic_2" || launches[1].ConversationID != "child-batch-1" || launches[1].Role != "Batch Worker" {
+		t.Fatalf("unexpected launch[1]: %+v", launches[1])
+	}
+	if launches[2].ToolCallID != "call_generic_2" || launches[2].ConversationID != "child-batch-2" || launches[2].Prompt != "Inspect batch" {
+		t.Fatalf("unexpected launch[2]: %+v", launches[2])
+	}
+
+	// Verify InspectAntigravityConversationState distinguishes WAITING(9), error(17), and settled idle.
+	childDB := filepath.Join(dir, "child-waiting.db")
+	plannerWithTools := testProtoBytesField(20, append(
+		testProtoBytesField(1, []byte("")),
+		testProtoBytesField(7, testProtoBytesField(1, []byte("call_run_cmd")))...,
+	))
+	plannerNoTools := testProtoBytesField(20, testProtoBytesField(1, []byte("all done")))
+	execTestSQLite(t, childDB,
+		"PRAGMA journal_mode=WAL;",
+		"CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, metadata blob, step_payload blob);",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (0, 14, 3, X'00');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (1, 15, 3, X'"+hex.EncodeToString(plannerWithTools)+"');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (2, 132, 9, X'00');",
+	)
+	stWaiting := InspectAntigravityConversationState(childDB, -1)
+	if !stWaiting.Known || !stWaiting.Busy || !stWaiting.WaitingApproval || stWaiting.Failed || stWaiting.MaxStepIdx != 2 {
+		t.Fatalf("unexpected waiting state: %+v", stWaiting)
+	}
+
+	execTestSQLite(t, childDB,
+		"UPDATE steps SET status = 3 WHERE idx = 2;",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (3, 15, 3, X'"+hex.EncodeToString(plannerNoTools)+"');",
+	)
+	stDone := InspectAntigravityConversationState(childDB, -1)
+	if !stDone.Known || stDone.Busy || stDone.WaitingApproval || stDone.Failed || stDone.MaxStepIdx != 3 {
+		t.Fatalf("unexpected done state: %+v", stDone)
+	}
+
+	execTestSQLite(t, childDB,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (4, 17, 4, X'00');",
+	)
+	stErr := InspectAntigravityConversationState(childDB, -1)
+	if !stErr.Known || stErr.Busy || stErr.WaitingApproval || !stErr.Failed || stErr.MaxStepIdx != 4 {
+		t.Fatalf("unexpected failed state: %+v", stErr)
+	}
+}
+
+func TestAntigravityTurnOutcomeStructuredProtobufErrors(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "conv-proto-errors.db")
+	now := time.Date(2026, 11, 22, 15, 55, 22, 0, time.UTC)
+
+	wrapErrStep := func(details []byte) []byte {
+		return testProtoBytesField(24, testProtoBytesField(3, details))
+	}
+
+	// 1. Real 401 UNAUTHENTICATED protobuf payload (e.g. OAuth token expiry mid-flight).
+	unauthMsg := "UNAUTHENTICATED (code 401): Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential."
+	unauthJSON := `{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}`
+	unauthDetails := append(testProtoBytesField(1, []byte("Agent execution terminated due to error.")),
+		testProtoBytesField(2, []byte(unauthMsg))...)
+	unauthDetails = append(unauthDetails, testProtoBytesField(5, []byte(unauthJSON))...)
+	unauthDetails = append(unauthDetails, testProtoVarintField(7, 401)...)
+	unauthPayload := wrapErrStep(unauthDetails)
+
+	// 2. Real transient TCP reset payload.
+	resetMsg := `API error (attempt 1): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": read tcp 198.18.0.1:50181->198.18.0.135:443: read: connection reset by peer`
+	resetPayload := wrapErrStep(testProtoBytesField(2, []byte(resetMsg)))
+
+	// 3. Real stream interrupted payload.
+	interruptedMsg := "The stream was interrupted. Please continue the task you were working on."
+	interruptedPayload := wrapErrStep(testProtoBytesField(2, []byte(interruptedMsg)))
+
+	// 4. JSON-only 429 RESOURCE_EXHAUSTED payload (without legacy "Error 429, Message:" string).
+	rateJSON := `{"error":{"code":429,"message":"Rate limit exceeded","status":"RESOURCE_EXHAUSTED"}}`
+	rateDetails := append(testProtoBytesField(5, []byte(rateJSON)), testProtoVarintField(7, 429)...)
+	ratePayload := wrapErrStep(rateDetails)
+
+	// 5. Empty error step still falls back to generic message.
+	emptyPayload := []byte{0x00}
+
+	execTestSQLite(t, dbPath,
+		"PRAGMA journal_mode=WAL;",
+		"CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 0, metadata blob, step_payload blob);",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (1, 17, 3, X'"+hex.EncodeToString(unauthPayload)+"');",
+	)
+
+	out401 := InspectAntigravityTurnOutcome(dbPath, 0, "end_turn", now)
+	if out401 == nil || out401.Class != "provider_error" || out401.Code != "UNAUTHENTICATED" || out401.Retryable || out401.ReachedModel || out401.ResumePrompt != "" || out401.Message != unauthMsg {
+		t.Fatalf("unexpected start-of-turn 401 outcome: %+v", out401)
+	}
+
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (2, 17, 3, X'"+hex.EncodeToString(resetPayload)+"');",
+	)
+	outReset := InspectAntigravityTurnOutcome(dbPath, 1, "end_turn", now)
+	if outReset == nil || outReset.Class != "provider_error" || !outReset.Retryable || outReset.ResumePrompt != "continue" || outReset.Message != resetMsg {
+		t.Fatalf("unexpected connection-reset outcome: %+v", outReset)
+	}
+
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (3, 17, 3, X'"+hex.EncodeToString(interruptedPayload)+"');",
+	)
+	outInt := InspectAntigravityTurnOutcome(dbPath, 2, "end_turn", now)
+	if outInt == nil || outInt.Class != "provider_error" || !outInt.Retryable || outInt.ResumePrompt != "continue" || outInt.Message != interruptedMsg {
+		t.Fatalf("unexpected stream-interrupted outcome: %+v", outInt)
+	}
+
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (4, 17, 3, X'"+hex.EncodeToString(ratePayload)+"');",
+	)
+	outRate := InspectAntigravityTurnOutcome(dbPath, 3, "end_turn", now)
+	if outRate == nil || outRate.Class != "usage_limit" || outRate.Code != "RESOURCE_EXHAUSTED" || !outRate.Retryable || outRate.ResumePrompt != "" || outRate.Message != "RESOURCE_EXHAUSTED (code 429): Rate limit exceeded" {
+		t.Fatalf("unexpected JSON 429 outcome: %+v", outRate)
+	}
+
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (5, 17, 3, X'"+hex.EncodeToString(emptyPayload)+"');",
+	)
+	outEmpty := InspectAntigravityTurnOutcome(dbPath, 4, "end_turn", now)
+	if outEmpty == nil || outEmpty.Class != "provider_error" || outEmpty.Retryable || outEmpty.ResumePrompt != "" || outEmpty.Message != "Antigravity stopped this turn because of an error." {
+		t.Fatalf("unexpected fallback outcome: %+v", outEmpty)
+	}
+
+	// 6. Mid-turn 401 UNAUTHENTICATED (after step_type=15 PLANNER_RESPONSE in this turn) -> Retryable + ResumePrompt="continue".
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (6, 15, 3, X'00');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (7, 17, 3, X'"+hex.EncodeToString(unauthPayload)+"');",
+	)
+	outMid401 := InspectAntigravityTurnOutcome(dbPath, 5, "end_turn", now)
+	if outMid401 == nil || outMid401.Class != "provider_error" || outMid401.Code != "UNAUTHENTICATED" || !outMid401.ReachedModel || !outMid401.Retryable || outMid401.ResumePrompt != "continue" {
+		t.Fatalf("unexpected mid-turn 401 outcome: %+v", outMid401)
+	}
+
+	// 7. Start-of-turn 404 NOT_FOUND (not retryable) vs mid-turn 404 NOT_FOUND (retryable + ResumePrompt="continue").
+	notFoundDetails := append(
+		testProtoBytesField(2, []byte("NOT_FOUND (code 404): Requested entity was not found.")),
+		testProtoVarintField(7, 404)...,
+	)
+	notFoundPayload := wrapErrStep(notFoundDetails)
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (8, 17, 3, X'"+hex.EncodeToString(notFoundPayload)+"');",
+	)
+	outStart404 := InspectAntigravityTurnOutcome(dbPath, 7, "end_turn", now)
+	if outStart404 == nil || outStart404.Code != "NOT_FOUND" || outStart404.Retryable || outStart404.ResumePrompt != "" {
+		t.Fatalf("unexpected start-of-turn 404 outcome: %+v", outStart404)
+	}
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (9, 15, 3, X'00');",
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (10, 17, 3, X'"+hex.EncodeToString(notFoundPayload)+"');",
+	)
+	outMid404 := InspectAntigravityTurnOutcome(dbPath, 8, "end_turn", now)
+	if outMid404 == nil || outMid404.Code != "NOT_FOUND" || !outMid404.ReachedModel || !outMid404.Retryable || outMid404.ResumePrompt != "continue" {
+		t.Fatalf("unexpected mid-turn 404 outcome: %+v", outMid404)
+	}
+
+	// 8. Antigravity 1.5 JSON 429 QUOTA_EXHAUSTED with details metadata quotaResetTimeStamp.
+	quota15JSON := `{"error":{"code":429,"message":"Individual quota reached.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":{"quotaResetDelay":"11m36s","quotaResetTimeStamp":"2026-11-26T11:05:00Z"}}]}}`
+	quota15Payload := wrapErrStep(append(testProtoBytesField(5, []byte(quota15JSON)), testProtoVarintField(7, 429)...))
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (11, 17, 3, X'"+hex.EncodeToString(quota15Payload)+"');",
+	)
+	outQuota15 := InspectAntigravityTurnOutcome(dbPath, 10, "end_turn", now)
+	if outQuota15 == nil || outQuota15.Class != "usage_limit" || outQuota15.Code != "RESOURCE_EXHAUSTED" || !outQuota15.Retryable || outQuota15.ResetAt != "2026-11-26T11:05:00Z" {
+		t.Fatalf("unexpected 1.5 JSON quota outcome: %+v", outQuota15)
+	}
+
+	// 9. 400 INVALID_ARGUMENT whose diagnostic text mentions reason:QUOTA_EXHAUSTED must NOT be misclassified as usage_limit.
+	badArgJSON := `{"error":{"code":400,"message":"Invalid argument: reason:QUOTA_EXHAUSTED.","status":"INVALID_ARGUMENT"}}`
+	badArgPayload := wrapErrStep(append(
+		testProtoBytesField(2, []byte("INVALID_ARGUMENT (code 400): Invalid argument: reason:QUOTA_EXHAUSTED.")),
+		append(testProtoBytesField(5, []byte(badArgJSON)), testProtoVarintField(7, 400)...)...,
+	))
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (12, 17, 3, X'"+hex.EncodeToString(badArgPayload)+"');",
+	)
+	outBadArg := InspectAntigravityTurnOutcome(dbPath, 11, "end_turn", now)
+	if outBadArg == nil || outBadArg.Class != "provider_error" || outBadArg.Code != "INVALID_ARGUMENT" || outBadArg.Retryable || outBadArg.ResetAt != "" {
+		t.Fatalf("unexpected 400 INVALID_ARGUMENT outcome (false quota classification): %+v", outBadArg)
+	}
+
+	// 10. INVALID_THINKING_SIGNATURE marks ThreadBroken=true so next turn starts fresh with history context.
+	sigPayload := wrapErrStep(testProtoBytesField(2, []byte("INVALID_ARGUMENT (code 400): messages.4.content.0.thinking.signature: Field required")))
+	execTestSQLite(t, dbPath,
+		"INSERT INTO steps (idx, step_type, status, step_payload) VALUES (13, 17, 3, X'"+hex.EncodeToString(sigPayload)+"');",
+	)
+	outSig := InspectAntigravityTurnOutcome(dbPath, 12, "end_turn", now)
+	if outSig == nil || outSig.Code != "INVALID_THINKING_SIGNATURE" || !outSig.ThreadBroken || !outSig.Retryable || outSig.ResumePrompt != "" {
+		t.Fatalf("unexpected INVALID_THINKING_SIGNATURE outcome: %+v", outSig)
+	}
+}

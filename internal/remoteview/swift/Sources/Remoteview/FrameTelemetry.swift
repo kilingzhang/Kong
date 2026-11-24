@@ -25,10 +25,12 @@ final class FrameTelemetry: @unchecked Sendable {
 
     // Stutter timeline buckets (max lateness in ms per 2s bucket)
     private var lastFrameAt: CFTimeInterval = 0
+    private var lastPTSMicros: Int64 = 0
+    private var hasLastPTS = false
     private var bucketStart: CFTimeInterval = 0
     private var buckets: [Double] = Array(repeating: 0, count: bucketCount)
 
-    func recordFrame(bytes: Int, decodeDurationMs: Double) {
+    func recordFrame(bytes: Int, decodeDurationMs: Double, ptsMicros: Int64 = 0) {
         let now = CACurrentMediaTime()
         lock.withLock {
             decoded += 1
@@ -55,11 +57,19 @@ final class FrameTelemetry: @unchecked Sendable {
 
             advanceBucketsLocked(now: now)
             if lastFrameAt > 0 {
-                let gapMs = (now - lastFrameAt) * 1000.0
-                // Ignore idle screen gaps (> 1.5s static desktop) so idle macOS doesn't look like stutter.
-                if gapMs < 1500.0 {
-                    let expectedMs = shownFPS > 10 ? (1000.0 / max(shownFPS, 24.0)) : 33.3
-                    let lateness = max(0, gapMs - expectedMs)
+                let wallGapMs = (now - lastFrameAt) * 1000.0
+                // Compare arrival gap against source capture PTS delta so
+                // ScreenCaptureKit static-desktop pauses are never falsely
+                // counted as network/decode stutters.
+                var expectedMs = shownFPS > 10 ? (1000.0 / max(shownFPS, 24.0)) : 33.3
+                if hasLastPTS && ptsMicros > lastPTSMicros {
+                    let ptsGapMs = Double(ptsMicros - lastPTSMicros) / 1000.0
+                    if ptsGapMs > 0 && ptsGapMs < 5000.0 {
+                        expectedMs = max(expectedMs, ptsGapMs)
+                    }
+                }
+                if wallGapMs < 2000.0 {
+                    let lateness = max(0, wallGapMs - expectedMs)
                     if lateness >= Self.stutterThresholdMs {
                         stutters += 1
                     }
@@ -68,6 +78,10 @@ final class FrameTelemetry: @unchecked Sendable {
                 }
             }
             lastFrameAt = now
+            if ptsMicros > 0 {
+                lastPTSMicros = ptsMicros
+                hasLastPTS = true
+            }
         }
     }
 
@@ -83,6 +97,8 @@ final class FrameTelemetry: @unchecked Sendable {
             shownFPS = 0
             bitrateBps = 0
             lastFrameAt = 0
+            lastPTSMicros = 0
+            hasLastPTS = false
             bucketStart = 0
             stutters = 0
             decodeMsAvg = 0
@@ -93,6 +109,16 @@ final class FrameTelemetry: @unchecked Sendable {
     func snapshot() -> FrameStats {
         let now = CACurrentMediaTime()
         return lock.withLock {
+            if windowStart > 0 {
+                let winElapsed = now - windowStart
+                if winElapsed >= 1.5 {
+                    shownFPS = Double(windowFrames) / winElapsed
+                    bitrateBps = Double(windowBytes * 8) / winElapsed
+                    windowFrames = 0
+                    windowBytes = 0
+                    windowStart = now
+                }
+            }
             advanceBucketsLocked(now: now)
             return FrameStats(
                 decoded: decoded,

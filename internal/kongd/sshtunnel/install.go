@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -118,29 +119,42 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 		sshArgs = append(sshArgs, "-o", "BatchMode=no")
 	}
 
-	// Open a short-lived ControlMaster for the install session so multi-step probe + upload authenticates once!
-	muxDir, err := os.MkdirTemp("/tmp", "kong-inst-*")
+	// Open a short-lived ControlMaster for the install session on Unix so multi-step probe + upload authenticates once!
+	useControlMaster := runtime.GOOS != "windows"
+	tempRoot := "/tmp"
+	if runtime.GOOS == "windows" {
+		tempRoot = ""
+	}
+	muxDir, err := os.MkdirTemp(tempRoot, "kong-inst-*")
 	if err != nil {
 		return InstallResult{}, err
 	}
 	defer os.RemoveAll(muxDir)
-	_ = os.Chmod(muxDir, 0700)
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(muxDir, 0700)
+	}
 	muxSock := filepath.Join(muxDir, "m.sock")
 	muxLog := filepath.Join(muxDir, "mux.log")
-	sshArgs = append(sshArgs, "-o", "ControlMaster=auto", "-o", "ControlPersist=30s", "-S", muxSock, "-E", muxLog)
-	defer func() {
-		exitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(exitCtx, sshBin, "-S", muxSock, "-O", "exit", target.Destination())
-		cmd.Env = env
-		_ = cmd.Run()
-	}()
+	if useControlMaster {
+		sshArgs = append(sshArgs, "-o", "ControlMaster=auto", "-o", "ControlPersist=30s", "-S", muxSock, "-E", muxLog)
+		defer func() {
+			exitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(exitCtx, sshBin, "-S", muxSock, "-O", "exit", target.Destination())
+			hideCmdWindow(cmd)
+			cmd.Env = env
+			_ = cmd.Run()
+		}()
+	} else {
+		sshArgs = append(sshArgs, "-E", muxLog)
+	}
 
 	// 1. Probe remote OS & Arch (`uname -s` / `uname -m`).
 	probeArgs := append([]string{}, sshArgs...)
 	probeArgs = append(probeArgs, target.Destination(), "sh -c 'uname -s; uname -m'")
 	var probeOut, probeErr bytes.Buffer
 	probeCmd := exec.CommandContext(ctx, sshBin, probeArgs...)
+	hideCmdWindow(probeCmd)
 	probeCmd.Env = env
 	probeCmd.Stdout = &probeOut
 	probeCmd.Stderr = &probeErr
@@ -171,6 +185,7 @@ func Install(ctx context.Context, opts InstallOptions) (InstallResult, error) {
 
 	var deployOut, deployErr bytes.Buffer
 	deployCmd := exec.CommandContext(ctx, sshBin, deployArgs...)
+	hideCmdWindow(deployCmd)
 	deployCmd.Env = env
 	deployCmd.Stdin = bytes.NewReader(tarballBytes)
 	deployCmd.Stdout = &deployOut

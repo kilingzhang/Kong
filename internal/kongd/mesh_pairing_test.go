@@ -674,12 +674,15 @@ func TestVirtualBridgeInterfacesAndSubnetsExcludedFromLAN(t *testing.T) {
 		"lo0", "bridge0", "bridge100", "vmenet0", "anpi0", "ap1",
 		"awdl0", "llw0", "utun10", "docker0", "br-1234abcd",
 		"vmnet1", "vboxnet0", "tailscale0", "wg0", "feth0", "orb0",
+		"vEthernet (WSL)", "vEthernet (Default Switch)",
+		"VMware Network Adapter VMnet8", "VirtualBox Host-Only Network",
+		"Wintun Userspace Tunnel", "WireGuard Tunnel", "Loopback Pseudo-Interface 1",
 	} {
 		if !isVirtualOrNonLANInterface(excluded) {
 			t.Fatalf("expected virtual/non-LAN interface %q to be excluded", excluded)
 		}
 	}
-	for _, allowed := range []string{"en0", "en1", "eth0", "wlan0"} {
+	for _, allowed := range []string{"en0", "en1", "eth0", "wlan0", "Wi-Fi", "WLAN", "Ethernet", "以太网"} {
 		if isVirtualOrNonLANInterface(allowed) {
 			t.Fatalf("expected real LAN interface %q to be allowed", allowed)
 		}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"kong/internal/agentsvc"
+	"kong/internal/kongnet/mesh"
 	"kong/internal/termsvc"
 )
 
@@ -120,8 +121,9 @@ type ServerStatus struct {
 	// ScreenViewers counts live remote screen subscriptions and ControlLeases
 	// counts held desktop control leases. Both keep the server from restarting
 	// mid-share without an explicit confirmation.
-	ScreenViewers int `json:"screen_viewers"`
-	ControlLeases int `json:"control_leases"`
+	ScreenViewers int                    `json:"screen_viewers"`
+	ControlLeases int                    `json:"control_leases"`
+	Capabilities  *mesh.NodeCapabilities `json:"capabilities,omitempty"`
 }
 
 type VersionInfo struct {
@@ -158,6 +160,7 @@ type HelloMessage struct {
 	APIRevision    *int            `json:"api_revision,omitempty"`
 	APIMinRevision *int            `json:"api_min_revision,omitempty"`
 	ReconnectToken string          `json:"reconnect_token,omitempty"`
+	Features       []string        `json:"features,omitempty"`
 	ClientInfo     *ClientSelfInfo `json:"client_info,omitempty"`
 }
 
@@ -208,6 +211,16 @@ type EventMessage struct {
 	Payload ControlEvent `json:"payload"`
 }
 
+// ChunkMessage carries one base64-encoded slice of a control JSON message
+// whose serialized length exceeded MaxMessageBytes.
+type ChunkMessage struct {
+	Type  string `json:"type"` // "chunk"
+	ID    string `json:"id"`
+	Index int    `json:"index"`
+	Total int    `json:"total"`
+	Data  string `json:"data"`
+}
+
 // --- Shared State Snapshot & Bootstrap ---
 
 type StateSnapshot struct {
@@ -218,6 +231,11 @@ type StateSnapshot struct {
 
 type BootstrapInput struct {
 	WantDataTickets bool `json:"want_data_tickets,omitempty"`
+	// Lite omits heavyweight desktop-only fields (hosts, extension catalog,
+	// plugins, and shared key-value state) for remote multi-host connections
+	// and fast-resume reconnects that only consume server_status, agent_index,
+	// terminals, and data_tickets.
+	Lite bool `json:"lite,omitempty"`
 }
 
 type BootstrapOutput struct {
@@ -225,6 +243,8 @@ type BootstrapOutput struct {
 	ServerStatus ServerStatus           `json:"server_status"`
 	State        StateSnapshot          `json:"state"`
 	Plugins      []PluginInfo           `json:"plugins,omitempty"`
+	Extensions   []ExtensionStatusInfo  `json:"extensions,omitempty"`
+	ExtCatalog   []OfficialCatalogEntry `json:"ext_catalog,omitempty"`
 	AgentIndex   agentsvc.IndexSnapshot `json:"agent_index"`
 	Terminals    []termsvc.SessionInfo  `json:"terminals,omitempty"`
 	DataTickets  map[string]string      `json:"data_tickets,omitempty"`
@@ -240,12 +260,18 @@ type MethodDoc struct {
 }
 
 type PluginInfo struct {
-	Name        string            `json:"name"`
-	Runtime     string            `json:"runtime"` // "go" or "moejs"
-	SourcePath  string            `json:"source_path,omitempty"`
-	Description string            `json:"description,omitempty"`
-	Methods     map[string]string `json:"methods,omitempty"`
-	Events      []string          `json:"events,omitempty"`
+	ID             string            `json:"id,omitempty"`
+	Name           string            `json:"name"`
+	Runtime        string            `json:"runtime"` // "go", "moejs", or "bundle"
+	Version        string            `json:"version,omitempty"`
+	Enabled        *bool             `json:"enabled,omitempty"`
+	State          string            `json:"state,omitempty"`
+	UpstreamAuthor string            `json:"upstream_author,omitempty"`
+	Homepage       string            `json:"homepage,omitempty"`
+	SourcePath     string            `json:"source_path,omitempty"`
+	Description    string            `json:"description,omitempty"`
+	Methods        map[string]string `json:"methods,omitempty"`
+	Events         []string          `json:"events,omitempty"`
 }
 
 type ScriptSource struct {
@@ -308,4 +334,8 @@ type StartResult struct {
 	Started bool         `json:"started"`
 	Adopted bool         `json:"adopted"`
 	Status  ServerStatus `json:"status"`
+}
+
+type P2PProbeInput struct {
+	Force bool `json:"force,omitempty"`
 }

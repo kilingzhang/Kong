@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type persistedACPSessionData struct {
@@ -21,7 +22,7 @@ type persistedACPSessionData struct {
 
 func isNonAntigravityACPEngine(engine string) bool {
 	switch NormalizeEngine(engine) {
-	case EngineOpenCode, EngineGrok, EnginePi, EngineKimi:
+	case EngineOpenCode, EngineGrok, EnginePi, EngineKimi, EngineCursor:
 		return true
 	default:
 		return false
@@ -42,7 +43,7 @@ func (s *Service) isGenericACPSession(sess Session) bool {
 	}
 	drv := strings.ToLower(strings.TrimSpace(sess.UserSelection.Driver))
 	inst := strings.ToLower(strings.TrimSpace(sess.UserSelection.ProviderInstanceID))
-	if drv == DriverACP || strings.HasPrefix(inst, "acp:") {
+	if drv == DriverACP || strings.HasPrefix(inst, "acp:") || drv == DriverPi || strings.HasPrefix(inst, "pi:") {
 		return true
 	}
 	return isNonAntigravityACPEngine(sess.EffectiveEngine())
@@ -76,17 +77,67 @@ func cloneACPSessionData(in persistedACPSessionData) persistedACPSessionData {
 }
 
 func (s *Service) loadACPSessionData(sessionID string) persistedACPSessionData {
+	p := s.acpSessionDataPath(sessionID)
+	if p == "" {
+		s.acpHistMu.Lock()
+		mem, ok := s.acpMemHistory[sessionID]
+		s.acpHistMu.Unlock()
+		if ok {
+			return cloneACPSessionData(mem)
+		}
+		return persistedACPSessionData{SessionID: sessionID}
+	}
+	info, statErr := os.Stat(p)
 	s.acpHistMu.Lock()
-	defer s.acpHistMu.Unlock()
-	if p := s.acpSessionDataPath(sessionID); p != "" {
-		if raw, err := os.ReadFile(p); err == nil {
-			var doc persistedACPSessionData
-			if json.Unmarshal(raw, &doc) == nil {
-				return doc
+	genBefore := s.acpHistSaveGen
+	if statErr == nil {
+		stamp := sessionDiskFileStamp{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
+		if cur, ok := s.acpMemHistoryStamp[sessionID]; ok && cur == stamp {
+			if mem, hasMem := s.acpMemHistory[sessionID]; hasMem {
+				s.acpHistMu.Unlock()
+				return cloneACPSessionData(mem)
 			}
 		}
+	} else if mem, hasMem := s.acpMemHistory[sessionID]; hasMem {
+		s.acpHistMu.Unlock()
+		return cloneACPSessionData(mem)
 	}
-	if mem, ok := s.acpMemHistory[sessionID]; ok {
+	s.acpHistMu.Unlock()
+	if statErr != nil {
+		return persistedACPSessionData{SessionID: sessionID}
+	}
+	if raw, err := os.ReadFile(p); err == nil {
+		var doc persistedACPSessionData
+		if json.Unmarshal(raw, &doc) == nil {
+			stamp := sessionDiskFileStamp{modTimeUnixNano: info.ModTime().UnixNano(), size: info.Size()}
+			s.acpHistMu.Lock()
+			if s.acpHistSaveGen == genBefore {
+				if s.acpMemHistory == nil {
+					s.acpMemHistory = make(map[string]persistedACPSessionData)
+				}
+				if s.acpMemHistoryStamp == nil {
+					s.acpMemHistoryStamp = make(map[string]sessionDiskFileStamp)
+				}
+				if len(s.acpMemHistory) >= maxCachedSessionDiskHistories {
+					if _, exists := s.acpMemHistory[sessionID]; !exists {
+						for k := range s.acpMemHistory {
+							delete(s.acpMemHistory, k)
+							delete(s.acpMemHistoryStamp, k)
+							break
+						}
+					}
+				}
+				s.acpMemHistory[sessionID] = cloneACPSessionData(doc)
+				s.acpMemHistoryStamp[sessionID] = stamp
+			}
+			s.acpHistMu.Unlock()
+			return doc
+		}
+	}
+	s.acpHistMu.Lock()
+	mem, ok := s.acpMemHistory[sessionID]
+	s.acpHistMu.Unlock()
+	if ok {
 		return cloneACPSessionData(mem)
 	}
 	return persistedACPSessionData{SessionID: sessionID}
@@ -96,20 +147,45 @@ func (s *Service) saveACPSessionData(sessionID string, doc persistedACPSessionDa
 	doc.SessionID = sessionID
 	s.acpHistMu.Lock()
 	defer s.acpHistMu.Unlock()
+	s.acpHistSaveGen++
 	if s.acpMemHistory == nil {
 		s.acpMemHistory = make(map[string]persistedACPSessionData)
 	}
-	s.acpMemHistory[sessionID] = cloneACPSessionData(doc)
-	if p := s.acpSessionDataPath(sessionID); p != "" {
-		if raw, err := json.Marshal(doc); err == nil {
-			_ = writeAtomicSecretFile(p, raw)
+	p := s.acpSessionDataPath(sessionID)
+	if p != "" && len(s.acpMemHistory) >= maxCachedSessionDiskHistories {
+		if _, exists := s.acpMemHistory[sessionID]; !exists {
+			for k := range s.acpMemHistory {
+				delete(s.acpMemHistory, k)
+				delete(s.acpMemHistoryStamp, k)
+				break
+			}
 		}
+	}
+	s.acpMemHistory[sessionID] = cloneACPSessionData(doc)
+	if p != "" {
+		if raw, err := json.Marshal(doc); err == nil {
+			if writeAtomicSecretFile(p, raw) == nil {
+				if info, statErr := os.Stat(p); statErr == nil {
+					if s.acpMemHistoryStamp == nil {
+						s.acpMemHistoryStamp = make(map[string]sessionDiskFileStamp)
+					}
+					s.acpMemHistoryStamp[sessionID] = sessionDiskFileStamp{
+						modTimeUnixNano: info.ModTime().UnixNano(),
+						size:            info.Size(),
+					}
+					return
+				}
+			}
+		}
+		delete(s.acpMemHistoryStamp, sessionID)
 	}
 }
 
 func (s *Service) deleteACPSessionHistory(sess Session) {
 	s.acpHistMu.Lock()
+	s.acpHistSaveGen++
 	delete(s.acpMemHistory, sess.ID)
+	delete(s.acpMemHistoryStamp, sess.ID)
 	if p := s.acpSessionDataPath(sess.ID); p != "" {
 		_ = os.Remove(p)
 	}
@@ -157,6 +233,9 @@ func (s *Service) persistACPTurnSnapshot(sessionID string, sess Session, ev Sess
 	if ev.DurationMs > 0 {
 		completedTurn.DurationMs = ev.DurationMs
 	}
+	if completedTurn.CompletedAtMs <= 0 {
+		completedTurn.CompletedAtMs = time.Now().UnixMilli()
+	}
 	hasUser := false
 	for i := range completedTurn.Items {
 		if completedTurn.Items[i].Kind == "user" {
@@ -166,10 +245,11 @@ func (s *Service) persistACPTurnSnapshot(sessionID string, sess Session, ev Sess
 	}
 	if !hasUser && strings.TrimSpace(userPrompt) != "" {
 		userItem := TurnItem{
-			ID:     completedTurn.TurnID + "-user",
-			Kind:   "user",
-			Text:   StripConversationContext(userPrompt, sess),
-			Status: "completed",
+			ID:          completedTurn.TurnID + "-user",
+			Kind:        "user",
+			Text:        StripConversationContext(userPrompt, sess),
+			StartedAtMs: completedTurn.StartedAtMs,
+			Status:      "completed",
 		}
 		completedTurn.Items = append([]TurnItem{userItem}, completedTurn.Items...)
 	}
@@ -215,6 +295,7 @@ func (s *Service) hydrateACPSession(ctx context.Context, sess Session) (HydrateR
 		usage = cloneTokenUsage(hist.TokenUsage)
 		s.seedTokenUsageIfAbsent(sess.ID, usage)
 	}
+	s.applySessionBackgroundState(&sess, s.backgroundTaskStateForSession(sess.ID))
 	res := HydrateResult{
 		Session:          sess,
 		Turns:            turns,
@@ -226,8 +307,8 @@ func (s *Service) hydrateACPSession(ctx context.Context, sess Session) (HydrateR
 		TurnDiff:         firstNonEmptyString(s.sessionTurnDiff(sess.ID), hist.TurnDiff),
 		Goal:             cloneGoal(sess.Schedulers.Goal),
 		LastSeq:          s.SessionLastSeq(sess.ID),
-		PromptSuggestion: s.promptSuggestionForSession(sess.ID),
 	}
+	res.PromptSuggestion = s.PromptSuggestionForHydrate(sess.ID, res)
 	trimHydrateResultToBudget(&res, hydrateBudgetBytes)
 	return res, nil
 }
@@ -316,7 +397,7 @@ func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project
 
 	isForkAtHead := strings.TrimSpace(opts.LastTurnID) == "" || limit == len(allTurns)
 	// Match T3 Code ProviderTurnStartService.ts:1239: never invoke native session/fork on a busy source session.
-	sourceBusy := sess.Status == "running" || s.isTurnActive(sess.ID)
+	sourceBusy := sess.Status == "running" || s.isTurnActive(sess.ID) || s.hasBackgroundWorkForSession(sess.ID, time.Now())
 	newNativeThreadID := ""
 	srcNativeID := sess.ActiveNativeThreadID()
 	if !opts.ExcludeTurns && srcNativeID != "" && isForkAtHead && !sourceBusy {
@@ -349,7 +430,7 @@ func (s *Service) forkACPSession(ctx context.Context, sess Session, proj Project
 		if strings.TrimSpace(handoffCtx) != "" {
 			if updated, snap2, uErr := s.store.UpdateSession(forked.ID, func(st *Session) {
 				sc := st.EnsureSideChatState()
-				sc.ContextFraming = "This session was forked from an earlier conversation. Continue seamlessly using the prior conversation history below."
+				sc.ContextFraming = "This session was forked from an earlier conversation. Continue using the prior conversation history below."
 				sc.ContextDigest = handoffCtx
 				sc.ContextDelivered = false
 			}); uErr == nil {

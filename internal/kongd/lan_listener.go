@@ -176,7 +176,7 @@ func (s *Server) authorizeDirectRequest(r *http.Request) (Principal, error) {
 		if wErr == nil {
 			return p, nil
 		}
-		if r.URL.Path == "/api/pair/exchange" || r.URL.Path == "/api/icloud/exchange" {
+		if r.URL.Path == "/api/pair/exchange" || r.URL.Path == "/api/icloud/exchange" || strings.HasPrefix(r.URL.Path, "/api/hooks/") {
 			return Principal{
 				Kind:       "anonymous",
 				Admission:  AdmissionAnonymous,
@@ -229,25 +229,6 @@ func isPrivateLANIPv4(ip net.IP) bool {
 	default:
 		return false
 	}
-}
-
-func isVirtualOrNonLANInterface(name string) bool {
-	n := strings.ToLower(strings.TrimSpace(name))
-	if n == "" {
-		return true
-	}
-	for _, prefix := range []string{
-		"lo", "utun", "ipsec", "gif", "stf",
-		"bridge", "vmenet", "anpi", "ap", "awdl", "llw", "feth", "pktap", "xhc", "p2p",
-		"docker", "br-", "veth", "virbr", "vmnet", "vboxnet", "podman",
-		"cni", "flannel", "cali", "cilium", "kube",
-		"tailscale", "wg", "zt", "tun", "tap", "ppp", "colima", "orb",
-	} {
-		if strings.HasPrefix(n, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // isVirtualBridgeIPv4 excludes host-only VM/container subnets that cannot be

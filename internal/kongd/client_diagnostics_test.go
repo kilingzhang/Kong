@@ -56,3 +56,8 @@ func TestControlRPCClientDiagnostics(t *testing.T) {
 		t.Fatalf("client failure stages = %v, want %v", got, want)
 	}
 }
+
+func TestClientCloseNilSafe(t *testing.T) {
+	var c *Client
+	c.Close(context.Background())
+}

@@ -19,7 +19,7 @@ import (
 
 	"kong/internal/agentinspect"
 	"kong/internal/creation"
-	"kong/internal/hostcapsvc"
+	"kong/internal/remotehostsvc"
 	"kong/internal/kongd"
 	"kong/internal/kongd/sshaskpass"
 	"kong/internal/kongd/sshtunnel"
@@ -171,16 +171,18 @@ func buildClientOptionsForCandidate(resolvedLocal kongd.Config, selector string,
 		askpass = cliTTYAskpassHandler()
 	}
 	opts := kongd.ClientOptions{
-		Config:         cfg,
-		Endpoint:       endpoint,
-		HostLabel:      selector,
-		TLSFingerprint: cand.TLSFingerprint,
-		SSHAgent:       cand.SSHAgent,
-		AskpassHandler: askpass,
-		ClientLabel:    "kong-cli",
-		ClientKind:     "cli",
-		BearerToken:    cand.Token,
-		AutoStart:      isLocalUnix && endpoint == resolvedLocal.Endpoint,
+		Config:          cfg,
+		Endpoint:        endpoint,
+		HostLabel:       selector,
+		TLSFingerprint:  cand.TLSFingerprint,
+		IrohRelayURL:    cand.IrohRelayURL,
+		IrohDirectAddrs: append([]string(nil), cand.IrohDirectAddrs...),
+		SSHAgent:        cand.SSHAgent,
+		AskpassHandler:  askpass,
+		ClientLabel:     "kong-cli",
+		ClientKind:      "cli",
+		BearerToken:     cand.Token,
+		AutoStart:       isLocalUnix && endpoint == resolvedLocal.Endpoint,
 	}
 	return configureP2PClientOptions(opts, resolvedLocal, selector, defaultP2PClientDependencies())
 }
@@ -282,6 +284,8 @@ func dispatchServerGroup(target cliTarget, args []string) int {
 		return startServerCommand(args[1:])
 	case "status":
 		return statusServerCommand(target, args[1:])
+	case "p2p":
+		return p2pServerCommand(target, args[1:])
 	case "stop":
 		return stopServerCommand(args[1:])
 	case "reload":
@@ -302,7 +306,7 @@ func printServerUsage(w io.Writer) {
 	fmt.Fprintln(w, "Manage the persistent Kong server, remote hosts, API, and Go/moejs plugins")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] server  <run|start|status|stop|reload|install> [flags]")
+	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] server  <run|start|status|p2p|stop|reload|install> [flags]")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] hosts   <list|add|remove|check> [flags]")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] plugin  <list|reload> [flags]")
 	fmt.Fprintln(w, "  Kong [-S <host|endpoint>] api     <list|call|llms> [flags]")
@@ -347,7 +351,7 @@ func runServerCommand(args []string) int {
 		ExitEmpty:               *exitEmpty,
 		TailscaledSocket:        *tailscaledSock,
 		LoginServerSecret:       resolvedSecret,
-		HostCapFactory:          hostcapsvc.New,
+		RemoteHostFactory:          remotehostsvc.New,
 	}
 	if *listen != "" {
 		sockPath, err := kongd.ParseUnixEndpoint(*listen)
@@ -363,7 +367,7 @@ func runServerCommand(args []string) int {
 	uiOptions := serverui.Options{
 		OnStopAll: func() {
 			if srv != nil {
-				srv.HostCapStopAll()
+				srv.RemoteHostStopAll()
 			}
 		},
 		OnQuit: func() {
@@ -374,21 +378,21 @@ func runServerCommand(args []string) int {
 		},
 		OnReady: func() {
 			if srv != nil {
-				srv.SetHostCapIndicatorReady(true)
+				srv.SetRemoteHostIndicatorReady(true)
 			}
 		},
 	}
 	if *ui {
 		cfg.ServerUI = true
-		cfg.HostCapEnv = &kongd.HostCapEnvironment{
+		cfg.RemoteHostEnv = &kongd.RemoteHostEnvironment{
 			Indicator: serverui.NewIndicator(uiOptions),
 			Confirmer: serverui.Confirmer{},
 			ScreenLocked: func() bool {
-				locked, _ := hostcapsvc.Security()
+				locked, _ := remotehostsvc.Security()
 				return locked
 			},
 			SecureInput: func() bool {
-				_, secure := hostcapsvc.Security()
+				_, secure := remotehostsvc.Security()
 				return secure
 			},
 		}
@@ -403,7 +407,7 @@ func runServerCommand(args []string) int {
 		// The event loop may already be live when a second endpoint starts, so
 		// report readiness synchronously as well as from OnReady.
 		if serverui.Ready() {
-			srv.SetHostCapIndicatorReady(true)
+			srv.SetRemoteHostIndicatorReady(true)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -418,7 +422,7 @@ func runServerCommand(args []string) int {
 			// headless. Desktop sharing stays unavailable until the helper can
 			// show its local indicator.
 			fmt.Fprintf(os.Stderr, "server ui unavailable, continuing headless: %v\n", err)
-			srv.SetHostCapIndicatorReady(false)
+			srv.SetRemoteHostIndicatorReady(false)
 			if err := <-runErr; err != nil {
 				fmt.Fprintf(os.Stderr, "server error: %v\n", err)
 				return 1
@@ -530,6 +534,277 @@ func statusServerCommand(target cliTarget, args []string) int {
 	}
 	fmt.Printf("Kong server is running\n  host_id: %s\n  pid: %d\n  instance_id: %s\n  endpoint: %s\n  clients: %d\n  state_rev: %d\n  moejs_plugins: %d\n",
 		st.HostID, st.PID, st.InstanceID, st.Endpoint, st.ClientCount, st.StateRevision, st.Config.PluginCount)
+	return 0
+}
+
+func p2pServerCommand(target cliTarget, args []string) int {
+	if len(args) > 0 && args[0] == "relays" {
+		return p2pRelaysCommand(target, args[1:])
+	}
+	fs := flag.NewFlagSet("server p2p", flag.ContinueOnError)
+	stateDir := fs.String("state-dir", "", "persistent state directory")
+	serverFlag := fs.String("server", target.serverSelector, "target host label or endpoint")
+	force := fs.Bool("force", true, "run active per-relay latency and DNS diagnostics")
+	jsonOut := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	sel := effectiveServerSelector(*stateDir, *serverFlag)
+	candidates, err := resolveClientCandidates(*stateDir, sel)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve target: %v\n", err)
+		return 1
+	}
+	c, _, err := connectControlCandidates(ctx, candidates)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "connect server: %v\n", err)
+		return 1
+	}
+	defer c.Close(ctx)
+
+	res, err := c.ProbeP2P(ctx, *force)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "p2p.probe failed: %v\n", err)
+		return 1
+	}
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(res)
+		return 0
+	}
+
+	fmt.Printf("Iroh P2P Diagnostics\n")
+	fmt.Printf("  endpoint_id:      %s\n", res.IrohEndpointID)
+	fmt.Printf("  home_relay:       %s (connected=%t)\n", res.IrohRelayURL, res.RelayConnected)
+	if res.RelayError != "" {
+		fmt.Printf("  relay_error:      %s\n", res.RelayError)
+	}
+	if res.ActiveProxyURL != "" {
+		fmt.Printf("  relay_proxy:      %s\n", res.ActiveProxyURL)
+	} else {
+		fmt.Printf("  relay_proxy:      direct (OS route)\n")
+	}
+	fmt.Printf("  hole_punch_ready: %t (public_addrs=%d, fake_ip_tun=%t)\n", res.HolePunchReady, len(res.PublicAddrs), res.FakeIPTUNDetected)
+	if len(res.PublicAddrs) > 0 {
+		fmt.Printf("  public_addrs:     %s\n", strings.Join(res.PublicAddrs, ", "))
+	}
+	if len(res.DirectAddrs) > 0 {
+		fmt.Printf("  direct_addrs:     %s\n", strings.Join(res.DirectAddrs, ", "))
+	}
+	if len(res.Warnings) > 0 {
+		fmt.Printf("  warnings:         %s\n", strings.Join(res.Warnings, ", "))
+	}
+	if len(res.RelayProbes) > 0 {
+		fmt.Printf("  relay_probes:\n")
+		for _, pr := range res.RelayProbes {
+			tags := ""
+			if pr.FakeIP {
+				tags += " [FAKE-IP]"
+			}
+			if pr.ResolvedIP != "" {
+				tags += " ip=" + pr.ResolvedIP
+			}
+			if pr.Reachable {
+				fmt.Printf("    - %s: %dms%s\n", pr.URL, pr.RTTMs, tags)
+			} else {
+				fmt.Printf("    - %s: UNREACHABLE (%s)%s\n", pr.URL, pr.Error, tags)
+			}
+		}
+	}
+	return 0
+}
+
+func p2pRelaysCommand(target cliTarget, args []string) int {
+	action := "list"
+	rest := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		action = args[0]
+		rest = args[1:]
+	}
+	fs := flag.NewFlagSet("server p2p relays "+action, flag.ContinueOnError)
+	stateDir := fs.String("state-dir", "", "persistent state directory")
+	serverFlag := fs.String("server", target.serverSelector, "target host label or endpoint")
+	nameFlag := fs.String("name", "", "friendly alias for relay (for add)")
+	tokenFlag := fs.String("token", "", "optional shared_token for relay auth (for add)")
+	jsonOut := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(rest); err != nil {
+		return 2
+	}
+	pos := fs.Args()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	sel := effectiveServerSelector(*stateDir, *serverFlag)
+	candidates, err := resolveClientCandidates(*stateDir, sel)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve target: %v\n", err)
+		return 1
+	}
+	c, _, err := connectControlCandidates(ctx, candidates)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "connect server: %v\n", err)
+		return 1
+	}
+	defer c.Close(ctx)
+
+	st, err := c.ServerStatus(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "server status failed: %v\n", err)
+		return 1
+	}
+	relays, _, err := kongd.NormalizeCustomIrohRelays(st.Settings.IrohRelays, st.Settings.IrohRelayURL)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "normalize relays: %v\n", err)
+		return 1
+	}
+
+	switch action {
+	case "list":
+		if *jsonOut {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(map[string]any{
+				"relays":                 relays,
+				"disable_default_relays": st.Settings.IrohDisableDefaultRelays,
+			})
+			return 0
+		}
+		if len(relays) == 0 {
+			fmt.Println("No personal Iroh relays configured (using default global relays).")
+			return 0
+		}
+		for _, r := range relays {
+			state := "on"
+			if !r.Enabled {
+				state = "off"
+			}
+			label := r.Name
+			if label == "" {
+				label = kongd.FormatIrohRelayHost(r.URL)
+			}
+			tokBadge := ""
+			if strings.TrimSpace(r.Token) != "" {
+				tokBadge = " [token]"
+			}
+			fmt.Printf("  [%s] %s  %s%s  (id=%s)\n", state, label, r.URL, tokBadge, r.ID)
+		}
+		fmt.Printf("  merge_global: %t\n", !st.Settings.IrohDisableDefaultRelays)
+		return 0
+	case "add":
+		if len(pos) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays add [--name <alias>] [--token <secret>] <https://relay:port/>")
+			return 2
+		}
+		normURL, vErr := kongd.ValidateIrohRelayURL(pos[0])
+		if vErr != nil {
+			fmt.Fprintf(os.Stderr, "invalid relay URL: %v\n", vErr)
+			return 2
+		}
+		name := strings.TrimSpace(*nameFlag)
+		token := strings.TrimSpace(*tokenFlag)
+		updated := false
+		for i := range relays {
+			if kongd.FormatIrohRelayHost(relays[i].URL) == kongd.FormatIrohRelayHost(normURL) {
+				relays[i].URL = normURL
+				if name != "" {
+					relays[i].Name = name
+				}
+				if token != "" {
+					relays[i].Token = token
+				}
+				relays[i].Enabled = true
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			relays = append(relays, kongd.CustomIrohRelay{Name: name, URL: normURL, Token: token, Enabled: true})
+		}
+	case "remove", "rm", "delete":
+		if len(pos) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays remove <id|url|name>")
+			return 2
+		}
+		targetKey := strings.TrimSpace(pos[0])
+		next := make([]kongd.CustomIrohRelay, 0, len(relays))
+		for _, r := range relays {
+			if r.ID == targetKey || strings.EqualFold(r.Name, targetKey) || r.URL == targetKey ||
+				kongd.FormatIrohRelayHost(r.URL) == kongd.FormatIrohRelayHost(targetKey) {
+				continue
+			}
+			next = append(next, r)
+		}
+		relays = next
+		if len(relays) == 0 {
+			st.Settings.IrohDisableDefaultRelays = false
+		}
+	case "enable", "disable":
+		if len(pos) == 0 {
+			fmt.Fprintf(os.Stderr, "usage: kong server p2p relays %s <id|url|name>\n", action)
+			return 2
+		}
+		targetKey := strings.TrimSpace(pos[0])
+		want := action == "enable"
+		found := false
+		for i := range relays {
+			if relays[i].ID == targetKey || strings.EqualFold(relays[i].Name, targetKey) || relays[i].URL == targetKey ||
+				kongd.FormatIrohRelayHost(relays[i].URL) == kongd.FormatIrohRelayHost(targetKey) {
+				relays[i].Enabled = want
+				found = true
+			}
+		}
+		if !found {
+			fmt.Fprintf(os.Stderr, "relay %q not found\n", targetKey)
+			return 1
+		}
+	case "merge-global":
+		if len(pos) == 0 {
+			fmt.Fprintln(os.Stderr, "usage: kong server p2p relays merge-global <true|false>")
+			return 2
+		}
+		switch strings.ToLower(strings.TrimSpace(pos[0])) {
+		case "true", "on", "1", "yes":
+			st.Settings.IrohDisableDefaultRelays = false
+		case "false", "off", "0", "no":
+			st.Settings.IrohDisableDefaultRelays = true
+		default:
+			fmt.Fprintf(os.Stderr, "invalid boolean %q\n", pos[0])
+			return 2
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "unknown relays action %q (expected list|add|remove|enable|disable|merge-global)\n", action)
+		return 2
+	}
+
+	norm, csv, nErr := kongd.NormalizeCustomIrohRelays(relays, "")
+	if nErr != nil {
+		fmt.Fprintf(os.Stderr, "validate relays: %v\n", nErr)
+		return 1
+	}
+	nextSettings := st.Settings
+	nextSettings.IrohRelays = norm
+	nextSettings.IrohRelayURL = csv
+	updatedSt, uErr := c.UpdateSettings(ctx, nextSettings)
+	if uErr != nil {
+		fmt.Fprintf(os.Stderr, "update settings failed: %v\n", uErr)
+		return 1
+	}
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(map[string]any{
+			"relays":                 updatedSt.Settings.IrohRelays,
+			"iroh_relay_url":         updatedSt.Settings.IrohRelayURL,
+			"disable_default_relays": updatedSt.Settings.IrohDisableDefaultRelays,
+		})
+		return 0
+	}
+	fmt.Printf("Updated personal Iroh relays (%d configured, active=%q, merge_global=%t)\n",
+		len(updatedSt.Settings.IrohRelays), updatedSt.Settings.IrohRelayURL, !updatedSt.Settings.IrohDisableDefaultRelays)
 	return 0
 }
 
@@ -912,19 +1187,7 @@ func hostsCheckCommand(target cliTarget, args []string) int {
 }
 
 func dispatchPluginGroup(target cliTarget, args []string) int {
-	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: Kong plugin <list|reload> [--state-dir DIR]")
-		return 2
-	}
-	switch args[0] {
-	case "list", "ls":
-		return callControlJSON(target, "plugin.list", nil, args[1:])
-	case "reload":
-		return callControlJSON(target, "plugin.reload", nil, args[1:])
-	default:
-		fmt.Fprintf(os.Stderr, "unknown plugin subcommand %q\n", args[0])
-		return 2
-	}
+	return dispatchPluginSubcommands(target, args)
 }
 
 func dispatchAPIGroup(target cliTarget, args []string) int {

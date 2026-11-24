@@ -35,6 +35,7 @@ type HostRecord struct {
 	Token                          string   `json:"token,omitempty" toml:"token"`
 	RelayURL                       string   `json:"relay_url,omitempty" toml:"relay_url"`
 	IrohRelayURL                   string   `json:"iroh_relay_url,omitempty" toml:"iroh_relay_url"`
+	IrohDirectAddrs                []string `json:"iroh_direct_addrs,omitempty" toml:"iroh_direct_addrs"`
 	Disabled                       bool     `json:"disabled,omitempty" toml:"disabled"`
 	Source                         string   `json:"source,omitempty" toml:"-"`
 	UpdatedAt                      string   `json:"updated_at,omitempty" toml:"-"`
@@ -208,6 +209,7 @@ func normalizeHostRecord(in HostRecord, defaultSource string) (HostRecord, error
 	out.Token = strings.TrimSpace(out.Token)
 	out.RelayURL = strings.TrimSpace(out.RelayURL)
 	out.IrohRelayURL = strings.TrimSpace(out.IrohRelayURL)
+	out.IrohDirectAddrs = uniqueTrimmedStrings(out.IrohDirectAddrs)
 	out.RegistryAccount = strings.TrimSpace(out.RegistryAccount)
 	out.RegistryCredentialVersion = strings.TrimSpace(out.RegistryCredentialVersion)
 	if out.RegistryCredentialIssuedAtUnix < 0 {
@@ -648,6 +650,10 @@ func (hs *hostStore) applyRegistry(in HostRecord, supportsRelay, includeSecrets 
 	if updated.IrohRelayURL == "" {
 		updated.IrohRelayURL = strings.TrimSpace(existing.IrohRelayURL)
 	}
+	updated.IrohDirectAddrs = uniqueTrimmedStrings(in.IrohDirectAddrs)
+	if len(updated.IrohDirectAddrs) == 0 {
+		updated.IrohDirectAddrs = uniqueTrimmedStrings(existing.IrohDirectAddrs)
+	}
 
 	sameAccount := registryAccount != "" &&
 		existing.RegistryAccount != "" &&
@@ -870,13 +876,14 @@ func LookupHostRecord(stateDir, selector string) (HostRecord, bool, error) {
 
 // HostCandidate describes one resolved transport endpoint for a host selector.
 type HostCandidate struct {
-	Endpoint       string
-	Token          string
-	TLSFingerprint string
-	SSHAgent       string
-	HostID         string
-	RelayURL       string
-	IrohRelayURL   string
+	Endpoint        string
+	Token           string
+	TLSFingerprint  string
+	SSHAgent        string
+	HostID          string
+	RelayURL        string
+	IrohRelayURL    string
+	IrohDirectAddrs []string
 }
 
 // ResolveHostCandidates resolves a CLI `-S <label|endpoint>` or `KONG_SERVER` selector
@@ -919,13 +926,14 @@ func ResolveHostCandidates(stateDir, selector string) ([]HostCandidate, error) {
 	out := make([]HostCandidate, 0, len(rawEndpoints))
 	for _, ep := range rawEndpoints {
 		out = append(out, HostCandidate{
-			Endpoint:       ep,
-			Token:          h.Token,
-			TLSFingerprint: fp,
-			SSHAgent:       h.SSHAgent,
-			HostID:         h.HostID,
-			RelayURL:       h.RelayURL,
-			IrohRelayURL:   h.IrohRelayURL,
+			Endpoint:        ep,
+			Token:           h.Token,
+			TLSFingerprint:  fp,
+			SSHAgent:        h.SSHAgent,
+			HostID:          h.HostID,
+			RelayURL:        h.RelayURL,
+			IrohRelayURL:    h.IrohRelayURL,
+			IrohDirectAddrs: append([]string(nil), h.IrohDirectAddrs...),
 		})
 	}
 	return out, nil
@@ -939,4 +947,27 @@ func ResolveHostSelector(stateDir, selector string) (endpoint string, token stri
 		return "", "", "", err
 	}
 	return candidates[0].Endpoint, candidates[0].Token, candidates[0].SSHAgent, nil
+}
+
+func uniqueTrimmedStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+	for _, raw := range values {
+		value := strings.TrimSpace(raw)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }

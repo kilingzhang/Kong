@@ -25,6 +25,8 @@ type StreamConn struct {
 
 	mu            sync.Mutex
 	closed        bool
+	inRead        int
+	inWrite       int
 	readBuf       []byte
 	readDeadline  time.Time
 	writeDeadline time.Time
@@ -65,12 +67,16 @@ func (c *StreamConn) Read(p []byte) (int, error) {
 			return n, nil
 		}
 		dl := c.readDeadline
+		c.inRead++
 		c.mu.Unlock()
 
 		timeoutMs := int64(-1)
 		if !dl.IsZero() {
 			rem := time.Until(dl)
 			if rem <= 0 {
+				c.mu.Lock()
+				c.inRead--
+				c.mu.Unlock()
 				return 0, os.ErrDeadlineExceeded
 			}
 			timeoutMs = rem.Milliseconds()
@@ -79,10 +85,13 @@ func (c *StreamConn) Read(p []byte) (int, error) {
 			}
 		}
 		want := len(p)
-		if want > 65536 {
-			want = 65536
+		if want > 262144 {
+			want = 262144
 		}
 		chunk, err := c.stream.Read(want, timeoutMs)
+		c.mu.Lock()
+		c.inRead--
+		c.mu.Unlock()
 		if len(chunk) > 0 {
 			n := copy(p, chunk)
 			if n < len(chunk) {
@@ -122,12 +131,16 @@ func (c *StreamConn) Write(p []byte) (int, error) {
 			return written, net.ErrClosed
 		}
 		dl := c.writeDeadline
+		c.inWrite++
 		c.mu.Unlock()
 
 		timeoutMs := int64(-1)
 		if !dl.IsZero() {
 			rem := time.Until(dl)
 			if rem <= 0 {
+				c.mu.Lock()
+				c.inWrite--
+				c.mu.Unlock()
 				return written, os.ErrDeadlineExceeded
 			}
 			timeoutMs = rem.Milliseconds()
@@ -136,10 +149,13 @@ func (c *StreamConn) Write(p []byte) (int, error) {
 			}
 		}
 		chunk := p[written:]
-		if len(chunk) > 65536 {
-			chunk = chunk[:65536]
+		if len(chunk) > 262144 {
+			chunk = chunk[:262144]
 		}
 		n, err := c.stream.Write(chunk, timeoutMs)
+		c.mu.Lock()
+		c.inWrite--
+		c.mu.Unlock()
 		if n > 0 {
 			written += n
 		}
@@ -179,28 +195,60 @@ func (c *StreamConn) Close() error {
 func (c *StreamConn) LocalAddr() net.Addr  { return c.localAddr }
 func (c *StreamConn) RemoteAddr() net.Addr { return c.remoteAddr }
 
+// SetPriority configures the underlying QUIC send-stream priority (higher sends first).
+func (c *StreamConn) SetPriority(priority int) error {
+	return c.stream.SetPriority(priority)
+}
+
+// Reset abruptly cancels the send half via QUIC RESET_STREAM.
+func (c *StreamConn) Reset(code uint32) error {
+	return c.stream.Reset(code)
+}
+
+// StopSending requests the peer stop sending via QUIC STOP_SENDING.
+func (c *StreamConn) StopSending(code uint32) error {
+	return c.stream.StopSending(code)
+}
+
+// CloseWrite half-closes the send side of the QUIC stream.
+func (c *StreamConn) CloseWrite() error {
+	return c.stream.CloseWrite()
+}
+
 func (c *StreamConn) SetDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.readDeadline = t
 	c.writeDeadline = t
+	wakeR := c.inRead > 0
+	wakeW := c.inWrite > 0
 	c.mu.Unlock()
-	c.stream.WakeRead()
-	c.stream.WakeWrite()
+	if wakeR {
+		c.stream.WakeRead()
+	}
+	if wakeW {
+		c.stream.WakeWrite()
+	}
 	return nil
 }
 
 func (c *StreamConn) SetReadDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.readDeadline = t
+	wakeR := c.inRead > 0
 	c.mu.Unlock()
-	c.stream.WakeRead()
+	if wakeR {
+		c.stream.WakeRead()
+	}
 	return nil
 }
 
 func (c *StreamConn) SetWriteDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.writeDeadline = t
+	wakeW := c.inWrite > 0
 	c.mu.Unlock()
-	c.stream.WakeWrite()
+	if wakeW {
+		c.stream.WakeWrite()
+	}
 	return nil
 }

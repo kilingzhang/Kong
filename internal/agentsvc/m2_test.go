@@ -948,7 +948,7 @@ func TestM2SteerTurnAndFlushAndFallback(t *testing.T) {
 		t.Fatalf("expected hydrated steered user item with attachments & skills, got %+v", it)
 	}
 
-	// 3. Turn.Steer fails on wire because turn already completed -> fallback seamlessly to StartTurnWithOptions!
+	// 3. Turn.Steer fails on wire because turn already completed -> fall back automatically to StartTurnWithOptions!
 	mu.Lock()
 	steerErr = protocol.NewRPCError(&protocol.Error{Code: -32602, Message: "no active turn: expectedTurnId inactive"})
 	mu.Unlock()

@@ -84,26 +84,44 @@ func (g *mockGateway) clearCount(sessionID string) int {
 }
 
 type mockHost struct {
-	mu       sync.Mutex
-	sessions map[string]agentsvc.Session
-	profiles *agentsvc.ProfileRegistry
-	gw       *mockGateway
-	events   map[string][]agentsvc.SchedulerEventMeta
-	diff     map[string]string
-	cmds     map[string][]agentsvc.CommandSummary
-	touched  map[string][]string
+	mu          sync.Mutex
+	sessions    map[string]agentsvc.Session
+	profiles    *agentsvc.ProfileRegistry
+	gw          *mockGateway
+	events      map[string][]agentsvc.SchedulerEventMeta
+	goalUpdates map[string][]*agentsvc.GoalState
+	diff        map[string]string
+	cmds        map[string][]agentsvc.CommandSummary
+	touched     map[string][]string
 }
 
 func newMockHost() *mockHost {
 	return &mockHost{
-		sessions: make(map[string]agentsvc.Session),
-		profiles: agentsvc.NewProfileRegistry(),
-		gw:       newMockGateway(),
-		events:   make(map[string][]agentsvc.SchedulerEventMeta),
-		diff:     make(map[string]string),
-		cmds:     make(map[string][]agentsvc.CommandSummary),
-		touched:  make(map[string][]string),
+		sessions:    make(map[string]agentsvc.Session),
+		profiles:    agentsvc.NewProfileRegistry(),
+		gw:          newMockGateway(),
+		events:      make(map[string][]agentsvc.SchedulerEventMeta),
+		goalUpdates: make(map[string][]*agentsvc.GoalState),
+		diff:        make(map[string]string),
+		cmds:        make(map[string][]agentsvc.CommandSummary),
+		touched:     make(map[string][]string),
 	}
+}
+
+func (h *mockHost) EmitGoalState(sessionID string, g *agentsvc.GoalState) {
+	h.mu.Lock()
+	h.goalUpdates[sessionID] = append(h.goalUpdates[sessionID], g.Clone())
+	h.mu.Unlock()
+}
+
+func (h *mockHost) goalUpdatesFor(sessionID string) []*agentsvc.GoalState {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]*agentsvc.GoalState, len(h.goalUpdates[sessionID]))
+	for i, g := range h.goalUpdates[sessionID] {
+		out[i] = g.Clone()
+	}
+	return out
 }
 
 func cloneSession(s agentsvc.Session) agentsvc.Session {
@@ -430,8 +448,8 @@ func TestBeforeTurnStartBudgetsAndGoalContract(t *testing.T) {
 		if !plan.AbortAsPaused || !strings.Contains(plan.AbortReason, "turn budget") {
 			t.Fatalf("expected AbortAsPaused for turn budget, got %+v", plan)
 		}
-		if host.getSession(sess.ID).Schedulers.Goal.Status != StatusPaused {
-			t.Fatalf("expected persisted status=paused, got %q", host.getSession(sess.ID).Schedulers.Goal.Status)
+		if host.getSession(sess.ID).Schedulers.Goal.Status != StatusBudgetLimited {
+			t.Fatalf("expected persisted status=budget_limited, got %q", host.getSession(sess.ID).Schedulers.Goal.Status)
 		}
 		events := host.eventsFor(sess.ID)
 		if len(events) == 0 || events[len(events)-1].EventKind != EventKindGoalPaused {
@@ -786,8 +804,8 @@ func TestGoalEdgeCasesInterruptedFailedPostTurnBudgetAndErrors(t *testing.T) {
 		t.Fatalf("first turn should run with UsedTurns=1, got abort=%v used=%d", tp.AbortAsPaused, cur.Schedulers.Goal.UsedTurns)
 	}
 	act, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed"})
-	if err != nil || act.Kind != agentsvc.SettledLetRest || host.getSession(sess.ID).Schedulers.Goal.Status != StatusPaused {
-		t.Fatalf("expected post-turn budget pause, got act=%+v status=%q err=%v", act, host.getSession(sess.ID).Schedulers.Goal.Status, err)
+	if err != nil || act.Kind != agentsvc.SettledLetRest || host.getSession(sess.ID).Schedulers.Goal.Status != StatusBudgetLimited {
+		t.Fatalf("expected post-turn budget_limited pause, got act=%+v status=%q err=%v", act, host.getSession(sess.ID).Schedulers.Goal.Status, err)
 	}
 
 	// Resume with higher turn limit; interrupted turn rests without pausing; failed turn pauses.
@@ -886,6 +904,120 @@ func TestGoalAuditRegressionsTokenDedupIdempotentReconcileAndNormalizedPhase(t *
 		}
 		if _, err := mod.HandleGoalComplete(ctx, sess.ID, json.RawMessage(`{"summary":"x","evidence":"y"}`)); !errors.Is(err, ErrCapabilityDenied) {
 			t.Fatalf("expected capability_denied on normalized Execute phase, got %v", err)
+		}
+	})
+
+	t.Run("live GoalState emissions, final-turn duration on goal_complete, usage_limited, and budget-lift on Resume", func(t *testing.T) {
+		host := newMockHost()
+		baseNow := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+		curNow := baseNow
+		mod := New(host, WithClock(func() time.Time { return curNow }))
+
+		sess := newRootSession("s-redesign")
+		host.putSession(sess)
+
+		// 1. SetGoal with MaxTurns=1 emits active GoalState.
+		if _, err := mod.SetGoal(ctx, sess.ID, SetOptions{Objective: "Ship fix", MaxTurns: 1}); err != nil {
+			t.Fatalf("SetGoal: %v", err)
+		}
+		cur := host.getSession(sess.ID)
+		plan := &agentsvc.TurnPlan{}
+		if err := mod.BeforeTurnStart(ctx, &cur, plan); err != nil {
+			t.Fatalf("BeforeTurnStart: %v", err)
+		}
+		updates := host.goalUpdatesFor(sess.ID)
+		if len(updates) < 2 || updates[len(updates)-1].UsedTurns != 1 {
+			t.Fatalf("expected live EmitGoalState on UsedTurns++, got %+v", updates)
+		}
+
+		// 2. Post-turn budget exhaustion sets StatusBudgetLimited and emits live update.
+		act, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{TurnID: "t1", Status: "completed", DurationMs: 25_000, TokensUsed: 1200})
+		if err != nil || act.Kind != agentsvc.SettledLetRest {
+			t.Fatalf("expected budget_limited rest, got act=%+v err=%v", act, err)
+		}
+		got := host.getSession(sess.ID).Schedulers.Goal
+		if got.Status != StatusBudgetLimited || got.TimeUsedSeconds != 25 || got.UsedTokens != 1200 {
+			t.Fatalf("expected budget_limited with 25s/1200tok, got %+v", got)
+		}
+
+		// 3. Resume with zero overrides lifts exhausted MaxTurns=1 so next turn actually runs!
+		resumed, err := mod.ResumeGoal(ctx, sess.ID, BudgetOverrides{})
+		if err != nil {
+			t.Fatalf("ResumeGoal: %v", err)
+		}
+		if resumed.Goal.Status != StatusActive || resumed.Goal.MaxTurns != 0 {
+			t.Fatalf("expected exhausted MaxTurns lifted on override-free Resume, got %+v", resumed.Goal)
+		}
+		cur = host.getSession(sess.ID)
+		plan2 := &agentsvc.TurnPlan{}
+		if err := mod.BeforeTurnStart(ctx, &cur, plan2); err != nil {
+			t.Fatalf("BeforeTurnStart after resume: %v", err)
+		}
+		if plan2.AbortAsPaused || cur.Schedulers.Goal.UsedTurns != 2 {
+			t.Fatalf("expected resumed turn to run (UsedTurns=2), got abort=%v used=%d", plan2.AbortAsPaused, cur.Schedulers.Goal.UsedTurns)
+		}
+
+		// 4. Rate-limited failure sets StatusUsageLimited.
+		actRL, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
+			TurnID: "t2", Status: "failed", IsRateLimited: true, ErrorText: "429 rate limited",
+		})
+		if err != nil || actRL.Kind != agentsvc.SettledLetRest {
+			t.Fatalf("expected rest on rate-limit failure, got %+v err=%v", actRL, err)
+		}
+		if st := host.getSession(sess.ID).Schedulers.Goal.Status; st != StatusUsageLimited {
+			t.Fatalf("expected status=usage_limited on rate limit, got %q", st)
+		}
+
+		// 5. Resume again, complete via goal_complete, then settle turn -> final turn duration MUST be recorded!
+		if _, err := mod.ResumeGoal(ctx, sess.ID, BudgetOverrides{}); err != nil {
+			t.Fatalf("ResumeGoal 2: %v", err)
+		}
+		cur = host.getSession(sess.ID)
+		_ = mod.BeforeTurnStart(ctx, &cur, &agentsvc.TurnPlan{})
+		if _, err := mod.HandleGoalComplete(ctx, sess.ID, json.RawMessage(`{"summary":"Done","evidence":"All tests passed"}`)); err != nil {
+			t.Fatalf("HandleGoalComplete: %v", err)
+		}
+		cur = host.getSession(sess.ID)
+		actDone, err := mod.OnTurnSettled(ctx, &cur, agentsvc.TurnOutcome{
+			TurnID: "t3", Status: "completed", GoalCompleted: true, ControlSignal: ToolGoalComplete,
+			DurationMs: 40_000, TokensUsed: 3000,
+		})
+		if err != nil || actDone.Kind != agentsvc.SettledLetRest {
+			t.Fatalf("expected rest after goal_complete, got %+v err=%v", actDone, err)
+		}
+		finalGoal := host.getSession(sess.ID).Schedulers.Goal
+		if finalGoal.Status != StatusCompleted || finalGoal.TimeUsedSeconds != 65 || finalGoal.UsedTokens != 4200 {
+			t.Fatalf("expected final turn duration/tokens accounted on completed Goal (65s/4200tok), got %+v", finalGoal)
+		}
+	})
+
+	t.Run("OnApprovalRequest auto-allows authorized MCP-prefixed goal_complete and denies during execute", func(t *testing.T) {
+		host := newMockHost()
+		mod := New(host)
+		sess := newRootSession("s-mcp-approval")
+		sess.Schedulers.Goal = &agentsvc.GoalState{Status: StatusActive, Objective: "Verify MCP approval"}
+		host.putSession(sess)
+
+		for _, name := range []string{"goal_complete", "mcp__kong-ctrlmcp__goal_complete", "mcp_kong-ctrlmcp_3eb8732a_goal_complete"} {
+			dec, err := mod.OnApprovalRequest(ctx, &sess, agentsvc.ApprovalRequest{
+				Kind:     agentsvc.PendingRequestDynamicToolCall,
+				ToolName: name,
+			})
+			if err != nil || dec.Action != agentsvc.ApprovalAllow {
+				t.Fatalf("expected ApprovalAllow for authorized %q, got dec=%+v err=%v", name, dec, err)
+			}
+		}
+
+		// During Orchestrator execute phase, MCP-prefixed goal_complete MUST be denied too.
+		sess.Schedulers.Orchestrator = &agentsvc.OrchestratorState{Enabled: true, Phase: "execute"}
+		for _, name := range []string{"mcp__kong-ctrlmcp__goal_complete", "mcp_kong-ctrlmcp_3eb8732a_goal_complete"} {
+			dec, err := mod.OnApprovalRequest(ctx, &sess, agentsvc.ApprovalRequest{
+				Kind:     agentsvc.PendingRequestDynamicToolCall,
+				ToolName: name,
+			})
+			if err != nil || dec.Action != agentsvc.ApprovalDeny {
+				t.Fatalf("expected ApprovalDeny in execute phase for %q, got dec=%+v err=%v", name, dec, err)
+			}
 		}
 	})
 }

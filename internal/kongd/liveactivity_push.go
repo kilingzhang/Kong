@@ -1,0 +1,899 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"kong/internal/agentsvc"
+	"kong/internal/kongd/relay"
+)
+
+const (
+	liveActivityDevicesFileName = "liveactivity-devices.json"
+	liveActivityMaxRows         = 5
+	liveActivityDebounceWindow  = 800 * time.Millisecond
+	liveActivityStaleTTLSeconds = 600
+	liveActivityDismissDelaySec = 8
+)
+
+type liveActivityDeviceRecord struct {
+	DeviceID         string `json:"device_id"`
+	ActivityID       string `json:"activity_id,omitempty"`
+	PushToken        string `json:"push_token,omitempty"`
+	PushToStartToken string `json:"push_to_start_token,omitempty"`
+	Environment      string `json:"environment,omitempty"`
+	Locale           string `json:"locale,omitempty"`
+	RelayURL         string `json:"relay_url,omitempty"`
+	RelayToken       string `json:"relay_token,omitempty"`
+	UpdatedAtUnix    int64  `json:"updated_at_unix"`
+
+	// Ephemeral runtime dirty-check state (not persisted).
+	lastContentHash      string
+	hadActiveOrAttention bool
+	lastHeadline         string
+	lastSessionID        string
+	lastDeepLink         string
+	remoteStartSent      bool
+}
+
+type liveActivityPusher struct {
+	server *Server
+	client *http.Client
+	nowFn  func() time.Time
+
+	mu            sync.Mutex
+	closed        bool
+	devices       map[string]*liveActivityDeviceRecord
+	lastSnap      agentsvc.IndexSnapshot
+	hasSnap       bool
+	debounceTimer *time.Timer
+	pushCtx       context.Context
+	pushCancel    context.CancelFunc
+	lastPushAt    int64
+	lastPushErr   string
+}
+
+func newLiveActivityPusher(s *Server) *liveActivityPusher {
+	ctx, cancel := context.WithCancel(context.Background())
+	p := &liveActivityPusher{
+		server:     s,
+		client:     &http.Client{Timeout: 12 * time.Second},
+		nowFn:      time.Now,
+		devices:    make(map[string]*liveActivityDeviceRecord),
+		pushCtx:    ctx,
+		pushCancel: cancel,
+	}
+	p.loadLocked()
+	return p
+}
+
+func (p *liveActivityPusher) storePath() string {
+	return filepath.Join(p.server.cfg.ServerDir(), liveActivityDevicesFileName)
+}
+
+func (p *liveActivityPusher) loadLocked() {
+	raw, err := os.ReadFile(p.storePath())
+	if err != nil {
+		return
+	}
+	var disk struct {
+		Devices []*liveActivityDeviceRecord `json:"devices"`
+	}
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		return
+	}
+	for _, rec := range disk.Devices {
+		if rec == nil || strings.TrimSpace(rec.DeviceID) == "" {
+			continue
+		}
+		if rec.PushToken == "" && rec.PushToStartToken == "" {
+			continue
+		}
+		p.devices[rec.DeviceID] = rec
+	}
+}
+
+func (p *liveActivityPusher) saveLocked() {
+	path := p.storePath()
+	if len(p.devices) == 0 {
+		_ = os.Remove(path)
+		return
+	}
+	list := make([]*liveActivityDeviceRecord, 0, len(p.devices))
+	for _, rec := range p.devices {
+		if rec.PushToken == "" && rec.PushToStartToken == "" {
+			continue
+		}
+		cp := *rec
+		list = append(list, &cp)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].DeviceID < list[j].DeviceID })
+	raw, err := json.MarshalIndent(struct {
+		Version int                         `json:"version"`
+		Devices []*liveActivityDeviceRecord `json:"devices"`
+	}{Version: 1, Devices: list}, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = writeFileAtomic(path, raw, 0o600)
+}
+
+func (p *liveActivityPusher) Close() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	if p.debounceTimer != nil {
+		p.debounceTimer.Stop()
+		p.debounceTimer = nil
+	}
+	cancel := p.pushCancel
+	p.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Server) registerLiveActivityMethods() {
+	s.RegisterMethod("liveactivity.register", "Register an iOS device's ActivityKit push tokens for remote Live Activity updates.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		var in LiveActivityRegisterInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if s.liveActivity == nil {
+			return map[string]bool{"ok": true}, nil
+		}
+		if err := s.liveActivity.Register(in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		return map[string]bool{"ok": true}, nil
+	})
+
+	s.RegisterMethod("liveactivity.unregister", "Clear an ended Live Activity token or remove a device from APNs push updates.", false, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		var in LiveActivityUnregisterInput
+		if err := json.Unmarshal(payload, &in); err != nil {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+		}
+		if s.liveActivity != nil {
+			s.liveActivity.Unregister(in)
+		}
+		return map[string]bool{"ok": true}, nil
+	})
+
+	s.RegisterMethod("liveactivity.status", "Inspect registered Live Activity push devices and APNs relay delivery status.", false, func(ctx context.Context, _ Principal, _ json.RawMessage) (any, *APIError) {
+		if s.liveActivity == nil {
+			return LiveActivityStatusOutput{}, nil
+		}
+		return s.liveActivity.Status(), nil
+	})
+}
+
+func normalizeLiveActivityHexToken(raw string) (string, error) {
+	tok := strings.ToLower(strings.TrimSpace(raw))
+	if tok == "" {
+		return "", nil
+	}
+	if len(tok) < 64 || len(tok) > 512 || len(tok)%2 != 0 {
+		return "", fmt.Errorf("invalid push token length")
+	}
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return "", fmt.Errorf("push token must be hex")
+		}
+	}
+	return tok, nil
+}
+
+func normalizeAPNSRelayEndpoint(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return ""
+	}
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/v1/apns/live-activity"
+	}
+	return u.String()
+}
+
+func (p *liveActivityPusher) Register(in LiveActivityRegisterInput) error {
+	deviceID := strings.TrimSpace(in.DeviceID)
+	if deviceID == "" || len(deviceID) > 128 {
+		return fmt.Errorf("device_id is required")
+	}
+	pushTok, err := normalizeLiveActivityHexToken(in.PushToken)
+	if err != nil {
+		return fmt.Errorf("push_token: %w", err)
+	}
+	startTok, err := normalizeLiveActivityHexToken(in.PushToStartToken)
+	if err != nil {
+		return fmt.Errorf("push_to_start_token: %w", err)
+	}
+	if pushTok == "" && startTok == "" {
+		return fmt.Errorf("push_token or push_to_start_token is required")
+	}
+	env := strings.ToLower(strings.TrimSpace(in.Environment))
+	if env == "" {
+		env = "production"
+	}
+	if env != "production" && env != "sandbox" {
+		return fmt.Errorf("environment must be production or sandbox")
+	}
+	relayURL := normalizeAPNSRelayEndpoint(in.RelayURL)
+
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+	rec := p.devices[deviceID]
+	if rec == nil {
+		rec = &liveActivityDeviceRecord{DeviceID: deviceID}
+		p.devices[deviceID] = rec
+	}
+	if pushTok != "" {
+		if rec.PushToken != pushTok {
+			rec.lastContentHash = ""
+		}
+		rec.PushToken = pushTok
+		rec.ActivityID = strings.TrimSpace(in.ActivityID)
+		rec.remoteStartSent = false
+	}
+	if startTok != "" {
+		rec.PushToStartToken = startTok
+	}
+	rec.Environment = env
+	if loc := strings.TrimSpace(in.Locale); loc != "" {
+		rec.Locale = loc
+	}
+	if relayURL != "" {
+		rec.RelayURL = relayURL
+	}
+	if tok := strings.TrimSpace(in.RelayToken); tok != "" {
+		rec.RelayToken = tok
+	}
+	rec.UpdatedAtUnix = p.nowFn().Unix()
+	p.saveLocked()
+	hasSnap := p.hasSnap
+	p.mu.Unlock()
+
+	if !hasSnap && p.server.agent != nil {
+		p.NotifyIndex(p.server.agent.Index())
+	} else {
+		p.scheduleLockedCheck(false)
+	}
+	return nil
+}
+
+func (p *liveActivityPusher) Unregister(in LiveActivityUnregisterInput) {
+	deviceID := strings.TrimSpace(in.DeviceID)
+	if deviceID == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	rec := p.devices[deviceID]
+	if rec == nil {
+		return
+	}
+	actID := strings.TrimSpace(in.ActivityID)
+	if actID == "" || rec.ActivityID == "" || rec.ActivityID == actID {
+		rec.PushToken = ""
+		rec.ActivityID = ""
+		rec.lastContentHash = ""
+		rec.hadActiveOrAttention = false
+	}
+	if in.ClearStartToken {
+		rec.PushToStartToken = ""
+		rec.remoteStartSent = false
+	}
+	if rec.PushToken == "" && rec.PushToStartToken == "" {
+		delete(p.devices, deviceID)
+	}
+	p.saveLocked()
+}
+
+func (p *liveActivityPusher) resolveRelayLocked(rec *liveActivityDeviceRecord) (string, string) {
+	if envURL := normalizeAPNSRelayEndpoint(os.Getenv("KONG_APNS_RELAY_URL")); envURL != "" {
+		return envURL, strings.TrimSpace(os.Getenv("KONG_APNS_RELAY_TOKEN"))
+	}
+	p.server.mu.Lock()
+	srvURL := normalizeAPNSRelayEndpoint(p.server.settings.APNSRelayURL)
+	srvTok := strings.TrimSpace(p.server.settings.APNSRelayToken)
+	p.server.mu.Unlock()
+	if srvURL != "" {
+		return srvURL, srvTok
+	}
+	if rec != nil && rec.RelayURL != "" {
+		return rec.RelayURL, rec.RelayToken
+	}
+	return normalizeAPNSRelayEndpoint(DefaultAPNSRelayURL), ""
+}
+
+func (p *liveActivityPusher) Status() LiveActivityStatusOutput {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := LiveActivityStatusOutput{
+		RegisteredDevices: len(p.devices),
+		LastPushAtUnix:    p.lastPushAt,
+		LastPushError:     p.lastPushErr,
+	}
+	var sampleRec *liveActivityDeviceRecord
+	for _, rec := range p.devices {
+		if sampleRec == nil {
+			sampleRec = rec
+		}
+		if rec.PushToken != "" {
+			out.ActiveActivityTokens++
+		}
+		if rec.PushToStartToken != "" {
+			out.StartTokens++
+		}
+	}
+	relayURL, _ := p.resolveRelayLocked(sampleRec)
+	out.RelayURL = relayURL
+	out.RelayConfigured = relayURL != ""
+	return out
+}
+
+// NotifyIndex updates the cached agent index snapshot and schedules an
+// event-driven push check (0 work when no devices are registered).
+func (p *liveActivityPusher) NotifyIndex(snap agentsvc.IndexSnapshot) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.lastSnap = snap
+	p.hasSnap = true
+	noDevices := len(p.devices) == 0 || p.closed
+	p.mu.Unlock()
+	if noDevices {
+		return
+	}
+	p.scheduleLockedCheck(false)
+}
+
+// NotifySessionEvent reacts only to high-level lifecycle transitions (never
+// token-by-token stream deltas) so idle and streaming CPU overhead stay minimal.
+func (p *liveActivityPusher) NotifySessionEvent(ev agentsvc.SessionEvent) {
+	if p == nil {
+		return
+	}
+	immediate := false
+	switch ev.Type {
+	case "request_created", "request_resolved", "turn_completed", "turn_failed", "turn_interrupted":
+		immediate = true
+	case "turn_started", "session_status_changed":
+		immediate = false
+	default:
+		return
+	}
+	p.mu.Lock()
+	noDevices := len(p.devices) == 0 || p.closed
+	p.mu.Unlock()
+	if noDevices {
+		return
+	}
+	if p.server.agent != nil {
+		snap := p.server.agent.Index()
+		p.mu.Lock()
+		p.lastSnap = snap
+		p.hasSnap = true
+		p.mu.Unlock()
+	}
+	p.scheduleLockedCheck(immediate)
+}
+
+func (p *liveActivityPusher) scheduleLockedCheck(immediate bool) {
+	p.mu.Lock()
+	if p.closed || len(p.devices) == 0 {
+		p.mu.Unlock()
+		return
+	}
+	if immediate {
+		if p.debounceTimer != nil {
+			p.debounceTimer.Stop()
+			p.debounceTimer = nil
+		}
+		p.mu.Unlock()
+		go p.flush()
+		return
+	}
+	if p.debounceTimer != nil {
+		p.mu.Unlock()
+		return
+	}
+	p.debounceTimer = time.AfterFunc(liveActivityDebounceWindow, func() {
+		p.mu.Lock()
+		p.debounceTimer = nil
+		closed := p.closed
+		p.mu.Unlock()
+		if !closed {
+			p.flush()
+		}
+	})
+	p.mu.Unlock()
+}
+
+type liveActivityDispatchJob struct {
+	deviceID  string
+	tokenKind string // "update" | "start"
+	relayURL  string
+	relayTok  string
+	req       relay.APNSLiveActivityRequest
+}
+
+func (p *liveActivityPusher) flush() {
+	p.mu.Lock()
+	if p.closed || len(p.devices) == 0 || !p.hasSnap {
+		p.mu.Unlock()
+		return
+	}
+	snap := p.lastSnap
+	now := p.nowFn()
+	var jobs []liveActivityDispatchJob
+
+	for _, rec := range p.devices {
+		relayURL, relayTok := p.resolveRelayLocked(rec)
+		if relayURL == "" {
+			continue
+		}
+		state, hasActive := p.computeContentState(snap, rec, now)
+		if !hasActive {
+			rec.remoteStartSent = false
+			if rec.PushToken != "" && rec.hadActiveOrAttention {
+				// Transition cleanly to completed and end the remote Live Activity.
+				rec.hadActiveOrAttention = false
+				endReq := relay.APNSLiveActivityRequest{
+					Token:         rec.PushToken,
+					Environment:   rec.Environment,
+					Event:         "end",
+					Timestamp:     now.Unix(),
+					DismissalDate: now.Unix() + liveActivityDismissDelaySec,
+					Priority:      10,
+					ContentState:  state,
+				}
+				rec.lastContentHash = hashContentState(state)
+				jobs = append(jobs, liveActivityDispatchJob{
+					deviceID:  rec.DeviceID,
+					tokenKind: "update",
+					relayURL:  relayURL,
+					relayTok:  relayTok,
+					req:       endReq,
+				})
+				// Clear ended activity token; keep PushToStartToken for future sessions.
+				rec.PushToken = ""
+				rec.ActivityID = ""
+				p.saveLocked()
+			}
+			continue
+		}
+
+		hash := hashContentState(state)
+		if rec.PushToken != "" {
+			if rec.lastContentHash == hash {
+				continue
+			}
+			rec.lastContentHash = hash
+			rec.hadActiveOrAttention = true
+			rec.lastHeadline = state.Headline
+			rec.lastSessionID = state.SessionID
+			rec.lastDeepLink = state.DeepLink
+			priority := 5
+			if state.AttentionCount > 0 {
+				priority = 10
+			}
+			jobs = append(jobs, liveActivityDispatchJob{
+				deviceID:  rec.DeviceID,
+				tokenKind: "update",
+				relayURL:  relayURL,
+				relayTok:  relayTok,
+				req: relay.APNSLiveActivityRequest{
+					Token:        rec.PushToken,
+					Environment:  rec.Environment,
+					Event:        "update",
+					Timestamp:    now.Unix(),
+					StaleDate:    now.Unix() + liveActivityStaleTTLSeconds,
+					Priority:     priority,
+					ContentState: state,
+				},
+			})
+			continue
+		}
+
+		if rec.PushToStartToken != "" && !rec.remoteStartSent {
+			rec.remoteStartSent = true
+			rec.lastContentHash = hash
+			rec.hadActiveOrAttention = true
+			rec.lastHeadline = state.Headline
+			rec.lastSessionID = state.SessionID
+			rec.lastDeepLink = state.DeepLink
+			jobs = append(jobs, liveActivityDispatchJob{
+				deviceID:  rec.DeviceID,
+				tokenKind: "start",
+				relayURL:  relayURL,
+				relayTok:  relayTok,
+				req: relay.APNSLiveActivityRequest{
+					Token:          rec.PushToStartToken,
+					Environment:    rec.Environment,
+					Event:          "start",
+					Timestamp:      now.Unix(),
+					StaleDate:      now.Unix() + liveActivityStaleTTLSeconds,
+					Priority:       10,
+					AttributesType: "KongAgentActivityAttributes",
+					Attributes:     map[string]string{"label": "Kong"},
+					Alert: &relay.APNSLiveActivityAlert{
+						Title: state.Headline,
+						Body:  state.Subtitle,
+					},
+					ContentState: state,
+				},
+			})
+		}
+	}
+	ctx := p.pushCtx
+	p.mu.Unlock()
+
+	for _, job := range jobs {
+		p.dispatchJob(ctx, job)
+	}
+}
+
+func (p *liveActivityPusher) dispatchJob(ctx context.Context, job liveActivityDispatchJob) {
+	body, err := json.Marshal(job.req)
+	if err != nil {
+		return
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, job.relayURL, bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if job.relayTok != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+job.relayTok)
+	}
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		p.recordPushOutcome("", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	var out relay.APNSLiveActivityResponse
+	_ = json.Unmarshal(raw, &out)
+	if resp.StatusCode == http.StatusOK && out.OK {
+		p.recordPushOutcome(out.APNSID, "")
+		return
+	}
+	if resp.StatusCode == http.StatusGone || out.Unregistered {
+		p.evictDeadToken(job.deviceID, job.tokenKind, job.req.Token)
+	}
+	errMsg := out.Reason
+	if errMsg == "" {
+		errMsg = fmt.Sprintf("relay_status_%d", resp.StatusCode)
+	}
+	p.recordPushOutcome("", errMsg)
+}
+
+func (p *liveActivityPusher) recordPushOutcome(_ string, errMsg string) {
+	p.mu.Lock()
+	p.lastPushAt = p.nowFn().Unix()
+	p.lastPushErr = errMsg
+	p.mu.Unlock()
+}
+
+func (p *liveActivityPusher) evictDeadToken(deviceID, tokenKind, deadToken string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	rec := p.devices[deviceID]
+	if rec == nil {
+		return
+	}
+	switch tokenKind {
+	case "start":
+		if rec.PushToStartToken == deadToken {
+			rec.PushToStartToken = ""
+			rec.remoteStartSent = false
+		}
+	default:
+		if rec.PushToken == deadToken {
+			rec.PushToken = ""
+			rec.ActivityID = ""
+			rec.lastContentHash = ""
+		}
+	}
+	if rec.PushToken == "" && rec.PushToStartToken == "" {
+		delete(p.devices, deviceID)
+	}
+	p.saveLocked()
+}
+
+func hashContentState(s relay.APNSLiveActivityContentState) string {
+	// Exclude UpdatedAtUnix from dirty-check hash so wall-clock ticks don't cause redundant pushes.
+	cp := s
+	cp.UpdatedAtUnix = 0
+	raw, _ := json.Marshal(cp)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+type liveActivityStrings struct {
+	approvalLong  string
+	inputLong     string
+	failedLong    string
+	running       string
+	completed     string
+	approvalShort string
+	inputShort    string
+	failedShort   string
+	doneShort     string
+	outOfDate     string
+	untitled      string
+	activeCount   func(n int) string
+	needAttention func(n int) string
+	othersSuffix  func(n int) string
+}
+
+func stringsForLiveActivityLocale(locale string) liveActivityStrings {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(locale)), "zh") {
+		return liveActivityStrings{
+			approvalLong:  "等待批准",
+			inputLong:     "等待回复",
+			failedLong:    "执行失败",
+			running:       "正在处理",
+			completed:     "已完成",
+			approvalShort: "待审批",
+			inputShort:    "待回复",
+			failedShort:   "失败",
+			doneShort:     "完成",
+			outOfDate:     "状态已过期",
+			untitled:      "未命名会话",
+			activeCount:   func(n int) string { return fmt.Sprintf("%d 个活跃会话", n) },
+			needAttention: func(n int) string { return fmt.Sprintf("%d 个待处理", n) },
+			othersSuffix:  func(n int) string { return fmt.Sprintf("另有 %d 个会话", n) },
+		}
+	}
+	return liveActivityStrings{
+		approvalLong:  "Approval needed",
+		inputLong:     "Waiting for reply",
+		failedLong:    "Turn failed",
+		running:       "Working",
+		completed:     "Finished",
+		approvalShort: "Approval",
+		inputShort:    "Reply",
+		failedShort:   "Failed",
+		doneShort:     "Done",
+		outOfDate:     "Out of date",
+		untitled:      "Untitled thread",
+		activeCount: func(n int) string {
+			if n == 1 {
+				return "1 active agent"
+			}
+			return fmt.Sprintf("%d active agents", n)
+		},
+		needAttention: func(n int) string {
+			if n == 1 {
+				return "1 needs attention"
+			}
+			return fmt.Sprintf("%d need attention", n)
+		},
+		othersSuffix: func(n int) string { return fmt.Sprintf("+%d more", n) },
+	}
+}
+
+func (p *liveActivityPusher) computeContentState(
+	snap agentsvc.IndexSnapshot,
+	rec *liveActivityDeviceRecord,
+	now time.Time,
+) (relay.APNSLiveActivityContentState, bool) {
+	str := stringsForLiveActivityLocale(rec.Locale)
+	projNames := make(map[string]string, len(snap.Projects))
+	for _, pr := range snap.Projects {
+		projNames[pr.ID] = strings.TrimSpace(pr.Name)
+	}
+
+	type candidate struct {
+		sess      agentsvc.Session
+		priority  int // 4=approval, 3=input, 2=failed, 1=running
+		phase     string
+		startedAt int64
+	}
+
+	var (
+		activeCount    int
+		attentionCount int
+		cands          []candidate
+	)
+
+	for _, sess := range snap.Sessions {
+		if sess.ArchivedAt != nil || sess.IsHiddenChild() {
+			continue
+		}
+		hasApproval := sess.PendingApprovalCount > 0
+		hasInput := false
+		if p.server.agent != nil && (sess.PendingCount > 0 || sess.PendingApprovalCount > 0) {
+			for _, req := range p.server.agent.PendingRequests(sess.ID) {
+				if req.Kind == "user_input" || req.Kind == "ask_user" {
+					hasInput = true
+				} else {
+					hasApproval = true
+				}
+			}
+		} else if sess.PendingCount > 0 && !hasApproval {
+			hasInput = true
+		}
+
+		isRunning := sess.Status == "running" || sess.HasActiveWork()
+		isFailed := !isRunning && sess.Status == "error"
+
+		if isRunning {
+			activeCount++
+		}
+		if hasApproval || hasInput || isFailed {
+			attentionCount++
+		}
+
+		var prio int
+		var phase string
+		switch {
+		case hasApproval:
+			prio, phase = 4, "waiting_for_approval"
+		case hasInput:
+			prio, phase = 3, "waiting_for_input"
+		case isFailed:
+			prio, phase = 2, "failed"
+		case isRunning:
+			prio, phase = 1, "running"
+		default:
+			continue
+		}
+
+		startSec := int64(0)
+		if sess.TurnStartedAt != nil && *sess.TurnStartedAt > 0 {
+			startSec = *sess.TurnStartedAt / 1000
+		} else if sess.UpdatedAt > 0 {
+			startSec = sess.UpdatedAt / 1000
+		}
+		cands = append(cands, candidate{sess: sess, priority: prio, phase: phase, startedAt: startSec})
+	}
+
+	if len(cands) == 0 {
+		headline := rec.lastHeadline
+		if headline == "" {
+			headline = str.completed
+		}
+		return relay.APNSLiveActivityContentState{
+			ActiveCount:    0,
+			AttentionCount: 0,
+			Phase:          "completed",
+			Headline:       headline,
+			Subtitle:       str.completed,
+			SessionID:      rec.lastSessionID,
+			DeepLink:       rec.lastDeepLink,
+			UpdatedAtUnix:  now.Unix(),
+			HeaderTitle:    str.completed,
+			StaleLabel:     str.outOfDate,
+			DoneLabel:      str.doneShort,
+			Rows:           []relay.APNSLiveActivityRow{},
+		}, false
+	}
+
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].priority != cands[j].priority {
+			return cands[i].priority > cands[j].priority
+		}
+		if cands[i].sess.UpdatedAt != cands[j].sess.UpdatedAt {
+			return cands[i].sess.UpdatedAt > cands[j].sess.UpdatedAt
+		}
+		return cands[i].sess.ID < cands[j].sess.ID
+	})
+
+	shortLabel := func(phase string) string {
+		switch phase {
+		case "waiting_for_approval":
+			return str.approvalShort
+		case "waiting_for_input":
+			return str.inputShort
+		case "failed":
+			return str.failedShort
+		default:
+			return str.running
+		}
+	}
+	longLabel := func(phase string) string {
+		switch phase {
+		case "waiting_for_approval":
+			return str.approvalLong
+		case "waiting_for_input":
+			return str.inputLong
+		case "failed":
+			return str.failedLong
+		default:
+			return str.running
+		}
+	}
+
+	rowCount := min(len(cands), liveActivityMaxRows)
+	rows := make([]relay.APNSLiveActivityRow, 0, rowCount)
+	for _, cand := range cands[:rowCount] {
+		title := strings.TrimSpace(cand.sess.Title)
+		if title == "" {
+			title = str.untitled
+		}
+		rows = append(rows, relay.APNSLiveActivityRow{
+			SessionID:   cand.sess.ID,
+			Title:       title,
+			Project:     projNames[cand.sess.ProjectID],
+			Phase:       cand.phase,
+			StatusLabel: shortLabel(cand.phase),
+			DeepLink:    "kong://session/" + url.PathEscape(cand.sess.ID),
+		})
+	}
+
+	best := cands[0]
+	subtitleParts := []string{longLabel(best.phase)}
+	if rows[0].Project != "" {
+		subtitleParts = append(subtitleParts, rows[0].Project)
+	}
+	if other := len(cands) - 1; other > 0 {
+		subtitleParts = append(subtitleParts, str.othersSuffix(other))
+	}
+
+	attentionLabel := ""
+	compactLabel := ""
+	if attentionCount > 0 {
+		attentionLabel = str.needAttention(attentionCount)
+		if attentionCount == 1 {
+			compactLabel = shortLabel(best.phase)
+		} else {
+			compactLabel = strconv.Itoa(attentionCount)
+		}
+	}
+
+	return relay.APNSLiveActivityContentState{
+		ActiveCount:    activeCount,
+		AttentionCount: attentionCount,
+		Phase:          best.phase,
+		Headline:       rows[0].Title,
+		Subtitle:       strings.Join(subtitleParts, " · "),
+		SessionID:      best.sess.ID,
+		DeepLink:       rows[0].DeepLink,
+		StartedAtUnix:  best.startedAt,
+		UpdatedAtUnix:  now.Unix(),
+		HeaderTitle:    str.activeCount(len(cands)),
+		AttentionLabel: attentionLabel,
+		CompactLabel:   compactLabel,
+		StaleLabel:     str.outOfDate,
+		DoneLabel:      str.doneShort,
+		Rows:           rows,
+	}, true
+}

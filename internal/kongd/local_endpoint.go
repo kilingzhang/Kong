@@ -1,4 +1,4 @@
-//go:build unix && !ios && !android
+//go:build !ios && !android
 
 package kongd
 
@@ -150,7 +150,7 @@ func helperActivationCommitted(serverDir string) bool {
 // path. A stale home-directory spelling is replaced with the canonical socket
 // under the current state directory.
 func socketStillBelongsToEndpoint(socketPath, endpoint string) bool {
-	if st, err := os.Stat(socketPath); err == nil && st.Mode()&os.ModeSocket != 0 {
+	if st, err := os.Lstat(socketPath); err == nil && st.Mode()&os.ModeSocket != 0 {
 		return true
 	}
 	decoded, err := ParseUnixEndpoint(endpoint)

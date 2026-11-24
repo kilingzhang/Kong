@@ -1691,6 +1691,69 @@ func TestNewServiceRecoversStaleRunningSessions(t *testing.T) {
 	}
 }
 
+// Reopen just the durable session metadata, as a fresh server would after losing its runtime.
+func checkBackgroundRestartFromDisk(t *testing.T, svc *Service, sessionID string, wantStatus string, wantContinue bool) {
+	t.Helper()
+	stateDir := t.TempDir()
+	data, err := os.ReadFile(svc.store.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "agent_store.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	got, _, found := restarted.store.FindSession(sessionID)
+	if !found || got.Status != wantStatus || got.InterruptedByRestart != wantContinue || got.HasActiveWork() || got.TurnStartedAt != nil {
+		t.Errorf("after restart: status=%q continue=%v active=%v started=%v, want status=%q continue=%v and no live work",
+			got.Status, got.InterruptedByRestart, got.HasActiveWork(), got.TurnStartedAt, wantStatus, wantContinue)
+	}
+}
+
+func TestProviderBackgroundWorkRestartRecovery(t *testing.T) {
+	svc, err := New(Options{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	proj, _, err := svc.AddProject("Background recovery", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.CreateSession(proj.ID, "Build", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &stubBgCountProviderSession{}
+	svc.providerMu.Lock()
+	svc.providerSessions[sess.ID] = &managedProviderSession{ps: provider}
+	svc.providerMu.Unlock()
+	setCount := func(n int32) {
+		provider.bgCount.Store(n)
+		svc.handleDriverSessionEvent(sess.ID, SessionEvent{Type: "background_tasks_changed", BackgroundTaskCount: int(n)})
+	}
+
+	setCount(2)
+	svc.handleDriverSessionEvent(sess.ID, SessionEvent{Type: "turn_completed", TurnID: "t1", Status: "completed"})
+	setCount(1)
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "interrupted", true)
+	setCount(0)
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "idle", false)
+
+	setCount(1)
+	svc.setSessionAwaitingInput(sess.ID, true)
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "interrupted", false)
+	svc.setSessionAwaitingInput(sess.ID, false)
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	checkBackgroundRestartFromDisk(t, svc, sess.ID, "interrupted", true)
+}
+
 func TestStartTurnConsumesRestartInterruptionMarker(t *testing.T) {
 	tmp := t.TempDir()
 	repoDir := filepath.Join(tmp, "repo")

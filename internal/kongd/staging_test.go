@@ -399,6 +399,116 @@ func TestStagePrebuiltServerHelperPreservesSignatureAndIcon(t *testing.T) {
 		t.Fatalf("valid prebuilt helper not reused: %s, %v", again, err)
 	}
 }
+
+func TestStagePrebuiltServerHelperSymlinkedLayouts(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("AppKit bundle staging is macOS-specific")
+	}
+	running, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeSignedHelper := func(prebuilt string) string {
+		prebuiltContents := filepath.Join(prebuilt, "Contents")
+		if err := writeFileAtomic(filepath.Join(prebuiltContents, "MacOS", "kong"), data, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeFileAtomic(filepath.Join(prebuiltContents, "Info.plist"), []byte(helperAppInfoPlist), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeFileAtomic(filepath.Join(prebuiltContents, "Resources", "AppIcon.icns"), []byte("prebuilt-icon"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range []string{
+			filepath.Join(prebuiltContents, "MacOS", "kong"),
+			prebuilt,
+		} {
+			out, err := exec.Command("/usr/bin/codesign", "--force", "--identifier", ServerBundleID, "--sign", "-", target).CombinedOutput()
+			if err != nil {
+				t.Fatalf("sign prebuilt helper fixture: %v: %s", err, out)
+			}
+		}
+		return helperCDHash(t, prebuilt)
+	}
+
+	t.Run("AppBundleHelpersSymlink", func(t *testing.T) {
+		root := t.TempDir()
+		cfg, err := ResolveConfig(Config{StateDir: filepath.Join(root, "state")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents := filepath.Join(root, "Kong.app", "Contents")
+		prebuilt := filepath.Join(contents, serverHelperAppResourceDir, serverHelperAppName)
+		before := makeSignedHelper(prebuilt)
+
+		helperDir := filepath.Join(contents, "Helpers")
+		if err := os.MkdirAll(helperDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		helperLink := filepath.Join(helperDir, "kong")
+		if err := os.Symlink(filepath.Join("..", "Resources", "KongServer", serverHelperAppName, "Contents", "MacOS", "kong"), helperLink); err != nil {
+			t.Fatal(err)
+		}
+		if got := prebuiltServerHelperApp(helperLink); got == "" {
+			t.Fatalf("prebuiltServerHelperApp(%s) returned empty", helperLink)
+		}
+		staged, err := stageServerHelperBundle(cfg, helperLink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stagedApp := filepath.Dir(filepath.Dir(filepath.Dir(staged)))
+		if after := helperCDHash(t, stagedApp); after != before {
+			t.Fatalf("staging re-signed symlinked bundle helper: CDHash %s -> %s", before, after)
+		}
+	})
+
+	t.Run("StandaloneBinSymlink", func(t *testing.T) {
+		root := t.TempDir()
+		cfg, err := ResolveConfig(Config{StateDir: filepath.Join(root, "state")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		installRoot := filepath.Join(root, "install")
+		prebuilt := filepath.Join(installRoot, serverHelperAppName)
+		before := makeSignedHelper(prebuilt)
+
+		binDir := filepath.Join(installRoot, "bin")
+		if err := os.MkdirAll(binDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		binLink := filepath.Join(binDir, "kong")
+		if err := os.Symlink(filepath.Join("..", serverHelperAppName, "Contents", "MacOS", "kong"), binLink); err != nil {
+			t.Fatal(err)
+		}
+		if got := prebuiltServerHelperApp(binLink); got == "" {
+			t.Fatalf("prebuiltServerHelperApp(%s) returned empty", binLink)
+		}
+		staged, err := stageServerHelperBundle(cfg, binLink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stagedApp := filepath.Dir(filepath.Dir(filepath.Dir(staged)))
+		if after := helperCDHash(t, stagedApp); after != before {
+			t.Fatalf("staging re-signed standalone symlinked helper: CDHash %s -> %s", before, after)
+		}
+	})
+
+	t.Run("SelfEditedSlotIgnored", func(t *testing.T) {
+		root := t.TempDir()
+		slotBin := filepath.Join(root, "creation", "builds", "slot-a", "kong")
+		if err := writeFileAtomic(slotBin, data, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if got := prebuiltServerHelperApp(slotBin); got != "" {
+			t.Fatalf("self-edited slot must not match prebuilt helper, got %q", got)
+		}
+	})
+}
 func TestStartDoesNotFallbackAfterStagingFailure(t *testing.T) {
 	t.Parallel()
 	cfg, err := ResolveConfig(Config{StateDir: t.TempDir(), Executable: "/missing/kong", StageBin: true, DetachMode: "setsid"})

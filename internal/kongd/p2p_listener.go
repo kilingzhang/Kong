@@ -14,10 +14,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"kong/internal/irohp2p"
 	"kong/internal/kongd/p2p"
+
+	"github.com/egoist/mygo/native"
 )
 
 const (
@@ -85,13 +88,17 @@ type p2pListenerService struct {
 	mu sync.Mutex
 
 	// Iroh hybrid P2P endpoint (Ed25519-authenticated QUIC + instant relay + automatic UDP hole punching).
-	irohEP               irohp2p.Endpoint
-	irohCancel           context.CancelFunc
-	irohInfo             irohp2p.EndpointInfo
-	irohCustomRelayURL   string
-	irohDisableDiscovery bool
-	irohStreamLn         *streamListener
-	irohHTTP             *http.Server
+	irohEP                     irohp2p.Endpoint
+	irohCancel                 context.CancelFunc
+	irohInfo                   irohp2p.EndpointInfo
+	irohCustomRelayURL         string
+	irohActiveProxyURL         string
+	irohDisableDiscovery       bool
+	irohDisableDefaultRelays   bool
+	irohStreamLn             *streamListener
+	irohHTTP                 *http.Server
+	irohReprobing            atomic.Bool
+	irohLastNetworkNotifyAt  time.Time
 
 	lastProbe p2p.ProbeResult
 	closed    bool
@@ -134,14 +141,48 @@ func (p *p2pListenerService) IrohInfo() irohp2p.EndpointInfo {
 }
 
 // NotifyNetworkChanged tells the running Iroh endpoint (if active) that OS network
-// interfaces changed so it immediately re-probes direct UDP and home relay paths.
+// interfaces changed so it immediately re-probes direct UDP and home relay paths,
+// and re-evaluates direct vs proxy relay reachability/latency in the background.
 func (p *p2pListenerService) NotifyNetworkChanged() {
+	now := time.Now()
 	p.mu.Lock()
 	ep := p.irohEP
-	p.mu.Unlock()
-	if ep != nil {
-		_ = ep.NetworkChanged()
+	customRelay := p.irohCustomRelayURL
+	disableDisc := p.irohDisableDiscovery
+	disableDefRelays := p.irohDisableDefaultRelays
+	curProxy := p.irohActiveProxyURL
+	closed := p.closed
+	if ep == nil || closed {
+		p.mu.Unlock()
+		return
 	}
+	if !p.irohLastNetworkNotifyAt.IsZero() && now.Sub(p.irohLastNetworkNotifyAt) < p2pNetworkNotifyCooldown {
+		p.mu.Unlock()
+		return
+	}
+	p.irohLastNetworkNotifyAt = now
+	p.mu.Unlock()
+	invalidateAdaptiveIrohProxyCache()
+	_ = ep.NetworkChanged()
+	if !p.irohReprobing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer p.irohReprobing.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		effDisableDef := p.owner.cfg.IrohDisableDefaultRelay || disableDefRelays
+		nextProxy := resolveAdaptiveIrohProxy(ctx, customRelay, effDisableDef)
+		if nextProxy == curProxy {
+			return
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.closed || p.irohEP != ep || p.irohCustomRelayURL != customRelay || p.irohDisableDefaultRelays != disableDefRelays || p.irohActiveProxyURL != curProxy {
+			return
+		}
+		p.ensureIrohWithProxyLocked(customRelay, disableDisc, disableDefRelays, nextProxy, true)
+	}()
 }
 
 func loadOrCreateIrohSecretKey(serverDir string) (string, error) {
@@ -166,10 +207,17 @@ func loadOrCreateIrohSecretKey(serverDir string) (string, error) {
 	return encoded, nil
 }
 
-func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePublicDiscovery bool) {
+func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePublicDiscovery bool, disableDefaultRelays bool) {
+	p.ensureIrohWithProxyLocked(customRelayURL, disablePublicDiscovery, disableDefaultRelays, "", false)
+}
+
+func (p *p2pListenerService) ensureIrohWithProxyLocked(customRelayURL string, disablePublicDiscovery bool, disableDefaultRelays bool, overrideProxyURL string, forceProxy bool) {
 	trimmedRelay := strings.TrimSpace(customRelayURL)
 	if p.irohEP != nil {
-		if p.irohCustomRelayURL == trimmedRelay && p.irohDisableDiscovery == disablePublicDiscovery {
+		if !forceProxy && p.irohCustomRelayURL == trimmedRelay && p.irohDisableDiscovery == disablePublicDiscovery && p.irohDisableDefaultRelays == disableDefaultRelays {
+			return
+		}
+		if forceProxy && p.irohCustomRelayURL == trimmedRelay && p.irohDisableDiscovery == disablePublicDiscovery && p.irohDisableDefaultRelays == disableDefaultRelays && p.irohActiveProxyURL == overrideProxyURL {
 			return
 		}
 		p.stopLocked()
@@ -190,12 +238,18 @@ func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePubl
 		p.owner.logger.Printf("iroh secret key: %v", err)
 		return
 	}
-	startCtx, cancelStart := context.WithTimeout(context.Background(), 8*time.Second)
+	effDisableDefault := p.owner.cfg.IrohDisableDefaultRelay || disableDefaultRelays
+	startCtx, cancelStart := context.WithTimeout(context.Background(), 10*time.Second)
+	chosenProxy := overrideProxyURL
+	if !forceProxy {
+		chosenProxy = resolveAdaptiveIrohProxy(startCtx, trimmedRelay, effDisableDefault)
+	}
 	info, err := ep.Start(startCtx, irohp2p.EndpointConfig{
 		SecretKeyHex:         secretHex,
 		ALPN:                 p2p.ALPN,
 		RelayURL:             trimmedRelay,
-		DisableDefaultRelays: p.owner.cfg.IrohDisableDefaultRelay,
+		ProxyURL:             chosenProxy,
+		DisableDefaultRelays: effDisableDefault,
 		DisableDiscovery:     p.owner.cfg.IrohDisableDiscovery || disablePublicDiscovery,
 	})
 	cancelStart()
@@ -203,6 +257,9 @@ func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePubl
 		_ = ep.Close()
 		p.owner.logger.Printf("start iroh P2P endpoint: %v", err)
 		return
+	}
+	if chosenProxy != "" {
+		p.owner.logger.Printf("iroh P2P relay route selected proxy %s", chosenProxy)
 	}
 
 	acceptCtx, acceptCancel := context.WithCancel(context.Background())
@@ -212,8 +269,15 @@ func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePubl
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			if sc, ok := c.(*irohStreamConn); ok && sc.hub != nil {
-				return withIrohDatagramHub(ctx, sc.hub)
+			if sc, ok := c.(*irohStreamConn); ok {
+				if sc.hub != nil {
+					ctx = withIrohDatagramHub(ctx, sc.hub)
+				}
+				if sc.Conn != nil && sc.Conn.RemoteAddr() != nil {
+					if rid := strings.TrimSpace(sc.Conn.RemoteAddr().String()); IsIrohEndpointID(rid) {
+						ctx = context.WithValue(ctx, ctxKeyIrohRemoteID{}, strings.ToLower(rid))
+					}
+				}
 			}
 			return ctx
 		},
@@ -223,7 +287,9 @@ func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePubl
 	p.irohCancel = acceptCancel
 	p.irohInfo = info
 	p.irohCustomRelayURL = trimmedRelay
+	p.irohActiveProxyURL = chosenProxy
 	p.irohDisableDiscovery = disablePublicDiscovery
+	p.irohDisableDefaultRelays = disableDefaultRelays
 	p.irohStreamLn = streamLn
 	p.irohHTTP = httpSrv
 
@@ -234,7 +300,7 @@ func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePubl
 	}()
 	go p.acceptIrohLoop(acceptCtx, ep, info.EndpointID, streamLn)
 
-	if !p.owner.cfg.IrohDisableDefaultRelay || trimmedRelay != "" {
+	if !effDisableDefault || trimmedRelay != "" {
 		go func() {
 			onlineCtx, cancelOnline := context.WithTimeout(acceptCtx, 12*time.Second)
 			defer cancelOnline()
@@ -255,11 +321,37 @@ func (p *p2pListenerService) ensureIrohLocked(customRelayURL string, disablePubl
 
 func (p *p2pListenerService) acceptIrohLoop(ctx context.Context, ep irohp2p.Endpoint, localID string, streamLn *streamListener) {
 	sem := make(chan struct{}, p2pMaxConcurrentIrohConns)
+	var errBackoff time.Duration
 	for {
 		conn, err := ep.Accept(ctx)
 		if err != nil {
-			return
+			if ctx.Err() != nil || errors.Is(err, native.ErrClosed) || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			p.mu.Lock()
+			stale := p.closed || (p.irohEP != nil && p.irohEP != ep)
+			p.mu.Unlock()
+			if stale {
+				return
+			}
+			if p.owner != nil && p.owner.logger != nil {
+				p.owner.logger.Printf("iroh P2P accept error (continuing): %v", err)
+			}
+			if errBackoff == 0 {
+				errBackoff = 100 * time.Millisecond
+			} else {
+				errBackoff = min(errBackoff*2, time.Second)
+			}
+			timer := time.NewTimer(errBackoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			continue
 		}
+		errBackoff = 0
 		select {
 		case sem <- struct{}{}:
 		default:
@@ -293,7 +385,7 @@ func (p *p2pListenerService) acceptIrohLoop(ctx context.Context, ep irohp2p.Endp
 }
 
 // Reconcile starts, stops, or updates Kong's Iroh hybrid P2P listener according to settings.
-func (p *p2pListenerService) Reconcile(wantP2P bool, customRelayURL string, disablePublicDiscovery bool) error {
+func (p *p2pListenerService) Reconcile(wantP2P bool, customRelayURL string, disablePublicDiscovery bool, disableDefaultRelays bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
@@ -303,7 +395,7 @@ func (p *p2pListenerService) Reconcile(wantP2P bool, customRelayURL string, disa
 		p.stopLocked()
 		return nil
 	}
-	p.ensureIrohLocked(customRelayURL, disablePublicDiscovery)
+	p.ensureIrohLocked(customRelayURL, disablePublicDiscovery, disableDefaultRelays)
 	return nil
 }
 
@@ -342,11 +434,32 @@ func (p *p2pListenerService) ServeRelayedConn(raw net.Conn) {
 	ln.Push(tlsConn)
 }
 
+// AddPeerAddr injects newly discovered peer direct/relay coordinates into the
+// server's live Iroh endpoint so inbound/outbound upgrades happen without restart.
+func (p *p2pListenerService) AddPeerAddr(peer irohp2p.PeerAddr) {
+	if p == nil {
+		return
+	}
+	peer.EndpointID = strings.ToLower(strings.TrimSpace(peer.EndpointID))
+	if !IsIrohEndpointID(peer.EndpointID) {
+		return
+	}
+	p.mu.Lock()
+	ep := p.irohEP
+	p.mu.Unlock()
+	if ep != nil {
+		_ = ep.AddPeerAddr(peer)
+	}
+}
+
 // Probe refreshes the active Iroh endpoint's relay/direct status on demand.
 func (p *p2pListenerService) Probe(ctx context.Context, force bool) p2p.ProbeResult {
 	p.mu.Lock()
 	irohEP := p.irohEP
 	customRelay := p.irohCustomRelayURL
+	disableDisc := p.irohDisableDiscovery
+	disableDefRelays := p.irohDisableDefaultRelays
+	curProxy := p.irohActiveProxyURL
 	if p.closed || irohEP == nil {
 		p.mu.Unlock()
 		return p2p.ProbeResult{}
@@ -358,11 +471,23 @@ func (p *p2pListenerService) Probe(ctx context.Context, force bool) p2p.ProbeRes
 	}
 	p.mu.Unlock()
 
+	effDisableDefault := p.owner.cfg.IrohDisableDefaultRelay || disableDefRelays
 	if force {
-		_ = irohEP.NetworkChanged()
+		invalidateAdaptiveIrohProxyCache()
+		if nextProxy := resolveAdaptiveIrohProxy(ctx, customRelay, effDisableDefault); nextProxy != curProxy {
+			p.mu.Lock()
+			if !p.closed && p.irohEP == irohEP && p.irohCustomRelayURL == customRelay && p.irohDisableDefaultRelays == disableDefRelays && p.irohActiveProxyURL == curProxy {
+				p.ensureIrohWithProxyLocked(customRelay, disableDisc, disableDefRelays, nextProxy, true)
+				irohEP = p.irohEP
+				curProxy = p.irohActiveProxyURL
+			}
+			p.mu.Unlock()
+		} else {
+			_ = irohEP.NetworkChanged()
+		}
 	}
 	info, err := irohEP.Info()
-	if err == nil && force && !info.RelayConnected && (!p.owner.cfg.IrohDisableDefaultRelay || customRelay != "") {
+	if err == nil && force && !info.RelayConnected && (!effDisableDefault || customRelay != "") {
 		oCtx, oCancel := context.WithTimeout(ctx, 5*time.Second)
 		if onlineInfo, oErr := irohEP.WaitOnline(oCtx); oErr == nil {
 			info = onlineInfo
@@ -370,13 +495,36 @@ func (p *p2pListenerService) Probe(ctx context.Context, force bool) p2p.ProbeRes
 		oCancel()
 	}
 
+	directAddrs := uniqueTrimmedStrings(info.DirectAddrs)
+	publicAddrs, fakeIPTUN := ClassifyIrohDirectAddrs(directAddrs)
+	var relayProbes []p2p.RelayProbeResult
+	if force && (!isTestBinary() || strings.TrimSpace(customRelay) != "") {
+		targets := parseIrohRelayProbeTargets(customRelay, effDisableDefault)
+		relayProbes = probeIrohRelaysDetailed(ctx, targets, curProxy, nil)
+		for _, pr := range relayProbes {
+			if pr.FakeIP {
+				fakeIPTUN = true
+				break
+			}
+		}
+	}
+	hasPublicAddr := len(publicAddrs) > 0
+	warnings := buildP2PProbeWarnings(info.RelayConnected, hasPublicAddr, fakeIPTUN, info.RelayURL, relayProbes)
+
 	res := p2p.ProbeResult{
-		IrohEndpointID: info.EndpointID,
-		IrohRelayURL:   info.RelayURL,
-		RelayConnected: info.RelayConnected,
-		RelayError:     strings.TrimSpace(info.RelayError),
-		DirectAddrs:    append([]string(nil), info.DirectAddrs...),
-		ProbedAt:       time.Now().UTC(),
+		IrohEndpointID:    info.EndpointID,
+		IrohRelayURL:      info.RelayURL,
+		RelayConnected:    info.RelayConnected,
+		RelayError:        strings.TrimSpace(info.RelayError),
+		DirectAddrs:       directAddrs,
+		PublicAddrs:       publicAddrs,
+		HasPublicAddr:     hasPublicAddr,
+		FakeIPTUNDetected: fakeIPTUN,
+		ActiveProxyURL:    curProxy,
+		HolePunchReady:    hasPublicAddr,
+		Warnings:          warnings,
+		RelayProbes:       relayProbes,
+		ProbedAt:          time.Now().UTC(),
 	}
 
 	p.mu.Lock()
@@ -411,6 +559,7 @@ func (p *p2pListenerService) stopLocked() {
 	}
 	p.irohInfo = irohp2p.EndpointInfo{}
 	p.irohCustomRelayURL = ""
+	p.irohActiveProxyURL = ""
 	p.irohDisableDiscovery = false
 }
 
@@ -432,14 +581,28 @@ func (p *p2pListenerService) Close() {
 	p.relayMu.Unlock()
 }
 
+type ctxKeyIrohRemoteID struct{}
+
+func irohRemoteIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(ctxKeyIrohRemoteID{}).(string)
+	return strings.TrimSpace(v)
+}
+
 func (s *Server) authorizeP2PRequest(r *http.Request) (Principal, error) {
+	remoteAddr := r.RemoteAddr
+	if id := irohRemoteIDFromContext(r.Context()); id != "" {
+		remoteAddr = "p2p://" + id
+	}
 	return Principal{
 		Kind:       "anonymous",
 		Admission:  AdmissionAnonymous,
 		Transport:  "p2p",
 		Path:       "p2p",
 		Display:    "p2p",
-		RemoteAddr: r.RemoteAddr,
+		RemoteAddr: remoteAddr,
 	}, nil
 }
 
@@ -470,10 +633,17 @@ func (s *Server) applyIrohEndpointInfo(info irohp2p.EndpointInfo) {
 	if info.RelayURL != "" {
 		next.IrohRelayURL = info.RelayURL
 	}
+	next.IrohDirectAddrs = uniqueTrimmedStrings(info.DirectAddrs)
+	pubAddrs, fakeIPTUN := ClassifyIrohDirectAddrs(next.IrohDirectAddrs)
+	next.IrohHasPublicAddr = len(pubAddrs) > 0
+	next.IrohFakeIPTUN = fakeIPTUN
 	next.IrohRelayConnected = info.RelayConnected
 	next.IrohRelayError = strings.TrimSpace(info.RelayError)
 	changed := next.IrohEndpointID != s.network.IrohEndpointID ||
 		next.IrohRelayURL != s.network.IrohRelayURL ||
+		strings.Join(next.IrohDirectAddrs, ",") != strings.Join(s.network.IrohDirectAddrs, ",") ||
+		next.IrohHasPublicAddr != s.network.IrohHasPublicAddr ||
+		next.IrohFakeIPTUN != s.network.IrohFakeIPTUN ||
 		next.IrohRelayConnected != s.network.IrohRelayConnected ||
 		next.IrohRelayError != s.network.IrohRelayError ||
 		strings.Join(next.P2PAddresses, ",") != strings.Join(s.network.P2PAddresses, ",")

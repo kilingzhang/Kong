@@ -212,20 +212,29 @@ func (s *Service) pendingCountForSession(sessionID string) int {
 	return count
 }
 
-func (s *Service) applySessionBackgroundState(sess *Session, state agySessionBackgroundState) {
+func (s *Service) applySessionBackgroundState(sess *Session, state sessionBackgroundState) {
 	if sess == nil {
 		return
 	}
 	sess.BackgroundTaskCount = state.count
+	sess.BackgroundWakeupPending = state.wakeupPending
 	if state.count > 0 {
 		sess.BackgroundTaskStalledSinceMs = state.stalledSinceMs
+	} else {
+		sess.BackgroundTaskStalledSinceMs = 0
+	}
+	if state.count > 0 || state.wakeupPending {
+		// Project finite background tasks and post-task wakeup handoffs as "running"
+		// across Index, Hydrate, Live Activity, and older remote/iOS clients while
+		// keeping the persisted store status untouched on disk.
+		if sess.Status == "idle" {
+			sess.Status = "running"
+		}
 		if sess.TurnStartedAt == nil {
 			if cycleStart := s.currentTurnCycleStartedAt(sess.ID); cycleStart > 0 {
 				sess.TurnStartedAt = &cycleStart
 			}
 		}
-	} else {
-		sess.BackgroundTaskStalledSinceMs = 0
 	}
 }
 

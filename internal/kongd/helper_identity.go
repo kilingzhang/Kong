@@ -11,16 +11,16 @@ import (
 	"strings"
 )
 
-// HostCapHelperRequirements is the code identity a production helper must
+// RemoteHostHelperRequirements is the code identity a production helper must
 // carry before it may offer the desktop (spec §18.6).
-type HostCapHelperRequirements struct {
+type RemoteHostHelperRequirements struct {
 	BundleID    string
 	TeamID      string
 	Requirement string
 }
 
-// hostCapHelperIdentity is the parsed subset of `codesign -d --verbose=4`.
-type hostCapHelperIdentity struct {
+// remoteHostHelperIdentity is the parsed subset of `codesign -d --verbose=4`.
+type remoteHostHelperIdentity struct {
 	Identifier     string
 	TeamIdentifier string
 	Flags          string
@@ -29,15 +29,15 @@ type hostCapHelperIdentity struct {
 	Requirement    string
 }
 
-// hostCapCodesignRunner is injectable so identity tests never touch Keychain
+// remoteHostCodesignRunner is injectable so identity tests never touch Keychain
 // or a real signature.
-var hostCapCodesignRunner = func(args ...string) (string, error) {
+var remoteHostCodesignRunner = func(args ...string) (string, error) {
 	cmd := exec.Command("/usr/bin/codesign", args...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
-var errHostCapHelperIdentity = errors.New("hostcap: helper code identity rejected")
+var errRemoteHostHelperIdentity = errors.New("remotehost: helper code identity rejected")
 
 const (
 	kongAppBundleID = "app.kong"
@@ -54,63 +54,63 @@ func expectedKongTeamID() string {
 	return kongTeamID
 }
 
-// verifyHostCapHelperIdentity checks signature validity, bundle identifier,
+// verifyRemoteHostHelperIdentity checks signature validity, bundle identifier,
 // Developer ID team, designated requirement, hardened runtime and timestamp.
-func verifyHostCapHelperIdentity(appPath string, reqs HostCapHelperRequirements) error {
+func verifyRemoteHostHelperIdentity(appPath string, reqs RemoteHostHelperRequirements) error {
 	appPath = strings.TrimSpace(appPath)
 	if appPath == "" {
-		return fmt.Errorf("%w: empty helper path", errHostCapHelperIdentity)
+		return fmt.Errorf("%w: empty helper path", errRemoteHostHelperIdentity)
 	}
 	if _, err := os.Stat(filepath.Join(appPath, "Contents", "MacOS", "kong")); err != nil {
-		return fmt.Errorf("%w: helper executable missing: %v", errHostCapHelperIdentity, err)
+		return fmt.Errorf("%w: helper executable missing: %v", errRemoteHostHelperIdentity, err)
 	}
-	ident, err := describeHostCapHelper(appPath)
+	ident, err := describeRemoteHostHelper(appPath)
 	if err != nil {
 		return err
 	}
-	return checkHostCapHelperIdentity(ident, reqs)
+	return checkRemoteHostHelperIdentity(ident, reqs)
 }
 
-// describeHostCapHelper validates the seal and returns the parsed identity.
-func describeHostCapHelper(appPath string) (hostCapHelperIdentity, error) {
-	if out, err := hostCapCodesignRunner("--verify", "--deep", "--strict", appPath); err != nil {
-		return hostCapHelperIdentity{}, fmt.Errorf("%w: signature invalid: %s", errHostCapHelperIdentity, strings.TrimSpace(out))
+// describeRemoteHostHelper validates the seal and returns the parsed identity.
+func describeRemoteHostHelper(appPath string) (remoteHostHelperIdentity, error) {
+	if out, err := remoteHostCodesignRunner("--verify", "--deep", "--strict", appPath); err != nil {
+		return remoteHostHelperIdentity{}, fmt.Errorf("%w: signature invalid: %s", errRemoteHostHelperIdentity, strings.TrimSpace(out))
 	}
-	out, err := hostCapCodesignRunner("-d", "--verbose=4", "--requirements", "-", appPath)
+	out, err := remoteHostCodesignRunner("-d", "--verbose=4", "--requirements", "-", appPath)
 	if err != nil {
-		return hostCapHelperIdentity{}, fmt.Errorf("%w: describe signature: %s", errHostCapHelperIdentity, strings.TrimSpace(out))
+		return remoteHostHelperIdentity{}, fmt.Errorf("%w: describe signature: %s", errRemoteHostHelperIdentity, strings.TrimSpace(out))
 	}
-	return parseHostCapHelperIdentity(out), nil
+	return parseRemoteHostHelperIdentity(out), nil
 }
 
-// hostCapHelperIsAdHoc reports an unsigned or ad-hoc seal, which only a
+// remoteHostHelperIsAdHoc reports an unsigned or ad-hoc seal, which only a
 // development build may carry.
-func hostCapHelperIsAdHoc(ident hostCapHelperIdentity) bool {
+func remoteHostHelperIsAdHoc(ident remoteHostHelperIdentity) bool {
 	team := strings.TrimSpace(ident.TeamIdentifier)
 	return team == "" || team == "not set"
 }
 
-func checkHostCapHelperIdentity(ident hostCapHelperIdentity, reqs HostCapHelperRequirements) error {
+func checkRemoteHostHelperIdentity(ident remoteHostHelperIdentity, reqs RemoteHostHelperRequirements) error {
 	if want := strings.TrimSpace(reqs.BundleID); want != "" && ident.Identifier != want {
-		return fmt.Errorf("%w: bundle id %q, want %q", errHostCapHelperIdentity, ident.Identifier, want)
+		return fmt.Errorf("%w: bundle id %q, want %q", errRemoteHostHelperIdentity, ident.Identifier, want)
 	}
 	if want := strings.TrimSpace(reqs.TeamID); want != "" && ident.TeamIdentifier != want {
-		return fmt.Errorf("%w: team %q, want %q", errHostCapHelperIdentity, ident.TeamIdentifier, want)
+		return fmt.Errorf("%w: team %q, want %q", errRemoteHostHelperIdentity, ident.TeamIdentifier, want)
 	}
-	if !hostCapHasHardenedRuntime(ident) {
-		return fmt.Errorf("%w: hardened runtime flag missing", errHostCapHelperIdentity)
+	if !remoteHostHasHardenedRuntime(ident) {
+		return fmt.Errorf("%w: hardened runtime flag missing", errRemoteHostHelperIdentity)
 	}
 	if strings.TrimSpace(ident.Timestamp) == "" || strings.EqualFold(ident.Timestamp, "none") {
-		return fmt.Errorf("%w: release timestamp missing", errHostCapHelperIdentity)
+		return fmt.Errorf("%w: release timestamp missing", errRemoteHostHelperIdentity)
 	}
 	if want := strings.TrimSpace(reqs.Requirement); want != "" && !strings.Contains(ident.Requirement, want) {
-		return fmt.Errorf("%w: designated requirement does not mention %q", errHostCapHelperIdentity, want)
+		return fmt.Errorf("%w: designated requirement does not mention %q", errRemoteHostHelperIdentity, want)
 	}
 	return nil
 }
 
-func parseHostCapHelperIdentity(out string) hostCapHelperIdentity {
-	var ident hostCapHelperIdentity
+func parseRemoteHostHelperIdentity(out string) remoteHostHelperIdentity {
+	var ident remoteHostHelperIdentity
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "CodeDirectory ") {
@@ -150,7 +150,7 @@ func parseHostCapHelperIdentity(out string) hostCapHelperIdentity {
 	return ident
 }
 
-func hostCapHasHardenedRuntime(ident hostCapHelperIdentity) bool {
+func remoteHostHasHardenedRuntime(ident remoteHostHelperIdentity) bool {
 	flags := strings.ToLower(ident.Flags)
 	// A Developer ID certificate says who signed the bundle, not how it is
 	// protected. Only the code-signing flag proves hardened runtime, so a

@@ -3,9 +3,11 @@ package relay
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -95,5 +97,63 @@ func TestKongRelayEndToEndBytePipeAndAuth(t *testing.T) {
 	if badConn, err := DialKongRelay(ctx, cfg, "hostid:9999999999999999"); err == nil {
 		badConn.Close()
 		t.Fatalf("expected unregistered host_id to fail")
+	}
+}
+
+func TestRelayNetConnWriteDeadline(t *testing.T) {
+	srv := NewServer("tok", nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	relayURL := strings.Replace(ts.URL, "http://", "kong-relay://tok@", 1) + "?insecure=1"
+	cfg, err := ParseURL(relayURL)
+	if err != nil {
+		t.Fatalf("ParseURL: %v", err)
+	}
+
+	hostCtx, hostCancel := context.WithCancel(context.Background())
+	defer hostCancel()
+	ready := make(chan struct{})
+	go func() {
+		_ = RunHostSession(hostCtx, cfg, "hostid:deadbeef", func() {
+			select {
+			case <-ready:
+			default:
+				close(ready)
+			}
+		}, func(conn net.Conn) {
+			defer conn.Close()
+			buf := make([]byte, 64)
+			_, _ = conn.Read(buf)
+		})
+	}()
+	select {
+	case <-ready:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("relay host registration timed out")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cConn, err := DialKongRelay(ctx, cfg, "hostid:deadbeef")
+	if err != nil {
+		t.Fatalf("DialKongRelay: %v", err)
+	}
+	defer cConn.Close()
+
+	// An already-expired write deadline must immediately fail with os.ErrDeadlineExceeded.
+	if err := cConn.SetWriteDeadline(time.Now().Add(-10 * time.Millisecond)); err != nil {
+		t.Fatalf("SetWriteDeadline: %v", err)
+	}
+	if _, err := cConn.Write([]byte("blocked")); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("Write with past deadline: got %v, want os.ErrDeadlineExceeded", err)
+	}
+
+	// Clearing the deadline allows writes to succeed again.
+	if err := cConn.SetWriteDeadline(time.Time{}); err != nil {
+		t.Fatalf("clear SetWriteDeadline: %v", err)
+	}
+	if _, err := cConn.Write([]byte("ok")); err != nil {
+		t.Fatalf("Write after clearing deadline: %v", err)
 	}
 }

@@ -16,6 +16,7 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
 
     private let displayLock = NSLock()
     private var pending: CMSampleBuffer?
+    private var pendingAt: CFTimeInterval = 0
     private var updateScheduled = false
     private let telemetry = FrameTelemetry()
     private let audioPlayer = RemoteAudioPlayer()
@@ -142,35 +143,41 @@ private final class RemoteDesktop: Service, @unchecked Sendable {
 
     func decode(data: Data, keyframe: Bool, ptsMicros: Int64) throws {
         let start = CACurrentMediaTime()
-        try decoderLock.withLock {
+        let decodedImage: CVPixelBuffer? = try decoderLock.withLock {
             guard !closed, visible else {
                 telemetry.recordDrop()
-                return
+                return nil
             }
             guard let decoder else {
                 telemetry.recordDrop()
                 throw RemoteviewError.keyframeRequired
             }
-            let image: CVPixelBuffer
             do {
-                image = try decoder.decode(data, keyframe: keyframe, ptsMicros: ptsMicros)
+                return try decoder.decode(data, keyframe: keyframe, ptsMicros: ptsMicros)
             } catch {
                 decoder.markNeedsIDR()
                 telemetry.recordDrop()
                 throw error
             }
-            let decodeMs = (CACurrentMediaTime() - start) * 1000.0
-            let sample = RemoteSurface.makeSample(image, ptsMicros: ptsMicros)
-            telemetry.recordFrame(bytes: data.count, decodeDurationMs: decodeMs)
-            displayLock.withLock {
-                guard let sample else {
-                    telemetry.recordDrop()
-                    return
-                }
-                if pending != nil { telemetry.recordDrop() }
-                pending = sample
-                scheduleDisplayUpdate()
+        }
+        guard let image = decodedImage else { return }
+        let decodeMs = (CACurrentMediaTime() - start) * 1000.0
+        let sample = RemoteSurface.makeSample(image, ptsMicros: ptsMicros)
+        telemetry.recordFrame(bytes: data.count, decodeDurationMs: decodeMs, ptsMicros: ptsMicros)
+        let now = CACurrentMediaTime()
+        displayLock.withLock {
+            guard let sample else {
+                telemetry.recordDrop()
+                return
             }
+            // Only count as a dropped frame if an older pending frame waited
+            // past one 60Hz VSync (~18ms); rapid jitter coalescing is normal.
+            if pending != nil && (now - pendingAt) >= 0.018 {
+                telemetry.recordDrop()
+            }
+            pending = sample
+            pendingAt = now
+            scheduleDisplayUpdate()
         }
     }
 

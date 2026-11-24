@@ -55,10 +55,17 @@ func TaskOutputRoot(env []string, cwd string) string {
 		base = fallback
 	}
 	if !filepath.IsAbs(base) && strings.TrimSpace(cwd) != "" {
-		base = filepath.Join(cwd, base)
+		resolvedCwd := strings.TrimSpace(cwd)
+		if realCwd, err := filepath.EvalSymlinks(resolvedCwd); err == nil {
+			resolvedCwd = realCwd
+		}
+		base = filepath.Join(resolvedCwd, base)
 	}
 	if abs, err := filepath.Abs(base); err == nil {
 		base = abs
+	}
+	if realBase, err := filepath.EvalSymlinks(base); err == nil {
+		base = realBase
 	}
 	return filepath.Join(base, "claude-"+strconv.Itoa(uid))
 }

@@ -1,0 +1,441 @@
+//go:build !ios && !android
+
+package kongd
+
+import (
+	"context"
+	"errors"
+	"os/user"
+	"strings"
+	"time"
+)
+
+const (
+	remoteHostUnlockFailCooldown    = 5 * time.Second
+	remoteHostScreenSharingCacheTTL = 5 * time.Second
+)
+
+type remoteHostKeepAwakeBackend interface {
+	SetKeepAwake(ctx context.Context, enabled bool) error
+}
+
+type remoteHostUnlockKeychainBackend interface {
+	SaveUnlockPassword(ctx context.Context, account, password string) error
+	LoadUnlockPassword(ctx context.Context, account string) (string, error)
+	DeleteUnlockPassword(ctx context.Context, account string) error
+}
+
+type remoteHostNativeUnlockBackend interface {
+	UnlockWithPassword(ctx context.Context, password string) error
+}
+
+type remoteHostLockScreenBackend interface {
+	LockScreen(ctx context.Context) error
+}
+
+func currentHostUsername() string {
+	if u, err := user.Current(); err == nil && strings.TrimSpace(u.Username) != "" {
+		return strings.TrimSpace(u.Username)
+	}
+	return "user"
+}
+
+func (m *RemoteHostManager) rfbUnlockAddr() string {
+	m.mu.Lock()
+	addr := m.unlockRFBAddr
+	m.mu.Unlock()
+	if strings.TrimSpace(addr) != "" {
+		return addr
+	}
+	return defaultLocalScreenSharingAddr
+}
+
+func (m *RemoteHostManager) syncKeepAwake() {
+	m.mu.Lock()
+	enabled := m.settings.KeepAwake && !m.closed
+	backend := m.env.Backend
+	m.mu.Unlock()
+	ka, ok := backend.(remoteHostKeepAwakeBackend)
+	if !ok || ka == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = ka.SetKeepAwake(ctx, enabled)
+}
+
+func (m *RemoteHostManager) loadUnlockPasswordCached(ctx context.Context) string {
+	m.mu.Lock()
+	if m.unlockPasswordCached {
+		pw := m.unlockPassword
+		m.mu.Unlock()
+		return pw
+	}
+	backend := m.env.Backend
+	m.mu.Unlock()
+
+	kc, ok := backend.(remoteHostUnlockKeychainBackend)
+	if !ok || kc == nil {
+		return ""
+	}
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+	}
+	pw, err := kc.LoadUnlockPassword(ctx, currentHostUsername())
+	if err != nil {
+		return ""
+	}
+	m.mu.Lock()
+	m.unlockPassword = pw
+	m.unlockPasswordCached = true
+	m.mu.Unlock()
+	return pw
+}
+
+func (m *RemoteHostManager) hasUnlockPassword() bool {
+	return m.loadUnlockPasswordCached(nil) != ""
+}
+
+func (m *RemoteHostManager) screenSharingEnabledCached() bool {
+	now := m.now()
+	m.mu.Lock()
+	if !m.screenSharingChecked.IsZero() && now.Sub(m.screenSharingChecked) < remoteHostScreenSharingCacheTTL {
+		v := m.screenSharingListening
+		m.mu.Unlock()
+		return v
+	}
+	addr := m.unlockRFBAddr
+	m.mu.Unlock()
+
+	listening := probeLocalScreenSharing(addr)
+	m.mu.Lock()
+	m.screenSharingListening = listening
+	m.screenSharingChecked = now
+	m.mu.Unlock()
+	return listening
+}
+
+// ConfigureUnlock updates auto-unlock, auto-lock-on-disconnect, and keep-awake
+// settings, and optionally stores or clears the Mac login password in Keychain.
+// Both the local Kong.app UI and paired devices with HostDesktopControl
+// permission may configure it (aligned with UU Remote's Security menu);
+// view-only or unpaired callers are rejected. Passwords stay strictly inside
+// this Mac's Keychain and are never written to remotehost.json or audit logs.
+func (m *RemoteHostManager) ConfigureUnlock(ctx context.Context, subj remoteHostSubject, cfg RemoteHostUnlockConfig) (RemoteHostStatus, error) {
+	if subj.isPairedDevice() {
+		if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
+			return RemoteHostStatus{}, err
+		}
+	} else {
+		if err := m.authz.Authorize(subj, remoteHostActionAdmin); err != nil {
+			return RemoteHostStatus{}, err
+		}
+	}
+	account := currentHostUsername()
+	m.mu.Lock()
+	backend := m.env.Backend
+	m.mu.Unlock()
+
+	kc, hasKC := backend.(remoteHostUnlockKeychainBackend)
+	if cfg.ClearPassword {
+		if hasKC {
+			if err := kc.DeleteUnlockPassword(ctx, account); err != nil {
+				return RemoteHostStatus{}, NewAPIError(ErrCodeInternal, 500, err.Error())
+			}
+		}
+		m.mu.Lock()
+		m.unlockPassword = ""
+		m.unlockPasswordCached = true
+		m.mu.Unlock()
+	} else if cfg.Password != nil {
+		pw := *cfg.Password
+		if pw == "" {
+			if hasKC {
+				_ = kc.DeleteUnlockPassword(ctx, account)
+			}
+			m.mu.Lock()
+			m.unlockPassword = ""
+			m.unlockPasswordCached = true
+			m.mu.Unlock()
+		} else {
+			if hasKC {
+				if err := kc.SaveUnlockPassword(ctx, account, pw); err != nil {
+					return RemoteHostStatus{}, NewAPIError(ErrCodeInternal, 500, err.Error())
+				}
+			}
+			m.mu.Lock()
+			m.unlockPassword = pw
+			m.unlockPasswordCached = true
+			m.unlockLastFailAt = time.Time{}
+			m.mu.Unlock()
+		}
+	}
+
+	m.mu.Lock()
+	if cfg.ClearPassword && cfg.AutoUnlockEnabled == nil {
+		m.settings.AutoUnlockEnabled = false
+	}
+	if cfg.AutoUnlockEnabled != nil {
+		m.settings.AutoUnlockEnabled = *cfg.AutoUnlockEnabled
+	}
+	if cfg.AutoLockOnDisconnect != nil {
+		m.settings.AutoLockOnDisconnect = *cfg.AutoLockOnDisconnect
+	}
+	if cfg.KeepAwake != nil {
+		m.settings.KeepAwake = *cfg.KeepAwake
+	}
+	enableSystemUnlock := subj.isLocal() && m.settings.AutoUnlockEnabled && cfg.Password != nil && *cfg.Password != "" && !isTestProcess() && strings.TrimSpace(m.unlockRFBAddr) == ""
+	err := m.saveSettingsLocked()
+	m.audit.Write(RemoteHostAuditRecord{
+		Event: "unlock.configure", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID, Result: "ok",
+	})
+	m.mu.Unlock()
+	if err != nil {
+		return RemoteHostStatus{}, NewAPIError(ErrCodeInternal, 500, err.Error())
+	}
+	m.syncKeepAwake()
+	if enableSystemUnlock {
+		bundlePath := ""
+		if backend != nil {
+			if info, iErr := backend.Info(ctx); iErr == nil {
+				bundlePath = info.BundlePath
+			}
+		}
+		// Best-effort unified system setup (LoginWindow LaunchAgent + macOS Screen
+		// Sharing) in a single step so the user never manages separate daemons.
+		_ = ensureSystemUnlockReady(ctx, m.serverDir, bundlePath, m.stateDir)
+		m.mu.Lock()
+		m.screenSharingChecked = time.Time{}
+		m.mu.Unlock()
+	}
+	return m.Status(subj), nil
+}
+
+// TryAutoUnlock attempts to unlock a locked Mac automatically using the saved
+// Keychain password.
+func (m *RemoteHostManager) TryAutoUnlock(ctx context.Context, subj remoteHostSubject) (RemoteHostUnlockResult, error) {
+	return m.TryAutoUnlockWithRequest(ctx, subj, RemoteHostUnlockRequest{})
+}
+
+// TryAutoUnlockWithRequest unlocks a locked Mac either via a one-time password
+// submitted by a controlling user (optionally saving it to Keychain on success)
+// or via the previously saved Keychain password. Never logs credentials.
+func (m *RemoteHostManager) TryAutoUnlockWithRequest(ctx context.Context, subj remoteHostSubject, req RemoteHostUnlockRequest) (RemoteHostUnlockResult, error) {
+	explicitPassword := req.Password != ""
+	if explicitPassword {
+		if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
+			return RemoteHostUnlockResult{}, err
+		}
+	} else {
+		if err := m.authz.Authorize(subj, remoteHostActionCapture); err != nil {
+			return RemoteHostUnlockResult{}, err
+		}
+	}
+	if !m.env.screenLocked() {
+		if explicitPassword && req.Save {
+			on := true
+			pw := req.Password
+			_, _ = m.ConfigureUnlock(ctx, subj, RemoteHostUnlockConfig{
+				AutoUnlockEnabled: &on,
+				Password:          &pw,
+			})
+		}
+		return RemoteHostUnlockResult{Unlocked: true, Method: "already_unlocked"}, nil
+	}
+	m.mu.Lock()
+	enabled := m.settings.AutoUnlockEnabled
+	backend := m.env.Backend
+	m.mu.Unlock()
+	if !explicitPassword && !enabled {
+		return RemoteHostUnlockResult{Unlocked: false, Detail: "auto_unlock_disabled"}, nil
+	}
+
+	m.unlockMu.Lock()
+	defer m.unlockMu.Unlock()
+
+	if !m.env.screenLocked() {
+		return RemoteHostUnlockResult{Unlocked: true, Method: "already_unlocked"}, nil
+	}
+	now := m.now()
+	if !explicitPassword && !m.unlockLastFailAt.IsZero() && now.Sub(m.unlockLastFailAt) < remoteHostUnlockFailCooldown {
+		return RemoteHostUnlockResult{Unlocked: false, Detail: "cooldown"}, nil
+	}
+
+	password := req.Password
+	if !explicitPassword {
+		password = m.loadUnlockPasswordCached(ctx)
+	}
+	if password == "" {
+		return RemoteHostUnlockResult{Unlocked: false, Detail: "no_password"}, nil
+	}
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+	}
+
+	saveOnSuccess := func() {
+		if !explicitPassword || !req.Save {
+			return
+		}
+		account := currentHostUsername()
+		if kc, ok := backend.(remoteHostUnlockKeychainBackend); ok && kc != nil {
+			_ = kc.SaveUnlockPassword(ctx, account, password)
+		}
+		m.mu.Lock()
+		m.unlockPassword = password
+		m.unlockPasswordCached = true
+		m.settings.AutoUnlockEnabled = true
+		_ = m.saveSettingsLocked()
+		m.mu.Unlock()
+	}
+
+	// Channel 1: macOS built-in Screen Sharing (screensharingd on 127.0.0.1:5900)
+	// via RFB 3.8 + Apple ARD (Type 30). Works on all modern macOS versions.
+	var lastErr error
+	addr := m.rfbUnlockAddr()
+	if probeLocalScreenSharing(addr) {
+		if err := unlockViaLocalRFB(ctx, addr, currentHostUsername(), password, m.env.screenLocked); err == nil {
+			m.unlockLastFailAt = time.Time{}
+			saveOnSuccess()
+			m.audit.Write(RemoteHostAuditRecord{
+				Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+				Result: "ok", Detail: "rfb_ard",
+			})
+			return RemoteHostUnlockResult{Unlocked: true, Method: "rfb_ard"}, nil
+		} else {
+			lastErr = err
+		}
+	}
+
+	// Channel 2: Native HID / LoginWindow fallback (effective when Kong Server
+	// runs in LoginWindow session or screensaver wake).
+	if nb, ok := backend.(remoteHostNativeUnlockBackend); ok && nb != nil {
+		if err := nb.UnlockWithPassword(ctx, password); err == nil {
+			if waitUnlocked(ctx, m.env.screenLocked, 2500*time.Millisecond) {
+				m.unlockLastFailAt = time.Time{}
+				saveOnSuccess()
+				m.audit.Write(RemoteHostAuditRecord{
+					Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+					Result: "ok", Detail: "native_hid",
+				})
+				return RemoteHostUnlockResult{Unlocked: true, Method: "native_hid"}, nil
+			}
+			if lastErr == nil {
+				lastErr = errors.New("macOS remained locked after native unlock attempt")
+			}
+		} else if lastErr == nil {
+			lastErr = err
+		}
+	}
+
+	m.unlockLastFailAt = m.now()
+	detail := "unlock_failed"
+	if lastErr != nil {
+		detail = lastErr.Error()
+	}
+	m.audit.Write(RemoteHostAuditRecord{
+		Event: "remotehost.auto_unlock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID,
+		Result: "failed", Detail: detail,
+	})
+	return RemoteHostUnlockResult{Unlocked: false, Detail: detail}, lastErr
+}
+
+// LockScreen immediately locks this Mac's screen (local UI or paired controller).
+func (m *RemoteHostManager) LockScreen(ctx context.Context, subj remoteHostSubject) error {
+	if err := m.authz.Authorize(subj, remoteHostActionControl); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	backend := m.env.Backend
+	m.mu.Unlock()
+	lb, ok := backend.(remoteHostLockScreenBackend)
+	if !ok || lb == nil {
+		return RemoteHostAPIError(ErrCodeRemoteHostUnsupported, "Lock screen is unavailable on this host.")
+	}
+	if err := lb.LockScreen(ctx); err != nil {
+		return asAPIError(err)
+	}
+	m.audit.Write(RemoteHostAuditRecord{
+		Event: "remotehost.lock", PrincipalKind: subj.kind, DesktopDeviceID: subj.pairedClientID, Result: "ok",
+	})
+	return nil
+}
+
+// maybeAutoLockOnDisconnect locks the Mac when the last remote paired-device
+// session ends and AutoLockOnDisconnect is enabled (UU Remote "远程结束后自动锁屏").
+func (m *RemoteHostManager) maybeAutoLockOnDisconnect(wasRemote bool) {
+	if !wasRemote {
+		return
+	}
+	m.mu.Lock()
+	if m.closed || !m.settings.AutoLockOnDisconnect {
+		m.mu.Unlock()
+		return
+	}
+	for _, s := range m.sessions {
+		if s.state == remoteHostStateConnected && s.viewer != nil && s.owner.isPairedDevice() {
+			m.mu.Unlock()
+			return
+		}
+	}
+	backend := m.env.Backend
+	m.mu.Unlock()
+	if lb, ok := backend.(remoteHostLockScreenBackend); ok && lb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		_ = lb.LockScreen(ctx)
+		cancel()
+	}
+}
+
+// InstallPreLoginAgent installs /Library/LaunchAgents/app.kong.server.prelogin.plist
+// scoped to the LoginWindow session (local UI only).
+func (m *RemoteHostManager) InstallPreLoginAgent(ctx context.Context, subj remoteHostSubject) (RemoteHostStatus, error) {
+	if err := m.authz.Authorize(subj, remoteHostActionAdmin); err != nil {
+		return RemoteHostStatus{}, err
+	}
+	bundlePath := ""
+	if m.env.Backend != nil {
+		if info, err := m.env.Backend.Info(ctx); err == nil {
+			bundlePath = info.BundlePath
+		}
+	}
+	if err := installPreLoginLaunchAgent(ctx, m.serverDir, bundlePath, m.stateDir); err != nil {
+		return RemoteHostStatus{}, asAPIError(err)
+	}
+	m.audit.Write(RemoteHostAuditRecord{
+		Event: "prelogin.install", PrincipalKind: subj.kind, Result: "ok",
+	})
+	return m.Status(subj), nil
+}
+
+// UninstallPreLoginAgent removes /Library/LaunchAgents/app.kong.server.prelogin.plist (local UI only).
+func (m *RemoteHostManager) UninstallPreLoginAgent(ctx context.Context, subj remoteHostSubject) (RemoteHostStatus, error) {
+	if err := m.authz.Authorize(subj, remoteHostActionAdmin); err != nil {
+		return RemoteHostStatus{}, err
+	}
+	if err := uninstallPreLoginLaunchAgent(ctx); err != nil {
+		return RemoteHostStatus{}, asAPIError(err)
+	}
+	m.audit.Write(RemoteHostAuditRecord{
+		Event: "prelogin.uninstall", PrincipalKind: subj.kind, Result: "ok",
+	})
+	return m.Status(subj), nil
+}
+
+// OpenScreenSharingSettings opens macOS System Settings > Sharing so the user
+// can enable macOS Screen Sharing for the local loopback unlock channel.
+func (m *RemoteHostManager) OpenScreenSharingSettings(subj remoteHostSubject) error {
+	if err := m.authz.Authorize(subj, remoteHostActionAdmin); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.screenSharingChecked = time.Time{}
+	m.mu.Unlock()
+	if err := openScreenSharingSettings(); err != nil {
+		return NewAPIError(ErrCodeInternal, 500, err.Error())
+	}
+	return nil
+}
