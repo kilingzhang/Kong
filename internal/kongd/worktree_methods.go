@@ -19,14 +19,14 @@ import (
 type termsvcSetupPTYAdapter struct {
 	terms *termsvc.Service
 
-	mu    sync.Mutex
-	conns map[string]*termsvc.StreamConn
+	mu     sync.Mutex
+	unsubs map[string]func()
 }
 
 func newTermsvcSetupPTYAdapter(terms *termsvc.Service) *termsvcSetupPTYAdapter {
 	return &termsvcSetupPTYAdapter{
-		terms: terms,
-		conns: make(map[string]*termsvc.StreamConn),
+		terms:  terms,
+		unsubs: make(map[string]func()),
 	}
 }
 
@@ -57,59 +57,36 @@ func (a *termsvcSetupPTYAdapter) CreateAndBind(terminalID, sessionID, cwd, title
 	if err != nil {
 		return err
 	}
-	conn, _, err := a.terms.AttachInMemory(terminalID, nil)
+	unsub, err := a.terms.SubscribeRawOutput(terminalID, onOutput)
 	if err != nil {
 		a.terms.CloseSession(terminalID)
 		return err
 	}
 	a.mu.Lock()
-	a.conns[terminalID] = conn
+	a.unsubs[terminalID] = unsub
 	a.mu.Unlock()
-
-	go func() {
-		buf := make([]byte, 4096)
-		for {
-			n, readErr := conn.Read(buf)
-			if n > 0 && onOutput != nil {
-				chunk := make([]byte, n)
-				copy(chunk, buf[:n])
-				onOutput(chunk)
-			}
-			if readErr != nil {
-				if onOutput != nil {
-					onOutput(nil)
-				}
-				break
-			}
-		}
-		a.mu.Lock()
-		if cur, ok := a.conns[terminalID]; ok && cur == conn {
-			delete(a.conns, terminalID)
-		}
-		a.mu.Unlock()
-	}()
 	return nil
 }
 
 func (a *termsvcSetupPTYAdapter) Write(terminalID string, data []byte) error {
-	a.mu.Lock()
-	conn := a.conns[terminalID]
-	a.mu.Unlock()
-	if conn == nil {
-		return fmt.Errorf("setup terminal %q not attached", terminalID)
+	if a == nil || a.terms == nil {
+		return fmt.Errorf("terminal service unavailable")
 	}
-	_, err := conn.Write(data)
-	return err
+	return a.terms.WriteInput(terminalID, data)
+}
+
+func (a *termsvcSetupPTYAdapter) DetachOutput(terminalID string) {
+	a.mu.Lock()
+	unsub := a.unsubs[terminalID]
+	delete(a.unsubs, terminalID)
+	a.mu.Unlock()
+	if unsub != nil {
+		unsub()
+	}
 }
 
 func (a *termsvcSetupPTYAdapter) Close(terminalID string) {
-	a.mu.Lock()
-	conn := a.conns[terminalID]
-	delete(a.conns, terminalID)
-	a.mu.Unlock()
-	if conn != nil {
-		_ = conn.Close()
-	}
+	a.DetachOutput(terminalID)
 	if a.terms != nil {
 		a.terms.CloseSession(terminalID)
 	}

@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	setupANSIEscapeRE = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]`)
+	setupANSIEscapeRE = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[_P\^X][^\x1b]*(?:\x1b\\)|\x1b[ -/]*[0-~]`)
 )
 
 // SetupScriptPTY abstracts persistent PTY creation & I/O (implemented by kongd's termsvc bridge).
@@ -128,6 +128,9 @@ func (r *WorktreeSetupScriptRunner) Start(ctx context.Context, input WorktreeSet
 		}
 		finished = true
 		mu.Unlock()
+		if detacher, ok := r.pty.(interface{ DetachOutput(string) }); ok {
+			detacher.DetachOutput(termID)
+		}
 		doneCh <- WorktreeSetupScriptCompletion{
 			ExitCode: code,
 			Duration: time.Since(startedAt),

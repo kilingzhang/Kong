@@ -116,3 +116,11 @@ func TestSetupScriptSentinelCaptureAndTail(t *testing.T) {
 		}
 	}
 }
+
+func TestStripTerminalControlKittyAPC(t *testing.T) {
+	raw := "\x1b_Ga=d,d=A,q=2\x1b\\\x1b[32m[setup] ok\x1b[0m\x1bP+q544e\x1b\\"
+	got := StripTerminalControl(raw)
+	if got != "[setup] ok" {
+		t.Fatalf("StripTerminalControl(%q) = %q, want %q", raw, got, "[setup] ok")
+	}
+}

@@ -408,6 +408,61 @@ func (s *Service) AttachInMemory(id string, onMeta func(SessionInfo)) (*StreamCo
 	return NewClientStreamConn(clientRWC, onMeta), info, nil
 }
 
+// SubscribeRawOutput registers a low-overhead observer that receives unmodified PTY bytes
+// read from terminal session id (and a nil slice on PTY EOF/close). The returned function
+// unsubscribes the observer immediately so steady-state overhead returns to zero.
+func (s *Service) SubscribeRawOutput(id string, onOutput func([]byte)) (func(), error) {
+	sess := s.getSession(id)
+	if sess == nil {
+		return nil, ErrSessionNotFound
+	}
+	if onOutput == nil {
+		return func() {}, nil
+	}
+	sess.mu.Lock()
+	if sess.closed {
+		sess.mu.Unlock()
+		return nil, ErrSessionNotFound
+	}
+	if sess.rawTaps == nil {
+		sess.rawTaps = make(map[uint64]func([]byte))
+	}
+	sess.nextRawTapID++
+	tapID := sess.nextRawTapID
+	sess.rawTaps[tapID] = onOutput
+	exited := sess.exited
+	sess.mu.Unlock()
+	if exited {
+		onOutput(nil)
+	}
+	return func() {
+		sess.mu.Lock()
+		delete(sess.rawTaps, tapID)
+		sess.mu.Unlock()
+	}, nil
+}
+
+// WriteInput writes raw bytes directly to the PTY of terminal session id without requiring
+// a VT mirror attachment.
+func (s *Service) WriteInput(id string, data []byte) error {
+	sess := s.getSession(id)
+	if sess == nil {
+		return ErrSessionNotFound
+	}
+	sess.mu.Lock()
+	if sess.closed || sess.bridge == nil {
+		sess.mu.Unlock()
+		return ErrSessionNotFound
+	}
+	bridge := sess.bridge
+	sess.mu.Unlock()
+	if len(data) == 0 {
+		return nil
+	}
+	_, err := bridge.Write(data)
+	return err
+}
+
 // AttachFrameConn attaches a FrameReadWriteCloser (e.g. a WebSocket connection)
 // to terminal session id and blocks until the stream or session closes.
 func (s *Service) AttachFrameConn(id string, rwc FrameReadWriteCloser) error {
@@ -561,6 +616,8 @@ type session struct {
 	bridge                *ptyBridge
 	readDone              chan struct{}
 	subs                  map[*mirrorSub]struct{}
+	rawTaps               map[uint64]func([]byte)
+	nextRawTapID          uint64
 }
 
 func (s *session) snapshotInfo() SessionInfo {
@@ -788,10 +845,12 @@ func (s *session) readPTY(gen uint64, proc *ptyProc, bridge *ptyBridge, term *te
 				prevFG = fg
 			}
 			term.Feed(buf[:n])
+			s.emitRawOutput(buf[:n])
 			s.checkCwd(term)
 			s.notifyMirrors()
 		}
 		if err != nil {
+			s.emitRawOutput(nil)
 			break
 		}
 	}
@@ -1121,14 +1180,51 @@ func (s *session) close() {
 	s.resourceProcess = resourcediag.Event{}
 	subs := s.subsLocked()
 	s.subs = make(map[*mirrorSub]struct{})
+	taps := s.drainRawTapsLocked()
 	s.mu.Unlock()
 
+	for _, tap := range taps {
+		tap(nil)
+	}
 	for _, sub := range subs {
 		sub.close()
 	}
 	s.mirrorMu.Unlock()
 
 	terminateProcessAndTerm(oldTerm, oldProc, oldReadDone)
+}
+
+func (s *session) emitRawOutput(p []byte) {
+	s.mu.Lock()
+	if len(s.rawTaps) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	taps := make([]func([]byte), 0, len(s.rawTaps))
+	for _, fn := range s.rawTaps {
+		taps = append(taps, fn)
+	}
+	s.mu.Unlock()
+	var chunk []byte
+	if p != nil {
+		chunk = make([]byte, len(p))
+		copy(chunk, p)
+	}
+	for _, fn := range taps {
+		fn(chunk)
+	}
+}
+
+func (s *session) drainRawTapsLocked() []func([]byte) {
+	if len(s.rawTaps) == 0 {
+		return nil
+	}
+	out := make([]func([]byte), 0, len(s.rawTaps))
+	for _, fn := range s.rawTaps {
+		out = append(out, fn)
+	}
+	s.rawTaps = nil
+	return out
 }
 
 func terminateProcessAndTerm(term *terminal.Terminal, proc *ptyProc, readDone chan struct{}) {
