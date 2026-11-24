@@ -3,6 +3,7 @@
 package worktree
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +26,16 @@ import (
 	"kong/internal/agentsvc"
 )
 
+// AcquireProgress receives streaming lifecycle callbacks during worktree creation.
+type AcquireProgress struct {
+	OnWorktreeClaimed    func(worktreePath string)
+	OnCheckoutPercent    func(percent int)
+	OnSubmodulesStarted  func()
+	OnSubmodulesSkipped  func(reason string)
+	OnSubmoduleLine      func(line string)
+	OnSubmodulesFinished func(ok bool, detail string)
+}
+
 var (
 	_ agentsvc.WorktreeManager = (*Manager)(nil)
 
@@ -34,7 +46,8 @@ var (
 	// ErrInvalidOption indicates a required acquire option or path segment is invalid.
 	ErrInvalidOption = errors.New("invalid worktree option")
 
-	sanitizeSegRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+	sanitizeSegRe         = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+	gitCheckoutProgressRe = regexp.MustCompile(`(\d{1,3})%`)
 )
 
 const (
@@ -79,10 +92,14 @@ type Manager struct {
 	rootDir        string
 	storePath      string
 	settings       *SettingsStore
+	checkoutCache  *CheckoutCache
 	cacheTTL       time.Duration
 	maxConcurrency int
 	runCmd         CommandRunner
 	nowFn          func() time.Time
+
+	lockSupportOnce sync.Once
+	supportsLock    bool
 
 	mu       sync.RWMutex
 	leases   map[string]agentsvc.WorktreeLease
@@ -119,10 +136,12 @@ func NewManager(opts Options) (*Manager, error) {
 		nowFn = time.Now
 	}
 
+	cacheDir := filepath.Join(absState, "worktree-checkout-cache")
 	m := &Manager{
 		stateDir:       absState,
 		rootDir:        rootDir,
 		storePath:      filepath.Join(rootDir, leasesFileName),
+		checkoutCache:  NewCheckoutCache(cacheDir, runner),
 		cacheTTL:       opts.CacheTTL,
 		maxConcurrency: maxConc,
 		runCmd:         runner,
@@ -131,7 +150,11 @@ func NewManager(opts Options) (*Manager, error) {
 		cache:          make(map[string]cachedSample),
 		inflight:       make(map[string]*inflightSample),
 	}
-	settingsStore, err := NewSettingsStore(absState, nil)
+	settingsStore, err := NewSettingsStore(absState, func() {
+		if m.checkoutCache != nil {
+			_ = m.checkoutCache.Clear()
+		}
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +163,11 @@ func NewManager(opts Options) (*Manager, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// CheckoutCache returns the optional APFS CoW checkout cache attached to m (nil on non-darwin).
+func (m *Manager) CheckoutCache() *CheckoutCache {
+	return m.checkoutCache
 }
 
 // RootDir returns the default <StateDir>/worktrees directory managed by m.
@@ -273,10 +301,24 @@ func (m *Manager) resolveDefaultBaseRef(ctx context.Context, repoRoot string) st
 	return "HEAD"
 }
 
-// Acquire creates a new isolated git worktree under <StateDir>/worktrees/<projectID>/<leaseID>,
-// synchronizes parent-level relative ../<dir> go.mod replace symlinks under <StateDir>/worktrees/<projectID>/,
-// and records the lease atomically.
+// Acquire creates a new isolated git worktree, synchronizes parent-level relative ../<dir>
+// go.mod replace symlinks, and records the lease atomically.
 func (m *Manager) Acquire(ctx context.Context, opts agentsvc.WorktreeAcquireOptions) (agentsvc.WorktreeLease, error) {
+	return m.AcquireWithProgress(ctx, opts, nil)
+}
+
+func (m *Manager) supportsWorktreeLockReason(ctx context.Context, repoRoot string) bool {
+	m.lockSupportOnce.Do(func() {
+		out, _ := m.runCmd(ctx, repoRoot, "git", "worktree", "add", "-h")
+		m.supportsLock = strings.Contains(string(out), "--reason")
+	})
+	return m.supportsLock
+}
+
+// AcquireWithProgress creates an isolated git worktree with optional APFS CoW cache acceleration,
+// checkout progress streaming, lock-reason ownership, submodule initialization, index refresh,
+// and base-ref git config recording.
+func (m *Manager) AcquireWithProgress(ctx context.Context, opts agentsvc.WorktreeAcquireOptions, progress *AcquireProgress) (agentsvc.WorktreeLease, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -310,11 +352,21 @@ func (m *Manager) Acquire(ctx context.Context, opts agentsvc.WorktreeAcquireOpti
 		repoRoot = absRoot
 	}
 
-	baseRef := strings.TrimSpace(opts.BaseRef)
+	resolvedSettings := agentsvc.ResolvedWorktreeSettings{
+		FastCheckout:       m.checkoutCache != nil,
+		WorktreeSubmodules: agentsvc.WorktreeSubmodulesRecursive,
+	}
+	if m.settings != nil {
+		resolvedSettings = m.settings.ResolveForProject(projectID)
+	}
+
+	requestedBaseRef := strings.TrimSpace(opts.BaseRef)
+	baseRef := requestedBaseRef
 	if baseRef == "" {
 		baseRef = m.resolveDefaultBaseRef(ctx, repoRoot)
 	}
 	resolvedRef := baseRef
+	mergeBaseRef := ""
 	if opts.StartFromOrigin {
 		fetchRef := strings.TrimPrefix(baseRef, "origin/")
 		fetchCtx, fetchCancel := context.WithTimeout(ctx, 15*time.Second)
@@ -322,6 +374,7 @@ func (m *Manager) Acquire(ctx context.Context, opts agentsvc.WorktreeAcquireOpti
 			_, _ = m.runCmd(fetchCtx, repoRoot, "git", "fetch", "--no-tags", "--prune", "origin", fetchRef)
 			if _, err := m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", "origin/"+fetchRef+"^{commit}"); err == nil {
 				resolvedRef = "origin/" + fetchRef
+				mergeBaseRef = "refs/remotes/origin/" + fetchRef
 			}
 		} else {
 			_, _ = m.runCmd(fetchCtx, repoRoot, "git", "fetch", "--no-tags", "--prune", "origin")
@@ -331,10 +384,12 @@ func (m *Manager) Acquire(ctx context.Context, opts agentsvc.WorktreeAcquireOpti
 	shaOut, err := m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", resolvedRef+"^{commit}")
 	if err != nil && resolvedRef != baseRef {
 		resolvedRef = baseRef
+		mergeBaseRef = ""
 		shaOut, err = m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", baseRef+"^{commit}")
 	}
 	if err != nil && baseRef != "HEAD" {
 		resolvedRef = "HEAD"
+		mergeBaseRef = ""
 		shaOut, err = m.runCmd(ctx, repoRoot, "git", "rev-parse", "--verify", "HEAD^{commit}")
 	}
 	if err != nil {
@@ -387,24 +442,100 @@ func (m *Manager) Acquire(ctx context.Context, opts agentsvc.WorktreeAcquireOpti
 		return agentsvc.WorktreeLease{}, err
 	}
 
-	// Check whether the requested branch already exists.
-	_, branchCheckErr := m.runCmd(ctx, repoRoot, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
-	if branchCheckErr == nil {
-		if _, err := m.runCmd(ctx, repoRoot, "git", "worktree", "add", leasePath, branch); err != nil {
-			return agentsvc.WorktreeLease{}, fmt.Errorf("git worktree add %s (%s): %w", leasePath, branch, err)
+	// Create branch if missing so both CoW cache and stock checkout share one uniform flow.
+	createdNewBranch := false
+	if _, branchCheckErr := m.runCmd(ctx, repoRoot, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch); branchCheckErr != nil {
+		if _, err := m.runCmd(ctx, repoRoot, "git", "branch", "--", branch, baseSHA); err != nil {
+			return agentsvc.WorktreeLease{}, fmt.Errorf("git branch %s %s: %w", branch, baseSHA, err)
 		}
-	} else {
-		if _, err := m.runCmd(ctx, repoRoot, "git", "worktree", "add", "-b", branch, leasePath, baseSHA); err != nil {
-			return agentsvc.WorktreeLease{}, fmt.Errorf("git worktree add -b %s %s: %w", branch, leasePath, err)
+		createdNewBranch = true
+	}
+
+	lockReason := ""
+	if createdNewBranch && m.supportsWorktreeLockReason(ctx, repoRoot) {
+		lockReason = "kong-create-" + randomCacheHex(8)
+	}
+	claimed := false
+	cleanupOnFailure := func() {
+		if lockReason != "" {
+			_, _ = m.runCmd(context.Background(), repoRoot, "git", "worktree", "unlock", "--", leasePath)
+		}
+		_ = RemoveLinkedWorktree(context.Background(), repoRoot, leasePath, true, m.runCmd)
+		_ = os.RemoveAll(leasePath)
+		if createdNewBranch && !claimed {
+			_, _ = m.runCmd(context.Background(), repoRoot, "git", "branch", "-D", "--", branch)
 		}
 	}
 
+	useFastCache := m.checkoutCache != nil && resolvedSettings.FastCheckout
+	cacheGen := int64(0)
+	if useFastCache {
+		cacheGen = m.checkoutCache.CurrentGeneration()
+	}
+
+	materialized := false
+	if useFastCache {
+		cloned, cacheErr := m.checkoutCache.Create(ctx, CheckoutCacheCreateInput{
+			RepoDir:         repoRoot,
+			WorktreePath:    leasePath,
+			RefName:         branch,
+			CheckoutWorkers: "0",
+			LockReason:      lockReason,
+		})
+		if cacheErr != nil {
+			cleanupOnFailure()
+			return agentsvc.WorktreeLease{}, cacheErr
+		}
+		materialized = cloned
+	}
+
+	if !materialized {
+		addArgs := []string{"-c", "checkout.workers=0", "worktree", "add"}
+		if lockReason != "" {
+			addArgs = append(addArgs, "--lock", "--reason", lockReason)
+		}
+		addArgs = append(addArgs, "--", leasePath, branch)
+		if err := m.runWorktreeAddWithProgress(ctx, repoRoot, addArgs, progress); err != nil {
+			cleanupOnFailure()
+			return agentsvc.WorktreeLease{}, fmt.Errorf("git worktree add %s (%s): %w", leasePath, branch, err)
+		}
+	}
+
+	// Unlock after creation completes (even if later non-fatal steps run).
+	if lockReason != "" {
+		_, _ = m.runCmd(context.Background(), repoRoot, "git", "worktree", "unlock", "--", leasePath)
+	}
+	if useFastCache {
+		m.checkoutCache.ScheduleBuild(leasePath, cacheGen)
+	}
+	if progress != nil && progress.OnWorktreeClaimed != nil {
+		progress.OnWorktreeClaimed(leasePath)
+	}
+	claimed = true
+
+	// Initialize submodules when HEAD:.gitmodules exists and settings allow it.
+	m.initWorktreeSubmodules(ctx, leasePath, resolvedSettings.WorktreeSubmodules, progress)
+
+	// Refresh index synchronously before returning so later commands don't race index.lock.
+	_, _ = m.runCmd(ctx, leasePath, "git", "update-index", "-q", "--refresh")
+
 	// Ensure parent-level symlinks for relative `../<dir>` go.mod replace targets.
 	if err := EnsureGoModRelativeSymlinks(repoRoot, projectDir); err != nil {
-		// Roll back newly created worktree if symlink maintenance fails unexpectedly.
-		_, _ = m.runCmd(ctx, repoRoot, "git", "worktree", "remove", "--force", leasePath)
+		_ = RemoveLinkedWorktree(context.Background(), repoRoot, leasePath, true, m.runCmd)
 		_ = os.RemoveAll(leasePath)
 		return agentsvc.WorktreeLease{}, fmt.Errorf("sync go.mod relative symlinks: %w", err)
+	}
+
+	// Record base branch config for diff/PR defaults.
+	if createdNewBranch {
+		baseName := strings.TrimPrefix(baseRef, "origin/")
+		baseName = strings.TrimPrefix(baseName, "refs/heads/")
+		if baseName != "" && baseName != "HEAD" {
+			_, _ = m.runCmd(ctx, repoRoot, "git", "config", fmt.Sprintf("branch.%s.kong-base", branch), baseName)
+		}
+		if mergeBaseRef != "" {
+			_, _ = m.runCmd(ctx, repoRoot, "git", "config", fmt.Sprintf("branch.%s.kong-merge-base-ref", branch), mergeBaseRef)
+		}
 	}
 
 	lease := agentsvc.WorktreeLease{
@@ -430,6 +561,188 @@ func (m *Manager) Acquire(ctx context.Context, opts agentsvc.WorktreeAcquireOpti
 		return agentsvc.WorktreeLease{}, saveErr
 	}
 	return lease, nil
+}
+
+func (m *Manager) runWorktreeAddWithProgress(ctx context.Context, repoRoot string, args []string, progress *AcquireProgress) error {
+	if progress == nil || progress.OnCheckoutPercent == nil {
+		_, err := m.runCmd(ctx, repoRoot, "git", args...)
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	hideCmdWindow(cmd)
+	cmd.Dir = repoRoot
+	cmd.Env = append(os.Environ(), "GIT_PROGRESS_DELAY=0", "LANGUAGE=C")
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		_, runErr := m.runCmd(ctx, repoRoot, "git", args...)
+		return runErr
+	}
+	var stdoutBuf bytes.Buffer
+	cmd.Stdout = &stdoutBuf
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	var stderrTail strings.Builder
+	scanProgressStream(stderrPipe, func(line string) {
+		if stderrTail.Len() < 4096 {
+			stderrTail.WriteString(line)
+			stderrTail.WriteByte('\n')
+		}
+		if pct, ok := parseGitCheckoutPercent(line); ok {
+			progress.OnCheckoutPercent(pct)
+		}
+	})
+	if err := cmd.Wait(); err != nil {
+		msg := strings.TrimSpace(stderrTail.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdoutBuf.String())
+		}
+		if msg != "" {
+			return fmt.Errorf("%w (%s)", err, msg)
+		}
+		return err
+	}
+	return nil
+}
+
+func parseGitCheckoutPercent(line string) (int, bool) {
+	if !strings.Contains(line, "Updating files") && !strings.Contains(line, "Filtering content") {
+		return 0, false
+	}
+	m := gitCheckoutProgressRe.FindStringSubmatch(line)
+	if len(m) != 2 {
+		return 0, false
+	}
+	pct, err := strconv.Atoi(m[1])
+	if err != nil || pct < 0 || pct > 100 {
+		return 0, false
+	}
+	return pct, true
+}
+
+func scanProgressStream(r io.Reader, onLine func(string)) {
+	reader := bufio.NewReader(r)
+	var cur strings.Builder
+	for {
+		b, err := reader.ReadByte()
+		if err != nil {
+			if cur.Len() > 0 {
+				onLine(cur.String())
+			}
+			return
+		}
+		if b == '\r' || b == '\n' {
+			if cur.Len() > 0 {
+				onLine(cur.String())
+				cur.Reset()
+			}
+			continue
+		}
+		if cur.Len() < 512 {
+			cur.WriteByte(b)
+		}
+	}
+}
+
+func (m *Manager) initWorktreeSubmodules(ctx context.Context, worktreePath, mode string, progress *AcquireProgress) {
+	if _, err := m.runCmd(ctx, worktreePath, "git", "cat-file", "-e", "HEAD:.gitmodules"); err != nil {
+		if progress != nil && progress.OnSubmodulesSkipped != nil {
+			progress.OnSubmodulesSkipped("none")
+		}
+		return
+	}
+	mode = agentsvc.NormalizeWorktreeSubmodules(mode)
+	if mode == agentsvc.WorktreeSubmodulesNone {
+		if progress != nil && progress.OnSubmodulesSkipped != nil {
+			progress.OnSubmodulesSkipped("disabled in settings")
+		}
+		return
+	}
+	if progress != nil && progress.OnSubmodulesStarted != nil {
+		progress.OnSubmodulesStarted()
+	}
+
+	_, _ = m.runCmd(ctx, worktreePath, "git", "submodule", "init")
+	updateArgs := []string{"submodule", "update", "--init"}
+	if mode == agentsvc.WorktreeSubmodulesRecursive {
+		updateArgs = append(updateArgs, "--recursive")
+	}
+	if progress != nil && progress.OnSubmoduleLine != nil {
+		updateArgs = append(updateArgs, "--progress")
+	}
+
+	if err := m.runSubmoduleUpdate(ctx, worktreePath, updateArgs, progress); err != nil {
+		// Best-effort partial-clone recovery: check out any submodules whose .git already cloned.
+		m.checkoutClonedSubmodules(ctx, worktreePath, mode)
+		if progress != nil && progress.OnSubmodulesFinished != nil {
+			progress.OnSubmodulesFinished(false, err.Error())
+		}
+		return
+	}
+	if progress != nil && progress.OnSubmodulesFinished != nil {
+		progress.OnSubmodulesFinished(true, "")
+	}
+}
+
+func (m *Manager) runSubmoduleUpdate(ctx context.Context, worktreePath string, args []string, progress *AcquireProgress) error {
+	if progress == nil || progress.OnSubmoduleLine == nil {
+		_, err := m.runCmd(ctx, worktreePath, "git", args...)
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	hideCmdWindow(cmd)
+	cmd.Dir = worktreePath
+	cmd.Env = append(os.Environ(), "LANGUAGE=C")
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		_, runErr := m.runCmd(ctx, worktreePath, "git", args...)
+		return runErr
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	var lastLine string
+	scanProgressStream(stderrPipe, func(line string) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" {
+			lastLine = trimmed
+			progress.OnSubmoduleLine(trimmed)
+		}
+	})
+	if err := cmd.Wait(); err != nil {
+		if lastLine != "" {
+			return fmt.Errorf("%w (%s)", err, lastLine)
+		}
+		return err
+	}
+	return nil
+}
+
+func (m *Manager) checkoutClonedSubmodules(ctx context.Context, worktreePath, mode string) {
+	out, err := m.runCmd(ctx, worktreePath, "git", "config", "-z", "--blob", "HEAD:.gitmodules", "--get-regexp", `^submodule\..*\.path$`)
+	if err != nil {
+		return
+	}
+	var cloned []string
+	for _, rec := range strings.Split(string(out), "\x00") {
+		_, subPath, ok := strings.Cut(rec, "\n")
+		if !ok || subPath == "" {
+			continue
+		}
+		if _, sErr := os.Stat(filepath.Join(worktreePath, filepath.FromSlash(subPath), ".git")); sErr == nil {
+			cloned = append(cloned, subPath)
+		}
+	}
+	if len(cloned) == 0 {
+		return
+	}
+	args := []string{"submodule", "update", "--init"}
+	if mode == agentsvc.WorktreeSubmodulesRecursive {
+		args = append(args, "--recursive")
+	}
+	args = append(args, "--force", "--")
+	args = append(args, cloned...)
+	_, _ = m.runCmd(ctx, worktreePath, "git", args...)
 }
 
 // Get returns the tracked WorktreeLease for leaseID if present.
@@ -649,12 +962,7 @@ func (m *Manager) Release(ctx context.Context, leaseID string, force bool) error
 			}
 		}
 
-		args := []string{"worktree", "remove"}
-		if force {
-			args = append(args, "--force")
-		}
-		args = append(args, lease.Path)
-		if _, err := m.runCmd(ctx, lease.ProjectRoot, "git", args...); err != nil {
+		if err := RemoveLinkedWorktree(ctx, lease.ProjectRoot, lease.Path, force, m.runCmd); err != nil {
 			if !force {
 				return fmt.Errorf("git worktree remove %s: %w", lease.Path, err)
 			}
