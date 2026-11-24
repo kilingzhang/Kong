@@ -18684,6 +18684,18 @@ func (msgs Messages) AgentPromptSuggestionTabPill() string {
 	return Catalog.Format(msgs.locale, "agentPromptSuggestionTabPill", nil)
 }
 
+// AgentPromptSuggestionTouchPill says "Use suggestion"
+// in the language the app shows.
+func AgentPromptSuggestionTouchPill() string {
+	return In(i18n.Locale()).AgentPromptSuggestionTouchPill()
+}
+
+// AgentPromptSuggestionTouchPill says "Use suggestion"
+// in the language of msgs.
+func (msgs Messages) AgentPromptSuggestionTouchPill() string {
+	return Catalog.Format(msgs.locale, "agentPromptSuggestionTouchPill", nil)
+}
+
 // AgentPromptSuggestionAcceptAction says "Accept prompt suggestion"
 // in the language the app shows.
 func AgentPromptSuggestionAcceptAction() string {
@@ -20752,6 +20764,16 @@ func (msgs Messages) AgentAttachTakePhoto() string {
 	return Catalog.Format(msgs.locale, "agentAttachTakePhoto", nil)
 }
 
+// AgentAttachChooseFiles says "Choose Files"
+// in the language the app shows.
+func AgentAttachChooseFiles() string { return In(i18n.Locale()).AgentAttachChooseFiles() }
+
+// AgentAttachChooseFiles says "Choose Files"
+// in the language of msgs.
+func (msgs Messages) AgentAttachChooseFiles() string {
+	return Catalog.Format(msgs.locale, "agentAttachChooseFiles", nil)
+}
+
 // ServerPairedDevices says "Paired Web & Mobile Clients"
 // in the language the app shows.
 func ServerPairedDevices() string { return In(i18n.Locale()).ServerPairedDevices() }
@@ -22562,11 +22584,11 @@ func (msgs Messages) ScreensaverTouchDismissHint() string {
 	return Catalog.Format(msgs.locale, "screensaverTouchDismissHint", nil)
 }
 
-// AgentComposerActionsLabel says "Insert & attachments"
+// AgentComposerActionsLabel says "Quick insert"
 // in the language the app shows.
 func AgentComposerActionsLabel() string { return In(i18n.Locale()).AgentComposerActionsLabel() }
 
-// AgentComposerActionsLabel says "Insert & attachments"
+// AgentComposerActionsLabel says "Quick insert"
 // in the language of msgs.
 func (msgs Messages) AgentComposerActionsLabel() string {
 	return Catalog.Format(msgs.locale, "agentComposerActionsLabel", nil)
@@ -32262,6 +32284,58 @@ func (msgs Messages) RemoteDesktopAppListGrid() string {
 	return Catalog.Format(msgs.locale, "remoteDesktopAppListGrid", nil)
 }
 
+// RemoteDesktopWindowBring says "Bring here"
+// in the language the app shows.
+func RemoteDesktopWindowBring() string { return In(i18n.Locale()).RemoteDesktopWindowBring() }
+
+// RemoteDesktopWindowBring says "Bring here"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopWindowBring() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopWindowBring", nil)
+}
+
+// RemoteDesktopWindowSpotHere says "On this screen"
+// in the language the app shows.
+func RemoteDesktopWindowSpotHere() string { return In(i18n.Locale()).RemoteDesktopWindowSpotHere() }
+
+// RemoteDesktopWindowSpotHere says "On this screen"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopWindowSpotHere() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopWindowSpotHere", nil)
+}
+
+// RemoteDesktopWindowSpotFullScreen says "Full Screen"
+// in the language the app shows.
+func RemoteDesktopWindowSpotFullScreen() string {
+	return In(i18n.Locale()).RemoteDesktopWindowSpotFullScreen()
+}
+
+// RemoteDesktopWindowSpotFullScreen says "Full Screen"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopWindowSpotFullScreen() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopWindowSpotFullScreen", nil)
+}
+
+// RemoteDesktopWindowSpotHidden says "Hidden"
+// in the language the app shows.
+func RemoteDesktopWindowSpotHidden() string { return In(i18n.Locale()).RemoteDesktopWindowSpotHidden() }
+
+// RemoteDesktopWindowSpotHidden says "Hidden"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopWindowSpotHidden() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopWindowSpotHidden", nil)
+}
+
+// RemoteDesktopWindowSpotOther says "Other screen"
+// in the language the app shows.
+func RemoteDesktopWindowSpotOther() string { return In(i18n.Locale()).RemoteDesktopWindowSpotOther() }
+
+// RemoteDesktopWindowSpotOther says "Other screen"
+// in the language of msgs.
+func (msgs Messages) RemoteDesktopWindowSpotOther() string {
+	return Catalog.Format(msgs.locale, "remoteDesktopWindowSpotOther", nil)
+}
+
 // AgySendBlockRefreshModels says "Refresh Antigravity models in Settings before sending."
 // in the language the app shows.
 func AgySendBlockRefreshModels() string { return In(i18n.Locale()).AgySendBlockRefreshModels() }
@@ -34004,14 +34078,24 @@ func (msgs Messages) AgentVoiceDictating() string {
 	return Catalog.Format(msgs.locale, "agentVoiceDictating", nil)
 }
 
-// AgentVoiceAudioNote says "Voice note"
+// AgentVoiceAudioNote says "Voice attachment"
 // in the language the app shows.
 func AgentVoiceAudioNote() string { return In(i18n.Locale()).AgentVoiceAudioNote() }
 
-// AgentVoiceAudioNote says "Voice note"
+// AgentVoiceAudioNote says "Voice attachment"
 // in the language of msgs.
 func (msgs Messages) AgentVoiceAudioNote() string {
 	return Catalog.Format(msgs.locale, "agentVoiceAudioNote", nil)
+}
+
+// AgentVoiceAudioNoteSubtitle says "Record and send raw audio"
+// in the language the app shows.
+func AgentVoiceAudioNoteSubtitle() string { return In(i18n.Locale()).AgentVoiceAudioNoteSubtitle() }
+
+// AgentVoiceAudioNoteSubtitle says "Record and send raw audio"
+// in the language of msgs.
+func (msgs Messages) AgentVoiceAudioNoteSubtitle() string {
+	return Catalog.Format(msgs.locale, "agentVoiceAudioNoteSubtitle", nil)
 }
 
 // AgentVoiceSpeechDenied says "Speech recognition permission is required for voice dictation."
@@ -34976,11 +35060,11 @@ func (msgs Messages) ExtOpenModeDesc() string {
 	return Catalog.Format(msgs.locale, "extOpenModeDesc", nil)
 }
 
-// ExtOpenModeCardOnly says "Timeline Card Only (Click to Open)"
+// ExtOpenModeCardOnly says "Preview in the Conversation"
 // in the language the app shows.
 func ExtOpenModeCardOnly() string { return In(i18n.Locale()).ExtOpenModeCardOnly() }
 
-// ExtOpenModeCardOnly says "Timeline Card Only (Click to Open)"
+// ExtOpenModeCardOnly says "Preview in the Conversation"
 // in the language of msgs.
 func (msgs Messages) ExtOpenModeCardOnly() string {
 	return Catalog.Format(msgs.locale, "extOpenModeCardOnly", nil)
@@ -35054,6 +35138,78 @@ func ExtConfirmFullUninstall() string { return In(i18n.Locale()).ExtConfirmFullU
 // in the language of msgs.
 func (msgs Messages) ExtConfirmFullUninstall() string {
 	return Catalog.Format(msgs.locale, "extConfirmFullUninstall", nil)
+}
+
+// ExtArtifactCollapsePreview says "Collapse Preview"
+// in the language the app shows.
+func ExtArtifactCollapsePreview() string { return In(i18n.Locale()).ExtArtifactCollapsePreview() }
+
+// ExtArtifactCollapsePreview says "Collapse Preview"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactCollapsePreview() string {
+	return Catalog.Format(msgs.locale, "extArtifactCollapsePreview", nil)
+}
+
+// ExtArtifactOpenLargerPreview says "Open Larger Preview"
+// in the language the app shows.
+func ExtArtifactOpenLargerPreview() string { return In(i18n.Locale()).ExtArtifactOpenLargerPreview() }
+
+// ExtArtifactOpenLargerPreview says "Open Larger Preview"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactOpenLargerPreview() string {
+	return Catalog.Format(msgs.locale, "extArtifactOpenLargerPreview", nil)
+}
+
+// ExtArtifactLoadingPreview says "Loading preview…"
+// in the language the app shows.
+func ExtArtifactLoadingPreview() string { return In(i18n.Locale()).ExtArtifactLoadingPreview() }
+
+// ExtArtifactLoadingPreview says "Loading preview…"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactLoadingPreview() string {
+	return Catalog.Format(msgs.locale, "extArtifactLoadingPreview", nil)
+}
+
+// ExtArtifactSubmitted says "Submitted"
+// in the language the app shows.
+func ExtArtifactSubmitted() string { return In(i18n.Locale()).ExtArtifactSubmitted() }
+
+// ExtArtifactSubmitted says "Submitted"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactSubmitted() string {
+	return Catalog.Format(msgs.locale, "extArtifactSubmitted", nil)
+}
+
+// ExtArtifactSubmittedSummary says "Submitted · {summary}"
+// in the language the app shows.
+func ExtArtifactSubmittedSummary(summary string) string {
+	return In(i18n.Locale()).ExtArtifactSubmittedSummary(summary)
+}
+
+// ExtArtifactSubmittedSummary says "Submitted · {summary}"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactSubmittedSummary(summary string) string {
+	return Catalog.Format(msgs.locale, "extArtifactSubmittedSummary", map[string]any{"summary": summary})
+}
+
+// ExtArtifactKindDocument says "Document"
+// in the language the app shows.
+func ExtArtifactKindDocument() string { return In(i18n.Locale()).ExtArtifactKindDocument() }
+
+// ExtArtifactKindDocument says "Document"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactKindDocument() string {
+	return Catalog.Format(msgs.locale, "extArtifactKindDocument", nil)
+}
+
+// ExtArtifactKindArtboard says "Artboard"
+// in the language the app shows.
+func ExtArtifactKindArtboard() string { return In(i18n.Locale()).ExtArtifactKindArtboard() }
+
+// ExtArtifactKindArtboard says "Artboard"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactKindArtboard() string {
+	return Catalog.Format(msgs.locale, "extArtifactKindArtboard", nil)
 }
 
 // ExtArtifactOpenPreview says "Open Preview"
@@ -37712,6 +37868,26 @@ func AgentStopTaskAction() string { return In(i18n.Locale()).AgentStopTaskAction
 // in the language of msgs.
 func (msgs Messages) AgentStopTaskAction() string {
 	return Catalog.Format(msgs.locale, "agentStopTaskAction", nil)
+}
+
+// AgentStopTaskConfirmAction says "Confirm Stop"
+// in the language the app shows.
+func AgentStopTaskConfirmAction() string { return In(i18n.Locale()).AgentStopTaskConfirmAction() }
+
+// AgentStopTaskConfirmAction says "Confirm Stop"
+// in the language of msgs.
+func (msgs Messages) AgentStopTaskConfirmAction() string {
+	return Catalog.Format(msgs.locale, "agentStopTaskConfirmAction", nil)
+}
+
+// AgentStopCommandHint says "Stop this background command"
+// in the language the app shows.
+func AgentStopCommandHint() string { return In(i18n.Locale()).AgentStopCommandHint() }
+
+// AgentStopCommandHint says "Stop this background command"
+// in the language of msgs.
+func (msgs Messages) AgentStopCommandHint() string {
+	return Catalog.Format(msgs.locale, "agentStopCommandHint", nil)
 }
 
 // AgentFastModeCooldown says "Fast mode cooling down"

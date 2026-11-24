@@ -9,6 +9,7 @@ shares one issue tracker with zero local triage files.
 
 import argparse
 import base64
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -360,16 +361,18 @@ def cmd_list(args, sync_only=False):
             warnings.append(f"TestFlight sync failed: {exc}")
 
     if sync_only:
+        ts = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
         if args.json:
             print(json.dumps({"synced": [{"tf_id": tid, "url": u} for tid, u in synced], "warnings": warnings}, ensure_ascii=False, indent=2))
             return 0
         for w in warnings:
-            print(f"[WARN] {w}", file=sys.stderr)
+            print(f"[{ts}] [WARN] {w}", file=sys.stderr)
         if not synced:
-            print(f"All TestFlight items are already synced to {repo}.")
+            if not args.quiet:
+                print(f"[{ts}] All TestFlight items are already synced to {repo}.")
         else:
             for tid, u in synced:
-                print(f"Synced TestFlight {tid} -> {u}")
+                print(f"[{ts}] Synced TestFlight {tid} -> {u}")
         return 0
 
     unhandled = []
@@ -473,6 +476,7 @@ def main():
         p.add_argument("--skip-testflight", action="store_true")
         p.add_argument("--no-sync", action="store_true", help="Do not create new GitHub issues for unsynced TestFlight items")
         p.add_argument("--testflight-only", action="store_true", help="Filter output to TestFlight-synced issues only")
+        p.add_argument("--quiet", action="store_true", help="Suppress output on sync when no new items were created")
         p.add_argument("--json", action="store_true")
 
     p_list = sub.add_parser("list", help="Sync TestFlight into GitHub Issues and list all open/closed feedback & crashes")

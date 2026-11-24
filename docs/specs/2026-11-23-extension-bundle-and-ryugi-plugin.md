@@ -17,7 +17,7 @@
 | --- | --- |
 | **1. Brand, Naming & Repository** | **Preserve original name `Ryugi`** (plugin ID: `ryugi`, display name: `Ryugi`, author attribution: `Innei`, terminal command: `ryugi`); standalone packaging repo named `kong-plugin-ryugi`, installed via Release bundles. |
 | **2. Default Post-Install Workflow Profile** | Enable **`full_workflow` (All 10 Engineering Skills)** by default: out of the box, injects `using-ryugi` bootstrap guidance and all 10 Skills (brainstorming → interactive artifacts → task breakdown → TDD → verification); switchable globally in Settings or per project to `artifacts_only`. |
-| **3. Default Display Mode for New Artifacts** | Default to **`timeline_card_only` (render an artifact card in the chat timeline only)**: suppresses automatic OS browser pop-ups so the right-side terminal or Diff is not interrupted; clicking the timeline card opens the canvas on demand in the right-panel `WebView` (or full-screen preview on mobile). |
+| **3. Default Display Mode for New Artifacts** | Default to **`timeline_card_only` (interactive preview in the session)**. The newest pending review opens in the timeline. Users can select an older card, submit feedback in place, or enlarge the same page in a desktop split or mobile full-screen view. |
 | **4. Project `.ryugi/` Git Strategy** | Keep upstream's `.ryugi/` directory and, upon first artifact generation, **automatically ensure `.ryugi/.gitignore` ignores local artifacts and runtime files** so `git status` stays clean (design docs meant for archiving can be staged manually with `git add -f`). |
 
 ---
@@ -52,8 +52,8 @@
 flowchart TB
     subgraph ClientSide["Desktop / iOS / iPadOS Client (MyGo)"]
         PluginUI["Settings / Creative Workshop Plugin Manager<br/>One-click install Ryugi · Per-project profile · Clean uninstall"]
-        TimelineCard["Chat Timeline Artifact Card (card-only by default)<br/>Click card to open preview on demand"]
-        RightPanel["Right Split Panel / Mobile Full-Screen WebView<br/>Dual cross-origin isolation: Hub Origin + Artboard Origin"]
+        TimelineCard["Session artifact card<br/>Newest pending review opens inline"]
+        RightPanel["Shared WebView inside the card<br/>Expand into desktop split or mobile full screen"]
         ExtViewBridge["Client-local ExtViewBridge (127.0.0.1:0)<br/>Bridges local unix:// and remote SSH / P2P / Tailnet"]
     end
 
@@ -73,7 +73,7 @@ flowchart TB
     end
 
     PluginUI <-->|"kong.control.v1"| ExtMgr
-    TimelineCard -->|"User clicks card"| RightPanel
+    TimelineCard -->|"Present review"| RightPanel
     RightPanel <-->|"Dual cross-origin HTTP/WS"| ExtViewBridge
     ExtViewBridge <-->|"unix:// or SSH/P2P/Tailnet"| ExtProxy
     ExtProxy <-->|"127.0.0.1 + key"| RyugiHub
@@ -292,7 +292,7 @@ flowchart TB
 
 ## 5. Exact Integration Between Upstream Ryugi Protocol & Kong Channels
 
-### 5.1 Isolated Wrapper & "Timeline Card Only by Default"
+### 5.1 Isolated Wrapper and In-Session Preview
 
 The managed `<StateDir>/bin/ryugi` shim delegates to `kong/ryugi-wrapper.sh`:
 
@@ -310,8 +310,9 @@ The managed `<StateDir>/bin/ryugi` shim delegates to `kong/ryugi-wrapper.sh`:
 3. **Intercept external browser pop-ups into chat timeline cards (implements Decision 3)**:
    - When `open_mode == "timeline_card_only"` (default):
      - The wrapper automatically passes `--no-open` to `start` / `open` subcommands (or points subprocess `BROWSER` to `<StateDir>/bin/__kong_ext_open`) to prevent macOS `open` from launching the system browser.
-     - Parses the returned artifact metadata (`kind`, `slug`, `title`, path) and calls `kongd`'s internal notification method `agent.session.notify_artifact` to emit an **interactive artifact card** in the active session timeline (showing artifact type icon, title, status, and an "Open in Side Panel" action).
-     - Clicking the card opens the artifact in the right panel `WebView` ([right_panel_ui.go](../../right_panel_ui.go)) on desktop, or a full-screen preview page on iOS/iPadOS.
+     - Parses the returned artifact metadata (`kind`, `slug`, `title`, path) and calls `kongd`'s internal notification method `agent.session.notify_artifact` to emit an **interactive artifact card** in the originating session timeline.
+     - The newest pending card displays the live page. Expanding the preview and returning to chat reuse that page and preserve the current selection.
+     - A confirmed submission updates the original card with the result. Links from older assistant replies resolve through the session’s host, including when the client is a phone connected to a remote host.
 
 ### 5.2 Native `custom-hosts.cjs` + `cmd-comment-watch.cjs` Integration (Live Wakeup & Auto-Unsubscribe)
 
@@ -324,7 +325,7 @@ After inspecting upstream `skills/artifacts/app/custom-hosts.cjs` and `cmd-comme
        "kong": {
          "env": "KONG_SESSION_ID",
          "agent": "Kong",
-         "command": ["<StateDir>/bin/kong", "plugin", "deliver-event", "--plugin", "ryugi"],
+         "command": ["<StateDir>/bin/kong", "plugin", "deliver-event", "--state-dir", "<StateDir>", "--server", "<local-endpoint>", "--plugin", "ryugi"],
          "timeoutMs": 15000
        }
      }
@@ -332,7 +333,7 @@ After inspecting upstream `skills/artifacts/app/custom-hosts.cjs` and `cmd-comme
    ```
 2. **Watcher binding compatible with all engines (including shared `codex app-server`)**:
    - Claude and Antigravity child processes carry `KONG_SESSION_ID` directly;
-   - In addition, whenever `.ryugi/artifacts/.state/server-info` appears in any session's project (including shared-process **Codex**), `kongd` registers the watcher directly via `cmd-comment-watch.cjs`'s native `stdin` JSON protocol:
+   - In addition, whenever `.ryugi/artifacts/.state/server-info` appears in any session's project (including shared-process **Codex**), `kongd` registers the watcher with the configured host. The JavaScript fallback runs `cmd-comment-watch.cjs watch` with registration data on `stdin`:
      ```json
      {"host": "kong", "session": "sess-8f9f2e9e6855729c", "project": "/Users/dev/my-app"}
      ```
@@ -362,9 +363,9 @@ Ryugi's local service itself uses two ports for sandbox isolation:
 
 To support **local Unix Sockets**, **remote SSH / Iroh P2P / Tailnet**, and **iOS/iPadOS** while staying strictly cross-origin from `kongd`'s control plane:
 1. `kongd` exposes restricted proxy routes `/ext/ryugi/hub/*` and `/ext/ryugi/board/*` (accepting only extension-view tickets, **rejecting `kongd` main control cookies**, validating same-UID `0600` `server-info` on the server side, and injecting the local access `key`).
-2. Clients start `ExtViewBridge` lazily on demand (stopped whenever all preview panels close, consuming 0 ports at rest), assigning two distinct loopback Origins:
-   - `http://ryugi-hub-<hash>.localhost:<port>/...` → forwards to `/ext/ryugi/hub/*`
-   - `http://ryugi-board-<hash>.localhost:<port>/...` → forwards to `/ext/ryugi/board/*`
+2. On first use, clients start two loopback listeners for the server, plugin, and project. The hub and board receive distinct local ports. The bridge renews an expiring ticket when a request arrives.
+   - `http://127.0.0.1:<hub-port>/...` → forwards to `/ext/ryugi/hub/*`
+   - `http://127.0.0.1:<board-port>/...` → forwards to `/ext/ryugi/board/*`
 3. This preserves Ryugi's dual-port cross-origin sandbox boundary, keeps plugin pages physically cross-origin from `kongd` `/api/control`, and lets remote Macs and mobile/iPad clients inspect artboards, annotate selections, and click Submit to wake remote sessions without exposing any public ports.
 
 ---
@@ -411,7 +412,7 @@ Executed across **6 orthogonal Intention Groups** (4 in the main `kong` repo + 2
    - **Scope**: Implement `<StateDir>/bin/` managed shims and `__kong_ext_open` interceptor; first-turn `using-ryugi` + `kong-tools.md` bootstrap injection and skills-only projection across all three engines (including idle warm-Claude recycling); `server-info`-gated `ExtensionHookDispatcher` (`selection-context`, Go direct `agent-event`, `flush-artifacts`, auto `.ryugi/.gitignore`, Wire Trace logging); `kong plugin deliver-event` (Protocol v1 parsing, persistent `ExtensionEventInbox`, busy-Swarm safety, exit code `10` on closed sessions, `leave`-mode integration) and dual `/ext/ryugi/{hub,board}/*` proxy routes.
    - **Invariants**: 0 plugin subprocesses spawned in ordinary projects lacking `server-info`; 100% comment delivery during busy Swarm turns without drops; watchers receive exit code `10` and terminate cleanly once a session closes.
 4. **`[Group 4 — Client Dual-Origin ExtViewBridge, Timeline Artifact Cards & Management UI]`**
-   - **Scope**: Implement lazy client-side `ExtViewBridge` (dual cross-origin loopback subdomains/ports bridging local `unix://` and remote SSH/P2P/Tailnet); timeline artifact cards (`timeline_card_only` by default without stealing focus; clicking opens in right-panel `WebView` or iOS full-screen preview); one-click Ryugi install, profile switching (`full_workflow` default), per-project overrides, and uninstall UI in Settings / Creative Workshop with complete `locales/{en,zh-Hans}.json` copy.
+   - **Scope**: Implement lazy client-side `ExtViewBridge` (dual cross-origin loopback subdomains/ports bridging local `unix://` and remote SSH/P2P/Tailnet); interactive timeline artifact cards (default `timeline_card_only`) with optional desktop split or mobile full-screen expansion; one-click Ryugi install, profile switching (`full_workflow` default), per-project overrides, and uninstall UI in Settings / Creative Workshop with complete `locales/{en,zh-Hans}.json` copy.
    - **Invariants**: Plugin preview pages cannot access `/api/control` or `/api/fs/*` same-origin; `go tool mygo i18n check .` and focused `ui.Tester` regression tests pass.
 
 ### 7.2 Standalone Adapter Repository (`kong-plugin-ryugi`)
@@ -420,7 +421,7 @@ Executed across **6 orthogonal Intention Groups** (4 in the main `kong` repo + 2
    - **Scope**: Create standalone repository `kong-plugin-ryugi` pinned to upstream `Innei/ryugi` release tags (preserving `skills/`, `hooks/`, `LICENSE`, and `Exhibit B` verbatim), author `plugin.json`, `kong/ryugi-wrapper.sh`, and three-engine `kong/kong-tools.md` tool mappings, and set up GitHub Actions to build signed archives and `release-attestation.json`.
    - **Invariants**: `skills/*/SKILL.md` is byte-identical to upstream (zero tampering), bundle contains no static copy of proprietary `ryugi-artifacts`, and licensing notices are complete and compliant.
 6. **`[Group 6 — Three-Engine & Cross-Device End-to-End Acceptance]`**
-   - **Scope**: Verify end-to-end across Claude Code, Codex, Antigravity, and remote/mobile connections: install warm-up → `full_workflow` triggering `brainstorming` and all 7 artifact kinds → timeline artifact card emitted (no system browser pop-up) → click to open in right-panel `WebView` → comments/choices/Q&A Submit wakes session → artboard selection flows into next turn context → `.ryugi/.gitignore` active → clean one-click uninstall with zero leftovers.
+   - **Scope**: Verify end-to-end across Claude Code, Codex, Antigravity, and remote/mobile connections: install warm-up → `full_workflow` triggering `brainstorming` and all 7 artifact kinds → timeline artifact card emitted (no system browser pop-up) → interact inline and expand the same page → comments/choices/Q&A Submit wakes session → artboard selection flows into next turn context → `.ryugi/.gitignore` active → clean one-click uninstall with zero leftovers.
    - **Invariants**: Upstream acceptance prompt (e.g., "Let's make a react todo list" triggering `brainstorming` and generating an artboard card) passes on all three engines with 0 orphan processes left after uninstall.
 
 ---
