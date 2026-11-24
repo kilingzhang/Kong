@@ -610,33 +610,6 @@ func mapWorktreesByBranch(ctx context.Context, root string) map[string]string {
 	return out
 }
 
-// ParsePRReference parses "#123", "123", or GitHub PR URLs into a positive PR number.
-func ParsePRReference(raw string) (int, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return 0, false
-	}
-	if strings.HasPrefix(s, "#") {
-		n, err := strconv.Atoi(strings.TrimPrefix(s, "#"))
-		return n, err == nil && n > 0
-	}
-	if n, err := strconv.Atoi(s); err == nil && n > 0 {
-		return n, true
-	}
-	if idx := strings.Index(s, "/pull/"); idx >= 0 {
-		rest := s[idx+len("/pull/"):]
-		for i, r := range rest {
-			if r < '0' || r > '9' {
-				rest = rest[:i]
-				break
-			}
-		}
-		n, err := strconv.Atoi(rest)
-		return n, err == nil && n > 0
-	}
-	return 0, false
-}
-
 // GitCheckoutPR fetches a pull request ref and checks it out into a reused or new worktree
 // (or directly in the repo if CreateWorktree is false).
 func GitCheckoutPR(ctx context.Context, in FSGitCheckoutPRInput, wtMgr agentsvc.WorktreeManager) (FSGitCheckoutPROutput, error) {

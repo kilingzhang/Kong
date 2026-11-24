@@ -15,38 +15,6 @@ import (
 	"time"
 )
 
-const (
-	WorkspaceStrategyLocal            = "local"
-	WorkspaceStrategyExistingWorktree = "existing_worktree"
-	WorkspaceStrategyWorktree         = "worktree"
-)
-
-// WorkspaceStrategy selects how a new session's working directory is provisioned.
-type WorkspaceStrategy struct {
-	Type            string   `json:"type"` // "local" | "existing_worktree" | "worktree"
-	BaseRef         string   `json:"base_ref,omitempty"`
-	Branch          string   `json:"branch,omitempty"`
-	WorktreePath    string   `json:"worktree_path,omitempty"`
-	StartFromOrigin bool     `json:"start_from_origin,omitempty"`
-	Repositories    []string `json:"repositories,omitempty"`
-}
-
-// LaunchSessionWithWorkspaceOptions creates a session and optionally provisions a worktree asynchronously.
-type LaunchSessionWithWorkspaceOptions struct {
-	Create          CreateSessionOptions
-	Strategy        WorkspaceStrategy
-	InitialPrompt   string
-	InitialTurnOpts TurnOptions
-}
-
-// CancelWorktreeSetupResult returns draft data so the UI can restore the user's input on Cancel.
-type CancelWorktreeSetupResult struct {
-	Cancelled           bool     `json:"cancelled"`
-	DeletedSession      bool     `json:"deleted_session"`
-	RestoredPrompt      string   `json:"restored_prompt,omitempty"`
-	RestoredAttachments []string `json:"restored_attachments,omitempty"`
-}
-
 type worktreeLaunchState struct {
 	mu              sync.Mutex
 	sessionID       string
@@ -82,16 +50,6 @@ type worktreeSettingsHolder interface {
 	WorktreeSettingsSnapshot() WorktreeSettings
 	UpdateWorktreeSettingsSnapshot(WorktreeSettings) (WorktreeSettings, error)
 	ResolveWorktreeSettingsForProject(projectID string) ResolvedWorktreeSettings
-}
-
-// SessionWorkspacePatch atomically updates workspace/branch fields on a persisted Session.
-type SessionWorkspacePatch struct {
-	WorktreePath         *string
-	WorktreeLeaseID      *string
-	TaskFolderRoot       *string
-	Branch               *string
-	ExpectedWorktreePath *string
-	ExpectedBranch       *string
 }
 
 // ErrWorkspaceConflict is returned when an optimistic CAS workspace update detects a concurrent change.

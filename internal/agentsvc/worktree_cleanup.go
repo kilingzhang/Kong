@@ -101,30 +101,6 @@ func (w *WorktreeCleanupService) ScheduleNextCleanup() {
 	wtCleanupTimerMu.Unlock()
 }
 
-// WorktreeCleanupEntry describes one managed worktree evaluated during cleanup.
-type WorktreeCleanupEntry struct {
-	Path      string `json:"path"`
-	ProjectID string `json:"project_id,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	Reason    string `json:"reason"`
-	DryRun    bool   `json:"dry_run,omitempty"`
-}
-
-// WorktreeCleanupReport summarizes a manual or automatic worktree cleanup pass.
-type WorktreeCleanupReport struct {
-	Removed []WorktreeCleanupEntry `json:"removed,omitempty"`
-	Kept    []WorktreeCleanupEntry `json:"kept,omitempty"`
-	Errors  []string               `json:"errors,omitempty"`
-}
-
-// WorktreeCleanupRunOptions configures a cleanup sweep.
-type WorktreeCleanupRunOptions struct {
-	ProjectID     string
-	DryRun        bool
-	OverrideRules *WorktreeCleanupRules
-	AllowRoots    []string
-}
-
 // WorktreeCleanupService executes event-driven and scheduled worktree retention sweeps
 // while respecting dirty-file tiers, active turns, and managed directory boundaries.
 type WorktreeCleanupService struct {
