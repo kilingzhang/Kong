@@ -39960,6 +39960,226 @@ func (msgs Messages) WtSetAdvanced() string {
 	return Catalog.Format(msgs.locale, "wtSetAdvanced", nil)
 }
 
+// WtSetScopeApplying says "Applying settings for"
+// in the language the app shows.
+func WtSetScopeApplying() string { return In(i18n.Locale()).WtSetScopeApplying() }
+
+// WtSetScopeApplying says "Applying settings for"
+// in the language of msgs.
+func (msgs Messages) WtSetScopeApplying() string {
+	return Catalog.Format(msgs.locale, "wtSetScopeApplying", nil)
+}
+
+// WtSetScopeAllProjects says "All projects"
+// in the language the app shows.
+func WtSetScopeAllProjects() string { return In(i18n.Locale()).WtSetScopeAllProjects() }
+
+// WtSetScopeAllProjects says "All projects"
+// in the language of msgs.
+func (msgs Messages) WtSetScopeAllProjects() string {
+	return Catalog.Format(msgs.locale, "wtSetScopeAllProjects", nil)
+}
+
+// WtSetDirDesc says "Folder where new worktrees are created. Leave empty to use the default directory."
+// in the language the app shows.
+func WtSetDirDesc() string { return In(i18n.Locale()).WtSetDirDesc() }
+
+// WtSetDirDesc says "Folder where new worktrees are created. Leave empty to use the default directory."
+// in the language of msgs.
+func (msgs Messages) WtSetDirDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetDirDesc", nil)
+}
+
+// WtSetStartRemoteDesc says "Uses the latest commit on the base branch's tracked remote branch, falling back to local if missing."
+// in the language the app shows.
+func WtSetStartRemoteDesc() string { return In(i18n.Locale()).WtSetStartRemoteDesc() }
+
+// WtSetStartRemoteDesc says "Uses the latest commit on the base branch's tracked remote branch, falling back to local if missing."
+// in the language of msgs.
+func (msgs Messages) WtSetStartRemoteDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetStartRemoteDesc", nil)
+}
+
+// WtSetSubmodulesDesc says "Choose how Git submodules are initialized in new worktrees."
+// in the language the app shows.
+func WtSetSubmodulesDesc() string { return In(i18n.Locale()).WtSetSubmodulesDesc() }
+
+// WtSetSubmodulesDesc says "Choose how Git submodules are initialized in new worktrees."
+// in the language of msgs.
+func (msgs Messages) WtSetSubmodulesDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetSubmodulesDesc", nil)
+}
+
+// WtSetBranchModeDesc says "Choose how new worktree branches are named from your first message."
+// in the language the app shows.
+func WtSetBranchModeDesc() string { return In(i18n.Locale()).WtSetBranchModeDesc() }
+
+// WtSetBranchModeDesc says "Choose how new worktree branches are named from your first message."
+// in the language of msgs.
+func (msgs Messages) WtSetBranchModeDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchModeDesc", nil)
+}
+
+// WtSetBranchModeSemanticDesc says "Automatically picks a descriptive prefix such as feat/add-search or fix/login-timeout."
+// in the language the app shows.
+func WtSetBranchModeSemanticDesc() string { return In(i18n.Locale()).WtSetBranchModeSemanticDesc() }
+
+// WtSetBranchModeSemanticDesc says "Automatically picks a descriptive prefix such as feat/add-search or fix/login-timeout."
+// in the language of msgs.
+func (msgs Messages) WtSetBranchModeSemanticDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchModeSemanticDesc", nil)
+}
+
+// WtSetBranchPrefixDesc says "For example, kong/ produces kong/add-search. Leave empty for no prefix."
+// in the language the app shows.
+func WtSetBranchPrefixDesc() string { return In(i18n.Locale()).WtSetBranchPrefixDesc() }
+
+// WtSetBranchPrefixDesc says "For example, kong/ produces kong/add-search. Leave empty for no prefix."
+// in the language of msgs.
+func (msgs Messages) WtSetBranchPrefixDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchPrefixDesc", nil)
+}
+
+// WtSetBranchInstrDesc says "Appended to the naming prompt. The model returns the full branch name."
+// in the language the app shows.
+func WtSetBranchInstrDesc() string { return In(i18n.Locale()).WtSetBranchInstrDesc() }
+
+// WtSetBranchInstrDesc says "Appended to the naming prompt. The model returns the full branch name."
+// in the language of msgs.
+func (msgs Messages) WtSetBranchInstrDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetBranchInstrDesc", nil)
+}
+
+// WtSetCleanupModeInheritDesc says "Use the global worktree cleanup settings."
+// in the language the app shows.
+func WtSetCleanupModeInheritDesc() string { return In(i18n.Locale()).WtSetCleanupModeInheritDesc() }
+
+// WtSetCleanupModeInheritDesc says "Use the global worktree cleanup settings."
+// in the language of msgs.
+func (msgs Messages) WtSetCleanupModeInheritDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetCleanupModeInheritDesc", nil)
+}
+
+// WtSetCleanupModeOffDesc says "Keep this project's worktrees until you delete them manually."
+// in the language the app shows.
+func WtSetCleanupModeOffDesc() string { return In(i18n.Locale()).WtSetCleanupModeOffDesc() }
+
+// WtSetCleanupModeOffDesc says "Keep this project's worktrees until you delete them manually."
+// in the language of msgs.
+func (msgs Messages) WtSetCleanupModeOffDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetCleanupModeOffDesc", nil)
+}
+
+// WtSetCleanupModeCustomDesc says "Use custom cleanup rules for this project."
+// in the language the app shows.
+func WtSetCleanupModeCustomDesc() string { return In(i18n.Locale()).WtSetCleanupModeCustomDesc() }
+
+// WtSetCleanupModeCustomDesc says "Use custom cleanup rules for this project."
+// in the language of msgs.
+func (msgs Messages) WtSetCleanupModeCustomDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetCleanupModeCustomDesc", nil)
+}
+
+// WtSetRuleOnDeleteDesc says "Remove unused worktrees when active or archived threads are deleted. Local changes are kept."
+// in the language the app shows.
+func WtSetRuleOnDeleteDesc() string { return In(i18n.Locale()).WtSetRuleOnDeleteDesc() }
+
+// WtSetRuleOnDeleteDesc says "Remove unused worktrees when active or archived threads are deleted. Local changes are kept."
+// in the language of msgs.
+func (msgs Messages) WtSetRuleOnDeleteDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleOnDeleteDesc", nil)
+}
+
+// WtSetRuleOnMergeDesc says "Remove worktrees whose pull request is merged into the default branch."
+// in the language the app shows.
+func WtSetRuleOnMergeDesc() string { return In(i18n.Locale()).WtSetRuleOnMergeDesc() }
+
+// WtSetRuleOnMergeDesc says "Remove worktrees whose pull request is merged into the default branch."
+// in the language of msgs.
+func (msgs Messages) WtSetRuleOnMergeDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleOnMergeDesc", nil)
+}
+
+// WtSetRuleAfterDaysDesc says "Remove worktrees after their threads stay inactive for this many days. Branches and history are kept."
+// in the language the app shows.
+func WtSetRuleAfterDaysDesc() string { return In(i18n.Locale()).WtSetRuleAfterDaysDesc() }
+
+// WtSetRuleAfterDaysDesc says "Remove worktrees after their threads stay inactive for this many days. Branches and history are kept."
+// in the language of msgs.
+func (msgs Messages) WtSetRuleAfterDaysDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleAfterDaysDesc", nil)
+}
+
+// WtSetRuleSettledAfterDaysDesc says "Remove worktrees this many days after their thread settles. Set 0 to remove at next cleanup."
+// in the language the app shows.
+func WtSetRuleSettledAfterDaysDesc() string { return In(i18n.Locale()).WtSetRuleSettledAfterDaysDesc() }
+
+// WtSetRuleSettledAfterDaysDesc says "Remove worktrees this many days after their thread settles. Set 0 to remove at next cleanup."
+// in the language of msgs.
+func (msgs Messages) WtSetRuleSettledAfterDaysDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleSettledAfterDaysDesc", nil)
+}
+
+// WtSetRuleUnchangedDesc says "Remove worktrees with no commits ahead of the default branch."
+// in the language the app shows.
+func WtSetRuleUnchangedDesc() string { return In(i18n.Locale()).WtSetRuleUnchangedDesc() }
+
+// WtSetRuleUnchangedDesc says "Remove worktrees with no commits ahead of the default branch."
+// in the language of msgs.
+func (msgs Messages) WtSetRuleUnchangedDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetRuleUnchangedDesc", nil)
+}
+
+// WtSetKeepAnyLocalDesc says "Includes ignored files such as .env, except node_modules."
+// in the language the app shows.
+func WtSetKeepAnyLocalDesc() string { return In(i18n.Locale()).WtSetKeepAnyLocalDesc() }
+
+// WtSetKeepAnyLocalDesc says "Includes ignored files such as .env, except node_modules."
+// in the language of msgs.
+func (msgs Messages) WtSetKeepAnyLocalDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetKeepAnyLocalDesc", nil)
+}
+
+// WtSetKeepUncommittedDesc says "Keeps edits and untracked files. Removes ignored files such as .env."
+// in the language the app shows.
+func WtSetKeepUncommittedDesc() string { return In(i18n.Locale()).WtSetKeepUncommittedDesc() }
+
+// WtSetKeepUncommittedDesc says "Keeps edits and untracked files. Removes ignored files such as .env."
+// in the language of msgs.
+func (msgs Messages) WtSetKeepUncommittedDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetKeepUncommittedDesc", nil)
+}
+
+// WtSetKeepTrackedDesc says "Only keeps edits to tracked files. Removes untracked and ignored files."
+// in the language the app shows.
+func WtSetKeepTrackedDesc() string { return In(i18n.Locale()).WtSetKeepTrackedDesc() }
+
+// WtSetKeepTrackedDesc says "Only keeps edits to tracked files. Removes untracked and ignored files."
+// in the language of msgs.
+func (msgs Messages) WtSetKeepTrackedDesc() string {
+	return Catalog.Format(msgs.locale, "wtSetKeepTrackedDesc", nil)
+}
+
+// WtSetDaysUnit says "days"
+// in the language the app shows.
+func WtSetDaysUnit() string { return In(i18n.Locale()).WtSetDaysUnit() }
+
+// WtSetDaysUnit says "days"
+// in the language of msgs.
+func (msgs Messages) WtSetDaysUnit() string {
+	return Catalog.Format(msgs.locale, "wtSetDaysUnit", nil)
+}
+
+// WtSetOff says "Off"
+// in the language the app shows.
+func WtSetOff() string { return In(i18n.Locale()).WtSetOff() }
+
+// WtSetOff says "Off"
+// in the language of msgs.
+func (msgs Messages) WtSetOff() string {
+	return Catalog.Format(msgs.locale, "wtSetOff", nil)
+}
+
 // WtSetupDetailBranch says "Branch"
 // in the language the app shows.
 func WtSetupDetailBranch() string { return In(i18n.Locale()).WtSetupDetailBranch() }
