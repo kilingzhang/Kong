@@ -1,7 +1,7 @@
 # Build outputs & compiled binaries
 /build/
 **/.build/
-/.mygo/
+**/.mygo/
 /kong
 *.app/
 *.dmg
@@ -40,6 +40,7 @@ __pycache__/
 /.impeccable/
 /.claude/
 /.cursor/
+/.ryugi/
 /app-study/
 /docs/archive/
 /design/reference/
