@@ -171,6 +171,8 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
     }
 
     private static let tapMaxTravel: CGFloat = 10
+    private static let appTouchSlop: CGFloat = 8
+    private static let appHoldDuration: CFTimeInterval = 0.50
     private static let tapMaxDuration: CFTimeInterval = 0.35
     private static let holdDelay: TimeInterval = 0.15
     private static let holdDuration: TimeInterval = 0.32
@@ -1103,7 +1105,9 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
 
         case .singlePending:
             let travel = hypot(loc.x - startPoint.x, loc.y - startPoint.y)
-            if travel > Self.tapMaxTravel {
+            let isAppTouch = interaction.appMode && !interaction.trackpadMode
+            let slop = isAppTouch ? Self.appTouchSlop : Self.tapMaxTravel
+            if travel > slop {
                 cancelHoldTimer()
                 if interaction.trackpadMode {
                     if pendingTapDrag {
@@ -1117,6 +1121,22 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
                         moveTrackpad(dx: dx, dy: dy, dt: dt)
                     }
                 } else if interaction.appMode {
+                    // Snug TouchTranslator: if the finger was held >= 0.5s before
+                    // crossing slop, transition directly to drag-to-select (left mouse drag)
+                    // even if the hold timer hadn't fired yet.
+                    if now - touchStartTime >= Self.appHoldDuration {
+                        pendingTapDrag = false
+                        pressStoppedCoast = false
+                        lightHaptic.impactOccurred()
+                        touchMode = .holdDrag
+                        emitPointer(kind: "mouse_down", point: pointer, button: "left", clicks: 1)
+                        if let mapped = normalizedPoint(for: loc, clamped: true) {
+                            pointer = mapped
+                            updateCursorOverlay()
+                            emitPointer(kind: "mouse_move", point: pointer, button: "", clicks: 0)
+                        }
+                        return
+                    }
                     // Bottom-edge swipe up returns immediately to the Snug App Library.
                     if bounds.height > 0 && (bounds.height - startPoint.y) <= 44 && (startPoint.y - loc.y) >= 16 {
                         pendingTapDrag = false
@@ -1232,9 +1252,19 @@ final class RemoteSurface: NativeView, Surface, UIGestureRecognizerDelegate, UID
             switch touchMode {
             case .singlePending:
                 let travel = hypot(lastTouchPoint.x - startPoint.x, lastTouchPoint.y - startPoint.y)
-                // Snug TouchTranslator rule: if this touch stopped scroll inertia,
-                // lifting quickly only halts the scroll and never fires a stray click.
-                if !pressStoppedCoast && travel <= Self.tapMaxTravel && duration <= Self.tapMaxDuration && canControlOrAcquire {
+                let isAppTouch = interaction.appMode && !interaction.trackpadMode
+                let slop = isAppTouch ? Self.appTouchSlop : Self.tapMaxTravel
+                if isAppTouch && duration >= Self.appHoldDuration {
+                    // Snug TouchTranslator: releasing after >= 0.5s in pending opens
+                    // right-click context menu with zero dead zone.
+                    if canControlOrAcquire {
+                        emitPointer(kind: "mouse_down", point: pointer, button: "right", clicks: 1)
+                        emitPointer(kind: "mouse_up", point: pointer, button: "right", clicks: 1)
+                    }
+                } else if !pressStoppedCoast && travel <= slop && (isAppTouch || duration <= Self.tapMaxDuration) && canControlOrAcquire {
+                    // Snug TouchTranslator: in App Mode any release < 0.5s within slop
+                    // is a tap (no 0.35s..0.50s dead zone); if press stopped scroll
+                    // inertia, lifting only halts the scroll and never fires a stray click.
                     let isQuickRepeat = (now - lastTapTime <= Self.doubleTapWindow) &&
                         hypot(lastTouchPoint.x - lastTapPoint.x, lastTouchPoint.y - lastTapPoint.y) <= 24
                     let clicks = isQuickRepeat ? min(3, lastTapCount + 1) : 1

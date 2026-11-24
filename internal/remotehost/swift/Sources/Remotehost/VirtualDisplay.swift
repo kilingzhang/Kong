@@ -36,6 +36,9 @@ final class VirtualDisplayManager: @unchecked Sendable {
     var onReconfiguration: (@Sendable (CGDirectDisplayID) -> Void)?
 
     private static let minimumLifetime: TimeInterval = 2.0
+    private static let offlineTimeout: TimeInterval = 10.0
+    private static let helperTimeout: TimeInterval = 10.0
+    private static let helperEnvFlag = "KONG_DISPLAY_MODE_HELPER"
     private static let portraitMaxPixelsWide: UInt32 = 2160
     private static let portraitMaxPixelsHigh: UInt32 = 4320
     private static let landscapeMaxPixelsWide: UInt32 = 6144
@@ -140,6 +143,11 @@ final class VirtualDisplayManager: @unchecked Sendable {
                 abs(cur.refreshRate - was.refreshRate) < 0.01
             if same { continue }
             guard CGDisplayIsAsleep(was.id) == 0 else { continue }
+            let wantHiDPI = was.pixelWidth > was.width
+            if Self.runModeHelper(id: was.id, width: was.width, height: was.height, hidpi: wantHiDPI) {
+                restoredAny = true
+                continue
+            }
             let opts: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue as Any] as CFDictionary
             guard let modes = CGDisplayCopyAllDisplayModes(was.id, opts) as? [CGDisplayMode] else { continue }
             let matching = modes.filter {
@@ -267,7 +275,7 @@ final class VirtualDisplayManager: @unchecked Sendable {
             _ = old.0 // Released outside lock so WindowServer teardown never deadlocks.
         }
         if old.1 != 0 {
-            let deadline = ProcessInfo.processInfo.systemUptime + 2.5
+            let deadline = ProcessInfo.processInfo.systemUptime + Self.offlineTimeout
             while CGDisplayIsOnline(old.1) != 0 && ProcessInfo.processInfo.systemUptime < deadline {
                 Thread.sleep(forTimeInterval: 0.1)
             }
@@ -443,7 +451,76 @@ final class VirtualDisplayManager: @unchecked Sendable {
         return false
     }
 
+    /// Snug `VirtualDisplayService.runHelper`: executes `CGConfigureDisplayWithDisplayMode`
+    /// in a short-lived `kong __internal display-set-mode` helper subprocess so the host
+    /// process that owns `CGVirtualDisplay` never triggers macOS WindowServer's 40s+
+    /// teardown stall after switching modes in-process. Falls back cleanly to in-process
+    /// mode switching inside unit tests or when already running inside the helper.
+    private static func resolveModeHelperExecutable() -> URL? {
+        if ProcessInfo.processInfo.environment[helperEnvFlag] == "1" {
+            return nil
+        }
+        let fm = FileManager.default
+        if let rawPath = ProcessInfo.processInfo.arguments.first, !rawPath.isEmpty {
+            let cur = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath()
+            let base = cur.lastPathComponent.lowercased()
+            if !base.hasSuffix(".test") && !base.contains("xctest") {
+                // Inside Kong.app bundle: prefer Contents/Helpers/kong CLI helper.
+                let bundleHelper = cur.deletingLastPathComponent()
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("Helpers/kong")
+                if fm.isExecutableFile(atPath: bundleHelper.path) {
+                    return bundleHelper
+                }
+                if (base == "kong" || base == "kong server") && fm.isExecutableFile(atPath: cur.path) {
+                    return cur
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func runModeHelper(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool) -> Bool {
+        guard let helperURL = resolveModeHelperExecutable() else { return false }
+        let proc = Process()
+        proc.executableURL = helperURL
+        proc.arguments = [
+            "__internal", "display-set-mode",
+            "--display", String(id),
+            "--width", String(width),
+            "--height", String(height),
+            "--hidpi", hidpi ? "true" : "false",
+        ]
+        var env = ProcessInfo.processInfo.environment
+        env[helperEnvFlag] = "1"
+        proc.environment = env
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in done.signal() }
+        do {
+            try proc.run()
+        } catch {
+            proc.terminationHandler = nil
+            return false
+        }
+        if done.wait(timeout: .now() + Self.helperTimeout) == .timedOut {
+            if proc.isRunning {
+                proc.terminate()
+            }
+            return false
+        }
+        return proc.terminationStatus == 0
+    }
+
     private static func switchDisplayMode(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool) -> Bool {
+        if runModeHelper(id: id, width: width, height: height, hidpi: hidpi) {
+            return true
+        }
+        return switchDisplayModeInProcess(id: id, width: width, height: height, hidpi: hidpi)
+    }
+
+    private static func switchDisplayModeInProcess(id: CGDirectDisplayID, width: Int, height: Int, hidpi: Bool) -> Bool {
         let opts: CFDictionary = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue as Any] as CFDictionary
         guard let list = CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode] else {
             return false

@@ -799,4 +799,83 @@ func TestRemoteDesktopSnugAlignment(t *testing.T) {
 			t.Fatalf("expected tapping running app in landscape All Apps to select it, got %q", st.appSelectedKey)
 		}
 	})
+
+	t.Run("Desktop Mode WindowSpot classification, Bring/Put Back controls, and Home Bar swipe-up", func(t *testing.T) {
+		displays := []kongd.RemoteHostDisplay{
+			{ID: 1, Name: "Built-in", X: 0, Y: 0, Width: 1440, Height: 900, IsMain: true},
+			{ID: 2, Name: "Studio Display", X: 1440, Y: 0, Width: 2560, Height: 1440},
+		}
+		// On current display
+		if spot, _ := rdWindowSpot(kongd.RemoteHostWindow{X: 100, Y: 100, Width: 800, Height: 600, IsOnScreen: true}, displays, 1); spot != rdSpotOnThisDisplay {
+			t.Fatalf("expected rdSpotOnThisDisplay, got %v", spot)
+		}
+		// On another display
+		if spot, name := rdWindowSpot(kongd.RemoteHostWindow{X: 1600, Y: 100, Width: 900, Height: 700, IsOnScreen: true}, displays, 1); spot != rdSpotOtherDisplay || name != "Studio Display" {
+			t.Fatalf("expected rdSpotOtherDisplay on Studio Display, got %v %q", spot, name)
+		}
+		// Full screen space on display 1 (off-screen, exact display bounds)
+		if spot, _ := rdWindowSpot(kongd.RemoteHostWindow{X: 0, Y: 0, Width: 1440, Height: 900, IsOnScreen: false}, displays, 1); spot != rdSpotFullScreen {
+			t.Fatalf("expected rdSpotFullScreen, got %v", spot)
+		}
+		// Minimized or hidden on another Space
+		if spot, _ := rdWindowSpot(kongd.RemoteHostWindow{X: 100, Y: 100, Width: 800, Height: 600, IsOnScreen: false}, displays, 1); spot != rdSpotHidden {
+			t.Fatalf("expected rdSpotHidden for off-screen non-fullscreen window, got %v", spot)
+		}
+		if spot, _ := rdWindowSpot(kongd.RemoteHostWindow{X: 100, Y: 100, Width: 800, Height: 600, IsOnScreen: true, Minimized: true}, displays, 1); spot != rdSpotHidden {
+			t.Fatalf("expected rdSpotHidden for minimized window, got %v", spot)
+		}
+
+		// Desktop target menu renders WindowSpot subtitle and Bring here -> Put Back toggle.
+		a := newRemoteHostUITestApp(t)
+		desktop := true
+		a.platformDesktopOverride = &desktop
+		st := a.remoteDesktopState()
+		st.open = true
+		st.phase = remoteDesktopStreaming
+		st.leaseID = "lease-1"
+		st.status.AccessibilityReady = true
+		st.status.RemoteDesktopControl = true
+		st.displays = displays
+		st.target = kongd.RemoteHostTarget{Kind: "display", DisplayID: 1}
+		st.targetMenuOpen = true
+		st.windows = []kongd.RemoteHostWindow{
+			{ID: 701, PID: 71, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", X: 1600, Y: 120, Width: 1000, Height: 700, IsOnScreen: true},
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			a.updateViewportProfile(c)
+			a.remoteDesktopWindowView(c)
+		}, 1200, 760)
+		tt.Frame()
+		if !tt.HasText("Studio Display") || !tt.HasText(a.msg().RemoteDesktopWindowBring()) {
+			t.Fatalf("expected WindowSpot ('Studio Display') and Bring button in Desktop menu; texts=%v", tt.Texts())
+		}
+		// Clicking Bring marks the window as brought and switches button to Put Back.
+		tt.Click(a.msg().RemoteDesktopWindowBring())
+		st.targetMenuOpen = true
+		tt.Frame()
+		if !st.desktopBroughtWinIDs[701] || !tt.HasText(a.msg().RemoteDesktopAppPutBack()) {
+			t.Fatalf("expected Put Back button after bringing window 701; brought=%v texts=%v", st.desktopBroughtWinIDs, tt.Texts())
+		}
+
+		// Home Bar swipe-up gesture (>= 12pt) opens App Library without requiring a tap.
+		mobile := false
+		a.platformDesktopOverride = &mobile
+		st.viewMode = rdViewModeApp
+		st.appModeHome = false
+		st.targetMenuOpen = false
+		win := kongd.RemoteHostWindow{ID: 701, PID: 71, AppName: "Safari", BundleID: "com.apple.Safari", Title: "Docs", Width: 900, Height: 600, IsOnScreen: true}
+		st.activeAppWindow = &win
+		ttMob := ui.NewTester(func(c *ui.Context) {
+			a.updateViewportProfile(c)
+			a.remoteDesktopDialog(c, a.themePalette(true, uiColors(true)))
+		}, 390, 844)
+		ttMob.Frame()
+		ttMob.FingerDown(195, 824)
+		ttMob.FingerMove(195, 804)
+		ttMob.FingerUp(195, 804)
+		ttMob.Frame()
+		if !st.appModeHome {
+			t.Fatalf("expected swiping up on Home Bar to open App Library")
+		}
+	})
 }

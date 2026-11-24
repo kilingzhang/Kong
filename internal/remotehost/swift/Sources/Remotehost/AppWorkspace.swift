@@ -178,9 +178,16 @@ final class AppWorkspaceManager: @unchecked Sendable {
         guard !leftovers.isEmpty else { return }
         await runOnAX {
             for item in leftovers {
-                if Self.windowExistsOnServer(pid: item.pid, windowID: item.windowID),
-                   let winElem = self.findAXWindow(pid: item.pid, windowID: item.windowID) {
-                    self.applyRestoreOnAX(saved: item, winElem: winElem, restoringState: true)
+                if Self.windowExistsOnServer(pid: item.pid, windowID: item.windowID) {
+                    if let winElem = self.findAXWindow(pid: item.pid, windowID: item.windowID) {
+                        var updated = item
+                        if !self.applyRestoreOnAX(saved: &updated, winElem: winElem, restoringState: true) {
+                            self.lock.withLock { self.savedFrames[updated.windowID] = updated }
+                        }
+                    } else {
+                        // Window exists on WindowServer but app is unresponsive; keep record for next retry.
+                        self.lock.withLock { self.savedFrames[item.windowID] = item }
+                    }
                 } else {
                     self.moveToLeftBehind(item)
                 }
@@ -608,7 +615,7 @@ final class AppWorkspaceManager: @unchecked Sendable {
             if !carriesZoom {
                 restore.zoomSteps = 0
             }
-            applyRestoreOnAX(saved: restore, winElem: winElem, restoringState: false)
+            _ = applyRestoreOnAX(saved: &restore, winElem: winElem, restoringState: false)
             break // Repay at most one returned window per pass (Snug takeBackReturned).
         }
 
@@ -938,10 +945,19 @@ final class AppWorkspaceManager: @unchecked Sendable {
             let winTitle = Self.visibleTitle(self.readAXString(winElem, kAXTitleAttribute) ?? "")
 
             // Snug Desk.clearScreen: on a secondary/virtual touch display, restore
-            // any previously placed window on that display BEFORE mutating the new one
-            // so two placed windows never stack and orphan one in the narrow frame.
+            // any previously placed window on that display BEFORE mutating the new one.
+            // If the previous window is unresponsive and cannot be restored, abort the
+            // switch so two windows never stack and the old restore ledger is preserved.
             if fit, isVirtualOrSecondary {
-                self.restoreOtherWindowsOnDisplayOnAX(displayID: targetDisplay, exceptWindowID: resolvedID)
+                guard self.restoreOtherWindowsOnDisplayOnAX(displayID: targetDisplay, exceptWindowID: resolvedID) else {
+                    return WindowPlacement(
+                        windowID: resolvedID, pid: pid,
+                        actualWidth: areaW, actualHeight: areaH,
+                        areaWidth: areaW, areaHeight: areaH,
+                        fitted: false, minWidthExceeded: false,
+                        zoomSteps: 0, zoomable: isZoomable
+                    )
+                }
             }
 
             let wasMinimized = self.readAXFlag(winElem, kAXMinimizedAttribute)
@@ -1185,8 +1201,12 @@ final class AppWorkspaceManager: @unchecked Sendable {
             }
             // Snug DeskSet.quit: restore all placed windows for this PID BEFORE terminating
             // so the app never persists narrow mobile window geometry on exit.
-            await runOnAX {
+            // If any placed window cannot be restored (app unresponsive), abort quit.
+            let restoredAll: Bool = await runOnAX {
                 self.restoreWindowsForPIDOnAX(targetPID, restoringState: true)
+            }
+            guard restoredAll else {
+                throw RemotehostError.targetNotFound
             }
             _ = NSRunningApplication(processIdentifier: targetPID)?.terminate()
             let display = lock.withLock { lastActiveDisplayID }
@@ -1218,7 +1238,10 @@ final class AppWorkspaceManager: @unchecked Sendable {
                 let resolvedID = self.axWindowNumber(winElem) ?? windowID
                 // Restore zoom + original frame without re-entering fullscreen/minimized
                 // so apps that persist geometry don't save the narrow mobile frame.
-                self.restoreSingleWindowOnAX(windowID: resolvedID, winElem: winElem, restoringState: false)
+                // Snug DeskSet.close: abort close if restore fails on an unresponsive app.
+                guard self.restoreSingleWindowOnAX(windowID: resolvedID, winElem: winElem, restoringState: false) else {
+                    return false
+                }
                 // Snug DeskSet.close: exit AXFullScreen before pressing close button,
                 // because pressing kAXCloseButtonAttribute on a fullscreen window is ignored.
                 if self.readAXFlag(winElem, Self.axFullScreenAttr) {
@@ -1256,39 +1279,59 @@ final class AppWorkspaceManager: @unchecked Sendable {
 
         case "zoom_in":
             guard AXIsProcessTrusted() else { throw RemotehostError.permissionRequired }
-            await performZoom(pid: targetPID, windowID: windowID, delta: 1)
+            guard await performZoom(pid: targetPID, windowID: windowID, delta: 1) else {
+                throw RemotehostError.targetNotFound
+            }
 
         case "zoom_out":
             guard AXIsProcessTrusted() else { throw RemotehostError.permissionRequired }
-            await performZoom(pid: targetPID, windowID: windowID, delta: -1)
+            guard await performZoom(pid: targetPID, windowID: windowID, delta: -1) else {
+                throw RemotehostError.targetNotFound
+            }
 
         case "zoom_reset":
             guard AXIsProcessTrusted() else { throw RemotehostError.permissionRequired }
-            await performZoomReset(pid: targetPID, windowID: windowID)
+            guard await performZoomReset(pid: targetPID, windowID: windowID) else {
+                throw RemotehostError.targetNotFound
+            }
 
         case "put_back":
             guard AXIsProcessTrusted() else { throw RemotehostError.permissionRequired }
-            lock.withLock {
-                if placedCloseButton?.windowID == windowID { placedCloseButton = nil }
-            }
             let restored: Bool = await runOnAX {
                 if let winElem = self.findAXWindow(pid: targetPID, windowID: windowID) {
                     let resolvedID = self.axWindowNumber(winElem) ?? windowID
-                    self.restoreSingleWindowOnAX(windowID: resolvedID, winElem: winElem, restoringState: true)
+                    return self.restoreSingleWindowOnAX(windowID: resolvedID, winElem: winElem, restoringState: true)
+                }
+                if !Self.windowExistsOnServer(pid: targetPID, windowID: windowID) {
+                    if let saved = self.lock.withLock({ self.savedFrames.removeValue(forKey: windowID) }) {
+                        self.moveToLeftBehind(saved)
+                        self.persistLedger()
+                    }
                     return true
                 }
-                return !Self.windowExistsOnServer(pid: targetPID, windowID: windowID)
+                return false
             }
             if !restored {
                 throw RemotehostError.targetNotFound
             }
+            lock.withLock {
+                if placedCloseButton?.windowID == windowID { placedCloseButton = nil }
+            }
 
-        case "bring":
-            // Snug Desk.bring (Desktop Mode virtual display): move & center the window
-            // onto the active virtual display without resizing/zooming, tracking its
-            // original frame so Put Back / teardown restores it cleanly.
+        case let bringAct where bringAct == "bring" || bringAct.hasPrefix("bring:"):
+            // Snug Desk.bring (Desktop Mode): move & center the window onto the
+            // target display without resizing/zooming, tracking its original frame
+            // so Put Back / teardown restores it cleanly.
             guard AXIsProcessTrusted() else { throw RemotehostError.permissionRequired }
-            let display = lock.withLock { lastActiveDisplayID }
+            let explicitDisp: CGDirectDisplayID = bringAct.hasPrefix("bring:")
+                ? (CGDirectDisplayID(bringAct.dropFirst("bring:".count)) ?? 0)
+                : 0
+            let display: CGDirectDisplayID = {
+                if explicitDisp != 0 && CGDisplayIsActive(explicitDisp) != 0 { return explicitDisp }
+                let last = lock.withLock { lastActiveDisplayID }
+                if last != 0 && CGDisplayIsActive(last) != 0 { return last }
+                return CGMainDisplayID()
+            }()
             guard display != 0, CGDisplayIsActive(display) != 0 else { throw RemotehostError.targetNotFound }
             let area = await usableDisplayRect(for: display)
             guard !area.isEmpty else { throw RemotehostError.targetNotFound }
@@ -1316,7 +1359,19 @@ final class AppWorkspaceManager: @unchecked Sendable {
                     self.persistLedger()
                 }
                 if wasMin { self.setMinimized(winElem, false) }
-                if wasFS { self.setFullScreen(winElem, false) }
+                if wasFS {
+                    self.setFullScreen(winElem, false)
+                    if resolvedID != 0, let windowed = self.readAXFrame(winElem) {
+                        self.lock.withLock {
+                            if var saved = self.savedFrames[resolvedID], saved.wasFullScreen {
+                                saved.origin = windowed.origin
+                                saved.size = windowed.size
+                                self.savedFrames[resolvedID] = saved
+                            }
+                        }
+                        self.persistLedger()
+                    }
+                }
                 let curFrame = self.readAXFrame(winElem) ?? orig
                 let w = min(curFrame.width, area.width)
                 let h = min(curFrame.height, area.height)
@@ -1401,11 +1456,19 @@ final class AppWorkspaceManager: @unchecked Sendable {
         guard !items.isEmpty else { return }
         axQueue.sync {
             for saved in items {
-                guard let winElem = self.findAXWindow(pid: saved.pid, windowID: saved.windowID) else {
+                if !Self.windowExistsOnServer(pid: saved.pid, windowID: saved.windowID) {
                     self.moveToLeftBehind(saved)
                     continue
                 }
-                self.applyRestoreOnAX(saved: saved, winElem: winElem, restoringState: true)
+                guard let winElem = self.findAXWindow(pid: saved.pid, windowID: saved.windowID) else {
+                    // Window still exists but app is unresponsive: preserve record for recovery.
+                    self.lock.withLock { self.savedFrames[saved.windowID] = saved }
+                    continue
+                }
+                var updated = saved
+                if !self.applyRestoreOnAX(saved: &updated, winElem: winElem, restoringState: true) {
+                    self.lock.withLock { self.savedFrames[updated.windowID] = updated }
+                }
             }
             self.persistLedger()
         }
@@ -1655,17 +1718,17 @@ final class AppWorkspaceManager: @unchecked Sendable {
         min(zoomRange.upperBound, max(zoomRange.lowerBound, steps))
     }
 
-    private func performZoom(pid: pid_t, windowID: CGWindowID, delta: Int) async {
+    private func performZoom(pid: pid_t, windowID: CGWindowID, delta: Int) async -> Bool {
         let displayID: CGDirectDisplayID = lock.withLock {
             savedFrames[windowID]?.displayID ?? lastActiveDisplayID
         }
         let targetRect = displayID != 0 ? await usableDisplayRect(for: displayID) : .zero
-        await runOnAX {
-            let winElem = self.findAXWindow(pid: pid, windowID: windowID)
-            if let winElem {
-                self.raiseAXWindow(winElem)
+        return await runOnAX {
+            guard let winElem = self.findAXWindow(pid: pid, windowID: windowID) else {
+                return false
             }
-            let resolvedID = winElem.flatMap { self.axWindowNumber($0) } ?? windowID
+            self.raiseAXWindow(winElem)
+            let resolvedID = self.axWindowNumber(winElem) ?? windowID
             var applied = delta
             if resolvedID != 0 {
                 self.lock.withLock {
@@ -1675,7 +1738,7 @@ final class AppWorkspaceManager: @unchecked Sendable {
                     }
                 }
             }
-            guard applied != 0 else { return }
+            guard applied != 0 else { return true }
             self.postZoomSteps(pid: pid, steps: applied)
             if resolvedID != 0 {
                 self.lock.withLock {
@@ -1690,7 +1753,7 @@ final class AppWorkspaceManager: @unchecked Sendable {
             }
             // Snug Desk.changeZoom -> refill: terminals expand when font grows, so re-fit cleanly
             // and keep cached CloseButton coordinates in sync with the refitted window frame.
-            if let winElem, !targetRect.isEmpty, displayID != 0 {
+            if !targetRect.isEmpty, displayID != 0 {
                 Thread.sleep(forTimeInterval: 0.3)
                 if let nowFrame = self.readAXFrame(winElem) {
                     var finalFrame = nowFrame
@@ -1717,16 +1780,17 @@ final class AppWorkspaceManager: @unchecked Sendable {
             if resolvedID != 0 {
                 self.persistLedger()
             }
+            return true
         }
     }
 
-    private func performZoomReset(pid: pid_t, windowID: CGWindowID) async {
+    private func performZoomReset(pid: pid_t, windowID: CGWindowID) async -> Bool {
         await runOnAX {
-            let winElem = self.findAXWindow(pid: pid, windowID: windowID)
-            if let winElem {
-                self.raiseAXWindow(winElem)
+            guard let winElem = self.findAXWindow(pid: pid, windowID: windowID) else {
+                return false
             }
-            let resolvedID = winElem.flatMap { self.axWindowNumber($0) } ?? windowID
+            self.raiseAXWindow(winElem)
+            let resolvedID = self.axWindowNumber(winElem) ?? windowID
             self.postCommandKeyToPid(pid: pid, code: CGKeyCode(kVK_ANSI_0))
             if resolvedID != 0 {
                 self.lock.withLock {
@@ -1740,6 +1804,7 @@ final class AppWorkspaceManager: @unchecked Sendable {
                 }
                 self.persistLedger()
             }
+            return true
         }
     }
 
@@ -1760,44 +1825,67 @@ final class AppWorkspaceManager: @unchecked Sendable {
         }
     }
 
-    // MARK: - Restore Helpers
+    // MARK: - Restore Helpers (Snug Desk.putBack — atomic ledger settle)
 
-    private func restoreOtherWindowsOnDisplayOnAX(displayID: CGDirectDisplayID, exceptWindowID: CGWindowID) {
+    @discardableResult
+    private func restoreOtherWindowsOnDisplayOnAX(displayID: CGDirectDisplayID, exceptWindowID: CGWindowID) -> Bool {
         let others = lock.withLock { () -> [SavedFrame] in
-            var matched: [SavedFrame] = []
-            for (wid, rec) in savedFrames where wid != exceptWindowID && rec.displayID == displayID {
-                savedFrames.removeValue(forKey: wid)
-                matched.append(rec)
-            }
-            return matched
+            savedFrames.values.filter { $0.windowID != exceptWindowID && $0.displayID == displayID }
         }
-        guard !others.isEmpty else { return }
+        guard !others.isEmpty else { return true }
+        var allOK = true
         for saved in others {
-            if let winElem = findAXWindow(pid: saved.pid, windowID: saved.windowID) {
-                applyRestoreOnAX(saved: saved, winElem: winElem, restoringState: true)
-            } else {
+            if !Self.windowExistsOnServer(pid: saved.pid, windowID: saved.windowID) {
+                lock.withLock { _ = savedFrames.removeValue(forKey: saved.windowID) }
                 moveToLeftBehind(saved)
+                continue
+            }
+            guard let winElem = findAXWindow(pid: saved.pid, windowID: saved.windowID) else {
+                // Window still exists on WindowServer but AX is unresponsive: keep ledger
+                // intact and abort switch (Snug Desk.clearScreen).
+                allOK = false
+                continue
+            }
+            var updated = saved
+            if applyRestoreOnAX(saved: &updated, winElem: winElem, restoringState: true) {
+                lock.withLock { _ = savedFrames.removeValue(forKey: saved.windowID) }
+            } else {
+                // Keep updated record (e.g. zoomSteps=0 if zoom already shrank) for retry.
+                lock.withLock { savedFrames[saved.windowID] = updated }
+                allOK = false
             }
         }
         persistLedger()
+        return allOK
     }
 
-    private func restoreWindowsForPIDOnAX(_ pid: pid_t, restoringState: Bool) {
+    @discardableResult
+    private func restoreWindowsForPIDOnAX(_ pid: pid_t, restoringState: Bool) -> Bool {
         let items = lock.withLock { () -> [SavedFrame] in
-            var matched: [SavedFrame] = []
-            for (wid, rec) in savedFrames where rec.pid == pid {
-                savedFrames.removeValue(forKey: wid)
-                matched.append(rec)
-            }
-            return matched
+            savedFrames.values.filter { $0.pid == pid }
         }
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty else { return true }
+        var allOK = true
         for saved in items {
-            if let winElem = findAXWindow(pid: saved.pid, windowID: saved.windowID) {
-                applyRestoreOnAX(saved: saved, winElem: winElem, restoringState: restoringState)
+            if !Self.windowExistsOnServer(pid: saved.pid, windowID: saved.windowID) {
+                lock.withLock { _ = savedFrames.removeValue(forKey: saved.windowID) }
+                moveToLeftBehind(saved)
+                continue
+            }
+            guard let winElem = findAXWindow(pid: saved.pid, windowID: saved.windowID) else {
+                allOK = false
+                continue
+            }
+            var updated = saved
+            if applyRestoreOnAX(saved: &updated, winElem: winElem, restoringState: restoringState) {
+                lock.withLock { _ = savedFrames.removeValue(forKey: saved.windowID) }
+            } else {
+                lock.withLock { savedFrames[saved.windowID] = updated }
+                allOK = false
             }
         }
         persistLedger()
+        return allOK
     }
 
     private func dropSavedFramesForPID(_ pid: pid_t) {
@@ -1811,22 +1899,33 @@ final class AppWorkspaceManager: @unchecked Sendable {
         }
     }
 
-    private func restoreSingleWindowOnAX(windowID: CGWindowID, winElem: AXUIElement, restoringState: Bool) {
-        guard windowID != 0 else { return }
-        let saved: SavedFrame? = lock.withLock { savedFrames.removeValue(forKey: windowID) }
-        guard let saved else { return }
-        applyRestoreOnAX(saved: saved, winElem: winElem, restoringState: restoringState)
+    @discardableResult
+    private func restoreSingleWindowOnAX(windowID: CGWindowID, winElem: AXUIElement, restoringState: Bool) -> Bool {
+        guard windowID != 0 else { return true }
+        guard let saved = lock.withLock({ savedFrames[windowID] }) else { return true }
+        var updated = saved
+        let ok = applyRestoreOnAX(saved: &updated, winElem: winElem, restoringState: restoringState)
+        if ok {
+            lock.withLock { _ = savedFrames.removeValue(forKey: windowID) }
+        } else {
+            lock.withLock { savedFrames[windowID] = updated }
+        }
         persistLedger()
+        return ok
     }
 
-    private func applyRestoreOnAX(saved: SavedFrame, winElem: AXUIElement, restoringState: Bool) {
+    @discardableResult
+    private func applyRestoreOnAX(saved: inout SavedFrame, winElem: AXUIElement, restoringState: Bool) -> Bool {
         if saved.zoomSteps != 0 {
             raiseAXWindow(winElem)
             postZoomSteps(pid: saved.pid, steps: -saved.zoomSteps)
+            saved.zoomSteps = 0
             Thread.sleep(forTimeInterval: 0.15)
         }
         let target = CGRect(origin: saved.origin, size: saved.size)
-        _ = moveWithConvergence(winElem, to: target)
+        guard moveWithConvergence(winElem, to: target) != nil else {
+            return false
+        }
         if restoringState {
             if saved.wasFullScreen {
                 Thread.sleep(forTimeInterval: 0.3)
@@ -1835,6 +1934,7 @@ final class AppWorkspaceManager: @unchecked Sendable {
                 setMinimized(winElem, true)
             }
         }
+        return true
     }
 
     // MARK: - Window Movement & State Transitions (Snug WindowService + Desk.moveOnto)

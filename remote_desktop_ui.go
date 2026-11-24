@@ -258,6 +258,9 @@ type remoteDesktopState struct {
 	appRunningScroll      ui.ScrollState
 	appAllScroll          ui.ScrollState
 	pressAppScroll        bool // true when non-native fallback touch in App Mode is scrolling
+	homeBarSwipeActive    bool
+	homeBarSwipeStartY    float32
+	desktopBroughtWinIDs  map[uint32]bool // Snug Desk.brought: windows centered onto current display in Desktop Mode
 	// Snug lossless screenshot preview thumbnail (5s) + interactive 8-handle CropView state.
 	appShotPNG         []byte
 	appShotImg         image.Image
@@ -1273,7 +1276,7 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 	if len(displays.Displays) > 0 {
 		defaultTarget = kongd.RemoteHostTarget{Kind: "display", DisplayID: displays.Displays[0].ID}
 	} else {
-		_, _ = client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": true}, &windows)
+		_, _ = client.Call(ctx, "remotehost.windows", map[string]any{"on_screen_only": false}, &windows)
 		if len(windows.Windows) > 0 {
 			win := windows.Windows[0]
 			defaultTarget = kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}
@@ -1335,7 +1338,7 @@ func (a *app) remoteDesktopConnectAsync(gen uint64, primaryEndpoint string, rec 
 			var bgWins struct {
 				Windows []kongd.RemoteHostWindow `json:"windows"`
 			}
-			if _, wErr := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": a.isDesktopPlatform()}, &bgWins); wErr == nil {
+			if _, wErr := client.Call(wCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &bgWins); wErr == nil {
 				a.remoteDesktopApply(gen, func(st *remoteDesktopState) {
 					if st.client == client && !a.remoteDesktopIsAppMode(st) {
 						st.windows = bgWins.Windows
@@ -4736,14 +4739,32 @@ func (a *app) renderDesktopTargetPopover(c *ui.Context, ch rdChromePalette, tx l
 						if len(st.displays) > 0 {
 							ui.Box(c).FillWidth().Height(0.5).Margin(4, 4).Background(ch.pillBorder)
 						}
-						ui.Text(c, tx.RemoteDesktopWindows()+" · "+tx.RemoteDesktopViewOnly()).Padding(2, 6).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
+						canBring := st.target.Kind == "display" && st.target.DisplayID != 0 && st.leaseID != "" && st.status.AccessibilityReady
+						winHeader := tx.RemoteDesktopWindows() + " · " + tx.RemoteDesktopViewOnly()
+						if canBring {
+							winHeader = tx.RemoteDesktopWindows()
+						}
+						ui.Text(c, winHeader).Padding(2, 6).FontSize(10.5).FontWeight(600).TextColor(ch.fgFaint)
 						for _, w := range st.windows {
 							win := w
+							if rdIsSystemDaemonWindow(win) || win.Width < 80 || win.Height < 60 {
+								continue
+							}
 							name := remoteDesktopWindowLabel(win, tx.RemoteDesktopDisplayFallback(strconv.FormatUint(uint64(win.ID), 10)))
 							selected := st.target.Kind == "window" && st.target.WindowID == win.ID
-							a.rdTargetRow(c, "remote-desktop-window-"+itoa(uint64(win.ID)), ch, name, "", selected, st.busy, func() {
+							spot, spotDisp := rdWindowSpot(win, st.displays, st.target.DisplayID)
+							spotLabel := rdWindowSpotLabel(tx, spot, spotDisp)
+							brought := st.desktopBroughtWinIDs[win.ID]
+							a.rdDesktopWindowRow(c, "remote-desktop-window-"+itoa(uint64(win.ID)), ch, tx, name, spotLabel, selected, st.busy, canBring, brought, spot == rdSpotOnThisDisplay, func() {
 								st.targetMenuOpen = false
 								a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
+							}, func() {
+								st.targetMenuOpen = false
+								if brought {
+									a.remoteDesktopPutBackDesktopWindow(win)
+								} else {
+									a.remoteDesktopBringDesktopWindow(win, st.target.DisplayID)
+								}
 							})
 						}
 					}
@@ -6432,14 +6453,32 @@ func (a *app) renderMobileControlSheet(c *ui.Context, ch rdChromePalette, tx loc
 								})
 							}
 							if len(st.windows) > 0 {
-								ui.Text(c, tx.RemoteDesktopWindows()+" · "+tx.RemoteDesktopViewOnly()).Margin(6, 0, 0, 0).FontSize(11).FontWeight(600).TextColor(ch.fgFaint)
+								canBring := st.target.Kind == "display" && st.target.DisplayID != 0 && controlling && st.status.AccessibilityReady
+								winHeader := tx.RemoteDesktopWindows() + " · " + tx.RemoteDesktopViewOnly()
+								if canBring {
+									winHeader = tx.RemoteDesktopWindows()
+								}
+								ui.Text(c, winHeader).Margin(6, 0, 0, 0).FontSize(11).FontWeight(600).TextColor(ch.fgFaint)
 								for _, w := range st.windows {
 									win := w
+									if rdIsSystemDaemonWindow(win) || win.Width < 80 || win.Height < 60 {
+										continue
+									}
 									name := remoteDesktopWindowLabel(win, tx.RemoteDesktopDisplayFallback(strconv.FormatUint(uint64(win.ID), 10)))
 									selected := st.target.Kind == "window" && st.target.WindowID == win.ID
-									a.rdTargetRow(c, "remote-desktop-window-"+itoa(uint64(win.ID)), ch, name, "", selected, st.busy, func() {
+									spot, spotDisp := rdWindowSpot(win, st.displays, st.target.DisplayID)
+									spotLabel := rdWindowSpotLabel(tx, spot, spotDisp)
+									brought := st.desktopBroughtWinIDs[win.ID]
+									a.rdDesktopWindowRow(c, "remote-desktop-window-"+itoa(uint64(win.ID)), ch, tx, name, spotLabel, selected, st.busy, canBring, brought, spot == rdSpotOnThisDisplay, func() {
 										st.mobileSheetOpen = false
 										a.startRemoteDesktopTarget(kongd.RemoteHostTarget{Kind: "window", WindowID: win.ID, PID: win.PID}, false)
+									}, func() {
+										st.mobileSheetOpen = false
+										if brought {
+											a.remoteDesktopPutBackDesktopWindow(win)
+										} else {
+											a.remoteDesktopBringDesktopWindow(win, st.target.DisplayID)
+										}
 									})
 								}
 							}

@@ -13,6 +13,7 @@ import (
 	"iter"
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -331,8 +332,14 @@ func (f *fakeVideoRemoteHostBackend) SetBitrate(_ context.Context, _ string, bps
 }
 
 func TestRemoteHostStreamEndToEndOverIrohQUICDatagrams(t *testing.T) {
-	if _, err := irohp2p.NewEndpoint(); errors.Is(err, errors.ErrUnsupported) {
-		t.Skip("irohp2p native module not available on this host")
+	if _, err := irohp2p.NewEndpoint(); err != nil {
+		msg := err.Error()
+		if errors.Is(err, errors.ErrUnsupported) ||
+			strings.Contains(msg, "is not built") ||
+			strings.Contains(msg, "has no build for") {
+			t.Skipf("irohp2p native module not available on this host: %v", err)
+		}
+		t.Fatalf("irohp2p.NewEndpoint: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

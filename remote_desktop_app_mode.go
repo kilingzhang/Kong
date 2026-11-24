@@ -464,6 +464,12 @@ func (a *app) remoteDesktopEnsureAppLibraryRefreshLoop() {
 						delete(cur.appQuittingPIDs, pid)
 					}
 				}
+				// Snug Desk.followReplacement: keep polling for cold-start replacement
+				// windows even while App Library is visible!
+				if !cur.busy && cur.appReplacePID > 0 && now.Before(cur.appReplaceUntil) {
+					action = "verify_placed"
+					return
+				}
 				if cur.appModeHome {
 					if !cur.busy && !cur.appsLoading {
 						action = "refresh_home"
@@ -471,10 +477,8 @@ func (a *app) remoteDesktopEnsureAppLibraryRefreshLoop() {
 					return
 				}
 				verifyTick++
-				if !cur.busy && (cur.activeAppWindow != nil || (cur.appReplacePID > 0 && now.Before(cur.appReplaceUntil))) {
-					if verifyTick%2 == 0 || cur.appReplacePID > 0 {
-						action = "verify_placed"
-					}
+				if !cur.busy && cur.activeAppWindow != nil && verifyTick%2 == 0 {
+					action = "verify_placed"
 				}
 			})
 			switch action {
@@ -507,21 +511,22 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongd.Client) 
 		return
 	}
 	a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-		if !cur.open || cur.client != client || !a.remoteDesktopIsAppMode(cur) || cur.appModeHome {
+		if !cur.open || cur.client != client || !a.remoteDesktopIsAppMode(cur) {
 			return
 		}
 		cur.windows = winOut.Windows
 
-		// 1. If waiting for a cold-start replacement window on the same PID:
+		// 1. Snug Desk.followReplacement: if a placed window disappeared outside Kong
+		//    (e.g. Electron/ChatGPT cold-start splash replaced by main window), watch
+		//    even while App Library is visible and auto-place the new window!
 		if cur.appReplacePID > 0 {
 			if time.Now().After(cur.appReplaceUntil) {
 				cur.appReplacePID = 0
 				cur.appReplaceKnown = nil
-				a.remoteDesktopOpenAppLibrary(cur)
 				return
 			}
 			for _, w := range winOut.Windows {
-				if w.PID == cur.appReplacePID && !w.Minimized && w.Width >= 80 && w.Height >= 60 {
+				if w.PID == cur.appReplacePID && w.IsOnScreen && !w.Minimized && w.Width >= 80 && w.Height >= 60 {
 					if _, known := cur.appReplaceKnown[w.ID]; !known {
 						cur.appReplacePID = 0
 						cur.appReplaceKnown = nil
@@ -533,23 +538,25 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongd.Client) 
 			return
 		}
 
-		// 2. Verify activeAppWindow still exists and is not minimized.
-		if cur.activeAppWindow == nil {
+		// 2. Verify activeAppWindow still exists and is shown on screen (Snug Desk.verify).
+		if cur.appModeHome || cur.activeAppWindow == nil {
 			return
 		}
 		activeID := cur.activeAppWindow.ID
 		activePID := cur.activeAppWindow.PID
 		for _, w := range winOut.Windows {
 			if w.ID == activeID {
-				if w.Minimized {
+				// Window minimized, app hidden (Cmd+H), or hidden-on-close (WeChat/Lark):
+				// return to App Library while preserving activeAppWindow & restore ledger.
+				if w.Minimized || !w.IsOnScreen {
 					a.remoteDesktopOpenAppLibrary(cur)
 				}
 				return
 			}
 		}
 
-		// Window disappeared outside Kong: start 8s replacement watch (e.g. Electron
-		// splash -> main window) and show App Library meanwhile.
+		// Window disappeared outside Kong: start 10s replacement watch (Snug Desk.replaceWait = 10s)
+		// and show App Library meanwhile.
 		// If it was a .workspace zoomable app (VS Code / Cursor) with zoom > 0,
 		// surface Snug's zoomLeftBehind notice (LeftBehindLedger.add).
 		closedApp := cur.activeAppWindow.AppName
@@ -569,7 +576,7 @@ func (a *app) remoteDesktopVerifyPlacedWindow(gen uint64, client *kongd.Client) 
 		a.remoteDesktopOpenAppLibrary(cur)
 		cur.appReplacePID = activePID
 		cur.appReplaceKnown = known
-		cur.appReplaceUntil = time.Now().Add(8 * time.Second)
+		cur.appReplaceUntil = time.Now().Add(10 * time.Second)
 		if closedZoom > 0 && rdIsWorkspaceZoomApp(closedBundle) {
 			tx := a.msg()
 			remoteDesktopSetAppNotice(
@@ -814,6 +821,10 @@ func (a *app) remoteDesktopFocusAppWindow(win kongd.RemoteHostWindow) {
 	st := a.remoteDesktopState()
 	st.appConfirmKind = ""
 	st.appConfirmKey = ""
+	st.appSelectedKey = ""
+	st.appReplacePID = 0
+	st.appReplaceKnown = nil
+	st.appReplaceUntil = time.Time{}
 	remoteDesktopClearAppNotice(st)
 	if st.client == nil || win.PID <= 0 {
 		// Allow local UI focus transitions in headless tests without a live host.
@@ -1115,6 +1126,9 @@ func (a *app) remoteDesktopOpenRemoteApp(appEntry kongd.RemoteHostApp) {
 	st := a.remoteDesktopState()
 	st.appConfirmKind = ""
 	st.appConfirmKey = ""
+	st.appReplacePID = 0
+	st.appReplaceKnown = nil
+	st.appReplaceUntil = time.Time{}
 	remoteDesktopClearAppNotice(st)
 	for _, w := range st.windows {
 		if (appEntry.PID > 0 && w.PID == appEntry.PID) ||
@@ -1248,6 +1262,9 @@ func (a *app) remoteDesktopNewAppWindow(grp rdRunningAppGroup) {
 	st := a.remoteDesktopState()
 	st.appConfirmKind = ""
 	st.appConfirmKey = ""
+	st.appReplacePID = 0
+	st.appReplaceKnown = nil
+	st.appReplaceUntil = time.Time{}
 	remoteDesktopClearAppNotice(st)
 	if st.client == nil || grp.pid <= 0 {
 		return
@@ -1423,6 +1440,11 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 		appName = "App"
 	}
 
+	prevActive := st.activeAppWindow
+	prevZoom := st.activeAppZoom
+	prevZoomable := st.activeAppZoomable
+	prevWidth := st.activeAppWidth
+
 	switch action {
 	case "put_back":
 		if st.activeAppWindow != nil && (windowID == 0 || st.activeAppWindow.ID == windowID) {
@@ -1430,14 +1452,6 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 			st.activeAppZoom = 0
 			st.activeAppZoomable = false
 			st.activeAppWidth = 0
-			a.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
-		}
-		if st.virtualDisplayOn && st.virtualDisplayID != 0 && st.client != nil &&
-			st.virtualBaseW > 0 && st.virtualBaseH > 0 &&
-			(absInt(st.virtualDisplayW-st.virtualBaseW) > 8 || absInt(st.virtualDisplayH-st.virtualBaseH) > 8) {
-			st.virtualResizeGen++
-			rGen := st.virtualResizeGen
-			a.remoteDesktopResizeVirtualDisplay(st.gen, rGen, st.virtualBaseW, st.virtualBaseH)
 		}
 	case "zoom_in":
 		if st.activeAppZoom < 8 {
@@ -1476,6 +1490,8 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 		} else if action == "quit" || action == "force_quit" {
 			delete(st.appQuittingPIDs, pid)
 			remoteDesktopForgetApp(st, pid)
+		} else if action == "put_back" {
+			a.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
 		}
 		return
 	}
@@ -1491,10 +1507,22 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 
 		if err != nil {
 			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
-				if action == "close" {
+				switch action {
+				case "close":
 					delete(cur.appClosingWinIDs, windowID)
-				} else if action == "quit" {
+				case "quit":
 					delete(cur.appQuittingPIDs, pid)
+				case "zoom_in", "zoom_out", "zoom_reset":
+					// Snug Desk.changeZoom: roll back optimistic zoom step on host failure.
+					cur.activeAppZoom = prevZoom
+				case "put_back":
+					// Snug Desk.putBackPlaced: keep window marked placed if host could not restore it.
+					if prevActive != nil && cur.activeAppWindow == nil {
+						cur.activeAppWindow = prevActive
+						cur.activeAppZoom = prevZoom
+						cur.activeAppZoomable = prevZoomable
+						cur.activeAppWidth = prevWidth
+					}
 				}
 				head, det := rdFormatAppErrorNotice(tx, appName, err)
 				remoteDesktopSetAppNotice(cur, "error", head, det, 0, "")
@@ -1733,6 +1761,16 @@ func (a *app) remoteDesktopRunWindowAction(pid int, windowID uint32, action stri
 			a.remoteDesktopRefreshAppLibrary()
 
 		case "put_back":
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				a.remoteDesktopShowToast(tx.RemoteDesktopAppToastRestored())
+				if cur.virtualDisplayOn && cur.virtualDisplayID != 0 && cur.client != nil &&
+					cur.virtualBaseW > 0 && cur.virtualBaseH > 0 &&
+					(absInt(cur.virtualDisplayW-cur.virtualBaseW) > 8 || absInt(cur.virtualDisplayH-cur.virtualBaseH) > 8) {
+					cur.virtualResizeGen++
+					rGen := cur.virtualResizeGen
+					a.remoteDesktopResizeVirtualDisplay(cur.gen, rGen, cur.virtualBaseW, cur.virtualBaseH)
+				}
+			})
 			time.Sleep(350 * time.Millisecond)
 			a.remoteDesktopRefreshAppLibrary()
 		}
@@ -3397,7 +3435,6 @@ func (a *app) renderSnugLandscapeLibrary(c *ui.Context, sp rdAppModePalette, tx 
 							}
 						}
 					}
-					st.appSelectedKey = groups[selectedIdx].key
 					ui.Scroll(c.Key("rd-app-left-scroll")).TrackScroll(&st.appRunningScroll).Grow(1).FillWidth().MinHeight(0).Children(func() {
 						ui.Column(c).FillWidth().Gap(4).Children(func() {
 							for i, g := range groups {
@@ -3978,7 +4015,7 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 			a.remoteDesktopTakeLosslessSnapshot()
 		})
 
-		// Center: Grabber + App Name (tap returns immediately to App Library).
+		// Center: Grabber + App Name (tap OR swipe up >= 12pt returns to App Library, Snug HomeBarView).
 		centerBtn := ui.ButtonBase(c.Key("rd-app-home-bar")).Grow(1).Height(34).Radius(13).Center().
 			Label(tx.RemoteDesktopAppLibraryTitle())
 		if centerBtn.Pressed() || centerBtn.Hovered() {
@@ -3993,7 +4030,38 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 				})
 			})
 		})
+		centerBtn.HandleInput(func(ev ui.InputEvent) bool {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				st.homeBarSwipeActive = true
+				st.homeBarSwipeStartY = ev.Y
+				return true
+			case ui.InputPointerMove:
+				if st.homeBarSwipeActive && (st.homeBarSwipeStartY-ev.Y) >= 12 {
+					st.homeBarSwipeActive = false
+					playTouchHapticSelection(c)
+					a.remoteDesktopOpenAppLibrary(st)
+					a.syncRemoteDesktopNativeInteraction()
+					a.invalidateAllWindows()
+					return true
+				}
+				return st.homeBarSwipeActive
+			case ui.InputPointerUp:
+				if st.homeBarSwipeActive {
+					st.homeBarSwipeActive = false
+					playTouchHapticSelection(c)
+					a.remoteDesktopOpenAppLibrary(st)
+					a.syncRemoteDesktopNativeInteraction()
+					a.invalidateAllWindows()
+					return true
+				}
+				return false
+			}
+			return false
+		})
+		// Keep OnClick wired for keyboard/accessibility/ui.Tester activation.
 		centerBtn.OnClick(func() {
+			st.homeBarSwipeActive = false
 			playTouchHapticSelection(c)
 			a.remoteDesktopOpenAppLibrary(st)
 			a.syncRemoteDesktopNativeInteraction()
@@ -4046,4 +4114,216 @@ func (a *app) renderRDAppModeHomeBar(c *ui.Context, p uiPalette, ch rdChromePale
 			})
 		})
 	})
+}
+
+// MARK: - Desktop Mode WindowSpot & Bring / Put Back (Snug WindowSpot + Desk.bring)
+
+type rdWindowSpotKind int
+
+const (
+	rdSpotHidden rdWindowSpotKind = iota
+	rdSpotOnThisDisplay
+	rdSpotOtherDisplay
+	rdSpotFullScreen
+)
+
+// rdWindowSpot implements Snug WindowSpot.init(frame:shown:displays:): classifies
+// where a window lives relative to the currently streamed display using its center
+// point in global display coordinates.
+func rdWindowSpot(w kongd.RemoteHostWindow, displays []kongd.RemoteHostDisplay, currentDisplayID uint32) (rdWindowSpotKind, string) {
+	if w.Minimized || w.Width <= 0 || w.Height <= 0 {
+		return rdSpotHidden, ""
+	}
+	cx := w.X + float64(w.Width)*0.5
+	cy := w.Y + float64(w.Height)*0.5
+	var host *kongd.RemoteHostDisplay
+	for i := range displays {
+		d := &displays[i]
+		if d.Width <= 0 || d.Height <= 0 {
+			continue
+		}
+		if cx >= d.X && cx < d.X+float64(d.Width) && cy >= d.Y && cy < d.Y+float64(d.Height) {
+			host = d
+			break
+		}
+	}
+	if host == nil {
+		return rdSpotHidden, ""
+	}
+	if w.IsOnScreen {
+		if currentDisplayID != 0 && host.ID == currentDisplayID {
+			return rdSpotOnThisDisplay, host.Name
+		}
+		return rdSpotOtherDisplay, host.Name
+	}
+	if math.Abs(w.X-host.X) <= 2 && math.Abs(w.Y-host.Y) <= 2 &&
+		math.Abs(float64(w.Width-host.Width)) <= 2 && math.Abs(float64(w.Height-host.Height)) <= 2 {
+		return rdSpotFullScreen, host.Name
+	}
+	return rdSpotHidden, ""
+}
+
+func rdWindowSpotLabel(tx locales.Messages, spot rdWindowSpotKind, displayName string) string {
+	switch spot {
+	case rdSpotOnThisDisplay:
+		return tx.RemoteDesktopWindowSpotHere()
+	case rdSpotFullScreen:
+		return tx.RemoteDesktopWindowSpotFullScreen()
+	case rdSpotOtherDisplay:
+		if strings.TrimSpace(displayName) != "" {
+			return strings.TrimSpace(displayName)
+		}
+		return tx.RemoteDesktopWindowSpotOther()
+	default:
+		return tx.RemoteDesktopWindowSpotHidden()
+	}
+}
+
+// rdDesktopWindowRow renders a Desktop Mode window picker item with Snug's
+// WindowSpot subtitle and one-tap "Bring here" / "Put Back" action button.
+func (a *app) rdDesktopWindowRow(
+	c *ui.Context,
+	key string,
+	ch rdChromePalette,
+	tx locales.Messages,
+	title, spotLabel string,
+	selected, disabled, canBring, brought, onThisDisplay bool,
+	onViewOnly func(),
+	onBringOrPutBack func(),
+) {
+	ui.Row(c.Key(key+"-wrap")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+		btn := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).MinHeight(34).Padding(6, 8).Radius(8).
+			AlignItems(ui.Center).Label(title).Disabled(disabled).AccessSelected(selected)
+		if selected {
+			btn.Background(ch.pillHover)
+		} else if btn.Hovered() {
+			btn.Background(ch.pillBg)
+		}
+		btn.Children(func() {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+					ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(ch.fgPrimary).SingleLine().Ellipsis("…")
+					if spotLabel != "" {
+						ui.Text(c, spotLabel).FontSize(10.5).TextColor(ch.fgMuted).SingleLine().Ellipsis("…")
+					}
+				})
+				if selected {
+					ui.Box(c).Size(7, 7).Radius(3.5).Background(ch.emerald).Shrink(0)
+				}
+			})
+		})
+		btn.OnClick(onViewOnly)
+
+		if canBring && (brought || !onThisDisplay) {
+			actLbl := tx.RemoteDesktopWindowBring()
+			actKey := key + "-bring"
+			if brought {
+				actLbl = tx.RemoteDesktopAppPutBack()
+				actKey = key + "-putback"
+			}
+			act := ui.ButtonBase(c.Key(actKey)).Height(26).Padding(0, 9).Radius(7).Center().Shrink(0).
+				Background(ch.pillBg).Border(0.5, ch.pillBorder).Label(actLbl).Disabled(disabled)
+			if act.Hovered() {
+				act.Background(ch.pillHover)
+			}
+			act.Children(func() {
+				col := ch.accent
+				if brought {
+					col = ch.fgPrimary
+				}
+				ui.Text(c, actLbl).FontSize(11).FontWeight(600).TextColor(col).SingleLine()
+			})
+			act.OnClick(onBringOrPutBack)
+		}
+	})
+}
+
+// remoteDesktopBringDesktopWindow implements Snug Desk.bring: centers a window
+// from another display/Space onto the currently streamed Desktop Mode display
+// without resizing or zooming, recording it for one-tap Put Back or disconnect restore.
+func (a *app) remoteDesktopBringDesktopWindow(win kongd.RemoteHostWindow, displayID uint32) {
+	st := a.remoteDesktopState()
+	if st.desktopBroughtWinIDs == nil {
+		st.desktopBroughtWinIDs = map[uint32]bool{}
+	}
+	st.desktopBroughtWinIDs[win.ID] = true
+	a.invalidateAllWindows()
+	if st.client == nil || win.PID <= 0 || win.ID == 0 {
+		return
+	}
+	client := st.client
+	gen := st.gen
+	action := "bring"
+	if displayID != 0 {
+		action = fmt.Sprintf("bring:%d", displayID)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := client.Call(ctx, "remotehost.window.action", map[string]any{
+			"pid":       win.PID,
+			"window_id": win.ID,
+			"action":    action,
+		}, nil)
+		cancel()
+		if err != nil {
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				delete(cur.desktopBroughtWinIDs, win.ID)
+			})
+			return
+		}
+		var winOut struct {
+			Windows []kongd.RemoteHostWindow `json:"windows"`
+		}
+		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				cur.windows = winOut.Windows
+			})
+		}
+		rCancel()
+	}()
+}
+
+// remoteDesktopPutBackDesktopWindow implements Snug Desk.putBackBrought: returns
+// a previously brought Desktop Mode window to its original display/position.
+func (a *app) remoteDesktopPutBackDesktopWindow(win kongd.RemoteHostWindow) {
+	st := a.remoteDesktopState()
+	delete(st.desktopBroughtWinIDs, win.ID)
+	a.invalidateAllWindows()
+	if st.client == nil || win.PID <= 0 || win.ID == 0 {
+		return
+	}
+	client := st.client
+	gen := st.gen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err := client.Call(ctx, "remotehost.window.action", map[string]any{
+			"pid":       win.PID,
+			"window_id": win.ID,
+			"action":    "put_back",
+		}, nil)
+		cancel()
+		if err != nil {
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				if cur.desktopBroughtWinIDs == nil {
+					cur.desktopBroughtWinIDs = map[uint32]bool{}
+				}
+				cur.desktopBroughtWinIDs[win.ID] = true
+			})
+			return
+		}
+		a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+			a.remoteDesktopShowToast(a.msg().RemoteDesktopAppToastRestored())
+		})
+		var winOut struct {
+			Windows []kongd.RemoteHostWindow `json:"windows"`
+		}
+		rCtx, rCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		if _, wErr := client.Call(rCtx, "remotehost.windows", map[string]any{"on_screen_only": false}, &winOut); wErr == nil {
+			a.remoteDesktopApply(gen, func(cur *remoteDesktopState) {
+				cur.windows = winOut.Windows
+			})
+		}
+		rCancel()
+	}()
 }
