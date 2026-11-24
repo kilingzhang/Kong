@@ -281,6 +281,10 @@ func (a *app) agentEnqueueTurnWithEngine(
 	}
 	a.invalidateAllWindows()
 
+	if uOv := a.consumePendingUserOverlay(sessionID, blockID, prompt); uOv != nil {
+		a.persistTranslationOverlayAsync(sessionID, "", "", *uOv)
+	}
+	queueExtraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	opts := agentsvc.StartTurnOptions{
 		SessionID:       sessionID,
 		Prompt:          prompt,
@@ -294,6 +298,7 @@ func (a *app) agentEnqueueTurnWithEngine(
 		Skills:          cleanSkills,
 		Mentions:        cleanMentions,
 		Priority:        priority,
+		ExtraContext:    queueExtraCtx,
 	}
 
 	queueEventSeq := sv.queueEventSeq

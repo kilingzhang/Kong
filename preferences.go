@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/translate"
 	"kong/locales"
 )
 
@@ -31,9 +32,93 @@ type Preferences struct {
 	Terminal      terminalPreferences     `json:"terminal"`
 	Composer      composerPreferences     `json:"composer"`
 	Developer     developerPreferences     `json:"developer"`
-	Usage         usagePreferences         `json:"usage,omitempty"`
-	RemoteDesktop remoteDesktopPreferences `json:"remoteDesktop,omitempty"`
-	Archive       archivePreferences       `json:"archive,omitempty"`
+	Usage         usagePreferences             `json:"usage,omitempty"`
+	RemoteDesktop remoteDesktopPreferences     `json:"remoteDesktop,omitempty"`
+	Archive       archivePreferences           `json:"archive,omitempty"`
+	Translation   TranslationPluginPreferences `json:"translation,omitempty"`
+}
+
+const (
+	translationModeBilingual = "bilingual"
+	translationModeChinese   = "chinese"
+	translationModeEnglish   = "english"
+)
+
+// TranslationPluginPreferences stores non-sensitive client preferences for Kong's
+// built-in Phrase Translate plugin. The optional API key is never stored here; it lives
+// strictly in the local OS Keychain via mygo.Secrets.
+type TranslationPluginPreferences struct {
+	Enabled          bool            `json:"enabled"`
+	DefaultEnabled   bool            `json:"default_enabled"`
+	BaseURL          string          `json:"base_url,omitempty"`
+	Model            string          `json:"model,omitempty"`
+	SourceLang       string          `json:"source_lang,omitempty"`
+	TargetLang       string          `json:"target_lang,omitempty"`
+	ReadingMode      string          `json:"reading_mode,omitempty"`
+	LearningEnabled  bool            `json:"learning_enabled,omitempty"`
+	LearningExpanded bool            `json:"learning_expanded,omitempty"`
+	AgentOverrides   map[string]bool `json:"agent_overrides,omitempty"`
+	SessionOverrides map[string]bool `json:"session_overrides,omitempty"`
+}
+
+func defaultTranslationPluginPreferences() TranslationPluginPreferences {
+	return TranslationPluginPreferences{
+		Enabled:        false,
+		DefaultEnabled: true,
+		BaseURL:        translate.DefaultBaseURL,
+		Model:          "",
+		SourceLang:     "zh-CN",
+		TargetLang:     "en",
+		ReadingMode:    translationModeBilingual,
+	}
+}
+
+func (p *TranslationPluginPreferences) normalize() {
+	if p == nil {
+		return
+	}
+	p.BaseURL = strings.TrimSpace(p.BaseURL)
+	if p.BaseURL == "" {
+		p.BaseURL = translate.DefaultBaseURL
+	}
+	p.Model = strings.TrimSpace(p.Model)
+	p.SourceLang = strings.TrimSpace(p.SourceLang)
+	if p.SourceLang == "" {
+		p.SourceLang = "zh-CN"
+	}
+	p.TargetLang = strings.TrimSpace(p.TargetLang)
+	if p.TargetLang == "" {
+		p.TargetLang = "en"
+	}
+	switch strings.ToLower(strings.TrimSpace(p.ReadingMode)) {
+	case translationModeChinese:
+		p.ReadingMode = translationModeChinese
+	case translationModeEnglish:
+		p.ReadingMode = translationModeEnglish
+	default:
+		p.ReadingMode = translationModeBilingual
+	}
+	if len(p.AgentOverrides) > 0 {
+		clean := make(map[string]bool, len(p.AgentOverrides))
+		for k, v := range p.AgentOverrides {
+			nk := agentsvc.NormalizeEngine(k)
+			if nk != "" {
+				clean[nk] = v
+			}
+		}
+		p.AgentOverrides = clean
+	}
+	if len(p.SessionOverrides) > 256 {
+		// Cap session override map size to keep preferences.json lean.
+		clean := make(map[string]bool, 256)
+		for k, v := range p.SessionOverrides {
+			if len(clean) >= 256 {
+				break
+			}
+			clean[k] = v
+		}
+		p.SessionOverrides = clean
+	}
 }
 
 type archivePreferences struct {
@@ -786,7 +871,7 @@ func defaultPreferences() Preferences {
 	} else if !platformDesktop {
 		clientLabel = "Kong Mobile"
 	}
-	return Preferences{Version: 1, Server: serverClientPreferences{ClientLabel: clientLabel}, Network: defaultNetworkPreferences(), Interface: defaultInterfacePreferences(), Themes: defaultThemePreferences(), Shortcuts: defaultShortcutPreferences(), Notifications: defaultNotificationPreferences(), Integrations: defaultIntegrationPreferences(), Updates: defaultUpdatePreferences(), Terminal: defaultTerminalPreferences(), Developer: developerPreferences{Enabled: true, MetalHUDLayout: metalHUDLayoutStandard}, Usage: defaultUsagePreferences(), Archive: defaultArchivePreferences()}
+	return Preferences{Version: 1, Server: serverClientPreferences{ClientLabel: clientLabel}, Network: defaultNetworkPreferences(), Interface: defaultInterfacePreferences(), Themes: defaultThemePreferences(), Shortcuts: defaultShortcutPreferences(), Notifications: defaultNotificationPreferences(), Integrations: defaultIntegrationPreferences(), Updates: defaultUpdatePreferences(), Terminal: defaultTerminalPreferences(), Developer: developerPreferences{Enabled: true, MetalHUDLayout: metalHUDLayoutStandard}, Usage: defaultUsagePreferences(), Archive: defaultArchivePreferences(), Translation: defaultTranslationPluginPreferences()}
 }
 func preferencesPath() string {
 	if path := os.Getenv("KONG_PREFERENCES_PATH"); path != "" {
@@ -832,6 +917,7 @@ func readPreferences(path string) (Preferences, error) {
 	p.Usage.normalize()
 	p.Developer.normalize()
 	p.Archive.normalize()
+	p.Translation.normalize()
 	return p, nil
 }
 func (p *interfacePreferences) normalize() {

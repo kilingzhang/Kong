@@ -231,6 +231,9 @@ func (a *app) agentStartSideChatInternal(parentBlockID, rawCommand, prompt strin
 	}
 	apply := func(sess agentsvc.Session, snap agentsvc.IndexSnapshot) {
 		a.recordServerAgentIndex(sid, snap)
+		if sess.ID != "" {
+			a.inheritTranslationSessionOverride(parentSessionID, sess.ID)
+		}
 		if !hasInput {
 			startFinished(sess, nil)
 			return

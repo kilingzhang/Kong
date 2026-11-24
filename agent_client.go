@@ -132,6 +132,7 @@ type agentRenderItem struct {
 	SchedulerEvent      *agentsvc.SchedulerEventMeta
 	ArtifactCard        *agentsvc.ArtifactCardMeta
 	ExtensionEvent      *agentsvc.ExtensionEventMeta
+	ExtensionOverlays   map[string]*agentsvc.TurnItemOverlay
 	ApprovalOutcome     string
 	HandlerAttribution  string
 	CompactedFromTokens int64
@@ -398,6 +399,12 @@ type agentPaneView struct {
 	creatingSessionView       *agentSessionView
 	composerHandle            ui.Handle
 	composerFocusBind         bool
+	transBusy                 bool
+	transErr                  string
+	transFailedDraft          string
+	transFailedSteer          bool
+	transScopeMenuOpen        bool
+	transExprExpanded         map[string]bool
 	composerFocused           bool
 	composerExpanded          bool
 	touchFocusTracked         bool
@@ -3980,6 +3987,16 @@ func copyTurnItemMeta(dst *agentRenderItem, src *agentsvc.TurnItem) {
 	if len(src.Subagents) > 0 {
 		dst.Subagents = cloneAgentSubagents(src.Subagents)
 	}
+	if len(src.ExtensionOverlays) > 0 {
+		if dst.ExtensionOverlays == nil {
+			dst.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, len(src.ExtensionOverlays))
+		}
+		for k, v := range src.ExtensionOverlays {
+			if v != nil {
+				dst.ExtensionOverlays[k] = v.Clone()
+			}
+		}
+	}
 	if src.StartedAtMs > 0 {
 		dst.StartedAtMs = src.StartedAtMs
 		if dst.Kind == "user" && dst.SentAtMs <= 0 {
@@ -4580,6 +4597,7 @@ func agentRenderItemFromHydrate(t agentsvc.HydrateTurn, it agentsvc.TurnItem, te
 		SchedulerEvent:      cloneSchedulerEventMeta(it.SchedulerEvent),
 		ArtifactCard:        it.ArtifactCard.Clone(),
 		ExtensionEvent:      it.ExtensionEvent.Clone(),
+		ExtensionOverlays:   agentsvc.CloneOverlayMap(it.ExtensionOverlays),
 	}
 }
 
@@ -4768,6 +4786,9 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		return
 	case agentsvc.SessionEventArtifactNotified, agentsvc.SessionEventExtensionEvent:
 		a.applyAgentExtensionTimelineEvent(sv, ev)
+		return
+	case agentsvc.SessionEventExtensionOverlay:
+		a.applyAgentExtensionOverlayEvent(sv, ev)
 		return
 	case "swarm_board_delta":
 		if ev.SwarmDelta != nil {
@@ -5154,6 +5175,9 @@ func (a *app) applyAgentSessionEvent(ev agentsvc.SessionEvent) {
 		}
 		if ri.Kind == "assistant" {
 			a.recordAgentAnswerItemDiag(sv, ev, ri)
+		}
+		if ri.Kind == "assistant" || ri.Kind == "commentary" {
+			a.observeCompletedTurnItemForTranslation(ev.SessionID, "", sv, ri)
 		}
 		if ri.Kind == "thought" {
 			a.recordAgentThoughtCompletedDiag(sv, ev, ri, thoughtWasRunning)

@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
+	"kong/internal/translate"
 )
 
 func cloneAgentStrings(in []string) []string {
@@ -1962,6 +1963,14 @@ func (a *app) agentSubmitFollowUpAlternate(blockID, prompt string) {
 }
 
 func (a *app) agentSubmitOrSteerMode(blockID, prompt string, steerNow bool) {
+	a.agentSubmitOrSteerModeWithSkip(blockID, prompt, steerNow, false)
+}
+
+func (a *app) agentSubmitOrSteerSkipTranslation(blockID, prompt string, steerNow bool) {
+	a.agentSubmitOrSteerModeWithSkip(blockID, prompt, steerNow, true)
+}
+
+func (a *app) agentSubmitOrSteerModeWithSkip(blockID, prompt string, steerNow, skipTranslation bool) {
 	blk := a.ensureLayout().Blocks[blockID]
 	if blk == nil {
 		return
@@ -1992,6 +2001,62 @@ func (a *app) agentSubmitOrSteerMode(blockID, prompt string, steerNow bool) {
 			a.handleAgentSwarmCommand(blockID, swarmAction, swarmArg, swarmMode)
 			return
 		}
+	}
+	pv := a.agent.ensurePaneView(blockID)
+	if pv.transBusy {
+		return
+	}
+	pv.transErr = ""
+	pv.transFailedDraft = ""
+	if !skipTranslation && a.isTranslationBeforeSendCandidate(blk, pv, prompt) {
+		effEngine := a.effectivePaneEngine(blk, pv)
+		sessionID := blk.SessionID
+		in := chatBeforeSendInput{
+			ServerID:  a.blockWorkspaceServerID(blk),
+			SessionID: sessionID,
+			Engine:    effEngine,
+			Prompt:    prompt,
+			IsSteer:   steerNow,
+		}
+		if translate.ShouldTranslateInput(prompt) {
+			pv.transBusy = true
+			a.invalidateAllWindows()
+			run := func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				res, err := a.runChatBeforeSendTranslation(ctx, in)
+				a.postTranslationUIUpdate(func() {
+					pv.transBusy = false
+					if err != nil {
+						pv.transErr = err.Error()
+						pv.transFailedDraft = prompt
+						pv.transFailedSteer = steerNow
+						a.invalidateAllWindows()
+						return
+					}
+					a.recordPendingUserTranslation(sessionID, blockID, res.SentPrompt, res.UserOverlay, res.ExtraContext)
+					a.agentSubmitOrSteerModeDispatch(blockID, res.SentPrompt, steerNow)
+				})
+			}
+			if a.runtimeReady {
+				go run()
+			} else {
+				run()
+			}
+			return
+		}
+		trimmed := strings.TrimSpace(prompt)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "!") {
+			a.recordPendingUserTranslation(sessionID, blockID, prompt, nil, translate.EnglishReplyGuidance())
+		}
+	}
+	a.agentSubmitOrSteerModeDispatch(blockID, prompt, steerNow)
+}
+
+func (a *app) agentSubmitOrSteerModeDispatch(blockID, prompt string, steerNow bool) {
+	blk := a.ensureLayout().Blocks[blockID]
+	if blk == nil {
+		return
 	}
 	pv := a.agent.ensurePaneView(blockID)
 	if proj, ok := a.agentPaneProject(blk); ok {
@@ -2429,6 +2494,14 @@ func (a *app) agentStartTurnM2InternalWithEngine(sessionID, blockID, prompt, eng
 	if optItem == nil {
 		optItem = a.newOptimisticAgentUserItem(prompt, trimmed, atts, cleanMedia, cleanSkills, cleanMentions)
 	}
+	if uOv := a.consumePendingUserOverlay(sessionID, blockID, prompt); uOv != nil {
+		if optItem.ExtensionOverlays == nil {
+			optItem.ExtensionOverlays = make(map[string]*agentsvc.TurnItemOverlay, 1)
+		}
+		optItem.ExtensionOverlays[translationPluginID] = uOv
+		a.persistTranslationOverlayAsync(sessionID, "", "", *uOv)
+	}
+	extraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	optID := optItem.uiKey
 	if optID == "" {
 		optID = optItem.ID
@@ -2468,7 +2541,7 @@ func (a *app) agentStartTurnM2InternalWithEngine(sessionID, blockID, prompt, eng
 	if a.agentUseLocalFallback(sid) {
 		if svc := a.ensureLocalAgentSvc(); svc != nil {
 			run := func() {
-				updatedSess, turnID, err := svc.StartTurnWithOptions(context.Background(), sessionID, providerPrompt, agentsvc.TurnOptions{
+				localOpts := agentsvc.TurnOptions{
 					Engine:          engine,
 					Model:           model,
 					ReasoningEffort: effort,
@@ -2481,7 +2554,11 @@ func (a *app) agentStartTurnM2InternalWithEngine(sessionID, blockID, prompt, eng
 					Media:           cleanMedia,
 					Skills:          cleanSkills,
 					Mentions:        cleanMentions,
-				})
+				}
+				if extraCtx != "" {
+					localOpts.AppendContext = append(localOpts.AppendContext, extraCtx)
+				}
+				updatedSess, turnID, err := svc.StartTurnWithOptions(context.Background(), sessionID, providerPrompt, localOpts)
 				finish := func() {
 					if onStart != nil {
 						defer onStart(err)
@@ -2586,6 +2663,9 @@ func (a *app) agentStartTurnM2InternalWithEngine(sessionID, blockID, prompt, eng
 			}
 			if len(cleanMentions) > 0 {
 				params["mentions"] = cleanMentions
+			}
+			if extraCtx != "" {
+				params["extra_context"] = extraCtx
 			}
 			var sentGen uint64
 			_, sentGen, err = a.callAgentRPCWithGeneration(ctx, sid, "agent.turn.start", params, &out)
@@ -2879,6 +2959,9 @@ func (a *app) agentCreateAndStartTurnM2(projectID, blockID, prompt, model, effor
 				if len(cleanMentions) > 0 {
 					initialTurn["mentions"] = cleanMentions
 				}
+				if extraCtx := a.consumePendingExtraContext("", blockID); extraCtx != "" {
+					initialTurn["extra_context"] = extraCtx
+				}
 				params["initial_turn"] = initialTurn
 			}
 			var sentGen uint64
@@ -2950,6 +3033,11 @@ func (a *app) agentSteerTurnWithOptions(blockID, sessionID, prompt, model, effor
 		Mentions:    cloneAgentMentions(cleanMentions),
 		optimistic:  true,
 	}
+	if uOv := a.consumePendingUserOverlay(sessionID, blockID, prompt); uOv != nil {
+		optItem.ExtensionOverlays = map[string]*agentsvc.TurnItemOverlay{translationPluginID: uOv}
+		a.persistTranslationOverlayAsync(sessionID, "", "", *uOv)
+	}
+	steerExtraCtx := a.consumePendingExtraContext(sessionID, blockID)
 	sv.items = append(sv.items, optItem)
 	sv.indexRenderItem(optItem)
 	sv.contentSeq++
@@ -2993,6 +3081,7 @@ func (a *app) agentSteerTurnWithOptions(blockID, sessionID, prompt, model, effor
 		ContextWindow:   steerCtxWin,
 		AlwaysThinking:  steerAlwaysThink,
 		Ultracode:       steerUltra,
+		ExtraContext:    steerExtraCtx,
 		Attachments:     atts,
 		Media:           cleanMedia,
 		Skills:          cleanSkills,

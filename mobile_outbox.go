@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
+	"kong/internal/translate"
 	"kong/locales"
 )
 
@@ -40,9 +41,10 @@ type mobileOutboxEntry struct {
 	Skills      []agentsvc.SkillInput   `json:"skills,omitempty"`
 	Mentions    []agentsvc.MentionInput `json:"mentions,omitempty"`
 	CreatedAtMs int64                   `json:"createdAtMs"`
-	State       string                  `json:"state"`
-	LastError   string                  `json:"lastError,omitempty"`
-	Attempts    int                     `json:"attempts,omitempty"`
+	State           string                  `json:"state"`
+	LastError       string                  `json:"lastError,omitempty"`
+	Attempts        int                     `json:"attempts,omitempty"`
+	SkipTranslation bool                    `json:"skipTranslation,omitempty"`
 }
 
 type mobileOutboxState struct {
@@ -420,23 +422,52 @@ func (a *app) dispatchMobileOutboxEntry(entry mobileOutboxEntry) {
 		return
 	}
 
-	a.agentStartTurnM2InternalWithEngine(
-		entry.SessionID,
-		entry.BlockID,
-		entry.Prompt,
-		entry.Engine,
-		entry.Model,
-		entry.Effort,
-		entry.SandboxMode,
-		entry.ServiceTier,
-		entry.Attachments,
-		entry.Media,
-		entry.Skills,
-		entry.Mentions,
-		nil,
-		true,
-		onResult,
-	)
+	dispatchOutbox := func(sendPrompt string) {
+		a.agentStartTurnM2InternalWithEngine(
+			entry.SessionID,
+			entry.BlockID,
+			sendPrompt,
+			entry.Engine,
+			entry.Model,
+			entry.Effort,
+			entry.SandboxMode,
+			entry.ServiceTier,
+			entry.Attachments,
+			entry.Media,
+			entry.Skills,
+			entry.Mentions,
+			nil,
+			true,
+			onResult,
+		)
+	}
+	if !entry.SkipTranslation && a.translationEnabledFor(entry.SessionID, entry.Engine) && translate.ShouldTranslateInput(entry.Prompt) {
+		run := func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			res, err := a.runChatBeforeSendTranslation(ctx, chatBeforeSendInput{
+				ServerID:  entry.ServerID,
+				SessionID: entry.SessionID,
+				Engine:    entry.Engine,
+				Prompt:    entry.Prompt,
+			})
+			a.postTranslationUIUpdate(func() {
+				if err != nil {
+					onResult(err)
+					return
+				}
+				a.recordPendingUserTranslation(entry.SessionID, entry.BlockID, res.SentPrompt, res.UserOverlay, res.ExtraContext)
+				dispatchOutbox(res.SentPrompt)
+			})
+		}
+		if a.runtimeReady {
+			go run()
+		} else {
+			run()
+		}
+		return
+	}
+	dispatchOutbox(entry.Prompt)
 }
 
 // renderMobileOutboxItems renders pending offline-queued messages at the tail
