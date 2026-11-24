@@ -553,6 +553,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 		}
 		a.agentCleanupSessionPastedImages(sessionID)
 		a.closeTerminalsForSession(sessionID)
+		a.closeInlineRyugiSession(sessionID)
 		delete(a.agent.sessions, sessionID)
 		delIDs := make([]string, 0, len(deletedIDs))
 		delIDs = append(delIDs, sessionID)
@@ -563,6 +564,7 @@ func (a *app) agentDeleteSessionWithResult(sessionID string, done func(bool)) {
 			delIDs = append(delIDs, id)
 			a.agentCleanupSessionPastedImages(id)
 			a.closeTerminalsForSession(id)
+			a.closeInlineRyugiSession(id)
 			delete(a.agent.sessions, id)
 		}
 		a.deletePersistedSessionDrafts(delIDs...)

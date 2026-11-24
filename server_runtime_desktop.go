@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"time"
 
@@ -21,6 +22,33 @@ func (a *app) startServerRuntime() {
 	a.superviseLocalServer()
 }
 
+func (a *app) isTestManagedServer(stateDir string) bool {
+	return creationWithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" || kongd.IsIsolatedStateDir(stateDir)
+}
+
+func (a *app) isTestAutoQuit() bool {
+	if creationWithE2E || strings.TrimSpace(os.Getenv("MYGO_AUTOMATION")) != "" {
+		return true
+	}
+	if a == nil {
+		return false
+	}
+	return strings.TrimSpace(a.server.cfg.StateDir) != "" && kongd.IsIsolatedStateDir(a.server.cfg.StateDir)
+}
+
+func (a *app) applyDesktopServerPolicy(cfg *kongd.Config) {
+	if cfg == nil {
+		return
+	}
+	cfg.StageBin = true
+	if a.isTestManagedServer(cfg.StateDir) {
+		cfg.KeepAlive = false
+		cfg.ExitEmpty = true
+		return
+	}
+	cfg.KeepAlive = cfg.KeepAlive || strings.TrimSpace(cfg.StateDir) == ""
+}
+
 // ensureLocalServerConfig pins the desktop app to its own state directory
 // before any launchd job or helper activation is derived from the environment.
 // Inherited KONG_SERVER/KONG_SERVER_SOCK values can point at an older spelling
@@ -33,9 +61,31 @@ func (a *app) ensureLocalServerConfig() {
 	if err != nil {
 		return
 	}
-	cfg.StageBin = true
 	cfg.KeepAlive = true
+	a.applyDesktopServerPolicy(&cfg)
 	a.server.cfg = cfg
+}
+
+// stopIsolatedServerIfIdle stops a test/E2E auto-exit server immediately on
+// app quit so isolated test runs never leave background server processes behind.
+func (a *app) stopIsolatedServerIfIdle() {
+	if a == nil || !a.server.cfg.ExitEmpty {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	if client := a.server.client; client != nil && a.server.status.ExitEmpty {
+		_, _ = client.CallRaw(ctx, "server.stop", map[string]any{"if_idle": true, "force": true})
+		return
+	}
+	if a.server.client == nil && strings.TrimSpace(a.server.cfg.StateDir) != "" && kongd.IsIsolatedStateDir(a.server.cfg.StateDir) {
+		probeCtx, probeCancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		st, err := kongd.ProbeStatus(probeCtx, a.server.cfg.SocketPath)
+		probeCancel()
+		if err == nil && st.Running && st.ExitEmpty {
+			_ = kongd.Stop(ctx, a.server.cfg, kongd.StopOptions{IfIdle: true, Force: true})
+		}
+	}
 }
 
 func (a *app) remoteHostStore() remoteHostStore {

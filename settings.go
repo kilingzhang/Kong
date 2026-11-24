@@ -1226,8 +1226,21 @@ func settingsDisclosureCustomRow(c *ui.Context, key string, p uiPalette, label s
 func settingsUnavailable(c *ui.Context, label string) {
 	t := c.Theme()
 	_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(t)
-	ui.Button(c, label).Height(26).MinWidth(104).Padding(0, 12).FontSize(12).Radius(7).
+	h := workspaceControlSize(c, 26)
+	padX := float32(12)
+	r := float32(7)
+	fontSize := float32(12)
+	if usesTouchControls(c) {
+		h = max(h, 38)
+		padX = 14
+		r = 9
+		fontSize = 13.5
+	}
+	b := ui.ButtonBase(c).Label(label).Height(h).MinWidth(104).Padding(0, padX).Radius(r).Center().Shrink(0).
 		Background(trackColor).Border(1, t.Text.Alpha(.09)).Disabled(true)
+	b.Children(func() {
+		ui.Text(c, label).FontSize(fontSize).SingleLine().TextColor(t.Text.Alpha(.45))
+	})
 }
 
 func (a *app) settingsBody(c *ui.Context, p uiPalette, card ui.Color) {

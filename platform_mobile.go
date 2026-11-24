@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/plugins/camera"
 	"github.com/egoist/mygo/plugins/imagepicker"
 	"github.com/egoist/mygo/plugins/permissionflow"
-	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/kongd"
@@ -185,9 +184,9 @@ func (a *app) bindPlatformAttachmentPicker(c *ui.Context, p uiPalette, btn ui.El
 
 func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p uiPalette, btn ui.Element) {
 	tx := a.msg()
-	attachIc := agentPaperclipIcon
+	fileIc := fileDocIcon
 	photoIc := fileImageIcon
-	cameraIc := iconRef{symbol: "camera", weight: sfsymbols.Medium}
+	cameraIc := rdCameraIcon
 	items := []phoneActionSheetItem{
 		{
 			label: tx.AgentAttachPhotos(),
@@ -200,8 +199,8 @@ func (a *app) bindFeedbackAttachmentPicker(c *ui.Context, p uiPalette, btn ui.El
 			run:   func() { a.feedbackPickImages(true) },
 		},
 		{
-			label: tx.AgentAttachFiles(),
-			icon:  &attachIc,
+			label: tx.AgentAttachChooseFiles(),
+			icon:  &fileIc,
 			run:   func() { a.openFeedbackFilePicker() },
 		},
 	}

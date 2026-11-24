@@ -219,15 +219,31 @@ func (a *app) applyAgentExtensionTimelineEvent(sv *agentSessionView, ev agentsvc
 	sv.indexRenderItem(ri)
 	sv.contentSeq++
 
-	// If user explicitly configured open_mode == "right_panel", auto-open newly created artifacts in foreground chat.
-	if it.Kind == agentsvc.TurnItemKindExtensionArtifact && it.ArtifactCard != nil {
-		if ext, ok := a.installedExtensionByID(it.ArtifactCard.PluginID); ok {
-			if ext.Record.EffectiveSetting(it.ArtifactCard.ProjectID, "open_mode", "timeline_card_only") == "right_panel" {
-				if blk := a.findChatBlockForSession(ev.SessionID); blk != nil {
-					a.openExtensionArtifactPreview(blk.ID, blk.ServerID, *it.ArtifactCard)
-				}
-			}
+	card := it.ArtifactCard
+	if it.Kind != agentsvc.TurnItemKindExtensionArtifact || card == nil || a.windowMinimized || a.backgrounded {
+		return
+	}
+	blk := a.findChatBlockForSession(ev.SessionID)
+	if blk == nil || !a.inlineRyugiBlockVisible(blk.ID) {
+		return
+	}
+	serverID := a.blockWorkspaceServerID(blk)
+	installed := a.extUI.extensions
+	if serverID != localServerID {
+		installed = a.remoteDeviceSettings(serverID).extensions
+	}
+	for _, ext := range installed {
+		if ext.Record.ID != card.PluginID || ext.Record.EffectiveSetting(card.ProjectID, "open_mode", "timeline_card_only") != "right_panel" {
+			continue
 		}
+		if !isInlineRyugiArtifact(card) {
+			a.openExtensionArtifactPreview(blk.ID, serverID, *card)
+			return
+		}
+		preview := a.extensionArtifactPreviewFor(blk.ID, serverID, *card)
+		page := a.ensureInlineRyugiPreview(preview, a.inlineRyugiArtifactKey(preview))
+		a.presentInlineRyugiPreview(blk.ID, page)
+		return
 	}
 }
 

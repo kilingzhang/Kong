@@ -1662,7 +1662,16 @@ func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 							title = a.blockTitle(tx, blk)
 						}
 					}
-					ui.Button(c.Key("restore-"+fl.ID), tx.LayoutRestoreFloat(title)).Height(26).FontSize(11).OnClick(func() {
+					restoreLbl := tx.LayoutRestoreFloat(title)
+					restoreH := workspaceControlSize(c, 26)
+					restoreBtn := ui.ButtonBase(c.Key("restore-"+fl.ID)).
+						Height(restoreH).Padding(0, 11).Radius(restoreH / 2).Center().Shrink(0).
+						Label(restoreLbl)
+					a.applyPillButtonSurface(restoreBtn, c, p, restoreH/2, false, a.pillMotionDisabled(c), 0.96)
+					restoreBtn.Children(func() {
+						ui.Text(c, restoreLbl).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+					})
+					restoreBtn.OnClick(func() {
 						fl.Minimized = false
 						wl.bringLayerToFront(fl.ID)
 					})

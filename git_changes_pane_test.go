@@ -344,3 +344,47 @@ func TestGitChangesFileListCompactAndSingleFileResizeBounds(t *testing.T) {
 		t.Fatal("expected no splitter when only 1 file is shown")
 	}
 }
+
+func TestGitChangesBaseBranchSelectPopupScrolls(t *testing.T) {
+	a, blk, gp := setupGitChangesTestApp(t, 2)
+	gp.branches = make([]kongd.FSGitBranchItem, 0, 24)
+	for i := 0; i < 24; i++ {
+		gp.branches = append(gp.branches, kongd.FSGitBranchItem{Name: fmt.Sprintf("feature/branch-%02d", i)})
+	}
+
+	const winW, paneW, paneH = 900, 420, 640
+	tt := ui.NewTester(func(c *ui.Context) {
+		p := uiColors(c.Theme().Dark)
+		ui.Box(c).Fill().Background(p.Canvas).Children(func() {
+			ui.Box(c).Width(paneW).FillHeight().Children(func() {
+				a.renderGitChangesBlock(c, c.Theme(), p, uiMetrics(false), blk, false, paneW)
+			})
+		})
+	}, winW, paneH)
+	tt.SetDark(true)
+	tt.Frame()
+
+	btn, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().GitChangesBasePrefix("HEAD"))
+	if !ok {
+		t.Fatal("expected base branch select trigger")
+	}
+	tt.ClickAt(btn.Bounds.X+btn.Bounds.W/2, btn.Bounds.Y+btn.Bounds.H/2)
+	tt.Frame()
+
+	var listBox ui.Rect
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleListBox {
+			listBox = info.Bounds
+			break
+		}
+	}
+	if listBox.H <= 0 || listBox.H > 260.5 {
+		t.Fatalf("base branch RoleListBox bounds = %+v, want 0 < H <= 260", listBox)
+	}
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	lastRect, ok := tt.Find("feature/branch-23")
+	if !ok || lastRect.Y < listBox.Y-0.5 || lastRect.Y+lastRect.H > listBox.Y+listBox.H+0.5 {
+		t.Fatalf("after KeyEnd, feature/branch-23 at %+v (found=%v), outside RoleListBox %+v", lastRect, ok, listBox)
+	}
+}

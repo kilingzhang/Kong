@@ -30,10 +30,10 @@ func TestAgentMemoryCitationRendersMarkdownExcerpt(t *testing.T) {
 				Path:      filepath.Join(sourceDir, "MEMORY.MD"),
 				Excerpt:   "# Development\n\n- **Validate** on `remote`\n- [Checklist](https://example.com)\n- See `related.md`\n- Plain rollout_summaries/prior.md",
 				Truncated: true,
-			}, false)
+			}, false, false)
 		a.renderAgentMemoryFile(c.Key("plain-citation"), theme, p, surf, tones, a.tx(c), "", "", localServerID, &card,
 			agentsvc.MemoryCitationEntryMeta{Path: "note.txt", LineStart: 1, LineEnd: 1},
-			agentsvc.MemoryCitationSource{Path: "/memories/note.txt", Excerpt: "**literal text**"}, false)
+			agentsvc.MemoryCitationSource{Path: "/memories/note.txt", Excerpt: "**literal text**"}, false, false)
 	}, 430, 340)
 	if _, ok := tt.AccessByRole(ui.RoleHeading, "Development"); !ok {
 		t.Fatalf("missing Markdown heading; texts=%q", tt.Texts())

@@ -1589,7 +1589,7 @@ func (a *app) renderTerminalBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 					terminalIcon.standardView(c, p.Muted)
 					ui.Text(c, tx.TerminalErrorTitle()).FontSize(14).FontWeight(600).TextColor(p.Text)
 					ui.Text(c, displayHomeText(v.errMsg)).FontSize(12).TextColor(p.Muted).TextAlign(ui.Center)
-					ui.Button(c.Key("term-retry-"+blk.ID), tx.TerminalRestartButton()).Height(28).Padding(0, 14).Radius(7).
+					settingsButton(c, "term-retry-"+blk.ID, p, tx.TerminalRestartButton()).
 						OnClick(func() {
 							v.errMsg = ""
 							a.reattachTerminalView(blk.ID, v)
@@ -1718,20 +1718,18 @@ func (a *app) renderTerminalExitedStrip(c *ui.Context, _ *ui.Theme, p uiPalette,
 	}
 
 	bar := ui.Row(c.Key("term-exited-"+blk.ID)).
-		FillWidth().Height(36).Shrink(0).
-		Padding(0, 12).Gap(8).AlignItems(ui.Center).
+		FillWidth().MinHeight(36).Shrink(0).
+		Padding(4, 12).Gap(8).AlignItems(ui.Center).
 		Background(p.SurfaceSubtle).Border(0.5, p.Border)
 
 	bar.Children(func() {
 		ui.Box(c).Size(7, 7).Radius(3.5).Background(p.Muted).Shrink(0)
 		ui.Text(c, statusText).FontSize(12).TextColor(p.Muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-		ui.Button(c.Key("term-restart-"+blk.ID), tx.TerminalRestartButton()).
-			Height(24).Padding(0, 10).Radius(6).FontSize(12).
+		settingsButton(c, "term-restart-"+blk.ID, p, tx.TerminalRestartButton()).
 			OnClick(func() { a.restartTerminalBlock(blk.ID) })
 		wl := a.ensureLayout()
 		if len(wl.Blocks) > 1 || len(wl.Windows) > 1 {
-			ui.Button(c.Key("term-exit-close-"+blk.ID), tx.LayoutClosePane()).
-				Height(24).Padding(0, 10).Radius(6).FontSize(12).
+			settingsButton(c, "term-exit-close-"+blk.ID, p, tx.LayoutClosePane()).
 				OnClick(func() {
 					wl.closeBlock(blk.ID)
 					a.recordWorkspaceNav()

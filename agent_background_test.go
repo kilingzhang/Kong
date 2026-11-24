@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"image/png"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -500,5 +502,242 @@ func TestAgentBackgroundTaskSidebarAndComposerBanner(t *testing.T) {
 	working, _, recents, _, anyRunning = a.agentSidebarShelfBuckets()
 	if anyRunning || len(working) != 0 || len(recents) != 1 || recents[0].ID != sess.ID {
 		t.Fatalf("expected idle session to move to Recents once BackgroundWakeupPending clears, got working=%+v recents=%+v anyRunning=%v", working, recents, anyRunning)
+	}
+}
+
+type stopTaskCall struct {
+	sessionID string
+	taskID    string
+}
+
+type stopTaskSpyService struct {
+	localAgentService
+	mu    sync.Mutex
+	calls []stopTaskCall
+}
+
+func (s *stopTaskSpyService) StopClaudeTask(_ context.Context, sessionID, taskID string) error {
+	s.mu.Lock()
+	s.calls = append(s.calls, stopTaskCall{sessionID: sessionID, taskID: taskID})
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *stopTaskSpyService) snapshot() []stopTaskCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]stopTaskCall(nil), s.calls...)
+}
+
+func TestAgentBackgroundStopButtonGatingAndTwoStepConfirm(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	spy := &stopTaskSpyService{localAgentService: h.svc}
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.agent.workingExpanded = true
+	a.setTestAgentService(h.svc)
+	a.agent.localSvc = spy
+	proj, _, err := h.svc.AddProject("bg-stop-gating", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	codexSess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Codex bg session",
+		Engine:    agentsvc.EngineCodex,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeSess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Claude bg session",
+		Engine:    agentsvc.EngineClaude,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tx := a.msg()
+
+	// 1. Codex session must NOT render the Claude-only Stop button on background commands.
+	a.bindActivePaneToSession(codexSess.ID)
+	tt.Frame()
+	codexSV := a.agent.ensureSessionView(codexSess.ID)
+	codexSV.hydrated = true
+	codexSV.status = "running"
+	codexSV.activeTurnID = "t-codex"
+	codexSV.items = []*agentRenderItem{{
+		ID: "cmd-bg-codex", TurnID: "t-codex", Kind: "command",
+		Command: "sleep 30", Status: "running", Background: true,
+	}}
+	codexSV.indexRenderItem(codexSV.items[0])
+	a.invalidateAllWindows()
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStopTaskAction()); ok {
+		t.Fatalf("Codex background command must not render Stop button, texts=%v", tt.Texts())
+	}
+
+	// 2. Claude session renders Stop and requires inline two-step confirmation.
+	a.bindActivePaneToSession(claudeSess.ID)
+	tt.Frame()
+	claudeSV := a.agent.ensureSessionView(claudeSess.ID)
+	claudeSV.hydrated = true
+	claudeSV.status = "running"
+	claudeSV.activeTurnID = "t-claude"
+	claudeSV.items = []*agentRenderItem{{
+		ID: "cmd-bg-claude", TurnID: "t-claude", Kind: "command",
+		Command: "npm run dev", Status: "running", Background: true,
+	}}
+	claudeSV.indexRenderItem(claudeSV.items[0])
+	a.invalidateAllWindows()
+	tt.Frame()
+
+	saveSnapshot := func(name string) {
+		dir := os.Getenv("KONG_RENDER_DIR")
+		if dir == "" {
+			return
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStopTaskAction()); !ok {
+		t.Fatalf("Claude background command must render Stop button, texts=%v", tt.Texts())
+	}
+	saveSnapshot("background-05-claude-stop.png")
+
+	// First click enters inline confirmation without calling StopClaudeTask.
+	click(t, tt, tx.AgentStopTaskAction())
+	saveSnapshot("background-06-claude-stop-confirm.png")
+	if calls := spy.snapshot(); len(calls) != 0 {
+		t.Fatalf("first click on Stop must not execute StopClaudeTask, got %+v", calls)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStopTaskConfirmAction()); !ok {
+		t.Fatalf("expected inline Confirm Stop button after first click, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.ServerCancel()); !ok {
+		t.Fatalf("expected inline Cancel button after first click, texts=%v", tt.Texts())
+	}
+
+	// Clicking Cancel resets back to Stop without invoking StopClaudeTask.
+	click(t, tt, tx.ServerCancel())
+	if calls := spy.snapshot(); len(calls) != 0 {
+		t.Fatalf("Cancel must not invoke StopClaudeTask, got %+v", calls)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStopTaskConfirmAction()); ok {
+		t.Fatalf("expected Confirm Stop to disappear after Cancel, texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStopTaskAction()); !ok {
+		t.Fatalf("expected Stop button to return after Cancel, texts=%v", tt.Texts())
+	}
+
+	// Leaving confirmation unconfirmed for >4s auto-resets back to Stop.
+	click(t, tt, tx.AgentStopTaskAction())
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStopTaskConfirmAction()); !ok {
+		t.Fatalf("expected Confirm Stop before timeout, texts=%v", tt.Texts())
+	}
+	tt.Advance(4100 * time.Millisecond)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStopTaskConfirmAction()); ok {
+		t.Fatalf("expected Confirm Stop to auto-reset after timeout, texts=%v", tt.Texts())
+	}
+	if calls := spy.snapshot(); len(calls) != 0 {
+		t.Fatalf("timeout reset must not invoke StopClaudeTask, got %+v", calls)
+	}
+
+	// Second click (Confirm Stop) executes StopClaudeTask once and resets UI.
+	click(t, tt, tx.AgentStopTaskAction())
+	click(t, tt, tx.AgentStopTaskConfirmAction())
+	Deadline := time.Now().Add(2 * time.Second)
+	var calls []stopTaskCall
+	for time.Now().Before(Deadline) {
+		calls = spy.snapshot()
+		if len(calls) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(calls) != 1 || calls[0].sessionID != claudeSess.ID || calls[0].taskID != "cmd-bg-claude" {
+		t.Fatalf("expected 1 StopClaudeTask call for (%q, %q), got %+v", claudeSess.ID, "cmd-bg-claude", calls)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentStopTaskConfirmAction()); ok {
+		t.Fatalf("expected Confirm Stop to clear after confirmation, texts=%v", tt.Texts())
+	}
+}
+
+func TestAgentSubagentRowStopTwoStepConfirm(t *testing.T) {
+	h := newAgentTestHarness(t, nil)
+	spy := &stopTaskSpyService{localAgentService: h.svc}
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.agent.workingExpanded = true
+	a.setTestAgentService(h.svc)
+	a.agent.localSvc = spy
+	proj, _, err := h.svc.AddProject("subagent-stop-confirm", h.repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claudeSess, snap, err := h.svc.CreateSessionWithOptions(agentsvc.CreateSessionOptions{
+		ProjectID: proj.ID,
+		Title:     "Claude parent",
+		Engine:    agentsvc.EngineClaude,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.applyAgentIndex(snap)
+
+	tt := newTester(t, a)
+	tx := a.msg()
+	a.bindActivePaneToSession(claudeSess.ID)
+	tt.Frame()
+
+	sv := a.agent.ensureSessionView(claudeSess.ID)
+	sv.hydrated = true
+	sv.status = "running"
+	sv.activeTurnID = "t-sub"
+	sv.items = []*agentRenderItem{{
+		ID: "subagent:task-sub-1", TurnID: "t-sub", Kind: "subagent",
+		Status: agentsvc.SubagentStatusRunning,
+		Subagents: []agentsvc.SubagentStateMeta{{
+			SubagentID: "claude:task-sub-1",
+			Title:      "Explorer",
+			Status:     agentsvc.SubagentStatusRunning,
+		}},
+	}}
+	sv.indexRenderItem(sv.items[0])
+	a.invalidateAllWindows()
+	tt.Frame()
+
+	click(t, tt, tx.AgentStopTaskAction())
+	if calls := spy.snapshot(); len(calls) != 0 {
+		t.Fatalf("first click on subagent Stop must not invoke StopClaudeTask, got %+v", calls)
+	}
+	click(t, tt, tx.AgentStopTaskConfirmAction())
+	deadline := time.Now().Add(2 * time.Second)
+	var calls []stopTaskCall
+	for time.Now().Before(deadline) {
+		calls = spy.snapshot()
+		if len(calls) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(calls) != 1 || calls[0].sessionID != claudeSess.ID || calls[0].taskID != "task-sub-1" {
+		t.Fatalf("expected 1 StopClaudeTask call for subagent (%q, %q), got %+v", claudeSess.ID, "task-sub-1", calls)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -93,6 +95,7 @@ type agentPaneDraft struct {
 }
 
 type agentRenderItem struct {
+	reviewLinks    *ryugiMessageLinks
 	ID             string
 	TurnID         string
 	Kind           string // "user", "thought", "commentary", "assistant", "command", "file_change", "mcp_tool", "web_search", "plan", "image_view", "collab", "subagent", "compaction"
@@ -158,6 +161,8 @@ type agentPendingItemApproval struct {
 }
 
 type agentSessionView struct {
+	ryugiReviewItems           map[string]*agentRenderItem
+	latestRyugiReview          *agentRenderItem
 	items                      []*agentRenderItem
 	itemByID                   map[string]*agentRenderItem
 	itemByTurnAndID            map[string]*agentRenderItem
@@ -733,6 +738,8 @@ type agentFrontendState struct {
 	paletteCache            quickPaletteCacheState
 	rollbackConfirm         agentRollbackConfirm
 	sideChatDeleteConfirm   agentSideChatDeleteConfirm
+	stopTaskConfirmKey      string
+	stopTaskConfirmAt       time.Time
 	imagePreview            agentImagePreview
 	imageEditor             agentImageEditor
 	imageEditorOriginals    map[string]agentsvc.MediaInput
@@ -2817,7 +2824,7 @@ func (a *app) agentAttachSession(sessionID string, hydrate bool) {
 			}
 			// Always cache a successfully downloaded hydrate/replay result even if
 			// the user switched away while it was in flight so switching back is instant.
-			if hydrate || (hasAfterSeq && !res.Replayed) || len(res.Turns) > 0 || res.Truncated || res.IncrementalPrefixTurns > 0 {
+			if hydrate || (hasAfterSeq && !res.Replayed) || len(res.Turns) > 0 || res.SupplementalItems != nil || res.Truncated || res.IncrementalPrefixTurns > 0 {
 				a.applyAgentHydrateResult(res)
 				a.invalidateAllWindows()
 			} else {
@@ -4064,6 +4071,7 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 	prevOldestTurnID := sv.oldestLoadedTurnID
 	hasEarlier := agentHydrateHasEarlierTurns(res)
 	incrementalNoChange := !force && res.IncrementalPrefixTurns > 0 && len(res.Turns) == 0 && len(sv.items) > 0
+	supplemental := res.SupplementalItems != nil && len(res.Turns) == 0
 	sv.hydrated = true
 	sv.sideChatCompletedTurnID = ""
 	if res.Session.SideChat != nil {
@@ -4076,7 +4084,19 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 	sv.hydrateError = false
 	sv.olderBusy = false
 	sv.olderError = false
-	if incrementalNoChange {
+	if supplemental && res.LastSeq < sv.lastSeq {
+		// Stream events can arrive while a refresh is in flight. Apply any
+		// missing durable items without rolling back the stream cursor or status.
+		if sv.mergeSupplementalHistory(res.SupplementalItems) {
+			sv.contentSeq++
+			if !fromDiskCache {
+				a.saveSessionDiskCacheAsync(res.Session.ID, sv, res.Session)
+			}
+		}
+		a.recordAgentHydrateDiag(res, sv, beforeItems, true)
+		return
+	}
+	if incrementalNoChange || supplemental {
 		sv.truncated = prevTruncated
 		sv.oldestLoadedTurnID = prevOldestTurnID
 	} else if len(res.Turns) > 0 {
@@ -4139,7 +4159,10 @@ func (a *app) applyAgentHydrateResultWithOptions(res agentsvc.HydrateResult, for
 	}
 	attachChanged := a.applyAgentAttachResult(res.Session.ID, res)
 
-	if !force && len(res.Turns) == 0 && len(sv.items) > 0 {
+	if supplemental {
+		attachChanged = sv.mergeSupplementalHistory(res.SupplementalItems) || attachChanged
+	}
+	if supplemental || (!force && len(res.Turns) == 0 && len(sv.items) > 0) {
 		// Preserve locally streamed/optimistic items if backend hasn't flushed turn to disk yet,
 		// or when server confirmed via IncrementalPrefixTurns that cached turns are already identical.
 		if attachChanged {
@@ -4558,6 +4581,89 @@ func agentRenderItemFromHydrate(t agentsvc.HydrateTurn, it agentsvc.TurnItem, te
 		ArtifactCard:        it.ArtifactCard.Clone(),
 		ExtensionEvent:      it.ExtensionEvent.Clone(),
 	}
+}
+
+// Merge by durable item ID. Existing provider rows keep their order and their
+// local streaming state, even when a manual refresh has no provider history.
+func (sv *agentSessionView) mergeSupplementalHistory(entries []agentsvc.SupplementalHistoryItem) bool {
+	if len(entries) == 0 {
+		return false
+	}
+	changed := false
+	var added []*agentRenderItem
+	for _, entry := range entries {
+		it := entry.Item
+		if it.ID == "" || (it.ArtifactCard == nil && it.ExtensionEvent == nil) {
+			continue
+		}
+		if existing := sv.lookupRenderItem("", it.ID); existing != nil {
+			if existing.Kind != it.Kind || (existing.ArtifactCard != nil && it.ArtifactCard != nil &&
+				existing.ArtifactCard.UpdatedAtMs > it.ArtifactCard.UpdatedAtMs) {
+				continue
+			}
+			if existing.Text == it.Text && existing.Status == it.Status &&
+				reflect.DeepEqual(existing.ArtifactCard, it.ArtifactCard) && reflect.DeepEqual(existing.ExtensionEvent, it.ExtensionEvent) {
+				continue
+			}
+			existing.Text, existing.Status = it.Text, it.Status
+			existing.ArtifactCard, existing.ExtensionEvent = it.ArtifactCard.Clone(), it.ExtensionEvent.Clone()
+			changed = true
+			continue
+		}
+		row := agentRenderItemFromHydrate(agentsvc.HydrateTurn{TurnID: entry.TurnID}, it, it.Text)
+		sv.indexRenderItem(row)
+		added = append(added, row)
+	}
+	if len(added) == 0 {
+		return changed
+	}
+
+	// Bound each insertion to its original turn when that turn is loaded.
+	// Items delivered between turns are placed by their creation timestamp.
+	type span struct{ start, end int }
+	spans := make(map[string]*span)
+	for i, row := range sv.items {
+		if row == nil || row.TurnID == "" {
+			continue
+		}
+		r := spans[row.TurnID]
+		if r == nil {
+			r = &span{start: i}
+			spans[row.TurnID] = r
+		}
+		r.end = i + 1
+	}
+	at := func(row *agentRenderItem) int64 {
+		return max(row.SentAtMs, row.StartedAtMs, row.CompletedAtMs)
+	}
+	slices.SortStableFunc(added, func(a, b *agentRenderItem) int { return cmp.Compare(at(a), at(b)) })
+	before := make(map[int][]*agentRenderItem)
+	outside := &span{end: len(sv.items)}
+	for _, row := range added {
+		r, knownTurn := spans[row.TurnID]
+		if !knownTurn {
+			r = outside
+		}
+		pos := r.end
+		if timestamp := at(row); timestamp > 0 {
+			for i := r.start; i < r.end; i++ {
+				other := sv.items[i]
+				if other != nil && (!knownTurn || other.Kind != "user" || other.Phase == "steer") && at(other) > timestamp {
+					pos = i
+					break
+				}
+			}
+			r.start = pos
+		}
+		before[pos] = append(before[pos], row)
+	}
+	merged := make([]*agentRenderItem, 0, len(sv.items)+len(added))
+	for i, row := range sv.items {
+		merged = append(merged, before[i]...)
+		merged = append(merged, row)
+	}
+	sv.items = append(merged, before[len(sv.items)]...)
+	return true
 }
 
 func cloneSchedulerEventMeta(ev *agentsvc.SchedulerEventMeta) *agentsvc.SchedulerEventMeta {
@@ -7714,6 +7820,10 @@ func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneV
 			return
 		}
 		services := getServices()
+		if a.openAgentRyugiArtifactLink(blockID, sid, dest) {
+			services.Invalidate()
+			return
+		}
 		if target, ok := parseFilePreviewTarget(dest, projectRoot); ok {
 			a.openFilePreviewFromBlock(blockID, projectRoot, target)
 			services.Invalidate()
@@ -7782,7 +7892,9 @@ func (a *app) configureAgentMarkdownLinks(opts *markdown.Options, pv *agentPaneV
 			}
 		} else {
 			if m.Item(curTx.AgentOpenURL()).Chosen() {
-				if a.runtimeReady {
+				if a.openAgentRyugiArtifactLink(blockID, sid, dest) {
+					services.Invalidate()
+				} else if a.runtimeReady {
 					go func() { _ = mygo.Shell.OpenExternal(dest) }()
 				}
 			}

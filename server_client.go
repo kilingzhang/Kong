@@ -294,10 +294,7 @@ func (a *app) connectServerAsync() {
 	}
 	cfg := a.server.cfg
 	label, remoteControl := a.prefs.Server.ClientLabel, a.prefs.Server.RemoteControl
-	cfg.StageBin = true
-	// The app's own daemon restarts itself after a crash or kill, even while
-	// the app is closed. Tests and injected state dirs keep plain processes.
-	cfg.KeepAlive = cfg.KeepAlive || strings.TrimSpace(cfg.StateDir) == ""
+	a.applyDesktopServerPolicy(&cfg)
 	a.invalidateAllWindows()
 	a.syncTrayMenu()
 

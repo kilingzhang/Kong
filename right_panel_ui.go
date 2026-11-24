@@ -38,19 +38,22 @@ const (
 )
 
 type rightPanelSurface struct {
-	ID                string
-	Kind              string
-	Title             string
-	SubBlockID        string
-	FilePath          string
-	RelPath           string
-	PRNumber          int
-	BrowserURL        string
-	BrowserDraft      string
-	BrowserErr        string
-	BrowserView       *mygo.WebView
-	BrowserRefreshing bool
-	ExtensionPreview  *extensionArtifactPreview
+	ID                     string
+	Kind                   string
+	Title                  string
+	SubBlockID             string
+	FilePath               string
+	RelPath                string
+	PRNumber               int
+	BrowserURL             string
+	BrowserDraft           string
+	BrowserErr             string
+	BrowserView            *mygo.WebView
+	BrowserRefreshing      bool
+	ExtensionPreview       *extensionArtifactPreview
+	ExtensionPreviewCancel context.CancelFunc
+	ExtensionTicketErr     bool
+	InlineRyugi            *inlineRyugiPreview
 }
 
 type simDeviceItem struct {
@@ -107,6 +110,9 @@ func (a *app) destroyRightPanelSurfaceResources(rpBlockID string, s *rightPanelS
 	if a == nil || s == nil {
 		return
 	}
+	if a.detachInlineRyugiSurface(s) {
+		return
+	}
 	if s.Kind == rpKindRemoteDesktop {
 		st := a.remoteDesktopState()
 		if st.open && st.embeddedRPBlockID == rpBlockID && st.embeddedSurfaceID == s.ID {
@@ -119,6 +125,15 @@ func (a *app) destroyRightPanelSurfaceResources(rpBlockID string, s *rightPanelS
 		s.BrowserView.Destroy()
 	}
 	s.BrowserView = nil
+	if s.ExtensionPreviewCancel != nil {
+		s.ExtensionPreviewCancel()
+		s.ExtensionPreviewCancel = nil
+	}
+	if s.ExtensionPreview != nil {
+		originURL := s.BrowserURL
+		s.BrowserURL = ""
+		a.releaseExtensionViewOrigin(originURL)
+	}
 	s.ExtensionPreview = nil
 	if s.SubBlockID != "" {
 		delete(a.rpSubBlockParents, s.SubBlockID)
@@ -447,6 +462,28 @@ func (a *app) openRightPanelSurface(anchorBlockID string, kind string, arg strin
 
 func (a *app) openRightPanelSurfaceWithPreview(anchorBlockID string, kind string, arg string, preview *extensionArtifactPreview) string {
 	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
+	return a.openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg, preview, nil)
+}
+
+func (a *app) openRightPanelBrowserSurface(anchorBlockID string, browser *rightPanelSurface) string {
+	if page := browser.InlineRyugi; page.rightPanelID != "" {
+		if rp := a.rightPanels[page.rightPanelID]; rp != nil {
+			wl := a.ensureLayout()
+			wl.focusWorkspaceBlock(wl.windowContainingBlock(page.rightPanelID), page.rightPanelID)
+			rp.activeSurfaceID = browser.ID
+			rp.revealSurfaceID = browser.ID
+			a.recordWorkspaceNav()
+			return page.rightPanelID
+		}
+	}
+	rpID := a.ensureWorkspaceRightPanelOpen(anchorBlockID)
+	if a.openRightPanelSurfaceInPane(rpID, anchorBlockID, rpKindBrowser, browser.BrowserURL, browser.ExtensionPreview, browser) == "" {
+		return ""
+	}
+	return rpID
+}
+
+func (a *app) openRightPanelSurfaceInPane(rpID, anchorBlockID, kind, arg string, preview *extensionArtifactPreview, browser *rightPanelSurface) string {
 	if rpID == "" {
 		return ""
 	}
@@ -504,13 +541,17 @@ func (a *app) openRightPanelSurfaceWithPreview(anchorBlockID string, kind string
 	// Singleton surfaces reuse an existing tab unless kind allows multiple (terminal, browser, side-chat, file).
 	switch kind {
 	case rpKindBrowser:
-		for _, existing := range rp.surfaces {
+		for i, existing := range rp.surfaces {
 			if existing.Kind != rpKindBrowser || !existing.ExtensionPreview.sameArtifact(preview) {
 				continue
 			}
 			rp.activeSurfaceID = existing.ID
 			rp.revealSurfaceID = existing.ID
-			if !existing.BrowserRefreshing {
+			if browser != nil && existing != browser {
+				browser.ID = existing.ID
+				rp.surfaces[i] = browser
+				a.destroyRightPanelSurfaceResources(rpID, existing)
+			} else if browser == nil && existing.InlineRyugi == nil && !existing.BrowserRefreshing {
 				existing.ExtensionPreview = preview
 				a.navigateRightPanelBrowser(existing, arg)
 			}
@@ -582,9 +623,16 @@ func (a *app) openRightPanelSurfaceWithPreview(anchorBlockID string, kind string
 		ID:   surfID,
 		Kind: kind,
 	}
+	if browser != nil {
+		surf = browser
+		surf.ID = surfID
+	}
 
 	switch kind {
 	case rpKindBrowser:
+		if browser != nil {
+			break
+		}
 		surf.Title = tx.RpSurfaceBrowser()
 		surf.ExtensionPreview = preview
 		if preview != nil {
@@ -1931,9 +1979,14 @@ func normalizeRightPanelBrowserURL(raw string) string {
 
 func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 	norm := normalizeRightPanelBrowserURL(rawURL)
+	originURL := s.BrowserURL
 	s.BrowserURL = norm
 	s.BrowserDraft = norm
 	s.BrowserErr = ""
+	s.ExtensionTicketErr = false
+	if s.ExtensionPreview != nil && extensionViewOrigin(originURL) != extensionViewOrigin(norm) {
+		a.releaseExtensionViewOrigin(originURL)
+	}
 	if norm == "" {
 		return
 	}
@@ -1986,14 +2039,31 @@ func (a *app) renderRightPanelBrowserSurface(
 	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, surf agentSurfaceSpec,
 	tx locales.Messages, rpID string, s *rightPanelSurface, ownerChat *UIBlock,
 ) {
+	if s.InlineRyugi != nil {
+		ui.Row(c.Key("rp-ryugi-toolbar-"+s.ID)).FillWidth().Height(36).Shrink(0).Padding(0, 8).
+			AlignItems(ui.Center).Justify(ui.End).Children(func() {
+			a.renderRyugiHeaderButton(c, p, "rp-ryugi-reload-"+s.ID, tx.RpBrowserReload(), refreshIcon, 28,
+				s.BrowserRefreshing, func() { a.reloadRightPanelBrowser(s) })
+		})
+		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(0, 8, 8).Children(func() {
+			a.renderRyugiPage(c, t, p, tx, s, true)
+		})
+		return
+	}
 	submitAddress := func() {
 		if s.BrowserURL != "" && normalizeRightPanelBrowserURL(s.BrowserDraft) == s.BrowserURL {
 			a.reloadRightPanelBrowser(s)
 		} else {
+			originURL := s.BrowserURL
+			if s.ExtensionPreviewCancel != nil {
+				s.ExtensionPreviewCancel()
+				s.ExtensionPreviewCancel = nil
+			}
 			s.ExtensionPreview = nil
 			s.BrowserRefreshing = false
 			s.RelPath = ""
 			a.navigateRightPanelBrowser(s, s.BrowserDraft)
+			a.releaseExtensionViewOrigin(originURL)
 		}
 		c.Services().Invalidate()
 	}

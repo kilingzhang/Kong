@@ -34,18 +34,18 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	tt.Frame()
 
 	// 1. Resting unfocused empty phone composer starts as a compact single-line capsule:
-	// [+] and Send sit inline beside the text field, keeping composerH compact and
+	// [paperclip] and Send sit inline beside the text field, keeping composerH compact and
 	// concentric, and the single-line placeholder never wraps/clips vertically.
-	plusRest, ok := tt.AccessByRole(ui.RoleButton, tx.AgentComposerActionsLabel())
+	attachRest, ok := tt.AccessByRole(ui.RoleButton, tx.AgentAttachFiles())
 	if !ok {
-		t.Fatal("expected [+] button in compact resting composer")
+		t.Fatal("expected attach button in compact resting composer")
 	}
 	sendRest, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSend())
 	if !ok {
 		t.Fatal("expected Send button in compact resting composer")
 	}
-	if plusRest.Bounds.Y-sendRest.Bounds.Y > 2 || sendRest.Bounds.Y-plusRest.Bounds.Y > 2 {
-		t.Fatalf("expected [+] and Send inline on single resting row: plus=%+v send=%+v", plusRest.Bounds, sendRest.Bounds)
+	if attachRest.Bounds.Y-sendRest.Bounds.Y > 2 || sendRest.Bounds.Y-attachRest.Bounds.Y > 2 {
+		t.Fatalf("expected attach and Send inline on single resting row: attach=%+v send=%+v", attachRest.Bounds, sendRest.Bounds)
 	}
 	restingH := pv.composerH
 	saveMobileRenderPNG(t, dir, "01-light-resting-idle", tt)
@@ -64,6 +64,9 @@ func TestMobileComposerCompactMorphAndFloatingGlassCluster(t *testing.T) {
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentAttachFiles()); !ok {
 		t.Fatal("expected expanded toolbar Attach button visible after focus morph")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentComposerActionsLabel()); !ok {
+		t.Fatal("expected expanded toolbar Quick Insert button visible after focus morph")
 	}
 	saveMobileRenderPNG(t, dir, "02-light-expanded", tt)
 

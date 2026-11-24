@@ -1102,14 +1102,23 @@ func (a *app) renderAgentComposerDictationError(
 		agentMicIcon.standardView(c, p.DangerOnContainer).Shrink(0)
 		ui.Text(c, msg).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 
+		errBtnH := float32(24)
+		errBtnR := float32(7)
+		errDismissSz := float32(22)
+		if a.useTouchUI(c) {
+			errBtnH = 32
+			errBtnR = errBtnH / 2
+			errDismissSz = 30
+		}
 		if action == voiceErrActionRetry {
 			retryBtn := ui.ButtonBase(c.Key("voice-err-retry-"+blk.ID)).
-				Height(24).Padding(0, 9).Radius(7).Center().Shrink(0).
+				Height(errBtnH).Padding(0, 10).Radius(errBtnR).Center().Shrink(0).
 				Background(p.Danger.Alpha(0.18)).Border(0.5, p.Danger.Alpha(0.35)).
 				Label(tx.AgentRetryAction()).Tooltip(tx.AgentRetryAction())
 			if retryBtn.Pressed() {
 				retryBtn.Background(p.Danger.Alpha(0.28))
 			}
+			applyTouchPressScale(c, retryBtn, 0.94, a.agentMotionDisabled(c))
 			retryBtn.Children(func() {
 				ui.Text(c, tx.AgentRetryAction()).FontSize(11.5).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
 			})
@@ -1119,12 +1128,13 @@ func (a *app) renderAgentComposerDictationError(
 			})
 		} else if action == voiceErrActionSettings {
 			setBtn := ui.ButtonBase(c.Key("voice-err-settings-"+blk.ID)).
-				Height(24).Padding(0, 9).Radius(7).Center().Shrink(0).
+				Height(errBtnH).Padding(0, 10).Radius(errBtnR).Center().Shrink(0).
 				Background(p.Danger.Alpha(0.18)).Border(0.5, p.Danger.Alpha(0.35)).
 				Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
 			if setBtn.Pressed() {
 				setBtn.Background(p.Danger.Alpha(0.28))
 			}
+			applyTouchPressScale(c, setBtn, 0.94, a.agentMotionDisabled(c))
 			setBtn.Children(func() {
 				ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(11.5).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
 			})
@@ -1136,11 +1146,12 @@ func (a *app) renderAgentComposerDictationError(
 		}
 
 		dismissBtn := ui.ButtonBase(c.Key("voice-err-dismiss-"+blk.ID)).
-			Size(22, 22).Radius(6).Center().Shrink(0).
+			Size(errDismissSz, errDismissSz).Radius(errDismissSz / 2).Center().Shrink(0).
 			Label(tx.NotifDismiss()).Tooltip(tx.NotifDismiss())
-		if dismissBtn.Pressed() || dismissBtn.Hovered() {
+		if dismissBtn.Pressed() || touchHover(c, dismissBtn) {
 			dismissBtn.Background(surf.RowHover)
 		}
+		applyTouchPressScale(c, dismissBtn, 0.92, a.agentMotionDisabled(c))
 		dismissBtn.Children(func() {
 			closeIcon.standardView(c, p.DangerOnContainer)
 		})

@@ -3696,6 +3696,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 							}
 						}
 						displayTurns := sv.cachedDisplayTurnsFor(effectiveActiveTurnID)
+						a.reconcileInlineRyugiChoice(blk.ID, sv)
 						if len(displayTurns) > 0 {
 							if pv.seenTurnKeys == nil {
 								pv.seenTurnKeys = make(map[string]int, len(displayTurns))
@@ -6407,7 +6408,7 @@ func (sv *agentSessionView) cachedDisplayTurnsFor(activeTurnID string) [][]agent
 		sv.cachedDisplayTurns != nil {
 		return sv.cachedDisplayTurns
 	}
-	turns := groupAgentDisplayTurns(groupAgentTurnSegments(sv.items, activeTurnID))
+	turns := groupAgentDisplayTurns(groupAgentTurnSegments(sv.projectRyugiReviews(), activeTurnID))
 	labels := make([]string, len(turns))
 	for i, turn := range turns {
 		labels[i] = agentDisplayTurnPreviewLabel(turn)
@@ -8252,7 +8253,7 @@ func (a *app) renderAgentTimelineGroup(c *ui.Context, t *ui.Theme, p uiPalette, 
 		if len(g.items) > 0 && g.items[0] != nil {
 			switch g.items[0].Kind {
 			case agentsvc.TurnItemKindExtensionArtifact:
-				a.renderAgentExtensionArtifactCard(c, t, p, tones, tx, blockID, g.items[0])
+				a.renderAgentExtensionArtifactCard(c, t, p, tones, tx, blockID, g.items[0], g.items[0] == sv.latestRyugiReview, ryugiReviewStatus(g.items[0].ArtifactCard, tx))
 			case agentsvc.TurnItemKindExtensionEvent:
 				a.renderAgentExtensionEventCard(c, t, p, tones, tx, blockID, g.items[0])
 			default:
@@ -8629,7 +8630,7 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 			stepGs := sv.timelineGroupState("step-clock:" + itemKey)
 			stepLiveMs = agentLiveGroupElapsedMs(c, stepGs, itemKey, []*agentRenderItem{item})
 		}
-		ui.Row(c.Key("trace-step-hdr-" + itemKey)).FillWidth().MinWidth(0).Children(func() {
+		ui.Row(c.Key("trace-step-hdr-" + itemKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
 			btn := ui.ButtonBase(c.Key("trace-step-toggle-"+itemKey)).MaxWidthPercent(100).MinHeight(workspaceControlSize(c, 26)).Padding(3, 8, 3, 6).Margin(0, 0, 0, -6).Radius(7).
 				Gap(4).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Shrink(1).Label(label)
 			if hasDetail {
@@ -8705,15 +8706,17 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 					renderAgentTraceChevron(c, stepProg*90, chevColor)
 				}
 			})
-			if background && item.ID != "" {
-				stopBtn := ui.ButtonBase(c.Key("trace-step-stop-"+itemKey)).Height(20).Padding(0, 7).Margin(0, 0, 0, 4).Radius(6).
-					Center().Shrink(0).Background(p.DangerContainer).Label(tx.AgentStopTaskAction())
-				stopBtn.Children(func() {
-					ui.Text(c, tx.AgentStopTaskAction()).FontSize(10.5).FontWeight(500).TextColor(p.DangerOnContainer).SingleLine()
-				})
-				stopBtn.OnClick(func() {
-					a.stopClaudeTaskForSession(blockID, item.ID)
-				})
+			if background && item.ID != "" && a.agentCanStopBackgroundTask(blockID) {
+				a.renderAgentStopTaskButton(
+					c, p, tones, tx,
+					"trace-step-stop-"+itemKey,
+					blockID+":cmd:"+item.ID,
+					tx.AgentStopCommandHint(),
+					7, 4, disableMotion,
+					func() {
+						a.stopClaudeTaskForSession(blockID, item.ID)
+					},
+				)
 			}
 			if hasDetail {
 				trackAgentDisclosureAnchor(pv, "step:"+itemKey, btn)
@@ -8765,6 +8768,121 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 				clip.ClipY().Height(max(0, stepProg) * inner.LayoutBounds().H).Opacity(max(0, min(1, stepProg))).IgnoreInput(!stepExpanded)
 			}
 		}
+	})
+}
+
+const agentStopTaskConfirmTimeout = 4 * time.Second
+
+// agentCanStopBackgroundTask reports whether the pane's session engine supports
+// stopping an individual background task (currently Claude Code via stop_task).
+func (a *app) agentCanStopBackgroundTask(blockID string) bool {
+	if a == nil {
+		return false
+	}
+	blk := a.ensureLayout().Blocks[blockID]
+	if blk == nil || strings.TrimSpace(blk.SessionID) == "" {
+		return false
+	}
+	sess, ok := a.agentFindSession(blk.SessionID)
+	return ok && sess.EffectiveEngine() == agentsvc.EngineClaude
+}
+
+// agentStopTaskConfirming tracks the inline two-step stop confirmation window
+// and automatically resets it once the timeout expires.
+func (a *app) agentStopTaskConfirming(c *ui.Context, confirmKey string) bool {
+	if a == nil || confirmKey == "" || a.agent.stopTaskConfirmKey != confirmKey {
+		return false
+	}
+	if a.agent.stopTaskConfirmAt.IsZero() {
+		a.agent.stopTaskConfirmAt = c.Now()
+	}
+	rem := agentStopTaskConfirmTimeout - c.Now().Sub(a.agent.stopTaskConfirmAt)
+	if rem > 0 {
+		c.After(rem)
+		return true
+	}
+	a.agent.stopTaskConfirmKey = ""
+	a.agent.stopTaskConfirmAt = time.Time{}
+	return false
+}
+
+// renderAgentStopTaskButton renders the inline Stop pill with a two-step
+// confirmation step before invoking onConfirm.
+func (a *app) renderAgentStopTaskButton(
+	c *ui.Context, p uiPalette, tones agentTones, tx locales.Messages,
+	keyPrefix, confirmKey, hint string,
+	padX, marginLeft float32, disableMotion bool, onConfirm func(),
+) {
+	btnH := float32(20)
+	btnR := float32(6)
+	fontSize := float32(10.5)
+	if usesTouchControls(c) {
+		btnH = 32
+		btnR = btnH / 2
+		fontSize = 11.5
+		padX = max(padX, 10)
+	}
+	if a.agentStopTaskConfirming(c, confirmKey) {
+		ui.Row(c.Key(keyPrefix+"-confirm-wrap")).Shrink(0).Gap(4).Margin(0, 0, 0, marginLeft).AlignItems(ui.Center).Children(func() {
+			confirmBtn := ui.ButtonBase(c.Key(keyPrefix+"-confirm")).Height(btnH).Padding(0, padX).Radius(btnR).
+				Center().Shrink(0).Background(p.Danger.Alpha(0.20)).Border(0.75, p.Danger.Alpha(0.55)).
+				Label(tx.AgentStopTaskConfirmAction()).Tooltip(hint)
+			if confirmBtn.Pressed() {
+				confirmBtn.Background(p.Danger.Alpha(0.36))
+			} else if touchHover(c, confirmBtn) {
+				confirmBtn.Background(p.Danger.Alpha(0.28))
+			}
+			applyTouchPressScale(c, confirmBtn, 0.94, disableMotion)
+			confirmBtn.Children(func() {
+				ui.Text(c, tx.AgentStopTaskConfirmAction()).FontSize(fontSize).FontWeight(600).TextColor(p.DangerOnContainer).SingleLine()
+			})
+			confirmBtn.OnClick(func() {
+				a.touchHapticSelection(c)
+				a.agent.stopTaskConfirmKey = ""
+				a.agent.stopTaskConfirmAt = time.Time{}
+				if onConfirm != nil {
+					onConfirm()
+				}
+				c.Services().Invalidate()
+			})
+
+			cancelBtn := ui.ButtonBase(c.Key(keyPrefix+"-cancel")).Height(btnH).Padding(0, padX).Radius(btnR).
+				Center().Shrink(0).Background(p.Hover).Label(tx.ServerCancel())
+			if cancelBtn.Pressed() {
+				cancelBtn.Background(p.Selected)
+			} else if touchHover(c, cancelBtn) {
+				cancelBtn.Background(p.Pressed)
+			}
+			applyTouchPressScale(c, cancelBtn, 0.94, disableMotion)
+			cancelBtn.Children(func() {
+				ui.Text(c, tx.ServerCancel()).FontSize(fontSize).FontWeight(500).TextColor(tones.Secondary).SingleLine()
+			})
+			cancelBtn.OnClick(func() {
+				a.touchHapticSelection(c)
+				a.agent.stopTaskConfirmKey = ""
+				a.agent.stopTaskConfirmAt = time.Time{}
+				c.Services().Invalidate()
+			})
+		})
+		return
+	}
+
+	stopBtn := ui.ButtonBase(c.Key(keyPrefix)).Height(btnH).Padding(0, padX).Margin(0, 0, 0, marginLeft).Radius(btnR).
+		Center().Shrink(0).Background(p.DangerContainer).Label(tx.AgentStopTaskAction()).Tooltip(hint)
+	if stopBtn.Pressed() {
+		stopBtn.Background(p.Danger.Alpha(0.28))
+	} else if touchHover(c, stopBtn) {
+		stopBtn.Background(p.Danger.Alpha(0.20))
+	}
+	applyTouchPressScale(c, stopBtn, 0.94, disableMotion)
+	stopBtn.Children(func() {
+		ui.Text(c, tx.AgentStopTaskAction()).FontSize(fontSize).FontWeight(500).TextColor(p.DangerOnContainer).SingleLine()
+	})
+	stopBtn.OnClick(func() {
+		a.touchHapticSelection(c)
+		a.agent.stopTaskConfirmKey = confirmKey
+		a.agent.stopTaskConfirmAt = c.Now()
+		c.Services().Invalidate()
 	})
 }
 
@@ -9529,6 +9647,32 @@ func (a *app) renderAgentUnifiedComposer(
 					compactBtnSize = 36
 				}
 
+				renderAttachButton := func(size float32) {
+					attachR := float32(7)
+					if compactCapsuleInline {
+						attachR = size / 2
+					}
+					attachBtn := ui.ButtonBase(c.Key("attach-btn-"+blk.ID)).
+						Size(size, size).Radius(attachR).Center().Shrink(0).
+						Label(tx.AgentAttachFiles()).Tooltip(tx.AgentAttachFiles())
+					if attachBtn.Pressed() {
+						attachBtn.Background(p.Pressed)
+						if !disableMotion {
+							attachBtn.Scale(0.96, 0.96)
+						}
+					} else if attachBtn.Hovered() {
+						attachBtn.Background(surf.RowHover)
+					}
+					attachCol := tones.Secondary
+					if len(pv.media) > 0 || len(pv.attachments) > 0 {
+						attachCol = p.Accent
+					}
+					attachBtn.Children(func() {
+						agentPaperclipIcon.standardView(c, attachCol)
+					})
+					a.bindPlatformAttachmentPicker(c, p, attachBtn, blk.ID)
+				}
+
 				renderTouchPlusButton := func(size float32) {
 					if !a.useTouchUI(c) {
 						return
@@ -9570,34 +9714,14 @@ func (a *app) renderAgentUnifiedComposer(
 								type plusSheetAction struct {
 									key   string
 									badge string
-									icon  *iconRef
 									label string
 									run   func()
 								}
-								attachIcon := agentPaperclipIcon
-								photoIcon := fileImageIcon
-								cameraIcon := iconRef{symbol: "camera", weight: sfsymbols.Medium}
-								micIcon := agentMicIcon
-								var acts []plusSheetAction
-								if !a.isDesktopPlatform() {
-									acts = []plusSheetAction{
-										{key: "photos", icon: &photoIcon, label: tx.AgentAttachPhotos(), run: func() { a.agentPickImages(blk.ID, false) }},
-										{key: "camera", icon: &cameraIcon, label: tx.AgentAttachTakePhoto(), run: func() { a.agentPickImages(blk.ID, true) }},
-										{key: "attach", icon: &attachIcon, label: tx.AgentAttachFiles(), run: func() { a.agentOpenAttachmentPicker(blk.ID) }},
-									}
-									if agentVoiceSupported() {
-										acts = append(acts, plusSheetAction{key: "voice-note", icon: &micIcon, label: tx.AgentVoiceAudioNote(), run: func() { a.agentToggleVoiceRecord(blk.ID) }})
-									}
-								} else {
-									acts = []plusSheetAction{
-										{key: "attach", icon: &attachIcon, label: tx.AgentAttachFiles(), run: func() { a.agentOpenAttachmentPicker(blk.ID) }},
-									}
+								acts := []plusSheetAction{
+									{key: "mention", badge: "@", label: tx.AgentComposerMentionFile(), run: func() { insertTrigger("@") }},
+									{key: "skill", badge: "$", label: tx.AgentComposerUseSkill(), run: func() { insertTrigger("$") }},
+									{key: "slash", badge: "/", label: tx.AgentComposerSlashCommand(), run: func() { insertTrigger("/") }},
 								}
-								acts = append(acts,
-									plusSheetAction{key: "mention", badge: "@", label: tx.AgentComposerMentionFile(), run: func() { insertTrigger("@") }},
-									plusSheetAction{key: "skill", badge: "$", label: tx.AgentComposerUseSkill(), run: func() { insertTrigger("$") }},
-									plusSheetAction{key: "slash", badge: "/", label: tx.AgentComposerSlashCommand(), run: func() { insertTrigger("/") }},
-								)
 								ui.Column(c).FillWidth().Gap(4).Padding(4, 0, 8, 0).Children(func() {
 									for _, act := range acts {
 										item := act
@@ -9613,11 +9737,7 @@ func (a *app) renderAgentUnifiedComposer(
 										row.Children(func() {
 											ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
 												Background(p.Accent.Alpha(0.12)).Children(func() {
-												if item.icon != nil {
-													item.icon.standardView(c, p.Accent)
-												} else {
-													ui.Text(c, item.badge).Font(a.monoFontFamily()).FontSize(13).FontWeight(700).TextColor(p.Accent).SingleLine()
-												}
+												ui.Text(c, item.badge).Font(a.monoFontFamily()).FontSize(13).FontWeight(700).TextColor(p.Accent).SingleLine()
 											})
 											ui.Text(c, item.label).FontSize(14).FontWeight(500).TextColor(p.Text).SingleLine().Grow(1).MinWidth(0)
 										})
@@ -9698,7 +9818,7 @@ func (a *app) renderAgentUnifiedComposer(
 						acceptBtn.Children(func() {
 							pillLabel := tx.AgentPromptSuggestionTabPill()
 							if touchSug {
-								pillLabel = tx.AgentPromptSuggestionAcceptAction()
+								pillLabel = tx.AgentPromptSuggestionTouchPill()
 							}
 							ui.Text(c, pillLabel).FontSize(pillFontSize).FontWeight(500).TextColor(pillTextCol).SingleLine()
 						})
@@ -9895,7 +10015,7 @@ func (a *app) renderAgentUnifiedComposer(
 						return
 					}
 					if compactCapsuleInline {
-						renderTouchPlusButton(compactBtnSize)
+						renderAttachButton(compactBtnSize)
 					}
 					if r := pv.pendingTextReplace; r != nil && r.HasPre && pv.draft == r.PostText {
 						pv.draft = r.PreText
@@ -10267,31 +10387,12 @@ func (a *app) renderAgentUnifiedComposer(
 							return
 						}
 						if a.agentVoiceIsRecording(blk.ID) {
-							a.renderAgentVoiceRecordingBar(c, p, surf, tones, tx, blk, disableMotion)
+							a.renderAgentVoiceRecordingBar(c, p, surf, tones, tx, blk, barHeight, disableMotion)
 							return
 						}
 
 						renderTouchPlusButton(iconTarget)
-
-						attachBtn := ui.ButtonBase(c.Key("attach-btn-"+blk.ID)).
-							Size(iconTarget, iconTarget).Radius(7).Center().Shrink(0).
-							Label(tx.AgentAttachFiles()).Tooltip(tx.AgentAttachFiles())
-						if attachBtn.Pressed() {
-							attachBtn.Background(p.Pressed)
-							if !disableMotion {
-								attachBtn.Scale(0.96, 0.96)
-							}
-						} else if attachBtn.Hovered() {
-							attachBtn.Background(surf.RowHover)
-						}
-						attachCol := tones.Secondary
-						if len(pv.media) > 0 || len(pv.attachments) > 0 {
-							attachCol = p.Accent
-						}
-						attachBtn.Children(func() {
-							agentPaperclipIcon.standardView(c, attachCol)
-						})
-						a.bindPlatformAttachmentPicker(c, p, attachBtn, blk.ID)
+						renderAttachButton(iconTarget)
 
 						showExpandToggle := !isDraft && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() &&
 							(pv.composerExpanded || strings.Count(pv.draft, "\n") >= 2 || utf8.RuneCountInString(pv.draft) >= 72)

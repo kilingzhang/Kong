@@ -23,6 +23,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -318,7 +319,13 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 
 	// Start mock Ryugi Hub HTTP+WebSocket server and separate Artboard HTTP server.
 	var hubOrigin, boardOrigin string
+	var submissions atomic.Int32
 	hubBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/review" {
+			submissions.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.URL.Path == "/api/artifacts/artboard/settings-page" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprint(w, `{"canvas":{"title":"Settings"},"boardPort":27329,"boardPath":"/c/settings/","contentBase":"/content/artboard/settings-page/"}`)
@@ -386,11 +393,11 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	defer bridge.ClosePlugin("")
 
 	resolveClient := func(_ string) *kongd.Client { return cli }
-	hubURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, "ryugi", projRoot, ticketOut.Ticket, "hub", "document/arch-spec")
+	hubURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongd.PluginIssueViewTicketInput{PluginID: "ryugi", ProjectRoot: projRoot, RouteKind: "hub", Subpath: "document/arch-spec"}, ticketOut)
 	if err != nil {
 		t.Fatalf("ensureOriginURL(hub): %v", err)
 	}
-	boardURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, "ryugi", projRoot, ticketOut.Ticket, "board", "canvas-1")
+	boardURLStr, err := bridge.ensureOriginURL(resolveClient, localServerID, kongd.PluginIssueViewTicketInput{PluginID: "ryugi", ProjectRoot: projRoot, RouteKind: "board", Subpath: "canvas-1"}, ticketOut)
 	if err != nil {
 		t.Fatalf("ensureOriginURL(board): %v", err)
 	}
@@ -428,6 +435,21 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	}
 	if fmt.Sprint(meta.BoardPort) != uBoard.Port() || meta.BoardPath != "/c/settings/" || meta.Canvas.Title != "Settings" {
 		t.Fatalf("artboard metadata = %+v, want canvas served through isolated board origin %s", meta, uBoard.Host)
+	}
+
+	// Idle reviews renew their credentials before forwarding the user's write.
+	inst := bridge.instances[[3]string{localServerID, "ryugi", projRoot}]
+	expired := *inst.access.Load()
+	expired.ticket.Ticket = "expired"
+	expired.ticket.ExpiresAtMs = time.Now().Add(-time.Minute).UnixMilli()
+	inst.access.Store(&expired)
+	resSubmit, err := http.Post("http://"+uHub.Host+"/api/review", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resSubmit.Body.Close()
+	if resSubmit.StatusCode != http.StatusNoContent || submissions.Load() != 1 || inst.access.Load().ticket.Ticket == "expired" {
+		t.Fatalf("idle submit status=%d writes=%d", resSubmit.StatusCode, submissions.Load())
 	}
 
 	// 2. Verify HTTP GET works on both isolated Hub and Board origins.
@@ -577,7 +599,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 	click(t, tt, "Install")
 	pumpUntil(25*time.Second, func() bool {
 		return tt.HasText("Workflow Mode") && tt.HasText("Full Workflow (All 10 Skills)") &&
-			tt.HasText("New Artifact Display") && tt.HasText("Timeline Card Only (Click to Open)") &&
+			tt.HasText("New Artifact Display") && tt.HasText("Preview in the Conversation") &&
 			tt.HasText("Diagnostics") && tt.HasText("Uninstall") && tt.HasText("Bundled runtime v1.102.9")
 	})
 	maybeSaveUISnapshot(t, tt, "settings-integrations-ryugi-installed-en")
@@ -593,7 +615,7 @@ func TestExtensionPluginsSettingsLifecycleAndBilingualUI(t *testing.T) {
 	tt.Frame()
 	for _, wantZH := range []string{
 		"扩展插件", "Ryugi", "作者：Innei", "工作流模式", "全套工程流程（全部 10 个 Skill）",
-		"新产物展示方式", "仅在聊天记录生成卡片（点击打开）", "运行自检", "卸载",
+		"新产物展示方式", "在会话中预览", "运行自检", "卸载",
 	} {
 		if !tt.HasText(wantZH) {
 			t.Fatalf("missing zh-Hans text %q; texts=%v", wantZH, tt.Texts())
@@ -832,7 +854,7 @@ func TestAgentExtensionTimelineCardsAndRightPanelPreview(t *testing.T) {
 	maybeSaveUISnapshot(t, tt, "timeline-ryugi-artifact-and-event-cards")
 
 	for _, want := range []string{
-		"Ryugi · ARTBOARD",
+		"Ryugi · Artboard",
 		"System Architecture Artboard",
 		"Interactive multi-service topology",
 		"Open Preview",
@@ -914,7 +936,7 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	}
 	tab := tabs[0]
 	bridgeKey := [3]string{localServerID, card.PluginID, card.ProjectRoot}
-	beforeTicket := a.extUI.bridge.instances[bridgeKey].ticket
+	beforeTicket := a.extUI.bridge.instances[bridgeKey].access.Load().ticket.Ticket
 	beforeURL := tab.BrowserURL
 	tt := newTester(t, a)
 	tt.SetSize(1240, 780)
@@ -926,8 +948,156 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("timed out reloading Ryugi preview")
 	}
-	afterTicket := a.extUI.bridge.instances[bridgeKey].ticket
+	afterTicket := a.extUI.bridge.instances[bridgeKey].access.Load().ticket.Ticket
 	if afterTicket == beforeTicket || tab.BrowserURL != beforeURL || tab.BrowserErr != "" || tab.BrowserRefreshing {
 		t.Fatalf("reload did not renew the preview in its existing tab: %+v", tab)
+	}
+}
+
+func TestRyugiLegacyMarkdownOpensOnOwningServer(t *testing.T) {
+	srv, cli, _, cleanup := startIsolatedTestKongd(t)
+	defer cleanup()
+	requests := make(chan kongd.PluginIssueViewTicketInput, 4)
+	var rejectTicket atomic.Bool
+	projectRoot := t.TempDir()
+	var projectResult struct{ Project agentsvc.Project }
+	if _, err := cli.Call(context.Background(), "agent.project.add", map[string]string{
+		"name": "Remote project", "root_path": projectRoot,
+	}, &projectResult); err != nil {
+		t.Fatal(err)
+	}
+	var sessionResult struct{ Session agentsvc.Session }
+	if _, err := cli.Call(context.Background(), "agent.session.create", map[string]string{
+		"project_id": projectResult.Project.ID, "title": "Remote review", "engine": "codex",
+	}, &sessionResult); err != nil {
+		t.Fatal(err)
+	}
+	srv.RegisterMethod("plugin.view_ticket", "Test artifact preview", false, func(_ context.Context, _ kongd.Principal, raw json.RawMessage) (any, *kongd.APIError) {
+		var in kongd.PluginIssueViewTicketInput
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, kongd.NewAPIError(kongd.ErrCodeBadRequest, http.StatusBadRequest, err.Error())
+		}
+		requests <- in
+		if rejectTicket.Load() {
+			return nil, kongd.NewAPIError(kongd.ErrCodeClientUnavailable, http.StatusServiceUnavailable, "Test ticket temporarily unavailable")
+		}
+		return kongd.PluginIssueViewTicketOutput{Ticket: "preview-ticket", ProjectRoot: projectRoot}, nil
+	})
+
+	for _, desktop := range []bool{false, true} {
+		name := "phone"
+		if desktop {
+			name = "desktop"
+		}
+		t.Run(name, func(t *testing.T) {
+			a := newApp()
+			a.platformDesktopOverride = &desktop
+			a.prefs.Interface.Language = "en"
+			a.motion = int(motionOff)
+			const serverID = "ryugi-remote-test"
+			a.hub.conns[serverID] = &serverConnState{client: cli, connected: true}
+			defer a.extUI.bridge.ClosePlugin("")
+			updates := make(chan func(), 4)
+			a.extUI.dispatchMain = func(fn func()) { updates <- fn }
+
+			proj, sess := projectResult.Project, sessionResult.Session
+			proj.ID = qualifyServerEntityID(serverID, proj.ID)
+			sess.ID, sess.ProjectID = qualifyServerEntityID(serverID, sess.ID), proj.ID
+			sess.MessageCount = 1
+			a.applyAgentIndex(agentsvc.IndexSnapshot{Projects: []agentsvc.Project{proj}, Sessions: []agentsvc.Session{sess}})
+			tt := newTester(t, a)
+			if desktop {
+				tt.SetSize(1240, 780)
+			} else {
+				tt.SetSize(390, 844)
+			}
+			a.bindActivePaneToSession(sess.ID)
+			a.enterPhoneThreadView()
+			sv := a.agent.ensureSessionView(sess.ID)
+			sv.hydrated, sv.status = true, "idle"
+			const legacyURL = "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX"
+			sv.items = []*agentRenderItem{
+				{ID: "u", TurnID: "turn", Kind: "user", Text: "Open this review", Completed: true},
+				{ID: "a", TurnID: "turn", Kind: "assistant", Text: legacyURL, Completed: true},
+			}
+			sv.contentSeq++
+			tt.SetWindowHidden(true)
+			tt.Frame()
+			for _, page := range a.extUI.inlineRyugi.previews {
+				if page.surface.BrowserRefreshing || page.surface.BrowserURL != "" {
+					t.Fatal("hidden window automatically loaded the review")
+				}
+			}
+			tt.SetWindowHidden(false)
+			tt.Frame()
+			waitForPreview := func() {
+				t.Helper()
+				select {
+				case update := <-updates:
+					update()
+				case <-time.After(5 * time.Second):
+					t.Fatal("Ryugi preview did not finish")
+				}
+				select {
+				case in := <-requests:
+					if in.SessionID != sessionResult.Session.ID || in.ProjectRoot != proj.RootPath || in.Subpath != "document/SdS69ImT5fQoRBwZzVboX" {
+						t.Fatalf("remote preview requested %+v", in)
+					}
+				default:
+					t.Fatal("preview did not reach the owning server")
+				}
+				tt.Frame()
+			}
+			waitForPreview()
+			if len(a.extUI.inlineRyugi.previews) != 1 {
+				t.Fatalf("expected one legacy inline preview, got %d", len(a.extUI.inlineRyugi.previews))
+			}
+			var page *inlineRyugiPreview
+			for _, page = range a.extUI.inlineRyugi.previews {
+			}
+			tab := page.surface
+			if page.hosted() || tab.ExtensionPreview.serverID != serverID || tab.BrowserErr != "" ||
+				!strings.HasSuffix(tab.BrowserURL, "/document/SdS69ImT5fQoRBwZzVboX") {
+				t.Fatalf("legacy preview did not open inline in Kong: %+v", tab)
+			}
+			click(t, tt, "Collapse Preview")
+			link, ok := tt.AccessByRole(ui.RoleLink, legacyURL)
+			if !ok || link.Offscreen {
+				t.Fatalf("missing legacy Ryugi link, texts=%v", tt.Texts())
+			}
+			tt.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
+			click(t, tt, "Open Larger Preview")
+			if !page.hosted() || (desktop && (page.rightPanelID == "" || a.extUI.mobilePreview != nil)) ||
+				(!desktop && a.extUI.mobilePreview != tab) {
+				t.Fatalf("larger preview did not reuse the inline page: %+v", page)
+			}
+			tab.BrowserDraft = "the loaded page must survive a failed ticket refresh"
+			rejectTicket.Store(true)
+			click(t, tt, "Reload Preview")
+			waitForPreview()
+			if !tab.ExtensionTicketErr || tab.BrowserErr == "" {
+				t.Fatal("failed ticket refresh did not expose an error")
+			}
+			rejectTicket.Store(false)
+			click(t, tt, "Retry")
+			waitForPreview()
+			if tab.BrowserErr != "" || !strings.HasPrefix(tab.BrowserDraft, "the loaded page") {
+				t.Fatalf("retry navigated the live page again: %+v", tab)
+			}
+			a.applyExtensionsSnapshot(nil, kongd.BuiltInExtensionCatalog())
+			if !page.hosted() {
+				t.Fatal("local extension snapshot closed the remote preview")
+			}
+			if desktop {
+				a.closeRightPanelSurface(page.rightPanelID, a.rightPanels[page.rightPanelID], tab.ID)
+			} else {
+				maybeSaveUISnapshot(t, tt, "ryugi-mobile-preview")
+				click(t, tt, "Back")
+			}
+			tt.Frame()
+			if page.hosted() || a.extUI.inlineRyugi.previews[page.key] != page || !tt.HasText("Open this review") {
+				t.Fatalf("closing the larger view did not return the page to the chat, texts=%v", tt.Texts())
+			}
+		})
 	}
 }

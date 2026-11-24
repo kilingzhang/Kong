@@ -156,6 +156,13 @@ func (a *app) ensureLocalUsageSvc() *usagesvc.Service {
 			opts.ClaudeConfigDirs = cs.ClaudeConfigDirs
 			claudeSnaps = cs.ClaudeUsageLimitsSnapshots
 		}
+		if gs, okG := a.agent.localSvc.(interface {
+			ResolveExternalCLIBinaryPath(context.Context, string) string
+		}); okG {
+			opts.GrokBinaryResolver = func(ctx context.Context) string {
+				return gs.ResolveExternalCLIBinaryPath(ctx, "grok")
+			}
+		}
 		opts.LimitsProvider = func(ctx context.Context, refresh bool) []usagesvc.ProviderAccountLimits {
 			list := []usagesvc.ProviderAccountLimits{svc.UsageLimits(ctx, refresh)}
 			if claudeSnaps != nil {

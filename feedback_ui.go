@@ -10,9 +10,21 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type mobileCapturePromptDragKey struct{}
+
+type mobileCapturePromptDragState struct {
+	offset   ui.Point
+	prevOpen bool
+}
+
 func (a *app) renderMobileCapturePromptOverlay(c *ui.Context, p uiPalette) {
 	f := &a.feedback
+	drag := ui.Local(c.Root(), mobileCapturePromptDragKey{}, func() mobileCapturePromptDragState {
+		return mobileCapturePromptDragState{}
+	})
 	if !f.capturePromptVisible || f.open || a.isDesktopPlatform() {
+		drag.offset = ui.Point{}
+		drag.prevOpen = false
 		return
 	}
 	now := c.Now()
@@ -20,6 +32,8 @@ func (a *app) renderMobileCapturePromptOverlay(c *ui.Context, p uiPalette) {
 		if !now.Before(f.capturePromptExpiresAt) {
 			f.capturePromptVisible = false
 			f.capturePromptExpiresAt = time.Time{}
+			drag.offset = ui.Point{}
+			drag.prevOpen = false
 			return
 		}
 		c.After(f.capturePromptExpiresAt.Sub(now))
@@ -27,51 +41,130 @@ func (a *app) renderMobileCapturePromptOverlay(c *ui.Context, p uiPalette) {
 
 	tx := a.tx(c)
 	t := c.Theme()
-	_, _, _, _, _, _, _, popupColor := settingsSurfacesFor(t)
-	_, safeRight, safeBottom, safeLeft := c.SafeArea()
+	disableMotion := a.pillMotionDisabled(c) || c.Instant()
+	safeTop, safeRight, _, safeLeft := c.SafeArea()
 	winW, _ := c.Size()
-	availW := max(float32(260), winW-safeLeft-safeRight-28)
-	cardW := min(availW, float32(420))
+	availW := max(float32(280), winW-safeLeft-safeRight-24)
+	pillW := min(availW, float32(392))
+	pillLeft := safeLeft + (winW-safeLeft-safeRight-pillW)/2
+	pillTop := safeTop + 8
 
+	isRecording := f.captureTrigger == "screen_recording"
 	title := tx.FeedbackCaptureScreenshotTitle()
-	if f.captureTrigger == "screen_recording" {
+	badgeIcon := fileImageIcon
+	badgeTint := p.Accent
+	if isRecording {
 		title = tx.FeedbackCaptureRecordingTitle()
-	}
-	borderCol := t.Text.Alpha(.14)
-	shadowAlpha := float32(.26)
-	if t.Dark {
-		borderCol = t.Text.Alpha(.18)
-		shadowAlpha = .48
+		badgeIcon = fileVideoIcon
+		badgeTint = p.Danger
 	}
 
-	cardLeft := safeLeft + (winW-safeLeft-safeRight-cardW)/2
+	const pillH = float32(52)
+	const pillRadius = pillH / 2
+	const dismissThreshold = float32(-22)
 
 	ui.Overlay(c, func() {
-		ui.Column(c.Key("mobile-capture-prompt-card")).Absolute().Left(cardLeft).Bottom(safeBottom + 14).ZIndex(1000).
-			Width(cardW).Padding(12, 14).Gap(10).Radius(14).
-			Background(popupColor).Border(1, borderCol).
-			Shadow(0, 14, 36, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Children(func() {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(32, 32).Radius(9).Center().Shrink(0).
-					Background(p.Accent.Alpha(.14)).Border(1, p.Accent.Alpha(.28)).Children(func() {
-					feedbackIcon.standardView(c, p.Accent)
-				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(p.Text)
-					ui.Text(c, tx.FeedbackCapturePromptDesc()).FontSize(11.5).TextColor(p.Muted)
-				})
+		pill := ui.Row(c.Key("mobile-capture-prompt-card")).
+			Absolute().Left(pillLeft).Top(pillTop).ZIndex(1000).
+			Width(pillW).MinHeight(pillH).Padding(8, 10, 8, 9).Gap(9).
+			AlignItems(ui.Center)
+		a.applyMobileFloatingPillGlass(c, pill, p, pillRadius, true, false, false)
+		applyHD2DCrystalRim(pill, t.Dark, c.Preferences().HighContrast, p, pillRadius, 0.35)
+
+		if !drag.prevOpen {
+			drag.prevOpen = true
+			drag.offset = ui.Point{}
+			if !disableMotion {
+				pill.Jump("capture-prompt-enter-y", -18)
+			} else {
+				pill.Jump("capture-prompt-enter-y", 0)
+			}
+		}
+		enterY := float32(0)
+		if !disableMotion {
+			enterY = pill.AnimateTo("capture-prompt-enter-y", 0, ui.Animation{
+				Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.10, Precision: 0.25},
 			})
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-				settingsButton(c, "mobile-capture-dismiss", p, tx.FeedbackCrashBannerDismiss()).
-					OnClick(func() {
-						a.touchHapticLight(c)
-						a.dismissCapturePrompt(now)
-					})
-				settingsPrimaryButton(c, "mobile-capture-report", p, tx.FeedbackCaptureReportAction()).
-					OnClick(func() {
-						a.touchHapticMedium(c)
-						a.openFeedbackFromCapturePrompt()
-					})
+		}
+		if enterY < -0.5 || enterY > 0.5 {
+			pill.Translate(0, enterY)
+		}
+
+		pill.Draggable(&drag.offset, ui.DraggableOptions{
+			Axis:      ui.Vertical,
+			Bounds:    &ui.Rect{Y: -72, H: 80},
+			Animation: a.gestureSheetAnim(c),
+			Snap: func(pt ui.Point) ui.Point {
+				if pt.Y <= dismissThreshold {
+					return ui.Point{Y: -72}
+				}
+				return ui.Point{}
+			},
+		})
+		shown := pill.DragOffset()
+		if !pill.Dragging() && drag.offset.Y <= dismissThreshold {
+			drag.offset = ui.Point{}
+			drag.prevOpen = false
+			a.touchHapticLight(c)
+			a.dismissCapturePrompt(now)
+			return
+		}
+		if shown.Y < -1 {
+			fade := max(float32(0.15), 1+shown.Y/72)
+			pill.Opacity(fade)
+		}
+
+		pill.Children(func() {
+			// Circular icon emblem signaling screenshot vs screen recording.
+			ui.Box(c).Size(34, 34).Radius(17).Center().Shrink(0).
+				Background(badgeTint.Alpha(0.13)).Border(0.5, badgeTint.Alpha(0.24)).Children(func() {
+				badgeIcon.standardView(c, badgeTint)
+			})
+
+			// Compact two-line title + subtitle with single-line ellipsis so height stays sleek.
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+				ui.Text(c, tx.FeedbackCapturePromptDesc()).FontSize(11).TextColor(p.Muted).SingleLine().Ellipsis("…")
+			})
+
+			// Primary capsule CTA + subtle circular close button.
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				reportBtn := ui.ButtonBase(c.Key("mobile-capture-report")).
+					Height(32).Padding(0, 12).Radius(16).Center().Shrink(0).
+					Background(p.Accent).
+					InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28)).
+					Label(tx.FeedbackCaptureReportAction())
+				if reportBtn.Pressed() {
+					reportBtn.Background(p.Accent.Alpha(0.84))
+				}
+				applyTouchPressScale(c, reportBtn, 0.95, disableMotion)
+				reportBtn.Children(func() {
+					ui.Text(c, tx.FeedbackCaptureReportAction()).FontSize(12).FontWeight(600).TextColor(p.AccentOnSolid).SingleLine()
+				})
+				reportBtn.OnClick(func() {
+					a.touchHapticMedium(c)
+					a.openFeedbackFromCapturePrompt()
+				})
+
+				dismissBg := p.Text.Alpha(0.06)
+				if t.Dark {
+					dismissBg = ui.RGBA(255, 255, 255, 0.09)
+				}
+				dismissBtn := ui.ButtonBase(c.Key("mobile-capture-dismiss")).
+					Size(28, 28).Radius(14).Center().Shrink(0).
+					Background(dismissBg).
+					Label(tx.FeedbackCrashBannerDismiss()).Tooltip(tx.FeedbackCrashBannerDismiss())
+				if dismissBtn.Pressed() {
+					dismissBtn.Background(p.Pressed)
+				}
+				applyTouchPressScale(c, dismissBtn, 0.92, disableMotion)
+				dismissBtn.Children(func() {
+					closeIcon.standardView(c, p.Muted)
+				})
+				dismissBtn.OnClick(func() {
+					a.touchHapticLight(c)
+					a.dismissCapturePrompt(now)
+				})
 			})
 		})
 	})

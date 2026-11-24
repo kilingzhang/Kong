@@ -39,6 +39,10 @@ func (a *app) startServerRuntime() {
 	}()
 }
 
+func (*app) isTestAutoQuit() bool                     { return false }
+func (*app) applyDesktopServerPolicy(*kongd.Config) {}
+func (*app) stopIsolatedServerIfIdle()              {}
+
 func (a *app) remoteHostStore() remoteHostStore {
 	return a.hub.clientHosts
 }

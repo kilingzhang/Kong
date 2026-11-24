@@ -374,9 +374,20 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	if pv.draft != "/goal " {
 		t.Fatalf("expected accepting /goal to seed the command, draft=%q", pv.draft)
 	}
+	waitGoalCond := func(cond func() bool) {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			pumpWithAdvance(h, a, tt, 20*time.Millisecond)
+			if cond() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
 	tt.Type("Keep CPU at zero when idle")
 	tt.Key(0, ui.KeyEnter)
-	pumpWithAdvance(h, a, tt, 120*time.Millisecond)
+	waitGoalCond(func() bool { return sv.goal != nil && sv.goal.Objective == "Keep CPU at zero when idle" })
 	if sv.goal == nil || sv.goal.Objective != "Keep CPU at zero when idle" {
 		t.Fatalf("expected native /goal to set the thread goal, goal=%+v draft=%q status=%q err=%q", sv.goal, pv.draft, sv.status, sv.turnError)
 	}
@@ -429,7 +440,9 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	savePNG("goal-03-paused")
 	resumeR := requireButtonByAccessOrText(t, tt, tx.AgentGoalResumeAction())
 	tt.ClickAt(resumeR.X+resumeR.W/2, resumeR.Y+resumeR.H/2)
-	pumpWithAdvance(h, a, tt, 80*time.Millisecond)
+	waitGoalCond(func() bool {
+		return sv.goal != nil && agentsvc.NormalizeThreadGoalStatus(sv.goal.Status) == "active"
+	})
 	if sv.goal == nil || agentsvc.NormalizeThreadGoalStatus(sv.goal.Status) != "active" {
 		t.Fatalf("expected Resume to activate the goal, got %+v", sv.goal)
 	}
@@ -445,7 +458,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	})
 	pumpWithAdvance(h, a, tt, 20*time.Millisecond)
 	a.agentSubmitPrompt(blkID, "/goal clear")
-	pumpWithAdvance(h, a, tt, 80*time.Millisecond)
+	waitGoalCond(func() bool { return sv.goal == nil })
 	if sv.goal != nil {
 		t.Fatalf("expected /goal clear to remove the native goal, got %+v", sv.goal)
 	}
@@ -455,7 +468,7 @@ func TestAgentBatch1SlashReviewGoalForkRollbackAndDiffPreview(t *testing.T) {
 	goalFail = true
 	mu.Unlock()
 	a.agentSubmitPrompt(blkID, "/goal Rejected objective")
-	pumpWithAdvance(h, a, tt, 120*time.Millisecond)
+	waitGoalCond(func() bool { return strings.TrimSpace(sv.turnError) != "" })
 	mu.Lock()
 	goalFail = false
 	mu.Unlock()

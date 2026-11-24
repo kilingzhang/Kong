@@ -639,8 +639,7 @@ func (a *app) renderSwarmBoardBlock(
 			ui.TextInput(c.Key("swarm-post-input-"+blk.ID), &st.postDraft).
 				Placeholder(tx.SwarmBoardPostPlaceholder()).
 				Height(28).Grow(1).FontSize(12).Radius(6)
-			sendBtn := ui.Button(c.Key("swarm-post-send-"+blk.ID), tx.SwarmBoardPostAction()).
-				Height(28).Padding(0, 10).Radius(6).FontSize(12)
+			sendBtn := settingsPrimaryButton(c, "swarm-post-send-"+blk.ID, p, tx.SwarmBoardPostAction())
 			sendBtn.OnClick(func() {
 				if strings.TrimSpace(st.postDraft) != "" {
 					draft := st.postDraft
@@ -977,8 +976,7 @@ func (a *app) renderSwarmMessageLog(
 					if sessID == "" {
 						sessID = blk.SessionID
 					}
-					moreBtn := ui.Button(c.Key("swarm-load-more-"+blk.ID), tx.SwarmBoardLoadMore()).
-						Height(26).Padding(0, 10).Radius(6).FontSize(11.5)
+					moreBtn := settingsButton(c, "swarm-load-more-"+blk.ID, p, tx.SwarmBoardLoadMore())
 					moreBtn.OnClick(func() {
 						a.requestSwarmBoardDeltaOnce(sessID, vb.SwarmID, vb.LastSeq)
 					})

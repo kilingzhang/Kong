@@ -137,7 +137,7 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	win := wl.activeWindow()
 	termBlkID := wl.splitBlock(win.FocusedBlockID, "horizontal", blockKindTerminal)
 	termBlk := wl.Blocks[termBlkID]
-	termBlk.TerminalCommand = []string{"/bin/sh", "-c", "printf 'alpha needle one\\nbeta needle two\\n'; sleep 2"}
+	termBlk.TerminalCommand = []string{"/bin/sh", "-c", "printf 'alpha needle one\\nbeta needle two\\n'; sleep 10"}
 
 	tt := newTester(t, a)
 	tt.SetSize(1200, 760)
@@ -156,10 +156,12 @@ func TestTerminalFindBarAndEscapeFocusRestore(t *testing.T) {
 	}
 	tt.Type("needle")
 
-	deadline := time.Now().Add(4 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
+		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		if v.findStatus.Total >= 2 && v.findStatus.Selected > 0 && !v.findStatus.Searching {
+		if v.findStatus.Total >= 2 && v.findStatus.Selected > 0 && !v.findStatus.Searching &&
+			(tt.HasText("1 / 2") || tt.HasText("2 / 2")) {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)

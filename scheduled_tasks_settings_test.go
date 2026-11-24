@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -480,6 +481,163 @@ func TestScheduledTaskThreadDetailsTimelineQueueAndMCPAlignment(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText(tx.PaletteCmdScheduledTasks()) {
 		t.Fatalf("expected Command Palette entry %q", tx.PaletteCmdScheduledTasks())
+	}
+}
+
+func TestScheduledTasksModelSelectPopupScrollsWithinWindow(t *testing.T) {
+	stateDir := t.TempDir()
+	svc, err := agentsvc.New(agentsvc.Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatalf("agentsvc.New: %v", err)
+	}
+	defer func() { _ = svc.Close() }()
+
+	// Seed 28 projects to exercise settingsSelect popup scrolling/clipping inside the modal.
+	var snap agentsvc.IndexSnapshot
+	for i := 0; i < 28; i++ {
+		repoDir := t.TempDir()
+		_, s, addErr := svc.AddProject(fmt.Sprintf("project-%02d-long-name", i), repoDir)
+		if addErr != nil {
+			t.Fatalf("AddProject %d: %v", i, addErr)
+		}
+		snap = s
+	}
+
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.agent.localSvc = svc
+	a.recordLocalAgentIndex(snap)
+
+	models := make([]agentsvc.ModelOption, 0, 12)
+	for i := 0; i < 12; i++ {
+		name := fmt.Sprintf("Model %02d · routing group", i)
+		if i == 5 {
+			name = "DeepSeek V4.1 Flash Fast (latest) · Command Code Plan"
+		}
+		models = append(models, agentsvc.ModelOption{
+			ID:                     fmt.Sprintf("model-%02d", i),
+			Model:                  fmt.Sprintf("model-%02d", i),
+			DisplayName:            name,
+			SupportedEfforts:       []string{"low", "medium", "high"},
+			DefaultReasoningEffort: "medium",
+		})
+	}
+	a.agent.daemon.Models = models
+	lastProjLabel := "project-27-long-name"
+
+	const winW, winH = 900, 580
+	tt := testpreview.NewTester(t, a.settingsView, winW, winH)
+	click(t, tt, "Scheduled tasks")
+	click(t, tt, "New task")
+	if !tt.HasText("Create task") {
+		t.Fatal("expected New task dialog to open")
+	}
+
+	// 1. Verify settingsSelect (Project selector with 28 entries) caps height and scrolls cleanly.
+	projTrigger, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().SchedTaskFieldProject())
+	if !ok {
+		t.Fatal("expected Project settingsSelect trigger")
+	}
+	tt.ClickAt(projTrigger.Bounds.X+projTrigger.Bounds.W/2, projTrigger.Bounds.Y+projTrigger.Bounds.H/2)
+	tt.Frame()
+
+	var listBox ui.Rect
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleListBox {
+			listBox = info.Bounds
+			break
+		}
+	}
+	if listBox.W <= 0 || listBox.H <= 0 || listBox.H > 320.5 {
+		t.Fatalf("popup RoleListBox bounds = %+v, want 0 < H <= 320", listBox)
+	}
+	if listBox.Y < 4 || listBox.Y+listBox.H > float32(winH)-4 {
+		t.Fatalf("popup RoleListBox %+v escapes window bounds (%dx%d)", listBox, winW, winH)
+	}
+	if lastOpt, ok := tt.AccessByRole(ui.RoleOption, lastProjLabel); ok {
+		if lastOpt.Bounds.W > 0 && lastOpt.Bounds.H > 0 && lastOpt.Bounds.Y+lastOpt.Bounds.H > listBox.Y+listBox.H+0.5 {
+			t.Fatalf("last option %+v overflows below RoleListBox %+v", lastOpt.Bounds, listBox)
+		}
+	}
+	tt.Wheel(listBox.X+listBox.W/2, listBox.Y+listBox.H/2, 0, -180)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnd)
+	tt.Frame()
+	lastRect, ok := tt.Find(lastProjLabel)
+	if !ok || lastRect.Y < listBox.Y-0.5 || lastRect.Y+lastRect.H > listBox.Y+listBox.H+0.5 {
+		t.Fatalf("after KeyEnd, last project at %+v (found=%v), outside RoleListBox %+v", lastRect, ok, listBox)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+
+	// 2. Verify reused global Agent·Model·Effort picker + Permissions (agentSandboxSelect) in New task dialog.
+	meLabel := a.msg().AgentModelDefault() + " · " + a.msg().AgentEffortMedium()
+	mePill, ok := tt.AccessByRole(ui.RoleButton, meLabel)
+	if !ok {
+		t.Fatalf("expected shared Model·Effort pill %q", meLabel)
+	}
+	tt.ClickAt(mePill.Bounds.X+mePill.Bounds.W/2, mePill.Bounds.Y+mePill.Bounds.H/2)
+	tt.Frame()
+
+	// Drill into the full Agent/Model list via "Default Model" and expand if collapsed.
+	drillBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelDefault())
+	if !ok {
+		t.Fatal("expected drill button inside shared Effort popover")
+	}
+	tt.ClickAt(drillBtn.Bounds.X+drillBtn.Bounds.W/2, drillBtn.Bounds.Y+drillBtn.Bounds.H/2)
+	tt.Frame()
+	if !a.settings.schedTasks.pickerListOpen {
+		t.Fatal("expected shared model list stage to open")
+	}
+
+	if renderDir := os.Getenv("KONG_RENDER_DIR"); renderDir != "" {
+		_ = os.MkdirAll(renderDir, 0o755)
+		tt.Advance(250 * time.Millisecond)
+		tt.Frame()
+		if f, err := os.Create(filepath.Join(renderDir, "scheduled-tasks-reused-model-picker-en.png")); err == nil {
+			_ = png.Encode(f, tt.Image())
+			_ = f.Close()
+		}
+	}
+
+	if moreBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentModelShowMore()+" ›"); ok {
+		tt.ClickAt(moreBtn.Bounds.X+moreBtn.Bounds.W/2, moreBtn.Bounds.Y+moreBtn.Bounds.H/2)
+		tt.Frame()
+	}
+	// Select a model, switch effort to High on the shared RoleSlider, and verify draft updates.
+	click(t, tt, "DeepSeek V4.1 Flash Fast (latest) · Command Code Plan")
+	tt.Frame()
+	if a.settings.schedTasks.draft.model != "model-05" {
+		t.Fatalf("draft.model = %q, want %q", a.settings.schedTasks.draft.model, "model-05")
+	}
+	sliderInfo, ok := tt.AccessByRole(ui.RoleSlider, a.msg().AgentEffortGroupLabel())
+	if !ok {
+		t.Fatal("expected RoleSlider inside Effort popover")
+	}
+	highX := sliderInfo.Bounds.X + sliderInfo.Bounds.W - effortStopInset
+	tt.ClickAt(highX, sliderInfo.Bounds.Y+sliderInfo.Bounds.H/2)
+	tt.Advance(450 * time.Millisecond)
+	tt.Frame()
+	if a.settings.schedTasks.draft.effort != "high" {
+		t.Fatalf("draft.effort = %q, want %q", a.settings.schedTasks.draft.effort, "high")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.settings.schedTasks.pickerOpen || !a.settings.schedTasks.editorOpen {
+		t.Fatalf("expected Escape to close picker only (pickerOpen=%v editorOpen=%v)", a.settings.schedTasks.pickerOpen, a.settings.schedTasks.editorOpen)
+	}
+
+	// Verify Permissions uses shared agentSandboxSelect.
+	permBtn, ok := tt.AccessByRole(ui.RolePopUpButton, a.msg().AgentSandboxFullAccess())
+	if !ok {
+		t.Fatalf("expected shared sandbox Permissions button %q", a.msg().AgentSandboxFullAccess())
+	}
+	tt.ClickAt(permBtn.Bounds.X+permBtn.Bounds.W/2, permBtn.Bounds.Y+permBtn.Bounds.H/2)
+	tt.Frame()
+	click(t, tt, a.msg().AgentSandboxReadOnly())
+	tt.Frame()
+	if a.settings.schedTasks.draft.runtimeMode != agentsvc.RuntimeModeReadOnly {
+		t.Fatalf("draft.runtimeMode = %q, want %q", a.settings.schedTasks.draft.runtimeMode, agentsvc.RuntimeModeReadOnly)
 	}
 }
 

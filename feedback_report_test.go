@@ -277,7 +277,7 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		f, err := os.Create(filepath.Join(dir, "iphone-screenshot-feedback-prompt.png"))
+		f, err := os.Create(filepath.Join(dir, "iphone-screenshot-feedback-prompt-dark.png"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -286,6 +286,26 @@ func TestMobileScreenshotAndScreenRecordingCapturePrompts(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = f.Close()
+		// Also capture Light mode snapshot for visual polish inspection.
+		ti.SetDark(false)
+		ai.prefs.Interface.Scheme = 1
+		ti.Frame()
+		fl, err := os.Create(filepath.Join(dir, "iphone-screenshot-feedback-prompt-light.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(fl, ti.Image()); err != nil {
+			_ = fl.Close()
+			t.Fatal(err)
+		}
+		_ = fl.Close()
+		ti.SetDark(true)
+		ai.prefs.Interface.Scheme = 2
+		ti.Frame()
+	}
+	// Verify default 6s auto-dismiss TTL (prompt auto-hides after 6s).
+	if ttl := ai.feedback.capturePromptExpiresAt.Sub(time.Now()); ttl <= 4*time.Second || ttl > 7*time.Second {
+		t.Fatalf("expected ~6s auto-dismiss TTL, got %v", ttl)
 	}
 
 	// Clicking "反馈问题" opens the feedback sheet pre-set to Bug mode with trigger="screenshot"

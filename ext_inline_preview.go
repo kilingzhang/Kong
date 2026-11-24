@@ -1,0 +1,478 @@
+package main
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"kong/internal/agentsvc"
+	"kong/locales"
+)
+
+const maxCachedInlineRyugiPreviews = 6
+
+type inlineRyugiKey struct {
+	serverID, sessionID, projectRoot, kind, slug string
+}
+
+type inlineRyugiChoice struct {
+	open, dismissed inlineRyugiKey
+	revision        inlineRyugiRevision
+	latest          inlineRyugiReview
+	revealBlockID   string
+}
+
+type inlineRyugiRevision struct {
+	round         int
+	submitted     bool
+	receiptID     string
+	submittedAtMs int64
+}
+
+type inlineRyugiReview struct {
+	key      inlineRyugiKey
+	revision inlineRyugiRevision
+}
+
+type inlineRyugiPreview struct {
+	key          inlineRyugiKey
+	surface      *rightPanelSurface
+	rightPanelID string
+	fullscreen   bool
+	lastUsed     uint64
+}
+
+type inlineRyugiState struct {
+	choices  map[string]inlineRyugiChoice
+	previews map[inlineRyugiKey]*inlineRyugiPreview
+	sequence uint64
+}
+
+func isInlineRyugiArtifact(card *agentsvc.ArtifactCardMeta) bool {
+	if card == nil || strings.TrimSpace(card.Slug) == "" {
+		return false
+	}
+	pluginID := strings.TrimSpace(card.PluginID)
+	kind := strings.ToLower(strings.TrimSpace(card.Kind))
+	return (pluginID == "" || pluginID == "ryugi") && (kind == "document" || kind == "artboard")
+}
+
+func (a *app) inlineRyugiArtifactKey(p *extensionArtifactPreview) inlineRyugiKey {
+	sessionID := qualifyServerEntityID(p.serverID, p.card.SessionID)
+	if blk := a.ensureLayout().Blocks[p.anchorBlockID]; blk != nil && blk.SessionID != "" {
+		sessionID = blk.SessionID
+	}
+	key := inlineRyugiKey{p.serverID, sessionID, p.card.ProjectRoot, p.card.Kind, p.card.Slug}
+	if p.card.OpaqueID != "" && p.card.OpaqueID != p.card.Slug {
+		alias := key
+		alias.slug = p.card.OpaqueID
+		choice := a.extUI.inlineRyugi.choices[sessionID]
+		if a.extUI.inlineRyugi.previews[alias] != nil || choice.open == alias || choice.dismissed == alias {
+			return alias
+		}
+	}
+	return key
+}
+
+func ryugiReviewRevision(card agentsvc.ArtifactCardMeta) inlineRyugiRevision {
+	revision := inlineRyugiRevision{round: card.Round, submitted: card.Status == "submitted"}
+	if card.Feedback != nil {
+		revision.receiptID = card.Feedback.EventID
+		revision.submittedAtMs = card.Feedback.SubmittedAtMs
+	}
+	return revision
+}
+
+func (a *app) latestInlineRyugiReview(blockID string, sv *agentSessionView) inlineRyugiReview {
+	if sv == nil || sv.latestRyugiReview == nil {
+		return inlineRyugiReview{}
+	}
+	preview := a.extensionArtifactPreviewFor(blockID, "", *sv.latestRyugiReview.ArtifactCard)
+	return inlineRyugiReview{a.inlineRyugiArtifactKey(preview), ryugiReviewRevision(preview.card)}
+}
+
+func (a *app) reconcileInlineRyugiChoice(blockID string, sv *agentSessionView) {
+	blk := a.ensureLayout().Blocks[blockID]
+	if blk == nil || sv == nil {
+		return
+	}
+	choice, ok := a.extUI.inlineRyugi.choices[blk.SessionID]
+	if !ok {
+		return
+	}
+	latest := a.latestInlineRyugiReview(blockID, sv)
+	if latest != (inlineRyugiReview{}) && latest != choice.latest {
+		delete(a.extUI.inlineRyugi.choices, blk.SessionID)
+		return
+	}
+	key := choice.open
+	if key == (inlineRyugiKey{}) {
+		key = choice.dismissed
+	}
+	if item := sv.ryugiReviewItem(key.kind, key.slug); item != nil && ryugiReviewRevision(*item.ArtifactCard) != choice.revision {
+		delete(a.extUI.inlineRyugi.choices, blk.SessionID)
+	}
+}
+
+func (a *app) selectInlineRyugiArtifact(preview *extensionArtifactPreview, expand bool) {
+	st := &a.extUI.inlineRyugi
+	if st.choices == nil {
+		st.choices = make(map[string]inlineRyugiChoice)
+	}
+	key := a.inlineRyugiArtifactKey(preview)
+	choice := inlineRyugiChoice{
+		revision: ryugiReviewRevision(preview.card),
+		latest:   a.latestInlineRyugiReview(preview.anchorBlockID, a.agent.sessions[key.sessionID]),
+	}
+	if expand {
+		choice.open = key
+		if page := st.previews[key]; page != nil && !page.hosted() && !page.surface.BrowserRefreshing {
+			page.surface.ExtensionPreview = preview
+		}
+	} else {
+		choice.dismissed = key
+	}
+	st.choices[key.sessionID] = choice
+	a.invalidateAllWindows()
+}
+
+// openInlineRyugiArtifact selects an existing transcript card. The transcript
+// creates a page only when it actually renders the expanded card.
+func (a *app) openInlineRyugiArtifact(blockID, serverID string, card agentsvc.ArtifactCardMeta) bool {
+	blk := a.ensureLayout().Blocks[blockID]
+	if blk == nil || !isInlineRyugiArtifact(&card) {
+		return false
+	}
+	sv := a.agent.sessions[blk.SessionID]
+	if sv == nil {
+		return false
+	}
+	kind := strings.ToLower(strings.TrimSpace(card.Kind))
+	item := sv.ryugiReviewItem(kind, strings.TrimSpace(card.Slug))
+	if item == nil {
+		item = sv.ryugiReviewItem(kind, card.OpaqueID)
+	}
+	if item == nil {
+		return false
+	}
+	preview := a.extensionArtifactPreviewFor(blockID, serverID, *item.ArtifactCard)
+	a.selectInlineRyugiArtifact(preview, true)
+	sessionID := a.inlineRyugiArtifactKey(preview).sessionID
+	choice := a.extUI.inlineRyugi.choices[sessionID]
+	choice.revealBlockID = blockID
+	a.extUI.inlineRyugi.choices[sessionID] = choice
+	if pv := a.agent.panes[blockID]; pv != nil {
+		pv.pinnedBottom = false
+	}
+	return true
+}
+
+func (a *app) ensureInlineRyugiPreview(preview *extensionArtifactPreview, key inlineRyugiKey) *inlineRyugiPreview {
+	st := &a.extUI.inlineRyugi
+	if st.previews == nil {
+		st.previews = make(map[inlineRyugiKey]*inlineRyugiPreview)
+	}
+	page := st.previews[key]
+	if page == nil {
+		page = &inlineRyugiPreview{key: key}
+		page.surface = &rightPanelSurface{
+			Kind:             rpKindBrowser,
+			Title:            firstNonEmptyString(preview.card.Title, preview.card.Slug),
+			RelPath:          "ext:" + preview.card.PluginID,
+			ExtensionPreview: preview,
+			InlineRyugi:      page,
+		}
+		st.previews[key] = page
+		a.trimInlineRyugiPreviews(page)
+	}
+	st.sequence++
+	page.lastUsed = st.sequence
+	page.surface.Title = firstNonEmptyString(preview.card.Title, preview.card.Slug)
+	if !page.hosted() && !page.surface.BrowserRefreshing &&
+		(page.surface.ExtensionPreview.anchorBlockID == preview.anchorBlockID || !a.inlineRyugiCanFinish(page, page.surface.ExtensionPreview)) {
+		page.surface.ExtensionPreview = preview
+	}
+	return page
+}
+
+func (p *inlineRyugiPreview) hosted() bool {
+	return p.rightPanelID != "" || p.fullscreen
+}
+
+// Shared pages are mounted in just one native container. Returning from a
+// split or fullscreen detaches it without destroying the live page.
+func (a *app) detachInlineRyugiSurface(s *rightPanelSurface) bool {
+	if s.InlineRyugi == nil {
+		return false
+	}
+	s.InlineRyugi.rightPanelID = ""
+	s.InlineRyugi.fullscreen = false
+	a.trimInlineRyugiPreviews(s.InlineRyugi)
+	return true
+}
+
+func (a *app) presentInlineRyugiPreview(blockID string, page *inlineRyugiPreview) {
+	if !a.isDesktopPlatform() {
+		if a.extUI.mobilePreview != page.surface {
+			a.closeMobileExtensionPreview()
+			a.extUI.mobilePreview = page.surface
+			page.fullscreen = true
+		}
+	} else {
+		rightPanelID := a.openRightPanelBrowserSurface(blockID, page.surface)
+		if rightPanelID == "" {
+			return
+		}
+		page.rightPanelID = rightPanelID
+	}
+	a.invalidateAllWindows()
+}
+
+func (a *app) inlineRyugiCanFinish(page *inlineRyugiPreview, preview *extensionArtifactPreview) bool {
+	if a.windowMinimized || a.backgrounded {
+		return false
+	}
+	if page.fullscreen {
+		return true
+	}
+	if page.rightPanelID != "" {
+		return a.inlineRyugiBlockVisible(page.rightPanelID)
+	}
+	choice := a.extUI.inlineRyugi.choices[page.key.sessionID]
+	if choice.dismissed == page.key || (choice.open != (inlineRyugiKey{}) && choice.open != page.key) {
+		return false
+	}
+	sv := a.agent.sessions[page.key.sessionID]
+	if choice.open == (inlineRyugiKey{}) && sv != nil && len(sv.ryugiReviewItems) > 0 &&
+		a.latestInlineRyugiReview(preview.anchorBlockID, sv).key != page.key {
+		return false
+	}
+	blk := a.ensureLayout().Blocks[preview.anchorBlockID]
+	if blk == nil || (blk.SessionID != "" && blk.SessionID != page.key.sessionID) {
+		return false
+	}
+	anchor := preview.anchorBlockID
+	if parent := a.rightPanelOwningSubBlock(anchor); parent != "" {
+		rp := a.rightPanels[parent]
+		if rp == nil {
+			return false
+		}
+		for _, surf := range rp.surfaces {
+			if surf.ID == rp.activeSurfaceID && surf.SubBlockID == anchor {
+				return a.inlineRyugiBlockVisible(parent)
+			}
+		}
+		return false
+	}
+	return a.extUI.mobilePreview == nil && a.inlineRyugiBlockVisible(anchor)
+}
+
+func (a *app) inlineRyugiBlockVisible(blockID string) bool {
+	if a.usesPhoneSessionRoot() && a.phoneOnSessionList {
+		return false
+	}
+	win := a.ensureLayout().activeWindow()
+	if win == nil {
+		return false
+	}
+	for _, layer := range win.Layers {
+		if layer.Minimized || !splitNodeContainsBlock(layer.Layout, blockID) {
+			continue
+		}
+		if win.ZoomedBlockID != "" && splitNodeContainsBlock(layer.Layout, win.ZoomedBlockID) {
+			return win.ZoomedBlockID == blockID
+		}
+		return !a.phoneWorkspace || layer.Kind != layerKindTiled || win.FocusedBlockID == blockID ||
+			!splitNodeContainsBlock(layer.Layout, win.FocusedBlockID)
+	}
+	return false
+}
+
+func (a *app) trimInlineRyugiPreviews(keep *inlineRyugiPreview) {
+	st := &a.extUI.inlineRyugi
+	cached := 0
+	var oldest *inlineRyugiPreview
+	for _, page := range st.previews {
+		if page.hosted() {
+			continue
+		}
+		cached++
+		if page != keep && (oldest == nil || page.lastUsed < oldest.lastUsed) {
+			oldest = page
+		}
+	}
+	if cached > maxCachedInlineRyugiPreviews && oldest != nil {
+		a.removeInlineRyugiPreview(oldest)
+	}
+}
+
+func (a *app) removeInlineRyugiPreview(page *inlineRyugiPreview) {
+	delete(a.extUI.inlineRyugi.previews, page.key)
+	s := page.surface
+	s.InlineRyugi = nil
+	switch {
+	case page.fullscreen && a.extUI.mobilePreview == s:
+		a.closeMobileExtensionPreview()
+	case page.rightPanelID != "" && a.rightPanels[page.rightPanelID] != nil:
+		a.closeRightPanelSurface(page.rightPanelID, a.rightPanels[page.rightPanelID], s.ID)
+	default:
+		a.destroyRightPanelSurfaceResources("", s)
+	}
+}
+
+func (a *app) closeInlineRyugiSession(sessionID string) {
+	delete(a.extUI.inlineRyugi.choices, sessionID)
+	for _, page := range a.extUI.inlineRyugi.previews {
+		if page.key.sessionID == sessionID {
+			a.removeInlineRyugiPreview(page)
+		}
+	}
+}
+
+func (a *app) closeAllInlineRyugi() {
+	for _, page := range a.extUI.inlineRyugi.previews {
+		a.removeInlineRyugiPreview(page)
+	}
+	a.extUI.inlineRyugi = inlineRyugiState{}
+}
+
+func (a *app) renderInlineRyugiArtifact(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	blockID string, item *agentRenderItem, autoOpen bool, statusLabel string,
+) {
+	preview := a.extensionArtifactPreviewFor(blockID, "", *item.ArtifactCard)
+	key := a.inlineRyugiArtifactKey(preview)
+	choice := a.extUI.inlineRyugi.choices[key.sessionID]
+	if (choice.open == key || choice.dismissed == key) && choice.revision != ryugiReviewRevision(preview.card) {
+		delete(a.extUI.inlineRyugi.choices, key.sessionID)
+		choice = inlineRyugiChoice{}
+	}
+	opened := choice.open == key || (choice.open == (inlineRyugiKey{}) && autoOpen && choice.dismissed != key)
+	var page *inlineRyugiPreview
+	if opened {
+		page = a.ensureInlineRyugiPreview(preview, key)
+		if page.surface.ExtensionPreview.anchorBlockID != blockID && !page.hosted() {
+			opened, page = false, nil
+		}
+	}
+
+	touch := !a.isDesktopPlatform() || a.useTouchUI(c)
+	headerHeight, actionSize := float32(44), float32(28)
+	if touch {
+		headerHeight, actionSize = 48, 44
+	}
+	card := preview.card
+	kind := tx.ExtArtifactKindDocument()
+	if card.Kind == "artboard" {
+		kind = tx.ExtArtifactKindArtboard()
+	}
+	keyBase := "ext-art-card-" + agentItemKey(item)
+	frame := ui.Column(c.Key(keyBase)).FillWidth().MinWidth(0).Radius(13).Clip().
+		Background(p.SurfaceSubtle).Border(0.75, tones.CardBorder)
+	if opened && choice.revealBlockID == blockID && !c.WindowHidden() {
+		if frame.Bounds().H > 0 {
+			frame.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
+			choice.revealBlockID = ""
+			a.extUI.inlineRyugi.choices[key.sessionID] = choice
+		} else {
+			c.Invalidate()
+		}
+	}
+	frame.Children(func() {
+		ui.Row(c).FillWidth().MinHeight(headerHeight).Padding(2, 5, 2, 8).
+			AlignItems(ui.Center).Gap(3).Children(func() {
+			disclosureLabel, disclosureIcon := tx.ExtArtifactOpenPreview(), wsChevronRightIcon
+			if opened {
+				disclosureLabel, disclosureIcon = tx.ExtArtifactCollapsePreview(), wsChevronDownIcon
+			}
+			btn := ui.ButtonBase(c.Key(keyBase+"-toggle")).MinHeight(headerHeight-4).
+				Grow(1).MinWidth(0).Padding(3, 5).Radius(8).Label(disclosureLabel).
+				OnClick(func() { a.selectInlineRyugiArtifact(preview, !opened) })
+			if touchHover(c, btn) {
+				btn.Background(p.Hover)
+			}
+			btn.Children(func() {
+				ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
+					disclosureIcon.actionView(c, tones.Secondary).Shrink(0)
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, firstNonEmptyString(card.Title, card.Slug)).FontSize(13).FontWeight(600).
+							TextColor(p.Text).SingleLine().Ellipsis("…")
+						meta := "Ryugi · " + kind
+						if statusLabel != "" {
+							meta += " · " + statusLabel
+						}
+						ui.Text(c, meta).FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+					})
+				})
+			})
+			if page != nil {
+				if !page.hosted() {
+					a.renderRyugiHeaderButton(c, p, keyBase+"-refresh", tx.RpBrowserReload(), refreshIcon, actionSize,
+						page.surface.BrowserRefreshing, func() { a.reloadRightPanelBrowser(page.surface) })
+				}
+				a.renderRyugiHeaderButton(c, p, keyBase+"-larger", tx.ExtArtifactOpenLargerPreview(), zoomIcon, actionSize,
+					false, func() { a.presentInlineRyugiPreview(blockID, page) })
+			}
+		})
+		if summary := strings.TrimSpace(card.Summary); summary != "" {
+			ui.Text(c, summary).FillWidth().Padding(0, 13, 8, 28).
+				FontSize(11.5).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+		}
+		if page == nil || page.hosted() || page.surface.ExtensionPreview.anchorBlockID != blockID {
+			return
+		}
+		_, windowH := c.Size()
+		height := max(240, min(420, windowH*.57))
+		if touch {
+			height = max(210, min(370, windowH*.55))
+		}
+		if page.surface.BrowserErr != "" {
+			height = 102
+		}
+		ui.Column(c.Key(keyBase+"-body")).FillWidth().Height(height).Padding(0, 5, 5).Children(func() {
+			a.renderRyugiPage(c, t, p, tx, page.surface, true)
+		})
+	})
+}
+
+func (a *app) renderRyugiHeaderButton(c *ui.Context, p uiPalette, key, label string, icon iconRef, size float32, disabled bool, click func()) {
+	b := ui.ButtonBase(c.Key(key)).Size(size, size).Shrink(0).Radius(8).Center().
+		Label(label).Tooltip(label).Disabled(disabled)
+	if touchHover(c, b) {
+		b.Background(p.Hover)
+	}
+	b.Children(func() { icon.actionView(c, p.Muted) })
+	b.OnClick(click)
+}
+
+func (a *app) renderRyugiPage(c *ui.Context, t *ui.Theme, p uiPalette, tx locales.Messages, s *rightPanelSurface, rounded bool) {
+	if page := s.InlineRyugi; page != nil && !c.WindowHidden() && s.BrowserURL == "" && s.BrowserErr == "" &&
+		!s.BrowserRefreshing && a.inlineRyugiCanFinish(page, s.ExtensionPreview) {
+		a.loadExtensionArtifactPreview(s.ExtensionPreview, s)
+	}
+	switch {
+	case s.BrowserErr != "":
+		ui.Column(c.Key("ryugi-page-error")).Grow(1).FillWidth().Center().Padding(7, 12).Gap(6).Children(func() {
+			ui.Text(c, s.BrowserErr).FontSize(12).TextColor(p.Danger).TextAlign(ui.Center).Selectable()
+			retry := tx.UpdatesActionRetry()
+			ht := float32(25)
+			if !a.isDesktopPlatform() || a.useTouchUI(c) {
+				ht = 44
+			}
+			b := ui.ButtonBase(c.Key("ryugi-page-retry")).MinHeight(ht).Padding(0, 12).
+				Radius(8).Center().Background(p.Canvas).Border(0.5, p.Border).Label(retry).
+				OnClick(func() { a.reloadRightPanelBrowser(s) })
+			b.Children(func() { ui.Text(c, retry).FontSize(12).TextColor(p.Text) })
+		})
+	case s.BrowserView != nil && !s.BrowserView.IsDestroyed():
+		web := ui.WebView(c.Key("ryugi-page-view"), s.BrowserView).Grow(1).FillWidth().MinHeight(0)
+		if rounded {
+			web.Radius(8).Clip()
+		}
+	case s.BrowserRefreshing:
+		ui.Column(c.Key("ryugi-page-loading")).Grow(1).FillWidth().Center().Gap(8).Children(func() {
+			renderPixelOrbitSpinner(c, 18, t.Dark, p, a.agentMotionDisabled(c))
+			ui.Text(c, tx.ExtArtifactLoadingPreview()).FontSize(12).TextColor(p.Muted)
+		})
+	}
+}

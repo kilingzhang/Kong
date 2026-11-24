@@ -43,6 +43,7 @@ type scheduledTaskDraft struct {
 	engine            string
 	model             string
 	effort            string
+	serviceTier       string
 	runtimeMode       string
 	// Webhook settings
 	sigEnabled       bool
@@ -66,11 +67,20 @@ type scheduledTasksSettingsState struct {
 	busyTaskKeys    map[string]bool
 
 	// Editor dialog
-	editorOpen   bool
-	editorSaving bool
-	editorErr    string
-	editorScroll ui.ScrollState
-	draft        scheduledTaskDraft
+	editorOpen           bool
+	editorSaving         bool
+	editorErr            string
+	editorScroll         ui.ScrollState
+	draft                scheduledTaskDraft
+	pickerOpen           bool
+	pickerListOpen       bool
+	pickerQuery          string
+	pickerScope          string
+	pickerFavOnly        bool
+	pickerExpanded       bool
+	pickerOpenedAt       time.Time
+	pickerStageChangedAt time.Time
+	pickerSlider         agentEffortSliderState
 
 	// Delete confirmation dialog
 	deleteOpen     bool
@@ -359,6 +369,7 @@ func scheduledTaskToDraft(serverID string, task agentsvc.ScheduledTask) schedule
 		engine:            agentsvc.NormalizeEngine(task.Engine),
 		model:             task.Model,
 		effort:            task.ReasoningEffort,
+		serviceTier:       strings.TrimSpace(task.ServiceTier),
 		runtimeMode:       agentsvc.NormalizeRuntimeMode(task.RuntimeMode),
 		sigHeader:         "x-hub-signature-256",
 		sigPrefix:         "sha256=",
@@ -401,9 +412,20 @@ func scheduledTaskToDraft(serverID string, task agentsvc.ScheduledTask) schedule
 	return d
 }
 
+func (st *scheduledTasksSettingsState) closePicker() {
+	st.pickerOpen = false
+	st.pickerListOpen = false
+	st.pickerQuery = ""
+	st.pickerOpenedAt = time.Time{}
+}
+
 func (a *app) openNewScheduledTaskEditor(serverID string) {
 	st := &a.settings.schedTasks
 	st.draft = newDefaultScheduledTaskDraft(a, serverID)
+	st.closePicker()
+	st.pickerScope = st.draft.engine
+	st.pickerFavOnly = false
+	st.pickerExpanded = false
 	st.editorErr = ""
 	st.editorSaving = false
 	st.editorScroll = ui.ScrollState{}
@@ -414,6 +436,10 @@ func (a *app) openNewScheduledTaskEditor(serverID string) {
 func (a *app) openEditScheduledTaskEditor(serverID string, task agentsvc.ScheduledTask) {
 	st := &a.settings.schedTasks
 	st.draft = scheduledTaskToDraft(serverID, task)
+	st.closePicker()
+	st.pickerScope = st.draft.engine
+	st.pickerFavOnly = false
+	st.pickerExpanded = false
 	st.editorErr = ""
 	st.editorSaving = false
 	st.editorScroll = ui.ScrollState{}
@@ -764,6 +790,11 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 		if st.editorSaving {
 			return
 		}
+		if st.pickerOpen {
+			st.closePicker()
+			return
+		}
+		st.closePicker()
 		st.editorOpen = false
 		st.editorErr = ""
 	}
@@ -835,6 +866,10 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 									_, d.projectID = splitServerEntityID(projs[0].ID)
 								}
 								d.sessionID = ""
+								d.model = ""
+								d.effort = ""
+								d.serviceTier = ""
+								st.closePicker()
 							})
 						})
 					}
@@ -955,43 +990,87 @@ func (a *app) scheduledTaskEditorDialog(c *ui.Context, p uiPalette) {
 						}
 					})
 
-					// Engine / Model / Runtime Mode row (disabled when bound to an existing thread)
+					// Shared Agent · Model · Effort + Runtime Mode row (disabled when bound to an existing thread)
 					boundToExisting := d.threadMode != agentsvc.ScheduledThreadModeNewThread && d.sessionID != ""
-					engineOpts := []selectOption{
-						{Value: agentsvc.EngineCodex, Label: "Codex"},
-						{Value: agentsvc.EngineClaude, Label: "Claude Code"},
-						{Value: agentsvc.EngineAntigravity, Label: "Antigravity"},
-						{Value: agentsvc.EnginePi, Label: "Pi"},
-						{Value: agentsvc.EngineOpenCode, Label: "OpenCode"},
-						{Value: agentsvc.EngineCursor, Label: "Cursor"},
+					controlsDisabled := st.editorSaving || boundToExisting
+					if controlsDisabled && st.pickerOpen {
+						st.closePicker()
 					}
-					runtimeOpts := []selectOption{
-						{Value: agentsvc.RuntimeModeFullAccess, Label: tx.SchedTaskRuntimeFullAccess()},
-						{Value: agentsvc.RuntimeModeWorkspaceWrite, Label: tx.SchedTaskRuntimeWorkspaceWrite()},
-						{Value: agentsvc.RuntimeModeReadOnly, Label: tx.SchedTaskRuntimeReadOnly()},
+					tones := a.agentChatTones(t, p)
+					_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+					effEngine := agentsvc.NormalizeEngine(d.engine)
+					effModel := strings.TrimSpace(d.model)
+					modelName := tx.AgentModelDefault()
+					if effModel != "" {
+						modelName = effModel
+						for _, opt := range a.modelSelectOptionsForEngine(tx, d.serverID, effEngine) {
+							if opt.Value == effModel {
+								modelName = opt.Label
+								break
+							}
+						}
+					} else if effEngine == agentsvc.EngineAntigravity || effEngine == agentsvc.EngineClaude {
+						if defMod, ok := a.modelOptionForEngine(d.serverID, effEngine, ""); ok && strings.TrimSpace(defMod.DisplayName) != "" {
+							modelName = strings.TrimSpace(defMod.DisplayName)
+						}
 					}
-					modelOpts := a.modelSelectOptionsForEngine(tx, d.serverID, d.engine)
-					if len(modelOpts) == 0 {
-						modelOpts = []selectOption{{Value: "", Label: tx.AgentModelDefault()}}
+					recEffort := a.defaultEffortForEngineModel(d.serverID, effEngine, effModel)
+					shownEffort := strings.TrimSpace(d.effort)
+					if shownEffort == "" {
+						shownEffort = recEffort
 					}
-					ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-						ui.Column(c).Grow(1).MinWidth(135).Children(func() {
-							a.schedEditorField(c, p, tx.SchedTaskFieldEngine(), func() {
-								sel := settingsSelect(c.Key("sched-ed-engine"), &d.engine, engineOpts).
-									Label(tx.SchedTaskFieldEngine()).FillWidth().Disabled(st.editorSaving || boundToExisting)
-								sel.OnChange(func() { d.model = "" })
-							})
-						})
-						ui.Column(c).Grow(1).MinWidth(135).Children(func() {
+					effortLbl := agentEffortLabel(tx, shownEffort)
+					isFast := a.modelSupportsFastForEngine(d.serverID, effEngine, effModel) && strings.EqualFold(strings.TrimSpace(d.serviceTier), "fast")
+
+					ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
+						ui.Column(c).Grow(1).MinWidth(220).Children(func() {
 							a.schedEditorField(c, p, tx.SchedTaskFieldModel(), func() {
-								settingsSelect(c.Key("sched-ed-model"), &d.model, modelOpts).
-									Label(tx.SchedTaskFieldModel()).FillWidth().Disabled(st.editorSaving || boundToExisting)
+								pill := a.renderSettingsModelEffortPill(c, t, p, tones, tx, settingsModelEffortPillOpts{
+									key:         "sched-ed-model-effort",
+									engine:      effEngine,
+									modelName:   modelName,
+									effortLabel: effortLbl,
+									isFast:      isFast,
+									isOpen:      st.pickerOpen,
+									disabled:    controlsDisabled,
+									fillWidth:   true,
+								})
+								pill.OnClick(func() {
+									if controlsDisabled {
+										return
+									}
+									a.touchHapticSelection(c)
+									if st.pickerOpen {
+										st.closePicker()
+									} else {
+										st.pickerOpen = true
+										st.pickerListOpen = false
+										st.pickerQuery = ""
+										st.pickerScope = effEngine
+										st.pickerOpenedAt = c.Now()
+										if agySt, ok := a.antigravityStatusForServer(d.serverID); !ok || !agySt.Account.SignedIn || len(agySt.Models) == 0 {
+											a.refreshAntigravityStatusForServerAsync(d.serverID)
+										}
+										if clSt, ok := a.claudeStatusForServer(d.serverID); !ok || !clSt.Probed || len(clSt.Models) == 0 {
+											a.refreshClaudeStatusForServerAsync(d.serverID, false)
+										}
+									}
+								})
+								if st.pickerOpen && !controlsDisabled {
+									a.renderScheduledTaskModelEffortPopover(c, t, p, tones, tx, pill, effEngine, effModel, shownEffort, isFast)
+								}
 							})
 						})
-						ui.Column(c).Grow(1).MinWidth(135).Children(func() {
+						ui.Column(c).Shrink(0).Children(func() {
 							a.schedEditorField(c, p, tx.SchedTaskFieldRuntimeMode(), func() {
-								settingsSelect(c.Key("sched-ed-runtime-mode"), &d.runtimeMode, runtimeOpts).
-									Label(tx.SchedTaskFieldRuntimeMode()).FillWidth().Disabled(st.editorSaving || boundToExisting)
+								sandbox := a.agentSandboxSelect(c.Key("sched-ed-runtime-mode"), t, p, tones, tx, &d.runtimeMode, d.runtimeMode, false, nil)
+								sandbox.Height(28).Padding(0, 10).Radius(8).Border(1, t.Text.Alpha(0.12)).
+									Disabled(controlsDisabled)
+								if controlsDisabled {
+									sandbox.Opacity(0.55)
+								} else if !sandbox.Pressed() && !touchHover(c, sandbox) {
+									sandbox.Background(settingsButtonFill(t, segmentColor, false, false))
+								}
 							})
 						})
 					})
@@ -1140,6 +1219,83 @@ func (a *app) schedEditorField(c *ui.Context, p uiPalette, label string, content
 		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.Text)
 		content()
 	})
+}
+
+func (a *app) renderScheduledTaskModelEffortPopover(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	anchor ui.Element, effEngine, effModel, shownEffort string, isFast bool,
+) {
+	st := &a.settings.schedTasks
+	d := &st.draft
+	open := st.pickerOpen
+	if !open {
+		return
+	}
+	a.renderModelEffortPopoverCore(c, t, p, tones, tx, anchor, modelEffortPickerProps{
+		keyID:           "sched-task",
+		attachFrom:      ui.AnchorBottomStart,
+		attachTo:        ui.AnchorTopStart,
+		serverID:        d.serverID,
+		engine:          effEngine,
+		canSwitchEngine: true,
+		model:           effModel,
+		shownEffort:     shownEffort,
+		fastMode:        isFast,
+		hasOverride:     d.effort != "" || d.serviceTier != "",
+		state: modelEffortPickerState{
+			open:           &open,
+			listOpen:       &st.pickerListOpen,
+			query:          &st.pickerQuery,
+			scope:          &st.pickerScope,
+			favOnly:        &st.pickerFavOnly,
+			expanded:       &st.pickerExpanded,
+			openedAt:       &st.pickerOpenedAt,
+			stageChangedAt: &st.pickerStageChangedAt,
+			effortSlider:   &st.pickerSlider,
+		},
+		onSelectModel: func(engine, model string, closePopover bool) {
+			normEngine := agentsvc.NormalizeEngine(engine)
+			d.engine = normEngine
+			d.model = strings.TrimSpace(model)
+			if !a.modelSupportsFastForEngine(d.serverID, normEngine, d.model) {
+				d.serviceTier = ""
+			}
+			if d.effort != "" {
+				valid := false
+				for _, opt := range a.effortSelectOptionsForEngine(tx, d.serverID, normEngine, d.model) {
+					if opt.Value == d.effort {
+						valid = true
+						break
+					}
+				}
+				if !valid {
+					d.effort = ""
+				}
+			}
+			st.pickerListOpen = false
+			st.pickerQuery = ""
+			if closePopover {
+				open = false
+			}
+		},
+		onSelectEffort: func(val string) {
+			d.effort = strings.TrimSpace(val)
+		},
+		onToggleFast: func(nextFast bool) {
+			if nextFast {
+				d.serviceTier = "fast"
+			} else {
+				d.serviceTier = ""
+			}
+		},
+		onReset: func() {
+			d.effort = ""
+			d.serviceTier = ""
+		},
+	})
+	if !open {
+		st.closePicker()
+	}
 }
 
 func (a *app) renderWebhookEditorFields(c *ui.Context, p uiPalette, tx locales.Messages, d *scheduledTaskDraft, disabled bool) {
@@ -1479,6 +1635,7 @@ func (a *app) submitScheduledTaskEditor(tx locales.Messages) {
 		Engine:            d.engine,
 		Model:             d.model,
 		ReasoningEffort:   d.effort,
+		ServiceTier:       d.serviceTier,
 		RuntimeMode:       d.runtimeMode,
 		CreationSource:    "desktop",
 	}

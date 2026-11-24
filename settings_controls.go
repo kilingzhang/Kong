@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"kong/locales"
 )
 
 // settingsSegmented keeps native keyboard and accessibility semantics with a
@@ -290,25 +292,31 @@ func settingsSelect(c *ui.Context, selected *string, options []selectOption) ui.
 	}
 
 	sel.Popup(func(panel ui.Element) {
-		panel.Margin(4, 0, 0, 0).Padding(4).Radius(9).
+		winW, _ := c.Size()
+		panel.Margin(4, 0, 0, 0).Padding(4).Radius(9).MaxHeight(320).
 			Background(popupColor).Border(1, t.Text.Alpha(.12)).
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .22))
-		for _, opt := range options {
-			item := sel.Item(opt.Value).Height(workspaceControlSize(c, 26)).Padding(0, 8).Gap(6).Radius(6).Label(opt.Label)
-			switch {
-			case item.Highlighted(), opt.Value == *selected:
-				item.Background(selectedColor)
-			}
-			isCurrent := opt.Value == *selected
-			item.Children(func() {
-				ui.Box(c).Size(12, 12).Shrink(0).Center().Children(func() {
-					if isCurrent {
-						checkIcon.standardView(c, t.Accent)
-					}
-				})
-				ui.Text(c, opt.Label).FontSize(12.5).SingleLine().TextColor(t.Text)
-			})
+		if winW > 32 {
+			panel.MaxWidth(max(float32(220), winW-16))
 		}
+		ui.Scroll(c.Key("settings-select-popup-scroll")).Shrink(1).MinHeight(0).Children(func() {
+			for _, opt := range options {
+				item := sel.Item(opt.Value).Height(workspaceControlSize(c, 26)).Padding(0, 12, 0, 8).Gap(6).Radius(6).Label(opt.Label)
+				switch {
+				case item.Highlighted(), opt.Value == *selected:
+					item.Background(selectedColor)
+				}
+				isCurrent := opt.Value == *selected
+				item.Children(func() {
+					ui.Box(c).Size(12, 12).Shrink(0).Center().Children(func() {
+						if isCurrent {
+							checkIcon.standardView(c, t.Accent)
+						}
+					})
+					ui.Text(c, opt.Label).FontSize(12.5).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1).TextColor(t.Text)
+				})
+			}
+		})
 	})
 	return b
 }
@@ -493,4 +501,88 @@ func settingsTextField(c *ui.Context, key string, value *string, label, placehol
 		in.Width(width).MinWidth(min(width, 160))
 	}
 	return in
+}
+
+type settingsModelEffortPillOpts struct {
+	key         string
+	engine      string
+	modelName   string
+	effortLabel string
+	isFast      bool
+	is1M        bool
+	isUltra     bool
+	isOpen      bool
+	disabled    bool
+	fillWidth   bool
+	minWidth    float32
+	maxWidth    float32
+}
+
+// renderSettingsModelEffortPill renders a Settings-styled trigger capsule for the
+// shared Model·Effort·Agent popover so Settings surfaces reuse one cohesive control.
+func (a *app) renderSettingsModelEffortPill(
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	opts settingsModelEffortPillOpts,
+) ui.Element {
+	combinedLabel := opts.modelName
+	if opts.effortLabel != "" {
+		combinedLabel = opts.modelName + " · " + opts.effortLabel
+	}
+	if opts.is1M {
+		combinedLabel += " · 1M"
+	}
+	if opts.isUltra {
+		combinedLabel += " · " + tx.ClaudeOptionUltracode()
+	}
+
+	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
+	pill := ui.ButtonBase(c.Key(opts.key)).
+		Height(28).Padding(0, 8, 0, 10).Radius(8).Gap(6).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).
+		Label(combinedLabel).AccessSelected(opts.isOpen).Disabled(opts.disabled)
+	if opts.fillWidth {
+		pill.FillWidth()
+	} else {
+		pill.Shrink(0)
+	}
+	if opts.minWidth > 0 {
+		pill.MinWidth(opts.minWidth)
+	}
+	if opts.maxWidth > 0 {
+		pill.MaxWidth(opts.maxWidth)
+	}
+	if opts.disabled {
+		pill.Opacity(0.55)
+	}
+
+	fill := settingsButtonFill(t, segmentColor, !opts.disabled && pill.Hovered(), !opts.disabled && pill.Pressed())
+	if opts.isOpen && !opts.disabled {
+		fill = p.Accent.Alpha(0.10)
+		pill.Border(1, p.Accent.Alpha(0.40))
+	} else {
+		pill.Border(1, t.Text.Alpha(0.12))
+	}
+	pill.Background(fill).Children(func() {
+		ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Grow(1).Children(func() {
+			engineBrandIcon(opts.engine).standardView(c, p.Text).Shrink(0)
+			ui.Text(c, opts.modelName).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
+			if opts.effortLabel != "" {
+				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).Shrink(0)
+				ui.Text(c, opts.effortLabel).FontSize(12).TextColor(tones.Secondary).SingleLine().Shrink(0)
+			}
+			if opts.is1M {
+				ui.Text(c, "1M").FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+			}
+			if opts.isUltra {
+				ui.Text(c, tx.ClaudeOptionUltracode()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
+			}
+			if opts.isFast {
+				agentBoltIcon.standardView(c, p.Accent).Shrink(0)
+			}
+		})
+		ui.Box(c).Size(16, 16).Radius(4).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
+			chevronUpDown.standardView(c, t.TextMuted)
+		})
+	})
+	return pill
 }

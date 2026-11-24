@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -18,6 +20,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/vt"
+	"github.com/dominicnunez/codex-sdk-go/appserver"
+	"github.com/dominicnunez/codex-sdk-go/appserver/protocol"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -30,14 +34,80 @@ func newMobileAdaptiveTestApp(t *testing.T, desktop bool) (*app, *agentsvc.Servi
 	a.prefs.Interface.Scheme = 2
 	d := desktop
 	a.platformDesktopOverride = &d
-	svc, err := agentsvc.New(agentsvc.Options{StateDir: t.TempDir()})
+	projDir := t.TempDir()
+	tr := &testMockTransport{}
+	tr.onSend = func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		switch req.Method {
+		case "account/read":
+			b, _ := json.Marshal(map[string]any{
+				"requiresOpenaiAuth": false,
+				"account": map[string]any{
+					"type":     "chatgpt",
+					"email":    "dev@example.com",
+					"planType": "plus",
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "model/list":
+			b, _ := json.Marshal(map[string]any{
+				"data": []any{
+					map[string]any{
+						"id":                     "gpt-5.4",
+						"model":                  "gpt-5.4",
+						"displayName":            "GPT-5.4",
+						"description":            "Coding model",
+						"hidden":                 false,
+						"isDefault":              true,
+						"defaultReasoningEffort": "medium",
+						"supportedReasoningEfforts": []any{
+							map[string]any{"reasoningEffort": "low", "description": "Low"},
+							map[string]any{"reasoningEffort": "medium", "description": "Medium"},
+							map[string]any{"reasoningEffort": "high", "description": "High"},
+						},
+					},
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "thread/start", "thread/resume":
+			b, _ := json.Marshal(map[string]any{
+				"approvalPolicy":    "on-request",
+				"approvalsReviewer": "user",
+				"cwd":               projDir,
+				"model":             "gpt-5.4",
+				"modelProvider":     "openai",
+				"sandbox":           map[string]any{"type": "workspaceWrite"},
+				"thread":            mockThreadPayload("thr-mobile", projDir),
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/start":
+			b, _ := json.Marshal(map[string]any{
+				"turn": map[string]any{
+					"id":     "turn-mobile",
+					"status": "inProgress",
+					"items":  []any{},
+				},
+			})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		case "turn/steer":
+			b, _ := json.Marshal(map[string]any{"turnId": "turn-mobile"})
+			return protocol.Response{ID: req.ID, Result: b}, nil
+		}
+		return protocol.Response{ID: req.ID, Result: json.RawMessage(`{}`)}, nil
+	}
+	client := protocol.NewClient(tr)
+	proc := appserver.NewProcessFromClient(client)
+	svc, err := agentsvc.New(agentsvc.Options{
+		StateDir: t.TempDir(),
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/usr/local/bin/codex", nil
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	a.setTestAgentService(svc)
 
-	projDir := t.TempDir()
 	proj, _, err := svc.AddProject("KongAdaptive", projDir)
 	if err != nil {
 		t.Fatal(err)
@@ -247,19 +317,19 @@ func TestMobileShortLandscapeComposer(t *testing.T) {
 	if !a.viewport.IsShort() || !a.viewport.SinglePane {
 		t.Fatalf("expected Short SinglePane on 844x390 landscape, got %+v", a.viewport)
 	}
-	plusBtn, ok := tt.Access(tx.AgentComposerActionsLabel())
+	attachBtn, ok := tt.Access(tx.AgentAttachFiles())
 	if !ok {
-		t.Fatalf("expected compact composer [+] button %q", tx.AgentComposerActionsLabel())
+		t.Fatalf("expected compact composer attach button %q", tx.AgentAttachFiles())
 	}
 	sendBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSend())
 	if !ok {
 		t.Fatalf("expected Send button %q on 844x390 landscape", tx.AgentSend())
 	}
-	if plusBtn.Bounds.X < 47 || sendBtn.Bounds.X+sendBtn.Bounds.W > 844-47+1 {
-		t.Fatalf("landscape composer controls clipped safe area: plus=%+v send=%+v", plusBtn.Bounds, sendBtn.Bounds)
+	if attachBtn.Bounds.X < 47 || sendBtn.Bounds.X+sendBtn.Bounds.W > 844-47+1 {
+		t.Fatalf("landscape composer controls clipped safe area: attach=%+v send=%+v", attachBtn.Bounds, sendBtn.Bounds)
 	}
-	if plusBtn.Bounds.Y+plusBtn.Bounds.H > 390-21+1 || sendBtn.Bounds.Y+sendBtn.Bounds.H > 390-21+1 {
-		t.Fatalf("landscape composer clipped bottom safe area: plus=%+v send=%+v", plusBtn.Bounds, sendBtn.Bounds)
+	if attachBtn.Bounds.Y+attachBtn.Bounds.H > 390-21+1 || sendBtn.Bounds.Y+sendBtn.Bounds.H > 390-21+1 {
+		t.Fatalf("landscape composer clipped bottom safe area: attach=%+v send=%+v", attachBtn.Bounds, sendBtn.Bounds)
 	}
 }
 
@@ -798,16 +868,16 @@ func TestMobile16ProLandscapeAndIME(t *testing.T) {
 	ttLand.Frame()
 	ttLand.Frame()
 
-	plusBtn, ok := ttLand.Access(tx.AgentComposerActionsLabel())
+	attachBtn, ok := ttLand.Access(tx.AgentAttachFiles())
 	if !ok {
-		t.Fatalf("expected compact composer [+] button %q on 852x393", tx.AgentComposerActionsLabel())
+		t.Fatalf("expected compact composer attach button %q on 852x393", tx.AgentAttachFiles())
 	}
 	sendBtn, ok := ttLand.AccessByRole(ui.RoleButton, tx.AgentSend())
 	if !ok {
 		t.Fatalf("expected Send button %q on 852x393", tx.AgentSend())
 	}
-	if plusBtn.Bounds.X < 59-0.5 || sendBtn.Bounds.X+sendBtn.Bounds.W > 852-59+0.5 {
-		t.Fatalf("iPhone 16 Pro landscape controls crossed 59pt safe area: plus=%+v send=%+v", plusBtn.Bounds, sendBtn.Bounds)
+	if attachBtn.Bounds.X < 59-0.5 || sendBtn.Bounds.X+sendBtn.Bounds.W > 852-59+0.5 {
+		t.Fatalf("iPhone 16 Pro landscape controls crossed 59pt safe area: attach=%+v send=%+v", attachBtn.Bounds, sendBtn.Bounds)
 	}
 	if sendBtn.Bounds.Y+sendBtn.Bounds.H > 393-21+0.5 {
 		t.Fatalf("iPhone 16 Pro landscape send button crossed 21pt bottom indicator: %+v", sendBtn.Bounds)

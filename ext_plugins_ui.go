@@ -30,6 +30,8 @@ type extensionUIState struct {
 	doctorHealthy      bool
 	doctorChecks       []kongd.PluginDoctorCheck
 	bridge             extViewBridge
+	mobilePreview      *rightPanelSurface
+	inlineRyugi        inlineRyugiState
 	dispatchMain       func(func())
 }
 
@@ -68,7 +70,18 @@ func (a *app) applyExtensionsSnapshot(extensions []kongd.ExtensionStatusInfo, ca
 	}
 	for _, cat := range a.extUI.catalog {
 		if !activeSet[cat.ID] {
-			a.extUI.bridge.ClosePlugin(cat.ID)
+			if cat.ID == "ryugi" {
+				for _, page := range a.extUI.inlineRyugi.previews {
+					if page.key.serverID == localServerID {
+						a.removeInlineRyugiPreview(page)
+					}
+				}
+			}
+			a.extUI.bridge.CloseServerPlugin(localServerID, cat.ID)
+			if tab := a.extUI.mobilePreview; tab != nil && tab.ExtensionPreview.serverID == localServerID &&
+				tab.ExtensionPreview.card.PluginID == cat.ID {
+				a.closeMobileExtensionPreview()
+			}
 			a.closeExtensionRightPanelTabs(cat.ID)
 		}
 	}
@@ -159,14 +172,14 @@ func (a *app) closeExtensionRightPanelTabs(pluginID string) {
 	if a == nil || a.layout == nil || len(a.rightPanels) == 0 {
 		return
 	}
-	tag := "ext:" + pluginID
 	for rpID, rp := range a.rightPanels {
 		if rp == nil {
 			continue
 		}
 		var closing []string
 		for _, s := range rp.surfaces {
-			if s.Kind == rpKindBrowser && strings.Contains(s.RelPath, tag) {
+			if s.Kind == rpKindBrowser && s.RelPath == "ext:"+pluginID &&
+				(s.ExtensionPreview == nil || s.ExtensionPreview.serverID == localServerID) {
 				closing = append(closing, s.ID)
 			}
 		}
@@ -184,20 +197,70 @@ type extensionArtifactPreview struct {
 
 func (p *extensionArtifactPreview) sameArtifact(other *extensionArtifactPreview) bool {
 	return p != nil && other != nil && p.serverID == other.serverID && p.card.PluginID == other.card.PluginID &&
-		p.card.ProjectRoot == other.card.ProjectRoot && p.card.Kind == other.card.Kind && p.card.Slug == other.card.Slug
+		p.card.SessionID == other.card.SessionID && p.card.ProjectRoot == other.card.ProjectRoot &&
+		p.card.Kind == other.card.Kind && p.card.Slug == other.card.Slug
 }
 
-func (a *app) openExtensionArtifactPreview(anchorBlockID, serverID string, card agentsvc.ArtifactCardMeta) {
+func (a *app) releaseExtensionViewOrigin(rawURL string) {
+	origin := extensionViewOrigin(rawURL)
+	if origin == "" {
+		return
+	}
+	isUsingOrigin := func(s *rightPanelSurface) bool {
+		return s != nil && s.ExtensionPreview != nil && extensionViewOrigin(s.BrowserURL) == origin
+	}
+	if isUsingOrigin(a.extUI.mobilePreview) {
+		return
+	}
+	for _, page := range a.extUI.inlineRyugi.previews {
+		if isUsingOrigin(page.surface) {
+			return
+		}
+	}
+	for _, rp := range a.rightPanels {
+		for _, s := range rp.surfaces {
+			if isUsingOrigin(s) {
+				return
+			}
+		}
+	}
+	a.extUI.bridge.CloseOrigin(origin)
+}
+
+func (a *app) openAgentRyugiArtifactLink(blockID, serverID, dest string) bool {
+	kind, slug, ok := kongd.ParseRyugiArtifactURL(dest)
+	if !ok {
+		return false
+	}
+	card := agentsvc.ArtifactCardMeta{
+		PluginID: "ryugi",
+		Kind:     kind,
+		Slug:     slug,
+		Title:    kind + " / " + slug,
+	}
+	if !a.openInlineRyugiArtifact(blockID, serverID, card) {
+		a.openExtensionArtifactPreview(blockID, serverID, card)
+	}
+	return true
+}
+
+func (a *app) extensionArtifactPreviewFor(anchorBlockID, serverID string, card agentsvc.ArtifactCardMeta) *extensionArtifactPreview {
 	block := a.ensureLayout().Blocks[anchorBlockID]
+	if serverID == "" {
+		serverID = a.blockWorkspaceServerID(block)
+		if serverID == localServerID {
+			if sessionServer, _ := splitServerEntityID(card.SessionID); sessionServer != localServerID {
+				serverID = sessionServer
+			}
+		}
+	}
 	if card.SessionID == "" && block != nil {
 		card.SessionID = block.SessionID
 	}
-	if serverID == "" {
-		if block != nil && block.ServerID != "" {
-			serverID = block.ServerID
-		} else {
-			serverID = localServerID
-		}
+	_, card.SessionID = splitServerEntityID(card.SessionID)
+	card.ProjectRoot = strings.TrimSpace(card.ProjectRoot)
+	if card.ProjectRoot == "" && block != nil {
+		_, card.ProjectRoot, _, _ = a.agentBlockEffectiveServerAndRoot(block)
 	}
 	card.PluginID = strings.TrimSpace(card.PluginID)
 	if card.PluginID == "" {
@@ -205,7 +268,22 @@ func (a *app) openExtensionArtifactPreview(anchorBlockID, serverID string, card 
 	}
 	card.Kind = strings.ToLower(strings.TrimSpace(card.Kind))
 	card.Slug = strings.TrimSpace(card.Slug)
-	a.loadExtensionArtifactPreview(&extensionArtifactPreview{anchorBlockID, serverID, card}, nil)
+	return &extensionArtifactPreview{anchorBlockID, normalizeServerID(serverID), card}
+}
+
+func (a *app) openExtensionArtifactPreview(anchorBlockID, serverID string, card agentsvc.ArtifactCardMeta) {
+	preview := a.extensionArtifactPreviewFor(anchorBlockID, serverID, card)
+	if a.isDesktopPlatform() {
+		a.loadExtensionArtifactPreview(preview, nil)
+		return
+	}
+	tab := a.extUI.mobilePreview
+	if tab == nil || !tab.ExtensionPreview.sameArtifact(preview) {
+		a.closeMobileExtensionPreview()
+		tab = &rightPanelSurface{Kind: rpKindBrowser, Title: card.Title, ExtensionPreview: preview}
+		a.extUI.mobilePreview = tab
+	}
+	a.loadExtensionArtifactPreview(tab.ExtensionPreview, tab)
 }
 
 // loadExtensionArtifactPreview obtains a fresh ticket and revives the Hub when necessary.
@@ -219,15 +297,22 @@ func (a *app) loadExtensionArtifactPreview(preview *extensionArtifactPreview, ta
 	if cli == nil {
 		if tab != nil {
 			tab.BrowserErr = a.msg().RpBrowserConnectionUnavailable()
-			a.invalidateAllWindows()
+			tab.ExtensionTicketErr = true
+		} else {
+			a.queueToast("error", card.Title, a.msg().RpBrowserConnectionUnavailable())
 		}
+		a.invalidateAllWindows()
 		return
 	}
+	resumeLoadedPage := false
 	if tab != nil {
 		if tab.BrowserRefreshing {
 			return
 		}
 		tab.BrowserRefreshing = true
+		resumeLoadedPage = tab.ExtensionTicketErr && tab.BrowserURL != "" &&
+			(!a.runtimeReady || (tab.BrowserView != nil && !tab.BrowserView.IsDestroyed()))
+		tab.BrowserErr = ""
 		a.invalidateAllWindows()
 	}
 	const routeKind = "hub"
@@ -236,30 +321,42 @@ func (a *app) loadExtensionArtifactPreview(preview *extensionArtifactPreview, ta
 		subpath = ""
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	if tab != nil {
+		tab.ExtensionPreviewCancel = cancel
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var ticketOut kongd.PluginIssueViewTicketOutput
-		_, err := cli.Call(ctx, "plugin.view_ticket", kongd.PluginIssueViewTicketInput{
+		request := kongd.PluginIssueViewTicketInput{
 			PluginID:    card.PluginID,
 			ProjectRoot: card.ProjectRoot,
 			SessionID:   card.SessionID,
 			RouteKind:   routeKind,
 			Subpath:     subpath,
-		}, &ticketOut)
-		var bridgeURL string
-		if err == nil {
-			bridgeURL, err = a.extUI.bridge.ensureOriginURL(a.serverClientFor, serverID, card.PluginID, card.ProjectRoot, ticketOut.Ticket, routeKind, subpath)
 		}
-
+		_, err := cli.Call(ctx, "plugin.view_ticket", request, &ticketOut)
 		a.postExtUIUpdate(func() {
+			if tab != nil && tab.ExtensionPreview != preview {
+				return
+			}
 			if tab != nil {
-				if tab.ExtensionPreview != preview {
-					return // The tab was closed or navigated elsewhere while opening.
-				}
+				tab.ExtensionPreviewCancel = nil
 				tab.BrowserRefreshing = false
+				if page := tab.InlineRyugi; page != nil && !a.inlineRyugiCanFinish(page, preview) {
+					return
+				}
+			}
+			var bridgeURL string
+			if err == nil {
+				bridgeURL, err = a.extUI.bridge.ensureOriginURL(a.serverClientFor, serverID, request, ticketOut)
+			}
+			if tab != nil {
 				if err != nil {
 					tab.BrowserErr = err.Error()
+					tab.ExtensionTicketErr = true
+				} else if resumeLoadedPage && tab.BrowserURL == bridgeURL {
+					tab.ExtensionTicketErr = false
 				} else {
 					a.navigateRightPanelBrowser(tab, bridgeURL)
 				}
@@ -269,10 +366,6 @@ func (a *app) loadExtensionArtifactPreview(preview *extensionArtifactPreview, ta
 			if err != nil {
 				a.queueToast("error", card.Title, err.Error())
 				a.invalidateAllWindows()
-				return
-			}
-			if !platformDesktop {
-				_ = mygo.Shell.OpenExternal(bridgeURL)
 				return
 			}
 			a.openRightPanelSurfaceWithPreview(preview.anchorBlockID, rpKindBrowser, bridgeURL, preview)
@@ -613,13 +706,17 @@ func (a *app) ryugiUpdateSettingsRow(c *ui.Context, p uiPalette, installed kongd
 	})
 }
 
-// renderAgentExtensionArtifactCard renders an interactive artifact card in the chat timeline
-// (timeline_card_only default: click to open in Right Panel WebView).
+// renderAgentExtensionArtifactCard renders a review inline when supported by
+// its extension and otherwise offers the existing larger preview.
 func (a *app) renderAgentExtensionArtifactCard(
-	c *ui.Context, _ *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
-	blockID string, item *agentRenderItem,
+	c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages,
+	blockID string, item *agentRenderItem, autoOpen bool, statusLabel string,
 ) {
 	if item == nil || item.ArtifactCard == nil {
+		return
+	}
+	if isInlineRyugiArtifact(item.ArtifactCard) {
+		a.renderInlineRyugiArtifact(c, t, p, tones, tx, blockID, item, autoOpen, statusLabel)
 		return
 	}
 	card := *item.ArtifactCard
@@ -698,7 +795,9 @@ func (a *app) renderAgentExtensionEventCard(
 					jumpBtn.Background(p.Hover)
 				}
 				jumpBtn.OnClick(func() {
-					a.openExtensionArtifactPreview(blockID, "", artCopy)
+					if !a.openInlineRyugiArtifact(blockID, "", artCopy) {
+						a.openExtensionArtifactPreview(blockID, "", artCopy)
+					}
 				})
 				jumpBtn.Children(func() {
 					ui.Text(c, tx.ExtArtifactOpenPreview()).FontSize(11).TextColor(tones.Secondary).SingleLine()

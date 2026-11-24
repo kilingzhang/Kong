@@ -70,13 +70,37 @@ func (a *app) readAgentMemorySources(card *agentMemoryCitationCard, serverID str
 }
 
 func (a *app) renderAgentMemoryCitations(c *ui.Context, t *ui.Theme, p uiPalette, tones agentTones, tx locales.Messages, blockID, projectRoot, itemKey string, count int, cit *agentsvc.MemoryCitationMeta) {
-	btn := ui.ButtonBase(c.Key("msg-cit-"+itemKey)).Height(workspaceControlSize(c, 20)).Padding(0, 8).
+	touch := usesTouchControls(c)
+	disableMotion := a.pillMotionDisabled(c)
+	citH := float32(20)
+	citPadX := float32(8)
+	citFont := float32(10.5)
+	if touch {
+		citH = 26
+		citPadX = 10
+		citFont = 11.5
+	}
+	btn := ui.ButtonBase(c.Key("msg-cit-"+itemKey)).Height(citH).Padding(0, citPadX).Radius(citH / 2).
 		Gap(4).Center().Shrink(0).Label(tx.AgentCitationsCount(count))
 	card := ui.Local(btn, "memory-citations", func() agentMemoryCitationCard { return agentMemoryCitationCard{} })
-	a.applyPillButtonSurface(btn, c, p, 10, card.open || btn.FocusVisible(), a.pillMotionDisabled(c), 0.96)
+	fg := tones.Secondary
+	switch {
+	case card.open:
+		btn.Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.30))
+		fg = p.Accent
+	case btn.Pressed():
+		btn.Background(p.Pressed).Border(0.5, tones.CardBorder)
+		fg = p.Text
+	case touchHover(c, btn) || btn.FocusVisible():
+		btn.Background(p.Hover).Border(0.5, tones.CardBorder)
+		fg = p.Text
+	default:
+		btn.Background(tones.CardBg).Border(0.5, tones.CardBorder)
+	}
+	applyTouchPressScale(c, btn, 0.95, disableMotion)
 	btn.Children(func() {
-		ui.Text(c, tx.AgentCitationsCount(count)).FontSize(10.5).TextColor(tones.Secondary).SingleLine()
-		renderAgentDisclosureChevron(c, 10, 0.68, 90, tones.Secondary)
+		ui.Text(c, tx.AgentCitationsCount(count)).FontSize(citFont).FontWeight(500).TextColor(fg).SingleLine()
+		renderAgentDisclosureChevron(c, 10, 0.68, 90, fg)
 	})
 	serverID := a.blockWorkspaceServerIDByID(blockID)
 	now := c.Now()
@@ -101,20 +125,23 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, t *ui.Theme, p uiPalette
 			panel.Padding(8).Gap(4).Radius(10).NoShadow().Shadow(0, 8, 24, -2, ui.RGBA(0, 0, 0, 0.20))
 			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.Text).Padding(1, 4)
 		} else {
-			ui.Row(c).FillWidth().Padding(2, 4, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(tones.Secondary).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+			ui.Row(c).FillWidth().Padding(2, 4, 6, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
+				ui.Text(c, title).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
 			})
 		}
 		_, windowHeight := c.Size()
 		sc := ui.Scroll(c.Key("memory-citation-list")).Column().FillWidth().MinWidth(0).
 			KeepScrollbars(true).Padding(0, 5, 0, 0).Gap(2)
 		if sheet {
-			sc.Grow(1).MinHeight(0)
+			sc.Padding(0, 0, 8, 0).Gap(8).Grow(1).MinHeight(0)
 		} else {
 			sc.MaxHeight(min(272, windowHeight*0.45))
 		}
 		sc.Children(func() {
 			divider := func() {
+				if sheet {
+					return
+				}
 				ui.Box(c).FillWidth().Shrink(0).Height(0.5).Margin(0, 4).Background(surf.PopoverBorder)
 			}
 			for i, entry := range cit.Entries {
@@ -127,44 +154,70 @@ func (a *app) renderAgentMemoryCitations(c *ui.Context, t *ui.Theme, p uiPalette
 				}
 				reading := card.read != nil && !card.read.done
 				a.renderAgentMemoryFile(c.Key("memory-file-"+strconv.Itoa(i)), t, p, surf, tones, tx,
-					blockID, projectRoot, serverID, card, entry, source, reading)
+					blockID, projectRoot, serverID, card, entry, source, reading, sheet)
 			}
 			if len(cit.ThreadIDs) > 0 {
 				if len(cit.Entries) > 0 {
 					divider()
 				}
-				ui.Text(c, tx.AgentMemoryCitationSessions()).FontSize(10).FontWeight(600).TextColor(tones.Secondary).Margin(3, 4, 0, 4)
+				hdrFont := float32(10)
+				hdrPad := float32(3)
+				hdrColor := tones.Secondary
+				if sheet {
+					hdrFont = 12
+					hdrPad = 6
+					hdrColor = tones.Tertiary
+				}
+				ui.Text(c, tx.AgentMemoryCitationSessions()).FontSize(hdrFont).FontWeight(600).TextColor(hdrColor).Margin(hdrPad, 4, 0, 4)
 				for i, threadID := range cit.ThreadIDs {
-					a.renderAgentMemorySession(c.Key("memory-session-"+strconv.Itoa(i)), p, surf, tones, tx, blockID, serverID, card, threadID)
+					a.renderAgentMemorySession(c.Key("memory-session-"+strconv.Itoa(i)), p, surf, tones, tx, blockID, serverID, card, threadID, sheet)
 				}
 			}
 		})
 	})
 }
 
-func (a *app) renderAgentMemoryFile(c *ui.Context, t *ui.Theme, p uiPalette, surf agentSurfaceSpec, tones agentTones, tx locales.Messages, blockID, projectRoot, serverID string, card *agentMemoryCitationCard, entry agentsvc.MemoryCitationEntryMeta, source agentsvc.MemoryCitationSource, reading bool) {
+func (a *app) renderAgentMemoryFile(c *ui.Context, t *ui.Theme, p uiPalette, surf agentSurfaceSpec, tones agentTones, tx locales.Messages, blockID, projectRoot, serverID string, card *agentMemoryCitationCard, entry agentsvc.MemoryCitationEntryMeta, source agentsvc.MemoryCitationSource, reading, sheet bool) {
 	excerptSize := a.scaledDocFont(11)
-	ui.Column(c).FillWidth().MinWidth(0).Gap(1).Padding(2, 4, 5, 4).Children(func() {
+	nameSize := float32(11.5)
+	metaSize := float32(10)
+	if sheet {
+		excerptSize = a.scaledDocFont(12.5)
+		nameSize = 13.5
+		metaSize = 11.5
+	}
+	col := ui.Column(c).FillWidth().MinWidth(0)
+	if sheet {
+		col.Padding(10, 12).Gap(5).Radius(12).Background(p.SurfaceSubtle).Border(0.5, p.Border)
+	} else {
+		col.Gap(1).Padding(2, 4, 5, 4)
+	}
+	col.Children(func() {
 		name := tx.AgentMemoryCitationMissingPath()
 		if entry.Path != "" {
 			name = path.Base(entry.Path)
 		}
 		content := func() {
 			fileDocIcon.standardView(c, tones.Secondary)
-			ui.Text(c, name).FontSize(11.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
+			ui.Text(c, name).FontSize(nameSize).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
 			if entry.LineStart > 0 {
 				lines := strconv.Itoa(entry.LineStart)
 				if entry.LineEnd > entry.LineStart {
 					lines += "–" + strconv.Itoa(entry.LineEnd)
 				}
-				ui.Text(c, lines).FontSize(10).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
+				ui.Text(c, lines).FontSize(metaSize).TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
 			}
 		}
 		if source.Path != "" {
+			rowH := workspaceControlSize(c, 24)
+			if sheet {
+				rowH = 34
+			}
 			row := ui.ButtonBase(c.Key("memory-open-source")).FillWidth().MinWidth(0).
-				MinHeight(workspaceControlSize(c, 24)).Radius(5).Gap(5).AlignItems(ui.Center).
+				MinHeight(rowH).Padding(0, 4).Radius(7).Gap(6).AlignItems(ui.Center).
 				Label(tx.AgentMemoryCitationOpenFile(name)).Tooltip(entry.Path)
 			styleAgentMemoryRow(row, p, surf)
+			applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 			row.Children(func() {
 				content()
 				renderAgentDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
@@ -176,10 +229,14 @@ func (a *app) renderAgentMemoryFile(c *ui.Context, t *ui.Theme, p uiPalette, sur
 				})
 			})
 		} else {
-			ui.Row(c).MinHeight(24).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Tooltip(entry.Path).Children(content)
+			rowMinH := float32(24)
+			if sheet {
+				rowMinH = 26
+			}
+			ui.Row(c).MinHeight(rowMinH).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Tooltip(entry.Path).Children(content)
 		}
 		if entry.Note != "" {
-			ui.Text(c, entry.Note).FontSize(10).TextColor(tones.Secondary).MaxLines(3)
+			ui.Text(c, entry.Note).FontSize(metaSize).TextColor(tones.Secondary).MaxLines(3)
 		}
 		switch {
 		case source.Excerpt != "" && isMarkdownFileExt(entry.Path):
@@ -213,16 +270,22 @@ func (a *app) renderAgentMemoryFile(c *ui.Context, t *ui.Theme, p uiPalette, sur
 			ui.Text(c, excerpt).FillWidth().MinWidth(0).MaxLines(6).Selectable().FontSize(excerptSize).
 				TextColor(p.Text).Padding(2, 0, 0, 0)
 		case reading:
-			ui.Text(c, tx.FilePreviewLoading()).FontSize(10).TextColor(tones.Secondary)
+			ui.Text(c, tx.FilePreviewLoading()).FontSize(metaSize).TextColor(tones.Secondary)
 		case source.Path == "":
-			ui.Text(c, tx.AgentMemoryCitationUnavailable()).FontSize(10).TextColor(tones.Secondary)
+			ui.Text(c, tx.AgentMemoryCitationUnavailable()).FontSize(metaSize).TextColor(tones.Secondary)
 		case entry.LineStart > 0:
-			ui.Text(c, tx.AgentMemoryCitationRangeUnavailable()).FontSize(10).TextColor(tones.Secondary)
+			ui.Text(c, tx.AgentMemoryCitationRangeUnavailable()).FontSize(metaSize).TextColor(tones.Secondary)
 		}
 	})
 }
 
-func (a *app) renderAgentMemorySession(c *ui.Context, p uiPalette, surf agentSurfaceSpec, tones agentTones, tx locales.Messages, blockID, serverID string, card *agentMemoryCitationCard, threadID string) {
+func (a *app) renderAgentMemorySession(c *ui.Context, p uiPalette, surf agentSurfaceSpec, tones agentTones, tx locales.Messages, blockID, serverID string, card *agentMemoryCitationCard, threadID string, sheet bool) {
+	sessTitleSize := float32(11)
+	sessSubSize := float32(10)
+	if sheet {
+		sessTitleSize = 13
+		sessSubSize = 11.5
+	}
 	for _, session := range a.agent.index.Sessions {
 		sid, _ := splitServerEntityID(session.ID)
 		if sid != serverID || session.ActiveNativeThreadID() != threadID {
@@ -233,11 +296,17 @@ func (a *app) renderAgentMemorySession(c *ui.Context, p uiPalette, surf agentSur
 			title = threadID
 		}
 		row := ui.ButtonBase(c).FillWidth().MinWidth(0).
-			MinHeight(workspaceControlSize(c, 24)).Padding(0, 4).Radius(5).Gap(5).AlignItems(ui.Center).
 			Label(title).Tooltip(title)
+		if sheet {
+			row.MinHeight(44).Padding(8, 12).Radius(12).Gap(8).AlignItems(ui.Center).
+				Background(p.SurfaceSubtle).Border(0.5, p.Border)
+		} else {
+			row.MinHeight(workspaceControlSize(c, 24)).Padding(0, 4).Radius(5).Gap(5).AlignItems(ui.Center)
+		}
 		styleAgentMemoryRow(row, p, surf)
+		applyTouchPressScale(c, row, 0.98, a.agentMotionDisabled(c))
 		row.Children(func() {
-			ui.Text(c, title).FontSize(11).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
+			ui.Text(c, title).FontSize(sessTitleSize).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1)
 			renderAgentDisclosureChevron(c, 12, 0.75, 0, tones.Secondary)
 		})
 		row.OnClick(func() {
@@ -247,16 +316,35 @@ func (a *app) renderAgentMemorySession(c *ui.Context, p uiPalette, surf agentSur
 		return
 	}
 	services := c.Services()
-	ui.Row(c).FillWidth().MinWidth(0).Padding(0, 4).Gap(5).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center)
+	if sheet {
+		row.Padding(10, 12).Gap(8).Radius(12).Background(p.SurfaceSubtle).Border(0.5, p.Border)
+	} else {
+		row.Padding(0, 4).Gap(5)
+	}
+	row.Children(func() {
 		ui.Column(c).MinWidth(0).Grow(1).Shrink(1).Gap(2).Children(func() {
-			ui.Text(c, threadID).FontSize(10.5).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(threadID)
-			ui.Text(c, tx.AgentMemoryCitationSessionUnavailable()).FontSize(10).TextColor(tones.Secondary).MaxLines(2)
+			ui.Text(c, threadID).FontSize(sessTitleSize).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(threadID)
+			ui.Text(c, tx.AgentMemoryCitationSessionUnavailable()).FontSize(sessSubSize).TextColor(tones.Secondary).MaxLines(2)
 		})
-		copyBtn := ui.ButtonBase(c.Key("memory-copy-thread-id")).Size(workspaceControlSize(c, 24), workspaceControlSize(c, 24)).
-			Center().Radius(5).Shrink(0).Label(tx.AgentCopySessionID()).Tooltip(tx.AgentCopySessionID())
+		copySize := float32(24)
+		copyR := float32(5)
+		if sheet {
+			copySize = 34
+			copyR = 9
+		}
+		copyBtn := ui.ButtonBase(c.Key("memory-copy-thread-id")).Size(copySize, copySize).
+			Center().Radius(copyR).Shrink(0).Label(tx.AgentCopySessionID()).Tooltip(tx.AgentCopySessionID())
+		if sheet {
+			copyBtn.Background(p.Text.Alpha(0.06)).Border(0.5, tones.CardBorder)
+		}
 		styleAgentMemoryRow(copyBtn, p, surf)
+		applyTouchPressScale(c, copyBtn, 0.92, a.agentMotionDisabled(c))
 		copyBtn.Children(func() { copyIcon.standardView(c, tones.Secondary) })
-		copyBtn.OnClick(func() { services.WriteClipboard(threadID) })
+		copyBtn.OnClick(func() {
+			a.touchHapticSuccess(c)
+			services.WriteClipboard(threadID)
+		})
 	})
 }
 

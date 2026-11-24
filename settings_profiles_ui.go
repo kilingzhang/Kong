@@ -420,7 +420,6 @@ func (a *app) renderProfileModelEffortPill(
 ) {
 	ps := &a.settings.profiles
 	tones := a.agentChatTones(t, p)
-	_, _, _, _, _, _, segmentColor, _ := settingsSurfacesFor(t)
 	isOpen := ps.pickerOpenID == keyID
 
 	modelName := a.profileModelDisplayName(tx, prof.Driver, prof.ProviderInstanceID, prof.Model)
@@ -434,50 +433,17 @@ func (a *app) renderProfileModelEffortPill(
 	is1M := isClaude && strings.EqualFold(strings.TrimSpace(prof.ContextWindow), "1m")
 	isUltra := isClaude && prof.Ultracode
 
-	combinedLabel := modelName
-	if effortLbl != "" {
-		combinedLabel = modelName + " · " + effortLbl
-	}
-	if is1M {
-		combinedLabel += " · 1M"
-	}
-	if isUltra {
-		combinedLabel += " · " + tx.ClaudeOptionUltracode()
-	}
-
-	pill := ui.ButtonBase(c.Key("profile-me-pill-"+keyID)).
-		Height(28).Padding(0, 8, 0, 10).Radius(8).Gap(6).
-		MinWidth(180).MaxWidth(380).Shrink(0).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).
-		Label(combinedLabel).AccessSelected(isOpen)
-	fill := settingsButtonFill(t, segmentColor, pill.Hovered(), pill.Pressed())
-	if isOpen {
-		fill = p.Accent.Alpha(0.10)
-		pill.Border(1, p.Accent.Alpha(0.40))
-	} else {
-		pill.Border(1, t.Text.Alpha(0.12))
-	}
-	pill.Background(fill).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Grow(1).Children(func() {
-			engineBrandIcon(profileEngineIconKey(prof.Driver, prof.ProviderInstanceID)).standardView(c, p.Text).Shrink(0)
-			ui.Text(c, modelName).FontSize(12.5).FontWeight(500).TextColor(p.Text).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-			if effortLbl != "" {
-				ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).Shrink(0)
-				ui.Text(c, effortLbl).FontSize(12).TextColor(tones.Secondary).SingleLine().Shrink(0)
-			}
-			if is1M {
-				ui.Text(c, "1M").FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
-			}
-			if isUltra {
-				ui.Text(c, tx.ClaudeOptionUltracode()).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine().Shrink(0)
-			}
-			if isFast {
-				agentBoltIcon.standardView(c, p.Accent).Shrink(0)
-			}
-		})
-		ui.Box(c).Size(16, 16).Radius(4).Shrink(0).Center().Background(t.Text.Alpha(0.06)).Children(func() {
-			chevronUpDown.standardView(c, t.TextMuted)
-		})
+	pill := a.renderSettingsModelEffortPill(c, t, p, tones, tx, settingsModelEffortPillOpts{
+		key:         "profile-me-pill-" + keyID,
+		engine:      profileEngineIconKey(prof.Driver, prof.ProviderInstanceID),
+		modelName:   modelName,
+		effortLabel: effortLbl,
+		isFast:      isFast,
+		is1M:        is1M,
+		isUltra:     isUltra,
+		isOpen:      isOpen,
+		minWidth:    180,
+		maxWidth:    380,
 	})
 
 	pill.OnClick(func() {

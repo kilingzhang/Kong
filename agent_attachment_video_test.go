@@ -145,7 +145,7 @@ func TestRemoteAttachmentStageTimeoutScalesWithFileSize(t *testing.T) {
 }
 
 func TestMobilePlusSheetShowsPhotosCameraAndFiles(t *testing.T) {
-	a, _, _, _, _, _ := newMobileAdaptiveTestApp(t, false)
+	a, _, _, _, blk, _ := newMobileAdaptiveTestApp(t, false)
 	tx := a.msg()
 	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
 	tt := ui.NewTesterWith(a.view, 393, 852, ui.TesterOptions{Preferences: prefs, Dark: true})
@@ -154,8 +154,9 @@ func TestMobilePlusSheetShowsPhotosCameraAndFiles(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if err := tt.Click(tx.AgentComposerActionsLabel()); err != nil {
-		t.Fatalf("click composer [+]: %v", err)
+	// 1. Paperclip button opens the Attachment sheet with photos, camera, files, and voice attachment (no quick-insert triggers).
+	if err := tt.Click(tx.AgentAttachFiles()); err != nil {
+		t.Fatalf("click composer attach button: %v", err)
 	}
 	tt.Frame()
 	tt.Frame()
@@ -163,11 +164,58 @@ func TestMobilePlusSheetShowsPhotosCameraAndFiles(t *testing.T) {
 	for _, want := range []string{
 		tx.AgentAttachPhotos(),
 		tx.AgentAttachTakePhoto(),
-		tx.AgentAttachFiles(),
-		tx.AgentComposerMentionFile(),
+		tx.AgentAttachChooseFiles(),
+		tx.AgentVoiceAudioNote(),
 	} {
 		if _, ok := tt.AccessByRole(ui.RoleButton, want); !ok {
-			t.Fatalf("missing mobile [+] sheet button %q, texts=%v", want, tt.Texts())
+			t.Fatalf("missing mobile attachment sheet button %q, texts=%v", want, tt.Texts())
+		}
+	}
+	for _, unexpected := range []string{
+		tx.AgentComposerMentionFile(),
+		tx.AgentComposerUseSkill(),
+		tx.AgentComposerSlashCommand(),
+	} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, unexpected); ok {
+			t.Fatalf("unexpected quick-insert item %q inside attachment sheet", unexpected)
+		}
+	}
+
+	// Dismiss attachment sheet by tapping backdrop above it.
+	tt.FingerDown(196, 120)
+	tt.Frame()
+	tt.FingerUp(196, 120)
+	tt.Frame()
+
+	// 2. Focus composer to expose expanded toolbar -> Quick insert (/) button opens ONLY @ / $ / / (no attachment duplicates).
+	pv := a.agent.ensurePaneView(blk.ID)
+	pv.composerFocused = true
+	tt.Frame()
+	tt.Frame()
+
+	if err := tt.Click(tx.AgentComposerActionsLabel()); err != nil {
+		t.Fatalf("click composer quick-insert button: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+
+	for _, want := range []string{
+		tx.AgentComposerMentionFile(),
+		tx.AgentComposerUseSkill(),
+		tx.AgentComposerSlashCommand(),
+	} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, want); !ok {
+			t.Fatalf("missing mobile quick-insert sheet button %q, texts=%v", want, tt.Texts())
+		}
+	}
+	for _, unexpected := range []string{
+		tx.AgentAttachPhotos(),
+		tx.AgentAttachTakePhoto(),
+		tx.AgentAttachChooseFiles(),
+		tx.AgentVoiceAudioNote(),
+	} {
+		if _, ok := tt.AccessByRole(ui.RoleButton, unexpected); ok {
+			t.Fatalf("unexpected duplicate attachment item %q inside quick-insert sheet", unexpected)
 		}
 	}
 }

@@ -473,32 +473,34 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 					panel.Margin(4, 0, 0, 0).Padding(4).Radius(10).MinWidth(180).MaxHeight(260).
 						Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
 						Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.24))
-					seen := map[string]bool{}
-					addBaseOpt := func(val, label string) {
-						if val == "" || seen[val] {
-							return
-						}
-						seen[val] = true
-						it := baseSel.Item(val).Row().AlignItems(ui.Center).Gap(8).Height(workspaceControlSize(c, 26)).Padding(0, 10).Radius(5).Label(label)
-						if it.Highlighted() {
-							it.Background(surf.RowSelected)
-						}
-						it.Children(func() {
-							ui.Text(c, label).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-							if val == effBase {
-								checkIcon.standardView(c, p.Accent).Shrink(0)
+					ui.Scroll(c.Key("git-changes-base-popup-scroll")).Shrink(1).MinHeight(0).Children(func() {
+						seen := map[string]bool{}
+						addBaseOpt := func(val, label string) {
+							if val == "" || seen[val] {
+								return
 							}
-						})
-					}
-					addBaseOpt("HEAD", tx.GitChangesBaseHead())
-					if gp.summary.DefaultBranch != "" && gp.summary.DefaultBranch != "HEAD" {
-						addBaseOpt(gp.summary.DefaultBranch, gp.summary.DefaultBranch)
-					}
-					for _, br := range gp.branches {
-						if !br.Remote {
-							addBaseOpt(br.Name, br.Name)
+							seen[val] = true
+							it := baseSel.Item(val).Row().AlignItems(ui.Center).Gap(8).Height(workspaceControlSize(c, 26)).Padding(0, 12, 0, 10).Radius(5).Label(label)
+							if it.Highlighted() {
+								it.Background(surf.RowSelected)
+							}
+							it.Children(func() {
+								ui.Text(c, label).FontSize(12).TextColor(p.Text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								if val == effBase {
+									checkIcon.standardView(c, p.Accent).Shrink(0)
+								}
+							})
 						}
-					}
+						addBaseOpt("HEAD", tx.GitChangesBaseHead())
+						if gp.summary.DefaultBranch != "" && gp.summary.DefaultBranch != "HEAD" {
+							addBaseOpt(gp.summary.DefaultBranch, gp.summary.DefaultBranch)
+						}
+						for _, br := range gp.branches {
+							if !br.Remote {
+								addBaseOpt(br.Name, br.Name)
+							}
+						}
+					})
 				})
 			}
 

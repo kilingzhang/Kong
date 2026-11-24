@@ -128,19 +128,24 @@ func TestMobileBottomSheetSpringLifecycleAndNativePickers(t *testing.T) {
 		t.Fatal("expected ReduceMotion bottom sheet to close immediately on 1 frame")
 	}
 
-	// 3. Composer [+] Actions bottom sheet on phone (48pt rows).
+	// 3. Composer Quick Insert (/) bottom sheet on phone (48pt rows, exposed when expanded).
+	pv.composerFocused = true
+	tt.Frame()
 	if err := tt.Click(tx.AgentComposerActionsLabel()); err != nil {
-		t.Fatalf("click composer [+]: %v", err)
+		t.Fatalf("click composer quick-insert: %v", err)
 	}
 	tt.Frame()
 	tt.Frame()
 	saveMobileRenderPNG(t, dir, "02-composer-plus-sheet", tt)
 	atRow, ok := tt.AccessByRole(ui.RoleButton, tx.AgentComposerMentionFile())
 	if !ok || atRow.Bounds.H < 44 {
-		t.Fatalf("expected >=44pt mention row inside [+] mobile sheet, ok=%v bounds=%+v", ok, atRow.Bounds)
+		t.Fatalf("expected >=44pt mention row inside quick-insert mobile sheet, ok=%v bounds=%+v", ok, atRow.Bounds)
+	}
+	if _, dup := tt.AccessByRole(ui.RoleButton, tx.AgentAttachPhotos()); dup {
+		t.Fatal("quick-insert mobile sheet must not duplicate attachment actions")
 	}
 	if err := tt.Click(tx.AgentComposerMentionFile()); err != nil {
-		t.Fatalf("click mention in [+] sheet: %v", err)
+		t.Fatalf("click mention in quick-insert sheet: %v", err)
 	}
 	tt.Frame()
 	if pv.draft != "@" {
@@ -1292,4 +1297,158 @@ func TestMobileGH11AttachSheetStaysOpenWithoutFlicker(t *testing.T) {
 		}
 	}
 	saveMobileRenderPNG(t, dir, "gh11-attach-sheet-stable", tt)
+}
+
+func TestMobileCompactPromptSuggestionAndVoiceBarNoClip(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	for _, lang := range []string{"zh-Hans", "en"} {
+		t.Run(lang, func(t *testing.T) {
+			a, _, _, _, blk, sv := newMobileAdaptiveTestApp(t, false)
+			a.prefs.Interface.Language = lang
+			a.setLanguage(lang)
+			a.prefs.Interface.Scheme = 1
+			a.prefs.Developer.PromptSuggestions = true
+			sv.items = []*agentRenderItem{
+				{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Next step"},
+				{ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed", Text: "Ready."},
+			}
+			sv.latestTurnID = "t1"
+			sv.promptSuggestion = &agentsvc.PromptSuggestion{
+				TurnID: "t1",
+				Text:   "Run focused tests and verify no UI clipping",
+			}
+			sv.contentSeq++
+
+			prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+			tt := ui.NewTesterWith(a.view, 375, 812, ui.TesterOptions{Preferences: prefs, Dark: false})
+			tt.SetScale(3)
+			tt.SetInsets(47, 0, 300, 0)
+			pv := a.agent.ensurePaneView(blk.ID)
+			pv.composerFocused = true
+			tt.Frame()
+			tt.Frame()
+
+			saveMobileRenderPNG(t, dir, "compact-375-prompt-suggestion-"+lang, tt)
+
+			tx := a.msg()
+			if !tt.HasText(tx.AgentPromptSuggestionTouchPill()) {
+				t.Fatalf("expected concise touch pill text %q, texts=%v", tx.AgentPromptSuggestionTouchPill(), tt.Texts())
+			}
+			acceptBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentPromptSuggestionAcceptAction())
+			if !ok {
+				t.Fatalf("expected accept button %q", tx.AgentPromptSuggestionAcceptAction())
+			}
+			dismissBtn, ok := tt.AccessByRole(ui.RoleButton, tx.NotifDismiss())
+			if !ok {
+				t.Fatalf("expected dismiss button %q", tx.NotifDismiss())
+			}
+			sendBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentSend())
+			if !ok {
+				t.Fatalf("expected send button %q", tx.AgentSend())
+			}
+			attachBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentAttachFiles())
+			if !ok {
+				t.Fatalf("expected attach button %q", tx.AgentAttachFiles())
+			}
+			plusBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentComposerActionsLabel())
+			if !ok {
+				t.Fatalf("expected quick-insert button %q", tx.AgentComposerActionsLabel())
+			}
+			if acceptBtn.Bounds.H > 32 || acceptBtn.Bounds.H != dismissBtn.Bounds.H {
+				t.Fatalf("expected capsule pill height <= 32 matching dismiss: accept=%+v dismiss=%+v", acceptBtn.Bounds, dismissBtn.Bounds)
+			}
+			if mobileRectsOverlap(attachBtn.Bounds, plusBtn.Bounds) ||
+				mobileRectsOverlap(plusBtn.Bounds, acceptBtn.Bounds) ||
+				mobileRectsOverlap(acceptBtn.Bounds, dismissBtn.Bounds) ||
+				mobileRectsOverlap(dismissBtn.Bounds, sendBtn.Bounds) {
+				t.Fatalf("composer toolbar overlap on 375pt (%s): attach=%+v plus=%+v accept=%+v dismiss=%+v send=%+v",
+					lang, attachBtn.Bounds, plusBtn.Bounds, acceptBtn.Bounds, dismissBtn.Bounds, sendBtn.Bounds)
+			}
+			if voiceBtn, ok := tt.AccessByRole(ui.RoleButton, a.agentMobileVoiceLabel(tx)); ok {
+				if mobileRectsOverlap(voiceBtn.Bounds, acceptBtn.Bounds) || voiceBtn.Bounds.W < 36 {
+					t.Fatalf("voice button clipped or overlapped by suggestion pill (%s): voice=%+v accept=%+v",
+						lang, voiceBtn.Bounds, acceptBtn.Bounds)
+				}
+			} else if voiceBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentVoiceRecord()); ok {
+				if mobileRectsOverlap(voiceBtn.Bounds, acceptBtn.Bounds) || voiceBtn.Bounds.W < 36 {
+					t.Fatalf("voice button clipped or overlapped by suggestion pill (%s): voice=%+v accept=%+v",
+						lang, voiceBtn.Bounds, acceptBtn.Bounds)
+				}
+			}
+
+			// Also verify voice recording bar Cancel / Done buttons fit cleanly inside the clipped toolbar row.
+			rec := newMockVoiceRecorder(1200)
+			if err := rec.Start(filepath.Join(t.TempDir(), "voice.wav")); err != nil {
+				t.Fatalf("start mock voice recorder: %v", err)
+			}
+			a.agent.voice.recorder = rec
+			a.agent.voice.blockID = blk.ID
+			tt.Frame()
+			tt.Frame()
+			saveMobileRenderPNG(t, dir, "compact-375-voice-recording-bar-"+lang, tt)
+			cancelBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentVoiceCancel())
+			if !ok {
+				t.Fatalf("expected voice cancel button %q", tx.AgentVoiceCancel())
+			}
+			doneBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentVoiceDone())
+			if !ok {
+				t.Fatalf("expected voice done button %q", tx.AgentVoiceDone())
+			}
+			if cancelBtn.Bounds.H > 34 || doneBtn.Bounds.H > 34 {
+				t.Fatalf("voice recording bar buttons exceed compact bar height (would clip): cancel=%+v done=%+v", cancelBtn.Bounds, doneBtn.Bounds)
+			}
+			if mobileRectsOverlap(cancelBtn.Bounds, doneBtn.Bounds) {
+				t.Fatalf("voice recording bar buttons overlap: cancel=%+v done=%+v", cancelBtn.Bounds, doneBtn.Bounds)
+			}
+		})
+	}
+}
+
+func TestMobileMemoryCitationCardAndFooterStyle(t *testing.T) {
+	dir := os.Getenv("KONG_RENDER_DIR")
+	a, _, _, sess, _, sv := newMobileAdaptiveTestApp(t, false)
+	a.prefs.Interface.Language = "en"
+	a.setLanguage("en")
+	a.prefs.Interface.Scheme = 1
+	sv.turnCompletedAtMs = map[string]int64{"t1": time.Now().UnixMilli()}
+	sv.items = []*agentRenderItem{
+		{ID: "u1", TurnID: "t1", Kind: "user", Completed: true, Status: "completed", Text: "Check memory sources"},
+		{
+			ID: "a1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "Here is the summary based on your saved notes.",
+			Citations: &agentsvc.MemoryCitationMeta{
+				Entries:   []agentsvc.MemoryCitationEntryMeta{{Path: "MEMORY.md", LineStart: 12, LineEnd: 24, Note: "Benchmark baseline and high concurrency numbers"}},
+				ThreadIDs: []string{"source-session-id"},
+			},
+		},
+	}
+	sv.indexRenderItem(sv.items[0])
+	sv.indexRenderItem(sv.items[1])
+	sv.contentSeq++
+	a.bindActivePaneToSession(sess.ID)
+
+	prefs := ui.Preferences{Pointer: ui.PointerCoarse, NoHover: true, ReduceMotion: true}
+	tt := ui.NewTesterWith(a.view, 402, 874, ui.TesterOptions{Preferences: prefs, Dark: false})
+	tt.SetScale(3)
+	tt.SetInsets(62, 0, 34, 0)
+	tt.Frame()
+	tt.Frame()
+
+	saveMobileRenderPNG(t, dir, "mem-cit-footer-after", tt)
+
+	tx := a.msg()
+	citBtn, ok := tt.AccessByRole(ui.RoleButton, tx.AgentCitationsCount(1))
+	if !ok {
+		t.Fatalf("expected citation button %q", tx.AgentCitationsCount(1))
+	}
+	if citBtn.Bounds.H > 30 {
+		t.Fatalf("expected compact inline citation chip height <= 30 in turn footer, got %+v", citBtn.Bounds)
+	}
+	tt.ClickAt(citBtn.Bounds.X+citBtn.Bounds.W/2, citBtn.Bounds.Y+citBtn.Bounds.H/2)
+	tt.Frame()
+	tt.Frame()
+	saveMobileRenderPNG(t, dir, "mem-cit-sheet-after", tt)
+	if _, ok := tt.AccessByRole(ui.RoleButton, tx.AgentCopySessionID()); !ok {
+		t.Fatalf("expected copy session ID button %q inside mobile citation sheet", tx.AgentCopySessionID())
+	}
 }

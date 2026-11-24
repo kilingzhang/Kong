@@ -147,6 +147,23 @@ func creationHeaderActionButton(c *ui.Context, t *ui.Theme, p uiPalette, surf ag
 	btn.OnClick(onClick)
 }
 
+func creationPopoverButton(
+	c *ui.Context, p uiPalette, tones agentTones, surf agentSurfaceSpec,
+	key, label string, primary, disabled, disableMotion bool,
+	onClick func(),
+) {
+	btn := agentReqActionButton(c, p, tones, surf, key, label, primary, false, disabled, disableMotion, onClick)
+	fg := p.Text
+	if primary {
+		fg = p.AccentOnSolid
+	} else if disabled {
+		fg = tones.Tertiary
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).SingleLine()
+	})
+}
+
 func creationHeaderApplyButton(c *ui.Context, key string, p uiPalette, label string, disabled, disableMotion bool, onClick func()) {
 	btn := ui.ButtonBase(c.Key(key)).
 		Height(22).Padding(0, 10).Radius(11).
@@ -493,20 +510,15 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, t *ui.Theme, p uiPal
 						})
 					}
 					if !hdrLayout.showInlineTimeline {
-						ui.Button(c.Key("creation-open-workshop-btn"), tx.CreationOpenWorkshop()).
-							Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
-							OnClick(func() {
-								pv.creationPopoverOpen = false
-								a.openCreativeWorkshop()
-							})
+						creationPopoverButton(c, p, tones, surf, "creation-open-workshop-btn", tx.CreationOpenWorkshop(), false, false, disableMotion, func() {
+							pv.creationPopoverOpen = false
+							a.openCreativeWorkshop()
+						})
 					}
 					if st.ActiveSlot != "" && st.ActiveSlot != creation.SlotFactory {
-						ui.Button(c.Key("creation-revert-btn"), tx.CreationRevertFactory()).
-							Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
-							Disabled(a.creation.applying).
-							OnClick(func() {
-								a.revertToFactoryBuild()
-							})
+						creationPopoverButton(c, p, tones, surf, "creation-revert-btn", tx.CreationRevertFactory(), false, a.creation.applying, disableMotion, func() {
+							a.revertToFactoryBuild()
+						})
 					}
 				})
 			})
@@ -565,12 +577,10 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, t *ui.Theme, p uiPal
 					}
 					ui.Text(c, msg).FontSize(12).FontWeight(500).TextColor(p.Text).Grow(1).MinWidth(0)
 					if firstID := firstNeedsAdaptFeatureID(st.Features); firstID != "" {
-						ui.Button(c.Key("creation-adapt-first-btn"), tx.CreationAdaptWithAI()).
-							Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
-							OnClick(func() {
-								pv.creationPopoverOpen = false
-								a.adaptCreationMigration(firstID, false)
-							})
+						creationPopoverButton(c, p, tones, surf, "creation-adapt-first-btn", tx.CreationAdaptWithAI(), false, false, disableMotion, func() {
+							pv.creationPopoverOpen = false
+							a.adaptCreationMigration(firstID, false)
+						})
 					}
 				})
 			}
@@ -590,15 +600,13 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, t *ui.Theme, p uiPal
 					Justify(ui.SpaceBetween).AlignItems(ui.Center).MinWidth(0).Children(func() {
 					ui.Text(c, setupPrompt).FontSize(12).TextColor(tones.Secondary).Grow(1).MinWidth(0)
 					if !hdrLayout.showInlineSecondary {
-						ui.PrimaryButton(c.Key("creation-setup-tc-btn"), setupBtn).
-							Height(26).Padding(0, 10).Radius(7).FontSize(11.5).
-							OnClick(func() {
-								if sourceOnly {
-									a.setupCreationSource()
-								} else {
-									a.setupCreationToolchain()
-								}
-							})
+						creationPopoverButton(c, p, tones, surf, "creation-setup-tc-btn", setupBtn, true, false, disableMotion, func() {
+							if sourceOnly {
+								a.setupCreationSource()
+							} else {
+								a.setupCreationToolchain()
+							}
+						})
 					}
 				})
 			}
@@ -674,45 +682,35 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, t *ui.Theme, p uiPal
 								copyLabel = tx.CreationLogsCopied()
 							}
 							services := c.Services()
-							ui.Button(c.Key("creation-copy-logs"), copyLabel).
-								Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
-								OnClick(func() {
-									services.WriteClipboard(copyPayload)
-									se.copiedLogUntil = now.Add(1800 * time.Millisecond)
-								})
+							creationPopoverButton(c, p, tones, surf, "creation-copy-logs", copyLabel, false, false, disableMotion, func() {
+								services.WriteClipboard(copyPayload)
+								se.copiedLogUntil = now.Add(1800 * time.Millisecond)
+							})
 						}
 						if hasLogs {
 							logLabel := tx.CreationShowLogs()
 							if a.creation.bannerLogExpanded {
 								logLabel = tx.CreationHideLogs()
 							}
-							ui.Button(c.Key("creation-toggle-logs"), logLabel).
-								Height(26).Padding(0, 10).Radius(6).FontSize(11.5).
-								OnClick(func() {
-									a.creation.bannerLogExpanded = !a.creation.bannerLogExpanded
-								})
+							creationPopoverButton(c, p, tones, surf, "creation-toggle-logs", logLabel, false, false, disableMotion, func() {
+								a.creation.bannerLogExpanded = !a.creation.bannerLogExpanded
+							})
 						}
 						if showPopoverBuild {
-							ui.Button(c.Key("creation-build-btn"), tx.CreationBuildAction()).
-								Height(26).Padding(0, 10).Radius(7).FontSize(11.5).
-								Disabled(st.BuildRunning || a.creation.applying).
-								OnClick(func() {
-									if !disableMotion {
-										a.creation.ritualBurstAt = c.Now()
-									}
-									a.triggerCreationBuild("", "")
-								})
+							creationPopoverButton(c, p, tones, surf, "creation-build-btn", tx.CreationBuildAction(), false, st.BuildRunning || a.creation.applying, disableMotion, func() {
+								if !disableMotion {
+									a.creation.ritualBurstAt = c.Now()
+								}
+								a.triggerCreationBuild("", "")
+							})
 						}
 						if showPopoverApply {
 							applyLabel := tx.CreationApplyHotSwap()
 							if st.PendingServerChanged {
 								applyLabel = tx.CreationApplyWithServerRestart()
 							}
-							ui.PrimaryButton(c.Key("creation-apply-btn"), applyLabel).
-								Height(26).Padding(0, 10).Radius(7).FontSize(11.5).
-								Disabled(st.BuildRunning || a.creation.applying).
-								OnClick(func() {
-									if !disableMotion {
+							creationPopoverButton(c, p, tones, surf, "creation-apply-btn", applyLabel, true, st.BuildRunning || a.creation.applying, disableMotion, func() {
+								if !disableMotion {
 										a.creation.ritualBurstAt = c.Now()
 									}
 									a.applyPendingCreationBuild()

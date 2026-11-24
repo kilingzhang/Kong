@@ -3,7 +3,6 @@ package main
 import (
 	"strconv"
 
-	"github.com/egoist/mygo/plugins/sfsymbols"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -167,15 +166,10 @@ func (a *app) attachAdaptiveMenuButton(
 
 func (a *app) bindMobileAttachmentPickerSheet(c *ui.Context, p uiPalette, btn ui.Element, blockID string) {
 	tx := a.msg()
-	attachIc := agentPaperclipIcon
 	photoIc := fileImageIcon
-	cameraIc := iconRef{symbol: "camera", weight: sfsymbols.Medium}
+	cameraIc := rdCameraIcon
+	fileIc := fileDocIcon
 	items := []phoneActionSheetItem{
-		{
-			label: tx.AgentAttachFiles(),
-			icon:  &attachIc,
-			run:   func() { a.agentOpenAttachmentPicker(blockID) },
-		},
 		{
 			label: tx.AgentAttachPhotos(),
 			icon:  &photoIc,
@@ -186,6 +180,20 @@ func (a *app) bindMobileAttachmentPickerSheet(c *ui.Context, p uiPalette, btn ui
 			icon:  &cameraIc,
 			run:   func() { a.agentPickImages(blockID, true) },
 		},
+		{
+			label: tx.AgentAttachChooseFiles(),
+			icon:  &fileIc,
+			run:   func() { a.agentOpenAttachmentPicker(blockID) },
+		},
+	}
+	if agentVoiceSupported() {
+		voiceIc := agentAudioWaveIcon
+		items = append(items, phoneActionSheetItem{
+			label:    tx.AgentVoiceAudioNote(),
+			subtitle: tx.AgentVoiceAudioNoteSubtitle(),
+			icon:     &voiceIc,
+			run:      func() { a.agentToggleVoiceRecord(blockID) },
+		})
 	}
 	a.attachAdaptiveMenuButton(c, p, btn, "attach-picker-sheet-"+blockID, tx.AgentAttachFiles(), items)
 }

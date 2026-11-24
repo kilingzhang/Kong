@@ -549,6 +549,10 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.observeIdlePointerActivity(root, c)
 	a.armScreensaverIdleTimer(c)
+	if a.extUI.mobilePreview != nil {
+		a.renderMobileExtensionPreview(c, t, p, vp)
+		return
+	}
 	onboardProg := a.onboardingVisibilityProgress(root, c)
 	if a.onboarding.open && onboardProg >= 0.999 {
 		a.onboardingView(c, t, p, m, h, bar)
@@ -818,14 +822,27 @@ func (a *app) renderDesktopWorkspace(c *ui.Context, t *ui.Theme, p uiPalette, m 
 						title, icon := a.windowTabMeta(tx, w)
 						a.windowTabRow(c, t, p, m, w, title, icon)
 					}
-					ui.Button(c.Key("top-add-tab"), tx.LayoutNewTab()).Height(m.ControlHeight).FontSize(m.SmallFont).Radius(6).OnClick(func() {
+					toolbarBtn := func(key, label string, onClick func()) {
+						btn := ui.ButtonBase(c.Key(key)).Height(m.ControlHeight).Padding(0, 10).Radius(6).Center().Shrink(0).
+							Background(p.SurfaceSubtle).Border(0.5, p.Border).Label(label)
+						if btn.Pressed() {
+							btn.Background(p.Pressed)
+						} else if btn.Hovered() {
+							btn.Background(p.Hover)
+						}
+						btn.Children(func() {
+							ui.Text(c, label).FontSize(m.SmallFont).FontWeight(500).TextColor(p.Text).SingleLine()
+						})
+						btn.OnClick(onClick)
+					}
+					toolbarBtn("top-add-tab", tx.LayoutNewTab(), func() {
 						a.ensureLayout().addWindow(blockKindAgentChat)
 					})
-					ui.Button(c.Key("top-add-terminal-tab"), tx.LayoutNewTerminalTab()).Height(m.ControlHeight).FontSize(m.SmallFont).Radius(6).OnClick(func() {
+					toolbarBtn("top-add-terminal-tab", tx.LayoutNewTerminalTab(), func() {
 						a.openNewTerminalInWorkspace("tab", "")
 					})
 					ui.Box(c).Grow(1)
-					ui.Button(c, tx.SettingsEllipsis()).OnClick(a.openSettings)
+					toolbarBtn("top-settings-btn", tx.SettingsEllipsis(), a.openSettings)
 				})
 			})
 			a.renderContentSlot(c, t, p, m, 40, 1)
@@ -1011,8 +1028,8 @@ func (a *app) sidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics, barH
 		})
 		topPadding := float32(2)
 		if a.fullScreen {
-			// Keep the project list below the revealed native traffic-light capsule.
-			topPadding = 8
+			// Keep the search header below the revealed native traffic-light capsule in macOS full screen.
+			topPadding = 30
 		}
 		a.renderAgentSidebarBody(c, t, p, m, wl, topPadding)
 		// The reference app separates the glass sidebar from the pane with a one point line
@@ -1444,6 +1461,8 @@ func (a *app) ensureMainWindow() *mygo.Window {
 		a.agentStopAllAudioAndRecording()
 		if a.win == w {
 			a.win = nil
+			a.closeMobileExtensionPreview()
+			a.closeAllInlineRyugi()
 			a.windowMinimized = false
 			a.appliedVibrancy = ""
 		}

@@ -44,7 +44,7 @@ const (
 	feedbackTextRedactMaxBytes  = 4 << 20  // redact secrets/paths in text/log attachments <= 4 MiB before upload
 	feedbackHTTPTimeout         = 45 * time.Second
 	feedbackUploadTimeout       = 10 * time.Minute // generous per-attachment streaming timeout for large recordings
-	mobileCapturePromptTTL      = 12 * time.Second
+	mobileCapturePromptTTL      = 6 * time.Second
 )
 
 type feedbackAttachment struct {

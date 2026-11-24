@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"image/png"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -101,6 +102,21 @@ func TestShouldAllowQuitGate(t *testing.T) {
 	a.allowQuit = true
 	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
 		t.Fatal("tray quit should be allowed")
+	}
+
+	// Automated or isolated test instances must exit cleanly instead of hiding to tray.
+	a = newApp()
+	a.tray = &mygo.Tray{}
+	a.server.cfg.StateDir = t.TempDir()
+	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
+		t.Fatal("isolated state dir test instance must allow quit without hiding to tray")
+	}
+
+	a = newApp()
+	a.tray = &mygo.Tray{}
+	t.Setenv("MYGO_AUTOMATION", filepath.Join(t.TempDir(), "auto.sock"))
+	if !a.shouldAllowQuit(&mygo.QuitEvent{}) {
+		t.Fatal("MYGO_AUTOMATION test instance must allow quit without hiding to tray")
 	}
 }
 

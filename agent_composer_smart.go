@@ -1253,8 +1253,14 @@ func (a *app) renderAgentComposerChips(
 					dur = a.agentMediaDuration(m)
 				}
 				canPlay := src != "" && !loadingRemote
+				audioChipH := float32(30)
+				playBtnSz := float32(20)
+				if a.useTouchUI(c) {
+					audioChipH = 40
+					playBtnSz = 28
+				}
 				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
-					Height(30).Padding(0, 5, 0, 5).Radius(8).Gap(6).AlignItems(ui.Center).
+					Height(audioChipH).Padding(0, 5, 0, 5).Radius(8).Gap(6).AlignItems(ui.Center).
 					Background(surf.SegmentTrackBg).Border(0.5, surf.PopoverBorder).Children(func() {
 					playIcon := agentPlayIcon
 					playLbl := tx.AgentAudioPlay()
@@ -1266,7 +1272,7 @@ func (a *app) renderAgentComposerChips(
 						playLbl = tx.AgentAudioStop()
 					}
 					playBtn := ui.ButtonBase(c.Key("chip-play-"+blk.ID+"-"+strconv.Itoa(i))).
-						Size(20, 20).Radius(10).Center().Shrink(0).
+						Size(playBtnSz, playBtnSz).Radius(playBtnSz / 2).Center().Shrink(0).
 						Background(p.Accent.Alpha(0.14)).Label(playLbl).Tooltip(playLbl).Disabled(!canPlay)
 					if canPlay {
 						if playBtn.Pressed() {
@@ -1362,15 +1368,22 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 			agentMicIcon.standardView(c, p.WarningOnContainer).Shrink(0)
 			ui.Text(c, msg).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 
+			bannerBtnH := float32(22)
+			bannerBtnR := float32(6)
+			if a.useTouchUI(c) {
+				bannerBtnH = 32
+				bannerBtnR = bannerBtnH / 2
+			}
 			settingsBtn := ui.ButtonBase(c.Key("voice-open-settings-"+blk.ID)).
-				Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).
+				Height(bannerBtnH).Padding(0, 10).Radius(bannerBtnR).Center().Shrink(0).
 				Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.35)).
 				Label(tx.AgentVoiceOpenSettings()).Tooltip(tx.AgentVoiceOpenSettings())
 			if settingsBtn.Pressed() {
 				settingsBtn.Background(p.Warning.Alpha(0.28))
-			} else if settingsBtn.Hovered() {
+			} else if touchHover(c, settingsBtn) {
 				settingsBtn.Background(p.Warning.Alpha(0.24))
 			}
+			applyTouchPressScale(c, settingsBtn, 0.95, a.agentMotionDisabled(c))
 			settingsBtn.Children(func() {
 				ui.Text(c, tx.AgentVoiceOpenSettings()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
 			})
@@ -1378,12 +1391,19 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 				a.agentOpenMicSettings()
 			})
 
+			dismissSize := float32(20)
+			if a.useTouchUI(c) {
+				dismissSize = 30
+			}
 			dismissBtn := ui.ButtonBase(c.Key("voice-denied-dismiss-"+blk.ID)).
-				Size(20, 20).Radius(5).Center().Shrink(0).
+				Size(dismissSize, dismissSize).Radius(dismissSize / 2).Center().Shrink(0).
 				Label(tx.AgentRemoveChip()).Tooltip(tx.AgentRemoveChip())
-			if dismissBtn.Hovered() {
+			if dismissBtn.Pressed() {
+				dismissBtn.Background(p.Pressed)
+			} else if touchHover(c, dismissBtn) {
 				dismissBtn.Background(surf.RowHover)
 			}
+			applyTouchPressScale(c, dismissBtn, 0.92, a.agentMotionDisabled(c))
 			dismissBtn.Children(func() {
 				closeIcon.standardView(c, p.WarningOnContainer)
 			})
@@ -1415,15 +1435,22 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 			ui.Text(c, tx.AgentModalityMismatch(modelLabel, modWord)).FontSize(11.5).TextColor(p.WarningOnContainer).Grow(1).MinWidth(0).Selectable()
 
 			if best, ok := a.agentFindBestModelWithModalityForEngine(modSID, modEngine, effModel, unsup); ok {
+				modBtnH := float32(22)
+				modBtnR := float32(6)
+				if a.useTouchUI(c) {
+					modBtnH = 32
+					modBtnR = modBtnH / 2
+				}
 				switchBtn := ui.ButtonBase(c.Key("modality-switch-"+blk.ID)).
-					Height(22).Padding(0, 8).Radius(6).Center().Shrink(0).
+					Height(modBtnH).Padding(0, 10).Radius(modBtnR).Center().Shrink(0).
 					Background(p.Warning.Alpha(0.18)).Border(0.5, p.Warning.Alpha(0.35)).
 					Label(tx.AgentModalitySwitchModel()).Tooltip(tx.AgentModalitySwitchModel())
 				if switchBtn.Pressed() {
 					switchBtn.Background(p.Warning.Alpha(0.28))
-				} else if switchBtn.Hovered() {
+				} else if touchHover(c, switchBtn) {
 					switchBtn.Background(p.Warning.Alpha(0.24))
 				}
+				applyTouchPressScale(c, switchBtn, 0.95, a.agentMotionDisabled(c))
 				switchBtn.Children(func() {
 					ui.Text(c, tx.AgentModalitySwitchModel()).FontSize(11).FontWeight(500).TextColor(p.WarningOnContainer).SingleLine()
 				})
@@ -1439,7 +1466,7 @@ func (a *app) renderAgentComposerVoiceAndModalityNotices(
 
 func (a *app) renderAgentVoiceRecordingBar(
 	c *ui.Context, p uiPalette, surf agentSurfaceSpec, tones agentTones,
-	tx locales.Messages, blk *UIBlock, disableMotion bool,
+	tx locales.Messages, blk *UIBlock, barHeight float32, disableMotion bool,
 ) {
 	if disableMotion {
 		c.After(250 * time.Millisecond)
@@ -1510,37 +1537,50 @@ func (a *app) renderAgentVoiceRecordingBar(
 		}
 	})
 
+	recBtnH := float32(26)
+	recBtnR := float32(7)
+	recPadX := float32(10)
+	if usesTouchControls(c) {
+		if barHeight <= 0 {
+			barHeight = 40
+		}
+		recBtnH = max(26, min(barHeight-4, float32(32)))
+		recBtnR = recBtnH / 2
+		recPadX = 12
+	}
+
 	cancelBtn := ui.ButtonBase(c.Key("voice-cancel-"+blk.ID)).
-		Height(workspaceControlSize(c, 26)).Padding(0, 10).Radius(7).Center().Shrink(0).
+		Height(recBtnH).Padding(0, recPadX).Radius(recBtnR).Center().Shrink(0).KeepFocus().
 		Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).
 		Label(tx.AgentVoiceCancel()).Tooltip(tx.AgentVoiceCancel())
 	if cancelBtn.Pressed() {
 		cancelBtn.Background(p.Pressed)
-	} else if cancelBtn.Hovered() {
+	} else if touchHover(c, cancelBtn) {
 		cancelBtn.Background(surf.RowHover)
 	}
+	applyTouchPressScale(c, cancelBtn, 0.95, disableMotion)
 	cancelBtn.Children(func() {
 		ui.Text(c, tx.AgentVoiceCancel()).FontSize(11.5).FontWeight(500).TextColor(tones.Secondary).SingleLine()
 	})
 	cancelBtn.OnClick(func() {
+		a.touchHapticLight(c)
 		a.agentCancelVoiceRecord(blk.ID)
 	})
 
 	doneBtn := ui.ButtonBase(c.Key("voice-done-"+blk.ID)).
-		Height(workspaceControlSize(c, 26)).Padding(0, 10).Radius(7).Center().Shrink(0).
+		Height(recBtnH).Padding(0, recPadX).Radius(recBtnR).Center().Shrink(0).KeepFocus().
 		Background(p.Accent).Label(tx.AgentVoiceDone()).Tooltip(tx.AgentVoiceDone())
 	if doneBtn.Pressed() {
 		doneBtn.Background(p.Accent.Alpha(0.85))
-		if !disableMotion {
-			doneBtn.Scale(0.96, 0.96)
-		}
-	} else if doneBtn.Hovered() {
+	} else if touchHover(c, doneBtn) {
 		doneBtn.Background(p.Accent.Alpha(0.92))
 	}
+	applyTouchPressScale(c, doneBtn, 0.95, disableMotion)
 	doneBtn.Children(func() {
 		ui.Text(c, tx.AgentVoiceDone()).FontSize(11.5).FontWeight(500).TextColor(p.AccentOnSolid).SingleLine()
 	})
 	doneBtn.OnClick(func() {
+		a.touchHapticMedium(c)
 		a.agentFinishVoiceRecord(blk.ID)
 	})
 }
@@ -3461,8 +3501,14 @@ func (a *app) renderAgentContextFooter(
 		if compacting {
 			compactLabel = tx.AgentCompactingAction()
 		}
+		compactBtnH := float32(28)
+		compactBtnR := float32(8)
+		if sheet || usesTouchControls(c) {
+			compactBtnH = 38
+			compactBtnR = 10
+		}
 		compactBtn := ui.ButtonBase(c.Key("composer-compact-btn-"+blk.ID)).
-			Height(28).Padding(0, 12).Radius(8).Center().
+			Height(compactBtnH).Padding(0, 12).Radius(compactBtnR).Center().
 			Label(compactLabel).Disabled(compacting)
 		if fullWidth {
 			compactBtn.FillWidth()

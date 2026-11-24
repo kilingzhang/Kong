@@ -24,7 +24,7 @@ func (a *app) quitFromTray() {
 }
 
 func (a *app) shouldAllowQuit(e *mygo.QuitEvent) bool {
-	if e != nil && e.SessionEnding {
+	if (e != nil && e.SessionEnding) || a.isTestAutoQuit() {
 		a.allowQuit = true
 		return true
 	}
@@ -63,6 +63,7 @@ func (a *app) configureLifecycle() {
 		a.stopUpdaterRuntime()
 		a.stopAppleCloudRuntime()
 		a.shutdownRemoteHub()
+		a.stopIsolatedServerIfIdle()
 		a.disconnectServerClient()
 		if a.tray != nil {
 			a.closeTrayPanel()

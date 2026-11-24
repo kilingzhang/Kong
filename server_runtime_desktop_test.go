@@ -3,16 +3,27 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"kong/internal/kongd"
 )
 
 func TestEnsureLocalServerConfigKeepsLegacyEndpoint(t *testing.T) {
-	stateDir := t.TempDir()
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(fakeHome, "Library", "Application Support"))
+	t.Setenv("KONG_STATE_DIR", "")
+	stateDir, err := kongd.ProductionStateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	legacyEndpoint := "unix:///Users/oldhome/Library/Application%20Support/Kong/server.sock"
 	cfg, err := kongd.ResolveConfig(kongd.Config{
 		StateDir:   stateDir,
@@ -57,7 +68,6 @@ func TestEnsureLocalServerConfigKeepsLegacyEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Setenv("KONG_STATE_DIR", stateDir)
 	t.Setenv("KONG_SERVER", "unix:///tmp/foreign-kong.sock")
 	t.Setenv("KONG_SERVER_SOCK", "/tmp/foreign-kong.sock")
 
@@ -69,7 +79,93 @@ func TestEnsureLocalServerConfigKeepsLegacyEndpoint(t *testing.T) {
 	if a.server.cfg.Endpoint != legacyEndpoint {
 		t.Fatalf("endpoint = %q, want legacy %q", a.server.cfg.Endpoint, legacyEndpoint)
 	}
-	if !a.server.cfg.KeepAlive {
-		t.Fatal("app-owned local server must keep launchd KeepAlive enabled")
+	if !a.server.cfg.KeepAlive || a.server.cfg.ExitEmpty {
+		t.Fatalf("production app server config = %+v, want KeepAlive=true ExitEmpty=false", a.server.cfg)
+	}
+}
+
+func TestEnsureLocalServerConfigIsolatesTestStateDir(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("KONG_STATE_DIR", stateDir)
+	t.Setenv("MYGO_AUTOMATION", "")
+
+	a := newApp()
+	a.ensureLocalServerConfig()
+	if a.server.cfg.StateDir != stateDir {
+		t.Fatalf("state dir = %q, want %q", a.server.cfg.StateDir, stateDir)
+	}
+	if a.server.cfg.KeepAlive {
+		t.Fatal("isolated test state dir must disable KeepAlive")
+	}
+	if !a.server.cfg.ExitEmpty {
+		t.Fatal("isolated test state dir must enable ExitEmpty")
+	}
+}
+
+func TestStopIsolatedServerIfIdleRespectsOtherClients(t *testing.T) {
+	t.Setenv(kongd.EnvRemoteHostLockDir, t.TempDir())
+	cfg, err := kongd.ResolveConfig(kongd.Config{
+		StateDir:  t.TempDir(),
+		ExitEmpty: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := kongd.NewServer(cfg, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, err := kongd.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.Running {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	c1, boot1, err := kongd.Connect(ctx, kongd.ClientOptions{Config: cfg, ClientLabel: "app-1", AutoStart: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, _, err := kongd.Connect(ctx, kongd.ClientOptions{Config: cfg, ClientLabel: "app-2", AutoStart: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := newApp()
+	a.server.cfg = cfg
+	a.server.client = c1
+	a.server.connected = true
+	a.server.status = boot1.ServerStatus
+
+	// With another client connected, stopIsolatedServerIfIdle leaves the server alive.
+	a.stopIsolatedServerIfIdle()
+	select {
+	case err := <-done:
+		t.Fatalf("server exited while another client was connected: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	c2.Close(ctx)
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		if st, err := kongd.ProbeStatus(ctx, cfg.SocketPath); err == nil && st.ClientCount == 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	a.stopIsolatedServerIfIdle()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("server returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("isolated server did not stop immediately when idle on app quit")
 	}
 }

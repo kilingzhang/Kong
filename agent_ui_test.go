@@ -7301,8 +7301,9 @@ func TestAgentJumpLatestPillHoverStaysOpaque(t *testing.T) {
 	minLuminance := func(img *image.RGBA, r ui.Rect) int {
 		midY := int(r.Y + r.H/2)
 		best := 255
-		for y := midY - 5; y <= midY+5; y++ {
-			for x := int(r.X) + 3; x <= int(r.X)+10; x++ {
+		// Sample the pill face clear of the centered 16x16 chevron icon and outer border.
+		for y := midY - 3; y <= midY+3; y++ {
+			for x := int(r.X) + 3; x <= int(r.X)+6; x++ {
 				px := img.RGBAAt(x, y)
 				if lum := (299*int(px.R) + 587*int(px.G) + 114*int(px.B)) / 1000; lum < best {
 					best = lum

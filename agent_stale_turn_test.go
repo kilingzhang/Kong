@@ -260,6 +260,49 @@ func TestAgentHydrateClearsStaleActiveTurn(t *testing.T) {
 	assertStaleTurnSettled(t, sv, "interrupted")
 }
 
+func TestAgentSupplementalHydratePreservesTranscript(t *testing.T) {
+	a := newApp()
+	const sid = "supplemental-review"
+	session := agentsvc.Session{ID: sid, Status: "running"}
+	sv := a.agent.ensureSessionView(sid)
+	user := &agentRenderItem{ID: "user", TurnID: "first", Kind: "user", SentAtMs: 10, Completed: true}
+	answer := &agentRenderItem{ID: "answer", TurnID: "first", Kind: "assistant", Text: "cached", CompletedAtMs: 30, Completed: true}
+	stream := &agentRenderItem{ID: "stream", TurnID: "second", Kind: "assistant", Text: "streaming", StartedAtMs: 40}
+	sv.items = []*agentRenderItem{user, answer, stream}
+	sv.rebuildItemIndexes()
+	sv.truncated, sv.oldestLoadedTurnID, sv.latestTurnID = true, "first", "second"
+	partial := agentsvc.HydrateResult{
+		Session: session, ActiveTurnID: "second", LastSeq: 4,
+		SupplementalItems: []agentsvc.SupplementalHistoryItem{{
+			TurnID: "first",
+			Item: agentsvc.TurnItem{ID: "card", Kind: agentsvc.TurnItemKindExtensionArtifact, StartedAtMs: 20, CompletedAtMs: 20,
+				ArtifactCard: &agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "review", UpdatedAtMs: 20}},
+		}},
+	}
+	a.applyAgentHydrateResult(partial)
+	card := sv.lookupRenderItem("first", "card")
+	if len(sv.items) != 4 || card == nil || sv.items[0] != user || sv.items[1] != card || sv.items[2] != answer || sv.items[3] != stream {
+		t.Fatalf("supplemental card must be inserted between existing rows: %+v", sv.items)
+	}
+	partial.SupplementalItems[0].Item.ArtifactCard.Status = "submitted"
+	partial.SupplementalItems[0].Item.ArtifactCard.UpdatedAtMs = 60
+	a.applyAgentHydrateResultWithMode(partial, true)
+	partial.SupplementalItems[0].Item.ArtifactCard.Status = "ready"
+	partial.SupplementalItems[0].Item.ArtifactCard.UpdatedAtMs = 20
+	partial.LastSeq, partial.ActiveTurnID, partial.Session.Status = 3, "", "idle"
+	a.applyAgentHydrateResultWithMode(partial, true)
+	if len(sv.items) != 4 || sv.items[1] != card || card.ArtifactCard.Status != "submitted" ||
+		stream.Text != "streaming" || stream.Completed || sv.activeTurnID != "second" || sv.lastSeq != 4 ||
+		!sv.truncated || sv.oldestLoadedTurnID != "first" || sv.latestTurnID != "second" {
+		t.Fatalf("refresh or delayed history replaced live or paging state: %+v", sv.items)
+	}
+	cold := newApp()
+	cold.applyAgentHydrateResult(partial)
+	if rows := cold.agent.ensureSessionView(sid).items; len(rows) != 1 || rows[0].ID != "card" || rows[0].TurnID != "first" {
+		t.Fatalf("cold client missing the review: %+v", rows)
+	}
+}
+
 func TestAgentHydrateSettlesPersistedRunningTurnWhenSessionInterrupted(t *testing.T) {
 	a := newApp()
 

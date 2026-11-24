@@ -449,21 +449,16 @@ func (a *app) renderAgentSubagentRow(
 		if showClaudeStop {
 			ui.Row(c.Key("subagent-row-bar-"+firstNonEmptyString(it.ID, targetID, "item"))).FillWidth().MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 				renderRowBtn()
-				stopBtn := ui.ButtonBase(c.Key("subagent-row-stop-"+firstNonEmptyString(it.ID, targetID, "item"))).
-					Height(20).Padding(0, 7).Radius(6).Center().Shrink(0).
-					Background(p.DangerContainer).
-					Label(tx.AgentStopTaskAction()).
-					Tooltip(tx.AgentSubagentStopHint())
-				if stopBtn.Hovered() {
-					stopBtn.Background(p.Danger.Alpha(0.20))
-				}
-				stopBtn.Children(func() {
-					ui.Text(c, tx.AgentStopTaskAction()).FontSize(10.5).FontWeight(500).TextColor(p.DangerOnContainer).SingleLine()
-				})
-				stopBtn.OnClick(func() {
-					a.stopClaudeTaskForSession(blockID, claudeTaskID)
-					c.Services().Invalidate()
-				})
+				a.renderAgentStopTaskButton(
+					c, p, tones, tx,
+					"subagent-row-stop-"+firstNonEmptyString(it.ID, targetID, "item"),
+					blockID+":subagent:"+claudeTaskID,
+					tx.AgentSubagentStopHint(),
+					9, 0, a.agentMotionDisabled(c),
+					func() {
+						a.stopClaudeTaskForSession(blockID, claudeTaskID)
+					},
+				)
 			})
 		} else {
 			renderRowBtn()
