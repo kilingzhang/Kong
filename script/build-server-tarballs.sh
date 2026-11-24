@@ -41,10 +41,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: script/build-server-tarballs.sh [--out-dir DIR] [--sign "Developer ID ..."] [--app-icon PATH] [--targets "linux-amd64 linux-arm64 darwin-arm64 darwin-amd64"] [--jobs N]
+Usage: script/build-server-tarballs.sh [--out-dir DIR] [--sign "Developer ID ..."] [--app-icon PATH] [--targets "linux-amd64 linux-arm64 darwin-arm64 darwin-amd64 windows-amd64"] [--jobs N]
 
 Builds standalone headless Kong server archives:
-  kong-server-<version>-<os>-<arch>.tar.gz (bin/kong + lib/libghostty-vt.<ext>; macOS also gets lib/AppIcon.icns)
+  kong-server-<version>-<os>-<arch>.tar.gz (bin/kong[.exe] + lib/[lib]ghostty-vt.<ext>; macOS also gets lib/AppIcon.icns)
 --jobs defaults to 4 and can also be set with KONG_SERVER_JOBS.
 EOF
       exit 0
@@ -135,6 +135,24 @@ PY
   printf '%s' "$lib_name"
 }
 
+codesign_with_retry() {
+  local attempt=1
+  local max_attempts=4
+  local delay=2
+  while true; do
+    if /usr/bin/codesign "$@"; then
+      return 0
+    fi
+    if [ "$attempt" -ge "$max_attempts" ]; then
+      return 1
+    fi
+    echo "warning: codesign failed (attempt ${attempt}/${max_attempts}), retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+  done
+}
+
 build_server_target() {
   local target="$1"
   local goos="${target%-*}"
@@ -143,44 +161,35 @@ build_server_target() {
   local stage_dir
   local lib_name
   local helper_app helper_contents
-  local lipo_arch hostcap_slice hostcap_source candidate
+  local lipo_arch candidate
   local applecloud_source helper_entitlements helper_entitlements_effective
 
   stage_dir="$(mktemp -d /tmp/kong-server-stage.XXXXXX)"
   echo "==> Building standalone server for ${goos}/${goarch} (${archive_name})"
   mkdir -p "$stage_dir/bin" "$stage_dir/lib"
-  CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOWORK=off \
-    go build -trimpath -ldflags "-s -w" -o "$stage_dir/bin/kong" ./cmd/kong
-  chmod 0755 "$stage_dir/bin/kong"
-
-  lib_name="$(fetch_ghostty_lib "${goos}-${goarch}" "$stage_dir/lib")"
 
   if [ "$goos" = "darwin" ]; then
+    # The Darwin archives ship a self-contained pre-signed Kong Server.app so a
+    # remote Mac can offer the desktop without a local signing key (spec 18.4).
+    # Deduplicate bin/kong and lib/* as relative symlinks into Kong Server.app
+    # so the archive avoids shipping two 40+ MB copies of kong and dylibs.
     if [ ! -f "$APP_ICON" ]; then
       echo "error: AppIcon.icns missing for macOS server bundle: $APP_ICON (use --app-icon)" >&2
       exit 1
     fi
-    cp "$APP_ICON" "$stage_dir/lib/AppIcon.icns"
-    chmod 0644 "$stage_dir/lib/AppIcon.icns"
-  fi
-
-  if [ "$goos" = "darwin" ] && [ -n "$SIGN_ID" ] && [ "$(uname -s)" = "Darwin" ]; then
-    /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$stage_dir/lib/$lib_name"
-    /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$stage_dir/bin/kong"
-  fi
-
-  if [ "$goos" = "darwin" ]; then
-    # The Darwin archives ship a pre-signed helper app so a remote Mac can
-    # offer the desktop without a local signing key (spec 18.4).
     helper_app="$stage_dir/Kong Server.app"
     helper_contents="$helper_app/Contents"
     mkdir -p "$helper_contents/MacOS" "$helper_contents/Resources" "$helper_contents/Frameworks"
-    cp "$stage_dir/bin/kong" "$helper_contents/MacOS/kong"
+    CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOWORK=off \
+      go build -trimpath -ldflags "-s -w" -o "$helper_contents/MacOS/kong" ./cmd/kong
     chmod 0755 "$helper_contents/MacOS/kong"
     cp "$APP_ICON" "$helper_contents/Resources/AppIcon.icns"
     chmod 0644 "$helper_contents/Resources/AppIcon.icns"
-    cp "$stage_dir/lib/$lib_name" "$helper_contents/Resources/$lib_name"
-    chmod 0644 "$helper_contents/Resources/$lib_name"
+    lib_name="$(fetch_ghostty_lib "${goos}-${goarch}" "$helper_contents/Resources")"
+    ln -s "../Kong Server.app/Contents/MacOS/kong" "$stage_dir/bin/kong"
+    ln -s "../Kong Server.app/Contents/Resources/$lib_name" "$stage_dir/lib/$lib_name"
+    ln -s "../Kong Server.app/Contents/Resources/AppIcon.icns" "$stage_dir/lib/AppIcon.icns"
+
     case "$goarch" in
       amd64) lipo_arch="x86_64" ;;
       *) lipo_arch="$goarch" ;;
@@ -216,10 +225,14 @@ build_server_target() {
       echo "error: libApplecloud.dylib with ${lipo_arch} slice is missing for darwin-${goarch}" >&2
       exit 1
     fi
-    cp "$applecloud_source" "$helper_contents/Frameworks/libApplecloud.dylib"
+    cp -L "$applecloud_source" "$helper_contents/Frameworks/libApplecloud.dylib"
     chmod 0755 "$helper_contents/Frameworks/libApplecloud.dylib"
     irohp2p_source=""
-    for candidate in "$APP_BUNDLE/Contents/Frameworks/libIrohp2p.dylib" "$REPO_ROOT/.mygo/native/darwin-${goarch}/libIrohp2p.dylib"; do
+    for candidate in \
+      "$APP_BUNDLE/Contents/Frameworks/libIrohp2p.dylib" \
+      "$APP_BUNDLE/Contents/Resources/libIrohp2p.dylib" \
+      "$REPO_ROOT/.mygo/native/darwin-${goarch}/libIrohp2p.dylib"
+    do
       if [ -f "$candidate" ] &&
          /usr/bin/lipo -archs "$candidate" 2>/dev/null | tr ' ' '\n' | grep -qx "$lipo_arch"; then
         irohp2p_source="$candidate"
@@ -227,56 +240,11 @@ build_server_target() {
       fi
     done
     if [ -n "$irohp2p_source" ]; then
-      cp "$irohp2p_source" "$helper_contents/Frameworks/libIrohp2p.dylib"
+      cp -L "$irohp2p_source" "$helper_contents/Frameworks/libIrohp2p.dylib"
       chmod 0755 "$helper_contents/Frameworks/libIrohp2p.dylib"
     fi
-    if [ -d "$REPO_ROOT/internal/hostcap/swift" ] && [ "$(uname -s)" = "Darwin" ]; then
-      hostcap_slice="$REPO_ROOT/.mygo/native/darwin-${goarch}/libHostcap.dylib"
-      hostcap_source=""
-      # The signed app already carries the universal library built from the
-      # current sources. Prefer it so Darwin archives can build in parallel.
-      for candidate in "$HOSTCAP_APP"; do
-        if [ -f "$candidate" ] && /usr/bin/lipo -archs "$candidate" 2>/dev/null | tr ' ' '\n' | grep -qx "$lipo_arch"; then
-          hostcap_source="$candidate"
-          break
-        fi
-      done
-      if [ -z "$hostcap_source" ]; then
-        rm -f "$hostcap_slice"
-        if ! (cd "$REPO_ROOT" && GOWORK=off go tool mygo native build -target "darwin-${goarch}" -lang swift internal/hostcap); then
-          echo "error: failed to build libHostcap.dylib for darwin-${goarch}" >&2
-          exit 1
-        fi
-        for candidate in "$hostcap_slice" "$REPO_ROOT/build/darwin-${goarch}/Kong.app/Contents/Frameworks/libHostcap.dylib"; do
-          if [ -f "$candidate" ] && /usr/bin/lipo -archs "$candidate" 2>/dev/null | tr ' ' '\n' | grep -qx "$lipo_arch"; then
-            hostcap_source="$candidate"
-            break
-          fi
-        done
-      fi
-      if [ -z "$hostcap_source" ]; then
-        # MyGo publishes Hostcap as a darwin-universal archive. Reuse that
-        # archive when the per-architecture native build leaves only a
-        # manifest behind.
-        universal_archive="$(ls -t "$REPO_ROOT"/.mygo/native/release/Hostcap-darwin-universal-*.tar.gz 2>/dev/null | head -n 1 || true)"
-        if [ -n "$universal_archive" ]; then
-          mkdir -p "$REPO_ROOT/.mygo/native/darwin-${goarch}"
-          if tar -xzf "$universal_archive" -C "$REPO_ROOT/.mygo/native/darwin-${goarch}" libHostcap.dylib 2>/dev/null; then
-            candidate="$REPO_ROOT/.mygo/native/darwin-${goarch}/libHostcap.dylib"
-            if [ -f "$candidate" ] &&
-               /usr/bin/lipo -archs "$candidate" 2>/dev/null | tr ' ' '\n' | grep -qx "$lipo_arch"; then
-              hostcap_source="$candidate"
-            fi
-          fi
-        fi
-      fi
-      if [ -z "$hostcap_source" ]; then
-        echo "error: libHostcap.dylib with ${lipo_arch} slice is missing for darwin-${goarch}" >&2
-        exit 1
-      fi
-      /usr/bin/lipo -info "$hostcap_source"
-      cp "$hostcap_source" "$helper_contents/Frameworks/libHostcap.dylib"
-      chmod 0755 "$helper_contents/Frameworks/libHostcap.dylib"
+    if [ -n "$REMOTEHOST_DYLIB" ]; then
+      install -m 755 "$REMOTEHOST_DYLIB" "$helper_contents/Frameworks/libRemotehost.dylib"
     fi
     python3 - "$helper_contents/Info.plist" "$CFG_VERSION" <<'PY'
 import plistlib
@@ -350,17 +318,17 @@ PY
         fi
       done
       cp "$APP_PROFILE" "$helper_contents/embedded.provisionprofile"
-      /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Resources/$lib_name"
-      if [ -f "$helper_contents/Frameworks/libHostcap.dylib" ]; then
-        /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Frameworks/libHostcap.dylib"
+      codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Resources/$lib_name"
+      if [ -f "$helper_contents/Frameworks/libRemotehost.dylib" ]; then
+        codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Frameworks/libRemotehost.dylib"
       fi
-      /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Frameworks/libApplecloud.dylib"
+      codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Frameworks/libApplecloud.dylib"
       if [ -f "$helper_contents/Frameworks/libIrohp2p.dylib" ]; then
-        /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Frameworks/libIrohp2p.dylib"
+        codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper_contents/Frameworks/libIrohp2p.dylib"
       fi
-      /usr/bin/codesign --force --options runtime --timestamp --entitlements "$helper_entitlements" \
+      codesign_with_retry --force --options runtime --timestamp --entitlements "$helper_entitlements" \
         --identifier app.kong.server --sign "$SIGN_ID" "$helper_contents/MacOS/kong"
-      /usr/bin/codesign --force --options runtime --timestamp --entitlements "$helper_entitlements" \
+      codesign_with_retry --force --options runtime --timestamp --entitlements "$helper_entitlements" \
         --identifier app.kong.server --sign "$SIGN_ID" "$helper_app"
       /usr/bin/codesign --verify --deep --strict "$helper_app"
       helper_codesign_info="$(/usr/bin/codesign -dv --verbose=4 "$helper_app" 2>&1)"
@@ -432,6 +400,15 @@ require(helper.get("com.apple.developer.icloud-container-identifiers") ==
         "Kong Server iCloud containers differ from Kong.app")
 PY
     fi
+  else
+    local bin_name="kong"
+    if [ "$goos" = "windows" ]; then
+      bin_name="kong.exe"
+    fi
+    CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOWORK=off \
+      go build -trimpath -ldflags "-s -w" -o "$stage_dir/bin/$bin_name" ./cmd/kong
+    chmod 0755 "$stage_dir/bin/$bin_name"
+    lib_name="$(fetch_ghostty_lib "${goos}-${goarch}" "$stage_dir/lib")"
   fi
 
   rm -f "$OUT_DIR/$archive_name"
@@ -455,36 +432,27 @@ if [ "$JOBS" -gt "${#TARGET_LIST[@]}" ]; then
   JOBS="${#TARGET_LIST[@]}"
 fi
 
-HOSTCAP_APP=""
-HOSTCAP_APP_PATH="$OUT_DIR/Kong.app/Contents/Frameworks/libHostcap.dylib"
-if [ -f "$HOSTCAP_APP_PATH" ] && [ -d "$REPO_ROOT/internal/hostcap" ]; then
-  if ! find "$REPO_ROOT/internal/hostcap" \
-      -path '*/.build/*' -prune -o \
-      -type f \( -name '*.swift' -o -name 'Package.swift' -o -name '*.go' -o -name '*.h' -o -name '*.m' \) \
-      -newer "$HOSTCAP_APP_PATH" -print -quit | grep -q .; then
-    HOSTCAP_APP="$HOSTCAP_APP_PATH"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kong-server-build.XXXXXX")"
+trap 'rm -rf "$WORK_DIR"' EXIT INT HUP TERM
+REMOTEHOST_DYLIB=""
+if [ "$(uname -s)" = "Darwin" ] && [[ " ${TARGET_LIST[*]} " == *" darwin-"* ]]; then
+  if [ -d "$REPO_ROOT/internal/remotehost/swift" ]; then
+    REMOTEHOST_DYLIB="${KONG_PREPARED_REMOTEHOST_DYLIB:-}"
+    if [ -z "$REMOTEHOST_DYLIB" ]; then
+      REMOTEHOST_DYLIB="$WORK_DIR/libRemotehost.dylib"
+      python3 "$SCRIPT_DIR/prepare-remotehost.py" "$REMOTEHOST_DYLIB"
+    fi
+  fi
+
+  # Two Darwin workers cannot rebuild Applecloud into MyGo's shared native directory.
+  if [[ " ${TARGET_LIST[*]} " == *" darwin-arm64 "* && " ${TARGET_LIST[*]} " == *" darwin-amd64 "* ]]; then
+    applecloud_arches="$(/usr/bin/lipo -archs "$APP_APPLECLOUD" 2>/dev/null || true)"
+    if [[ " $applecloud_arches " != *" arm64 "* && " $applecloud_arches " != *" x86_64 "* ]]; then
+      echo "==> Both Darwin targets may rebuild Applecloud; building server archives serially"
+      JOBS=1
+    fi
   fi
 fi
-case " $TARGETS " in
-  *darwin-*)
-    if [ -d "$REPO_ROOT/internal/hostcap/swift" ] && [ "$(uname -s)" = "Darwin" ]; then
-      hostcap_ready=1
-      for hostcap_arch in arm64 amd64; do
-        case "$hostcap_arch" in
-          amd64) lipo_arch="x86_64" ;;
-          *) lipo_arch="$hostcap_arch" ;;
-        esac
-        if [ ! -f "$HOSTCAP_APP" ] || ! /usr/bin/lipo -archs "$HOSTCAP_APP" 2>/dev/null | tr ' ' '\n' | grep -qx "$lipo_arch"; then
-          hostcap_ready=0
-        fi
-      done
-      if [ "$hostcap_ready" -eq 0 ]; then
-        echo "==> Universal libHostcap.dylib is unavailable; building server archives serially"
-        JOBS=1
-      fi
-    fi
-    ;;
-esac
 
 if [ "$JOBS" -eq 1 ]; then
   for target in "${TARGET_LIST[@]}"; do
@@ -493,14 +461,11 @@ if [ "$JOBS" -eq 1 ]; then
   exit 0
 fi
 
-LOG_DIR="$(mktemp -d /tmp/kong-server-logs.XXXXXX)"
-trap 'rm -rf "$LOG_DIR"' EXIT INT HUP TERM
-
 failed=0
 batch_pids=()
 batch_targets=()
 for target in "${TARGET_LIST[@]}"; do
-  log="$LOG_DIR/$target.log"
+  log="$WORK_DIR/$target.log"
   echo "==> Queued standalone server for $target"
   build_server_target "$target" >"$log" 2>&1 &
   batch_pids+=("$!")
@@ -512,7 +477,7 @@ for target in "${TARGET_LIST[@]}"; do
         echo "==> Built standalone server for ${batch_targets[$idx]}"
       else
         echo "error: failed to build standalone server for ${batch_targets[$idx]}" >&2
-        sed -n '1,240p' "$LOG_DIR/${batch_targets[$idx]}.log" >&2 || true
+        sed -n '1,240p' "$WORK_DIR/${batch_targets[$idx]}.log" >&2 || true
         failed=1
       fi
       idx=$((idx + 1))
@@ -532,7 +497,7 @@ if [ "$failed" -eq 0 ] && [ "${#batch_pids[@]}" -gt 0 ]; then
       echo "==> Built standalone server for ${batch_targets[$idx]}"
     else
       echo "error: failed to build standalone server for ${batch_targets[$idx]}" >&2
-      sed -n '1,240p' "$LOG_DIR/${batch_targets[$idx]}.log" >&2 || true
+      sed -n '1,240p' "$WORK_DIR/${batch_targets[$idx]}.log" >&2 || true
       failed=1
     fi
     idx=$((idx + 1))

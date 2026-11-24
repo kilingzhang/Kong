@@ -9,6 +9,7 @@ OUT_APP="build/darwin-arm64/Kong.app"
 WITH_E2E=0
 RELEASE_BUILD=0
 NO_LOCAL_CACHE=0
+SKIP_BASE_BUILD=0
 SOURCE_URL_OVERRIDE=""
 BUNDLE_NAME=""
 BUNDLE_ID=""
@@ -32,6 +33,10 @@ while [ "$#" -gt 0 ]; do
       NO_LOCAL_CACHE=1
       shift
       ;;
+    --skip-base-build)
+      SKIP_BASE_BUILD=1
+      shift
+      ;;
     --source-url)
       SOURCE_URL_OVERRIDE="${2:?--source-url requires a value}"
       shift 2
@@ -50,10 +55,11 @@ while [ "$#" -gt 0 ]; do
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: build-creation-bundle.sh [--out Kong.app] [--e2e] [--release] [--no-local-cache] [--source-url URL] [--bundle-name Name] [--bundle-id app.id] [--sign Identity]
+Usage: build-creation-bundle.sh [--out Kong.app] [--e2e] [--release] [--no-local-cache] [--skip-base-build] [--source-url URL] [--bundle-name Name] [--bundle-id app.id] [--sign Identity]
 
 The bundle skips first-run onboarding by default. Launch with KONG_OPEN_ONBOARDING=1 to test the guide.
 The Beta and stable release workflow passes --release to enable first-run onboarding.
+--skip-base-build reuses an already-built build/darwin-arm64/Kong.app (used by publish-release.sh).
 EOF
       exit 0
       ;;
@@ -63,6 +69,24 @@ EOF
       ;;
   esac
 done
+
+codesign_with_retry() {
+  local attempt=1
+  local max_attempts=4
+  local delay=2
+  while true; do
+    if /usr/bin/codesign "$@"; then
+      return 0
+    fi
+    if [ "$attempt" -ge "$max_attempts" ]; then
+      return 1
+    fi
+    echo "warning: codesign failed (attempt ${attempt}/${max_attempts}), retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+  done
+}
 
 if [ -z "$SIGN_ID" ] || [ "$SIGN_ID" = "-" ]; then
   echo "error: formal Developer ID signing identity is required (ad-hoc '-' is forbidden)" >&2
@@ -85,11 +109,57 @@ while pgrep -f 'mygo build' >/dev/null 2>&1; do
   sleep 2
 done
 
-GOWORK=off go mod tidy
-# This is the local development bundle, so keep MyGo's native UI inspector
-# (~400 KB) even though the build is otherwise a production one. Release
-# builds use publish-release.sh and leave it out.
-MYGO_INSPECTOR=1 go tool mygo build -skip-dmg -sign "$SIGN_ID"
+REMOTEHOST_WORK=""
+STAGE_SRC=""
+HELPER_STAGE=""
+PACK_PID=""
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  if [ -n "$PACK_PID" ]; then
+    if [ "$rc" -ne 0 ]; then
+      pkill -TERM -P "$PACK_PID" 2>/dev/null || true
+      kill -TERM "$PACK_PID" 2>/dev/null || true
+    fi
+    wait "$PACK_PID" 2>/dev/null || true
+    PACK_PID=""
+  fi
+  if [ -n "$REMOTEHOST_WORK" ]; then
+    rm -rf "$REMOTEHOST_WORK"
+  fi
+  if [ -n "$STAGE_SRC" ]; then
+    rm -rf "$STAGE_SRC"
+  fi
+  if [ -n "$HELPER_STAGE" ]; then
+    rm -rf "$HELPER_STAGE"
+  fi
+}
+trap cleanup EXIT
+
+if [ "$SKIP_BASE_BUILD" -eq 0 ]; then
+  GOWORK=off go mod tidy
+fi
+REMOTEHOST_DYLIB=""
+if [ -d "$REPO_ROOT/internal/remotehost/swift" ]; then
+  REMOTEHOST_DYLIB="${KONG_PREPARED_REMOTEHOST_DYLIB:-}"
+  if [ -z "$REMOTEHOST_DYLIB" ]; then
+    REMOTEHOST_WORK="$(mktemp -d "${TMPDIR:-/tmp}/kong-bundle-remotehost.XXXXXX")"
+    REMOTEHOST_DYLIB="$REMOTEHOST_WORK/libRemotehost.dylib"
+    python3 "$SCRIPT_DIR/prepare-remotehost.py" "$REMOTEHOST_DYLIB"
+  fi
+fi
+# Local development bundles keep MyGo's native UI inspector (~400 KB);
+# release builds (--release) leave it out unless MYGO_INSPECTOR is explicitly set.
+if [ "$SKIP_BASE_BUILD" -eq 0 ]; then
+  if [ "$RELEASE_BUILD" -eq 1 ] && [ -z "${MYGO_INSPECTOR:-}" ]; then
+    go tool mygo build -skip-dmg -sign "$SIGN_ID"
+  else
+    MYGO_INSPECTOR="${MYGO_INSPECTOR:-1}" go tool mygo build -skip-dmg -sign "$SIGN_ID"
+  fi
+elif [ ! -d "$REPO_ROOT/build/darwin-arm64/Kong.app" ]; then
+  echo "error: --skip-base-build requires an existing $REPO_ROOT/build/darwin-arm64/Kong.app" >&2
+  exit 1
+fi
 
 BASE_APP="$REPO_ROOT/build/darwin-arm64/Kong.app"
 if [ "$OUT_ABS" != "$BASE_APP" ]; then
@@ -114,9 +184,9 @@ SERVER_DOMAIN_SHA="$(
         find "$dir" -maxdepth 1 -type f \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name '*.m' -o -name '*.mm' -o -name '*.s' -o -name '*.swift' \) -print
       done
       printf '%s\n' "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum"
-      # Native host-capability and Iroh P2P sources participate in the server binary:
+      # Native remote-desktop host and Iroh P2P sources participate in the server binary:
       # a change here must restart the server.
-      for pkg in internal/hostcap internal/hostcapsvc internal/irohp2p; do
+      for pkg in internal/remotehost internal/remotehostsvc internal/irohp2p; do
         [ -d "$REPO_ROOT/$pkg" ] || continue
         find "$REPO_ROOT/$pkg" -type f \( -name '*.go' -o -name '*.swift' -o -name 'Package.swift' -o -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) \
           -not -path '*/.build/*' -not -path '*/target/*' -print
@@ -132,12 +202,6 @@ if ! printf '%s' "$SERVER_DOMAIN_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
   echo "error: invalid server domain hash: $SERVER_DOMAIN_SHA" >&2
   exit 1
 fi
-
-echo "==> Building Helpers (kong)"
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOWORK=off go build -trimpath \
-  -ldflags "-s -w -X kong/internal/kongd.ServerDomainHash=$SERVER_DOMAIN_SHA" \
-  -o "$OUT_ABS/Contents/Helpers/kong" ./cmd/kong
-chmod 755 "$OUT_ABS/Contents/Helpers/kong"
 
 CFG_META="$(python3 - "$REPO_ROOT/mygo.json" "$BUNDLE_ID" "$SOURCE_URL_OVERRIDE" <<'PY'
 import json
@@ -170,14 +234,14 @@ CFG_VERSION="$(printf '%s\n' "$CFG_META" | sed -n '1p')"
 EFF_BUNDLE_ID="$(printf '%s\n' "$CFG_META" | sed -n '2p')"
 SOURCE_URL="$(printf '%s\n' "$CFG_META" | sed -n '3p')"
 
-echo "==> Staging signed Kong Server.app helper"
+echo "==> Building and staging Kong Server.app helper (deduplicated Helpers/kong)"
 HELPER_ROOT="$OUT_ABS/Contents/Resources/KongServer"
 HELPER_APP="$HELPER_ROOT/Kong Server.app"
 HELPER_CONTENTS="$HELPER_APP/Contents"
 HELPER_EXE="$HELPER_CONTENTS/MacOS/kong"
 HELPER_ICON="$HELPER_CONTENTS/Resources/AppIcon.icns"
 HELPER_GHOSTTY="$HELPER_CONTENTS/Resources/libghostty-vt.dylib"
-HELPER_HOSTCAP="$HELPER_CONTENTS/Frameworks/libHostcap.dylib"
+HELPER_REMOTEHOST="$HELPER_CONTENTS/Frameworks/libRemotehost.dylib"
 HELPER_APPLECLOUD="$HELPER_CONTENTS/Frameworks/libApplecloud.dylib"
 HELPER_IROHP2P="$HELPER_CONTENTS/Resources/libIrohp2p.dylib"
 if [ ! -f "$OUT_ABS/Contents/Resources/libghostty-vt.dylib" ]; then
@@ -193,51 +257,42 @@ if [ ! -f "$OUT_ABS/Contents/Frameworks/libApplecloud.dylib" ]; then
   exit 1
 fi
 SRC_IROHP2P=""
+IROHP2P_SUBDIR=""
 if [ -f "$OUT_ABS/Contents/Resources/libIrohp2p.dylib" ]; then
   SRC_IROHP2P="$OUT_ABS/Contents/Resources/libIrohp2p.dylib"
+  IROHP2P_SUBDIR="Resources"
 elif [ -f "$OUT_ABS/Contents/Frameworks/libIrohp2p.dylib" ]; then
   SRC_IROHP2P="$OUT_ABS/Contents/Frameworks/libIrohp2p.dylib"
+  IROHP2P_SUBDIR="Frameworks"
 else
   echo "error: libIrohp2p.dylib missing before staging Kong Server.app" >&2
   exit 1
 fi
-rm -rf "$HELPER_ROOT"
-mkdir -p "$HELPER_CONTENTS/MacOS" "$HELPER_CONTENTS/Resources" "$HELPER_CONTENTS/Frameworks"
-install -m 755 "$OUT_ABS/Contents/Helpers/kong" "$HELPER_EXE"
-install -m 644 "$OUT_ABS/Contents/Resources/libghostty-vt.dylib" "$HELPER_GHOSTTY"
-install -m 644 "$OUT_ABS/Contents/Resources/AppIcon.icns" "$HELPER_ICON"
-install -m 755 "$OUT_ABS/Contents/Frameworks/libApplecloud.dylib" "$HELPER_APPLECLOUD"
-install -m 755 "$SRC_IROHP2P" "$HELPER_IROHP2P"
-if [ -d "$REPO_ROOT/internal/hostcap/swift" ]; then
-  echo "==> Building universal libHostcap.dylib"
-  HOSTCAP_NATIVE="$REPO_ROOT/.mygo/native"
-  rm -f "$HOSTCAP_NATIVE/darwin-arm64/libHostcap.dylib" "$HOSTCAP_NATIVE/darwin-amd64/libHostcap.dylib"
-  if ! (cd "$REPO_ROOT" && GOWORK=off go tool mygo native build \
-      -target darwin-arm64,darwin-amd64 -lang swift internal/hostcap); then
-    echo "error: failed to build libHostcap.dylib" >&2
-    exit 1
-  fi
-  HOSTCAP_ARM="$HOSTCAP_NATIVE/darwin-arm64/libHostcap.dylib"
-  HOSTCAP_AMD="$HOSTCAP_NATIVE/darwin-amd64/libHostcap.dylib"
-  if [ ! -f "$HOSTCAP_ARM" ] || [ ! -f "$HOSTCAP_AMD" ]; then
-    # mygo serves an already-published universal build when the module's
-    # sources are unchanged and does not write per-architecture slices. The
-    # app bundle carries exactly that universal library, so stage the same
-    # file into the helper rather than failing the build.
-    APP_HOSTCAP="$OUT_ABS/Contents/Frameworks/libHostcap.dylib"
-    if [ ! -f "$APP_HOSTCAP" ]; then
-      echo "error: universal libHostcap.dylib slices are missing" >&2
-      exit 1
-    fi
-    echo "==> Staging the universal libHostcap.dylib the app was built with"
-    /usr/bin/lipo -info "$APP_HOSTCAP"
-    install -m 755 "$APP_HOSTCAP" "$HELPER_HOSTCAP"
-  else
-    /usr/bin/lipo -create -output "$HELPER_HOSTCAP" "$HOSTCAP_ARM" "$HOSTCAP_AMD"
-    chmod 755 "$HELPER_HOSTCAP"
-    /usr/bin/lipo -info "$HELPER_HOSTCAP"
-  fi
+# Stage into a sibling directory first (dereferencing any existing symlinks)
+# so re-running --skip-base-build on an already-deduplicated bundle is safe.
+HELPER_STAGE="$(mktemp -d "$OUT_ABS/Contents/Resources/.KongServer-stage.XXXXXX")"
+STAGE_HELPER_CONTENTS="$HELPER_STAGE/Kong Server.app/Contents"
+mkdir -p "$STAGE_HELPER_CONTENTS/MacOS" "$STAGE_HELPER_CONTENTS/Resources" "$STAGE_HELPER_CONTENTS/Frameworks"
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOWORK=off go build -trimpath \
+  -ldflags "-s -w -X kong/internal/kongd.ServerDomainHash=$SERVER_DOMAIN_SHA" \
+  -o "$STAGE_HELPER_CONTENTS/MacOS/kong" ./cmd/kong
+chmod 755 "$STAGE_HELPER_CONTENTS/MacOS/kong"
+cp -L "$OUT_ABS/Contents/Resources/libghostty-vt.dylib" "$STAGE_HELPER_CONTENTS/Resources/libghostty-vt.dylib"
+chmod 644 "$STAGE_HELPER_CONTENTS/Resources/libghostty-vt.dylib"
+cp -L "$OUT_ABS/Contents/Resources/AppIcon.icns" "$STAGE_HELPER_CONTENTS/Resources/AppIcon.icns"
+chmod 644 "$STAGE_HELPER_CONTENTS/Resources/AppIcon.icns"
+cp -L "$OUT_ABS/Contents/Frameworks/libApplecloud.dylib" "$STAGE_HELPER_CONTENTS/Frameworks/libApplecloud.dylib"
+chmod 755 "$STAGE_HELPER_CONTENTS/Frameworks/libApplecloud.dylib"
+cp -L "$SRC_IROHP2P" "$STAGE_HELPER_CONTENTS/Resources/libIrohp2p.dylib"
+chmod 755 "$STAGE_HELPER_CONTENTS/Resources/libIrohp2p.dylib"
+if [ -n "$REMOTEHOST_DYLIB" ]; then
+  install -m 755 "$REMOTEHOST_DYLIB" "$STAGE_HELPER_CONTENTS/Frameworks/libRemotehost.dylib"
 fi
+rm -rf "$HELPER_ROOT"
+mv "$HELPER_STAGE" "$HELPER_ROOT"
+HELPER_STAGE=""
+rm -f "$OUT_ABS/Contents/Helpers/kong"
+ln -s "../Resources/KongServer/Kong Server.app/Contents/MacOS/kong" "$OUT_ABS/Contents/Helpers/kong"
 python3 - "$HELPER_CONTENTS/Info.plist" "$CFG_VERSION" <<'PY'
 import plistlib
 import sys
@@ -263,71 +318,74 @@ with open(plist_path, "wb") as file:
     plistlib.dump(info, file, fmt=plistlib.FMT_XML, sort_keys=False)
 PY
 STAGE_SRC="$(mktemp -d "${TMPDIR:-/tmp}/kong-pack-src.XXXXXX")"
-cleanup() {
-  rm -rf "$STAGE_SRC"
-}
-trap cleanup EXIT
 
 SRC_ARCHIVE_OUT="$(dirname "$OUT_ABS")/kong-${CFG_VERSION}-src.tar.zst"
-echo "==> Staging clean vendored source tree and packing external $(basename "$SRC_ARCHIVE_OUT") (strict allowlist)"
-for root_file in "$REPO_ROOT"/*.go "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum" "$REPO_ROOT/mygo.json"; do
-  [ -e "$root_file" ] || continue
-  cp -p "$root_file" "$STAGE_SRC/"
-done
-if [ -e "$REPO_ROOT/AGENTS.md" ]; then
-  cp -p "$REPO_ROOT/AGENTS.md" "$STAGE_SRC/"
-fi
-for sub in cmd internal locales resources script third_party; do
-  if [ -d "$REPO_ROOT/$sub" ]; then
+PACK_LOG="$STAGE_SRC/pack-source.log"
+PACK_ENV="$STAGE_SRC/pack-result.env"
+echo "==> Staging clean vendored source tree and packing $(basename "$SRC_ARCHIVE_OUT") in parallel with libKongCore.dylib"
+(
+  set -euo pipefail
+  for root_file in "$REPO_ROOT"/*.go "$REPO_ROOT/go.mod" "$REPO_ROOT/go.sum" "$REPO_ROOT/mygo.json"; do
+    [ -e "$root_file" ] || continue
+    cp -p "$root_file" "$STAGE_SRC/"
+  done
+  if [ -e "$REPO_ROOT/AGENTS.md" ]; then
+    cp -p "$REPO_ROOT/AGENTS.md" "$STAGE_SRC/"
+  fi
+  for sub in cmd internal locales resources script third_party; do
+    if [ -d "$REPO_ROOT/$sub" ]; then
+      rsync -a \
+        --exclude='.*' \
+        --exclude='__pycache__' \
+        --exclude='*.pyc' \
+        --exclude='*.test' \
+        --exclude='*.app' \
+        --exclude='*.provisionprofile' \
+        --exclude='*.mobileprovision' \
+        --exclude='rust/target' \
+        "$REPO_ROOT/$sub" "$STAGE_SRC/"
+    fi
+  done
+  if [ -d "$REPO_ROOT/.agents" ]; then
     rsync -a \
-      --exclude='.*' \
+      --exclude='.DS_Store' \
       --exclude='__pycache__' \
       --exclude='*.pyc' \
-      --exclude='*.test' \
-      --exclude='*.app' \
-      --exclude='*.provisionprofile' \
-      --exclude='*.mobileprovision' \
-      --exclude='rust/target' \
-      "$REPO_ROOT/$sub" "$STAGE_SRC/"
+      "$REPO_ROOT/.agents" "$STAGE_SRC/"
   fi
-done
-if [ -d "$REPO_ROOT/.agents" ]; then
-  rsync -a \
-    --exclude='.DS_Store' \
-    --exclude='__pycache__' \
-    --exclude='*.pyc' \
-    "$REPO_ROOT/.agents" "$STAGE_SRC/"
-fi
 
-(
-  cd "$STAGE_SRC"
-  GOWORK=off go mod tidy
-  GOWORK=off go mod vendor
-)
+  (
+    cd "$STAGE_SRC"
+    GOWORK=off go mod tidy
+    GOWORK=off go mod vendor
+  )
 
-PACK_JSON="$("$OUT_ABS/Contents/Helpers/kong" creation pack-source --src "$STAGE_SRC" --out "$SRC_ARCHIVE_OUT")"
-SRC_SHA="$(printf '%s' "$PACK_JSON" | python3 -c 'import json, sys; print(json.load(sys.stdin)["src_sha256"])')"
-if ! printf '%s' "$SRC_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
-  echo "error: invalid KongSourceSHA256 returned by pack-source: $SRC_SHA" >&2
-  exit 1
-fi
-ARCHIVE_SHA="$(/usr/bin/shasum -a 256 "$SRC_ARCHIVE_OUT" | awk '{print $1}')"
-if ! printf '%s' "$ARCHIVE_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
-  echo "error: invalid KongSourceArchiveSHA256 computed: $ARCHIVE_SHA" >&2
-  exit 1
-fi
-SRC_BYTES="$(stat -f '%z' "$SRC_ARCHIVE_OUT")"
-echo "==> Packed external $(basename "$SRC_ARCHIVE_OUT"): $((SRC_BYTES / 1048576)) MiB ($SRC_BYTES bytes)"
-if [ "$SRC_BYTES" -gt 104857600 ]; then
-  echo "error: source archive exceeds 100 MiB ceiling ($SRC_BYTES bytes)" >&2
-  exit 1
-fi
-if [ "$NO_LOCAL_CACHE" -eq 0 ] && [ -n "${HOME:-}" ]; then
-  LOCAL_CACHE_DIR="$HOME/Library/Caches/${EFF_BUNDLE_ID}/creation"
-  mkdir -p "$LOCAL_CACHE_DIR"
-  cp "$SRC_ARCHIVE_OUT" "$LOCAL_CACHE_DIR/src-${ARCHIVE_SHA}.tar.zst"
-  chmod 600 "$LOCAL_CACHE_DIR/src-${ARCHIVE_SHA}.tar.zst"
-fi
+  PACK_JSON="$("$OUT_ABS/Contents/Helpers/kong" creation pack-source --src "$STAGE_SRC" --out "$SRC_ARCHIVE_OUT")"
+  SRC_SHA="$(printf '%s' "$PACK_JSON" | python3 -c 'import json, sys; print(json.load(sys.stdin)["src_sha256"])')"
+  if ! printf '%s' "$SRC_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
+    echo "error: invalid KongSourceSHA256 returned by pack-source: $SRC_SHA" >&2
+    exit 1
+  fi
+  ARCHIVE_SHA="$(/usr/bin/shasum -a 256 "$SRC_ARCHIVE_OUT" | awk '{print $1}')"
+  if ! printf '%s' "$ARCHIVE_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
+    echo "error: invalid KongSourceArchiveSHA256 computed: $ARCHIVE_SHA" >&2
+    exit 1
+  fi
+  SRC_BYTES="$(stat -f '%z' "$SRC_ARCHIVE_OUT")"
+  echo "==> Packed external $(basename "$SRC_ARCHIVE_OUT"): $((SRC_BYTES / 1048576)) MiB ($SRC_BYTES bytes)"
+  if [ "$SRC_BYTES" -gt 104857600 ]; then
+    echo "error: source archive exceeds 100 MiB ceiling ($SRC_BYTES bytes)" >&2
+    exit 1
+  fi
+  if [ "$NO_LOCAL_CACHE" -eq 0 ] && [ -n "${HOME:-}" ]; then
+    LOCAL_CACHE_DIR="$HOME/Library/Caches/${EFF_BUNDLE_ID}/creation"
+    mkdir -p "$LOCAL_CACHE_DIR"
+    cp "$SRC_ARCHIVE_OUT" "$LOCAL_CACHE_DIR/src-${ARCHIVE_SHA}.tar.zst"
+    chmod 600 "$LOCAL_CACHE_DIR/src-${ARCHIVE_SHA}.tar.zst"
+  fi
+  printf 'SRC_SHA=%s\nARCHIVE_SHA=%s\n' "$SRC_SHA" "$ARCHIVE_SHA" >"$PACK_ENV"
+) >"$PACK_LOG" 2>&1 &
+PACK_PID=$!
 
 CORE_TAGS="kong_core"
 CLANG_DEFINES=""
@@ -338,6 +396,7 @@ fi
 
 MYGO_META_LDFLAGS="$(python3 - "$REPO_ROOT/mygo.json" "$BUNDLE_NAME" "$BUNDLE_ID" <<'PY'
 import json
+import os
 import shlex
 import sys
 
@@ -372,6 +431,12 @@ elif url:
 if feed and pub:
     flags.append(f"-X github.com/egoist/mygo.packageUpdateFeed={shlex.quote(feed)}")
     flags.append(f"-X github.com/egoist/mygo.packageUpdateKey={shlex.quote(pub)}")
+fb_url = os.environ.get("KONG_FEEDBACK_URL", "").strip()
+fb_tok = os.environ.get("KONG_FEEDBACK_TOKEN", "").strip()
+if fb_url:
+    flags.append(f"-X main.DefaultFeedbackURL={shlex.quote(fb_url)}")
+if fb_tok:
+    flags.append(f"-X main.DefaultFeedbackToken={shlex.quote(fb_tok)}")
 print(" ".join(flags))
 PY
 )"
@@ -391,6 +456,19 @@ echo "==> Compiling native kong-host launcher"
   -framework Foundation -framework Security -framework CoreGraphics \
   "$REPO_ROOT/cmd/kong-host/src/main.m" -o "$OUT_ABS/Contents/MacOS/Kong"
 chmod 755 "$OUT_ABS/Contents/MacOS/Kong"
+
+PACK_RC=0
+if ! wait "$PACK_PID"; then
+  PACK_RC=1
+fi
+PACK_PID=""
+cat "$PACK_LOG"
+if [ "$PACK_RC" -ne 0 ] || [ ! -f "$PACK_ENV" ]; then
+  echo "error: source packaging failed" >&2
+  exit 1
+fi
+# shellcheck disable=SC1090
+. "$PACK_ENV"
 
 echo "==> Patching Contents/Info.plist"
 python3 - "$OUT_ABS/Contents/Info.plist" "$SRC_SHA" "$ARCHIVE_SHA" "$SOURCE_URL" "$SIGN_TEAM_ID" "$WITH_E2E" "$BUNDLE_NAME" "$BUNDLE_ID" "$SERVER_DOMAIN_SHA" "$RELEASE_BUILD" <<'PY'
@@ -529,31 +607,56 @@ else
   rm -f "$HELPER_CONTENTS/embedded.provisionprofile"
 fi
 echo "==> Signing bundle inside-out with $SIGN_ID ($ENTITLEMENTS)"
-for dylib in "$OUT_ABS"/Contents/Frameworks/*.dylib "$OUT_ABS"/Contents/Resources/*.dylib; do
-  [ -e "$dylib" ] || continue
-  /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$dylib"
-done
-/usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_GHOSTTY"
-if [ -f "$HELPER_HOSTCAP" ]; then
-  /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_HOSTCAP"
+codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_GHOSTTY"
+if [ -f "$HELPER_REMOTEHOST" ]; then
+  codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_REMOTEHOST"
 fi
-/usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_APPLECLOUD"
-/usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_IROHP2P"
-/usr/bin/codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
+codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_APPLECLOUD"
+codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$HELPER_IROHP2P"
+codesign_with_retry --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
   --identifier app.kong.server --sign "$SIGN_ID" "$HELPER_EXE"
-/usr/bin/codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
+codesign_with_retry --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" \
   --identifier app.kong.server --sign "$SIGN_ID" "$HELPER_APP"
 /usr/bin/codesign --verify --deep --strict "$HELPER_APP"
+
+# Deduplicate shared native dylibs in Kong.app by symlinking into the self-contained
+# nested Kong Server.app (which keeps real signed copies for ditto staging).
+rm -f "$OUT_ABS/Contents/Resources/libghostty-vt.dylib"
+ln -s "KongServer/Kong Server.app/Contents/Resources/libghostty-vt.dylib" "$OUT_ABS/Contents/Resources/libghostty-vt.dylib"
+if [ "$IROHP2P_SUBDIR" = "Resources" ]; then
+  rm -f "$OUT_ABS/Contents/Resources/libIrohp2p.dylib"
+  ln -s "KongServer/Kong Server.app/Contents/Resources/libIrohp2p.dylib" "$OUT_ABS/Contents/Resources/libIrohp2p.dylib"
+else
+  rm -f "$OUT_ABS/Contents/Frameworks/libIrohp2p.dylib"
+  ln -s "../Resources/KongServer/Kong Server.app/Contents/Resources/libIrohp2p.dylib" "$OUT_ABS/Contents/Frameworks/libIrohp2p.dylib"
+fi
+rm -f "$OUT_ABS/Contents/Frameworks/libApplecloud.dylib"
+ln -s "../Resources/KongServer/Kong Server.app/Contents/Frameworks/libApplecloud.dylib" "$OUT_ABS/Contents/Frameworks/libApplecloud.dylib"
+if [ -f "$HELPER_REMOTEHOST" ]; then
+  rm -f "$OUT_ABS/Contents/Frameworks/libRemotehost.dylib"
+  ln -s "../Resources/KongServer/Kong Server.app/Contents/Frameworks/libRemotehost.dylib" "$OUT_ABS/Contents/Frameworks/libRemotehost.dylib"
+fi
+
+for dylib in "$OUT_ABS"/Contents/Frameworks/*.dylib "$OUT_ABS"/Contents/Resources/*.dylib; do
+  [ -e "$dylib" ] || continue
+  [ -L "$dylib" ] && continue
+  codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$dylib"
+done
 for helper in "$OUT_ABS"/Contents/Helpers/*; do
   [ -e "$helper" ] || continue
-  /usr/bin/codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
+  [ -L "$helper" ] && continue
+  codesign_with_retry --force --options runtime --timestamp --sign "$SIGN_ID" "$helper"
 done
-/usr/bin/codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_ABS/Contents/MacOS/Kong"
-/usr/bin/codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_ABS"
+codesign_with_retry --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_ABS/Contents/MacOS/Kong"
+codesign_with_retry --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$SIGN_ID" "$OUT_ABS"
 
 echo "==> Verifying slim bundle layout & code signature"
 if [ -e "$OUT_ABS/Contents/Resources/src.tar.zst" ] || [ -e "$OUT_ABS/Contents/Helpers/mygo" ] || [ -e "$OUT_ABS/Contents/Helpers/kong-server" ]; then
   echo "error: slim bundle still contains disallowed source/helper artifacts inside $OUT_ABS" >&2
+  exit 1
+fi
+if [ ! -f "$OUT_ABS/Contents/Helpers/kong" ] || [ ! -x "$OUT_ABS/Contents/Helpers/kong" ]; then
+  echo "error: Contents/Helpers/kong missing or not executable in $OUT_ABS" >&2
   exit 1
 fi
 if [ ! -f "$SRC_ARCHIVE_OUT" ]; then

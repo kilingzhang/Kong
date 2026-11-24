@@ -10,9 +10,11 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,14 +57,35 @@ def read_config():
     return match[1], build, team, ipa
 
 
+_ACTIVE_PROC = None
+
+
+def _handle_termination(signum, _frame):
+    proc = _ACTIVE_PROC
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    raise SystemExit(128 + signum)
+
+
 def run(*args, capture=False):
-    result = subprocess.run(
+    global _ACTIVE_PROC
+    proc = subprocess.Popen(
         args,
         cwd=ROOT,
-        check=False,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
     )
+    _ACTIVE_PROC = proc
+    try:
+        stdout, stderr = proc.communicate()
+    finally:
+        if _ACTIVE_PROC is proc:
+            _ACTIVE_PROC = None
+    result = subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
     if result.returncode:
         command = " ".join(args[:3]) if args[0] == "asc" else args[0]
         message = f"{command} failed (exit {result.returncode})."
@@ -143,24 +166,54 @@ def check_build_state(build, *, processing_ok=False):
     return state
 
 
-def verify_upload(upload_id, version, build_number):
-    attributes = asc("builds", "uploads", "view", "--id", upload_id)["data"]["attributes"]
+def check_upload_state(attributes, version, build_number, *, complete_required=False):
     if (
         attributes.get("cfBundleShortVersionString") != version
         or attributes.get("cfBundleVersion") != build_number
     ):
         raise ReleaseError("App Store Connect returned a different build upload.")
     state = attributes.get("state") or {}
-    if state.get("state") == "COMPLETE" and not state.get("errors"):
-        return
-    detail = "; ".join(
-        f"{error.get('code', 'error')}: {error.get('description', '')}".strip()
-        for error in state.get("errors") or []
+    state_name = state.get("state") or "UNKNOWN"
+    errors = state.get("errors") or []
+    if errors or state_name == "FAILED":
+        detail = "; ".join(
+            f"{error.get('code', 'error')}: {error.get('description', '')}".strip()
+            for error in errors
+        )
+        raise ReleaseError(
+            f"App Store Connect rejected the upload ({state_name})"
+            + (f": {detail}" if detail else ".")
+        )
+    if complete_required and state_name != "COMPLETE":
+        raise ReleaseError(f"App Store Connect build upload is {state_name}, expected COMPLETE.")
+    return state_name
+
+
+def verify_upload(upload_id, version, build_number):
+    attributes = asc("builds", "uploads", "view", "--id", upload_id)["data"]["attributes"]
+    check_upload_state(attributes, version, build_number, complete_required=True)
+
+
+def find_matching_upload(app_id, version, build_number):
+    response = asc(
+        "builds", "uploads", "list", "--app", app_id, "--platform", "IOS",
+        "--cf-bundle-short-version", version, "--cf-bundle-version", build_number,
+        "--sort", "-uploadedDate", "--paginate",
     )
-    raise ReleaseError(
-        f"App Store Connect rejected the upload ({state.get('state', 'unknown')})"
-        + (f": {detail}" if detail else ".")
-    )
+    matches = []
+    for item in response.get("data", []):
+        attrs = item.get("attributes") or {}
+        if (
+            attrs.get("cfBundleShortVersionString") != version
+            or attrs.get("cfBundleVersion") != build_number
+            or attrs.get("platform") != "IOS"
+        ):
+            continue
+        state_name = (attrs.get("state") or {}).get("state")
+        if state_name == "FAILED":
+            continue
+        matches.append(item)
+    return matches[0] if matches else None
 
 
 def verify_ipa(ipa, version, build_number, team):
@@ -213,6 +266,10 @@ def verify_ipa(ipa, version, build_number, team):
             or ent.get("com.apple.developer.team-identifier") != team
         ):
             raise ReleaseError("The IPA's signature does not match its embedded profile.")
+        if ent.get("aps-environment") != "production":
+            raise ReleaseError(
+                f"The IPA's aps-environment is {ent.get('aps-environment')!r}, expected 'production' for Live Activity APNs push."
+            )
         if "com.apple.developer.icloud-container-development-container-identifiers" in ent:
             raise ReleaseError("The app is signed with a development iCloud container entitlement.")
         environment = ent.get("com.apple.developer.icloud-container-environment")
@@ -246,6 +303,38 @@ def verify_ipa(ipa, version, build_number, team):
             raise ReleaseError(
                 "The app's com.apple.developer.ubiquity-kvstore-identifier is "
                 f"{kvstore!r}, expected a concrete identifier beginning with {prefix + '.'!r}."
+            )
+
+        appex = bundle / "PlugIns" / "KongLiveActivity.appex"
+        if not appex.is_dir():
+            raise ReleaseError("The IPA is missing PlugIns/KongLiveActivity.appex.")
+        with (appex / "Info.plist").open("rb") as handle:
+            ext_info = plistlib.load(handle)
+        for key, expected in (
+            ("CFBundleIdentifier", f"{BUNDLE_ID}.liveactivity"),
+            ("CFBundleShortVersionString", version),
+            ("CFBundleVersion", build_number),
+        ):
+            if ext_info.get(key) != expected:
+                raise ReleaseError(
+                    f"KongLiveActivity.appex {key} is {ext_info.get(key)!r}, expected {expected!r}."
+                )
+        run("codesign", "--verify", "--deep", "--strict", str(appex), capture=True)
+        ext_profile = plistlib.loads(run(
+            "security", "cms", "-D", "-i", str(appex / "embedded.mobileprovision"), capture=True,
+        ).stdout)
+        ext_ent = ext_profile["Entitlements"]
+        ext_app_id = ext_ent["application-identifier"]
+        if (
+            team not in ext_profile["TeamIdentifier"]
+            or ext_app_id.split(".", 1)[-1] != f"{BUNDLE_ID}.liveactivity"
+            or ext_ent.get("get-task-allow") is True
+            or ext_profile.get("ProvisionedDevices")
+            or ext_profile.get("ProvisionsAllDevices")
+            or ext_profile["ExpirationDate"].replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc)
+        ):
+            raise ReleaseError(
+                "KongLiveActivity.appex must embed an unexpired App Store profile for app.kong.liveactivity."
             )
 
 
@@ -283,6 +372,66 @@ def verify_distribution(app_id, group_id, build_id):
         )
 
 
+def _poll_config():
+    try:
+        poll_interval = max(5, int(os.environ.get("KONG_TESTFLIGHT_POLL_INTERVAL", "30")))
+    except ValueError:
+        poll_interval = 30
+    try:
+        timeout = max(60, int(os.environ.get("KONG_TESTFLIGHT_TIMEOUT", "1800")))
+    except ValueError:
+        timeout = 1800
+    return poll_interval, timeout
+
+
+def wait_for_upload_and_build(app_id, version, build_number, *, upload_id=None, build_id=None):
+    label = f"iOS {version} ({build_number})"
+    poll_interval, timeout = _poll_config()
+    start = time.monotonic()
+    last_summary = None
+    last_log = start
+    upload_state = None
+
+    while True:
+        if upload_id and upload_state != "COMPLETE":
+            attrs = asc("builds", "uploads", "view", "--id", upload_id)["data"]["attributes"]
+            upload_state = check_upload_state(attrs, version, build_number)
+
+        build = exact_build(app_id, version, build_number)
+        if build:
+            if build_id and build["id"] != build_id:
+                raise ReleaseError(f"The App Store Connect build for {label} changed while processing.")
+            linked_upload = build["relationships"].get("buildUpload", {}).get("data")
+            if upload_id and linked_upload and linked_upload["id"] != upload_id:
+                raise ReleaseError(
+                    f"The upload receipt did not match the App Store Connect build for {label}. "
+                    "Check App Store Connect before retrying with --resume-ios."
+                )
+            build_state = check_build_state(build, processing_ok=True)
+            if build_state == "VALID" and (not upload_id or upload_state == "COMPLETE"):
+                return build
+            summary = f"build {build['id']} processingState={build_state}"
+            if upload_state and upload_state != "COMPLETE":
+                summary = f"upload {upload_id} state={upload_state}, {summary}"
+        else:
+            summary = f"upload {upload_id or '?'} state={upload_state or 'UNKNOWN'}, waiting for build record"
+
+        now = time.monotonic()
+        elapsed = int(now - start)
+        if summary != last_summary or (now - last_log) >= 60:
+            mins, secs = divmod(elapsed, 60)
+            print(f"  • [{label}] {summary} (elapsed {mins:02d}:{secs:02d})", flush=True)
+            last_summary = summary
+            last_log = now
+
+        if elapsed >= timeout:
+            raise ReleaseError(
+                f"Timed out after {elapsed}s waiting for {label} in App Store Connect ({summary}). "
+                "Rerun with --resume-ios once App Store Connect finishes processing."
+            )
+        time.sleep(poll_interval)
+
+
 def upload_prepared(version, build_number, team, ipa, app_id, group_id):
     label = f"iOS {version} ({build_number})"
     receipt_path = ipa.with_suffix(".testflight.json")
@@ -300,21 +449,19 @@ def upload_prepared(version, build_number, team, ipa, app_id, group_id):
         try:
             upload = asc(
                 "builds", "upload", "--app", app_id, "--ipa", str(upload_ipa), "--platform", "IOS",
-                "--version", version, "--build-number", build_number, "--wait",
+                "--version", version, "--build-number", build_number,
             )
         except ReleaseError as error:
             raise ReleaseError(
                 f"{error} If App Store Connect accepted {label}, rerun with --resume-ios once it is visible."
             ) from error
-    verify_upload(upload["uploadId"], version, build_number)
-    build = exact_build(app_id, version, build_number)
-    linked_upload = build["relationships"].get("buildUpload", {}).get("data") if build else None
-    if (
-        not build
-        or upload.get("buildId") != build["id"]
-        or not linked_upload
-        or upload.get("uploadId") != linked_upload["id"]
-    ):
+    upload_id = upload.get("uploadId")
+    if not upload_id:
+        raise ReleaseError(f"App Store Connect did not return an uploadId for {label}.")
+    print(f"==> Committed {label} upload ({upload_id}); polling App Store Connect for processing...", flush=True)
+    build = wait_for_upload_and_build(app_id, version, build_number, upload_id=upload_id)
+    linked_upload = build["relationships"].get("buildUpload", {}).get("data")
+    if not linked_upload or linked_upload["id"] != upload_id:
         raise ReleaseError(
             f"The upload receipt did not match the App Store Connect build for {label}. "
             "Check App Store Connect before retrying with --resume-ios."
@@ -326,15 +473,19 @@ def finish_build(app_id, group_id, group_name, version, build_number):
     label = f"iOS {version} ({build_number})"
     build = exact_build(app_id, version, build_number)
     if not build:
-        raise ReleaseError(f"No App Store Connect build matches {label}.")
-    state = check_build_state(build, processing_ok=True)
-    if state == "PROCESSING":
-        print(f"==> Waiting for {label} to finish processing", flush=True)
-        asc("builds", "wait", "--build-id", build["id"], "--fail-on-invalid")
-        verified = exact_build(app_id, version, build_number)
-        if not verified or verified["id"] != build["id"]:
-            raise ReleaseError(f"The App Store Connect build for {label} changed while processing.")
-        build = verified
+        pending_upload = find_matching_upload(app_id, version, build_number)
+        if not pending_upload:
+            raise ReleaseError(f"No App Store Connect build matches {label}.")
+        print(
+            f"==> Found pending {label} upload ({pending_upload['id']}); waiting for App Store Connect...",
+            flush=True,
+        )
+        build = wait_for_upload_and_build(app_id, version, build_number, upload_id=pending_upload["id"])
+    else:
+        state = check_build_state(build, processing_ok=True)
+        if state == "PROCESSING":
+            print(f"==> Waiting for {label} to finish processing", flush=True)
+            build = wait_for_upload_and_build(app_id, version, build_number, build_id=build["id"])
 
     linked_upload = build["relationships"].get("buildUpload", {}).get("data")
     if not linked_upload:
@@ -354,16 +505,40 @@ def release(phase, resume):
 
     group_id = target_group(app_id, group_name)
     build = exact_build(app_id, version, build_number)
+    existing_upload = None if build else find_matching_upload(app_id, version, build_number)
     label = f"iOS {version} ({build_number})"
+
+    if phase == "preflight":
+        if resume:
+            if build:
+                state = check_build_state(build, processing_ok=True)
+                print(f"==> TestFlight preflight OK: {label} exists ({state})", flush=True)
+                return
+            if existing_upload:
+                state = check_upload_state(existing_upload["attributes"], version, build_number)
+                print(f"==> TestFlight preflight OK: {label} upload {existing_upload['id']} ({state})", flush=True)
+                return
+            raise ReleaseError(f"No App Store Connect build matches {label} for --resume.")
+        if build or existing_upload:
+            raise ReleaseError(
+                f"App Store Connect already has {label}. Use --resume-ios for that release "
+                "or increment ios.buildNumber for a new build."
+            )
+        print(f"==> TestFlight preflight OK: {label} ready for {group_name}", flush=True)
+        return
 
     if phase == "prepare":
         if resume:
-            if not build:
-                raise ReleaseError(f"No App Store Connect build matches {label} for --resume.")
-            state = check_build_state(build, processing_ok=True)
-            print(f"==> Resuming {label} in TestFlight ({state})", flush=True)
-            return
-        if build:
+            if build:
+                state = check_build_state(build, processing_ok=True)
+                print(f"==> Resuming {label} in TestFlight ({state})", flush=True)
+                return
+            if existing_upload:
+                state = check_upload_state(existing_upload["attributes"], version, build_number)
+                print(f"==> Resuming {label} in TestFlight (upload {existing_upload['id']} {state})", flush=True)
+                return
+            raise ReleaseError(f"No App Store Connect build matches {label} for --resume.")
+        if build or existing_upload:
             raise ReleaseError(
                 f"App Store Connect already has {label}. Use --resume-ios for that release "
                 "or increment ios.buildNumber for a new build."
@@ -372,6 +547,13 @@ def release(phase, resume):
         target = dict(app=app_id, group=group_id, version=version, build=build_number, team=team)
         receipt_path.unlink(missing_ok=True)
         print(f"==> Building App Store IPA for {label}", flush=True)
+        run(
+            "bash",
+            str(ROOT / "script" / "build-ios-live-activity.sh"),
+            "--sdk", "iphoneos",
+            "--version", version,
+            "--build-number", build_number,
+        )
         run("go", "tool", "mygo", "build", "-platform", "ios")
         digest = ipa_digest(ipa)
         verify_ipa(ipa, version, build_number, team)
@@ -384,7 +566,7 @@ def release(phase, resume):
     if phase == "upload":
         if resume:
             raise ReleaseError("--resume applies to publish, not upload.")
-        if build:
+        if build or existing_upload:
             raise ReleaseError(
                 f"App Store Connect already has {label}. Use --resume-ios for that release "
                 "or increment ios.buildNumber for a new build."
@@ -399,12 +581,12 @@ def release(phase, resume):
         return
 
     if resume:
-        if not build:
+        if not build and not existing_upload:
             raise ReleaseError(f"No App Store Connect build matches {label} for --resume.")
         finish_build(app_id, group_id, group_name, version, build_number)
         return
 
-    if build:
+    if build or existing_upload:
         raise ReleaseError(
             f"App Store Connect already has {label}. Use --resume-ios for that release "
             "or increment ios.buildNumber for a new build."
@@ -414,8 +596,10 @@ def release(phase, resume):
 
 
 def main():
+    signal.signal(signal.SIGTERM, _handle_termination)
+    signal.signal(signal.SIGINT, _handle_termination)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("prepare", "upload", "finish", "publish"))
+    parser.add_argument("phase", choices=("preflight", "prepare", "upload", "finish", "publish"))
     parser.add_argument("--resume", action="store_true", help="Reuse the exact build already in App Store Connect.")
     args = parser.parse_args()
     try:

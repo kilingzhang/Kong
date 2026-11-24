@@ -62,7 +62,7 @@ def kong_env():
         "KONG_SERVER", "KONG_SERVER_SOCK", "KONG_STATE_DIR", "KONG_SERVER_READY_PATH",
         "KONG_PREFERENCES_PATH", "KONG_USER_DATA_DIR", "KONG_ACTIVE_SLOT",
         "KONG_SERVER_APP_PATH", "MYGO_AUTOMATION", "MYGO_NATIVE_APPLECLOUD",
-        "MYGO_NATIVE_HOSTCAP", "MYGO_GHOSTTY_VT",
+        "MYGO_NATIVE_REMOTEHOST", "MYGO_GHOSTTY_VT",
     }
     return {key: value for key, value in os.environ.items() if key not in overrides}
 
@@ -270,12 +270,28 @@ def sync_mesh(bundle, hosts, force=False, no_relaunch=False):
     run(*cmd, env=kong_env())
 
 
+def devicectl_env(base=None):
+    env = dict(base if base is not None else kong_env())
+    if env.get("DEVELOPER_DIR"):
+        return env
+    probe = subprocess.run(["/usr/bin/xcrun", "--find", "devicectl"], env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if probe.returncode == 0:
+        return env
+    for candidate in ("/Applications/Xcode.app/Contents/Developer", "/Applications/Xcode-beta.app/Contents/Developer"):
+        if Path(candidate).is_dir():
+            env["DEVELOPER_DIR"] = candidate
+            break
+    return env
+
+
 def connected_ios_devices(explicit=None):
+    env = devicectl_env()
     with tempfile.NamedTemporaryFile(prefix="kong-devicectl-", suffix=".json", delete=False) as tmp:
         out_path = Path(tmp.name)
     try:
         run("/usr/bin/xcrun", "devicectl", "list", "devices", "--json-output", str(out_path),
-            capture_output=True)
+            capture_output=True, env=env)
         payload = json.loads(out_path.read_text())
     finally:
         out_path.unlink(missing_ok=True)
@@ -309,9 +325,31 @@ def stage_workspace(workspace):
         input=b"\0".join(sorted(files)) + b"\0")
 
 
-def sync_ios(explicit_devices=None, profile_name="Kong Development"):
-    devices = connected_ios_devices(explicit_devices)
-    if not devices:
+def helper_supports_ios_push(helper):
+    if not helper.is_file():
+        return False
+    res = subprocess.run([str(helper), "update", "push", "--help"], capture_output=True, text=True, env=kong_env())
+    return "--ios-app" in (res.stdout + res.stderr)
+
+
+def resolve_ios_push_helper(workspace, env):
+    installed = APP / "Contents/Helpers/kong"
+    if helper_supports_ios_push(installed):
+        return installed
+    built = workspace / "kong-cli-helper"
+    run("go", "build", "-o", str(built), "./cmd/kong", cwd=workspace, env=env)
+    return built
+
+
+def sync_ios(
+    explicit_devices=None,
+    profile_name="Kong Development",
+    live_activity_profile="Kong Live Activity Development",
+    hosts=None,
+    use_mesh=True,
+):
+    local_devices = connected_ios_devices(explicit_devices) if not hosts else []
+    if not local_devices and not use_mesh:
         print("No paired physical iOS devices currently reachable via USB/local network.")
         print("Tip: plug in an iPhone/iPad (or keep it on the same Wi-Fi with Xcode pairing), or publish via ./script/publish-ios-testflight.py for remote TestFlight updates.")
         return
@@ -323,20 +361,45 @@ def sync_ios(explicit_devices=None, profile_name="Kong Development"):
         ios_cfg = cfg.setdefault("ios", {})
         ios_cfg["distribution"] = "development"
         ios_cfg["provisioningProfile"] = profile_name
+        for ext in ios_cfg.get("extensions", []):
+            if isinstance(ext, dict) and "KongLiveActivity.appex" in str(ext.get("path", "")):
+                ext["provisioningProfile"] = live_activity_profile
         cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
 
-        env = kong_env()
+        env = devicectl_env(kong_env())
         env["GOWORK"] = "off"
+        live_activity_script = workspace / "script/build-ios-live-activity.sh"
+        if live_activity_script.is_file() and ios_cfg.get("extensions"):
+            ver = ios_cfg.get("infoPlist", {}).get("CFBundleShortVersionString") or cfg["version"].split("-", 1)[0]
+            build_num = str(ios_cfg.get("buildNumber", "1"))
+            run("bash", str(live_activity_script), "--sdk", "iphoneos",
+                "--version", ver, "--build-number", build_num, cwd=workspace, env=env)
         print(f"==> Building iOS development bundle (profile: {profile_name})", flush=True)
         run("go", "tool", "mygo", "build", "-platform", "ios", cwd=workspace, env=env)
 
         out_dir = workspace / cfg.get("out", "build") / "ios-arm64"
+        ipas = sorted(out_dir.glob("*.ipa"))
         app_bundle = out_dir / f"{cfg.get('name', 'Kong')}.app"
-        extracted_dir = None
+        package_path = ipas[0] if ipas else (app_bundle if app_bundle.is_dir() else None)
+        if package_path is None:
+            raise RuntimeError(f"Expected built iOS .app or .ipa under {out_dir}")
+
+        if use_mesh:
+            helper = resolve_ios_push_helper(workspace, env)
+            cmd = [str(helper), "update", "push", "--ios-only", "--ios-app", str(package_path)]
+            for host in hosts or []:
+                cmd.extend(["--host", host])
+            for dev in explicit_devices or []:
+                cmd.extend(["--ios-device", dev])
+            # Provide bundled Iroh library so p2p:// mesh hosts can be probed even when using a temporary helper binary.
+            bundled_iroh = APP / "Contents/Resources/libIrohp2p.dylib"
+            if bundled_iroh.is_file():
+                env.setdefault("MYGO_NATIVE_IROHP2P", str(bundled_iroh))
+            print("==> Pushing iOS development bundle across local + mesh Macs via devicectl", flush=True)
+            run(*cmd, env=env)
+            return
+
         if not app_bundle.is_dir():
-            ipas = sorted(out_dir.glob("*.ipa"))
-            if not ipas:
-                raise RuntimeError(f"Expected built iOS .app or .ipa under {out_dir}")
             extracted_dir = workspace / "extracted-ipa"
             run("/usr/bin/ditto", "-x", "-k", str(ipas[0]), str(extracted_dir))
             bundles = sorted((extracted_dir / "Payload").glob("*.app"))
@@ -345,7 +408,7 @@ def sync_ios(explicit_devices=None, profile_name="Kong Development"):
             app_bundle = bundles[0]
 
         failed = []
-        for udid, name, model in devices:
+        for udid, name, model in local_devices:
             print(f"==> Installing {app_bundle.name} to {name} ({model}, {udid})", flush=True)
             result = subprocess.run(
                 ["/usr/bin/xcrun", "devicectl", "device", "install", "app", "--device", udid, str(app_bundle)],
@@ -355,7 +418,7 @@ def sync_ios(explicit_devices=None, profile_name="Kong Development"):
                 failed.append(f"{name} ({udid})")
         if failed:
             raise RuntimeError("Failed to install iOS bundle to: " + ", ".join(failed))
-        print(f"Installed iOS Kong to {len(devices)} device(s): " + ", ".join(name for _, name, _ in devices))
+        print(f"Installed iOS Kong to {len(local_devices)} device(s): " + ", ".join(name for _, name, _ in local_devices))
 
 
 def main():
@@ -379,8 +442,12 @@ def main():
                         help="target specific connected physical iOS device(s) (repeatable; implies --sync-ios)")
     parser.add_argument("--ios-profile", default="Kong Development",
                         help="Xcode development provisioning profile name for iOS installs (default: 'Kong Development')")
+    parser.add_argument("--ios-live-activity-profile", default="Kong Live Activity Development",
+                        help="Xcode development provisioning profile for KongLiveActivity.appex (default: 'Kong Live Activity Development')")
+    parser.add_argument("--ios-local-only", action="store_true",
+                        help="only probe local devicectl instead of also probing enabled remote mesh Macs for paired iOS devices")
     parser.add_argument("--sync-all", action="store_true",
-                        help="update local Mac + all enabled mesh Macs + all connected physical iOS devices")
+                        help="update local Mac + all enabled mesh Macs + all reachable physical iOS devices (local + via mesh Macs)")
     parser.add_argument("--force-sync", action="store_true",
                         help="push to mesh hosts even when their KongSourceSHA256 already matches")
     args = parser.parse_args()
@@ -423,7 +490,13 @@ def main():
         if do_mesh:
             sync_mesh(APP, args.sync_host, force=args.force_sync)
         if do_ios:
-            sync_ios(explicit_devices=args.ios_device, profile_name=args.ios_profile)
+            sync_ios(
+                explicit_devices=args.ios_device,
+                profile_name=args.ios_profile,
+                live_activity_profile=args.ios_live_activity_profile,
+                hosts=args.sync_host,
+                use_mesh=not args.ios_local_only,
+            )
     except (OSError, RuntimeError, subprocess.CalledProcessError, KeyboardInterrupt) as error:
         parser.exit(1, f"Could not install Kong: {error}\n")
 

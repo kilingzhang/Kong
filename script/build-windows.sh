@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$REPO_ROOT"
+
+ARCHES="amd64"
+SKIP_INSTALLER=0
+SKIP_SERVER=0
+OUT_ROOT="$REPO_ROOT/build"
+DEFAULT_KEY_FILE="${MYGO_UPDATER_PRIVATE_KEY_FILE:-$HOME/Library/Application Support/mygo/update-keys/mygo-update.key}"
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --arch)
+      ARCHES="${2:?--arch requires amd64, arm64, or amd64,arm64}"
+      shift 2
+      ;;
+    --out)
+      OUT_ROOT="${2:?--out requires a directory}"
+      shift 2
+      ;;
+    --skip-installer)
+      SKIP_INSTALLER=1
+      shift
+      ;;
+    --skip-server)
+      SKIP_SERVER=1
+      shift
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: script/build-windows.sh [--arch amd64|arm64|amd64,arm64] [--out DIR] [--skip-installer] [--skip-server]
+
+Builds the Windows Kong desktop app (Kong.exe + ghostty-vt.dll + Irohp2p.dll),
+NSIS installer (kong-setup-<version>-<arch>.exe), signed update archive &
+manifest (when MYGO_UPDATER_PRIVATE_KEY or the default key file is available),
+and standalone Windows server tarball (kong-server-<version>-windows-<arch>.tar.gz).
+EOF
+      exit 0
+      ;;
+    *)
+      echo "unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+# Prefer rustup's toolchain on macOS so cross-targets (x86_64-pc-windows-gnu) are visible.
+if [ "$(uname -s)" = "Darwin" ]; then
+  if [ -d "$HOME/.kiri/bin" ]; then
+    export PATH="$HOME/.kiri/bin:$PATH"
+  fi
+  if [ -d "/opt/homebrew/opt/rustup/bin" ]; then
+    export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+  elif [ -d "/usr/local/opt/rustup/bin" ]; then
+    export PATH="/usr/local/opt/rustup/bin:$PATH"
+  fi
+  if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+    export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="${CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER:-x86_64-w64-mingw32-gcc}"
+    export CC_x86_64_pc_windows_gnu="${CC_x86_64_pc_windows_gnu:-x86_64-w64-mingw32-gcc}"
+    export AR_x86_64_pc_windows_gnu="${AR_x86_64_pc_windows_gnu:-x86_64-w64-mingw32-ar}"
+  fi
+fi
+
+if [ -z "${MYGO_UPDATER_PRIVATE_KEY:-}" ] && [ -f "$DEFAULT_KEY_FILE" ]; then
+  export MYGO_UPDATER_PRIVATE_KEY
+  MYGO_UPDATER_PRIVATE_KEY="$(cat "$DEFAULT_KEY_FILE")"
+fi
+
+PLATFORMS=""
+SERVER_TARGETS=()
+for arch in ${ARCHES//,/ }; do
+  case "$arch" in
+    amd64|arm64)
+      if [ -n "$PLATFORMS" ]; then
+        PLATFORMS="${PLATFORMS},windows/${arch}"
+      else
+        PLATFORMS="windows/${arch}"
+      fi
+      SERVER_TARGETS+=("windows-${arch}")
+      ;;
+    *)
+      echo "error: unsupported Windows architecture: $arch (expected amd64 or arm64)" >&2
+      exit 2
+      ;;
+  esac
+done
+
+BUILD_ARGS=(-platform "$PLATFORMS" -o "$OUT_ROOT")
+NSIS_SHIM_DIR=""
+NSIS_TMPDIR=""
+cleanup_nsis() {
+  if [ -n "$NSIS_SHIM_DIR" ]; then
+    rm -rf "$NSIS_SHIM_DIR"
+  fi
+  if [ -n "$NSIS_TMPDIR" ]; then
+    rm -rf "$NSIS_TMPDIR"
+  fi
+}
+trap cleanup_nsis EXIT
+
+if [ "$SKIP_INSTALLER" -eq 0 ] && [ "$(uname -s)" != "MINGW"* ] && [ "$(uname -s)" != "MSYS"* ]; then
+  nsis_ok=0
+  if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] && [ "${KONG_FORCE_HOST_MAKENSIS:-0}" != "1" ]; then
+    # macOS arm64 host builds of NSIS (e.g. Homebrew makensis 3.13) pass small probes
+    # intermittently yet abort with std::bad_alloc when packing large installers.
+    nsis_ok=0
+  elif command -v makensis >/dev/null 2>&1; then
+    nsis_probe="$(mktemp -d "${TMPDIR:-/tmp}/kong-nsis-probe.XXXXXX")"
+    python3 -c 'import os, sys; open(sys.argv[1], "wb").write(os.urandom(65536))' "$nsis_probe/payload.bin"
+    printf '\xef\xbb\xbf' >"$nsis_probe/probe.nsi"
+    cat >>"$nsis_probe/probe.nsi" <<NSI
+Unicode true
+ManifestDPIAware true
+SetCompressor /SOLID lzma
+!include "MUI2.nsh"
+OutFile "$nsis_probe/probe.exe"
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+Section
+  SetOutPath "\$TEMP"
+  File "$nsis_probe/payload.bin"
+SectionEnd
+NSI
+    if python3 -c 'import os, subprocess, sys; r = subprocess.run(["makensis", "-V1", sys.argv[1]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); sys.exit(0 if r.returncode == 0 and os.path.isfile(sys.argv[2]) else 1)' "$nsis_probe/probe.nsi" "$nsis_probe/probe.exe"; then
+      nsis_ok=1
+    fi
+    rm -rf "$nsis_probe"
+  fi
+  if [ "$nsis_ok" -eq 0 ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    echo "==> Host makensis unavailable/broken; using Docker NSIS image (kong-makensis:latest)"
+    if ! docker image inspect kong-makensis:latest >/dev/null 2>&1; then
+      docker_cfg="$(mktemp -d "${TMPDIR:-/tmp}/kong-docker-cfg.XXXXXX")"
+      printf '{}' >"$docker_cfg/config.json"
+      DOCKER_CONFIG="$docker_cfg" docker pull debian:bookworm-slim
+      builder_name="kong-makensis-builder-$$"
+      docker rm -f "$builder_name" >/dev/null 2>&1 || true
+      docker run --name "$builder_name" debian:bookworm-slim sh -c \
+        "apt-get update && apt-get install -y --no-install-recommends nsis && rm -rf /var/lib/apt/lists/*"
+      docker commit --change 'ENTRYPOINT ["makensis"]' "$builder_name" kong-makensis:latest >/dev/null
+      docker rm -f "$builder_name" >/dev/null 2>&1 || true
+      rm -rf "$docker_cfg"
+    fi
+    mkdir -p "$OUT_ROOT"
+    NSIS_TMPDIR="$(mktemp -d "$OUT_ROOT/.tmp-nsis.XXXXXX")"
+    NSIS_SHIM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kong-makensis-shim.XXXXXX")"
+    extra_mount=""
+    case "$OUT_ROOT/" in
+      "$REPO_ROOT/"*) ;;
+      *) extra_mount="-v \"$OUT_ROOT:$OUT_ROOT\"" ;;
+    esac
+    cat >"$NSIS_SHIM_DIR/makensis" <<SHIM
+#!/usr/bin/env bash
+set -euo pipefail
+exec docker run --rm \\
+  -v "$REPO_ROOT:$REPO_ROOT" \\
+  ${extra_mount} \\
+  -w "$REPO_ROOT" \\
+  kong-makensis:latest "\$@"
+SHIM
+    chmod +x "$NSIS_SHIM_DIR/makensis"
+    export PATH="$NSIS_SHIM_DIR:$PATH"
+    export TMPDIR="$NSIS_TMPDIR"
+    nsis_ok=1
+  fi
+  if [ "$nsis_ok" -eq 0 ]; then
+    echo "warning: makensis is unavailable or failed self-test on this host; skipping NSIS installer (portable .zip and update .tar.gz will still be created)" >&2
+    SKIP_INSTALLER=1
+  fi
+fi
+if [ "$SKIP_INSTALLER" -eq 1 ]; then
+  BUILD_ARGS+=(-skip-installer)
+fi
+
+echo "==> Building Kong desktop app for $PLATFORMS"
+GOWORK=off go tool mygo build "${BUILD_ARGS[@]}"
+
+CFG_VERSION="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
+for arch in ${ARCHES//,/ }; do
+  win_dir="$OUT_ROOT/windows-${arch}"
+  zip_path="$win_dir/Kong-${CFG_VERSION}-windows-${arch}.zip"
+  if [ -f "$win_dir/Kong.exe" ]; then
+    echo "==> Packaging portable Windows archive $(basename "$zip_path")"
+    rm -f "$zip_path"
+    python3 - "$win_dir" "$zip_path" <<'PY'
+import os
+import sys
+import zipfile
+
+win_dir, zip_path = sys.argv[1:3]
+skip_prefixes = ("kong-", "Kong-", "update-", "install.ps1")
+with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    for root, dirs, files in os.walk(win_dir):
+        dirs.sort()
+        files.sort()
+        for name in files:
+            full = os.path.join(root, name)
+            rel = os.path.relpath(full, win_dir)
+            if rel == name and name != "Kong.exe" and name.startswith(skip_prefixes):
+                continue
+            zf.write(full, arcname=os.path.join("Kong", rel))
+PY
+  fi
+done
+
+if [ "$SKIP_SERVER" -eq 0 ]; then
+  chmod +x "$SCRIPT_DIR/build-server-tarballs.sh"
+  for srv_target in "${SERVER_TARGETS[@]}"; do
+    echo "==> Building standalone Windows server archive for $srv_target"
+    "$SCRIPT_DIR/build-server-tarballs.sh" \
+      --out-dir "$OUT_ROOT/$srv_target" \
+      --targets "$srv_target" \
+      --jobs 1
+  done
+fi
+
+echo "==> Windows build artifacts ready under $OUT_ROOT"

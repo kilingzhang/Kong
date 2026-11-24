@@ -12,6 +12,7 @@ cd "$root"
 ci_ensure_go
 
 version="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
+short_version_cfg="$(python3 -c 'import json, re; c=json.load(open("mygo.json")); print(c.get("ios",{}).get("infoPlist",{}).get("CFBundleShortVersionString") or re.sub(r"-.*$", "", c["version"]))')"
 team="${DEVELOPMENT_TEAM:-}"
 [[ -n "$team" ]] || ci_die "DEVELOPMENT_TEAM is not set"
 [[ "$team" != *'$('* ]] || ci_die "DEVELOPMENT_TEAM did not resolve: ${team}"
@@ -47,10 +48,19 @@ config.setdefault("ios", {})["team"] = team
 # and Xcode's outer archive applies the distribution signing assets.
 config["ios"]["provisioningProfile"] = ""
 config["ios"]["buildNumber"] = build_number
+for ext in config["ios"].get("extensions") or []:
+    if isinstance(ext, dict):
+        ext["provisioningProfile"] = ""
 with open(path, "w", encoding="utf-8") as f:
     json.dump(config, f, indent=2, ensure_ascii=False)
     f.write("\n")
 PY
+
+"$root/script/build-ios-live-activity.sh" \
+	--sdk iphoneos \
+	--version "$short_version_cfg" \
+	--build-number "$build_number" \
+	--out "$root/build/ios-extensions/KongLiveActivity.appex"
 
 out="${DERIVED_FILE_DIR:-$root/build/xcode-cloud}/mygo-ios"
 rm -rf "$out"
