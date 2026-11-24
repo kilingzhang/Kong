@@ -412,6 +412,7 @@ func (a *app) screensaverView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 			if !root.Dragging() && a.screensaverDragOffset.Y <= -80 &&
 				(!root.Transitioning() || dragY <= -165) {
 				a.screensaverDragOffset = ui.Point{}
+				layer.Opacity(0)
 				a.touchHapticLight(c)
 				a.stopScreensaver(now)
 				return

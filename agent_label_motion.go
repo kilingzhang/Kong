@@ -440,13 +440,9 @@ func renderAgentRollingDigit(c *ui.Context, oldDigit, newDigit rune, p, xStart, 
 		slotH = float32(math.Ceil(float64(fontSize * 1.28)))
 	}
 	col := shimmer.colorAt(xStart+slotW/2, color)
+	// Clip without MaskLinearGradient to keep rolling digits off the CPU
+	// software ClipMask rasterizer during long streaming turns.
 	box := ui.Box(c).Width(slotW).Height(slotH).Clip().Shrink(0)
-	box.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: ui.RGBA(0, 0, 0, 0), At: 0.0},
-		{Color: ui.RGBA(0, 0, 0, 1), At: 0.14},
-		{Color: ui.RGBA(0, 0, 0, 1), At: 0.86},
-		{Color: ui.RGBA(0, 0, 0, 0), At: 1.0},
-	}})
 	box.Children(func() {
 		travel := slotH * 0.72
 		oldY := -travel * p

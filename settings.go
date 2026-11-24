@@ -397,6 +397,8 @@ func (a *app) renderInWindowSettings(c *ui.Context, p uiPalette) {
 				a.settingsBackOffset = ui.Point{}
 				s.inWindowOpen = false
 				a.cancelShortcutRecording()
+				backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
+				panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
 				a.touchHapticLight(c)
 				c.Invalidate()
 				return
@@ -695,6 +697,15 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 				}
 				if interactive && s.query != "" {
 					clearBtn := ui.ButtonBase(c.Key("settings-search-clear")).Size(a.touchControlSize(c, 18), a.touchControlSize(c, 18)).Radius(9).Center().Shrink(0).Label(tx.SettingsClearSearch())
+					if !a.agentMotionDisabled(c) {
+						clearBtn.Transition(ui.ElementTransition{
+							Duration:     115 * time.Millisecond,
+							ExitDuration: 90 * time.Millisecond,
+							Ease:         motionEaseOut,
+							Enter:        &ui.Motion{Scale: 0.8, Opacity: 0},
+							Exit:         &ui.Motion{Scale: 0.8, Opacity: 0},
+						})
+					}
 					if clearBtn.Pressed() {
 						clearBtn.Background(p.Pressed)
 					} else if touchHover(c, clearBtn) {
@@ -709,7 +720,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 					})
 				}
 			})
-			if s.query == "" && len(a.settingsDeviceTargets(tx)) > 0 {
+			if s.query == "" && len(a.settingsDeviceTargets(tx)) > 1 {
 				switcherMarginX := searchMarginX
 				ui.Box(c).FillWidth().Padding(0, switcherMarginX, 6, switcherMarginX).Shrink(0).Children(func() {
 					a.renderSettingsSidebarDeviceSwitcher(c, p, tx, keySuffix, interactive)
@@ -936,6 +947,15 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 							crumb := ui.ButtonBase(c.Key("settings-breadcrumb-parent")).Label(parentTitle).
 								Height(26).Padding(0, 6).Radius(6).Center()
+							if !a.agentMotionDisabled(c) {
+								crumb.Transition(ui.ElementTransition{
+									Duration:     140 * time.Millisecond,
+									ExitDuration: 100 * time.Millisecond,
+									Ease:         motionEaseOut,
+									Enter:        &ui.Motion{X: -6, Opacity: 0},
+									Exit:         &ui.Motion{X: -6, Opacity: 0},
+								})
+							}
 							if touchHover(c, crumb) {
 								crumb.Background(p.Hover)
 							}
@@ -950,7 +970,7 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 						ui.Text(c, s.pageTitle(tx)).FontSize(15).FontWeight(600).TextColor(p.Text).SingleLine()
 					}
 					ui.Box(c).Grow(1)
-					if len(a.settingsDeviceTargets(tx)) > 0 {
+					if stacked && len(a.settingsDeviceTargets(tx)) > 1 {
 						a.renderSettingsTargetHeaderPill(c, p, tx)
 					}
 					if settingsCategories[s.selected].id == "shortcuts" {
@@ -1005,6 +1025,15 @@ func (a *app) renderSettingsContent(c *ui.Context, p uiPalette, m UIMetrics, inW
 					bar := ui.Row(c.Key("settings-error-banner")).FillWidth().MaxWidth(680).Padding(8, 12).Radius(9).Gap(8).
 						AlignItems(ui.Center).Background(card).Border(1, p.Danger.Alpha(.32)).
 						Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, 0.12))
+					if !a.agentMotionDisabled(c) {
+						bar.Transition(ui.ElementTransition{
+							Duration:     175 * time.Millisecond,
+							ExitDuration: 120 * time.Millisecond,
+							Ease:         motionEaseOut,
+							Enter:        &ui.Motion{Y: -10, Scale: 0.98, Opacity: 0},
+							Exit:         &ui.Motion{Y: -8, Opacity: 0},
+						})
+					}
 					bar.Children(func() {
 						ui.Text(c, errText).FontSize(12).TextColor(p.Danger).Grow(1).MinWidth(0).Selectable()
 						dismissSz := a.touchControlSize(c, 20)

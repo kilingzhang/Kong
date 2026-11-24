@@ -34,6 +34,7 @@ type agentDeckUIState struct {
 	uiSnap            agentsvc.PendingRequest
 	lastQReqID        string
 	lastQIdx          int
+	qStepDir          int
 	qSwitchAt         time.Time
 	qAdvanceAt        time.Time
 	qAdvanceReqID     string
@@ -708,6 +709,15 @@ func (a *app) bindAgentPendingRequestShortcuts(
 			})
 		case agentsvc.PendingRequestUserInput:
 			st.cancelAgentQuestionAdvance()
+			if len(req.Questions) > 0 {
+				qIdx := max(0, min(pv.reqQuestionIdx, len(req.Questions)-1))
+				q := req.Questions[qIdx]
+				canAnswer := len(pv.reqDraftAnswers[q.ID]) > 0 ||
+					(pv.reqOtherSelected[q.ID] && strings.TrimSpace(pv.reqOtherText[q.ID]) != "")
+				if !canAnswer {
+					return
+				}
+			}
 			if len(req.Questions) > 1 && pv.reqQuestionIdx < len(req.Questions)-1 {
 				pv.reqQuestionIdx++
 				return
@@ -2643,7 +2653,7 @@ func (a *app) renderAgentUserInputCard(
 				st.wantFocusOther = false
 			}
 		} else {
-			c.AnimationFrame()
+			c.After(st.qAdvanceAt.Sub(c.Now()))
 		}
 	}
 
@@ -2653,8 +2663,14 @@ func (a *app) renderAgentUserInputCard(
 	if st.lastQReqID != req.ID {
 		st.lastQReqID = req.ID
 		st.lastQIdx = qIdx
+		st.qStepDir = 1
 		st.qSwitchAt = time.Time{}
 	} else if st.lastQIdx != qIdx {
+		if qIdx < st.lastQIdx {
+			st.qStepDir = -1
+		} else {
+			st.qStepDir = 1
+		}
 		st.lastQIdx = qIdx
 		if !disableMotion {
 			st.qSwitchAt = c.Now()
@@ -2810,8 +2826,8 @@ func (a *app) renderAgentUserInputCard(
 						pv.reqQuestionIdx--
 					}
 				})
-				ui.Text(c, tx.AgentReqQueueBadge(qIdx+1, len(req.Questions))).FontSize(12).
-					TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0)
+				applyNumericRollTransition(c, ui.Text(c, tx.AgentReqQueueBadge(qIdx+1, len(req.Questions))).FontSize(12).
+					TextColor(tones.Secondary).FontFeatures("tnum").SingleLine().Shrink(0), false)
 				next := ui.ButtonBase(c.Key("inline-q-next-"+req.ID)).Size(navSz, navSz).Radius(7).Center().
 					Label(tx.AgentReqNext()).Disabled(submitting || lastQuestion)
 				if next.Pressed() {
@@ -2845,11 +2861,15 @@ func (a *app) renderAgentUserInputCard(
 			ScrollbarStyle(agentReqScrollbarStyle(tones)).MinWidth(0)
 		sc.Children(func() {
 			ui.Column(c.Key("docked-q-body-"+req.ID+"-"+q.ID)).FillWidth().MinWidth(0).Gap(3).Children(func() {
+				qSlideX := float32(10) * (1 - qProg)
+				if st.qStepDir < 0 {
+					qSlideX = -qSlideX
+				}
 				if question := strings.TrimSpace(q.Question); question != "" {
 					qEl := ui.Text(c, question).FontSize(14).TextColor(p.Text).FillWidth().MinWidth(0).
 						Padding(2, 8, 2, 8)
 					if qProg < 0.999 {
-						qEl.Opacity(qProg).Translate(10*(1-qProg), 0)
+						qEl.Opacity(qProg).Translate(qSlideX, 0)
 					}
 				}
 
@@ -2876,7 +2896,7 @@ func (a *app) renderAgentUserInputCard(
 					}
 					applyTouchPressScale(c, row, 0.98, disableMotion)
 					if qProg < 0.999 {
-						row.Opacity(qProg).Translate(10*(1-qProg), 0)
+						row.Opacity(qProg).Translate(qSlideX, 0)
 					}
 					row.Children(func() {
 						if multi {
@@ -2957,7 +2977,7 @@ func (a *app) renderAgentUserInputCard(
 						otherRow.Background(p.Hover)
 					}
 					if qProg < 0.999 {
-						otherRow.Opacity(qProg).Translate(10*(1-qProg), 0)
+						otherRow.Opacity(qProg).Translate(qSlideX, 0)
 					}
 					otherRow.Children(func() {
 						if q.IsSecret && len(q.Options) == 0 {

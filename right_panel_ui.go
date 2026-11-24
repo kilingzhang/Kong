@@ -1147,9 +1147,6 @@ func (a *app) buildRightPanelLauncherOptions(tx locales.Messages, rpID string, r
 	isServerThread := ownerChat != nil && strings.TrimSpace(ownerChat.SessionID) != ""
 	diffAvail := isServerThread && sum.IsRepo
 	diffReason := tx.RpDisabledNoDiff()
-	if sum.IsRepo && !isServerThread {
-		diffReason = tx.RpDisabledSideChat()
-	}
 
 	prAvail := rp.prOut.Available && rp.prOut.CurrentPR != nil
 	prsAvail := rp.prOut.Available && len(rp.prOut.PullRequests) > 0
@@ -1897,11 +1894,6 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 								btn.Children(func() {
 									item.icon.standardView(c, icTone).Shrink(0)
 									ui.Text(c, item.label).FontSize(13.5).FontWeight(500).TextColor(fg).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-									if item.kind == rpKindBrowser && item.available {
-										ui.Box(c).Size(14, 14).Center().Shrink(0).Children(func() {
-											wsChevronDownIcon.standardView(c, tones.Tertiary)
-										})
-									}
 									if !touch {
 										renderRightPanelKbdBadge(c, surf, tones, item.shortcut, item.available)
 									}
@@ -2618,6 +2610,8 @@ func (a *app) renderRightPanelRemoteDesktopSurface(
 		anchorID = ownerChat.ID
 	}
 	a.renderFilePreviewEmptyCard(c, p, tx, wsRemoteDesktopIcon, tx.RpSurfaceRemoteDesktop(), tx.RemoteDesktopSessionTooltip(), func() {
-		a.openRightPanelSurface(anchorID, rpKindRemoteDesktop, "")
+		settingsPrimaryButton(c, "rp-rd-reopen-"+rpID, p, tx.RemoteRetry()).OnClick(func() {
+			a.openRightPanelSurface(anchorID, rpKindRemoteDesktop, "")
+		})
 	})
 }

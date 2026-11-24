@@ -942,6 +942,7 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 					switch a.updater.phase {
 					case updatePhaseChecking:
+						renderPixelOrbitSpinner(c, 13, c.Theme().Dark, p, a.agentMotionDisabled(c))
 						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionChecking()).Disabled(true)
 					case updatePhaseDownloading:
 						settingsButton(c, "updates-primary-action", p, tx.UpdatesActionDownloading()).Disabled(true)
@@ -951,7 +952,14 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 						}
 						settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionDownload()).OnClick(a.downloadAndStageUpdate)
 					case updatePhaseReady:
-						settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
+						if a.hasActiveAgentTurn() && !a.updater.applyWhenIdle {
+							settingsButton(c, "updates-relaunch-now", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
+							settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionWhenIdle()).OnClick(func() {
+								a.acceptUpdateWhenIdle(a.settingsWin)
+							})
+						} else {
+							settingsPrimaryButton(c, "updates-primary-action", p, tx.UpdatesActionRelaunch()).OnClick(a.relaunchForUpdate)
+						}
 					case updatePhaseError:
 						switch a.updater.errKind {
 						case updateErrInstall:
@@ -967,7 +975,7 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 				})
 			})
 			if a.updater.phase == updatePhaseDownloading {
-				ui.Box(c).FillWidth().Padding(0, 0, 10, 0).Children(func() {
+				applyCollapseTransition(c, ui.Box(c.Key("updates-download-bar-wrap")).FillWidth().Padding(0, 0, 10, 0)).Children(func() {
 					pct := float32(max(2, min(100, a.updater.progressPct))) / 100.0
 					renderHD2DDitherProgressBar(c, "updates-download-bar", 7, pct, c.Theme().Dark, p, ui.Color{}, a.agentMotionDisabled(c))
 				})
@@ -979,7 +987,7 @@ func (a *app) renderUpdatesSettingsCard(c *ui.Context, p uiPalette, card ui.Colo
 				}
 				_, _, _, _, _, trackColor, _, _ := settingsSurfacesFor(c.Theme())
 				settingsRule(c, p)
-				ui.Column(c.Key("updates-release-notes")).Padding(10, 0).Gap(6).Children(func() {
+				applyCollapseTransition(c, ui.Column(c.Key("updates-release-notes")).Padding(10, 0).Gap(6)).Children(func() {
 					ui.Text(c, tx.UpdatesReleaseNotesHeading(notesVer)).FontSize(12).FontWeight(600).TextColor(p.Text)
 					ui.Box(c).FillWidth().MaxHeight(160).Radius(8).Padding(8, 10).Background(trackColor).Border(1, c.Theme().Text.Alpha(.08)).Children(func() {
 						ui.Scroll(c.Key("updates-release-notes-scroll")).FillWidth().MaxHeight(144).Children(func() {
@@ -1062,10 +1070,14 @@ func (a *app) renderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p uiPalette,
 		}
 		if a.updater.applyWhenIdle {
 			label = tx.SidebarUpdateReadyIdle(ver)
+			onClick = a.relaunchForUpdate
+		} else if a.hasActiveAgentTurn() {
+			label = tx.SidebarUpdateReady(ver)
+			onClick = func() { a.acceptUpdateWhenIdle(a.focusedOrMainWindow()) }
 		} else {
 			label = tx.SidebarUpdateReady(ver)
+			onClick = a.relaunchForUpdate
 		}
-		onClick = a.relaunchForUpdate
 	case updatePhaseError:
 		if a.updater.errKind != updateErrInstall || a.updater.candidate == nil {
 			return
@@ -1083,6 +1095,16 @@ func (a *app) renderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p uiPalette,
 	disableMotion := a.agentMotionDisabled(c)
 	btn := ui.ButtonBase(c.Key("sidebar-update-btn")).Size(32, 32).Radius(8).Center().
 		Label(label).Tooltip(label)
+	if !disableMotion {
+		btn.Transition(ui.ElementTransition{
+			Colors:       true,
+			Duration:     160 * time.Millisecond,
+			ExitDuration: 120 * time.Millisecond,
+			Ease:         motionEaseOut,
+			Enter:        &ui.Motion{Scale: 0.86, Opacity: 0},
+			Exit:         &ui.Motion{Scale: 0.86, Opacity: 0},
+		})
+	}
 
 	switch phase {
 	case updatePhaseReady:
@@ -1117,9 +1139,7 @@ func (a *app) renderSidebarUpdateButton(c *ui.Context, t *ui.Theme, p uiPalette,
 		}
 	}
 
-	if btn.Pressed() && !disableMotion {
-		btn.Scale(0.95, 0.95)
-	}
+	applyInteractivePressScale(c, btn, 0.95, 0.92, disableMotion)
 	btn.OnClick(onClick)
 
 	btn.Children(func() {

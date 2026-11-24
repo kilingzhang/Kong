@@ -530,9 +530,15 @@ func (a *app) trayPanelView(c *ui.Context) {
 			render: func(b ui.Element, hovered bool, selAmt, _ float32, fg, muted, _, _ ui.Color) {
 				dot := dotBase.Mix(dotHi, selAmt)
 				dotHalo := dot.Alpha(0.22 + 0.08*selAmt)
-				chevronShift := float32(0)
-				if (hovered || a.trayPanel.subOpen) && !noSpatial {
-					chevronShift = 1.5
+				chevTarget := float32(0)
+				if hovered || a.trayPanel.subOpen {
+					chevTarget = 1.5
+				}
+				var chevronShift float32
+				if noSpatial {
+					chevronShift = b.Jump("chev-x", chevTarget)
+				} else {
+					chevronShift = b.AnimateTo("chev-x", chevTarget, motionMicroAnim(motionMode(a.motion)))
 				}
 				b.Padding(0, 9).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Image(c, a.currentAppIconBadge()).Size(32, 32)
@@ -618,7 +624,23 @@ func (a *app) trayPanelView(c *ui.Context) {
 		}
 	}
 
-	rootCol := ui.Column(c.Key("tray-root-col")).FillWidth().Padding(trayPanelPadding).Gap(0)
+	rootEnterTr := ui.ElementTransition{}
+	switch {
+	case noSpatial:
+		rootEnterTr.Duration = -1
+	case a.motion == int(motionNatural):
+		rootEnterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0}}
+		rootEnterTr.Enter = &ui.Motion{Y: -5, Scale: 0.98, Opacity: 0}
+	case a.motion == int(motionOverdrive):
+		rootEnterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0.14}}
+		rootEnterTr.Enter = &ui.Motion{Y: -5, Scale: 0.98, Opacity: 0}
+	default:
+		rootEnterTr.Duration = 130 * time.Millisecond
+		rootEnterTr.Ease = motionEaseOut
+		rootEnterTr.Enter = &ui.Motion{Y: -5, Scale: 0.98, Opacity: 0}
+	}
+	rootCol := ui.Column(c.Key("tray-root-col")).FillWidth().Padding(trayPanelPadding).Gap(0).
+		TransformOrigin(0.5, 0).Transition(rootEnterTr)
 	st := ui.Local(rootCol, "sel", func() traySelectionState {
 		return traySelectionState{prevActive: -1}
 	})
@@ -753,11 +775,28 @@ func (a *app) trayPanelView(c *ui.Context) {
 
 		// Render dedicated CopyButton state (independent hover pill / keyboard accent / ✓ Copied badge).
 		copyHover := copyBtn.Hovered()
-		copyPress := applyTrayRowPress(copyBtn, copyBtn.Pressed(), false, noSpatial)
+		copyPressTarget := boolToFloat(copyBtn.Pressed())
+		var copyPress float32
+		if noSpatial {
+			copyPress = copyBtn.Jump("copy-press", copyPressTarget)
+		} else {
+			anim := motionPressReleaseAnim(motionMode(a.motion))
+			if copyBtn.Pressed() {
+				anim = motionPressDownAnim(motionMode(a.motion))
+			}
+			copyPress = copyBtn.AnimateTo("copy-press", copyPressTarget, anim)
+		}
+		if copyPress > 0.001 {
+			s := 1 - 0.06*copyPress
+			copyBtn.Scale(s, s)
+		}
+		if !noSpatial {
+			copyBtn.Transition(ui.ElementTransition{Size: true, Colors: true, Duration: 140 * time.Millisecond, Ease: motionEaseOut})
+		}
 		copyKeyFocused := !a.trayPanel.subOpen && a.trayPanel.keyboard && a.trayPanel.selected == 1
 		if versionsCopied {
 			copyBtn.Height(22).Padding(0, 8).Radius(11).Gap(4).Background(p.Success.Alpha(0.12)).Children(func() {
-				copiedIcon.standardView(c, p.Success)
+				applyIconSwapTransition(c, copiedIcon.standardView(c, p.Success))
 				ui.Text(c, tx.ServerCopied()).FontSize(11).FontWeight(500).SingleLine().TextColor(p.Success)
 			})
 		} else {
@@ -775,12 +814,8 @@ func (a *app) trayPanelView(c *ui.Context) {
 				}
 				iconCol = p.Text
 			}
-			if copyPress > 0 {
-				s := 1 - 0.08*copyPress
-				copyBtn.Scale(s, s)
-			}
 			copyBtn.Size(26, 26).Background(bg).Children(func() {
-				copyIcon.standardView(c, iconCol)
+				applyIconSwapTransition(c, copyIcon.standardView(c, iconCol))
 			})
 		}
 	})
@@ -832,18 +867,17 @@ func (a *app) trayServerSubmenuView(c *ui.Context) {
 
 	enterTr := ui.ElementTransition{}
 	switch {
-	case instant:
+	case noSpatial:
 		enterTr.Duration = -1
-	case reduced:
-		enterTr.Duration = 95 * time.Millisecond
-		enterTr.Ease = pixelEaseOut
-		enterTr.Enter = &ui.Motion{Opacity: 0}
 	case a.motion == int(motionNatural):
 		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 170 * time.Millisecond, Bounce: 0}}
 		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
+	case a.motion == int(motionOverdrive):
+		enterTr.Animation = &ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0.14}}
+		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
 	default:
 		enterTr.Duration = 130 * time.Millisecond
-		enterTr.Ease = pixelEaseOut
+		enterTr.Ease = motionEaseOut
 		enterTr.Enter = &ui.Motion{X: -6, Scale: 0.98, Opacity: 0}
 	}
 
@@ -1131,11 +1165,14 @@ func (a *app) traySubmenuItems(c *ui.Context, _ *ui.Theme, p uiPalette, tx local
 }
 
 func (a *app) stepTraySelectionAnim(col ui.Element, st *traySelectionState, activeIdx int, canGlide func(from, to int) bool, instant, reduced, noSpatial bool) (selPos, selAlpha float32) {
-	glideAnim := ui.Animation{Duration: 90 * time.Millisecond, Ease: pixelEaseOut}
-	if a.motion == int(motionNatural) {
+	glideAnim := ui.Animation{Duration: 90 * time.Millisecond, Ease: motionEaseOut}
+	switch motionMode(a.motion) {
+	case motionNatural:
 		glideAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 135 * time.Millisecond, Bounce: 0}}
+	case motionOverdrive:
+		glideAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 115 * time.Millisecond, Bounce: 0.12}}
 	}
-	fadeAnim := ui.Animation{Duration: 85 * time.Millisecond, Ease: pixelEaseOut, NonMotion: true}
+	fadeAnim := ui.Animation{Duration: 85 * time.Millisecond, Ease: motionEaseOut, NonMotion: true}
 
 	switch {
 	case !st.initiated:
@@ -1146,7 +1183,7 @@ func (a *app) stepTraySelectionAnim(col ui.Element, st *traySelectionState, acti
 			selPos = col.Jump("selPos", 0)
 			selAlpha = col.Jump("selAlpha", 0)
 		}
-	case instant:
+	case instant || reduced:
 		if activeIdx >= 0 {
 			selPos = col.Jump("selPos", float32(activeIdx))
 			selAlpha = col.Jump("selAlpha", 1)
@@ -1160,11 +1197,7 @@ func (a *app) stepTraySelectionAnim(col ui.Element, st *traySelectionState, acti
 		} else {
 			selPos = col.AnimateTo("selPos", float32(activeIdx), glideAnim)
 		}
-		if reduced {
-			selAlpha = col.Jump("selAlpha", 1)
-		} else {
-			selAlpha = col.AnimateTo("selAlpha", 1, fadeAnim)
-		}
+		selAlpha = col.AnimateTo("selAlpha", 1, fadeAnim)
 	default:
 		selPos = col.AnimateTo("selPos", float32(st.lastIdx), glideAnim)
 		selAlpha = col.AnimateTo("selAlpha", 0, fadeAnim)

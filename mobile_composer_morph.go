@@ -120,10 +120,15 @@ func (a *app) mobileComposerMorphProgress(c *ui.Context, host ui.Element, compac
 	if disableMotion || c.Instant() {
 		return host.Jump("mobile-composer-morph", target)
 	}
-	return host.AnimateTo("mobile-composer-morph", target, ui.Animation{
-		Duration: mobileComposerMorphDuration,
-		Ease:     pixelEaseOut,
-	})
+	mode := motionMode(a.motion)
+	anim := ui.Animation{Duration: mobileComposerMorphDuration, Ease: motionEaseOut}
+	switch mode {
+	case motionNatural:
+		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.06, Precision: 0.001}}
+	case motionOverdrive:
+		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.14, Precision: 0.001}}
+	}
+	return host.AnimateTo("mobile-composer-morph", target, anim)
 }
 
 // applyMobileComposerCardChrome applies the animated capsule radius (26pt full
@@ -324,6 +329,9 @@ func (a *app) renderMobileFloatingStatusCluster(
 			Center().Shrink(0).
 			Opacity(jumpProg).IgnoreInput(!showJump).KeepFocus().
 			Label(tx.AgentJumpToLatest())
+		if !disableMotion {
+			jp.Transition(ui.ElementTransition{Width: true, Duration: 190 * time.Millisecond, Ease: motionEaseOut})
+		}
 		if liveStreamPill {
 			jp.Height(pillH).MinWidth(pillH).Padding(0, 13).Radius(pillH / 2).Gap(7)
 		} else {

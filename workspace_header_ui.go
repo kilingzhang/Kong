@@ -443,7 +443,7 @@ func (a *app) renderAgentWorkspaceHeaderActions(
 		}
 	})
 
-	if !inlineMode && pv.workspacePopoverOpen {
+	if !inlineMode && (pv.workspacePopoverOpen || isPhoneWorkspace(c)) {
 		a.renderNarrowThreadDetailsPopover(c, t, p, m, tx, blk, pv, menuBtn)
 	}
 }
@@ -504,7 +504,7 @@ func (a *app) renderNarrowThreadDetailsPopover(
 						pv.closeAllTDMenus()
 						pv.tdVisibilityMenuOpen = next
 					})
-					if pv.tdVisibilityMenuOpen {
+					if pv.tdVisibilityMenuOpen || isPhoneWorkspace(c) {
 						a.renderThreadDetailsVisibilityPopover(c, p, tones, surf, tx, blk, pv, visBtn)
 					}
 					closeBtn := ui.ButtonBase(c.Key("ws-sheet-close-"+blk.ID)).Size(btnSz, btnSz).Radius(8).Center().Shrink(0).
@@ -543,14 +543,9 @@ func (a *app) renderNarrowThreadDetailsPopover(
 				popoverMaxH = max(180, min(winH-104, winH-top-bottom-56))
 			}
 			density := resolveThreadDetailsCardDensity(popoverMaxH, pv.tdCardCoreFullH, pv.tdCardCoreCompactH)
-			enterOp, enterSc, enterY, entering := agentPopoverEntrance(c.Now(), pv.workspacePopoverOpenedAt, disableMotion || c.Instant())
-			if entering {
-				c.AnimationFrame()
-			}
 			panel.Width(popW).MaxHeight(popoverMaxH).Radius(16).Padding(0).Clip().
 				Background(surf.PopoverBg).Border(1, surf.PopoverBorder).
-				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24)).
-				Opacity(enterOp).Scale(enterSc, enterSc).Translate(0, enterY)
+				Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.24))
 			a.attachThreadDetailsVisibilityContextMenu(c, p, panel, "td-vis-pop-"+blk.ID, tx)
 			panel.Children(func() {
 				if a.useTouchUI(c) {
@@ -1988,6 +1983,26 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 				qTrim := strings.TrimSpace(pv.wsBranchQuery)
 				ql := strings.ToLower(qTrim)
 
+				exactLocal := false
+				var localList, remoteList []kongd.FSGitBranchItem
+				hasAnyRemote := false
+				for _, br := range pv.wsBranches {
+					if br.Remote {
+						hasAnyRemote = true
+					}
+					if !br.Remote && strings.EqualFold(br.Name, qTrim) {
+						exactLocal = true
+					}
+					if ql != "" && !strings.Contains(strings.ToLower(br.Name), ql) {
+						continue
+					}
+					if br.Remote {
+						remoteList = append(remoteList, br)
+					} else {
+						localList = append(localList, br)
+					}
+				}
+
 				inBox := ui.Row(c.Key("ws-branch-search-box-"+blk.ID)).FillWidth().Padding(6, 9).Radius(8).AlignItems(ui.Center).Gap(6)
 				agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
 				inBox.Children(func() {
@@ -1995,6 +2010,10 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 					in := ui.TextInputBase(c.Key("ws-branch-search-in-"+blk.ID), &pv.wsBranchQuery).FillWidth().MinWidth(0).
 						FontSize(12.5).TextColor(p.Text).Placeholder(tx.TdBranchSearchRefs()).
 						PlaceholderColor(tones.Tertiary).Label(tx.WorkspaceBranchesTitle())
+					if autoFocus := ui.Local(in, "branch-search-autofocus", func() bool { return false }); !*autoFocus {
+						*autoFocus = true
+						in.Focus()
+					}
 					if in.Focused() {
 						inBox.Border(1, surf.ComposerFocusEdge)
 					}
@@ -2008,7 +2027,24 @@ func (a *app) renderThreadDetailsBranchPickerPopover(
 								return
 							}
 						}
-						doCheckout(qTrim, true, "")
+						// Prefer selecting the top filtered branch over creating a new branch from a partial query.
+						if len(localList) > 0 {
+							doCheckout(localList[0].Name, false, "")
+							return
+						}
+						if len(remoteList) > 0 {
+							br := remoteList[0]
+							localName := strings.TrimPrefix(br.Name, "origin/")
+							doCheckout(localName, true, br.Name)
+							return
+						}
+						if !strings.Contains(qTrim, " ") {
+							startPt := ""
+							if pv.tdStartFromRemote && sum.DefaultBranch != "" {
+								startPt = "origin/" + sum.DefaultBranch
+							}
+							doCheckout(qTrim, true, startPt)
+						}
 					})
 				})
 

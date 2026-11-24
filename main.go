@@ -411,6 +411,7 @@ func (a *app) refreshLocalizedChrome() {
 }
 
 func (a *app) applyTheme(c *ui.Context) (*ui.Theme, uiPalette, UIMetrics) {
+	setMotionContext(c, motionMode(a.motion))
 	if a.motion == int(motionOff) {
 		c.DisableAnimations()
 	}

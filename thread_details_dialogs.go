@@ -832,8 +832,9 @@ func (a *app) renderThreadDetailsCommitModal(
 								ui.Text(c, tx.WorkspaceGitGenerateMessage()).FontSize(11).FontWeight(500).TextColor(p.Accent).SingleLine()
 							})
 							genBtn.OnClick(func() {
+								// Keep existing draft visible until async generation returns so a
+								// failed or accidental click never erases the user's typed message.
 								pv.wsGitMsgDirty = false
-								pv.wsGitMsg = ""
 								a.requestWorkspaceCommitMessage(blk.ID, pv, sid, root)
 							})
 						})

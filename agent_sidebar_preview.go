@@ -88,7 +88,7 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 	bg := surf.PopoverBg
 	bg.A = 255
 	ui.Overlay(c, func() {
-		panel := ui.Column(c.Key("session-hover-card-"+sess.ID)).
+		panel := ui.Column(c.Key("session-hover-card")).
 			Role(ui.RolePopup).
 			Label(title).
 			MinWidth(agentSidebarHoverCardMinWidth).
@@ -102,7 +102,20 @@ func (a *app) renderAgentSidebarHoverCard(c *ui.Context, t *ui.Theme, p uiPalett
 			AttachTo(anchor, ui.AnchorTopRight, ui.AnchorTopLeft).
 			Margin(0, 0, 0, agentSidebarHoverCardSideGap).
 			AttachEdgeMargin(agentSidebarHoverCardEdgeMargin).
+			TransformOrigin(0, 0.2).
 			IgnoreInput(true)
+		if !a.agentMotionDisabled(c) {
+			glideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 190 * time.Millisecond, Bounce: 0.06, Precision: 0.25}}
+			panel.Transition(ui.ElementTransition{
+				Position:     true,
+				Size:         true,
+				Animation:    &glideAnim,
+				ExitDuration: 95 * time.Millisecond,
+				ExitEase:     motionEaseOut,
+				Enter:        &ui.Motion{X: -6, Scale: 0.96, Opacity: 0, Flip: true},
+				Exit:         &ui.Motion{X: -4, Scale: 0.97, Opacity: 0, Flip: true},
+			})
+		}
 
 		panel.Children(func() {
 			ui.Text(c, title).FontSize(12).FontWeight(500).TextColor(sideTones.TitleActive).

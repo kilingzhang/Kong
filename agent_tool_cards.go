@@ -354,15 +354,25 @@ func renderToolCardFloatingActions(
 		btnSize = 36
 	}
 	showActs := touch || cardHovered || actsRow.Hovered() || anyCopied
-	if showActs {
-		shadowA := float32(0.05)
-		if c.Theme().Dark {
-			shadowA = 0.10
+	shadowA := float32(0.05)
+	if c.Theme().Dark {
+		shadowA = 0.10
+	}
+	actsRow.Background(ct.FloatBg).Border(0.5, ct.Sep).
+		Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, shadowA)).
+		IgnoreInput(!showActs)
+	if motionContextDisabled(c) {
+		if showActs {
+			actsRow.Opacity(1)
+		} else {
+			actsRow.Opacity(0)
 		}
-		actsRow.Background(ct.FloatBg).Border(0.5, ct.Sep).
-			Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, shadowA)).Opacity(1)
 	} else {
-		actsRow.Opacity(0)
+		pose := ui.Pose{Fade: 1, Y: 2}
+		if showActs {
+			pose = ui.Pose{Fade: 0, Y: 0}
+		}
+		actsRow.AnimatePose(pose, motionMicroAnim(motionContextMode(c)))
 	}
 	actsRow.Children(func() {
 		for _, act := range actions {
@@ -378,7 +388,7 @@ func renderToolCardFloatingActions(
 					btn.Background(p.Hover)
 					openCol = p.Text
 				}
-				applyTouchPressScale(c, btn, 0.90, c.Preferences().ReduceMotion)
+				applyTouchPressScale(c, btn, 0.90, motionContextDisabled(c))
 				btn.Children(func() {
 					externalOpenIcon.standardView(c, openCol)
 				})
@@ -428,6 +438,7 @@ func (a *app) renderAgentToolCard(
 	}
 	card := ui.Column(c.Key("tool-card-"+itemKey)).Radius(10).MinHeight(30).FillWidth().
 		Background(cardBg).Border(cardBorderW, cardBorder).MinWidth(0).Shrink(0).Clip()
+	trackAgentDisclosureAnchor(pv, "tool-more:"+itemKey, card)
 	cardHovered := card.Hovered()
 
 	moreProg := a.agentProgress(card, "tool-more", full, c)
@@ -524,7 +535,7 @@ func (a *app) renderAgentToolCard(
 					if isShellCard {
 						maxH = 208
 					}
-					sc = ui.Scroll(c.Key("tool-body-scroll-"+itemKey)).FillWidth().
+					sc = ui.Scroll(c.Key("tool-body-scroll-"+itemKey)).FillWidth().Shrink(0).
 						MaxHeight(maxH).TrackScroll(st).
 						ScrollbarAxes(false, true).KeepScrollbars(true).
 						ScrollbarInsets(4, 1, 4, 0).
@@ -550,8 +561,12 @@ func (a *app) renderAgentToolCard(
 				if !prep.scrollAlways && moreProg < 0.999 {
 					startH := sv.toolCompactHeights[itemKey]
 					targetH := sc.LayoutBounds().H
-					if startH > 0 && targetH > startH {
-						bodyClip.ClipY().Height(startH + (targetH-startH)*moreProg)
+					if startH > 0 {
+						if targetH > startH {
+							bodyClip.ClipY().Height(startH + (targetH-startH)*moreProg)
+						} else if targetH <= 0 {
+							bodyClip.ClipY().Height(startH)
+						}
 					}
 				}
 			}
@@ -563,14 +578,14 @@ func (a *app) renderAgentToolCard(
 		}
 
 		floatInBodyHost := !prep.stickyTop && len(prep.actions) > 0 && prep.renderBody != nil
-		if floatInBodyHost {
+		if prep.renderBody != nil {
 			ui.Column(c.Key("tool-body-host-" + itemKey)).FillWidth().MinWidth(0).Shrink(0).Children(func() {
 				renderBodyArea()
-				hasScrollbar := (showFullBody || prep.scrollAlways) && sv.toolScrollState(itemKey).MaxY > 2
-				renderToolCardFloatingActions(c, p, tones, ct, sv, itemKey, hasScrollbar, cardHovered, prep.actions)
+				if floatInBodyHost {
+					hasScrollbar := (showFullBody || prep.scrollAlways) && sv.toolScrollState(itemKey).MaxY > 2
+					renderToolCardFloatingActions(c, p, tones, ct, sv, itemKey, hasScrollbar, cardHovered, prep.actions)
+				}
 			})
-		} else if prep.renderBody != nil {
-			renderBodyArea()
 		} else if item.DetailTruncated {
 			ui.Box(c.Key("tool-pull-empty-"+itemKey)).Padding(6, 10).FillWidth().MinWidth(0).Children(func() {
 				a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, item, "tool-empty-"+itemKey)
@@ -601,7 +616,6 @@ func (a *app) renderAgentToolCard(
 			}
 			moreBtn := ui.ButtonBase(c.Key("tool-more-btn-"+itemKey)).Height(workspaceControlSize(c, 26)).FillWidth().Padding(0, 10).
 				Gap(5).AlignItems(ui.Center).Justify(ui.Center).MinWidth(0).Label(moreLabel)
-			trackAgentDisclosureAnchor(pv, "tool-more:"+itemKey, moreBtn)
 			if moreBtn.Pressed() {
 				moreBtn.Background(p.Pressed)
 			} else if moreBtn.Hovered() {
@@ -620,7 +634,7 @@ func (a *app) renderAgentToolCard(
 			})
 			moreBtn.OnClick(func() {
 				next := !full
-				armAgentDisclosureAnchor(pv, "tool-more:"+itemKey, moreBtn, a.agentMotionDisabled(c))
+				armAgentDisclosureAnchor(pv, "tool-more:"+itemKey, card, a.agentMotionDisabled(c))
 				sv.setToolFullExpanded(item, next)
 				if next {
 					sv.disclosureExpandSeq++
@@ -766,7 +780,7 @@ func renderToolCardCopyButton(c *ui.Context, p uiPalette, tones agentTones, sv *
 	} else if touchHover(c, btn) {
 		btn.Background(p.Hover)
 	}
-	applyTouchPressScale(c, btn, 0.90, c.Preferences().ReduceMotion)
+	applyTouchPressScale(c, btn, 0.90, motionContextDisabled(c))
 	ic := copyIcon
 	col := tones.Secondary
 	if copied {
@@ -775,7 +789,7 @@ func renderToolCardCopyButton(c *ui.Context, p uiPalette, tones agentTones, sv *
 	} else if touchHover(c, btn) || btn.Pressed() {
 		col = p.Text
 	}
-	btn.Children(func() { ic.standardView(c, col) })
+	btn.Children(func() { applyIconSwapTransition(c, ic.standardView(c, col)) })
 	now := c.Now()
 	btn.OnClick(func() {
 		playTouchHapticSuccess(c)

@@ -48,7 +48,7 @@ type pillToneSpec struct {
 }
 
 func (a *app) pillMotionDisabled(c *ui.Context) bool {
-	return a.motion == int(motionOff) || c.Preferences().ReduceMotion
+	return a.agentMotionDisabled(c)
 }
 
 func clamp01f(v float32) float32 {
@@ -646,7 +646,15 @@ func renderPillInlineTextOrMarquee(c *ui.Context, key, title, body string, title
 	fwd := min(1.0, max(0.0, (phase-pillMarqueePauseMs)/travelMs))
 	bwd := min(1.0, max(0.0, (phase-travelMs-2.0*pillMarqueePauseMs)/travelMs))
 	offsetX := -overflow * float32(fwd-bwd)
-	c.AnimationFrame()
+	// Avoid spinning 60/120fps frames while the marquee rests at either end.
+	switch {
+	case phase < pillMarqueePauseMs:
+		c.After(time.Duration(max(16.0, pillMarqueePauseMs-phase)) * time.Millisecond)
+	case phase >= pillMarqueePauseMs+travelMs && phase < 2.0*pillMarqueePauseMs+travelMs:
+		c.After(time.Duration(max(16.0, 2.0*pillMarqueePauseMs+travelMs-phase)) * time.Millisecond)
+	default:
+		c.AnimationFrame()
+	}
 
 	trackW := float32(math.Ceil(float64(totalW))) + 8
 	marquee.Children(func() {
@@ -1102,8 +1110,21 @@ func (a *app) renderWindowPillToasts(c *ui.Context, p uiPalette) {
 		if availW <= 0 {
 			availW = 420
 		}
+		exitY := float32(10)
+		if pos < 3 {
+			exitY = -10
+		}
 		for _, ts := range toasts {
 			parts := ui.ToastBase(c, ts)
+			if !disableMotion {
+				parts.Root.Transition(ui.ElementTransition{
+					Position:     true,
+					Duration:     180 * time.Millisecond,
+					ExitDuration: 135 * time.Millisecond,
+					Ease:         motionEaseOut,
+					Exit:         &ui.Motion{Y: exitY, Scale: 0.95, Opacity: 0},
+				})
+			}
 			seq := ui.Local(parts.Root, "win-toast-seq", func() uint64 { return uint64(c.Now().UnixNano()) | 1 })
 			shown := ui.Local(parts.Root, "win-toast-at", func() time.Time { return c.Now() })
 			exp := ui.Local(parts.Root, "win-toast-exp", func() bool { return false })

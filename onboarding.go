@@ -350,9 +350,12 @@ func (a *app) modalVisibilityProgress(root ui.Element, c *ui.Context, key string
 	if a.agentMotionDisabled(c) {
 		return root.Jump(key, target)
 	}
-	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: pixelEaseOut}
-	if motionMode(a.motion) == motionNatural {
+	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: motionEaseOut}
+	switch motionMode(a.motion) {
+	case motionNatural:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.06, Precision: 0.001}}
+	case motionOverdrive:
+		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.16, Precision: 0.001}}
 	}
 	return root.AnimateTo(key, target, anim)
 }
@@ -379,9 +382,12 @@ func (a *app) onboardingStepProgress(el ui.Element, c *ui.Context) float32 {
 	if a.agentMotionDisabled(c) {
 		return el.Jump("onboard-step-prog", target)
 	}
-	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: pixelEaseOut}
-	if motionMode(a.motion) == motionNatural {
+	anim := ui.Animation{Duration: 220 * time.Millisecond, Ease: motionEaseOut}
+	switch motionMode(a.motion) {
+	case motionNatural:
 		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.08, Precision: 0.001}}
+	case motionOverdrive:
+		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.16, Precision: 0.001}}
 	}
 	return el.AnimateTo("onboard-step-prog", target, anim)
 }
@@ -391,15 +397,19 @@ func (a *app) onboardingStageMotion(c *ui.Context, disableMotion bool) (opacity 
 		return 1, 0, 0
 	}
 	since := c.Now().Sub(a.onboarding.stepChangedAt).Seconds()
-	const dur = 0.24
+	const dur = 0.22
 	if since < 0 || since >= dur {
 		return 1, 0, 0
 	}
 	c.AnimationFrame()
 	t := float32(since / dur)
-	ease := 1 - (1-t)*(1-t)*(1-t)
-	if a.useTouchUI(c) && a.onboarding.stepDir != 0 {
-		return 0.65 + 0.35*ease, float32(a.onboarding.stepDir) * 28.0 * (1 - ease), 0
+	ease := motionEaseOut(t)
+	if a.onboarding.stepDir != 0 {
+		dist := float32(20)
+		if a.useTouchUI(c) {
+			dist = 28
+		}
+		return 0.65 + 0.35*ease, float32(a.onboarding.stepDir) * dist * (1 - ease), 0
 	}
 	return 0.72 + 0.28*ease, 0, 8.0 * (1 - ease)
 }
@@ -929,9 +939,7 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 		}
 	})
 	c.OnShortcut(0, ui.KeyEscape, func() {
-		if a.onboarding.replay || a.onboarding.step > onboardStepWelcome {
-			a.completeOnboarding()
-		}
+		a.completeOnboarding()
 	})
 
 	leftInset := max(float32(bar.Left)+14, 92)
@@ -976,17 +984,14 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 					hitH := a.touchControlSize(c, 16)
 					for i := 0; i < onboardStepCount; i++ {
 						idx := i
-						active := step == idx
 						passed := idx < step
 						weight := max(float32(0), 1-float32(math.Abs(float64(pos-float32(idx)))))
 						pillW := 8 + 16*weight
-						pillCol := p.Text.Alpha(0.22)
-						switch {
-						case active:
-							pillCol = p.Accent
-						case passed:
-							pillCol = p.Accent.Alpha(0.55)
+						baseCol := p.Text.Alpha(0.22)
+						if passed {
+							baseCol = p.Accent.Alpha(0.55)
 						}
+						pillCol := baseCol.Mix(p.Accent, weight)
 						dotW := max(pillW+6, a.touchControlSize(c, 14))
 						if compactDots {
 							dotW = pillW + 10
@@ -1071,7 +1076,7 @@ func (a *app) onboardingView(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetric
 				})
 			}
 
-			bodyWrap := ui.Column(c.Key("onboarding-swipe-body-" + strconv.Itoa(step))).Grow(1).FillWidth().MinHeight(0)
+			bodyWrap := ui.Column(c.Key("onboarding-swipe-body")).Grow(1).FillWidth().MinHeight(0)
 			if a.useTouchUI(c) {
 				bodyWrap.Draggable(&a.onboardingSwipeOffset, ui.DraggableOptions{
 					Axis:   ui.Horizontal,

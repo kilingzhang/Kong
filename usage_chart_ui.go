@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"sort"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -364,6 +365,16 @@ func (a *app) renderUsageProviderChart(
 						Width(tipW).Padding(8, 10).Gap(4).Radius(10).
 						Background(specs.PopoverBg).Border(1, specs.PopoverBorder).
 						Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.22)).IgnoreInput(true)
+					if !a.agentMotionDisabled(c) {
+						tip.Transition(ui.ElementTransition{
+							Position:     true,
+							Duration:     95 * time.Millisecond,
+							ExitDuration: 75 * time.Millisecond,
+							Ease:         motionEaseOut,
+							Enter:        &ui.Motion{Scale: 0.96, Opacity: 0},
+							Exit:         &ui.Motion{Opacity: 0},
+						})
+					}
 					tip.Children(func() {
 						ui.Text(c, ptItem.label).FontSize(11).FontWeight(600).TextColor(p.Text).SingleLine()
 						for _, prov := range series {

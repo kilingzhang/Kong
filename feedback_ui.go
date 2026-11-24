@@ -102,12 +102,21 @@ func (a *app) renderMobileCapturePromptOverlay(c *ui.Context, p uiPalette) {
 			},
 		})
 		shown := pill.DragOffset()
-		if !pill.Dragging() && drag.offset.Y <= dismissThreshold {
+		if !pill.Dragging() && drag.offset.Y <= dismissThreshold &&
+			(disableMotion || !pill.Transitioning() || shown.Y <= -60) {
 			drag.offset = ui.Point{}
 			drag.prevOpen = false
+			pill.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
 			a.touchHapticLight(c)
 			a.dismissCapturePrompt(now)
 			return
+		}
+		if !disableMotion && drag.offset.Y > dismissThreshold {
+			pill.Transition(ui.ElementTransition{
+				ExitDuration: 145 * time.Millisecond,
+				ExitEase:     motionEaseOut,
+				Exit:         &ui.Motion{Y: -20, Opacity: 0},
+			})
 		}
 		if shown.Y < -1 {
 			fade := max(float32(0.15), 1+shown.Y/72)

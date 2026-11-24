@@ -1567,12 +1567,12 @@ func (a *app) renderMobileFloatingVoicePill(
 		clockCol = p.Warning
 	}
 
-	if !expanded && morphProg < 0.45 {
+	if morphProg < 0.45 {
 		pill.Children(func() {
 			expandBtn := ui.ButtonBase(c.Key("mobile-global-voice-expand")).
 				Height(collapsedH-4).Radius((collapsedH-4)/2).Gap(7).
 				AlignItems(ui.Center).Center().
-				Opacity(max(0, 1-morphProg*2.2)).
+				Opacity(max(0, 1-morphProg/0.45)).
 				Label(tx.MobileVoiceExpandPill()).Tooltip(tx.MobileVoiceExpandPill())
 			applyTouchPressScale(c, expandBtn, 0.94, disableMotion)
 			expandBtn.Children(func() {
@@ -1608,7 +1608,7 @@ func (a *app) renderMobileFloatingVoicePill(
 	threadTitle := a.voiceThreadTitle(tx, voiceBlockID)
 	expandedAlpha := float32(1)
 	if morphProg < 0.999 {
-		expandedAlpha = max(0, min(1, (morphProg-0.25)/0.75))
+		expandedAlpha = max(0, min(1, (morphProg-0.45)/0.55))
 	}
 	pill.Children(func() {
 		inner := ui.Row(c.Key("mobile-global-voice-expanded-inner")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(8)

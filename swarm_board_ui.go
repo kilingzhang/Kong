@@ -908,6 +908,7 @@ func (a *app) renderSwarmMessageLog(
 		scroll.Draw(func(_ *ui.Painter, _ ui.Rect) {
 			if st.pinnedBottom && !st.scroll.Active() && followBottom && st.scroll.MaxY > st.scroll.Y+0.5 {
 				st.scroll.Y = st.scroll.MaxY
+				c.Invalidate()
 			}
 		})
 		scroll.Children(func() {
@@ -933,6 +934,10 @@ func (a *app) renderSwarmMessageLog(
 					row := ui.Column(c.Key(fmt.Sprintf("swarm-msg-%s-%d", blk.ID, m.Seq))).
 						FillWidth().Padding(7, 9).Radius(7).Gap(3).
 						Background(rowBg).Border(1, rowBorder).Bind(&h)
+					if st.pendingJumpSeq == m.Seq {
+						row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart})
+						st.pendingJumpSeq = 0
+					}
 					st.seqHandles[m.Seq] = h
 					row.Children(func() {
 						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
@@ -984,22 +989,6 @@ func (a *app) renderSwarmMessageLog(
 			})
 		})
 
-		// Resolve pending #seq jump once message bounds are available.
-		if st.pendingJumpSeq > 0 {
-			if targetH, ok := st.seqHandles[st.pendingJumpSeq]; ok {
-				contentRect := st.contentHandle.Bounds(c)
-				targetRect := targetH.Bounds(c)
-				if targetRect.H > 0 && contentRect.H > 0 {
-					targetY := max(float32(0), targetRect.Y-contentRect.Y-8)
-					if st.scroll.MaxY > 0 && targetY > st.scroll.MaxY {
-						targetY = st.scroll.MaxY
-					}
-					st.scroll.Y = targetY
-					st.pendingJumpSeq = 0
-				}
-			}
-		}
-
 		// Jump to latest pill when unpinned.
 		if !st.pinnedBottom && st.scroll.MaxY > 24 && (st.scroll.MaxY-st.scroll.Y) > 36 {
 			jp := ui.ButtonBase(c.Key("swarm-jump-latest-"+blk.ID)).
@@ -1017,9 +1006,6 @@ func (a *app) renderSwarmMessageLog(
 		}
 	})
 
-	if st.pinnedBottom && !st.scroll.Active() && followBottom {
-		st.scroll.Y = math.MaxFloat32
-	}
 	st.lastMaxY = st.scroll.MaxY
 	st.lastRenderedScrollY = st.scroll.Y
 	st.lastContentSeq = sv.contentSeq

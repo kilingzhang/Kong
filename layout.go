@@ -1606,7 +1606,10 @@ func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 							inspCol := ui.Column(c.Key("slideover-inspector-"+win.ID)).Absolute().Top(0).Right(0).Bottom(0).
 								Width(inspW).ZIndex(19).Translate((1-inspProg)*inspW, 0).
 								BorderWidth(0, 0, 0, 1).BorderColor(p.Border).
-								Shadow(-10, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24)).Clip().IgnoreInput(!inspOpen)
+								Shadow(-10, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24*inspProg)).Clip().IgnoreInput(!inspOpen)
+							if inspProg > 0.001 && inspProg < 0.999 {
+								inspCol.Cache()
+							}
 							a.applyMobileOverlayPaneGlass(c, inspCol, inspSurf)
 							dismissedBySwipe := false
 							if inspOpen && a.useTouchUI(c) {
@@ -1624,11 +1627,14 @@ func (a *app) workspaceLayoutView(c *ui.Context, t *ui.Theme, p uiPalette, m UIM
 									a.touchHapticLight(c)
 									a.popToPrimaryPane()
 									canvasEl.Jump("slideover-inspector-"+win.ID, 0)
+									scrim.Background(ui.RGBA(0, 0, 0, 0))
+									inspCol.Opacity(0).Shadow(0, 0, 0, 0, ui.RGBA(0, 0, 0, 0))
 									c.Invalidate()
 									dismissedBySwipe = true
 								} else if inspDragX > 0 {
 									fade := max(float32(0), 1-inspDragX/max(1, inspW))
 									scrim.Background(ui.RGBA(0, 0, 0, 0.28*inspProg*fade))
+									inspCol.Shadow(-10, 0, 28, 0, ui.RGBA(0, 0, 0, 0.24*inspProg*fade))
 								}
 							}
 							if !dismissedBySwipe {
@@ -2441,10 +2447,8 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 							canClosePane := !(isTiled && isSingleInLayer && len(win.Layers) == 1 && len(wl.Windows) <= 1)
 							hdrPaneW := leafW
 							if isTiled {
-								if cw := win.canvasHandle.Bounds(c).W; cw > 0 && availW > 0 {
+								if availW > 0 {
 									hdrPaneW = availW
-								} else if availW > 0 {
-									hdrPaneW = a.estimatedCanvasWidth(c) * (availW / 900)
 								} else {
 									hdrPaneW = a.estimatedCanvasWidth(c)
 								}
@@ -2855,10 +2859,8 @@ func (a *app) renderLeafBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetri
 
 		contentPaneW := leafW
 		if isTiled {
-			if cw := win.canvasHandle.Bounds(c).W; cw > 0 && availW > 0 {
+			if availW > 0 {
 				contentPaneW = availW
-			} else if availW > 0 {
-				contentPaneW = a.estimatedCanvasWidth(c) * (availW / 900)
 			} else {
 				contentPaneW = a.estimatedCanvasWidth(c)
 			}

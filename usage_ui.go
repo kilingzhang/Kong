@@ -62,10 +62,7 @@ func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics)
 	}
 
 	ui.DialogBase(c.Key("usage-modal"), &a.usage.open, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(0.32)
-		if t.Dark {
-			scrimAlpha = 0.56
-		}
+		scrimAlpha := adaptiveDialogScrimAlpha(t.Dark)
 		if phone {
 			backdrop.Background(ui.RGBA(0, 0, 0, 0)).Padding(0)
 			panel.Fill().MaxHeight(vp.WindowH).Radius(0).Clip().Background(bg)
@@ -82,6 +79,8 @@ func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics)
 				if !panel.Dragging() && a.usageDismissOffset.X >= availW*0.5 &&
 					(!panel.Transitioning() || dragX >= availW*0.92) {
 					a.usageDismissOffset = ui.Point{}
+					backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
+					panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
 					a.touchHapticLight(c)
 					a.closeUsage()
 					return
@@ -97,6 +96,7 @@ func (a *app) usageOverlay(c *ui.Context, t *ui.Theme, p uiPalette, m UIMetrics)
 			backdrop.Background(ui.RGBA(0, 0, 0, scrimAlpha)).Padding(vp.SafeTop, vp.SafeRight, vp.SafeBottom, vp.SafeLeft)
 			panel.Width(panelW).Height(panelH).MaxHeight(max(240, vp.WindowH-vp.SafeTop-vp.SafeBottom-32)).Radius(16).Clip().Background(bg).
 				Border(1, p.BorderStrong).Shadow(0, 22, 56, 0, ui.RGBA(0, 0, 0, 0.36))
+			applyAdaptiveDialogMotion(c, backdrop, panel, false, false)
 		}
 		panel.Children(func() {
 			if canUsePageShortcuts {
@@ -807,7 +807,7 @@ func (a *app) renderUsageOverview(
 				if isCost {
 					headline = usagesvc.FormatUSD(merged.CostUSD)
 				}
-				ui.Text(c, headline).FontSize(34).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+				applyNumericRollTransition(c, ui.Text(c, headline).FontSize(34).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, tx.UsageSessionsEstimate(merged.Sessions)).FontSize(12).TextColor(p.Muted).SingleLine()
@@ -944,7 +944,7 @@ func renderUsageStatCard(c *ui.Context, p uiPalette, label, value string) {
 	ui.Column(c).Grow(1).MinWidth(130).Padding(10, 12).Gap(3).Radius(11).
 		Background(p.SurfaceRaised).Border(1, p.Border).Children(func() {
 		ui.Text(c, label).FontSize(11).TextColor(p.Muted).SingleLine()
-		ui.Text(c, value).FontSize(16).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+		applyNumericRollTransition(c, ui.Text(c, value).FontSize(16).FontWeight(600).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 	})
 }
 
@@ -1219,16 +1219,7 @@ func (a *app) renderUsageBreakdownSection(
 }
 
 func (a *app) usageSegmentedAnim() ui.Animation {
-	switch motionMode(a.motion) {
-	case motionOff:
-		return ui.Animation{}
-	case motionNatural:
-		return ui.Animation{Spring: ui.SpringOptions{Duration: 250 * time.Millisecond}}
-	case motionOverdrive:
-		return ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.22}}
-	default:
-		return ui.Animation{Duration: 180 * time.Millisecond, Ease: pixelEaseOut}
-	}
+	return motionControlAnim(motionMode(a.motion))
 }
 
 func usageSegmented(c *ui.Context, key string, anim ui.Animation, value *int, labels ...string) ui.Element {
@@ -1260,7 +1251,12 @@ func usageSegmented(c *ui.Context, key string, anim ui.Animation, value *int, la
 	if len(*handles) != len(labels) {
 		*handles = make([]ui.Handle, len(labels))
 	}
-	position := track.AnimateTo("selection", float32(*value), anim)
+	var position float32
+	if motionContextDisabled(c) {
+		position = track.Jump("selection", float32(*value))
+	} else {
+		position = track.AnimateTo("selection", float32(*value), anim)
+	}
 	track.Children(func() {
 		for i, label := range labels {
 			c.Key(i)

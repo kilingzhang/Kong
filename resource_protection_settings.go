@@ -201,18 +201,20 @@ func (a *app) renderResourceProtectionBudget(c *ui.Context, p uiPalette, host st
 		settingsSelect(c.Key("resource-protection-mode"), &state.draft.mode, modes).
 			Label(tx.ResourceProtectionSettingsMode()).Disabled(state.busy)
 	})
-	settingsRule(c, p)
-	settingsRow(c, p, tx.ResourceProtectionSettingsCPU(), tx.ResourceProtectionSettingsCPUDetail(), func() {
-		settingsTextField(c, "resource-protection-cpu/"+state.sessionID, &state.draft.cpu, tx.ResourceProtectionSettingsCPU(), "", 132).Disabled(state.busy)
-	})
-	settingsRule(c, p)
-	settingsRow(c, p, tx.ResourceProtectionSettingsWindow(), "", func() {
-		settingsTextField(c, "resource-protection-window/"+state.sessionID, &state.draft.window, tx.ResourceProtectionSettingsWindow(), "", 132).Disabled(state.busy)
-	})
-	settingsRule(c, p)
-	settingsRow(c, p, tx.ResourceProtectionSettingsMemory(), tx.ResourceProtectionSettingsMemoryDetail(), func() {
-		settingsTextField(c, "resource-protection-memory/"+state.sessionID, &state.draft.memory, tx.ResourceProtectionSettingsMemory(), "", 132).Disabled(state.busy)
-	})
+	if state.draft.mode != "off" {
+		settingsRule(c, p)
+		settingsRow(c, p, tx.ResourceProtectionSettingsCPU(), tx.ResourceProtectionSettingsCPUDetail(), func() {
+			settingsTextField(c, "resource-protection-cpu/"+state.sessionID, &state.draft.cpu, tx.ResourceProtectionSettingsCPU(), "", 132).Disabled(state.busy)
+		})
+		settingsRule(c, p)
+		settingsRow(c, p, tx.ResourceProtectionSettingsWindow(), "", func() {
+			settingsTextField(c, "resource-protection-window/"+state.sessionID, &state.draft.window, tx.ResourceProtectionSettingsWindow(), "", 132).Disabled(state.busy)
+		})
+		settingsRule(c, p)
+		settingsRow(c, p, tx.ResourceProtectionSettingsMemory(), tx.ResourceProtectionSettingsMemoryDetail(), func() {
+			settingsTextField(c, "resource-protection-memory/"+state.sessionID, &state.draft.memory, tx.ResourceProtectionSettingsMemory(), "", 132).Disabled(state.busy)
+		})
+	}
 	settingsRule(c, p)
 	budget, valid := limits, true
 	changed := state.draft != state.committed

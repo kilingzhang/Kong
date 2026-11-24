@@ -899,16 +899,6 @@ func renderBatch1PopoverFrame(
 			pt.Fill(ui.Rect{X: r.X + 12, Y: r.Y + 0.5, W: max(r.W-24, 0), H: 0.9}, ui.RGBA(255, 255, 255, 0.85), 0.45)
 		}
 	})
-	now := c.Now()
-	snapNow := disableMotion || c.Instant()
-	enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, openedAt, snapNow)
-	if entering {
-		panel.Opacity(enterOp).Scale(enterSc, enterSc)
-		c.AnimationFrame()
-	}
-	if enterY != 0 {
-		panel.Translate(0, enterY)
-	}
 }
 
 func (a *app) renderAgentReviewPopover(
@@ -1027,6 +1017,17 @@ func (a *app) renderAgentReviewPopover(
 			var ph, keyID string
 			switch pv.reviewTargetKind {
 			case "baseBranch":
+				if strings.TrimSpace(pv.reviewBranch) == "" {
+					if proj, ok := a.agentFindProject(sess.ProjectID); ok && strings.TrimSpace(proj.RootPath) != "" {
+						sid, _ := splitServerEntityID(proj.ID)
+						if sum, _, _ := a.agentGitSummaryForServer(normalizeServerID(sid), proj.RootPath, "", false); strings.TrimSpace(sum.DefaultBranch) != "" {
+							pv.reviewBranch = strings.TrimSpace(sum.DefaultBranch)
+						}
+					}
+					if strings.TrimSpace(pv.reviewBranch) == "" {
+						pv.reviewBranch = "main"
+					}
+				}
 				fieldPtr, ph, keyID = &pv.reviewBranch, tx.AgentReviewBranchPlaceholder(), "review-branch-in"
 			case "commit":
 				fieldPtr, ph, keyID = &pv.reviewCommitSHA, tx.AgentReviewCommitPlaceholder(), "review-commit-in"
@@ -1034,13 +1035,17 @@ func (a *app) renderAgentReviewPopover(
 				fieldPtr, ph, keyID = &pv.reviewInstructions, tx.AgentReviewPromptPlaceholder(), "review-custom-in"
 			}
 			if fieldPtr != nil {
-				inBox := ui.Row(c.Key("review-in-box")).FillWidth().Padding(6, 9).Radius(8).
-					AlignItems(ui.Center).MinWidth(0)
+				inBox := applyCollapseTransition(c, ui.Row(c.Key("review-in-box")).FillWidth().Padding(6, 9).Radius(8).
+					AlignItems(ui.Center).MinWidth(0))
 				agentTrayFieldSurface(inBox, t.Dark, p, tones, false, false)
 				inBox.Children(func() {
 					in := ui.TextInputBase(c.Key(keyID), fieldPtr).FillWidth().MinWidth(0).
 						FontSize(max(12, m.FontSize-0.5)).TextColor(p.Text).
 						Placeholder(ph).PlaceholderColor(tones.Tertiary).Label(ph)
+					if autoFocus := ui.Local(in, "review-in-autofocus", func() bool { return false }); !*autoFocus {
+						*autoFocus = true
+						in.Focus()
+					}
 					if in.Focused() {
 						inBox.Border(1, surf.ComposerFocusEdge)
 					}
@@ -1510,6 +1515,16 @@ func (a *app) prepareAgentBatch1Card(
 			}
 			ui.Column(c.Key("imggen-body-"+itemKey)).Padding(8, rPad, 8, 9).Gap(6).FillWidth().MinWidth(0).Children(func() {
 				if hasThumb {
+					iw, ih := ui.ImageSize(thumb.src)
+					dispW, dispH := fitMediaBoxSize(iw, ih, 288, 160)
+					renderThumbImg := func() {
+						img := ui.Image(c, thumb.src).Radius(5).Fit(ui.Contain)
+						if dispW > 0 && dispH > 0 {
+							img.Width(dispW).MaxWidthPercent(100).MaxHeight(dispH).AspectRatio(iw / ih)
+						} else {
+							img.MaxWidthPercent(100).MaxHeight(160)
+						}
+					}
 					if canOpen {
 						picBtn := ui.ButtonBase(c.Key("imggen-thumb-" + itemKey)).Radius(6).Center().MinWidth(0).
 							Label(tx.FilePreviewOpenSplit()).Tooltip(tx.FilePreviewOpenSplit())
@@ -1518,17 +1533,13 @@ func (a *app) prepareAgentBatch1Card(
 						} else {
 							picBtn.Border(0.5, ct.Sep)
 						}
-						picBtn.Children(func() {
-							ui.Image(c, thumb.src).Radius(5).MaxWidthPercent(100).MaxHeight(160)
-						})
+						picBtn.Children(renderThumbImg)
 						picBtn.OnClick(func() {
 							a.openFilePreviewFromBlock(blockID, projectRoot, tgt)
 							c.Services().Invalidate()
 						})
 					} else {
-						ui.Box(c).Radius(6).Border(0.5, ct.Sep).Center().Children(func() {
-							ui.Image(c, thumb.src).Radius(5).MaxWidthPercent(100).MaxHeight(160)
-						})
+						ui.Box(c).Radius(6).Border(0.5, ct.Sep).Center().Children(renderThumbImg)
 					}
 				} else if canOpen {
 					btn := ui.ButtonBase(c.Key("imggen-open-"+itemKey)).Height(22).Padding(0, 6).Radius(5).

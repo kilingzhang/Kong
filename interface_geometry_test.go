@@ -104,12 +104,12 @@ func TestSettingsReferenceChromeGeometry(t *testing.T) {
 	if contrast := int(searchFill.R) - int(sidebar.R); contrast < 7 {
 		t.Fatalf("search fill lacks elevation over light sidebar: sidebar=%v fill=%v", sidebar, searchFill)
 	}
-	canvasPixel, card := img.RGBAAt(350, 30), img.RGBAAt(600, 300)
+	canvasPixel, card := img.RGBAAt(350, 30), img.RGBAAt(600, 260)
 	if card.R <= canvasPixel.R {
 		t.Fatalf("light card should sit brighter than content canvas: canvas=%v card=%v", canvasPixel, card)
 	}
 	darkest := int(card.R)
-	for y := 85; y < 340; y++ {
+	for y := 85; y < 290; y++ {
 		pixel := img.RGBAAt(600, y)
 		darkest = min(darkest, int(pixel.R))
 	}

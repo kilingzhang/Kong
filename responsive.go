@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"math"
 	"runtime"
 	"time"
 
@@ -769,37 +770,35 @@ func (a *app) renderPhoneRootNavigationStack(
 		nav.inited = true
 		nav.prevOnList = a.phoneOnSessionList
 	}
+	targetPos := float32(1)
+	if a.phoneOnSessionList {
+		targetPos = 0
+	}
 	if nav.prevOnList != a.phoneOnSessionList {
 		nav.prevOnList = a.phoneOnSessionList
 		if a.phoneRootSkipAnim || disableMotion {
 			a.phoneRootSkipAnim = false
 			nav.animating = false
 			nav.primed = false
-			shell.Jump("phone-root-t", 1)
+			shell.Jump("phone-root-pos", targetPos)
 		} else {
 			nav.animating = true
 			nav.pushing = !a.phoneOnSessionList
-			nav.primed = false
-			shell.Jump("phone-root-t", 0)
+			nav.primed = true
 			c.AnimationFrame()
 		}
 	}
 
-	navT := float32(1)
-	if nav.animating {
-		if disableMotion {
+	var rootPos float32
+	if disableMotion {
+		nav.animating = false
+		rootPos = shell.Jump("phone-root-pos", targetPos)
+	} else {
+		rootPos = shell.AnimateTo("phone-root-pos", targetPos, a.gestureNavAnim(c))
+		rootPos = max(float32(0), min(float32(1), rootPos))
+		if nav.animating && (math.Abs(float64(rootPos-targetPos)) <= 0.004 || shell.Settled("phone-root-pos")) {
 			nav.animating = false
-			navT = shell.Jump("phone-root-t", 1)
-		} else if !nav.primed {
-			nav.primed = true
-			navT = shell.AnimateTo("phone-root-t", 1, a.gestureNavAnim(c))
-		} else {
-			navT = shell.AnimateTo("phone-root-t", 1, a.gestureNavAnim(c))
-		}
-		navT = max(float32(0), min(float32(1), navT))
-		if navT >= 0.996 {
-			nav.animating = false
-			navT = 1
+			rootPos = shell.Jump("phone-root-pos", targetPos)
 		}
 	}
 
@@ -845,30 +844,22 @@ func (a *app) renderPhoneRootNavigationStack(
 		// move two textures instead of re-rasterizing both screens every frame.
 		if nav.animating {
 			edgeSep := p.Border.Alpha(0.75)
+			underlay := a.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0).
+				Cache().Translate(-windowW*0.22*rootPos, 0)
 			if nav.pushing {
-				underlay := a.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0).
-					Cache().Translate(-windowW*0.22*navT, 0).IgnoreInput(true)
-				_ = underlay
-				ui.Box(c.Key("phone-root-scrim")).Absolute().Fill().ZIndex(1).
-					Background(ui.RGBA(0, 0, 0, 0.16*navT)).IgnoreInput(true)
-				threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().Fill().ZIndex(2).
-					Background(threadBg).Clip().Cache().
-					BorderWidth(0, 0, 0, 0.5).BorderColor(edgeSep).
-					Translate(windowW*(1-navT), 0).
-					Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*(1-navT*0.6)))
-				renderThreadChromeAndContent(threadHost)
-			} else {
-				a.renderPhoneSessionListPage(c, t, p, m, h).ZIndex(0).
-					Cache().Translate(-windowW*0.22*(1-navT), 0)
-				ui.Box(c.Key("phone-root-scrim")).Absolute().Fill().ZIndex(1).
-					Background(ui.RGBA(0, 0, 0, 0.16*(1-navT))).IgnoreInput(true)
-				threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().Fill().ZIndex(2).
-					Background(threadBg).Clip().Cache().IgnoreInput(true).
-					BorderWidth(0, 0, 0, 0.5).BorderColor(edgeSep).
-					Translate(windowW*navT, 0).
-					Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*(1-navT)))
-				renderThreadChromeAndContent(threadHost)
+				underlay.IgnoreInput(true)
 			}
+			ui.Box(c.Key("phone-root-scrim")).Absolute().Fill().ZIndex(1).
+				Background(ui.RGBA(0, 0, 0, 0.16*rootPos)).IgnoreInput(true)
+			threadHost := ui.Column(c.Key("phone-thread-host")).Absolute().Fill().ZIndex(2).
+				Background(threadBg).Clip().Cache().
+				BorderWidth(0, 0, 0, 0.5).BorderColor(edgeSep).
+				Translate(windowW*(1-rootPos), 0).
+				Shadow(-10, 0, 26, 0, ui.RGBA(0, 0, 0, 0.24*rootPos))
+			if !nav.pushing {
+				threadHost.IgnoreInput(true)
+			}
+			renderThreadChromeAndContent(threadHost)
 			return
 		}
 
@@ -1004,6 +995,7 @@ func (a *app) configureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element,
 		if !imeOpen {
 			extraBottom = bottom
 		}
+		applyAdaptiveDialogMotion(c, backdrop, panel, true, false)
 		return true, max(float32(140), maxH-128-extraBottom)
 	}
 	sidePad := float32(16)
@@ -1018,6 +1010,7 @@ func (a *app) configureAdaptiveDialog(c *ui.Context, backdrop, panel ui.Element,
 		targetW = min(maxDesktopW, availW)
 	}
 	panel.Width(targetW).MaxHeight(availH)
+	applyAdaptiveDialogMotion(c, backdrop, panel, false, false)
 	return false, max(float32(160), availH-136)
 }
 
@@ -1066,7 +1059,7 @@ type adaptiveSheetDragState struct {
 }
 
 func phoneSheetActive(c *ui.Context, key string) bool {
-	if c == nil || !isPhoneWorkspace(c) || c.Preferences().ReduceMotion || c.Instant() {
+	if c == nil || !isPhoneWorkspace(c) || motionContextDisabled(c) {
 		return false
 	}
 	st := ui.Local(c.Root(), adaptiveSheetDragKey{key}, func() adaptiveSheetDragState {
@@ -1089,6 +1082,7 @@ func phonePopoverOrSheet(
 		ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
 			panel.MaxWidth(max(240, winW-left-right-24)).
 				MaxHeight(max(220, winH-top-bottom-28))
+			applyAttachedPopoverMotion(c, panel)
 			build(panel, false)
 		})
 		return
@@ -1097,7 +1091,7 @@ func phonePopoverOrSheet(
 		return adaptiveSheetDragState{}
 	})
 	isOpen := open != nil && *open
-	disableMotion := c.Preferences().ReduceMotion || c.Instant()
+	disableMotion := motionContextDisabled(c)
 	if !isOpen {
 		if !st.shown {
 			st.offset = ui.Point{}
@@ -1237,6 +1231,8 @@ func phonePopoverOrSheet(
 				if disableMotion {
 					st.shown = false
 					st.offset = ui.Point{}
+					backdrop.Background(ui.RGBA(0, 0, 0, 0))
+					panel.Opacity(0)
 					c.Invalidate()
 					return
 				}
@@ -1322,7 +1318,7 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 				})
 			}
 			touches := backdrop.Touches()
-			if len(touches) > 0 {
+			if !a.useTouchUI(c) && len(touches) > 0 {
 				a.handleCompactSidebarTouchClose(c, touches, drawerWidth)
 				if a.compactDrawerDragMode == compactDrawerDragClose {
 					progress = shell.Jump("compact-drawer", a.compactDrawerDragProgress)

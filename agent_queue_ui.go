@@ -861,7 +861,7 @@ func (a *app) renderAgentQueuedTurnsDeck(
 	}
 	hasQueue := sv != nil && len(sv.queuedTurns) > 0
 	if !hasQueue {
-		st := a.getAgentQueueDeckState(blk.ID, false)
+		st := a.getAgentQueueDeckState(blk.ID, true)
 		if st == nil {
 			return
 		}
@@ -889,6 +889,7 @@ func (a *app) renderAgentQueuedTurnsDeck(
 			targetH = st.lastH
 		}
 		if prog <= 0.005 || targetH <= 0 {
+			deck.ClipY().Height(0).Opacity(0).IgnoreInput(true)
 			st.seenClosed = true
 			st.animOut = false
 			st.snap = nil

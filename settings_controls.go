@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -12,9 +13,7 @@ import (
 // settingsSegmented keeps native keyboard and accessibility semantics with a
 // recessed control track and a raised spring-animated active pill.
 func settingsSegmented(c *ui.Context, value *int, labels ...string) ui.Element {
-	return settingsSegmentedAnim(c, ui.Animation{
-		Spring: ui.SpringOptions{Duration: 250 * time.Millisecond},
-	}, value, labels...)
+	return settingsSegmentedAnim(c, ui.Animation{Spring: ui.SpringOptions{Duration: 250 * time.Millisecond}}, value, labels...)
 }
 
 func (a *app) segmented(c *ui.Context, value *int, labels ...string) ui.Element {
@@ -24,14 +23,7 @@ func (a *app) segmented(c *ui.Context, value *int, labels ...string) ui.Element 
 // keyedSegmented renders a segmented control that keeps a stable element key
 // separate from the selected index.
 func (a *app) keyedSegmented(c *ui.Context, key any, value *int, labels ...string) ui.Element {
-	anim := ui.Animation{Duration: 180 * time.Millisecond, Ease: pixelEaseOut}
-	switch motionMode(a.motion) {
-	case motionNatural:
-		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 250 * time.Millisecond}}
-	case motionOverdrive:
-		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.22}}
-	}
-	return settingsSegmentedCustom(c, key, anim, 10, value, labels...)
+	return settingsSegmentedCustom(c, key, motionControlAnim(motionMode(a.motion)), 10, value, labels...)
 }
 
 // motionSegmented renders the 4-stop Animation style selector (Snappy, Natural,
@@ -46,13 +38,7 @@ func (a *app) motionSegmented(c *ui.Context, key, label string, minW float32) ui
 	target := a.effectiveSettingsTarget()
 	_, _, _, mMotion, mMotionSeg := a.targetSettingsMirrors(target)
 	*mMotionSeg = motionToSegmentIndex(motionMode(*mMotion))
-	anim := ui.Animation{Duration: 180 * time.Millisecond, Ease: pixelEaseOut}
-	switch motionMode(a.motion) {
-	case motionNatural:
-		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 250 * time.Millisecond}}
-	case motionOverdrive:
-		anim = ui.Animation{Spring: ui.SpringOptions{Duration: 195 * time.Millisecond, Bounce: 0.22}}
-	}
+	anim := motionControlAnim(motionMode(a.motion))
 	return settingsSegmentedCustom(c, key, anim, 5.5, mMotionSeg,
 		tx.MotionSnappy(), tx.MotionNatural(), tx.MotionOverdrive(), tx.MotionOff()).
 		Label(label).MinWidth(minW).OnChange(func() {
@@ -94,7 +80,12 @@ func settingsSegmentedCustom(c *ui.Context, key any, anim ui.Animation, padX flo
 	if len(*handles) != len(labels) {
 		*handles = make([]ui.Handle, len(labels))
 	}
-	position := track.AnimateTo("selection", float32(*value), anim)
+	var position float32
+	if motionContextDisabled(c) {
+		position = track.Jump("selection", float32(*value))
+	} else {
+		position = track.AnimateTo("selection", float32(*value), anim)
+	}
 	track.Children(func() {
 		for i, label := range labels {
 			c.Key(i)
@@ -158,14 +149,27 @@ func settingsSwitchKeyed(c *ui.Context, value *bool) ui.Element {
 	if sw.Changed() {
 		playTouchHapticSelection(c)
 	}
-	pos := sw.AnimateWith("thumb", boolToFloat(*value), 140*time.Millisecond, ui.EaseOut)
-	// Hold a compact thumb during press, then restore its capsule with a damped
-	// spring tail after release so interrupted presses reverse smoothly.
-	shapeMotion := ui.Animation{Spring: ui.SpringOptions{Duration: 250 * time.Millisecond}}
-	if sw.Pressed() {
-		shapeMotion = ui.Animation{Duration: 60 * time.Millisecond, Ease: pixelEaseOut}
+	var pos, compressed float32
+	if motionContextDisabled(c) {
+		pos = sw.Jump("thumb", boolToFloat(*value))
+		compressed = sw.Jump("thumbCompression", 0)
+	} else {
+		mode := motionContextMode(c)
+		thumbAnim := ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
+		if mode == motionNatural {
+			thumbAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 210 * time.Millisecond, Bounce: 0.08, Precision: 0.002}}
+		} else if mode == motionOverdrive {
+			thumbAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 175 * time.Millisecond, Bounce: 0.22, Precision: 0.002}}
+		}
+		pos = sw.AnimateTo("thumb", boolToFloat(*value), thumbAnim)
+		// Hold a compact thumb during press, then restore its capsule with a damped
+		// spring tail after release so interrupted presses reverse smoothly.
+		shapeMotion := motionPressReleaseAnim(mode)
+		if sw.Pressed() {
+			shapeMotion = motionPressDownAnim(mode)
+		}
+		compressed = sw.AnimateTo("thumbCompression", boolToFloat(sw.Pressed()), shapeMotion)
 	}
-	compressed := sw.AnimateTo("thumbCompression", boolToFloat(sw.Pressed()), shapeMotion)
 	offTrack := t.Text.Alpha(.15)
 	offRim := t.Text.Alpha(.14)
 	if t.Dark {
@@ -255,7 +259,8 @@ func settingsSelect(c *ui.Context, selected *string, options []selectOption) ui.
 		if sel.Open() != st.lastSelOpen {
 			st.sheetOpen = sel.Open()
 		}
-		phonePopoverOrSheet(c, "settings-select-sheet-"+shownLabel, b, &st.sheetOpen, shownLabel, popupColor, t.Text.Alpha(.14), nil, func(_ ui.Element, _ bool) {
+		sheetKey := fmt.Sprintf("settings-select-sheet-%d", b.ID())
+		phonePopoverOrSheet(c, sheetKey, b, &st.sheetOpen, shownLabel, popupColor, t.Text.Alpha(.14), nil, func(_ ui.Element, _ bool) {
 			ui.Scroll(c.Key("settings-select-sheet-scroll")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 0, 10, 0).Gap(4).Role(ui.RoleListBox).Children(func() {
 					for _, opt := range options {
@@ -296,6 +301,7 @@ func settingsSelect(c *ui.Context, selected *string, options []selectOption) ui.
 		panel.Margin(4, 0, 0, 0).Padding(4).Radius(9).MaxHeight(320).
 			Background(popupColor).Border(1, t.Text.Alpha(.12)).
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .22))
+		applyAttachedPopoverMotion(c, panel)
 		if winW > 32 {
 			panel.MaxWidth(max(float32(220), winW-16))
 		}
@@ -553,6 +559,8 @@ func (a *app) renderSettingsModelEffortPill(
 	}
 	if opts.disabled {
 		pill.Opacity(0.55)
+	} else {
+		applyInteractivePressScale(c, pill, 0.975, 0.95, false)
 	}
 
 	fill := settingsButtonFill(t, segmentColor, !opts.disabled && pill.Hovered(), !opts.disabled && pill.Pressed())

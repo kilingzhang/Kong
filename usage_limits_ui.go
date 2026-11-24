@@ -221,8 +221,8 @@ func (a *app) renderUsageLimitsSection(
 
 	ui.Column(c.Key("usage-limits-pools")).FillWidth().Gap(20).Children(func() {
 		if a.usage.redeemErr != "" {
-			ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
-				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10).Children(func() {
+			applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-err-banner")).FillWidth().Padding(10, 12).Radius(10).
+				Background(p.DangerContainer).Border(1, p.Danger.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
 				ui.Text(c, a.usage.redeemErr).FontSize(12).TextColor(p.DangerOnContainer).Grow(1).MinWidth(0).Selectable()
 				cls := ui.ButtonBase(c.Key("usage-redeem-err-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 				if cls.Hovered() {
@@ -232,8 +232,8 @@ func (a *app) renderUsageLimitsSection(
 				cls.OnClick(func() { a.usage.redeemErr = "" })
 			})
 		} else if a.usage.redeemStatus != "" {
-			ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
-				Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10).Children(func() {
+			applyCollapseTransition(c, ui.Row(c.Key("usage-redeem-status-banner")).FillWidth().Padding(10, 12).Radius(10).
+				Background(p.AccentContainer).Border(1, p.Accent.Alpha(0.35)).AlignItems(ui.Center).Gap(10)).Children(func() {
 				ui.Text(c, a.usage.redeemStatus).FontSize(12).TextColor(p.AccentOnContainer).Grow(1).MinWidth(0)
 				cls := ui.ButtonBase(c.Key("usage-redeem-status-close")).Size(22, 22).Radius(6).Center().Label(tx.UsageClose())
 				if cls.Hovered() {
@@ -331,7 +331,7 @@ func (a *app) renderPoolWindowCard(
 			}
 			remStr := fmt.Sprintf("%d", win.RemainingPercent)
 			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, tx.UsageLimitsRemaining(remStr)).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine()
+				applyNumericRollTransition(c, ui.Text(c, tx.UsageLimitsRemaining(remStr)).FontSize(22).FontWeight(700).FontFeatures("tnum").TextColor(p.Text).SingleLine(), false)
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				if win.Pace.Valid {
@@ -439,12 +439,19 @@ func (a *app) renderPoolSegment(
 		borderCol = p.BorderStrong
 	}
 	btn.Background(trackBg).Border(1, borderCol)
+	targetRemFrac := float32(max(0, min(100, seg.RemainingPercent))) / 100.0
+	var animRemFrac float32
+	if a.agentMotionDisabled(c) {
+		animRemFrac = btn.Jump("fill-frac", targetRemFrac)
+	} else {
+		animRemFrac = btn.AnimateTo("fill-frac", targetRemFrac, motionControlAnim(motionMode(a.motion)))
+	}
 
 	btn.Draw(func(pt *ui.Painter, r ui.Rect) {
 		if r.W <= 2 || r.H <= 2 {
 			return
 		}
-		remFrac := float32(max(0, min(100, seg.RemainingPercent))) / 100.0
+		remFrac := max(float32(0), min(float32(1), animRemFrac))
 		fillW := r.W * remFrac
 
 		pacePct := -1

@@ -1956,11 +1956,10 @@ func (a *app) scheduledTaskDeleteConfirmDialog(c *ui.Context, p uiPalette) {
 		st.deleteTaskID = ""
 	}
 	ui.DialogBase(c.Key("sched-task-delete-confirm"), &st.deleteOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.28)
+		scrimAlpha := adaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
 		if t.Dark {
-			scrimAlpha = .56
 			shadowAlpha = .52
 			borderAlpha = .16
 		}
@@ -1968,6 +1967,9 @@ func (a *app) scheduledTaskDeleteConfirmDialog(c *ui.Context, p uiPalette) {
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
 		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
+		if a.bindAdaptiveSheetGesture(c, "sched-task-delete-confirm", sheet, &st.deleteOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+			return
+		}
 		btnH := a.touchControlSize(c, 30)
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)
@@ -2001,11 +2003,10 @@ func (a *app) scheduledTaskRotateConfirmDialog(c *ui.Context, p uiPalette) {
 		st.rotateTaskID = ""
 	}
 	ui.DialogBase(c.Key("sched-task-rotate-confirm"), &st.rotateOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.28)
+		scrimAlpha := adaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
 		if t.Dark {
-			scrimAlpha = .56
 			shadowAlpha = .52
 			borderAlpha = .16
 		}
@@ -2013,6 +2014,9 @@ func (a *app) scheduledTaskRotateConfirmDialog(c *ui.Context, p uiPalette) {
 		sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 360)
 		panel.Background(popupColor).Shadow(0, 18, 48, 0, ui.Hex("#000000").Alpha(shadowAlpha)).Gap(16).Clip()
 		a.styleAdaptiveDialogPanel(c, panel, sheet, t.Text.Alpha(borderAlpha), 10, 18, 18, 18)
+		if a.bindAdaptiveSheetGesture(c, "sched-task-rotate-confirm", sheet, &st.rotateOpen, cancel, backdrop, panel, scrimAlpha, t.Text.Alpha(borderAlpha)) {
+			return
+		}
 		btnH := a.touchControlSize(c, 30)
 		panel.Children(func() {
 			c.OnShortcut(0, ui.KeyEscape, cancel)

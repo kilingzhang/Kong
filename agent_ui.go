@@ -471,21 +471,18 @@ var (
 )
 
 func (a *app) agentMotionDisabled(c *ui.Context) bool {
-	return a.motion == int(motionOff) || c.Preferences().ReduceMotion
+	if a != nil && a.motion == int(motionOff) {
+		return true
+	}
+	return c != nil && (c.Preferences().ReduceMotion || c.Instant())
 }
 
 func (a *app) agentDisclosureAnim() ui.Animation {
-	if motionMode(a.motion) == motionNatural {
-		return ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.08, Precision: 0.001}}
-	}
-	return ui.Animation{Duration: 170 * time.Millisecond, Ease: pixelEaseOut}
+	return motionDisclosureAnimForMode(motionMode(a.motion))
 }
 
 func (a *app) agentScrollGlideAnim() ui.Animation {
-	if motionMode(a.motion) == motionNatural {
-		return ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Precision: 0.25}}
-	}
-	return ui.Animation{Duration: 180 * time.Millisecond, Ease: pixelEaseOut}
+	return motionScrollGlideAnimForMode(motionMode(a.motion))
 }
 
 func (a *app) agentProgress(el ui.Element, key string, open bool, c *ui.Context) float32 {
@@ -539,7 +536,15 @@ func (a *app) renderAgentSidebarBody(c *ui.Context, t *ui.Theme, p uiPalette, m 
 			if a.useTouchUI(c) && list.PullToRefresh(&a.agent.sidebarRefresh) {
 				a.triggerSidebarPullRefresh()
 			}
+			lastSidebarH := ui.Local(c.Root(), "sidebar-last-viewport-h", func() float32 { return 0 })
 			viewportH := list.LayoutBounds().H
+			if viewportH > 0 {
+				*lastSidebarH = viewportH
+			} else if *lastSidebarH > 0 {
+				viewportH = *lastSidebarH
+			} else if _, winH := c.Size(); winH > topPadding+110 {
+				viewportH = winH - topPadding - 110
+			}
 			scrollY := a.agent.sidebarListScroll.Y
 			listPadBottom := float32(0)
 			if usesTouchControls(c) {
@@ -3502,20 +3507,15 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		if !a.isDesktopPlatform() {
 			touchMode = true
 		}
-		toggleSig := len(sv.expandedUserMsgs) + len(sv.expandedThoughts)*31 + len(sv.expandedTools)*97 + len(sv.workedFor)*193
 		if math.Abs(float64(colMaxW-pv.turnHeightsW)) > 0.5 ||
 			pv.turnHeightsFontSize != fontSz ||
 			pv.turnHeightsLineHeight != lineHt ||
-			pv.turnHeightsDiscSeq != sv.disclosureExpandSeq ||
-			pv.turnHeightsToggleSig != toggleSig ||
 			pv.turnHeightsTouch != touchMode {
 			clear(pv.turnHeights)
 			clear(pv.turnHeightSegCounts)
 			pv.turnHeightsW = colMaxW
 			pv.turnHeightsFontSize = fontSz
 			pv.turnHeightsLineHeight = lineHt
-			pv.turnHeightsDiscSeq = sv.disclosureExpandSeq
-			pv.turnHeightsToggleSig = toggleSig
 			pv.turnHeightsTouch = touchMode
 		}
 		sidePad := float32(16)
@@ -3627,8 +3627,12 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 			scroll.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
 				applyAgentDisclosureScrollAnchor(c, pv)
 			})
+			effComposerH := pv.composerH
+			if !a.viewport.DockedComposer && effComposerH <= 0 {
+				effComposerH = 112
+			}
 			scroll.Children(func() {
-				bottomPad := 24 + pv.composerH
+				bottomPad := 24 + effComposerH
 				if a.viewport.DockedComposer {
 					if a.viewport.IsShort() && a.viewport.KeyboardOpen {
 						bottomPad = 8
@@ -3744,7 +3748,6 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 								pv.citationHighlight.MessageID == "" &&
 								!pendingRyugiReveal &&
 								!pv.prependAnchor &&
-								!holdingDisclosure &&
 								!sessionChanged
 							estY := float32(18)
 							estYValid := true
@@ -3984,7 +3987,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 				jumpSize := workspaceControlSize(c, 32)
 				if showJump || jumpProg > 0.01 {
 					disableMotion := a.pillMotionDisabled(c)
-					jumpBottom := pv.composerH + 16
+					jumpBottom := effComposerH + 16
 					liveStreamPill := pv.streamingActive
 					pillH := jumpSize
 					jp := ui.ButtonBase(c.Key("jump-latest-"+blk.ID)).
@@ -4004,6 +4007,9 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					} else {
 						jp.Size(jumpSize, jumpSize).Radius(jumpSize / 2)
 					}
+					if !disableMotion {
+						jp.Transition(ui.ElementTransition{Width: true, Colors: true, Duration: 175 * time.Millisecond, Ease: motionEaseOut})
+					}
 					a.applyPillSurfaceSolid(jp, c, p, pillH/2, jp.Hovered(), jp.Pressed())
 					if liveStreamPill {
 						jp.Border(0.75, p.Accent.Alpha(mapBoolFloat(t.Dark, 0.45, 0.35)))
@@ -4016,7 +4022,11 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					if disableMotion {
 						pressScale = jp.Jump("pill-press", pressTarget)
 					} else {
-						pressScale = jp.AnimateTo("pill-press", pressTarget, pillPressAnim)
+						anim := motionPressReleaseAnim(motionMode(a.motion))
+						if jp.Pressed() {
+							anim = motionPressDownAnim(motionMode(a.motion))
+						}
+						pressScale = jp.AnimateTo("pill-press", pressTarget, anim)
 					}
 					jumpScale := float32(1)
 					if !disableMotion && jumpProg < 0.999 {
@@ -4068,10 +4078,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 				}
 				chipProg := a.agentProgress(timelineWrap, "pending-chip", chipLabel != "", c)
 				if chipLabel != "" || (pv.pendingChipLabel != "" && chipProg > 0.01) {
-					chipBottom := pv.composerH + 16
-					if showJump || jumpProg > 0.01 {
-						chipBottom += jumpSize + 8
-					}
+					chipBottom := effComposerH + 16 + (jumpSize+8)*jumpProg
 					chip := ui.Row(c.Key("pending-chip-"+blk.ID)).
 						Absolute().Bottom(chipBottom).ZIndex(9).
 						Height(28).Padding(0, 12).Gap(7).
@@ -4079,6 +4086,9 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 						MaxWidth(colMaxW).
 						TranslatePercent(-50, 0).Translate(0, (1-chipProg)*5).
 						Opacity(chipProg).IgnoreInput(true)
+					if !a.agentMotionDisabled(c) {
+						chip.Transition(ui.ElementTransition{Width: true, Colors: true, Duration: 175 * time.Millisecond, Ease: motionEaseOut})
+					}
 					if lane.InsetEnd > 0 && lane.Width > 0 {
 						chip.Left(lane.Left + lane.Width/2)
 					} else {
@@ -4108,7 +4118,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 			if pv != nil {
 				// Lightweight bottom feather scrim behind the floating desktop composer
 				// (replaces the expensive full-viewport scroll.Masks CPU bitmap).
-				if !a.viewport.DockedComposer && pv.composerH > 20 {
+				if !a.viewport.DockedComposer && effComposerH > 20 {
 					_, activeSurface, _, _ := a.mainSurfaces(t, p)
 					scrimCol := activeSurface
 					if scrimCol.A == 0 {
@@ -4117,7 +4127,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					if a.material != 0 {
 						scrimCol.A = 255
 					}
-					scrimH := min(pv.composerH+6, max(float32(48), pv.lastViewportH*0.5))
+					scrimH := min(effComposerH+6, max(float32(48), pv.lastViewportH*0.5))
 					fadeAt := min(float32(0.45), 34/max(scrimH, 34))
 					ui.Box(c.Key("chat-composer-scrim-"+blk.ID)).
 						Absolute().Left(0).Right(16).Bottom(0).Height(scrimH).ZIndex(1).
@@ -4145,7 +4155,11 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 		if pv != nil {
 			orbBottom := float32(16)
 			if !a.viewport.DockedComposer {
-				orbBottom = max(float32(158), pv.composerH+14)
+				orbH := pv.composerH
+				if orbH <= 0 {
+					orbH = 112
+				}
+				orbBottom = max(float32(158), orbH+14)
 			}
 			a.renderTranslationSideOrb(c, t, p, tones, tx, blk, pv, a.effectivePaneEngine(blk, pv), orbBottom)
 		}
@@ -4321,10 +4335,11 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 	}
 
 	disableMotion := a.agentMotionDisabled(c)
+	surfaceHidden := a.isMainSurfaceHidden(c)
 	darkTheme := t.Dark
 	heroLane := a.resolveAgentChatLane(c, blk, pv, paneW, 20, a.agentNewSessionMaxWidth(paneW))
 	col := ui.Column(c.Key("new-sess-col-"+blk.ID)).Fill().Clip().Padding(16, 20+heroLane.InsetEnd, 20, 20+heroLane.InsetStart).AlignItems(ui.Center).MinWidth(0)
-	if !disableMotion {
+	if !disableMotion && !surfaceHidden {
 		px, py, over := col.PointerPosition()
 		pv.cosmos.recordPointer(c.Now(), px, py, over)
 		col.HandleInput(func(ev ui.InputEvent) bool {
@@ -4335,7 +4350,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 		})
 	}
 	col.Draw(func(pt *ui.Painter, box ui.Rect) {
-		a.drawAgentNewSessionCosmos(pt, box, darkTheme, p, pv, disableMotion)
+		a.drawAgentNewSessionCosmos(pt, box, darkTheme, p, pv, disableMotion || surfaceHidden)
 	}).Children(func() {
 		// Golden-section vertical focal composition (38.2% top / 61.8% bottom).
 		ui.Box(c).Grow(goldenMinor).MinHeight(4)
@@ -7384,7 +7399,7 @@ func (a *app) renderAgentTurnTrace(c *ui.Context, t *ui.Theme, p uiPalette, tone
 						a.renderAgentTimelineGroups(c, t, p, tones, tx, pv, blockID, sv, projectRoot, traceKey, workedGroups, forceGroupsOpen, true, 0)
 					})
 				})
-				if bodyProg < 0.999 && (inner.LayoutBounds().H > 0 || !workedExpanded) {
+				if bodyProg < 0.999 {
 					clip.ClipY().Height(max(0, bodyProg) * inner.LayoutBounds().H).IgnoreInput(!workedExpanded)
 				}
 			}
@@ -8473,7 +8488,7 @@ func (a *app) renderAgentTimelineBody(c *ui.Context, t *ui.Theme, p uiPalette, t
 			})
 		})
 	})
-	if prog < 0.999 && (inner.LayoutBounds().H > 0 || !expanded) {
+	if prog < 0.999 {
 		clip.ClipY().Height(max(0, prog) * inner.LayoutBounds().H).IgnoreInput(!expanded)
 	}
 }
@@ -8797,7 +8812,7 @@ func (a *app) renderAgentTraceToolStep(c *ui.Context, t *ui.Theme, p uiPalette, 
 					a.renderAgentToolCard(c, t, p, tones, tx, traceMdOpts, pv, blockID, sv, projectRoot, item, image)
 				})
 			})
-			if stepProg < 0.999 && (inner.LayoutBounds().H > 0 || !stepExpanded) {
+			if stepProg < 0.999 {
 				clip.ClipY().Height(max(0, stepProg) * inner.LayoutBounds().H).Opacity(max(0, min(1, stepProg))).IgnoreInput(!stepExpanded)
 			}
 		}
@@ -9928,10 +9943,8 @@ func (a *app) renderAgentUnifiedComposer(
 							btnTooltip = sendBlockReason
 						}
 					}
-					bg := surf.SendDisabledBg
 					fg := surf.SendDisabledFg
 					if btnEnabled {
-						bg = p.Accent
 						fg = p.AccentOnSolid
 					}
 					sendBtn := ui.ButtonBase(c.Key("composer-send-"+blk.ID)).Size(actionHeight, actionHeight).Radius(actionHeight / 2).
@@ -9941,86 +9954,63 @@ func (a *app) renderAgentUnifiedComposer(
 					if compactCapsuleInline && actionHeight > 36 {
 						visualSize = 36
 					}
+					activeBg := p.Accent
+					if btnEnabled {
+						if sendBtn.Pressed() {
+							activeBg = p.Accent.Alpha(0.85)
+						} else if sendBtn.Hovered() {
+							activeBg = p.Accent.Alpha(0.92)
+						}
+					}
+					var sendReady float32
+					if disableMotion {
+						sendReady = sendBtn.Jump("send-ready", boolToFloat(btnEnabled))
+					} else {
+						sendReady = sendBtn.AnimateTo("send-ready", boolToFloat(btnEnabled), ui.Animation{Duration: 150 * time.Millisecond, Ease: motionEaseOut})
+					}
+					liveBg := surf.SendDisabledBg.Mix(activeBg, sendReady)
+					if btnEnabled {
+						applyInteractivePressScale(c, sendBtn, 0.94, 0.92, disableMotion)
+					}
+					if btnEnabled && !sendBtn.Pressed() && !disableMotion && !pv.lastSendAt.IsZero() {
+						ms := c.Now().Sub(pv.lastSendAt).Seconds() * 1000
+						if ms >= 0 && ms < 210 {
+							// Smooth eased rebound (replaces piecewise linear kinks).
+							u := motionEaseBackOut(float32(ms / 210))
+							sc := 0.93 + 0.07*u
+							sendBtn.Scale(sc, sc)
+							c.AnimationFrame()
+						}
+					}
+					renderSendIcon := func() {
+						if showContinue {
+							applyIconSwapTransition(c, agentPlayIcon.standardView(c, fg)).Translate(0.5, 0)
+						} else {
+							applyIconSwapTransition(c, agentSendIcon.standardView(c, fg))
+						}
+					}
 					if visualSize < actionHeight {
-						if btnEnabled && sendBtn.Pressed() && !disableMotion {
-							sendBtn.Scale(0.94, 0.94)
-						}
-						if btnEnabled && !sendBtn.Pressed() && !disableMotion && !pv.lastSendAt.IsZero() {
-							ms := c.Now().Sub(pv.lastSendAt).Seconds() * 1000
-							if ms >= 0 && ms < 180 {
-								var sc float32 = 1
-								switch {
-								case ms < 60:
-									sc = 1.0 - 0.10*float32(ms/60)
-								case ms < 130:
-									sc = 0.90 + 0.18*float32((ms-60)/70)
-								default:
-									sc = 1.08 - 0.08*float32((ms-130)/50)
-								}
-								sendBtn.Scale(sc, sc)
-							}
-						}
 						sendBtn.Children(func() {
-							circle := ui.Box(c).Size(visualSize, visualSize).Radius(visualSize / 2).Center().Background(bg)
+							circle := ui.Box(c).Size(visualSize, visualSize).Radius(visualSize / 2).Center().Background(liveBg)
 							if !btnEnabled {
 								if a.material == 0 {
 									circle.Border(0.5, tones.CardBorder)
 								}
 							} else {
 								circle.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28))
-								if sendBtn.Pressed() {
-									circle.Background(p.Accent.Alpha(0.85))
-								} else if sendBtn.Hovered() {
-									circle.Background(p.Accent.Alpha(0.92))
-								}
 							}
-							circle.Children(func() {
-								if showContinue {
-									agentPlayIcon.standardView(c, fg).Translate(0.5, 0)
-								} else {
-									agentSendIcon.standardView(c, fg)
-								}
-							})
+							circle.Children(renderSendIcon)
 						})
 					} else {
-						sendBtn.Background(bg)
+						sendBtn.Background(liveBg)
 						if !btnEnabled {
 							if a.material == 0 {
 								sendBtn.Border(0.5, tones.CardBorder)
 							}
 						} else {
 							sendBtn.InsetShadow(0, 1, 0, 0, ui.RGBA(255, 255, 255, 0.28))
-							if sendBtn.Pressed() {
-								sendBtn.Background(p.Accent.Alpha(0.85))
-								if !disableMotion {
-									sendBtn.Scale(0.94, 0.94)
-								}
-							} else if sendBtn.Hovered() {
-								sendBtn.Background(p.Accent.Alpha(0.92))
-							}
 						}
-						if btnEnabled && !sendBtn.Pressed() && !disableMotion && !pv.lastSendAt.IsZero() {
-							ms := c.Now().Sub(pv.lastSendAt).Seconds() * 1000
-							if ms >= 0 && ms < 180 {
-								var sc float32 = 1
-								switch {
-								case ms < 60:
-									sc = 1.0 - 0.10*float32(ms/60)
-								case ms < 130:
-									sc = 0.90 + 0.18*float32((ms-60)/70)
-								default:
-									sc = 1.08 - 0.08*float32((ms-130)/50)
-								}
-								sendBtn.Scale(sc, sc)
-							}
-						}
-						sendBtn.Children(func() {
-							if showContinue {
-								agentPlayIcon.standardView(c, fg).Translate(0.5, 0)
-							} else {
-								agentSendIcon.standardView(c, fg)
-							}
-						})
+						sendBtn.Children(renderSendIcon)
 					}
 					continuePrompt := tx.AgentContinuePrompt()
 					sendBtn.OnClick(func() {
@@ -10284,7 +10274,10 @@ func (a *app) renderAgentUnifiedComposer(
 									return true
 								}
 								if running && onInterrupt != nil {
-									onInterrupt()
+									// Never silently abort an active turn when the user is drafting a follow-up message.
+									if strings.TrimSpace(k.Text()) == "" {
+										onInterrupt()
+									}
 									return true
 								}
 								if k.Mods == 0 && !running && offeredSuggestion != "" && k.Text() == "" && sv != nil && sv.promptSuggestion != nil {
@@ -10532,15 +10525,15 @@ func (a *app) renderAgentUnifiedComposer(
 			}
 		}
 		if !shortKB && !compactCapsuleInline {
+			ctxMorph := ui.Column(c.Key("composer-ctx-morph-" + blk.ID)).FillWidth()
 			if !isDraft && a.viewport.DockedComposer && a.viewport.IsCompactOrShort() && composerMorph < 0.999 {
 				stripAlpha := max(float32(0), min(float32(1), (composerMorph-0.35)/0.65))
 				stripH := max(float32(1), (a.composerMetaControlHeight(c)+6)*composerMorph)
-				ui.Column(c.Key("composer-ctx-morph-"+blk.ID)).FillWidth().Height(stripH).Opacity(stripAlpha).Clip().Children(func() {
-					a.renderAgentBottomContextStrip(c, t, p, tones, tx, blk, pv, sv, proj, hasProj, effModel, shownEffort, effSandbox, sideChatWidth)
-				})
-			} else {
-				a.renderAgentBottomContextStrip(c, t, p, tones, tx, blk, pv, sv, proj, hasProj, effModel, shownEffort, effSandbox, sideChatWidth)
+				ctxMorph.Height(stripH).Opacity(stripAlpha).Clip()
 			}
+			ctxMorph.Children(func() {
+				a.renderAgentBottomContextStrip(c, t, p, tones, tx, blk, pv, sv, proj, hasProj, effModel, shownEffort, effSandbox, sideChatWidth)
+			})
 		}
 		a.renderAgentCitationCommentEditor(c, t, p, tones, tx, blk, pv, group, fireSend)
 		a.syncComposerDraftForPane(blk, pv)
@@ -11334,13 +11327,8 @@ func (a *app) renderModelEffortPopoverCore(
 						Shadow(0, 8, 26, 0, ui.RGBA(0, 0, 0, 0.24)).AttachEdgeMargin(10).
 						AttachTo(anchor, attachFrom, attachTo).
 						Label(tx.AgentModelPickerLabel())
-					enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, *st.openedAt, disableMotion)
-					if entering {
-						panel.Opacity(enterOp).Scale(enterSc, enterSc)
-						c.AnimationFrame()
-					}
-					if dx != 0 || dy != 0 || enterY != 0 {
-						panel.Translate(dx, dy+enterY)
+					if dx != 0 || dy != 0 {
+						panel.Translate(dx, dy)
 					}
 				}
 
@@ -11582,6 +11570,10 @@ func (a *app) renderModelEffortPopoverCore(
 						Grow(1).MinWidth(0).Height(searchH - 4).
 						FontSize(12.5).TextColor(p.Text).PlaceholderColor(tones.Tertiary).
 						Placeholder(placeholder).Label(tx.AgentModelSearchPlaceholder())
+					if autoFocus := ui.Local(in, "model-search-autofocus", func() bool { return false }); !*autoFocus {
+						*autoFocus = true
+						in.Focus()
+					}
 					if in.Focused() {
 						searchRow.BorderColor(p.Accent)
 					}
@@ -12151,10 +12143,6 @@ func (a *app) renderModelEffortPopoverCore(
 				AttachTo(anchor, attachFrom, attachTo).
 				Label(tx.AgentModelPickerLabel())
 			now := c.Now()
-			if enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, *st.openedAt, disableMotion); entering {
-				panel.Opacity(enterOp).Scale(enterSc, enterSc).Translate(0, enterY)
-				c.AnimationFrame()
-			}
 
 			// Left Navigation Rail: [Back to Effort] -> ★ Favorites -> [Orchestration] -> Scalable Vertical Agent List.
 			ui.Column(c.Key("model-picker-rail-"+keyID)).Width(railW).Shrink(0).

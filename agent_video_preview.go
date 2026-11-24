@@ -197,44 +197,61 @@ func (a *app) agentVideoPreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) 
 		panel.Column().Width(panelW).Height(panelH).
 			Radius(panelRadius).Clip().Background(ui.RGBA(8, 9, 13, 1)).
 			Label(tx.MdVideoPreviewTitle())
+		if !disableMotion {
+			backdrop.Transition(ui.ElementTransition{
+				Duration:     170 * time.Millisecond,
+				ExitDuration: 120 * time.Millisecond,
+				Ease:         motionEaseOut,
+				Enter:        &ui.Motion{Opacity: 0},
+				Exit:         &ui.Motion{Opacity: 0},
+			})
+			panelAnim := motionPopoverAnim(motionMode(a.motion))
+			panel.Transition(ui.ElementTransition{
+				Size:         true,
+				Position:     true,
+				Animation:    &panelAnim,
+				ExitDuration: 130 * time.Millisecond,
+				ExitEase:     motionEaseOut,
+				Enter:        &ui.Motion{Scale: 0.94, Opacity: 0},
+				Exit:         &ui.Motion{Scale: 0.96, Opacity: 0},
+			})
+		}
 		if !isFull {
 			panel.MaxWidthPercent(96).MaxHeightPercent(94).
 				Border(0.75, ui.RGBA(255, 255, 255, 0.12)).
 				Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, 0.58))
 		}
 
-		if !st.open {
-			return
-		}
-
 		// Keyboard shortcuts while the video lightbox is open.
-		panel.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputKeyDown {
-				return false
-			}
-			switch ev.Key {
-			case ui.KeySpace:
-				togglePlay()
-				return true
-			case ui.KeyLeft:
-				seekBy(-5 * time.Second)
-				return true
-			case ui.KeyRight:
-				seekBy(5 * time.Second)
-				return true
-			case ui.KeyM:
-				if player != nil {
-					st.muted = !player.Muted()
-					player.SetMuted(st.muted)
-					c.Services().Invalidate()
+		if st.open {
+			panel.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind != ui.InputKeyDown {
+					return false
 				}
-				return true
-			case ui.KeyF:
-				a.toggleVideoPreviewFullScreen()
-				return true
-			}
-			return false
-		})
+				switch ev.Key {
+				case ui.KeySpace:
+					togglePlay()
+					return true
+				case ui.KeyLeft:
+					seekBy(-5 * time.Second)
+					return true
+				case ui.KeyRight:
+					seekBy(5 * time.Second)
+					return true
+				case ui.KeyM:
+					if player != nil {
+						st.muted = !player.Muted()
+						player.SetMuted(st.muted)
+						c.Services().Invalidate()
+					}
+					return true
+				case ui.KeyF:
+					a.toggleVideoPreviewFullScreen()
+					return true
+				}
+				return false
+			})
+		}
 
 		panel.Children(func() {
 			// Header bar: title, dimensions/size metadata, open in split, close.
@@ -327,8 +344,18 @@ func (a *app) agentVideoPreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) 
 					})
 				} else if !playing {
 					ui.Box(c).Absolute().Fill().Center().IgnoreInput(true).Children(func() {
-						ui.Box(c).Size(56, 56).Radius(28).Center().
-							Background(ui.RGBA(12, 14, 20, 0.68)).Border(1, ui.RGBA(255, 255, 255, 0.24)).Children(func() {
+						badge := ui.Box(c.Key("kong-video-center-play")).Size(56, 56).Radius(28).Center().
+							Background(ui.RGBA(12, 14, 20, 0.68)).Border(1, ui.RGBA(255, 255, 255, 0.24))
+						if !disableMotion {
+							badge.Transition(ui.ElementTransition{
+								Duration:     140 * time.Millisecond,
+								ExitDuration: 100 * time.Millisecond,
+								Ease:         motionEaseOut,
+								Enter:        &ui.Motion{Scale: 0.88, Opacity: 0},
+								Exit:         &ui.Motion{Scale: 0.90, Opacity: 0},
+							})
+						}
+						badge.Children(func() {
 							agentPlayIcon.standardView(c, ui.RGBA(255, 255, 255, 0.96)).Translate(1, 0)
 						})
 					})
@@ -356,15 +383,13 @@ func (a *app) agentVideoPreviewOverlay(c *ui.Context, t *ui.Theme, p uiPalette) 
 						if ready {
 							if playBtn.Pressed() {
 								playBtn.Background(p.Accent.Alpha(0.84))
-								if !disableMotion {
-									playBtn.Scale(0.95, 0.95)
-								}
 							} else if playBtn.Hovered() {
 								playBtn.Background(p.Accent.Alpha(0.92))
 							}
+							applyInteractivePressScale(c, playBtn, 0.95, 0.92, disableMotion)
 						}
 						playBtn.Children(func() {
-							iconEl := playIcon.standardView(c, playFg)
+							iconEl := applyIconSwapTransition(c, playIcon.standardView(c, playFg))
 							if !playing {
 								iconEl.Translate(0.5, 0)
 							}

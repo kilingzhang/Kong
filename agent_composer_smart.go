@@ -357,7 +357,8 @@ func (a *app) buildAgentComposerPopupItems(
 		addBuiltIn := func(id agentSlashCmdID, desc, searchDesc string) {
 			defs = append(defs, slashDef{id: id, desc: desc, searchDesc: searchDesc})
 		}
-		if agentSupportsManualCompaction(effEngine) {
+		hasSession := blk != nil && strings.TrimSpace(blk.SessionID) != ""
+		if hasSession && agentSupportsManualCompaction(effEngine) {
 			addBuiltIn(agentSlashCompact, tx.AgentSlashCompactDesc(), tx.AgentSlashCompactDesc())
 		}
 		addBuiltIn(agentSlashNew, tx.AgentSlashNewDesc(), tx.AgentSlashNewDesc())
@@ -368,22 +369,25 @@ func (a *app) buildAgentComposerPopupItems(
 			addBuiltIn(agentSlashFast, fastDesc, fastDesc)
 		}
 		addBuiltIn(agentSlashClear, tx.AgentSlashClearDesc(), tx.AgentSlashClearDesc())
-		if agentSupportsNativeReview(effEngine) {
+		if hasSession && agentSupportsNativeReview(effEngine) {
 			addBuiltIn(agentSlashReview, tx.AgentSlashReviewDesc(), tx.AgentSlashReviewDesc())
 		}
-		addBuiltIn(agentSlashFork, tx.AgentSlashForkDesc(), tx.AgentSlashForkDesc())
+		if hasSession {
+			addBuiltIn(agentSlashFork, tx.AgentSlashForkDesc(), tx.AgentSlashForkDesc())
+		}
 		addBuiltIn(agentSlashBtw, btwSubtitle, btwDesc)
-		addBuiltIn(agentSlashRollback, tx.AgentSlashRollbackDesc(), tx.AgentSlashRollbackDesc())
+		if hasSession {
+			addBuiltIn(agentSlashRollback, tx.AgentSlashRollbackDesc(), tx.AgentSlashRollbackDesc())
+		}
 		isRootPane := true
-		if blk != nil && blk.SessionID != "" {
+		if hasSession {
 			if sess, ok := a.agentFindSession(blk.SessionID); ok && (sess.IsSideChat() || sess.IsSubagent()) {
 				isRootPane = false
 			}
 		}
 		if isRootPane {
 			addBuiltIn(agentSlashGoal, tx.AgentSlashGoalDesc(), tx.AgentSlashGoalDesc())
-			addBuiltIn(agentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc())
-			addBuiltIn(agentSlashOrc, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc())
+			addBuiltIn(agentSlashOrchestrator, tx.AgentSlashOrchestratorDesc(), tx.AgentSlashOrchestratorDesc()+" orc")
 			addBuiltIn(agentSlashSwarm, tx.AgentSlashSwarmDesc(), tx.AgentSlashSwarmDesc())
 		}
 
@@ -648,6 +652,20 @@ func (a *app) acceptAgentComposerPopupItem(
 		case agentSlashRollback:
 			pv.pendingTextReplace = &agentPendingReplace{Start: 0, End: math.MaxInt, Text: ""}
 			if blk != nil && blk.SessionID != "" {
+				// Route /rollback through the same confirmation dialog as the turn Revert button.
+				if sv := a.agent.sessions[blk.SessionID]; sv != nil {
+					var lastUser *agentRenderItem
+					for i := len(sv.items) - 1; i >= 0; i-- {
+						if sv.items[i] != nil && sv.items[i].Kind == "user" {
+							lastUser = sv.items[i]
+							break
+						}
+					}
+					if lastUser != nil {
+						a.agentOpenRollbackConfirm(blk.ID, sv, lastUser)
+						break
+					}
+				}
 				a.agentRollbackSession(blk.SessionID, 1)
 			}
 		}
@@ -1165,12 +1183,10 @@ func (a *app) renderAgentComposerChips(
 				chipH := float32(34)
 				thumbSize := float32(24)
 				editBtnSize := float32(20)
-				detailBtnH := float32(20)
 				if touchChip {
 					chipH = 42
 					thumbSize = 28
 					editBtnSize = 30
-					detailBtnH = 26
 				}
 				ui.Row(c.Key("composer-att-"+blk.ID+"-"+strconv.Itoa(i))).
 					Height(chipH).Padding(0, 5, 0, 4).Radius(8).Gap(6).AlignItems(ui.Center).
@@ -1217,29 +1233,6 @@ func (a *app) renderAgentComposerChips(
 							a.openImageEditorForComposer(blk.ID, i, m, displayName)
 						})
 					}
-
-					detailLabel := agentImageDetailShortLabel(tx, m.Detail)
-					detailTip := tx.AgentImageDetailTooltip(detailLabel)
-					detailBtn := ui.ButtonBase(c.Key("chip-detail-"+blk.ID+"-"+strconv.Itoa(i))).
-						Height(detailBtnH).Padding(0, 7).Radius(6).Center().Shrink(0).
-						Background(tones.CardBg).Border(0.5, tones.CardBorder).
-						Label(detailLabel).Tooltip(detailTip)
-					if detailBtn.Pressed() {
-						detailBtn.Background(p.Pressed)
-					} else if detailBtn.Hovered() {
-						detailBtn.Background(surf.RowHover)
-					}
-					detailCol := tones.Secondary
-					if m.Detail != "" && m.Detail != agentsvc.ImageDetailAuto {
-						detailCol = p.Accent
-						detailBtn.Background(p.Accent.Alpha(0.11)).Border(0.5, p.Accent.Alpha(0.32))
-					}
-					detailBtn.Children(func() {
-						ui.Text(c, detailLabel).FontSize(10.5).FontWeight(500).TextColor(detailCol).SingleLine()
-					})
-					detailBtn.OnClick(func() {
-						a.agentCycleImageDetail(blk.ID, i)
-					})
 
 					renderRemove()
 				})
@@ -3057,15 +3050,6 @@ func (a *app) renderAgentContextRingControl(
 						pt.Fill(ui.Rect{X: r.X + 12, Y: r.Y + 0.5, W: max(r.W-24, 0), H: 0.9}, ui.RGBA(255, 255, 255, 0.90), 0.45)
 					}
 				})
-
-				enterOp, enterSc, enterY, entering := agentPopoverEntrance(now, loc.openedAt, snapNow)
-				if entering {
-					panel.Opacity(enterOp).Scale(enterSc, enterSc)
-					c.AnimationFrame()
-				}
-				if enterY != 0 {
-					panel.Translate(0, enterY)
-				}
 			}
 
 			hasBreakdown := agentContextHasBreakdown(tu)

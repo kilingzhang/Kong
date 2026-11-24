@@ -540,15 +540,22 @@ func archiveSettingsDangerIconButton(
 	label string,
 	icon iconRef,
 ) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Label(label).Size(26, 26).Radius(7).Center().Shrink(0)
+	sz := workspaceControlSize(c, 26)
+	r := float32(7)
+	if usesTouchControls(c) {
+		sz = max(sz, 38)
+		r = 9
+	}
+	b := ui.ButtonBase(c.Key(key)).Label(label).Size(sz, sz).Radius(r).Center().Shrink(0)
 	fill := p.Danger.Alpha(.08)
 	border := p.Danger.Alpha(.20)
 	if b.Pressed() {
 		fill = p.Danger.Alpha(.24)
-	} else if b.Hovered() {
+	} else if touchHover(c, b) {
 		fill = p.Danger.Alpha(.16)
 	}
 	b.Background(fill).Border(1, border)
+	applyTouchPressScale(c, b, 0.93, motionContextDisabled(c))
 	b.Children(func() {
 		icon.standardView(c, p.Danger)
 	})

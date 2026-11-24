@@ -190,7 +190,7 @@ func (a *app) appearanceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		}
 		settingsRule(c, p)
 		a.switchSetting(c, p, "interface-tint", tx.InterfaceTint(), "", &f.Tint)
-		if a.isDesktopPlatform() {
+		if a.isDesktopPlatform() && *mMat == 0 {
 			settingsRule(c, p)
 			a.switchSetting(c, p, "interface-glass-panes", tx.InterfaceGlassPanes(), "", &f.GlassPanes)
 		}
@@ -432,16 +432,20 @@ func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				}
 				ui.Text(c, label).Width(48).TextAlign(ui.End).FontSize(12.5).TextColor(p.Muted)
 			})
-			settingsRule(c, p)
-			a.switchSetting(c, p, "interface-preserve-width", tx.InterfacePreserveWidth(), "", &f.PreserveWidth)
+			if f.Layout != 0 {
+				settingsRule(c, p)
+				a.switchSetting(c, p, "interface-preserve-width", tx.InterfacePreserveWidth(), "", &f.PreserveWidth)
+			}
 			settingsRule(c, p)
 			a.selectSetting(c, p, "interface-sidebar-gesture", tx.InterfaceSidebarGesture(), &f.Gesture, []selectOption{
 				{Value: "Swipe", Label: tx.GestureSwipe()},
 				{Value: "Scroll", Label: tx.GestureScroll()},
 				{Value: "Off", Label: tx.GestureOff()},
 			})
-			settingsRule(c, p)
-			a.switchSetting(c, p, "interface-trackpad", tx.InterfaceTrackpadGestures(), tx.InterfaceTrackpadGesturesDesc(), &f.Trackpad)
+			if f.Gesture != "Off" {
+				settingsRule(c, p)
+				a.switchSetting(c, p, "interface-trackpad", tx.InterfaceTrackpadGestures(), tx.InterfaceTrackpadGesturesDesc(), &f.Trackpad)
+			}
 		})
 		settingsFootnote(c, p, platformCmdKeyText(tx.InterfaceGestureNote(), tx.InterfaceGestureNoteAlt()))
 	}
@@ -449,19 +453,28 @@ func (a *app) workspaceSettings(c *ui.Context, p uiPalette, card ui.Color) {
 func (a *app) appearanceChoice(c *ui.Context, p uiPalette, key, label string, selected bool, action func(), body func(), previewHeight ...float32) ui.Element {
 	t := c.Theme()
 	b := ui.ButtonBase(c.Key(key)).Grow(1).MinWidth(0).Column().Gap(6).Label(label).AccessSelected(selected).AlignItems(ui.Stretch)
+	applyInteractivePressScale(c, b, 0.975, 0.95, a.agentMotionDisabled(c))
 	borderColor := t.Text.Alpha(.12)
 	if b.Hovered() && !selected {
 		borderColor = t.Text.Alpha(.22)
+	}
+	var ringProg float32
+	if a.agentMotionDisabled(c) {
+		ringProg = b.Jump("sel-ring", boolToFloat(selected))
+	} else {
+		ringProg = b.AnimateTo("sel-ring", boolToFloat(selected), motionControlAnim(motionMode(a.motion)))
 	}
 	b.Children(func() {
 		box := ui.Box(c).FillWidth().AspectRatio(goldenPhi).Radius(8).Border(1, borderColor).Center()
 		if len(previewHeight) > 0 {
 			box.AspectRatio(0).Height(previewHeight[0])
 		}
-		if selected {
+		if ringProg > 0.01 {
+			rp := max(float32(0), min(float32(1), ringProg))
 			box.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-				r = ui.Rect{X: r.X - 2.5, Y: r.Y - 2.5, W: r.W + 5, H: r.H + 5}
-				painter.Stroke(r, p.Accent, 10.5, 2)
+				pad := 2.5 + 1.5*(1-rp)
+				r = ui.Rect{X: r.X - pad, Y: r.Y - pad, W: r.W + pad*2, H: r.H + pad*2}
+				painter.Stroke(r, p.Accent.Alpha(rp), 10.5, 2)
 			})
 		}
 		box.Children(body)
@@ -561,9 +574,12 @@ func (a *app) selectSetting(c *ui.Context, p uiPalette, key, title string, value
 func (a *app) disclosure(c *ui.Context, p uiPalette, title, page string) {
 	t := c.Theme()
 	b := ui.ButtonBase(c.Key(page)).Label(title).MinHeight(42).Padding(9, 8).Margin(0, -8).Radius(7).AlignItems(ui.Center).Justify(ui.Start)
-	if b.Hovered() {
+	if b.Pressed() {
+		b.Background(t.Text.Alpha(.08))
+	} else if touchHover(c, b) {
 		b.Background(t.Text.Alpha(.045))
 	}
+	applyInteractivePressScale(c, b, 0.99, 0.975, a.agentMotionDisabled(c))
 	b.Children(func() {
 		ui.Text(c, title).FontSize(13).TextColor(p.Text)
 		ui.Box(c).Grow(1)
@@ -599,20 +615,22 @@ func (a *app) tabsSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsRow(c, p, tx.TabsShowIcons(), tx.TabsShowIconsDesc(), func() {
 			ui.StepSlider(c.Key("tabs-show-icons"), &f.TabIcons, 0, 3, 1).Width(160).Label(tx.TabsShowIcons()).OnChange(onChange)
 		})
-		settingsRule(c, p)
-		a.selectSetting(c, p, "tabs-color-icons", tx.TabsColorIcons(), &f.TabColor, []selectOption{
-			{Value: "Always", Label: tx.OptAlways()},
-			{Value: "When active", Label: tx.OptWhenActive()},
-			{Value: "Never", Label: tx.OptNever()},
-		})
-		settingsRule(c, p)
-		settingsRow(c, p, tx.TabsShellIconTheme(), tx.TabsShellIconThemeDesc(), func() {
-			settingsSelect(c.Key("tabs-shell-theme"), &f.ShellTheme, []selectOption{
-				{Value: "Use theme", Label: tx.OptUseTheme()},
-				{Value: "Light", Label: tx.SchemeLight()},
-				{Value: "Dark", Label: tx.SchemeDark()},
-			}).Label(tx.TabsShellIconTheme()).Width(180).OnChange(onChange)
-		})
+		if f.TabIcons > 0 {
+			settingsRule(c, p)
+			a.selectSetting(c, p, "tabs-color-icons", tx.TabsColorIcons(), &f.TabColor, []selectOption{
+				{Value: "Always", Label: tx.OptAlways()},
+				{Value: "When active", Label: tx.OptWhenActive()},
+				{Value: "Never", Label: tx.OptNever()},
+			})
+			settingsRule(c, p)
+			settingsRow(c, p, tx.TabsShellIconTheme(), tx.TabsShellIconThemeDesc(), func() {
+				settingsSelect(c.Key("tabs-shell-theme"), &f.ShellTheme, []selectOption{
+					{Value: "Use theme", Label: tx.OptUseTheme()},
+					{Value: "Light", Label: tx.SchemeLight()},
+					{Value: "Dark", Label: tx.SchemeDark()},
+				}).Label(tx.TabsShellIconTheme()).Width(180).OnChange(onChange)
+			})
+		}
 	})
 }
 func (a *app) panesSettings(c *ui.Context, p uiPalette, card ui.Color) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -16,7 +17,7 @@ func (a *app) renderAgentSideChatHeader(
 	wl *workspaceLayout, blk *UIBlock, sess agentsvc.Session,
 	leafW float32, headerActionTone ui.Color, showUnzoom, showClose bool,
 ) {
-	parent, hasParent := a.agentFindSession(sess.Lineage.ParentSessionID)
+	parent, hasParent := a.agentFindSessionAny(sess.Lineage.ParentSessionID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()
@@ -39,6 +40,9 @@ func (a *app) renderAgentSideChatHeader(
 	ui.Row(c.Key("sidechat-hdr-title-"+blk.ID)).Grow(1).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Clip().Children(func() {
 		badge := ui.Box(c.Key("sidechat-badge-"+blk.ID)).Padding(2, 7).Radius(99).
 			Background(p.Accent.Alpha(0.12)).Border(0.5, p.Accent.Alpha(0.28)).Shrink(0)
+		if !disableMotion {
+			badge.Transition(ui.ElementTransition{Width: true, Duration: 170 * time.Millisecond, Ease: motionEaseOut})
+		}
 		badge.Children(func() {
 			label := tx.AgentSideChatFleeting()
 			if sess.IsRetainedSideChat() {
@@ -189,7 +193,7 @@ func (a *app) renderAgentSideChatContextBanner(c *ui.Context, p uiPalette, tones
 	if !sess.IsSideChat() || strings.TrimSpace(sess.Lineage.ParentSessionID) == "" {
 		return
 	}
-	parent, hasParent := a.agentFindSession(sess.Lineage.ParentSessionID)
+	parent, hasParent := a.agentFindSessionAny(sess.Lineage.ParentSessionID)
 	parentTitle := tx.AgentSideChatParentMissing()
 	if hasParent {
 		parentTitle = tx.AgentUntitledSession()

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -256,11 +257,15 @@ func TestGitChangesFileListDragResize(t *testing.T) {
 	}
 
 	// Click the diff header toggle (now at the top of the stack) to expand again.
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
 	tt.ClickAt(cx, stackY+16)
 	tt.Frame()
 	if gp.filesCollapsed {
 		t.Fatal("clicking diff header toggle did not expand file list")
 	}
+	tt.Advance(250 * time.Millisecond)
+	tt.Frame()
 	if math.Abs(float64(fileH-wantPreserved)) > 1 {
 		t.Fatalf("re-expanded file list height = %.1f, want preserved %.1f", fileH, wantPreserved)
 	}

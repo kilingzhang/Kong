@@ -80,91 +80,30 @@ func (a *app) touchHapticWarning(c *ui.Context) {
 
 func (a *app) gestureDragAnim(c *ui.Context) ui.Animation {
 	if a.agentMotionDisabled(c) || (c != nil && c.Instant()) {
-		return ui.Animation{Duration: time.Millisecond}
+		return motionInstantDrag
 	}
-	switch motionMode(a.motion) {
-	case motionSnappy:
-		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  210 * time.Millisecond,
-			Bounce:    0.02,
-			Precision: 0.25,
-		}}
-	case motionOverdrive:
-		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  255 * time.Millisecond,
-			Bounce:    0.12,
-			Precision: 0.25,
-		}}
-	default:
-		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  270 * time.Millisecond,
-			Bounce:    0.04,
-			Precision: 0.25,
-		}}
-	}
+	return motionDragSettleAnimForMode(motionMode(a.motion))
 }
 
 func (a *app) gestureSheetAnim(c *ui.Context) ui.Animation {
 	if a.agentMotionDisabled(c) || (c != nil && c.Instant()) {
-		return ui.Animation{Duration: time.Millisecond}
+		return motionInstantDrag
 	}
-	switch motionMode(a.motion) {
-	case motionSnappy:
-		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  240 * time.Millisecond,
-			Bounce:    0.02,
-			Precision: 0.25,
-		}}
-	case motionOverdrive:
-		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  280 * time.Millisecond,
-			Bounce:    0.12,
-			Precision: 0.25,
-		}}
-	default:
-		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  300 * time.Millisecond,
-			Bounce:    0.04,
-			Precision: 0.25,
-		}}
-	}
+	return motionSheetAnimForMode(motionMode(a.motion))
 }
 
 func (a *app) gestureNavAnim(c *ui.Context) ui.Animation {
 	if a.agentMotionDisabled(c) || (c != nil && c.Instant()) {
-		return ui.Animation{Duration: time.Millisecond}
+		return motionInstantDrag
 	}
-	switch motionMode(a.motion) {
-	case motionSnappy:
-		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  235 * time.Millisecond,
-			Bounce:    0.0,
-			Precision: 0.25,
-		}}
-	case motionOverdrive:
-		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  275 * time.Millisecond,
-			Bounce:    0.06,
-			Precision: 0.25,
-		}}
-	default:
-		return ui.Animation{Spring: ui.SpringOptions{
-			Duration:  305 * time.Millisecond,
-			Bounce:    0.0,
-			Precision: 0.25,
-		}}
-	}
+	return motionNavPushAnimForMode(motionMode(a.motion))
 }
 
 func mobileSheetAnim(c *ui.Context) ui.Animation {
-	if c == nil || c.Preferences().ReduceMotion || c.Instant() {
-		return ui.Animation{Duration: time.Millisecond}
+	if motionContextDisabled(c) {
+		return motionInstantDrag
 	}
-	return ui.Animation{Spring: ui.SpringOptions{
-		Duration:  290 * time.Millisecond,
-		Bounce:    0.04,
-		Precision: 0.25,
-	}}
+	return motionSheetAnimForMode(motionContextMode(c))
 }
 
 // touchHover reports hover only on non-touch pointers so mobile taps never
@@ -178,50 +117,12 @@ func touchHover(c *ui.Context, el ui.Element) bool {
 
 type touchPressActiveKey struct{}
 
-// applyTouchPressScale gives pressable mobile controls tactile spring
-// compression on pointer-down and a crisp damped recovery on release, settling
-// to zero transform overhead and zero idle frames or animation channel lookups
-// at rest.
+// applyTouchPressScale gives pressable controls tactile spring compression on
+// pointer-down and a crisp damped recovery on release across both touch and
+// desktop viewports, settling to zero transform overhead and zero idle frames
+// or animation channel lookups at rest.
 func applyTouchPressScale(c *ui.Context, el ui.Element, pressedScale float32, disableMotion bool) {
-	if c == nil || !usesTouchControls(c) || disableMotion || c.Instant() {
-		return
-	}
-	pressed := el.Pressed()
-	active := ui.Local(c.Root(), touchPressActiveKey{}, func() map[uint64]struct{} {
-		return nil
-	})
-	id := el.ID()
-	if !pressed {
-		if len(*active) == 0 {
-			return
-		}
-		if _, ok := (*active)[id]; !ok {
-			return
-		}
-	}
-	if pressedScale <= 0 || pressedScale >= 1 {
-		pressedScale = 0.96
-	}
-	target := float32(1)
-	anim := ui.Animation{Spring: ui.SpringOptions{
-		Duration:  210 * time.Millisecond,
-		Bounce:    0.10,
-		Precision: 0.002,
-	}}
-	if pressed {
-		if *active == nil {
-			*active = make(map[uint64]struct{}, 4)
-		}
-		(*active)[id] = struct{}{}
-		target = pressedScale
-		anim = ui.Animation{Duration: 85 * time.Millisecond, Ease: pixelEaseOut}
-	}
-	sc := el.AnimateTo("touch-press-scale", target, anim)
-	if sc < 0.9995 {
-		el.Scale(sc, sc)
-	} else if !pressed {
-		delete(*active, id)
-	}
+	applyInteractivePressScale(c, el, desktopPressScaleFromTouch(pressedScale), pressedScale, disableMotion)
 }
 
 // applyHorizontalScrollFadeMask is intentionally a no-op: MaskLinearGradient
@@ -296,6 +197,12 @@ func (a *app) bindAdaptiveSheetGesture(
 	}
 	dismissTargetY := max(gestureSheetDismissDist*1.4, panelH)
 
+	panelMounted := ui.Local(panel, "sheet-panel-mounted", func() bool { return false })
+	if !*panelMounted {
+		*panelMounted = true
+		st.prevOpen = false
+		st.enterPrimed = false
+	}
 	if !st.prevOpen {
 		st.offset = ui.Point{}
 		st.prevOpen = true
@@ -342,6 +249,8 @@ func (a *app) bindAdaptiveSheetGesture(
 		st.offset = ui.Point{}
 		st.prevOpen = false
 		st.enterPrimed = false
+		backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
+		panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
 		a.touchHapticLight(c)
 		if onDismiss != nil {
 			onDismiss()

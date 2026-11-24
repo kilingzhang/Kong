@@ -504,7 +504,7 @@ func (a *app) explorerHeaderChromeVisible(blk *UIBlock, root string) bool {
 	if data == nil || data.Err != "" {
 		return false
 	}
-	return len(explorerVisibleEntries(data, blk.ExplorerShowHidden)) > 0
+	return len(data.Entries) > 0
 }
 
 func (a *app) syncExplorersAfterFileChange(sessionID string, changes []agentsvc.FileChangeMeta, completed bool) {

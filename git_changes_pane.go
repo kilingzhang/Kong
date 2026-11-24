@@ -319,7 +319,7 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 	if base == "" {
 		base = "HEAD"
 	}
-	if gp.rootPath != root || normalizeServerID(gp.serverID) != normalizeServerID(sid) || gp.baseRef != base || (!gp.hasLoaded && !gp.summaryLoading) {
+	if gp.rootPath != root || normalizeServerID(gp.serverID) != normalizeServerID(sid) || gp.baseRef != base || (!gp.hasLoaded && !gp.summaryLoading && gp.summaryErr == "") {
 		a.refreshGitChangesPane(blk.ID, false)
 	} else if gp.summaryLoading {
 		// Pick up cached completion if another surface finished the request.
@@ -362,8 +362,10 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			return
 		}
 		if gp.summaryErr != "" && !gp.hasLoaded {
-			a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, displayHomeText(gp.summaryErr), tx.RemoteRetry(), func() {
-				a.refreshGitChangesPane(blk.ID, true)
+			a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, displayHomeText(gp.summaryErr), "", func() {
+				settingsPrimaryButton(c, "changes-summary-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
+					a.refreshGitChangesPane(blk.ID, true)
+				})
 			})
 			return
 		}
@@ -590,11 +592,19 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 		touchUI := a.useTouchUI(c)
 		sideBySide := contentPaneW >= 720
 		stackH := gp.stackHandle.Bounds(c).H
+		if stackH <= 0 {
+			if blk.lastBounds.H > 0 {
+				stackH = max(float32(0), blk.lastBounds.H-64)
+			} else if _, winH := c.Size(); winH > 0 {
+				stackH = max(float32(0), winH-120)
+			}
+		}
 		minFileListH, maxFileListH := gitChangesFileListBounds(stackH, touchUI)
 		naturalFileListH := gitChangesFileListNaturalH(len(gp.summary.Files), touchUI)
 		desiredFileListH := a.gitChangesDesiredFileListH(blk, gp)
 		clampedListCapH := min(maxFileListH, max(minFileListH, desiredFileListH))
-		stackedFileListH := min(clampedListCapH, naturalFileListH)
+		expandedFileListH := min(clampedListCapH, naturalFileListH)
+		stackedFileListH := expandedFileListH
 		if gp.filesCollapsed {
 			stackedFileListH = 0
 		}
@@ -611,10 +621,20 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 			if sideBySide {
 				container.Width(250).FillHeight().Shrink(0)
 			} else {
-				container.FillWidth().Height(stackedFileListH).Shrink(0)
-			}
-			if !sideBySide && gp.filesCollapsed {
-				return
+				var openProg float32
+				if gp.fileListDragging || disableMotion {
+					openProg = container.Jump("changes-files-open", boolToFloat(!gp.filesCollapsed))
+				} else {
+					openProg = a.agentProgress(container, "changes-files-open", !gp.filesCollapsed, c)
+				}
+				liveH := expandedFileListH * openProg
+				container.FillWidth().Height(liveH).ClipY().Shrink(0)
+				if openProg < 0.999 {
+					container.Opacity(openProg)
+				}
+				if gp.filesCollapsed && openProg <= 0.01 {
+					return
+				}
 			}
 			container.Children(func() {
 				sc := ui.Scroll(c.Key("changes-files-" + blk.ID)).TrackScroll(&gp.fileListScroll).ScrollbarAxes(false, true).Fill()
@@ -744,9 +764,15 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						}
 						applyTouchPressScale(c, toggleList, 0.98, disableMotion)
 						toggleList.Children(func() {
-							chevDeg := float32(90)
+							targetDeg := float32(90)
 							if gp.filesCollapsed {
-								chevDeg = 0
+								targetDeg = 0
+							}
+							var chevDeg float32
+							if disableMotion {
+								chevDeg = toggleList.Jump("changes-chev-deg", targetDeg)
+							} else {
+								chevDeg = toggleList.AnimateTo("changes-chev-deg", targetDeg, a.agentDisclosureAnim())
 							}
 							renderAgentDisclosureChevron(c, 12, 0.72, chevDeg, tones.Secondary)
 							ui.Text(c, selFile.Path).Font(a.monoFontFamily()).FontSize(12).FontWeight(500).
@@ -805,9 +831,11 @@ func (a *app) renderGitChangesBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 					return
 				}
 				if entry.err != "" {
-					a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, displayHomeText(entry.err), tx.RemoteRetry(), func() {
-						delete(gp.fileDiffs, selFile.Path)
-						a.ensureGitChangesFileDiff(blk.ID, gp, selFile.Path, selFile.Status == "U")
+					a.renderFilePreviewEmptyCard(c, p, tx, statusErrorIcon, displayHomeText(entry.err), "", func() {
+						settingsPrimaryButton(c, "changes-diff-retry-"+blk.ID, p, tx.RemoteRetry()).OnClick(func() {
+							delete(gp.fileDiffs, selFile.Path)
+							a.ensureGitChangesFileDiff(blk.ID, gp, selFile.Path, selFile.Status == "U")
+						})
 					})
 					return
 				}

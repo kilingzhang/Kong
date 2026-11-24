@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 	"path/filepath"
 	"strconv"
@@ -464,15 +463,6 @@ func (a *app) renderCreationHeaderStatusPill(c *ui.Context, t *ui.Theme, p uiPal
 				Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.26)).AttachEdgeMargin(10).
 				AttachTo(btn, ui.AnchorBottomStart, ui.AnchorTopStart).
 				Label(tx.CreationBannerTitle())
-
-			enterOp, enterSc, enterY, entering := agentPopoverEntrance(c.Now(), loc.openedAt, disableMotion || c.Instant())
-			if entering {
-				panel.Opacity(enterOp).Scale(enterSc, enterSc)
-				c.AnimationFrame()
-			}
-			if enterY != 0 {
-				panel.Translate(0, -enterY)
-			}
 		}
 
 		renderBody := func() {
@@ -1405,7 +1395,7 @@ func (a *app) creationWorkshopSubpage(c *ui.Context, p uiPalette, card ui.Color)
 								ui.Text(c, fp.Title).FontSize(13).FontWeight(600).TextColor(p.Text)
 								creationFeatureBadge(c, p, tx, fp)
 							})
-							metaText := fmt.Sprintf("v%s · %d file(s)", fp.BaseVersion, len(fp.Files))
+							metaText := tx.CreationVersionFilesCount(fp.BaseVersion, len(fp.Files))
 							if fp.PromptSummary != "" {
 								metaText = metaText + " · " + fp.PromptSummary
 							}

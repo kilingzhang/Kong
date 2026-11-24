@@ -140,16 +140,19 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsRow(c, p, tx.ServerLANDirect(), lanDetail, func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if len(n.LANAddresses) > 0 {
+					now := c.Now()
+					copiedUntil := ui.Local(c.Root(), "server-copy-lan-until", func() time.Time { return time.Time{} })
 					copyLabel := text("Copy")
 					copyIc := copyIcon
-					if time.Now().Before(s.copiedUntil) {
+					if rem := copiedUntil.Sub(now); rem > 0 {
 						copyLabel = text("Copied")
 						copyIc = copiedIcon
+						c.After(rem)
 					}
 					services := c.Services()
 					settingsIconButton(c, "server-copy-address", p, copyLabel, copyIc).Tooltip(n.LANAddresses[0]).OnClick(func() {
 						services.WriteClipboard(n.LANAddresses[0])
-						s.copiedUntil = time.Now().Add(2 * time.Second)
+						*copiedUntil = c.Now().Add(2 * time.Second)
 						a.invalidateAllWindows()
 					})
 				}
@@ -182,16 +185,19 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 		settingsRow(c, p, tx.ServerP2PDirect(), p2pDetail, func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if p2pVal && s.connected && len(n.P2PAddresses) > 0 {
+					now := c.Now()
+					copiedUntil := ui.Local(c.Root(), "server-copy-p2p-until", func() time.Time { return time.Time{} })
 					copyLabel := text("Copy")
 					copyIc := copyIcon
-					if time.Now().Before(s.copiedUntil) {
+					if rem := copiedUntil.Sub(now); rem > 0 {
 						copyLabel = text("Copied")
 						copyIc = copiedIcon
+						c.After(rem)
 					}
 					services := c.Services()
 					settingsIconButton(c, "server-copy-p2p-address", p, copyLabel, copyIc).Tooltip(n.P2PAddresses[0]).OnClick(func() {
 						services.WriteClipboard(n.P2PAddresses[0])
-						s.copiedUntil = time.Now().Add(2 * time.Second)
+						*copiedUntil = c.Now().Add(2 * time.Second)
 						a.invalidateAllWindows()
 					})
 				}
@@ -318,7 +324,7 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				if cloudSt.State == "available" || cloudSt.State == "temporarily_unavailable" {
 					settingsButton(c, "server-icloud-sync", p, tx.ServerICloudSyncNow()).
 						Disabled(cloudSyncing).
-						OnClick(a.triggerCloudMeshSync)
+						OnClick(a.triggerCloudMeshSyncAndPublish)
 				}
 			})
 		}
@@ -544,20 +550,28 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 						settingsDangerButton(c, "server-revoke-paired-"+device.ID, p, text("Revoke")).
 							Disabled(disabled).
 							OnClick(func() {
-								a.server.lastErrScope = serverErrScopeServer
-								a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
-									remaining, err := client.RevokePairedClient(ctx, device.ID)
-									if err != nil {
-										return err
-									}
-									mygo.RunOnMain(func() {
-										a.hub.mu.Lock()
-										a.hub.pairedClients = remaining
-										a.hub.mu.Unlock()
-										a.invalidateAllWindows()
-									})
-									return nil
-								})
+								devID, devLbl := device.ID, lbl
+								a.confirmServerAction(
+									text("Revoke")+" — "+devLbl,
+									tx.ServerRevokeConfirmDetail(devLbl),
+									text("Revoke"),
+									func() {
+										a.server.lastErrScope = serverErrScopeServer
+										a.runServerOperation(func(ctx context.Context, client *kongd.Client) error {
+											remaining, err := client.RevokePairedClient(ctx, devID)
+											if err != nil {
+												return err
+											}
+											mygo.RunOnMain(func() {
+												a.hub.mu.Lock()
+												a.hub.pairedClients = remaining
+												a.hub.mu.Unlock()
+												a.invalidateAllWindows()
+											})
+											return nil
+										})
+									},
+								)
 							})
 					})
 				})
@@ -581,11 +595,17 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 	advBtn.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, tx.ServerAdvancedHeading()).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1)
-			chev := ">"
+			targetDeg := float32(0)
 			if s.advancedOpen {
-				chev = "v"
+				targetDeg = 90
 			}
-			ui.Text(c, chev).FontSize(11).Font(a.monoFontFamily()).TextColor(p.Muted)
+			var chevDeg float32
+			if a.agentMotionDisabled(c) {
+				chevDeg = advBtn.Jump("adv-chev-deg", targetDeg)
+			} else {
+				chevDeg = advBtn.AnimateTo("adv-chev-deg", targetDeg, a.agentDisclosureAnim())
+			}
+			renderAgentDisclosureChevron(c, 12, 0.72, chevDeg, p.Muted)
 		})
 	})
 	if s.advancedOpen {
@@ -640,20 +660,27 @@ func (a *app) devicesSettings(c *ui.Context, p uiPalette, card ui.Color) {
 				s.status.Network.RelayState == "error"
 			showLegacyRelay := legacyActive || s.legacyRelayOpen
 			if !legacyActive {
-				ui.ButtonBase(c.Key("server-legacy-relay-toggle")).FillWidth().Padding(8, 0).
+				legBtn := ui.ButtonBase(c.Key("server-legacy-relay-toggle")).FillWidth().Padding(8, 0).
 					Label(tx.ServerLegacyRelayToggle()).
 					Expanded(s.legacyRelayOpen).
 					OnClick(func() {
 						s.legacyRelayOpen = !s.legacyRelayOpen
 						a.invalidateAllWindows()
-					}).Children(func() {
+					})
+				legBtn.Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Text(c, tx.ServerLegacyRelayToggle()).FontSize(12.5).TextColor(p.Muted).Grow(1)
-						chev := ">"
+						targetDeg := float32(0)
 						if s.legacyRelayOpen {
-							chev = "v"
+							targetDeg = 90
 						}
-						ui.Text(c, chev).FontSize(11).Font(a.monoFontFamily()).TextColor(p.Muted)
+						var chevDeg float32
+						if a.agentMotionDisabled(c) {
+							chevDeg = legBtn.Jump("legacy-chev-deg", targetDeg)
+						} else {
+							chevDeg = legBtn.AnimateTo("legacy-chev-deg", targetDeg, a.agentDisclosureAnim())
+						}
+						renderAgentDisclosureChevron(c, 12, 0.72, chevDeg, p.Muted)
 					})
 				})
 			}
@@ -805,11 +832,10 @@ func (a *app) serverConfirmation(c *ui.Context, p uiPalette) {
 	s := &a.server
 	cancel := func() { s.confirmOpen = false; s.confirmAction = nil }
 	ui.DialogBase(c.Key("server-confirmation"), &s.confirmOpen, func(backdrop, panel ui.Element) {
-		scrimAlpha := float32(.28)
+		scrimAlpha := adaptiveDialogScrimAlpha(t.Dark)
 		shadowAlpha := float32(.24)
 		borderAlpha := float32(.12)
 		if t.Dark {
-			scrimAlpha = .56
 			shadowAlpha = .52
 			borderAlpha = .16
 		}
@@ -822,6 +848,7 @@ func (a *app) serverConfirmation(c *ui.Context, p uiPalette) {
 		}
 		btnH := a.touchControlSize(c, 30)
 		panel.Children(func() {
+			c.OnShortcut(0, ui.KeyEscape, cancel)
 			c.OnShortcut(0, ui.KeyEnter, cancel)
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Text(c, s.confirmTitle).FontSize(14).FontWeight(600).TextColor(p.Text)
@@ -919,11 +946,17 @@ func (a *app) mobileAdvancedNetworkSection(c *ui.Context, p uiPalette, card ui.C
 	advBtn.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, tx.ServerAdvancedHeading()).FontSize(13).FontWeight(600).TextColor(p.Text).Grow(1)
-			chev := ">"
+			targetDeg := float32(0)
 			if s.advancedOpen {
-				chev = "v"
+				targetDeg = 90
 			}
-			ui.Text(c, chev).FontSize(11).Font(a.monoFontFamily()).TextColor(p.Muted)
+			var chevDeg float32
+			if a.agentMotionDisabled(c) {
+				chevDeg = advBtn.Jump("adv-chev-deg", targetDeg)
+			} else {
+				chevDeg = advBtn.AnimateTo("adv-chev-deg", targetDeg, a.agentDisclosureAnim())
+			}
+			renderAgentDisclosureChevron(c, 12, 0.72, chevDeg, p.Muted)
 		})
 	})
 	if s.advancedOpen {

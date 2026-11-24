@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -368,77 +369,112 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ui
 			dragSt.offset = ui.Point{}
 			dragSt.prevOpen = false
 			dragSt.enterPrimed = false
-			return
-		}
-		if !dragSt.prevOpen {
-			dragSt.prevOpen = true
-			dragSt.offset = ui.Point{}
-			dragSt.enterPrimed = disableMotion
-			if !disableMotion {
-				panel.Jump("img-enter", 0)
-				c.AnimationFrame()
-			} else {
-				panel.Jump("img-enter", 1)
-			}
-		}
-		var enterProg float32 = 1
-		if disableMotion {
-			enterProg = panel.Jump("img-enter", 1)
-			dragSt.enterPrimed = true
-		} else if !dragSt.enterPrimed {
-			enterProg = 0
-			dragSt.enterPrimed = true
-			c.AnimationFrame()
-		} else {
-			enterProg = panel.AnimateTo("img-enter", 1, a.gestureSheetAnim(c))
-		}
-		enterProg = max(0, min(1, enterProg))
-
-		const dismissDist = float32(120)
-		dismissTarget := max(float32(180), min(float32(340), winH*0.38))
-		var dragFrac float32
-		if zoom <= 1.02 {
-			dragOpts := ui.DraggableOptions{
-				Axis:   ui.Vertical,
-				Bounds: &ui.Rect{Y: -dismissTarget * 1.2, H: dismissTarget * 2.4},
-				Snap: func(pt ui.Point) ui.Point {
-					if pt.Y <= -dismissDist*0.5 {
-						return ui.Point{Y: -dismissTarget}
-					}
-					if pt.Y >= dismissDist*0.5 {
-						return ui.Point{Y: dismissTarget}
-					}
-					return ui.Point{}
-				},
-				Animation: a.gestureSheetAnim(c),
-			}
-			panel.Draggable(&dragSt.offset, dragOpts)
-			shownY := panel.DragOffset().Y
-			absShownY := max(shownY, -shownY)
-			absOffY := max(dragSt.offset.Y, -dragSt.offset.Y)
-			if !panel.Dragging() && absOffY >= dismissTarget*0.5 &&
-				(disableMotion || !panel.Transitioning() || absShownY >= dismissTarget*0.86) {
-				dragSt.offset = ui.Point{}
-				dragSt.prevOpen = false
-				dragSt.enterPrimed = false
-				a.touchHapticLight(c)
-				a.closeImagePreview()
+			if st.src == nil && st.gifPlayer == nil {
+				backdrop.Background(ui.RGBA(0, 0, 0, 0))
+				panel.Opacity(0)
 				return
 			}
-			dragFrac = max(float32(0), min(float32(1), absShownY/dismissTarget))
-		} else {
-			dragSt.offset = ui.Point{}
-		}
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.80*enterProg*(1-dragFrac*0.85)))
-		if !disableMotion {
-			enterScale := 0.92 + 0.08*enterProg
-			dragScale := 1 - 0.14*dragFrac
-			totalScale := enterScale * dragScale
-			if totalScale < 0.999 {
-				panel.Scale(totalScale, totalScale)
+			if !disableMotion {
+				backdrop.Transition(ui.ElementTransition{
+					ExitDuration: 130 * time.Millisecond,
+					ExitEase:     motionEaseOut,
+					Exit:         &ui.Motion{Opacity: 0},
+				})
+				panel.Transition(ui.ElementTransition{
+					ExitDuration: 130 * time.Millisecond,
+					ExitEase:     motionEaseOut,
+					Exit:         &ui.Motion{Scale: 0.94, Opacity: 0},
+				})
 			}
-			if enterProg < 0.999 {
-				panel.Opacity(enterProg)
+		} else {
+			panelMounted := ui.Local(panel, "img-panel-mounted", func() bool { return false })
+			if !*panelMounted {
+				*panelMounted = true
+				dragSt.prevOpen = false
+				dragSt.enterPrimed = false
+			}
+			if !dragSt.prevOpen {
+				dragSt.prevOpen = true
+				dragSt.offset = ui.Point{}
+				dragSt.enterPrimed = disableMotion
+				if !disableMotion {
+					panel.Jump("img-enter", 0)
+					c.AnimationFrame()
+				} else {
+					panel.Jump("img-enter", 1)
+				}
+			}
+			var enterProg float32 = 1
+			if disableMotion {
+				enterProg = panel.Jump("img-enter", 1)
+				dragSt.enterPrimed = true
+			} else if !dragSt.enterPrimed {
+				enterProg = 0
+				dragSt.enterPrimed = true
+				c.AnimationFrame()
+			} else {
+				enterProg = panel.AnimateTo("img-enter", 1, a.gestureSheetAnim(c))
+			}
+			enterProg = max(0, min(1, enterProg))
+
+			const dismissDist = float32(120)
+			dismissTarget := max(float32(180), min(float32(340), winH*0.38))
+			var dragFrac float32
+			if zoom <= 1.02 {
+				dragOpts := ui.DraggableOptions{
+					Axis:   ui.Vertical,
+					Bounds: &ui.Rect{Y: -dismissTarget * 1.2, H: dismissTarget * 2.4},
+					Snap: func(pt ui.Point) ui.Point {
+						if pt.Y <= -dismissDist*0.5 {
+							return ui.Point{Y: -dismissTarget}
+						}
+						if pt.Y >= dismissDist*0.5 {
+							return ui.Point{Y: dismissTarget}
+						}
+						return ui.Point{}
+					},
+					Animation: a.gestureSheetAnim(c),
+				}
+				panel.Draggable(&dragSt.offset, dragOpts)
+				shownY := panel.DragOffset().Y
+				absShownY := max(shownY, -shownY)
+				absOffY := max(dragSt.offset.Y, -dragSt.offset.Y)
+				if !panel.Dragging() && absOffY >= dismissTarget*0.5 &&
+					(disableMotion || !panel.Transitioning() || absShownY >= dismissTarget*0.86) {
+					dragSt.offset = ui.Point{}
+					dragSt.prevOpen = false
+					dragSt.enterPrimed = false
+					backdrop.Background(ui.RGBA(0, 0, 0, 0)).Transition(ui.ElementTransition{Duration: -1})
+					panel.Opacity(0).Transition(ui.ElementTransition{Duration: -1})
+					a.touchHapticLight(c)
+					a.closeImagePreview()
+					return
+				}
+				dragFrac = max(float32(0), min(float32(1), absShownY/dismissTarget))
+			} else {
+				dragSt.offset = ui.Point{}
+			}
+			backdrop.Background(ui.RGBA(0, 0, 0, 0.80*enterProg*(1-dragFrac*0.85)))
+			if !disableMotion {
+				backdrop.Transition(ui.ElementTransition{
+					ExitDuration: 130 * time.Millisecond,
+					ExitEase:     motionEaseOut,
+					Exit:         &ui.Motion{Opacity: 0},
+				})
+				panel.Transition(ui.ElementTransition{
+					ExitDuration: 130 * time.Millisecond,
+					ExitEase:     motionEaseOut,
+					Exit:         &ui.Motion{Scale: 0.94, Opacity: 0},
+				})
+				enterScale := 0.92 + 0.08*enterProg
+				dragScale := 1 - 0.14*dragFrac
+				totalScale := enterScale * dragScale
+				if totalScale < 0.999 {
+					panel.Scale(totalScale, totalScale)
+				}
+				if enterProg < 0.999 {
+					panel.Opacity(enterProg)
+				}
 			}
 		}
 
@@ -465,7 +501,7 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ui
 						} else if touchHover(c, editBtn) {
 							editBtn.Background(ui.RGBA(255, 255, 255, 0.12))
 						}
-						applyTouchPressScale(c, editBtn, 0.94, c.Preferences().ReduceMotion)
+						applyTouchPressScale(c, editBtn, 0.94, disableMotion)
 						editBtn.Children(func() {
 							wsEditIcon.standardView(c, white)
 							ui.Text(c, tx.AgentImageEditAction()).FontSize(11.5).FontWeight(500).TextColor(white).SingleLine()
@@ -476,8 +512,8 @@ func (a *app) agentImagePreviewOverlayForWindow(c *ui.Context, t *ui.Theme, p ui
 						func() { setZoom(zoom / step) }).Children(func() { minimizeIcon.standardView(c, white) })
 					imagePreviewControl(c, "codex-image-preview-fit", tx.AgentImagePreviewFit(), fitBtnW, btnSize, zoom != 1,
 						func() { setZoom(1) }).Children(func() {
-						ui.Text(c, strconv.Itoa(max(1, int(math.Round(float64(fit*zoom*100)))))+"%").
-							FontSize(11).TextColor(white).FontFeatures("tnum").SingleLine()
+						applyNumericRollTransition(c, ui.Text(c, strconv.Itoa(max(1, int(math.Round(float64(fit*zoom*100)))))+"%").
+							FontSize(11).TextColor(white).FontFeatures("tnum").SingleLine(), false)
 					})
 					imagePreviewControl(c, "codex-image-preview-zoom-in", tx.AgentImagePreviewZoomIn(), btnSize, btnSize, zoom < maxZoom,
 						func() { setZoom(zoom * step) }).Children(func() { newTabIcon.standardView(c, white) })
