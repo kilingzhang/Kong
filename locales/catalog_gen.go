@@ -38625,3 +38625,13 @@ func ChatTransActionTranslate() string { return In(i18n.Locale()).ChatTransActio
 func (msgs Messages) ChatTransActionTranslate() string {
 	return Catalog.Format(msgs.locale, "chatTransActionTranslate", nil)
 }
+
+// ExtTransReferenceRepo says "GitHub (kilingzhang/phrase)"
+// in the language the app shows.
+func ExtTransReferenceRepo() string { return In(i18n.Locale()).ExtTransReferenceRepo() }
+
+// ExtTransReferenceRepo says "GitHub (kilingzhang/phrase)"
+// in the language of msgs.
+func (msgs Messages) ExtTransReferenceRepo() string {
+	return Catalog.Format(msgs.locale, "extTransReferenceRepo", nil)
+}

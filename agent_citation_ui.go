@@ -234,22 +234,23 @@ func (a *app) renderAgentAssistantBody(
 	if !item.Completed || item.Status == "running" {
 		return workbench.RenderMarkdown(c, item.Text, mdOpts, true), true
 	}
-	matches := collectAssistantCitations(item.Text)
+	renderText := a.assistantDisplayTextForRender(item)
+	matches := collectAssistantCitations(renderText)
 	standalone := make([]assistantCitationMatch, 0, len(matches))
 	for _, match := range matches {
-		if assistantCitationStandalone(item.Text, match) {
+		if assistantCitationStandalone(renderText, match) {
 			standalone = append(standalone, match)
 		}
 	}
 	if len(standalone) == 0 {
-		return workbench.RenderMarkdown(c, item.Text, mdOpts, false), true
+		return workbench.RenderMarkdown(c, renderText, mdOpts, false), true
 	}
 	body := ui.Column(c.Key("msg-body-" + agentItemKey(item))).FillWidth().MinWidth(0).Gap(8)
 	body.Children(func() {
 		cursor := 0
 		for i, match := range standalone {
 			if match.start > cursor {
-				text := item.Text[cursor:match.start]
+				text := renderText[cursor:match.start]
 				if strings.TrimSpace(text) != "" {
 					workbench.RenderMarkdown(c, text, mdOpts, false)
 				}
@@ -258,8 +259,8 @@ func (a *app) renderAgentAssistantBody(
 				fmt.Sprintf("%s-%d", agentItemKey(item), i), false)
 			cursor = match.end
 		}
-		if cursor < len(item.Text) {
-			text := item.Text[cursor:]
+		if cursor < len(renderText) {
+			text := renderText[cursor:]
 			if strings.TrimSpace(text) != "" {
 				workbench.RenderMarkdown(c, text, mdOpts, false)
 			}

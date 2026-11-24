@@ -4512,5 +4512,6 @@
   "chatTransTranslationHeading": "译文",
   "chatTransEnglishPrefix": "EN",
   "chatTransExpressionsFmt": "地道表达 · {count}",
-  "chatTransActionTranslate": "翻译"
+  "chatTransActionTranslate": "翻译",
+  "extTransReferenceRepo": "参考项目（kilingzhang/phrase）"
 }

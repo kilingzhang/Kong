@@ -4345,6 +4345,7 @@ func (a *app) renderAgentNewSessionPane(c *ui.Context, t *ui.Theme, p uiPalette,
 			}
 
 			// Composer Card + Bottom Context Metadata Strip (unified with active chat)
+			a.renderComposerTranslationStrip(c, t, p, tones, tx, blk, pv, a.effectivePaneEngine(blk, pv))
 			a.renderAgentUnifiedComposer(c, t, p, tones, tx, blk, pv, proj, true, effModel, shownEffort, effSandbox, false, true, 0, submitPrompt, nil)
 		})
 
@@ -8923,6 +8924,7 @@ func (a *app) renderAgentAssistantItem(c *ui.Context, t *ui.Theme, p uiPalette, 
 			}
 			a.renderAgentItemPullStatus(c, t, p, tones, tx, sessID, sv, item, "assistant-pull-"+itemKey)
 		}
+		a.renderAssistantTranslationOverlay(c, t, p, tones, tx, pv, blockID, sv, item, mdOpts)
 
 		// Only the terminal assistant message of a turn owns the footer. When
 		// one turn includes several final answers, repeating Copy/Fork/Ended
@@ -9143,6 +9145,7 @@ func (a *app) renderAgentComposer(c *ui.Context, t *ui.Theme, p uiPalette, tones
 			// where the user reads and acts, instead of at the top of a long
 			// transcript that scrolls out of view while the session is active.
 			a.renderRuntimeSetupBanners(c, p, tones, tx, blk, effEngine, sessSID)
+			a.renderComposerTranslationStrip(c, t, p, tones, tx, blk, pv, effEngine)
 			if sessSID == localServerID {
 				if a.serverConnectionLost() {
 					a.renderAgentNoticeBanner(c, p, "warning", tx.AgentReconnectingGeneric())

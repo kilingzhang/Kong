@@ -6778,5 +6778,6 @@
       }
     }
   },
-  "chatTransActionTranslate": "Translate"
+  "chatTransActionTranslate": "Translate",
+  "extTransReferenceRepo": "GitHub (kilingzhang/phrase)"
 }

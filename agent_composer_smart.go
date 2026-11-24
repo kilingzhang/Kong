@@ -1963,14 +1963,38 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 			}
 
 			if !hideText {
+				if fb, ok := parseKongExtensionEventMessage(trimmedText); ok {
+					badge, heading, summary := formatExtensionFeedbackBubble(fb, tx)
+					fontSize := a.contentFontSize()
+					lineHeight := a.proseLineHeight()
+					if sidebarPreview {
+						previewText := heading
+						if summary != "" {
+							previewText = heading + " · " + strings.Join(strings.Fields(summary), " ")
+						}
+						ui.Text(c, previewText).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text).SingleLine().Ellipsis("…")
+						return
+					}
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Padding(2, 6).Radius(5).Background(p.Accent.Alpha(0.14)).Shrink(0).Children(func() {
+							ui.Text(c, badge).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+						})
+						ui.Text(c, heading).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					})
+					if summary != "" {
+						ui.Text(c, summary).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
+					}
+					return
+				}
 				if refs := collectAgentPromptReferences(item.Text); len(refs) > 0 {
 					a.renderAgentUserCitationBody(c, p, tones, tx, location.blockID, itemKey, item.Text, refs, sidebarPreview)
 					return
 				}
 				fontSize := a.contentFontSize()
 				lineHeight := a.proseLineHeight()
+				displayText := a.userBubbleDisplayText(item)
 				if sv == nil {
-					text := item.Text
+					text := displayText
 					if sidebarPreview {
 						text = strings.Join(strings.Fields(text), " ")
 					}
@@ -1978,12 +2002,13 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 					if sidebarPreview {
 						prose.SingleLine().Ellipsis("…")
 					}
+					a.renderUserTranslationSubtext(c, tones, tx, item, sidebarPreview)
 					return
 				}
 				maxLines := agentUserBubbleMaxLines(fontSize, lineHeight)
 				clampH := float32(maxLines) * fontSize * lineHeight
 				expanded := sv.expandedUserMsgs[itemKey] || (item.ID != "" && sv.expandedUserMsgs[item.ID])
-				candidate := agentUserMessageMeasureCandidate(item.Text)
+				candidate := agentUserMessageMeasureCandidate(displayText)
 				measured := sv.userMsgMeasured[itemKey] || (item.ID != "" && sv.userMsgMeasured[item.ID])
 				overflow := sv.userMsgOverflow[itemKey] || (item.ID != "" && sv.userMsgOverflow[item.ID])
 				clamp := candidate && !expanded && (!measured || overflow)
@@ -2015,7 +2040,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 
 				recordOverflow = record
 				if !clamp {
-					full := ui.Text(c, item.Text).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
+					full := ui.Text(c, displayText).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
 					if candidate && !expanded {
 						measureEl = &full
 					}
@@ -2025,7 +2050,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 				} else {
 					// Invisible full copy, laid out at the same width, tells whether
 					// MaxLines actually cuts anything. A resize re-measures it.
-					hidden := ui.Text(c, item.Text).FontSize(fontSize).LineHeight(lineHeight).
+					hidden := ui.Text(c, displayText).FontSize(fontSize).LineHeight(lineHeight).
 						Absolute().Left(0).Right(0).Top(0).Opacity(0).IgnoreInput(true).AccessHidden(true)
 					measureEl = &hidden
 
@@ -2034,7 +2059,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 					expandBtn.Children(func() {
 						clamped := ui.Box(c.Key("user-msg-clamp-" + itemKey)).FillWidth().MinWidth(0)
 						clamped.Children(func() {
-							ui.Text(c, item.Text).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text).
+							ui.Text(c, displayText).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text).
 								MaxLines(maxLines).Ellipsis("​")
 						})
 					})
@@ -2043,6 +2068,7 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 						a.renderAgentUserMessageToggle(c, tones, p, tx, sv, item, false)
 					}
 				}
+				a.renderUserTranslationSubtext(c, tones, tx, item, sidebarPreview)
 			}
 		})
 	})
