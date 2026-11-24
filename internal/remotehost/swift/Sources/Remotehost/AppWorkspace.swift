@@ -254,6 +254,44 @@ final class AppWorkspaceManager: @unchecked Sendable {
         }
     }
 
+    private static let systemDaemonBundleIDs: Set<String> = [
+        "com.apple.notificationcenterui",
+        "com.apple.windowmanager",
+        "com.apple.textinputswitcher",
+        "com.apple.controlcenter",
+        "com.apple.dock",
+        "com.apple.systemuiserver",
+        "com.apple.spotlight",
+        "com.apple.screencaptureui",
+        "com.apple.loginwindow",
+        "com.apple.universalcontrol",
+        "com.apple.inputmethod.scim",
+        "com.apple.inputmethod.tcim",
+        "com.apple.pressandhold",
+    ]
+
+    private static let systemDaemonNames: Set<String> = [
+        "notification center",
+        "windowmanager",
+        "textinputswitcher",
+        "control center",
+        "dock",
+        "systemuiserver",
+        "spotlight",
+        "wallpaper",
+    ]
+
+    private static func isSystemDaemon(bundleID: String, name: String) -> Bool {
+        let bid = bundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if systemDaemonBundleIDs.contains(bid)
+            || bid.hasPrefix("com.apple.wallpaper")
+            || bid.hasPrefix("com.apple.notificationcenter") {
+            return true
+        }
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return systemDaemonNames.contains(n)
+    }
+
     // MARK: - Window Enumeration (Cross-Space + Full Screen + Minimized + Z-Order)
 
     func listWindows() async throws -> [Window] {
@@ -278,7 +316,7 @@ final class AppWorkspaceManager: @unchecked Sendable {
             let name = app.bundleURL.map(Self.displayName)
                 ?? app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
                 ?? bid
-            guard !name.isEmpty else { return nil }
+            guard !name.isEmpty, !Self.isSystemDaemon(bundleID: bid, name: name) else { return nil }
             return (app.processIdentifier, name, bid)
         }
         var appMetaByPID: [pid_t: (name: String, bundleID: String)] = [:]
@@ -397,14 +435,17 @@ final class AppWorkspaceManager: @unchecked Sendable {
                 let mergedTitle = !axWin.title.isEmpty ? axWin.title : scTitle
                 let scFrame = sc?.frame ?? .zero
                 let useSCFrame = (axWin.width <= 0 || axWin.height <= 0) && scFrame.width > 0 && scFrame.height > 0
+                let finalW = useSCFrame ? Int(scFrame.width) : axWin.width
+                let finalH = useSCFrame ? Int(scFrame.height) : axWin.height
+                guard finalW > 0, finalH > 0 else { continue }
                 let entry = Window(
                     id: axWin.id,
                     pid: axWin.pid,
                     appName: axWin.appName,
                     bundleID: !axWin.bundleID.isEmpty ? axWin.bundleID : (sc?.owningApplication?.bundleIdentifier ?? ""),
                     title: mergedTitle,
-                    width: useSCFrame ? Int(scFrame.width) : axWin.width,
-                    height: useSCFrame ? Int(scFrame.height) : axWin.height,
+                    width: finalW,
+                    height: finalH,
                     x: useSCFrame ? scFrame.minX : axWin.x,
                     y: useSCFrame ? scFrame.minY : axWin.y,
                     isOnScreen: !axWin.minimized && ((sc?.isOnScreen ?? false) || axWin.isOnScreen),
@@ -612,6 +653,7 @@ final class AppWorkspaceManager: @unchecked Sendable {
                 ?? app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines)
                 ?? ""
             guard !name.isEmpty || !bid.isEmpty else { return nil }
+            guard !Self.isSystemDaemon(bundleID: bid, name: name) else { return nil }
             let iconData = self.cachedAppIconPNG(path: path, bundleID: bid, runningIcon: app.icon)
             return RunningSnapshot(
                 pid: app.processIdentifier,
