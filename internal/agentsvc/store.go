@@ -1046,6 +1046,8 @@ func (s *Store) SetSessionSettled(sessionID string, settled bool) (Session, Inde
 			return cloneSession(s.sessions[idx]), s.snapshotLocked(), nil
 		}
 		s.sessions[idx].SettledAt = &nowMs
+		lastSettled := nowMs
+		s.sessions[idx].LastSettledAt = &lastSettled
 		s.sessions[idx].PinnedAt = nil
 		s.sessions[idx].PinOrderKey = ""
 		s.sessions[idx].UpdatedAt = nowMs

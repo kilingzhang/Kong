@@ -485,6 +485,9 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID string) (IndexSna
 	if err != nil {
 		return IndexSnapshot{}, err
 	}
+	if strings.TrimSpace(sess.WorktreePath) != "" && !sess.IsHiddenChild() {
+		NewWorktreeCleanupService(s).OnSessionDeleted(ctx, sess)
+	}
 	if s.resourceMarkers != nil {
 		s.resourceMarkers.ForgetSession(sessionID)
 	}

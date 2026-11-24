@@ -193,6 +193,22 @@ func (s *Server) dispatchWorktreeAgentMethod(ctx context.Context, method string,
 		}
 		return marshalResp(map[string]any{"ok": true, "session_id": strings.TrimSpace(in.SessionID)})
 
+	case "agent.worktree.occupants":
+		var in struct {
+			WorktreePath     string `json:"worktree_path"`
+			ExcludeSidechats bool   `json:"exclude_sidechats"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.WorktreePath) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "worktree_path is required")
+		}
+		cleaner := agentsvc.NewWorktreeCleanupService(s.agent)
+		ids := cleaner.OccupantSessionIDs(in.WorktreePath, in.ExcludeSidechats)
+		return marshalResp(map[string]any{
+			"worktree_path": strings.TrimSpace(in.WorktreePath),
+			"session_ids":   ids,
+			"count":         len(ids),
+		})
+
 	default:
 		return nil, NewAPIError(ErrCodeMethodNotFound, 404, fmt.Sprintf("unknown method %q", method))
 	}
@@ -245,5 +261,44 @@ func (s *Server) registerWorktreeMethods() {
 		s.broadcastAllLocked("worktree_settings_changed", updated)
 		s.mu.Unlock()
 		return updated, nil
+	})
+
+	s.RegisterMethod("worktree.cleanup.run", "Run a Git worktree cleanup sweep according to configured retention and dirty-file rules.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.agent == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "agent service unavailable")
+		}
+		var in struct {
+			ProjectID string `json:"project_id"`
+			DryRun    bool   `json:"dry_run"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &in); err != nil {
+				return nil, NewAPIError(ErrCodeBadRequest, 400, err.Error())
+			}
+		}
+		cleaner := agentsvc.NewWorktreeCleanupService(s.agent)
+		return cleaner.RunNow(ctx, agentsvc.WorktreeCleanupRunOptions{
+			ProjectID: strings.TrimSpace(in.ProjectID),
+			DryRun:    in.DryRun,
+		}), nil
+	})
+
+	s.RegisterMethod("worktree.remove", "Remove a linked Git worktree directory safely.", true, func(ctx context.Context, _ Principal, payload json.RawMessage) (any, *APIError) {
+		if s.agent == nil {
+			return nil, NewAPIError(ErrCodeInternal, 500, "agent service unavailable")
+		}
+		var in struct {
+			WorktreePath string `json:"worktree_path"`
+			ProjectRoot  string `json:"project_root"`
+			Force        bool   `json:"force"`
+		}
+		if err := json.Unmarshal(payload, &in); err != nil || strings.TrimSpace(in.WorktreePath) == "" {
+			return nil, NewAPIError(ErrCodeBadRequest, 400, "worktree_path is required")
+		}
+		cleaner := agentsvc.NewWorktreeCleanupService(s.agent)
+		if err := cleaner.RemoveWorktree(ctx, in.WorktreePath, in.ProjectRoot, in.Force); err != nil {
+			return nil, NewAPIError(ErrCodeConflict, 409, err.Error())
+		}
+		return map[string]any{"ok": true, "worktree_path": strings.TrimSpace(in.WorktreePath)}, nil
 	})
 }

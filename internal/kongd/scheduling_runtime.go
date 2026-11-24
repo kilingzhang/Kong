@@ -69,12 +69,7 @@ func AttachSchedulingRuntime(svc *agentsvc.Service, opts SchedulingRuntimeOption
 	if wtMgr != nil {
 		svc.SetWorktrees(wtMgr)
 		if !opts.SkipOrphanReclaim {
-			activeLeaseIDs := make(map[string]bool)
-			for _, sess := range svc.Index().Sessions {
-				if id := strings.TrimSpace(sess.WorktreeLeaseID); id != "" {
-					activeLeaseIDs[id] = true
-				}
-			}
+			activeLeaseIDs := svc.AllWorktreeLeaseIDs()
 			reclaimCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_, _ = wtMgr.ReclaimOrphans(reclaimCtx, activeLeaseIDs)
 			cancel()

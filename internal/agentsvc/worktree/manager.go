@@ -1035,9 +1035,12 @@ func (m *Manager) ReclaimOrphans(ctx context.Context, activeLeaseIDs map[string]
 	var candidates []candidate
 
 	// 1. Tracked leases not in activeLeaseIDs.
+	// NEVER reclaim user session worktrees (Origin == "session") during startup orphan sweep;
+	// user worktrees are governed exclusively by explicit deletion or WorktreeCleanupService rules.
 	m.mu.RLock()
 	for id, lease := range m.leases {
-		if activeLeaseIDs[id] {
+		if activeLeaseIDs[id] || lease.Origin == agentsvc.WorktreeOriginSession {
+			seen[canonicalPath(lease.Path)] = true
 			continue
 		}
 		seen[canonicalPath(lease.Path)] = true

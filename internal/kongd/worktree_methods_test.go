@@ -205,14 +205,75 @@ func TestKongdWorktreeSetupAndSettingsRPCs(t *testing.T) {
 	}
 
 	// Wait until setup finishes (no initial prompt -> finishes right after checkout).
+	var doneWTPath string
 	waitCond(t, 8*time.Second, "worktree setup done event", func() bool {
 		evMu.Lock()
 		defer evMu.Unlock()
 		for _, snap := range setupEvents {
 			if snap.SessionID == createResp.Session.ID && snap.Phase == agentsvc.WorktreeSetupPhaseDone {
+				doneWTPath = snap.WorktreePath
 				return true
 			}
 		}
 		return false
 	})
+
+	// 5. agent.worktree.occupants & worktree.cleanup.run RPCs
+	var occResp struct {
+		SessionIDs []string `json:"session_ids"`
+		Count      int      `json:"count"`
+	}
+	if _, err := client.Call(ctx, "agent.worktree.occupants", map[string]any{
+		"worktree_path":     doneWTPath,
+		"exclude_sidechats": true,
+	}, &occResp); err != nil {
+		t.Fatalf("agent.worktree.occupants: %v", err)
+	}
+	if occResp.Count != 1 {
+		t.Fatalf("expected 1 occupant for %s, got %+v", doneWTPath, occResp)
+	}
+
+	var cleanReport agentsvc.WorktreeCleanupReport
+	if _, err := client.Call(ctx, "worktree.cleanup.run", map[string]any{
+		"dry_run": true,
+	}, &cleanReport); err != nil {
+		t.Fatalf("worktree.cleanup.run: %v", err)
+	}
+}
+
+func TestSchedulingRuntimeReclaimSkipsSessionWorktrees(t *testing.T) {
+	srv, _ := startWorktreeTestServer(t)
+	ctx := context.Background()
+	repo := initTestGitRepo(t)
+
+	proj, _, err := srv.agent.AddProject("reclaim-safe", repo)
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	// Acquire a session-origin worktree lease.
+	lease, err := srv.agent.Worktrees().Acquire(ctx, agentsvc.WorktreeAcquireOptions{
+		ProjectID:         proj.ID,
+		ProjectRoot:       repo,
+		SessionID:         "sess-archived-1",
+		Origin:            agentsvc.WorktreeOriginSession,
+		Branch:            "feat/keep-me",
+		BaseRef:           "main",
+		UseBranchHashPath: true,
+	})
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	// Run ReclaimOrphans with an EMPTY activeLeaseIDs map (simulating archived session on restart).
+	reclaimed, err := srv.agent.Worktrees().ReclaimOrphans(ctx, map[string]bool{})
+	if err != nil {
+		t.Fatalf("ReclaimOrphans: %v", err)
+	}
+	for _, id := range reclaimed {
+		if id == lease.ID {
+			t.Fatalf("ReclaimOrphans MUST NEVER reclaim Origin=session lease %s", lease.ID)
+		}
+	}
+	if _, err := os.Stat(lease.Path); err != nil {
+		t.Fatalf("expected Origin=session worktree preserved after startup ReclaimOrphans: %v", err)
+	}
 }

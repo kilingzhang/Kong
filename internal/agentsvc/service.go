@@ -849,6 +849,10 @@ func (s *Service) ArchiveSession(ctx context.Context, sessionID string) (IndexSn
 		st.TurnStartedAt = nil
 		st.PinnedAt = nil
 		st.PinOrderKey = ""
+		if st.SettledAt != nil && (st.LastSettledAt == nil || *st.SettledAt > *st.LastSettledAt) {
+			preserved := *st.SettledAt
+			st.LastSettledAt = &preserved
+		}
 		st.SettledAt = nil
 		if g := st.Schedulers.Goal; g != nil && NormalizeThreadGoalStatus(g.Status) == "active" {
 			g.Status = "paused"
