@@ -1,0 +1,11 @@
+name = "kong-feedback-worker"
+main = "src/index.ts"
+compatibility_date = "2026-03-01"
+
+[vars]
+GITHUB_REPO = "kilingzhang/kong-feedback"
+
+# Configure secrets via wrangler (never commit tokens to git):
+#   wrangler secret put GITHUB_TOKEN
+# Optional shared client header token (matched against X-Kong-Feedback-Token or Authorization: Bearer):
+#   wrangler secret put FEEDBACK_APP_TOKEN

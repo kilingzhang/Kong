@@ -1,0 +1,14 @@
+name = "kong-apns-relay"
+main = "src/index.ts"
+compatibility_date = "2026-03-01"
+
+[vars]
+APNS_BUNDLE_ID = "app.kong"
+ALLOW_SANDBOX = "true"
+
+# Configure secrets via wrangler (never commit the .p8 private key):
+#   wrangler secret put APNS_PRIVATE_KEY_P8 < AuthKey_XXXXXXXXXX.p8
+#   wrangler secret put APNS_KEY_ID
+#   wrangler secret put APNS_TEAM_ID
+# Optional (if restricting relay access with a shared bearer token):
+#   wrangler secret put APNS_RELAY_TOKEN
