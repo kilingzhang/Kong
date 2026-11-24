@@ -569,6 +569,8 @@ type agentPaneView struct {
 	chatColHandle             ui.Handle
 	chatColID                 uint64
 	hasChatSelection          bool
+	chatSelectionText         string
+	transSelectionPopup       *agentTranslationSelectionPopup
 	turnHeights               map[string]float32
 	turnHeightSegCounts       map[string]int
 	turnHeightsW              float32

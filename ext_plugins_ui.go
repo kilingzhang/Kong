@@ -32,6 +32,7 @@ type extensionUIState struct {
 	bridge             extViewBridge
 	mobilePreview      *rightPanelSurface
 	inlineRyugi        inlineRyugiState
+	selectionActions   chatSelectionActionRegistry
 	dispatchMain       func(func())
 }
 

@@ -1,17 +1,22 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/testpreview"
+	"kong/locales"
 )
 
 type translationTestRenderer interface {
@@ -488,5 +493,221 @@ func TestTranslationUICommentaryAndUserCitationsRenderOverlays(t *testing.T) {
 	}
 	if !strings.Contains(allText, "在修改处理函数之前，我先检查入口文件。") {
 		t.Fatalf("expected commentary item to render Chinese translation overlay, texts=%v", tt.Texts())
+	}
+}
+
+func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	prevSecrets := translationPluginSecrets
+	translationPluginSecrets = &fakeTranslationSecretStore{}
+	defer func() { translationPluginSecrets = prevSecrets }()
+
+	if got := translationSelectionDirection("You want the team feel while working alone."); got != "en_to_zh" {
+		t.Fatalf("expected en_to_zh for English selection, got %q", got)
+	}
+	if got := translationSelectionDirection("修复 main.go 里的空指针检查"); got != "zh_to_en" {
+		t.Fatalf("expected zh_to_en for Chinese selection, got %q", got)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": "magpie-flash-1"}},
+			})
+		case "/v1/chat/completions":
+			var req struct {
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			sys, userMsg := "", ""
+			if len(req.Messages) > 0 {
+				sys = req.Messages[0].Content
+			}
+			if len(req.Messages) > 1 {
+				userMsg = req.Messages[1].Content
+			}
+			var payload string
+			if strings.Contains(sys, `{"text":"..."}`) {
+				// Echo any protected KONG_TR_*_END marker from userMsg verbatim.
+				en := "Fix the nil pointer check"
+				for _, tok := range strings.Fields(userMsg) {
+					if strings.HasPrefix(tok, "KONG_TR_") && strings.HasSuffix(tok, "_END") {
+						en += " in " + tok
+					}
+				}
+				b, _ := json.Marshal(map[string]string{"text": en})
+				payload = string(b)
+			} else {
+				payload = `{"translation":"我明白了，你想要一个人也能有团队协作的感觉。","phrases":[{"expression":"team feel","meaning":"团队协作的现场感","example":"It captures the team feel offline."}]}`
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"content": payload}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
+	tt.SetDark(false)
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	a.prefs.Translation.BaseURL = srv.URL + "/v1"
+	a.prefs.Translation.Model = ""
+	a.prefs.Translation.LearningEnabled = true
+	doneCh := make(chan struct{}, 4)
+	a.translation.dispatchMain = func(fn func()) {
+		fn()
+		select {
+		case doneCh <- struct{}{}:
+		default:
+		}
+	}
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.status = "idle"
+	item := &agentRenderItem{
+		ID:        "a-sel-1",
+		uiKey:     "a-sel-1",
+		TurnID:    "t-sel-1",
+		Kind:      "assistant",
+		Phase:     "final_answer",
+		Completed: true,
+		Status:    "completed",
+		Text:      "I understand. You want the team feel while working alone: a space that seems full of other people.",
+	}
+	sv.items = []*agentRenderItem{item}
+	sv.indexRenderItem(item)
+	sv.contentSeq++
+
+	// 1. Translation disabled: only Cite appears on selection.
+	a.prefs.Translation.Enabled = false
+	tt.Frame()
+	var bounds ui.Rect
+	found := false
+	for _, info := range tt.AccessAll() {
+		if strings.Contains(info.Name, "I understand. You want the team feel") {
+			bounds, found = info.Bounds, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("assistant text not found in access tree")
+	}
+	selectRange := func() {
+		tt.Press(bounds.X+12, bounds.Y+bounds.H/2)
+		tt.Move(bounds.X+bounds.W*0.62, bounds.Y+bounds.H/2)
+		tt.Release(bounds.X+bounds.W*0.62, bounds.Y+bounds.H/2)
+		tt.Frame()
+	}
+	selectRange()
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection()); !ok {
+		t.Fatal("expected Cite action in selection toolbar")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, a.msg().ChatTransActionTranslate()); ok {
+		t.Fatal("expected Translate action hidden when translation plugin is disabled")
+	}
+
+	// 2. Enable Phrase Translate + register an extra custom plugin action:
+	// all registered actions appear together in the floating selection card.
+	a.prefs.Translation.Enabled = true
+	customInvoked := ""
+	a.registerChatSelectionAction(func(_ *app, _ locales.Messages, _ *UIBlock, _ *agentPaneView, sel chatSelectionContext) *chatSelectionAction {
+		if sel.Text == "" {
+			return nil
+		}
+		return &chatSelectionAction{
+			ID:       "custom-explain",
+			PluginID: "demo-plugin",
+			Label:    "Explain",
+			Order:    30,
+			OnInvoke: func(_ *ui.Context, _ *UIBlock, _ *agentPaneView, sel chatSelectionContext) {
+				customInvoked = sel.Text
+			},
+		}
+	})
+	tt.Frame()
+	citeBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().AgentCiteSelection())
+	if !ok {
+		t.Fatal("expected Cite button when plugin enabled")
+	}
+	trBtn, ok := tt.AccessByRole(ui.RoleButton, a.msg().ChatTransActionTranslate())
+	if !ok {
+		t.Fatalf("expected Translate action registered into selection toolbar, texts=%v", tt.Texts())
+	}
+	expBtn, ok := tt.AccessByRole(ui.RoleButton, "Explain")
+	if !ok {
+		t.Fatalf("expected custom plugin action Explain in selection toolbar, texts=%v", tt.Texts())
+	}
+	if !(citeBtn.Bounds.X < trBtn.Bounds.X && trBtn.Bounds.X < expBtn.Bounds.X) {
+		t.Fatalf("expected deterministic horizontal action order Cite < Translate < Explain, got cite=%+v tr=%+v exp=%+v", citeBtn.Bounds, trBtn.Bounds, expBtn.Bounds)
+	}
+	saveTranslationPreviewPNG(t, tt, "05-selection-multi-action-card")
+
+	// Clicking custom plugin action invokes its handler with selected text.
+	click(t, tt, "Explain")
+	tt.Frame()
+	if !strings.Contains(customInvoked, "understand") && !strings.Contains(customInvoked, "team") {
+		t.Fatalf("expected custom plugin selection action to receive selected text, got %q", customInvoked)
+	}
+
+	// 3. Clicking Translate opens anchored popover, runs async translation, shows
+	// Chinese result + expressions, supports Copy, and closes on Escape.
+	click(t, tt, a.msg().ChatTransActionTranslate())
+	tt.Frame()
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for selection translation completion")
+	}
+	tt.Frame()
+
+	pv := a.agent.ensurePaneView(blkID)
+	if pv.transSelectionPopup == nil || pv.transSelectionPopup.loading {
+		t.Fatalf("expected completed selection translation popup, got %+v", pv.transSelectionPopup)
+	}
+	if _, ok := tt.AccessByRole(ui.RolePopup, a.msg().ExtTransName()); !ok {
+		t.Fatalf("expected selection translation popup role, texts=%v", tt.Texts())
+	}
+	allPopupText := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(allPopupText, "一个人也能有团队协作的感觉") {
+		t.Fatalf("expected translated Chinese text in selection popup, texts=%v", tt.Texts())
+	}
+	if !strings.Contains(allPopupText, "team feel") {
+		t.Fatalf("expected expression breakdown in selection popup, texts=%v", tt.Texts())
+	}
+	saveTranslationPreviewPNG(t, tt, "06-selection-translate-popover")
+
+	// Copy button copies translated text to clipboard.
+	click(t, tt, a.msg().ServerCopy())
+	tt.Frame()
+	if got := tt.Clipboard(); !strings.Contains(got, "一个人也能有团队协作的感觉") {
+		t.Fatalf("expected Copy button to copy translation to clipboard, got %q", got)
+	}
+
+	// Escape dismisses the floating translation popup cleanly.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if pv.transSelectionPopup != nil {
+		t.Fatal("expected Escape to dismiss selection translation popup")
+	}
+
+	// 4. Reverse direction (Chinese -> English) works on demand.
+	a.startSelectionTranslation(pv, "修复 main.go 里的空指针检查", bounds)
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for reverse selection translation")
+	}
+	if pv.transSelectionPopup == nil || pv.transSelectionPopup.direction != "zh_to_en" ||
+		!strings.Contains(pv.transSelectionPopup.translation, "Fix the nil pointer check") {
+		t.Fatalf("expected zh_to_en translation result, got %+v", pv.transSelectionPopup)
 	}
 }

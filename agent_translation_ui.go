@@ -3,6 +3,7 @@ package main
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -947,6 +948,216 @@ func (a *app) renderTranslationExpressionsCard(
 					})
 				}
 			})
+		}
+	})
+}
+
+// builtInTranslateSelectionAction registers the Phrase Translate plugin's
+// on-demand "Translate" action into Kong's floating chat text-selection card.
+func builtInTranslateSelectionAction(a *app, tx locales.Messages, _ *UIBlock, _ *agentPaneView, sel chatSelectionContext) *chatSelectionAction {
+	if a == nil || !a.prefs.Translation.Enabled || strings.TrimSpace(sel.Text) == "" {
+		return nil
+	}
+	label := tx.ChatTransActionTranslate()
+	return &chatSelectionAction{
+		ID:       "translate",
+		PluginID: translationPluginID,
+		Label:    label,
+		Tooltip:  label,
+		Icon:     &globeIcon,
+		Accent:   false,
+		Order:    20,
+		OnInvoke: func(c *ui.Context, _ *UIBlock, pv *agentPaneView, sel chatSelectionContext) {
+			if pv == nil {
+				return
+			}
+			anchor := sel.Bounds
+			chatCol := c.Resolve(pv.chatColHandle)
+			if (anchor.W <= 0 || anchor.H <= 0) && chatCol.Valid() {
+				if b, ok := chatCol.SelectionBounds(); ok {
+					anchor = b
+				}
+			}
+			a.clearCitationSelectionFor(pv)
+			if chatCol.Valid() {
+				chatCol.ClearSelection()
+			}
+			a.startSelectionTranslation(pv, sel.Text, anchor)
+			c.Invalidate()
+		},
+	}
+}
+
+func (a *app) renderSelectionTranslationPopup(
+	c *ui.Context,
+	t *ui.Theme,
+	p uiPalette,
+	tones agentTones,
+	tx locales.Messages,
+	blk *UIBlock,
+	pv *agentPaneView,
+	host ui.Element,
+) {
+	pop := pv.transSelectionPopup
+	if pop == nil {
+		return
+	}
+	dismiss := func() {
+		pv.transSelectionPopup = nil
+		c.Invalidate()
+	}
+	surf := a.agentSurfaces(t, p)
+	bg := p.SurfaceRaised
+	bg.A = 255
+	disableMotion := a.agentMotionDisabled(c)
+	dirBadge := "EN → " + tx.ExtTransModeChinese()
+	if pop.direction == "zh_to_en" {
+		dirBadge = tx.ExtTransModeChinese() + " → EN"
+	}
+
+	renderBody := func() {
+		// Header: globe + plugin name + direction pill + Copy + Close
+		ui.Row(c.Key("sel-tr-hdr-"+blk.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			globeIcon.standardView(c, p.Accent)
+			ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
+			ui.Box(c).Padding(1, 6).Radius(5).Background(p.Accent.Alpha(0.12)).Shrink(0).Children(func() {
+				ui.Text(c, dirBadge).FontSize(10.5).FontWeight(500).TextColor(p.Accent).SingleLine()
+			})
+			ui.Box(c).Grow(1)
+			if !pop.loading && pop.translation != "" {
+				copied := !pop.copiedUntil.IsZero() && c.Now().Before(pop.copiedUntil)
+				copyLbl := tx.ServerCopy()
+				if copied {
+					copyLbl = tx.ServerCopied()
+				}
+				copyBtn := ui.ButtonBase(c.Key("sel-tr-copy-"+blk.ID)).
+					Height(24).Padding(0, 8).Radius(6).Gap(4).Center().Shrink(0).
+					Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).
+					Label(copyLbl).Tooltip(copyLbl)
+				copyBtn.Children(func() {
+					if copied {
+						checkIcon.standardView(c, p.Accent)
+					} else {
+						copyIcon.standardView(c, tones.Secondary)
+					}
+					ui.Text(c, copyLbl).FontSize(11).TextColor(tones.Secondary).SingleLine()
+				})
+				copyBtn.OnClick(func() {
+					c.Services().WriteClipboard(pop.translation)
+					pop.copiedUntil = c.Now().Add(1800 * time.Millisecond)
+					a.invalidateAllWindows()
+				})
+			}
+			closeBtn := ui.ButtonBase(c.Key("sel-tr-close-"+blk.ID)).
+				Size(24, 24).Radius(6).Center().Shrink(0).
+				Label(tx.UsageClose()).Tooltip(tx.UsageClose())
+			if closeBtn.Pressed() {
+				closeBtn.Background(p.Pressed)
+			} else if closeBtn.Hovered() {
+				closeBtn.Background(p.Hover)
+			}
+			closeBtn.Children(func() {
+				closeIcon.standardView(c, tones.Secondary)
+			})
+			closeBtn.OnClick(dismiss)
+		})
+
+		// Selected source excerpt
+		ui.Row(c.Key("sel-tr-src-"+blk.ID)).FillWidth().Padding(6, 8).Radius(7).
+			Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder.Alpha(0.75)).Gap(7).AlignItems(ui.Stretch).Children(func() {
+			ui.Box(c).Width(2).Radius(1).Background(p.Accent.Alpha(0.45)).Shrink(0)
+			ui.Text(c, pop.sourceText).FontSize(12).LineHeight(1.4).TextColor(tones.Secondary).
+				MaxLines(3).Ellipsis("…").Grow(1).MinWidth(0)
+		})
+
+		// Translation result / loading / error
+		if pop.loading {
+			ui.Row(c.Key("sel-tr-loading-"+blk.ID)).FillWidth().Padding(4, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+				renderPixelOrbitSpinner(c, 14, t.Dark, p, disableMotion)
+				ui.Text(c, tx.ChatTransTranslating()).FontSize(12).TextColor(tones.Secondary).SingleLine()
+			})
+		} else if pop.errText != "" {
+			ui.Row(c.Key("sel-tr-err-"+blk.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, pop.errText).FontSize(11.5).TextColor(p.Danger).Grow(1).MinWidth(120).Selectable()
+				retryBtn := ui.ButtonBase(c.Key("sel-tr-retry-"+blk.ID)).
+					Height(24).Padding(0, 9).Radius(6).Center().Shrink(0).
+					Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Label(tx.ChatTransRetry())
+				retryBtn.Children(func() {
+					ui.Text(c, tx.ChatTransRetry()).FontSize(11).FontWeight(500).TextColor(p.Text).SingleLine()
+				})
+				retryBtn.OnClick(func() {
+					a.startSelectionTranslation(pv, pop.sourceText, pop.anchor)
+				})
+			})
+		} else if pop.translation != "" {
+			ui.Text(c, pop.translation).
+				FontSize(a.contentFontSize()).LineHeight(a.proseLineHeight()).
+				TextColor(p.Text).FillWidth().MinWidth(0).Selectable()
+			if len(pop.phrases) > 0 {
+				ui.Column(c.Key("sel-tr-phrases-"+blk.ID)).FillWidth().MinWidth(0).Padding(6, 8).Radius(8).
+					Background(tones.CardBg).Border(0.5, tones.CardBorder).Gap(4).Children(func() {
+					ui.Text(c, tx.ChatTransExpressionsFmt(strconv.Itoa(len(pop.phrases)))).
+						FontSize(11).FontWeight(500).TextColor(tones.Tertiary)
+					for idx, ph := range pop.phrases {
+						ui.Column(c.Key("sel-tr-ph-"+blk.ID+"-"+strconv.Itoa(idx))).FillWidth().MinWidth(0).Gap(1).Children(func() {
+							ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, ph.Expression).FontSize(11.5).FontWeight(600).TextColor(p.Accent)
+								if strings.TrimSpace(ph.Meaning) != "" {
+									ui.Text(c, "· "+ph.Meaning).FontSize(11).TextColor(tones.Secondary)
+								}
+							})
+							if strings.TrimSpace(ph.Example) != "" {
+								ui.Text(c, ph.Example).FontSize(11).TextColor(tones.Tertiary)
+							}
+						})
+					}
+				})
+			}
+		}
+	}
+
+	if a.viewport.IsCompactOrShort() || a.viewport.KeyboardOpen {
+		dialogOpen := true
+		ui.DialogBase(c.Key("sel-tr-dialog-"+blk.ID), &dialogOpen, func(backdrop, panel ui.Element) {
+			backdrop.Background(ui.RGBA(0, 0, 0, 0.36))
+			sheet, _ := a.configureAdaptiveDialog(c, backdrop, panel, 420)
+			card := panel.Column().
+				Role(ui.RolePopup).Label(tx.ExtTransName()).
+				Gap(8).Background(bg).
+				Shadow(0, 5, 18, 0, ui.RGBA(0, 0, 0, 0.22)).Clip()
+			a.styleAdaptiveDialogPanel(c, card, sheet, surf.PopoverBorder, 12, 12, 12, 12)
+			if a.bindAdaptiveSheetGesture(c, "sel-tr-dialog-"+blk.ID, sheet, nil, dismiss, backdrop, card, 0.36, surf.PopoverBorder) {
+				return
+			}
+			card.Children(renderBody)
+			c.OnWindowShortcut(0, ui.KeyEscape, dismiss)
+		})
+		if !dialogOpen {
+			dismiss()
+		}
+		return
+	}
+
+	bounds := host.Bounds()
+	anchor := pop.anchor
+	if anchor.W <= 0 || anchor.H <= 0 {
+		anchor = bounds
+	}
+	marker := ui.Box(c.Key("sel-tr-anchor-"+blk.ID)).
+		Size(max(1, anchor.W), max(1, anchor.H)).Absolute().
+		Left(anchor.X - bounds.X).Top(anchor.Y - bounds.Y).IgnoreInput(true)
+
+	ui.Overlay(c, func() {
+		card := ui.Column(c.Key("sel-tr-popover-"+blk.ID)).
+			Role(ui.RolePopup).Label(tx.ExtTransName()).
+			Width(360).MaxWidthPercent(92).
+			Padding(12).Radius(12).Gap(8).
+			Background(bg).Border(0.5, surf.PopoverBorder).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.38, 0.16))).
+			AttachTo(marker, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(6, 0).AttachEdgeMargin(10)
+		card.Children(renderBody)
+		if card.OverlayShortcut(0, ui.KeyEscape) || card.PressedOutside() {
+			dismiss()
 		}
 	})
 }

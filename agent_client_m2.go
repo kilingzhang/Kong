@@ -216,6 +216,8 @@ func (pv *agentPaneView) resetComposerTransientM2() {
 	pv.fileSearchSeq++
 	pv.pendingTextReplace = nil
 	pv.citationSelection = nil
+	pv.chatSelectionText = ""
+	pv.transSelectionPopup = nil
 	pv.citationComment = nil
 	pv.citationHighlight = assistantCitation{}
 	pv.citationHighlightUntil = time.Time{}

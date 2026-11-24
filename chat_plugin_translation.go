@@ -8,8 +8,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"kong/internal/agentsvc"
 	"kong/internal/kongd"
 	"kong/internal/translate"
@@ -1071,4 +1073,133 @@ func (a *app) isTranslationBeforeSendCandidate(blk *UIBlock, pv *agentPaneView, 
 	}
 	eng := a.effectivePaneEngine(blk, pv)
 	return a.translationEnabledFor(blk.SessionID, eng)
+}
+
+type agentTranslationSelectionPopup struct {
+	reqID       uint64
+	sourceText  string
+	direction   string // "en_to_zh" or "zh_to_en"
+	anchor      ui.Rect
+	loading     bool
+	translation string
+	phrases     []agentsvc.TranslationPhrase
+	errText     string
+	copiedUntil time.Time
+}
+
+// translationSelectionDirection chooses zh_to_en when the selected snippet is
+// predominantly Chinese (Han), and en_to_zh otherwise.
+func translationSelectionDirection(text string) string {
+	var latin, han int
+	for _, r := range text {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+			latin++
+		case unicode.Is(unicode.Han, r):
+			han++
+		}
+	}
+	if han > 0 && han*2 >= latin {
+		return "zh_to_en"
+	}
+	return "en_to_zh"
+}
+
+// startSelectionTranslation launches an ephemeral on-demand translation for the
+// selected timeline text without touching chat history or sidecar overlays.
+func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, anchor ui.Rect) {
+	if a == nil || pv == nil || !a.prefs.Translation.Enabled {
+		return
+	}
+	text := strings.TrimSpace(rawText)
+	if text == "" {
+		return
+	}
+	pv.transReqSeq++
+	reqID := pv.transReqSeq
+	dir := translationSelectionDirection(text)
+	learning := a.prefs.Translation.LearningEnabled
+	baseURL := strings.TrimRight(strings.TrimSpace(a.prefs.Translation.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = translate.DefaultBaseURL
+	}
+	explicitModel := strings.TrimSpace(a.prefs.Translation.Model)
+
+	pv.transSelectionPopup = &agentTranslationSelectionPopup{
+		reqID:      reqID,
+		sourceText: text,
+		direction:  dir,
+		anchor:     anchor,
+		loading:    true,
+	}
+	a.invalidateAllWindows()
+
+	sem := a.translationWorkerSem()
+	go func() {
+		sem <- struct{}{}
+		defer func() { <-sem }()
+
+		cl := a.newTranslateClient("", "")
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+
+		resolvedModel, err := cl.ResolveModel(ctx)
+		if err != nil {
+			a.finishSelectionTranslation(pv, reqID, baseURL, explicitModel, "", "", nil, err)
+			return
+		}
+		if dir == "zh_to_en" {
+			out, trErr := cl.TranslateToEnglish(ctx, text)
+			a.finishSelectionTranslation(pv, reqID, baseURL, explicitModel, resolvedModel, out, nil, trErr)
+			return
+		}
+		res, trErr := cl.AnalyzeToChinese(ctx, text, learning)
+		if trErr != nil {
+			a.finishSelectionTranslation(pv, reqID, baseURL, explicitModel, resolvedModel, "", nil, trErr)
+			return
+		}
+		phrases := make([]agentsvc.TranslationPhrase, 0, len(res.Phrases))
+		for _, p := range res.Phrases {
+			phrases = append(phrases, agentsvc.TranslationPhrase{
+				Expression: p.Expression,
+				Meaning:    p.Meaning,
+				Example:    p.Example,
+			})
+		}
+		out := strings.TrimSpace(res.ReadingText)
+		if out == "" {
+			out = strings.TrimSpace(res.Translation)
+		}
+		a.finishSelectionTranslation(pv, reqID, baseURL, explicitModel, resolvedModel, out, phrases, nil)
+	}()
+}
+
+func (a *app) finishSelectionTranslation(
+	pv *agentPaneView,
+	reqID uint64,
+	baseURL, explicitModel, resolvedModel, translated string,
+	phrases []agentsvc.TranslationPhrase,
+	err error,
+) {
+	a.postTranslationUIUpdate(func() {
+		if explicitModel == "" && resolvedModel != "" {
+			a.translation.mu.Lock()
+			a.translation.autoResolvedBase = baseURL
+			a.translation.autoResolvedModel = resolvedModel
+			a.translation.mu.Unlock()
+		}
+		pop := pv.transSelectionPopup
+		if pop == nil || pop.reqID != reqID {
+			return
+		}
+		pop.loading = false
+		if err != nil {
+			pop.errText = strings.TrimSpace(err.Error())
+		} else {
+			pop.errText = ""
+			pop.translation = strings.TrimSpace(translated)
+			pop.phrases = phrases
+		}
+		a.invalidateAllWindows()
+	})
 }
