@@ -888,7 +888,7 @@ func (a *app) assistantDisplayTextForRender(item *agentRenderItem) string {
 		return item.Text
 	}
 	mode := a.prefs.Translation.ReadingMode
-	if mode == translationModeChinese && ov.Status == "ready" && strings.TrimSpace(ov.Translated) != "" {
+	if mode == translationModeChinese && (ov.Status == "ready" || ov.Status == "translating") && strings.TrimSpace(ov.Translated) != "" {
 		return ov.Translated
 	}
 	if a.prefs.Translation.LearningEnabled && len(ov.Phrases) > 0 && mode != translationModeChinese {
@@ -1007,6 +1007,17 @@ func (a *app) renderAssistantTranslationOverlay(
 
 	if ov.Status == "translating" {
 		if mode != translationModeEnglish {
+			streamText := strings.TrimSpace(ov.ReadingText)
+			if streamText == "" {
+				streamText = strings.TrimSpace(ov.Translated)
+			}
+			if streamText != "" && mode == translationModeBilingual {
+				ui.Column(c.Key("tr-stream-"+itemKey)).FillWidth().MinWidth(0).Padding(6, 0, 0, 0).Gap(4).Children(func() {
+					ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.65))
+					ui.Text(c, tx.ChatTransTranslationHeading()).FontSize(11).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
+					workbench.RenderMarkdown(c, streamText, mdOpts, true)
+				})
+			}
 			ui.Row(c.Key("tr-loading-"+itemKey)).Padding(4, 0, 0, 0).Gap(6).AlignItems(ui.Center).Children(func() {
 				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.motion == int(motionOff) || c.Preferences().ReduceMotion)
 				ui.Text(c, tx.ChatTransTranslating()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
@@ -1161,6 +1172,7 @@ func (a *app) renderSelectionTranslationPopup(
 		return
 	}
 	dismiss := func() {
+		pop.cancelStream()
 		pv.transSelectionPopup = nil
 		c.Invalidate()
 	}
@@ -1168,9 +1180,9 @@ func (a *app) renderSelectionTranslationPopup(
 	bg := p.SurfaceRaised
 	bg.A = 255
 	disableMotion := a.agentMotionDisabled(c)
-	dirBadge := "EN → " + tx.ExtTransModeChinese()
+	dirBadge := "EN → 中文"
 	if pop.direction == "zh_to_en" {
-		dirBadge = tx.ExtTransModeChinese() + " → EN"
+		dirBadge = "中文 → EN"
 	}
 
 	renderBody := func() {
@@ -1228,13 +1240,8 @@ func (a *app) renderSelectionTranslationPopup(
 				MaxLines(3).Ellipsis("…").Grow(1).MinWidth(0)
 		})
 
-		// Translation result / loading / error
-		if pop.loading {
-			ui.Row(c.Key("sel-tr-loading-"+blk.ID)).FillWidth().Padding(4, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-				renderPixelOrbitSpinner(c, 14, t.Dark, p, disableMotion)
-				ui.Text(c, tx.ChatTransTranslating()).FontSize(12).TextColor(tones.Secondary).SingleLine()
-			})
-		} else if pop.errText != "" {
+		// Translation result / live streaming / error (scrollable for long selections)
+		if pop.errText != "" && !pop.loading {
 			ui.Row(c.Key("sel-tr-err-"+blk.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, pop.errText).FontSize(11.5).TextColor(p.Danger).Grow(1).MinWidth(120).Selectable()
 				retryBtn := ui.ButtonBase(c.Key("sel-tr-retry-"+blk.ID)).
@@ -1247,28 +1254,40 @@ func (a *app) renderSelectionTranslationPopup(
 					a.startSelectionTranslation(pv, pop.sourceText, pop.anchor)
 				})
 			})
-		} else if pop.translation != "" {
-			ui.Text(c, pop.translation).
-				FontSize(a.contentFontSize()).LineHeight(a.proseLineHeight()).
-				TextColor(p.Text).FillWidth().MinWidth(0).Selectable()
-			if len(pop.phrases) > 0 {
-				ui.Column(c.Key("sel-tr-phrases-"+blk.ID)).FillWidth().MinWidth(0).Padding(6, 8).Radius(8).
-					Background(tones.CardBg).Border(0.5, tones.CardBorder).Gap(4).Children(func() {
-					ui.Text(c, tx.ChatTransExpressionsFmt(strconv.Itoa(len(pop.phrases)))).
-						FontSize(11).FontWeight(500).TextColor(tones.Tertiary)
-					for idx, ph := range pop.phrases {
-						ui.Column(c.Key("sel-tr-ph-"+blk.ID+"-"+strconv.Itoa(idx))).FillWidth().MinWidth(0).Gap(1).Children(func() {
-							ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, ph.Expression).FontSize(11.5).FontWeight(600).TextColor(p.Accent)
-								if strings.TrimSpace(ph.Meaning) != "" {
-									ui.Text(c, "· "+ph.Meaning).FontSize(11).TextColor(tones.Secondary)
+		} else {
+			if pop.translation != "" {
+				ui.Scroll(c.Key("sel-tr-scroll-"+blk.ID)).FillWidth().MinWidth(0).MaxHeight(320).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).Gap(8).Children(func() {
+						ui.Text(c, pop.translation).
+							FontSize(a.contentFontSize()).LineHeight(a.proseLineHeight()).
+							TextColor(p.Text).FillWidth().MinWidth(0).Selectable()
+						if !pop.loading && len(pop.phrases) > 0 {
+							ui.Column(c.Key("sel-tr-phrases-"+blk.ID)).FillWidth().MinWidth(0).Padding(6, 8).Radius(8).
+								Background(tones.CardBg).Border(0.5, tones.CardBorder).Gap(4).Children(func() {
+								ui.Text(c, tx.ChatTransExpressionsFmt(strconv.Itoa(len(pop.phrases)))).
+									FontSize(11).FontWeight(500).TextColor(tones.Tertiary)
+								for idx, ph := range pop.phrases {
+									ui.Column(c.Key("sel-tr-ph-"+blk.ID+"-"+strconv.Itoa(idx))).FillWidth().MinWidth(0).Gap(1).Children(func() {
+										ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
+											ui.Text(c, ph.Expression).FontSize(11.5).FontWeight(600).TextColor(p.Accent)
+											if strings.TrimSpace(ph.Meaning) != "" {
+												ui.Text(c, "· "+ph.Meaning).FontSize(11).TextColor(tones.Secondary)
+											}
+										})
+										if strings.TrimSpace(ph.Example) != "" {
+											ui.Text(c, ph.Example).FontSize(11).TextColor(tones.Tertiary)
+										}
+									})
 								}
 							})
-							if strings.TrimSpace(ph.Example) != "" {
-								ui.Text(c, ph.Example).FontSize(11).TextColor(tones.Tertiary)
-							}
-						})
-					}
+						}
+					})
+				})
+			}
+			if pop.loading {
+				ui.Row(c.Key("sel-tr-loading-"+blk.ID)).FillWidth().Padding(2, 0).Gap(8).AlignItems(ui.Center).Children(func() {
+					renderPixelOrbitSpinner(c, 13, t.Dark, p, disableMotion)
+					ui.Text(c, tx.ChatTransTranslating()).FontSize(12).TextColor(tones.Secondary).SingleLine()
 				})
 			}
 		}
@@ -1308,7 +1327,7 @@ func (a *app) renderSelectionTranslationPopup(
 	ui.Overlay(c, func() {
 		card := ui.Column(c.Key("sel-tr-popover-"+blk.ID)).
 			Role(ui.RolePopup).Label(tx.ExtTransName()).
-			Width(360).MaxWidthPercent(92).
+			Width(400).MaxWidthPercent(92).
 			Padding(12).Radius(12).Gap(8).
 			Background(bg).Border(0.5, surf.PopoverBorder).
 			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.38, 0.16))).

@@ -1045,7 +1045,7 @@ func (a *app) requestItemTranslation(sessionID, engine string, sv *agentSessionV
 			a.translation.mu.Unlock()
 		}()
 
-		ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 		defer cancel()
 
 		resolvedModel, rErr := cl.ResolveModel(ctx)
@@ -1083,7 +1083,30 @@ func (a *app) requestItemTranslation(sessionID, engine string, sv *agentSessionV
 			}
 		}
 
-		res, err := cl.AnalyzeToChinese(ctx, sourceText, learning)
+		var lastStreamFlush time.Time
+		res, err := cl.AnalyzeToChineseStream(ctx, sourceText, learning, func(partial string) {
+			now := time.Now()
+			if !lastStreamFlush.IsZero() && now.Sub(lastStreamFlush) < 50*time.Millisecond {
+				return
+			}
+			lastStreamFlush = now
+			pText := partial
+			a.postTranslationUIUpdate(func() {
+				liveSV, liveRI := resolveLiveItem()
+				if liveSV == nil || liveRI == nil || liveRI.ExtensionOverlays == nil {
+					return
+				}
+				cur := liveRI.ExtensionOverlays[translationPluginID]
+				if cur == nil || cur.Status != "translating" || cur.Translated == pText {
+					return
+				}
+				cur.Translated = pText
+				cur.ReadingText = pText
+				cur.UpdatedAtMs = time.Now().UnixMilli()
+				liveSV.contentSeq++
+				a.invalidateAllWindows()
+			})
+		})
 		if err != nil {
 			a.finishItemTranslationError(resolveLiveItem, actualProvKey, err)
 			return
@@ -1214,6 +1237,14 @@ type agentTranslationSelectionPopup struct {
 	phrases     []agentsvc.TranslationPhrase
 	errText     string
 	copiedUntil time.Time
+	cancel      context.CancelFunc
+}
+
+func (p *agentTranslationSelectionPopup) cancelStream() {
+	if p != nil && p.cancel != nil {
+		p.cancel()
+		p.cancel = nil
+	}
 }
 
 // translationSelectionDirection chooses zh_to_en when the selected snippet is
@@ -1234,8 +1265,8 @@ func translationSelectionDirection(text string) string {
 	return "en_to_zh"
 }
 
-// startSelectionTranslation launches an ephemeral on-demand translation for the
-// selected timeline text without touching chat history or sidecar overlays.
+// startSelectionTranslation launches an ephemeral streaming on-demand translation
+// for the selected timeline text without touching chat history or sidecar overlays.
 func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, anchor ui.Rect) {
 	if a == nil || pv == nil || !a.prefs.Translation.Enabled {
 		return
@@ -1243,6 +1274,9 @@ func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, ancho
 	text := strings.TrimSpace(rawText)
 	if text == "" {
 		return
+	}
+	if pv.transSelectionPopup != nil {
+		pv.transSelectionPopup.cancelStream()
 	}
 	pv.transReqSeq++
 	reqID := pv.transReqSeq
@@ -1254,35 +1288,67 @@ func (a *app) startSelectionTranslation(pv *agentPaneView, rawText string, ancho
 	}
 	explicitModel := strings.TrimSpace(a.prefs.Translation.Model)
 
+	streamCtx, streamCancel := context.WithTimeout(context.Background(), 180*time.Second)
 	pv.transSelectionPopup = &agentTranslationSelectionPopup{
 		reqID:      reqID,
 		sourceText: text,
 		direction:  dir,
 		anchor:     anchor,
 		loading:    true,
+		cancel:     streamCancel,
 	}
 	a.invalidateAllWindows()
 
 	sem := a.translationWorkerSem()
 	go func() {
-		sem <- struct{}{}
+		defer streamCancel()
+		select {
+		case sem <- struct{}{}:
+		case <-streamCtx.Done():
+			return
+		}
 		defer func() { <-sem }()
 
 		cl := a.newTranslateClient("", "")
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-
-		resolvedModel, err := cl.ResolveModel(ctx)
+		resolvedModel, err := cl.ResolveModel(streamCtx)
 		if err != nil {
+			if errors.Is(streamCtx.Err(), context.Canceled) {
+				return
+			}
 			a.finishSelectionTranslation(pv, reqID, baseURL, explicitModel, "", "", nil, err)
 			return
 		}
+
+		var lastFlush time.Time
+		emitPartial := func(partial string) {
+			now := time.Now()
+			if !lastFlush.IsZero() && now.Sub(lastFlush) < 40*time.Millisecond {
+				return
+			}
+			lastFlush = now
+			pText := partial
+			a.postTranslationUIUpdate(func() {
+				pop := pv.transSelectionPopup
+				if pop == nil || pop.reqID != reqID || !pop.loading || pop.translation == pText {
+					return
+				}
+				pop.translation = pText
+				a.invalidateAllWindows()
+			})
+		}
+
 		if dir == "zh_to_en" {
-			out, trErr := cl.TranslateToEnglish(ctx, text)
+			out, trErr := cl.TranslateToEnglishStream(streamCtx, text, emitPartial)
+			if errors.Is(streamCtx.Err(), context.Canceled) {
+				return
+			}
 			a.finishSelectionTranslation(pv, reqID, baseURL, explicitModel, resolvedModel, out, nil, trErr)
 			return
 		}
-		res, trErr := cl.AnalyzeToChinese(ctx, text, learning)
+		res, trErr := cl.AnalyzeToChineseStream(streamCtx, text, learning, emitPartial)
+		if errors.Is(streamCtx.Err(), context.Canceled) {
+			return
+		}
 		if trErr != nil {
 			a.finishSelectionTranslation(pv, reqID, baseURL, explicitModel, resolvedModel, "", nil, trErr)
 			return

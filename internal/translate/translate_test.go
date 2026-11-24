@@ -340,3 +340,162 @@ func TestParseJSONObjectSingleLineFenceAndUTF8SafeDetail(t *testing.T) {
 		t.Fatalf("safeDetail produced invalid UTF-8: %q", trunc)
 	}
 }
+
+func TestExtractJSONStringFieldPartialAndRestorePartial(t *testing.T) {
+	val, done, ok := extractJSONStringFieldPartial("```json\n{\"translation\":\"资源超限\\n1. \\u5185\\u5b58\\u98d9\\u5347", "translation")
+	if !ok || done {
+		t.Fatalf("expected incomplete found=true done=false, got ok=%v done=%v", ok, done)
+	}
+	if val != "资源超限\n1. 内存飙升" {
+		t.Fatalf("unexpected decoded partial: %q", val)
+	}
+
+	// Trailing incomplete escape must not corrupt output.
+	val2, done2, ok2 := extractJSONStringFieldPartial(`{"translation":"第一行\u4E`, "translation")
+	if !ok2 || done2 || val2 != "第一行" {
+		t.Fatalf("expected safe stop before incomplete \\u escape, got val=%q done=%v ok=%v", val2, done2, ok2)
+	}
+
+	// Completed string stops cleanly before trailing phrases array.
+	val3, done3, ok3 := extractJSONStringFieldPartial(`{"translation":"完整译文","phrases":[{"expression":"foo"}]}`, "translation")
+	if !ok3 || !done3 || val3 != "完整译文" {
+		t.Fatalf("expected complete string, got val=%q done=%v ok=%v", val3, done3, ok3)
+	}
+
+	// RestorePartial swaps completed markers and holds back in-progress marker tails.
+	masked := MaskProtected("Inspect `main.go` and https://example.com/a")
+	if len(masked.Values) < 2 {
+		t.Fatalf("expected 2 masked spans, got %+v", masked.Values)
+	}
+	m0 := masked.Values[0].Marker
+	m1 := masked.Values[1].Marker
+	partial := "检查 " + m0 + " 和 " + m1[:len(m1)-5]
+	restored := masked.RestorePartial(partial)
+	if restored != "检查 `main.go` 和 " {
+		t.Fatalf("expected partial marker hidden and completed marker restored, got %q", restored)
+	}
+	partialPrefixOnly := "检查 " + m0 + " KONG_T"
+	if got := masked.RestorePartial(partialPrefixOnly); got != "检查 `main.go` " {
+		t.Fatalf("expected trailing KONG_T prefix hidden, got %q", got)
+	}
+}
+
+func TestClientSSEStreamingAnalyzeAndTranslateWithFallback(t *testing.T) {
+	mode := "sse"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": "deepseek-v4.1-flash"}},
+			})
+		case "/v1/chat/completions":
+			var req struct {
+				Stream   bool `json:"stream"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if !req.Stream {
+				t.Errorf("expected stream=true on streaming call")
+			}
+			userText := ""
+			if len(req.Messages) > 1 {
+				userText = req.Messages[1].Content
+			}
+			if mode == "json_fallback" {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"choices": []map[string]any{
+						{"message": map[string]any{"content": `{"translation":"非流式兜底译文","phrases":[]}`}},
+					},
+				})
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher, _ := w.(http.Flusher)
+			chunks := []string{
+				`{"translation":"资源超限诊断\n`,
+				`1. 内存飙升原因 `,
+				`与 ` + userText + ` 无关`,
+				`","phrases":[{"expression":"memory spike","meaning":"内存飙升","example":"We diagnosed the memory spike."}]}`,
+			}
+			if strings.Contains(req.Messages[0].Content, `{"text":"..."}`) {
+				chunks = []string{
+					`{"text":"Fix the `,
+					`memory spike`,
+					`"}`,
+				}
+			}
+			for _, ch := range chunks {
+				line, _ := json.Marshal(map[string]any{
+					"choices": []map[string]any{
+						{"delta": map[string]any{"content": ch}},
+					},
+				})
+				_, _ = w.Write([]byte("data: " + string(line) + "\n\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cl := NewClient(Config{BaseURL: srv.URL + "/v1"}, srv.Client())
+
+	// 1. SSE streaming AnalyzeToChineseStream emits multiple incremental updates and parses final phrases.
+	var partials []string
+	res, err := cl.AnalyzeToChineseStream(context.Background(), "Cause of the memory spike in `heap.go`.", true, func(p string) {
+		partials = append(partials, p)
+	})
+	if err != nil {
+		t.Fatalf("AnalyzeToChineseStream failed: %v", err)
+	}
+	if len(partials) < 2 {
+		t.Fatalf("expected >=2 streaming partial callbacks, got %v", partials)
+	}
+	for _, p := range partials {
+		if strings.Contains(p, "KONG_TR_") {
+			t.Fatalf("raw protected marker leaked into streamed partial: %q", p)
+		}
+	}
+	if !strings.Contains(res.Translation, "资源超限诊断") || !strings.Contains(res.Translation, "`heap.go`") {
+		t.Fatalf("unexpected final streamed translation: %q", res.Translation)
+	}
+	if len(res.Phrases) != 1 || res.Phrases[0].Expression != "memory spike" {
+		t.Fatalf("expected phrase extracted after stream completion, got %+v", res.Phrases)
+	}
+
+	// 2. SSE streaming TranslateToEnglishStream emits incremental English updates.
+	var enPartials []string
+	enRes, err := cl.TranslateToEnglishStream(context.Background(), "修复内存飙升", func(p string) {
+		enPartials = append(enPartials, p)
+	})
+	if err != nil {
+		t.Fatalf("TranslateToEnglishStream failed: %v", err)
+	}
+	if len(enPartials) < 2 || enRes != "Fix the memory spike" {
+		t.Fatalf("unexpected streamed English result: partials=%v res=%q", enPartials, enRes)
+	}
+
+	// 3. Non-SSE JSON fallback works seamlessly.
+	mode = "json_fallback"
+	fbPartials := 0
+	fbRes, err := cl.AnalyzeToChineseStream(context.Background(), "Fallback test sentence.", false, func(string) {
+		fbPartials++
+	})
+	if err != nil {
+		t.Fatalf("JSON fallback failed: %v", err)
+	}
+	if fbPartials != 1 || fbRes.Translation != "非流式兜底译文" {
+		t.Fatalf("unexpected fallback result: partials=%d res=%+v", fbPartials, fbRes)
+	}
+}

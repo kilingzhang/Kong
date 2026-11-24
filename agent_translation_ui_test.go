@@ -721,16 +721,22 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 
 	// 3. Clicking Translate opens anchored popover, runs async translation, shows
 	// Chinese result + expressions, supports Copy, and closes on Escape.
+	pv := a.agent.ensurePaneView(blkID)
 	click(t, tt, a.msg().ChatTransActionTranslate())
 	tt.Frame()
-	select {
-	case <-doneCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for selection translation completion")
+	waitDone := func(label string) {
+		deadline := time.After(3 * time.Second)
+		for pv.transSelectionPopup != nil && pv.transSelectionPopup.loading {
+			select {
+			case <-doneCh:
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s", label)
+			}
+		}
 	}
+	waitDone("selection translation completion")
 	tt.Frame()
 
-	pv := a.agent.ensurePaneView(blkID)
 	if pv.transSelectionPopup == nil || pv.transSelectionPopup.loading {
 		t.Fatalf("expected completed selection translation popup, got %+v", pv.transSelectionPopup)
 	}
@@ -762,11 +768,7 @@ func TestSelectionToolbarPluginRegistryAndTranslateAction(t *testing.T) {
 
 	// 4. Reverse direction (Chinese -> English) works on demand.
 	a.startSelectionTranslation(pv, "修复 main.go 里的空指针检查", bounds)
-	select {
-	case <-doneCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for reverse selection translation")
-	}
+	waitDone("reverse selection translation")
 	if pv.transSelectionPopup == nil || pv.transSelectionPopup.direction != "zh_to_en" ||
 		!strings.Contains(pv.transSelectionPopup.translation, "Fix the nil pointer check") {
 		t.Fatalf("expected zh_to_en translation result, got %+v", pv.transSelectionPopup)
@@ -908,5 +910,152 @@ func TestTranslationOriginalPromptSavedAndRestoredOnReedit(t *testing.T) {
 	case extra := <-persistedCh:
 		t.Fatalf("expected single deduped persistence RPC for real item.ID, got duplicate %+v", extra)
 	case <-time.After(80 * time.Millisecond):
+	}
+}
+
+func TestSelectionTranslationStreamsLiveAndCancelsOnDismiss(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	prevSecrets := translationPluginSecrets
+	translationPluginSecrets = &fakeTranslationSecretStore{}
+	defer func() { translationPluginSecrets = prevSecrets }()
+
+	chunk1Sent := make(chan struct{}, 2)
+	releaseChunk2 := make(chan struct{})
+	canceledOnServer := make(chan struct{}, 2)
+	reqNum := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{{"id": "auto/deepseek-v4.1-flash"}},
+			})
+		case "/v1/chat/completions":
+			reqNum++
+			cur := reqNum
+			w.Header().Set("Content-Type", "text/event-stream")
+			flusher, _ := w.(http.Flusher)
+			writeDelta := func(s string) {
+				b, _ := json.Marshal(map[string]any{
+					"choices": []map[string]any{{"delta": map[string]any{"content": s}}},
+				})
+				_, _ = w.Write([]byte("data: " + string(b) + "\n\n"))
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			writeDelta(`{"translation":"资源超限诊断\n1. 内存飙升原因（3.09 GB vs 2.00 GiB 上限）`)
+			chunk1Sent <- struct{}{}
+			if cur == 1 {
+				select {
+				case <-releaseChunk2:
+					writeDelta(`：缓存未及时释放。","phrases":[]}`)
+					_, _ = w.Write([]byte("data: [DONE]\n\n"))
+					if flusher != nil {
+						flusher.Flush()
+					}
+				case <-r.Context().Done():
+				}
+				return
+			}
+			// Second request stays open until client dismisses popup and cancels context.
+			<-r.Context().Done()
+			canceledOnServer <- struct{}{}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	_, a, tt, _, sess, blkID := newM2AppHarness(t, nil)
+	tt.SetDark(false)
+	a.prefs.Interface.Language = "zh-Hans"
+	a.motion = int(motionOff)
+	a.prefs.Translation.Enabled = true
+	a.prefs.Translation.BaseURL = srv.URL + "/v1"
+	a.prefs.Translation.Model = ""
+	a.prefs.Translation.LearningEnabled = false
+
+	uiUpdateCh := make(chan struct{}, 16)
+	a.translation.dispatchMain = func(fn func()) {
+		fn()
+		select {
+		case uiUpdateCh <- struct{}{}:
+		default:
+		}
+	}
+
+	sv := a.agent.ensureSessionView(sess.ID)
+	sv.status = "idle"
+	sv.items = []*agentRenderItem{
+		{ID: "a-stream-1", uiKey: "a-stream-1", TurnID: "t1", Kind: "assistant", Phase: "final_answer", Completed: true, Status: "completed",
+			Text: "Resource Breach Diagnosis\n1. Cause of the Memory Spike (3.09 GB / ~2.88 GiB vs 2.00 GiB limit)"},
+	}
+	sv.contentSeq++
+	tt.Frame()
+
+	pv := a.agent.ensurePaneView(blkID)
+	a.startSelectionTranslation(pv, sv.items[0].Text, ui.Rect{X: 320, Y: 70, W: 360, H: 24})
+
+	// Wait for first SSE chunk to arrive and render live while still loading!
+	select {
+	case <-chunk1Sent:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for chunk 1")
+	}
+	select {
+	case <-uiUpdateCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for streaming UI update")
+	}
+	tt.Frame()
+
+	if pv.transSelectionPopup == nil || !pv.transSelectionPopup.loading {
+		t.Fatalf("expected popup to remain loading mid-stream, got %+v", pv.transSelectionPopup)
+	}
+	if !strings.Contains(pv.transSelectionPopup.translation, "资源超限诊断") {
+		t.Fatalf("expected partial streamed translation live mid-stream, got %q", pv.transSelectionPopup.translation)
+	}
+	joinedMid := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(joinedMid, "资源超限诊断") || !strings.Contains(joinedMid, a.msg().ChatTransTranslating()) {
+		t.Fatalf("expected both live streamed translation and translating indicator in popup, texts=%v", tt.Texts())
+	}
+	if !strings.Contains(joinedMid, "EN → 中文") {
+		t.Fatalf("expected clean EN → 中文 badge, texts=%v", tt.Texts())
+	}
+	saveTranslationPreviewPNG(t, tt, "06b-selection-translate-streaming")
+
+	// Release remaining stream chunks -> completes cleanly.
+	close(releaseChunk2)
+	deadline := time.After(3 * time.Second)
+	for pv.transSelectionPopup != nil && pv.transSelectionPopup.loading {
+		select {
+		case <-uiUpdateCh:
+		case <-deadline:
+			t.Fatal("timed out waiting for stream completion")
+		}
+	}
+	tt.Frame()
+	if !strings.Contains(pv.transSelectionPopup.translation, "缓存未及时释放") {
+		t.Fatalf("expected completed translation text, got %q", pv.transSelectionPopup.translation)
+	}
+
+	// Start a second stream and dismiss via Escape -> server HTTP request is canceled immediately.
+	a.startSelectionTranslation(pv, "Long technical diagnosis report to cancel mid-stream.", ui.Rect{X: 320, Y: 70, W: 360, H: 24})
+	select {
+	case <-chunk1Sent:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for second stream chunk 1")
+	}
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if pv.transSelectionPopup != nil {
+		t.Fatal("expected Escape to dismiss streaming selection popup")
+	}
+	select {
+	case <-canceledOnServer:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected dismissing selection popup to cancel in-flight SSE request")
 	}
 }

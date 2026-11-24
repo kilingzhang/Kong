@@ -217,7 +217,10 @@ func (pv *agentPaneView) resetComposerTransientM2() {
 	pv.pendingTextReplace = nil
 	pv.citationSelection = nil
 	pv.chatSelectionText = ""
-	pv.transSelectionPopup = nil
+	if pv.transSelectionPopup != nil {
+		pv.transSelectionPopup.cancelStream()
+		pv.transSelectionPopup = nil
+	}
 	pv.citationComment = nil
 	pv.citationHighlight = assistantCitation{}
 	pv.citationHighlightUntil = time.Time{}
@@ -3409,6 +3412,30 @@ func (a *app) agentSearchFilesAsync(blockID, projectID, query string) {
 	}()
 }
 
+// invalidateAgentSkillsForServer clears cached project skills for serverID and
+// bumps the server's skills generation so in-flight RPC responses from before
+// an extension profile/enable/uninstall change cannot repopulate stale skills.
+func (a *app) invalidateAgentSkillsForServer(serverID string) {
+	if a == nil {
+		return
+	}
+	targetSID := normalizeServerID(serverID)
+	if a.agent.skillsCacheGen == nil {
+		a.agent.skillsCacheGen = make(map[string]uint64)
+	}
+	a.agent.skillsCacheGen[targetSID]++
+	for pid := range a.agent.skillsByProject {
+		if sid, _ := splitServerEntityID(pid); sid == targetSID {
+			delete(a.agent.skillsByProject, pid)
+		}
+	}
+	for pid := range a.agent.skillsLoading {
+		if sid, _ := splitServerEntityID(pid); sid == targetSID {
+			delete(a.agent.skillsLoading, pid)
+		}
+	}
+}
+
 func (a *app) agentEnsureSkillsLoaded(projectID string, force bool) []agentsvc.SkillMeta {
 	if projectID == "" {
 		return nil
@@ -3419,6 +3446,9 @@ func (a *app) agentEnsureSkillsLoaded(projectID string, force bool) []agentsvc.S
 	if a.agent.skillsLoading == nil {
 		a.agent.skillsLoading = make(map[string]bool)
 	}
+	if a.agent.skillsCacheGen == nil {
+		a.agent.skillsCacheGen = make(map[string]uint64)
+	}
 	cached, ok := a.agent.skillsByProject[projectID]
 	if ok && !force {
 		return cached
@@ -3428,7 +3458,12 @@ func (a *app) agentEnsureSkillsLoaded(projectID string, force bool) []agentsvc.S
 	}
 	a.agent.skillsLoading[projectID] = true
 
+	sid, _ := splitServerEntityID(projectID)
+	skillsGen := a.agent.skillsCacheGen[sid]
 	applyResult := func(skills []agentsvc.SkillMeta, err error) {
+		if a.agent.skillsCacheGen[sid] != skillsGen {
+			return
+		}
 		delete(a.agent.skillsLoading, projectID)
 		if err == nil {
 			if skills == nil {
@@ -3439,7 +3474,6 @@ func (a *app) agentEnsureSkillsLoaded(projectID string, force bool) []agentsvc.S
 		a.invalidateAllWindows()
 	}
 
-	sid, _ := splitServerEntityID(projectID)
 	if a.agentUseLocalFallback(sid) {
 		if svc := a.ensureLocalAgentSvc(); svc != nil {
 			run := func() {

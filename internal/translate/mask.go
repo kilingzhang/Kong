@@ -93,6 +93,35 @@ func (m MaskedText) Restore(output string) (string, error) {
 	return restored, nil
 }
 
+// RestorePartial replaces every completed protected marker already present in a
+// streaming prefix and trims any trailing incomplete marker prefix so raw
+// KONG_TR_* tokens never flash in the UI while tokens are arriving.
+func (m MaskedText) RestorePartial(partial string) string {
+	out := partial
+	for _, item := range m.Values {
+		if strings.Contains(out, item.Marker) {
+			out = strings.ReplaceAll(out, item.Marker, item.Value)
+		}
+	}
+	if m.Prefix != "" {
+		if idx := strings.LastIndex(out, m.Prefix); idx >= 0 {
+			out = out[:idx]
+		}
+	}
+	target := m.Prefix
+	if target == "" {
+		target = "KONG_TR_"
+	}
+	maxCheck := min(len(out), len(target))
+	for n := maxCheck; n > 0; n-- {
+		if strings.HasPrefix(target, out[len(out)-n:]) {
+			out = out[:len(out)-n]
+			break
+		}
+	}
+	return out
+}
+
 func newMarkerPrefix() string {
 	var buf [4]byte
 	if _, err := rand.Read(buf[:]); err != nil {
