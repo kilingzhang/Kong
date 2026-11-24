@@ -23,16 +23,19 @@ type extViewAccess struct {
 }
 
 type extLoopbackInstance struct {
-	serverID   string
-	pluginID   string
-	access     atomic.Pointer[extViewAccess]
-	renewMu    sync.Mutex
-	hubLn      net.Listener
-	boardLn    net.Listener
-	hubSrv     *http.Server
-	boardSrv   *http.Server
-	hubBaseURL string
-	boardURL   string
+	serverID     string
+	pluginID     string
+	access       atomic.Pointer[extViewAccess]
+	renewMu      sync.Mutex
+	transportMu  sync.Mutex
+	transportCli *kongd.Client
+	transport    *http.Transport
+	hubLn        net.Listener
+	boardLn      net.Listener
+	hubSrv       *http.Server
+	boardSrv     *http.Server
+	hubBaseURL   string
+	boardURL     string
 }
 
 // extViewBridge manages on-demand loopback HTTP/WebSocket origins (127.0.0.1:<port>)
@@ -42,8 +45,82 @@ type extLoopbackInstance struct {
 //   - Board Origin != Hub Origin
 //   - Zero open ports when no extension preview is active.
 type extViewBridge struct {
-	mu        sync.Mutex
-	instances map[[3]string]*extLoopbackInstance // server, plugin, project
+	mu         sync.Mutex
+	instances  map[[3]string]*extLoopbackInstance // server, plugin, project
+	acceptLang atomic.Pointer[string]
+}
+
+// extensionBrowserLocale maps Kong's resolved app locale to the browser language
+// tag, Accept-Language header, and navigator.languages list expected by Ryugi.
+func extensionBrowserLocale(appLocale string) (tag, acceptLanguage string, languages []string) {
+	if isChineseLocale(appLocale) {
+		return "zh-CN", "zh-CN,zh;q=0.9,en;q=0.8", []string{"zh-CN", "zh"}
+	}
+	return "en-US", "en-US,en;q=0.9", []string{"en-US", "en"}
+}
+
+// extensionLocalePreloadScript builds a document-start script that aligns
+// navigator.language and navigator.languages with Kong's display language
+// before the extension bundle initializes i18n (including cross-origin iframes),
+// and polyfills crypto.randomUUID on loopback HTTP origins where a mobile
+// WebView does not treat http://127.0.0.1 as a secure context.
+func extensionLocalePreloadScript(appLocale string) string {
+	tag, _, langs := extensionBrowserLocale(appLocale)
+	quoted := make([]string, len(langs))
+	for i, l := range langs {
+		quoted[i] = fmt.Sprintf("%q", l)
+	}
+	return fmt.Sprintf(`(() => {
+  const lang = %q;
+  const langs = Object.freeze([%s]);
+  const patch = (target) => {
+    if (!target) return;
+    try {
+      Object.defineProperty(target, "language", { get: () => lang, configurable: true });
+      Object.defineProperty(target, "languages", { get: () => langs, configurable: true });
+    } catch (_) {}
+  };
+  if (typeof Navigator !== "undefined") patch(Navigator.prototype);
+  if (typeof navigator !== "undefined") patch(navigator);
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID !== "function" && typeof crypto.getRandomValues === "function") {
+    try {
+      crypto.randomUUID = () => {
+        const b = crypto.getRandomValues(new Uint8Array(16));
+        b[6] = (b[6] & 0x0f) | 0x40;
+        b[8] = (b[8] & 0x3f) | 0x80;
+        const h = Array.from(b, (v) => v.toString(16).padStart(2, "0")).join("");
+        return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
+      };
+    } catch (_) {}
+  }
+  const injectImmersiveCSS = () => {
+    try {
+      if (typeof document === "undefined" || document.getElementById("kong-ext-immersive")) return;
+      const root = document.head || document.documentElement;
+      if (!root) return;
+      const style = document.createElement("style");
+      style.id = "kong-ext-immersive";
+      style.textContent = "@media (max-width: 640px) { [data-local-shell-bar] { display: none !important; } }";
+      root.appendChild(style);
+    } catch (_) {}
+  };
+  injectImmersiveCSS();
+  if (typeof document !== "undefined" && document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", injectImmersiveCSS, { once: true });
+  }
+})();`, tag, strings.Join(quoted, ", "))
+}
+
+func (b *extViewBridge) SetLocale(appLocale string) {
+	_, header, _ := extensionBrowserLocale(appLocale)
+	b.acceptLang.Store(&header)
+}
+
+func (b *extViewBridge) acceptLanguageHeader() string {
+	if p := b.acceptLang.Load(); p != nil {
+		return *p
+	}
+	return ""
 }
 
 func (b *extViewBridge) ensureOriginURL(
@@ -128,6 +205,37 @@ func (inst *extLoopbackInstance) ticketForRequest(ctx context.Context, cli *kong
 	return inst.access.Load().ticket.Ticket, nil
 }
 
+// httpTransport reuses a small keep-alive connection pool for this server client
+// so module-heavy Ryugi views (75+ ES chunks + 7.7 MB document editor) do not
+// open a fresh P2P/SSH/TLS connection per asset.
+func (inst *extLoopbackInstance) httpTransport(cli *kongd.Client) *http.Transport {
+	inst.transportMu.Lock()
+	if inst.transport != nil && inst.transportCli == cli {
+		tr := inst.transport
+		inst.transportMu.Unlock()
+		return tr
+	}
+	old := inst.transport
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return cli.DialRaw(ctx)
+		},
+		MaxIdleConns:          8,
+		MaxIdleConnsPerHost:   8,
+		MaxConnsPerHost:       8,
+		IdleConnTimeout:       30 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		DisableCompression:    true,
+	}
+	inst.transportCli = cli
+	inst.transport = tr
+	inst.transportMu.Unlock()
+	if old != nil {
+		old.CloseIdleConnections()
+	}
+	return tr
+}
+
 func (inst *extLoopbackInstance) targetURL(routeKind, subpath string) string {
 	cleanSub := "/" + strings.TrimLeft(strings.TrimSpace(subpath), "/")
 	if strings.EqualFold(routeKind, "board") || strings.EqualFold(routeKind, "artboard") {
@@ -182,17 +290,13 @@ func (b *extViewBridge) newOriginHandler(
 		r.Header.Set("X-Kong-Ext-Board-Origin", inst.boardURL)
 
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-			forwardExtBridgeWebSocket(w, r, cli, extPath, q.Encode(), ticket)
+			forwardExtBridgeWebSocket(w, r, cli, extPath, q.Encode(), ticket, b.acceptLanguageHeader())
 			return
 		}
 
+		acceptLang := b.acceptLanguageHeader()
 		rp := &httputil.ReverseProxy{
-			Transport: &http.Transport{
-				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					return cli.DialRaw(ctx)
-				},
-				DisableKeepAlives: true,
-			},
+			Transport: inst.httpTransport(cli),
 			Director: func(req *http.Request) {
 				req.URL.Scheme = "http"
 				req.URL.Host = "localhost"
@@ -201,6 +305,9 @@ func (b *extViewBridge) newOriginHandler(
 				req.URL.RawQuery = q.Encode()
 				cli.PrepareExtensionHTTPRequest(req)
 				req.Header.Set("X-Kong-Ext-Ticket", ticket)
+				if acceptLang != "" {
+					req.Header.Set("Accept-Language", acceptLang)
+				}
 			},
 		}
 		rp.ServeHTTP(w, r)
@@ -211,7 +318,7 @@ func forwardExtBridgeWebSocket(
 	w http.ResponseWriter,
 	r *http.Request,
 	cli *kongd.Client,
-	extPath, rawQuery, ticket string,
+	extPath, rawQuery, ticket, acceptLang string,
 ) {
 	hj, ok := w.(http.Hijacker)
 	if !ok {
@@ -237,6 +344,9 @@ func forwardExtBridgeWebSocket(
 	outReq.URL.RawQuery = rawQuery
 	cli.PrepareExtensionHTTPRequest(outReq)
 	outReq.Header.Set("X-Kong-Ext-Ticket", ticket)
+	if acceptLang != "" {
+		outReq.Header.Set("Accept-Language", acceptLang)
+	}
 	if err := outReq.Write(upConn); err != nil {
 		_ = upConn.Close()
 		_ = clientConn.Close()
@@ -319,4 +429,12 @@ func (inst *extLoopbackInstance) close() {
 	_ = inst.boardLn.Close()
 	_ = inst.hubSrv.Close()
 	_ = inst.boardSrv.Close()
+	inst.transportMu.Lock()
+	tr := inst.transport
+	inst.transport = nil
+	inst.transportCli = nil
+	inst.transportMu.Unlock()
+	if tr != nil {
+		tr.CloseIdleConnections()
+	}
 }

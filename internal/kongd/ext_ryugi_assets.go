@@ -281,7 +281,7 @@ The ` + "`ryugi`" + ` CLI is already installed on your ` + "`PATH`" + ` and isol
 
 ## Action-to-Tool Mapping by Active Engine
 
-- **Invoke ` + "`ryugi`" + ` CLI**: Run ` + "`ryugi ...`" + ` directly via your shell command tool (` + "`Bash`" + ` on Claude Code, ` + "`exec_command` / shell" + ` on Codex, ` + "`run_command`" + ` on Antigravity). Never prefix with ` + "`npx ryugi-artifacts`" + `.
+- **Invoke ` + "`ryugi`" + ` CLI**: Run ` + "`ryugi ...`" + ` directly via your shell command tool (` + "`Bash`" + ` on Claude Code, ` + "`exec_command` / shell" + ` on Codex, ` + "`run_command`" + ` on Antigravity). Never prefix with ` + "`npx ryugi-artifacts`" + ` or invoke ` + "`node .../skills/artifacts/app/ryugi.cjs`" + ` directly.
 - **Load another Ryugi skill**:
   - **Claude Code**: Call the ` + "`Skill`" + ` tool (or read ` + "`<skill-dir>/SKILL.md`" + `).
   - **Codex / Antigravity / ACP**: Read the skill's ` + "`SKILL.md`" + ` file directly using your file-reading tool (` + "`read_file`" + ` / shell).

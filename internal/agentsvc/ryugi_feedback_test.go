@@ -312,3 +312,97 @@ func TestRyugiDeferredFeedbackSurvivesFailedContinuation(t *testing.T) {
 		})
 	}
 }
+
+func TestRyugiCommentsDeferUntilSubmitAndDocumentTitle(t *testing.T) {
+	root := t.TempDir()
+	docDir := filepath.Join(root, ".ryugi", "artifacts", "document", "translation-plugin")
+	if err := os.MkdirAll(docDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docDir, "doc.xml"), []byte(`<doc><h1 id="t1">Kong 会话翻译插件设计</h1><p>Body</p></doc>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	capture := &threadShellEnvCapture{}
+	var prompts []string
+	tr := &mockTransport{onSend: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+		if req.Method == "turn/start" {
+			prompts = append(prompts, string(req.Params))
+		}
+		return capture.onSend(req)
+	}}
+	proc := appserver.NewProcessFromClient(protocol.NewClient(tr))
+	svc, err := New(Options{
+		StateDir: t.TempDir(),
+		Version:  "test",
+		ProcessFactory: func(context.Context) (*appserver.Process, string, error) {
+			return proc, "/usr/local/bin/codex", nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	project, _, err := svc.AddProject("Deferred comments", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := svc.CreateSession(project.ID, "Deferred comments", "gpt-5.4", "medium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// Document artifact card should pick up the <h1> title from doc.xml automatically.
+	artOut, err := svc.NotifyExtensionArtifact(ctx, NotifyArtifactInput{
+		PluginID: "ryugi", SessionID: session.ID, ProjectRoot: root,
+		Artifact: ArtifactCardMeta{Kind: "document", Slug: "translation-plugin"},
+	}, "timeline_card_only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artOut.Artifact.Title != "Kong 会话翻译插件设计" {
+		t.Fatalf("artifact title = %q, want %q", artOut.Artifact.Title, "Kong 会话翻译插件设计")
+	}
+
+	// Posting an inline comment must NOT wake the agent, emit a raw timeline card,
+	// or auto-wake on turn settle.
+	commentMsg := "Ryugi comments document/translation-plugin (1 unread). z5opehEVXs [open] 2Y81lh_V · 34TYIOmJh6 Kong Developer 12:25: 需要支持按照单个 session 开启."
+	out, err := svc.DeliverExtensionEvent(ctx, "Ryugi", DeliverExtensionEventInput{
+		Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: "document/translation-plugin",
+		Type: "ryugi-comments", WakeMessage: commentMsg, DeliveryMode: "queue",
+		Event: json.RawMessage(fmt.Sprintf(`{"type":"ryugi-comments","project":%q,"artifact":"document/translation-plugin","unread":1}`, root)),
+	})
+	if err != nil || !out.Delivered || !out.Queued {
+		t.Fatalf("comment delivery = %+v, %v", out, err)
+	}
+	if len(prompts) != 0 {
+		t.Fatalf("inline comment unexpectedly woke the agent: %v", prompts)
+	}
+	if svc.HasPendingExtensionInbox(session.ID) || svc.HasPendingExtensionFeedback("ryugi") {
+		t.Fatal("deferred inline comment must not trigger unsolicited auto-wake or block updates")
+	}
+	for _, rec := range svc.loadPersistedSchedulerEvents(session.ID) {
+		if rec.Item != nil && rec.Item.ExtensionEvent != nil && rec.Item.ExtensionEvent.EventType == "ryugi-comments" {
+			t.Fatalf("deferred inline comment should not persist a raw timeline notice card: %+v", rec.Item)
+		}
+	}
+
+	// Submitting answers wakes the agent once and includes BOTH the submitted answers
+	// AND the buffered inline comment.
+	subOut, err := svc.DeliverExtensionEvent(ctx, "Ryugi", DeliverExtensionEventInput{
+		Protocol: 1, Host: "kong", Session: session.ID, Project: root, Artifact: "document/translation-plugin",
+		Type: "ryugi-answers", WakeMessage: "Ryugi answers document/translation-plugin submitted (ask-1, 1 question).\nmode → bilingual",
+		DeliveryMode: "queue",
+		Event:        json.RawMessage(fmt.Sprintf(`{"type":"ryugi-answers","project":%q,"artifact":"document/translation-plugin","submit":"ask-1","questions":1}`, root)),
+	})
+	if err != nil || !subOut.Delivered {
+		t.Fatalf("submit delivery = %+v, %v", subOut, err)
+	}
+	if len(prompts) != 1 {
+		t.Fatalf("expected exactly 1 provider wake on submit, got %d (%v)", len(prompts), prompts)
+	}
+	if !strings.Contains(prompts[0], "mode → bilingual") || !strings.Contains(prompts[0], "需要支持按照单个 session 开启") {
+		t.Fatalf("submit wake prompt must bundle answers and deferred comments:\n%s", prompts[0])
+	}
+}

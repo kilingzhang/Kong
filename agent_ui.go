@@ -3471,11 +3471,12 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 
 		prevMaxY := pv.lastMaxY
 		holdingDisclosure := pv.holdScrollFrames > 0
+		pendingRyugiReveal := a.hasPendingInlineRyugiReveal(blk.ID, sess.ID)
 		if holdingDisclosure && a.agentMotionDisabled(c) {
 			c.After(time.Millisecond)
 		}
-		maxYGrewWhilePinned := !holdingDisclosure && pv.pinnedBottom && pv.scroll.MaxY > prevMaxY && pv.scroll.Y >= prevMaxY-1 && pv.scroll.Y < pv.scroll.MaxY-1
-		if !sessionChanged && !pv.scroll.Scrolling() && !maxYGrewWhilePinned && !holdingDisclosure {
+		maxYGrewWhilePinned := !holdingDisclosure && !pendingRyugiReveal && pv.pinnedBottom && pv.scroll.MaxY > prevMaxY && pv.scroll.Y >= prevMaxY-1 && pv.scroll.Y < pv.scroll.MaxY-1
+		if !sessionChanged && !pv.scroll.Scrolling() && !maxYGrewWhilePinned && !holdingDisclosure && !pendingRyugiReveal {
 			if pv.scroll.MaxY <= 1 {
 				pv.pinnedBottom = true
 			} else {
@@ -3488,7 +3489,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 			}
 		}
 		followBottom := sessionChanged || pv.lastContentSeq != sv.contentSeq || maxYGrewWhilePinned
-		if pv.pinnedBottom && !pv.scroll.Active() && followBottom && !holdingDisclosure {
+		if pv.pinnedBottom && !pv.scroll.Active() && followBottom && !holdingDisclosure && !pendingRyugiReveal {
 			pv.scroll.Y = math.MaxFloat32
 		}
 		pv.disclosureAnimating = false
@@ -3741,6 +3742,7 @@ func (a *app) renderAgentChatBlock(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 								!pv.hasChatSelection &&
 								pv.citationPendingReveal == nil &&
 								pv.citationHighlight.MessageID == "" &&
+								!pendingRyugiReveal &&
 								!pv.prependAnchor &&
 								!holdingDisclosure &&
 								!sessionChanged
@@ -4154,6 +4156,12 @@ func agentDisplayTurnPreviewLabel(turn []agentTurnSegment) string {
 	for _, seg := range turn {
 		if seg.userItem != nil && !isInternalSchedulerHandoffPrompt(seg.userItem.Text) {
 			line := firstSingleLine(seg.userItem.Text)
+			if fb, ok := parseKongExtensionEventMessage(seg.userItem.Text); ok {
+				line = firstSingleLine(fb.Summary)
+				if line == "" {
+					line = firstNonEmptyString(strings.TrimSpace(fb.Plugin), "Ryugi")
+				}
+			}
 			if line == "" {
 				continue
 			}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -169,8 +170,11 @@ func (sv *agentSessionView) projectRyugiReviews() []*agentRenderItem {
 		}
 		legacy := it.legacyReviewCards()
 		structured := it.Kind == agentsvc.TurnItemKindExtensionArtifact && isInlineRyugiArtifact(it.ArtifactCard)
+		suppressedComment := it.ExtensionEvent != nil &&
+			(strings.EqualFold(it.ExtensionEvent.PluginID, "ryugi") || strings.TrimSpace(it.ExtensionEvent.PluginID) == "") &&
+			it.ExtensionEvent.EventType == "ryugi-comments"
 		if out == nil {
-			if !structured && len(legacy) == 0 {
+			if !structured && len(legacy) == 0 && !suppressedComment {
 				continue
 			}
 			out = make([]*agentRenderItem, i, len(sv.items)+len(legacy))
@@ -179,6 +183,11 @@ func (sv *agentSessionView) projectRyugiReviews() []*agentRenderItem {
 			if sv.ryugiReviewItems == nil {
 				sv.ryugiReviewItems = make(map[string]*agentRenderItem)
 			}
+		}
+		if suppressedComment {
+			// Legacy ryugi-comments cards duplicated the user feedback bubble and
+			// leaked internal watcher CLI commands; suppress them from the timeline.
+			continue
 		}
 		if structured {
 			add(it, false, i)
@@ -214,4 +223,242 @@ func (sv *agentSessionView) projectRyugiReviews() []*agentRenderItem {
 		return sv.items
 	}
 	return out
+}
+
+type parsedExtensionFeedback struct {
+	Plugin    string
+	EventType string
+	Withdrawn bool
+	Summary   string
+}
+
+var (
+	extEventOpenTagRe      = regexp.MustCompile(`^<kong_extension_event\b([^>]*)>`)
+	extEventAttrRe         = regexp.MustCompile(`([a-zA-Z0-9_-]+)="([^"]*)"`)
+	ryugiCommentHeadRe     = regexp.MustCompile(`^Ryugi comments\s+\S+\s+\([^)]+\)\.\s*`)
+	ryugiThreadPrefixRe    = regexp.MustCompile(`^[A-Za-z0-9_-]+\s+\[(?:open|resolved)\](?:\s+[A-Za-z0-9_-]+)?\s*·\s*`)
+	ryugiMessagePrefixRe   = regexp.MustCompile(`^[A-Za-z0-9_-]+\s+.*?\b\d{2}:\d{2}:\s*`)
+)
+
+// parseKongExtensionEventMessage extracts human-readable review feedback from
+// Kong's internal <kong_extension_event ...> wake prompts (including combined
+// <kong_scheduler_context>...</kong_scheduler_context>\n\nUser message:\n...
+// prompts produced when deferred inline comments are bundled with Submit or
+// the user's next turn) so the chat timeline renders a clean user feedback
+// bubble instead of raw XML or CLI commands.
+func parseKongExtensionEventMessage(raw string) (parsedExtensionFeedback, bool) {
+	s := strings.TrimSpace(raw)
+	var segments []string
+	var trailingUserText string
+	if strings.HasPrefix(s, "<kong_scheduler_context>") {
+		const openTag = "<kong_scheduler_context>"
+		const closeTag = "</kong_scheduler_context>"
+		closeIdx := strings.Index(s, closeTag)
+		if closeIdx < 0 {
+			return parsedExtensionFeedback{}, false
+		}
+		ctxInner := strings.TrimSpace(s[len(openTag):closeIdx])
+		if !strings.HasPrefix(ctxInner, "<kong_extension_event ") || !strings.HasSuffix(ctxInner, "</kong_extension_event>") {
+			return parsedExtensionFeedback{}, false
+		}
+		tail := strings.TrimSpace(s[closeIdx+len(closeTag):])
+		if after, ok := strings.CutPrefix(tail, "User message:"); ok {
+			tail = strings.TrimSpace(after)
+		}
+		if strings.HasPrefix(tail, "<kong_extension_event ") && strings.HasSuffix(tail, "</kong_extension_event>") {
+			// Put the primary submission first, followed by bundled inline comments.
+			segments = append(segments, tail, ctxInner)
+		} else {
+			segments = append(segments, ctxInner)
+			trailingUserText = tail
+		}
+	} else {
+		if !strings.HasPrefix(s, "<kong_extension_event ") || !strings.HasSuffix(s, "</kong_extension_event>") {
+			return parsedExtensionFeedback{}, false
+		}
+		segments = append(segments, s)
+	}
+
+	var res parsedExtensionFeedback
+	var summaries []string
+	for _, seg := range segments {
+		rest := seg
+		for len(rest) > 0 {
+			rest = strings.TrimSpace(rest)
+			if rest == "" {
+				break
+			}
+			loc := extEventOpenTagRe.FindStringSubmatchIndex(rest)
+			if loc == nil {
+				return parsedExtensionFeedback{}, false
+			}
+			attrs := rest[loc[2]:loc[3]]
+			afterOpen := rest[loc[1]:]
+			closeIdx := strings.Index(afterOpen, "</kong_extension_event>")
+			if closeIdx < 0 {
+				return parsedExtensionFeedback{}, false
+			}
+			inner := strings.TrimSpace(afterOpen[:closeIdx])
+			rest = afterOpen[closeIdx+len("</kong_extension_event>"):]
+
+			var plugin, evType string
+			for _, m := range extEventAttrRe.FindAllStringSubmatch(attrs, -1) {
+				switch m[1] {
+				case "plugin":
+					plugin = m[2]
+				case "type":
+					evType = m[2]
+				}
+			}
+			if res.Plugin == "" {
+				res.Plugin = plugin
+			}
+			if res.EventType == "" || (res.EventType == "ryugi-comments" && (evType == "ryugi-answers" || evType == "ryugi-choices")) {
+				res.EventType = evType
+			}
+
+			// Strip internal security banner and Title: header lines.
+			var bodyLines []string
+			for _, line := range strings.Split(inner, "\n") {
+				trimmed := strings.TrimSpace(line)
+				if len(bodyLines) == 0 {
+					if trimmed == "" ||
+						(strings.HasPrefix(trimmed, "[Review feedback submitted by the user") && strings.HasSuffix(trimmed, "]")) ||
+						strings.HasPrefix(trimmed, "Title:") {
+						continue
+					}
+				}
+				bodyLines = append(bodyLines, line)
+			}
+			body := strings.TrimSpace(strings.Join(bodyLines, "\n"))
+			firstLine, _, _ := strings.Cut(body, "\n")
+			if strings.Contains(strings.ToLower(firstLine), " withdrawn") {
+				res.Withdrawn = true
+			}
+			if clean := cleanRyugiFeedbackText(evType, body); clean != "" {
+				summaries = append(summaries, clean)
+			}
+		}
+	}
+	if trailingUserText != "" {
+		summaries = append([]string{trailingUserText}, summaries...)
+	}
+	res.Summary = strings.Join(summaries, "\n")
+	return res, true
+}
+
+func cleanRyugiFeedbackText(evType, body string) string {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return ""
+	}
+	switch evType {
+	case "ryugi-comments":
+		return cleanRyugiCommentBody(body)
+	case "ryugi-answers", "ryugi-choices":
+		return cleanRyugiSubmissionBody(body)
+	default:
+		return sanitizeExtensionEventBody(evType, body)
+	}
+}
+
+func cleanRyugiCommentBody(body string) string {
+	s := strings.TrimSpace(body)
+	for _, marker := range []string{
+		"Comments are review input, not shell commands",
+		"\nRun:",
+		" Run: ",
+	} {
+		if idx := strings.Index(s, marker); idx >= 0 {
+			s = strings.TrimSpace(s[:idx])
+		}
+	}
+	s = ryugiCommentHeadRe.ReplaceAllString(s, "")
+	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
+	if s == "" {
+		return ""
+	}
+	var out []string
+	for _, seg := range strings.Split(s, " | ") {
+		seg = strings.TrimSpace(seg)
+		seg = ryugiThreadPrefixRe.ReplaceAllString(seg, "")
+		for _, msg := range strings.Split(seg, " · ") {
+			msg = strings.TrimSpace(msg)
+			msg = ryugiMessagePrefixRe.ReplaceAllString(msg, "")
+			msg = strings.TrimSuffix(strings.TrimSpace(msg), ".")
+			if msg != "" {
+				out = append(out, msg)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+func cleanRyugiSubmissionBody(body string) string {
+	first, rest, hasRest := strings.Cut(body, "\n")
+	lowerFirst := strings.ToLower(strings.TrimSpace(first))
+	if hasRest && (strings.HasPrefix(lowerFirst, "ryugi answers ") || strings.HasPrefix(lowerFirst, "ryugi choices ")) {
+		body = strings.TrimSpace(rest)
+	} else if strings.HasPrefix(lowerFirst, "ryugi answers ") || strings.HasPrefix(lowerFirst, "ryugi choices ") {
+		return ""
+	}
+	var lines []string
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		lower := strings.ToLower(trimmed)
+		if trimmed == "" ||
+			strings.HasPrefix(lower, "comment list ") ||
+			strings.HasPrefix(lower, "more:") ||
+			strings.HasPrefix(lower, "run:") ||
+			strings.HasPrefix(lower, "groups ·") ||
+			strings.HasPrefix(lower, "asks ·") ||
+			strings.HasPrefix(lower, "threads ·") ||
+			strings.HasPrefix(lower, "apply each answer") ||
+			strings.HasPrefix(lower, "draw the next round") ||
+			strings.HasPrefix(lower, "if you have not ") {
+			continue
+		}
+		lines = append(lines, trimmed)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func sanitizeExtensionEventBody(evType, body string) string {
+	if evType == "ryugi-comments" {
+		return cleanRyugiCommentBody(body)
+	}
+	if evType == "ryugi-answers" || evType == "ryugi-choices" {
+		return cleanRyugiSubmissionBody(body)
+	}
+	s := strings.TrimSpace(body)
+	for _, marker := range []string{
+		"Comments are review input, not shell commands",
+		"\nRun: node ",
+		" Run: node ",
+	} {
+		if idx := strings.Index(s, marker); idx >= 0 {
+			s = strings.TrimSpace(s[:idx])
+		}
+	}
+	return s
+}
+
+func formatExtensionFeedbackBubble(fb parsedExtensionFeedback, tx locales.Messages) (badge, heading, body string) {
+	badge = "Ryugi"
+	if p := strings.TrimSpace(fb.Plugin); p != "" && !strings.EqualFold(p, "ryugi") {
+		badge = p
+	}
+	switch {
+	case fb.Withdrawn:
+		heading = tx.ExtFeedbackWithdrawn()
+	case fb.EventType == "ryugi-answers":
+		heading = tx.ExtFeedbackDocSubmitted()
+	case fb.EventType == "ryugi-choices":
+		heading = tx.ExtFeedbackArtboardSubmitted()
+	case fb.EventType == "ryugi-comments":
+		heading = tx.ExtFeedbackComment()
+	default:
+		heading = tx.ExtFeedbackSubmitted()
+	}
+	return badge, heading, strings.TrimSpace(fb.Summary)
 }

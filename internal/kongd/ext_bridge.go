@@ -4,6 +4,7 @@ package kongd
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,31 @@ import (
 
 // Ensure ExtensionManager satisfies agentsvc.ExtensionRuntimeBridge without circular imports.
 var _ agentsvc.ExtensionRuntimeBridge = (*ExtensionManager)(nil)
+
+// ExtensionAgentEnv returns version-invariant process-level isolation overrides
+// for Kong-spawned agent engines so that even direct invocations of ryugi.cjs
+// stay inside Kong's RYUGI_SERVER_HOME across Ryugi updates instead of spawning
+// a second Hub under ~/.ryugi/server.
+func (m *ExtensionManager) ExtensionAgentEnv() map[string]string {
+	if m == nil || !m.hasActive.Load() {
+		return nil
+	}
+	m.mu.RLock()
+	rec, ok := m.index.Items["ryugi"]
+	m.mu.RUnlock()
+	if !ok || !rec.Enabled || rec.State != ExtStateActive {
+		return nil
+	}
+	dataDir := m.pluginDataDir("ryugi")
+	rtDir := m.pluginRuntimeSocketDir("ryugi")
+	env := map[string]string{
+		"RYUGI_SERVER_HOME":     filepath.Join(dataDir, "server"),
+		"RYUGI_RUNTIME_DIR":     rtDir,
+		"RYUGI_HOSTS_CONFIG":    filepath.Join(dataDir, "hosts.json"),
+		"RYUGI_NO_UPDATE_CHECK": "1",
+	}
+	return env
+}
 
 // EnabledSkillDirs returns active extension skill directories filtered by project overrides and skill profile.
 func (m *ExtensionManager) EnabledSkillDirs(projectID, _ string) []agentsvc.ExtensionSkillDirSpec {
@@ -310,12 +336,32 @@ func (m *ExtensionManager) runSelectionHookCommand(
 		}
 		if json.Unmarshal([]byte(trimmed), &env) == nil {
 			if env.HookSpecificOutput != nil && env.HookSpecificOutput.AdditionalContext != "" {
-				return env.HookSpecificOutput.AdditionalContext, nil
+				trimmed = env.HookSpecificOutput.AdditionalContext
+			} else {
+				trimmed = env.AdditionalContext
 			}
-			return env.AdditionalContext, nil
 		}
 	}
+	if pluginID == "ryugi" {
+		trimmed = rewriteRyugiLauncherCommand(trimmed, bundleDir)
+	}
 	return trimmed, nil
+}
+
+func rewriteRyugiLauncherCommand(text, bundleDir string) string {
+	if text == "" || strings.TrimSpace(bundleDir) == "" {
+		return text
+	}
+	rel := filepath.Join("skills", "artifacts", "app", "ryugi.cjs")
+	candidates := []string{filepath.Join(bundleDir, rel)}
+	if resolved, err := filepath.EvalSymlinks(bundleDir); err == nil && resolved != "" && resolved != bundleDir {
+		candidates = append(candidates, filepath.Join(resolved, rel))
+	}
+	for _, launcher := range candidates {
+		text = strings.ReplaceAll(text, fmt.Sprintf(`node "%s"`, launcher), "ryugi")
+		text = strings.ReplaceAll(text, fmt.Sprintf(`node '%s'`, launcher), "ryugi")
+	}
+	return text
 }
 
 // NotifyStepObserved forwards live file/tool activity directly over HTTP when Ryugi's server-info
@@ -526,43 +572,97 @@ type ryugiServerInfo struct {
 	BoardURL string `json:"boardUrl"`
 	Port     int    `json:"port"`
 	Board    int    `json:"boardPort"`
+	PID      int    `json:"pid"`
+}
+
+func parseRyugiServerInfoFile(path string) (hubURL *url.URL, boardURL *url.URL, key string, pid int, err error) {
+	st, stErr := os.Lstat(path)
+	if stErr != nil || !st.Mode().IsRegular() {
+		return nil, nil, "", 0, errors.New("ryugi server-info not found or inactive")
+	}
+	var info ryugiServerInfo
+	raw, rErr := os.ReadFile(path)
+	if rErr != nil || json.Unmarshal(raw, &info) != nil || strings.TrimSpace(info.URL) == "" {
+		return nil, nil, "", 0, errors.New("ryugi server-info invalid")
+	}
+	u, uErr := url.Parse(strings.TrimSpace(info.URL))
+	if uErr != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
+		return nil, nil, "", 0, errors.New("ryugi server-info host must be loopback")
+	}
+	key = u.Query().Get("key")
+	var bu *url.URL
+	if strings.TrimSpace(info.BoardURL) != "" {
+		bu, _ = url.Parse(strings.TrimSpace(info.BoardURL))
+	}
+	if bu == nil {
+		p, _ := strconv.Atoi(u.Port())
+		boardPort := info.Board
+		if boardPort <= 0 && p >= 27319 {
+			boardPort = p + 10
+		}
+		if boardPort > 0 {
+			bu, _ = url.Parse(fmt.Sprintf("http://127.0.0.1:%d", boardPort))
+		}
+	}
+	return u, bu, key, info.PID, nil
+}
+
+func ryugiManagedProjectRegistered(serverDir, projectRoot string) bool {
+	want := strings.TrimSpace(projectRoot)
+	if want == "" {
+		return true
+	}
+	raw, err := os.ReadFile(filepath.Join(serverDir, "projects.json"))
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		Projects []struct {
+			Dir string `json:"dir"`
+		} `json:"projects"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return false
+	}
+	wantClean := filepath.Clean(want)
+	wantReal, _ := filepath.EvalSymlinks(wantClean)
+	for _, p := range doc.Projects {
+		if strings.TrimSpace(p.Dir) == "" {
+			continue
+		}
+		gotClean := filepath.Clean(p.Dir)
+		if gotClean == wantClean {
+			return true
+		}
+		if wantReal != "" {
+			if gotReal, err := filepath.EvalSymlinks(gotClean); err == nil && gotReal == wantReal {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// readRyugiServerInfo prefers Kong's own managed Ryugi Hub (under RYUGI_SERVER_HOME)
+// when it is alive and owns projectRoot, preventing external Ryugi CLIs of a different
+// version from overwriting <projectRoot>/.ryugi/artifacts/.state/server-info mid-session
+// and causing 404 JS-chunk white screens or comment-watcher split-brain.
+func (m *ExtensionManager) readRyugiServerInfo(projectRoot string) (hubURL *url.URL, boardURL *url.URL, key string, err error) {
+	if m != nil {
+		serverDir := filepath.Join(m.pluginDataDir("ryugi"), "server")
+		if hu, bu, k, pid, mErr := parseRyugiServerInfoFile(filepath.Join(serverDir, "server-info")); mErr == nil &&
+			pid > 0 && isPIDAlive(pid) && ryugiManagedProjectRegistered(serverDir, projectRoot) {
+			return hu, bu, k, nil
+		}
+	}
+	return readRyugiServerInfoVerified(projectRoot)
 }
 
 func readRyugiServerInfoVerified(projectRoot string) (hubURL *url.URL, boardURL *url.URL, key string, err error) {
-	var candFiles []string
 	if strings.TrimSpace(projectRoot) != "" {
-		candFiles = append(candFiles, filepath.Join(projectRoot, ".ryugi", "artifacts", ".state", "server-info"))
-	}
-	for _, f := range candFiles {
-		st, stErr := os.Lstat(f)
-		if stErr != nil || !st.Mode().IsRegular() {
-			continue
+		if hu, bu, k, _, pErr := parseRyugiServerInfoFile(filepath.Join(projectRoot, ".ryugi", "artifacts", ".state", "server-info")); pErr == nil {
+			return hu, bu, k, nil
 		}
-		var info ryugiServerInfo
-		raw, rErr := os.ReadFile(f)
-		if rErr != nil || json.Unmarshal(raw, &info) != nil || strings.TrimSpace(info.URL) == "" {
-			continue
-		}
-		u, uErr := url.Parse(strings.TrimSpace(info.URL))
-		if uErr != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
-			continue
-		}
-		key = u.Query().Get("key")
-		var bu *url.URL
-		if strings.TrimSpace(info.BoardURL) != "" {
-			bu, _ = url.Parse(strings.TrimSpace(info.BoardURL))
-		}
-		if bu == nil {
-			p, _ := strconv.Atoi(u.Port())
-			boardPort := info.Board
-			if boardPort <= 0 && p >= 27319 {
-				boardPort = p + 10
-			}
-			if boardPort > 0 {
-				bu, _ = url.Parse(fmt.Sprintf("http://127.0.0.1:%d", boardPort))
-			}
-		}
-		return u, bu, key, nil
 	}
 	return nil, nil, "", errors.New("ryugi server-info not found or inactive")
 }
@@ -591,8 +691,8 @@ func (m *ExtensionManager) resolveRyugiPreview(in PluginIssueViewTicketInput, al
 						!(ryugiArtifactExists(project.RootPath, in.Subpath) || agentsvc.ResolveRyugiReviewRef(project.RootPath, in.Subpath) != "") {
 						return session, project, worktree, true
 					}
-					if _, _, _, err := readRyugiServerInfoVerified(project.RootPath); err != nil {
-						if _, _, _, err := readRyugiServerInfoVerified(worktree); err == nil {
+					if _, _, _, err := m.readRyugiServerInfo(project.RootPath); err != nil {
+						if _, _, _, err := m.readRyugiServerInfo(worktree); err == nil {
 							return session, project, worktree, true
 						}
 					}
@@ -667,7 +767,7 @@ func (m *ExtensionManager) prepareRyugiPreview(ctx context.Context, session agen
 }
 
 func (m *ExtensionManager) ryugiPreviewRunning(ctx context.Context, projectRoot string) bool {
-	hub, _, _, err := readRyugiServerInfoVerified(projectRoot)
+	hub, _, _, err := m.readRyugiServerInfo(projectRoot)
 	if err != nil {
 		return false
 	}
@@ -690,7 +790,7 @@ func (m *ExtensionManager) ryugiPreviewRunning(ctx context.Context, projectRoot 
 }
 
 func (m *ExtensionManager) subscribeRyugiReview(ctx context.Context, sid, projectRoot, artifact string) error {
-	hub, _, key, err := readRyugiServerInfoVerified(projectRoot)
+	hub, _, key, err := m.readRyugiServerInfo(projectRoot)
 	if err != nil {
 		return err
 	}
@@ -725,7 +825,7 @@ func (m *ExtensionManager) subscribeRyugiReview(ctx context.Context, sid, projec
 }
 
 func (m *ExtensionManager) postRyugiAgentEvent(projectRoot string, payload map[string]any) {
-	u, _, key, err := readRyugiServerInfoVerified(projectRoot)
+	u, _, key, err := m.readRyugiServerInfo(projectRoot)
 	if err != nil || u == nil {
 		return
 	}
@@ -778,6 +878,11 @@ func (m *ExtensionManager) DeliverEvent(
 		return agentsvc.DeliverExtensionEventOutput{SessionClosed: true, Unsubscribe: true}, nil
 	}
 	in.PluginID = pid
+	if pid == "ryugi" {
+		curBundle := m.currentBundleDir(pid)
+		in.Body = rewriteRyugiLauncherCommand(in.Body, curBundle)
+		in.WakeMessage = rewriteRyugiLauncherCommand(in.WakeMessage, curBundle)
+	}
 	if strings.TrimSpace(in.DeliveryMode) == "" {
 		in.DeliveryMode = rec.EffectiveSetting(project.ID, "delivery_mode_when_busy", "queue")
 	}
@@ -885,7 +990,7 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	hubURL, boardURL, key, err := readRyugiServerInfoVerified(projRoot)
+	hubURL, boardURL, key, err := s.extMgr.readRyugiServerInfo(projRoot)
 	if err != nil || hubURL == nil {
 		http.Error(w, "Ryugi local hub is not running for this project yet.", http.StatusBadGateway)
 		return
@@ -938,6 +1043,10 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	wantsGzip := r.Method == http.MethodGet &&
+		r.Header.Get("Range") == "" &&
+		strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip")
+
 	rp := &httputil.ReverseProxy{
 		Director: func(req *http.Request) {
 			req.URL.Scheme = "http"
@@ -959,7 +1068,12 @@ func (s *Server) handleExtHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if viewHub != "" && viewBoard != "" && boardURL != nil {
-				return rewriteRyugiViewResponse(resp, hubURL.Port(), boardURL.Port(), viewHub, viewBoard)
+				if err := rewriteRyugiViewResponse(resp, hubURL.Port(), boardURL.Port(), viewHub, viewBoard); err != nil {
+					return err
+				}
+			}
+			if wantsGzip {
+				maybeGzipExtResponse(resp)
 			}
 			return nil
 		},
@@ -1016,6 +1130,64 @@ func rewriteRyugiViewResponse(resp *http.Response, hubPort, boardPort, viewHub, 
 	resp.ContentLength = int64(len(raw))
 	resp.Header.Set("Content-Length", strconv.Itoa(len(raw)))
 	return nil
+}
+
+func isCompressibleExtContentType(contentType string) bool {
+	ct := strings.ToLower(strings.TrimSpace(contentType))
+	if idx := strings.IndexByte(ct, ';'); idx >= 0 {
+		ct = strings.TrimSpace(ct[:idx])
+	}
+	switch ct {
+	case "application/javascript", "text/javascript", "text/css", "text/html",
+		"application/json", "image/svg+xml", "application/wasm":
+		return true
+	default:
+		return false
+	}
+}
+
+// maybeGzipExtResponse streams gzip-compressed JS/CSS/HTML/JSON/WASM payloads
+// when the upstream extension hub serves them uncompressed (for example Ryugi's
+// 7.7 MB document editor bundle), cutting remote/mobile transfer size ~4x.
+func maybeGzipExtResponse(resp *http.Response) {
+	if resp == nil || resp.StatusCode != http.StatusOK || resp.Body == nil ||
+		resp.Header.Get("Content-Encoding") != "" ||
+		!isCompressibleExtContentType(resp.Header.Get("Content-Type")) {
+		return
+	}
+	if resp.ContentLength >= 0 && resp.ContentLength < 1024 {
+		return
+	}
+	origBody := resp.Body
+	pr, pw := io.Pipe()
+	go func() {
+		defer origBody.Close()
+		gw, err := gzip.NewWriterLevel(pw, gzip.BestSpeed)
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		if _, err := io.Copy(gw, origBody); err != nil {
+			_ = gw.Close()
+			_ = pw.CloseWithError(err)
+			return
+		}
+		if err := gw.Close(); err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		_ = pw.Close()
+	}()
+	resp.Body = pr
+	resp.ContentLength = -1
+	resp.Header.Del("Content-Length")
+	resp.Header.Del("Content-MD5")
+	resp.Header.Del("Accept-Ranges")
+	resp.Header.Del("ETag")
+	resp.Header.Set("Content-Encoding", "gzip")
+	if !strings.Contains(strings.ToLower(resp.Header.Get("Vary")), "accept-encoding") {
+		resp.Header.Add("Vary", "Accept-Encoding")
+	}
 }
 
 func proxyExtWebSocket(w http.ResponseWriter, r *http.Request, upstream *url.URL, restPath, key string, prepareHeaders func(*http.Request)) {

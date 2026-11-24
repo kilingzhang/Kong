@@ -1917,6 +1917,11 @@ func (s *Service) withServerEnv(env []string) []string {
 	if s.serverEndpoint != "" {
 		env = replaceOrSetEnv(env, "KONG_SERVER", s.serverEndpoint)
 	}
+	for k, v := range s.extensionAgentEnv() {
+		if k != "" && v != "" {
+			env = replaceOrSetEnv(env, k, v)
+		}
+	}
 	return env
 }
 

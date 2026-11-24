@@ -132,6 +132,22 @@ func (s *Service) SetExtensionBridge(b ExtensionRuntimeBridge) {
 	s.InvalidateAllExtensionCaches()
 }
 
+type extensionAgentEnvProvider interface {
+	ExtensionAgentEnv() map[string]string
+}
+
+func (s *Service) extensionAgentEnv() map[string]string {
+	b := s.ExtensionBridge()
+	if b == nil || !b.HasActiveExtensions() {
+		return nil
+	}
+	provider, ok := b.(extensionAgentEnvProvider)
+	if !ok {
+		return nil
+	}
+	return provider.ExtensionAgentEnv()
+}
+
 // ExtensionBridge returns the attached ExtensionRuntimeBridge, if any.
 func (s *Service) ExtensionBridge() ExtensionRuntimeBridge {
 	if s.extInbox == nil {
@@ -464,6 +480,42 @@ func (s *Service) DeliverExtensionEvent(
 	}
 	_, duplicate := rs.dedup[evID]
 	notifyOnly := strings.EqualFold(in.DeliveryMode, "notify_only")
+	deferComment := strings.EqualFold(pluginID, "ryugi") && evType == "ryugi-comments"
+	if deferComment {
+		if !duplicate {
+			if len(rs.dedup) >= maxExtensionDedupEntries {
+				clear(rs.dedup)
+			}
+			rs.dedup[evID] = now.Add(5 * time.Minute)
+			if !notifyOnly {
+				s.extInbox.bySess[sid] = append(s.extInbox.bySess[sid], ExtensionInboxItem{
+					ID:               "inbox-" + evID,
+					EventID:          evID,
+					PluginID:         pluginID,
+					SessionID:        sid,
+					ProjectRoot:      firstNonEmptyString(workspace, proj.RootPath),
+					ArtifactSlug:     in.Artifact,
+					EventType:        evType,
+					Title:            title,
+					WakeMessage:      body,
+					DeliveryMode:     strings.TrimSpace(in.DeliveryMode),
+					ReceiptToken:     evID,
+					Artifact:         artMeta,
+					RawPayload:       slices.Clone(in.Event),
+					CreatedAtMs:      now.UnixMilli(),
+					DeferUntilSubmit: true,
+				})
+			}
+		}
+		s.extInbox.mu.Unlock()
+		return DeliverExtensionEventOutput{
+			Delivered:    true,
+			Deduplicated: duplicate,
+			Queued:       !notifyOnly,
+			Receipt:      evID,
+			SessionID:    sid,
+		}, nil
+	}
 	busy := s.isSessionBusyForQueue(sid, sess)
 	if now.Sub(rs.windowStart) > time.Minute {
 		rs.windowStart = now
@@ -731,7 +783,7 @@ func (s *Service) HasPendingExtensionInbox(sessionID string) bool {
 	s.extInbox.mu.Lock()
 	defer s.extInbox.mu.Unlock()
 	for _, it := range s.extInbox.bySess[sessionID] {
-		if _, claimed := s.extInbox.receiptWakes[sessionID][it.ID]; it.ConsumedAtMs == nil && !claimed {
+		if _, claimed := s.extInbox.receiptWakes[sessionID][it.ID]; it.ConsumedAtMs == nil && !it.DeferUntilSubmit && !claimed {
 			return true
 		}
 	}
@@ -812,6 +864,16 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 	if card.ID == "" {
 		card.ID = fmt.Sprintf("art-%s-%s-%s", card.PluginID, card.Kind, card.Slug)
 	}
+	if card.PluginID == "ryugi" && card.OpaqueID == "" {
+		card.OpaqueID = readRyugiArtifactOpaqueID(projRoot, card.Kind+"/"+card.Slug)
+	}
+	if card.PluginID == "ryugi" && card.Kind == "document" &&
+		(card.Title == "" || card.Title == card.Slug || card.Title == card.Kind+" / "+card.Slug || card.Title == card.Kind+"/"+card.Slug ||
+			(card.OpaqueID != "" && (card.Title == card.OpaqueID || card.Title == card.Kind+" / "+card.OpaqueID || card.Title == card.Kind+"/"+card.OpaqueID))) {
+		if docTitle := readRyugiDocumentTitle(projRoot, card.Kind+"/"+card.Slug); docTitle != "" {
+			card.Title = docTitle
+		}
+	}
 	if card.Title == "" {
 		card.Title = fmt.Sprintf("%s / %s", card.Kind, card.Slug)
 	}
@@ -825,9 +887,6 @@ func (s *Service) NotifyExtensionArtifact(_ context.Context, in NotifyArtifactIn
 	card.ProjectID = proj.ID
 	card.SessionID = sid
 	card.ProjectRoot = projRoot
-	if card.PluginID == "ryugi" && card.OpaqueID == "" {
-		card.OpaqueID = readRyugiArtifactOpaqueID(projRoot, card.Kind+"/"+card.Slug)
-	}
 	if card.PreviewRoute == "" {
 		card.PreviewRoute = fmt.Sprintf("/ext/%s/hub/%s/%s", card.PluginID, card.Kind, card.Slug)
 	}

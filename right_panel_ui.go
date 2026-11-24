@@ -50,9 +50,11 @@ type rightPanelSurface struct {
 	BrowserErr             string
 	BrowserView            *mygo.WebView
 	BrowserRefreshing      bool
+	BrowserCrashRecoveries int
 	ExtensionPreview       *extensionArtifactPreview
 	ExtensionPreviewCancel context.CancelFunc
 	ExtensionTicketErr     bool
+	ExtensionLocale        string
 	InlineRyugi            *inlineRyugiPreview
 }
 
@@ -1488,6 +1490,11 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 								} else if strings.TrimSpace(tabTitle) == "" {
 									tabTitle = tx.RpSurfaceRemoteDesktop()
 								}
+							} else if surfItem.Kind == rpKindBrowser && surfItem.ExtensionPreview != nil {
+								if resolved := a.resolvedInlineRyugiTitle(surfItem.ExtensionPreview); resolved != "" &&
+									(isPlaceholderArtifactTitle(surfItem.ExtensionPreview.card) || strings.TrimSpace(tabTitle) == "" || strings.TrimSpace(tabTitle) == strings.TrimSpace(surfItem.ExtensionPreview.card.Title)) {
+									tabTitle = resolved
+								}
 							}
 							tabRow := ui.Row(c.Key("rp-tab-"+surfItem.ID)).Height(tabH).Padding(0, 6, 0, 10).Radius(8).Gap(5).
 								AlignItems(ui.Center).Shrink(0)
@@ -1730,7 +1737,14 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 				}
 			})
 
-			// Right: [Maximize ↗/↙] [Terminal _] [RightPanel |]
+			// Right: [Reload ↻ (Ryugi)] [Maximize ↗/↙] [Terminal _] [RightPanel |]
+			var activeTopSurf *rightPanelSurface
+			for _, s := range rp.surfaces {
+				if s.ID == rp.activeSurfaceID {
+					activeTopSurf = s
+					break
+				}
+			}
 			rightGap := float32(4)
 			hdrBtnSize := a.touchControlSize(c, 24)
 			if touch && (a.viewport.SlideOverInspector || (contentPaneW > 0 && contentPaneW < 460)) {
@@ -1764,6 +1778,31 @@ func (a *app) renderRightPanelBlock(c *ui.Context, t *ui.Theme, p uiPalette, m U
 						if run != nil {
 							run()
 						}
+					})
+				}
+
+				if activeTopSurf != nil && activeTopSurf.Kind == rpKindBrowser && activeTopSurf.InlineRyugi != nil {
+					ryugiSurf := activeTopSurf
+					reloadBtn := ui.ButtonBase(c.Key("rp-ryugi-reload-"+ryugiSurf.ID)).Size(hdrBtnSize, hdrBtnSize).Radius(8).Center().Shrink(0).
+						Label(tx.RpBrowserReload()).Tooltip(tx.RpBrowserReload()).Disabled(ryugiSurf.BrowserRefreshing)
+					fg := headerActionTone
+					if ryugiSurf.BrowserRefreshing {
+						fg = headerActionTone.Alpha(0.42)
+					} else if reloadBtn.Pressed() {
+						reloadBtn.Background(p.Pressed)
+						fg = p.Text
+					} else if touchHover(c, reloadBtn) {
+						reloadBtn.Background(p.Hover)
+						fg = p.Text
+					}
+					applyTouchPressScale(c, reloadBtn, 0.92, disableMotion)
+					reloadBtn.Children(func() {
+						refreshIcon.actionView(c, fg)
+					})
+					reloadBtn.OnClick(func() {
+						a.touchHapticSelection(c)
+						a.reloadRightPanelBrowser(ryugiSurf)
+						c.Services().Invalidate()
 					})
 				}
 
@@ -1977,9 +2016,62 @@ func normalizeRightPanelBrowserURL(raw string) string {
 	return s
 }
 
+func rightPanelBrowserMatchesLoadError(s *rightPanelSurface, err *mygo.LoadError) bool {
+	if s == nil || err == nil || err.Code == -999 || err.Code == 102 {
+		return false
+	}
+	errURL := strings.TrimSpace(err.URL)
+	if errURL == "" {
+		return true
+	}
+	if strings.TrimRight(errURL, "/") == strings.TrimRight(strings.TrimSpace(s.BrowserURL), "/") {
+		return true
+	}
+	if s.ExtensionPreview != nil {
+		if wantOrigin := extensionViewOrigin(s.BrowserURL); wantOrigin != "" && extensionViewOrigin(errURL) == wantOrigin {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *app) handleRightPanelBrowserRenderProcessGone(s *rightPanelSurface, wv *mygo.WebView, reason string) {
+	if s == nil || s.BrowserView != wv {
+		return
+	}
+	if wv != nil && !wv.IsDestroyed() {
+		wv.Destroy()
+	}
+	s.BrowserView = nil
+	if s.ExtensionPreview != nil {
+		if s.BrowserCrashRecoveries < 1 {
+			s.BrowserCrashRecoveries++
+			if s.InlineRyugi != nil && !a.inlineRyugiCanFinish(s.InlineRyugi, s.ExtensionPreview) {
+				s.BrowserURL = ""
+				a.invalidateAllWindows()
+				return
+			}
+			a.loadExtensionArtifactPreview(s.ExtensionPreview, s)
+			return
+		}
+		s.BrowserErr = firstNonEmptyString(strings.TrimSpace(reason), "Web view process terminated.")
+		a.invalidateAllWindows()
+		return
+	}
+	if s.BrowserCrashRecoveries < 1 && s.BrowserURL != "" {
+		s.BrowserCrashRecoveries++
+		a.navigateRightPanelBrowser(s, s.BrowserURL)
+		a.invalidateAllWindows()
+		return
+	}
+	s.BrowserErr = firstNonEmptyString(strings.TrimSpace(reason), "Web view process terminated.")
+	a.invalidateAllWindows()
+}
+
 func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 	norm := normalizeRightPanelBrowserURL(rawURL)
 	originURL := s.BrowserURL
+	sameURL := originURL != "" && originURL == norm
 	s.BrowserURL = norm
 	s.BrowserDraft = norm
 	s.BrowserErr = ""
@@ -1995,22 +2087,66 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 		s.BrowserErr = "Only http:// and https:// URLs are supported."
 		return
 	}
+	var extLocaleTag string
+	if s.ExtensionPreview != nil {
+		extLocaleTag, _, _ = extensionBrowserLocale(a.extensionEffectiveLocale())
+		if s.BrowserView != nil && !s.BrowserView.IsDestroyed() && s.ExtensionLocale != extLocaleTag {
+			s.BrowserView.Destroy()
+			s.BrowserView = nil
+		}
+		s.ExtensionLocale = extLocaleTag
+	} else if s.ExtensionLocale != "" {
+		if s.BrowserView != nil && !s.BrowserView.IsDestroyed() {
+			s.BrowserView.Destroy()
+			s.BrowserView = nil
+		}
+		s.ExtensionLocale = ""
+	}
 	if a.runtimeReady && a.win != nil && !a.win.IsDestroyed() {
+		created := false
 		if s.BrowserView == nil || s.BrowserView.IsDestroyed() {
-			wv, wErr := a.win.NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", Page: mygo.PageOptions{Untrusted: true}})
+			pageOpts := mygo.PageOptions{Untrusted: true}
+			if s.ExtensionPreview != nil {
+				pageOpts.PreloadScript = extensionLocalePreloadScript(extLocaleTag)
+				pageOpts.PreloadAllFrames = true
+			}
+			wv, wErr := a.win.NewWebView(mygo.WebViewOptions{BackgroundColor: "#ffffff", Page: pageOpts})
 			if wErr != nil {
 				s.BrowserErr = wErr.Error()
 				return
 			}
 			s.BrowserView = wv
+			created = true
+			wv.Page().OnDidFinishLoad(func() {
+				if s.BrowserView == wv {
+					s.BrowserCrashRecoveries = 0
+				}
+			})
 			wv.Page().OnDidFailLoad(func(err *mygo.LoadError) {
-				if s.BrowserView == wv && err.URL == s.BrowserURL && err.Code != -999 {
-					s.BrowserErr = err.Description
+				if s.BrowserView == wv && rightPanelBrowserMatchesLoadError(s, err) {
+					s.BrowserErr = firstNonEmptyString(strings.TrimSpace(err.Description), "Failed to load page.")
 					a.invalidateAllWindows()
 				}
 			})
+			wv.Page().OnRenderProcessGone(func(reason string) {
+				a.handleRightPanelBrowserRenderProcessGone(s, wv, reason)
+			})
+			wv.Page().OnPageTitleUpdated(func(ev *mygo.TitleEvent) {
+				if s.BrowserView != wv || s.ExtensionPreview == nil || ev == nil {
+					return
+				}
+				title := strings.TrimSpace(ev.Title)
+				if title == "" || title == "Ryugi" || title == "Artifacts · Ryugi" || title == s.Title {
+					return
+				}
+				s.Title = title
+				a.rememberInlineRyugiTitle(s.ExtensionPreview, title)
+				a.invalidateAllWindows()
+			})
 		}
-		if lErr := s.BrowserView.Page().LoadURL(norm); lErr != nil {
+		if !created && sameURL && s.ExtensionPreview != nil {
+			s.BrowserView.Page().ReloadIgnoringCache()
+		} else if lErr := s.BrowserView.Page().LoadURL(norm); lErr != nil {
 			s.BrowserErr = lErr.Error()
 			return
 		}
@@ -2023,6 +2159,9 @@ func (a *app) navigateRightPanelBrowser(s *rightPanelSurface, rawURL string) {
 }
 
 func (a *app) reloadRightPanelBrowser(s *rightPanelSurface) {
+	if s != nil {
+		s.BrowserCrashRecoveries = 0
+	}
 	if s.ExtensionPreview != nil {
 		a.loadExtensionArtifactPreview(s.ExtensionPreview, s)
 		return
@@ -2040,12 +2179,7 @@ func (a *app) renderRightPanelBrowserSurface(
 	tx locales.Messages, rpID string, s *rightPanelSurface, ownerChat *UIBlock,
 ) {
 	if s.InlineRyugi != nil {
-		ui.Row(c.Key("rp-ryugi-toolbar-"+s.ID)).FillWidth().Height(36).Shrink(0).Padding(0, 8).
-			AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			a.renderRyugiHeaderButton(c, p, "rp-ryugi-reload-"+s.ID, tx.RpBrowserReload(), refreshIcon, 28,
-				s.BrowserRefreshing, func() { a.reloadRightPanelBrowser(s) })
-		})
-		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(0, 8, 8).Children(func() {
+		ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
 			a.renderRyugiPage(c, t, p, tx, s, true)
 		})
 		return

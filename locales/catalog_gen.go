@@ -35520,6 +35520,16 @@ func (msgs Messages) ExtArtifactOpenLargerPreview() string {
 	return Catalog.Format(msgs.locale, "extArtifactOpenLargerPreview", nil)
 }
 
+// ExtArtifactResizePreview says "Resize Preview"
+// in the language the app shows.
+func ExtArtifactResizePreview() string { return In(i18n.Locale()).ExtArtifactResizePreview() }
+
+// ExtArtifactResizePreview says "Resize Preview"
+// in the language of msgs.
+func (msgs Messages) ExtArtifactResizePreview() string {
+	return Catalog.Format(msgs.locale, "extArtifactResizePreview", nil)
+}
+
 // ExtArtifactLoadingPreview says "Loading preview…"
 // in the language the app shows.
 func ExtArtifactLoadingPreview() string { return In(i18n.Locale()).ExtArtifactLoadingPreview() }
@@ -35550,6 +35560,56 @@ func ExtArtifactSubmittedSummary(summary string) string {
 // in the language of msgs.
 func (msgs Messages) ExtArtifactSubmittedSummary(summary string) string {
 	return Catalog.Format(msgs.locale, "extArtifactSubmittedSummary", map[string]any{"summary": summary})
+}
+
+// ExtFeedbackDocSubmitted says "Submitted document feedback"
+// in the language the app shows.
+func ExtFeedbackDocSubmitted() string { return In(i18n.Locale()).ExtFeedbackDocSubmitted() }
+
+// ExtFeedbackDocSubmitted says "Submitted document feedback"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackDocSubmitted() string {
+	return Catalog.Format(msgs.locale, "extFeedbackDocSubmitted", nil)
+}
+
+// ExtFeedbackArtboardSubmitted says "Submitted artboard choices"
+// in the language the app shows.
+func ExtFeedbackArtboardSubmitted() string { return In(i18n.Locale()).ExtFeedbackArtboardSubmitted() }
+
+// ExtFeedbackArtboardSubmitted says "Submitted artboard choices"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackArtboardSubmitted() string {
+	return Catalog.Format(msgs.locale, "extFeedbackArtboardSubmitted", nil)
+}
+
+// ExtFeedbackComment says "Review comment"
+// in the language the app shows.
+func ExtFeedbackComment() string { return In(i18n.Locale()).ExtFeedbackComment() }
+
+// ExtFeedbackComment says "Review comment"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackComment() string {
+	return Catalog.Format(msgs.locale, "extFeedbackComment", nil)
+}
+
+// ExtFeedbackSubmitted says "Submitted review feedback"
+// in the language the app shows.
+func ExtFeedbackSubmitted() string { return In(i18n.Locale()).ExtFeedbackSubmitted() }
+
+// ExtFeedbackSubmitted says "Submitted review feedback"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackSubmitted() string {
+	return Catalog.Format(msgs.locale, "extFeedbackSubmitted", nil)
+}
+
+// ExtFeedbackWithdrawn says "Withdrew review submission"
+// in the language the app shows.
+func ExtFeedbackWithdrawn() string { return In(i18n.Locale()).ExtFeedbackWithdrawn() }
+
+// ExtFeedbackWithdrawn says "Withdrew review submission"
+// in the language of msgs.
+func (msgs Messages) ExtFeedbackWithdrawn() string {
+	return Catalog.Format(msgs.locale, "extFeedbackWithdrawn", nil)
 }
 
 // ExtArtifactKindDocument says "Document"

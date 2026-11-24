@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"kong/internal/agentsvc"
@@ -157,5 +159,351 @@ func TestInlineRyugiPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 	a.closeInlineRyugiSession(blk.SessionID)
 	if a.extUI.bridge.instances[bridgeKey] != nil || len(a.extUI.inlineRyugi.previews) != 0 {
 		t.Fatal("session cleanup did not close its idle previews and origin")
+	}
+}
+
+func TestInlineRyugiPreviewAdaptiveHeightAndResize(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+	wl := a.ensureLayout()
+	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	blk.SessionID = "adaptive-height-session"
+
+	pv := a.agent.ensurePaneView(blk.ID)
+	card := agentsvc.ArtifactCardMeta{PluginID: "ryugi", Kind: "document", Slug: "spec", Title: "Spec", ProjectRoot: t.TempDir()}
+	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
+	page := a.ensureInlineRyugiPreview(preview, a.inlineRyugiArtifactKey(preview))
+
+	var gotTall, gotLaptop, gotSplit, gotMobile, gotCustom, gotErr float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		pv.composerH = 140
+		pv.chatViewportBounds = ui.Rect{W: 900, H: 1160}
+		gotTall, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+
+		pv.chatViewportBounds = ui.Rect{W: 900, H: 736}
+		gotLaptop, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+
+		pv.composerH = 0
+		pv.chatViewportBounds = ui.Rect{W: 900, H: 360}
+		gotSplit, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+
+		pv.chatViewportBounds = ui.Rect{W: 390, H: 600}
+		gotMobile, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 48, true)
+
+		pv.chatViewportBounds = ui.Rect{W: 900, H: 1000}
+		page.customHeight = 840
+		gotCustom, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+
+		page.surface.BrowserErr = "boom"
+		gotErr, _, _ = a.inlineRyugiPreviewHeight(c, blk.ID, page, 44, false)
+		page.surface.BrowserErr = ""
+		page.customHeight = 0
+	}, 1000, 1200)
+	tt.Frame()
+
+	if gotTall <= 700 || gotTall > 760 {
+		t.Fatalf("tall desktop viewport height = %.1f, want (700, 760]", gotTall)
+	}
+	if gotLaptop < 400 || gotLaptop > 470 {
+		t.Fatalf("laptop viewport height (with floating composer) = %.1f, want [400, 470]", gotLaptop)
+	}
+	if gotSplit < 240 || gotSplit > 290 {
+		t.Fatalf("split desktop viewport height = %.1f, want [240, 290]", gotSplit)
+	}
+	if gotMobile <= 400 || gotMobile > 460 {
+		t.Fatalf("mobile viewport height = %.1f, want (400, 460]", gotMobile)
+	}
+	if gotCustom != 840 {
+		t.Fatalf("custom dragged height = %.1f, want 840", gotCustom)
+	}
+	if gotErr != 102 {
+		t.Fatalf("error state height = %.1f, want 102", gotErr)
+	}
+}
+
+func TestInlineRyugiCardUsesResolvedTitleOverOpaqueID(t *testing.T) {
+	a := newApp()
+	wl := a.ensureLayout()
+	blk := wl.Blocks[wl.activeWindow().FocusedBlockID]
+	root := t.TempDir()
+	card := agentsvc.ArtifactCardMeta{
+		PluginID:    "ryugi",
+		Kind:        "document",
+		Slug:        "E4eV65etY9OClkCE0JjMC",
+		Title:       "document / E4eV65etY9OClkCE0JjMC",
+		ProjectRoot: root,
+	}
+	preview := a.extensionArtifactPreviewFor(blk.ID, localServerID, card)
+	if got := a.resolvedInlineRyugiTitle(preview); got != "document / E4eV65etY9OClkCE0JjMC" {
+		t.Fatalf("initial title = %q", got)
+	}
+	a.rememberInlineRyugiTitle(preview, "Kong 通用会话翻译插件设计规范")
+	if got := a.resolvedInlineRyugiTitle(preview); got != "Kong 通用会话翻译插件设计规范" {
+		t.Fatalf("resolved title = %q, want %q", got, "Kong 通用会话翻译插件设计规范")
+	}
+}
+
+func TestInlineRyugiRevealFromPinnedBottomStaysAtCard(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, tt, proj, sess, blkID := newM2AppHarness(t, nil)
+	sessID := sess.ID
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+
+	sv := a.agent.ensureSessionView(sessID)
+	artItem := &agentRenderItem{
+		ID:        "art-doc-1",
+		uiKey:     "art-doc-1",
+		TurnID:    "t-0",
+		Kind:      agentsvc.TurnItemKindExtensionArtifact,
+		Completed: true,
+		Status:    "completed",
+		ArtifactCard: &agentsvc.ArtifactCardMeta{
+			ID:          "art-ryugi-document-SdS69ImT5fQoRBwZzVboX",
+			PluginID:    "ryugi",
+			Kind:        "document",
+			Slug:        "SdS69ImT5fQoRBwZzVboX",
+			Title:       "document / SdS69ImT5fQoRBwZzVboX",
+			ProjectRoot: proj.RootPath,
+			Status:      "submitted",
+			Feedback:    &agentsvc.ArtifactFeedbackReceipt{EventID: "ev-1", SubmittedAtMs: 1000, Summary: "submitted"},
+		},
+	}
+	items := []*agentRenderItem{
+		{ID: "u-0", uiKey: "u-0", TurnID: "t-0", Kind: "user", Text: "Draft the design doc.", Completed: true},
+		{ID: "a-0", uiKey: "a-0", TurnID: "t-0", Kind: "assistant", Text: "Created review document.", Completed: true},
+		artItem,
+	}
+	for i := 1; i <= 5; i++ {
+		items = append(items,
+			&agentRenderItem{
+				ID: fmt.Sprintf("u-%d", i), uiKey: fmt.Sprintf("u-%d", i), TurnID: fmt.Sprintf("t-%d", i),
+				Kind: "user", Text: fmt.Sprintf("Follow-up question %d with enough text to scroll past the inline Ryugi card.", i), Completed: true,
+			},
+			&agentRenderItem{
+				ID: fmt.Sprintf("a-%d", i), uiKey: fmt.Sprintf("a-%d", i), TurnID: fmt.Sprintf("t-%d", i),
+				Kind: "assistant", Text: fmt.Sprintf("Detailed response %d with multiple sentences explaining architecture, trade-offs, and http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX for review.", i), Completed: true,
+			},
+		)
+	}
+	// Active thinking turn at the bottom, matching the live streaming state.
+	items = append(items,
+		&agentRenderItem{ID: "u-live", uiKey: "u-live", TurnID: "t-live", Kind: "user", Text: "Apply feedback.", Completed: true},
+		&agentRenderItem{ID: "th-live", uiKey: "th-live", TurnID: "t-live", Kind: "thought", Text: "Working on updates...", Status: "running"},
+	)
+	for _, it := range items {
+		sv.indexRenderItem(it)
+	}
+	sv.items = items
+	sv.status = "running"
+	sv.activeTurnID = "t-live"
+	sv.contentSeq++
+
+	pv := a.agent.ensurePaneView(blkID)
+	pv.pinnedBottom = true
+	pv.scroll.Y = 1e9
+	tt.Frame()
+	tt.Frame()
+
+	if !pv.pinnedBottom || pv.scroll.MaxY < 200 || pv.scroll.MaxY-pv.scroll.Y > 2 {
+		t.Fatalf("expected timeline pinned at bottom before link click: pinned=%v Y=%.1f MaxY=%.1f", pv.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	}
+
+	if !a.openAgentRyugiArtifactLink(blkID, "", "http://localhost:27320/document/SdS69ImT5fQoRBwZzVboX") {
+		t.Fatal("expected Ryugi artifact link to be handled")
+	}
+
+	// Frame 1 executes ScrollIntoView; Frame 2 & 3 simulate subsequent frames and
+	// live streaming updates that previously snapped the viewport back to bottom.
+	tt.Frame()
+	frame1Y := pv.scroll.Y
+	tt.Frame()
+	sv.contentSeq++
+	tt.Frame()
+	tt.Frame()
+
+	if pv.pinnedBottom {
+		t.Fatalf("expected pinnedBottom=false after revealing inline Ryugi card (frame1Y=%.1f finalY=%.1f MaxY=%.1f)", frame1Y, pv.scroll.Y, pv.scroll.MaxY)
+	}
+	if pv.scroll.MaxY-pv.scroll.Y < 100 {
+		t.Fatalf("expected viewport to stay scrolled up at inline Ryugi card instead of snapping back to bottom: frame1Y=%.1f finalY=%.1f MaxY=%.1f", frame1Y, pv.scroll.Y, pv.scroll.MaxY)
+	}
+}
+
+func TestInlineRyugiRevealFromOffscreenCollapsedTurn(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, tt, proj, sess, blkID := newM2AppHarness(t, nil)
+	sessID := sess.ID
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+
+	sv := a.agent.ensureSessionView(sessID)
+	var items []*agentRenderItem
+	// Add 14 turns (> collapseMinTurns=8) with the Ryugi card in turn 2 so turn 2
+	// is eligible for offscreen virtualization while scrolled to the bottom.
+	for i := 0; i < 14; i++ {
+		tid := fmt.Sprintf("t-%d", i)
+		items = append(items,
+			&agentRenderItem{
+				ID: fmt.Sprintf("u-%d", i), uiKey: fmt.Sprintf("u-%d", i), TurnID: tid,
+				Kind: "user", Text: fmt.Sprintf("Turn %d user prompt with context to ensure vertical overflow.", i), Completed: true,
+			},
+			&agentRenderItem{
+				ID: fmt.Sprintf("a-%d", i), uiKey: fmt.Sprintf("a-%d", i), TurnID: tid,
+				Kind: "assistant", Text: fmt.Sprintf("Turn %d assistant reply with several lines of explanation so each turn has substantial height in the chat timeline.", i), Completed: true,
+			},
+		)
+		if i == 2 {
+			items = append(items, &agentRenderItem{
+				ID:        "art-doc-offscreen",
+				uiKey:     "art-doc-offscreen",
+				TurnID:    tid,
+				Kind:      agentsvc.TurnItemKindExtensionArtifact,
+				Completed: true,
+				Status:    "completed",
+				ArtifactCard: &agentsvc.ArtifactCardMeta{
+					ID:          "art-ryugi-document-OffscreenDoc123",
+					PluginID:    "ryugi",
+					Kind:        "document",
+					Slug:        "OffscreenDoc123",
+					Title:       "Offscreen Ryugi Spec",
+					ProjectRoot: proj.RootPath,
+					Status:      "submitted",
+					Feedback:    &agentsvc.ArtifactFeedbackReceipt{EventID: "ev-off", SubmittedAtMs: 1000, Summary: "submitted"},
+				},
+			})
+		}
+	}
+	for _, it := range items {
+		sv.indexRenderItem(it)
+	}
+	sv.items = items
+	sv.contentSeq++
+
+	pv := a.agent.ensurePaneView(blkID)
+	pv.pinnedBottom = true
+	pv.scroll.Y = 1e9
+	// Render enough frames to populate turnHeights and collapse offscreen turns.
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	if !pv.pinnedBottom || pv.scroll.MaxY < 500 || pv.scroll.MaxY-pv.scroll.Y > 2 {
+		t.Fatalf("expected overflowing timeline pinned at bottom: pinned=%v Y=%.1f MaxY=%.1f", pv.pinnedBottom, pv.scroll.Y, pv.scroll.MaxY)
+	}
+
+	if !a.openAgentRyugiArtifactLink(blkID, "", "http://localhost:27320/document/OffscreenDoc123") {
+		t.Fatal("expected offscreen Ryugi artifact link to be handled")
+	}
+
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	if pv.pinnedBottom {
+		t.Fatalf("expected pinnedBottom=false after revealing offscreen inline Ryugi card: Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+	}
+	if pv.scroll.MaxY-pv.scroll.Y < 300 {
+		t.Fatalf("expected viewport to scroll up to offscreen Ryugi card and stay there: Y=%.1f MaxY=%.1f", pv.scroll.Y, pv.scroll.MaxY)
+	}
+}
+
+func TestRightPanelRyugiReloadInUnifiedHeader(t *testing.T) {
+	t.Setenv("KONG_PREFERENCES_PATH", filepath.Join(t.TempDir(), "preferences.json"))
+	_, a, tt, proj, sess, blkID := newM2AppHarness(t, nil)
+	a.prefs.Interface.Language = "en"
+	a.motion = int(motionOff)
+
+	card := agentsvc.ArtifactCardMeta{
+		ID:          "art-ryugi-document-m0vmlAU333SpnIo2784GS",
+		PluginID:    "ryugi",
+		Kind:        "document",
+		Slug:        "m0vmlAU333SpnIo2784GS",
+		Title:       "document / m0vmlAU333SpnIo2784GS",
+		ProjectRoot: proj.RootPath,
+		SessionID:   sess.ID,
+		Status:      "review_requested",
+	}
+	preview := a.extensionArtifactPreviewFor(blkID, localServerID, card)
+	a.rememberInlineRyugiTitle(preview, "Kong 会话 CPU 与内存保护 · 最终审核报告")
+	page := a.ensureInlineRyugiPreview(preview, a.inlineRyugiArtifactKey(preview))
+	a.presentInlineRyugiPreview(blkID, page)
+	tt.Frame()
+	tt.Frame()
+
+	tx := a.msg()
+	reloadNode, ok := tt.Find(tx.RpBrowserReload())
+	if !ok {
+		t.Fatalf("expected Ryugi reload button %q in unified right-panel header", tx.RpBrowserReload())
+	}
+	maxNode, ok := tt.Find(tx.RpMaximizeTooltip())
+	if !ok {
+		t.Fatalf("expected right-panel maximize button %q", tx.RpMaximizeTooltip())
+	}
+	if diff := reloadNode.Y - maxNode.Y; diff < -2 || diff > 2 {
+		t.Fatalf("expected reload button aligned in unified top toolbar: reload.Y=%.1f max.Y=%.1f", reloadNode.Y, maxNode.Y)
+	}
+	if reloadNode.X >= maxNode.X {
+		t.Fatalf("expected reload button immediately left of maximize button: reload.X=%.1f max.X=%.1f", reloadNode.X, maxNode.X)
+	}
+	if !tt.HasText("Kong 会话 CPU 与内存保护 · 最终审核报告") {
+		t.Fatalf("expected right-panel tab to display resolved document title, texts=%v", tt.Texts())
+	}
+}
+
+func TestRightPanelBrowserLoadErrorMatchingAndRenderProcessGone(t *testing.T) {
+	a := newApp()
+	a.prefs.Interface.Language = "en"
+	wl := a.ensureLayout()
+	blkID := wl.activeWindow().FocusedBlockID
+	wl.Blocks[blkID].SessionID = "sess-crash"
+
+	preview := a.extensionArtifactPreviewFor(blkID, localServerID, agentsvc.ArtifactCardMeta{
+		PluginID: "ryugi", Kind: "document", Slug: "daily-review", Title: "Daily Review",
+		ProjectRoot: t.TempDir(), SessionID: "sess-crash",
+	})
+	page := a.ensureInlineRyugiPreview(preview, a.inlineRyugiArtifactKey(preview))
+	s := page.surface
+	s.BrowserURL = "http://127.0.0.1:54321/document/BF58s1qwquRwjjxxAElf1"
+
+	// Cancelled and frame-load-interrupted errors are ignored; empty URL, trailing slash,
+	// and same-origin errors all match so failures are never swallowed into a white box.
+	if rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: s.BrowserURL, Code: -999, Description: "cancelled"}) {
+		t.Fatal("expected -999 cancelled error to be ignored")
+	}
+	if rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: s.BrowserURL, Code: 102, Description: "interrupted"}) {
+		t.Fatal("expected 102 frame load interrupted to be ignored")
+	}
+	for _, tc := range []string{
+		"",
+		s.BrowserURL,
+		s.BrowserURL + "/",
+		"http://127.0.0.1:54321/embed/document/daily-review",
+	} {
+		if !rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: tc, Code: -1004, Description: "Could not connect"}) {
+			t.Fatalf("expected load error for URL %q to match", tc)
+		}
+	}
+	if rightPanelBrowserMatchesLoadError(s, &mygo.LoadError{URL: "http://127.0.0.1:59999/other", Code: -1004}) {
+		t.Fatal("expected unrelated origin load error not to match")
+	}
+
+	// Render process termination while hidden clears BrowserURL and increments recovery counter
+	// so the card reloads cleanly when next viewed instead of showing a permanent white WebView.
+	a.windowMinimized = true
+	a.handleRightPanelBrowserRenderProcessGone(s, nil, "terminated")
+	if s.BrowserCrashRecoveries != 1 {
+		t.Fatalf("expected BrowserCrashRecoveries=1, got %d", s.BrowserCrashRecoveries)
+	}
+	if s.BrowserURL != "" {
+		t.Fatalf("expected BrowserURL cleared while hidden so next render reloads, got %q", s.BrowserURL)
+	}
+	if s.BrowserErr != "" {
+		t.Fatalf("expected first hidden crash recovery not to set error, got %q", s.BrowserErr)
+	}
+
+	// A second crash before load succeeds surfaces BrowserErr instead of looping forever.
+	a.handleRightPanelBrowserRenderProcessGone(s, nil, "terminated")
+	if s.BrowserErr == "" {
+		t.Fatal("expected repeated render process crash to surface BrowserErr with retry UI")
 	}
 }

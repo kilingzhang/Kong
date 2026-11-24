@@ -1077,6 +1077,11 @@ func (s *Service) sessionToolEnvironment(sessionID string) map[string]string {
 	if s.serverEndpoint != "" {
 		out["KONG_SERVER"] = s.serverEndpoint
 	}
+	for k, v := range s.extensionAgentEnv() {
+		if k != "" && v != "" {
+			out[k] = v
+		}
+	}
 	return out
 }
 

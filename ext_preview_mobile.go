@@ -13,19 +13,41 @@ func (a *app) closeMobileExtensionPreview() {
 func (a *app) renderMobileExtensionPreview(c *ui.Context, t *ui.Theme, p uiPalette, vp ViewportProfile) {
 	tab := a.extUI.mobilePreview
 	tx := a.tx(c)
-	ui.Column(c.Key("mobile-extension-preview")).Fill().Padding(vp.SafeTop, vp.SafeRight, vp.HWBottom, vp.SafeLeft).
-		Background(p.Canvas).Children(func() {
-		ui.Row(c.Key("mobile-extension-preview-header")).FillWidth().Height(48).Shrink(0).
-			Padding(0, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-			back := ui.ButtonBase(c.Key("mobile-extension-preview-back")).Size(44, 44).Shrink(0).Center().Label(tx.NavBack())
-			back.Children(func() { backIcon.standardView(c, p.Text) })
-			back.OnClick(a.closeMobileExtensionPreview)
-			ui.Text(c, tab.Title).FontSize(16).FontWeight(600).TextColor(p.Text).
-				Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
-			a.renderRyugiHeaderButton(c, p, "mobile-extension-preview-refresh", tx.RpBrowserReload(), refreshIcon, 44,
-				tab.BrowserRefreshing, func() { a.reloadRightPanelBrowser(tab) })
+	// Render inside ui.Overlay so the WebView goes truly edge-to-edge on phones
+	// and tablets: only reserve vp.SafeTop for the status bar / Dynamic Island,
+	// extend flush to the bottom edge under the home indicator, and float a
+	// compact Back + Reload capsule in the top-left corner without wasting a
+	// full-width 48pt header bar.
+	ui.Overlay(c, func() {
+		ui.Box(c.Key("mobile-extension-preview")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			Background(p.Canvas).Children(func() {
+			ui.Column(c.Key("mobile-extension-preview-body")).Absolute().
+				Left(vp.SafeLeft).Top(vp.SafeTop).Right(vp.SafeRight).Bottom(0).Children(func() {
+				a.renderRyugiPage(c, t, p, tx, tab, false)
+			})
+			pillBg := p.Canvas.Alpha(0.88)
+			if t.Dark {
+				pillBg = p.SurfaceSubtle.Alpha(0.90)
+			}
+			ui.Row(c.Key("mobile-extension-preview-controls")).Absolute().
+				Top(vp.SafeTop+6).Left(vp.SafeLeft+10).Height(38).Radius(19).Clip().
+				Background(pillBg).Border(0.75, p.Border).AlignItems(ui.Center).
+				Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, 0.14)).Children(func() {
+				back := ui.ButtonBase(c.Key("mobile-extension-preview-back")).Size(40, 38).Shrink(0).Center().Label(tx.NavBack())
+				if touchHover(c, back) {
+					back.Background(p.Hover)
+				}
+				back.Children(func() { backIcon.standardView(c, p.Text) })
+				back.OnClick(a.closeMobileExtensionPreview)
+				ui.Box(c).Size(0.5, 18).Shrink(0).Background(p.Border)
+				reload := ui.ButtonBase(c.Key("mobile-extension-preview-refresh")).Size(38, 38).Shrink(0).Center().
+					Label(tx.RpBrowserReload()).Disabled(tab.BrowserRefreshing)
+				if touchHover(c, reload) {
+					reload.Background(p.Hover)
+				}
+				reload.Children(func() { refreshIcon.actionView(c, p.Muted) })
+				reload.OnClick(func() { a.reloadRightPanelBrowser(tab) })
+			})
 		})
-		ui.Box(c).FillWidth().Height(0.5).Shrink(0).Background(p.Border)
-		a.renderRyugiPage(c, t, p, tx, tab, false)
 	})
 }

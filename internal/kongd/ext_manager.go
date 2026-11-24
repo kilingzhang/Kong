@@ -189,6 +189,9 @@ func (m *ExtensionManager) ReconcileOnStartup() error {
 		}
 		m.manifests[id] = &mf
 		if id == "ryugi" {
+			if ryugiBundleRuntimeVersion(curDir) == "" && rec.CurrentVersion != "" {
+				_ = m.pinLegacyRyugi(rec)
+			}
 			rec.RuntimeVersion = ryugiBundleRuntimeVersion(curDir)
 		}
 		if rec.Enabled {

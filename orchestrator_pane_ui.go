@@ -201,6 +201,9 @@ func isInternalSchedulerHandoffPrompt(text string) bool {
 	if trimmed == "" {
 		return false
 	}
+	if _, ok := parseKongExtensionEventMessage(trimmed); ok {
+		return false
+	}
 	return strings.HasPrefix(trimmed, "Execute the approved plan and verify your changes.") ||
 		strings.HasPrefix(trimmed, "Executor handed back for planner review. Reason:") ||
 		strings.HasPrefix(trimmed, "[plan review]") ||

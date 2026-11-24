@@ -12,7 +12,7 @@ func (s *Service) HasPendingExtensionFeedback(pluginID string) bool {
 	defer s.extInbox.mu.Unlock()
 	for _, items := range s.extInbox.bySess {
 		for _, item := range items {
-			if item.PluginID == pluginID && item.ConsumedAtMs == nil {
+			if item.PluginID == pluginID && item.ConsumedAtMs == nil && !item.DeferUntilSubmit {
 				return true
 			}
 		}

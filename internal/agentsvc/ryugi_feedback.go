@@ -128,6 +128,50 @@ func readRyugiArtifactOpaqueIDInRoot(root *os.Root, ref string) string {
 	return id
 }
 
+func readRyugiDocumentTitle(workspace, ref string) string {
+	if !strings.HasPrefix(ref, "document/") || !ryugiReviewRef.MatchString(ref) || workspace == "" {
+		return ""
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	f, err := root.Open(filepath.Join(".ryugi", "artifacts", filepath.FromSlash(ref), "doc.xml"))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	dec := xml.NewDecoder(io.LimitReader(f, 8192))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || !strings.EqualFold(se.Name.Local, "h1") {
+			continue
+		}
+		var text strings.Builder
+		depth := 1
+		for depth > 0 {
+			inner, err := dec.Token()
+			if err != nil {
+				return strings.TrimSpace(text.String())
+			}
+			switch t := inner.(type) {
+			case xml.StartElement:
+				depth++
+			case xml.EndElement:
+				depth--
+			case xml.CharData:
+				text.Write(t)
+			}
+		}
+		return strings.TrimSpace(text.String())
+	}
+}
+
 func sameExtensionArtifact(card, target *ArtifactCardMeta) bool {
 	if card == nil || target == nil || card.PluginID != target.PluginID || card.Kind != target.Kind ||
 		(card.ProjectRoot != target.ProjectRoot &&

@@ -1963,6 +1963,29 @@ func (a *app) renderAgentUserMessageBody(c *ui.Context, body ui.Element, tones a
 			}
 
 			if !hideText {
+				if fb, ok := parseKongExtensionEventMessage(trimmedText); ok {
+					badge, heading, summary := formatExtensionFeedbackBubble(fb, tx)
+					fontSize := a.contentFontSize()
+					lineHeight := a.proseLineHeight()
+					if sidebarPreview {
+						previewText := heading
+						if summary != "" {
+							previewText = heading + " · " + strings.Join(strings.Fields(summary), " ")
+						}
+						ui.Text(c, previewText).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text).SingleLine().Ellipsis("…")
+						return
+					}
+					ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Padding(2, 6).Radius(5).Background(p.Accent.Alpha(0.14)).Shrink(0).Children(func() {
+							ui.Text(c, badge).FontSize(10.5).FontWeight(600).TextColor(p.Accent).SingleLine()
+						})
+						ui.Text(c, heading).FontSize(12.5).FontWeight(600).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					})
+					if summary != "" {
+						ui.Text(c, summary).FontSize(fontSize).LineHeight(lineHeight).TextColor(p.Text)
+					}
+					return
+				}
 				displayText := a.userBubbleDisplayText(item)
 				if refs := collectAgentPromptReferences(displayText); len(refs) > 0 {
 					a.renderAgentUserCitationBody(c, p, tones, tx, location.blockID, itemKey, displayText, refs, sidebarPreview)
