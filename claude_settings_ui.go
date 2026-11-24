@@ -555,10 +555,8 @@ func (a *app) refreshClaudeStatusForServerAsync(serverID string, force bool) {
 
 	form := a.claudeFormForServer(sid)
 	gen := a.serverGenFor(sid)
-	if !force {
-		if q := form.statusQuery; q.matches(gen, client == nil) && q.err == nil {
-			return
-		}
+	if q := form.statusQuery; q.matches(gen, client == nil) && q.err == nil {
+		return
 	}
 	query := &claudeStatusQuery{generation: gen, fallback: client == nil}
 	form.statusQuery = query

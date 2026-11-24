@@ -359,8 +359,7 @@ func renderToolCardFloatingActions(
 		shadowA = 0.10
 	}
 	actsRow.Background(ct.FloatBg).Border(0.5, ct.Sep).
-		Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, shadowA)).
-		IgnoreInput(!showActs)
+		Shadow(0, 1, 4, 0, ui.RGBA(0, 0, 0, shadowA))
 	if motionContextDisabled(c) {
 		if showActs {
 			actsRow.Opacity(1)

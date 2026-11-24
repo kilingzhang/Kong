@@ -663,7 +663,9 @@ func (a *app) acceptAgentComposerPopupItem(
 					}
 					if lastUser != nil {
 						a.agentOpenRollbackConfirm(blk.ID, sv, lastUser)
-						break
+						if a.agent.rollbackConfirm.open {
+							break
+						}
 					}
 				}
 				a.agentRollbackSession(blk.SessionID, 1)

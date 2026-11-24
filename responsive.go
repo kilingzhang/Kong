@@ -1318,12 +1318,8 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 				})
 			}
 			touches := backdrop.Touches()
-			if !a.useTouchUI(c) && len(touches) > 0 {
-				a.handleCompactSidebarTouchClose(c, touches, drawerWidth)
-				if a.compactDrawerDragMode == compactDrawerDragClose {
-					progress = shell.Jump("compact-drawer", a.compactDrawerDragProgress)
-				}
-			}
+			backdropDragging := false
+			var closeX float32
 			if a.useTouchUI(c) {
 				dragOpts := ui.DraggableOptions{
 					Axis:      ui.Horizontal,
@@ -1333,10 +1329,11 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					Animation: a.gestureNavAnim(c),
 				}
 				backdrop.Draggable(&a.compactDrawerCloseOffset, dragOpts)
-				closeX := backdrop.DragOffset().X
+				backdropDragging = backdrop.Dragging()
+				closeX = backdrop.DragOffset().X
 				backdrop.Translate(-closeX, 0)
 				disableMotion := mode == motionOff || c.Preferences().ReduceMotion || c.Instant()
-				if !backdrop.Dragging() && a.compactDrawerCloseOffset.X <= -sheetWidth*0.5 &&
+				if !backdropDragging && a.compactDrawerCloseOffset.X <= -sheetWidth*0.5 &&
 					(disableMotion || !backdrop.Transitioning() || closeX <= -sheetWidth*0.92) {
 					a.compactSidebarOpen = false
 					a.compactDrawerCloseOffset = ui.Point{}
@@ -1346,7 +1343,7 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					c.Invalidate()
 					return
 				}
-				if backdrop.Dragging() || closeX < -0.5 {
+				if backdropDragging || closeX < -0.5 {
 					progress = max(0, min(1, 1+closeX/max(1, sheetWidth)))
 					progress = shell.Jump("compact-drawer", progress)
 					a.compactDrawerDragMode = compactDrawerDragClose
@@ -1354,6 +1351,13 @@ func (a *app) renderCompactSidebar(c *ui.Context, t *ui.Theme, p uiPalette, m UI
 					backdrop.Background(ui.RGBA(0, 0, 0, 0.44*progress))
 				} else if a.compactDrawerCloseOffset.X == 0 && len(touches) == 0 && a.compactDrawerDragMode == compactDrawerDragClose {
 					a.compactDrawerDragMode = compactDrawerDragIdle
+				}
+			}
+			if len(touches) > 0 && !backdropDragging && closeX >= -0.5 {
+				a.handleCompactSidebarTouchClose(c, touches, drawerWidth)
+				if a.compactDrawerDragMode == compactDrawerDragClose {
+					progress = shell.Jump("compact-drawer", a.compactDrawerDragProgress)
+					backdrop.Background(ui.RGBA(0, 0, 0, 0.44*progress))
 				}
 			}
 		} else {

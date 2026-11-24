@@ -353,9 +353,32 @@ func rewriteRyugiLauncherCommand(text, bundleDir string) string {
 		return text
 	}
 	rel := filepath.Join("skills", "artifacts", "app", "ryugi.cjs")
-	candidates := []string{filepath.Join(bundleDir, rel)}
-	if resolved, err := filepath.EvalSymlinks(bundleDir); err == nil && resolved != "" && resolved != bundleDir {
-		candidates = append(candidates, filepath.Join(resolved, rel))
+	seen := map[string]struct{}{}
+	var candidates []string
+	addCandidate := func(dir string) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			return
+		}
+		p := filepath.Join(dir, rel)
+		if _, ok := seen[p]; ok {
+			return
+		}
+		seen[p] = struct{}{}
+		candidates = append(candidates, p)
+	}
+	addCandidate(bundleDir)
+	if linkTarget, err := os.Readlink(bundleDir); err == nil && linkTarget != "" {
+		if !filepath.IsAbs(linkTarget) {
+			linkTarget = filepath.Join(filepath.Dir(bundleDir), linkTarget)
+		}
+		addCandidate(filepath.Clean(linkTarget))
+	}
+	if resolved, err := filepath.EvalSymlinks(bundleDir); err == nil && resolved != "" {
+		addCandidate(resolved)
+		if strings.HasPrefix(resolved, "/private/") {
+			addCandidate(strings.TrimPrefix(resolved, "/private"))
+		}
 	}
 	for _, launcher := range candidates {
 		text = strings.ReplaceAll(text, fmt.Sprintf(`node "%s"`, launcher), "ryugi")
