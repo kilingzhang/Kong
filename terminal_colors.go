@@ -136,8 +136,7 @@ func (a *app) resolvedTerminalThemes() (light, dark *paneTerminalTheme) {
 	}
 }
 
-func (a *app) terminalFontFromPrefs() paneTerminalFont {
-	tp := a.prefs.Terminal
+func terminalFontFromConfig(tp terminalPreferences) paneTerminalFont {
 	size := float32(tp.FontSize)
 	if size <= 0 {
 		size = 13
@@ -157,6 +156,10 @@ func (a *app) terminalFontFromPrefs() paneTerminalFont {
 		CellWidth:  cellWidth,
 		Thicken:    tp.FontThicken,
 	}
+}
+
+func (a *app) terminalFontFromPrefs() paneTerminalFont {
+	return terminalFontFromConfig(a.prefs.Terminal)
 }
 
 func (a *app) terminalTransparentFromPrefs() bool {
