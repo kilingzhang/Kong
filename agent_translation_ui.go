@@ -1012,13 +1012,13 @@ func (a *app) renderAssistantTranslationOverlay(
 				streamText = strings.TrimSpace(ov.Translated)
 			}
 			if streamText != "" && mode == translationModeBilingual {
-				ui.Column(c.Key("tr-stream-"+itemKey)).FillWidth().MinWidth(0).Padding(6, 0, 0, 0).Gap(4).Children(func() {
-					ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.65))
-					ui.Text(c, tx.ChatTransTranslationHeading()).FontSize(11).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
+				ui.Column(c.Key("tr-stream-"+itemKey)).FillWidth().MinWidth(0).Padding(8, 0, 2, 0).Gap(6).Children(func() {
+					ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.55))
+					ui.Text(c, tx.ChatTransTranslationHeading()).FontSize(11.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
 					workbench.RenderMarkdown(c, streamText, mdOpts, true)
 				})
 			}
-			ui.Row(c.Key("tr-loading-"+itemKey)).Padding(4, 0, 0, 0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("tr-loading-"+itemKey)).Padding(6, 0, 2, 0).Gap(6).AlignItems(ui.Center).Children(func() {
 				renderPixelOrbitSpinner(c, 11, t.Dark, p, a.motion == int(motionOff) || c.Preferences().ReduceMotion)
 				ui.Text(c, tx.ChatTransTranslating()).FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
 			})
@@ -1027,10 +1027,10 @@ func (a *app) renderAssistantTranslationOverlay(
 	}
 
 	if ov.Status == "error" {
-		ui.Row(c.Key("tr-err-"+itemKey)).FillWidth().Padding(6, 8).Radius(8).
+		ui.Row(c.Key("tr-err-"+itemKey)).FillWidth().Margin(6, 0, 4, 0).Padding(8, 10).Radius(10).
 			Background(p.Danger.Alpha(0.08)).Border(0.5, p.Danger.Alpha(0.25)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			ui.Text(c, tx.ChatTransInputFailedFmt(ov.Error)).FontSize(11.5).TextColor(p.Danger).Grow(1).MinWidth(120).Selectable()
-			retryBtn := ui.ButtonBase(c.Key("tr-retry-"+itemKey)).Height(22).Padding(0, 8).Radius(6).Center().
+			retryBtn := ui.ButtonBase(c.Key("tr-retry-"+itemKey)).Height(24).Padding(0, 9).Radius(6).Center().
 				Background(p.SurfaceRaised).Border(0.5, tones.CardBorder).Label(tx.ChatTransRetry())
 			retryBtn.Children(func() {
 				ui.Text(c, tx.ChatTransRetry()).FontSize(11).TextColor(p.Text).SingleLine()
@@ -1048,21 +1048,22 @@ func (a *app) renderAssistantTranslationOverlay(
 			bodyText = strings.TrimSpace(ov.Translated)
 		}
 		if bodyText != "" {
-			ui.Column(c.Key("tr-bilingual-"+itemKey)).FillWidth().MinWidth(0).Padding(6, 0, 0, 0).Gap(4).Children(func() {
-				ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.65))
-				ui.Text(c, tx.ChatTransTranslationHeading()).FontSize(11).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
+			ui.Column(c.Key("tr-bilingual-"+itemKey)).FillWidth().MinWidth(0).Padding(8, 0, 2, 0).Gap(6).Children(func() {
+				ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.55))
+				ui.Text(c, tx.ChatTransTranslationHeading()).FontSize(11.5).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
 				workbench.RenderMarkdown(c, bodyText, mdOpts, false)
 			})
 		}
 	}
 
 	if ov.Status == "ready" && a.prefs.Translation.LearningEnabled && len(ov.Phrases) > 0 {
-		a.renderTranslationExpressionsCard(c, p, tones, tx, pv, itemKey, ov.Phrases)
+		a.renderTranslationExpressionsCard(c, t, p, tones, tx, pv, itemKey, ov.Phrases)
 	}
 }
 
 func (a *app) renderTranslationExpressionsCard(
 	c *ui.Context,
+	t *ui.Theme,
 	p uiPalette,
 	tones agentTones,
 	tx locales.Messages,
@@ -1076,16 +1077,28 @@ func (a *app) renderTranslationExpressionsCard(
 			expanded = v
 		}
 	}
-	caret := " ▸"
-	if expanded {
-		caret = " ▾"
-	}
-	hdr := tx.ChatTransExpressionsFmt(strconv.Itoa(len(phrases))) + caret
-	ui.Column(c.Key("tr-expr-"+itemKey)).FillWidth().MinWidth(0).Padding(4, 0, 0, 0).Gap(4).Children(func() {
+	hdr := tx.ChatTransExpressionsFmt(strconv.Itoa(len(phrases)))
+	cardBg := tones.CardBg.Alpha(mapBoolFloat(t.Dark, 0.72, 0.56))
+	ui.Column(c.Key("tr-expr-"+itemKey)).FillWidth().MinWidth(0).Padding(10, 0, 6, 0).Gap(6).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			toggleBtn := ui.ButtonBase(c.Key("tr-expr-toggle-"+itemKey)).Height(20).Padding(0, 2).Radius(5).Label(hdr)
+			toggleBtn := ui.ButtonBase(c.Key("tr-expr-toggle-"+itemKey)).
+				Height(22).Padding(0, 6, 0, 0).Radius(6).Gap(4).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Label(hdr)
+			hdrCol := tones.Secondary
+			if toggleBtn.Pressed() {
+				toggleBtn.Background(p.Pressed)
+				hdrCol = p.Text
+			} else if touchHover(c, toggleBtn) {
+				toggleBtn.Background(p.Hover)
+				hdrCol = p.Text
+			}
+			rot := float32(0)
+			if expanded {
+				rot = 90
+			}
 			toggleBtn.Children(func() {
-				ui.Text(c, hdr).FontSize(11).FontWeight(500).TextColor(tones.Tertiary).SingleLine()
+				ui.Text(c, hdr).FontSize(12).FontWeight(500).TextColor(hdrCol).SingleLine()
+				renderAgentDisclosureChevron(c, 10, 0.78, rot, hdrCol)
 			})
 			toggleBtn.OnClick(func() {
 				if pv != nil {
@@ -1099,21 +1112,28 @@ func (a *app) renderTranslationExpressionsCard(
 		})
 
 		if !expanded {
-			names := make([]string, 0, len(phrases))
-			for _, ph := range phrases {
-				names = append(names, ph.Expression)
-			}
-			ui.Text(c, strings.Join(names, " · ")).FontSize(11.5).TextColor(p.Accent)
-		} else {
-			ui.Column(c.Key("tr-expr-list-"+itemKey)).FillWidth().MinWidth(0).Padding(4, 8).Radius(8).
-				Background(tones.CardBg).Border(0.5, tones.CardBorder).Gap(6).Children(func() {
+			ui.Row(c.Key("tr-expr-summary-"+itemKey)).FillWidth().MinWidth(0).Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
 				for idx, ph := range phrases {
-					ui.Column(c.Key("tr-expr-row-"+itemKey+"-"+strconv.Itoa(idx))).FillWidth().MinWidth(0).Gap(2).Children(func() {
+					if idx > 0 {
+						ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine()
+					}
+					ui.Text(c, ph.Expression).FontSize(12).FontWeight(500).LineHeight(1.45).TextColor(p.Accent)
+				}
+			})
+		} else {
+			ui.Column(c.Key("tr-expr-list-"+itemKey)).FillWidth().MinWidth(0).Padding(10, 14).Radius(10).
+				Background(cardBg).Border(0.5, tones.CardBorder.Alpha(0.75)).Gap(9).Children(func() {
+				for idx, ph := range phrases {
+					if idx > 0 {
+						ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.55))
+					}
+					ui.Column(c.Key("tr-expr-row-"+itemKey+"-"+strconv.Itoa(idx))).FillWidth().MinWidth(0).Gap(3).Children(func() {
 						ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, ph.Expression).FontSize(12).FontWeight(600).TextColor(p.Accent)
-							ui.Text(c, "· "+ph.Meaning).FontSize(11.5).TextColor(tones.Secondary)
+							ui.Text(c, ph.Expression).FontSize(12.5).FontWeight(600).LineHeight(1.4).TextColor(p.Accent)
+							ui.Text(c, "·").FontSize(12).TextColor(tones.Tertiary).SingleLine()
+							ui.Text(c, ph.Meaning).FontSize(12).LineHeight(1.45).TextColor(tones.Secondary)
 						})
-						ui.Text(c, ph.Example).FontSize(11.5).TextColor(tones.Tertiary)
+						ui.Text(c, ph.Example).FontSize(12).LineHeight(1.48).TextColor(tones.Tertiary).Selectable()
 					})
 				}
 			})
@@ -1262,20 +1282,25 @@ func (a *app) renderSelectionTranslationPopup(
 							FontSize(a.contentFontSize()).LineHeight(a.proseLineHeight()).
 							TextColor(p.Text).FillWidth().MinWidth(0).Selectable()
 						if !pop.loading && len(pop.phrases) > 0 {
-							ui.Column(c.Key("sel-tr-phrases-"+blk.ID)).FillWidth().MinWidth(0).Padding(6, 8).Radius(8).
-								Background(tones.CardBg).Border(0.5, tones.CardBorder).Gap(4).Children(func() {
+							cardBg := tones.CardBg.Alpha(mapBoolFloat(t.Dark, 0.72, 0.56))
+							ui.Column(c.Key("sel-tr-phrases-"+blk.ID)).FillWidth().MinWidth(0).Margin(4, 0, 0, 0).Padding(9, 11).Radius(9).
+								Background(cardBg).Border(0.5, tones.CardBorder.Alpha(0.75)).Gap(7).Children(func() {
 								ui.Text(c, tx.ChatTransExpressionsFmt(strconv.Itoa(len(pop.phrases)))).
-									FontSize(11).FontWeight(500).TextColor(tones.Tertiary)
+									FontSize(11.5).FontWeight(500).TextColor(tones.Secondary)
 								for idx, ph := range pop.phrases {
-									ui.Column(c.Key("sel-tr-ph-"+blk.ID+"-"+strconv.Itoa(idx))).FillWidth().MinWidth(0).Gap(1).Children(func() {
+									if idx > 0 {
+										ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.55))
+									}
+									ui.Column(c.Key("sel-tr-ph-"+blk.ID+"-"+strconv.Itoa(idx))).FillWidth().MinWidth(0).Gap(2).Children(func() {
 										ui.Row(c).FillWidth().Wrap().Gap(5).AlignItems(ui.Center).Children(func() {
-											ui.Text(c, ph.Expression).FontSize(11.5).FontWeight(600).TextColor(p.Accent)
+											ui.Text(c, ph.Expression).FontSize(12).FontWeight(600).LineHeight(1.4).TextColor(p.Accent)
 											if strings.TrimSpace(ph.Meaning) != "" {
-												ui.Text(c, "· "+ph.Meaning).FontSize(11).TextColor(tones.Secondary)
+												ui.Text(c, "·").FontSize(11.5).TextColor(tones.Tertiary).SingleLine()
+												ui.Text(c, ph.Meaning).FontSize(11.5).LineHeight(1.45).TextColor(tones.Secondary)
 											}
 										})
 										if strings.TrimSpace(ph.Example) != "" {
-											ui.Text(c, ph.Example).FontSize(11).TextColor(tones.Tertiary)
+											ui.Text(c, ph.Example).FontSize(11.5).LineHeight(1.45).TextColor(tones.Tertiary).Selectable()
 										}
 									})
 								}
