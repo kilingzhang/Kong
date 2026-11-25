@@ -34156,6 +34156,18 @@ func (msgs Messages) ChatTransScopeResetSessionFmt(agent string) string {
 	return Catalog.Format(msgs.locale, "chatTransScopeResetSessionFmt", map[string]any{"agent": agent})
 }
 
+// ChatTransScopeAgentDefaultFmt says "Default for {agent}"
+// in the language the app shows.
+func ChatTransScopeAgentDefaultFmt(agent string) string {
+	return In(i18n.Locale()).ChatTransScopeAgentDefaultFmt(agent)
+}
+
+// ChatTransScopeAgentDefaultFmt says "Default for {agent}"
+// in the language of msgs.
+func (msgs Messages) ChatTransScopeAgentDefaultFmt(agent string) string {
+	return Catalog.Format(msgs.locale, "chatTransScopeAgentDefaultFmt", map[string]any{"agent": agent})
+}
+
 // ChatTransScopeToggleAgentOnFmt says "Enable default for {agent}"
 // in the language the app shows.
 func ChatTransScopeToggleAgentOnFmt(agent string) string {

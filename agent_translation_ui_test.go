@@ -104,10 +104,71 @@ func TestTranslationUIComposerStripAndFailClosedDraft(t *testing.T) {
 	}
 	pv := a.agent.ensurePaneView(blkID)
 	pv.transScopeMenuOpen = true
+	a.prefs.Translation.LearningEnabled = true
 	tt.Frame()
 	if _, ok := tt.Find(tx.ExtTransModeBilingual()); !ok {
 		t.Fatalf("expected Bilingual segment in side orb popover, texts=%v", tt.Texts())
 	}
+	// Verify all three boolean controls in the popover are rendered as switches and toggle properly.
+	clickSwitchByLabel := func(lbl string) {
+		t.Helper()
+		node, ok := tt.AccessByRole(ui.RoleSwitch, lbl)
+		if !ok {
+			t.Fatalf("expected switch with label %q in side orb popover", lbl)
+		}
+		tt.ClickAt(node.Bounds.X+node.Bounds.W/2, node.Bounds.Y+node.Bounds.H/2)
+		tt.Frame()
+	}
+	agentLabel := translationEngineDisplayLabel(agentsvc.EngineCodex)
+	agDefaultLbl := tx.ChatTransScopeAgentDefaultFmt(agentLabel)
+
+	// 1. Master session toggle switch (true -> false)
+	if !a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
+		t.Fatal("expected translation active initially")
+	}
+	clickSwitchByLabel(tx.ChatTransLabel())
+	if a.translationEnabledFor(sessID, agentsvc.EngineCodex) {
+		t.Fatal("expected master switch click to disable session translation")
+	}
+	// Reset link should appear once session diverges from agent default.
+	if _, ok := tt.Find(tx.ChatTransScopeResetSessionFmt(agentLabel)); !ok {
+		t.Fatalf("expected session reset link after overriding session, texts=%v", tt.Texts())
+	}
+
+	// 2. Agent default switch (true -> false -> true)
+	wasAgentOn := a.translationAgentEnabled(agentsvc.EngineCodex)
+	clickSwitchByLabel(agDefaultLbl)
+	if a.translationAgentEnabled(agentsvc.EngineCodex) == wasAgentOn {
+		t.Fatal("expected agent default switch click to toggle agent override")
+	}
+	// When session and agent default both agree (both false), reset link hides automatically.
+	if _, ok := tt.Find(tx.ChatTransScopeResetSessionFmt(agentLabel)); ok {
+		t.Fatalf("expected reset link hidden when session state matches agent default, texts=%v", tt.Texts())
+	}
+	clickSwitchByLabel(agDefaultLbl)
+	if a.translationAgentEnabled(agentsvc.EngineCodex) != wasAgentOn {
+		t.Fatal("expected second agent default switch click to restore agent override")
+	}
+
+	// 3. Expression learning switch (true -> false -> true)
+	clickSwitchByLabel(tx.ExtTransLearningLabel())
+	if a.prefs.Translation.LearningEnabled {
+		t.Fatal("expected learning switch click to disable expression learning")
+	}
+	clickSwitchByLabel(tx.ExtTransLearningLabel())
+	if !a.prefs.Translation.LearningEnabled {
+		t.Fatal("expected second learning switch click to re-enable expression learning")
+	}
+
+	// Capture zh-Hans popover snapshots in both OFF (with session divergence) and ON states.
+	a.prefs.Interface.Language = "zh-Hans"
+	tt.Frame()
+	saveTranslationPreviewPNG(t, tt, "01c-side-orb-popover-zh-off")
+	a.clearTranslationSessionOverride(sessID)
+	tt.Frame()
+	saveTranslationPreviewPNG(t, tt, "01d-side-orb-popover-zh-on")
+	a.prefs.Interface.Language = "en"
+	tt.Frame()
 
 	// Simulate fail-closed input error: draft remains intact and Retry + Send Original render.
 	pv.draft = "帮我检查一下超时逻辑"

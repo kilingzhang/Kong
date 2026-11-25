@@ -6243,6 +6243,14 @@
       }
     }
   },
+  "chatTransScopeAgentDefaultFmt": "Default for {agent}",
+  "@chatTransScopeAgentDefaultFmt": {
+    "placeholders": {
+      "agent": {
+        "type": "String"
+      }
+    }
+  },
   "chatTransScopeToggleAgentOnFmt": "Enable default for {agent}",
   "@chatTransScopeToggleAgentOnFmt": {
     "placeholders": {

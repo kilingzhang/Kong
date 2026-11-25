@@ -651,44 +651,48 @@ func (a *app) renderTranslationSideOrb(c *ui.Context, t *ui.Theme, p uiPalette, 
 
 		pop := ui.Column(c.Key("trans-orb-popover-"+blk.ID)).
 			Absolute().Right(rightInset).Bottom(bottomOffset + orbSize + 10).ZIndex(28).
-			Width(268).Padding(10, 12).Radius(14).Gap(9)
+			Width(276).Padding(12, 14).Radius(14).Gap(10)
 		a.applyPillSurfaceSolid(pop, c, p, 14, false, false)
 		pop.Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.38, 0.14)))
 		pop.Children(func() {
-			// Header: plugin name + scope badge + quick On/Off pill
-			ui.Row(c.Key("trans-pop-hdr-"+blk.ID)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine()
-					ui.Text(c, scopeTag+" · "+modeLbl).FontSize(11).TextColor(tones.Tertiary).SingleLine()
+			// Header: plugin name + clear ON/OFF status line + master switch
+			ui.Row(c.Key("trans-pop-hdr-"+blk.ID)).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, tx.ExtTransName()).FontSize(12.5).FontWeight(600).TextColor(p.Text).SingleLine().Ellipsis("…")
+					statusDotCol := tones.Tertiary.Alpha(0.55)
+					statusTextCol := tones.Tertiary
+					statusText := stateWord
+					if active {
+						statusDotCol = p.Accent
+						statusTextCol = tones.Secondary
+						statusText = stateWord + " · " + modeLbl
+					}
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(statusDotCol).Shrink(0)
+						ui.Text(c, statusText).FontSize(11).FontWeight(mapBoolInt(active, 500, 400)).TextColor(statusTextCol).SingleLine().Ellipsis("…")
+					})
 				})
-				pillBg := p.SurfaceSubtle
-				pillBorder := tones.CardBorder
-				pillFg := tones.Secondary
-				if active {
-					pillBg = p.Accent.Alpha(0.14)
-					pillBorder = p.Accent.Alpha(0.36)
-					pillFg = p.Accent
-				}
-				toggleBtn := ui.ButtonBase(c.Key("trans-toggle-"+blk.ID)).
-					Height(24).Padding(0, 10).Radius(12).Center().Shrink(0).
-					Background(pillBg).Border(0.5, pillBorder).Label(tx.ChatTransLabel() + ": " + stateWord)
-				toggleBtn.Children(func() {
-					ui.Text(c, stateWord).FontSize(11).FontWeight(600).TextColor(pillFg).SingleLine()
-				})
-				toggleBtn.OnClick(func() {
+				activeVal := active
+				toggleSw := settingsSwitchKeyed(c.Key("trans-toggle-"+blk.ID), &activeVal).
+					Label(tx.ChatTransLabel()).Shrink(0)
+				toggleSw.OnChange(func() {
 					if sessID != "" {
-						a.setTranslationSessionOverride(sessID, !active)
+						a.setTranslationSessionOverride(sessID, activeVal)
 					} else {
-						a.setTranslationAgentOverride(effEngine, !active)
+						a.setTranslationAgentOverride(effEngine, activeVal)
 					}
 				})
 			})
 
 			ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.75))
 
-			// Reading Mode 3-way segmented selector
-			ui.Row(c.Key("trans-pop-modes-"+blk.ID)).FillWidth().Padding(2).Radius(8).
-				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder.Alpha(0.6)).Gap(2).Children(func() {
+			// Reading Mode 3-way segmented selector (softly dimmed when session translation is off)
+			modeBar := ui.Row(c.Key("trans-pop-modes-"+blk.ID)).FillWidth().Padding(2).Radius(8).
+				Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder.Alpha(0.6)).Gap(2)
+			if !active {
+				modeBar.Opacity(0.45)
+			}
+			modeBar.Children(func() {
 				modes := []struct {
 					val   string
 					label string
@@ -719,70 +723,68 @@ func (a *app) renderTranslationSideOrb(c *ui.Context, t *ui.Theme, p uiPalette, 
 				}
 			})
 
-			// Scope quick controls (Session reset + Agent default toggle)
-			ui.Column(c.Key("trans-pop-scope-"+blk.ID)).FillWidth().Gap(5).Children(func() {
-				if sessID != "" && scopeSrc == "session" {
+			// Toggle switch rows: Agent default + Expression learning
+			ui.Column(c.Key("trans-pop-switches-"+blk.ID)).FillWidth().Gap(8).Children(func() {
+				agentOnVal := a.translationAgentEnabled(effEngine)
+				agLbl := tx.ChatTransScopeAgentDefaultFmt(agentLabel)
+				ui.Row(c.Key("trans-scope-agent-row-"+blk.ID)).FillWidth().MinHeight(24).Gap(10).
+					AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, agLbl).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					agSw := settingsSwitchKeyed(c.Key("trans-scope-agent-"+blk.ID), &agentOnVal).
+						Label(agLbl).Shrink(0)
+					agSw.OnChange(func() {
+						a.setTranslationAgentOverride(effEngine, agentOnVal)
+					})
+				})
+
+				if sessID != "" && scopeSrc == "session" && active != agentOnVal {
 					rstLbl := tx.ChatTransScopeResetSessionFmt(agentLabel)
-					rBtn := ui.ButtonBase(c.Key("trans-scope-reset-"+blk.ID)).FillWidth().Height(26).Padding(0, 8).Radius(7).
-						Justify(ui.Start).AlignItems(ui.Center).
-						Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Label(rstLbl)
+					rBtn := ui.ButtonBase(c.Key("trans-scope-reset-"+blk.ID)).Height(20).Padding(0, 2).Radius(4).
+						Justify(ui.Start).AlignItems(ui.Center).Label(rstLbl)
+					rstFg := tones.Tertiary
+					if touchHover(c, rBtn) || rBtn.Pressed() {
+						rstFg = p.Accent
+					}
 					rBtn.Children(func() {
-						ui.Text(c, rstLbl).FontSize(11).TextColor(tones.Secondary).SingleLine().Ellipsis("…")
+						ui.Text(c, rstLbl).FontSize(11).TextColor(rstFg).SingleLine().Ellipsis("…")
 					})
 					rBtn.OnClick(func() {
 						a.clearTranslationSessionOverride(sessID)
 					})
 				}
-				agentOn := a.translationAgentEnabled(effEngine)
-				agLbl := tx.ChatTransScopeToggleAgentOnFmt(agentLabel)
-				if agentOn {
-					agLbl = tx.ChatTransScopeToggleAgentOffFmt(agentLabel)
-				}
-				aBtn := ui.ButtonBase(c.Key("trans-scope-agent-"+blk.ID)).FillWidth().Height(26).Padding(0, 8).Radius(7).
-					Justify(ui.Start).AlignItems(ui.Center).
-					Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Label(agLbl)
-				aBtn.Children(func() {
-					ui.Text(c, agLbl).FontSize(11).TextColor(p.Text).SingleLine().Ellipsis("…")
-				})
-				aBtn.OnClick(func() {
-					a.setTranslationAgentOverride(effEngine, !agentOn)
+
+				learnVal := a.prefs.Translation.LearningEnabled
+				ui.Row(c.Key("trans-learn-row-"+blk.ID)).FillWidth().MinHeight(24).Gap(10).
+					AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					ui.Text(c, tx.ExtTransLearningLabel()).FontSize(12).TextColor(p.Text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+					learnSw := settingsSwitchKeyed(c.Key("trans-learn-"+blk.ID), &learnVal).
+						Label(tx.ExtTransLearningLabel()).Shrink(0)
+					learnSw.OnChange(func() {
+						a.prefs.Translation.LearningEnabled = learnVal
+						a.preferencesChanged()
+						a.invalidateAllWindows()
+					})
 				})
 			})
 
-			// Footer: Expression Learning toggle + Settings shortcut
-			ui.Row(c.Key("trans-pop-foot-"+blk.ID)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				learnBg := p.SurfaceSubtle
-				learnBorder := tones.CardBorder
-				learnFg := tones.Secondary
-				learnLbl := tx.ChatTransLearn()
-				if a.prefs.Translation.LearningEnabled {
-					learnBg = p.Accent.Alpha(0.12)
-					learnBorder = p.Accent.Alpha(0.32)
-					learnFg = p.Accent
-					learnLbl = tx.ChatTransLearn() + " · " + tx.ChatTransOn()
-				}
-				learnBtn := ui.ButtonBase(c.Key("trans-learn-"+blk.ID)).
-					Grow(1).Height(26).Padding(0, 8).Radius(7).Center().
-					Background(learnBg).Border(0.5, learnBorder).Label(learnLbl)
-				learnBtn.Children(func() {
-					ui.Text(c, learnLbl).FontSize(11).FontWeight(500).TextColor(learnFg).SingleLine()
-				})
-				learnBtn.OnClick(func() {
-					a.prefs.Translation.LearningEnabled = !a.prefs.Translation.LearningEnabled
-					a.preferencesChanged()
-					a.invalidateAllWindows()
-				})
+			ui.Box(c).FillWidth().Height(0.5).Background(tones.CardBorder.Alpha(0.65))
 
-				setBtn := ui.ButtonBase(c.Key("trans-settings-"+blk.ID)).
-					Height(26).Padding(0, 10).Radius(7).Center().Shrink(0).
-					Background(p.SurfaceSubtle).Border(0.5, tones.CardBorder).Label(tx.ChatTransSettings())
-				setBtn.Children(func() {
-					ui.Text(c, tx.ChatTransSettings()).FontSize(11).TextColor(tones.Secondary).SingleLine()
-				})
-				setBtn.OnClick(func() {
-					pv.transScopeMenuOpen = false
-					a.openSettingsCategory("integrations")
-				})
+			// Footer: quiet Settings shortcut row
+			setBtn := ui.ButtonBase(c.Key("trans-settings-"+blk.ID)).
+				FillWidth().Height(26).Padding(0, 4).Radius(7).
+				Justify(ui.Start).AlignItems(ui.Center).Gap(6).Label(tx.ChatTransSettings())
+			setFg := tones.Secondary
+			if touchHover(c, setBtn) || setBtn.Pressed() {
+				setBtn.Background(p.SurfaceSubtle)
+				setFg = p.Text
+			}
+			setBtn.Children(func() {
+				settingsIcon.standardView(c, setFg)
+				ui.Text(c, tx.ChatTransSettings()).FontSize(12).TextColor(setFg).SingleLine()
+			})
+			setBtn.OnClick(func() {
+				pv.transScopeMenuOpen = false
+				a.openSettingsCategory("integrations")
 			})
 		})
 	}
@@ -796,7 +798,7 @@ func (a *app) renderTranslationSideOrb(c *ui.Context, t *ui.Theme, p uiPalette, 
 	a.applyPillSurfaceSolid(orb, c, p, orbSize/2, orb.Hovered(), orb.Pressed())
 	if pv.transErr != "" {
 		orb.Border(1, p.Danger.Alpha(0.65))
-	} else if active || pv.transScopeMenuOpen {
+	} else if active {
 		orb.Border(0.75, p.Accent.Alpha(mapBoolFloat(t.Dark, 0.50, 0.42)))
 	}
 	orb.Shadow(0, 4, 14, 0, ui.RGBA(0, 0, 0, mapBoolFloat(t.Dark, 0.34, 0.12)))
@@ -808,7 +810,7 @@ func (a *app) renderTranslationSideOrb(c *ui.Context, t *ui.Theme, p uiPalette, 
 			renderPixelOrbitSpinner(c, 15, t.Dark, p, disableMotion)
 		} else {
 			fg := tones.Secondary
-			if active || pv.transScopeMenuOpen {
+			if active {
 				fg = p.Accent
 			}
 			globeIcon.standardView(c, fg)
