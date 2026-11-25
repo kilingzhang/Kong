@@ -23,72 +23,6 @@ import (
 	"kong/internal/kongd"
 )
 
-func TestExtViewBridgeCloseServerPluginKeepsOtherHosts(t *testing.T) {
-	var bridge extViewBridge
-	t.Cleanup(func() { bridge.ClosePlugin("") })
-	open := func(serverID string) string {
-		t.Helper()
-		rawURL, err := bridge.ensureOriginURL(func(string) *kongd.Client { return nil },
-			serverID, kongd.PluginIssueViewTicketInput{PluginID: "ryugi", ProjectRoot: "/project", RouteKind: "hub", Subpath: "/document/test"}, kongd.PluginIssueViewTicketOutput{Ticket: "test-ticket"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		u, err := url.Parse(rawURL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return u.Host
-	}
-	local := open(localServerID)
-	remote := open("remote-host")
-
-	bridge.CloseServerPlugin(localServerID, "ryugi")
-	if conn, err := net.DialTimeout("tcp", local, time.Second); err == nil {
-		conn.Close()
-		t.Fatal("local extension origin is still listening")
-	}
-	conn, err := net.DialTimeout("tcp", remote, time.Second)
-	if err != nil {
-		t.Fatalf("remote extension origin closed with local one: %v", err)
-	}
-	conn.Close()
-}
-
-func TestExtensionBrowserLocaleMappingAndPreloadScript(t *testing.T) {
-	for _, tc := range []struct {
-		in         string
-		wantTag    string
-		wantHeader string
-		wantLangs  []string
-	}{
-		{"zh-Hans", "zh-CN", "zh-CN,zh;q=0.9,en;q=0.8", []string{"zh-CN", "zh"}},
-		{"zh-CN", "zh-CN", "zh-CN,zh;q=0.9,en;q=0.8", []string{"zh-CN", "zh"}},
-		{"zh", "zh-CN", "zh-CN,zh;q=0.9,en;q=0.8", []string{"zh-CN", "zh"}},
-		{"en", "en-US", "en-US,en;q=0.9", []string{"en-US", "en"}},
-		{"en-GB", "en-US", "en-US,en;q=0.9", []string{"en-US", "en"}},
-		{"", "en-US", "en-US,en;q=0.9", []string{"en-US", "en"}},
-	} {
-		tag, header, langs := extensionBrowserLocale(tc.in)
-		if tag != tc.wantTag || header != tc.wantHeader || len(langs) != len(tc.wantLangs) {
-			t.Fatalf("extensionBrowserLocale(%q) = (%q, %q, %v), want (%q, %q, %v)",
-				tc.in, tag, header, langs, tc.wantTag, tc.wantHeader, tc.wantLangs)
-		}
-		script := extensionLocalePreloadScript(tc.in)
-		if !strings.Contains(script, fmt.Sprintf("const lang = %q;", tc.wantTag)) {
-			t.Fatalf("preload script for %q missing lang %q:\n%s", tc.in, tc.wantTag, script)
-		}
-		if !strings.Contains(script, "Navigator.prototype") || !strings.Contains(script, `"languages"`) {
-			t.Fatalf("preload script for %q missing Navigator language override:\n%s", tc.in, script)
-		}
-		if !strings.Contains(script, "crypto.randomUUID") {
-			t.Fatalf("preload script for %q missing crypto.randomUUID fallback:\n%s", tc.in, script)
-		}
-		if !strings.Contains(script, "[data-local-shell-bar]") {
-			t.Fatalf("preload script for %q missing compact shell bar suppression:\n%s", tc.in, script)
-		}
-	}
-}
-
 func TestExtViewBridgeForwardsAppAcceptLanguage(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix socket test")
@@ -224,7 +158,7 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	}
 
 	a.setLanguage("zh-Hans")
-	if got := a.extUI.bridge.acceptLanguageHeader(); got != "zh-CN,zh;q=0.9,en;q=0.8" {
+	if got := a.extUI.bridge.AcceptLanguageHeader(); got != "zh-CN,zh;q=0.9,en;q=0.8" {
 		t.Fatalf("bridge Accept-Language = %q, want zh-CN,zh;q=0.9,en;q=0.8", got)
 	}
 	if inlinePage.surface.ExtensionLocale != "zh-CN" || mobileSurf.ExtensionLocale != "zh-CN" {
@@ -238,18 +172,18 @@ func TestExtensionPreviewFollowsAppLanguageSwitch(t *testing.T) {
 	a.settings.editingRemotePrefsID = "remote-1"
 	a.settings.localLocaleOverride = "zh-Hans"
 	a.setLanguage("en")
-	if inlinePage.surface.ExtensionLocale != "zh-CN" || a.extUI.bridge.acceptLanguageHeader() != "zh-CN,zh;q=0.9,en;q=0.8" {
+	if inlinePage.surface.ExtensionLocale != "zh-CN" || a.extUI.bridge.AcceptLanguageHeader() != "zh-CN,zh;q=0.9,en;q=0.8" {
 		t.Fatalf("remote prefs edit changed local extension locale: surface=%q header=%q",
-			inlinePage.surface.ExtensionLocale, a.extUI.bridge.acceptLanguageHeader())
+			inlinePage.surface.ExtensionLocale, a.extUI.bridge.AcceptLanguageHeader())
 	}
 
 	// Clearing remote edit mode and switching local language back to English updates immediately.
 	a.settings.editingRemotePrefsID = ""
 	a.settings.localLocaleOverride = ""
 	a.setLanguage("en")
-	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" || a.extUI.bridge.acceptLanguageHeader() != "en-US,en;q=0.9" {
+	if inlinePage.surface.ExtensionLocale != "en-US" || mobileSurf.ExtensionLocale != "en-US" || a.extUI.bridge.AcceptLanguageHeader() != "en-US,en;q=0.9" {
 		t.Fatalf("after en switch: inline=%q mobile=%q header=%q",
-			inlinePage.surface.ExtensionLocale, mobileSurf.ExtensionLocale, a.extUI.bridge.acceptLanguageHeader())
+			inlinePage.surface.ExtensionLocale, mobileSurf.ExtensionLocale, a.extUI.bridge.AcceptLanguageHeader())
 	}
 }
 
@@ -355,12 +289,12 @@ func TestExtViewBridgeGzipAndPooledTransport(t *testing.T) {
 		t.Fatalf("ensureOriginURL: %v", err)
 	}
 
-	inst := bridge.instances[[3]string{localServerID, "ryugi", projRoot}]
-	if inst == nil {
+	bridgeKey := [3]string{localServerID, "ryugi", projRoot}
+	if !bridge.HasInstance(bridgeKey) {
 		t.Fatal("missing bridge instance")
 	}
-	tr1 := inst.httpTransport(cli)
-	tr2 := inst.httpTransport(cli)
+	tr1 := bridge.HTTPTransportForTest(bridgeKey, cli)
+	tr2 := bridge.HTTPTransportForTest(bridgeKey, cli)
 	if tr1 == nil || tr1 != tr2 || tr1.DisableKeepAlives {
 		t.Fatalf("expected shared keep-alive transport per client, got tr1=%p tr2=%p disableKeepAlives=%v", tr1, tr2, tr1 != nil && tr1.DisableKeepAlives)
 	}

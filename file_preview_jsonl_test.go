@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -9,62 +8,6 @@ import (
 	"kong/internal/testpreview"
 	"kong/locales"
 )
-
-func TestJSONLClaudeTranscript(t *testing.T) {
-	data := parseJSONLPreview(`{"type":"user","timestamp":"2026-11-16T12:34:56Z","message":{"role":"user","content":"Read the file"}}
-{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Opening it"},{"type":"tool_use","name":"Read","input":{"path":"main.go"}}],"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":3}}}
-{"type":"system","message":{"content":"Ready"}}`)
-	if len(data.Events) != 3 {
-		t.Fatalf("events: %+v", data)
-	}
-	if ev := data.Events[0]; ev.Kind != "user" || ev.Text != "Read the file" || ev.Time != "12:34:56" || ev.Index != 1 {
-		t.Fatalf("user: %+v", ev)
-	}
-	if ev := data.Events[1]; ev.Kind != "tool" || ev.Title != "Read" || !strings.Contains(ev.Text, "Opening it") || !strings.Contains(ev.Text, "main.go") || ev.Tokens != 18 {
-		t.Fatalf("tool: %+v", ev)
-	}
-	if data.Events[2].Kind != "system" {
-		t.Fatalf("system: %+v", data.Events[2])
-	}
-}
-
-func TestJSONLCodexTranscript(t *testing.T) {
-	data := parseJSONLPreview(`{"type":"response_item","timestamp":1700000000000,"payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}}
-{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"pwd\"}"}}
-{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":20,"output_tokens":8,"cached_input_tokens":4}}}}
-{"type":"event_msg","payload":{"type":"user_message","message":"Continue"}}`)
-	if len(data.Events) != 4 {
-		t.Fatalf("events: %+v", data)
-	}
-	if ev := data.Events[0]; ev.Kind != "assistant" || ev.Text != "Done" || ev.Time != "22:13:20" {
-		t.Fatalf("assistant: %+v", ev)
-	}
-	if ev := data.Events[1]; ev.Kind != "tool" || ev.Title != "exec_command" || !strings.Contains(ev.Text, "pwd") {
-		t.Fatalf("tool: %+v", ev)
-	}
-	if data.Events[2].Tokens != 32 || data.Events[3].Kind != "user" || data.Events[3].Text != "Continue" {
-		t.Fatalf("payloads: %+v", data.Events)
-	}
-}
-
-func TestJSONLGenericRecordsAndLimits(t *testing.T) {
-	data := parseJSONLPreview("\ninvalid\nnull\n" + `{"role":"assistant","time":"1700000000","content":"Hello","usage":{"prompt_tokens":7,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":1}}}` + "\n" + `{"type":"error","error":{"message":"Failed"}}`)
-	if len(data.Events) != 2 || data.Events[0].Tokens != 10 || data.Events[0].Time != "22:13:20" || data.Events[1].Kind != "error" {
-		t.Fatalf("records: %+v", data)
-	}
-	if !strings.Contains(data.Events[1].Text, "Failed") || !strings.Contains(data.Events[0].Detail, "\n  ") {
-		t.Fatalf("content: %+v", data.Events)
-	}
-	if got := parseJSONLPreview(strings.Repeat("{}\n", 2000)); got.Truncated || len(got.Events) != 2000 {
-		t.Fatalf("exact limit: %+v", got)
-	}
-	if got := parseJSONLPreview(strings.Repeat("invalid\n", 2000) + "{}\n"); !got.Truncated || len(got.Events) != 0 {
-		t.Fatalf("non-empty limit: %+v", got)
-	}
-	if got := parseJSONLPreview(`{"content":"` + strings.Repeat("x", 70*1024) + `"}`); len(got.Events) != 1 {
-		t.Fatal("large valid record skipped")
-	}
-}
 
 func TestJSONLHeadlessRender(t *testing.T) {
 	t.Setenv("CI", "true")

@@ -153,11 +153,11 @@ func TestInlineRyugiPreviewCacheScopeAndOpaqueAlias(t *testing.T) {
 		t.Fatal("preview cache did not evict the least recently used page")
 	}
 	bridgeKey := [3]string{localServerID, card.PluginID, root}
-	if a.extUI.bridge.instances[bridgeKey] == nil {
+	if !a.extUI.bridge.HasInstance(bridgeKey) {
 		t.Fatal("eviction closed an origin still required by another preview")
 	}
 	a.closeInlineRyugiSession(blk.SessionID)
-	if a.extUI.bridge.instances[bridgeKey] != nil || len(a.extUI.inlineRyugi.previews) != 0 {
+	if a.extUI.bridge.HasInstance(bridgeKey) || len(a.extUI.inlineRyugi.previews) != 0 {
 		t.Fatal("session cleanup did not close its idle previews and origin")
 	}
 }

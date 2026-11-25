@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 
 	"kong/internal/kongd"
 	"kong/locales"
@@ -50,11 +51,12 @@ func quit() {
 }
 
 func showConfirm(_ context.Context, title, message string) (bool, error) {
+	tx := locales.In(i18n.Locale())
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{
 		Type:          mygo.MessageQuestion,
 		Title:         title,
 		Message:       message,
-		Buttons:       []string{locales.RemoteHostConfirmCancel(), locales.RemoteHostConfirmAllow()},
+		Buttons:       []string{tx.RemoteHostConfirmCancel(), tx.RemoteHostConfirmAllow()},
 		DefaultButton: 0,
 		CancelButton:  0,
 	})
@@ -72,12 +74,13 @@ func (i *Indicator) show(_ context.Context, summary kongd.RemoteHostIndicatorSum
 		if err != nil {
 			return kongd.RemoteHostAPIError(kongd.ErrCodeIndicatorUnavailable, "The sharing indicator could not be created.")
 		}
+		tx := locales.In(i18n.Locale())
 		t, err := mygo.NewTray(mygo.TrayOptions{
 			ID:             "kong-server-sharing",
 			Icon:           icon,
 			IconIsTemplate: true,
 			Title:          "",
-			ToolTip:        locales.RemoteHostTrayStatus(),
+			ToolTip:        tx.RemoteHostTrayStatus(),
 			Menu:           trayMenu(trayOpts, summary),
 		})
 		if err != nil {
@@ -116,34 +119,36 @@ func updateTrayTitle(summary kongd.RemoteHostIndicatorSummary) {
 	if tray == nil {
 		return
 	}
+	tx := locales.In(i18n.Locale())
 	switch {
 	case len(summary.Controllers) > 0:
-		tray.SetTitle(locales.RemoteHostTrayControlling())
+		tray.SetTitle(tx.RemoteHostTrayControlling())
 	case len(summary.Viewers) > 0:
-		tray.SetTitle(locales.RemoteHostTraySharing())
+		tray.SetTitle(tx.RemoteHostTraySharing())
 	default:
 		tray.SetTitle("")
 	}
 }
 
 func trayMenu(opts Options, summary kongd.RemoteHostIndicatorSummary) *mygo.Menu {
+	tx := locales.In(i18n.Locale())
 	items := []*mygo.MenuItem{
-		{Label: locales.RemoteHostTrayStatus(), Disabled: true},
+		{Label: tx.RemoteHostTrayStatus(), Disabled: true},
 	}
-	if line := formatIndicatorParticipants(locales.RemoteHostTrayControlling(), summary.Controllers); line != "" {
+	if line := formatIndicatorParticipants(tx.RemoteHostTrayControlling(), summary.Controllers); line != "" {
 		items = append(items, &mygo.MenuItem{Label: line, Disabled: true})
 	}
-	if line := formatIndicatorParticipants(locales.RemoteHostTraySharing(), summary.Viewers); line != "" {
+	if line := formatIndicatorParticipants(tx.RemoteHostTraySharing(), summary.Viewers); line != "" {
 		items = append(items, &mygo.MenuItem{Label: line, Disabled: true})
 	}
 	items = append(items,
 		mygo.Separator(),
-		&mygo.MenuItem{Label: locales.RemoteHostTrayStopAll(), Click: func(*mygo.MenuItem, *mygo.Window) {
+		&mygo.MenuItem{Label: tx.RemoteHostTrayStopAll(), Click: func(*mygo.MenuItem, *mygo.Window) {
 			if opts.OnStopAll != nil {
 				go opts.OnStopAll()
 			}
 		}},
-		&mygo.MenuItem{Label: locales.RemoteHostTrayQuitServer(), Click: func(*mygo.MenuItem, *mygo.Window) {
+		&mygo.MenuItem{Label: tx.RemoteHostTrayQuitServer(), Click: func(*mygo.MenuItem, *mygo.Window) {
 			if opts.OnQuit != nil {
 				mygo.RunOnMain(opts.OnQuit)
 			}

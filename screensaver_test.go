@@ -31,8 +31,8 @@ func findMenuItemByID(items []*mygo.MenuItem, id string) *mygo.MenuItem {
 
 func activeScreensaverPellets(a *app) int {
 	n := 0
-	for i := range a.screensaver.aquarium.pellets {
-		if a.screensaver.aquarium.pellets[i].active {
+	for i := range a.screensaver.aquarium.Pellets {
+		if a.screensaver.aquarium.Pellets[i].Active {
 			n++
 		}
 	}
@@ -592,11 +592,11 @@ func TestScreensaverRenderArtifacts(t *testing.T) {
 	}
 
 	// Some well-fed fish for the growth stage of the ecosystem.
-	for i := range aFed.screensaver.aquarium.fish {
+	for i := range aFed.screensaver.aquarium.Fish {
 		if i == 0 || i == 3 {
-			aFed.screensaver.aquarium.fish[i].eaten = 12
-			aFed.screensaver.aquarium.fish[i].growth = 1.54
-			aFed.screensaver.aquarium.fish[i].growthTarget = 1.54
+			aFed.screensaver.aquarium.Fish[i].Eaten = 12
+			aFed.screensaver.aquarium.Fish[i].Growth = 1.54
+			aFed.screensaver.aquarium.Fish[i].GrowthTarget = 1.54
 		}
 	}
 	ttFed.Advance(120 * time.Millisecond)
@@ -644,32 +644,32 @@ func TestScreensaverAquariumFishAndFeeding(t *testing.T) {
 	tt.Frame()
 
 	aq := &a.screensaver.aquarium
-	if !aq.initialized {
+	if !aq.Initialized {
 		t.Fatal("aquarium did not initialize")
 	}
 	speciesSeen := map[int]bool{}
-	for i := range aq.fish {
-		f := &aq.fish[i]
-		if f.x < 0 || f.x > 1120 || f.y < 0 || f.y > 720 {
-			t.Fatalf("fish %d spawned out of bounds: %.1f,%.1f", i, f.x, f.y)
+	for i := range aq.Fish {
+		f := &aq.Fish[i]
+		if f.X < 0 || f.X > 1120 || f.Y < 0 || f.Y > 720 {
+			t.Fatalf("fish %d spawned out of bounds: %.1f,%.1f", i, f.X, f.Y)
 		}
-		speciesSeen[f.species] = true
+		speciesSeen[f.Species] = true
 	}
 	if len(speciesSeen) < len(screensaverFishSpeciesTable) {
 		t.Fatalf("expected %d fish species, saw %d", len(screensaverFishSpeciesTable), len(speciesSeen))
 	}
-	startX, startY := aq.fish[0].x, aq.fish[0].y
+	startX, startY := aq.Fish[0].X, aq.Fish[0].Y
 	tt.Advance(1400 * time.Millisecond)
 	tt.Frame()
-	if aq.fish[0].x == startX && aq.fish[0].y == startY {
+	if aq.Fish[0].X == startX && aq.Fish[0].Y == startY {
 		t.Fatal("fish did not swim")
 	}
 
 	// Wait out the anti-mistouch guard, then drop pellets beside a fish.
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	aq.fish[0].x, aq.fish[0].y = 560, 360
-	aq.fish[0].speed = 26
+	aq.Fish[0].X, aq.Fish[0].Y = 560, 360
+	aq.Fish[0].Speed = 26
 	tt.ClickAt(560, 360)
 	tt.Frame()
 	if got := activeScreensaverPellets(a); got == 0 {
@@ -681,23 +681,23 @@ func TestScreensaverAquariumFishAndFeeding(t *testing.T) {
 	if got := activeScreensaverPellets(a); got >= pellets {
 		t.Fatalf("fish did not eat any pellets: %d -> %d", pellets, got)
 	}
-	if aq.fish[0].eaten == 0 {
+	if aq.Fish[0].Eaten == 0 {
 		t.Fatal("fish beside the food did not eat")
 	}
-	if aq.fish[0].growthTarget <= 1 || aq.fish[0].growth <= 1 {
+	if aq.Fish[0].GrowthTarget <= 1 || aq.Fish[0].Growth <= 1 {
 		t.Fatalf("fish did not grow after eating: eaten=%d growth=%.3f target=%.3f",
-			aq.fish[0].eaten, aq.fish[0].growth, aq.fish[0].growthTarget)
+			aq.Fish[0].Eaten, aq.Fish[0].Growth, aq.Fish[0].GrowthTarget)
 	}
 
 	// Feeding again keeps growing the same fish.
-	firstEaten := aq.fish[0].eaten
-	aq.fish[0].x, aq.fish[0].y = 560, 360
-	aq.fish[0].speed = 26
+	firstEaten := aq.Fish[0].Eaten
+	aq.Fish[0].X, aq.Fish[0].Y = 560, 360
+	aq.Fish[0].Speed = 26
 	tt.ClickAt(560, 360)
 	tt.Advance(1500 * time.Millisecond)
 	tt.Frame()
-	if aq.fish[0].eaten <= firstEaten {
-		t.Fatalf("second feeding did not grow the fish further: %d -> %d", firstEaten, aq.fish[0].eaten)
+	if aq.Fish[0].Eaten <= firstEaten {
+		t.Fatalf("second feeding did not grow the fish further: %d -> %d", firstEaten, aq.Fish[0].Eaten)
 	}
 	if !a.screensaver.open {
 		t.Fatal("feeding unexpectedly exited screensaver")
@@ -722,13 +722,13 @@ func TestScreensaverAquariumFreezesWithReducedMotion(t *testing.T) {
 	tt.Frame()
 
 	aq := &a.screensaver.aquarium
-	if !aq.initialized {
+	if !aq.Initialized {
 		t.Fatal("aquarium did not initialize")
 	}
-	startX, startY := aq.fish[0].x, aq.fish[0].y
+	startX, startY := aq.Fish[0].X, aq.Fish[0].Y
 	tt.Advance(1500 * time.Millisecond)
 	tt.Frame()
-	if aq.fish[0].x != startX || aq.fish[0].y != startY {
+	if aq.Fish[0].X != startX || aq.Fish[0].Y != startY {
 		t.Fatal("fish swam under Reduce Motion")
 	}
 	tt.ClickAt(500, 360)

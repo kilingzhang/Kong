@@ -438,17 +438,14 @@ func TestExtViewBridgeDualOriginIsolationAndWebSocket(t *testing.T) {
 	}
 
 	// Idle reviews renew their credentials before forwarding the user's write.
-	inst := bridge.instances[[3]string{localServerID, "ryugi", projRoot}]
-	expired := *inst.access.Load()
-	expired.ticket.Ticket = "expired"
-	expired.ticket.ExpiresAtMs = time.Now().Add(-time.Minute).UnixMilli()
-	inst.access.Store(&expired)
+	bridgeKey := [3]string{localServerID, "ryugi", projRoot}
+	bridge.ExpireTicketForTest(bridgeKey, "expired", time.Now().Add(-time.Minute).UnixMilli())
 	resSubmit, err := http.Post("http://"+uHub.Host+"/api/review", "application/json", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	resSubmit.Body.Close()
-	if resSubmit.StatusCode != http.StatusNoContent || submissions.Load() != 1 || inst.access.Load().ticket.Ticket == "expired" {
+	if resSubmit.StatusCode != http.StatusNoContent || submissions.Load() != 1 || bridge.TicketFor(bridgeKey) == "expired" {
 		t.Fatalf("idle submit status=%d writes=%d", resSubmit.StatusCode, submissions.Load())
 	}
 
@@ -936,7 +933,7 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	}
 	tab := tabs[0]
 	bridgeKey := [3]string{localServerID, card.PluginID, card.ProjectRoot}
-	beforeTicket := a.extUI.bridge.instances[bridgeKey].access.Load().ticket.Ticket
+	beforeTicket := a.extUI.bridge.TicketFor(bridgeKey)
 	beforeURL := tab.BrowserURL
 	tt := newTester(t, a)
 	tt.SetSize(1240, 780)
@@ -948,7 +945,7 @@ func TestRyugiPreviewReopensExistingTab(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("timed out reloading Ryugi preview")
 	}
-	afterTicket := a.extUI.bridge.instances[bridgeKey].access.Load().ticket.Ticket
+	afterTicket := a.extUI.bridge.TicketFor(bridgeKey)
 	if afterTicket == beforeTicket || tab.BrowserURL != beforeURL || tab.BrowserErr != "" || tab.BrowserRefreshing {
 		t.Fatalf("reload did not renew the preview in its existing tab: %+v", tab)
 	}
