@@ -1,4 +1,4 @@
-//go:build !kong_core
+//go:build !kong_core && !kong_no_tailscale
 
 package kongd
 

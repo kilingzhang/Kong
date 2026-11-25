@@ -1,8 +1,12 @@
 #!/bin/sh
 # Run uncached headless tests by default; pass KONG_LIVE_PREVIEW=1 CI=false for live macOS PiP preview.
-# By default, root-package test builds disable SSA optimization/inlining and limit compiler
-# backend concurrency (-N -l -c=1) to cut peak compile RSS by ~30% and wall time by ~25%
-# while preserving full Go stack traces (pclntab). Set KONG_TEST_OPTIMIZE=1 to opt out.
+# By default, root-package test builds:
+#   1) disable SSA optimization/inlining and limit backend concurrency (-N -l -c=1)
+#      while preserving full Go stack traces (pclntab); set KONG_TEST_OPTIMIZE=1 to opt out.
+#   2) exclude server-only Tailscale/gVisor and MoeJS archives from the root UI test binary
+#      (-tags kong_no_tailscale,kong_no_moejs), cutting linker RSS and binary size in half
+#      while keeping full dependencies for ./internal/kongd and ./cmd/... tests;
+#      set KONG_TEST_FULL_DEPS=1 to opt out.
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${KONG_LIVE_PREVIEW:-0}" != "1" ]; then
@@ -12,6 +16,7 @@ fi
 export GOGC="${GOGC:-50}"
 export GOMEMLIMIT="${GOMEMLIMIT:-1200MiB}"
 build_p="${KONG_TEST_BUILD_P:-2}"
+slim_root_tags="kong_no_tailscale,kong_no_moejs"
 
 run_go_test() {
   if [ "${KONG_TEST_OPTIMIZE:-0}" = "1" ]; then
@@ -29,17 +34,39 @@ sharded=1
 short_flag=""
 verbose_flag=""
 has_pkg=0
+has_user_tags=0
+non_root_pkg=0
+prev_takes_val=0
 if [ "${KONG_LIVE_PREVIEW:-0}" = "1" ] || [ -n "${KONG_RENDER_DIR:-}" ] || [ "${KONG_TEST_SHARDS:-}" = "1" ]; then
   sharded=0
 fi
 for arg in "$@"; do
+  if [ "$prev_takes_val" = "1" ]; then
+    prev_takes_val=0
+    continue
+  fi
   case "$arg" in
     -short|--short) short_flag="-test.short" ;;
     -v|--v) verbose_flag="-test.v" ;;
+    -tags|--tags) has_user_tags=1; sharded=0; prev_takes_val=1 ;;
+    -tags=*|--tags=*) has_user_tags=1; sharded=0 ;;
+    -run|-skip|-timeout|-count|-parallel|-cpu|-bench|-benchtime|-fuzz|-fuzztime|-fuzzminimizetime|-o|-p|-gcflags|-ldflags|-coverprofile|-coverpkg|-cpuprofile|-memprofile|-blockprofile|-mutexprofile|-trace|-exec|-mod|-outputdir)
+      sharded=0; prev_takes_val=1 ;;
     -*) sharded=0 ;;
-    *) sharded=0; has_pkg=1 ;;
+    *)
+      sharded=0
+      has_pkg=1
+      if [ "$arg" != "." ] && [ "$arg" != "./" ]; then
+        non_root_pkg=1
+      fi
+      ;;
   esac
 done
+
+use_slim_root=0
+if [ "${KONG_TEST_FULL_DEPS:-0}" != "1" ] && [ "$has_user_tags" = "0" ]; then
+  use_slim_root=1
+fi
 
 if [ "$sharded" = "1" ]; then
   shards="${KONG_TEST_SHARDS:-}"
@@ -62,7 +89,11 @@ if [ "$sharded" = "1" ]; then
     # Compile root kong.test first before spawning subpackage builds so root
     # compilation never overlaps with subpackage compilation for peak RAM.
     t0=$(date +%s)
-    run_go_test -c -o "$tmpdir/kong.test" .
+    if [ "$use_slim_root" = "1" ]; then
+      run_go_test -tags "$slim_root_tags" -c -o "$tmpdir/kong.test" .
+    else
+      run_go_test -c -o "$tmpdir/kong.test" .
+    fi
 
     # Run non-root packages in parallel with the lightweight sharded kong.test
     # execution workers (each worker uses ~60-120 MiB RSS).
@@ -165,7 +196,11 @@ if [ "$sharded" = "1" ]; then
 fi
 
 if [ "$has_pkg" = "1" ]; then
-  run_go_test -count=1 "$@"
+  if [ "$use_slim_root" = "1" ] && [ "$non_root_pkg" = "0" ]; then
+    run_go_test -tags "$slim_root_tags" -count=1 "$@"
+  else
+    run_go_test -count=1 "$@"
+  fi
   exit $?
 fi
 run_go_test -count=1 "$@" ./...

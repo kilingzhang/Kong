@@ -1,4 +1,4 @@
-//go:build !ios && !android
+//go:build !kong_core && !kong_no_moejs && !ios && !android
 
 package kongd
 
@@ -65,6 +65,10 @@ func compileMoeJSModule(name, source string) (*moejs.Module, error) {
 		return moejs.CompileTS(name, source)
 	}
 	return moejs.Compile(name, source)
+}
+
+func newInlineMoeJSPlugin(name, source string, emit func(string, any), logger *log.Logger) (*MoeJSPlugin, error) {
+	return NewMoeJSPlugin(name, source, "", nil, emit, logger)
 }
 
 // NewMoeJSPlugin compiles and links a JS or TS plugin module and validates its `manifest` export.

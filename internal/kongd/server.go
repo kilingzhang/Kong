@@ -705,7 +705,7 @@ func (s *Server) RegisterMethod(name, description string, ordered bool, handler 
 // RegisterJSPlugin compiles and registers a sandboxed moejs JS/TS plugin from source code.
 func (s *Server) RegisterJSPlugin(name, source string) (PluginInfo, error) {
 	var pluginName string
-	p, err := NewMoeJSPlugin(name, source, "", nil, func(ev string, payload any) {
+	p, err := newInlineMoeJSPlugin(name, source, func(ev string, payload any) {
 		s.mu.Lock()
 		s.broadcastAllLocked("plugin_event", map[string]any{
 			"plugin": pluginName,
